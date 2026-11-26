@@ -129,4 +129,4 @@ One row per committed step (used by the global `autopilot` skill since 2026-11-2
 | 9e1f217 | Review D1 mount listed once, rename over mounts, /proc/mounts size (R2-08, R2-09, R2-10) | - | sonnet (high) | 0 | 3/3 | | 5.1M wtok: agents sonnet 4.7M; coord opus 383.6k (D1 and D3 share one worker) |
 | f8fa183 | Review D3 virtio queue size, virtio read-only, NVMe disk pointer (R4-05, R4-06, R4-07) | - | sonnet (high) | 0 | 2/3 | | 1.8M wtok: agents sonnet 1.5M; coord opus 339.7k |
 | 4dbe0ef | Review D2 USB 3 hot reset, recovery mask, CRCR abort, HID transfer length (R4-01..R4-04) | - | sonnet (high) | 0 | 4/4 | | 2.8M wtok: agents sonnet 2.2M; coord opus 581.7k |
-| D4 | Review D4 TCP closed-window ACK, probe limit, SYN by state, IPv4 sources, DNS deadline (R5-02..R5-06) | - | sonnet (high) | 0 | 5/5 | | 1.5M wtok: agents sonnet 1.1M; coord opus 416.5k |
+| c407b29 | Review D4 TCP closed-window ACK, probe limit, SYN by state, IPv4 sources, DNS deadline (R5-02..R5-06) | - | sonnet (high) | 0 | 5/5 | | 1.5M wtok: agents sonnet 1.1M; coord opus 416.5k |
