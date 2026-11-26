@@ -332,11 +332,11 @@ bool MapStackPageLocked(UserProgram* program, uint64_t page_address) REQUIRES(pr
 {
     uint64_t physical_address;
     bool writable;
-    // Another CPU may have mapped it first.
+    // Another CPU may have mapped it first; any other page there is not the stack's.
     if (Memory::TranslateUserPage(program->address_space, page_address, &physical_address,
                                   &writable))
     {
-        return true;
+        return writable;
     }
     if (!AllocateProgramPage(program, &physical_address))
     {
@@ -413,6 +413,25 @@ bool SetUpThreadArea(UserProgram* program, uint64_t slot_top, uint64_t* thread_p
     *thread_pointer = layout.thread_pointer;
     *area_bottom = layout.bottom;
     return true;
+}
+
+// An image page in a thread's stack region would be taken for stack, written by the thread's TLS
+// setup, and unmapped when the thread is joined.
+bool ImageOverlapsStacks(const ELF::Image& image, const UserLayout& layout)
+{
+    const uint64_t load_bias = image.position_independent ? layout.image_base : 0;
+    for (uint16_t index = 0; index < image.load_segment_count; ++index)
+    {
+        const ELF::LoadSegment& segment = image.segments[index];
+        if (segment.virtual_address > UINT64_MAX - load_bias ||
+            ThreadStacks::Overlaps(layout.stack_top, UserStackRegionPages, User::MaximumThreads,
+                                   layout.arguments_address + Memory::PageSize - layout.stack_top,
+                                   segment.virtual_address + load_bias, segment.memory_size))
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool ReadProgramFile(void* context, uint64_t offset, void* buffer, uint64_t size)
@@ -3899,7 +3918,7 @@ SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId p
     }
     const ELF::Source source = {&file, ReadProgramFile};
     ELF::Image image;
-    if (!ELF::Parse(source, file.Size(), UserMachine, &image))
+    if (!ELF::Parse(source, file.Size(), UserMachine, &image) || ImageOverlapsStacks(image, layout))
     {
         return SpawnStatus::InvalidExecutable;
     }

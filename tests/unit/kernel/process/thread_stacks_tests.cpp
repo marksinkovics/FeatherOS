@@ -60,3 +60,31 @@ TEST_CASE("an address in a stack grows on demand only while its slot is in use")
     REQUIRE_FALSE(FindInUse(StackTop, RegionPages, 16, ~0U, StackTop - 16 * Region - 1, &slot));
     REQUIRE_FALSE(FindInUse(StackTop, RegionPages, 16, ~0U, StackTop, &slot));
 }
+
+TEST_CASE("a segment touching a stack region, its guard or the arguments page overlaps",
+          "[R6-02]")
+{
+    using FeatherOS::ThreadStacks::Overlaps;
+    constexpr uint64_t Above = 2 * Page;
+    constexpr uint64_t Bottom = StackTop - 16 * Region;
+    REQUIRE(Overlaps(StackTop, RegionPages, 16, Above, StackTop - Page, Page));
+    REQUIRE(Overlaps(StackTop, RegionPages, 16, Above, StackTop - 5 * Region, 1));
+    REQUIRE(Overlaps(StackTop, RegionPages, 16, Above, StackTop + Page, Page));
+    REQUIRE(Overlaps(StackTop, RegionPages, 16, Above, Bottom, 1));
+    REQUIRE(Overlaps(StackTop, RegionPages, 16, Above, Bottom - Page, Page + 1));
+    REQUIRE(Overlaps(StackTop, RegionPages, 16, Above, Bottom - 4 * Region, 8 * Region));
+    // A segment past the end of the address space is refused too.
+    REQUIRE(Overlaps(StackTop, RegionPages, 16, Above, UINT64_MAX - Page, 2 * Page));
+}
+
+TEST_CASE("a segment clear of the stack regions does not overlap", "[R6-02]")
+{
+    using FeatherOS::ThreadStacks::Overlaps;
+    constexpr uint64_t Above = 2 * Page;
+    constexpr uint64_t Bottom = StackTop - 16 * Region;
+    REQUIRE_FALSE(Overlaps(StackTop, RegionPages, 16, Above, Bottom - Page, Page));
+    REQUIRE_FALSE(Overlaps(StackTop, RegionPages, 16, Above, StackTop + Above, Page));
+    REQUIRE_FALSE(Overlaps(StackTop, RegionPages, 16, Above, 0x400000, 0x100000));
+    // An empty segment maps nothing, wherever it sits.
+    REQUIRE_FALSE(Overlaps(StackTop, RegionPages, 16, Above, StackTop - Page, 0));
+}

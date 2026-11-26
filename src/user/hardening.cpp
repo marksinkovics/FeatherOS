@@ -859,6 +859,7 @@ int main(int argc, char** argv)
           "kernel ThreadJoin value");
     const uint64_t bad_elf = Spawn("badelf");
     Check(IsSyscallError(bad_elf) && bad_elf != SyscallErrorNotFound, "kernel-half ELF");
+    Check(Spawn("stackelf") == SyscallErrorNotExecutable, "an ELF segment in the stack window");
     CheckProgramFiles();
     CheckZeroLengthRanges();
 

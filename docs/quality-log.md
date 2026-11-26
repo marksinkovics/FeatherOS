@@ -130,4 +130,5 @@ One row per committed step (used by the global `autopilot` skill since 2026-11-2
 | f8fa183 | Review D3 virtio queue size, virtio read-only, NVMe disk pointer (R4-05, R4-06, R4-07) | - | sonnet (high) | 0 | 2/3 | | 1.8M wtok: agents sonnet 1.5M; coord opus 339.7k |
 | 4dbe0ef | Review D2 USB 3 hot reset, recovery mask, CRCR abort, HID transfer length (R4-01..R4-04) | - | sonnet (high) | 0 | 4/4 | | 2.8M wtok: agents sonnet 2.2M; coord opus 581.7k |
 | c407b29 | Review D4 TCP closed-window ACK, probe limit, SYN by state, IPv4 sources, DNS deadline (R5-02..R5-06) | - | sonnet (high) | 0 | 5/5 | | 1.5M wtok: agents sonnet 1.1M; coord opus 416.5k |
-| E1 | Review E1 pty slave holds and revoke (R6-01) | review-A1.md (extended) | sonnet (high) | 0 | 2/2 | | 7.0M wtok: agents <synthetic> 0, opus 263.0k, sonnet 1.4M; coord <synthetic> 0, opus 5.3M |
+| 4467b38 | Review E1 pty slave holds and revoke (R6-01) | review-A1.md (extended) | sonnet (high) | 0 | 2/2 | | 7.0M wtok: agents <synthetic> 0, opus 263.0k, sonnet 1.4M; coord <synthetic> 0, opus 5.3M |
+| E2 | Review E2 ELF segments outside the thread stack regions (R6-02) | - | sonnet (high) | 0 | 2/2 | | 1.2M wtok: agents sonnet 918.1k; coord opus 237.2k |

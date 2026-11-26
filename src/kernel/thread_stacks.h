@@ -22,6 +22,11 @@ bool Find(uint64_t stack_top, uint64_t region_pages, uint32_t slot_count, uint64
 bool FindInUse(uint64_t stack_top, uint64_t region_pages, uint32_t slot_count,
                uint32_t slots_in_use, uint64_t address, uint32_t* slot);
 
+// True when [start, start + size) touches the slot_count regions or the extra_above bytes above
+// the stack top (the guard and arguments pages), or runs past the address space.
+bool Overlaps(uint64_t stack_top, uint64_t region_pages, uint32_t slot_count, uint64_t extra_above,
+              uint64_t start, uint64_t size);
+
 } // namespace FeatherOS::ThreadStacks
 
 #endif
