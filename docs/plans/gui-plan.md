@@ -455,6 +455,10 @@ Planned in detail when M44 is done. In likely order:
 
 virtio-gpu first, for a real flush, a hardware cursor and page flips; then blur, scaled transitions and dock magnification on the same scene. The CPU tier stays the fallback.
 
+### M47. Games That Fill The Screen (outline)
+
+Added 2026-11-27 at the owner's request, after M46: `featherfall` and `wickdeep` lay themselves out for the space they get, full screen or in a window, with more detailed drawing at larger sizes. See the roadmap's milestone 47.
+
 ## 4. Risks, and what to measure first
 
 | Risk | Why it matters | First action |

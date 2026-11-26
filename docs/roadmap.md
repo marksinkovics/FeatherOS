@@ -1352,6 +1352,14 @@ To be planned in detail when M44 is done. In likely order: drag and drop between
 
 virtio-gpu first, for a real flush, a hardware cursor and page flips; then blur, scaled transitions and dock magnification on the same scene. The CPU tier stays the fallback.
 
+### 47. Games That Fill The Screen (Planned, Not Started)
+
+`featherfall` and `wickdeep` were drawn for 1024x768 and only centre themselves on a larger screen. After M44 they run in windows, whose size can be anything, so their layouts should follow the space they are given, full screen or windowed. Planned 2026-11-27 at the user's request, after M46; to be designed in detail when it starts.
+
+- **`featherfall`:** the cell size follows the height (20 rows; about 48 px at 1080p), the fonts step up with it, the panels widen, and larger cells get more detail drawn with M37's canvas: shaded blocks with a highlight and an edge, a softer ghost piece, a background for the well. Needs the canvas headers in the `FeatherGraphics` Swift module.
+- **`wickdeep`:** all 28 tiles drawn again at 32 px with more detail, a camera that follows the player once the floor no longer fits, and a whole-floor map in a corner. Who draws the new tiles (by hand as text, or designed first in the prototype) is decided when the milestone starts.
+- Both keep their rules, saves and demo hashes unchanged, and are checked against `screendump` at 1024x768 and 1920x1080.
+
 ## Architecture Boundaries
 
 - Keep framebuffer terminal, logging API, panic/assert API, VFS, syscall definitions, and scheduler policy architecture-neutral when possible.
