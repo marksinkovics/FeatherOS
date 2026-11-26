@@ -4393,3 +4393,13 @@ std::string ReadFromCopy(const std::vector<Sector>& volume, const char* name)
 }
 
 } // namespace FilesystemSupport
+
+TEST_CASE("an initramfs file's stat number is its archive offset, not an address", "[R6-03]")
+{
+    std::vector<uint8_t> archive = MakeTarArchive("system/hello.txt", "contents");
+    REQUIRE(FeatherOS::Initramfs::Mount(archive.data(), archive.size()));
+    FeatherOS::Initramfs::File file{};
+    REQUIRE(FeatherOS::Initramfs::Open("system", "hello.txt", &file));
+    REQUIRE(file.serial == 512 + 1);
+    REQUIRE(file.serial != reinterpret_cast<uintptr_t>(file.data));
+}

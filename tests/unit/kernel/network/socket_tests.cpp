@@ -511,6 +511,29 @@ TEST_CASE("a socket is a descriptor")
     FeatherOS::Files::CloseAll(&table);
 }
 
+TEST_CASE("fstat names a socket by a small number, never a kernel address", "[R6-03]")
+{
+    FeatherOS::Files::Table table{};
+    FeatherOS::Files::OpenConsole(&table, nullptr);
+    const uint64_t first = FeatherOS::Files::CreateSocket(
+        &table, User::SocketFamilyIpv4, User::SocketDatagram, User::SocketProtocolIcmp);
+    const uint64_t second = FeatherOS::Files::CreateSocket(
+        &table, User::SocketFamilyIpv4, User::SocketDatagram, User::SocketProtocolIcmp);
+    const uint64_t copy = FeatherOS::Files::Duplicate(&table, first, 0, 0);
+    User::FileStatus first_status{};
+    User::FileStatus second_status{};
+    User::FileStatus copy_status{};
+    REQUIRE(FeatherOS::Files::StatDescriptor(&table, first, &first_status) == 0);
+    REQUIRE(FeatherOS::Files::StatDescriptor(&table, second, &second_status) == 0);
+    REQUIRE(FeatherOS::Files::StatDescriptor(&table, copy, &copy_status) == 0);
+    REQUIRE(first_status.node != 0);
+    REQUIRE(first_status.node < (1 << 20));
+    REQUIRE(second_status.node < (1 << 20));
+    REQUIRE(second_status.node != first_status.node);
+    REQUIRE(copy_status.node == first_status.node);
+    FeatherOS::Files::CloseAll(&table);
+}
+
 TEST_CASE("a non-blocking datagram receive fails at once, and the error option takes ICMP errors")
 {
     UdpSocket udp;

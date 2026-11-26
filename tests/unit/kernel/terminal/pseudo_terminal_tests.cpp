@@ -110,6 +110,27 @@ uint64_t interrupted_group = 0;
 
 } // namespace
 
+TEST_CASE("fstat names a pty master and slave by small numbers, never kernel addresses", "[R6-03]")
+{
+    PairFixture fixture;
+    User::FileStatus master{};
+    User::FileStatus slave{};
+    User::FileStatus copy_status{};
+    REQUIRE(Files::StatDescriptor(&fixture.table, fixture.master, &master) == 0);
+    REQUIRE(Files::StatDescriptor(&fixture.table, fixture.slave, &slave) == 0);
+    const uint64_t copy = Files::Duplicate(&fixture.table, fixture.master, 0, 0);
+    REQUIRE_FALSE(User::IsSyscallError(copy));
+    REQUIRE(Files::StatDescriptor(&fixture.table, copy, &copy_status) == 0);
+    REQUIRE(master.node != 0);
+    REQUIRE(master.node < (1 << 20));
+    REQUIRE(slave.node < (1 << 20));
+    REQUIRE(slave.node != master.node);
+    REQUIRE(copy_status.node == master.node);
+    User::FileStatus again{};
+    REQUIRE(Files::StatDescriptor(&fixture.table, fixture.slave, &again) == 0);
+    REQUIRE(again.node == slave.node);
+}
+
 TEST_CASE("a pty master's writes are the slave's input, and the slave's output is the master's")
 {
     PairFixture fixture;

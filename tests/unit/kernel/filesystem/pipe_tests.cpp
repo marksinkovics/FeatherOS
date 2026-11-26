@@ -247,3 +247,27 @@ TEST_CASE("a wake-up posted before a pipe read blocks costs one early return", "
     FeatherOS::Pipes::CloseEnd(pipe, false);
     FeatherOS::Pipes::CloseEnd(pipe, true);
 }
+
+TEST_CASE("fstat names a pipe by a small number, never a kernel address", "[R6-03]")
+{
+    constexpr uint64_t SmallBound = 1 << 20;
+    PipeTable first;
+    PipeTable second;
+    FeatherOS::User::FileStatus reading{};
+    FeatherOS::User::FileStatus writing{};
+    FeatherOS::User::FileStatus copy_status{};
+    FeatherOS::User::FileStatus other{};
+    REQUIRE(FeatherOS::Files::StatDescriptor(&first.table, first.reader, &reading) == 0);
+    REQUIRE(FeatherOS::Files::StatDescriptor(&first.table, first.writer, &writing) == 0);
+    REQUIRE(FeatherOS::Files::StatDescriptor(&second.table, second.reader, &other) == 0);
+    const uint64_t copy = FeatherOS::Files::Duplicate(&first.table, first.reader, 0, 0);
+    REQUIRE_FALSE(FeatherOS::User::IsSyscallError(copy));
+    REQUIRE(FeatherOS::Files::StatDescriptor(&first.table, copy, &copy_status) == 0);
+
+    REQUIRE(reading.node < SmallBound);
+    REQUIRE(reading.node != 0);
+    REQUIRE(writing.node == reading.node);
+    REQUIRE(copy_status.node == reading.node);
+    REQUIRE(other.node < SmallBound);
+    REQUIRE(other.node != reading.node);
+}

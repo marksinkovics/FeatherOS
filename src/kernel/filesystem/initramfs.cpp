@@ -214,6 +214,7 @@ bool Open(const char* directory, const char* name, File* file)
             }
             file->data = data;
             file->size = size;
+            file->serial = static_cast<uint64_t>(data - archive_data) + 1;
             return true;
         });
 }
@@ -250,6 +251,7 @@ bool ReadDirectory(const char* directory, uint32_t index, char (&name)[NameCapac
             name[length] = '\0';
             file->data = data;
             file->size = file_size;
+            file->serial = static_cast<uint64_t>(data - archive_data) + 1;
             return true;
         });
 }

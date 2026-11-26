@@ -6,6 +6,8 @@
 #include "kernel/sync/mutex.h"
 #include "kernel/terminal/pseudo_terminal.h"
 
+#include <atomic>
+
 namespace FeatherOS::Files
 {
 
@@ -63,6 +65,8 @@ struct OpenFile
     PseudoTerminals::Pair* pair;
     // A PointerEvents file's cursor; Input::Pointer serializes its use.
     Input::Pointer::Reader pointer;
+    // The number fstat reports for an object outside the mounts: never an address.
+    uint64_t identity;
 };
 
 namespace
@@ -81,6 +85,8 @@ constexpr uint32_t PipeMode = 0600;
 constexpr uint32_t PointerMode = 0666;
 constexpr uint32_t SocketMode = 0777;
 constexpr uint32_t FramebufferMode = 0660;
+// The process console's open file is static and shared, so its number is fixed.
+constexpr uint64_t ConsoleIdentity = 1;
 
 // Disk, /tmp and /etc files open anywhere in the system, keyed by their filesystem and node. A VFS
 // handle caches the file's size and where its data starts, so a second writer, or removing an
@@ -100,7 +106,37 @@ uint32_t disk_file_count GUARDED_BY(table_lock) = 0;
 FramebufferRelease framebuffer_release GUARDED_BY(table_lock) = nullptr;
 // Every process's console descriptors share this one, which is never freed.
 OpenFile console = {{},    nullptr, 1,       1,       Kind::Terminal, true, true,
-                    false, false,   nullptr, nullptr, nullptr,        {}};
+                    false, false,   nullptr, nullptr, nullptr,        {},   ConsoleIdentity};
+
+std::atomic<uint64_t> next_identity = ConsoleIdentity + 1;
+
+// Terminals and pairs are static objects shared by several open files, so their numbers are kept
+// by address; the table holds each at most once and cannot outgrow them.
+struct KnownIdentity
+{
+    const void* object;
+    uint64_t identity;
+};
+constexpr uint32_t MaximumKnownIdentities = 64;
+KnownIdentity known_identities[MaximumKnownIdentities] GUARDED_BY(table_lock);
+uint32_t known_identity_count GUARDED_BY(table_lock) = 0;
+
+uint64_t StaticIdentityLocked(const void* object) REQUIRES(table_lock)
+{
+    for (uint32_t index = 0; index < known_identity_count; ++index)
+    {
+        if (known_identities[index].object == object)
+        {
+            return known_identities[index].identity;
+        }
+    }
+    const uint64_t identity = next_identity.fetch_add(1);
+    if (known_identity_count < MaximumKnownIdentities)
+    {
+        known_identities[known_identity_count++] = {object, identity};
+    }
+    return identity;
+}
 
 DiskFileUse* FindUse(const VFS::FileKey& key) REQUIRES(table_lock)
 {
@@ -618,12 +654,13 @@ User::FileStatus ToFileStatus(const VFS::FileInfo& info, bool read_only)
     };
 }
 
-// Pipes, sockets and terminals live outside the mounts; their address names them.
-User::FileStatus UnmountedStatus(const void* object, uint32_t mode, User::FileType type,
+// Pipes, sockets and terminals live outside the mounts; a number counted at creation names them,
+// since an address would show the kernel's layout.
+User::FileStatus UnmountedStatus(uint64_t identity, uint32_t mode, User::FileType type,
                                  uint64_t size, bool read_only)
 {
     User::FileStatus status = {};
-    status.node = reinterpret_cast<uintptr_t>(object);
+    status.node = identity;
     status.mode = mode;
     status.link_count = 1;
     status.size = size;
@@ -766,6 +803,7 @@ OpenFile* NewFile(Kind kind, bool readable, bool writable) NO_THREAD_SAFETY_ANAL
             .terminal = nullptr,
             .pair = nullptr,
             .pointer = {},
+            .identity = next_identity.fetch_add(1),
         };
     }
     return file;
@@ -1374,6 +1412,7 @@ uint64_t CreatePipe(Table* table, uint64_t flags, uint64_t* read_end, uint64_t* 
     reading->nonblocking = nonblocking;
     writing->pipe = pipe;
     writing->nonblocking = nonblocking;
+    writing->identity = reading->identity;
     const bool close_on_exec = (flags & User::PipeCloseOnExec) != 0;
     table->slots[reader] = {reading, close_on_exec};
     table->slots[writer] = {writing, close_on_exec};
@@ -2311,27 +2350,29 @@ uint64_t StatDescriptor(Table* table, uint64_t descriptor, User::FileStatus* sta
         {
         case Kind::Terminal:
             *status = UnmountedStatus(
-                file->terminal != nullptr ? static_cast<const void*>(file->terminal) : file,
+                file->terminal != nullptr ? StaticIdentityLocked(file->terminal) : file->identity,
                 User::ModeCharacterDevice | TerminalMode, User::FileType::Terminal, 0, false);
             return 0;
         case Kind::Pipe:
-            *status = UnmountedStatus(file->pipe, User::ModeFifo | PipeMode, User::FileType::Pipe,
-                                      Pipes::Buffered(file->pipe), !file->writable);
+            *status =
+                UnmountedStatus(file->identity, User::ModeFifo | PipeMode, User::FileType::Pipe,
+                                Pipes::Buffered(file->pipe), !file->writable);
             return 0;
         case Kind::Socket:
-            *status = UnmountedStatus(file->socket, User::ModeSocket | SocketMode,
+            *status = UnmountedStatus(file->identity, User::ModeSocket | SocketMode,
                                       User::FileType::Socket, 0, false);
             return 0;
         case Kind::PseudoTerminalMaster:
-            *status = UnmountedStatus(file->pair, User::ModeCharacterDevice | TerminalMode,
+            *status = UnmountedStatus(StaticIdentityLocked(file->pair),
+                                      User::ModeCharacterDevice | TerminalMode,
                                       User::FileType::Device, 0, false);
             return 0;
         case Kind::Framebuffer:
-            *status = UnmountedStatus(file, User::ModeCharacterDevice | FramebufferMode,
+            *status = UnmountedStatus(file->identity, User::ModeCharacterDevice | FramebufferMode,
                                       User::FileType::Device, 0, false);
             return 0;
         case Kind::PointerEvents:
-            *status = UnmountedStatus(file, User::ModeCharacterDevice | PointerMode,
+            *status = UnmountedStatus(file->identity, User::ModeCharacterDevice | PointerMode,
                                       User::FileType::Device, 0, false);
             return 0;
         case Kind::File:

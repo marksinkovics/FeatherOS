@@ -823,7 +823,7 @@ void CheckZeroLengthRanges()
 
 constexpr char Help[] =
     "usage: hardening\n"
-    "Runs 82 checks that the kernel rejects bad syscalls, pointers, program files,\n"
+    "Runs 85 checks that the kernel rejects bad syscalls, pointers, program files,\n"
     "and memory violations from user programs.";
 
 int main(int argc, char** argv)
@@ -860,6 +860,9 @@ int main(int argc, char** argv)
     const uint64_t bad_elf = Spawn("badelf");
     Check(IsSyscallError(bad_elf) && bad_elf != SyscallErrorNotFound, "kernel-half ELF");
     Check(Spawn("stackelf") == SyscallErrorNotExecutable, "an ELF segment in the stack window");
+    Check(ChildExitedCleanly("entryregs"), "a new program starting with no kernel register values");
+    Check(ChildExitedCleanly("entryregs thread"),
+          "a new thread starting with no kernel register values");
     CheckProgramFiles();
     CheckZeroLengthRanges();
 
