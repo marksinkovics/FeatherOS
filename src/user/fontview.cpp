@@ -20,8 +20,9 @@ using FeatherOS::Graphics::Status;
 using FeatherOS::Graphics::Surface;
 using FeatherOS::Text::FontStatus;
 
-constexpr uint32_t ScreenWidth = 1024;
-constexpr uint32_t ScreenHeight = 768;
+// The card is a fixed picture that the FONTS smoke test compares byte for byte.
+constexpr uint32_t CardWidth = 1024;
+constexpr uint32_t CardHeight = 768;
 constexpr char DefaultFont[] = "sans-24";
 constexpr char Usage[] = "usage: fontview [name] | --card | --check PATH\n";
 constexpr char Help[] =
@@ -51,7 +52,6 @@ constexpr char CardMissingFont[] = "sans-24";
 constexpr uint32_t PageBackground = 0x101820;
 constexpr uint32_t PageText = 0xE8E8E8;
 constexpr uint32_t PageDim = 0x8890A0;
-constexpr int32_t PageColumns = 16;
 constexpr int32_t PageCellWidth = 64;
 constexpr int32_t PageHeaderHeight = 40;
 constexpr int32_t PageCellPadding = 8;
@@ -99,16 +99,16 @@ void Encode(uint32_t code_point, char* out)
     *out = '\0';
 }
 
-bool OpenDisplay(Display* display)
+bool OpenDisplay(Display* display, bool card)
 {
     const Status opened = display->Open();
     if (opened == Status::Ok)
     {
-        if (display->Width() == ScreenWidth && display->Height() == ScreenHeight)
+        if (!card || (display->Width() == CardWidth && display->Height() == CardHeight))
         {
             return true;
         }
-        puts("fontview: unsupported screen");
+        puts("fontview: the card needs a 1024x768 screen");
         display->Close();
         return false;
     }
@@ -224,7 +224,7 @@ bool LoadFont(Font* font, const char* name)
 void DrawCardLines(Surface* screen, const Font* fonts, uint32_t background, uint32_t text,
                    int32_t top)
 {
-    screen->FillRectangle(0, top, ScreenWidth, CardSplit, background);
+    screen->FillRectangle(0, top, CardWidth, CardSplit, background);
     int32_t y = top + CardTop;
     for (uint32_t index = 0; index < CardFontCount; ++index)
     {
@@ -249,7 +249,7 @@ int Card()
         return 1;
     }
     Display display;
-    if (!OpenDisplay(&display))
+    if (!OpenDisplay(&display, true))
     {
         return 1;
     }
@@ -274,7 +274,7 @@ int Card()
 }
 
 void DrawPage(Surface* screen, const Font* font, const Font* console, const char* name,
-              uint32_t page, uint32_t pages, uint32_t per_page)
+              uint32_t page, uint32_t pages, uint32_t per_page, uint32_t columns)
 {
     screen->Fill(PageBackground);
     const uint32_t count = font->View().GlyphCount();
@@ -289,8 +289,8 @@ void DrawPage(Surface* screen, const Font* font, const Font* console, const char
     for (uint32_t index = first; index < last; ++index)
     {
         const uint32_t slot = index - first;
-        const int32_t x = static_cast<int32_t>(slot % PageColumns) * PageCellWidth;
-        const int32_t y = PageHeaderHeight + static_cast<int32_t>(slot / PageColumns) * cell_height;
+        const int32_t x = static_cast<int32_t>(slot % columns) * PageCellWidth;
+        const int32_t y = PageHeaderHeight + static_cast<int32_t>(slot / columns) * cell_height;
         const uint32_t code_point =
             index == 0 ? MissingGlyph : font->View().GlyphAt(index).code_point;
         char text[5];
@@ -311,15 +311,17 @@ int Pages(const char* name)
     Font console_storage;
     const Font* console = FeatherOS::Graphics::LoadFontOrConsole("mono-16", &console_storage);
     Display display;
-    if (!OpenDisplay(&display))
+    if (!OpenDisplay(&display, false))
     {
         return 1;
     }
     InstallHandler();
+    const int32_t fitting_columns = display.Width() / PageCellWidth;
+    const uint32_t columns = fitting_columns > 0 ? static_cast<uint32_t>(fitting_columns) : 1;
     const int32_t cell_height = font.LineHeight() + 2 * PageCellPadding;
-    int32_t rows = (static_cast<int32_t>(ScreenHeight) - PageHeaderHeight) / cell_height;
+    int32_t rows = (display.Height() - PageHeaderHeight) / cell_height;
     rows = rows > 0 ? rows : 1;
-    const uint32_t per_page = static_cast<uint32_t>(rows) * PageColumns;
+    const uint32_t per_page = static_cast<uint32_t>(rows) * columns;
     const uint32_t count = font.View().GlyphCount();
     const uint32_t pages = (count + per_page - 1) / per_page;
     uint32_t page = 0;
@@ -327,7 +329,7 @@ int Pages(const char* name)
     bool running = true;
     while (running && ok)
     {
-        DrawPage(display.Screen(), &font, console, name, page, pages, per_page);
+        DrawPage(display.Screen(), &font, console, name, page, pages, per_page, columns);
         ok = PresentAll(&display);
         const Key key = ok ? WaitKey(&display) : Key::Quit;
         if (key == Key::Quit)
