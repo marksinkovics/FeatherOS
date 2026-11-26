@@ -105,6 +105,8 @@ void DeliverTcp(const Endpoint& source, const Endpoint& destination, const TcpSe
 // closes with SyscallErrorNetworkDown, sending nothing more, and queued resets are dropped.
 void DropExternalConnections();
 
+// For a neighbor that just answered: the TCP task sends what waited for it.
+void WakeTcp();
 // Starts the task that sends TCP segments and runs TCP timers.
 bool StartTcp();
 // One round of that task's work at now, in milliseconds: sends every segment that is due and

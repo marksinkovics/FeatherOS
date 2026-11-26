@@ -23,6 +23,7 @@ namespace
 
 constexpr uint32_t ResolveAttempts = 3;
 constexpr uint64_t NeighborLifetimeSeconds = 300;
+constexpr uint64_t RequestQuietSeconds = 1;
 
 // Unconfigured, 0.0.0.0, until DHCP or the user sets it.
 constinit Sync::SpinLock configuration_lock;
@@ -111,6 +112,19 @@ uint64_t RunReceiveTask(void*)
         {
             HandleFrame(received_frame, length);
         }
+    }
+}
+
+void SendResolutionRequest(const IpAddress& address)
+{
+    if (address.version == IpVersion::V4)
+    {
+        constexpr MacAddress Unknown = {};
+        SendArp(ArpRequest, BroadcastMac, Unknown, ToIpv4(address));
+    }
+    else
+    {
+        SolicitNeighbor(address);
     }
 }
 
@@ -242,15 +256,7 @@ bool Resolve(const IpAddress& address, MacAddress* mac)
                 return true;
             }
         }
-        if (address.version == IpVersion::V4)
-        {
-            constexpr MacAddress Unknown = {};
-            SendArp(ArpRequest, BroadcastMac, Unknown, ToIpv4(address));
-        }
-        else
-        {
-            SolicitNeighbor(address);
-        }
+        SendResolutionRequest(address);
 
         const uint64_t deadline = Time::TickCount() + Time::TicksPerSecond();
         Sync::SpinLockGuard guard(neighbor_lock);
@@ -266,14 +272,47 @@ bool Resolve(const IpAddress& address, MacAddress* mac)
     return false;
 }
 
+bool ResolveWithoutWaiting(const IpAddress& address, MacAddress* mac)
+{
+    if (!up || mac == nullptr || address.version == IpVersion::None || !LinkIsUp())
+    {
+        return false;
+    }
+    {
+        Sync::SpinLockGuard guard(neighbor_lock);
+        const uint64_t now = Time::TickCount();
+        if (neighbor_cache.Lookup(address, now, mac))
+        {
+            return true;
+        }
+        if (!neighbor_cache.ClaimRequest(address, now,
+                                         RequestQuietSeconds * Time::TicksPerSecond()))
+        {
+            return false;
+        }
+    }
+    SendResolutionRequest(address);
+    return false;
+}
+
 void LearnNeighbor(const IpAddress& address, const MacAddress& mac, bool learn_new)
 {
-    Sync::SpinLockGuard guard(neighbor_lock);
-    const uint64_t now = Time::TickCount();
-    if (learn_new || neighbor_cache.Contains(address, now))
+    bool added = false;
     {
-        neighbor_cache.Insert(address, mac, now + NeighborLifetimeSeconds * Time::TicksPerSecond());
-        Scheduler::WakeAll(neighbor_waiters);
+        Sync::SpinLockGuard guard(neighbor_lock);
+        const uint64_t now = Time::TickCount();
+        const bool known = neighbor_cache.Contains(address, now);
+        if (learn_new || known)
+        {
+            neighbor_cache.Insert(address, mac,
+                                  now + NeighborLifetimeSeconds * Time::TicksPerSecond());
+            Scheduler::WakeAll(neighbor_waiters);
+            added = !known;
+        }
+    }
+    if (added)
+    {
+        Sockets::WakeTcp();
     }
 }
 

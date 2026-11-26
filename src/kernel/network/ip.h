@@ -19,6 +19,9 @@ enum class SendStatus : uint8_t
     NetworkDown,
     // The next hop did not answer address resolution.
     HostUnreachable,
+    // Only without waiting: the next hop is not in the neighbor cache. A request for it went out
+    // or went out recently, and the packet was dropped.
+    NotResolved,
     TooLong,
     // Every transmit buffer is in use.
     NoBuffers,
@@ -26,14 +29,22 @@ enum class SendStatus : uint8_t
 
 constexpr size_t NoChecksum = SIZE_MAX;
 
+enum class ResolveMode : uint8_t
+{
+    // Wait up to a few seconds for the next hop's answer, then give up with HostUnreachable.
+    Wait,
+    // Never sleep: an unresolved next hop gives NotResolved at once.
+    DoNotWait,
+};
+
 // Sends payload from the source address that suits the destination, or from the destination
 // itself for loopback, in which case the packet is handled at once without reaching the device.
 // Off the local network it goes through the gateway or router. With a checksum_offset, the
 // 16-bit field there receives the checksum over the payload and the pseudo-header of the chosen
-// source, as UDP, TCP and ICMPv6 need. Resolving the next hop can wait a few seconds, so the
-// receive task never sends through here.
+// source, as UDP, TCP and ICMPv6 need. Resolving the next hop with ResolveMode::Wait can sleep a
+// few seconds, so the receive task never sends through here and the TCP task uses DoNotWait.
 SendStatus SendIp(const IpAddress& destination, uint8_t protocol, uint8_t* payload, size_t length,
-                  size_t checksum_offset = NoChecksum);
+                  size_t checksum_offset = NoChecksum, ResolveMode resolve = ResolveMode::Wait);
 // One of our addresses, or a loopback one.
 bool IsLocalAddress(const IpAddress& address);
 // The address SendIp sends from to destination; unspecified when there is none, such as before

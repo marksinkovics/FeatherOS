@@ -132,4 +132,5 @@ One row per committed step (used by the global `autopilot` skill since 2026-11-2
 | c407b29 | Review D4 TCP closed-window ACK, probe limit, SYN by state, IPv4 sources, DNS deadline (R5-02..R5-06) | - | sonnet (high) | 0 | 5/5 | | 1.5M wtok: agents sonnet 1.1M; coord opus 416.5k |
 | 4467b38 | Review E1 pty slave holds and revoke (R6-01) | review-A1.md (extended) | sonnet (high) | 1 | 2/2 | | 7.0M wtok: agents <synthetic> 0, opus 263.0k, sonnet 1.4M; coord <synthetic> 0, opus 5.3M |
 | 1a3c924 | Review E2 ELF segments outside the thread stack regions (R6-02) | - | sonnet (high) | 0 | 2/2 | | 1.2M wtok: agents sonnet 918.1k; coord opus 237.2k |
-| E3 | Review E3 counted st_ino and zeroed entry registers (R6-03, R6-04) | - | sonnet (high) | 0 | 4/6 | | 1.5M wtok: agents sonnet 1.4M; coord opus 185.7k |
+| 79f71f4 | Review E3 counted st_ino and zeroed entry registers (R6-03, R6-04) | - | sonnet (high) | 0 | 4/6 | | 1.5M wtok: agents sonnet 1.4M; coord opus 185.7k |
+| E4 | Review E4 TCP sends without waiting for neighbor resolution (R6-05) | - | sonnet (high) | 0 | 2/2 | | 1.5M wtok: agents sonnet 803.8k; coord opus 701.8k |

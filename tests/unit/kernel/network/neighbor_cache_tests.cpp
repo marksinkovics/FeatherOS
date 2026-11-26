@@ -93,3 +93,40 @@ TEST_CASE("clearing the neighbor cache forgets every entry")
     REQUIRE(cache.Lookup(gateway, 0, &mac));
     REQUIRE(mac == HostMac(4));
 }
+
+TEST_CASE("a resolution request for one address is allowed once per quiet period", "[R6-05]")
+{
+    NeighborCache cache;
+    const IpAddress host = MakeIpAddress(MakeIpv4(10, 0, 2, 40));
+    REQUIRE(cache.ClaimRequest(host, 1000, 100));
+    REQUIRE_FALSE(cache.ClaimRequest(host, 1000, 100));
+    REQUIRE_FALSE(cache.ClaimRequest(host, 1099, 100));
+    REQUIRE(cache.ClaimRequest(host, 1100, 100));
+    REQUIRE_FALSE(cache.ClaimRequest(host, 1150, 100));
+
+    const IpAddress other = Ipv6Host(7);
+    REQUIRE(cache.ClaimRequest(other, 1150, 100));
+    REQUIRE_FALSE(cache.ClaimRequest(other, 1160, 100));
+}
+
+TEST_CASE("only a bounded number of addresses can have a request in flight", "[R6-05]")
+{
+    NeighborCache cache;
+    for (size_t index = 0; index < NeighborCache::RequestCapacity; ++index)
+    {
+        REQUIRE(cache.ClaimRequest(MakeIpAddress(MakeIpv4(10, 0, 3, static_cast<uint8_t>(index))),
+                                   500, 100));
+    }
+    const IpAddress spoofed = MakeIpAddress(MakeIpv4(10, 0, 3, 200));
+    REQUIRE_FALSE(cache.ClaimRequest(spoofed, 550, 100));
+    // Every slot goes quiet at 600, and the next round is bounded the same way.
+    for (size_t index = 0; index < NeighborCache::RequestCapacity; ++index)
+    {
+        REQUIRE(cache.ClaimRequest(MakeIpAddress(MakeIpv4(10, 0, 4, static_cast<uint8_t>(index))),
+                                   600, 100));
+    }
+    REQUIRE_FALSE(cache.ClaimRequest(spoofed, 650, 100));
+
+    cache.Clear();
+    REQUIRE(cache.ClaimRequest(spoofed, 650, 100));
+}

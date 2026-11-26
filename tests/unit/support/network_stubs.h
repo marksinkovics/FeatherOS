@@ -20,6 +20,7 @@ struct SentPacket
     uint8_t protocol;
     std::vector<uint8_t> payload;
     size_t checksum_offset;
+    FeatherOS::Network::ResolveMode resolve;
 };
 
 extern std::vector<SentPacket> sent;
@@ -28,6 +29,10 @@ extern FeatherOS::Network::IpAddress local_address;
 // What SourceAddressFor picks for IPv6.
 extern FeatherOS::Network::IpAddress local_ipv6_address;
 extern bool link_up;
+// Sends that waited for an unresolved neighbor: status NotResolved stands for one, and a send
+// that is allowed to wait for it counts here and gives HostUnreachable, as the real one does after
+// its seconds of sleeping.
+extern int blocked_sends;
 
 void Reset();
 
