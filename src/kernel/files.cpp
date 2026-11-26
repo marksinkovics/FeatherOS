@@ -235,7 +235,7 @@ void RevokeLocked(OpenFile* file) REQUIRES(table_lock)
     case Kind::Terminal:
         if (file->pair != nullptr)
         {
-            PseudoTerminals::RevokeSlave(file->pair, file->references > 1);
+            PseudoTerminals::RevokeSlave(file->pair);
         }
         break;
     default:
@@ -298,8 +298,8 @@ OpenFile* DetachSlotLocked(Slot* slot) REQUIRES(table_lock)
     OpenFile* const file = slot->file;
     slot->file = nullptr;
     slot->close_on_exec = false;
-    // The console is shared by every table without being counted.
-    // A slave counts its closed descriptors even with no hold left to revoke.
+    // The console is shared by every table without being counted. A slave file counts its closed
+    // descriptors even with no hold left to revoke.
     if (file != &console && --file->descriptors == 0 &&
         (file->references > 1 || (file->kind == Kind::Terminal && file->pair != nullptr)))
     {
@@ -873,7 +873,7 @@ uint64_t OpenDeviceLocked(Table* table, uint64_t flags, uint32_t node,
         }
         else
         {
-            PseudoTerminals::RevokeSlave(pair, false);
+            PseudoTerminals::RevokeSlave(pair);
             PseudoTerminals::CloseSlave(pair);
         }
     }

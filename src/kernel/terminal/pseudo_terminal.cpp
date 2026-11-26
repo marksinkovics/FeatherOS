@@ -237,13 +237,15 @@ void RevokeMaster(Pair* pair)
     pair->terminal.RevokeRoomWaits();
 }
 
-void RevokeSlave(Pair* pair, bool held)
+// A held call may wait on an earlier slave file, so the last close revokes even when this file has
+// no hold; with no waiter the revoke does nothing, and the next slave open clears it.
+void RevokeSlave(Pair* pair)
 {
     Pipes::Pipe* output = nullptr;
     {
         Sync::SpinLockGuard guard(pairs_lock);
         --pair->live_slaves;
-        if (held && pair->live_slaves == 0)
+        if (pair->live_slaves == 0)
         {
             output = pair->output;
         }

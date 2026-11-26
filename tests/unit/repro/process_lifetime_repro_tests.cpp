@@ -680,3 +680,26 @@ TEST_CASE("R6-01 a slave opened again after a revoke can wait for room", "[R6-01
     TestScheduler::on_wait = [&] { interrupt_now = true; };
     REQUIRE(terminal->Write("y", 1) == User::SyscallErrorInterrupted);
 }
+
+TEST_CASE("R6-01 closing every slave descriptor, the held file's first, fails a blocked write",
+          "[R6-01]")
+{
+    const OtherThread other_thread;
+    PseudoTerminal pty;
+    pty.OpenSlave();
+    const uint64_t first = pty.slave;
+    FeatherOS::Terminals::Terminal* terminal = nullptr;
+    Files::FileHold hold;
+    REQUIRE(Files::FindTerminal(&pty.descriptors.table, first, &terminal, &hold) == 0);
+    FillSlaveOutput(terminal);
+
+    // Without the revoke the write waits again, and the second step interrupts it.
+    OnWaits(
+        [&] {
+            pty.OpenSlave();
+            Files::Close(&pty.descriptors.table, first);
+            Files::Close(&pty.descriptors.table, pty.slave);
+        },
+        [&] { interrupt_now = true; });
+    REQUIRE(terminal->Write("y", 1) == User::SyscallErrorBadDescriptor);
+}
