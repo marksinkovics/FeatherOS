@@ -59,7 +59,8 @@ struct GeneratedText
     char text[Procfs::MaximumFileSize];
 };
 
-// Archive and generated files are bytes in memory; their node ID is the address.
+// Archive and generated files are bytes in memory; their node ID is the address, which is never
+// shown to user space: stat and directory listings take the node's payload or the archive offset.
 uint64_t MemoryId(const void* data)
 {
     return reinterpret_cast<uintptr_t>(data);
@@ -100,7 +101,7 @@ public:
         {
             return false;
         }
-        *node = {MemoryId(file.data), 0};
+        *node = {MemoryId(file.data), file.serial};
         *size = file.size;
         return true;
     }
@@ -117,13 +118,13 @@ public:
         {
             return false;
         }
-        *info = MakeInfo(MemoryId(file.data), ReadOnlyFileMode, file.size);
+        *info = MakeInfo(file.serial, ReadOnlyFileMode, file.size);
         return true;
     }
 
     bool StatNode(const Node& node, FileInfo* info) override
     {
-        *info = MakeInfo(node.id, ReadOnlyFileMode, 0);
+        *info = MakeInfo(node.payload, ReadOnlyFileMode, 0);
         return true;
     }
 
@@ -141,7 +142,7 @@ public:
             return false;
         }
         entry->type = User::ModeRegular;
-        entry->node = MemoryId(file.data);
+        entry->node = file.serial;
         entry->size = file.size;
         return true;
     }

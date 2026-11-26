@@ -2,16 +2,166 @@
 #include "process.h"
 #include "syscall.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 // These checks call the kernel directly, since they test the exact errors it returns.
 using namespace FeatherOS::User;
+
+// What the signal violations do to a handler's frame, and the code a doctored frame resumes at.
+// The offsets are asserted next to each SignalFrame in the kernel's exceptions.cpp.
+namespace
+{
+
+enum class FrameDoctor : int
+{
+    None,
+    KernelProgramCounter,
+    PrivilegedFlags,
+    ZeroCheck,
+};
+
+FrameDoctor frame_doctor = FrameDoctor::None;
+alignas(16) uint8_t landing_stack[4096];
+
+#if defined(__x86_64__)
+constexpr size_t ProgramCounterOffset = 144;
+constexpr size_t FlagsOffset = 152;
+constexpr size_t StackPointerOffset = 160;
+// Bytes of the frame the kernel never fills from registers: padding before the FXSAVE area, and
+// the FXSAVE bytes software may use.
+constexpr size_t GapOffsets[] = {168, 640};
+constexpr size_t GapSizes[] = {8, 48};
+int doctored_frames = 0;
+#elif defined(__aarch64__)
+constexpr size_t StackPointerOffset = 264;
+constexpr size_t ProgramCounterOffset = 272;
+constexpr size_t FlagsOffset = 280;
+#endif
+
+void StoreFrame(uint8_t* frame, size_t offset, uint64_t value)
+{
+    memcpy(frame + offset, &value, sizeof(value));
+}
+
+} // namespace
+
+extern "C"
+{
+    void hardening_doctor_restorer();
+    void hardening_landing();
+    [[gnu::used]] void hardening_doctor_frame(uint8_t* frame);
+    [[gnu::used, noreturn]] void hardening_check_landing(uint64_t state);
+}
+
+#if defined(__x86_64__)
+// The handler's ret popped the frame's return address, so the frame starts 8 bytes below rsp.
+asm(".text\n"
+    ".global hardening_doctor_restorer\n"
+    ".type hardening_doctor_restorer, @function\n"
+    "hardening_doctor_restorer:\n\t"
+    "lea -8(%rsp), %rdi\n\t"
+    "call hardening_doctor_frame\n\t"
+    "mov $34, %eax\n\t"
+    "int $0x80\n\t"
+    "ud2\n"
+    ".size hardening_doctor_restorer, . - hardening_doctor_restorer\n"
+    ".global hardening_landing\n"
+    ".type hardening_landing, @function\n"
+    "hardening_landing:\n\t"
+    "pushfq\n\t"
+    "pop %rdi\n\t"
+    "and $-16, %rsp\n\t"
+    "call hardening_check_landing\n\t"
+    "ud2\n"
+    ".size hardening_landing, . - hardening_landing\n");
+#elif defined(__aarch64__)
+asm(".text\n"
+    ".global hardening_doctor_restorer\n"
+    ".type hardening_doctor_restorer, %function\n"
+    "hardening_doctor_restorer:\n\t"
+    "mov x0, sp\n\t"
+    "bl hardening_doctor_frame\n\t"
+    "mov x8, #34\n\t"
+    "svc #0\n\t"
+    "brk #0\n"
+    ".size hardening_doctor_restorer, . - hardening_doctor_restorer\n"
+    ".global hardening_landing\n"
+    ".type hardening_landing, %function\n"
+    "hardening_landing:\n\t"
+    "mrs x0, nzcv\n\t"
+    "bl hardening_check_landing\n\t"
+    "brk #0\n"
+    ".size hardening_landing, . - hardening_landing\n");
+#endif
+
+extern "C" void hardening_doctor_frame(uint8_t* frame)
+{
+    switch (frame_doctor)
+    {
+    case FrameDoctor::KernelProgramCounter:
+        StoreFrame(frame, ProgramCounterOffset, 0x0000800000000000);
+        break;
+    case FrameDoctor::PrivilegedFlags:
+        StoreFrame(frame, ProgramCounterOffset, reinterpret_cast<uint64_t>(&hardening_landing));
+        StoreFrame(frame, StackPointerOffset,
+                   reinterpret_cast<uint64_t>(landing_stack + sizeof(landing_stack)));
+#if defined(__x86_64__)
+        // IOPL 3, NT, TF and AC set, IF clear, CF set.
+        StoreFrame(frame, FlagsOffset, 0x3000 | (1U << 14) | (1U << 8) | (1U << 18) | 1);
+#elif defined(__aarch64__)
+        // NZCV, DAIF and M = EL1h.
+        StoreFrame(frame, FlagsOffset, 0xF00003C5);
+#endif
+        break;
+    case FrameDoctor::ZeroCheck:
+#if defined(__x86_64__)
+        if (doctored_frames++ == 0)
+        {
+            for (size_t gap = 0; gap < 2; ++gap)
+            {
+                memset(frame + GapOffsets[gap], 0xA5, GapSizes[gap]);
+            }
+            break;
+        }
+        for (size_t gap = 0; gap < 2; ++gap)
+        {
+            for (size_t index = 0; index < GapSizes[gap]; ++index)
+            {
+                if (frame[GapOffsets[gap] + index] != 0)
+                {
+                    exit(1);
+                }
+            }
+        }
+        exit(0);
+#endif
+        break;
+    case FrameDoctor::None:
+        break;
+    }
+}
+
+// Reached through a sigreturn the kernel had to sanitise: IF, IOPL, NT, TF and AC must be as
+// the kernel set them (x86-64: IF on, the rest off, CF as the frame had it), or NZCV as the frame
+// had it.
+extern "C" void hardening_check_landing(uint64_t state)
+{
+#if defined(__x86_64__)
+    constexpr uint64_t Forbidden = 0x3000 | (1U << 14) | (1U << 8) | (1U << 18);
+    exit((state & Forbidden) == 0 && (state & (1U << 9)) != 0 && (state & 1) != 0 ? 0 : 1);
+#elif defined(__aarch64__)
+    exit((state & 0xF0000000) == 0xF0000000 ? 0 : 1);
+#endif
+}
 
 namespace
 {
@@ -32,6 +182,20 @@ void Check(bool passed, const char* name)
         exit(1);
     }
     ++passed_checks;
+}
+
+bool ChildExitedCleanly(const char* command_line)
+{
+    const uint64_t child = Spawn(command_line);
+    uint64_t status = 1;
+    return !IsSyscallError(child) && !IsSyscallError(Wait(child, &status)) && status == 0;
+}
+
+bool ChildEndedWith(const char* command_line, uint64_t expected)
+{
+    const uint64_t child = Spawn(command_line);
+    uint64_t status = 0;
+    return !IsSyscallError(child) && !IsSyscallError(Wait(child, &status)) && status == expected;
 }
 
 bool ChildTerminated(const char* command_line)
@@ -179,6 +343,340 @@ void* ReadSharedPage(void*)
     }
 }
 
+// Syscall copies racing another thread that unmaps the pages they touch: each copy either
+// completes or fails with EFAULT, and the kernel never faults. The reader never touches the
+// pages itself; only the kernel does.
+constexpr size_t CopySize = 512;
+uintptr_t copy_target = 0;
+int copy_stop = 0;
+unsigned long copy_progress = 0;
+unsigned long copy_bad = 0;
+int copy_zero = -1;
+int copy_null = -1;
+
+bool CopyOutcomeAllowed(ssize_t result)
+{
+    return result == static_cast<ssize_t>(CopySize) || (result == -1 && errno == EFAULT);
+}
+
+void* HeapCopyReader(void*)
+{
+    while (__atomic_load_n(&copy_stop, __ATOMIC_ACQUIRE) == 0)
+    {
+        const uintptr_t base = __atomic_load_n(&copy_target, __ATOMIC_ACQUIRE);
+        if (base == 0)
+        {
+            continue;
+        }
+        // The second pair starts in the page below, which stays mapped, and ends in the one that
+        // comes and goes.
+        const uintptr_t addresses[] = {base + 1024, base - 256};
+        for (const uintptr_t address : addresses)
+        {
+            auto* buffer = reinterpret_cast<void*>(address);
+            if (!CopyOutcomeAllowed(read(copy_zero, buffer, CopySize)) ||
+                !CopyOutcomeAllowed(write(copy_null, buffer, CopySize)))
+            {
+                __atomic_fetch_add(&copy_bad, 1, __ATOMIC_RELAXED);
+            }
+        }
+        __atomic_fetch_add(&copy_progress, 1, __ATOMIC_RELAXED);
+    }
+    return nullptr;
+}
+
+void* StackCopyReader(void*)
+{
+    while (__atomic_load_n(&copy_stop, __ATOMIC_ACQUIRE) == 0)
+    {
+        auto* buffer =
+            reinterpret_cast<const void*>(__atomic_load_n(&copy_target, __ATOMIC_ACQUIRE));
+        if (!CopyOutcomeAllowed(write(copy_null, buffer, CopySize)))
+        {
+            __atomic_fetch_add(&copy_bad, 1, __ATOMIC_RELAXED);
+        }
+        __atomic_fetch_add(&copy_progress, 1, __ATOMIC_RELAXED);
+    }
+    return nullptr;
+}
+
+uint64_t MonotonicMilliseconds()
+{
+    timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return static_cast<uint64_t>(now.tv_sec) * 1000 + static_cast<uint64_t>(now.tv_nsec) / 1000000;
+}
+
+bool StartCopyReader(void* (*reader)(void*), pthread_t* thread)
+{
+    copy_zero = open("/dev/zero", O_RDONLY);
+    copy_null = open("/dev/null", O_WRONLY);
+    return copy_zero >= 0 && copy_null >= 0 &&
+           pthread_create(thread, nullptr, reader, nullptr) == 0;
+}
+
+bool FinishCopyReader(pthread_t thread)
+{
+    __atomic_store_n(&copy_stop, 1, __ATOMIC_RELEASE);
+    pthread_join(thread, nullptr);
+    return __atomic_load_n(&copy_bad, __ATOMIC_RELAXED) == 0 &&
+           __atomic_load_n(&copy_progress, __ATOMIC_RELAXED) > 0;
+}
+
+bool CopiesRacingHeapShrink()
+{
+    pthread_t reader;
+    // Thread creation, and anything else that may allocate, comes before the break is moved.
+    if (!StartCopyReader(HeapCopyReader, &reader) || sbrk(4096) == reinterpret_cast<void*>(-1))
+    {
+        return false;
+    }
+    const uintptr_t top = reinterpret_cast<uintptr_t>(sbrk(0));
+    const uintptr_t padding = (0 - top) & 4095;
+    if (padding != 0 && sbrk(static_cast<intptr_t>(padding)) == reinterpret_cast<void*>(-1))
+    {
+        return false;
+    }
+    __atomic_store_n(&copy_target, reinterpret_cast<uintptr_t>(sbrk(0)), __ATOMIC_RELEASE);
+    bool moved = true;
+    const uint64_t start = MonotonicMilliseconds();
+    for (int round = 0; round < 2000 && moved; ++round)
+    {
+        moved =
+            sbrk(4096) != reinterpret_cast<void*>(-1) && sbrk(-4096) != reinterpret_cast<void*>(-1);
+        if (round % 16 == 0 && MonotonicMilliseconds() - start > 3000)
+        {
+            break;
+        }
+    }
+    return FinishCopyReader(reader) && moved;
+}
+
+void* PublishStackBuffer(void*)
+{
+    volatile char local[CopySize];
+    for (volatile char& byte : local)
+    {
+        byte = 1;
+    }
+    __atomic_store_n(&copy_target, reinterpret_cast<uintptr_t>(&local[0]), __ATOMIC_RELEASE);
+    // Gives the reader time to be in the middle of a copy when the thread ends.
+    const unsigned long seen = __atomic_load_n(&copy_progress, __ATOMIC_RELAXED);
+    for (int spin = 0; spin < 200000 && __atomic_load_n(&copy_progress, __ATOMIC_RELAXED) == seen;
+         ++spin)
+    {
+    }
+    return nullptr;
+}
+
+bool CopiesRacingStackRelease()
+{
+    pthread_t reader;
+    if (!StartCopyReader(StackCopyReader, &reader))
+    {
+        return false;
+    }
+    bool joined = true;
+    for (int round = 0; round < 200 && joined; ++round)
+    {
+        pthread_t thread;
+        joined = pthread_create(&thread, nullptr, PublishStackBuffer, nullptr) == 0 &&
+                 pthread_join(thread, nullptr) == 0;
+    }
+    return FinishCopyReader(reader) && joined;
+}
+
+// Large stack buffers the program has not touched yet, passed to calls that check them before
+// copying: the stack grows for them as it does for the program's own accesses.
+constexpr size_t StackBufferSize = 16384;
+
+[[gnu::noinline]] bool UntouchedStackBuffers()
+{
+    char in[StackBufferSize];
+    char out[StackBufferSize];
+    const int zero = open("/dev/zero", O_RDONLY);
+    const int null = open("/dev/null", O_WRONLY);
+    const bool copied = zero >= 0 && null >= 0 &&
+                        read(zero, in, sizeof(in)) == static_cast<ssize_t>(sizeof(in)) &&
+                        write(null, out, sizeof(out)) == static_cast<ssize_t>(sizeof(out)) &&
+                        in[0] == 0 && in[sizeof(in) - 1] == 0;
+    close(zero);
+    close(null);
+    return copied;
+}
+
+// Walks down the stack a page at a time with one-byte reads: each page of the stack maps, and the
+// walk ends in EFAULT at the stack's guard page, within the 63 pages the stack may have.
+bool StackLimitHolds()
+{
+    const int zero = open("/dev/zero", O_RDONLY);
+    volatile char marker = 0;
+    auto page = reinterpret_cast<uintptr_t>(&marker) & ~static_cast<uintptr_t>(4095);
+    int pages = 0;
+    bool stopped = false;
+    while (zero >= 0 && !stopped && pages <= 64)
+    {
+        stopped = read(zero, reinterpret_cast<void*>(page), 1) != 1;
+        pages += stopped ? 0 : 1;
+        page -= 4096;
+    }
+    const bool refused = stopped && errno == EFAULT;
+    close(zero);
+    return refused && pages >= 32 && pages <= 63;
+}
+
+void* UntouchedStackBuffersInThread(void*)
+{
+    return UntouchedStackBuffers() ? reinterpret_cast<void*>(1) : nullptr;
+}
+
+bool StackBuffersGrowTheStack()
+{
+    void* thread_result = nullptr;
+    pthread_t thread;
+    return UntouchedStackBuffers() &&
+           pthread_create(&thread, nullptr, UntouchedStackBuffersInThread, nullptr) == 0 &&
+           pthread_join(thread, &thread_result) == 0 && thread_result != nullptr &&
+           StackLimitHolds();
+}
+
+// Two threads of one process wait for the same child: one reaps it, the other must get ECHILD,
+// not a stale answer from a record the first freed.
+uint64_t waiter_child = 0;
+
+void* WaitForChild(void*)
+{
+    uint64_t status = 0;
+    return reinterpret_cast<void*>(Wait(waiter_child, &status));
+}
+
+bool TwoWaitersOneChild()
+{
+    waiter_child = Spawn("sleep 0.3");
+    pthread_t waiters[2];
+    void* results[2] = {};
+    if (IsSyscallError(waiter_child) ||
+        pthread_create(&waiters[0], nullptr, WaitForChild, nullptr) != 0 ||
+        pthread_create(&waiters[1], nullptr, WaitForChild, nullptr) != 0 ||
+        pthread_join(waiters[0], &results[0]) != 0 || pthread_join(waiters[1], &results[1]) != 0)
+    {
+        return false;
+    }
+    const auto first = reinterpret_cast<uint64_t>(results[0]);
+    const auto second = reinterpret_cast<uint64_t>(results[1]);
+    return (!IsSyscallError(first) && second == SyscallErrorNotChild) ||
+           (!IsSyscallError(second) && first == SyscallErrorNotChild);
+}
+
+// The main thread ends with pthread_exit while two threads run; the process goes on, and one
+// thread joins the other for its value, whether that one still runs when the join starts or
+// ended long before it.
+pthread_t exit_worker;
+uint64_t worker_sleep_ms = 0;
+uint64_t joiner_sleep_ms = 0;
+
+void* ReturnAfterSleep(void*)
+{
+    if (worker_sleep_ms != 0)
+    {
+        Sleep(worker_sleep_ms);
+    }
+    return reinterpret_cast<void*>(42);
+}
+
+void* JoinWorker(void*)
+{
+    if (joiner_sleep_ms != 0)
+    {
+        Sleep(joiner_sleep_ms);
+    }
+    void* value = nullptr;
+    const int joined = pthread_join(exit_worker, &value);
+    exit(joined == 0 && value == reinterpret_cast<void*>(42) ? 0 : 3);
+}
+
+[[noreturn]] void MainThreadExitsFirst(uint64_t worker_ms, uint64_t joiner_ms)
+{
+    worker_sleep_ms = worker_ms;
+    joiner_sleep_ms = joiner_ms;
+    pthread_t joiner;
+    if (pthread_create(&exit_worker, nullptr, ReturnAfterSleep, nullptr) != 0 ||
+        pthread_create(&joiner, nullptr, JoinWorker, nullptr) != 0)
+    {
+        exit(2);
+    }
+    pthread_exit(nullptr);
+}
+
+void DoctoredHandler(int) {}
+
+// Handler for the doctored-frame modes; the restorer is the one that edits the frame.
+void RaiseWithDoctoredRestorer(FrameDoctor doctor, uint64_t mask = 0)
+{
+    frame_doctor = doctor;
+    const SignalAction action = {reinterpret_cast<uint64_t>(&DoctoredHandler), mask, 0,
+                                 reinterpret_cast<uint64_t>(&hardening_doctor_restorer)};
+    if (Syscall(SyscallNumber::SignalAction, SignalUser1, reinterpret_cast<uint64_t>(&action)) != 0)
+    {
+        exit(2);
+    }
+    kill(getpid(), SIGUSR1);
+}
+
+#if defined(__x86_64__)
+// Raises a second signal that stays blocked until the first handler's frame is restored.
+void RaisingHandler(int)
+{
+    kill(getpid(), SIGUSR2);
+}
+#endif
+
+void RunSignalViolation(const char* name)
+{
+    if (strcmp(name, "signal-unmapped-handler") == 0)
+    {
+        struct sigaction action = {};
+        action.sa_handler = reinterpret_cast<sighandler_t>(0x00007FFFFFFFF000);
+        sigaction(SIGUSR1, &action, nullptr);
+        kill(getpid(), SIGUSR1);
+    }
+    else if (strcmp(name, "signal-return-kernel-pc") == 0)
+    {
+        RaiseWithDoctoredRestorer(FrameDoctor::KernelProgramCounter);
+    }
+    else if (strcmp(name, "signal-return-flags") == 0)
+    {
+        RaiseWithDoctoredRestorer(FrameDoctor::PrivilegedFlags);
+    }
+#if defined(__x86_64__)
+    else if (strcmp(name, "signal-frame-zeroed") == 0)
+    {
+        frame_doctor = FrameDoctor::ZeroCheck;
+        const uint64_t restorer = reinterpret_cast<uint64_t>(&hardening_doctor_restorer);
+        const SignalAction first = {reinterpret_cast<uint64_t>(&RaisingHandler),
+                                    1ULL << SignalUser2, 0, restorer};
+        const SignalAction second = {reinterpret_cast<uint64_t>(&DoctoredHandler), 0, 0, restorer};
+        if (Syscall(SyscallNumber::SignalAction, SignalUser1, reinterpret_cast<uint64_t>(&first)) !=
+                0 ||
+            Syscall(SyscallNumber::SignalAction, SignalUser2,
+                    reinterpret_cast<uint64_t>(&second)) != 0)
+        {
+            exit(2);
+        }
+        kill(getpid(), SIGUSR1);
+    }
+#elif defined(__aarch64__)
+    else if (strcmp(name, "signal-misaligned-handler") == 0)
+    {
+        struct sigaction action = {};
+        action.sa_handler =
+            reinterpret_cast<sighandler_t>(reinterpret_cast<uintptr_t>(&DoctoredHandler) + 2);
+        sigaction(SIGUSR1, &action, nullptr);
+        kill(getpid(), SIGUSR1);
+    }
+#endif
+}
+
 // write-code writes to this function's own code. GCC 14 at -O2 inlines it into main and drops the
 // copy whose address that takes, so the link fails unless it stays out of line.
 [[noreturn, gnu::noinline]] void RunViolation(const char* name)
@@ -215,6 +713,30 @@ void* ReadSharedPage(void*)
         // Without a shootdown the reader would go on through its stale translation.
         Sleep(500);
     }
+    else if (strcmp(name, "copy-race-heap") == 0)
+    {
+        exit(CopiesRacingHeapShrink() ? 0 : 1);
+    }
+    else if (strcmp(name, "copy-race-stack") == 0)
+    {
+        exit(CopiesRacingStackRelease() ? 0 : 1);
+    }
+    else if (strcmp(name, "stack-buffers") == 0)
+    {
+        exit(StackBuffersGrowTheStack() ? 0 : 1);
+    }
+    else if (strcmp(name, "two-waiters") == 0)
+    {
+        exit(TwoWaitersOneChild() ? 0 : 1);
+    }
+    else if (strcmp(name, "main-thread-exits-running") == 0)
+    {
+        MainThreadExitsFirst(300, 0);
+    }
+    else if (strcmp(name, "main-thread-exits-ended") == 0)
+    {
+        MainThreadExitsFirst(0, 300);
+    }
     else if (strcmp(name, "write-code") == 0)
     {
         *reinterpret_cast<volatile uint8_t*>(&RunViolation) = 0;
@@ -227,7 +749,38 @@ void* ReadSharedPage(void*)
     {
         Syscall(static_cast<SyscallNumber>(99));
     }
+    else
+    {
+        RunSignalViolation(name);
+    }
     exit(0);
+}
+
+// sigaction refuses handlers and restorers outside user space, leaving the old action in place.
+void CheckSignalActions()
+{
+    const uint64_t libc_restorer = reinterpret_cast<uint64_t>(&hardening_doctor_restorer);
+    const uint64_t valid_handler = reinterpret_cast<uint64_t>(&DoctoredHandler);
+    const SignalAction handlers[] = {
+        {0x0000800000000000, 0, 0, libc_restorer},
+        {KernelAddress, 0, 0, libc_restorer},
+        {valid_handler, 0, 0, KernelAddress},
+    };
+    bool refused = true;
+    for (const SignalAction& action : handlers)
+    {
+        refused =
+            refused && Syscall(SyscallNumber::SignalAction, SignalUser1,
+                               reinterpret_cast<uint64_t>(&action)) == SyscallErrorInvalidArgument;
+    }
+    Check(refused, "a signal handler or restorer outside user space");
+    struct sigaction bad = {};
+    bad.sa_handler = reinterpret_cast<sighandler_t>(0x0000800000000000);
+    Check(sigaction(SIGUSR1, &bad, nullptr) == -1 && errno == EINVAL,
+          "libc sigaction with a non-canonical handler");
+    struct sigaction now = {};
+    Check(sigaction(SIGUSR1, nullptr, &now) == 0 && now.sa_handler == SIG_DFL,
+          "the signal action after refusals");
 }
 
 // Zero-length ranges are valid wherever they are, even at address 0.
@@ -270,7 +823,7 @@ void CheckZeroLengthRanges()
 
 constexpr char Help[] =
     "usage: hardening\n"
-    "Runs 67 checks that the kernel rejects bad syscalls, pointers, program files,\n"
+    "Runs 85 checks that the kernel rejects bad syscalls, pointers, program files,\n"
     "and memory violations from user programs.";
 
 int main(int argc, char** argv)
@@ -306,6 +859,10 @@ int main(int argc, char** argv)
           "kernel ThreadJoin value");
     const uint64_t bad_elf = Spawn("badelf");
     Check(IsSyscallError(bad_elf) && bad_elf != SyscallErrorNotFound, "kernel-half ELF");
+    Check(Spawn("stackelf") == SyscallErrorNotExecutable, "an ELF segment in the stack window");
+    Check(ChildExitedCleanly("entryregs"), "a new program starting with no kernel register values");
+    Check(ChildExitedCleanly("entryregs thread"),
+          "a new thread starting with no kernel register values");
     CheckProgramFiles();
     CheckZeroLengthRanges();
 
@@ -313,9 +870,36 @@ int main(int argc, char** argv)
     Check(ChildTerminated("hardening freed-heap"), "using a page the heap returned");
     Check(ChildTerminated("hardening freed-heap-threads"),
           "a thread on another CPU using a page the heap returned");
+    Check(ChildExitedCleanly("hardening copy-race-heap"),
+          "system calls copying through pages another thread's sbrk returns");
+    Check(ChildExitedCleanly("hardening copy-race-stack"),
+          "system calls copying through the stack of a thread being joined");
+    Check(ChildExitedCleanly("hardening stack-buffers"),
+          "system calls on stack buffers the program has not touched, to the stack's limit");
+    Check(ChildExitedCleanly("hardening two-waiters"),
+          "two threads waiting for one child: one reaps it, the other gets ECHILD");
+    Check(ChildExitedCleanly("hardening main-thread-exits-running"),
+          "joining a running thread from another after the main thread called pthread_exit");
+    Check(ChildExitedCleanly("hardening main-thread-exits-ended"),
+          "joining an ended thread from another after the main thread called pthread_exit");
     Check(ChildTerminated("hardening write-code"), "writing code");
     Check(ChildTerminated("hardening kernel-read"), "reading kernel memory");
     Check(ChildTerminated("hardening bad-syscall"), "invalid syscall number");
+    CheckSignalActions();
+    Check(ChildTerminated("hardening signal-unmapped-handler"),
+          "a signal handler at an unmapped address");
+    Check(ChildEndedWith("hardening signal-return-kernel-pc",
+                         ExitStatusSignalBase + SignalSegmentationFault),
+          "a sigreturn frame with a kernel program counter");
+    Check(ChildExitedCleanly("hardening signal-return-flags"),
+          "a sigreturn frame with privileged flags");
+#if defined(__x86_64__)
+    Check(ChildExitedCleanly("hardening signal-frame-zeroed"),
+          "a signal frame with no stale kernel bytes");
+#elif defined(__aarch64__)
+    Check(ChildTerminated("hardening signal-misaligned-handler"),
+          "a signal handler at a misaligned address");
+#endif
 
     constexpr uint64_t ChildLimit = 16;
     uint64_t children[ChildLimit];

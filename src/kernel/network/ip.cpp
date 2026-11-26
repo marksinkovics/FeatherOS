@@ -245,6 +245,10 @@ void HandleIpv4(const Ipv4Packet& packet, const MacAddress* source_mac, const ui
 {
     const InterfaceConfiguration configuration = Configuration();
     const bool configured = configuration.address != 0;
+    if (source_mac != nullptr && IsImpossibleIpv4WireSource(packet.source, configuration.address))
+    {
+        return;
+    }
     const Ipv4Address subnet_broadcast = configuration.address | ~configuration.netmask;
     const bool to_us = (configured && packet.destination == configuration.address) ||
                        (source_mac == nullptr && IsIpv4Loopback(packet.destination));
@@ -349,7 +353,7 @@ void HandleIpv6(const Ipv6Packet& packet, const MacAddress* source_mac, const ui
 }
 
 SendStatus SendIpv4(const IpAddress& destination, uint8_t protocol, uint8_t* payload, size_t length,
-                    size_t checksum_offset)
+                    size_t checksum_offset, ResolveMode resolve)
 {
     if (length > MaximumIpv4Payload)
     {
@@ -375,16 +379,22 @@ SendStatus SendIpv4(const IpAddress& destination, uint8_t protocol, uint8_t* pay
     }
 
     MacAddress next_hop = BroadcastMac;
-    if (target != Ipv4Broadcast && !Resolve(MakeIpAddress(NextHop(target)), &next_hop))
+    if (target != Ipv4Broadcast)
     {
-        return SendStatus::HostUnreachable;
+        const IpAddress hop = MakeIpAddress(NextHop(target));
+        if (resolve == ResolveMode::DoNotWait ? !ResolveWithoutWaiting(hop, &next_hop)
+                                              : !Resolve(hop, &next_hop))
+        {
+            return resolve == ResolveMode::DoNotWait ? SendStatus::NotResolved
+                                                     : SendStatus::HostUnreachable;
+        }
     }
     return SendFrame(next_hop, EtherTypeIpv4, packet, packet_length) ? SendStatus::Sent
                                                                      : SendStatus::NoBuffers;
 }
 
 SendStatus SendIpv6(const IpAddress& destination, uint8_t protocol, uint8_t* payload, size_t length,
-                    size_t checksum_offset)
+                    size_t checksum_offset, ResolveMode resolve)
 {
     if (length > MaximumIpv6Payload)
     {
@@ -422,9 +432,11 @@ SendStatus SendIpv6(const IpAddress& destination, uint8_t protocol, uint8_t* pay
         {
             return SendStatus::NoRoute;
         }
-        if (!Resolve(next_hop, &next_hop_mac))
+        if (resolve == ResolveMode::DoNotWait ? !ResolveWithoutWaiting(next_hop, &next_hop_mac)
+                                              : !Resolve(next_hop, &next_hop_mac))
         {
-            return SendStatus::HostUnreachable;
+            return resolve == ResolveMode::DoNotWait ? SendStatus::NotResolved
+                                                     : SendStatus::HostUnreachable;
         }
     }
     return TransmitIpv6(next_hop_mac, fields) ? SendStatus::Sent : SendStatus::NoBuffers;
@@ -458,7 +470,7 @@ IpAddress SourceAddressFor(const IpAddress& destination)
 }
 
 SendStatus SendIp(const IpAddress& destination, uint8_t protocol, uint8_t* payload, size_t length,
-                  size_t checksum_offset)
+                  size_t checksum_offset, ResolveMode resolve)
 {
     if (!IsUp())
     {
@@ -471,11 +483,11 @@ SendStatus SendIp(const IpAddress& destination, uint8_t protocol, uint8_t* paylo
     }
     if (destination.version == IpVersion::V4)
     {
-        return SendIpv4(destination, protocol, payload, length, checksum_offset);
+        return SendIpv4(destination, protocol, payload, length, checksum_offset, resolve);
     }
     if (destination.version == IpVersion::V6)
     {
-        return SendIpv6(destination, protocol, payload, length, checksum_offset);
+        return SendIpv6(destination, protocol, payload, length, checksum_offset, resolve);
     }
     return SendStatus::NoRoute;
 }

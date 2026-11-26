@@ -338,6 +338,7 @@ _image_inputs() {
         mv "$disk_programs_dir/bin/$program" "$disk_programs_dir/sbin/$program"
     done
     python3 "$SCRIPT_DIR/tools/create_bad_elf.py" --arch "$ARCH" "$system_dir/badelf"
+    python3 "$SCRIPT_DIR/tools/create_bad_elf.py" --arch "$ARCH" --stack-window "$system_dir/stackelf"
     # macOS tar would otherwise add a "._name" AppleDouble entry for each file's metadata.
     export COPYFILE_DISABLE=1
     (cd "$root_dir" && tar -cf "$initramfs_path" -- system etc)

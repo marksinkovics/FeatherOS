@@ -114,3 +114,23 @@ One row per committed step (used by the global `autopilot` skill since 2026-11-2
 | c3a2c2e | M16 D2 timer first, controllers probed and waited for before the root | M16.md (opus) | sonnet (high) | 0 | 3/4 (I21 by T35, I19 by T32, I23 MayWait by T35; I23 call site not caught) | | 1.6M wtok: agents sonnet 1.4M; coord opus 144.2k |
 | 0c7b0b7 | M16 D3 DISK_BUS, 4K root image, ROOT_DISK_TEST cases T36-T42, T29 | M16.md (opus) | sonnet (high) | 0 | - | | 1.5M wtok: agents sonnet 1.3M; coord opus 196.5k |
 | d6994c3 | M16 E1 docs, roadmap summary, Complete-when check | - | sonnet | 0 | - | | 408.9k wtok: agents sonnet 341.1k; coord opus 67.8k |
+| b25283e | Review F1 FAT16 rename keeps source and target (R1-06, R1-07) | review-F1.md (opus) | sonnet (high) | 0 | 3/3 (I1 by T2, I3 by T5, I4 by T4) | | 3.4M wtok: agents opus 293.4k, sonnet 2.8M; coord opus 286.6k |
+| 922d2eb | Review F2 FAT16 end marker and linear scans (R1-08, R1-09) | - | sonnet (high) | 0 | - | | 1.1M wtok: agents sonnet 611.9k; coord opus 484.7k |
+| ab65465 | Review A1 pin open files for a call (R2-02, R2-03, R5-01) | review-A1.md (opus) | sonnet (high) | 0 | 3/3 (I4 by T9/T10, I5 by T6, I1/I3 by T1/T4/T5) | | 2.8M wtok: agents opus 604.2k, sonnet 1.9M; coord opus 245.4k |
+| c2757ae | Review A2 user copies one page per memory-lock hold (R2-01, R3-01) | review-A2.md (opus) | sonnet (high) | 0 | 3/3 after adding T5b (I6 by T2/T5, I1 by T5b, I7 by T4) | | 3.3M wtok: agents opus 504.3k, sonnet 2.3M; coord opus 531.8k |
+| 6305e0f | Review A3 signal handler checks, masked user entry, zeroed frames (R3-02, R3-03, R3-08, R3-09) | review-A3.md (opus) | sonnet (high) | 0 | 4/4 (I1 by T1/T2/T5, I6 by T7, I2 by T6) | | 4.6M wtok: agents opus 679.2k, sonnet 3.1M; coord opus 841.7k |
+| cf09e59 | Review B1 ext journal keeps a block re-written after its free (R1-01) | review-E1.md (existing) | sonnet (high) | 0 | 3/3 | | 2.8M wtok: agents sonnet 2.6M; coord opus 176.2k |
+| 590ea91 | Review B2 ext extent commit keeps mapped blocks after a later failure (R1-03) | - | sonnet (high) | 0 | 2/2 | | 1.5M wtok: agents sonnet 1.3M; coord opus 218.1k |
+| 07d9572 | Review B3 ext truncate zeroes the tail only once durable (R1-04) | - | sonnet (high) | 1 | 3/3 | | 2.0M wtok: agents sonnet 1.5M; coord opus 521.4k |
+| 60d89f0 | Review B4+B5 ext rename link count, EndStep reserves distinct blocks (R1-05, R1-02) | - | sonnet (high) | 0 | 2/2 | | 1.4M wtok: agents sonnet 1.2M; coord opus 179.3k (B4 and B5 share one worker) |
+| 1032d63 | Review C1 scheduler keeps a wake-up posted before the block (R2-07, R3-04, R3-06) | review-C1.md (opus) | sonnet (high) | 0 | 3/3 | | 2.8M wtok: agents opus 880.6k, sonnet 1.5M; coord opus 409.0k |
+| 2635631 | Review C2 per-CPU current task in one read, kernel stack slots returned (R3-05, R3-07) | - | sonnet (high) | 0 | 2/2 | | 1.7M wtok: agents sonnet 1.5M; coord opus 239.5k |
+| 3e0c32b | Review C3 process pins, joinable threads after pthread_exit, stack growth for buffers (R2-04, R2-05, R2-06) | - | sonnet (high) | 1 | 4/5 | | 6.3M wtok: agents sonnet 5.0M; coord opus 1.2M |
+| 9e1f217 | Review D1 mount listed once, rename over mounts, /proc/mounts size (R2-08, R2-09, R2-10) | - | sonnet (high) | 0 | 3/3 | | 5.1M wtok: agents sonnet 4.7M; coord opus 383.6k (D1 and D3 share one worker) |
+| f8fa183 | Review D3 virtio queue size, virtio read-only, NVMe disk pointer (R4-05, R4-06, R4-07) | - | sonnet (high) | 0 | 2/3 | | 1.8M wtok: agents sonnet 1.5M; coord opus 339.7k |
+| 4dbe0ef | Review D2 USB 3 hot reset, recovery mask, CRCR abort, HID transfer length (R4-01..R4-04) | - | sonnet (high) | 0 | 4/4 | | 2.8M wtok: agents sonnet 2.2M; coord opus 581.7k |
+| c407b29 | Review D4 TCP closed-window ACK, probe limit, SYN by state, IPv4 sources, DNS deadline (R5-02..R5-06) | - | sonnet (high) | 0 | 5/5 | | 1.5M wtok: agents sonnet 1.1M; coord opus 416.5k |
+| 4467b38 | Review E1 pty slave holds and revoke (R6-01) | review-A1.md (extended) | sonnet (high) | 1 | 2/2 | | 7.0M wtok: agents <synthetic> 0, opus 263.0k, sonnet 1.4M; coord <synthetic> 0, opus 5.3M |
+| 1a3c924 | Review E2 ELF segments outside the thread stack regions (R6-02) | - | sonnet (high) | 0 | 2/2 | | 1.2M wtok: agents sonnet 918.1k; coord opus 237.2k |
+| 79f71f4 | Review E3 counted st_ino and zeroed entry registers (R6-03, R6-04) | - | sonnet (high) | 0 | 4/6 | | 1.5M wtok: agents sonnet 1.4M; coord opus 185.7k |
+| 909f970 | Review E4 TCP sends without waiting for neighbor resolution (R6-05) | - | sonnet (high) | 0 | 2/2 | | 1.5M wtok: agents sonnet 803.8k; coord opus 701.8k |

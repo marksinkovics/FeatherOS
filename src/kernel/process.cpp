@@ -15,6 +15,7 @@
 #include "kernel/framebuffer/graphics_mode.h"
 #include "kernel/memory/heap.h"
 #include "kernel/memory/page_allocator.h"
+#include "kernel/memory/user_copy.h"
 #include "kernel/network/settings.h"
 #include "kernel/panic.h"
 #include "kernel/poll.h"
@@ -128,6 +129,10 @@ struct ProcessRecord
     int stop_signal GUARDED_BY(process_lock);
     volatile Report report;
     Scheduler::WaitQueue resumed;
+    // Waiters that use the record after dropping process_lock. Once it is unlinked, the last of
+    // them to leave frees it.
+    uint32_t pins GUARDED_BY(process_lock);
+    bool unlinked GUARDED_BY(process_lock);
 };
 
 uint64_t hhdm_offset = 0;
@@ -327,11 +332,11 @@ bool MapStackPageLocked(UserProgram* program, uint64_t page_address) REQUIRES(pr
 {
     uint64_t physical_address;
     bool writable;
-    // Another CPU may have mapped it first.
+    // Another CPU may have mapped it first; any other page there is not the stack's.
     if (Memory::TranslateUserPage(program->address_space, page_address, &physical_address,
                                   &writable))
     {
-        return true;
+        return writable;
     }
     if (!AllocateProgramPage(program, &physical_address))
     {
@@ -346,6 +351,15 @@ bool MapStackPageLocked(UserProgram* program, uint64_t page_address) REQUIRES(pr
         return false;
     }
     return true;
+}
+
+// Maps the page at address if it lies in the stack of a thread in use, as a user-mode fault would.
+bool GrowStackLocked(UserProgram* program, uint64_t address) REQUIRES(program->memory_lock)
+{
+    uint32_t slot;
+    return ThreadStacks::FindInUse(program->layout.stack_top, UserStackRegionPages,
+                                   User::MaximumThreads, program->stack_slots, address, &slot) &&
+           MapStackPageLocked(program, address & ~(Memory::PageSize - 1));
 }
 
 // Builds a thread's TLS area at the top of its stack slot: the program's template, zeros up to
@@ -399,6 +413,25 @@ bool SetUpThreadArea(UserProgram* program, uint64_t slot_top, uint64_t* thread_p
     *thread_pointer = layout.thread_pointer;
     *area_bottom = layout.bottom;
     return true;
+}
+
+// An image page in a thread's stack region would be taken for stack, written by the thread's TLS
+// setup, and unmapped when the thread is joined.
+bool ImageOverlapsStacks(const ELF::Image& image, const UserLayout& layout)
+{
+    const uint64_t load_bias = image.position_independent ? layout.image_base : 0;
+    for (uint16_t index = 0; index < image.load_segment_count; ++index)
+    {
+        const ELF::LoadSegment& segment = image.segments[index];
+        if (segment.virtual_address > UINT64_MAX - load_bias ||
+            ThreadStacks::Overlaps(layout.stack_top, UserStackRegionPages, User::MaximumThreads,
+                                   layout.arguments_address + Memory::PageSize - layout.stack_top,
+                                   segment.virtual_address + load_bias, segment.memory_size))
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool ReadProgramFile(void* context, uint64_t offset, void* buffer, uint64_t size)
@@ -509,6 +542,7 @@ void ReleaseUserProgram(UserProgram* program)
 
 void RemoveProcess(ProcessRecord* process)
 {
+    bool release;
     {
         Sync::SpinLockGuard guard(process_lock);
         for (ProcessRecord* parent = process_list; parent != nullptr; parent = parent->next)
@@ -526,8 +560,27 @@ void RemoveProcess(ProcessRecord* process)
                 break;
             }
         }
+        process->unlinked = true;
+        release = process->pins == 0;
     }
-    Memory::Deallocate(process);
+    if (release)
+    {
+        Memory::Deallocate(process);
+    }
+}
+
+void UnpinProcess(ProcessRecord* process)
+{
+    bool release;
+    {
+        Sync::SpinLockGuard guard(process_lock);
+        --process->pins;
+        release = process->unlinked && process->pins == 0;
+    }
+    if (release)
+    {
+        Memory::Deallocate(process);
+    }
 }
 
 ProcessRecord* FindProcessLocked(ProcessId process_id) REQUIRES(process_lock)
@@ -542,11 +595,39 @@ ProcessRecord* FindProcessLocked(ProcessId process_id) REQUIRES(process_lock)
     return nullptr;
 }
 
-ProcessRecord* FindProcess(ProcessId process_id)
+// Keeps a record readable while its holder waits for the process, which another thread of the
+// parent may reap meanwhile.
+class ProcessPin
 {
-    Sync::SpinLockGuard guard(process_lock);
-    return FindProcessLocked(process_id);
-}
+public:
+    ProcessPin() = default;
+    ProcessPin(const ProcessPin&) = delete;
+    ProcessPin& operator=(const ProcessPin&) = delete;
+    ~ProcessPin()
+    {
+        if (record_ != nullptr)
+        {
+            UnpinProcess(record_);
+        }
+    }
+
+    // The record of process_id, or null when there is none or parent is not 0 and not its parent.
+    ProcessRecord* Acquire(ProcessId process_id, ProcessId parent = 0)
+    {
+        Sync::SpinLockGuard guard(process_lock);
+        ProcessRecord* process = FindProcessLocked(process_id);
+        if (process == nullptr || (parent != 0 && process->parent != parent))
+        {
+            return nullptr;
+        }
+        ++process->pins;
+        record_ = process;
+        return process;
+    }
+
+private:
+    ProcessRecord* record_ = nullptr;
+};
 
 bool DescendsFromLocked(const ProcessRecord* process, ProcessId ancestor) REQUIRES(process_lock)
 {
@@ -849,151 +930,58 @@ void SetProcessName(ProcessRecord* process, const char* program)
 }
 
 // User pointers are resolved through the process page tables and accessed through the direct
-// map, so invalid or kernel addresses fail cleanly instead of faulting in the kernel.
-volatile uint8_t* UserByte(const ProcessRecord& process, uint64_t address, bool write)
+// map one page at a time, with the memory lock held, so a concurrent unmap cannot free a frame
+// that a copy still uses and invalid or kernel addresses fail cleanly. An untouched page of a
+// stack in use is mapped on the way, since the program's own access would have mapped it. UserCopy
+// calls this with the lock held, which the analysis cannot follow through the pointer.
+volatile uint8_t* ResolveUserPage(void* context, uint64_t page_address,
+                                  bool write) NO_THREAD_SAFETY_ANALYSIS
 {
+    auto* program = static_cast<UserProgram*>(context);
     uint64_t physical_address;
     bool writable;
-    if (!Memory::TranslateUserPage(process.program.address_space, address, &physical_address,
-                                   &writable) ||
-        (write && !writable))
+    if (!Memory::TranslateUserPage(program->address_space, page_address, &physical_address,
+                                   &writable) &&
+        !(GrowStackLocked(program, page_address) &&
+          Memory::TranslateUserPage(program->address_space, page_address, &physical_address,
+                                    &writable)))
     {
         return nullptr;
     }
-    return PhysicalBytes(physical_address);
+    return write && !writable ? nullptr : PhysicalBytes(physical_address);
+}
+
+Memory::UserCopy::Target CopyTarget(const ProcessRecord& process)
+{
+    return {&process.program.memory_lock, const_cast<UserProgram*>(&process.program),
+            ResolveUserPage};
 }
 
 bool UserRangeWritable(const ProcessRecord& process, uint64_t address, uint64_t size)
 {
-    if (size != 0 && address > UINT64_MAX - (size - 1))
-    {
-        return false;
-    }
-    for (uint64_t index = 0; index < size; ++index)
-    {
-        if (UserByte(process, address + index, true) == nullptr)
-        {
-            return false;
-        }
-    }
-    return true;
+    return Memory::UserCopy::RangeMapped(CopyTarget(process), address, size, true);
 }
 
 bool UserRangeReadable(const ProcessRecord& process, uint64_t address, uint64_t size)
 {
-    if (size != 0 && address > UINT64_MAX - (size - 1))
-    {
-        return false;
-    }
-    for (uint64_t index = 0; index < size; ++index)
-    {
-        if (UserByte(process, address + index, false) == nullptr)
-        {
-            return false;
-        }
-    }
-    return true;
+    return Memory::UserCopy::RangeMapped(CopyTarget(process), address, size, false);
 }
 
 bool CopyFromUser(const ProcessRecord& process, uint64_t address, void* destination, size_t size)
 {
-    if (!UserRangeReadable(process, address, size))
-    {
-        return false;
-    }
-    auto* bytes = static_cast<uint8_t*>(destination);
-    for (size_t index = 0; index < size; ++index)
-    {
-        bytes[index] = *UserByte(process, address + index, false);
-    }
-    return true;
+    return Memory::UserCopy::CopyIn(CopyTarget(process), address, destination, size);
 }
 
 bool CopyToUser(const ProcessRecord& process, uint64_t address, const void* source, size_t size)
 {
-    if (!UserRangeWritable(process, address, size))
-    {
-        return false;
-    }
-    const auto* bytes = static_cast<const uint8_t*>(source);
-    for (size_t index = 0; index < size; ++index)
-    {
-        *UserByte(process, address + index, true) = bytes[index];
-    }
-    return true;
-}
-
-// Every page of the range is mapped for the user to read; one lookup per page.
-bool UserPagesReadable(const ProcessRecord& process, uint64_t address, uint64_t size)
-{
-    if (size == 0)
-    {
-        return true;
-    }
-    if (address > UINT64_MAX - (size - 1))
-    {
-        return false;
-    }
-    const uint64_t last_page = (address + (size - 1)) & ~(Memory::PageSize - 1);
-    uint64_t page = address & ~(Memory::PageSize - 1);
-    for (;;)
-    {
-        if (UserByte(process, page > address ? page : address, false) == nullptr)
-        {
-            return false;
-        }
-        if (page == last_page)
-        {
-            return true;
-        }
-        page += Memory::PageSize;
-    }
-}
-
-// Like CopyFromUser, but translates once per page, for large copies.
-bool CopyFromUserPaged(const ProcessRecord& process, uint64_t address, void* destination,
-                       size_t size)
-{
-    auto* bytes = static_cast<uint8_t*>(destination);
-    while (size > 0)
-    {
-        const uint64_t room = Memory::PageSize - (address & (Memory::PageSize - 1));
-        const size_t chunk = size < room ? size : static_cast<size_t>(room);
-        volatile uint8_t* source = UserByte(process, address, false);
-        if (source == nullptr)
-        {
-            return false;
-        }
-        memcpy(bytes, const_cast<const uint8_t*>(source), chunk);
-        bytes += chunk;
-        address += chunk;
-        size -= chunk;
-    }
-    return true;
+    return Memory::UserCopy::CopyOut(CopyTarget(process), address, source, size);
 }
 
 // 0, SyscallErrorBadAddress, or SyscallErrorInvalidArgument when no terminator fits.
 uint64_t CopyStringFromUser(const ProcessRecord& process, uint64_t address, char* buffer,
                             size_t capacity)
 {
-    for (size_t index = 0; index < capacity; ++index)
-    {
-        if (address > UINT64_MAX - index)
-        {
-            return User::SyscallErrorBadAddress;
-        }
-        volatile uint8_t* byte = UserByte(process, address + index, false);
-        if (byte == nullptr)
-        {
-            return User::SyscallErrorBadAddress;
-        }
-        buffer[index] = static_cast<char>(*byte);
-        if (buffer[index] == '\0')
-        {
-            return 0;
-        }
-    }
-    return User::SyscallErrorInvalidArgument;
+    return Memory::UserCopy::CopyStringIn(CopyTarget(process), address, buffer, capacity);
 }
 
 // A path argument as the program passed it and once joined to the working directory; syscalls
@@ -1030,26 +1018,19 @@ uint64_t CopyPathFromUser(const ProcessRecord& process, uint64_t address,
 uint64_t CopyEnvironmentFromUser(const ProcessRecord& process, uint64_t address,
                                  char (&block)[User::MaximumEnvironmentSize])
 {
+    const size_t copied =
+        Memory::UserCopy::CopyInPrefix(CopyTarget(process), address, block, sizeof(block));
     bool after_terminator = true;
-    for (size_t index = 0; index < sizeof(block); ++index)
+    for (size_t index = 0; index < copied; ++index)
     {
-        if (address > UINT64_MAX - index)
-        {
-            return User::SyscallErrorBadAddress;
-        }
-        volatile uint8_t* byte = UserByte(process, address + index, false);
-        if (byte == nullptr)
-        {
-            return User::SyscallErrorBadAddress;
-        }
-        block[index] = static_cast<char>(*byte);
         if (block[index] == '\0' && after_terminator)
         {
             return 0;
         }
         after_terminator = block[index] == '\0';
     }
-    return User::SyscallErrorInvalidArgument;
+    return copied < sizeof(block) ? User::SyscallErrorBadAddress
+                                  : User::SyscallErrorInvalidArgument;
 }
 
 bool WriteCharacterSyscall(void*, char character)
@@ -1216,14 +1197,11 @@ uint64_t WaitSyscall(void* context, uint64_t process_id, uint64_t status_pointer
     {
         return User::SyscallErrorInvalidArgument;
     }
-    ProcessRecord* child;
+    ProcessPin pin;
+    ProcessRecord* child = pin.Acquire(process_id, process->id);
+    if (child == nullptr)
     {
-        Sync::SpinLockGuard guard(process_lock);
-        child = FindProcessLocked(process_id);
-        if (child == nullptr || child->parent != process->id)
-        {
-            return User::SyscallErrorNotChild;
-        }
+        return User::SyscallErrorNotChild;
     }
     if (!UserRangeWritable(*process, status_pointer, sizeof(uint64_t)))
     {
@@ -1240,14 +1218,23 @@ uint64_t WaitSyscall(void* context, uint64_t process_id, uint64_t status_pointer
                        ? report
                        : User::SyscallErrorBadAddress;
         }
-        if ((flags & User::WaitNoHang) != 0 &&
-            Scheduler::GetState(child->task) != Scheduler::TaskState::Complete)
+        // Another thread of the caller may have reaped the child already.
+        const Scheduler::TaskState state = Scheduler::GetState(child->task);
+        if (state == Scheduler::TaskState::Empty)
+        {
+            return User::SyscallErrorNotChild;
+        }
+        if ((flags & User::WaitNoHang) != 0 && state != Scheduler::TaskState::Complete)
         {
             return User::SyscallErrorWouldBlock;
         }
         if (Scheduler::Wait(child->task, nullptr, ReportReadyOrInterrupted, &watch))
         {
             break;
+        }
+        if (Scheduler::GetState(child->task) == Scheduler::TaskState::Empty)
+        {
+            return User::SyscallErrorNotChild;
         }
         // A signal ends the wait early; the child stays to be waited for again.
         if (!ReportReady(watch))
@@ -1256,9 +1243,10 @@ uint64_t WaitSyscall(void* context, uint64_t process_id, uint64_t status_pointer
         }
     }
     uint64_t exit_status;
+    // Only one waiter reaps the child; the others find it gone.
     if (!Wait(process_id, &exit_status))
     {
-        return User::SyscallErrorFailed;
+        return User::SyscallErrorNotChild;
     }
     if (!CopyToUser(*process, status_pointer, &exit_status, sizeof(exit_status)))
     {
@@ -1335,6 +1323,7 @@ void ReleaseStackSlot(UserProgram& program, uint32_t slot)
     size_t count = 0;
     {
         Sync::SpinLockGuard guard(program.memory_lock);
+        program.stack_slots &= ~(1U << slot);
         for (uint64_t page = bottom; page < top; page += Memory::PageSize)
         {
             if (Memory::UnmapUserPage(program.address_space, page, &frames[count]))
@@ -1681,7 +1670,8 @@ uint64_t ReadSyscall(void* context, uint64_t descriptor, uint64_t buffer, uint64
     if (kind == Files::Kind::Terminal)
     {
         Terminals::Terminal* terminal;
-        const uint64_t found = Files::FindTerminal(&process->files, descriptor, &terminal);
+        Files::FileHold hold;
+        const uint64_t found = Files::FindTerminal(&process->files, descriptor, &terminal, &hold);
         if (found != 0)
         {
             return found;
@@ -1690,13 +1680,12 @@ uint64_t ReadSyscall(void* context, uint64_t descriptor, uint64_t buffer, uint64
     }
     if (kind == Files::Kind::Socket)
     {
-        Network::Sockets::Socket* socket;
+        Files::FileHold hold;
         bool nonblocking = false;
-        const uint64_t found =
-            Files::FindSocket(&process->files, descriptor, &socket, &nonblocking);
+        const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold, &nonblocking);
         return User::IsSyscallError(found)
                    ? found
-                   : ReceiveSocketData(process, socket, buffer, length, 0, nonblocking);
+                   : ReceiveSocketData(process, hold.Socket(), buffer, length, 0, nonblocking);
     }
     // One chunk at most, since a pipe read returns as soon as any data is there.
     if (kind == Files::Kind::Pipe || kind == Files::Kind::PseudoTerminalMaster ||
@@ -1761,18 +1750,19 @@ uint64_t WriteSyscall(void* context, uint64_t descriptor, uint64_t buffer, uint6
     }
     if (kind == Files::Kind::Socket)
     {
-        Network::Sockets::Socket* socket;
+        Files::FileHold hold;
         bool nonblocking = false;
-        const uint64_t found =
-            Files::FindSocket(&process->files, descriptor, &socket, &nonblocking);
-        return User::IsSyscallError(found)
-                   ? found
-                   : SendSocketData(process, socket, buffer, length, nullptr, true, nonblocking);
+        const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold, &nonblocking);
+        return User::IsSyscallError(found) ? found
+                                           : SendSocketData(process, hold.Socket(), buffer, length,
+                                                            nullptr, true, nonblocking);
     }
     Terminals::Terminal* terminal = nullptr;
+    Files::FileHold terminal_hold;
     if (kind == Files::Kind::Terminal)
     {
-        const uint64_t found = Files::FindTerminal(&process->files, descriptor, &terminal);
+        const uint64_t found =
+            Files::FindTerminal(&process->files, descriptor, &terminal, &terminal_hold);
         if (found != 0)
         {
             return found;
@@ -2268,34 +2258,84 @@ uint64_t FutexWakeSyscall(void* context, uint64_t address, uint64_t count)
     return Futex::Wake(context, address, count);
 }
 
+// The scheduler calls this with its lock held, so it takes none; the process is dying once a
+// signal has set the flag, and SendSignalLocked wakes the waiting task after that.
+bool ProcessExiting(const void* process) NO_THREAD_SAFETY_ANALYSIS
+{
+    return static_cast<const ProcessRecord*>(process)->exiting;
+}
+
 // Every thread but the main one, which the process's own task runs, has ended once this returns.
+// While the process is not exiting, the main thread has only called pthread_exit: a thread that
+// ended stays joinable for as long as another thread runs to join it, and the rest are reaped
+// once none does, since nobody is left to join them.
 void WaitForThreads(ProcessRecord* process)
 {
     for (;;)
     {
         ThreadRecord* thread = nullptr;
+        Scheduler::TaskId running = 0;
         bool remaining = false;
+        bool alive = false;
+        bool exiting = false;
         {
             Sync::SpinLockGuard guard(process_lock);
-            for (ThreadRecord& candidate : process->threads)
+            exiting = process->exiting;
+            for (const ThreadRecord& candidate : process->threads)
             {
                 remaining = remaining || candidate.id != 0;
-                if (thread == nullptr && candidate.id != 0 && candidate.task != 0 &&
-                    !candidate.joining)
+                if (candidate.id == 0)
+                {
+                    continue;
+                }
+                // A thread with no task yet is being created. One whose task is Empty was reaped
+                // by a joiner, which clears the record next.
+                const bool started = candidate.task != 0;
+                const Scheduler::TaskState state =
+                    started ? Scheduler::GetState(candidate.task) : Scheduler::TaskState::Empty;
+                const bool done = state == Scheduler::TaskState::Complete ||
+                                  (started && state == Scheduler::TaskState::Empty);
+                if (!done)
+                {
+                    alive = true;
+                    if (started && running == 0)
+                    {
+                        running = candidate.task;
+                    }
+                }
+            }
+            for (ThreadRecord& candidate : process->threads)
+            {
+                if (candidate.id == 0 || candidate.task == 0 || candidate.joining)
+                {
+                    continue;
+                }
+                const bool ended =
+                    Scheduler::GetState(candidate.task) == Scheduler::TaskState::Complete;
+                if (exiting || (ended && !alive))
                 {
                     thread = &candidate;
                     thread->joining = true;
+                    break;
                 }
             }
         }
         if (thread == nullptr)
         {
-            // A thread still being created or joined by another ends soon: SIGKILL reached it.
             if (!remaining)
             {
                 return;
             }
-            Scheduler::Yield();
+            if (running != 0 && !exiting)
+            {
+                // Woken when that thread ends, or when SIGKILL reaches this task.
+                Scheduler::Wait(running, nullptr, ProcessExiting, process);
+            }
+            else
+            {
+                // A thread still being created, or joined by another, ends soon.
+                Scheduler::Yield();
+            }
             continue;
         }
         Scheduler::Wait(thread->task, nullptr);
@@ -2510,22 +2550,22 @@ uint64_t CopySocketAddressFromUser(const ProcessRecord& process, uint64_t addres
 uint64_t BindSyscall(void* context, uint64_t descriptor, uint64_t address)
 {
     auto* process = static_cast<ProcessRecord*>(context);
-    Network::Sockets::Socket* socket;
-    uint64_t result = Files::FindSocket(&process->files, descriptor, &socket);
+    Files::FileHold hold;
+    uint64_t result = Files::FindSocket(&process->files, descriptor, &hold);
     Network::Sockets::Endpoint local;
     if (!User::IsSyscallError(result))
     {
         result = CopySocketAddressFromUser(*process, address, &local);
     }
-    return User::IsSyscallError(result) ? result : Network::Sockets::Bind(socket, local);
+    return User::IsSyscallError(result) ? result : Network::Sockets::Bind(hold.Socket(), local);
 }
 
 uint64_t SendToSyscall(void* context, uint64_t descriptor, uint64_t message, uint64_t flags)
 {
     auto* process = static_cast<ProcessRecord*>(context);
-    Network::Sockets::Socket* socket;
+    Files::FileHold hold;
     bool nonblocking = false;
-    const uint64_t found = Files::FindSocket(&process->files, descriptor, &socket, &nonblocking);
+    const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold, &nonblocking);
     if (User::IsSyscallError(found))
     {
         return found;
@@ -2548,7 +2588,7 @@ uint64_t SendToSyscall(void* context, uint64_t descriptor, uint64_t message, uin
             return copied;
         }
     }
-    return SendSocketData(process, socket, request.buffer, request.length,
+    return SendSocketData(process, hold.Socket(), request.buffer, request.length,
                           request.address != 0 ? &destination : nullptr,
                           (flags & User::SocketMessageNoSignal) == 0,
                           nonblocking || (flags & User::SocketMessageDontWait) != 0);
@@ -2557,9 +2597,9 @@ uint64_t SendToSyscall(void* context, uint64_t descriptor, uint64_t message, uin
 uint64_t ReceiveFromSyscall(void* context, uint64_t descriptor, uint64_t message, uint64_t flags)
 {
     auto* process = static_cast<ProcessRecord*>(context);
-    Network::Sockets::Socket* socket;
+    Files::FileHold hold;
     bool nonblocking = false;
-    const uint64_t found = Files::FindSocket(&process->files, descriptor, &socket, &nonblocking);
+    const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold, &nonblocking);
     if (User::IsSyscallError(found))
     {
         return found;
@@ -2573,16 +2613,17 @@ uint64_t ReceiveFromSyscall(void* context, uint64_t descriptor, uint64_t message
     {
         return User::SyscallErrorInvalidArgument;
     }
-    return ReceiveSocketData(process, socket, request.buffer, request.length, request.address,
+    return ReceiveSocketData(process, hold.Socket(), request.buffer, request.length,
+                             request.address,
                              nonblocking || (flags & User::SocketMessageDontWait) != 0);
 }
 
 uint64_t ConnectSyscall(void* context, uint64_t descriptor, uint64_t address)
 {
     auto* process = static_cast<ProcessRecord*>(context);
-    Network::Sockets::Socket* socket;
+    Files::FileHold hold;
     bool nonblocking = false;
-    uint64_t result = Files::FindSocket(&process->files, descriptor, &socket, &nonblocking);
+    uint64_t result = Files::FindSocket(&process->files, descriptor, &hold, &nonblocking);
     Network::Sockets::Endpoint remote;
     if (!User::IsSyscallError(result))
     {
@@ -2590,23 +2631,23 @@ uint64_t ConnectSyscall(void* context, uint64_t descriptor, uint64_t address)
     }
     return User::IsSyscallError(result)
                ? result
-               : Network::Sockets::Connect(socket, remote, CallerInterrupted, nonblocking);
+               : Network::Sockets::Connect(hold.Socket(), remote, CallerInterrupted, nonblocking);
 }
 
 uint64_t ListenSyscall(void* context, uint64_t descriptor, uint64_t backlog)
 {
     auto* process = static_cast<ProcessRecord*>(context);
-    Network::Sockets::Socket* socket;
-    const uint64_t found = Files::FindSocket(&process->files, descriptor, &socket);
-    return User::IsSyscallError(found) ? found : Network::Sockets::Listen(socket, backlog);
+    Files::FileHold hold;
+    const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold);
+    return User::IsSyscallError(found) ? found : Network::Sockets::Listen(hold.Socket(), backlog);
 }
 
 uint64_t AcceptSyscall(void* context, uint64_t descriptor, uint64_t address, uint64_t flags)
 {
     auto* process = static_cast<ProcessRecord*>(context);
-    Network::Sockets::Socket* socket;
+    Files::FileHold hold;
     bool nonblocking = false;
-    const uint64_t found = Files::FindSocket(&process->files, descriptor, &socket, &nonblocking);
+    const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold, &nonblocking);
     if (User::IsSyscallError(found))
     {
         return found;
@@ -2622,7 +2663,7 @@ uint64_t AcceptSyscall(void* context, uint64_t descriptor, uint64_t address, uin
     Network::Sockets::Socket* connection;
     Network::Sockets::Endpoint peer;
     const uint64_t accepted =
-        Network::Sockets::Accept(socket, &connection, &peer, CallerInterrupted, nonblocking);
+        Network::Sockets::Accept(hold.Socket(), &connection, &peer, CallerInterrupted, nonblocking);
     if (User::IsSyscallError(accepted))
     {
         return accepted;
@@ -2644,16 +2685,16 @@ uint64_t AcceptSyscall(void* context, uint64_t descriptor, uint64_t address, uin
 uint64_t ShutdownSocketSyscall(void* context, uint64_t descriptor, uint64_t how)
 {
     auto* process = static_cast<ProcessRecord*>(context);
-    Network::Sockets::Socket* socket;
-    const uint64_t found = Files::FindSocket(&process->files, descriptor, &socket);
-    return User::IsSyscallError(found) ? found : Network::Sockets::Shutdown(socket, how);
+    Files::FileHold hold;
+    const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold);
+    return User::IsSyscallError(found) ? found : Network::Sockets::Shutdown(hold.Socket(), how);
 }
 
 uint64_t SocketNameSyscall(void* context, uint64_t descriptor, uint64_t address, uint64_t peer)
 {
     auto* process = static_cast<ProcessRecord*>(context);
-    Network::Sockets::Socket* socket;
-    const uint64_t found = Files::FindSocket(&process->files, descriptor, &socket);
+    Files::FileHold hold;
+    const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold);
     if (User::IsSyscallError(found))
     {
         return found;
@@ -2663,7 +2704,7 @@ uint64_t SocketNameSyscall(void* context, uint64_t descriptor, uint64_t address,
         return User::SyscallErrorInvalidArgument;
     }
     Network::Sockets::Endpoint endpoint;
-    const uint64_t named = Network::Sockets::Name(socket, peer == 1, &endpoint);
+    const uint64_t named = Network::Sockets::Name(hold.Socket(), peer == 1, &endpoint);
     if (User::IsSyscallError(named))
     {
         return named;
@@ -2798,8 +2839,8 @@ uint64_t PollSyscall(void* context, uint64_t descriptors, uint64_t count, uint64
 uint64_t SetSocketOptionSyscall(void* context, uint64_t descriptor, uint64_t option, uint64_t value)
 {
     auto* process = static_cast<ProcessRecord*>(context);
-    Network::Sockets::Socket* socket;
-    const uint64_t found = Files::FindSocket(&process->files, descriptor, &socket);
+    Files::FileHold hold;
+    const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold);
     if (User::IsSyscallError(found))
     {
         return found;
@@ -2808,14 +2849,14 @@ uint64_t SetSocketOptionSyscall(void* context, uint64_t descriptor, uint64_t opt
     {
         return User::SyscallErrorOptionNotSupported;
     }
-    return Network::Sockets::SetReceiveTimeout(socket, value);
+    return Network::Sockets::SetReceiveTimeout(hold.Socket(), value);
 }
 
 uint64_t GetSocketOptionSyscall(void* context, uint64_t descriptor, uint64_t option, uint64_t value)
 {
     auto* process = static_cast<ProcessRecord*>(context);
-    Network::Sockets::Socket* socket;
-    const uint64_t found = Files::FindSocket(&process->files, descriptor, &socket);
+    Files::FileHold hold;
+    const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold);
     if (User::IsSyscallError(found))
     {
         return found;
@@ -2830,8 +2871,8 @@ uint64_t GetSocketOptionSyscall(void* context, uint64_t descriptor, uint64_t opt
         return User::SyscallErrorBadAddress;
     }
     const uint64_t result = option == User::SocketOptionError
-                                ? Network::Sockets::TakeError(socket)
-                                : Network::Sockets::ReceiveTimeout(socket);
+                                ? Network::Sockets::TakeError(hold.Socket())
+                                : Network::Sockets::ReceiveTimeout(hold.Socket());
     return CopyToUser(*process, value, &result, sizeof(result)) ? 0 : User::SyscallErrorBadAddress;
 }
 
@@ -3292,7 +3333,7 @@ uint64_t PresentFramebuffer(const ProcessRecord& process, const void* owner, uin
     for (uint32_t row = 0; row < clipped.height; ++row)
     {
         const uint64_t address = row_address(row);
-        if (address == 0 || !UserPagesReadable(process, address, row_bytes))
+        if (address == 0 || !UserRangeReadable(process, address, row_bytes))
         {
             return User::SyscallErrorBadAddress;
         }
@@ -3305,7 +3346,7 @@ uint64_t PresentFramebuffer(const ProcessRecord& process, const void* owner, uin
     uint64_t result = 0;
     for (uint32_t row = 0; row < clipped.height && result == 0; ++row)
     {
-        if (!CopyFromUserPaged(process, row_address(row), bounce, row_bytes))
+        if (!CopyFromUser(process, row_address(row), bounce, row_bytes))
         {
             result = User::SyscallErrorBadAddress;
         }
@@ -3750,14 +3791,7 @@ bool HandleUserPageFault(UserExecutionContext* context, uint64_t fault_address)
     }
     auto* program = static_cast<UserProgram*>(context->program);
     Sync::SpinLockGuard guard(program->memory_lock);
-    uint32_t slot = 0;
-    if (!ThreadStacks::Find(program->layout.stack_top, UserStackRegionPages, User::MaximumThreads,
-                            fault_address, &slot) ||
-        (program->stack_slots & (1U << slot)) == 0)
-    {
-        return false;
-    }
-    return MapStackPageLocked(program, fault_address & ~(Memory::PageSize - 1));
+    return GrowStackLocked(program, fault_address);
 }
 
 bool CopyToCurrentUser(UserExecutionContext* context, uint64_t address, const void* source,
@@ -3884,7 +3918,7 @@ SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId p
     }
     const ELF::Source source = {&file, ReadProgramFile};
     ELF::Image image;
-    if (!ELF::Parse(source, file.Size(), UserMachine, &image))
+    if (!ELF::Parse(source, file.Size(), UserMachine, &image) || ImageOverlapsStacks(image, layout))
     {
         return SpawnStatus::InvalidExecutable;
     }
@@ -4015,7 +4049,8 @@ SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId p
 
 bool Wait(ProcessId process_id, uint64_t* exit_status)
 {
-    ProcessRecord* process = FindProcess(process_id);
+    ProcessPin pin;
+    ProcessRecord* process = pin.Acquire(process_id);
     if (process == nullptr || !Scheduler::Wait(process->task, nullptr) ||
         !Scheduler::ReapTask(process->task))
     {

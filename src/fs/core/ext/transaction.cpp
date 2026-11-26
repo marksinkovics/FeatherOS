@@ -12,8 +12,9 @@
 // copies to their places and then empties the log. The order of every write is the one the
 // design (docs/design/M22-P6-s4.md, section 5) names C0 to C9 and K1 to K4. A block freed while a
 // transaction is running leaves the layers (and, when the log holds a copy of it, gets a revoke
-// record), and is not handed out again before the freeing transaction has committed, so a replay
-// can never put an old copy of it over what its next owner wrote.
+// record), unless the same step wrote it again as metadata, and a block that the log holds is not
+// handed out again before the freeing transaction has committed, so a replay can never put an old
+// copy of it over what its next owner wrote.
 #include "common/bytes.h"
 #include "common/host_buffer.h"
 #include "ext/ext2_filesystem.h"
@@ -154,6 +155,11 @@ std::size_t BlockLayer::Maximum() const
     return maximum;
 }
 
+void BlockLayer::LimitMaximum(std::size_t blocks)
+{
+    maximum = blocks < maximum ? blocks : maximum;
+}
+
 std::size_t BlockLayer::Slot(std::uint64_t home) const
 {
     const std::size_t mask = table_size - 1;
@@ -238,7 +244,7 @@ std::uint8_t* BlockLayer::Hold(std::uint64_t home)
     {
         return existing;
     }
-    if ((count == capacity && !Reserve(count + 1)) || bytes == nullptr)
+    if (count >= maximum || (count == capacity && !Reserve(count + 1)) || bytes == nullptr)
     {
         return nullptr;
     }
@@ -451,6 +457,17 @@ std::optional<JournalActivity> Ext2Filesystem::Activity() const
     activity.head = journal->head;
     activity.aborted = journal->aborted;
     return activity;
+}
+
+void Ext2Filesystem::LimitJournalMemory(std::uint32_t blocks)
+{
+    if (journal == nullptr)
+    {
+        return;
+    }
+    journal->step.LimitMaximum(blocks);
+    journal->running.LimitMaximum(blocks);
+    journal->limits.hard = blocks < journal->limits.hard ? blocks : journal->limits.hard;
 }
 
 void Ext2Filesystem::LimitJournal(const JournalLimits& limits)
@@ -681,13 +698,27 @@ Status Ext2Filesystem::EndStep()
     }
     if (!state.revokes.Reserve(state.revokes.Count() + state.pending_forgets.Count()) ||
         !state.freed_groups.Reserve(state.freed_groups.Count() + state.step_freed_groups.Count()) ||
-        !state.running.Reserve(state.running.Count() + state.step.Count()))
+        !state.running.Reserve(state.running.Count() + state.step_new))
     {
         return std::unexpected(Error::OutOfMemory);
+    }
+    // A block freed and written again in this step keeps the step's copy. The allocator hands out
+    // only blocks clear in the committed bitmap, so such a block has no committed copy to revoke.
+    for (std::size_t index = 0; index < state.pending_forgets.Count(); ++index)
+    {
+        const std::uint64_t block = state.pending_forgets.At(index);
+        if (state.step.Find(block) != nullptr && state.committed.Find(block) != nullptr)
+        {
+            return std::unexpected(Error::Corrupt);
+        }
     }
     for (std::size_t index = 0; index < state.pending_forgets.Count(); ++index)
     {
         const std::uint64_t block = state.pending_forgets.At(index);
+        if (state.step.Find(block) != nullptr)
+        {
+            continue;
+        }
         state.step.Drop(block);
         state.running.Drop(block);
         if (state.committed.Find(block) != nullptr)

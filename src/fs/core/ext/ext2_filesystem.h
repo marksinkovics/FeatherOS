@@ -199,7 +199,9 @@ struct ExtentEdit
     std::uint32_t goal;
     std::array<std::uint64_t, 2 * (MaximumExtentDepth + 1)> fresh;
     std::size_t fresh_count;
-    bool committing;
+    // Set when a commit write starts and left set when it succeeds: the blocks the edit linked
+    // may then be mapped on the disk, so a later failure must not free them.
+    bool commit_tried;
 };
 
 // The tail of an orphan file block: ob_magic, then ob_checksum, both little-endian.
@@ -277,6 +279,9 @@ public:
     std::optional<JournalActivity> Activity() const;
     // Only lowers the limits, for tests.
     void LimitJournal(const JournalLimits& limits);
+    // Only lowers the most blocks the step and running layers hold, and the hard limit with it,
+    // for tests.
+    void LimitJournalMemory(std::uint32_t blocks);
     // Blocks the metadata cache holds copies of at most, 0 when the device caches them itself;
     // for tests.
     std::size_t MetadataCacheSlots() const;
@@ -532,6 +537,9 @@ private:
                                std::uint64_t physical, std::span<std::uint8_t> block);
     Status ClearIndex(NodeId directory, Inode& inode, Buffers& buffers);
     Status ZeroFrom(const Inode& inode, std::uint64_t position, std::span<std::uint8_t> scratch);
+    // Once a truncate to size is durable, zeroes the rest of the new last block, as Linux expects
+    // of the disk. Growing the file zeroes it again whatever this left.
+    Status ZeroTailAfterTruncate(NodeId file, std::uint64_t size);
     Result<std::uint32_t> AllocateFor(MapCursor& cursor, std::span<std::uint8_t> bitmap);
     Status ReleaseLevels(MapCursor& cursor, std::uint32_t from);
     // The data block for logical, 0 for a hole, after allocating the missing indirect blocks.
@@ -544,7 +552,7 @@ private:
     Result<std::uint64_t> ShrinkIndirect(std::uint32_t block, std::uint32_t depth,
                                          std::uint64_t first, std::uint64_t keep,
                                          std::uint32_t level, Buffers& buffers, FreeCursor& frees);
-    // size_stored: the inode already holds the new size, and the last block is already zeroed.
+    // size_stored: the inode already holds the new size.
     Status ShrinkBlocks(NodeId node, Inode& inode, std::uint64_t size, bool size_stored,
                         Buffers& buffers);
     Status ReleaseAttributeBlock(std::uint32_t block, FreeCursor& frees,
@@ -634,11 +642,12 @@ private:
     Result<bool> IsEmptyDirectory(const Inode& directory, NodeId parent, Buffers& buffers);
     Status CheckOutside(NodeId directory, NodeId moving, Buffers& buffers);
     // One link fewer for a node whose entry is gone; the last frees it, and a directory's last
-    // also takes its ".." out of parent's count.
+    // also takes its ".." out of parent's count, unless the caller says it kept that link.
     // With orphaned, the last link of a file or link takes it to the orphan list instead of
     // releasing it in this step.
     Status DropLink(NodeId node, const Node& loaded, NodeId parent, Buffers& buffers,
-                    std::optional<OrphanedInode>* orphaned = nullptr);
+                    std::optional<OrphanedInode>* orphaned = nullptr,
+                    bool parent_loses_link = true);
     Result<NodeId> CreateNode(NodeId directory, std::string_view name, std::uint16_t mode,
                               std::string_view target);
     Status RemoveNode(NodeId directory, std::string_view name, bool directory_wanted,

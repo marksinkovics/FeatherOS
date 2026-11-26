@@ -15,12 +15,14 @@ FeatherOS::Network::IpAddress local_ipv6_address = {
     .version = FeatherOS::Network::IpVersion::V6,
     .bytes = {0xFE, 0xC0, 0, 0, 0, 0, 0, 0, 0x50, 0x54, 0, 0xFF, 0xFE, 0x12, 0x34, 0x56}};
 bool link_up = true;
+int blocked_sends = 0;
 
 void Reset()
 {
     sent.clear();
     status = FeatherOS::Network::SendStatus::Sent;
     link_up = true;
+    blocked_sends = 0;
 }
 
 } // namespace TestNetwork
@@ -29,10 +31,15 @@ namespace FeatherOS::Network
 {
 
 SendStatus SendIp(const IpAddress& destination, uint8_t protocol, uint8_t* payload, size_t length,
-                  size_t checksum_offset)
+                  size_t checksum_offset, ResolveMode resolve)
 {
     TestNetwork::sent.push_back(
-        {destination, protocol, {payload, payload + length}, checksum_offset});
+        {destination, protocol, {payload, payload + length}, checksum_offset, resolve});
+    if (resolve == ResolveMode::Wait && TestNetwork::status == SendStatus::NotResolved)
+    {
+        ++TestNetwork::blocked_sends;
+        return SendStatus::HostUnreachable;
+    }
     return TestNetwork::status;
 }
 

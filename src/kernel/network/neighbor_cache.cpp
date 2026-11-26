@@ -42,11 +42,38 @@ bool NeighborCache::Lookup(const IpAddress& address, uint64_t now_tick, MacAddre
     return false;
 }
 
+bool NeighborCache::ClaimRequest(const IpAddress& address, uint64_t now_tick, uint64_t quiet_ticks)
+{
+    Request* slot = nullptr;
+    for (Request& request : requests)
+    {
+        if (request.quiet_until_tick > now_tick && request.address == address)
+        {
+            return false;
+        }
+        if (slot == nullptr && request.quiet_until_tick <= now_tick)
+        {
+            slot = &request;
+        }
+    }
+    if (slot == nullptr)
+    {
+        return false;
+    }
+    slot->address = address;
+    slot->quiet_until_tick = now_tick + quiet_ticks;
+    return true;
+}
+
 void NeighborCache::Clear()
 {
     for (Entry& entry : entries)
     {
         entry = {};
+    }
+    for (Request& request : requests)
+    {
+        request = {};
     }
 }
 

@@ -15,9 +15,10 @@ set(FEATHEROS_PROGRAMS
     lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject
 )
 # Programs that define _start themselves instead of linking the C library's, which calls main.
-# The kernel's own tests run test_program and read the raw arguments block.
+# The kernel's own tests run test_program and read the raw arguments block; hardening runs
+# entryregs to see the registers a new program and thread start with.
 set(FEATHEROS_START_PROGRAMS
-    test:test_program
+    test:test_program entryregs:entry_registers
 )
 # Programs written in Embedded Swift, <program name>:<source file> with a .swift source. They
 # link against the C library like the others, and are skipped when no usable swiftc was found.

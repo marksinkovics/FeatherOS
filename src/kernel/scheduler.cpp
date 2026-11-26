@@ -40,6 +40,8 @@ struct Task
     // 0 = no deadline.
     uint64_t wake_tick GUARDED_BY(scheduler_lock);
     const WaitQueue* wait_queue GUARDED_BY(scheduler_lock);
+    // A WakeTask that found the task running or ready; its next block point consumes it.
+    bool wake_pending GUARDED_BY(scheduler_lock);
     void* user_context;
     // Null for the boot task and secondary idle tasks, which run on the bootloader's stacks.
     uint8_t* stack;
@@ -54,7 +56,6 @@ Task boot_task;
 // Secondary CPUs run their idle task on the stack they started on; only the boot CPU needs one.
 Task idle_tasks[Cpu::MaximumCpus];
 alignas(16) uint8_t boot_idle_stack[Memory::KernelStackSize];
-Task* current_tasks[Cpu::MaximumCpus];
 bool cpu_scheduling[Cpu::MaximumCpus] GUARDED_BY(scheduler_lock);
 // Timer ticks that found the CPU running something other than its idle task.
 volatile uint64_t busy_ticks[Cpu::MaximumCpus];
@@ -65,9 +66,14 @@ volatile bool preemption_enabled = false;
 extern "C" void FeatherOS_Arch_SwitchContext(uint64_t* old_stack_pointer,
                                              uint64_t new_stack_pointer);
 
-Task*& CurrentTask()
+Task* CurrentTask()
 {
-    return current_tasks[Cpu::CurrentIndex()];
+    return static_cast<Task*>(Cpu::CurrentTask());
+}
+
+void SetCurrentTask(Task* task)
+{
+    Cpu::SetCurrentTask(task);
 }
 
 Task& IdleTask()
@@ -97,6 +103,7 @@ void ResetTask(Task& task) NO_THREAD_SAFETY_ANALYSIS
     task.last_cpu = 0;
     task.wake_tick = 0;
     task.wait_queue = nullptr;
+    task.wake_pending = false;
     task.user_context = nullptr;
     task.thread_pointer = 0;
     task.local = {};
@@ -143,12 +150,19 @@ void WakeIdleCpu() REQUIRES(scheduler_lock)
     const uint32_t self = Cpu::CurrentIndex();
     for (uint32_t cpu = 0; cpu < Cpu::MaximumCpus; ++cpu)
     {
-        if (cpu != self && cpu_scheduling[cpu] && current_tasks[cpu] == &idle_tasks[cpu])
+        if (cpu != self && cpu_scheduling[cpu] && Cpu::TaskOfCpu(cpu) == &idle_tasks[cpu])
         {
             Arch::Interrupts::SendIpi(cpu);
             return;
         }
     }
+}
+
+bool TakeWakePending(Task& task) REQUIRES(scheduler_lock)
+{
+    const bool pending = task.wake_pending;
+    task.wake_pending = false;
+    return pending;
 }
 
 void MakeReady(Task& task) REQUIRES(scheduler_lock)
@@ -214,7 +228,7 @@ bool Schedule() REQUIRES(scheduler_lock)
     {
         next->state = TaskState::Running;
     }
-    CurrentTask() = next;
+    SetCurrentTask(next);
     next->last_cpu = Cpu::CurrentIndex();
     ActivateTaskAddressSpace(next);
     // Kernel code does not touch these registers, so the next task's can be loaded before the
@@ -313,7 +327,7 @@ bool Initialize()
     idle_task.entry = IdleTaskMain;
     idle_task.state = TaskState::Running;
     PrepareTaskStack(idle_task, boot_idle_stack);
-    CurrentTask() = &boot_task;
+    SetCurrentTask(&boot_task);
     for (bool& scheduling : cpu_scheduling)
     {
         scheduling = false;
@@ -370,7 +384,7 @@ void RunSecondaryCpu()
     ResetTask(idle_task);
     idle_task.entry = IdleTaskMain;
     idle_task.state = TaskState::Running;
-    CurrentTask() = &idle_task;
+    SetCurrentTask(&idle_task);
     cpu_scheduling[Cpu::CurrentIndex()] = true;
     scheduler_lock.Unlock();
     IdleTaskMain(nullptr);
@@ -471,6 +485,7 @@ bool Wait(TaskId task_id, uint64_t* exit_status, bool (*interrupted)(const void*
             scheduler_lock.UnlockIrqRestore(flags);
             return false;
         }
+        CurrentTask()->wake_pending = false;
         CurrentTask()->state = TaskState::Blocked;
         CurrentTask()->wait_queue = &task->exit_queue;
         CurrentTask()->wake_tick = 0;
@@ -570,7 +585,8 @@ void WaitOn(WaitQueue& queue, Sync::SpinLock& lock, uint64_t deadline_tick)
     }
 
     scheduler_lock.Lock();
-    if (deadline_tick != 0 && Time::TickCount() >= deadline_tick)
+    const bool woken = TakeWakePending(*CurrentTask());
+    if (woken || (deadline_tick != 0 && Time::TickCount() >= deadline_tick))
     {
         scheduler_lock.Unlock();
         return;
@@ -603,10 +619,17 @@ void WakeTask(TaskId task_id)
     }
     Sync::SpinLockGuard guard(scheduler_lock);
     Task* task = FindTask(task_id);
-    if (task != nullptr &&
-        (task->state == TaskState::Sleeping || task->state == TaskState::Blocked))
+    if (task == nullptr)
+    {
+        return;
+    }
+    if (task->state == TaskState::Sleeping || task->state == TaskState::Blocked)
     {
         MakeReady(*task);
+    }
+    else if (task->state == TaskState::Running || task->state == TaskState::Ready)
+    {
+        task->wake_pending = true;
     }
 }
 
@@ -618,7 +641,7 @@ bool SleepUntil(uint64_t tick)
     }
 
     const uint64_t flags = scheduler_lock.LockIrqSave();
-    if (Time::TickCount() < tick)
+    if (!TakeWakePending(*CurrentTask()) && Time::TickCount() < tick)
     {
         CurrentTask()->state = TaskState::Sleeping;
         CurrentTask()->wake_tick = tick;
@@ -646,7 +669,8 @@ TaskLocal& CurrentLocal()
 
 void* CurrentUserContext()
 {
-    return CurrentTask() == nullptr ? nullptr : CurrentTask()->user_context;
+    const Task* task = CurrentTask();
+    return task == nullptr ? nullptr : task->user_context;
 }
 
 void* SetCurrentUserContext(void* context)

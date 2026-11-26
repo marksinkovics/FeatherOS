@@ -37,6 +37,10 @@ bool SetConfiguration(const InterfaceConfiguration& replacement);
 // Asks for the hardware address of a host on the local network, through ARP for IPv4 and
 // neighbor discovery for IPv6, retrying a few times.
 bool Resolve(const IpAddress& address, MacAddress* mac);
+// For a task that must not sleep: true when the neighbor is cached. Otherwise a request goes out,
+// at most once per second for each address and with a bounded number of addresses at a time, and
+// the answer is false at once. A neighbor that answers wakes the TCP task.
+bool ResolveWithoutWaiting(const IpAddress& address, MacAddress* mac);
 // Records a neighbor's hardware address. A host not known yet is only added when learn_new is
 // set, such as when it asked for one of our addresses (RFC 826, RFC 4861 7.2.3).
 void LearnNeighbor(const IpAddress& address, const MacAddress& mac, bool learn_new);

@@ -548,3 +548,128 @@ TEST_CASE("taking the link down ends connections to other hosts but not loopback
     REQUIRE(Sockets::Connect(later.socket, {.address = Peer, .port = PeerPort}, WaitedTooLong) ==
             User::SyscallErrorNetworkDown);
 }
+
+namespace
+{
+
+const IpAddress PeerV6 = {.version = IpVersion::V6,
+                          .bytes = {0xFE, 0xC0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2}};
+
+struct SentCall
+{
+    IpAddress destination;
+    ResolveMode resolve;
+    uint8_t flags;
+    uint32_t sequence;
+};
+
+std::vector<SentCall> TakeCalls()
+{
+    std::vector<SentCall> calls;
+    for (const TestNetwork::SentPacket& packet : TestNetwork::sent)
+    {
+        TcpSegment fields{};
+        REQUIRE(ParseTcpSegment(packet.payload.data(), packet.payload.size(), &fields));
+        calls.push_back({packet.destination, packet.resolve, fields.flags, fields.sequence});
+    }
+    TestNetwork::sent.clear();
+    return calls;
+}
+
+void ConnectToUnresolvedPeer(bool ipv6)
+{
+    const IpAddress peer = ipv6 ? PeerV6 : Peer;
+    StreamSocket tcp(ipv6);
+    TestNetwork::status = SendStatus::NotResolved;
+    REQUIRE(Sockets::Connect(tcp.socket, {.address = peer, .port = PeerPort}, WaitedTooLong,
+                             true) == User::SyscallErrorInProgress);
+
+    Sockets::ServiceTcp(TestScheduler::ticks * 10);
+    std::vector<SentCall> calls = TakeCalls();
+    REQUIRE(calls.size() == 1);
+    REQUIRE(calls[0].resolve == ResolveMode::DoNotWait);
+    REQUIRE(calls[0].flags == TcpSyn);
+    REQUIRE(TestNetwork::blocked_sends == 0);
+    REQUIRE(TestScheduler::wait_count == 0);
+    const uint32_t iss = calls[0].sequence;
+
+    // Nothing answered yet: the waiting segment is tried again, still without waiting.
+    Sockets::ServiceTcp(TestScheduler::ticks * 10);
+    calls = TakeCalls();
+    REQUIRE(calls.size() == 1);
+    REQUIRE(calls[0].resolve == ResolveMode::DoNotWait);
+    REQUIRE(calls[0].flags == TcpSyn);
+
+    // The neighbor answered: the TCP task is woken and sends the waiting SYN once.
+    TestNetwork::status = SendStatus::Sent;
+    Sockets::ServiceTcp(TestScheduler::ticks * 10);
+    calls = TakeCalls();
+    REQUIRE(calls.size() == 1);
+    REQUIRE(calls[0].destination == peer);
+    REQUIRE(calls[0].flags == TcpSyn);
+    REQUIRE(calls[0].sequence == iss);
+    Sockets::ServiceTcp(TestScheduler::ticks * 10);
+    REQUIRE(TakeCalls().empty());
+    REQUIRE(TestNetwork::blocked_sends == 0);
+}
+
+void RetransmitAfterUnresolvedPeer(bool ipv6)
+{
+    const IpAddress peer = ipv6 ? PeerV6 : Peer;
+    StreamSocket tcp(ipv6);
+    TestNetwork::status = SendStatus::NotResolved;
+    REQUIRE(Sockets::Connect(tcp.socket, {.address = peer, .port = PeerPort}, WaitedTooLong,
+                             true) == User::SyscallErrorInProgress);
+    Sockets::ServiceTcp(TestScheduler::ticks * 10);
+    const uint32_t iss = TakeCalls().at(0).sequence;
+
+    // Past what a segment waits and past the retransmission timer: the segment is dropped, the
+    // retransmitted SYN waits in its place, and it goes out once the neighbor is known.
+    TestScheduler::ticks += 150;
+    Sockets::ServiceTcp(TestScheduler::ticks * 10);
+    REQUIRE(TakeCalls().size() == 1);
+    TestNetwork::status = SendStatus::Sent;
+    Sockets::ServiceTcp(TestScheduler::ticks * 10);
+    const std::vector<SentCall> calls = TakeCalls();
+    REQUIRE(calls.size() == 1);
+    REQUIRE(calls[0].flags == TcpSyn);
+    REQUIRE(calls[0].sequence == iss);
+    REQUIRE(TestNetwork::blocked_sends == 0);
+}
+
+} // namespace
+
+TEST_CASE("the TCP task never waits for an unresolved neighbor and sends once it answers",
+          "[R6-05]")
+{
+    ConnectToUnresolvedPeer(false);
+    ConnectToUnresolvedPeer(true);
+}
+
+TEST_CASE("an unresolved neighbor's segment expires and TCP retransmission sends it again",
+          "[R6-05]")
+{
+    RetransmitAfterUnresolvedPeer(false);
+    RetransmitAfterUnresolvedPeer(true);
+}
+
+TEST_CASE("a reset for an unresolved peer is dropped, not kept for later", "[R6-05]")
+{
+    for (const bool ipv6 : {false, true})
+    {
+        StreamSocket tcp(ipv6);
+        const IpAddress source = ipv6 ? PeerV6 : Peer;
+        TestNetwork::status = SendStatus::NotResolved;
+        Deliver(9, 4000, 0, TcpSyn, "", source, SourceAddressFor(source));
+        Sockets::ServiceTcp(TestScheduler::ticks * 10);
+        const std::vector<SentCall> calls = TakeCalls();
+        REQUIRE(calls.size() == 1);
+        REQUIRE(calls[0].resolve == ResolveMode::DoNotWait);
+        REQUIRE((calls[0].flags & TcpReset) != 0);
+
+        TestNetwork::status = SendStatus::Sent;
+        Sockets::ServiceTcp(TestScheduler::ticks * 10);
+        REQUIRE(TakeCalls().empty());
+        REQUIRE(TestNetwork::blocked_sends == 0);
+    }
+}

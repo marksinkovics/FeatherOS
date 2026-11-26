@@ -23,6 +23,9 @@ struct Pair;
 // pair is in use, or SyscallErrorNoMemory.
 uint64_t Create(Pair** pair);
 void CloseMaster(Pair* pair);
+// For a master whose last descriptor closed while a call still holds it: that call's waits fail
+// with SyscallErrorBadDescriptor. The pair stays open until CloseMaster.
+void RevokeMaster(Pair* pair);
 // For /dev/pts/N: SyscallErrorNotFound for a pair not in use, SyscallErrorInputOutput while it is
 // locked or its master is closed.
 uint64_t OpenSlave(uint32_t number, Pair** pair);
@@ -30,6 +33,11 @@ uint64_t OpenSlave(uint32_t number, Pair** pair);
 // to no pair.
 Pair* AddSlave(Terminals::Terminal* terminal);
 void CloseSlave(Pair* pair);
+// For a slave open file whose last descriptor closed: once no slave file has a descriptor left,
+// writes waiting on the slave's output fail with SyscallErrorBadDescriptor, whichever file they
+// were made through. A later slave open lets them wait again. The slave stays open until
+// CloseSlave.
+void RevokeSlave(Pair* pair);
 bool InUse(uint32_t number);
 // Restores the settings owner left behind on every pair's terminal.
 void ReleaseSettings(uint64_t owner);

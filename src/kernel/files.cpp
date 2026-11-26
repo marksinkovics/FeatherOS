@@ -6,6 +6,8 @@
 #include "kernel/sync/mutex.h"
 #include "kernel/terminal/pseudo_terminal.h"
 
+#include <atomic>
+
 namespace FeatherOS::Files
 {
 
@@ -46,8 +48,12 @@ struct OpenFile
 {
     VFS::FileHandle handle GUARDED_BY(held_volume);
     Pipes::Pipe* pipe;
-    // Descriptors naming this file, in every process, and tasks using it without table_lock.
+    // Descriptors naming this file, in every process, plus the holds and pins of tasks using it
+    // without table_lock. The file closes when this reaches 0.
     uint32_t references GUARDED_BY(table_lock);
+    // The slots naming this file, in every table; references minus the holds and pins. At 0 the
+    // file is revoked: no new hold can start, and calls waiting on it fail.
+    uint32_t descriptors GUARDED_BY(table_lock);
     Kind kind;
     bool readable;
     bool writable;
@@ -59,6 +65,8 @@ struct OpenFile
     PseudoTerminals::Pair* pair;
     // A PointerEvents file's cursor; Input::Pointer serializes its use.
     Input::Pointer::Reader pointer;
+    // The number fstat reports for an object outside the mounts: never an address.
+    uint64_t identity;
 };
 
 namespace
@@ -77,6 +85,8 @@ constexpr uint32_t PipeMode = 0600;
 constexpr uint32_t PointerMode = 0666;
 constexpr uint32_t SocketMode = 0777;
 constexpr uint32_t FramebufferMode = 0660;
+// The process console's open file is static and shared, so its number is fixed.
+constexpr uint64_t ConsoleIdentity = 1;
 
 // Disk, /tmp and /etc files open anywhere in the system, keyed by their filesystem and node. A VFS
 // handle caches the file's size and where its data starts, so a second writer, or removing an
@@ -95,8 +105,38 @@ uint32_t disk_file_capacity GUARDED_BY(table_lock) = 0;
 uint32_t disk_file_count GUARDED_BY(table_lock) = 0;
 FramebufferRelease framebuffer_release GUARDED_BY(table_lock) = nullptr;
 // Every process's console descriptors share this one, which is never freed.
-OpenFile console = {{},    nullptr, 1,       Kind::Terminal, true,    true,
-                    false, false,   nullptr, nullptr,        nullptr, {}};
+OpenFile console = {{},    nullptr, 1,       1,       Kind::Terminal, true, true,
+                    false, false,   nullptr, nullptr, nullptr,        {},   ConsoleIdentity};
+
+std::atomic<uint64_t> next_identity = ConsoleIdentity + 1;
+
+// Terminals and pairs are static objects shared by several open files, so their numbers are kept
+// by address; the table holds each at most once and cannot outgrow them.
+struct KnownIdentity
+{
+    const void* object;
+    uint64_t identity;
+};
+constexpr uint32_t MaximumKnownIdentities = 64;
+KnownIdentity known_identities[MaximumKnownIdentities] GUARDED_BY(table_lock);
+uint32_t known_identity_count GUARDED_BY(table_lock) = 0;
+
+uint64_t StaticIdentityLocked(const void* object) REQUIRES(table_lock)
+{
+    for (uint32_t index = 0; index < known_identity_count; ++index)
+    {
+        if (known_identities[index].object == object)
+        {
+            return known_identities[index].identity;
+        }
+    }
+    const uint64_t identity = next_identity.fetch_add(1);
+    if (known_identity_count < MaximumKnownIdentities)
+    {
+        known_identities[known_identity_count++] = {object, identity};
+    }
+    return identity;
+}
 
 DiskFileUse* FindUse(const VFS::FileKey& key) REQUIRES(table_lock)
 {
@@ -213,6 +253,32 @@ Filesystem::Driver* DriverOf(const OpenFile* file) NO_THREAD_SAFETY_ANALYSIS
     return file->handle.driver;
 }
 
+// The object's own waits fail from here on, though nothing closes yet: the other end sees nothing
+// until the last hold ends and DropReferenceLocked closes the file.
+void RevokeLocked(OpenFile* file) REQUIRES(table_lock)
+{
+    switch (file->kind)
+    {
+    case Kind::Pipe:
+        Pipes::Revoke(file->pipe, file->writable);
+        break;
+    case Kind::Socket:
+        Network::Sockets::Revoke(file->socket);
+        break;
+    case Kind::PseudoTerminalMaster:
+        PseudoTerminals::RevokeMaster(file->pair);
+        break;
+    case Kind::Terminal:
+        if (file->pair != nullptr)
+        {
+            PseudoTerminals::RevokeSlave(file->pair);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
 // Drops one reference. Files other than disk files close here; the last reference to a disk file
 // hands it back, for FinishClose to close outside table_lock under its volume lock.
 OpenFile* DropReferenceLocked(OpenFile* file) REQUIRES(table_lock)
@@ -268,6 +334,13 @@ OpenFile* DetachSlotLocked(Slot* slot) REQUIRES(table_lock)
     OpenFile* const file = slot->file;
     slot->file = nullptr;
     slot->close_on_exec = false;
+    // The console is shared by every table without being counted. A slave file counts its closed
+    // descriptors even with no hold left to revoke.
+    if (file != &console && --file->descriptors == 0 &&
+        (file->references > 1 || (file->kind == Kind::Terminal && file->pair != nullptr)))
+    {
+        RevokeLocked(file);
+    }
     return DropReferenceLocked(file);
 }
 
@@ -343,6 +416,44 @@ void Unpin(OpenFile* file) EXCLUDES(held_volume, table_lock)
     }
     FinishClose(last);
 }
+
+} // namespace
+
+struct HoldAccess
+{
+    static void Take(FileHold* hold, OpenFile* file) REQUIRES(table_lock)
+    {
+        ++file->references;
+        hold->file = file;
+    }
+    static OpenFile* File(const FileHold& hold)
+    {
+        return hold.file;
+    }
+};
+
+FileHold::~FileHold()
+{
+    Release();
+}
+
+void FileHold::Release()
+{
+    if (file != nullptr)
+    {
+        Unpin(file);
+        file = nullptr;
+    }
+}
+
+// Set before the file is published and never changed.
+Network::Sockets::Socket* FileHold::Socket() const NO_THREAD_SAFETY_ANALYSIS
+{
+    return file != nullptr ? file->socket : nullptr;
+}
+
+namespace
+{
 
 bool Inheritable(const Slot& slot)
 {
@@ -543,12 +654,13 @@ User::FileStatus ToFileStatus(const VFS::FileInfo& info, bool read_only)
     };
 }
 
-// Pipes, sockets and terminals live outside the mounts; their address names them.
-User::FileStatus UnmountedStatus(const void* object, uint32_t mode, User::FileType type,
+// Pipes, sockets and terminals live outside the mounts; a number counted at creation names them,
+// since an address would show the kernel's layout.
+User::FileStatus UnmountedStatus(uint64_t identity, uint32_t mode, User::FileType type,
                                  uint64_t size, bool read_only)
 {
     User::FileStatus status = {};
-    status.node = reinterpret_cast<uintptr_t>(object);
+    status.node = identity;
     status.mode = mode;
     status.link_count = 1;
     status.size = size;
@@ -681,6 +793,7 @@ OpenFile* NewFile(Kind kind, bool readable, bool writable) NO_THREAD_SAFETY_ANAL
             .handle = {},
             .pipe = nullptr,
             .references = 1,
+            .descriptors = 1,
             .kind = kind,
             .readable = readable,
             .writable = writable,
@@ -690,6 +803,7 @@ OpenFile* NewFile(Kind kind, bool readable, bool writable) NO_THREAD_SAFETY_ANAL
             .terminal = nullptr,
             .pair = nullptr,
             .pointer = {},
+            .identity = next_identity.fetch_add(1),
         };
     }
     return file;
@@ -797,6 +911,7 @@ uint64_t OpenDeviceLocked(Table* table, uint64_t flags, uint32_t node,
         }
         else
         {
+            PseudoTerminals::RevokeSlave(pair);
             PseudoTerminals::CloseSlave(pair);
         }
     }
@@ -923,6 +1038,7 @@ bool Inherit(Table* child, const Table* parent)
         if (Inheritable(slot))
         {
             ++slot.file->references;
+            ++slot.file->descriptors;
             slots[descriptor] = {slot.file, false};
         }
     }
@@ -1086,31 +1202,34 @@ uint64_t Open(Table* table, const char* path, uint64_t flags,
     return descriptor;
 }
 
-// The pipe stays allocated while the caller waits on it: the caller's own descriptor holds a
-// reference, and only the caller can close that.
-Pipes::Pipe* FindPipe(Table* table, uint64_t descriptor, bool write_end, bool* nonblocking)
+// The pipe stays allocated while the hold lasts, though another thread closes the descriptor.
+uint64_t HoldPipe(Table* table, uint64_t descriptor, bool write_end, FileHold* hold,
+                  bool* nonblocking)
 {
     Sync::MutexGuard guard(table_lock);
     Slot* slot = FindSlot(table, descriptor);
     if (slot == nullptr || slot->file->kind != Kind::Pipe || slot->file->writable != write_end)
     {
-        return nullptr;
+        return User::SyscallErrorBadDescriptor;
     }
     *nonblocking = slot->file->nonblocking;
-    return slot->file->pipe;
+    HoldAccess::Take(hold, slot->file);
+    return 0;
 }
 
-PseudoTerminals::Pair* FindMaster(Table* table, uint64_t descriptor, bool write, bool* nonblocking)
+uint64_t HoldMaster(Table* table, uint64_t descriptor, bool write, FileHold* hold,
+                    bool* nonblocking)
 {
     Sync::MutexGuard guard(table_lock);
     Slot* slot = FindSlot(table, descriptor);
     if (slot == nullptr || slot->file->kind != Kind::PseudoTerminalMaster ||
         !(write ? slot->file->writable : slot->file->readable))
     {
-        return nullptr;
+        return User::SyscallErrorBadDescriptor;
     }
     *nonblocking = slot->file->nonblocking;
-    return slot->file->pair;
+    HoldAccess::Take(hold, slot->file);
+    return 0;
 }
 
 // The file stays pinned while the reader waits for events.
@@ -1147,10 +1266,13 @@ uint64_t Read(Table* table, uint64_t descriptor, void* buffer, uint64_t length,
     if (kind == Kind::PseudoTerminalMaster)
     {
         bool nonblocking = false;
-        PseudoTerminals::Pair* pair = FindMaster(table, descriptor, false, &nonblocking);
-        return pair == nullptr
-                   ? User::SyscallErrorBadDescriptor
-                   : PseudoTerminals::ReadMaster(pair, buffer, length, interrupted, nonblocking);
+        FileHold hold;
+        if (HoldMaster(table, descriptor, false, &hold, &nonblocking) != 0)
+        {
+            return User::SyscallErrorBadDescriptor;
+        }
+        return PseudoTerminals::ReadMaster(HoldAccess::File(hold)->pair, buffer, length,
+                                           interrupted, nonblocking);
     }
     if (kind == Kind::PointerEvents)
     {
@@ -1159,9 +1281,12 @@ uint64_t Read(Table* table, uint64_t descriptor, void* buffer, uint64_t length,
     if (kind == Kind::Pipe)
     {
         bool nonblocking = false;
-        Pipes::Pipe* pipe = FindPipe(table, descriptor, false, &nonblocking);
-        return pipe == nullptr ? User::SyscallErrorBadDescriptor
-                               : Pipes::Read(pipe, buffer, length, interrupted, nonblocking);
+        FileHold hold;
+        if (HoldPipe(table, descriptor, false, &hold, &nonblocking) != 0)
+        {
+            return User::SyscallErrorBadDescriptor;
+        }
+        return Pipes::Read(HoldAccess::File(hold)->pipe, buffer, length, interrupted, nonblocking);
     }
     OpenFile* file = nullptr;
     {
@@ -1198,10 +1323,13 @@ uint64_t Write(Table* table, uint64_t descriptor, const void* buffer, uint64_t l
     if (kind == Kind::PseudoTerminalMaster)
     {
         bool nonblocking = false;
-        PseudoTerminals::Pair* pair = FindMaster(table, descriptor, true, &nonblocking);
-        return pair == nullptr
-                   ? User::SyscallErrorBadDescriptor
-                   : PseudoTerminals::WriteMaster(pair, buffer, length, interrupted, nonblocking);
+        FileHold hold;
+        if (HoldMaster(table, descriptor, true, &hold, &nonblocking) != 0)
+        {
+            return User::SyscallErrorBadDescriptor;
+        }
+        return PseudoTerminals::WriteMaster(HoldAccess::File(hold)->pair, buffer, length,
+                                            interrupted, nonblocking);
     }
     if (kind == Kind::PointerEvents)
     {
@@ -1214,9 +1342,12 @@ uint64_t Write(Table* table, uint64_t descriptor, const void* buffer, uint64_t l
     if (kind == Kind::Pipe)
     {
         bool nonblocking = false;
-        Pipes::Pipe* pipe = FindPipe(table, descriptor, true, &nonblocking);
-        return pipe == nullptr ? User::SyscallErrorBadDescriptor
-                               : Pipes::Write(pipe, buffer, length, interrupted, nonblocking);
+        FileHold hold;
+        if (HoldPipe(table, descriptor, true, &hold, &nonblocking) != 0)
+        {
+            return User::SyscallErrorBadDescriptor;
+        }
+        return Pipes::Write(HoldAccess::File(hold)->pipe, buffer, length, interrupted, nonblocking);
     }
     OpenFile* file = nullptr;
     bool append = false;
@@ -1281,6 +1412,7 @@ uint64_t CreatePipe(Table* table, uint64_t flags, uint64_t* read_end, uint64_t* 
     reading->nonblocking = nonblocking;
     writing->pipe = pipe;
     writing->nonblocking = nonblocking;
+    writing->identity = reading->identity;
     const bool close_on_exec = (flags & User::PipeCloseOnExec) != 0;
     table->slots[reader] = {reading, close_on_exec};
     table->slots[writer] = {writing, close_on_exec};
@@ -1394,6 +1526,28 @@ uint64_t FindTerminal(Table* table, uint64_t descriptor, Terminals::Terminal** t
     return 0;
 }
 
+uint64_t FindTerminal(Table* table, uint64_t descriptor, Terminals::Terminal** terminal,
+                      FileHold* hold)
+{
+    Sync::MutexGuard guard(table_lock);
+    const Slot* slot = FindSlot(table, descriptor);
+    if (slot == nullptr)
+    {
+        return User::SyscallErrorBadDescriptor;
+    }
+    if (slot->file->kind != Kind::Terminal || slot->file->terminal == nullptr)
+    {
+        return User::SyscallErrorNotTerminal;
+    }
+    *terminal = slot->file->terminal;
+    // The console is never freed, and has no pair to keep open.
+    if (slot->file->pair != nullptr)
+    {
+        HoldAccess::Take(hold, slot->file);
+    }
+    return 0;
+}
+
 uint64_t FindPseudoTerminal(Table* table, uint64_t descriptor, PseudoTerminals::Pair** pair)
 {
     Sync::MutexGuard guard(table_lock);
@@ -1410,8 +1564,7 @@ uint64_t FindPseudoTerminal(Table* table, uint64_t descriptor, PseudoTerminals::
     return 0;
 }
 
-uint64_t FindSocket(Table* table, uint64_t descriptor, Network::Sockets::Socket** socket,
-                    bool* nonblocking)
+uint64_t FindSocket(Table* table, uint64_t descriptor, FileHold* hold, bool* nonblocking)
 {
     Sync::MutexGuard guard(table_lock);
     const Slot* slot = FindSlot(table, descriptor);
@@ -1423,11 +1576,11 @@ uint64_t FindSocket(Table* table, uint64_t descriptor, Network::Sockets::Socket*
     {
         return User::SyscallErrorNotSocket;
     }
-    *socket = slot->file->socket;
     if (nonblocking != nullptr)
     {
         *nonblocking = slot->file->nonblocking;
     }
+    HoldAccess::Take(hold, slot->file);
     return 0;
 }
 
@@ -1547,6 +1700,7 @@ uint64_t DuplicateLocked(Table* table, uint64_t descriptor, uint64_t target, uin
         }
     }
     ++file->references;
+    ++file->descriptors;
     table->slots[result] = {file, (flags & User::DuplicateCloseOnExec) != 0};
     return result;
 }
@@ -1967,7 +2121,7 @@ uint64_t Rename(const char* from, const char* to)
     {
         return User::SyscallErrorReadOnly;
     }
-    if (VFS::IsMountPoint(from) || VFS::IsMountPoint(to))
+    if (VFS::IsMountPoint(from) || VFS::IsMountPoint(to) || VFS::HasMountInside(from))
     {
         return User::SyscallErrorBusy;
     }
@@ -2196,27 +2350,29 @@ uint64_t StatDescriptor(Table* table, uint64_t descriptor, User::FileStatus* sta
         {
         case Kind::Terminal:
             *status = UnmountedStatus(
-                file->terminal != nullptr ? static_cast<const void*>(file->terminal) : file,
+                file->terminal != nullptr ? StaticIdentityLocked(file->terminal) : file->identity,
                 User::ModeCharacterDevice | TerminalMode, User::FileType::Terminal, 0, false);
             return 0;
         case Kind::Pipe:
-            *status = UnmountedStatus(file->pipe, User::ModeFifo | PipeMode, User::FileType::Pipe,
-                                      Pipes::Buffered(file->pipe), !file->writable);
+            *status =
+                UnmountedStatus(file->identity, User::ModeFifo | PipeMode, User::FileType::Pipe,
+                                Pipes::Buffered(file->pipe), !file->writable);
             return 0;
         case Kind::Socket:
-            *status = UnmountedStatus(file->socket, User::ModeSocket | SocketMode,
+            *status = UnmountedStatus(file->identity, User::ModeSocket | SocketMode,
                                       User::FileType::Socket, 0, false);
             return 0;
         case Kind::PseudoTerminalMaster:
-            *status = UnmountedStatus(file->pair, User::ModeCharacterDevice | TerminalMode,
+            *status = UnmountedStatus(StaticIdentityLocked(file->pair),
+                                      User::ModeCharacterDevice | TerminalMode,
                                       User::FileType::Device, 0, false);
             return 0;
         case Kind::Framebuffer:
-            *status = UnmountedStatus(file, User::ModeCharacterDevice | FramebufferMode,
+            *status = UnmountedStatus(file->identity, User::ModeCharacterDevice | FramebufferMode,
                                       User::FileType::Device, 0, false);
             return 0;
         case Kind::PointerEvents:
-            *status = UnmountedStatus(file, User::ModeCharacterDevice | PointerMode,
+            *status = UnmountedStatus(file->identity, User::ModeCharacterDevice | PointerMode,
                                       User::FileType::Device, 0, false);
             return 0;
         case Kind::File:

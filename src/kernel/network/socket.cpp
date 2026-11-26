@@ -72,6 +72,8 @@ struct Socket
     bool read_shut GUARDED_BY(socket_lock);
     // Its descriptor is closed; a TCP connection still finishes before the socket is freed.
     bool orphaned GUARDED_BY(socket_lock);
+    // Its last descriptor closed while a call still holds the socket: calls that would wait fail.
+    bool revoked GUARDED_BY(socket_lock);
 };
 
 namespace
@@ -261,6 +263,7 @@ uint64_t SendStatusResult(SendStatus status, uint64_t length)
     case SendStatus::NetworkDown:
         return User::SyscallErrorNetworkDown;
     case SendStatus::HostUnreachable:
+    case SendStatus::NotResolved:
         return User::SyscallErrorHostUnreachable;
     case SendStatus::TooLong:
         return User::SyscallErrorMessageTooLong;
@@ -449,6 +452,10 @@ uint64_t SendStream(Socket* socket, const uint8_t* message, uint64_t length,
         {
             return total != 0 ? total : User::SyscallErrorInterrupted;
         }
+        if (socket->revoked)
+        {
+            return total != 0 ? total : User::SyscallErrorBadDescriptor;
+        }
         Scheduler::WaitOn(socket->waiters, socket_lock);
     }
 }
@@ -498,8 +505,89 @@ uint64_t ReceiveStream(Socket* socket, uint8_t* buffer, uint64_t capacity, Endpo
         {
             return User::SyscallErrorInterrupted;
         }
+        if (socket->revoked)
+        {
+            return User::SyscallErrorBadDescriptor;
+        }
         Scheduler::WaitOn(socket->waiters, socket_lock, deadline);
     }
+}
+
+// Segments the TCP task could not send because their neighbor's hardware address is unknown. They
+// wait for the answer, which wakes the task, or until they expire, and are then left to TCP's
+// retransmission; one for a reset reply is never kept. Only the TCP task touches them.
+struct ParkedSegment
+{
+    IpAddress destination;
+    uint64_t expires;
+    size_t length;
+    uint8_t data[TcpConnection::MaximumSegmentLength];
+};
+constexpr size_t ParkedCapacity = 4;
+constexpr uint64_t ParkMilliseconds = 1000;
+ParkedSegment parked_segments[ParkedCapacity];
+
+bool ParkedExpired(const ParkedSegment& entry, uint64_t now)
+{
+    // Also expired when the clock went back, as it does between host tests.
+    return now >= entry.expires || entry.expires > now + ParkMilliseconds;
+}
+
+void ParkSegment(const IpAddress& destination, const uint8_t* segment, size_t length, uint64_t now)
+{
+    for (ParkedSegment& entry : parked_segments)
+    {
+        if (entry.length == 0 || ParkedExpired(entry, now))
+        {
+            entry.destination = destination;
+            entry.expires = now + ParkMilliseconds;
+            entry.length = length;
+            for (size_t index = 0; index < length; ++index)
+            {
+                entry.data[index] = segment[index];
+            }
+            return;
+        }
+    }
+}
+
+void RetryParkedSegments(uint64_t now)
+{
+    for (ParkedSegment& entry : parked_segments)
+    {
+        if (entry.length == 0)
+        {
+            continue;
+        }
+        if (ParkedExpired(entry, now) ||
+            SendIp(entry.destination, IpProtocolTcp, entry.data, entry.length, TcpChecksumOffset,
+                   ResolveMode::DoNotWait) != SendStatus::NotResolved)
+        {
+            entry.length = 0;
+        }
+    }
+}
+
+uint64_t ParkedDeadline()
+{
+    uint64_t deadline = 0;
+    for (const ParkedSegment& entry : parked_segments)
+    {
+        if (entry.length != 0 && (deadline == 0 || entry.expires < deadline))
+        {
+            deadline = entry.expires;
+        }
+    }
+    return deadline;
+}
+
+uint64_t EarliestDeadline(uint64_t first, uint64_t second)
+{
+    if (first == 0 || (second != 0 && second < first))
+    {
+        return second;
+    }
+    return first;
 }
 
 uint64_t RunTcpTask(void*)
@@ -620,6 +708,14 @@ void Close(Socket* socket)
     Free(socket);
 }
 
+void Revoke(Socket* socket)
+{
+    Sync::SpinLockGuard guard(socket_lock);
+    socket->revoked = true;
+    Scheduler::WakeAll(socket->waiters);
+    Poll::Notify();
+}
+
 bool IsStream(const Socket* socket)
 {
     return socket->kind == Kind::Tcp;
@@ -733,6 +829,12 @@ uint64_t Connect(Socket* socket, const Endpoint& remote, InterruptCheck interrup
                     PostTcpWorkLocked();
                     return User::SyscallErrorInterrupted;
                 }
+                if (socket->revoked)
+                {
+                    connection->Abort();
+                    PostTcpWorkLocked();
+                    return User::SyscallErrorBadDescriptor;
+                }
                 Scheduler::WaitOn(socket->waiters, socket_lock);
             }
             if (connection->State() != TcpState::Closed)
@@ -800,6 +902,10 @@ uint64_t Accept(Socket* socket, Socket** connection, Endpoint* peer, InterruptCh
         if (Interrupted(interrupted))
         {
             return User::SyscallErrorInterrupted;
+        }
+        if (socket->revoked)
+        {
+            return User::SyscallErrorBadDescriptor;
         }
         Scheduler::WaitOn(socket->waiters, socket_lock, deadline);
     }
@@ -912,6 +1018,10 @@ uint64_t ReceiveFrom(Socket* socket, uint8_t* buffer, uint64_t capacity, Endpoin
         if (Interrupted(interrupted))
         {
             return User::SyscallErrorInterrupted;
+        }
+        if (socket->revoked)
+        {
+            return User::SyscallErrorBadDescriptor;
         }
         Scheduler::WaitOn(socket->waiters, socket_lock, deadline);
     }
@@ -1192,6 +1302,12 @@ void DropExternalConnections()
     PostTcpWorkLocked();
 }
 
+void WakeTcp()
+{
+    Sync::SpinLockGuard guard(socket_lock);
+    PostTcpWorkLocked();
+}
+
 bool StartTcp()
 {
     Scheduler::TaskId task;
@@ -1202,12 +1318,14 @@ bool StartTcp()
 uint64_t ServiceTcp(uint64_t now)
 {
     uint8_t segment[TcpConnection::MaximumSegmentLength];
+    RetryParkedSegments(now);
     for (;;)
     {
         size_t length = 0;
         IpAddress destination = {};
         Socket* freed = nullptr;
         uint64_t next_deadline = 0;
+        bool reset_reply = false;
         {
             Sync::SpinLockGuard guard(socket_lock);
             if (reset_reply_count != 0)
@@ -1215,6 +1333,7 @@ uint64_t ServiceTcp(uint64_t now)
                 const ResetReply& reply = reset_replies[--reset_reply_count];
                 length = WriteReset(reply, segment, sizeof(segment));
                 destination = reply.remote.address;
+                reset_reply = true;
             }
             for (Socket** link = &sockets; length == 0 && *link != nullptr; link = &(*link)->next)
             {
@@ -1254,9 +1373,14 @@ uint64_t ServiceTcp(uint64_t now)
         }
         if (length == 0)
         {
-            return next_deadline;
+            return EarliestDeadline(next_deadline, ParkedDeadline());
         }
-        SendIp(destination, IpProtocolTcp, segment, length, TcpChecksumOffset);
+        if (SendIp(destination, IpProtocolTcp, segment, length, TcpChecksumOffset,
+                   ResolveMode::DoNotWait) == SendStatus::NotResolved &&
+            !reset_reply)
+        {
+            ParkSegment(destination, segment, length, now);
+        }
     }
 }
 

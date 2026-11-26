@@ -15,6 +15,8 @@ struct File
 {
     const uint8_t* data;
     uint64_t size;
+    // The file's data offset in the archive plus one: a stable number for stat that is no address.
+    uint64_t serial;
 };
 
 bool Mount(const void* archive, uint64_t size);

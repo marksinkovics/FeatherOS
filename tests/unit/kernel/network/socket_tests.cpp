@@ -488,12 +488,14 @@ TEST_CASE("a socket is a descriptor")
     REQUIRE(FeatherOS::Files::DescriptorFlags(&table, descriptor, false, 0) ==
             User::DescriptorCloseOnExec);
 
-    Sockets::Socket* socket = nullptr;
-    REQUIRE(FeatherOS::Files::FindSocket(&table, descriptor, &socket) == 0);
-    REQUIRE(socket != nullptr);
-    REQUIRE(FeatherOS::Files::FindSocket(&table, 0, &socket) == User::SyscallErrorNotSocket);
-    REQUIRE(FeatherOS::Files::FindSocket(&table, 9, &socket) ==
-            User::SyscallErrorBadDescriptor);
+    FeatherOS::Files::FileHold hold;
+    REQUIRE(FeatherOS::Files::FindSocket(&table, descriptor, &hold) == 0);
+    REQUIRE(hold.Socket() != nullptr);
+    hold.Release();
+    REQUIRE(hold.Socket() == nullptr);
+    REQUIRE(FeatherOS::Files::FindSocket(&table, 0, &hold) == User::SyscallErrorNotSocket);
+    REQUIRE(FeatherOS::Files::FindSocket(&table, 9, &hold) == User::SyscallErrorBadDescriptor);
+    REQUIRE(hold.Socket() == nullptr);
 
     User::FileStatus status{};
     REQUIRE(FeatherOS::Files::StatDescriptor(&table, descriptor, &status) == 0);
@@ -506,6 +508,29 @@ TEST_CASE("a socket is a descriptor")
             User::SyscallErrorProtocolNotSupported);
     REQUIRE(FeatherOS::Files::Close(&table, descriptor) == 0);
     REQUIRE(FeatherOS::Files::CountOpen(&table) == 3);
+    FeatherOS::Files::CloseAll(&table);
+}
+
+TEST_CASE("fstat names a socket by a small number, never a kernel address", "[R6-03]")
+{
+    FeatherOS::Files::Table table{};
+    FeatherOS::Files::OpenConsole(&table, nullptr);
+    const uint64_t first = FeatherOS::Files::CreateSocket(
+        &table, User::SocketFamilyIpv4, User::SocketDatagram, User::SocketProtocolIcmp);
+    const uint64_t second = FeatherOS::Files::CreateSocket(
+        &table, User::SocketFamilyIpv4, User::SocketDatagram, User::SocketProtocolIcmp);
+    const uint64_t copy = FeatherOS::Files::Duplicate(&table, first, 0, 0);
+    User::FileStatus first_status{};
+    User::FileStatus second_status{};
+    User::FileStatus copy_status{};
+    REQUIRE(FeatherOS::Files::StatDescriptor(&table, first, &first_status) == 0);
+    REQUIRE(FeatherOS::Files::StatDescriptor(&table, second, &second_status) == 0);
+    REQUIRE(FeatherOS::Files::StatDescriptor(&table, copy, &copy_status) == 0);
+    REQUIRE(first_status.node != 0);
+    REQUIRE(first_status.node < (1 << 20));
+    REQUIRE(second_status.node < (1 << 20));
+    REQUIRE(second_status.node != first_status.node);
+    REQUIRE(copy_status.node == first_status.node);
     FeatherOS::Files::CloseAll(&table);
 }
 
@@ -541,13 +566,15 @@ TEST_CASE("a socket descriptor can be non-blocking")
     REQUIRE(FeatherOS::Files::DescriptorFlags(&table, descriptor, false, 0) == 0);
     REQUIRE(FeatherOS::Files::StatusFlags(&table, descriptor, false, 0) ==
             (User::OpenRead | User::OpenWrite | User::OpenNonBlocking));
-    Sockets::Socket* socket = nullptr;
+    FeatherOS::Files::FileHold hold;
     bool nonblocking = false;
-    REQUIRE(FeatherOS::Files::FindSocket(&table, descriptor, &socket, &nonblocking) == 0);
+    REQUIRE(FeatherOS::Files::FindSocket(&table, descriptor, &hold, &nonblocking) == 0);
     REQUIRE(nonblocking);
+    hold.Release();
     REQUIRE(FeatherOS::Files::StatusFlags(&table, descriptor, true, 0) ==
             (User::OpenRead | User::OpenWrite));
-    REQUIRE(FeatherOS::Files::FindSocket(&table, descriptor, &socket, &nonblocking) == 0);
+    REQUIRE(FeatherOS::Files::FindSocket(&table, descriptor, &hold, &nonblocking) == 0);
     REQUIRE_FALSE(nonblocking);
+    hold.Release();
     FeatherOS::Files::CloseAll(&table);
 }

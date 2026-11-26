@@ -30,6 +30,7 @@ constexpr uint64_t DefaultImageBase = 0x0000400000000000;
 #else
 #error "Unsupported architecture for user processes"
 #endif
+static_assert(Signals::HandlerAddressLimit == UserAddressLimit);
 constexpr uint64_t UserStackTop = UserStackAddress + 4096;
 // The stack grows down on demand through this region; its lowest page always stays unmapped.
 constexpr uint64_t UserStackRegionPages = 64;
@@ -58,11 +59,12 @@ struct UserProgram
 {
     Memory::AddressSpace address_space;
     // Threads on different CPUs map pages at once: it guards the mappings and the page count.
-    Sync::SpinLock memory_lock;
+    mutable Sync::SpinLock memory_lock;
     uint32_t mapped_page_count GUARDED_BY(memory_lock);
     uint32_t page_limit;
-    // Bit n is set once thread stack slot n has been used; slot 0 is the main thread's.
-    uint32_t stack_slots;
+    // Bit n is set while thread stack slot n holds a thread's stack, from its creation until it
+    // is joined; slot 0 is the main thread's.
+    uint32_t stack_slots GUARDED_BY(memory_lock);
     // The PT_TLS template in the program's memory; each thread's TLS block starts as a copy.
     uint64_t tls_template;
     uint64_t tls_file_size;

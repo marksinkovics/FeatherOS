@@ -218,6 +218,13 @@ void TcpConnection::Receive(const TcpSegment& segment, uint64_t now)
             {
                 EnterTimeWait(now);
             }
+            // A closed window must still let valid ACKs through, or a peer probing past the
+            // edge can never acknowledge our data (RFC 9293 3.10.7.4).
+            if (state != TcpState::SynReceived && (flags & (TcpAck | TcpSyn)) == TcpAck &&
+                ReceiveWindow() == 0)
+            {
+                ProcessAcknowledgment(segment, now);
+            }
         }
         return;
     }
@@ -348,6 +355,7 @@ bool TcpConnection::ProcessAcknowledgment(const TcpSegment& segment, uint64_t no
 {
     const uint32_t acknowledgment = segment.acknowledgment;
     const uint32_t window = static_cast<uint32_t>(segment.window) << send_scale;
+    const bool syn_outstanding = state == TcpState::SynReceived;
     if (state == TcpState::SynReceived)
     {
         if (!SequenceBefore(send_unacknowledged, acknowledgment) ||
@@ -374,8 +382,9 @@ bool TcpConnection::ProcessAcknowledgment(const TcpSegment& segment, uint64_t no
     if (SequenceBefore(send_unacknowledged, acknowledgment))
     {
         uint32_t acknowledged = acknowledgment - send_unacknowledged;
-        // The SYN takes the first sequence number but no byte of the buffer.
-        if (send_unacknowledged == initial_send_sequence)
+        // The SYN takes the first sequence number but no byte of the buffer. The state decides,
+        // not the number: after 2^32 bytes send_unacknowledged equals the initial one again.
+        if (syn_outstanding)
         {
             --acknowledged;
         }
@@ -660,16 +669,12 @@ bool TcpConnection::OnTimer(uint64_t now)
     fast_retransmit = false;
     fast_recovery = false;
     duplicate_acknowledgments = 0;
-    // The peer's window is closed: probe it with a byte, for as long as the peer answers.
-    if (Synchronized() && state != TcpState::SynReceived && send_window == 0 &&
-        send_buffer.length != 0)
-    {
-        send_next = send_unacknowledged;
-        probe_pending = true;
-        return false;
-    }
+    // The peer's window is closed: probe it with a byte. Any ACK resets the count, so probing
+    // goes on while the peer answers and ends after DataRetries unanswered probes.
+    const bool probing = Synchronized() && state != TcpState::SynReceived && send_window == 0 &&
+                         send_buffer.length != 0;
     const uint32_t in_flight = send_maximum - send_unacknowledged;
-    if (in_flight == 0)
+    if (!probing && in_flight == 0)
     {
         return false;
     }
@@ -683,6 +688,12 @@ bool TcpConnection::OnTimer(uint64_t now)
         }
         Fail(User::SyscallErrorTimedOut);
         return true;
+    }
+    if (probing)
+    {
+        send_next = send_unacknowledged;
+        probe_pending = true;
+        return false;
     }
     const uint32_t half = in_flight / 2;
     slow_start_threshold = half > 2U * send_mss ? half : 2U * send_mss;

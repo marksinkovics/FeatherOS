@@ -327,4 +327,9 @@ Outcome ParsePointerResponse(const uint8_t* message, size_t length, uint16_t id,
                         });
 }
 
+uint64_t RemainingMilliseconds(uint64_t elapsed_ms, uint64_t limit_ms)
+{
+    return elapsed_ms < limit_ms ? limit_ms - elapsed_ms : 0;
+}
+
 } // namespace FeatherOS::LibC::Dns

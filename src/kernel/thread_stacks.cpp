@@ -32,4 +32,26 @@ bool Find(uint64_t stack_top, uint64_t region_pages, uint32_t slot_count, uint64
     return true;
 }
 
+bool FindInUse(uint64_t stack_top, uint64_t region_pages, uint32_t slot_count,
+               uint32_t slots_in_use, uint64_t address, uint32_t* slot)
+{
+    return Find(stack_top, region_pages, slot_count, address, slot) &&
+           (slots_in_use & (1U << *slot)) != 0;
+}
+
+bool Overlaps(uint64_t stack_top, uint64_t region_pages, uint32_t slot_count, uint64_t extra_above,
+              uint64_t start, uint64_t size)
+{
+    if (size == 0)
+    {
+        return false;
+    }
+    if (size > UINT64_MAX - start)
+    {
+        return true;
+    }
+    return start < stack_top + extra_above &&
+           start + size > Bottom(stack_top, region_pages, slot_count);
+}
+
 } // namespace FeatherOS::ThreadStacks

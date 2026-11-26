@@ -276,9 +276,17 @@ Dns::Outcome Parse(const uint8_t* response, size_t length, uint16_t id, uint16_t
     return Dns::ParseResponse(response, length, id, type, &reply->addresses);
 }
 
-void SetReceiveTimeout(int socket_descriptor, int timeout_seconds)
+uint64_t MonotonicMilliseconds()
 {
-    const timeval timeout = {.tv_sec = timeout_seconds, .tv_usec = 0};
+    timespec now = {};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return static_cast<uint64_t>(now.tv_sec) * 1000 + static_cast<uint64_t>(now.tv_nsec) / 1000000;
+}
+
+void SetReceiveTimeout(int socket_descriptor, uint64_t milliseconds)
+{
+    const timeval timeout = {.tv_sec = static_cast<time_t>(milliseconds / 1000),
+                             .tv_usec = static_cast<suseconds_t>(milliseconds % 1000 * 1000)};
     setsockopt(socket_descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 }
 
@@ -290,13 +298,23 @@ Dns::Outcome AskOverUdp(const sockaddr_storage& server, int timeout_seconds, con
     {
         return Dns::Outcome::Failed;
     }
-    SetReceiveTimeout(socket_descriptor, timeout_seconds);
+    const uint64_t limit = static_cast<uint64_t>(timeout_seconds) * 1000;
+    const uint64_t start = MonotonicMilliseconds();
     Dns::Outcome outcome = Dns::Outcome::Failed;
     if (sendto(socket_descriptor, query, length, 0, reinterpret_cast<const sockaddr*>(&server),
                AddressLength(server.ss_family)) >= 0)
     {
         for (;;)
         {
+            // One deadline for the whole query, not one per datagram: anyone who can reach our
+            // port could otherwise keep the lookup waiting.
+            const uint64_t remaining =
+                Dns::RemainingMilliseconds(MonotonicMilliseconds() - start, limit);
+            if (remaining == 0)
+            {
+                break;
+            }
+            SetReceiveTimeout(socket_descriptor, remaining);
             uint8_t response[Dns::MaximumMessageSize];
             sockaddr_storage source = {};
             socklen_t source_length = sizeof(source);
@@ -362,7 +380,7 @@ Dns::Outcome AskOverTcp(const sockaddr_storage& server, int timeout_seconds, con
     {
         return Dns::Outcome::Failed;
     }
-    SetReceiveTimeout(socket_descriptor, timeout_seconds);
+    SetReceiveTimeout(socket_descriptor, static_cast<uint64_t>(timeout_seconds) * 1000);
     uint8_t frame[2 + Dns::MaximumMessageSize];
     frame[0] = static_cast<uint8_t>(length >> 8);
     frame[1] = static_cast<uint8_t>(length);

@@ -46,6 +46,13 @@ add_executable(featheros_unit_tests
     kernel/framebuffer/framebuffer_tests.cpp
     kernel/framebuffer/graphics_mode_tests.cpp
     kernel/input/input_tests.cpp
+    repro/process_lifetime_repro_tests.cpp
+    repro/wakeups_repro_tests.cpp
+    repro/arch_entry_repro_tests.cpp
+    repro/vfs_proc_repro_tests.cpp
+    repro/usb_repro_tests.cpp
+    repro/block_repro_tests.cpp
+    repro/network_repro_tests.cpp
     kernel/network/address_tests.cpp
     kernel/network/arp_tests.cpp
     kernel/network/checksum_tests.cpp
@@ -82,6 +89,7 @@ add_executable(featheros_unit_tests
     kernel/storage/nvme_recovery_tests.cpp
     kernel/storage/page_cache_tests.cpp
     kernel/storage/storage_rig_tests.cpp
+    kernel/storage/virtio_disk_tests.cpp
     kernel/storage/write_policy_tests.cpp
     kernel/usb/bot_tests.cpp
     kernel/usb/bulk_tests.cpp
@@ -115,7 +123,9 @@ add_executable(featheros_unit_tests
     kernel/klogger/klogger_tests.cpp
     kernel/klogger/log_ring_tests.cpp
     kernel/memory/dma_tests.cpp
+    kernel/memory/kernel_stack_tests.cpp
     kernel/memory/memory_map_tests.cpp
+    kernel/memory/user_copy_tests.cpp
     kernel/process/calculator_tests.cpp
     kernel/process/command_line_tests.cpp
     kernel/process/dhcp_lease_tests.cpp
@@ -209,6 +219,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/storage/nvme/queue.cpp"
     "${FEATHEROS_ROOT}/src/kernel/storage/page_cache.cpp"
     "${FEATHEROS_ROOT}/src/kernel/storage/probe_wait.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/storage/virtio_disk.cpp"
     "${FEATHEROS_ROOT}/src/kernel/storage/worker.cpp"
     "${FEATHEROS_ROOT}/src/kernel/storage/write_policy.cpp"
     "${FEATHEROS_ROOT}/src/kernel/filesystem/initramfs.cpp"
@@ -304,8 +315,10 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/klogger.cpp"
     "${FEATHEROS_ROOT}/src/kernel/log_ring.cpp"
     "${FEATHEROS_ROOT}/src/kernel/memory/dma.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/memory/kernel_stack.cpp"
     "${FEATHEROS_ROOT}/src/kernel/memory/memory_map.cpp"
     "${FEATHEROS_ROOT}/src/kernel/memory/page_allocator.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/memory/user_copy.cpp"
     "${FEATHEROS_ROOT}/src/kernel/pci/msi.cpp"
     "${FEATHEROS_ROOT}/src/kernel/pci/pci.cpp"
     "${FEATHEROS_ROOT}/src/kernel/usb/descriptors.cpp"
