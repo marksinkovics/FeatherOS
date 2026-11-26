@@ -136,6 +136,12 @@ uint64_t Open(Table* table, const char* path, uint64_t flags,
 // The terminal behind a descriptor, or SyscallErrorNotTerminal for another kind. Terminals live
 // as long as the kernel.
 uint64_t FindTerminal(Table* table, uint64_t descriptor, Terminals::Terminal** terminal);
+// The same, for a call that reads or writes the terminal: a pseudo-terminal slave stays open, and
+// its pair and output pipe stay allocated, until hold ends, though another thread closes the
+// descriptor meanwhile. hold stays empty for the console. A write waiting for the master to read
+// fails with SyscallErrorBadDescriptor once the last descriptor of the slave is closed.
+uint64_t FindTerminal(Table* table, uint64_t descriptor, Terminals::Terminal** terminal,
+                      FileHold* hold);
 // The pair behind a master descriptor, or SyscallErrorNotTerminal for another kind. It stays in
 // use while the caller's descriptor holds it.
 uint64_t FindPseudoTerminal(Table* table, uint64_t descriptor, PseudoTerminals::Pair** pair);

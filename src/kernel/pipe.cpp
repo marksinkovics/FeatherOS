@@ -84,6 +84,12 @@ void Revoke(Pipe* pipe, bool write_end)
     Poll::Notify();
 }
 
+void ClearRevoked(Pipe* pipe, bool write_end)
+{
+    Sync::SpinLockGuard guard(pipe->lock);
+    (write_end ? pipe->write_revoked : pipe->read_revoked) = false;
+}
+
 void AddWriter(Pipe* pipe)
 {
     Sync::SpinLockGuard guard(pipe->lock);

@@ -24,6 +24,8 @@ void CloseEnd(Pipe* pipe, bool write_end);
 // Makes a call that would wait on that end fail with SyscallErrorBadDescriptor, and wakes the ones
 // that do. Closes nothing: the other end sees nothing until CloseEnd.
 void Revoke(Pipe* pipe, bool write_end);
+// Lets calls wait on that end again, for a pipe whose end is shared by several open files.
+void ClearRevoked(Pipe* pipe, bool write_end);
 // One more writer, whose write end CloseEnd closes; readers wait for data again.
 void AddWriter(Pipe* pipe);
 // Waits until there is data, then returns what is there, up to length. Returns 0 once the

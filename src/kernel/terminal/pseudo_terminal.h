@@ -33,6 +33,11 @@ uint64_t OpenSlave(uint32_t number, Pair** pair);
 // to no pair.
 Pair* AddSlave(Terminals::Terminal* terminal);
 void CloseSlave(Pair* pair);
+// For a slave open file whose last descriptor closed, held or not: once no slave file has a
+// descriptor left and held says a call still holds this one, writes waiting on the slave's output
+// fail with SyscallErrorBadDescriptor. A later slave open lets them wait again. The slave stays
+// open until CloseSlave.
+void RevokeSlave(Pair* pair, bool held);
 bool InUse(uint32_t number);
 // Restores the settings owner left behind on every pair's terminal.
 void ReleaseSettings(uint64_t owner);

@@ -572,3 +572,111 @@ TEST_CASE("R2-03 closing a pty master under a blocked write fails it", "[R2-03]"
     REQUIRE(Files::Write(&pty.descriptors.table, pty.master, fill.data(), fill.size()) ==
             User::SyscallErrorBadDescriptor);
 }
+
+namespace
+{
+
+void FillSlaveOutput(FeatherOS::Terminals::Terminal* terminal)
+{
+    const std::string fill(Pipes::Capacity, 'x');
+    REQUIRE(terminal->Write(fill.data(), fill.size()) == fill.size());
+}
+
+} // namespace
+
+TEST_CASE("R6-01 a pty slave's output pipe stays allocated while a write blocked on it has the "
+          "pair closed",
+          "[R6-01]")
+{
+#ifndef REPRO_HAS_ASAN
+    SKIP("needs AddressSanitizer to see the heap shrink");
+#else
+    const OtherThread other_thread;
+    PseudoTerminal pty;
+    pty.OpenSlave();
+    FeatherOS::Terminals::Terminal* terminal = nullptr;
+    Files::FileHold hold;
+    REQUIRE(Files::FindTerminal(&pty.descriptors.table, pty.slave, &terminal, &hold) == 0);
+    FillSlaveOutput(terminal);
+
+    TestScheduler::on_wait = [&] {
+        const bool freed = ReleasesAtLeast(Pipes::Capacity, [&] {
+            Files::Close(&pty.descriptors.table, pty.slave);
+            Files::Close(&pty.descriptors.table, pty.master);
+        });
+        // The pair, and so the pointer to its pipe, stay while the call holds the slave.
+        REQUIRE(PseudoTerminals::InUse(pty.number));
+        interrupt_now = true;
+        // Throwing keeps the stub from re-taking the freed pipe's lock when the bug is present.
+        REQUIRE_FALSE(freed);
+    };
+    // The master is gone, so the wait ends as a write to a pipe nobody reads.
+    REQUIRE(terminal->Write("y", 1) == User::SyscallErrorInputOutput);
+    TestScheduler::on_wait = nullptr;
+    REQUIRE(PseudoTerminals::InUse(pty.number));
+    REQUIRE(ReleasesAtLeast(Pipes::Capacity, [&] { hold.Release(); }));
+    REQUIRE_FALSE(PseudoTerminals::InUse(pty.number));
+#endif
+}
+
+TEST_CASE("R6-01 closing the last slave descriptor under a blocked write fails it and keeps the "
+          "master",
+          "[R6-01]")
+{
+    const OtherThread other_thread;
+    PseudoTerminal pty;
+    pty.OpenSlave();
+    FeatherOS::Terminals::Terminal* terminal = nullptr;
+    Files::FileHold hold;
+    REQUIRE(Files::FindTerminal(&pty.descriptors.table, pty.slave, &terminal, &hold) == 0);
+    FillSlaveOutput(terminal);
+
+    TestScheduler::on_wait = [&] { Files::Close(&pty.descriptors.table, pty.slave); };
+    REQUIRE(terminal->Write("y", 1) == User::SyscallErrorBadDescriptor);
+    TestScheduler::on_wait = nullptr;
+    // The hangup and end of file reach the master only when the hold ends.
+    REQUIRE_FALSE(terminal->HungUp());
+    char buffer[Pipes::Capacity];
+    REQUIRE(Files::Read(&pty.descriptors.table, pty.master, buffer, sizeof(buffer)) ==
+            Pipes::Capacity);
+    hold.Release();
+    REQUIRE(Files::Read(&pty.descriptors.table, pty.master, buffer, sizeof(buffer)) == 0);
+}
+
+TEST_CASE("R6-01 closing one of two slave open files does not revoke a blocked write", "[R6-01]")
+{
+    const OtherThread other_thread;
+    PseudoTerminal pty;
+    pty.OpenSlave();
+    const uint64_t first = pty.slave;
+    pty.OpenSlave();
+    FeatherOS::Terminals::Terminal* terminal = nullptr;
+    Files::FileHold hold;
+    REQUIRE(Files::FindTerminal(&pty.descriptors.table, pty.slave, &terminal, &hold) == 0);
+    FillSlaveOutput(terminal);
+
+    OnWaits([&] { Files::Close(&pty.descriptors.table, first); },
+            [&] { interrupt_now = true; });
+    REQUIRE(terminal->Write("y", 1) == User::SyscallErrorInterrupted);
+}
+
+TEST_CASE("R6-01 a slave opened again after a revoke can wait for room", "[R6-01]")
+{
+    const OtherThread other_thread;
+    PseudoTerminal pty;
+    pty.OpenSlave();
+    FeatherOS::Terminals::Terminal* terminal = nullptr;
+    {
+        Files::FileHold hold;
+        REQUIRE(Files::FindTerminal(&pty.descriptors.table, pty.slave, &terminal, &hold) == 0);
+        FillSlaveOutput(terminal);
+        TestScheduler::on_wait = [&] { Files::Close(&pty.descriptors.table, pty.slave); };
+        REQUIRE(terminal->Write("y", 1) == User::SyscallErrorBadDescriptor);
+        TestScheduler::on_wait = nullptr;
+    }
+    pty.OpenSlave();
+    Files::FileHold again;
+    REQUIRE(Files::FindTerminal(&pty.descriptors.table, pty.slave, &terminal, &again) == 0);
+    TestScheduler::on_wait = [&] { interrupt_now = true; };
+    REQUIRE(terminal->Write("y", 1) == User::SyscallErrorInterrupted);
+}

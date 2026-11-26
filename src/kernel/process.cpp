@@ -1651,7 +1651,8 @@ uint64_t ReadSyscall(void* context, uint64_t descriptor, uint64_t buffer, uint64
     if (kind == Files::Kind::Terminal)
     {
         Terminals::Terminal* terminal;
-        const uint64_t found = Files::FindTerminal(&process->files, descriptor, &terminal);
+        Files::FileHold hold;
+        const uint64_t found = Files::FindTerminal(&process->files, descriptor, &terminal, &hold);
         if (found != 0)
         {
             return found;
@@ -1738,9 +1739,11 @@ uint64_t WriteSyscall(void* context, uint64_t descriptor, uint64_t buffer, uint6
                                                             nullptr, true, nonblocking);
     }
     Terminals::Terminal* terminal = nullptr;
+    Files::FileHold terminal_hold;
     if (kind == Files::Kind::Terminal)
     {
-        const uint64_t found = Files::FindTerminal(&process->files, descriptor, &terminal);
+        const uint64_t found =
+            Files::FindTerminal(&process->files, descriptor, &terminal, &terminal_hold);
         if (found != 0)
         {
             return found;

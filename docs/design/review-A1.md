@@ -117,6 +117,8 @@ Every `FindSocket` caller (1696, 1767, 2514, 2528, 2562, 2585, 2600, 2609, 2648,
 | Process exit with a blocked thread | SIGKILL gives EINTR; `WaitForThreads` runs before `CloseAll`. No use-after-free either way. |
 | Blocked framebuffer events or `/dev/mouse` read | Already pinned; not woken by close (unchanged). |
 | TCP socket | Close, orphan, FIN or RST and the free are deferred to the last reference. |
+| Close of the last descriptor of a pty slave while a write is blocked on its output pipe (E1) | EBADF; EINTR if a signal is also deliverable. The slave closes at the last hold, so the pair and its pipe stay until then. |
+| Close of one of several slave open files (`/dev/pts/N` or `/dev/tty` opened twice) while a write through another waits (E1) | No effect: the output pipe is revoked only when no slave file has a descriptor left. |
 
 ## 6. Acceptance tests
 
@@ -176,3 +178,14 @@ C1 (lost wake-ups) does not block this: I5 relies only on `WaitOn` registering b
 - **Q3 framebuffer and `/dev/mouse` reads.** Not woken by close; left as an accepted limit.
 - **Q4 `FindPseudoTerminal`.** Ioctl paths keep the raw `Pair*` (static array, not a use-after-free); out of A1, accepted limit.
 - **Q5 test changes.** Tightening the repro tests' result checks and moving the fixture to `FileHold` is fine.
+
+## 9. As built (E1): pty slave reads and writes (R6-01)
+
+The slave is a `Kind::Terminal` open file with `pair != nullptr`; the console (and any terminal without a pair) is never freed and stays exempt.
+
+- **Hold.** `Files::FindTerminal(table, descriptor, &terminal, &hold)` fills a `FileHold` for a slave, under `table_lock`. `ReadSyscall` and `WriteSyscall` keep it to the end of the call. `CloseSlave`, which reclaims the pair and drops the writer end, now runs at the last reference, so while a call holds the slave `pair->output` is non-null, the pair is not reclaimed or claimed by another `/dev/ptmx` open, and the output pipe has a writer (I11 now covers the slave). `Terminal::Write`'s `HungUp()` check followed by `DeviceWriteOutput` therefore needs no `pairs_lock`. The three-argument `FindTerminal` stays for the non-blocking calls (`tcgetattr`-style settings, foreground group, size, poll), which use the static `Terminal` and read no pipe.
+- **Revoke.** Several slave open files share one output pipe, so the pipe's `write_revoked` flag is set only when the last slave file with a descriptor closes and a hold remains. `Pair::live_slaves` counts the slave files that still have a descriptor: `AddSlaveLocked` adds one, `PseudoTerminals::RevokeSlave(pair, held)` removes one, called from `RevokeLocked`'s new `Kind::Terminal` case. `DetachSlotLocked` calls `RevokeLocked` for a slave file whenever its descriptors reach 0, held or not, so the count stays right; the failed open in `OpenDeviceLocked` calls `RevokeSlave(pair, false)` too. A blocked `Pipes::Write` returns EBADF (I6 order), which `DeviceWriteOutput` passes up and `Terminal::Write` returns when no byte was taken.
+- **I7 amended.** `AddSlaveLocked` clears the output pipe's `write_revoked` (`Pipes::ClearRevoked`): the pipe outlives a revoke, and a slave opened later must be able to wait. A writer woken by the revoke tests the flag before it can be cleared, as a new open needs `table_lock`, which the revoking close holds.
+- **Lock order (I9).** `table_lock`, then `pairs_lock` (then `Pipe::lock` inside it, as `AddSlaveLocked` already did). `RevokeSlave` calls `Pipes::Revoke` after dropping `pairs_lock`.
+- **Accepted limits.** A slave read blocked in `Terminal::Read` is held (so the pair is not reclaimed or reset under it) but not revoked: closing the slave does not wake it, it ends when the master's close hangs the terminal up, as a read on the console does not end at a close. Revoking it would need a flag on the shared `Terminal`, which several slave files and the master use. The non-blocking terminal calls keep a raw `Terminal*` of the static pair array, as `FindPseudoTerminal` does (Q4).
+- **Tests** (`[R6-01]`, `tests/unit/repro/process_lifetime_repro_tests.cpp`): the pipe is not freed and the pair stays in use while a held slave write is blocked and both descriptors are closed, and both are released with the hold; a blocked write fails with EBADF when the slave closes, the master sees no hangup until the hold ends; closing one of two slave files does not revoke; a slave opened after a revoke can wait again.

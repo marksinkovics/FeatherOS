@@ -232,6 +232,12 @@ void RevokeLocked(OpenFile* file) REQUIRES(table_lock)
     case Kind::PseudoTerminalMaster:
         PseudoTerminals::RevokeMaster(file->pair);
         break;
+    case Kind::Terminal:
+        if (file->pair != nullptr)
+        {
+            PseudoTerminals::RevokeSlave(file->pair, file->references > 1);
+        }
+        break;
     default:
         break;
     }
@@ -293,7 +299,9 @@ OpenFile* DetachSlotLocked(Slot* slot) REQUIRES(table_lock)
     slot->file = nullptr;
     slot->close_on_exec = false;
     // The console is shared by every table without being counted.
-    if (file != &console && --file->descriptors == 0 && file->references > 1)
+    // A slave counts its closed descriptors even with no hold left to revoke.
+    if (file != &console && --file->descriptors == 0 &&
+        (file->references > 1 || (file->kind == Kind::Terminal && file->pair != nullptr)))
     {
         RevokeLocked(file);
     }
@@ -865,6 +873,7 @@ uint64_t OpenDeviceLocked(Table* table, uint64_t flags, uint32_t node,
         }
         else
         {
+            PseudoTerminals::RevokeSlave(pair, false);
             PseudoTerminals::CloseSlave(pair);
         }
     }
@@ -1475,6 +1484,28 @@ uint64_t FindTerminal(Table* table, uint64_t descriptor, Terminals::Terminal** t
         return User::SyscallErrorNotTerminal;
     }
     *terminal = slot->file->terminal;
+    return 0;
+}
+
+uint64_t FindTerminal(Table* table, uint64_t descriptor, Terminals::Terminal** terminal,
+                      FileHold* hold)
+{
+    Sync::MutexGuard guard(table_lock);
+    const Slot* slot = FindSlot(table, descriptor);
+    if (slot == nullptr)
+    {
+        return User::SyscallErrorBadDescriptor;
+    }
+    if (slot->file->kind != Kind::Terminal || slot->file->terminal == nullptr)
+    {
+        return User::SyscallErrorNotTerminal;
+    }
+    *terminal = slot->file->terminal;
+    // The console is never freed, and has no pair to keep open.
+    if (slot->file->pair != nullptr)
+    {
+        HoldAccess::Take(hold, slot->file);
+    }
     return 0;
 }
 

@@ -26,6 +26,8 @@ struct Pair
     Pipes::Pipe* output = nullptr;
     std::atomic<uint64_t> output_count = 0;
     uint32_t slaves GUARDED_BY(pairs_lock) = 0;
+    // The slave open files that still have a descriptor; the rest are only held by a call.
+    uint32_t live_slaves GUARDED_BY(pairs_lock) = 0;
     bool in_use GUARDED_BY(pairs_lock) = false;
     bool master_open GUARDED_BY(pairs_lock) = false;
     bool locked GUARDED_BY(pairs_lock) = false;
@@ -55,7 +57,7 @@ void Record(Pair* pair, const char* text, size_t length)
 }
 
 // The terminal reaches its device only while it is not hung up, so the master is open and the
-// pipe is there, or while a slave descriptor holds a write end.
+// pipe is there, or while a slave open file holds a write end, which a call writing to it holds.
 void WriteWithoutWaiting(Pair* pair, const char* text, size_t length)
 {
     // Echo that does not fit while the master is not reading is dropped.
@@ -133,10 +135,12 @@ void ReclaimLocked(Pair& pair) REQUIRES(pairs_lock)
 void AddSlaveLocked(Pair& pair) REQUIRES(pairs_lock)
 {
     ++pair.slaves;
+    ++pair.live_slaves;
     if (pair.slave_opened)
     {
         Pipes::AddWriter(pair.output);
     }
+    Pipes::ClearRevoked(pair.output, true);
     pair.slave_opened = true;
 }
 
@@ -158,6 +162,7 @@ void Claim(Pair* pair, Pipes::Pipe* output) REQUIRES(pairs_lock)
     pair->output = output;
     pair->output_count.store(0, std::memory_order_relaxed);
     pair->slaves = 0;
+    pair->live_slaves = 0;
     pair->in_use = true;
     pair->master_open = true;
     pair->locked = true;
@@ -230,6 +235,23 @@ void RevokeMaster(Pair* pair)
     }
     Pipes::Revoke(output, false);
     pair->terminal.RevokeRoomWaits();
+}
+
+void RevokeSlave(Pair* pair, bool held)
+{
+    Pipes::Pipe* output = nullptr;
+    {
+        Sync::SpinLockGuard guard(pairs_lock);
+        --pair->live_slaves;
+        if (held && pair->live_slaves == 0)
+        {
+            output = pair->output;
+        }
+    }
+    if (output != nullptr)
+    {
+        Pipes::Revoke(output, true);
+    }
 }
 
 uint64_t OpenSlave(uint32_t number, Pair** opened)
