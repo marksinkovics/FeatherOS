@@ -292,12 +292,12 @@ Goal: the screen size comes from the bootloader, the framebuffer device gives a 
 
 Design: `docs/design/M36.md`. Plan: `docs/plans/m36.md`.
 
-Goal: two unrelated processes can share pixel memory and exchange messages and descriptors. The design also closes a small existing race: a frame could be freed while another thread's syscall was still copying through it.
+Goal: two unrelated processes can share pixel memory and exchange messages and descriptors. The race where a frame could be freed while another thread's syscall was still copying through it was closed by the review fixes on `main` (`4b5ac68`), so M36 only has to keep that rule.
 
 | Step | Delivers | Needs | Tests | Size |
 |---|---|---|---|---|
 | A1 | The region list for a mapping window of its own, and `/proc/<pid>/maps`. No behaviour change. | – | Host: region tests (insert, find, split, overlap) with random operations against a model. QEMU: `SHELL`, `MEMORY` and the `hardening` tests unchanged, both. | M |
-| A2 | The user-copy drain, and anonymous `mmap` and `munmap` (private, zeroed and populated at once, in an ASLR window, counted in the page limit) with `<sys/mman.h>`. | A1 | Host: region tests. QEMU: a `MEMORY` part: map, touch, unmap, reuse; the limit gives `ENOMEM`; access after unmap gives `SIGSEGV`; threads on 4 CPUs unmap while others touch, both. | M |
+| A2 | Anonymous `mmap` and `munmap` (private, zeroed and populated at once, in an ASLR window, counted in the page limit) with `<sys/mman.h>`. | A1 | Host: region tests. QEMU: a `MEMORY` part: map, touch, unmap, reuse; the limit gives `ENOMEM`; access after unmap gives `SIGSEGV`; threads on 4 CPUs unmap while others touch, both. | M |
 | A3 | Optional: `malloc` takes large blocks from `mmap`, which removes the "only the top of the heap" limit. | A2 | Host: allocator tests. QEMU: `libctest` and `memtest`, both. | S |
 | B1 | Memory objects: `memfd_create`, `ftruncate` (once), `fstat`; frames owned and reference-counted; accounting and caps. | A1 | Host: object lifetime and limit tests, and a `[concurrency]` test under ThreadSanitizer. | M |
 | B2 | `mmap(MAP_SHARED)` of an object in two processes (the descriptor inherited through `Spawn` for now), with unmap and exit ordering. | B1, A2 | QEMU: `shmtest`: parent and child share a counter and an 8 MiB checksummed buffer; a child is killed mid-write; 100 create, map and unmap cycles leave `MemFree` unchanged, both. | M–L |
