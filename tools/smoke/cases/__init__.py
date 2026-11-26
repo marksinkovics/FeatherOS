@@ -19,6 +19,8 @@ from smoke.cases.power import Power
 from smoke.cases.root import RootOption
 from smoke.cases.root_disk import RootDisk
 from smoke.cases.scheduler import Scheduler
+from smoke.cases.screen import DEFAULT_SCREEN, ScreenCase
+from smoke.cases.screen_size import ScreenSize
 from smoke.cases.shell import Shell
 from smoke.cases.smp import Smp
 from smoke.cases.storage import Storage
@@ -31,6 +33,7 @@ from smoke.cases.usb_stick import UsbStick
 from smoke.cases.usb_storage import UsbStorage
 from smoke.cases.usb_storage_hotplug import UsbStorageHotplug
 from smoke.cases.usb_storage_large import UsbStorageLarge
+from smoke.cases.usb_tablet import UsbTablet
 from smoke.cases.user_preemption import UserPreemption
 
 # Each --expect-<name> switch: its case and help text.
@@ -71,6 +74,11 @@ SWITCHES = {
         "Run uicard's test card pages and compare the screen with the host "
         "render",
     ),
+    "screen-size": (
+        ScreenSize,
+        "Boot at the SCREEN size and check the console, fbdemo's pattern and "
+        "the status bar against QEMU's screendump",
+    ),
     "pci": (Pci, "Expect edu to deliver an MSI and a DMA round trip"),
     "usb": (
         Usb,
@@ -84,6 +92,11 @@ SWITCHES = {
         UsbFallback,
         "Type on a full-speed USB keyboard through the report parser, "
         "without MSI",
+    ),
+    "usb-tablet": (
+        UsbTablet,
+        "Move a USB tablet to the corners and the centre and expect "
+        "absolute positions on /dev/mouse",
     ),
     "usb-hub": (
         UsbHub,
@@ -198,4 +211,15 @@ def Select(parser, args):
         chosen.append(Storage)
     if len(chosen) > 1:
         parser.error("select at most one expected result")
-    return (chosen[0] if chosen else NormalBoot)(args)
+    case = chosen[0] if chosen else NormalBoot
+    if (
+        isinstance(case, type)
+        and issubclass(case, ScreenCase)
+        and not case.any_screen
+        and args.screen != DEFAULT_SCREEN
+    ):
+        parser.error(
+            f"{case.__name__} checks a {DEFAULT_SCREEN} screen, not "
+            f"{args.screen}"
+        )
+    return case(args)

@@ -606,3 +606,72 @@ TEST_CASE("random sequences keep every key's stream well formed and the queue bo
         }
     }
 }
+
+TEST_CASE("the Meta keys queue as any key does, and the Super bit rides on the keys after them")
+{
+    constexpr uint8_t Super = FeatherOS::Input::Modifier::Super;
+    constexpr uint16_t LeftMeta = FeatherOS::Input::KeyCode::LeftMeta;
+    Owners owners;
+    int owner;
+    REQUIRE(owners.Acquire(0, &owner, true, 0) == 0);
+    Drain(owners, &owner);
+    REQUIRE(owners.DeliverKey(0, Key(LeftMeta, KeyTransition::Press, Super), 1));
+    REQUIRE(owners.DeliverKey(0, Key(LeftMeta, KeyTransition::Repeat, Super), 2));
+    REQUIRE(owners.DeliverKey(0, Key(30, KeyTransition::Press, Super), 3));
+    REQUIRE(owners.DeliverKey(0, Key(30, KeyTransition::Release, Super), 4));
+    REQUIRE(owners.DeliverKey(0, Key(LeftMeta, KeyTransition::Release, 0), 5));
+    const std::vector<FramebufferEvent> events = Drain(owners, &owner);
+    REQUIRE(Shapes(events) == std::vector<Shape>{{LeftMeta, FramebufferEventPress},
+                                                 {LeftMeta, FramebufferEventRepeat},
+                                                 {30, FramebufferEventPress},
+                                                 {30, FramebufferEventRelease},
+                                                 {LeftMeta, FramebufferEventRelease}});
+    const uint8_t modifiers[] = {Super, Super, Super, Super, 0};
+    for (size_t index = 0; index < events.size(); ++index)
+    {
+        REQUIRE(events[index].modifiers == modifiers[index]);
+    }
+
+    REQUIRE(owners.DeliverKey(0, Key(LeftMeta, KeyTransition::Press, Super), 6));
+    Drain(owners, &owner);
+    owners.Hide(0, Super, 7);
+    REQUIRE(Shapes(Drain(owners, &owner)) == std::vector<Shape>{{LeftMeta, FramebufferEventRelease},
+                                                                {0, FramebufferEventHidden}});
+}
+
+TEST_CASE("RawKeys is true for a raw owner only, keeps the first flags and ends with the owner")
+{
+    constexpr uint64_t Raw = FeatherOS::User::FramebufferAcquireRawKeys;
+    constexpr uint64_t Keep = FeatherOS::User::FramebufferAcquireKeepScreen;
+    struct Row
+    {
+        uint64_t flags;
+        bool raw;
+    };
+    for (const Row& row : {Row{0, false}, Row{Raw, true}, Row{Keep, false}, Row{Raw | Keep, true}})
+    {
+        INFO("flags " << row.flags);
+        Owners owners;
+        int owner;
+        REQUIRE_FALSE(owners.RawKeys(0));
+        REQUIRE(owners.Acquire(0, &owner, true, 0, row.flags) == 0);
+        REQUIRE(owners.RawKeys(0) == row.raw);
+        REQUIRE_FALSE(owners.RawKeys(1));
+        REQUIRE(owners.Acquire(0, &owner, true, 0, row.raw ? 0 : Raw) == 0);
+        REQUIRE(owners.RawKeys(0) == row.raw);
+        REQUIRE(owners.Release(&owner) == 0);
+        REQUIRE_FALSE(owners.RawKeys(0));
+        REQUIRE_FALSE(owners.RawKeys(Count));
+    }
+
+    Owners owners;
+    int first;
+    int second;
+    REQUIRE(owners.Acquire(0, &first, true, 0, Raw) == 0);
+    REQUIRE(owners.Release(&first) == 0);
+    REQUIRE(owners.Acquire(0, &second, true, 0) == 0);
+    REQUIRE_FALSE(owners.RawKeys(0));
+    REQUIRE(owners.Acquire(1, &first, true, 0, Raw) == 0);
+    REQUIRE(owners.RawKeys(1));
+    REQUIRE_FALSE(owners.RawKeys(0));
+}

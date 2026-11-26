@@ -18,8 +18,10 @@ struct TermConfig
 {
     static const uint32_t CellWidth = ConsoleFontCellWidth;
     static const uint32_t CellHeight = ConsoleFontCellHeight;
-    static const uint32_t Row = Config::Height / CellHeight;
-    static const uint32_t Column = Config::Width / CellWidth;
+    // The grid's static maximum, 2560x1600 pixels; a larger screen shows the console in its
+    // top-left corner.
+    static const uint32_t Row = 100;
+    static const uint32_t Column = 320;
     static const uint32_t Padding = 1;
     static const uint32_t BufferLen = Row * Column;
 };
@@ -71,9 +73,10 @@ public:
     void SetShown(bool shown);
     bool Shown() const;
     // In graphics mode a program owns the screen: the terminal still takes text into its cells
-    // but draws nothing, neither text nor status bar, and the screen is blank until a present.
-    // Leaving it repaints the whole console once it is shown.
-    void SetGraphics(bool graphics);
+    // but draws nothing, neither text nor status bar, and the screen is blank until a present,
+    // or keeps what it showed with keep_screen. Leaving it repaints the whole console once it is
+    // shown.
+    void SetGraphics(bool graphics, bool keep_screen = false);
     bool Graphics() const;
 
 private:

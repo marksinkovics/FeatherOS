@@ -86,6 +86,7 @@ enum class SyscallNumber : uint64_t
     ResourceLimit = 72,    // (resource, new_limits, old_limits) -> 0; either pointer may be null
     DeviceControl = 73,    // (descriptor, request, argument) -> the request's result
     Eject = 74,            // (disk name) -> 0 once its mounts are gone, it is flushed and stopped
+    ReadMonotonic = 75,    // () -> nanoseconds since the kernel's timer started, finer than a tick
 };
 
 // Spawn flags. A child inherits every descriptor that is not close-on-exec, and joins its
@@ -235,7 +236,10 @@ constexpr uint8_t FramebufferModifierShift = 1;
 constexpr uint8_t FramebufferModifierControl = 2;
 constexpr uint8_t FramebufferModifierAlt = 4;
 constexpr uint8_t FramebufferModifierCapsLock = 8;
+constexpr uint8_t FramebufferModifierSuper = 16;
 constexpr uint32_t FramebufferEventCapacity = 64;
+constexpr uint64_t FramebufferAcquireRawKeys = 1;
+constexpr uint64_t FramebufferAcquireKeepScreen = 2;
 static_assert(sizeof(FramebufferEvent) == 8 && offsetof(FramebufferEvent, code) == 0 &&
                   offsetof(FramebufferEvent, kind) == 2 &&
                   offsetof(FramebufferEvent, modifiers) == 3 &&
@@ -338,12 +342,15 @@ static_assert(sizeof(InputEvent) == 24 && offsetof(InputEvent, microseconds) == 
 constexpr uint16_t InputEventSync = 0;
 constexpr uint16_t InputEventKey = 1;
 constexpr uint16_t InputEventRelative = 2;
+constexpr uint16_t InputEventAbsolute = 3;
 constexpr uint16_t InputSyncReport = 0;
 constexpr uint16_t InputSyncDropped = 3;
 constexpr uint16_t InputRelativeX = 0;
 constexpr uint16_t InputRelativeY = 1;
 constexpr uint16_t InputRelativeHorizontalWheel = 6;
 constexpr uint16_t InputRelativeWheel = 8;
+constexpr uint16_t InputAbsoluteX = 0;
+constexpr uint16_t InputAbsoluteY = 1;
 constexpr uint16_t InputButtonLeft = 0x110;
 
 constexpr int16_t PollReadable = 0x1;

@@ -289,6 +289,7 @@ uint32_t EventTime()
 bool TakeKey(const Input::KeyEvent& event)
 {
     uint32_t console;
+    bool raw_keys;
     {
         Sync::SpinLockGuard guard(display_lock);
         console = shown_console;
@@ -296,8 +297,9 @@ bool TakeKey(const Input::KeyEvent& event)
         {
             return false;
         }
+        raw_keys = owners.RawKeys(console);
     }
-    const bool interrupt = Input::IsInterruptKey(event);
+    const bool interrupt = !raw_keys && Input::IsInterruptKey(event);
     if (interrupt)
     {
         console_terminals[console].SignalForeground(User::SignalInterrupt);
@@ -426,17 +428,18 @@ void DisplaySize(uint32_t* width, uint32_t* height)
     *height = display_framebuffer == nullptr ? 0 : display_framebuffer->GetHeight();
 }
 
-uint64_t AcquireDisplay(uint32_t console, const void* owner)
+uint64_t AcquireDisplay(uint32_t console, const void* owner, uint64_t flags)
 {
     Sync::SpinLockGuard guard(display_lock);
     if (console >= Count || screens[console].term == nullptr)
     {
         return User::SyscallErrorInvalidArgument;
     }
-    const uint64_t acquired = owners.Acquire(console, owner, console == shown_console, EventTime());
+    const uint64_t acquired =
+        owners.Acquire(console, owner, console == shown_console, EventTime(), flags);
     if (acquired == 0)
     {
-        screens[console].term->SetGraphics(true);
+        screens[console].term->SetGraphics(true, (flags & User::FramebufferAcquireKeepScreen) != 0);
     }
     return acquired;
 }
@@ -508,9 +511,40 @@ bool PresentRow(const void* owner, uint32_t screen_x, uint32_t y, const uint32_t
     if (screens[console].term->Shown())
     {
         display_framebuffer->presentRow(screen_x, y, pixels, count);
-        display_framebuffer->draw(y, 1);
+        display_framebuffer->draw(screen_x, y, count, 1);
     }
     return true;
+}
+
+bool DirectPresentSupported()
+{
+    return display_framebuffer != nullptr && display_framebuffer->acceptsDirectRows();
+}
+
+DirectPresent PresentRowDirect(const void* owner, uint32_t screen_x, uint32_t y, uint32_t count,
+                               RowFill fill, void* context)
+{
+    Sync::SpinLockGuard guard(display_lock);
+    const uint32_t console = owners.ConsoleOf(owner);
+    if (console == Count)
+    {
+        return DirectPresent::NotOwner;
+    }
+    if (!screens[console].term->Shown())
+    {
+        return DirectPresent::Presented;
+    }
+    uint8_t* destination = display_framebuffer->directRow(screen_x, y, count);
+    if (destination == nullptr)
+    {
+        return DirectPresent::Unsupported;
+    }
+    if (!fill(context, destination))
+    {
+        return DirectPresent::FillFailed;
+    }
+    display_framebuffer->draw(screen_x, y, count, 1);
+    return DirectPresent::Presented;
 }
 
 void NotifyStatusChanged()

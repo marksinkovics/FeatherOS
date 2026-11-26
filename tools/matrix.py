@@ -34,11 +34,13 @@ TOGGLES = (
     "DUNGEON_TEST",
     "FONTS_TEST",
     "PIXELS_TEST",
+    "SCREEN_SIZE_TEST",
     "PCI_TEST",
     "USB_TEST",
     "USB_KEYS_TEST",
     "USB_FALLBACK_TEST",
     "USB_HUB_TEST",
+    "USB_TABLET_TEST",
     "USB_STORAGE_TEST",
     "USB_STORAGE_HOTPLUG_TEST",
     "USB_STORAGE_LARGE_TEST",
@@ -59,6 +61,7 @@ WEIGHTS = {
     "DUNGEON_TEST": 2,
     "FONTS_TEST": 1,
     "PIXELS_TEST": 2,
+    "SCREEN_SIZE_TEST": 1,
 }
 
 
@@ -186,6 +189,22 @@ CASES = [
     # The desktop's test card at 1024x768; the 1920x1080 pair waits for
     # M35's mode switch.
     *Both(100, "pixels", PIXELS_TEST=ON),
+    # A large screen; AArch64's ramfb firmware lists nothing above 1024x768,
+    # so its case takes the 800x600 mode, below the default.
+    Case(
+        "102_x86_64_screen_size",
+        "x86_64",
+        SCREEN_SIZE_TEST=ON,
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "103_aarch64_screen_size",
+        "aarch64",
+        SCREEN_SIZE_TEST=ON,
+        SCREEN="800x600",
+    ),
+    Case("104_x86_64_usb_tablet", "x86_64", USB_TABLET_TEST=ON),
+    Case("105_aarch64_usb_tablet", "aarch64", USB_TABLET_TEST=ON),
 ]
 
 
@@ -204,6 +223,7 @@ def Environment(arch, build_type, settings=None, out_dir=None):
         "KERNEL_USBHID",
         "KERNEL_PS2",
         "KERNEL_STORAGE",
+        "SCREEN",
     ):
         environment.pop(key, None)
     environment.update(settings or {})
@@ -311,6 +331,9 @@ def main():
     parser.add_argument(
         "--no-build", action="store_true", help="use the builds already made"
     )
+    parser.add_argument(
+        "--list", action="store_true", help="print the case names and stop"
+    )
     args = parser.parse_args()
     cases = [
         case
@@ -319,6 +342,9 @@ def main():
     ]
     if not cases:
         parser.error("no case matches")
+    if args.list:
+        print("\n".join(case.name for case in cases))
+        return 0
     os.makedirs(MATRIX_DIR, exist_ok=True)
     started = time.monotonic()
     if not args.no_build:

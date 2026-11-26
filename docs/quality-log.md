@@ -146,3 +146,12 @@ One row per committed step (used by the global `autopilot` skill since 2026-11-2
 | C4 | M37 C4 wallpaper and shadows by role | - | sonnet (high) | 0 | 1/1 (cover by T19) | | 899.2k wtok: agents sonnet 876.3k; coord opus 22.9k |
 | D1 | M37 D1 DrawCard, uicard, guirender card, PIXELS_TEST | - | sonnet (high) | 0 | 1/1 (accent by T20) | | 3.2M wtok: agents sonnet 3.1M; coord opus 155.5k |
 | D2 | M37 D2 docs, roadmap summary, final matrix | - | sonnet | 0 | - | | 863.6k wtok: agents <synthetic> 0, haiku 102.1k, sonnet 197.0k; coord <synthetic> 0, opus 564.6k |
+| A1 | M35 A1 back buffer and console grid sized from the bootloader | M35.md | sonnet (high) | 0 | 1/1 (I1 by T1) | | 1.8M wtok: agents sonnet 1.7M; coord opus 152.0k |
+| A2 | M35 A2 SCREEN=WxH, harness --screen, SCREEN_SIZE_TEST, cases 100-101 | - | sonnet (high) | 1 | - | | 2.8M wtok: agents opus 146.6k, sonnet 2.0M; coord opus 714.7k |
+| B1 | M35 B1 Super modifier, Meta key codes, PS/2 E0 5B/5C | - | sonnet (high) | 0 | - | | 1.2M wtok: agents <synthetic> 0, sonnet 843.0k; coord <synthetic> 0, opus 336.4k |
+| b359bc9 | M35 B2 FB_ACQUIRE raw-keys and keep-screen flags | - | sonnet (high) | 0 | 2/2 (I4 by T16, I7 by T17) | | counted in B1's row (same worker) |
+| B3 | M35 B3 absolute pointers, EV_ABS, USB_TABLET_TEST | - | sonnet (high) | 0 | 1/1 (I8 by T7) | | 1.4M wtok: agents sonnet 1.2M; coord opus 189.1k |
+| C1 | M35 C1 fine monotonic clock, syscall 75, libc sleeps to their deadline | M35.md | sonnet (high) | 1 | 2/2 (I10 by T9, I11 by T10) | | 2.5M wtok: agents sonnet 2.3M; coord opus 211.2k |
+| C2 | M35 C2 fbbench, present cost before C3 | - | sonnet | 0 | - | | 552.8k wtok: agents sonnet 432.5k; coord opus 120.3k |
+| C3 | M35 C3/C3b span-only present, direct XRGB8888 copy | - | sonnet (high) | 0 | 1/1 (I12 by T11) | | 2.0M wtok: agents sonnet 1.6M; coord opus 406.5k |
+| D1 | M35 D1 docs, roadmap summary, Complete-when check | - | sonnet | 0 | - | | 383.9k wtok: agents sonnet 159.6k; coord opus 224.3k |
