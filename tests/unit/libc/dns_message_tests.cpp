@@ -254,3 +254,11 @@ TEST_CASE("PTR names that loop or run out are skipped")
     REQUIRE(Dns::ParsePointerResponse(addresses.data(), addresses.size(), 0x1234, name,
                                       sizeof(name)) == Dns::Outcome::Unrelated);
 }
+
+TEST_CASE("R5-06 one query's wait shrinks with elapsed time and ends at its limit", "[R5-06]")
+{
+    REQUIRE(Dns::RemainingMilliseconds(0, 2000) == 2000);
+    REQUIRE(Dns::RemainingMilliseconds(1999, 2000) == 1);
+    REQUIRE(Dns::RemainingMilliseconds(2000, 2000) == 0);
+    REQUIRE(Dns::RemainingMilliseconds(90000, 2000) == 0);
+}

@@ -35,7 +35,10 @@ struct ReproHarness
              length = connection->NextSegment(now, buffer))
         {
             TcpSegment segment{};
-            REQUIRE(ParseTcpSegment(buffer, length, &segment));
+            if (!ParseTcpSegment(buffer, length, &segment))
+            {
+                FAIL("a segment the connection built does not parse");
+            }
             callback(segment);
         }
     }
@@ -91,7 +94,7 @@ struct ReproHarness
 // own sequence number (and that of every ACK it sends) is receive_next + 1. The ACK for our data
 // must still be read.
 TEST_CASE("R5-02 an ACK for our data is processed while our receive window is closed",
-          "[.repro][R5-02]")
+          "[R5-02]")
 {
     ReproHarness tcp;
     tcp.Establish();
@@ -115,7 +118,7 @@ TEST_CASE("R5-02 an ACK for our data is processed while our receive window is cl
     REQUIRE(tcp.connection->Writable() == TcpMaximumBufferSize);
 }
 
-TEST_CASE("R5-03 unanswered zero-window probes eventually reset the connection", "[.repro][R5-03]")
+TEST_CASE("R5-03 unanswered zero-window probes eventually reset the connection", "[R5-03]")
 {
     ReproHarness tcp;
     tcp.Establish(0);
@@ -134,7 +137,7 @@ TEST_CASE("R5-03 unanswered zero-window probes eventually reset the connection",
     REQUIRE(tcp.connection->Error() == User::SyscallErrorTimedOut);
 }
 
-TEST_CASE("R5-03 an orphaned connection with a closed peer window is freed", "[.repro][R5-03]")
+TEST_CASE("R5-03 an orphaned connection with a closed peer window is freed", "[R5-03]")
 {
     ReproHarness tcp;
     tcp.Establish(0);
@@ -157,7 +160,7 @@ TEST_CASE("R5-03 an orphaned connection with a closed peer window is freed", "[.
 // number again (the SYN took one number). The next ACK is then mistaken for one that covers the
 // SYN and one acknowledged byte stays in the send ring.
 TEST_CASE("R5-04 the SYN adjustment does not fire again after the sequence space wraps",
-          "[.repro][R5-04]")
+          "[R5-04]")
 {
     ReproHarness tcp;
     tcp.Establish(0xFFFF);

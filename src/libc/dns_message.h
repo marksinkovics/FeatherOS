@@ -56,6 +56,10 @@ size_t BuildReverseName(const uint8_t* address, size_t address_length, char* nam
 Outcome ParsePointerResponse(const uint8_t* message, size_t length, uint16_t id, char* name,
                              size_t capacity);
 
+// What is left of one overall wait of limit_ms after elapsed_ms, 0 once it is over. A receive
+// timeout set to this on every wait keeps stray datagrams from restarting the clock.
+uint64_t RemainingMilliseconds(uint64_t elapsed_ms, uint64_t limit_ms);
+
 } // namespace FeatherOS::LibC::Dns
 
 #endif

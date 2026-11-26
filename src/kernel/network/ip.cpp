@@ -245,6 +245,10 @@ void HandleIpv4(const Ipv4Packet& packet, const MacAddress* source_mac, const ui
 {
     const InterfaceConfiguration configuration = Configuration();
     const bool configured = configuration.address != 0;
+    if (source_mac != nullptr && IsImpossibleIpv4WireSource(packet.source, configuration.address))
+    {
+        return;
+    }
     const Ipv4Address subnet_broadcast = configuration.address | ~configuration.netmask;
     const bool to_us = (configured && packet.destination == configuration.address) ||
                        (source_mac == nullptr && IsIpv4Loopback(packet.destination));

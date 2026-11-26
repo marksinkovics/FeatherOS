@@ -35,6 +35,9 @@ size_t BuildIpv4Packet(uint8_t (&packet)[MaximumIpv4PacketSize], const Ipv4Packe
                        uint16_t identification);
 // 127.0.0.0/8.
 bool IsIpv4Loopback(Ipv4Address address);
+// A source no packet from the wire may carry: a loopback address (RFC 1122 3.2.1.3) or our own
+// configured one (0 means none).
+bool IsImpossibleIpv4WireSource(Ipv4Address source, Ipv4Address own_address);
 
 } // namespace FeatherOS::Network
 

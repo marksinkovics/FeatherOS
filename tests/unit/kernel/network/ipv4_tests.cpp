@@ -166,3 +166,15 @@ TEST_CASE("127.0.0.0/8 is loopback")
     REQUIRE(IsIpv4Loopback(MakeIpv4(127, 255, 1, 2)));
     REQUIRE_FALSE(IsIpv4Loopback(MakeIpv4(10, 0, 2, 15)));
 }
+
+TEST_CASE("R5-05 a loopback or own source is impossible on the wire", "[R5-05]")
+{
+    const Ipv4Address own = MakeIpv4(10, 0, 2, 15);
+    REQUIRE(IsImpossibleIpv4WireSource(MakeIpv4(127, 0, 0, 1), own));
+    REQUIRE(IsImpossibleIpv4WireSource(MakeIpv4(127, 9, 8, 7), 0));
+    REQUIRE(IsImpossibleIpv4WireSource(own, own));
+    REQUIRE_FALSE(IsImpossibleIpv4WireSource(MakeIpv4(10, 0, 2, 2), own));
+    REQUIRE_FALSE(IsImpossibleIpv4WireSource(0, own));
+    // Without an address of our own, 0.0.0.0 (a DHCP client's source) is not "ours".
+    REQUIRE_FALSE(IsImpossibleIpv4WireSource(0, 0));
+}

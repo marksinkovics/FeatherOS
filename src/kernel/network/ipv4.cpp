@@ -73,4 +73,9 @@ bool IsIpv4Loopback(Ipv4Address address)
     return (address >> 24) == 127;
 }
 
+bool IsImpossibleIpv4WireSource(Ipv4Address source, Ipv4Address own_address)
+{
+    return IsIpv4Loopback(source) || (own_address != 0 && source == own_address);
+}
+
 } // namespace FeatherOS::Network
