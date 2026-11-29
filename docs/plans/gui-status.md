@@ -22,7 +22,7 @@ Approved by the owner on 2026-11-28. An item starts when the items it needs are 
 | 2 | Second | M39 A1, B1, B2 | `feat/compositor` | baseline | `m39.md` | done |
 | 3 | Second | M35 D (`ramfb`) | `feat/ramfb` | 2 | `m35d.md` | done |
 | 4 | Main | M39 B3 to D1 | `feat/compositor-server` | 1, 2 | `m39.md` | waiting |
-| 5 | Second | M41 A1 to A4 | `feat/toolkit` | 3 | `m41.md`; its question 4 before A2a | running |
+| 5 | Second | M41 A1 to A4 | `feat/toolkit` | 3 | `m41.md` | running |
 | – | Main | **Stop: the owner's four decisions after M39 D1** | – | 4 | – | – |
 | 6 | Main | M40 | `feat/window-management` | 4, the decisions | to write, with `M40.md` | waiting |
 | 7 | Second | M41 A5 and A6 | `feat/toolkit-windows` | 4, 5 | `m41.md` | waiting |
@@ -47,7 +47,7 @@ M44 and later are queued when M43 is near its end.
 | M39 A1, B1, B2, wire, scene, first pixels | done | done | done, on `feat/gui` |
 | M39 B3 to D1, server, clients, measurement | done | done | waiting: M36 |
 | M40, window management | – | – | waiting: M39 |
-| M41 A1 to A4, toolkit | done | done | running; question 4 before A2a |
+| M41 A1 to A4, toolkit | done | done | running |
 | M41 A5, A6 | done | done | waiting: M39, M41 A4; questions 1 to 3 |
 | M42, desktop shell | – | – | waiting: M40, M41 |
 | M43, session | – | – | waiting: M42, M38 (A1 is independent) |
@@ -91,13 +91,13 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 | `ramfb` from the kernel works, or reconsider virtio-gpu | M35 D1 |
 | `FB_MAP`, finer `poll` timeouts, `-O2` desktop binaries, M46 Part A | M39 D1 |
 | Choosing a resolution for the next boot | M45 |
-| Num Lock on the keypad (`M41.md` question 4) | M41 A2a |
 | Table, icon grid and text area in the gallery (question 2) | M41 A6a |
 | Toasts in the toolkit (question 1) | M41 A5e |
 | Modal dialogs in the window only, M40 A7 changed (question 3) | M40, M41 A5e |
 
 ## Log
 
+- 2026-11-29: the owner decided M41 question 4: keypad digits always type digits.
 - 2026-11-29: M35 Part D merged, matrix 111 of 111.
 - 2026-11-29: M39 A1 to B2 merged, matrix 108 of 108; M35 Part D started. M36 Part A done, its matrix 104 of 104.
 - 2026-11-28: M35 Part D designed and planned, M41 reviewed and planned, on `feat/gui-design`; lanes started (M36 and M39 A1 to B2).
