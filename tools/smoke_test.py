@@ -49,11 +49,23 @@ def main():
         metavar="WxH",
         help="The screen size the ISO was built with (SCREEN in build.sh)",
     )
+    parser.add_argument(
+        "--screen-requested",
+        metavar="WxH",
+        help="The size screen= asked for when the guest is expected to have "
+        "another (SCREEN_GRANTED in build.sh)",
+    )
     AddArguments(parser)
     parser.add_argument("iso", help="Path to the bootable FeatherOS ISO")
     args = parser.parse_args()
     if SCREEN_PATTERN.fullmatch(args.screen) is None:
         parser.error(f"--screen {args.screen!r} is not WIDTHxHEIGHT")
+    if args.screen_requested is not None:
+        if SCREEN_PATTERN.fullmatch(args.screen_requested) is None:
+            parser.error(
+                f"--screen-requested {args.screen_requested!r} is not "
+                "WIDTHxHEIGHT"
+            )
     case = Select(parser, args)
 
     qemu_name = (

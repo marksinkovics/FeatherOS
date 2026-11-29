@@ -20,7 +20,7 @@ Approved by the owner on 2026-11-28. An item starts when the items it needs are 
 |---|---|---|---|---|---|---|
 | 1 | Main | M36 A to C | `feat/shared-memory` | baseline | `m36.md` | running |
 | 2 | Second | M39 A1, B1, B2 | `feat/compositor` | baseline | `m39.md` | done |
-| 3 | Second | M35 D (`ramfb`) | `feat/ramfb` | 2 | `m35d.md` | running |
+| 3 | Second | M35 D (`ramfb`) | `feat/ramfb` | 2 | `m35d.md` | done |
 | 4 | Main | M39 B3 to D1 | `feat/compositor-server` | 1, 2 | `m39.md` | waiting |
 | 5 | Second | M41 A1 to A4 | `feat/toolkit` | 3 | `m41.md`; its question 4 before A2a | waiting |
 | – | Main | **Stop: the owner's four decisions after M39 D1** | – | 4 | – | – |
@@ -40,9 +40,9 @@ M44 and later are queued when M43 is near its end.
 | Milestone | Design | Plan | State |
 |---|---|---|---|
 | M35 A to C, screen and input | done | done | done, on `feat/gui` |
-| M35 D, `ramfb` for AArch64 | done (`M35-D.md`) | done | running |
+| M35 D, `ramfb` for AArch64 | done (`M35-D.md`) | done | done, on `feat/gui` |
 | M36, shared memory and sockets | done | done | running |
-| M37, pixels and artwork | done | done | done, on `feat/gui`; T21 (the card at 1920x1080) open |
+| M37, pixels and artwork | done | done | done, on `feat/gui`; T21 (the card at 1920x1080) open, possible on both targets now |
 | M38, boot splash | – | – | ready for a design; A3 after M35 D2 |
 | M39 A1, B1, B2, wire, scene, first pixels | done | done | done, on `feat/gui` |
 | M39 B3 to D1, server, clients, measurement | done | done | waiting: M36 |
@@ -98,6 +98,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 
 ## Log
 
+- 2026-11-29: M35 Part D merged, matrix 111 of 111.
 - 2026-11-29: M39 A1 to B2 merged, matrix 108 of 108; M35 Part D started. M36 Part A done, its matrix 104 of 104.
 - 2026-11-28: M35 Part D designed and planned, M41 reviewed and planned, on `feat/gui-design`; lanes started (M36 and M39 A1 to B2).
 - 2026-11-28: GUI first, M47 deferred; M35 Part D and M46 Part A added; M39 A1 and B1 moved beside M36.

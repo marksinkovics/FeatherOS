@@ -1,4 +1,3 @@
-#include <limine.h>
 #include <stddef.h>
 
 #include "kernel/framebuffer/framebuffer.h"
@@ -60,53 +59,38 @@ void PackRow(const PixelFormat& format, const uint32_t* source, uint8_t* destina
     }
 }
 
-size_t Framebuffer::RequiredBytes(const limine_framebuffer* framebuffer)
+size_t Framebuffer::RequiredBytes(const FeatherOS::Display::Screen& screen)
 {
-    if (framebuffer == nullptr || framebuffer->address == nullptr || framebuffer->width == 0 ||
-        framebuffer->height == 0 ||
-        framebuffer->width > FeatherOS::User::MaximumFramebufferDimension ||
-        framebuffer->height > FeatherOS::User::MaximumFramebufferDimension ||
-        framebuffer->pitch > UINT32_MAX || framebuffer->memory_model != LIMINE_FRAMEBUFFER_RGB ||
-        (framebuffer->bpp != 16 && framebuffer->bpp != 24 && framebuffer->bpp != 32))
+    const uint32_t bytes_per_pixel = screen.format.bytes_per_pixel;
+    if (screen.pixels == nullptr || screen.width == 0 || screen.height == 0 ||
+        screen.width > FeatherOS::User::MaximumFramebufferDimension ||
+        screen.height > FeatherOS::User::MaximumFramebufferDimension || bytes_per_pixel < 2 ||
+        bytes_per_pixel > 4)
     {
         return 0;
     }
-
-    const uint64_t bytes_per_pixel = (framebuffer->bpp + 7U) / 8U;
-    const uint64_t bytes = framebuffer->pitch * framebuffer->height;
-    if (framebuffer->pitch < framebuffer->width * bytes_per_pixel || bytes > UINT32_MAX ||
-        framebuffer->red_mask_size == 0 || framebuffer->red_mask_size > 8 ||
-        framebuffer->green_mask_size == 0 || framebuffer->green_mask_size > 8 ||
-        framebuffer->blue_mask_size == 0 || framebuffer->blue_mask_size > 8 ||
-        framebuffer->red_mask_shift + framebuffer->red_mask_size > framebuffer->bpp ||
-        framebuffer->green_mask_shift + framebuffer->green_mask_size > framebuffer->bpp ||
-        framebuffer->blue_mask_shift + framebuffer->blue_mask_size > framebuffer->bpp)
+    const uint64_t bytes = static_cast<uint64_t>(screen.pitch) * screen.height;
+    if (screen.pitch < static_cast<uint64_t>(screen.width) * bytes_per_pixel || bytes > UINT32_MAX)
     {
         return 0;
     }
     return static_cast<size_t>(bytes);
 }
 
-bool Framebuffer::init(limine_framebuffer* framebuffer, uint8_t* back_buffer, size_t capacity)
+bool Framebuffer::init(const FeatherOS::Display::Screen& screen, uint8_t* back_buffer,
+                       size_t capacity)
 {
-    const size_t required = RequiredBytes(framebuffer);
+    const size_t required = RequiredBytes(screen);
     if (required == 0 || back_buffer == nullptr || required > capacity)
     {
         return false;
     }
-    const uint32_t bytes_per_pixel = (framebuffer->bpp + 7) / 8;
 
-    m_addr = (uint8_t*)framebuffer->address;
-    m_width = (uint32_t)framebuffer->width;
-    m_height = (uint32_t)framebuffer->height;
-    m_pitch = (uint32_t)framebuffer->pitch;
-    m_format = {bytes_per_pixel,
-                framebuffer->red_mask_size,
-                framebuffer->red_mask_shift,
-                framebuffer->green_mask_size,
-                framebuffer->green_mask_shift,
-                framebuffer->blue_mask_size,
-                framebuffer->blue_mask_shift};
+    m_addr = screen.pixels;
+    m_width = screen.width;
+    m_height = screen.height;
+    m_pitch = screen.pitch;
+    m_format = screen.format;
     m_backbuffer = back_buffer;
     m_backbuffer_capacity = capacity;
     m_backbuffer_len = m_height * m_pitch;

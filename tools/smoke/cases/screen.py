@@ -40,7 +40,23 @@ def ReadPpm(path, size=(WIDTH, HEIGHT)):
     width, height = (int(value) for value in header[1].split())
     if (width, height) != size:
         raise RuntimeError(f"the screendump is {width}x{height}")
-    return header[3]
+    return DropRowPadding(header[3], width, height)
+
+
+def DropRowPadding(payload, width, height):
+    """QEMU pads each PPM row to a multiple of 4 bytes."""
+    row = 3 * width
+    stride = (row + 3) & ~3
+    if len(payload) == row * height:
+        return payload
+    if len(payload) != stride * height:
+        raise RuntimeError(
+            f"the screendump holds {len(payload)} bytes, not {row * height} "
+            f"or {stride * height}"
+        )
+    return b"".join(
+        payload[y * stride : y * stride + row] for y in range(height)
+    )
 
 
 def PixelAt(pixels, x, y, width=WIDTH):

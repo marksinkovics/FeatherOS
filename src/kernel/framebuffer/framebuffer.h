@@ -4,21 +4,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-struct limine_framebuffer;
-
 #include "kernel/config.h"
+#include "kernel/display/screen.h"
 #include "user/text/font_data.h"
-
-struct PixelFormat
-{
-    uint32_t bytes_per_pixel;
-    uint8_t red_size;
-    uint8_t red_shift;
-    uint8_t green_size;
-    uint8_t green_shift;
-    uint8_t blue_size;
-    uint8_t blue_shift;
-};
 
 // Converts 0x00RRGGBB, as the hardware's masks say.
 uint32_t PackColor(const PixelFormat& format, uint32_t color);
@@ -30,11 +18,12 @@ void PackRow(const PixelFormat& format, const uint32_t* source, uint8_t* destina
 class Framebuffer
 {
 public:
-    // back_buffer is the caller's, capacity bytes long, and must outlive the framebuffer. Fails for
-    // a mode RequiredBytes gives 0 for, or one whose pitch * height exceeds capacity.
-    bool init(limine_framebuffer* framebuffer, uint8_t* back_buffer, size_t capacity);
+    // back_buffer is the caller's, capacity bytes long, and must outlive the framebuffer, and so
+    // must the screen's pixels. Fails for a mode RequiredBytes gives 0 for, or one whose
+    // pitch * height exceeds capacity.
+    bool init(const FeatherOS::Display::Screen& screen, uint8_t* back_buffer, size_t capacity);
     // pitch * height, or 0 for a mode init refuses whatever the capacity.
-    static size_t RequiredBytes(const limine_framebuffer* framebuffer);
+    static size_t RequiredBytes(const FeatherOS::Display::Screen& screen);
     void clear(uint32_t color = FeatherOS::Color::Black);
     void drawPixel(uint32_t x, uint32_t y, uint32_t color);
     // Copies the whole back buffer, or only rows [y, y + height), to the visible framebuffer.

@@ -24,6 +24,7 @@ if (ARCH STREQUAL "x86_64")
         ${SRCROOT}/arch/x86_64/virtio_net.cpp
         ${SRCROOT}/arch/x86_64/rtc.cpp
         ${SRCROOT}/arch/x86_64/power.cpp
+        ${SRCROOT}/arch/x86_64/display.cpp
     )
     set(SCHEDULER_CONTEXT_SRC ${SRCROOT}/arch/x86_64/context_switch.asm)
 elseif (ARCH STREQUAL "aarch64")
@@ -43,10 +44,12 @@ elseif (ARCH STREQUAL "aarch64")
         ${SRCROOT}/arch/aarch64/virtio_mmio.cpp
         ${SRCROOT}/arch/aarch64/virtio_net.cpp
         ${SRCROOT}/arch/aarch64/gicv2m.cpp
+        ${SRCROOT}/arch/aarch64/device_tree.cpp
         ${SRCROOT}/arch/aarch64/pci_device_tree.cpp
         ${SRCROOT}/arch/aarch64/pci_ecam.cpp
         ${SRCROOT}/arch/aarch64/rtc.cpp
         ${SRCROOT}/arch/aarch64/power.cpp
+        ${SRCROOT}/arch/aarch64/display.cpp
     )
     set(SCHEDULER_CONTEXT_SRC ${SRCROOT}/arch/aarch64/context_switch.S)
 else ()
@@ -93,6 +96,9 @@ set(SRC
     ${SRCROOT}/usb/xhci/td.cpp
     ${SRCROOT}/usb/xhci/transfer.cpp
     ${SRCROOT}/console.cpp
+    ${SRCROOT}/display/display.cpp
+    ${SRCROOT}/display/ramfb.cpp
+    ${SRCROOT}/firmware/fw_cfg.cpp
     ${SRCROOT}/writeback.cpp
     ${SRCROOT}/terminal/pseudo_terminal.cpp
     ${SRCROOT}/terminal/terminal.cpp

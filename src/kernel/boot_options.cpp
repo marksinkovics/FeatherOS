@@ -20,11 +20,15 @@ constexpr size_t Ps2OptionLength = sizeof(Ps2Option) - 1;
 constexpr char StorageOption[] = "storage=";
 constexpr size_t StorageOptionLength = sizeof(StorageOption) - 1;
 
+constexpr char ScreenOption[] = "screen=";
+constexpr size_t ScreenOptionLength = sizeof(ScreenOption) - 1;
+
 constinit Root selected_root = {RootRequest::Absent, {}, 0};
 constinit UsbMode selected_usb = UsbMode::Default;
 constinit UsbHidMode selected_usb_hid = UsbHidMode::Default;
 constinit Ps2Mode selected_ps2 = Ps2Mode::Default;
 constinit StorageMode selected_storage = StorageMode::Auto;
+constinit ScreenSize selected_screen = {0, 0};
 
 bool LastValue(const char* command_line, const char* option, size_t option_length,
                const char** value, size_t* value_length)
@@ -80,6 +84,18 @@ bool ParseNumber(const char* text, size_t length, size_t* position, size_t limit
         return false;
     }
     *value = number;
+    return true;
+}
+
+bool ParseScreenSide(const char* text, size_t length, size_t* position, uint32_t* side)
+{
+    size_t number = 0;
+    if (!ParseNumber(text, length, position, MaxScreenSide, &number, false) ||
+        number < MinScreenSide)
+    {
+        return false;
+    }
+    *side = static_cast<uint32_t>(number);
     return true;
 }
 
@@ -328,6 +344,39 @@ void SelectStorage(StorageMode mode)
 StorageMode SelectedStorage()
 {
     return selected_storage;
+}
+
+ScreenSize ParseScreen(const char* command_line)
+{
+    const char* value = nullptr;
+    size_t length = 0;
+    ScreenSize size = {0, 0};
+    if (!LastValue(command_line, ScreenOption, ScreenOptionLength, &value, &length))
+    {
+        return size;
+    }
+    size_t position = 0;
+    if (!ParseScreenSide(value, length, &position, &size.width) || position >= length ||
+        value[position] != 'x')
+    {
+        return {0, 0};
+    }
+    ++position;
+    if (!ParseScreenSide(value, length, &position, &size.height) || position != length)
+    {
+        return {0, 0};
+    }
+    return size;
+}
+
+void SelectScreen(ScreenSize size)
+{
+    selected_screen = size;
+}
+
+ScreenSize SelectedScreen()
+{
+    return selected_screen;
 }
 
 } // namespace FeatherOS::BootOptions

@@ -98,7 +98,7 @@ Compositor, toolkit, shell and system apps are C++, host-tested with Catch2. Swi
 
 ### D3. Screen target: any resolution early (decided)
 
-The kernel takes the screen size from Limine at run time in the first milestone. From the first compositor step, tests run at 1024x768 in QEMU on both architectures and at 1920x1080 on x86-64, and on AArch64 once M35 Part D is done (its firmware lists nothing above 1024x768). Real hardware is not a gate; it is a step in M45. 4K is out of scope until the per-process memory limit is raised (D8).
+The kernel takes the screen size from Limine at run time in the first milestone. From the first compositor step, tests run at 1024x768 in QEMU on both architectures and at 1920x1080 on both architectures (AArch64's mode is set by the kernel through `ramfb`, M35 Part D). Real hardware is not a gate; it is a step in M45. 4K is out of scope until the per-process memory limit is raised (D8).
 
 **Changing the resolution (decided 2026-11-28):**
 
@@ -294,7 +294,7 @@ M35 Parts A to C and M37 are done. M47 is deferred and outside this order. The p
 - At most two tracks at once, each in its own worktree, and one matrix at a time. The second track is the one that waits.
 - Stop after M39 D1: its frame times decide M36 D1 (`FB_MAP`), finer `poll` timeouts, whether desktop binaries are always built `-O2`, and whether M46 Part A (virtio-gpu 2D, the resolution setting) is built before M44 C2, before M40 starts.
 - A milestone's design is written while the one before it is implemented, never further ahead.
-- Until M35 Part D is done, 1920x1080 cases run on x86-64 only, because the AArch64 firmware lists nothing above 1024x768. "Both sizes, both" in the tables below means 1024x768 on both targets and 1920x1080 on x86-64 until then, and both sizes on both targets after it.
+- 1920x1080 cases run on both architectures (M35 Part D: the kernel sets AArch64's `ramfb` mode). "Both sizes, both" in the tables below means 1024x768 and 1920x1080 on both targets.
 
 ### M35. Screen And Input Foundations
 
@@ -505,7 +505,7 @@ Added 2026-11-27 at the owner's request, deferred 2026-11-28 until the desktop i
 | Risk | Why it matters | First action |
 |---|---|---|
 | **Present cost under TCG, in `-O0` builds, at 1920x1080** | Four passes over 7.9 MiB per full redraw could take over 100 ms. It decides the frame rate and D9. | `fbbench` (M35 C2) before any compositor code. Then the fast path, then the M39 proof run. |
-| **1920x1080 in QEMU on AArch64** | The mode comes from the firmware's list for `ramfb`. It may not offer 1920x1080. | Settled in M35: the firmware lists nothing above 1024x768. M35 Part D sets the mode from the kernel; its spike (D1) comes first. |
+| **1920x1080 in QEMU on AArch64** | The mode comes from the firmware's list for `ramfb`. It may not offer 1920x1080. | Settled in M35: the firmware lists nothing above 1024x768, so M35 Part D sets the mode from the kernel through `ramfb`; the AArch64 `screen_size` and compositor cases pass at 1920x1080. |
 | **Shared-memory teardown on 4 CPUs** | A frame freed while another CPU can still reach it corrupts memory silently. | Write D5's invariants in `docs/design/M36.md` first; ThreadSanitizer host tests; the kill-mid-write and leak cases in B2. |
 | **Descriptors in flight** | Leaks or use-after-close in the kernel. | A host model of the queue before the syscalls exist (M36 C2). |
 | **Host and guest pictures must be identical** | D14's whole test method depends on it. | The integer-only rule from M37 B2 on; `uicard` (M37 D1) proves it on both targets early. |

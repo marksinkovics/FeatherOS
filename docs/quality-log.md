@@ -159,3 +159,7 @@ One row per committed step (used by the global `autopilot` skill since 2026-11-2
 | m39-B1 | M39 B1 scene, `Surface::View` | M39.md | sonnet (high) | 0 | 8/8 (T3, T4) | | 1.2M wtok: agents sonnet 1.2M; coord - |
 | m39-B2a | M39 B2a seat, cursor, frame clock, region present | M39.md | sonnet (high) | 0 | 2/2 (T5, T6) | | 2.7M wtok: agents sonnet 2.7M; coord - |
 | m39-B2b | M39 B2b compositor program without clients | M39.md | sonnet (high) | 0 | 2/2 (sabotage, T10 and `[stage]`) | | 4.7M wtok: agents sonnet 4.7M; coord - |
+| m35d-D1 | M35 D1 ramfb spike | M35-D.md | sonnet (high) | 0 | - | | 850.0k wtok: agents sonnet 850.0k; coord - |
+| m35d-D2a | M35 D2a fw_cfg, ramfb, lookup, `screen=` | M35-D.md | sonnet (high) | 1 | 7/7 (T1-T5) | | 2.3M wtok: agents sonnet 2.3M; coord - |
+| m35d-D2b | M35 D2b screen, backend, boot | M35-D.md | sonnet (high) | 1 | 4/4 (T6) | | 2.6M wtok: agents sonnet 2.6M; coord - |
+| m35d-D2c | M35 D2c harness, cases, numbers, docs | M35-D.md | sonnet | 0 | 1/1 (T8) | | 652.3k wtok: agents haiku 190.1k, sonnet 462.2k; coord - |

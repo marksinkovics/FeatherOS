@@ -40,7 +40,8 @@ _usage() {
     printf 'KERNEL_PS2=off puts ps2=off on it (no PS/2 or virtio keyboard).\n'
     printf 'KERNEL_STORAGE=ro|rw puts storage=ro or storage=rw on it (NVMe and AHCI disks read-only, or writable on real hardware too).\n'
     printf 'SCREEN=WxH sets the ISO'"'"'s Limine resolution (default 1024x768; each side 320 to 16384); the console and /dev/fb0 take the size the firmware grants.\n'
-    printf 'SCREEN_SIZE_TEST=ON boots at 1920x1080 (AArch64: 800x600, the largest mode its ramfb firmware lists beyond the default) unless SCREEN is set.\n'
+    printf 'SCREEN_SIZE_TEST=ON boots at 1920x1080 on both architectures unless SCREEN is set.\n'
+    printf 'SCREEN_GRANTED=WxH (tests only) is the size the guest is expected to have when SCREEN is refused.\n'
     printf 'COMPOSITOR_TEST=ON runs the compositor with a USB tablet and compares the screen with guirender desktop (needs ./build.sh unit-test first).\n'
     printf 'LIMINE_TIMEOUT=N makes the ISO'"'"'s Limine wait N seconds at its menu (default 0, which hides it).\n'
     printf 'Actions: build, iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
@@ -118,16 +119,13 @@ _kernel_test_mode() {
     fi
 }
 
-# SCREEN=WxH, each number 320 to 16384, as Limine's resolution. The default is 1024x768, or with
-# SCREEN_SIZE_TEST a large size the architecture's firmware offers: AArch64's ramfb lists only
-# 640x480, 800x600 and 1024x768.
+# SCREEN=WxH, each number 320 to 16384, as Limine's resolution and the kernel's screen=. The
+# default is 1024x768, or 1920x1080 with SCREEN_SIZE_TEST; AArch64 reaches sizes its ramfb
+# firmware does not list through the kernel's own ramfb mode set.
 _screen_size() {
     local default=1024x768
     if _is_on "${SCREEN_SIZE_TEST:-OFF}"; then
         default=1920x1080
-        if [ "${ARCH:-}" = aarch64 ]; then
-            default=800x600
-        fi
     fi
     local screen="${SCREEN:-$default}"
     local width height
@@ -146,8 +144,9 @@ _screen_size() {
 
 _kernel_command_line() {
     local test_mode="$1"
+    local screen="$2"
     local root="${KERNEL_ROOT:-}"
-    local -a words=()
+    local -a words=("screen=$screen")
     if [ -z "$root" ] && _is_on "${ROOT_TEST:-OFF}"; then
         root=vda3
     fi
@@ -469,7 +468,7 @@ iso() {
         -e "s/^\([[:space:]]*\(interface_\)\{0,1\}resolution:\) .*/\1 $screen/" \
         "$SCRIPT_DIR/configs/$ARCH/limine.conf" >"$iso_root/limine.conf"
     local command_line
-    command_line=$(_kernel_command_line "$test_mode")
+    command_line=$(_kernel_command_line "$test_mode" "$screen")
     if [ -n "$command_line" ]; then
         printf '\n    cmdline: %s\n' "$command_line" >>"$iso_root/limine.conf"
     fi
@@ -676,7 +675,11 @@ smoke_test() {
     if _is_on "${NODISK_TEST:-OFF}"; then
         smoke_args+=(--expect-nodisk)
     fi
-    smoke_args+=(--screen "$(_screen_size)")
+    if [[ -n "${SCREEN_GRANTED:-}" ]]; then
+        smoke_args+=(--screen "$SCREEN_GRANTED" --screen-requested "$(_screen_size)")
+    else
+        smoke_args+=(--screen "$(_screen_size)")
+    fi
     if [[ -n "${QEMU_CPU:-}" ]]; then
         smoke_args+=(--cpu "$QEMU_CPU")
     fi

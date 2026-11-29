@@ -192,8 +192,7 @@ CASES = [
     # The desktop's test card at 1024x768; the 1920x1080 pair waits for
     # M35's mode switch.
     *Both(100, "pixels", PIXELS_TEST=ON),
-    # A large screen; AArch64's ramfb firmware lists nothing above 1024x768,
-    # so its case takes the 800x600 mode, below the default.
+    # A large screen; on AArch64 the kernel sets the mode through ramfb.
     Case(
         "102_x86_64_screen_size",
         "x86_64",
@@ -204,12 +203,11 @@ CASES = [
         "103_aarch64_screen_size",
         "aarch64",
         SCREEN_SIZE_TEST=ON,
-        SCREEN="800x600",
+        SCREEN="1920x1080",
     ),
     Case("104_x86_64_usb_tablet", "x86_64", USB_TABLET_TEST=ON),
     Case("105_aarch64_usb_tablet", "aarch64", USB_TABLET_TEST=ON),
-    # The compositor's wallpaper and pointer against guirender desktop;
-    # AArch64's ramfb has no size above 1024x768.
+    # The compositor's wallpaper and pointer against guirender desktop.
     *Both(106, "compositor", COMPOSITOR_TEST=ON),
     Case(
         "108_x86_64_compositor_1080p",
@@ -222,6 +220,26 @@ CASES = [
         "x86_64",
         build_type="Release",
         COMPOSITOR_TEST=ON,
+    ),
+    Case(
+        "110_aarch64_screen_odd",
+        "aarch64",
+        SCREEN_SIZE_TEST=ON,
+        SCREEN="1366x768",
+    ),
+    # Beyond QEMU's 12000 lines, so the kernel keeps the firmware's 800x600.
+    Case(
+        "111_aarch64_screen_fallback",
+        "aarch64",
+        SCREEN_SIZE_TEST=ON,
+        SCREEN="16384x16384",
+        SCREEN_GRANTED="800x600",
+    ),
+    Case(
+        "112_aarch64_compositor_1080p",
+        "aarch64",
+        COMPOSITOR_TEST=ON,
+        SCREEN="1920x1080",
     ),
 ]
 
@@ -242,6 +260,7 @@ def Environment(arch, build_type, settings=None, out_dir=None):
         "KERNEL_PS2",
         "KERNEL_STORAGE",
         "SCREEN",
+        "SCREEN_GRANTED",
     ):
         environment.pop(key, None)
     environment.update(settings or {})

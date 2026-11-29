@@ -1,12 +1,14 @@
 #include "kernel_runtime.h"
 
 #include "kernel/arch/cpu_features.h"
+#include "kernel/arch/display.h"
 #include "kernel/arch/keyboard.h"
 #include "kernel/arch/pci.h"
 #include "kernel/arch/rtc.h"
 #include "kernel/arch/serial.h"
 #include "kernel/boot_options.h"
 #include "kernel/console.h"
+#include "kernel/display/display.h"
 #include "kernel/elf/elf_loader.h"
 #include "kernel/filesystem/initramfs.h"
 #include "kernel/filesystem/drivers.h"
@@ -63,42 +65,125 @@ Term terms[Console::Count];
 
 bool display_ready = false;
 
-bool AllocateBackBuffer(size_t bytes, uint64_t hhdm_offset, uint8_t** back_buffer, size_t* capacity)
+class KernelFrames final : public Display::FrameSource
 {
-    const uint64_t pages = (bytes + Memory::PageSize - 1) / Memory::PageSize;
-    uint64_t physical;
-    if (!Memory::AllocateContiguousPageFrames(pages, &physical) ||
-        physical > UINTPTR_MAX - hhdm_offset)
+public:
+    constexpr KernelFrames() = default;
+
+    void SetHhdmOffset(uint64_t hhdm_offset)
     {
-        return false;
+        hhdm_offset_ = hhdm_offset;
     }
-    *back_buffer = reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(hhdm_offset + physical));
-    *capacity = static_cast<size_t>(pages * Memory::PageSize);
-    return true;
+
+    bool Allocate(uint64_t bytes, Memory::Dma::Buffer* buffer) override
+    {
+        if (bytes == 0 || bytes > UINT64_MAX - (Memory::PageSize - 1))
+        {
+            return false;
+        }
+        const uint64_t pages = (bytes + Memory::PageSize - 1) / Memory::PageSize;
+        uint64_t physical;
+        if (!Memory::AllocateContiguousPageFrames(pages, &physical))
+        {
+            return false;
+        }
+        if (physical > UINTPTR_MAX - hhdm_offset_)
+        {
+            Memory::Dma::Free({physical, nullptr, bytes});
+            return false;
+        }
+        *buffer = {
+            physical,
+            reinterpret_cast<volatile uint8_t*>(static_cast<uintptr_t>(hhdm_offset_ + physical)),
+            bytes};
+        return true;
+    }
+
+    void Free(const Memory::Dma::Buffer& buffer) override
+    {
+        Memory::Dma::Free(buffer);
+    }
+
+private:
+    uint64_t hhdm_offset_ = 0;
+};
+
+// The ramfb backend keeps a reference to it for the rest of the boot.
+constinit KernelFrames kernel_frames;
+
+const char* RefusalName(Display::Refusal refusal)
+{
+    switch (refusal)
+    {
+    case Display::Refusal::Size:
+        return "size";
+    case Display::Refusal::NoMemory:
+        return "memory";
+    default:
+        return "device";
+    }
+}
+
+void LogDisplayChoice(KLogger& logger, const Display::Setup& setup, const Display::Backend* backend,
+                      Display::Size wanted, const Display::Screen* firmware)
+{
+    char message[96];
+    if (setup.outcome == Display::Outcome::Backend)
+    {
+        if (String::FormatTo(message, sizeof(message), "Display: mode set through {}",
+                             backend->Name()))
+        {
+            logger.Info(message);
+        }
+    }
+    else if (setup.outcome == Display::Outcome::Fallback &&
+             String::FormatTo(message, sizeof(message),
+                              "Display: {}x{} not available ({}), keeping {}x{}", wanted.width,
+                              wanted.height, RefusalName(setup.refusal), firmware->width,
+                              firmware->height))
+    {
+        logger.Warning(message);
+    }
 }
 
 void InitializeDisplay(KLogger& logger, limine_framebuffer* framebuffer_response,
-                       uint64_t hhdm_offset)
+                       const void* platform_data, uint64_t hhdm_offset)
 {
-    if (framebuffer_response == nullptr)
+    kernel_frames.SetHhdmOffset(hhdm_offset);
+    KernelFrames& frames = kernel_frames;
+    Display::Screen firmware_screen{};
+    const Display::Screen* firmware = nullptr;
+    if (framebuffer_response != nullptr &&
+        Display::FromBootloader(framebuffer_response, &firmware_screen))
     {
-        logger.Warning("No supported framebuffer; using serial console only");
+        firmware = &firmware_screen;
+    }
+    const BootOptions::ScreenSize requested = BootOptions::SelectedScreen();
+    const Display::Size wanted{requested.width, requested.height};
+    Display::Backend* backend = nullptr;
+    if (Display::WantsBackend(firmware, wanted))
+    {
+        backend = Arch::Display::FindBackend(platform_data, frames);
+    }
+    const Display::Setup setup = Display::Open(firmware, wanted, backend, frames);
+    if (setup.outcome == Display::Outcome::None)
+    {
+        if (firmware != nullptr)
+        {
+            logger.Warning(
+                "No memory for the framebuffer's back buffer; using serial console only");
+        }
+        else if (framebuffer_response == nullptr)
+        {
+            logger.Warning("No supported framebuffer; using serial console only");
+        }
+        else
+        {
+            logger.Warning("Framebuffer mode not supported; using serial console only");
+        }
         return;
     }
-    const size_t required = Framebuffer::RequiredBytes(framebuffer_response);
-    if (required == 0)
-    {
-        logger.Warning("Framebuffer mode not supported; using serial console only");
-        return;
-    }
-    uint8_t* back_buffer = nullptr;
-    size_t capacity = 0;
-    if (!AllocateBackBuffer(required, hhdm_offset, &back_buffer, &capacity))
-    {
-        logger.Warning("No memory for the framebuffer's back buffer; using serial console only");
-        return;
-    }
-    if (!framebuffer.init(framebuffer_response, back_buffer, capacity))
+    if (!framebuffer.init(setup.screen, setup.back_buffer, setup.capacity))
     {
         logger.Warning("Framebuffer mode not supported; using serial console only");
         return;
@@ -111,6 +196,7 @@ void InitializeDisplay(KLogger& logger, limine_framebuffer* framebuffer_response
     logger.AttachTerminal(&terms[0]);
     display_ready = true;
     logger.Info("Framebuffer console initialized");
+    LogDisplayChoice(logger, setup, backend, wanted, firmware);
     char message[64];
     if (String::FormatTo(message, sizeof(message), "Display: {}x{}, console {}x{}",
                          framebuffer.GetWidth(), framebuffer.GetHeight(), terms[0].Columns(),
@@ -665,7 +751,8 @@ void StartNetwork(KLogger& logger, const BootInfo& boot_info)
 {
     Process::Initialize(boot_info.hhdm_offset);
     Arch::Power::Initialize(boot_info.acpi_rsdp_physical, boot_info.platform_data);
-    InitializeDisplay(logger, boot_info.framebuffer, boot_info.hhdm_offset);
+    InitializeDisplay(logger, boot_info.framebuffer, boot_info.platform_data,
+                      boot_info.hhdm_offset);
     MountInitramfs(logger, boot_info);
     LoadTestExecutable(logger, boot_info);
     LogPciDevices(logger, boot_info);

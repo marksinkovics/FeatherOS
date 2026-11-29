@@ -6,7 +6,14 @@ import time
 from smoke.boot import NETWORK_DHCP_MESSAGE, PANIC_MARKER
 from smoke.cases.base import Case
 from smoke.cases.fonts import CELL_HEIGHT, CELL_WIDTH, Reference
-from smoke.cases.screen import BLACK, Difference, Hex, PixelAt, ScreenCase
+from smoke.cases.screen import (
+    BLACK,
+    Difference,
+    Hex,
+    ParseScreen,
+    PixelAt,
+    ScreenCase,
+)
 from smoke.script import Lines, WaitFor, WaitUntil
 from smoke.terminal import SHELL_PROMPT
 
@@ -16,6 +23,9 @@ READY_COMMAND = "echo ready\n"
 PRESENTED = b"fbdemo: presented"
 DONE = b"fbdemo: done"
 READY_OUTPUT = re.compile(rb"^ready\r?$", re.MULTILINE)
+MODE_SET_LINE = "KERN/I: Display: mode set through ramfb"
+# The ramfb firmware lists these; beyond them the kernel sets a mode.
+FIRMWARE_LISTED = ((640, 480), (800, 600), (1024, 768))
 DISPLAY_LINE = re.compile(r"KERN/I: Display: (\d+)x(\d+), console (\d+)x(\d+)")
 TTY_LINE = re.compile(r"^fbdemo: tty1 (\d+)x(\d+)\r?$", re.MULTILINE)
 STATUS_LEFT = "tty1  shell"
@@ -84,6 +94,9 @@ class ScreenSize(ScreenCase, Case):
     def __init__(self, args):
         super().__init__(args)
         self.InitScreen()
+        self.requested = None
+        if args.screen_requested is not None:
+            self.requested = ParseScreen(args.screen_requested)
         self.reference = Reference()
         self.columns, self.rows = GridSize(self.width, self.height)
         self.state = 0
@@ -266,9 +279,34 @@ class ScreenSize(ScreenCase, Case):
     def Stop(self):
         self.CloseScreen()
 
+    def CheckModeLines(self, output):
+        """The warning of a refused size (and no mode set), or at the
+        default size neither line. Only AArch64 has a backend to set it."""
+        if self.requested is not None:
+            width, height = self.requested
+            wanted = f"KERN/W: Display: {width}x{height} not available"
+            if wanted not in output:
+                return f"the kernel logged no {wanted!r}"
+            return None
+        if "KERN/W: Display:" in output:
+            return "the kernel warned about the display"
+        if self.args.arch != "aarch64":
+            if MODE_SET_LINE in output:
+                return "x86-64 logged a ramfb mode set"
+            return None
+        listed = (self.width, self.height) in FIRMWARE_LISTED
+        if not listed and MODE_SET_LINE not in output:
+            return f"the kernel did not log {MODE_SET_LINE!r}"
+        if listed and MODE_SET_LINE in output:
+            return "the firmware's size was set through ramfb"
+        return None
+
     def Check(self, result):
         if PANIC_MARKER in result.output:
             return "the kernel panicked"
+        failure = self.CheckModeLines(result.output)
+        if failure is not None:
+            return failure
         display = DISPLAY_LINE.search(result.output)
         if display is None:
             return f"the kernel logged no Display line{result.limit_note}"

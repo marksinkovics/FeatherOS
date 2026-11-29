@@ -178,3 +178,68 @@ TEST_CASE("storage= selects the NVMe and AHCI write mode")
     FeatherOS::BootOptions::SelectStorage(StorageMode::Auto);
     REQUIRE(FeatherOS::BootOptions::SelectedStorage() == StorageMode::Auto);
 }
+
+TEST_CASE("screen= asks for a size", "[boot_options]")
+{
+    using FeatherOS::BootOptions::ParseScreen;
+    using FeatherOS::BootOptions::ScreenSize;
+    auto size = [](const char* text)
+    {
+        const ScreenSize parsed = ParseScreen(text);
+        return std::to_string(parsed.width) + "x" + std::to_string(parsed.height);
+    };
+
+    CHECK(size(nullptr) == "0x0");
+    CHECK(size("") == "0x0");
+    CHECK(size("quiet test=shell root=vda1") == "0x0");
+    CHECK(size("screen=1920x1080") == "1920x1080");
+    CHECK(size("screen=1366x768") == "1366x768");
+    CHECK(size("screen=320x320") == "320x320");
+    CHECK(size("screen=16384x16384") == "16384x16384");
+    CHECK(size("  quiet   screen=800x600  root=vda1 ") == "800x600");
+    CHECK(size("root=vda1 screen=1024x768") == "1024x768");
+}
+
+TEST_CASE("screen=: the last one wins, and a malformed one is absent", "[boot_options]")
+{
+    using FeatherOS::BootOptions::ParseScreen;
+    auto size = [](const char* text)
+    {
+        const auto parsed = ParseScreen(text);
+        return std::to_string(parsed.width) + "x" + std::to_string(parsed.height);
+    };
+
+    CHECK(size("screen=800x600 screen=1920x1080") == "1920x1080");
+    CHECK(size("screen=1920x1080 screen=800x600") == "800x600");
+    CHECK(size("screen=1920x1080 screen=") == "0x0");
+    CHECK(size("screen=1920x1080 screen=1920") == "0x0");
+    CHECK(size("screen=junk screen=1280x720") == "1280x720");
+
+    for (const char* text :
+         {"screen=0x0", "screen=0800x600", "screen=800x0600", "screen=1920x1080x32",
+          "screen=99999x1080", "screen=1080x99999", "screen=1920x", "screen=x1080",
+          "screen=1920", "screen=1920X1080", "screen=1920 x1080", "screen=1920x1080z",
+          "screen=-1920x1080", "screen=+1920x1080", "screen=1920x-1080", "screen=1920,1080",
+          "screen=319x600", "screen=800x319", "screen=16385x600", "screen=800x16385",
+          "screen=4294967297x1080", "screen=1080x4294967297",
+          "screen=99999999999999999999x1080", "screen=1080x99999999999999999999",
+          "screen=18446744073709551617x1080", "screen=1920x1080x", "screen=0xAx600"})
+    {
+        INFO(text);
+        CHECK(size(text) == "0x0");
+    }
+
+    // Words that only end or start like the option are others.
+    CHECK(size("xscreen=1920x1080 screens=1920x1080 SCREEN=1920x1080") == "0x0");
+}
+
+TEST_CASE("screen= is kept by SelectScreen", "[boot_options]")
+{
+    using namespace FeatherOS::BootOptions;
+    SelectScreen({1920, 1080});
+    CHECK(SelectedScreen().width == 1920);
+    CHECK(SelectedScreen().height == 1080);
+    SelectScreen({0, 0});
+    CHECK(SelectedScreen().width == 0);
+    CHECK(SelectedScreen().height == 0);
+}

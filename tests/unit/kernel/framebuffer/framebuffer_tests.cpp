@@ -1174,11 +1174,11 @@ TEST_CASE("framebuffer takes the caller's back buffer at any supported size")
         std::vector<uint8_t> pixels(pitch * mode.height);
         limine_framebuffer descriptor =
             MakeFramebuffer(pixels.data(), mode.width, mode.height, pitch, 32);
-        REQUIRE(Framebuffer::RequiredBytes(&descriptor) == pitch * mode.height);
+        REQUIRE(FramebufferSupport::RequiredBytes(descriptor) == pitch * mode.height);
 
         std::vector<uint8_t> back(pitch * mode.height);
         Framebuffer framebuffer;
-        REQUIRE(framebuffer.init(&descriptor, back.data(), back.size()));
+        REQUIRE(FramebufferSupport::Init(framebuffer, descriptor, back.data(), back.size()));
         REQUIRE(framebuffer.GetWidth() == mode.width);
         REQUIRE(framebuffer.GetHeight() == mode.height);
     }
@@ -1191,13 +1191,13 @@ TEST_CASE("framebuffer pitch wider than the row is counted in the required bytes
     constexpr uint64_t pitch = width * 4 + 64;
     std::vector<uint8_t> pixels(pitch * height);
     limine_framebuffer descriptor = MakeFramebuffer(pixels.data(), width, height, pitch, 32);
-    REQUIRE(Framebuffer::RequiredBytes(&descriptor) == pitch * height);
+    REQUIRE(FramebufferSupport::RequiredBytes(descriptor) == pitch * height);
 
     std::vector<uint8_t> back(pitch * height - 1);
     Framebuffer framebuffer;
-    REQUIRE_FALSE(framebuffer.init(&descriptor, back.data(), back.size()));
+    REQUIRE_FALSE(FramebufferSupport::Init(framebuffer, descriptor, back.data(), back.size()));
     back.resize(pitch * height);
-    REQUIRE(framebuffer.init(&descriptor, back.data(), back.size()));
+    REQUIRE(FramebufferSupport::Init(framebuffer, descriptor, back.data(), back.size()));
 }
 
 TEST_CASE("framebuffer refuses a back buffer one byte short")
@@ -1210,22 +1210,21 @@ TEST_CASE("framebuffer refuses a back buffer one byte short")
     Framebuffer framebuffer;
 
     std::vector<uint8_t> back(pitch * height);
-    REQUIRE_FALSE(framebuffer.init(&descriptor, back.data(), back.size() - 1));
-    REQUIRE_FALSE(framebuffer.init(&descriptor, back.data(), 0));
-    REQUIRE_FALSE(framebuffer.init(&descriptor, nullptr, back.size()));
-    REQUIRE(framebuffer.init(&descriptor, back.data(), back.size()));
-    REQUIRE(framebuffer.init(&descriptor, back.data(), back.size() + 1));
+    REQUIRE_FALSE(FramebufferSupport::Init(framebuffer, descriptor, back.data(), back.size() - 1));
+    REQUIRE_FALSE(FramebufferSupport::Init(framebuffer, descriptor, back.data(), 0));
+    REQUIRE_FALSE(FramebufferSupport::Init(framebuffer, descriptor, nullptr, back.size()));
+    REQUIRE(FramebufferSupport::Init(framebuffer, descriptor, back.data(), back.size()));
+    REQUIRE(FramebufferSupport::Init(framebuffer, descriptor, back.data(), back.size() + 1));
 }
 
 TEST_CASE("RequiredBytes is zero for every mode init refuses")
 {
     std::vector<uint8_t> pixels(4096);
     const auto required = [](limine_framebuffer descriptor) -> size_t
-    { return Framebuffer::RequiredBytes(&descriptor); };
+    { return FramebufferSupport::RequiredBytes(descriptor); };
 
     REQUIRE(required(MakeFramebuffer(pixels.data(), 16, 16, 64, 32)) == 1024);
     REQUIRE(required(MakeFramebuffer(pixels.data(), 16, 16, 32, 16)) == 512);
-    REQUIRE(Framebuffer::RequiredBytes(nullptr) == 0);
     REQUIRE(required(MakeFramebuffer(nullptr, 16, 16, 64, 32)) == 0);
     REQUIRE(required(MakeFramebuffer(pixels.data(), 0, 16, 64, 32)) == 0);
     REQUIRE(required(MakeFramebuffer(pixels.data(), 16, 0, 64, 32)) == 0);
@@ -1241,6 +1240,68 @@ TEST_CASE("RequiredBytes is zero for every mode init refuses")
     REQUIRE(required(wide_mask) == 0);
 }
 
+TEST_CASE("RequiredBytes and init on a Screen refuse what they cannot draw on")
+{
+    std::vector<uint8_t> pixels(4096);
+    const FeatherOS::Display::Screen good{pixels.data(), 16, 16, 64,
+                                          PixelFormat{4, 8, 16, 8, 8, 8, 0}};
+    const auto with = [&](auto change)
+    {
+        FeatherOS::Display::Screen screen = good;
+        change(screen);
+        return Framebuffer::RequiredBytes(screen);
+    };
+
+    REQUIRE(Framebuffer::RequiredBytes(good) == 1024);
+    REQUIRE(with([](auto& screen) { screen.pixels = nullptr; }) == 0);
+    REQUIRE(with([](auto& screen) { screen.width = 0; }) == 0);
+    REQUIRE(with([](auto& screen) { screen.height = 0; }) == 0);
+    REQUIRE(with([](auto& screen) { screen.width = 16385; screen.pitch = 70000; }) == 0);
+    REQUIRE(with([](auto& screen) { screen.height = 16385; }) == 0);
+    REQUIRE(with([](auto& screen) { screen.pitch = 63; }) == 0);
+    REQUIRE(with([](auto& screen) { screen.format.bytes_per_pixel = 1; }) == 0);
+    REQUIRE(with([](auto& screen) { screen.format.bytes_per_pixel = 5; }) == 0);
+    REQUIRE(with([](auto& screen)
+                 { screen.width = 16384; screen.height = 16384; screen.pitch = 0xFFFFFFFF; }) == 0);
+
+    std::vector<uint8_t> back(1024);
+    Framebuffer framebuffer;
+    REQUIRE(framebuffer.init(good, back.data(), back.size()));
+    REQUIRE_FALSE(framebuffer.init(good, back.data(), back.size() - 1));
+    REQUIRE_FALSE(framebuffer.init(good, nullptr, back.size()));
+}
+
+TEST_CASE("a screen's bytes change only in draw")
+{
+    constexpr uint32_t width = 40;
+    constexpr uint32_t height = 30;
+    constexpr uint32_t pitch = width * 4 + 8;
+    std::vector<uint8_t> pixels(pitch * height, 0xEE);
+    std::vector<uint8_t> back(pitch * height);
+    const FeatherOS::Display::Screen screen{pixels.data(), width, height, pitch,
+                                            PixelFormat{4, 8, 16, 8, 8, 8, 0}};
+    Framebuffer framebuffer;
+    REQUIRE(framebuffer.init(screen, back.data(), back.size()));
+
+    const auto untouched = [&]
+    { return std::all_of(pixels.begin(), pixels.end(), [](uint8_t byte) { return byte == 0xEE; }); };
+    REQUIRE(untouched());
+    framebuffer.clear(0x112233);
+    framebuffer.drawPixel(3, 3, 0xFFFFFF);
+    framebuffer.drawRectangle(5, 5, 10, 10, 0xFF0000);
+    framebuffer.scrollUp(0, height, 2, 0x000000);
+    const std::vector<uint32_t> row(width, 0x00FF00);
+    framebuffer.presentRow(0, 4, row.data(), width);
+    REQUIRE(untouched());
+
+    framebuffer.draw(4, 1);
+    REQUIRE_FALSE(untouched());
+    REQUIRE(pixels[0] == 0xEE);
+    REQUIRE(pixels[pitch * 4] == 0x00);
+    REQUIRE(pixels[pitch * 4 + 1] == 0xFF);
+    REQUIRE(pixels[pitch * 5] == 0xEE);
+}
+
 TEST_CASE("framebuffer writes nothing past its buffers at the last pixel")
 {
     constexpr uint64_t width = 40;
@@ -1252,7 +1313,7 @@ TEST_CASE("framebuffer writes nothing past its buffers at the last pixel")
     std::vector<uint8_t> back(screen_bytes + guard);
     limine_framebuffer descriptor = MakeFramebuffer(pixels.data(), width, height, pitch, 32);
     Framebuffer framebuffer;
-    REQUIRE(framebuffer.init(&descriptor, back.data(), screen_bytes));
+    REQUIRE(FramebufferSupport::Init(framebuffer, descriptor, back.data(), screen_bytes));
 
     framebuffer.drawPixel(width - 1, height - 1, 0xFFFFFF);
     framebuffer.drawPixel(width, height - 1, 0xFFFFFF);

@@ -89,6 +89,22 @@ StorageMode ParseStorage(const char* command_line);
 void SelectStorage(StorageMode mode);
 StorageMode SelectedStorage();
 
+constexpr uint32_t MinScreenSide = 320;
+constexpr uint32_t MaxScreenSide = 16384;
+
+struct ScreenSize
+{
+    uint32_t width;
+    uint32_t height;
+};
+
+// screen=WxH asks for that screen size: both sides decimal numbers without a leading zero, from
+// MinScreenSide to MaxScreenSide. The last screen= wins; one that is malformed, or has anything
+// after the height, counts as absent, which is 0x0.
+ScreenSize ParseScreen(const char* command_line);
+void SelectScreen(ScreenSize size);
+ScreenSize SelectedScreen();
+
 } // namespace FeatherOS::BootOptions
 
 #endif

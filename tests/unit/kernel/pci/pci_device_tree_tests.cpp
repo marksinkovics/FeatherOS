@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "kernel/arch/aarch64/pci_device_tree.h"
+#include "support/device_tree_builder.h"
 
 #include <cstdint>
 #include <cstring>
@@ -12,109 +13,7 @@ namespace
 {
 
 using namespace FeatherOS::Arch::AArch64::PciDeviceTree;
-
-class TreeBuilder
-{
-public:
-    void Begin(const char* name)
-    {
-        Word(1);
-        Text(name);
-    }
-
-    void End()
-    {
-        Word(2);
-    }
-
-    void Cells(const char* name, const std::vector<uint32_t>& cells)
-    {
-        Header(name, static_cast<uint32_t>(cells.size() * 4));
-        for (uint32_t cell : cells)
-        {
-            Word(cell);
-        }
-    }
-
-    void Flag(const char* name)
-    {
-        Header(name, 0);
-    }
-
-    void String(const char* name, const char* value)
-    {
-        Header(name, static_cast<uint32_t>(std::strlen(value) + 1));
-        Text(value);
-    }
-
-    std::vector<uint8_t> Finish()
-    {
-        Word(9);
-        constexpr uint32_t HeaderSize = 56;
-        const auto structure_size = static_cast<uint32_t>(structure.size());
-        const auto strings_size = static_cast<uint32_t>(strings.size());
-        std::vector<uint8_t> blob;
-        auto put = [&blob](uint32_t value)
-        {
-            for (int shift = 24; shift >= 0; shift -= 8)
-            {
-                blob.push_back(static_cast<uint8_t>(value >> shift));
-            }
-        };
-        put(0xD00DFEED);
-        put(HeaderSize + structure_size + strings_size);
-        put(HeaderSize);
-        put(HeaderSize + structure_size);
-        put(40);
-        put(17);
-        put(16);
-        put(0);
-        put(strings_size);
-        put(structure_size);
-        for (int index = 0; index < 4; ++index)
-        {
-            put(0);
-        }
-        blob.insert(blob.end(), structure.begin(), structure.end());
-        blob.insert(blob.end(), strings.begin(), strings.end());
-        return blob;
-    }
-
-private:
-    void Word(uint32_t value)
-    {
-        for (int shift = 24; shift >= 0; shift -= 8)
-        {
-            structure.push_back(static_cast<uint8_t>(value >> shift));
-        }
-    }
-
-    void Text(const char* text)
-    {
-        structure.insert(structure.end(), text, text + std::strlen(text) + 1);
-        while (structure.size() % 4 != 0)
-        {
-            structure.push_back(0);
-        }
-    }
-
-    void Header(const char* name, uint32_t length)
-    {
-        auto found = name_offsets.find(name);
-        if (found == name_offsets.end())
-        {
-            found = name_offsets.emplace(name, static_cast<uint32_t>(strings.size())).first;
-            strings.append(name, std::strlen(name) + 1);
-        }
-        Word(3);
-        Word(length);
-        Word(found->second);
-    }
-
-    std::vector<uint8_t> structure;
-    std::string strings;
-    std::map<std::string, uint32_t> name_offsets;
-};
+using FeatherOS::Testing::TreeBuilder;
 
 struct Options
 {

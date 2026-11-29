@@ -113,6 +113,7 @@ extern "C" void kmain()
     FeatherOS::BootOptions::SelectUsbHid(FeatherOS::BootOptions::ParseUsbHid(command_line));
     FeatherOS::BootOptions::SelectPs2(FeatherOS::BootOptions::ParsePs2(command_line));
     FeatherOS::BootOptions::SelectStorage(FeatherOS::BootOptions::ParseStorage(command_line));
+    FeatherOS::BootOptions::SelectScreen(FeatherOS::BootOptions::ParseScreen(command_line));
 #if defined(FEATHEROS_KERNEL_TESTS)
     FeatherOS::KernelTest::Mode test_mode = FeatherOS::KernelTest::Mode::None;
     if (!FeatherOS::KernelTest::ParseCommandLine(command_line, &test_mode))
