@@ -172,6 +172,20 @@ add_executable(featheros_unit_tests
     user/desktop/seat_tests.cpp
     user/desktop/stage_tests.cpp
     user/desktop/wire_tests.cpp
+    user/ui/animation_tests.cpp
+    user/ui/contrast_tests.cpp
+    user/ui/controls_tests.cpp
+    user/ui/event_tests.cpp
+    user/ui/fonts_tests.cpp
+    user/ui/keymap_tests.cpp
+    user/ui/layout_tests.cpp
+    user/ui/list_tests.cpp
+    user/ui/paint_tests.cpp
+    user/ui/scroll_tests.cpp
+    user/ui/table_tests.cpp
+    user/ui/text_area_tests.cpp
+    user/ui/text_buffer_tests.cpp
+    user/ui/text_field_tests.cpp
     user/blend_tests.cpp
     user/canvas_tests.cpp
     user/shape_tests.cpp
@@ -359,9 +373,35 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/text/font_data.cpp"
     "${FEATHEROS_ROOT}/src/user/text/utf8.cpp"
     "${FEATHEROS_ROOT}/src/user/text_tools.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/animation.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/art.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/card.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/clipboard.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/button.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/icon_grid.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/label.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/list_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/progress.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/scroll_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/segmented.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/simple.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/slider.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/table_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/tabs.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/text_area.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/text_field.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/toggle.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/fade.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/fonts.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/keymap.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/layout.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/offscreen_host.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/root.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/text_buffer.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/timer.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/tokens.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/widget.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/window.cpp"
     "${FEATHEROS_ROOT}/src/user/vi_editor.cpp"
     "${FEATHEROS_ROOT}/src/user/wickdeep/art.cpp"
     "${FEATHEROS_ROOT}/src/kernel/arch/aarch64/device_tree.cpp"
@@ -498,8 +538,10 @@ add_executable(guirender
     "${FEATHEROS_ROOT}/src/user/graphics/surface.cpp"
     "${FEATHEROS_ROOT}/src/user/text/font_data.cpp"
     "${FEATHEROS_ROOT}/src/user/text/utf8.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/animation.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/art.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/card.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/fonts.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/tokens.cpp")
 target_compile_features(guirender PRIVATE cxx_std_23)
 target_compile_definitions(guirender PRIVATE FEATHEROS_HOST_TEST)
@@ -514,6 +556,9 @@ set_tests_properties(fonts.reproducible PROPERTIES SKIP_RETURN_CODE 77)
 # The design tokens: the generated C++ is current, the prototype equals tools/gui/tokens.json, and
 # every theme and accent passes the contrast pairs.
 add_test(NAME gui.tokens COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/check.py")
+# The toolkit and the pixel library stay integer: no float or double token in src/user/ui or
+# src/user/graphics (design M41 D2, I1).
+add_test(NAME gui.no_float COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/no_float.py")
 # The artwork: initramfs/gui's checksums and outlines file, the byte-identical regeneration from
 # tools/gui/art/, and icons.json and feather.json against the prototype's P table and featherSvg.
 add_test(NAME gui.files COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/check_art.py" files)

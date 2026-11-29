@@ -11,9 +11,7 @@ namespace FeatherOS::UI
 
 constexpr uint32_t CardPageCount = 4;
 
-// The folder the card's fonts (the type roles' files, "<name>.ffnt") are read from, with its
-// trailing slash; the pointer must outlive every DrawCard. "/system/fonts/" without a call. A font
-// that cannot be read is replaced by the console font.
+// SetFontDirectory of ui/fonts, kept for the card's users.
 void SetCardFontDirectory(const char* directory);
 
 // Draws page 1 to 4 of the test card over the whole of `width` x `height` (the canvas's surface,

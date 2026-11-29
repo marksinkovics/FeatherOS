@@ -191,8 +191,7 @@ CASES = [
         DISK_BUS="nvme",
         KERNEL_ROOT="nvme0n1p9",
     ),
-    # The desktop's test card at 1024x768; the 1920x1080 pair waits for
-    # M35's mode switch.
+    # The desktop's test card at 1024x768 (100, 101), at 1920x1080 (116, 117).
     *Both(100, "pixels", PIXELS_TEST=ON),
     # A large screen; on AArch64 the kernel sets the mode through ramfb.
     Case(
@@ -247,6 +246,15 @@ CASES = [
     *Both(113, "ipc", IPC_TEST=ON),
     Case(
         "115_x86_64_ipc_release", "x86_64", build_type="Release", IPC_TEST=ON
+    ),
+    Case(
+        "116_x86_64_pixels_1080p", "x86_64", PIXELS_TEST=ON, SCREEN="1920x1080"
+    ),
+    Case(
+        "117_aarch64_pixels_1080p",
+        "aarch64",
+        PIXELS_TEST=ON,
+        SCREEN="1920x1080",
     ),
 ]
 

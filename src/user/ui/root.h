@@ -1,0 +1,216 @@
+#ifndef FEATHEROS_USER_UI_ROOT_H
+#define FEATHEROS_USER_UI_ROOT_H
+
+#include "../graphics/region.h"
+#include "../graphics/surface.h"
+#include "event.h"
+#include "geometry.h"
+#include "tokens.h"
+#include "widget.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include <functional>
+#include <memory>
+#include <vector>
+
+namespace FeatherOS::UI
+{
+
+// A tree over the content, as large as the root. Layers stack in the order they were added, the
+// last on top.
+struct LayerOptions
+{
+    // Keys go to the layer, and focus stays inside it.
+    bool trap_focus = false;
+    // The layer takes every pointer event, whether a widget of its own is under the pointer or
+    // not; otherwise a point on the layer's own root falls through to what is below.
+    bool modal = false;
+    bool takes_keys = false;
+};
+
+// One surface's tree, layers, theme, damage, hover and pointer capture. Everything starts damaged.
+//
+// A pass is a layout, a paint or a dispatch of events. While one runs, removing a widget keeps it
+// alive in the root, and when the outermost one ends the root settles what the passes left open
+// (hover under the pointer, the observer's focus) before destroying what was removed.
+class Root
+{
+public:
+    class Pass
+    {
+    public:
+        explicit Pass(Root& root);
+        ~Pass();
+        Pass(const Pass&) = delete;
+        Pass& operator=(const Pass&) = delete;
+
+    private:
+        Root& m_root;
+    };
+
+    // The window behind a root. None of these may call a widget's handlers except OnSettle and
+    // OnPress, and none may remove a widget.
+    class Observer
+    {
+    public:
+        virtual ~Observer() = default;
+        // `subtree` is about to leave the tree: forget every pointer into it.
+        virtual void OnRemoved(Widget& subtree) = 0;
+        // A pointer press found `chain` (the deepest widget first); it may move the focus.
+        virtual void OnPress(const std::vector<Widget*>& chain) = 0;
+        virtual void OnSettle() = 0;
+        virtual void OnAnimate(Widget& widget) = 0;
+    };
+
+    // More rectangles of damage than this become their bounding box.
+    static constexpr size_t MaximumDamageRectangles = 16;
+    // How far the focus ring lies outside the widget it surrounds.
+    static constexpr int32_t RingGrowth = 3;
+
+    explicit Root(Size size);
+    ~Root();
+    Root(const Root&) = delete;
+    Root& operator=(const Root&) = delete;
+
+    void SetObserver(Observer* observer);
+
+    Widget& SetContent(std::unique_ptr<Widget> content);
+    Widget* Content() const;
+    Widget& AddLayer(std::unique_ptr<Widget> layer, const LayerOptions& options);
+    // Null when `layer` is not a layer, or while a pass runs (the layer then stays alive until
+    // the pass ends).
+    std::unique_ptr<Widget> RemoveLayer(Widget& layer);
+    size_t LayerCount() const;
+    Widget* LayerAt(size_t index) const;
+    const LayerOptions& LayerOptionsAt(size_t index) const;
+    // The layer's root that holds `widget`, or null for the content and for a removed widget.
+    Widget* LayerOf(const Widget& widget) const;
+    // In the content or in a layer.
+    bool Attached(const Widget& widget) const;
+    Size GetSize() const;
+    // Sizes are cut to 0 .. MaximumDimension. Resizing damages everything and asks for a layout.
+    void Resize(Size size);
+    const Theme& GetTheme() const;
+    void SetTheme(const Theme& theme);
+    void InvalidateAll();
+    bool ReduceMotion() const;
+    void SetReduceMotion(bool reduce);
+
+    bool NeedsLayout() const;
+    bool HasDamage() const;
+    const Graphics::Region& Damage() const;
+    // Called whenever damage or a layout becomes pending, also when it already was.
+    void SetPendingListener(std::function<void()> listener);
+
+    // Lays the tree out when a layout is pending, then paints the pending damage rectangle by
+    // rectangle, each over `surface` filled with the theme's `surface` colour, and clears it.
+    // Returns what was painted. Damage added while painting stays pending.
+    Graphics::Region Paint(Graphics::Surface& surface, uint64_t now_ms);
+    void Layout();
+
+    // The deepest widget the pointer finds at `position` (see Widget::HitBounds), topmost layer
+    // first, then the content; null when nothing takes it.
+    Widget* HitTest(Point position) const;
+    // Routes a pointer event given in the root's coordinates: hover, capture, bubbling. A press
+    // handled by a widget captures the pointer for it until every button is up. Returns whether a
+    // widget handled it.
+    bool DispatchPointer(const PointerEvent& event);
+    // Ends a capture with a Cancel event for the widget.
+    void CancelCapture();
+    Widget* Captured() const;
+    // The hovered widgets, the deepest first.
+    const std::vector<Widget*>& HoverChain() const;
+    bool PointerInside() const;
+    // Stops delivering events to widgets until the outermost pass ends.
+    void Abort();
+
+    // The widget the root draws a focus ring around, or null. A ring is drawn after the tree that
+    // holds the widget, clipped by its ancestors, and damaged whenever it moves or goes.
+    void SetFocusRing(Widget* widget);
+    // Damages the old and the new ring when the ring's place changed; Window::Frame calls it after
+    // the layout.
+    void SyncFocusRing();
+
+private:
+    friend class Widget;
+
+    struct Clip
+    {
+        int64_t left;
+        int64_t top;
+        int64_t right;
+        int64_t bottom;
+    };
+
+    struct Layer
+    {
+        std::unique_ptr<Widget> widget;
+        LayerOptions options;
+    };
+
+    static constexpr int MaximumSettleRounds = 8;
+    static constexpr int32_t RingWidth = 2;
+
+    void AddDamage(int64_t left, int64_t top, int64_t right, int64_t bottom);
+    void RequestLayout();
+    void NoteStructureChange();
+    void NoteRemoval(Widget& subtree);
+    // Settles at once when no pass runs, else when the outermost one ends.
+    void RequestSettle();
+    bool Busy() const;
+    void Bury(std::unique_ptr<Widget> widget);
+    void BeginPass();
+    void EndPass();
+    void PaintWidget(Widget& widget, const Clip& parent_clip, int64_t origin_x, int64_t origin_y,
+                     Graphics::Surface& surface, const PaintContext& context);
+    void PaintTree(Widget& top, const Graphics::Rectangle& area, Graphics::Surface& surface,
+                   const PaintContext& context);
+    void PaintRing(const Graphics::Rectangle& area, Graphics::Surface& surface,
+                   const PaintContext& context);
+    // The ring's rectangle cut by the ancestors' clips and the root; false when there is none.
+    bool RingRectangle(Graphics::Rectangle* ring, Graphics::Rectangle* clipped) const;
+    void Notify();
+
+    Widget* DeepestAt(Widget& top, int64_t x, int64_t y) const;
+    std::vector<Widget*> HitChain(int64_t x, int64_t y) const;
+    static std::vector<Widget*> ChainOf(Widget& widget);
+    static Point ToLocal(const Widget& widget, Point position);
+    bool Deliver(Widget& widget, const PointerEvent& event);
+    bool Bubble(const std::vector<Widget*>& chain, const PointerEvent& event);
+    void SetHover(const std::vector<Widget*>& chain, const PointerEvent& event);
+    void RefreshHover();
+    void BeginCapture(Widget& widget);
+    void EndCapture();
+    void SettleCapture();
+    void StateChanged(Widget& widget);
+
+    Size m_size;
+    Theme m_theme;
+    std::unique_ptr<Widget> m_content;
+    Graphics::Region m_damage;
+    bool m_layout_pending;
+    size_t m_busy;
+    uint64_t m_structure;
+    std::vector<std::unique_ptr<Widget>> m_buried;
+    std::function<void()> m_listener;
+    std::vector<Layer> m_layers;
+    Observer* m_observer;
+    bool m_settle_pending;
+    bool m_abort;
+    bool m_reduce_motion;
+    std::vector<Widget*> m_hover;
+    Widget* m_capture;
+    bool m_inside;
+    Point m_position;
+    uint8_t m_buttons;
+    uint8_t m_modifiers;
+    Widget* m_ring;
+    bool m_ring_shown;
+    Graphics::Rectangle m_ring_rectangle;
+};
+
+} // namespace FeatherOS::UI
+
+#endif

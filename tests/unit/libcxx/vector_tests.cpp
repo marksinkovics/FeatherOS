@@ -205,6 +205,7 @@ TEST_CASE("vector constructs, grows and gives its elements back", "[libcxx]")
     REQUIRE(grown[999] == 999);
 
     REQUIRE(fstd::vector<int>(5).max_size() >= 5);
+    REQUIRE(fstd::vector<int>().max_size() <= static_cast<size_t>(PTRDIFF_MAX) / sizeof(int));
     REQUIRE(fstd::is_same_v<decltype(fstd::vector{1, 2}), fstd::vector<int>>);
     REQUIRE(fstd::is_same_v<decltype(fstd::vector(raw, raw + 3)), fstd::vector<int>>);
 }

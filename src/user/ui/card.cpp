@@ -3,6 +3,7 @@
 #include "../graphics/dirty_region.h"
 #include "../graphics/font.h"
 #include "art.h"
+#include "fonts.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -18,8 +19,6 @@ using Graphics::Color;
 using Graphics::Font;
 using Graphics::Rectangle;
 
-const char* g_font_directory = "/system/fonts/";
-
 constexpr const char* ThemeIds[ThemeCount] = {"dusk",  "airy",  "ink", "paper",
                                               "ember", "terra", "hcd", "hcl"};
 constexpr const char* AccentIds[AccentCount] = {"default", "blue",  "teal", "green",
@@ -27,39 +26,6 @@ constexpr const char* AccentIds[AccentCount] = {"default", "blue",  "teal", "gre
 
 constexpr int32_t Margin = 16;
 constexpr int32_t HeaderHeight = 28;
-
-struct Fonts
-{
-    Font loaded[TypeRoleCount];
-    const Font* font[TypeRoleCount];
-
-    Fonts()
-    {
-        char path[160];
-        const size_t directory = strlen(g_font_directory);
-        for (uint32_t role = 0; role < TypeRoleCount; ++role)
-        {
-            const char* name = FontName(static_cast<TypeRole>(role));
-            font[role] = Font::Console();
-            if (directory + strlen(name) + 6 > sizeof(path))
-            {
-                continue;
-            }
-            strcpy(path, g_font_directory);
-            strcat(path, name);
-            strcat(path, ".ffnt");
-            if (loaded[role].Load(path) == FeatherOS::Text::FontStatus::Ok)
-            {
-                font[role] = &loaded[role];
-            }
-        }
-    }
-
-    const Font& Of(TypeRole role) const
-    {
-        return *font[static_cast<uint32_t>(role)];
-    }
-};
 
 // A small string builder, so the card needs no printf.
 class Line
@@ -109,12 +75,11 @@ struct Context
     int32_t height;
     uint32_t page;
     const Theme& theme;
-    const Fonts& fonts;
 };
 
 void Label(const Context& context, int32_t x, int32_t y, const char* text, Color color)
 {
-    context.canvas.DrawText(context.fonts.Of(TypeRole::Mono), x, y, text, color);
+    context.canvas.DrawText(FontOf(TypeRole::Mono), x, y, text, color);
 }
 
 void Header(const Context& context, const char* what)
@@ -128,8 +93,7 @@ void Header(const Context& context, const char* what)
         .Add(what)
         .Add(" - ")
         .Add(context.theme.name);
-    context.canvas.DrawText(context.fonts.Of(TypeRole::Body), Margin, 6, line.Get(),
-                            context.theme.text);
+    context.canvas.DrawText(FontOf(TypeRole::Body), Margin, 6, line.Get(), context.theme.text);
 }
 
 int32_t LineStep(const Font& font)
@@ -163,7 +127,7 @@ void DrawColours(const Context& context)
         {"info", theme.info},
         {"focus", theme.focus},
     };
-    const Font& mono = context.fonts.Of(TypeRole::Mono);
+    const Font& mono = FontOf(TypeRole::Mono);
     const int32_t pitch_x = 124;
     const int32_t pitch_y = 40 + LineStep(mono) + 4;
     for (int32_t index = 0; index < 16; ++index)
@@ -225,7 +189,7 @@ int32_t DrawTypeRoles(const Context& context, int32_t y)
     y += 24;
     for (const auto& entry : roles)
     {
-        const Font& font = context.fonts.Of(entry.role);
+        const Font& font = FontOf(entry.role);
         Line line;
         line.Add(entry.name).Add(" Hamburgefonstiv 0123");
         context.canvas.DrawText(font, Margin, y, line.Get(), context.theme.text);
@@ -238,7 +202,7 @@ void DrawEllipsisCases(const Context& context, int32_t y)
 {
     Canvas& canvas = context.canvas;
     const Theme& theme = context.theme;
-    const Font& font = context.fonts.Of(TypeRole::Body);
+    const Font& font = FontOf(TypeRole::Body);
     Label(context, Margin, y, "ellipsis: fits, exact, cut, no room", theme.muted);
     y += 24;
     const char* const fits = "Short text";
@@ -264,7 +228,7 @@ void DrawPageColours(const Context& context)
 {
     Header(context, "colours, shapes, type");
     DrawColours(context);
-    int32_t y = HeaderHeight + 2 * (40 + LineStep(context.fonts.Of(TypeRole::Mono)) + 4) + 4;
+    int32_t y = HeaderHeight + 2 * (40 + LineStep(FontOf(TypeRole::Mono)) + 4) + 4;
     y = DrawShapes(context, y);
     y = DrawTypeRoles(context, y);
     DrawEllipsisCases(context, y);
@@ -405,7 +369,7 @@ void DrawPageWallpaper(const Context& context)
 
 void SetCardFontDirectory(const char* directory)
 {
-    g_font_directory = directory;
+    SetFontDirectory(directory);
 }
 
 void DrawCard(Canvas& canvas, int32_t width, int32_t height, uint32_t page, ThemeId theme,
@@ -416,8 +380,7 @@ void DrawCard(Canvas& canvas, int32_t width, int32_t height, uint32_t page, Them
         return;
     }
     const Theme resolved = WithAccent(BaseTheme(theme), accent);
-    const Fonts fonts;
-    const Context context = {canvas, width, height, page, resolved, fonts};
+    const Context context = {canvas, width, height, page, resolved};
     canvas.FillRectangle({0, 0, width, height}, resolved.desk);
     switch (page)
     {

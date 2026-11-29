@@ -1,0 +1,864 @@
+#include "table_view.h"
+
+#include "../fade.h"
+#include "../fonts.h"
+
+#include <algorithm>
+#include <numeric>
+
+namespace FeatherOS::UI
+{
+
+namespace
+{
+
+constexpr uint16_t KeyHome = 102;
+constexpr uint16_t KeyUp = 103;
+constexpr uint16_t KeyPageUp = 104;
+constexpr uint16_t KeyEnd = 107;
+constexpr uint16_t KeyDown = 108;
+constexpr uint16_t KeyPageDown = 109;
+constexpr uint16_t KeyKeypadEnter = 96;
+
+constexpr const char* ArrowUp = "\xE2\x86\x91";
+constexpr const char* ArrowDown = "\xE2\x86\x93";
+constexpr int64_t NoNumber = INT64_MIN;
+constexpr int64_t WholeLimit = 9'000'000'000'000;
+
+const std::string& Empty()
+{
+    static const std::string empty;
+    return empty;
+}
+
+bool IsDigit(char c)
+{
+    return c >= '0' && c <= '9';
+}
+
+// The number a cell starts with, in millionths: an optional sign, digits and up to six decimals;
+// whatever follows is a unit and ignored.
+int64_t ParseNumber(const std::string& text)
+{
+    size_t at = 0;
+    while (at < text.size() && text[at] == ' ')
+    {
+        ++at;
+    }
+    bool negative = false;
+    if (at < text.size() && (text[at] == '-' || text[at] == '+'))
+    {
+        negative = text[at] == '-';
+        ++at;
+    }
+    const bool point_first = at + 1 < text.size() && text[at] == '.' && IsDigit(text[at + 1]);
+    if (at >= text.size() || (!IsDigit(text[at]) && !point_first))
+    {
+        return NoNumber;
+    }
+    int64_t whole = 0;
+    while (at < text.size() && IsDigit(text[at]))
+    {
+        whole = std::min(whole * 10 + (text[at] - '0'), WholeLimit);
+        ++at;
+    }
+    int64_t fraction = 0;
+    int32_t digits = 0;
+    if (at < text.size() && text[at] == '.')
+    {
+        ++at;
+        while (at < text.size() && IsDigit(text[at]))
+        {
+            if (digits < 6)
+            {
+                fraction = fraction * 10 + (text[at] - '0');
+                ++digits;
+            }
+            ++at;
+        }
+    }
+    for (; digits < 6; ++digits)
+    {
+        fraction *= 10;
+    }
+    const int64_t value = whole * 1'000'000 + fraction;
+    return negative ? -value : value;
+}
+
+char Lower(char c)
+{
+    return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 0x20) : c;
+}
+
+int CompareText(const std::string& first, const std::string& second)
+{
+    const size_t common = std::min(first.size(), second.size());
+    for (size_t index = 0; index < common; ++index)
+    {
+        const unsigned char a = static_cast<unsigned char>(Lower(first[index]));
+        const unsigned char b = static_cast<unsigned char>(Lower(second[index]));
+        if (a != b)
+        {
+            return a < b ? -1 : 1;
+        }
+    }
+    return first.size() == second.size() ? 0 : (first.size() < second.size() ? -1 : 1);
+}
+
+// A cell's text on one line in `area`'s height, left or right aligned, or cut with an ellipsis
+// across the whole width when it does not fit.
+void DrawCellText(Graphics::Canvas& canvas, const Graphics::Font& font, const Rectangle& area,
+                  const std::string& text, bool right, Graphics::Color color)
+{
+    if (text.empty() || area.width <= 0)
+    {
+        return;
+    }
+    const int32_t line = font.LineHeight();
+    const int32_t top = area.y + (area.height - line) / 2;
+    const int32_t width = font.MeasureText(text.c_str());
+    if (width > area.width)
+    {
+        canvas.DrawTextEllipsis(font, {area.x, top, area.width, line}, text.c_str(), color);
+        return;
+    }
+    canvas.DrawText(font, right ? area.x + area.width - width : area.x, top, text.c_str(), color);
+}
+
+} // namespace
+
+class TableView::Body : public Widget
+{
+public:
+    explicit Body(TableView& owner) : m_owner(owner) {}
+
+    Size Measure(int32_t available_width) override
+    {
+        return {std::max(0, available_width),
+                Saturate(static_cast<int64_t>(m_owner.m_rows.size()) * RowHeight())};
+    }
+
+    bool StateAffectsPaint() const override
+    {
+        return false;
+    }
+
+    void Paint(Graphics::Canvas& canvas, const PaintContext& context) override
+    {
+        if (!Faded(*this))
+        {
+            m_owner.PaintRows(canvas, context.theme, Bounds().width);
+            return;
+        }
+        const Rectangle bounds = Bounds();
+        PaintFaded(canvas, {0, 0, bounds.width, bounds.height}, DisabledOpacity,
+                   [&](Graphics::Canvas& scratch)
+                   { m_owner.PaintRows(scratch, context.theme, bounds.width); });
+    }
+
+    bool OnPointer(const PointerEvent& event) override
+    {
+        return m_owner.BodyPointer(event);
+    }
+
+private:
+    TableView& m_owner;
+};
+
+TableView::TableView()
+    : m_selected(None), m_hover(None), m_sort_column(None), m_ascending(true),
+      m_visible_rows(DefaultVisibleRows), m_order_valid(false), m_widths_known(false), m_painted(0),
+      m_scroll(nullptr), m_body(nullptr)
+{
+    SetRole(Role::Table);
+    auto scroll = std::make_unique<ScrollView>();
+    scroll->SetScrollAxes(false, true);
+    m_scroll = scroll.get();
+    auto body = std::make_unique<Body>(*this);
+    m_body = body.get();
+    scroll->SetContent(std::move(body));
+    Add(std::move(scroll));
+}
+
+size_t TableView::AddColumn(std::string_view title, ColumnKind kind)
+{
+    m_columns.push_back({std::string(title), kind});
+    MarkDirty();
+    Invalidate();
+    m_body->Invalidate();
+    InvalidateLayout();
+    return m_columns.size() - 1;
+}
+
+size_t TableView::ColumnCount() const
+{
+    return m_columns.size();
+}
+
+const std::string& TableView::ColumnTitle(size_t column) const
+{
+    return column < m_columns.size() ? m_columns[column].title : Empty();
+}
+
+size_t TableView::AddRow(std::vector<std::string> cells)
+{
+    if (m_rows.size() >= MaximumRows)
+    {
+        return None;
+    }
+    m_rows.push_back({std::move(cells)});
+    MarkDirty();
+    if (m_rows.size() == 1)
+    {
+        FocusableChanged();
+    }
+    Invalidate({0, 0, Bounds().width, HeaderHeight()});
+    m_body->Invalidate();
+    m_body->InvalidateLayout();
+    return m_rows.size() - 1;
+}
+
+void TableView::RemoveRow(size_t row)
+{
+    if (row >= m_rows.size())
+    {
+        return;
+    }
+    EnsureOrder();
+    const size_t position = m_selected != None ? m_position[m_selected] : None;
+    m_rows.erase(m_rows.begin() + static_cast<std::ptrdiff_t>(row));
+    const bool lost = m_selected == row;
+    if (m_selected != None && m_selected > row)
+    {
+        --m_selected;
+    }
+    MarkDirty();
+    if (m_rows.empty())
+    {
+        m_selected = None;
+        FocusableChanged();
+    }
+    else if (lost)
+    {
+        EnsureOrder();
+        m_selected = m_order[std::min(position, m_rows.size() - 1)];
+    }
+    Invalidate({0, 0, Bounds().width, HeaderHeight()});
+    m_body->Invalidate();
+    m_body->InvalidateLayout();
+}
+
+void TableView::Clear()
+{
+    if (m_rows.empty())
+    {
+        return;
+    }
+    m_rows.clear();
+    m_selected = None;
+    MarkDirty();
+    FocusableChanged();
+    Invalidate({0, 0, Bounds().width, HeaderHeight()});
+    m_body->Invalidate();
+    m_body->InvalidateLayout();
+}
+
+size_t TableView::RowCount() const
+{
+    return m_rows.size();
+}
+
+const std::string& TableView::Cell(size_t row, size_t column) const
+{
+    if (row >= m_rows.size() || column >= m_rows[row].cells.size())
+    {
+        return Empty();
+    }
+    return m_rows[row].cells[column];
+}
+
+void TableView::SetCell(size_t row, size_t column, std::string_view text)
+{
+    if (row >= m_rows.size() || column >= m_columns.size())
+    {
+        return;
+    }
+    std::vector<std::string>& cells = m_rows[row].cells;
+    if (cells.size() <= column)
+    {
+        cells.resize(column + 1);
+    }
+    if (cells[column] == text)
+    {
+        return;
+    }
+    cells[column].assign(text);
+    MarkDirty();
+    Invalidate({0, 0, Bounds().width, HeaderHeight()});
+    m_body->Invalidate();
+}
+
+size_t TableView::Selected() const
+{
+    return m_selected;
+}
+
+void TableView::SetSelected(size_t row)
+{
+    Select(row < m_rows.size() ? row : None);
+}
+
+void TableView::SetOnChanged(std::function<void(size_t)> callback)
+{
+    m_on_changed = std::move(callback);
+}
+
+void TableView::SetOnActivated(std::function<void(size_t)> callback)
+{
+    m_on_activated = std::move(callback);
+}
+
+void TableView::SetOnSorted(std::function<void(size_t, bool)> callback)
+{
+    m_on_sorted = std::move(callback);
+}
+
+size_t TableView::SortColumn() const
+{
+    return m_sort_column;
+}
+
+bool TableView::SortAscending() const
+{
+    return m_ascending;
+}
+
+void TableView::SortBy(size_t column, bool ascending)
+{
+    m_sort_column = column < m_columns.size() ? column : None;
+    m_ascending = ascending;
+    MarkDirty();
+    Invalidate({0, 0, Bounds().width, HeaderHeight()});
+    m_body->Invalidate();
+    if (m_selected != None)
+    {
+        Select(m_selected);
+    }
+}
+
+size_t TableView::PositionOf(size_t row) const
+{
+    EnsureOrder();
+    return row < m_position.size() ? m_position[row] : None;
+}
+
+size_t TableView::RowAtPosition(size_t position) const
+{
+    EnsureOrder();
+    return position < m_order.size() ? m_order[position] : None;
+}
+
+void TableView::SetVisibleRows(int32_t rows)
+{
+    rows = std::max(1, rows);
+    if (m_visible_rows != rows)
+    {
+        m_visible_rows = rows;
+        InvalidateLayout();
+    }
+}
+
+int32_t TableView::RowHeight()
+{
+    return std::max(FontOf(TypeRole::Body).LineHeight(), FontOf(TypeRole::Mono).LineHeight()) +
+           2 * CellPaddingY;
+}
+
+int32_t TableView::HeaderHeight()
+{
+    return FontOf(TypeRole::Body).LineHeight() + 2 * HeaderPaddingY + 1;
+}
+
+void TableView::MarkDirty()
+{
+    m_order_valid = false;
+    m_widths_known = false;
+    m_hover = None;
+}
+
+void TableView::EnsureOrder() const
+{
+    if (m_order_valid)
+    {
+        return;
+    }
+    const size_t count = m_rows.size();
+    m_order.resize(count);
+    std::iota(m_order.begin(), m_order.end(), size_t{0});
+    if (m_sort_column < m_columns.size())
+    {
+        const size_t column = m_sort_column;
+        const bool ascending = m_ascending;
+        if (m_columns[column].kind == ColumnKind::Number)
+        {
+            std::vector<int64_t> keys(count);
+            for (size_t row = 0; row < count; ++row)
+            {
+                keys[row] = ParseNumber(Cell(row, column));
+            }
+            std::stable_sort(m_order.begin(), m_order.end(), [&](size_t a, size_t b)
+                             { return ascending ? keys[a] < keys[b] : keys[a] > keys[b]; });
+        }
+        else
+        {
+            std::stable_sort(m_order.begin(), m_order.end(),
+                             [&](size_t a, size_t b)
+                             {
+                                 const int order = CompareText(Cell(a, column), Cell(b, column));
+                                 return ascending ? order < 0 : order > 0;
+                             });
+        }
+    }
+    m_position.resize(count);
+    for (size_t position = 0; position < count; ++position)
+    {
+        m_position[m_order[position]] = position;
+    }
+    m_order_valid = true;
+}
+
+void TableView::EnsureWidths() const
+{
+    if (m_widths_known)
+    {
+        return;
+    }
+    const Graphics::Font& body = FontOf(TypeRole::Body);
+    const Graphics::Font& mono = FontOf(TypeRole::Mono);
+    const int64_t arrow = int64_t{body.Advance(U' ')} +
+                          std::max(body.MeasureText(ArrowUp), body.MeasureText(ArrowDown));
+    m_natural.assign(m_columns.size(), 0);
+    for (size_t column = 0; column < m_columns.size(); ++column)
+    {
+        int64_t widest = int64_t{body.MeasureText(m_columns[column].title.c_str())} + arrow;
+        const Graphics::Font& font = m_columns[column].kind == ColumnKind::Number ? mono : body;
+        for (const Row& row : m_rows)
+        {
+            if (column < row.cells.size())
+            {
+                widest = std::max<int64_t>(widest, font.MeasureText(row.cells[column].c_str()));
+            }
+        }
+        m_natural[column] = widest + 2 * CellPaddingX;
+    }
+    m_widths_known = true;
+}
+
+std::vector<int32_t> TableView::WidthsFor(int32_t total) const
+{
+    EnsureWidths();
+    std::vector<int32_t> widths(m_columns.size(), 0);
+    int64_t natural = 0;
+    for (const int64_t width : m_natural)
+    {
+        natural += width;
+    }
+    if (widths.empty() || natural <= 0 || total <= 0)
+    {
+        return widths;
+    }
+    int64_t given = 0;
+    for (size_t column = 0; column < widths.size(); ++column)
+    {
+        widths[column] = static_cast<int32_t>(int64_t{total} * m_natural[column] / natural);
+        given += widths[column];
+    }
+    for (size_t column = 0; given < total; column = (column + 1) % widths.size(), ++given)
+    {
+        ++widths[column];
+    }
+    return widths;
+}
+
+std::vector<int32_t> TableView::ColumnWidths() const
+{
+    return WidthsFor(ViewportWidth());
+}
+
+int32_t TableView::ViewportWidth() const
+{
+    return m_scroll->ViewportSize().width;
+}
+
+Rectangle TableView::HeaderRectangle(size_t column) const
+{
+    const std::vector<int32_t> widths = ColumnWidths();
+    if (column >= widths.size())
+    {
+        return {0, 0, 0, 0};
+    }
+    int64_t x = 0;
+    for (size_t index = 0; index < column; ++index)
+    {
+        x += widths[index];
+    }
+    return {Saturate(x), 0, widths[column], HeaderHeight()};
+}
+
+Rectangle TableView::BodyRow(size_t position, int32_t width) const
+{
+    return {0, Saturate(static_cast<int64_t>(position) * RowHeight()), width, RowHeight()};
+}
+
+Rectangle TableView::RowRectangle(size_t position) const
+{
+    const Rectangle row = BodyRow(position, ViewportWidth());
+    return {row.x, Saturate(int64_t{row.y} + HeaderHeight() - m_scroll->OffsetY()), row.width,
+            row.height};
+}
+
+size_t TableView::PositionAtY(int32_t y) const
+{
+    if (y < HeaderHeight())
+    {
+        return None;
+    }
+    const int64_t document = int64_t{y} - HeaderHeight() + m_scroll->OffsetY();
+    const size_t position = static_cast<size_t>(document / RowHeight());
+    return position < m_rows.size() ? position : None;
+}
+
+uint64_t TableView::PaintedRows() const
+{
+    return m_painted;
+}
+
+ScrollView& TableView::Scroller()
+{
+    return *m_scroll;
+}
+
+const ScrollView& TableView::Scroller() const
+{
+    return *m_scroll;
+}
+
+Size TableView::Measure(int32_t available_width)
+{
+    EnsureWidths();
+    int64_t natural = 0;
+    for (const int64_t width : m_natural)
+    {
+        natural += width;
+    }
+    return {available_width != Unbounded ? available_width : Saturate(natural),
+            Saturate(int64_t{HeaderHeight()} + int64_t{m_visible_rows} * RowHeight())};
+}
+
+void TableView::Arrange(const Rectangle& bounds)
+{
+    Widget::Arrange(bounds);
+    const Rectangle own = Bounds();
+    const int32_t header = HeaderHeight();
+    m_scroll->Arrange({0, header, own.width, std::max(0, own.height - header)});
+}
+
+bool TableView::Focusable() const
+{
+    return !m_rows.empty();
+}
+
+bool TableView::ShowsFocusRing() const
+{
+    return true;
+}
+
+int32_t TableView::FocusRadius() const
+{
+    return RadiusSmall;
+}
+
+bool TableView::StateAffectsPaint() const
+{
+    return false;
+}
+
+void TableView::InvalidatePosition(size_t position)
+{
+    if (position < m_rows.size())
+    {
+        m_body->Invalidate(BodyRow(position, m_body->Bounds().width));
+    }
+}
+
+void TableView::SetHover(size_t position)
+{
+    if (position != m_hover)
+    {
+        InvalidatePosition(m_hover);
+        m_hover = position;
+        InvalidatePosition(m_hover);
+    }
+}
+
+void TableView::Select(size_t row)
+{
+    EnsureOrder();
+    const size_t old = m_selected;
+    m_selected = row;
+    if (old != row && old != None)
+    {
+        InvalidatePosition(m_position[old]);
+    }
+    if (row != None)
+    {
+        const size_t position = m_position[row];
+        if (old != row)
+        {
+            InvalidatePosition(position);
+        }
+        m_body->Reveal(BodyRow(position, m_body->Bounds().width));
+    }
+}
+
+void TableView::Choose(size_t row)
+{
+    if (row >= m_rows.size() || row == m_selected)
+    {
+        return;
+    }
+    Select(row);
+    if (m_on_changed)
+    {
+        const std::function<void(size_t)> callback = m_on_changed;
+        callback(row);
+    }
+}
+
+void TableView::Activate(size_t row)
+{
+    if (row < m_rows.size() && m_on_activated)
+    {
+        const std::function<void(size_t)> callback = m_on_activated;
+        callback(row);
+    }
+}
+
+void TableView::HeaderPress(int32_t x)
+{
+    const std::vector<int32_t> widths = ColumnWidths();
+    int64_t left = 0;
+    for (size_t column = 0; column < widths.size(); ++column)
+    {
+        if (x >= left && x < left + widths[column])
+        {
+            const bool ascending = m_sort_column == column ? !m_ascending : true;
+            SortBy(column, ascending);
+            if (m_on_sorted)
+            {
+                const std::function<void(size_t, bool)> callback = m_on_sorted;
+                callback(column, ascending);
+            }
+            return;
+        }
+        left += widths[column];
+    }
+}
+
+bool TableView::BodyPointer(const PointerEvent& event)
+{
+    const int64_t y = event.position.y;
+    const size_t position = y >= 0 && y / RowHeight() < static_cast<int64_t>(m_rows.size())
+                                ? static_cast<size_t>(y / RowHeight())
+                                : None;
+    switch (event.kind)
+    {
+    case PointerKind::Enter:
+    case PointerKind::Move:
+        SetHover(position);
+        return false;
+    case PointerKind::Leave:
+        SetHover(None);
+        return false;
+    case PointerKind::Press:
+    {
+        if (event.button != Button::Left)
+        {
+            return false;
+        }
+        if (position == None)
+        {
+            return true;
+        }
+        const size_t row = RowAtPosition(position);
+        Choose(row);
+        if (event.click_count == 2 && m_selected == row)
+        {
+            Activate(row);
+        }
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+bool TableView::OnPointer(const PointerEvent& event)
+{
+    if (event.position.y >= HeaderHeight())
+    {
+        return false;
+    }
+    switch (event.kind)
+    {
+    case PointerKind::Enter:
+    case PointerKind::Move:
+        SetHover(None);
+        return false;
+    case PointerKind::Press:
+        if (event.button != Button::Left)
+        {
+            return false;
+        }
+        HeaderPress(event.position.x);
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool TableView::OnKey(const KeyEvent& event)
+{
+    const uint8_t blockers = Mask(Modifier::Control) | Mask(Modifier::Alt) | Mask(Modifier::Super);
+    if (m_rows.empty() || (event.modifiers & blockers) != 0)
+    {
+        return false;
+    }
+    const size_t count = m_rows.size();
+    const size_t position = m_selected == None ? None : PositionOf(m_selected);
+    const size_t page = static_cast<size_t>(
+        std::max<int64_t>(1, int64_t{m_scroll->ViewportSize().height} / RowHeight()));
+    size_t target;
+    switch (event.code)
+    {
+    case KeyUp:
+        target = position == None ? count - 1 : (position > 0 ? position - 1 : 0);
+        break;
+    case KeyDown:
+        target = position == None ? 0 : std::min(position + 1, count - 1);
+        break;
+    case KeyPageUp:
+        target = position == None ? 0 : (position >= page ? position - page : 0);
+        break;
+    case KeyPageDown:
+        target =
+            position == None ? std::min(page, count) - 1 : std::min(position + page, count - 1);
+        break;
+    case KeyHome:
+        target = 0;
+        break;
+    case KeyEnd:
+        target = count - 1;
+        break;
+    case KeyEnter:
+    case KeyKeypadEnter:
+    {
+        const size_t selected = m_selected;
+        if (event.action == KeyAction::Press && selected != None)
+        {
+            Activate(selected);
+        }
+        return selected != None;
+    }
+    default:
+        return false;
+    }
+    if (event.action != KeyAction::Release)
+    {
+        Choose(RowAtPosition(target));
+    }
+    return true;
+}
+
+void TableView::Paint(Graphics::Canvas& canvas, const PaintContext& context)
+{
+    if (!Faded(*this))
+    {
+        PaintHeader(canvas, context.theme);
+        return;
+    }
+    const Rectangle bounds = Bounds();
+    PaintFaded(canvas, {0, 0, bounds.width, HeaderHeight()}, DisabledOpacity,
+               [&](Graphics::Canvas& scratch) { PaintHeader(scratch, context.theme); });
+}
+
+void TableView::PaintHeader(Graphics::Canvas& canvas, const Theme& theme)
+{
+    const Graphics::Font& font = FontOf(TypeRole::Body);
+    const int32_t width = Bounds().width;
+    const int32_t height = HeaderHeight();
+    canvas.FillRectangle({0, 0, width, height - 1}, theme.raised);
+    canvas.DrawHorizontalLine(0, height - 1, width, theme.line);
+    const std::vector<int32_t> widths = ColumnWidths();
+    int64_t left = 0;
+    for (size_t column = 0; column < widths.size(); ++column)
+    {
+        std::string title = m_columns[column].title;
+        if (column == m_sort_column)
+        {
+            title += m_ascending ? " \xE2\x86\x91" : " \xE2\x86\x93";
+        }
+        DrawCellText(canvas, font,
+                     {Saturate(left + CellPaddingX), 0,
+                      std::max(0, widths[column] - 2 * CellPaddingX), height - 1},
+                     title, column > 0, theme.muted);
+        left += widths[column];
+    }
+}
+
+void TableView::PaintRows(Graphics::Canvas& canvas, const Theme& theme, int32_t width)
+{
+    if (m_rows.empty())
+    {
+        return;
+    }
+    EnsureOrder();
+    const std::vector<int32_t> widths = WidthsFor(width);
+    const Graphics::Font& body = FontOf(TypeRole::Body);
+    const Graphics::Font& mono = FontOf(TypeRole::Mono);
+    const int32_t height = RowHeight();
+    const Rectangle clip = canvas.Clip();
+    const int64_t clip_top = int64_t{clip.y} - canvas.OriginY();
+    const int64_t clip_bottom = clip_top + clip.height;
+    const int64_t count = static_cast<int64_t>(m_rows.size());
+    const int64_t first = std::clamp<int64_t>(clip_top / height, 0, count);
+    const int64_t last = std::min<int64_t>(count - 1, (clip_bottom - 1) / height);
+    for (int64_t position = first; position <= last; ++position)
+    {
+        ++m_painted;
+        const size_t row = m_order[static_cast<size_t>(position)];
+        const Rectangle area = BodyRow(static_cast<size_t>(position), width);
+        const bool selected = row == m_selected;
+        if (selected)
+        {
+            canvas.FillRectangle(area, theme.accent);
+        }
+        else if (static_cast<size_t>(position) == m_hover)
+        {
+            canvas.FillRectangle(area, theme.raised);
+        }
+        const Graphics::Color color = selected ? theme.on_accent : theme.text;
+        int64_t left = 0;
+        for (size_t column = 0; column < widths.size(); ++column)
+        {
+            const Graphics::Font& font = m_columns[column].kind == ColumnKind::Number ? mono : body;
+            DrawCellText(canvas, font,
+                         {Saturate(left + CellPaddingX), area.y,
+                          std::max(0, widths[column] - 2 * CellPaddingX), area.height},
+                         Cell(row, column), column > 0, color);
+            left += widths[column];
+        }
+    }
+}
+
+} // namespace FeatherOS::UI

@@ -105,9 +105,35 @@ add_library(featheros_user_support STATIC
     text/font_data.cpp
     text/utf8.cpp
     text_tools.cpp
+    ui/animation.cpp
     ui/art.cpp
     ui/card.cpp
+    ui/clipboard.cpp
+    ui/controls/button.cpp
+    ui/controls/icon_grid.cpp
+    ui/controls/label.cpp
+    ui/controls/list_view.cpp
+    ui/controls/progress.cpp
+    ui/controls/scroll_view.cpp
+    ui/controls/segmented.cpp
+    ui/controls/simple.cpp
+    ui/controls/slider.cpp
+    ui/controls/table_view.cpp
+    ui/controls/tabs.cpp
+    ui/controls/text_area.cpp
+    ui/controls/text_field.cpp
+    ui/controls/toggle.cpp
+    ui/fade.cpp
+    ui/fonts.cpp
+    ui/keymap.cpp
+    ui/layout.cpp
+    ui/offscreen_host.cpp
+    ui/root.cpp
+    ui/text_buffer.cpp
+    ui/timer.cpp
     ui/tokens.cpp
+    ui/widget.cpp
+    ui/window.cpp
     vi_editor.cpp
     window_size.cpp
     ${SRCROOT}/kernel/framebuffer/console_font.c

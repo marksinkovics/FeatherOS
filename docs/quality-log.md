@@ -170,3 +170,13 @@ One row per committed step (used by the global `autopilot` skill since 2026-11-2
 | m36-C1 | M36 C1 local stream sockets, `socketpair`, `unixtest` | M36.md | sonnet (high) | 0 | 8/9 (T10-T12; I9 by smoke) | | 6.6M wtok: agents sonnet 6.6M; coord - |
 | m36-C2 | M36 C2 descriptor passing | M36.md | sonnet (high) | 1 | 4/4 (T13-T15) | | 9.6M wtok: agents sonnet 9.6M; coord - |
 | m36-C3 | M36 C3 matrix cases, docs | M36.md | sonnet | 0 | - | | 435.6k wtok: agents sonnet 435.6k; coord - |
+| m41-A1a | M41 A1a widget tree, layout, painting | M41.md | sonnet (high) | 0 | 4/4 (T2, ownership, rectangles) | | 2.7M wtok: agents sonnet 2.7M; coord - |
+| m41-A1b | M41 A1b events, focus, timers, animation | M41.md | sonnet (high) | 1 | 7/7 (T4-T6) | | 4.7M wtok: agents sonnet 4.7M; coord - |
+| m41-A2a | M41 A2a keymap, fonts, text buffer | M41.md | sonnet (high) | 0 | 5/5 (T7-T9) | | 1.9M wtok: agents sonnet 1.9M; coord - |
+| m41-A2b | M41 A2b label, text field, clipboard, sheet helper | M41.md | sonnet (high) | 0 | 5/5 (T10) | | 2.9M wtok: agents sonnet 2.9M; coord - |
+| m41-A3a | M41 A3a button, badge, views, fade | M41.md | sonnet | 0 | 3/3 (T11) | | 2.7M wtok: agents sonnet 2.7M; coord - |
+| m41-A3b | M41 A3b checks, radios, switch, segments, slider, progress | M41.md | sonnet | 0 | 3/3 (T12) | | 3.4M wtok: agents sonnet 3.4M; coord - |
+| m41-A4a | M41 A4a scroll view, tabs, list | M41.md | sonnet (high) | 0 | 3/3 (T13) | | 6.2M wtok: agents <synthetic> 0, sonnet 6.2M; coord - |
+| m41-A3c | M41 A3c high-contrast states | M41.md | sonnet | 0 | 2/2 | | 937.4k wtok: agents sonnet 937.4k; coord - |
+| m41-T21 | M37 T21 the card at 1920x1080 | M37.md | sonnet | 0 | - | | 175.3k wtok: agents sonnet 175.3k; coord - |
+| m41-A4b | M41 A4b table, icon grid, text area | M41.md | sonnet (high) | 1 | 6/6 | | 13.3M wtok: agents sonnet 13.3M; coord - |

@@ -17,7 +17,6 @@ GUIRENDER = UNIT_BUILD / "guirender"
 SYSTEM = ROOT / "initramfs"
 PAGES = (1, 2, 3, 4)
 THEMES = ("dusk", "hcl")
-SIZE = "1024x768"
 DRAWN = re.compile(rb"^uicard: page (\d+) drawn in (\d+) ms\r?$", re.MULTILINE)
 RUNS = tuple((page, theme) for theme in THEMES for page in PAGES)
 
@@ -40,6 +39,7 @@ class Pixels(ScreenCase, Case):
         "theme matched the host render byte for byte, and Esc returned the "
         "prompt each time"
     )
+    any_screen = True
 
     def __init__(self, args):
         super().__init__(args)
@@ -76,7 +76,7 @@ class Pixels(ScreenCase, Case):
                     str(GUIRENDER),
                     "card",
                     "--size",
-                    SIZE,
+                    f"{self.width}x{self.height}",
                     "--page",
                     str(page),
                     "--theme",
@@ -90,7 +90,9 @@ class Pixels(ScreenCase, Case):
                 ],
                 check=True,
             )
-            self.expected[(page, theme)] = ReadPpm(path)
+            self.expected[(page, theme)] = ReadPpm(
+                path, (self.width, self.height)
+            )
 
     def Script(self, session):
         script = []

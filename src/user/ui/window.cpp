@@ -1,0 +1,941 @@
+#include "window.h"
+
+#include <algorithm>
+#include <cstdlib>
+#include <functional>
+
+namespace FeatherOS::UI
+{
+
+namespace
+{
+
+constexpr int MaximumFocusDepth = 8;
+
+class ClockScope
+{
+public:
+    ClockScope(bool& active, uint64_t& value, uint64_t now)
+        : m_active(active), m_value(value), m_saved_active(active), m_saved_value(value)
+    {
+        m_active = true;
+        m_value = now;
+    }
+
+    ~ClockScope()
+    {
+        m_active = m_saved_active;
+        m_value = m_saved_value;
+    }
+
+    ClockScope(const ClockScope&) = delete;
+    ClockScope& operator=(const ClockScope&) = delete;
+
+private:
+    bool& m_active;
+    uint64_t& m_value;
+    bool m_saved_active;
+    uint64_t m_saved_value;
+};
+
+uint8_t WithoutCapsLock(uint8_t modifiers)
+{
+    return modifiers & static_cast<uint8_t>(~Mask(Modifier::CapsLock));
+}
+
+// The widgets of a subtree by address, so owners that may already be gone are never read.
+std::vector<const Widget*> Members(const Widget& subtree)
+{
+    std::vector<const Widget*> members{&subtree};
+    for (size_t index = 0; index < members.size(); ++index)
+    {
+        const Widget* widget = members[index];
+        for (size_t child = 0; child < widget->ChildCount(); ++child)
+        {
+            members.push_back(widget->ChildAt(child));
+        }
+    }
+    return members;
+}
+
+bool Contains(const std::vector<const Widget*>& members, const void* widget)
+{
+    return std::find(members.begin(), members.end(), static_cast<const Widget*>(widget)) !=
+           members.end();
+}
+
+} // namespace
+
+Window::Window(Host& host)
+    : m_host(host), m_root(host.GetSize()), m_outstanding(false), m_in_frame(false), m_quit(false),
+      m_clocked(false), m_clock(0), m_text(nullptr), m_last_shortcut(0), m_focus(nullptr),
+      m_active(true), m_ring_on(false), m_keyboard_input(false), m_orphan(false),
+      m_successor(nullptr), m_prefer(nullptr), m_focus_depth(0), m_buttons(0), m_click_valid(false),
+      m_click_time(0), m_click_position{0, 0}, m_click_button(Button::Left), m_click_count(0),
+      m_shape_known(false), m_shape(PointerId::Arrow)
+{
+    m_root.SetObserver(this);
+    m_root.SetPendingListener([this] { Changed(); });
+    Changed();
+}
+
+Window::~Window()
+{
+    m_root.SetObserver(nullptr);
+}
+
+Root& Window::GetRoot()
+{
+    return m_root;
+}
+
+const Root& Window::GetRoot() const
+{
+    return m_root;
+}
+
+void Window::SetTheme(const Theme& theme)
+{
+    m_root.SetTheme(theme);
+}
+
+void Window::SetReduceMotion(bool reduce)
+{
+    m_root.SetReduceMotion(reduce);
+}
+
+bool Window::ReduceMotion() const
+{
+    return m_root.ReduceMotion();
+}
+
+void Window::SetTextSource(KeyTextFunction source)
+{
+    m_text = source;
+}
+
+void Window::SetCloseHandler(std::function<void()> handler)
+{
+    m_close = std::move(handler);
+}
+
+void Window::Resized()
+{
+    m_root.Resize(m_host.GetSize());
+}
+
+void Window::Quit()
+{
+    m_quit = true;
+    m_root.Abort();
+}
+
+bool Window::Quitting() const
+{
+    return m_quit;
+}
+
+bool Window::RequestOutstanding() const
+{
+    return m_outstanding;
+}
+
+void Window::Changed()
+{
+    if (m_in_frame || m_outstanding || m_quit)
+    {
+        return;
+    }
+    m_outstanding = true;
+    m_host.RequestFrame();
+}
+
+uint64_t Window::Now()
+{
+    return m_clocked ? m_clock : m_host.NowMs();
+}
+
+bool Window::Frame(uint64_t now_ms)
+{
+    m_outstanding = false;
+    if (m_quit)
+    {
+        return false;
+    }
+    ClockScope clock(m_clocked, m_clock, now_ms);
+    m_in_frame = true;
+    bool drawn = false;
+    {
+        Root::Pass pass(m_root);
+        StepAnimations(now_ms);
+        m_root.Layout();
+        m_root.SyncFocusRing();
+        if (!m_quit && m_root.HasDamage())
+        {
+            Graphics::Surface* surface = m_host.BeginFrame();
+            if (surface == nullptr)
+            {
+                m_outstanding = true;
+            }
+            else
+            {
+                m_host.EndFrame(m_root.Paint(*surface, now_ms));
+                drawn = true;
+            }
+        }
+    }
+    m_in_frame = false;
+    if (!m_quit && !m_outstanding &&
+        (m_root.HasDamage() || m_root.NeedsLayout() || !m_animating.empty()))
+    {
+        Changed();
+    }
+    return drawn;
+}
+
+void Window::StepAnimations(uint64_t now_ms)
+{
+    std::vector<Widget*> running = std::move(m_animating);
+    m_animating.clear();
+    for (Widget* widget : running)
+    {
+        if (m_quit)
+        {
+            return;
+        }
+        if (!m_root.Attached(*widget))
+        {
+            continue;
+        }
+        const bool more = widget->OnAnimate(now_ms);
+        if (more && m_root.Attached(*widget) &&
+            std::find(m_animating.begin(), m_animating.end(), widget) == m_animating.end())
+        {
+            m_animating.push_back(widget);
+        }
+    }
+}
+
+void Window::OnAnimate(Widget& widget)
+{
+    if (std::find(m_animating.begin(), m_animating.end(), &widget) == m_animating.end())
+    {
+        m_animating.push_back(&widget);
+    }
+    Changed();
+}
+
+bool Window::Animating() const
+{
+    return !m_animating.empty();
+}
+
+size_t Window::Run(uint64_t now_ms)
+{
+    if (m_quit)
+    {
+        return 0;
+    }
+    ClockScope clock(m_clocked, m_clock, now_ms);
+    Root::Pass pass(m_root);
+    return m_timers.Run(now_ms);
+}
+
+bool Window::NextTimerDeadline(uint64_t* deadline_ms) const
+{
+    return m_timers.Next(deadline_ms);
+}
+
+uint32_t Window::AddTimer(uint32_t delay_ms, std::function<void()> callback, const Widget* owner)
+{
+    return m_timers.Add(
+        Now(), delay_ms, 0,
+        [this, callback = std::move(callback)]
+        {
+            if (!m_quit)
+            {
+                callback();
+            }
+        },
+        owner);
+}
+
+uint32_t Window::AddRepeating(uint32_t interval_ms, std::function<void()> callback,
+                              const Widget* owner)
+{
+    return m_timers.Add(
+        Now(), interval_ms, std::max<uint32_t>(interval_ms, 1),
+        [this, callback = std::move(callback)]
+        {
+            if (!m_quit)
+            {
+                callback();
+            }
+        },
+        owner);
+}
+
+void Window::CancelTimer(uint32_t id)
+{
+    m_timers.Cancel(id);
+}
+
+uint32_t Window::AddShortcut(uint16_t code, uint8_t modifiers, std::function<void()> callback,
+                             const Widget* owner)
+{
+    do
+    {
+        ++m_last_shortcut;
+    } while (m_last_shortcut == 0 ||
+             std::any_of(m_shortcuts.begin(), m_shortcuts.end(),
+                         [this](const Shortcut& entry) { return entry.id == m_last_shortcut; }));
+    m_shortcuts.push_back(
+        {m_last_shortcut, code, WithoutCapsLock(modifiers), std::move(callback), owner});
+    return m_last_shortcut;
+}
+
+void Window::RemoveShortcut(uint32_t id)
+{
+    std::erase_if(m_shortcuts, [id](const Shortcut& entry) { return entry.id == id; });
+}
+
+Widget& Window::AddLayer(std::unique_ptr<Widget> layer, const LayerOptions& options)
+{
+    Widget* returns_to = m_focus;
+    Widget& added = m_root.AddLayer(std::move(layer), options);
+    if (options.trap_focus)
+    {
+        m_returns.push_back({&added, returns_to});
+        Root::Pass pass(m_root);
+        m_ring_on = m_keyboard_input;
+        ApplyFocus(EligibleFrom(nullptr));
+    }
+    return added;
+}
+
+std::unique_ptr<Widget> Window::RemoveLayer(Widget& layer)
+{
+    const auto record =
+        std::find_if(m_returns.begin(), m_returns.end(),
+                     [&layer](const LayerFocus& entry) { return entry.layer == &layer; });
+    bool restore = false;
+    if (record != m_returns.end())
+    {
+        restore = m_focus == nullptr || m_focus->Within(layer);
+        m_prefer = restore ? record->returns_to : nullptr;
+        m_returns.erase(record);
+    }
+    if (restore && m_focus == nullptr)
+    {
+        m_orphan = true;
+    }
+    return m_root.RemoveLayer(layer);
+}
+
+const Widget* Window::TrapLayer() const
+{
+    for (size_t index = m_root.LayerCount(); index-- > 0;)
+    {
+        if (m_root.LayerOptionsAt(index).trap_focus && m_root.LayerAt(index)->Visible())
+        {
+            return m_root.LayerAt(index);
+        }
+    }
+    return nullptr;
+}
+
+std::vector<Window::Entry> Window::Order() const
+{
+    std::vector<Widget*> trees;
+    if (const Widget* trap = TrapLayer())
+    {
+        trees.push_back(const_cast<Widget*>(trap));
+    }
+    else
+    {
+        if (m_root.Content() != nullptr)
+        {
+            trees.push_back(m_root.Content());
+        }
+        for (size_t index = 0; index < m_root.LayerCount(); ++index)
+        {
+            trees.push_back(m_root.LayerAt(index));
+        }
+    }
+    std::vector<Entry> order;
+    std::vector<Entry> pending;
+    for (Widget* tree : trees)
+    {
+        pending.push_back({tree, true});
+        while (!pending.empty())
+        {
+            const Entry entry = pending.back();
+            pending.pop_back();
+            const bool active = entry.active && entry.widget->Visible() && entry.widget->Enabled();
+            order.push_back({entry.widget, active});
+            for (size_t child = entry.widget->ChildCount(); child-- > 0;)
+            {
+                pending.push_back({entry.widget->ChildAt(child), active});
+            }
+        }
+    }
+    return order;
+}
+
+bool Window::IsEligible(const Widget* widget) const
+{
+    if (widget == nullptr || !m_root.Attached(*widget) || !widget->Active() || !widget->Focusable())
+    {
+        return false;
+    }
+    const Widget* trap = TrapLayer();
+    return trap == nullptr || widget->Within(*trap);
+}
+
+// The first eligible widget after `anchor` in tab order, not inside the subtree `skip`, wrapping
+// round; from the start when `anchor` is null or not in the order.
+Widget* Window::EligibleAfter(const Widget* anchor, const Widget* skip) const
+{
+    const std::vector<Entry> order = Order();
+    const auto usable = [skip](const Entry& entry)
+    {
+        return entry.active && entry.widget->Focusable() &&
+               (skip == nullptr || !entry.widget->Within(*skip));
+    };
+    size_t start = 0;
+    size_t end = 0;
+    for (size_t index = 0; index < order.size(); ++index)
+    {
+        if (order[index].widget == anchor)
+        {
+            start = index + 1;
+            end = index + 1;
+            break;
+        }
+    }
+    for (size_t index = start; index < order.size(); ++index)
+    {
+        if (usable(order[index]))
+        {
+            return order[index].widget;
+        }
+    }
+    for (size_t index = 0; index < end; ++index)
+    {
+        if (usable(order[index]))
+        {
+            return order[index].widget;
+        }
+    }
+    return nullptr;
+}
+
+Widget* Window::EligibleFrom(Widget* start) const
+{
+    if (IsEligible(start))
+    {
+        return start;
+    }
+    return EligibleAfter(start, nullptr);
+}
+
+void Window::MoveFocus(bool forward)
+{
+    std::vector<Widget*> eligible;
+    for (const Entry& entry : Order())
+    {
+        if (entry.active && entry.widget->Focusable())
+        {
+            eligible.push_back(entry.widget);
+        }
+    }
+    if (eligible.empty())
+    {
+        return;
+    }
+    const auto found = std::find(eligible.begin(), eligible.end(), m_focus);
+    size_t next = forward ? 0 : eligible.size() - 1;
+    if (found != eligible.end())
+    {
+        const size_t index = static_cast<size_t>(found - eligible.begin());
+        next = forward ? (index + 1) % eligible.size()
+                       : (index + eligible.size() - 1) % eligible.size();
+    }
+    m_ring_on = true;
+    ApplyFocus(eligible[next]);
+}
+
+Widget* Window::Focus() const
+{
+    return m_focus;
+}
+
+bool Window::SetFocus(Widget* widget, FocusSource source)
+{
+    if (widget != nullptr && !IsEligible(widget))
+    {
+        return false;
+    }
+    Root::Pass pass(m_root);
+    if (source == FocusSource::Keyboard)
+    {
+        m_ring_on = true;
+    }
+    else if (source == FocusSource::Pointer)
+    {
+        m_ring_on = false;
+    }
+    else
+    {
+        m_ring_on = m_keyboard_input;
+    }
+    ApplyFocus(widget, source != FocusSource::Pointer);
+    return true;
+}
+
+bool Window::FocusRingShown() const
+{
+    return m_active && m_ring_on && m_focus != nullptr;
+}
+
+void Window::UpdateRing()
+{
+    m_root.SetFocusRing(FocusRingShown() ? m_focus : nullptr);
+}
+
+void Window::ApplyFocus(Widget* next, bool reveal)
+{
+    if (next == m_focus)
+    {
+        UpdateRing();
+        return;
+    }
+    if (m_focus_depth >= MaximumFocusDepth)
+    {
+        return;
+    }
+    ++m_focus_depth;
+    Widget* old = m_focus;
+    m_focus = next;
+    m_orphan = false;
+    UpdateRing();
+    if (old != nullptr)
+    {
+        old->m_focused = false;
+        if (old->StateAffectsPaint())
+        {
+            old->Invalidate();
+        }
+        if (m_active && !m_quit && m_root.Attached(*old))
+        {
+            old->OnFocus(false);
+        }
+    }
+    if (next != nullptr && m_focus == next)
+    {
+        next->m_focused = m_active;
+        if (next->StateAffectsPaint())
+        {
+            next->Invalidate();
+        }
+        if (m_active && !m_quit)
+        {
+            next->OnFocus(true);
+        }
+        if (reveal && !m_quit && m_focus == next && m_root.Attached(*next))
+        {
+            const Rectangle bounds = next->Bounds();
+            next->Reveal({-Root::RingGrowth, -Root::RingGrowth,
+                          Saturate(int64_t{bounds.width} + 2 * Root::RingGrowth),
+                          Saturate(int64_t{bounds.height} + 2 * Root::RingGrowth)});
+        }
+    }
+    --m_focus_depth;
+}
+
+void Window::RepairFocus()
+{
+    Widget* target = nullptr;
+    if (m_orphan)
+    {
+        target = IsEligible(m_prefer) ? m_prefer : EligibleFrom(m_successor);
+    }
+    else
+    {
+        target = EligibleAfter(m_focus, m_focus);
+    }
+    m_orphan = false;
+    m_successor = nullptr;
+    m_prefer = nullptr;
+    m_ring_on = m_keyboard_input;
+    ApplyFocus(target);
+}
+
+void Window::OnRemoved(Widget& subtree)
+{
+    if (m_focus != nullptr && m_focus->Within(subtree))
+    {
+        m_successor = EligibleAfter(&subtree, &subtree);
+        m_focus->m_focused = false;
+        m_focus = nullptr;
+        m_orphan = true;
+        UpdateRing();
+    }
+    else if (m_orphan && m_successor != nullptr && m_successor->Within(subtree))
+    {
+        m_successor = EligibleAfter(&subtree, &subtree);
+    }
+    if (m_prefer != nullptr && m_prefer->Within(subtree))
+    {
+        m_prefer = nullptr;
+    }
+    std::erase_if(m_returns,
+                  [&subtree](LayerFocus& entry)
+                  {
+                      if (entry.returns_to != nullptr && entry.returns_to->Within(subtree))
+                      {
+                          entry.returns_to = nullptr;
+                      }
+                      return entry.layer == &subtree;
+                  });
+    std::erase_if(m_animating, [&subtree](Widget* widget) { return widget->Within(subtree); });
+    std::erase_if(m_held, [&subtree](const Held& held) { return held.target->Within(subtree); });
+    if (m_timers.Count() > 0 || !m_shortcuts.empty())
+    {
+        const std::vector<const Widget*> members = Members(subtree);
+        m_timers.CancelWhere([&members](const void* owner)
+                             { return owner != nullptr && Contains(members, owner); });
+        std::erase_if(m_shortcuts, [&members](const Shortcut& shortcut)
+                      { return shortcut.owner != nullptr && Contains(members, shortcut.owner); });
+    }
+}
+
+void Window::OnPress(const std::vector<Widget*>& chain)
+{
+    m_keyboard_input = false;
+    for (Widget* widget : chain)
+    {
+        if (IsEligible(widget))
+        {
+            m_ring_on = false;
+            ApplyFocus(widget, false);
+            return;
+        }
+    }
+}
+
+void Window::OnSettle()
+{
+    if (m_quit)
+    {
+        return;
+    }
+    if (m_orphan || (m_focus != nullptr && !IsEligible(m_focus)))
+    {
+        RepairFocus();
+    }
+    UpdateShape();
+}
+
+void Window::UpdateShape()
+{
+    if (!m_root.PointerInside())
+    {
+        m_shape_known = false;
+        return;
+    }
+    PointerId shape = PointerId::Arrow;
+    Widget* start = m_root.Captured();
+    if (start == nullptr && !m_root.HoverChain().empty())
+    {
+        start = m_root.HoverChain().front();
+    }
+    for (const Widget* widget = start; widget != nullptr; widget = widget->Parent())
+    {
+        if (widget->PointerShape().has_value())
+        {
+            shape = *widget->PointerShape();
+            break;
+        }
+    }
+    if (!m_shape_known || shape != m_shape)
+    {
+        m_shape = shape;
+        m_shape_known = true;
+        m_host.SetPointerShape(shape);
+    }
+}
+
+uint8_t Window::CountClick(const HostEvent& event)
+{
+    const uint64_t now = Now();
+    uint8_t count = 1;
+    if (m_click_valid && m_click_button == event.button && now >= m_click_time &&
+        now - m_click_time <= ClickIntervalMs &&
+        std::abs(static_cast<int64_t>(event.position.x) - m_click_position.x) <= ClickDistance &&
+        std::abs(static_cast<int64_t>(event.position.y) - m_click_position.y) <= ClickDistance)
+    {
+        count = m_click_count >= MaximumClickCount ? 1 : static_cast<uint8_t>(m_click_count + 1);
+    }
+    m_click_valid = true;
+    m_click_time = now;
+    m_click_position = event.position;
+    m_click_button = event.button;
+    m_click_count = count;
+    return count;
+}
+
+void Window::DispatchPointer(const HostEvent& event)
+{
+    if (event.surface != nullptr)
+    {
+        return;
+    }
+    PointerEvent pointer;
+    pointer.position = event.position;
+    pointer.modifiers = event.modifiers;
+    switch (event.kind)
+    {
+    case HostEventKind::PointerEnter:
+        pointer.kind = PointerKind::Enter;
+        m_shape_known = false;
+        break;
+    case HostEventKind::PointerLeave:
+        pointer.kind = PointerKind::Leave;
+        break;
+    case HostEventKind::PointerMove:
+        pointer.kind = PointerKind::Move;
+        break;
+    case HostEventKind::PointerScroll:
+        pointer.kind = PointerKind::Scroll;
+        pointer.scroll_x = event.scroll_x;
+        pointer.scroll_y = event.scroll_y;
+        break;
+    case HostEventKind::PointerButton:
+        pointer.button = event.button;
+        if (event.pressed)
+        {
+            m_buttons |= static_cast<uint8_t>(event.button);
+            pointer.kind = PointerKind::Press;
+            pointer.buttons = m_buttons;
+            pointer.click_count = CountClick(event);
+        }
+        else
+        {
+            m_buttons &= static_cast<uint8_t>(~static_cast<uint8_t>(event.button));
+            pointer.kind = PointerKind::Release;
+            pointer.click_count =
+                m_click_valid && m_click_button == event.button ? m_click_count : 1;
+        }
+        break;
+    default:
+        return;
+    }
+    pointer.buttons = m_buttons;
+    m_root.DispatchPointer(pointer);
+    UpdateShape();
+}
+
+std::vector<Widget*> Window::KeyChain() const
+{
+    const Widget* layer = nullptr;
+    for (size_t index = m_root.LayerCount(); index-- > 0;)
+    {
+        const LayerOptions& options = m_root.LayerOptionsAt(index);
+        if ((options.takes_keys || options.trap_focus) && m_root.LayerAt(index)->Visible())
+        {
+            layer = m_root.LayerAt(index);
+            break;
+        }
+    }
+    Widget* start = IsEligible(m_focus) ? m_focus : nullptr;
+    if (layer != nullptr && (start == nullptr || !start->Within(*layer)))
+    {
+        start = const_cast<Widget*>(layer);
+    }
+    std::vector<Widget*> chain;
+    for (Widget* widget = start; widget != nullptr; widget = widget->Parent())
+    {
+        chain.push_back(widget);
+    }
+    return chain;
+}
+
+void Window::DispatchKey(const KeyEvent& key)
+{
+    if (!m_active)
+    {
+        return;
+    }
+    if (key.action == KeyAction::Release)
+    {
+        const auto held = std::find_if(m_held.begin(), m_held.end(), [&key](const Held& entry)
+                                       { return entry.code == key.code; });
+        if (held == m_held.end())
+        {
+            return;
+        }
+        Widget* target = held->target;
+        m_held.erase(held);
+        if (m_root.Attached(*target))
+        {
+            target->OnKey(key);
+        }
+        return;
+    }
+    m_keyboard_input = true;
+    Widget* handled = nullptr;
+    for (Widget* widget : KeyChain())
+    {
+        if (m_quit)
+        {
+            return;
+        }
+        if (m_root.Attached(*widget) && widget->OnKey(key))
+        {
+            handled = widget;
+            break;
+        }
+    }
+    if (m_quit)
+    {
+        return;
+    }
+    if (handled != nullptr)
+    {
+        // The handler may have removed itself or an ancestor: its release then goes nowhere.
+        if (!m_root.Attached(*handled))
+        {
+            return;
+        }
+        const bool known = std::any_of(m_held.begin(), m_held.end(), [&key](const Held& entry)
+                                       { return entry.code == key.code; });
+        if (!known)
+        {
+            m_held.push_back({key.code, handled});
+        }
+        return;
+    }
+    const uint8_t modifiers = WithoutCapsLock(key.modifiers);
+    if (key.code == KeyTab && (modifiers == 0 || modifiers == Mask(Modifier::Shift)))
+    {
+        MoveFocus(modifiers == 0);
+        return;
+    }
+    const auto shortcut =
+        std::find_if(m_shortcuts.begin(), m_shortcuts.end(), [&](const Shortcut& entry)
+                     { return entry.code == key.code && entry.modifiers == modifiers; });
+    if (shortcut != m_shortcuts.end())
+    {
+        if (key.action == KeyAction::Press)
+        {
+            const std::function<void()> callback = shortcut->callback;
+            callback();
+        }
+        return;
+    }
+    const uint8_t typing_blockers =
+        Mask(Modifier::Control) | Mask(Modifier::Alt) | Mask(Modifier::Super);
+    if (m_text == nullptr || (key.modifiers & typing_blockers) != 0)
+    {
+        return;
+    }
+    const char32_t code_point = m_text(key.code, key.modifiers);
+    if (code_point == 0)
+    {
+        return;
+    }
+    for (Widget* widget : KeyChain())
+    {
+        if (m_quit)
+        {
+            return;
+        }
+        if (m_root.Attached(*widget) && widget->OnText(code_point))
+        {
+            return;
+        }
+    }
+}
+
+void Window::KeyFocusChanged(bool gained)
+{
+    if (m_active == gained)
+    {
+        return;
+    }
+    m_active = gained;
+    if (!gained)
+    {
+        m_held.clear();
+        m_root.CancelCapture();
+    }
+    Widget* focus = m_focus;
+    if (focus != nullptr)
+    {
+        focus->m_focused = gained;
+        if (focus->StateAffectsPaint())
+        {
+            focus->Invalidate();
+        }
+        if (!m_quit && m_root.Attached(*focus))
+        {
+            focus->OnFocus(gained);
+        }
+    }
+    UpdateRing();
+}
+
+void Window::Dispatch(const HostEvent& event, uint64_t now_ms)
+{
+    if (m_quit)
+    {
+        return;
+    }
+    ClockScope clock(m_clocked, m_clock, now_ms);
+    Root::Pass pass(m_root);
+    switch (event.kind)
+    {
+    case HostEventKind::PointerEnter:
+    case HostEventKind::PointerLeave:
+    case HostEventKind::PointerMove:
+    case HostEventKind::PointerButton:
+    case HostEventKind::PointerScroll:
+        DispatchPointer(event);
+        break;
+    case HostEventKind::Key:
+        DispatchKey(event.key);
+        break;
+    case HostEventKind::KeyFocus:
+        KeyFocusChanged(event.pressed);
+        break;
+    case HostEventKind::Resized:
+        Resized();
+        break;
+    case HostEventKind::FrameReady:
+        Frame(now_ms);
+        break;
+    case HostEventKind::ThemeChanged:
+        m_root.SetReduceMotion(event.reduce_motion);
+        m_root.SetTheme(WithAccent(BaseTheme(event.theme), event.accent));
+        break;
+    case HostEventKind::CloseRequested:
+        if (m_close)
+        {
+            m_close();
+        }
+        else
+        {
+            Quit();
+        }
+        break;
+    case HostEventKind::PopupDone:
+        m_root.CancelCapture();
+        break;
+    case HostEventKind::Disconnected:
+        Quit();
+        break;
+    }
+}
+
+} // namespace FeatherOS::UI

@@ -304,8 +304,10 @@ public:
     }
     constexpr size_type max_size() const noexcept
     {
-        return _FSTD::min<size_type>(Traits::max_size(m_allocator),
-                                     numeric_limits<difference_type>::max());
+        // Elements, but no object is larger than PTRDIFF_MAX bytes.
+        return _FSTD::min<size_type>(
+            Traits::max_size(m_allocator),
+            static_cast<size_type>(numeric_limits<difference_type>::max()) / sizeof(T));
     }
     constexpr size_type capacity() const noexcept
     {
@@ -809,15 +811,19 @@ private:
     constexpr T* ReallocateInsert(size_type new_capacity, T* position, size_type count,
                                   Construct construct)
     {
+        // Read before the allocation: GCC takes it for a call that may change the members, and then
+        // warns about an overflow (-Wstringop-overflow) when position is the end.
+        T* const old_begin = m_begin;
+        T* const old_end = m_end;
         auto [storage, allocated] = Traits::allocate_at_least(m_allocator, new_capacity);
-        const size_type old_size = size();
-        T* const gap = storage + (position - m_begin);
+        const size_type old_size = static_cast<size_type>(old_end - old_begin);
+        T* const gap = storage + (position - old_begin);
         construct(gap);
-        Relocate(m_begin, position, storage);
-        Relocate(position, m_end, gap + count);
-        if (m_begin != nullptr)
+        Relocate(old_begin, position, storage);
+        Relocate(position, old_end, gap + count);
+        if (old_begin != nullptr)
         {
-            Traits::deallocate(m_allocator, m_begin, capacity());
+            Traits::deallocate(m_allocator, old_begin, capacity());
         }
         m_begin = storage;
         m_end = storage + old_size + count;

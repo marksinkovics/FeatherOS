@@ -22,7 +22,7 @@ Approved by the owner on 2026-11-28. An item starts when the items it needs are 
 | 2 | Second | M39 A1, B1, B2 | `feat/compositor` | baseline | `m39.md` | done |
 | 3 | Second | M35 D (`ramfb`) | `feat/ramfb` | 2 | `m35d.md` | done |
 | 4 | Main | M39 B3 to D1 | `feat/compositor-server` | 1, 2 | `m39.md` | running |
-| 5 | Second | M41 A1 to A4 | `feat/toolkit` | 3 | `m41.md` | running |
+| 5 | Second | M41 A1 to A4 | `feat/toolkit` | 3 | `m41.md` | done |
 | – | Main | M39 D1's four decisions by the rules of M39 section 8, written up in `docs/plans/m39-decisions.md` for the owner to revisit (owner, 2026-11-29: no stop). Run-time resolution without a need from the frame times is decided after it | – | 4 | – | – |
 | 6 | Main | M40 | `feat/window-management` | 4, 5, the decisions; item 7's A5a and A5b merged before its A1d | `m40.md` | waiting |
 | 7 | Second | M41 A5 and A6 | `feat/toolkit-windows` | 4, 5; A5a and A5b are merged by themselves first | `m41.md` | waiting |
@@ -42,13 +42,13 @@ M44 and later are queued when M43 is near its end.
 | M35 A to C, screen and input | done | done | done, on `feat/gui` |
 | M35 D, `ramfb` for AArch64 | done (`M35-D.md`) | done | done, on `feat/gui` |
 | M36, shared memory and sockets | done | done | done, on `feat/gui` |
-| M37, pixels and artwork | done | done | done, on `feat/gui`; T21 (the card at 1920x1080) running between M41 tasks |
+| M37, pixels and artwork | done | done | done, on `feat/gui`, T21 included |
 | M38, boot splash | done | done | waiting: item 7 |
 | M39 A1, B1, B2, wire, scene, first pixels | done | done | done, on `feat/gui` |
 | M39 B3 to D1, server, clients, measurement | done | done | running |
-| M40, window management | done | done | waiting: M39, M41 A4 |
-| M41 A1 to A4, toolkit | done | done | running |
-| M41 A5, A6 | done | done | waiting: M39, M41 A4 |
+| M40, window management | done | done | waiting: M39 |
+| M41 A1 to A4, toolkit | done | done | done, on `feat/gui` |
+| M41 A5, A6 | done | done | waiting: M39 |
 | M42, desktop shell | – | – | waiting: M40, M41 |
 | M43, session | – | – | waiting: M42, M38 (A1 is independent) |
 | M44, core apps | – | – | waiting: M41, M42 (D1 is independent) |
@@ -94,6 +94,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 
 ## Log
 
+- 2026-11-29: M41 A1 to A4 and M37's T21 merged into `feat/gui` after a matrix of 116 of 116 in shards; the second lane waits for item 4 (M39).
 - 2026-11-29: M38 designed and planned (`M38.md`, `m38.md`); the owner answered its questions, and wants every panic on the screen, not only one behind the splash; item 9 needs item 7 (shared files).
 - 2026-11-29: the owner: design M38 now; no stop after M39 D1, apply the rules and document the decisions; run-time resolution decided after D1; add M37's T21.
 - 2026-11-29: at the owner's request, between tasks: the high-contrast states inverted (M41 A3c), and two older kernel races fixed on the M39 lane (K1: the shutdown with `init` respawning, `ReleaseStackSlot` before its shootdown).

@@ -1275,7 +1275,7 @@ Everything needed to draw the prototype's look into memory, with its colours and
 
 **Complete when:**
 - On both targets the card's `screendump` equals the host render byte for byte at 1024x768: done (`PIXELS_TEST`, pages 1 to 4 in `dusk` and `hcl`, Debug and Release, matrix cases `100_x86_64_pixels` and `101_aarch64_pixels`).
-- The same at 1920x1080: not done. It needs M35's mode switch (`SCREEN`); whoever merges second adds the pair (design T21) and measures the wallpaper there.
+- The same at 1920x1080: done with M41 (design T21, matrix cases 116 and 117). The wallpaper at that size is not measured.
 - The tokens and outlines regenerate byte for byte: done (`gui.tokens`, `gui.reproducible`, `gui.prototype`, `gui.files`, `gui.pointers`).
 - The drawing times are recorded: done for 1024x768 in design section 7 (Debug page 2 is 1.5 s on x86-64, inside the 2 s budget); 1920x1080 waits for M35.
 
@@ -1310,11 +1310,12 @@ The prototype's window behaviour. The policy is a pure library, `src/user/deskto
 
 **Complete when:** every row of the window behaviour in `GUI.md` section 6 and every shortcut in `HANDOFF.md` but `Super+Space`, `Super+Shift+Space` and `Super+L` (M42, M43) works on both targets, checked by scripted input.
 
-### 41. Toolkit And UI Elements (Planned, Not Started)
+### 41. Toolkit And UI Elements (In Progress: A1 To A4 Done)
 
 Every control the prototype's UI Elements app shows, in all 8 themes, usable from the keyboard: `src/user/ui/`, namespace `FeatherOS::UI`, C++. Needs M37; showing windows needs M39. Steps A1 to A4 render off screen and can start before the compositor exists. Design `docs/design/M41.md`, plan `docs/plans/m41.md`.
 
 - **Part A.** A1 the core: widget tree, layout on the 4 px grid, painting with damage, events, focus traversal, live theme changes, an off-screen backend for tests; A2 text: the keymap and the text field; A3 buttons, checkbox, radio, switch, segmented control, slider, progress, badge; A4 tabs, list, table, icon grid, text area and the scroll view with its scrollbar; A5 the window backend and popups: menus, tooltips, dialogs; A6 the `elements` gallery app.
+- **A1 to A4 done** (`src/user/ui/`, integers only, checked by `gui.no_float`; matrix, 116 cases, passed). The core: `Widget`, layouts, `Root` and `Window` with damage, events, focus, timers, theme changes. Text: the keymap, fonts, `TextBuffer`, `Label`, `TextField`, the clipboard. Controls (`src/user/ui/controls/`): button, badge, check, radio, switch, segmented control, slider, progress, tabs, list, `ScrollView`, `TableView`, `IconGrid`, `TextArea`. Every control has a sheet in all 8 themes pinned by checksum, and `contrast_tests.cpp` checks both high-contrast themes; pressed, hovered and off states that clash there are inverted (owner). Not done: windows, menus, tooltips, dialogs, toasts and the gallery (A5, A6). `std::vector::max_size()` is now bounded in bytes.
 
 **Complete when:** the gallery's twelve prototype sections match the prototype's in all 8 themes on both targets, a thirteenth shows the table, icon grid and text area, and every control can be reached and operated without a pointer.
 
