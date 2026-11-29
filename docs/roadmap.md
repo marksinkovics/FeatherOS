@@ -1285,7 +1285,7 @@ Everything needed to draw the prototype's look into memory, with its colours and
 
 ### 38. Boot Splash (Planned, Not Started)
 
-The approved boot animation from `docs/design/gui/HANDOFF.md`: a feather falls in one swing and lands on its quill tip. Its motion is final and is not to be changed. Needs M35 Part A and M37 steps B4 and C1.
+The approved boot animation from `docs/design/gui/HANDOFF.md`: a feather falls in one swing and lands on its quill tip. Its motion is final and is not to be changed. Needs M35 Part A and M37 steps B4 and C1. Design `docs/design/M38.md`, plan `docs/plans/m38.md`. Every panic is shown on the screen too (owner, 2026-11-29).
 
 - **Part A.** A1 `tools/gui/boot.py` evaluates the three curves, the host tool `guirender` draws each frame with FeatherOS's own outline renderer, and the frame file is committed; A2 a developer check against headless Chrome (the transform matrices and the frames of the prototype), run by hand and never by the build or the matrix; A3 the kernel player: frames drawn from the timer tick without allocating, a progress bar that follows real boot stages, `boot=verbose`, Esc for the log, and the console on any failure; A4 the last frame stays until a program takes the screen, or the console returns once the animation is over.
 

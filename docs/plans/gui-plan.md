@@ -511,7 +511,7 @@ Added 2026-11-27 at the owner's request, deferred 2026-11-28 until the desktop i
 | **Host and guest pictures must be identical** | D14's whole test method depends on it. | The integer-only rule from M37 B2 on; `uicard` (M37 D1) proves it on both targets early. |
 | **Toolkit scope** | The largest piece; it can grow without end. | Build only what the gallery shows. |
 | **50 Hz frames from the 100 Hz tick** | Animations may look uneven. | Judge it in the M39 proof run and on hardware in M45; D9 names the fix. |
-| **Splash details** | Frame data size in the kernel image; drawing from the timer tick; boots shorter or longer than the animation. | Measure the size in M38 A1; the timeline tests in A3; confirm the timing rule (section 5). |
+| **Splash details** | Frame data size in the initramfs (about 225 KB); drawing from the timer tick; boots shorter or longer than the animation. | Measure the size in M38 A1; the timeline tests in A3; confirm the timing rule (section 5). |
 | **Super inside a QEMU window on macOS** | The host takes Command shortcuts. | The `Ctrl+Alt` setting from D10, from M39 on. |
 | **Matrix time** | Each new mode runs on two architectures, some at two sizes. | One mode per milestone where possible; 1080p cases only where size matters. |
 | **Real hardware** | An uncached framebuffer mapping could be very slow; laptop touchpads are usually I2C, which has no driver; panels above 1080p hit the memory limit. | Not a gate (D3). Collected in M45 step 8. A USB mouse is needed on a laptop. |

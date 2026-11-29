@@ -27,7 +27,7 @@ Approved by the owner on 2026-11-28. An item starts when the items it needs are 
 | 6 | Main | M40 | `feat/window-management` | 4, 5, the decisions; item 7's A5a and A5b merged before its A1d | `m40.md` | waiting |
 | 7 | Second | M41 A5 and A6 | `feat/toolkit-windows` | 4, 5; A5a and A5b are merged by themselves first | `m41.md` | waiting |
 | 8 | Main | M42 | `feat/desktop-shell` | 6, 7 | to write, with `M42.md` | waiting |
-| 9 | Second | M38 | `feat/boot-splash` | 3 | to write, with `M38.md` | waiting |
+| 9 | Second | M38 | `feat/boot-splash` | 3, 7 | `m38.md` | waiting |
 | 10 | Second | M46 A, if the owner said yes | `feat/virtio-gpu` | 3, 4, the decisions | to write | conditional |
 | 11 | Main | M43 | `feat/session` | 8, 9 | to write, with `M43.md` | waiting |
 
@@ -43,7 +43,7 @@ M44 and later are queued when M43 is near its end.
 | M35 D, `ramfb` for AArch64 | done (`M35-D.md`) | done | done, on `feat/gui` |
 | M36, shared memory and sockets | done | done | done, on `feat/gui` |
 | M37, pixels and artwork | done | done | done, on `feat/gui`; T21 (the card at 1920x1080) running between M41 tasks |
-| M38, boot splash | running | running | waiting: its design |
+| M38, boot splash | done | done | waiting: item 7 |
 | M39 A1, B1, B2, wire, scene, first pixels | done | done | done, on `feat/gui` |
 | M39 B3 to D1, server, clients, measurement | done | done | running |
 | M40, window management | done | done | waiting: M39, M41 A4 |
@@ -94,6 +94,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 
 ## Log
 
+- 2026-11-29: M38 designed and planned (`M38.md`, `m38.md`); the owner answered its questions, and wants every panic on the screen, not only one behind the splash; item 9 needs item 7 (shared files).
 - 2026-11-29: the owner: design M38 now; no stop after M39 D1, apply the rules and document the decisions; run-time resolution decided after D1; add M37's T21.
 - 2026-11-29: at the owner's request, between tasks: the high-contrast states inverted (M41 A3c), and two older kernel races fixed on the M39 lane (K1: the shutdown with `init` respawning, `ReleaseStackSlot` before its shootdown).
 - 2026-11-29: M36 merged; M39 B3 to D1 started.
