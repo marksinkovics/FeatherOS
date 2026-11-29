@@ -94,7 +94,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 
 ## Log
 
-- 2026-11-29: the owner answered M40's questions: `Super` drag stays; closing does not quit an app, Force Quit in the window menu (M40) and the dock (M42), apps may opt out; the window menu gets `Super+F10`; `Super+Space`, `Super+Shift+Space` and `Super+L` do not count for M40; queue items 6 and 7 get the needs above.
+- 2026-11-29: the owner answered M40's questions: `Super` drag stays; closing does not quit an app, Force Quit in the window menu (M40) and the dock (M42), apps may opt out; the window menu gets `Super+F5`; `Super+Space`, `Super+Shift+Space` and `Super+L` do not count for M40; queue items 6 and 7 get the needs above.
 - 2026-11-29: M40 designed and planned (`M40.md`, `m40.md`).
 - 2026-11-29: the owner decided M41 questions 1 and 2: toasts are an in-window control, the gallery gets a thirteenth section (table, icon grid, text area).
 - 2026-11-29: the owner decided M41 question 3: dialogs are in-window only for now, M40 A7 loses its modal dialogs; and approved a design agent for M40 (`M40.md`, `m40.md`), run from the coordinator.

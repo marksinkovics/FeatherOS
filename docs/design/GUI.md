@@ -377,6 +377,7 @@ Scale is per-display and applies to layout, icons, pointers, shadows and fonts t
 | `Super+M` / `Super+W` / `Super+D` | Minimize / close window / show desktop |
 
 - `Super+Q` (quit the app) is shown in the app menu but not wired in the prototype. `Super+Esc` for Task Manager comes from the earlier version of this document and is not in the prototype.
+- **New shortcuts follow macOS with Super as Command** (owner, 2026-11-29), where the key is free and no app loses a Control key; where macOS has none, the design picks one near it. The table above stays. `Super+F5` opens the window menu (M40; macOS: `Ctrl+F5`, the window toolbar). For M42 to M44 to take up: `Super+Q` quit, `Super+H` hide, `Super+,` settings, `Super+F2` the menu bar, `Super+Alt+Esc` force quit, `Ctrl+Super+Q` lock beside `Super+L`.
 - In the browser, the prototype uses `Ctrl+Alt` in place of Super. ``Super+` `` exists because Windows reserves `Ctrl+Alt+Tab`.
 
 Two choices avoid clashes with what the OS already does. **`Alt+F4` does not close windows**, because `Alt+F1` to `Alt+F4` switch virtual consoles in the kernel. The terminal's copy is `Ctrl+Shift+C`, because `Ctrl+C` must stay an interrupt there.
