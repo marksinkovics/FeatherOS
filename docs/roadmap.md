@@ -1302,7 +1302,7 @@ The first proof point: a pointer and two overlapping windows from separate proce
 
 ### 40. Window Management (Planned, Not Started)
 
-The prototype's window behaviour. The policy is a pure library, `src/user/desktop/wm/`, transcribed from the prototype's own functions and tested on the host with its numbers. Needs M39.
+The prototype's window behaviour. The policy is a pure library, `src/user/desktop/wm/`, transcribed from the prototype's own functions and tested on the host with its numbers. Needs M39. Design `docs/design/M40.md`, plan `docs/plans/m40.md`.
 
 - **Part A.** A1 decorations drawn by the compositor (both button layouts, focused and unfocused styles, shadows, the window menu) and focus; A2 move and resize with the resize pointers; A3 snapping to halves, quarters and maximize, with the preview; A4 the animation engine and the outline flight for minimize and restore; A5 workspaces, 4 by default and up to 9; A6 the global shortcuts and the window switcher with live thumbnails; A7 the workspace overview.
 
