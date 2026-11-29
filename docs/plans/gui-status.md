@@ -1,0 +1,99 @@
+# GUI status board
+
+What is done, running and next. Steps, tests and sizes are in `docs/plans/gui-plan.md`; a milestone's tasks are in its own plan. Update this file whenever a row changes state.
+
+States: `done`, `running`, `ready` (can start now), `waiting` (needs the rows named), `conditional`, `deferred`.
+
+## Now
+
+| Track | Item | State | Where |
+|---|---|---|---|
+| Main | Stage 0: full matrix on `feat/gui` | done: 104 of 104 on 2026-11-26, at `95b0b34` | `build/check/matrix.log` |
+| Main | Stage 0: fix the present regression below | done: full matrix 104 of 104 on 2026-11-28 | `feat/gui` |
+| Second | M39 design and plan (`docs/design/M39.md`, `docs/plans/m39.md`) | written; the owner settled its two questions on 2026-11-28 | `feat/gui`, docs only |
+
+## Queue
+
+Approved by the owner on 2026-11-28. An item starts when the items it needs are merged into `feat/gui` and its plan is committed there. States as above.
+
+| # | Lane | Item | Branch | Needs | Plan | State |
+|---|---|---|---|---|---|---|
+| 1 | Main | M36 A to C | `feat/shared-memory` | baseline | `m36.md` | ready |
+| 2 | Second | M39 A1, B1, B2 | `feat/compositor` | baseline | `m39.md` | ready |
+| 3 | Second | M35 D (`ramfb`) | `feat/ramfb` | 2 | to write: `m35d.md` | waiting |
+| 4 | Main | M39 B3 to D1 | `feat/compositor-server` | 1, 2 | `m39.md` | waiting |
+| 5 | Second | M41 A1 to A4 | `feat/toolkit` | 3 | to write: `m41.md`, after the review of `M41.md` | waiting |
+| – | Main | **Stop: the owner's four decisions after M39 D1** | – | 4 | – | – |
+| 6 | Main | M40 | `feat/window-management` | 4, the decisions | to write, with `M40.md` | waiting |
+| 7 | Second | M41 A5 and A6 | `feat/toolkit-windows` | 4, 5 | `m41.md` | waiting |
+| 8 | Main | M42 | `feat/desktop-shell` | 6, 7 | to write, with `M42.md` | waiting |
+| 9 | Second | M38 | `feat/boot-splash` | 3 | to write, with `M38.md` | waiting |
+| 10 | Second | M46 A, if the owner said yes | `feat/virtio-gpu` | 3, 4, the decisions | to write | conditional |
+| 11 | Main | M43 | `feat/session` | 8, 9 | to write, with `M43.md` | waiting |
+
+M44 and later are queued when M43 is near its end.
+
+**Plans** are written in the docs-only worktree `../FeatherOS-design` (branch `feat/gui-design`), one milestone ahead, in this order: M35 D; the M41 review and plan; M40, after M39 B2 shows the code; then the next ones as the queue needs them.
+
+## Milestones
+
+| Milestone | Design | Plan | State |
+|---|---|---|---|
+| M35 A to C, screen and input | done | done | done, on `feat/gui` |
+| M35 D, `ramfb` for AArch64 | in `gui-plan.md` | – | ready |
+| M36, shared memory and sockets | done | done | ready |
+| M37, pixels and artwork | done | done | done, on `feat/gui`; T21 (the card at 1920x1080) open |
+| M38, boot splash | – | – | ready for a design; A3 after M35 D2 |
+| M39 A1, B1, B2, wire, scene, first pixels | done | done | ready |
+| M39 B3 to D1, server, clients, measurement | done | done | waiting: M36 |
+| M40, window management | – | – | waiting: M39 |
+| M41 A1 to A4, toolkit | draft, to review | – | waiting: review |
+| M41 A5, A6 | draft, to review | – | waiting: M39 C1 |
+| M42, desktop shell | – | – | waiting: M40, M41 |
+| M43, session | – | – | waiting: M42, M38 (A1 is independent) |
+| M44, core apps | – | – | waiting: M41, M42 (D1 is independent) |
+| M45, polish and hardware | – | – | waiting: M44 |
+| M46 A, virtio-gpu 2D and run-time modes | – | – | conditional: M39 D1 |
+| M46 B, GPU tier | – | – | waiting: M45 |
+| M47, games that fill the screen | – | – | deferred |
+
+## Present regression (found and fixed 2026-11-28)
+
+The rebase onto the review fixes undid most of M35's step C3b: `PresentFramebuffer` copied through `Memory::UserCopy::CopyIn`, whose `memcpy` was a byte loop. `memcpy` and the framebuffer now share `String::CopyForward` (`src/kernel/string/copy_forward.cpp`), which replaces `CopyPixelBytes`. Full 1024x768, `fbbench --quick`, in us:
+
+| Target | M35 after C3b | After the rebase | Fixed |
+|---|---|---|---|
+| x86-64 Debug | 7005 | 29648 | 8365 |
+| AArch64 Debug | 3800 | 18435 | 6666 |
+| x86-64 Release (in the matrix) | 2134 | 8145 | 3000 |
+| AArch64 Release (in the matrix) | 1243 | 6296 | 2653 |
+
+What is left is not explained; the per-page locking of `UserCopy` is a guess. M39 D1 measures presents again. Full matrix on the fix: 104 of 104 in 665 s (870 s before).
+
+## Coordination
+
+The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees, squash merges and matrix runs. It runs as `/autopilot parallel` from this worktree; the skill's `parallel.md` holds the mechanics, and what follows is specific to this repo:
+
+`/autopilot parallel docs/plans/m36.md "docs/plans/m39.md A1-B2"`
+
+- **Coordinator:** one session in `FeatherOS-gui`. It owns this file, `feat/gui` and the matrix. At most two tracks, one worker each, each in its own worktree: M36 in `../FeatherOS-shared-memory` (`feat/shared-memory`), M39 in `../FeatherOS-compositor` (`feat/compositor`).
+- **Matrix:** one at a time across all worktrees. A worker never starts one; it asks, and the coordinator runs it when `pgrep -f matrix.py` shows none. A waiting track goes on with work that needs no matrix.
+- **Performance numbers** are taken on an idle host only.
+- **Shared files** (`CLAUDE.md`, `docs/roadmap.md`, this file, `libctest` counts) are edited by the coordinator at the merge where possible, so the tracks do not conflict.
+- **Merging into `feat/gui`:** a track brings the newest `feat/gui` into its branch, its full matrix is green on that result, and the coordinator has reviewed the diff; then one squash commit with an Angular message and no co-author line. The board and the docs are updated in it.
+- **Cleanup:** after the merge the worktree is removed, except the design one, only when `git status` there is clean and everything in the branch is in the squash. The old branch is kept until the owner deletes it or asks.
+- **Stops and asks the owner:** a design decision not in the plan, M35 D1 failing, the four decisions after M39 D1, a task that fails its second fix round on `opus`, and anything that would push, touch `main`, or rewrite or delete commits.
+
+## Decisions still open
+
+| Decision | When |
+|---|---|
+| `ramfb` from the kernel works, or reconsider virtio-gpu | M35 D1 |
+| `FB_MAP`, finer `poll` timeouts, `-O2` desktop binaries, M46 Part A | M39 D1 |
+| Choosing a resolution for the next boot | M45 |
+
+## Log
+
+- 2026-11-28: GUI first, M47 deferred; M35 Part D and M46 Part A added; M39 A1 and B1 moved beside M36.
+- 2026-11-28: present regression fixed, full matrix green; baseline for the lanes. M39 designed and planned.
+- 2026-11-28: the matrix of 2026-11-26 15:45 turned out to have run at `95b0b34` (no source changed since), so it was not repeated; its `fbbench` output showed the present regression.

@@ -1,6 +1,6 @@
 # FeatherOS desktop GUI: implementation plan
 
-**Status:** plan, written 2026-11-25. Nothing is implemented. The milestones are on the roadmap as M35 to M46.
+**Status:** plan, written 2026-11-25, order updated 2026-11-28. M35 Parts A to C and M37 are complete on `feat/gui`; M36 is next, with M35 Part D beside it. The milestones are on the roadmap as M35 to M46; M47 is deferred. Section 1 describes the code before M35.
 
 **Inputs:** the prototype, `HANDOFF.md` and the pointer artwork in `docs/design/gui/` (the target look and behaviour), `docs/design/GUI.md` (the older spec), and the code on `main` at `8b9ba14`. Every statement in section 1 was checked against the code, not the docs.
 
@@ -98,7 +98,14 @@ Compositor, toolkit, shell and system apps are C++, host-tested with Catch2. Swi
 
 ### D3. Screen target: any resolution early (decided)
 
-The kernel takes the screen size from Limine at run time in the first milestone. From the first compositor step, tests run at 1024x768 and 1920x1080 in QEMU on both architectures. Real hardware is not a gate; it is a step in M45. 4K is out of scope until the per-process memory limit is raised (D8).
+The kernel takes the screen size from Limine at run time in the first milestone. From the first compositor step, tests run at 1024x768 in QEMU on both architectures and at 1920x1080 on x86-64, and on AArch64 once M35 Part D is done (its firmware lists nothing above 1024x768). Real hardware is not a gate; it is a step in M45. 4K is out of scope until the per-process memory limit is raised (D8).
+
+**Changing the resolution (decided 2026-11-28):**
+
+- **Boot size on AArch64:** the kernel sets the mode itself by writing QEMU's `etc/ramfb` file through `fw_cfg` (M35 Part D). The framebuffer stays linear, so panic, early boot and the present path do not change.
+- **At run time, in QEMU:** virtio-gpu 2D on both targets (M46 Part A), not the Bochs registers on x86-64. `ramfb` stays the fallback. M39's protocol and scene support an output that changes size from the start.
+- **On real hardware:** the mode stays as the firmware set it. UEFI's `SetMode` ends at `ExitBootServices`, and changing it later takes a driver for the GPU's display engine, which is out of scope. UI scale (M45 step 5) covers the usual need; change-and-reboot is a candidate in M45.
+- **Alternative:** virtio-gpu at once instead of `ramfb`. Rejected: it adds new panic and early-boot paths before the compositor needs them.
 
 ### D4. Login: one real password (decided)
 
@@ -269,6 +276,26 @@ They meet at M39. After M39, M40 and M41 are independent. M44's parts are indepe
 
 Each milestone ends with the full matrix, and each part with its affected smoke modes on both architectures, as `CLAUDE.md` asks. "Both" in the tables means x86-64 and AArch64.
 
+### Order from 2026-11-28
+
+M35 Parts A to C and M37 are done. M47 is deferred and outside this order. The path that decides when the desktop works is M36, M39, M40 with M41, M42, M43, M44; M38 is only needed by M43 A5. M39 A1, B1 and B2 do not need M36, so they run beside it. What is done, running and next is in `docs/plans/gui-status.md`.
+
+| Stage | Main track | Second track | Checkpoint |
+|---|---|---|---|
+| 0 | Full matrix on `feat/gui` after the rebase (passed); the present regression `fbbench` shows, fixed (`gui-status.md`) | M37's test card at 1920x1080 (T21) | A green baseline to cut branches from |
+| 1 | M36, `feat/shared-memory` (`docs/plans/m36.md`) | Write `docs/design/M39.md` and `docs/plans/m39.md` (from stage 0 on), M35 Part D (`ramfb`), then M39 A1, B1 and B2 | Two unrelated processes share memory and pass descriptors |
+| 2 | M39 B3 to D1 | Review `docs/design/M41.md`, write `docs/plans/m41.md`, then M41 A1 to A4 | Wallpaper, a pointer, two windows dragged, frame times known |
+| 3 | M40 | M41 A5 and A6 | The gallery in a decorated window that snaps and minimizes |
+| 4 | M42 | M38, then M46 Part A if M39 D1 said yes | The prototype's default desktop; the feather at boot |
+| 5 | M43 | – | Boot, feather, login, desktop |
+| 6 | M44: A Terminal, C1 Settings frame, B Files, D Task Manager, C2, E, F | – | Daily use without a text console |
+| 7 | M45, then M46 | – | To be planned after M44 |
+
+- At most two tracks at once, each in its own worktree, and one matrix at a time. The second track is the one that waits.
+- Stop after M39 D1: its frame times decide M36 D1 (`FB_MAP`), finer `poll` timeouts, whether desktop binaries are always built `-O2`, and whether M46 Part A (virtio-gpu 2D, the resolution setting) is built before M44 C2, before M40 starts.
+- A milestone's design is written while the one before it is implemented, never further ahead.
+- Until M35 Part D is done, 1920x1080 cases run on x86-64 only, because the AArch64 firmware lists nothing above 1024x768. "Both sizes, both" in the tables below means 1024x768 on both targets and 1920x1080 on x86-64 until then, and both sizes on both targets after it.
+
 ### M35. Screen And Input Foundations
 
 Design: `docs/design/M35.md`. Plan: `docs/plans/m35.md`.
@@ -285,6 +312,8 @@ Goal: the screen size comes from the bootloader, the framebuffer device gives a 
 | C1 | A sub-millisecond `CLOCK_MONOTONIC` from the TSC or the AArch64 counter (code under `arch/`). Sleeps stay tick-based. | – | Host: conversion arithmetic. QEMU: `TIMER` checks that it never goes back and resolves under 1 ms, both. | S–M |
 | C2 | `fbbench`: times full-screen and small `FB_PRESENT` calls. The numbers for Debug and Release, both sizes, both architectures go in `docs/design/M35.md`. | A2, C1 | QEMU: a shell part runs it and checks that it reports, both. | S |
 | C3 | The present copies only its span to the screen; the bounce row goes only if `fbbench` shows it matters. | C2 | Host: the span copy leaves the same pixels as the whole-row copy for random rectangles. QEMU: `GRAPHICS`, `FONTS` and `DUNGEON` unchanged; `fbbench` shows the gain. | S |
+| D1 | Added 2026-11-28, open. A spike, AArch64: find `qemu,fw-cfg-mmio` in the device tree and write an `etc/ramfb` configuration (address, XRGB8888, size, stride) by DMA; confirm that QEMU shows 1920x1080, and that a second write changes the mode. If it fails, stop and reconsider virtio-gpu. | – | By hand; the result goes in `docs/design/M35.md`. | S |
+| D2 | The driver: contiguous frames for the screen, the mode set before `Term::Init` (and so before M38's splash), behind a small display-backend interface that a later backend can implement; `SCREEN` also on the kernel command line, since Limine falls back to 800x600; the firmware's framebuffer kept on any failure. | D1 | Host: the `fw_cfg` directory and DMA encoding against a fake. QEMU: the AArch64 `screen_size` case at 1920x1080 by `screendump`, a size the firmware does not list, and the fallback; `GRAPHICS`, `FONTS`, `PIXELS` and `PANIC` unchanged on both. | S–M |
 
 **Complete when:** both targets boot and run the console at 1024x768 and 1920x1080, a full-screen program receives Super and a raw `Ctrl+C`, `usb-tablet` moves the pointer, and the present cost is written down.
 
@@ -346,17 +375,19 @@ Goal: the approved falling feather at boot. Design per D11.
 
 ### M39. Compositor And Window Protocol
 
+Design: `docs/design/M39.md`. Plan: `docs/plans/m39.md`.
+
 Goal: `GUI.md`'s first proof point: a cursor and two overlapping windows from separate processes, dragged smoothly, with measured frame times.
 
 | Step | Delivers | Needs | Tests | Size |
 |---|---|---|---|---|
-| A1 | The protocol specification and the wire library `src/user/desktop/wire/`: framing, typed messages, attached descriptors, a version handshake. | – | Host: round trips; truncated, oversized and random input never crashes under ASan. | M |
-| B1 | The scene as a pure library `src/user/desktop/scene/`: layers, surfaces with opaque regions, damage, front-to-back drawing into a `Canvas`. | M37 B | Host property test: after random changes, the incremental picture equals a full redraw byte for byte, and no pixel outside the damage is touched. | M–L |
+| A1 | The protocol specification and the wire library `src/user/desktop/wire/`: framing, typed messages, attached descriptors, a version handshake. It includes an output event with the screen's size, sent again when it changes. | – | Host: round trips; truncated, oversized and random input never crashes under ASan. | M |
+| B1 | The scene as a pure library `src/user/desktop/scene/`: layers, surfaces with opaque regions, damage, front-to-back drawing into a `Canvas`, and an output size that can change. | M37 B | Host property test: after random changes, the incremental picture equals a full redraw byte for byte, and no pixel outside the damage is touched, including after an output resize. | M–L |
 | B2 | The `compositor` program: takes the screen (raw, keep-screen), draws the wallpaper, runs the frame loop (no damage, no frame), draws the software pointer (the Arrow at the size in the settings), reads keys and pointer in one `poll`, handles `Hidden` and `Shown`. **First desktop pixels: wallpaper and a moving cursor.** | B1, M35, M37 C3–C4 | QEMU: `COMPOSITOR_TEST`, both, both sizes: after QMP pointer moves, the `screendump` equals the host-rendered wallpaper with the cursor at that place; `Alt+F2` and back repaints. | M |
 | B3 | The server side: the listening socket, clients, surfaces, buffer checks, attach, damage, commit, frame events, pointer and key focus, and the pointer shape a client asks for. | A1, B2, M36 | Covered by C1 and C2. | M |
 | C1 | The client library `src/user/desktop/client/` (two-buffer pool, event loop) and `wintest`, which draws a pattern and prints its events. | B3 | QEMU: two `wintest` windows overlap as the host render says; pointer and key events reach the right client, both. | S–M |
 | C2 | Robustness: a client that exits, is killed, hangs, lies about its buffer size or floods the socket; 32 clients at once. | C1 | QEMU: `wintest --crash`, `--lie-size`, `--flood`; the compositor keeps running and its page count returns to the start value, both. | M |
-| D1 | Frame-time measurement (`compstat`) and the proof run: a scripted drag of two overlapping windows at both sizes, Debug and Release, both architectures. The numbers go in `docs/design/M39.md`. | C1 | The run itself. It decides M36 D1 (`FB_MAP`), finer `poll` timeouts, and whether desktop binaries are always built `-O2`. | S–M |
+| D1 | Frame-time measurement (`compstat`) and the proof run: a scripted drag of two overlapping windows at both sizes, Debug and Release, both architectures. The numbers go in `docs/design/M39.md`. | C1 | The run itself. It decides M36 D1 (`FB_MAP`), finer `poll` timeouts, whether desktop binaries are always built `-O2`, and whether M46 Part A is built before M44 C2. | S–M |
 
 **Complete when:** the proof run passes its screendump checks on both targets at both sizes, a misbehaving client cannot stop or corrupt the compositor, and the frame times are recorded with the decisions they led to.
 
@@ -430,7 +461,7 @@ The parts are independent. Each app is its own program with an entry in `/system
 | A2 | Terminal: a pty master, the `mono-16` grid with damage, resize, scrollback, the clipboard with `Ctrl+Shift+C`. | A1, M41 | Host: grid renderer. QEMU: `vi` and `top` run in a window; the cells match the expected text; two terminals at once, both. | M–L |
 | B1 | Files: places, the path bar, the icon view, open, the context menu, Move to Trash by menu and Delete. Dragging onto the trash waits for drag and drop in M45. | M41, M42 A7 | Host: directory model. QEMU: browse to `/system/fonts`, trash and restore a file, both. | M–L |
 | C1 | Settings: the category grid, search and the pane frame; the Personal panes, all real (Appearance with family, mode, Auto from 07:00 to 19:00, accent, animations, window buttons; Desktop; Dock; Menu Bar; Workspaces; Notifications). | M41, M42 A8 | Host: settings model. QEMU: change the theme and the dock position; both apply at once and survive a restart, both. | L |
-| C2 | The other panes, each real or disabled with its reason: Display (read-only), Keyboard (repeat needs a small kernel setting; one layout), Mouse (with the pointer size: 24, 32 or 48), Disks (the mount table), Network, Sharing, Users (password, automatic login), Date & Time, Services (needs a control channel in `init`), About. Sound and Power show as unavailable. | C1 | Host: `init` control protocol. QEMU: stop and start `httpd` from Services; set the password in Users, both. | L |
+| C2 | The other panes, each real or disabled with its reason: Display (the resolution, with "Keep this resolution?" reverting after 15 s, if M46 Part A is done and the machine has virtio-gpu; else read-only), Keyboard (repeat needs a small kernel setting; one layout), Mouse (with the pointer size: 24, 32 or 48), Disks (the mount table), Network, Sharing, Users (password, automatic login), Date & Time, Services (needs a control channel in `init`), About. Sound and Power show as unavailable. | C1 | Host: `init` control protocol. QEMU: stop and start `httpd` from Services; set the password in Users, both. | L |
 | D1 | Disk and network counters in `/proc` (kernel). | – | Host: procfs formatting. QEMU: a shell part reads them, both. | S |
 | D2 | Task Manager: Processes (sortable, End Task with confirmation; no User column until users exist), Performance (per-CPU, memory, disk, network; 40 samples; updates only while visible), Services. | D1, M41 A4 | Host: sampling and sorting, reusing `process_table.*`. QEMU: a busy test program rises to the top by CPU; End Task stops it, both. | M |
 | E1 | Notes (a plain-text editor with open and save dialogs) and Calculator (the prototype's keypad over `calculator.*`). | M41 | Host: document model. QEMU: type, save, reopen, both. | M |
@@ -446,25 +477,35 @@ Planned in detail when M44 is done. In likely order:
 2. A motion audit against `GUI.md`'s table, reduce motion, and the budget rule.
 3. The error states and first-run flow from `HANDOFF.md`'s backlog (an app quit unexpectedly, disk full, boot failure; choose a theme, the window-button side, set a password). They need designs first.
 4. Accessibility: the high-contrast themes checked control by control, scripted keyboard-only paths, a role and label on every widget.
-5. UI scale from 125% to 400%: `mono-48` and `mono-64` fonts, assets per scale, a scale in the protocol.
+5. UI scale from 125% to 400%: `mono-48` and `mono-64` fonts, assets per scale, a scale in the protocol. Candidate beside it: choosing a resolution that Limine sets at the next boot, which needs its configuration to be writable (a FAT32 EFI partition is not, FeatherOS writes FAT16 only).
 6. More keyboard layouts and time zones.
 7. Compact mode below 720 px, and a check at 800x600.
 8. The laptop run: the checklist in `docs/hardware.md`, the framebuffer's memory type on x86-64, frame times at the panel's size, and the memory limit if the panel is larger than 1920x1080.
 
 ### M46. GPU Tier (outline)
 
-virtio-gpu first, for a real flush, a hardware cursor and page flips; then blur, scaled transitions and dock magnification on the same scene. The CPU tier stays the fallback.
+**Part A: virtio-gpu 2D and run-time modes** (conditional; decided at M39 D1, built before M44 C2 if yes)
 
-### M47. Games That Fill The Screen (outline)
+| Step | Delivers | Needs | Tests | Size |
+|---|---|---|---|---|
+| A1 | A virtio-gpu 2D driver on the shared virtqueue code (PCI and MMIO), as a display backend: the back buffer is the resource's backing, presents transfer and flush their rectangle; panic flushes without allocating or waiting on locks; `ramfb` or the firmware's framebuffer on failure. | M35 D2 | Host: the command encoding and a fake device. QEMU: `GRAPHICS`, `PIXELS` and `PANIC` on virtio-gpu, both. | M–L |
+| A2 | `FB_SET_MODE` (owner only), the mode list, a `Resized` framebuffer event, and following the QEMU window's size. The back buffer is allocated at boot for the largest mode, so no later contiguous allocation can fail. | A1 | Host: owner and event tests. QEMU: `fbtest` changes the size and back, checked by `screendump`, both. | M |
+| A3 | The text consoles after a mode change: a new grid, all four repainted, `SIGWINCH`, the status bar. The compositor answers `Resized` with M39's output event: wallpaper, snapped windows and work area recomputed, windows kept reachable. | A2, M39 | Host: grid and policy tests. QEMU: a resize on the console under `top`, and in the desktop with a snapped window, both. | M |
 
-Added 2026-11-27 at the owner's request, after M46: `featherfall` and `wickdeep` lay themselves out for the space they get, full screen or in a window, with more detailed drawing at larger sizes. See the roadmap's milestone 47.
+Full-screen games read the size at start and keep their layout until restarted (M47).
+
+**Part B: the rest.** virtio-gpu's hardware cursor and page flips; then blur, scaled transitions and dock magnification on the same scene. The CPU tier stays the fallback.
+
+### M47. Games That Fill The Screen (deferred)
+
+Added 2026-11-27 at the owner's request, deferred 2026-11-28 until the desktop is done: `featherfall` and `wickdeep` lay themselves out for the space they get, full screen or in a window, with more detailed drawing at larger sizes. See the roadmap's milestone 47.
 
 ## 4. Risks, and what to measure first
 
 | Risk | Why it matters | First action |
 |---|---|---|
 | **Present cost under TCG, in `-O0` builds, at 1920x1080** | Four passes over 7.9 MiB per full redraw could take over 100 ms. It decides the frame rate and D9. | `fbbench` (M35 C2) before any compositor code. Then the fast path, then the M39 proof run. |
-| **1920x1080 in QEMU on AArch64** | The mode comes from the firmware's list for `ramfb`. It may not offer 1920x1080. | Check with the current `QEMU_EFI` before M35 A2. Fall back to the nearest listed size for the AArch64 cases. |
+| **1920x1080 in QEMU on AArch64** | The mode comes from the firmware's list for `ramfb`. It may not offer 1920x1080. | Settled in M35: the firmware lists nothing above 1024x768. M35 Part D sets the mode from the kernel; its spike (D1) comes first. |
 | **Shared-memory teardown on 4 CPUs** | A frame freed while another CPU can still reach it corrupts memory silently. | Write D5's invariants in `docs/design/M36.md` first; ThreadSanitizer host tests; the kill-mid-write and leak cases in B2. |
 | **Descriptors in flight** | Leaks or use-after-close in the kernel. | A host model of the queue before the syscalls exist (M36 C2). |
 | **Host and guest pictures must be identical** | D14's whole test method depends on it. | The integer-only rule from M37 B2 on; `uicard` (M37 D1) proves it on both targets early. |
@@ -496,4 +537,4 @@ Added 2026-11-27 at the owner's request, after M46: `featherfall` and `wickdeep`
 12. **One keyboard layout (US) and no time-zone choice until M45.** The prototype lists UK and Hungarian layouts; they show as unavailable until then.
 13. **The desktop becomes the default on `tty1` only after M43;** tests keep the text console unless they ask for the desktop.
 14. **No pointer during the kernel's boot animation.** The prototype shows the Working pointer on the boot screen; in the OS it appears with the compositor's first frame.
-15. **Numbering and branches:** M35 to M46, each on its own `feat/<topic>` branch cut from `main`, with `feat/gui` carrying only the design documents and this plan.
+15. **Numbering and branches:** M35 to M46, each on its own `feat/<topic>` branch cut from `feat/gui` and squash-merged back into it; `feat/gui` goes to `main` when the owner chooses.
