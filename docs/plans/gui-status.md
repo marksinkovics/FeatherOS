@@ -23,7 +23,7 @@ Approved by the owner on 2026-11-28. An item starts when the items it needs are 
 | 3 | Second | M35 D (`ramfb`) | `feat/ramfb` | 2 | `m35d.md` | done |
 | 4 | Main | M39 B3 to D1 | `feat/compositor-server` | 1, 2 | `m39.md` | running |
 | 5 | Second | M41 A1 to A4 | `feat/toolkit` | 3 | `m41.md` | running |
-| – | Main | **Stop: the owner's four decisions after M39 D1** | – | 4 | – | – |
+| – | Main | M39 D1's four decisions by the rules of M39 section 8, written up in `docs/plans/m39-decisions.md` for the owner to revisit (owner, 2026-11-29: no stop). Run-time resolution without a need from the frame times is decided after it | – | 4 | – | – |
 | 6 | Main | M40 | `feat/window-management` | 4, 5, the decisions; item 7's A5a and A5b merged before its A1d | `m40.md` | waiting |
 | 7 | Second | M41 A5 and A6 | `feat/toolkit-windows` | 4, 5; A5a and A5b are merged by themselves first | `m41.md` | waiting |
 | 8 | Main | M42 | `feat/desktop-shell` | 6, 7 | to write, with `M42.md` | waiting |
@@ -42,8 +42,8 @@ M44 and later are queued when M43 is near its end.
 | M35 A to C, screen and input | done | done | done, on `feat/gui` |
 | M35 D, `ramfb` for AArch64 | done (`M35-D.md`) | done | done, on `feat/gui` |
 | M36, shared memory and sockets | done | done | done, on `feat/gui` |
-| M37, pixels and artwork | done | done | done, on `feat/gui`; T21 (the card at 1920x1080) open, possible on both targets now |
-| M38, boot splash | – | – | ready for a design; A3 after M35 D2 |
+| M37, pixels and artwork | done | done | done, on `feat/gui`; T21 (the card at 1920x1080) running between M41 tasks |
+| M38, boot splash | running | running | waiting: its design |
 | M39 A1, B1, B2, wire, scene, first pixels | done | done | done, on `feat/gui` |
 | M39 B3 to D1, server, clients, measurement | done | done | running |
 | M40, window management | done | done | waiting: M39, M41 A4 |
@@ -82,7 +82,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 - **Shared files** (`CLAUDE.md`, `docs/roadmap.md`, this file, `libctest` counts) are edited by the coordinator at the merge where possible, so the tracks do not conflict.
 - **Merging into `feat/gui`:** a track brings the newest `feat/gui` into its branch, its full matrix is green on that result, and the coordinator has reviewed the diff; then one squash commit with an Angular message and no co-author line. The board and the docs are updated in it.
 - **Cleanup:** after the merge the worktree is removed, except the design one, only when `git status` there is clean and everything in the branch is in the squash. The old branch is kept until the owner deletes it or asks.
-- **Stops and asks the owner:** a design decision not in the plan, M35 D1 failing, the four decisions after M39 D1, a task that fails its second fix round on `opus`, and anything that would push, touch `main`, or rewrite or delete commits.
+- **Stops and asks the owner:** a design decision not in the plan, M35 D1 failing, new kernel work that a rule of M39 section 8 calls for beyond M36 D1, a task that fails its second fix round on `opus`, and anything that would push, touch `main`, or rewrite or delete commits.
 
 ## Decisions still open
 
@@ -94,6 +94,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 
 ## Log
 
+- 2026-11-29: the owner: design M38 now; no stop after M39 D1, apply the rules and document the decisions; run-time resolution decided after D1; add M37's T21.
 - 2026-11-29: at the owner's request, between tasks: the high-contrast states inverted (M41 A3c), and two older kernel races fixed on the M39 lane (K1: the shutdown with `init` respawning, `ReleaseStackSlot` before its shootdown).
 - 2026-11-29: M36 merged; M39 B3 to D1 started.
 - 2026-11-29: the owner answered M40's questions: `Super` drag stays; closing does not quit an app, Force Quit in the window menu (M40) and the dock (M42), apps may opt out; the window menu gets `Super+F5`; `Super+Space`, `Super+Shift+Space` and `Super+L` do not count for M40; queue items 6 and 7 get the needs above.
