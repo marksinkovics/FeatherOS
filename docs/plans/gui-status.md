@@ -77,7 +77,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 `/autopilot parallel docs/plans/m36.md "docs/plans/m39.md A1-B2"`
 
 - **Coordinator:** one session in `FeatherOS-gui`. It owns this file, `feat/gui` and the matrix. At most two tracks, one worker each, each in its own worktree: M36 in `../FeatherOS-shared-memory` (`feat/shared-memory`), M39 in `../FeatherOS-compositor` (`feat/compositor`).
-- **Matrix:** one at a time across all worktrees. A worker never starts one; it asks, and the coordinator runs it when `pgrep -f matrix.py` shows none. A waiting track goes on with work that needs no matrix.
+- **Matrix:** one at a time across all worktrees. A worker never starts one; it asks, and the coordinator runs it. `tools/matrix.py` also takes a lock shared by all worktrees (`featheros-matrix.lock` in the common git folder): a second run waits and says for whom. A waiting track goes on with work that needs no matrix.
 - **Performance numbers** are taken on an idle host only.
 - **Shared files** (`CLAUDE.md`, `docs/roadmap.md`, this file, `libctest` counts) are edited by the coordinator at the merge where possible, so the tracks do not conflict.
 - **Merging into `feat/gui`:** a track brings the newest `feat/gui` into its branch, its full matrix is green on that result, and the coordinator has reviewed the diff; then one squash commit with an Angular message and no co-author line. The board and the docs are updated in it.

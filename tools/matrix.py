@@ -5,6 +5,7 @@ build/matrix/<case>/."""
 
 import argparse
 import concurrent.futures
+import fcntl
 import os
 import subprocess
 import sys
@@ -312,6 +313,42 @@ def RunCase(case, print_lock):
     return status == 0
 
 
+def LockPath():
+    common = subprocess.run(
+        [
+            "git",
+            "-C",
+            REPO_ROOT,
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    folder = common.stdout.strip() if common.returncode == 0 else MATRIX_DIR
+    return os.path.join(folder, "featheros-matrix.lock")
+
+
+def TakeLock():
+    """Waits until no other worktree of this repository runs the matrix: two
+    at once slow each other past the smoke tests' time limits. The kernel
+    drops the lock when the process ends, however it ends."""
+    lock = open(LockPath(), "a+", encoding="utf-8")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.seek(0)
+        holder = lock.read().strip() or "another process"
+        print(f"Waiting for the matrix of {holder}", flush=True)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    lock.truncate(0)
+    lock.write(f"{REPO_ROOT} (pid {os.getpid()})\n")
+    lock.flush()
+    return lock
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -346,6 +383,8 @@ def main():
         print("\n".join(case.name for case in cases))
         return 0
     os.makedirs(MATRIX_DIR, exist_ok=True)
+    # Held until the process ends.
+    _lock = TakeLock()
     started = time.monotonic()
     if not args.no_build:
         builds = sorted({(case.arch, case.build_type) for case in cases})
