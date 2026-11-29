@@ -147,6 +147,7 @@ add_executable(featheros_unit_tests
     kernel/time/calendar_tests.cpp
     kernel/time/monotonic_tests.cpp
     kernel/time/wall_clock_tests.cpp
+    kernel/string/copy_forward_tests.cpp
     kernel/string/format_tests.cpp
     support/font_builder.cpp
     support/outline_builder.cpp
@@ -378,6 +379,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/signals.cpp"
     "${FEATHEROS_ROOT}/src/kernel/terminal/pseudo_terminal.cpp"
     "${FEATHEROS_ROOT}/src/kernel/terminal/terminal.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/string/copy_forward.cpp"
     "${FEATHEROS_ROOT}/src/kernel/string/format.cpp"
 )
 target_compile_features(featheros_unit_tests PRIVATE cxx_std_23)

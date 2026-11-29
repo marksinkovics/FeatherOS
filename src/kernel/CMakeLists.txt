@@ -111,6 +111,7 @@ set(SRC
     ${SRCROOT}/random.cpp
     ${SRCROOT}/cpu.cpp
     ${SRCROOT}/syscall.cpp
+    ${SRCROOT}/string/copy_forward.cpp
     ${SRCROOT}/string/format.cpp
     ${SRCROOT}/string/memory_functions.cpp
     ${SRCROOT}/thread_local_storage.cpp

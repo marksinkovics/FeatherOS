@@ -12,7 +12,6 @@
 #include "kernel/filesystem/procfs.h"
 #include "kernel/filesystem/tmpfs.h"
 #include "kernel/filesystem/vfs.h"
-#include "kernel/framebuffer/framebuffer.h"
 #include "kernel/framebuffer/graphics_mode.h"
 #include "kernel/memory/heap.h"
 #include "kernel/memory/page_allocator.h"

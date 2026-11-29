@@ -1,5 +1,7 @@
 #include "kernel/string/memory_functions.h"
 
+#include "kernel/string/copy_forward.h"
+
 #include <stdint.h>
 
 // With optimization, GCC turns these loops back into calls to themselves unless loop
@@ -13,12 +15,8 @@ extern "C"
 
     void* memcpy(void* destination, const void* source, size_t size)
     {
-        auto* to = static_cast<uint8_t*>(destination);
-        const auto* from = static_cast<const uint8_t*>(source);
-        for (size_t index = 0; index < size; ++index)
-        {
-            to[index] = from[index];
-        }
+        FeatherOS::String::CopyForward(static_cast<uint8_t*>(destination),
+                                       static_cast<const uint8_t*>(source), size);
         return destination;
     }
 

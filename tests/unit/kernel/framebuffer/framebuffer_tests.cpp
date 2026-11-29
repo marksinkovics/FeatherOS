@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -1427,31 +1428,6 @@ TEST_CASE("a present followed by a span draw leaves the screen as a whole-row dr
     }
 }
 
-TEST_CASE("CopyPixelBytes copies exactly the bytes asked for at every alignment")
-{
-    std::vector<uint8_t> source(96);
-    for (size_t index = 0; index < source.size(); ++index)
-    {
-        source[index] = static_cast<uint8_t>(index * 7 + 1);
-    }
-    for (size_t from = 0; from < 12; ++from)
-    {
-        for (size_t to = 0; to < 12; ++to)
-        {
-            for (size_t length = 0; length < 40; ++length)
-            {
-                std::vector<uint8_t> destination(96, 0xEE);
-                CopyPixelBytes(destination.data() + to, source.data() + from, length);
-                for (size_t index = 0; index < destination.size(); ++index)
-                {
-                    const bool inside = index >= to && index < to + length;
-                    REQUIRE(destination[index] == (inside ? source[from + index - to] : 0xEE));
-                }
-            }
-        }
-    }
-}
-
 TEST_CASE("direct rows write exact XRGB8888 into the back buffer and refuse anything else")
 {
     constexpr uint32_t width = 16;
@@ -1477,7 +1453,7 @@ TEST_CASE("direct rows write exact XRGB8888 into the back buffer and refuse anyt
     const std::vector<uint32_t> colors = {0xFF010203, 0x00040506, 0xAB070809};
     uint8_t* row = framebuffer->directRow(5, 2, 3);
     REQUIRE(row != nullptr);
-    CopyPixelBytes(row, reinterpret_cast<const uint8_t*>(colors.data()), 12);
+    std::memcpy(row, reinterpret_cast<const uint8_t*>(colors.data()), 12);
     framebuffer->draw(5, 2, 3, 1);
     std::vector<uint8_t> expected(hardware.size());
     std::copy(row, row + 12, expected.begin() + (2 * width + 5) * 4);

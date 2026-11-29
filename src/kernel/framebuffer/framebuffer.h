@@ -27,9 +27,6 @@ uint32_t PackColor(const PixelFormat& format, uint32_t color);
 void PackRow(const PixelFormat& format, const uint32_t* source, uint8_t* destination,
              uint32_t count);
 
-// Copies length bytes in the widest units both addresses allow; the ranges must not overlap.
-void CopyPixelBytes(uint8_t* destination, const uint8_t* source, size_t length);
-
 class Framebuffer
 {
 public:
