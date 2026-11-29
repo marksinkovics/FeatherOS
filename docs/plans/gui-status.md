@@ -18,8 +18,8 @@ Approved by the owner on 2026-11-28. An item starts when the items it needs are 
 
 | # | Lane | Item | Branch | Needs | Plan | State |
 |---|---|---|---|---|---|---|
-| 1 | Main | M36 A to C | `feat/shared-memory` | baseline | `m36.md` | ready |
-| 2 | Second | M39 A1, B1, B2 | `feat/compositor` | baseline | `m39.md` | ready |
+| 1 | Main | M36 A to C | `feat/shared-memory` | baseline | `m36.md` | running |
+| 2 | Second | M39 A1, B1, B2 | `feat/compositor` | baseline | `m39.md` | running |
 | 3 | Second | M35 D (`ramfb`) | `feat/ramfb` | 2 | to write: `m35d.md` | waiting |
 | 4 | Main | M39 B3 to D1 | `feat/compositor-server` | 1, 2 | `m39.md` | waiting |
 | 5 | Second | M41 A1 to A4 | `feat/toolkit` | 3 | to write: `m41.md`, after the review of `M41.md` | waiting |
