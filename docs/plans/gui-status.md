@@ -46,9 +46,9 @@ M44 and later are queued when M43 is near its end.
 | M38, boot splash | – | – | ready for a design; A3 after M35 D2 |
 | M39 A1, B1, B2, wire, scene, first pixels | done | done | done, on `feat/gui` |
 | M39 B3 to D1, server, clients, measurement | done | done | waiting: M36 |
-| M40, window management | – | – | waiting: M39 |
+| M40, window management | running | running | waiting: M39 |
 | M41 A1 to A4, toolkit | done | done | running |
-| M41 A5, A6 | done | done | waiting: M39, M41 A4; questions 1 to 3 |
+| M41 A5, A6 | done | done | waiting: M39, M41 A4; questions 1 and 2 |
 | M42, desktop shell | – | – | waiting: M40, M41 |
 | M43, session | – | – | waiting: M42, M38 (A1 is independent) |
 | M44, core apps | – | – | waiting: M41, M42 (D1 is independent) |
@@ -93,10 +93,10 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 | Choosing a resolution for the next boot | M45 |
 | Table, icon grid and text area in the gallery (question 2) | M41 A6a |
 | Toasts in the toolkit (question 1) | M41 A5e |
-| Modal dialogs in the window only, M40 A7 changed (question 3) | M40, M41 A5e |
 
 ## Log
 
+- 2026-11-29: the owner decided M41 question 3: dialogs are in-window only for now, M40 A7 loses its modal dialogs; and approved a design agent for M40 (`M40.md`, `m40.md`), run from the coordinator.
 - 2026-11-29: the owner decided M41 question 4: keypad digits always type digits.
 - 2026-11-29: M35 Part D merged, matrix 111 of 111.
 - 2026-11-29: M39 A1 to B2 merged, matrix 108 of 108; M35 Part D started. M36 Part A done, its matrix 104 of 104.

@@ -1304,7 +1304,7 @@ The first proof point: a pointer and two overlapping windows from separate proce
 
 The prototype's window behaviour. The policy is a pure library, `src/user/desktop/wm/`, transcribed from the prototype's own functions and tested on the host with its numbers. Needs M39.
 
-- **Part A.** A1 decorations drawn by the compositor (both button layouts, focused and unfocused styles, shadows, the window menu) and focus; A2 move and resize with the resize pointers; A3 snapping to halves, quarters and maximize, with the preview; A4 the animation engine and the outline flight for minimize and restore; A5 workspaces, 4 by default and up to 9; A6 the global shortcuts and the window switcher with live thumbnails; A7 the workspace overview, and modal dialogs.
+- **Part A.** A1 decorations drawn by the compositor (both button layouts, focused and unfocused styles, shadows, the window menu) and focus; A2 move and resize with the resize pointers; A3 snapping to halves, quarters and maximize, with the preview; A4 the animation engine and the outline flight for minimize and restore; A5 workspaces, 4 by default and up to 9; A6 the global shortcuts and the window switcher with live thumbnails; A7 the workspace overview.
 
 **Complete when:** every row of the window behaviour in `GUI.md` section 6 and every shortcut in `HANDOFF.md` works on both targets, checked by scripted input.
 
