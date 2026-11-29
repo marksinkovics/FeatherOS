@@ -1,5 +1,6 @@
 from smoke.cases.ahci import Ahci
 from smoke.cases.calc import Calc
+from smoke.cases.compositor import Compositor
 from smoke.cases.dungeon import Dungeon
 from smoke.cases.exception import CpuException
 from smoke.cases.fonts import Fonts
@@ -78,6 +79,11 @@ SWITCHES = {
         ScreenSize,
         "Boot at the SCREEN size and check the console, fbdemo's pattern and "
         "the status bar against QEMU's screendump",
+    ),
+    "compositor": (
+        Compositor,
+        "Run the compositor with a USB tablet and compare the screen with "
+        "the host render of the same picture",
     ),
     "pci": (Pci, "Expect edu to deliver an MSI and a DMA round trip"),
     "usb": (

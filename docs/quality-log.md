@@ -155,3 +155,7 @@ One row per committed step (used by the global `autopilot` skill since 2026-11-2
 | C2 | M35 C2 fbbench, present cost before C3 | - | sonnet | 0 | - | | 552.8k wtok: agents sonnet 432.5k; coord opus 120.3k |
 | C3 | M35 C3/C3b span-only present, direct XRGB8888 copy | - | sonnet (high) | 0 | 1/1 (I12 by T11) | | 2.0M wtok: agents sonnet 1.6M; coord opus 406.5k |
 | D1 | M35 D1 docs, roadmap summary, Complete-when check | - | sonnet | 0 | - | | 383.9k wtok: agents sonnet 159.6k; coord opus 224.3k |
+| m39-A1 | M39 A1 wire library | M39.md | sonnet (high) | 0 | 1/1 (T1) | | 762.8k wtok: agents sonnet 762.8k |
+| m39-B1 | M39 B1 scene, `Surface::View` | M39.md | sonnet (high) | 0 | 8/8 (T3, T4) | | 1.2M wtok: agents sonnet 1.2M; coord - |
+| m39-B2a | M39 B2a seat, cursor, frame clock, region present | M39.md | sonnet (high) | 0 | 2/2 (T5, T6) | | 2.7M wtok: agents sonnet 2.7M; coord - |
+| m39-B2b | M39 B2b compositor program without clients | M39.md | sonnet (high) | 0 | 2/2 (sabotage, T10 and `[stage]`) | | 4.7M wtok: agents sonnet 4.7M; coord - |

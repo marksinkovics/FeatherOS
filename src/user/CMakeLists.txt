@@ -13,6 +13,7 @@ set(FEATHEROS_PROGRAMS
     ntp:ntp echod:echod script:script stty:stty cppbench:cppbench cxxtest:cxxtest mount:mount
     umount:umount ln:ln readlink:readlink sync:sync fbtest:fbtest fbdemo:fbdemo fbbench:fbbench fontview:fontview
     uicard:uicard lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject
+    compositor:desktop/compositor/compositor
 )
 # Programs that define _start themselves instead of linking the C library's, which calls main.
 # The kernel's own tests run test_program and read the raw arguments block; hardening runs
@@ -64,6 +65,16 @@ set(USER_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/linker_${ARCH}.ld)
 add_library(featheros_user_support STATIC
     calculator.cpp
     command_line.cpp
+    desktop/compositor/clock.cpp
+    desktop/compositor/cursor.cpp
+    desktop/compositor/output.cpp
+    desktop/compositor/seat.cpp
+    desktop/compositor/stage.cpp
+    desktop/scene/scene.cpp
+    desktop/wire/decoder.cpp
+    desktop/wire/descriptor_slot.cpp
+    desktop/wire/encoder.cpp
+    desktop/wire/messages.cpp
     dhcp_lease.cpp
     dhcp_message.cpp
     file_copy.cpp
@@ -111,6 +122,7 @@ function(featheros_link_program name source)
     set(target user_${name})
     add_executable(${target} ${source})
     target_compile_options(${target} PRIVATE ${FEATHEROS_USER_FLAGS})
+    target_include_directories(${target} PRIVATE ${SRCROOT})
     target_link_options(${target} PRIVATE ${FEATHEROS_USER_FLAGS}
         -Wl,-pie -Wl,--no-dynamic-linker -Wl,-z,text -Wl,-T,${USER_LINKER_SCRIPT}
         -Wl,-e,_start -Wl,--build-id=none -Wl,-z,max-page-size=0x1000)

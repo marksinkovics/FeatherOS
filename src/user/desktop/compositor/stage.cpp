@@ -1,0 +1,70 @@
+#include "user/desktop/compositor/stage.h"
+
+#include "user/ui/art.h"
+
+namespace FeatherOS::Desktop
+{
+
+Stage::Stage() : m_background(m_scene.Add(Layer::Background)), m_wallpaper(0, 0) {}
+
+void Stage::SetOutput(int32_t width, int32_t height)
+{
+    if (width != m_width || height != m_height)
+    {
+        m_width = width;
+        m_height = height;
+        m_wallpaper_current = false;
+    }
+    m_scene.SetOutput(width, height);
+}
+
+void Stage::SetTheme(UI::ThemeId theme, UI::AccentId accent)
+{
+    if (theme != m_theme || accent != m_accent)
+    {
+        m_theme = theme;
+        m_accent = accent;
+        m_wallpaper_current = false;
+        m_scene.SetOutput(m_width, m_height);
+    }
+    m_cursor.SetAccent(UI::WithAccent(UI::BaseTheme(theme), accent).accent);
+}
+
+Scene& Stage::GetScene()
+{
+    return m_scene;
+}
+
+Cursor& Stage::GetCursor()
+{
+    return m_cursor;
+}
+
+bool Stage::Pending() const
+{
+    return !m_scene.Damaged().Empty() || m_cursor.Changed();
+}
+
+void Stage::DrawWallpaper()
+{
+    m_scene.SetSource(m_background, nullptr);
+    m_wallpaper = Graphics::Surface(m_width, m_height);
+    UI::DrawWallpaper(&m_wallpaper, UI::WithAccent(UI::BaseTheme(m_theme), m_accent));
+    m_scene.SetSource(m_background, &m_wallpaper);
+    m_wallpaper_current = true;
+}
+
+Graphics::Region Stage::Compose(Graphics::Surface* target)
+{
+    if (!m_wallpaper_current)
+    {
+        DrawWallpaper();
+    }
+    Graphics::Region changed;
+    changed.Add(m_cursor.Restore(target));
+    changed.Add(m_scene.Paint(target));
+    changed.Add(m_cursor.Draw(target));
+    return changed;
+}
+
+} // namespace FeatherOS::Desktop

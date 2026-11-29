@@ -1,6 +1,7 @@
 #include "display.h"
 
 #include "libc/include/featheros/framebuffer.h"
+#include "region.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -206,30 +207,62 @@ void Display::InvalidateAll()
     m_dirty.AddAll();
 }
 
+Status Display::PresentRectangle(const Rectangle& area)
+{
+    const auto stride = static_cast<uint32_t>(m_screen.Width());
+    fb_present request = {};
+    request.pixels =
+        m_screen.Pixels() + static_cast<size_t>(area.y) * stride + static_cast<size_t>(area.x);
+    request.stride = stride;
+    request.x = area.x;
+    request.y = area.y;
+    request.width = static_cast<uint32_t>(area.width);
+    request.height = static_cast<uint32_t>(area.height);
+    if (m_system->Control(m_descriptor, FB_PRESENT, &request) != 0)
+    {
+        return Fail(Status::PresentFailed);
+    }
+    return Status::Ok;
+}
+
 Status Display::Present()
 {
     if (!IsOpen())
     {
         return Status::NotOpen;
     }
-    const auto stride = static_cast<uint32_t>(m_screen.Width());
     for (uint32_t index = 0; index < m_dirty.Count(); ++index)
     {
-        const Rectangle area = m_dirty.At(index);
-        fb_present request = {};
-        request.pixels =
-            m_screen.Pixels() + static_cast<size_t>(area.y) * stride + static_cast<size_t>(area.x);
-        request.stride = stride;
-        request.x = area.x;
-        request.y = area.y;
-        request.width = static_cast<uint32_t>(area.width);
-        request.height = static_cast<uint32_t>(area.height);
-        if (m_system->Control(m_descriptor, FB_PRESENT, &request) != 0)
+        const Status status = PresentRectangle(m_dirty.At(index));
+        if (status != Status::Ok)
         {
-            return Fail(Status::PresentFailed);
+            return status;
         }
     }
     m_dirty.Clear();
+    return Status::Ok;
+}
+
+Status Display::Present(const Region& region)
+{
+    if (!IsOpen())
+    {
+        return Status::NotOpen;
+    }
+    Region visible = region;
+    visible.Intersect(Rectangle{0, 0, m_screen.Width(), m_screen.Height()});
+    if (visible.RectangleCount() > MaxPresentRectangles)
+    {
+        return PresentRectangle(visible.Bounds());
+    }
+    for (size_t index = 0; index < visible.RectangleCount(); ++index)
+    {
+        const Status status = PresentRectangle(visible.RectangleAt(index));
+        if (status != Status::Ok)
+        {
+            return status;
+        }
+    }
     return Status::Ok;
 }
 

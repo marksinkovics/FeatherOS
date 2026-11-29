@@ -3,11 +3,17 @@
 //
 //   guirender pointer --name N --size S --accent RRGGBB [--frame F] --system DIR --out FILE
 //   guirender card --size WxH --page N --theme ID --accent ID --system DIR --out FILE
+//   guirender desktop --size WxH [--theme ID] [--accent ID] [--pointer X,Y[,NAME]]
+//                     [--window X,Y,W,H,RRGGBB]... --system DIR --out FILE
 //
 // DIR is a folder laid out like /system (gui/outlines.fvo and fonts/ inside).
 //
-// A pointer is written as a PAM image (RGB_ALPHA) holding premultiplied colour. A card is the
-// binary PPM that QEMU's screendump writes for the same screen.
+// A pointer is written as a PAM image (RGB_ALPHA) holding premultiplied colour. A card and a
+// desktop are the binary PPM that QEMU's screendump writes for the same screen. The desktop is
+// the compositor's picture: the same Stage draws it, with the wallpaper, the windows listed
+// (flat colours, bottom to top) and the pointer's hotspot at X,Y in the shape NAME (default
+// "default"; no --pointer, no pointer).
+#include "user/desktop/compositor/stage.h"
 #include "user/graphics/canvas.h"
 #include "user/graphics/surface.h"
 #include "user/ui/art.h"
@@ -61,6 +67,8 @@ struct Options
     uint32_t height = 0;
     uint32_t frame = 0;
     uint32_t page = 1;
+    std::string pointer;
+    std::vector<std::string> windows;
 };
 
 [[noreturn]] void Fail(const char* message)
@@ -128,6 +136,14 @@ Options ParseOptions(int argc, char** argv)
         else if (std::strcmp(key, "--theme") == 0)
         {
             options.theme = value;
+        }
+        else if (std::strcmp(key, "--pointer") == 0)
+        {
+            options.pointer = value;
+        }
+        else if (std::strcmp(key, "--window") == 0)
+        {
+            options.windows.emplace_back(value);
         }
         else if (std::strcmp(key, "--page") == 0)
         {
@@ -278,13 +294,134 @@ int RenderCard(const Options& options)
     return 0;
 }
 
+// Splits "a,b,c" into its parts.
+std::vector<std::string> SplitCommas(const std::string& text)
+{
+    std::vector<std::string> parts;
+    std::size_t start = 0;
+    for (;;)
+    {
+        const std::size_t comma = text.find(',', start);
+        if (comma == std::string::npos)
+        {
+            parts.push_back(text.substr(start));
+            return parts;
+        }
+        parts.push_back(text.substr(start, comma - start));
+        start = comma + 1;
+    }
+}
+
+bool ParseSigned(const std::string& text, int32_t& value)
+{
+    char* end = nullptr;
+    const long parsed = std::strtol(text.c_str(), &end, 10);
+    if (text.empty() || *end != '\0' || parsed < -100000 || parsed > 100000)
+    {
+        return false;
+    }
+    value = static_cast<int32_t>(parsed);
+    return true;
+}
+
+int RenderDesktop(const Options& options)
+{
+    UI::ThemeId theme = UI::ThemeId::Dusk;
+    UI::AccentId accent = UI::AccentId::Default;
+    if (!UI::ParseThemeId(options.theme.c_str(), &theme))
+    {
+        Fail("--theme is not a theme id");
+    }
+    if (!options.accent_text.empty() && !UI::ParseAccentId(options.accent_text.c_str(), &accent))
+    {
+        Fail("--accent is not an accent id");
+    }
+    if (options.size == 0 || options.height == 0 || options.size > 4096 || options.height > 4096 ||
+        options.out.empty() || options.system.empty())
+    {
+        Fail("--size WxH, --system and --out are required");
+    }
+    LoadSystemArt(options.system);
+    const auto width = static_cast<int32_t>(options.size);
+    const auto height = static_cast<int32_t>(options.height);
+
+    FeatherOS::Desktop::Stage stage;
+    stage.SetOutput(width, height);
+    stage.SetTheme(theme, accent);
+
+    std::vector<Graphics::Surface> sources;
+    sources.reserve(options.windows.size());
+    for (const std::string& window : options.windows)
+    {
+        const std::vector<std::string> parts = SplitCommas(window);
+        int32_t x = 0;
+        int32_t y = 0;
+        int32_t w = 0;
+        int32_t h = 0;
+        uint32_t color = 0;
+        if (parts.size() != 5 || !ParseSigned(parts[0], x) || !ParseSigned(parts[1], y) ||
+            !ParseSigned(parts[2], w) || !ParseSigned(parts[3], h) || w < 1 || h < 1 ||
+            w > 4096 || h > 4096 || !ParseNumber(parts[4].c_str(), 16, color) || color > 0xFFFFFF)
+        {
+            Fail("--window is not X,Y,W,H,RRGGBB");
+        }
+        sources.emplace_back(w, h);
+        sources.back().Fill(color);
+        const FeatherOS::Desktop::NodeId node =
+            stage.GetScene().Add(FeatherOS::Desktop::Layer::Normal);
+        stage.GetScene().SetSource(node, &sources.back());
+        stage.GetScene().SetPosition(node, x, y);
+    }
+
+    if (!options.pointer.empty())
+    {
+        const std::vector<std::string> parts = SplitCommas(options.pointer);
+        int32_t x = 0;
+        int32_t y = 0;
+        UI::PointerId shape = UI::PointerId::Arrow;
+        if ((parts.size() != 2 && parts.size() != 3) || !ParseSigned(parts[0], x) ||
+            !ParseSigned(parts[1], y))
+        {
+            Fail("--pointer is not X,Y[,NAME]");
+        }
+        if (parts.size() == 3)
+        {
+            const PointerName* found = nullptr;
+            for (const PointerName& entry : PointerNames)
+            {
+                if (parts[2] == entry.name)
+                {
+                    found = &entry;
+                }
+            }
+            if (found == nullptr)
+            {
+                Fail("--pointer's name is not a pointer");
+            }
+            shape = found->id;
+        }
+        FeatherOS::Desktop::Cursor& cursor = stage.GetCursor();
+        cursor.SetShape(shape);
+        cursor.SetPosition(x, y);
+        cursor.SetVisible(true);
+    }
+
+    Graphics::Surface surface(width, height);
+    stage.Compose(&surface);
+    if (!WritePpm(options.out, surface))
+    {
+        Fail("cannot write --out");
+    }
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
 {
     if (argc < 2)
     {
-        Fail("usage: guirender pointer|card --size S --system DIR --out FILE ...");
+        Fail("usage: guirender pointer|card|desktop --size S --system DIR --out FILE ...");
     }
     const Options options = ParseOptions(argc, argv);
     if (std::strcmp(argv[1], "pointer") == 0)
@@ -294,6 +431,10 @@ int main(int argc, char** argv)
     if (std::strcmp(argv[1], "card") == 0)
     {
         return RenderCard(options);
+    }
+    if (std::strcmp(argv[1], "desktop") == 0)
+    {
+        return RenderDesktop(options);
     }
     Fail("unknown subcommand");
 }

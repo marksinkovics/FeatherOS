@@ -1,0 +1,1564 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include "libc/include/featheros/framebuffer.h"
+#include "libc/include/featheros/input.h"
+#include "user/desktop/compositor/seat.h"
+#include "user/desktop/wire/messages.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <initializer_list>
+#include <limits>
+#include <map>
+#include <random>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace FeatherOS::Desktop;
+
+static_assert(ModShift == FB_MOD_SHIFT && ModControl == FB_MOD_CONTROL && ModAlt == FB_MOD_ALT &&
+              ModCapsLock == FB_MOD_CAPS_LOCK && ModSuper == FB_MOD_SUPER);
+static_assert(static_cast<uint32_t>(KeyKind::Release) == FB_EVENT_RELEASE &&
+              static_cast<uint32_t>(KeyKind::Press) == FB_EVENT_PRESS &&
+              static_cast<uint32_t>(KeyKind::Repeat) == FB_EVENT_REPEAT);
+static_assert(static_cast<uint32_t>(KeyKind::Release) == Wire::KeyRelease &&
+              static_cast<uint32_t>(KeyKind::Press) == Wire::KeyPress &&
+              static_cast<uint32_t>(KeyKind::Repeat) == Wire::KeyRepeat);
+
+namespace
+{
+
+using Log = std::vector<std::string>;
+
+template <typename... Parts> std::string L(const Parts&... parts)
+{
+    std::ostringstream stream;
+    const char* separator = "";
+    ((stream << separator << parts, separator = " "), ...);
+    return stream.str();
+}
+
+constexpr uint16_t Left = BTN_LEFT;
+constexpr uint16_t Right = BTN_RIGHT;
+constexpr uint16_t Middle = BTN_MIDDLE;
+constexpr uint16_t KeyA = 30;
+constexpr uint16_t KeyB = 48;
+constexpr uint16_t KeyMeta = 125;
+
+// Plays the compositor's part: a stack of rectangles for the hit test, a log of what the seat
+// told it, and a check of the rules every surface's event stream must keep (I9).
+class FakeHost final : public SeatHost
+{
+public:
+    struct Rect
+    {
+        SurfaceId id;
+        int32_t x;
+        int32_t y;
+        int32_t width;
+        int32_t height;
+    };
+
+    struct Held
+    {
+        std::set<uint32_t> buttons;
+        std::set<uint32_t> keys;
+        bool entered = false;
+        bool key_entered = false;
+    };
+
+    std::vector<Rect> surfaces; // topmost first
+    Log log;
+    Log violations;
+    std::map<SurfaceId, Held> held;
+    std::vector<uint32_t> times;
+    const Seat* seat = nullptr;
+
+    void Add(SurfaceId id, int32_t x, int32_t y, int32_t width, int32_t height)
+    {
+        surfaces.insert(surfaces.begin(), {id, x, y, width, height});
+    }
+
+    Rect* Find(SurfaceId id)
+    {
+        for (Rect& rect : surfaces)
+        {
+            if (rect.id == id)
+            {
+                return &rect;
+            }
+        }
+        return nullptr;
+    }
+
+    void Erase(SurfaceId id)
+    {
+        surfaces.erase(std::remove_if(surfaces.begin(), surfaces.end(),
+                                      [id](const Rect& rect) { return rect.id == id; }),
+                       surfaces.end());
+        held.erase(id);
+    }
+
+    Log Take()
+    {
+        Log taken;
+        taken.swap(log);
+        return taken;
+    }
+
+    bool NothingHeld() const
+    {
+        for (const auto& entry : held)
+        {
+            if (!entry.second.buttons.empty() || !entry.second.keys.empty())
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    SurfaceId SurfaceAt(int32_t x, int32_t y) override
+    {
+        for (const Rect& rect : surfaces)
+        {
+            if (x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height)
+            {
+                return rect.id;
+            }
+        }
+        return 0;
+    }
+
+    bool SurfaceOrigin(SurfaceId surface, int32_t* x, int32_t* y) override
+    {
+        const Rect* rect = Find(surface);
+        if (rect == nullptr)
+        {
+            return false;
+        }
+        *x = rect->x;
+        *y = rect->y;
+        return true;
+    }
+
+    void PointerEnter(SurfaceId surface, int32_t x, int32_t y) override
+    {
+        Alive(surface, "enter");
+        Held& state = held[surface];
+        if (state.entered)
+        {
+            Violation("enter of an entered surface");
+        }
+        state.entered = true;
+        log.push_back(L("enter", surface, x, y));
+    }
+
+    void PointerLeave(SurfaceId surface) override
+    {
+        Alive(surface, "leave");
+        Held& state = held[surface];
+        if (!state.entered)
+        {
+            Violation("leave of a surface not entered");
+        }
+        if (!state.buttons.empty())
+        {
+            Violation("leave with a button held");
+        }
+        state.entered = false;
+        log.push_back(L("leave", surface));
+    }
+
+    void PointerMotion(SurfaceId surface, int32_t x, int32_t y, uint32_t time_ms) override
+    {
+        Alive(surface, "motion");
+        NotDragging("motion");
+        if (!held[surface].entered)
+        {
+            Violation("motion on a surface not entered");
+        }
+        times.push_back(time_ms);
+        log.push_back(L("motion", surface, x, y));
+    }
+
+    void PointerButton(SurfaceId surface, uint32_t button, bool pressed, uint32_t time_ms,
+                       uint32_t modifiers) override
+    {
+        Alive(surface, "button");
+        NotDragging("button");
+        Held& state = held[surface];
+        if (pressed)
+        {
+            if (!state.entered)
+            {
+                Violation("press on a surface not entered");
+            }
+            if (!state.buttons.insert(button).second)
+            {
+                Violation("press of a held button");
+            }
+        }
+        else if (state.buttons.erase(button) == 0)
+        {
+            Violation("release of a button not held");
+        }
+        times.push_back(time_ms);
+        log.push_back(L("button", surface, button, pressed ? "down" : "up", modifiers));
+    }
+
+    void PointerScroll(SurfaceId surface, int32_t horizontal, int32_t vertical,
+                       uint32_t time_ms) override
+    {
+        Alive(surface, "scroll");
+        NotDragging("scroll");
+        if (!held[surface].entered)
+        {
+            Violation("scroll on a surface not entered");
+        }
+        times.push_back(time_ms);
+        log.push_back(L("scroll", surface, horizontal, vertical));
+    }
+
+    void KeyEnter(SurfaceId surface, uint32_t modifiers) override
+    {
+        Alive(surface, "key enter");
+        Held& state = held[surface];
+        if (state.key_entered)
+        {
+            Violation("key enter of a focused surface");
+        }
+        state.key_entered = true;
+        log.push_back(L("keyenter", surface, modifiers));
+    }
+
+    void KeyLeave(SurfaceId surface) override
+    {
+        Alive(surface, "key leave");
+        Held& state = held[surface];
+        if (!state.key_entered)
+        {
+            Violation("key leave of a surface not focused");
+        }
+        state.key_entered = false;
+        state.keys.clear();
+        log.push_back(L("keyleave", surface));
+    }
+
+    void Key(SurfaceId surface, uint32_t code, KeyKind kind, uint32_t modifiers,
+             uint32_t time_ms) override
+    {
+        Alive(surface, "key");
+        Held& state = held[surface];
+        if (!state.key_entered)
+        {
+            Violation("key on a surface not focused");
+        }
+        const bool down = state.keys.count(code) != 0;
+        switch (kind)
+        {
+        case KeyKind::Press:
+            if (down)
+            {
+                Violation("press of a held key");
+            }
+            state.keys.insert(code);
+            break;
+        case KeyKind::Repeat:
+            if (!down)
+            {
+                Violation("repeat of a key not held");
+            }
+            break;
+        case KeyKind::Release:
+            if (!down)
+            {
+                Violation("release of a key not held");
+            }
+            state.keys.erase(code);
+            break;
+        }
+        times.push_back(time_ms);
+        const char* name = kind == KeyKind::Press ? "press"
+                           : kind == KeyKind::Repeat ? "repeat"
+                                                     : "release";
+        log.push_back(L("key", surface, code, name, modifiers));
+    }
+
+    void Raise(SurfaceId surface) override
+    {
+        Alive(surface, "raise");
+        const auto at = std::find_if(surfaces.begin(), surfaces.end(),
+                                     [surface](const Rect& rect) { return rect.id == surface; });
+        if (at != surfaces.end())
+        {
+            std::rotate(surfaces.begin(), at, at + 1);
+        }
+        log.push_back(L("raise", surface));
+    }
+
+    void MoveWindow(SurfaceId surface, int32_t dx, int32_t dy) override
+    {
+        Alive(surface, "move");
+        if (Rect* rect = Find(surface))
+        {
+            rect->x += dx;
+            rect->y += dy;
+        }
+        log.push_back(L("move", surface, dx, dy));
+    }
+
+    void MoveWindowEnd(SurfaceId surface) override
+    {
+        Alive(surface, "move end");
+        log.push_back(L("moveend", surface));
+    }
+
+private:
+    void Violation(const std::string& what)
+    {
+        violations.push_back(what);
+    }
+
+    void Alive(SurfaceId surface, const char* what)
+    {
+        if (Find(surface) == nullptr)
+        {
+            Violation(std::string(what) + " for a surface that is gone");
+        }
+    }
+
+    void NotDragging(const char* what)
+    {
+        if (seat != nullptr && seat->IsDragging())
+        {
+            Violation(std::string(what) + " during a move");
+        }
+    }
+};
+
+struct Record
+{
+    uint16_t type;
+    uint16_t code;
+    int32_t value;
+};
+
+Record Rel(uint16_t axis, int32_t value)
+{
+    return {EV_REL, axis, value};
+}
+
+Record Abs(uint16_t axis, int32_t value)
+{
+    return {EV_ABS, axis, value};
+}
+
+Record Btn(uint16_t button, bool down)
+{
+    return {EV_KEY, button, down ? 1 : 0};
+}
+
+struct Fixture
+{
+    FakeHost host;
+    Seat seat;
+    uint32_t time = 100;
+
+    explicit Fixture(bool ctrl_alt_super = false, int32_t width = 1024, int32_t height = 768)
+        : seat(&host, ctrl_alt_super)
+    {
+        host.seat = &seat;
+        seat.SetOutput(width, height);
+    }
+
+    uint32_t Report(std::initializer_list<Record> records)
+    {
+        ++time;
+        for (const Record& record : records)
+        {
+            seat.MouseRecord(record.type, record.code, record.value, time);
+        }
+        seat.MouseRecord(EV_SYN, SYN_REPORT, 0, time);
+        return time;
+    }
+
+    uint32_t MoveTo(int32_t x, int32_t y)
+    {
+        return Report({Rel(REL_X, x - seat.X()), Rel(REL_Y, y - seat.Y())});
+    }
+
+    uint32_t Press(uint16_t button)
+    {
+        return Report({Btn(button, true)});
+    }
+
+    uint32_t Release(uint16_t button)
+    {
+        return Report({Btn(button, false)});
+    }
+
+    void Key(uint16_t code, KeyKind kind, uint32_t modifiers = 0)
+    {
+        seat.KeyEvent(code, kind, modifiers, ++time);
+    }
+
+    void Remove(SurfaceId id)
+    {
+        host.Erase(id);
+        seat.SurfaceRemoved(id);
+    }
+
+    void NoViolations()
+    {
+        INFO((host.violations.empty() ? std::string() : host.violations.front()));
+        CHECK(host.violations.empty());
+    }
+};
+
+// A at (100,100) 200x200 and B at (400,100) 200x200, A on top where they would meet.
+void TwoSurfaces(Fixture& f)
+{
+    f.host.Add(2, 400, 100, 200, 200);
+    f.host.Add(1, 100, 100, 200, 200);
+}
+
+} // namespace
+
+TEST_CASE("an absolute report maps 0 and 32767 to the edges at both screen sizes", "[seat]")
+{
+    struct Case
+    {
+        int32_t width;
+        int32_t height;
+        int32_t value;
+        int32_t expected_x;
+        int32_t expected_y;
+    };
+    const Case cases[] = {
+        {1024, 768, 0, 0, 0},       {1024, 768, 1, 0, 0},       {1024, 768, 16384, 512, 384},
+        {1024, 768, 32767, 1023, 767}, {1920, 1080, 0, 0, 0},      {1920, 1080, 1, 0, 0},
+        {1920, 1080, 16384, 960, 540}, {1920, 1080, 32767, 1919, 1079},
+    };
+    for (const Case& test : cases)
+    {
+        Fixture f(false, test.width, test.height);
+        f.Report({Abs(ABS_X, test.value), Abs(ABS_Y, test.value)});
+        CHECK(f.seat.X() == test.expected_x);
+        CHECK(f.seat.Y() == test.expected_y);
+    }
+}
+
+TEST_CASE("absolute values out of range are clamped and one axis alone moves one axis", "[seat]")
+{
+    Fixture f;
+    f.Report({Abs(ABS_X, -5), Abs(ABS_Y, 40000)});
+    CHECK(f.seat.X() == 0);
+    CHECK(f.seat.Y() == 767);
+    f.Report({Abs(ABS_X, std::numeric_limits<int32_t>::max())});
+    CHECK(f.seat.X() == 1023);
+    CHECK(f.seat.Y() == 767);
+    f.Report({Abs(ABS_Y, std::numeric_limits<int32_t>::min())});
+    CHECK(f.seat.X() == 1023);
+    CHECK(f.seat.Y() == 0);
+    f.Report({Rel(REL_X, -100)});
+    CHECK(f.seat.X() == 923);
+    f.Report({Abs(ABS_X, 16384)});
+    CHECK(f.seat.X() == 512);
+}
+
+TEST_CASE("the pointer is unseen and in the middle until the first report", "[seat]")
+{
+    Fixture f;
+    CHECK_FALSE(f.seat.PointerSeen());
+    CHECK(f.seat.X() == 512);
+    CHECK(f.seat.Y() == 384);
+    f.seat.MouseRecord(EV_REL, REL_X, 5, 1);
+    CHECK_FALSE(f.seat.PointerSeen());
+    f.seat.MouseRecord(EV_SYN, SYN_REPORT, 0, 1);
+    CHECK(f.seat.PointerSeen());
+    CHECK(f.seat.X() == 517);
+}
+
+TEST_CASE("relative moves are clamped to the output without overflow", "[seat]")
+{
+    Fixture f;
+    f.Report({Rel(REL_X, -5000), Rel(REL_Y, -5000)});
+    CHECK(f.seat.X() == 0);
+    CHECK(f.seat.Y() == 0);
+    f.Report({Rel(REL_X, std::numeric_limits<int32_t>::max()),
+              Rel(REL_X, std::numeric_limits<int32_t>::max()),
+              Rel(REL_Y, std::numeric_limits<int32_t>::max())});
+    CHECK(f.seat.X() == 1023);
+    CHECK(f.seat.Y() == 767);
+    f.Report({Rel(REL_X, std::numeric_limits<int32_t>::min()),
+              Rel(REL_X, std::numeric_limits<int32_t>::min()),
+              Rel(REL_Y, std::numeric_limits<int32_t>::min())});
+    CHECK(f.seat.X() == 0);
+    CHECK(f.seat.Y() == 0);
+    f.Report({Rel(REL_X, 3), Rel(REL_X, 4), Rel(REL_Y, -1), Rel(REL_Y, 9)});
+    CHECK(f.seat.X() == 7);
+    CHECK(f.seat.Y() == 8);
+}
+
+TEST_CASE("an output size change clamps the pointer and enters what is under it", "[seat]")
+{
+    Fixture f;
+    f.host.Add(1, 600, 400, 40, 40);
+    f.MoveTo(1000, 700);
+    f.host.Take();
+    f.seat.SetOutput(640, 480);
+    CHECK(f.seat.X() == 639);
+    CHECK(f.seat.Y() == 479);
+    f.seat.SetOutput(2000, 1000);
+    CHECK(f.seat.X() == 639);
+    f.MoveTo(610, 410);
+    CHECK(f.host.Take() == Log{L("enter", 1, 10, 10)});
+    f.seat.SetOutput(550, 480);
+    CHECK(f.seat.X() == 549);
+    CHECK(f.host.Take() == Log{L("leave", 1)});
+    f.seat.SetOutput(0, 0);
+    CHECK(f.seat.X() == 0);
+    CHECK(f.seat.Y() == 0);
+    f.NoViolations();
+}
+
+TEST_CASE("the pointer enters, moves in and leaves surfaces in their own coordinates", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(150, 150);
+    CHECK(f.host.Take() == Log{L("enter", 1, 50, 50)});
+    const uint32_t time = f.MoveTo(160, 170);
+    CHECK(f.host.Take() == Log{L("motion", 1, 60, 70)});
+    CHECK(f.host.times.back() == time);
+    f.MoveTo(160, 170);
+    CHECK(f.host.Take().empty());
+    f.MoveTo(450, 150);
+    CHECK(f.host.Take() == Log{L("leave", 1), L("enter", 2, 50, 50)});
+    f.MoveTo(460, 150);
+    CHECK(f.host.Take() == Log{L("motion", 2, 60, 50)});
+    f.MoveTo(700, 700);
+    CHECK(f.host.Take() == Log{L("leave", 2)});
+    CHECK(f.seat.Over() == 0);
+    f.NoViolations();
+}
+
+TEST_CASE("a press raises and focuses its surface and a press keeps the pointer on it", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(150, 150);
+    f.host.Take();
+
+    const uint32_t time = f.Press(Left);
+    CHECK(f.host.Take() == Log{L("raise", 1), L("keyenter", 1, 0), L("button", 1, Left, "down", 0)});
+    CHECK(f.host.times.back() == time);
+    CHECK(f.seat.Focus() == 1);
+
+    f.MoveTo(450, 150);
+    CHECK(f.host.Take() == Log{L("motion", 1, 350, 50)});
+    f.MoveTo(50, 50);
+    CHECK(f.host.Take() == Log{L("motion", 1, -50, -50)});
+    CHECK(f.seat.Over() == 1);
+
+    f.Press(Right);
+    CHECK(f.host.Take() == Log{L("button", 1, Right, "down", 0)});
+    f.Release(Left);
+    CHECK(f.host.Take() == Log{L("button", 1, Left, "up", 0)});
+    f.MoveTo(40, 40);
+    CHECK(f.host.Take() == Log{L("motion", 1, -60, -60)});
+    f.Release(Right);
+    CHECK(f.host.Take() == Log{L("button", 1, Right, "up", 0), L("leave", 1)});
+    CHECK(f.seat.Over() == 0);
+    f.NoViolations();
+}
+
+TEST_CASE("a release over another surface gives that surface the pointer afterwards", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(150, 150);
+    f.Press(Left);
+    f.host.Take();
+    f.MoveTo(450, 150);
+    f.host.Take();
+    f.Release(Left);
+    CHECK(f.host.Take() ==
+          Log{L("button", 1, Left, "up", 0), L("leave", 1), L("enter", 2, 50, 50)});
+    f.NoViolations();
+}
+
+TEST_CASE("clicking another surface moves the focus and a held key is not carried along", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(150, 150);
+    f.Press(Left);
+    f.Release(Left);
+    f.Key(KeyA, KeyKind::Press);
+    f.host.Take();
+    f.MoveTo(450, 150);
+    f.host.Take();
+    f.Press(Left);
+    CHECK(f.host.Take() == Log{L("raise", 2), L("keyleave", 1), L("keyenter", 2, 0),
+                               L("button", 2, Left, "down", 0)});
+    f.Key(KeyA, KeyKind::Repeat);
+    f.Key(KeyA, KeyKind::Release);
+    CHECK(f.host.Take().empty());
+    f.Key(KeyA, KeyKind::Press);
+    CHECK(f.host.Take() == Log{L("key", 2, KeyA, "press", 0)});
+    f.NoViolations();
+}
+
+TEST_CASE("a press over no surface goes nowhere and the pointer enters nothing until it is up",
+          "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(50, 50);
+    f.Press(Left);
+    f.MoveTo(150, 150);
+    f.MoveTo(160, 160);
+    CHECK(f.host.Take().empty());
+    f.Release(Left);
+    CHECK(f.host.Take() == Log{L("enter", 1, 60, 60)});
+    f.NoViolations();
+}
+
+TEST_CASE("scroll goes to the surface under the pointer, or the one a press holds", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.Report({Rel(REL_WHEEL, 1)});
+    CHECK(f.host.Take().empty());
+    f.MoveTo(150, 150);
+    f.host.Take();
+    f.Report({Rel(REL_WHEEL, -2), Rel(REL_HWHEEL, 3)});
+    CHECK(f.host.Take() == Log{L("scroll", 1, 3, -2)});
+    f.Report({Rel(REL_WHEEL, 1), Rel(REL_WHEEL, 1)});
+    CHECK(f.host.Take() == Log{L("scroll", 1, 0, 2)});
+    f.Press(Left);
+    f.MoveTo(450, 150);
+    f.host.Take();
+    f.Report({Rel(REL_WHEEL, 1)});
+    CHECK(f.host.Take() == Log{L("scroll", 1, 0, 1)});
+    f.NoViolations();
+}
+
+TEST_CASE("a report applies its movement, then its buttons in order, then its wheels", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(50, 50);
+    f.host.Take();
+    f.Report({Btn(Left, true), Rel(REL_WHEEL, 1), Rel(REL_X, 100), Rel(REL_Y, 100)});
+    CHECK(f.host.Take() == Log{L("enter", 1, 50, 50), L("raise", 1), L("keyenter", 1, 0),
+                               L("button", 1, Left, "down", 0), L("scroll", 1, 0, 1)});
+    f.Report({Btn(Left, false), Btn(Left, true), Btn(Right, true), Btn(Right, false)});
+    CHECK(f.host.Take() == Log{L("button", 1, Left, "up", 0), L("raise", 1),
+                               L("button", 1, Left, "down", 0), L("button", 1, Right, "down", 0),
+                               L("button", 1, Right, "up", 0)});
+    f.NoViolations();
+}
+
+TEST_CASE("more button changes than a report holds are still applied in order", "[seat]")
+{
+    Fixture f;
+    f.host.Add(1, 0, 0, 1024, 768);
+    f.MoveTo(10, 10);
+    f.host.Take();
+    std::vector<Record> records;
+    for (int count = 0; count < 20; ++count)
+    {
+        records.push_back(Btn(Left, count % 2 == 0));
+    }
+    ++f.time;
+    for (const Record& record : records)
+    {
+        f.seat.MouseRecord(record.type, record.code, record.value, f.time);
+    }
+    f.seat.MouseRecord(EV_SYN, SYN_REPORT, 0, f.time);
+    const Log log = f.host.Take();
+    int downs = 0;
+    int ups = 0;
+    for (const std::string& line : log)
+    {
+        downs += line.find("down") != std::string::npos ? 1 : 0;
+        ups += line.find(" up ") != std::string::npos ? 1 : 0;
+    }
+    CHECK(downs == 10);
+    CHECK(ups == 10);
+    CHECK(f.seat.ButtonsDown() == 0);
+    f.NoViolations();
+}
+
+TEST_CASE("records that are not pointer buttons or motion are ignored", "[seat]")
+{
+    Fixture f;
+    f.host.Add(1, 0, 0, 1024, 768);
+    f.MoveTo(10, 10);
+    f.host.Take();
+    f.Report({Btn(BTN_TASK + 1, true), Btn(30, true), {EV_KEY, Left, 2}, {EV_REL, 0x0B, 4},
+              {EV_ABS, 0x02, 4}, {0x15, 0, 1}});
+    CHECK(f.host.Take().empty());
+    CHECK(f.seat.ButtonsDown() == 0);
+    f.Report({Btn(BTN_TASK, true)});
+    CHECK(f.seat.ButtonsDown() == 0x80);
+    CHECK(f.host.Take() ==
+          Log{L("raise", 1), L("keyenter", 1, 0), L("button", 1, BTN_TASK, "down", 0)});
+}
+
+TEST_CASE("keys go to the focus, a repeat needs its press and a release its press", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.Key(KeyA, KeyKind::Press);
+    CHECK(f.host.Take().empty());
+    f.seat.SetFocus(1);
+    CHECK(f.host.Take() == Log{L("keyenter", 1, 0)});
+    f.Key(KeyA, KeyKind::Release, 0);
+    f.Key(KeyA, KeyKind::Repeat, 0);
+    CHECK(f.host.Take().empty());
+
+    f.Key(KeyMeta, KeyKind::Press, ModSuper);
+    f.Key(KeyA, KeyKind::Press, ModSuper);
+    f.Key(KeyA, KeyKind::Press, ModSuper);
+    f.Key(KeyA, KeyKind::Repeat, ModSuper);
+    f.Key(KeyA, KeyKind::Release, ModSuper);
+    f.Key(KeyMeta, KeyKind::Release, 0);
+    CHECK(f.host.Take() == Log{L("key", 1, KeyMeta, "press", ModSuper),
+                               L("key", 1, KeyA, "press", ModSuper),
+                               L("key", 1, KeyA, "repeat", ModSuper),
+                               L("key", 1, KeyA, "repeat", ModSuper),
+                               L("key", 1, KeyA, "release", ModSuper),
+                               L("key", 1, KeyMeta, "release", 0)});
+    CHECK(f.seat.Modifiers() == 0);
+    f.NoViolations();
+}
+
+TEST_CASE("the focus moving ends the keys of the old surface and gives the new one the modifiers",
+          "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.seat.SetFocus(1);
+    f.Key(KeyA, KeyKind::Press, ModShift);
+    f.host.Take();
+    f.seat.SetFocus(2);
+    CHECK(f.host.Take() == Log{L("keyleave", 1), L("keyenter", 2, ModShift)});
+    f.Key(KeyA, KeyKind::Repeat, ModShift);
+    f.Key(KeyA, KeyKind::Release, ModShift);
+    CHECK(f.host.Take().empty());
+    f.Key(KeyB, KeyKind::Press, ModShift);
+    f.seat.SetFocus(2);
+    f.seat.SetFocus(0);
+    CHECK(f.host.Take() == Log{L("key", 2, KeyB, "press", ModShift), L("keyleave", 2)});
+    f.Key(KeyB, KeyKind::Release, 0);
+    CHECK(f.host.Take().empty());
+    CHECK(f.host.NothingHeld());
+    f.NoViolations();
+}
+
+TEST_CASE("more keys than the seat tracks are not sent and their releases are not either",
+          "[seat]")
+{
+    Fixture f;
+    f.host.Add(1, 0, 0, 100, 100);
+    f.seat.SetFocus(1);
+    for (uint16_t code = 100; code < 140; ++code)
+    {
+        f.Key(code, KeyKind::Press);
+    }
+    for (uint16_t code = 100; code < 140; ++code)
+    {
+        f.Key(code, KeyKind::Release);
+    }
+    f.NoViolations();
+    CHECK(f.host.NothingHeld());
+}
+
+TEST_CASE("hidden releases every held button and key and then drops input", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(150, 150);
+    f.Press(Left);
+    f.Press(Right);
+    f.Key(KeyA, KeyKind::Press, ModShift);
+    f.Key(KeyB, KeyKind::Press, ModShift);
+    f.host.Take();
+
+    f.seat.Hidden(500);
+    const Log log = f.host.Take();
+    REQUIRE(log.size() == 4);
+    CHECK(std::count(log.begin(), log.end(), L("button", 1, Left, "up", 0)) == 1);
+    CHECK(std::count(log.begin(), log.end(), L("button", 1, Right, "up", 0)) == 1);
+    CHECK(std::count(log.begin(), log.end(), L("key", 1, KeyA, "release", 0)) == 1);
+    CHECK(std::count(log.begin(), log.end(), L("key", 1, KeyB, "release", 0)) == 1);
+    CHECK(f.host.NothingHeld());
+    CHECK(f.seat.IsHidden());
+    CHECK(f.seat.ButtonsDown() == 0);
+    CHECK(f.seat.Modifiers() == 0);
+
+    f.MoveTo(450, 150);
+    f.Release(Left);
+    f.Release(Right);
+    f.Press(Middle);
+    f.Key(KeyA, KeyKind::Release);
+    f.Key(KeyA, KeyKind::Press);
+    f.Report({Rel(REL_WHEEL, 1)});
+    f.seat.Hidden(501);
+    CHECK(f.host.Take().empty());
+    CHECK(f.seat.X() == 150);
+    CHECK(f.seat.Y() == 150);
+
+    f.seat.Shown();
+    CHECK(f.host.Take().empty());
+    CHECK(f.seat.Over() == 1);
+    f.Release(Middle);
+    f.Release(Left);
+    f.Key(KeyA, KeyKind::Repeat);
+    CHECK(f.host.Take().empty());
+    f.Key(KeyA, KeyKind::Press);
+    f.MoveTo(160, 160);
+    CHECK(f.host.Take() == Log{L("key", 1, KeyA, "press", 0), L("motion", 1, 60, 60)});
+    f.NoViolations();
+}
+
+TEST_CASE("a button pressed before hidden and released while hidden is released once", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(150, 150);
+    f.Press(Left);
+    f.host.Take();
+    f.seat.Hidden(500);
+    CHECK(f.host.Take() == Log{L("button", 1, Left, "up", 0)});
+    f.Release(Left);
+    f.seat.Shown();
+    f.Release(Left);
+    CHECK(f.host.Take().empty());
+    f.NoViolations();
+}
+
+TEST_CASE("shown with the pointer where nothing was gives it the surface now under it", "[seat]")
+{
+    Fixture f;
+    f.host.Add(1, 100, 100, 200, 200);
+    f.MoveTo(150, 150);
+    f.Press(Left);
+    f.MoveTo(500, 500);
+    f.host.Take();
+    f.seat.Hidden(500);
+    f.host.Take();
+    CHECK(f.seat.Over() == 1);
+    f.seat.Shown();
+    CHECK(f.host.Take() == Log{L("leave", 1)});
+    CHECK(f.seat.Over() == 0);
+    f.NoViolations();
+}
+
+TEST_CASE("lost input releases everything held and ends the press", "[seat]")
+{
+    for (const bool by_record : {false, true})
+    {
+        Fixture f;
+        TwoSurfaces(f);
+        f.MoveTo(150, 150);
+        f.Press(Left);
+        f.Key(KeyA, KeyKind::Press, ModControl);
+        f.MoveTo(450, 150);
+        f.host.Take();
+
+        f.seat.MouseRecord(EV_REL, REL_X, 7, 600);
+        if (by_record)
+        {
+            f.seat.MouseRecord(EV_SYN, SYN_DROPPED, 0, 601);
+        }
+        else
+        {
+            f.seat.LostInput(601);
+        }
+        const Log log = f.host.Take();
+        CHECK(log == Log{L("button", 1, Left, "up", 0), L("key", 1, KeyA, "release", 0),
+                         L("leave", 1), L("enter", 2, 50, 50)});
+        CHECK(f.host.NothingHeld());
+        CHECK(f.seat.Modifiers() == 0);
+        CHECK(f.seat.ButtonsDown() == 0);
+
+        f.seat.MouseRecord(EV_SYN, SYN_REPORT, 0, 602);
+        CHECK(f.seat.X() == 450);
+        f.Key(KeyA, KeyKind::Repeat);
+        f.Key(KeyA, KeyKind::Release);
+        f.Release(Left);
+        CHECK(f.host.Take().empty());
+        f.Report({Abs(ABS_X, 16384), Abs(ABS_Y, 16384)});
+        CHECK(f.seat.X() == 512);
+        f.NoViolations();
+    }
+}
+
+TEST_CASE("a surface that goes during a press is told nothing and the pointer enters what is below",
+          "[seat]")
+{
+    Fixture f;
+    f.host.Add(2, 0, 0, 1000, 700);
+    f.host.Add(1, 100, 100, 200, 200);
+    f.MoveTo(150, 150);
+    f.Press(Left);
+    f.host.Take();
+    CHECK(f.seat.Focus() == 1);
+
+    f.Remove(1);
+    CHECK(f.host.Take() == Log{L("enter", 2, 150, 150)});
+    CHECK(f.seat.Over() == 2);
+    CHECK(f.seat.Focus() == 0);
+    f.MoveTo(160, 160);
+    CHECK(f.host.Take() == Log{L("motion", 2, 160, 160)});
+    f.Release(Left);
+    CHECK(f.host.Take().empty());
+
+    f.Press(Right);
+    CHECK(f.host.Take() ==
+          Log{L("raise", 2), L("keyenter", 2, 0), L("button", 2, Right, "down", 0)});
+    f.Release(Right);
+    f.NoViolations();
+}
+
+TEST_CASE("a surface that goes while a button of a newer press is held", "[seat]")
+{
+    Fixture f;
+    f.host.Add(2, 0, 0, 1000, 700);
+    f.host.Add(1, 100, 100, 200, 200);
+    f.MoveTo(150, 150);
+    f.Press(Left);
+    f.Remove(1);
+    f.host.Take();
+    f.Press(Right);
+    f.Release(Left);
+    f.Release(Right);
+    CHECK(f.host.Take() == Log{L("raise", 2), L("keyenter", 2, 0),
+                               L("button", 2, Right, "down", 0),
+                               L("button", 2, Right, "up", 0)});
+    f.NoViolations();
+}
+
+TEST_CASE("the focus surface going with a key held is not sent a leave", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.seat.SetFocus(1);
+    f.Key(KeyA, KeyKind::Press);
+    f.host.Take();
+    f.Remove(1);
+    f.seat.SetFocus(2);
+    f.Key(KeyA, KeyKind::Release);
+    CHECK(f.host.Take() == Log{L("keyenter", 2, 0)});
+    f.Remove(2);
+    CHECK(f.seat.Focus() == 0);
+    f.NoViolations();
+}
+
+TEST_CASE("removing a surface that is not involved sends nothing", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(150, 150);
+    f.seat.SetFocus(1);
+    f.host.Take();
+    f.Remove(2);
+    f.seat.SurfaceRemoved(0);
+    f.seat.SurfaceRemoved(77);
+    CHECK(f.host.Take().empty());
+    CHECK(f.seat.Over() == 1);
+    CHECK(f.seat.Focus() == 1);
+}
+
+TEST_CASE("a surface that vanished without a word is noticed at the next movement", "[seat]")
+{
+    Fixture f;
+    f.host.Add(2, 0, 0, 1000, 700);
+    f.host.Add(1, 100, 100, 200, 200);
+    f.MoveTo(150, 150);
+    f.Press(Left);
+    f.host.Take();
+    f.host.surfaces.erase(f.host.surfaces.begin());
+    f.host.held.erase(1);
+    f.MoveTo(160, 160);
+    CHECK(f.host.Take() == Log{L("enter", 2, 160, 160)});
+    f.Release(Left);
+    CHECK(f.host.Take().empty());
+    f.NoViolations();
+}
+
+TEST_CASE("a changed hit test is followed when no button is held", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.seat.Refresh();
+    f.MoveTo(150, 150);
+    f.host.Take();
+    f.host.Find(1)->x = 300;
+    f.seat.Refresh();
+    CHECK(f.host.Take() == Log{L("leave", 1)});
+    f.host.Find(1)->x = 140;
+    f.seat.Refresh();
+    CHECK(f.host.Take() == Log{L("enter", 1, 10, 50)});
+    f.Press(Left);
+    f.host.Take();
+    f.host.Find(1)->x = 800;
+    f.seat.Refresh();
+    CHECK(f.host.Take().empty());
+    CHECK(f.seat.Over() == 1);
+    f.NoViolations();
+}
+
+TEST_CASE("an unseen pointer enters nothing", "[seat]")
+{
+    Fixture f;
+    f.host.Add(1, 0, 0, 1024, 768);
+    f.seat.Refresh();
+    f.seat.Shown();
+    f.seat.SurfaceRemoved(1);
+    CHECK(f.host.Take().empty());
+    CHECK(f.seat.Over() == 0);
+}
+
+TEST_CASE("super and the left button move a surface and it hears none of it", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(150, 150);
+    f.seat.SetFocus(1);
+    f.Key(KeyMeta, KeyKind::Press, ModSuper);
+    f.host.Take();
+
+    f.Press(Left);
+    CHECK(f.host.Take() == Log{L("raise", 1)});
+    CHECK(f.seat.IsDragging());
+    f.MoveTo(170, 160);
+    f.MoveTo(165, 200);
+    f.Report({Rel(REL_WHEEL, 1)});
+    CHECK(f.host.Take() == Log{L("move", 1, 20, 10), L("move", 1, -5, 40)});
+    f.Release(Left);
+    CHECK(f.host.Take() == Log{L("moveend", 1)});
+    CHECK_FALSE(f.seat.IsDragging());
+    CHECK(f.host.Find(1)->x == 115);
+    CHECK(f.host.Find(1)->y == 150);
+
+    f.MoveTo(170, 205);
+    CHECK(f.host.Take() == Log{L("motion", 1, 55, 55)});
+    f.Key(KeyMeta, KeyKind::Release, 0);
+    f.host.Take();
+    f.Press(Left);
+    CHECK(f.host.Take() == Log{L("raise", 1), L("button", 1, Left, "down", 0)});
+    f.NoViolations();
+}
+
+TEST_CASE("super moves a surface that was not focused and gives it the focus", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(150, 150);
+    f.Key(KeyMeta, KeyKind::Press, ModSuper);
+    f.host.Take();
+    f.Press(Left);
+    CHECK(f.host.Take() == Log{L("raise", 1), L("keyenter", 1, ModSuper)});
+    f.Release(Left);
+    CHECK(f.host.Take() == Log{L("moveend", 1)});
+    f.NoViolations();
+}
+
+TEST_CASE("other buttons and super without the left button reach the client", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(150, 150);
+    f.Key(KeyMeta, KeyKind::Press, ModSuper);
+    f.host.Take();
+    f.Press(Right);
+    CHECK(f.host.Take() ==
+          Log{L("raise", 1), L("keyenter", 1, ModSuper), L("button", 1, Right, "down", ModSuper)});
+    CHECK_FALSE(f.seat.IsDragging());
+    f.Release(Right);
+    f.host.Take();
+    f.MoveTo(50, 50);
+    f.host.Take();
+    f.Press(Left);
+    CHECK(f.host.Take().empty());
+    CHECK_FALSE(f.seat.IsDragging());
+    f.MoveTo(150, 150);
+    CHECK(f.host.Take().empty());
+    f.Release(Left);
+    CHECK(f.host.Take() == Log{L("enter", 1, 50, 50)});
+    f.NoViolations();
+}
+
+TEST_CASE("letting go of super mid move keeps the move going to the release", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(150, 150);
+    f.Key(KeyMeta, KeyKind::Press, ModSuper);
+    f.Press(Left);
+    f.host.Take();
+    f.Key(KeyMeta, KeyKind::Release, 0);
+    f.MoveTo(160, 150);
+    CHECK(f.host.Take() == Log{L("move", 1, 10, 0)});
+    f.Release(Left);
+    CHECK(f.host.Take() == Log{L("moveend", 1)});
+    f.NoViolations();
+}
+
+TEST_CASE("a second button during a move and the left one let go first stay with the compositor",
+          "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(150, 150);
+    f.Key(KeyMeta, KeyKind::Press, ModSuper);
+    f.Press(Left);
+    f.host.Take();
+    f.Press(Right);
+    f.Press(Middle);
+    f.Release(Middle);
+    f.MoveTo(160, 150);
+    f.Release(Left);
+    f.MoveTo(170, 150);
+    CHECK(f.host.Take() == Log{L("move", 1, 10, 0), L("moveend", 1)});
+    f.Release(Right);
+    CHECK(f.host.Take().empty());
+    f.MoveTo(175, 150);
+    CHECK(f.host.Take() == Log{L("motion", 1, 65, 50)});
+    f.NoViolations();
+}
+
+TEST_CASE("a move follows the pointer only as far as the pointer went", "[seat]")
+{
+    Fixture f;
+    f.host.Add(1, 0, 0, 100, 100);
+    f.MoveTo(10, 10);
+    f.Key(KeyMeta, KeyKind::Press, ModSuper);
+    f.Press(Left);
+    f.host.Take();
+    f.MoveTo(-500, 10);
+    f.MoveTo(-600, 10);
+    f.MoveTo(0, 0);
+    CHECK(f.host.Take() == Log{L("move", 1, -10, 0), L("move", 1, 0, -10)});
+    f.Release(Left);
+    f.NoViolations();
+}
+
+TEST_CASE("a surface that goes mid move ends it quietly and the pointer enters below", "[seat]")
+{
+    Fixture f;
+    f.host.Add(2, 0, 0, 1000, 700);
+    f.host.Add(1, 100, 100, 200, 200);
+    f.MoveTo(150, 150);
+    f.Key(KeyMeta, KeyKind::Press, ModSuper);
+    f.Press(Left);
+    f.MoveTo(160, 150);
+    f.host.Take();
+    f.Remove(1);
+    CHECK(f.host.Take() == Log{L("enter", 2, 160, 150)});
+    CHECK_FALSE(f.seat.IsDragging());
+    f.MoveTo(170, 150);
+    f.Release(Left);
+    CHECK(f.host.Take() == Log{L("motion", 2, 170, 150)});
+    f.NoViolations();
+}
+
+TEST_CASE("hidden and lost input end a move", "[seat]")
+{
+    for (const bool hidden : {false, true})
+    {
+        Fixture f;
+        TwoSurfaces(f);
+        f.MoveTo(150, 150);
+        f.Key(KeyMeta, KeyKind::Press, ModSuper);
+        f.Press(Left);
+        f.MoveTo(160, 150);
+        f.host.Take();
+        if (hidden)
+        {
+            f.seat.Hidden(900);
+        }
+        else
+        {
+            f.seat.LostInput(900);
+        }
+        const Log log = f.host.Take();
+        CHECK(std::count(log.begin(), log.end(), L("moveend", 1)) == 1);
+        CHECK_FALSE(f.seat.IsDragging());
+        f.NoViolations();
+    }
+}
+
+TEST_CASE("control and alt count as super only when asked", "[seat]")
+{
+    for (const bool asked : {false, true})
+    {
+        Fixture f(asked);
+        TwoSurfaces(f);
+        f.MoveTo(150, 150);
+        f.Key(KeyA, KeyKind::Press, ModControl);
+        f.Press(Left);
+        CHECK_FALSE(f.seat.IsDragging());
+        f.Release(Left);
+        f.Key(KeyA, KeyKind::Press, ModControl | ModAlt);
+        f.Press(Left);
+        CHECK(f.seat.IsDragging() == asked);
+        f.Release(Left);
+        f.Key(KeyA, KeyKind::Release, ModAlt);
+        f.Press(Left);
+        CHECK_FALSE(f.seat.IsDragging());
+        f.Release(Left);
+        f.NoViolations();
+    }
+}
+
+TEST_CASE("events carry the time of their report", "[seat]")
+{
+    Fixture f;
+    f.host.Add(1, 0, 0, 1024, 768);
+    f.MoveTo(10, 10);
+    f.host.times.clear();
+    f.seat.MouseRecord(EV_REL, REL_X, 1, 7000);
+    f.seat.MouseRecord(EV_KEY, Left, 1, 7000);
+    f.seat.MouseRecord(EV_REL, REL_WHEEL, 1, 7000);
+    f.seat.MouseRecord(EV_SYN, SYN_REPORT, 0, 7001);
+    f.seat.KeyEvent(KeyA, KeyKind::Press, 0, 7002);
+    for (const uint32_t time : f.host.times)
+    {
+        CHECK((time == 7001 || time == 7002));
+    }
+    CHECK(f.host.times.size() == 4);
+}
+
+namespace
+{
+
+class Scenario
+{
+public:
+    explicit Scenario(uint32_t seed) : m_random(seed), m_seat(&m_host, m_random() % 2 == 0)
+    {
+        m_host.seat = &m_seat;
+        m_width = static_cast<int32_t>(200 + m_random() % 1500);
+        m_height = static_cast<int32_t>(150 + m_random() % 900);
+        m_seat.SetOutput(m_width, m_height);
+        for (int count = 0; count < 3; ++count)
+        {
+            AddSurface();
+        }
+    }
+
+    void Run(int steps)
+    {
+        for (int step = 0; step < steps; ++step)
+        {
+            Step();
+            Check();
+        }
+        Finish();
+    }
+
+private:
+    uint32_t Pick(uint32_t limit)
+    {
+        return static_cast<uint32_t>(m_random() % limit);
+    }
+
+    int32_t Span(int32_t limit)
+    {
+        return static_cast<int32_t>(Pick(static_cast<uint32_t>(limit * 2 + 1))) - limit;
+    }
+
+    SurfaceId RandomSurface()
+    {
+        if (m_host.surfaces.empty())
+        {
+            return 0;
+        }
+        return m_host.surfaces[Pick(static_cast<uint32_t>(m_host.surfaces.size()))].id;
+    }
+
+    void AddSurface()
+    {
+        if (m_host.surfaces.size() >= 8)
+        {
+            return;
+        }
+        const SurfaceId id = m_next++;
+        const auto width = static_cast<int32_t>(20 + Pick(400));
+        const auto height = static_cast<int32_t>(20 + Pick(300));
+        m_host.Add(id, Span(100) + static_cast<int32_t>(Pick(static_cast<uint32_t>(m_width))),
+                   Span(100) + static_cast<int32_t>(Pick(static_cast<uint32_t>(m_height))), width,
+                   height);
+        m_seat.Refresh();
+    }
+
+    uint32_t Modifiers()
+    {
+        static constexpr uint32_t Choices[] = {0,
+                                               ModShift,
+                                               ModSuper,
+                                               ModControl,
+                                               ModControl | ModAlt,
+                                               ModAlt,
+                                               ModSuper | ModShift};
+        return Choices[Pick(7)];
+    }
+
+    void MouseReport()
+    {
+        std::vector<Record> records;
+        const uint32_t count = 1 + Pick(3);
+        for (uint32_t index = 0; index < count; ++index)
+        {
+            switch (Pick(6))
+            {
+            case 0:
+                records.push_back(Rel(REL_X, Span(Pick(10) == 0 ? 3000 : 40)));
+                records.push_back(Rel(REL_Y, Span(Pick(10) == 0 ? 3000 : 40)));
+                break;
+            case 1:
+                records.push_back(Abs(ABS_X, Span(20000) + 16384));
+                records.push_back(Abs(ABS_Y, Span(20000) + 16384));
+                break;
+            case 2:
+            case 3:
+            {
+                const auto button = static_cast<uint16_t>(Left + Pick(4));
+                const uint32_t bit = 1U << (button - Left);
+                const bool down = (m_buttons & bit) == 0;
+                if (Pick(20) != 0)
+                {
+                    m_buttons ^= bit;
+                    records.push_back(Btn(button, down));
+                }
+                else
+                {
+                    records.push_back(Btn(button, !down));
+                }
+                break;
+            }
+            case 4:
+                records.push_back(Rel(REL_WHEEL, Span(3)));
+                break;
+            default:
+                records.push_back(Rel(REL_HWHEEL, Span(3)));
+                break;
+            }
+        }
+        ++m_time;
+        for (const Record& record : records)
+        {
+            m_seat.MouseRecord(record.type, record.code, record.value, m_time);
+        }
+        if (Pick(25) != 0)
+        {
+            m_seat.MouseRecord(EV_SYN, SYN_REPORT, 0, m_time);
+        }
+    }
+
+    void KeyOp()
+    {
+        const auto code = static_cast<uint16_t>(20 + Pick(12));
+        ++m_time;
+        const uint32_t modifiers = Modifiers();
+        const bool down = m_keys.count(code) != 0;
+        switch (Pick(down ? 3 : 2))
+        {
+        case 0:
+            m_keys.insert(code);
+            m_seat.KeyEvent(code, KeyKind::Press, modifiers, m_time);
+            break;
+        case 1:
+            if (down)
+            {
+                m_seat.KeyEvent(code, KeyKind::Repeat, modifiers, m_time);
+            }
+            else
+            {
+                m_seat.KeyEvent(code, KeyKind::Release, modifiers, m_time);
+            }
+            break;
+        default:
+            m_keys.erase(code);
+            m_seat.KeyEvent(code, KeyKind::Release, modifiers, m_time);
+            break;
+        }
+    }
+
+    void Step()
+    {
+        const uint32_t pick = Pick(100);
+        if (pick < 45)
+        {
+            MouseReport();
+        }
+        else if (pick < 70)
+        {
+            KeyOp();
+        }
+        else if (pick < 76)
+        {
+            m_seat.SetFocus(Pick(5) == 0 ? 0 : RandomSurface());
+        }
+        else if (pick < 80)
+        {
+            if (!m_seat.IsHidden())
+            {
+                if (Pick(2) == 0)
+                {
+                    for (const uint16_t code : m_keys)
+                    {
+                        m_seat.KeyEvent(code, KeyKind::Release, 0, ++m_time);
+                    }
+                    m_keys.clear();
+                }
+                m_seat.Hidden(++m_time);
+                CHECK(m_host.NothingHeld());
+            }
+            else
+            {
+                m_seat.Shown();
+            }
+        }
+        else if (pick < 84)
+        {
+            ++m_time;
+            if (Pick(2) == 0)
+            {
+                m_seat.LostInput(m_time);
+            }
+            else
+            {
+                m_seat.MouseRecord(EV_SYN, SYN_DROPPED, 0, m_time);
+            }
+            if (!m_seat.IsHidden())
+            {
+                CHECK(m_host.NothingHeld());
+            }
+        }
+        else if (pick < 89)
+        {
+            AddSurface();
+        }
+        else if (pick < 94)
+        {
+            const SurfaceId id = RandomSurface();
+            if (id != 0)
+            {
+                m_host.Erase(id);
+                m_seat.SurfaceRemoved(id);
+            }
+        }
+        else if (pick < 98)
+        {
+            const SurfaceId id = RandomSurface();
+            if (FakeHost::Rect* rect = m_host.Find(id))
+            {
+                rect->x += Span(150);
+                rect->y += Span(150);
+                m_seat.Refresh();
+            }
+        }
+        else
+        {
+            m_width = static_cast<int32_t>(100 + Pick(1800));
+            m_height = static_cast<int32_t>(100 + Pick(1000));
+            m_seat.SetOutput(m_width, m_height);
+        }
+    }
+
+    void Check()
+    {
+        INFO("seed output " << m_width << "x" << m_height);
+        REQUIRE(m_host.violations.empty());
+        for (const auto& entry : m_host.held)
+        {
+            if (!entry.second.buttons.empty())
+            {
+                REQUIRE(m_seat.Over() == entry.first);
+            }
+            if (!entry.second.keys.empty())
+            {
+                REQUIRE(m_seat.Focus() == entry.first);
+            }
+        }
+        REQUIRE(m_seat.X() >= 0);
+        REQUIRE(m_seat.X() < m_width);
+        REQUIRE(m_seat.Y() >= 0);
+        REQUIRE(m_seat.Y() < m_height);
+        if (m_seat.Over() != 0)
+        {
+            REQUIRE(m_host.Find(m_seat.Over()) != nullptr);
+        }
+        if (m_seat.Focus() != 0)
+        {
+            REQUIRE(m_host.Find(m_seat.Focus()) != nullptr);
+        }
+        if (m_seat.IsHidden())
+        {
+            REQUIRE(m_host.NothingHeld());
+        }
+        else if (m_seat.ButtonsDown() == 0 && m_seat.PointerSeen() && !m_seat.IsDragging())
+        {
+            REQUIRE(m_seat.Over() == m_host.SurfaceAt(m_seat.X(), m_seat.Y()));
+        }
+    }
+
+    // Everything physical is let go: whatever the seat sent a press for must be over.
+    void Finish()
+    {
+        m_seat.MouseRecord(EV_SYN, SYN_REPORT, 0, ++m_time);
+        if (m_seat.IsHidden())
+        {
+            m_seat.Shown();
+        }
+        for (const uint16_t code : m_keys)
+        {
+            m_seat.KeyEvent(code, KeyKind::Release, 0, ++m_time);
+        }
+        for (uint32_t index = 0; index < 8; ++index)
+        {
+            if ((m_buttons & (1U << index)) != 0)
+            {
+                ++m_time;
+                m_seat.MouseRecord(EV_KEY, static_cast<uint16_t>(Left + index), 0, m_time);
+                m_seat.MouseRecord(EV_SYN, SYN_REPORT, 0, m_time);
+            }
+        }
+        REQUIRE(m_host.violations.empty());
+        REQUIRE(m_host.NothingHeld());
+        REQUIRE(m_seat.ButtonsDown() == 0);
+    }
+
+    std::mt19937 m_random;
+    FakeHost m_host;
+    Seat m_seat;
+    int32_t m_width = 0;
+    int32_t m_height = 0;
+    SurfaceId m_next = 1;
+    uint32_t m_time = 1000;
+    uint32_t m_buttons = 0;
+    std::set<uint16_t> m_keys;
+};
+
+} // namespace
+
+TEST_CASE("random input, focus, hidden, lost input and surface changes keep every press paired",
+          "[seat]")
+{
+    for (uint32_t seed = 1; seed <= 300; ++seed)
+    {
+        INFO("seed " << seed);
+        Scenario scenario(seed);
+        scenario.Run(400);
+    }
+}

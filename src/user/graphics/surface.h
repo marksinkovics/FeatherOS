@@ -24,6 +24,12 @@ class Surface
 {
 public:
     Surface(int32_t width, int32_t height, PixelFormat format = PixelFormat::Xrgb);
+    // A surface over memory it does not own, width x height pixels with no stride; the memory must
+    // outlive it and every move of it. An invalid size or null pixels give an invalid surface.
+    // Copying a view makes an owning copy, moving it moves the view, and neither destroying nor
+    // assigning over it frees or writes the viewed memory.
+    static Surface View(uint32_t* pixels, int32_t width, int32_t height,
+                        PixelFormat format = PixelFormat::Xrgb);
     Surface(const Surface& other);
     Surface(Surface&& other) noexcept;
     Surface& operator=(const Surface& other);
@@ -55,6 +61,7 @@ private:
     int32_t m_width;
     int32_t m_height;
     PixelFormat m_format;
+    bool m_owns;
 };
 
 } // namespace FeatherOS::Graphics

@@ -41,6 +41,7 @@ _usage() {
     printf 'KERNEL_STORAGE=ro|rw puts storage=ro or storage=rw on it (NVMe and AHCI disks read-only, or writable on real hardware too).\n'
     printf 'SCREEN=WxH sets the ISO'"'"'s Limine resolution (default 1024x768; each side 320 to 16384); the console and /dev/fb0 take the size the firmware grants.\n'
     printf 'SCREEN_SIZE_TEST=ON boots at 1920x1080 (AArch64: 800x600, the largest mode its ramfb firmware lists beyond the default) unless SCREEN is set.\n'
+    printf 'COMPOSITOR_TEST=ON runs the compositor with a USB tablet and compares the screen with guirender desktop (needs ./build.sh unit-test first).\n'
     printf 'LIMINE_TIMEOUT=N makes the ISO'"'"'s Limine wait N seconds at its menu (default 0, which hides it).\n'
     printf 'Actions: build, iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
     printf '         benchmark, debug, all, clean, fullclean\n'
@@ -626,6 +627,9 @@ smoke_test() {
     fi
     if _is_on "${PIXELS_TEST:-OFF}"; then
         smoke_args+=(--expect-pixels)
+    fi
+    if _is_on "${COMPOSITOR_TEST:-OFF}"; then
+        smoke_args+=(--expect-compositor)
     fi
     if _is_on "${PCI_TEST:-OFF}"; then
         smoke_args+=(--expect-pci)

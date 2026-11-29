@@ -61,7 +61,7 @@ bool ValidSize(int32_t width, int32_t height)
 } // namespace
 
 Surface::Surface(int32_t width, int32_t height, PixelFormat format)
-    : m_pixels(nullptr), m_width(0), m_height(0), m_format(format)
+    : m_pixels(nullptr), m_width(0), m_height(0), m_format(format), m_owns(true)
 {
     if (!ValidSize(width, height))
     {
@@ -76,7 +76,7 @@ Surface::Surface(int32_t width, int32_t height, PixelFormat format)
 }
 
 Surface::Surface(const Surface& other)
-    : m_pixels(nullptr), m_width(0), m_height(0), m_format(other.m_format)
+    : m_pixels(nullptr), m_width(0), m_height(0), m_format(other.m_format), m_owns(true)
 {
     if (!other.Valid())
     {
@@ -94,11 +94,12 @@ Surface::Surface(const Surface& other)
 
 Surface::Surface(Surface&& other) noexcept
     : m_pixels(other.m_pixels), m_width(other.m_width), m_height(other.m_height),
-      m_format(other.m_format)
+      m_format(other.m_format), m_owns(other.m_owns)
 {
     other.m_pixels = nullptr;
     other.m_width = 0;
     other.m_height = 0;
+    other.m_owns = true;
 }
 
 Surface& Surface::operator=(const Surface& other)
@@ -114,21 +115,42 @@ Surface& Surface::operator=(Surface&& other) noexcept
 {
     if (this != &other)
     {
-        free(m_pixels);
+        if (m_owns)
+        {
+            free(m_pixels);
+        }
         m_pixels = other.m_pixels;
         m_width = other.m_width;
         m_height = other.m_height;
         m_format = other.m_format;
+        m_owns = other.m_owns;
         other.m_pixels = nullptr;
         other.m_width = 0;
         other.m_height = 0;
+        other.m_owns = true;
     }
     return *this;
 }
 
 Surface::~Surface()
 {
-    free(m_pixels);
+    if (m_owns)
+    {
+        free(m_pixels);
+    }
+}
+
+Surface Surface::View(uint32_t* pixels, int32_t width, int32_t height, PixelFormat format)
+{
+    Surface view(0, 0, format);
+    if (pixels != nullptr && ValidSize(width, height))
+    {
+        view.m_pixels = pixels;
+        view.m_width = width;
+        view.m_height = height;
+        view.m_owns = false;
+    }
+    return view;
 }
 
 bool Surface::Valid() const

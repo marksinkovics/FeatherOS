@@ -35,6 +35,7 @@ TOGGLES = (
     "DUNGEON_TEST",
     "FONTS_TEST",
     "PIXELS_TEST",
+    "COMPOSITOR_TEST",
     "SCREEN_SIZE_TEST",
     "PCI_TEST",
     "USB_TEST",
@@ -62,6 +63,7 @@ WEIGHTS = {
     "DUNGEON_TEST": 2,
     "FONTS_TEST": 1,
     "PIXELS_TEST": 2,
+    "COMPOSITOR_TEST": 3,
     "SCREEN_SIZE_TEST": 1,
 }
 
@@ -206,6 +208,21 @@ CASES = [
     ),
     Case("104_x86_64_usb_tablet", "x86_64", USB_TABLET_TEST=ON),
     Case("105_aarch64_usb_tablet", "aarch64", USB_TABLET_TEST=ON),
+    # The compositor's wallpaper and pointer against guirender desktop;
+    # AArch64's ramfb has no size above 1024x768.
+    *Both(106, "compositor", COMPOSITOR_TEST=ON),
+    Case(
+        "108_x86_64_compositor_1080p",
+        "x86_64",
+        COMPOSITOR_TEST=ON,
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "109_x86_64_compositor_release",
+        "x86_64",
+        build_type="Release",
+        COMPOSITOR_TEST=ON,
+    ),
 ]
 
 

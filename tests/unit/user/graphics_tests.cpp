@@ -4,6 +4,7 @@
 #include "user/gfx_check.h"
 #include "user/graphics/display.h"
 #include "user/graphics/font.h"
+#include "user/graphics/region.h"
 #include "user/graphics/surface.h"
 
 #include <algorithm>
@@ -861,6 +862,96 @@ TEST_CASE("a display presents the rectangles it was told about", "[graphics]")
         CHECK(display.Present() == Status::Ok);
         REQUIRE(Fake.presents.size() == 1);
         CHECK(Fake.presents[0].x == 1);
+    }
+}
+
+TEST_CASE("a display presents a region rectangle by rectangle", "[graphics]")
+{
+    Fake = Kernel{};
+    Display display(&FakeSystem);
+    Graphics::Region region;
+    CHECK(display.Present(region) == Status::NotOpen);
+    REQUIRE(display.Open() == Status::Ok);
+    const uint32_t* pixels = display.Screen()->Pixels();
+
+    SECTION("an empty region presents nothing")
+    {
+        CHECK(display.Present(region) == Status::Ok);
+        CHECK(Fake.presents.empty());
+    }
+    SECTION("each rectangle is presented from its place in the surface")
+    {
+        region.Add({5, 3, 10, 4});
+        region.Add({40, 30, 4, 4});
+        CHECK(display.Present(region) == Status::Ok);
+        REQUIRE(Fake.presents.size() == 2);
+        CHECK(Fake.presents[0].pixels == pixels + 3 * ScreenWidth + 5);
+        CHECK(Fake.presents[0].stride == ScreenWidth);
+        CHECK(Fake.presents[0].x == 5);
+        CHECK(Fake.presents[0].y == 3);
+        CHECK(Fake.presents[0].width == 10);
+        CHECK(Fake.presents[0].height == 4);
+        CHECK(Fake.presents[1].x == 40);
+        CHECK(Fake.presents[1].y == 30);
+    }
+    SECTION("it does not touch the rectangles Invalidate collected")
+    {
+        display.Invalidate(1, 1, 2, 2);
+        region.Add({10, 10, 3, 3});
+        CHECK(display.Present(region) == Status::Ok);
+        REQUIRE(Fake.presents.size() == 1);
+        CHECK(Fake.presents[0].x == 10);
+        CHECK(display.Present() == Status::Ok);
+        REQUIRE(Fake.presents.size() == 2);
+        CHECK(Fake.presents[1].x == 1);
+    }
+    SECTION("rectangles are clipped to the screen and the ones outside dropped")
+    {
+        region.Add({-10, ScreenHeight - 2, 20, 20});
+        region.Add({ScreenWidth + 5, 0, 10, 10});
+        region.Add({-30, -30, 10, 10});
+        CHECK(display.Present(region) == Status::Ok);
+        REQUIRE(Fake.presents.size() == 1);
+        CHECK(Fake.presents[0].x == 0);
+        CHECK(Fake.presents[0].y == ScreenHeight - 2);
+        CHECK(Fake.presents[0].width == 10);
+        CHECK(Fake.presents[0].height == 2);
+    }
+    SECTION("16 rectangles are sent one by one")
+    {
+        for (int index = 0; index < 16; ++index)
+        {
+            region.Add({(index % 4) * 16, (index / 4) * 12, 4, 4});
+        }
+        REQUIRE(region.RectangleCount() == 16);
+        CHECK(display.Present(region) == Status::Ok);
+        CHECK(Fake.presents.size() == 16);
+    }
+    SECTION("more than 16 rectangles become their bounding box")
+    {
+        for (int index = 0; index < 17; ++index)
+        {
+            region.Add({(index % 5) * 12, (index / 5) * 10, 4, 4});
+        }
+        REQUIRE(region.RectangleCount() > 16);
+        CHECK(display.Present(region) == Status::Ok);
+        REQUIRE(Fake.presents.size() == 1);
+        CHECK(Fake.presents[0].x == 0);
+        CHECK(Fake.presents[0].y == 0);
+        CHECK(Fake.presents[0].width == 4 * 12 + 4);
+        CHECK(Fake.presents[0].height == 3 * 10 + 4);
+    }
+    SECTION("a failed present returns the failure and the next one still works")
+    {
+        region.Add({1, 1, 4, 4});
+        region.Add({20, 20, 4, 4});
+        Fake.present_fails = true;
+        CHECK(display.Present(region) == Status::PresentFailed);
+        CHECK(display.Error() == EFAULT);
+        CHECK(Fake.presents.empty());
+        Fake.present_fails = false;
+        CHECK(display.Present(region) == Status::Ok);
+        CHECK(Fake.presents.size() == 2);
     }
 }
 
