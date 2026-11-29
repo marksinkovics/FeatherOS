@@ -1314,7 +1314,7 @@ Every control the prototype's UI Elements app shows, in all 8 themes, usable fro
 
 - **Part A.** A1 the core: widget tree, layout on the 4 px grid, painting with damage, events, focus traversal, live theme changes, an off-screen backend for tests; A2 text: the keymap and the text field; A3 buttons, checkbox, radio, switch, segmented control, slider, progress, badge; A4 tabs, list, table, icon grid, text area and the scroll view with its scrollbar; A5 the window backend and popups: menus, tooltips, dialogs; A6 the `elements` gallery app.
 
-**Complete when:** the gallery matches the prototype's in all 8 themes on both targets, and every control can be reached and operated without a pointer.
+**Complete when:** the gallery's twelve prototype sections match the prototype's in all 8 themes on both targets, a thirteenth shows the table, icon grid and text area, and every control can be reached and operated without a pointer.
 
 ### 42. Desktop Shell (Planned, Not Started)
 

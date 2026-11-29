@@ -420,7 +420,7 @@ Goal: every control the prototype's UI Elements app shows, in all 8 themes, usab
 | A5 | The window backend, and popups: menu (checks, shortcuts, headers, separators, disabled items, full keyboard use), context menu, tooltip after 500 ms, dialog and alert with a focus trap. | A3, M39 C1 (popup surfaces added to the protocol) | Host: menu model and keyboard tests. QEMU: `ELEMENTS_TEST` opens a menu and a dialog by keyboard, both. | M |
 | A6 | The `elements` app: the UI Elements gallery, with the pointer tiles and the scrolling sample. A developer page puts its renders beside prototype screenshots for review. | A4, A5 | QEMU: the gallery window equals the host render in 2 themes at both sizes; a keyboard walk reaches every control, both. | M |
 
-**Complete when:** the gallery matches the prototype's by eye in all 8 themes, and every control can be reached and operated without a pointer.
+**Complete when:** the gallery's twelve prototype sections match the prototype's by eye in all 8 themes, a thirteenth shows the table, icon grid and text area, and every control can be reached and operated without a pointer.
 
 ### M42. Desktop Shell
 

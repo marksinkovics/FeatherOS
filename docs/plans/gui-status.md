@@ -48,7 +48,7 @@ M44 and later are queued when M43 is near its end.
 | M39 B3 to D1, server, clients, measurement | done | done | waiting: M36 |
 | M40, window management | running | running | waiting: M39 |
 | M41 A1 to A4, toolkit | done | done | running |
-| M41 A5, A6 | done | done | waiting: M39, M41 A4; questions 1 and 2 |
+| M41 A5, A6 | done | done | waiting: M39, M41 A4 |
 | M42, desktop shell | – | – | waiting: M40, M41 |
 | M43, session | – | – | waiting: M42, M38 (A1 is independent) |
 | M44, core apps | – | – | waiting: M41, M42 (D1 is independent) |
@@ -91,11 +91,10 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 | `ramfb` from the kernel works, or reconsider virtio-gpu | M35 D1 |
 | `FB_MAP`, finer `poll` timeouts, `-O2` desktop binaries, M46 Part A | M39 D1 |
 | Choosing a resolution for the next boot | M45 |
-| Table, icon grid and text area in the gallery (question 2) | M41 A6a |
-| Toasts in the toolkit (question 1) | M41 A5e |
 
 ## Log
 
+- 2026-11-29: the owner decided M41 questions 1 and 2: toasts are an in-window control, the gallery gets a thirteenth section (table, icon grid, text area).
 - 2026-11-29: the owner decided M41 question 3: dialogs are in-window only for now, M40 A7 loses its modal dialogs; and approved a design agent for M40 (`M40.md`, `m40.md`), run from the coordinator.
 - 2026-11-29: the owner decided M41 question 4: keypad digits always type digits.
 - 2026-11-29: M35 Part D merged, matrix 111 of 111.
