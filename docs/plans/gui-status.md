@@ -24,8 +24,8 @@ Approved by the owner on 2026-11-28. An item starts when the items it needs are 
 | 4 | Main | M39 B3 to D1 | `feat/compositor-server` | 1, 2 | `m39.md` | waiting |
 | 5 | Second | M41 A1 to A4 | `feat/toolkit` | 3 | `m41.md` | running |
 | – | Main | **Stop: the owner's four decisions after M39 D1** | – | 4 | – | – |
-| 6 | Main | M40 | `feat/window-management` | 4, the decisions | `m40.md` | waiting |
-| 7 | Second | M41 A5 and A6 | `feat/toolkit-windows` | 4, 5 | `m41.md` | waiting |
+| 6 | Main | M40 | `feat/window-management` | 4, 5, the decisions; item 7's A5a and A5b merged before its A1d | `m40.md` | waiting |
+| 7 | Second | M41 A5 and A6 | `feat/toolkit-windows` | 4, 5; A5a and A5b are merged by themselves first | `m41.md` | waiting |
 | 8 | Main | M42 | `feat/desktop-shell` | 6, 7 | to write, with `M42.md` | waiting |
 | 9 | Second | M38 | `feat/boot-splash` | 3 | to write, with `M38.md` | waiting |
 | 10 | Second | M46 A, if the owner said yes | `feat/virtio-gpu` | 3, 4, the decisions | to write | conditional |
@@ -46,7 +46,7 @@ M44 and later are queued when M43 is near its end.
 | M38, boot splash | – | – | ready for a design; A3 after M35 D2 |
 | M39 A1, B1, B2, wire, scene, first pixels | done | done | done, on `feat/gui` |
 | M39 B3 to D1, server, clients, measurement | done | done | waiting: M36 |
-| M40, window management | done | done | waiting: M39; its questions 1 to 4 |
+| M40, window management | done | done | waiting: M39, M41 A4 |
 | M41 A1 to A4, toolkit | done | done | running |
 | M41 A5, A6 | done | done | waiting: M39, M41 A4 |
 | M42, desktop shell | – | – | waiting: M40, M41 |
@@ -94,6 +94,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 
 ## Log
 
+- 2026-11-29: the owner answered M40's questions: `Super` drag stays; closing does not quit an app, Force Quit in the window menu (M40) and the dock (M42), apps may opt out; the window menu gets `Super+F10`; `Super+Space`, `Super+Shift+Space` and `Super+L` do not count for M40; queue items 6 and 7 get the needs above.
 - 2026-11-29: M40 designed and planned (`M40.md`, `m40.md`).
 - 2026-11-29: the owner decided M41 questions 1 and 2: toasts are an in-window control, the gallery gets a thirteenth section (table, icon grid, text area).
 - 2026-11-29: the owner decided M41 question 3: dialogs are in-window only for now, M40 A7 loses its modal dialogs; and approved a design agent for M40 (`M40.md`, `m40.md`), run from the coordinator.

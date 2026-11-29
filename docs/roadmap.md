@@ -1306,7 +1306,7 @@ The prototype's window behaviour. The policy is a pure library, `src/user/deskto
 
 - **Part A.** A1 decorations drawn by the compositor (both button layouts, focused and unfocused styles, shadows, the window menu) and focus; A2 move and resize with the resize pointers; A3 snapping to halves, quarters and maximize, with the preview; A4 the animation engine and the outline flight for minimize and restore; A5 workspaces, 4 by default and up to 9; A6 the global shortcuts and the window switcher with live thumbnails; A7 the workspace overview.
 
-**Complete when:** every row of the window behaviour in `GUI.md` section 6 and every shortcut in `HANDOFF.md` works on both targets, checked by scripted input.
+**Complete when:** every row of the window behaviour in `GUI.md` section 6 and every shortcut in `HANDOFF.md` but `Super+Space`, `Super+Shift+Space` and `Super+L` (M42, M43) works on both targets, checked by scripted input.
 
 ### 41. Toolkit And UI Elements (Planned, Not Started)
 

@@ -405,7 +405,7 @@ Goal: the prototype's window behaviour. The policy is a pure library, `src/user/
 | A6 | The global shortcut table from `HANDOFF.md` and the window switcher with live thumbnails (hold, step, release to switch). | A5, M37 B5 | Host: switcher order and state machine. QEMU: `Super+Tab` twice then release focuses the right window, both. | M |
 | A7 | The workspace overview: strip with mini layouts and Add, thumbnail grid sized to fit (the prototype's overflow bug must not be copied), click, drag to a workspace, close. Modal dialogs are not here: M41's in-window dialog is the one kind for now (owner, 2026-11-29). | A6 | Host: grid layout tests, including a tall window. QEMU: open the overview, drag a window to workspace 2, both. | M |
 
-**Complete when:** every row of the window behaviour in `GUI.md` section 6 and every shortcut in `HANDOFF.md` works on both targets, checked by scripted input.
+**Complete when:** every row of the window behaviour in `GUI.md` section 6 and every shortcut in `HANDOFF.md` but `Super+Space`, `Super+Shift+Space` and `Super+L` (M42, M43) works on both targets, checked by scripted input.
 
 ### M41. Toolkit And UI Elements
 
@@ -428,9 +428,9 @@ Goal: the prototype's default desktop: menu bar, dock, Feather menu, Quill, noti
 
 | Step | Delivers | Needs | Tests | Size |
 |---|---|---|---|---|
-| A1 | The shell's part of the protocol: layer surfaces with reserved zones, the window list and its controls, workspace state, exported app menus, shortcut registration, notification requests. The app registry: one small file per app in `/system/apps/` (id, name, icon, colour, category, command). | M40 | Host: wire tests; registry parser tests. | M |
+| A1 | The shell's part of the protocol: layer surfaces with reserved zones, the window list and its controls, the list of connected apps with whether each answers, asking an app to quit or to open a window, force quit, workspace state, exported app menus, shortcut registration, notification requests. The app registry: one small file per app in `/system/apps/` (id, name, icon, colour, category, command). | M40 | Host: wire tests; registry parser tests. | M |
 | A2 | The menu bar: Feather button, app name, global menus with open-tracking across the bar, and the status items for workspaces, CPU, network, notifications and clock with calendar. Overflow rules. | A1, M41 | Host: menu-bar model. QEMU: `SHELL_UI_TEST`: the bar equals the host render; a File menu opens and tracks to Edit, both. | M–L |
-| A3 | The dock: pinned and running apps, the three indicators, the three positions, sizes 32 to 64, auto-hide, context menu, tooltips. It reserves the work area and gives the minimize flight its target. | A1, M41 | Host: dock model. QEMU: click to launch, click to minimize, move the dock to the left, both. | M |
+| A3 | The dock: pinned and running apps, also without a window, the three indicators, the three positions, sizes 32 to 64, auto-hide, context menu with Quit, and Force Quit while an app does not answer, tooltips. A click on a running app without a window asks it for one (closing a window does not quit its app, owner 2026-11-29). It reserves the work area and gives the minimize flight its target. | A1, M41 | Host: dock model. QEMU: click to launch, click to minimize, move the dock to the left, both. | M |
 | A4 | The Feather menu: system actions, the launcher with categories and search, confirmations for power actions. | A2 | Host: search and ordering. QEMU: `Super+Shift+Space`, type, Enter launches, both. | M |
 | A5 | Quill and the command registry shared with menus and shortcuts: windows, apps, commands, settings panes, files (a directory walk, no index), the calculator (reusing `calculator.*`), run in Terminal; the five prefixes; the full keyboard model. | A2 | Host: scoring, grouping and prefix tests ported from the prototype. QEMU: `=2+2` shows 4; a command snaps the focused window, both. | L |
 | A6 | Notifications: toasts for 5 s, the list, Do Not Disturb. | A2 | Host: queue and timing. QEMU: a test client posts one; it shows, then is in the list, both. | S–M |

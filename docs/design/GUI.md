@@ -209,7 +209,7 @@ Opened with `Super+Space`, the search item in the menu bar, or the Feather menu.
 - Default at the bottom center, 44 px icons. **Position** left, bottom or right; **size** 32-64 px; optional **auto-hide**.
 - Pinned apps first, then a separator and running unpinned apps, then a separator and the **Trash**.
 - Indicators: a dot means running, a wider accent bar means focused, a hollow dot means minimized.
-- Click opens, focuses or minimizes. The context menu has Show, Keep in Dock, Quit and Dock Settings.
+- Click opens, focuses or minimizes. The context menu has Show, Keep in Dock, Quit and Dock Settings; Force Quit too while the app does not answer (owner, 2026-11-29). An app without a window stays running and in the dock until it is quit; a click asks it for a new window.
 - Hover lifts an icon 2 px on the CPU tier. Magnification exists only on the GPU tier.
 
 ### Trash
@@ -470,6 +470,7 @@ Required before a usable desktop. The plan schedules the first four as M35 and M
 | Toolkit language | C++ throughout; Swift through interop | Owner, 2026-11-25 |
 | Screen target | Any resolution early; tests at 1024x768 and 1920x1080 | Owner, 2026-11-25 |
 | Login | One user with one real password | Owner, 2026-11-25 |
+| Closing and quitting | Closing a window does not quit its app; Quit is in the menu bar and the dock, Force Quit for an app that does not answer in the window menu and the dock. An app may opt to quit with its last window. The prototype closes both at once | Owner, 2026-11-29 |
 
 **Recommended in the plan, to confirm:** window decorations drawn by the compositor, so every window is consistent and a hung app can still be moved and closed; the shell and the login screen as separate processes from the compositor; the rest of the plan's section 5.
 
