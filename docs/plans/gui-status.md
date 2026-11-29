@@ -20,9 +20,9 @@ Approved by the owner on 2026-11-28. An item starts when the items it needs are 
 |---|---|---|---|---|---|---|
 | 1 | Main | M36 A to C | `feat/shared-memory` | baseline | `m36.md` | running |
 | 2 | Second | M39 A1, B1, B2 | `feat/compositor` | baseline | `m39.md` | running |
-| 3 | Second | M35 D (`ramfb`) | `feat/ramfb` | 2 | to write: `m35d.md` | waiting |
+| 3 | Second | M35 D (`ramfb`) | `feat/ramfb` | 2 | `m35d.md` | waiting |
 | 4 | Main | M39 B3 to D1 | `feat/compositor-server` | 1, 2 | `m39.md` | waiting |
-| 5 | Second | M41 A1 to A4 | `feat/toolkit` | 3 | to write: `m41.md`, after the review of `M41.md` | waiting |
+| 5 | Second | M41 A1 to A4 | `feat/toolkit` | 3 | `m41.md`; its question 4 before A2a | waiting |
 | – | Main | **Stop: the owner's four decisions after M39 D1** | – | 4 | – | – |
 | 6 | Main | M40 | `feat/window-management` | 4, the decisions | to write, with `M40.md` | waiting |
 | 7 | Second | M41 A5 and A6 | `feat/toolkit-windows` | 4, 5 | `m41.md` | waiting |
@@ -40,15 +40,15 @@ M44 and later are queued when M43 is near its end.
 | Milestone | Design | Plan | State |
 |---|---|---|---|
 | M35 A to C, screen and input | done | done | done, on `feat/gui` |
-| M35 D, `ramfb` for AArch64 | in `gui-plan.md` | – | ready |
-| M36, shared memory and sockets | done | done | ready |
+| M35 D, `ramfb` for AArch64 | done (`M35-D.md`) | done | ready |
+| M36, shared memory and sockets | done | done | running |
 | M37, pixels and artwork | done | done | done, on `feat/gui`; T21 (the card at 1920x1080) open |
 | M38, boot splash | – | – | ready for a design; A3 after M35 D2 |
-| M39 A1, B1, B2, wire, scene, first pixels | done | done | ready |
+| M39 A1, B1, B2, wire, scene, first pixels | done | done | running |
 | M39 B3 to D1, server, clients, measurement | done | done | waiting: M36 |
 | M40, window management | – | – | waiting: M39 |
-| M41 A1 to A4, toolkit | draft, to review | – | waiting: review |
-| M41 A5, A6 | draft, to review | – | waiting: M39 C1 |
+| M41 A1 to A4, toolkit | done | done | waiting: M35 D (queue order); question 4 |
+| M41 A5, A6 | done | done | waiting: M39, M41 A4; questions 1 to 3 |
 | M42, desktop shell | – | – | waiting: M40, M41 |
 | M43, session | – | – | waiting: M42, M38 (A1 is independent) |
 | M44, core apps | – | – | waiting: M41, M42 (D1 is independent) |
@@ -91,9 +91,14 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 | `ramfb` from the kernel works, or reconsider virtio-gpu | M35 D1 |
 | `FB_MAP`, finer `poll` timeouts, `-O2` desktop binaries, M46 Part A | M39 D1 |
 | Choosing a resolution for the next boot | M45 |
+| Num Lock on the keypad (`M41.md` question 4) | M41 A2a |
+| Table, icon grid and text area in the gallery (question 2) | M41 A6a |
+| Toasts in the toolkit (question 1) | M41 A5e |
+| Modal dialogs in the window only, M40 A7 changed (question 3) | M40, M41 A5e |
 
 ## Log
 
+- 2026-11-28: M35 Part D designed and planned, M41 reviewed and planned, on `feat/gui-design`; lanes started (M36 and M39 A1 to B2).
 - 2026-11-28: GUI first, M47 deferred; M35 Part D and M46 Part A added; M39 A1 and B1 moved beside M36.
 - 2026-11-28: present regression fixed, full matrix green; baseline for the lanes. M39 designed and planned.
 - 2026-11-28: the matrix of 2026-11-26 15:45 turned out to have run at `95b0b34` (no source changed since), so it was not repeated; its `fbbench` output showed the present regression.
