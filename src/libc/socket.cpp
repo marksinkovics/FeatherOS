@@ -1,9 +1,12 @@
+#include "libc/local_address.h"
+#include "libc/message_control.h"
 #include "libc/syscall_result.h"
 #include "user/syscall.h"
 
 #include <errno.h>
 #include <featheros.h>
 #include <netinet/in.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -86,6 +89,25 @@ void FromKernelAddress(const FeatherOS::User::SocketAddress& source, struct sock
     *length = size;
 }
 
+// Room for either kind of address a call can store; both start with the family.
+union KernelAddress
+{
+    FeatherOS::User::SocketAddress ip;
+    FeatherOS::User::LocalSocketAddress local;
+};
+
+// Like FromKernelAddress, for an address of either family.
+void FromKernelAddress(const KernelAddress& source, struct sockaddr* address, socklen_t* length)
+{
+    if (source.ip.family != AF_UNIX)
+    {
+        FromKernelAddress(source.ip, address, length);
+        return;
+    }
+    *length =
+        static_cast<socklen_t>(FeatherOS::LibC::FromLocalAddress(source.local, address, *length));
+}
+
 uint64_t KernelSocketFlags(int flags)
 {
     uint64_t kernel_flags = 0;
@@ -111,8 +133,33 @@ int socket(int family, int type, int protocol)
                                                     static_cast<uint64_t>(protocol)));
 }
 
+int socketpair(int family, int type, int protocol, int descriptors[2])
+{
+    if (protocol != 0)
+    {
+        errno = EPROTONOSUPPORT;
+        return -1;
+    }
+    if (descriptors == nullptr)
+    {
+        errno = EFAULT;
+        return -1;
+    }
+    const uint64_t kernel_type =
+        (static_cast<unsigned>(type) & ~static_cast<unsigned>(SOCK_CLOEXEC | SOCK_NONBLOCK)) |
+        KernelSocketFlags(type);
+    return Check<int>(FeatherOS::User::SocketPair(static_cast<uint64_t>(family), kernel_type,
+                                                  reinterpret_cast<int32_t*>(descriptors)));
+}
+
 int bind(int socket, const struct sockaddr* address, socklen_t length)
 {
+    FeatherOS::User::LocalSocketAddress local_address;
+    if (address != nullptr && length >= sizeof(sa_family_t) && address->sa_family == AF_UNIX)
+    {
+        FeatherOS::LibC::ToLocalAddress(address, length, &local_address);
+        return Check<int>(FeatherOS::User::Bind(static_cast<uint64_t>(socket), &local_address));
+    }
     FeatherOS::User::SocketAddress kernel_address;
     if (!ToKernelAddress(address, length, &kernel_address))
     {
@@ -124,6 +171,12 @@ int bind(int socket, const struct sockaddr* address, socklen_t length)
 
 int connect(int socket, const struct sockaddr* address, socklen_t length)
 {
+    FeatherOS::User::LocalSocketAddress local_address;
+    if (address != nullptr && length >= sizeof(sa_family_t) && address->sa_family == AF_UNIX)
+    {
+        FeatherOS::LibC::ToLocalAddress(address, length, &local_address);
+        return Check<int>(FeatherOS::User::Connect(static_cast<uint64_t>(socket), &local_address));
+    }
     FeatherOS::User::SocketAddress kernel_address;
     if (!ToKernelAddress(address, length, &kernel_address))
     {
@@ -146,7 +199,7 @@ int accept4(int socket, struct sockaddr* address, socklen_t* length, int flags)
         errno = EINVAL;
         return -1;
     }
-    FeatherOS::User::SocketAddress kernel_address = {};
+    KernelAddress kernel_address = {};
     const int accepted = Check<int>(FeatherOS::User::Accept(
         static_cast<uint64_t>(socket), &kernel_address, KernelSocketFlags(flags)));
     if (accepted >= 0 && address != nullptr)
@@ -177,7 +230,7 @@ int SocketName(int socket, struct sockaddr* address, socklen_t* length, bool pee
         errno = EFAULT;
         return -1;
     }
-    FeatherOS::User::SocketAddress kernel_address = {};
+    KernelAddress kernel_address = {};
     if (Check<int>(
             FeatherOS::User::SocketName(static_cast<uint64_t>(socket), &kernel_address, peer)) < 0)
     {
@@ -250,6 +303,236 @@ ssize_t recvfrom(int socket, void* buffer, size_t length, int flags, struct sock
     return received;
 }
 
+namespace
+{
+
+// The CMSG_* macros and the helper that parses control data lay a message out the same way.
+static_assert(CMSG_LEN(0) == FeatherOS::LibC::ControlLength(0) &&
+                  CMSG_LEN(12) == FeatherOS::LibC::ControlLength(12) &&
+                  CMSG_SPACE(0) == FeatherOS::LibC::ControlSpace(0) &&
+                  CMSG_SPACE(4) == FeatherOS::LibC::ControlSpace(4) &&
+                  CMSG_SPACE(32) == FeatherOS::LibC::ControlSpace(32) &&
+                  CMSG_ALIGN(13) == FeatherOS::LibC::ControlAlign(13) &&
+                  sizeof(struct cmsghdr) == FeatherOS::LibC::ControlHeaderSize &&
+                  sizeof(struct msghdr) == 56,
+              "the control-message macros match message_control.h");
+
+constexpr size_t MaximumVectors = 1024;
+// A datagram with a destination goes out whole, gathered into one buffer of at most this size.
+constexpr size_t MaximumGathered = 1048576;
+// Without a destination, vectors are gathered into one send up to this size, so a connected
+// datagram socket sends one datagram; above it each vector is its own kernel call.
+constexpr size_t MaximumJoined = 65536;
+
+static_assert(sizeof(FeatherOS::LibC::Vector) == sizeof(struct iovec) &&
+                  offsetof(FeatherOS::LibC::Vector, length) == offsetof(struct iovec, iov_len),
+              "Vector is a struct iovec");
+
+bool ValidVectors(const struct msghdr* message)
+{
+    return message->msg_iovlen <= MaximumVectors &&
+           (message->msg_iovlen == 0 || message->msg_iov != nullptr);
+}
+
+const FeatherOS::LibC::Vector* VectorsOf(const struct msghdr* message)
+{
+    return reinterpret_cast<const FeatherOS::LibC::Vector*>(message->msg_iov);
+}
+
+// Gathers every buffer into one allocation of at most limit bytes; null with errno set on failure.
+void* GatherAll(const struct msghdr* message, size_t limit, size_t* total)
+{
+    if (!FeatherOS::LibC::TotalLength(VectorsOf(message), message->msg_iovlen, limit, total))
+    {
+        errno = EMSGSIZE;
+        return nullptr;
+    }
+    void* buffer = malloc(*total == 0 ? 1 : *total);
+    if (buffer == nullptr)
+    {
+        errno = ENOMEM;
+        return nullptr;
+    }
+    FeatherOS::LibC::GatherVectors(VectorsOf(message), message->msg_iovlen, buffer);
+    return buffer;
+}
+
+} // namespace
+
+ssize_t sendmsg(int socket, const struct msghdr* message, int flags)
+{
+    if (message == nullptr)
+    {
+        errno = EFAULT;
+        return -1;
+    }
+    if (!ValidVectors(message))
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    int32_t numbers[FeatherOS::LibC::MaximumRights] = {};
+    uint32_t count = 0;
+    if (FeatherOS::LibC::FindRights(message->msg_control, message->msg_controllen, numbers,
+                                    &count) == FeatherOS::LibC::RightsStatus::Invalid)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    if (message->msg_name != nullptr && message->msg_namelen != 0)
+    {
+        if (count != 0)
+        {
+            errno = EINVAL;
+            return -1;
+        }
+        size_t total = 0;
+        void* buffer = GatherAll(message, MaximumGathered, &total);
+        if (buffer == nullptr)
+        {
+            return -1;
+        }
+        const ssize_t sent =
+            sendto(socket, buffer, total, flags,
+                   static_cast<const struct sockaddr*>(message->msg_name), message->msg_namelen);
+        free(buffer);
+        return sent;
+    }
+    // Several buffers that fit are one message: one datagram on a datagram socket, and the
+    // descriptors with the first byte on a stream.
+    size_t joined = 0;
+    size_t non_empty = 0;
+    if (FeatherOS::LibC::TotalLength(VectorsOf(message), message->msg_iovlen, MaximumJoined,
+                                     &joined, &non_empty) &&
+        non_empty > 1)
+    {
+        void* buffer = GatherAll(message, MaximumJoined, &joined);
+        if (buffer == nullptr)
+        {
+            return -1;
+        }
+        const FeatherOS::User::SocketMessageHeader header = {
+            .buffer = reinterpret_cast<uint64_t>(buffer),
+            .length = joined,
+            .descriptors = count > 0 ? reinterpret_cast<uint64_t>(numbers) : 0,
+            .descriptor_count = count,
+            .result_flags = 0,
+        };
+        const ssize_t sent = Check<ssize_t>(FeatherOS::User::SendMessage(
+            static_cast<uint64_t>(socket), &header, static_cast<uint64_t>(flags)));
+        free(buffer);
+        return sent;
+    }
+    ssize_t total = 0;
+    bool first = true;
+    for (size_t index = 0; index < message->msg_iovlen; ++index)
+    {
+        const struct iovec& vector = message->msg_iov[index];
+        if (vector.iov_len == 0)
+        {
+            continue;
+        }
+        const FeatherOS::User::SocketMessageHeader header = {
+            .buffer = reinterpret_cast<uint64_t>(vector.iov_base),
+            .length = vector.iov_len,
+            .descriptors = first && count > 0 ? reinterpret_cast<uint64_t>(numbers) : 0,
+            .descriptor_count = first ? count : 0,
+            .result_flags = 0,
+        };
+        const uint64_t result = FeatherOS::User::SendMessage(static_cast<uint64_t>(socket), &header,
+                                                             static_cast<uint64_t>(flags));
+        if (FeatherOS::User::IsSyscallError(result))
+        {
+            if (total > 0)
+            {
+                return total;
+            }
+            return Check<ssize_t>(result);
+        }
+        total += static_cast<ssize_t>(result);
+        first = false;
+        if (result < vector.iov_len)
+        {
+            break;
+        }
+    }
+    if (first)
+    {
+        // Nothing to send: with descriptors that is EINVAL, without them an empty send, which only
+        // reports a broken connection.
+        const FeatherOS::User::SocketMessageHeader header = {
+            .buffer = 0,
+            .length = 0,
+            .descriptors = count > 0 ? reinterpret_cast<uint64_t>(numbers) : 0,
+            .descriptor_count = count,
+            .result_flags = 0,
+        };
+        return Check<ssize_t>(FeatherOS::User::SendMessage(static_cast<uint64_t>(socket), &header,
+                                                           static_cast<uint64_t>(flags)));
+    }
+    return total;
+}
+
+ssize_t recvmsg(int socket, struct msghdr* message, int flags)
+{
+    if (message == nullptr)
+    {
+        errno = EFAULT;
+        return -1;
+    }
+    if (!ValidVectors(message))
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    const struct iovec* target = nullptr;
+    for (size_t index = 0; index < message->msg_iovlen && target == nullptr; ++index)
+    {
+        target = message->msg_iov[index].iov_len > 0 ? &message->msg_iov[index] : nullptr;
+    }
+    int32_t numbers[FeatherOS::LibC::MaximumRights] = {};
+    const uint32_t capacity = message->msg_control == nullptr
+                                  ? 0
+                                  : FeatherOS::LibC::RightsCapacity(message->msg_controllen);
+    FeatherOS::User::SocketMessageHeader header = {
+        .buffer = target != nullptr ? reinterpret_cast<uint64_t>(target->iov_base) : 0,
+        .length = target != nullptr ? target->iov_len : 0,
+        .descriptors = capacity > 0 ? reinterpret_cast<uint64_t>(numbers) : 0,
+        .descriptor_count = capacity,
+        .result_flags = 0,
+    };
+    const ssize_t received = Check<ssize_t>(FeatherOS::User::ReceiveMessage(
+        static_cast<uint64_t>(socket), &header, static_cast<uint64_t>(flags)));
+    if (received < 0)
+    {
+        return -1;
+    }
+    message->msg_flags = (header.result_flags & FeatherOS::User::SocketMessageControlTruncated) != 0
+                             ? MSG_CTRUNC
+                             : 0;
+    message->msg_namelen = 0;
+    message->msg_controllen =
+        header.descriptor_count > 0 && capacity > 0
+            ? FeatherOS::LibC::BuildRights(message->msg_control, message->msg_controllen, numbers,
+                                           header.descriptor_count)
+            : 0;
+    return received;
+}
+
+struct cmsghdr* __cmsg_nxthdr(struct msghdr* message, struct cmsghdr* cmsg)
+{
+    auto* const base = static_cast<unsigned char*>(message->msg_control);
+    auto* const here = reinterpret_cast<unsigned char*>(cmsg);
+    size_t next = 0;
+    if (base == nullptr || here < base ||
+        !FeatherOS::LibC::NextControl(base, message->msg_controllen,
+                                      static_cast<size_t>(here - base), &next))
+    {
+        return nullptr;
+    }
+    return reinterpret_cast<struct cmsghdr*>(base + next);
+}
+
 int setsockopt(int socket, int level, int option, const void* value, socklen_t length)
 {
     if (level != SOL_SOCKET || (option != SO_RCVTIMEO && option != SO_REUSEADDR))
@@ -282,10 +565,29 @@ int setsockopt(int socket, int level, int option, const void* value, socklen_t l
 
 int getsockopt(int socket, int level, int option, void* value, socklen_t* length)
 {
-    if (level != SOL_SOCKET || (option != SO_ERROR && option != SO_RCVTIMEO))
+    if (level != SOL_SOCKET ||
+        (option != SO_ERROR && option != SO_RCVTIMEO && option != SO_PEERCRED))
     {
         errno = ENOPROTOOPT;
         return -1;
+    }
+    if (option == SO_PEERCRED)
+    {
+        if (value == nullptr || length == nullptr || *length < sizeof(ucred))
+        {
+            errno = EINVAL;
+            return -1;
+        }
+        uint64_t process = 0;
+        if (Check<int>(FeatherOS::User::GetSocketOption(static_cast<uint64_t>(socket),
+                                                        FeatherOS::User::SocketOptionPeerProcess,
+                                                        &process)) < 0)
+        {
+            return -1;
+        }
+        *static_cast<ucred*>(value) = {.pid = static_cast<pid_t>(process), .uid = 0, .gid = 0};
+        *length = sizeof(ucred);
+        return 0;
     }
     const socklen_t size = option == SO_ERROR ? sizeof(int) : sizeof(timeval);
     if (value == nullptr || length == nullptr || *length < size)

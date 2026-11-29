@@ -29,10 +29,15 @@ namespace Testing
 {
 std::size_t failing_zeroed_count = 0;
 std::size_t failing_zeroed_size = 0;
+std::size_t failing_plain_size = 0;
 } // namespace Testing
 
 void* Allocate(size_t size)
 {
+    if (Testing::failing_plain_size != 0 && size == Testing::failing_plain_size)
+    {
+        return nullptr;
+    }
     return std::malloc(size);
 }
 
@@ -127,6 +132,7 @@ bool FakeProcessStatus(uint64_t process_id, FeatherOS::Procfs::ProcessStatus* st
     status->parent_id = process_id == 1 ? 0 : 1;
     status->group = process_id == 12 ? 4 : process_id;
     status->pages = 37;
+    status->object_pages = 5;
     status->page_limit = 1024;
     status->open_files = 2;
     status->cpu_milliseconds = process_id * 10;
@@ -143,6 +149,7 @@ void FakeMemoryStatus(FeatherOS::Procfs::MemoryStatus* status)
     status->kernel_heap_bytes = 64 * 1024;
     status->tmp_bytes = FeatherOS::Tmpfs::UsedBytes();
     status->cached_bytes = 12 * 1024 + 512;
+    status->shared_bytes = 20 * 1024;
 }
 
 void FakeSystemStatus(FeatherOS::Procfs::SystemStatus* status)
@@ -831,6 +838,26 @@ TEST_CASE("/dev/fb0 exists only with a framebuffer, and is listed before the con
             FeatherOS::User::SyscallErrorNotFound);
 }
 
+TEST_CASE("pin T15: the framebuffer is refused, other devices pass")
+{
+    const FramebufferDevice framebuffer;
+    FeatherOS::Files::Table table{};
+    REQUIRE(FeatherOS::Files::OpenConsole(&table, nullptr));
+    const uint64_t pins = FeatherOS::Files::PinnedCount();
+    const uint64_t screen = FeatherOS::Files::Open(&table, "/dev/fb0", OpenRead | OpenWrite);
+    REQUIRE_FALSE(FeatherOS::User::IsSyscallError(screen));
+    FeatherOS::Files::OpenFile* file = nullptr;
+    REQUIRE(FeatherOS::Files::Pin(&table, screen, &file) ==
+            FeatherOS::User::SyscallErrorInvalidArgument);
+    REQUIRE(FeatherOS::Files::PinnedCount() == pins);
+    const uint64_t mouse = FeatherOS::Files::Open(&table, "/dev/mouse", OpenRead);
+    REQUIRE_FALSE(FeatherOS::User::IsSyscallError(mouse));
+    REQUIRE(FeatherOS::Files::Pin(&table, mouse, &file) == 0);
+    FeatherOS::Files::Unpin(file);
+    REQUIRE(FeatherOS::Files::PinnedCount() == pins);
+    FeatherOS::Files::CloseAll(&table);
+}
+
 TEST_CASE("the framebuffer's open file releases once, when its last reference goes")
 {
     const FramebufferDevice framebuffer;
@@ -977,16 +1004,16 @@ TEST_CASE("/proc lists processes and generates their status and meminfo")
     REQUIRE(List("/proc") ==
             std::vector<std::string>{"meminfo", "stat", "mounts", "usb", "kmsg", "partitions",
                                                      "1/", "4/", "12/"});
-    REQUIRE(List("/proc/4") == std::vector<std::string>{"status"});
+    REQUIRE(List("/proc/4") == std::vector<std::string>{"status", "maps"});
     REQUIRE(ReadAll("/proc/12/status") ==
             "Name:\tshell\nState:\tR (running)\nPid:\t12\nPPid:\t1\nPgid:\t4\nPages:\t37\n"
-            "PageLimit:\t1024\nOpenFiles:\t2\nCpuTimeMs:\t120\nLastCpu:\t3\n"
+            "ObjectPages:\t5\nPageLimit:\t1024\nOpenFiles:\t2\nCpuTimeMs:\t120\nLastCpu:\t3\n"
             "StartTimeMs:\t1500\nThreads:\t3\n");
     REQUIRE(ReadAll("/proc/stat") ==
             "UptimeMs:\t61000\nCpus:\t2\nCpu0BusyMs:\t700\nCpu1BusyMs:\t30\n");
     REQUIRE(ReadAll("/proc/meminfo") ==
             "MemTotal:\t262144 kB\nMemFree:\t204800 kB\nKernelHeap:\t64 kB\nTmp:\t0 kB\n"
-            "Cached:\t12 kB\n");
+            "Cached:\t12 kB\nShared:\t20 kB\n");
     REQUIRE(FeatherOS::VFS::IsDirectory("/proc/1"));
     REQUIRE_FALSE(FeatherOS::VFS::IsDirectory("/proc/2"));
     REQUIRE_FALSE(FeatherOS::VFS::IsDirectory("/proc/01"));
@@ -1015,6 +1042,31 @@ TEST_CASE("/proc lists processes and generates their status and meminfo")
 namespace
 {
 
+bool FakeProcessMaps(uint64_t process_id, FeatherOS::Procfs::MapEntry* entries, uint32_t capacity,
+                     uint32_t* count)
+{
+    using FeatherOS::Procfs::MapEntry;
+    using FeatherOS::Procfs::MapKind;
+    if (process_id != 4 || capacity < 6)
+    {
+        return false;
+    }
+    const MapEntry fake[] = {
+        {0x400000, 0x403000, 0, MapKind::Image, true, true},
+        {0x403000, 0x405000, 0, MapKind::Heap, true, false},
+        {0x200000000000, 0x200000002000, 0, MapKind::Anonymous, true, false},
+        {0x200000002000, 0x200000006000, 8, MapKind::Object, false, false},
+        {0x6fffffff0000, 0x700000000000, 0, MapKind::Stack, true, false},
+        {0x700000100000 - 0x3f000, 0x700000100000, 0, MapKind::Stack, true, false},
+    };
+    for (uint32_t index = 0; index < 6; ++index)
+    {
+        entries[index] = fake[index];
+    }
+    *count = 6;
+    return true;
+}
+
 size_t FakePartitions(char* buffer, size_t capacity)
 {
     constexpr std::string_view Text = "vda 1024 512 virtio\nvda1 512 512 ext4\n";
@@ -1025,6 +1077,45 @@ size_t FakePartitions(char* buffer, size_t capacity)
 }
 
 } // namespace
+
+TEST_CASE("/proc/<pid>/maps has a line per range and stats as empty")
+{
+    FeatherOS::Procfs::SetSource({FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
+                                  FakeSystemStatus, FakeMountAt, nullptr, nullptr, nullptr,
+                                  FakeProcessMaps});
+    REQUIRE(ReadAll("/proc/4/maps") ==
+            "0000000000400000-0000000000403000 rwx image\n"
+            "0000000000403000-0000000000405000 rw- heap\n"
+            "0000200000000000-0000200000002000 rw- anonymous\n"
+            "0000200000002000-0000200000006000 r-- object 8\n"
+            "00006fffffff0000-0000700000000000 rw- stack\n"
+            "00007000000c1000-0000700000100000 rw- stack\n");
+    REQUIRE(List("/proc/4") == std::vector<std::string>{"status", "maps"});
+    REQUIRE_FALSE(FeatherOS::VFS::IsDirectory("/proc/4/maps"));
+
+    FeatherOS::Files::Table table{};
+    FeatherOS::Files::OpenConsole(&table, nullptr);
+    FeatherOS::User::FileStatus status{};
+    REQUIRE(FeatherOS::Files::Stat("/proc/4/maps", &status) == 0);
+    REQUIRE(status.type == FeatherOS::User::FileType::Regular);
+    REQUIRE(status.read_only);
+    REQUIRE(status.size == 0);
+    const uint64_t reader = FeatherOS::Files::Open(&table, "/proc/4/maps", OpenRead);
+    char text[16] = {};
+    REQUIRE(FeatherOS::Files::Read(&table, reader, text, 15) == 15);
+    REQUIRE(std::string(text) == "000000000040000");
+    REQUIRE(FeatherOS::Files::Close(&table, reader) == 0);
+    REQUIRE(FeatherOS::Files::Open(&table, "/proc/4/maps", OpenWrite) ==
+            FeatherOS::User::SyscallErrorReadOnly);
+    // A process the source does not know has no file.
+    REQUIRE(FeatherOS::Files::Open(&table, "/proc/1/maps", OpenRead) ==
+            FeatherOS::User::SyscallErrorNotFound);
+
+    FeatherOS::Procfs::SetSource({FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
+                                  FakeSystemStatus, FakeMountAt});
+    REQUIRE(ReadAll("/proc/4/maps").empty());
+    UseFakeProcesses();
+}
 
 TEST_CASE("/proc/partitions is what the storage layer formats")
 {

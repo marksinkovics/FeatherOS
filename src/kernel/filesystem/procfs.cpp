@@ -20,6 +20,7 @@ enum class Kind : uint8_t
     Partitions,
     ProcessDirectory,
     ProcessStatusFile,
+    ProcessMapsFile,
 };
 
 constexpr char MemoryInfoName[] = "meminfo";
@@ -34,6 +35,7 @@ constexpr Kind FixedKinds[] = {Kind::MemoryInfo, Kind::SystemStat, Kind::Mounts,
                                Kind::UsbDevices, Kind::KernelLog,  Kind::Partitions};
 constexpr uint32_t FixedCount = sizeof(FixedNames) / sizeof(FixedNames[0]);
 constexpr char StatusName[] = "status";
+constexpr char MapsName[] = "maps";
 
 Source source = {};
 
@@ -115,7 +117,15 @@ Kind Classify(const char* path, uint64_t* process_id)
     {
         return Kind::ProcessDirectory;
     }
-    return *rest == '/' && Equals(rest + 1, StatusName) ? Kind::ProcessStatusFile : Kind::None;
+    if (*rest != '/')
+    {
+        return Kind::None;
+    }
+    if (Equals(rest + 1, StatusName))
+    {
+        return Kind::ProcessStatusFile;
+    }
+    return Equals(rest + 1, MapsName) ? Kind::ProcessMapsFile : Kind::None;
 }
 
 const char* StateName(char state)
@@ -143,7 +153,7 @@ size_t Length(const char* text)
     return length;
 }
 
-// The root is 1 and the fixed files follow it; each process has two numbers past them.
+// The root is 1 and the fixed files follow it; each process has three numbers past them.
 constexpr uint64_t RootSerialNumber = 1;
 constexpr uint64_t FirstProcessSerialNumber = 16;
 
@@ -166,9 +176,11 @@ uint64_t SerialNumber(Kind kind, uint64_t process_id)
     case Kind::Partitions:
         return RootSerialNumber + 6;
     case Kind::ProcessDirectory:
-        return FirstProcessSerialNumber + 2 * process_id;
+        return FirstProcessSerialNumber + 3 * process_id;
     case Kind::ProcessStatusFile:
-        return FirstProcessSerialNumber + 2 * process_id + 1;
+        return FirstProcessSerialNumber + 3 * process_id + 1;
+    case Kind::ProcessMapsFile:
+        return FirstProcessSerialNumber + 3 * process_id + 2;
     case Kind::None:
         break;
     }
@@ -212,6 +224,80 @@ bool FormatMounts(char* buffer, size_t capacity)
     return true;
 }
 
+const char* MapKindName(MapKind kind)
+{
+    switch (kind)
+    {
+    case MapKind::Image:
+        return "image";
+    case MapKind::Heap:
+        return "heap";
+    case MapKind::Stack:
+        return "stack";
+    case MapKind::Anonymous:
+        return "anonymous";
+    case MapKind::Object:
+        break;
+    }
+    return "object";
+}
+
+void FormatHex(uint64_t value, char (&text)[17])
+{
+    for (int digit = 15; digit >= 0; --digit)
+    {
+        text[digit] = "0123456789abcdef"[value & 0xF];
+        value >>= 4;
+    }
+    text[16] = '\0';
+}
+
+// One line per range: "<start>-<end> <rw-> <kind>", with the object's length in pages after an
+// object.
+bool FormatMaps(uint64_t process_id, char* buffer, size_t capacity)
+{
+    buffer[0] = '\0';
+    if (source.process_maps == nullptr)
+    {
+        return true;
+    }
+    struct Snapshot
+    {
+        uint32_t count;
+        MapEntry entries[MaximumMapEntries];
+    };
+    const Memory::HeapObject<Snapshot> snapshot;
+    if (!snapshot ||
+        !source.process_maps(process_id, snapshot->entries, MaximumMapEntries, &snapshot->count) ||
+        snapshot->count > MaximumMapEntries)
+    {
+        return false;
+    }
+    size_t used = 0;
+    for (uint32_t index = 0; index < snapshot->count; ++index)
+    {
+        const MapEntry& entry = snapshot->entries[index];
+        char start[17];
+        char end[17];
+        FormatHex(entry.start, start);
+        FormatHex(entry.end, end);
+        const char permissions[] = {'r', entry.writable ? 'w' : '-', entry.executable ? 'x' : '-',
+                                    '\0'};
+        const bool formatted =
+            entry.kind == MapKind::Object
+                ? String::FormatTo(buffer + used, capacity - used, "{}-{} {} object {}\n", start,
+                                   end, permissions, entry.object_pages)
+                : String::FormatTo(buffer + used, capacity - used, "{}-{} {} {}\n", start, end,
+                                   permissions, MapKindName(entry.kind));
+        if (!formatted)
+        {
+            return false;
+        }
+        used += Length(buffer + used);
+    }
+    return true;
+}
+
 } // namespace
 
 void SetSource(const Source& new_source)
@@ -239,10 +325,10 @@ bool Generate(const char* path, char* buffer, size_t* length)
         source.memory_status(&memory);
         formatted = String::FormatTo(buffer, MaximumFileSize,
                                      "MemTotal:\t{} kB\nMemFree:\t{} kB\nKernelHeap:\t{} kB\n"
-                                     "Tmp:\t{} kB\nCached:\t{} kB\n",
+                                     "Tmp:\t{} kB\nCached:\t{} kB\nShared:\t{} kB\n",
                                      memory.total_bytes / 1024, memory.free_bytes / 1024,
                                      memory.kernel_heap_bytes / 1024, memory.tmp_bytes / 1024,
-                                     memory.cached_bytes / 1024);
+                                     memory.cached_bytes / 1024, memory.shared_bytes / 1024);
         break;
     }
     case Kind::SystemStat:
@@ -302,13 +388,17 @@ bool Generate(const char* path, char* buffer, size_t* length)
         formatted = String::FormatTo(
             buffer, MaximumFileSize,
             "Name:\t{}\nState:\t{} ({})\nPid:\t{}\nPPid:\t{}\nPgid:\t{}\nPages:\t{}\n"
-            "PageLimit:\t{}\nOpenFiles:\t{}\nCpuTimeMs:\t{}\nLastCpu:\t{}\nStartTimeMs:\t{}\n"
+            "ObjectPages:\t{}\nPageLimit:\t{}\nOpenFiles:\t{}\nCpuTimeMs:\t{}\nLastCpu:\t{}"
+            "\nStartTimeMs:\t{}\n"
             "Threads:\t{}\n",
             status.name, status.state, StateName(status.state), status.process_id, status.parent_id,
-            status.group, status.pages, status.page_limit, status.open_files,
+            status.group, status.pages, status.object_pages, status.page_limit, status.open_files,
             status.cpu_milliseconds, status.last_cpu, status.start_milliseconds, status.threads);
         break;
     }
+    case Kind::ProcessMapsFile:
+        formatted = FormatMaps(process_id, buffer, MaximumMapsFileSize);
+        break;
     default:
         return false;
     }
@@ -335,6 +425,8 @@ size_t FileCapacity(const char* path)
         return MaximumPartitionsFileSize;
     case Kind::Mounts:
         return MaximumMountsFileSize;
+    case Kind::ProcessMapsFile:
+        return MaximumMapsFileSize;
     default:
         return MaximumFileSize;
     }
@@ -374,11 +466,12 @@ bool ReadDirectory(const char* path, uint32_t index, Filesystem::DirectoryEntry*
     const Kind kind = Classify(path, &process_id);
     if (kind == Kind::ProcessDirectory)
     {
-        if (index != 0)
+        if (index > 1)
         {
             return false;
         }
-        SetEntry(entry, StatusName, Kind::ProcessStatusFile, process_id);
+        SetEntry(entry, index == 0 ? StatusName : MapsName,
+                 index == 0 ? Kind::ProcessStatusFile : Kind::ProcessMapsFile, process_id);
         return true;
     }
     if (kind != Kind::Root)

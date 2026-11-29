@@ -50,6 +50,11 @@ int dup(int descriptor);
 int dup2(int descriptor, int target);
 // Offsets past the end of the file fail with EINVAL.
 off_t lseek(int descriptor, off_t offset, int whence);
+// Only for a memory object (memfd_create), whose size can be set once: length is rounded up to
+// pages, 0 leaves it empty, and a second call with another size is EINVAL. EFBIG above 256 MiB,
+// ENOMEM past the process's page limit or the system's share for such objects. Any other
+// descriptor, and a negative length, give EINVAL.
+int ftruncate(int descriptor, off_t length);
 // Removes a symbolic link itself, not what it points to.
 int unlink(const char* path);
 int rmdir(const char* path);

@@ -20,6 +20,7 @@ TOGGLES = (
     "EXCEPTION_TEST",
     "INTERRUPT_TEST",
     "MEMORY_TEST",
+    "IPC_TEST",
     "TIMER_TEST",
     "SCHEDULER_TEST",
     "USER_PREEMPTION_TEST",
@@ -65,6 +66,7 @@ WEIGHTS = {
     "PIXELS_TEST": 2,
     "COMPOSITOR_TEST": 3,
     "SCREEN_SIZE_TEST": 1,
+    "IPC_TEST": 2,
 }
 
 
@@ -240,6 +242,11 @@ CASES = [
         "aarch64",
         COMPOSITOR_TEST=ON,
         SCREEN="1920x1080",
+    ),
+    # Shared memory and local sockets: shmtest and unixtest in one boot.
+    *Both(113, "ipc", IPC_TEST=ON),
+    Case(
+        "115_x86_64_ipc_release", "x86_64", build_type="Release", IPC_TEST=ON
     ),
 ]
 

@@ -18,10 +18,10 @@ Approved by the owner on 2026-11-28. An item starts when the items it needs are 
 
 | # | Lane | Item | Branch | Needs | Plan | State |
 |---|---|---|---|---|---|---|
-| 1 | Main | M36 A to C | `feat/shared-memory` | baseline | `m36.md` | running |
+| 1 | Main | M36 A to C | `feat/shared-memory` | baseline | `m36.md` | done |
 | 2 | Second | M39 A1, B1, B2 | `feat/compositor` | baseline | `m39.md` | done |
 | 3 | Second | M35 D (`ramfb`) | `feat/ramfb` | 2 | `m35d.md` | done |
-| 4 | Main | M39 B3 to D1 | `feat/compositor-server` | 1, 2 | `m39.md` | waiting |
+| 4 | Main | M39 B3 to D1 | `feat/compositor-server` | 1, 2 | `m39.md` | running |
 | 5 | Second | M41 A1 to A4 | `feat/toolkit` | 3 | `m41.md` | running |
 | – | Main | **Stop: the owner's four decisions after M39 D1** | – | 4 | – | – |
 | 6 | Main | M40 | `feat/window-management` | 4, 5, the decisions; item 7's A5a and A5b merged before its A1d | `m40.md` | waiting |
@@ -41,11 +41,11 @@ M44 and later are queued when M43 is near its end.
 |---|---|---|---|
 | M35 A to C, screen and input | done | done | done, on `feat/gui` |
 | M35 D, `ramfb` for AArch64 | done (`M35-D.md`) | done | done, on `feat/gui` |
-| M36, shared memory and sockets | done | done | running |
+| M36, shared memory and sockets | done | done | done, on `feat/gui` |
 | M37, pixels and artwork | done | done | done, on `feat/gui`; T21 (the card at 1920x1080) open, possible on both targets now |
 | M38, boot splash | – | – | ready for a design; A3 after M35 D2 |
 | M39 A1, B1, B2, wire, scene, first pixels | done | done | done, on `feat/gui` |
-| M39 B3 to D1, server, clients, measurement | done | done | waiting: M36 |
+| M39 B3 to D1, server, clients, measurement | done | done | running |
 | M40, window management | done | done | waiting: M39, M41 A4 |
 | M41 A1 to A4, toolkit | done | done | running |
 | M41 A5, A6 | done | done | waiting: M39, M41 A4 |
@@ -94,6 +94,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 
 ## Log
 
+- 2026-11-29: M36 merged; M39 B3 to D1 started.
 - 2026-11-29: the owner answered M40's questions: `Super` drag stays; closing does not quit an app, Force Quit in the window menu (M40) and the dock (M42), apps may opt out; the window menu gets `Super+F5`; `Super+Space`, `Super+Shift+Space` and `Super+L` do not count for M40; queue items 6 and 7 get the needs above.
 - 2026-11-29: M40 designed and planned (`M40.md`, `m40.md`).
 - 2026-11-29: the owner decided M41 questions 1 and 2: toasts are an in-window control, the gallery gets a thirteenth section (table, icon grid, text area).

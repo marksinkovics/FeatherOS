@@ -1263,6 +1263,9 @@ void CheckVirtualFiles()
     Check(FileContains("/proc/self/status", "Name:\tlibctest\n") &&
               FileContains("/proc/self/status", expected),
           "/proc/self/status");
+    Check(FileContains("/proc/self/maps", " rwx image\n") &&
+              FileContains("/proc/self/maps", " rw- stack\n"),
+          "/proc/self/maps");
     Check(FileContains("/proc/meminfo", "MemTotal:\t"), "/proc/meminfo");
     snprintf(expected, sizeof(expected), "%d", getpid());
     bool listed = false;

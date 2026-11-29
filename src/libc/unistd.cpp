@@ -210,6 +210,12 @@ int dup2(int descriptor, int target)
                                                  FeatherOS::User::DuplicateExact));
 }
 
+int ftruncate(int descriptor, off_t length)
+{
+    return Check<int>(FeatherOS::User::Truncate(static_cast<uint64_t>(descriptor),
+                                                static_cast<uint64_t>(length)));
+}
+
 int featheros_fcntl(int descriptor, int command, intptr_t value)
 {
     // Every supported command takes an int, if anything.

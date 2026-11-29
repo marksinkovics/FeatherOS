@@ -6,6 +6,7 @@ from smoke.cases.exception import CpuException
 from smoke.cases.fonts import Fonts
 from smoke.cases.graphics import Graphics
 from smoke.cases.interrupt import Interrupt
+from smoke.cases.ipc import Ipc
 from smoke.cases.keyboard import Keyboard
 from smoke.cases.memory import Memory
 from smoke.cases.network import Network
@@ -46,6 +47,12 @@ SWITCHES = {
         "Expect the architecture-specific hardware interrupt test",
     ),
     "memory": (Memory, "Expect the physical and virtual memory tests to pass"),
+    "ipc": (
+        Ipc,
+        "Run shmtest (shared memory objects mapped by several processes, "
+        "faults, killed mappers, exit order and leaks) and unixtest (local "
+        "stream sockets)",
+    ),
     "timer": (Timer, "Expect the architecture-specific periodic timer test"),
     "scheduler": (Scheduler, "Expect cooperative task switching to pass"),
     "smp": (Smp, "Expect tasks to run concurrently on several CPUs"),

@@ -2,13 +2,14 @@
 #define FEATHEROS_FILESYSTEM_PROCFS_H
 
 #include "kernel/filesystem/filesystem.h"
+#include "kernel/memory/regions.h"
 
 #include <stddef.h>
 #include <stdint.h>
 
 // The generated files mounted at /proc: "meminfo", "stat", "mounts", "usb", "kmsg", and a directory
-// per process holding "status". Paths are relative to the mount ("" is the root). A file's text is
-// made when it is opened, so a reader sees one consistent snapshot.
+// per process holding "status" and "maps". Paths are relative to the mount ("" is the root). A
+// file's text is made when it is opened, so a reader sees one consistent snapshot.
 namespace FeatherOS::Procfs
 {
 
@@ -21,6 +22,10 @@ constexpr size_t MaximumPartitionsFileSize = 2048;
 // rest); its size is reported as 0 like Linux's.
 constexpr size_t MaximumMountsFileSize = 20 * 1024;
 constexpr uint32_t MaximumCpus = 16;
+// "maps" lists the image, the heap, every stack slot and every region: at most 2 + 16 + 256 lines
+// of 66 bytes; its size is reported as 0 like Linux's.
+constexpr uint32_t MaximumMapEntries = 2 + User::MaximumThreads + Memory::MaximumRegions;
+constexpr size_t MaximumMapsFileSize = 20 * 1024;
 
 struct ProcessStatus
 {
@@ -31,6 +36,8 @@ struct ProcessStatus
     uint64_t parent_id;
     uint64_t group;
     uint64_t pages;
+    // Frames of the memory objects the process sized; they count against page_limit separately.
+    uint64_t object_pages;
     uint64_t page_limit;
     uint64_t open_files;
     // Time spent running, on any CPU, the CPU it last ran on, and when it started, as uptime.
@@ -41,6 +48,27 @@ struct ProcessStatus
     uint32_t threads;
 };
 
+enum class MapKind : uint8_t
+{
+    Image,
+    Heap,
+    Stack,
+    Anonymous,
+    Object,
+};
+
+// A mapped range of a process, readable and, as the flags say, writable and executable.
+struct MapEntry
+{
+    uint64_t start;
+    uint64_t end;
+    // For an object, the length of its memory object.
+    uint64_t object_pages;
+    MapKind kind;
+    bool writable;
+    bool executable;
+};
+
 struct MemoryStatus
 {
     uint64_t total_bytes;
@@ -48,6 +76,8 @@ struct MemoryStatus
     uint64_t kernel_heap_bytes;
     uint64_t tmp_bytes;
     uint64_t cached_bytes;
+    // Frames of every memory object.
+    uint64_t shared_bytes;
 };
 
 struct SystemStatus
@@ -84,6 +114,10 @@ struct Source
     size_t (*kernel_log)(char* buffer, size_t capacity) = nullptr;
     // Writes /proc/partitions' lines, whole ones only; returns the text's length.
     size_t (*partitions)(char* buffer, size_t capacity) = nullptr;
+    // Writes the process's ranges in address order, at most `capacity` of them, and their number
+    // into *count; false when the process is gone.
+    bool (*process_maps)(uint64_t process_id, MapEntry* entries, uint32_t capacity,
+                         uint32_t* count) = nullptr;
 };
 
 void SetSource(const Source& source);

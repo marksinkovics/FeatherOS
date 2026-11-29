@@ -163,3 +163,10 @@ One row per committed step (used by the global `autopilot` skill since 2026-11-2
 | m35d-D2a | M35 D2a fw_cfg, ramfb, lookup, `screen=` | M35-D.md | sonnet (high) | 1 | 7/7 (T1-T5) | | 2.3M wtok: agents sonnet 2.3M; coord - |
 | m35d-D2b | M35 D2b screen, backend, boot | M35-D.md | sonnet (high) | 1 | 4/4 (T6) | | 2.6M wtok: agents sonnet 2.6M; coord - |
 | m35d-D2c | M35 D2c harness, cases, numbers, docs | M35-D.md | sonnet | 0 | 1/1 (T8) | | 652.3k wtok: agents haiku 190.1k, sonnet 462.2k; coord - |
+| m36-A1 | M36 A1 region list, mapping window, `/proc/<pid>/maps` | M36.md | sonnet (high) | 0 | 1/1 (T1) | | 2.0M wtok: agents sonnet 2.0M; coord - |
+| m36-A2 | M36 A2 anonymous `mmap` and `munmap` | M36.md | sonnet (high) | 1 | 2/2 (T3, T4, T5) | | 6.7M wtok: agents sonnet 6.7M; coord - |
+| m36-B1 | M36 B1 memory objects | M36.md | sonnet (high) | 1 | 4/4 (T6, T7) | | 4.4M wtok: agents sonnet 4.4M; coord - |
+| m36-B2 | M36 B2 shared mappings, exit order, `shmtest` | M36.md | sonnet (high) | 0 | 4/4 (T8, T9, T18) | | 4.5M wtok: agents sonnet 4.5M; coord - |
+| m36-C1 | M36 C1 local stream sockets, `socketpair`, `unixtest` | M36.md | sonnet (high) | 0 | 8/9 (T10-T12; I9 by smoke) | | 6.6M wtok: agents sonnet 6.6M; coord - |
+| m36-C2 | M36 C2 descriptor passing | M36.md | sonnet (high) | 1 | 4/4 (T13-T15) | | 9.6M wtok: agents sonnet 9.6M; coord - |
+| m36-C3 | M36 C3 matrix cases, docs | M36.md | sonnet | 0 | - | | 435.6k wtok: agents sonnet 435.6k; coord - |

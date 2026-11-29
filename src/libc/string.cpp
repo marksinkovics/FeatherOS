@@ -512,6 +512,9 @@ char* strerror(int error)
     case ENOTCONN:
         message = "Transport endpoint is not connected";
         break;
+    case ETOOMANYREFS:
+        message = "Too many references: cannot splice";
+        break;
     case ECONNREFUSED:
         message = "Connection refused";
         break;

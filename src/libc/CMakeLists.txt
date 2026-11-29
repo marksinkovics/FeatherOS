@@ -2,6 +2,8 @@ set(CMAKE_CXX_FLAGS "")
 
 add_library(featheros_c STATIC
     address_text.cpp
+    local_address.cpp
+    message_control.cpp
     arc4random.cpp
     ctype.cpp
     compiler_runtime.cpp
@@ -43,6 +45,7 @@ add_library(featheros_c STATIC
     signal.cpp
     socket.cpp
     math.cpp
+    mman.cpp
     mount.cpp
     disk.cpp
     spawn.cpp

@@ -4,7 +4,8 @@ from smoke.cases.shell.part import Part
 from smoke.script import Lines
 
 LIMITS_INPUT = (
-    b"memtest\nmemtest overflow\nmemtest exhaust\nmemtest exhaust\n"
+    b"memtest\nmemtest map\nmemtest object\nmemtest overflow\n"
+    b"memtest exhaust\nmemtest exhaust\n"
     b"sleep 1.1\nhardening\naslr\naslr\n"
     # Programs copied to the disk and /tmp run by PATH, by path and from the
     # working directory, under the same limits as those in /system.
@@ -20,6 +21,8 @@ LIMITS_INPUT = (
 )
 EXPECTED_LIMITS_OUTPUT = (
     "memtest: stack and heap ok",
+    "memtest: anonymous mappings ok,",
+    "memtest: memory objects ok,",
     # memtest overflow ends at the stack guard page with ExitStatusFault.
     "shell: program terminated by a CPU exception",
     "sleep: slept 1.1 s",

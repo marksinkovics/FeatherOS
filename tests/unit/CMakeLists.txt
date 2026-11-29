@@ -40,6 +40,7 @@ add_executable(featheros_unit_tests
     kernel/filesystem/mount_table_tests.cpp
     kernel/filesystem/path_tests.cpp
     kernel/filesystem/symbolic_link_tests.cpp
+    kernel/filesystem/pin_tests.cpp
     kernel/filesystem/pipe_tests.cpp
     kernel/filesystem/virtual_files_tests.cpp
     kernel/elf/elf_loader_tests.cpp
@@ -117,6 +118,7 @@ add_executable(featheros_unit_tests
     support/terminal_device.cpp
     kernel/input/keyboard_tests.cpp
     kernel/input/pointer_tests.cpp
+    kernel/ipc/local_socket_tests.cpp
     kernel/boot_options_tests.cpp
     kernel/display/display_tests.cpp
     kernel/display/ramfb_tests.cpp
@@ -130,7 +132,10 @@ add_executable(featheros_unit_tests
     kernel/memory/dma_tests.cpp
     kernel/memory/kernel_stack_tests.cpp
     kernel/memory/memory_map_tests.cpp
+    kernel/memory/memory_object_tests.cpp
+    kernel/memory/regions_tests.cpp
     kernel/memory/user_copy_tests.cpp
+    kernel/memory/user_mappings_tests.cpp
     kernel/process/calculator_tests.cpp
     kernel/process/command_line_tests.cpp
     kernel/process/dhcp_lease_tests.cpp
@@ -180,6 +185,8 @@ add_executable(featheros_unit_tests
     user/utf8_tests.cpp
     user/wickdeep_art_tests.cpp
     libc/address_text_tests.cpp
+    libc/local_address_tests.cpp
+    libc/message_control_tests.cpp
     libc/dns_message_tests.cpp
     libc/environment_table_tests.cpp
     libc/float_parse_tests.cpp
@@ -281,6 +288,8 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/network/tcp_connection.cpp"
     "${FEATHEROS_ROOT}/src/kernel/network/udp.cpp"
     "${FEATHEROS_ROOT}/src/libc/address_text.cpp"
+    "${FEATHEROS_ROOT}/src/libc/local_address.cpp"
+    "${FEATHEROS_ROOT}/src/libc/message_control.cpp"
     "${FEATHEROS_ROOT}/src/libc/big_integer.cpp"
     "${FEATHEROS_ROOT}/src/libc/dns_message.cpp"
     "${FEATHEROS_ROOT}/src/libc/environment_table.cpp"
@@ -366,8 +375,11 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/memory/dma.cpp"
     "${FEATHEROS_ROOT}/src/kernel/memory/kernel_stack.cpp"
     "${FEATHEROS_ROOT}/src/kernel/memory/memory_map.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/memory/memory_object.cpp"
     "${FEATHEROS_ROOT}/src/kernel/memory/page_allocator.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/memory/regions.cpp"
     "${FEATHEROS_ROOT}/src/kernel/memory/user_copy.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/memory/user_mappings.cpp"
     "${FEATHEROS_ROOT}/src/kernel/pci/msi.cpp"
     "${FEATHEROS_ROOT}/src/kernel/pci/pci.cpp"
     "${FEATHEROS_ROOT}/src/kernel/usb/descriptors.cpp"
@@ -398,6 +410,8 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/thread_local_storage.cpp"
     "${FEATHEROS_ROOT}/src/kernel/thread_stacks.cpp"
     "${FEATHEROS_ROOT}/src/kernel/files.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/ipc/local_socket.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/ipc/local_socket_calls.cpp"
     "${FEATHEROS_ROOT}/src/kernel/futex.cpp"
     "${FEATHEROS_ROOT}/src/kernel/pipe.cpp"
     "${FEATHEROS_ROOT}/src/kernel/poll.cpp"
@@ -434,6 +448,11 @@ set_source_files_properties(libcxx/algorithm_tests.cpp libcxx/array_span_tests.c
     libcxx/tuple_tests.cpp libcxx/type_traits_tests.cpp libcxx/utility_tests.cpp
     libcxx/variant_tests.cpp libcxx/vector_tests.cpp
     PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wshadow;-Werror")
+# process.h picks its address constants by architecture; the mapping code uses none of the ones
+# that differ.
+set_source_files_properties(kernel/memory/user_mappings_tests.cpp
+    "${FEATHEROS_ROOT}/src/kernel/memory/user_mappings.cpp"
+    PROPERTIES COMPILE_DEFINITIONS ARCH_x86_64)
 target_include_directories(featheros_unit_tests PRIVATE
     "${FEATHEROS_ROOT}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}"

@@ -87,6 +87,13 @@ enum class SyscallNumber : uint64_t
     DeviceControl = 73,    // (descriptor, request, argument) -> the request's result
     Eject = 74,            // (disk name) -> 0 once its mounts are gone, it is flushed and stopped
     ReadMonotonic = 75,    // () -> nanoseconds since the kernel's timer started, finer than a tick
+    MemoryMap = 76,        // (MemoryMapRequest*) -> address of the new mapping
+    MemoryUnmap = 77,      // (address, length) -> 0
+    MemoryObjectCreate = 78, // (flags) -> a descriptor for a new memory object of size 0
+    Truncate = 79,           // (descriptor, length) -> 0; sizes a memory object once
+    SocketPair = 80,         // (family, type with flags, pointer to two int32_t) -> 0
+    SendMessage = 81,        // (descriptor, SocketMessageHeader*, flags) -> bytes sent
+    ReceiveMessage = 82,     // (descriptor, SocketMessageHeader*, flags) -> bytes received
 };
 
 // Spawn flags. A child inherits every descriptor that is not close-on-exec, and joins its
@@ -199,6 +206,60 @@ struct ResourceLimits
     uint64_t current;
     uint64_t maximum;
 };
+// MemoryMap: an anonymous mapping of length bytes (1 up to the process's page limit, rounded up to
+// pages), zeroed and populated when it is made. The kernel picks the address in the mapping
+// window and ignores any hint; there is no MAP_FIXED. protection is MemoryProtectRead, alone or
+// with MemoryProtectWrite (SyscallErrorInvalidArgument for anything else, so never executable);
+// flags are exactly MemoryMapPrivate | MemoryMapAnonymous, with descriptor -1, reserved and offset
+// 0. SyscallErrorNoMemory when the page limit, the window, the frames or the process's 256
+// regions run out, and then nothing is mapped. The values are Linux's.
+// With flags exactly MemoryMapShared the mapping is of pages of a sized memory object: descriptor
+// names it, offset (a multiple of the page size) and the length rounded up to pages must lie inside
+// it (SyscallErrorInvalidArgument otherwise, also for an unsized object, for MemoryMapPrivate with
+// an object and for a negative or past-the-end offset), SyscallErrorNotMappable for any other kind
+// of descriptor and SyscallErrorBadDescriptor for none. protection is as for an anonymous mapping,
+// so a read-only mapping is not writable and none is executable. The pages are not charged to the
+// process; one call maps at most the page limit's worth. The mapping holds a reference to the
+// object, which ends at MemoryUnmap or when the process's last thread has ended.
+// MemoryUnmap: removes the mapped pages between address (page-aligned, in the window) and address
+// + length, rounded up to pages; pages that are not mapped are skipped, and a region it cuts in
+// the middle becomes two, so it can fail with SyscallErrorNoMemory when the process already has
+// 256 regions.
+// MemoryObjectCreate: a descriptor (Kind::Memory) for a memory object that has no frames yet.
+// flags is 0 or MemoryObjectCloseOnExec (Linux's MFD_CLOEXEC); anything else is
+// SyscallErrorInvalidArgument. Truncate sizes it once: length is rounded up to pages and, if
+// above 0, allocates and zeroes that many frames, charged to the caller as a count of its own
+// against its page limit (given back when the object is destroyed, not when the caller exits). A
+// later call with the same page count succeeds, any other is SyscallErrorInvalidArgument, and 0 on
+// an object that is still empty leaves it empty. SyscallErrorFileTooLarge above
+// MaximumObjectPages, SyscallErrorNoMemory for the caller's limit, the system cap of half the
+// frames, or frames that run out (and then nothing is allocated or charged),
+// SyscallErrorInvalidArgument for a negative length or a descriptor that is no memory object.
+// Reads, writes and seeks on the descriptor are SyscallErrorInvalidArgument; fstat reports a
+// regular file whose size is the page count in bytes.
+constexpr uint32_t MemoryObjectCloseOnExec = 1;
+constexpr uint64_t MaximumObjectPages = 65536;
+constexpr uint32_t MemoryProtectRead = 1;
+constexpr uint32_t MemoryProtectWrite = 2;
+constexpr uint32_t MemoryMapShared = 1;
+constexpr uint32_t MemoryMapPrivate = 2;
+constexpr uint32_t MemoryMapAnonymous = 0x20;
+struct MemoryMapRequest
+{
+    uint64_t length;
+    uint32_t protection;
+    uint32_t flags;
+    int32_t descriptor;
+    uint32_t reserved;
+    uint64_t offset;
+};
+static_assert(sizeof(MemoryMapRequest) == 32 && offsetof(MemoryMapRequest, length) == 0 &&
+                  offsetof(MemoryMapRequest, protection) == 8 &&
+                  offsetof(MemoryMapRequest, flags) == 12 &&
+                  offsetof(MemoryMapRequest, descriptor) == 16 &&
+                  offsetof(MemoryMapRequest, reserved) == 20 &&
+                  offsetof(MemoryMapRequest, offset) == 24,
+              "the kernel and the C library share MemoryMapRequest");
 // DeviceControl on /dev/fb0, the framebuffer of the caller's virtual console. GetInfo (argument:
 // a FramebufferInfo) works at any time; Acquire (argument 0) makes the open file the console's
 // owner, which then draws only through Present until Release or the last close of the file;
@@ -283,6 +344,7 @@ constexpr uint64_t DescriptorCloseOnExec = 1U << 0;
 // sockets are UDP, the default protocol 0, or ICMP. ICMP datagram sockets send echo requests and
 // receive the replies, like Linux's unprivileged ping sockets: the kernel sets each request's
 // identifier to the socket's port and computes its checksum.
+constexpr uint64_t SocketFamilyLocal = 1;
 constexpr uint64_t SocketFamilyIpv4 = 2;
 constexpr uint64_t SocketFamilyIpv6 = 10;
 constexpr uint64_t SocketStream = 1;
@@ -301,10 +363,18 @@ constexpr uint64_t SocketProtocolIcmpv6 = 58;
 // TCP connection's, or a UDP socket's from an ICMP message, which reading it clears; 0 for none.
 constexpr uint64_t SocketOptionReceiveTimeout = 1;
 constexpr uint64_t SocketOptionError = 2;
+// Local sockets only, read only: the ID of the process that made the peer (the one that called
+// SocketPair or Connect for a server-side connection, the listener's Listen for a client).
+constexpr uint64_t SocketOptionPeerProcess = 3;
 // SendTo flag, Linux's MSG_NOSIGNAL: a broken connection fails without raising SIGPIPE.
 constexpr uint64_t SocketMessageNoSignal = 0x4000;
 // SendTo and ReceiveFrom flag, Linux's MSG_DONTWAIT: this call is non-blocking.
 constexpr uint64_t SocketMessageDontWait = 0x40;
+// ReceiveMessage result_flags (Linux's MSG_CTRUNC): descriptors came with the bytes that the
+// array had no room for, or that the table could not take; they were closed.
+constexpr uint32_t SocketMessageControlTruncated = 8;
+// ReceiveMessage flag (Linux's MSG_CMSG_CLOEXEC): the installed descriptors are close-on-exec.
+constexpr uint64_t SocketMessageCloseOnExec = 0x40000000;
 // Listen keeps at most this many connections waiting for Accept; a larger backlog is cut down.
 constexpr uint64_t MaximumListenBacklog = 16;
 // ShutdownSocket's how: stop receiving, stop sending (TCP sends FIN), or both.
@@ -398,6 +468,51 @@ struct NetworkSettings
     uint32_t name_server_count;
     SocketAddress name_servers[MaximumNameServers];
 };
+
+// Local (AF_UNIX) stream sockets, whose names are abstract: name[0] must be 0, and the name is
+// the first `length` bytes, 1 to MaximumLocalNameLength, embedded zero bytes included. Bind,
+// Connect, Accept and SocketName take the family first and then the rest of the address by family;
+// a local socket's address is this struct, and the others' a SocketAddress. SocketName and Accept
+// store length 0 for a socket that has no name. A name that does not start with 0 (a file path),
+// an empty one or one over the maximum is SyscallErrorInvalidArgument.
+constexpr uint32_t MaximumLocalNameLength = 107;
+constexpr uint32_t LocalSocketBufferSize = 65536;
+constexpr uint32_t MaximumPassedDescriptors = 8;
+// Descriptors sent over local sockets and not yet received or dropped, in the whole system.
+constexpr uint32_t MaximumInFlightDescriptors = 4096;
+struct LocalSocketAddress
+{
+    uint16_t family;
+    uint16_t length;
+    char name[108];
+};
+static_assert(sizeof(LocalSocketAddress) == 112 && offsetof(LocalSocketAddress, family) == 0 &&
+                  offsetof(LocalSocketAddress, length) == 2 &&
+                  offsetof(LocalSocketAddress, name) == 4,
+              "the kernel and the C library share LocalSocketAddress");
+static_assert(offsetof(SocketAddress, family) == 0, "both addresses start with the family");
+
+// For SendMessage and ReceiveMessage: one buffer, and for a local socket up to
+// MaximumPassedDescriptors descriptors (an array of int32_t) that travel with the buffer's first
+// byte, as SCM_RIGHTS does. Sending, descriptor_count says how many descriptors the array holds
+// (more than the maximum, or any with length 0, is SyscallErrorInvalidArgument; any on an IP socket
+// too). Receiving, it is the array's capacity (cut to the maximum; 0 or no array means no room) and
+// is set to the number stored, and result_flags to SocketMessageControlTruncated if descriptors
+// were closed unreceived. The kernel copies the header in once and stores only the last two fields.
+struct SocketMessageHeader
+{
+    uint64_t buffer;
+    uint64_t length;
+    uint64_t descriptors;
+    uint32_t descriptor_count;
+    uint32_t result_flags;
+};
+static_assert(sizeof(SocketMessageHeader) == 32 && offsetof(SocketMessageHeader, buffer) == 0 &&
+                  offsetof(SocketMessageHeader, length) == 8 &&
+                  offsetof(SocketMessageHeader, descriptors) == 16 &&
+                  offsetof(SocketMessageHeader, descriptor_count) == 24 &&
+                  offsetof(SocketMessageHeader, result_flags) == 28,
+              "the kernel and the C library share SocketMessageHeader");
 
 // For SendTo and ReceiveFrom; address points to a SocketAddress. SendTo needs one, and ReceiveFrom
 // stores the sender there unless it is 0.
@@ -577,6 +692,11 @@ constexpr uint64_t SyscallErrorFileTooLarge = UINT64_MAX - 51;
 // More disk files open in the system than the kernel tracks (as ENFILE); a process at its own
 // descriptor limit gets SyscallErrorTooManyOpenFiles.
 constexpr uint64_t SyscallErrorTooManyFilesInSystem = UINT64_MAX - 52;
+// MemoryMap with MemoryMapShared on a descriptor that is not a memory object (ENODEV).
+constexpr uint64_t SyscallErrorNotMappable = UINT64_MAX - 53;
+// SendMessage with descriptors while MaximumInFlightDescriptors are already queued in the system
+// (as Linux's ETOOMANYREFS).
+constexpr uint64_t SyscallErrorTooManyReferences = UINT64_MAX - 54;
 
 constexpr bool IsSyscallError(uint64_t value)
 {

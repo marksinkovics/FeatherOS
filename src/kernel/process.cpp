@@ -13,9 +13,12 @@
 #include "kernel/filesystem/tmpfs.h"
 #include "kernel/filesystem/vfs.h"
 #include "kernel/framebuffer/graphics_mode.h"
+#include "kernel/ipc/local_socket_calls.h"
 #include "kernel/memory/heap.h"
+#include "kernel/memory/memory_object.h"
 #include "kernel/memory/page_allocator.h"
 #include "kernel/memory/user_copy.h"
+#include "kernel/memory/user_mappings.h"
 #include "kernel/network/settings.h"
 #include "kernel/panic.h"
 #include "kernel/poll.h"
@@ -227,6 +230,18 @@ bool MapUserSegment(void* context, uint64_t virtual_address, uint64_t memory_siz
     {
         program->heap_start = page_end;
     }
+    if (program->image_end == 0 || (virtual_address & ~(page_size - 1)) < program->image_start)
+    {
+        program->image_start = virtual_address & ~(page_size - 1);
+    }
+    if (page_end > program->image_end)
+    {
+        program->image_end = page_end;
+    }
+    program->image_writable =
+        program->image_writable || (segment_flags & ELF::SegmentFlagWrite) != 0;
+    program->image_executable =
+        program->image_executable || (segment_flags & ELF::SegmentFlagExecute) != 0;
     return true;
 }
 
@@ -416,14 +431,17 @@ bool SetUpThreadArea(UserProgram* program, uint64_t slot_top, uint64_t* thread_p
 }
 
 // An image page in a thread's stack region would be taken for stack, written by the thread's TLS
-// setup, and unmapped when the thread is joined.
-bool ImageOverlapsStacks(const ELF::Image& image, const UserLayout& layout)
+// setup, and unmapped when the thread is joined. One in the mapping window would collide with a
+// mapping.
+bool ImageOverlapsReserved(const ELF::Image& image, const UserLayout& layout)
 {
     const uint64_t load_bias = image.position_independent ? layout.image_base : 0;
     for (uint16_t index = 0; index < image.load_segment_count; ++index)
     {
         const ELF::LoadSegment& segment = image.segments[index];
         if (segment.virtual_address > UINT64_MAX - load_bias ||
+            (segment.virtual_address + load_bias < MapWindowBase + MapWindowSize &&
+             segment.virtual_address + load_bias + segment.memory_size > MapWindowBase) ||
             ThreadStacks::Overlaps(layout.stack_top, UserStackRegionPages, User::MaximumThreads,
                                    layout.arguments_address + Memory::PageSize - layout.stack_top,
                                    segment.virtual_address + load_bias, segment.memory_size))
@@ -524,7 +542,8 @@ bool MapProgramPages(const ELF::Image& image, const ELF::Source& source,
 #else
     program->stack_pointer = stack_start;
 #endif
-    program->heap_start += program->layout.heap_offset * Memory::PageSize;
+    program->heap_start = Memory::HeapStartOutsideWindow(
+        program->heap_start + program->layout.heap_offset * Memory::PageSize);
     program->heap_break = program->heap_start;
     program->argument_pointer = program->layout.arguments_address;
     return true;
@@ -532,6 +551,17 @@ bool MapProgramPages(const ELF::Image& image, const ELF::Source& source,
 
 void ReleaseUserProgram(UserProgram* program)
 {
+    // DestroyAddressSpace frees every leaf frame it finds, so an object's must be gone (I3).
+    if (Memory::HoldsObjectMappings(*program))
+    {
+        Panic("A process ended with a memory object still mapped");
+    }
+    Memory::MappedRegion* regions;
+    {
+        Sync::SpinLockGuard guard(program->memory_lock);
+        regions = program->regions.Detach();
+    }
+    Memory::RegionList::FreeArray(regions);
     if (program->address_space.root_physical_address != 0 &&
         !Memory::DestroyAddressSpace(&program->address_space))
     {
@@ -1346,10 +1376,12 @@ uint64_t ExtendHeapSyscall(void* context, uint64_t increment)
     }
     Sync::SpinLockGuard guard(program.memory_lock);
     const uint64_t previous_break = program.heap_break;
-    // The heap may grow up to, but never into, the lowest thread stack slot's guard page.
+    // The heap may grow up to, but never into, the lowest thread stack slot's guard page or the
+    // mapping window above it.
     const uint64_t stack_region_base =
         ThreadStacks::Bottom(program.layout.stack_top, UserStackRegionPages, User::MaximumThreads);
-    if (previous_break > stack_region_base || increment > stack_region_base - previous_break)
+    const uint64_t heap_limit = Memory::HeapCeiling(program.heap_start, stack_region_base);
+    if (previous_break > heap_limit || increment > heap_limit - previous_break)
     {
         return User::SyscallErrorInvalidArgument;
     }
@@ -1389,6 +1421,64 @@ uint64_t ExtendHeapSyscall(void* context, uint64_t increment)
     }
     program.heap_break = new_break;
     return previous_break;
+}
+
+uint64_t MemoryMapSyscall(void* context, uint64_t request_address)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    User::MemoryMapRequest request;
+    if (!CopyFromUser(*process, request_address, &request, sizeof(request)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    constexpr uint32_t Rights = User::MemoryProtectRead | User::MemoryProtectWrite;
+    const bool anonymous = request.flags == (User::MemoryMapPrivate | User::MemoryMapAnonymous);
+    const bool shared = request.flags == User::MemoryMapShared;
+    if (request.length == 0 || request.reserved != 0 || (request.protection & ~Rights) != 0 ||
+        (request.protection & User::MemoryProtectRead) == 0 || !(anonymous || shared) ||
+        (anonymous && (request.descriptor != -1 || request.offset != 0)) ||
+        (shared && request.offset % Memory::PageSize != 0))
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    const uint64_t pages =
+        request.length / Memory::PageSize + (request.length % Memory::PageSize != 0 ? 1 : 0);
+    const Memory::PageFlags protection = (request.protection & User::MemoryProtectWrite) != 0
+                                             ? Memory::PageFlags::Read | Memory::PageFlags::Write
+                                             : Memory::PageFlags::Read;
+    if (anonymous)
+    {
+        return Memory::MapAnonymous(process->program, pages, protection);
+    }
+    Memory::Object* object = nullptr;
+    const uint64_t found =
+        request.descriptor < 0
+            ? User::SyscallErrorBadDescriptor
+            : Files::FindMemoryObject(&process->files, request.descriptor, &object);
+    if (found != 0)
+    {
+        return found == User::SyscallErrorNoDevice ? User::SyscallErrorNotMappable : found;
+    }
+    const uint64_t result = Memory::MapObject(process->program, object,
+                                              request.offset / Memory::PageSize, pages, protection);
+    Memory::ReleaseObject(object);
+    return result;
+}
+
+uint64_t MemoryUnmapSyscall(void* context, uint64_t address, uint64_t length)
+{
+    return Memory::Unmap(static_cast<ProcessRecord*>(context)->program, address, length);
+}
+
+uint64_t MemoryObjectCreateSyscall(void* context, uint64_t flags)
+{
+    return Files::CreateMemoryObject(&static_cast<ProcessRecord*>(context)->files, flags);
+}
+
+uint64_t TruncateSyscall(void* context, uint64_t descriptor, uint64_t length)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    return Files::Truncate(&process->files, descriptor, length, process->id);
 }
 
 uint64_t SleepSyscall(void*, uint64_t milliseconds)
@@ -1496,6 +1586,21 @@ uint64_t ReadTerminal(ProcessRecord* process, Terminals::Terminal* terminal, uin
         return count;
     }
     return CopyToUser(*process, buffer, bytes, count) ? count : User::SyscallErrorBadAddress;
+}
+
+void RaisePipeSignal()
+{
+    Signals::Send(&CallerContext()->signals, User::SignalPipe);
+}
+
+LocalSockets::Calls::Caller LocalCaller(ProcessRecord* process)
+{
+    return {&process->files, CopyTarget(*process), process->id, CallerInterrupted, RaisePipeSignal};
+}
+
+bool IsLocalSocket(ProcessRecord* process, uint64_t descriptor)
+{
+    return Files::KindOf(&process->files, descriptor) == Files::Kind::LocalSocket;
 }
 
 // A datagram goes out whole; a stream is sent piece by piece.
@@ -1668,6 +1773,10 @@ uint64_t ReadSyscall(void* context, uint64_t descriptor, uint64_t buffer, uint64
     {
         return User::SyscallErrorBadDescriptor;
     }
+    if (kind == Files::Kind::Memory)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
     if (kind == Files::Kind::Framebuffer)
     {
         return ReadFramebufferEvents(process, descriptor, buffer, length);
@@ -1682,6 +1791,10 @@ uint64_t ReadSyscall(void* context, uint64_t descriptor, uint64_t buffer, uint64
             return found;
         }
         return length == 0 ? 0 : ReadTerminal(process, terminal, buffer, length);
+    }
+    if (kind == Files::Kind::LocalSocket)
+    {
+        return LocalSockets::Calls::Read(LocalCaller(process), descriptor, buffer, length);
     }
     if (kind == Files::Kind::Socket)
     {
@@ -1749,9 +1862,13 @@ uint64_t WriteSyscall(void* context, uint64_t descriptor, uint64_t buffer, uint6
     {
         return User::SyscallErrorBadDescriptor;
     }
-    if (kind == Files::Kind::Framebuffer)
+    if (kind == Files::Kind::Framebuffer || kind == Files::Kind::Memory)
     {
         return User::SyscallErrorInvalidArgument;
+    }
+    if (kind == Files::Kind::LocalSocket)
+    {
+        return LocalSockets::Calls::Write(LocalCaller(process), descriptor, buffer, length);
     }
     if (kind == Files::Kind::Socket)
     {
@@ -2536,8 +2653,18 @@ uint64_t PipeSyscall(void* context, uint64_t descriptors, uint64_t flags)
 
 uint64_t SocketSyscall(void* context, uint64_t family, uint64_t type, uint64_t protocol)
 {
-    return Files::CreateSocket(&static_cast<ProcessRecord*>(context)->files, family, type,
-                               protocol);
+    auto* process = static_cast<ProcessRecord*>(context);
+    if (family == User::SocketFamilyLocal)
+    {
+        return LocalSockets::Calls::CreateSocket(LocalCaller(process), type, protocol);
+    }
+    return Files::CreateSocket(&process->files, family, type, protocol);
+}
+
+uint64_t SocketPairSyscall(void* context, uint64_t family, uint64_t type, uint64_t descriptors)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    return LocalSockets::Calls::CreatePair(LocalCaller(process), family, type, descriptors);
 }
 
 uint64_t CopySocketAddressFromUser(const ProcessRecord& process, uint64_t address,
@@ -2555,6 +2682,10 @@ uint64_t CopySocketAddressFromUser(const ProcessRecord& process, uint64_t addres
 uint64_t BindSyscall(void* context, uint64_t descriptor, uint64_t address)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::Bind(LocalCaller(process), descriptor, address);
+    }
     Files::FileHold hold;
     uint64_t result = Files::FindSocket(&process->files, descriptor, &hold);
     Network::Sockets::Endpoint local;
@@ -2565,21 +2696,10 @@ uint64_t BindSyscall(void* context, uint64_t descriptor, uint64_t address)
     return User::IsSyscallError(result) ? result : Network::Sockets::Bind(hold.Socket(), local);
 }
 
-uint64_t SendToSyscall(void* context, uint64_t descriptor, uint64_t message, uint64_t flags)
+// The IP path of SendTo and SendMessage, after the descriptor and the request are known.
+uint64_t SendIpMessage(ProcessRecord* process, const Files::FileHold& hold, bool nonblocking,
+                       const User::SocketMessage& request, uint64_t flags)
 {
-    auto* process = static_cast<ProcessRecord*>(context);
-    Files::FileHold hold;
-    bool nonblocking = false;
-    const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold, &nonblocking);
-    if (User::IsSyscallError(found))
-    {
-        return found;
-    }
-    User::SocketMessage request;
-    if (!CopyFromUser(*process, message, &request, sizeof(request)))
-    {
-        return User::SyscallErrorBadAddress;
-    }
     if ((flags & ~(User::SocketMessageNoSignal | User::SocketMessageDontWait)) != 0)
     {
         return User::SyscallErrorInvalidArgument;
@@ -2599,9 +2719,63 @@ uint64_t SendToSyscall(void* context, uint64_t descriptor, uint64_t message, uin
                           nonblocking || (flags & User::SocketMessageDontWait) != 0);
 }
 
+uint64_t SendToSyscall(void* context, uint64_t descriptor, uint64_t message, uint64_t flags)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::SendTo(LocalCaller(process), descriptor, message, flags);
+    }
+    Files::FileHold hold;
+    bool nonblocking = false;
+    const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold, &nonblocking);
+    if (User::IsSyscallError(found))
+    {
+        return found;
+    }
+    User::SocketMessage request;
+    if (!CopyFromUser(*process, message, &request, sizeof(request)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    return SendIpMessage(process, hold, nonblocking, request, flags);
+}
+
+// An IP socket takes one buffer and no descriptors, and sends it as SendTo does without an
+// address.
+uint64_t SendMessageSyscall(void* context, uint64_t descriptor, uint64_t message, uint64_t flags)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::SendMessage(LocalCaller(process), descriptor, message, flags);
+    }
+    Files::FileHold hold;
+    bool nonblocking = false;
+    const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold, &nonblocking);
+    if (User::IsSyscallError(found))
+    {
+        return found;
+    }
+    User::SocketMessageHeader header;
+    if (!CopyFromUser(*process, message, &header, sizeof(header)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    if (header.descriptor_count != 0)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    return SendIpMessage(process, hold, nonblocking, {header.buffer, header.length, 0}, flags);
+}
+
 uint64_t ReceiveFromSyscall(void* context, uint64_t descriptor, uint64_t message, uint64_t flags)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::ReceiveFrom(LocalCaller(process), descriptor, message, flags);
+    }
     Files::FileHold hold;
     bool nonblocking = false;
     const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold, &nonblocking);
@@ -2623,9 +2797,55 @@ uint64_t ReceiveFromSyscall(void* context, uint64_t descriptor, uint64_t message
                              nonblocking || (flags & User::SocketMessageDontWait) != 0);
 }
 
+// An IP socket receives as ReceiveFrom does without an address, and reports no descriptors.
+uint64_t ReceiveMessageSyscall(void* context, uint64_t descriptor, uint64_t message, uint64_t flags)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::ReceiveMessage(LocalCaller(process), descriptor, message,
+                                                   flags);
+    }
+    Files::FileHold hold;
+    bool nonblocking = false;
+    const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold, &nonblocking);
+    if (User::IsSyscallError(found))
+    {
+        return found;
+    }
+    User::SocketMessageHeader header;
+    if (!CopyFromUser(*process, message, &header, sizeof(header)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    constexpr uint64_t Tail = offsetof(User::SocketMessageHeader, descriptor_count);
+    const uint32_t outcome[2] = {0, 0};
+    if ((flags & ~User::SocketMessageDontWait) != 0)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    if (!UserRangeWritable(*process, message + Tail, sizeof(outcome)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    const uint64_t received =
+        ReceiveSocketData(process, hold.Socket(), header.buffer, header.length, 0,
+                          nonblocking || (flags & User::SocketMessageDontWait) != 0);
+    if (!User::IsSyscallError(received) &&
+        !CopyToUser(*process, message + Tail, outcome, sizeof(outcome)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    return received;
+}
+
 uint64_t ConnectSyscall(void* context, uint64_t descriptor, uint64_t address)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::Connect(LocalCaller(process), descriptor, address);
+    }
     Files::FileHold hold;
     bool nonblocking = false;
     uint64_t result = Files::FindSocket(&process->files, descriptor, &hold, &nonblocking);
@@ -2642,6 +2862,10 @@ uint64_t ConnectSyscall(void* context, uint64_t descriptor, uint64_t address)
 uint64_t ListenSyscall(void* context, uint64_t descriptor, uint64_t backlog)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::Listen(LocalCaller(process), descriptor, backlog);
+    }
     Files::FileHold hold;
     const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold);
     return User::IsSyscallError(found) ? found : Network::Sockets::Listen(hold.Socket(), backlog);
@@ -2650,6 +2874,10 @@ uint64_t ListenSyscall(void* context, uint64_t descriptor, uint64_t backlog)
 uint64_t AcceptSyscall(void* context, uint64_t descriptor, uint64_t address, uint64_t flags)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::Accept(LocalCaller(process), descriptor, address, flags);
+    }
     Files::FileHold hold;
     bool nonblocking = false;
     const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold, &nonblocking);
@@ -2690,6 +2918,10 @@ uint64_t AcceptSyscall(void* context, uint64_t descriptor, uint64_t address, uin
 uint64_t ShutdownSocketSyscall(void* context, uint64_t descriptor, uint64_t how)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::Shutdown(LocalCaller(process), descriptor, how);
+    }
     Files::FileHold hold;
     const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold);
     return User::IsSyscallError(found) ? found : Network::Sockets::Shutdown(hold.Socket(), how);
@@ -2698,6 +2930,10 @@ uint64_t ShutdownSocketSyscall(void* context, uint64_t descriptor, uint64_t how)
 uint64_t SocketNameSyscall(void* context, uint64_t descriptor, uint64_t address, uint64_t peer)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::SocketName(LocalCaller(process), descriptor, address, peer);
+    }
     Files::FileHold hold;
     const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold);
     if (User::IsSyscallError(found))
@@ -2844,6 +3080,10 @@ uint64_t PollSyscall(void* context, uint64_t descriptors, uint64_t count, uint64
 uint64_t SetSocketOptionSyscall(void* context, uint64_t descriptor, uint64_t option, uint64_t value)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::SetOption(LocalCaller(process), descriptor, option, value);
+    }
     Files::FileHold hold;
     const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold);
     if (User::IsSyscallError(found))
@@ -2860,6 +3100,10 @@ uint64_t SetSocketOptionSyscall(void* context, uint64_t descriptor, uint64_t opt
 uint64_t GetSocketOptionSyscall(void* context, uint64_t descriptor, uint64_t option, uint64_t value)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::GetOption(LocalCaller(process), descriptor, option, value);
+    }
     Files::FileHold hold;
     const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold);
     if (User::IsSyscallError(found))
@@ -3544,6 +3788,13 @@ constexpr Syscall::Handlers ProcessSyscallHandlers = {
     .device_control = DeviceControlSyscall,
     .eject = EjectSyscall,
     .read_monotonic = ReadMonotonicSyscall,
+    .memory_map = MemoryMapSyscall,
+    .memory_unmap = MemoryUnmapSyscall,
+    .memory_object_create = MemoryObjectCreateSyscall,
+    .truncate = TruncateSyscall,
+    .socket_pair = SocketPairSyscall,
+    .send_message = SendMessageSyscall,
+    .receive_message = ReceiveMessageSyscall,
 };
 
 // Children never outlive their parent: an exiting process stops and reaps any still running.
@@ -3557,6 +3808,7 @@ uint64_t RunProcess(void* context)
         ExitProcess(process, main_status);
     }
     WaitForThreads(process);
+    Memory::ReleaseMappings(process->program);
     uint64_t exit_status;
     {
         // A signal from another process may be ending this one at the same time.
@@ -3699,12 +3951,64 @@ bool DescribeProcess(uint64_t process_id, Procfs::ProcessStatus* status)
     {
         Sync::SpinLockGuard memory_guard(process->program.memory_lock);
         status->pages = process->program.mapped_page_count;
+        status->object_pages = process->program.object_pages;
     }
     status->page_limit = process->program.page_limit;
     status->open_files = Files::CountOpenLocked(&process->files);
     status->cpu_milliseconds = TicksToMilliseconds(run_ticks);
     status->last_cpu = last_cpu;
     status->start_milliseconds = TicksToMilliseconds(process->start_tick);
+    return true;
+}
+
+// The image, the heap, the regions and the stacks in use, from low to high addresses.
+bool DescribeMaps(uint64_t process_id, Procfs::MapEntry* entries, uint32_t capacity,
+                  uint32_t* count)
+{
+    Sync::SpinLockGuard guard(process_lock);
+    ProcessRecord* process = FindProcessLocked(process_id);
+    if (process == nullptr)
+    {
+        return false;
+    }
+    UserProgram& program = process->program;
+    Sync::SpinLockGuard memory_guard(program.memory_lock);
+    uint32_t used = 0;
+    const auto add = [&](uint64_t start, uint64_t end, Procfs::MapKind kind, bool writable,
+                         bool executable, uint64_t object_pages)
+    {
+        if (used < capacity && start < end)
+        {
+            entries[used++] = {start, end, object_pages, kind, writable, executable};
+        }
+    };
+    add(program.image_start, program.image_end, Procfs::MapKind::Image, program.image_writable,
+        program.image_executable, 0);
+    const uint64_t heap_end = (program.heap_break + Memory::PageSize - 1) & ~(Memory::PageSize - 1);
+    add(program.heap_start, heap_end, Procfs::MapKind::Heap, true, false, 0);
+    for (uint32_t index = 0; index < program.regions.Count(); ++index)
+    {
+        const Memory::MappedRegion& region = program.regions.At(index);
+        const bool object = region.kind == Memory::RegionKind::Object;
+        add(region.start, region.start + region.pages * Memory::PageSize,
+            object ? Procfs::MapKind::Object : Procfs::MapKind::Anonymous,
+            (static_cast<uint8_t>(region.protection) &
+             static_cast<uint8_t>(Memory::PageFlags::Write)) != 0,
+            (static_cast<uint8_t>(region.protection) &
+             static_cast<uint8_t>(Memory::PageFlags::Execute)) != 0,
+            object ? Memory::ObjectPages(region.object) : 0);
+    }
+    for (uint32_t slot = User::MaximumThreads; slot-- > 0;)
+    {
+        if ((program.stack_slots & (1U << slot)) != 0)
+        {
+            const uint64_t top =
+                ThreadStacks::Top(program.layout.stack_top, UserStackRegionPages, slot);
+            add(top - (UserStackRegionPages - 1) * Memory::PageSize, top, Procfs::MapKind::Stack,
+                true, false, 0);
+        }
+    }
+    *count = used;
     return true;
 }
 
@@ -3723,10 +4027,46 @@ void DescribeSystem(Procfs::SystemStatus* status)
     }
 }
 
+// Owners of memory objects are named by process ID, which next_process_id only raises, so a
+// process that was reaped is not found and a new one never takes its place. Memory::SizeObject
+// calls them with no lock of its own held; they take process_lock and then memory_lock, their usual
+// order.
+bool ChargeObjectPages(uint64_t owner, uint64_t pages)
+{
+    Sync::SpinLockGuard guard(process_lock);
+    ProcessRecord* process = FindProcessLocked(owner);
+    if (process == nullptr)
+    {
+        return false;
+    }
+    UserProgram& program = process->program;
+    Sync::SpinLockGuard memory_guard(program.memory_lock);
+    if (pages > program.page_limit || program.object_pages + pages > program.page_limit)
+    {
+        return false;
+    }
+    program.object_pages += static_cast<uint32_t>(pages);
+    return true;
+}
+
+void UnchargeObjectPages(uint64_t owner, uint64_t pages)
+{
+    Sync::SpinLockGuard guard(process_lock);
+    ProcessRecord* process = FindProcessLocked(owner);
+    if (process == nullptr)
+    {
+        return;
+    }
+    UserProgram& program = process->program;
+    Sync::SpinLockGuard memory_guard(program.memory_lock);
+    program.object_pages -= static_cast<uint32_t>(pages);
+}
+
 void DescribeMemory(Procfs::MemoryStatus* status)
 {
     Memory::PageAllocatorStats stats = {};
     Memory::GetPageAllocatorStats(&stats);
+    status->shared_bytes = Memory::SharedObjectPages() * Memory::PageSize;
     status->total_bytes = stats.total_frames * Memory::PageSize;
     status->free_bytes = stats.free_frames * Memory::PageSize;
     status->kernel_heap_bytes = Memory::HeapMappedBytes();
@@ -3738,7 +4078,7 @@ void DescribeMemory(Procfs::MemoryStatus* status)
 
 UserLayout DefaultUserLayout()
 {
-    return {DefaultImageBase, UserStackTop, ArgumentsAddress, 0};
+    return {DefaultImageBase, UserStackTop, ArgumentsAddress, 0, MapWindowBase};
 }
 
 UserLayout RandomUserLayout()
@@ -3751,16 +4091,18 @@ UserLayout RandomUserLayout()
         RandomStackWindowBase + (StackPages + Random::Next() % SlotCount) * Memory::PageSize;
     const uint64_t image_base =
         RandomImageWindowBase + (Random::Next() % RandomImageWindowPages) * Memory::PageSize;
-    return {image_base, stack_top, stack_top + Memory::PageSize,
-            Random::Next() % RandomHeapOffsetPages};
+    const uint64_t heap_offset = Random::Next() % RandomHeapOffsetPages;
+    const uint64_t map_base = MapWindowBase + (Random::Next() % MapRandomPages) * Memory::PageSize;
+    return {image_base, stack_top, stack_top + Memory::PageSize, heap_offset, map_base};
 }
 
 void Initialize(uint64_t offset)
 {
     Procfs::SetSource({ProcessAt, DescribeProcess, DescribeMemory, DescribeSystem,
                        VFS::DescribeMount, Usb::FormatDevices, KernelLog::Snapshot,
-                       Storage::FormatPartitions});
+                       Storage::FormatPartitions, DescribeMaps});
     Terminals::SetProcessHooks({InterruptGroup, CallerInterrupted, SignalGroup, HangUpSession});
+    Memory::SetObjectOwnerHooks({ChargeObjectPages, UnchargeObjectPages});
     hhdm_offset = offset;
     Sync::SpinLockGuard guard(process_lock);
     process_list = nullptr;
@@ -3776,6 +4118,7 @@ void InitializeUserProgram(UserProgram* program) NO_THREAD_SAFETY_ANALYSIS
 {
     program->address_space.root_physical_address = 0;
     program->mapped_page_count = 0;
+    program->object_pages = 0;
     program->page_limit = DefaultProcessPageLimit;
     program->stack_slots = 1;
     program->tls_template = 0;
@@ -3787,6 +4130,12 @@ void InitializeUserProgram(UserProgram* program) NO_THREAD_SAFETY_ANALYSIS
     program->argument_pointer = 0;
     program->heap_start = 0;
     program->heap_break = 0;
+    program->image_start = 0;
+    program->image_end = 0;
+    program->image_writable = false;
+    program->image_executable = false;
+    program->regions = {};
+    program->unflushed_unmaps = 0;
     program->layout = DefaultUserLayout();
     program->execution_context.address_space_root_physical_address = 0;
     program->execution_context.kernel_stack_pointer = 0;
@@ -3955,7 +4304,8 @@ SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId p
     }
     const ELF::Source source = {&file, ReadProgramFile};
     ELF::Image image;
-    if (!ELF::Parse(source, file.Size(), UserMachine, &image) || ImageOverlapsStacks(image, layout))
+    if (!ELF::Parse(source, file.Size(), UserMachine, &image) ||
+        ImageOverlapsReserved(image, layout))
     {
         return SpawnStatus::InvalidExecutable;
     }

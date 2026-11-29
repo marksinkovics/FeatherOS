@@ -930,7 +930,8 @@ int main(int argc, char** argv)
         if (strcmp(command, "help") == 0)
         {
             puts("Commands: calc [expression], date, echo <words...>, fanout <n>, "
-                 "aslr, hardening, memtest [overflow|exhaust], primes <workers> [limit], "
+                 "aslr, hardening, memtest [overflow|exhaust|map|object], shmtest <check>, "
+                 "unixtest <check>, primes <workers> [limit], "
                  "sleep <seconds>, threads <threads> [limit], upper, uptime, filetest, fptest, "
                  "libctest, cxxtest, ls, cat <file>, write [-a] "
                  "<file> <text>, "

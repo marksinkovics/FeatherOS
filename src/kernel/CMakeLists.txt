@@ -67,7 +67,10 @@ set(SRC
     ${SRCROOT}/memory/device_memory.cpp
     ${SRCROOT}/memory/dma.cpp
     ${SRCROOT}/memory/page_allocator.cpp
+    ${SRCROOT}/memory/memory_object.cpp
+    ${SRCROOT}/memory/regions.cpp
     ${SRCROOT}/memory/user_copy.cpp
+    ${SRCROOT}/memory/user_mappings.cpp
     ${SRCROOT}/memory/virtual_memory.cpp
     ${SRCROOT}/panic.cpp
     ${SRCROOT}/pci/msi.cpp
@@ -103,6 +106,8 @@ set(SRC
     ${SRCROOT}/terminal/pseudo_terminal.cpp
     ${SRCROOT}/terminal/terminal.cpp
     ${SRCROOT}/files.cpp
+    ${SRCROOT}/ipc/local_socket.cpp
+    ${SRCROOT}/ipc/local_socket_calls.cpp
     ${SRCROOT}/futex.cpp
     ${SRCROOT}/pipe.cpp
     ${SRCROOT}/poll.cpp

@@ -2,6 +2,8 @@
 #define FEATHEROS_PROCESS_H
 
 #include "kernel/elf/elf_loader.h"
+#include "kernel/memory/page_allocator.h"
+#include "kernel/memory/regions.h"
 #include "kernel/memory/virtual_memory.h"
 #include "kernel/signals.h"
 #include "kernel/sync/spinlock.h"
@@ -42,12 +44,24 @@ constexpr uint64_t RandomHeapOffsetPages = 1ULL << 16;
 constexpr uint64_t RandomImageWindowBase = 0x0000100000000000;
 constexpr uint64_t RandomImageWindowPages = 1ULL << 28;
 
+// Mappings live in their own window, above the image window and below the stack windows. A
+// random layout starts a process's first mapping at a random page below MapRandomPages.
+constexpr uint64_t MapWindowBase = 0x0000200000000000;
+constexpr uint64_t MapWindowSize = 1ULL << 37;
+constexpr uint64_t MapRandomPages = 1ULL << 24;
+static_assert(MapRandomPages * Memory::PageSize < MapWindowSize);
+static_assert(RandomImageWindowBase + RandomImageWindowPages * Memory::PageSize <= MapWindowBase);
+static_assert(MapWindowBase + MapWindowSize <= RandomStackWindowBase);
+static_assert(DefaultImageBase + (1ULL << 32) <= MapWindowBase ||
+              MapWindowBase + MapWindowSize <= DefaultImageBase);
+
 struct UserLayout
 {
     uint64_t image_base;
     uint64_t stack_top;
     uint64_t arguments_address;
     uint64_t heap_offset;
+    uint64_t map_base;
 };
 
 UserLayout DefaultUserLayout();
@@ -61,6 +75,9 @@ struct UserProgram
     // Threads on different CPUs map pages at once: it guards the mappings and the page count.
     mutable Sync::SpinLock memory_lock;
     uint32_t mapped_page_count GUARDED_BY(memory_lock);
+    // Frames of the memory objects this process sized, which count against page_limit on their
+    // own (Memory::ObjectOwnerHooks).
+    uint32_t object_pages GUARDED_BY(memory_lock);
     uint32_t page_limit;
     // Bit n is set while thread stack slot n holds a thread's stack, from its creation until it
     // is joined; slot 0 is the main thread's.
@@ -75,6 +92,16 @@ struct UserProgram
     uint64_t argument_pointer;
     uint64_t heap_start;
     uint64_t heap_break;
+    // The image's pages and the union of its segments' permissions, for /proc/<pid>/maps.
+    uint64_t image_start;
+    uint64_t image_end;
+    bool image_writable;
+    bool image_executable;
+    // The mappings in the window starting at layout.map_base.
+    Memory::RegionList regions GUARDED_BY(memory_lock);
+    // Holds of memory_lock that cleared window entries whose shootdown and frame release are not
+    // finished (see user_mappings.h).
+    uint32_t unflushed_unmaps GUARDED_BY(memory_lock);
     UserLayout layout;
     UserExecutionContext execution_context;
 };

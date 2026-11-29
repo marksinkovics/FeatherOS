@@ -1245,18 +1245,20 @@ The kernel's screen is a compile-time 1024x768, a full-screen program cannot see
 
 **Complete when (Parts A to C):** both targets boot and run the console at 1024x768 and at a larger size (1920x1080 on x86-64; 800x600 on AArch64, whose `ramfb` firmware offers nothing above 1024x768), checked: `SCREEN_SIZE_TEST`, cases 100 and 101. A full-screen program receives Super and a raw `Ctrl+C`, checked: `fbtest`, the SHELL framebuffer part, unit tests. `usb-tablet` moves the pointer, checked: `USB_TABLET_TEST`, cases 102 and 103. The present cost is written down, checked: `docs/design/M35.md` section 7. The final full matrix (`tools/check.sh --arch both --matrix`, 102 cases) passed.
 
-### 36. Shared Memory And Local Sockets (Planned, Not Started)
+### 36. Shared Memory And Local Sockets (Complete on `feat/gui`, not yet on `main`)
 
-Two unrelated processes can share pixel memory and exchange messages and descriptors, which is what a compositor and its clients need. It also removes the limit that only the top of the heap can be returned. Needs nothing from M35 but its reserved syscall numbers. Design `docs/design/M36.md`, plan `docs/plans/m36.md`.
+**Summary:** Two unrelated processes can share pixel memory and exchange messages and descriptors: anonymous and shared `mmap` (populated at once, at addresses the kernel chooses in a window of their own), memory objects sized once, and `AF_UNIX` stream sockets on abstract names that carry descriptors. Design `docs/design/M36.md`, plan `docs/plans/m36.md`. Part D (`FB_MAP`) is decided by M39 D1.
 
-- **Part A: mapped regions.** A1 a list of mapped regions per process, in an address window of their own, and `/proc/<pid>/maps`; A2 anonymous `mmap` and `munmap`, zeroed and populated at once, with `<sys/mman.h>`; A3 (optional) `malloc` takes large blocks from `mmap`.
-- **Part B: memory objects.** B1 `memfd_create`, `ftruncate` (once) and `fstat`, with frames owned by the object and counted by its descriptors and mappings; B2 `mmap(MAP_SHARED)` of one object in two processes, with safe unmap and exit on 4 CPUs.
-- **Part C: local sockets.** C1 `AF_UNIX` stream sockets: `socketpair`, and bind, listen, accept and connect on abstract names; C2 `sendmsg` and `recvmsg` with `SCM_RIGHTS`; C3 libc, `docs/posix.md` and the `IPC_TEST` mode.
+- **Part A: mapped regions (done; A3, `malloc` over `mmap`, skipped).** `Memory::RegionList` (`src/kernel/memory/regions.*`, at most 256 regions) and the window at `0x0000200000000000` (`MapWindowBase`, 2^37 bytes, a random first page), `/proc/<pid>/maps`; `Memory::MapAnonymous` and `Unmap` (`user_mappings.*`, syscalls 76 and 77, `<sys/mman.h>`), charged before allocation, unmapped in chunks of 4096 pages; `UserProgram::unflushed_unmaps` makes a map shoot down TLBs when another thread's unmap has not yet. `memtest map`.
+- **Part B: memory objects (done).** `Memory::Object` (`memory_object.*`, `memfd_create`, `ftruncate`, syscalls 78 and 79, `Files::Kind::Memory`): sized once, zeroed, at most 65536 pages, reserved against the owner's limit and half the machine's frames before allocation, `ObjectPages` and `Shared` in `/proc`; `MapObject` with one reference per region, `ReleaseMappings` when the last thread has ended (`RunProcess`), so `DestroyAddressSpace` never sees an object's frames. `shmtest`.
+- **Part C: local sockets (done).** `src/kernel/ipc/local_socket.*` (`FeatherOS::LocalSockets`): 64 KiB rings, abstract names, `connect` completes at once, one leaf lock; `socketpair` (80), `SO_PEERCRED`, `<sys/un.h>`; `sendmsg` and `recvmsg` (81, 82) with `SCM_RIGHTS`: `Files::Pin`, `Unpin` and `Install`, descriptors delivered with their message's first byte, local sockets and `/dev/fb0` not passable. `unixtest`, `IPC_TEST` (matrix cases 113 to 115).
 - **Part D (only if M39's measurements ask for it):** D1 `FB_MAP` and `FB_FLUSH`, so the compositor draws into the kernel's back buffer.
 
-Left out: `fork`, copy-on-write, file-backed mappings, `mremap`, socket files in the filesystems.
+Left out: `fork`, copy-on-write, file-backed mappings, `mprotect`, `mremap`, `MAP_FIXED`, executable mappings, socket files in the filesystems, datagram local sockets.
 
-**Complete when:** on both targets, in Debug and Release, two unrelated processes pass a memory object over a local socket, map it and agree on its contents; killing either one leaks no frames; and `docs/posix.md` lists the new calls and what they leave out.
+Accepted limits: 512 rings (256 connections) and 128 names in the system, 4096 descriptors in flight (one process can fill it), a `read` of a local socket at most 2048 bytes, page tables of object mappings uncharged, `mmap` holds the memory lock for about 9 ms per 8192 pages in Debug under TCG. Follow-up found on the way, older than this milestone: `ReleaseStackSlot` frees a stack slot before its TLB shootdown (x86-64).
+
+**Complete when:** on both targets, in Debug and Release, two unrelated processes pass a memory object over a local socket, map it and agree on its contents (`unixtest pass`: `IPC` in Debug on both and Release on x86-64 in the matrix, Release on AArch64 by hand on 2026-11-29); killing either one leaks no frames (`shmtest kill` and `cycle`, `unixtest leak`); and `docs/posix.md` lists the new calls and what they leave out. Full matrix 113 of 114 on 2026-11-29; the failure is the shutdown race with `init` in `docs/plans/review-fixes.md`, passed eight times alone.
 
 ### 37. Pixels, Design Tokens And Artwork (Complete on `feat/gui`, not yet on `main`)
 

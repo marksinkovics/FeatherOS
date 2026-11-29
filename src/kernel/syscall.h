@@ -140,6 +140,16 @@ struct Handlers
                                uint64_t argument) = nullptr;
     uint64_t (*eject)(void* context, uint64_t disk) = nullptr;
     uint64_t (*read_monotonic)(void* context) = nullptr;
+    uint64_t (*memory_map)(void* context, uint64_t request) = nullptr;
+    uint64_t (*memory_unmap)(void* context, uint64_t address, uint64_t length) = nullptr;
+    uint64_t (*memory_object_create)(void* context, uint64_t flags) = nullptr;
+    uint64_t (*truncate)(void* context, uint64_t descriptor, uint64_t length) = nullptr;
+    uint64_t (*socket_pair)(void* context, uint64_t family, uint64_t type,
+                            uint64_t descriptors) = nullptr;
+    uint64_t (*send_message)(void* context, uint64_t descriptor, uint64_t header,
+                             uint64_t flags) = nullptr;
+    uint64_t (*receive_message)(void* context, uint64_t descriptor, uint64_t header,
+                                uint64_t flags) = nullptr;
 };
 
 Result Dispatch(const Request& request, const Handlers& handlers, void* context);

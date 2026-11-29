@@ -202,6 +202,13 @@ constexpr FeatherOS::Syscall::Handlers AllHandlers = {
     .device_control = RecordSeekFrom,
     .eject = RecordDescriptor,
     .read_monotonic = ReadFixedMonotonic,
+    .memory_map = RecordDescriptor,
+    .memory_unmap = RecordSeek,
+    .memory_object_create = RecordDescriptor,
+    .truncate = RecordSeek,
+    .socket_pair = RecordSeekFrom,
+    .send_message = RecordSeekFrom,
+    .receive_message = RecordSeekFrom,
 };
 
 FeatherOS::Syscall::Request MakeRequest(Number number, uint64_t first = 0, uint64_t second = 0,
@@ -548,9 +555,47 @@ TEST_CASE("syscall signal-return is left to the architecture code")
     REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::Eject, 0xC0), AllHandlers, &output)
                 .action == Action::Return);
     REQUIRE(output.last_arguments[0] == 0xC0);
+    REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::MemoryMap, 0xD0), AllHandlers,
+                                         &output)
+                .action == Action::Return);
+    REQUIRE(output.last_arguments[0] == 0xD0);
+    REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::MemoryUnmap, 0xE000, 0x3000),
+                                         AllHandlers, &output)
+                .action == Action::Return);
+    REQUIRE(output.last_arguments[0] == 0xE000);
+    REQUIRE(output.last_arguments[1] == 0x3000);
+    REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::MemoryObjectCreate, 1), AllHandlers,
+                                         &output)
+                .action == Action::Return);
+    REQUIRE(output.last_arguments[0] == 1);
+    REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::Truncate, 5, 0x2000), AllHandlers,
+                                         &output)
+                .action == Action::Return);
+    REQUIRE(output.last_arguments[0] == 5);
+    REQUIRE(output.last_arguments[1] == 0x2000);
+    REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::SocketPair, 1, 0x80001, 0xF0),
+                                         AllHandlers, &output)
+                .action == Action::Return);
+    REQUIRE(output.last_arguments[0] == 1);
+    REQUIRE(output.last_arguments[1] == 0x80001);
+    REQUIRE(output.last_arguments[2] == 0xF0);
+    for (const Number number : {Number::SendMessage, Number::ReceiveMessage})
+    {
+        REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(number, 4, 0x9000, 0x4040), AllHandlers,
+                                             &output)
+                    .action == Action::Return);
+        REQUIRE(output.last_arguments[0] == 4);
+        REQUIRE(output.last_arguments[1] == 0x9000);
+        REQUIRE(output.last_arguments[2] == 0x4040);
+    }
+    REQUIRE(static_cast<uint64_t>(Number::SendMessage) == 81);
+    REQUIRE(static_cast<uint64_t>(Number::ReceiveMessage) == 82);
     for (const Number number : {Number::LinkStat, Number::ReadLink, Number::SymbolicLink,
                                 Number::Link, Number::ResolvePath, Number::Sync,
-                                Number::ResourceLimit, Number::DeviceControl, Number::Eject})
+                                Number::ResourceLimit, Number::DeviceControl, Number::Eject,
+                                Number::MemoryMap, Number::MemoryUnmap,
+                                Number::MemoryObjectCreate, Number::Truncate, Number::SocketPair,
+                                Number::SendMessage, Number::ReceiveMessage})
     {
         REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(number), WriteOnly, &output).action ==
                 Action::Invalid);

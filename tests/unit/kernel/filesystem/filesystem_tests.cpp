@@ -1016,6 +1016,42 @@ TEST_CASE("disk files allow one writer or many readers, and open files cannot be
     REQUIRE(FeatherOS::Files::Remove("/BLOCK.TXT") == FeatherOS::User::SyscallErrorNotFound);
 }
 
+TEST_CASE("pin T15: a disk file in flight stays in use, and its last unpin closes it")
+{
+    namespace Files = FeatherOS::Files;
+    namespace User = FeatherOS::User;
+    MakeFat16Disk("contents");
+    REQUIRE(FeatherOS::VFS::MountBlockDevice());
+    Files::Table sender{};
+    Files::OpenConsole(&sender, nullptr);
+    Files::Table receiver{};
+    Files::OpenConsole(&receiver, nullptr);
+    const uint32_t pins = Files::PinnedCount();
+    const uint64_t reader = Files::Open(&sender, "/BLOCK.TXT", OpenRead);
+    REQUIRE_FALSE(User::IsSyscallError(reader));
+    Files::OpenFile* file = nullptr;
+    REQUIRE(Files::Pin(&sender, reader, &file) == 0);
+    REQUIRE(Files::Close(&sender, reader) == 0);
+    // The sender no longer has it, and nothing may write to or remove it while it travels.
+    REQUIRE(Files::Open(&receiver, "/BLOCK.TXT", OpenWrite) == User::SyscallErrorBusy);
+    REQUIRE(Files::Remove("/BLOCK.TXT") == User::SyscallErrorBusy);
+    const uint64_t installed = Files::Install(&receiver, file, 0);
+    REQUIRE_FALSE(User::IsSyscallError(installed));
+    char buffer[16] = {};
+    REQUIRE(Files::Read(&receiver, installed, buffer, sizeof(buffer)) == 8);
+    REQUIRE(std::string(buffer, 8) == "contents");
+    // Sent again, and dropped unreceived: the last reference closes the file, and the disk's
+    // volume lock and the use of the file are given up.
+    REQUIRE(Files::Pin(&receiver, installed, &file) == 0);
+    REQUIRE(Files::Close(&receiver, installed) == 0);
+    REQUIRE(Files::Remove("/BLOCK.TXT") == User::SyscallErrorBusy);
+    Files::Unpin(file);
+    REQUIRE(Files::PinnedCount() == pins);
+    REQUIRE(Files::Remove("/BLOCK.TXT") == 0);
+    Files::CloseAll(&sender);
+    Files::CloseAll(&receiver);
+}
+
 TEST_CASE("a full system-wide disk table gives ENFILE, and only for a file not open yet")
 {
     using namespace FeatherOS;

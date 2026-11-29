@@ -2,6 +2,8 @@
 #define FEATHEROS_FILES_H
 
 #include "kernel/filesystem/vfs.h"
+#include "kernel/ipc/local_socket.h"
+#include "kernel/memory/memory_object.h"
 #include "kernel/network/socket.h"
 #include "kernel/pipe.h"
 #include "kernel/sync/mutex.h"
@@ -52,6 +54,11 @@ enum class Kind : uint8_t
     // "/dev/mouse": reads whole User::InputEvent records from the pointer queue, from the cursor
     // the open file keeps; writes are discarded.
     PointerEvents,
+    // A memory object (memfd_create): no data to read or write, only Truncate and, later, mapping.
+    // The file holds one reference to the object and gives it up when its last descriptor closes.
+    Memory,
+    // A local (AF_UNIX) stream socket: Read and Write are Receive and Send.
+    LocalSocket,
 };
 
 struct Slot
@@ -166,6 +173,48 @@ int16_t PollEvents(Table* table, uint64_t descriptor);
 // SyscallErrorNotSocket for another kind of descriptor, leave it empty. nonblocking, if not null,
 // receives whether the open file is User::OpenNonBlocking.
 uint64_t FindSocket(Table* table, uint64_t descriptor, FileHold* hold, bool* nonblocking = nullptr);
+// Puts a new unconnected local socket at the lowest free descriptor; flags are
+// User::SocketCloseOnExec and User::SocketNonBlocking.
+uint64_t CreateLocalSocket(Table* table, uint64_t flags);
+// Puts an open local socket, such as a connection Accept returned, at the lowest free descriptor;
+// on failure it is closed, with no lock held. flags as for CreateLocalSocket.
+uint64_t AddLocalSocket(Table* table, LocalSockets::Endpoint* endpoint, uint64_t flags);
+// Puts two connected local sockets at the two lowest free descriptors, as CreatePipe does; owner
+// is the process ID each reports as its peer.
+uint64_t CreateLocalSocketPair(Table* table, uint64_t flags, uint64_t owner, uint64_t* first,
+                               uint64_t* second);
+// As FindSocket, for a local socket: the endpoint stays open while the hold lasts, though another
+// thread closes the descriptor meanwhile, and a call that would wait on it then fails with
+// SyscallErrorBadDescriptor. SyscallErrorNotSocket for another kind of descriptor.
+uint64_t FindLocalSocket(Table* table, uint64_t descriptor, FileHold* hold,
+                         LocalSockets::Endpoint** endpoint, bool* nonblocking = nullptr);
+// Descriptor passing (D11, D12 in docs/design/M36.md). Pin adds a reference to the file behind a
+// descriptor, counted as a descriptor of its own, so the file stays whole, with its object and its
+// pipe ends, while it travels, even if every real descriptor closes. It refuses local sockets and
+// the framebuffer with SyscallErrorInvalidArgument (a queue could then hold itself: no other kind
+// can hold a file), SyscallErrorBadDescriptor, and SyscallErrorTooManyReferences past
+// User::MaximumInFlightDescriptors pins in the whole system. A pinned file ends exactly once:
+// Install takes the pin over into a new descriptor, or Unpin drops it, closing the file if it was
+// the last reference, with no lock held (a disk file takes its volume's lock). Install gives the
+// lowest free descriptor, close-on-exec if flags has User::DescriptorCloseOnExec; on failure
+// (SyscallErrorTooManyOpenFiles, SyscallErrorNoMemory) the file is still pinned and the caller
+// unpins it.
+uint64_t Pin(Table* table, uint64_t descriptor, OpenFile** file);
+void Unpin(OpenFile* file);
+uint64_t Install(Table* table, OpenFile* file, uint64_t flags);
+// For tests: files pinned now.
+uint32_t PinnedCount();
+// Puts a new, empty memory object at the lowest free descriptor. flags is 0 or
+// User::MemoryObjectCloseOnExec, else SyscallErrorInvalidArgument.
+uint64_t CreateMemoryObject(Table* table, uint64_t flags);
+// The object behind a Kind::Memory descriptor, with a reference added for the caller to give back
+// with Memory::ReleaseObject, though another thread closes the descriptor meanwhile.
+// SyscallErrorBadDescriptor, or SyscallErrorNoDevice for another kind.
+uint64_t FindMemoryObject(Table* table, uint64_t descriptor, Memory::Object** object);
+// Sizes the memory object once (Memory::SizeObject), charging owner, the sizing process's ID:
+// length is rounded up to pages. SyscallErrorBadDescriptor; SyscallErrorInvalidArgument for any
+// other kind of descriptor, a length above INT64_MAX or a size that differs from the first.
+uint64_t Truncate(Table* table, uint64_t descriptor, uint64_t length, uint64_t owner);
 // offset is signed, added to the origin whence names; returns the new offset.
 uint64_t Seek(Table* table, uint64_t descriptor, uint64_t offset, uint64_t whence);
 uint64_t Close(Table* table, uint64_t descriptor);

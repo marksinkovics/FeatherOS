@@ -378,6 +378,43 @@ Result Dispatch(const Request& request, const Handlers& handlers, void* context)
     {
         return {Action::Return, handlers.read_monotonic(context)};
     }
+    if (request.number == static_cast<uint64_t>(Number::MemoryMap) &&
+        handlers.memory_map != nullptr)
+    {
+        return {Action::Return, handlers.memory_map(context, arguments[0])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::MemoryUnmap) &&
+        handlers.memory_unmap != nullptr)
+    {
+        return {Action::Return, handlers.memory_unmap(context, arguments[0], arguments[1])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::MemoryObjectCreate) &&
+        handlers.memory_object_create != nullptr)
+    {
+        return {Action::Return, handlers.memory_object_create(context, arguments[0])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::Truncate) && handlers.truncate != nullptr)
+    {
+        return {Action::Return, handlers.truncate(context, arguments[0], arguments[1])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::SocketPair) &&
+        handlers.socket_pair != nullptr)
+    {
+        return {Action::Return,
+                handlers.socket_pair(context, arguments[0], arguments[1], arguments[2])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::SendMessage) &&
+        handlers.send_message != nullptr)
+    {
+        return {Action::Return,
+                handlers.send_message(context, arguments[0], arguments[1], arguments[2])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::ReceiveMessage) &&
+        handlers.receive_message != nullptr)
+    {
+        return {Action::Return,
+                handlers.receive_message(context, arguments[0], arguments[1], arguments[2])};
+    }
     return {Action::Invalid, UINT64_MAX};
 }
 

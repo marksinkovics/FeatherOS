@@ -588,6 +588,9 @@ smoke_test() {
     if [[ "${MEMORY_TEST:-OFF}" == ON || "${MEMORY_TEST:-OFF}" == 1 ]]; then
         smoke_args+=(--expect-memory)
     fi
+    if _is_on "${IPC_TEST:-OFF}"; then
+        smoke_args+=(--expect-ipc)
+    fi
     if [[ "${TIMER_TEST:-OFF}" == ON || "${TIMER_TEST:-OFF}" == 1 ]]; then
         smoke_args+=(--expect-timer)
     fi

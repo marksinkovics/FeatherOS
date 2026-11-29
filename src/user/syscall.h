@@ -88,6 +88,26 @@ inline uint64_t ReadMonotonic()
     return Syscall(SyscallNumber::ReadMonotonic);
 }
 
+inline uint64_t MemoryMap(const MemoryMapRequest* request)
+{
+    return Syscall(SyscallNumber::MemoryMap, reinterpret_cast<uint64_t>(request));
+}
+
+inline uint64_t MemoryUnmap(uint64_t address, uint64_t length)
+{
+    return Syscall(SyscallNumber::MemoryUnmap, address, length);
+}
+
+inline uint64_t MemoryObjectCreate(uint64_t flags)
+{
+    return Syscall(SyscallNumber::MemoryObjectCreate, flags);
+}
+
+inline uint64_t Truncate(uint64_t descriptor, uint64_t length)
+{
+    return Syscall(SyscallNumber::Truncate, descriptor, length);
+}
+
 inline uint64_t CurrentCpu()
 {
     return Syscall(SyscallNumber::CurrentCpu);
@@ -295,7 +315,8 @@ inline uint64_t CreateSocket(uint64_t family, uint64_t type, uint64_t protocol)
     return Syscall(SyscallNumber::Socket, family, type, protocol);
 }
 
-inline uint64_t Bind(uint64_t descriptor, const SocketAddress* address)
+// address is a SocketAddress, or a LocalSocketAddress for a local socket.
+inline uint64_t Bind(uint64_t descriptor, const void* address)
 {
     return Syscall(SyscallNumber::Bind, descriptor, reinterpret_cast<uint64_t>(address));
 }
@@ -329,7 +350,7 @@ inline uint64_t ExchangeNetworkSettings(const NetworkSettings* new_settings,
                    reinterpret_cast<uint64_t>(old_settings), changes);
 }
 
-inline uint64_t Connect(uint64_t descriptor, const SocketAddress* address)
+inline uint64_t Connect(uint64_t descriptor, const void* address)
 {
     return Syscall(SyscallNumber::Connect, descriptor, reinterpret_cast<uint64_t>(address));
 }
@@ -339,7 +360,7 @@ inline uint64_t Listen(uint64_t descriptor, uint64_t backlog)
     return Syscall(SyscallNumber::Listen, descriptor, backlog);
 }
 
-inline uint64_t Accept(uint64_t descriptor, SocketAddress* address, uint64_t flags)
+inline uint64_t Accept(uint64_t descriptor, void* address, uint64_t flags)
 {
     return Syscall(SyscallNumber::Accept, descriptor, reinterpret_cast<uint64_t>(address), flags);
 }
@@ -349,10 +370,28 @@ inline uint64_t ShutdownSocket(uint64_t descriptor, uint64_t how)
     return Syscall(SyscallNumber::ShutdownSocket, descriptor, how);
 }
 
-inline uint64_t SocketName(uint64_t descriptor, SocketAddress* address, bool peer)
+inline uint64_t SocketName(uint64_t descriptor, void* address, bool peer)
 {
     return Syscall(SyscallNumber::SocketName, descriptor, reinterpret_cast<uint64_t>(address),
                    peer ? 1 : 0);
+}
+
+inline uint64_t SocketPair(uint64_t family, uint64_t type, int32_t* descriptors)
+{
+    return Syscall(SyscallNumber::SocketPair, family, type,
+                   reinterpret_cast<uint64_t>(descriptors));
+}
+
+inline uint64_t SendMessage(uint64_t descriptor, const SocketMessageHeader* header, uint64_t flags)
+{
+    return Syscall(SyscallNumber::SendMessage, descriptor, reinterpret_cast<uint64_t>(header),
+                   flags);
+}
+
+inline uint64_t ReceiveMessage(uint64_t descriptor, SocketMessageHeader* header, uint64_t flags)
+{
+    return Syscall(SyscallNumber::ReceiveMessage, descriptor, reinterpret_cast<uint64_t>(header),
+                   flags);
 }
 
 inline uint64_t PollDescriptors(PollDescriptor* descriptors, uint64_t count, uint64_t milliseconds)

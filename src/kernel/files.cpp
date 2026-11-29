@@ -3,6 +3,7 @@
 #include "kernel/filesystem/devices.h"
 #include "kernel/input/pointer.h"
 #include "kernel/memory/heap.h"
+#include "kernel/memory/page_allocator.h"
 #include "kernel/sync/mutex.h"
 #include "kernel/terminal/pseudo_terminal.h"
 
@@ -67,6 +68,10 @@ struct OpenFile
     Input::Pointer::Reader pointer;
     // The number fstat reports for an object outside the mounts: never an address.
     uint64_t identity;
+    // A Memory file's object, set before the file is published.
+    Memory::Object* object;
+    // A LocalSocket file's endpoint, set before the file is published.
+    LocalSockets::Endpoint* local;
 };
 
 namespace
@@ -85,6 +90,7 @@ constexpr uint32_t PipeMode = 0600;
 constexpr uint32_t PointerMode = 0666;
 constexpr uint32_t SocketMode = 0777;
 constexpr uint32_t FramebufferMode = 0660;
+constexpr uint32_t MemoryObjectMode = 0600;
 // The process console's open file is static and shared, so its number is fixed.
 constexpr uint64_t ConsoleIdentity = 1;
 
@@ -104,9 +110,12 @@ DiskFileUse* disk_files GUARDED_BY(table_lock) = nullptr;
 uint32_t disk_file_capacity GUARDED_BY(table_lock) = 0;
 uint32_t disk_file_count GUARDED_BY(table_lock) = 0;
 FramebufferRelease framebuffer_release GUARDED_BY(table_lock) = nullptr;
+// Files sent over local sockets and not yet received or dropped: each holds a reference and a
+// descriptor count of its file.
+uint32_t pinned_files GUARDED_BY(table_lock) = 0;
 // Every process's console descriptors share this one, which is never freed.
-OpenFile console = {{},    nullptr, 1,       1,       Kind::Terminal, true, true,
-                    false, false,   nullptr, nullptr, nullptr,        {},   ConsoleIdentity};
+OpenFile console = {{},      nullptr, 1,       1,  Kind::Terminal,  true,    true,   false, false,
+                    nullptr, nullptr, nullptr, {}, ConsoleIdentity, nullptr, nullptr};
 
 std::atomic<uint64_t> next_identity = ConsoleIdentity + 1;
 
@@ -265,6 +274,9 @@ void RevokeLocked(OpenFile* file) REQUIRES(table_lock)
     case Kind::Socket:
         Network::Sockets::Revoke(file->socket);
         break;
+    case Kind::LocalSocket:
+        LocalSockets::Revoke(file->local);
+        break;
     case Kind::PseudoTerminalMaster:
         PseudoTerminals::RevokeMaster(file->pair);
         break;
@@ -329,19 +341,25 @@ OpenFile* DropReferenceLocked(OpenFile* file) REQUIRES(table_lock)
     return file;
 }
 
-OpenFile* DetachSlotLocked(Slot* slot) REQUIRES(table_lock)
+// Gives up what a descriptor or a pin holds of the file: its place among the descriptors and its
+// reference. The console is shared by every table without being counted. A slave file counts its
+// closed descriptors even with no hold left to revoke.
+OpenFile* ReleaseDescriptorLocked(OpenFile* file) REQUIRES(table_lock)
 {
-    OpenFile* const file = slot->file;
-    slot->file = nullptr;
-    slot->close_on_exec = false;
-    // The console is shared by every table without being counted. A slave file counts its closed
-    // descriptors even with no hold left to revoke.
     if (file != &console && --file->descriptors == 0 &&
         (file->references > 1 || (file->kind == Kind::Terminal && file->pair != nullptr)))
     {
         RevokeLocked(file);
     }
     return DropReferenceLocked(file);
+}
+
+OpenFile* DetachSlotLocked(Slot* slot) REQUIRES(table_lock)
+{
+    OpenFile* const file = slot->file;
+    slot->file = nullptr;
+    slot->close_on_exec = false;
+    return ReleaseDescriptorLocked(file);
 }
 
 // Takes the file's volume lock, then table_lock to forget its use, as every closer does.
@@ -400,6 +418,21 @@ public:
 
 void FinishClose(OpenFile* file) EXCLUDES(held_volume, table_lock)
 {
+    if (file != nullptr && file->kind == Kind::Memory)
+    {
+        // Freeing the frames of a big object takes a while, so it runs with no lock held.
+        Memory::ReleaseObject(file->object);
+        Memory::Deallocate(file);
+        return;
+    }
+    if (file != nullptr && file->kind == Kind::LocalSocket)
+    {
+        // Close takes the local-socket lock, and releases queued files through Files, so it runs
+        // with table_lock dropped.
+        LocalSockets::Close(file->local);
+        Memory::Deallocate(file);
+        return;
+    }
     if (file != nullptr)
     {
         const VolumeHold hold(DriverOf(file));
@@ -407,7 +440,7 @@ void FinishClose(OpenFile* file) EXCLUDES(held_volume, table_lock)
     }
 }
 
-void Unpin(OpenFile* file) EXCLUDES(held_volume, table_lock)
+void DropHold(OpenFile* file) EXCLUDES(held_volume, table_lock)
 {
     OpenFile* last = nullptr;
     {
@@ -441,7 +474,7 @@ void FileHold::Release()
 {
     if (file != nullptr)
     {
-        Unpin(file);
+        DropHold(file);
         file = nullptr;
     }
 }
@@ -804,6 +837,8 @@ OpenFile* NewFile(Kind kind, bool readable, bool writable) NO_THREAD_SAFETY_ANAL
             .pair = nullptr,
             .pointer = {},
             .identity = next_identity.fetch_add(1),
+            .object = nullptr,
+            .local = nullptr,
         };
     }
     return file;
@@ -1251,7 +1286,7 @@ uint64_t ReadPointer(Table* table, uint64_t descriptor, void* buffer, uint64_t l
     }
     const uint64_t result =
         Input::Pointer::Read(file->pointer, buffer, length, nonblocking, interrupted);
-    Unpin(file);
+    DropHold(file);
     return result;
 }
 
@@ -1259,9 +1294,21 @@ uint64_t Read(Table* table, uint64_t descriptor, void* buffer, uint64_t length,
               Pipes::InterruptCheck interrupted)
 {
     const Kind kind = KindOf(table, descriptor);
-    if (kind == Kind::Framebuffer)
+    if (kind == Kind::Framebuffer || kind == Kind::Memory)
     {
         return User::SyscallErrorInvalidArgument;
+    }
+    if (kind == Kind::LocalSocket)
+    {
+        bool nonblocking = false;
+        FileHold hold;
+        LocalSockets::Endpoint* endpoint = nullptr;
+        const uint64_t found = FindLocalSocket(table, descriptor, &hold, &endpoint, &nonblocking);
+        uint32_t file_count = 0;
+        return User::IsSyscallError(found)
+                   ? found
+                   : LocalSockets::Receive(endpoint, buffer, length, nullptr, &file_count,
+                                           interrupted, nonblocking);
     }
     if (kind == Kind::PseudoTerminalMaster)
     {
@@ -1308,7 +1355,7 @@ uint64_t Read(Table* table, uint64_t descriptor, void* buffer, uint64_t length,
             result = bytes_read;
         }
     }
-    Unpin(file);
+    DropHold(file);
     return result;
 }
 
@@ -1316,9 +1363,19 @@ uint64_t Write(Table* table, uint64_t descriptor, const void* buffer, uint64_t l
                Pipes::InterruptCheck interrupted)
 {
     const Kind kind = KindOf(table, descriptor);
-    if (kind == Kind::Framebuffer)
+    if (kind == Kind::Framebuffer || kind == Kind::Memory)
     {
         return User::SyscallErrorInvalidArgument;
+    }
+    if (kind == Kind::LocalSocket)
+    {
+        bool nonblocking = false;
+        FileHold hold;
+        LocalSockets::Endpoint* endpoint = nullptr;
+        const uint64_t found = FindLocalSocket(table, descriptor, &hold, &endpoint, &nonblocking);
+        return User::IsSyscallError(found) ? found
+                                           : LocalSockets::Send(endpoint, buffer, length, nullptr,
+                                                                0, interrupted, nonblocking);
     }
     if (kind == Kind::PseudoTerminalMaster)
     {
@@ -1374,7 +1431,7 @@ uint64_t Write(Table* table, uint64_t descriptor, const void* buffer, uint64_t l
         // A short write (such as a full disk) still reports the bytes that did land.
         result = complete || bytes_written > 0 ? bytes_written : VFS::LastError();
     }
-    Unpin(file);
+    DropHold(file);
     return result;
 }
 
@@ -1449,6 +1506,177 @@ uint64_t AddSocket(Table* table, Network::Sockets::Socket* socket, uint64_t flag
     return descriptor;
 }
 
+namespace
+{
+
+void ReleaseQueuedFile(void* file)
+{
+    Unpin(static_cast<OpenFile*>(file));
+}
+
+// Before the first endpoint exists, so no queue can hold a file without a way to release it.
+void RegisterFileRelease()
+{
+    LocalSockets::SetFileRelease(ReleaseQueuedFile);
+}
+
+} // namespace
+
+uint64_t CreateLocalSocket(Table* table, uint64_t flags)
+{
+    RegisterFileRelease();
+    LocalSockets::Endpoint* const endpoint = LocalSockets::Create();
+    if (endpoint == nullptr)
+    {
+        return User::SyscallErrorNoMemory;
+    }
+    return AddLocalSocket(table, endpoint, flags);
+}
+
+uint64_t AddLocalSocket(Table* table, LocalSockets::Endpoint* endpoint, uint64_t flags)
+{
+    uint64_t descriptor;
+    {
+        Sync::MutexGuard guard(table_lock);
+        descriptor = FreeSlotLocked(table, 0);
+        OpenFile* const file =
+            User::IsSyscallError(descriptor) ? nullptr : NewFile(Kind::LocalSocket, true, true);
+        if (file != nullptr)
+        {
+            file->nonblocking = (flags & User::SocketNonBlocking) != 0;
+            file->local = endpoint;
+            table->slots[descriptor] = {file, (flags & User::SocketCloseOnExec) != 0};
+            return descriptor;
+        }
+        if (!User::IsSyscallError(descriptor))
+        {
+            descriptor = User::SyscallErrorNoMemory;
+        }
+    }
+    LocalSockets::Close(endpoint);
+    return descriptor;
+}
+
+uint64_t CreateLocalSocketPair(Table* table, uint64_t flags, uint64_t owner, uint64_t* first,
+                               uint64_t* second)
+{
+    RegisterFileRelease();
+    LocalSockets::Endpoint* endpoints[2];
+    const uint64_t created = LocalSockets::CreatePair(owner, &endpoints[0], &endpoints[1]);
+    if (User::IsSyscallError(created))
+    {
+        return created;
+    }
+    uint64_t result = 0;
+    {
+        Sync::MutexGuard guard(table_lock);
+        const uint64_t one = FreeSlotLocked(table, 0);
+        const uint64_t two = User::IsSyscallError(one) ? one : FreeSlotLocked(table, one + 1);
+        OpenFile* files[2] = {nullptr, nullptr};
+        if (User::IsSyscallError(two))
+        {
+            result = two;
+        }
+        else
+        {
+            files[0] = NewFile(Kind::LocalSocket, true, true);
+            files[1] = NewFile(Kind::LocalSocket, true, true);
+            if (files[0] == nullptr || files[1] == nullptr)
+            {
+                result = User::SyscallErrorNoMemory;
+                for (OpenFile* file : files)
+                {
+                    if (file != nullptr)
+                    {
+                        Memory::Deallocate(file);
+                    }
+                }
+            }
+        }
+        if (result == 0)
+        {
+            const bool nonblocking = (flags & User::SocketNonBlocking) != 0;
+            const bool close_on_exec = (flags & User::SocketCloseOnExec) != 0;
+            for (uint32_t index = 0; index < 2; ++index)
+            {
+                files[index]->nonblocking = nonblocking;
+                files[index]->local = endpoints[index];
+            }
+            table->slots[one] = {files[0], close_on_exec};
+            table->slots[two] = {files[1], close_on_exec};
+            *first = one;
+            *second = two;
+        }
+    }
+    if (result != 0)
+    {
+        LocalSockets::Close(endpoints[0]);
+        LocalSockets::Close(endpoints[1]);
+    }
+    return result;
+}
+
+uint64_t CreateMemoryObject(Table* table, uint64_t flags)
+{
+    if ((flags & ~static_cast<uint64_t>(User::MemoryObjectCloseOnExec)) != 0)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    Memory::Object* const object = Memory::CreateObject();
+    if (object == nullptr)
+    {
+        return User::SyscallErrorNoMemory;
+    }
+    Sync::MutexGuard guard(table_lock);
+    const uint64_t descriptor = FreeSlotLocked(table, 0);
+    OpenFile* const file =
+        User::IsSyscallError(descriptor) ? nullptr : NewFile(Kind::Memory, true, true);
+    if (file == nullptr)
+    {
+        Memory::ReleaseObject(object);
+        return User::IsSyscallError(descriptor) ? descriptor : User::SyscallErrorNoMemory;
+    }
+    file->object = object;
+    table->slots[descriptor] = {file, (flags & User::MemoryObjectCloseOnExec) != 0};
+    return descriptor;
+}
+
+uint64_t FindMemoryObject(Table* table, uint64_t descriptor, Memory::Object** object)
+{
+    Sync::MutexGuard guard(table_lock);
+    const Slot* slot = FindSlot(table, descriptor);
+    if (slot == nullptr)
+    {
+        return User::SyscallErrorBadDescriptor;
+    }
+    if (slot->file->kind != Kind::Memory)
+    {
+        return User::SyscallErrorNoDevice;
+    }
+    // The slot's file holds a reference, so the count is above 0 and the retain cannot revive it.
+    Memory::RetainObject(slot->file->object);
+    *object = slot->file->object;
+    return 0;
+}
+
+uint64_t Truncate(Table* table, uint64_t descriptor, uint64_t length, uint64_t owner)
+{
+    Memory::Object* object = nullptr;
+    const uint64_t found = FindMemoryObject(table, descriptor, &object);
+    if (found != 0)
+    {
+        return found == User::SyscallErrorNoDevice ? User::SyscallErrorInvalidArgument : found;
+    }
+    uint64_t result = User::SyscallErrorInvalidArgument;
+    if (length <= static_cast<uint64_t>(INT64_MAX))
+    {
+        const uint64_t pages = length / Memory::PageSize + (length % Memory::PageSize != 0 ? 1 : 0);
+        result = Memory::SizeObject(object, pages, owner);
+    }
+    Memory::ReleaseObject(object);
+    return result;
+}
+
 int16_t PollEvents(Table* table, uint64_t descriptor)
 {
     Sync::MutexGuard guard(table_lock);
@@ -1464,6 +1692,8 @@ int16_t PollEvents(Table* table, uint64_t descriptor)
         return Pipes::PollEvents(file->pipe, file->writable);
     case Kind::Socket:
         return Network::Sockets::PollEvents(file->socket);
+    case Kind::LocalSocket:
+        return LocalSockets::PollEvents(file->local);
     case Kind::PseudoTerminalMaster:
         return PseudoTerminals::PollMaster(file->pair);
     case Kind::Framebuffer:
@@ -1507,7 +1737,7 @@ uint64_t HoldFramebuffer(Table* table, uint64_t descriptor, const void** owner, 
 
 void DropFramebuffer(const void* owner)
 {
-    Unpin(const_cast<OpenFile*>(static_cast<const OpenFile*>(owner)));
+    DropHold(const_cast<OpenFile*>(static_cast<const OpenFile*>(owner)));
 }
 
 uint64_t FindTerminal(Table* table, uint64_t descriptor, Terminals::Terminal** terminal)
@@ -1562,6 +1792,85 @@ uint64_t FindPseudoTerminal(Table* table, uint64_t descriptor, PseudoTerminals::
     }
     *pair = slot->file->pair;
     return 0;
+}
+
+uint64_t FindLocalSocket(Table* table, uint64_t descriptor, FileHold* hold,
+                         LocalSockets::Endpoint** endpoint, bool* nonblocking)
+{
+    Sync::MutexGuard guard(table_lock);
+    const Slot* slot = FindSlot(table, descriptor);
+    if (slot == nullptr)
+    {
+        return User::SyscallErrorBadDescriptor;
+    }
+    if (slot->file->kind != Kind::LocalSocket)
+    {
+        return User::SyscallErrorNotSocket;
+    }
+    if (nonblocking != nullptr)
+    {
+        *nonblocking = slot->file->nonblocking;
+    }
+    *endpoint = slot->file->local;
+    HoldAccess::Take(hold, slot->file);
+    return 0;
+}
+
+uint64_t Pin(Table* table, uint64_t descriptor, OpenFile** file)
+{
+    Sync::MutexGuard guard(table_lock);
+    const Slot* slot = FindSlot(table, descriptor);
+    if (slot == nullptr)
+    {
+        return User::SyscallErrorBadDescriptor;
+    }
+    // Only a local socket can hold a file in a queue, so refusing them rules out a queue that
+    // holds itself; the framebuffer has one owner and is never shared.
+    if (slot->file->kind == Kind::LocalSocket || slot->file->kind == Kind::Framebuffer)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    if (pinned_files >= User::MaximumInFlightDescriptors)
+    {
+        return User::SyscallErrorTooManyReferences;
+    }
+    // The pin takes the place of a descriptor too, so closing the last real one meanwhile revokes
+    // nothing: the file is used again once it is installed.
+    ++pinned_files;
+    ++slot->file->references;
+    ++slot->file->descriptors;
+    *file = slot->file;
+    return 0;
+}
+
+void Unpin(OpenFile* file)
+{
+    OpenFile* last = nullptr;
+    {
+        Sync::MutexGuard guard(table_lock);
+        --pinned_files;
+        last = ReleaseDescriptorLocked(file);
+    }
+    FinishClose(last);
+}
+
+uint64_t Install(Table* table, OpenFile* file, uint64_t flags)
+{
+    Sync::MutexGuard guard(table_lock);
+    const uint64_t descriptor = FreeSlotLocked(table, 0);
+    if (User::IsSyscallError(descriptor))
+    {
+        return descriptor;
+    }
+    --pinned_files;
+    table->slots[descriptor] = {file, (flags & User::DescriptorCloseOnExec) != 0};
+    return descriptor;
+}
+
+uint32_t PinnedCount()
+{
+    Sync::MutexGuard guard(table_lock);
+    return pinned_files;
 }
 
 uint64_t FindSocket(Table* table, uint64_t descriptor, FileHold* hold, bool* nonblocking)
@@ -1624,6 +1933,10 @@ uint64_t Seek(Table* table, uint64_t descriptor, uint64_t offset, uint64_t whenc
         {
             return User::SyscallErrorBadDescriptor;
         }
+        if (slot->file->kind == Kind::Memory)
+        {
+            return User::SyscallErrorInvalidArgument;
+        }
         if (slot->file->kind != Kind::File)
         {
             return User::SyscallErrorNotSeekable;
@@ -1636,7 +1949,7 @@ uint64_t Seek(Table* table, uint64_t descriptor, uint64_t offset, uint64_t whenc
         const VolumeHold hold(DriverOf(file));
         result = SeekHeld(file, offset, whence);
     }
-    Unpin(file);
+    DropHold(file);
     return result;
 }
 
@@ -2359,6 +2672,7 @@ uint64_t StatDescriptor(Table* table, uint64_t descriptor, User::FileStatus* sta
                                 Pipes::Buffered(file->pipe), !file->writable);
             return 0;
         case Kind::Socket:
+        case Kind::LocalSocket:
             *status = UnmountedStatus(file->identity, User::ModeSocket | SocketMode,
                                       User::FileType::Socket, 0, false);
             return 0;
@@ -2374,6 +2688,11 @@ uint64_t StatDescriptor(Table* table, uint64_t descriptor, User::FileStatus* sta
         case Kind::PointerEvents:
             *status = UnmountedStatus(file->identity, User::ModeCharacterDevice | PointerMode,
                                       User::FileType::Device, 0, false);
+            return 0;
+        case Kind::Memory:
+            *status = UnmountedStatus(file->identity, User::ModeRegular | MemoryObjectMode,
+                                      User::FileType::Regular,
+                                      Memory::ObjectPages(file->object) * Memory::PageSize, false);
             return 0;
         case Kind::File:
         case Kind::None:
@@ -2394,7 +2713,7 @@ uint64_t StatDescriptor(Table* table, uint64_t descriptor, User::FileStatus* sta
             result = User::SyscallErrorFailed;
         }
     }
-    Unpin(file);
+    DropHold(file);
     return result;
 }
 
