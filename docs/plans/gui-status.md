@@ -94,6 +94,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 
 ## Log
 
+- 2026-11-29: at the owner's request, between tasks: the high-contrast states inverted (M41 A3c), and two older kernel races fixed on the M39 lane (K1: the shutdown with `init` respawning, `ReleaseStackSlot` before its shootdown).
 - 2026-11-29: M36 merged; M39 B3 to D1 started.
 - 2026-11-29: the owner answered M40's questions: `Super` drag stays; closing does not quit an app, Force Quit in the window menu (M40) and the dock (M42), apps may opt out; the window menu gets `Super+F5`; `Super+Space`, `Super+Shift+Space` and `Super+L` do not count for M40; queue items 6 and 7 get the needs above.
 - 2026-11-29: M40 designed and planned (`M40.md`, `m40.md`).
