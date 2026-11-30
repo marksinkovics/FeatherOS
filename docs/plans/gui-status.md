@@ -24,12 +24,14 @@ Approved by the owner on 2026-11-28. An item starts when the items it needs are 
 | 4 | Main | M39 B3 to D1 | `feat/compositor-server` | 1, 2 | `m39.md` | running |
 | 5 | Second | M41 A1 to A4 | `feat/toolkit` | 3 | `m41.md` | done |
 | – | Main | M39 D1's four decisions by the rules of M39 section 8, written up in `docs/plans/m39-decisions.md` for the owner to revisit (owner, 2026-11-29: no stop). Run-time resolution without a need from the frame times is decided after it | – | 4 | – | – |
-| 6 | Main | M40 | `feat/window-management` | 4, 5, the decisions; item 7's A5a and A5b merged before its A1d | `m40.md` | waiting |
-| 7 | Second | M41 A5 and A6 | `feat/toolkit-windows` | 4, 5; A5a and A5b are merged by themselves first | `m41.md` | waiting |
+| 6 | Third | M40 | `feat/window-management` | A1a to A1c: 5; A1d on: 4 (B3 to C2), and item 7's A5a and A5b merged before A1d | `m40.md` | running (A1a) |
+| 7 | Second | M41 A5 and A6 | `feat/toolkit-windows` | 4 (B3 to C2), 5; A5a and A5b are merged by themselves first | `m41.md` | waiting |
 | 8 | Main | M42 | `feat/desktop-shell` | 6, 7 | to write, with `M42.md` | waiting |
-| 9 | Second | M38 | `feat/boot-splash` | 3, 7 | `m38.md` | waiting |
+| 9 | Second | M38 | `feat/boot-splash` | A1a, A1b, A3a: 3; A3b on: 4 (B3 to C2) | `m38.md` | running (A1b) |
 | 10 | Second | M46 A, if the owner said yes | `feat/virtio-gpu` | 3, 4, the decisions | to write | conditional |
 | 11 | Main | M43 | `feat/session` | 8, 9 | to write, with `M43.md` | waiting |
+
+**Owner, 2026-11-29 (evening), to shorten the wait:** three lanes at most; M39 B3 to C2 is squashed into `feat/gui` right after C2's matrix and D1 follows by itself on the same branch (items 6 and 7 then need only B3 to C2; if D1 chooses `FB_MAP`, finished M40 work is adapted); M40 A1a to A1c run now on `feat/window-management`, M38 A1a, A1b and A3a on `feat/boot-splash`; one worker may take two or three small related tasks that are not risky; the full unit tests run once per commit, the coordinator checking that the log is newer than the last edit. D1's measurements still need an idle host: the other lanes pause.
 
 M44 and later are queued when M43 is near its end.
 
@@ -76,7 +78,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 
 `/autopilot parallel docs/plans/m36.md "docs/plans/m39.md A1-B2"`
 
-- **Coordinator:** one session in `FeatherOS-gui`. It owns this file, `feat/gui` and the matrix. At most two tracks, one worker each, each in its own worktree: M36 in `../FeatherOS-shared-memory` (`feat/shared-memory`), M39 in `../FeatherOS-compositor` (`feat/compositor`).
+- **Coordinator:** one session in `FeatherOS-gui`. It owns this file, `feat/gui` and the matrix. At most three tracks (owner, 2026-11-29), one worker each, each in its own worktree; first M36 in `../FeatherOS-shared-memory` (`feat/shared-memory`), M39 in `../FeatherOS-compositor` (`feat/compositor`).
 - **Matrix:** one at a time across all worktrees. A worker never starts one; it asks, and the coordinator runs it. `tools/matrix.py` also takes a lock shared by all worktrees (`featheros-matrix.lock` in the common git folder): a second run waits and says for whom. A waiting track goes on with work that needs no matrix.
 - **Performance numbers** are taken on an idle host only.
 - **Shared files** (`CLAUDE.md`, `docs/roadmap.md`, this file, `libctest` counts) are edited by the coordinator at the merge where possible, so the tracks do not conflict.
