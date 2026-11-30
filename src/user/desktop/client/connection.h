@@ -47,6 +47,10 @@ public:
     virtual void OnConfigure(Window* window, uint32_t serial, uint32_t width, uint32_t height,
                              uint32_t state);
     virtual void OnCloseRequest(Window* window);
+    // The server ended a popup or tooltip. The window is marked ended first: until the program
+    // destroys the Popup, nothing is sent for it and BeginDraw gives null. The callback may
+    // destroy it.
+    virtual void OnPopupDone(Window* popup);
     virtual void OnFrame(Window* window, uint32_t time_ms);
     virtual void OnPointerEnter(Window* window, int32_t x, int32_t y);
     virtual void OnPointerLeave(Window* window);
@@ -191,6 +195,7 @@ private:
     int ReadAvailable();
     bool Handle(const Wire::Message& message);
     bool HandleWindowEvent(const Wire::Message& message);
+    bool HandlePopupDone(uint32_t surface);
     bool OnWelcome(const Wire::Welcome& welcome);
 
     Peer* m_peer;

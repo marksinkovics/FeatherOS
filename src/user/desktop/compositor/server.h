@@ -2,6 +2,7 @@
 #define FEATHEROS_USER_DESKTOP_COMPOSITOR_SERVER_H
 
 #include "user/desktop/compositor/seat.h"
+#include "user/desktop/placement.h"
 #include "user/desktop/scene/scene.h"
 #include "user/desktop/wire/decoder.h"
 #include "user/desktop/wire/descriptor_slot.h"
@@ -79,6 +80,10 @@ public:
                               uint32_t height) = 0;
     // A mapped window went: unmapped by its client, or its surface or client ended.
     virtual void WindowUnmapped(SurfaceId surface) = 0;
+    // A popup or tooltip opened, or a buffer of another size placed it anew: the buffer's place,
+    // its margins included (M41 1.8.1).
+    virtual void PopupMapped(SurfaceId surface, int32_t x, int32_t y, uint32_t width,
+                             uint32_t height) = 0;
 };
 
 // The compositor's server side (M39 section 3): clients, surfaces, buffers, the limits of 1.5 and
@@ -136,8 +141,14 @@ public:
 
     // Applies what callbacks and requests decided to the seat, in order.
     void ApplySeatActions(Seat* seat);
-    // The seat's host for M39's policy: raise on press, move with Super.
+    // The seat's host for M39's policy: raise on press, move with Super. Its Press ends popups
+    // (M41 1.8.1 rules 4 and 7).
     SeatHost* Host();
+
+    // Popups and tooltips (M41 1.8.1): PopupDone for every one of the window's, or of all windows
+    // when the window is 0, that has not ended yet. For what ends them that the server does not
+    // see itself: the console went away, the policy moved, resized, hid or unfocused the window.
+    void EndPopups(SurfaceId window);
 
     // The topmost surface that takes input at the point, 0 for none; the surface's top-left.
     SurfaceId SurfaceAt(int32_t x, int32_t y) const;
@@ -192,6 +203,14 @@ public:
     // A Wire::PointerShape number.
     uint32_t PointerShapeOf(SurfaceId surface) const;
     uint32_t ConfigureSerial(SurfaceId surface) const;
+    // Wire::RoleWindow, RolePopup or RoleTooltip; 0 for an unknown surface.
+    uint32_t RoleOf(SurfaceId surface) const;
+    // A popup that has ended is mapped no more and answers to nothing but DestroySurface.
+    bool PopupEnded(SurfaceId surface) const;
+    // 0 until PlacePopup.
+    SurfaceId ParentOf(SurfaceId surface) const;
+    // The surface that has the keyboard as the seat last told the server, 0 for none.
+    SurfaceId FocusedSurface() const;
 
 private:
     struct Client;
@@ -235,6 +254,14 @@ private:
         bool frame_wanted = false;
 
         uint32_t configure_serial = 0;
+        // Popups and tooltips. A popup that ended keeps its number until the client destroys it.
+        uint32_t role = Wire::RoleWindow;
+        bool placed = false;
+        bool ended = false;
+        SurfaceId parent = 0;
+        Graphics::Rectangle anchor = {0, 0, 0, 0};
+        PopupSide side = PopupSide::Below;
+        PopupMargin margin = {0, 0, 0, 0};
         char title[Wire::TitleLength] = {};
         uint32_t limits[4] = {};
         uint32_t shape = static_cast<uint32_t>(Wire::PointerShape::Arrow);
@@ -258,6 +285,11 @@ private:
         std::vector<std::unique_ptr<Surf>> surfaces;
         std::vector<std::unique_ptr<Buffer>> buffers;
         uint64_t mapped_bytes = 0;
+        bool tearing = false;
+        // Set when a press dismissed one of its popups; no popup of the client opens again until
+        // a press or a key press has been delivered to one of its surfaces, so a client cannot
+        // swallow every click by reopening a popup each time.
+        bool popups_blocked = false;
 
         std::vector<uint8_t> out;
         // Where the newest message in out starts, -1 when none or when part of it has been sent.
@@ -326,12 +358,23 @@ private:
     Fault OnSetOpaque(Surf* surf, const Wire::SetOpaque& request);
     Fault OnCommit(Surf* surf, uint32_t serial);
     Fault OnPong(Client* client, uint32_t serial);
+    Fault OnPlacePopup(Client* client, Surf* surf, const Wire::PlacePopup& request);
 
     void SendConfigure(Surf* surf, uint32_t width, uint32_t height, uint32_t state);
     void DestroySurf(Surf* surf);
     void Detach(Surf* surf);
     void ClearPending(Surf* surf, bool release);
     void ApplyCommit(Surf* surf);
+    bool ApplyPopupBuffer(Surf* surf);
+    bool OpenPopup(Surf* surf);
+    void PositionPopup(Surf* surf, const Buffer& buffer);
+    void UnmapPopup(Surf* surf);
+    void DetachCurrent(Surf* surf);
+    void EndPopup(Surf* surf);
+    void EndChildrenOf(const Surf* parent);
+    void EndTooltips();
+    void EndPopupsOf(Client* client);
+    PressOutcome OnPress(SurfaceId target);
     void ApplyOpaque(Surf* surf);
     void ApplyDamage(Surf* surf);
     void MapWindow(Surf* surf);
@@ -354,6 +397,7 @@ private:
     size_t m_total_buffers = 0;
     uint64_t m_gone = 0;
     SurfaceId m_last_surface = 0;
+    SurfaceId m_focused = 0;
     uint32_t m_placed = 0;
     int64_t m_now = 0;
     bool m_shutdown = false;

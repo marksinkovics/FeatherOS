@@ -23,6 +23,17 @@ enum class KeyKind : uint32_t
     Repeat = 2,
 };
 
+// What the host decides for the first press of a capture (M41 1.8.1 rule 4).
+struct PressOutcome
+{
+    // The press, its motion and every other button of the capture go nowhere: the press only
+    // dismissed something, and the seat neither raises nor focuses.
+    bool swallow;
+    // The surface that gets the focus when the press is not swallowed: the surface itself, or the
+    // window a popup belongs to (keys never go to a popup). 0 leaves the focus where it is.
+    SurfaceId focus;
+};
+
 // What the seat asks of the compositor and tells it. It may not call the seat from a callback.
 // Surfaces are told only what the seat decided for them; a surface the host removed hears nothing
 // more (SurfaceRemoved).
@@ -54,6 +65,12 @@ public:
     virtual void Key(SurfaceId surface, uint32_t code, KeyKind kind, uint32_t modifiers,
                      uint32_t time_ms) = 0;
 
+    // The first press of a capture, with the surface under the pointer (0 over nothing), before
+    // anything else is done with it. Not called for the other buttons of the capture.
+    virtual PressOutcome Press(SurfaceId surface)
+    {
+        return PressOutcome{false, surface};
+    }
     // A press on a surface: raise it. Sent before the press itself is.
     virtual void Raise(SurfaceId surface) = 0;
     // Super and the left button held over a surface: move it by the pointer's own movement. The
@@ -71,10 +88,11 @@ public:
 // - Every press the seat sent gets its release or, for keys, a KeyLeave: when the focus moves
 //   (a held key is not released to the new surface), on Hidden, on lost input, and when a
 //   surface goes. The surface that goes is told nothing.
-// - A press on a surface raises it and gives it the focus. With Super held (or Control and Alt
-//   with ctrl_alt_super) the left button's press starts a move of that surface instead: the
-//   surface gets none of the press, nor of the motion and the other buttons, up to the last
-//   release. Letting go of Super does not end the move; letting go of the left button does.
+// - A press on a surface raises it and gives it the focus (the surface the host's Press names).
+//   With Super held (or Control and Alt with ctrl_alt_super) the left button's press starts a
+//   move of that surface instead: the surface gets none of the press, nor of the motion and the
+//   other buttons, up to the last release. Letting go of Super does not end the move; letting go
+//   of the left button does.
 // - A report of /dev/mouse is applied at its SYN_REPORT: the movement first, then the buttons in
 //   order, then the wheels.
 class Seat

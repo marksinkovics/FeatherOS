@@ -10,6 +10,7 @@
 #include "user/graphics/surface.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -2177,7 +2178,7 @@ TEST_CASE("server descriptors: every one is mapped and closed, or closed, once",
     {
         Rig rig;
         rig.Connect(A);
-        rig.Req(A, 1, W::CreateSurface{2});
+        rig.Req(A, 1, W::CreateSurface{4});
         ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
         Rig other;
         other.Connect(A);
@@ -4413,4 +4414,2883 @@ TEST_CASE("server a covered window gets its frame once whatever uncovers it", "[
         rig.server.Presented(11);
         CHECK(Count(rig.New(A), W::Opcode::Frame) == 0);
     }
+}
+
+// ----------------------------------------------------------------------------------------------
+// T16: popups and tooltips (M41 1.8.1), with a seat as the compositor has one
+
+namespace
+{
+
+constexpr uint32_t C = 3;
+constexpr uint32_t RoleWindow = W::RoleWindow;
+constexpr uint32_t RolePopup = W::RolePopup;
+constexpr uint32_t RoleTooltip = W::RoleTooltip;
+
+// A at (64, 64) 300x200 and B on top of it at (96, 96) 200x200. A alone shows at (330, 100), B alone
+// at (200, 280), and (500, 400) is the desktop.
+constexpr int32_t AOnly[2] = {330, 100};
+constexpr int32_t BOnly[2] = {200, 280};
+constexpr int32_t Desk[2] = {500, 400};
+
+struct Place
+{
+    uint32_t parent = 1;
+    int32_t x = 10;
+    int32_t y = 20;
+    int32_t width = 50;
+    int32_t height = 24;
+    uint32_t side = W::SideBelow;
+    int32_t margin[4] = {0, 0, 0, 0};
+};
+
+struct PopupRig
+{
+    Rig rig;
+    Seat seat;
+    uint32_t time = 100;
+
+    PopupRig() : seat(rig.server.Host(), false)
+    {
+        seat.SetOutput(OutputWidth, OutputHeight);
+        Settle();
+    }
+
+    void Settle()
+    {
+        rig.server.ApplySeatActions(&seat);
+    }
+
+    void Windows()
+    {
+        rig.Connect(A);
+        rig.Connect(B);
+        rig.Window(A, 1, 1, 300, 200);
+        rig.Window(B, 1, 1, 200, 200);
+        Settle();
+    }
+
+    void FocusA()
+    {
+        seat.SetFocus(rig.Id(A, 1));
+        Settle();
+    }
+
+    void Move(const int32_t at[2])
+    {
+        SeatMove(seat, at[0], at[1], ++time);
+        Settle();
+    }
+
+    void Down()
+    {
+        SeatButton(seat, true, ++time);
+        Settle();
+    }
+
+    void Up()
+    {
+        SeatButton(seat, false, ++time);
+        Settle();
+    }
+
+    void Click(const int32_t at[2])
+    {
+        Move(at);
+        Down();
+        Up();
+    }
+
+    void Create(ClientId client, uint32_t number, uint32_t role)
+    {
+        rig.Req(client, number, W::CreateSurface{role});
+    }
+
+    void PlaceAt(ClientId client, uint32_t number, const Place& place)
+    {
+        rig.Req(client, number,
+                W::PlacePopup{place.parent, place.x, place.y, place.width, place.height,
+                              place.side, place.margin[0], place.margin[1], place.margin[2],
+                              place.margin[3]});
+    }
+
+    // The commit that maps it, with a premultiplied buffer of its own.
+    void Show(ClientId client, uint32_t number, uint32_t buffer, uint32_t width, uint32_t height)
+    {
+        rig.CreateBuffer(client, buffer, width, height, W::FormatPremultipliedArgb);
+        rig.Attach(client, number, buffer);
+        rig.Commit(client, number, 0);
+        Settle();
+    }
+
+    void Popup(ClientId client, uint32_t number, uint32_t buffer, uint32_t width, uint32_t height,
+               const Place& place = Place(), uint32_t role = RolePopup)
+    {
+        Create(client, number, role);
+        PlaceAt(client, number, place);
+        Show(client, number, buffer, width, height);
+    }
+
+    SurfaceId Id(ClientId client, uint32_t number)
+    {
+        return rig.Id(client, number);
+    }
+
+    bool Mapped(ClientId client, uint32_t number)
+    {
+        return rig.server.IsMapped(Id(client, number));
+    }
+
+    bool Ended(ClientId client, uint32_t number)
+    {
+        return rig.server.PopupEnded(Id(client, number));
+    }
+};
+
+size_t Done(const Msgs& messages, uint32_t object)
+{
+    return Count(messages, W::Opcode::PopupDone, object);
+}
+
+} // namespace
+
+TEST_CASE("popup maps in the overlay at the placed position, above every window", "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.FocusA();
+    p.rig.New(A);
+    Place place;
+    place.margin[0] = 4;
+    place.margin[1] = 4;
+    place.margin[2] = 4;
+    place.margin[3] = 8;
+    p.Popup(A, 2, 2, 100, 60, place);
+    const SurfaceId popup = p.Id(A, 2);
+    // The box is 92x48 and starts 3 px under the anchor, which is at (74, 84) of the output.
+    int32_t x = 0;
+    int32_t y = 0;
+    REQUIRE(p.rig.server.SurfaceOrigin(popup, &x, &y));
+    CHECK(x == 74 - 4);
+    CHECK(y == 84 + 24 + 3 - 4);
+    CHECK(p.rig.server.IsMapped(popup));
+    CHECK(p.rig.server.RoleOf(popup) == RolePopup);
+    CHECK(p.rig.server.ParentOf(popup) == p.Id(A, 1));
+    CHECK(p.rig.server.NodeOf(popup) != 0);
+    CHECK(!p.rig.server.PopupEnded(popup));
+    // B covers that corner of A, and the popup is above both.
+    CHECK(p.rig.server.SurfaceAt(100, 120) == popup);
+    CHECK(p.rig.server.SurfaceAt(x + 99, y + 59) == popup);
+    CHECK(p.rig.server.SurfaceAt(x + 100, y + 60) != popup);
+    // A popup is no window: not on top of the stack, not given a Configure, not focused.
+    CHECK(p.rig.server.TopSurface() == p.Id(B, 1));
+    CHECK(p.seat.Focus() == p.Id(A, 1));
+    const Msgs events = p.rig.New(A);
+    CHECK(Count(events, W::Opcode::Configure, 2) == 0);
+    CHECK(Done(events, 2) == 0);
+    CHECK(p.rig.server.CurrentBuffer(popup) == 2);
+}
+
+TEST_CASE("popup the old role still behaves: a window gets its Configure and a place", "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.rig.CreateSurface(A, 5);
+    const Msgs events = p.rig.New(A);
+    CHECK(Count(events, W::Opcode::Configure, 5) == 1);
+    CHECK(p.rig.server.RoleOf(p.Id(A, 5)) == RoleWindow);
+    CHECK(p.rig.server.ConfigureSerial(p.Id(A, 5)) == 1);
+    int32_t x = 0;
+    int32_t y = 0;
+    p.rig.Window(A, 6, 6, 20, 20);
+    REQUIRE(p.rig.server.SurfaceOrigin(p.Id(A, 6), &x, &y));
+    CHECK(x == 64 + 32 * 2);
+    // A popup's surface has no configure serial, so its commit takes 0 only.
+    p.Create(A, 7, RolePopup);
+    CHECK(p.rig.server.ConfigureSerial(p.Id(A, 7)) == 0);
+}
+
+TEST_CASE("popup bad requests: parents, roles, sides and what a window may not do",
+          "[server][popup]")
+{
+    const auto fails = [](W::ErrorCode code, const std::function<void(PopupRig&)>& setup)
+    {
+        PopupRig p;
+        p.Windows();
+        p.FocusA();
+        setup(p);
+        ExpectDisconnected(p.rig, A, code);
+        CHECK(p.rig.server.HasClient(B));
+        CHECK(p.rig.server.IsMapped(p.Id(B, 1)));
+    };
+    SECTION("a parent that is another client's surface")
+    {
+        fails(W::ErrorCode::BadObject,
+              [](PopupRig& p)
+              {
+                  p.rig.Window(B, 5, 5, 30, 30);
+                  p.Create(A, 2, RolePopup);
+                  Place place;
+                  place.parent = 5;
+                  p.PlaceAt(A, 2, place);
+              });
+    }
+    SECTION("a parent that is not there, or number 0")
+    {
+        for (const uint32_t parent : {0U, 99U})
+        {
+            fails(W::ErrorCode::BadObject,
+                  [parent](PopupRig& p)
+                  {
+                      p.Create(A, 2, RolePopup);
+                      Place place;
+                      place.parent = parent;
+                      p.PlaceAt(A, 2, place);
+                  });
+        }
+    }
+    SECTION("a window that is not mapped")
+    {
+        fails(W::ErrorCode::BadObject,
+              [](PopupRig& p)
+              {
+                  p.rig.CreateSurface(A, 3);
+                  p.Create(A, 2, RolePopup);
+                  Place place;
+                  place.parent = 3;
+                  p.PlaceAt(A, 2, place);
+              });
+    }
+    SECTION("a popup for a popup, a tooltip for a tooltip, itself, and a window as a child")
+    {
+        fails(W::ErrorCode::BadObject,
+              [](PopupRig& p)
+              {
+                  p.Popup(A, 2, 2, 40, 40);
+                  p.Create(A, 3, RolePopup);
+                  Place place;
+                  place.parent = 2;
+                  p.PlaceAt(A, 3, place);
+              });
+        fails(W::ErrorCode::BadObject,
+              [](PopupRig& p)
+              {
+                  p.Popup(A, 2, 2, 40, 40, Place(), RoleTooltip);
+                  p.Create(A, 3, RoleTooltip);
+                  Place place;
+                  place.parent = 2;
+                  p.PlaceAt(A, 3, place);
+              });
+        fails(W::ErrorCode::BadObject,
+              [](PopupRig& p)
+              {
+                  p.Create(A, 2, RolePopup);
+                  Place place;
+                  place.parent = 2;
+                  p.PlaceAt(A, 2, place);
+              });
+        fails(W::ErrorCode::BadObject,
+              [](PopupRig& p)
+              {
+                  p.Create(A, 2, RoleTooltip);
+                  Place place;
+                  place.parent = 2;
+                  p.PlaceAt(A, 2, place);
+              });
+    }
+    SECTION("a parent that was destroyed")
+    {
+        fails(W::ErrorCode::BadObject,
+              [](PopupRig& p)
+              {
+                  p.Create(A, 2, RolePopup);
+                  p.rig.Bare(A, W::Opcode::DestroySurface, 1);
+                  p.PlaceAt(A, 2, Place());
+              });
+    }
+    SECTION("an ended popup as the parent of a popup")
+    {
+        fails(W::ErrorCode::BadObject,
+              [](PopupRig& p)
+              {
+                  p.Popup(A, 2, 2, 40, 40);
+                  p.Click(Desk);
+                  p.Create(A, 3, RolePopup);
+                  Place place;
+                  place.parent = 2;
+                  p.PlaceAt(A, 3, place);
+              });
+    }
+    SECTION("a popup its own client unmapped as the parent of a tooltip")
+    {
+        fails(W::ErrorCode::BadObject,
+              [](PopupRig& p)
+              {
+                  p.Popup(A, 2, 2, 40, 40);
+                  p.rig.Attach(A, 2, 0);
+                  p.rig.Commit(A, 2, 0);
+                  p.Settle();
+                  p.Create(A, 3, RoleTooltip);
+                  Place place;
+                  place.parent = 2;
+                  p.PlaceAt(A, 3, place);
+              });
+    }
+    SECTION("placed twice, also after it is shown")
+    {
+        fails(W::ErrorCode::BadMessage,
+              [](PopupRig& p)
+              {
+                  p.Create(A, 2, RolePopup);
+                  p.PlaceAt(A, 2, Place());
+                  p.PlaceAt(A, 2, Place());
+              });
+        fails(W::ErrorCode::BadMessage,
+              [](PopupRig& p)
+              {
+                  p.Popup(A, 2, 2, 40, 40);
+                  p.PlaceAt(A, 2, Place());
+              });
+    }
+    SECTION("PlacePopup on a window")
+    {
+        fails(W::ErrorCode::BadMessage, [](PopupRig& p) { p.PlaceAt(A, 1, Place()); });
+    }
+    SECTION("a side that is not one")
+    {
+        for (const uint32_t side : {0U, 5U, 0xFFFFFFFFU})
+        {
+            fails(W::ErrorCode::BadMessage,
+                  [side](PopupRig& p)
+                  {
+                      p.Create(A, 2, RolePopup);
+                      Place place;
+                      place.side = side;
+                      p.PlaceAt(A, 2, place);
+                  });
+        }
+    }
+    SECTION("a role that is not one")
+    {
+        for (const uint32_t role : {0U, 4U, 0xFFFFFFFFU})
+        {
+            fails(W::ErrorCode::BadMessage,
+                  [role](PopupRig& p) { p.Create(A, 2, role); });
+        }
+    }
+    SECTION("a title or size limits on a popup")
+    {
+        fails(W::ErrorCode::BadMessage,
+              [](PopupRig& p)
+              {
+                  p.Create(A, 2, RolePopup);
+                  W::SetTitle title = {};
+                  W::CopyString(title.title, W::TitleLength, "x");
+                  p.rig.Req(A, 2, title);
+              });
+        fails(W::ErrorCode::BadMessage,
+              [](PopupRig& p)
+              {
+                  p.Create(A, 2, RoleTooltip);
+                  p.rig.Req(A, 2, W::SetSizeLimits{1, 1, 0, 0});
+              });
+    }
+    SECTION("a buffer committed before PlacePopup, and a serial the popup never had")
+    {
+        fails(W::ErrorCode::BadMessage,
+              [](PopupRig& p)
+              {
+                  p.Create(A, 2, RolePopup);
+                  p.rig.CreateBuffer(A, 2, 40, 40);
+                  p.rig.Attach(A, 2, 2);
+                  p.rig.Commit(A, 2, 0);
+              });
+        fails(W::ErrorCode::BadMessage,
+              [](PopupRig& p)
+              {
+                  p.Create(A, 2, RolePopup);
+                  p.PlaceAt(A, 2, Place());
+                  p.rig.CreateBuffer(A, 2, 40, 40);
+                  p.rig.Attach(A, 2, 2);
+                  p.rig.Commit(A, 2, 1);
+              });
+    }
+}
+
+TEST_CASE("popup opens only while its parent has the focus, else PopupDone at once", "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.rig.New(A);
+    // Nobody has the focus.
+    p.Popup(A, 2, 2, 100, 60);
+    const SurfaceId popup = p.Id(A, 2);
+    Msgs events = p.rig.New(A);
+    CHECK(Done(events, 2) == 1);
+    CHECK(p.rig.server.PopupEnded(popup));
+    CHECK(!p.rig.server.IsMapped(popup));
+    CHECK(p.rig.server.NodeOf(popup) == 0);
+    CHECK(p.rig.server.CurrentBuffer(popup) == 0);
+    CHECK(p.rig.scene.NodeAt(100, 120) != 0);
+    CHECK(p.rig.server.SurfaceAt(100, 120) == p.Id(B, 1));
+    // The buffer it had pending is given back, and nothing of it was kept.
+    CHECK(Count(events, W::Opcode::Release, 2) == 1);
+    CHECK(p.rig.server.PendingBuffer(popup) == 0);
+    CHECK(!p.rig.server.HasPendingAttach(popup));
+    CHECK(p.rig.server.HasClient(A));
+
+    // B has the focus, which is not the parent's.
+    p.seat.SetFocus(p.Id(B, 1));
+    p.Settle();
+    p.Popup(A, 3, 3, 100, 60);
+    CHECK(Done(p.rig.New(A), 3) == 1);
+    CHECK(!p.rig.server.IsMapped(p.Id(A, 3)));
+    CHECK(p.rig.server.FocusedSurface() == p.Id(B, 1));
+}
+
+TEST_CASE("popup a refused first commit leaves no pending state, no frame and a reusable buffer",
+          "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.rig.Connect(C);
+    p.rig.New(A);
+    p.Create(A, 2, RolePopup);
+    p.PlaceAt(A, 2, Place());
+    p.rig.CreateBuffer(A, 2, 60, 40, W::FormatPremultipliedArgb);
+    p.rig.Attach(A, 2, 2);
+    p.rig.Damage(A, 2, 0, 0, 60, 40);
+    p.rig.Req(A, 2, W::SetOpaque{0, 0, 30, 30});
+    p.rig.Bare(A, W::Opcode::RequestFrame, 2);
+    p.rig.Commit(A, 2, 0);
+    Msgs events = p.rig.New(A);
+    CHECK(Done(events, 2) == 1);
+    CHECK(Count(events, W::Opcode::Release, 2) == 1);
+    CHECK(!p.rig.server.NeedsFrame());
+    p.rig.server.Presented(5);
+    CHECK(Count(p.rig.New(A), W::Opcode::Frame) == 0);
+
+    // The parent gets the focus, and the same buffer opens another popup.
+    p.FocusA();
+    p.Create(A, 3, RolePopup);
+    p.PlaceAt(A, 3, Place());
+    p.rig.Attach(A, 3, 2);
+    p.rig.Commit(A, 3, 0);
+    p.Settle();
+    CHECK(p.rig.server.IsMapped(p.Id(A, 3)));
+    CHECK(p.rig.server.CurrentBuffer(p.Id(A, 3)) == 2);
+    CHECK(Done(p.rig.New(A), 3) == 0);
+    CHECK(p.rig.server.HasClient(A));
+}
+
+TEST_CASE("popup a message on an ended popup is ignored, but its number is still the client's",
+          "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.FocusA();
+    p.Popup(A, 2, 2, 100, 60);
+    p.Click(Desk);
+    REQUIRE(p.Ended(A, 2));
+    p.rig.New(A);
+    // What the client sent before it read PopupDone crosses it on the wire: all of it is dropped,
+    // even what would be an error on a live popup.
+    p.rig.CreateBuffer(A, 3, 30, 30);
+    p.rig.Attach(A, 2, 99);
+    p.rig.Attach(A, 2, 3);
+    p.rig.Damage(A, 2, -5, -5, 10, 10);
+    p.rig.Req(A, 2, W::SetOpaque{0, 0, 5, 5});
+    p.rig.Bare(A, W::Opcode::RequestFrame, 2);
+    p.rig.Commit(A, 2, 77);
+    p.rig.Req(A, 2, W::SetPointer{0});
+    W::SetTitle title = {};
+    W::CopyString(title.title, W::TitleLength, "late");
+    p.rig.Req(A, 2, title);
+    p.rig.Req(A, 2, W::SetSizeLimits{1, 1, 0, 0});
+    p.PlaceAt(A, 2, Place());
+    p.PlaceAt(A, 2, Place());
+    CHECK(p.rig.server.HasClient(A));
+    CHECK(p.Ended(A, 2));
+    CHECK(!p.rig.server.IsMapped(p.Id(A, 2)));
+    CHECK(p.rig.server.PendingBuffer(p.Id(A, 2)) == 0);
+    CHECK(p.rig.server.CurrentBuffer(p.Id(A, 2)) == 0);
+    CHECK(!p.rig.server.NeedsFrame());
+    const Msgs events = p.rig.New(A);
+    CHECK(events.empty());
+    // The surface counts against the client's eight until it is destroyed, once.
+    CHECK(p.rig.server.SurfaceCount(A) == 2);
+    p.rig.Bare(A, W::Opcode::DestroySurface, 2);
+    CHECK(p.rig.server.SurfaceCount(A) == 1);
+    CHECK(p.rig.New(A).empty());
+    // After that the number is nobody's.
+    p.rig.Attach(A, 2, 3);
+    ExpectDisconnected(p.rig, A, W::ErrorCode::BadObject);
+}
+
+TEST_CASE("popup a client has one popup and one tooltip: the next gets its predecessor PopupDone",
+          "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.FocusA();
+    p.rig.New(A);
+    p.Popup(A, 2, 2, 100, 60);
+    p.Popup(A, 4, 4, 40, 20, Place(), RoleTooltip);
+    CHECK(p.Mapped(A, 2));
+    CHECK(p.Mapped(A, 4));
+    CHECK(p.rig.New(A).size() >= 0);
+    // A second popup ends the first when it opens, not when it is created or placed.
+    p.Create(A, 3, RolePopup);
+    p.PlaceAt(A, 3, Place());
+    CHECK(Done(p.rig.New(A), 2) == 0);
+    p.Show(A, 3, 3, 90, 50);
+    Msgs events = p.rig.New(A);
+    CHECK(Done(events, 2) == 1);
+    CHECK(Done(events, 3) == 0);
+    CHECK(Done(events, 4) == 0);
+    CHECK(p.Ended(A, 2));
+    CHECK(p.Mapped(A, 3));
+    CHECK(Count(events, W::Opcode::Release, 2) == 1);
+    // A tooltip does the same to the tooltip, and not to the popup.
+    p.Popup(A, 5, 5, 30, 20, Place(), RoleTooltip);
+    events = p.rig.New(A);
+    CHECK(Done(events, 4) == 1);
+    CHECK(Done(events, 3) == 0);
+    CHECK(p.Mapped(A, 3));
+    CHECK(p.Mapped(A, 5));
+    // Another client has its own.
+    p.rig.Connect(C);
+    p.rig.Window(C, 1, 1, 100, 100);
+    p.Settle();
+    CHECK(p.Mapped(A, 3));
+}
+
+TEST_CASE("popup a tooltip may have the open popup as its parent and ends with it", "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.FocusA();
+    p.Popup(A, 2, 2, 100, 60);
+    Place place;
+    place.parent = 2;
+    p.Popup(A, 3, 3, 40, 20, place, RoleTooltip);
+    CHECK(p.Mapped(A, 3));
+    CHECK(p.rig.server.ParentOf(p.Id(A, 3)) == p.Id(A, 2));
+    p.rig.New(A);
+    p.rig.Attach(A, 2, 0);
+    p.rig.Commit(A, 2, 0);
+    p.Settle();
+    const Msgs events = p.rig.New(A);
+    // The popup was unmapped by its client, not ended; the tooltip under it is.
+    CHECK(Done(events, 2) == 0);
+    CHECK(Done(events, 3) == 1);
+    CHECK(!p.Mapped(A, 3));
+    CHECK(p.rig.server.HasClient(A));
+}
+
+TEST_CASE("popup a tooltip for a popup that ended while its request was in flight is ended at once, "
+          "not an error",
+          "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.FocusA();
+    p.Popup(A, 2, 2, 100, 60);
+    p.Click(Desk); // the press dismisses it; the client has not read PopupDone yet
+    REQUIRE(p.Ended(A, 2));
+    p.rig.New(A);
+    // What the client sent before it read PopupDone: a tooltip on the popup, placed and drawn
+    p.Create(A, 3, RoleTooltip);
+    Place place;
+    place.parent = 2;
+    place.side = W::SideAbove;
+    p.PlaceAt(A, 3, place);
+    p.rig.CreateBuffer(A, 3, 40, 20, W::FormatPremultipliedArgb);
+    p.rig.Attach(A, 3, 3);
+    p.rig.Commit(A, 3, 0);
+    p.Settle();
+    CHECK(p.rig.server.HasClient(A));
+    CHECK(p.Ended(A, 3));
+    CHECK(!p.Mapped(A, 3));
+    CHECK(p.rig.server.ParentOf(p.Id(A, 3)) == p.Id(A, 2));
+    Msgs events = p.rig.New(A);
+    CHECK(Done(events, 3) == 1);
+    CHECK(Done(events, 2) == 0);
+    // Later requests for it are ignored, as for any ended popup, and it is destroyed as usual
+    p.rig.Attach(A, 3, 3);
+    p.rig.Commit(A, 3, 0);
+    p.rig.Bare(A, W::Opcode::RequestFrame, 3);
+    p.Settle();
+    CHECK(p.rig.server.HasClient(A));
+    CHECK(!p.Mapped(A, 3));
+    CHECK(Done(p.rig.New(A), 3) == 0);
+    p.rig.Bare(A, W::Opcode::DestroySurface, 3);
+    p.rig.Bare(A, W::Opcode::DestroySurface, 2);
+    CHECK(p.rig.server.HasClient(A));
+    CHECK(p.rig.server.IsMapped(p.Id(A, 1)));
+}
+
+TEST_CASE("popup a press that dismisses goes nowhere, and neither does its release", "[server][popup]")
+{
+    SECTION("on the desktop")
+    {
+        PopupRig p;
+        p.Windows();
+        p.FocusA();
+        p.Popup(A, 2, 2, 100, 60);
+        p.rig.New(A);
+        p.rig.New(B);
+        p.Move(Desk);
+        p.Down();
+        CHECK(Done(p.rig.New(A), 2) == 1);
+        CHECK(p.seat.Focus() == p.Id(A, 1));
+        p.Up();
+        CHECK(Count(p.rig.New(A), W::Opcode::PointerButton) == 0);
+        CHECK(Count(p.rig.New(B), W::Opcode::PointerButton) == 0);
+        CHECK(p.seat.ButtonsDown() == 0);
+        CHECK(!p.Mapped(A, 2));
+    }
+    SECTION("on another client's window, which is not raised, focused or told")
+    {
+        PopupRig p;
+        p.Windows();
+        p.FocusA();
+        p.Popup(A, 2, 2, 100, 60);
+        p.rig.Connect(C);
+        p.rig.Window(C, 1, 1, 100, 100);
+        p.Settle();
+        p.seat.SetFocus(p.Id(A, 1));
+        p.Settle();
+        p.rig.New(A);
+        p.rig.New(B);
+        p.rig.New(C);
+        int32_t at[2] = {0, 0};
+        int32_t x = 0;
+        int32_t y = 0;
+        REQUIRE(p.rig.server.SurfaceOrigin(p.Id(C, 1), &x, &y));
+        at[0] = x + 90;
+        at[1] = y + 90;
+        // A's popup, at (74, 111) and 100x60, does not reach it.
+        REQUIRE(p.rig.server.SurfaceAt(at[0], at[1]) == p.Id(C, 1));
+        const SurfaceId top = p.rig.server.TopSurface();
+        p.Move(at);
+        p.Down();
+        CHECK(Done(p.rig.New(A), 2) == 1);
+        CHECK(p.rig.server.TopSurface() == top);
+        CHECK(p.seat.Focus() == p.Id(A, 1));
+        p.Up();
+        const Msgs c = p.rig.New(C);
+        CHECK(Count(c, W::Opcode::PointerButton) == 0);
+        CHECK(Count(c, W::Opcode::KeyEnter) == 0);
+        // The next press is an ordinary one.
+        p.Down();
+        p.Up();
+        CHECK(Count(p.rig.New(C), W::Opcode::PointerButton) == 2);
+        CHECK(p.seat.Focus() == p.Id(C, 1));
+    }
+    SECTION("a second button and the wheel during the swallowed press")
+    {
+        PopupRig p;
+        p.Windows();
+        p.FocusA();
+        p.Popup(A, 2, 2, 100, 60);
+        p.Move(BOnly);
+        p.rig.New(A);
+        p.rig.New(B);
+        p.Down();
+        p.seat.MouseRecord(EV_KEY, BTN_RIGHT, 1, ++p.time);
+        p.seat.MouseRecord(EV_REL, REL_WHEEL, 1, p.time);
+        p.seat.MouseRecord(EV_SYN, SYN_REPORT, 0, p.time);
+        SeatMove(p.seat, BOnly[0] + 5, BOnly[1] + 2, ++p.time);
+        p.seat.MouseRecord(EV_KEY, BTN_RIGHT, 0, ++p.time);
+        p.seat.MouseRecord(EV_SYN, SYN_REPORT, 0, p.time);
+        p.Up();
+        p.Settle();
+        const Msgs b = p.rig.New(B);
+        CHECK(Count(b, W::Opcode::PointerButton) == 0);
+        CHECK(Count(b, W::Opcode::PointerScroll) == 0);
+        CHECK(Count(b, W::Opcode::PointerMotion) == 0);
+        CHECK(p.seat.Focus() == p.Id(A, 1));
+    }
+    SECTION("the same press does not dismiss twice")
+    {
+        PopupRig p;
+        p.Windows();
+        p.FocusA();
+        p.Popup(A, 2, 2, 100, 60);
+        p.Click(Desk);
+        p.Click(Desk);
+        CHECK(Done(p.rig.New(A), 2) == 1);
+    }
+}
+
+TEST_CASE("popup a press on the parent or the popup is delivered and keeps it open", "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.FocusA();
+    p.Popup(A, 2, 2, 100, 60);
+    p.rig.New(A);
+    SECTION("on the parent, so a menu can track")
+    {
+        p.Move(AOnly);
+        p.Down();
+        p.Up();
+        const Msgs events = p.rig.New(A);
+        CHECK(Count(events, W::Opcode::PointerButton, 1) == 2);
+        CHECK(Done(events, 2) == 0);
+        CHECK(p.Mapped(A, 2));
+        CHECK(p.seat.Focus() == p.Id(A, 1));
+    }
+    SECTION("on the popup, which never takes the focus")
+    {
+        p.Move(AOnly);
+        int32_t x = 0;
+        int32_t y = 0;
+        REQUIRE(p.rig.server.SurfaceOrigin(p.Id(A, 2), &x, &y));
+        const int32_t inside[2] = {x + 20, y + 20};
+        p.Move(inside);
+        p.rig.New(A);
+        const SurfaceId top = p.rig.server.TopSurface();
+        p.Down();
+        p.Up();
+        const Msgs events = p.rig.New(A);
+        CHECK(Count(events, W::Opcode::PointerButton, 2) == 2);
+        CHECK(Count(events, W::Opcode::PointerButton, 1) == 0);
+        CHECK(Count(events, W::Opcode::KeyLeave) == 0);
+        CHECK(Count(events, W::Opcode::KeyEnter) == 0);
+        CHECK(Done(events, 2) == 0);
+        CHECK(p.Mapped(A, 2));
+        CHECK(p.seat.Focus() == p.Id(A, 1));
+        CHECK(p.rig.server.TopSurface() == top);
+        // The popup got the pointer's enter and the parent its leave.
+        p.Move(AOnly);
+        const Msgs after = p.rig.New(A);
+        CHECK(Count(after, W::Opcode::PointerLeave, 2) == 1);
+        CHECK(Count(after, W::Opcode::PointerEnter, 1) == 1);
+    }
+    SECTION("on another window of the same client, which takes the focus and so ends the popup")
+    {
+        p.rig.Window(A, 3, 3, 60, 60);
+        p.Settle();
+        int32_t x = 0;
+        int32_t y = 0;
+        REQUIRE(p.rig.server.SurfaceOrigin(p.Id(A, 3), &x, &y));
+        const int32_t inside[2] = {x + 55, y + 55};
+        // The popup is on A's window 1 at (74, 111) and 100x60; window 3 is at (128, 128), 60x60.
+        REQUIRE(p.rig.server.SurfaceAt(inside[0], inside[1]) == p.Id(A, 3));
+        p.rig.New(A);
+        p.Move(inside);
+        p.Down();
+        p.Up();
+        const Msgs events = p.rig.New(A);
+        CHECK(Count(events, W::Opcode::PointerButton, 3) == 2);
+        CHECK(Done(events, 2) == 1);
+        CHECK(Count(events, W::Opcode::KeyLeave, 1) == 1);
+        CHECK(p.seat.Focus() == p.Id(A, 3));
+    }
+}
+
+TEST_CASE("popup keys go to the parent, and the popup never takes the keyboard", "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.FocusA();
+    p.Popup(A, 2, 2, 100, 60);
+    p.rig.New(A);
+    p.seat.KeyEvent(30, KeyKind::Press, 0, ++p.time);
+    p.seat.KeyEvent(30, KeyKind::Release, 0, ++p.time);
+    const Msgs events = p.rig.New(A);
+    CHECK(Count(events, W::Opcode::Key, 1) == 2);
+    CHECK(Count(events, W::Opcode::Key, 2) == 0);
+    CHECK(p.Mapped(A, 2));
+    // What a host sends a popup by mistake goes nowhere.
+    SeatHost* host = p.rig.server.Host();
+    host->KeyEnter(p.Id(A, 2), 0);
+    host->Key(p.Id(A, 2), 30, KeyKind::Press, 0, 5);
+    host->KeyLeave(p.Id(A, 2));
+    CHECK(p.rig.New(A).empty());
+    CHECK(p.rig.server.FocusedSurface() == p.Id(A, 1));
+}
+
+namespace
+{
+
+// A popup of A is open and the seat has seen the whole of it; what ends it ends it once.
+struct Open : PopupRig
+{
+    Msgs all;
+
+    Open()
+    {
+        Windows();
+        FocusA();
+        Popup(A, 2, 2, 100, 60);
+        Place tip;
+        tip.parent = 2;
+        Popup(A, 3, 3, 40, 20, tip, RoleTooltip);
+        rig.New(A);
+    }
+
+    // The messages since the last call; what the popup and its tooltip were told.
+    void Gather()
+    {
+        const Msgs events = rig.New(A);
+        all.insert(all.end(), events.begin(), events.end());
+    }
+
+    void ExpectEndedOnce()
+    {
+        Gather();
+        CHECK(Done(all, 2) == 1);
+        CHECK(Done(all, 3) == 1);
+        CHECK(Ended(A, 2));
+        CHECK(Ended(A, 3));
+        CHECK(!Mapped(A, 2));
+        CHECK(!Mapped(A, 3));
+        CHECK(rig.server.NodeOf(Id(A, 2)) == 0);
+        CHECK(rig.server.NodeOf(Id(A, 3)) == 0);
+        CHECK(rig.server.SurfaceAt(100, 120) != Id(A, 2));
+        CHECK(rig.server.HasClient(A));
+        CHECK(CleanPicture(rig));
+        // Whatever happens next is not told again.
+        rig.server.EndPopups(0);
+        rig.server.EndPopups(Id(A, 1));
+        Click(Desk);
+        Gather();
+        CHECK(Done(all, 2) == 1);
+        CHECK(Done(all, 3) == 1);
+    }
+};
+
+} // namespace
+
+TEST_CASE("popup ends with PopupDone, once, when the parent is unmapped", "[server][popup]")
+{
+    Open p;
+    p.rig.Attach(A, 1, 0);
+    p.rig.Commit(A, 1);
+    p.Settle();
+    p.ExpectEndedOnce();
+}
+
+TEST_CASE("popup ends with PopupDone, once, when the parent is destroyed", "[server][popup]")
+{
+    Open p;
+    p.rig.Bare(A, W::Opcode::DestroySurface, 1);
+    p.Settle();
+    p.ExpectEndedOnce();
+    // The surface is still the client's to destroy, and it has no parent now.
+    CHECK(p.rig.server.SurfaceCount(A) == 2);
+}
+
+TEST_CASE("popup ends with PopupDone, once, when the parent is moved", "[server][popup]")
+{
+    SECTION("by the host")
+    {
+        Open p;
+        p.rig.server.Host()->MoveWindow(p.Id(A, 1), 0, 0);
+        p.rig.server.EndPopups(0);
+        Open q;
+        q.rig.server.Host()->MoveWindow(q.Id(A, 1), 7, 0);
+        q.Settle();
+        q.ExpectEndedOnce();
+    }
+    SECTION("by Super and the left button, where the popup does not move")
+    {
+        Open p;
+        p.Move(AOnly);
+        p.seat.KeyEvent(125, KeyKind::Press, ModSuper, ++p.time);
+        p.Down();
+        int32_t x = 0;
+        int32_t y = 0;
+        REQUIRE(p.rig.server.SurfaceOrigin(p.Id(A, 2), &x, &y));
+        const int32_t to[2] = {AOnly[0] + 10, AOnly[1] + 10};
+        p.Move(to);
+        p.Up();
+        int32_t nx = 0;
+        int32_t ny = 0;
+        REQUIRE(p.rig.server.SurfaceOrigin(p.Id(A, 2), &nx, &ny));
+        CHECK(nx == x);
+        CHECK(ny == y);
+        p.ExpectEndedOnce();
+        // The client saw none of the press.
+        CHECK(Count(p.all, W::Opcode::PointerButton) == 0);
+    }
+}
+
+TEST_CASE("popup a move that moves nothing keeps it", "[server][popup]")
+{
+    Open p;
+    p.rig.server.Host()->MoveWindow(p.Id(A, 1), 0, 0);
+    p.Settle();
+    p.Gather();
+    CHECK(Done(p.all, 2) == 0);
+    CHECK(p.Mapped(A, 2));
+}
+
+TEST_CASE("popup ends with PopupDone, once, when the parent is resized, not when it is redrawn",
+          "[server][popup]")
+{
+    Open p;
+    p.rig.CreateBuffer(A, 7, 300, 200);
+    p.rig.Attach(A, 1, 7);
+    p.rig.Commit(A, 1);
+    p.Settle();
+    p.Gather();
+    // Another buffer of the same size is a redraw.
+    CHECK(Done(p.all, 2) == 0);
+    CHECK(p.Mapped(A, 2));
+    p.rig.CreateBuffer(A, 8, 301, 200);
+    p.rig.Attach(A, 1, 8);
+    p.rig.Commit(A, 1);
+    p.Settle();
+    p.ExpectEndedOnce();
+}
+
+TEST_CASE("popup ends with PopupDone, once, when the parent loses the focus", "[server][popup]")
+{
+    SECTION("to another window")
+    {
+        Open p;
+        p.seat.SetFocus(p.Id(B, 1));
+        p.Settle();
+        p.ExpectEndedOnce();
+    }
+    SECTION("to nothing")
+    {
+        Open p;
+        p.seat.SetFocus(0);
+        p.Settle();
+        p.ExpectEndedOnce();
+    }
+    SECTION("because the host says so")
+    {
+        Open p;
+        p.rig.server.Host()->KeyLeave(p.Id(A, 1));
+        p.ExpectEndedOnce();
+    }
+    SECTION("the tooltip alone ends when its popup's parent is not the one that left")
+    {
+        Open p;
+        p.rig.server.Host()->KeyLeave(p.Id(B, 1));
+        p.Gather();
+        CHECK(Done(p.all, 2) == 0);
+        CHECK(p.Mapped(A, 2));
+    }
+}
+
+TEST_CASE("popup ends with PopupDone, once, when the output changes size, and not when it does not",
+          "[server][popup]")
+{
+    Open p;
+    p.rig.server.SetOutput(OutputWidth, OutputHeight);
+    p.Gather();
+    CHECK(Done(p.all, 2) == 0);
+    p.rig.server.SetOutput(OutputWidth + 1, OutputHeight);
+    p.Settle();
+    p.ExpectEndedOnce();
+}
+
+TEST_CASE("popup ends with PopupDone, once, when the screen goes (Hidden)", "[server][popup]")
+{
+    Open p;
+    p.rig.server.EndPopups(0);
+    p.Settle();
+    p.ExpectEndedOnce();
+}
+
+TEST_CASE("popup ending for one window leaves another window's popup alone", "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.rig.Connect(C);
+    p.rig.Window(C, 1, 1, 100, 100);
+    p.FocusA();
+    p.Popup(A, 2, 2, 100, 60);
+    // C's popup would need C's focus: it ends at once and is not A's concern.
+    Place place;
+    p.Popup(C, 2, 2, 60, 40, place);
+    p.rig.New(A);
+    p.rig.New(C);
+    p.rig.server.EndPopups(p.Id(C, 1));
+    CHECK(Done(p.rig.New(A), 2) == 0);
+    CHECK(p.Mapped(A, 2));
+    p.rig.server.EndPopups(p.Id(A, 1));
+    CHECK(Done(p.rig.New(A), 2) == 1);
+}
+
+TEST_CASE("popup a client that dies takes its popup with it and sends nothing", "[server][popup]")
+{
+    Open p;
+    p.rig.Connect(C);
+    p.rig.fake.sent[A].clear();
+    p.rig.server.ClientGone(A);
+    p.Settle();
+    CHECK(p.rig.fake.sent[A].empty());
+    CHECK(p.rig.server.SurfaceCount(A) == 0);
+    CHECK(p.rig.scene.NodeAt(100, 120) != 0);
+    CHECK(p.rig.server.SurfaceAt(100, 120) == p.Id(B, 1));
+    CHECK(p.rig.fake.LiveMappings() == 1);
+    CHECK(CleanPicture(p.rig));
+    CHECK(p.rig.server.IsMapped(p.Id(B, 1)));
+}
+
+TEST_CASE("popup a protocol error ends the client, and the popup is gone with no PopupDone after "
+          "the Error",
+          "[server][popup]")
+{
+    Open p;
+    p.rig.Send(A, Raw(999, 8, 0));
+    ExpectDisconnected(p.rig, A, W::ErrorCode::BadMessage);
+    CHECK(p.rig.scene.NodeAt(100, 120) != 0);
+    CHECK(p.rig.server.SurfaceAt(100, 120) == p.Id(B, 1));
+}
+
+TEST_CASE("popup the server's shutdown ends popups, not asks them to close", "[server][popup]")
+{
+    Open p;
+    p.rig.server.Shutdown();
+    const Msgs events = p.rig.Decode(A);
+    CHECK(Count(events, W::Opcode::Close, 1) == 1);
+    CHECK(Count(events, W::Opcode::Close, 2) == 0);
+    CHECK(Count(events, W::Opcode::Close, 3) == 0);
+    CHECK(Done(events, 2) == 1);
+    CHECK(Done(events, 3) == 1);
+    ExpectNothingLeft(p.rig);
+}
+
+TEST_CASE("popup Attach 0 unmaps without ending it, and it opens again at the same place",
+          "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.FocusA();
+    p.Popup(A, 2, 2, 100, 60);
+    int32_t x = 0;
+    int32_t y = 0;
+    REQUIRE(p.rig.server.SurfaceOrigin(p.Id(A, 2), &x, &y));
+    p.rig.New(A);
+    p.rig.Attach(A, 2, 0);
+    p.rig.Commit(A, 2, 0);
+    p.Settle();
+    Msgs events = p.rig.New(A);
+    CHECK(Done(events, 2) == 0);
+    CHECK(Count(events, W::Opcode::Release, 2) == 1);
+    CHECK(!p.Mapped(A, 2));
+    CHECK(!p.Ended(A, 2));
+    CHECK(p.rig.server.NodeOf(p.Id(A, 2)) == 0);
+    CHECK(p.rig.server.SurfaceAt(x + 5, y + 5) != p.Id(A, 2));
+    p.rig.Attach(A, 2, 2);
+    p.rig.Commit(A, 2, 0);
+    p.Settle();
+    CHECK(p.Mapped(A, 2));
+    int32_t nx = 0;
+    int32_t ny = 0;
+    REQUIRE(p.rig.server.SurfaceOrigin(p.Id(A, 2), &nx, &ny));
+    CHECK(nx == x);
+    CHECK(ny == y);
+    // Without the focus it would end instead.
+    p.rig.Attach(A, 2, 0);
+    p.rig.Commit(A, 2, 0);
+    p.seat.SetFocus(0);
+    p.Settle();
+    p.rig.Attach(A, 2, 2);
+    p.rig.Commit(A, 2, 0);
+    CHECK(Done(p.rig.New(A), 2) == 1);
+}
+
+TEST_CASE("popup Frame, Release, opaque and damage work as for a window, and a new size is placed again",
+          "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.FocusA();
+    p.rig.New(A);
+    p.rig.CreateBuffer(A, 2, 100, 60, W::FormatPremultipliedArgb);
+    p.Create(A, 2, RolePopup);
+    p.PlaceAt(A, 2, Place());
+    p.rig.Attach(A, 2, 2);
+    p.rig.Req(A, 2, W::SetOpaque{0, 0, 50, 50});
+    p.rig.Bare(A, W::Opcode::RequestFrame, 2);
+    p.rig.Commit(A, 2, 0);
+    p.Settle();
+    CHECK(p.rig.server.FramePending(p.Id(A, 2)));
+    CHECK(p.rig.server.NeedsFrame());
+    p.rig.server.Presented(77);
+    Msgs events = p.rig.New(A);
+    REQUIRE(Count(events, W::Opcode::Frame, 2) == 1);
+    CHECK(Count(events, W::Opcode::Frame, 1) == 0);
+    CHECK(!p.rig.server.FramePending(p.Id(A, 2)));
+    // A buffer that replaces it releases it; the same one drawn again does not.
+    p.rig.Attach(A, 2, 2);
+    p.rig.Damage(A, 2, 0, 0, 10, 10);
+    p.rig.Commit(A, 2, 0);
+    CHECK(Count(p.rig.New(A), W::Opcode::Release) == 0);
+    p.rig.CreateBuffer(A, 3, 160, 90, W::FormatPremultipliedArgb);
+    p.rig.Attach(A, 2, 3);
+    p.rig.Commit(A, 2, 0);
+    p.Settle();
+    events = p.rig.New(A);
+    CHECK(Count(events, W::Opcode::Release, 2) == 1);
+    CHECK(Done(events, 2) == 0);
+    int32_t x = 0;
+    int32_t y = 0;
+    REQUIRE(p.rig.server.SurfaceOrigin(p.Id(A, 2), &x, &y));
+    CHECK(x == 74);
+    CHECK(y == 84 + 24 + 3);
+    CHECK(p.rig.server.SurfaceAt(x + 159, y + 89) == p.Id(A, 2));
+    CHECK(p.rig.server.SurfaceAt(x + 160, y) != p.Id(A, 2));
+    CHECK(CleanPicture(p.rig));
+    // It is placed again against the clamp when the new size no longer fits: 6 px inside.
+    p.rig.CreateBuffer(A, 4, 500, 400, W::FormatPremultipliedArgb);
+    p.rig.Attach(A, 2, 4);
+    p.rig.Commit(A, 2, 0);
+    p.Settle();
+    REQUIRE(p.rig.server.SurfaceOrigin(p.Id(A, 2), &x, &y));
+    CHECK(x == 74);
+    CHECK(y == 480 - 400 - 6);
+}
+
+TEST_CASE("popup a tooltip is never hit, never hovered and gone at any press or key", "[server][popup]")
+{
+    SECTION("never in the hit test")
+    {
+        PopupRig p;
+        p.Windows();
+        p.FocusA();
+        p.Popup(A, 2, 2, 100, 60, Place(), RoleTooltip);
+        int32_t x = 0;
+        int32_t y = 0;
+        REQUIRE(p.rig.server.SurfaceOrigin(p.Id(A, 2), &x, &y));
+        CHECK(p.Mapped(A, 2));
+        CHECK(p.rig.server.SurfaceAt(x + 10, y + 10) != p.Id(A, 2));
+        CHECK(p.rig.scene.NodeAt(x + 10, y + 10) != p.rig.server.NodeOf(p.Id(A, 2)));
+        CHECK(!p.rig.scene.Covered(p.rig.server.NodeOf(p.Id(A, 2))));
+        // The pointer moves through it and gets the window below.
+        p.rig.New(A);
+        p.rig.New(B);
+        const int32_t inside[2] = {x + 10, y + 10};
+        p.Move(inside);
+        CHECK(p.seat.Over() == p.rig.server.SurfaceAt(inside[0], inside[1]));
+        CHECK(p.seat.Over() != p.Id(A, 2));
+        CHECK(Count(p.rig.New(A), W::Opcode::PointerEnter, 2) == 0);
+        // A host that sends it pointer events by mistake is not obeyed.
+        SeatHost* host = p.rig.server.Host();
+        host->PointerEnter(p.Id(A, 2), 1, 1);
+        host->PointerMotion(p.Id(A, 2), 2, 2, 5);
+        host->PointerButton(p.Id(A, 2), BTN_LEFT, true, 5, 0);
+        host->PointerScroll(p.Id(A, 2), 1, 1, 5);
+        host->PointerLeave(p.Id(A, 2));
+        // Motion is held until the next flush, which New does: nothing of it is there either.
+        CHECK(p.rig.New(A).empty());
+    }
+    SECTION("a press anywhere ends it and is delivered as it would be")
+    {
+        PopupRig p;
+        p.Windows();
+        p.FocusA();
+        p.Popup(A, 2, 2, 100, 60, Place(), RoleTooltip);
+        p.rig.New(A);
+        p.Move(AOnly);
+        p.Down();
+        p.Up();
+        const Msgs events = p.rig.New(A);
+        CHECK(Done(events, 2) == 1);
+        CHECK(Count(events, W::Opcode::PointerButton, 1) == 2);
+        CHECK(!p.Mapped(A, 2));
+    }
+    SECTION("a press on another client's window is not swallowed for a tooltip")
+    {
+        PopupRig p;
+        p.Windows();
+        p.FocusA();
+        p.Popup(A, 2, 2, 100, 60, Place(), RoleTooltip);
+        p.rig.New(A);
+        p.rig.New(B);
+        p.Move(BOnly);
+        p.Down();
+        p.Up();
+        CHECK(Done(p.rig.New(A), 2) == 1);
+        CHECK(Count(p.rig.New(B), W::Opcode::PointerButton) == 2);
+    }
+    SECTION("a key ends it, a release too")
+    {
+        PopupRig p;
+        p.Windows();
+        p.FocusA();
+        p.Popup(A, 2, 2, 100, 60, Place(), RoleTooltip);
+        p.rig.New(A);
+        p.seat.KeyEvent(42, KeyKind::Release, 0, ++p.time);
+        CHECK(Done(p.rig.New(A), 2) == 0);
+        p.seat.KeyEvent(30, KeyKind::Press, 0, ++p.time);
+        CHECK(Done(p.rig.New(A), 2) == 1);
+        CHECK(p.rig.server.HasClient(A));
+    }
+}
+
+TEST_CASE("popup the pointer, press and hover follow a popup that ends under them", "[server][popup]")
+{
+    SECTION("while hovered, the pointer enters what is below")
+    {
+        PopupRig p;
+        p.Windows();
+        p.FocusA();
+        p.Popup(A, 2, 2, 100, 60);
+        int32_t x = 0;
+        int32_t y = 0;
+        REQUIRE(p.rig.server.SurfaceOrigin(p.Id(A, 2), &x, &y));
+        const int32_t inside[2] = {x + 20, y + 20};
+        p.Move(inside);
+        REQUIRE(p.seat.Over() == p.Id(A, 2));
+        p.rig.New(A);
+        p.rig.New(B);
+        const SurfaceId below = [&]
+        {
+            p.rig.Attach(A, 2, 0);
+            p.rig.Commit(A, 2, 0);
+            p.Settle();
+            return p.seat.Over();
+        }();
+        CHECK(below == p.rig.server.SurfaceAt(inside[0], inside[1]));
+        CHECK(below != 0);
+        // The popup was told nothing more.
+        const Msgs events = p.rig.New(A);
+        const Msgs b = p.rig.New(B);
+        CHECK(Count(events, W::Opcode::PointerLeave, 2) == 0);
+        CHECK(Count(events, W::Opcode::PointerEnter) + Count(b, W::Opcode::PointerEnter) == 1);
+    }
+    SECTION("mid-press, by the loss of the parent's focus: no release, the pointer below")
+    {
+        PopupRig p;
+        p.Windows();
+        p.FocusA();
+        p.Popup(A, 2, 2, 100, 60);
+        int32_t x = 0;
+        int32_t y = 0;
+        REQUIRE(p.rig.server.SurfaceOrigin(p.Id(A, 2), &x, &y));
+        const int32_t inside[2] = {x + 20, y + 20};
+        p.Move(inside);
+        p.Down();
+        p.rig.New(A);
+        p.rig.New(B);
+        p.seat.SetFocus(p.Id(B, 1));
+        p.Settle();
+        Msgs events = p.rig.New(A);
+        CHECK(Done(events, 2) == 1);
+        p.Up();
+        events = p.rig.New(A);
+        const Msgs b = p.rig.New(B);
+        CHECK(Count(events, W::Opcode::PointerButton) == 0);
+        CHECK(Count(b, W::Opcode::PointerButton) == 0);
+        CHECK(p.seat.ButtonsDown() == 0);
+        CHECK(p.seat.Over() == p.rig.server.SurfaceAt(inside[0], inside[1]));
+    }
+    SECTION("mid-press, when its client dies in the same pass")
+    {
+        PopupRig p;
+        p.Windows();
+        p.FocusA();
+        p.Popup(A, 2, 2, 100, 60);
+        int32_t x = 0;
+        int32_t y = 0;
+        REQUIRE(p.rig.server.SurfaceOrigin(p.Id(A, 2), &x, &y));
+        const int32_t inside[2] = {x + 20, y + 20};
+        p.Move(inside);
+        p.Down();
+        p.rig.New(B);
+        p.rig.server.ClientGone(A);
+        // Before the loop tells the seat, a release arrives.
+        p.seat.MouseRecord(EV_KEY, BTN_LEFT, 0, ++p.time);
+        p.seat.MouseRecord(EV_SYN, SYN_REPORT, 0, p.time);
+        p.Settle();
+        CHECK(p.seat.Focus() == p.Id(B, 1));
+        CHECK(p.seat.ButtonsDown() == 0);
+        CHECK(Count(p.rig.New(B), W::Opcode::PointerButton) == 0);
+        CHECK(p.rig.fake.LiveMappings() == 1);
+        CHECK(CleanPicture(p.rig));
+    }
+    SECTION("mid-press, when its parent is unmapped")
+    {
+        PopupRig p;
+        p.Windows();
+        p.FocusA();
+        p.Popup(A, 2, 2, 100, 60);
+        int32_t x = 0;
+        int32_t y = 0;
+        REQUIRE(p.rig.server.SurfaceOrigin(p.Id(A, 2), &x, &y));
+        const int32_t inside[2] = {x + 20, y + 20};
+        p.Move(inside);
+        p.Down();
+        p.rig.New(A);
+        p.rig.Attach(A, 1, 0);
+        p.rig.Commit(A, 1, 1);
+        p.Settle();
+        p.Up();
+        const Msgs events = p.rig.New(A);
+        CHECK(Done(events, 2) == 1);
+        CHECK(Count(events, W::Opcode::PointerButton) == 0);
+        CHECK(Count(events, W::Opcode::PointerLeave, 2) == 0);
+        CHECK(p.seat.ButtonsDown() == 0);
+        CHECK(p.seat.Over() != p.Id(A, 2));
+    }
+}
+
+TEST_CASE("popup an unmapped window gets no pointer or key events from a stale seat action",
+          "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.seat.SetFocus(p.Id(A, 1));
+    p.Settle();
+    p.Move(AOnly);
+    p.rig.New(A);
+    // Another request leaves a Refresh queued; A's window then goes. The seat must not tell A's
+    // window that the pointer left it after A unmapped it.
+    p.rig.Window(B, 2, 2, 20, 20);
+    p.rig.Attach(A, 1, 0);
+    p.rig.Commit(A, 1, 1);
+    p.Settle();
+    const Msgs events = p.rig.New(A);
+    CHECK(Count(events, W::Opcode::PointerLeave) == 0);
+    CHECK(Count(events, W::Opcode::KeyLeave) == 0);
+}
+
+TEST_CASE("popup the surface limits count popups and tooltips", "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    for (uint32_t number = 2; number <= 8; ++number)
+    {
+        p.Create(A, number, number % 2 == 0 ? RolePopup : RoleTooltip);
+    }
+    CHECK(p.rig.server.SurfaceCount(A) == 8);
+    p.Create(A, 9, RolePopup);
+    ExpectDisconnected(p.rig, A, W::ErrorCode::LimitExceeded);
+}
+
+TEST_CASE("popup a hostile anchor, margin or size is placed inside the output and nothing breaks",
+          "[server][popup]")
+{
+    const int32_t extremes[] = {INT32_MIN, INT32_MIN + 1, -1, 0, 1, INT32_MAX - 1, INT32_MAX};
+    uint32_t side = 0;
+    for (const int32_t anchor : extremes)
+    {
+        for (const int32_t size : extremes)
+        {
+            for (const int32_t margin : {INT32_MIN, 0, INT32_MAX})
+            {
+                PopupRig p;
+                p.Windows();
+                p.FocusA();
+                Place place;
+                place.x = anchor;
+                place.y = anchor;
+                place.width = size;
+                place.height = size;
+                place.side = 1 + side++ % 4;
+                for (int32_t& edge : place.margin)
+                {
+                    edge = margin;
+                }
+                p.Popup(A, 2, 2, 100, 60, place);
+                REQUIRE(p.rig.server.HasClient(A));
+                REQUIRE(p.Mapped(A, 2));
+                int32_t x = 0;
+                int32_t y = 0;
+                REQUIRE(p.rig.server.SurfaceOrigin(p.Id(A, 2), &x, &y));
+                REQUIRE(x >= -G::Region::Limit);
+                REQUIRE(y >= -G::Region::Limit);
+                REQUIRE(x <= G::Region::Limit);
+                REQUIRE(y <= G::Region::Limit);
+                // Margins are the shadow's, 0 to 4096; the box is then inside the output by the
+                // clamp whatever the anchor was.
+                const int64_t m = margin == INT32_MAX ? 4096 : 0;
+                const int64_t box_x = int64_t{x} + m;
+                const int64_t box_y = int64_t{y} + m;
+                REQUIRE(box_x >= 4);
+                REQUIRE(box_y >= 4);
+                REQUIRE(box_x <= OutputWidth);
+                REQUIRE(box_y <= OutputHeight);
+                REQUIRE(CleanPicture(p.rig));
+            }
+        }
+    }
+}
+
+TEST_CASE("popup larger than the output keeps its top-left inside", "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.FocusA();
+    p.Popup(A, 2, 2, 1000, 900);
+    int32_t x = 0;
+    int32_t y = 0;
+    REQUIRE(p.rig.server.SurfaceOrigin(p.Id(A, 2), &x, &y));
+    CHECK(x == 6);
+    CHECK(y == 6);
+    CHECK(p.rig.server.SurfaceAt(10, 10) == p.Id(A, 2));
+}
+
+// ----------------------------------------------------------------------------------------------
+// T16: random popups from four clients, one of which also sends garbage (I12, I13)
+
+namespace
+{
+
+class PopupSimulation
+{
+public:
+    explicit PopupSimulation(uint32_t seed) : m_random(seed), m_seat(rig.server.Host(), false)
+    {
+        m_seat.SetOutput(OutputWidth, OutputHeight);
+        rig.WatchUnmaps(16);
+        for (size_t slot = 0; slot < m_clients.size(); ++slot)
+        {
+            Start(slot);
+        }
+    }
+
+    ~PopupSimulation()
+    {
+        rig.fake.after_unmap = nullptr;
+    }
+
+    Rig rig;
+
+    void Run(int steps)
+    {
+        for (m_step = 0; m_step < steps; ++m_step)
+        {
+            Step();
+            Invariants();
+            if (m_step % 5000 == 0)
+            {
+                REQUIRE(CleanPicture(rig));
+                rig.fake.Trim();
+            }
+        }
+        for (const Client& client : m_clients)
+        {
+            rig.server.ClientGone(client.id);
+        }
+        Settle();
+        ExpectNothingLeft(rig);
+    }
+
+    size_t Opened() const
+    {
+        return m_opened;
+    }
+    size_t InFlight() const
+    {
+        return m_in_flight;
+    }
+
+    size_t Ended() const
+    {
+        return m_ended;
+    }
+    size_t Dismissals() const
+    {
+        return m_dismissals;
+    }
+    size_t Garbage() const
+    {
+        return m_garbage;
+    }
+    size_t LiveReleases() const
+    {
+        return m_live_releases;
+    }
+    // Times the current buffer was attached again and left pending.
+    size_t PendingAgain() const
+    {
+        return m_pending_again;
+    }
+
+private:
+    static constexpr uint32_t FirstPopup = 10;
+    static constexpr uint32_t PopupCount = 6;
+
+    struct Model
+    {
+        bool exists = false;
+        uint32_t role = W::RoleWindow;
+        bool placed = false;
+        bool done = false;
+        bool shown = false; // the client's idea: it committed a buffer and has not unmapped
+        bool pointer_in = false;
+    };
+
+    struct Client
+    {
+        ClientId id = 0;
+        std::map<uint32_t, Model> surfaces;
+        uint32_t next_buffer = 1;
+        std::set<uint32_t> keys_in;
+        // A popup's own buffer, kept and attached again and again: it is released once for each
+        // time it was attached while it was not (I8), which `in_use` follows.
+        struct Live
+        {
+            uint32_t number = 0;
+            uint32_t width = 0;
+            uint32_t height = 0;
+            bool in_use = false;
+        };
+        std::map<uint32_t, Live> live; // by the popup's number
+    };
+
+    static constexpr uint32_t LiveBase = 1000000;
+
+    uint32_t Roll(uint32_t limit)
+    {
+        return m_random() % limit;
+    }
+
+    void Settle()
+    {
+        rig.server.ApplySeatActions(&m_seat);
+    }
+
+    void Start(size_t slot)
+    {
+        Client& client = m_clients[slot];
+        client = Client();
+        client.id = m_next_id++;
+        rig.Connect(client.id);
+        rig.fake.sent[client.id].clear();
+    }
+
+    Client* Owner(SurfaceId surface, uint32_t* number)
+    {
+        for (Client& client : m_clients)
+        {
+            for (const auto& entry : client.surfaces)
+            {
+                if (entry.second.exists && rig.server.FindSurface(client.id, entry.first) == surface)
+                {
+                    *number = entry.first;
+                    return &client;
+                }
+            }
+        }
+        return nullptr;
+    }
+
+    // What a client is told: popups are told they ended once and are told nothing after; a popup
+    // never hears of the keyboard and a tooltip never of the pointer.
+    void Collect(Client& client)
+    {
+        rig.server.Flush();
+        const Msgs events = rig.Decode(client.id);
+        rig.fake.sent[client.id].clear();
+        for (const W::Message& message : events)
+        {
+            REQUIRE(message.opcode != W::Opcode::Error);
+            if (message.object == 0)
+            {
+                continue;
+            }
+            if (message.opcode == W::Opcode::Release)
+            {
+                // A buffer is released at most once for each attach (I8); only the kept ones
+                // are counted, the others were destroyed and are never released.
+                for (auto& entry : client.live)
+                {
+                    if (entry.second.number == message.object)
+                    {
+                        REQUIRE(entry.second.in_use);
+                        entry.second.in_use = false;
+                        ++m_live_releases;
+                    }
+                }
+                continue;
+            }
+            const auto found = client.surfaces.find(message.object);
+            if (found == client.surfaces.end() || !found->second.exists)
+            {
+                if (message.opcode == W::Opcode::Release || message.opcode == W::Opcode::Frame)
+                {
+                    continue;
+                }
+                FAIL("an event for a surface the client does not have at step " << m_step);
+            }
+            Model& model = found->second;
+            const bool popup = model.role != W::RoleWindow;
+            if (model.done && message.opcode != W::Opcode::Release)
+            {
+                FAIL("an event " << static_cast<int>(message.opcode) << " for popup "
+                                 << message.object << " after PopupDone at step " << m_step);
+            }
+            switch (message.opcode)
+            {
+            case W::Opcode::PopupDone:
+            {
+                    REQUIRE(popup);
+                    REQUIRE(model.placed);
+                    model.done = true;
+                    model.shown = false;
+                    model.pointer_in = false;
+                    ++m_ended;
+                    // Whatever the popup held was released before, once.
+                    const auto kept = client.live.find(message.object);
+                    REQUIRE((kept == client.live.end() || !kept->second.in_use));
+                    if (!m_can_end[&client - m_clients.data()])
+                    {
+                        std::string history;
+                        for (size_t at = m_history.size() > 8 ? m_history.size() - 8 : 0; at < m_history.size(); ++at)
+                        {
+                            history += m_history[at] + "\n";
+                        }
+                        FAIL(history << "popup " << message.object << " of client " << (&client - m_clients.data())
+                                      << " ended with no reason at step " << m_step << " after "
+                                      << m_action << " role " << model.role << " parent "
+                                      << rig.server.ParentOf(rig.server.FindSurface(client.id, message.object))
+                                      << " focus " << m_seat.Focus() << " windows " << rig.server.FindSurface(m_clients[0].id, 1) << ","
+                                      << rig.server.FindSurface(m_clients[1].id, 1) << ","
+                                      << rig.server.FindSurface(m_clients[2].id, 1) << " " << rig.server.FindSurface(m_clients[2].id, 2));
+                    }
+                    break;
+            }
+            case W::Opcode::PointerEnter:
+                REQUIRE(model.role != W::RoleTooltip);
+                REQUIRE(!model.pointer_in);
+                model.pointer_in = true;
+                break;
+            case W::Opcode::PointerLeave:
+                REQUIRE(model.pointer_in);
+                model.pointer_in = false;
+                break;
+            case W::Opcode::PointerMotion:
+            case W::Opcode::PointerButton:
+            case W::Opcode::PointerScroll:
+                REQUIRE(model.role != W::RoleTooltip);
+                REQUIRE(model.pointer_in);
+                if (message.opcode == W::Opcode::PointerButton)
+                {
+                    ++m_buttons_seen;
+                }
+                break;
+            case W::Opcode::KeyEnter:
+            case W::Opcode::KeyLeave:
+            case W::Opcode::Key:
+                REQUIRE(!popup);
+                break;
+            case W::Opcode::Configure:
+                REQUIRE(!popup);
+                break;
+            default:
+                break;
+            }
+        }
+    }
+
+    void CollectAll()
+    {
+        for (Client& client : m_clients)
+        {
+            if (rig.server.HasClient(client.id))
+            {
+                Collect(client);
+            }
+        }
+    }
+
+    // What no request or input can break, after every step.
+    void Invariants()
+    {
+        std::map<ClientId, int> shown_popups;
+        std::map<ClientId, int> shown_tooltips;
+        const SurfaceId focus = rig.server.FocusedSurface();
+        REQUIRE(focus == m_seat.Focus());
+        if (focus != 0)
+        {
+            REQUIRE(rig.server.RoleOf(focus) == W::RoleWindow);
+            REQUIRE(rig.server.IsMapped(focus));
+        }
+        for (Client& client : m_clients)
+        {
+            if (!rig.server.HasClient(client.id))
+            {
+                continue;
+            }
+            REQUIRE(rig.server.SurfaceCount(client.id) <= W::MaxSurfacesPerClient);
+            for (auto& entry : client.surfaces)
+            {
+                if (!entry.second.exists)
+                {
+                    continue;
+                }
+                const SurfaceId surface = rig.server.FindSurface(client.id, entry.first);
+                REQUIRE(surface != 0);
+                const uint32_t role = rig.server.RoleOf(surface);
+                REQUIRE(role == entry.second.role);
+                if (role == W::RoleWindow)
+                {
+                    continue;
+                }
+                const bool ended = rig.server.PopupEnded(surface);
+                REQUIRE(ended == entry.second.done);
+                if (ended)
+                {
+                    REQUIRE(!rig.server.IsMapped(surface));
+                    REQUIRE(rig.server.NodeOf(surface) == 0);
+                    REQUIRE(rig.server.CurrentBuffer(surface) == 0);
+                    REQUIRE(rig.server.PendingBuffer(surface) == 0);
+                    REQUIRE(!rig.server.FramePending(surface));
+                    continue;
+                }
+                if (!rig.server.IsMapped(surface))
+                {
+                    REQUIRE(rig.server.NodeOf(surface) == 0);
+                    continue;
+                }
+                // I12: a mapped popup has a mapped parent, and the focus is on that window.
+                const SurfaceId parent = rig.server.ParentOf(surface);
+                REQUIRE(parent != 0);
+                REQUIRE(rig.server.IsMapped(parent));
+                SurfaceId window = parent;
+                if (rig.server.RoleOf(parent) != W::RoleWindow)
+                {
+                    REQUIRE(role == W::RoleTooltip);
+                    REQUIRE(rig.server.RoleOf(parent) == W::RolePopup);
+                    REQUIRE(!rig.server.PopupEnded(parent));
+                    window = rig.server.ParentOf(parent);
+                    REQUIRE(rig.server.IsMapped(window));
+                }
+                REQUIRE(window == focus);
+                REQUIRE(rig.server.NodeOf(surface) != 0);
+                ++(role == W::RolePopup ? shown_popups : shown_tooltips)[client.id];
+                // A tooltip is never what the pointer is over, nor what a hit finds.
+                if (role == W::RoleTooltip)
+                {
+                    int32_t x = 0;
+                    int32_t y = 0;
+                    REQUIRE(rig.server.SurfaceOrigin(surface, &x, &y));
+                    REQUIRE(rig.server.SurfaceAt(x, y) != surface);
+                    REQUIRE(m_seat.Over() != surface);
+                }
+            }
+        }
+        for (const auto& entry : shown_popups)
+        {
+            REQUIRE(entry.second <= 1);
+        }
+        for (const auto& entry : shown_tooltips)
+        {
+            REQUIRE(entry.second <= 1);
+        }
+        const SurfaceId over = m_seat.Over();
+        if (over != 0)
+        {
+            REQUIRE(rig.server.IsMapped(over));
+        }
+        REQUIRE(rig.stale_reads == 0);
+        REQUIRE(rig.fake.double_closes == 0);
+        REQUIRE(rig.fake.bad_unmaps == 0);
+        REQUIRE(rig.fake.LiveBytes() == [this]
+                {
+                    uint64_t total = 0;
+                    for (const Client& client : m_clients)
+                    {
+                        total += rig.server.MappedBytes(client.id);
+                    }
+                    return total;
+                }());
+    }
+
+    // A buffer made, attached, committed and destroyed, so the surface holds the only reference.
+    void Draw(Client& client, uint32_t number, uint32_t width, uint32_t height)
+    {
+        const uint32_t buffer = client.next_buffer++;
+        const bool popup = client.surfaces[number].role != W::RoleWindow;
+        if (popup && Roll(8) == 0)
+        {
+            // Larger than the output.
+            width = OutputWidth - 40 + Roll(200);
+            height = OutputHeight - 30 + Roll(150);
+        }
+        rig.CreateBuffer(client.id, buffer, width, height,
+                         Roll(2) == 0 ? W::FormatXrgb : W::FormatPremultipliedArgb);
+        rig.Attach(client.id, number, buffer);
+        if (Roll(3) == 0)
+        {
+            rig.Damage(client.id, number, 0, 0, static_cast<int32_t>(width),
+                       static_cast<int32_t>(height));
+        }
+        if (Roll(4) == 0)
+        {
+            rig.Bare(client.id, W::Opcode::RequestFrame, number);
+        }
+        rig.Commit(client.id, number, popup ? 0 : 1);
+        rig.Bare(client.id, W::Opcode::DestroyBuffer, buffer);
+        client.surfaces[number].shown = true;
+    }
+
+    // The popup's own buffer: made once, then attached again whether or not it is still the
+    // current one, and sometimes left pending.
+    void DrawLive(Client& client, uint32_t number)
+    {
+        Client::Live& buffer = client.live[number];
+        if (buffer.number == 0)
+        {
+            buffer.number = LiveBase + number;
+            buffer.width = Roll(6) == 0 ? OutputWidth + Roll(100) : 20 + Roll(220);
+            buffer.height = Roll(6) == 0 ? OutputHeight + Roll(60) : 12 + Roll(160);
+            rig.CreateBuffer(client.id, buffer.number, buffer.width, buffer.height,
+                             Roll(2) == 0 ? W::FormatXrgb : W::FormatPremultipliedArgb);
+        }
+        const bool again = buffer.in_use && client.surfaces[number].shown;
+        rig.Attach(client.id, number, buffer.number);
+        buffer.in_use = true;
+        if (Roll(3) != 0)
+        {
+            rig.Commit(client.id, number, 0);
+            client.surfaces[number].shown = true;
+        }
+        else if (again)
+        {
+            ++m_pending_again;
+        }
+    }
+
+    void DrawPopup(Client& client, uint32_t number, uint32_t width, uint32_t height)
+    {
+        if (Roll(10) < 7)
+        {
+            DrawLive(client, number);
+        }
+        else
+        {
+            Draw(client, number, width, height);
+        }
+    }
+
+    // A popup's surface goes from the client's list; what it held is not released.
+    void Forget(Client& client, uint32_t number)
+    {
+        const auto kept = client.live.find(number);
+        if (kept != client.live.end())
+        {
+            kept->second.in_use = false;
+        }
+        client.surfaces[number] = Model();
+    }
+
+    SurfaceId AnyWindow(bool mapped_only)
+    {
+        std::vector<SurfaceId> windows;
+        for (const Client& client : m_clients)
+        {
+            for (const uint32_t number : {1U, 2U})
+            {
+                const auto found = client.surfaces.find(number);
+                if (found != client.surfaces.end() && found->second.exists &&
+                    rig.server.HasClient(client.id))
+                {
+                    const SurfaceId id = rig.server.FindSurface(client.id, number);
+                    if (!mapped_only || rig.server.IsMapped(id))
+                    {
+                        windows.push_back(id);
+                    }
+                }
+            }
+        }
+        return windows.empty() ? 0 : windows[Roll(static_cast<uint32_t>(windows.size()))];
+    }
+
+    // A client's own action. Which of them may end a popup of the client's own is `mine`.
+    void ClientOp(size_t slot)
+    {
+        Client& client = m_clients[slot];
+        const ClientId id = client.id;
+        const uint32_t pick = Roll(100);
+        m_last_pick = pick;
+        if (pick < 20)
+        {
+            const uint32_t number = 1 + Roll(2);
+            Model& window = client.surfaces[number];
+            if (!window.exists)
+            {
+                window.exists = true;
+                window.role = W::RoleWindow;
+                rig.CreateSurface(id, number);
+                Draw(client, number, 60 + Roll(300), 40 + Roll(200));
+            }
+            else if (!window.shown)
+            {
+                Draw(client, number, 60 + Roll(300), 40 + Roll(200));
+            }
+            else if (Roll(2) == 0)
+            {
+                // A redraw of the same size does not end popups, a new size does.
+                Draw(client, number, 60 + Roll(300), 40 + Roll(200));
+                m_can_end[slot] = true;
+            }
+            else
+            {
+                rig.Attach(id, number, 0);
+                rig.Commit(id, number, 1);
+                window.shown = false;
+                window.pointer_in = false;
+                m_can_end[slot] = true;
+            }
+        }
+        else if (pick < 25)
+        {
+            const uint32_t number = 1 + Roll(2);
+            if (client.surfaces[number].exists)
+            {
+                rig.Bare(id, W::Opcode::DestroySurface, number);
+                client.surfaces[number] = Model();
+                m_can_end[slot] = true;
+            }
+        }
+        else if (pick < 80)
+        {
+            PopupOp(client, slot);
+        }
+        else if (pick < 88)
+        {
+            // Something a client does that cannot end a popup: it asks for a frame, damages, sets
+            // the pointer, or answers a ping.
+            const uint32_t number = Roll(2) == 0 ? 1 + Roll(2) : FirstPopup + Roll(PopupCount);
+            const Model& model = client.surfaces[number];
+            if (model.exists && !model.done)
+            {
+                rig.Bare(id, W::Opcode::RequestFrame, number);
+                rig.Damage(id, number, 0, 0, 5, 5);
+                rig.Req(id, number, W::SetPointer{1 + Roll(13)});
+            }
+            rig.server.Presented(static_cast<uint32_t>(m_step));
+        }
+        else if (pick < 94)
+        {
+            // What crosses PopupDone on the wire: requests for a popup that ended.
+            for (const auto& entry : client.surfaces)
+            {
+                if (entry.second.exists && entry.second.done)
+                {
+                    rig.CreateBuffer(id, client.next_buffer, 20, 20);
+                    rig.Attach(id, entry.first, client.next_buffer);
+                    rig.Commit(id, entry.first, Roll(3));
+                    rig.Req(id, entry.first, W::SetPointer{0});
+                    rig.Bare(id, W::Opcode::DestroyBuffer, client.next_buffer++);
+                    break;
+                }
+            }
+        }
+        else if (slot == m_clients.size() - 1)
+        {
+            Garbage(client);
+        }
+    }
+
+    void PopupOp(Client& client, size_t slot)
+    {
+        const ClientId id = client.id;
+        uint32_t number = FirstPopup + Roll(PopupCount);
+        // Half the time the client goes on with a popup that is open.
+        if (Roll(2) == 0)
+        {
+            for (const auto& entry : client.surfaces)
+            {
+                if (entry.second.exists && entry.second.shown && !entry.second.done &&
+                    entry.second.role != W::RoleWindow)
+                {
+                    number = entry.first;
+                    break;
+                }
+            }
+        }
+        Model& model = client.surfaces[number];
+        if (!model.exists)
+        {
+            model.exists = true;
+            model.role = Roll(3) == 0 ? W::RoleTooltip : W::RolePopup;
+            rig.Req(id, number, W::CreateSurface{model.role});
+            return;
+        }
+        if (model.done)
+        {
+            rig.Bare(id, W::Opcode::DestroySurface, number);
+            Forget(client, number);
+            m_can_end[slot] = true;
+            return;
+        }
+        if (!model.placed)
+        {
+            // The parent: a mapped window of the client's own, or for a tooltip the open popup.
+            std::vector<uint32_t> parents;
+            for (const auto& entry : client.surfaces)
+            {
+                const SurfaceId surface = rig.server.FindSurface(id, entry.first);
+                // A tooltip for a popup that has just ended: the client has not read PopupDone.
+                const bool in_flight = entry.second.exists && surface != 0 &&
+                                       entry.second.role == W::RolePopup &&
+                                       model.role == W::RoleTooltip &&
+                                       rig.server.PopupEnded(surface);
+                if (!in_flight && (!entry.second.exists || entry.second.done || surface == 0 ||
+                                   !rig.server.IsMapped(surface)))
+                {
+                    continue;
+                }
+                if (in_flight || entry.second.role == W::RoleWindow ||
+                    (entry.second.role == W::RolePopup && model.role == W::RoleTooltip))
+                {
+                    parents.push_back(entry.first);
+                }
+            }
+            if (parents.empty())
+            {
+                return;
+            }
+            Place place;
+            place.parent = parents[Roll(static_cast<uint32_t>(parents.size()))];
+            const int32_t span[] = {0, 1, 7, 40, 300, 100000, INT32_MAX, -1, -300, INT32_MIN};
+            place.x = span[Roll(10)];
+            place.y = span[Roll(10)];
+            place.width = span[Roll(10)];
+            place.height = span[Roll(10)];
+            place.side = 1 + Roll(4);
+            for (int32_t& edge : place.margin)
+            {
+                edge = Roll(3) == 0 ? span[Roll(10)] : static_cast<int32_t>(Roll(12));
+            }
+            const bool in_flight =
+                rig.server.PopupEnded(rig.server.FindSurface(id, place.parent));
+            PlaceNow(client, number, place);
+            if (in_flight)
+            {
+                // Not a protocol error: the tooltip is placed and ended at once.
+                REQUIRE(rig.server.HasClient(id));
+                REQUIRE(rig.server.PopupEnded(rig.server.FindSurface(id, number)));
+                ++m_in_flight;
+                m_can_end[slot] = true;
+            }
+            return;
+        }
+        if (!model.shown)
+        {
+            // Most of the time the user has clicked the parent first, so it has the focus.
+            const SurfaceId parent = rig.server.ParentOf(rig.server.FindSurface(id, number));
+            SurfaceId window = parent;
+            if (rig.server.RoleOf(parent) != W::RoleWindow)
+            {
+                window = rig.server.ParentOf(parent);
+            }
+            if (Roll(10) < 8 && window != 0 && rig.server.IsMapped(window) &&
+                m_seat.Focus() != window)
+            {
+                m_seat.SetFocus(window);
+                Settle();
+                m_can_end = {true, true, true, true};
+            }
+            DrawPopup(client, number, 20 + Roll(220), 12 + Roll(160));
+            Settle();
+            m_opened += rig.server.IsMapped(rig.server.FindSurface(id, number)) ? 1 : 0;
+            m_can_end[slot] = true;
+            return;
+        }
+        const uint32_t what = Roll(12);
+        if (what < 1)
+        {
+            rig.Attach(id, number, 0);
+            rig.Commit(id, number, 0);
+            model.shown = false;
+            model.pointer_in = false;
+            m_can_end[slot] = true;
+        }
+        else if (what < 8)
+        {
+            // Several draws between two inputs, so a buffer is attached again while it shows.
+            for (uint32_t draws = 1 + Roll(4); draws > 0; --draws)
+            {
+                DrawPopup(client, number, 20 + Roll(300), 12 + Roll(200));
+                // A client reuses a buffer only after it has read its Release.
+                Settle();
+                Collect(client);
+            }
+        }
+        else if (what < 9)
+        {
+            rig.Bare(id, W::Opcode::DestroySurface, number);
+            Forget(client, number);
+            m_can_end[slot] = true;
+        }
+    }
+
+    // CreateSurface carries the role, so the popup's own surface is created with it.
+    void PlaceNow(Client& client, uint32_t number, const Place& place)
+    {
+        Model& model = client.surfaces[number];
+        PlaceAt(client.id, number, place);
+        model.placed = true;
+    }
+
+    void PlaceAt(ClientId id, uint32_t number, const Place& place)
+    {
+        rig.Req(id, number,
+                W::PlacePopup{place.parent, place.x, place.y, place.width, place.height,
+                              place.side, place.margin[0], place.margin[1], place.margin[2],
+                              place.margin[3]});
+    }
+
+    // A request that is wrong in a way a popup client can be wrong; the server ends the client.
+    void Garbage(Client& client)
+    {
+        const ClientId id = client.id;
+        const uint32_t number = 1 + Roll(12);
+        const uint32_t pick = Roll(8);
+        ++m_garbage;
+        switch (pick)
+        {
+        case 0:
+            rig.Send(id, Loose(number, W::PlacePopup{1 + Roll(12), 0, 0, 5, 5, 1 + Roll(6), 0, 0, 0, 0}));
+            break;
+        case 1:
+            rig.Send(id, Loose(number, W::PlacePopup{number, 0, 0, 5, 5, 1, 0, 0, 0, 0}));
+            break;
+        case 2:
+            rig.Send(id, Loose(number, W::CreateSurface{Roll(6)}));
+            break;
+        case 3:
+            rig.Send(id, Loose(number, W::Commit{Roll(3)}));
+            break;
+        case 4:
+            rig.Req(id, number, W::SetSizeLimits{1, 1, 0, 0});
+            break;
+        case 5:
+        {
+            W::SetTitle title = {};
+            W::CopyString(title.title, W::TitleLength, "x");
+            rig.Req(id, number, title);
+            break;
+        }
+        case 6:
+            rig.Send(id, Raw(15, 8, number));
+            break;
+        default:
+            rig.Send(id, Raw(118, 8, number));
+            break;
+        }
+        rig.server.Flush();
+        // Whatever it did, the client is started again, so its model is right.
+        const size_t slot = static_cast<size_t>(&client - m_clients.data());
+        if (rig.server.HasClient(id))
+        {
+            rig.server.ClientGone(id);
+        }
+        m_restart = slot;
+    }
+
+    void Move(int32_t x, int32_t y)
+    {
+        SeatMove(m_seat, x, y, ++m_time);
+        Settle();
+    }
+
+    // Where the pointer is aimed: a window, a popup, or the desktop.
+    void Aim()
+    {
+        const uint32_t kind = Roll(10);
+        std::vector<SurfaceId> targets;
+        for (Client& client : m_clients)
+        {
+            for (const auto& entry : client.surfaces)
+            {
+                const SurfaceId surface = rig.server.FindSurface(client.id, entry.first);
+                if (entry.second.exists && surface != 0 && rig.server.IsMapped(surface) &&
+                    (kind < 6 || entry.second.role != W::RoleWindow))
+                {
+                    targets.push_back(surface);
+                }
+            }
+        }
+        if (kind == 9 || targets.empty())
+        {
+            Move(static_cast<int32_t>(Roll(OutputWidth)), static_cast<int32_t>(Roll(OutputHeight)));
+            return;
+        }
+        const SurfaceId target = targets[Roll(static_cast<uint32_t>(targets.size()))];
+        int32_t x = 0;
+        int32_t y = 0;
+        rig.server.SurfaceOrigin(target, &x, &y);
+        Move(std::clamp(x + static_cast<int32_t>(Roll(120)), 0, OutputWidth - 1),
+             std::clamp(y + static_cast<int32_t>(Roll(90)), 0, OutputHeight - 1));
+    }
+
+    bool AnyShown()
+    {
+        for (Client& client : m_clients)
+        {
+            for (const auto& entry : client.surfaces)
+            {
+                const SurfaceId surface = rig.server.FindSurface(client.id, entry.first);
+                if (entry.second.exists && entry.second.role == W::RolePopup && surface != 0 &&
+                    rig.server.IsMapped(surface))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // A press: whether it dismisses a popup is worked out here from the rules, not from the
+    // server, and it must then reach nobody, nor its release.
+    void Press()
+    {
+        Aim();
+        CollectAll();
+        std::vector<SurfaceId> shown;
+        for (Client& client : m_clients)
+        {
+            for (const auto& entry : client.surfaces)
+            {
+                const SurfaceId surface = rig.server.FindSurface(client.id, entry.first);
+                if (entry.second.exists && entry.second.role == W::RolePopup && surface != 0 &&
+                    rig.server.IsMapped(surface) && !rig.server.PopupEnded(surface))
+                {
+                    shown.push_back(surface);
+                }
+            }
+        }
+        const SurfaceId hit = rig.server.SurfaceAt(m_seat.X(), m_seat.Y());
+        uint32_t number = 0;
+        const Client* hit_owner = hit == 0 ? nullptr : Owner(hit, &number);
+        bool dismisses = false;
+        for (const SurfaceId popup : shown)
+        {
+            uint32_t popup_number = 0;
+            const Client* popup_owner = Owner(popup, &popup_number);
+            dismisses = dismisses || popup_owner != hit_owner || hit_owner == nullptr;
+        }
+        const SurfaceId top = rig.server.TopSurface();
+        const SurfaceId focus = m_seat.Focus();
+        const size_t before = m_buttons_seen;
+        m_can_end = {true, true, true, true};
+        SeatButton(m_seat, true, ++m_time);
+        Settle();
+        CollectAll();
+        if (dismisses)
+        {
+            ++m_dismissals;
+            REQUIRE(m_buttons_seen == before);
+            REQUIRE(m_seat.Focus() == focus);
+            REQUIRE(rig.server.TopSurface() == top);
+            for (const SurfaceId popup : shown)
+            {
+                REQUIRE(rig.server.PopupEnded(popup));
+            }
+        }
+        if (Roll(3) == 0)
+        {
+            Aim();
+            CollectAll();
+        }
+        SeatButton(m_seat, false, ++m_time);
+        Settle();
+        CollectAll();
+        if (dismisses)
+        {
+            REQUIRE(m_buttons_seen == before);
+        }
+        REQUIRE(m_seat.ButtonsDown() == 0);
+    }
+
+    void Step()
+    {
+        m_can_end = {false, false, false, false};
+        m_restart = SIZE_MAX;
+        m_history.push_back(m_action);
+        uint32_t pick = Roll(100);
+        // With a popup open, presses are what end it, so they come more often.
+        if (pick >= 70 && pick < 80 + 10 * AnyShown())
+        {
+            pick = 70 + Roll(10);
+        }
+        m_action = "step pick " + std::to_string(pick);
+        if (pick < 58)
+        {
+            const size_t slot = Roll(static_cast<uint32_t>(m_clients.size()));
+            if (rig.server.HasClient(m_clients[slot].id))
+            {
+                const SurfaceId focus_before = m_seat.Focus();
+                ClientOp(slot);
+                m_action = "a client's request, client " + std::to_string(slot) + ", pick " +
+                           std::to_string(m_last_pick) + " focus before " + std::to_string(focus_before);
+                Settle();
+                CollectAll();
+            }
+        }
+        else if (pick < 70)
+        {
+            Aim();
+        }
+        else if (pick < 80)
+        {
+            Press();
+        }
+        else if (pick < 88)
+        {
+            m_can_end = {true, true, true, true};
+            const SurfaceId window = Roll(5) == 0 ? 0 : AnyWindow(true);
+            m_seat.SetFocus(window);
+            Settle();
+        }
+        else if (pick < 92)
+        {
+            // A key: it ends tooltips, and goes to the focus only.
+            m_can_end = {true, true, true, true};
+            const KeyKind kind = Roll(3) == 0 ? KeyKind::Release : KeyKind::Press;
+            m_seat.KeyEvent(30 + static_cast<uint16_t>(Roll(3)), kind, 0, ++m_time);
+        }
+        else if (pick < 94)
+        {
+            // Super and a drag of whatever is under the pointer.
+            Aim();
+            CollectAll();
+            m_can_end = {true, true, true, true};
+            m_seat.KeyEvent(125, KeyKind::Press, ModSuper, ++m_time);
+            SeatButton(m_seat, true, ++m_time);
+            Settle();
+            Move(m_seat.X() + static_cast<int32_t>(Roll(40)) - 20,
+                 m_seat.Y() + static_cast<int32_t>(Roll(40)) - 20);
+            SeatButton(m_seat, false, ++m_time);
+            m_seat.KeyEvent(125, KeyKind::Release, 0, ++m_time);
+            Settle();
+        }
+        else if (pick < 96)
+        {
+            m_can_end = {true, true, true, true};
+            m_wide = !m_wide;
+            const int32_t width = OutputWidth + (m_wide ? 1 : 0);
+            rig.server.SetOutput(width, OutputHeight);
+            rig.scene.SetOutput(width, OutputHeight);
+            m_seat.SetOutput(width, OutputHeight);
+            Settle();
+            CollectAll();
+            // The same size again is no change.
+            m_can_end = {false, false, false, false};
+            rig.server.SetOutput(width, OutputHeight);
+        }
+        else if (pick < 98)
+        {
+            m_can_end = {true, true, true, true};
+            m_seat.Hidden(++m_time);
+            rig.server.EndPopups(0);
+            Settle();
+            m_seat.Shown();
+            Settle();
+        }
+        else
+        {
+            const size_t slot = Roll(static_cast<uint32_t>(m_clients.size()));
+            m_can_end[slot] = true;
+            rig.server.ClientGone(m_clients[slot].id);
+            Settle();
+            m_restart = slot;
+        }
+        CollectAll();
+        if (m_restart != SIZE_MAX)
+        {
+            Start(m_restart);
+            Settle();
+        }
+    }
+
+    std::mt19937 m_random;
+    Seat m_seat;
+    std::array<Client, 4> m_clients;
+    std::array<bool, 4> m_can_end = {};
+    ClientId m_next_id = 1;
+    int m_step = 0;
+    uint32_t m_time = 100;
+    bool m_wide = false;
+    size_t m_restart = SIZE_MAX;
+    size_t m_opened = 0;
+    size_t m_ended = 0;
+    size_t m_in_flight = 0;
+    size_t m_dismissals = 0;
+    size_t m_garbage = 0;
+    size_t m_buttons_seen = 0;
+    size_t m_live_releases = 0;
+    size_t m_pending_again = 0;
+    std::string m_action;
+    std::vector<std::string> m_history;
+    uint32_t m_last_pick = 0;
+};
+
+} // namespace
+
+TEST_CASE("popup 100000 random popup requests and inputs from four clients keep the rules",
+          "[server][popup][server-random]")
+{
+    PopupSimulation simulation(2027);
+    simulation.Run(100000);
+    // Not vacuous: popups opened, ended in every way, were dismissed by presses, and the client
+    // that sent garbage was ended many times.
+    CHECK(simulation.Opened() > 400);
+    CHECK(simulation.Ended() > 1000);
+    CHECK(simulation.InFlight() > 20);
+    CHECK(simulation.Dismissals() > 100);
+    CHECK(simulation.Garbage() > 100);
+    CHECK(simulation.LiveReleases() > 300);
+    CHECK(simulation.PendingAgain() > 5);
+}
+
+TEST_CASE("popup random popups with other seeds", "[server][popup][server-random]")
+{
+    for (const uint32_t seed : {1U, 2U, 3U})
+    {
+        PopupSimulation simulation(seed);
+        simulation.Run(10000);
+    }
+}
+
+TEST_CASE("popup a reused parent number names the new window, never the old one", "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.FocusA();
+    p.Popup(A, 2, 2, 100, 60);
+    const SurfaceId old_parent = p.Id(A, 1);
+    p.rig.Bare(A, W::Opcode::DestroySurface, 1);
+    p.Settle();
+    CHECK(p.Ended(A, 2));
+    p.rig.Window(A, 1, 5, 300, 200);
+    p.FocusA();
+    REQUIRE(p.Id(A, 1) != old_parent);
+    p.Popup(A, 3, 3, 100, 60);
+    CHECK(p.Mapped(A, 3));
+    CHECK(p.rig.server.ParentOf(p.Id(A, 3)) == p.Id(A, 1));
+    CHECK(p.rig.server.ParentOf(p.Id(A, 2)) == old_parent);
+    CHECK(p.Ended(A, 2));
+    const Msgs events = p.rig.New(A);
+    CHECK(Done(events, 2) == 1);
+    CHECK(Done(events, 3) == 0);
+    // Ending the new window ends the new popup and not a second time the old one.
+    p.rig.Bare(A, W::Opcode::DestroySurface, 1);
+    const Msgs later = p.rig.New(A);
+    CHECK(Done(later, 2) == 0);
+    CHECK(Done(later, 3) == 1);
+}
+
+TEST_CASE("popup one the client destroyed is never told it ended", "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.FocusA();
+    p.Popup(A, 2, 2, 100, 60);
+    Place tip;
+    tip.parent = 2;
+    p.Popup(A, 3, 3, 40, 20, tip, RoleTooltip);
+    p.rig.New(A);
+    p.rig.Bare(A, W::Opcode::DestroySurface, 2);
+    p.Settle();
+    Msgs events = p.rig.New(A);
+    // The tooltip's parent went away, so it ends; the destroyed popup is not told.
+    CHECK(Done(events, 2) == 0);
+    CHECK(Done(events, 3) == 1);
+    p.Click(Desk);
+    p.seat.SetFocus(p.Id(B, 1));
+    p.Settle();
+    p.rig.server.EndPopups(0);
+    p.rig.server.SetOutput(OutputWidth + 3, OutputHeight);
+    events = p.rig.New(A);
+    CHECK(Done(events, 2) == 0);
+    CHECK(Done(events, 3) == 0);
+    CHECK(p.rig.server.SurfaceCount(A) == 2);
+}
+
+TEST_CASE("popup a surface that is not mapped hears no pointer or key event from the host",
+          "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.FocusA();
+    p.Popup(A, 2, 2, 100, 60);
+    p.rig.CreateSurface(A, 5);
+    p.rig.New(A);
+    // An ended popup, a window never mapped, and one that was unmapped.
+    p.Click(Desk);
+    p.rig.Attach(A, 1, 0);
+    p.rig.Commit(A, 1, 1);
+    p.rig.server.EndPopups(0);
+    p.rig.New(A);
+    SeatHost* host = p.rig.server.Host();
+    for (const uint32_t number : {1U, 2U, 5U})
+    {
+        const SurfaceId surface = p.Id(A, number);
+        REQUIRE(!p.rig.server.IsMapped(surface));
+        host->PointerEnter(surface, 1, 1);
+        host->PointerMotion(surface, 2, 2, 5);
+        host->PointerButton(surface, BTN_LEFT, true, 5, 0);
+        host->PointerButton(surface, BTN_LEFT, false, 6, 0);
+        host->PointerScroll(surface, 1, 1, 5);
+        host->PointerLeave(surface);
+        host->KeyEnter(surface, 0);
+        host->Key(surface, 30, KeyKind::Press, 0, 7);
+        host->KeyLeave(surface);
+    }
+    CHECK(p.rig.New(A).empty());
+    CHECK(p.rig.server.FocusedSurface() != p.Id(A, 1));
+}
+
+namespace
+{
+
+// A popup of A is dismissed by a press on the desktop; A then tries again.
+struct Dismissed : PopupRig
+{
+    Dismissed()
+    {
+        Windows();
+        FocusA();
+        Popup(A, 2, 2, 100, 60);
+        Click(Desk);
+        REQUIRE(Ended(A, 2));
+        rig.New(A);
+        rig.New(B);
+    }
+};
+
+} // namespace
+
+TEST_CASE("popup after a press dismissed it a client cannot reopen one and swallow every click",
+          "[server][popup]")
+{
+    Dismissed p;
+    const SurfaceId top = p.rig.server.TopSurface();
+    REQUIRE(top == p.Id(B, 1));
+    // The next attempt ends at once, as without the focus.
+    p.rig.Bare(A, W::Opcode::DestroySurface, 2);
+    p.Popup(A, 3, 3, 100, 60);
+    CHECK(Done(p.rig.New(A), 3) == 1);
+    CHECK(!p.Mapped(A, 3));
+    // So the click on the other window reaches it, raises it and focuses it.
+    p.Move(AOnly);
+    p.Down();
+    p.Up();
+    const Msgs a = p.rig.New(A);
+    CHECK(Count(a, W::Opcode::PointerButton, 1) == 2);
+    CHECK(p.seat.Focus() == p.Id(A, 1));
+    // The click on A's own window delivered a press to the client: it may open one again.
+    p.Popup(A, 4, 4, 100, 60);
+    CHECK(Done(p.rig.New(A), 4) == 0);
+    CHECK(p.Mapped(A, 4));
+}
+
+TEST_CASE("popup the click after a refused reopen reaches the other window and focuses it",
+          "[server][popup]")
+{
+    Dismissed p;
+    p.Popup(A, 3, 3, 100, 60);
+    REQUIRE(Done(p.rig.New(A), 3) == 1);
+    p.Move(BOnly);
+    p.Down();
+    p.Up();
+    const Msgs b = p.rig.New(B);
+    CHECK(Count(b, W::Opcode::PointerButton, 1) == 2);
+    CHECK(Count(b, W::Opcode::KeyEnter, 1) == 1);
+    CHECK(p.seat.Focus() == p.Id(B, 1));
+    CHECK(p.rig.server.TopSurface() == p.Id(B, 1));
+    CHECK(Done(p.rig.New(A), 3) == 0);
+}
+
+TEST_CASE("popup a menu can be reopened after a click on the client's own window", "[server][popup]")
+{
+    Dismissed p;
+    p.Move(AOnly);
+    p.Down();
+    p.Up();
+    p.Popup(A, 3, 3, 100, 60);
+    CHECK(Done(p.rig.New(A), 3) == 0);
+    CHECK(p.Mapped(A, 3));
+}
+
+TEST_CASE("popup a menu can be reopened after a key press, not after a key release or a tooltip",
+          "[server][popup]")
+{
+    Dismissed p;
+    p.seat.KeyEvent(30, KeyKind::Release, 0, ++p.time);
+    p.Popup(A, 3, 3, 100, 60);
+    CHECK(Done(p.rig.New(A), 3) == 1);
+    // A tooltip is no popup and is not held back.
+    p.Popup(A, 4, 4, 40, 20, Place(), RoleTooltip);
+    CHECK(Done(p.rig.New(A), 4) == 0);
+    CHECK(p.Mapped(A, 4));
+    p.seat.KeyEvent(30, KeyKind::Press, 0, ++p.time);
+    p.Popup(A, 5, 5, 100, 60);
+    CHECK(Done(p.rig.New(A), 5) == 0);
+    CHECK(p.Mapped(A, 5));
+}
+
+TEST_CASE("popup a menu replacing another, and popups that ended for other reasons, are not held back",
+          "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.FocusA();
+    p.Popup(A, 2, 2, 100, 60);
+    p.Popup(A, 3, 3, 100, 60);
+    CHECK(p.Mapped(A, 3));
+    // Ended by the parent losing the focus, then regained: the client opens another.
+    p.seat.SetFocus(p.Id(B, 1));
+    p.Settle();
+    p.FocusA();
+    p.rig.New(A);
+    p.Popup(A, 4, 4, 100, 60);
+    CHECK(Done(p.rig.New(A), 4) == 0);
+    // Dismissed for client A only: another client's popups are not held back.
+    p.Click(Desk);
+    p.seat.SetFocus(p.Id(B, 1));
+    p.Settle();
+    p.Popup(B, 2, 2, 100, 60, Place());
+    CHECK(Done(p.rig.New(B), 2) == 0);
+}
+
+TEST_CASE("popup an old buffer attached again and the popup ended is released once", "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.FocusA();
+    p.Create(A, 2, RolePopup);
+    p.PlaceAt(A, 2, Place());
+    p.rig.CreateBuffer(A, 2, 80, 40, W::FormatPremultipliedArgb);
+    p.rig.Attach(A, 2, 2);
+    p.rig.Commit(A, 2, 0);
+    p.Settle();
+    REQUIRE(p.Mapped(A, 2));
+    p.rig.New(A);
+    SECTION("the current buffer attached again, not yet committed")
+    {
+        p.rig.Attach(A, 2, 2);
+        p.Click(Desk);
+        const Msgs events = p.rig.New(A);
+        CHECK(Count(events, W::Opcode::Release, 2) == 1);
+        CHECK(Done(events, 2) == 1);
+    }
+    SECTION("the same, and a buffer destroyed meanwhile")
+    {
+        p.rig.Attach(A, 2, 2);
+        p.rig.Bare(A, W::Opcode::DestroyBuffer, 2);
+        p.Click(Desk);
+        const Msgs events = p.rig.New(A);
+        CHECK(Count(events, W::Opcode::Release, 2) == 0);
+        CHECK(Done(events, 2) == 1);
+        CHECK(p.rig.fake.LiveMappings() == 2);
+    }
+    SECTION("a new buffer pending: both are released")
+    {
+        p.rig.CreateBuffer(A, 3, 80, 40, W::FormatPremultipliedArgb);
+        p.rig.Attach(A, 2, 3);
+        p.Click(Desk);
+        const Msgs events = p.rig.New(A);
+        CHECK(Count(events, W::Opcode::Release, 2) == 1);
+        CHECK(Count(events, W::Opcode::Release, 3) == 1);
+    }
+}
+
+// ----------------------------------------------------------------------------------------------
+// T16, A5b: PopupMapped, and a client found unresponsive
+
+namespace
+{
+
+class PopupLog final : public WindowObserver
+{
+public:
+    struct Entry
+    {
+        SurfaceId surface;
+        int32_t x;
+        int32_t y;
+        uint32_t width;
+        uint32_t height;
+    };
+
+    std::vector<Entry> popups;
+    int windows = 0;
+
+    void WindowMapped(SurfaceId, int32_t, int32_t, uint32_t, uint32_t) override { ++windows; }
+    void WindowUnmapped(SurfaceId) override {}
+    void PopupMapped(SurfaceId surface, int32_t x, int32_t y, uint32_t width,
+                     uint32_t height) override
+    {
+        popups.push_back(Entry{surface, x, y, width, height});
+    }
+};
+
+} // namespace
+
+TEST_CASE("popup PopupMapped at each opening and re-placement, with the node's place",
+          "[server][popup]")
+{
+    PopupRig p;
+    PopupLog log;
+    p.rig.server.SetObserver(&log);
+    p.Windows();
+    p.FocusA();
+    CHECK(log.windows == 2);
+    CHECK(log.popups.empty());
+
+    Place place;
+    place.margin[0] = 4;
+    place.margin[1] = 4;
+    place.margin[2] = 4;
+    place.margin[3] = 8;
+    int32_t x = 0;
+    int32_t y = 0;
+    p.Popup(A, 2, 2, 100, 60, place);
+    REQUIRE(log.popups.size() == 1);
+    REQUIRE(p.rig.server.SurfaceOrigin(p.Id(A, 2), &x, &y));
+    CHECK(log.popups[0].surface == p.Id(A, 2));
+    CHECK(log.popups[0].x == x);
+    CHECK(log.popups[0].y == y);
+    CHECK(log.popups[0].x == 74 - 4);
+    CHECK(log.popups[0].y == 84 + 24 + 3 - 4);
+    CHECK(log.popups[0].width == 100);
+    CHECK(log.popups[0].height == 60);
+    CHECK(log.windows == 2);
+
+    // The same buffer drawn again, or another of the same size, places nothing anew
+    p.rig.Attach(A, 2, 2);
+    p.rig.Commit(A, 2, 0);
+    p.rig.CreateBuffer(A, 3, 100, 60, W::FormatPremultipliedArgb);
+    p.rig.Attach(A, 2, 3);
+    p.rig.Commit(A, 2, 0);
+    p.Settle();
+    CHECK(log.popups.size() == 1);
+
+    // A buffer of another size does, with the new size and the new place
+    p.rig.CreateBuffer(A, 4, 500, 400, W::FormatPremultipliedArgb);
+    p.rig.Attach(A, 2, 4);
+    p.rig.Commit(A, 2, 0);
+    p.Settle();
+    REQUIRE(log.popups.size() == 2);
+    REQUIRE(p.rig.server.SurfaceOrigin(p.Id(A, 2), &x, &y));
+    CHECK(log.popups[1].x == x);
+    CHECK(log.popups[1].y == y);
+    CHECK(log.popups[1].width == 500);
+    CHECK(log.popups[1].height == 400);
+
+    // Unmapped by Attach 0 and mapped again: an opening
+    p.rig.Attach(A, 2, 0);
+    p.rig.Commit(A, 2, 0);
+    p.Settle();
+    CHECK(log.popups.size() == 2);
+    p.rig.Attach(A, 2, 4);
+    p.rig.Commit(A, 2, 0);
+    p.Settle();
+    CHECK(log.popups.size() == 3);
+
+    // A tooltip too; a popup that never opened (no focus), none
+    Place tip;
+    tip.side = W::SideAbove;
+    p.Popup(A, 5, 6, 40, 20, tip, RoleTooltip);
+    REQUIRE(log.popups.size() == 4);
+    CHECK(log.popups[3].surface == p.Id(A, 5));
+    CHECK(log.popups[3].width == 40);
+    CHECK(log.popups[3].height == 20);
+    p.seat.SetFocus(p.Id(B, 1));
+    p.Settle();
+    const size_t before = log.popups.size();
+    Place on_b;
+    on_b.parent = 1;
+    p.Popup(A, 7, 8, 40, 20, on_b);
+    CHECK(Done(p.rig.New(A), 7) == 1);
+    CHECK(log.popups.size() == before);
+    p.rig.server.SetObserver(nullptr);
+}
+
+TEST_CASE("popup a client found unresponsive loses its popup and tooltip once, and opens none "
+          "until it answers",
+          "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.FocusA();
+    p.Popup(A, 2, 2, 100, 60);
+    Place tip;
+    tip.side = W::SideAbove;
+    p.Popup(A, 3, 3, 40, 20, tip, RoleTooltip);
+    // B has one too, but B is not the one that stops answering; A also has the window for a ping
+    p.rig.server.Tick(2000);
+    p.rig.New(A);
+    p.rig.New(B);
+    CHECK(Count(p.rig.New(A), W::Opcode::Ping) == 0);
+    p.rig.server.Tick(6999);
+    CHECK(!p.rig.server.Unresponsive(A));
+    CHECK(p.Mapped(A, 2));
+    CHECK(p.Mapped(A, 3));
+
+    p.rig.Req(B, 0, W::Pong{1});
+    p.rig.server.Tick(7000);
+    p.Settle();
+    CHECK(p.rig.server.Unresponsive(A));
+    CHECK(!p.rig.server.Unresponsive(B));
+    Msgs events = p.rig.New(A);
+    CHECK(Done(events, 2) == 1);
+    CHECK(Done(events, 3) == 1);
+    CHECK(!p.Mapped(A, 2));
+    CHECK(!p.Mapped(A, 3));
+    CHECK(p.Ended(A, 2));
+    CHECK(p.Ended(A, 3));
+    CHECK(p.rig.server.IsMapped(p.Id(A, 1)));
+    CHECK(CleanPicture(p.rig));
+
+    // Once: later ticks and the same state tell it nothing more
+    p.rig.server.Tick(9000);
+    p.rig.server.Tick(60000);
+    p.Settle();
+    events = p.rig.New(A);
+    CHECK(Done(events, 2) == 0);
+    CHECK(Done(events, 3) == 0);
+
+    // It opens none while unresponsive: a popup and a tooltip each get PopupDone at once
+    p.Popup(A, 4, 4, 100, 60);
+    p.Popup(A, 5, 5, 40, 20, tip, RoleTooltip);
+    events = p.rig.New(A);
+    CHECK(Done(events, 4) == 1);
+    CHECK(Done(events, 5) == 1);
+    CHECK(!p.Mapped(A, 4));
+    CHECK(!p.Mapped(A, 5));
+
+    // Its answer lets it open them again
+    p.rig.Req(A, 0, W::Pong{1});
+    CHECK(!p.rig.server.Unresponsive(A));
+    p.rig.Bare(A, W::Opcode::DestroySurface, 4);
+    p.rig.Bare(A, W::Opcode::DestroySurface, 5);
+    p.Popup(A, 6, 6, 100, 60);
+    p.Popup(A, 7, 7, 40, 20, tip, RoleTooltip);
+    events = p.rig.New(A);
+    CHECK(Done(events, 6) == 0);
+    CHECK(Done(events, 7) == 0);
+    CHECK(p.Mapped(A, 6));
+    CHECK(p.Mapped(A, 7));
+}
+
+TEST_CASE("popup an unresponsive client's popup does not end another client's", "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.FocusA();
+    p.Popup(A, 2, 2, 100, 60);
+    p.rig.server.Tick(2000);
+    p.rig.New(A);
+    p.rig.Req(B, 0, W::Pong{1});
+    p.rig.server.Tick(7000);
+    p.Settle();
+    REQUIRE(p.rig.server.Unresponsive(A));
+    REQUIRE(!p.rig.server.Unresponsive(B));
+    CHECK(Done(p.rig.New(A), 2) == 1);
+    // B's window takes the focus and B's popup opens, though A is silent
+    p.seat.SetFocus(p.Id(B, 1));
+    p.Settle();
+    p.Popup(B, 2, 3, 80, 40);
+    CHECK(Done(p.rig.New(B), 2) == 0);
+    CHECK(p.Mapped(B, 2));
 }

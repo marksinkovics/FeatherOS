@@ -1,5 +1,6 @@
 #include "user/command_line.h"
 #include "user/desktop/client/connection.h"
+#include "user/desktop/client/popup.h"
 #include "user/desktop/client/socket_peer.h"
 #include "user/desktop/client/test_pattern.h"
 #include "user/desktop/client/window.h"
@@ -27,23 +28,30 @@ namespace Wire = FeatherOS::Desktop::Wire;
 
 constexpr char Usage[] =
     "usage: wintest [--title text] [--size WxH] [--argb] [--frames n]\n"
-    "               [--die-on-click [--mid-frame]] [--stop-file path]\n"
+    "               [--die-on-click [--mid-frame]] [--popup] [--stop-file path]\n"
     "       wintest --crash|--churn|--lie-size|--lie-opaque|--bad-message|--flood|\n"
     "               --no-read|--hang|--many|--under-flood [argument] (--help)\n";
 constexpr char Help[] =
     "usage: wintest [--title text] [--size WxH] [--argb] [--frames n]\n"
-    "               [--die-on-click [--mid-frame]] [--stop-file path]\n"
+    "               [--die-on-click [--mid-frame]] [--popup] [--stop-file path]\n"
     "Opens one window on the compositor and draws the test pattern of its title and size, the\n"
     "one guirender desktop --pattern draws, and prints each event it gets as\n"
     "'wintest <title>: <event>', in the window's own coordinates; 'presented' is the first Frame.\n"
     "--frames n draws the pattern n times, each when the compositor has shown the last, prints\n"
     "'done' and exits. --die-on-click ends the program with SIGKILL at the first button press in\n"
     "its window; --mid-frame first leaves a new buffer attached and a commit half sent.\n"
+    "--popup opens a 160x100 popup (margins of 8, at the pointer, the test pattern of '<title>\n"
+    "popup') at each right press in the window, destroying the one open, and prints 'popup\n"
+    "open X Y' (the pointer) and, when the compositor ends it, 'popup done'.\n"
     "--stop-file ends it, with 'stopping', once the file exists.\n";
 
 constexpr int ConnectTimeoutMs = 5000;
 constexpr int DieFlushTimeoutMs = 1000;
 constexpr int StopPollMs = 100;
+constexpr uint32_t RightButton = 273; // BTN_RIGHT
+constexpr uint32_t PopupWidth = 160;
+constexpr uint32_t PopupHeight = 100;
+constexpr int32_t PopupMargin = 8;
 
 struct Options
 {
@@ -54,6 +62,7 @@ struct Options
     unsigned long frames = 0;
     bool die_on_click = false;
     bool mid_frame = false;
+    bool popup = false;
     const char* stop_file = nullptr;
 };
 
@@ -114,6 +123,10 @@ bool ParseOptions(int argc, char** argv, Options* options)
         {
             options->mid_frame = true;
         }
+        else if (strcmp(argv[i], "--popup") == 0)
+        {
+            options->popup = true;
+        }
         else if (strcmp(argv[i], "--stop-file") == 0 && i + 1 < argc)
         {
             options->stop_file = argv[++i];
@@ -169,6 +182,7 @@ public:
     void OnConfigure(D::Window* window, uint32_t serial, uint32_t width, uint32_t height,
                      uint32_t state) override;
     void OnCloseRequest(D::Window* window) override;
+    void OnPopupDone(D::Window* popup) override;
     void OnFrame(D::Window* window, uint32_t time_ms) override;
     void OnPointerEnter(D::Window* window, int32_t x, int32_t y) override;
     void OnPointerLeave(D::Window* window) override;
@@ -185,12 +199,14 @@ public:
 
 private:
     bool Draw();
+    void OpenPopup();
     [[noreturn]] void Die();
     void Say(const char* format, ...) __attribute__((format(printf, 2, 3)));
 
     Options m_options;
     D::Connection* m_connection;
     D::Window m_window;
+    D::Popup m_popup;
     bool m_presented = false;
     bool m_redraw = false;
     bool m_done = false;
@@ -227,6 +243,31 @@ bool Client::Draw()
     m_window.EndDraw(G::Region(G::Rectangle{0, 0, surface->Width(), surface->Height()}));
     ++m_drawn;
     return true;
+}
+
+void Client::OpenPopup()
+{
+    m_popup.Destroy();
+    const D::PopupPlacement placement = {
+        G::Rectangle{m_x, m_y, 0, 0}, D::PopupSide::Corner,
+        D::PopupMargin{PopupMargin, PopupMargin, PopupMargin, PopupMargin}};
+    if (!m_popup.Open(m_window, placement, PopupWidth, PopupHeight, D::PopupKind::Popup))
+    {
+        Say("popup cannot open");
+        return;
+    }
+    G::Region stale;
+    G::Surface* surface = m_popup.Surface()->BeginDraw(&stale);
+    if (surface == nullptr)
+    {
+        Say("popup cannot draw");
+        return;
+    }
+    char title[128];
+    snprintf(title, sizeof(title), "%s popup", m_options.title);
+    D::DrawTestPattern(surface, D::TestPatternSeed(title));
+    m_popup.Surface()->EndDraw(G::Region(G::Rectangle{0, 0, surface->Width(), surface->Height()}));
+    Say("popup open %d %d", m_x, m_y);
 }
 
 int Client::Run()
@@ -284,10 +325,26 @@ void Client::OnOutput(uint32_t width, uint32_t height, uint32_t)
     Say("output %ux%u", width, height);
 }
 
-void Client::OnConfigure(D::Window*, uint32_t serial, uint32_t width, uint32_t height,
+void Client::OnConfigure(D::Window* window, uint32_t serial, uint32_t width, uint32_t height,
                          uint32_t state)
 {
     Say("configure %u %ux%u state %u", serial, width, height, state);
+    // The size the compositor asks for (0x0 leaves the choice to the client), and the answer that
+    // says it has been acted on, whether or not the size was taken.
+    if (width != 0 && height != 0 && window->Resize(width, height))
+    {
+        m_redraw = true;
+    }
+    window->Acknowledge(serial);
+}
+
+void Client::OnPopupDone(D::Window* popup)
+{
+    if (popup == m_popup.Surface())
+    {
+        Say("popup done");
+        m_popup.Destroy();
+    }
 }
 
 void Client::OnCloseRequest(D::Window*)
@@ -317,31 +374,55 @@ void Client::OnFrame(D::Window*, uint32_t)
     }
 }
 
-void Client::OnPointerEnter(D::Window*, int32_t x, int32_t y)
+void Client::OnPointerEnter(D::Window* window, int32_t x, int32_t y)
 {
+    if (window != &m_window)
+    {
+        Say("popup pointer enter %d %d", x, y);
+        return;
+    }
     m_x = x;
     m_y = y;
     Say("pointer enter %d %d", x, y);
 }
 
-void Client::OnPointerLeave(D::Window*)
+void Client::OnPointerLeave(D::Window* window)
 {
+    if (window != &m_window)
+    {
+        Say("popup pointer leave");
+        return;
+    }
     Say("pointer leave");
 }
 
-void Client::OnPointerMotion(D::Window*, int32_t x, int32_t y, uint32_t)
+void Client::OnPointerMotion(D::Window* window, int32_t x, int32_t y, uint32_t)
 {
+    if (window != &m_window)
+    {
+        Say("popup pointer motion %d %d", x, y);
+        return;
+    }
     m_x = x;
     m_y = y;
     Say("pointer motion %d %d", x, y);
 }
 
-void Client::OnPointerButton(D::Window*, uint32_t button, bool pressed, uint32_t, uint32_t)
+void Client::OnPointerButton(D::Window* window, uint32_t button, bool pressed, uint32_t, uint32_t)
 {
+    if (window != &m_window)
+    {
+        Say("popup pointer button %u %s", button, pressed ? "press" : "release");
+        return;
+    }
     Say("pointer button %u %s at %d %d", button, pressed ? "press" : "release", m_x, m_y);
     if (pressed && m_options.die_on_click)
     {
         Die();
+    }
+    if (pressed && m_options.popup && button == RightButton)
+    {
+        OpenPopup();
     }
 }
 

@@ -54,11 +54,12 @@ constexpr char Help[] =
     "Control and Alt together count as Super. --start runs a program once the compositor is\n"
     "ready; repeat it for several. --log prints 'compositor: ready WxH' once the screen is\n"
     "taken, 'compositor: window N mapped X Y W H' and 'compositor: window N unmapped' as windows\n"
-    "come and go, 'compositor: idle after F frames' whenever it has drawn and gone quiet, and\n"
+    "come and go, 'compositor: popup N mapped X Y W H' as a popup or tooltip opens or is placed\n"
+    "anew, 'compositor: idle after F frames' whenever it has drawn and gone quiet, and\n"
     "'compositor: resources ...' after clients came or went or buffers were made or freed. No\n"
-    "client can make it print fast: the window lines have a burst of 256 and then ten a second,\n"
-    "and what is over is dropped ('compositor: N log lines dropped' says how many came before the\n"
-    "next); the idle and resources lines have a budget of their own and wait for it.";
+    "client can make it print fast: the window and popup lines have a burst of 256 and then ten a\n"
+    "second, and what is over is dropped ('compositor: N log lines dropped' says how many came\n"
+    "before the next); the idle and resources lines have a budget of their own and wait for it.";
 
 constexpr int MaxPresentFailures = 10;
 // The screen, the pointer, the wake pipe and the listener, before the clients.
@@ -208,6 +209,8 @@ private:
     void WindowMapped(SurfaceId surface, int32_t x, int32_t y, uint32_t width,
                       uint32_t height) override;
     void WindowUnmapped(SurfaceId surface) override;
+    void PopupMapped(SurfaceId surface, int32_t x, int32_t y, uint32_t width,
+                     uint32_t height) override;
 
     bool Start();
     void StartClients();
@@ -440,6 +443,21 @@ void Compositor::WindowUnmapped(SurfaceId surface)
     fflush(stdout);
 }
 
+void Compositor::PopupMapped(SurfaceId surface, int32_t x, int32_t y, uint32_t width,
+                             uint32_t height)
+{
+    if (!m_options.log)
+    {
+        return;
+    }
+    if (!SpendWindowLine(NowMilliseconds()))
+    {
+        return;
+    }
+    printf("compositor: popup %u mapped %d %d %u %u\n", surface, x, y, width, height);
+    fflush(stdout);
+}
+
 bool Compositor::DrainOutput()
 {
     m_output_events.clear();
@@ -499,6 +517,7 @@ void Compositor::ApplyOutputEvent(const Event& event)
     case EventKind::Hidden:
         m_output.SetShown(false);
         m_seat.Hidden(event.time_ms);
+        m_server.EndPopups(0);
         m_clock.Suspend(true);
         break;
     case EventKind::Press:

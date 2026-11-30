@@ -336,6 +336,59 @@ TEST_CASE("scene.layers: stacking, raise within a layer, hit testing", "[scene]"
     CHECK(scene.Covered(second));
 }
 
+TEST_CASE("scene.input: a node with input off is drawn but never hit, and the point goes through",
+          "[scene]")
+{
+    Scene scene;
+    scene.SetOutput(20, 20);
+    const Surface below = MakeSurface(10, 10, PixelFormat::Xrgb, 0x112233);
+    const Surface tip = MakeSurface(6, 6, PixelFormat::Xrgb, 0x445566);
+    const NodeId window = scene.Add(Layer::Normal);
+    const NodeId tooltip = scene.Add(Layer::Overlay);
+    const NodeId popup = scene.Add(Layer::Overlay);
+    scene.SetSource(window, &below);
+    scene.SetSource(tooltip, &tip);
+    scene.SetSource(popup, &tip);
+    scene.SetPosition(tooltip, 2, 2);
+    scene.SetPosition(popup, 12, 12);
+    Surface target(20, 20);
+    scene.Paint(&target);
+
+    CHECK(scene.NodeAt(3, 3) == tooltip);
+    scene.SetInput(tooltip, false);
+    // Changing it is no change of the picture: no damage, and the pixels are still the tooltip's.
+    CHECK(scene.Damaged().Empty());
+    CHECK(scene.NodeAt(3, 3) == window);
+    CHECK(scene.NodeAt(13, 13) == popup);
+    CHECK(Pixel(target, 3, 3) == 0x445566);
+    CHECK_FALSE(scene.Covered(tooltip));
+    scene.SetPosition(tooltip, 14, 14);
+    CHECK(scene.NodeAt(15, 15) == popup);
+    scene.SetPosition(tooltip, 2, 2);
+    // Painting is the same as for a node that takes input.
+    scene.Paint(&target);
+    Surface full(20, 20);
+    FullRepaint(scene, &full, 20, 20);
+    CHECK(SamePicture(target, full, 20, 20));
+    CHECK(Pixel(full, 3, 3) == 0x445566);
+
+    // Input stays off through a raise and on again when asked; it is on for a new node.
+    scene.Raise(tooltip);
+    CHECK(scene.NodeAt(3, 3) == window);
+    scene.SetInput(tooltip, true);
+    CHECK(scene.NodeAt(3, 3) == tooltip);
+    CHECK(scene.NodeAt(13, 13) == popup);
+    // A node the scene does not have, and 0, change nothing.
+    scene.SetInput(0, false);
+    scene.SetInput(9999, false);
+    scene.Remove(popup);
+    scene.SetInput(popup, false);
+    CHECK(scene.NodeAt(3, 3) == tooltip);
+    const NodeId later = scene.Add(Layer::Overlay);
+    scene.SetSource(later, &tip);
+    CHECK(scene.NodeAt(1, 1) == later);
+}
+
 TEST_CASE("scene.covered: hidden, off the output, transparent and under an opaque node", "[scene]")
 {
     Scene scene;

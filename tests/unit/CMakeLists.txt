@@ -170,6 +170,7 @@ add_executable(featheros_unit_tests
     user/desktop/clock_tests.cpp
     user/desktop/cursor_tests.cpp
     user/desktop/log_budget_tests.cpp
+    user/desktop/placement_tests.cpp
     user/desktop/scene_tests.cpp
     user/desktop/seat_tests.cpp
     user/desktop/server_tests.cpp
@@ -343,6 +344,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/calendar.cpp"
     "${FEATHEROS_ROOT}/src/user/command_line.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/client/connection.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/client/popup.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/client/test_pattern.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/client/window.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/clock.cpp"
@@ -352,6 +354,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/stage.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/transport.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/placement.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/scene/scene.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/decoder.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/descriptor_slot.cpp"

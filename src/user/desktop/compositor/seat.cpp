@@ -174,10 +174,19 @@ void Seat::ApplyButton(uint32_t index, bool pressed, uint32_t time_ms)
         if (!m_capture)
         {
             m_capture = true;
+            const PressOutcome outcome = m_host->Press(m_over);
+            if (outcome.swallow)
+            {
+                m_swallow = true;
+                return;
+            }
             if (m_over != 0)
             {
                 m_host->Raise(m_over);
-                SetFocus(m_over);
+                if (outcome.focus != 0)
+                {
+                    SetFocus(outcome.focus);
+                }
                 if (index == 0 && SuperHeld())
                 {
                     m_drag = m_over;

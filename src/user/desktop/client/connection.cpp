@@ -14,6 +14,7 @@ void Listener::OnOutput(uint32_t, uint32_t, uint32_t) {}
 void Listener::OnTheme(uint32_t, uint32_t, uint32_t) {}
 void Listener::OnConfigure(Window*, uint32_t, uint32_t, uint32_t, uint32_t) {}
 void Listener::OnCloseRequest(Window*) {}
+void Listener::OnPopupDone(Window*) {}
 void Listener::OnFrame(Window*, uint32_t) {}
 void Listener::OnPointerEnter(Window*, int32_t, int32_t) {}
 void Listener::OnPointerLeave(Window*) {}
@@ -630,9 +631,34 @@ bool Connection::Handle(const Wire::Message& message)
             }
         }
         return true;
+    case Opcode::PopupDone:
+        return HandlePopupDone(message.object);
     default:
         return HandleWindowEvent(message);
     }
+}
+
+bool Connection::HandlePopupDone(uint32_t surface)
+{
+    Window* window = FindWindow(surface);
+    if (window == nullptr)
+    {
+        return true; // destroyed meanwhile
+    }
+    if (window->Role() == Wire::RoleWindow)
+    {
+        return false;
+    }
+    if (window->Ended())
+    {
+        return true;
+    }
+    window->NoteEnded();
+    if (m_listener != nullptr)
+    {
+        m_listener->OnPopupDone(window);
+    }
+    return true;
 }
 
 bool Connection::HandleWindowEvent(const Wire::Message& message)

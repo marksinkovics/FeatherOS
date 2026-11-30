@@ -1,7 +1,10 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "fake_peer.h"
+
 #include "user/desktop/client/connection.h"
 #include "user/desktop/client/peer.h"
+#include "user/desktop/client/popup.h"
 #include "user/desktop/client/window.h"
 #include "user/desktop/wire/decoder.h"
 #include "user/desktop/wire/encoder.h"
@@ -26,583 +29,10 @@ namespace G = FeatherOS::Graphics;
 namespace
 {
 
-using Bytes = std::vector<uint8_t>;
-using Memory = std::shared_ptr<std::vector<uint32_t>>;
+using namespace FakePeers;
 
 constexpr uint32_t Window0Width = 24;
 constexpr uint32_t Window0Height = 16;
-
-// A server and its socket in one: what the client writes is decoded and obeyed at once, as the
-// compositor would, and what the server says waits in `incoming` for the client's reads. It
-// keeps the picture a compositor would show (only the damaged parts of the current buffer, copied
-// at each commit), so a damage that is too small shows as a wrong picture, and it counts every
-// rule the client could break.
-class FakePeer final : public Peer
-{
-public:
-    struct Rect
-    {
-        int32_t x;
-        int32_t y;
-        int32_t width;
-        int32_t height;
-    };
-
-    struct ServerBuffer
-    {
-        Memory memory;
-        uint32_t width = 0;
-        uint32_t height = 0;
-        bool live = true;
-        bool current = false;
-        bool ever_attached = false;
-        // The stream offset after the Release event, 0 for none sent since the last attach.
-        uint64_t release_end = 0;
-    };
-
-    struct ServerSurface
-    {
-        uint32_t current = 0;
-        bool attach_pending = false;
-        uint32_t pending = 0;
-        std::vector<Rect> damage;
-        bool frame_pending = false;
-        uint32_t picture_width = 0;
-        uint32_t picture_height = 0;
-        std::vector<uint32_t> picture;
-        uint32_t commits = 0;
-        uint32_t last_serial = 0;
-    };
-
-    // The client's side
-    std::map<int, Memory> descriptors; // open on the client
-    std::map<uint32_t*, Memory> mappings;
-    int next_descriptor = 100;
-    int bad_closes = 0;
-    int bad_unmaps = 0;
-    bool fail_memory = false;
-    bool closed_by_client = false;
-    int close_calls = 0;
-
-    // Scripts
-    bool block_writes = false;
-    size_t write_limit = 0; // bytes per write call, 0 for any
-    size_t read_chunk = Connection::ReadChunk;
-    int fail_write_at = -1; // the nth write call fails
-    int write_calls = 0;
-    bool fail_reads = false;
-    bool write_closed = false; // every write finds the socket closed (EPIPE)
-    bool server_eof = false;
-    bool answer_hello = true;
-    // Buffers are not tied to a surface until attached, so the per-window cap is checked on all.
-    bool one_window = true;
-    int waits = 0;
-    int hung_waits = 0;
-    int64_t now = 1000;
-
-    // The server's side
-    W::Welcome welcome = {W::Version,
-                          W::MaxSurfacesPerClient,
-                          W::MaxBuffersPerClient,
-                          W::MaxBufferSide,
-                          W::MaxBufferPixels,
-                          W::MaxMappedBytesPerClient,
-                          W::MaxPendingDamage};
-    std::map<uint32_t, ServerBuffer> buffers;
-    std::map<uint32_t, ServerSurface> surfaces;
-    std::vector<W::Message> requests;
-    std::vector<std::string> violations;
-    Bytes incoming;
-    uint64_t out_total = 0;
-    uint64_t consumed = 0;
-    uint32_t configure_serial = 1;
-    uint32_t pongs = 0;
-    uint32_t last_pong = 0;
-
-    FakePeer() : m_decoder(W::Direction::Requests) {}
-
-    // Peer
-
-    Io Read(uint8_t* buffer, size_t capacity, size_t* count) override
-    {
-        if (closed_by_client)
-        {
-            return Io::Closed;
-        }
-        if (fail_reads)
-        {
-            return Io::Failed;
-        }
-        if (incoming.empty())
-        {
-            return server_eof ? Io::Closed : Io::WouldBlock;
-        }
-        const size_t take = std::min({capacity, read_chunk, incoming.size(), size_t{2048}});
-        std::memcpy(buffer, incoming.data(), take);
-        incoming.erase(incoming.begin(), incoming.begin() + static_cast<std::ptrdiff_t>(take));
-        consumed += take;
-        *count = take;
-        return Io::Done;
-    }
-
-    Io Write(const uint8_t* bytes, size_t length, size_t* count) override
-    {
-        return Accept(bytes, length, -1, count);
-    }
-
-    Io WriteWithDescriptor(const uint8_t* bytes, size_t length, int descriptor,
-                           size_t* count) override
-    {
-        return Accept(bytes, length, descriptor, count);
-    }
-
-    uint32_t Wait(uint32_t interest, int timeout_ms) override
-    {
-        ++waits;
-        uint32_t ready = 0;
-        if ((interest & Readable) != 0 && (!incoming.empty() || server_eof || fail_reads))
-        {
-            ready |= Readable;
-        }
-        if ((interest & Writable) != 0 && !block_writes)
-        {
-            ready |= Writable;
-        }
-        if (ready == 0)
-        {
-            if (timeout_ms < 0)
-            {
-                ++hung_waits;
-                return Broken;
-            }
-            now += timeout_ms;
-        }
-        return ready;
-    }
-
-    int64_t NowMilliseconds() override { return now; }
-    int Descriptor() const override { return closed_by_client ? -1 : 3; }
-
-    void Close() override
-    {
-        ++close_calls;
-        closed_by_client = true;
-    }
-
-    bool CreateMemory(uint64_t bytes, int* descriptor, uint32_t** pixels) override
-    {
-        if (fail_memory)
-        {
-            return false;
-        }
-        auto memory = std::make_shared<std::vector<uint32_t>>((bytes + 4095) / 4096 * 1024, 0);
-        const int fd = next_descriptor++;
-        descriptors[fd] = memory;
-        mappings[memory->data()] = memory;
-        *descriptor = fd;
-        *pixels = memory->data();
-        return true;
-    }
-
-    void Unmap(uint32_t* pixels, uint64_t) override
-    {
-        if (mappings.erase(pixels) == 0)
-        {
-            ++bad_unmaps;
-        }
-    }
-
-    void CloseDescriptor(int descriptor) override
-    {
-        if (descriptors.erase(descriptor) == 0)
-        {
-            ++bad_closes;
-        }
-    }
-
-    // The server
-
-    template <typename Body> void Say(uint32_t object, const Body& body)
-    {
-        uint8_t message[W::MaxMessageSize];
-        const size_t size = W::Encode(object, body, message, sizeof(message));
-        REQUIRE(size != 0);
-        PushRaw(Bytes(message, message + size));
-    }
-
-    void SayBare(W::Opcode opcode, uint32_t object)
-    {
-        uint8_t message[W::MaxMessageSize];
-        const size_t size = W::EncodeBare(opcode, object, message, sizeof(message));
-        REQUIRE(size != 0);
-        PushRaw(Bytes(message, message + size));
-    }
-
-    void PushRaw(const Bytes& bytes)
-    {
-        incoming.insert(incoming.end(), bytes.begin(), bytes.end());
-        out_total += bytes.size();
-    }
-
-    void Configure(uint32_t surface, uint32_t width, uint32_t height, uint32_t state = 0)
-    {
-        ++configure_serial;
-        Say(surface, W::Configure{configure_serial, width, height, state});
-    }
-
-    bool ClientKnowsFree(uint32_t number) const
-    {
-        const ServerBuffer& buffer = buffers.at(number);
-        if (!buffer.ever_attached)
-        {
-            return true;
-        }
-        return buffer.release_end != 0 && consumed >= buffer.release_end;
-    }
-
-    const ServerBuffer* BufferOf(const uint32_t* pixels) const
-    {
-        for (const auto& entry : buffers)
-        {
-            if (entry.second.memory->data() == pixels)
-            {
-                return &entry.second;
-            }
-        }
-        return nullptr;
-    }
-
-    size_t LiveServerBuffers() const { return buffers.size(); }
-
-    size_t Count(W::Opcode opcode) const
-    {
-        return static_cast<size_t>(
-            std::count_if(requests.begin(), requests.end(),
-                          [opcode](const W::Message& message) { return message.opcode == opcode; }));
-    }
-
-private:
-    Io Accept(const uint8_t* bytes, size_t length, int descriptor, size_t* count)
-    {
-        if (closed_by_client)
-        {
-            return Io::Closed;
-        }
-        ++write_calls;
-        if (write_closed)
-        {
-            return Io::Closed;
-        }
-        if (fail_write_at >= 0 && write_calls - 1 == fail_write_at)
-        {
-            return Io::Failed;
-        }
-        if (block_writes)
-        {
-            return Io::WouldBlock;
-        }
-        size_t take = write_limit != 0 ? std::min(length, write_limit) : length;
-        if (take == 0)
-        {
-            return Io::WouldBlock;
-        }
-        if (descriptor >= 0)
-        {
-            const auto found = descriptors.find(descriptor);
-            if (found == descriptors.end())
-            {
-                violations.push_back("a descriptor that is not open was sent");
-            }
-            else
-            {
-                if (m_slot != nullptr)
-                {
-                    violations.push_back("two descriptors");
-                }
-                m_slot = found->second;
-            }
-        }
-        std::size_t used = 0;
-        while (used < take)
-        {
-            const size_t fed = m_decoder.Feed(bytes + used, take - used);
-            used += fed;
-            for (;;)
-            {
-                W::Message message;
-                const W::DecodeStatus status = m_decoder.Next(&message);
-                if (status == W::DecodeStatus::Need)
-                {
-                    break;
-                }
-                if (status == W::DecodeStatus::Bad)
-                {
-                    violations.push_back("the client sent a bad message");
-                    return Io::Failed;
-                }
-                Handle(message);
-            }
-            if (fed == 0)
-            {
-                break;
-            }
-        }
-        *count = take;
-        return Io::Done;
-    }
-
-    void Handle(const W::Message& message)
-    {
-        requests.push_back(message);
-        if (message.opcode != W::Opcode::CreateBuffer && m_slot != nullptr)
-        {
-            violations.push_back("a descriptor with another message");
-            m_slot.reset();
-        }
-        switch (message.opcode)
-        {
-        case W::Opcode::Hello:
-            if (answer_hello)
-            {
-                Say(0, welcome);
-                Say(0, W::Output{640, 480, 1000});
-                Say(0, W::Theme{1, 2, 0});
-            }
-            break;
-        case W::Opcode::CreateSurface:
-            surfaces[message.object] = ServerSurface{};
-            Say(message.object, W::Configure{configure_serial, 0, 0, 0});
-            break;
-        case W::Opcode::DestroySurface:
-            DestroySurface(message.object);
-            break;
-        case W::Opcode::CreateBuffer:
-            CreateBuffer(message);
-            break;
-        case W::Opcode::DestroyBuffer:
-            DestroyBuffer(message.object);
-            break;
-        case W::Opcode::Attach:
-            if (Surface(message.object) != nullptr)
-            {
-                Surface(message.object)->attach_pending = true;
-                Surface(message.object)->pending = message.body.attach.buffer;
-            }
-            break;
-        case W::Opcode::Damage:
-            if (Surface(message.object) != nullptr)
-            {
-                const W::Damage& d = message.body.damage;
-                Surface(message.object)->damage.push_back(Rect{d.x, d.y, d.width, d.height});
-            }
-            break;
-        case W::Opcode::RequestFrame:
-            if (Surface(message.object) != nullptr)
-            {
-                Surface(message.object)->frame_pending = true;
-            }
-            break;
-        case W::Opcode::Commit:
-            Commit(message.object, message.body.commit.serial);
-            break;
-        case W::Opcode::Pong:
-            ++pongs;
-            last_pong = message.body.pong.serial;
-            break;
-        default:
-            break;
-        }
-    }
-
-    ServerSurface* Surface(uint32_t number)
-    {
-        const auto found = surfaces.find(number);
-        if (found == surfaces.end())
-        {
-            violations.push_back("a request for a surface that is not there");
-            return nullptr;
-        }
-        return &found->second;
-    }
-
-    void CreateBuffer(const W::Message& message)
-    {
-        Memory memory = m_slot;
-        m_slot.reset();
-        if (memory == nullptr)
-        {
-            violations.push_back("CreateBuffer without a descriptor");
-            return;
-        }
-        if (buffers.count(message.object) != 0)
-        {
-            violations.push_back("buffer number reused");
-        }
-        if (buffers.size() >= welcome.max_buffers)
-        {
-            violations.push_back("more buffers than the limit");
-        }
-        // A buffer is made only when the client knows of none that is free.
-        for (const auto& entry : buffers)
-        {
-            if (entry.second.live && ClientKnowsFree(entry.first))
-            {
-                violations.push_back("a buffer made while another was known to be free");
-            }
-        }
-        uint32_t live = 0;
-        for (const auto& entry : buffers)
-        {
-            live += entry.second.live ? 1 : 0;
-        }
-        if (one_window && live >= 3)
-        {
-            violations.push_back("a fourth live buffer");
-        }
-        const W::CreateBuffer& body = message.body.create_buffer;
-        if (memory->size() * 4 < uint64_t{body.width} * body.height * 4)
-        {
-            violations.push_back("an object smaller than its buffer");
-        }
-        ServerBuffer buffer;
-        buffer.memory = memory;
-        buffer.width = body.width;
-        buffer.height = body.height;
-        buffers[message.object] = buffer;
-    }
-
-    void DestroyBuffer(uint32_t number)
-    {
-        const auto found = buffers.find(number);
-        if (found == buffers.end())
-        {
-            violations.push_back("DestroyBuffer of a buffer that is not there");
-            return;
-        }
-        found->second.live = false;
-        if (!found->second.current)
-        {
-            buffers.erase(found);
-        }
-    }
-
-    void DestroySurface(uint32_t number)
-    {
-        const auto found = surfaces.find(number);
-        if (found == surfaces.end())
-        {
-            violations.push_back("DestroySurface of a surface that is not there");
-            return;
-        }
-        const uint32_t current = found->second.current;
-        surfaces.erase(found);
-        const auto buffer = buffers.find(current);
-        if (current != 0 && buffer != buffers.end())
-        {
-            buffer->second.current = false;
-            if (!buffer->second.live)
-            {
-                buffers.erase(buffer);
-            }
-        }
-    }
-
-    void Commit(uint32_t number, uint32_t serial)
-    {
-        ServerSurface* surface = Surface(number);
-        if (surface == nullptr)
-        {
-            return;
-        }
-        if (serial > configure_serial)
-        {
-            violations.push_back("a serial never sent");
-        }
-        surface->last_serial = serial;
-        ++surface->commits;
-        bool whole = false;
-        if (surface->attach_pending)
-        {
-            surface->attach_pending = false;
-            const auto next = buffers.find(surface->pending);
-            if (next == buffers.end())
-            {
-                violations.push_back("attach of a buffer that is not there");
-                return;
-            }
-            if (surface->pending != surface->current)
-            {
-                if (next->second.current || (next->second.ever_attached &&
-                                             !ClientKnowsFree(surface->pending)))
-                {
-                    violations.push_back("attach of a buffer the server holds");
-                }
-                const uint32_t old = surface->current;
-                surface->current = surface->pending;
-                next->second.current = true;
-                next->second.ever_attached = true;
-                next->second.release_end = 0;
-                if (next->second.width != surface->picture_width ||
-                    next->second.height != surface->picture_height)
-                {
-                    surface->picture_width = next->second.width;
-                    surface->picture_height = next->second.height;
-                    surface->picture.assign(
-                        static_cast<size_t>(surface->picture_width) * surface->picture_height, 0);
-                    whole = true;
-                }
-                const auto previous = buffers.find(old);
-                if (old != 0 && previous != buffers.end())
-                {
-                    previous->second.current = false;
-                    if (previous->second.live)
-                    {
-                        SayBare(W::Opcode::Release, old);
-                        previous->second.release_end = out_total;
-                    }
-                    else
-                    {
-                        buffers.erase(previous);
-                    }
-                }
-            }
-        }
-        if (surface->current != 0)
-        {
-            const ServerBuffer& shown = buffers.at(surface->current);
-            std::vector<Rect> parts = surface->damage;
-            if (whole || parts.size() > W::MaxPendingDamage)
-            {
-                parts = {Rect{0, 0, static_cast<int32_t>(shown.width),
-                              static_cast<int32_t>(shown.height)}};
-            }
-            for (const Rect& part : parts)
-            {
-                const int32_t x0 = std::max(part.x, 0);
-                const int32_t y0 = std::max(part.y, 0);
-                const int32_t x1 = std::min<int32_t>(part.x + part.width, shown.width);
-                const int32_t y1 = std::min<int32_t>(part.y + part.height, shown.height);
-                for (int32_t y = y0; y < y1; ++y)
-                {
-                    for (int32_t x = x0; x < x1; ++x)
-                    {
-                        const size_t at = static_cast<size_t>(y) * shown.width + x;
-                        surface->picture[at] = (*shown.memory)[at];
-                    }
-                }
-            }
-        }
-        surface->damage.clear();
-        if (surface->frame_pending)
-        {
-            surface->frame_pending = false;
-            Say(number, W::Frame{static_cast<uint32_t>(now)});
-        }
-    }
-
-    W::Decoder m_decoder;
-    Memory m_slot;
-};
 
 class Events final : public Listener
 {
@@ -616,6 +46,7 @@ public:
     std::function<void()> on_disconnected;
     std::function<void(Window*, uint32_t, uint32_t, uint32_t, uint32_t)> on_configure;
     std::function<void()> on_output;
+    std::function<void(Window*)> on_popup_done;
     uint32_t last_width = 0;
     uint32_t last_height = 0;
 
@@ -640,6 +71,14 @@ public:
         }
     }
     void OnCloseRequest(Window*) override { log.push_back("close"); }
+    void OnPopupDone(Window* popup) override
+    {
+        log.push_back("popup done");
+        if (on_popup_done)
+        {
+            on_popup_done(popup);
+        }
+    }
     void OnFrame(Window* window, uint32_t) override
     {
         log.push_back("frame");
@@ -760,7 +199,7 @@ TEST_CASE("client: a Welcome with another version or a zero limit ends the conne
     SECTION("version")
     {
         Rig rig(false);
-        rig.peer.welcome.version = 2;
+        rig.peer.welcome.version = W::Version + 1;
         CHECK_FALSE(rig.connection->Open("test"));
         CHECK(rig.events.reason == DisconnectReason::BadMessage);
     }
@@ -1233,13 +672,14 @@ TEST_CASE("client: a resize between BeginDraw and EndDraw keeps the draw's size"
     CHECK(rig.peer.violations.empty());
 }
 
-TEST_CASE("client: a Configure between BeginDraw and EndDraw is acknowledged by the next draw",
-          "[desktop][client]")
+TEST_CASE("client: a Configure that is read but not acknowledged is in no commit",
+          "[desktop][client][acknowledge]")
 {
     Rig rig;
     Window window;
     REQUIRE(rig.Make(&window));
     CHECK(window.ConfigureSerial() == 1);
+    const auto& surface = rig.peer.surfaces.at(window.Number());
     G::Region stale;
     REQUIRE(window.BeginDraw(&stale) != nullptr);
     rig.peer.Configure(window.Number(), 50, 40, W::StateFocused);
@@ -1249,15 +689,109 @@ TEST_CASE("client: a Configure between BeginDraw and EndDraw is acknowledged by 
     CHECK(window.ConfiguredState() == W::StateFocused);
     CHECK(rig.events.last_width == 50);
     REQUIRE(window.EndDraw(Whole(Window0Width, Window0Height)));
-    CHECK(rig.peer.surfaces.at(window.Number()).last_serial == 1);
+    CHECK(surface.last_serial == 0);
     REQUIRE(Draw(&window, 0x010101, G::Rectangle{0, 0, 2, 2}));
-    CHECK(rig.peer.surfaces.at(window.Number()).last_serial == 2);
+    CHECK(surface.last_serial == 0);
+    CHECK(window.RequestFrame());
+    CHECK(surface.last_serial == 0);
 
     // What the server sends as a size is passed on and never used as one
     rig.peer.Configure(window.Number(), 0xFFFFFFFF, 0xFFFFFFFF);
     rig.Settle();
     CHECK(rig.events.last_width == 0xFFFFFFFF);
     CHECK(window.Width() == Window0Width);
+    CHECK(rig.peer.violations.empty());
+}
+
+TEST_CASE("client: Acknowledge refuses a serial never received and ignores a lower one",
+          "[desktop][client][acknowledge]")
+{
+    Rig rig;
+    Window window;
+    REQUIRE(rig.Make(&window));
+    const auto& surface = rig.peer.surfaces.at(window.Number());
+    CHECK_FALSE(window.Acknowledge(2));
+    CHECK_FALSE(window.Acknowledge(0xFFFFFFFF));
+    // Nothing drawn yet: there is no size to acknowledge in a commit of its own
+    CHECK(window.Acknowledge(1));
+    CHECK(surface.commits == 0);
+    REQUIRE(Draw(&window, 1, G::Rectangle{0, 0, 4, 4}));
+    CHECK(surface.last_serial == 1);
+
+    rig.peer.Configure(window.Number(), 0, 0);
+    rig.Settle();
+    CHECK(window.ConfigureSerial() == 2);
+    CHECK_FALSE(window.Acknowledge(3));
+    const uint32_t commits = surface.commits;
+    CHECK(window.Acknowledge(1)); // lower than the acknowledged one: nothing changes
+    CHECK(window.Acknowledge(0));
+    CHECK(surface.commits == commits);
+    CHECK(window.Acknowledge(2)); // a program that keeps its size need not draw
+    CHECK(surface.commits == commits + 1);
+    CHECK(surface.last_serial == 2);
+    CHECK(window.Acknowledge(2));
+    CHECK(surface.commits == commits + 1);
+    CHECK(rig.peer.violations.empty());
+
+    window.Destroy();
+    CHECK_FALSE(window.Acknowledge(1));
+}
+
+TEST_CASE("client: a draw begun before the acknowledgement keeps its serial while a resize is "
+          "pending",
+          "[desktop][client][acknowledge]")
+{
+    Rig rig;
+    Window window;
+    REQUIRE(rig.Make(&window));
+    const auto& surface = rig.peer.surfaces.at(window.Number());
+    REQUIRE(window.Acknowledge(1));
+    REQUIRE(Draw(&window, 1, G::Rectangle{0, 0, 4, 4}));
+    CHECK(surface.last_serial == 1);
+
+    SECTION("a resize is pending: the draw is of the old size")
+    {
+        G::Region stale;
+        REQUIRE(window.BeginDraw(&stale) != nullptr);
+        rig.peer.Configure(window.Number(), 30, 20);
+        rig.Settle();
+        CHECK(window.Resize(30, 20));
+        CHECK(window.Acknowledge(2));
+        const uint32_t commits = surface.commits;
+        REQUIRE(window.EndDraw(Whole(4, 4)));
+        CHECK(surface.commits == commits + 1);
+        CHECK(surface.last_serial == 1);
+        // The next draw is of the new size and carries the acknowledgement
+        G::Surface* next = window.BeginDraw(&stale);
+        REQUIRE(next != nullptr);
+        CHECK(next->Width() == 30);
+        REQUIRE(window.EndDraw(Whole(30, 20)));
+        CHECK(surface.last_serial == 2);
+    }
+    SECTION("no resize is pending: the acknowledgement joins the draw")
+    {
+        G::Region stale;
+        REQUIRE(window.BeginDraw(&stale) != nullptr);
+        rig.peer.Configure(window.Number(), 0, 0);
+        rig.Settle();
+        const uint32_t commits = surface.commits;
+        CHECK(window.Acknowledge(2));
+        CHECK(surface.commits == commits); // not sent on its own while a draw is open
+        REQUIRE(window.EndDraw(Whole(4, 4)));
+        CHECK(surface.commits == commits + 1);
+        CHECK(surface.last_serial == 2);
+    }
+    SECTION("a resize back to the size the window has is no resize")
+    {
+        G::Region stale;
+        REQUIRE(window.BeginDraw(&stale) != nullptr);
+        rig.peer.Configure(window.Number(), 0, 0);
+        rig.Settle();
+        CHECK(window.Resize(Window0Width, Window0Height));
+        CHECK(window.Acknowledge(2));
+        REQUIRE(window.EndDraw(Whole(4, 4)));
+        CHECK(surface.last_serial == 2);
+    }
     CHECK(rig.peer.violations.empty());
 }
 
@@ -2191,35 +1725,328 @@ TEST_CASE("client: the server's Error is not lost when a write meets the closed 
     }
 }
 
-TEST_CASE("client: a commit that attaches nothing does not acknowledge a new size",
-          "[desktop][client]")
+TEST_CASE("client: a commit that attaches nothing acknowledges only a size that was drawn",
+          "[desktop][client][acknowledge]")
 {
     Rig rig;
     Window window;
     REQUIRE(rig.Make(&window));
-    // Before any commit: serial 0, though Configure 1 has been read
+    const auto& surface = rig.peer.surfaces.at(window.Number());
+    // Before any commit: serial 0, though Configure 1 has been read and acknowledged
+    CHECK(window.Acknowledge(1));
     CHECK(window.RequestFrame());
-    CHECK(rig.peer.surfaces.at(window.Number()).last_serial == 0);
+    CHECK(surface.last_serial == 0);
 
     REQUIRE(Draw(&window, 1, G::Rectangle{0, 0, 4, 4}));
-    CHECK(rig.peer.surfaces.at(window.Number()).last_serial == 1);
+    CHECK(surface.last_serial == 1);
     rig.peer.Configure(window.Number(), 50, 40);
     rig.Settle();
     CHECK(window.ConfigureSerial() == 2);
+    // Read, not acknowledged
     CHECK(window.RequestFrame());
-    CHECK(rig.peer.surfaces.at(window.Number()).last_serial == 1);
+    CHECK(surface.last_serial == 1);
 
-    // An empty draw with a frame: it began after Configure 2 and attached nothing
+    // Acknowledged with a resize pending: the newest buffer is not the window's size
+    CHECK(window.Resize(50, 40));
+    CHECK(window.Acknowledge(2));
+    CHECK(window.RequestFrame());
+    CHECK(surface.last_serial == 1);
+
+    // An empty draw with a frame, begun at the new size: no buffer of it is committed yet
     G::Region stale;
     REQUIRE(window.BeginDraw(&stale) != nullptr);
     CHECK(window.RequestFrame());
-    const uint32_t commits = rig.peer.surfaces.at(window.Number()).commits;
+    const uint32_t commits = surface.commits;
     CHECK(window.EndDraw(G::Region()));
-    CHECK(rig.peer.surfaces.at(window.Number()).commits == commits + 1);
-    CHECK(rig.peer.surfaces.at(window.Number()).last_serial == 1);
+    CHECK(surface.commits == commits + 1);
+    CHECK(surface.last_serial == 1);
     CHECK(rig.peer.violations.empty());
 
-    // A real commit acknowledges it
+    // A real commit of the new size acknowledges it, and from then on so does one without a buffer
     REQUIRE(Draw(&window, 2, G::Rectangle{0, 0, 2, 2}));
-    CHECK(rig.peer.surfaces.at(window.Number()).last_serial == 2);
+    CHECK(surface.last_serial == 2);
+    CHECK(window.RequestFrame());
+    CHECK(surface.last_serial == 2);
+
+    // A new Configure that is acknowledged at once while nothing is drawn needs no draw
+    rig.peer.Configure(window.Number(), 0, 0);
+    rig.Settle();
+    CHECK(window.RequestFrame());
+    CHECK(surface.last_serial == 2);
+    CHECK(window.Acknowledge(3));
+    CHECK(surface.last_serial == 3);
+    CHECK(rig.peer.violations.empty());
+}
+
+namespace
+{
+
+const PopupPlacement TestPlacement = {
+    G::Rectangle{4, 5, 10, 6}, PopupSide::Below, PopupMargin{1, 2, 3, 4}};
+
+bool DrawPopup(Popup* popup, uint32_t color)
+{
+    G::Region stale;
+    Window* surface = popup->Surface();
+    G::Surface* pixels = surface != nullptr ? surface->BeginDraw(&stale) : nullptr;
+    if (pixels == nullptr)
+    {
+        return false;
+    }
+    pixels->FillRectangle(0, 0, pixels->Width(), pixels->Height(), color);
+    return surface->EndDraw(Whole(static_cast<uint32_t>(pixels->Width()),
+                                   static_cast<uint32_t>(pixels->Height())));
+}
+
+} // namespace
+
+TEST_CASE("popup client: open, draw, done, destroy and open again", "[desktop][client][popup]")
+{
+    Rig rig;
+    Window window;
+    REQUIRE(rig.Make(&window));
+    REQUIRE(Draw(&window, 1, G::Rectangle{0, 0, 4, 4}));
+    Popup popup;
+    CHECK(popup.Surface() == nullptr);
+    CHECK_FALSE(popup.Done());
+    REQUIRE(popup.Open(window, TestPlacement, 20, 12, PopupKind::Popup));
+    rig.Settle();
+    CHECK_FALSE(popup.Open(window, TestPlacement, 20, 12, PopupKind::Popup));
+    REQUIRE(popup.Surface() != nullptr);
+    CHECK(popup.Surface()->Role() == W::RolePopup);
+    const uint32_t number = popup.Surface()->Number();
+
+    // The role and PlacePopup go out right after CreateSurface, before any commit
+    const auto& requests = rig.peer.requests;
+    const auto created = std::find_if(requests.begin(), requests.end(), [&](const W::Message& m) {
+        return m.opcode == W::Opcode::CreateSurface && m.object == number;
+    });
+    REQUIRE(created != requests.end());
+    CHECK(created->body.create_surface.role == W::RolePopup);
+    const auto placed = created + 1;
+    REQUIRE(placed != requests.end());
+    CHECK(placed->opcode == W::Opcode::PlacePopup);
+    CHECK(placed->object == number);
+    CHECK(placed->body.place_popup.parent == window.Number());
+    CHECK(placed->body.place_popup.anchor_x == 4);
+    CHECK(placed->body.place_popup.anchor_height == 6);
+    CHECK(placed->body.place_popup.side == W::SideBelow);
+    CHECK(placed->body.place_popup.margin_left == 1);
+    CHECK(placed->body.place_popup.margin_bottom == 4);
+
+    // A popup gets no Configure and commits serial 0 though the window acknowledged 1
+    CHECK(window.Acknowledge(1));
+    CHECK(std::count(rig.events.log.begin(), rig.events.log.end(), "configure 1") == 1);
+    REQUIRE(DrawPopup(&popup, 0x80808080));
+    CHECK(rig.peer.surfaces.at(number).last_serial == 0);
+    CHECK(rig.peer.surfaces.at(number).commits == 1);
+    CHECK(popup.Surface()->RequestFrame());
+    CHECK(rig.peer.surfaces.at(number).last_serial == 0);
+    CHECK_FALSE(popup.Done());
+
+    rig.peer.EndPopup(number);
+    rig.Settle();
+    CHECK(rig.events.log.back() == "popup done");
+    CHECK(popup.Done());
+    CHECK(popup.Surface() != nullptr);
+
+    popup.Destroy();
+    CHECK(popup.Surface() == nullptr);
+    CHECK_FALSE(popup.Done());
+    rig.Settle();
+    CHECK(rig.peer.surfaces.count(number) == 0);
+    CHECK(rig.peer.buffers.size() == window.BufferCount());
+
+    REQUIRE(popup.Open(window, TestPlacement, 24, 16, PopupKind::Popup));
+    REQUIRE(DrawPopup(&popup, 0x40404040));
+    CHECK(popup.Surface()->Number() != number);
+    popup.Destroy();
+    window.Destroy();
+    CHECK(rig.peer.violations.empty());
+    CHECK(rig.peer.mappings.empty());
+    CHECK(rig.peer.bad_closes == 0);
+    CHECK(rig.peer.bad_unmaps == 0);
+}
+
+TEST_CASE("popup client: a tooltip may belong to a popup, a popup only to a window",
+          "[desktop][client][popup]")
+{
+    Rig rig;
+    Window window;
+    REQUIRE(rig.Make(&window));
+    REQUIRE(Draw(&window, 1, G::Rectangle{0, 0, 4, 4}));
+    Popup popup;
+    Popup tip;
+    Popup second;
+    REQUIRE(popup.Open(window, TestPlacement, 20, 12, PopupKind::Popup));
+    REQUIRE(DrawPopup(&popup, 0x80808080));
+
+    CHECK_FALSE(second.Open(*popup.Surface(), TestPlacement, 10, 8, PopupKind::Popup));
+    REQUIRE(tip.Open(*popup.Surface(), TestPlacement, 10, 8, PopupKind::Tooltip));
+    CHECK(tip.Surface()->Role() == W::RoleTooltip);
+    const auto& place = rig.peer.surfaces.at(tip.Surface()->Number()).place;
+    CHECK(place.parent == popup.Surface()->Number());
+    REQUIRE(DrawPopup(&tip, 0x20202020));
+
+    // Not under a tooltip, and not under a window that is gone
+    CHECK_FALSE(second.Open(*tip.Surface(), TestPlacement, 10, 8, PopupKind::Tooltip));
+    Popup on_window;
+    REQUIRE(on_window.Open(window, TestPlacement, 10, 8, PopupKind::Tooltip));
+    on_window.Destroy();
+    tip.Destroy();
+    popup.Destroy();
+    Window gone;
+    CHECK_FALSE(second.Open(gone, TestPlacement, 10, 8, PopupKind::Popup));
+    window.Destroy();
+    CHECK_FALSE(second.Open(window, TestPlacement, 10, 8, PopupKind::Popup));
+    CHECK(rig.peer.violations.empty());
+}
+
+TEST_CASE("popup client: nothing is sent after PopupDone but the destruction",
+          "[desktop][client][popup]")
+{
+    Rig rig;
+    Window window;
+    REQUIRE(rig.Make(&window));
+    REQUIRE(Draw(&window, 1, G::Rectangle{0, 0, 4, 4}));
+    Popup popup;
+    REQUIRE(popup.Open(window, TestPlacement, 20, 12, PopupKind::Popup));
+    REQUIRE(DrawPopup(&popup, 0x80808080));
+    Window* surface = popup.Surface();
+    // One draw is open when the popup ends
+    G::Region stale;
+    REQUIRE(surface->BeginDraw(&stale) != nullptr);
+    const uint32_t number = surface->Number();
+    rig.peer.EndPopup(number);
+    rig.Settle();
+    REQUIRE(popup.Done());
+
+    const size_t sent = rig.peer.requests.size();
+    CHECK(surface->BeginDraw(&stale) == nullptr);
+    CHECK_FALSE(surface->EndDraw(Whole(20, 12)));
+    CHECK_FALSE(surface->RequestFrame());
+    CHECK_FALSE(surface->SetOpaque(G::Rectangle{0, 0, 2, 2}));
+    CHECK_FALSE(surface->SetPointer(W::PointerShape::Link));
+    CHECK_FALSE(surface->Resize(30, 20));
+    CHECK_FALSE(surface->SetTitle("x"));
+    CHECK_FALSE(surface->SetSizeLimits(1, 1, 2, 2));
+    CHECK_FALSE(surface->Valid());
+    CHECK_FALSE(DrawPopup(&popup, 1));
+    CHECK_FALSE(popup.Open(window, TestPlacement, 20, 12, PopupKind::Popup));
+    rig.Settle();
+    CHECK(rig.peer.requests.size() == sent);
+
+    // Events for it after that are ignored, a second PopupDone included
+    rig.peer.SayBare(W::Opcode::PopupDone, number);
+    rig.Settle();
+    CHECK(std::count(rig.events.log.begin(), rig.events.log.end(), "popup done") == 1);
+    CHECK(rig.connection->Connected());
+
+    popup.Destroy();
+    rig.Settle();
+    CHECK(rig.peer.Count(W::Opcode::DestroySurface) == 1);
+    CHECK(rig.peer.violations.empty());
+    CHECK(rig.peer.mappings.size() == window.BufferCount());
+    CHECK(rig.peer.bad_closes == 0);
+    CHECK(rig.peer.bad_unmaps == 0);
+}
+
+TEST_CASE("popup client: a parent with no committed buffer refuses the popup, and nothing is sent",
+          "[desktop][client][popup]")
+{
+    Rig rig;
+    Window window;
+    REQUIRE(rig.Make(&window));
+    Popup popup;
+    const size_t sent = rig.peer.requests.size();
+    CHECK_FALSE(popup.Open(window, TestPlacement, 20, 12, PopupKind::Popup));
+    CHECK_FALSE(popup.Open(window, TestPlacement, 20, 12, PopupKind::Tooltip));
+    CHECK(popup.Surface() == nullptr);
+    rig.Settle();
+    CHECK(rig.peer.requests.size() == sent);
+    CHECK(rig.connection->Connected());
+
+    // A drawn but not yet committed buffer is no committed one either
+    G::Region stale;
+    REQUIRE(window.BeginDraw(&stale) != nullptr);
+    CHECK_FALSE(popup.Open(window, TestPlacement, 20, 12, PopupKind::Popup));
+    REQUIRE(window.EndDraw(Whole(Window0Width, Window0Height)));
+    CHECK(popup.Open(window, TestPlacement, 20, 12, PopupKind::Popup));
+    popup.Destroy();
+
+    // After a resize, until the new size is committed
+    CHECK(window.Resize(30, 20));
+    REQUIRE(window.BeginDraw(&stale) != nullptr);
+    CHECK_FALSE(popup.Open(window, TestPlacement, 20, 12, PopupKind::Popup));
+    REQUIRE(window.EndDraw(Whole(30, 20)));
+    CHECK(popup.Open(window, TestPlacement, 20, 12, PopupKind::Popup));
+
+    // A tooltip's parent popup with nothing committed yet
+    Popup tip;
+    CHECK_FALSE(tip.Open(*popup.Surface(), TestPlacement, 10, 8, PopupKind::Tooltip));
+    REQUIRE(DrawPopup(&popup, 0x80808080));
+    CHECK(tip.Open(*popup.Surface(), TestPlacement, 10, 8, PopupKind::Tooltip));
+    CHECK(rig.connection->Connected());
+    CHECK(rig.peer.violations.empty());
+}
+
+TEST_CASE("popup client: a popup destroyed in its own callback", "[desktop][client][popup]")
+{
+    Rig rig;
+    Window window;
+    REQUIRE(rig.Make(&window));
+    REQUIRE(Draw(&window, 1, G::Rectangle{0, 0, 4, 4}));
+    Popup popup;
+    REQUIRE(popup.Open(window, TestPlacement, 20, 12, PopupKind::Popup));
+    REQUIRE(DrawPopup(&popup, 0x80808080));
+    const uint32_t number = popup.Surface()->Number();
+    int calls = 0;
+    rig.events.on_popup_done = [&](Window* ended)
+    {
+        ++calls;
+        CHECK(ended == popup.Surface());
+        CHECK(popup.Done());
+        popup.Destroy();
+        // and a new one at once
+        CHECK(popup.Open(window, TestPlacement, 20, 12, PopupKind::Popup));
+    };
+    rig.peer.EndPopup(number);
+    rig.Settle();
+    CHECK(calls == 1);
+    REQUIRE(popup.Surface() != nullptr);
+    CHECK(popup.Surface()->Number() != number);
+    CHECK_FALSE(popup.Done());
+    REQUIRE(DrawPopup(&popup, 0x10101010));
+    popup.Destroy();
+    CHECK(rig.peer.violations.empty());
+    CHECK(rig.peer.bad_closes == 0);
+    CHECK(rig.peer.bad_unmaps == 0);
+}
+
+TEST_CASE("popup client: PopupDone for a window, or for a surface that is gone", "[desktop][client][popup]")
+{
+    SECTION("a window")
+    {
+        Rig rig;
+        Window window;
+        REQUIRE(rig.Make(&window));
+        rig.peer.SayBare(W::Opcode::PopupDone, window.Number());
+        CHECK(rig.connection->Dispatch(0) == -1);
+        CHECK(rig.events.reason == DisconnectReason::BadMessage);
+    }
+    SECTION("a surface the program destroyed")
+    {
+        Rig rig;
+        Window window;
+        REQUIRE(rig.Make(&window));
+        REQUIRE(Draw(&window, 1, G::Rectangle{0, 0, 4, 4}));
+        Popup popup;
+        REQUIRE(popup.Open(window, TestPlacement, 20, 12, PopupKind::Popup));
+        const uint32_t number = popup.Surface()->Number();
+        popup.Destroy();
+        rig.peer.SayBare(W::Opcode::PopupDone, number);
+        rig.Settle();
+        CHECK(rig.connection->Connected());
+        CHECK(rig.events.log.back() != "popup done");
+    }
 }

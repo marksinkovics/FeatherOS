@@ -31,9 +31,12 @@ namespace FeatherOS::Desktop
 // - Resize: takes effect at the next BeginDraw (a draw in progress keeps its size). The old
 //   buffers are destroyed then; the one the server shows stays mapped there until the commit of
 //   the new size replaces it.
-// - Commit: EndDraw sends Attach, Damage, Commit; the serial is that of the newest Configure
-//   received before BeginDraw (a commit that attaches nothing, from RequestFrame alone or an empty
-//   draw, repeats the last commit's: it acknowledges no new size). A BeginDraw without EndDraw
+// - Commit: EndDraw sends Attach, Damage, Commit. The serial is the one last passed to
+//   Acknowledge, 0 before any: a Configure that is only read acknowledges nothing (M40 1.5 rule
+//   2). BeginDraw takes it for the draw; one acknowledged during the draw joins that draw's commit
+//   only while no Resize is pending. A commit that attaches nothing (RequestFrame alone, an empty
+//   draw) carries it only when the newest committed buffer has the window's size, else the last
+//   commit's, so it never acknowledges a size that was not drawn. A BeginDraw without EndDraw
 //   keeps its buffer, and a second BeginDraw returns the same surface and stale region. An EndDraw
 //   with empty damage (after clipping to the buffer) commits nothing: the buffer is released again
 //   and holds the newest picture, the program having changed nothing.
@@ -51,12 +54,16 @@ public:
     Window& operator=(const Window&) = delete;
 
     // The first buffers will be width x height; false for a size outside the server's limits, a
-    // connection that is not open, or too many windows.
+    // connection that is not open, or too many windows. Only Popup passes another role.
     bool Create(Connection* connection, uint32_t width, uint32_t height,
-                Graphics::PixelFormat format = Graphics::PixelFormat::Xrgb);
+                Graphics::PixelFormat format = Graphics::PixelFormat::Xrgb,
+                uint32_t role = Wire::RoleWindow);
+    // False once the connection has ended, and for a popup the server has ended.
     bool Valid() const;
     uint32_t Number() const;
+    uint32_t Role() const;
 
+    // Both are false and send nothing on a popup or tooltip.
     bool SetTitle(const char* title);
     bool SetSizeLimits(uint32_t min_width, uint32_t min_height, uint32_t max_width,
                        uint32_t max_height);
@@ -82,6 +89,11 @@ public:
     uint32_t ConfiguredWidth() const;
     uint32_t ConfiguredHeight() const;
     uint32_t ConfiguredState() const;
+    // Tells the server the program has acted on the Configure with this serial (by Resize, or by
+    // keeping its size). False for a serial above ConfigureSerial(); a serial not above the
+    // acknowledged one changes nothing. When nothing is being drawn and the newest committed buffer
+    // has the window's size, a new serial is sent at once as a commit that attaches nothing.
+    bool Acknowledge(uint32_t serial);
 
     // The number of the buffer between BeginDraw and EndDraw, else 0; for the robustness modes.
     uint32_t DrawingBuffer() const;
@@ -90,6 +102,7 @@ public:
 
 private:
     friend class Connection;
+    friend class Popup;
 
     enum class State : uint8_t
     {
@@ -114,6 +127,11 @@ private:
     // One write attempt, then whether the request went into a live connection.
     bool Finish(bool sent);
     void NoteConfigure(uint32_t serial, uint32_t width, uint32_t height, uint32_t state);
+    void NoteEnded();
+    bool Ended() const;
+    bool PlacePopup(const Wire::PlacePopup& request);
+    bool ResizePending() const;
+    uint32_t CommitSerial() const;
     bool NoteRelease(uint32_t buffer);
     void Detach();
 
@@ -128,6 +146,9 @@ private:
     Connection* m_connection = nullptr;
     uint32_t m_number = 0;
     Graphics::PixelFormat m_format = Graphics::PixelFormat::Xrgb;
+    uint32_t m_role = Wire::RoleWindow;
+    // The server sent PopupDone: nothing is sent but the destruction.
+    bool m_ended = false;
     // The size of the buffers that exist, and of the next ones.
     uint32_t m_width = 0;
     uint32_t m_height = 0;
@@ -138,8 +159,9 @@ private:
     Slot* m_drawing = nullptr;
     Graphics::Region m_draw_stale;
     uint32_t m_draw_serial = 0;
-    // The serial of the last commit that attached a buffer, 0 before the first: what a commit
-    // that attaches nothing sends, since it acknowledges no new size.
+    uint32_t m_acknowledged = 0;
+    // The serial of the newest commit, 0 before the first: what a commit that attaches nothing
+    // sends while the newest committed buffer is not the window's size.
     uint32_t m_committed_serial = 0;
     bool m_frame_requested = false;
     uint64_t m_commits = 0;

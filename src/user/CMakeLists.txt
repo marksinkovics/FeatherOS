@@ -66,6 +66,7 @@ add_library(featheros_user_support STATIC
     calculator.cpp
     command_line.cpp
     desktop/client/connection.cpp
+    desktop/client/popup.cpp
     desktop/client/socket_peer.cpp
     desktop/client/test_pattern.cpp
     desktop/client/window.cpp
@@ -77,6 +78,7 @@ add_library(featheros_user_support STATIC
     desktop/compositor/server.cpp
     desktop/compositor/stage.cpp
     desktop/compositor/transport.cpp
+    desktop/placement.cpp
     desktop/scene/scene.cpp
     desktop/wire/decoder.cpp
     desktop/wire/descriptor_slot.cpp

@@ -10,7 +10,7 @@ namespace FeatherOS::Desktop::Wire
 static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "the wire is little-endian, copied as is");
 
 constexpr uint32_t Magic = 0x4B534446; // "FDSK"
-constexpr uint32_t Version = 1;
+constexpr uint32_t Version = 2;
 
 // The abstract name the compositor listens on; FEATHER_DISPLAY replaces it on both ends.
 constexpr char DefaultDisplayName[] = "feather-desktop";
@@ -54,6 +54,7 @@ enum class Opcode : uint16_t
     Commit = 12,
     SetPointer = 13,
     Pong = 14,
+    PlacePopup = 15,
 
     Welcome = 101,
     Output = 102,
@@ -72,6 +73,7 @@ enum class Opcode : uint16_t
     Key = 115,
     Ping = 116,
     Error = 117,
+    PopupDone = 118,
 };
 
 struct Header
@@ -85,6 +87,14 @@ static_assert(offsetof(Header, opcode) == 0 && offsetof(Header, size) == 2 &&
               offsetof(Header, object) == 4);
 
 constexpr uint32_t RoleWindow = 1;
+constexpr uint32_t RolePopup = 2;
+constexpr uint32_t RoleTooltip = 3;
+
+// Where a popup goes relative to its anchor (PlacePopup::side, placement.h).
+constexpr uint32_t SideBelow = 1;
+constexpr uint32_t SideBelowRight = 2;
+constexpr uint32_t SideCorner = 3;
+constexpr uint32_t SideAbove = 4;
 
 constexpr uint32_t FormatXrgb = 1;
 constexpr uint32_t FormatPremultipliedArgb = 2;
@@ -129,7 +139,7 @@ enum class ErrorCode : uint32_t
 };
 
 // Requests with no struct below have an empty body: DestroySurface, DestroyBuffer, RequestFrame;
-// events: Close, Release, PointerLeave, KeyLeave.
+// events: Close, Release, PointerLeave, KeyLeave, PopupDone.
 
 struct Hello
 {
@@ -227,6 +237,28 @@ struct Pong
     uint32_t serial;
 };
 static_assert(sizeof(Pong) == 4 && offsetof(Pong, serial) == 0);
+
+struct PlacePopup
+{
+    static constexpr Opcode Op = Opcode::PlacePopup;
+    uint32_t parent;  // a surface number of the client's own
+    int32_t anchor_x; // in the parent's pixels
+    int32_t anchor_y;
+    int32_t anchor_width;
+    int32_t anchor_height;
+    uint32_t side; // a Side value, checked with ValidSide
+    int32_t margin_left;
+    int32_t margin_top;
+    int32_t margin_right;
+    int32_t margin_bottom;
+};
+static_assert(sizeof(PlacePopup) == 40 && offsetof(PlacePopup, parent) == 0 &&
+              offsetof(PlacePopup, anchor_x) == 4 && offsetof(PlacePopup, anchor_y) == 8 &&
+              offsetof(PlacePopup, anchor_width) == 12 &&
+              offsetof(PlacePopup, anchor_height) == 16 && offsetof(PlacePopup, side) == 20 &&
+              offsetof(PlacePopup, margin_left) == 24 && offsetof(PlacePopup, margin_top) == 28 &&
+              offsetof(PlacePopup, margin_right) == 32 &&
+              offsetof(PlacePopup, margin_bottom) == 36);
 
 struct Welcome
 {
@@ -395,6 +427,7 @@ union Body
     Commit commit;
     SetPointer set_pointer;
     Pong pong;
+    PlacePopup place_popup;
     Welcome welcome;
     Output output;
     Theme theme;
@@ -439,6 +472,7 @@ bool ValidBody(const Layout& layout, uint32_t object, const uint8_t* body, size_
 
 bool ValidPointerShape(uint32_t shape);
 bool ValidRole(uint32_t role);
+bool ValidSide(uint32_t side);
 bool ValidBufferFormat(uint32_t format);
 
 // What a read of `bytes` bytes that came with `descriptors` descriptors counts against the

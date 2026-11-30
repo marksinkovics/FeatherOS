@@ -40,7 +40,7 @@ Window::~Window()
 
 bool Window::Usable() const
 {
-    return m_connection != nullptr && m_connection->Alive();
+    return m_connection != nullptr && !m_ended && m_connection->Alive();
 }
 
 bool Window::Finish(bool sent)
@@ -59,11 +59,16 @@ uint32_t Window::Number() const
     return m_number;
 }
 
+uint32_t Window::Role() const
+{
+    return m_role;
+}
+
 bool Window::Create(Connection* connection, uint32_t width, uint32_t height,
-                    Graphics::PixelFormat format)
+                    Graphics::PixelFormat format, uint32_t role)
 {
     if (m_connection != nullptr || connection == nullptr || !connection->Welcomed() ||
-        !SizeAllowed(connection->Limits(), width, height) ||
+        !Wire::ValidRole(role) || !SizeAllowed(connection->Limits(), width, height) ||
         connection->WindowCount() >= connection->Limits().max_surfaces)
     {
         return false;
@@ -72,6 +77,8 @@ bool Window::Create(Connection* connection, uint32_t width, uint32_t height,
     m_connection = connection;
     connection->Register(this);
     m_format = format;
+    m_role = role;
+    m_ended = false;
     m_width = width;
     m_height = height;
     m_next_width = width;
@@ -81,6 +88,7 @@ bool Window::Create(Connection* connection, uint32_t width, uint32_t height,
     m_frame_requested = false;
     m_commits = 0;
     m_committed_serial = 0;
+    m_acknowledged = 0;
     for (Region& past : m_history)
     {
         past.Clear();
@@ -92,7 +100,7 @@ bool Window::Create(Connection* connection, uint32_t width, uint32_t height,
     m_configured_width = 0;
     m_configured_height = 0;
     m_configured_state = 0;
-    if (!Finish(connection->Send(m_number, Wire::CreateSurface{Wire::RoleWindow})))
+    if (!Finish(connection->Send(m_number, Wire::CreateSurface{role})))
     {
         connection->Unregister(this);
         m_connection = nullptr;
@@ -103,7 +111,7 @@ bool Window::Create(Connection* connection, uint32_t width, uint32_t height,
 
 bool Window::SetTitle(const char* title)
 {
-    if (!Usable())
+    if (!Usable() || m_role != Wire::RoleWindow)
     {
         return false;
     }
@@ -115,7 +123,7 @@ bool Window::SetTitle(const char* title)
 bool Window::SetSizeLimits(uint32_t min_width, uint32_t min_height, uint32_t max_width,
                            uint32_t max_height)
 {
-    if (!Usable())
+    if (!Usable() || m_role != Wire::RoleWindow)
     {
         return false;
     }
@@ -140,6 +148,11 @@ bool Window::SetOpaque(const Rectangle& area)
     }
     return Finish(
         m_connection->Send(m_number, Wire::SetOpaque{area.x, area.y, area.width, area.height}));
+}
+
+bool Window::PlacePopup(const Wire::PlacePopup& request)
+{
+    return Usable() && Finish(m_connection->Send(m_number, request));
 }
 
 bool Window::Resize(uint32_t width, uint32_t height)
@@ -188,6 +201,45 @@ uint32_t Window::ConfiguredState() const
     return m_configured_state;
 }
 
+bool Window::ResizePending() const
+{
+    return m_next_width != m_width || m_next_height != m_height;
+}
+
+// What a commit that attaches nothing sends: the acknowledgement counts only for the size the
+// newest committed buffer has.
+uint32_t Window::CommitSerial() const
+{
+    return m_newest != nullptr && !ResizePending() ? m_acknowledged : m_committed_serial;
+}
+
+bool Window::Acknowledge(uint32_t serial)
+{
+    if (!Usable() || serial > m_serial)
+    {
+        return false;
+    }
+    if (serial <= m_acknowledged)
+    {
+        return true;
+    }
+    m_acknowledged = serial;
+    if (m_drawing != nullptr)
+    {
+        if (!ResizePending())
+        {
+            m_draw_serial = serial;
+        }
+        return true;
+    }
+    if (m_newest == nullptr || ResizePending())
+    {
+        return true;
+    }
+    m_committed_serial = serial;
+    return Finish(m_connection->Send(m_number, Wire::Commit{serial}));
+}
+
 uint32_t Window::DrawingBuffer() const
 {
     return m_drawing != nullptr ? m_drawing->number : 0;
@@ -213,6 +265,16 @@ void Window::NoteConfigure(uint32_t serial, uint32_t width, uint32_t height, uin
     m_configured_width = width;
     m_configured_height = height;
     m_configured_state = state;
+}
+
+void Window::NoteEnded()
+{
+    m_ended = true;
+}
+
+bool Window::Ended() const
+{
+    return m_ended;
 }
 
 // The server never releases the buffer it shows, and releases a buffer once per attach; anything
@@ -405,7 +467,7 @@ Graphics::Surface* Window::BeginDraw(Region* stale)
         }
         return &m_drawing->view;
     }
-    if (m_next_width != m_width || m_next_height != m_height)
+    if (ResizePending())
     {
         ApplyResize();
     }
@@ -438,7 +500,7 @@ Graphics::Surface* Window::BeginDraw(Region* stale)
     }
     slot->state = State::Drawing;
     m_drawing = slot;
-    m_draw_serial = m_serial;
+    m_draw_serial = m_acknowledged;
     if (stale != nullptr)
     {
         *stale = m_draw_stale;
@@ -470,6 +532,7 @@ bool Window::EndDraw(const Region& damage)
         slot->content = m_commits;
         if (frame)
         {
+            m_committed_serial = CommitSerial();
             sent = m_connection->SendBare(Wire::Opcode::RequestFrame, m_number) &&
                    m_connection->Send(m_number, Wire::Commit{m_committed_serial});
         }
@@ -522,6 +585,7 @@ bool Window::RequestFrame()
         m_frame_requested = true;
         return true;
     }
+    m_committed_serial = CommitSerial();
     return Finish(m_connection->SendBare(Wire::Opcode::RequestFrame, m_number) &&
                   m_connection->Send(m_number, Wire::Commit{m_committed_serial}));
 }
@@ -558,6 +622,7 @@ void Window::Destroy()
     m_newest = nullptr;
     m_drawing = nullptr;
     m_frame_requested = false;
+    m_ended = false;
     connection->Unregister(this);
     m_connection = nullptr;
     m_number = 0;

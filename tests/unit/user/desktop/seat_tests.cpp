@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <map>
@@ -285,6 +286,16 @@ public:
                            : kind == KeyKind::Repeat ? "repeat"
                                                      : "release";
         log.push_back(L("key", surface, code, name, modifiers));
+    }
+
+    // What the host answers to the first press of a capture; the default delivers to the surface.
+    std::function<PressOutcome(SurfaceId)> decide;
+    std::vector<SurfaceId> presses;
+
+    PressOutcome Press(SurfaceId surface) override
+    {
+        presses.push_back(surface);
+        return decide ? decide(surface) : PressOutcome{false, surface};
     }
 
     void Raise(SurfaceId surface) override
@@ -1551,6 +1562,134 @@ private:
 };
 
 } // namespace
+
+// ----------------------------------------------------------------------------------------------
+// M41 1.8.1 rule 4: the host decides the first press of a capture
+
+TEST_CASE("the host is asked once per capture, over a surface or over nothing", "[seat]")
+{
+    Fixture fixture;
+    fixture.host.Add(1, 100, 100, 200, 200);
+    fixture.MoveTo(150, 150);
+    fixture.Press(Left);
+    fixture.Press(Right);
+    fixture.Release(Right);
+    fixture.Release(Left);
+    REQUIRE(fixture.host.presses.size() == 1);
+    CHECK(fixture.host.presses[0] == 1);
+    fixture.MoveTo(500, 500);
+    fixture.Press(Left);
+    fixture.Release(Left);
+    REQUIRE(fixture.host.presses.size() == 2);
+    CHECK(fixture.host.presses[1] == 0);
+    fixture.NoViolations();
+}
+
+TEST_CASE("a swallowed press, its motion, buttons, scroll and release go nowhere", "[seat]")
+{
+    Fixture fixture;
+    fixture.host.Add(1, 100, 100, 200, 200);
+    fixture.host.Add(2, 400, 100, 200, 200);
+    fixture.MoveTo(150, 150);
+    fixture.Press(Left);
+    fixture.Release(Left);
+    REQUIRE(fixture.seat.Focus() == 1);
+    fixture.host.Take();
+
+    fixture.host.decide = [](SurfaceId) { return PressOutcome{true, 0}; };
+    fixture.MoveTo(450, 150);
+    fixture.host.Take();
+    fixture.Press(Left);
+    fixture.MoveTo(460, 160);
+    fixture.Report({Btn(Right, true), Rel(REL_WHEEL, 1)});
+    fixture.Release(Right);
+    fixture.Release(Left);
+    // Surface 2 was entered by the move before the press; nothing else reached it, it was not
+    // raised or focused, and the focus stayed.
+    CHECK(fixture.host.Take().empty());
+    CHECK(fixture.seat.Focus() == 1);
+    CHECK(fixture.seat.ButtonsDown() == 0);
+    CHECK(fixture.seat.Over() == 2);
+    fixture.NoViolations();
+
+    // The next press is asked again and is delivered when the host says so.
+    fixture.host.decide = nullptr;
+    fixture.Press(Left);
+    fixture.Release(Left);
+    const Log log = fixture.host.Take();
+    CHECK(std::find(log.begin(), log.end(), L("raise", 2)) != log.end());
+    CHECK(std::find(log.begin(), log.end(), L("button", 2, uint32_t{Left}, "down", 0)) != log.end());
+    CHECK(fixture.seat.Focus() == 2);
+    fixture.NoViolations();
+}
+
+TEST_CASE("a swallowed press over nothing and with Super starts no move", "[seat]")
+{
+    Fixture fixture;
+    fixture.host.Add(1, 100, 100, 200, 200);
+    fixture.host.decide = [](SurfaceId) { return PressOutcome{true, 0}; };
+    fixture.MoveTo(150, 150);
+    fixture.Key(KeyMeta, KeyKind::Press, ModSuper);
+    fixture.host.Take();
+    fixture.Press(Left);
+    CHECK_FALSE(fixture.seat.IsDragging());
+    fixture.MoveTo(250, 250);
+    fixture.Release(Left);
+    CHECK(fixture.host.Take().empty());
+    fixture.NoViolations();
+}
+
+TEST_CASE("the focus goes where the host says, never to a popup over it", "[seat]")
+{
+    Fixture fixture;
+    fixture.host.Add(1, 100, 100, 400, 400); // the parent
+    fixture.host.Add(9, 150, 150, 100, 100); // the popup, on top
+    fixture.host.decide = [](SurfaceId surface)
+    { return PressOutcome{false, surface == 9 ? SurfaceId{1} : surface}; };
+    fixture.seat.SetFocus(1);
+    fixture.host.Take();
+    fixture.MoveTo(160, 160);
+    fixture.host.Take();
+    fixture.Press(Left);
+    fixture.Release(Left);
+    const Log log = fixture.host.Take();
+    // The popup gets the press; the focus stays on its parent and nobody is left or entered.
+    CHECK(std::find(log.begin(), log.end(), L("button", 9, uint32_t{Left}, "down", 0)) != log.end());
+    CHECK(std::find(log.begin(), log.end(), L("button", 9, uint32_t{Left}, "up", 0)) != log.end());
+    CHECK(fixture.seat.Focus() == 1);
+    CHECK(std::none_of(log.begin(), log.end(), [](const std::string& line)
+                       { return line.rfind("keyleave", 0) == 0 || line.rfind("keyenter", 0) == 0; }));
+    fixture.NoViolations();
+
+    // Focus 0 leaves the focus alone.
+    fixture.host.decide = [](SurfaceId) { return PressOutcome{false, 0}; };
+    fixture.Press(Left);
+    fixture.Release(Left);
+    CHECK(fixture.seat.Focus() == 1);
+    fixture.NoViolations();
+}
+
+TEST_CASE("a surface that goes under a held press is not sent the release", "[seat]")
+{
+    Fixture fixture;
+    fixture.host.Add(1, 100, 100, 400, 400);
+    fixture.host.Add(9, 150, 150, 100, 100);
+    fixture.host.decide = [](SurfaceId surface)
+    { return PressOutcome{false, surface == 9 ? SurfaceId{1} : surface}; };
+    fixture.seat.SetFocus(1);
+    fixture.MoveTo(160, 160);
+    fixture.Press(Left);
+    fixture.host.Take();
+    fixture.Remove(9);
+    // The pointer enters what is below, the release goes nowhere and the focus stays.
+    CHECK(fixture.seat.Over() == 1);
+    CHECK(fixture.seat.Focus() == 1);
+    fixture.Release(Left);
+    const Log log = fixture.host.Take();
+    CHECK(std::none_of(log.begin(), log.end(),
+                       [](const std::string& line) { return line.rfind("button", 0) == 0; }));
+    fixture.NoViolations();
+}
 
 TEST_CASE("random input, focus, hidden, lost input and surface changes keep every press paired",
           "[seat]")

@@ -28,6 +28,7 @@ constexpr Layout Layouts[] = {
     {Opcode::Commit, Request, Numbered, sizeof(Commit), 0, NoString},
     {Opcode::SetPointer, Request, Numbered, sizeof(SetPointer), 0, NoString},
     {Opcode::Pong, Request, None, sizeof(Pong), 0, NoString},
+    {Opcode::PlacePopup, Request, Numbered, sizeof(PlacePopup), 0, NoString},
 
     {Opcode::Welcome, Event, None, sizeof(Welcome), 0, NoString},
     {Opcode::Output, Event, None, sizeof(Output), 0, NoString},
@@ -46,6 +47,7 @@ constexpr Layout Layouts[] = {
     {Opcode::Key, Event, Numbered, sizeof(Key), 0, NoString},
     {Opcode::Ping, Event, None, sizeof(Ping), 0, NoString},
     {Opcode::Error, Event, None, sizeof(Error), offsetof(Error, text), ErrorTextLength},
+    {Opcode::PopupDone, Event, Numbered, 0, 0, NoString},
 };
 
 constexpr size_t LayoutCount = sizeof(Layouts) / sizeof(Layouts[0]);
@@ -217,7 +219,12 @@ bool ValidPointerShape(uint32_t shape)
 
 bool ValidRole(uint32_t role)
 {
-    return role == RoleWindow;
+    return role >= RoleWindow && role <= RoleTooltip;
+}
+
+bool ValidSide(uint32_t side)
+{
+    return side >= SideBelow && side <= SideAbove;
 }
 
 bool ValidBufferFormat(uint32_t format)

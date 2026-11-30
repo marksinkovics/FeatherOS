@@ -185,3 +185,5 @@ One row per committed step (used by the global `autopilot` skill since 2026-11-2
 | m39-B3b | M39 B3b sockets, client windows | M39.md | sonnet (high) | 1 | 3/3 | | 8.5M wtok: agents sonnet 8.5M; coord - |
 | m39-C1 | M39 C1 the client library | M39.md | sonnet (high) | 1 | 4/4 | | 8.4M wtok: agents sonnet 8.4M; coord - |
 | m39-C2 | M39 C2 hostile clients | M39.md | sonnet (high) | 1 | 7/7 (T8, T14) | | 14.1M wtok: agents sonnet 14.1M; coord - |
+| m41b-A5a | M41 A5a popup surfaces | M41.md | sonnet (high) | 1 | 3/3 | | 8.9M wtok: agents sonnet 8.9M; coord - |
+| m41b-A5b | M41 A5b client popups, acknowledge | M41.md | sonnet (high) | 1 | 7/7 (T16, T26) | | 4.5M wtok: agents sonnet 4.5M; coord - |

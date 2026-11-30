@@ -2,6 +2,7 @@
 
 #include "user/command_line.h"
 #include "user/desktop/client/connection.h"
+#include "user/desktop/client/popup.h"
 #include "user/desktop/client/socket_peer.h"
 #include "user/desktop/client/test_pattern.h"
 #include "user/desktop/client/window.h"
@@ -75,6 +76,9 @@ const char HostileHelp[] =
     "off.\n"
     "  --hang               a window whose client reads but never answers Ping, until\n"
     "                       its gate file; then it answers.\n"
+    "  --hang-popup         a window with a popup open whose client then stops reading and\n"
+    "                       answering Ping, until its gate file; then it reads and says whether\n"
+    "                       the compositor ended the popup meanwhile.\n"
     "  --many n             n windows from n connections at once, all kept until the gate file.\n"
     "  --under-flood n [small|unseen|maps|none]  a window asks for n frames alone, then n with a "
     "--flood "
@@ -86,7 +90,8 @@ const char HostileHelp[] =
     "                       until the gate file.\n"
     "  --hold-screen        owns the console's screen until its gate file, so that a compositor\n"
     "                       started meanwhile finds it taken.\n"
-    "The modes that hold a window up (--lie-opaque, --no-read, --hang, --many, --stack, "
+    "The modes that hold a window up (--lie-opaque, --no-read, --hang, --hang-popup, --many, "
+    "--stack, "
     "--hold-screen) run "
     "in the\n"
     "background and go on when the file /tmp/hostile-<mode>.go exists.\n";
@@ -1636,6 +1641,14 @@ public:
     {
         ++keys;
     }
+    void OnKeyEnter(D::Window*, uint32_t) override
+    {
+        ++key_enters;
+    }
+    void OnPopupDone(D::Window*) override
+    {
+        ++popup_dones;
+    }
     void OnDisconnected(D::DisconnectReason reason, uint32_t code, const char* text) override
     {
         disconnected = true;
@@ -1650,6 +1663,8 @@ public:
     uint32_t motions = 0;
     uint32_t buttons = 0;
     uint32_t keys = 0;
+    uint32_t key_enters = 0;
+    uint32_t popup_dones = 0;
     bool disconnected = false;
     D::DisconnectReason why = D::DisconnectReason::None;
     uint32_t error_code = 0;
@@ -1803,6 +1818,63 @@ int RunHang()
         link.Until([&link, motion_before] { return link.tally.motion > motion_before; }, 10000);
     Say("motion after the answer: %s", moved ? "yes" : "no");
     return moved ? 0 : 1;
+}
+
+// Hang popup
+
+int RunHangPopup()
+{
+    LibraryWindow client;
+    if (!client.Open("hangpopup", 256, 176) || !client.Draw("hangpopup"))
+    {
+        Say("cannot show the window");
+        return 1;
+    }
+    Say("window up; waiting for the focus");
+    while (client.counts.key_enters == 0)
+    {
+        if (client.connection.Dispatch(100) < 0)
+        {
+            Say("the connection ended");
+            return 1;
+        }
+    }
+    D::Popup popup;
+    const D::PopupPlacement placement = {G::Rectangle{150, 100, 1, 1}, D::PopupSide::Below,
+                                         D::PopupMargin{0, 0, 0, 0}};
+    G::Region stale;
+    G::Surface* surface = nullptr;
+    if (popup.Open(client.window, placement, 80, 50, D::PopupKind::Popup))
+    {
+        surface = popup.Surface()->BeginDraw(&stale);
+    }
+    if (surface == nullptr)
+    {
+        Say("cannot open the popup");
+        return 1;
+    }
+    D::DrawTestPattern(surface, D::TestPatternSeed("hangpopup popup"));
+    popup.Surface()->EndDraw(G::Region(G::Rectangle{0, 0, surface->Width(), surface->Height()}));
+    // From here on nothing is read, so no Ping is answered.
+    Say("popup open; not reading, not answering Ping");
+    const int64_t stopped_at = NowMilliseconds();
+    constexpr uint32_t Silent = SilentSeconds + 2;
+    bool announced = false;
+    while (!GateOpen())
+    {
+        if (!announced && NowMilliseconds() - stopped_at >= static_cast<int64_t>(Silent) * 1000)
+        {
+            announced = true;
+            Say("%u s without an answer", Silent);
+        }
+        usleep(50 * 1000);
+    }
+    while (client.connection.Dispatch(0) > 0)
+    {
+    }
+    Say("heard: popup done %u; connection %s", client.counts.popup_dones,
+        client.counts.disconnected ? "ended" : "alive");
+    return client.counts.popup_dones == 1 && !client.counts.disconnected ? 0 : 1;
 }
 
 // Many
@@ -2110,8 +2182,9 @@ int RunHoldScreen()
 bool IsHostileMode(const char* flag)
 {
     static const char* const Flags[] = {
-        "--crash",   "--churn", "--lie-size", "--lie-opaque",  "--bad-message", "--flood",
-        "--no-read", "--hang",  "--many",     "--under-flood", "--stack",       "--hold-screen"};
+        "--crash", "--churn",       "--lie-size",  "--lie-opaque", "--bad-message",
+        "--flood", "--no-read",     "--hang",      "--many",       "--under-flood",
+        "--stack", "--hold-screen", "--hang-popup"};
     for (const char* known : Flags)
     {
         if (strcmp(flag, known) == 0)
@@ -2188,6 +2261,10 @@ int RunHostile(int argc, char** argv)
     if (strcmp(mode, "hang") == 0)
     {
         return RunHang();
+    }
+    if (strcmp(mode, "hang-popup") == 0)
+    {
+        return RunHangPopup();
     }
     if (strcmp(mode, "many") == 0)
     {

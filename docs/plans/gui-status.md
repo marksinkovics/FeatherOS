@@ -24,10 +24,10 @@ Approved by the owner on 2026-11-28. An item starts when the items it needs are 
 | 4 | Main | M39 B3 to D1 | `feat/compositor-server` | 1, 2 | `m39.md` | running |
 | 5 | Second | M41 A1 to A4 | `feat/toolkit` | 3 | `m41.md` | done |
 | – | Main | M39 D1's four decisions by the rules of M39 section 8, written up in `docs/plans/m39-decisions.md` for the owner to revisit (owner, 2026-11-29: no stop). Run-time resolution without a need from the frame times is decided after it | – | 4 | – | – |
-| 6 | Third | M40 | `feat/window-management` | A1a to A1c: 5; A1d on: 4 (B3 to C2), and item 7's A5a and A5b merged before A1d | `m40.md` | running (A1a) |
-| 7 | Second | M41 A5 and A6 | `feat/toolkit-windows` | 4 (B3 to C2), 5; A5a and A5b are merged by themselves first | `m41.md` | running (A5a) |
+| 6 | Third | M40 | `feat/window-management` | A1a to A1c: 5; A1d on: 4 (B3 to C2), and item 7's A5a and A5b merged before A1d | `m40.md` | running (A1d) |
+| 7 | Second | M41 A5 and A6 | `feat/toolkit-elements` (A5a, A5b: `feat/toolkit-windows`) | 4 (B3 to C2), 5; A5a and A5b are merged by themselves first | `m41.md` | running (A5c); A5a and A5b merged |
 | 8 | Main | M42 | `feat/desktop-shell` | 6, 7 | to write, with `M42.md` | waiting |
-| 9 | Second | M38 | `feat/boot-splash` | A1a, A1b, A3a: 3; A3b on: 4 (B3 to C2) | `m38.md` | running (A1b) |
+| 9 | Second | M38 | `feat/boot-splash` | A1a, A1b, A3a: 3; A3b on: 4 (B3 to C2) | `m38.md` | running (A3c) |
 | 10 | Second | M46 A, if the owner said yes | `feat/virtio-gpu` | 3, 4, the decisions | to write | conditional |
 | 11 | Main | M43 | `feat/session` | 8, 9 | to write, with `M43.md` | waiting |
 
@@ -96,6 +96,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 
 ## Log
 
+- 2026-11-30: M41 A5a and A5b merged into `feat/gui` after a matrix of 120 of 120. K2's design (`docs/design/M39-K2.md`, on `feat/compositor-server`) found D1's lateness mostly in the compositor's rounding: K2a first, the kernel steps wait for the owner's answer. The owner asked for more parallel work: four lanes (A1d, A3c, A5c, K2a).
 - 2026-11-30: M39 D1 measured (three runs of 8 combinations). The owner chose finer kernel timers now (M39 K2, risky, own design and matrix) and not M46 A for now.
 - 2026-11-30: the owner accepted the boot splash's edges (M38 A2: 29 levels against a limit of 24, 0.01% of edge pixels), and wants the rights work (S1 to S3 and S6 of `docs/design/security.md`) before M43. Setuid or `elevate` is decided later. File dialogs return a toolkit `Document` (name, read, safe save) that hides a path now and a descriptor or grant later, as on macOS the sandbox hides behind a URL. It comes with the first file dialog (M42); M41 A5d and A5e have none. Text: kerning at every size (X3, before M42 pins more pictures) and Y2 with M42 A1. Unicode data files are committed, all of them; the East Asian font is a 16 px strike plus outlines, shared by `fontd` with a sealing syscall, and is generated at build, not committed. No audits for now. Open: text questions 1, 4 to 6, 8 and 9, security 1 to 5 and 7 to 10.
 - 2026-11-30: M39 B3 to C2 and K1 merged into `feat/gui` after a matrix of 119 of 120 and the failed case passing on an unchanged re-run, plus a review on Fable whose three findings were fixed and re-verified; D1 goes on alone on the same branch.

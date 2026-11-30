@@ -134,6 +134,10 @@ public:
     {
         m_server->SendKey(surface, code, kind, modifiers, time_ms);
     }
+    PressOutcome Press(SurfaceId surface) override
+    {
+        return m_server->OnPress(surface);
+    }
     void Raise(SurfaceId surface) override
     {
         m_server->RaiseSurface(surface);
@@ -260,6 +264,7 @@ void Server::ClientGone(ClientId client)
 
 void Server::Teardown(Client* client)
 {
+    client->tearing = true;
     while (!client->surfaces.empty())
     {
         DestroySurf(client->surfaces.back().get());
@@ -337,7 +342,14 @@ void Server::Shutdown()
         }
         for (const auto& surf : client->surfaces)
         {
-            QueueBare(client, Opcode::Close, surf->number);
+            if (surf->role == Wire::RoleWindow)
+            {
+                QueueBare(client, Opcode::Close, surf->number);
+            }
+            else if (surf->placed)
+            {
+                EndPopup(surf.get());
+            }
         }
         if (!client->doomed)
         {
@@ -484,8 +496,14 @@ void Server::SendGreeting(Client* client)
 
 void Server::SetOutput(int32_t width, int32_t height)
 {
+    const bool changed = std::max<int32_t>(width, 0) != m_output_width ||
+                         std::max<int32_t>(height, 0) != m_output_height;
     m_output_width = std::max<int32_t>(width, 0);
     m_output_height = std::max<int32_t>(height, 0);
+    if (changed)
+    {
+        EndPopups(0);
+    }
     Wire::Output output = {};
     output.width = static_cast<uint32_t>(m_output_width);
     output.height = static_cast<uint32_t>(m_output_height);
@@ -541,9 +559,10 @@ void Server::Tick(int64_t now)
         }
         if (client->ping_outstanding)
         {
-            if (m_now - client->ping_sent >= UnresponsiveAfter)
+            if (m_now - client->ping_sent >= UnresponsiveAfter && !client->unresponsive)
             {
                 client->unresponsive = true;
+                EndPopupsOf(client);
             }
             continue;
         }
@@ -785,15 +804,30 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
     {
         return Failure(ErrorCode::BadObject, "no such surface");
     }
+    // What the client sent before it read PopupDone is not an error and changes nothing.
+    if (surf->ended && message.opcode != Opcode::DestroySurface)
+    {
+        return Fault();
+    }
     switch (message.opcode)
     {
     case Opcode::DestroySurface:
         DestroySurf(surf);
         return Fault();
+    case Opcode::PlacePopup:
+        return OnPlacePopup(client, surf, body.place_popup);
     case Opcode::SetTitle:
+        if (surf->role != Wire::RoleWindow)
+        {
+            return Failure(ErrorCode::BadMessage, "title on a popup");
+        }
         Wire::CopyString(surf->title, Wire::TitleLength, body.set_title.title);
         return Fault();
     case Opcode::SetSizeLimits:
+        if (surf->role != Wire::RoleWindow)
+        {
+            return Failure(ErrorCode::BadMessage, "size limits on a popup");
+        }
         surf->limits[0] = std::min(body.set_size_limits.min_width, Wire::MaxBufferSide);
         surf->limits[1] = std::min(body.set_size_limits.min_height, Wire::MaxBufferSide);
         surf->limits[2] = std::min(body.set_size_limits.max_width, Wire::MaxBufferSide);
@@ -872,10 +906,14 @@ Server::Fault Server::OnCreateSurface(Client* client, uint32_t number,
     surf->client = client;
     surf->number = number;
     surf->id = NextSurfaceId();
-    surf->node = m_scene->Add(Layer::Normal);
+    surf->role = request.role;
     m_surfaces[surf->id] = surf.get();
-    m_nodes[surf->node] = surf.get();
-    SendConfigure(surf.get(), 0, 0, 0);
+    if (surf->role == Wire::RoleWindow)
+    {
+        surf->node = m_scene->Add(Layer::Normal);
+        m_nodes[surf->node] = surf.get();
+        SendConfigure(surf.get(), 0, 0, 0);
+    }
     client->surfaces.push_back(std::move(surf));
     return Fault();
 }
@@ -1014,6 +1052,11 @@ Server::Fault Server::OnCommit(Surf* surf, uint32_t serial)
     {
         return Failure(ErrorCode::BadMessage, "serial never sent");
     }
+    if (surf->role != Wire::RoleWindow && !surf->placed && surf->attach_pending &&
+        surf->pending != nullptr)
+    {
+        return Failure(ErrorCode::BadMessage, "popup not placed");
+    }
     ApplyCommit(surf);
     return Fault();
 }
@@ -1055,6 +1098,10 @@ void Server::ClearPending(Surf* surf, bool release)
 void Server::ApplyCommit(Surf* surf)
 {
     Client* client = surf->client;
+    if (surf->role != Wire::RoleWindow && !ApplyPopupBuffer(surf))
+    {
+        return;
+    }
     if (surf->attach_pending)
     {
         Buffer* next = surf->pending;
@@ -1071,6 +1118,11 @@ void Server::ApplyCommit(Surf* surf)
             if (opens)
             {
                 MapWindow(surf);
+            }
+            if (old != nullptr && next != nullptr &&
+                (old->width != next->width || old->height != next->height))
+            {
+                EndChildrenOf(surf);
             }
             // I2: the node stops pointing at the old buffer before it can be unmapped.
             surf->current = next;
@@ -1125,6 +1177,11 @@ void Server::MapWindow(Surf* surf)
 
 void Server::UnmapWindow(Surf* surf)
 {
+    EndChildrenOf(surf);
+    if (m_focused == surf->id)
+    {
+        m_focused = 0;
+    }
     surf->mapped = false;
     surf->frame_wanted = false;
     surf->opaque = Graphics::Rectangle{0, 0, 0, 0};
@@ -1187,6 +1244,11 @@ void Server::ApplyDamage(Surf* surf)
 void Server::DestroySurf(Surf* surf)
 {
     Client* client = surf->client;
+    EndChildrenOf(surf);
+    if (m_focused == surf->id)
+    {
+        m_focused = 0;
+    }
     m_scene->SetSource(surf->node, nullptr);
     m_scene->Remove(surf->node);
     m_nodes.erase(surf->node);
@@ -1196,7 +1258,7 @@ void Server::DestroySurf(Surf* surf)
         RemoveFromStack(surf->id);
         PushAction(SeatAction::Kind::Removed, surf->id);
         PushAction(SeatAction::Kind::Refresh, 0);
-        if (m_observer != nullptr)
+        if (m_observer != nullptr && surf->role == Wire::RoleWindow)
         {
             m_observer->WindowUnmapped(surf->id);
         }
@@ -1253,6 +1315,321 @@ void Server::FreeBuffer(Client* client, Buffer* buffer)
             return;
         }
     }
+}
+
+// Popups and tooltips (M41 1.8.1)
+
+Server::Fault Server::OnPlacePopup(Client* client, Surf* surf, const Wire::PlacePopup& request)
+{
+    if (surf->role == Wire::RoleWindow)
+    {
+        return Failure(ErrorCode::BadMessage, "place popup on a window");
+    }
+    if (surf->placed)
+    {
+        return Failure(ErrorCode::BadMessage, "popup placed twice");
+    }
+    if (!Wire::ValidSide(request.side))
+    {
+        return Failure(ErrorCode::BadMessage, "bad popup side");
+    }
+    const Surf* parent = FindSurf(*client, request.parent);
+    // An ended popup is no error: the client has not read its PopupDone yet. A popup unmapped by
+    // its own Attach 0 is the client's ordering, and nothing on the server unmaps one unended.
+    if (parent == nullptr || parent == surf || (!parent->mapped && !parent->ended))
+    {
+        return Failure(ErrorCode::BadObject, "no such parent");
+    }
+    // A popup belongs to a window; a tooltip to a window or to the client's open popup.
+    if (parent->role == Wire::RoleTooltip ||
+        (parent->role == Wire::RolePopup && surf->role != Wire::RoleTooltip))
+    {
+        return Failure(ErrorCode::BadObject, "parent cannot have a popup");
+    }
+    surf->placed = true;
+    surf->parent = parent->id;
+    surf->anchor =
+        Graphics::Rectangle{request.anchor_x, request.anchor_y, std::max(request.anchor_width, 0),
+                            std::max(request.anchor_height, 0)};
+    surf->side = static_cast<PopupSide>(request.side);
+    const auto margin = [](int32_t value)
+    { return std::clamp<int32_t>(value, 0, static_cast<int32_t>(Wire::MaxBufferSide)); };
+    surf->margin = PopupMargin{margin(request.margin_left), margin(request.margin_top),
+                               margin(request.margin_right), margin(request.margin_bottom)};
+    if (parent->ended)
+    {
+        EndPopup(surf);
+    }
+    return Fault();
+}
+
+// Called with the commit that would map the popup. False when the popup has ended instead: its
+// parent has no focus, and what it had pending is gone.
+bool Server::OpenPopup(Surf* surf)
+{
+    const Surf* parent = FindById(surf->parent);
+    const Surf* window = parent;
+    if (parent != nullptr && parent->role != Wire::RoleWindow)
+    {
+        window = FindById(parent->parent);
+    }
+    if (parent == nullptr || !parent->mapped || parent->ended || window == nullptr ||
+        m_focused != window->id || surf->client->unresponsive ||
+        (surf->role == Wire::RolePopup && surf->client->popups_blocked))
+    {
+        EndPopup(surf);
+        return false;
+    }
+    for (const auto& other : surf->client->surfaces)
+    {
+        if (other.get() != surf && other->role == surf->role && other->placed && !other->ended)
+        {
+            EndPopup(other.get());
+        }
+    }
+    return true;
+}
+
+void Server::PositionPopup(Surf* surf, const Buffer& buffer)
+{
+    const Surf* parent = FindById(surf->parent);
+    int64_t origin_x = 0;
+    int64_t origin_y = 0;
+    if (parent != nullptr)
+    {
+        origin_x = parent->x;
+        origin_y = parent->y;
+    }
+    const auto narrow = [](int64_t value)
+    { return static_cast<int32_t>(std::clamp<int64_t>(value, INT32_MIN, INT32_MAX)); };
+    const Graphics::Rectangle anchor{narrow(origin_x + surf->anchor.x),
+                                     narrow(origin_y + surf->anchor.y), surf->anchor.width,
+                                     surf->anchor.height};
+    const PopupPosition at = PlacePopup(
+        anchor, static_cast<int32_t>(buffer.width), static_cast<int32_t>(buffer.height),
+        surf->margin, Graphics::Rectangle{0, 0, m_output_width, m_output_height}, surf->side);
+    surf->x = ClampPosition(at.x);
+    surf->y = ClampPosition(at.y);
+    m_scene->SetPosition(surf->node, surf->x, surf->y);
+}
+
+// The buffer part of a popup's commit. Opening needs the parent's focus; a buffer of 0 unmaps
+// without ending the popup.
+bool Server::ApplyPopupBuffer(Surf* surf)
+{
+    if (!surf->attach_pending)
+    {
+        return true;
+    }
+    Buffer* next = surf->pending;
+    const bool opens = next != nullptr && !surf->mapped;
+    if (opens && !OpenPopup(surf))
+    {
+        return false;
+    }
+    Buffer* old = surf->current;
+    surf->attach_pending = false;
+    surf->pending = nullptr;
+    if (next != nullptr)
+    {
+        next->pending_on = nullptr;
+    }
+    if (next == old)
+    {
+        return true;
+    }
+    if (next == nullptr)
+    {
+        surf->current = nullptr;
+        UnmapPopup(surf);
+    }
+    else
+    {
+        const bool resized =
+            old != nullptr && (old->width != next->width || old->height != next->height);
+        if (opens)
+        {
+            surf->node = m_scene->Add(Layer::Overlay);
+            m_nodes[surf->node] = surf;
+            m_scene->SetInput(surf->node, surf->role == Wire::RolePopup);
+            surf->mapped = true;
+            PushAction(SeatAction::Kind::Refresh, 0);
+        }
+        if (opens || resized)
+        {
+            PositionPopup(surf, *next);
+            if (m_observer != nullptr)
+            {
+                m_observer->PopupMapped(surf->id, surf->x, surf->y, next->width, next->height);
+            }
+        }
+        surf->current = next;
+        next->current_on = surf;
+        m_scene->SetSource(surf->node, &next->view);
+    }
+    if (old != nullptr)
+    {
+        old->current_on = nullptr;
+        if (old->live)
+        {
+            QueueBare(surf->client, Opcode::Release, old->number);
+        }
+        FreeIfUnused(surf->client, old);
+    }
+    return true;
+}
+
+// I2: the node leaves the scene, and stops pointing at the buffer, before the buffer can go.
+void Server::UnmapPopup(Surf* surf)
+{
+    EndChildrenOf(surf);
+    if (!surf->mapped)
+    {
+        return;
+    }
+    surf->mapped = false;
+    surf->frame_wanted = false;
+    surf->opaque = Graphics::Rectangle{0, 0, 0, 0};
+    m_scene->SetSource(surf->node, nullptr);
+    m_scene->Remove(surf->node);
+    m_nodes.erase(surf->node);
+    surf->node = 0;
+    PushAction(SeatAction::Kind::Removed, surf->id);
+    PushAction(SeatAction::Kind::Refresh, 0);
+}
+
+void Server::DetachCurrent(Surf* surf)
+{
+    Buffer* old = surf->current;
+    if (old == nullptr)
+    {
+        return;
+    }
+    surf->current = nullptr;
+    old->current_on = nullptr;
+    if (old->live)
+    {
+        QueueBare(surf->client, Opcode::Release, old->number);
+    }
+    FreeIfUnused(surf->client, old);
+}
+
+// The one place that tells the client its popup is over, at most once: the surface stays, mapped
+// no more and ignoring every request but DestroySurface, until the client destroys it.
+void Server::EndPopup(Surf* surf)
+{
+    if (surf->role == Wire::RoleWindow || surf->ended)
+    {
+        return;
+    }
+    surf->ended = true;
+    EndChildrenOf(surf);
+    UnmapPopup(surf);
+    // The pending buffer first: while it is still the current one (a re-attach) it is released
+    // by DetachCurrent, once (I8).
+    ClearPending(surf, true);
+    DetachCurrent(surf);
+    surf->attach_pending = false;
+    surf->damage.clear();
+    surf->damage_requests = 0;
+    surf->opaque_pending = false;
+    surf->frame_pending = false;
+    surf->frame_wanted = false;
+    surf->motion_pending = false;
+    if (!surf->client->tearing)
+    {
+        QueueBare(surf->client, Opcode::PopupDone, surf->number);
+    }
+}
+
+void Server::EndChildrenOf(const Surf* parent)
+{
+    for (const auto& surf : parent->client->surfaces)
+    {
+        if (surf->role != Wire::RoleWindow && !surf->ended && surf->placed &&
+            surf->parent == parent->id)
+        {
+            EndPopup(surf.get());
+        }
+    }
+}
+
+void Server::EndTooltips()
+{
+    for (const auto& entry : m_clients)
+    {
+        for (const auto& surf : entry.second->surfaces)
+        {
+            if (surf->role == Wire::RoleTooltip && !surf->ended && surf->placed)
+            {
+                EndPopup(surf.get());
+            }
+        }
+    }
+}
+
+void Server::EndPopupsOf(Client* client)
+{
+    for (const auto& surf : client->surfaces)
+    {
+        if (surf->role != Wire::RoleWindow && surf->placed && !surf->ended)
+        {
+            EndPopup(surf.get());
+        }
+    }
+}
+
+void Server::EndPopups(SurfaceId window)
+{
+    for (const auto& entry : m_clients)
+    {
+        for (const auto& surf : entry.second->surfaces)
+        {
+            if (surf->role != Wire::RoleWindow && surf->placed && !surf->ended)
+            {
+                const Surf* parent = FindById(surf->parent);
+                const Surf* owner = parent != nullptr && parent->role != Wire::RoleWindow
+                                        ? FindById(parent->parent)
+                                        : parent;
+                if (window == 0 || (owner != nullptr && owner->id == window))
+                {
+                    EndPopup(surf.get());
+                }
+            }
+        }
+    }
+}
+
+// The first press of a capture. Any press ends a tooltip. A press on neither a popup nor a surface
+// of the popup's client dismisses that popup and goes nowhere; one on the client's own surfaces
+// (the parent included, so a menu can track) is delivered. The focus never goes to a popup.
+PressOutcome Server::OnPress(SurfaceId target)
+{
+    EndTooltips();
+    const Surf* hit = target != 0 ? FindById(target) : nullptr;
+    bool dismissed = false;
+    for (const auto& entry : m_clients)
+    {
+        for (const auto& surf : entry.second->surfaces)
+        {
+            if (surf->role == Wire::RolePopup && surf->mapped && !surf->ended &&
+                (hit == nullptr || hit->client != surf->client))
+            {
+                EndPopup(surf.get());
+                surf->client->popups_blocked = true;
+                dismissed = true;
+            }
+        }
+    }
+    if (dismissed)
+    {
+        return PressOutcome{true, 0};
+    }
+    if (hit != nullptr && hit->role != Wire::RoleWindow)
+    {
+        return PressOutcome{false, hit->parent};
+    }
+    return PressOutcome{false, target};
 }
 
 // Seat
@@ -1348,7 +1725,7 @@ bool Server::SurfaceOrigin(SurfaceId surface, int32_t* x, int32_t* y) const
 void Server::RaiseSurface(SurfaceId surface)
 {
     Surf* surf = FindById(surface);
-    if (surf == nullptr || !surf->mapped)
+    if (surf == nullptr || !surf->mapped || surf->role != Wire::RoleWindow)
     {
         return;
     }
@@ -1361,12 +1738,18 @@ void Server::RaiseSurface(SurfaceId surface)
 void Server::MoveSurface(SurfaceId surface, int32_t dx, int32_t dy)
 {
     Surf* surf = FindById(surface);
-    if (surf == nullptr || !surf->mapped)
+    if (surf == nullptr || !surf->mapped || surf->role != Wire::RoleWindow)
     {
         return;
     }
+    const int32_t was_x = surf->x;
+    const int32_t was_y = surf->y;
     surf->x = ClampPosition(int64_t{surf->x} + dx);
     surf->y = ClampPosition(int64_t{surf->y} + dy);
+    if (surf->x != was_x || surf->y != was_y)
+    {
+        EndChildrenOf(surf);
+    }
     m_scene->SetPosition(surf->node, surf->x, surf->y);
     PushAction(SeatAction::Kind::Refresh, 0);
 }
@@ -1381,7 +1764,7 @@ SurfaceId Server::TopSurface() const
 void Server::SendPointerEnter(SurfaceId surface, int32_t x, int32_t y)
 {
     Surf* surf = FindById(surface);
-    if (surf == nullptr)
+    if (surf == nullptr || !surf->mapped || surf->role == Wire::RoleTooltip)
     {
         return;
     }
@@ -1395,7 +1778,7 @@ void Server::SendPointerEnter(SurfaceId surface, int32_t x, int32_t y)
 void Server::SendPointerLeave(SurfaceId surface)
 {
     Surf* surf = FindById(surface);
-    if (surf == nullptr)
+    if (surf == nullptr || !surf->mapped || surf->role == Wire::RoleTooltip)
     {
         return;
     }
@@ -1406,7 +1789,8 @@ void Server::SendPointerLeave(SurfaceId surface)
 void Server::SendPointerMotion(SurfaceId surface, int32_t x, int32_t y, uint32_t time_ms)
 {
     Surf* surf = FindById(surface);
-    if (surf == nullptr || surf->client->unresponsive)
+    if (surf == nullptr || !surf->mapped || surf->role == Wire::RoleTooltip ||
+        surf->client->unresponsive)
     {
         return;
     }
@@ -1420,11 +1804,15 @@ void Server::SendPointerButton(SurfaceId surface, uint32_t button, bool pressed,
                                uint32_t modifiers)
 {
     Surf* surf = FindById(surface);
-    if (surf == nullptr)
+    if (surf == nullptr || !surf->mapped || surf->role == Wire::RoleTooltip)
     {
         return;
     }
     FlushMotion(surf);
+    if (pressed)
+    {
+        surf->client->popups_blocked = false;
+    }
     Wire::PointerButton body = {};
     body.button = button;
     body.pressed = pressed ? 1 : 0;
@@ -1437,7 +1825,7 @@ void Server::SendPointerScroll(SurfaceId surface, int32_t horizontal, int32_t ve
                                uint32_t time_ms)
 {
     Surf* surf = FindById(surface);
-    if (surf == nullptr)
+    if (surf == nullptr || !surf->mapped || surf->role == Wire::RoleTooltip)
     {
         return;
     }
@@ -1452,10 +1840,11 @@ void Server::SendPointerScroll(SurfaceId surface, int32_t horizontal, int32_t ve
 void Server::SendKeyEnter(SurfaceId surface, uint32_t modifiers)
 {
     Surf* surf = FindById(surface);
-    if (surf == nullptr)
+    if (surf == nullptr || !surf->mapped || surf->role != Wire::RoleWindow)
     {
         return;
     }
+    m_focused = surface;
     FlushMotion(surf);
     Wire::KeyEnter body = {};
     body.modifiers = modifiers;
@@ -1465,10 +1854,15 @@ void Server::SendKeyEnter(SurfaceId surface, uint32_t modifiers)
 void Server::SendKeyLeave(SurfaceId surface)
 {
     Surf* surf = FindById(surface);
-    if (surf == nullptr)
+    if (m_focused == surface)
+    {
+        m_focused = 0;
+    }
+    if (surf == nullptr || !surf->mapped || surf->role != Wire::RoleWindow)
     {
         return;
     }
+    EndChildrenOf(surf);
     FlushMotion(surf);
     QueueBare(surf->client, Opcode::KeyLeave, surf->number);
 }
@@ -1476,12 +1870,17 @@ void Server::SendKeyLeave(SurfaceId surface)
 void Server::SendKey(SurfaceId surface, uint32_t code, KeyKind kind, uint32_t modifiers,
                      uint32_t time_ms)
 {
+    EndTooltips();
     Surf* surf = FindById(surface);
-    if (surf == nullptr)
+    if (surf == nullptr || !surf->mapped || surf->role != Wire::RoleWindow)
     {
         return;
     }
     FlushMotion(surf);
+    if (kind == KeyKind::Press)
+    {
+        surf->client->popups_blocked = false;
+    }
     Wire::Key body = {};
     body.code = code;
     body.kind = static_cast<uint32_t>(kind);
@@ -1625,6 +2024,29 @@ uint32_t Server::ConfigureSerial(SurfaceId surface) const
 {
     const Surf* surf = FindById(surface);
     return surf == nullptr ? 0 : surf->configure_serial;
+}
+
+uint32_t Server::RoleOf(SurfaceId surface) const
+{
+    const Surf* surf = FindById(surface);
+    return surf == nullptr ? 0 : surf->role;
+}
+
+bool Server::PopupEnded(SurfaceId surface) const
+{
+    const Surf* surf = FindById(surface);
+    return surf != nullptr && surf->ended;
+}
+
+SurfaceId Server::ParentOf(SurfaceId surface) const
+{
+    const Surf* surf = FindById(surface);
+    return surf == nullptr ? 0 : surf->parent;
+}
+
+SurfaceId Server::FocusedSurface() const
+{
+    return m_focused;
 }
 
 } // namespace FeatherOS::Desktop

@@ -44,13 +44,16 @@ public:
     void SetOpaque(NodeId node, const Graphics::Region& region);
     void SetPosition(NodeId node, int32_t x, int32_t y);
     void SetOpacity(NodeId node, uint8_t opacity);
+    // A node with input off is drawn but never returned by NodeAt (a tooltip). On by default.
+    void SetInput(NodeId node, bool input);
     // To the top of its layer.
     void Raise(NodeId node);
     // Node coordinates.
     void Damage(NodeId node, const Graphics::Rectangle& part);
 
-    // The topmost node with a source whose rectangle holds the point, whatever its opacity and the
-    // output's size; nodes of the Background layer are never returned. 0 when there is none.
+    // The topmost node with a source and input whose rectangle holds the point, whatever its
+    // opacity and the output's size; nodes of the Background layer are never returned. 0 when
+    // there is none.
     NodeId NodeAt(int32_t x, int32_t y) const;
     // True when painting the whole output would draw nothing of the node: it is hidden, off the
     // output, fully transparent or entirely under opaque parts above.
@@ -84,6 +87,7 @@ private:
         int32_t x;
         int32_t y;
         uint8_t opacity;
+        bool input = true;
     };
 
     size_t Find(NodeId node) const;

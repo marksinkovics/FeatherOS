@@ -19,15 +19,18 @@ using namespace FeatherOS::Desktop::Wire;
 namespace
 {
 
-constexpr std::array<Opcode, 31> AllOpcodes = {
+// The requests come first, then the events.
+constexpr size_t RequestCount = 15;
+constexpr std::array<Opcode, 33> AllOpcodes = {
     Opcode::Hello,         Opcode::CreateSurface, Opcode::DestroySurface, Opcode::SetTitle,
     Opcode::SetSizeLimits, Opcode::CreateBuffer,  Opcode::DestroyBuffer,  Opcode::Attach,
     Opcode::Damage,        Opcode::SetOpaque,     Opcode::RequestFrame,   Opcode::Commit,
-    Opcode::SetPointer,    Opcode::Pong,          Opcode::Welcome,        Opcode::Output,
-    Opcode::Theme,         Opcode::Configure,     Opcode::Close,          Opcode::Release,
-    Opcode::Frame,         Opcode::PointerEnter,  Opcode::PointerLeave,   Opcode::PointerMotion,
-    Opcode::PointerButton, Opcode::PointerScroll, Opcode::KeyEnter,       Opcode::KeyLeave,
-    Opcode::Key,           Opcode::Ping,          Opcode::Error,
+    Opcode::SetPointer,    Opcode::Pong,          Opcode::PlacePopup,     Opcode::Welcome,
+    Opcode::Output,        Opcode::Theme,         Opcode::Configure,      Opcode::Close,
+    Opcode::Release,       Opcode::Frame,         Opcode::PointerEnter,   Opcode::PointerLeave,
+    Opcode::PointerMotion, Opcode::PointerButton, Opcode::PointerScroll,  Opcode::KeyEnter,
+    Opcode::KeyLeave,      Opcode::Key,           Opcode::Ping,           Opcode::Error,
+    Opcode::PopupDone,
 };
 
 using Bytes = std::vector<uint8_t>;
@@ -163,9 +166,9 @@ TEST_CASE("wire.layouts: sizes, offsets and the limits", "[wire]")
         CHECK((static_cast<uint16_t>(opcode) < 100) == (layout->direction == Direction::Requests));
     }
     CHECK(FindLayout(0) == nullptr);
-    CHECK(FindLayout(15) == nullptr);
+    CHECK(FindLayout(16) == nullptr);
     CHECK(FindLayout(100) == nullptr);
-    CHECK(FindLayout(118) == nullptr);
+    CHECK(FindLayout(119) == nullptr);
     CHECK(FindLayout(0xFFFF) == nullptr);
     CHECK(MaxPendingDamage == 32);
     CHECK(MaxBuffersInAll == 160);
@@ -234,8 +237,19 @@ TEST_CASE("wire.buffer size: the limits of 1.5 in 64 bits", "[wire]")
     CHECK_FALSE(ValidBufferFormat(0));
     CHECK_FALSE(ValidBufferFormat(3));
     CHECK(ValidRole(RoleWindow));
+    CHECK(ValidRole(RolePopup));
+    CHECK(ValidRole(RoleTooltip));
     CHECK_FALSE(ValidRole(0));
-    CHECK_FALSE(ValidRole(2));
+    CHECK_FALSE(ValidRole(4));
+    CHECK_FALSE(ValidRole(0xFFFFFFFF));
+    CHECK(Version == 2);
+    for (uint32_t side = SideBelow; side <= SideAbove; ++side)
+    {
+        CHECK(ValidSide(side));
+    }
+    CHECK_FALSE(ValidSide(0));
+    CHECK_FALSE(ValidSide(5));
+    CHECK_FALSE(ValidSide(0xFFFFFFFF));
 }
 
 TEST_CASE("wire.strings: zero-terminated, zeroed after, valid UTF-8", "[wire]")
@@ -394,7 +408,7 @@ TEST_CASE("wire.decoder: one byte at a time and in random pieces", "[wire]")
         const size_t count = 1 + random() % 12;
         for (size_t index = 0; index < count; ++index)
         {
-            const Message message = RandomMessage(random, AllOpcodes[random() % 14]);
+            const Message message = RandomMessage(random, AllOpcodes[random() % RequestCount]);
             const Bytes bytes = EncodeToBytes(message);
             stream.insert(stream.end(), bytes.begin(), bytes.end());
             sent.push_back(message);
@@ -433,6 +447,52 @@ TEST_CASE("wire.decoder: one byte at a time and in random pieces", "[wire]")
         CHECK(one.Empty());
         CHECK(some.Empty());
     }
+}
+
+TEST_CASE("wire.popups: PlacePopup and PopupDone round trip with their field order", "[wire]")
+{
+    static_assert(sizeof(PlacePopup) == 40);
+    Bytes out(MaxMessageSize);
+    const PlacePopup place{7, -3, INT32_MAX, 0, INT32_MIN, SideAbove, 1, 2, 3, 4};
+    REQUIRE(Encode(5, place, out.data(), out.size()) == 48);
+    CHECK(out[0] == 15);
+    CHECK(out[2] == 48);
+    CHECK(out[4] == 5);
+    CHECK(out[8] == 7);
+    CHECK(out[12] == 0xFD);
+    CHECK(out[16] == 0xFF);
+    CHECK(out[19] == 0x7F);
+    CHECK(out[28] == 4);
+    Decoder decoder(Direction::Requests);
+    decoder.Feed(out.data(), 48);
+    Message message;
+    REQUIRE(decoder.Next(&message) == DecodeStatus::Ready);
+    CHECK(message.opcode == Opcode::PlacePopup);
+    CHECK(message.object == 5);
+    CHECK(message.body.place_popup.parent == 7);
+    CHECK(message.body.place_popup.anchor_x == -3);
+    CHECK(message.body.place_popup.anchor_y == INT32_MAX);
+    CHECK(message.body.place_popup.anchor_width == 0);
+    CHECK(message.body.place_popup.anchor_height == INT32_MIN);
+    CHECK(message.body.place_popup.side == SideAbove);
+    CHECK(message.body.place_popup.margin_left == 1);
+    CHECK(message.body.place_popup.margin_bottom == 4);
+    // The decoder checks the layout, never the values.
+    const PlacePopup wild{0xFFFFFFFF, 0, 0, 0, 0, 99, -1, -1, -1, -1};
+    REQUIRE(Encode(5, wild, out.data(), out.size()) == 48);
+    decoder.Feed(out.data(), 48);
+    CHECK(decoder.Next(&message) == DecodeStatus::Ready);
+    // Object 0, another size and a bare body are refused; the event has no body.
+    CHECK(Encode(0, place, out.data(), out.size()) == 0);
+    CHECK(Encode(5, place, out.data(), 47) == 0);
+    CHECK(EncodeBare(Opcode::PopupDone, 5, out.data(), out.size()) == 8);
+    CHECK(EncodeBare(Opcode::PopupDone, 0, out.data(), out.size()) == 0);
+    Decoder events(Direction::Events);
+    REQUIRE(EncodeBare(Opcode::PopupDone, 5, out.data(), out.size()) == 8);
+    events.Feed(out.data(), 8);
+    REQUIRE(events.Next(&message) == DecodeStatus::Ready);
+    CHECK(message.opcode == Opcode::PopupDone);
+    CHECK(message.object == 5);
 }
 
 TEST_CASE("wire.decoder: a stream larger than its buffer", "[wire]")
@@ -502,7 +562,7 @@ TEST_CASE("wire.decoder: sizes above 1024 are bad whatever the opcode", "[wire]"
 
 TEST_CASE("wire.decoder: unknown opcodes and the wrong direction are bad", "[wire]")
 {
-    for (uint16_t opcode : {uint16_t(0), uint16_t(15), uint16_t(16), uint16_t(100), uint16_t(118),
+    for (uint16_t opcode : {uint16_t(0), uint16_t(16), uint16_t(17), uint16_t(100), uint16_t(119),
                             uint16_t(200), uint16_t(0xFFFF)})
     {
         CHECK(DecodeOne(Direction::Requests, HeaderBytes(opcode, 8, 1)) == DecodeStatus::Bad);
@@ -512,6 +572,11 @@ TEST_CASE("wire.decoder: unknown opcodes and the wrong direction are bad", "[wir
     CHECK(DecodeOne(Direction::Requests, HeaderBytes(114, 8, 1)) == DecodeStatus::Bad);
     CHECK(DecodeOne(Direction::Requests, HeaderBytes(11, 8, 1)) == DecodeStatus::Ready);
     CHECK(DecodeOne(Direction::Events, HeaderBytes(114, 8, 1)) == DecodeStatus::Ready);
+    // PopupDone is an event only and PlacePopup a request only.
+    CHECK(DecodeOne(Direction::Events, HeaderBytes(118, 8, 1)) == DecodeStatus::Ready);
+    CHECK(DecodeOne(Direction::Requests, HeaderBytes(118, 8, 1)) == DecodeStatus::Bad);
+    CHECK(DecodeOne(Direction::Events, HeaderBytes(15, 48, 1)) == DecodeStatus::Bad);
+    CHECK(DecodeOne(Direction::Requests, HeaderBytes(15, 48, 1)) == DecodeStatus::Need);
 }
 
 TEST_CASE("wire.decoder: the object rule", "[wire]")
@@ -600,7 +665,7 @@ TEST_CASE("wire.decoder: random buffers never break it", "[wire]")
             const size_t count = 1 + random() % 3;
             for (size_t index = 0; index < count; ++index)
             {
-                const Bytes bytes = EncodeToBytes(RandomMessage(random, AllOpcodes[random() % 31]));
+                const Bytes bytes = EncodeToBytes(RandomMessage(random, AllOpcodes[random() % AllOpcodes.size()]));
                 stream.insert(stream.end(), bytes.begin(), bytes.end());
             }
             if (kind >= 2)

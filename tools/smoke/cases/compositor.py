@@ -30,6 +30,13 @@ CLIENTS = (
 KILL_ORDER = ("c", "b", "a")
 # The windows of the fifth run (T12, T13), which stay open: title, size, ARGB.
 EVENT_CLIENTS = (("p", 320, 200, False), ("q", 240, 160, True))
+# The sixth run's window (T25), as large as the screen so that it reaches past
+# the output's bottom-right corner, and the popup wintest --popup opens: its
+# buffer, and the box inside it that is placed (M41 1.8.1, D14).
+POPUP_START = "wintest --title w --size {size} --popup"
+POPUP_BUFFER = (160, 100)
+POPUP_MARGIN = 8
+POPUP_CLAMP = 6
 # A click at this offset into a window is on the window itself: the windows
 # are placed in a cascade, so a later one starts further right and down.
 CLICK_OFFSET = 12
@@ -56,6 +63,7 @@ def StartCommand(title, width, height, argb, extra):
 # and fifth open windows.
 WINDOWS_RUN = 3
 EVENTS_RUN = 4
+POPUP_RUN = 5
 RUNS = (
     ("dusk", True, True, ()),
     ("hcl", True, True, ()),
@@ -76,6 +84,7 @@ RUNS = (
             for title, width, height, argb in EVENT_CLIENTS
         ),
     ),
+    ("dusk", True, False, (POPUP_START,)),
 )
 THEMES = tuple(theme for theme, _, _, _ in RUNS)
 KEYBOARD_MARKER = "hid-keyboard"
@@ -84,6 +93,10 @@ READY = re.compile(rb"^compositor: ready (\d+)x(\d+)\r?\n", re.MULTILINE)
 IDLE = re.compile(rb"^compositor: idle after (\d+) frames\r?$", re.MULTILINE)
 MAPPED = re.compile(
     rb"^compositor: window (\d+) mapped (-?\d+) (-?\d+) (\d+) (\d+)\r?\n",
+    re.MULTILINE,
+)
+POPUP_MAPPED = re.compile(
+    rb"^compositor: popup (\d+) mapped (-?\d+) (-?\d+) (\d+) (\d+)\r?\n",
     re.MULTILINE,
 )
 UNMAPPED = re.compile(rb"^compositor: window (\d+) unmapped\r?$", re.MULTILINE)
@@ -206,7 +219,12 @@ class Compositor(ScreenCase, Case):
     open (one ARGB): the picture must be guirender's, a click on the lower one
     raises it and only its client hears the pointer, in the window's own
     coordinates, and then the keys, and Super with the left button moves it
-    while neither client hears the press or the motion."""
+    while neither client hears the press or the motion. A sixth run opens
+    popups from a window as large as the screen: at its corner and at the
+    output's bottom-right corner they must be guirender's picture at the
+    place the compositor logs, which must be the one the placement rule
+    gives; a press outside ends one and the window never hears it, and Alt+F2
+    ends one too."""
 
     any_screen = True
     serial_input = True
@@ -241,6 +259,9 @@ class Compositor(ScreenCase, Case):
         self.ev_windows = []
         self.ev_pair = ()
         self.ev_pointer = None
+        self.pop_stage = 0
+        self.pop_mark = 0
+        self.pop_window = None
         self.windows = []
         self.baseline = None
         self.pointer = None
@@ -262,7 +283,11 @@ class Compositor(ScreenCase, Case):
             "Shared were back at their first values, and in a fifth run a "
             "click raised the lower of two windows, its client alone heard "
             "the pointer in its own coordinates and the keys, and a Super "
-            "drag moved it without either client hearing the drag"
+            "drag moved it without either client hearing the drag, and in a "
+            "sixth run a popup opened at a window's corner and at the "
+            "output's bottom-right corner was drawn at the place the "
+            "placement rule gives and as guirender draws it, a press "
+            "outside ended it without reaching the window, and so did Alt+F2"
         )
 
     def QemuArguments(self):
@@ -354,6 +379,10 @@ class Compositor(ScreenCase, Case):
     def Script(self, session):
         script = [WaitFor(KEYBOARD_MARKER), WaitFor(TABLET_MARKER)]
         for number, (theme, dev, named, starts) in enumerate(RUNS):
+            starts = tuple(
+                start.format(size=f"{self.width}x{self.height}")
+                for start in starts
+            )
             script.append(Command(theme, dev, named, starts).encode())
             script.append(
                 WaitUntil(
@@ -722,6 +751,166 @@ class Compositor(ScreenCase, Case):
             self.ev_stage = 7
         return self.ev_stage == 7 and self.failure is None
 
+    def Press(self, pixel, button):
+        """Moves the tablet to the pixel and clicks `button` there."""
+        self.Absolute(
+            TabletFor(pixel[0], self.width), TabletFor(pixel[1], self.height)
+        )
+        time.sleep(SETTLE_SECONDS)
+        for down in (True, False):
+            SendQmpCommand(
+                self.channel,
+                self.command_id + 1,
+                "input-send-event",
+                {"events": [Button(button, down)]},
+            )
+            self.command_id += 1
+
+    def PopupPlace(self, pixel):
+        """Where D14 puts a popup of POPUP_BUFFER with a margin all round,
+        side 3 (at the anchor's corner), opened by a press at the pixel:
+        the box 6 px inside the output, the buffer a margin outside it."""
+        width = POPUP_BUFFER[0] - 2 * POPUP_MARGIN
+        height = POPUP_BUFFER[1] - 2 * POPUP_MARGIN
+        x = max(min(pixel[0], self.width - POPUP_CLAMP - width), POPUP_CLAMP)
+        y = max(min(pixel[1], self.height - POPUP_CLAMP - height), POPUP_CLAMP)
+        return x - POPUP_MARGIN, y - POPUP_MARGIN
+
+    def PopPress(self, clean_output, pixel, button):
+        self.pop_mark = len(clean_output)
+        self.Press(pixel, button)
+
+    def PopupSettled(self, clean_output, pixel):
+        """The popup the compositor logged after the press at the pixel: its
+        place must be D14's, its size the buffer's. Returns the pattern
+        window to draw, or None while it is not there yet."""
+        found = POPUP_MAPPED.search(clean_output, self.pop_mark)
+        opened = [
+            report
+            for report in self.Reports(clean_output, "w", self.pop_mark)
+            if report.startswith("popup open")
+        ]
+        if found is None or not opened:
+            return None
+        if IDLE.search(clean_output, found.end()) is None:
+            return None
+        x, y, w, h = (int(group) for group in found.groups()[1:])
+        wanted = self.PopupPlace(pixel)
+        if (x, y) != wanted or (w, h) != POPUP_BUFFER:
+            self.failure = (
+                f"the popup was placed at {x} {y} and is {w}x{h}, expected "
+                f"{wanted[0]} {wanted[1]} and {POPUP_BUFFER[0]}x"
+                f"{POPUP_BUFFER[1]} for a press at {pixel}"
+            )
+            return None
+        return {
+            "x": x,
+            "y": y,
+            "w": w,
+            "h": h,
+            "title": "w popup",
+            "argb": True,
+        }
+
+    def AdvancePopup(self, clean_output, ready):
+        """The sixth run (T25): a window as large as the screen with
+        wintest --popup. A right press opens a popup at the pointer, at the
+        window's corner and at the output's bottom-right corner, where it is
+        clamped; its picture must be guirender's at the place the compositor
+        logs, which must be the one D14 gives. A press outside ends it
+        ('popup done') and no window gets that press; Alt+F2 ends it too.
+        True when the run is over and the compositor is to be ended."""
+        if self.pop_stage == 0:
+            windows, mark = self.Mapped(
+                clean_output, ready, (("w", self.width, self.height, False),)
+            )
+            if windows is None or IDLE.search(clean_output, mark) is None:
+                return False
+            self.pop_window = windows[0]
+            self.Picture("the large window", windows, None)
+            self.pop_stage = 1
+        window = self.pop_window
+        corner = (window["x"] + CLICK_OFFSET, window["y"] + CLICK_OFFSET)
+        far = (self.width - 3, self.height - 3)
+        outside = (20, 20)
+        if self.pop_stage == 1:
+            self.PopPress(clean_output, corner, "right")
+            self.pop_stage = 2
+            return False
+        if self.pop_stage == 2:
+            popup = self.PopupSettled(clean_output, corner)
+            if popup is None:
+                return False
+            self.Picture(
+                "the popup at the window's corner", [window, popup], corner
+            )
+            self.pop_stage = 3
+        if self.pop_stage == 3:
+            self.PopPress(clean_output, far, "right")
+            self.pop_stage = 4
+            return False
+        if self.pop_stage == 4:
+            popup = self.PopupSettled(clean_output, far)
+            if popup is None:
+                return False
+            self.Picture(
+                "the popup at the output's bottom-right corner",
+                [window, popup],
+                far,
+            )
+            self.pop_stage = 5
+        if self.pop_stage == 5:
+            self.PopPress(clean_output, outside, "left")
+            self.pop_stage = 6
+            return False
+        if self.pop_stage == 6:
+            if "popup done" not in self.Reports(
+                clean_output, "w", self.pop_mark
+            ):
+                return False
+            if IDLE.search(clean_output, self.pop_mark) is None:
+                return False
+            time.sleep(SETTLE_SECONDS)
+            self.Picture("after a press outside", [window], outside)
+            # The press and its release went nowhere: the window heard no
+            # button at all.
+            heard = [
+                report
+                for report in self.Reports(clean_output, "w", self.pop_mark)
+                if report.startswith("pointer button")
+            ]
+            if heard:
+                self.failure = (
+                    f"the window was sent '{heard[0]}', the press that "
+                    "dismissed the popup"
+                )
+                return False
+            self.pop_stage = 7
+        if self.pop_stage == 7:
+            self.PopPress(clean_output, corner, "right")
+            self.pop_stage = 8
+            return False
+        if self.pop_stage == 8:
+            if self.PopupSettled(clean_output, corner) is None:
+                return False
+            self.pop_mark = len(clean_output)
+            self.Tap("alt", "f2")
+            self.pop_stage = 9
+            return False
+        if self.pop_stage == 9:
+            if "popup done" not in self.Reports(
+                clean_output, "w", self.pop_mark
+            ):
+                return False
+            time.sleep(SETTLE_SECONDS)
+            self.Tap("alt", "f1")
+            time.sleep(SETTLE_SECONDS)
+            self.Picture(
+                "after Alt+F2 and Alt+F1", [window], corner, SWITCH_SECONDS
+            )
+            self.pop_stage = 10
+        return self.pop_stage == 10 and self.failure is None
+
     def Send(self, kind, place):
         if kind == MOVE:
             self.MoveTo(place)
@@ -744,13 +933,13 @@ class Compositor(ScreenCase, Case):
                     f"{self.width}x{self.height}"
                 )
                 return
-            if self.phase in (WINDOWS_RUN, EVENTS_RUN):
+            if self.phase in (WINDOWS_RUN, EVENTS_RUN, POPUP_RUN):
                 if not self.run_done:
                     advance = (
-                        self.AdvanceWindows
-                        if self.phase == WINDOWS_RUN
-                        else self.AdvanceEvents
-                    )
+                        self.AdvanceWindows,
+                        self.AdvanceEvents,
+                        self.AdvancePopup,
+                    )[self.phase - WINDOWS_RUN]
                     self.run_done = advance(clean_output, ready)
                     if not self.run_done:
                         return

@@ -86,6 +86,11 @@ RESOURCES = re.compile(
 DROPPED = re.compile(
     START + rb"compositor: (\d+) log lines dropped\r?\n", re.MULTILINE
 )
+POPUP_MAPPED = re.compile(
+    START
+    + rb"compositor: popup (\d+) mapped (-?\d+) (-?\d+) (\d+) (\d+)\r?\n",
+    re.MULTILINE,
+)
 COMPOSITOR_LINE = re.compile(START + rb"compositor: .*\r?\n", re.MULTILINE)
 CRASH_NOTICE = re.compile(rb"^\[\d+\] [^\r\n]*compositor --log", re.MULTILINE)
 
@@ -112,8 +117,9 @@ class CompositorHostile(ScreenCase, Case):
     window's frames timed alone, flooded and after (I5), and the log
     staying within its budget; a client that never reads, with the pointer
     over it, and one that is cut off when its queue is full; a client that
-    stops answering Ping; 32 clients at once and a 33rd refused; and
-    100 clients killed in the middle of drawing, four at a time."""
+    stops answering Ping, with a popup open (it must end); 32 clients at
+    once and a 33rd refused; and 100 clients killed in the middle of
+    drawing, four at a time."""
 
     any_screen = True
     serial_input = True
@@ -148,7 +154,8 @@ class CompositorHostile(ScreenCase, Case):
             "through a crash and a kill mid-draw, lying about object sizes "
             "and opacity, every kind of bad message, a flood (other "
             "windows' frames within bounds, the log within its budget), "
-            "clients that never read or never answer Ping, 32 clients at "
+            "clients that never read or never answer Ping (one with a popup "
+            "open loses it), 32 clients at "
             "once with a 33rd refused and 100 killed mid-draw; after each "
             "its mapped objects, descriptors and Shared were what they "
             "were before. " + "; ".join(self.measurements)
@@ -666,6 +673,71 @@ class CompositorHostile(ScreenCase, Case):
         self.Pointer(POINTER)
         yield from self.Settled(1, self.part)
 
+    def HangPopup(self):
+        self.part = "hang-popup"
+        mark = len(self.output)
+        yield from self.Command("wintest --hang-popup &")
+        yield from self.Await(
+            "the window",
+            lambda: self.Said("hang-popup", rb"window up.*", mark),
+        )
+        window = (
+            yield from self.Await(
+                "its mapped line", lambda: self.Mapped(mark, 256, 176)
+            )
+        )[0]
+        hang = {
+            "x": window["x"],
+            "y": window["y"],
+            "w": 256,
+            "h": 176,
+            "title": "hangpopup",
+            "argb": False,
+        }
+        windows = [self.probe, hang]
+        # A press gives the window the focus, which the popup needs.
+        self.Pointer((hang["x"] + 30, hang["y"] + 30))
+        time.sleep(0.5)
+        self.Click()
+        found = yield from self.Await(
+            "its popup", lambda: POPUP_MAPPED.search(self.output, mark)
+        )
+        x, y, w, h = (int(group) for group in found.groups()[1:])
+        popup = {
+            "x": x,
+            "y": y,
+            "w": w,
+            "h": h,
+            "title": "hangpopup popup",
+            "argb": True,
+        }
+        yield from self.Await(
+            "the client to stop answering",
+            lambda: self.Said("hang-popup", rb"popup open.*", mark),
+        )
+        self.Picture(
+            "the popup of a client that still answers", [*windows, popup]
+        )
+        yield from self.Await(
+            "nine seconds without an answer",
+            lambda: self.Said("hang-popup", rb"\d+ s without an answer", mark),
+        )
+        # Unresponsive: the compositor ended the popup, the window stays.
+        self.Picture("after the client stopped answering", windows)
+        yield from self.Release("hang-popup")
+        found = yield from self.Await(
+            "what it heard",
+            lambda: self.Said(
+                "hang-popup",
+                rb"heard: popup done (\d+); connection (\w+)",
+                mark,
+            ),
+        )
+        if found.group(1) != b"1" or found.group(2) != b"alive":
+            self.Fail(f"it heard: {found.group(0).decode()}")
+        self.Pointer(POINTER)
+        yield from self.Settled(1, self.part)
+
     def Many(self):
         self.part = "many"
         # Everything the probe holds goes, so that 32 clients fit.
@@ -1036,6 +1108,7 @@ class CompositorHostile(ScreenCase, Case):
             self.NoRead,
             self.NoReadFill,
             self.Hang,
+            self.HangPopup,
             self.Many,
             self.Stack,
             self.Flood,

@@ -205,6 +205,15 @@ void Scene::SetOpacity(NodeId node, uint8_t opacity)
     AddDamage(Footprint(m_nodes[index]));
 }
 
+void Scene::SetInput(NodeId node, bool input)
+{
+    const size_t index = Find(node);
+    if (index != m_nodes.size())
+    {
+        m_nodes[index].input = input;
+    }
+}
+
 void Scene::Raise(NodeId node)
 {
     const size_t index = Find(node);
@@ -252,7 +261,8 @@ NodeId Scene::NodeAt(int32_t x, int32_t y) const
         }
         const int64_t dx = static_cast<int64_t>(x) - entry.x;
         const int64_t dy = static_cast<int64_t>(y) - entry.y;
-        if (entry.source != nullptr && dx >= 0 && dy >= 0 && dx < entry.width && dy < entry.height)
+        if (entry.input && entry.source != nullptr && dx >= 0 && dy >= 0 && dx < entry.width &&
+            dy < entry.height)
         {
             return entry.id;
         }
