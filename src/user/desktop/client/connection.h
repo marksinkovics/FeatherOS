@@ -52,6 +52,10 @@ public:
     // destroy it.
     virtual void OnPopupDone(Window* popup);
     virtual void OnFrame(Window* window, uint32_t time_ms);
+    // The server released a buffer of the window (read from Dispatch): a BeginDraw that found none
+    // free may succeed now. One for the buffer the server still shows, or for one already free,
+    // is reported too; the window's state is already updated.
+    virtual void OnRelease(Window* window);
     virtual void OnPointerEnter(Window* window, int32_t x, int32_t y);
     virtual void OnPointerLeave(Window* window);
     virtual void OnPointerMotion(Window* window, int32_t x, int32_t y, uint32_t time_ms);
@@ -137,6 +141,9 @@ public:
     bool Flush(int timeout_ms = 0);
     // Ends the connection, silently. Windows stay valid objects whose calls fail.
     void Close();
+
+    // The peer's clock, so that a host built on the library needs no second one.
+    int64_t NowMilliseconds() const;
 
     const ServerLimits& Limits() const;
     uint32_t OutputWidth() const;

@@ -180,11 +180,14 @@ add_executable(featheros_unit_tests
     user/ui/animation_tests.cpp
     user/ui/contrast_tests.cpp
     user/ui/controls_tests.cpp
+    user/ui/dialog_tests.cpp
     user/ui/event_tests.cpp
     user/ui/fonts_tests.cpp
+    user/ui/gallery_tests.cpp
     user/ui/keymap_tests.cpp
     user/ui/layout_tests.cpp
     user/ui/list_tests.cpp
+    user/ui/menu_tests.cpp
     user/ui/paint_tests.cpp
     user/ui/scroll_tests.cpp
     user/ui/semantic_tests.cpp
@@ -193,6 +196,7 @@ add_executable(featheros_unit_tests
     user/ui/text_buffer_tests.cpp
     user/ui/text_input_tests.cpp
     user/ui/text_field_tests.cpp
+    user/ui/window_host_tests.cpp
     user/blend_tests.cpp
     user/canvas_tests.cpp
     user/shape_tests.cpp
@@ -401,6 +405,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/text/utf8.cpp"
     "${FEATHEROS_ROOT}/src/user/text_tools.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/animation.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/application.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/art.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/card.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/clipboard.cpp"
@@ -418,20 +423,27 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/ui/controls/text_area.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/text_field.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/toggle.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/dialog.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/fade.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/fonts.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/gallery.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/host.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/keymap.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/layout.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/menu.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/offscreen_host.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/popup_surface.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/root.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/semantic.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/text_buffer.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/text_cache.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/timer.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/toast.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/tokens.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/tooltip.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/widget.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/window.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/window_host.cpp"
     "${FEATHEROS_ROOT}/src/user/vi_editor.cpp"
     "${FEATHEROS_ROOT}/src/user/wickdeep/art.cpp"
     "${FEATHEROS_ROOT}/src/kernel/arch/aarch64/device_tree.cpp"
@@ -555,6 +567,7 @@ add_executable(guirender
     "${FEATHEROS_ROOT}/src/user/desktop/client/test_pattern.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/cursor.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/stage.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/placement.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/scene/scene.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/canvas.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/corner_mask.cpp"
@@ -580,8 +593,41 @@ add_executable(guirender
     "${FEATHEROS_ROOT}/src/user/ui/animation.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/art.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/card.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/clipboard.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/button.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/icon_grid.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/label.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/list_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/progress.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/scroll_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/segmented.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/simple.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/slider.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/table_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/tabs.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/text_area.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/text_field.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/toggle.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/dialog.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/fade.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/fonts.cpp"
-    "${FEATHEROS_ROOT}/src/user/ui/tokens.cpp")
+    "${FEATHEROS_ROOT}/src/user/ui/gallery.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/host.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/keymap.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/layout.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/menu.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/offscreen_host.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/popup_surface.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/root.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/semantic.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/text_buffer.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/text_cache.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/timer.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/toast.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/tokens.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/tooltip.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/widget.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/window.cpp")
 target_compile_features(guirender PRIVATE cxx_std_23)
 target_compile_definitions(guirender PRIVATE FEATHEROS_HOST_TEST)
 target_include_directories(guirender PRIVATE "${FEATHEROS_ROOT}/src" "${CMAKE_CURRENT_SOURCE_DIR}")

@@ -339,6 +339,11 @@ bool Widget::OnText(char32_t)
 
 void Widget::OnFocus(bool) {}
 
+bool Widget::LayerTransition(uint64_t, uint8_t*, Point*) const
+{
+    return false;
+}
+
 bool Widget::OnAnimate(uint64_t)
 {
     return false;
@@ -378,6 +383,16 @@ void Widget::SetLabel(std::string label)
         m_label = std::move(label);
         Notify(SemanticEvent::State);
     }
+}
+
+const std::string& Widget::Tip() const
+{
+    return m_tip;
+}
+
+void Widget::SetTip(std::string tip)
+{
+    m_tip = std::move(tip);
 }
 
 Widget* Widget::Find(Role role, const std::string& label)

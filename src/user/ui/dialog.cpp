@@ -1,0 +1,376 @@
+#include "dialog.h"
+
+#include "art.h"
+#include "window.h"
+
+#include "../graphics/nine_slice.h"
+
+#include <algorithm>
+
+namespace FeatherOS::UI
+{
+
+namespace
+{
+
+// `#05080E` at 115 of 255 (design 1.6).
+constexpr Graphics::Color ScrimColor = 0x7305080EU;
+constexpr int32_t Thousand = 1000;
+
+int32_t BorderFor(const Theme& theme)
+{
+    return theme.family == Family::HighContrast ? ContrastBorderWidth : 1;
+}
+
+} // namespace
+
+DialogScrim::DialogScrim() = default;
+
+void DialogScrim::Paint(Graphics::Canvas& canvas, const PaintContext&)
+{
+    const Rectangle bounds = Bounds();
+    canvas.FillRectangle({0, 0, bounds.width, bounds.height}, ScrimColor);
+}
+
+bool DialogScrim::StateAffectsPaint() const
+{
+    return false;
+}
+
+DialogBox::DialogBox(std::string_view title, std::string_view body,
+                     std::vector<DialogButton> buttons, bool alert,
+                     const std::function<void(size_t)>& activated)
+    : m_title(nullptr), m_body(nullptr), m_alert(alert), m_box{0, 0, 0, 0}, m_motion(Motion::Whole)
+{
+    SetRole(alert ? Role::Alert : Role::Dialog);
+    SetLabel(std::string(title));
+    auto heading = std::make_unique<UI::Label>(title, TypeRole::Heading);
+    heading->SetWrapping(true);
+    m_title = heading.get();
+    Add(std::move(heading));
+    auto text = std::make_unique<UI::Label>(body, TypeRole::Body, Tone::Muted);
+    text->SetWrapping(true);
+    text->SetVisible(!body.empty());
+    m_body = text.get();
+    Add(std::move(text));
+    if (buttons.empty())
+    {
+        buttons.push_back({"OK", ButtonKind::Primary, {}});
+    }
+    if (alert)
+    {
+        buttons.front().kind = ButtonKind::Primary;
+    }
+    for (size_t index = 0; index < buttons.size(); ++index)
+    {
+        auto button = std::make_unique<PushButton>(buttons[index].text, buttons[index].kind);
+        button->SetOnActivated([activated, index] { activated(index); });
+        m_buttons.push_back(button.get());
+        m_actions.push_back(std::move(buttons[index].action));
+        Add(std::move(button));
+    }
+}
+
+const std::string& DialogBox::Title() const
+{
+    return m_title->Text();
+}
+
+size_t DialogBox::ButtonCount() const
+{
+    return m_buttons.size();
+}
+
+PushButton& DialogBox::ButtonAt(size_t index) const
+{
+    return *m_buttons[index];
+}
+
+std::function<void()> DialogBox::ActionOf(size_t index) const
+{
+    return index < m_actions.size() ? m_actions[index] : std::function<void()>();
+}
+
+PushButton& DialogBox::DefaultButton() const
+{
+    for (PushButton* button : m_buttons)
+    {
+        if (button->Kind() == ButtonKind::Primary)
+        {
+            return *button;
+        }
+    }
+    return *m_buttons.front();
+}
+
+bool DialogBox::IsAlert() const
+{
+    return m_alert;
+}
+
+void DialogBox::SetOnCancel(std::function<void()> callback)
+{
+    m_on_cancel = std::move(callback);
+}
+
+Rectangle DialogBox::Box() const
+{
+    return m_box;
+}
+
+void DialogBox::Open()
+{
+    if (ReduceMotion())
+    {
+        m_motion = Motion::Whole;
+        return;
+    }
+    m_motion = Motion::Waiting;
+    Animate();
+}
+
+void DialogBox::Arrange(const Rectangle& bounds)
+{
+    Widget::Arrange(bounds);
+    const int32_t inset = 1 + Padding;
+    const int32_t box_width = std::min(Width, std::max(0, bounds.width - 2 * EdgeMargin));
+    const int32_t content = std::max(0, box_width - 2 * inset);
+
+    const Size title = m_title->Measure(content);
+    const Size body = m_body->Visible() ? m_body->Measure(content) : Size{0, 0};
+
+    struct Row
+    {
+        size_t first;
+        size_t count;
+        int64_t width;
+    };
+    std::vector<Row> rows;
+    std::vector<int32_t> widths;
+    widths.reserve(m_buttons.size());
+    for (PushButton* button : m_buttons)
+    {
+        widths.push_back(button->Measure(Unbounded).width);
+    }
+    for (size_t index = 0; index < m_buttons.size(); ++index)
+    {
+        const bool fits = !rows.empty() && rows.back().width + ButtonGap + widths[index] <= content;
+        if (fits)
+        {
+            rows.back().width += ButtonGap + widths[index];
+            ++rows.back().count;
+        }
+        else
+        {
+            rows.push_back({index, 1, widths[index]});
+        }
+    }
+    const int64_t row_count = static_cast<int64_t>(rows.size());
+    const int64_t actions_height =
+        rows.empty() ? 0 : row_count * ControlHeight + (row_count - 1) * ButtonGap;
+
+    int64_t height = 2 * int64_t{inset} + title.height;
+    if (m_body->Visible())
+    {
+        height += Gap + body.height;
+    }
+    height += Gap + ActionsExtra + actions_height;
+    const int32_t box_height = Saturate(height);
+    m_box = {(bounds.width - box_width) / 2, std::max(0, (bounds.height - box_height) / 2),
+             box_width, box_height};
+
+    const int32_t left = m_box.x + inset;
+    int32_t y = m_box.y + inset;
+    m_title->Arrange({left, y, content, title.height});
+    y += title.height;
+    if (m_body->Visible())
+    {
+        y += Gap;
+        m_body->Arrange({left, y, content, body.height});
+        y += body.height;
+    }
+    y += Gap + ActionsExtra;
+    for (const Row& row : rows)
+    {
+        int32_t x = left + content - Saturate(row.width);
+        for (size_t index = row.first; index < row.first + row.count; ++index)
+        {
+            m_buttons[index]->Arrange({x, y, widths[index], ControlHeight});
+            x += widths[index] + ButtonGap;
+        }
+        y += ControlHeight + ButtonGap;
+    }
+}
+
+void DialogBox::Paint(Graphics::Canvas& canvas, const PaintContext& context)
+{
+    const Theme& theme = context.theme;
+    const ShadowSpec& spec = ShadowSpecOf(ShadowRole::Dialog);
+    canvas.DrawNineSlice(ShadowFor(ShadowRole::Dialog),
+                         Graphics::ShadowBounds(m_box, spec.offset_y, spec.blur), theme.shadow,
+                         false);
+    canvas.FillRoundedRectangle(m_box, RadiusLarge, theme.raised);
+    canvas.StrokeRoundedRectangle(m_box, RadiusLarge, BorderFor(theme), theme.line);
+}
+
+bool DialogBox::StateAffectsPaint() const
+{
+    return false;
+}
+
+bool DialogBox::OnKey(const KeyEvent& event)
+{
+    if (event.code != KeyEscape || !m_on_cancel)
+    {
+        return false;
+    }
+    if (event.action == KeyAction::Press)
+    {
+        const std::function<void()> callback = m_on_cancel;
+        callback();
+    }
+    return true;
+}
+
+bool DialogBox::OnAnimate(uint64_t now_ms)
+{
+    if (m_motion == Motion::Whole)
+    {
+        return false;
+    }
+    if (m_motion == Motion::Waiting)
+    {
+        m_animation = Animation(0, Thousand, OpenMs, now_ms, ReduceMotion());
+        m_motion = Motion::Running;
+    }
+    const bool running = m_animation.Running(now_ms);
+    if (!running)
+    {
+        m_motion = Motion::Whole;
+    }
+    // The box moves down by at most RisePixels, so its old pictures lie inside this.
+    const ShadowSpec& spec = ShadowSpecOf(ShadowRole::Dialog);
+    Rectangle area = Graphics::ShadowBounds(m_box, spec.offset_y, spec.blur);
+    area.height = Saturate(int64_t{area.height} + RisePixels);
+    Invalidate(area);
+    return running;
+}
+
+bool DialogBox::LayerTransition(uint64_t now_ms, uint8_t* opacity, Point* offset) const
+{
+    int32_t progress = 0;
+    if (m_motion == Motion::Whole)
+    {
+        return false;
+    }
+    if (m_motion == Motion::Running)
+    {
+        progress = m_animation.Value(now_ms);
+        if (progress >= Thousand)
+        {
+            return false;
+        }
+    }
+    *opacity = static_cast<uint8_t>((progress * 255 + 500) / Thousand);
+    *offset = {0, RisePixels - (RisePixels * progress + 500) / Thousand};
+    return true;
+}
+
+DialogQueue::DialogQueue(Window& window)
+    : m_window(window), m_box(nullptr), m_scrim(nullptr), m_closing(false), m_timer(false)
+{
+}
+
+void DialogQueue::Show(std::string title, std::string body, std::vector<DialogButton> buttons,
+                       bool alert, std::function<void()> on_cancel)
+{
+    Request request{std::move(title), std::move(body), std::move(buttons), alert,
+                    std::move(on_cancel)};
+    if (m_box != nullptr || m_closing || m_timer || !m_waiting.empty())
+    {
+        m_waiting.push_back(std::move(request));
+        return;
+    }
+    OpenNow(std::move(request));
+}
+
+bool DialogQueue::Open() const
+{
+    return m_box != nullptr;
+}
+
+size_t DialogQueue::Waiting() const
+{
+    return m_waiting.size();
+}
+
+DialogBox* DialogQueue::Current() const
+{
+    return m_box;
+}
+
+void DialogQueue::OpenNow(Request request)
+{
+    m_window.CloseMenu();
+    m_scrim = static_cast<DialogScrim*>(&m_window.AddLayer(std::make_unique<DialogScrim>(), {}));
+    auto box = std::make_unique<DialogBox>(request.title, request.body, std::move(request.buttons),
+                                           request.alert, [this](size_t index) { Chosen(index); });
+    if (!request.alert)
+    {
+        box->SetOnCancel([this, cancelled = std::move(request.on_cancel)] { Finish(cancelled); });
+    }
+    LayerOptions options;
+    options.trap_focus = true;
+    options.modal = true;
+    options.takes_keys = true;
+    m_box = static_cast<DialogBox*>(&m_window.AddLayer(std::move(box), options));
+    m_box->Open();
+    m_window.SetFocus(&m_box->DefaultButton());
+}
+
+void DialogQueue::Chosen(size_t index)
+{
+    if (m_box != nullptr)
+    {
+        Finish(m_box->ActionOf(index));
+    }
+}
+
+void DialogQueue::Finish(const std::function<void()>& action)
+{
+    DialogBox* box = m_box;
+    DialogScrim* scrim = m_scrim;
+    if (box == nullptr)
+    {
+        return;
+    }
+    m_box = nullptr;
+    m_scrim = nullptr;
+    m_closing = true;
+    m_window.RemoveLayer(*box);
+    m_window.RemoveLayer(*scrim);
+    if (action)
+    {
+        action();
+    }
+    m_closing = false;
+    if (!m_waiting.empty() && m_box == nullptr && !m_timer)
+    {
+        m_timer = true;
+        m_window.AddTimer(0, [this] { OpenNext(); });
+    }
+}
+
+void DialogQueue::OpenNext()
+{
+    m_timer = false;
+    if (m_box != nullptr || m_waiting.empty())
+    {
+        return;
+    }
+    Request next = std::move(m_waiting.front());
+    m_waiting.pop_front();
+    OpenNow(std::move(next));
+}
+
+} // namespace FeatherOS::UI

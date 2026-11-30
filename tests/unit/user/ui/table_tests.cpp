@@ -1625,7 +1625,7 @@ std::vector<UITest::SheetCell> TableCells()
     };
 }
 
-constexpr uint32_t TablePins[UI::ThemeCount] = {0x2f3b3fe9, 0xf078ef8e, 0x3355984d, 0x3c8af09e, 0x88fcd71e, 0x8d09c1b3, 0xe6c94229, 0x68b917f3};
+constexpr uint32_t TablePins[UI::ThemeCount] = {0xd6758ea1, 0x3e060956, 0x7ec2f01d, 0x93c85756, 0xd72e4ba6, 0xc4f6330b, 0x71007a89, 0x0a76c213};
 
 } // namespace
 
@@ -1770,7 +1770,7 @@ std::vector<UITest::SheetCell> GridCells()
     };
 }
 
-constexpr uint32_t GridPins[UI::ThemeCount] = {0x515b4774, 0xacc0b467, 0x2d51c326, 0x3b990048, 0x05c55826, 0x57404fb3, 0x214c6023, 0x8c398fc9};
+constexpr uint32_t GridPins[UI::ThemeCount] = {0x2d245ccc, 0x19c2720f, 0xd88005be, 0x3d2a6570, 0x7d079eae, 0xa0c52063, 0xd5bf1c03, 0x480a4189};
 
 } // namespace
 

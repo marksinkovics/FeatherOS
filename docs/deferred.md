@@ -32,7 +32,6 @@ What was read, and what was not, is at the end.
 | Boot splash: the rest of A1 to A4; every panic on the screen; the other CPUs stopped at a panic (owner, 2026-11-29) | M38 | `docs/plans/m38.md`; `docs/design/M38.md` 9 |
 | Window server, hostile-client robustness, frame times | M39 B3 to D1 (running) | `docs/plans/m39.md` |
 | Decorations, move, resize, snapping, animations, workspaces, shortcuts, switcher, overview; Force Quit in the window menu | M40 | `docs/plans/m40.md` |
-| Window backend, popups, menus, context menus, tooltips, in-window dialogs and toasts, the `elements` gallery | M41 A5, A6 | `docs/plans/m41.md` |
 | Menu bar, dock, Feather menu, Quill, notifications, desktop icons, trash, customize mode, the settings file, the app registry, layer surfaces, privileged roles, Quit and Force Quit in the dock | M42 | `docs/plans/gui-plan.md` M42 |
 | Shortcuts `Super+Q`, `Super+H`, `Super+,`, `Super+F2`, `Super+Alt+Esc`, `Ctrl+Super+Q`; `Super+Space`, `Super+Shift+Space`, `Super+L` | M42 to M44 | `docs/design/GUI.md` "Keyboard"; `docs/design/M40.md` 9 |
 | Password, `passwd`, `login` on the text consoles, greeter, lock, the `desktop` session, log out, restart and shut-down screens, the desktop as default on `tty1` | M43 | `docs/plans/gui-plan.md` M43 |

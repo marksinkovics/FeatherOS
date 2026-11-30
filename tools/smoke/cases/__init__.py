@@ -3,6 +3,7 @@ from smoke.cases.calc import Calc
 from smoke.cases.compositor import Compositor
 from smoke.cases.compositor_hostile import CompositorHostile
 from smoke.cases.dungeon import Dungeon
+from smoke.cases.elements import Elements
 from smoke.cases.exception import CpuException
 from smoke.cases.fonts import Fonts
 from smoke.cases.graphics import Graphics
@@ -98,6 +99,11 @@ SWITCHES = {
         "Run the compositor against clients that crash, lie, flood, stop "
         "reading or answering and send bad messages, and expect it to keep "
         "serving, draw the right picture and leak nothing",
+    ),
+    "elements": (
+        Elements,
+        "Run elements under the compositor and compare its window with the "
+        "host render of the same toolkit page",
     ),
     "pci": (Pci, "Expect edu to deliver an MSI and a DMA round trip"),
     "usb": (

@@ -1183,7 +1183,12 @@ TEST_CASE("ui scroll thumbs look as the design says", "[ui]")
     ExpectBlend(rig.Pixel(gutter.x + 8, mid), text, surface, 77);
     CHECK(rig.Pixel(gutter.x + 9, mid) == surface);
     CHECK(rig.Pixel(gutter.x + 6, gutter.y + thumb.length + 1) == surface);
-    CHECK(rig.Pixel(gutter.x + 6, gutter.y + thumb.length - 1) != surface);
+    // The prototype's thumb has a transparent border: the pill stops 3 px short of both ends.
+    CHECK(rig.Pixel(gutter.x + 6, gutter.y + thumb.length - 1) == surface);
+    CHECK(rig.Pixel(gutter.x + 6, gutter.y + thumb.length - 3) == surface);
+    CHECK(rig.Pixel(gutter.x + 6, gutter.y + thumb.length - 4) != surface);
+    CHECK(rig.Pixel(gutter.x + 6, gutter.y + 2) == surface);
+    CHECK(rig.Pixel(gutter.x + 6, gutter.y + 3) != surface);
     // Hovered: 8 wide, 48%.
     rig.driver.Enter(gutter.x + 6, mid);
     rig.driver.Move(gutter.x + 6, mid);
@@ -1879,7 +1884,7 @@ namespace
 
 // The pins are in the order of UI::ThemeId: Dusk, Airy, Ink, Paper, Ember, Terracotta,
 // ContrastDark, ContrastLight.
-constexpr uint32_t ScrollPins[UI::ThemeCount] = {0xcf3db74c, 0x6d335724, 0x2b50ca5f, 0x82daeb7f, 0xe31e52a5, 0xb558b208, 0x86deef78, 0xcf968954};
+constexpr uint32_t ScrollPins[UI::ThemeCount] = {0x03c40d84, 0xee6f7c34, 0x016f9c87, 0xfb004027, 0xcd44d8c5, 0x877a14c0, 0xd9cdad58, 0x87aacd94};
 constexpr uint32_t TabsPins[UI::ThemeCount] = {0xc81e2053, 0x2a246c34, 0xff6b1180, 0x9b368557, 0x486f68cb, 0x570e4c99, 0xbc52f5ae, 0x2ce1bbcb};
 
 class Spacer : public UI::Widget

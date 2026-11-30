@@ -47,6 +47,7 @@ public:
     std::function<void(Window*, uint32_t, uint32_t, uint32_t, uint32_t)> on_configure;
     std::function<void()> on_output;
     std::function<void(Window*)> on_popup_done;
+    std::function<void(Window*)> on_release;
     uint32_t last_width = 0;
     uint32_t last_height = 0;
 
@@ -85,6 +86,14 @@ public:
         if (on_frame)
         {
             on_frame(window);
+        }
+    }
+    void OnRelease(Window* window) override
+    {
+        log.push_back("release");
+        if (on_release)
+        {
+            on_release(window);
         }
     }
     void OnPointerMotion(Window*, int32_t x, int32_t y, uint32_t) override
@@ -1312,6 +1321,40 @@ TEST_CASE("client: a Release for the buffer the server shows or one already free
     CHECK(second != first);
     CHECK(window.EndDraw(Whole(Window0Width, Window0Height)));
     CHECK(rig.peer.violations.empty());
+}
+
+TEST_CASE("client: a Release is reported once the window's state is updated", "[desktop][client]")
+{
+    Rig rig;
+    Window window;
+    REQUIRE(rig.Make(&window));
+    // Three commits before anything is read: the server holds every buffer the window has.
+    REQUIRE(Draw(&window, 0x00FF0000, G::Rectangle{0, 0, 4, 4}));
+    REQUIRE(Draw(&window, 0x0000FF00, G::Rectangle{0, 0, 4, 4}));
+    REQUIRE(Draw(&window, 0x000000FF, G::Rectangle{0, 0, 4, 4}));
+    G::Region stale;
+    CHECK(window.BeginDraw(&stale) == nullptr);
+    rig.events.log.clear();
+    bool could_draw = false;
+    rig.events.on_release = [&](Window* released) {
+        G::Region ignored;
+        could_draw = could_draw || released->BeginDraw(&ignored) != nullptr;
+    };
+    rig.Settle();
+    CHECK(std::count(rig.events.log.begin(), rig.events.log.end(), "release") == 2);
+    CHECK(could_draw);
+    CHECK(rig.peer.violations.empty());
+}
+
+TEST_CASE("client: a Release for a buffer that is gone is not reported", "[desktop][client]")
+{
+    Rig rig;
+    Window window;
+    REQUIRE(rig.Make(&window));
+    rig.events.log.clear();
+    rig.peer.SayBare(W::Opcode::Release, 999);
+    rig.Settle();
+    CHECK(std::count(rig.events.log.begin(), rig.events.log.end(), "release") == 0);
 }
 
 TEST_CASE("client: a callback may destroy a window or close the connection", "[desktop][client]")

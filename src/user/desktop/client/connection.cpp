@@ -16,6 +16,7 @@ void Listener::OnConfigure(Window*, uint32_t, uint32_t, uint32_t, uint32_t) {}
 void Listener::OnCloseRequest(Window*) {}
 void Listener::OnPopupDone(Window*) {}
 void Listener::OnFrame(Window*, uint32_t) {}
+void Listener::OnRelease(Window*) {}
 void Listener::OnPointerEnter(Window*, int32_t, int32_t) {}
 void Listener::OnPointerLeave(Window*) {}
 void Listener::OnPointerMotion(Window*, int32_t, int32_t, uint32_t) {}
@@ -76,6 +77,11 @@ int Connection::Descriptor() const
 bool Connection::HasOutput() const
 {
     return !m_out.empty();
+}
+
+int64_t Connection::NowMilliseconds() const
+{
+    return m_peer->NowMilliseconds();
 }
 
 const ServerLimits& Connection::Limits() const
@@ -627,6 +633,10 @@ bool Connection::Handle(const Wire::Message& message)
         {
             if (window->NoteRelease(message.object))
             {
+                if (m_listener != nullptr)
+                {
+                    m_listener->OnRelease(window);
+                }
                 break;
             }
         }

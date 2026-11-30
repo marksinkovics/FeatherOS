@@ -1,5 +1,8 @@
 #include "offscreen_host.h"
 
+#include "../graphics/canvas.h"
+#include "user/desktop/placement.h"
+
 #include <algorithm>
 
 namespace FeatherOS::UI
@@ -18,11 +21,126 @@ Graphics::Surface MakeSurface(Size size)
 
 } // namespace
 
-OffscreenHost::OffscreenHost(Size size)
-    : m_surface(MakeSurface(size)), m_fails(false), m_owed(false), m_ready(false), m_requests(0),
-      m_begun(0), m_now(0), m_shape(PointerId::Arrow), m_shape_calls(0), m_text_input_set(false),
-      m_text_input_calls(0)
+class OffscreenHost::Popup final : public SurfaceHost, public OffscreenHost::PopupView
 {
+public:
+    Popup(OffscreenHost& owner, const PopupPlacement& placement, Size size, PopupKind kind)
+        : m_owner(&owner), m_placement(placement), m_kind(kind),
+          m_surface(std::clamp(size.width, 1, Graphics::MaximumDimension),
+                    std::clamp(size.height, 1, Graphics::MaximumDimension),
+                    Graphics::PixelFormat::PremultipliedArgb),
+          m_fails(false), m_begun(0), m_requests(0)
+    {
+        m_surface.Fill(0);
+        Place();
+    }
+
+    ~Popup() override
+    {
+        if (m_owner != nullptr)
+        {
+            std::erase(m_owner->m_popups, this);
+        }
+    }
+
+    Size GetSize() const override
+    {
+        return {m_surface.Width(), m_surface.Height()};
+    }
+
+    Graphics::Surface* BeginFrame() override
+    {
+        ++m_begun;
+        return m_fails ? nullptr : &m_surface;
+    }
+
+    void EndFrame(const Graphics::Region& damage) override
+    {
+        m_frames.push_back(damage);
+    }
+
+    void RequestFrame() override
+    {
+        ++m_requests;
+    }
+
+    Point Position() const override
+    {
+        return m_position;
+    }
+
+    PopupKind Kind() const override
+    {
+        return m_kind;
+    }
+
+    const PopupPlacement& Placement() const override
+    {
+        return m_placement;
+    }
+
+    const Graphics::Surface& Pixels() const override
+    {
+        return m_surface;
+    }
+
+    const std::vector<Graphics::Region>& Frames() const override
+    {
+        return m_frames;
+    }
+
+    const SurfaceHost& Handle() const override
+    {
+        return *this;
+    }
+
+    void Detach()
+    {
+        m_owner = nullptr;
+    }
+
+private:
+    void Place()
+    {
+        const Size output = m_owner->OutputSize();
+        const Desktop::PopupPosition at =
+            Desktop::PlacePopup(m_placement.anchor, m_surface.Width(), m_surface.Height(),
+                                {m_placement.margin.left, m_placement.margin.top,
+                                 m_placement.margin.right, m_placement.margin.bottom},
+                                {0, 0, output.width, output.height}, m_placement.side);
+        m_position = {at.x, at.y};
+    }
+
+    OffscreenHost* m_owner;
+    PopupPlacement m_placement;
+    PopupKind m_kind;
+    Graphics::Surface m_surface;
+    Point m_position{0, 0};
+    bool m_fails;
+    size_t m_begun;
+    size_t m_requests;
+    std::vector<Graphics::Region> m_frames;
+};
+
+OffscreenHost::OffscreenHost(Size size) : OffscreenHost(size, size)
+{
+    m_output_set = false;
+}
+
+OffscreenHost::OffscreenHost(Size size, Size output)
+    : m_surface(MakeSurface(size)), m_composed(1, 1), m_output(output), m_output_set(true),
+      m_popups_refused(false), m_popups_opened(0), m_fails(false), m_owed(false), m_ready(false),
+      m_requests(0), m_begun(0), m_now(0), m_shape(PointerId::Arrow), m_shape_calls(0),
+      m_text_input_set(false), m_text_input_calls(0)
+{
+}
+
+OffscreenHost::~OffscreenHost()
+{
+    for (Popup* popup : m_popups)
+    {
+        popup->Detach();
+    }
 }
 
 Size OffscreenHost::GetSize() const
@@ -91,6 +209,45 @@ void OffscreenHost::SetPointerShape(PointerId shape)
 void OffscreenHost::SetTitle(const char* title)
 {
     m_title = title;
+}
+
+std::unique_ptr<SurfaceHost> OffscreenHost::OpenPopup(const PopupPlacement& placement, Size size,
+                                                      PopupKind kind)
+{
+    if (m_popups_refused)
+    {
+        return nullptr;
+    }
+    auto popup = std::make_unique<Popup>(*this, placement, size, kind);
+    m_popups.push_back(popup.get());
+    ++m_popups_opened;
+    return popup;
+}
+
+Size OffscreenHost::OutputSize() const
+{
+    return m_output_set ? m_output : GetSize();
+}
+
+void OffscreenHost::SetOutputSize(Size output)
+{
+    m_output = output;
+    m_output_set = true;
+}
+
+std::vector<const OffscreenHost::PopupView*> OffscreenHost::Popups() const
+{
+    return std::vector<const PopupView*>(m_popups.begin(), m_popups.end());
+}
+
+size_t OffscreenHost::PopupsOpened() const
+{
+    return m_popups_opened;
+}
+
+void OffscreenHost::SetPopupsRefused(bool refused)
+{
+    m_popups_refused = refused;
 }
 
 void OffscreenHost::SetTextInput(const TextInputInfo* info)
@@ -180,9 +337,24 @@ const std::vector<Graphics::Region>& OffscreenHost::Frames() const
     return m_frames;
 }
 
-const Graphics::Surface& OffscreenHost::Compose() const
+const Graphics::Surface& OffscreenHost::WindowPixels() const
 {
     return m_surface;
+}
+
+const Graphics::Surface& OffscreenHost::Compose() const
+{
+    if (m_popups.empty())
+    {
+        return m_surface;
+    }
+    m_composed = m_surface;
+    Graphics::Canvas canvas(m_composed);
+    for (const Popup* popup : m_popups)
+    {
+        canvas.DrawSurface(popup->Pixels(), popup->Position().x, popup->Position().y);
+    }
+    return m_composed;
 }
 
 } // namespace FeatherOS::UI

@@ -13,7 +13,7 @@ set(FEATHEROS_PROGRAMS
     ntp:ntp echod:echod script:script stty:stty cppbench:cppbench cxxtest:cxxtest mount:mount
     umount:umount ln:ln readlink:readlink sync:sync fbtest:fbtest fbdemo:fbdemo fbbench:fbbench fontview:fontview
     uicard:uicard lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
-    compositor:desktop/compositor/compositor wintest:wintest
+    compositor:desktop/compositor/compositor wintest:wintest elements:elements
 )
 # Programs that define _start themselves instead of linking the C library's, which calls main.
 # The kernel's own tests run test_program and read the raw arguments block; hardening runs
@@ -123,6 +123,7 @@ add_library(featheros_user_support STATIC
     text/utf8.cpp
     text_tools.cpp
     ui/animation.cpp
+    ui/application.cpp
     ui/art.cpp
     ui/card.cpp
     ui/clipboard.cpp
@@ -140,20 +141,27 @@ add_library(featheros_user_support STATIC
     ui/controls/text_area.cpp
     ui/controls/text_field.cpp
     ui/controls/toggle.cpp
+    ui/dialog.cpp
     ui/fade.cpp
     ui/fonts.cpp
+    ui/gallery.cpp
     ui/host.cpp
     ui/keymap.cpp
     ui/layout.cpp
+    ui/menu.cpp
     ui/offscreen_host.cpp
+    ui/popup_surface.cpp
     ui/root.cpp
     ui/semantic.cpp
     ui/text_buffer.cpp
     ui/text_cache.cpp
     ui/timer.cpp
+    ui/toast.cpp
     ui/tokens.cpp
+    ui/tooltip.cpp
     ui/widget.cpp
     ui/window.cpp
+    ui/window_host.cpp
     vi_editor.cpp
     window_size.cpp
     ${SRCROOT}/kernel/framebuffer/console_font.c

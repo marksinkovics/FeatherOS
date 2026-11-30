@@ -53,8 +53,9 @@ bool HoldsPoint(const Rectangle& bounds, int64_t x, int64_t y)
 Root::Root(Size size)
     : m_size(ClampSize(size)), m_theme(BaseTheme(ThemeId::Dusk)), m_layout_pending(true), m_busy(0),
       m_structure(0), m_observer(nullptr), m_settle_pending(false), m_abort(false),
-      m_reduce_motion(false), m_capture(nullptr), m_inside(false), m_position{0, 0}, m_buttons(0),
-      m_modifiers(0), m_ring(nullptr), m_ring_shown(false), m_ring_rectangle{0, 0, 0, 0}
+      m_reduce_motion(false), m_transparent(false), m_capture(nullptr), m_inside(false),
+      m_position{0, 0}, m_buttons(0), m_modifiers(0), m_ring(nullptr), m_ring_shown(false),
+      m_ring_rectangle{0, 0, 0, 0}
 {
     m_damage.Add({0, 0, m_size.width, m_size.height});
 }
@@ -350,6 +351,15 @@ bool Root::Attached(const Widget& widget) const
                        [top](const Layer& layer) { return layer.widget.get() == top; });
 }
 
+void Root::SetTransparent(bool transparent)
+{
+    if (m_transparent != transparent)
+    {
+        m_transparent = transparent;
+        InvalidateAll();
+    }
+}
+
 bool Root::ReduceMotion() const
 {
     return m_reduce_motion;
@@ -415,6 +425,11 @@ Graphics::Region Root::Paint(Graphics::Surface& surface, uint64_t now_ms)
     for (size_t index = 0; index < painting.RectangleCount(); ++index)
     {
         const Graphics::Rectangle area = painting.RectangleAt(index);
+        if (m_transparent)
+        {
+            surface.FillRectangle(area.x, area.y, area.width, area.height, 0);
+        }
+        else
         {
             Graphics::Canvas canvas(surface);
             canvas.ClipTo(area);
@@ -431,24 +446,66 @@ Graphics::Region Root::Paint(Graphics::Surface& surface, uint64_t now_ms)
         }
         if (m_content != nullptr)
         {
-            PaintTree(*m_content, area, surface, context);
-            if (ring_tree == m_content.get())
-            {
-                PaintRing(area, surface, context);
-            }
+            PaintLayer(*m_content, area, surface, context, ring_tree == m_content.get());
         }
         for (size_t layer = 0; layer < m_layers.size(); ++layer)
         {
             Widget* top = m_layers[layer].widget.get();
-            PaintTree(*top, area, surface, context);
-            if (ring_tree == top)
-            {
-                PaintRing(area, surface, context);
-            }
+            PaintLayer(*top, area, surface, context, ring_tree == top);
         }
     }
     EndPass();
     return painting;
+}
+
+void Root::PaintLayer(Widget& top, const Graphics::Rectangle& area, Graphics::Surface& surface,
+                      const PaintContext& context, bool with_ring)
+{
+    uint8_t opacity = 255;
+    Point offset{0, 0};
+    const bool moving = top.LayerTransition(context.now_ms, &opacity, &offset) &&
+                        (opacity != 255 || offset.x != 0 || offset.y != 0);
+    if (!moving)
+    {
+        PaintTree(top, area, surface, context);
+        if (with_ring)
+        {
+            Graphics::Canvas canvas(surface);
+            PaintRing(canvas, area, context);
+        }
+        return;
+    }
+    // The part of the layer that lands in `area`, painted over nothing and then laid on the
+    // surface faded and moved, so the layer's pixels do not depend on how the damage is cut.
+    const int64_t left = std::max<int64_t>(0, int64_t{area.x} - offset.x);
+    const int64_t upper = std::max<int64_t>(0, int64_t{area.y} - offset.y);
+    const int64_t right = std::min<int64_t>(m_size.width, int64_t{area.x} + area.width - offset.x);
+    const int64_t lower =
+        std::min<int64_t>(m_size.height, int64_t{area.y} + area.height - offset.y);
+    if (opacity == 0 || left >= right || upper >= lower)
+    {
+        return;
+    }
+    const Graphics::Rectangle source{static_cast<int32_t>(left), static_cast<int32_t>(upper),
+                                     static_cast<int32_t>(right - left),
+                                     static_cast<int32_t>(lower - upper)};
+    Graphics::Surface scratch(source.width, source.height,
+                              Graphics::PixelFormat::PremultipliedArgb);
+    if (!scratch.Valid())
+    {
+        return;
+    }
+    scratch.Fill(0);
+    PaintWidget(top, {0, 0, source.width, source.height}, -left, -upper, scratch, context);
+    if (with_ring)
+    {
+        Graphics::Canvas canvas(scratch);
+        canvas.Translate(-source.x, -source.y);
+        PaintRing(canvas, source, context);
+    }
+    Graphics::Canvas canvas(surface);
+    canvas.ClipTo(area);
+    canvas.DrawSurfaceFaded(scratch, source.x + offset.x, source.y + offset.y, opacity);
 }
 
 void Root::PaintTree(Widget& top, const Graphics::Rectangle& area, Graphics::Surface& surface,
@@ -509,7 +566,7 @@ bool Root::RingRectangle(Graphics::Rectangle* ring, Graphics::Rectangle* clipped
     return true;
 }
 
-void Root::PaintRing(const Graphics::Rectangle& area, Graphics::Surface& surface,
+void Root::PaintRing(Graphics::Canvas& canvas, const Graphics::Rectangle& area,
                      const PaintContext& context)
 {
     Graphics::Rectangle ring;
@@ -518,7 +575,6 @@ void Root::PaintRing(const Graphics::Rectangle& area, Graphics::Surface& surface
     {
         return;
     }
-    Graphics::Canvas canvas(surface);
     canvas.ClipTo(area);
     canvas.ClipTo(clipped);
     canvas.StrokeRoundedRectangle(ring, m_ring->FocusRadius() + RingGrowth, RingWidth,

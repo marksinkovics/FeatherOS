@@ -1,5 +1,8 @@
 #include "window.h"
 
+#include "popup_surface.h"
+#include "tooltip.h"
+
 #include <algorithm>
 #include <cstdlib>
 #include <functional>
@@ -11,6 +14,10 @@ namespace
 {
 
 constexpr int MaximumFocusDepth = 8;
+// A menu leaves this much of the output's height unused (design 1.6): the bar and the margins.
+constexpr int32_t MenuOutputReserve = 34;
+constexpr uint16_t KeyLeft = 105;
+constexpr uint16_t KeyRight = 106;
 constexpr uint16_t KeyF10 = 68;
 // KEY_COMPOSE, the key between the right Super and Control that opens a menu.
 constexpr uint16_t KeyMenu = 127;
@@ -73,9 +80,12 @@ Window::Window(Host& host)
     : m_host(host), m_root(host.GetSize()), m_outstanding(false), m_in_frame(false), m_quit(false),
       m_clocked(false), m_clock(0), m_text(nullptr), m_last_shortcut(0), m_focus(nullptr),
       m_active(true), m_ring_on(false), m_keyboard_input(false), m_orphan(false),
-      m_successor(nullptr), m_prefer(nullptr), m_focus_depth(0), m_buttons(0), m_click_valid(false),
-      m_click_time(0), m_click_position{0, 0}, m_click_button(Button::Left), m_click_count(0),
-      m_shape_known(false), m_shape(PointerId::Arrow)
+      m_successor(nullptr), m_prefer(nullptr), m_focus_depth(0), m_menu_view(nullptr),
+      m_menu_choice(Menu::None), m_menu_buttons(0), m_swallowed(0), m_tip_target(nullptr),
+      m_tip_timer(0), m_tip_done(false), m_buttons(0), m_click_valid(false), m_click_time(0),
+      m_click_position{0, 0}, m_click_button(Button::Left), m_click_count(0), m_shape_known(false),
+      m_shape(PointerId::Arrow), m_dialogs(std::make_unique<DialogQueue>(*this)),
+      m_toasts(std::make_unique<ToastStack>(*this))
 {
     m_root.SetObserver(this);
     m_root.SetPendingListener([this] { Changed(); });
@@ -100,11 +110,13 @@ const Root& Window::GetRoot() const
 void Window::SetTheme(const Theme& theme)
 {
     m_root.SetTheme(theme);
+    SyncPopupTheme();
 }
 
 void Window::SetReduceMotion(bool reduce)
 {
     m_root.SetReduceMotion(reduce);
+    SyncPopupTheme();
 }
 
 bool Window::ReduceMotion() const
@@ -124,7 +136,54 @@ void Window::SetCloseHandler(std::function<void()> handler)
 
 void Window::Resized()
 {
+    // The compositor ends popups of a window that changes size, so none outlives it here.
+    CloseMenu();
+    CancelTooltip();
     m_root.Resize(m_host.GetSize());
+}
+
+void Window::ShowDialog(std::string title, std::string body, std::vector<DialogButton> buttons,
+                        std::function<void()> on_cancel)
+{
+    DismissTooltip();
+    m_dialogs->Show(std::move(title), std::move(body), std::move(buttons), false,
+                    std::move(on_cancel));
+}
+
+void Window::ShowAlert(std::string title, std::string body, std::vector<DialogButton> buttons)
+{
+    DismissTooltip();
+    m_dialogs->Show(std::move(title), std::move(body), std::move(buttons), true, {});
+}
+
+bool Window::DialogOpen() const
+{
+    return m_dialogs->Open();
+}
+
+size_t Window::DialogsWaiting() const
+{
+    return m_dialogs->Waiting();
+}
+
+DialogBox* Window::OpenDialog() const
+{
+    return m_dialogs->Current();
+}
+
+void Window::ShowToast(GlyphId glyph, const std::string& title, const std::string& body)
+{
+    m_toasts->Show(glyph, title, body);
+}
+
+size_t Window::ToastCount() const
+{
+    return m_toasts->Count();
+}
+
+ToastView* Window::ToastAt(size_t index) const
+{
+    return m_toasts->At(index);
 }
 
 void Window::Quit()
@@ -187,9 +246,13 @@ bool Window::Frame(uint64_t now_ms)
             }
         }
     }
+    if (!m_quit && PaintPopups(now_ms))
+    {
+        drawn = true;
+    }
     m_in_frame = false;
     if (!m_quit && !m_outstanding &&
-        (m_root.HasDamage() || m_root.NeedsLayout() || !m_animating.empty()))
+        (m_root.HasDamage() || m_root.NeedsLayout() || !m_animating.empty() || PopupsPending()))
     {
         Changed();
     }
@@ -604,6 +667,10 @@ void Window::RepairFocus()
 
 void Window::OnRemoved(Widget& subtree)
 {
+    if (m_tip_target != nullptr && m_tip_target->Within(subtree))
+    {
+        CancelTooltip();
+    }
     if (m_focus != nullptr && m_focus->Within(subtree))
     {
         m_successor = EligibleAfter(&subtree, &subtree);
@@ -720,7 +787,27 @@ void Window::DispatchPointer(const HostEvent& event)
 {
     if (event.surface != nullptr)
     {
+        DispatchPopupPointer(event);
         return;
+    }
+    if (event.kind == HostEventKind::PointerButton)
+    {
+        const auto bit = static_cast<uint8_t>(event.button);
+        if (event.pressed)
+        {
+            DismissTooltip();
+            if (m_menu != nullptr)
+            {
+                CloseMenu();
+                m_swallowed |= bit;
+                return;
+            }
+        }
+        else if ((m_swallowed & bit) != 0)
+        {
+            m_swallowed &= static_cast<uint8_t>(~bit);
+            return;
+        }
     }
     PointerEvent pointer;
     pointer.position = event.position;
@@ -765,6 +852,7 @@ void Window::DispatchPointer(const HostEvent& event)
     pointer.buttons = m_buttons;
     m_root.DispatchPointer(pointer);
     UpdateShape();
+    UpdateTooltip();
 }
 
 std::vector<Widget*> Window::KeyChain() const
@@ -815,6 +903,12 @@ void Window::DispatchKey(const KeyEvent& key)
         return;
     }
     m_keyboard_input = true;
+    DismissTooltip();
+    if (m_menu != nullptr)
+    {
+        HandleMenuKey(key);
+        return;
+    }
     Widget* handled = nullptr;
     for (Widget* widget : KeyChain())
     {
@@ -987,6 +1081,8 @@ void Window::KeyFocusChanged(bool gained)
     {
         m_held.clear();
         m_root.CancelCapture();
+        CloseMenu();
+        CancelTooltip();
     }
     Widget* focus = m_focus;
     if (focus != nullptr)
@@ -1037,6 +1133,7 @@ void Window::Dispatch(const HostEvent& event, uint64_t now_ms)
     case HostEventKind::ThemeChanged:
         m_root.SetReduceMotion(event.reduce_motion);
         m_root.SetTheme(WithAccent(BaseTheme(event.theme), event.accent));
+        SyncPopupTheme();
         break;
     case HostEventKind::CloseRequested:
         if (m_close)
@@ -1050,6 +1147,7 @@ void Window::Dispatch(const HostEvent& event, uint64_t now_ms)
         break;
     case HostEventKind::PopupDone:
         m_root.CancelCapture();
+        PopupEnded(event.surface);
         break;
     case HostEventKind::Disconnected:
         Quit();
@@ -1062,6 +1160,334 @@ void Window::Dispatch(const HostEvent& event, uint64_t now_ms)
         break;
     }
     UpdateTextInput();
+}
+
+Rectangle Window::RootRectangle(const Widget& widget) const
+{
+    int64_t x = widget.Bounds().x;
+    int64_t y = widget.Bounds().y;
+    for (const Widget* parent = widget.Parent(); parent != nullptr; parent = parent->Parent())
+    {
+        x += parent->Bounds().x;
+        y += parent->Bounds().y;
+    }
+    return {Saturate(x), Saturate(y), widget.Bounds().width, widget.Bounds().height};
+}
+
+bool Window::OpenMenu(MenuModel model, Widget& anchor)
+{
+    if (m_quit || !m_root.Attached(anchor))
+    {
+        return false;
+    }
+    return OpenPopupMenu(std::move(model), RootRectangle(anchor), PopupSide::Below);
+}
+
+bool Window::OpenMenuAt(MenuModel model, Point position)
+{
+    if (m_quit)
+    {
+        return false;
+    }
+    return OpenPopupMenu(std::move(model), {position.x, position.y, 0, 0}, PopupSide::Corner);
+}
+
+bool Window::OpenPopupMenu(MenuModel model, const Rectangle& anchor, PopupSide side)
+{
+    CloseMenu();
+    CancelTooltip();
+    auto menu = std::make_unique<Menu>(std::move(model));
+    const Size output = m_host.OutputSize();
+    if (output.height > 0)
+    {
+        menu->SetMaximumHeight(std::max(0, output.height - MenuOutputReserve));
+    }
+    const Size box = menu->Measure(Unbounded);
+    menu->Arrange({0, 0, box.width, box.height});
+    // A menu opened from the keyboard starts on its first row, as the prototype's does.
+    if (m_keyboard_input)
+    {
+        menu->MoveFirst();
+    }
+    const Insets margin = PopupSurface::ShadowMargin(ShadowRole::Menu, box);
+    const Size buffer{Saturate(int64_t{box.width} + margin.left + margin.right),
+                      Saturate(int64_t{box.height} + margin.top + margin.bottom)};
+    std::unique_ptr<SurfaceHost> host =
+        m_host.OpenPopup({anchor, side, margin}, buffer, PopupKind::Popup);
+    if (host == nullptr)
+    {
+        return false;
+    }
+    Menu* view = menu.get();
+    view->SetOnChosen([this](size_t index) { m_menu_choice = index; });
+    m_menu =
+        std::make_unique<PopupSurface>(std::move(host), buffer, margin, ShadowRole::Menu,
+                                       std::move(menu), m_root.GetTheme(), m_root.ReduceMotion());
+    m_menu_view = view;
+    m_menu_choice = Menu::None;
+    m_menu_buttons = 0;
+    m_menu->Draw(Now());
+    m_menu->SetPendingListener([this] { Changed(); });
+    Changed();
+    return true;
+}
+
+void Window::CloseMenu()
+{
+    m_menu_view = nullptr;
+    m_menu_choice = Menu::None;
+    m_menu_buttons = 0;
+    m_menu.reset();
+}
+
+bool Window::MenuOpen() const
+{
+    return m_menu != nullptr;
+}
+
+Menu* Window::OpenedMenu() const
+{
+    return m_menu_view;
+}
+
+void Window::HandleMenuKey(const KeyEvent& key)
+{
+    if (key.action == KeyAction::Release)
+    {
+        return;
+    }
+    const uint8_t modifiers = WithoutCapsLock(key.modifiers);
+    if (key.code == KeyEscape && modifiers == 0)
+    {
+        if (key.action == KeyAction::Press)
+        {
+            CloseMenu();
+        }
+        return;
+    }
+    if ((key.code == KeyLeft || key.code == KeyRight) && modifiers == 0)
+    {
+        if (key.action == KeyAction::Press && m_menu_view->Model().OnEdge())
+        {
+            const std::function<void(bool)> edge = m_menu_view->Model().OnEdge();
+            edge(key.code == KeyRight);
+        }
+        return;
+    }
+    m_menu_view->OnKey(key);
+    FinishMenuChoice();
+}
+
+void Window::FinishMenuChoice()
+{
+    if (m_menu_choice == Menu::None || m_menu_view == nullptr)
+    {
+        return;
+    }
+    const std::function<void()> action = m_menu_view->Model().At(m_menu_choice).action;
+    CloseMenu();
+    if (action && !m_quit)
+    {
+        action();
+    }
+    UpdateTextInput();
+}
+
+void Window::DispatchPopupPointer(const HostEvent& event)
+{
+    if (m_menu == nullptr || &m_menu->Handle() != event.surface)
+    {
+        return;
+    }
+    PointerEvent pointer;
+    pointer.position = event.position;
+    pointer.modifiers = event.modifiers;
+    switch (event.kind)
+    {
+    case HostEventKind::PointerEnter:
+        pointer.kind = PointerKind::Enter;
+        break;
+    case HostEventKind::PointerLeave:
+        pointer.kind = PointerKind::Leave;
+        break;
+    case HostEventKind::PointerMove:
+        pointer.kind = PointerKind::Move;
+        break;
+    case HostEventKind::PointerScroll:
+        pointer.kind = PointerKind::Scroll;
+        pointer.scroll_x = event.scroll_x;
+        pointer.scroll_y = event.scroll_y;
+        break;
+    case HostEventKind::PointerButton:
+        pointer.button = event.button;
+        pointer.click_count = 1;
+        if (event.pressed)
+        {
+            m_menu_buttons |= static_cast<uint8_t>(event.button);
+            pointer.kind = PointerKind::Press;
+        }
+        else
+        {
+            m_menu_buttons &= static_cast<uint8_t>(~static_cast<uint8_t>(event.button));
+            pointer.kind = PointerKind::Release;
+        }
+        break;
+    default:
+        return;
+    }
+    pointer.buttons = m_menu_buttons;
+    {
+        Root& root = m_menu->GetRoot();
+        Root::Pass pass(root);
+        root.DispatchPointer(pointer);
+    }
+    FinishMenuChoice();
+}
+
+void Window::PopupEnded(const SurfaceHost* surface)
+{
+    if (surface == nullptr)
+    {
+        return;
+    }
+    if (m_menu != nullptr && &m_menu->Handle() == surface)
+    {
+        CloseMenu();
+    }
+    else if (m_tip != nullptr && &m_tip->Handle() == surface)
+    {
+        // It stays dismissed until the pointer has left the widget.
+        m_tip.reset();
+        m_tip_done = true;
+    }
+}
+
+bool Window::PaintPopups(uint64_t now_ms)
+{
+    bool drawn = false;
+    for (PopupSurface* popup : {m_menu.get(), m_tip.get()})
+    {
+        if (popup == nullptr)
+        {
+            continue;
+        }
+        if (popup->Draw(now_ms))
+        {
+            drawn = true;
+        }
+        else if (popup->BeginFrameFailed())
+        {
+            m_outstanding = true;
+        }
+    }
+    return drawn;
+}
+
+bool Window::PopupsPending() const
+{
+    return (m_menu != nullptr && m_menu->Pending()) || (m_tip != nullptr && m_tip->Pending());
+}
+
+void Window::SyncPopupTheme()
+{
+    for (PopupSurface* popup : {m_menu.get(), m_tip.get()})
+    {
+        if (popup != nullptr)
+        {
+            popup->GetRoot().SetReduceMotion(m_root.ReduceMotion());
+            popup->GetRoot().SetTheme(m_root.GetTheme());
+        }
+    }
+}
+
+bool Window::TooltipShown() const
+{
+    return m_tip != nullptr;
+}
+
+const Widget* Window::TooltipTarget() const
+{
+    return m_tip_target;
+}
+
+void Window::UpdateTooltip()
+{
+    Widget* target = nullptr;
+    if (m_active && m_menu == nullptr && m_root.PointerInside())
+    {
+        for (Widget* widget : m_root.HoverChain())
+        {
+            if (!widget->Tip().empty())
+            {
+                target = widget;
+                break;
+            }
+        }
+    }
+    if (target == m_tip_target)
+    {
+        return;
+    }
+    CancelTooltip();
+    m_tip_target = target;
+    if (target != nullptr)
+    {
+        m_tip_timer =
+            AddTimer(TooltipView::DelayMs, [this, target] { ShowTooltip(target); }, target);
+    }
+}
+
+void Window::ShowTooltip(Widget* target)
+{
+    m_tip_timer = 0;
+    if (m_quit || !m_active || m_menu != nullptr || m_tip_target != target || m_tip_done ||
+        m_tip != nullptr || !m_root.Attached(*target))
+    {
+        return;
+    }
+    auto view = std::make_unique<TooltipView>(target->Tip());
+    const Size box = view->Measure(Unbounded);
+    view->Arrange({0, 0, box.width, box.height});
+    std::unique_ptr<SurfaceHost> host = m_host.OpenPopup(
+        {RootRectangle(*target), PopupSide::Above, {0, 0, 0, 0}}, box, PopupKind::Tooltip);
+    if (host == nullptr)
+    {
+        m_tip_done = true;
+        return;
+    }
+    m_tip =
+        std::make_unique<PopupSurface>(std::move(host), box, Insets{0, 0, 0, 0}, std::nullopt,
+                                       std::move(view), m_root.GetTheme(), m_root.ReduceMotion());
+    m_tip->Draw(Now());
+    m_tip->SetPendingListener([this] { Changed(); });
+    Changed();
+}
+
+void Window::DismissTooltip()
+{
+    if (m_tip_target == nullptr)
+    {
+        return;
+    }
+    if (m_tip_timer != 0)
+    {
+        m_timers.Cancel(m_tip_timer);
+        m_tip_timer = 0;
+    }
+    m_tip.reset();
+    m_tip_done = true;
+}
+
+void Window::CancelTooltip()
+{
+    if (m_tip_timer != 0)
+    {
+        m_timers.Cancel(m_tip_timer);
+        m_tip_timer = 0;
+    }
+    m_tip.reset();
+    m_tip_target = nullptr;
+    m_tip_done = false;
 }
 
 } // namespace FeatherOS::UI

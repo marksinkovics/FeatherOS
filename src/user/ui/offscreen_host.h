@@ -17,13 +17,42 @@ namespace FeatherOS::UI
 // host's frame event; Wait gives it as a FrameReady event once the posted events are done. The
 // clock is the test's: it moves with SetNow, and Wait with nothing to give moves it to the
 // deadline.
+//
+// The window sits at the output's origin. A popup gets a premultiplied surface of its own, placed
+// by Desktop::PlacePopup against the output; it is not drawn into the window's surface until
+// Compose, which lays the popups over the window in the order they opened.
 class OffscreenHost : public Host
 {
+private:
+    class Popup;
+
+public:
+    // What a test sees of an open popup.
+    class PopupView
+    {
+    public:
+        virtual ~PopupView() = default;
+        // The surface's top-left in the output's pixels.
+        virtual Point Position() const = 0;
+        virtual PopupKind Kind() const = 0;
+        virtual const PopupPlacement& Placement() const = 0;
+        virtual const Graphics::Surface& Pixels() const = 0;
+        // The damage of every ended frame.
+        virtual const std::vector<Graphics::Region>& Frames() const = 0;
+        // The host that events for the popup name.
+        virtual const SurfaceHost& Handle() const = 0;
+    };
+
 public:
     // The pixels start as a colour no theme uses, so a missing repaint shows.
     static constexpr uint32_t Unpainted = 0x00FF00FF;
 
     explicit OffscreenHost(Size size);
+    // The output the popups are placed in is `output`.
+    OffscreenHost(Size size, Size output);
+    ~OffscreenHost() override;
+    OffscreenHost(const OffscreenHost&) = delete;
+    OffscreenHost& operator=(const OffscreenHost&) = delete;
 
     Size GetSize() const override;
     Graphics::Surface* BeginFrame() override;
@@ -33,6 +62,18 @@ public:
     uint64_t NowMs() override;
     void SetPointerShape(PointerId shape) override;
     void SetTitle(const char* title) override;
+    std::unique_ptr<SurfaceHost> OpenPopup(const PopupPlacement& placement, Size size,
+                                           PopupKind kind) override;
+    Size OutputSize() const override;
+
+    // Without a call the output is the window's size, also after a Resize.
+    void SetOutputSize(Size output);
+    // The popups that are open, in the order they opened.
+    std::vector<const PopupView*> Popups() const;
+    // How many popups were ever opened.
+    size_t PopupsOpened() const;
+    // While true, OpenPopup returns null.
+    void SetPopupsRefused(bool refused);
     void SetTextInput(const TextInputInfo* info) override;
 
     void Post(const HostEvent& event);
@@ -56,11 +97,19 @@ public:
     size_t BeginFrameCount() const;
     // The damage of every ended frame.
     const std::vector<Graphics::Region>& Frames() const;
-    // The picture: the window's pixels.
+    // The picture: the window's pixels with the popups over them.
     const Graphics::Surface& Compose() const;
+    // The window's pixels alone.
+    const Graphics::Surface& WindowPixels() const;
 
 private:
     Graphics::Surface m_surface;
+    mutable Graphics::Surface m_composed;
+    Size m_output;
+    bool m_output_set;
+    bool m_popups_refused;
+    size_t m_popups_opened;
+    std::vector<Popup*> m_popups;
     bool m_fails;
     bool m_owed;
     bool m_ready;

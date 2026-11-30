@@ -1,0 +1,156 @@
+#ifndef FEATHEROS_USER_UI_DIALOG_H
+#define FEATHEROS_USER_UI_DIALOG_H
+
+#include "animation.h"
+#include "controls/button.h"
+#include "controls/label.h"
+#include "widget.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include <deque>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace FeatherOS::UI
+{
+
+class Window;
+
+struct DialogButton
+{
+    std::string text;
+    ButtonKind kind = ButtonKind::Default;
+    // Runs once the dialog is gone; may show another dialog.
+    std::function<void()> action;
+};
+
+// The scrim under a dialog (design 1.6): `#05080E` at 115 of 255 over the whole window. It is
+// there at once, whatever the dialog's motion.
+class DialogScrim final : public Widget
+{
+public:
+    DialogScrim();
+
+    void Paint(Graphics::Canvas& canvas, const PaintContext& context) override;
+    bool StateAffectsPaint() const override;
+};
+
+// A dialog or an alert (design 1.6): a layer as large as the window whose box is centred, 380
+// wide or the window's width less 32, `raised` with a 1 px `line` border (`ContrastBorderWidth`
+// in a high-contrast theme), radius 10, the `Dialog` shadow, padding 16, gap 10; the title in the
+// heading face, the body in `muted`, the buttons below at the right with a gap of 6, wrapping to
+// rows when they do not fit. Children are the title, the body and the buttons in Tab order.
+//
+// A dialog is a layer that takes every pointer event and traps the focus. Escape calls the
+// handler given to SetOnCancel (an alert has none, so it ignores Escape). It opens over
+// OpenMs, the box fading in while it rises RisePixels; with reduce motion it is whole at once.
+// Closing is at once.
+class DialogBox final : public Widget
+{
+public:
+    static constexpr int32_t Width = 380;
+    static constexpr int32_t EdgeMargin = 16;
+    static constexpr int32_t Padding = 16;
+    static constexpr int32_t Gap = 10;
+    static constexpr int32_t ActionsExtra = 4;
+    static constexpr int32_t ButtonGap = 6;
+    static constexpr uint32_t OpenMs = 120;
+    static constexpr int32_t RisePixels = 6;
+
+    // `buttons` is never empty (an empty list becomes an "OK"); an alert's first button is
+    // primary whatever its kind. `activated` is called with the button's index.
+    DialogBox(std::string_view title, std::string_view body, std::vector<DialogButton> buttons,
+              bool alert, const std::function<void(size_t)>& activated);
+
+    const std::string& Title() const;
+    size_t ButtonCount() const;
+    PushButton& ButtonAt(size_t index) const;
+    // What the button runs after the dialog closes; empty for none.
+    std::function<void()> ActionOf(size_t index) const;
+    // The button that takes the focus when the dialog opens: the first primary one, else the
+    // first.
+    PushButton& DefaultButton() const;
+    bool IsAlert() const;
+    void SetOnCancel(std::function<void()> callback);
+
+    // The box in the layer's coordinates, as of the last layout.
+    Rectangle Box() const;
+    // Starts the opening motion at the next frame; none under reduce motion.
+    void Open();
+
+    void Arrange(const Rectangle& bounds) override;
+    void Paint(Graphics::Canvas& canvas, const PaintContext& context) override;
+    bool StateAffectsPaint() const override;
+    bool OnKey(const KeyEvent& event) override;
+    bool OnAnimate(uint64_t now_ms) override;
+    bool LayerTransition(uint64_t now_ms, uint8_t* opacity, Point* offset) const override;
+
+private:
+    enum class Motion : uint8_t
+    {
+        Whole,
+        Waiting,
+        Running,
+    };
+
+    UI::Label* m_title;
+    UI::Label* m_body;
+    std::vector<PushButton*> m_buttons;
+    std::vector<std::function<void()>> m_actions;
+    bool m_alert;
+    std::function<void()> m_on_cancel;
+    Rectangle m_box;
+    Motion m_motion;
+    Animation m_animation;
+};
+
+// What a window keeps of its dialogs (design 1.8.2): one is open at a time and the rest wait, in
+// order, behind it. A dialog's scrim and box are two layers of the window; the box traps the
+// focus, which goes back to what had it when the first of a run of dialogs opened.
+//
+// A button closes its dialog and then runs its action. The next dialog opens from a timer
+// 0 ms after, once the window has put the focus back.
+class DialogQueue
+{
+public:
+    explicit DialogQueue(Window& window);
+    DialogQueue(const DialogQueue&) = delete;
+    DialogQueue& operator=(const DialogQueue&) = delete;
+
+    void Show(std::string title, std::string body, std::vector<DialogButton> buttons, bool alert,
+              std::function<void()> on_cancel);
+    bool Open() const;
+    size_t Waiting() const;
+    // The open dialog's box, null with none.
+    DialogBox* Current() const;
+
+private:
+    struct Request
+    {
+        std::string title;
+        std::string body;
+        std::vector<DialogButton> buttons;
+        bool alert;
+        std::function<void()> on_cancel;
+    };
+
+    void OpenNow(Request request);
+    void Chosen(size_t index);
+    void Finish(const std::function<void()>& action);
+    void OpenNext();
+
+    Window& m_window;
+    DialogBox* m_box;
+    DialogScrim* m_scrim;
+    std::deque<Request> m_waiting;
+    bool m_closing;
+    bool m_timer;
+};
+
+} // namespace FeatherOS::UI
+
+#endif

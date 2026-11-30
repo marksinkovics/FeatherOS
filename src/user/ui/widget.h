@@ -123,6 +123,10 @@ public:
     // Whether a change of Hovered, Pressed or Focused changes the widget's own pixels, which the
     // root then repaints. A layout says no.
     virtual bool StateAffectsPaint() const;
+    // A layer's root says that its picture, focus ring included, is drawn faded to `opacity` and
+    // moved by `offset` (a dialog or a toast coming and going); false draws it as it is. The owner
+    // invalidates the layer while the answer changes.
+    virtual bool LayerTransition(uint64_t now_ms, uint8_t* opacity, Point* offset) const;
 
     // True stops the event. The position of a pointer event is in this widget's coordinates.
     virtual bool OnPointer(const PointerEvent& event);
@@ -148,6 +152,10 @@ public:
     void SetRole(Role role);
     const std::string& Label() const;
     void SetLabel(std::string label);
+    // The text a tooltip shows after the pointer rests on the widget (or a descendant without one
+    // of its own); empty for none.
+    const std::string& Tip() const;
+    void SetTip(std::string tip);
     // The first widget below this one (itself included), in tree order, with the role and label.
     Widget* Find(Role role, const std::string& label);
 
@@ -237,6 +245,7 @@ private:
     bool m_focused;
     Role m_role;
     std::string m_label;
+    std::string m_tip;
     std::optional<PointerId> m_pointer;
     uint32_t m_id;
 };

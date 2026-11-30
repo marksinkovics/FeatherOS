@@ -1,20 +1,27 @@
 #ifndef FEATHEROS_USER_UI_WINDOW_H
 #define FEATHEROS_USER_UI_WINDOW_H
 
+#include "dialog.h"
 #include "event.h"
+#include "glyph_ids.h"
 #include "host.h"
+#include "menu.h"
 #include "root.h"
 #include "timer.h"
+#include "toast.h"
 
 #include <stddef.h>
 #include <stdint.h>
 
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace FeatherOS::UI
 {
+
+class PopupSurface;
 
 enum class FocusSource : uint8_t
 {
@@ -103,6 +110,49 @@ public:
     // Whether the root draws the ring.
     bool FocusRingShown() const;
 
+    // Menus (design 1.8.2) are popup surfaces of the host, one at a time; opening one closes the
+    // one before and any tooltip. Keys go to the menu first, whatever has the focus: Up, Down,
+    // Home and End move, Enter and Space choose, Escape closes, Left and Right call the model's
+    // OnEdge, and every other key is taken. A press on the window while a menu is open closes it
+    // and is swallowed, with its release. Choosing a row closes the menu and then runs the row's
+    // action. A host that cannot make a popup, and an anchor outside the window, give false.
+    //
+    // The menu is placed 3 px below `anchor` (a widget of this window), or at `position` in the
+    // window's pixels, as a context menu.
+    bool OpenMenu(MenuModel model, Widget& anchor);
+    bool OpenMenuAt(MenuModel model, Point position);
+    void CloseMenu();
+    bool MenuOpen() const;
+    // The open menu, for tests; null with none.
+    Menu* OpenedMenu() const;
+
+    // A tooltip shows after TooltipView::DelayMs of the pointer resting on a widget with a tip,
+    // only while the window has the key focus, and goes at the pointer's leaving the widget, a
+    // press, a key press, a lost focus or a menu. It shows once for each visit to the widget. None
+    // shows while a menu is open.
+    bool TooltipShown() const;
+    const Widget* TooltipTarget() const;
+
+    // Dialogs and alerts (design 1.8.2) are layers over the window that take the pointer and trap
+    // the keyboard focus. The call returns at once; one dialog is open at a time and the rest wait
+    // behind it, in order. The primary button (an alert's first) has the focus; a button closes the
+    // dialog and then runs its action. Escape closes a dialog (an alert ignores it) and then runs
+    // `on_cancel`; the focus goes back to what had it. Opening one closes a menu.
+    void ShowDialog(std::string title, std::string body, std::vector<DialogButton> buttons,
+                    std::function<void()> on_cancel = {});
+    void ShowAlert(std::string title, std::string body, std::vector<DialogButton> buttons);
+    bool DialogOpen() const;
+    size_t DialogsWaiting() const;
+    // The open dialog, for tests; null with none.
+    DialogBox* OpenDialog() const;
+
+    // Toasts are layers in the window's top right corner, at most four, the oldest leaving first;
+    // each leaves after 4.5 s or at its close button.
+    void ShowToast(GlyphId glyph, const std::string& title, const std::string& body);
+    // Those in the window, the ones on their way out included.
+    size_t ToastCount() const;
+    ToastView* ToastAt(size_t index) const;
+
     void Quit();
     bool Quitting() const;
 
@@ -142,6 +192,19 @@ private:
     void Changed();
     uint64_t Now();
     void DispatchPointer(const HostEvent& event);
+    void DispatchPopupPointer(const HostEvent& event);
+    bool OpenPopupMenu(MenuModel model, const Rectangle& anchor, PopupSide side);
+    void HandleMenuKey(const KeyEvent& key);
+    void FinishMenuChoice();
+    void PopupEnded(const SurfaceHost* surface);
+    bool PaintPopups(uint64_t now_ms);
+    bool PopupsPending() const;
+    void SyncPopupTheme();
+    Rectangle RootRectangle(const Widget& widget) const;
+    void UpdateTooltip();
+    void ShowTooltip(Widget* target);
+    void DismissTooltip();
+    void CancelTooltip();
     void DispatchKey(const KeyEvent& key);
     void DispatchPreedit(const HostEvent& event);
     void DispatchCommit(const HostEvent& event);
@@ -192,6 +255,17 @@ private:
     bool m_text_input_set = false;
     TextInputInfo m_text_input;
 
+    std::unique_ptr<PopupSurface> m_menu;
+    Menu* m_menu_view;
+    size_t m_menu_choice;
+    uint8_t m_menu_buttons;
+    // Buttons whose press closed a menu: they and their release go no further.
+    uint8_t m_swallowed;
+    std::unique_ptr<PopupSurface> m_tip;
+    Widget* m_tip_target;
+    uint32_t m_tip_timer;
+    bool m_tip_done;
+
     uint8_t m_buttons;
     bool m_click_valid;
     uint64_t m_click_time;
@@ -200,6 +274,9 @@ private:
     uint8_t m_click_count;
     bool m_shape_known;
     PointerId m_shape;
+
+    std::unique_ptr<DialogQueue> m_dialogs;
+    std::unique_ptr<ToastStack> m_toasts;
 };
 
 } // namespace FeatherOS::UI

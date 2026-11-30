@@ -95,6 +95,9 @@ public:
     const Theme& GetTheme() const;
     void SetTheme(const Theme& theme);
     void InvalidateAll();
+    // A transparent root clears what it paints to 0 instead of filling it with the theme's
+    // `surface`, for a popup over a premultiplied surface.
+    void SetTransparent(bool transparent);
     bool ReduceMotion() const;
     void SetReduceMotion(bool reduce);
     // The size of text as a share of the type roles' sizes, in thousandths: 1000 is 100%. Nothing
@@ -178,7 +181,9 @@ private:
                      Graphics::Surface& surface, const PaintContext& context);
     void PaintTree(Widget& top, const Graphics::Rectangle& area, Graphics::Surface& surface,
                    const PaintContext& context);
-    void PaintRing(const Graphics::Rectangle& area, Graphics::Surface& surface,
+    void PaintLayer(Widget& top, const Graphics::Rectangle& area, Graphics::Surface& surface,
+                    const PaintContext& context, bool with_ring);
+    void PaintRing(Graphics::Canvas& canvas, const Graphics::Rectangle& area,
                    const PaintContext& context);
     // The ring's rectangle cut by the ancestors' clips and the root; false when there is none.
     bool RingRectangle(Graphics::Rectangle* ring, Graphics::Rectangle* clipped) const;
@@ -212,6 +217,7 @@ private:
     bool m_settle_pending;
     bool m_abort;
     bool m_reduce_motion;
+    bool m_transparent;
     int32_t m_text_scale = 1000;
     std::vector<Widget*> m_hover;
     Widget* m_capture;

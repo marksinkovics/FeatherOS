@@ -97,7 +97,8 @@ int32_t BorderFor(const Theme& theme)
 } // namespace
 
 ListView::ListView(Window& window)
-    : m_window(window), m_selected(None), m_text_width(0), m_width_known(true), m_search_timer(0)
+    : m_window(window), m_selected(None), m_hover(None), m_text_width(0), m_width_known(true),
+      m_search_timer(0)
 {
     SetRole(Role::List);
 }
@@ -129,6 +130,7 @@ void ListView::RemoveItem(size_t index)
     }
     m_items.erase(m_items.begin() + static_cast<std::ptrdiff_t>(index));
     m_keys.Remove(index);
+    m_hover = None;
     m_width_known = false;
     if (m_items.empty())
     {
@@ -161,6 +163,7 @@ void ListView::Clear()
     m_items.clear();
     m_keys.Clear();
     m_selected = None;
+    m_hover = None;
     m_width_known = false;
     EndSearch();
     FocusableChanged();
@@ -391,17 +394,47 @@ void ListView::Activate(size_t index)
     }
 }
 
+size_t ListView::RowUnder(Point position) const
+{
+    const Rectangle first = RowRectangle(0);
+    return position.x >= first.x && position.x < first.x + first.width ? RowAt(position.y) : None;
+}
+
+void ListView::SetHover(size_t row)
+{
+    if (row == m_hover)
+    {
+        return;
+    }
+    if (m_hover != None)
+    {
+        Invalidate(RowRectangle(m_hover));
+    }
+    m_hover = row;
+    if (m_hover != None)
+    {
+        Invalidate(RowRectangle(m_hover));
+    }
+}
+
 bool ListView::OnPointer(const PointerEvent& event)
 {
+    if (event.kind == PointerKind::Enter || event.kind == PointerKind::Move)
+    {
+        SetHover(RowUnder(event.position));
+        return false;
+    }
+    if (event.kind == PointerKind::Leave)
+    {
+        SetHover(None);
+        return false;
+    }
     if (event.kind != PointerKind::Press || event.button != Button::Left)
     {
         return false;
     }
     EndSearch();
-    const Rectangle first = RowRectangle(0);
-    const size_t row = event.position.x >= first.x && event.position.x < first.x + first.width
-                           ? RowAt(event.position.y)
-                           : None;
+    const size_t row = RowUnder(event.position);
     if (row == None)
     {
         return true;
@@ -560,7 +593,8 @@ void ListView::PaintList(Graphics::Canvas& canvas, const Theme& theme)
         for (int64_t index = first; index <= last; ++index)
         {
             const Item& item = m_items[static_cast<size_t>(index)];
-            const bool selected = static_cast<size_t>(index) == m_selected;
+            const bool selected =
+                static_cast<size_t>(index) == m_selected || static_cast<size_t>(index) == m_hover;
             const Rectangle row = RowRectangle(static_cast<size_t>(index));
             if (selected)
             {

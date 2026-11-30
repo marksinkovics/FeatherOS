@@ -252,8 +252,13 @@ private:
         {
             color = theme.accent;
         }
-        const Rectangle pill = m_vertical ? Rectangle{inset, thumb.position, width, thumb.length}
-                                          : Rectangle{thumb.position, inset, thumb.length, width};
+        // The prototype's thumb is a transparent border round the pill, so the pill stops short of
+        // the thumb's ends by as much as it is inset from the track's sides.
+        const int32_t end = thumb.length > 2 * inset + width ? inset : 0;
+        const int32_t along = thumb.position + end;
+        const int32_t length = thumb.length - 2 * end;
+        const Rectangle pill = m_vertical ? Rectangle{inset, along, width, length}
+                                          : Rectangle{along, inset, length, width};
         canvas.FillRoundedRectangle(pill, width / 2, color);
     }
 

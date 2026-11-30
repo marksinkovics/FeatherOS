@@ -25,7 +25,7 @@ Approved by the owner on 2026-11-28. An item starts when the items it needs are 
 | 5 | Second | M41 A1 to A4 | `feat/toolkit` | 3 | `m41.md` | done |
 | – | Main | M39 D1's four decisions by the rules of M39 section 8, written up in `docs/plans/m39-decisions.md` for the owner to revisit (owner, 2026-11-29: no stop). Run-time resolution without a need from the frame times is decided after it | – | 4 | – | – |
 | 6 | Third | M40 | `feat/window-management` | A1a to A1c: 5; A1d on: 4 (B3 to C2), and item 7's A5a and A5b merged before A1d | `m40.md` | running (A1d) |
-| 7 | Second | M41 A5 and A6 | `feat/toolkit-elements` (A5a, A5b: `feat/toolkit-windows`) | 4 (B3 to C2), 5; A5a and A5b are merged by themselves first | `m41.md` | running (A5c); A5a and A5b merged |
+| 7 | Second | M41 A5 and A6 | `feat/toolkit-elements` (A5a, A5b: `feat/toolkit-windows`) | 4 (B3 to C2), 5; A5a and A5b are merged by themselves first | `m41.md` | done |
 | 8 | Main | M42 | `feat/desktop-shell` | 6, 7 | to write, with `M42.md` | waiting |
 | 9 | Second | M38 | `feat/boot-splash` | A1a, A1b, A3a: 3; A3b on: 4 (B3 to C2) | `m38.md` | running (A3c) |
 | 10 | Second | M46 A, if the owner said yes | `feat/virtio-gpu` | 3, 4, the decisions | to write | conditional |
@@ -50,7 +50,7 @@ M44 and later are queued when M43 is near its end.
 | M39 B3 to D1, server, clients, measurement | done | done | running |
 | M40, window management | done | done | waiting: M39 |
 | M41 A1 to A4, toolkit | done | done | done, on `feat/gui` |
-| M41 A5, A6 | done | done | waiting: M39 |
+| M41 A5, A6 | done | done | done, on `feat/gui` |
 | M42, desktop shell | – | – | waiting: M40, M41 |
 | M43, session | – | – | waiting: M42, M38 (A1 is independent) |
 | M44, core apps | – | – | waiting: M41, M42 (D1 is independent) |
@@ -96,6 +96,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 
 ## Log
 
+- 2026-11-30: M41 complete (A5c to A6b; the owner: the gallery "looks alright") and merged into `feat/gui` after a matrix of 124 of 124. K3 measured (x86-64 Debug 105 and 116 frames to 195 and 194; AArch64 lower, not explained); M38 A4c done.
 - 2026-11-30: the text groundwork (X1 and Y1) merged into `feat/gui` after a matrix of 120 of 120; M41 A6a (the gallery) was built on the merge and is on `feat/toolkit-elements`.
 - 2026-11-30: M42 designed and planned (`M42.md`, `m42.md`); the owner's answers: only real apps in the dock before M44; apps end with a compositor restart for now, kept in `docs/deferred.md`; any program may notify and open windows behind. A1a and A1b start before M40 is done.
 - 2026-11-30: the owner chose setuid over the `elevate` broker (question 2 of `docs/design/security.md`): not to build something that would be replaced soon. The design is being revised for it; the rights work (S1 to S3, S6) stays before M43.

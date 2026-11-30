@@ -4,7 +4,7 @@ from smoke.cases.shell.part import Part
 # time; the pty run is a program on a pseudo-terminal, which has no screen.
 # fbdemo's pattern is checked by GRAPHICS_TEST; here only its help and the
 # same refusal; fontview and uicard likewise (PIXELS_TEST draws uicard's
-# pages).
+# pages); elements needs the compositor, so only its help and a bad option.
 FRAMEBUFFER_INPUT = (
     b"fbtest\n",
     b'script -q -c "fbtest pty" /tmp/fbpty.txt\n',
@@ -17,6 +17,8 @@ FRAMEBUFFER_INPUT = (
     b"uicard -h\n",
     b"uicard --page 9\n",
     b'script -q -c "uicard" /tmp/uicard.txt\n',
+    b"elements -h\n",
+    b"elements --bogus\n",
     b"echo after fbtest | upper\n",
 )
 EXPECTED_FRAMEBUFFER_OUTPUT = (
@@ -34,6 +36,8 @@ EXPECTED_FRAMEBUFFER_OUTPUT = (
     "draws page N (1 to 4, default 1) of the",
     "usage: uicard [--page N] [--theme id] [--accent id]",
     "uicard: FB_ACQUIRE: Not a terminal",
+    "closing ends the program.",
+    "usage: elements [--still] [--log]",
     "\nAFTER FBTEST",
 )
 

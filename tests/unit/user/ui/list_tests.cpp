@@ -302,16 +302,37 @@ TEST_CASE("ui list look: the box, the selected row and the text from the tokens,
     }
 }
 
-TEST_CASE("ui list hover changes nothing", "[ui]")
+TEST_CASE("ui list hover highlights the row under the pointer as the selection is", "[ui]")
 {
-    Rig rig;
-    rig.Fill();
-    const std::vector<uint32_t> before = rig.driver.Pixels();
-    const Rectangle row = rig.Row(2);
-    rig.driver.Enter(row.x + 20, row.y + 12);
-    rig.driver.Move(row.x + 20, row.y + 12);
-    rig.driver.Settle();
-    CHECK(rig.driver.Pixels() == before);
+    for (uint32_t index = 0; index < UI::ThemeCount; ++index)
+    {
+        Rig rig(static_cast<UI::ThemeId>(index));
+        rig.Fill();
+        rig.view->SetSelected(0);
+        rig.driver.Settle();
+        const UI::Theme& theme = rig.theme;
+        const Rectangle row = rig.Row(2);
+        const Rectangle middle = rig.Row(1);
+        const std::vector<uint32_t> before = rig.driver.Pixels();
+        CHECK(rig.Pixel(row.x + 4, row.y + 12) == Rgb(theme.sunken));
+        rig.driver.Enter(row.x + 20, row.y + 12);
+        rig.driver.Move(row.x + 20, row.y + 12);
+        rig.driver.Settle();
+        CHECK(rig.Pixel(row.x + row.width / 2, row.y + 12) != Rgb(theme.sunken));
+        CHECK(rig.Pixel(row.x + 4, row.y + 12) == Rgb(theme.accent));
+        // The selection stays, a row between is untouched, and nothing is selected by it.
+        CHECK(rig.Pixel(rig.Row(0).x + 4, rig.Row(0).y + 12) == Rgb(theme.accent));
+        CHECK(rig.Pixel(middle.x + 4, middle.y + 12) == Rgb(theme.sunken));
+        CHECK(rig.view->Selected() == 0);
+        // Moving to another row moves it; leaving the list ends it.
+        rig.driver.Move(middle.x + 20, middle.y + 12);
+        rig.driver.Settle();
+        CHECK(rig.Pixel(middle.x + 4, middle.y + 12) == Rgb(theme.accent));
+        CHECK(rig.Pixel(row.x + 4, row.y + 12) == Rgb(theme.sunken));
+        rig.driver.Leave();
+        rig.driver.Settle();
+        CHECK(rig.driver.Pixels() == before);
+    }
 }
 
 TEST_CASE("ui list rows carry a 14 px glyph before the text, in the text's colour", "[ui]")
@@ -1131,7 +1152,7 @@ namespace
 
 // The pins are in the order of UI::ThemeId: Dusk, Airy, Ink, Paper, Ember, Terracotta,
 // ContrastDark, ContrastLight.
-constexpr uint32_t ListPins[UI::ThemeCount] = {0xc52b0c42, 0x647ab11a, 0x19fc2800, 0xc59699a9, 0x9cf54b05, 0xbaef4017, 0xb9bbe43b, 0x3ef3c9ec};
+constexpr uint32_t ListPins[UI::ThemeCount] = {0x3fc575aa, 0x64b7c0ca, 0x8f5b8950, 0x60282e49, 0x78961f15, 0x87282d9f, 0xf651cadb, 0x84b7354c};
 
 struct ListState
 {

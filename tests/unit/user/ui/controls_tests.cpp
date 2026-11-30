@@ -3121,17 +3121,24 @@ TEST_CASE("ui progress look: a 6 px line track and the accent fill in thousandth
             test.rig.driver.Settle();
             const int32_t fill = static_cast<int32_t>((int64_t{width} * value + 500) / 1000);
             INFO("value " << value << " fill " << fill);
-            // The ends are rounded, so the columns within 3 of them are not checked.
+            // The ends are rounded, the fill's as well as the track's: the columns within 3 of
+            // either are not checked.
             for (int32_t x = 3; x < width - 3; ++x)
             {
+                if (x >= fill - 3 && x < fill + 3)
+                {
+                    continue;
+                }
                 CHECK(test.At(x, 3) == Rgb(x < fill ? theme.accent : theme.line));
                 CHECK(test.At(x, 5) == Rgb(x < fill ? theme.accent : theme.line));
             }
             if (fill > 8 && fill < width - 8)
             {
-                // The fill's right end is cut straight: its top row reaches the edge.
-                CHECK(test.At(fill - 1, 0) == Rgb(theme.accent));
-                CHECK(test.At(fill, 0) == Rgb(theme.line));
+                // The fill is a pill of its own, as in the prototype: its corner is the track's.
+                CHECK(test.At(fill - 1, 0) != Rgb(theme.accent));
+                CHECK(test.At(fill - 1, 5) != Rgb(theme.accent));
+                CHECK(test.At(fill - 4, 3) == Rgb(theme.accent));
+                CHECK(test.At(fill + 1, 3) == Rgb(theme.line));
             }
         }
         // Full: both ends rounded as the track is.
@@ -3413,7 +3420,7 @@ constexpr uint32_t RadioPins[UI::ThemeCount] = {0xf14f7d0c, 0x88a5603f, 0x0a525d
 constexpr uint32_t SwitchPins[UI::ThemeCount] = {0x2dbb6fca, 0x1f835cff, 0xc85a2ff0, 0xd09d5916, 0xd253baf3, 0x2f6d23c4, 0x2831414c, 0xd1e38b80};
 constexpr uint32_t SegmentedPins[UI::ThemeCount] = {0xe325e236, 0x87e40ace, 0x4b74fdea, 0x734563e3, 0x7b0c6a93, 0x37f001c7, 0xe9665e62, 0x4ddff6b3};
 constexpr uint32_t SliderPins[UI::ThemeCount] = {0x40a6d831, 0x445cef11, 0x3d61c3c9, 0xf46f4dc1, 0xeba41331, 0xedc08ba5, 0xfc90e305, 0x67f92a3d};
-constexpr uint32_t ProgressPins[UI::ThemeCount] = {0xb2088be1, 0xf75becc5, 0x4e03dcb9, 0xfa8cbc91, 0xab2bd83d, 0xb4b48b4d, 0x493aba09, 0xebc13e45};
+constexpr uint32_t ProgressPins[UI::ThemeCount] = {0x7aad7cb9, 0xe89b2105, 0xd6b2716d, 0xc383782d, 0x06fe3eb1, 0x58b2e70d, 0x543600f1, 0x9ffbf18d};
 
 // A cell with one control in the column's corner; `state` puts it into the state to be pictured,
 // after the layout, and may move the clock.

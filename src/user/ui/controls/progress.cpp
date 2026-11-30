@@ -153,15 +153,17 @@ void ProgressBar::PaintBar(Graphics::Canvas& canvas, const Theme& theme, uint64_
     {
         right = (width * m_value + Full / 2) / Full;
     }
-    if (right <= left || right <= 0 || left >= width || !canvas.Save())
+    if (right <= left || right <= 0 || left >= width)
     {
         return;
     }
+    // The fill is a pill of its own, as in the prototype; where it meets the bar's end it shares
+    // the bar's cap.
     const int64_t from = std::max<int64_t>(left, 0);
-    canvas.ClipTo({static_cast<int32_t>(from), 0,
-                   static_cast<int32_t>(std::min(right, width) - from), Height});
-    canvas.FillRoundedRectangle(bar, Height / 2, theme.accent);
-    canvas.Restore();
+    const int64_t to = std::min(right, width);
+    canvas.FillRoundedRectangle(
+        {static_cast<int32_t>(from), 0, static_cast<int32_t>(to - from), Height}, Height / 2,
+        theme.accent);
 }
 
 } // namespace FeatherOS::UI

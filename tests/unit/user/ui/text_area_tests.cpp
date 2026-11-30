@@ -1467,7 +1467,7 @@ std::vector<UITest::SheetCell> AreaCells()
     };
 }
 
-constexpr uint32_t AreaPins[UI::ThemeCount] = {0xa7856026, 0x5da2961d, 0x982c1344, 0xba8c6588, 0x383fa763, 0xc22fa46b, 0x610a7cfc, 0x0d754368};
+constexpr uint32_t AreaPins[UI::ThemeCount] = {0x313429ae, 0xc1c3cf15, 0x45ac9884, 0xe89bbdf0, 0x295bf7a3, 0x431fe07b, 0x9bd418dc, 0x66ff3c08};
 
 } // namespace
 

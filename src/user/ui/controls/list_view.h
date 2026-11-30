@@ -22,7 +22,7 @@ class Window;
 
 // A single column of rows in a 1 px `line` box, `sunken`, radius 4 (design 1.6). Rows are 24 high
 // with the radius and the 0 8 padding of a menu row; the selected one is `accent` with `on_accent`
-// for its text and glyph. Nothing else is highlighted.
+// for its text and glyph; so is the row under the pointer, as in the prototype.
 //
 // The list is one widget that paints only the rows inside its clip, so it has no child per row,
 // its height is the row count times 24 and scrolling it (inside a ScrollView) costs the visible
@@ -105,6 +105,8 @@ private:
     };
 
     void PaintList(Graphics::Canvas& canvas, const Theme& theme);
+    size_t RowUnder(Point position) const;
+    void SetHover(size_t row);
     void Choose(size_t index);
     void Activate(size_t index);
     void Select(size_t index);
@@ -118,6 +120,7 @@ private:
     std::vector<Item> m_items;
     ItemKeys m_keys;
     size_t m_selected;
+    size_t m_hover;
     int64_t m_text_width;
     bool m_width_known;
     std::vector<char32_t> m_search;

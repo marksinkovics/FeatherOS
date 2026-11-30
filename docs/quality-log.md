@@ -190,3 +190,8 @@ One row per committed step (used by the global `autopilot` skill since 2026-11-2
 | text-X1a | X1a the text library | ui-text-accessibility.md | sonnet (high) | 0 | 6/6 | | 5.1M wtok: agents sonnet 5.1M; coord - |
 | text-X1b | X1b controls on the text library | ui-text-accessibility.md | sonnet (high) | 0 | 2/2 | | 5.6M wtok: agents sonnet 5.6M; coord - |
 | text-Y1 | Y1a and Y1b semantic tree | ui-text-accessibility.md | sonnet (high) | 0 | 3/3 | | 5.9M wtok: agents sonnet 5.9M; coord - |
+| m41b-A5c | M41 A5c WindowHost, Application, elements | M41.md | sonnet (high) | 0 | 2/2 (T17) | | 6.1M wtok: agents sonnet 6.1M; coord - |
+| m41b-A5d | M41 A5d menus and tooltips | M41.md | sonnet (high) | 1 | 11/13 | | 7.9M wtok: agents sonnet 7.9M; coord - |
+| m41b-A5e | M41 A5e dialogs, alerts, toasts | M41.md | sonnet (high) | 0 | 1/1 (T19) | | 3.9M wtok: agents sonnet 3.9M; coord - |
+| m41b-A6a | M41 A6a the gallery | M41.md | sonnet (high) | 0 | 6/6 | | 7.7M wtok: agents sonnet 7.7M; coord - |
+| m41b-A6b | M41 A6b measurements, docs, review page | M41.md | sonnet | 0 | - | `SHELL` expectation stale after the help was rewrapped, found by the final matrix | 983.8k wtok: agents sonnet 983.8k; coord - |

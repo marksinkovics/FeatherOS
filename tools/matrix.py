@@ -38,6 +38,7 @@ TOGGLES = (
     "PIXELS_TEST",
     "COMPOSITOR_TEST",
     "COMPOSITOR_HOSTILE_TEST",
+    "ELEMENTS_TEST",
     "SCREEN_SIZE_TEST",
     "PCI_TEST",
     "USB_TEST",
@@ -67,6 +68,7 @@ WEIGHTS = {
     "PIXELS_TEST": 2,
     "COMPOSITOR_TEST": 3,
     "COMPOSITOR_HOSTILE_TEST": 4,
+    "ELEMENTS_TEST": 3,
     "SCREEN_SIZE_TEST": 1,
     "IPC_TEST": 2,
 }
@@ -262,6 +264,11 @@ CASES = [
     *Both(118, "shutdown_race", POWER_TEST="race"),
     # The compositor against clients that misbehave on purpose (M39 T14).
     *Both(120, "compositor_hostile", COMPOSITOR_HOSTILE_TEST=ON),
+    # The toolkit's elements window under the compositor against guirender
+    # elements (M41 T20).
+    *Both(150, "elements", ELEMENTS_TEST=ON),
+    # The same at 1920x1080 (M41 T23).
+    *Both(170, "elements_1080p", ELEMENTS_TEST=ON, SCREEN="1920x1080"),
 ]
 
 
