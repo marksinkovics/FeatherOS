@@ -112,7 +112,14 @@ add_library(featheros_user_support STATIC
     raw_terminal.cpp
     tcp_client.cpp
     wintest_hostile.cpp
+    text/face.cpp
+    text/flow.cpp
     text/font_data.cpp
+    text/foreign.cpp
+    text/layout.cpp
+    text/lines.cpp
+    text/segment.cpp
+    text/shape.cpp
     text/utf8.cpp
     text_tools.cpp
     ui/animation.cpp
@@ -135,11 +142,14 @@ add_library(featheros_user_support STATIC
     ui/controls/toggle.cpp
     ui/fade.cpp
     ui/fonts.cpp
+    ui/host.cpp
     ui/keymap.cpp
     ui/layout.cpp
     ui/offscreen_host.cpp
     ui/root.cpp
+    ui/semantic.cpp
     ui/text_buffer.cpp
+    ui/text_cache.cpp
     ui/timer.cpp
     ui/tokens.cpp
     ui/widget.cpp

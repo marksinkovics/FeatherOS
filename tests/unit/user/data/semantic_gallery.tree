@@ -1,0 +1,41 @@
+Window "Gallery" {Enabled,Visible}
+  Label "Heading" {Enabled,Visible}
+  Button "OK" {Enabled,Visible,Focusable}
+  CheckBox "Remember" {Enabled,Visible,Focusable}
+  RadioGroup "Speed" {Enabled,Visible}
+    RadioButton "Fast" {Enabled,Visible,Focusable}
+    RadioButton "Slow" {Enabled,Visible}
+  Switch "Wi-Fi" {Enabled,Visible,Focusable}
+  Slider "Volume" =40 {Enabled,Visible,Focusable}
+  ProgressBar "Progress" =250 {Enabled,Visible}
+  TextField "Name" ="Ada" {Enabled,Visible,Focusable}
+  TextField "Search" {Enabled,Visible,Focusable}
+  TextField "Password" {Enabled,Visible,Focusable,Protected}
+  TextArea "Notes" {Enabled,Visible,Focusable,Multiline}
+  List "Files" {Enabled,Visible,Focusable}
+    ListItem "home" {Enabled,Visible}
+    ListItem "system" {Enabled,Visible}
+    ListItem "notes.txt" {Enabled,Visible}
+  Table "Tasks" {Enabled,Visible,Focusable}
+    ColumnHeader "Name" {Enabled,Visible}
+    ColumnHeader "Size" {Enabled,Visible}
+    Row "beta" {Enabled,Visible}
+      Cell "beta" {Enabled,Visible}
+      Cell "20" {Enabled,Visible}
+    Row "alpha" {Enabled,Visible}
+      Cell "alpha" {Enabled,Visible}
+      Cell "100" {Enabled,Visible}
+    Row "gamma" {Enabled,Visible}
+      Cell "gamma" {Enabled,Visible}
+      Cell "3" {Enabled,Visible}
+  TabList "Views" ="One" {Enabled,Visible,Focusable}
+    Tab "One" {Enabled,Visible,Selected}
+    Tab "Two" {Enabled,Visible}
+  SegmentedControl "Mode" {Enabled,Visible,Focusable}
+    Button "A" {Enabled,Visible}
+    Button "B" {Enabled,Visible}
+  IconGrid "Apps" {Enabled,Visible,Focusable}
+    ListItem "Files" {Enabled,Visible}
+    ListItem "Notes" {Enabled,Visible}
+  ScrollView "Scroller" {Enabled,Visible}
+    Label "Inside" {Enabled,Visible}

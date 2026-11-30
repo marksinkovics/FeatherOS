@@ -2,6 +2,8 @@
 #define FEATHEROS_USER_UI_CONTROLS_LIST_VIEW_H
 
 #include "../glyph_ids.h"
+#include "../semantic.h"
+#include "../text_cache.h"
 #include "../widget.h"
 
 #include <stddef.h>
@@ -70,6 +72,11 @@ public:
     // Called with the index on Enter and on a double click.
     void SetOnActivated(std::function<void(size_t)> callback);
 
+    // The key of the row at `index`, kept through removals of other rows; 0 past the last. A key is
+    // never given to another row. IndexOf is None for a key no row has.
+    uint32_t KeyAt(size_t index) const;
+    size_t IndexOf(uint32_t key) const;
+
     // The row's rectangle in the list's coordinates (full width less the inset).
     Rectangle RowRectangle(size_t index) const;
     // The row under a y in the list's coordinates, None between rows' ends and below the last.
@@ -84,6 +91,11 @@ public:
     bool OnKey(const KeyEvent& event) override;
     bool OnText(char32_t code_point) override;
     void OnFocus(bool focused) override;
+    // The list's node lists the rows that show and the selected one; a row's sub is its key.
+    bool Describe(uint32_t sub, SemanticNode* node) const override;
+    size_t SemanticChildren(uint32_t sub, size_t first, NodeId* out, size_t capacity,
+                            size_t* total) const override;
+    bool Perform(uint32_t sub, Action action, int32_t value, std::string_view text) override;
 
 private:
     struct Item
@@ -102,7 +114,9 @@ private:
     void EndSearch();
 
     Window& m_window;
+    mutable TextCache m_cache;
     std::vector<Item> m_items;
+    ItemKeys m_keys;
     size_t m_selected;
     int64_t m_text_width;
     bool m_width_known;

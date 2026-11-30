@@ -2,9 +2,12 @@
 #define FEATHEROS_USER_UI_WIDGET_H
 
 #include "../graphics/canvas.h"
+#include "../text/style.h"
 #include "event.h"
 #include "geometry.h"
 #include "pointer_ids.h"
+#include "semantic.h"
+#include "text_input.h"
 #include "tokens.h"
 
 #include <stddef.h>
@@ -13,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace FeatherOS::UI
@@ -102,6 +106,10 @@ public:
     bool Focused() const;
     // True while the root's window wants reduced motion.
     bool ReduceMotion() const;
+    // The root's text scale in thousandths, 1000 without a root.
+    int32_t TextScale() const;
+    // The style of a type role at that scale.
+    Text::Style TextStyle(TypeRole role) const;
 
     // In the parent's coordinates, like Bounds: where a pointer finds the widget, cut by every
     // ancestor's HitBounds. A row may grow it past its picture.
@@ -120,6 +128,16 @@ public:
     virtual bool OnPointer(const PointerEvent& event);
     virtual bool OnKey(const KeyEvent& event);
     virtual bool OnText(char32_t code_point);
+    // Text an input method made final, as one string; true takes it. Nothing by default.
+    virtual bool OnCommit(std::string_view text);
+    // The input method's uncommitted text (design 1.11); true takes it. Nothing by default.
+    virtual bool OnPreedit(const Preedit& preedit);
+    // The input method's composition ended without a commit: a widget that shows a preedit makes it
+    // text as it stands.
+    virtual void OnPreeditEnd();
+    // True when this widget takes typed text from an input method, with its purpose and its caret
+    // in its own coordinates. False by default.
+    virtual bool TextInput(TextInputInfo* info) const;
     virtual void OnFocus(bool focused);
     // Called once per frame after Animate(), with the frame's time; true asks for another frame.
     virtual bool OnAnimate(uint64_t now_ms);
@@ -132,6 +150,31 @@ public:
     void SetLabel(std::string label);
     // The first widget below this one (itself included), in tree order, with the role and label.
     Widget* Find(Role role, const std::string& label);
+
+    // Never 0 and never given to another widget of the process (design 2.2). A removed widget's id
+    // names nothing.
+    uint32_t Id() const;
+    // Fills the node of this widget (sub 0) or of one of its items; false for a sub that names
+    // nothing. The default gives the role, the label, the flags every widget has and the bounds.
+    virtual bool Describe(uint32_t sub, SemanticNode* node) const;
+    // The children of the node `sub` as a reader sees them, from `first`, at most `capacity` of
+    // them into `out`; `total` is how many there are. The default lists the visible child widgets.
+    virtual size_t SemanticChildren(uint32_t sub, size_t first, NodeId* out, size_t capacity,
+                                    size_t* total) const;
+    // A reader's action on the node: the effect of its keyboard path. The caller has checked that
+    // the node is active and lists the action (PerformAction). The default only knows ShowMenu.
+    virtual bool Perform(uint32_t sub, Action action, int32_t value, std::string_view text);
+    // The user asked for this widget's menu: a right click (`point` in its coordinates) or
+    // Shift+F10 and the Menu key (`from_keyboard`, at ContextPoint). The default hands it to the
+    // parent, so a container can answer for what has no menu of its own.
+    virtual void OnContextMenu(Point point, bool from_keyboard);
+    // Where a menu asked for from the keyboard opens, in this widget's coordinates: its caret or
+    // its centre.
+    virtual Point ContextPoint() const;
+    // A widget that is no node of its own: a reader sees its children in its place.
+    virtual bool SemanticTransparent() const;
+    // The nearest ancestor that is a node.
+    const Widget* SemanticParent() const;
 
     // The pointer's shape over the widget; unset, the parent's.
     std::optional<PointerId> PointerShape() const;
@@ -148,6 +191,24 @@ public:
     // A scrolling widget moves its content so that `area`, in its own coordinates, is inside its
     // viewport. Nothing by default.
     virtual void OnReveal(const Rectangle& area);
+
+protected:
+    // Tells the window's listener that this node changed, and does nothing when none listens. Takes
+    // no string, so a call costs a test of one flag (design I21).
+    void Notify(SemanticEvent event, uint32_t sub = 0);
+    // Notify for this widget and everything below it.
+    void NotifySubtree(SemanticEvent event);
+    // `mask` for an active widget, none for one that cannot act.
+    uint32_t AllowedActions(uint32_t mask) const;
+    // The node of one item of this widget: its flags, `area` (in this widget's coordinates) as its
+    // rectangle, Clipped when no part of it shows, and the actions of an item, `mask` and Reveal.
+    bool DescribeItem(SemanticNode* node, uint32_t sub, NodeId parent, Role role,
+                      std::string_view name, const Rectangle& area, uint32_t mask) const;
+    // Writes `nodes` as SemanticChildren answers: from `first`, at most `capacity`.
+    static size_t SliceNodes(const std::vector<NodeId>& nodes, size_t first, NodeId* out,
+                             size_t capacity, size_t* total);
+    // Fills what every node has; Describe overrides start from it.
+    bool DescribeWidget(SemanticNode* node) const;
 
 private:
     friend class Root;
@@ -177,6 +238,7 @@ private:
     Role m_role;
     std::string m_label;
     std::optional<PointerId> m_pointer;
+    uint32_t m_id;
 };
 
 } // namespace FeatherOS::UI

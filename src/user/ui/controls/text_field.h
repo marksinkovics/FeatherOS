@@ -2,6 +2,7 @@
 #define FEATHEROS_USER_UI_CONTROLS_TEXT_FIELD_H
 
 #include "../text_buffer.h"
+#include "../text_cache.h"
 #include "../widget.h"
 
 #include <stddef.h>
@@ -20,6 +21,12 @@ class Window;
 // message goes below it and makes the widget taller. The text scrolls sideways to keep the caret
 // in view. It needs the window that holds it for the caret's blink and the drag's scrolling; the
 // timers belong to the field, so they leave with it.
+//
+// A protected field (SetProtected, for passwords) draws one bullet, U+2022, for every character and
+// keeps its text from everything that reads it: Copy and Cut do nothing, a word move goes to the
+// start or the end, a double click selects all, an input method is not offered the field
+// (TextInput is false) and a reader sees an empty value, the Protected state and counts in
+// characters instead of bytes. Paste and typing work as in any field.
 //
 // The callbacks run last in the handler that caused them and may remove the field. Setting the
 // text from the program calls neither.
@@ -53,6 +60,8 @@ public:
     void SetError(std::string_view message);
     bool ReadOnly() const;
     void SetReadOnly(bool read_only);
+    bool Protected() const;
+    void SetProtected(bool protect);
     void SetPreferredWidth(int32_t width);
 
     void SetOnChanged(std::function<void()> callback);
@@ -76,7 +85,17 @@ public:
     bool OnPointer(const PointerEvent& event) override;
     bool OnKey(const KeyEvent& event) override;
     bool OnText(char32_t code_point) override;
+    bool OnCommit(std::string_view text) override;
+    bool OnPreedit(const Preedit& preedit) override;
+    void OnPreeditEnd() override;
+    bool TextInput(TextInputInfo* info) const override;
     void OnFocus(bool focused) override;
+    // A reader sees the label, else the placeholder, as the name, and the error as the description.
+    bool Describe(uint32_t sub, SemanticNode* node) const override;
+    // SetText replaces the text and SetSelection takes the caret in `value` and the anchor, when
+    // not the caret, as decimal digits in `text`; both count characters in a protected field.
+    bool Perform(uint32_t sub, Action action, int32_t value, std::string_view text) override;
+    Point ContextPoint() const override;
 
 private:
     struct Geometry
@@ -91,8 +110,20 @@ private:
     static int32_t BorderFor(const Theme& theme);
     int32_t CurrentBorder() const;
     Geometry GeometryFor(int32_t border) const;
-    int32_t PrefixWidth(size_t offset) const;
+    // The text the layout shows: the display text, or its bullets.
+    const std::string& Shown() const;
+    // Offsets of the display text and of Shown() for each other.
+    size_t ToShown(size_t display_offset) const;
+    size_t FromShown(size_t shown_offset) const;
+    bool ReplaceText(std::string_view text);
+    void NoteComposing();
+    // The display text laid out with the buffer's decorations.
+    const Text::Layout& Laid() const;
+    // The pen at an offset of the display text.
+    int32_t PenAt(size_t display_offset) const;
+    // The display offset nearest to x, in the text's own coordinates.
     size_t OffsetAt(int32_t x) const;
+    bool HandleKey(const KeyEvent& event, bool committed);
     bool UpdateScroll(int32_t border);
     void InvalidateInside();
     void InvalidateCaret();
@@ -106,9 +137,14 @@ private:
 
     Window& m_window;
     TextBuffer m_buffer;
+    mutable TextCache m_cache;
+    mutable TextCache m_notes;
     std::string m_placeholder;
     std::string m_error;
     bool m_read_only;
+    bool m_protected = false;
+    bool m_notified_composing = false;
+    mutable std::string m_bullets;
     int32_t m_preferred_width;
     int32_t m_scroll;
     bool m_caret_lit;

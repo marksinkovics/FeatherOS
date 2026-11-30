@@ -81,8 +81,8 @@ bool Badge::StateAffectsPaint() const
 
 Size Badge::Measure(int32_t available_width)
 {
-    const int64_t width = static_cast<int64_t>(FontOf(TypeRole::Body).MeasureText(m_text.c_str())) +
-                          2 * (PaddingX + 1);
+    const int64_t width =
+        static_cast<int64_t>(m_cache.Width(m_text, TextStyle(TypeRole::Body))) + 2 * (PaddingX + 1);
     const int32_t wanted = Saturate(width);
     return {available_width == Unbounded ? wanted : std::min(wanted, available_width), Height};
 }
@@ -95,18 +95,21 @@ void Badge::Paint(Graphics::Canvas& canvas, const PaintContext& context)
 
 void Badge::PaintBadge(Graphics::Canvas& canvas, const Theme& theme)
 {
-    const Graphics::Font& font = FontOf(TypeRole::Body);
+    const Text::Style style = TextStyle(TypeRole::Body);
     const Graphics::Color color = ToneColor(theme, m_tone);
     const Rectangle box{0, 0, Bounds().width, Height};
     const int32_t left = PaddingX + 1;
-    const int32_t line = font.LineHeight();
-    canvas.DrawTextEllipsis(font,
-                            {left, (Height - line) / 2, std::max(0, box.width - 2 * left), line},
-                            m_text.c_str(), color);
+    const int32_t line = FontSetOf(style).LineHeight();
+    const int32_t width = std::max(0, box.width - 2 * left);
+    canvas.DrawLayout(m_cache.Line(m_text, style, width), {left, (Height - line) / 2, width, line},
+                      color);
     canvas.StrokeRoundedRectangle(box, Height / 2, 1, color);
 }
 
-Separator::Separator(Orientation orientation) : m_orientation(orientation) {}
+Separator::Separator(Orientation orientation) : m_orientation(orientation)
+{
+    SetRole(Role::Separator);
+}
 
 Separator::Orientation Separator::GetOrientation() const
 {
@@ -140,6 +143,7 @@ void Separator::Paint(Graphics::Canvas& canvas, const PaintContext& context)
 GlyphView::GlyphView(GlyphId glyph, int32_t size, Tone tone)
     : m_glyph(glyph), m_size(ClampSize(size)), m_tone(tone)
 {
+    SetRole(Role::Image);
 }
 
 GlyphId GlyphView::Glyph() const
@@ -206,6 +210,7 @@ void GlyphView::Paint(Graphics::Canvas& canvas, const PaintContext& context)
 AppTileView::AppTileView(AppId app, int32_t size, TileStyle style)
     : m_app(app), m_size(ClampSize(size)), m_style(style)
 {
+    SetRole(Role::Image);
 }
 
 AppId AppTileView::App() const

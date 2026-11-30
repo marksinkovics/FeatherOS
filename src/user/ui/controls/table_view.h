@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_USER_UI_CONTROLS_TABLE_VIEW_H
 #define FEATHEROS_USER_UI_CONTROLS_TABLE_VIEW_H
 
+#include "../text_cache.h"
 #include "../widget.h"
 #include "scroll_view.h"
 
@@ -41,6 +42,14 @@ namespace FeatherOS::UI
 // ends, Enter activates the selection; a double click activates the row under it. A press on a
 // row selects it. There is no type-ahead search (the list has one).
 //
+// Left and Right move a current column of the header (never past the first and the last; the
+// first press goes to the first or the last), underlined while the table has the focus, and Space
+// sorts by it as a click on its title does: a column that is not sorted ascending, the sorted
+// one reversed. A click on the table clears the current column. A reader sees the header's
+// titles, then the rows that show and the selected one, each row with its cells (the first 255
+// columns); the sub of a column header is its index plus 1, of a row its key shifted by 8 bits and
+// of a cell the row's with the index plus 1 added.
+//
 // The callbacks run last in the handler that caused them and may remove the table.
 class TableView : public Widget
 {
@@ -49,7 +58,8 @@ public:
     static constexpr int32_t CellPaddingY = 3;
     static constexpr int32_t HeaderPaddingY = 4;
     static constexpr int32_t DefaultVisibleRows = 6;
-    static constexpr size_t MaximumRows = 1 << 24;
+    // So that a row's key shifted by 8 bits is a 32-bit sub (design 2.2).
+    static constexpr size_t MaximumRows = (1 << 24) - 1;
     static constexpr size_t None = SIZE_MAX;
 
     enum class ColumnKind : uint8_t
@@ -94,6 +104,11 @@ public:
     bool SortAscending() const;
     // Out of range columns clear the sort. Never calls the callback.
     void SortBy(size_t column, bool ascending);
+    // The key of the row at `index` (0 past the last), kept through sorts and removals of other
+    // rows, and the index of a key (None for none).
+    uint32_t KeyAt(size_t index) const;
+    size_t IndexOf(uint32_t key) const;
+
     // Where a row is shown, and the row shown at a position (None past the last).
     size_t PositionOf(size_t row) const;
     size_t RowAtPosition(size_t position) const;
@@ -101,8 +116,9 @@ public:
     // The rows that show at the table's height, as Measure asks for; the layout may give more or
     // less.
     void SetVisibleRows(int32_t rows);
-    static int32_t RowHeight();
-    static int32_t HeaderHeight();
+    // `scale` is the root's text scale in thousandths.
+    static int32_t RowHeight(int32_t scale = 1000);
+    static int32_t HeaderHeight(int32_t scale = 1000);
     // The columns' widths at the viewport's width, summing to it.
     std::vector<int32_t> ColumnWidths() const;
     // The title's cell in the table's coordinates.
@@ -127,9 +143,14 @@ public:
     bool StateAffectsPaint() const override;
     bool OnPointer(const PointerEvent& event) override;
     bool OnKey(const KeyEvent& event) override;
+    bool Describe(uint32_t sub, SemanticNode* node) const override;
+    size_t SemanticChildren(uint32_t sub, size_t first, NodeId* out, size_t capacity,
+                            size_t* total) const override;
+    bool Perform(uint32_t sub, Action action, int32_t value, std::string_view text) override;
 
 private:
     class Body;
+    class RowScroller;
 
     struct Column
     {
@@ -154,12 +175,22 @@ private:
     void Activate(size_t row);
     void SetHover(size_t position);
     void HeaderPress(int32_t x);
+    // What a click on a title and Space on the current column do.
+    void SortByUser(size_t column);
+    void NotifyHeader(size_t column);
+    size_t CurrentHeaderColumn();
+    void MoveHeaderColumn(bool forward);
+    void ClearHeaderColumn();
+    void DrawCellText(Graphics::Canvas& canvas, const Text::Style& style, const Rectangle& area,
+                      const std::string& text, bool right, Graphics::Color color);
     void PaintHeader(Graphics::Canvas& canvas, const Theme& theme);
     void PaintRows(Graphics::Canvas& canvas, const Theme& theme, int32_t width);
     bool BodyPointer(const PointerEvent& event);
 
     std::vector<Column> m_columns;
     std::vector<Row> m_rows;
+    ItemKeys m_keys;
+    size_t m_header_column;
     size_t m_selected;
     size_t m_hover;
     size_t m_sort_column;
@@ -172,8 +203,9 @@ private:
     mutable bool m_widths_known;
     mutable std::vector<int64_t> m_natural;
 
+    mutable TextCache m_cache;
     uint64_t m_painted;
-    ScrollView* m_scroll;
+    RowScroller* m_scroll;
     Body* m_body;
     std::function<void(size_t)> m_on_changed;
     std::function<void(size_t)> m_on_activated;

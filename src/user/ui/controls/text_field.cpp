@@ -1,6 +1,5 @@
 #include "text_field.h"
 
-#include "../../text/utf8.h"
 #include "../clipboard.h"
 #include "../fade.h"
 #include "../fonts.h"
@@ -25,6 +24,40 @@ constexpr uint16_t KeyLeft = 105;
 constexpr uint16_t KeyRight = 106;
 constexpr uint16_t KeyEnd = 107;
 constexpr uint16_t KeyDelete = 111;
+
+constexpr const char Bullet[] = "\xE2\x80\xA2";
+constexpr size_t BulletSize = 3;
+
+bool IsLead(char byte)
+{
+    return (static_cast<unsigned char>(byte) & 0xC0U) != 0x80U;
+}
+
+// The characters of `text` before the byte offset `offset`, and the offset after that many.
+size_t CharactersBefore(const std::string& text, size_t offset)
+{
+    size_t count = 0;
+    for (size_t index = 0; index < std::min(offset, text.size()); ++index)
+    {
+        count += IsLead(text[index]) ? 1 : 0;
+    }
+    return count;
+}
+
+size_t OffsetAfter(const std::string& text, size_t characters)
+{
+    size_t index = 0;
+    while (characters > 0 && index < text.size())
+    {
+        ++index;
+        while (index < text.size() && !IsLead(text[index]))
+        {
+            ++index;
+        }
+        --characters;
+    }
+    return index;
+}
 
 Rectangle Inset(const Rectangle& rectangle, int32_t amount)
 {
@@ -53,7 +86,7 @@ const TextBuffer& TextField::Buffer() const
     return m_buffer;
 }
 
-bool TextField::SetText(std::string_view text)
+bool TextField::ReplaceText(std::string_view text)
 {
     if (!m_buffer.SetText(text))
     {
@@ -64,11 +97,23 @@ bool TextField::SetText(std::string_view text)
     return true;
 }
 
+bool TextField::SetText(std::string_view text)
+{
+    if (!ReplaceText(text))
+    {
+        return false;
+    }
+    Notify(SemanticEvent::Text);
+    NoteComposing();
+    return true;
+}
+
 void TextField::SelectAll()
 {
     m_buffer.SelectAll();
     UpdateScroll(CurrentBorder());
     InvalidateInside();
+    Notify(SemanticEvent::Caret);
 }
 
 void TextField::SetCaret(size_t offset, bool extend)
@@ -76,6 +121,16 @@ void TextField::SetCaret(size_t offset, bool extend)
     m_buffer.MoveTo(offset, extend);
     UpdateScroll(CurrentBorder());
     InvalidateInside();
+    Notify(SemanticEvent::Caret);
+}
+
+void TextField::NoteComposing()
+{
+    if (m_buffer.Composing() != m_notified_composing)
+    {
+        m_notified_composing = m_buffer.Composing();
+        Notify(SemanticEvent::State);
+    }
 }
 
 const std::string& TextField::Placeholder() const
@@ -89,6 +144,7 @@ void TextField::SetPlaceholder(std::string_view placeholder)
     {
         m_placeholder.assign(placeholder);
         InvalidateInside();
+        Notify(SemanticEvent::State);
     }
 }
 
@@ -104,6 +160,7 @@ void TextField::SetError(std::string_view message)
         m_error.assign(message);
         Invalidate();
         InvalidateLayout();
+        Notify(SemanticEvent::State);
     }
 }
 
@@ -114,7 +171,30 @@ bool TextField::ReadOnly() const
 
 void TextField::SetReadOnly(bool read_only)
 {
-    m_read_only = read_only;
+    if (m_read_only != read_only)
+    {
+        m_read_only = read_only;
+        Notify(SemanticEvent::State);
+    }
+}
+
+bool TextField::Protected() const
+{
+    return m_protected;
+}
+
+void TextField::SetProtected(bool protect)
+{
+    if (m_protected == protect)
+    {
+        return;
+    }
+    m_buffer.CommitPreedit();
+    m_protected = protect;
+    UpdateScroll(CurrentBorder());
+    InvalidateInside();
+    Notify(SemanticEvent::State);
+    NoteComposing();
 }
 
 void TextField::SetPreferredWidth(int32_t width)
@@ -164,50 +244,64 @@ int32_t TextField::CurrentBorder() const
 
 TextField::Geometry TextField::GeometryFor(int32_t border) const
 {
-    const Graphics::Font& font = FontOf(TypeRole::Body);
     Geometry geometry;
     geometry.border = border;
     geometry.content_left = border + PaddingX;
     geometry.content_width = std::max(0, Bounds().width - 2 * geometry.content_left);
-    geometry.line_height = font.LineHeight();
+    geometry.line_height = FontSetOf(TextStyle(TypeRole::Body)).LineHeight();
     geometry.text_top = border + (ControlHeight - 2 * border - geometry.line_height) / 2;
     return geometry;
 }
 
-int32_t TextField::PrefixWidth(size_t offset) const
+const std::string& TextField::Shown() const
 {
-    const Graphics::Font& font = FontOf(TypeRole::Body);
-    const std::string& text = m_buffer.Text();
-    offset = std::min(offset, text.size());
-    int64_t width = 0;
-    for (size_t at = 0; at < offset;)
+    const std::string& text = m_buffer.DisplayString();
+    if (!m_protected)
     {
-        size_t used = 0;
-        width += font.Advance(Text::DecodeNext(text.data() + at, text.size() - at, &used));
-        at += used;
+        return text;
     }
-    return Saturate(width);
+    const size_t characters = CharactersBefore(text, text.size());
+    if (m_bullets.size() != characters * BulletSize)
+    {
+        m_bullets.clear();
+        for (size_t index = 0; index < characters; ++index)
+        {
+            m_bullets.append(Bullet, BulletSize);
+        }
+    }
+    return m_bullets;
 }
 
-// The boundary nearest to `x`, in the text's own coordinates.
+size_t TextField::ToShown(size_t display_offset) const
+{
+    return m_protected ? CharactersBefore(m_buffer.DisplayString(), display_offset) * BulletSize
+                       : display_offset;
+}
+
+size_t TextField::FromShown(size_t shown_offset) const
+{
+    return m_protected ? OffsetAfter(m_buffer.DisplayString(), shown_offset / BulletSize)
+                       : shown_offset;
+}
+
+const Text::Layout& TextField::Laid() const
+{
+    Text::Layout::Options options;
+    if (!m_protected)
+    {
+        m_buffer.Decorations(options.decorations);
+    }
+    return m_cache.Lay(Shown(), TextStyle(TypeRole::Body), options);
+}
+
+int32_t TextField::PenAt(size_t display_offset) const
+{
+    return Laid().CaretX({static_cast<uint32_t>(ToShown(display_offset)), false});
+}
+
 size_t TextField::OffsetAt(int32_t x) const
 {
-    const Graphics::Font& font = FontOf(TypeRole::Body);
-    const std::string& text = m_buffer.Text();
-    int64_t pen = 0;
-    for (size_t at = 0; at < text.size();)
-    {
-        size_t used = 0;
-        const int32_t advance =
-            font.Advance(Text::DecodeNext(text.data() + at, text.size() - at, &used));
-        if (2 * static_cast<int64_t>(x) < 2 * pen + advance)
-        {
-            return at;
-        }
-        pen += advance;
-        at += used;
-    }
-    return text.size();
+    return FromShown(Laid().HitTestLine(0, x).offset);
 }
 
 // Scrolls the least that shows the caret, never past the text's end and its caret (so the caret
@@ -218,8 +312,8 @@ bool TextField::UpdateScroll(int32_t border)
     int32_t scroll = 0;
     if (geometry.content_width > 0)
     {
-        const int32_t caret = PrefixWidth(m_buffer.Caret());
-        const int32_t end = PrefixWidth(m_buffer.Size());
+        const int32_t caret = PenAt(m_buffer.DisplayCaret());
+        const int32_t end = PenAt(m_buffer.DisplayString().size());
         const int32_t most =
             std::max(0, Saturate(static_cast<int64_t>(end) + 1 - geometry.content_width));
         scroll = std::clamp(m_scroll, 0, most);
@@ -241,7 +335,7 @@ bool TextField::UpdateScroll(int32_t border)
 Rectangle TextField::CaretRectangle() const
 {
     const Geometry geometry = GeometryFor(CurrentBorder());
-    return {geometry.content_left - m_scroll + PrefixWidth(m_buffer.Caret()), geometry.text_top, 1,
+    return {geometry.content_left - m_scroll + PenAt(m_buffer.DisplayCaret()), geometry.text_top, 1,
             geometry.line_height};
 }
 
@@ -339,6 +433,15 @@ void TextField::Touched(bool text_changed, bool selection_moved)
         InvalidateInside();
     }
     RestartBlink();
+    if (text_changed)
+    {
+        Notify(SemanticEvent::Text);
+    }
+    else if (selection_moved)
+    {
+        Notify(SemanticEvent::Caret);
+    }
+    NoteComposing();
     if (text_changed && m_on_changed)
     {
         const std::function<void()> callback = m_on_changed;
@@ -351,7 +454,7 @@ Size TextField::Measure(int32_t available_width)
     int32_t height = ControlHeight;
     if (!m_error.empty())
     {
-        height += MessageGap + FontOf(TypeRole::Body).LineHeight();
+        height += MessageGap + FontSetOf(TextStyle(TypeRole::Body)).LineHeight();
     }
     return {available_width != Unbounded ? available_width : m_preferred_width, height};
 }
@@ -397,6 +500,10 @@ void TextField::OnFocus(bool focused)
         CancelBlink();
         StopDrag();
         m_caret_lit = true;
+        if (m_buffer.CommitPreedit())
+        {
+            Touched(true, true);
+        }
     }
 }
 
@@ -410,6 +517,7 @@ bool TextField::OnPointer(const PointerEvent& event)
         {
             return false;
         }
+        const bool committed = m_buffer.CommitPreedit();
         const Geometry geometry = GeometryFor(CurrentBorder());
         const size_t offset = OffsetAt(event.position.x - geometry.content_left + m_scroll);
         if (event.click_count >= 3)
@@ -418,7 +526,7 @@ bool TextField::OnPointer(const PointerEvent& event)
         }
         else if (event.click_count == 2)
         {
-            m_buffer.SelectWordAt(offset);
+            m_protected ? m_buffer.SelectAll() : m_buffer.SelectWordAt(offset);
         }
         else
         {
@@ -426,7 +534,7 @@ bool TextField::OnPointer(const PointerEvent& event)
         }
         m_dragging = true;
         m_drag_x = event.position.x;
-        Touched(false, true);
+        Touched(committed, true);
         return true;
     }
     case PointerKind::Move:
@@ -477,6 +585,17 @@ bool TextField::OnKey(const KeyEvent& event)
     {
         return true;
     }
+    const bool committed = m_buffer.CommitPreedit();
+    const bool taken = HandleKey(event, committed);
+    if (!taken && committed)
+    {
+        Touched(true, true);
+    }
+    return taken;
+}
+
+bool TextField::HandleKey(const KeyEvent& event, bool committed)
+{
     const uint8_t modifiers = event.modifiers & static_cast<uint8_t>(~Mask(Modifier::CapsLock));
     if ((modifiers & (Mask(Modifier::Alt) | Mask(Modifier::Super))) != 0)
     {
@@ -486,7 +605,7 @@ bool TextField::OnKey(const KeyEvent& event)
     const bool control = (modifiers & Mask(Modifier::Control)) != 0;
     const size_t caret = m_buffer.Caret();
     const size_t anchor = m_buffer.Anchor();
-    bool text_changed = false;
+    bool text_changed = committed;
     switch (event.code)
     {
     case KeyEnter:
@@ -494,6 +613,10 @@ bool TextField::OnKey(const KeyEvent& event)
         if (control)
         {
             return false;
+        }
+        if (committed)
+        {
+            Touched(true, true);
         }
         RestartBlink();
         if (event.action == KeyAction::Press && m_on_activated)
@@ -503,10 +626,24 @@ bool TextField::OnKey(const KeyEvent& event)
         }
         return true;
     case KeyLeft:
-        control ? m_buffer.MoveWordLeft(shift) : m_buffer.MoveLeft(shift);
+        if (control && m_protected)
+        {
+            m_buffer.MoveHome(shift);
+        }
+        else
+        {
+            control ? m_buffer.MoveWordLeft(shift) : m_buffer.MoveLeft(shift);
+        }
         break;
     case KeyRight:
-        control ? m_buffer.MoveWordRight(shift) : m_buffer.MoveRight(shift);
+        if (control && m_protected)
+        {
+            m_buffer.MoveEnd(shift);
+        }
+        else
+        {
+            control ? m_buffer.MoveWordRight(shift) : m_buffer.MoveRight(shift);
+        }
         break;
     case KeyHome:
         m_buffer.MoveHome(shift);
@@ -519,14 +656,14 @@ bool TextField::OnKey(const KeyEvent& event)
         {
             return false;
         }
-        text_changed = control ? m_buffer.BackspaceWord() : m_buffer.Backspace();
+        text_changed = control && !m_protected ? m_buffer.BackspaceWord() : m_buffer.Backspace();
         break;
     case KeyDelete:
         if (m_read_only)
         {
             return false;
         }
-        text_changed = control ? m_buffer.DeleteWord() : m_buffer.Delete();
+        text_changed = control && !m_protected ? m_buffer.DeleteWord() : m_buffer.Delete();
         break;
     case KeyA:
         if (!control)
@@ -540,7 +677,7 @@ bool TextField::OnKey(const KeyEvent& event)
         {
             return false;
         }
-        if (m_buffer.HasSelection())
+        if (m_buffer.HasSelection() && !m_protected)
         {
             Clipboard::Set(m_buffer.Selected());
         }
@@ -550,7 +687,7 @@ bool TextField::OnKey(const KeyEvent& event)
         {
             return false;
         }
-        if (m_buffer.HasSelection())
+        if (m_buffer.HasSelection() && !m_protected)
         {
             Clipboard::Set(m_buffer.Selected());
             text_changed = m_buffer.DeleteSelection();
@@ -576,9 +713,143 @@ bool TextField::OnText(char32_t code_point)
     {
         return false;
     }
+    const bool committed = m_buffer.CommitPreedit();
     const bool inserted = m_buffer.Insert(code_point);
-    Touched(inserted, inserted);
+    Touched(inserted || committed, inserted || committed);
     return true;
+}
+
+bool TextField::OnCommit(std::string_view text)
+{
+    if (m_read_only || m_protected)
+    {
+        return false;
+    }
+    m_buffer.ClearPreedit();
+    const bool inserted = m_buffer.Paste(text);
+    Touched(inserted, true);
+    return true;
+}
+
+bool TextField::OnPreedit(const Preedit& preedit)
+{
+    if (m_read_only || m_protected)
+    {
+        return false;
+    }
+    const bool had_selection = m_buffer.HasSelection();
+    m_buffer.SetPreedit(preedit);
+    Touched(had_selection && !m_buffer.HasSelection(), true);
+    return true;
+}
+
+void TextField::OnPreeditEnd()
+{
+    if (m_buffer.CommitPreedit())
+    {
+        Touched(true, true);
+    }
+}
+
+bool TextField::TextInput(TextInputInfo* info) const
+{
+    if (m_read_only || m_protected)
+    {
+        return false;
+    }
+    info->purpose = PurposeNormal;
+    info->caret = CaretRectangle();
+    return true;
+}
+
+bool TextField::Describe(uint32_t sub, SemanticNode* node) const
+{
+    if (!Widget::Describe(sub, node))
+    {
+        return false;
+    }
+    if (node->name.empty())
+    {
+        node->name = m_placeholder;
+    }
+    node->description = m_error;
+    uint32_t states = 0;
+    states |= m_read_only ? Mask(State::ReadOnly) : 0;
+    states |= !m_error.empty() ? Mask(State::Invalid) : 0;
+    states |= m_protected ? Mask(State::Protected) : 0;
+    states |= m_buffer.Composing() ? Mask(State::Composing) : 0;
+    node->states |= states;
+    const std::string& text = m_buffer.Text();
+    if (m_protected)
+    {
+        node->text_length = static_cast<uint32_t>(CharactersBefore(text, text.size()));
+        node->caret = static_cast<uint32_t>(CharactersBefore(text, m_buffer.Caret()));
+        node->anchor = static_cast<uint32_t>(CharactersBefore(text, m_buffer.Anchor()));
+    }
+    else
+    {
+        node->value = text;
+        node->text_length = static_cast<uint32_t>(text.size());
+        node->caret = static_cast<uint32_t>(m_buffer.Caret());
+        node->anchor = static_cast<uint32_t>(m_buffer.Anchor());
+    }
+    node->actions |= AllowedActions(Mask(Action::SetSelection) | Mask(Action::ShowMenu) |
+                                    (m_read_only ? 0 : Mask(Action::SetText)));
+    return true;
+}
+
+bool TextField::Perform(uint32_t sub, Action action, int32_t value, std::string_view text)
+{
+    if (sub != 0)
+    {
+        return false;
+    }
+    if (action == Action::SetText)
+    {
+        if (m_read_only)
+        {
+            return false;
+        }
+        const bool committed = m_buffer.CommitPreedit();
+        const std::string before = m_buffer.Text();
+        if (!ReplaceText(text))
+        {
+            return false;
+        }
+        Touched(committed || m_buffer.Text() != before, true);
+        return true;
+    }
+    if (action == Action::SetSelection)
+    {
+        if (value < 0)
+        {
+            return false;
+        }
+        uint32_t anchor = static_cast<uint32_t>(value);
+        if (!text.empty() && !ParseDecimal(text, &anchor))
+        {
+            return false;
+        }
+        size_t caret_at = static_cast<uint32_t>(value);
+        size_t anchor_at = anchor;
+        if (m_protected)
+        {
+            caret_at = OffsetAfter(m_buffer.Text(), caret_at);
+            anchor_at = OffsetAfter(m_buffer.Text(), anchor_at);
+        }
+        const bool committed = m_buffer.CommitPreedit();
+        m_buffer.MoveTo(anchor_at, false);
+        m_buffer.MoveTo(caret_at, true);
+        Touched(committed, true);
+        return true;
+    }
+    return Widget::Perform(sub, action, value, text);
+}
+
+Point TextField::ContextPoint() const
+{
+    const Rectangle caret = CaretRectangle();
+    return {caret.x, caret.y + caret.height / 2};
 }
 
 void TextField::Paint(Graphics::Canvas& canvas, const PaintContext& context)
@@ -597,7 +868,7 @@ void TextField::Paint(Graphics::Canvas& canvas, const PaintContext& context)
 
 void TextField::PaintField(Graphics::Canvas& canvas, const Theme& theme)
 {
-    const Graphics::Font& font = FontOf(TypeRole::Body);
+    const Text::Style style = TextStyle(TypeRole::Body);
     const int32_t border = BorderFor(theme);
     const Geometry geometry = GeometryFor(border);
     const int32_t width = Bounds().width;
@@ -610,28 +881,33 @@ void TextField::PaintField(Graphics::Canvas& canvas, const Theme& theme)
     {
         canvas.ClipTo(Inset(box, border));
         const int32_t origin = geometry.content_left - m_scroll;
-        const std::string& text = m_buffer.Text();
+        const Text::Layout& layout = Laid();
         if (focused && m_buffer.HasSelection())
         {
-            const int32_t from = origin + PrefixWidth(m_buffer.SelectionBegin());
-            const int32_t to = origin + PrefixWidth(m_buffer.SelectionEnd());
-            canvas.FillRectangle({from, geometry.text_top, to - from, geometry.line_height},
-                                 theme.accent_soft);
+            Rectangle selection{0, 0, 0, 0};
+            if (layout.SelectionRectangles(ToShown(m_buffer.ToDisplay(m_buffer.SelectionBegin())),
+                                           ToShown(m_buffer.ToDisplay(m_buffer.SelectionEnd())),
+                                           &selection, 1) == 1)
+            {
+                canvas.FillRectangle({origin + selection.x, geometry.text_top, selection.width,
+                                      geometry.line_height},
+                                     theme.accent_soft);
+            }
         }
-        if (!text.empty())
+        if (!m_buffer.DisplayString().empty())
         {
-            canvas.DrawText(font, origin, geometry.text_top, text.c_str(), theme.text);
+            layout.Draw(canvas, {origin, geometry.text_top}, theme.text);
         }
         else if (!m_placeholder.empty())
         {
-            canvas.DrawTextEllipsis(font,
-                                    {geometry.content_left, geometry.text_top,
-                                     geometry.content_width, geometry.line_height},
-                                    m_placeholder.c_str(), theme.muted);
+            canvas.DrawLayout(m_notes.Line(m_placeholder, style, geometry.content_width),
+                              {geometry.content_left, geometry.text_top, geometry.content_width,
+                               geometry.line_height},
+                              theme.muted);
         }
         if (focused && (m_caret_lit || ReduceMotion()) && !m_buffer.HasSelection())
         {
-            canvas.FillRectangle({origin + PrefixWidth(m_buffer.Caret()), geometry.text_top, 1,
+            canvas.FillRectangle({origin + PenAt(m_buffer.DisplayCaret()), geometry.text_top, 1,
                                   geometry.line_height},
                                  theme.text);
         }
@@ -650,8 +926,8 @@ void TextField::PaintField(Graphics::Canvas& canvas, const Theme& theme)
 
     if (!m_error.empty())
     {
-        canvas.DrawTextEllipsis(font, {0, ControlHeight + MessageGap, width, geometry.line_height},
-                                m_error.c_str(), theme.bad);
+        canvas.DrawLayout(m_notes.Line(m_error, style, width),
+                          {0, ControlHeight + MessageGap, width, geometry.line_height}, theme.bad);
     }
 }
 

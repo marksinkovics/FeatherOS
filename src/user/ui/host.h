@@ -6,6 +6,7 @@
 #include "event.h"
 #include "geometry.h"
 #include "pointer_ids.h"
+#include "text_input.h"
 
 #include <stdint.h>
 
@@ -37,6 +38,9 @@ public:
     virtual uint64_t NowMs() = 0;
     virtual void SetPointerShape(PointerId shape) = 0;
     virtual void SetTitle(const char* title) = 0;
+    // The focused widget takes typed text from an input method, with this purpose and caret in
+    // the surface's coordinates; null when none does. Nothing by default.
+    virtual void SetTextInput(const TextInputInfo* info);
 };
 
 } // namespace FeatherOS::UI

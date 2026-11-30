@@ -11,6 +11,9 @@ namespace
 {
 
 constexpr int MaximumFocusDepth = 8;
+constexpr uint16_t KeyF10 = 68;
+// KEY_COMPOSE, the key between the right Super and Control that opens a menu.
+constexpr uint16_t KeyMenu = 127;
 
 class ClockScope
 {
@@ -465,6 +468,18 @@ void Window::MoveFocus(bool forward)
     ApplyFocus(eligible[next]);
 }
 
+void Window::SetAccessListener(AccessListener listener)
+{
+    if (!listener)
+    {
+        m_root.SetSemanticListener({});
+        return;
+    }
+    m_root.SetSemanticListener(
+        [listener = std::move(listener)](const Widget& widget, SemanticEvent event, uint32_t sub)
+        { listener({widget.Id(), sub}, event); });
+}
+
 Widget* Window::Focus() const
 {
     return m_focus;
@@ -550,7 +565,23 @@ void Window::ApplyFocus(Widget* next, bool reveal)
                           Saturate(int64_t{bounds.height} + 2 * Root::RingGrowth)});
         }
     }
+    if (m_root.SemanticListening())
+    {
+        if (old != nullptr && m_root.Attached(*old))
+        {
+            old->Notify(SemanticEvent::State);
+        }
+        if (next != nullptr && m_focus == next && m_root.Attached(*next))
+        {
+            next->Notify(SemanticEvent::State);
+            next->Notify(SemanticEvent::Focus);
+        }
+    }
     --m_focus_depth;
+    if (m_focus_depth == 0)
+    {
+        UpdateTextInput();
+    }
 }
 
 void Window::RepairFocus()
@@ -822,6 +853,14 @@ void Window::DispatchKey(const KeyEvent& key)
         MoveFocus(modifiers == 0);
         return;
     }
+    // Shift+F10 and the Menu key ask for the focused widget's menu (design 2.5).
+    const bool menu_key = key.code == KeyMenu && modifiers == 0;
+    const bool shift_f10 = key.code == KeyF10 && modifiers == Mask(Modifier::Shift);
+    if ((menu_key || shift_f10) && key.action == KeyAction::Press && IsEligible(m_focus))
+    {
+        m_focus->OnContextMenu(m_focus->ContextPoint(), true);
+        return;
+    }
     const auto shortcut =
         std::find_if(m_shortcuts.begin(), m_shortcuts.end(), [&](const Shortcut& entry)
                      { return entry.code == key.code && entry.modifiers == modifiers; });
@@ -858,6 +897,85 @@ void Window::DispatchKey(const KeyEvent& key)
     }
 }
 
+void Window::DispatchPreedit(const HostEvent& event)
+{
+    if (!m_active)
+    {
+        return;
+    }
+    if (event.preedit_end)
+    {
+        if (m_focus != nullptr && m_root.Attached(*m_focus))
+        {
+            m_focus->OnPreeditEnd();
+        }
+        return;
+    }
+    const size_t size = std::min<size_t>(event.text_size, HostTextCapacity - 1);
+    const Preedit preedit{std::string_view(event.text, size), event.cursor_begin, event.cursor_end,
+                          event.segment_begin, event.segment_end};
+    for (Widget* widget : KeyChain())
+    {
+        if (m_quit)
+        {
+            return;
+        }
+        if (m_root.Attached(*widget) && widget->OnPreedit(preedit))
+        {
+            return;
+        }
+    }
+}
+
+void Window::DispatchCommit(const HostEvent& event)
+{
+    if (!m_active)
+    {
+        return;
+    }
+    const size_t size = std::min<size_t>(event.text_size, HostTextCapacity - 1);
+    for (Widget* widget : KeyChain())
+    {
+        if (m_quit)
+        {
+            return;
+        }
+        if (m_root.Attached(*widget) && widget->OnCommit(std::string_view(event.text, size)))
+        {
+            return;
+        }
+    }
+}
+
+void Window::UpdateTextInput()
+{
+    TextInputInfo info;
+    bool wanted = false;
+    if (m_active && !m_quit && m_focus != nullptr && m_root.Attached(*m_focus) && m_focus->Active())
+    {
+        wanted = m_focus->TextInput(&info);
+    }
+    if (wanted)
+    {
+        int64_t x = info.caret.x;
+        int64_t y = info.caret.y;
+        for (const Widget* widget = m_focus; widget != nullptr; widget = widget->Parent())
+        {
+            x += widget->Bounds().x;
+            y += widget->Bounds().y;
+        }
+        info.caret.x = Saturate(x);
+        info.caret.y = Saturate(y);
+    }
+    if (wanted == m_text_input_set && (!wanted || info == m_text_input))
+    {
+        return;
+    }
+    m_text_input_set = wanted;
+    m_text_input = info;
+    m_host.SetTextInput(wanted ? &info : nullptr);
+}
+
 void Window::KeyFocusChanged(bool gained)
 {
     if (m_active == gained)
@@ -881,6 +999,7 @@ void Window::KeyFocusChanged(bool gained)
         if (!m_quit && m_root.Attached(*focus))
         {
             focus->OnFocus(gained);
+            focus->Notify(SemanticEvent::State);
         }
     }
     UpdateRing();
@@ -935,7 +1054,14 @@ void Window::Dispatch(const HostEvent& event, uint64_t now_ms)
     case HostEventKind::Disconnected:
         Quit();
         break;
+    case HostEventKind::Preedit:
+        DispatchPreedit(event);
+        break;
+    case HostEventKind::Commit:
+        DispatchCommit(event);
+        break;
     }
+    UpdateTextInput();
 }
 
 } // namespace FeatherOS::UI

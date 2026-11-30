@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_USER_UI_CONTROLS_SEGMENTED_H
 #define FEATHEROS_USER_UI_CONTROLS_SEGMENTED_H
 
+#include "../text_cache.h"
 #include "../widget.h"
 
 #include <stddef.h>
@@ -35,6 +36,10 @@ public:
     // calls the callback.
     size_t Selected() const;
     void SetSelected(size_t index);
+    // The key of the item at `index` (0 past the last) and the index of a key (the count for none).
+    uint32_t KeyAt(size_t index) const;
+    size_t IndexOf(uint32_t key) const;
+
     // Called with the index after a click or a key changed the selection.
     void SetOnChanged(std::function<void(size_t)> callback);
 
@@ -46,6 +51,10 @@ public:
     bool StateAffectsPaint() const override;
     bool OnPointer(const PointerEvent& event) override;
     bool OnKey(const KeyEvent& event) override;
+    bool Describe(uint32_t sub, SemanticNode* node) const override;
+    size_t SemanticChildren(uint32_t sub, size_t first, NodeId* out, size_t capacity,
+                            size_t* total) const override;
+    bool Perform(uint32_t sub, Action action, int32_t value, std::string_view text) override;
 
 private:
     // The x where each item begins (its divider included), then the end: ItemCount() + 1 values.
@@ -54,7 +63,9 @@ private:
     void PaintControl(Graphics::Canvas& canvas, const Theme& theme);
     void Choose(size_t index);
 
+    mutable TextCache m_cache;
     std::vector<std::string> m_items;
+    ItemKeys m_keys;
     size_t m_selected;
     size_t m_pressed;
     std::function<void(size_t)> m_on_changed;

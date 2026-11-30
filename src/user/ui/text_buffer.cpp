@@ -1,77 +1,15 @@
 #include "text_buffer.h"
 
+#include "../text/segment.h"
 #include "../text/utf8.h"
 
 #include <algorithm>
-#include <iterator>
 
 namespace FeatherOS::UI
 {
 
 namespace
 {
-
-enum class Kind : uint8_t
-{
-    Space,
-    Newline,
-    Word,
-    Mark,
-};
-
-struct Range
-{
-    char32_t first;
-    char32_t last;
-};
-
-constexpr Range SpaceRanges[] = {
-    {0x00A0, 0x00A0}, {0x1680, 0x1680}, {0x2000, 0x200A}, {0x2028, 0x2029},
-    {0x202F, 0x202F}, {0x205F, 0x205F}, {0x3000, 0x3000},
-};
-
-// Punctuation and symbols outside ASCII; every other non-ASCII code point counts as a letter,
-// since there is no Unicode table to tell.
-constexpr Range MarkRanges[] = {
-    {0x00A1, 0x00A9}, {0x00AB, 0x00B4}, {0x00B6, 0x00B9}, {0x00BB, 0x00BF}, {0x00D7, 0x00D7},
-    {0x00F7, 0x00F7}, {0x2010, 0x2027}, {0x2030, 0x205E}, {0x2190, 0x2BFF}, {0x3001, 0x303F},
-    {0xFF01, 0xFF0F}, {0xFF1A, 0xFF20}, {0xFF5B, 0xFF65}, {0xFFFD, 0xFFFD}, {0x1F000, 0x1FAFF},
-};
-
-template <size_t Count> bool InRanges(const Range (&ranges)[Count], char32_t code_point)
-{
-    return std::any_of(std::begin(ranges), std::end(ranges), [code_point](const Range& range)
-                       { return code_point >= range.first && code_point <= range.last; });
-}
-
-Kind KindOf(char32_t code_point)
-{
-    if (code_point == '\n')
-    {
-        return Kind::Newline;
-    }
-    if (code_point < 0x80)
-    {
-        if (code_point == ' ' || code_point == '\t')
-        {
-            return Kind::Space;
-        }
-        const bool word = (code_point >= '0' && code_point <= '9') ||
-                          (code_point >= 'A' && code_point <= 'Z') ||
-                          (code_point >= 'a' && code_point <= 'z') || code_point == '_';
-        return word ? Kind::Word : Kind::Mark;
-    }
-    if (InRanges(SpaceRanges, code_point))
-    {
-        return Kind::Space;
-    }
-    return InRanges(MarkRanges, code_point) ? Kind::Mark : Kind::Word;
-}
-
-bool IsBlank(Kind kind)
-{
-    return kind == Kind::Space || kind == Kind::Newline;
-}
 
 bool IsContinuation(char byte)
 {
@@ -137,7 +75,8 @@ bool Append(std::string& out, const Text::Utf8Unit& unit, bool multiline)
 } // namespace
 
 TextBuffer::TextBuffer(size_t limit, bool multiline)
-    : m_limit(limit), m_multiline(multiline), m_caret(0), m_anchor(0), m_steps(0)
+    : m_limit(limit), m_multiline(multiline), m_caret(0), m_anchor(0), m_steps(0),
+      m_composing(false), m_cursor_begin(0), m_cursor_end(0), m_segment_begin(0), m_segment_end(0)
 {
 }
 
@@ -201,6 +140,30 @@ const TextBuffer::Edit& TextBuffer::LastEdit() const
     return m_edit;
 }
 
+namespace
+{
+
+bool ValidPreedit(std::string_view text)
+{
+    if (text.size() > PreeditLimit || !Text::IsValidUtf8(text.data(), text.size()))
+    {
+        return false;
+    }
+    for (size_t at = 0; at < text.size();)
+    {
+        size_t used = 0;
+        const char32_t code_point = Text::DecodeNext(text.data() + at, text.size() - at, &used);
+        if (code_point < 0x20 || (code_point >= 0x7F && code_point <= 0x9F))
+        {
+            return false;
+        }
+        at += used;
+    }
+    return true;
+}
+
+} // namespace
+
 std::string TextBuffer::Sanitize(std::string_view text, bool multiline, size_t stop_after)
 {
     std::string out;
@@ -262,6 +225,7 @@ bool TextBuffer::SetText(std::string_view text)
     {
         return false;
     }
+    ClearPreedit();
     m_edit = {0, m_text.size(), clean.size()};
     m_text = clean;
     m_caret = m_text.size();
@@ -271,6 +235,7 @@ bool TextBuffer::SetText(std::string_view text)
 
 bool TextBuffer::Insert(char32_t code_point)
 {
+    EndComposition();
     const bool surrogate = code_point >= 0xD800 && code_point <= 0xDFFF;
     const bool control = code_point < 0x20 || code_point == 0x7F;
     if (surrogate || code_point > 0x10FFFF || (control && !(code_point == '\n' && m_multiline)))
@@ -284,6 +249,7 @@ bool TextBuffer::Insert(char32_t code_point)
 
 bool TextBuffer::Paste(std::string_view text)
 {
+    EndComposition();
     const std::string clean = Sanitize(text, m_multiline, m_limit);
     if (clean.empty())
     {
@@ -294,11 +260,13 @@ bool TextBuffer::Paste(std::string_view text)
 
 bool TextBuffer::DeleteSelection()
 {
+    EndComposition();
     return EraseRange(SelectionBegin(), SelectionEnd());
 }
 
 bool TextBuffer::Backspace()
 {
+    EndComposition();
     if (HasSelection())
     {
         return DeleteSelection();
@@ -308,6 +276,7 @@ bool TextBuffer::Backspace()
 
 bool TextBuffer::Delete()
 {
+    EndComposition();
     if (HasSelection())
     {
         return DeleteSelection();
@@ -317,6 +286,7 @@ bool TextBuffer::Delete()
 
 bool TextBuffer::BackspaceWord()
 {
+    EndComposition();
     if (HasSelection())
     {
         return DeleteSelection();
@@ -326,6 +296,7 @@ bool TextBuffer::BackspaceWord()
 
 bool TextBuffer::DeleteWord()
 {
+    EndComposition();
     if (HasSelection())
     {
         return DeleteSelection();
@@ -344,6 +315,7 @@ void TextBuffer::Move(size_t offset, bool extend)
 
 void TextBuffer::MoveLeft(bool extend)
 {
+    EndComposition();
     if (!extend && HasSelection())
     {
         Move(SelectionBegin(), false);
@@ -354,6 +326,7 @@ void TextBuffer::MoveLeft(bool extend)
 
 void TextBuffer::MoveRight(bool extend)
 {
+    EndComposition();
     if (!extend && HasSelection())
     {
         Move(SelectionEnd(), false);
@@ -364,36 +337,43 @@ void TextBuffer::MoveRight(bool extend)
 
 void TextBuffer::MoveWordLeft(bool extend)
 {
+    EndComposition();
     Move(WordLeft(m_caret), extend);
 }
 
 void TextBuffer::MoveWordRight(bool extend)
 {
+    EndComposition();
     Move(WordRight(m_caret), extend);
 }
 
 void TextBuffer::MoveHome(bool extend)
 {
+    EndComposition();
     Move(LineStart(m_caret), extend);
 }
 
 void TextBuffer::MoveEnd(bool extend)
 {
+    EndComposition();
     Move(LineEnd(m_caret), extend);
 }
 
 void TextBuffer::MoveToStart(bool extend)
 {
+    EndComposition();
     Move(0, extend);
 }
 
 void TextBuffer::MoveToEnd(bool extend)
 {
+    EndComposition();
     Move(m_text.size(), extend);
 }
 
 void TextBuffer::MoveTo(size_t offset, bool extend)
 {
+    EndComposition();
     offset = std::min(offset, m_text.size());
     while (offset > 0 && offset < m_text.size() && IsContinuation(m_text[offset]))
     {
@@ -405,6 +385,7 @@ void TextBuffer::MoveTo(size_t offset, bool extend)
 
 void TextBuffer::SelectAll()
 {
+    EndComposition();
     m_anchor = 0;
     m_caret = m_text.size();
 }
@@ -440,59 +421,14 @@ size_t TextBuffer::NextBoundary(size_t offset) const
     return offset;
 }
 
-char32_t TextBuffer::CodePointAt(size_t offset) const
-{
-    size_t used = 0;
-    return Text::DecodeNext(m_text.data() + offset, std::min<size_t>(m_text.size() - offset, 4),
-                            &used);
-}
-
 size_t TextBuffer::WordLeft(size_t offset) const
 {
-    offset = std::min(offset, m_text.size());
-    while (offset > 0)
-    {
-        const size_t before = PreviousBoundary(offset);
-        if (!IsBlank(KindOf(CodePointAt(before))))
-        {
-            break;
-        }
-        offset = before;
-    }
-    if (offset == 0)
-    {
-        return 0;
-    }
-    const Kind kind = KindOf(CodePointAt(PreviousBoundary(offset)));
-    while (offset > 0)
-    {
-        const size_t before = PreviousBoundary(offset);
-        if (KindOf(CodePointAt(before)) != kind)
-        {
-            break;
-        }
-        offset = before;
-    }
-    return offset;
+    return Text::PreviousWord(m_text, offset);
 }
 
 size_t TextBuffer::WordRight(size_t offset) const
 {
-    offset = std::min(offset, m_text.size());
-    while (offset < m_text.size() && IsBlank(KindOf(CodePointAt(offset))))
-    {
-        offset = NextBoundary(offset);
-    }
-    if (offset == m_text.size())
-    {
-        return offset;
-    }
-    const Kind kind = KindOf(CodePointAt(offset));
-    while (offset < m_text.size() && KindOf(CodePointAt(offset)) == kind)
-    {
-        offset = NextBoundary(offset);
-    }
-    return offset;
+    return Text::NextWord(m_text, offset);
 }
 
 size_t TextBuffer::LineStart(size_t offset) const
@@ -517,6 +453,7 @@ size_t TextBuffer::LineEnd(size_t offset) const
 
 void TextBuffer::SelectWordAt(size_t offset)
 {
+    EndComposition();
     if (m_text.empty())
     {
         m_caret = 0;
@@ -524,27 +461,132 @@ void TextBuffer::SelectWordAt(size_t offset)
         return;
     }
     MoveTo(offset, false);
-    size_t begin = m_caret == m_text.size() ? PreviousBoundary(m_caret) : m_caret;
-    const Kind kind = KindOf(CodePointAt(begin));
-    size_t end = NextBoundary(begin);
-    if (kind != Kind::Newline)
-    {
-        while (begin > 0)
-        {
-            const size_t before = PreviousBoundary(begin);
-            if (KindOf(CodePointAt(before)) != kind)
-            {
-                break;
-            }
-            begin = before;
-        }
-        while (end < m_text.size() && KindOf(CodePointAt(end)) == kind)
-        {
-            end = NextBoundary(end);
-        }
-    }
+    size_t begin = 0;
+    size_t end = 0;
+    Text::WordAt(m_text, m_caret, &begin, &end);
     m_anchor = begin;
     m_caret = end;
+}
+
+void TextBuffer::EndComposition()
+{
+    CommitPreedit();
+}
+
+bool TextBuffer::Composing() const
+{
+    return m_composing;
+}
+
+bool TextBuffer::SetPreedit(const Preedit& preedit)
+{
+    if (preedit.text.empty())
+    {
+        ClearPreedit();
+        return true;
+    }
+    const std::string_view text = preedit.text;
+    if (!ValidPreedit(text) || preedit.cursor_begin > preedit.cursor_end ||
+        preedit.segment_begin > preedit.segment_end || preedit.cursor_end > text.size() ||
+        preedit.segment_end > text.size())
+    {
+        return false;
+    }
+    for (const uint32_t offset :
+         {preedit.cursor_begin, preedit.cursor_end, preedit.segment_begin, preedit.segment_end})
+    {
+        if (Text::ClusterStart(text, offset) != offset)
+        {
+            return false;
+        }
+    }
+    const size_t removed = m_composing ? 0 : SelectionEnd() - SelectionBegin();
+    if (m_text.size() - removed + text.size() > m_limit)
+    {
+        return false;
+    }
+    if (!m_composing)
+    {
+        DeleteSelection();
+    }
+    m_preedit.assign(text);
+    m_cursor_begin = preedit.cursor_begin;
+    m_cursor_end = preedit.cursor_end;
+    m_segment_begin = preedit.segment_begin;
+    m_segment_end = preedit.segment_end;
+    m_display = m_text;
+    m_display.insert(m_caret, m_preedit);
+    m_composing = true;
+    return true;
+}
+
+bool TextBuffer::CommitPreedit()
+{
+    if (!m_composing)
+    {
+        return false;
+    }
+    m_composing = false;
+    m_text.insert(m_caret, m_preedit);
+    m_edit = {m_caret, 0, m_preedit.size()};
+    m_caret += m_preedit.size();
+    m_anchor = m_caret;
+    m_preedit.clear();
+    m_display.clear();
+    return true;
+}
+
+void TextBuffer::ClearPreedit()
+{
+    m_composing = false;
+    m_preedit.clear();
+    m_display.clear();
+}
+
+std::string_view TextBuffer::DisplayText() const
+{
+    return m_composing ? std::string_view(m_display) : std::string_view(m_text);
+}
+
+const std::string& TextBuffer::DisplayString() const
+{
+    return m_composing ? m_display : m_text;
+}
+
+size_t TextBuffer::ToDisplay(size_t offset) const
+{
+    return m_composing && offset > m_caret ? offset + m_preedit.size() : offset;
+}
+
+size_t TextBuffer::FromDisplay(size_t offset) const
+{
+    if (!m_composing || offset <= m_caret)
+    {
+        return offset;
+    }
+    return offset >= m_caret + m_preedit.size() ? offset - m_preedit.size() : m_caret;
+}
+
+size_t TextBuffer::DisplayCaret() const
+{
+    return m_composing ? m_caret + m_cursor_end : m_caret;
+}
+
+void TextBuffer::Decorations(Text::Decoration out[2]) const
+{
+    out[0] = {};
+    out[1] = {};
+    if (!m_composing)
+    {
+        return;
+    }
+    out[0] = {static_cast<uint32_t>(m_caret), static_cast<uint32_t>(m_caret + m_preedit.size()),
+              Text::DecorationKind::Preedit};
+    if (m_segment_end > m_segment_begin)
+    {
+        out[1] = {static_cast<uint32_t>(m_caret + m_segment_begin),
+                  static_cast<uint32_t>(m_caret + m_segment_end), Text::DecorationKind::Segment};
+    }
 }
 
 } // namespace FeatherOS::UI

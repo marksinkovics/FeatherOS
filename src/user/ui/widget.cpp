@@ -1,15 +1,56 @@
 #include "widget.h"
 
+#include "fonts.h"
 #include "root.h"
 
 #include <algorithm>
+#include <atomic>
 
 namespace FeatherOS::UI
 {
 
+namespace
+{
+
+// Ids are never reused within the 2^32 - 1 widgets a process can make; past that the counter stays
+// at its last value.
+uint32_t NextWidgetId()
+{
+    static std::atomic<uint32_t> counter{0};
+    uint32_t current = counter.load(std::memory_order_relaxed);
+    while (current != UINT32_MAX &&
+           !counter.compare_exchange_weak(current, current + 1, std::memory_order_relaxed))
+    {
+    }
+    return current == UINT32_MAX ? UINT32_MAX : current + 1;
+}
+
+void AppendNodes(const Widget& widget, std::vector<NodeId>* nodes)
+{
+    for (size_t index = 0; index < widget.ChildCount(); ++index)
+    {
+        const Widget* child = widget.ChildAt(index);
+        if (!child->Visible())
+        {
+            continue;
+        }
+        if (child->SemanticTransparent())
+        {
+            AppendNodes(*child, nodes);
+        }
+        else
+        {
+            nodes->push_back({child->Id(), 0});
+        }
+    }
+}
+
+} // namespace
+
 Widget::Widget()
     : m_parent(nullptr), m_root(nullptr), m_bounds{0, 0, 0, 0}, m_visible(true), m_enabled(true),
-      m_hovered(false), m_pressed(false), m_focused(false), m_role(Role::Generic)
+      m_hovered(false), m_pressed(false), m_focused(false), m_role(Role::Generic),
+      m_id(NextWidgetId())
 {
 }
 
@@ -25,6 +66,7 @@ Widget& Widget::Add(std::unique_ptr<Widget> child)
         root->NoteStructureChange();
         added.DamageInParent(added.m_bounds);
         root->RequestLayout();
+        Notify(SemanticEvent::Children);
     }
     return added;
 }
@@ -53,6 +95,7 @@ std::unique_ptr<Widget> Widget::Remove(Widget& child)
     }
     root->NoteStructureChange();
     root->RequestLayout();
+    Notify(SemanticEvent::Children);
     if (root->Busy())
     {
         // A painting loop over these children may have skipped the one that moved into the
@@ -157,6 +200,10 @@ void Widget::SetVisible(bool visible)
     {
         root->RequestSettle();
     }
+    if (const Widget* parent = SemanticParent())
+    {
+        const_cast<Widget*>(parent)->Notify(SemanticEvent::Children);
+    }
 }
 
 bool Widget::Enabled() const
@@ -176,6 +223,7 @@ void Widget::SetEnabled(bool enabled)
     {
         root->RequestSettle();
     }
+    NotifySubtree(SemanticEvent::State);
 }
 
 bool Widget::Active() const
@@ -211,6 +259,17 @@ bool Widget::ReduceMotion() const
 {
     const Root* root = GetRoot();
     return root != nullptr && root->ReduceMotion();
+}
+
+int32_t Widget::TextScale() const
+{
+    const Root* root = GetRoot();
+    return root != nullptr ? root->TextScale() : 1000;
+}
+
+Text::Style Widget::TextStyle(TypeRole role) const
+{
+    return StyleOf(role, TextScale());
 }
 
 Rectangle Widget::HitBounds() const
@@ -256,6 +315,23 @@ bool Widget::OnKey(const KeyEvent&)
     return false;
 }
 
+bool Widget::OnCommit(std::string_view)
+{
+    return false;
+}
+
+bool Widget::OnPreedit(const Preedit&)
+{
+    return false;
+}
+
+void Widget::OnPreeditEnd() {}
+
+bool Widget::TextInput(TextInputInfo*) const
+{
+    return false;
+}
+
 bool Widget::OnText(char32_t)
 {
     return false;
@@ -283,7 +359,11 @@ Role Widget::GetRole() const
 
 void Widget::SetRole(Role role)
 {
-    m_role = role;
+    if (m_role != role)
+    {
+        m_role = role;
+        Notify(SemanticEvent::State);
+    }
 }
 
 const std::string& Widget::Label() const
@@ -293,7 +373,11 @@ const std::string& Widget::Label() const
 
 void Widget::SetLabel(std::string label)
 {
-    m_label = std::move(label);
+    if (m_label != label)
+    {
+        m_label = std::move(label);
+        Notify(SemanticEvent::State);
+    }
 }
 
 Widget* Widget::Find(Role role, const std::string& label)
@@ -313,6 +397,179 @@ Widget* Widget::Find(Role role, const std::string& label)
         }
     }
     return nullptr;
+}
+
+uint32_t Widget::Id() const
+{
+    return m_id;
+}
+
+bool Widget::DescribeWidget(SemanticNode* node) const
+{
+    bool enabled = true;
+    bool visible = true;
+    const Widget* top = this;
+    for (const Widget* widget = this; widget != nullptr; widget = widget->m_parent)
+    {
+        enabled = enabled && widget->m_enabled;
+        visible = visible && widget->m_visible;
+        top = widget;
+    }
+    visible = visible && top->m_root != nullptr;
+    const bool active = enabled && visible;
+    node->id = {m_id, 0};
+    const Widget* parent = SemanticParent();
+    node->parent = parent != nullptr ? NodeId{parent->m_id, 0} : NodeId{0, 0};
+    node->role = m_role;
+    node->name = m_label;
+    uint32_t states = 0;
+    states |= enabled ? Mask(State::Enabled) : 0;
+    states |= visible ? Mask(State::Visible) : 0;
+    states |= active && Focusable() ? Mask(State::Focusable) : 0;
+    states |= m_focused ? Mask(State::Focused) : 0;
+    states |= m_pressed ? Mask(State::Pressed) : 0;
+    node->states = states;
+    node->bounds = ToSurface(*this, {0, 0, m_bounds.width, m_bounds.height});
+    node->actions =
+        AllowedActions(((Focusable() ? Mask(Action::Focus) : 0) | Mask(Action::Reveal)));
+    return true;
+}
+
+bool Widget::Describe(uint32_t sub, SemanticNode* node) const
+{
+    return sub == 0 && DescribeWidget(node);
+}
+
+size_t Widget::SemanticChildren(uint32_t sub, size_t first, NodeId* out, size_t capacity,
+                                size_t* total) const
+{
+    if (sub != 0)
+    {
+        *total = 0;
+        return 0;
+    }
+    std::vector<NodeId> nodes;
+    AppendNodes(*this, &nodes);
+    return SliceNodes(nodes, first, out, capacity, total);
+}
+
+bool Widget::Perform(uint32_t sub, Action action, int32_t, std::string_view)
+{
+    if (sub != 0 || action != Action::ShowMenu)
+    {
+        return false;
+    }
+    OnContextMenu(ContextPoint(), true);
+    return true;
+}
+
+void Widget::OnContextMenu(Point point, bool from_keyboard)
+{
+    if (m_parent != nullptr)
+    {
+        m_parent->OnContextMenu(
+            {Saturate(int64_t{point.x} + m_bounds.x), Saturate(int64_t{point.y} + m_bounds.y)},
+            from_keyboard);
+    }
+}
+
+Point Widget::ContextPoint() const
+{
+    return {m_bounds.width / 2, m_bounds.height / 2};
+}
+
+bool Widget::SemanticTransparent() const
+{
+    return false;
+}
+
+const Widget* Widget::SemanticParent() const
+{
+    for (const Widget* widget = m_parent; widget != nullptr; widget = widget->m_parent)
+    {
+        if (!widget->SemanticTransparent())
+        {
+            return widget;
+        }
+    }
+    return nullptr;
+}
+
+void Widget::Notify(SemanticEvent event, uint32_t sub)
+{
+    if (SemanticTransparent())
+    {
+        // An internal widget speaks for the node it is part of.
+        if (const Widget* node = SemanticParent())
+        {
+            const_cast<Widget*>(node)->Notify(event, sub);
+        }
+        return;
+    }
+    Root* root = GetRoot();
+    if (root != nullptr && root->SemanticListening())
+    {
+        root->SendSemantic(*this, event, sub);
+    }
+}
+
+void Widget::NotifySubtree(SemanticEvent event)
+{
+    Root* root = GetRoot();
+    if (root == nullptr || !root->SemanticListening())
+    {
+        return;
+    }
+    std::vector<Widget*> pending{this};
+    while (!pending.empty())
+    {
+        Widget* widget = pending.back();
+        pending.pop_back();
+        if (!widget->SemanticTransparent())
+        {
+            root->SendSemantic(*widget, event, 0);
+        }
+        for (const std::unique_ptr<Widget>& child : widget->m_children)
+        {
+            pending.push_back(child.get());
+        }
+    }
+}
+
+uint32_t Widget::AllowedActions(uint32_t mask) const
+{
+    return Active() ? mask : 0;
+}
+
+bool Widget::DescribeItem(SemanticNode* node, uint32_t sub, NodeId parent, Role role,
+                          std::string_view name, const Rectangle& area, uint32_t mask) const
+{
+    DescribeWidget(node);
+    node->id = {m_id, sub};
+    node->parent = parent;
+    node->role = role;
+    node->name = name;
+    node->states &= ~(Mask(State::Focusable) | Mask(State::Focused) | Mask(State::Pressed));
+    node->bounds = ToSurface(*this, area);
+    Rectangle visible;
+    if ((node->states & Mask(State::Visible)) != 0 && !VisiblePart(*this, area, &visible))
+    {
+        node->states |= Mask(State::Clipped);
+    }
+    node->actions = AllowedActions(mask | Mask(Action::Reveal));
+    return true;
+}
+
+size_t Widget::SliceNodes(const std::vector<NodeId>& nodes, size_t first, NodeId* out,
+                          size_t capacity, size_t* total)
+{
+    *total = nodes.size();
+    size_t count = 0;
+    for (size_t index = first; index < nodes.size() && count < capacity; ++index)
+    {
+        out[count++] = nodes[index];
+    }
+    return count;
 }
 
 std::optional<PointerId> Widget::PointerShape() const

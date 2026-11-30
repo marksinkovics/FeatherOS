@@ -20,7 +20,8 @@ Graphics::Surface MakeSurface(Size size)
 
 OffscreenHost::OffscreenHost(Size size)
     : m_surface(MakeSurface(size)), m_fails(false), m_owed(false), m_ready(false), m_requests(0),
-      m_begun(0), m_now(0), m_shape(PointerId::Arrow), m_shape_calls(0)
+      m_begun(0), m_now(0), m_shape(PointerId::Arrow), m_shape_calls(0), m_text_input_set(false),
+      m_text_input_calls(0)
 {
 }
 
@@ -90,6 +91,26 @@ void OffscreenHost::SetPointerShape(PointerId shape)
 void OffscreenHost::SetTitle(const char* title)
 {
     m_title = title;
+}
+
+void OffscreenHost::SetTextInput(const TextInputInfo* info)
+{
+    ++m_text_input_calls;
+    m_text_input_set = info != nullptr;
+    if (info != nullptr)
+    {
+        m_text_input = *info;
+    }
+}
+
+const TextInputInfo* OffscreenHost::TextInputState() const
+{
+    return m_text_input_set ? &m_text_input : nullptr;
+}
+
+size_t OffscreenHost::TextInputCalls() const
+{
+    return m_text_input_calls;
 }
 
 void OffscreenHost::Post(const HostEvent& event)

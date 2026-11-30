@@ -91,6 +91,11 @@ public:
     // still take it. Null while a pass runs.
     std::unique_ptr<Widget> RemoveLayer(Widget& layer);
 
+    // A reader's listener: every node that changed (design 2.2), by id. None by default, and then
+    // the tree builds no event.
+    using AccessListener = std::function<void(NodeId, SemanticEvent)>;
+    void SetAccessListener(AccessListener listener);
+
     Widget* Focus() const;
     // False when `widget` cannot take the focus now (hidden, disabled, not focusable, outside the
     // trapping layer); null clears it.
@@ -138,6 +143,10 @@ private:
     uint64_t Now();
     void DispatchPointer(const HostEvent& event);
     void DispatchKey(const KeyEvent& key);
+    void DispatchPreedit(const HostEvent& event);
+    void DispatchCommit(const HostEvent& event);
+    // Tells the host what the focused widget's TextInput says, when it changed.
+    void UpdateTextInput();
     void KeyFocusChanged(bool gained);
     uint8_t CountClick(const HostEvent& event);
     void UpdateShape();
@@ -180,6 +189,8 @@ private:
     int m_focus_depth;
     std::vector<LayerFocus> m_returns;
     std::vector<Held> m_held;
+    bool m_text_input_set = false;
+    TextInputInfo m_text_input;
 
     uint8_t m_buttons;
     bool m_click_valid;

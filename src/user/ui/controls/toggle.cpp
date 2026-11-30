@@ -86,12 +86,47 @@ void ToggleRow::SetCheckedState(bool checked)
     {
         m_checked = checked;
         Invalidate();
+        Notify(SemanticEvent::State);
     }
+}
+
+bool ToggleRow::Describe(uint32_t sub, SemanticNode* node) const
+{
+    if (!Widget::Describe(sub, node))
+    {
+        return false;
+    }
+    node->states |= m_checked ? Mask(State::Checked) : 0;
+    node->actions |= AllowedActions(Mask(Action::Toggle));
+    if (const Widget* group = Parent();
+        GetRole() == Role::RadioButton && group != nullptr && group->GetRole() == Role::RadioGroup)
+    {
+        const RadioGroup* radios = static_cast<const RadioGroup*>(group);
+        node->set_size = static_cast<uint32_t>(radios->RadioCount());
+        for (size_t index = 0; index < radios->RadioCount(); ++index)
+        {
+            if (radios->RadioAt(index) == this)
+            {
+                node->set_index = static_cast<uint32_t>(index + 1);
+            }
+        }
+    }
+    return true;
+}
+
+bool ToggleRow::Perform(uint32_t sub, Action action, int32_t value, std::string_view text)
+{
+    if (sub == 0 && action == Action::Toggle)
+    {
+        Activate();
+        return true;
+    }
+    return Widget::Perform(sub, action, value, text);
 }
 
 int32_t ToggleRow::RowHeight() const
 {
-    return std::max(m_indicator_height, FontOf(TypeRole::Body).LineHeight());
+    return std::max(m_indicator_height, FontSetOf(TextStyle(TypeRole::Body)).LineHeight());
 }
 
 Size ToggleRow::Measure(int32_t available_width)
@@ -99,7 +134,7 @@ Size ToggleRow::Measure(int32_t available_width)
     int64_t width = m_indicator_width;
     if (!m_text.empty())
     {
-        width += LabelGap + FontOf(TypeRole::Body).MeasureText(m_text.c_str());
+        width += LabelGap + m_cache.Width(m_text, TextStyle(TypeRole::Body));
     }
     const int32_t wanted = Saturate(width);
     return {available_width == Unbounded ? wanted : std::min(wanted, available_width), RowHeight()};
@@ -249,11 +284,12 @@ void ToggleRow::PaintRow(Graphics::Canvas& canvas, const PaintContext& context)
     {
         return;
     }
-    const Graphics::Font& font = FontOf(TypeRole::Body);
+    const Text::Style style = TextStyle(TypeRole::Body);
     const int32_t x = m_indicator_width + LabelGap;
-    const int32_t line = font.LineHeight();
-    canvas.DrawTextEllipsis(font, {x, (height - line) / 2, std::max(0, bounds.width - x), line},
-                            m_text.c_str(), context.theme.text);
+    const int32_t line = FontSetOf(style).LineHeight();
+    const int32_t width = std::max(0, bounds.width - x);
+    canvas.DrawLayout(m_cache.Line(m_text, style, width), {x, (height - line) / 2, width, line},
+                      context.theme.text);
 }
 
 CheckBox::CheckBox(std::string_view text) : ToggleRow(Role::CheckBox, Side, Side, 3)
@@ -422,6 +458,20 @@ RadioButton& RadioGroup::AddRadio(std::unique_ptr<RadioButton> radio)
         ChildAt(index)->FocusableChanged();
     }
     return reference;
+}
+
+bool RadioGroup::Describe(uint32_t sub, SemanticNode* node) const
+{
+    if (!Widget::Describe(sub, node))
+    {
+        return false;
+    }
+    node->set_size = static_cast<uint32_t>(RadioCount());
+    if (const size_t selected = Selected(); selected < RadioCount())
+    {
+        node->value = RadioAt(selected)->Text();
+    }
+    return true;
 }
 
 size_t RadioGroup::RadioCount() const

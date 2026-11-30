@@ -2,6 +2,7 @@
 #define FEATHEROS_USER_UI_CONTROLS_BUTTON_H
 
 #include "../glyph_ids.h"
+#include "../text_cache.h"
 #include "../widget.h"
 
 #include <stdint.h>
@@ -59,12 +60,15 @@ public:
     bool OnPointer(const PointerEvent& event) override;
     bool OnKey(const KeyEvent& event) override;
     void OnFocus(bool focused) override;
+    bool Describe(uint32_t sub, SemanticNode* node) const override;
+    bool Perform(uint32_t sub, Action action, int32_t value, std::string_view text) override;
 
 private:
     void PaintButton(Graphics::Canvas& canvas, const Theme& theme);
     void SetDown(bool pointer, bool key);
     void Activate();
 
+    mutable TextCache m_cache;
     std::string m_text;
     ButtonKind m_kind;
     std::optional<GlyphId> m_glyph;

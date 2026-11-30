@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_USER_UI_CONTROLS_TABS_H
 #define FEATHEROS_USER_UI_CONTROLS_TABS_H
 
+#include "../text_cache.h"
 #include "../widget.h"
 
 #include <stddef.h>
@@ -43,6 +44,10 @@ public:
     // Called with the index after a click or a key changed the selection.
     void SetOnChanged(std::function<void(size_t)> callback);
 
+    // The key of the tab at `index` (0 past the last) and the index of a key (the count for none).
+    uint32_t KeyAt(size_t index) const;
+    size_t IndexOf(uint32_t key) const;
+
     // Where each tab begins and ends along the bar, for the current font.
     Rectangle TabRectangle(size_t index) const;
 
@@ -53,6 +58,10 @@ public:
     int32_t FocusRadius() const override;
     bool OnPointer(const PointerEvent& event) override;
     bool OnKey(const KeyEvent& event) override;
+    bool Describe(uint32_t sub, SemanticNode* node) const override;
+    size_t SemanticChildren(uint32_t sub, size_t first, NodeId* out, size_t capacity,
+                            size_t* total) const override;
+    bool Perform(uint32_t sub, Action action, int32_t value, std::string_view text) override;
 
 private:
     std::vector<int64_t> Edges() const;
@@ -60,7 +69,9 @@ private:
     void PaintBar(Graphics::Canvas& canvas, const Theme& theme);
     void Choose(size_t index);
 
+    mutable TextCache m_cache;
     std::vector<std::string> m_tabs;
+    ItemKeys m_keys;
     size_t m_selected;
     size_t m_pressed;
     int32_t m_pointer_x;

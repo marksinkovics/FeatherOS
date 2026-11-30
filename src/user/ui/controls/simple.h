@@ -3,6 +3,7 @@
 
 #include "../art.h"
 #include "../glyph_ids.h"
+#include "../text_cache.h"
 #include "../widget.h"
 #include "label.h"
 
@@ -38,6 +39,7 @@ public:
 private:
     void PaintBadge(Graphics::Canvas& canvas, const Theme& theme);
 
+    mutable TextCache m_cache;
     std::string m_text;
     Tone m_tone;
 };

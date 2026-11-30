@@ -643,11 +643,13 @@ TEST_CASE("ui table keys move through the shown order", "[ui]")
     CHECK(rig.table->PositionOf(rig.table->Selected()) == 0);
     rig.driver.Tap(KeyPageDown);
     CHECK(rig.table->PositionOf(rig.table->Selected()) == 5);
-    // Not with Control, and not for sideways arrows or letters.
+    // Not with Control, and not for letters; the sideways arrows move the header's current column
+    // (Y1b) and leave the selection alone.
     rig.driver.Tap(KeyUp, Control);
     CHECK(rig.table->PositionOf(rig.table->Selected()) == 5);
-    CHECK_FALSE(rig.table->OnKey({KeyLeft, UI::KeyAction::Press, 0}));
-    CHECK_FALSE(rig.table->OnKey({KeyRight, UI::KeyAction::Press, 0}));
+    CHECK(rig.table->OnKey({KeyLeft, UI::KeyAction::Press, 0}));
+    CHECK(rig.table->OnKey({KeyRight, UI::KeyAction::Press, 0}));
+    CHECK(rig.table->PositionOf(rig.table->Selected()) == 5);
     CHECK_FALSE(rig.table->OnText(U'a'));
 }
 

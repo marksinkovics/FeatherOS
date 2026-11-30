@@ -97,6 +97,10 @@ public:
     void InvalidateAll();
     bool ReduceMotion() const;
     void SetReduceMotion(bool reduce);
+    // The size of text as a share of the type roles' sizes, in thousandths: 1000 is 100%. Nothing
+    // changes it yet; set it before the tree is built, since controls keep measured widths.
+    int32_t TextScale() const;
+    void SetTextScale(int32_t scale);
 
     bool NeedsLayout() const;
     bool HasDamage() const;
@@ -125,6 +129,13 @@ public:
     bool PointerInside() const;
     // Stops delivering events to widgets until the outermost pass ends.
     void Abort();
+
+    // A reader's listener (design 2.2): called for every Widget::Notify of this tree, with the
+    // widget, the kind and the item. It may describe nodes but must not change the tree. Without
+    // one, a Notify builds nothing.
+    using SemanticListener = std::function<void(const Widget&, SemanticEvent, uint32_t)>;
+    void SetSemanticListener(SemanticListener listener);
+    bool SemanticListening() const;
 
     // The widget the root draws a focus ring around, or null. A ring is drawn after the tree that
     // holds the widget, clipped by its ancestors, and damaged whenever it moves or goes.
@@ -172,6 +183,7 @@ private:
     // The ring's rectangle cut by the ancestors' clips and the root; false when there is none.
     bool RingRectangle(Graphics::Rectangle* ring, Graphics::Rectangle* clipped) const;
     void Notify();
+    void SendSemantic(const Widget& widget, SemanticEvent event, uint32_t sub);
 
     Widget* DeepestAt(Widget& top, int64_t x, int64_t y) const;
     std::vector<Widget*> HitChain(int64_t x, int64_t y) const;
@@ -200,12 +212,15 @@ private:
     bool m_settle_pending;
     bool m_abort;
     bool m_reduce_motion;
+    int32_t m_text_scale = 1000;
     std::vector<Widget*> m_hover;
     Widget* m_capture;
     bool m_inside;
     Point m_position;
     uint8_t m_buttons;
     uint8_t m_modifiers;
+    SemanticListener m_semantic_listener;
+    bool m_semantic_listening = false;
     Widget* m_ring;
     bool m_ring_shown;
     Graphics::Rectangle m_ring_rectangle;

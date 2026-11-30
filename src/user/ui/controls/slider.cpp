@@ -41,6 +41,7 @@ void Slider::SetRange(int32_t minimum, int32_t maximum)
     m_minimum = minimum;
     m_maximum = std::max(minimum, maximum);
     SetValue(m_value);
+    Notify(SemanticEvent::Value);
 }
 
 int32_t Slider::Step() const
@@ -52,6 +53,7 @@ void Slider::SetStep(int32_t step)
 {
     m_step = std::max(step, 1);
     SetValue(m_value);
+    Notify(SemanticEvent::Value);
 }
 
 int32_t Slider::Value() const
@@ -66,6 +68,7 @@ void Slider::SetValue(int32_t value)
     {
         m_value = next;
         Invalidate();
+        Notify(SemanticEvent::Value);
     }
 }
 
@@ -155,6 +158,7 @@ void Slider::SetByUser(int32_t value)
     }
     m_value = value;
     Invalidate();
+    Notify(SemanticEvent::Value);
     if (m_on_changed)
     {
         const std::function<void(int32_t)> callback = m_on_changed;
@@ -243,6 +247,44 @@ bool Slider::OnKey(const KeyEvent& event)
         SetByUser(target);
     }
     return true;
+}
+
+bool Slider::Describe(uint32_t sub, SemanticNode* node) const
+{
+    if (!Widget::Describe(sub, node))
+    {
+        return false;
+    }
+    node->has_range = true;
+    node->number = m_value;
+    node->minimum = m_minimum;
+    node->maximum = m_maximum;
+    node->step = m_step;
+    node->actions |=
+        AllowedActions(Mask(Action::Increment) | Mask(Action::Decrement) | Mask(Action::SetValue));
+    return true;
+}
+
+bool Slider::Perform(uint32_t sub, Action action, int32_t value, std::string_view text)
+{
+    if (sub == 0)
+    {
+        switch (action)
+        {
+        case Action::Increment:
+            SetByUser(Moved(1));
+            return true;
+        case Action::Decrement:
+            SetByUser(Moved(-1));
+            return true;
+        case Action::SetValue:
+            SetByUser(Snap(value));
+            return true;
+        default:
+            break;
+        }
+    }
+    return Widget::Perform(sub, action, value, text);
 }
 
 void Slider::Paint(Graphics::Canvas& canvas, const PaintContext& context)

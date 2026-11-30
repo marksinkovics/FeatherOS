@@ -18,6 +18,18 @@ namespace FeatherOS::Graphics
 
 class Font;
 
+} // namespace FeatherOS::Graphics
+
+namespace FeatherOS::Text
+{
+class FontSet;
+class Layout;
+struct Cluster;
+} // namespace FeatherOS::Text
+
+namespace FeatherOS::Graphics
+{
+
 // Draws into one Surface through an origin and a clip. Every coordinate a caller passes is
 // relative to the origin; nothing is written outside the clip, which never leaves the surface.
 class Canvas
@@ -60,11 +72,18 @@ public:
     // origin and saturated. The colour's alpha scales the glyphs' coverage. On an Xrgb surface
     // with an opaque colour the pixels equal Surface::DrawText's.
     int32_t DrawText(const Font& font, int32_t x, int32_t y, const char* utf8, Color color);
+    // Draws shaped clusters from the pen position (x, y = the line's top) and returns the pen's x
+    // after them, as DrawText does. `fonts` holds the faces the clusters' flags name.
+    int32_t DrawClusters(const Text::FontSet& fonts, const Text::Cluster* clusters, size_t count,
+                         int32_t x, int32_t y, Color color);
     // Draws the text from the rectangle's top-left, cut to the rectangle. A text wider than the
     // rectangle ends with U+2026 (three full stops in a font without it) after as many whole
     // code points as leave room for it; if even that does not fit, nothing is drawn.
     void DrawTextEllipsis(const Font& font, const Rectangle& rectangle, const char* utf8,
                           Color color);
+
+    // Draws the layout's lines from the rectangle's top-left, cut to the rectangle.
+    void DrawLayout(const Text::Layout& layout, const Rectangle& rectangle, Color color);
 
     // A radius below 0 is 0 and one above half the smaller side is cut to it. A stroke of at
     // least half the smaller side is a fill.
@@ -110,8 +129,8 @@ private:
     // cut the inner shape of a stroke out of the coverage, in the unmirrored corner's own space.
     void PaintCorner(CornerCoverage& outer, CornerCoverage* hole, int32_t inset, int64_t x,
                      int64_t y, bool mirror_x, bool mirror_y, Color color);
-    int64_t DrawRun(const Font& font, int64_t pen, int64_t y, const char* utf8, size_t length,
-                    Color color);
+    int64_t DrawRun(const Text::FontSet& fonts, const Text::Cluster* clusters, size_t count,
+                    int64_t pen, int64_t y, Color color);
     void Composite(const Surface& source, int32_t sx, int32_t sy, int32_t width, int32_t height,
                    int32_t x, int32_t y, uint32_t opacity);
 

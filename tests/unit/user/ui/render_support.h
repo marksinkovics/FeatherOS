@@ -131,6 +131,38 @@ struct Driver
         }
     }
 
+    // An input method's preedit and commit, as the host delivers them.
+    void Preedit(const std::string& text, uint32_t cursor_begin, uint32_t cursor_end,
+                 uint32_t segment_begin = 0, uint32_t segment_end = 0)
+    {
+        UI::HostEvent event;
+        event.kind = UI::HostEventKind::Preedit;
+        event.text_size = static_cast<uint16_t>(text.size());
+        std::copy(text.begin(), text.end(), event.text);
+        event.cursor_begin = cursor_begin;
+        event.cursor_end = cursor_end;
+        event.segment_begin = segment_begin;
+        event.segment_end = segment_end;
+        Send(event);
+    }
+
+    void PreeditEnd()
+    {
+        UI::HostEvent event;
+        event.kind = UI::HostEventKind::Preedit;
+        event.preedit_end = true;
+        Send(event);
+    }
+
+    void Commit(const std::string& text)
+    {
+        UI::HostEvent event;
+        event.kind = UI::HostEventKind::Commit;
+        event.text_size = static_cast<uint16_t>(text.size());
+        std::copy(text.begin(), text.end(), event.text);
+        Send(event);
+    }
+
     void KeyFocus(bool gained)
     {
         UI::HostEvent event;

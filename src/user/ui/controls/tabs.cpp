@@ -29,6 +29,7 @@ TabBar::TabBar() : m_selected(SIZE_MAX), m_pressed(SIZE_MAX), m_pointer_x(0), m_
 size_t TabBar::AddTab(std::string_view text)
 {
     m_tabs.emplace_back(text);
+    m_keys.Add();
     if (m_tabs.size() == 1)
     {
         m_selected = 0;
@@ -36,6 +37,7 @@ size_t TabBar::AddTab(std::string_view text)
     }
     Invalidate();
     InvalidateLayout();
+    Notify(SemanticEvent::Children);
     return m_tabs.size() - 1;
 }
 
@@ -61,6 +63,7 @@ void TabBar::SetSelected(size_t index)
     {
         m_selected = index;
         Invalidate();
+        Notify(SemanticEvent::Selection);
     }
 }
 
@@ -71,13 +74,87 @@ void TabBar::SetOnChanged(std::function<void(size_t)> callback)
 
 std::vector<int64_t> TabBar::Edges() const
 {
-    const Graphics::Font& font = FontOf(TypeRole::Body);
+    const Text::Style style = TextStyle(TypeRole::Body);
     std::vector<int64_t> edges{0};
     for (const std::string& tab : m_tabs)
     {
-        edges.push_back(edges.back() + 2 * PaddingX + font.MeasureText(tab.c_str()) + TabGap);
+        edges.push_back(edges.back() + 2 * PaddingX + m_cache.Width(tab, style) + TabGap);
     }
     return edges;
+}
+
+uint32_t TabBar::KeyAt(size_t index) const
+{
+    return m_keys.KeyAt(index);
+}
+
+size_t TabBar::IndexOf(uint32_t key) const
+{
+    const size_t index = m_keys.IndexOf(key);
+    return index == SIZE_MAX ? m_tabs.size() : index;
+}
+
+bool TabBar::Describe(uint32_t sub, SemanticNode* node) const
+{
+    if (sub == 0)
+    {
+        if (!Widget::Describe(0, node))
+        {
+            return false;
+        }
+        node->set_size = static_cast<uint32_t>(m_tabs.size());
+        if (Selected() < m_tabs.size())
+        {
+            node->value = m_tabs[Selected()];
+        }
+        return true;
+    }
+    const size_t index = IndexOf(sub);
+    if (index >= m_tabs.size())
+    {
+        return false;
+    }
+    DescribeItem(node, sub, {Id(), 0}, Role::Tab, m_tabs[index], TabRectangle(index),
+                 Mask(Action::Press) | Mask(Action::Select));
+    node->states |= index == Selected() ? Mask(State::Selected) : 0;
+    node->set_size = static_cast<uint32_t>(m_tabs.size());
+    node->set_index = static_cast<uint32_t>(index + 1);
+    return true;
+}
+
+size_t TabBar::SemanticChildren(uint32_t sub, size_t first, NodeId* out, size_t capacity,
+                                size_t* total) const
+{
+    std::vector<NodeId> nodes;
+    if (sub == 0)
+    {
+        for (size_t index = 0; index < m_tabs.size(); ++index)
+        {
+            nodes.push_back({Id(), m_keys.KeyAt(index)});
+        }
+    }
+    return SliceNodes(nodes, first, out, capacity, total);
+}
+
+bool TabBar::Perform(uint32_t sub, Action action, int32_t value, std::string_view text)
+{
+    const size_t index = sub == 0 ? m_tabs.size() : IndexOf(sub);
+    if (index >= m_tabs.size())
+    {
+        return Widget::Perform(sub, action, value, text);
+    }
+    switch (action)
+    {
+    case Action::Press:
+    case Action::Select:
+        Choose(index);
+        return true;
+    case Action::Reveal:
+        Reveal(TabRectangle(index));
+        return true;
+    default:
+        return false;
+    }
 }
 
 Rectangle TabBar::TabRectangle(size_t index) const
@@ -110,7 +187,7 @@ Size TabBar::Measure(int32_t available_width)
     const int64_t natural = m_tabs.empty() ? 0 : edges.back() - TabGap;
     const int32_t width = Saturate(natural);
     return {available_width == Unbounded ? width : std::min(width, available_width),
-            FontOf(TypeRole::Body).LineHeight() + 2 * PaddingY + UnderlineHeight};
+            FontSetOf(TextStyle(TypeRole::Body)).LineHeight() + 2 * PaddingY + UnderlineHeight};
 }
 
 bool TabBar::Focusable() const
@@ -136,6 +213,7 @@ void TabBar::Choose(size_t index)
     }
     m_selected = index;
     Invalidate();
+    Notify(SemanticEvent::Selection);
     Reveal(TabRectangle(index));
     if (m_on_changed)
     {
@@ -252,7 +330,7 @@ void TabBar::Paint(Graphics::Canvas& canvas, const PaintContext& context)
 void TabBar::PaintBar(Graphics::Canvas& canvas, const Theme& theme)
 {
     const Rectangle bounds = Bounds();
-    const Graphics::Font& font = FontOf(TypeRole::Body);
+    const Text::Style style = TextStyle(TypeRole::Body);
     canvas.FillRectangle({0, bounds.height - 1, bounds.width, 1}, theme.line);
     const std::vector<int64_t> edges = Edges();
     const size_t hover = m_pointer_in ? TabAt(m_pointer_x) : m_tabs.size();
@@ -266,8 +344,9 @@ void TabBar::PaintBar(Graphics::Canvas& canvas, const Theme& theme)
             canvas.FillRectangle({left, bounds.height - UnderlineHeight, width, UnderlineHeight},
                                  theme.accent);
         }
-        canvas.DrawText(font, Saturate(int64_t{left} + PaddingX), PaddingY, m_tabs[index].c_str(),
-                        index == selected || index == hover ? theme.text : theme.muted);
+        m_cache.Lay(m_tabs[index], style)
+            .Draw(canvas, {Saturate(int64_t{left} + PaddingX), PaddingY},
+                  index == selected || index == hover ? theme.text : theme.muted);
     }
 }
 

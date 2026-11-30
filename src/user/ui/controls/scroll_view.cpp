@@ -32,6 +32,11 @@ public:
     {
         return false;
     }
+
+    bool SemanticTransparent() const override
+    {
+        return true;
+    }
 };
 
 int64_t PageFor(int64_t viewport)
@@ -67,6 +72,11 @@ public:
     ScrollBar(ScrollView& owner, bool vertical) : m_owner(owner), m_vertical(vertical) {}
 
     bool StateAffectsPaint() const override
+    {
+        return true;
+    }
+
+    bool SemanticTransparent() const override
     {
         return true;
     }
@@ -390,6 +400,8 @@ void ScrollView::ScrollTo(int32_t x, int32_t y)
     MoveHolder();
     m_vertical_bar->Invalidate();
     m_horizontal_bar->Invalidate();
+    // What a collection below lists as visible depends on the offset.
+    Notify(SemanticEvent::Children);
 }
 
 bool ScrollView::ScrollBy(int64_t dx, int64_t dy)

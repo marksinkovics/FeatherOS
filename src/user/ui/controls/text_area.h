@@ -1,7 +1,9 @@
 #ifndef FEATHEROS_USER_UI_CONTROLS_TEXT_AREA_H
 #define FEATHEROS_USER_UI_CONTROLS_TEXT_AREA_H
 
+#include "../../text/flow.h"
 #include "../text_buffer.h"
+#include "../text_cache.h"
 #include "../widget.h"
 
 #include <stddef.h>
@@ -108,7 +110,15 @@ public:
     bool OnPointer(const PointerEvent& event) override;
     bool OnKey(const KeyEvent& event) override;
     bool OnText(char32_t code_point) override;
+    bool OnCommit(std::string_view text) override;
+    bool OnPreedit(const Preedit& preedit) override;
+    void OnPreeditEnd() override;
+    bool TextInput(TextInputInfo* info) const override;
     void OnFocus(bool focused) override;
+    // As TextField's, with the Multiline state.
+    bool Describe(uint32_t sub, SemanticNode* node) const override;
+    bool Perform(uint32_t sub, Action action, int32_t value, std::string_view text) override;
+    Point ContextPoint() const override;
 
 private:
     struct Snapshot
@@ -123,7 +133,7 @@ private:
     {
         int32_t width = -1;
         bool valid = false;
-        std::vector<size_t> starts;
+        Text::Flow flow;
     };
 
     int32_t TextInsetX() const;
@@ -138,12 +148,9 @@ private:
     Wrap& WrapAt(int32_t width) const;
     void BuildWrap(Wrap& wrap) const;
     void EnsureLayout() const;
-    size_t NextLineStart(size_t start, int32_t width) const;
+    // Offsets in the layout are those of the buffer's display text.
     size_t LineContentEnd(size_t line) const;
     bool LineEndsHard(size_t line) const;
-    void PatchWrap(Wrap& wrap, const TextBuffer::Edit& edit, size_t* first_line, size_t* last_line,
-                   bool* count_changed);
-    int32_t WidthOf(size_t from, size_t to) const;
     // The boundary on `line` nearest to x (relative to the text column's left edge).
     size_t OffsetAtX(size_t line, int64_t x, bool* upstream) const;
     size_t OffsetAtPoint(Point point, bool* upstream) const;
@@ -162,7 +169,12 @@ private:
     void StopDrag();
     Point RootOrigin() const;
     void DragTo(Point root_point);
-    void Touched(bool text_changed, const Snapshot& before);
+    // `committed`: a preedit became text, which the line index already shows.
+    void Touched(bool text_changed, const Snapshot& before, bool committed = false);
+    bool HandleKey(const KeyEvent& event, bool committed);
+    bool ReplaceText(std::string_view text);
+    void PreeditChanged();
+    void NoteComposing();
     void TextEdited();
     bool MoveVertically(bool down, bool extend);
     void PaintArea(Graphics::Canvas& canvas, const Theme& theme);
@@ -171,6 +183,7 @@ private:
     TextBuffer m_buffer;
     std::string m_placeholder;
     bool m_read_only;
+    bool m_notified_composing = false;
     TypeRole m_role;
     int32_t m_rows;
     int32_t m_preferred_width;
@@ -181,7 +194,7 @@ private:
     // with its bar and at the one without before it arranges it, and each edit patches both.
     mutable Wrap m_wraps[2];
     mutable size_t m_current;
-    mutable uint64_t m_work;
+    mutable TextCache m_notes;
     uint64_t m_painted;
     int32_t m_natural_height;
     bool m_reveal_after_layout;

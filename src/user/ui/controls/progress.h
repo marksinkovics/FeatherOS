@@ -32,6 +32,7 @@ public:
     void Paint(Graphics::Canvas& canvas, const PaintContext& context) override;
     bool StateAffectsPaint() const override;
     bool OnAnimate(uint64_t now_ms) override;
+    bool Describe(uint32_t sub, SemanticNode* node) const override;
 
 private:
     bool ShownOnScreen() const;

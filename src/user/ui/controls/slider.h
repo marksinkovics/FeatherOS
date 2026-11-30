@@ -48,6 +48,8 @@ public:
     bool StateAffectsPaint() const override;
     bool OnPointer(const PointerEvent& event) override;
     bool OnKey(const KeyEvent& event) override;
+    bool Describe(uint32_t sub, SemanticNode* node) const override;
+    bool Perform(uint32_t sub, Action action, int32_t value, std::string_view text) override;
 
 private:
     int32_t Snap(int64_t value) const;

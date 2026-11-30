@@ -21,16 +21,73 @@ using Graphics::Font;
 constexpr size_t DirectoryCapacity = 128;
 constexpr size_t PathCapacity = 160;
 
+constexpr uint16_t SansSizes[] = {16, 20, 24, 32, 48, 64};
+constexpr uint16_t MonoSizes[] = {16, 20, 24, 32};
+constexpr size_t SansCount = sizeof(SansSizes) / sizeof(SansSizes[0]);
+constexpr size_t MonoCount = sizeof(MonoSizes) / sizeof(MonoSizes[0]);
+constexpr size_t SlotCount = SansCount + MonoCount;
+
+// The nearest size of the family not above `wanted`, as an index into its list.
+size_t SizeIndex(Text::Family family, int64_t wanted)
+{
+    const uint16_t* sizes = family == Text::Family::Mono ? MonoSizes : SansSizes;
+    const size_t count = family == Text::Family::Mono ? MonoCount : SansCount;
+    size_t found = 0;
+    for (size_t index = 0; index < count; ++index)
+    {
+        if (sizes[index] <= wanted)
+        {
+            found = index;
+        }
+    }
+    return found;
+}
+
+size_t SlotOf(const Text::Style& style)
+{
+    const size_t index = SizeIndex(style.family, style.line_px);
+    return style.family == Text::Family::Mono ? SansCount + index : index;
+}
+
+const char* NameOfSlot(size_t slot, char (&buffer)[16])
+{
+    const bool mono = slot >= SansCount;
+    const uint16_t size = mono ? MonoSizes[slot - SansCount] : SansSizes[slot];
+    const char* family = mono ? "mono-" : "sans-";
+    strcpy(buffer, family);
+    char* at = buffer + strlen(buffer);
+    char digits[8];
+    size_t count = 0;
+    for (uint16_t rest = size; rest != 0; rest = static_cast<uint16_t>(rest / 10))
+    {
+        digits[count++] = static_cast<char>('0' + rest % 10);
+    }
+    while (count != 0)
+    {
+        *at++ = digits[--count];
+    }
+    *at = '\0';
+    return buffer;
+}
+
+struct Entry
+{
+    const Font* font;
+    Text::FontSet set;
+};
+
 struct FontState
 {
     std::mutex lock;
     char directory[DirectoryCapacity] GUARDED_BY(lock) = "/system/fonts/";
     bool usable GUARDED_BY(lock) = true;
-    // Roles whose font is a file; the console font needs no storage.
-    std::unique_ptr<Font> owned[TypeRoleCount] GUARDED_BY(lock);
+    // Slots whose font is a file; the console font needs no storage.
+    std::unique_ptr<Font> owned[SlotCount] GUARDED_BY(lock);
+    std::unique_ptr<Entry> entries[SlotCount] GUARDED_BY(lock);
     // Replaced fonts stay alive, so a reference handed out earlier never dangles.
     std::vector<std::unique_ptr<Font>> retired GUARDED_BY(lock);
-    std::atomic<const Font*> font[TypeRoleCount] = {};
+    std::vector<std::unique_ptr<Entry>> retired_entries GUARDED_BY(lock);
+    std::atomic<const Entry*> entry[SlotCount] = {};
 };
 
 FontState& State()
@@ -39,9 +96,11 @@ FontState& State()
     return state;
 }
 
-const Font* Load(FontState& state, TypeRole role) REQUIRES(state.lock)
+const Entry* Load(FontState& state, size_t slot) REQUIRES(state.lock)
 {
-    const char* name = FontName(role);
+    const Font* font = nullptr;
+    char name[16];
+    NameOfSlot(slot, name);
     char path[PathCapacity];
     const size_t directory = strlen(state.directory);
     if (state.usable && directory + strlen(name) + 6 <= sizeof(path))
@@ -52,36 +111,67 @@ const Font* Load(FontState& state, TypeRole role) REQUIRES(state.lock)
         auto file = std::make_unique<Font>();
         if (file->Load(path) == Text::FontStatus::Ok)
         {
-            const Font* loaded = file.get();
-            state.owned[static_cast<size_t>(role)] = std::move(file);
-            return loaded;
+            font = file.get();
+            state.owned[slot] = std::move(file);
         }
     }
-    return Font::Console();
+    if (font == nullptr)
+    {
+        font = Font::Console();
+    }
+    state.entries[slot] = std::unique_ptr<Entry>(new Entry{font, Text::FontSet(font->View())});
+    return state.entries[slot].get();
 }
 
-} // namespace
-
-const Font& FontOf(TypeRole role)
+const Entry& EntryOf(size_t slot)
 {
     FontState& state = State();
-    const size_t index = static_cast<size_t>(role);
-    if (index >= TypeRoleCount)
-    {
-        return *Font::Console();
-    }
-    if (const Font* ready = state.font[index].load(std::memory_order_acquire))
+    if (const Entry* ready = state.entry[slot].load(std::memory_order_acquire))
     {
         return *ready;
     }
     const std::lock_guard<std::mutex> guard(state.lock);
-    const Font* ready = state.font[index].load(std::memory_order_relaxed);
+    const Entry* ready = state.entry[slot].load(std::memory_order_relaxed);
     if (ready == nullptr)
     {
-        ready = Load(state, role);
-        state.font[index].store(ready, std::memory_order_release);
+        ready = Load(state, slot);
+        state.entry[slot].store(ready, std::memory_order_release);
     }
     return *ready;
+}
+
+} // namespace
+
+Text::Style StyleOf(TypeRole role, int32_t scale)
+{
+    const char* name = FontName(role);
+    Text::Style style;
+    style.family = strncmp(name, "mono", 4) == 0 ? Text::Family::Mono : Text::Family::Sans;
+    const char* dash = strchr(name, '-');
+    int64_t line = 0;
+    for (const char* digit = dash != nullptr ? dash + 1 : name; *digit >= '0' && *digit <= '9';
+         ++digit)
+    {
+        line = line * 10 + (*digit - '0');
+    }
+    const int64_t wanted = line * (scale > 0 ? scale : 1000) / 1000;
+    const uint16_t* sizes = style.family == Text::Family::Mono ? MonoSizes : SansSizes;
+    style.line_px = sizes[SizeIndex(style.family, wanted)];
+    return style;
+}
+
+const Text::FontSet& FontSetOf(const Text::Style& style)
+{
+    return EntryOf(SlotOf(style)).set;
+}
+
+const Font& FontOf(TypeRole role)
+{
+    if (static_cast<size_t>(role) >= TypeRoleCount)
+    {
+        return *Font::Console();
+    }
+    return *EntryOf(SlotOf(StyleOf(role))).font;
 }
 
 void SetFontDirectory(const char* directory)
@@ -104,12 +194,16 @@ void SetFontDirectory(const char* directory)
     {
         memcpy(state.directory, directory, length + 1);
     }
-    for (size_t role = 0; role < TypeRoleCount; ++role)
+    for (size_t slot = 0; slot < SlotCount; ++slot)
     {
-        state.font[role].store(nullptr, std::memory_order_release);
-        if (state.owned[role] != nullptr)
+        state.entry[slot].store(nullptr, std::memory_order_release);
+        if (state.owned[slot] != nullptr)
         {
-            state.retired.push_back(std::move(state.owned[role]));
+            state.retired.push_back(std::move(state.owned[slot]));
+        }
+        if (state.entries[slot] != nullptr)
+        {
+            state.retired_entries.push_back(std::move(state.entries[slot]));
         }
     }
 }

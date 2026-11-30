@@ -1,7 +1,8 @@
 #include "surface.h"
 
+#include "../text/face.h"
 #include "../text/font_data.h"
-#include "../text/utf8.h"
+#include "../text/shape.h"
 #include "font.h"
 
 #include <stdlib.h>
@@ -46,6 +47,8 @@ Area Clip(int32_t x, int32_t y, int32_t width, int32_t height, int32_t limit_wid
             Clamp(static_cast<int64_t>(x) + width, limit_width),
             Clamp(static_cast<int64_t>(y) + height, limit_height)};
 }
+
+constexpr size_t ShapeBatch = 64;
 
 uint32_t* Allocate(int32_t width, int32_t height)
 {
@@ -326,44 +329,50 @@ int32_t Surface::DrawText(const Font* font, int32_t x, int32_t y, const char* ut
         return x;
     }
     const Text::FontView& view = font->View();
+    const Text::FontSet fonts(view);
     const uint32_t foreground = color & ColorMask;
     const int64_t baseline = static_cast<int64_t>(y) + view.Ascent();
-    const size_t length = strlen(utf8);
+    const std::string_view text(utf8);
+    Text::Cluster batch[ShapeBatch];
     int64_t pen = x;
-    for (size_t offset = 0; offset < length;)
+    for (size_t offset = 0; offset < text.size();)
     {
-        size_t used = 0;
-        const char32_t code_point = Text::DecodeNext(utf8 + offset, length - offset, &used);
-        offset += used;
-        if (code_point < 0x20 || code_point == 0x7F)
+        const size_t count = Text::Shape(text, offset, fonts, Text::Style{}, batch, ShapeBatch);
+        for (size_t index = 0; index < count; ++index)
         {
-            continue;
-        }
-        const Text::Glyph glyph = view.Find(code_point);
-        if (m_pixels != nullptr)
-        {
-            const int64_t left = pen + glyph.left;
-            const int64_t top = baseline - glyph.top;
-            const int32_t first_column = Clamp(-left, glyph.width);
-            const int32_t last_column = Clamp(static_cast<int64_t>(m_width) - left, glyph.width);
-            const int32_t first_row = Clamp(-top, glyph.height);
-            const int32_t last_row = Clamp(static_cast<int64_t>(m_height) - top, glyph.height);
-            for (int32_t row = first_row; row < last_row; ++row)
+            const Text::Cluster& cluster = batch[index];
+            if (cluster.glyph == Text::NoGlyph)
             {
-                uint32_t* line =
-                    m_pixels + static_cast<size_t>(top + row) * static_cast<size_t>(m_width);
-                for (int32_t column = first_column; column < last_column; ++column)
+                continue;
+            }
+            const Text::Glyph glyph = view.GlyphAt(cluster.glyph);
+            if (m_pixels != nullptr)
+            {
+                const int64_t left = pen + glyph.left;
+                const int64_t top = baseline - glyph.top;
+                const int32_t first_column = Clamp(-left, glyph.width);
+                const int32_t last_column =
+                    Clamp(static_cast<int64_t>(m_width) - left, glyph.width);
+                const int32_t first_row = Clamp(-top, glyph.height);
+                const int32_t last_row = Clamp(static_cast<int64_t>(m_height) - top, glyph.height);
+                for (int32_t row = first_row; row < last_row; ++row)
                 {
-                    const uint32_t coverage = view.Coverage(glyph, column, row);
-                    if (coverage != 0)
+                    uint32_t* line =
+                        m_pixels + static_cast<size_t>(top + row) * static_cast<size_t>(m_width);
+                    for (int32_t column = first_column; column < last_column; ++column)
                     {
-                        uint32_t& pixel = line[left + column];
-                        pixel = Text::Blend(pixel & ColorMask, foreground, coverage);
+                        const uint32_t coverage = view.Coverage(glyph, column, row);
+                        if (coverage != 0)
+                        {
+                            uint32_t& pixel = line[left + column];
+                            pixel = Text::Blend(pixel & ColorMask, foreground, coverage);
+                        }
                     }
                 }
             }
+            pen += cluster.advance;
         }
-        pen += glyph.advance;
+        offset = size_t{batch[count - 1].offset} + batch[count - 1].length;
     }
     return pen > INT32_MAX ? INT32_MAX : static_cast<int32_t>(pen);
 }

@@ -37,8 +37,10 @@ SegmentedControl::SegmentedControl() : m_selected(SIZE_MAX), m_pressed(SIZE_MAX)
 size_t SegmentedControl::AddItem(std::string_view text)
 {
     m_items.emplace_back(text);
+    m_keys.Add();
     Invalidate();
     InvalidateLayout();
+    Notify(SemanticEvent::Children);
     return m_items.size() - 1;
 }
 
@@ -64,6 +66,7 @@ void SegmentedControl::SetSelected(size_t index)
     {
         m_selected = index < m_items.size() ? index : SIZE_MAX;
         Invalidate();
+        Notify(SemanticEvent::Selection);
     }
 }
 
@@ -72,15 +75,92 @@ void SegmentedControl::SetOnChanged(std::function<void(size_t)> callback)
     m_on_changed = std::move(callback);
 }
 
+uint32_t SegmentedControl::KeyAt(size_t index) const
+{
+    return m_keys.KeyAt(index);
+}
+
+size_t SegmentedControl::IndexOf(uint32_t key) const
+{
+    const size_t index = m_keys.IndexOf(key);
+    return index == SIZE_MAX ? m_items.size() : index;
+}
+
+bool SegmentedControl::Describe(uint32_t sub, SemanticNode* node) const
+{
+    if (sub == 0)
+    {
+        if (!Widget::Describe(0, node))
+        {
+            return false;
+        }
+        node->set_size = static_cast<uint32_t>(m_items.size());
+        if (Selected() < m_items.size())
+        {
+            node->value = m_items[Selected()];
+        }
+        return true;
+    }
+    const size_t index = IndexOf(sub);
+    if (index >= m_items.size())
+    {
+        return false;
+    }
+    const std::vector<int64_t> edges = Edges(Bounds().width);
+    const Rectangle area{Saturate(edges[index]), 0, Saturate(edges[index + 1] - edges[index]),
+                         Bounds().height};
+    DescribeItem(node, sub, {Id(), 0}, Role::Button, m_items[index], area,
+                 Mask(Action::Press) | Mask(Action::Select));
+    node->states |= index == Selected() ? Mask(State::Selected) : 0;
+    node->set_size = static_cast<uint32_t>(m_items.size());
+    node->set_index = static_cast<uint32_t>(index + 1);
+    return true;
+}
+
+size_t SegmentedControl::SemanticChildren(uint32_t sub, size_t first, NodeId* out, size_t capacity,
+                                          size_t* total) const
+{
+    std::vector<NodeId> nodes;
+    if (sub == 0)
+    {
+        for (size_t index = 0; index < m_items.size(); ++index)
+        {
+            nodes.push_back({Id(), m_keys.KeyAt(index)});
+        }
+    }
+    return SliceNodes(nodes, first, out, capacity, total);
+}
+
+bool SegmentedControl::Perform(uint32_t sub, Action action, int32_t value, std::string_view text)
+{
+    const size_t index = sub == 0 ? m_items.size() : IndexOf(sub);
+    if (index >= m_items.size())
+    {
+        return Widget::Perform(sub, action, value, text);
+    }
+    switch (action)
+    {
+    case Action::Press:
+    case Action::Select:
+        Choose(index);
+        return true;
+    case Action::Reveal:
+        Reveal({0, 0, Bounds().width, Bounds().height});
+        return true;
+    default:
+        return false;
+    }
+}
+
 std::vector<int64_t> SegmentedControl::Edges(int32_t width) const
 {
-    const Graphics::Font& font = FontOf(TypeRole::Body);
+    const Text::Style style = TextStyle(TypeRole::Body);
     const int64_t count = static_cast<int64_t>(m_items.size());
     std::vector<int64_t> natural;
     int64_t total = count == 0 ? 0 : 1;
     for (const std::string& item : m_items)
     {
-        natural.push_back(1 + font.MeasureText(item.c_str()) + 2 * PaddingX);
+        natural.push_back(1 + m_cache.Width(item, style) + 2 * PaddingX);
         total += natural.back();
     }
     const int64_t extra = std::max<int64_t>(0, static_cast<int64_t>(width) - total);
@@ -112,7 +192,7 @@ Size SegmentedControl::Measure(int32_t available_width)
     const std::vector<int64_t> edges = Edges(0);
     const int32_t wanted = Clamp32(m_items.empty() ? 2 : edges.back());
     return {available_width == Unbounded ? wanted : std::min(wanted, available_width),
-            FontOf(TypeRole::Body).LineHeight() + 2 * PaddingY + 2};
+            FontSetOf(TextStyle(TypeRole::Body)).LineHeight() + 2 * PaddingY + 2};
 }
 
 bool SegmentedControl::Focusable() const
@@ -144,6 +224,7 @@ void SegmentedControl::Choose(size_t index)
     }
     m_selected = index;
     Invalidate();
+    Notify(SemanticEvent::Selection);
     if (m_on_changed)
     {
         const std::function<void(size_t)> callback = m_on_changed;
@@ -231,7 +312,7 @@ void SegmentedControl::Paint(Graphics::Canvas& canvas, const PaintContext& conte
 void SegmentedControl::PaintControl(Graphics::Canvas& canvas, const Theme& theme)
 {
     const Rectangle bounds = Bounds();
-    const Graphics::Font& font = FontOf(TypeRole::Body);
+    const Text::Style style = TextStyle(TypeRole::Body);
     const int32_t border = BorderFor(theme);
     const Rectangle box{0, 0, bounds.width, bounds.height};
     canvas.FillRoundedRectangle(box, RadiusSmall, theme.sunken);
@@ -246,16 +327,15 @@ void SegmentedControl::PaintControl(Graphics::Canvas& canvas, const Theme& theme
                                     std::max(0, RadiusSmall - border), theme.accent);
         canvas.Restore();
     }
-    const int32_t line = font.LineHeight();
+    const int32_t line = FontSetOf(style).LineHeight();
     for (size_t index = 0; index < m_items.size(); ++index)
     {
         const int64_t left = edges[index] + 1 + PaddingX;
         const int64_t right = edges[index + 1] - (index + 1 == m_items.size() ? 1 : 0) - PaddingX;
-        canvas.DrawTextEllipsis(font,
-                                {Clamp32(left), (bounds.height - line) / 2,
-                                 Clamp32(std::max<int64_t>(0, right - left)), line},
-                                m_items[index].c_str(),
-                                index == selected ? theme.on_accent : theme.text);
+        const int32_t width = Clamp32(std::max<int64_t>(0, right - left));
+        canvas.DrawLayout(m_cache.Line(m_items[index], style, width),
+                          {Clamp32(left), (bounds.height - line) / 2, width, line},
+                          index == selected ? theme.on_accent : theme.text);
     }
     for (size_t index = 1; index < m_items.size(); ++index)
     {

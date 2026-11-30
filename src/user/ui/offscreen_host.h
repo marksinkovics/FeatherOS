@@ -33,6 +33,7 @@ public:
     uint64_t NowMs() override;
     void SetPointerShape(PointerId shape) override;
     void SetTitle(const char* title) override;
+    void SetTextInput(const TextInputInfo* info) override;
 
     void Post(const HostEvent& event);
     size_t PendingEvents() const;
@@ -41,6 +42,9 @@ public:
     // How often the toolkit asked for a pointer shape.
     size_t ShapeCalls() const;
     const std::string& Title() const;
+    // What the window last told the host about text input: null when none, and how often it did.
+    const TextInputInfo* TextInputState() const;
+    size_t TextInputCalls() const;
 
     // A new surface of the new size, filled with Unpainted.
     void Resize(Size size);
@@ -68,6 +72,9 @@ private:
     PointerId m_shape;
     size_t m_shape_calls;
     std::string m_title;
+    bool m_text_input_set;
+    TextInputInfo m_text_input;
+    size_t m_text_input_calls;
 };
 
 } // namespace FeatherOS::UI

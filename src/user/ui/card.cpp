@@ -1,7 +1,7 @@
 #include "card.h"
 
 #include "../graphics/dirty_region.h"
-#include "../graphics/font.h"
+#include "../text/layout.h"
 #include "art.h"
 #include "fonts.h"
 
@@ -16,7 +16,6 @@ namespace
 
 using Graphics::Canvas;
 using Graphics::Color;
-using Graphics::Font;
 using Graphics::Rectangle;
 
 constexpr const char* ThemeIds[ThemeCount] = {"dusk",  "airy",  "ink", "paper",
@@ -77,9 +76,22 @@ struct Context
     const Theme& theme;
 };
 
+void DrawRole(Canvas& canvas, TypeRole role, int32_t x, int32_t y, const char* text, Color color)
+{
+    const Text::Style style = StyleOf(role);
+    Text::Layout layout;
+    layout.Set(text, FontSetOf(style), style, {});
+    layout.Draw(canvas, {x, y}, color);
+}
+
+int32_t RoleLineHeight(TypeRole role)
+{
+    return FontSetOf(StyleOf(role)).LineHeight();
+}
+
 void Label(const Context& context, int32_t x, int32_t y, const char* text, Color color)
 {
-    context.canvas.DrawText(FontOf(TypeRole::Mono), x, y, text, color);
+    DrawRole(context.canvas, TypeRole::Mono, x, y, text, color);
 }
 
 void Header(const Context& context, const char* what)
@@ -93,12 +105,12 @@ void Header(const Context& context, const char* what)
         .Add(what)
         .Add(" - ")
         .Add(context.theme.name);
-    context.canvas.DrawText(FontOf(TypeRole::Body), Margin, 6, line.Get(), context.theme.text);
+    DrawRole(context.canvas, TypeRole::Body, Margin, 6, line.Get(), context.theme.text);
 }
 
-int32_t LineStep(const Font& font)
+int32_t LineStep(TypeRole role)
 {
-    return font.LineHeight() + 4;
+    return RoleLineHeight(role) + 4;
 }
 
 void DrawColours(const Context& context)
@@ -127,9 +139,8 @@ void DrawColours(const Context& context)
         {"info", theme.info},
         {"focus", theme.focus},
     };
-    const Font& mono = FontOf(TypeRole::Mono);
     const int32_t pitch_x = 124;
-    const int32_t pitch_y = 40 + LineStep(mono) + 4;
+    const int32_t pitch_y = 40 + LineStep(TypeRole::Mono) + 4;
     for (int32_t index = 0; index < 16; ++index)
     {
         const int32_t x = Margin + (index % 8) * pitch_x;
@@ -189,11 +200,10 @@ int32_t DrawTypeRoles(const Context& context, int32_t y)
     y += 24;
     for (const auto& entry : roles)
     {
-        const Font& font = FontOf(entry.role);
         Line line;
         line.Add(entry.name).Add(" Hamburgefonstiv 0123");
-        context.canvas.DrawText(font, Margin, y, line.Get(), context.theme.text);
-        y += LineStep(font);
+        DrawRole(context.canvas, entry.role, Margin, y, line.Get(), context.theme.text);
+        y += LineStep(entry.role);
     }
     return y + 4;
 }
@@ -202,13 +212,16 @@ void DrawEllipsisCases(const Context& context, int32_t y)
 {
     Canvas& canvas = context.canvas;
     const Theme& theme = context.theme;
-    const Font& font = FontOf(TypeRole::Body);
+    const Text::Style style = StyleOf(TypeRole::Body);
+    const int32_t line_height = RoleLineHeight(TypeRole::Body);
     Label(context, Margin, y, "ellipsis: fits, exact, cut, no room", theme.muted);
     y += 24;
     const char* const fits = "Short text";
     const char* const exact = "Fits exactly";
     const char* const cut = "A line of text far too long for its box";
-    const int32_t exact_width = font.MeasureText(exact);
+    Text::Layout measured;
+    measured.Set(exact, FontSetOf(style), style, {});
+    const int32_t exact_width = measured.Extent().width;
     const struct
     {
         const char* text;
@@ -217,9 +230,14 @@ void DrawEllipsisCases(const Context& context, int32_t y)
     int32_t x = Margin;
     for (const auto& entry : cases)
     {
-        const Rectangle box = {x, y, entry.width, font.LineHeight()};
-        canvas.FillRectangle({x - 4, y - 4, entry.width + 8, font.LineHeight() + 8}, theme.sunken);
-        canvas.DrawTextEllipsis(font, box, entry.text, theme.text);
+        const Rectangle box = {x, y, entry.width, line_height};
+        canvas.FillRectangle({x - 4, y - 4, entry.width + 8, line_height + 8}, theme.sunken);
+        Text::Layout::Options options;
+        options.width = entry.width;
+        options.overflow = Text::Overflow::EllipsisEnd;
+        Text::Layout layout;
+        layout.Set(entry.text, FontSetOf(style), style, options);
+        canvas.DrawLayout(layout, box, theme.text);
         x += entry.width + 24;
     }
 }
@@ -228,7 +246,7 @@ void DrawPageColours(const Context& context)
 {
     Header(context, "colours, shapes, type");
     DrawColours(context);
-    int32_t y = HeaderHeight + 2 * (40 + LineStep(FontOf(TypeRole::Mono)) + 4) + 4;
+    int32_t y = HeaderHeight + 2 * (40 + LineStep(TypeRole::Mono) + 4) + 4;
     y = DrawShapes(context, y);
     y = DrawTypeRoles(context, y);
     DrawEllipsisCases(context, y);

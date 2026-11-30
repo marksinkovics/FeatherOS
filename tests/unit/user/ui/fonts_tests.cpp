@@ -233,3 +233,83 @@ TEST_CASE("ui fonts: threads asking at once get one font", "[ui][concurrency]")
         }
     }
 }
+
+TEST_CASE("ui fonts: a role's style at a scale is the nearest size not above it", "[ui]")
+{
+    namespace Text = FeatherOS::Text;
+    struct Case
+    {
+        UI::TypeRole role;
+        int32_t scale;
+        Text::Family family;
+        uint16_t line_px;
+    };
+    const Case cases[] = {
+        {UI::TypeRole::Body, 1000, Text::Family::Sans, 16},
+        {UI::TypeRole::Body, 0, Text::Family::Sans, 16},
+        {UI::TypeRole::Body, -5, Text::Family::Sans, 16},
+        {UI::TypeRole::Body, 500, Text::Family::Sans, 16},
+        {UI::TypeRole::Body, 1250, Text::Family::Sans, 20},
+        {UI::TypeRole::Body, 1500, Text::Family::Sans, 24},
+        {UI::TypeRole::Body, 2000, Text::Family::Sans, 32},
+        {UI::TypeRole::Body, 3000, Text::Family::Sans, 48},
+        {UI::TypeRole::Body, 4000, Text::Family::Sans, 64},
+        {UI::TypeRole::Body, 9000, Text::Family::Sans, 64},
+        {UI::TypeRole::Heading, 1000, Text::Family::Sans, 20},
+        {UI::TypeRole::Title, 1000, Text::Family::Sans, 24},
+        {UI::TypeRole::Display, 1000, Text::Family::Sans, 32},
+        {UI::TypeRole::Display, 1500, Text::Family::Sans, 48},
+        {UI::TypeRole::Clock, 1000, Text::Family::Sans, 64},
+        {UI::TypeRole::Mono, 1000, Text::Family::Mono, 16},
+        {UI::TypeRole::Mono, 1250, Text::Family::Mono, 20},
+        {UI::TypeRole::Mono, 3000, Text::Family::Mono, 32},
+    };
+    for (const Case& test : cases)
+    {
+        const Text::Style style = UI::StyleOf(test.role, test.scale);
+        INFO("role " << UI::FontName(test.role) << " at " << test.scale);
+        CHECK(style.family == test.family);
+        CHECK(style.line_px == test.line_px);
+        CHECK(style.weight == Text::Weight::Regular);
+        CHECK(style.language == 0);
+        CHECK_FALSE(style.tabular);
+    }
+}
+
+TEST_CASE("ui fonts: a style's font set is its file, found by size and kept", "[ui]")
+{
+    namespace Text = FeatherOS::Text;
+    const RestoreFonts restore;
+    UI::SetFontDirectory(SystemFonts.c_str());
+    for (const UI::TypeRole role : Roles)
+    {
+        const Text::FontSet& set = UI::FontSetOf(UI::StyleOf(role));
+        CHECK(set.Count() == 1);
+        CHECK(&set.Primary().View() == &UI::FontOf(role).View());
+        CHECK(&UI::FontSetOf(UI::StyleOf(role)) == &set);
+    }
+    // A size with no file is the nearest below it, and two styles of one file share a set.
+    Text::Style odd;
+    odd.line_px = 28;
+    Text::Style exact;
+    exact.line_px = 24;
+    CHECK(&UI::FontSetOf(odd) == &UI::FontSetOf(exact));
+    odd.line_px = 3;
+    exact.line_px = 16;
+    CHECK(&UI::FontSetOf(odd) == &UI::FontSetOf(exact));
+    Text::Style mono;
+    mono.family = Text::Family::Mono;
+    mono.line_px = 64;
+    CHECK(UI::FontSetOf(mono).Primary().View().Monospace());
+    Text::Style mono_32 = mono;
+    mono_32.line_px = 32;
+    CHECK(&UI::FontSetOf(mono) == &UI::FontSetOf(mono_32));
+    // Another folder makes the sets load again, and an old one stays valid.
+    TemporaryDirectory directory;
+    const Text::FontSet& before = UI::FontSetOf(UI::StyleOf(UI::TypeRole::Body));
+    UI::SetFontDirectory(directory.Directory().c_str());
+    const Text::FontSet& after = UI::FontSetOf(UI::StyleOf(UI::TypeRole::Body));
+    CHECK(&before != &after);
+    CHECK(&after.Primary().View() == &Font::Console()->View());
+    CHECK(before.Primary().View().Valid());
+}

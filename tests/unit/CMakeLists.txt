@@ -187,9 +187,11 @@ add_executable(featheros_unit_tests
     user/ui/list_tests.cpp
     user/ui/paint_tests.cpp
     user/ui/scroll_tests.cpp
+    user/ui/semantic_tests.cpp
     user/ui/table_tests.cpp
     user/ui/text_area_tests.cpp
     user/ui/text_buffer_tests.cpp
+    user/ui/text_input_tests.cpp
     user/ui/text_field_tests.cpp
     user/blend_tests.cpp
     user/canvas_tests.cpp
@@ -201,6 +203,11 @@ add_executable(featheros_unit_tests
     user/region_tests.cpp
     user/tile_sheet_tests.cpp
     user/tokens_tests.cpp
+    user/text/flow_tests.cpp
+    user/text/layout_tests.cpp
+    user/text/segment_tests.cpp
+    user/text/shape_tests.cpp
+    user/text/text_support.cpp
     user/utf8_tests.cpp
     user/wickdeep_art_tests.cpp
     libc/address_text_tests.cpp
@@ -383,7 +390,14 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/line_editor.cpp"
     "${FEATHEROS_ROOT}/src/user/ntp_message.cpp"
     "${FEATHEROS_ROOT}/src/user/process_table.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/face.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/flow.cpp"
     "${FEATHEROS_ROOT}/src/user/text/font_data.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/foreign.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/layout.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/lines.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/segment.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/shape.cpp"
     "${FEATHEROS_ROOT}/src/user/text/utf8.cpp"
     "${FEATHEROS_ROOT}/src/user/text_tools.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/animation.cpp"
@@ -406,11 +420,14 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/ui/controls/toggle.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/fade.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/fonts.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/host.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/keymap.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/layout.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/offscreen_host.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/root.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/semantic.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/text_buffer.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/text_cache.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/timer.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/tokens.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/widget.cpp"
@@ -481,7 +498,8 @@ target_compile_definitions(featheros_unit_tests PRIVATE FEATHEROS_HOST_TEST
     FEATHEROS_STD_NAMESPACE=featheros_std
     FEATHEROS_FONT_DIRECTORY="${FEATHEROS_ROOT}/initramfs/fonts"
     FEATHEROS_OUTLINES_FILE="${FEATHEROS_ROOT}/initramfs/gui/outlines.fvo"
-    FEATHEROS_FONT_REFERENCE="${CMAKE_CURRENT_SOURCE_DIR}/user/data/font_reference.txt")
+    FEATHEROS_FONT_REFERENCE="${CMAKE_CURRENT_SOURCE_DIR}/user/data/font_reference.txt"
+    FEATHEROS_TREE_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/user/data")
 set_source_files_properties(libcxx/algorithm_tests.cpp libcxx/array_span_tests.cpp
     libcxx/atomic_tests.cpp libcxx/charconv_tests.cpp libcxx/chrono_tests.cpp libcxx/deque_tests.cpp
     libcxx/map_set_tests.cpp libcxx/string_tests.cpp libcxx/unordered_tests.cpp
@@ -550,7 +568,14 @@ add_executable(guirender
     "${FEATHEROS_ROOT}/src/user/graphics/outlines.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/region.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/surface.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/face.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/flow.cpp"
     "${FEATHEROS_ROOT}/src/user/text/font_data.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/foreign.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/layout.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/lines.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/segment.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/shape.cpp"
     "${FEATHEROS_ROOT}/src/user/text/utf8.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/animation.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/art.cpp"

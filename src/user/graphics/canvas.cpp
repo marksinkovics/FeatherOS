@@ -2,10 +2,13 @@
 
 #include "blend.h"
 #include "font.h"
-#include "../text/utf8.h"
+#include "../text/face.h"
+#include "../text/layout.h"
+#include "../text/shape.h"
 
 #include <string.h>
 
+#include <string_view>
 #include <vector>
 
 namespace FeatherOS::Graphics
@@ -158,7 +161,7 @@ void SourceRange(int64_t index, int64_t count, int64_t size, int64_t* first, int
     *last = (index + 1) * size / count;
 }
 
-constexpr uint32_t Ellipsis = 0x2026;
+constexpr size_t ShapeBatch = 64;
 
 } // namespace
 
@@ -495,10 +498,9 @@ void Canvas::DrawNineSlice(const NineSlice& slice, const Rectangle& outer, Color
     }
 }
 
-int64_t Canvas::DrawRun(const Font& font, int64_t pen, int64_t y, const char* utf8, size_t length,
-                        Color color)
+int64_t Canvas::DrawRun(const Text::FontSet& fonts, const Text::Cluster* clusters, size_t count,
+                        int64_t pen, int64_t y, Color color)
 {
-    const Text::FontView& view = font.View();
     const uint32_t color_alpha = color >> 24;
     uint32_t alphas[16];
     for (uint32_t level = 0; level < 16; ++level)
@@ -507,20 +509,19 @@ int64_t Canvas::DrawRun(const Font& font, int64_t pen, int64_t y, const char* ut
     }
     const bool premultiplied = m_surface.Format() == PixelFormat::PremultipliedArgb;
     const bool visible = m_surface.Valid() && color_alpha != 0;
-    const int64_t baseline = y + view.Ascent();
-    for (size_t offset = 0; offset < length;)
+    for (size_t index = 0; index < count; ++index)
     {
-        size_t used = 0;
-        const char32_t code_point = Text::DecodeNext(utf8 + offset, length - offset, &used);
-        offset += used;
-        if (code_point < 0x20 || code_point == 0x7F)
+        const Text::Cluster& cluster = clusters[index];
+        if (cluster.glyph == Text::NoGlyph)
         {
+            pen += cluster.advance;
             continue;
         }
-        const Text::Glyph glyph = view.Find(code_point);
+        const Text::FontView& view = fonts.At(cluster.flags & Text::ClusterFlag::FontMask).View();
+        const Text::Glyph glyph = view.GlyphAt(cluster.glyph);
         const int64_t left = pen + glyph.left;
-        const int64_t top = baseline - glyph.top;
-        pen += glyph.advance;
+        const int64_t top = y + view.Ascent() - glyph.top;
+        pen += cluster.advance;
         if (!visible)
         {
             continue;
@@ -544,15 +545,31 @@ int64_t Canvas::DrawRun(const Font& font, int64_t pen, int64_t y, const char* ut
     return pen;
 }
 
+int32_t Canvas::DrawClusters(const Text::FontSet& fonts, const Text::Cluster* clusters,
+                             size_t count, int32_t x, int32_t y, Color color)
+{
+    const int64_t pen = DrawRun(fonts, clusters, count, static_cast<int64_t>(x) + m_state.origin_x,
+                                static_cast<int64_t>(y) + m_state.origin_y, color);
+    return Saturate(pen - m_state.origin_x);
+}
+
 int32_t Canvas::DrawText(const Font& font, int32_t x, int32_t y, const char* utf8, Color color)
 {
     if (!font.Valid() || utf8 == nullptr)
     {
         return x;
     }
-    const int64_t pen =
-        DrawRun(font, static_cast<int64_t>(x) + m_state.origin_x,
-                static_cast<int64_t>(y) + m_state.origin_y, utf8, strlen(utf8), color);
+    const Text::FontSet fonts(font.View());
+    const std::string_view text(utf8);
+    Text::Cluster batch[ShapeBatch];
+    int64_t pen = static_cast<int64_t>(x) + m_state.origin_x;
+    const int64_t top = static_cast<int64_t>(y) + m_state.origin_y;
+    for (size_t offset = 0; offset < text.size();)
+    {
+        const size_t count = Text::Shape(text, offset, fonts, Text::Style{}, batch, ShapeBatch);
+        pen = DrawRun(fonts, batch, count, pen, top, color);
+        offset = size_t{batch[count - 1].offset} + batch[count - 1].length;
+    }
     return Saturate(pen - m_state.origin_x);
 }
 
@@ -563,49 +580,26 @@ void Canvas::DrawTextEllipsis(const Font& font, const Rectangle& rectangle, cons
     {
         return;
     }
-    const char* dots = font.HasGlyph(Ellipsis) ? "\xE2\x80\xA6" : "...";
-    const int64_t dots_width = font.MeasureText(dots);
-    const size_t length = strlen(utf8);
-    int64_t used_width = 0;
-    int64_t prefix_width = 0;
-    size_t prefix_end = 0;
-    bool has_prefix = false;
-    bool fits = true;
-    for (size_t offset = 0; offset < length;)
-    {
-        if (used_width + dots_width <= rectangle.width)
-        {
-            prefix_end = offset;
-            prefix_width = used_width;
-            has_prefix = true;
-        }
-        size_t used = 0;
-        const char32_t code_point = Text::DecodeNext(utf8 + offset, length - offset, &used);
-        offset += used;
-        used_width += font.Advance(code_point);
-        if (used_width > rectangle.width)
-        {
-            fits = false;
-            break;
-        }
-    }
-    if (!fits && !has_prefix)
+    Text::Layout::Options options;
+    options.width = rectangle.width;
+    options.overflow = Text::Overflow::EllipsisEnd;
+    Text::Layout layout;
+    layout.Set(utf8, Text::FontSet(font.View()), Text::Style{}, options);
+    const State saved = m_state;
+    ClipTo(rectangle);
+    layout.Draw(*this, {rectangle.x, rectangle.y}, color);
+    m_state = saved;
+}
+
+void Canvas::DrawLayout(const Text::Layout& layout, const Rectangle& rectangle, Color color)
+{
+    if (rectangle.width <= 0 || rectangle.height <= 0)
     {
         return;
     }
     const State saved = m_state;
     ClipTo(rectangle);
-    const int64_t x = static_cast<int64_t>(rectangle.x) + m_state.origin_x;
-    const int64_t y = static_cast<int64_t>(rectangle.y) + m_state.origin_y;
-    if (fits)
-    {
-        DrawRun(font, x, y, utf8, length, color);
-    }
-    else
-    {
-        DrawRun(font, x, y, utf8, prefix_end, color);
-        DrawRun(font, x + prefix_width, y, dots, strlen(dots), color);
-    }
+    layout.Draw(*this, {rectangle.x, rectangle.y}, color);
     m_state = saved;
 }
 

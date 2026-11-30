@@ -336,7 +336,7 @@ Glyph FontView::GlyphAt(uint32_t index) const
     return ReadRecord(m_table, index);
 }
 
-bool FontView::Lookup(char32_t code_point, uint32_t* index) const
+bool FontView::Locate(char32_t code_point, uint32_t* index) const
 {
     if (m_dense != 0 && code_point >= DenseFirst && code_point < DenseFirst + DenseCount)
     {
@@ -369,13 +369,13 @@ bool FontView::Lookup(char32_t code_point, uint32_t* index) const
 bool FontView::Contains(char32_t code_point) const
 {
     uint32_t index = 0;
-    return Lookup(code_point, &index);
+    return Locate(code_point, &index);
 }
 
 Glyph FontView::Find(char32_t code_point) const
 {
     uint32_t index = 0;
-    return ReadRecord(m_table, Lookup(code_point, &index) ? index : 0);
+    return ReadRecord(m_table, Locate(code_point, &index) ? index : 0);
 }
 
 uint8_t FontView::Coverage(const Glyph& glyph, int32_t x, int32_t y) const

@@ -4,6 +4,7 @@
 #include "geometry.h"
 #include "tokens.h"
 
+#include <stddef.h>
 #include <stdint.h>
 
 namespace FeatherOS::UI
@@ -98,7 +99,13 @@ enum class HostEventKind : uint8_t
     CloseRequested,
     PopupDone,
     Disconnected,
+    // An input method's uncommitted text (`text`, the offsets, `preedit_end`) and its final text.
+    Preedit,
+    Commit,
 };
+
+// The longest text a Preedit or Commit event carries, a terminating NUL included.
+constexpr size_t HostTextCapacity = 256;
 
 // What a host delivers. A pointer event names its surface: null is the window, anything else a
 // popup's host (which no window knows before A5d, so it ignores those).
@@ -120,9 +127,18 @@ struct HostEvent
     ThemeId theme = ThemeId::Dusk;
     AccentId accent = AccentId::Default;
     bool reduce_motion = false;
+    // Preedit and Commit: `text_size` bytes of `text`. A Preedit with `preedit_end` says the
+    // composition ended without a commit; its text is empty.
+    uint16_t text_size = 0;
+    bool preedit_end = false;
+    uint32_t cursor_begin = 0;
+    uint32_t cursor_end = 0;
+    uint32_t segment_begin = 0;
+    uint32_t segment_end = 0;
+    char text[HostTextCapacity] = {};
 };
 
-// What a widget is, for tests and later for accessibility; a widget sets its own.
+// What a widget is, for tests and for accessibility; a widget sets its own.
 enum class Role : uint8_t
 {
     Generic,
@@ -153,6 +169,19 @@ enum class Role : uint8_t
     Alert,
     Toast,
     Tooltip,
+    // The numbers after Tooltip are the wire's (design 2.1); a reader treats an unknown one as
+    // Generic.
+    Window,
+    Pane,
+    Heading,
+    Image,
+    Separator,
+    MenuBar,
+    ColumnHeader,
+    Row,
+    Cell,
+    Terminal,
+    Canvas,
 };
 
 } // namespace FeatherOS::UI

@@ -1,6 +1,5 @@
 #include "label.h"
 
-#include "../../text/utf8.h"
 #include "../fonts.h"
 
 #include <algorithm>
@@ -105,160 +104,82 @@ bool Label::StateAffectsPaint() const
     return false;
 }
 
-namespace
+const Text::Layout& Label::Laid(int32_t width) const
 {
-
-using Line = Label::Line;
-
-void WrapParagraph(const Graphics::Font& font, const std::string& text, size_t begin, size_t end,
-                   int32_t width, std::vector<Line>& lines)
-{
-    const int32_t space = font.Advance(U' ');
-    size_t line_begin = begin;
-    size_t line_end = begin;
-    int64_t used = 0;
-    bool has_word = false;
-    size_t offset = begin;
-    while (true)
-    {
-        const size_t spaces_begin = offset;
-        while (offset < end && text[offset] == ' ')
-        {
-            ++offset;
-        }
-        const int64_t gap = static_cast<int64_t>(offset - spaces_begin) * space;
-        if (offset >= end)
-        {
-            break;
-        }
-        const size_t word_begin = offset;
-        int64_t word_width = 0;
-        while (offset < end && text[offset] != ' ')
-        {
-            size_t size = 0;
-            word_width += font.Advance(Text::DecodeNext(text.data() + offset, end - offset, &size));
-            offset += size;
-        }
-        if (!has_word)
-        {
-            used = gap;
-        }
-        else if (used + gap + word_width <= width)
-        {
-            used += gap + word_width;
-            line_end = offset;
-            continue;
-        }
-        else
-        {
-            lines.push_back({line_begin, line_end});
-            line_begin = word_begin;
-            used = 0;
-        }
-        has_word = true;
-        if (used + word_width <= width)
-        {
-            used += word_width;
-            line_end = offset;
-            continue;
-        }
-        // A word longer than the line breaks wherever the next character would not fit.
-        for (size_t at = word_begin; at < offset;)
-        {
-            size_t size = 0;
-            const int32_t advance =
-                font.Advance(Text::DecodeNext(text.data() + at, end - at, &size));
-            if (used + advance > width && at > line_begin)
-            {
-                lines.push_back({line_begin, at});
-                line_begin = at;
-                used = 0;
-            }
-            used += advance;
-            at += size;
-        }
-        line_end = offset;
-    }
-    lines.push_back({line_begin, has_word ? line_end : line_begin});
+    Text::Layout::Options options;
+    options.wrap = true;
+    options.width = width;
+    // Lines have always kept the spaces that begin a paragraph with its first word.
+    options.leading_spaces_stay = true;
+    return m_cache.Lay(m_text, TextStyle(m_type_role), options);
 }
-
-} // namespace
 
 std::vector<Label::Line> Label::Lines(int32_t width) const
 {
-    const Graphics::Font& font = FontOf(m_type_role);
     std::vector<Line> lines;
     if (!m_wrap)
     {
         lines.push_back({0, m_text.size()});
         return lines;
     }
-    size_t begin = 0;
-    while (true)
+    const Text::Layout& layout = Laid(width);
+    for (size_t index = 0; index < layout.LineCount(); ++index)
     {
-        size_t end = m_text.find('\n', begin);
-        if (end == std::string::npos)
+        const size_t begin = layout.LineBegin(index);
+        size_t end = layout.LineEnd(index);
+        while (width != Unbounded && end > begin && m_text[end - 1] == ' ')
         {
-            end = m_text.size();
+            --end;
         }
-        if (width != Unbounded)
-        {
-            WrapParagraph(font, m_text, begin, end, width, lines);
-        }
-        else
-        {
-            lines.push_back({begin, end});
-        }
-        if (end >= m_text.size())
-        {
-            break;
-        }
-        begin = end + 1;
+        lines.push_back({begin, end});
     }
     return lines;
 }
 
 Size Label::Measure(int32_t available_width)
 {
-    const Graphics::Font& font = FontOf(m_type_role);
-    const int32_t line_height = font.LineHeight();
+    const Text::Style style = TextStyle(m_type_role);
     if (!m_wrap)
     {
-        const int32_t width = font.MeasureText(m_text.c_str());
+        const int32_t width = m_cache.Width(m_text, style);
         return {available_width == Unbounded ? width : std::min(width, available_width),
-                line_height};
+                FontSetOf(style).LineHeight()};
     }
-    const std::vector<Line> lines = Lines(available_width);
+    const Text::Layout& layout = Laid(available_width);
     int32_t widest = 0;
-    for (const Line& line : lines)
+    for (size_t line = 0; line < layout.LineCount(); ++line)
     {
-        const std::string piece = m_text.substr(line.begin, line.end - line.begin);
-        widest = std::max(widest, font.MeasureText(piece.c_str()));
+        // Spaces that end a paragraph's line hang, except that a line of nothing else, left
+        // before a first word that breaks, has always counted.
+        const size_t begin = layout.LineBegin(line);
+        const size_t end = layout.LineEnd(line);
+        const bool spaces_only = available_width != Unbounded && end > begin &&
+                                 m_text.find_first_not_of(' ', begin) >= end &&
+                                 line + 1 < layout.LineCount() && !layout.LineEndsHard(line);
+        widest =
+            std::max(widest, layout.LineWidth(line, available_width == Unbounded || spaces_only));
     }
     return {available_width == Unbounded ? widest : std::min(widest, available_width),
-            Saturate(static_cast<int64_t>(lines.size()) * line_height)};
+            layout.Extent().height};
 }
 
 void Label::Paint(Graphics::Canvas& canvas, const PaintContext& context)
 {
-    const Graphics::Font& font = FontOf(m_type_role);
     const Graphics::Color color = ToneColor(context.theme, m_tone);
     const Rectangle bounds = Bounds();
+    const Text::Style style = TextStyle(m_type_role);
     if (!m_wrap)
     {
-        canvas.DrawTextEllipsis(font, {0, 0, bounds.width, bounds.height}, m_text.c_str(), color);
+        canvas.DrawLayout(m_cache.Line(m_text, style, bounds.width),
+                          {0, 0, bounds.width, bounds.height}, color);
         return;
     }
-    const int32_t line_height = font.LineHeight();
+    const Text::Layout& layout = Laid(bounds.width);
+    const int32_t line_height = layout.LineHeight();
     int32_t y = 0;
-    for (const Line& line : Lines(bounds.width))
+    for (size_t line = 0; line < layout.LineCount() && y < bounds.height; ++line)
     {
-        if (y >= bounds.height)
-        {
-            break;
-        }
-        const std::string piece = m_text.substr(line.begin, line.end - line.begin);
-        canvas.DrawText(font, 0, y, piece.c_str(), color);
+        layout.DrawLine(canvas, line, {0, y}, color);
         y += line_height;
     }
 }

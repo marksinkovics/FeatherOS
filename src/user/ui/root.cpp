@@ -360,6 +360,22 @@ void Root::SetReduceMotion(bool reduce)
     m_reduce_motion = reduce;
 }
 
+int32_t Root::TextScale() const
+{
+    return m_text_scale;
+}
+
+void Root::SetTextScale(int32_t scale)
+{
+    scale = scale > 0 ? scale : 1000;
+    if (scale != m_text_scale)
+    {
+        m_text_scale = scale;
+        InvalidateAll();
+        RequestLayout();
+    }
+}
+
 void Root::Abort()
 {
     m_abort = true;
@@ -747,6 +763,7 @@ void Root::BeginCapture(Widget& widget)
     m_capture = &widget;
     widget.m_pressed = true;
     StateChanged(widget);
+    widget.Notify(SemanticEvent::State);
 }
 
 void Root::EndCapture()
@@ -757,6 +774,7 @@ void Root::EndCapture()
     {
         captured->m_pressed = false;
         StateChanged(*captured);
+        captured->Notify(SemanticEvent::State);
     }
     m_settle_pending = true;
 }
@@ -799,6 +817,27 @@ const std::vector<Widget*>& Root::HoverChain() const
 bool Root::PointerInside() const
 {
     return m_inside;
+}
+
+void Root::SetSemanticListener(SemanticListener listener)
+{
+    m_semantic_listening = static_cast<bool>(listener);
+    m_semantic_listener = std::move(listener);
+}
+
+bool Root::SemanticListening() const
+{
+    return m_semantic_listening;
+}
+
+void Root::SendSemantic(const Widget& widget, SemanticEvent event, uint32_t sub)
+{
+    CountSemanticEvent();
+    if (m_semantic_listener)
+    {
+        const SemanticListener listener = m_semantic_listener;
+        listener(widget, event, sub);
+    }
 }
 
 bool Root::DispatchPointer(const PointerEvent& event)
@@ -874,6 +913,10 @@ bool Root::DispatchPointer(const PointerEvent& event)
                 }
                 return true;
             }
+        }
+        if (event.button == Button::Right && !m_abort && Attached(*chain.front()))
+        {
+            chain.front()->OnContextMenu(ToLocal(*chain.front(), event.position), false);
         }
         return false;
     }

@@ -3,6 +3,7 @@
 
 #include "../glyph_ids.h"
 #include "../tokens.h"
+#include "../text_cache.h"
 #include "../widget.h"
 
 #include <stddef.h>
@@ -76,9 +77,14 @@ public:
     // Called with the index on Enter and on a double click.
     void SetOnActivated(std::function<void(size_t)> callback);
 
+    // The key of the cell at `index` (0 past the last) and the index of a key (None for none).
+    uint32_t KeyAt(size_t index) const;
+    size_t IndexOf(uint32_t key) const;
+
     // As of the grid's width.
     int32_t Columns() const;
-    static int32_t CellHeight();
+    // `scale` is the root's text scale in thousandths.
+    static int32_t CellHeight(int32_t scale = 1000);
     // The cell's rectangle in the grid's coordinates; empty past the last cell.
     Rectangle CellRectangle(size_t index) const;
     // Cells drawn so far, for tests of what a frame costs.
@@ -88,7 +94,7 @@ public:
     // The label's lines as drawn at a cell width; the second is empty for a label of one line. The
     // second is not yet cut with an ellipsis.
     static void SplitLabel(std::string_view text, int32_t width, std::string* first,
-                           std::string* second);
+                           std::string* second, int32_t scale = 1000);
 
     Size Measure(int32_t available_width) override;
     void Arrange(const Rectangle& bounds) override;
@@ -99,6 +105,11 @@ public:
     bool StateAffectsPaint() const override;
     bool OnPointer(const PointerEvent& event) override;
     bool OnKey(const KeyEvent& event) override;
+    // The grid's node lists the cells that show and the selected one; a cell's sub is its key.
+    bool Describe(uint32_t sub, SemanticNode* node) const override;
+    size_t SemanticChildren(uint32_t sub, size_t first, NodeId* out, size_t capacity,
+                            size_t* total) const override;
+    bool Perform(uint32_t sub, Action action, int32_t value, std::string_view text) override;
 
 private:
     struct Item
@@ -128,7 +139,9 @@ private:
                    const Item& item, bool selected, bool hovered);
     void PaintGrid(Graphics::Canvas& canvas, const Theme& theme);
 
+    TextCache m_cache;
     std::vector<Item> m_items;
+    ItemKeys m_keys;
     size_t m_selected;
     size_t m_hover;
     uint64_t m_painted;

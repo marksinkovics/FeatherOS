@@ -1,6 +1,5 @@
 #include "text_area.h"
 
-#include "../../text/utf8.h"
 #include "../clipboard.h"
 #include "../fade.h"
 #include "../fonts.h"
@@ -44,7 +43,7 @@ Rectangle Inset(const Rectangle& rectangle, int32_t amount)
 TextArea::TextArea(Window& window)
     : m_window(window), m_buffer(TextBuffer::AreaLimit, true), m_read_only(false),
       m_role(TypeRole::Body), m_rows(DefaultRows), m_preferred_width(DefaultWidth), m_current(0),
-      m_work(0), m_painted(0), m_natural_height(0), m_reveal_after_layout(false), m_upstream(false),
+      m_painted(0), m_natural_height(0), m_reveal_after_layout(false), m_upstream(false),
       m_goal_x(-1), m_caret_lit(true), m_blink_timer(0), m_dragging(false), m_drag_root{0, 0},
       m_drag_timer(0)
 {
@@ -63,7 +62,7 @@ const TextBuffer& TextArea::Buffer() const
     return m_buffer;
 }
 
-bool TextArea::SetText(std::string_view text)
+bool TextArea::ReplaceText(std::string_view text)
 {
     if (!m_buffer.SetText(text))
     {
@@ -78,6 +77,17 @@ bool TextArea::SetText(std::string_view text)
     return true;
 }
 
+bool TextArea::SetText(std::string_view text)
+{
+    if (!ReplaceText(text))
+    {
+        return false;
+    }
+    Notify(SemanticEvent::Text);
+    NoteComposing();
+    return true;
+}
+
 void TextArea::SelectAll()
 {
     const Snapshot before = Capture();
@@ -85,6 +95,7 @@ void TextArea::SelectAll()
     m_upstream = false;
     m_goal_x = -1;
     InvalidateAround(before);
+    Notify(SemanticEvent::Caret);
 }
 
 void TextArea::SetCaret(size_t offset, bool extend)
@@ -95,6 +106,7 @@ void TextArea::SetCaret(size_t offset, bool extend)
     m_goal_x = -1;
     InvalidateAround(before);
     RevealCaret();
+    Notify(SemanticEvent::Caret);
 }
 
 const std::string& TextArea::Placeholder() const
@@ -108,6 +120,7 @@ void TextArea::SetPlaceholder(std::string_view placeholder)
     {
         m_placeholder.assign(placeholder);
         Invalidate();
+        Notify(SemanticEvent::State);
     }
 }
 
@@ -118,7 +131,11 @@ bool TextArea::ReadOnly() const
 
 void TextArea::SetReadOnly(bool read_only)
 {
-    m_read_only = read_only;
+    if (m_read_only != read_only)
+    {
+        m_read_only = read_only;
+        Notify(SemanticEvent::State);
+    }
 }
 
 TypeRole TextArea::GetTypeRole() const
@@ -166,7 +183,7 @@ void TextArea::SetOnChanged(std::function<void()> callback)
 const std::vector<size_t>& TextArea::LineStarts() const
 {
     EnsureLayout();
-    return CurrentWrap().starts;
+    return CurrentWrap().flow.LineStarts();
 }
 
 size_t TextArea::LineCount() const
@@ -176,14 +193,13 @@ size_t TextArea::LineCount() const
 
 size_t TextArea::LineOf(size_t offset) const
 {
-    const std::vector<size_t>& starts = LineStarts();
-    const auto above = std::upper_bound(starts.begin(), starts.end(), offset);
-    return static_cast<size_t>(above - starts.begin()) - 1;
+    EnsureLayout();
+    return CurrentWrap().flow.LineHolding(offset);
 }
 
 uint64_t TextArea::LayoutWork() const
 {
-    return m_work;
+    return m_wraps[0].flow.Work() + m_wraps[1].flow.Work();
 }
 
 uint64_t TextArea::PaintedLines() const
@@ -198,7 +214,7 @@ int32_t TextArea::WrapWidth() const
 
 size_t TextArea::CaretLine() const
 {
-    return DisplayLine(m_buffer.Caret(), m_upstream);
+    return DisplayLine(m_buffer.DisplayCaret(), m_upstream);
 }
 
 bool TextArea::CaretLit() const
@@ -213,7 +229,7 @@ bool TextArea::Blinking() const
 
 int32_t TextArea::LineHeight() const
 {
-    return FontOf(m_role).LineHeight();
+    return FontSetOf(TextStyle(m_role)).LineHeight();
 }
 
 int32_t TextArea::TextInsetX() const
@@ -239,7 +255,7 @@ int32_t TextArea::NaturalHeight() const
 
 int32_t TextArea::HeightOf(const Wrap& wrap) const
 {
-    const int64_t lines = std::max<int64_t>(static_cast<int64_t>(wrap.starts.size()), m_rows);
+    const int64_t lines = std::max<int64_t>(static_cast<int64_t>(wrap.flow.LineCount()), m_rows);
     return Saturate(lines * LineHeight() + 2 * int64_t{TextInsetY()});
 }
 
@@ -252,7 +268,9 @@ int32_t TextArea::HeightFor(int32_t widget_width) const
 
 TextArea::Wrap& TextArea::CurrentWrap() const
 {
-    return m_wraps[m_current];
+    Wrap& wrap = m_wraps[m_current];
+    wrap.flow.Attach(m_buffer.DisplayString());
+    return wrap;
 }
 
 TextArea::Wrap& TextArea::WrapAt(int32_t width) const
@@ -261,6 +279,7 @@ TextArea::Wrap& TextArea::WrapAt(int32_t width) const
     {
         if (wrap.width == width)
         {
+            wrap.flow.Attach(m_buffer.DisplayString());
             return wrap;
         }
     }
@@ -269,18 +288,6 @@ TextArea::Wrap& TextArea::WrapAt(int32_t width) const
     victim.valid = false;
     return victim;
 }
-
-namespace
-{
-
-// A line exists at `next` when the scan reached a start inside the text, or the text ends with a
-// newline that closed the line before it.
-bool LineBeginsAt(const std::string& text, size_t next, size_t current)
-{
-    return next < text.size() || (next == text.size() && next > current && text.back() == '\n');
-}
-
-} // namespace
 
 void TextArea::EnsureLayout() const
 {
@@ -293,160 +300,29 @@ void TextArea::BuildWrap(Wrap& wrap) const
     {
         return;
     }
-    const std::string& text = m_buffer.Text();
-    wrap.starts.clear();
-    wrap.starts.push_back(0);
-    size_t current = 0;
-    for (;;)
-    {
-        const size_t next = NextLineStart(current, wrap.width);
-        if (!LineBeginsAt(text, next, current))
-        {
-            break;
-        }
-        wrap.starts.push_back(next);
-        current = next;
-    }
+    const Text::Style style = TextStyle(m_role);
+    wrap.flow.SetText(m_buffer.DisplayString(), FontSetOf(style), style, wrap.width);
     wrap.valid = true;
-}
-
-// Greedy wrapping. The break goes after the last space of the line; a space that would overflow
-// hangs instead of breaking, and a word with no space before it breaks before the character that
-// does not fit. The first character of a line always stays, so every line moves forward.
-size_t TextArea::NextLineStart(size_t start, int32_t width) const
-{
-    const std::string& text = m_buffer.Text();
-    const Graphics::Font& font = FontOf(m_role);
-    int64_t pen = 0;
-    size_t at = start;
-    size_t after_space = SIZE_MAX;
-    while (at < text.size())
-    {
-        if (text[at] == '\n')
-        {
-            return at + 1;
-        }
-        size_t used = 0;
-        const char32_t code_point = Text::DecodeNext(text.data() + at, text.size() - at, &used);
-        const int32_t advance = font.Advance(code_point);
-        ++m_work;
-        if (pen + advance > width && at > start && code_point != U' ')
-        {
-            return after_space != SIZE_MAX ? after_space : at;
-        }
-        pen += advance;
-        at += used;
-        if (code_point == U' ')
-        {
-            after_space = at;
-        }
-    }
-    return text.size();
 }
 
 size_t TextArea::LineContentEnd(size_t line) const
 {
-    const std::string& text = m_buffer.Text();
-    const std::vector<size_t>& starts = LineStarts();
-    const size_t end = line + 1 < starts.size() ? starts[line + 1] : text.size();
-    return end > starts[line] && text[end - 1] == '\n' ? end - 1 : end;
+    EnsureLayout();
+    return CurrentWrap().flow.LineEnd(line);
 }
 
 bool TextArea::LineEndsHard(size_t line) const
 {
-    const std::string& text = m_buffer.Text();
-    const std::vector<size_t>& starts = LineStarts();
-    const size_t end = line + 1 < starts.size() ? starts[line + 1] : text.size();
-    return end > starts[line] && text[end - 1] == '\n';
-}
-
-// Starts again two lines before the edit, since a break depends on the word that overflowed, which
-// may lie in the next line, and stops at the first new line start that the old index has too once
-// shifted: from there on the lines are the same.
-void TextArea::PatchWrap(Wrap& wrap, const TextBuffer::Edit& edit, size_t* first_line,
-                         size_t* last_line, bool* count_changed)
-{
-    const std::string& text = m_buffer.Text();
-    const int64_t delta = static_cast<int64_t>(edit.inserted) - static_cast<int64_t>(edit.removed);
-    const size_t new_end = edit.begin + edit.inserted;
-    const size_t containing =
-        static_cast<size_t>(std::upper_bound(wrap.starts.begin(), wrap.starts.end(), edit.begin) -
-                            wrap.starts.begin() - 1);
-    const size_t first = containing >= 2 ? containing - 2 : 0;
-    std::vector<size_t> fresh;
-    size_t tail = wrap.starts.size();
-    size_t current = wrap.starts[first];
-    for (;;)
-    {
-        const size_t next = NextLineStart(current, wrap.width);
-        if (!LineBeginsAt(text, next, current))
-        {
-            break;
-        }
-        if (next >= new_end)
-        {
-            const size_t old_position = static_cast<size_t>(static_cast<int64_t>(next) - delta);
-            const auto found =
-                std::lower_bound(wrap.starts.begin() + static_cast<std::ptrdiff_t>(first),
-                                 wrap.starts.end(), old_position);
-            if (found != wrap.starts.end() && *found == old_position)
-            {
-                tail = static_cast<size_t>(found - wrap.starts.begin());
-                break;
-            }
-        }
-        fresh.push_back(next);
-        current = next;
-    }
-    std::vector<size_t> result(wrap.starts.begin(),
-                               wrap.starts.begin() + static_cast<std::ptrdiff_t>(first) + 1);
-    result.insert(result.end(), fresh.begin(), fresh.end());
-    for (size_t index = tail; index < wrap.starts.size(); ++index)
-    {
-        result.push_back(static_cast<size_t>(static_cast<int64_t>(wrap.starts[index]) + delta));
-    }
-    *count_changed = result.size() != wrap.starts.size();
-    *first_line = first;
-    *last_line = std::min(first + fresh.size() + 1, result.size() - 1);
-    wrap.starts = std::move(result);
-}
-
-int32_t TextArea::WidthOf(size_t from, size_t to) const
-{
-    const Graphics::Font& font = FontOf(m_role);
-    const std::string& text = m_buffer.Text();
-    to = std::min(to, text.size());
-    int64_t width = 0;
-    for (size_t at = from; at < to;)
-    {
-        size_t used = 0;
-        width += font.Advance(Text::DecodeNext(text.data() + at, text.size() - at, &used));
-        at += used;
-    }
-    return Saturate(width);
+    EnsureLayout();
+    return CurrentWrap().flow.LineEndsHard(line);
 }
 
 size_t TextArea::OffsetAtX(size_t line, int64_t x, bool* upstream) const
 {
-    const Graphics::Font& font = FontOf(m_role);
-    const std::string& text = m_buffer.Text();
-    const size_t end = LineContentEnd(line);
-    int64_t pen = 0;
-    for (size_t at = LineStarts()[line]; at < end;)
-    {
-        size_t used = 0;
-        const int32_t advance =
-            font.Advance(Text::DecodeNext(text.data() + at, text.size() - at, &used));
-        if (2 * x < 2 * pen + advance)
-        {
-            *upstream = false;
-            return at;
-        }
-        pen += advance;
-        at += used;
-    }
-    *upstream = line + 1 < LineStarts().size() && !LineEndsHard(line);
-    return end;
+    EnsureLayout();
+    const Text::Caret caret = CurrentWrap().flow.HitTestLine(line, x);
+    *upstream = caret.upstream;
+    return caret.offset;
 }
 
 size_t TextArea::OffsetAtPoint(Point point, bool* upstream) const
@@ -462,13 +338,14 @@ size_t TextArea::OffsetAtPoint(Point point, bool* upstream) const
 
 size_t TextArea::DisplayLine(size_t offset, bool upstream) const
 {
-    const size_t line = LineOf(offset);
-    return upstream && line > 0 && offset == LineStarts()[line] ? line - 1 : line;
+    EnsureLayout();
+    return CurrentWrap().flow.LineOf({static_cast<uint32_t>(offset), upstream});
 }
 
 int32_t TextArea::CaretX() const
 {
-    return WidthOf(LineStarts()[CaretLine()], m_buffer.Caret());
+    EnsureLayout();
+    return CurrentWrap().flow.CaretX({static_cast<uint32_t>(m_buffer.DisplayCaret()), m_upstream});
 }
 
 Rectangle TextArea::CaretRectangle() const
@@ -481,7 +358,7 @@ Rectangle TextArea::CaretRectangle() const
 
 TextArea::Snapshot TextArea::Capture() const
 {
-    return {m_buffer.Caret(), m_buffer.Anchor(), m_upstream};
+    return {m_buffer.DisplayCaret(), m_buffer.ToDisplay(m_buffer.Anchor()), m_upstream};
 }
 
 void TextArea::InvalidateLines(size_t first, size_t last)
@@ -508,8 +385,9 @@ void TextArea::InvalidateAround(const Snapshot& before)
         InvalidateLines(new_line, new_line);
         return;
     }
-    InvalidateOffsets(std::min({before.caret, before.anchor, m_buffer.Caret(), m_buffer.Anchor()}),
-                      std::max({before.caret, before.anchor, m_buffer.Caret(), m_buffer.Anchor()}));
+    const Snapshot now = Capture();
+    InvalidateOffsets(std::min({before.caret, before.anchor, now.caret, now.anchor}),
+                      std::max({before.caret, before.anchor, now.caret, now.anchor}));
 }
 
 void TextArea::InvalidateCaret()
@@ -611,7 +489,7 @@ void TextArea::DragTo(Point root_point)
     const size_t offset = OffsetAtPoint(
         {Saturate(int64_t{root_point.x} - origin.x), Saturate(int64_t{root_point.y} - origin.y)},
         &upstream);
-    if (offset == m_buffer.Caret() && upstream == m_upstream)
+    if (offset == m_buffer.DisplayCaret() && upstream == m_upstream)
     {
         return;
     }
@@ -636,6 +514,7 @@ void TextArea::TextEdited()
     size_t first = 0;
     size_t last = 0;
     bool count_changed = false;
+    const TextBuffer::Edit& edit = m_buffer.LastEdit();
     for (size_t index = 0; index < 2; ++index)
     {
         if (!m_wraps[index].valid)
@@ -644,8 +523,10 @@ void TextArea::TextEdited()
         }
         size_t wrap_first = 0;
         size_t wrap_last = 0;
-        bool wrap_changed = false;
-        PatchWrap(m_wraps[index], m_buffer.LastEdit(), &wrap_first, &wrap_last, &wrap_changed);
+        m_wraps[index].flow.Attach(m_buffer.DisplayString());
+        const bool wrap_changed = m_wraps[index].flow.Apply(
+            m_buffer.DisplayString(), {edit.begin, edit.removed, edit.inserted}, &wrap_first,
+            &wrap_last);
         if (index == m_current)
         {
             first = wrap_first;
@@ -672,14 +553,15 @@ void TextArea::TextEdited()
     }
 }
 
-void TextArea::Touched(bool text_changed, const Snapshot& before)
+void TextArea::Touched(bool text_changed, const Snapshot& before, bool committed)
 {
     if (text_changed)
     {
         TextEdited();
     }
-    const bool moved = m_buffer.Caret() != before.caret || m_buffer.Anchor() != before.anchor ||
-                       m_upstream != before.upstream;
+    const Snapshot now = Capture();
+    const bool moved =
+        now.caret != before.caret || now.anchor != before.anchor || m_upstream != before.upstream;
     if (!text_changed && moved)
     {
         InvalidateAround(before);
@@ -689,7 +571,16 @@ void TextArea::Touched(bool text_changed, const Snapshot& before)
         RevealCaret();
     }
     RestartBlink();
-    if (text_changed && m_on_changed)
+    if (text_changed || committed)
+    {
+        Notify(SemanticEvent::Text);
+    }
+    else if (moved)
+    {
+        Notify(SemanticEvent::Caret);
+    }
+    NoteComposing();
+    if ((text_changed || committed) && m_on_changed)
     {
         const std::function<void()> callback = m_on_changed;
         callback();
@@ -705,8 +596,8 @@ bool TextArea::MoveVertically(bool down, bool extend)
     bool upstream = false;
     if (down)
     {
-        target =
-            line + 1 < LineStarts().size() ? OffsetAtX(line + 1, x, &upstream) : m_buffer.Size();
+        target = line + 1 < LineStarts().size() ? OffsetAtX(line + 1, x, &upstream)
+                                                : m_buffer.DisplayString().size();
     }
     else
     {
@@ -771,6 +662,10 @@ void TextArea::OnFocus(bool focused)
         CancelBlink();
         StopDrag();
         m_caret_lit = true;
+        if (m_buffer.CommitPreedit())
+        {
+            Touched(false, Capture(), true);
+        }
     }
 }
 
@@ -784,6 +679,7 @@ bool TextArea::OnPointer(const PointerEvent& event)
         {
             return false;
         }
+        const bool committed = m_buffer.CommitPreedit();
         const Snapshot before = Capture();
         bool upstream = false;
         const size_t offset = OffsetAtPoint(event.position, &upstream);
@@ -825,7 +721,7 @@ bool TextArea::OnPointer(const PointerEvent& event)
                 },
                 this);
         }
-        Touched(false, before);
+        Touched(false, before, committed);
         return true;
     }
     case PointerKind::Move:
@@ -861,6 +757,17 @@ bool TextArea::OnKey(const KeyEvent& event)
     {
         return true;
     }
+    const bool committed = m_buffer.CommitPreedit();
+    const bool taken = HandleKey(event, committed);
+    if (!taken && committed)
+    {
+        Touched(false, Capture(), true);
+    }
+    return taken;
+}
+
+bool TextArea::HandleKey(const KeyEvent& event, bool committed)
+{
     const uint8_t modifiers = event.modifiers & static_cast<uint8_t>(~Mask(Modifier::CapsLock));
     if ((modifiers & (Mask(Modifier::Alt) | Mask(Modifier::Super))) != 0)
     {
@@ -972,7 +879,7 @@ bool TextArea::OnKey(const KeyEvent& event)
     {
         m_goal_x = -1;
     }
-    Touched(text_changed, before);
+    Touched(text_changed, before, committed);
     return true;
 }
 
@@ -982,11 +889,169 @@ bool TextArea::OnText(char32_t code_point)
     {
         return false;
     }
+    const bool committed = m_buffer.CommitPreedit();
     const Snapshot before = Capture();
     const bool inserted = m_buffer.Insert(code_point);
     m_goal_x = -1;
-    Touched(inserted, before);
+    Touched(inserted, before, committed);
     return true;
+}
+
+void TextArea::NoteComposing()
+{
+    if (m_buffer.Composing() != m_notified_composing)
+    {
+        m_notified_composing = m_buffer.Composing();
+        Notify(SemanticEvent::State);
+    }
+}
+
+void TextArea::PreeditChanged()
+{
+    m_wraps[0].valid = false;
+    m_wraps[1].valid = false;
+    m_upstream = false;
+    m_goal_x = -1;
+    m_reveal_after_layout = true;
+    Invalidate();
+    InvalidateLayout();
+    RestartBlink();
+    NoteComposing();
+}
+
+bool TextArea::OnCommit(std::string_view text)
+{
+    if (m_read_only)
+    {
+        return false;
+    }
+    const Snapshot before = Capture();
+    const bool composing = m_buffer.Composing();
+    m_buffer.ClearPreedit();
+    if (composing)
+    {
+        m_wraps[0].valid = false;
+        m_wraps[1].valid = false;
+    }
+    const bool inserted = m_buffer.Paste(text);
+    m_goal_x = -1;
+    if (inserted)
+    {
+        Touched(true, before);
+    }
+    else if (composing)
+    {
+        PreeditChanged();
+    }
+    return true;
+}
+
+bool TextArea::OnPreedit(const Preedit& preedit)
+{
+    if (m_read_only)
+    {
+        return false;
+    }
+    const bool had_selection = m_buffer.HasSelection();
+    m_buffer.SetPreedit(preedit);
+    PreeditChanged();
+    if (had_selection && !m_buffer.HasSelection() && m_on_changed)
+    {
+        const std::function<void()> callback = m_on_changed;
+        callback();
+    }
+    return true;
+}
+
+void TextArea::OnPreeditEnd()
+{
+    if (m_buffer.CommitPreedit())
+    {
+        Touched(false, Capture(), true);
+    }
+}
+
+bool TextArea::TextInput(TextInputInfo* info) const
+{
+    if (m_read_only)
+    {
+        return false;
+    }
+    info->purpose = PurposeNormal;
+    info->caret = CaretRectangle();
+    return true;
+}
+
+bool TextArea::Describe(uint32_t sub, SemanticNode* node) const
+{
+    if (!Widget::Describe(sub, node))
+    {
+        return false;
+    }
+    if (node->name.empty())
+    {
+        node->name = m_placeholder;
+    }
+    node->states |= Mask(State::Multiline) | (m_read_only ? Mask(State::ReadOnly) : 0) |
+                    (m_buffer.Composing() ? Mask(State::Composing) : 0);
+    node->value = m_buffer.Text();
+    node->text_length = static_cast<uint32_t>(m_buffer.Size());
+    node->caret = static_cast<uint32_t>(m_buffer.Caret());
+    node->anchor = static_cast<uint32_t>(m_buffer.Anchor());
+    node->actions |= AllowedActions(Mask(Action::SetSelection) | Mask(Action::ShowMenu) |
+                                    (m_read_only ? 0 : Mask(Action::SetText)));
+    return true;
+}
+
+bool TextArea::Perform(uint32_t sub, Action action, int32_t value, std::string_view text)
+{
+    if (sub != 0)
+    {
+        return false;
+    }
+    if (action == Action::SetText)
+    {
+        if (m_read_only)
+        {
+            return false;
+        }
+        const bool committed = m_buffer.CommitPreedit();
+        const Snapshot before = Capture();
+        const std::string old = m_buffer.Text();
+        if (!ReplaceText(text))
+        {
+            return false;
+        }
+        Touched(m_buffer.Text() != old, before, committed);
+        return true;
+    }
+    if (action == Action::SetSelection)
+    {
+        if (value < 0)
+        {
+            return false;
+        }
+        uint32_t anchor = static_cast<uint32_t>(value);
+        if (!text.empty() && !ParseDecimal(text, &anchor))
+        {
+            return false;
+        }
+        const bool committed = m_buffer.CommitPreedit();
+        const Snapshot before = Capture();
+        m_buffer.MoveTo(anchor, false);
+        m_buffer.MoveTo(static_cast<uint32_t>(value), true);
+        m_upstream = false;
+        m_goal_x = -1;
+        Touched(false, before, committed);
+        return true;
+    }
+    return Widget::Perform(sub, action, value, text);
+}
+
+Point TextArea::ContextPoint() const
+{
+    const Rectangle caret = CaretRectangle();
+    return {caret.x, caret.y + caret.height / 2};
 }
 
 void TextArea::Paint(Graphics::Canvas& canvas, const PaintContext& context)
@@ -1004,13 +1069,13 @@ void TextArea::Paint(Graphics::Canvas& canvas, const PaintContext& context)
 void TextArea::PaintArea(Graphics::Canvas& canvas, const Theme& theme)
 {
     EnsureLayout();
-    const Graphics::Font& font = FontOf(m_role);
+    const Text::Style style = TextStyle(m_role);
     const int32_t border = BorderFor(theme);
-    const int32_t height = font.LineHeight();
+    const int32_t height = FontSetOf(style).LineHeight();
     const Rectangle bounds = Bounds();
     const Rectangle box{0, 0, bounds.width, bounds.height};
     const bool focused = Focused();
-    const std::string& text = m_buffer.Text();
+    const std::string& text = m_buffer.DisplayString();
     const int32_t left = TextInsetX();
 
     canvas.FillRoundedRectangle(box, RadiusSmall, theme.sunken);
@@ -1022,17 +1087,18 @@ void TextArea::PaintArea(Graphics::Canvas& canvas, const Theme& theme)
         {
             if (!m_placeholder.empty())
             {
-                canvas.DrawTextEllipsis(font, {left, TextInsetY(), CurrentWrap().width, height},
-                                        m_placeholder.c_str(), theme.muted);
+                const int32_t width = CurrentWrap().width;
+                canvas.DrawLayout(m_notes.Line(m_placeholder, style, width),
+                                  {left, TextInsetY(), width, height}, theme.muted);
             }
         }
         else
         {
+            const Text::Flow& flow = CurrentWrap().flow;
             const Rectangle clip = canvas.Clip();
             const int64_t clip_top = int64_t{clip.y} - canvas.OriginY();
             const int64_t clip_bottom = clip_top + clip.height;
-            const std::vector<size_t>& starts = CurrentWrap().starts;
-            const int64_t count = static_cast<int64_t>(starts.size());
+            const int64_t count = static_cast<int64_t>(flow.LineCount());
             const int64_t first = std::clamp<int64_t>((clip_top - TextInsetY()) / height, 0, count);
             const int64_t last =
                 std::min<int64_t>(count - 1, (clip_bottom - 1 - TextInsetY()) / height);
@@ -1041,21 +1107,24 @@ void TextArea::PaintArea(Graphics::Canvas& canvas, const Theme& theme)
             {
                 ++m_painted;
                 const size_t line = static_cast<size_t>(index);
-                const size_t start = starts[line];
-                const size_t end = LineContentEnd(line);
+                const size_t start = flow.LineBegin(line);
+                const size_t end = flow.LineEnd(line);
                 const int32_t top = Saturate(int64_t{TextInsetY()} + index * height);
                 if (selecting)
                 {
-                    const size_t next = line + 1 < starts.size() ? starts[line + 1] : text.size();
-                    const size_t from = m_buffer.SelectionBegin();
-                    const size_t to = m_buffer.SelectionEnd();
-                    if (to > start && from < next)
+                    const size_t next = flow.LineStop(line);
+                    const size_t from = m_buffer.ToDisplay(m_buffer.SelectionBegin());
+                    const size_t to = m_buffer.ToDisplay(m_buffer.SelectionEnd());
+                    Rectangle piece{0, 0, 0, 0};
+                    if (to > start && from < next &&
+                        flow.SelectionRectangles(std::max(from, start), std::min(to, next), &piece,
+                                                 1) == 1)
                     {
-                        const int32_t x0 = left + WidthOf(start, std::max(from, start));
-                        int32_t x1 = left + WidthOf(start, std::min(to, end));
-                        if (LineEndsHard(line) && from <= end && to > end)
+                        const int32_t x0 = left + piece.x;
+                        int32_t x1 = x0 + piece.width;
+                        if (flow.LineEndsHard(line) && from <= end && to > end)
                         {
-                            x1 += font.Advance(U' ');
+                            x1 += flow.SpaceWidth();
                         }
                         if (x1 > x0)
                         {
@@ -1065,8 +1134,7 @@ void TextArea::PaintArea(Graphics::Canvas& canvas, const Theme& theme)
                 }
                 if (end > start)
                 {
-                    const std::string content = text.substr(start, end - start);
-                    canvas.DrawText(font, left, top, content.c_str(), theme.text);
+                    flow.DrawLine(canvas, line, {left, top}, theme.text);
                 }
             }
         }

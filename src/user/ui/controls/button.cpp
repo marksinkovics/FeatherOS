@@ -146,13 +146,12 @@ void PushButton::SetOnActivated(std::function<void()> callback)
 // of the padding, so the content stays where it is.
 Size PushButton::Measure(int32_t available_width)
 {
-    const Graphics::Font& font = FontOf(TypeRole::Body);
     int64_t width = 2 * (PaddingX + 1);
     if (m_glyph.has_value())
     {
         width += GlyphSize + (m_text.empty() ? 0 : GlyphGap);
     }
-    width += font.MeasureText(m_text.c_str());
+    width += m_cache.Width(m_text, TextStyle(TypeRole::Body));
     const int32_t wanted = Saturate(width);
     return {available_width == Unbounded ? wanted : std::min(wanted, available_width),
             ControlHeight};
@@ -188,10 +187,36 @@ void PushButton::SetDown(bool pointer, bool key)
 {
     if (m_pointer_down != pointer || m_key_down != key)
     {
+        const bool pressed_changed = m_key_down != key;
         m_pointer_down = pointer;
         m_key_down = key;
         Invalidate();
+        if (pressed_changed)
+        {
+            Notify(SemanticEvent::State);
+        }
     }
+}
+
+bool PushButton::Describe(uint32_t sub, SemanticNode* node) const
+{
+    if (!Widget::Describe(sub, node))
+    {
+        return false;
+    }
+    node->states |= m_key_down ? Mask(State::Pressed) : 0;
+    node->actions |= AllowedActions(Mask(Action::Press));
+    return true;
+}
+
+bool PushButton::Perform(uint32_t sub, Action action, int32_t value, std::string_view text)
+{
+    if (sub == 0 && action == Action::Press)
+    {
+        Activate();
+        return true;
+    }
+    return Widget::Perform(sub, action, value, text);
 }
 
 void PushButton::Activate()
@@ -300,7 +325,7 @@ void PushButton::Paint(Graphics::Canvas& canvas, const PaintContext& context)
 
 void PushButton::PaintButton(Graphics::Canvas& canvas, const Theme& theme)
 {
-    const Graphics::Font& font = FontOf(TypeRole::Body);
+    const Text::Style style = TextStyle(TypeRole::Body);
     const bool disabled = Faded(*this);
     const Look look = disabled ? Look{theme.sunken, theme.line, theme.muted}
                                : LookOf(theme, m_kind, Hovered(), m_pointer_down || m_key_down);
@@ -324,9 +349,9 @@ void PushButton::PaintButton(Graphics::Canvas& canvas, const Theme& theme)
         }
         if (!m_text.empty())
         {
-            const int32_t height = font.LineHeight();
-            canvas.DrawTextEllipsis(font, {x, (ControlHeight - height) / 2, right - x, height},
-                                    m_text.c_str(), look.text);
+            const int32_t height = FontSetOf(style).LineHeight();
+            canvas.DrawLayout(m_cache.Line(m_text, style, right - x),
+                              {x, (ControlHeight - height) / 2, right - x, height}, look.text);
         }
         canvas.Restore();
     }

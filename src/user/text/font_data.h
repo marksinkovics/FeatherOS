@@ -68,9 +68,10 @@ public:
     const uint8_t* Bitmap(const Glyph& glyph) const;
     static size_t BitmapStride(uint32_t width);
 
-private:
-    bool Lookup(char32_t code_point, uint32_t* index) const;
+    // The record number of the code point; false, with *index untouched, when the font lacks it.
+    bool Locate(char32_t code_point, uint32_t* index) const;
 
+private:
     const uint8_t* m_table = nullptr;
     const uint8_t* m_bitmaps = nullptr;
     const char* m_name = nullptr;

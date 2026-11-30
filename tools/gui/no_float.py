@@ -4,8 +4,8 @@ gui.no_float, docs/design/M41.md D2 and I1).
 
 no_float.py [PATH ...]
 
-Lexes every C++ source under each PATH (default: src/user/ui and
-src/user/graphics) and fails on a `float` or `double` keyword, an `_FloatN`
+Lexes every C++ source under each PATH (default: src/user/ui, src/user/graphics
+and src/user/text) and fails on a `float` or `double` keyword, an `_FloatN`
 type, or a floating-point literal. Comments, string and character literals and
 the header names of #include lines are skipped, so a word in prose is fine."""
 
@@ -20,6 +20,7 @@ ROOT = HERE.parent.parent
 DEFAULT_PATHS = (
     ROOT / "src" / "user" / "ui",
     ROOT / "src" / "user" / "graphics",
+    ROOT / "src" / "user" / "text",
 )
 SUFFIXES = {".h", ".hpp", ".c", ".cc", ".cpp", ".cxx", ".inc"}
 

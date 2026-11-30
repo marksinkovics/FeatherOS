@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_USER_UI_CONTROLS_LABEL_H
 #define FEATHEROS_USER_UI_CONTROLS_LABEL_H
 
+#include "../text_cache.h"
 #include "../widget.h"
 
 #include <stddef.h>
@@ -62,6 +63,9 @@ public:
     std::vector<Line> Lines(int32_t width) const;
 
 private:
+    const Text::Layout& Laid(int32_t width) const;
+
+    mutable TextCache m_cache;
     std::string m_text;
     TypeRole m_type_role;
     Tone m_tone;

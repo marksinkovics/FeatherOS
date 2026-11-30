@@ -1,6 +1,7 @@
 #include "font.h"
 
-#include "../text/utf8.h"
+#include "../text/face.h"
+#include "../text/shape.h"
 
 #include <fcntl.h>
 #include <stdlib.h>
@@ -201,14 +202,18 @@ int32_t Font::MeasureText(const char* utf8) const
     {
         return 0;
     }
-    const size_t length = strlen(utf8);
+    const Text::FontSet fonts(m_view);
+    const std::string_view text(utf8);
+    Text::Cluster batch[64];
     int64_t width = 0;
-    for (size_t offset = 0; offset < length;)
+    for (size_t offset = 0; offset < text.size();)
     {
-        size_t used = 0;
-        const char32_t code_point = Text::DecodeNext(utf8 + offset, length - offset, &used);
-        offset += used;
-        width += Advance(code_point);
+        const size_t count = Text::Shape(text, offset, fonts, Text::Style{}, batch, 64);
+        for (size_t index = 0; index < count; ++index)
+        {
+            width += batch[index].advance;
+        }
+        offset = size_t{batch[count - 1].offset} + batch[count - 1].length;
     }
     return Saturate(width);
 }

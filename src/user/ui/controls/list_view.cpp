@@ -109,6 +109,7 @@ size_t ListView::AddItem(std::string_view text, std::optional<GlyphId> glyph)
         return None;
     }
     m_items.push_back({std::string(text), glyph});
+    m_keys.Add();
     m_width_known = false;
     if (m_items.size() == 1)
     {
@@ -116,6 +117,7 @@ size_t ListView::AddItem(std::string_view text, std::optional<GlyphId> glyph)
     }
     Invalidate();
     InvalidateLayout();
+    Notify(SemanticEvent::Children);
     return m_items.size() - 1;
 }
 
@@ -126,6 +128,7 @@ void ListView::RemoveItem(size_t index)
         return;
     }
     m_items.erase(m_items.begin() + static_cast<std::ptrdiff_t>(index));
+    m_keys.Remove(index);
     m_width_known = false;
     if (m_items.empty())
     {
@@ -146,6 +149,7 @@ void ListView::RemoveItem(size_t index)
     }
     Invalidate();
     InvalidateLayout();
+    Notify(SemanticEvent::Children);
 }
 
 void ListView::Clear()
@@ -155,12 +159,14 @@ void ListView::Clear()
         return;
     }
     m_items.clear();
+    m_keys.Clear();
     m_selected = None;
     m_width_known = false;
     EndSearch();
     FocusableChanged();
     Invalidate();
     InvalidateLayout();
+    Notify(SemanticEvent::Children);
 }
 
 size_t ListView::ItemCount() const
@@ -194,6 +200,100 @@ void ListView::SetOnActivated(std::function<void(size_t)> callback)
     m_on_activated = std::move(callback);
 }
 
+uint32_t ListView::KeyAt(size_t index) const
+{
+    return m_keys.KeyAt(index);
+}
+
+size_t ListView::IndexOf(uint32_t key) const
+{
+    const size_t index = m_keys.IndexOf(key);
+    return index == SIZE_MAX ? None : index;
+}
+
+bool ListView::Describe(uint32_t sub, SemanticNode* node) const
+{
+    if (sub == 0)
+    {
+        if (!Widget::Describe(0, node))
+        {
+            return false;
+        }
+        node->set_size = static_cast<uint32_t>(m_items.size());
+        if (m_selected != None)
+        {
+            node->value = m_items[m_selected].text;
+        }
+        return true;
+    }
+    const size_t index = IndexOf(sub);
+    if (index == None)
+    {
+        return false;
+    }
+    DescribeItem(node, sub, {Id(), 0}, Role::ListItem, m_items[index].text, RowRectangle(index),
+                 Mask(Action::Press) | Mask(Action::Select));
+    node->states |= index == m_selected ? Mask(State::Selected) : 0;
+    node->set_size = static_cast<uint32_t>(m_items.size());
+    node->set_index = static_cast<uint32_t>(index + 1);
+    return true;
+}
+
+size_t ListView::SemanticChildren(uint32_t sub, size_t first, NodeId* out, size_t capacity,
+                                  size_t* total) const
+{
+    std::vector<NodeId> nodes;
+    if (sub == 0 && !m_items.empty())
+    {
+        size_t from = 1;
+        size_t to = 0;
+        Rectangle visible;
+        if (VisiblePart(*this, {0, 0, Bounds().width, Bounds().height}, &visible))
+        {
+            const int64_t top = std::max<int64_t>(0, (int64_t{visible.y} - Inset) / RowHeight);
+            const int64_t bottom = (int64_t{visible.y} + visible.height - 1 - Inset) / RowHeight;
+            from = static_cast<size_t>(top);
+            to = static_cast<size_t>(std::min(bottom, static_cast<int64_t>(m_items.size()) - 1));
+        }
+        for (size_t index = from; index <= to && to < m_items.size(); ++index)
+        {
+            nodes.push_back({Id(), m_keys.KeyAt(index)});
+        }
+        if (m_selected != None && (m_selected < from || m_selected > to))
+        {
+            const NodeId selected{Id(), m_keys.KeyAt(m_selected)};
+            nodes.insert(m_selected < from ? nodes.begin() : nodes.end(), selected);
+        }
+    }
+    return SliceNodes(nodes, first, out, capacity, total);
+}
+
+bool ListView::Perform(uint32_t sub, Action action, int32_t value, std::string_view text)
+{
+    const size_t index = sub == 0 ? None : IndexOf(sub);
+    if (index == None)
+    {
+        return Widget::Perform(sub, action, value, text);
+    }
+    switch (action)
+    {
+    case Action::Press:
+        EndSearch();
+        Choose(index);
+        Activate(index);
+        return true;
+    case Action::Select:
+        EndSearch();
+        Choose(index);
+        return true;
+    case Action::Reveal:
+        Reveal(RowRectangle(index));
+        return true;
+    default:
+        return false;
+    }
+}
+
 Rectangle ListView::RowRectangle(size_t index) const
 {
     return {Inset, Saturate(int64_t{Inset} + static_cast<int64_t>(index) * RowHeight),
@@ -214,12 +314,12 @@ Size ListView::Measure(int32_t available_width)
 {
     if (!m_width_known)
     {
-        const Graphics::Font& font = FontOf(TypeRole::Body);
+        const Text::Style style = TextStyle(TypeRole::Body);
         m_text_width = 0;
         for (const Item& item : m_items)
         {
             m_text_width =
-                std::max<int64_t>(m_text_width, int64_t{font.MeasureText(item.text.c_str())} +
+                std::max<int64_t>(m_text_width, int64_t{m_cache.Width(item.text, style)} +
                                                     (item.glyph ? GlyphSize + GlyphGap : 0));
         }
         m_width_known = true;
@@ -265,6 +365,7 @@ void ListView::Select(size_t index)
         Invalidate(RowRectangle(index));
         Reveal(RowRectangle(index));
     }
+    Notify(SemanticEvent::Selection);
 }
 
 void ListView::Choose(size_t index)
@@ -443,7 +544,7 @@ void ListView::Paint(Graphics::Canvas& canvas, const PaintContext& context)
 void ListView::PaintList(Graphics::Canvas& canvas, const Theme& theme)
 {
     const Rectangle bounds = Bounds();
-    const Graphics::Font& font = FontOf(TypeRole::Body);
+    const Text::Style style = TextStyle(TypeRole::Body);
     const Rectangle box{0, 0, bounds.width, bounds.height};
     canvas.FillRoundedRectangle(box, RadiusSmall, theme.sunken);
     const Rectangle clip = canvas.Clip();
@@ -455,7 +556,7 @@ void ListView::PaintList(Graphics::Canvas& canvas, const Theme& theme)
         const int64_t first = std::max<int64_t>(0, (clip_top - Inset) / RowHeight);
         const int64_t last = std::min<int64_t>(static_cast<int64_t>(m_items.size()) - 1,
                                                (clip_bottom - 1 - Inset) / RowHeight);
-        const int32_t line = font.LineHeight();
+        const int32_t line = FontSetOf(style).LineHeight();
         for (int64_t index = first; index <= last; ++index)
         {
             const Item& item = m_items[static_cast<size_t>(index)];
@@ -473,10 +574,9 @@ void ListView::PaintList(Graphics::Canvas& canvas, const Theme& theme)
                           {left, row.y + (RowHeight - GlyphSize) / 2, GlyphSize, GlyphSize}, color);
                 left += GlyphSize + GlyphGap;
             }
-            canvas.DrawTextEllipsis(font,
-                                    {left, row.y + (RowHeight - line) / 2,
-                                     std::max(0, row.x + row.width - RowPaddingX - left), line},
-                                    item.text.c_str(), color);
+            const int32_t width = std::max(0, row.x + row.width - RowPaddingX - left);
+            canvas.DrawLayout(m_cache.Line(item.text, style, width),
+                              {left, row.y + (RowHeight - line) / 2, width, line}, color);
         }
     }
     canvas.StrokeRoundedRectangle(box, RadiusSmall, BorderFor(theme), theme.line);

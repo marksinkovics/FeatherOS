@@ -3,6 +3,7 @@
 
 #include "../animation.h"
 #include "../layout.h"
+#include "../text_cache.h"
 #include "../widget.h"
 
 #include <stddef.h>
@@ -46,6 +47,8 @@ public:
     bool OnPointer(const PointerEvent& event) override;
     bool OnKey(const KeyEvent& event) override;
     void OnFocus(bool focused) override;
+    bool Describe(uint32_t sub, SemanticNode* node) const override;
+    bool Perform(uint32_t sub, Action action, int32_t value, std::string_view text) override;
 
 protected:
     ToggleRow(Role role, int32_t indicator_width, int32_t indicator_height, int32_t radius);
@@ -63,6 +66,7 @@ private:
     bool InsideHit(Point position) const;
     void SetDown(bool pointer, bool key);
 
+    mutable TextCache m_cache;
     std::string m_text;
     int32_t m_indicator_width;
     int32_t m_indicator_height;
@@ -141,6 +145,7 @@ public:
 
     // Takes the radio as a child; if it is checked and another already is, it is cleared.
     RadioButton& AddRadio(std::unique_ptr<RadioButton> radio);
+    bool Describe(uint32_t sub, SemanticNode* node) const override;
     size_t RadioCount() const;
     RadioButton* RadioAt(size_t index) const;
     // The index of the checked radio; the count when none is.

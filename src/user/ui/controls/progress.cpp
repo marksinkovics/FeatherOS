@@ -35,6 +35,10 @@ void ProgressBar::SetValue(int32_t milli)
     {
         m_value = next;
         Invalidate();
+        if (!m_indeterminate)
+        {
+            Notify(SemanticEvent::Value);
+        }
     }
 }
 
@@ -51,10 +55,31 @@ void ProgressBar::SetIndeterminate(bool indeterminate)
     }
     m_indeterminate = indeterminate;
     Invalidate();
+    Notify(SemanticEvent::State);
     if (indeterminate && !ReduceMotion())
     {
         Animate();
     }
+}
+
+bool ProgressBar::Describe(uint32_t sub, SemanticNode* node) const
+{
+    if (!Widget::Describe(sub, node))
+    {
+        return false;
+    }
+    if (m_indeterminate)
+    {
+        node->states |= Mask(State::Busy);
+    }
+    else
+    {
+        node->has_range = true;
+        node->number = m_value;
+        node->minimum = 0;
+        node->maximum = Full;
+    }
+    return true;
 }
 
 Size ProgressBar::Measure(int32_t available_width)
