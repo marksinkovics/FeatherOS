@@ -96,6 +96,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 
 ## Log
 
+- 2026-11-30: M42 designed and planned (`M42.md`, `m42.md`); the owner's answers: only real apps in the dock before M44; apps end with a compositor restart for now, kept in `docs/deferred.md`; any program may notify and open windows behind. A1a and A1b start before M40 is done.
 - 2026-11-30: the owner chose setuid over the `elevate` broker (question 2 of `docs/design/security.md`): not to build something that would be replaced soon. The design is being revised for it; the rights work (S1 to S3, S6) stays before M43.
 - 2026-11-30: the owner: kernel timers K2b to K2e after M40 (their own lane), since K2's design found D1's lateness mostly in the compositor; the frame gap counted from a frame's start, as its own step (K3) after K2a is measured; setuid or `elevate` was still later.
 - 2026-11-30: M41 A5a and A5b merged into `feat/gui` after a matrix of 120 of 120. K2's design (`docs/design/M39-K2.md`, on `feat/compositor-server`) found D1's lateness mostly in the compositor's rounding: K2a first, the kernel steps wait for the owner's answer. The owner asked for more parallel work: four lanes (A1d, A3c, A5c, K2a).
