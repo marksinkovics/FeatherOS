@@ -74,6 +74,7 @@ Proposed in the two designs, with a time but no plan yet:
 |---|---|---|---|---|
 | Tooltips in a window without the focus | The owner: none for now, maybe later; M41 A5a's popup rules stay as built | M41 A5 | S | owner, 2026-11-29, session; pre-check question 3 |
 | The compositor ignores a failed `munmap` (`transport.cpp`) | An `ENOMEM` would leave the region mapped; found in the review of M39 B3 to C2 | M39 | S | `docs/plans/m39.md` run log |
+| Finer kernel timers: sleeps, `poll` and futex waits end at their time, not at the tick (M39 K2b to K2e) | After M40 (owner, 2026-11-30); the design is `docs/design/M39-K2.md` | M39 K2a and K3 measured | L | owner, 2026-11-30, session |
 | Modal dialogs as separate windows | The owner: M41's in-window dialog is the one kind for now; M40 A7 lost them | M40, M41 A5 | M | `docs/design/M41.md` 8; `docs/design/M40.md` "Left out"; owner, 2026-11-29 |
 | Submenus | Left out of M41 | M41 A5d | S | `docs/design/M41.md` "Left out" |
 | Constraint layout | Left out of M41; layouts are on the 4 px grid | – | M | `docs/design/M41.md` "Left out" |
