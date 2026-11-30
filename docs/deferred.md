@@ -63,7 +63,7 @@ Proposed in the two designs, with a time but no plan yet:
 | Y3 sticky and slow keys | After M40 A1d | same, 2.8 |
 | Y4 zoom; Y5 the narrator; X6 sizes for 125% to 400% from outlines | M45 | same, 8 |
 | Y6 the Accessibility pane | M44 C2 or M45 | same, 8 |
-| Security S1 to S6: credentials, owners and modes, enforcement, views, accounts, `login`, `authd`, `elevate` | Before M43 (recommended; owner's question 6 is open) | `docs/design/security.md` 7.1, 7.4 |
+| Security S1 to S6: credentials, owners and modes, enforcement, setuid programs, accounts, `login`, `sudo`, `su`, `passwd` | S1 to S3 and S6 before M43 (owner, 2026-11-30); S5 before M44, S4 after it | `docs/design/security.md` 7.1, 7.4 |
 | Security S7 the desktop's wiring; S8 the portal and confined apps | Before M43 A3; before M44 E1 | same, 7.4 |
 
 ## 3. Postponed with no milestone
@@ -131,7 +131,7 @@ Also in `docs/ideas.md`: "A console font that scales with the screen".
 | Feature | Why postponed | Depends on | Size | Source |
 |---|---|---|---|---|
 | S1: the read-only security review of the whole code, and S2, fixing its confirmed findings | Postponed by the owner on 2026-11-26 after 2 of 17 reviewers | – | L | `docs/plans/review-fixes.md` S1, S2 |
-| Users, file permissions, per-process rights and views | A design exists as a proposal with 7 open questions and an attack review still to run; `docs/posix.md` still says "Not scheduled" | Owner's answers | L (doc: S1 to S6 are two L and four M) | `docs/design/security.md`; `docs/ideas.md` "Security" |
+| Users, file permissions, per-process rights and views | A design exists; questions 2 (setuid), 6 and the dialog half of 3 are answered, 9 and the rest of 3 are open; `docs/posix.md` still says "Not scheduled" | Owner's answers | L (doc: before M43 one L, eight M and one S) | `docs/design/security.md`; `docs/ideas.md` "Security" |
 | Disk encryption | Left out of the design; answers the attacker with the disk in hand | Security S6; a block layer | L | `docs/design/security.md` 7.5 |
 | Signed packages | Left out; needs a signature scheme, a key store, a package format | Security S6; packaging idea | L | same, 7.5 |
 | Access control lists, file capabilities, user namespaces, disk quotas, auditing, remote login | Left out of the design | Security S1 to S6 | M each | same, "Left out", 8 |
@@ -270,7 +270,7 @@ Also in `docs/ideas.md`: "Continuous integration".
 | Item | Why open | Depends on | Size | Source |
 |---|---|---|---|---|
 | `docs/design/ui-text-accessibility.md`: questions 2 to 6, 8 and 9, the rest of 1 (further scripts), 7's Y2 half and the new 10 to 12 (the font's bitmaps, the kernel change with the font service, committing the generated font) are unanswered | Uncommitted; revised on 2026-11-30 for the owner's answers (East Asian text, typing, font memory, the lane of X1 and Y1) | Owner's answers | S | owner, 2026-11-29; same design, 10 |
-| `docs/design/security.md`: the attack review, then 7 owner questions | Uncommitted | Owner's answers | M | `docs/design/security.md` "Questions for the owner" |
+| `docs/design/security.md`: the open owner questions (1, 3's rest, 4, 5, 7 to 12) | Uncommitted | Owner's answers | M | `docs/design/security.md` "Questions for the owner" |
 | The pre-check's 25 findings applied to `M38.md`, `M40.md`, `M41.md` | Report written, not applied | – | S | owner, 2026-11-29, session |
 | Designs and plans for M42, M43, M44 | Written one milestone ahead; M42's has the go-ahead | M40 A1d | M each | `docs/plans/gui-status.md` Queue |
 | `docs/plans/m39-decisions.md` | Written after D1 | M39 D1 | S | `docs/plans/gui-status.md` Queue |
@@ -315,7 +315,7 @@ So they are not proposed again. Each is "never" or "not by us" in its source, no
 - HarfBuzz, ICU or FreeType; a run-time OpenType engine or TrueType rasterizer of our own (`docs/design/M34.md` says one "may come later as its own milestone"). `docs/design/ui-text-accessibility.md` "Non-goals", "Alternatives weighed".
 - Arabic Nastaliq; vertical text; ligatures; sub-pixel glyph positions; smeared bold. Same design, "Non-goals", D6, D11.
 - A magnifier that re-renders (that is the interface scale). Same design, "Non-goals".
-- setuid and setgid programs, and `setuid(2)`: a broker replaces them. `docs/design/security.md` D2, D5 (a proposal; owner's question 2).
+- A privilege broker (`authd`, `elevate`) beside or instead of setuid programs: the owner chose setuid on 2026-11-30. `docs/design/security.md` D5, Q2, and Q12 for a trusted password dialog.
 - Capabilities as the only way to name things; per-app kernel containers. `docs/design/security.md` 3.
 - Protection against physical access to the boot loader, hostile firmware, side channels and CPU-time denial of service. `docs/design/security.md` 1, 8.
 - Keyboard focus on the title-bar buttons: the window menu and its shortcut replace it. `docs/design/M40.md` "Left out", 9.
@@ -333,7 +333,7 @@ So they are not proposed again. Each is "never" or "not by us" in its source, no
 
 | # | Candidate | Would take | Needs first |
 |---|---|---|---|
-| A | Users and permissions | `docs/design/security.md` S0 to S8; `chmod`, `chown`, `getuid`; the user picker and guest account; S1, the security review, at least over the syscall handlers | The owner's 10 answers (2, 6 and the dialog half of 3 first). The design recommends S1 to S6 before M43 |
+| A | Users and permissions | `docs/design/security.md` S0 to S8; `chmod`, `chown`, `getuid`; the user picker and guest account; S1, the security review, at least over the syscall handlers | The owner's answers still open (1, 4, 5, 8, 9, 11, 12 each before its step). S1 to S3 and S6 come before M43 (owner, 2026-11-30) |
 | B | Text foundation | X1 to X5; Vietnamese and the rest of Latin; a bold weight | X1 and Y1 before M41 A6a; the rest before M44 |
 | C | East Asian text | X7a to X7c (sealed memory objects, the font file, the font service), further regional forms and the language setting (X7d), then Korean, Chinese and Japanese input (X10 to X12) | B's X2 to X4; the owner's answers 10 to 12; input after M45 |
 | D | Accessibility | Y2 to Y6, then braille, bounce and mouse keys, colour filters, the console reader | Y1; M42 A1 for Y2; M45 for the rest; speech waits for G |

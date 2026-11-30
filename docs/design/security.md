@@ -1,6 +1,6 @@
 # Security: users, file permissions and per-process rights (design)
 
-**Scope.** One model for who a process is, which stored files it may touch, and which kernel services it may use; from the syscall ABI to login, the desktop and `init`. Checked against the code on `feat/gui-design` at `665ab3a`, and the window server on `feat/compositor-server` at `3385b2d`. Nothing here is built. It is a proposal: what the owner decides is in "Questions for the owner".
+**Scope.** One model for who a process is, which stored files it may touch, and which kernel services it may use; from the syscall ABI to login, the desktop and `init`. Checked against the code on `feat/gui-design` at `665ab3a`, and the window server on `feat/compositor-server` at `3385b2d`. Nothing here is built. Setuid programs are the owner's decision of 2026-11-30 (Q2). The rest is a proposal: what the owner still decides is in "Questions for the owner".
 
 Left out: encryption, a firewall, signed programs (one paragraph each in 7.5), access control lists, file capabilities, user namespaces, quotas on disk space, auditing, remote login.
 
@@ -17,10 +17,10 @@ Left out: encryption, a firewall, signed programs (one paragraph each in 7.5), a
 
 | Who | From where | Wants | Stopped by |
 |---|---|---|---|
-| A hostile program the user runs | A process with the user's identity | Other users' files, the password hashes, a persistent foothold (`/etc/init.d`, `/bin`), to kill or snoop other programs, to become the administrator | File modes (5.3), rights (5.5), no setuid (D5), terminals bound to their session (5.5), the broker wants the `Elevate` right and the password (5.9) |
+| A hostile program the user runs | A process with the user's identity | Other users' files, the password hashes, a persistent foothold (`/etc/init.d`, `/bin`), to kill or snoop other programs, to become the administrator | File modes (5.3), rights (5.5), terminals bound to their session (5.5), a setuid program started clean and only for a holder of `Elevate` (D5, 5.9), `sudo`'s password |
 | A hostile desktop client | A local socket to the compositor | Other windows' keys and pixels, the session lock, to get another process killed, to pose as the compositor | Peer credentials attested by the kernel (5.7), the reserved names (D11), roles by right and uid (5.10), a session of its own without a terminal (5.10), later a view (5.4) |
 | A hostile network peer | Packets to an open socket | Code execution in `httpd`, `dhcp`, `ntp`, then the rest of the machine | The daemon's own user and rights, no readable terminal (5.10), later a view. A taken-over `ntp` can set the clock, use the network as a client and read what everyone may read |
-| A hostile disk or USB stick | A filesystem that is mounted | A setuid program, a device node, files owned by "root", a label that is a path, a link out of the volume | No setuid (D5), no device nodes from disk, squashed owners and no programs from volumes the broker mounts (D9), a mount point the broker names (5.9), links that leave a squashed volume are not followed (5.3) |
+| A hostile disk or USB stick | A filesystem that is mounted | A setuid program, a device node, files owned by "root", a label that is a path, a link out of the volume | Setuid bits count in the initramfs alone unless uid 0 mounts a volume so (D9), no device nodes from disk, squashed owners and no programs from volumes `desktop` mounts (D9), a mount point it names itself (5.10), links that leave a squashed volume are not followed (5.3) |
 | Someone at the keyboard | The consoles and the desktop | A session without the password | `login` on every console, the lock role, no console with a live session while locked (5.10), accounts read from the root volume (5.12) |
 | Any of them | Syscalls | To exhaust memory, processes or a shared pool | Per-user accounting (5.8) |
 
@@ -38,7 +38,7 @@ Every process is equal. Each row was read in the code; paths are under `src/` un
 
 | What | Where | Today |
 |---|---|---|
-| Signals | `kernel/process.cpp:2028-2066` | Any process signals any process or group, and `kill(-1)` all of them. Only init is exempt (2051-2058). A child joins its spawner's group (4376-4378), so `kill(0)` from a shell started by a uid 0 program reaches that program |
+| Signals | `kernel/process.cpp:2028-2066` | Any process signals any process or group, and `kill(-1)` all of them. Only init is exempt (2051-2058). A child joins its spawner's group (4372-4374), so `kill(0)` from a shell started by a uid 0 program reaches that program |
 | Shutdown, restart | `kernel/process.cpp:3321-3336` | "Session leaders only" (3325), but any process becomes one: `CreateSession` (2004-2016), or a child spawned with `SpawnSessionLeader` (4365) |
 | Wall clock | `kernel/process.cpp:1522-1530` | No check |
 | Network settings | `kernel/process.cpp:3129-3163` | No check. Link down resets the device and drops every connection |
@@ -71,7 +71,7 @@ Every process is equal. Each row was read in the code; paths are under `src/` un
 | The accounts' directory | `kernel/kernel_runtime.cpp:517-520`, `kernel/filesystem/vfs.cpp:453-471` | With a read-only root `/etc` is a RAM copy of the initramfs; the root's own `/etc` is hidden. The RAM root (the laptop, `docs/hardware.md:5`) has only that copy |
 
 **Kernel facts the design has to live with:**
-- **Children never outlive their parent.** An exiting process kills and reaps its whole subtree, whatever sessions its members made (`kernel/process.cpp:3800-3848`). So ending a login's first process is a complete logout, and nothing of a broker survives it.
+- **Children never outlive their parent.** An exiting process kills and reaps its whole subtree, whatever sessions its members made (`kernel/process.cpp:3800-3848`). So ending a login's first process is a complete logout, and it also kills a setuid child at any point of its work, whatever its uid (5.9).
 - **No `exec`.** `login` cannot become the shell. It stays its parent, and the `Shutdown` rule and the shell's Ctrl+Z test (`kernel/process.cpp:3325`, `user/shell.cpp:155`) want the shell to lead its session (5.10).
 - **A session leader takes the terminal at its descriptor 0** if no session has it, without asking who opened it (`process.cpp:4392-4395`).
 
@@ -89,7 +89,7 @@ Every process is equal. Each row was read in the code; paths are under `src/` un
 
 | Alternative | What it gives | Why not alone |
 |---|---|---|
-| **Classic Unix users** (uid, gid, modes, setuid programs) | Protects users from each other; everyone knows it; the disks already store it | Every program the user runs is the user. Nothing for goal 2. setuid programs inherit the attacker's environment, directory, descriptors and limits, and a hostile disk can carry them |
+| **Classic Unix users** (uid, gid, modes, setuid programs) | Protects users from each other; everyone knows it; the disks already store it | Every program the user runs is the user. Nothing for goal 2. Setuid programs inherit what the attacker chose; 5.9 says what the kernel takes from them |
 | **Capabilities as descriptors** (everything is a handle; no ambient authority) | The cleanest answer to confused deputies; the kernel already passes descriptors | The whole system names things by path: the shell, libc, every program. Turning paths into handles means directory descriptors, `openat` everywhere and a new libc. Too large, and no longer POSIX-like |
 | **Self-restriction** (`pledge`, `unveil`) | One call, easy to read, enforced in few places | It needs the program's cooperation, so it does nothing against a hostile program, and nothing between users |
 | **Per-app sandboxes with portals** (each app in its own world; a trusted helper hands files in) | The right model for desktop apps | Needs something underneath that restricts a process, and a launcher that applies it. A sandbox per app as a kernel object (namespaces, containers) is a large mechanism |
@@ -98,7 +98,7 @@ Every process is equal. Each row was read in the code; paths are under `src/` un
 
 | Fact | Question | Form | Checked against |
 |---|---|---|---|
-| **Identity** | Whose is it? | uid, gid, up to 4 more groups | Owners and modes of stored files |
+| **Identity** | Whose is it? | uid and gid, each real, effective and saved, up to 4 more groups | Owners and modes of stored files (the effective ones) |
 | **Rights** | Which kernel services may this program use? | A 64-bit mask, 12 bits used | The operation asked for |
 | **View** | Which part of the tree can this program name? | Up to 16 path prefixes, each read, write, execute; none means everything | The physical path of every path operation |
 
@@ -106,42 +106,42 @@ A request passes only if all three allow it. From the four alternatives: users a
 
 **Decisions.**
 
-- **D1. Nothing grows.** A child's rights are a subset of its spawner's and its view lies inside its spawner's. There is no call that adds a right or widens a view. The one way to more is to ask the broker, which wants the `Elevate` right (D5).
-- **D2. Identity is fixed for a process's life.** It differs from the spawner's only when the spawner holds the `Identity` right and asks for it in `SpawnWith`. There is no `setuid(2)`: no process is ever half one user and half another, and threads need no rule.
+- **D1. Nothing grows** but through a setuid program. A child's rights are a subset of its spawner's and its view lies inside its spawner's. No call widens a view, and none adds a right beyond `permitted`, which a program that began with the bits may put down and take up again (5.9). A holder of `Elevate` without a view may start a setuid program, and that is the one way to more (D5).
+- **D2. Identity is three uids and three gids,** as in Unix. `SpawnWith` sets all of them alike, for a spawner with the `Identity` right. A setuid program gets the file's owner as effective and saved uid and keeps the real one. `setuid()` and its family move the effective uid among the process's own three; uid 0 with `Identity` may set any. They change the whole process at once, since credentials are the process's and are swapped as one object (5.2), so threads need no rule. Files go by the effective uid; signals to it and `/proc` by its **owner**, which is uid 0 while any of the three is 0 and else the effective uid, so a daemon that uses `seteuid` is not handed to that user; terminals and accounts by the real one.
 - **D3. A check is made where a name becomes an object;** a descriptor is the proof and is not checked again. Names are paths, process IDs, addresses and ports, abstract socket names, device and disk names. So a parent or a portal hands on access by handing on a descriptor, and what it hands on is exactly what it opened. Terminals are the exception: a terminal descriptor works for its session (5.5).
-- **D4. uid 0 passes every mode check,** the execute bit included: Unix asks uid 0 for one execute bit, but today any regular file may be tried as a program and the tests do (D13). It implies no right: uid 0 without `Mount` cannot mount. A right implies no file access: `ntp` holds `Time` as its own user. uid 0 owns the system's files, so a uid 0 process is confined only by a view.
-- **D5. No setuid and no setgid, ever.** `Spawn` never looks at those bits. A process gets more than its spawner only by being spawned by someone else: the broker `authd`, which `init` starts with everything, runs a command for a user after checking who asks, with what rights (5.9). Justified in 5.9.
+- **D4. Effective uid 0 passes every mode check,** the execute bit included: Unix asks uid 0 for one execute bit, but today any regular file may be tried as a program and the tests do (D13). It implies no right: uid 0 without `Mount` cannot mount. A right implies no file access: `ntp` holds `Time` as its own user. uid 0 owns the system's files, so a uid 0 process is confined only by a view.
+- **D5. Setuid and setgid programs, started clean** (owner, 2026-11-30, against this design's first recommendation, a broker). The bits count in the initramfs, and on ext2, ext3 and ext4 where the mount says so, which no mount of ours does. The kernel, not the program, takes away what the caller could have poisoned: environment, descriptors above 2, signal dispositions and mask, limits, umask (5.9). A caller without `Elevate` or with a view gets the program without its bits. Three programs have the bit, `sudo`, `su` and `passwd`, and they are only in `/system`: read-only, part of the boot image, trusted like the kernel beside it. No file on a disk has to be trusted with it. There is no second privileged path: the broker `authd` is gone, and what a desktop needs beyond these is `desktop`'s, which is uid 0 already (5.10).
 - **D6. One function per kind of check** (the table in 5.1), and for paths one class that owns the lock: a physical path cannot be had without the check.
 - **D7. The screen and the pointer are gated by a right, not by modes.** The compositor and a hostile program may have the same user; only a right tells them apart. Consoles by name are uid 0's, an ordinary mode. `/dev` reports modes that match the rule.
-- **D8. `/proc/<pid>` belongs to the process's user,** so the ordinary mode check covers it.
-- **D9. A volume whose owners cannot be trusted is squashed:** FAT16 always (it stores none), and any volume mounted with `MountOwner`, which `authd` always asks for. Every node belongs to one user, stored owners and modes grant nothing and are not changed, and links that leave are not followed. `authd`'s mounts do not run programs. A plain `Mount` keeps an ext volume's owners, as today.
+- **D8. `/proc/<pid>` belongs to the process's owner (D2),** and to uid 0 for as long as a process that a setuid program began lives, also after it gave its uid up, so the ordinary mode check covers it.
+- **D9. A volume whose owners cannot be trusted is squashed:** FAT16 always (it stores none), and any volume mounted with `MountOwner`, as `desktop` mounts removable disks. Every node belongs to one user, stored owners and modes grant nothing and are not changed, and links that leave are not followed. Its mounts do not run programs. A plain `Mount` keeps an ext volume's owners, as today. **No mount honours setuid bits unless it asks** (`MountSetuid`, `mount -o suid`), the root neither; the administrator may.
 - **D10. tmpfs stores owner, group and mode per node;** `/tmp` is `1777`. The initramfs is all uid 0, read-only, executable where the archive says so.
 - **D11. Abstract names starting with `feather-` are reserved.** Binding one needs the `Service` right and uid 0, except `feather-user-` names, which need `Service` alone. Connecting is free. Any other name needs `Ipc` to bind or connect. A connection carries the credentials of the process that made each end.
 - **D12. Resources are counted per user in one table,** with one charge function. A user other than uid 0 gets at most a quarter of any fixed pool, all of them together three quarters, so uid 0 keeps a part.
 - **D13. The default is today.** A process is uid 0 with every right and no view unless something asked otherwise, so every existing test runs unchanged until `login` exists (Q1).
-- **D14. `Service` and `Identity` are not inherited by accident.** For a uid other than 0, plain `Spawn` drops both; only `SpawnWith` passes them, and only to a child that is asked to have them.
+- **D14. `Service` and `Identity` are not inherited by accident.** For a real uid other than 0, plain `Spawn` drops both; only `SpawnWith` passes them, and only to a child that is asked to have them.
 - **D15. Trust fails closed.** Accounts that cannot be read let nobody in; repair goes through the `recovery` word on the kernel command line, not through a guess by `login` (5.12).
 
 | Right | Gates | Typical holder |
 |---|---|---|
-| `Identity` | `SpawnWith` with another uid, gid or groups; more than 16 children | init, `login`, `authd`, `desktop` |
-| `Elevate` | Asking `authd` to run a command as uid 0; useless by itself | Sessions, unconfined apps |
+| `Identity` | `SpawnWith` with another uid, gid or groups; `setuid` to a uid that is not one of the process's; more than 16 children | init, `login`, `desktop`, `sudo`, `su` |
+| `Elevate` | Setuid and setgid bits of the programs it starts count; useless by itself | Sessions, unconfined apps |
 | `Signal` | Signals to processes that are not the caller's descendants or group (same uid; any, for uid 0) | Shells, Task Manager, the compositor |
-| `Mount` | `Mount`, `Unmount`, remount, `Eject` | init, `authd` |
+| `Mount` | `Mount`, `Unmount`, remount, `Eject` | init, `desktop`, what `sudo` runs |
 | `NetAdmin` | Changing network settings | `dhcp`, `net` |
 | `NetClient` | `connect` and `sendto` on IP sockets | Most programs |
 | `NetServer` | `bind` to a chosen port, `listen` | `httpd`, `nc -l`, `dhcp` |
 | `Time` | `SetClock` | `ntp`, `date -s` |
-| `Power` | `Shutdown` (with today's session-leader rule); mounting and ejecting removable disks through `authd` | init, sessions at the machine |
+| `Power` | `Shutdown` (with today's session-leader rule); mounting and ejecting removable disks through `desktop` | init, sessions at the machine |
 | `Seat` | Opening `/dev/fb0` and `/dev/mouse` | The compositor, console sessions |
-| `Service` | Binding `feather-` names (D11); the compositor's privileged roles; asking `desktop` to launch | The compositor, the desktop shell, the portal, `authd` |
+| `Service` | Binding `feather-` names (D11); the compositor's privileged roles; asking `desktop` to launch | The compositor, the desktop shell, the portal, `desktop` |
 | `Ipc` | Binding or connecting to other abstract names, so a confined app cannot talk to another app's socket | Unconfined programs |
 
 **How it meets the machine.**
 
-- **Shell.** Nothing changes for uid 0. As a user: `ls -l` shows names, `id` and `whoami` exist, `chmod`, `chown` and `umask` work, the prompt ends in `#` for uid 0. What needs more goes through `elevate <command>` (the client of `authd`), which asks for the user's password only if one is set.
+- **Shell.** Nothing changes for uid 0. As a user: `ls -l` shows names, `id` and `whoami` exist, `chmod`, `chown` and `umask` work, the prompt ends in `#` for uid 0. What needs more goes through `sudo <command>`, which asks for the user's password if one is set (Q11).
 - **Login.** `login` on a console, the greeter on the desktop. Both end in one `SpawnWith` that sets the user and the session's rights. With no password set, login is automatic once per boot, as `gui-plan.md` D4 decided; after a log out the login screen stays, so another account can be chosen.
-- **Lock.** Only `_greeter` gets the lock surface, and only `desktop` (uid 0), which checks the password with `authd` itself, tells the compositor to lock and to unlock. Killing the greeter or the compositor leaves the session locked. While locked the kernel shows no console that has a session of its own.
+- **Lock.** Only `_greeter` gets the lock surface, and only `desktop` (uid 0), which checks the password itself, tells the compositor to lock and to unlock. Killing the greeter or the compositor leaves the session locked. While locked the kernel shows no console that has a session of its own.
 - **Apps.** The session starts every app, from its entry in `/system/apps/`, which gains `rights=` and `view=` lines. An app without them runs as the user with the session's rights. A confined app sees its own data folder and `/system`.
 - **File open and save dialogs** return a toolkit `Document` (owner, 2026-11-30): the display name, reading, saving (safely: a new file renamed over the old one), later "remember for next time". What is behind it is hidden: a path now; once apps are confined, a descriptor the portal opened (a separate program running as the user without a view, D3) or a grant of that one file to the process, decided with S4 and S8. An app that needs a raw path (Terminal, Files) asks for it explicitly and is not confined.
 
@@ -159,20 +159,22 @@ Syscall numbers, error numbers and option numbers are the next free ones when ea
 | `ChangeMode` | path, mode, flags | 0 |
 | `ChangeOwner` | path, user in bits 0-31 and group in bits 32-63 (`0xFFFFFFFF` leaves one), flags | 0 |
 | `SetFileMask` | mask | the previous mask |
-| `Access` | path, wanted (`AccessRead` 4, `AccessWrite` 2, `AccessExecute` 1, 0 for existence) | 0 |
+| `SetUserIds`, `SetGroupIds` | real, effective, saved (`0xFFFFFFFF` keeps one) | 0 (5.9) |
+| `Access` | path, wanted (`AccessRead` 4, `AccessWrite` 2, `AccessExecute` 1, 0 for existence) | 0; judged by the real ids, as POSIX has it |
 
 `ChangeMode`, `ChangeOwner` flag: `ChangeNoFollow` 1 (act on a link itself; `ChangeMode` on a link is `EOPNOTSUPP`).
 
 ```cpp
-struct ProcessCredentials    // 48 bytes
+struct ProcessCredentials    // 64 bytes
 {
-    uint32_t user;
-    uint32_t group;
+    uint32_t user, group;    // the effective ones
+    uint32_t real_user, real_group;
+    uint32_t saved_user, saved_group;
     uint32_t group_count;    // 0 to MaximumGroups (4)
     uint32_t file_mask;      // the umask
     uint32_t groups[4];
     uint64_t rights;
-    uint32_t flags;          // CredentialConfined 1: the process has a view
+    uint32_t flags;          // CredentialConfined 1 (a view), CredentialSetId 4 (5.9)
     uint32_t view_count;
 };
 
@@ -202,10 +204,10 @@ struct PeerCredentials       // 32 bytes
 {
     uint64_t process;
     uint64_t rights;
-    uint32_t user;
+    uint32_t user;           // effective
     uint32_t group;
-    uint32_t flags;          // CredentialConfined, CredentialPair 2
-    uint32_t reserved;
+    uint32_t flags;          // CredentialConfined, CredentialPair 2, CredentialSetId
+    uint32_t real_user;
 };
 ```
 
@@ -217,25 +219,26 @@ struct PeerCredentials       // 32 bytes
 |---|---|
 | `Open` | A third argument, the mode for `OpenCreate`: 0 means `0666`; else `ModeGiven` (`0x10000`) plus the bits. New flags: `OpenExclusive` (`1 << 9`), with `OpenCreate` an existing name is `EEXIST`, decided under the volume lock; `OpenNoLinks` (`1 << 10`), a link anywhere in the path is `ELOOP` |
 | `MakeDirectory` | A second argument, the mode, encoded the same; 0 means `0777` |
-| `Mount` | New flags `MountNoExecute` 8 and `MountOwner` `0x10000`; with `MountOwner` the request is 24 bytes: `type`, `flags`, then `uint32_t owner, reserved`. The group is the owner's number, the mask `077` |
+| `Mount` | New flags `MountNoExecute` 8 and `MountOwner` `0x10000`; with `MountOwner` the request is 24 bytes: `type`, `flags`, then `uint32_t owner, reserved`. The group is the owner's number, the mask `077`. `MountSetuid` `0x20000`: setuid bits count there. A remount sets it and `MountNoExecute` as given, so one without them clears them; `EINVAL` with `MountOwner` and on other types than ext |
 | `GetSocketOption` | `SocketOptionPeerCredentials`: stores a `PeerCredentials`, local sockets only |
 | `ResourceLimit` | Also `ResourceChildren`, the caller's own cap on live children: 16 at start and not inherited, up to 128 with `Identity`. libc's table of children (`libc/spawn.cpp:23`) grows with it |
-| `TerminalControl` | `TerminalControlHoldSwitch` 3, argument 1 or 0, on the caller's controlling console, uid 0 with `Seat` (5.5) |
-| `WriteCharacter` | Writes on the caller's controlling terminal. Without one, uid 0 writes on the first console, as today; anyone else gets `EPERM` |
+| `TerminalControl` | `TerminalControlHoldSwitch` 3, argument 1 or 0, on the caller's controlling console, real uid 0 with `Seat` (5.5). `TerminalControlFlush` 4 drops unread input, as a read is allowed (5.5); libc's `tcflush(TCIFLUSH)`, which is missing today (`libc/include/termios.h:70`) |
+| The arguments page (`user/process.h:17-31`) | Gains `flags`; `ProgramSetId` 1 for a process with `CredentialSetId`, so also for a plain child of a setuid program |
+| `WriteCharacter` | Writes on the caller's controlling terminal. Without one, real uid 0 writes on the first console, as today; anyone else gets `EPERM` |
 | `Stat` and the others | `FileStatus` is unchanged; `owner`, `group` and `mode` now mean something |
 | `Shutdown` | Needs the `Power` right as well as a session leader. The old rule stays because `hardening` and `libctest` check it as uid 0 (`user/hardening.cpp:912`, `user/libctest.cpp:3078`); the right is what holds |
 
 ### 4.3 Errors
 
 - **`EACCES`** (new: `SyscallErrorAccessDenied`, errno 13): a mode or a search bit refuses.
-- **`EPERM`** (exists): a right is missing; a change only the owner or uid 0 may make; a signal to a process that is not the caller's to signal; `SpawnWith` asking for more.
+- **`EPERM`** (exists): a right is missing; a change only the owner or uid 0 may make; a signal to a process that is not the caller's to signal; `SpawnWith` or `SetUserIds` asking for more.
 - **`EIO`** (exists): a terminal read or mode change from outside its session; any call on a console descriptor from before its hang-up.
 - **`ENOENT`:** a path outside the caller's view, whatever is there.
 - **`EROFS`, `EEXIST`, `ELOOP`, `ESRCH`, `EAGAIN`** as today; `EAGAIN` also when a per-user count is full.
 
 ### 4.4 libc
 
-- `<unistd.h>`: `getuid`, `geteuid`, `getgid`, `getegid`, `getgroups`, `getlogin`, `chown`, `lchown`; `access` becomes the `Access` syscall. `setuid`, `setgid`, `seteuid`, `setgroups`, `fchown` are not provided.
+- `<unistd.h>`: `getuid`, `geteuid`, `getgid`, `getegid`, `getgroups`, `getlogin`, `chown`, `lchown`; `access` becomes the `Access` syscall. `setuid`, `seteuid`, `setgid`, `setegid` as POSIX has them, over the two syscalls; no `setreuid`, `setregid`, `setgroups` (a spawner sets groups with `SpawnWith`); `issetugid()` from the arguments page. `fchown` is not provided.
 - `<sys/stat.h>`: `chmod`, `umask`; `open`, `creat` and `mkdir` pass their mode; `O_EXCL` becomes `OpenExclusive`. `fchmod` is not provided: a file gets its mode when it is created.
 - `<pwd.h>`, `<grp.h>`: `getpwnam`, `getpwuid`, `getgrnam`, `getgrgid` over the files of 4.7.
 - `<sys/socket.h>`: `SO_PEERCRED` fills `uid` and `gid`; `SO_PEERCRED_FEATHER` gives the whole `PeerCredentials`.
@@ -244,11 +247,11 @@ struct PeerCredentials       // 32 bytes
 
 ### 4.5 `/proc`
 
-- `/proc/<pid>/` belongs to the process's user and group: the directory `0555`, `status` `0444`, `maps` and the new `view` `0400`.
-- `status` gains `Uid`, `Gid`, `Groups`, `Rights` (hex), `Confined`; never the arguments. `view` has one line per entry: `<rwx> <path>`.
+- `/proc/<pid>/` belongs to the process's user and group (D8): the directory `0555`, `status` `0444`, `maps` and the new `view` `0400`.
+- `status` gains `Uid`, `Gid` (real, effective, saved), `Groups`, `Rights` (hex), `Confined`; never the arguments. `view` has one line per entry: `<rwx> <path>`.
 - `kmsg` is `0440`, uid 0, group `admin`. The others stay `0444`.
 - New `/proc/accounts`: one line per user with something charged: `<uid> <processes> <pages> <kernel bytes>`.
-- `/proc/mounts`: the options column becomes `ro` or `rw`, then `noexec` and `owner=<uid>` when set.
+- `/proc/mounts`: the options column becomes `ro` or `rw`, then `noexec`, `suid` and `owner=<uid>` when set.
 
 ### 4.6 `init` service syntax
 
@@ -256,13 +259,12 @@ Words of the form `key=value` between the policy (or the console's terminal) and
 
 ```
 respawn user=_dhcp rights=net-admin,net-client,net-server dhcp
-respawn restart=keep authd
 login /dev/tty1 restart=keep login
 ```
 
 - `user=<name>`: uid, gid and groups from `/etc/passwd` and `/etc/group`. Default: uid 0. A `respawn` service with `user=` leads its own session and gets `/dev/null` as 0 and the console, opened for writing only, as 1 and 2, so its messages stay and tty1's keys do not reach it.
 - `rights=<list>`: `identity elevate signal mount net-admin net-client net-server time power seat service ipc`, or `all` (the default) or `none`. `view=<path>:<rwx>,...`: default none; from S4.
-- `restart=keep`: after five exits in 10 s the service is restarted every 10 s instead of being disabled (`init_config.cpp:512-520`). For `authd`, `desktop` and `login`.
+- `restart=keep`: after five exits in 10 s the service is restarted every 10 s instead of being disabled (`init_config.cpp:512-520`). For `desktop` and `login`.
 - `login <terminal>`: as `console`, but the program leads no session: its group is its own and the terminal is only its descriptors 0 to 2 (5.10).
 - An unknown key, user or right makes the line invalid, reported as today; the service does not start with more than it asked for.
 - `/etc/init.d` and `/etc/init.disabled` are uid 0, `0755` and `0644`: only the administrator adds a service.
@@ -272,11 +274,11 @@ login /dev/tty1 restart=keep login
 - **`/etc/passwd`** (`0644`, uid 0): `name:x:uid:gid:full name:home:shell`. Names are `[a-z_][a-z0-9_-]{0,30}`; at most 64 lines of 255 bytes are read.
 - **`/etc/group`** (`0644`): `name:x:gid:member,member`.
 - **`/etc/shadow`** (`0600`, uid 0): `name:hash`. The hash is `$fp1$<iterations>$<salt, 32 hex digits>$<64 hex digits>`: PBKDF2-HMAC-SHA256 as M43 A1 plans, the salt from `/dev/random`. Empty means no password; `*` means no login.
-- **Numbers:** 0 `root`; 1 to 99 services, whose gid is their uid (`_dhcp` 10, `_ntp` 11, `_httpd` 12, `_greeter` 21); group `admin` is 100; 1000 on, people, whose gid is their uid. The first person is `feather`, 1000, in `admin` (Q1). `useradd` refuses a number or group number in use.
-- **ext2, ext3, ext4:** `i_mode`'s 12 bits, 32-bit `i_uid` and `i_gid`, as Linux writes them and the core already reads and writes. Bits `04000` and `02000` are shown by `ls` and never honoured; `ChangeMode` clears them. A new node gets the caller's uid and gid in the same transaction as its creation. Root's reserved blocks become real: only uid 0 allocates from them.
-- **FAT16:** stores nothing. Always squashed: uid 0, `0755` and `0644` as it reports today, or the owner of `MountOwner`. An execute bit cannot be stored, so on a squashed volume the mount alone decides whether programs run: they do unless `MountNoExecute` (Q4). `ChangeMode` and `ChangeOwner` are `EPERM`. An ext volume mounted with `MountOwner` reports the same way; what it stores is left alone, and new nodes are stored as uid 0, `0644` or `0755`.
-- **tmpfs** (`/tmp`, the RAM `/etc`, the RAM root): each node gains owner, group and mode. `/tmp` is `1777`; `/etc` is `0755` with files `0644` and `shadow` `0600`.
-- **initramfs** (`/system`): all uid 0; a file is `0555` if its archive header has the owner's execute bit, else `0444`; directories `0555`. The header's owner is the build machine's and is ignored.
+- **Numbers:** 0 `root`; 1 to 99 services, whose gid is their uid (`_dhcp` 10, `_ntp` 11, `_httpd` 12, `_greeter` 21); group `admin` is 100; 1000 on, people, whose gid is their uid. The first person is `feather`, 1000, in `admin` (Q1). `useradd` refuses a number or group number in use. `root`'s line in `shadow` is `*`: one becomes uid 0 by `sudo`, not by a root password.
+- **ext2, ext3, ext4:** `i_mode`'s 12 bits, 32-bit `i_uid` and `i_gid`, as Linux writes them and the core already reads and writes. Bits `04000` and `02000` count by 5.9; `ChangeMode` sets them, and 5.3 says what clears them. A new node gets the caller's uid and gid in the same transaction as its creation. Root's reserved blocks become real: only uid 0 allocates from them.
+- **FAT16:** stores nothing. Always squashed: uid 0, `0755` and `0644` as it reports today, or the owner of `MountOwner`. An execute bit cannot be stored, so on a squashed volume the mount alone decides whether programs run: they do unless `MountNoExecute` (Q4). `ChangeMode` and `ChangeOwner` are `EPERM`, setuid bits never count. An ext volume mounted with `MountOwner` reports the same way; what it stores is left alone, and new nodes are stored as uid 0, `0644` or `0755`.
+- **tmpfs** (`/tmp`, the RAM `/etc`, the RAM root): each node gains owner, group and mode; setuid bits never count. `/tmp` is `1777`; `/etc` is `0755` with files `0644` and `shadow` `0600`.
+- **initramfs** (`/system`): all uid 0; a file is `0555` if its archive header has the owner's execute bit, else `0444`; directories `0555`. The header's owner is the build machine's and is ignored. Its `04000` counts. `build.sh` sets it on `sudo`, `su` and `passwd` before it archives `/system` (373), leaves the three out of the loop that copies programs to the disk's `/bin` (362-365), and a host test fails if any other entry has it, one of the three lacks it, or the disk holds one. `PATH` has `/system` last; nothing else of these names is in front of it.
 - **`/dev`:** `null`, `zero`, `random`, `tty`, `ptmx` `0666`; `ttyN`, `fb0`, `mouse` `0600`; `pts/N` `0600`, owned by the user that opened its master. All uid 0 but `pts/N`.
 
 ## 5. Kernel design
@@ -309,7 +311,8 @@ New code is `src/kernel/security/` (namespace `FeatherOS::Security`: credentials
 | A process ID or group | `MaySignalLocked` in `KillSyscall` | 5.6 |
 | An address or port | `Security::MayUseAddress`, called by the `Connect`, `SendTo`, `Bind` and `Listen` handlers | `NetClient`, `NetServer` |
 | An abstract name | `LocalSockets::Calls::Bind` and `Connect` | `Service` (and uid 0) or `Ipc` |
-| Another identity, rights, a view | `Security::Derive`, called by `Spawn`, `SpawnWith` and `Restrict` | D1, D2, D14 |
+| Another identity, rights, a view | `Security::Derive`, called by `Spawn`, `SpawnWith` and `Restrict`; `Security::ChangeIds`, by the three identity calls | D1, D2, D14 |
+| A program's setuid bits | `Security::WithBits`, called once by `Process::Spawn` | 5.9 |
 | A resource | `Accounts::Charge` | 5.8 |
 
 The dispatch table is a `constexpr` array sized by the last syscall number, with a `static_assert`: a new syscall does not compile until someone decides its entry. Entries decided as free: `Sync`, the terminal calls (the descriptor decides), `ProcessGroup` and `SessionId` (numbers only). `NetworkSettings` (gated only when it changes something) and `ResourceLimit` (only `ResourceChildren` above 16) check in their handlers with the same `Security::Has`. `SendMessage` never takes an address on an IP socket (`process.cpp:2744-2770`), so it needs no check.
@@ -327,16 +330,19 @@ struct View                  // immutable, shared by reference count
 struct Credentials           // immutable, shared by reference count
 {
     std::atomic<uint32_t> references;
-    uint32_t user, group, group_count, groups[4];
-    uint64_t rights;
+    uint32_t user, group, real_user, real_group, saved_user, saved_group;
+    uint32_t group_count, groups[4], flags;
+    uint64_t rights;         // what checks see: permitted, or permitted & base (5.9)
+    uint64_t permitted, base;
     const View* view;        // null: the whole tree
 };
 ```
 
+- **Before it is seen.** `Process::Spawn` gives the record its final credentials, bits included, before it links it into `process_list` (`process.cpp:4376-4377`); inheriting, the resets and the load come after (4384-4406), and until then another process already judges it by them.
 - `ProcessRecord` gains `const Credentials* credentials GUARDED_BY(process_lock)` and `uint32_t file_mask`.
-- **A syscall takes one snapshot:** the handler copies the pointer and adds a reference under `process_lock`, and drops it when it returns. `Restrict` builds a new object and swaps the pointer; calls already running finish with the old one.
+- **A syscall takes one snapshot:** the handler copies the pointer and adds a reference under `process_lock`, and drops it when it returns. `Restrict` and the identity calls build a new object and swap the pointer; calls already running finish with the old one.
 - **`Security::Kernel`** is a static object (uid 0, every right, no view) for the kernel's own file calls (`LoadEtc`, `UseRootEtc`, the test hooks) and for init.
-- **`Derive(parent, request)`** is pure and host-tested: it returns a new object or `EPERM`. Rights: `parent.rights & request.rights`, and `EPERM` if the request names a bit the parent lacks. Identity: equal to the parent's unless the parent has `Identity`. View: every new entry must be allowed by the parent's view with at least its access; the new list replaces the old. A plain `Spawn` by a uid other than 0 is `Derive` without `Service` and `Identity` (D14).
+- **`Derive(parent, request)`** is pure and host-tested: it returns a new object or `EPERM`. Rights: `parent.rights & request.rights`, and `EPERM` if the request names a bit the parent lacks. Identity: equal to the parent's unless the parent has `Identity`. View: every new entry must be allowed by the parent's view with at least its access; the new list replaces the old. A plain `Spawn` by a real uid other than 0 is `Derive` without `Service` and `Identity` (D14).
 - **Locks.** `process_lock` guards only the pointer. The objects need none. Freeing a `Credentials` or a `View` happens outside every spinlock. No lock is added to the order in `docs/development.md` ("Locking") but `accounts_lock`, below all of them (5.8).
 
 ### 5.3 Paths
@@ -381,7 +387,8 @@ The walker's checks in step 1 are steps 3 and 5 on the prefix it is about to lea
 - **Links on squashed volumes.** One whose target is absolute or holds a `..` component is not followed, by uid 0 neither: `EACCES`.
 - **Hard links.** `Link` needs a regular file that the caller owns or may read and write, `ViewRead` and `ViewWrite` on both names, so a link never turns a read-only entry into a writable one.
 - **Moving a directory** to another parent also needs write on the directory itself.
-- **`Attributes`:** `ChangeMode` by the owner or uid 0; the mode is cut to `01777`. `ChangeOwner`: the user only by uid 0; the group by the owner, to a group it is in, or by uid 0.
+- **`Attributes`:** `ChangeMode` by the owner or uid 0; the mode is cut to `07777` for a regular file on ext and `01777` elsewhere; `02000` only with a group the caller is in, or by uid 0. `ChangeOwner`: the user only by uid 0; the group by the owner, to a group it is in, or by uid 0.
+- **Clearing the bits.** `04000` and `02000` go when a file is opened for writing (a truncating open too), truncated, or given another owner or group (then in the change's transaction), by uid 0 as well. An open clears them after `AddUse` let it in, so a refused open changes nothing, and has them on the disk before it returns: the journal commits, on ext2 without one the inode is flushed; if that fails the open fails. One open writer excludes everyone (`files.cpp:194-213`), so the open is the place and later writes need no check; for the same reason `ChangeMode` that adds one of the two to a file with a writer is `EBUSY`. A rename or a hard link keeps them; the link rule above keeps a user from holding on to an old `sudo` by a second name. New files never have them.
 - **Creation.** The driver's `Create`, `MakeDirectory` and `SymbolicLink` take the owner, the group and `mode & ~file_mask & 0777`; the core's `Create` and `MakeDirectory` gain the two fields, so the node is never on disk with another owner.
 - **Squashed mounts** (D9) answer `StatChain` with the mount's owner and modes, so the rule above needs no special case but one: `Execute` on a file asks the mount, not a bit (4.7).
 - **Read-only mounts and `noexec`** are tested after the mode: `EROFS`, `EACCES`.
@@ -396,23 +403,23 @@ The walker's checks in step 1 are steps 3 and 5 on the prefix it is about to lea
 ### 5.5 Devices, terminals and gated operations
 
 - `OpenDeviceLocked` gets the subject: `ttyN` is uid 0's (its mode); `fb0` and `mouse` need `Seat`; `pts/N` needs the uid that opened the master (stored in the pair) or uid 0; `tty` is the caller's own controlling terminal, as today.
-- **A terminal belongs to its session.** `AccessGroup` gives `AnyGroup` only to uid 0. Any other caller outside the terminal's session gets `EIO` for a read, `ReadLine`, a mode change, or a size change through the slave; writing stays allowed. Broker commands read the caller's terminal because they are uid 0.
+- **A terminal belongs to its session.** `AccessGroup` gives `AnyGroup` only to a real uid 0, so a setuid program, which keeps its user's real uid, cannot be handed another session's terminal as 0 to read it for its caller. What `sudo` then runs is the administrator's and reads what it is given. Any other caller outside the terminal's session gets `EIO` for a read, `ReadLine`, a mode change, or a size change through the slave; writing stays allowed. There is no call that puts input into a terminal (`process.cpp:2579-2620`); only a pty's master does.
 - **A console is hung up when its leader exits.** `ReleaseSession` raises a generation in the terminal, drops what was typed and wakes its readers. An open file stores the generation it was opened at; an older one fails every call with `EIO`. The kernel's own static console file (`files.cpp:1012`) is exempt; init writes to it.
 - **Becoming a controlling terminal** (`AcquireTerminal`) needs a descriptor open for reading and of the current generation, so a write-only or leftover one cannot be put at a new leader's descriptor 0.
 - **`TerminalControlHoldSwitch`.** While the caller lives and holds it, `Console::Show` refuses a console whose terminal has a session other than the holder's. Taking it shows the holder's console. A console at its login prompt has none (5.10), so a person can always reach a prompt.
 - `FB_ACQUIRE` keeps its rule (a console as controlling terminal, the foreground). The descriptor is the proof of `Seat`.
-- `Shutdown` needs `Power` and, as today, a session leader. `Mount`, `Unmount`, remount and `Eject` need `Mount`; a non-root mounter does not exist, since `authd` mounts for users (5.9).
-- IP sockets: making one is free. `Connect` and `SendTo` with an address need `NetClient`. `Bind` to a port other than 0 and `Listen` need `NetServer`; `Bind` to port 0 needs either. `Accept`, reads and writes on a socket one holds are free (D3). There is no rule for ports below 1024: a daemon cannot start as uid 0 and drop to its own user (D2), so `_httpd` must be able to bind 80, and the right alone decides who serves.
+- `Shutdown` needs `Power` and, as today, a session leader. `Mount`, `Unmount`, remount and `Eject` need `Mount`; a non-root mounter does not exist, since `desktop` mounts for users (5.10).
+- IP sockets: making one is free. `Connect` and `SendTo` with an address need `NetClient`. `Bind` to a port other than 0 and `Listen` need `NetServer`; `Bind` to port 0 needs either. `Accept`, reads and writes on a socket one holds are free (D3). There is no rule for ports below 1024: init starts `_httpd` as its own user, which must be able to bind 80, and the right alone decides who serves.
 - `NetworkSettings` with changes needs `NetAdmin`; reading is free.
 
 ### 5.6 Signals
 
-`MaySignalLocked(sender, target)`: init never. Otherwise the sender must be uid 0 or have the target's uid, and the target must be the sender itself, a descendant of it (`DescendsFromLocked`, `kernel/process.cpp:662`) or in its process group, or the sender must hold `Signal`. The uid counts for the group too: a child starts in its spawner's group, and the spawner may be `login` or `desktop`. `kill(-1)` reaches exactly the processes this allows; a target that only holds refused ones is `EPERM`. Signals the kernel sends (terminal keys, hang-up, `SIGPIPE`, `SIGCHLD`, the end of a parent) are not checked.
+`MaySignalLocked(sender, target)`: init never, oneself always. Otherwise the sender's effective uid must be 0 or equal to the target's owner (D2), and the target must be a descendant of it (`DescendsFromLocked`, `kernel/process.cpp:662`) or in its process group, or the sender must hold `Signal`. The uid counts for the group too: a child starts in its spawner's group, and the spawner may be `login` or `desktop`. So the real user of a running `sudo` cannot stop or kill it with `kill`, which Unix allows; the terminal's keys still reach it. `SIGCONT` goes to any process of the sender's session, so `fg` works on a stopped `sudo`. `kill(-1)` reaches exactly the processes this allows; a target that only holds refused ones is `EPERM`. Signals the kernel sends (terminal keys, hang-up, `SIGPIPE`, `SIGCHLD`, the end of a parent) are not checked.
 
 ### 5.7 Sockets and passed descriptors
 
-- **Peer credentials are a copy,** taken when `Connect`, `Listen` or `SocketPair` is called, of the caller's process ID, uid, gid, rights and the confined flag (beside the existing `peer_process`, `kernel/ipc/local_socket.cpp:480`, `644`, `650`). They name the process that made the end, not its holder, and stay after a later `Restrict`.
-- **What a server may conclude.** Only a connection that came in through a name by `Connect` tells who asks, because the kernel saw that process ask. A later holder of the client's end has it by inheritance and acts in the maker's name, so a program that holds a connection to a server opens it close-on-exec or starts children with `SpawnLimitDescriptors`. The end of a `SocketPair` proves nothing about who holds the other one: it reports the process ID as today (`user/unixtest.cpp:535` checks it), uid and gid `0xFFFFFFFF`, no rights and `CredentialPair`.
+- **Peer credentials are a copy,** taken when `Connect`, `Listen` or `SocketPair` is called, of the caller's process ID, effective and real uid, gid, rights and flags (beside the existing `peer_process`, `kernel/ipc/local_socket.cpp:480`, `644`, `650`). They name the process that made the end, not its holder, and stay after a later `Restrict`.
+- **What a server may conclude.** Only a connection that came in through a name by `Connect` tells who asks, because the kernel saw that process ask. A later holder of the client's end has it by inheritance and acts in the maker's name, so a program that holds a connection to a server opens it close-on-exec or starts children with `SpawnLimitDescriptors`. The end of a `SocketPair` proves nothing about who holds the other one: it reports the process ID as today (`user/unixtest.cpp:535` checks it), uids and gid `0xFFFFFFFF`, no rights and `CredentialPair`. A check for uid 0, here and for the reserved names, means the real and the effective uid; a peer with `CredentialSetId` is trusted with nothing, and the desktop's client library does not connect when `issetugid()`.
 - **A descriptor received is a descriptor opened by the sender.** Its access is the sender's open mode. The receiver needs no mode, right or view for it, and cannot get more: there is no way back to the name, and `FileStatusFlags` does not touch the access bits.
 - **Charges stay with the creator** of an object (5.8), wherever its descriptor goes. Descriptors in flight count against the sender's user.
 
@@ -432,7 +439,7 @@ void Uncharge(uint32_t user, bool confined, Resource resource, uint64_t amount);
 - **Limits** are constants scaled at boot. uid 0: none. Others: 128 processes; user pages (mapped pages and sized objects of all the user's processes) half the frames; kernel bytes an eighth of RAM; a quarter of each fixed pool; and all users but uid 0 together at most three quarters of the frames and of each pool.
 - **Confined processes of a user share half of its limits,** counted beside the whole (from S4), so one app cannot take what the desktop and the shell need.
 - **A child that uid 0 starts for a user** with `SpawnWith` may pass each of the user's limits by a sixteenth, so a login and Task Manager start when the user is full. Logging out always works: it needs nothing.
-- **Charge sites.** Each object records the uid it charged and gives back exactly that.
+- **Charge sites.** A process is charged to the real uid it was started with for its whole life, so `setuid()` cannot fail for a limit and 128 waiting `sudo`s count as their user's. Each object records the uid it charged and gives back exactly that.
 
 | Resource | Charged at | Amount |
 |---|---|---|
@@ -443,28 +450,50 @@ void Uncharge(uint32_t user, bool confined, Resource resource, uint64_t amount);
 
 - A TCP ring that cannot be charged does not grow: the segment is dropped and the peer sends it again. A connection accepted from the network is charged to the listener's user.
 
-### 5.9 Spawn, and the replacement for setuid
+### 5.9 Spawn and setuid programs
 
-**Inheritance.** `Spawn` shares the parent's `Credentials` (one more reference, or the copy of D14) and copies `file_mask` and the limits. `SpawnWith` calls `Derive` first; on `EPERM` no process exists. Descriptors are inherited as today, or only those below `descriptors` with `SpawnLimitDescriptors`. The child's working directory is the parent's or the one asked for, checked with `Want::Search` as the **child**.
+**Inheritance.** `Spawn` shares the parent's `Credentials` (one more reference, or the copy of D14) and copies `file_mask` and the limits. `SpawnWith` calls `Derive` first; on `EPERM` no process exists. Descriptors are inherited as today, or only those below `descriptors` with `SpawnLimitDescriptors`. The child's working directory is the parent's or the one asked for, checked with `Want::Search` as the child's credentials before any bits (`Derive`'s, not `WithBits`'), so a caller cannot place a setuid program where it could not go itself.
 
-**Why not setuid.** A setuid program runs with more than its caller in a process the caller built: its arguments, environment, working directory, descriptors, signal mask and limits are the attacker's. Each one has been an exploit somewhere, and the fix is always the same list of things the program must clean. Every such program is the administrator's attack surface, and a hostile disk can bring its own. Here a process's identity would also have to change at `Spawn` from a file's bits, the one place D1 and D2 forbid.
+**When the bits count.** All of it: a regular file of the initramfs, or of an ext mount with `MountSetuid`; the caller may execute it; `04000`, or `02000` with the group's execute bit; the credentials the child would have had hold `Elevate` and no view; and the caller asked for no identity, rights or view, since such a spawner said exactly what the child is. Otherwise the program runs without its bits, as on a `nosuid` volume elsewhere. There are no scripts (`ELF::Parse` refuses them), so no interpreter race.
 
-**The broker.** `authd` is started by init as uid 0 with every right and binds `feather-auth`; its clients check that the peer is uid 0. A request is one message on a new connection; a connection that sends none in 5 s is closed, and one user has at most 16 open. `authd` takes who asks from `PeerCredentials`, never from the message, and refuses `CredentialConfined` and `CredentialPair`. It raises its `ResourceChildren` to 128.
+**No race with the file.** Mode, owner and content are those of the one node `ProgramFile::Open` found under the volume's lock, and its use as a program excludes writers until the image is in memory (`files.cpp:2833-2871`). A file with an open writer is `EBUSY`; one changed later does not change the running program, which is a copy.
 
-| Request | Who may | What happens |
+**What it starts as** (`Security::WithBits`, pure). Effective and saved uid become the owner (`04000`), effective and saved gid the group (`02000`); real ones and supplementary groups stay. If the effective uid was not 0 and became it, `permitted` is every right; else the caller's without `Identity` and `Service`. `base` is the caller's rights. If afterwards each real id equals its effective one (uid 0 starting `sudo`), nothing below is reset and no flag is set; otherwise all of it is, also when the bits changed nothing (a setuid program starting another), and `CredentialSetId` stays for the process's life. Plain `Spawn` passes on ids, `permitted`, `base` and the flag; `SpawnWith` with an identity starts with three equal ids, no flag and `permitted` = `rights`, `base` the same, for uid 0 cut to a session's rights.
+
+**What the caller chose, and what becomes of it.**
+
+| Chosen | For a setuid program | By |
 |---|---|---|
-| `Verify` | uid 0 (`desktop`, `login`) | Checks a password against `shadow` |
-| `ChangePassword` | Anyone, for its own uid, with the old password | Writes a new `shadow` beside the old and renames it over (atomic on ext). An open reader gives `EBUSY` (section 2); it tries for 1 s |
-| `Run` | A peer with `Elevate` in `admin` (primary or other group), after the password if one is set; a `*` or missing `shadow` line refuses | `SpawnWith` as uid 0 with every right, a session of its own, working directory `/`, a fixed environment, and only the three descriptors the client passed as 0, 1, 2. The command must be an absolute path or a name found in `/bin:/sbin:/system`. The exit status goes back on the connection; `SIGINT` from the client is passed on. When the connection closes, the command is killed, so a full or hung set of commands can be ended by its user. At most 16 of one user run at once |
-| `MountRemovable`, `Eject` | A peer holding `Power` | Mounts a removable disk's volume at `/media/<disk name>` with `MountOwner` (the peer's uid) and `MountNoExecute`; ejects it. The name is the kernel's (`sda1`); `/media` is a uid 0 directory of mode `0755` and the point one that `authd` made in it. A label is text to show, never part of a path |
+| Arguments, program path | Kept (the first word names the program; never empty) | – |
+| Environment | Replaced by `PATH=/bin:/sbin:/system`. Of ours, libc reads only `PATH` (`libc/spawn.cpp:293`), the desktop's client `FEATHER_DISPLAY`, full Swift its `SWIFT_` variables (`swift_runtime/CMakeLists.txt:75`), ported programs anything: the kernel need not know | kernel |
+| Working directory | Kept, as in Unix; one asked for is checked as the caller's would-be child, before the bits | kernel |
+| Descriptors | 0 to 2 kept as they are; a missing one is `/dev/null`, so no file opened later becomes standard error, and if that cannot be had the spawn fails; the rest dropped | kernel |
+| File actions | Nothing to do: they run in the caller before `Spawn` (`libc/spawn.cpp:258-267`), with its access | – |
+| Signal mask, ignored signals | Mask empty, all default (today inherited, `kernel/signals.cpp:41-52`) | kernel |
+| Limits, umask | Descriptors 256 and 1024, children 16, umask `022` | kernel |
+| Session, group, terminal, foreground | Kept: `sudo` is a job of the shell. A session leader at descriptor 0 as in 5.5 | – |
+| Parent | Kept. Its end kills the program at any point (section 2), so a setuid program changes files by rename only | program |
+| Priority, memory layout, `ptrace`, core files | There is no call or file for them | – |
 
-A wrong password doubles a delay from 1 s to 30 s, counted per asking uid and per account: a user's wrong guesses do not slow the lock screen, which asks as uid 0. What `Run` starts was built by `authd`, not by the caller: nothing of the caller reaches it but the command line and a terminal.
+**The identity calls** (`Security::ChangeIds`, pure). With effective uid 0 and `Identity` any of the three, and a uid that is not one of the process's own empties the supplementary groups; else only a rearrangement of its own three. `setuid` by uid 0 sets all three, as POSIX says. Rights follow: while the effective uid is not 0, checks see `permitted & base`; when none of the three is 0 any more, `permitted` becomes that for good. init has as `base` a session's rights (5.10). `Restrict` cuts `rights`, `permitted` and `base` alike, so nothing restricted returns with `seteuid(0)`, and a process that dropped for good cannot come back.
+
+**What others may do to it.** Read its `status`; not `maps` (D8). Signal it by 5.6. Its standard descriptors are the caller's, so it may meet a closed pipe, a full terminal, a non-blocking file or a hang-up, and treats each as a refusal. It receives descriptors only if it calls `recvmsg`, which ours do not. It hands on only what it passes: `shadow` is opened close-on-exec.
+
+**The three programs,** C++ without Swift, over one support library `auth` (accounts, hash, prompt, attempts) with host tests.
+- **`sudo [-u user] [-S] command`:** members of `admin` (by the real uid, from the account files, never from the process's groups; a `*` or missing `shadow` line refuses). Asks for the caller's password on `/dev/tty` without echo, after `tcflush` dropped what was typed ahead and only in the foreground, or with `-S` on 0; no terminal and no `-S` is a refusal. Then `SpawnWith` with all three uids the target's, its groups, for uid 0 every right and for `-u` another a session's rights that are also in the caller's `base`, a fixed environment plus `SUDO_USER`, descriptors 0 to 2, the caller's session and group, so Ctrl+C and Ctrl+Z reach both. While it waits, `SIGINT` and `SIGQUIT` have an empty handler (an ignored signal would be inherited by the command, `kernel/signals.cpp:41-52`); it waits with `WUNTRACED`, stops itself when the command stops, continues it when continued, and ends with its status, or by its signal. `su` does the same. The command is a path with a `/` or a name in `/bin:/sbin:/system`. No `sudoers` file (Q11).
+- **`su [user]`:** the target's password, and a refusal if it is empty or `*`; real uid 0 needs none. A shell as that user in its home or `/`, with a session's rights that are also in the caller's `base`, so `su feather` in Terminal gives no `seat`.
+- **`passwd [-S] [user]`:** the old password, then the new one twice, of the real uid; any user's for real uid 0. Holds `/tmp/.auth/shadow` open for writing as the lock, writes `/etc/shadow.new` (`0600`), closes it (an open file cannot be renamed, `files.cpp:2447-2459`), syncs and renames it over `shadow`; an open reader is `EBUSY`, tried for 1 s. A leftover of a killed run is truncated. A `shadow` with a malformed line or more lines than are read (4.7) is left alone with a message. Then it deletes the user's tickets. Settings runs it with `-S`.
+- **Attempts.** `/tmp/.auth` is a `0700` directory of uid 0, made by init before any session. `/tmp/.auth/<real uid>` is held open for writing around each guess, so a user's guesses are one at a time; a guess is counted there before it is checked, so a killed one counts, and the next waits 1 s doubling to 30 s for the wrong ones before it. The lock screen has its own counter in `desktop`, so a program cannot slow it down.
+- **While a file of `/tmp/.auth` or `shadow` is open,** the three block `SIGTSTP`, `SIGTTIN` and `SIGTTOU` and neither read nor write a terminal, so no key and no full or background terminal stops one that others wait for: they ask first, then open, and speak after closing.
+- **Tickets.** `/tmp/.auth/<real uid>.<session>` holds the monotonic time of the last right password given on the terminal; 5 minutes in that session need none (Q11), a rule of `auth` tested on the host with a given time. `-S` neither reads nor writes one, so an app holds none. `sudo` deletes those whose session's leader is gone. Session numbers are process IDs, never reused, and the wall clock plays no part.
+
+**Not setuid:** `login` (uid 0 from init), `ping` (ICMP sockets need `NetClient` only), `mount` and `net` (`sudo mount`), `shutdown` (a shell built-in for holders of `Power`). Setgid: none of ours.
 
 ### 5.10 The desktop and the services
 
 | Program | Started by | User | Rights | View (from S4) |
 |---|---|---|---|---|
-| `init`, `authd` | kernel, init | 0 | all | none |
+| `init` | kernel | 0 | all | none |
 | `login` | init, per console | 0 | all | none |
 | A console session | `login` | the user | `signal net-client net-server ipc power seat elevate` | none |
 | `desktop` (session manager) | init on `tty1` | 0 | all | none |
@@ -481,12 +510,16 @@ A wrong password doubles a delay from 1 s to 30 s, counted per asking uid and pe
 - **Roles.** A window needs nothing. Layer surfaces, the window list and any later request that sees other clients' pixels or input (screenshots, global shortcuts, the clipboard's history) need `Service` in the peer's credentials. The lock surface needs the uid `_greeter`; the lock and unlock requests need uid 0. This replaces M39 D13's list of process IDs.
 - **The name.** `feather-desktop` is reserved for uid 0 (D11), so a client that connects to it reaches the compositor; it need not check. The portal binds a `feather-user-` name.
 - **The client library** opens the display socket close-on-exec, so a program an app starts does not speak, or get killed, in its name.
+- **Removable disks.** `desktop` mounts and ejects for a peer with `Power`, the session's real uid and neither a view nor `CredentialSetId`, over `feather-session`: at `/media/<disk name>` with `MountOwner` (that uid) and `MountNoExecute`. The name is the kernel's (`sda1`); `/media` is a uid 0 directory of mode `0755` and the point one that `desktop` made in it. A label is text to show, never part of a path. On a console it is `sudo mount`.
+- **Passwords in windows.** Settings gives what the user typed to `/system/sudo -S` or `/system/passwd -S` on a pipe and forgets it; its session holds no ticket. There is no dialog drawn by someone else (Q12).
 - **Launching.** Only `desktop` starts apps and raises its `ResourceChildren` to 128. Every app leads its own session, so `desktop`'s terminal and group are not its own, with `/dev/null` as 0 to 2, `SpawnLimitDescriptors` and the entry's rights and view. `desktop` listens on `feather-session`. A launch request names an app ID of the registry and passes at most 8 descriptors of documents the asker opened, which become 3 and up; it carries no path, argument, environment or right. `Service` holders may ask, and unconfined peers with the session's uid (Files opening a document).
-- **Lock.** `Super+L` makes the compositor tell `desktop`, which sets the locked flag, holds the console switch (5.5) and asks for the lock; the compositor routes all input to the `_greeter` surface. The greeter sends what was typed to `desktop`, which asks `authd` to `Verify` and then unlocks. A greeter or compositor that dies is restarted locked; a greeter that dies five times in 10 s ends the session, so a broken one does not lock the machine up. `Super+L` is the trusted path: the real lock screen always follows it. A full-screen window can imitate it, as it can any prompt.
-- **Log out.** `desktop` asks apps to close, then sends `SIGTERM` and `SIGKILL` to its own children of the session. Each takes its whole subtree along, a child that called `setsid` too (section 2). A broker command ends with its client's connection. Then the greeter shows.
+- **Lock.** `Super+L` makes the compositor tell `desktop`, which sets the locked flag, holds the console switch (5.5) and asks for the lock; the compositor routes all input to the `_greeter` surface. The greeter sends what was typed to `desktop`, which checks it with the `auth` library and then unlocks. A greeter or compositor that dies is restarted locked; a greeter that dies five times in 10 s ends the session, so a broken one does not lock the machine up. `Super+L` is the trusted path: the real lock screen always follows it. A full-screen window can imitate it, as it can any prompt.
+- **Log out.** `desktop` asks apps to close, then sends `SIGTERM` and `SIGKILL` to its own children of the session. Each takes its whole subtree along, a child that called `setsid` too (section 2). What `sudo` runs is in that subtree too. Then the greeter shows.
+
+### 5.11 Revocation
 
 - **A path:** at once, for the next call (5.3). **An open descriptor:** never, by a mode or view change; this is Unix's rule and D3's. What ends descriptors: closing, the holder's death, a terminal hang-up, a dead volume after an unplug.
-- **A user:** log out, which ends the session's processes and hangs its terminals up. **A right or view:** only by ending the process; there is nothing to take back from a running one, because nothing was ever added.
+- **A user:** log out, which ends the session's processes and hangs its terminals up. **A right or view:** only by ending the process; nothing takes one back from a running process but itself (`setuid`, `Restrict`).
 
 ### 5.12 Accounts that cannot be read, and recovery
 
@@ -501,11 +534,11 @@ A wrong password doubles a delay from 1 s to 30 s, counted per asking uid and pe
 ### 6.1 Invariants
 
 **Credentials**
-- **I1.** A process's rights are a subset of what its spawner had at the spawn, and only ever lose bits afterwards. The broker starts nothing for a peer that lacks `Elevate`, is confined, or whose `shadow` line is `*` or missing.
+- **I1.** A process's `permitted` and `base` are subsets of its spawner's at the spawn, but for `permitted` where a setuid program of uid 0 began; its rights are never more than `permitted`, and all three only shrink. Without `Elevate`, or with a view, the bits never count.
 - **I2.** A process's view allows nothing its spawner's did not and never changes, and no call makes a name writable that the view gives for reading.
-- **I3.** A process's uid, gid and groups never change. They differ from its spawner's only if the spawner held `Identity`. For a uid other than 0, plain `Spawn` passes on neither `Service` nor `Identity`.
+- **I3.** A process's ids change only by `ChangeIds`: to one of its own three, or from effective uid 0 with `Identity`. They differ from its spawner's at the start only by `Identity` or by the bits. For a real uid other than 0, plain `Spawn` passes on neither `Service` nor `Identity`. A process none of whose uids is 0 has no right its `base` lacks.
 - **I4.** A `Credentials` object is never modified after it is published; a syscall uses one object from entry to return.
-- **I5.** `Spawn` gives nothing because of a file's owner or mode bits. `04000` and `02000` are never honoured and never written.
+- **I5.** Setuid bits count only for a file of the initramfs or of an ext mount with `MountSetuid`, and the mode, owner and bytes are one node's, no writer between. They never survive a write, a truncation or a change of owner, a crash included, and are never put on a file that has a writer.
 
 **Files**
 - **I6.** No `Files::` path call reaches a driver without `Authorized::Enter`, and it acts on the path that was checked, under the same hold of the volume's lock. **Riskiest.**
@@ -513,7 +546,7 @@ A wrong password doubles a delay from 1 s to 30 s, counted per asking uid and pe
 - **I8.** The view and search permission are checked on every directory a walk passes through: where it leaves by a link or `..`, or in the final chain. No error tells what is outside the view.
 - **I9.** A new node has the creator's uid and gid and `mode & ~file_mask & 0777` from the moment it exists on the volume.
 - **I10.** An open file's access never grows, and no call turns a descriptor into a name.
-- **I11.** On a squashed volume nothing stored decides access, nothing stored changes, and no link is followed off it. No node of any disk volume opens as a device. `authd` mounts only at `/media/<disk name>`.
+- **I11.** On a squashed volume nothing stored decides access, nothing stored changes, and no link is followed off it. No node of any disk volume opens as a device. `desktop` mounts only at `/media/<disk name>`.
 
 **Operations**
 - **I12.** Every syscall number has an entry in the dispatch table, and each gated operation of 5.1 has exactly one check.
@@ -522,6 +555,8 @@ A wrong password doubles a delay from 1 s to 30 s, counted per asking uid and pe
 - **I15.** Peer credentials describe the process that called `Connect` or `Listen`, at that call; a `SocketPair` end claims no rights and no user. A process ID is never given out twice.
 - **I16.** A name starting with `feather-` is bound only by a process holding `Service`, and by uid 0 unless it starts with `feather-user-`.
 - **I17.** Another user's `/proc/<pid>/maps` and `view` cannot be read except by uid 0.
+- **I23.** A process whose real and effective ids differ because of the bits has from its caller its real ids, groups, `base`, parent, arguments, working directory, descriptors 0 to 2, session, group and terminal, and nothing else.
+- **I24.** A process begun by the bits reads terminals and is charged as its real uid, is signalled as its owner (D2), and claims no trust in its peer credentials.
 - **I21.** While the desktop is locked: only `_greeter` has the lock surface, only uid 0 unlocks, and no console with another session can be shown.
 - **I22.** With a stored password, no boot and no failure short of the `recovery` word gives a session without it.
 
@@ -539,25 +574,26 @@ A wrong password doubles a delay from 1 s to 30 s, counted per asking uid and pe
 | Open a file without the mode bit; or below a directory without search | `EACCES` |
 | Any path call on a path outside the view, existing or not, also one that leaves and comes back by `..` | `ENOENT` |
 | Relative path while the working directory is outside the view or no longer searchable | `ENOENT`; `EACCES` |
-| `OpenCreate` in a directory without write | `EACCES`; nothing is created |
-| `OpenCreate` with `OpenExclusive` on an existing name, a link included | `EEXIST` |
+| `OpenNoLinks` on a path with a link; `OpenCreate` in a directory without write; with `OpenExclusive` on an existing name, a link included | `ELOOP`; `EACCES`, nothing is created; `EEXIST` |
 | Third argument of `Open` not 0 and without `ModeGiven`, or with bits above `07777` | `EINVAL` |
 | uid 0 follows another user's link in `/tmp`, or opens another user's file there with `OpenCreate` | `EACCES` |
 | A link on a squashed volume to `/etc/shadow` or `../x` | `EACCES`; a link to a name beside it works |
-| `OpenNoLinks` on a path with a link anywhere | `ELOOP` |
 | `Link` of a file a view gives as `r` into a folder it gives as `rw`; `ChangeMode` there | `ENOENT` |
-| Remove another user's file from `/tmp`; rename over it | `EPERM` |
-| `Link` to a file the caller neither owns nor can read and write | `EPERM` |
-| `ChangeMode` by neither owner nor uid 0; on FAT16 or a squashed volume | `EPERM` |
-| `ChangeOwner` of the user by the owner; of the group to one the owner is not in | `EPERM` |
+| Remove another user's file from `/tmp`; rename over it; `Link` to a file the caller neither owns nor can read and write | `EPERM` |
+| `ChangeMode` by neither owner nor uid 0, on FAT16 or a squashed volume; `ChangeOwner` of the user by the owner; of the group to one the owner is not in | `EPERM` |
 | `Spawn` of a file without an execute bit by a user; by anyone from a `noexec` mount | `EACCES` |
 | `Spawn` of a file without an execute bit by uid 0 | Tried, as today: `ENOEXEC` if it is not a program |
-| `SpawnWith` naming a right the caller lacks, another uid without `Identity`, a view entry outside the caller's, more than 8 groups or 16 entries | `EPERM`; `EPERM`; `EPERM`; `EINVAL`. No process is made |
-| `SpawnWith` with a working directory the child may not search | `EACCES`; no process is made |
-| `Restrict` with rights the caller lacks | 0; the caller keeps the intersection |
+| `Spawn` of a `04755` file of uid 0: of the initramfs, or an ext mount with `MountSetuid`; on the root, a FAT16, `/tmp`, squashed or plainly mounted volume; by a confined process or one without `Elevate`; by `SpawnWith` with rights | Effective uid 0; the others run as the caller and succeed |
+| `Spawn` of a `04755` program by uid 0; of one of uid 1001 by 1000 | Nothing is reset; effective 1001 with 1000's rights but `Identity` and `Service` |
+| A `04755` file opened for writing, by uid 0 too; an open refused with `EBUSY`; `chown`ed; renamed | The bits go before the open returns; stay; go; stay |
+| `chmod 04755` by the owner; on FAT16; `02755` with a group the owner is not in; `04755` while a writer has it open | Set; `EPERM`; `EPERM`; `EBUSY` |
+| `setuid(1001)` by 1000; `seteuid(0)` after `setuid(getuid())`; after `seteuid(getuid())` | `EPERM`; `EPERM`; works in a setuid program |
+| `sudo` when the terminal hangs up; in the background | Refuses both, without reading |
+| `SpawnWith` naming a right the caller lacks, another uid without `Identity`, a view entry outside the caller's, more than 4 groups or 16 entries | `EPERM`; `EPERM`; `EPERM`; `EINVAL`. No process is made |
+| `SpawnWith` with a working directory the child may not search, for a setuid program one its caller may not | `EACCES`; no process is made |
+| `Restrict` with rights the caller lacks; between `seteuid(getuid())` and `seteuid(0)` | 0, the caller keeps the intersection; what was cut stays cut |
 | A thread calls `Restrict` while another is inside a syscall | That call finishes under the old credentials; the next one uses the new |
-| `Kill` of another user's process, one of the caller's own group too; of init | `EPERM` |
-| `Kill` of an unrelated process of the same user without `Signal` | `EPERM` |
+| `Kill` of an unrelated process of the same user without `Signal`; of another user's, one of the caller's own group too; of the caller's own running `sudo`; of init | `EPERM`; `SIGCONT` within the session works |
 | `Shutdown`, `SetClock`, `Mount`, `Unmount`, `Eject`, changing network settings, without the right | `EPERM` |
 | `Open` of `/dev/fb0`, `/dev/mouse` without `Seat`; of `/dev/tty2`, another user's `/dev/pts/N` | `EPERM`; `EACCES` |
 | Reading or `tcsetattr` on a same-user pseudo-terminal of another session; any call on a console descriptor after the hang-up | `EIO` |
@@ -566,36 +602,36 @@ A wrong password doubles a delay from 1 s to 30 s, counted per asking uid and pe
 | `Bind` to `feather-x` without `Service` or uid 0; to `feather-user-x` without `Service`; to another name, or `Connect` to one, without `Ipc` | `EPERM` |
 | `Connect` or `SendTo` on an IP socket without `NetClient`; `Bind` to a port or `Listen` without `NetServer` | `EPERM` |
 | Reads and writes on an inherited connected socket without `NetClient` | Work (D3) |
-| `Spawn` when the user has 128 processes; a pool at its quarter | `EAGAIN`; the pool's own error (`ENOBUFS`, `EMFILE`, `ENOSPC`, `ETOOMANYREFS`) |
+| `recvmsg` of a descriptor for a file outside the receiver's view; a write on it if opened read-only | Installed, reads as the sender opened it; `EBADF` |
+| `Kill` of a process ID that has exited; `kill(-1)` reaching nobody | `ESRCH` |
+| `MountSetuid` with `MountOwner` or on FAT16; `MountOwner` with a uid nobody has | `EINVAL`; mounts, only uid 0 gets in |
+| A service line with an unknown right or user; a 33rd user with a live process; `Spawn` when the user has 128 processes; a pool at its quarter | Invalid and reported, not started; `EAGAIN`; `EAGAIN`; the pool's own error (`ENOBUFS`, `EMFILE`, `ENOSPC`, `ETOOMANYREFS`) |
 | `ResourceChildren` above 16 without `Identity`, above 128 | `EPERM`; `EINVAL` |
-| A service line with an unknown right or user | The line is invalid and reported; the service does not start |
 | `passwd`, `group` or `shadow` missing, malformed, held by a writer, or unopenable because a pool is full, after the first boot | Nobody logs in; `recovery` is the way back |
-| A user in `passwd` without a line in `shadow` | No login (`*`), no `elevate` |
+| A user in `passwd` without a line in `shadow` | No login (`*`), no `sudo` |
 | A home that is missing or refused | The session starts in `/` with a warning |
-| A console switch while locked, to a console with a shell; to one with a prompt | Refused; shown |
-| `exit` five times in 10 s, `authd` killed five times | Restarted every 10 s |
+| A console switch while locked, to a console with a shell; to one with a prompt; `exit` or `desktop` ending five times in 10 s | Refused; shown; restarted every 10 s |
 
 ### 6.3 Tests
 
 **Unit (host),** under `tests/unit/kernel/security/` unless named.
 
-- **T1** `derive_tests.cpp`: 100 000 random `Derive` requests against a set model: rights are subsets, identity changes only with `Identity`, plain `Spawn` drops `Service` and `Identity` for a uid other than 0, every allowed path of the child's view is allowed by the parent's (I1, I2, I3); with threads under ThreadSanitizer, readers of a snapshot while `Restrict` swaps it (I4).
+- **T1** `derive_tests.cpp`: 100 000 random `Derive` requests against a set model: rights are subsets, identity changes only with `Identity`, plain `Spawn` drops `Service` and `Identity` for a real uid other than 0; 100 000 random sequences of `WithBits`, `ChangeIds`, `SpawnWith` and `Restrict`, `Restrict` between two `ChangeIds` among them, against a model of three uids and three right sets, with `WithBits` from an effective uid that is 0 already and from ids that differ already; the group rules the same; every allowed path of the child's view is allowed by the parent's (I1, I2, I3); with threads under ThreadSanitizer, readers of a snapshot while `Restrict` swaps it (I4).
 - **T2** `access_tests.cpp`: `MayAccess` for all 512 modes times owner, group member, supplementary member, other and uid 0, times read, write, execute, against a ten-line independent model (pick the class, shift the bits). (D4)
 - **T3** `view_tests.cpp`: prefixes at a `/` only (`/home/a` does not allow `/home/ab`), `/` itself, the longest path, access bits, the `Want` table, 50 000 random paths against a model.
-- **T4** files tests over a fake driver that records calls: for each function that walks a path, the wants asked, the order of errors, search refused at each depth, across two mounts; the sticky rules; the link and the `OpenCreate` rule in a sticky directory, for uid 0 too; the squashed-link rule; `OpenNoLinks`; the hard-link rule with an `r` and an `rw` entry; for paths that leave the view and come back, the same `ENOENT` and no `ReadLink` outside, whether the outside name is missing, a file, a directory or a link; no driver call other than `StatChain` before a refusal (I2, I6, I8, I11).
-- **T5** files tests with the pause hook (`Files::Testing::SetPauseHook`, a new point between the walk and the lock): a second thread swaps a directory of the path for a link out of the view, renames it away, replaces the file. The call fails or acts on a node the caller may use, never on the outside one (I6, I7). Under ThreadSanitizer too.
+- **T4** files tests over a fake driver that records calls: for each function that walks a path, the wants asked, the order of errors, search refused at each depth, across two mounts; the sticky rules; the link and the `OpenCreate` rule in a sticky directory, for uid 0 too; the squashed-link rule; `OpenNoLinks`; the hard-link rule with an `r` and an `rw` entry; a write open, `OpenTruncate`, truncation and `ChangeOwner` clearing the bits, for uid 0 too, only after `AddUse`, and an open that fails if they cannot be; `ChangeMode` adding them under a writer; for paths that leave the view and come back, the same `ENOENT` and no `ReadLink` outside, whether the outside name is missing, a file, a directory or a link; no driver call other than `StatChain` before a refusal (I2, I5, I6, I8, I11).
+- **T5** files tests with the pause hook (`Files::Testing::SetPauseHook`, a new point between the walk and the lock): a second thread swaps a directory of the path for a link out of the view, renames it away, replaces the file. The call fails or acts on a node the caller may use, never on the outside one. A second point, between `ProgramFile::Open` and the load: a `chmod` of the bits away and back, a rename of another file over the program, a write open (`EBUSY`); the process has the bits, owner and bytes of the node that was opened (I5, I6, I7). Under ThreadSanitizer too.
 - **T6** `rights_tests.cpp`: every syscall number has a table entry; with fake handlers, each gated call is refused without its right before the handler runs, and runs with it; ports: `Bind` to 0 needs one of the two rights (I12).
-- **T7** `signal_tests.cpp`: `MaySignalLocked` over uid, right, descendant, group, init; a group member and a descendant of another uid are refused (I13).
+- **T7** `signal_tests.cpp`: `MaySignalLocked` over uid, right, descendant, group, init; a group member and a descendant of another uid are refused, a setuid child by its real user too, also after `seteuid(getuid())`, and a uid 0 process after `seteuid(1000)` by 1000; `SIGCONT` in and out of the session (I13, I24).
 - **T8** `accounts_tests.cpp`: 200 000 random charges and returns against a model; each limit; the quarter, the three quarters, the sixteenth and the confined half; the page-table bound against the frames `MapObject` takes; the 33rd account; `[concurrency]` under ThreadSanitizer (I18, I19).
-- **T9** local socket tests: the peer copy at `Connect` and `Listen` and that it stays after the peer changes its rights; a pair claims nothing; the reserved prefixes by `Service` and uid; `Ipc` (I15, I16).
-- **T9b** terminal tests: a reader, a mode change and `ReadLine` from outside the session, by a user and by uid 0; the generation after a leader's exit, with a blocked reader; `AcquireTerminal` with a write-only and a leftover descriptor; the switch hold against consoles with and without a session, and its end with its holder (I14, I21).
-- **T9** local socket tests: the peer copy at `Connect`, `Listen` and `SocketPair` and that it stays after the peer changes its rights; the reserved prefix; `Ipc` (I15, I16).
+- **T9** local socket tests: the peer copy at `Connect` and `Listen` and that it stays after the peer changes its rights; a pair claims nothing; effective uid 0 with another real uid binds no reserved name and has `CredentialSetId`; the reserved prefixes by `Service` and uid; `Ipc` (I15, I16).
+- **T9b** terminal tests: a reader, a mode change and `ReadLine` from outside the session, by a user, by uid 0 and by effective uid 0 with a real user; the generation after a leader's exit, with a blocked reader; `AcquireTerminal` with a write-only and a leftover descriptor; the switch hold against consoles with and without a session, and its end with its holder (I14, I21).
 - **T10** procfs tests: owner and mode of every entry; the new `status` lines; `view`; `accounts` (I17).
 - **T11** tmpfs and devices tests: owner, group and mode per node, `/tmp` `1777`, the device table of 4.7 (I14).
+- **T12** core tests over images made by `mke2fs`: `Create` and `MakeDirectory` with an owner; `SetAttributes`; the reserved blocks; a squashed mount; the bits set, cleared by a write open, truncation and owner, kept by rename, and on the disk when a clearing open returns, with a journal and on ext2 without (crash images). Afterwards `debugfs stat` shows the uid, gid and mode, and `e2fsck -fn` is clean (I5, I9, I11). **Oracle: e2fsprogs.**
 - **T13** `init_config` tests: the options, every right's name, `login`, `restart=keep` (never disabled), the descriptors of a service with `user=`, each invalid line (4.6).
-- **T14** account file tests: parsing `passwd`, `group` and `shadow`, the limits, malformed lines; a service's gid is not `admin`; the hash against the PBKDF2-HMAC-SHA256 vectors of RFC 7914 (section 11) and against Python's `hashlib.pbkdf2_hmac` in the smoke harness. **Oracle: the RFC, Python.**
+- **T14** account file tests: parsing `passwd`, `group` and `shadow`, the limits, malformed lines; a service's gid is not `admin`; `useradd`'s refusals; attempts and tickets with a given time (5 minutes, a gone session, `-S`); the hash against the PBKDF2-HMAC-SHA256 vectors of RFC 7914 (section 11) and against Python's `hashlib.pbkdf2_hmac` in the smoke harness. **Oracle: the RFC, Python.**
 - **T15** libc tests: the mode encoding of `open` and `mkdir`, `umask`, `getpwnam` and the others, 128 tracked children.
-- **T15** libc tests: the mode encoding of `open` and `mkdir`, `umask`, `getpwnam` and the others.
 
 **QEMU (both architectures),** a new mode `SECURITY_TEST` and program `sectest`, which starts its cases as uid 1000 with `SpawnWith`.
 
@@ -603,23 +639,24 @@ A wrong password doubles a delay from 1 s to 30 s, counted per asking uid and pe
 - **T17** operations: each row of 6.2 that names a right, from a process without it, gives its error and changes nothing: init and a uid 0 process are still alive, the mounts, the clock and the link are as before; shutdown is refused also through `setsid` and a session-leader child; `/proc/1/maps` is refused; `kill(0)` from a user child in a uid 0 parent's group leaves the parent alive; `WriteCharacter` from a user without a terminal leaves tty1 as it was (I12, I13, I14, I16, I17).
 - **T18** inheritance: three generations, each narrower; each tries plain `Spawn` and `SpawnWith` to get a right or a path back; `/proc/<pid>/status` and `view` of every one show a subset of its parent's. A program started with plain `Spawn` by a user holding `Service` has none (I1, I2, I3).
 - **T19** descriptors: an unconfined sender passes a read-only descriptor for a file outside a confined receiver's view: reading works, writing is `EBADF`, the path is `ENOENT`. Two confined processes with different views and an inherited socket pair each try to pass a file of the other's view: neither can open it to send. A child started with `SpawnLimitDescriptors` 3 by a parent holding `/dev/mouse` and a connected socket has descriptors 0 to 2 only (I10).
-- **T20** the broker: a relative command is refused; the command prints its environment, working directory and open descriptors, which are `authd`'s fixed ones; a user outside `admin`, a peer restricted to no rights, a confined peer, a pair's end, a `*` account and a wrong password are refused, the last with the delay; `Verify` from a user is refused; wrong guesses by the user leave uid 0's `Verify` undelayed; a `ChangePassword` whose message names another user changes the caller's own, and one under an open reader reports `EBUSY` and keeps the old file; closing the connection kills the command; after 16 hung commands a 17th is refused, and closing them lets one in (I1).
+- **T20** setuid programs, the attacker's side, as uid 1000 with `settest`, a program of the test image that `sectest` gives `04755` as uid 0 and that prints what it got, on an ext2 mounted with `MountSetuid`: ids, rights, environment, descriptors, mask, ignored signals, limits, umask, `issetugid`, for a caller that closed 0 to 2, opened 9, ignored every signal, blocked all, set `ulimit -n 3`, umask 0 and 32 variables; the same for a caller without `Elevate`, one with a view (S4), `SpawnWith` with rights, and copies on the root, FAT16, `/tmp`, a squashed and a plainly mounted ext2: there it runs as the caller. `maps` is refused, also after it called `setuid(getuid())`, and a uid 0 process's after `seteuid(1000)`; a `kill` of either is `EPERM`; with another session's pty as 0 it reads `EIO`; with a working directory the caller may not search no process is made; `settest` started by `settest` is reset too, and a plain child of it has `issetugid`; with no descriptor to be had for a missing 0 the spawn fails. After `seteuid(getuid())`, `Restrict` and `seteuid(0)` the cut rights are gone. After `setuid(getuid())` its rights are the caller's and `seteuid(0)` is `EPERM` (I1, I3, I5, I23, I24).
+- **T20b** `sudo`, `su`, `passwd`: a user outside `admin`, a `*` account, a wrong password, no terminal, a background job are refused; the command's environment and descriptors are the fixed ones; two guesses at once take turns and the delay grows, while the lock screen's check is not delayed; a ticket works in its session, not in another, not after `date -s` nor `passwd`, not with `-S`; Ctrl+Z during a check or a lock's hold stops it only afterwards, and a second `sudo` is not held up; on a stopped or full terminal neither; a `passwd` whose parent exits between its write and its rename leaves the old `shadow`, and the next run works; one under an open reader says `EBUSY`; two `passwd` at once; one on a `shadow` of 65 lines or with a bad line changes nothing; Ctrl+Z and `fg` of `sudo vi`; Ctrl+C reaches a command that handles it and `sudo` ends with its status; a command under `sudo` does not ignore `SIGINT`; a line typed before the prompt is not taken as the password. `su` to an account without one is refused; `su feather` from a caller without `seat` gives none, nor does `sudo -u`. `/bin` has none of the three, and `sudo` by name is `/system/sudo`.
 - **T21** races, on 4 CPUs, each loop counting how often it won and lost and failing if either count is 0: a user's thread swaps `/tmp/x` between its own file and a link to `/etc/shadow` while a uid 0 helper opens `/tmp/x`: the helper never reads `shadow`. A confined process's thread swaps a directory inside its view for a link out of it while another thread opens through it: no open returns outside data. A user renames a directory between another process's walk and open: the opener gets a file it may read, or an error. T5's hook is the proof; this one finds what the hook does not (I6, I7).
 - **T22** hard links, on ext2: `link` of `/etc/shadow` into the user's home is `EPERM`; of its own file works; a confined process cannot link a name outside its view, nor a readable one into its writable folder (I2).
 - **T23** process IDs: 1000 spawns give strictly rising IDs; a kill of an exited ID is `ESRCH`; Force Quit of a client that just exited ends nobody (I15).
-- **T24** exhaustion as uid 1000: a tree of spawns stops at 128 with `EAGAIN` and a uid 0 shell still starts programs, as does a login of the same user; the same for local connections, names, pseudo-terminals, `/tmp`, memory objects, 256 object regions per process (page tables) and TCP sockets that never read; with a second user doing the same, uid 0 still opens, binds and maps. After the user's processes are killed, its line in `/proc/accounts` is gone and `MemFree` is back (I18).
+- **T24** exhaustion as uid 1000: a tree of spawns, one of waiting `sudo`s too, stops at 128 with `EAGAIN` and a uid 0 shell still starts programs, as does a login of the same user; the same for local connections, names, pseudo-terminals, `/tmp`, memory objects, 256 object regions per process (page tables) and TCP sockets that never read; with a second user doing the same, uid 0 still opens, binds and maps. After the user's processes are killed, its line in `/proc/accounts` is gone and `MemFree` is back (I18).
 - **T25** login: a wrong password is refused, the right one gives a shell whose `id` is the user's, which leads its session, stops a job with Ctrl+Z and can shut down; a program of that session cannot open `/dev/tty2`; `exit` ends a child that called `setsid`. A descriptor of the console passed to another login's process reads nothing and writes nothing after that exit, and a leader started with it at 0 gets no terminal; the next password typed is not read by it. A removed home gives `/`. Five exits in 10 s leave a prompt (I14).
-- **T26** a USB stick with an ext4 volume made on the host, labelled `../etc`: a program owned by uid 0 with `04755`, a character device node, a `0600` uid 0 file, links to `/etc/shadow` and `../../etc/shadow`. Mounted through `authd`: at `/media/sda1` and `/etc` is as before, every node is the user's, the program does not run, the node is not a device, neither link is followed, by `elevate cat` neither. Mounted plainly by uid 0: the owners are the stored ones and the program runs as its caller. The same stick with FAT16 (I5, I11). **Oracle: the host's image.**
-- **T27** an image from before this design (`/etc` files `0666`), with `/home/x` a hard link to `/bin/ls`, a link in `/bin` to `/home`, a planted `/etc/init.d` file and an extra `0777` directory in `/`: the first boot lists what it would change; after the confirmation `/etc` is `0755`, its files `0644`, uid 0, the account files exist, `/bin/ls` is still uid 0 and the link was not followed; a second boot changes nothing; `debugfs` confirms.
+- **T26** a USB stick with an ext4 volume made on the host, labelled `../etc`: a program owned by uid 0 with `04755`, a character device node, a `0600` uid 0 file, links to `/etc/shadow` and `../../etc/shadow`. Mounted through `desktop`: at `/media/sda1` and `/etc` is as before, every node is the user's, the program does not run, the node is not a device, neither link is followed, by `sudo cat` neither. Mounted plainly by uid 0: the owners are the stored ones and the program runs as its caller; with `MountSetuid` as uid 0. The same stick with FAT16 (I5, I11). **Oracle: the host's image.**
+- **T27** an image from before this design (`/etc` files `0666`), with `/home/x` a hard link to `/bin/ls`, a link in `/bin` to `/home`, a planted `/etc/init.d` file, a planted `/bin/sudo` and a `04755` program in `/home`, and an extra `0777` directory in `/`: the first boot lists what it would change; after the confirmation `/etc` is `0755`, its files `0644`, uid 0, the account files exist, `/bin/ls` is still uid 0's, the planted `sudo` does not run, the `04755` program runs as its caller, and the link was not followed; a second boot changes nothing; `debugfs` confirms.
 - **T28** the matrix: `security` on both architectures in Debug and x86-64 in Release; every existing case passes with only the changes of 7.2 (I20).
 - **T29** accounts, with a password set on the ext4 root: booted read-only, the password is asked for and works; booted with `shadow` made unreadable (a bad extent, by `debugfs`), nobody logs in; with a writer holding `passwd`, with 1024 files open, and with `passwd` removed, `login` refuses and no uid 0 shell appears; with `recovery` there is one; an image without accounts gets the default ones once (I22).
-- **T30** the lock, in the compositor's mode: with the lock surface asked for by the shell's uid holding `Service`, by a plain client, and `Unlock` by both and by the greeter: all refused; a console switch to a logged-in tty2 is refused and to tty3's prompt works; killing the greeter and the compositor leaves it locked; keys typed while the compositor is down reach no app by its descriptors, `/dev/tty` or `ReadLine`; `feather-auth` bound by a user with `Service` while `authd` is down is refused (I14, I16, I21).
+- **T30** the lock, in the compositor's mode: with the lock surface asked for by the shell's uid holding `Service`, by a plain client, and `Unlock` by both and by the greeter: all refused; a console switch to a logged-in tty2 is refused and to tty3's prompt works; killing the greeter and the compositor leaves it locked; keys typed while the compositor is down reach no app by its descriptors, `/dev/tty` or `ReadLine`; `feather-session` bound by a user with `Service` while `desktop` is down is refused; a setuid process that asks for the lock is disconnected; a removable mount asked for without `Power`, from another uid and from a setuid process is refused (I14, I16, I21).
 - **T31** launching: an app's session, group, descriptors 0 to 2 and controlling terminal are not `desktop`'s; `kill(0, SIGKILL)` and `tcsetpgrp` by an app leave the desktop running; 20 apps run at once; a request with a path, from a confined peer or from another uid is refused; Force Quit of a client that inherited another process's socket ends the one that connected and no other (I13, I15).
 - **T32** the portal (with S8): a confined app's `notes.txt` linked to `~/.secret`, a directory swapped for a link after the listing, and a suggested save name with `../`: the portal hands over none of them.
 
-**Each invariant's test:** I1: T1, T18, T20. I2: T1, T3, T4, T22. I3: T1, T18. I4: T1. I5: T26. I6: T4, T5, T21. I7: T5, T21. I8: T4. I9: T12, T16. I10: T19. I11: T4, T12, T26. I12: T6, T17. I13: T7, T17, T31. I14: T9b, T11, T17, T25, T30. I15: T9, T23, T31. I16: T9, T17, T30. I17: T10, T17. I18: T8, T24. I19: T8. I20: T28. I21: T9b, T30. I22: T29.
+**Each invariant's test:** I1: T1, T18, T20. I2: T1, T3, T4, T22. I3: T1, T18, T20. I4: T1. I5: T4, T5, T12, T20, T26, T27. I6: T4, T5, T21. I7: T5, T21. I8: T4. I9: T12, T16. I10: T19. I11: T4, T12, T26. I12: T6, T17. I13: T7, T17, T31. I14: T9b, T11, T17, T25, T30. I15: T9, T23, T31. I16: T9, T17, T30. I17: T10, T17. I18: T8, T24. I19: T8. I20: T28. I21: T9b, T30. I22: T29, T20b. I23: T20. I24: T7, T9b, T20.
 
-**Mutation checks** (each must fail the named test, then be reverted): `Derive` or-ing rights (T1); the group class falling through to others (T2); a prefix match without the `/` (T3); `Enter` checking before taking the lock, or skipping one directory (T5, T4); the link rule exempting uid 0 (T21); `Link` without the view's write bit (T4); the view tested only after the walk (T4); a table entry set to none (T6); `MaySignalLocked` without the uid test for the group (T7); `AccessGroup` giving `AnyGroup` to all (T9b); no generation in the open file (T25); an uncharge skipped on one path (T8); the peer copy read at `getsockopt` instead of taken at `Connect` (T9); `authd` not asking for `Elevate` (T20); the mount point built from the label (T26); `login` falling back to a shell (T29); `Create` setting the owner in a second step (T12, by a crash image); `Spawn` honouring `04000` (T26).
+**Mutation checks** (each must fail the named test, then be reverted): `Derive` or-ing rights (T1); the group class falling through to others (T2); a prefix match without the `/` (T3); `Enter` checking before taking the lock, or skipping one directory (T5, T4); the link rule exempting uid 0 (T21); `Link` without the view's write bit (T4); the view tested only after the walk (T4); a table entry set to none (T6); `MaySignalLocked` without the uid test for the group (T7); `AccessGroup` giving `AnyGroup` to all (T9b); no generation in the open file (T25); an uncharge skipped on one path (T8); the peer copy read at `getsockopt` instead of taken at `Connect` (T9); `WithBits` without the `Elevate` or the view test, treating an effective 0 as "became 0", or resetting by change instead of by difference (T1, T20), with the mount's flag ignored, or leaving one of environment, descriptors, mask, limits or umask (T20, each); `Restrict` leaving `permitted` or `base` (T1); the bits kept on a write open, cleared before `AddUse`, or not committed (T4, T12); `ChangeMode` under a writer (T4); the directory checked after the bits (T20); the mode taken from a second lookup (T5); `WithBits` after the record is linked (T5); the owner rule by the effective uid (T7); `SIG_IGN` in `sudo`, or no `WUNTRACED` (T20b); a stop signal left open with a lock held (T20b); `MaySignalLocked` and the terminal rule using the other uid (T7, T9b); `base` not applied after `setuid` (T1, T20); `passwd` writing in place (T20b); the mount point built from the label (T26); `login` falling back to a shell (T29); `Create` setting the owner in a second step (T12, by a crash image).
 
 ## 7. Migration
 
@@ -630,37 +667,38 @@ Each step leaves every existing test passing; the kernel steps end in a full mat
 | Step | What | Risky | Size |
 |---|---|---|---|
 | S0 | Conventions, no kernel work: registry with `rights=` and `view=` (parsed, unused), a launch API of app ID and descriptors, dialogs that return a `Document`, apps in their own session on `/dev/null`, the display socket close-on-exec, roles as a question the compositor asks one function | – | S |
-| S1a | Credentials on every process, all uid 0 with every right; `Credentials`, `SpawnWith` (identity, rights, descriptors, directory) and `Restrict`; the dispatch table and the gated operations, `WriteCharacter`; `ResourceChildren`; `/proc` fields; libc's getters | The syscall ABI | M |
+| S1a | Credentials on every process, three uids and gids, all 0 with every right; `Credentials`, `SpawnWith` (identity, rights, descriptors, directory), `Restrict`, `SetUserIds`, `SetGroupIds`; the dispatch table and the gated operations, `WriteCharacter`; `ResourceChildren`; `/proc` fields; libc's getters and the `setuid` family | The syscall ABI | M |
 | S1b | Peer credentials, the reserved names, `Ipc` | – | S |
-| S2a | Owners and modes on disk: the core's creation with an owner, the file mask, `ChangeMode`, `ChangeOwner`, `Open`'s mode and `OpenExclusive`, `cp`, the reserved blocks | Filesystem writes | M |
-| S2b | Owners and modes elsewhere: tmpfs, devfs, procfs, initramfs, squashed mounts, `noexec`; `chmod`, `chown`, `id` | – | M |
+| S2a | Owners and modes on disk: the core's creation with an owner, the file mask, `ChangeMode`, `ChangeOwner`, `Open`'s mode and `OpenExclusive`, `cp`, the reserved blocks; the bits stored, cleared by a write open and committed | Filesystem writes | M |
+| S2b | Owners and modes elsewhere: tmpfs, devfs, procfs, initramfs, squashed mounts, `noexec`, `MountSetuid` (off, and shown in `/proc/mounts`), `mount -o suid` and `-o noexec`; `chmod`, `chown`, `id` | – | M |
 | S3a | Enforcement beside files: signals, devices, terminals and the console hang-up, the switch hold, IP rights; `SECURITY_TEST` begins | Terminals, lifetimes | M |
 | S3b | Enforcement of files: `Authorized`, `StatChain`, the sticky, link and hard-link rules, `OpenNoLinks`, the execute bit, `Access`; the rest of `SECURITY_TEST` | Every path call | L |
-| S6a | The account files, `passwd`, `authd` and `elevate`, init's options, `LoadRootAccounts`, `recovery` | The broker, boot | M |
+| S3c | Setuid: `WithBits` in `Process::Spawn`, the resets, `CredentialSetId`, the initramfs's bits, `settest` | **The only way to uid 0:** every reset and every condition | M |
+| S6a | The account files and their first creation by init, `useradd`, the `auth` library, `/tmp/.auth`, init's options, `LoadRootAccounts`, `recovery` | Boot | M |
+| S6c | `sudo`, `su`, `passwd`, attempts and tickets, `TerminalControlFlush`; `build.sh`: the bit, and not on the disk. Needs S3c and S6a, not S6b | Setuid programs | M |
 | S6b | `login` and the `login` policy, the daemons' own users, the migration of 7.3, the test disk's `/etc` and `/home/feather` | – | M |
-| S7 | The desktop's wiring (5.10): roles, Force Quit by peer credentials, `desktop` as the launcher, the lock and the switch hold, the greeter through `desktop` | The compositor as a deputy | M |
+| S7 | The desktop's wiring (5.10): roles, Force Quit by peer credentials, `desktop` as the launcher, the lock and the switch hold, the greeter through `desktop`, removable disks | The compositor as a deputy | M |
 | S5 | Accounts, the per-user limits, page tables | Charges on every allocation path | M–L |
 | S4 | Views, init's `view=`, the daemons' and the compositor's views, the confined half of 5.8 | The syscall ABI | M |
 | S8 | The portal, and the first confined apps | – | M–L |
 
-Until S6 nothing runs as anyone but uid 0 outside `sectest`, which is why S3b can land in one piece.
+Until S6b nothing runs as anyone but uid 0 outside `sectest`, which is why S3b can land in one piece, and S3c before any account exists: the bit is on no shipped file until S6c. S3c is reviewed line by line against 5.9's table.
 
 ### 7.2 What changes in existing tests
 
 - **Two patterns:** `tools/smoke/cases/shell/ext2.py:97` and `ext4.py:55` expect a file FeatherOS made to be `-rw-rw-rw-`; with the file mask it is `-rw-r--r--`. New directories are `0755`.
 - **`cp` creates its target with the source's mode.** It asks for `0644` today (`user/file_copy.cpp:39`), which nothing honours. The tests that copy a program and run it (`tools/smoke/cases/shell/limits.py:12-16`, `root_programs.py:22-25`) run as uid 0 and pass either way (D4); a user's copy of a program runs only with this change.
-- **`docs/posix.md`:** the lines on `mkdir` ignoring its mode, `O_EXCL`, `access`, `chmod`, `getuid`, `reboot` (the right beside the session leader) and `SO_PEERCRED` ("0").
+- **`docs/posix.md`:** the lines on `mkdir` ignoring its mode, `O_EXCL`, `access`, `chmod`, `getuid`, `reboot` (the right beside the session leader), `setuid` and its family (what is there and what is not) and `SO_PEERCRED` ("0").
 - **`hardening`** gains the negative checks of T17 that need no second user. **`power`**, **`ipc`**, **`compositor`** run as uid 0 and are unchanged.
-- **The matrix** gains three `security` cases. **`create_test_disk.py`** already sets `0755` on programs and `0644` on files (lines 70, 322-343); it gains the account files and a home.
-- **To verify in S2:** that every program staged into the initramfs has the owner's execute bit in the archive `build.sh:372` makes; whether a shell test pins `/system`'s `-r--r--r--` for a program (it becomes `-r-xr-xr-x`); whether any case starts a program from a FAT16 volume (it still runs: 4.7).
+- **The matrix** gains three `security` cases. **`create_test_disk.py`** already sets `0755` on programs and `0644` on files (lines 70, 322-343); it gains the account files, `security-version` and a home.
+- **To verify in S2:** that every program staged into the initramfs has the owner's execute bit in the archive `build.sh:373` makes; whether a shell test pins `/system`'s `-r--r--r--` for a program (it becomes `-r-xr-xr-x`); whether any case starts a program from a FAT16 volume (it still runs: 4.7).
 
 ### 7.3 Existing disks
 
 - Files FeatherOS created so far are uid 0 and `0666`, directories `0777`. That includes the `/etc` files copied from the initramfs at first boot. Nothing breaks, but they stay world-writable.
-- **At boot, S6b's init** does once, recorded last in `/etc/security-version`, so a boot that stops half-way does it again: `/` and its directories but `/home`, `/tmp` and `/media`, and everything in `/bin`, `/sbin` and `/etc`, to uid 0 with group and other write removed; `passwd`, `group`, `shadow` and `/home/feather` (owned by 1000) if missing. `/home`'s old contents are given to `feather` (Q5).
+- **At boot, S6b's init** does once, before any session or service, recorded last as 2 in `/etc/security-version` (S6a's init writes 1 with the accounts), so a boot that stops half-way does it again: `/` and its directories but `/home`, `/tmp` and `/media`, and everything in `/bin`, `/sbin` and `/etc`, to uid 0 with group and other write removed; `/home/feather` (owned by 1000) if missing. `/home`'s old contents are given to `feather` (Q5). A `sudo`, `su` or `passwd` found in `/bin` or `/sbin` is listed and loses its execute bits: it would be found before `/system`'s. Setuid bits on the disk are left and listed if in those directories; they count nowhere, and whoever remounts with `-o suid` takes them over.
 - **It gives nothing away that is not the user's.** It works with `lstat` and `lchown` and never follows a link. A file with more than one link outside `/bin`, `/sbin` and `/etc` is left uid 0's and listed: before this design any program could link `/bin/ls` into `/home`. The files in `/etc/init.d` and `/etc/init.disabled` are listed by name, since any program could have put one there.
-- Programs in `/bin` built before S1a keep working: they pass 0 in the new arguments and never ask who they are.
-- A FAT16 root is squashed to uid 0: readable and runnable by all, writable by uid 0 only. Users on it have no writable home, so a session there starts in `/home` read-only; accounts stored on it are readable by all (`shadow` too, `0644`), so it holds none and the default accounts apply (Q8). The RAM root gets its homes from init.
+- Programs in `/bin` built before S1a keep working: they pass 0 in the new arguments and never ask who they are. A FAT16 root is squashed to uid 0: readable and runnable by all, writable by uid 0 only. Users on it have no writable home, so a session there starts in `/home` read-only; accounts stored on it are readable by all (`shadow` too, `0644`), so it holds none and the default accounts apply (Q8). The RAM root gets its homes from init.
 - Volumes made by another system keep their owners. A root volume is not squashed, so a disk from a Linux machine shows that machine's uids, and a file of its uid 1000 is `feather`'s.
 
 ### 7.4 When, against the milestones
@@ -669,7 +707,7 @@ Until S6 nothing runs as anyone but uid 0 outside `sectest`, which is why S3b ca
 |---|---|---|
 | M41 A5d and A5e, M42 A1 (next) | S0 | The launch call, the dialog result and the registry format are in every app afterwards |
 | M42 A2 | S1a, S1b | Roles and Force Quit by kernel-attested credentials; M40 A1e already stands on `SO_PEERCRED` |
-| M43 A1 | S2a, S2b, S3a, S3b, S6a | A1 then writes `shadow` in its final format |
+| M43 A1 | S2a, S2b, S3a, S3b, S3c, S6a, S6c | A1 then writes `shadow` in its final format |
 | M43 A2 | S6b (daemons without views) | A2's `login` is S6b's, written once. Without S1 to S3 and S6, M43 ships the password that "guards the keyboard, not the files" |
 | M43 A3 and A4 | S7 | The lock role by uid; `desktop` as launcher |
 | M44 | S5 | Task Manager's per-user numbers; S3a's pseudo-terminal rules serve Terminal, S2 Files and Settings |
@@ -679,16 +717,18 @@ Until S6 nothing runs as anyone but uid 0 outside `sectest`, which is why S3b ca
 
 **A firewall with per-program rules.** Every address already passes one function (`MayUseAddress`) with the caller's credentials, and a confined app's registry entry is where "may reach the network" lives. Rules per program need a stable name for a program, which the app's ID given by the launcher (a field in the credentials) would be, and a table consulted in that one function for outgoing calls and in `Accept` for incoming ones. Packet filtering below sockets is a different piece of work.
 
-**Disk encryption.** It answers the attacker this design leaves out: someone with the disk. A block layer between `Storage::Disk` and the filesystem core that encrypts sectors, with the volume key wrapped by a key derived from the login password using the PBKDF2 that S6 brings; the greeter or a boot prompt would unlock it through `authd`. The root volume is the hard part, since the kernel mounts it before any program runs.
+**Disk encryption.** It answers the attacker this design leaves out: someone with the disk. A block layer between `Storage::Disk` and the filesystem core that encrypts sectors, with the volume key wrapped by a key derived from the login password using the PBKDF2 that S6 brings; the greeter or a boot prompt would unlock it, `desktop` or `login` passing the password on. The root volume is the hard part, since the kernel mounts it before any program runs.
 
-**Signed packages.** With `/bin`, `/sbin` and `/system/apps` writable only by uid 0, installing is already an administrator's act; a signature says whose program it is before `authd` copies it there, and gives the registry entry's `rights=` and `view=` an author to blame. It needs a signature scheme written here (Ed25519 is the small one), a key store under `/etc` and a package format. Checking signatures at every `Spawn` is a further step and needs the kernel to hash files.
+**Signed packages.** With `/bin`, `/sbin` and `/system/apps` writable only by uid 0, installing is already an administrator's act; a signature says whose program it is before an installer run by `sudo` copies it there, and gives the registry entry's `rights=` and `view=` an author to blame. It needs a signature scheme written here (Ed25519 is the small one), a key store under `/etc` and a package format. Checking signatures at every `Spawn` is a further step and needs the kernel to hash files.
 
 ## 8. Accepted limits and residual risks
 
 - **The kernel is the trusted base and has not had its security review.** Every guarantee here is as good as the syscall layer's memory safety. S1 of `docs/plans/review-fixes.md` should run, at least over the syscall handlers and `Files`, before a second real user depends on this.
 - **uid 0 is everything.** A uid 0 process without a view can replace any program, so its rights are a formality. Only the services with views are meaningfully confined uid 0 code.
-- **With no password set, `elevate` asks nothing:** any unconfined program the user runs is then the administrator, as today. Programs without `Elevate`, confined apps and the network daemons are still held. The protection against the user's own programs starts when a password is set.
-- **With a password, a hostile program in the user's session can still wait for it:** draw a false prompt or a false lock screen, or read the terminal the user types `elevate` on (a pty master's holder sees its slave). There is no trusted path for `elevate`; for the lock it is `Super+L`. A full-screen program on a console can imitate `login` too; switching consoles reaches the real one.
+- **With no password set, `sudo` asks nothing:** any unconfined program the user runs is then the administrator, as today. Programs without `Elevate`, confined apps and the network daemons are still held. The protection against the user's own programs starts when a password is set, and for 5 minutes after a password given to `sudo` it does not cover that session: on a text console that is everything the login left running (Q11).
+- **Each setuid program, and everything it links, is a way to uid 0.** Three programs, libc's parts they use and the kernel's reset list are the administrator's attack surface. A bug in one is a local root, where the broker's caller would have had only a message. Anything later ported with the bit adds to it, and the kernel's resets (empty environment, descriptors) will break some ports, which then need a wrapper, not a switch. Its caller can end it at any point, by exiting (section 2) or by the terminal: hence rename only.
+- **The attempts' limits.** One counter per asking uid, whatever account is guessed; it and the tickets are in `/tmp` and gone at a reboot; two uids guess at once; at 30 s a wrong guess, a program of the user's still makes about 2900 a day; and it can keep its own user's `sudo` waiting, or, by filling the user's share of `/tmp`, refused. The lock screen and `login` are not affected.
+- **With a password, a hostile program in the user's session can still wait for it:** draw a false prompt or a false lock screen, put an alias or a `PATH` entry before `sudo`, or read the terminal the user types it on (a pty master's holder sees its slave; a background job of the same session that ignores `SIGTTOU` may take the foreground, `terminal.cpp:125-128`). There is no trusted path for `sudo`; for the lock it is `Super+L`. A full-screen program on a console can imitate `login` too; switching consoles reaches the real one.
 - **Programs of one user are not protected from each other** unless confined: same-uid programs read each other's files, end each other with `Signal`, write on each other's terminals, and, since they may open a pty by name before its shell does, can take it first.
 - **Whoever may read a file can keep it from being changed** (open files are locks, section 2): a user holding `/etc/passwd` open stops its edits until it exits. Accepted unless Q10 says otherwise.
 - **A view follows names, not nodes** (5.4), and does not cover descriptors a process already holds.
@@ -696,8 +736,8 @@ Until S6 nothing runs as anyone but uid 0 outside `sectest`, which is why S3b ca
 - **Memory objects are writable by every holder.** A process that shares one with a less trusted peer must expect it to change, as the compositor already does. An object is sized once, so it cannot shrink under a holder.
 - **Limits are constants.** No per-user settings, no disk quotas (a user can fill a volume up to root's reserve), no CPU limits, and 32 users with live processes at most. uid 0 has no limits; `Sync` is free to everyone.
 - **Kernel memory is counted where it is listed** (5.8). Path buffers during a call, the page cache (bounded on its own) and anything a later feature adds without a charge are not.
-- **A file's mode at open is its mode for ever** for that descriptor; a password file left open by a process that then drops to a user stays readable through it.
-- **Removable volumes are all-or-nothing:** one user owns everything on them, and programs do not run from them unless uid 0 mounts them so. A fixed volume of another system is trusted with its owners. FAT16 as the root holds nobody's files privately.
+- **A file's mode at open is its mode for ever** for that descriptor; a password file left open by a process that then drops to a user with `setuid` stays readable through it.
+- **Removable volumes are all-or-nothing:** one user owns everything on them, and programs do not run from them unless uid 0 mounts them so. A fixed volume of another system is trusted with its owners, not with its setuid bits. FAT16 as the root holds nobody's files privately.
 - **`/dev/mouse` gives every opener all events:** a console session's program sees the desktop's pointer, not its keys.
 - **Abstract names outside `feather-` are first come, first served** among programs with `Ipc`, and so is every free port among programs with `NetServer`, port 80 included: a user's program can take a daemon's port while the daemon is down.
 - **`/proc/<pid>/status` and the process list are visible to everyone:** names, sizes and users of all processes, never arguments (Q7).
@@ -706,15 +746,17 @@ Until S6 nothing runs as anyone but uid 0 outside `sectest`, which is why S3b ca
 
 ## Questions for the owner
 
-Before any step: **2** (6 and the dialog half of 3 are answered). Before the step named: 1 and 8 (S6a), 4 (S2b), 5 (S6b), 9 (S7). Can wait: 7, 10, the rest of 3.
+Nothing is open before the first step (2, 6 and the dialog half of 3 are answered). Before the step named: 1 and 8 (S6a), 11 (S6c), 4 (S2b), 5 (S6b), 9 and 12 (S7). Can wait: 7, 10, the rest of 3.
 
-1. **When do interactive sessions stop being uid 0, and who is the first user?** Recommended: tests and the default `init.conf` stay uid 0 (D13); the interactive desktop build (M43 A4) logs `feather` (uid 1000, in `admin`) in, automatically once per boot while no password is set, and `elevate` asks nothing then. *You would notice:* typing `elevate` before `mount`, `net`, `date -s` and edits under `/etc`. Automatic login with a free `elevate` means any unconfined program can still become uid 0; that ends when you set a password. *Cost of staying uid 0 until then:* everything written meanwhile is uid 0's and must be handed over, and bugs in the user path show up late.
-2. **No setuid, a broker instead (D5), and what may it start?** Recommended: yes, and anything, a uid 0 shell included, for members of `admin` whose process holds `Elevate`. *Cost:* ported Unix programs that rely on setuid bits or call `setuid()` do not work as they are; `su` and `sudo` are `elevate`. *Cost of a fixed list of commands:* a policy file to keep, and you would often meet its edge. *Cost of setuid instead:* the cleaning rules in libc and `Spawn`, a `nosuid` mount option, and each such program audited.
+1. **When do interactive sessions stop being uid 0, and who is the first user?** Recommended: tests and the default `init.conf` stay uid 0 (D13); the interactive desktop build (M43 A4) logs `feather` (uid 1000, in `admin`) in, automatically once per boot while no password is set, and `sudo` asks nothing then. *You would notice:* typing `sudo` before `mount`, `net`, `date -s` and edits under `/etc`. Automatic login with a free `sudo` means any unconfined program can still become uid 0; that ends when you set a password. *Cost of staying uid 0 until then:* everything written meanwhile is uid 0's and must be handed over, and bugs in the user path show up late.
+2. **Setuid programs or a broker?** **Setuid (owner, 2026-11-30): "if I use elevate now I will need to replace it sooner than later".** This design had recommended the broker. What the decision buys: `sudo`, `su` and `passwd` work as everywhere, ported programs may call the `setuid` family, and one privileged path instead of a broker beside it. What it costs: three programs that run as uid 0 in a process their caller made, to write and review with care (S3c, S6c); the kernel's reset list; clearing the bits on every write open; three uids instead of one in every check; and one ID change after the start, which D2 had ruled out. What keeps it small: no scripts, no dynamic linker, no `ptrace`, empty environment, `Elevate` and no view needed, bits off on every disk: the three are in the boot image, so a new `sudo` comes with a new image.
 3. **Which bundled apps are confined, and from when? And do dialogs return a descriptor from the start?** **The dialog half (owner, 2026-11-30): a `Document` object that hides what is behind it.** The rest is open. Recommended: Confinement after M44 with S4 and S8: Notes, Calculator, the games and `elements`; Terminal, Files, Settings and Task Manager not, since they act for the user. *You would notice:* nothing until then, and then only that Notes opens files through the dialog alone. *Cost of earlier confinement:* S4 and the portal before Notes, about two M steps inside M44. *Cost of never:* goal 2 is met only for daemons.
-4. **Removable volumes: owned by whoever is at the machine, programs do not run (D9)? Do programs run from other FAT16 volumes?** Recommended: yes; and yes, as today. *You would notice:* a program on a USB stick needs `elevate mount` without `noexec`; Unix permissions on an ext stick are ignored unless mounted plainly. *Cost of `noexec` on all FAT16:* a FAT16 root cannot run its own programs.
+4. **Removable volumes: owned by whoever is at the machine, programs do not run (D9)? Do programs run from other FAT16 volumes?** Recommended: yes; and yes, as today. *You would notice:* a program on a USB stick needs `sudo mount` without `noexec`; Unix permissions on an ext stick are ignored unless mounted plainly. *Cost of `noexec` on all FAT16:* a FAT16 root cannot run its own programs.
 5. **Tighten existing disks at the first boot of S6b (7.3)?** Recommended: yes, once, but list first: the boot prints what it will change and what it leaves (hard-linked files, the `init.d` files it found) and applies it after a key, or at the next boot. *Cost of doing it silently:* a planted service or a lost permission goes by unseen. *Cost of no:* old disks keep a world-writable `/etc/init.d`, and S6b's `login` on them protects nothing.
-6. **Land S1 to S3 and S6 before M43?** **Yes (owner, 2026-11-30).** Recommended: yes; they are one L, six M and one S of kernel and libc work with no visible feature, and M43's password then protects files. S5 is not needed for M43. *Cost of M43 first:* `login`, the hash file and the greeter are written against "one user, nothing enforced" and partly rewritten; the lock stays what D4 calls it.
-7. **What may every unconfined app do without asking?** Recommended: see every process's name, size and user (`ps`, Task Manager), end your other programs, and shut the machine down (`power`). *You would notice:* a misbehaving app can power off without a confirmation; the Feather menu's question is only the shell's. *Cost of taking `power` from apps:* `shutdown` typed in Terminal needs `elevate`. *Cost of hiding processes:* a per-entry check in `/proc`'s listing and an emptier Task Manager.
+6. **Land S1 to S3 and S6 before M43?** **Yes (owner, 2026-11-30).** Recommended: yes; they are one L, eight M and one S of kernel and libc work with no visible feature, and M43's password then protects files. S5 is not needed for M43. *Cost of M43 first:* `login`, the hash file and the greeter are written against "one user, nothing enforced" and partly rewritten; the lock stays what D4 calls it.
+7. **What may every unconfined app do without asking?** Recommended: see every process's name, size and user (`ps`, Task Manager), end your other programs, and shut the machine down (`power`). *You would notice:* a misbehaving app can power off without a confirmation; the Feather menu's question is only the shell's. *Cost of taking `power` from apps:* `shutdown` typed in Terminal is refused, and a `shutdown` program for `sudo` must be written. *Cost of hiding processes:* a per-entry check in `/proc`'s listing and an emptier Task Manager.
 8. **What happens where no password can be stored or read, and who may recover?** Recommended: a RAM or FAT16 root (the laptop's normal boot) has the default accounts and no password, and Settings says so; a root whose accounts cannot be read lets nobody in; recovery is the `recovery` word, and Limine's editor is off in an image with a password meant to hold, on in development images. *You would notice:* a damaged account file means booting with `recovery`, which needs the editor or a second boot entry. *Cost of the fail-open uid 0 shell instead:* anyone who can fill a table or cut the power gets it. *Cost of leaving the editor on:* whoever reaches the boot menu (its `timeout` is 0 today; whether a key still opens it was not tried) is uid 0.
 9. **Text consoles while the desktop is locked?** Recommended: only those at a `login` prompt can be shown. *You would notice:* a shell left open on tty2 is out of reach until you unlock. *Cost of refusing every switch:* a broken greeter strands you (it ends the session after five deaths). *Cost of leaving them as they are:* `Alt+F2` to a shell left open passes the lock, which M43's completion line forbids.
 10. **Keep open files as locks between users?** Recommended: accept for now and revisit when there is a second real user. *You would notice:* an edit of `/etc/passwd` refused while a program holds it open. *Cost of Unix's rule instead:* handles that cache size and position must be shared or revalidated, in every driver: a milestone of its own.
+11. **How does `sudo` decide, and does it remember the password?** Recommended: every member of `admin` may run anything, no `sudoers` file; a password is remembered for 5 minutes for the session that gave it. *You would notice:* one password per terminal window and five minutes. *Its cost:* in those minutes every program of that session is the administrator without asking; on a text console one session is the whole login, so that is every program left running there. *Asking each time:* a program in the session then has to wait for, or fake, a prompt; you type the password before every command. *Cost of a `sudoers` file:* a parser in a setuid program, and a policy to keep.
+12. **When Settings needs the administrator, who draws the password dialog?** Recommended: Settings itself, passing it to `sudo -S` or `passwd -S`, for now: no second privileged path. Its session holds no ticket, so it asks each time. *You would notice:* nothing; but while the password goes through Settings, a false Settings window of any program looks the same and gets it. *A trusted dialog:* the greeter's surface and `desktop` grow a request that starts commands as uid 0, the broker again, in M44; you would then know the real dialog by its screen, as the lock's.
