@@ -43,7 +43,7 @@ Moved out of M11 to keep it focused; each can come back as a milestone of its ow
 - **Software rasterizer:** a small OpenGL-like API ("FeatherGL") running on the CPU, with SIMD and work split across CPUs. It needs the floating-point state saved in M11 Part 3.
 - **virtio-gpu with 3D:** QEMU hands 3D commands to the host GPU (virgl, or Venus for Vulkan). We implement the protocol, not import code.
 - **Shaders:** a shader language compiler, reusing the M17 compiler work.
-- **Not planned:** drivers for real NVIDIA, AMD or Intel GPUs. They need closed firmware blobs, which break the no-outside-code rule, and the hardware is enormous.
+- **Not planned:** drivers for real NVIDIA or AMD GPUs. They need closed firmware blobs, which break the no-outside-code rule, and the hardware is enormous. Intel (an old i5's GPU, Arc) is reopened: the owner wants to run on both, with software rendering first (2026-11-29).
 
 ## Other Languages
 
@@ -85,6 +85,7 @@ Moved out of M11 to keep it focused; each can come back as a milestone of its ow
 
 ## Graphics And Sound
 
+- **Tooltips in a window without the focus:** none for now, maybe later (owner, 2026-11-29). M41 A5a's rules end a tooltip with its window's focus.
 - **Image viewer:** BMP first, then PNG with our own DEFLATE decompressor.
 - **Games:** snake and a raycaster (a falling-block puzzle is M32), and a port of doomgeneric once M32's framebuffer API exists.
 - **A virtio-gpu driver for AArch64 screens above 1024x768** Planned 2026-11-28 as the conditional M46 Part A; AArch64's screen size itself is M35 Part D, through `ramfb`. QEMU's AArch64 firmware (edk2 `QemuRamfbDxe`) lists only 640x480, 800x600 and 1024x768 for `ramfb`, and its `VirtioGpuDxe` gives Limine a copy-only output with no linear framebuffer, so M35 Part D sets the mode from the kernel by writing `etc/ramfb` through `fw_cfg` instead (any size QEMU accepts, 1920x1080 tested), and this driver is no longer needed for the size. A 2D virtio-gpu driver on the shared virtqueue code (a resource at the EDID or `SCREEN` size, the back buffer attached as its backing, scanout set, then transfer and flush per presented rectangle) would give any size, and its flush rectangles suit the compositor. Deferred by the user on 2026-11-26.
@@ -102,7 +103,6 @@ Moved out of M11 to keep it focused; each can come back as a milestone of its ow
 
 These remove the known limits listed in `CLAUDE.md`:
 - per-CPU run queues with load balancing
-- TLB shootdown
 - swapping pages out to disk
 
 ## Project Infrastructure

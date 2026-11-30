@@ -96,6 +96,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 
 ## Log
 
+- 2026-11-30: text design answers (owner, 2026-11-29): Chinese, Japanese and Korean shown, typing designed now and built after M45 (Korean first), Simplified Chinese forms first; steps X1 and Y1 in their own lane after M41 A5b, merged before A6a. Pre-check answers: CPUs stopped at a panic, the 64 KiB output limit kept, no tooltips without the focus. The pre-check's findings are in `M38.md`, `M40.md` and `M41.md`. `docs/design/security.md` and `ui-text-accessibility.md` are proposals with open owner questions; postponed work is listed in `docs/deferred.md`, to be kept current.
 - 2026-11-29: M41 A1 to A4 and M37's T21 merged into `feat/gui` after a matrix of 116 of 116 in shards; the second lane waits for item 4 (M39).
 - 2026-11-29: M38 designed and planned (`M38.md`, `m38.md`); the owner answered its questions, and wants every panic on the screen, not only one behind the splash; item 9 needs item 7 (shared files).
 - 2026-11-29: the owner: design M38 now; no stop after M39 D1, apply the rules and document the decisions; run-time resolution decided after D1; add M37's T21.
