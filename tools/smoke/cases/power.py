@@ -22,12 +22,24 @@ POWER_MESSAGES = {
         "KERN/I: Shutdown: disk flushed",
         "KERN/I: Powering off",
     ),
+    "race": (
+        "KERN/I: Shutdown: stopping processes",
+        "KERN/I: Shutdown: disk flushed",
+        "KERN/I: Powering off",
+    ),
     "reboot": (
         "KERN/I: Shutdown: stopping processes",
         "KERN/I: Shutdown: disk flushed",
         "KERN/I: Restarting",
     ),
 }
+
+
+# Nothing may be left running when the processes are stopped, and a start that
+# races the shutdown must be refused (the race case runs shutdownrace,
+# which keeps starting idle children while it shuts down).
+NOT_STOPPED = "KERN/W: Shutdown: some processes did not stop"
+REFUSED = "shutdownrace: spawn refused during shutdown"
 
 
 # The ext4 root and the ext2 partition, which the script writes before the
@@ -46,15 +58,20 @@ class Power(Case):
         super().__init__(args)
         self.kind = args.expect_power
         self.reboots = self.kind == "reboot"
-        self.shuts_down = self.kind == "shutdown"
+        self.shuts_down = self.kind in ("shutdown", "race")
 
     def Script(self, session):
         return Lines(
             b"mount -t ext2 vda6 /mnt\n"
             + f"write /mnt/power.txt before {self.kind}\n".encode()
             + f"write /power.txt before {self.kind}\n".encode()
-            + f"{self.kind}\n".encode()
+            + self.Command().encode()
         )
+
+    def Command(self):
+        if self.kind == "race":
+            return "shutdownrace poweroff\n"
+        return f"{self.kind}\n"
 
     # A shutdown ends when QEMU exits; a reboot when the shell is back.
     def Markers(self):
@@ -73,6 +90,10 @@ class Power(Case):
         )
         if missing or PANIC_MARKER in output:
             return f"power output is missing {missing}{result.limit_note}"
+        if NOT_STOPPED in output:
+            return "the shutdown left processes running"
+        if self.kind == "race" and REFUSED not in output:
+            return "no process start was refused during the shutdown"
         if self.shuts_down and not result.exited_by_itself:
             return "QEMU kept running after shutdown"
         if self.reboots and boots < 2:

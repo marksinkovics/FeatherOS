@@ -37,6 +37,7 @@ TOGGLES = (
     "FONTS_TEST",
     "PIXELS_TEST",
     "COMPOSITOR_TEST",
+    "COMPOSITOR_HOSTILE_TEST",
     "SCREEN_SIZE_TEST",
     "PCI_TEST",
     "USB_TEST",
@@ -65,6 +66,7 @@ WEIGHTS = {
     "FONTS_TEST": 1,
     "PIXELS_TEST": 2,
     "COMPOSITOR_TEST": 3,
+    "COMPOSITOR_HOSTILE_TEST": 4,
     "SCREEN_SIZE_TEST": 1,
     "IPC_TEST": 2,
 }
@@ -256,6 +258,10 @@ CASES = [
         PIXELS_TEST=ON,
         SCREEN="1920x1080",
     ),
+    # Processes started while the shutdown stops the others must be refused.
+    *Both(118, "shutdown_race", POWER_TEST="race"),
+    # The compositor against clients that misbehave on purpose (M39 T14).
+    *Both(120, "compositor_hostile", COMPOSITOR_HOSTILE_TEST=ON),
 ]
 
 

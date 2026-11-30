@@ -967,6 +967,15 @@ TEST_CASE("scene.covered: agrees with what a full paint draws", "[scene]")
         }
         Surface base(24, 16);
         FullRepaint(scene, &base, 24, 16);
+        const uint64_t passes = scene.VisibilityPasses();
+        const std::vector<NodeId> visible = scene.VisibleNodes();
+        CHECK(scene.VisibilityPasses() - passes == 1);
+        CHECK(std::is_sorted(visible.begin(), visible.end()));
+        for (size_t index = 0; index < ids.size(); ++index)
+        {
+            CHECK(std::binary_search(visible.begin(), visible.end(), ids[index]) ==
+                  !scene.Covered(ids[index]));
+        }
         for (size_t index = 0; index < ids.size(); ++index)
         {
             Scene changed = scene;
@@ -978,4 +987,31 @@ TEST_CASE("scene.covered: agrees with what a full paint draws", "[scene]")
             CHECK(scene.Covered(ids[index]) == !differs);
         }
     }
+}
+
+TEST_CASE("scene.damage: single pixels all over a node never keep more than the cap, and paint",
+          "[scene][robust]")
+{
+    Scene scene;
+    scene.SetOutput(400, 300);
+    const NodeId node = scene.Add(Layer::Normal);
+    Surface source = MakeSurface(400, 300, PixelFormat::Xrgb, 0x00336699U);
+    scene.SetSource(node, &source);
+    Surface target(400, 300, PixelFormat::Xrgb);
+    scene.Paint(&target);
+
+    std::mt19937 random(5);
+    size_t most = 0;
+    for (int round = 0; round < 20000; ++round)
+    {
+        const auto x = static_cast<int32_t>(random() % 400);
+        const auto y = static_cast<int32_t>(random() % 300);
+        scene.Damage(node, Rectangle{x, y, 1, 1});
+        most = std::max(most, scene.Damaged().RectangleCount());
+        REQUIRE(scene.Damaged().Contains(x, y));
+    }
+    CHECK(most <= Scene::MaxDamageRectangles + 1);
+    const Region painted = scene.Paint(&target);
+    CHECK(painted.Bounds().width > 300);
+    CHECK(scene.Damaged().Empty());
 }

@@ -5,6 +5,7 @@
 #include "kernel/memory/page_allocator.h"
 #include "kernel/memory/regions.h"
 #include "kernel/string/memory_functions.h"
+#include "kernel/thread_stacks.h"
 #include "user/syscall_abi.h"
 
 namespace FeatherOS::Memory
@@ -544,6 +545,33 @@ uint64_t HeapCeiling(uint64_t heap_start, uint64_t stack_region_base)
 uint64_t HeapStartOutsideWindow(uint64_t heap_start)
 {
     return heap_start >= Process::MapWindowBase && heap_start < WindowEnd ? WindowEnd : heap_start;
+}
+
+void ReleaseThreadStack(UserProgram& program, uint32_t slot)
+{
+    const uint64_t top =
+        ThreadStacks::Top(program.layout.stack_top, Process::UserStackRegionPages, slot);
+    const uint64_t bottom = top - (Process::UserStackRegionPages - 1) * PageSize;
+    uint64_t frames[Process::UserStackRegionPages];
+    uint64_t count = 0;
+    {
+        Sync::SpinLockGuard guard(program.memory_lock);
+        for (uint64_t page = bottom; page < top; page += PageSize)
+        {
+            if (UnmapUserPage(program.address_space, page, &frames[count]))
+            {
+                ++count;
+                --program.mapped_page_count;
+            }
+        }
+    }
+    if (count != 0)
+    {
+        ShootDownUserMappings(program.address_space);
+        FreeFrames(frames, count);
+    }
+    Sync::SpinLockGuard guard(program.memory_lock);
+    program.stack_slots &= ~(1U << slot);
 }
 
 } // namespace FeatherOS::Memory

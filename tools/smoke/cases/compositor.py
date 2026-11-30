@@ -8,6 +8,7 @@ from pathlib import Path
 from smoke.boot import PANIC_MARKER
 from smoke.cases.base import Case, SkipCase
 from smoke.cases.screen import Difference, ReadPpm, ScreenCase
+from smoke.cases.usb_keys import Button
 from smoke.cases.usb_tablet import Position
 from smoke.qemu import SendQmpCommand
 from smoke.script import WaitFor, WaitUntil
@@ -18,17 +19,90 @@ ROOT = Path(__file__).resolve().parents[3]
 UNIT_BUILD = ROOT / "build" / "unit-tests-ninja"
 GUIRENDER = UNIT_BUILD / "guirender"
 SYSTEM = ROOT / "initramfs"
-# The theme, whether the run passes --dev and whether it names its theme: the
-# last run has neither, so Ctrl+Alt+Backspace must not end it and the theme is
-# the default.
-RUNS = (("dusk", True, True), ("hcl", True, True), ("dusk", False, False))
-THEMES = tuple(theme for theme, _, _ in RUNS)
+# The wintest clients of the fourth run: title, size, ARGB, extra options. The
+# sizes tell them apart in the compositor's log. All die at a click; three
+# first leaves a second buffer attached and half a commit behind.
+CLIENTS = (
+    ("a", 320, 200, False, ""),
+    ("b", 240, 160, True, ""),
+    ("c", 200, 120, False, " --mid-frame"),
+)
+KILL_ORDER = ("c", "b", "a")
+# The windows of the fifth run (T12, T13), which stay open: title, size, ARGB.
+EVENT_CLIENTS = (("p", 320, 200, False), ("q", 240, 160, True))
+# A click at this offset into a window is on the window itself: the windows
+# are placed in a cascade, so a later one starts further right and down.
+CLICK_OFFSET = 12
+
+
+# A second compositor, started by the first: the name is taken, so it must say
+# so and exit without touching the screen.
+SECOND_COMPOSITOR = "compositor"
+SECOND_COMPOSITOR_LINE = b"compositor: another compositor is running"
+
+
+def StartCommand(title, width, height, argb, extra):
+    return (
+        f"wintest --title {title} --size {width}x{height}"
+        + (" --argb" if argb else "")
+        + " --die-on-click"
+        + extra
+    )
+
+
+# The theme, whether the run passes --dev, whether it names its theme and the
+# programs it starts: the third run has no --dev and no theme, so
+# Ctrl+Alt+Backspace must not end it and the theme is the default; the fourth
+# and fifth open windows.
+WINDOWS_RUN = 3
+EVENTS_RUN = 4
+RUNS = (
+    ("dusk", True, True, ()),
+    ("hcl", True, True, ()),
+    ("dusk", False, False, ()),
+    (
+        "dusk",
+        True,
+        False,
+        (SECOND_COMPOSITOR, *(StartCommand(*client) for client in CLIENTS)),
+    ),
+    (
+        "dusk",
+        True,
+        False,
+        tuple(
+            f"wintest --title {title} --size {width}x{height}"
+            + (" --argb" if argb else "")
+            for title, width, height, argb in EVENT_CLIENTS
+        ),
+    ),
+)
+THEMES = tuple(theme for theme, _, _, _ in RUNS)
 KEYBOARD_MARKER = "hid-keyboard"
 TABLET_MARKER = '"QEMU USB Tablet" hid'
 READY = re.compile(rb"^compositor: ready (\d+)x(\d+)\r?\n", re.MULTILINE)
 IDLE = re.compile(rb"^compositor: idle after (\d+) frames\r?$", re.MULTILINE)
+MAPPED = re.compile(
+    rb"^compositor: window (\d+) mapped (-?\d+) (-?\d+) (\d+) (\d+)\r?\n",
+    re.MULTILINE,
+)
+UNMAPPED = re.compile(rb"^compositor: window (\d+) unmapped\r?$", re.MULTILINE)
+RESOURCES = re.compile(
+    rb"^compositor: resources clients (\d+) objects (\d+) fds (\d+) "
+    rb"shared (\d+)(?: gone \d+)?\r?\n",
+    re.MULTILINE,
+)
 ABSOLUTE_RANGE = 32767
 SWITCH_SECONDS = 5.0
+# A key typed in the fifth run (Linux KEY_A) and the Super key's QEMU name.
+KEY_A = 30
+KEY_LEAVE = "key leave"
+# A pixel clear of every window of the fifth run.
+NEUTRAL = (800, 600)
+SUPER_KEY = "meta_l"
+LEFT_BUTTON = 272
+# The Super drag moves the pointer this far, in pixels.
+DRAG = (100, 60)
 SETTLE_SECONDS = 0.5
 
 # Where the tablet is put, in its 0..32767: the middle, two corners (the
@@ -58,6 +132,7 @@ PLAN = (
     (QUIT, None),
 )
 PLAN_WITHOUT_DEV = ((WALLPAPER, None), (IGNORED, None), (INTERRUPT, None))
+PLAN_AFTER_WINDOWS = ((QUIT, None),)
 
 
 def Pixel(value, side):
@@ -82,11 +157,30 @@ def Robust(value, side):
     raise ValueError(f"no stable tablet value near {value} for {side} pixels")
 
 
-def Command(theme, dev, named):
+def TabletFor(pixel, side):
+    """A tablet value whose neighbours land on the same pixel."""
+    base = round(pixel * ABSOLUTE_RANGE / (side - 1))
+    for shift in range(0, 60):
+        for candidate in (base + shift, base - shift):
+            around = {
+                Pixel(min(max(value, 0), ABSOLUTE_RANGE), side)
+                for value in (candidate - 1, candidate, candidate + 1)
+            }
+            if 0 <= candidate <= ABSOLUTE_RANGE and around == {pixel}:
+                return candidate
+    raise ValueError(f"no tablet value for pixel {pixel} of {side}")
+
+
+def Command(theme, dev, named, starts=()):
+    # The serial console takes a line of about 250 characters at most.
     return (
         "compositor --log"
         + (" --dev" if dev else "")
         + (f" --theme {theme}" if named else "")
+        + "".join(
+            f' --start "{start}"' if " " in start else f" --start {start}"
+            for start in starts
+        )
         + "\n"
     )
 
@@ -100,7 +194,19 @@ class Compositor(ScreenCase, Case):
     after the compositor's `idle` line. Alt+F2 hides the compositor: the
     tablet moves and keys are typed on the other console, none of them stops
     it, and Alt+F1 repaints with the pointer where the tablet is. Ctrl+Alt
-    +Backspace ends it and the prompt comes back."""
+    +Backspace ends it and the prompt comes back. A fourth run starts a
+    second compositor (the name is taken, so it must say so and leave the
+    screen alone) and three wintest clients (--start): their overlapping
+    windows, one of them ARGB, must equal guirender desktop's picture of the
+    same patterns; a click on a window ends its client (SIGKILL, one of them
+    with a second buffer and half a commit pending) and the window must go and
+    the screen repaint, the others still drawing; and once every client is
+    gone the compositor's mapped objects, open descriptors and Shared must be
+    back at their values from before the first. A fifth run keeps two windows
+    open (one ARGB): the picture must be guirender's, a click on the lower one
+    raises it and only its client hears the pointer, in the window's own
+    coordinates, and then the keys, and Super with the left button moves it
+    while neither client hears the press or the motion."""
 
     any_screen = True
     serial_input = True
@@ -125,6 +231,19 @@ class Compositor(ScreenCase, Case):
         self.prompt_from = 0
         self.finished = False
         self.opened = False
+        self.win_stage = 0
+        self.win_mark = 0
+        self.win_sent = False
+        self.win_kill = 0
+        self.run_done = False
+        self.ev_stage = 0
+        self.ev_mark = 0
+        self.ev_windows = []
+        self.ev_pair = ()
+        self.ev_pointer = None
+        self.windows = []
+        self.baseline = None
+        self.pointer = None
 
     @property
     def passed(self):
@@ -135,7 +254,15 @@ class Compositor(ScreenCase, Case):
             "high-contrast theme, Alt+F1 repainted with the pointer where the "
             "tablet had been put on the other console, keys there did not "
             "stop it, Ctrl+Alt+Backspace ended it with --dev and not "
-            "without, and Ctrl+C gave the prompt back"
+            "without, Ctrl+C gave the prompt back, a second compositor found "
+            "the name taken, three wintest windows "
+            "(one ARGB) overlapped as guirender desktop draws them, each "
+            "went with its killed client (one mid-frame) and the screen "
+            "repainted right, the compositor's objects, descriptors and "
+            "Shared were back at their first values, and in a fifth run a "
+            "click raised the lower of two windows, its client alone heard "
+            "the pointer in its own coordinates and the keys, and a Super "
+            "drag moved it without either client hearing the drag"
         )
 
     def QemuArguments(self):
@@ -176,6 +303,33 @@ class Compositor(ScreenCase, Case):
             path, (self.width, self.height)
         )
 
+    def RenderWindows(self, windows, pointer):
+        """guirender desktop's picture of the windows, bottom to top, with the
+        pointer at the pixel (or none)."""
+        path = Path(self.references.name) / "windows.ppm"
+        command = [
+            str(GUIRENDER),
+            "desktop",
+            "--size",
+            f"{self.width}x{self.height}",
+            "--theme",
+            "dusk",
+            "--system",
+            str(SYSTEM),
+            "--out",
+            str(path),
+        ]
+        for window in windows:
+            command += [
+                "--pattern",
+                f"{window['x']},{window['y']},{window['w']},{window['h']},"
+                f"{window['title']}" + (",argb" if window["argb"] else ""),
+            ]
+        if pointer is not None:
+            command += ["--pointer", f"{pointer[0]},{pointer[1]}"]
+        subprocess.run(command, check=True)
+        return ReadPpm(path, (self.width, self.height))
+
     def Start(self):
         if not (UNIT_BUILD / "build.ninja").exists():
             raise RuntimeError(
@@ -199,8 +353,8 @@ class Compositor(ScreenCase, Case):
 
     def Script(self, session):
         script = [WaitFor(KEYBOARD_MARKER), WaitFor(TABLET_MARKER)]
-        for number, (theme, dev, named) in enumerate(RUNS):
-            script.append(Command(theme, dev, named).encode())
+        for number, (theme, dev, named, starts) in enumerate(RUNS):
+            script.append(Command(theme, dev, named, starts).encode())
             script.append(
                 WaitUntil(
                     lambda number=number: self.phase > number or self.finished
@@ -251,6 +405,323 @@ class Compositor(ScreenCase, Case):
         time.sleep(SETTLE_SECONDS)
         self.Tap("alt", "f1")
 
+    def Click(self, window):
+        """Moves the tablet to a point on the window and presses the left
+        button there."""
+        pixel = (window["x"] + CLICK_OFFSET, window["y"] + CLICK_OFFSET)
+        self.Absolute(
+            TabletFor(pixel[0], self.width), TabletFor(pixel[1], self.height)
+        )
+        time.sleep(SETTLE_SECONDS)
+        for down in (True, False):
+            SendQmpCommand(
+                self.channel,
+                self.command_id + 1,
+                "input-send-event",
+                {"events": [Button("left", down)]},
+            )
+            self.command_id += 1
+        return pixel
+
+    def Mapped(self, clean_output, ready, clients):
+        """The windows the compositor reported, in mapping order, named by
+        their size, and where the last mapped line ends."""
+        mapped = list(MAPPED.finditer(clean_output, ready.end()))
+        if len(mapped) < len(clients):
+            return None, 0
+        sizes = {(w, h): (title, argb) for title, w, h, argb in clients}
+        windows = []
+        for found in mapped[: len(clients)]:
+            number, x, y, w, h = (int(group) for group in found.groups())
+            if (w, h) not in sizes:
+                self.failure = f"a window of {w}x{h} was mapped"
+                return None, 0
+            title, argb = sizes[(w, h)]
+            windows.append(
+                {
+                    "number": number,
+                    "x": x,
+                    "y": y,
+                    "w": w,
+                    "h": h,
+                    "title": title,
+                    "argb": argb,
+                }
+            )
+        return windows, mapped[len(clients) - 1].end()
+
+    def ResourcesAfter(self, clean_output, start, clients):
+        for found in RESOURCES.finditer(clean_output, start):
+            if int(found.group(1)) == clients:
+                return tuple(int(group) for group in found.groups()[1:])
+        return None
+
+    def AdvanceWindows(self, clean_output, ready):
+        """The fourth run: three windows, then each one's client killed by a
+        click. True when the run is over and the compositor is to be ended."""
+        if self.baseline is None:
+            first = RESOURCES.search(clean_output, ready.end())
+            if first is None or int(first.group(1)) != 0:
+                return False
+            self.baseline = tuple(int(group) for group in first.groups()[1:])
+        if self.win_stage == 0:
+            windows, self.win_mark = self.Mapped(
+                clean_output, ready, tuple(client[:4] for client in CLIENTS)
+            )
+            if windows is None:
+                return False
+            self.windows = windows
+            self.win_stage = 1
+        if self.win_stage == 1:
+            if IDLE.search(clean_output, self.win_mark) is None:
+                return False
+            expected = self.RenderWindows(self.windows, None)
+            self.Step(
+                "three windows",
+                lambda pixels, wanted=expected: Difference(
+                    pixels, wanted, self.width
+                ),
+            )
+            self.current = expected
+            self.win_stage = 2
+        while self.win_stage == 2 and self.failure is None:
+            if self.win_kill == len(KILL_ORDER):
+                self.win_stage = 3
+                break
+            title = KILL_ORDER[self.win_kill]
+            victim = next(w for w in self.windows if w["title"] == title)
+            if not self.win_sent:
+                self.win_mark = len(clean_output)
+                self.pointer = self.Click(victim)
+                self.win_sent = True
+                return False
+            gone = None
+            for found in UNMAPPED.finditer(clean_output, self.win_mark):
+                if int(found.group(1)) == victim["number"]:
+                    gone = found
+            if gone is None:
+                return False
+            remaining = [w for w in self.windows if w is not victim]
+            wanted_objects = self.baseline[0] + len(remaining)
+            if IDLE.search(clean_output, gone.end()) is None:
+                return False
+            resources = self.ResourcesAfter(
+                clean_output, gone.end(), len(remaining)
+            )
+            if resources is None:
+                return False
+            expected = self.RenderWindows(remaining, self.pointer)
+            self.Step(
+                f"after {title} was killed",
+                lambda pixels, wanted=expected: Difference(
+                    pixels, wanted, self.width
+                ),
+            )
+            objects, fds, shared = resources
+            if objects != wanted_objects:
+                self.failure = (
+                    f"after {title} was killed the compositor maps {objects} "
+                    f"objects, expected {wanted_objects}"
+                )
+            elif fds != self.baseline[1] + len(remaining):
+                self.failure = (
+                    f"after {title} was killed the compositor has {fds} "
+                    f"descriptors, expected "
+                    f"{self.baseline[1] + len(remaining)}"
+                )
+            self.windows = remaining
+            self.win_kill += 1
+            self.win_sent = False
+        if self.win_stage == 3 and self.failure is None:
+            final = self.ResourcesAfter(clean_output, self.win_mark, 0)
+            if final is None:
+                return False
+            if SECOND_COMPOSITOR_LINE not in clean_output[ready.end() :]:
+                self.failure = (
+                    "a second compositor did not report that the name is taken"
+                )
+                return False
+            if final != self.baseline:
+                self.failure = (
+                    f"with no clients the compositor has (objects, fds, "
+                    f"shared) {final}, it started with {self.baseline}"
+                )
+                return False
+            return True
+        return False
+
+    def Reports(self, clean_output, title, start):
+        """What the wintest client of that title printed since `start`. The
+        last line counts without its newline: nothing may follow it, and the
+        checks compare whole lines."""
+        pattern = re.compile(
+            rb"^wintest "
+            + re.escape(title.encode())
+            + rb": (.*?)(?:\r?\n|\Z)",
+            re.MULTILINE,
+        )
+        return [
+            found.group(1).decode(errors="replace")
+            for found in pattern.finditer(clean_output, start)
+        ]
+
+    def Silent(self, clean_output, titles, start, kinds, allowed=()):
+        """Fails when one of the clients got an event of those kinds, but for
+        the reports listed in `allowed`."""
+        for title in titles:
+            for report in self.Reports(clean_output, title, start):
+                if report.startswith(kinds) and report not in allowed:
+                    self.failure = (
+                        f"client {title} was sent '{report}', which was not "
+                        "meant for it"
+                    )
+                    return False
+        return True
+
+    def Picture(self, name, windows, pointer, seconds=2.0):
+        expected = self.RenderWindows(windows, pointer)
+        self.Step(
+            name,
+            lambda pixels, wanted=expected: Difference(
+                pixels, wanted, self.width
+            ),
+            seconds,
+        )
+        self.current = expected
+
+    def AdvanceEvents(self, clean_output, ready):
+        """The fifth run (T12, T13): two windows that stay open. The picture
+        must be guirender's; a click on the lower one raises it and its
+        client alone hears the pointer in its own coordinates and gets the
+        keys; Super and the left button move a window and the clients hear
+        nothing of it. True when the run is over and the compositor is to be
+        ended."""
+        if self.ev_stage == 0:
+            windows, mark = self.Mapped(clean_output, ready, EVENT_CLIENTS)
+            if windows is None or IDLE.search(clean_output, mark) is None:
+                return False
+            self.ev_windows = windows
+            self.ev_pair = tuple(windows)
+            self.Picture("two windows", windows, None)
+            self.ev_stage = 1
+        lower, upper = self.ev_pair
+        title = lower["title"]
+        other = upper["title"]
+        if self.ev_stage == 1:
+            # The tablet is where the fourth run's last click left it, which
+            # is where this one aims: a move to where it is reports nothing
+            # and the pointer would never be seen. Go elsewhere first.
+            self.Absolute(
+                TabletFor(NEUTRAL[0], self.width),
+                TabletFor(NEUTRAL[1], self.height),
+            )
+            time.sleep(SETTLE_SECONDS)
+            self.ev_mark = len(clean_output)
+            self.ev_pointer = self.Click(lower)
+            self.ev_stage = 2
+            return False
+        if self.ev_stage == 2:
+            local = f"{CLICK_OFFSET} {CLICK_OFFSET}"
+            wanted = (
+                f"pointer enter {local}",
+                f"pointer button {LEFT_BUTTON} press at {local}",
+                f"pointer button {LEFT_BUTTON} release at {local}",
+                "key enter",
+            )
+            reports = self.Reports(clean_output, title, self.ev_mark)
+            if any(line not in reports for line in wanted):
+                return False
+            # Nothing has the keyboard focus before the first click (a window
+            # takes it at a press, not when it is mapped), so the other
+            # client hears nothing; a `key leave` would be right too if the
+            # focus had been there, and its timing against the clicked
+            # window's lines is not ordered, so it is allowed here and below.
+            if not self.Silent(
+                clean_output,
+                (other,),
+                self.ev_mark,
+                ("pointer", "key"),
+                (KEY_LEAVE,),
+            ):
+                return False
+            self.ev_windows = [upper, lower]
+            self.Picture(
+                f"after a click on {title}", self.ev_windows, self.ev_pointer
+            )
+            self.ev_stage = 3
+        if self.ev_stage == 3:
+            self.ev_mark = len(clean_output)
+            self.Tap("a")
+            self.ev_stage = 4
+            return False
+        if self.ev_stage == 4:
+            reports = self.Reports(clean_output, title, self.ev_mark)
+            if not all(
+                f"key {KEY_A} {kind}" in reports
+                for kind in ("press", "release")
+            ):
+                return False
+            if not self.Silent(
+                clean_output, (other,), self.ev_mark, ("key",), (KEY_LEAVE,)
+            ):
+                return False
+            self.ev_stage = 5
+        if self.ev_stage == 5:
+            self.ev_mark = len(clean_output)
+            moved = dict(lower)
+            moved["x"] += DRAG[0]
+            moved["y"] += DRAG[1]
+            x, y = self.ev_pointer
+            target = (x + DRAG[0], y + DRAG[1])
+            self.Chord((SUPER_KEY, True))
+            # The keyboard and the tablet are polled apart: the key must be
+            # seen before the press, as it is when a person does it.
+            time.sleep(SETTLE_SECONDS)
+            SendQmpCommand(
+                self.channel,
+                self.command_id + 1,
+                "input-send-event",
+                {"events": [Button("left", True)]},
+            )
+            self.command_id += 1
+            time.sleep(SETTLE_SECONDS)
+            self.Absolute(
+                TabletFor(target[0], self.width),
+                TabletFor(target[1], self.height),
+            )
+            time.sleep(SETTLE_SECONDS)
+            SendQmpCommand(
+                self.channel,
+                self.command_id + 1,
+                "input-send-event",
+                {"events": [Button("left", False)]},
+            )
+            self.command_id += 1
+            self.Chord((SUPER_KEY, False))
+            self.ev_windows = [upper, moved]
+            self.ev_pointer = target
+            self.ev_stage = 6
+            return False
+        if self.ev_stage == 6:
+            # The clients may hear the pointer arrive again after the drag
+            # (an enter), but not its press, motion or release. The Super key
+            # itself is an ordinary key to the focused window (the seat passes
+            # it on; shortcuts are M40's), so `key` lines are not refused.
+            self.Picture(
+                f"after {title} was dragged with Super",
+                self.ev_windows,
+                self.ev_pointer,
+                SWITCH_SECONDS,
+            )
+            self.Silent(
+                clean_output,
+                (title, other),
+                self.ev_mark,
+                ("pointer button", "pointer motion"),
+            )
+            self.ev_stage = 7
+        return self.ev_stage == 7 and self.failure is None
+
     def Send(self, kind, place):
         if kind == MOVE:
             self.MoveTo(place)
@@ -273,7 +744,19 @@ class Compositor(ScreenCase, Case):
                     f"{self.width}x{self.height}"
                 )
                 return
-            plan = PLAN if RUNS[self.phase][1] else PLAN_WITHOUT_DEV
+            if self.phase in (WINDOWS_RUN, EVENTS_RUN):
+                if not self.run_done:
+                    advance = (
+                        self.AdvanceWindows
+                        if self.phase == WINDOWS_RUN
+                        else self.AdvanceEvents
+                    )
+                    self.run_done = advance(clean_output, ready)
+                    if not self.run_done:
+                        return
+                plan = PLAN_AFTER_WINDOWS
+            else:
+                plan = PLAN if RUNS[self.phase][1] else PLAN_WITHOUT_DEV
             kind, place = plan[self.index]
             if kind in (QUIT, INTERRUPT):
                 if not self.sent:
@@ -288,6 +771,7 @@ class Compositor(ScreenCase, Case):
                 if SHELL_PROMPT.search(clean_output, self.prompt_from) is None:
                     return
                 self.phase += 1
+                self.run_done = False
                 self.index = 0
                 self.sent = False
                 self.last_frames = 0

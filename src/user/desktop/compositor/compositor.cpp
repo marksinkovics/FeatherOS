@@ -1,8 +1,13 @@
 #include "user/command_line.h"
 #include "user/desktop/compositor/clock.h"
+#include "user/desktop/compositor/log_budget.h"
 #include "user/desktop/compositor/output.h"
 #include "user/desktop/compositor/seat.h"
+#include "user/desktop/compositor/server.h"
 #include "user/desktop/compositor/stage.h"
+#include "user/desktop/compositor/transport.h"
+#include "user/proc_values.h"
+#include "user/syscall.h"
 #include "user/ui/card.h"
 
 #include <featheros/framebuffer.h>
@@ -14,10 +19,13 @@
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
+#include <string>
 #include <vector>
 
 namespace
@@ -26,22 +34,35 @@ namespace
 using FeatherOS::Desktop::KeyKind;
 using FeatherOS::Desktop::Output;
 using FeatherOS::Desktop::Seat;
-using FeatherOS::Desktop::SeatHost;
+using FeatherOS::Desktop::Server;
+using FeatherOS::Desktop::SocketTransport;
 using FeatherOS::Desktop::Stage;
+using FeatherOS::Desktop::SurfaceId;
+using FeatherOS::Desktop::WindowObserver;
 using FeatherOS::Graphics::Event;
 using FeatherOS::Graphics::EventKind;
 using FeatherOS::Graphics::Status;
 
-constexpr char Usage[] = "usage: compositor [--dev] [--theme id] [--log] [--ctrl-alt-super]\n";
+constexpr char Usage[] = "usage: compositor [--dev] [--theme id] [--log] [--ctrl-alt-super] "
+                         "[--start \"program args\"]\n";
 constexpr char Help[] =
-    "usage: compositor [--dev] [--theme id] [--log] [--ctrl-alt-super]\n"
-    "Takes the screen of the console it runs on and shows the desktop's wallpaper and the\n"
-    "pointer. --dev ends it with Ctrl+Alt+Backspace; SIGTERM always does. --theme takes one of\n"
-    "dusk, airy, ink, paper, ember, terra, hcd, hcl (default dusk). --ctrl-alt-super makes\n"
-    "Control and Alt together count as Super. --log prints 'compositor: ready WxH' once the\n"
-    "screen is taken and 'compositor: idle after F frames' whenever it has drawn and gone quiet.";
+    "usage: compositor [--dev] [--theme id] [--log] [--ctrl-alt-super] [--start \"program args\"]\n"
+    "Takes the screen of the console it runs on and shows the desktop's wallpaper, the pointer\n"
+    "and the windows of the programs that connect to the abstract socket FEATHER_DISPLAY (default\n"
+    "feather-desktop). --dev ends it with Ctrl+Alt+Backspace; SIGTERM always does. --theme takes\n"
+    "one of dusk, airy, ink, paper, ember, terra, hcd, hcl (default dusk). --ctrl-alt-super makes\n"
+    "Control and Alt together count as Super. --start runs a program once the compositor is\n"
+    "ready; repeat it for several. --log prints 'compositor: ready WxH' once the screen is\n"
+    "taken, 'compositor: window N mapped X Y W H' and 'compositor: window N unmapped' as windows\n"
+    "come and go, 'compositor: idle after F frames' whenever it has drawn and gone quiet, and\n"
+    "'compositor: resources ...' after clients came or went or buffers were made or freed. No\n"
+    "client can make it print fast: the window lines have a burst of 256 and then ten a second,\n"
+    "and what is over is dropped ('compositor: N log lines dropped' says how many came before the\n"
+    "next); the idle and resources lines have a budget of their own and wait for it.";
 
 constexpr int MaxPresentFailures = 10;
+// The screen, the pointer, the wake pipe and the listener, before the clients.
+constexpr size_t FixedPolled = 4;
 constexpr size_t MouseBatch = 64;
 constexpr size_t MouseLimit = 2048;
 constexpr uint32_t ControlAlt = FB_MOD_CONTROL | FB_MOD_ALT;
@@ -64,6 +85,7 @@ struct Options
     bool log = false;
     bool ctrl_alt_super = false;
     FeatherOS::UI::ThemeId theme = FeatherOS::UI::ThemeId::Dusk;
+    std::vector<std::string> starts;
 };
 
 bool ParseOptions(int argc, char** argv, Options* options)
@@ -82,6 +104,15 @@ bool ParseOptions(int argc, char** argv, Options* options)
         else if (strcmp(key, "--ctrl-alt-super") == 0)
         {
             options->ctrl_alt_super = true;
+        }
+        else if (strcmp(key, "--start") == 0)
+        {
+            if (i + 1 >= argc || argv[i + 1][0] == '\0')
+            {
+                return false;
+            }
+            options->starts.emplace_back(argv[i + 1]);
+            ++i;
         }
         else if (strcmp(key, "--theme") == 0)
         {
@@ -117,39 +148,55 @@ uint32_t MouseTime(const input_event& record)
     return static_cast<uint32_t>(milliseconds);
 }
 
-// There are no windows yet (B3): nothing takes input.
-class NoSurfaces final : public SeatHost
+struct Resources
 {
-public:
-    FeatherOS::Desktop::SurfaceId SurfaceAt(int32_t, int32_t) override
-    {
-        return 0;
-    }
-    bool SurfaceOrigin(FeatherOS::Desktop::SurfaceId, int32_t*, int32_t*) override
-    {
-        return false;
-    }
-    void PointerEnter(FeatherOS::Desktop::SurfaceId, int32_t, int32_t) override {}
-    void PointerLeave(FeatherOS::Desktop::SurfaceId) override {}
-    void PointerMotion(FeatherOS::Desktop::SurfaceId, int32_t, int32_t, uint32_t) override {}
-    void PointerButton(FeatherOS::Desktop::SurfaceId, uint32_t, bool, uint32_t, uint32_t) override
-    {
-    }
-    void PointerScroll(FeatherOS::Desktop::SurfaceId, int32_t, int32_t, uint32_t) override {}
-    void KeyEnter(FeatherOS::Desktop::SurfaceId, uint32_t) override {}
-    void KeyLeave(FeatherOS::Desktop::SurfaceId) override {}
-    void Key(FeatherOS::Desktop::SurfaceId, uint32_t, KeyKind, uint32_t, uint32_t) override {}
-    void Raise(FeatherOS::Desktop::SurfaceId) override {}
-    void MoveWindow(FeatherOS::Desktop::SurfaceId, int32_t, int32_t) override {}
-    void MoveWindowEnd(FeatherOS::Desktop::SurfaceId) override {}
+    size_t objects;
+    size_t descriptors;
+    uint64_t shared_kilobytes;
 };
 
-class Compositor
+// What a client that leaves must give back: its mappings in /proc/self/maps, the compositor's
+// open descriptors and the memory objects' pages in /proc/meminfo.
+Resources MeasureResources()
+{
+    Resources resources = {0, 0, FeatherOS::User::SharedKilobytes()};
+    std::string maps;
+    const int file = open("/proc/self/maps", O_RDONLY);
+    if (file >= 0)
+    {
+        char chunk[1024];
+        ssize_t count = 0;
+        while ((count = read(file, chunk, sizeof(chunk))) > 0)
+        {
+            maps.append(chunk, static_cast<size_t>(count));
+        }
+        close(file);
+    }
+    for (size_t at = maps.find(" object "); at != std::string::npos;
+         at = maps.find(" object ", at + 1))
+    {
+        ++resources.objects;
+    }
+    const long limit = sysconf(_SC_OPEN_MAX);
+    for (long descriptor = 0; descriptor < limit; ++descriptor)
+    {
+        if (fcntl(static_cast<int>(descriptor), F_GETFD) >= 0)
+        {
+            ++resources.descriptors;
+        }
+    }
+    return resources;
+}
+
+class Compositor final : private WindowObserver
 {
 public:
     explicit Compositor(const Options& options)
-        : m_options(options), m_seat(&m_host, options.ctrl_alt_super)
+        : m_options(options), m_server(&m_transport, &m_stage.GetScene()),
+          m_seat(m_server.Host(), options.ctrl_alt_super)
     {
+        m_transport.BindServer(&m_server);
+        m_server.SetObserver(this);
     }
     Compositor(const Compositor&) = delete;
     Compositor& operator=(const Compositor&) = delete;
@@ -158,21 +205,38 @@ public:
     int Run();
 
 private:
+    void WindowMapped(SurfaceId surface, int32_t x, int32_t y, uint32_t width,
+                      uint32_t height) override;
+    void WindowUnmapped(SurfaceId surface) override;
+
     bool Start();
+    void StartClients();
+    void ReapClients();
+    void FinishClients();
     void CloseMouse();
     bool DrainOutput();
     void DrainMouse();
     void Apply();
+    void Settle();
+    void ReadClients(int64_t now, const std::vector<SocketTransport::Entry>& clients,
+                     const std::vector<pollfd>& polled);
+    int32_t Timeout(int64_t now) const;
     void ApplyOutputEvent(const Event& event);
     void ApplyMouse(const input_event& record);
     void ReplayAbsolute(uint32_t time_ms);
     void Feed(int64_t now);
     void Frame();
+    bool SpendWindowLine(int64_t now);
     void ReportIdle(int64_t now);
+    void ReportResources(int64_t now);
+    void PrintResources();
 
+    // The order is the order of construction: the server works on the stage's scene and through
+    // the transport, and the seat calls into the server.
     Options m_options;
-    NoSurfaces m_host;
     Stage m_stage;
+    SocketTransport m_transport;
+    Server m_server;
     Seat m_seat;
     Output m_output;
     FeatherOS::Desktop::FrameClock m_clock;
@@ -181,6 +245,16 @@ private:
     int m_wake_writer = -1;
     uint64_t m_frames = 0;
     uint64_t m_frames_reported = 0;
+    size_t m_clients_reported = 0;
+    uint64_t m_gone_reported = 0;
+    size_t m_buffers_reported = 0;
+    // Two budgets, so that windows coming and going cannot use up the lines that report idle and
+    // resources, nor the other way round.
+    FeatherOS::Desktop::LogBudget m_window_lines;
+    FeatherOS::Desktop::LogBudget m_report_lines;
+    // When a report that found the budget spent can try again, -1 for none.
+    int64_t m_log_retry = -1;
+    std::vector<uint64_t> m_children;
     int m_present_failures = 0;
     bool m_quit = false;
     bool m_failed = false;
@@ -195,8 +269,15 @@ private:
 
 Compositor::~Compositor()
 {
+    // The name and the screen go first, so a compositor started right after this one ends finds
+    // both free; waiting for the clients comes last.
+    m_transport.CloseListener();
+    // The server's own destructor would report to an observer that is already half gone.
+    m_server.SetObserver(nullptr);
+    m_server.Shutdown();
     m_output.Close();
     CloseMouse();
+    FinishClients();
     if (m_wake_reader >= 0)
     {
         close(m_wake_reader);
@@ -233,6 +314,24 @@ bool Compositor::Start()
     sigaction(SIGTERM, &action, nullptr);
     sigaction(SIGINT, &action, nullptr);
 
+    // The name comes before the screen: a second compositor must fail without taking it.
+    const char* name = getenv("FEATHER_DISPLAY");
+    if (name == nullptr || name[0] == '\0')
+    {
+        name = FeatherOS::Desktop::Wire::DefaultDisplayName;
+    }
+    const SocketTransport::ListenResult listened = m_transport.Listen(name);
+    if (listened == SocketTransport::ListenResult::InUse)
+    {
+        puts("compositor: another compositor is running");
+        return false;
+    }
+    if (listened != SocketTransport::ListenResult::Ok)
+    {
+        printf("compositor: listen: %s\n", strerror(m_transport.Error()));
+        return false;
+    }
+
     const Status opened = m_output.Open();
     if (opened != Status::Ok)
     {
@@ -249,7 +348,7 @@ bool Compositor::Start()
         return false;
     }
     // Opened after the screen, so a failure here leaves nothing to undo but the pointer.
-    m_mouse = open("/dev/mouse", O_RDONLY | O_NONBLOCK);
+    m_mouse = open("/dev/mouse", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (m_mouse < 0)
     {
         printf("compositor: /dev/mouse: %s; no pointer\n", strerror(errno));
@@ -257,7 +356,88 @@ bool Compositor::Start()
     m_stage.SetOutput(m_output.Width(), m_output.Height());
     m_stage.SetTheme(m_options.theme, FeatherOS::UI::AccentId::Default);
     m_seat.SetOutput(m_output.Width(), m_output.Height());
+    m_server.SetOutput(m_output.Width(), m_output.Height());
+    m_server.SetTheme(static_cast<uint32_t>(m_options.theme),
+                      static_cast<uint32_t>(FeatherOS::UI::AccentId::Default), 0);
     return true;
+}
+
+void Compositor::StartClients()
+{
+    for (const std::string& command : m_options.starts)
+    {
+        const uint64_t child = FeatherOS::User::Spawn(command.c_str());
+        if (FeatherOS::User::IsSyscallError(child))
+        {
+            printf("compositor: cannot start \"%s\"\n", command.c_str());
+            continue;
+        }
+        m_children.push_back(child);
+    }
+}
+
+void Compositor::ReapClients()
+{
+    for (size_t index = m_children.size(); index > 0; --index)
+    {
+        int status = 0;
+        if (waitpid(static_cast<pid_t>(m_children[index - 1]), &status, WNOHANG) != 0)
+        {
+            m_children.erase(m_children.begin() + static_cast<std::ptrdiff_t>(index - 1));
+        }
+    }
+}
+
+// Their sockets are closed by now: the ones still running get a moment to leave, then are killed.
+void Compositor::FinishClients()
+{
+    constexpr int GraceMilliseconds = 1000;
+    constexpr int StepMilliseconds = 20;
+    for (int waited = 0; !m_children.empty() && waited < GraceMilliseconds;
+         waited += StepMilliseconds)
+    {
+        ReapClients();
+        if (!m_children.empty())
+        {
+            usleep(StepMilliseconds * 1000);
+        }
+    }
+    for (const uint64_t child : m_children)
+    {
+        kill(static_cast<pid_t>(child), SIGKILL);
+        int status = 0;
+        waitpid(static_cast<pid_t>(child), &status, 0);
+    }
+    m_children.clear();
+}
+
+void Compositor::WindowMapped(SurfaceId surface, int32_t x, int32_t y, uint32_t width,
+                              uint32_t height)
+{
+    if (!m_options.log)
+    {
+        return;
+    }
+    if (!SpendWindowLine(NowMilliseconds()))
+    {
+        return;
+    }
+    printf("compositor: window %u mapped %d %d %u %u\n", surface, x, y, width, height);
+    fflush(stdout);
+}
+
+void Compositor::WindowUnmapped(SurfaceId surface)
+{
+    if (!m_options.log)
+    {
+        return;
+    }
+    if (!SpendWindowLine(NowMilliseconds()))
+    {
+        return;
+    }
+    printf("compositor: window %u unmapped\n", surface);
+    fflush(stdout);
 }
 
 bool Compositor::DrainOutput()
@@ -406,7 +586,15 @@ void Compositor::Apply()
         {
             ApplyMouse(m_mouse_records[next_mouse++]);
         }
+        Settle();
     }
+}
+
+// What the server decided while the seat called it, or while a request changed the windows, is
+// told to the seat between two seat calls, never inside one.
+void Compositor::Settle()
+{
+    m_server.ApplySeatActions(&m_seat);
 }
 
 void Compositor::Feed(int64_t now)
@@ -422,6 +610,11 @@ void Compositor::Feed(int64_t now)
     {
         m_clock.PointerMoved(now);
     }
+    // A client that asked for a frame is answered by presenting one even when nothing changed.
+    if (m_server.NeedsFrame())
+    {
+        m_clock.Damaged(now);
+    }
 }
 
 void Compositor::Frame()
@@ -434,6 +627,7 @@ void Compositor::Frame()
     {
         m_present_failures = 0;
         ++m_frames;
+        m_server.Presented(static_cast<uint32_t>(now));
         return;
     }
     // The painted pixels are in the back buffer and Output keeps what was not presented; try
@@ -447,6 +641,23 @@ void Compositor::Frame()
     m_clock.Damaged(now);
 }
 
+// A window line that finds the budget spent is lost, and the next one that is printed says how
+// many were.
+bool Compositor::SpendWindowLine(int64_t now)
+{
+    if (!m_window_lines.Take(now))
+    {
+        m_window_lines.CountDropped();
+        return false;
+    }
+    const uint64_t dropped = m_window_lines.TakeDropped();
+    if (dropped != 0)
+    {
+        printf("compositor: %llu log lines dropped\n", static_cast<unsigned long long>(dropped));
+    }
+    return true;
+}
+
 void Compositor::ReportIdle(int64_t now)
 {
     if (!m_options.log || m_frames == m_frames_reported || !m_output.Shown() || m_output.Behind() ||
@@ -454,9 +665,84 @@ void Compositor::ReportIdle(int64_t now)
     {
         return;
     }
+    if (!m_report_lines.Take(now))
+    {
+        m_log_retry = m_report_lines.NextAt(now);
+        return;
+    }
     m_frames_reported = m_frames;
     printf("compositor: idle after %llu frames\n", static_cast<unsigned long long>(m_frames));
     fflush(stdout);
+}
+
+// After the idle line, so the last client's frame is on the screen and its process has had the
+// frame's time to finish exiting.
+void Compositor::ReportResources(int64_t now)
+{
+    if (!m_options.log ||
+        (m_server.ClientCount() == m_clients_reported &&
+         m_server.ClientsGone() == m_gone_reported &&
+         m_server.TotalBuffers() == m_buffers_reported) ||
+        m_stage.Pending())
+    {
+        return;
+    }
+    if (!m_report_lines.Take(now))
+    {
+        m_log_retry = m_report_lines.NextAt(now);
+        return;
+    }
+    PrintResources();
+}
+
+void Compositor::PrintResources()
+{
+    m_clients_reported = m_server.ClientCount();
+    m_gone_reported = m_server.ClientsGone();
+    m_buffers_reported = m_server.TotalBuffers();
+    const Resources resources = MeasureResources();
+    printf("compositor: resources clients %zu objects %zu fds %zu shared %llu gone %llu\n",
+           m_clients_reported, resources.objects, resources.descriptors,
+           static_cast<unsigned long long>(resources.shared_kilobytes),
+           static_cast<unsigned long long>(m_gone_reported));
+    fflush(stdout);
+}
+
+int32_t Compositor::Timeout(int64_t now) const
+{
+    int32_t timeout = m_clock.TimeoutMs(now);
+    const auto earlier = [&timeout, now](int64_t deadline)
+    {
+        if (deadline < 0)
+        {
+            return;
+        }
+        const int64_t wait = deadline > now ? deadline - now : 0;
+        const auto limited = static_cast<int32_t>(wait > INT32_MAX ? INT32_MAX : wait);
+        if (timeout < 0 || limited < timeout)
+        {
+            timeout = limited;
+        }
+    };
+    earlier(m_server.NextDeadline());
+    earlier(m_transport.ResumeAt(now));
+    earlier(m_log_retry);
+    return timeout;
+}
+
+// Each ready client in turn, at most MaxReadPerWake bytes of it (I5). A hang-up or an error is
+// read too: the read finds the end and the transport reports the client gone.
+void Compositor::ReadClients(int64_t now, const std::vector<SocketTransport::Entry>& clients,
+                             const std::vector<pollfd>& polled)
+{
+    for (size_t index = 0; index < clients.size(); ++index)
+    {
+        if ((polled[FixedPolled + index].revents & ~POLLOUT) != 0)
+        {
+            m_transport.ReadClient(clients[index].id, now);
+            Settle();
+        }
+    }
 }
 
 int Compositor::Run()
@@ -469,18 +755,40 @@ int Compositor::Run()
     {
         printf("compositor: ready %dx%d\n", m_output.Width(), m_output.Height());
         fflush(stdout);
+        PrintResources();
     }
+    StartClients();
+    std::vector<SocketTransport::Entry> clients;
+    std::vector<pollfd> descriptors;
     while (!m_quit && !m_failed && Terminated == 0)
     {
         const int64_t now = NowMilliseconds();
-        const int32_t timeout = m_clock.TimeoutMs(now);
+        if (!m_children.empty())
+        {
+            ReapClients();
+        }
+        m_log_retry = -1;
+        int32_t timeout = Timeout(now);
         if (timeout != 0)
         {
             ReportIdle(now);
+            ReportResources(now);
+            timeout = Timeout(now);
         }
-        pollfd descriptors[3] = {
-            {m_output.Descriptor(), POLLIN, 0}, {m_mouse, POLLIN, 0}, {m_wake_reader, POLLIN, 0}};
-        if (poll(descriptors, 3, timeout) < 0)
+        // POLLOUT only for a client with something queued, or poll would return at once for every
+        // writable socket.
+        m_transport.Clients(&clients);
+        descriptors.clear();
+        descriptors.push_back({m_output.Descriptor(), POLLIN, 0});
+        descriptors.push_back({m_mouse, POLLIN, 0});
+        descriptors.push_back({m_wake_reader, POLLIN, 0});
+        descriptors.push_back({m_transport.ListenerDescriptor(now), POLLIN, 0});
+        for (const SocketTransport::Entry& client : clients)
+        {
+            const short wanted = m_server.QueuedBytes(client.id) > 0 ? POLLIN | POLLOUT : POLLIN;
+            descriptors.push_back({client.descriptor, wanted, 0});
+        }
+        if (poll(descriptors.data(), descriptors.size(), timeout) < 0)
         {
             if (errno == EINTR)
             {
@@ -504,6 +812,13 @@ int Compositor::Run()
         {
             break;
         }
+        const int64_t woke = NowMilliseconds();
+        m_server.Tick(woke);
+        Settle();
+        if (descriptors[3].revents != 0)
+        {
+            m_transport.AcceptPending(woke);
+        }
         if (!DrainOutput())
         {
             return 1;
@@ -515,13 +830,19 @@ int Compositor::Run()
         if (read_events && m_output.LostEvents())
         {
             m_seat.LostInput(m_output_events.back().time_ms);
+            Settle();
         }
+        ReadClients(woke, clients, descriptors);
         const int64_t after = NowMilliseconds();
         Feed(after);
         if (!m_quit && m_output.Shown() && m_clock.Due(after))
         {
             Frame();
         }
+        m_server.Flush();
+        Settle();
+        // Flush may have ended clients, whose windows leave damage behind.
+        Feed(NowMilliseconds());
     }
     return m_failed ? 1 : 0;
 }

@@ -73,6 +73,9 @@ constexpr uint16_t UserMachine = ELF::MachineAArch64;
 #endif
 
 constinit Sync::SpinLock process_lock;
+// Set once by StopOtherProcesses. Spawn tests it in the hold of process_lock that publishes the
+// new record, so a record is either seen by the shutdown's scans or never made.
+bool shutting_down GUARDED_BY(process_lock) = false;
 
 struct ProcessRecord;
 
@@ -1183,6 +1186,8 @@ uint64_t SpawnSyscall(void* context, uint64_t command_line, uint64_t flags, uint
         return User::SyscallErrorBusy;
     case SpawnStatus::Loop:
         return User::SyscallErrorLoop;
+    case SpawnStatus::ShuttingDown:
+        return User::SyscallErrorShuttingDown;
     default:
         return User::SyscallErrorFailed;
     }
@@ -1341,29 +1346,6 @@ uint64_t ShrinkHeap(UserProgram& program, uint64_t decrement)
     FreeUnmappedFrames(program, frames, count);
     Memory::Deallocate(frames);
     return previous_break;
-}
-
-// A joined thread's stack, TLS area included, goes back; the next thread in the slot maps fresh
-// pages as it needs them.
-void ReleaseStackSlot(UserProgram& program, uint32_t slot)
-{
-    const uint64_t top = ThreadStacks::Top(program.layout.stack_top, UserStackRegionPages, slot);
-    const uint64_t bottom = top - (UserStackRegionPages - 1) * Memory::PageSize;
-    uint64_t frames[UserStackRegionPages];
-    size_t count = 0;
-    {
-        Sync::SpinLockGuard guard(program.memory_lock);
-        program.stack_slots &= ~(1U << slot);
-        for (uint64_t page = bottom; page < top; page += Memory::PageSize)
-        {
-            if (Memory::UnmapUserPage(program.address_space, page, &frames[count]))
-            {
-                ++count;
-                --program.mapped_page_count;
-            }
-        }
-    }
-    FreeUnmappedFrames(program, frames, count);
 }
 
 // A negative increment, as a two's-complement value, shrinks the heap.
@@ -2305,8 +2287,9 @@ uint64_t ThreadJoinSyscall(void* context, uint64_t thread_id, uint64_t value)
         return User::SyscallErrorInterrupted;
     }
     Scheduler::ReapTask(thread->task);
-    // While the slot is still taken, so no new thread maps pages in it meanwhile.
-    ReleaseStackSlot(process->program, static_cast<uint32_t>(thread - process->threads) + 1);
+    // The slot stays taken until the stack's pages are gone from every CPU.
+    Memory::ReleaseThreadStack(process->program,
+                               static_cast<uint32_t>(thread - process->threads) + 1);
     {
         Sync::SpinLockGuard guard(process_lock);
         thread->task = 0;
@@ -4243,6 +4226,15 @@ SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId p
     {
         return SpawnStatus::InvalidArguments;
     }
+    // Only a shortcut: it keeps a refused start off the disk. The test that counts is the one
+    // that publishes the record.
+    {
+        Sync::SpinLockGuard guard(process_lock);
+        if (shutting_down)
+        {
+            return SpawnStatus::ShuttingDown;
+        }
+    }
     const Memory::HeapObject<SpawnBuffers> buffers;
     if (!buffers)
     {
@@ -4321,6 +4313,11 @@ SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId p
     const ProcessRecord* inherited_from = nullptr;
     {
         Sync::SpinLockGuard guard(process_lock);
+        if (shutting_down)
+        {
+            Memory::Deallocate(process);
+            return SpawnStatus::ShuttingDown;
+        }
         ProcessRecord* parent_record = nullptr;
         for (ProcessRecord* candidate = process_list; candidate != nullptr;
              candidate = candidate->next)
@@ -4512,23 +4509,27 @@ bool HoldWhileStopped(UserExecutionContext* context)
 
 bool StopOtherProcesses(ProcessId caller)
 {
-    const auto others_running = [caller](bool request_kill)
+    // A record with no task yet is a Spawn in progress: it will have one, so it counts as running
+    // until it does and a later pass kills it.
+    const auto others_running = [caller](bool begin)
     {
         Sync::SpinLockGuard guard(process_lock);
+        if (begin)
+        {
+            shutting_down = true;
+        }
         const ProcessRecord* caller_record = FindProcessLocked(caller);
         bool running = false;
         for (ProcessRecord* candidate = process_list; candidate != nullptr;
              candidate = candidate->next)
         {
-            if (candidate->task == 0 || DescendsFromLocked(caller_record, candidate->id) ||
-                Scheduler::GetState(candidate->task) == Scheduler::TaskState::Complete)
+            if (DescendsFromLocked(caller_record, candidate->id) ||
+                (candidate->task != 0 &&
+                 Scheduler::GetState(candidate->task) == Scheduler::TaskState::Complete))
             {
                 continue;
             }
-            if (request_kill)
-            {
-                RequestKillLocked(candidate);
-            }
+            RequestKillLocked(candidate);
             running = true;
         }
         return running;
@@ -4537,11 +4538,11 @@ bool StopOtherProcesses(ProcessId caller)
     const uint64_t deadline = Time::TickCount() + 2 * static_cast<uint64_t>(Time::TicksPerSecond());
     while (Time::TickCount() < deadline)
     {
+        Scheduler::SleepUntil(Time::TickCount() + 1);
         if (!others_running(false))
         {
             return true;
         }
-        Scheduler::SleepUntil(Time::TickCount() + 1);
     }
     return !others_running(false);
 }

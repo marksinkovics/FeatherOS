@@ -697,6 +697,9 @@ constexpr uint64_t SyscallErrorNotMappable = UINT64_MAX - 53;
 // SendMessage with descriptors while MaximumInFlightDescriptors are already queued in the system
 // (as Linux's ETOOMANYREFS).
 constexpr uint64_t SyscallErrorTooManyReferences = UINT64_MAX - 54;
+// Spawn once a shutdown has begun (as Linux's ESHUTDOWN): no process starts again before the
+// machine stops.
+constexpr uint64_t SyscallErrorShuttingDown = UINT64_MAX - 55;
 
 constexpr bool IsSyscallError(uint64_t value)
 {

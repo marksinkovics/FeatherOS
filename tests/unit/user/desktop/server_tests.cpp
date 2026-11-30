@@ -1,0 +1,4416 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include "libc/include/featheros/input.h"
+#include "user/desktop/compositor/seat.h"
+#include "user/desktop/compositor/server.h"
+#include "user/desktop/scene/scene.h"
+#include "user/desktop/wire/decoder.h"
+#include "user/desktop/wire/encoder.h"
+#include "user/desktop/wire/messages.h"
+#include "user/graphics/surface.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <map>
+#include <memory>
+#include <random>
+#include <set>
+#include <string>
+#include <vector>
+
+using namespace FeatherOS::Desktop;
+namespace W = FeatherOS::Desktop::Wire;
+namespace G = FeatherOS::Graphics;
+
+namespace
+{
+
+using Bytes = std::vector<uint8_t>;
+using Msgs = std::vector<W::Message>;
+
+constexpr uint32_t Poison = 0x00DEAD99;
+constexpr int32_t OutputWidth = 640;
+constexpr int32_t OutputHeight = 480;
+
+// Stands in for the sockets and the memory objects: it counts every descriptor and mapping, and
+// poisons a mapping's memory when it is unmapped so a read through a stale pointer shows.
+class FakeTransport final : public Transport
+{
+public:
+    struct Object
+    {
+        uint64_t bytes;
+        bool memory;
+    };
+
+    struct Mapping
+    {
+        std::vector<uint32_t> storage;
+        uint64_t bytes = 0;
+        bool live = true;
+    };
+
+    std::map<int, Object> objects;
+    int next_descriptor = 100;
+    int double_closes = 0;
+    int closes = 0;
+    int unknown_maps = 0;
+    int bad_unmaps = 0;
+    int map_calls = 0;
+    int unmap_calls = 0;
+    std::vector<std::unique_ptr<Mapping>> mappings;
+    std::map<int, Mapping*> mapping_of; // live mappings, by the descriptor they came from
+    MapError forced = MapError::None;
+    uint64_t map_limit = UINT64_MAX;
+
+    // Runs right after an unmap poisoned the memory, to look for a node that still shows it (I2).
+    std::function<void()> after_unmap;
+
+    std::map<ClientId, Bytes> sent;
+    std::map<ClientId, size_t> capacity;
+    std::set<ClientId> failing;
+    std::vector<ClientId> disconnects;
+
+    int Open(uint64_t bytes, bool memory = true)
+    {
+        const int descriptor = next_descriptor++;
+        objects[descriptor] = Object{bytes, memory};
+        return descriptor;
+    }
+
+    uint64_t LiveBytes() const
+    {
+        uint64_t total = 0;
+        for (const auto& mapping : mappings)
+        {
+            total += mapping->live ? mapping->bytes : 0;
+        }
+        return total;
+    }
+
+    size_t LiveMappings() const
+    {
+        size_t count = 0;
+        for (const auto& mapping : mappings)
+        {
+            count += mapping->live ? 1 : 0;
+        }
+        return count;
+    }
+
+    // Frees what unmapping poisoned; called only when nothing can be reading it.
+    void Trim()
+    {
+        mappings.erase(std::remove_if(mappings.begin(), mappings.end(),
+                                      [](const std::unique_ptr<Mapping>& mapping)
+                                      { return !mapping->live; }),
+                       mappings.end());
+    }
+
+    size_t Disconnects(ClientId client) const
+    {
+        return static_cast<size_t>(std::count(disconnects.begin(), disconnects.end(), client));
+    }
+
+    int64_t Send(ClientId client, const uint8_t* bytes, size_t length) override
+    {
+        if (failing.count(client) != 0)
+        {
+            return -1;
+        }
+        size_t take = length;
+        const auto limit = capacity.find(client);
+        if (limit != capacity.end())
+        {
+            take = std::min(take, limit->second);
+            limit->second -= take;
+        }
+        Bytes& out = sent[client];
+        out.insert(out.end(), bytes, bytes + take);
+        return static_cast<int64_t>(take);
+    }
+
+    MapError Map(int descriptor, uint64_t bytes, uint32_t** pixels) override
+    {
+        ++map_calls;
+        const auto object = objects.find(descriptor);
+        if (object == objects.end())
+        {
+            ++unknown_maps;
+            return MapError::Invalid;
+        }
+        if (!object->second.memory || object->second.bytes < bytes)
+        {
+            return MapError::Invalid;
+        }
+        if (forced != MapError::None)
+        {
+            return forced;
+        }
+        if (LiveBytes() + bytes > map_limit)
+        {
+            return MapError::NoMemory;
+        }
+        auto mapping = std::make_unique<Mapping>();
+        mapping->storage.assign(std::max<size_t>(bytes / 4, 1), 0xFF102030U + descriptor);
+        mapping->bytes = bytes;
+        *pixels = mapping->storage.data();
+        mapping_of[descriptor] = mapping.get();
+        mappings.push_back(std::move(mapping));
+        return MapError::None;
+    }
+
+    void Unmap(uint32_t* pixels, uint64_t bytes) override
+    {
+        ++unmap_calls;
+        for (auto& mapping : mappings)
+        {
+            if (mapping->live && mapping->storage.data() == pixels)
+            {
+                if (mapping->bytes != bytes)
+                {
+                    ++bad_unmaps;
+                }
+                std::fill(mapping->storage.begin(), mapping->storage.end(), 0xFF000000U | Poison);
+                mapping->live = false;
+                for (auto at = mapping_of.begin(); at != mapping_of.end(); ++at)
+                {
+                    if (at->second == mapping.get())
+                    {
+                        mapping_of.erase(at);
+                        break;
+                    }
+                }
+                if (after_unmap)
+                {
+                    after_unmap();
+                }
+                return;
+            }
+        }
+        ++bad_unmaps;
+    }
+
+    void CloseDescriptor(int descriptor) override
+    {
+        ++closes;
+        if (objects.erase(descriptor) == 0)
+        {
+            ++double_closes;
+        }
+    }
+
+    void Disconnect(ClientId client) override
+    {
+        disconnects.push_back(client);
+    }
+};
+
+template <typename Body> Bytes Make(uint32_t object, const Body& body)
+{
+    Bytes out(W::MaxMessageSize);
+    const size_t size = W::Encode(object, body, out.data(), out.size());
+    REQUIRE(size != 0);
+    out.resize(size);
+    return out;
+}
+
+Bytes MakeBare(W::Opcode opcode, uint32_t object)
+{
+    Bytes out(W::MaxMessageSize);
+    const size_t size = W::EncodeBare(opcode, object, out.data(), out.size());
+    REQUIRE(size != 0);
+    out.resize(size);
+    return out;
+}
+
+Bytes Raw(uint16_t opcode, uint16_t size, uint32_t object, const Bytes& body = {})
+{
+    Bytes out(8 + body.size());
+    std::memcpy(out.data(), &opcode, 2);
+    std::memcpy(out.data() + 2, &size, 2);
+    std::memcpy(out.data() + 4, &object, 4);
+    std::copy(body.begin(), body.end(), out.begin() + 8);
+    return out;
+}
+
+// Like Make, but with no check of the object rule: what a hostile client may send.
+template <typename Body> Bytes Loose(uint32_t object, const Body& body)
+{
+    const auto* raw = reinterpret_cast<const uint8_t*>(&body);
+    return Raw(static_cast<uint16_t>(Body::Op), static_cast<uint16_t>(W::HeaderSize + sizeof(Body)),
+               object, Bytes(raw, raw + sizeof(Body)));
+}
+
+Bytes Cat(const std::vector<Bytes>& parts)
+{
+    Bytes out;
+    for (const Bytes& part : parts)
+    {
+        out.insert(out.end(), part.begin(), part.end());
+    }
+    return out;
+}
+
+struct Rig;
+bool CleanPicture(Rig& rig);
+
+struct Rig
+{
+    FakeTransport fake;
+    Scene scene;
+    Server server;
+    std::map<ClientId, size_t> seen;
+    int stale_reads = 0;
+    int unmaps_seen = 0;
+    int64_t now = 0;
+    std::function<void(const G::Surface&)> on_picture;
+
+    Rig() : server(&fake, &scene)
+    {
+        scene.SetOutput(OutputWidth, OutputHeight);
+        server.SetOutput(OutputWidth, OutputHeight);
+        server.SetTheme(3, 1, 0);
+    }
+
+    bool Accept(ClientId client)
+    {
+        return server.Accept(client, now);
+    }
+
+    // After every `every`th unmap, the whole scene is painted: a node that still showed the
+    // memory just unmapped would read poison.
+    void WatchUnmaps(int every)
+    {
+        fake.after_unmap = [this, every]
+        {
+            if (++unmaps_seen % every == 0 && !CleanPicture(*this))
+            {
+                ++stale_reads;
+            }
+        };
+    }
+
+    void Send(ClientId client, const Bytes& bytes, const std::vector<int>& descriptors = {},
+              bool truncated = false)
+    {
+        server.Receive(client, bytes.data(), bytes.size(), descriptors.data(), descriptors.size(),
+                       truncated, now);
+    }
+
+    template <typename Body>
+    void Req(ClientId client, uint32_t object, const Body& body,
+             const std::vector<int>& descriptors = {})
+    {
+        Send(client, Make(object, body), descriptors);
+    }
+
+    void Bare(ClientId client, W::Opcode opcode, uint32_t object)
+    {
+        Send(client, MakeBare(opcode, object));
+    }
+
+    void Hello(ClientId client)
+    {
+        W::Hello hello = {};
+        hello.magic = W::Magic;
+        hello.version = W::Version;
+        W::CopyString(hello.app_id, W::AppIdLength, "test");
+        Req(client, 0, hello);
+    }
+
+    void Connect(ClientId client)
+    {
+        REQUIRE(Accept(client));
+        Hello(client);
+        New(client);
+    }
+
+    void CreateSurface(ClientId client, uint32_t number)
+    {
+        Req(client, number, W::CreateSurface{W::RoleWindow});
+    }
+
+    int CreateBuffer(ClientId client, uint32_t number, uint32_t width, uint32_t height,
+                     uint32_t format = W::FormatXrgb)
+    {
+        const int descriptor = fake.Open(uint64_t{width} * height * 4);
+        Req(client, number, W::CreateBuffer{width, height, format}, {descriptor});
+        return descriptor;
+    }
+
+    void Attach(ClientId client, uint32_t surface, uint32_t buffer)
+    {
+        Req(client, surface, W::Attach{buffer});
+    }
+
+    void Damage(ClientId client, uint32_t surface, int32_t x, int32_t y, int32_t width,
+                int32_t height)
+    {
+        Req(client, surface, W::Damage{x, y, width, height});
+    }
+
+    void Commit(ClientId client, uint32_t surface, uint32_t serial = 1)
+    {
+        Req(client, surface, W::Commit{serial});
+    }
+
+    void Window(ClientId client, uint32_t surface, uint32_t buffer, uint32_t width,
+                uint32_t height, uint32_t format = W::FormatXrgb)
+    {
+        CreateSurface(client, surface);
+        CreateBuffer(client, buffer, width, height, format);
+        Attach(client, surface, buffer);
+        Commit(client, surface);
+    }
+
+    Msgs Decode(ClientId client)
+    {
+        W::Decoder decoder(W::Direction::Events);
+        const Bytes& bytes = fake.sent[client];
+        Msgs messages;
+        size_t offset = 0;
+        while (offset < bytes.size())
+        {
+            offset += decoder.Feed(bytes.data() + offset, bytes.size() - offset);
+            for (;;)
+            {
+                W::Message message;
+                const W::DecodeStatus status = decoder.Next(&message);
+                if (status == W::DecodeStatus::Bad)
+                {
+                    FAIL("the server sent a message its own decoder refuses");
+                }
+                if (status == W::DecodeStatus::Need)
+                {
+                    break;
+                }
+                messages.push_back(message);
+            }
+        }
+        return messages;
+    }
+
+    // What the client received since the last call, after the queue was flushed.
+    Msgs New(ClientId client)
+    {
+        server.Flush();
+        const Msgs all = Decode(client);
+        Msgs fresh(all.begin() + static_cast<std::ptrdiff_t>(std::min(seen[client], all.size())),
+                   all.end());
+        seen[client] = all.size();
+        return fresh;
+    }
+
+    SurfaceId Id(ClientId client, uint32_t surface)
+    {
+        return server.FindSurface(client, surface);
+    }
+};
+
+size_t Count(const Msgs& messages, W::Opcode opcode, uint32_t object = UINT32_MAX)
+{
+    size_t count = 0;
+    for (const W::Message& message : messages)
+    {
+        count += message.opcode == opcode && (object == UINT32_MAX || message.object == object);
+    }
+    return count;
+}
+
+std::vector<uint32_t> Objects(const Msgs& messages, W::Opcode opcode)
+{
+    std::vector<uint32_t> objects;
+    for (const W::Message& message : messages)
+    {
+        if (message.opcode == opcode)
+        {
+            objects.push_back(message.object);
+        }
+    }
+    return objects;
+}
+
+// Nothing of a mapped window reads memory that was unmapped.
+bool CleanPicture(Rig& rig)
+{
+    G::Surface target(OutputWidth, OutputHeight);
+    rig.scene.SetOutput(OutputWidth, OutputHeight);
+    rig.scene.Paint(&target);
+    if (rig.on_picture)
+    {
+        rig.on_picture(target);
+    }
+    const uint32_t* pixels = target.Pixels();
+    for (size_t index = 0; index < size_t{OutputWidth} * OutputHeight; ++index)
+    {
+        if ((pixels[index] & 0x00FFFFFFU) == Poison)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The Error is the client's last message, the client is gone and nothing of it is left (I2, I3,
+// I7): a disconnect, no state, and (with one client) no mapping, descriptor or node.
+void ExpectDisconnected(Rig& rig, ClientId client, W::ErrorCode code)
+{
+    const Msgs events = rig.New(client);
+    REQUIRE(!events.empty());
+    CHECK(events.back().opcode == W::Opcode::Error);
+    CHECK(events.back().body.error.code == static_cast<uint32_t>(code));
+    CHECK(Count(events, W::Opcode::Error) == 1);
+    CHECK(!rig.server.HasClient(client));
+    CHECK(rig.fake.Disconnects(client) == 1);
+    CHECK(rig.server.SurfaceCount(client) == 0);
+    CHECK(rig.server.BufferCount(client) == 0);
+    CHECK(rig.server.MappedBytes(client) == 0);
+}
+
+void ExpectNothingLeft(Rig& rig)
+{
+    CHECK(rig.server.ClientCount() == 0);
+    CHECK(rig.server.TotalBuffers() == 0);
+    CHECK(rig.fake.objects.empty());
+    CHECK(rig.fake.LiveMappings() == 0);
+    CHECK(rig.fake.double_closes == 0);
+    CHECK(rig.fake.bad_unmaps == 0);
+    CHECK(rig.fake.unknown_maps == 0);
+    CHECK(rig.stale_reads == 0);
+    CHECK(rig.scene.NodeAt(100, 100) == 0);
+    CHECK(rig.scene.NodeAt(320, 240) == 0);
+    CHECK(CleanPicture(rig));
+}
+
+constexpr uint32_t A = 1;
+constexpr uint32_t B = 2;
+
+} // namespace
+
+// ----------------------------------------------------------------------------------------------
+// T7: the state rules of 1.4
+
+TEST_CASE("server sends the welcome, the output and the theme after a good hello", "[server]")
+{
+    Rig rig;
+    REQUIRE(rig.Accept(A));
+    CHECK(!rig.server.Greeted(A));
+    rig.Hello(A);
+    const Msgs events = rig.New(A);
+    REQUIRE(events.size() == 3);
+    CHECK(events[0].opcode == W::Opcode::Welcome);
+    CHECK(events[0].body.welcome.version == W::Version);
+    CHECK(events[0].body.welcome.max_surfaces == 8);
+    CHECK(events[0].body.welcome.max_buffers == 16);
+    CHECK(events[0].body.welcome.max_buffer_side == 4096);
+    CHECK(events[0].body.welcome.max_buffer_pixels == 16U * 1024 * 1024);
+    CHECK(events[0].body.welcome.max_mapped_bytes == 64U * 1024 * 1024);
+    CHECK(events[0].body.welcome.max_damage == 32);
+    CHECK(events[1].opcode == W::Opcode::Output);
+    CHECK(events[1].body.output.width == 640);
+    CHECK(events[1].body.output.height == 480);
+    CHECK(events[1].body.output.scale == 1000);
+    CHECK(events[2].opcode == W::Opcode::Theme);
+    CHECK(events[2].body.theme.theme == 3);
+    CHECK(events[2].body.theme.accent == 1);
+    CHECK(rig.server.Greeted(A));
+}
+
+TEST_CASE("server tells greeted clients, and only them, when the output or the theme changes",
+          "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    REQUIRE(rig.Accept(B));
+    rig.server.SetOutput(800, 600);
+    rig.server.SetTheme(5, 2, W::ThemeFlagReduceMotion);
+    const Msgs a = rig.New(A);
+    REQUIRE(a.size() == 2);
+    CHECK(a[0].opcode == W::Opcode::Output);
+    CHECK(a[0].body.output.width == 800);
+    CHECK(a[0].body.output.height == 600);
+    CHECK(a[1].opcode == W::Opcode::Theme);
+    CHECK(a[1].body.theme.flags == W::ThemeFlagReduceMotion);
+    CHECK(rig.New(B).empty());
+    rig.Hello(B);
+    const Msgs b = rig.New(B);
+    REQUIRE(b.size() == 3);
+    CHECK(b[1].body.output.width == 800);
+    CHECK(b[2].body.theme.theme == 5);
+}
+
+TEST_CASE("server creates a surface with Configure serial 1 and size 0x0", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.CreateSurface(A, 7);
+    const Msgs events = rig.New(A);
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].opcode == W::Opcode::Configure);
+    CHECK(events[0].object == 7);
+    CHECK(events[0].body.configure.serial == 1);
+    CHECK(events[0].body.configure.width == 0);
+    CHECK(events[0].body.configure.height == 0);
+    CHECK(events[0].body.configure.state == 0);
+    const SurfaceId surface = rig.Id(A, 7);
+    REQUIRE(surface != 0);
+    CHECK(rig.server.SurfaceExists(surface));
+    CHECK(!rig.server.IsMapped(surface));
+    CHECK(rig.server.ConfigureSerial(surface) == 1);
+    CHECK(rig.server.SurfaceAt(100, 100) == 0);
+}
+
+TEST_CASE("server keeps attach, damage, opaque and frame pending until the commit", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    G::Surface target(OutputWidth, OutputHeight);
+    rig.scene.Paint(&target);
+    rig.CreateSurface(A, 1);
+    rig.CreateBuffer(A, 1, 64, 48, W::FormatPremultipliedArgb);
+    rig.Attach(A, 1, 1);
+    rig.Damage(A, 1, 0, 0, 10, 10);
+    rig.Req(A, 1, W::SetOpaque{0, 0, 32, 32});
+    rig.Bare(A, W::Opcode::RequestFrame, 1);
+    const SurfaceId surface = rig.Id(A, 1);
+    CHECK(rig.server.HasPendingAttach(surface));
+    CHECK(rig.server.PendingBuffer(surface) == 1);
+    CHECK(rig.server.CurrentBuffer(surface) == 0);
+    CHECK(!rig.server.IsMapped(surface));
+    CHECK(rig.scene.Damaged().Empty());
+    CHECK(rig.server.SurfaceAt(70, 70) == 0);
+    CHECK(!rig.server.FramePending(surface));
+    CHECK(!rig.server.NeedsFrame());
+
+    rig.Commit(A, 1);
+    CHECK(!rig.server.HasPendingAttach(surface));
+    CHECK(rig.server.CurrentBuffer(surface) == 1);
+    CHECK(rig.server.IsMapped(surface));
+    CHECK(rig.server.SurfaceAt(70, 70) == surface);
+    CHECK(!rig.scene.Damaged().Empty());
+    CHECK(rig.server.FramePending(surface));
+    CHECK(rig.server.NeedsFrame());
+}
+
+TEST_CASE("server applies title, size limits and pointer shape at once", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.CreateSurface(A, 1);
+    const SurfaceId surface = rig.Id(A, 1);
+    CHECK(std::string(rig.server.TitleOf(surface)).empty());
+    CHECK(rig.server.PointerShapeOf(surface) == static_cast<uint32_t>(W::PointerShape::Arrow));
+
+    W::SetTitle title = {};
+    W::CopyString(title.title, W::TitleLength, "h\xC3\xA9llo");
+    rig.Req(A, 1, title);
+    CHECK(std::string(rig.server.TitleOf(surface)) == "h\xC3\xA9llo");
+    // A full-length title keeps its terminator.
+    W::SetTitle long_title = {};
+    std::memset(long_title.title, 'x', W::TitleLength - 1);
+    rig.Req(A, 1, long_title);
+    CHECK(std::strlen(rig.server.TitleOf(surface)) == W::TitleLength - 1);
+
+    rig.Req(A, 1, W::SetSizeLimits{10, 20, 0, 0xFFFFFFFFU});
+    uint32_t limits[4];
+    rig.server.SizeLimitsOf(surface, limits);
+    CHECK(limits[0] == 10);
+    CHECK(limits[1] == 20);
+    CHECK(limits[2] == 0);
+    CHECK(limits[3] == 4096);
+
+    rig.Req(A, 1, W::SetPointer{static_cast<uint32_t>(W::PointerShape::Text)});
+    CHECK(rig.server.PointerShapeOf(surface) == static_cast<uint32_t>(W::PointerShape::Text));
+    CHECK(rig.server.HasClient(A));
+}
+
+TEST_CASE("server places windows at 64 plus 32 for each one mapped", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 80);
+    rig.Window(A, 2, 2, 100, 80);
+    int32_t x = 0;
+    int32_t y = 0;
+    REQUIRE(rig.server.SurfaceOrigin(rig.Id(A, 1), &x, &y));
+    CHECK(x == 64);
+    CHECK(y == 64);
+    REQUIRE(rig.server.SurfaceOrigin(rig.Id(A, 2), &x, &y));
+    CHECK(x == 96);
+    CHECK(y == 96);
+    // The newer one is on top where they overlap.
+    CHECK(rig.server.SurfaceAt(100, 100) == rig.Id(A, 2));
+    CHECK(rig.server.SurfaceAt(70, 70) == rig.Id(A, 1));
+    CHECK(rig.server.TopSurface() == rig.Id(A, 2));
+}
+
+TEST_CASE("server wraps the placement after eight windows", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Connect(B);
+    for (uint32_t index = 1; index <= 8; ++index)
+    {
+        rig.Window(index % 2 == 0 ? A : B, index, index, 20, 20);
+    }
+    rig.Window(A, 20, 20, 20, 20);
+    int32_t x = 0;
+    int32_t y = 0;
+    REQUIRE(rig.server.SurfaceOrigin(rig.Id(A, 20), &x, &y));
+    CHECK(x == 64);
+    CHECK(y == 64);
+}
+
+TEST_CASE("server shows the window's pixels and treats the size as the buffer's", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 50, 30);
+    G::Surface target(OutputWidth, OutputHeight);
+    rig.scene.Paint(&target);
+    CHECK((target.PixelAt(64, 64) & 0xFFFFFF) == (0xFF102030U + 100 & 0xFFFFFF));
+    CHECK((target.PixelAt(64 + 49, 64 + 29) & 0xFFFFFF) == (0xFF102030U + 100 & 0xFFFFFF));
+    CHECK(rig.server.SurfaceAt(64 + 49, 64 + 29) == rig.Id(A, 1));
+    CHECK(rig.server.SurfaceAt(64 + 50, 64) == 0);
+    CHECK(rig.server.SurfaceAt(64, 64 + 30) == 0);
+    // A different size than the Configure's (0x0, "the client's choice") is allowed, with no
+    // scaling; a bigger buffer on the next commit is shown as it is.
+    rig.CreateBuffer(A, 2, 120, 90);
+    rig.Attach(A, 1, 2);
+    rig.Commit(A, 1);
+    CHECK(rig.server.SurfaceAt(64 + 119, 64 + 89) == rig.Id(A, 1));
+    CHECK(rig.server.SurfaceAt(64 + 120, 64) == 0);
+}
+
+TEST_CASE("server releases the old buffer at the commit that replaces it, not at the attach",
+          "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.CreateBuffer(A, 2, 40, 40);
+    rig.New(A);
+    rig.Attach(A, 1, 2);
+    CHECK(Count(rig.New(A), W::Opcode::Release) == 0);
+    rig.Damage(A, 1, 0, 0, 40, 40);
+    CHECK(Count(rig.New(A), W::Opcode::Release) == 0);
+    rig.Commit(A, 1);
+    const Msgs events = rig.New(A);
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].opcode == W::Opcode::Release);
+    CHECK(events[0].object == 1);
+    CHECK(rig.server.CurrentBuffer(rig.Id(A, 1)) == 2);
+    // Neither the current buffer nor the released one is sent again by later commits.
+    rig.Commit(A, 1);
+    CHECK(rig.New(A).empty());
+}
+
+TEST_CASE("server re-attaching the current buffer gives no release", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.New(A);
+    rig.Attach(A, 1, 1);
+    rig.Damage(A, 1, 0, 0, 10, 10);
+    rig.Commit(A, 1);
+    CHECK(rig.New(A).empty());
+    CHECK(rig.server.CurrentBuffer(rig.Id(A, 1)) == 1);
+    CHECK(rig.fake.map_calls == 1);
+    // Attach another, then the current one again before the commit: the other one is released
+    // (its attach never took effect) and the current one is not.
+    rig.CreateBuffer(A, 2, 40, 40);
+    rig.New(A);
+    rig.Attach(A, 1, 2);
+    rig.Attach(A, 1, 1);
+    const Msgs events = rig.New(A);
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].opcode == W::Opcode::Release);
+    CHECK(events[0].object == 2);
+    rig.Commit(A, 1);
+    CHECK(rig.New(A).empty());
+    CHECK(rig.server.CurrentBuffer(rig.Id(A, 1)) == 1);
+}
+
+TEST_CASE("server never releases the current buffer, also when its re-attach is replaced",
+          "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.CreateBuffer(A, 2, 40, 40);
+    rig.New(A);
+    rig.Attach(A, 1, 1);
+    rig.Attach(A, 1, 2);
+    CHECK(rig.New(A).empty());
+    // Buffer 2 was pending and is dropped for attach 0: released, the current one is not.
+    rig.Attach(A, 1, 0);
+    const Msgs dropped = rig.New(A);
+    REQUIRE(dropped.size() == 1);
+    CHECK(dropped[0].object == 2);
+    rig.Attach(A, 1, 1);
+    rig.Attach(A, 1, 0);
+    CHECK(rig.New(A).empty());
+    rig.Attach(A, 1, 2);
+    CHECK(rig.New(A).empty());
+    rig.Commit(A, 1);
+    const Msgs events = rig.New(A);
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].opcode == W::Opcode::Release);
+    CHECK(events[0].object == 1);
+}
+
+TEST_CASE("server attaching a buffer another surface holds is an error", "[server]")
+{
+    SECTION("current on another surface")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.CreateSurface(A, 2);
+        rig.Attach(A, 2, 1);
+        ExpectDisconnected(rig, A, W::ErrorCode::BadObject);
+        ExpectNothingLeft(rig);
+    }
+    SECTION("pending on another surface")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.CreateSurface(A, 1);
+        rig.CreateSurface(A, 2);
+        rig.CreateBuffer(A, 1, 40, 40);
+        rig.Attach(A, 1, 1);
+        rig.Attach(A, 2, 1);
+        ExpectDisconnected(rig, A, W::ErrorCode::BadObject);
+        ExpectNothingLeft(rig);
+    }
+    SECTION("free again after its surface replaced it")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.CreateBuffer(A, 2, 40, 40);
+        rig.Attach(A, 1, 2);
+        rig.Commit(A, 1);
+        rig.CreateSurface(A, 2);
+        rig.Attach(A, 2, 1);
+        rig.Commit(A, 2);
+        CHECK(rig.server.HasClient(A));
+        CHECK(rig.server.CurrentBuffer(rig.Id(A, 2)) == 1);
+    }
+}
+
+TEST_CASE("server releases a pending attach that a later attach replaces", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.CreateBuffer(A, 2, 40, 40);
+    rig.CreateBuffer(A, 3, 40, 40);
+    rig.New(A);
+    rig.Attach(A, 1, 2);
+    CHECK(rig.New(A).empty());
+    rig.Attach(A, 1, 3);
+    const Msgs events = rig.New(A);
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].opcode == W::Opcode::Release);
+    CHECK(events[0].object == 2);
+    rig.Commit(A, 1);
+    const Msgs after = rig.New(A);
+    REQUIRE(after.size() == 1);
+    CHECK(after[0].object == 1);
+    CHECK(rig.server.CurrentBuffer(rig.Id(A, 1)) == 3);
+    // Buffer 2 is free again and can be attached.
+    rig.Attach(A, 1, 2);
+    CHECK(rig.server.HasClient(A));
+}
+
+TEST_CASE("server attach 0 and commit unmaps the window and releases its buffer", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.New(A);
+    const SurfaceId surface = rig.Id(A, 1);
+    REQUIRE(rig.server.IsMapped(surface));
+    rig.Attach(A, 1, 0);
+    CHECK(rig.server.IsMapped(surface));
+    CHECK(rig.New(A).empty());
+    rig.Commit(A, 1);
+    const Msgs events = rig.New(A);
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].opcode == W::Opcode::Release);
+    CHECK(events[0].object == 1);
+    CHECK(!rig.server.IsMapped(surface));
+    CHECK(rig.server.CurrentBuffer(surface) == 0);
+    CHECK(rig.server.SurfaceAt(70, 70) == 0);
+    CHECK(rig.server.TopSurface() == 0);
+    CHECK(CleanPicture(rig));
+    // The buffer is still the client's, and a window can come back: placed anew.
+    rig.Attach(A, 1, 1);
+    rig.Commit(A, 1);
+    CHECK(rig.server.IsMapped(surface));
+    CHECK(rig.New(A).empty());
+}
+
+TEST_CASE("server keeps a destroyed buffer mapped while it is current, without a release",
+          "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.CreateBuffer(A, 2, 40, 40);
+    rig.New(A);
+    rig.Bare(A, W::Opcode::DestroyBuffer, 1);
+    CHECK(rig.server.HasClient(A));
+    CHECK(rig.server.BufferCount(A) == 2);
+    CHECK(rig.server.MappedBytes(A) == 2 * 40 * 40 * 4);
+    CHECK(rig.fake.LiveMappings() == 2);
+    CHECK(rig.fake.unmap_calls == 0);
+    CHECK(CleanPicture(rig));
+    // Its number is free again while it lives on.
+    rig.CreateBuffer(A, 1, 8, 8);
+    CHECK(rig.server.HasClient(A));
+    CHECK(rig.server.BufferCount(A) == 3);
+    rig.Attach(A, 1, 2);
+    rig.Commit(A, 1);
+    // No Release for a buffer the client destroyed, and the mapping goes at the commit.
+    CHECK(Count(rig.New(A), W::Opcode::Release) == 0);
+    CHECK(rig.server.BufferCount(A) == 2);
+    CHECK(rig.fake.unmap_calls == 1);
+    CHECK(rig.fake.LiveMappings() == 2);
+    CHECK(CleanPicture(rig));
+}
+
+TEST_CASE("server keeps a destroyed buffer mapped until its surface ends", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.Bare(A, W::Opcode::DestroyBuffer, 1);
+    CHECK(rig.fake.LiveMappings() == 1);
+    rig.Bare(A, W::Opcode::DestroySurface, 1);
+    CHECK(rig.fake.LiveMappings() == 0);
+    CHECK(rig.server.BufferCount(A) == 0);
+    CHECK(rig.server.MappedBytes(A) == 0);
+    CHECK(CleanPicture(rig));
+}
+
+TEST_CASE("server frees an unused buffer at once and one on a destroyed pending attach later",
+          "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.CreateSurface(A, 1);
+    rig.CreateBuffer(A, 1, 40, 40);
+    rig.Bare(A, W::Opcode::DestroyBuffer, 1);
+    CHECK(rig.fake.LiveMappings() == 0);
+    CHECK(rig.server.BufferCount(A) == 0);
+
+    rig.CreateBuffer(A, 1, 40, 40);
+    rig.Attach(A, 1, 1);
+    rig.Bare(A, W::Opcode::DestroyBuffer, 1);
+    CHECK(rig.fake.LiveMappings() == 1);
+    // Attach then destroy before the commit: the commit still shows it, and nothing leaks.
+    rig.Commit(A, 1);
+    CHECK(rig.server.IsMapped(rig.Id(A, 1)));
+    CHECK(rig.New(A).size() == 1);
+    rig.Attach(A, 1, 0);
+    rig.Commit(A, 1);
+    CHECK(rig.fake.LiveMappings() == 0);
+    CHECK(Count(rig.New(A), W::Opcode::Release) == 0);
+    CHECK(CleanPicture(rig));
+}
+
+TEST_CASE("server destroying a surface with a pending attach frees both buffers", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.CreateBuffer(A, 2, 40, 40);
+    rig.Attach(A, 1, 2);
+    rig.Bare(A, W::Opcode::DestroySurface, 1);
+    CHECK(rig.server.SurfaceCount(A) == 0);
+    CHECK(rig.server.BufferCount(A) == 2);
+    CHECK(rig.fake.LiveMappings() == 2);
+    // Both are free for a new surface, and the old node is gone.
+    CHECK(rig.server.SurfaceAt(70, 70) == 0);
+    rig.CreateSurface(A, 1);
+    rig.Attach(A, 1, 1);
+    rig.Commit(A, 1);
+    CHECK(rig.server.HasClient(A));
+    CHECK(CleanPicture(rig));
+}
+
+TEST_CASE("server serial rules: old accepted, a serial never sent is an error", "[server]")
+{
+    SECTION("the sent serial and an older one")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.CreateSurface(A, 1);
+        rig.Commit(A, 1, 1);
+        rig.Commit(A, 1, 0);
+        CHECK(rig.server.HasClient(A));
+    }
+    SECTION("a serial never sent")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.CreateSurface(A, 1);
+        rig.Commit(A, 1, 2);
+        ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
+    }
+    SECTION("a huge serial")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.CreateSurface(A, 1);
+        rig.Commit(A, 1, 0xFFFFFFFFU);
+        ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
+    }
+}
+
+TEST_CASE("server clips damage to the buffer and ignores what is left of nothing", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 100);
+    G::Surface target(OutputWidth, OutputHeight);
+    rig.scene.Paint(&target);
+    REQUIRE(rig.scene.Damaged().Empty());
+
+    // Empty, negative, and outside: nothing is damaged.
+    rig.Damage(A, 1, 10, 10, 0, 5);
+    rig.Damage(A, 1, 10, 10, -5, 5);
+    rig.Damage(A, 1, 10, 10, 5, -5);
+    rig.Damage(A, 1, -50, -50, 50, 50);
+    rig.Damage(A, 1, 100, 0, 10, 10);
+    rig.Damage(A, 1, 0, 100, 10, 10);
+    rig.Damage(A, 1, INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX);
+    rig.Damage(A, 1, INT32_MIN, INT32_MIN, INT32_MAX, INT32_MAX);
+    rig.Commit(A, 1);
+    CHECK(rig.scene.Damaged().Empty());
+
+    // Partly outside: the part inside, in the screen's coordinates.
+    rig.Damage(A, 1, -10, 90, 30, 30);
+    rig.Commit(A, 1);
+    G::Region expected(G::Rectangle{64, 64 + 90, 20, 10});
+    CHECK(rig.scene.Damaged() == expected);
+    rig.scene.Paint(&target);
+
+    // A whole-int32 rectangle covers the buffer, not more.
+    rig.Damage(A, 1, INT32_MIN, INT32_MIN, INT32_MAX, INT32_MAX);
+    rig.Damage(A, 1, -1, -1, INT32_MAX, INT32_MAX);
+    rig.Commit(A, 1);
+    CHECK(rig.scene.Damaged() == G::Region(G::Rectangle{64, 64, 100, 100}));
+    CHECK(rig.server.HasClient(A));
+}
+
+TEST_CASE("server more than 32 damage rectangles in one commit become the whole surface",
+          "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 100);
+    G::Surface target(OutputWidth, OutputHeight);
+    rig.scene.Paint(&target);
+
+    for (int count = 0; count < 32; ++count)
+    {
+        rig.Damage(A, 1, 0, 0, 1, 1);
+    }
+    rig.Commit(A, 1);
+    CHECK(rig.scene.Damaged() == G::Region(G::Rectangle{64, 64, 1, 1}));
+    rig.scene.Paint(&target);
+
+    for (int count = 0; count < 33; ++count)
+    {
+        rig.Damage(A, 1, 0, 0, 1, 1);
+    }
+    rig.Commit(A, 1);
+    CHECK(rig.scene.Damaged() == G::Region(G::Rectangle{64, 64, 100, 100}));
+    rig.scene.Paint(&target);
+
+    // The count starts again after each commit.
+    rig.Damage(A, 1, 5, 5, 1, 1);
+    rig.Commit(A, 1);
+    CHECK(rig.scene.Damaged() == G::Region(G::Rectangle{69, 69, 1, 1}));
+}
+
+TEST_CASE("server damages the old and the new area when the buffer's size changes", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 60);
+    G::Surface target(OutputWidth, OutputHeight);
+    rig.scene.Paint(&target);
+    rig.CreateBuffer(A, 2, 40, 120);
+    rig.Attach(A, 1, 2);
+    rig.Commit(A, 1);
+    G::Region expected(G::Rectangle{64, 64, 100, 60});
+    expected.Add(G::Rectangle{64, 64, 40, 120});
+    CHECK(rig.scene.Damaged() == expected);
+}
+
+TEST_CASE("server takes an opaque area whatever the buffer and uses it only for ARGB", "[server]")
+{
+    SECTION("an xrgb buffer ignores a claim, in either order with the attach")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 40, 40);
+        G::Surface target(OutputWidth, OutputHeight);
+        rig.scene.Paint(&target);
+        rig.Req(A, 1, W::SetOpaque{0, 0, 10, 10});
+        rig.Commit(A, 1);
+        CHECK(rig.server.HasClient(A));
+        CHECK(rig.scene.Damaged().Empty());
+        rig.CreateSurface(A, 2);
+        rig.CreateBuffer(A, 2, 40, 40);
+        rig.Req(A, 2, W::SetOpaque{0, 0, 10, 10});
+        rig.Attach(A, 2, 2);
+        rig.Req(A, 2, W::SetOpaque{0, 0, 10, 10});
+        rig.Commit(A, 2);
+        CHECK(rig.server.HasClient(A));
+    }
+    SECTION("clearing, empty and negative areas are fine")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.Req(A, 1, W::SetOpaque{0, 0, 0, 0});
+        rig.Req(A, 1, W::SetOpaque{5, 5, -3, 10});
+        rig.Commit(A, 1);
+        CHECK(rig.server.HasClient(A));
+    }
+    SECTION("a claim made before an ARGB buffer comes counts at its commit")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.CreateBuffer(A, 2, 40, 40, W::FormatPremultipliedArgb);
+        rig.Req(A, 1, W::SetOpaque{0, 0, 20, 20});
+        rig.Attach(A, 1, 2);
+        G::Surface target(OutputWidth, OutputHeight);
+        rig.scene.Paint(&target);
+        // Pending: nothing of the claim shows before the commit.
+        CHECK(rig.scene.Damaged().Empty());
+        rig.Commit(A, 1);
+        CHECK(rig.server.HasClient(A));
+        rig.scene.Paint(&target);
+        // Opaque claimed: the covered pixels are painted from the buffer, not blended over the
+        // desk, so the top-left pixel is the buffer's own.
+        CHECK((target.PixelAt(64, 64) & 0xFFFFFF) == (0xFF102030U + 101 & 0xFFFFFF));
+    }
+    SECTION("argb takes it, clipped to the buffer, and the claim shows in the picture")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.CreateSurface(A, 1);
+        const int descriptor = rig.CreateBuffer(A, 1, 40, 40, W::FormatPremultipliedArgb);
+        rig.Attach(A, 1, 1);
+        rig.Req(A, 1, W::SetOpaque{-10, -10, INT32_MAX, INT32_MAX});
+        rig.Commit(A, 1);
+        CHECK(rig.server.HasClient(A));
+        G::Surface target(OutputWidth, OutputHeight);
+        rig.scene.Paint(&target);
+        CHECK((target.PixelAt(64, 64) & 0xFFFFFF) == (0xFF102030U + descriptor & 0xFFFFFF));
+        rig.Req(A, 1, W::SetOpaque{0, 0, 0, 0});
+        rig.Commit(A, 1);
+        CHECK(rig.server.HasClient(A));
+    }
+}
+
+TEST_CASE("server sends Frame once, after a presented frame that shows the surface", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.New(A);
+    SECTION("only what asked, once")
+    {
+        rig.server.Presented(1234);
+        CHECK(rig.New(A).empty());
+        rig.Bare(A, W::Opcode::RequestFrame, 1);
+        rig.server.Presented(1250);
+        CHECK(rig.New(A).empty());
+        rig.Commit(A, 1);
+        CHECK(rig.server.NeedsFrame());
+        rig.server.Presented(1300);
+        const Msgs events = rig.New(A);
+        REQUIRE(events.size() == 1);
+        CHECK(events[0].opcode == W::Opcode::Frame);
+        CHECK(events[0].object == 1);
+        CHECK(events[0].body.frame.time == 1300);
+        CHECK(!rig.server.NeedsFrame());
+        rig.server.Presented(1320);
+        CHECK(rig.New(A).empty());
+    }
+    SECTION("two requests before one present give one frame")
+    {
+        rig.Bare(A, W::Opcode::RequestFrame, 1);
+        rig.Bare(A, W::Opcode::RequestFrame, 1);
+        rig.Commit(A, 1);
+        rig.Bare(A, W::Opcode::RequestFrame, 1);
+        rig.Commit(A, 1);
+        rig.server.Presented(1);
+        CHECK(Count(rig.New(A), W::Opcode::Frame) == 1);
+        rig.server.Presented(2);
+        CHECK(rig.New(A).empty());
+    }
+    SECTION("a request on a surface with no window waits for one")
+    {
+        rig.CreateSurface(A, 2);
+        rig.Bare(A, W::Opcode::RequestFrame, 2);
+        rig.Commit(A, 2);
+        rig.New(A);
+        CHECK(!rig.server.NeedsFrame());
+        rig.server.Presented(10);
+        CHECK(rig.New(A).empty());
+        rig.CreateBuffer(A, 5, 20, 20);
+        rig.Attach(A, 2, 5);
+        rig.Bare(A, W::Opcode::RequestFrame, 2);
+        rig.Commit(A, 2);
+        rig.server.Presented(20);
+        CHECK(Count(rig.New(A), W::Opcode::Frame, 2) == 1);
+    }
+    SECTION("unmapping drops the request")
+    {
+        rig.Bare(A, W::Opcode::RequestFrame, 1);
+        rig.Attach(A, 1, 0);
+        rig.Commit(A, 1);
+        rig.New(A);
+        rig.server.Presented(10);
+        CHECK(Count(rig.New(A), W::Opcode::Frame) == 0);
+    }
+}
+
+TEST_CASE("server sends no Frame to a covered window until it would be drawn", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Connect(B);
+    rig.Window(A, 1, 1, 40, 40);
+    // B's window is opaque and larger, on top, at (96, 96): A at (64, 64) is only partly hidden;
+    // move B over A by hand through the seat's host.
+    rig.Window(B, 1, 1, 200, 200);
+    rig.server.MoveSurface(rig.Id(B, 1), -32, -32);
+    rig.New(A);
+    rig.New(B);
+    REQUIRE(rig.scene.Covered(rig.server.NodeOf(rig.Id(A, 1))));
+
+    rig.Bare(A, W::Opcode::RequestFrame, 1);
+    rig.Commit(A, 1);
+    CHECK(!rig.server.NeedsFrame());
+    rig.server.Presented(100);
+    CHECK(Count(rig.New(A), W::Opcode::Frame) == 0);
+    CHECK(rig.server.FramePending(rig.Id(A, 1)));
+
+    // Uncover it: it is drawn, so the frame goes.
+    rig.server.MoveSurface(rig.Id(B, 1), 300, 0);
+    CHECK(rig.server.NeedsFrame());
+    rig.server.Presented(200);
+    const Msgs events = rig.New(A);
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].opcode == W::Opcode::Frame);
+    CHECK(events[0].body.frame.time == 200);
+}
+
+TEST_CASE("server asks for no frame while the console is hidden because the loop does not present",
+          "[server]")
+{
+    // The loop calls Presented only after a present, and none happens while hidden: damage and
+    // the request wait, and the next present answers.
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.Bare(A, W::Opcode::RequestFrame, 1);
+    rig.Commit(A, 1);
+    rig.New(A);
+    CHECK(rig.server.NeedsFrame());
+    CHECK(rig.server.FramePending(rig.Id(A, 1)));
+    CHECK(Count(rig.New(A), W::Opcode::Frame) == 0);
+    rig.server.Presented(5);
+    CHECK(Count(rig.New(A), W::Opcode::Frame) == 1);
+}
+
+TEST_CASE("server destroying a surface removes its node and its window", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    const SurfaceId surface = rig.Id(A, 1);
+    G::Surface target(OutputWidth, OutputHeight);
+    rig.scene.Paint(&target);
+    rig.Bare(A, W::Opcode::DestroySurface, 1);
+    CHECK(!rig.server.SurfaceExists(surface));
+    CHECK(rig.server.SurfaceAt(70, 70) == 0);
+    CHECK(!rig.scene.Damaged().Empty());
+    CHECK(rig.fake.LiveMappings() == 1);
+    CHECK(rig.server.TopSurface() == 0);
+    // The number is free; the buffer is still the client's.
+    rig.CreateSurface(A, 1);
+    CHECK(rig.server.HasClient(A));
+    CHECK(rig.Id(A, 1) != surface);
+}
+
+TEST_CASE("server ignores the buffer's contents changing under it", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    // The client writes into its current buffer: its own pixels tear, nothing else happens.
+    rig.fake.mappings.front()->storage[5] = 0xFF123456;
+    rig.Commit(A, 1);
+    CHECK(rig.server.HasClient(A));
+    CHECK(CleanPicture(rig));
+}
+
+// ----------------------------------------------------------------------------------------------
+// Pings, unresponsive clients, motion and the output queue
+
+TEST_CASE("server pings a client with a window every 2 s and waits for the answer", "[server]")
+{
+    Rig rig;
+    rig.server.Tick(1000);
+    rig.Connect(A);
+    rig.server.Tick(1000);
+    CHECK(rig.New(A).empty());
+    CHECK(rig.server.NextDeadline() == -1);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.New(A);
+    CHECK(rig.server.NextDeadline() == 3000);
+    rig.server.Tick(2999);
+    CHECK(Count(rig.New(A), W::Opcode::Ping) == 0);
+    rig.server.Tick(3000);
+    const Msgs events = rig.New(A);
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].opcode == W::Opcode::Ping);
+    CHECK(events[0].object == 0);
+    CHECK(events[0].body.ping.serial == 1);
+    CHECK(rig.server.NextDeadline() == 8000);
+
+    // No second ping while one is out.
+    rig.server.Tick(5000);
+    CHECK(Count(rig.New(A), W::Opcode::Ping) == 0);
+    CHECK(!rig.server.Unresponsive(A));
+    rig.Req(A, 0, W::Pong{1});
+    CHECK(rig.server.HasClient(A));
+    rig.server.Tick(5500);
+    CHECK(Count(rig.New(A), W::Opcode::Ping) == 0);
+    rig.server.Tick(7000);
+    const Msgs again = rig.New(A);
+    REQUIRE(again.size() == 1);
+    CHECK(again[0].body.ping.serial == 2);
+}
+
+TEST_CASE("server marks a client that does not answer for 5 s and clears it at the answer",
+          "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.server.Tick(2000);
+    rig.New(A);
+    rig.server.Tick(6999);
+    CHECK(!rig.server.Unresponsive(A));
+    rig.server.Tick(7000);
+    CHECK(rig.server.Unresponsive(A));
+    CHECK(rig.server.NextDeadline() == -1);
+    CHECK(rig.server.HasClient(A));
+    // Still not disconnected, and its window is still there.
+    rig.server.Tick(60000);
+    CHECK(rig.server.HasClient(A));
+    CHECK(rig.server.IsMapped(rig.Id(A, 1)));
+    CHECK(Count(rig.New(A), W::Opcode::Ping) == 0);
+    rig.Req(A, 0, W::Pong{1});
+    CHECK(!rig.server.Unresponsive(A));
+    CHECK(rig.server.NextDeadline() == 62000);
+}
+
+TEST_CASE("server a pong for a ping never sent is an error, an old one is not", "[server]")
+{
+    SECTION("never sent")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Req(A, 0, W::Pong{1});
+        ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
+    }
+    SECTION("zero")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.server.Tick(2000);
+        rig.Req(A, 0, W::Pong{0});
+        ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
+    }
+    SECTION("answered twice")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.server.Tick(2000);
+        rig.Req(A, 0, W::Pong{1});
+        rig.Req(A, 0, W::Pong{1});
+        CHECK(rig.server.HasClient(A));
+    }
+}
+
+TEST_CASE("server merges pointer motion to the newest and keeps the order around other events",
+          "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.New(A);
+    const SurfaceId surface = rig.Id(A, 1);
+    SeatHost* host = rig.server.Host();
+    host->PointerEnter(surface, 1, 1);
+    for (int32_t step = 0; step < 100; ++step)
+    {
+        host->PointerMotion(surface, step, step, 1000 + static_cast<uint32_t>(step));
+    }
+    host->PointerButton(surface, 0x110, true, 2000, 0);
+    host->PointerMotion(surface, 7, 8, 2001);
+    host->PointerMotion(surface, 9, 10, 2002);
+    host->PointerLeave(surface);
+    const Msgs events = rig.New(A);
+    REQUIRE(events.size() == 5);
+    CHECK(events[0].opcode == W::Opcode::PointerEnter);
+    CHECK(events[1].opcode == W::Opcode::PointerMotion);
+    CHECK(events[1].body.pointer_motion.x == 99);
+    CHECK(events[1].body.pointer_motion.time == 1099);
+    CHECK(events[2].opcode == W::Opcode::PointerButton);
+    CHECK(events[2].body.pointer_button.pressed == 1);
+    CHECK(events[3].opcode == W::Opcode::PointerMotion);
+    CHECK(events[3].body.pointer_motion.x == 9);
+    CHECK(events[3].body.pointer_motion.y == 10);
+    CHECK(events[4].opcode == W::Opcode::PointerLeave);
+}
+
+TEST_CASE("server keeps a slow client's queue short by replacing unsent motion", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.New(A);
+    rig.fake.capacity[A] = 0;
+    const SurfaceId surface = rig.Id(A, 1);
+    SeatHost* host = rig.server.Host();
+    host->PointerEnter(surface, 1, 1);
+    rig.server.Flush();
+    const size_t base = rig.server.QueuedBytes(A);
+    for (int32_t round = 0; round < 1000; ++round)
+    {
+        host->PointerMotion(surface, round, round, static_cast<uint32_t>(round));
+        rig.server.Flush();
+    }
+    CHECK(rig.server.QueuedBytes(A) == base + W::HeaderSize + sizeof(W::PointerMotion));
+    CHECK(rig.server.HasClient(A));
+    rig.fake.capacity.erase(A);
+    const Msgs events = rig.New(A);
+    REQUIRE(!events.empty());
+    CHECK(Count(events, W::Opcode::PointerMotion) == 1);
+    CHECK(events.back().body.pointer_motion.x == 999);
+}
+
+TEST_CASE("server drops motion for an unresponsive client and keeps its buttons", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Connect(B);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.Window(B, 1, 1, 40, 40);
+    rig.server.Tick(2000);
+    rig.server.Tick(8000);
+    rig.New(A);
+    rig.New(B);
+    REQUIRE(rig.server.Unresponsive(A));
+    REQUIRE(rig.server.Unresponsive(B));
+    rig.Req(B, 0, W::Pong{1});
+    SeatHost* host = rig.server.Host();
+    host->PointerEnter(rig.Id(A, 1), 1, 1);
+    host->PointerMotion(rig.Id(A, 1), 2, 2, 1);
+    host->PointerButton(rig.Id(A, 1), 0x110, true, 2, 0);
+    host->PointerMotion(rig.Id(A, 1), 3, 3, 3);
+    host->PointerButton(rig.Id(A, 1), 0x110, false, 4, 0);
+    host->PointerLeave(rig.Id(A, 1));
+    host->PointerMotion(rig.Id(B, 1), 5, 5, 5);
+    const Msgs a = rig.New(A);
+    CHECK(Count(a, W::Opcode::PointerMotion) == 0);
+    CHECK(Count(a, W::Opcode::PointerEnter) == 1);
+    CHECK(Count(a, W::Opcode::PointerButton) == 2);
+    CHECK(Count(a, W::Opcode::PointerLeave) == 1);
+    CHECK(Count(rig.New(B), W::Opcode::PointerMotion) == 1);
+}
+
+TEST_CASE("server disconnects a client whose queue passes 64 KiB and nobody else", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Connect(B);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.Window(B, 1, 1, 40, 40);
+    rig.fake.capacity[A] = 0;
+    SeatHost* host = rig.server.Host();
+    size_t sent = 0;
+    while (rig.server.HasClient(A) && sent < 100000)
+    {
+        host->KeyEnter(rig.Id(A, 1), 0);
+        host->Key(rig.Id(A, 1), 30, KeyKind::Press, 0, 1);
+        host->KeyLeave(rig.Id(A, 1));
+        host->KeyEnter(rig.Id(B, 1), 0);
+        ++sent;
+        CHECK(rig.server.QueuedBytes(A) <= W::MaxQueuedOutput);
+        rig.New(B);
+    }
+    rig.server.Flush();
+    CHECK(!rig.server.HasClient(A));
+    CHECK(rig.server.HasClient(B));
+    CHECK(rig.fake.Disconnects(A) == 1);
+    CHECK(rig.fake.Disconnects(B) == 0);
+    CHECK(rig.fake.LiveMappings() == 1);
+    CHECK(rig.server.BufferCount(B) == 1);
+    CHECK(rig.server.IsMapped(rig.Id(B, 1)));
+}
+
+TEST_CASE("server bounds the output a flood of requests can cause", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.fake.capacity[A] = 0;
+    // Create and destroy surfaces without end: each creation queues a Configure, and the client
+    // that never reads is disconnected before the queue passes its limit.
+    Bytes burst;
+    for (uint32_t round = 0; round < 3000; ++round)
+    {
+        const Bytes create = Make(1, W::CreateSurface{W::RoleWindow});
+        burst.insert(burst.end(), create.begin(), create.end());
+        const Bytes destroy = MakeBare(W::Opcode::DestroySurface, 1);
+        burst.insert(burst.end(), destroy.begin(), destroy.end());
+    }
+    rig.Send(A, burst);
+    rig.server.Flush();
+    CHECK(!rig.server.HasClient(A));
+    CHECK(rig.fake.Disconnects(A) == 1);
+    ExpectNothingLeft(rig);
+}
+
+TEST_CASE("server removes a client whose socket fails when it is flushed", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Connect(B);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.fake.failing.insert(A);
+    rig.CreateSurface(A, 2);
+    rig.server.Flush();
+    CHECK(!rig.server.HasClient(A));
+    CHECK(rig.fake.Disconnects(A) == 1);
+    CHECK(rig.fake.LiveMappings() == 0);
+    CHECK(rig.server.HasClient(B));
+}
+
+TEST_CASE("server partial sends keep the rest of the message", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.New(A);
+    rig.fake.capacity[A] = 5;
+    rig.server.Presented(1);
+    rig.Bare(A, W::Opcode::RequestFrame, 1);
+    rig.Commit(A, 1);
+    rig.server.Presented(77);
+    rig.server.Flush();
+    CHECK(rig.server.QueuedBytes(A) == W::HeaderSize + sizeof(W::Frame) - 5);
+    rig.fake.capacity[A] = 1000;
+    const Msgs events = rig.New(A);
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].opcode == W::Opcode::Frame);
+    CHECK(events[0].body.frame.time == 77);
+}
+
+// ----------------------------------------------------------------------------------------------
+// The seat
+
+namespace
+{
+
+void SeatMove(Seat& seat, int32_t x, int32_t y, uint32_t time)
+{
+    seat.MouseRecord(EV_REL, REL_X, x - seat.X(), time);
+    seat.MouseRecord(EV_REL, REL_Y, y - seat.Y(), time);
+    seat.MouseRecord(EV_SYN, SYN_REPORT, 0, time);
+}
+
+void SeatButton(Seat& seat, bool pressed, uint32_t time)
+{
+    seat.MouseRecord(EV_KEY, BTN_LEFT, pressed ? 1 : 0, time);
+    seat.MouseRecord(EV_SYN, SYN_REPORT, 0, time);
+}
+
+} // namespace
+
+TEST_CASE("server with a seat: a press raises and focuses, and the actions wait for the loop",
+          "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Connect(B);
+    rig.Window(A, 1, 1, 100, 100);
+    rig.Window(B, 1, 1, 100, 100);
+    Seat seat(rig.server.Host(), false);
+    seat.SetOutput(OutputWidth, OutputHeight);
+    rig.server.ApplySeatActions(&seat);
+    rig.New(A);
+    rig.New(B);
+    REQUIRE(rig.server.TopSurface() == rig.Id(B, 1));
+
+    SeatMove(seat, 70, 70, 10);
+    CHECK(seat.Over() == rig.Id(A, 1));
+    SeatButton(seat, true, 20);
+    CHECK(seat.Focus() == rig.Id(A, 1));
+    CHECK(rig.server.TopSurface() == rig.Id(A, 1));
+    rig.server.ApplySeatActions(&seat);
+    SeatButton(seat, false, 30);
+    const Msgs a = rig.New(A);
+    CHECK(Count(a, W::Opcode::PointerEnter) == 1);
+    CHECK(Count(a, W::Opcode::KeyEnter) == 1);
+    CHECK(Count(a, W::Opcode::PointerButton) == 2);
+    CHECK(Count(rig.New(B), W::Opcode::PointerButton) == 0);
+    // The scene's order matches: the point where they overlap is A's now.
+    CHECK(rig.server.SurfaceAt(120, 120) == rig.Id(A, 1));
+}
+
+TEST_CASE("server with a seat: Super and the left button move the window and the client sees none",
+          "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 100);
+    Seat seat(rig.server.Host(), false);
+    seat.SetOutput(OutputWidth, OutputHeight);
+    rig.server.ApplySeatActions(&seat);
+    SeatMove(seat, 100, 100, 10);
+    rig.server.ApplySeatActions(&seat);
+    rig.New(A);
+    seat.KeyEvent(125, KeyKind::Press, ModSuper, 15);
+    SeatButton(seat, true, 20);
+    SeatMove(seat, 130, 120, 30);
+    SeatButton(seat, false, 40);
+    int32_t x = 0;
+    int32_t y = 0;
+    REQUIRE(rig.server.SurfaceOrigin(rig.Id(A, 1), &x, &y));
+    CHECK(x == 94);
+    CHECK(y == 84);
+    rig.server.ApplySeatActions(&seat);
+    const Msgs events = rig.New(A);
+    CHECK(Count(events, W::Opcode::PointerButton) == 0);
+    CHECK(Count(events, W::Opcode::PointerMotion) == 0);
+}
+
+TEST_CASE("server with a seat: unmapping the focused window moves the focus below, later",
+          "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Connect(B);
+    rig.Window(A, 1, 1, 100, 100);
+    rig.Window(B, 1, 1, 100, 100);
+    Seat seat(rig.server.Host(), false);
+    seat.SetOutput(OutputWidth, OutputHeight);
+    rig.server.ApplySeatActions(&seat);
+    seat.SetFocus(rig.Id(B, 1));
+    rig.New(A);
+    rig.New(B);
+
+    rig.Attach(B, 1, 0);
+    rig.Commit(B, 1);
+    // Nothing called the seat from inside the request.
+    CHECK(seat.Focus() == rig.Id(B, 1));
+    rig.server.ApplySeatActions(&seat);
+    CHECK(seat.Focus() == rig.Id(A, 1));
+    CHECK(Count(rig.New(A), W::Opcode::KeyEnter) == 1);
+    // The unmapped surface heard nothing more of the seat.
+    CHECK(Count(rig.New(B), W::Opcode::KeyLeave) == 0);
+}
+
+TEST_CASE("server with a seat: a client that goes with a button held ends the press", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Connect(B);
+    rig.Window(B, 1, 1, 200, 200);
+    rig.Window(A, 1, 1, 100, 100);
+    Seat seat(rig.server.Host(), false);
+    seat.SetOutput(OutputWidth, OutputHeight);
+    rig.server.ApplySeatActions(&seat);
+    SeatMove(seat, 100, 100, 10);
+    SeatButton(seat, true, 20);
+    rig.server.ApplySeatActions(&seat);
+    REQUIRE(seat.Over() == rig.Id(A, 1));
+    rig.New(A);
+    rig.New(B);
+
+    rig.server.ClientGone(A);
+    rig.server.ApplySeatActions(&seat);
+    // The press ended, the pointer entered what is below, and the release goes nowhere.
+    CHECK(seat.Over() == rig.Id(B, 1));
+    CHECK(seat.Focus() == rig.Id(B, 1));
+    CHECK(Count(rig.New(B), W::Opcode::PointerEnter) == 1);
+    SeatButton(seat, false, 30);
+    CHECK(Count(rig.New(B), W::Opcode::PointerButton) == 0);
+    CHECK(rig.fake.LiveMappings() == 1);
+    CHECK(rig.fake.double_closes == 0);
+    CHECK(CleanPicture(rig));
+}
+
+TEST_CASE("server with a seat: a flood of map and unmap toggles applies cleanly", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.CreateSurface(A, 1);
+    rig.CreateBuffer(A, 1, 10, 10);
+    Bytes burst;
+    for (int round = 0; round < 500; ++round)
+    {
+        const Bytes attach = Make(1, W::Attach{1});
+        const Bytes commit = Make(1, W::Commit{1});
+        const Bytes detach = Make(1, W::Attach{0});
+        for (const Bytes* part : {&attach, &commit, &detach, &commit})
+        {
+            burst.insert(burst.end(), part->begin(), part->end());
+        }
+    }
+    rig.Send(A, burst);
+    Seat seat(rig.server.Host(), false);
+    seat.SetOutput(OutputWidth, OutputHeight);
+    rig.server.ApplySeatActions(&seat);
+    CHECK(rig.server.HasClient(A));
+    CHECK(!rig.server.IsMapped(rig.Id(A, 1)));
+}
+
+TEST_CASE("server shutdown sends Close, clears every source and unmaps everything", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Connect(B);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.CreateSurface(A, 2);
+    rig.Window(B, 1, 1, 40, 40);
+    rig.New(A);
+    rig.New(B);
+    rig.server.Shutdown();
+    const Msgs a = rig.Decode(A);
+    CHECK(Count(a, W::Opcode::Close, 1) == 1);
+    CHECK(Count(a, W::Opcode::Close, 2) == 1);
+    CHECK(Count(rig.Decode(B), W::Opcode::Close, 1) == 1);
+    CHECK(rig.fake.Disconnects(A) == 1);
+    CHECK(rig.fake.Disconnects(B) == 1);
+    ExpectNothingLeft(rig);
+    // No new client after it.
+    CHECK(!rig.Accept(3));
+}
+
+// ----------------------------------------------------------------------------------------------
+// T8: every row of section 7 that concerns a client. After each: the Error is the last message,
+// the client is disconnected, and no mapping, descriptor, node or state is left (I2, I3, I7).
+
+namespace
+{
+
+Bytes HelloBytes(uint32_t magic, uint32_t version)
+{
+    W::Hello hello = {};
+    hello.magic = magic;
+    hello.version = version;
+    W::CopyString(hello.app_id, W::AppIdLength, "x");
+    return Make(0, hello);
+}
+
+} // namespace
+
+TEST_CASE("server refuses a first message that is not Hello", "[server]")
+{
+    Rig rig;
+    REQUIRE(rig.Accept(A));
+    rig.CreateSurface(A, 1);
+    ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
+    ExpectNothingLeft(rig);
+}
+
+TEST_CASE("server refuses a Hello with the wrong magic or version", "[server]")
+{
+    SECTION("magic")
+    {
+        Rig rig;
+        REQUIRE(rig.Accept(A));
+        rig.Send(A, HelloBytes(W::Magic + 1, W::Version));
+        ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
+        ExpectNothingLeft(rig);
+    }
+    SECTION("version")
+    {
+        Rig rig;
+        REQUIRE(rig.Accept(A));
+        rig.Send(A, HelloBytes(W::Magic, W::Version + 1));
+        ExpectDisconnected(rig, A, W::ErrorCode::BadVersion);
+        ExpectNothingLeft(rig);
+    }
+    SECTION("version 0")
+    {
+        Rig rig;
+        REQUIRE(rig.Accept(A));
+        rig.Send(A, HelloBytes(W::Magic, 0));
+        ExpectDisconnected(rig, A, W::ErrorCode::BadVersion);
+    }
+}
+
+TEST_CASE("server refuses a second Hello", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Hello(A);
+    ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
+    ExpectNothingLeft(rig);
+}
+
+TEST_CASE("server refuses malformed messages", "[server]")
+{
+    Rig rig;
+    const Bytes title_bad = [&]
+    {
+        Bytes body(W::TitleLength, 0);
+        body[0] = 0xFF;
+        return Raw(static_cast<uint16_t>(W::Opcode::SetTitle), 8 + W::TitleLength, 1, body);
+    }();
+    const std::vector<std::pair<const char*, Bytes>> cases = {
+        {"unknown opcode", Raw(999, 8, 0)},
+        {"opcode 0", Raw(0, 8, 0)},
+        {"wrong size", Raw(static_cast<uint16_t>(W::Opcode::Attach), 16, 1, Bytes(8, 0))},
+        {"size not a multiple of 4", Raw(static_cast<uint16_t>(W::Opcode::Attach), 11, 1, Bytes(3, 0))},
+        {"size above 1024", Raw(static_cast<uint16_t>(W::Opcode::Attach), 2000, 1, Bytes(4, 0))},
+        {"size below 8", Raw(static_cast<uint16_t>(W::Opcode::Attach), 4, 1, Bytes(4, 0))},
+        {"surface number 0", Raw(static_cast<uint16_t>(W::Opcode::CreateSurface), 12, 0,
+                                 Bytes{1, 0, 0, 0})},
+        {"buffer number 0", Raw(static_cast<uint16_t>(W::Opcode::DestroyBuffer), 8, 0)},
+        {"object on Pong", Raw(static_cast<uint16_t>(W::Opcode::Pong), 12, 5, Bytes(4, 0))},
+        {"an event as a request", MakeBare(W::Opcode::Close, 1)},
+        {"a bad string", title_bad},
+    };
+    for (const auto& entry : cases)
+    {
+        INFO(entry.first);
+        Rig fresh;
+        fresh.Connect(A);
+        fresh.CreateSurface(A, 1);
+        fresh.Send(A, entry.second);
+        ExpectDisconnected(fresh, A, W::ErrorCode::BadMessage);
+        ExpectNothingLeft(fresh);
+    }
+}
+
+TEST_CASE("server a bad message ends the batch: what follows is not run", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    const int descriptor = rig.fake.Open(40 * 40 * 4);
+    const Bytes batch = Cat({
+        Make(1, W::CreateBuffer{40, 40, W::FormatXrgb}),
+        Make(1, W::CreateSurface{W::RoleWindow}),
+        Make(1, W::Attach{1}),
+        Make(1, W::Commit{1}),
+        Raw(999, 8, 0),
+        Make(2, W::CreateSurface{W::RoleWindow}),
+    });
+    rig.Send(A, batch, {descriptor});
+    ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
+    ExpectNothingLeft(rig);
+    CHECK(rig.fake.map_calls == 1);
+    CHECK(rig.fake.unmap_calls == 1);
+    CHECK(rig.fake.closes == 1);
+}
+
+TEST_CASE("server object numbers: in use, unknown, or another client's", "[server]")
+{
+    SECTION("a surface number in use")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.CreateSurface(A, 1);
+        rig.CreateSurface(A, 1);
+        ExpectDisconnected(rig, A, W::ErrorCode::BadObject);
+        ExpectNothingLeft(rig);
+    }
+    SECTION("a buffer number in use closes the descriptor")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.CreateBuffer(A, 1, 10, 10);
+        rig.CreateBuffer(A, 1, 10, 10);
+        ExpectDisconnected(rig, A, W::ErrorCode::BadObject);
+        ExpectNothingLeft(rig);
+        CHECK(rig.fake.map_calls == 1);
+    }
+    SECTION("unknown objects")
+    {
+        const std::vector<Bytes> requests = {
+            MakeBare(W::Opcode::DestroySurface, 3), MakeBare(W::Opcode::DestroyBuffer, 3),
+            Make(3, W::Attach{0}),                  Make(3, W::Commit{1}),
+            MakeBare(W::Opcode::RequestFrame, 3),   Make(3, W::Damage{0, 0, 1, 1}),
+            Make(3, W::SetOpaque{0, 0, 0, 0}),      Make(3, W::SetPointer{1}),
+            Make(3, W::SetSizeLimits{0, 0, 0, 0}),
+        };
+        for (const Bytes& request : requests)
+        {
+            Rig fresh;
+            fresh.Connect(A);
+            fresh.CreateSurface(A, 1);
+            fresh.Send(A, request);
+            ExpectDisconnected(fresh, A, W::ErrorCode::BadObject);
+            ExpectNothingLeft(fresh);
+        }
+    }
+    SECTION("attach of a buffer that does not exist")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.CreateSurface(A, 1);
+        rig.Attach(A, 1, 9);
+        ExpectDisconnected(rig, A, W::ErrorCode::BadObject);
+        ExpectNothingLeft(rig);
+    }
+    SECTION("a destroyed buffer's number names nothing")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 10, 10);
+        rig.Bare(A, W::Opcode::DestroyBuffer, 1);
+        rig.Bare(A, W::Opcode::DestroyBuffer, 1);
+        ExpectDisconnected(rig, A, W::ErrorCode::BadObject);
+        ExpectNothingLeft(rig);
+    }
+    SECTION("another client's objects are not reachable, and it is unaffected")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Connect(B);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.CreateSurface(B, 1);
+        rig.Attach(B, 1, 1);
+        ExpectDisconnected(rig, B, W::ErrorCode::BadObject);
+        CHECK(rig.server.HasClient(A));
+        CHECK(rig.server.IsMapped(rig.Id(A, 1)));
+        CHECK(rig.server.BufferCount(A) == 1);
+        CHECK(rig.fake.LiveMappings() == 1);
+        CHECK(CleanPicture(rig));
+        CHECK(Count(rig.New(A), W::Opcode::Error) == 0);
+    }
+    SECTION("both clients use the same numbers")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Connect(B);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.Window(B, 1, 1, 40, 40);
+        CHECK(rig.server.HasClient(A));
+        CHECK(rig.server.HasClient(B));
+        CHECK(rig.Id(A, 1) != rig.Id(B, 1));
+    }
+}
+
+TEST_CASE("server descriptors: every one is mapped and closed, or closed, once", "[server]")
+{
+    SECTION("a good buffer is mapped and closed")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.CreateBuffer(A, 1, 10, 10);
+        CHECK(rig.fake.map_calls == 1);
+        CHECK(rig.fake.closes == 1);
+        CHECK(rig.fake.objects.empty());
+        CHECK(rig.fake.LiveMappings() == 1);
+        rig.server.ClientGone(A);
+        ExpectNothingLeft(rig);
+        CHECK(rig.fake.unmap_calls == 1);
+    }
+    SECTION("CreateBuffer without a descriptor")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Req(A, 1, W::CreateBuffer{10, 10, W::FormatXrgb});
+        ExpectDisconnected(rig, A, W::ErrorCode::BadDescriptor);
+        ExpectNothingLeft(rig);
+        CHECK(rig.fake.map_calls == 0);
+    }
+    SECTION("a descriptor with a message that takes none")
+    {
+        const std::vector<Bytes> requests = {
+            Make(1, W::CreateSurface{W::RoleWindow}), MakeBare(W::Opcode::DestroySurface, 1),
+            Make(0, W::Pong{1}),                      Make(1, W::Commit{1}),
+        };
+        for (const Bytes& request : requests)
+        {
+            Rig fresh;
+            fresh.Connect(A);
+            fresh.CreateSurface(A, 1);
+            const int descriptor = fresh.fake.Open(64);
+            fresh.Send(A, request, {descriptor});
+            ExpectDisconnected(fresh, A, W::ErrorCode::BadDescriptor);
+            ExpectNothingLeft(fresh);
+            CHECK(fresh.fake.closes == 1);
+        }
+    }
+    SECTION("a descriptor with Hello")
+    {
+        Rig rig;
+        REQUIRE(rig.Accept(A));
+        const int descriptor = rig.fake.Open(64);
+        rig.Send(A, HelloBytes(W::Magic, W::Version), {descriptor});
+        ExpectDisconnected(rig, A, W::ErrorCode::BadDescriptor);
+        ExpectNothingLeft(rig);
+    }
+    SECTION("several descriptors with one message")
+    {
+        for (const size_t count : {2U, 3U, 8U})
+        {
+            Rig rig;
+            rig.Connect(A);
+            std::vector<int> descriptors;
+            for (size_t index = 0; index < count; ++index)
+            {
+                descriptors.push_back(rig.fake.Open(40 * 40 * 4));
+            }
+            rig.Send(A, Make(1, W::CreateBuffer{40, 40, W::FormatXrgb}), descriptors);
+            ExpectDisconnected(rig, A, W::ErrorCode::BadDescriptor);
+            ExpectNothingLeft(rig);
+            CHECK(rig.fake.closes == static_cast<int>(count));
+            CHECK(rig.fake.map_calls == 0);
+        }
+    }
+    SECTION("MSG_CTRUNC")
+    {
+        Rig rig;
+        rig.Connect(A);
+        const int descriptor = rig.fake.Open(40 * 40 * 4);
+        rig.Send(A, Make(1, W::CreateBuffer{40, 40, W::FormatXrgb}), {descriptor}, true);
+        ExpectDisconnected(rig, A, W::ErrorCode::BadDescriptor);
+        ExpectNothingLeft(rig);
+        CHECK(rig.fake.closes == 1);
+        CHECK(rig.fake.map_calls == 0);
+    }
+    SECTION("MSG_CTRUNC with none left")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Send(A, Make(1, W::CreateSurface{W::RoleWindow}), {}, true);
+        ExpectDisconnected(rig, A, W::ErrorCode::BadDescriptor);
+        ExpectNothingLeft(rig);
+    }
+    SECTION("a descriptor that arrives with a partial message pending")
+    {
+        Rig rig;
+        rig.Connect(A);
+        const Bytes message = Make(1, W::CreateBuffer{40, 40, W::FormatXrgb});
+        rig.Send(A, Bytes(message.begin(), message.begin() + 6));
+        const int descriptor = rig.fake.Open(40 * 40 * 4);
+        rig.Send(A, Bytes(message.begin() + 6, message.end()), {descriptor});
+        ExpectDisconnected(rig, A, W::ErrorCode::BadDescriptor);
+        ExpectNothingLeft(rig);
+        CHECK(rig.fake.closes == 1);
+    }
+    SECTION("a descriptor with a partial message belongs to it when it completes")
+    {
+        Rig rig;
+        rig.Connect(A);
+        const Bytes message = Make(1, W::CreateBuffer{40, 40, W::FormatXrgb});
+        const int descriptor = rig.fake.Open(40 * 40 * 4);
+        rig.Send(A, Bytes(message.begin(), message.begin() + 6), {descriptor});
+        CHECK(rig.fake.closes == 0);
+        rig.Send(A, Bytes(message.begin() + 6, message.end()));
+        CHECK(rig.server.HasClient(A));
+        CHECK(rig.fake.closes == 1);
+        CHECK(rig.server.BufferCount(A) == 1);
+    }
+    SECTION("a descriptor with a header that is not a CreateBuffer, one byte at a time")
+    {
+        Rig rig;
+        rig.Connect(A);
+        const Bytes message = Make(1, W::CreateSurface{W::RoleWindow});
+        const int descriptor = rig.fake.Open(64);
+        rig.Send(A, Bytes(message.begin(), message.begin() + 1), {descriptor});
+        for (size_t index = 1; index < message.size(); ++index)
+        {
+            rig.Send(A, Bytes(message.begin() + static_cast<std::ptrdiff_t>(index),
+                              message.begin() + static_cast<std::ptrdiff_t>(index) + 1));
+        }
+        ExpectDisconnected(rig, A, W::ErrorCode::BadDescriptor);
+        ExpectNothingLeft(rig);
+    }
+    SECTION("a second CreateBuffer in one read has no descriptor")
+    {
+        Rig rig;
+        rig.Connect(A);
+        const int descriptor = rig.fake.Open(10 * 10 * 4);
+        rig.Send(A,
+                 Cat({Make(1, W::CreateBuffer{10, 10, W::FormatXrgb}),
+                      Make(2, W::CreateBuffer{10, 10, W::FormatXrgb})}),
+                 {descriptor});
+        ExpectDisconnected(rig, A, W::ErrorCode::BadDescriptor);
+        ExpectNothingLeft(rig);
+        CHECK(rig.fake.map_calls == 1);
+        CHECK(rig.fake.unmap_calls == 1);
+    }
+    SECTION("queued at a disconnect")
+    {
+        Rig rig;
+        rig.Connect(A);
+        const Bytes message = Make(1, W::CreateBuffer{40, 40, W::FormatXrgb});
+        const int descriptor = rig.fake.Open(40 * 40 * 4);
+        rig.Send(A, Bytes(message.begin(), message.begin() + 3), {descriptor});
+        CHECK(rig.fake.objects.size() == 1);
+        rig.server.ClientGone(A);
+        ExpectNothingLeft(rig);
+        CHECK(rig.fake.closes == 1);
+    }
+    SECTION("queued when the server shuts down")
+    {
+        Rig rig;
+        rig.Connect(A);
+        const Bytes message = Make(1, W::CreateBuffer{40, 40, W::FormatXrgb});
+        const int descriptor = rig.fake.Open(40 * 40 * 4);
+        rig.Send(A, Bytes(message.begin(), message.begin() + 3), {descriptor});
+        rig.server.Shutdown();
+        ExpectNothingLeft(rig);
+    }
+    SECTION("for a client that is gone")
+    {
+        Rig rig;
+        const int first = rig.fake.Open(64);
+        const int second = rig.fake.Open(64);
+        rig.server.Receive(7, nullptr, 0, std::vector<int>{first, second, -1}.data(), 3, false, 0);
+        CHECK(rig.fake.objects.empty());
+        CHECK(rig.fake.closes == 2);
+        CHECK(rig.fake.double_closes == 0);
+    }
+    SECTION("a negative descriptor is refused without a close")
+    {
+        Rig rig;
+        rig.Connect(A);
+        const int none = -1;
+        rig.server.Receive(A, nullptr, 0, &none, 1, false, 0);
+        ExpectDisconnected(rig, A, W::ErrorCode::BadDescriptor);
+        CHECK(rig.fake.closes == 0);
+    }
+    SECTION("a file, pipe or terminal")
+    {
+        Rig rig;
+        rig.Connect(A);
+        const int descriptor = rig.fake.Open(1 << 20, false);
+        rig.Send(A, Make(1, W::CreateBuffer{10, 10, W::FormatXrgb}), {descriptor});
+        ExpectDisconnected(rig, A, W::ErrorCode::BadDescriptor);
+        ExpectNothingLeft(rig);
+        CHECK(rig.fake.closes == 1);
+    }
+    SECTION("an object smaller than the buffer")
+    {
+        Rig rig;
+        rig.Connect(A);
+        const int descriptor = rig.fake.Open(10 * 10 * 4 - 4);
+        rig.Send(A, Make(1, W::CreateBuffer{10, 10, W::FormatXrgb}), {descriptor});
+        ExpectDisconnected(rig, A, W::ErrorCode::BadDescriptor);
+        ExpectNothingLeft(rig);
+    }
+    SECTION("an object not yet sized")
+    {
+        Rig rig;
+        rig.Connect(A);
+        const int descriptor = rig.fake.Open(0);
+        rig.Send(A, Make(1, W::CreateBuffer{1, 1, W::FormatXrgb}), {descriptor});
+        ExpectDisconnected(rig, A, W::ErrorCode::BadDescriptor);
+        ExpectNothingLeft(rig);
+    }
+    SECTION("an object larger than the buffer is mapped for the buffer's size only")
+    {
+        Rig rig;
+        rig.Connect(A);
+        const int descriptor = rig.fake.Open(1 << 20);
+        rig.Send(A, Make(1, W::CreateBuffer{10, 10, W::FormatXrgb}), {descriptor});
+        CHECK(rig.server.HasClient(A));
+        CHECK(rig.fake.LiveBytes() == 400);
+        CHECK(rig.server.MappedBytes(A) == 400);
+    }
+    SECTION("no memory")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Connect(B);
+        rig.Window(B, 1, 1, 10, 10);
+        rig.fake.map_limit = 400;
+        rig.CreateBuffer(A, 1, 10, 10);
+        ExpectDisconnected(rig, A, W::ErrorCode::NoMemory);
+        CHECK(rig.fake.LiveMappings() == 1);
+        CHECK(rig.server.HasClient(B));
+        CHECK(rig.fake.objects.empty());
+        CHECK(rig.fake.double_closes == 0);
+    }
+    SECTION("a bad format closes the descriptor")
+    {
+        for (const uint32_t format : {0U, 3U, 0xFFFFFFFFU})
+        {
+            Rig rig;
+            rig.Connect(A);
+            rig.CreateBuffer(A, 1, 10, 10, format);
+            ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
+            ExpectNothingLeft(rig);
+            CHECK(rig.fake.map_calls == 0);
+        }
+    }
+    SECTION("a bad role and a bad pointer shape")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Req(A, 1, W::CreateSurface{2});
+        ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
+        Rig other;
+        other.Connect(A);
+        other.CreateSurface(A, 1);
+        other.Req(A, 1, W::SetPointer{0});
+        ExpectDisconnected(other, A, W::ErrorCode::BadMessage);
+        Rig third;
+        third.Connect(A);
+        third.CreateSurface(A, 1);
+        third.Req(A, 1, W::SetPointer{14});
+        ExpectDisconnected(third, A, W::ErrorCode::BadMessage);
+    }
+}
+
+TEST_CASE("server the size is checked in 64 bits before anything is mapped", "[server]")
+{
+    struct Size
+    {
+        uint32_t width;
+        uint32_t height;
+    };
+    const Size sizes[] = {
+        {0x10000, 0x10000},       {0x40000001U, 1},         {1, 0x40000001U},
+        {0x80000000U, 2},         {0xFFFFFFFFU, 0xFFFFFFFFU}, {4097, 1},
+        {1, 4097},                {4096, 4097},             {0, 5},
+        {5, 0},                   {0, 0},                   {0x20000001U, 8},
+        {65536, 16384 + 1},       {0x4000, 0x4000},
+    };
+    for (const Size& size : sizes)
+    {
+        INFO(size.width << "x" << size.height);
+        Rig rig;
+        rig.Connect(A);
+        const int descriptor = rig.fake.Open(UINT64_MAX / 2);
+        rig.Req(A, 1, W::CreateBuffer{size.width, size.height, W::FormatXrgb}, {descriptor});
+        ExpectDisconnected(rig, A, W::ErrorCode::LimitExceeded);
+        ExpectNothingLeft(rig);
+        CHECK(rig.fake.map_calls == 0);
+        CHECK(rig.fake.closes == 1);
+    }
+}
+
+TEST_CASE("server accepts the largest buffer and maps exactly width * height * 4", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.CreateBuffer(A, 1, 4096, 4096);
+    CHECK(rig.server.HasClient(A));
+    CHECK(rig.fake.LiveBytes() == uint64_t{4096} * 4096 * 4);
+    CHECK(rig.server.MappedBytes(A) == 64U * 1024 * 1024);
+    rig.CreateBuffer(A, 2, 1, 1);
+    ExpectDisconnected(rig, A, W::ErrorCode::LimitExceeded);
+    ExpectNothingLeft(rig);
+}
+
+TEST_CASE("server limits: surfaces, buffers and mapped bytes per client", "[server]")
+{
+    SECTION("the ninth surface")
+    {
+        Rig rig;
+        rig.Connect(A);
+        for (uint32_t number = 1; number <= 8; ++number)
+        {
+            rig.CreateSurface(A, number);
+        }
+        CHECK(rig.server.SurfaceCount(A) == 8);
+        rig.CreateSurface(A, 9);
+        ExpectDisconnected(rig, A, W::ErrorCode::LimitExceeded);
+        ExpectNothingLeft(rig);
+    }
+    SECTION("a destroyed surface frees its place")
+    {
+        Rig rig;
+        rig.Connect(A);
+        for (uint32_t number = 1; number <= 8; ++number)
+        {
+            rig.CreateSurface(A, number);
+        }
+        rig.Bare(A, W::Opcode::DestroySurface, 3);
+        rig.CreateSurface(A, 9);
+        CHECK(rig.server.HasClient(A));
+    }
+    SECTION("the 17th buffer")
+    {
+        Rig rig;
+        rig.Connect(A);
+        for (uint32_t number = 1; number <= 16; ++number)
+        {
+            rig.CreateBuffer(A, number, 1, 1);
+        }
+        CHECK(rig.server.BufferCount(A) == 16);
+        rig.CreateBuffer(A, 17, 1, 1);
+        ExpectDisconnected(rig, A, W::ErrorCode::LimitExceeded);
+        ExpectNothingLeft(rig);
+        CHECK(rig.fake.closes == 17);
+    }
+    SECTION("a destroyed buffer that a window still shows still counts")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 4, 4);
+        for (uint32_t number = 2; number <= 16; ++number)
+        {
+            rig.CreateBuffer(A, number, 1, 1);
+        }
+        rig.Bare(A, W::Opcode::DestroyBuffer, 1);
+        CHECK(rig.server.BufferCount(A) == 16);
+        rig.CreateBuffer(A, 1, 1, 1);
+        ExpectDisconnected(rig, A, W::ErrorCode::LimitExceeded);
+        ExpectNothingLeft(rig);
+    }
+    SECTION("64 MiB of mappings, then one more byte, and the accounting follows destroys")
+    {
+        Rig rig;
+        rig.Connect(A);
+        for (uint32_t number = 1; number <= 3; ++number)
+        {
+            rig.CreateBuffer(A, number, 4096, 1024);
+        }
+        CHECK(rig.server.MappedBytes(A) == 48U * 1024 * 1024);
+        rig.Bare(A, W::Opcode::DestroyBuffer, 2);
+        CHECK(rig.server.MappedBytes(A) == 32U * 1024 * 1024);
+        rig.CreateBuffer(A, 2, 4096, 1024);
+        rig.CreateBuffer(A, 4, 4096, 1024);
+        CHECK(rig.server.MappedBytes(A) == 64U * 1024 * 1024);
+        CHECK(rig.server.HasClient(A));
+        rig.CreateBuffer(A, 5, 1, 1);
+        ExpectDisconnected(rig, A, W::ErrorCode::LimitExceeded);
+        ExpectNothingLeft(rig);
+    }
+    SECTION("160 buffers in all")
+    {
+        Rig rig;
+        for (ClientId client = 1; client <= 10; ++client)
+        {
+            rig.Connect(client);
+            for (uint32_t number = 1; number <= 16; ++number)
+            {
+                rig.CreateBuffer(client, number, 1, 1);
+            }
+        }
+        CHECK(rig.server.TotalBuffers() == 160);
+        rig.Connect(11);
+        rig.CreateBuffer(11, 1, 1, 1);
+        ExpectDisconnected(rig, 11, W::ErrorCode::LimitExceeded);
+        CHECK(rig.server.TotalBuffers() == 160);
+        CHECK(rig.server.ClientCount() == 10);
+        // A client's end gives its share back.
+        rig.server.ClientGone(1);
+        CHECK(rig.server.TotalBuffers() == 144);
+        rig.Connect(12);
+        rig.CreateBuffer(12, 1, 1, 1);
+        CHECK(rig.server.HasClient(12));
+    }
+}
+
+TEST_CASE("server refuses a 33rd client and keeps the 32", "[server]")
+{
+    Rig rig;
+    for (ClientId client = 1; client <= 32; ++client)
+    {
+        rig.Connect(client);
+        rig.Window(client, 1, 1, 8, 8);
+    }
+    CHECK(rig.server.ClientCount() == 32);
+    CHECK(!rig.Accept(33));
+    const Msgs events = rig.Decode(33);
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].opcode == W::Opcode::Error);
+    CHECK(events[0].body.error.code == static_cast<uint32_t>(W::ErrorCode::TooManyClients));
+    CHECK(rig.fake.Disconnects(33) == 1);
+    CHECK(rig.server.ClientCount() == 32);
+    CHECK(!rig.server.HasClient(33));
+    for (ClientId client = 1; client <= 32; ++client)
+    {
+        CHECK(rig.server.IsMapped(rig.Id(client, 1)));
+    }
+    // Data from the refused connection goes nowhere, and its descriptors close.
+    const int descriptor = rig.fake.Open(64);
+    rig.server.Receive(33, nullptr, 0, &descriptor, 1, false, 0);
+    CHECK(rig.fake.double_closes == 0);
+    CHECK(rig.fake.objects.empty());
+    // A client that leaves makes room.
+    rig.server.ClientGone(5);
+    CHECK(rig.Accept(34));
+    // The same number twice is the loop's mistake and changes nothing.
+    CHECK(!rig.Accept(34));
+    CHECK(rig.server.ClientCount() == 32);
+}
+
+TEST_CASE("server a commit on a surface that never had a buffer applies and shows nothing",
+          "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    G::Surface target(OutputWidth, OutputHeight);
+    rig.scene.Paint(&target);
+    rig.CreateSurface(A, 1);
+    rig.Req(A, 1, W::SetOpaque{0, 0, 0, 0});
+    rig.Bare(A, W::Opcode::RequestFrame, 1);
+    rig.Damage(A, 1, 0, 0, 10, 10);
+    rig.Commit(A, 1);
+    rig.New(A);
+    CHECK(rig.server.HasClient(A));
+    CHECK(!rig.server.IsMapped(rig.Id(A, 1)));
+    CHECK(rig.scene.Damaged().Empty());
+    CHECK(!rig.server.NeedsFrame());
+    rig.Attach(A, 1, 0);
+    rig.Commit(A, 1);
+    CHECK(rig.server.HasClient(A));
+    CHECK(rig.New(A).empty());
+}
+
+TEST_CASE("server a client that dies between attach and commit leaves no trace", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Connect(B);
+    rig.Window(B, 1, 1, 40, 40);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.CreateBuffer(A, 2, 40, 40);
+    G::Surface target(OutputWidth, OutputHeight);
+    rig.scene.Paint(&target);
+    rig.Attach(A, 1, 2);
+    rig.Damage(A, 1, 0, 0, 40, 40);
+    rig.Bare(A, W::Opcode::RequestFrame, 1);
+    rig.New(B);
+    rig.server.ClientGone(A);
+    CHECK(rig.fake.LiveMappings() == 1);
+    CHECK(rig.server.TotalBuffers() == 1);
+    CHECK(CleanPicture(rig));
+    rig.server.Presented(1);
+    CHECK(Count(rig.New(B), W::Opcode::Frame) == 0);
+    CHECK(rig.server.HasClient(B));
+}
+
+TEST_CASE("server a client that dies with a window up removes it and what it covered shows",
+          "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Connect(B);
+    rig.Window(A, 1, 1, 100, 100);
+    rig.Window(B, 1, 1, 100, 100);
+    rig.server.ClientGone(B);
+    CHECK(rig.server.SurfaceAt(120, 120) == rig.Id(A, 1));
+    CHECK(rig.fake.LiveMappings() == 1);
+    CHECK(rig.server.TopSurface() == rig.Id(A, 1));
+    CHECK(CleanPicture(rig));
+    rig.server.ClientGone(A);
+    ExpectNothingLeft(rig);
+}
+
+TEST_CASE("server half a message from a client changes nothing for the others", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Connect(B);
+    const Bytes message = Make(1, W::CreateSurface{W::RoleWindow});
+    rig.Send(A, Bytes(message.begin(), message.begin() + 7));
+    rig.Window(B, 1, 1, 40, 40);
+    rig.server.Tick(100);
+    rig.server.Flush();
+    CHECK(rig.server.HasClient(A));
+    CHECK(rig.server.SurfaceCount(A) == 0);
+    CHECK(rig.server.IsMapped(rig.Id(B, 1)));
+    // It can still finish its message later.
+    rig.Send(A, Bytes(message.begin() + 7, message.end()));
+    CHECK(rig.server.SurfaceCount(A) == 1);
+    // And an end with half a message pending leaves nothing.
+    rig.Send(A, Bytes(message.begin(), message.begin() + 5));
+    rig.server.ClientGone(A);
+    CHECK(rig.server.HasClient(B));
+    CHECK(rig.fake.LiveMappings() == 1);
+}
+
+TEST_CASE("server a client's error leaves the others' state alone", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Connect(B);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.Window(B, 1, 1, 40, 40);
+    rig.CreateBuffer(B, 2, 40, 40);
+    rig.New(A);
+    rig.New(B);
+    const uint64_t mapped_a = rig.server.MappedBytes(A);
+    const size_t placed_before = rig.fake.LiveMappings();
+    rig.Send(B, Raw(999, 8, 0));
+    ExpectDisconnected(rig, B, W::ErrorCode::BadMessage);
+    CHECK(rig.server.HasClient(A));
+    CHECK(rig.server.MappedBytes(A) == mapped_a);
+    CHECK(rig.fake.LiveMappings() == placed_before - 2);
+    CHECK(rig.server.IsMapped(rig.Id(A, 1)));
+    CHECK(rig.server.SurfaceAt(70, 70) == rig.Id(A, 1));
+    CHECK(rig.New(A).empty());
+    CHECK(CleanPicture(rig));
+    // B's number space and its windows are gone: a new connection can reuse the id.
+    rig.Connect(B);
+    rig.Window(B, 1, 1, 40, 40);
+    CHECK(rig.server.IsMapped(rig.Id(B, 1)));
+}
+
+TEST_CASE("server a client that stops reading, floods and sends garbage never delays another",
+          "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Connect(B);
+    rig.Window(B, 1, 1, 40, 40);
+    rig.New(B);
+    rig.fake.capacity[A] = 0;
+    SeatHost* host = rig.server.Host();
+    rig.Window(A, 1, 1, 40, 40);
+    for (int round = 0; round < 6000 && rig.server.HasClient(A); ++round)
+    {
+        host->PointerEnter(rig.Id(A, 1), round, round);
+        host->PointerLeave(rig.Id(A, 1));
+        host->PointerEnter(rig.Id(B, 1), round, round);
+        host->PointerLeave(rig.Id(B, 1));
+        rig.server.Flush();
+        rig.Bare(B, W::Opcode::RequestFrame, 1);
+        rig.Commit(B, 1);
+        rig.server.Presented(static_cast<uint32_t>(round));
+    }
+    CHECK(!rig.server.HasClient(A));
+    const Msgs events = rig.New(B);
+    CHECK(Count(events, W::Opcode::Frame) > 0);
+    CHECK(Count(events, W::Opcode::PointerEnter) == Count(events, W::Opcode::PointerLeave));
+    CHECK(rig.server.HasClient(B));
+}
+
+TEST_CASE("server disconnects a connection that sends no Hello within 5 s", "[server]")
+{
+    SECTION("all 32 silent connections go and the places are free again")
+    {
+        Rig rig;
+        for (ClientId client = 1; client <= 32; ++client)
+        {
+            REQUIRE(rig.Accept(client));
+        }
+        CHECK(rig.server.NextDeadline() == 5000);
+        rig.server.Tick(4999);
+        CHECK(rig.server.ClientCount() == 32);
+        rig.server.Tick(5000);
+        CHECK(rig.server.ClientCount() == 0);
+        for (ClientId client = 1; client <= 32; ++client)
+        {
+            const Msgs events = rig.Decode(client);
+            REQUIRE(events.size() == 1);
+            CHECK(events[0].opcode == W::Opcode::Error);
+            CHECK(rig.fake.Disconnects(client) == 1);
+        }
+        CHECK(rig.server.NextDeadline() == -1);
+        CHECK(rig.Accept(33));
+    }
+    SECTION("a good Hello in time keeps the client, and a half Hello does not")
+    {
+        Rig rig;
+        rig.now = 1000;
+        REQUIRE(rig.Accept(A));
+        REQUIRE(rig.Accept(B));
+        CHECK(rig.server.NextDeadline() == 6000);
+        rig.now = 5999;
+        rig.Hello(A);
+        const Bytes hello = HelloBytes(W::Magic, W::Version);
+        rig.Send(B, Bytes(hello.begin(), hello.begin() + 20));
+        rig.server.Tick(6000);
+        CHECK(rig.server.HasClient(A));
+        CHECK(!rig.server.HasClient(B));
+        ExpectDisconnected(rig, B, W::ErrorCode::BadMessage);
+        CHECK(rig.fake.objects.empty());
+    }
+    SECTION("a descriptor held by a silent connection is closed")
+    {
+        Rig rig;
+        REQUIRE(rig.Accept(A));
+        const Bytes hello = HelloBytes(W::Magic, W::Version);
+        const int descriptor = rig.fake.Open(64);
+        rig.Send(A, Bytes(hello.begin(), hello.begin() + 3), {descriptor});
+        rig.server.Tick(6000);
+        CHECK(!rig.server.HasClient(A));
+        CHECK(rig.fake.objects.empty());
+        CHECK(rig.fake.double_closes == 0);
+    }
+}
+
+TEST_CASE("server never pings early because of a stale clock", "[server]")
+{
+    Rig rig;
+    rig.now = 10000;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    // The loop's Tick comes first, but even without one the times passed in are used.
+    rig.server.Tick(11999);
+    CHECK(Count(rig.New(A), W::Opcode::Ping) == 0);
+    rig.server.Tick(12000);
+    CHECK(Count(rig.New(A), W::Opcode::Ping) == 1);
+    rig.now = 20000;
+    rig.Req(A, 0, W::Pong{1});
+    rig.server.Tick(21999);
+    CHECK(Count(rig.New(A), W::Opcode::Ping) == 0);
+    rig.server.Tick(22000);
+    CHECK(Count(rig.New(A), W::Opcode::Ping) == 1);
+    // A time that goes back never moves the clock back.
+    rig.server.Tick(5);
+    CHECK(rig.server.NextDeadline() == 27000);
+}
+
+TEST_CASE("server key events keep their place after pending motion", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.New(A);
+    const SurfaceId surface = rig.Id(A, 1);
+    SeatHost* host = rig.server.Host();
+    host->PointerMotion(surface, 3, 4, 10);
+    host->KeyEnter(surface, 0);
+    host->PointerMotion(surface, 5, 6, 11);
+    host->Key(surface, 30, KeyKind::Press, 0, 12);
+    host->PointerMotion(surface, 7, 8, 13);
+    host->KeyLeave(surface);
+    const Msgs events = rig.New(A);
+    REQUIRE(events.size() == 6);
+    CHECK(events[0].opcode == W::Opcode::PointerMotion);
+    CHECK(events[0].body.pointer_motion.x == 3);
+    CHECK(events[1].opcode == W::Opcode::KeyEnter);
+    CHECK(events[2].opcode == W::Opcode::PointerMotion);
+    CHECK(events[2].body.pointer_motion.x == 5);
+    CHECK(events[3].opcode == W::Opcode::Key);
+    CHECK(events[4].opcode == W::Opcode::PointerMotion);
+    CHECK(events[4].body.pointer_motion.x == 7);
+    CHECK(events[5].opcode == W::Opcode::KeyLeave);
+}
+
+// ----------------------------------------------------------------------------------------------
+// T9: random requests from four clients, one of them hostile
+
+namespace
+{
+
+struct ModelBuffer
+{
+    uint32_t uid = 0;
+    uint32_t number = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t format = 0;
+    bool live = true;
+    uint32_t current_on = 0; // surface numbers
+    uint32_t pending_on = 0;
+    int descriptor = -1;
+    std::vector<uint32_t> pixels; // the client's own picture of what it drew
+};
+
+// What a surface's event stream may do next: pointer and key brackets (I9).
+struct StreamState
+{
+    bool pointer_in = false;
+    bool key_in = false;
+};
+
+struct ModelSurface
+{
+    uint32_t number = 0;
+    bool mapped = false;
+    uint32_t current = 0; // buffer uids
+    uint32_t pending = 0;
+    bool attach_pending = false;
+    bool frame_pending = false;
+    bool frame_wanted = false;
+};
+
+using Event = std::pair<W::Opcode, uint32_t>;
+
+// What a well-behaved client expects of the server, written from the rules of 1.4 alone.
+class Model
+{
+public:
+    ClientId id = 0;
+    std::vector<ModelBuffer> buffers;
+    std::vector<ModelSurface> surfaces;
+    std::vector<Event> expected;
+    std::map<uint32_t, StreamState> stream;
+    uint32_t last_time = 0;
+    uint32_t next_uid = 1;
+    uint32_t ping_serial = 0;
+    std::vector<std::string> trace;
+
+    ModelBuffer* Live(uint32_t number)
+    {
+        for (ModelBuffer& buffer : buffers)
+        {
+            if (buffer.live && buffer.number == number)
+            {
+                return &buffer;
+            }
+        }
+        return nullptr;
+    }
+
+    ModelBuffer* ByUid(uint32_t uid)
+    {
+        for (ModelBuffer& buffer : buffers)
+        {
+            if (buffer.uid == uid)
+            {
+                return &buffer;
+            }
+        }
+        return nullptr;
+    }
+
+    ModelSurface* Surface(uint32_t number)
+    {
+        for (ModelSurface& surface : surfaces)
+        {
+            if (surface.number == number)
+            {
+                return &surface;
+            }
+        }
+        return nullptr;
+    }
+
+    uint64_t Bytes() const
+    {
+        uint64_t total = 0;
+        for (const ModelBuffer& buffer : buffers)
+        {
+            total += uint64_t{buffer.width} * buffer.height * 4;
+        }
+        return total;
+    }
+
+    void FreeIfUnused(uint32_t uid)
+    {
+        for (auto at = buffers.begin(); at != buffers.end(); ++at)
+        {
+            if (at->uid == uid && !at->live && at->current_on == 0 && at->pending_on == 0)
+            {
+                buffers.erase(at);
+                return;
+            }
+        }
+    }
+
+    void CreateSurface(uint32_t number)
+    {
+        ModelSurface surface;
+        surface.number = number;
+        surfaces.push_back(surface);
+        expected.emplace_back(W::Opcode::Configure, number);
+    }
+
+    void CreateBuffer(uint32_t number, uint32_t width, uint32_t height, uint32_t format,
+                      int descriptor)
+    {
+        ModelBuffer buffer;
+        buffer.descriptor = descriptor;
+        buffer.pixels.assign(size_t{width} * height, 0xFF102030U + descriptor);
+        buffer.uid = next_uid++;
+        buffer.number = number;
+        buffer.width = width;
+        buffer.height = height;
+        buffer.format = format;
+        buffers.push_back(buffer);
+    }
+
+    void DestroyBuffer(uint32_t number)
+    {
+        ModelBuffer* buffer = Live(number);
+        buffer->live = false;
+        FreeIfUnused(buffer->uid);
+    }
+
+    void ClearPending(ModelSurface& surface, bool release)
+    {
+        if (surface.pending == 0)
+        {
+            return;
+        }
+        ModelBuffer* buffer = ByUid(surface.pending);
+        surface.pending = 0;
+        buffer->pending_on = 0;
+        if (release && buffer->live && buffer->current_on != surface.number)
+        {
+            expected.emplace_back(W::Opcode::Release, buffer->number);
+        }
+        FreeIfUnused(buffer->uid);
+    }
+
+    void Attach(ModelSurface& surface, uint32_t number)
+    {
+        if (number == 0)
+        {
+            ClearPending(surface, true);
+            surface.attach_pending = true;
+            return;
+        }
+        const uint32_t uid = Live(number)->uid;
+        if (surface.pending != uid)
+        {
+            ClearPending(surface, true);
+        }
+        surface.attach_pending = true;
+        surface.pending = uid;
+        ByUid(uid)->pending_on = surface.number;
+    }
+
+    void Commit(ModelSurface& surface)
+    {
+        if (surface.attach_pending)
+        {
+            const uint32_t next = surface.pending;
+            const uint32_t old = surface.current;
+            surface.attach_pending = false;
+            surface.pending = 0;
+            if (next != 0)
+            {
+                ByUid(next)->pending_on = 0;
+            }
+            if (next != old)
+            {
+                surface.current = next;
+                if (next != 0)
+                {
+                    ByUid(next)->current_on = surface.number;
+                    surface.mapped = true;
+                }
+                else
+                {
+                    surface.mapped = false;
+                    surface.frame_wanted = false;
+                    stream.erase(surface.number);
+                }
+                if (old != 0)
+                {
+                    ModelBuffer* gone = ByUid(old);
+                    gone->current_on = 0;
+                    if (gone->live)
+                    {
+                        expected.emplace_back(W::Opcode::Release, gone->number);
+                    }
+                    FreeIfUnused(old);
+                }
+            }
+        }
+        if (surface.frame_pending)
+        {
+            surface.frame_pending = false;
+            if (surface.mapped)
+            {
+                surface.frame_wanted = true;
+            }
+        }
+    }
+
+    void DestroySurface(uint32_t number)
+    {
+        for (auto at = surfaces.begin(); at != surfaces.end(); ++at)
+        {
+            if (at->number != number)
+            {
+                continue;
+            }
+            const uint32_t current = at->current;
+            const uint32_t pending = at->pending;
+            if (current != 0)
+            {
+                ByUid(current)->current_on = 0;
+            }
+            if (pending != 0)
+            {
+                ByUid(pending)->pending_on = 0;
+            }
+            surfaces.erase(at);
+            stream.erase(number);
+            if (current != 0)
+            {
+                FreeIfUnused(current);
+            }
+            if (pending != 0 && pending != current)
+            {
+                FreeIfUnused(pending);
+            }
+            return;
+        }
+    }
+};
+
+class Simulation
+{
+public:
+    explicit Simulation(uint32_t seed) : m_random(seed), m_seat(rig.server.Host(), false)
+    {
+        m_seat.SetOutput(OutputWidth, OutputHeight);
+        rig.WatchUnmaps(32);
+        // A full paint made inside the server (the unmap check) leaves the incremental picture
+        // in step with the scene by taking its result.
+        rig.on_picture = [this](const G::Surface& full)
+        {
+            m_inc = full;
+            m_inc_steps = 0;
+        };
+    }
+
+    ~Simulation()
+    {
+        rig.on_picture = nullptr;
+        rig.fake.after_unmap = nullptr;
+    }
+
+    Rig rig;
+
+    void Run(int steps)
+    {
+        for (ClientId slot = 0; slot < 3; ++slot)
+        {
+            StartGood(slot);
+        }
+        StartHostile();
+        for (int step = 0; step < steps; ++step)
+        {
+            m_step = step;
+            const uint32_t pick = m_random() % 100;
+            if (pick < 22)
+            {
+                Hostile();
+            }
+            else if (pick < 28)
+            {
+                Environment();
+            }
+            else
+            {
+                Good(m_random() % 3);
+            }
+            CheckLimits();
+            PaintStep();
+            if (step % 400 == 0)
+            {
+                ComparePictures();
+            }
+            if (step % 2000 == 0)
+            {
+                REQUIRE(CleanPicture(rig));
+                rig.fake.Trim();
+            }
+        }
+        for (ClientId slot = 0; slot < 3; ++slot)
+        {
+            Verify(slot);
+        }
+        for (const auto& entry : std::vector<ClientId>{m_good[0].id, m_good[1].id, m_good[2].id,
+                                                        m_hostile})
+        {
+            rig.server.ClientGone(entry);
+        }
+        ExpectNothingLeft(rig);
+        // Windows were compared many times, and not only against the same scene.
+        REQUIRE(m_compares > static_cast<size_t>(steps / 400) / 2);
+        REQUIRE(m_samples > static_cast<size_t>(steps / 500));
+    }
+
+private:
+    static constexpr uint32_t Numbers = 12;
+
+    uint32_t Roll(uint32_t limit)
+    {
+        return m_random() % limit;
+    }
+
+    void StartGood(ClientId slot)
+    {
+        if (m_good.size() <= slot)
+        {
+            m_good.resize(slot + 1);
+        }
+        m_good[slot] = Model();
+        m_good[slot].id = m_next_id++;
+        rig.Connect(m_good[slot].id);
+        rig.fake.sent[m_good[slot].id].clear();
+    }
+
+    void StartHostile()
+    {
+        m_hostile = m_next_id++;
+        REQUIRE(rig.Accept(m_hostile));
+        rig.Hello(m_hostile);
+        if (Roll(4) == 0)
+        {
+            rig.fake.capacity[m_hostile] = 0;
+        }
+    }
+
+    void Environment()
+    {
+        const uint32_t pick = Roll(7);
+        if (pick == 0)
+        {
+            m_now += Roll(4000);
+            rig.server.Tick(m_now);
+        }
+        else if (pick == 1)
+        {
+            rig.server.Presented(static_cast<uint32_t>(m_step));
+            for (Model& model : m_good)
+            {
+                for (ModelSurface& surface : model.surfaces)
+                {
+                    const NodeId node = rig.server.NodeOf(rig.server.FindSurface(model.id, surface.number));
+                    if (surface.frame_wanted && surface.mapped && !rig.scene.Covered(node))
+                    {
+                        surface.frame_wanted = false;
+                        model.expected.emplace_back(W::Opcode::Frame, surface.number);
+                    }
+                }
+            }
+        }
+        else if (pick == 2)
+        {
+            const Model& model = m_good[Roll(3)];
+            if (!model.surfaces.empty())
+            {
+                const SurfaceId surface =
+                    rig.server.FindSurface(model.id, model.surfaces[Roll(static_cast<uint32_t>(model.surfaces.size()))].number);
+                if (Roll(2) == 0)
+                {
+                    rig.server.Host()->Raise(surface);
+                }
+                else
+                {
+                    rig.server.Host()->MoveWindow(surface, static_cast<int32_t>(Roll(200)) - 100,
+                                                  static_cast<int32_t>(Roll(200)) - 100);
+                }
+            }
+        }
+        else if (pick == 3)
+        {
+            // Several reports between two reads of the client, so motion has a chance to merge.
+            for (uint32_t count = 1 + Roll(4); count > 0; --count)
+            {
+                const uint32_t time = ++m_time;
+                int32_t dx = static_cast<int32_t>(Roll(300)) - 150;
+                int32_t dy = static_cast<int32_t>(Roll(300)) - 150;
+                // Most moves aim at a window of a client, so events reach them.
+                const Model& aim = m_good[Roll(3)];
+                if (!aim.surfaces.empty() && Roll(4) != 0)
+                {
+                    const ModelSurface& target =
+                        aim.surfaces[Roll(static_cast<uint32_t>(aim.surfaces.size()))];
+                    int32_t origin_x = 0;
+                    int32_t origin_y = 0;
+                    const ModelBuffer* shown = const_cast<Model&>(aim).ByUid(target.current);
+                    if (target.mapped && shown != nullptr &&
+                        rig.server.SurfaceOrigin(rig.server.FindSurface(aim.id, target.number),
+                                                 &origin_x, &origin_y))
+                    {
+                        dx = origin_x + static_cast<int32_t>(Roll(shown->width)) - m_seat.X();
+                        dy = origin_y + static_cast<int32_t>(Roll(shown->height)) - m_seat.Y();
+                    }
+                }
+                m_seat.MouseRecord(EV_REL, REL_X, dx, time);
+                m_seat.MouseRecord(EV_REL, REL_Y, dy, time);
+                m_seat.MouseRecord(EV_SYN, SYN_REPORT, 0, time);
+                if (Roll(4) == 0)
+                {
+                    const uint32_t press = ++m_time;
+                    m_seat.MouseRecord(EV_KEY, BTN_LEFT, static_cast<int32_t>(Roll(2)), press);
+                    m_seat.MouseRecord(EV_SYN, SYN_REPORT, 0, press);
+                }
+                if (Roll(8) == 0)
+                {
+                    const uint32_t wheel = ++m_time;
+                    m_seat.MouseRecord(EV_REL, REL_WHEEL, 1, wheel);
+                    m_seat.MouseRecord(EV_SYN, SYN_REPORT, 0, wheel);
+                }
+            }
+            rig.server.ApplySeatActions(&m_seat);
+        }
+        else if (pick == 4)
+        {
+            rig.server.ApplySeatActions(&m_seat);
+            rig.server.Flush();
+        }
+        else if (pick == 5)
+        {
+            const auto kind = Roll(3) == 0 ? KeyKind::Release : KeyKind::Press;
+            m_seat.KeyEvent(30 + static_cast<uint16_t>(Roll(4)), kind, 0, ++m_time);
+        }
+        else
+        {
+            // A well-behaved client goes away without a word and comes back.
+            const ClientId slot = Roll(3);
+            rig.server.ClientGone(m_good[slot].id);
+            StartGood(slot);
+        }
+        for (Model& model : m_good)
+        {
+            Collect(model);
+        }
+    }
+
+    void Collect(Model& model)
+    {
+        rig.server.Flush();
+        const Msgs events = rig.Decode(model.id);
+        rig.fake.sent[model.id].clear();
+        std::vector<Event> got;
+        for (const W::Message& message : events)
+        {
+            if (message.opcode == W::Opcode::Release || message.opcode == W::Opcode::Frame ||
+                message.opcode == W::Opcode::Configure)
+            {
+                got.emplace_back(message.opcode, message.object);
+                m_releases += message.opcode == W::Opcode::Release;
+                m_frames += message.opcode == W::Opcode::Frame;
+            }
+            else if (message.opcode == W::Opcode::Ping)
+            {
+                model.ping_serial = message.body.ping.serial;
+            }
+            REQUIRE(message.opcode != W::Opcode::Error);
+            CheckStream(model, message);
+        }
+        REQUIRE(got == model.expected);
+        model.expected.clear();
+    }
+
+    // The order of what a client is told (I9): enter before motion, buttons and scroll, leave
+    // after, keys only between KeyEnter and KeyLeave, and times that never go back, which they
+    // would if a held motion overtook a later event.
+    void CheckStream(Model& model, const W::Message& message)
+    {
+        StreamState& state = model.stream[message.object];
+        uint32_t time = 0;
+        bool timed = false;
+        bool ok = true;
+        switch (message.opcode)
+        {
+        case W::Opcode::PointerEnter:
+            ok = !state.pointer_in;
+            state.pointer_in = true;
+            break;
+        case W::Opcode::PointerLeave:
+            ok = state.pointer_in;
+            state.pointer_in = false;
+            break;
+        case W::Opcode::PointerMotion:
+            ok = state.pointer_in;
+            time = message.body.pointer_motion.time;
+            timed = true;
+            break;
+        case W::Opcode::PointerButton:
+            ok = state.pointer_in;
+            time = message.body.pointer_button.time;
+            timed = true;
+            break;
+        case W::Opcode::PointerScroll:
+            ok = state.pointer_in;
+            time = message.body.pointer_scroll.time;
+            timed = true;
+            break;
+        case W::Opcode::KeyEnter:
+            ok = !state.key_in;
+            state.key_in = true;
+            break;
+        case W::Opcode::KeyLeave:
+            ok = state.key_in;
+            state.key_in = false;
+            break;
+        case W::Opcode::Key:
+            ok = state.key_in;
+            time = message.body.key.time;
+            timed = true;
+            break;
+        default:
+            return;
+        }
+        if (timed)
+        {
+            ok = ok && time >= model.last_time;
+            model.last_time = std::max(model.last_time, time);
+        }
+        if (!ok)
+        {
+            FAIL("event " << static_cast<int>(message.opcode) << " out of order for surface "
+                          << message.object << " at step " << m_step);
+        }
+        ++m_ordered;
+    }
+
+    // The client draws into a buffer and, as the protocol asks, says where when something shows
+    // it. It also says "all of it" for every buffer it attaches.
+    void Write(Model& model)
+    {
+        if (model.buffers.empty())
+        {
+            return;
+        }
+        ModelBuffer& buffer = model.buffers[Roll(static_cast<uint32_t>(model.buffers.size()))];
+        if (!buffer.live)
+        {
+            return;
+        }
+        const uint32_t x = Roll(buffer.width);
+        const uint32_t y = Roll(buffer.height);
+        const uint32_t width = 1 + Roll(buffer.width - x);
+        const uint32_t height = 1 + Roll(buffer.height - y);
+        uint32_t color = 0xFF000000U | (m_random() & 0xFFFFFFU);
+        if ((color & 0xFFFFFFU) == Poison)
+        {
+            color ^= 1;
+        }
+        FakeTransport::Mapping* mapping = rig.fake.mapping_of.at(buffer.descriptor);
+        for (uint32_t row = y; row < y + height; ++row)
+        {
+            for (uint32_t column = x; column < x + width; ++column)
+            {
+                buffer.pixels[size_t{row} * buffer.width + column] = color;
+                mapping->storage[size_t{row} * buffer.width + column] = color;
+            }
+        }
+        const uint32_t shown = buffer.current_on;
+        const uint32_t waiting = buffer.pending_on;
+        const int32_t area[4] = {static_cast<int32_t>(x), static_cast<int32_t>(y),
+                                 static_cast<int32_t>(width), static_cast<int32_t>(height)};
+        if (shown != 0)
+        {
+            rig.Damage(model.id, shown, area[0], area[1], area[2], area[3]);
+        }
+        if (waiting != 0 && waiting != shown)
+        {
+            rig.Damage(model.id, waiting, area[0], area[1], area[2], area[3]);
+        }
+        // And commits it, so what the picture holds is what the buffers hold.
+        for (const uint32_t number : {shown, waiting})
+        {
+            ModelSurface* surface = number == 0 ? nullptr : model.Surface(number);
+            if (surface != nullptr)
+            {
+                rig.Commit(model.id, number, 0);
+                model.Commit(*surface);
+            }
+        }
+    }
+
+    void PaintStep()
+    {
+        rig.scene.Paint(&m_inc);
+        ++m_inc_steps;
+        // What a mapped XRGB window shows where it is on top is what its client drew.
+        for (Model& model : m_good)
+        {
+            for (ModelSurface& surface : model.surfaces)
+            {
+                const ModelBuffer* current = model.ByUid(surface.current);
+                if (!surface.mapped || current == nullptr || current->format != W::FormatXrgb)
+                {
+                    continue;
+                }
+                const SurfaceId id = rig.server.FindSurface(model.id, surface.number);
+                int32_t origin_x = 0;
+                int32_t origin_y = 0;
+                if (!rig.server.SurfaceOrigin(id, &origin_x, &origin_y))
+                {
+                    continue;
+                }
+                const uint32_t x = Roll(current->width);
+                const uint32_t y = Roll(current->height);
+                const int64_t screen_x = int64_t{origin_x} + x;
+                const int64_t screen_y = int64_t{origin_y} + y;
+                if (screen_x < 0 || screen_y < 0 || screen_x >= OutputWidth ||
+                    screen_y >= OutputHeight ||
+                    rig.server.SurfaceAt(static_cast<int32_t>(screen_x),
+                                         static_cast<int32_t>(screen_y)) != id)
+                {
+                    continue;
+                }
+                ++m_samples;
+                const uint32_t shown = m_inc.PixelAt(static_cast<int32_t>(screen_x),
+                                                     static_cast<int32_t>(screen_y));
+                if ((shown & 0xFFFFFFU) != (current->pixels[size_t{y} * current->width + x] & 0xFFFFFFU))
+                {
+                    FAIL("the picture shows another pixel than the client drew, step " << m_step);
+                }
+            }
+        }
+    }
+
+    // What the incremental paints left on the screen is what painting everything gives.
+    void ComparePictures()
+    {
+        if (m_inc_steps < 10)
+        {
+            return;
+        }
+        G::Surface full(OutputWidth, OutputHeight);
+        rig.scene.SetOutput(OutputWidth, OutputHeight);
+        rig.scene.Paint(&full);
+        size_t first = SIZE_MAX;
+        for (size_t index = 0; first == SIZE_MAX && index < size_t{OutputWidth} * OutputHeight; ++index)
+        {
+            if (((full.Pixels()[index] ^ m_inc.Pixels()[index]) & 0xFFFFFFU) != 0)
+            {
+                first = index;
+            }
+        }
+        if (first != SIZE_MAX)
+        {
+            FAIL("the incremental picture differs from a full repaint at step "
+                 << m_step << " at " << first % OutputWidth << "," << first / OutputWidth << " incremental "
+                 << std::hex << m_inc.Pixels()[first] << " full " << full.Pixels()[first]);
+        }
+        m_inc = full;
+        m_inc_steps = 0;
+        ++m_compares;
+    }
+
+    void Good(ClientId slot)
+    {
+        Model& model = m_good[slot];
+        const ClientId id = model.id;
+        // What others' doings queued for this client comes first.
+        Collect(model);
+        const uint32_t pick = Roll(104);
+        if (pick >= 100)
+        {
+            Write(model);
+        }
+        else if (pick < 6)
+        {
+            if (model.surfaces.size() < 8)
+            {
+                const uint32_t number = 1 + Roll(Numbers);
+                if (model.Surface(number) == nullptr)
+                {
+                    model.trace.push_back("create s" + std::to_string(number));
+                    rig.CreateSurface(id, number);
+                    model.CreateSurface(number);
+                }
+            }
+        }
+        else if (pick < 10)
+        {
+            if (!model.surfaces.empty())
+            {
+                const uint32_t number = model.surfaces[Roll(static_cast<uint32_t>(model.surfaces.size()))].number;
+                model.trace.push_back("destroy s" + std::to_string(number));
+                rig.Bare(id, W::Opcode::DestroySurface, number);
+                model.DestroySurface(number);
+            }
+        }
+        else if (pick < 22)
+        {
+            const uint32_t number = 1 + Roll(Numbers * 2);
+            if (model.buffers.size() < 16 && model.Live(number) == nullptr)
+            {
+                const uint32_t width = 1 + Roll(40);
+                const uint32_t height = 1 + Roll(40);
+                const uint32_t format = 1 + Roll(2);
+                model.trace.push_back("create b" + std::to_string(number));
+                const int descriptor = rig.CreateBuffer(id, number, width, height, format);
+                model.CreateBuffer(number, width, height, format, descriptor);
+            }
+        }
+        else if (pick < 28)
+        {
+            const uint32_t number = 1 + Roll(Numbers * 2);
+            if (model.Live(number) != nullptr)
+            {
+                model.trace.push_back("destroy b" + std::to_string(number));
+                rig.Bare(id, W::Opcode::DestroyBuffer, number);
+                model.DestroyBuffer(number);
+            }
+        }
+        else if (pick < 50)
+        {
+            if (!model.surfaces.empty())
+            {
+                ModelSurface& surface = model.surfaces[Roll(static_cast<uint32_t>(model.surfaces.size()))];
+                std::vector<uint32_t> candidates = {0};
+                for (const ModelBuffer& buffer : model.buffers)
+                {
+                    const bool free = buffer.current_on == 0 && buffer.pending_on == 0;
+                    if (buffer.live &&
+                        (free || buffer.current_on == surface.number || buffer.pending_on == surface.number))
+                    {
+                        candidates.push_back(buffer.number);
+                    }
+                }
+                const uint32_t number = candidates[Roll(static_cast<uint32_t>(candidates.size()))];
+                model.trace.push_back("attach s" + std::to_string(surface.number) + " b" + std::to_string(number));
+                rig.Attach(id, surface.number, number);
+                model.Attach(surface, number);
+                if (number != 0)
+                {
+                    const ModelBuffer* attached = model.Live(number);
+                    rig.Damage(id, surface.number, 0, 0, static_cast<int32_t>(attached->width),
+                               static_cast<int32_t>(attached->height));
+                }
+            }
+        }
+        else if (pick < 62)
+        {
+            if (!model.surfaces.empty())
+            {
+                const ModelSurface& surface = model.surfaces[Roll(static_cast<uint32_t>(model.surfaces.size()))];
+                const int32_t extreme = Roll(10) == 0 ? INT32_MAX : 40;
+                rig.Damage(id, surface.number, static_cast<int32_t>(Roll(100)) - 30,
+                           static_cast<int32_t>(Roll(100)) - 30, static_cast<int32_t>(Roll(100)) - 10 + (extreme == INT32_MAX ? INT32_MAX - 100 : 0),
+                           static_cast<int32_t>(Roll(60)) - 5);
+            }
+        }
+        else if (pick < 68)
+        {
+            if (!model.surfaces.empty())
+            {
+                const ModelSurface& surface = model.surfaces[Roll(static_cast<uint32_t>(model.surfaces.size()))];
+                W::SetOpaque opaque = {static_cast<int32_t>(Roll(50)) - 10, static_cast<int32_t>(Roll(50)) - 10,
+                                       static_cast<int32_t>(Roll(60)) - 10, static_cast<int32_t>(Roll(60)) - 10};
+                rig.Req(id, surface.number, opaque);
+            }
+        }
+        else if (pick < 74)
+        {
+            if (!model.surfaces.empty())
+            {
+                ModelSurface& surface = model.surfaces[Roll(static_cast<uint32_t>(model.surfaces.size()))];
+                rig.Bare(id, W::Opcode::RequestFrame, surface.number);
+                surface.frame_pending = true;
+            }
+        }
+        else if (pick < 92)
+        {
+            if (!model.surfaces.empty())
+            {
+                ModelSurface& surface = model.surfaces[Roll(static_cast<uint32_t>(model.surfaces.size()))];
+                model.trace.push_back("commit s" + std::to_string(surface.number));
+                rig.Commit(id, surface.number, Roll(2));
+                model.Commit(surface);
+            }
+        }
+        else if (pick < 94)
+        {
+            if (!model.surfaces.empty())
+            {
+                const ModelSurface& surface = model.surfaces[Roll(static_cast<uint32_t>(model.surfaces.size()))];
+                W::SetTitle title = {};
+                W::CopyString(title.title, W::TitleLength, Roll(2) == 0 ? "w\xC3\xA9" : "a title");
+                rig.Req(id, surface.number, title);
+                rig.Req(id, surface.number, W::SetPointer{1 + Roll(13)});
+                rig.Req(id, surface.number, W::SetSizeLimits{Roll(100), Roll(100), Roll(0xFFFFFFFFU), 0});
+            }
+        }
+        else if (model.ping_serial != 0)
+        {
+            rig.Req(id, 0, W::Pong{model.ping_serial});
+        }
+        rig.server.ApplySeatActions(&m_seat);
+        if (!rig.server.HasClient(id))
+        {
+            const Msgs events = rig.Decode(id);
+            std::string trace;
+            for (size_t at = model.trace.size() > 12 ? model.trace.size() - 12 : 0; at < model.trace.size(); ++at)
+            {
+                trace += model.trace[at] + "; ";
+            }
+            for (const ModelBuffer& buffer : model.buffers)
+            {
+                trace += "[b" + std::to_string(buffer.number) + " live" + std::to_string(buffer.live) + " cur" + std::to_string(buffer.current_on) + " pend" + std::to_string(buffer.pending_on) + "] ";
+            }
+            for (const ModelSurface& surface : model.surfaces)
+            {
+                trace += "{s" + std::to_string(surface.number) + " cur" + std::to_string(surface.current) + " pend" + std::to_string(surface.pending) + " ap" + std::to_string(surface.attach_pending) + "} ";
+            }
+            FAIL(trace << "pick " << pick << " step " << m_step << " error "
+                         << (events.empty() ? 0 : events.back().body.error.code) << " "
+                         << (events.empty() ? "" : events.back().body.error.text));
+        }
+        Collect(model);
+        Verify(slot);
+    }
+
+    void Verify(ClientId slot)
+    {
+        Model& model = m_good[slot];
+        const ClientId id = model.id;
+        REQUIRE(rig.server.HasClient(id));
+        REQUIRE(rig.server.SurfaceCount(id) == model.surfaces.size());
+        REQUIRE(rig.server.BufferCount(id) == model.buffers.size());
+        REQUIRE(rig.server.MappedBytes(id) == model.Bytes());
+        for (ModelSurface& surface : model.surfaces)
+        {
+            const SurfaceId server_surface = rig.server.FindSurface(id, surface.number);
+            REQUIRE(server_surface != 0);
+            const ModelBuffer* current = model.ByUid(surface.current);
+            const ModelBuffer* pending = model.ByUid(surface.pending);
+            const bool same =
+                rig.server.IsMapped(server_surface) == surface.mapped &&
+                rig.server.HasPendingAttach(server_surface) == surface.attach_pending &&
+                rig.server.CurrentBuffer(server_surface) == (current != nullptr ? current->number : 0) &&
+                rig.server.PendingBuffer(server_surface) == (pending != nullptr ? pending->number : 0);
+            if (!same)
+            {
+                FAIL("surface " << surface.number << " differs from the model at step " << m_step);
+            }
+        }
+    }
+
+    void CheckLimits()
+    {
+        uint64_t mapped = 0;
+        size_t buffers = 0;
+        size_t clients = 0;
+        bool within = true;
+        for (const ClientId id : {m_good[0].id, m_good[1].id, m_good[2].id, m_hostile})
+        {
+            if (!rig.server.HasClient(id))
+            {
+                continue;
+            }
+            ++clients;
+            within = within && rig.server.SurfaceCount(id) <= W::MaxSurfacesPerClient &&
+                     rig.server.BufferCount(id) <= W::MaxBuffersPerClient &&
+                     rig.server.MappedBytes(id) <= W::MaxMappedBytesPerClient &&
+                     rig.server.QueuedBytes(id) <= W::MaxQueuedOutput;
+            mapped += rig.server.MappedBytes(id);
+            buffers += rig.server.BufferCount(id);
+        }
+        within = within && rig.server.ClientCount() == clients && rig.server.TotalBuffers() == buffers &&
+                 buffers <= W::MaxBuffersInAll && rig.fake.LiveBytes() == mapped &&
+                 rig.fake.LiveMappings() == buffers && rig.fake.objects.size() <= clients &&
+                 rig.fake.double_closes == 0 && rig.fake.bad_unmaps == 0 && rig.fake.unknown_maps == 0 &&
+                 rig.stale_reads == 0;
+        if (!within)
+        {
+            FAIL("a limit or an accounting went wrong at step " << m_step);
+        }
+    }
+
+    Bytes RandomBytes(size_t length)
+    {
+        Bytes out(length);
+        for (uint8_t& byte : out)
+        {
+            byte = static_cast<uint8_t>(m_random());
+        }
+        return out;
+    }
+
+    // A request that is often right in form and often wrong in substance.
+    Bytes RandomRequest(std::vector<int>* descriptors)
+    {
+        const uint32_t number = Roll(8);
+        const uint32_t pick = Roll(16);
+        switch (pick)
+        {
+        case 0:
+            return Loose(number, W::CreateSurface{Roll(5) == 0 ? Roll(4) : 1});
+        case 1:
+            return Raw(static_cast<uint16_t>(W::Opcode::DestroySurface), 8, number);
+        case 2:
+        {
+            W::SetTitle title = {};
+            std::memset(title.title, 'a' + static_cast<int>(Roll(3)), Roll(129));
+            return Raw(static_cast<uint16_t>(W::Opcode::SetTitle), 8 + W::TitleLength, number,
+                       Bytes(reinterpret_cast<uint8_t*>(&title), reinterpret_cast<uint8_t*>(&title) + sizeof(title)));
+        }
+        case 3:
+            return Loose(number, W::SetSizeLimits{Roll(0xFFFFFFFFU), Roll(5000), Roll(5000), Roll(9)});
+        case 4:
+        case 5:
+        {
+            const uint32_t sides[] = {1, 2, 7, 32, 64, 100, 300, 4096, 4097, 65536, 0, 0xFFFFFFFFU};
+            const uint32_t width = sides[Roll(12)];
+            const uint32_t height = sides[Roll(12)];
+            const uint64_t needed = uint64_t{width} * height * 4;
+            const uint64_t size = Roll(8) == 0 ? needed / 2 : needed;
+            if (Roll(12) != 0)
+            {
+                descriptors->push_back(rig.fake.Open(size > (1U << 24) ? (1U << 24) : size, Roll(10) != 0));
+            }
+            return Loose(number, W::CreateBuffer{width, height, Roll(10) == 0 ? Roll(4) : 1 + Roll(2)});
+        }
+        case 6:
+            return Raw(static_cast<uint16_t>(W::Opcode::DestroyBuffer), 8, number);
+        case 7:
+        case 8:
+            return Loose(number, W::Attach{Roll(8)});
+        case 9:
+            return Loose(number, W::Damage{static_cast<int32_t>(m_random()), static_cast<int32_t>(m_random()),
+                                          static_cast<int32_t>(m_random()), static_cast<int32_t>(m_random())});
+        case 10:
+            return Loose(number, W::SetOpaque{static_cast<int32_t>(Roll(50)), static_cast<int32_t>(Roll(50)),
+                                             static_cast<int32_t>(Roll(100)), static_cast<int32_t>(Roll(100))});
+        case 11:
+            return Raw(static_cast<uint16_t>(W::Opcode::RequestFrame), 8, number);
+        case 12:
+        case 13:
+            return Loose(number, W::Commit{Roll(4)});
+        case 14:
+            return Loose(number, W::SetPointer{Roll(16)});
+        default:
+            return Loose(0, W::Pong{Roll(3)});
+        }
+    }
+
+    // A request that is right more often than not and carries its descriptor when it needs one:
+    // the hostile client has to get deep into the server's state to hurt it.
+    Bytes HostileOp(int* descriptor)
+    {
+        *descriptor = -1;
+        const uint32_t k = 1 + Roll(8);
+        const uint32_t j = k + 8 * Roll(2);
+        const uint32_t kind = Roll(15);
+        // What needs a surface or a buffer makes it first, so the client rarely trips over itself.
+        if (kind >= 2 && kind != 3 && kind != 4 && kind != 5 && m_hs.count(k) == 0)
+        {
+            m_hs.insert(k);
+            return Make(k, W::CreateSurface{W::RoleWindow});
+        }
+        switch (kind)
+        {
+        case 0:
+        case 1:
+            if (m_hs.insert(k).second)
+            {
+                return Make(k, W::CreateSurface{W::RoleWindow});
+            }
+            return MakeBare(W::Opcode::RequestFrame, k);
+        case 2:
+            m_hs.erase(k);
+            return MakeBare(W::Opcode::DestroySurface, k);
+        case 3:
+        case 4:
+        {
+            if (!m_hb.insert(j).second)
+            {
+                return MakeBare(W::Opcode::RequestFrame, k);
+            }
+            const uint32_t big = Roll(20) == 0 ? 300 : 64;
+            const uint32_t width = 1 + Roll(big);
+            const uint32_t height = 1 + Roll(big);
+            *descriptor = rig.fake.Open(uint64_t{width} * height * 4);
+            return Make(j, W::CreateBuffer{width, height, 1 + Roll(2)});
+        }
+        case 5:
+            if (m_hb.erase(j) == 0)
+            {
+                return MakeBare(W::Opcode::RequestFrame, k);
+            }
+            return MakeBare(W::Opcode::DestroyBuffer, j);
+        case 6:
+        case 7:
+        case 8:
+            return Make(k, W::Attach{Roll(5) == 0 || m_hb.count(j) == 0 ? 0 : j});
+        case 9:
+            return Make(k, W::Damage{static_cast<int32_t>(Roll(120)) - 20,
+                                     static_cast<int32_t>(Roll(120)) - 20,
+                                     static_cast<int32_t>(Roll(120)) - 20,
+                                     static_cast<int32_t>(Roll(120)) - 20});
+        case 10:
+        case 11:
+            return Make(k, W::Commit{Roll(2)});
+        case 12:
+            return MakeBare(W::Opcode::RequestFrame, k);
+        case 13:
+            return Make(k, W::SetOpaque{0, 0, static_cast<int32_t>(Roll(70)) - 5,
+                                        static_cast<int32_t>(Roll(70)) - 5});
+        default:
+            return Make(k, W::SetPointer{1 + Roll(13)});
+        }
+    }
+
+    void Hostile()
+    {
+        if (!rig.server.HasClient(m_hostile))
+        {
+            StartHostile();
+            m_hs.clear();
+            m_hb.clear();
+        }
+        const uint32_t pick = Roll(100);
+        if (pick < 82)
+        {
+            // Several valid requests in one read; one with a descriptor goes by itself, since a
+            // descriptor belongs to the first message of its read.
+            Bytes burst;
+            for (uint32_t count = 1 + (Roll(4) == 0 ? Roll(30) : 0); count > 0; --count)
+            {
+                int descriptor = -1;
+                const Bytes one = HostileOp(&descriptor);
+                if (descriptor >= 0)
+                {
+                    if (!burst.empty())
+                    {
+                        rig.Send(m_hostile, burst);
+                        burst.clear();
+                    }
+                    rig.Send(m_hostile, one, {descriptor});
+                }
+                else
+                {
+                    burst.insert(burst.end(), one.begin(), one.end());
+                }
+            }
+            rig.Send(m_hostile, burst);
+        }
+        else if (pick < 92)
+        {
+            std::vector<int> descriptors;
+            const Bytes bytes = RandomRequest(&descriptors);
+            rig.Send(m_hostile, bytes, descriptors);
+        }
+        else
+        {
+            std::vector<int> descriptors;
+            Bytes bytes;
+            if (pick < 95)
+            {
+                bytes = RandomBytes(1 + Roll(80));
+                for (uint32_t count = Roll(3); count > 0; --count)
+                {
+                    descriptors.push_back(rig.fake.Open(Roll(1 << 16), Roll(4) != 0));
+                }
+            }
+            else
+            {
+                int descriptor = -1;
+                bytes = HostileOp(&descriptor);
+                if (descriptor >= 0)
+                {
+                    descriptors.push_back(descriptor);
+                }
+            }
+            if (Roll(5) == 0 && !descriptors.empty())
+            {
+                rig.server.Receive(m_hostile, bytes.data(), bytes.size(), descriptors.data(),
+                                   descriptors.size(), true, 0);
+            }
+            else if (Roll(2) == 0 && bytes.size() > 3)
+            {
+                // Cut in two; a descriptor stays with the first part, so the second is a
+                // continuation, and a stream that ends here leaves a partial message behind.
+                const size_t cut = 1 + Roll(static_cast<uint32_t>(bytes.size() - 1));
+                rig.Send(m_hostile,
+                         Bytes(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(cut)),
+                         descriptors);
+                if (Roll(3) != 0)
+                {
+                    rig.Send(m_hostile,
+                             Bytes(bytes.begin() + static_cast<std::ptrdiff_t>(cut), bytes.end()));
+                }
+            }
+            else
+            {
+                rig.Send(m_hostile, bytes, descriptors);
+            }
+        }
+        rig.server.Flush();
+        if (!rig.server.HasClient(m_hostile))
+        {
+            REQUIRE(rig.fake.Disconnects(m_hostile) == 1);
+            ++m_hostile_gone;
+        }
+        m_hostile_buffers = std::max(m_hostile_buffers, rig.server.BufferCount(m_hostile));
+        m_hostile_surfaces = std::max(m_hostile_surfaces, rig.server.SurfaceCount(m_hostile));
+        m_hostile_mapped = std::max(m_hostile_mapped, rig.server.MappedBytes(m_hostile));
+    }
+
+    std::mt19937 m_random;
+    Seat m_seat;
+    std::vector<Model> m_good;
+    ClientId m_hostile = 0;
+    ClientId m_next_id = 1;
+    int64_t m_now = 0;
+    int m_step = 0;
+    G::Surface m_inc{OutputWidth, OutputHeight};
+    int m_inc_steps = 0;
+    uint32_t m_time = 0;
+    size_t m_compares = 0;
+    size_t m_samples = 0;
+    size_t m_ordered = 0;
+    size_t m_releases = 0;
+    size_t m_frames = 0;
+    size_t m_hostile_gone = 0;
+    size_t m_hostile_buffers = 0;
+    size_t m_hostile_surfaces = 0;
+    uint64_t m_hostile_mapped = 0;
+    std::set<uint32_t> m_hs;
+    std::set<uint32_t> m_hb;
+
+public:
+    size_t Releases() const
+    {
+        return m_releases;
+    }
+    size_t Frames() const
+    {
+        return m_frames;
+    }
+    size_t Ordered() const
+    {
+        return m_ordered;
+    }
+    size_t HostileGone() const
+    {
+        return m_hostile_gone;
+    }
+    size_t HostileBuffers() const
+    {
+        return m_hostile_buffers;
+    }
+    size_t HostileSurfaces() const
+    {
+        return m_hostile_surfaces;
+    }
+};
+
+} // namespace
+
+TEST_CASE("server 100000 random requests from four clients, one hostile, match the model",
+          "[server][server-random]")
+{
+    Simulation simulation(12345);
+    simulation.Run(100000);
+    // The run was not vacuous: the model saw releases and frames, and the hostile client got deep
+    // into the state before the server ended it, many times.
+    CHECK(simulation.Releases() > 1000);
+    CHECK(simulation.Frames() > 100);
+    CHECK(simulation.Ordered() > 500);
+    CHECK(simulation.HostileGone() > 1000);
+    CHECK(simulation.HostileBuffers() >= 8);
+    CHECK(simulation.HostileSurfaces() == 8);
+}
+
+TEST_CASE("server random requests with other seeds", "[server][server-random]")
+{
+    for (const uint32_t seed : {1U, 2U, 3U})
+    {
+        Simulation simulation(seed);
+        simulation.Run(10000);
+    }
+}
+
+// ----------------------------------------------------------------------------------------------
+// I2: a mapping goes only after no node shows it, on every path that unmaps
+
+TEST_CASE("server clears a node's source before the mapping it showed goes", "[server]")
+{
+    SECTION("a destroyed buffer replaced at a commit")
+    {
+        Rig rig;
+        rig.WatchUnmaps(1);
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.CreateBuffer(A, 2, 40, 40);
+        rig.Bare(A, W::Opcode::DestroyBuffer, 1);
+        rig.Attach(A, 1, 2);
+        rig.Commit(A, 1);
+        CHECK(rig.fake.unmap_calls == 1);
+        CHECK(rig.stale_reads == 0);
+    }
+    SECTION("a destroyed buffer replaced by a window of another size")
+    {
+        Rig rig;
+        rig.WatchUnmaps(1);
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.CreateBuffer(A, 2, 90, 10, W::FormatPremultipliedArgb);
+        rig.Bare(A, W::Opcode::DestroyBuffer, 1);
+        rig.Attach(A, 1, 2);
+        rig.Commit(A, 1);
+        CHECK(rig.fake.unmap_calls == 1);
+        CHECK(rig.stale_reads == 0);
+    }
+    SECTION("a destroyed buffer and attach 0")
+    {
+        Rig rig;
+        rig.WatchUnmaps(1);
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.Bare(A, W::Opcode::DestroyBuffer, 1);
+        rig.Attach(A, 1, 0);
+        rig.Commit(A, 1);
+        CHECK(rig.fake.unmap_calls == 1);
+        CHECK(rig.stale_reads == 0);
+    }
+    SECTION("a destroyed buffer and its surface")
+    {
+        Rig rig;
+        rig.WatchUnmaps(1);
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.Bare(A, W::Opcode::DestroyBuffer, 1);
+        rig.Bare(A, W::Opcode::DestroySurface, 1);
+        CHECK(rig.fake.unmap_calls == 1);
+        CHECK(rig.stale_reads == 0);
+    }
+    SECTION("a client's death with windows up and buffers destroyed")
+    {
+        Rig rig;
+        rig.WatchUnmaps(1);
+        rig.Connect(A);
+        rig.Connect(B);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.Window(A, 2, 2, 40, 40);
+        rig.CreateBuffer(A, 3, 40, 40);
+        rig.Window(B, 1, 1, 40, 40);
+        rig.Bare(A, W::Opcode::DestroyBuffer, 1);
+        rig.server.ClientGone(A);
+        CHECK(rig.fake.unmap_calls == 3);
+        CHECK(rig.stale_reads == 0);
+        CHECK(rig.server.IsMapped(rig.Id(B, 1)));
+    }
+    SECTION("a protocol error")
+    {
+        Rig rig;
+        rig.WatchUnmaps(1);
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.Window(A, 2, 2, 40, 40);
+        rig.Send(A, Raw(999, 8, 0));
+        CHECK(rig.fake.unmap_calls == 2);
+        CHECK(rig.stale_reads == 0);
+    }
+    SECTION("a flood that overflows the queue")
+    {
+        Rig rig;
+        rig.WatchUnmaps(1);
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.fake.capacity[A] = 0;
+        SeatHost* host = rig.server.Host();
+        for (int round = 0; round < 4000 && rig.server.HasClient(A); ++round)
+        {
+            host->KeyEnter(rig.Id(A, 1), 0);
+            host->KeyLeave(rig.Id(A, 1));
+            rig.server.Flush();
+        }
+        CHECK(!rig.server.HasClient(A));
+        CHECK(rig.fake.unmap_calls == 1);
+        CHECK(rig.stale_reads == 0);
+    }
+    SECTION("the server's shutdown")
+    {
+        Rig rig;
+        rig.WatchUnmaps(1);
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.Window(A, 2, 2, 40, 40);
+        rig.Bare(A, W::Opcode::DestroyBuffer, 2);
+        rig.server.Shutdown();
+        CHECK(rig.fake.unmap_calls == 2);
+        CHECK(rig.stale_reads == 0);
+    }
+    SECTION("the check itself sees a node that shows poisoned memory")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 40, 40);
+        std::fill(rig.fake.mappings.front()->storage.begin(), rig.fake.mappings.front()->storage.end(),
+                  0xFF000000U | Poison);
+        CHECK(!CleanPicture(rig));
+    }
+}
+
+// ----------------------------------------------------------------------------------------------
+// C2: a client that goes while it holds something, and clients that fail together
+
+TEST_CASE("server with a seat: a client that goes in the middle of a Super drag ends the move",
+          "[server][robust]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Connect(B);
+    rig.Window(B, 1, 1, 200, 200);
+    rig.Window(A, 1, 1, 100, 100);
+    Seat seat(rig.server.Host(), false);
+    seat.SetOutput(OutputWidth, OutputHeight);
+    rig.server.ApplySeatActions(&seat);
+    SeatMove(seat, 120, 120, 10);
+    rig.server.ApplySeatActions(&seat);
+    seat.KeyEvent(125, KeyKind::Press, ModSuper, 15);
+    SeatButton(seat, true, 20);
+    SeatMove(seat, 130, 125, 30);
+    rig.server.ApplySeatActions(&seat);
+    int32_t x = 0;
+    int32_t y = 0;
+    REQUIRE(rig.server.SurfaceOrigin(rig.Id(A, 1), &x, &y));
+    REQUIRE(x == 106);
+    rig.New(A);
+    rig.New(B);
+
+    rig.server.ClientGone(A);
+    rig.server.ApplySeatActions(&seat);
+    // The move is over and nothing else carries on with it: the pointer is B's, and the rest of the
+    // motion and the release reach no one as a button.
+    CHECK(seat.Over() == rig.Id(B, 1));
+    SeatMove(seat, 170, 170, 40);
+    SeatButton(seat, false, 50);
+    rig.server.ApplySeatActions(&seat);
+    const Msgs b = rig.New(B);
+    CHECK(Count(b, W::Opcode::PointerEnter) >= 1);
+    CHECK(Count(b, W::Opcode::PointerButton) == 0);
+    CHECK(rig.server.SurfaceOrigin(rig.Id(B, 1), &x, &y));
+    CHECK(x == 64);
+    CHECK(y == 64);
+    CHECK(rig.fake.LiveMappings() == 1);
+    CHECK(rig.fake.double_closes == 0);
+    CHECK(CleanPicture(rig));
+}
+
+TEST_CASE("server with a seat: a client that goes with the pointer over it gives it to what is below",
+          "[server][robust]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Connect(B);
+    rig.Window(B, 1, 1, 200, 200);
+    rig.Window(A, 1, 1, 100, 100);
+    Seat seat(rig.server.Host(), false);
+    seat.SetOutput(OutputWidth, OutputHeight);
+    rig.server.ApplySeatActions(&seat);
+    SeatMove(seat, 120, 120, 10);
+    rig.server.ApplySeatActions(&seat);
+    REQUIRE(seat.Over() == rig.Id(A, 1));
+    rig.New(A);
+    rig.New(B);
+
+    rig.server.ClientGone(A);
+    rig.server.ApplySeatActions(&seat);
+    CHECK(seat.Over() == rig.Id(B, 1));
+    const Msgs b = rig.New(B);
+    REQUIRE(Count(b, W::Opcode::PointerEnter) == 1);
+    // B's own coordinates: the pointer is at 120,120 and B is at 64,64.
+    for (const W::Message& message : b)
+    {
+        if (message.opcode == W::Opcode::PointerEnter)
+        {
+            CHECK(message.body.pointer_enter.x == 56);
+            CHECK(message.body.pointer_enter.y == 56);
+        }
+    }
+    // Moving on is fine, and nothing is addressed to the client that went.
+    SeatMove(seat, 130, 130, 20);
+    rig.server.ApplySeatActions(&seat);
+    CHECK(Count(rig.New(B), W::Opcode::PointerMotion) == 1);
+    CHECK(rig.fake.disconnects.empty());
+}
+
+TEST_CASE("server a client that goes with a frame asked for and one committed leaves no frame owed",
+          "[server][robust]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Connect(B);
+    rig.Window(A, 1, 1, 100, 100);
+    rig.Window(B, 1, 1, 100, 100);
+    rig.Bare(A, W::Opcode::RequestFrame, 1);
+    rig.Commit(A, 1);
+    rig.Bare(B, W::Opcode::RequestFrame, 1);
+    rig.Commit(B, 1);
+    // A second request of A is still pending, not yet committed.
+    rig.Bare(A, W::Opcode::RequestFrame, 1);
+    REQUIRE(rig.server.FramePending(rig.Id(A, 1)));
+    REQUIRE(rig.server.NeedsFrame());
+    rig.New(A);
+    rig.New(B);
+
+    rig.server.ClientGone(A);
+    CHECK(rig.server.NeedsFrame());
+    rig.server.Presented(33);
+    const Msgs b = rig.New(B);
+    CHECK(Count(b, W::Opcode::Frame, 1) == 1);
+    CHECK(!rig.server.NeedsFrame());
+    rig.server.Presented(34);
+    CHECK(Count(rig.New(B), W::Opcode::Frame) == 0);
+    rig.server.ClientGone(B);
+    CHECK(!rig.server.NeedsFrame());
+    ExpectNothingLeft(rig);
+}
+
+TEST_CASE("server clients that fail in the same pass all go once and the others are untouched",
+          "[server][robust]")
+{
+    Rig rig;
+    for (ClientId client : {1U, 2U, 3U, 4U})
+    {
+        rig.Connect(client);
+        rig.Window(client, 1, 1, 60, 60);
+    }
+    Seat seat(rig.server.Host(), false);
+    seat.SetOutput(OutputWidth, OutputHeight);
+    rig.server.ApplySeatActions(&seat);
+    SeatMove(seat, 70, 70, 10);
+    SeatButton(seat, true, 20);
+    rig.server.ApplySeatActions(&seat);
+    for (ClientId client : {1U, 2U, 3U, 4U})
+    {
+        rig.New(client);
+    }
+    const size_t mapped = rig.fake.LiveMappings();
+    REQUIRE(mapped == 4);
+
+    // Client 1 overflows its queue (disconnected at the next Flush) and client 2's socket fails in
+    // that same Flush; clients 3 and 4 are fine.
+    rig.fake.capacity[1] = 0;
+    rig.fake.failing.insert(2);
+    SeatHost* host = rig.server.Host();
+    for (int round = 0; round < 4000; ++round)
+    {
+        host->KeyEnter(rig.Id(1, 1), 0);
+        host->KeyLeave(rig.Id(1, 1));
+    }
+    rig.CreateSurface(2, 2);
+    rig.server.Flush();
+    CHECK(!rig.server.HasClient(1));
+    CHECK(!rig.server.HasClient(2));
+    CHECK(rig.fake.Disconnects(1) == 1);
+    CHECK(rig.fake.Disconnects(2) == 1);
+    CHECK(rig.server.HasClient(3));
+    CHECK(rig.server.HasClient(4));
+    CHECK(rig.server.ClientsGone() == 2);
+    CHECK(rig.fake.LiveMappings() == 2);
+    rig.server.ApplySeatActions(&seat);
+
+    rig.Send(3, Raw(999, 8, 0));
+    rig.server.ClientGone(4);
+    rig.server.ApplySeatActions(&seat);
+    CHECK(rig.server.ClientsGone() == 4);
+    CHECK(rig.fake.Disconnects(3) == 1);
+    CHECK(rig.fake.Disconnects(4) == 0);
+    ExpectNothingLeft(rig);
+}
+
+TEST_CASE("server counts the connections that are over, however they ended", "[server][robust]")
+{
+    Rig rig;
+    CHECK(rig.server.ClientsGone() == 0);
+    rig.Connect(1);
+    rig.Connect(2);
+    rig.Connect(3);
+    CHECK(rig.server.ClientsGone() == 0);
+    rig.server.ClientGone(1);
+    CHECK(rig.server.ClientsGone() == 1);
+    rig.server.ClientGone(1);
+    CHECK(rig.server.ClientsGone() == 1);
+    rig.Send(2, Raw(999, 8, 0));
+    CHECK(rig.server.ClientsGone() == 2);
+    // Refused for being the 33rd counts too: its place and descriptor were used and given back.
+    for (ClientId client = 10; client < 41; ++client)
+    {
+        REQUIRE(rig.Accept(client));
+    }
+    REQUIRE(rig.server.ClientCount() == W::MaxClients);
+    CHECK(!rig.Accept(99));
+    CHECK(rig.server.ClientsGone() == 3);
+    // The same id twice is not a connection of its own.
+    CHECK(!rig.Accept(10));
+    CHECK(rig.server.ClientsGone() == 3);
+    rig.server.Shutdown();
+    CHECK(rig.server.ClientsGone() == 3 + W::MaxClients);
+}
+
+TEST_CASE("server a window dragged far off the screen stays clipped and comes back", "[server][robust]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 100);
+    const SurfaceId surface = rig.Id(A, 1);
+    for (int round = 0; round < 40; ++round)
+    {
+        rig.server.MoveSurface(surface, INT32_MAX, INT32_MAX);
+        rig.server.MoveSurface(surface, INT32_MAX, INT32_MAX);
+    }
+    int32_t x = 0;
+    int32_t y = 0;
+    REQUIRE(rig.server.SurfaceOrigin(surface, &x, &y));
+    CHECK(x == G::Region::Limit);
+    CHECK(y == G::Region::Limit);
+    CHECK(rig.server.SurfaceAt(320, 240) == 0);
+    CHECK(CleanPicture(rig));
+    for (int round = 0; round < 80; ++round)
+    {
+        rig.server.MoveSurface(surface, INT32_MIN, INT32_MIN);
+    }
+    REQUIRE(rig.server.SurfaceOrigin(surface, &x, &y));
+    CHECK(x == -G::Region::Limit);
+    CHECK(rig.server.SurfaceAt(10, 10) == 0);
+    CHECK(CleanPicture(rig));
+    rig.server.MoveSurface(surface, G::Region::Limit + 100, G::Region::Limit + 100);
+    CHECK(rig.server.SurfaceAt(150, 150) == surface);
+    CHECK(rig.server.IsMapped(surface));
+    CHECK(rig.fake.LiveMappings() == 1);
+}
+
+TEST_CASE("server a hostile client cannot make anything of its own grow past its limits",
+          "[server][robust]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 50, 50);
+    rig.New(A);
+    ClientId hostile = 10;
+    rig.Connect(hostile);
+    rig.fake.capacity[hostile] = 0;
+    std::mt19937 random(1234);
+    size_t most_queued = 0;
+    size_t reconnects = 0;
+    for (int round = 0; round < 20000; ++round)
+    {
+        if (!rig.server.HasClient(hostile))
+        {
+            // A protocol error ended it (a number in use, a buffer another surface holds); the
+            // next connection goes on from there.
+            ++hostile;
+            ++reconnects;
+            rig.Connect(hostile);
+            rig.fake.capacity[hostile] = 0;
+        }
+        // Requests that cost the server memory: surfaces, buffers, damage, attach and commit
+        // toggles, frames asked for, none ever answered.
+        switch (random() % 8)
+        {
+        case 0:
+            rig.CreateSurface(hostile, 1 + random() % 12);
+            break;
+        case 1:
+            rig.CreateBuffer(hostile, 1 + random() % 24, 8 + random() % 40, 8 + random() % 40);
+            break;
+        case 2:
+            rig.Damage(hostile, 1 + random() % 12, static_cast<int32_t>(random() % 50) - 10,
+                       static_cast<int32_t>(random() % 50) - 10, 1 + random() % 30,
+                       1 + random() % 30);
+            break;
+        case 3:
+            rig.Attach(hostile, 1 + random() % 12, random() % 24);
+            break;
+        case 4:
+            rig.Commit(hostile, 1 + random() % 12, 1);
+            break;
+        case 5:
+            rig.Bare(hostile, W::Opcode::RequestFrame, 1 + random() % 12);
+            break;
+        case 6:
+            rig.Bare(hostile, W::Opcode::DestroyBuffer, 1 + random() % 24);
+            break;
+        default:
+            rig.Bare(hostile, W::Opcode::DestroySurface, 1 + random() % 12);
+            break;
+        }
+        if (rig.server.HasClient(hostile))
+        {
+            REQUIRE(rig.server.SurfaceCount(hostile) <= W::MaxSurfacesPerClient);
+            REQUIRE(rig.server.BufferCount(hostile) <= W::MaxBuffersPerClient);
+            REQUIRE(rig.server.MappedBytes(hostile) <= W::MaxMappedBytesPerClient);
+            most_queued = std::max(most_queued, rig.server.QueuedBytes(hostile));
+        }
+        if (round % 7 == 0)
+        {
+            rig.server.Presented(static_cast<uint32_t>(round));
+        }
+        REQUIRE(rig.server.TotalBuffers() <= W::MaxBuffersInAll);
+    }
+    // A client that never reads is cut off when its queue is full, not grown for.
+    CHECK(most_queued <= W::MaxQueuedOutput + W::HeaderSize + sizeof(W::Error));
+    CHECK(reconnects > 0);
+    CHECK(rig.server.HasClient(A));
+    CHECK(rig.server.IsMapped(rig.Id(A, 1)));
+    CHECK(rig.server.ClientCount() <= 2);
+    CHECK(CleanPicture(rig));
+}
+
+TEST_CASE("server a client's commits of single pixels leave the screen's damage bounded",
+          "[server][robust]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 300, 300);
+    rig.New(A);
+    G::Surface target(OutputWidth, OutputHeight);
+    rig.scene.Paint(&target);
+    std::mt19937 random(9);
+    size_t most = 0;
+    for (int round = 0; round < 5000; ++round)
+    {
+        rig.Damage(A, 1, static_cast<int32_t>(random() % 300), static_cast<int32_t>(random() % 300),
+                   1, 1);
+        rig.Commit(A, 1);
+        most = std::max(most, rig.scene.Damaged().RectangleCount());
+    }
+    REQUIRE(rig.server.HasClient(A));
+    CHECK(most <= Scene::MaxDamageRectangles + 1);
+    CHECK(!rig.scene.Damaged().Empty());
+    rig.scene.Paint(&target);
+    CHECK(CleanPicture(rig));
+}
+
+namespace
+{
+
+void PlaceAt(Rig& rig, SurfaceId surface, int32_t x, int32_t y)
+{
+    int32_t now_x = 0;
+    int32_t now_y = 0;
+    REQUIRE(rig.server.SurfaceOrigin(surface, &now_x, &now_y));
+    rig.server.MoveSurface(surface, x - now_x, y - now_y);
+}
+
+} // namespace
+
+TEST_CASE("server frames for many covered windows cost one pass over the scene, and none owed none",
+          "[server][robust]")
+{
+    Rig rig;
+    constexpr ClientId First = 100;
+    constexpr int Hidden = 24;
+    for (int index = 0; index < Hidden; ++index)
+    {
+        const ClientId client = First + static_cast<ClientId>(index);
+        rig.Connect(client);
+        for (uint32_t surface = 1; surface <= 4; ++surface)
+        {
+            rig.Window(client, surface, surface, 8, 8);
+            PlaceAt(rig, rig.Id(client, surface), 60 + 10 * static_cast<int32_t>(surface),
+                    60 + 10 * index);
+        }
+    }
+    rig.Connect(B);
+    rig.Window(B, 1, 1, 300, 300);
+    PlaceAt(rig, rig.Id(B, 1), 50, 50);
+    // Nothing asked for a frame: the scene is not looked at.
+    const uint64_t start = rig.scene.VisibilityPasses();
+    CHECK(!rig.server.NeedsFrame());
+    rig.server.Presented(1);
+    CHECK(rig.scene.VisibilityPasses() == start);
+
+    for (int index = 0; index < Hidden; ++index)
+    {
+        const ClientId client = First + static_cast<ClientId>(index);
+        for (uint32_t surface = 1; surface <= 4; ++surface)
+        {
+            rig.Bare(client, W::Opcode::RequestFrame, surface);
+            rig.Commit(client, surface);
+        }
+    }
+    const uint64_t before = rig.scene.VisibilityPasses();
+    CHECK(!rig.server.NeedsFrame());
+    CHECK(rig.scene.VisibilityPasses() - before == 1);
+    rig.server.Presented(2);
+    CHECK(rig.scene.VisibilityPasses() - before == 2);
+    for (int index = 0; index < Hidden; ++index)
+    {
+        CHECK(Count(rig.New(First + static_cast<ClientId>(index)), W::Opcode::Frame) == 0);
+    }
+
+    // Uncovered, all 96 frames go in the one pass.
+    rig.server.MoveSurface(rig.Id(B, 1), 400, 0);
+    const uint64_t uncovered = rig.scene.VisibilityPasses();
+    CHECK(rig.server.NeedsFrame());
+    rig.server.Presented(3);
+    CHECK(rig.scene.VisibilityPasses() - uncovered == 2);
+    for (int index = 0; index < Hidden; ++index)
+    {
+        CHECK(Count(rig.New(First + static_cast<ClientId>(index)), W::Opcode::Frame) == 4);
+    }
+}
+
+TEST_CASE("server a covered window gets its frame once whatever uncovers it", "[server][robust]")
+{
+    enum Uncover
+    {
+        Moved,
+        Unmapped,
+        Destroyed,
+        SmallerBuffer,
+        TranslucentBuffer,
+        Raised,
+        OwnerGone,
+    };
+    for (const Uncover how : {Moved, Unmapped, Destroyed, SmallerBuffer, TranslucentBuffer, Raised,
+                              OwnerGone})
+    {
+        INFO("uncovered by " << how);
+        Rig rig;
+        rig.Connect(A);
+        rig.Connect(B);
+        rig.Window(A, 1, 1, 40, 40);
+        PlaceAt(rig, rig.Id(A, 1), 100, 100);
+        rig.Window(B, 1, 1, 200, 200);
+        PlaceAt(rig, rig.Id(B, 1), 50, 50);
+        rig.Bare(A, W::Opcode::RequestFrame, 1);
+        rig.Commit(A, 1);
+        rig.New(A);
+        REQUIRE(!rig.server.NeedsFrame());
+        switch (how)
+        {
+        case Moved:
+            rig.server.MoveSurface(rig.Id(B, 1), 300, 0);
+            break;
+        case Unmapped:
+            rig.Attach(B, 1, 0);
+            rig.Commit(B, 1);
+            break;
+        case Destroyed:
+            rig.Bare(B, W::Opcode::DestroySurface, 1);
+            break;
+        case SmallerBuffer:
+            rig.CreateBuffer(B, 2, 20, 20);
+            rig.Attach(B, 1, 2);
+            rig.Commit(B, 1);
+            break;
+        case TranslucentBuffer:
+            rig.CreateBuffer(B, 2, 200, 200, W::FormatPremultipliedArgb);
+            rig.Attach(B, 1, 2);
+            rig.Commit(B, 1);
+            break;
+        case Raised:
+            rig.server.RaiseSurface(rig.Id(A, 1));
+            break;
+        case OwnerGone:
+            rig.server.ClientGone(B);
+            break;
+        }
+        CHECK(rig.server.NeedsFrame());
+        rig.server.Presented(10);
+        CHECK(Count(rig.New(A), W::Opcode::Frame) == 1);
+        CHECK(!rig.server.NeedsFrame());
+        rig.server.Presented(11);
+        CHECK(Count(rig.New(A), W::Opcode::Frame) == 0);
+    }
+}

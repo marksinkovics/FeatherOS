@@ -180,3 +180,8 @@ One row per committed step (used by the global `autopilot` skill since 2026-11-2
 | m41-A3c | M41 A3c high-contrast states | M41.md | sonnet | 0 | 2/2 | | 937.4k wtok: agents sonnet 937.4k; coord - |
 | m41-T21 | M37 T21 the card at 1920x1080 | M37.md | sonnet | 0 | - | | 175.3k wtok: agents sonnet 175.3k; coord - |
 | m41-A4b | M41 A4b table, icon grid, text area | M41.md | sonnet (high) | 1 | 6/6 | | 13.3M wtok: agents sonnet 13.3M; coord - |
+| m39-B3a | M39 B3a the window server | M39.md | sonnet (high) | 1 | 10/10 (T7-T9) | | 7.5M wtok: agents <synthetic> 0, sonnet 7.5M; coord - |
+| m39-K1 | K1 shutdown and stack-slot races | - | sonnet (high) | 1 | 3/3 | | 3.9M wtok: agents sonnet 3.9M; coord - |
+| m39-B3b | M39 B3b sockets, client windows | M39.md | sonnet (high) | 1 | 3/3 | | 8.5M wtok: agents sonnet 8.5M; coord - |
+| m39-C1 | M39 C1 the client library | M39.md | sonnet (high) | 1 | 4/4 | | 8.4M wtok: agents sonnet 8.4M; coord - |
+| m39-C2 | M39 C2 hostile clients | M39.md | sonnet (high) | 1 | 7/7 (T8, T14) | | 14.1M wtok: agents sonnet 14.1M; coord - |

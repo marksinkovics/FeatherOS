@@ -55,7 +55,15 @@ public:
     // True when painting the whole output would draw nothing of the node: it is hidden, off the
     // output, fully transparent or entirely under opaque parts above.
     bool Covered(NodeId node) const;
+    // The nodes Covered says no for, sorted by number, from one pass over the scene however many
+    // there are: asking Covered for each of n nodes costs n passes.
+    std::vector<NodeId> VisibleNodes() const;
+    // How many passes over the scene the visibility questions have made, for tests that count work.
+    uint64_t VisibilityPasses() const;
 
+    // The damage is kept as a region of at most this many rectangles; past that it becomes its
+    // bounding box, which paints more but never less.
+    static constexpr size_t MaxDamageRectangles = 128;
     // Inside the output.
     const Graphics::Region& Damaged() const;
     // Paints the damage inside the output and the target into an XRGB target, clears the damage,
@@ -89,6 +97,7 @@ private:
     Graphics::Region m_damage;
     Graphics::Region m_output;
     NodeId m_last = 0;
+    mutable uint64_t m_visibility_passes = 0;
 };
 
 } // namespace FeatherOS::Desktop

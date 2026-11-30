@@ -12,8 +12,8 @@ set(FEATHEROS_PROGRAMS
     grep:grep sort:sort ping:ping dhcp:dhcp net:net host:host nc:nc fetch:fetch httpd:httpd
     ntp:ntp echod:echod script:script stty:stty cppbench:cppbench cxxtest:cxxtest mount:mount
     umount:umount ln:ln readlink:readlink sync:sync fbtest:fbtest fbdemo:fbdemo fbbench:fbbench fontview:fontview
-    uicard:uicard lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject
-    compositor:desktop/compositor/compositor
+    uicard:uicard lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
+    compositor:desktop/compositor/compositor wintest:wintest
 )
 # Programs that define _start themselves instead of linking the C library's, which calls main.
 # The kernel's own tests run test_program and read the raw arguments block; hardening runs
@@ -65,11 +65,18 @@ set(USER_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/linker_${ARCH}.ld)
 add_library(featheros_user_support STATIC
     calculator.cpp
     command_line.cpp
+    desktop/client/connection.cpp
+    desktop/client/socket_peer.cpp
+    desktop/client/test_pattern.cpp
+    desktop/client/window.cpp
     desktop/compositor/clock.cpp
     desktop/compositor/cursor.cpp
+    desktop/compositor/log_budget.cpp
     desktop/compositor/output.cpp
     desktop/compositor/seat.cpp
+    desktop/compositor/server.cpp
     desktop/compositor/stage.cpp
+    desktop/compositor/transport.cpp
     desktop/scene/scene.cpp
     desktop/wire/decoder.cpp
     desktop/wire/descriptor_slot.cpp
@@ -102,6 +109,7 @@ add_library(featheros_user_support STATIC
     process_table.cpp
     raw_terminal.cpp
     tcp_client.cpp
+    wintest_hostile.cpp
     text/font_data.cpp
     text/utf8.cpp
     text_tools.cpp

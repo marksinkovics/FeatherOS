@@ -202,6 +202,19 @@ TEST_CASE("wire.frame size: 8 to 1024 and a multiple of 4", "[wire]")
     CHECK_FALSE(ValidFrameSize(0xFFFFFFFC));
 }
 
+TEST_CASE("wire.read charge: a read with a descriptor counts for at least a chunk", "[wire]")
+{
+    CHECK(ReadCharge(0, 0) == 0);
+    CHECK(ReadCharge(12, 0) == 12);
+    CHECK(ReadCharge(12, 1) == MinReadChargeWithDescriptor);
+    CHECK(ReadCharge(12, 8) == MinReadChargeWithDescriptor);
+    CHECK(ReadCharge(MinReadChargeWithDescriptor, 1) == MinReadChargeWithDescriptor);
+    CHECK(ReadCharge(MinReadChargeWithDescriptor + 1, 1) == MinReadChargeWithDescriptor + 1);
+    CHECK(ReadCharge(SIZE_MAX, 1) == SIZE_MAX);
+    // At most MaxReadPerWake / MinReadChargeWithDescriptor mappings in a wake.
+    CHECK(MaxReadPerWake / MinReadChargeWithDescriptor == 8);
+}
+
 TEST_CASE("wire.buffer size: the limits of 1.5 in 64 bits", "[wire]")
 {
     uint64_t bytes = 0;

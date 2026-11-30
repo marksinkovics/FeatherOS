@@ -6,6 +6,7 @@
 #include "kernel/memory/user_copy.h"
 #include "kernel/memory/user_mappings.h"
 #include "kernel/process.h"
+#include "kernel/thread_stacks.h"
 #include "user/syscall_abi.h"
 
 #include "support/heap_failure.h"
@@ -1589,4 +1590,107 @@ TEST_CASE("user mappings T8: threads map, write and unmap one object in two spac
         space.RequireEmpty();
         space.RequireNoLeak();
     }
+}
+
+namespace
+{
+
+constexpr std::uint64_t TestStackTop = 0x0000'7FFF'FFFF'0000ULL;
+
+// Maps `pages` pages at the top of stack slot `slot`, as the thread's demand-grown stack and TLS
+// area would be, and takes the slot.
+void MapStackPages(Space& space, std::uint32_t slot, std::uint64_t pages)
+{
+    const std::uint64_t top =
+        FeatherOS::ThreadStacks::Top(TestStackTop, Process::UserStackRegionPages, slot);
+    FeatherOS::Sync::SpinLockGuard guard(space.program->memory_lock);
+    space.program->stack_slots |= 1U << slot;
+    for (std::uint64_t page = 1; page <= pages; ++page)
+    {
+        std::uint64_t frame;
+        REQUIRE(Memory::AllocatePageFrame(&frame));
+        REQUIRE(Memory::MapPage(space.program->address_space, top - page * PageSize, frame,
+                                UserReadWrite));
+        ++space.program->mapped_page_count;
+    }
+}
+
+bool SlotTaken(Space& space, std::uint32_t slot)
+{
+    FeatherOS::Sync::SpinLockGuard guard(space.program->memory_lock);
+    return (space.program->stack_slots & (1U << slot)) != 0;
+}
+
+} // namespace
+
+TEST_CASE("user mappings K1: a stack slot stays taken until after the shootdown",
+          "[user_mappings][thread_stacks]")
+{
+    Space space;
+    space.program->layout.stack_top = TestStackTop;
+    space.program->stack_slots = 1;
+    space.table.check_order = true;
+    MapStackPages(space, 3, 5);
+    MapStackPages(space, 4, 2);
+    const std::uint64_t free_mapped = Memory::FreeFrameCount();
+
+    bool taken_during = false;
+    bool unmapped_during = false;
+    bool frames_kept_during = false;
+    bool neighbour_kept_during = false;
+    space.table.shootdown_hook = [&]
+    {
+        // The shootdown runs with no lock held, so another CPU may be placing a thread now: the
+        // slot must still read as taken.
+        taken_during = SlotTaken(space, 3);
+        const std::uint64_t slot_top =
+            FeatherOS::ThreadStacks::Top(TestStackTop, Process::UserStackRegionPages, 3);
+        unmapped_during = true;
+        for (std::uint64_t page = 1; page <= 5; ++page)
+        {
+            unmapped_during = unmapped_during && space.table.pages.count(slot_top - page * PageSize) == 0;
+        }
+        frames_kept_during = Memory::FreeFrameCount() == free_mapped;
+        neighbour_kept_during = SlotTaken(space, 4) && space.table.pages.size() == 2;
+    };
+    Memory::ReleaseThreadStack(*space.program, 3);
+    space.table.shootdown_hook = nullptr;
+
+    REQUIRE(taken_during);
+    REQUIRE(unmapped_during);
+    REQUIRE(frames_kept_during);
+    REQUIRE(neighbour_kept_during);
+    REQUIRE(space.table.shootdowns == 1);
+    REQUIRE(space.table.freed_before_shootdown == 0);
+    REQUIRE(space.table.shootdown_under_lock == 0);
+    REQUIRE(Memory::FreeFrameCount() == free_mapped + 5);
+    REQUIRE_FALSE(SlotTaken(space, 3));
+    REQUIRE(SlotTaken(space, 4));
+    REQUIRE(SlotTaken(space, 0));
+    REQUIRE(space.table.pages.size() == 2);
+    REQUIRE(space.Charged() == 2);
+    REQUIRE(space.table.unlocked_changes == 0);
+
+    Memory::ReleaseThreadStack(*space.program, 4);
+    REQUIRE_FALSE(SlotTaken(space, 4));
+    REQUIRE(space.table.pages.empty());
+    REQUIRE(space.Charged() == 0);
+    space.RequireNoLeak();
+}
+
+TEST_CASE("user mappings K1: a slot that never grew a page is freed without a shootdown",
+          "[user_mappings][thread_stacks]")
+{
+    Space space;
+    space.program->layout.stack_top = TestStackTop;
+    space.program->stack_slots = 1;
+    {
+        FeatherOS::Sync::SpinLockGuard guard(space.program->memory_lock);
+        space.program->stack_slots |= 1U << 2;
+    }
+    Memory::ReleaseThreadStack(*space.program, 2);
+    REQUIRE_FALSE(SlotTaken(space, 2));
+    REQUIRE(SlotTaken(space, 0));
+    REQUIRE(space.table.shootdowns == 0);
+    space.RequireNoLeak();
 }

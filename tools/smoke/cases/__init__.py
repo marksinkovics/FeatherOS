@@ -1,6 +1,7 @@
 from smoke.cases.ahci import Ahci
 from smoke.cases.calc import Calc
 from smoke.cases.compositor import Compositor
+from smoke.cases.compositor_hostile import CompositorHostile
 from smoke.cases.dungeon import Dungeon
 from smoke.cases.exception import CpuException
 from smoke.cases.fonts import Fonts
@@ -92,6 +93,12 @@ SWITCHES = {
         "Run the compositor with a USB tablet and compare the screen with "
         "the host render of the same picture",
     ),
+    "compositor-hostile": (
+        CompositorHostile,
+        "Run the compositor against clients that crash, lie, flood, stop "
+        "reading or answering and send bad messages, and expect it to keep "
+        "serving, draw the right picture and leak nothing",
+    ),
     "pci": (Pci, "Expect edu to deliver an MSI and a DMA round trip"),
     "usb": (
         Usb,
@@ -181,9 +188,9 @@ def AddArguments(parser):
         )
     parser.add_argument(
         "--expect-power",
-        choices=("shutdown", "reboot"),
-        help="Run the shell's shutdown or reboot and expect QEMU to exit or "
-        "boot again",
+        choices=("shutdown", "reboot", "race"),
+        help="Run the shell's shutdown or reboot, or shutdownrace, and "
+        "expect QEMU to exit or boot again",
     )
     parser.add_argument(
         "--expect-root",

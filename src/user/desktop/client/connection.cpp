@@ -1,0 +1,736 @@
+#include "user/desktop/client/connection.h"
+
+#include "user/desktop/client/window.h"
+
+#include <algorithm>
+#include <string.h>
+
+namespace FeatherOS::Desktop
+{
+
+using Wire::Opcode;
+
+void Listener::OnOutput(uint32_t, uint32_t, uint32_t) {}
+void Listener::OnTheme(uint32_t, uint32_t, uint32_t) {}
+void Listener::OnConfigure(Window*, uint32_t, uint32_t, uint32_t, uint32_t) {}
+void Listener::OnCloseRequest(Window*) {}
+void Listener::OnFrame(Window*, uint32_t) {}
+void Listener::OnPointerEnter(Window*, int32_t, int32_t) {}
+void Listener::OnPointerLeave(Window*) {}
+void Listener::OnPointerMotion(Window*, int32_t, int32_t, uint32_t) {}
+void Listener::OnPointerButton(Window*, uint32_t, bool, uint32_t, uint32_t) {}
+void Listener::OnPointerScroll(Window*, int32_t, int32_t, uint32_t) {}
+void Listener::OnKeyEnter(Window*, uint32_t) {}
+void Listener::OnKeyLeave(Window*) {}
+void Listener::OnKey(Window*, uint32_t, uint32_t, uint32_t, uint32_t) {}
+void Listener::OnDisconnected(DisconnectReason, uint32_t, const char*) {}
+
+Connection::Connection(Peer* peer) : m_peer(peer), m_decoder(Wire::Direction::Events) {}
+
+Connection::~Connection()
+{
+    for (Window* window : m_windows)
+    {
+        window->Detach();
+    }
+    m_windows.clear();
+    Fail(DisconnectReason::Closed, 0, "");
+}
+
+void Connection::SetListener(Listener* listener)
+{
+    m_listener = listener;
+}
+
+bool Connection::Alive() const
+{
+    return m_state == State::Open;
+}
+
+bool Connection::Connected() const
+{
+    return m_state == State::Open;
+}
+
+DisconnectReason Connection::Reason() const
+{
+    return m_reason;
+}
+
+uint32_t Connection::ErrorCode() const
+{
+    return m_error_code;
+}
+
+const char* Connection::ErrorText() const
+{
+    return m_error_text;
+}
+
+int Connection::Descriptor() const
+{
+    return m_state != State::Dead ? m_peer->Descriptor() : -1;
+}
+
+bool Connection::HasOutput() const
+{
+    return !m_out.empty();
+}
+
+const ServerLimits& Connection::Limits() const
+{
+    return m_limits;
+}
+
+uint32_t Connection::OutputWidth() const
+{
+    return m_output_width;
+}
+
+uint32_t Connection::OutputHeight() const
+{
+    return m_output_height;
+}
+
+uint32_t Connection::OutputScale() const
+{
+    return m_output_scale;
+}
+
+uint32_t Connection::Theme() const
+{
+    return m_theme;
+}
+
+uint32_t Connection::Accent() const
+{
+    return m_accent;
+}
+
+uint32_t Connection::ThemeFlags() const
+{
+    return m_theme_flags;
+}
+
+Peer* Connection::PeerOf() const
+{
+    return m_peer;
+}
+
+bool Connection::Welcomed() const
+{
+    return m_state == State::Open && m_welcomed;
+}
+
+// A number is never reused: the server keeps a destroyed buffer's number while it still shows it.
+uint32_t Connection::NextSurface()
+{
+    return ++m_last_surface;
+}
+
+uint32_t Connection::NextBuffer()
+{
+    return ++m_last_buffer;
+}
+
+void Connection::Register(Window* window)
+{
+    m_windows.push_back(window);
+}
+
+void Connection::Unregister(const Window* window)
+{
+    m_windows.erase(std::remove(m_windows.begin(), m_windows.end(), window), m_windows.end());
+}
+
+Window* Connection::FindWindow(uint32_t surface) const
+{
+    for (Window* window : m_windows)
+    {
+        if (window->Number() == surface)
+        {
+            return window;
+        }
+    }
+    return nullptr;
+}
+
+size_t Connection::WindowCount() const
+{
+    return m_windows.size();
+}
+
+// A third buffer for one window must leave every other window room for its first two.
+bool Connection::ReserveBuffer(uint64_t bytes, bool third)
+{
+    if (m_state != State::Open || m_buffers_live >= m_limits.max_buffers ||
+        m_mapped_bytes + bytes > m_limits.max_mapped_bytes)
+    {
+        return false;
+    }
+    if (third)
+    {
+        uint32_t missing = 0;
+        for (const Window* window : m_windows)
+        {
+            if (window->BufferCount() < 2)
+            {
+                missing += 2 - window->BufferCount();
+            }
+        }
+        if (m_buffers_live + missing >= m_limits.max_buffers)
+        {
+            return false;
+        }
+    }
+    ++m_buffers_live;
+    m_mapped_bytes += bytes;
+    return true;
+}
+
+void Connection::ReturnBuffer(uint64_t bytes)
+{
+    if (m_buffers_live > 0)
+    {
+        --m_buffers_live;
+    }
+    m_mapped_bytes -= std::min(m_mapped_bytes, bytes);
+}
+
+// Writing
+
+bool Connection::Queue(const uint8_t* message, size_t size, int descriptor, bool with_descriptor)
+{
+    if (m_state != State::Open)
+    {
+        if (with_descriptor && descriptor >= 0)
+        {
+            m_peer->CloseDescriptor(descriptor);
+        }
+        return false;
+    }
+    if (m_out_bytes + size > MaxQueuedBytes)
+    {
+        if (with_descriptor && descriptor >= 0)
+        {
+            m_peer->CloseDescriptor(descriptor);
+        }
+        Fail(DisconnectReason::OutputFull, 0, "");
+        return false;
+    }
+    if (with_descriptor || m_out.empty() || m_out.back().with_descriptor)
+    {
+        m_out.emplace_back();
+    }
+    Outgoing& entry = m_out.back();
+    entry.bytes.insert(entry.bytes.end(), message, message + size);
+    if (with_descriptor)
+    {
+        entry.descriptor = descriptor;
+        entry.with_descriptor = true;
+    }
+    m_out_bytes += size;
+    return true;
+}
+
+bool Connection::SendBare(Opcode opcode, uint32_t object)
+{
+    uint8_t message[Wire::MaxMessageSize];
+    const size_t size = Wire::EncodeBare(opcode, object, message, sizeof(message));
+    return size != 0 && Queue(message, size, -1, false);
+}
+
+bool Connection::SendBuffer(uint32_t number, const Wire::CreateBuffer& body, int descriptor)
+{
+    uint8_t message[Wire::MaxMessageSize];
+    const size_t size = Wire::Encode(number, body, message, sizeof(message));
+    if (size == 0)
+    {
+        m_peer->CloseDescriptor(descriptor);
+        return false;
+    }
+    return Queue(message, size, descriptor, true);
+}
+
+bool Connection::SendRaw(const uint8_t* bytes, size_t length)
+{
+    const bool queued = Queue(bytes, length, -1, false);
+    Kick();
+    return queued;
+}
+
+void Connection::Kick()
+{
+    if (m_state == State::Open)
+    {
+        WriteQueued();
+    }
+}
+
+void Connection::WriteQueued()
+{
+    while (m_state == State::Open && !m_out.empty())
+    {
+        Outgoing& entry = m_out.front();
+        const size_t left = entry.bytes.size() - entry.sent;
+        size_t count = 0;
+        const bool descriptor_first = entry.descriptor >= 0 && entry.sent == 0;
+        const Peer::Io result =
+            descriptor_first
+                ? m_peer->WriteWithDescriptor(entry.bytes.data(), left, entry.descriptor, &count)
+                : m_peer->Write(entry.bytes.data() + entry.sent, left, &count);
+        if (result == Peer::Io::WouldBlock)
+        {
+            return;
+        }
+        if (result == Peer::Io::Closed)
+        {
+            BeginDrain();
+            return;
+        }
+        if (result != Peer::Io::Done || count == 0 || count > left)
+        {
+            Fail(DisconnectReason::IoError, 0, "");
+            return;
+        }
+        if (descriptor_first)
+        {
+            // Delivered with the first byte; the server holds its own reference.
+            m_peer->CloseDescriptor(entry.descriptor);
+            entry.descriptor = -1;
+        }
+        entry.sent += count;
+        m_out_bytes -= count;
+        if (entry.sent == entry.bytes.size())
+        {
+            m_out.pop_front();
+        }
+    }
+}
+
+bool Connection::Flush(int timeout_ms)
+{
+    if (m_state != State::Open)
+    {
+        return false;
+    }
+    WriteQueued();
+    if (timeout_ms <= 0)
+    {
+        return m_state == State::Open && m_out.empty();
+    }
+    const int64_t deadline = m_peer->NowMilliseconds() + timeout_ms;
+    while (m_state == State::Open && !m_out.empty())
+    {
+        const int64_t left = deadline - m_peer->NowMilliseconds();
+        if (left <= 0)
+        {
+            break;
+        }
+        const uint32_t ready = m_peer->Wait(Peer::Writable, static_cast<int>(left));
+        if ((ready & Peer::Broken) != 0)
+        {
+            BeginDrain();
+            break;
+        }
+        WriteQueued();
+    }
+    return m_state == State::Open && m_out.empty();
+}
+
+void Connection::Close()
+{
+    // A failure not yet reported stays unreported: the program ended the connection itself.
+    m_notify = false;
+    Fail(DisconnectReason::Closed, 0, "");
+}
+
+void Connection::DropOutput()
+{
+    for (Outgoing& entry : m_out)
+    {
+        if (entry.descriptor >= 0)
+        {
+            m_peer->CloseDescriptor(entry.descriptor);
+            entry.descriptor = -1;
+        }
+    }
+    m_out.clear();
+    m_out_bytes = 0;
+}
+
+// The server closed the socket, probably after an Error it sent first: nothing more can be written,
+// but what it said is still to be read.
+void Connection::BeginDrain()
+{
+    if (m_state != State::Open)
+    {
+        return;
+    }
+    m_state = State::Draining;
+    DropOutput();
+}
+
+// Nothing here calls the listener: Fail runs inside any Window call, whose caller may be a handler
+// that is about to destroy the window.
+void Connection::Fail(DisconnectReason reason, uint32_t code, const char* text)
+{
+    if (m_state == State::Dead)
+    {
+        return;
+    }
+    m_state = State::Dead;
+    m_reason = reason;
+    m_error_code = code;
+    m_notify = reason != DisconnectReason::Closed;
+    Wire::CopyString(m_error_text, Wire::ErrorTextLength, text);
+    DropOutput();
+    m_peer->Close();
+}
+
+void Connection::Deliver()
+{
+    if (!m_notify)
+    {
+        return;
+    }
+    m_notify = false;
+    if (m_listener != nullptr)
+    {
+        m_listener->OnDisconnected(m_reason, m_error_code, m_error_text);
+    }
+}
+
+// Reading
+
+bool Connection::Open(const char* app_id, int timeout_ms)
+{
+    if (m_state != State::Open || m_hello_sent)
+    {
+        return false;
+    }
+    m_hello_sent = true;
+    Wire::Hello hello = {};
+    hello.magic = Wire::Magic;
+    hello.version = Wire::Version;
+    Wire::CopyString(hello.app_id, Wire::AppIdLength, app_id != nullptr ? app_id : "");
+    if (!Send(0, hello))
+    {
+        Deliver();
+        return false;
+    }
+    const int64_t deadline =
+        m_peer->NowMilliseconds() + (timeout_ms >= 0 ? timeout_ms : DefaultOpenTimeoutMs);
+    while (m_state != State::Dead && !m_welcomed)
+    {
+        const int64_t left = deadline - m_peer->NowMilliseconds();
+        if (left <= 0)
+        {
+            Fail(DisconnectReason::Timeout, 0, "");
+            Deliver();
+            return false;
+        }
+        Dispatch(static_cast<int>(std::min<int64_t>(left, 1 << 30)));
+    }
+    Deliver();
+    return m_state == State::Open && m_welcomed;
+}
+
+int Connection::Dispatch(int timeout_ms)
+{
+    const int handled = DispatchOnce(timeout_ms);
+    if (m_state == State::Dead)
+    {
+        Deliver();
+        return -1;
+    }
+    return handled;
+}
+
+int Connection::DispatchOnce(int timeout_ms)
+{
+    if (m_state == State::Open)
+    {
+        WriteQueued();
+    }
+    if (m_state == State::Draining)
+    {
+        return Drain();
+    }
+    if (m_state == State::Dead)
+    {
+        return -1;
+    }
+    const uint32_t interest = Peer::Readable | (m_out.empty() ? 0 : Peer::Writable);
+    uint32_t ready = m_peer->Wait(interest, timeout_ms);
+    // An error or hang-up may come with a last Error event still to read.
+    if ((ready & Peer::Broken) != 0)
+    {
+        ready |= Peer::Readable;
+    }
+    if ((ready & Peer::Writable) != 0)
+    {
+        WriteQueued();
+    }
+    if (m_state == State::Draining)
+    {
+        return Drain();
+    }
+    int handled = 0;
+    if (m_state == State::Open && (ready & Peer::Readable) != 0)
+    {
+        handled = ReadAvailable();
+    }
+    return handled;
+}
+
+// Reads without waiting until the server's Error or the end of the stream. A peer that has
+// nothing left to say, whatever it closed, ends the connection here, so this never waits.
+int Connection::Drain()
+{
+    m_read_idle = false;
+    const int handled = ReadAvailable();
+    if (m_state == State::Draining && m_read_idle)
+    {
+        Fail(DisconnectReason::PeerClosed, 0, "");
+    }
+    return handled;
+}
+
+int Connection::ReadAvailable()
+{
+    int handled = 0;
+    size_t budget = MaxReadPerDispatch;
+    while (m_state != State::Dead && budget > 0)
+    {
+        uint8_t bytes[ReadChunk];
+        size_t count = 0;
+        const Peer::Io result = m_peer->Read(bytes, sizeof(bytes), &count);
+        if (result == Peer::Io::WouldBlock)
+        {
+            m_read_idle = true;
+            break;
+        }
+        if (result == Peer::Io::Closed)
+        {
+            Fail(DisconnectReason::PeerClosed, 0, "");
+            break;
+        }
+        if (result != Peer::Io::Done || count == 0 || count > sizeof(bytes))
+        {
+            Fail(DisconnectReason::IoError, 0, "");
+            break;
+        }
+        budget -= std::min(budget, count);
+        size_t offset = 0;
+        while (m_state != State::Dead && offset < count)
+        {
+            const size_t taken = m_decoder.Feed(bytes + offset, count - offset);
+            offset += taken;
+            bool progressed = taken > 0;
+            while (m_state != State::Dead)
+            {
+                Wire::Message message;
+                const Wire::DecodeStatus status = m_decoder.Next(&message);
+                if (status == Wire::DecodeStatus::Need)
+                {
+                    break;
+                }
+                progressed = true;
+                if (status == Wire::DecodeStatus::Bad)
+                {
+                    Fail(DisconnectReason::BadMessage, 0, "");
+                    break;
+                }
+                ++handled;
+                if (!Handle(message))
+                {
+                    Fail(DisconnectReason::BadMessage, 0, "");
+                }
+            }
+            if (!progressed)
+            {
+                Fail(DisconnectReason::BadMessage, 0, "");
+            }
+        }
+    }
+    return handled;
+}
+
+bool Connection::OnWelcome(const Wire::Welcome& welcome)
+{
+    if (welcome.version != Wire::Version)
+    {
+        return false;
+    }
+    m_limits.max_surfaces = std::min(welcome.max_surfaces, Wire::MaxSurfacesPerClient);
+    m_limits.max_buffers = std::min(welcome.max_buffers, Wire::MaxBuffersPerClient);
+    m_limits.max_buffer_side = std::min(welcome.max_buffer_side, Wire::MaxBufferSide);
+    m_limits.max_buffer_pixels = std::min(welcome.max_buffer_pixels, Wire::MaxBufferPixels);
+    m_limits.max_mapped_bytes = std::min(welcome.max_mapped_bytes, Wire::MaxMappedBytesPerClient);
+    m_limits.max_damage = std::min(welcome.max_damage, Wire::MaxPendingDamage);
+    if (m_limits.max_surfaces == 0 || m_limits.max_buffers == 0 || m_limits.max_buffer_side == 0 ||
+        m_limits.max_buffer_pixels == 0 || m_limits.max_mapped_bytes == 0 ||
+        m_limits.max_damage == 0)
+    {
+        return false;
+    }
+    m_welcomed = true;
+    return true;
+}
+
+bool Connection::Handle(const Wire::Message& message)
+{
+    const Wire::Body& body = message.body;
+    if (message.opcode == Opcode::Error)
+    {
+        Fail(DisconnectReason::ServerError, body.error.code, body.error.text);
+        return true;
+    }
+    if (m_state != State::Open)
+    {
+        return true; // only the server's Error matters once the socket cannot be written
+    }
+    if (!m_welcomed)
+    {
+        return message.opcode == Opcode::Welcome && OnWelcome(body.welcome);
+    }
+    switch (message.opcode)
+    {
+    case Opcode::Welcome:
+        return false;
+    case Opcode::Output:
+        m_output_width = body.output.width;
+        m_output_height = body.output.height;
+        m_output_scale = body.output.scale;
+        if (m_listener != nullptr)
+        {
+            m_listener->OnOutput(m_output_width, m_output_height, m_output_scale);
+        }
+        return true;
+    case Opcode::Theme:
+        m_theme = body.theme.theme;
+        m_accent = body.theme.accent;
+        m_theme_flags = body.theme.flags;
+        if (m_listener != nullptr)
+        {
+            m_listener->OnTheme(m_theme, m_accent, m_theme_flags);
+        }
+        return true;
+    case Opcode::Ping:
+        Send(0, Wire::Pong{body.ping.serial});
+        Kick();
+        return true;
+    case Opcode::Release:
+        for (Window* window : m_windows)
+        {
+            if (window->NoteRelease(message.object))
+            {
+                break;
+            }
+        }
+        return true;
+    default:
+        return HandleWindowEvent(message);
+    }
+}
+
+bool Connection::HandleWindowEvent(const Wire::Message& message)
+{
+    const Wire::Body& body = message.body;
+    Window* window = FindWindow(message.object);
+    if (window == nullptr)
+    {
+        return true; // for a window that is gone: the event was already on its way
+    }
+    Listener* listener = m_listener;
+    switch (message.opcode)
+    {
+    case Opcode::Configure:
+        window->NoteConfigure(body.configure.serial, body.configure.width, body.configure.height,
+                              body.configure.state);
+        if (listener != nullptr)
+        {
+            listener->OnConfigure(window, body.configure.serial, body.configure.width,
+                                  body.configure.height, body.configure.state);
+        }
+        return true;
+    case Opcode::Close:
+        if (listener != nullptr)
+        {
+            listener->OnCloseRequest(window);
+        }
+        return true;
+    case Opcode::Frame:
+        if (listener != nullptr)
+        {
+            listener->OnFrame(window, body.frame.time);
+        }
+        return true;
+    case Opcode::PointerEnter:
+        if (listener != nullptr)
+        {
+            listener->OnPointerEnter(window, body.pointer_enter.x, body.pointer_enter.y);
+        }
+        return true;
+    case Opcode::PointerLeave:
+        if (listener != nullptr)
+        {
+            listener->OnPointerLeave(window);
+        }
+        return true;
+    case Opcode::PointerMotion:
+        if (listener != nullptr)
+        {
+            listener->OnPointerMotion(window, body.pointer_motion.x, body.pointer_motion.y,
+                                      body.pointer_motion.time);
+        }
+        return true;
+    case Opcode::PointerButton:
+        if (body.pointer_button.pressed > 1)
+        {
+            return false;
+        }
+        if (listener != nullptr)
+        {
+            listener->OnPointerButton(window, body.pointer_button.button,
+                                      body.pointer_button.pressed != 0, body.pointer_button.time,
+                                      body.pointer_button.modifiers);
+        }
+        return true;
+    case Opcode::PointerScroll:
+        if (listener != nullptr)
+        {
+            listener->OnPointerScroll(window, body.pointer_scroll.horizontal,
+                                      body.pointer_scroll.vertical, body.pointer_scroll.time);
+        }
+        return true;
+    case Opcode::KeyEnter:
+        if (listener != nullptr)
+        {
+            listener->OnKeyEnter(window, body.key_enter.modifiers);
+        }
+        return true;
+    case Opcode::KeyLeave:
+        if (listener != nullptr)
+        {
+            listener->OnKeyLeave(window);
+        }
+        return true;
+    case Opcode::Key:
+        if (body.key.kind > Wire::KeyRepeat)
+        {
+            return false;
+        }
+        if (listener != nullptr)
+        {
+            listener->OnKey(window, body.key.code, body.key.kind, body.key.modifiers,
+                            body.key.time);
+        }
+        return true;
+    default:
+        return false;
+    }
+}
+
+} // namespace FeatherOS::Desktop

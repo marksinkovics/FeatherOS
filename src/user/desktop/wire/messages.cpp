@@ -225,6 +225,12 @@ bool ValidBufferFormat(uint32_t format)
     return format == FormatXrgb || format == FormatPremultipliedArgb;
 }
 
+size_t ReadCharge(size_t bytes, size_t descriptors)
+{
+    return descriptors != 0 && bytes < MinReadChargeWithDescriptor ? MinReadChargeWithDescriptor
+                                                                   : bytes;
+}
+
 bool BufferBytes(uint32_t width, uint32_t height, uint64_t* bytes)
 {
     if (width < 1 || width > MaxBufferSide || height < 1 || height > MaxBufferSide)

@@ -718,17 +718,28 @@ void StartNetwork(KLogger& logger, const BootInfo& boot_info)
     for (;;)
     {
         Process::ProcessId init;
-        if (Process::Spawn(RootInit, nullptr, 0, 0, &init) == Process::SpawnStatus::Started)
+        Process::SpawnStatus status = Process::Spawn(RootInit, nullptr, 0, 0, &init);
+        if (status == Process::SpawnStatus::Started)
         {
             logger.Info("Init: starting /sbin/init from the root");
         }
-        else if (Process::Spawn(RescueInit, nullptr, 0, 0, &init) == Process::SpawnStatus::Started)
+        else if (status != Process::SpawnStatus::ShuttingDown)
         {
-            logger.Info("Init: starting /system/init from the initramfs");
+            status = Process::Spawn(RescueInit, nullptr, 0, 0, &init);
+            if (status != Process::SpawnStatus::Started &&
+                status != Process::SpawnStatus::ShuttingDown)
+            {
+                Panic("Could not start init");
+            }
+            if (status == Process::SpawnStatus::Started)
+            {
+                logger.Info("Init: starting /system/init from the initramfs");
+            }
         }
-        else
+        // init was stopped by a shutdown, which ends in power-off or reset.
+        while (status == Process::SpawnStatus::ShuttingDown)
         {
-            Panic("Could not start init");
+            Scheduler::SleepUntil(Time::TickCount() + Time::TicksPerSecond());
         }
         uint64_t exit_status;
         if (!Process::Wait(init, &exit_status))

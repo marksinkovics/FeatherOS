@@ -80,7 +80,8 @@ struct UserProgram
     uint32_t object_pages GUARDED_BY(memory_lock);
     uint32_t page_limit;
     // Bit n is set while thread stack slot n holds a thread's stack, from its creation until it
-    // is joined; slot 0 is the main thread's.
+    // is joined and its pages are gone from every CPU (Memory::ReleaseThreadStack); slot 0 is the
+    // main thread's.
     uint32_t stack_slots GUARDED_BY(memory_lock);
     // The PT_TLS template in the program's memory; each thread's TLS block starts as a copy.
     uint64_t tls_template;
@@ -119,6 +120,8 @@ enum class SpawnStatus : uint8_t
     Busy,
     // Too many symbolic links on the way to the program.
     Loop,
+    // StopOtherProcesses has begun: nothing starts again.
+    ShuttingDown,
 };
 
 void Initialize(uint64_t hhdm_offset);
@@ -157,8 +160,10 @@ SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId p
 // Waits for a spawned process to exit, then releases its task and memory and returns console
 // input to its parent.
 bool Wait(ProcessId process_id, uint64_t* exit_status);
-// For shutdown: marks every process except caller and its ancestors for termination and waits up
-// to two seconds for them to exit. False if some are still running.
+// For shutdown: from now on Spawn fails with ShuttingDown, for good (a shutdown does not return).
+// Marks every process except caller and its ancestors for termination, again at every tick (a
+// process in the middle of Spawn or ThreadCreate, or one init restarted, is caught by a later
+// pass), and waits up to two seconds for them to exit. False if some are still running.
 bool StopOtherProcesses(ProcessId caller);
 // Ctrl+C or Ctrl+Z: sends signal to the group's job. Returns false when only the session leader
 // is in it.

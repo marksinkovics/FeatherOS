@@ -2,6 +2,7 @@
 
 #include "user/graphics/canvas.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace FeatherOS::Desktop
@@ -74,6 +75,12 @@ void Scene::AddDamage(Region region)
 {
     region.Intersect(m_output);
     m_damage.Add(region);
+    // Each Add costs the size of the damage, so a client that damages single pixels all over its
+    // window between two frames would make the loop slower with each one, and the frames longer.
+    if (m_damage.RectangleCount() > MaxDamageRectangles)
+    {
+        m_damage = Region(m_damage.Bounds());
+    }
 }
 
 void Scene::SetOutput(int32_t width, int32_t height)
@@ -255,6 +262,7 @@ NodeId Scene::NodeAt(int32_t x, int32_t y) const
 
 std::vector<Region> Scene::VisibleParts(const Region& damage) const
 {
+    ++m_visibility_passes;
     std::vector<Region> parts(m_nodes.size());
     Region left = damage;
     for (size_t index = m_nodes.size(); index > 0 && !left.Empty(); --index)
@@ -280,6 +288,26 @@ bool Scene::Covered(NodeId node) const
 {
     const size_t index = Find(node);
     return index == m_nodes.size() || VisibleParts(m_output)[index].Empty();
+}
+
+std::vector<NodeId> Scene::VisibleNodes() const
+{
+    const std::vector<Region> parts = VisibleParts(m_output);
+    std::vector<NodeId> visible;
+    for (size_t index = 0; index < m_nodes.size(); ++index)
+    {
+        if (!parts[index].Empty())
+        {
+            visible.push_back(m_nodes[index].id);
+        }
+    }
+    std::sort(visible.begin(), visible.end());
+    return visible;
+}
+
+uint64_t Scene::VisibilityPasses() const
+{
+    return m_visibility_passes;
 }
 
 const Region& Scene::Damaged() const

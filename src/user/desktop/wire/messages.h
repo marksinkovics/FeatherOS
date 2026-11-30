@@ -12,6 +12,9 @@ static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "the wire is little-end
 constexpr uint32_t Magic = 0x4B534446; // "FDSK"
 constexpr uint32_t Version = 1;
 
+// The abstract name the compositor listens on; FEATHER_DISPLAY replaces it on both ends.
+constexpr char DefaultDisplayName[] = "feather-desktop";
+
 constexpr uint32_t HeaderSize = 8;
 constexpr uint32_t MaxMessageSize = 1024;
 
@@ -27,6 +30,11 @@ constexpr uint32_t MaxMappedBytesPerClient = 64U * 1024 * 1024;
 constexpr uint32_t MaxBufferSide = 4096;
 constexpr uint32_t MaxBufferPixels = 16U * 1024 * 1024;
 constexpr uint32_t MaxReadPerWake = 16U * 1024;
+// A read that brought a descriptor costs the server a mapping, which a byte count does not show:
+// it is charged against MaxReadPerWake as at least this much. And a client whose buffers were
+// mapped for this much in one wake is not read again until the next.
+constexpr uint32_t MinReadChargeWithDescriptor = 2048;
+constexpr uint64_t MaxMappedPerWake = 32ULL * 1024 * 1024;
 constexpr uint32_t MaxQueuedOutput = 64U * 1024;
 constexpr uint32_t MaxPendingDamage = 32;
 
@@ -432,6 +440,10 @@ bool ValidBody(const Layout& layout, uint32_t object, const uint8_t* body, size_
 bool ValidPointerShape(uint32_t shape);
 bool ValidRole(uint32_t role);
 bool ValidBufferFormat(uint32_t format);
+
+// What a read of `bytes` bytes that came with `descriptors` descriptors counts against the
+// client's MaxReadPerWake.
+size_t ReadCharge(size_t bytes, size_t descriptors);
 
 // A buffer's width and height are inside the limits (1.5); bytes gets width * height * 4.
 bool BufferBytes(uint32_t width, uint32_t height, uint64_t* bytes);

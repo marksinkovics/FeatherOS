@@ -931,6 +931,7 @@ int main(int argc, char** argv)
         {
             puts("Commands: calc [expression], date, echo <words...>, fanout <n>, "
                  "aslr, hardening, memtest [overflow|exhaust|map|object], shmtest <check>, "
+                 "shutdownrace <poweroff|restart>, "
                  "unixtest <check>, primes <workers> [limit], "
                  "sleep <seconds>, threads <threads> [limit], upper, uptime, filetest, fptest, "
                  "libctest, cxxtest, ls, cat <file>, write [-a] "
@@ -943,7 +944,8 @@ int main(int argc, char** argv)
                  "[count], "
                  "env, kill [-signal] <pid>, ps, keys, clear, "
                  "fbdemo [--keys] [seconds], fbbench [--quick], fontview [name|--card|--check "
-                 "path], uicard [--page N], compositor [--dev], featherfall [--seed N], "
+                 "path], uicard [--page N], compositor [--dev], wintest [--title t], featherfall "
+                 "[--seed N], "
                  "wickdeep [--seed N], "
                  "vi [file], script [-c command] [file], stty, ping [-6] [-c count] <host>, "
                  "host [-4|-6] <name>, net, dhcp, "

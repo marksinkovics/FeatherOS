@@ -4,15 +4,18 @@
 //   guirender pointer --name N --size S --accent RRGGBB [--frame F] --system DIR --out FILE
 //   guirender card --size WxH --page N --theme ID --accent ID --system DIR --out FILE
 //   guirender desktop --size WxH [--theme ID] [--accent ID] [--pointer X,Y[,NAME]]
-//                     [--window X,Y,W,H,RRGGBB]... --system DIR --out FILE
+//                     [--window X,Y,W,H,RRGGBB | --pattern X,Y,W,H,TITLE[,argb]]...
+//                     --system DIR --out FILE
 //
 // DIR is a folder laid out like /system (gui/outlines.fvo and fonts/ inside).
 //
 // A pointer is written as a PAM image (RGB_ALPHA) holding premultiplied colour. A card and a
 // desktop are the binary PPM that QEMU's screendump writes for the same screen. The desktop is
 // the compositor's picture: the same Stage draws it, with the wallpaper, the windows listed
-// (flat colours, bottom to top) and the pointer's hotspot at X,Y in the shape NAME (default
+// (flat colours, or the test pattern of a title that wintest draws, bottom to top) and the
+// pointer's hotspot at X,Y in the shape NAME (default
 // "default"; no --pointer, no pointer).
+#include "user/desktop/client/test_pattern.h"
 #include "user/desktop/compositor/stage.h"
 #include "user/graphics/canvas.h"
 #include "user/graphics/surface.h"
@@ -68,7 +71,13 @@ struct Options
     uint32_t frame = 0;
     uint32_t page = 1;
     std::string pointer;
-    std::vector<std::string> windows;
+    // The value of --window, or of --pattern with `pattern` set, in the order given.
+    struct Window
+    {
+        bool pattern;
+        std::string text;
+    };
+    std::vector<Window> windows;
 };
 
 [[noreturn]] void Fail(const char* message)
@@ -143,7 +152,11 @@ Options ParseOptions(int argc, char** argv)
         }
         else if (std::strcmp(key, "--window") == 0)
         {
-            options.windows.emplace_back(value);
+            options.windows.push_back({false, value});
+        }
+        else if (std::strcmp(key, "--pattern") == 0)
+        {
+            options.windows.push_back({true, value});
         }
         else if (std::strcmp(key, "--page") == 0)
         {
@@ -351,22 +364,35 @@ int RenderDesktop(const Options& options)
 
     std::vector<Graphics::Surface> sources;
     sources.reserve(options.windows.size());
-    for (const std::string& window : options.windows)
+    for (const Options::Window& window : options.windows)
     {
-        const std::vector<std::string> parts = SplitCommas(window);
+        const std::vector<std::string> parts = SplitCommas(window.text);
         int32_t x = 0;
         int32_t y = 0;
         int32_t w = 0;
         int32_t h = 0;
         uint32_t color = 0;
-        if (parts.size() != 5 || !ParseSigned(parts[0], x) || !ParseSigned(parts[1], y) ||
+        const bool argb = window.pattern && parts.size() == 6 && parts[5] == "argb";
+        const std::size_t wanted = window.pattern ? (argb ? 6 : 5) : 5;
+        if (parts.size() != wanted || !ParseSigned(parts[0], x) || !ParseSigned(parts[1], y) ||
             !ParseSigned(parts[2], w) || !ParseSigned(parts[3], h) || w < 1 || h < 1 ||
-            w > 4096 || h > 4096 || !ParseNumber(parts[4].c_str(), 16, color) || color > 0xFFFFFF)
+            w > 4096 || h > 4096 ||
+            (!window.pattern && (!ParseNumber(parts[4].c_str(), 16, color) || color > 0xFFFFFF)))
         {
-            Fail("--window is not X,Y,W,H,RRGGBB");
+            Fail("--window is not X,Y,W,H,RRGGBB or --pattern not X,Y,W,H,TITLE[,argb]");
         }
-        sources.emplace_back(w, h);
-        sources.back().Fill(color);
+        sources.emplace_back(w, h,
+                             argb ? Graphics::PixelFormat::PremultipliedArgb
+                                  : Graphics::PixelFormat::Xrgb);
+        if (window.pattern)
+        {
+            FeatherOS::Desktop::DrawTestPattern(
+                &sources.back(), FeatherOS::Desktop::TestPatternSeed(parts[4].c_str()));
+        }
+        else
+        {
+            sources.back().Fill(color);
+        }
         const FeatherOS::Desktop::NodeId node =
             stage.GetScene().Add(FeatherOS::Desktop::Layer::Normal);
         stage.GetScene().SetSource(node, &sources.back());

@@ -103,6 +103,8 @@ constexpr int ErrorNumber(uint64_t result)
         return ENOBUFS;
     case User::SyscallErrorTooManyReferences:
         return ETOOMANYREFS;
+    case User::SyscallErrorShuttingDown:
+        return ESHUTDOWN;
     case User::SyscallErrorDestinationRequired:
         return EDESTADDRREQ;
     case User::SyscallErrorOptionNotSupported:

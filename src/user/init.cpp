@@ -2,6 +2,7 @@
 #include "init_config.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <string.h>
 #include <spawn.h>
@@ -251,16 +252,22 @@ void Start(Service* service)
         posix_spawn_file_actions_adddup2(&file_actions, STDIN_FILENO, STDERR_FILENO);
     }
     pid_t process_id = 0;
-    const bool started =
+    const bool split =
         SplitCommandLine(command, words, MaximumArgumentCount + 1, &count) == SplitResult::Done &&
-        count != 0 &&
-        posix_spawnp(&process_id, words[0], &file_actions, &attributes, words,
-                     environment_entries) == 0;
+        count != 0;
+    const int error = split ? posix_spawnp(&process_id, words[0], &file_actions, &attributes, words,
+                                           environment_entries)
+                            : EINVAL;
     posix_spawn_file_actions_destroy(&file_actions);
     posix_spawnattr_destroy(&attributes);
-    if (!started)
+    if (error != 0)
     {
-        Report("cannot start ", *service);
+        // A shutdown that began since the service ended: nothing starts, and init is not told
+        // why again.
+        if (error != ESHUTDOWN)
+        {
+            Report("cannot start ", *service);
+        }
         service->disabled = true;
         return;
     }

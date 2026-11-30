@@ -67,6 +67,14 @@ bool UnmappedPendingLocked(Process::UserProgram& program) REQUIRES(program.memor
 void ReleaseUnmapped(Process::UserProgram& program, const uint64_t* frames, uint64_t count,
                      bool noted);
 
+// A joined thread's stack slot goes back, TLS area included: its pages are unmapped under
+// memory_lock, the other CPUs are shot down, the frames are freed, and only then the slot's bit in
+// stack_slots is cleared, so nothing can be placed in the slot while a CPU may still hold a
+// translation of the old stack. The caller keeps the thread's record taken until this returns.
+// A page a stray access to the slot maps in between stays mapped and is reused by the slot's next
+// thread. No lock held.
+void ReleaseThreadStack(Process::UserProgram& program, uint32_t slot);
+
 } // namespace FeatherOS::Memory
 
 #endif

@@ -73,6 +73,7 @@ Proposed in the two designs, with a time but no plan yet:
 | Feature | Why postponed | Depends on | Size | Source |
 |---|---|---|---|---|
 | Tooltips in a window without the focus | The owner: none for now, maybe later; M41 A5a's popup rules stay as built | M41 A5 | S | owner, 2026-11-29, session; pre-check question 3 |
+| The compositor ignores a failed `munmap` (`transport.cpp`) | An `ENOMEM` would leave the region mapped; found in the review of M39 B3 to C2 | M39 | S | `docs/plans/m39.md` run log |
 | Modal dialogs as separate windows | The owner: M41's in-window dialog is the one kind for now; M40 A7 lost them | M40, M41 A5 | M | `docs/design/M41.md` 8; `docs/design/M40.md` "Left out"; owner, 2026-11-29 |
 | Submenus | Left out of M41 | M41 A5d | S | `docs/design/M41.md` "Left out" |
 | Constraint layout | Left out of M41; layouts are on the 4 px grid | – | M | `docs/design/M41.md` "Left out" |
@@ -348,7 +349,7 @@ Order of dependencies: A before M43 if its answer is yes, and before J's firewal
 
 | Item | State | A doc still says otherwise |
 |---|---|---|
-| The shutdown race with `init` respawning | Fixed by K1 on `feat/compositor-server` (`0d0bfb2`): `Spawn` gives `ESHUTDOWN` once a shutdown begins and the kill repeats every tick; `POWER` kind `race`, matrix cases 118 and 119. Not yet in `feat/gui`. The original failure was never reproduced | `CLAUDE.md` Status; `docs/plans/review-fixes.md` E4; `docs/plans/m36.md` run log |
+| The shutdown race with `init` respawning | Fixed by M39's K1: `Spawn` gives `ESHUTDOWN` once a shutdown begins and the kill repeats every tick; `POWER` kind `race`, matrix cases 118 and 119. The original failure was never reproduced | `CLAUDE.md` Status; `docs/plans/review-fixes.md` E4; `docs/plans/m36.md` run log |
 | `ReleaseStackSlot` freeing a slot before its TLB shootdown | Fixed by the same K1 | `docs/plans/m36.md` run log A2 |
 | M37's T21, the test card at 1920x1080 | Done, matrix cases 116 and 117 | `docs/plans/m37.md` run log; `docs/plans/m35d.md` run log |
 | `mmap` and `munmap` "still open" | Anonymous and shared mappings are built (M36); only `malloc` on `mmap` is left (section 3) | `docs/roadmap.md` 11 (line 416) |
