@@ -3506,6 +3506,11 @@ uint64_t ReportFramebufferInfo(const ProcessRecord& process, const void* owner, 
     Console::DisplaySize(&info.width, &info.height);
     const uint32_t console = Console::IndexOf(ControllingTerminal(process));
     info.console = console == Console::Count ? 0 : console + 1;
+    if (console == 0)
+    {
+        // A program on tty1 asking about the screen is the desktop starting (design 1.7, rule 7).
+        Console::BootStage(BootPicture::Stage::Desktop);
+    }
     return CopyToUser(process, argument, &info, sizeof(info)) ? 0 : User::SyscallErrorBadAddress;
 }
 

@@ -105,6 +105,20 @@ ScreenSize ParseScreen(const char* command_line);
 void SelectScreen(ScreenSize size);
 ScreenSize SelectedScreen();
 
+enum class BootMode : uint8_t
+{
+    Default,
+    Splash,
+    Verbose,
+};
+
+// boot=splash plays the boot animation on the screen until the text console or a program takes it,
+// boot=verbose shows the text console from the start; without either the default is verbose. The
+// last boot= wins and a value that is neither counts as absent.
+BootMode ParseBoot(const char* command_line);
+void SelectBoot(BootMode mode);
+BootMode SelectedBoot();
+
 } // namespace FeatherOS::BootOptions
 
 #endif

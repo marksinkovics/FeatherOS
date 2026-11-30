@@ -32,6 +32,14 @@ constexpr ModeName mode_names[] = {
     {"nvme", Mode::Nvme},
     {"ahci", Mode::Ahci},
     {"storage-policy", Mode::StoragePolicy},
+    {"splash", Mode::Splash},
+    {"splash_keys", Mode::SplashKeys},
+    {"splash_panic", Mode::SplashPanic},
+    {"splash_stall", Mode::SplashStall},
+    {"splash_damaged", Mode::SplashDamaged},
+    {"splash_handover", Mode::SplashHandover},
+    {"panic_early", Mode::PanicEarly},
+    {"panic_late", Mode::PanicLate},
 };
 
 constinit Mode selected_mode = Mode::None;

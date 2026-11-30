@@ -25,6 +25,7 @@ from math import ceil, floor, sqrt
 from pathlib import Path
 
 import fvol
+import sums
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -802,10 +803,13 @@ def render_pointer_header() -> str:
 def outputs() -> dict[Path, bytes]:
     drawings, icons = build_drawings()
     blob = fvol.write(drawings)
-    sums = f"{hashlib.sha256(blob).hexdigest()}  {OUTLINES_FILE.name}\n"
+    existing = SUMS_FILE.read_text("utf-8") if SUMS_FILE.exists() else ""
+    listed = sums.merged(
+        existing, OUTLINES_FILE.name, hashlib.sha256(blob).hexdigest()
+    )
     return {
         OUTLINES_FILE: blob,
-        SUMS_FILE: sums.encode("utf-8"),
+        SUMS_FILE: listed.encode("utf-8"),
         GLYPH_HEADER: render_glyph_header(icons).encode("utf-8"),
         POINTER_HEADER: render_pointer_header().encode("utf-8"),
     }

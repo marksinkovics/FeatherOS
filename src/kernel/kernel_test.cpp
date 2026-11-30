@@ -2,6 +2,8 @@
 
 #include "fs/partition.h"
 #include "kernel/arch/cpu_features.h"
+#include "kernel/arch/fine_counter.h"
+#include "kernel/arch/interrupts.h"
 #include "kernel/arch/msi.h"
 #include "kernel/arch/pci.h"
 #include "kernel/arch/serial.h"
@@ -12,6 +14,7 @@
 #include "kernel/filesystem/initramfs.h"
 #include "kernel/filesystem/procfs.h"
 #include "kernel/filesystem/vfs.h"
+#include "kernel/input/input.h"
 #include "kernel/memory/device_memory.h"
 #include "kernel/memory/dma.h"
 #include "kernel/memory/heap.h"
@@ -25,6 +28,8 @@
 #include "kernel/pci/pci.h"
 #include "kernel/process.h"
 #include "kernel/scheduler.h"
+#include "kernel/smp.h"
+#include "kernel/sync/spinlock.h"
 #include "kernel/storage/block_device.h"
 #include "kernel/storage/core_block_device.h"
 #include "kernel/storage/disk.h"
@@ -3305,6 +3310,227 @@ void StartStoragePolicyTests()
     {
         Panic("Could not start the storage policy test task");
     }
+}
+
+namespace
+{
+
+// T7's samples, with the bar widths and stages cycling through them, then a few more pairs so
+// every bar meets a late stage and the last picture is among them.
+constexpr uint32_t SplashSamples[] = {0, 8, 17, 28, 45, 52, 57, 58, 75, 95, 104, 110, 115};
+constexpr uint32_t SplashBars[] = {26, 84, 141, 194, 220};
+constexpr BootPicture::State SplashExtraStates[] = {
+    {115, 220, BootPicture::Stage::Desktop},
+    {28, 194, BootPicture::Stage::Desktop},
+    {75, 26, BootPicture::Stage::Services},
+    {45, 141, BootPicture::Stage::Desktop},
+};
+constexpr uint64_t SplashHoldSeconds = 30;
+
+std::atomic<bool> splash_byte_arrived = false;
+
+bool TakeSplashByte(char)
+{
+    splash_byte_arrived.store(true, std::memory_order_release);
+    return true;
+}
+
+bool WaitForSplashByte()
+{
+    const uint64_t limit = Time::TickCount() + SplashHoldSeconds * Time::TicksPerSecond();
+    while (!splash_byte_arrived.exchange(false, std::memory_order_acq_rel))
+    {
+        if (Time::TickCount() >= limit)
+        {
+            return false;
+        }
+        Scheduler::SleepUntil(Time::TickCount() + 1);
+    }
+    return true;
+}
+
+bool HoldSplashState(const BootPicture::State& state)
+{
+    if (!Console::SplashTestHold(state))
+    {
+        Console::WriteSerialLine("KERN/SPLASH: no splash is up");
+        return false;
+    }
+    char line[64];
+    if (!String::FormatTo(line, sizeof(line), "KERN/SPLASH: holding {} {} {}", state.sample,
+                          state.bar, static_cast<uint32_t>(state.stage)))
+    {
+        Panic("Splash hold line formatting failed");
+    }
+    Console::WriteSerialLine(line);
+    if (!WaitForSplashByte())
+    {
+        Console::WriteSerialLine("KERN/SPLASH: no byte arrived");
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+void RunSplashHolds()
+{
+    Console::SplashTestSkipWindow();
+    Input::SetSerialSink(TakeSplashByte);
+    bool going = HoldSplashState({0, 0, BootPicture::Stage::Processors});
+    uint32_t index = 0;
+    for (const uint32_t sample : SplashSamples)
+    {
+        if (!going)
+        {
+            break;
+        }
+        going = HoldSplashState({sample, SplashBars[index % 5],
+                                 static_cast<BootPicture::Stage>(index % BootPicture::StageCount)});
+        ++index;
+    }
+    for (const BootPicture::State& state : SplashExtraStates)
+    {
+        if (!going)
+        {
+            break;
+        }
+        going = HoldSplashState(state);
+    }
+    Console::SplashTestRelease();
+    Input::SetSerialSink(nullptr);
+    Console::WriteSerialLine("KERN/SPLASH: holds done");
+}
+
+namespace
+{
+
+constexpr uint64_t SplashKeysHoldSeconds = 90;
+// Longer than the animation and the 3 s stall together, so the stall comes first.
+constexpr uint64_t SplashStallSpinSeconds = 12;
+constexpr uint64_t SplashStallSettleSeconds = 3;
+
+// 0x10 panics; 0x11 first leaves console 0 in the alternate screen, reverse video, hidden cursor
+// and the middle of a CSI whose final byte would turn the reason's first letter into an erase;
+// 0x12 panics here while an IPI makes another CPU panic.
+bool PanicOnSinkByte(char byte)
+{
+    if (byte == 0x11)
+    {
+        static constexpr char Messy[] = "\x1b[?1049h\x1b[7m\x1b[?25l\x1b[3";
+        Console::Terminal()->Write(Messy, sizeof(Messy) - 1);
+        // Serial gets the same bytes, so the host's escape-code filter would take the panic line's
+        // first letter; it gets the missing final byte alone, and the screen does not.
+        Serial::Write("m");
+    }
+    if (byte == 0x12)
+    {
+        Smp::TestPanicOnNextIpi();
+        Arch::Interrupts::SendIpi(1);
+    }
+    if (byte == 0x10 || byte == 0x11 || byte == 0x12)
+    {
+        Panic("Late panic test");
+    }
+    return false;
+}
+
+} // namespace
+
+void RunSplashKeysHold()
+{
+    uint32_t width;
+    uint32_t height;
+    Console::DisplaySize(&width, &height);
+    Input::SetSerialSink(TakeSplashByte);
+    const BootPicture::Layout layout = BootPicture::MakeLayout(width, height);
+    if (!Console::SplashTestHold(BootPicture::FinalState(layout)))
+    {
+        Console::WriteSerialLine("KERN/SPLASH: no splash is up");
+    }
+    else
+    {
+        Console::WriteSerialLine("KERN/SPLASH: holding keys");
+        const uint64_t limit = Time::TickCount() + SplashKeysHoldSeconds * Time::TicksPerSecond();
+        while (!splash_byte_arrived.exchange(false, std::memory_order_acq_rel) &&
+               Time::TickCount() < limit)
+        {
+            Scheduler::SleepUntil(Time::TickCount() + 1);
+        }
+    }
+    char queued[48];
+    if (String::FormatTo(queued, sizeof(queued), "KERN/SPLASH: tty1 queued {}",
+                         Console::Terminal()->QueuedBytes()))
+    {
+        Console::WriteSerialLine(queued);
+    }
+    Console::SplashTestRelease();
+    Input::SetSerialSink(nullptr);
+    Console::WriteSerialLine("KERN/SPLASH: keys done");
+}
+
+namespace
+{
+
+constexpr char HandoverOpenByte = 0x15;
+
+bool OpenHandoverGate(char byte)
+{
+    if (byte != HandoverOpenByte)
+    {
+        return false;
+    }
+    Console::SplashTestGateOwnerEnd(false);
+    return true;
+}
+
+} // namespace
+
+void ArmSplashHandoverGate()
+{
+    Console::SplashTestGateOwnerEnd(true);
+    Input::SetSerialSink(OpenHandoverGate);
+}
+
+void RunSplashStallSpin()
+{
+    const uint64_t limit = Time::TickCount() + SplashStallSpinSeconds * Time::TicksPerSecond();
+    while (Console::SplashUp() && Time::TickCount() < limit)
+    {
+        Sync::CpuRelax();
+    }
+    // The console stays as the stall left it for a screendump.
+    const uint64_t settled = Time::TickCount() + SplashStallSettleSeconds * Time::TicksPerSecond();
+    while (Time::TickCount() < settled)
+    {
+        Sync::CpuRelax();
+    }
+}
+
+void RunPanicEarly()
+{
+    const uint64_t frequency = Arch::FineCounter::Frequency();
+    if (frequency != 0)
+    {
+        const uint64_t start = Arch::FineCounter::Read();
+        for (uint64_t spin = 0; spin < Smp::PanicSpinLimit; ++spin)
+        {
+            Sync::CpuRelax();
+        }
+        char line[96];
+        if (String::FormatTo(line, sizeof(line), "KERN/PANICTEST: {} spins took {} us",
+                             Smp::PanicSpinLimit,
+                             (Arch::FineCounter::Read() - start) * 1000000 / frequency))
+        {
+            Console::WriteSerialLine(line);
+        }
+    }
+    Panic("Early panic test");
+}
+
+void ArmLatePanic()
+{
+    Input::SetSerialSink(PanicOnSinkByte);
 }
 
 namespace

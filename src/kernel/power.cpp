@@ -37,7 +37,7 @@ void Shutdown(Action action, uint64_t caller_process)
     Storage::ShutdownControllers(action);
     Console::WriteLine(action == Action::PowerOff ? "KERN/I: Powering off" : "KERN/I: Restarting");
     // Nothing may print after this point: a stopped CPU could be holding the console's locks.
-    const bool stopped = Smp::StopOtherCpus();
+    const bool stopped = Smp::StopOtherCpus(Smp::HaltSpinLimit);
     Arch::Interrupts::SaveAndDisable();
     if (stopped)
     {

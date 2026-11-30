@@ -7,6 +7,7 @@
 #endif
 
 #include "kernel/arch/fine_counter.h"
+#include "kernel/console.h"
 #include "kernel/cpu.h"
 #include "kernel/input/input.h"
 #include "kernel/panic.h"
@@ -51,6 +52,10 @@ void OnTimerInterrupt()
         }
         // The UART has no receive interrupt here.
         Input::Poll();
+        if (Console::SplashUp())
+        {
+            Console::SplashTick(UptimeMilliseconds());
+        }
     }
     Scheduler::OnTimerTick(ticks);
 }

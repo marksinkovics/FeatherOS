@@ -7,6 +7,8 @@
 //                     [--window X,Y,W,H,RRGGBB | --pattern X,Y,W,H,TITLE[,argb] |
 //                      --image X,Y,FILE]...
 //                     --system DIR --out FILE
+//   guirender boot-frames --outlines FVOL --samples FILE --line TEXT x5 --system DIR --out FILE
+//   guirender boot --size WxH --sample N --bar PX --stage N --file FFBP --out FILE
 //   guirender elements --size WxH [--theme ID] [--accent ID] [--find ROLE:LABEL]
 //                      [--keys CODE,...] [--hover ROLE:LABEL] [--context X,Y]
 //                      [--advance MS] [--popup-out FILE]
@@ -19,7 +21,13 @@
 // the compositor's picture: the same Stage draws it, with the wallpaper, the windows listed
 // (flat colours, or the test pattern of a title that wintest draws, bottom to top) and the
 // pointer's hotspot at X,Y in the shape NAME (default
-// "default"; no --pointer, no pointer). The elements subcommand is the first frame of the gallery
+// "default"; no --pointer, no pointer). boot-frames writes the boot splash's frame file
+// (src/user/boot_picture/frame_file.h) from the temporary outlines file and boot_samples.txt that
+// tools/gui/boot.py makes; its --line texts are the wordmark and then the four stage lines. boot
+// is the splash's picture (src/user/boot_picture/painter.h) at one sample, bar width in pixels and
+// stage (0 to 3) on the background, from a frame file, as a binary PPM; the kernel draws the same
+// picture with the same Painter.
+// The elements subcommand is the first frame of the gallery
 // (what `elements --still` draws, in a window of that size) as a PPM; --find prints the
 // window-relative "X Y W H" of the first widget with the role (button, checkbox, switch,
 // textfield, slider, image, table or list) and label. --keys then types those Linux key codes (a press and a release
@@ -29,6 +37,9 @@
 // --out is the window alone, and --popup-out writes the surface of the popup that is open then
 // (a menu or a tooltip) as a PAM, which --image of the desktop subcommand places at the position
 // the compositor logs. An --image is a PPM (a window) or a PAM (premultiplied, a popup).
+#include "boot_frames.h"
+#include "user/boot_picture/frame_file.h"
+#include "user/boot_picture/painter.h"
 #include "user/desktop/client/test_pattern.h"
 #include "user/desktop/compositor/stage.h"
 #include "user/graphics/canvas.h"
@@ -90,7 +101,14 @@ struct Options
     uint32_t height = 0;
     uint32_t frame = 0;
     uint32_t page = 1;
+    uint32_t sample = 0;
+    uint32_t bar = 0;
+    uint32_t stage = 0;
+    std::string file;
     std::string pointer;
+    std::string outlines;
+    std::string samples;
+    std::vector<std::string> lines;
     std::string find;
     std::string keys;
     std::string hover;
@@ -177,6 +195,34 @@ Options ParseOptions(int argc, char** argv)
         else if (std::strcmp(key, "--pointer") == 0)
         {
             options.pointer = value;
+        }
+        else if (std::strcmp(key, "--outlines") == 0)
+        {
+            options.outlines = value;
+        }
+        else if (std::strcmp(key, "--samples") == 0)
+        {
+            options.samples = value;
+        }
+        else if (std::strcmp(key, "--line") == 0)
+        {
+            options.lines.emplace_back(value);
+        }
+        else if (std::strcmp(key, "--sample") == 0)
+        {
+            ok = ParseNumber(value, 10, options.sample);
+        }
+        else if (std::strcmp(key, "--bar") == 0)
+        {
+            ok = ParseNumber(value, 10, options.bar);
+        }
+        else if (std::strcmp(key, "--stage") == 0)
+        {
+            ok = ParseNumber(value, 10, options.stage);
+        }
+        else if (std::strcmp(key, "--file") == 0)
+        {
+            options.file = value;
         }
         else if (std::strcmp(key, "--find") == 0)
         {
@@ -591,6 +637,108 @@ int RenderDesktop(const Options& options)
     return 0;
 }
 
+int RenderBootFrames(const Options& options)
+{
+    if (options.outlines.empty() || options.samples.empty() || options.system.empty() ||
+        options.out.empty())
+    {
+        Fail("--outlines, --samples, --line (five), --system and --out are required");
+    }
+    FeatherOS::BootFrames::Options build;
+    build.outlines = options.outlines;
+    build.samples = options.samples;
+    build.system = options.system;
+    build.lines = options.lines;
+    std::vector<uint8_t> file;
+    const std::string error = FeatherOS::BootFrames::Build(build, &file);
+    if (!error.empty())
+    {
+        std::fprintf(stderr, "guirender: %s\n", error.c_str());
+        return 1;
+    }
+    std::FILE* out = std::fopen(options.out.c_str(), "wb");
+    if (out == nullptr || std::fwrite(file.data(), 1, file.size(), out) != file.size() ||
+        std::fclose(out) != 0)
+    {
+        Fail("cannot write --out");
+    }
+    return 0;
+}
+
+namespace BootPicture = FeatherOS::BootPicture;
+
+// The painter over a surface. It hands the target only rows inside the screen, which is checked
+// here, so a painter that wrote outside would fail the tool.
+class SurfaceTarget : public BootPicture::Target
+{
+public:
+    explicit SurfaceTarget(Graphics::Surface& surface) : m_surface(surface)
+    {
+    }
+
+    void PutRow(int32_t x, int32_t y, const uint32_t* colors, uint32_t count) override
+    {
+        if (x < 0 || y < 0 || y >= m_surface.Height() ||
+            count > BootPicture::Painter::RowCapacity ||
+            static_cast<int64_t>(x) + count > m_surface.Width())
+        {
+            Fail("the painter wrote outside the screen");
+        }
+        std::memcpy(m_surface.Pixels() + static_cast<std::size_t>(y) * m_surface.Width() + x,
+                    colors, count * sizeof(uint32_t));
+    }
+
+    void Flush(int32_t, int32_t, uint32_t, uint32_t) override
+    {
+    }
+
+private:
+    Graphics::Surface& m_surface;
+};
+
+int RenderBoot(const Options& options)
+{
+    if (options.size == 0 || options.height == 0 || options.size > 4096 || options.height > 4096 ||
+        options.stage >= BootPicture::StageCount || options.file.empty() || options.out.empty())
+    {
+        Fail("--size WxH, --stage (0 to 3), --file and --out are required");
+    }
+    std::FILE* in = std::fopen(options.file.c_str(), "rb");
+    if (in == nullptr)
+    {
+        Fail("cannot read --file");
+    }
+    std::vector<uint8_t> bytes;
+    uint8_t chunk[4096];
+    for (std::size_t got; (got = std::fread(chunk, 1, sizeof(chunk), in)) > 0;)
+    {
+        bytes.insert(bytes.end(), chunk, chunk + got);
+    }
+    std::fclose(in);
+    BootPicture::FileView view;
+    const BootPicture::FileStatus status =
+        BootPicture::FileView::Parse(bytes.data(), bytes.size(), &view);
+    if (status != BootPicture::FileStatus::Ok)
+    {
+        std::fprintf(stderr, "guirender: --file is not a frame file: %s\n",
+                     BootPicture::FileStatusName(status));
+        return 1;
+    }
+    Graphics::Surface surface(static_cast<int32_t>(options.size),
+                              static_cast<int32_t>(options.height));
+    surface.Fill(BootPicture::BackgroundColor);
+    BootPicture::Painter painter(view, options.size, options.height);
+    SurfaceTarget target(surface);
+    painter.PaintAll(BootPicture::State{options.sample, options.bar,
+                                        static_cast<BootPicture::Stage>(options.stage)},
+                     target);
+    if (!WritePpm(options.out, surface))
+    {
+        Fail("cannot write --out");
+    }
+    return 0;
+}
+
 bool RoleByName(const std::string& name, UI::Role* role)
 {
     struct Named
@@ -760,7 +908,8 @@ int main(int argc, char** argv)
 {
     if (argc < 2)
     {
-        Fail("usage: guirender pointer|card|desktop|elements --size S --system DIR --out FILE ...");
+        Fail("usage: guirender pointer|card|desktop|boot|boot-frames|elements --size S --system DIR "
+             "--out FILE ...");
     }
     const Options options = ParseOptions(argc, argv);
     if (std::strcmp(argv[1], "pointer") == 0)
@@ -774,6 +923,14 @@ int main(int argc, char** argv)
     if (std::strcmp(argv[1], "desktop") == 0)
     {
         return RenderDesktop(options);
+    }
+    if (std::strcmp(argv[1], "boot") == 0)
+    {
+        return RenderBoot(options);
+    }
+    if (std::strcmp(argv[1], "boot-frames") == 0)
+    {
+        return RenderBootFrames(options);
     }
     if (std::strcmp(argv[1], "elements") == 0)
     {

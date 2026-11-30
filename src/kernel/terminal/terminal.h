@@ -111,6 +111,8 @@ public:
     // until Reset.
     void RevokeRoomWaits();
     bool HasRoom();
+    // The bytes queued and not yet read.
+    uint32_t QueuedBytes();
     // Prints text and newlines. Escape sequences, \r and \b pass through, and so do the bytes
     // above 0x7F, which the display decodes as UTF-8. Tab prints as a space, DEL as '?', and
     // other control bytes are dropped. Returns how many bytes of text it took, or the device's

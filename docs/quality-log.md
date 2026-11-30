@@ -195,3 +195,13 @@ One row per committed step (used by the global `autopilot` skill since 2026-11-2
 | m41b-A5e | M41 A5e dialogs, alerts, toasts | M41.md | sonnet (high) | 0 | 1/1 (T19) | | 3.9M wtok: agents sonnet 3.9M; coord - |
 | m41b-A6a | M41 A6a the gallery | M41.md | sonnet (high) | 0 | 6/6 | | 7.7M wtok: agents sonnet 7.7M; coord - |
 | m41b-A6b | M41 A6b measurements, docs, review page | M41.md | sonnet | 0 | - | `SHELL` expectation stale after the help was rewrapped, found by the final matrix | 983.8k wtok: agents sonnet 983.8k; coord - |
+| m38-A1a | M38 A1a boot animation generator | M38.md | sonnet (high) | 0 | 2/2 | | 843.0k wtok: agents sonnet 843.0k; coord - |
+| m38-A1b | M38 A1b boot frame file and parser | M38.md | sonnet (high) | 1 | 4/4 | | 3.5M wtok: agents sonnet 3.5M; coord - |
+| m38-A3a | M38 A3a boot painter and player | M38.md | sonnet (high) | 0 | 4/4 | | 2.7M wtok: agents sonnet 2.7M; coord - |
+| m38-A2 | M38 A2 boot check in a browser | M38.md | sonnet | 0 | 1/1 | | 664.8k wtok: agents sonnet 664.8k; coord - |
+| m38-A3b | M38 A3b kernel splash player | M38.md | sonnet (high) | 0 | 4/4 (2 by experiment) | | 6.5M wtok: agents sonnet 6.5M; coord - |
+| m38-A3c | M38 A3c splash tests and harness | M38.md | sonnet (high) | 1 | 4/4 (T7, T8, T13) | | 3.0M wtok: agents sonnet 3.0M; coord - |
+| m38-A3d | M38 A3d panic, Esc, switches | M38.md | sonnet (high) | 1 | 10/10 | | 8.5M wtok: agents sonnet 8.5M; coord - |
+| m38-A4a | M38 A4a handover to a screen owner | M38.md | sonnet (high) | 1 | 5/6 | | 6.0M wtok: agents sonnet 6.0M; coord - |
+| m38-A4b | M38 A4b measurements and docs | M38.md | sonnet | 0 | - | | 1.2M wtok: agents sonnet 1.2M; coord - |
+| m38-A4c | M38 A4c splash painter -O2 in Debug | M38.md | sonnet | 0 | - | | 783.4k wtok: agents sonnet 783.4k; coord - |

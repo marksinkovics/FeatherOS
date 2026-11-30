@@ -44,10 +44,19 @@ _usage() {
     printf 'SCREEN_GRANTED=WxH (tests only) is the size the guest is expected to have when SCREEN is refused.\n'
     printf 'COMPOSITOR_TEST=ON runs the compositor with a USB tablet and compares the screen with guirender desktop (needs ./build.sh unit-test first).\n'
     printf 'COMPOSITOR_HOSTILE_TEST=ON runs the compositor against misbehaving clients (wintest --crash, --flood, ...) and checks its picture and resources (needs ./build.sh unit-test first).\n'
+    printf 'SPLASH_TEST=ON boots the splash with the kernel hook SPLASH_PART names (frames, the default: the boot holds each of\n'
+    printf 'its pictures for a screendump, then ends in the console) and compares the screen with guirender boot (needs ./build.sh unit-test first).\n'
+    printf 'The other parts: keys (Esc and the console switches), panic (inside the splash), stall, damaged, and the verbose boots\n'
+    printf 'panic_early, panic_late, panic_tty2, panic_fb, panic_modes and panic_two, which panic before the console starts or on a byte from serial.\n'
+    printf 'handover, handover_free, handover_early, handover_switch and handover_blank reboot once and run fbtest --handover on tty1 as a program taking the screen from the splash.\n'
+    printf 'SPLASH=ON|OFF puts boot=splash on the kernel command line (and quiet: yes in Limine'"'"'s config when LIMINE_TIMEOUT is 0): the boot\n'
+    printf 'animation plays until the text console or a program takes the screen. The default is ON for iso, run, debug and all, OFF\n'
+    printf 'where a test runs (test, smoke, test-all, benchmark, or any *_TEST toggle on), so no test'"'"'s command line changes.\n'
     printf 'ELEMENTS_TEST=ON runs elements under the compositor and compares its window with guirender elements (needs ./build.sh unit-test first).\n'
     printf 'LIMINE_TIMEOUT=N makes the ISO'"'"'s Limine wait N seconds at its menu (default 0, which hides it).\n'
     printf 'Actions: build, iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
-    printf '         benchmark, debug, all, clean, fullclean\n'
+    printf '         benchmark, debug, all, clean, fullclean, command-line (prints what iso, or with\n'
+    printf '         command-line-smoke what smoke, would put on the kernel command line and in limine.conf)\n'
 }
 
 _require_arch() {
@@ -112,6 +121,39 @@ _kernel_test_mode() {
             modes+=("$(printf '%s' "$toggle" | tr '[:upper:]_' '[:lower:]-')")
         fi
     done
+    if _is_on "${SPLASH_TEST:-OFF}"; then
+        case "${SPLASH_PART:-frames}" in
+            frames)
+                modes+=(splash)
+                ;;
+            keys)
+                modes+=(splash_keys)
+                ;;
+            panic)
+                modes+=(splash_panic)
+                ;;
+            stall)
+                modes+=(splash_stall)
+                ;;
+            damaged)
+                modes+=(splash_damaged)
+                ;;
+            handover | handover_early | handover_switch | handover_blank)
+                modes+=(splash_handover)
+                ;;
+            handover_free) ;;
+            panic_early)
+                modes+=(panic_early)
+                ;;
+            panic_late | panic_tty2 | panic_fb | panic_modes | panic_two)
+                modes+=(panic_late)
+                ;;
+            *)
+                _err "SPLASH_PART must be frames, keys, panic, stall, damaged, handover, handover_free, handover_early, handover_switch, handover_blank, panic_early, panic_late, panic_tty2, panic_fb, panic_modes or panic_two, not '${SPLASH_PART}'."
+                return 1
+                ;;
+        esac
+    fi
     if ((${#modes[@]} > 1)); then
         _err "Choose one kernel test toggle, not ${modes[*]}."
         return 1
@@ -144,6 +186,63 @@ _screen_size() {
     printf '%dx%d\n' "$width" "$height"
 }
 
+# Whether this run asks for a test: one of the test actions, a *_TEST toggle that is on, or
+# POWER_TEST, which takes shutdown, reboot or race instead of ON.
+_test_run() {
+    local action name
+    for action in "${ACTIONS[@]}"; do
+        case "$action" in
+            test | smoke | command-line-smoke | test-all | benchmark)
+                return 0
+                ;;
+        esac
+    done
+    if [ -n "${POWER_TEST:-}" ] && [ "$POWER_TEST" != OFF ]; then
+        return 0
+    fi
+    while IFS= read -r name; do
+        if [[ "$name" == *_TEST ]] && _is_on "${!name}"; then
+            return 0
+        fi
+    done < <(compgen -e)
+    return 1
+}
+
+# SPLASH=ON|OFF, else on for an interactive run and for SPLASH_TEST, off for any other test (see
+# _usage).
+_splash_wanted() {
+    if _is_on "${SPLASH_TEST:-OFF}"; then
+        # The panic parts that need no splash boot verbose, as the screen a panic shows does not depend on one.
+        case "${SPLASH_PART:-frames}" in
+            panic_early | panic_late | panic_tty2 | panic_fb | panic_modes | panic_two)
+                return 1
+                ;;
+        esac
+    fi
+    case "${SPLASH:-}" in
+        "")
+            if _is_on "${SPLASH_TEST:-OFF}"; then
+                return 0
+            fi
+            ! _test_run
+            ;;
+        ON | 1)
+            return 0
+            ;;
+        OFF | 0)
+            if _is_on "${SPLASH_TEST:-OFF}"; then
+                _err "SPLASH_TEST=ON needs the splash, not SPLASH=$SPLASH."
+                exit 1
+            fi
+            return 1
+            ;;
+        *)
+            _err "SPLASH must be ON or OFF, not '$SPLASH'."
+            exit 1
+            ;;
+    esac
+}
+
 _kernel_command_line() {
     local test_mode="$1"
     local screen="$2"
@@ -174,7 +273,29 @@ _kernel_command_line() {
     if [ -n "$test_mode" ]; then
         words+=("test=$test_mode")
     fi
+    if _splash_wanted; then
+        words+=("boot=splash")
+    fi
     printf '%s' "${words[*]}"
+}
+
+# Limine's quiet: yes, which hides its loading lines, goes with the splash and no menu.
+_limine_quiet() {
+    _splash_wanted && [ "$1" = 0 ]
+}
+
+# What iso writes into limine.conf for the kernel's command line and quiet, as two lines, for
+# tools/check_command_lines.py: the matrix runs its cases as smoke, which makes them tests.
+command_line() {
+    local test_mode screen
+    test_mode=$(_kernel_test_mode) || exit 1
+    screen=$(_screen_size) || exit 1
+    printf 'cmdline: %s\n' "$(_kernel_command_line "$test_mode" "$screen")"
+    if _limine_quiet "${LIMINE_TIMEOUT:-0}"; then
+        printf 'quiet: yes\n'
+    else
+        printf 'quiet: no\n'
+    fi
 }
 
 _aarch64_firmware() {
@@ -466,9 +587,15 @@ iso() {
     esac
     local screen
     screen=$(_screen_size) || exit 1
+    # quiet hides Limine's "Loading executable/module" lines, which a splash would sit under; the
+    # firmware's own logo and text stay. With a menu (a timeout) the lines are the owner's to see.
+    : >"$iso_root/limine.conf"
+    if _limine_quiet "$limine_timeout"; then
+        printf 'quiet: yes\n' >>"$iso_root/limine.conf"
+    fi
     sed -e "s/^timeout: .*/timeout: $limine_timeout/" \
         -e "s/^\([[:space:]]*\(interface_\)\{0,1\}resolution:\) .*/\1 $screen/" \
-        "$SCRIPT_DIR/configs/$ARCH/limine.conf" >"$iso_root/limine.conf"
+        "$SCRIPT_DIR/configs/$ARCH/limine.conf" >>"$iso_root/limine.conf"
     local command_line
     command_line=$(_kernel_command_line "$test_mode" "$screen")
     if [ -n "$command_line" ]; then
@@ -631,6 +758,9 @@ smoke_test() {
     fi
     if _is_on "${PIXELS_TEST:-OFF}"; then
         smoke_args+=(--expect-pixels)
+    fi
+    if _is_on "${SPLASH_TEST:-OFF}"; then
+        smoke_args+=(--expect-splash "${SPLASH_PART:-frames}")
     fi
     if _is_on "${COMPOSITOR_TEST:-OFF}"; then
         smoke_args+=(--expect-compositor)
@@ -875,6 +1005,7 @@ if ((${#ACTIONS[@]} == 0)); then
 fi
 
 _screen_size >/dev/null || exit 1
+_splash_wanted || true
 
 for action in "${ACTIONS[@]}"; do
     case "$action" in
@@ -903,6 +1034,9 @@ for action in "${ACTIONS[@]}"; do
         smoke)
             iso
             smoke_test
+            ;;
+        command-line | command-line-smoke)
+            command_line
             ;;
         test-all)
             _require_tools python3

@@ -29,7 +29,6 @@ What was read, and what was not, is at the end.
 | FeatherFS, a journaling filesystem of our own; the Feather Disk repository split | M31 (deferred after M29; design deferred again, owner, 2026-11-29) | `docs/roadmap.md` 31 |
 | `FB_MAP` and `FB_FLUSH` (the compositor maps the kernel's back buffer) | M36 Part D, conditional on M39 D1 | `docs/plans/gui-plan.md` D9, M36 D1 |
 | Finer `poll` timeouts; desktop binaries always `-O2` | Decided by rule at M39 D1, written up in `docs/plans/m39-decisions.md` | `docs/design/M39.md` 8; `docs/plans/gui-status.md` Queue |
-| Boot splash: the rest of A1 to A4; every panic on the screen; the other CPUs stopped at a panic (owner, 2026-11-29) | M38 | `docs/plans/m38.md`; `docs/design/M38.md` 9 |
 | Window server, hostile-client robustness, frame times | M39 B3 to D1 (running) | `docs/plans/m39.md` |
 | Decorations, move, resize, snapping, animations, workspaces, shortcuts, switcher, overview; Force Quit in the window menu | M40 | `docs/plans/m40.md` |
 | Menu bar, dock, Feather menu, Quill, notifications, desktop icons, trash, customize mode, the settings file, the app registry, layer surfaces, privileged roles, Quit and Force Quit in the dock | M42 | `docs/plans/gui-plan.md` M42 |

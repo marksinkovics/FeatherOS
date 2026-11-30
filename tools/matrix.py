@@ -36,6 +36,7 @@ TOGGLES = (
     "DUNGEON_TEST",
     "FONTS_TEST",
     "PIXELS_TEST",
+    "SPLASH_TEST",
     "COMPOSITOR_TEST",
     "COMPOSITOR_HOSTILE_TEST",
     "ELEMENTS_TEST",
@@ -66,6 +67,7 @@ WEIGHTS = {
     "DUNGEON_TEST": 2,
     "FONTS_TEST": 1,
     "PIXELS_TEST": 2,
+    "SPLASH_TEST": 2,
     "COMPOSITOR_TEST": 3,
     "COMPOSITOR_HOSTILE_TEST": 4,
     "ELEMENTS_TEST": 3,
@@ -264,6 +266,82 @@ CASES = [
     *Both(118, "shutdown_race", POWER_TEST="race"),
     # The compositor against clients that misbehave on purpose (M39 T14).
     *Both(120, "compositor_hostile", COMPOSITOR_HOSTILE_TEST=ON),
+    # The boot splash's pictures against guirender boot, and its end in the
+    # console (M38 T7, T8).
+    *Both(124, "splash_frames", SPLASH_TEST=ON),
+    Case(
+        "126_x86_64_splash_frames_1080p",
+        "x86_64",
+        SPLASH_TEST=ON,
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "127_aarch64_splash_frames_1080p",
+        "aarch64",
+        SPLASH_TEST=ON,
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "128_x86_64_splash_frames_release",
+        "x86_64",
+        build_type="Release",
+        SPLASH_TEST=ON,
+    ),
+    # Esc's log and the console switches (T9, T11), and what a panic shows
+    # with the splash up, before the console starts, and from the timer with
+    # the console, tty2 and a presenting program shown (T10).
+    *Both(129, "splash_keys", SPLASH_TEST=ON, SPLASH_PART="keys"),
+    *Both(131, "splash_panic", SPLASH_TEST=ON, SPLASH_PART="panic"),
+    *Both(133, "panic_early", SPLASH_TEST=ON, SPLASH_PART="panic_early"),
+    *Both(135, "panic_late", SPLASH_TEST=ON, SPLASH_PART="panic_late"),
+    *Both(137, "panic_tty2", SPLASH_TEST=ON, SPLASH_PART="panic_tty2"),
+    *Both(139, "panic_fb", SPLASH_TEST=ON, SPLASH_PART="panic_fb"),
+    # A panic with the terminal left in a mess, and two CPUs panicking at once.
+    *Both(143, "panic_modes", SPLASH_TEST=ON, SPLASH_PART="panic_modes"),
+    *Both(145, "panic_two", SPLASH_TEST=ON, SPLASH_PART="panic_two"),
+    # A program taking the screen from the splash, with the owner's end held
+    # back, left free, and leaving before Shown (T12).
+    *Both(147, "splash_handover", SPLASH_TEST=ON, SPLASH_PART="handover"),
+    *Both(
+        152,
+        "splash_handover_free",
+        SPLASH_TEST=ON,
+        SPLASH_PART="handover_free",
+    ),
+    *Both(
+        154,
+        "splash_handover_early",
+        SPLASH_TEST=ON,
+        SPLASH_PART="handover_early",
+    ),
+    # The same with a console switch while the owner waits, and an owner that
+    # did not ask to keep the screen.
+    *Both(
+        156,
+        "splash_handover_switch",
+        SPLASH_TEST=ON,
+        SPLASH_PART="handover_switch",
+    ),
+    *Both(
+        158,
+        "splash_handover_blank",
+        SPLASH_TEST=ON,
+        SPLASH_PART="handover_blank",
+    ),
+    # A stalled boot before the console starts (x86-64), and a damaged
+    # boot.ffbp (AArch64).
+    Case(
+        "141_x86_64_splash_stall",
+        "x86_64",
+        SPLASH_TEST=ON,
+        SPLASH_PART="stall",
+    ),
+    Case(
+        "142_aarch64_splash_damaged",
+        "aarch64",
+        SPLASH_TEST=ON,
+        SPLASH_PART="damaged",
+    ),
     # The toolkit's elements window under the compositor against guirender
     # elements (M41 T20).
     *Both(150, "elements", ELEMENTS_TEST=ON),
@@ -289,6 +367,8 @@ def Environment(arch, build_type, settings=None, out_dir=None):
         "KERNEL_STORAGE",
         "SCREEN",
         "SCREEN_GRANTED",
+        "SPLASH",
+        "SPLASH_PART",
     ):
         environment.pop(key, None)
     environment.update(settings or {})

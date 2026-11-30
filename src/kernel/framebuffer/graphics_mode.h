@@ -71,6 +71,8 @@ public:
                      uint64_t flags = 0);
     // A repeated Acquire by the owner keeps the flags of the first.
     bool RawKeys(uint32_t console) const;
+    // Whether the owner asked to keep what is on the screen; false without an owner.
+    bool KeepScreen(uint32_t console) const;
     // The console owner held, or Console::Count if it held none. Discards its events.
     uint32_t Release(const void* owner);
     bool Owns(uint32_t console, const void* owner) const;
@@ -96,6 +98,7 @@ private:
         const void* owner = nullptr;
         bool shown = false;
         bool raw_keys = false;
+        bool keep_screen = false;
         EventQueue queue;
         // Keys whose Press the owner has been given and whose Release it has not.
         uint64_t seen[Input::Keyboard::TrackedKeys / 64] = {};

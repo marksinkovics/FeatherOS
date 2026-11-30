@@ -32,18 +32,22 @@ std::atomic<uint32_t> online_cpu_count = 1;
 std::atomic<uint32_t> ipi_counts[Cpu::MaximumCpus] = {};
 std::atomic<bool> halt_requested = false;
 std::atomic<uint32_t> halted_cpus = 0;
-constexpr uint64_t HaltSpinLimit = 100000000;
+#if defined(FEATHEROS_KERNEL_TESTS)
+std::atomic<bool> test_panic_on_ipi = false;
+#endif
 
 void OnIpi()
 {
+#if defined(FEATHEROS_KERNEL_TESTS)
+    if (Cpu::CurrentIndex() != 0 && test_panic_on_ipi.exchange(false))
+    {
+        Panic("Second panic test");
+    }
+#endif
     if (halt_requested.load(std::memory_order_acquire))
     {
         halted_cpus.fetch_add(1U, std::memory_order_release);
-        Arch::Interrupts::SaveAndDisable();
-        for (;;)
-        {
-            Arch::Interrupts::WaitForInterrupt();
-        }
+        HaltCpu();
     }
     ipi_counts[Cpu::CurrentIndex()].fetch_add(1U, std::memory_order_relaxed);
 }
@@ -71,7 +75,14 @@ void OnIpi()
     }
     KernelLog::Append(message);
     Serial::Write(message);
-    online_cpu_count.fetch_add(1U, std::memory_order_release);
+    // Either StopOtherCpus (which stores the request before it reads the count) counts this CPU and
+    // the load below sees the request, or the IPI it sends afterwards finds this CPU online.
+    online_cpu_count.fetch_add(1U, std::memory_order_seq_cst);
+    if (halt_requested.load(std::memory_order_seq_cst))
+    {
+        halted_cpus.fetch_add(1U, std::memory_order_release);
+        HaltCpu();
+    }
     Scheduler::RunSecondaryCpu();
 }
 
@@ -162,11 +173,23 @@ uint32_t OnlineCpuCount()
     return online_cpu_count.load(std::memory_order_acquire);
 }
 
-bool StopOtherCpus()
+#if defined(FEATHEROS_KERNEL_TESTS)
+void TestPanicOnNextIpi()
+{
+    test_panic_on_ipi.store(true, std::memory_order_release);
+}
+#endif
+
+void NoteParked()
+{
+    halted_cpus.fetch_add(1U, std::memory_order_release);
+}
+
+bool StopOtherCpus(uint64_t spin_limit)
 {
     const uint32_t self = Cpu::CurrentIndex();
-    const uint32_t others = OnlineCpuCount() - 1;
-    halt_requested.store(true, std::memory_order_release);
+    halt_requested.store(true, std::memory_order_seq_cst);
+    const uint32_t others = online_cpu_count.load(std::memory_order_seq_cst) - 1;
     for (uint32_t cpu = 0; cpu < OnlineCpuCount(); ++cpu)
     {
         if (cpu != self)
@@ -174,9 +197,9 @@ bool StopOtherCpus()
             Arch::Interrupts::SendIpi(cpu);
         }
     }
-    for (uint64_t spin = 0; spin < HaltSpinLimit; ++spin)
+    for (uint64_t spin = 0; spin < spin_limit; ++spin)
     {
-        if (halted_cpus.load(std::memory_order_acquire) == others)
+        if (halted_cpus.load(std::memory_order_acquire) >= others)
         {
             return true;
         }

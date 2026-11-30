@@ -32,15 +32,26 @@ constexpr uint32_t KeepSquare = 64;
 constexpr int32_t KeepX = 200;
 constexpr int32_t KeepY = 300;
 constexpr uint32_t KeepColor = 0xFF0000;
+constexpr uint32_t PresentColor = 0x336699;
+constexpr uint32_t EarlyColor = 0x00FF00;
+constexpr unsigned HandoverPauseMicroseconds = 200000;
 constexpr char Help[] =
-    "usage: fbtest [--raw | --keep]\n"
+    "usage: fbtest [--raw | --keep | --present | --handover [--exit-early | --no-keep]]\n"
     "Checks /dev/fb0 on the console it runs on: acquiring and releasing, the\n"
     "errors, reading events, and release on close, exit, kill and in the\n"
     "background. The screen is blank while it runs.\n"
     "--raw   acquires with FB_ACQUIRE_RAW_KEYS and prints each key event until Q,\n"
     "        then says whether SIGINT arrived.\n"
     "--keep  acquires with FB_ACQUIRE_KEEP_SCREEN and presents a square, one step\n"
-    "        for each line read from the input.";
+    "        for each line read from the input.\n"
+    "--present acquires the screen and presents all of it every 20 ms from four threads, until "
+    "killed,\n"
+    "        which a panic screen test uses to see that nothing else draws after it.\n"
+    "--handover acquires with raw keys and keep-screen, prints each event, presents a square\n"
+    "        at the first FB_EVENT_HIDDEN (the boot splash must ignore it), and at\n"
+    "        FB_EVENT_SHOWN reads a line, presents another square, reads a line, prints the\n"
+    "        key events that queued and releases. --exit-early exits at FB_EVENT_HIDDEN;\n"
+    "        --no-keep acquires without FB_ACQUIRE_KEEP_SCREEN.";
 
 [[noreturn]] void Fail(const char* name)
 {
@@ -560,6 +571,163 @@ int RunKeep()
     return 0;
 }
 
+constexpr int PresentThreads = 4;
+constexpr unsigned PresentPauseMicroseconds = 20000;
+int present_descriptor = -1;
+uint32_t present_width = 0;
+uint32_t present_height = 0;
+uint32_t present_screen[ScreenWidth * ScreenHeight];
+
+// Several threads that sleep between presents, so that CPUs are idle when a panic stops them and
+// one that keeps ticking afterwards would run a thread again and draw over the panic screen.
+void* PresentForever(void*)
+{
+    for (;;)
+    {
+        if (Present(present_descriptor, present_screen, ScreenWidth, 0, 0, present_width,
+                    present_height) != 0)
+        {
+            printf("fbtest: present failed (errno %d)\n", errno);
+            exit(1);
+        }
+        usleep(PresentPauseMicroseconds);
+    }
+}
+
+int RunPresent()
+{
+    present_descriptor = OpenFramebuffer();
+    fb_info info = {};
+    if (present_descriptor < 0 || ioctl(present_descriptor, FB_GET_INFO, &info) != 0 ||
+        ioctl(present_descriptor, FB_ACQUIRE, 0UL) != 0)
+    {
+        printf("fbtest: present acquire failed (errno %d)\n", errno);
+        return 1;
+    }
+    for (uint32_t& pixel : present_screen)
+    {
+        pixel = PresentColor;
+    }
+    present_width = info.width < ScreenWidth ? info.width : ScreenWidth;
+    present_height = info.height < ScreenHeight ? info.height : ScreenHeight;
+    puts("fbtest: presenting");
+    for (int index = 1; index < PresentThreads; ++index)
+    {
+        pthread_t thread;
+        if (pthread_create(&thread, nullptr, PresentForever, nullptr) != 0)
+        {
+            puts("fbtest: no thread");
+            return 1;
+        }
+    }
+    PresentForever(nullptr);
+    return 0;
+}
+
+// Reads one line from the input and says how long it was, without the newline; -1 at the end.
+int ReadLineLength()
+{
+    char line[64];
+    if (fgets(line, sizeof(line), stdin) == nullptr)
+    {
+        return -1;
+    }
+    size_t length = strlen(line);
+    if (length > 0 && line[length - 1] == '\n')
+    {
+        --length;
+    }
+    return static_cast<int>(length);
+}
+
+int PresentSquare(int descriptor, uint32_t color)
+{
+    static uint32_t square[KeepSquare * KeepSquare];
+    for (uint32_t& pixel : square)
+    {
+        pixel = color;
+    }
+    return Present(descriptor, square, KeepSquare, KeepX, KeepY, KeepSquare, KeepSquare);
+}
+
+// The handover of docs/design/M38.md 1.7 and T12, on the console it runs on.
+int RunHandover(bool exit_early, bool keep_screen)
+{
+    struct sigaction action = {};
+    action.sa_handler = OnInterrupt;
+    sigaction(SIGINT, &action, nullptr);
+    const int descriptor = OpenFramebuffer();
+    fb_info info = {};
+    const bool informed = descriptor >= 0 && ioctl(descriptor, FB_GET_INFO, &info) == 0;
+    // The splash must see the stage change from FB_GET_INFO before the acquire.
+    usleep(HandoverPauseMicroseconds);
+    const unsigned long flags = FB_ACQUIRE_RAW_KEYS | (keep_screen ? FB_ACQUIRE_KEEP_SCREEN : 0UL);
+    if (!informed || ioctl(descriptor, FB_ACQUIRE, flags) != 0)
+    {
+        printf("fbtest: handover acquire failed (errno %d)\n", errno);
+        return 1;
+    }
+    puts("fbtest: handover acquired");
+    const EchoOff echo_off;
+    fputs("\x1b[?25l", stdout);
+    bool shown = false;
+    bool presented_early = false;
+    while (!shown)
+    {
+        fb_event event;
+        if (read(descriptor, &event, sizeof(event)) != static_cast<ssize_t>(sizeof(event)))
+        {
+            if (errno == EINTR)
+            {
+                continue;
+            }
+            printf("fbtest: handover read failed (errno %d)\n", errno);
+            return 1;
+        }
+        printf("fbtest: event %s %u %u\n", KindName(event.kind), event.code, event.modifiers);
+        shown = event.kind == FB_EVENT_SHOWN;
+        if (event.kind == FB_EVENT_HIDDEN && !presented_early)
+        {
+            if (exit_early)
+            {
+                puts("fbtest: exiting early");
+                return 0;
+            }
+            presented_early = true;
+            printf("fbtest: early present %d\n", PresentSquare(descriptor, EarlyColor));
+        }
+    }
+    puts(interrupted != 0 ? "fbtest: signal ran" : "fbtest: no signal");
+    printf("fbtest: line %d bytes\n", ReadLineLength());
+    if (PresentSquare(descriptor, KeepColor) != 0)
+    {
+        printf("fbtest: present failed (errno %d)\n", errno);
+        return 1;
+    }
+    puts("fbtest: presented");
+    ReadLineLength();
+    for (;;)
+    {
+        pollfd waiting = {descriptor, POLLIN, 0};
+        fb_event event;
+        if (poll(&waiting, 1, 0) != 1 || (waiting.revents & POLLIN) == 0 ||
+            read(descriptor, &event, sizeof(event)) != static_cast<ssize_t>(sizeof(event)))
+        {
+            break;
+        }
+        printf("fbtest: event %s %u %u\n", KindName(event.kind), event.code, event.modifiers);
+    }
+    ioctl(descriptor, FB_RELEASE);
+    close(descriptor);
+    fputs("\x1b[?25h", stdout);
+    puts("fbtest: handover done");
+    // Exiting would restart the service, which acquires again at once.
+    for (;;)
+    {
+        sleep(60);
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -577,13 +745,26 @@ int main(int argc, char** argv)
     {
         return RunKeep();
     }
+    if (argc == 2 && strcmp(argv[1], "--present") == 0)
+    {
+        return RunPresent();
+    }
+    if (argc >= 2 && strcmp(argv[1], "--handover") == 0)
+    {
+        const bool early = argc == 3 && strcmp(argv[2], "--exit-early") == 0;
+        const bool blank = argc == 3 && strcmp(argv[2], "--no-keep") == 0;
+        if (argc == 2 || early || blank)
+        {
+            return RunHandover(early, !blank);
+        }
+    }
     if (argc == 2)
     {
         return RunChild(argv[1]);
     }
     if (argc != 1)
     {
-        puts("usage: fbtest [--raw | --keep]");
+        puts("usage: fbtest [--raw | --keep | --present | --handover [--exit-early | --no-keep]]");
         return 1;
     }
     const int descriptor = OpenFramebuffer();

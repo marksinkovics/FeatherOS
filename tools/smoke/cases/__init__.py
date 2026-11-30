@@ -27,6 +27,8 @@ from smoke.cases.screen import DEFAULT_SCREEN, ScreenCase
 from smoke.cases.screen_size import ScreenSize
 from smoke.cases.shell import Shell
 from smoke.cases.smp import Smp
+from smoke.cases.splash import PARTS as SPLASH_PARTS
+from smoke.cases.splash import CaseFor as SplashCase
 from smoke.cases.storage import Storage
 from smoke.cases.storage_policy import StoragePolicy
 from smoke.cases.timer import Timer
@@ -199,6 +201,15 @@ def AddArguments(parser):
         "expect QEMU to exit or boot again",
     )
     parser.add_argument(
+        "--expect-splash",
+        choices=SPLASH_PARTS,
+        help="Boot with the boot splash and a kernel hook, and compare the "
+        "screen with guirender boot (frames: every picture, then the end "
+        "in the console; keys: Esc and the console switches; panic*, "
+        "stall and damaged: what the screen shows then; handover*: a program "
+        "taking the screen from the splash, over two boots)",
+    )
+    parser.add_argument(
         "--expect-root",
         metavar="vdaN",
         help="The kernel was given root=vdaN: expect that ext2 or ext3 "
@@ -231,6 +242,8 @@ def Select(parser, args):
     ]
     if args.expect_power:
         chosen.append(Power)
+    if args.expect_splash:
+        chosen.append(SplashCase(args.expect_splash))
     if args.expect_root:
         chosen.append(RootOption)
     if args.expect_storage_boot:

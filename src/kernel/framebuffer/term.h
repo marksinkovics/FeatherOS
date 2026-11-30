@@ -78,6 +78,12 @@ public:
     // shown.
     void SetGraphics(bool graphics, bool keep_screen = false);
     bool Graphics() const;
+    // The splash's log: draws width cells at pixel (x, y), the first length of them from text (a
+    // byte outside 0x20 to 0x7E shows as '?'), the rest blank, in the console font on a solid
+    // background, and copies them to the screen. It reads and writes no cell, so it works in
+    // graphics mode.
+    void DrawPlainRow(uint32_t x, uint32_t y, const char* text, uint32_t length, uint32_t width,
+                      uint32_t foreground, uint32_t background);
 
 private:
     static const uint32_t StatusRow = 0;

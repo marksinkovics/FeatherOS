@@ -151,6 +151,8 @@ add_executable(featheros_unit_tests
     kernel/process/process_arguments_tests.cpp
     kernel/process/process_table_tests.cpp
     kernel/process/signals_tests.cpp
+    kernel/splash/log_view_tests.cpp
+    kernel/splash/player_tests.cpp
     kernel/syscall/syscall_tests.cpp
     kernel/terminal/pseudo_terminal_tests.cpp
     kernel/terminal/terminal_tests.cpp
@@ -165,6 +167,8 @@ add_executable(featheros_unit_tests
     user/font_data_tests.cpp
     user/font_tests.cpp
     user/art_tests.cpp
+    user/boot_picture/frame_file_tests.cpp
+    user/boot_picture/painter_tests.cpp
     user/card_tests.cpp
     user/desktop/client_tests.cpp
     user/desktop/clock_tests.cpp
@@ -351,6 +355,9 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/libcxx/src/string.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/thread.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/tree.cpp"
+    "${FEATHEROS_ROOT}/src/user/boot_picture/frame_file.cpp"
+    "${FEATHEROS_ROOT}/src/user/boot_picture/layout.cpp"
+    "${FEATHEROS_ROOT}/src/user/boot_picture/painter.cpp"
     "${FEATHEROS_ROOT}/src/user/calculator.cpp"
     "${FEATHEROS_ROOT}/src/user/calendar.cpp"
     "${FEATHEROS_ROOT}/src/user/command_line.cpp"
@@ -485,6 +492,8 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/usb/xhci/td.cpp"
     "${FEATHEROS_ROOT}/src/kernel/usb/xhci/transfer.cpp"
     "${FEATHEROS_ROOT}/src/kernel/process_arguments.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/splash/log_view.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/splash/player.cpp"
     "${FEATHEROS_ROOT}/src/kernel/sync/volume_mutex.cpp"
     "${FEATHEROS_ROOT}/src/kernel/syscall.cpp"
     "${FEATHEROS_ROOT}/src/kernel/time/monotonic.cpp"
@@ -510,6 +519,8 @@ target_compile_definitions(featheros_unit_tests PRIVATE FEATHEROS_HOST_TEST
     FEATHEROS_STD_NAMESPACE=featheros_std
     FEATHEROS_FONT_DIRECTORY="${FEATHEROS_ROOT}/initramfs/fonts"
     FEATHEROS_OUTLINES_FILE="${FEATHEROS_ROOT}/initramfs/gui/outlines.fvo"
+    FEATHEROS_BOOT_FILE="${FEATHEROS_ROOT}/initramfs/gui/boot.ffbp"
+    FEATHEROS_BOOT_SAMPLES="${FEATHEROS_ROOT}/tools/gui/boot_samples.txt"
     FEATHEROS_FONT_REFERENCE="${CMAKE_CURRENT_SOURCE_DIR}/user/data/font_reference.txt"
     FEATHEROS_TREE_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/user/data")
 set_source_files_properties(libcxx/algorithm_tests.cpp libcxx/array_span_tests.cpp
@@ -557,12 +568,31 @@ if (FEATHERDISK_E2FSCK)
     target_compile_definitions(featheros_unit_tests PRIVATE FEATHEROS_E2FSCK="${FEATHERDISK_E2FSCK}")
 endif ()
 
+# The frame file's test re-renders the frames from the outlines boot.py makes; without Python it
+# skips that part.
+find_program(FEATHEROS_PYTHON python3)
+if (FEATHEROS_PYTHON)
+    set(boot_outlines "${CMAKE_CURRENT_BINARY_DIR}/boot_outlines.fvo")
+    add_custom_command(OUTPUT "${boot_outlines}"
+        COMMAND "${FEATHEROS_PYTHON}" "${FEATHEROS_ROOT}/tools/gui/boot.py" --outlines "${boot_outlines}"
+        DEPENDS "${FEATHEROS_ROOT}/tools/gui/boot.py" "${FEATHEROS_ROOT}/tools/gui/art/boot.json"
+            "${FEATHEROS_ROOT}/tools/gui/fvol.py" "${FEATHEROS_ROOT}/tools/gui/outlines.py"
+        VERBATIM)
+    add_custom_target(boot_outlines_file DEPENDS "${boot_outlines}")
+    add_dependencies(featheros_unit_tests boot_outlines_file)
+    target_compile_definitions(featheros_unit_tests PRIVATE FEATHEROS_BOOT_OUTLINES="${boot_outlines}")
+endif ()
+
 catch_discover_tests(featheros_unit_tests)
 
 # The host renderer of the desktop's artwork, which the gui.* checks compare with the design. It
 # draws with the code the programs run.
 add_executable(guirender
     tools/guirender.cpp
+    tools/boot_frames.cpp
+    "${FEATHEROS_ROOT}/src/user/boot_picture/frame_file.cpp"
+    "${FEATHEROS_ROOT}/src/user/boot_picture/layout.cpp"
+    "${FEATHEROS_ROOT}/src/user/boot_picture/painter.cpp"
     "${FEATHEROS_ROOT}/src/kernel/framebuffer/console_font.c"
     "${FEATHEROS_ROOT}/src/user/desktop/client/test_pattern.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/cursor.cpp"
@@ -646,13 +676,24 @@ add_test(NAME gui.tokens COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/check.py")
 add_test(NAME gui.no_float COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/no_float.py")
 # The artwork: initramfs/gui's checksums and outlines file, the byte-identical regeneration from
 # tools/gui/art/, and icons.json and feather.json against the prototype's P table and featherSvg.
+# gui.prototype also checks boot.json against boot() and its CSS, and boot_samples.txt (the splash's
+# animation, tools/gui/boot.py) against boot.json, an exact-arithmetic reading of the CSS, and the
+# design's pins (M38 T1).
 add_test(NAME gui.files COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/check_art.py" files)
 add_test(NAME gui.reproducible COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/outlines.py" --check)
 add_test(NAME gui.prototype COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/check_art.py" prototype)
+# initramfs/gui/boot.ffbp is what boot.py and guirender boot-frames make of boot.json: the frames,
+# shadows, text lines and caps rendered again, byte for byte, and its line in SHA256SUMS.
+add_test(NAME gui.boot
+    COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/boot.py" --check
+        --guirender "$<TARGET_FILE:guirender>")
 # Each pointer at 24, 32 and 48 px from guirender against the design's PNG renders.
 add_test(NAME gui.pointers
     COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/pointers_check.py"
         --guirender "$<TARGET_FILE:guirender>" --system "${FEATHEROS_ROOT}/initramfs")
+# No matrix case but the splash's, and no *_TEST run, gets boot=splash or Limine's quiet (M38 T13).
+add_test(NAME build.command_lines
+    COMMAND python3 "${FEATHEROS_ROOT}/tools/check_command_lines.py")
 # The Swift programs' host-testable parts, as one host executable per program built with the
 # toolchain's own standard library rather than Embedded Swift. Skipped without a Swift toolchain.
 set(FEATHEROS_SWIFTC "" CACHE FILEPATH "swiftc from a swift.org toolchain, for the Swift tests")

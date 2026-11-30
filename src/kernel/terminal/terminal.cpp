@@ -225,6 +225,12 @@ bool Terminal::HasRoom()
     return queue_size < QueueCapacity;
 }
 
+uint32_t Terminal::QueuedBytes()
+{
+    Sync::SpinLockGuard guard(lock);
+    return queue_size;
+}
+
 uint64_t Terminal::Write(const char* text, size_t length)
 {
     if (HungUp())

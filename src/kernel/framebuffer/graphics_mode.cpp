@@ -127,6 +127,7 @@ uint64_t Owners::Acquire(uint32_t console, const void* owner, bool shown, uint32
     slot.owner = owner;
     slot.shown = shown;
     slot.raw_keys = (flags & User::FramebufferAcquireRawKeys) != 0;
+    slot.keep_screen = (flags & User::FramebufferAcquireKeepScreen) != 0;
     slot.queue.Push(
         StateEvent(shown ? User::FramebufferEventShown : User::FramebufferEventHidden, time_ms),
         User::FramebufferEventCapacity);
@@ -157,6 +158,12 @@ bool Owners::RawKeys(uint32_t console) const
 {
     return console < Console::Count && m_slots[console].owner != nullptr &&
            m_slots[console].raw_keys;
+}
+
+bool Owners::KeepScreen(uint32_t console) const
+{
+    return console < Console::Count && m_slots[console].owner != nullptr &&
+           m_slots[console].keep_screen;
 }
 
 uint32_t Owners::ConsoleOf(const void* owner) const

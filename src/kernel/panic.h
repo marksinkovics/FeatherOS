@@ -5,8 +5,10 @@ namespace FeatherOS
 {
 
 __attribute__((noreturn)) void Panic(const char* reason);
+// Masks interrupts and stops this CPU for good.
+[[noreturn]] void HaltCpu();
 
-}
+} // namespace FeatherOS
 
 #define FEATHEROS_ASSERT(condition)                                                                \
     do                                                                                             \

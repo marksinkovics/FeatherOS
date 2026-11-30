@@ -435,6 +435,7 @@ void Term::ResetModes()
     SwitchScreen(false);
     m_attribute = 0;
     m_escape_state = EscapeState::Text;
+    m_decoder = Text::Utf8Decoder();
     m_cursor_enabled = true;
     Refresh();
 }
@@ -646,6 +647,33 @@ void Term::SetGraphics(bool graphics, bool keep_screen)
 bool Term::Graphics() const
 {
     return m_graphics;
+}
+
+void Term::DrawPlainRow(uint32_t x, uint32_t y, const char* text, uint32_t length, uint32_t width,
+                        uint32_t foreground, uint32_t background)
+{
+    if (m_framebuffer == nullptr || width == 0)
+    {
+        return;
+    }
+    uint32_t palette[16];
+    for (uint32_t coverage = 0; coverage < 16; ++coverage)
+    {
+        palette[coverage] = m_framebuffer->packColor(Text::Blend(background, foreground, coverage));
+    }
+    m_framebuffer->drawRectangle(x, y, width * TermConfig::CellWidth, TermConfig::CellHeight,
+                                 background);
+    for (uint32_t column = 0; column < width && column < length && console_font.Valid(); ++column)
+    {
+        const auto byte = static_cast<uint8_t>(text[column]);
+        const char32_t code_point = byte >= 0x20 && byte <= 0x7E ? byte : U'?';
+        if (code_point != U' ')
+        {
+            m_framebuffer->drawGlyph(console_font, console_font.Find(code_point),
+                                     x + column * TermConfig::CellWidth, y, palette);
+        }
+    }
+    m_framebuffer->draw(x, y, width * TermConfig::CellWidth, TermConfig::CellHeight);
 }
 
 void Term::Blank()

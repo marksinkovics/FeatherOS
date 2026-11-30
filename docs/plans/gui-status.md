@@ -27,7 +27,7 @@ Approved by the owner on 2026-11-28. An item starts when the items it needs are 
 | 6 | Third | M40 | `feat/window-management` | A1a to A1c: 5; A1d on: 4 (B3 to C2), and item 7's A5a and A5b merged before A1d | `m40.md` | running (A1d) |
 | 7 | Second | M41 A5 and A6 | `feat/toolkit-elements` (A5a, A5b: `feat/toolkit-windows`) | 4 (B3 to C2), 5; A5a and A5b are merged by themselves first | `m41.md` | done |
 | 8 | Main | M42 | `feat/desktop-shell` | 6, 7 | to write, with `M42.md` | waiting |
-| 9 | Second | M38 | `feat/boot-splash` | A1a, A1b, A3a: 3; A3b on: 4 (B3 to C2) | `m38.md` | running (A3c) |
+| 9 | Second | M38 | `feat/boot-splash` | A1a, A1b, A3a: 3; A3b on: 4 (B3 to C2) | `m38.md` | done |
 | 10 | Second | M46 A, if the owner said yes | `feat/virtio-gpu` | 3, 4, the decisions | to write | conditional |
 | 11 | Main | M43 | `feat/session` | 8, 9 | to write, with `M43.md` | waiting |
 
@@ -45,7 +45,7 @@ M44 and later are queued when M43 is near its end.
 | M35 D, `ramfb` for AArch64 | done (`M35-D.md`) | done | done, on `feat/gui` |
 | M36, shared memory and sockets | done | done | done, on `feat/gui` |
 | M37, pixels and artwork | done | done | done, on `feat/gui`, T21 included |
-| M38, boot splash | done | done | waiting: item 7 |
+| M38, boot splash | done | done | done, on `feat/gui` |
 | M39 A1, B1, B2, wire, scene, first pixels | done | done | done, on `feat/gui` |
 | M39 B3 to D1, server, clients, measurement | done | done | running |
 | M40, window management | done | done | waiting: M39 |
@@ -96,6 +96,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 
 ## Log
 
+- 2026-11-30: M38 complete and merged into `feat/gui` after a matrix of 157 of 157 (M41 in it). M42's design revised after an attack review (`M42.md`, `m42.md` on `feat/gui-design`); the rights work planned (`rights.md`, same branch).
 - 2026-11-30: M41 complete (A5c to A6b; the owner: the gallery "looks alright") and merged into `feat/gui` after a matrix of 124 of 124. K3 measured (x86-64 Debug 105 and 116 frames to 195 and 194; AArch64 lower, not explained); M38 A4c done.
 - 2026-11-30: the text groundwork (X1 and Y1) merged into `feat/gui` after a matrix of 120 of 120; M41 A6a (the gallery) was built on the merge and is on `feat/toolkit-elements`.
 - 2026-11-30: M42 designed and planned (`M42.md`, `m42.md`); the owner's answers: only real apps in the dock before M44; apps end with a compositor restart for now, kept in `docs/deferred.md`; any program may notify and open windows behind. A1a and A1b start before M40 is done.

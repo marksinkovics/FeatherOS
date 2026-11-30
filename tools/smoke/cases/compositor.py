@@ -785,12 +785,12 @@ class Compositor(ScreenCase, Case):
         place must be D14's, its size the buffer's. Returns the pattern
         window to draw, or None while it is not there yet."""
         found = POPUP_MAPPED.search(clean_output, self.pop_mark)
-        opened = [
-            report
-            for report in self.Reports(clean_output, "w", self.pop_mark)
-            if report.startswith("popup open")
-        ]
-        if found is None or not opened:
+        reports = self.Reports(clean_output, "w", self.pop_mark)
+        opened = [r for r in reports if r.startswith("popup open")]
+        # The press's own release comes to the window late, maybe after the
+        # popup is mapped: it must not be taken for the next press's.
+        released = [r for r in reports if r.startswith("pointer button")]
+        if found is None or not opened or len(released) < 2:
             return None
         if IDLE.search(clean_output, found.end()) is None:
             return None

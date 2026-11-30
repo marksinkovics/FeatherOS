@@ -116,6 +116,8 @@ set(SRC
     ${SRCROOT}/process.cpp
     ${SRCROOT}/process_arguments.cpp
     ${SRCROOT}/scheduler.cpp
+    ${SRCROOT}/splash/log_view.cpp
+    ${SRCROOT}/splash/player.cpp
     ${SRCROOT}/sync/volume_mutex.cpp
     ${SRCROOT}/sync/volume_violation.cpp
     ${SRCROOT}/smp.cpp
@@ -127,6 +129,9 @@ set(SRC
     ${SRCROOT}/string/memory_functions.cpp
     ${SRCROOT}/thread_local_storage.cpp
     ${SRCROOT}/thread_stacks.cpp
+    ${SRCROOT}/../user/boot_picture/frame_file.cpp
+    ${SRCROOT}/../user/boot_picture/layout.cpp
+    ${SRCROOT}/../user/boot_picture/painter.cpp
     ${SRCROOT}/../user/calendar.cpp
     ${SRCROOT}/../user/text/font_data.cpp
     ${SRCROOT}/../user/text/utf8.cpp
@@ -212,3 +217,15 @@ endif ()
 
 target_sources(${KERNEL_BINARY} PRIVATE ${SRC})
 target_link_libraries(${KERNEL_BINARY} PRIVATE featheros_cxx_headers featherdisk_core)
+
+# The splash paints under display_lock from the timer tick, so its per-pixel code and the row copy
+# it ends in are optimized in Debug too (design M38, section 8); the toolchain's ISA flags stay.
+if (CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set_source_files_properties(
+        ${SRCROOT}/../user/boot_picture/frame_file.cpp
+        ${SRCROOT}/../user/boot_picture/layout.cpp
+        ${SRCROOT}/../user/boot_picture/painter.cpp
+        ${SRCROOT}/string/copy_forward.cpp
+        TARGET_DIRECTORY ${KERNEL_BINARY}
+        PROPERTIES COMPILE_OPTIONS "-O2")
+endif ()

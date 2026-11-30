@@ -675,3 +675,46 @@ TEST_CASE("RawKeys is true for a raw owner only, keeps the first flags and ends 
     REQUIRE(owners.RawKeys(1));
     REQUIRE_FALSE(owners.RawKeys(0));
 }
+
+TEST_CASE("KeepScreen is true for an owner that asked, keeps the first flags and ends with it")
+{
+    constexpr uint64_t Raw = FeatherOS::User::FramebufferAcquireRawKeys;
+    constexpr uint64_t Keep = FeatherOS::User::FramebufferAcquireKeepScreen;
+    struct Row
+    {
+        uint64_t flags;
+        bool keep;
+    };
+    for (const Row& row : {Row{0, false}, Row{Raw, false}, Row{Keep, true}, Row{Raw | Keep, true}})
+    {
+        INFO("flags " << row.flags);
+        Owners owners;
+        int owner;
+        REQUIRE_FALSE(owners.KeepScreen(0));
+        REQUIRE(owners.Acquire(0, &owner, false, 0, row.flags) == 0);
+        REQUIRE(owners.KeepScreen(0) == row.keep);
+        REQUIRE_FALSE(owners.KeepScreen(1));
+        REQUIRE(owners.Acquire(0, &owner, false, 0, row.keep ? 0 : Keep) == 0);
+        REQUIRE(owners.KeepScreen(0) == row.keep);
+        REQUIRE(owners.Release(&owner) == 0);
+        REQUIRE_FALSE(owners.KeepScreen(0));
+        REQUIRE_FALSE(owners.KeepScreen(Count));
+    }
+}
+
+TEST_CASE("an owner that acquires hidden sees Hidden, no key, then one Shown and its keys")
+{
+    Owners owners;
+    int owner;
+    REQUIRE(owners.Acquire(0, &owner, false, 3, FeatherOS::User::FramebufferAcquireRawKeys) == 0);
+    REQUIRE_FALSE(owners.DeliverKey(0, Key(30, KeyTransition::Press), 4));
+    REQUIRE_FALSE(owners.DeliverKey(0, Key(30, KeyTransition::Release), 5));
+    owners.Hide(0, 0, 6);
+    REQUIRE(Shapes(Drain(owners, &owner)) ==
+            std::vector<Shape>{{0, FramebufferEventHidden}});
+    owners.Show(0, 7);
+    owners.Show(0, 8);
+    REQUIRE(owners.DeliverKey(0, Key(30, KeyTransition::Press), 9));
+    REQUIRE(Shapes(Drain(owners, &owner)) ==
+            std::vector<Shape>{{0, FramebufferEventShown}, {30, FramebufferEventPress}});
+}

@@ -42,6 +42,17 @@
 //   the console is shown again. Keys held then start again with a press.
 //   Ctrl+C, even with ISIG off, also sends SIGINT to the console's foreground group; the key is
 //   queued too. Ctrl+Z is only queued. No key reaches the shell's terminal meanwhile.
+// While the boot splash is up (docs/design/M38.md 1.7), an acquire on console 1 succeeds at once
+// and its first event is FB_EVENT_HIDDEN: presents change nothing and no key is queued or sent to
+// the terminal, Ctrl+C included, until FB_EVENT_SHOWN, which comes when the animation has ended
+// (at least 2.3 s after the timer started) and its bar is full. The screen then holds the
+// splash's last picture (black if the program did not ask to keep the screen) and stays as it is
+// until the first present. FB_GET_INFO from console 1 tells the splash the desktop is starting.
+// A program that exits or releases before FB_EVENT_SHOWN leaves the splash playing, except in the
+// moment after the end was decided and before the kernel carried it out, when the console is
+// repainted instead. A program that waits when the boot fails (init exited) or when Esc is pressed
+// on a screen too low for the log gets FB_EVENT_SHOWN too, with the same picture. Alt+F2 to Alt+F4
+// end the splash and leave it hidden; Alt+F1 then shows it once, on a blank screen.
 // The queue holds 64 events, two of them kept for FB_EVENT_SHOWN and FB_EVENT_HIDDEN. Events that
 // do not fit are dropped, never overwritten, and counted in fb_info.dropped_events since the
 // acquire: when it grows, treat every key as released. time_ms is CLOCK_MONOTONIC in

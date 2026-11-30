@@ -26,6 +26,10 @@ TEST_CASE("Kernel test mode comes from the command line")
     REQUIRE(mode == Mode::Nvme);
     REQUIRE(ParseCommandLine("test=ahci", &mode));
     REQUIRE(mode == Mode::Ahci);
+    REQUIRE(ParseCommandLine("boot=splash test=splash", &mode));
+    REQUIRE(mode == Mode::Splash);
+    REQUIRE(ParseCommandLine("boot=splash test=splash_handover", &mode));
+    REQUIRE(mode == Mode::SplashHandover);
     // Other options, and words that only start like one, are not modes.
     REQUIRE(ParseCommandLine("attest=smp testing=smp", &mode));
     REQUIRE(mode == Mode::None);

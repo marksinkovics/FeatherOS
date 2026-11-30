@@ -188,10 +188,21 @@ void InitializeDisplay(KLogger& logger, limine_framebuffer* framebuffer_response
         logger.Warning("Framebuffer mode not supported; using serial console only");
         return;
     }
+    // The splash keeps console 0 shown from Init on without drawing it: SetShown(true) would
+    // paint the text console or blank the screen.
+    const bool splash = BootOptions::SelectedBoot() == BootOptions::BootMode::Splash;
     for (uint32_t console = 0; console < Console::Count; ++console)
     {
         terms[console].Init(&framebuffer);
-        terms[console].SetShown(console == 0);
+        if (console != 0 || !splash)
+        {
+            terms[console].SetShown(console == 0);
+        }
+    }
+    Console::SetPanicScreen(terms);
+    if (splash)
+    {
+        Console::PrepareSplash(&terms[0], &framebuffer);
     }
     logger.AttachTerminal(&terms[0]);
     display_ready = true;
@@ -252,6 +263,35 @@ void MountInitramfs(KLogger& logger, const BootInfo& boot_info)
     }
     VFS::Close(&file);
     logger.Info("VFS: hello.txt read passed");
+}
+
+void StartSplash(KLogger& logger)
+{
+#if defined(FEATHEROS_KERNEL_TESTS)
+    if (KernelTest::Selected(KernelTest::Mode::SplashPanic))
+    {
+        Console::SplashTestPanicAt(40);
+    }
+    if (KernelTest::Selected(KernelTest::Mode::SplashStall))
+    {
+        Console::SplashTestShortStall(3000);
+    }
+    if (KernelTest::Selected(KernelTest::Mode::SplashDamaged))
+    {
+        Console::SplashTestDamageFile();
+    }
+#endif
+    char reason[64];
+    Console::StartSplash(reason, sizeof(reason));
+    if (reason[0] == '\0')
+    {
+        return;
+    }
+    char message[128];
+    if (String::FormatTo(message, sizeof(message), "Splash: {}; showing the console", reason))
+    {
+        logger.Warning(message);
+    }
 }
 
 void LoadTestExecutable(KLogger& logger, const BootInfo& boot_info)
@@ -411,6 +451,7 @@ void MountRamRoot(KLogger& logger)
 
 void MountAndVerifyDisk(KLogger& logger, const BootInfo& boot_info)
 {
+    Console::BootStage(BootPicture::Stage::Disk);
     // The controller probes below wait with deadlines, which only a tick ends.
     if (!Time::InitializeTimer(100, boot_info.platform_data))
     {
@@ -664,6 +705,19 @@ void StartNetwork(KLogger& logger, const BootInfo& boot_info)
 
 [[noreturn]] void RunConsole(KLogger& logger, const BootInfo& boot_info)
 {
+    Console::BootStage(BootPicture::Stage::Services);
+#if defined(FEATHEROS_KERNEL_TESTS)
+    if (KernelTest::Selected(KernelTest::Mode::Splash))
+    {
+        KernelTest::RunSplashHolds();
+    }
+    if (KernelTest::Selected(KernelTest::Mode::SplashStall))
+    {
+        logger.Info("Stall test: the boot task spins");
+        KernelTest::RunSplashStallSpin();
+        logger.Info("Stall test: the boot task goes on");
+    }
+#endif
     Input::SetTerminal(Console::Terminal());
     // Secondary CPUs start their timers at the boot CPU's rate.
     StartSecondaryCpus(logger, boot_info.smp);
@@ -706,8 +760,26 @@ void StartNetwork(KLogger& logger, const BootInfo& boot_info)
             logger.Warning("Keyboard device unavailable; use serial input");
         }
     }
+#if defined(FEATHEROS_KERNEL_TESTS)
+    if (KernelTest::Selected(KernelTest::Mode::PanicEarly))
+    {
+        KernelTest::RunPanicEarly();
+    }
+#endif
     Console::Initialize(display_ready ? terms : nullptr, display_ready ? &framebuffer : nullptr);
 #if defined(FEATHEROS_KERNEL_TESTS)
+    if (KernelTest::Selected(KernelTest::Mode::SplashKeys))
+    {
+        KernelTest::RunSplashKeysHold();
+    }
+    if (KernelTest::Selected(KernelTest::Mode::SplashHandover))
+    {
+        KernelTest::ArmSplashHandoverGate();
+    }
+    if (KernelTest::Selected(KernelTest::Mode::PanicLate))
+    {
+        KernelTest::ArmLatePanic();
+    }
     if (KernelTest::Selected(KernelTest::Mode::Input))
     {
         KernelTest::StartConsoleReports();
@@ -715,6 +787,7 @@ void StartNetwork(KLogger& logger, const BootInfo& boot_info)
 #endif
 
     // init starts and supervises the services in /etc/init.conf; restart it if it ever exits.
+    bool restarting = false;
     for (;;)
     {
         Process::ProcessId init;
@@ -741,6 +814,11 @@ void StartNetwork(KLogger& logger, const BootInfo& boot_info)
         {
             Scheduler::SleepUntil(Time::TickCount() + Time::TicksPerSecond());
         }
+        if (restarting)
+        {
+            Console::SplashFailed();
+        }
+        restarting = true;
         uint64_t exit_status;
         if (!Process::Wait(init, &exit_status))
         {
@@ -765,6 +843,7 @@ void StartNetwork(KLogger& logger, const BootInfo& boot_info)
     InitializeDisplay(logger, boot_info.framebuffer, boot_info.platform_data,
                       boot_info.hhdm_offset);
     MountInitramfs(logger, boot_info);
+    StartSplash(logger);
     LoadTestExecutable(logger, boot_info);
     LogPciDevices(logger, boot_info);
     MountAndVerifyDisk(logger, boot_info);

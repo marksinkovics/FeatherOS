@@ -24,6 +24,9 @@ bool (*graphics_keys)(const KeyEvent& event) = nullptr;
 std::atomic<uint8_t> current_modifiers = 0;
 std::atomic<uint8_t> lock_state = 0;
 std::atomic<void (*)(uint8_t)> led_callback = nullptr;
+#if defined(FEATHEROS_KERNEL_TESTS)
+std::atomic<bool (*)(char)> serial_sink = nullptr;
+#endif
 bool previous_was_carriage_return GUARDED_BY(poll_lock) = false;
 
 void Toggle(uint8_t led)
@@ -158,6 +161,12 @@ void Poll()
     char byte;
     while (Serial::ReadCharacter(&byte))
     {
+#if defined(FEATHEROS_KERNEL_TESTS)
+        if (auto* sink = serial_sink.load(std::memory_order_acquire); sink != nullptr && sink(byte))
+        {
+            continue;
+        }
+#endif
         const bool after_carriage_return = previous_was_carriage_return;
         previous_was_carriage_return = byte == '\r';
         if ((byte != '\n' || !after_carriage_return) && serial_target != nullptr)
@@ -167,5 +176,12 @@ void Poll()
     }
     poll_lock.Unlock();
 }
+
+#if defined(FEATHEROS_KERNEL_TESTS)
+void SetSerialSink(bool (*sink)(char byte))
+{
+    serial_sink.store(sink, std::memory_order_release);
+}
+#endif
 
 } // namespace FeatherOS::Input

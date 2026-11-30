@@ -23,12 +23,16 @@ constexpr size_t StorageOptionLength = sizeof(StorageOption) - 1;
 constexpr char ScreenOption[] = "screen=";
 constexpr size_t ScreenOptionLength = sizeof(ScreenOption) - 1;
 
+constexpr char BootOption[] = "boot=";
+constexpr size_t BootOptionLength = sizeof(BootOption) - 1;
+
 constinit Root selected_root = {RootRequest::Absent, {}, 0};
 constinit UsbMode selected_usb = UsbMode::Default;
 constinit UsbHidMode selected_usb_hid = UsbHidMode::Default;
 constinit Ps2Mode selected_ps2 = Ps2Mode::Default;
 constinit StorageMode selected_storage = StorageMode::Auto;
 constinit ScreenSize selected_screen = {0, 0};
+constinit BootMode selected_boot = BootMode::Default;
 
 bool LastValue(const char* command_line, const char* option, size_t option_length,
                const char** value, size_t* value_length)
@@ -377,6 +381,34 @@ void SelectScreen(ScreenSize size)
 ScreenSize SelectedScreen()
 {
     return selected_screen;
+}
+
+BootMode ParseBoot(const char* command_line)
+{
+    const char* value = nullptr;
+    size_t length = 0;
+    if (LastValue(command_line, BootOption, BootOptionLength, &value, &length))
+    {
+        if (MatchesWord(value, length, "splash"))
+        {
+            return BootMode::Splash;
+        }
+        if (MatchesWord(value, length, "verbose"))
+        {
+            return BootMode::Verbose;
+        }
+    }
+    return BootMode::Default;
+}
+
+void SelectBoot(BootMode mode)
+{
+    selected_boot = mode;
+}
+
+BootMode SelectedBoot()
+{
+    return selected_boot;
 }
 
 } // namespace FeatherOS::BootOptions

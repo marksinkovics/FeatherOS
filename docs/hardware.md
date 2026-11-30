@@ -87,6 +87,17 @@ Record which one appears:
 - a gated 8254 PIT: timer calibration hangs;
 - no 1024x768 GOP mode.
 
+## 7. The boot splash (M38, manual)
+
+The stick boots the text console: `tools/make_usb_stick.sh` writes no `boot=` word, and tests and the stick stay verbose until the desktop (M43). To see the splash on a machine, boot it with `boot=splash`: at Limine's menu press `e` and add `boot=splash` after `cmdline:` (or build the stick with `KERNEL_CMDLINE=boot=splash tools/make_usb_stick.sh`; `quiet: yes` in `limine.conf` hides Limine's two "Loading" lines). It was measured only in QEMU (`docs/design/M38.md` section 8); on hardware check:
+
+- the picture is centred, the feather lands on the quill tip, the bar fills with the boot stages, and the screen is the panel's native size (a mode the firmware did not grant is not hidden: the console shows instead);
+- it ends with the console and the prompt, never with a black screen; `dmesg` has `Splash: console, <n> frames drawn, <k> skipped, longest <us> us` (QEMU's Release builds draw 115 of 116 frames; many skipped frames or a longest draw above 10 ms on real hardware means a slow framebuffer, which is worth recording);
+- Esc shows the kernel log under the picture and Esc again hides it; Alt+F2 leaves the splash for `tty2`;
+- a panic shows its reason on the screen (M38 1.8), and a boot that stops moving (try `usb=off ps2=off`, no keyboard) ends the splash by itself 15 s after the last stage, with the console.
+
+Record under "Runs" whether the picture was whole, its frame counts, and any flicker on the panel.
+
 ## Runs
 
 One entry per attempt: machine and firmware settings, the boot option, what the log showed (`dmesg | head -n 60`), whether the internal and a USB keyboard typed, the mouse, and which blocker from section 6 appeared.

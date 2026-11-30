@@ -243,3 +243,52 @@ TEST_CASE("screen= is kept by SelectScreen", "[boot_options]")
     CHECK(SelectedScreen().width == 0);
     CHECK(SelectedScreen().height == 0);
 }
+
+TEST_CASE("boot= selects the splash or the text console", "[boot_options]")
+{
+    using FeatherOS::BootOptions::BootMode;
+    using FeatherOS::BootOptions::ParseBoot;
+
+    CHECK(ParseBoot(nullptr) == BootMode::Default);
+    CHECK(ParseBoot("") == BootMode::Default);
+    CHECK(ParseBoot("   ") == BootMode::Default);
+    CHECK(ParseBoot("screen=1024x768 root=vda1 test=shell") == BootMode::Default);
+    CHECK(ParseBoot("boot=splash") == BootMode::Splash);
+    CHECK(ParseBoot("boot=verbose") == BootMode::Verbose);
+    CHECK(ParseBoot("  screen=1024x768   boot=splash  test=shell ") == BootMode::Splash);
+    CHECK(ParseBoot("root=vda1 boot=verbose") == BootMode::Verbose);
+}
+
+TEST_CASE("boot=: the last one wins, and any other value is absent", "[boot_options]")
+{
+    using FeatherOS::BootOptions::BootMode;
+    using FeatherOS::BootOptions::ParseBoot;
+
+    CHECK(ParseBoot("boot=splash boot=verbose") == BootMode::Verbose);
+    CHECK(ParseBoot("boot=verbose boot=splash") == BootMode::Splash);
+    CHECK(ParseBoot("boot=splash boot=") == BootMode::Default);
+    CHECK(ParseBoot("boot=splash boot=quiet") == BootMode::Default);
+    CHECK(ParseBoot("boot=verbose boot=junk boot=splash") == BootMode::Splash);
+
+    for (const char* text : {"boot=", "boot=Splash", "boot=SPLASH", "boot=splash2", "boot=splas",
+                             "boot=splash,verbose", "boot=verbose=1", "boot= splash", "boot=1",
+                             "boot=on", "boot=splashx", "boot=\tsplash"})
+    {
+        INFO(text);
+        CHECK(ParseBoot(text) == BootMode::Default);
+    }
+
+    // Words that only end or start like the option are others.
+    CHECK(ParseBoot("reboot=splash xboot=splash boots=splash boot:splash BOOT=splash") ==
+          BootMode::Default);
+}
+
+TEST_CASE("boot= is kept by SelectBoot, and a test run never gets the splash", "[boot_options]")
+{
+    using namespace FeatherOS::BootOptions;
+    CHECK(SelectedBoot() == BootMode::Default);
+    SelectBoot(BootMode::Splash);
+    CHECK(SelectedBoot() == BootMode::Splash);
+    SelectBoot(ParseBoot("screen=1920x1080 test=shell"));
+    CHECK(SelectedBoot() == BootMode::Default);
+}
