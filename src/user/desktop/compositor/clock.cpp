@@ -63,10 +63,11 @@ void FrameClock::PointerMoved(int64_t now)
     m_pointer = true;
 }
 
-void FrameClock::Presented(int64_t now)
+void FrameClock::Presented(int64_t start, int64_t end)
 {
     m_presented = true;
-    m_last = now;
+    m_last_start = start;
+    m_last_end = Max(start, end);
     m_damaged = false;
     m_pointer = false;
 }
@@ -82,24 +83,22 @@ int64_t FrameClock::DueAt(int64_t now) const
     {
         return NoDeadline;
     }
-    const int64_t last = Min(m_last, now);
+    // The earliest start of the next frame: PointerGap after the last one began, and an idle share
+    // of its duration after it ended.
+    int64_t rest = 0;
+    if (m_presented)
+    {
+        const int64_t start = Min(m_last_start, now);
+        const int64_t end = Min(m_last_end, now);
+        rest = Max(start + PointerGap, end + (end - start + IdleDivisor - 1) / IdleDivisor);
+    }
     if (m_damaged)
     {
-        int64_t earliest = Min(m_damaged_since, now);
-        if (m_presented)
-        {
-            earliest = Max(earliest, last + PointerGap);
-        }
-        return NextTick(earliest);
+        return NextTick(Max(Min(m_damaged_since, now), rest));
     }
     if (m_pointer)
     {
-        int64_t earliest = Min(m_pointer_since, now);
-        if (m_presented)
-        {
-            earliest = Max(earliest, last + PointerGap);
-        }
-        return Max(earliest, 0);
+        return Max(Max(Min(m_pointer_since, now), rest), 0);
     }
     return NoDeadline;
 }
@@ -110,8 +109,9 @@ bool FrameClock::Due(int64_t now) const
     return due != NoDeadline && due <= now;
 }
 
-int32_t FrameClock::TimeoutMs(int64_t now) const
+int32_t FrameClock::TimeoutMs(int64_t now_us) const
 {
+    const int64_t now = now_us < 0 ? 0 : now_us / 1000;
     const int64_t due = DueAt(now);
     if (due == NoDeadline)
     {
@@ -121,7 +121,8 @@ int32_t FrameClock::TimeoutMs(int64_t now) const
     {
         return 0;
     }
-    const int64_t wait = due - now;
+    const int64_t fraction = now_us < 0 ? 0 : now_us - now * 1000;
+    const int64_t wait = due - now - (fraction > 0 ? 1 : 0);
     return wait > INT32_MAX ? INT32_MAX : static_cast<int32_t>(wait);
 }
 

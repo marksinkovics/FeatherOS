@@ -21,7 +21,7 @@ Approved by the owner on 2026-11-28. An item starts when the items it needs are 
 | 1 | Main | M36 A to C | `feat/shared-memory` | baseline | `m36.md` | done |
 | 2 | Second | M39 A1, B1, B2 | `feat/compositor` | baseline | `m39.md` | done |
 | 3 | Second | M35 D (`ramfb`) | `feat/ramfb` | 2 | `m35d.md` | done |
-| 4 | Main | M39 B3 to D1 | `feat/compositor-server` | 1, 2 | `m39.md` | running |
+| 4 | Main | M39 B3 to D1 | `feat/compositor-server` | 1, 2 | `m39.md` | done (K2b to K2e after M40) |
 | 5 | Second | M41 A1 to A4 | `feat/toolkit` | 3 | `m41.md` | done |
 | – | Main | M39 D1's four decisions by the rules of M39 section 8, written up in `docs/plans/m39-decisions.md` for the owner to revisit (owner, 2026-11-29: no stop). Run-time resolution without a need from the frame times is decided after it | – | 4 | – | – |
 | 6 | Third | M40 | `feat/window-management` | A1a to A1c: 5; A1d on: 4 (B3 to C2), and item 7's A5a and A5b merged before A1d | `m40.md` | running (A1d) |
@@ -47,8 +47,8 @@ M44 and later are queued when M43 is near its end.
 | M37, pixels and artwork | done | done | done, on `feat/gui`, T21 included |
 | M38, boot splash | done | done | done, on `feat/gui` |
 | M39 A1, B1, B2, wire, scene, first pixels | done | done | done, on `feat/gui` |
-| M39 B3 to D1, server, clients, measurement | done | done | running |
-| M40, window management | done | done | waiting: M39 |
+| M39 B3 to D1, server, clients, measurement | done | done | done, on `feat/gui` |
+| M40, window management | done | done | running |
 | M41 A1 to A4, toolkit | done | done | done, on `feat/gui` |
 | M41 A5, A6 | done | done | done, on `feat/gui` |
 | M42, desktop shell | – | – | waiting: M40, M41 |
@@ -96,6 +96,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 
 ## Log
 
+- 2026-11-30: M39 complete (D1, K2a, K3, K4; K2b to K2e after M40) and merged into `feat/gui` after a matrix of 159 of 159. M42 A1a and A1b done on `feat/desktop-shell`; the rights lane `feat/rights` started with S1a-1.
 - 2026-11-30: M38 complete and merged into `feat/gui` after a matrix of 157 of 157 (M41 in it). M42's design revised after an attack review (`M42.md`, `m42.md` on `feat/gui-design`); the rights work planned (`rights.md`, same branch).
 - 2026-11-30: M41 complete (A5c to A6b; the owner: the gallery "looks alright") and merged into `feat/gui` after a matrix of 124 of 124. K3 measured (x86-64 Debug 105 and 116 frames to 195 and 194; AArch64 lower, not explained); M38 A4c done.
 - 2026-11-30: the text groundwork (X1 and Y1) merged into `feat/gui` after a matrix of 120 of 120; M41 A6a (the gallery) was built on the merge and is on `feat/toolkit-elements`.

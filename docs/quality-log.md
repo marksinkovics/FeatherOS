@@ -205,3 +205,6 @@ One row per committed step (used by the global `autopilot` skill since 2026-11-2
 | m38-A4a | M38 A4a handover to a screen owner | M38.md | sonnet (high) | 1 | 5/6 | | 6.0M wtok: agents sonnet 6.0M; coord - |
 | m38-A4b | M38 A4b measurements and docs | M38.md | sonnet | 0 | - | | 1.2M wtok: agents sonnet 1.2M; coord - |
 | m38-A4c | M38 A4c splash painter -O2 in Debug | M38.md | sonnet | 0 | - | | 783.4k wtok: agents sonnet 783.4k; coord - |
+| m39-K2a | M39 K2a compositor rounding, sleeptest | M39-K2.md | sonnet (high) | 0 | 1/1 (T1) | | 1.7M wtok: agents sonnet 1.7M; coord - |
+| m39-K4 | M39 K4 virtio-blk stall | M39.md | sonnet (high) | 0 | 2/2 | | 1.4M wtok: agents sonnet 1.4M; coord - |
+| m39-K3 | M39 K3 frame gap from the start | M39-K2.md | sonnet (high) | 0 | 2/2 | | 1.1M wtok: agents sonnet 1.1M; coord - |

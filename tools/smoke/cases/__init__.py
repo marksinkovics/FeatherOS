@@ -2,6 +2,7 @@ from smoke.cases.ahci import Ahci
 from smoke.cases.calc import Calc
 from smoke.cases.compositor import Compositor
 from smoke.cases.compositor_hostile import CompositorHostile
+from smoke.cases.compositor_stats import CompositorStats
 from smoke.cases.dungeon import Dungeon
 from smoke.cases.elements import Elements
 from smoke.cases.exception import CpuException
@@ -101,6 +102,11 @@ SWITCHES = {
         "Run the compositor against clients that crash, lie, flood, stop "
         "reading or answering and send bad messages, and expect it to keep "
         "serving, draw the right picture and leak nothing",
+    ),
+    "compositor-stats": (
+        CompositorStats,
+        "Drag a window over another 200 steps with compositor --stats, "
+        "check the picture and the stats lines, and print them",
     ),
     "elements": (
         Elements,

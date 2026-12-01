@@ -36,7 +36,7 @@ EXPECTED_FRAMEBUFFER_OUTPUT = (
     "draws page N (1 to 4, default 1) of the",
     "usage: uicard [--page N] [--theme id] [--accent id]",
     "uicard: FB_ACQUIRE: Not a terminal",
-    "closing ends the program.",
+    "then ends. The window closing ends the program.",
     "usage: elements [--still] [--log]",
     "\nAFTER FBTEST",
 )

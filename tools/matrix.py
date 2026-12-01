@@ -39,6 +39,7 @@ TOGGLES = (
     "SPLASH_TEST",
     "COMPOSITOR_TEST",
     "COMPOSITOR_HOSTILE_TEST",
+    "COMPOSITOR_STATS_TEST",
     "ELEMENTS_TEST",
     "SCREEN_SIZE_TEST",
     "PCI_TEST",
@@ -70,6 +71,7 @@ WEIGHTS = {
     "SPLASH_TEST": 2,
     "COMPOSITOR_TEST": 3,
     "COMPOSITOR_HOSTILE_TEST": 4,
+    "COMPOSITOR_STATS_TEST": 3,
     "ELEMENTS_TEST": 3,
     "SCREEN_SIZE_TEST": 1,
     "IPC_TEST": 2,
@@ -266,6 +268,9 @@ CASES = [
     *Both(118, "shutdown_race", POWER_TEST="race"),
     # The compositor against clients that misbehave on purpose (M39 T14).
     *Both(120, "compositor_hostile", COMPOSITOR_HOSTILE_TEST=ON),
+    # The drag of M39 T15 at 1024x768 in Debug; the measuring runs are
+    # tools/desktop_stats.py.
+    *Both(122, "compositor_stats", COMPOSITOR_STATS_TEST=ON),
     # The boot splash's pictures against guirender boot, and its end in the
     # console (M38 T7, T8).
     *Both(124, "splash_frames", SPLASH_TEST=ON),

@@ -1,5 +1,6 @@
 #include "user/command_line.h"
 #include "user/desktop/compositor/clock.h"
+#include "user/desktop/compositor/frame_stats.h"
 #include "user/desktop/compositor/log_budget.h"
 #include "user/desktop/compositor/output.h"
 #include "user/desktop/compositor/seat.h"
@@ -25,6 +26,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -43,10 +45,11 @@ using FeatherOS::Graphics::Event;
 using FeatherOS::Graphics::EventKind;
 using FeatherOS::Graphics::Status;
 
-constexpr char Usage[] = "usage: compositor [--dev] [--theme id] [--log] [--ctrl-alt-super] "
-                         "[--start \"program args\"]\n";
+constexpr char Usage[] = "usage: compositor [--dev] [--theme id] [--log] [--stats] "
+                         "[--ctrl-alt-super] [--start \"program args\"]\n";
 constexpr char Help[] =
-    "usage: compositor [--dev] [--theme id] [--log] [--ctrl-alt-super] [--start \"program args\"]\n"
+    "usage: compositor [--dev] [--theme id] [--log] [--stats] [--ctrl-alt-super]\n"
+    "                  [--start \"program args\"]\n"
     "Takes the screen of the console it runs on and shows the desktop's wallpaper, the pointer\n"
     "and the windows of the programs that connect to the abstract socket FEATHER_DISPLAY (default\n"
     "feather-desktop). --dev ends it with Ctrl+Alt+Backspace; SIGTERM always does. --theme takes\n"
@@ -59,7 +62,17 @@ constexpr char Help[] =
     "'compositor: resources ...' after clients came or went or buffers were made or freed. No\n"
     "client can make it print fast: the window and popup lines have a burst of 256 and then ten a\n"
     "second, and what is over is dropped ('compositor: N log lines dropped' says how many came\n"
-    "before the next); the idle and resources lines have a budget of their own and wait for it.";
+    "before the next); the idle and resources lines have a budget of their own and wait for it.\n"
+    "--stats times the frames of a stretch the keys F9 (start) and F10 (end) mark, and neither\n"
+    "key reaches a client. F10 prints 'compositor: stats drag frames F slipped S skipped K\n"
+    "inputs I stored N' and one 'compositor: stats <name> n N median M p95 P max X' line each for\n"
+    "frame_us (poll return to present done), paint_us, present_us, late_us (how late that poll\n"
+    "returned after the frame was due, whatever ended it), timeout_us (the same, only for frames\n"
+    "whose poll ran out its timeout), input_us (the oldest pointer report since the last frame,\n"
+    "by its tick, to present done) and pixels (painted). A slipped frame is done more than 20 ms\n"
+    "after it was due. skipped counts the 20 ms ticks between the due times of two frames in a\n"
+    "row beyond the first, idle time included. Nothing is printed and no idle or resources line\n"
+    "comes while the stretch runs; only the first 4096 frames of a stretch are timed.";
 
 constexpr int MaxPresentFailures = 10;
 // The screen, the pointer, the wake pipe and the listener, before the clients.
@@ -67,6 +80,7 @@ constexpr size_t FixedPolled = 4;
 constexpr size_t MouseBatch = 64;
 constexpr size_t MouseLimit = 2048;
 constexpr uint32_t ControlAlt = FB_MOD_CONTROL | FB_MOD_ALT;
+constexpr size_t StatsCapacity = 4096;
 
 volatile sig_atomic_t Terminated = 0;
 int WakeWriter = -1;
@@ -85,6 +99,7 @@ struct Options
     bool dev = false;
     bool log = false;
     bool ctrl_alt_super = false;
+    bool stats = false;
     FeatherOS::UI::ThemeId theme = FeatherOS::UI::ThemeId::Dusk;
     std::vector<std::string> starts;
 };
@@ -101,6 +116,10 @@ bool ParseOptions(int argc, char** argv, Options* options)
         else if (strcmp(key, "--log") == 0)
         {
             options->log = true;
+        }
+        else if (strcmp(key, "--stats") == 0)
+        {
+            options->stats = true;
         }
         else if (strcmp(key, "--ctrl-alt-super") == 0)
         {
@@ -139,6 +158,21 @@ int64_t NowMilliseconds()
         return 0;
     }
     return FeatherOS::Desktop::MillisecondsOf(now.tv_sec, now.tv_nsec);
+}
+
+int64_t NowMicroseconds()
+{
+    timespec now{};
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+    {
+        return 0;
+    }
+    return static_cast<int64_t>(now.tv_sec) * 1000000 + now.tv_nsec / 1000;
+}
+
+uint32_t Clamp32(int64_t value)
+{
+    return value < 0 ? 0 : value > UINT32_MAX - 1 ? UINT32_MAX - 1 : static_cast<uint32_t>(value);
 }
 
 // In the unit of /dev/fb0's event times. Both come from the kernel's tick count, so the two
@@ -223,12 +257,16 @@ private:
     void Settle();
     void ReadClients(int64_t now, const std::vector<SocketTransport::Entry>& clients,
                      const std::vector<pollfd>& polled);
-    int32_t Timeout(int64_t now) const;
+    int32_t Timeout(int64_t now_us) const;
     void ApplyOutputEvent(const Event& event);
     void ApplyMouse(const input_event& record);
     void ReplayAbsolute(uint32_t time_ms);
     void Feed(int64_t now);
-    void Frame();
+    void Frame(int64_t start_ms);
+    void StatsKey(const Event& event);
+    void StatsFrame(int64_t start_us, int64_t painted_us, int64_t presented_us, int64_t due_ms,
+                    const FeatherOS::Graphics::Region& changed);
+    void PrintStats() const;
     bool SpendWindowLine(int64_t now);
     void ReportIdle(int64_t now);
     void ReportResources(int64_t now);
@@ -266,6 +304,14 @@ private:
     int32_t m_away_y = 0;
     bool m_has_away_x = false;
     bool m_has_away_y = false;
+    // Set only with --stats, so a run without it reads no clock the loop did not read before.
+    std::unique_ptr<FeatherOS::Desktop::FrameStats> m_stats;
+    bool m_measuring = false;
+    int64_t m_woke_us = 0;
+    bool m_timed_out = false;
+    bool m_has_input = false;
+    bool m_moved = false;
+    uint32_t m_input_ms = 0;
     std::vector<Event> m_output_events;
     std::vector<input_event> m_mouse_records;
 };
@@ -523,6 +569,11 @@ void Compositor::ApplyOutputEvent(const Event& event)
     case EventKind::Press:
     case EventKind::Repeat:
     case EventKind::Release:
+        if (m_stats && (event.code == KEY_F9 || event.code == KEY_F10))
+        {
+            StatsKey(event);
+            break;
+        }
         if (m_options.dev && event.kind == EventKind::Press && event.code == KEY_BACKSPACE &&
             (event.modifiers & ControlAlt) == ControlAlt)
         {
@@ -581,6 +632,20 @@ void Compositor::ApplyMouse(const input_event& record)
         m_seat.LostInput(MouseTime(record));
         return;
     }
+    if (m_measuring && record.type == EV_ABS)
+    {
+        m_moved = true;
+    }
+    else if (m_measuring && m_moved && record.type == EV_SYN && record.code == SYN_REPORT)
+    {
+        m_moved = false;
+        m_stats->CountInput();
+        if (!m_has_input)
+        {
+            m_has_input = true;
+            m_input_ms = MouseTime(record);
+        }
+    }
     m_seat.MouseRecord(record.type, record.code, record.value, MouseTime(record));
 }
 
@@ -636,12 +701,108 @@ void Compositor::Feed(int64_t now)
     }
 }
 
-void Compositor::Frame()
+void Compositor::StatsKey(const Event& event)
 {
+    if (event.kind != EventKind::Press)
+    {
+        return;
+    }
+    if (event.code == KEY_F9)
+    {
+        m_stats->Reset();
+        m_has_input = false;
+        m_moved = false;
+        m_measuring = true;
+        return;
+    }
+    if (m_measuring)
+    {
+        m_measuring = false;
+        PrintStats();
+    }
+}
+
+void Compositor::StatsFrame(int64_t start_us, int64_t painted_us, int64_t presented_us,
+                            int64_t due_ms, const FeatherOS::Graphics::Region& changed)
+{
+    uint64_t pixels = 0;
+    for (size_t index = 0; index < changed.RectangleCount(); ++index)
+    {
+        const FeatherOS::Graphics::Rectangle rectangle = changed.RectangleAt(index);
+        pixels += static_cast<uint64_t>(rectangle.width) * static_cast<uint64_t>(rectangle.height);
+    }
+    FeatherOS::Desktop::FrameSample sample = {};
+    sample.frame_us = Clamp32(presented_us - m_woke_us);
+    sample.paint_us = Clamp32(painted_us - start_us);
+    sample.present_us = Clamp32(presented_us - painted_us);
+    sample.pixels = pixels > UINT32_MAX - 1 ? UINT32_MAX - 1 : static_cast<uint32_t>(pixels);
+    const bool has_due = due_ms != FeatherOS::Desktop::NoDeadline;
+    sample.late_us = has_due ? Clamp32(m_woke_us - due_ms * 1000) : 0;
+    sample.timeout_us = FeatherOS::Desktop::NoTimeout;
+    if (has_due)
+    {
+        m_stats->CountDue(due_ms);
+        if (m_timed_out)
+        {
+            sample.timeout_us = sample.late_us;
+        }
+    }
+    sample.slipped = has_due && presented_us - due_ms * 1000 > FeatherOS::Desktop::FrameGrid * 1000;
+    sample.input_us = FeatherOS::Desktop::NoInput;
+    if (m_has_input)
+    {
+        // Event times are milliseconds modulo 2^32, so the age is taken in that arithmetic.
+        const auto now_ms = static_cast<uint32_t>(presented_us / 1000);
+        sample.input_us =
+            Clamp32(static_cast<int64_t>(now_ms - m_input_ms) * 1000 + presented_us % 1000);
+        m_has_input = false;
+    }
+    m_stats->Record(sample);
+}
+
+void Compositor::PrintStats() const
+{
+    using FeatherOS::Desktop::Metric;
+    printf("compositor: stats drag frames %llu slipped %llu skipped %llu inputs %llu stored %zu\n",
+           static_cast<unsigned long long>(m_stats->Frames()),
+           static_cast<unsigned long long>(m_stats->Slipped()),
+           static_cast<unsigned long long>(m_stats->Skipped()),
+           static_cast<unsigned long long>(m_stats->Inputs()), m_stats->Stored());
+    const struct
+    {
+        const char* name;
+        Metric metric;
+    } lines[] = {{"frame_us", Metric::Frame},     {"paint_us", Metric::Paint},
+                 {"present_us", Metric::Present}, {"late_us", Metric::Late},
+                 {"timeout_us", Metric::Timeout}, {"input_us", Metric::Input},
+                 {"pixels", Metric::Pixels}};
+    for (const auto& line : lines)
+    {
+        const FeatherOS::Desktop::Summary summary = m_stats->Summarize(line.metric);
+        printf("compositor: stats %s n %zu median %u p95 %u max %u\n", line.name, summary.count,
+               summary.median, summary.p95, summary.max);
+    }
+    fflush(stdout);
+}
+
+void Compositor::Frame(int64_t start_ms)
+{
+    int64_t start_us = 0;
+    int64_t due_ms = FeatherOS::Desktop::NoDeadline;
+    if (m_measuring)
+    {
+        start_us = NowMicroseconds();
+        due_ms = m_clock.DueAt(start_us / 1000);
+    }
     const FeatherOS::Graphics::Region changed = m_stage.Compose(m_output.Screen());
+    const int64_t painted_us = m_measuring ? NowMicroseconds() : 0;
     const Status status = m_output.Present(changed);
+    if (m_measuring && status == Status::Ok)
+    {
+        StatsFrame(start_us, painted_us, NowMicroseconds(), due_ms, changed);
+    }
     const int64_t now = NowMilliseconds();
-    m_clock.Presented(now);
+    m_clock.Presented(start_ms, now);
     if (status == Status::Ok)
     {
         m_present_failures = 0;
@@ -679,8 +840,9 @@ bool Compositor::SpendWindowLine(int64_t now)
 
 void Compositor::ReportIdle(int64_t now)
 {
-    if (!m_options.log || m_frames == m_frames_reported || !m_output.Shown() || m_output.Behind() ||
-        m_stage.Pending() || m_clock.DueAt(now) != FeatherOS::Desktop::NoDeadline)
+    if (!m_options.log || m_measuring || m_frames == m_frames_reported || !m_output.Shown() ||
+        m_output.Behind() || m_stage.Pending() ||
+        m_clock.DueAt(now) != FeatherOS::Desktop::NoDeadline)
     {
         return;
     }
@@ -698,7 +860,7 @@ void Compositor::ReportIdle(int64_t now)
 // frame's time to finish exiting.
 void Compositor::ReportResources(int64_t now)
 {
-    if (!m_options.log ||
+    if (!m_options.log || m_measuring ||
         (m_server.ClientCount() == m_clients_reported &&
          m_server.ClientsGone() == m_gone_reported &&
          m_server.TotalBuffers() == m_buffers_reported) ||
@@ -727,9 +889,12 @@ void Compositor::PrintResources()
     fflush(stdout);
 }
 
-int32_t Compositor::Timeout(int64_t now) const
+// Only the frame's wait is rounded down (it may spin for the last millisecond); the others round
+// up, so that nothing else spins.
+int32_t Compositor::Timeout(int64_t now_us) const
 {
-    int32_t timeout = m_clock.TimeoutMs(now);
+    const int64_t now = now_us / 1000;
+    int32_t timeout = m_clock.TimeoutMs(now_us);
     const auto earlier = [&timeout, now](int64_t deadline)
     {
         if (deadline < 0)
@@ -776,23 +941,28 @@ int Compositor::Run()
         fflush(stdout);
         PrintResources();
     }
+    if (m_options.stats)
+    {
+        m_stats = std::make_unique<FeatherOS::Desktop::FrameStats>(StatsCapacity);
+    }
     StartClients();
     std::vector<SocketTransport::Entry> clients;
     std::vector<pollfd> descriptors;
     while (!m_quit && !m_failed && Terminated == 0)
     {
-        const int64_t now = NowMilliseconds();
+        const int64_t now_us = NowMicroseconds();
+        const int64_t now = now_us / 1000;
         if (!m_children.empty())
         {
             ReapClients();
         }
         m_log_retry = -1;
-        int32_t timeout = Timeout(now);
+        int32_t timeout = Timeout(now_us);
         if (timeout != 0)
         {
             ReportIdle(now);
             ReportResources(now);
-            timeout = Timeout(now);
+            timeout = Timeout(now_us);
         }
         // POLLOUT only for a client with something queued, or poll would return at once for every
         // writable socket.
@@ -807,7 +977,8 @@ int Compositor::Run()
             const short wanted = m_server.QueuedBytes(client.id) > 0 ? POLLIN | POLLOUT : POLLIN;
             descriptors.push_back({client.descriptor, wanted, 0});
         }
-        if (poll(descriptors.data(), descriptors.size(), timeout) < 0)
+        const int ready = poll(descriptors.data(), descriptors.size(), timeout);
+        if (ready < 0)
         {
             if (errno == EINTR)
             {
@@ -815,6 +986,11 @@ int Compositor::Run()
             }
             printf("compositor: poll: %s\n", strerror(errno));
             return 1;
+        }
+        if (m_stats)
+        {
+            m_woke_us = NowMicroseconds();
+            m_timed_out = ready == 0;
         }
         constexpr int lost = POLLERR | POLLHUP | POLLNVAL;
         if ((descriptors[0].revents & lost) != 0)
@@ -856,7 +1032,7 @@ int Compositor::Run()
         Feed(after);
         if (!m_quit && m_output.Shown() && m_clock.Due(after))
         {
-            Frame();
+            Frame(after);
         }
         m_server.Flush();
         Settle();

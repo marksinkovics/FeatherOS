@@ -154,6 +154,7 @@ set(SRC
     ${SRCROOT}/filesystem/path_walk.cpp
     ${SRCROOT}/storage/cache_sizing.cpp
     ${SRCROOT}/storage/controllers.cpp
+    ${SRCROOT}/storage/completion_deadline.cpp
     ${SRCROOT}/storage/core_block_device.cpp
     ${SRCROOT}/storage/disk.cpp
     ${SRCROOT}/storage/page_cache.cpp

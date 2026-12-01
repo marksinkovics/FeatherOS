@@ -43,6 +43,7 @@ _usage() {
     printf 'SCREEN_SIZE_TEST=ON boots at 1920x1080 on both architectures unless SCREEN is set.\n'
     printf 'SCREEN_GRANTED=WxH (tests only) is the size the guest is expected to have when SCREEN is refused.\n'
     printf 'COMPOSITOR_TEST=ON runs the compositor with a USB tablet and compares the screen with guirender desktop (needs ./build.sh unit-test first).\n'
+    printf 'COMPOSITOR_STATS_TEST=ON drags a window 200 steps with compositor --stats, checks the picture and prints the timing lines; BUILD_TYPE and SCREEN choose the build (needs ./build.sh unit-test first).\n'
     printf 'COMPOSITOR_HOSTILE_TEST=ON runs the compositor against misbehaving clients (wintest --crash, --flood, ...) and checks its picture and resources (needs ./build.sh unit-test first).\n'
     printf 'SPLASH_TEST=ON boots the splash with the kernel hook SPLASH_PART names (frames, the default: the boot holds each of\n'
     printf 'its pictures for a screendump, then ends in the console) and compares the screen with guirender boot (needs ./build.sh unit-test first).\n'
@@ -764,6 +765,9 @@ smoke_test() {
     fi
     if _is_on "${COMPOSITOR_TEST:-OFF}"; then
         smoke_args+=(--expect-compositor)
+    fi
+    if _is_on "${COMPOSITOR_STATS_TEST:-OFF}"; then
+        smoke_args+=(--expect-compositor-stats)
     fi
     if _is_on "${COMPOSITOR_HOSTILE_TEST:-OFF}"; then
         smoke_args+=(--expect-compositor-hostile)

@@ -94,6 +94,8 @@ PANIC_REASONS = {
     # Two CPUs panic at once: either may be the one that shows its reason.
     "panic_two": ("Late panic test", "Second panic test"),
 }
+# What two interleaved panic lines still leave whole, nearly always.
+PANIC_PARTS = (b"N/PANIC", b"panic test")
 # The serial byte that makes the late panic hook panic, by part.
 LATE_BYTES = {"panic_modes": 0x11, "panic_two": 0x12}
 # A panic's screen must be there within a second of the serial line, and
@@ -853,16 +855,19 @@ class SplashPanic(SplashScreen):
     def Advance(self):
         if self.finished or self.session is None:
             return
-        marker = (
-            PANIC_MARKER.encode()
+        # Two CPUs writing their reasons at once may interleave, so for two
+        # reasons any part of a panic line counts; the screen is the check.
+        markers = (
+            PANIC_PARTS
             if len(self.reasons) > 1
-            else f"KERN/PANIC: {self.reason}".encode()
+            else (f"KERN/PANIC: {self.reason}".encode(),)
         )
         if self.step in ("boot", "tty2", "present"):
             if self.part not in ("panic", "panic_early"):
                 self.Late()
         if self.step in ("boot", "tty2", "present", "sent"):
-            if marker in self.output:
+            sent = self.step == "sent" or len(self.reasons) == 1
+            if sent and any(m in self.output for m in markers):
                 self.step = "panicked"
         if self.step == "panicked":
             self.OpenOnce()
@@ -885,7 +890,12 @@ class SplashPanic(SplashScreen):
         for line in result.output.splitlines():
             if "KERN/PANICTEST:" in line:
                 self.report = line
-        if not any(reason in result.output for reason in self.reasons):
+        seen = (
+            [part.decode() for part in PANIC_PARTS]
+            if len(self.reasons) > 1
+            else self.reasons
+        )
+        if not any(text in result.output for text in seen):
             return "the panic was not reported on serial"
         return None
 

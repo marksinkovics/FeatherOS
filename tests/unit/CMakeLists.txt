@@ -79,6 +79,7 @@ add_executable(featheros_unit_tests
     kernel/storage/ahci_recovery_tests.cpp
     kernel/storage/ata_identify_tests.cpp
     kernel/storage/controllers_tests.cpp
+    kernel/storage/completion_deadline_tests.cpp
     kernel/storage/disk_tests.cpp
     kernel/storage/model_disk.cpp
     kernel/storage/fake_ahci.cpp
@@ -173,6 +174,7 @@ add_executable(featheros_unit_tests
     user/desktop/client_tests.cpp
     user/desktop/clock_tests.cpp
     user/desktop/cursor_tests.cpp
+    user/desktop/frame_stats_tests.cpp
     user/desktop/log_budget_tests.cpp
     user/desktop/placement_tests.cpp
     user/desktop/scene_tests.cpp
@@ -271,6 +273,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/filesystem/path.cpp"
     "${FEATHEROS_ROOT}/src/kernel/filesystem/path_walk.cpp"
     "${FEATHEROS_ROOT}/src/kernel/storage/cache_sizing.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/storage/completion_deadline.cpp"
     "${FEATHEROS_ROOT}/src/kernel/storage/core_block_device.cpp"
     "${FEATHEROS_ROOT}/src/kernel/storage/disk.cpp"
     "${FEATHEROS_ROOT}/src/kernel/storage/ahci/fis.cpp"
@@ -367,6 +370,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/client/window.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/clock.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/cursor.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/frame_stats.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/log_budget.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/seat.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server.cpp"

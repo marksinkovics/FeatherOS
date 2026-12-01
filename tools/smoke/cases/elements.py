@@ -50,7 +50,8 @@ ACTIVATED = b"elements: activated Primary"
 MENU_RUN = len(THEMES)
 BYSTANDER = ("b", 150, 90)
 BYSTANDER_START = "wintest --title b --size 150x90"
-MENU_START = "elements --still --log --size {size}"
+# The delay puts the bystander first in the cascade: both start at once.
+MENU_START = "elements --still --log --delay 1500 --size {size}"
 MENU_BUTTON = ("button", "Open menu")
 OTHER_BUTTON = ("button", "Delete")
 # What the menu of the gallery measures (design 1.6): its box, and the margin

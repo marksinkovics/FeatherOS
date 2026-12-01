@@ -13,7 +13,7 @@ set(FEATHEROS_PROGRAMS
     ntp:ntp echod:echod script:script stty:stty cppbench:cppbench cxxtest:cxxtest mount:mount
     umount:umount ln:ln readlink:readlink sync:sync fbtest:fbtest fbdemo:fbdemo fbbench:fbbench fontview:fontview
     uicard:uicard lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
-    compositor:desktop/compositor/compositor wintest:wintest elements:elements
+    compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements
 )
 # Programs that define _start themselves instead of linking the C library's, which calls main.
 # The kernel's own tests run test_program and read the raw arguments block; hardening runs
@@ -72,6 +72,7 @@ add_library(featheros_user_support STATIC
     desktop/client/window.cpp
     desktop/compositor/clock.cpp
     desktop/compositor/cursor.cpp
+    desktop/compositor/frame_stats.cpp
     desktop/compositor/log_budget.cpp
     desktop/compositor/output.cpp
     desktop/compositor/seat.cpp

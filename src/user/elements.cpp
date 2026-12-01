@@ -17,9 +17,9 @@ namespace
 namespace D = FeatherOS::Desktop;
 namespace UI = FeatherOS::UI;
 
-constexpr char Usage[] = "usage: elements [--still] [--log] [--bench] [--size WxH]\n";
+constexpr char Usage[] = "usage: elements [--still] [--log] [--bench] [--size WxH] [--delay MS]\n";
 constexpr char Help[] =
-    "usage: elements [--still] [--log] [--bench] [--size WxH]\n"
+    "usage: elements [--still] [--log] [--bench] [--size WxH] [--delay MS]\n"
     "Shows the toolkit's UI Elements in a window of the compositor: the prototype's twelve\n"
     "sections and a thirteenth with a table, an icon grid and a text area. --still holds\n"
     "animations (the caret, the switch, the indeterminate bar) at their end, whatever the\n"
@@ -28,10 +28,10 @@ constexpr char Help[] =
     "'toggled Wi-Fi on', 'selected Week', 'changed Slider 42', 'menu opened', 'chose Rename',\n"
     "'dialog opened', 'dialog chose Replace', 'dialog cancelled', 'alert opened', 'toast shown',\n"
     "'edited Sample text', ...) and one for each control that takes the keyboard focus ('focus\n"
-    "Button Show dialog'). --size gives the window's size. A right press on the page, Shift+F10\n"
-    "and the Menu key open a menu. --bench prints the time of every frame ('frame N us A px') for\n"
-    "2.5 s at rest and while the page scrolls 30 notches down and back, then ends. The window\n"
-    "closing ends the program.\n";
+    "Button Show dialog'). --size gives the window's size, --delay the milliseconds before the\n"
+    "program connects. A right press on the page, Shift+F10 and the Menu key open a menu. --bench\n"
+    "prints the time of every frame ('frame N us A px') for 2.5 s at rest and while the page\n"
+    "scrolls 30 notches down and back, then ends. The window closing ends the program.\n";
 
 constexpr int ConnectTimeoutMs = 2000;
 
@@ -40,6 +40,7 @@ struct Options
     bool still = false;
     bool log = false;
     bool bench = false;
+    uint32_t delay_ms = 0;
     UI::Size size = UI::GalleryWindowSize;
 };
 
@@ -80,6 +81,17 @@ bool ParseOptions(int argc, char** argv, Options* options)
         else if (strcmp(argv[i], "--size") == 0 && i + 1 < argc &&
                  ParseSize(argv[i + 1], &options->size))
         {
+            ++i;
+        }
+        else if (strcmp(argv[i], "--delay") == 0 && i + 1 < argc)
+        {
+            char* end = nullptr;
+            const unsigned long delay = strtoul(argv[i + 1], &end, 10);
+            if (end == argv[i + 1] || *end != '\0' || delay > 60000)
+            {
+                return false;
+            }
+            options->delay_ms = static_cast<uint32_t>(delay);
             ++i;
         }
         else
@@ -138,6 +150,12 @@ int main(int argc, char** argv)
     {
         fputs(Usage, stderr);
         return 1;
+    }
+    if (options.delay_ms != 0)
+    {
+        const timespec delay{static_cast<time_t>(options.delay_ms / 1000),
+                             static_cast<long>(options.delay_ms % 1000) * 1000000};
+        nanosleep(&delay, nullptr);
     }
     D::SocketPeer peer;
     if (!peer.Connect(nullptr, ConnectTimeoutMs))

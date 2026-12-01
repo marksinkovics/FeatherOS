@@ -4,6 +4,8 @@
 
 #include "kernel/klogger.h"
 #include "kernel/memory/page_allocator.h"
+#include "kernel/storage/completion_deadline.h"
+#include "kernel/string/format.h"
 #include "kernel/sync/spinlock.h"
 
 #include <stddef.h>
@@ -23,6 +25,7 @@ constexpr uint32_t VirtioQueueSizeMaximum = 0x034;
 constexpr uint32_t VirtioQueueSize = 0x038;
 constexpr uint32_t VirtioQueueReady = 0x044;
 constexpr uint32_t VirtioQueueNotify = 0x050;
+constexpr uint32_t VirtioInterruptStatus = 0x060;
 constexpr uint32_t VirtioDeviceStatus = 0x070;
 constexpr uint32_t VirtioQueueDescriptorLow = 0x080;
 constexpr uint32_t VirtioQueueAvailableLow = 0x090;
@@ -52,7 +55,8 @@ constexpr uint32_t FeatureFlush = 1U << 9;
 constexpr uint8_t RequestStatusPending = 0xFF;
 // A flush completes only once QEMU has synced the image file, which under host load takes tens of
 // milliseconds or more; a budget of 10^7 polls, about 50 ms under TCG, once ran out during one.
-constexpr uint64_t TimeoutSeconds = 30;
+// The wait is in guest time: a host that did not run the guest restarts it (CompletionDeadline).
+constexpr uint64_t TimeoutSeconds = 120;
 
 struct __attribute__((packed)) Descriptor
 {
@@ -194,17 +198,37 @@ bool SubmitLocked() REQUIRES(device_lock)
     *available_index = available_index_value;
     Registers()[VirtioQueueNotify / 4] = 0;
 
-    const uint64_t start = CounterNow();
-    const uint64_t timeout = TimeoutSeconds * CounterFrequency();
-    while (*used_index != expected_used_index)
-    {
-        if (CounterNow() - start >= timeout)
+    const uint64_t frequency = CounterFrequency();
+    CompletionDeadline deadline(TimeoutSeconds * frequency, frequency, MaximumDeadlineRestarts);
+    const WaitResult result = WaitForCompletion(
+        deadline, CounterNow,
+        [used_index, expected_used_index]() { return *used_index == expected_used_index; },
+        []()
         {
-            failed = true;
-            logger.Error("virtio-blk: the device stopped answering; the disk is not used again");
-            return false;
+            asm volatile("yield" ::: "memory");
+        });
+    if (result == WaitResult::TimedOut)
+    {
+        failed = true;
+        auto* request =
+            reinterpret_cast<volatile BlockRequest*>(queue_virtual_address + RequestOffset);
+        const uint16_t used = *used_index;
+        const uint32_t type = request->type;
+        const uint64_t sector = request->sector;
+        const uint8_t status_byte = *status;
+        const uint32_t interrupt_status = Registers()[VirtioInterruptStatus / 4];
+        char line[224];
+        if (String::FormatTo(line, sizeof(line),
+                             "virtio-blk: timeout: used {} expected {} available {} type {} "
+                             "sector {} status {} interrupt {} largest gap {} ticks, {} restarts",
+                             used, expected_used_index, available_index_value, type, sector,
+                             status_byte, interrupt_status, deadline.LargestGap(),
+                             deadline.Restarts()))
+        {
+            logger.Error(line);
         }
-        asm volatile("yield" ::: "memory");
+        logger.Error("virtio-blk: the device stopped answering; the disk is not used again");
+        return false;
     }
     asm volatile("dmb oshld" ::: "memory");
     return *used_index == expected_used_index && used_elements[used_slot].id == 0 && *status == 0;

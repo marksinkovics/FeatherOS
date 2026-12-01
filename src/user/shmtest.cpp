@@ -122,6 +122,13 @@ int NewObject(uint64_t bytes)
     return object;
 }
 
+uint64_t NowMicroseconds()
+{
+    timespec now = {};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return static_cast<uint64_t>(now.tv_sec) * 1000000 + static_cast<uint64_t>(now.tv_nsec) / 1000;
+}
+
 uint64_t SpawnChild(const char* text)
 {
     const uint64_t child = User::Spawn(text);
@@ -562,16 +569,93 @@ bool ChildFaults(const char* text)
     exit(0);
 }
 
+// The memory lock's hold is not visible from here; the call's whole time is. An object mapping
+// allocates nothing, so its time is nearly the hold. An anonymous one first allocates and zeroes
+// every page, and a size over the page limit is refused.
+void Summarize(uint64_t* values, uint64_t count, uint64_t* median, uint64_t* worst)
+{
+    for (uint64_t i = 1; i < count; ++i)
+    {
+        for (uint64_t j = i; j > 0 && values[j - 1] > values[j]; --j)
+        {
+            const uint64_t swap = values[j];
+            values[j] = values[j - 1];
+            values[j - 1] = swap;
+        }
+    }
+    *median = values[count / 2];
+    *worst = values[count - 1];
+}
+
+void LockHoldOne(uint64_t pages, bool object)
+{
+    constexpr uint64_t Rounds = 5;
+    const uint64_t bytes = pages * PageSize;
+    const char* kind = object ? "object" : "anonymous";
+    const int descriptor = object ? NewObject(bytes) : -1;
+    uint64_t mapped[Rounds] = {};
+    uint64_t unmapped[Rounds] = {};
+    for (uint64_t round = 0; round < Rounds; ++round)
+    {
+        const uint64_t begin = NowMicroseconds();
+        void* memory = object ? MapShared(bytes, PROT_READ | PROT_WRITE, descriptor, 0)
+                              : mmap(nullptr, bytes, PROT_READ | PROT_WRITE,
+                                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        const uint64_t middle = NowMicroseconds();
+        if (memory == MAP_FAILED)
+        {
+            printf("shmtest: lockhold %s %llu pages: refused, errno %d\n", kind,
+                   static_cast<unsigned long long>(pages), errno);
+            if (object)
+            {
+                close(descriptor);
+            }
+            return;
+        }
+        Require(munmap(memory, bytes) == 0, "munmap failed");
+        mapped[round] = middle - begin;
+        unmapped[round] = NowMicroseconds() - middle;
+    }
+    if (object)
+    {
+        close(descriptor);
+    }
+    uint64_t map_median = 0;
+    uint64_t map_worst = 0;
+    uint64_t unmap_median = 0;
+    uint64_t unmap_worst = 0;
+    Summarize(mapped, Rounds, &map_median, &map_worst);
+    Summarize(unmapped, Rounds, &unmap_median, &unmap_worst);
+    printf("shmtest: lockhold %s %llu pages: mmap median %llu max %llu us, munmap median %llu max "
+           "%llu us\n",
+           kind, static_cast<unsigned long long>(pages),
+           static_cast<unsigned long long>(map_median), static_cast<unsigned long long>(map_worst),
+           static_cast<unsigned long long>(unmap_median),
+           static_cast<unsigned long long>(unmap_worst));
+}
+
+void LockHold()
+{
+    LockHoldOne(8192, false);
+    LockHoldOne(8192, true);
+    LockHoldOne(16384, false);
+    LockHoldOne(16384, true);
+    puts("shmtest: lockhold ok");
+    exit(0);
+}
+
 } // namespace
 
 constexpr char Help[] =
-    "usage: shmtest errors|share|faults|kill|zombie|cycle\n"
+    "usage: shmtest errors|share|faults|kill|zombie|cycle|lockhold\n"
     "Checks shared memory objects mapped with mmap(MAP_SHARED): errors and copies through shared\n"
     "mappings; share, two processes writing and checking 8 MiB, /proc/<pid>/maps and ObjectPages;\n"
     "faults, a write to a read-only mapping, a touch after munmap and a jump into a mapping;\n"
     "kill, a child killed while it writes or maps; zombie, a child that ends without unmapping;\n"
     "cycle, 100 rounds of create, map in two processes and close, leaving Shared and MemFree as\n"
-    "they were.";
+    "they were; lockhold, the time of mmap and munmap of 8192 and 16384 pages, anonymous and of "
+    "an\n"
+    "object (not part of IPC_TEST).";
 
 int main(int argc, char** argv)
 {
@@ -582,7 +666,7 @@ int main(int argc, char** argv)
     }
     if (argc < 2)
     {
-        puts("usage: shmtest errors|share|faults|kill|zombie|cycle");
+        puts("usage: shmtest errors|share|faults|kill|zombie|cycle|lockhold");
         return 1;
     }
     command = argv[1];
@@ -612,6 +696,10 @@ int main(int argc, char** argv)
     {
         Cycle();
     }
+    if (argc == 2 && strcmp(command, "lockhold") == 0)
+    {
+        LockHold();
+    }
     if (argc == 3 && strcmp(command, "share-child") == 0)
     {
         ShareChild(number(2));
@@ -632,6 +720,6 @@ int main(int argc, char** argv)
     {
         FaultChild(number(2), argv[3]);
     }
-    puts("usage: shmtest errors|share|faults|kill|zombie|cycle");
+    puts("usage: shmtest errors|share|faults|kill|zombie|cycle|lockhold");
     return 1;
 }
