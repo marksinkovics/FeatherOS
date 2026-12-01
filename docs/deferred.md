@@ -200,7 +200,7 @@ Also in `docs/ideas.md`: "TLS 1.3", "HTTP/1.1 client and JSON parser", "Remote s
 | A higher per-process memory limit than 64 MiB | Chosen limit; 4K screens wait for it | – | S to M | `CLAUDE.md` limits; `docs/plans/gui-plan.md` D8 |
 | More than 16 threads per process; larger argument and environment limits | Chosen limits | – | S | `CLAUDE.md` limits |
 | A console end-of-file key (Ctrl+D) | Chosen limit | – | S | `CLAUDE.md` limits |
-| A lock for `KLogger`'s serial and screen output | Follow-on from M8; lines from two CPUs can interleave on screen | – | S | `docs/roadmap.md` 8 (line 100); `CLAUDE.md` limits |
+| A lock for `KLogger`'s serial and screen output | Follow-on from M8; lines from two CPUs can interleave on screen, and split exact-match hook lines in the smoke tests (`75_aarch64_nvme`, 2026-12-01) | – | S | `docs/roadmap.md` 8 (line 100); `CLAUDE.md` limits |
 | A performance audit of the code | After M39 D1 gives measured numbers | M39 D1 | M | owner, 2026-11-29, session |
 
 Also in `docs/ideas.md`: "Scalability" (per-CPU run queues, swapping), "A `cron` service", "Stack traces with symbol names on panic", "GDB stub over serial", "Sampling profiler", "`dmesg`" leftovers, "Develop FeatherOS on FeatherOS".
