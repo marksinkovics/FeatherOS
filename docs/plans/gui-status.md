@@ -79,6 +79,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 `/autopilot parallel docs/plans/m36.md "docs/plans/m39.md A1-B2"`
 
 - **Coordinator:** one session in `FeatherOS-gui`. It owns this file, `feat/gui` and the matrix. At most three tracks (owner, 2026-11-29), one worker each, each in its own worktree; first M36 in `../FeatherOS-shared-memory` (`feat/shared-memory`), M39 in `../FeatherOS-compositor` (`feat/compositor`).
+- **Night matrices (owner, 2026-11-30):** lanes' full matrices run at night, one lane after another at full speed, in a separate worktree at each lane's HEAD; by day a lane runs its unit tests, lint and affected smoke modes without holding the others. A milestone's final matrix before its squash still runs when it is due. Priority until Friday's preview (2026-12-04): M40, then M42's preview steps, then the rights lane.
 - **Matrix:** one at a time across all worktrees. A worker never starts one; it asks, and the coordinator runs it. `tools/matrix.py` also takes a lock shared by all worktrees (`featheros-matrix.lock` in the common git folder): a second run waits and says for whom. A waiting track goes on with work that needs no matrix.
 - **Performance numbers** are taken on an idle host only.
 - **Shared files** (`CLAUDE.md`, `docs/roadmap.md`, this file, `libctest` counts) are edited by the coordinator at the merge where possible, so the tracks do not conflict.
@@ -96,6 +97,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 
 ## Log
 
+- 2026-11-30: the owner: one full matrix per lane a night instead of one per part by day; the Mac stays on every night unless they say otherwise; rights keep running at the lowest priority. The goal for Friday is a preview: move, resize, snap, minimize and workspaces in a booted desktop. M40's A1 part passed its matrix (166 of 166) with libc's word-wise `memcpy` and `-O2` painting in Debug.
 - 2026-11-30: M39 complete (D1, K2a, K3, K4; K2b to K2e after M40) and merged into `feat/gui` after a matrix of 159 of 159. M42 A1a and A1b done on `feat/desktop-shell`; the rights lane `feat/rights` started with S1a-1.
 - 2026-11-30: M38 complete and merged into `feat/gui` after a matrix of 157 of 157 (M41 in it). M42's design revised after an attack review (`M42.md`, `m42.md` on `feat/gui-design`); the rights work planned (`rights.md`, same branch).
 - 2026-11-30: M41 complete (A5c to A6b; the owner: the gallery "looks alright") and merged into `feat/gui` after a matrix of 124 of 124. K3 measured (x86-64 Debug 105 and 116 frames to 195 and 194; AArch64 lower, not explained); M38 A4c done.
