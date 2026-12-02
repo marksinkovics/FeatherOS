@@ -140,7 +140,8 @@ public:
     // `on_cancel`; the focus goes back to what had it. Opening one closes a menu.
     void ShowDialog(std::string title, std::string body, std::vector<DialogButton> buttons,
                     std::function<void()> on_cancel = {});
-    void ShowAlert(std::string title, std::string body, std::vector<DialogButton> buttons);
+    void ShowAlert(std::string title, std::string body, std::vector<DialogButton> buttons,
+                   AlertType type = AlertType::None);
     bool DialogOpen() const;
     size_t DialogsWaiting() const;
     // The open dialog, for tests; null with none.

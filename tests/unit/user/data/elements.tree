@@ -46,6 +46,21 @@ Window "UI Elements" {Enabled,Visible}
         Tab "Sharing" {Enabled,Visible}
         Tab "Details" {Enabled,Visible}
       Label "General pane" {Enabled,Visible}
+    Group "Tab view" {Enabled,Visible}
+      Heading "Tab view" {Enabled,Visible}
+      Separator "" {Enabled,Visible}
+      SegmentedControl "Tab position" ="Top" {Enabled,Visible,Focusable}
+        Button "Top" {Enabled,Visible,Selected}
+        Button "Bottom" {Enabled,Visible}
+        Button "Left" {Enabled,Visible}
+        Button "Right" {Enabled,Visible}
+      Generic "" {Enabled,Visible}
+        TabList "View tabs" ="General" {Enabled,Visible,Focusable}
+          Tab "General" {Enabled,Visible,Selected}
+          Tab "Sharing" {Enabled,Visible}
+          Tab "Details" {Enabled,Visible}
+        TabPanel "General" {Enabled,Visible}
+          Label "General page" {Enabled,Visible}
     Group "List" {Enabled,Visible}
       Heading "List" {Enabled,Visible}
       Separator "" {Enabled,Visible}
@@ -64,6 +79,11 @@ Window "UI Elements" {Enabled,Visible}
       Button "Show dialog" {Enabled,Visible,Focusable}
       Button "Show alert" {Enabled,Visible,Focusable}
       Button "Show notification" {Enabled,Visible,Focusable}
+      SegmentedControl "Alert type" ="Warning" {Enabled,Visible,Focusable}
+        Button "OK" {Enabled,Visible,Clipped}
+        Button "Warning" {Enabled,Visible,Selected,Clipped}
+        Button "Error" {Enabled,Visible,Clipped}
+        Button "Info" {Enabled,Visible,Clipped}
       Badge "OK" {Enabled,Visible}
       Badge "Warning" {Enabled,Visible}
       Badge "Error" {Enabled,Visible}

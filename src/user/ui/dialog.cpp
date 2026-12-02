@@ -22,6 +22,36 @@ int32_t BorderFor(const Theme& theme)
     return theme.family == Family::HighContrast ? ContrastBorderWidth : 1;
 }
 
+GlyphId GlyphOf(AlertType type)
+{
+    switch (type)
+    {
+    case AlertType::Warning:
+        return GlyphId::Bell;
+    case AlertType::Error:
+        return GlyphId::Close;
+    case AlertType::Info:
+        return GlyphId::Info;
+    default:
+        return GlyphId::Check;
+    }
+}
+
+Tone ToneOf(AlertType type)
+{
+    switch (type)
+    {
+    case AlertType::Warning:
+        return Tone::Warn;
+    case AlertType::Error:
+        return Tone::Bad;
+    case AlertType::Info:
+        return Tone::Info;
+    default:
+        return Tone::Ok;
+    }
+}
+
 } // namespace
 
 DialogScrim::DialogScrim() = default;
@@ -39,8 +69,9 @@ bool DialogScrim::StateAffectsPaint() const
 
 DialogBox::DialogBox(std::string_view title, std::string_view body,
                      std::vector<DialogButton> buttons, bool alert,
-                     const std::function<void(size_t)>& activated)
-    : m_title(nullptr), m_body(nullptr), m_alert(alert), m_box{0, 0, 0, 0}, m_motion(Motion::Whole)
+                     const std::function<void(size_t)>& activated, AlertType type)
+    : m_title(nullptr), m_body(nullptr), m_icon(nullptr), m_alert(alert),
+      m_type(alert ? type : AlertType::None), m_box{0, 0, 0, 0}, m_motion(Motion::Whole)
 {
     SetRole(alert ? Role::Alert : Role::Dialog);
     SetLabel(std::string(title));
@@ -68,6 +99,12 @@ DialogBox::DialogBox(std::string_view title, std::string_view body,
         m_buttons.push_back(button.get());
         m_actions.push_back(std::move(buttons[index].action));
         Add(std::move(button));
+    }
+    if (m_type != AlertType::None)
+    {
+        auto icon = std::make_unique<GlyphView>(GlyphOf(m_type), IconSize, ToneOf(m_type));
+        m_icon = icon.get();
+        Add(std::move(icon));
     }
 }
 
@@ -108,6 +145,16 @@ bool DialogBox::IsAlert() const
     return m_alert;
 }
 
+AlertType DialogBox::Type() const
+{
+    return m_type;
+}
+
+GlyphView* DialogBox::Icon() const
+{
+    return m_icon;
+}
+
 void DialogBox::SetOnCancel(std::function<void()> callback)
 {
     m_on_cancel = std::move(callback);
@@ -135,9 +182,11 @@ void DialogBox::Arrange(const Rectangle& bounds)
     const int32_t inset = 1 + Padding;
     const int32_t box_width = std::min(Width, std::max(0, bounds.width - 2 * EdgeMargin));
     const int32_t content = std::max(0, box_width - 2 * inset);
+    const int32_t indent = m_icon != nullptr ? IconSize + Gap : 0;
+    const int32_t text_width = std::max(0, content - indent);
 
-    const Size title = m_title->Measure(content);
-    const Size body = m_body->Visible() ? m_body->Measure(content) : Size{0, 0};
+    const Size title = m_title->Measure(text_width);
+    const Size body = m_body->Visible() ? m_body->Measure(text_width) : Size{0, 0};
 
     struct Row
     {
@@ -181,12 +230,16 @@ void DialogBox::Arrange(const Rectangle& bounds)
 
     const int32_t left = m_box.x + inset;
     int32_t y = m_box.y + inset;
-    m_title->Arrange({left, y, content, title.height});
+    if (m_icon != nullptr)
+    {
+        m_icon->Arrange({left, y, IconSize, IconSize});
+    }
+    m_title->Arrange({left + indent, y, text_width, title.height});
     y += title.height;
     if (m_body->Visible())
     {
         y += Gap;
-        m_body->Arrange({left, y, content, body.height});
+        m_body->Arrange({left + indent, y, text_width, body.height});
         y += body.height;
     }
     y += Gap + ActionsExtra;
@@ -282,10 +335,10 @@ DialogQueue::DialogQueue(Window& window)
 }
 
 void DialogQueue::Show(std::string title, std::string body, std::vector<DialogButton> buttons,
-                       bool alert, std::function<void()> on_cancel)
+                       bool alert, std::function<void()> on_cancel, AlertType type)
 {
-    Request request{std::move(title), std::move(body), std::move(buttons), alert,
-                    std::move(on_cancel)};
+    Request request{
+        std::move(title), std::move(body), std::move(buttons), alert, std::move(on_cancel), type};
     if (m_box != nullptr || m_closing || m_timer || !m_waiting.empty())
     {
         m_waiting.push_back(std::move(request));
@@ -313,8 +366,9 @@ void DialogQueue::OpenNow(Request request)
 {
     m_window.CloseMenu();
     m_scrim = static_cast<DialogScrim*>(&m_window.AddLayer(std::make_unique<DialogScrim>(), {}));
-    auto box = std::make_unique<DialogBox>(request.title, request.body, std::move(request.buttons),
-                                           request.alert, [this](size_t index) { Chosen(index); });
+    auto box = std::make_unique<DialogBox>(
+        request.title, request.body, std::move(request.buttons), request.alert,
+        [this](size_t index) { Chosen(index); }, request.type);
     if (!request.alert)
     {
         box->SetOnCancel([this, cancelled = std::move(request.on_cancel)] { Finish(cancelled); });

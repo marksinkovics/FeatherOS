@@ -150,10 +150,11 @@ void Window::ShowDialog(std::string title, std::string body, std::vector<DialogB
                     std::move(on_cancel));
 }
 
-void Window::ShowAlert(std::string title, std::string body, std::vector<DialogButton> buttons)
+void Window::ShowAlert(std::string title, std::string body, std::vector<DialogButton> buttons,
+                       AlertType type)
 {
     DismissTooltip();
-    m_dialogs->Show(std::move(title), std::move(body), std::move(buttons), true, {});
+    m_dialogs->Show(std::move(title), std::move(body), std::move(buttons), true, {}, type);
 }
 
 bool Window::DialogOpen() const

@@ -138,6 +138,7 @@ add_library(featheros_user_support STATIC
     ui/controls/simple.cpp
     ui/controls/slider.cpp
     ui/controls/table_view.cpp
+    ui/controls/tab_view.cpp
     ui/controls/tabs.cpp
     ui/controls/text_area.cpp
     ui/controls/text_field.cpp

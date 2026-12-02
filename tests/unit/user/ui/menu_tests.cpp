@@ -1127,8 +1127,8 @@ TEST_CASE("ui gallery: the menu button opens the menu by key, a right press open
     driver.KeyFocus(true);
     driver.Settle();
 
-    // The 17th Tab stop is the menu button.
-    for (int tab = 0; tab < 17; ++tab)
+    // The 19th Tab stop is the menu button.
+    for (int tab = 0; tab < 19; ++tab)
     {
         driver.Tap(KeyTab);
     }

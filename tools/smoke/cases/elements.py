@@ -69,8 +69,8 @@ UNWANTED = b"elements: activated Delete"
 # The Tab stops of the page before the menu button and the dialog button
 # (ui gallery's Stops(), which a unit test walks); the run waits for the focus
 # line of the stop it wants, so a count that drifted fails there.
-TABS_TO_MENU = 17
-TABS_TO_DIALOG = 19
+TABS_TO_MENU = 19
+TABS_TO_DIALOG = 21
 FOCUS_MENU = b"elements: focus Button Open menu"
 FOCUS_DIALOG = b"elements: focus Button Show dialog"
 # The keys the run types, as Linux codes, which guirender --keys takes.
@@ -137,6 +137,8 @@ WALK_STOPS = (
     ("SegmentedControl Range", (("right", "selected Week"),)),
     ("Slider Sample slider", (("right", "changed Slider 63"),)),
     ("TabList Sample tabs", (("right", "selected tab Sharing"),)),
+    ("SegmentedControl Tab position", (("right", "tab position 1"),)),
+    ("TabList View tabs", (("right", "selected page Sharing"),)),
     ("List Sample list", (("down", "selected system"),)),
     ("Button Open menu", (("ret", "menu opened"), ("esc", ""))),
     ("Button Hover for tip", (("spc", ""),)),
@@ -149,13 +151,14 @@ WALK_STOPS = (
         (("ret", "alert opened"), ("ret", "alert chose OK")),
     ),
     ("Button Show notification", ()),
+    ("SegmentedControl Alert type", (("right", "selected Error"),)),
     ("ScrollView Scroll bar sample", (("down", ""),)),
     ("Table Sample table", (("down", "selected wickdeep"),)),
     ("IconGrid Sample icons", (("right", "selected Files"),)),
     ("TextArea Sample text", (("x", "edited Sample text"),)),
 )
 WALK_TOAST = "Button Show notification"
-WALK_BACK = 4
+WALK_BACK = 5
 # Where the press that closes a menu lands on the bystander: inside its strip,
 # clear of the window that covers the rest.
 BYSTANDER_PRESS = (6, 6)
@@ -204,7 +207,7 @@ class Elements(ScreenCase, Case):
     4.5 s are over (`guirender --advance`).
 
     A fifth run (T24) walks the page with the Tab key: the focus line of each
-    of the 25 stops is printed in order and the key that works the control
+    of the 28 stops is printed in order and the key that works the control
     (Space, Enter, an arrow, a letter) prints its line (WALK_STOPS), the
     notification's button last."""
 
@@ -256,7 +259,7 @@ class Elements(ScreenCase, Case):
             "composes, and neither press reached what it was on; a dialog "
             "opened and closed by key with the focus back on its button, "
             "and a toast that came and left, were each guirender's picture; "
-            "and a Tab walk of the 25 stops printed each focus line and, "
+            "and a Tab walk of the 28 stops printed each focus line and, "
             "for each control, the line of its key"
         )
 

@@ -11,6 +11,7 @@
 #include "controls/simple.h"
 #include "controls/slider.h"
 #include "controls/table_view.h"
+#include "controls/tab_view.h"
 #include "controls/tabs.h"
 #include "controls/text_area.h"
 #include "controls/text_field.h"
@@ -444,6 +445,40 @@ std::unique_ptr<Section> TabsSection(const Log& log)
     return section;
 }
 
+std::unique_ptr<Section> TabViewSection(const Log& log)
+{
+    auto section = std::make_unique<Section>("Tab view");
+    auto position = std::make_unique<SegmentedControl>();
+    position->SetLabel("Tab position");
+    for (const char* name : {"Top", "Bottom", "Left", "Right"})
+    {
+        position->AddItem(name);
+    }
+    position->SetSelected(0);
+    position->SetLayout(StartAligned());
+    auto view = std::make_unique<TabView>();
+    view->Bar().SetLabel("View tabs");
+    for (const char* name : {"General", "Sharing", "Details"})
+    {
+        view->AddTab(name, std::make_unique<Label>(std::string(name) + " page", TypeRole::Body,
+                                                   Tone::Muted));
+    }
+    TabView* shown = view.get();
+    view->SetOnChanged([shown, log](size_t index)
+                       { Say(log, "selected page " + shown->Bar().TabText(index)); });
+    position->SetOnChanged(
+        [shown, log](size_t index)
+        {
+            constexpr TabPosition Positions[] = {TabPosition::Top, TabPosition::Bottom,
+                                                 TabPosition::Left, TabPosition::Right};
+            shown->SetPosition(Positions[std::min<size_t>(index, 3)]);
+            Say(log, "tab position " + std::to_string(index));
+        });
+    section->Add(std::move(position));
+    section->Add(std::move(view));
+    return section;
+}
+
 std::unique_ptr<Section> ListSection(Window& window, const Log& log)
 {
     auto section = std::make_unique<Section>("List");
@@ -500,13 +535,27 @@ std::unique_ptr<Section> DialogsSection(Window& window, const Log& log)
             Say(log, "dialog opened");
         });
     buttons->Add(std::move(dialog));
+    auto kinds = std::make_unique<SegmentedControl>();
+    kinds->SetLabel("Alert type");
+    for (const char* name : {"OK", "Warning", "Error", "Info"})
+    {
+        kinds->AddItem(name);
+    }
+    kinds->SetSelected(1);
+    kinds->SetLayout(StartAligned());
+    SegmentedControl* kind = kinds.get();
+    kinds->SetOnChanged([kind, log](size_t index)
+                        { Say(log, "selected " + kind->ItemText(index)); });
     auto alert = std::make_unique<PushButton>("Show alert");
     alert->SetOnActivated(
-        [owner, log]
+        [owner, log, kind]
         {
+            constexpr AlertType Types[] = {AlertType::Ok, AlertType::Warning, AlertType::Error,
+                                           AlertType::Info};
             owner->ShowAlert("The disk is almost full",
                              "Only 3% is left. Move files to the Trash or to another disk.",
-                             {{"OK", ButtonKind::Primary, [log] { Say(log, "alert chose OK"); }}});
+                             {{"OK", ButtonKind::Primary, [log] { Say(log, "alert chose OK"); }}},
+                             Types[std::min<size_t>(kind->Selected(), 3)]);
             Say(log, "alert opened");
         });
     buttons->Add(std::move(alert));
@@ -519,6 +568,7 @@ std::unique_ptr<Section> DialogsSection(Window& window, const Log& log)
         });
     buttons->Add(std::move(toast));
     section->Add(std::move(buttons));
+    section->Add(std::move(kinds));
     auto badges = MakeFlow();
     badges->Add(std::make_unique<Badge>("OK", Tone::Ok));
     badges->Add(std::make_unique<Badge>("Warning", Tone::Warn));
@@ -699,6 +749,7 @@ void BuildGallery(Window& window, const GalleryOptions& options)
     page->Add(SwitchesSection(log));
     page->Add(SlidersSection(log));
     page->Add(TabsSection(log));
+    page->Add(TabViewSection(log));
     page->Add(ListSection(window, log));
     page->Add(MenuSection(window, log));
     page->Add(DialogsSection(window, log));

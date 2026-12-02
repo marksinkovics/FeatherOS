@@ -197,6 +197,7 @@ add_executable(featheros_unit_tests
     user/ui/paint_tests.cpp
     user/ui/scroll_tests.cpp
     user/ui/semantic_tests.cpp
+    user/ui/tab_view_tests.cpp
     user/ui/table_tests.cpp
     user/ui/text_area_tests.cpp
     user/ui/text_buffer_tests.cpp
@@ -430,6 +431,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/ui/controls/simple.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/slider.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/table_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/tab_view.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/tabs.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/text_area.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/text_field.cpp"
@@ -638,6 +640,7 @@ add_executable(guirender
     "${FEATHEROS_ROOT}/src/user/ui/controls/simple.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/slider.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/table_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/tab_view.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/tabs.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/text_area.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/text_field.cpp"

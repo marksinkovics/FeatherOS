@@ -120,12 +120,15 @@ const std::vector<Stop>& Stops()
         {UI::Role::SegmentedControl, "Range", {KeyRight}, "selected Week"},
         {UI::Role::Slider, "Sample slider", {KeyRight}, "changed Slider 63"},
         {UI::Role::TabList, "Sample tabs", {KeyRight}, "selected tab Sharing"},
+        {UI::Role::SegmentedControl, "Tab position", {KeyRight}, "tab position 1"},
+        {UI::Role::TabList, "View tabs", {KeyRight}, "selected page Sharing"},
         {UI::Role::List, "Sample list", {KeyDown}, "selected system"},
         {UI::Role::Button, "Open menu", {KeyEnter}, "menu opened"},
         {UI::Role::Button, "Hover for tip", {KeySpace}, ""},
         {UI::Role::Button, "Show dialog", {KeyEnter}, "dialog opened"},
         {UI::Role::Button, "Show alert", {KeyEnter}, "alert opened"},
         {UI::Role::Button, "Show notification", {}, ""},
+        {UI::Role::SegmentedControl, "Alert type", {KeyRight}, "selected Error"},
         {UI::Role::ScrollView, "Scroll bar sample", {KeyDown}, ""},
         {UI::Role::Table, "Sample table", {KeyDown}, "selected wickdeep"},
         {UI::Role::IconGrid, "Sample icons", {KeyRight}, "selected Files"},
@@ -173,6 +176,7 @@ TEST_CASE("ui gallery: the window has a role and a name, and its sections come i
                                                "Switches and segments",
                                                "Sliders and progress",
                                                "Tabs",
+                                               "Tab view",
                                                "List",
                                                "Menu and tooltip",
                                                "Dialogs and notifications",
@@ -281,7 +285,7 @@ TEST_CASE("ui gallery: each control is operated by key and says what it did (T24
     gallery.driver.Type("x");
     CHECK(gallery.lines.back() == "edited Sample text");
     // The notification button last: a toast is a layer with a close button that Tab reaches.
-    for (int back = 0; back < 4; ++back)
+    for (int back = 0; back < 5; ++back)
     {
         gallery.driver.Tap(KeyTab, Shift);
     }
@@ -432,8 +436,8 @@ TEST_CASE("ui gallery: a text field has no menu of its own yet, so the page's op
 namespace
 {
 
-constexpr uint32_t GalleryPins[UI::ThemeCount] = {0xa22e7010, 0x3428b98b, 0x385d7fe1, 0x85c851a7,
-                                                  0x7015569,  0x6541b4f6, 0xc22cd1c6, 0xda4bc212};
+constexpr uint32_t GalleryPins[UI::ThemeCount] = {0x2ad6c7bc, 0xa3758dfe, 0xbb75ebf7, 0xbb194647,
+                                                  0xb22ff172, 0x7db11d20, 0xf0976fa3, 0x40d7025};
 
 } // namespace
 

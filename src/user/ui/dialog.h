@@ -4,6 +4,7 @@
 #include "animation.h"
 #include "controls/button.h"
 #include "controls/label.h"
+#include "controls/simple.h"
 #include "widget.h"
 
 #include <stddef.h>
@@ -19,6 +20,17 @@ namespace FeatherOS::UI
 {
 
 class Window;
+
+// An alert's look: a glyph in the tone of the matching Badge, at the left of the title and body.
+// None draws no glyph.
+enum class AlertType : uint8_t
+{
+    None,
+    Ok,
+    Warning,
+    Error,
+    Info,
+};
 
 struct DialogButton
 {
@@ -60,11 +72,13 @@ public:
     static constexpr int32_t ButtonGap = 6;
     static constexpr uint32_t OpenMs = 120;
     static constexpr int32_t RisePixels = 6;
+    static constexpr int32_t IconSize = 20;
 
     // `buttons` is never empty (an empty list becomes an "OK"); an alert's first button is
     // primary whatever its kind. `activated` is called with the button's index.
     DialogBox(std::string_view title, std::string_view body, std::vector<DialogButton> buttons,
-              bool alert, const std::function<void(size_t)>& activated);
+              bool alert, const std::function<void(size_t)>& activated,
+              AlertType type = AlertType::None);
 
     const std::string& Title() const;
     size_t ButtonCount() const;
@@ -75,6 +89,9 @@ public:
     // first.
     PushButton& DefaultButton() const;
     bool IsAlert() const;
+    AlertType Type() const;
+    // The glyph of a typed alert, null for none.
+    GlyphView* Icon() const;
     void SetOnCancel(std::function<void()> callback);
 
     // The box in the layer's coordinates, as of the last layout.
@@ -99,9 +116,11 @@ private:
 
     UI::Label* m_title;
     UI::Label* m_body;
+    GlyphView* m_icon;
     std::vector<PushButton*> m_buttons;
     std::vector<std::function<void()>> m_actions;
     bool m_alert;
+    AlertType m_type;
     std::function<void()> m_on_cancel;
     Rectangle m_box;
     Motion m_motion;
@@ -122,7 +141,7 @@ public:
     DialogQueue& operator=(const DialogQueue&) = delete;
 
     void Show(std::string title, std::string body, std::vector<DialogButton> buttons, bool alert,
-              std::function<void()> on_cancel);
+              std::function<void()> on_cancel, AlertType type = AlertType::None);
     bool Open() const;
     size_t Waiting() const;
     // The open dialog's box, null with none.
@@ -136,6 +155,7 @@ private:
         std::vector<DialogButton> buttons;
         bool alert;
         std::function<void()> on_cancel;
+        AlertType type;
     };
 
     void OpenNow(Request request);

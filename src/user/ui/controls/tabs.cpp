@@ -21,7 +21,9 @@ constexpr uint16_t KeyDown = 108;
 
 } // namespace
 
-TabBar::TabBar() : m_selected(SIZE_MAX), m_pressed(SIZE_MAX), m_pointer_x(0), m_pointer_in(false)
+TabBar::TabBar()
+    : m_selected(SIZE_MAX), m_pressed(SIZE_MAX), m_pointer(0), m_position(TabPosition::Top),
+      m_pointer_in(false)
 {
     SetRole(Role::TabList);
 }
@@ -72,13 +74,46 @@ void TabBar::SetOnChanged(std::function<void(size_t)> callback)
     m_on_changed = std::move(callback);
 }
 
+TabPosition TabBar::Position() const
+{
+    return m_position;
+}
+
+void TabBar::SetPosition(TabPosition position)
+{
+    if (position != m_position)
+    {
+        m_position = position;
+        m_pointer_in = false;
+        m_pressed = SIZE_MAX;
+        Invalidate();
+        InvalidateLayout();
+    }
+}
+
+bool TabBar::Vertical() const
+{
+    return m_position == TabPosition::Left || m_position == TabPosition::Right;
+}
+
+int32_t TabBar::TabHeight() const
+{
+    return FontSetOf(TextStyle(TypeRole::Body)).LineHeight() + 2 * PaddingY;
+}
+
+int32_t TabBar::Along(Point point) const
+{
+    return Vertical() ? point.y : point.x;
+}
+
 std::vector<int64_t> TabBar::Edges() const
 {
     const Text::Style style = TextStyle(TypeRole::Body);
     std::vector<int64_t> edges{0};
     for (const std::string& tab : m_tabs)
     {
-        edges.push_back(edges.back() + 2 * PaddingX + m_cache.Width(tab, style) + TabGap);
+        edges.push_back(edges.back() + TabGap +
+                        (Vertical() ? TabHeight() : 2 * PaddingX + m_cache.Width(tab, style)));
     }
     return edges;
 }
@@ -164,8 +199,12 @@ Rectangle TabBar::TabRectangle(size_t index) const
         return {0, 0, 0, 0};
     }
     const std::vector<int64_t> edges = Edges();
-    return {Saturate(edges[index]), 0, Saturate(edges[index + 1] - TabGap - edges[index]),
-            Bounds().height};
+    const int32_t length = Saturate(edges[index + 1] - TabGap - edges[index]);
+    if (Vertical())
+    {
+        return {0, Saturate(edges[index]), Bounds().width, length};
+    }
+    return {Saturate(edges[index]), 0, length, Bounds().height};
 }
 
 size_t TabBar::TabAt(int32_t x) const
@@ -185,9 +224,21 @@ Size TabBar::Measure(int32_t available_width)
 {
     const std::vector<int64_t> edges = Edges();
     const int64_t natural = m_tabs.empty() ? 0 : edges.back() - TabGap;
+    if (Vertical())
+    {
+        const Text::Style style = TextStyle(TypeRole::Body);
+        int32_t widest = 0;
+        for (const std::string& tab : m_tabs)
+        {
+            widest = std::max(widest, m_cache.Width(tab, style));
+        }
+        const int32_t width = Saturate(int64_t{2} * PaddingX + widest + UnderlineHeight);
+        return {available_width == Unbounded ? width : std::min(width, available_width),
+                Saturate(natural)};
+    }
     const int32_t width = Saturate(natural);
     return {available_width == Unbounded ? width : std::min(width, available_width),
-            FontSetOf(TextStyle(TypeRole::Body)).LineHeight() + 2 * PaddingY + UnderlineHeight};
+            TabHeight() + UnderlineHeight};
 }
 
 bool TabBar::Focusable() const
@@ -229,10 +280,10 @@ bool TabBar::OnPointer(const PointerEvent& event)
     case PointerKind::Enter:
     case PointerKind::Move:
     {
-        const size_t before = m_pointer_in ? TabAt(m_pointer_x) : m_tabs.size();
+        const size_t before = m_pointer_in ? TabAt(m_pointer) : m_tabs.size();
         m_pointer_in = true;
-        m_pointer_x = event.position.x;
-        if (TabAt(m_pointer_x) != before)
+        m_pointer = Along(event.position);
+        if (TabAt(m_pointer) != before)
         {
             Invalidate();
         }
@@ -250,7 +301,7 @@ bool TabBar::OnPointer(const PointerEvent& event)
         {
             return false;
         }
-        m_pressed = TabAt(event.position.x);
+        m_pressed = TabAt(Along(event.position));
         return true;
     case PointerKind::Release:
     {
@@ -264,8 +315,9 @@ bool TabBar::OnPointer(const PointerEvent& event)
         {
             return false;
         }
-        if (event.position.y >= 0 && event.position.y < Bounds().height &&
-            TabAt(event.position.x) == pressed)
+        const int32_t across = Vertical() ? event.position.x : event.position.y;
+        const int32_t extent = Vertical() ? Bounds().width : Bounds().height;
+        if (across >= 0 && across < extent && TabAt(Along(event.position)) == pressed)
         {
             Choose(pressed);
         }
@@ -292,10 +344,18 @@ bool TabBar::OnKey(const KeyEvent& event)
     switch (event.code)
     {
     case KeyLeft:
+    case KeyRight:
+        if (Vertical())
+        {
+            return false;
+        }
+        target = event.code == KeyLeft
+                     ? (selected >= count ? count - 1 : (selected + count - 1) % count)
+                     : (selected >= count ? 0 : (selected + 1) % count);
+        break;
     case KeyUp:
         target = selected >= count ? count - 1 : (selected + count - 1) % count;
         break;
-    case KeyRight:
     case KeyDown:
         target = selected >= count ? 0 : (selected + 1) % count;
         break;
@@ -331,22 +391,37 @@ void TabBar::PaintBar(Graphics::Canvas& canvas, const Theme& theme)
 {
     const Rectangle bounds = Bounds();
     const Text::Style style = TextStyle(TypeRole::Body);
-    canvas.FillRectangle({0, bounds.height - 1, bounds.width, 1}, theme.line);
+    const bool top = m_position == TabPosition::Top;
+    const bool bottom = m_position == TabPosition::Bottom;
+    const bool left = m_position == TabPosition::Left;
+    // Where the 1 px line lies, and how far the text sits from the bar's edge on the cross axis.
+    const int32_t line = top ? bounds.height - 1 : left ? bounds.width - 1 : 0;
+    const int32_t mark = top    ? bounds.height - UnderlineHeight
+                         : left ? bounds.width - UnderlineHeight
+                                : 0;
+    const int32_t text_offset = bottom || m_position == TabPosition::Right
+                                    ? UnderlineHeight + (Vertical() ? PaddingX : PaddingY)
+                                    : (Vertical() ? PaddingX : PaddingY);
+    canvas.FillRectangle(Vertical() ? Rectangle{line, 0, 1, bounds.height}
+                                    : Rectangle{0, line, bounds.width, 1},
+                         theme.line);
     const std::vector<int64_t> edges = Edges();
-    const size_t hover = m_pointer_in ? TabAt(m_pointer_x) : m_tabs.size();
+    const size_t hover = m_pointer_in ? TabAt(m_pointer) : m_tabs.size();
     const size_t selected = Selected();
     for (size_t index = 0; index < m_tabs.size(); ++index)
     {
-        const int32_t left = Saturate(edges[index]);
-        const int32_t width = Saturate(edges[index + 1] - TabGap - edges[index]);
+        const int32_t begin = Saturate(edges[index]);
+        const int32_t length = Saturate(edges[index + 1] - TabGap - edges[index]);
         if (index == selected)
         {
-            canvas.FillRectangle({left, bounds.height - UnderlineHeight, width, UnderlineHeight},
+            canvas.FillRectangle(Vertical() ? Rectangle{mark, begin, UnderlineHeight, length}
+                                            : Rectangle{begin, mark, length, UnderlineHeight},
                                  theme.accent);
         }
+        const int32_t x = Vertical() ? text_offset : Saturate(int64_t{begin} + PaddingX);
+        const int32_t y = Vertical() ? Saturate(int64_t{begin} + PaddingY) : text_offset;
         m_cache.Lay(m_tabs[index], style)
-            .Draw(canvas, {Saturate(int64_t{left} + PaddingX), PaddingY},
-                  index == selected || index == hover ? theme.text : theme.muted);
+            .Draw(canvas, {x, y}, index == selected || index == hover ? theme.text : theme.muted);
     }
 }
 
