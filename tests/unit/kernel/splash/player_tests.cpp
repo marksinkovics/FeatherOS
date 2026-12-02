@@ -681,3 +681,27 @@ TEST_CASE("splash player: a shortened stall ends the hold sooner and only then",
     CHECK(player.Advance(500 + 3000 - 1).end == End::None);
     CHECK(player.Advance(500 + 3000).end == End::Stall);
 }
+
+TEST_CASE("splash player: a held owner end is not latched and the stall still comes",
+          "[splash][player]")
+{
+    Player held = Started(0);
+    held.HoldOwnerEnd(true);
+    held.OwnerArrived(10);
+    CHECK(held.Advance(HoldAt + 100).end == End::None);
+    CHECK(held.Advance(HoldAt + 5000).end == End::None);
+    held.OwnerGone(8000);
+    CHECK(held.Advance(8000 + Stall - 1).end == End::None);
+    CHECK(held.Advance(8000 + Stall).end == End::Stall);
+
+    Player open = Started(0);
+    open.HoldOwnerEnd(true);
+    open.OwnerArrived(10);
+    CHECK(open.Advance(HoldAt + 100).end == End::None);
+    open.HoldOwnerEnd(false);
+    CHECK(open.Advance(HoldAt + 200).end == End::Owner);
+
+    Player free = Started(0);
+    free.OwnerArrived(10);
+    CHECK(free.Advance(HoldAt + 100).end == End::Owner);
+}

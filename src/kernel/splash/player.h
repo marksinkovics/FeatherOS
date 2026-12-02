@@ -72,6 +72,11 @@ public:
     Tick Advance(uint64_t now_ms);
     // The end was carried out: back to Off, once; a second call changes nothing.
     void Ended();
+    // Test gate: while held, a present owner does not end the splash.
+    void HoldOwnerEnd(bool hold)
+    {
+        m_hold_owner_end = hold;
+    }
 
     Phase GetPhase() const
     {
@@ -95,6 +100,7 @@ private:
     bool m_switched = false;
     bool m_text = false;
     bool m_owner = false;
+    bool m_hold_owner_end = false;
     // The bar goes to 100%: an owner or the text was wanted, and it stays so.
     bool m_full = false;
     BootPicture::Stage m_stage = BootPicture::Stage::Processors;

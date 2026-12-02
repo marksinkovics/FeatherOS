@@ -206,7 +206,8 @@ Tick Player::Advance(uint64_t now_ms)
         {
             m_end = End::Switch;
         }
-        else if (m_phase == Phase::Holding && m_full && bar == m_track && m_owner)
+        else if (m_phase == Phase::Holding && m_full && bar == m_track && m_owner &&
+                 !m_hold_owner_end)
         {
             m_end = End::Owner;
         }

@@ -431,13 +431,12 @@ Splash::End SplashTickLocked(uint64_t now_ms) REQUIRES(display_lock)
         return Splash::End::None;
     }
     const uint64_t player_ms = SplashClock(now_ms);
-    const Splash::Tick tick = splash_player.Advance(player_ms);
-    Splash::End end = tick.end;
 #if defined(FEATHEROS_KERNEL_TESTS)
-    if (end == Splash::End::Owner && splash_test_gate.load(std::memory_order_relaxed))
-    {
-        end = Splash::End::None;
-    }
+    splash_player.HoldOwnerEnd(splash_test_gate.load(std::memory_order_relaxed));
+#endif
+    const Splash::Tick tick = splash_player.Advance(player_ms);
+    const Splash::End end = tick.end;
+#if defined(FEATHEROS_KERNEL_TESTS)
     if (splash_player.GetPhase() != Splash::Phase::Prepared)
     {
         uint64_t unset = NoTime;
