@@ -4,6 +4,7 @@
 #include "../fade.h"
 #include "../fonts.h"
 #include "../window.h"
+#include "scroll_view.h"
 
 #include <algorithm>
 
@@ -650,8 +651,30 @@ bool TextArea::StateAffectsPaint() const
     return true;
 }
 
+bool TextArea::FramedContent() const
+{
+    return true;
+}
+
+ScrollView* TextArea::Holder() const
+{
+    Widget* holder = Parent();
+    Widget* viewport = holder != nullptr ? holder->Parent() : nullptr;
+    Widget* view = viewport != nullptr ? viewport->Parent() : nullptr;
+    if (view == nullptr || view->GetRole() != Role::ScrollView)
+    {
+        return nullptr;
+    }
+    ScrollView* scroll = static_cast<ScrollView*>(view);
+    return scroll->Content() == this ? scroll : nullptr;
+}
+
 void TextArea::OnFocus(bool focused)
 {
+    if (ScrollView* holder = Holder())
+    {
+        holder->Invalidate();
+    }
     if (focused)
     {
         RestartBlink();
@@ -1077,12 +1100,16 @@ void TextArea::PaintArea(Graphics::Canvas& canvas, const Theme& theme)
     const bool focused = Focused();
     const std::string& text = m_buffer.DisplayString();
     const int32_t left = TextInsetX();
+    const ScrollView* holder = Holder();
 
-    canvas.FillRoundedRectangle(box, RadiusSmall, theme.sunken);
+    if (holder == nullptr)
+    {
+        canvas.FillRoundedRectangle(box, RadiusSmall, theme.sunken);
+    }
 
     if (canvas.Save())
     {
-        canvas.ClipTo(Inset(box, border));
+        canvas.ClipTo(Inset(holder != nullptr ? holder->ViewportRectangle() : box, border));
         if (text.empty())
         {
             if (!m_placeholder.empty())
@@ -1145,6 +1172,10 @@ void TextArea::PaintArea(Graphics::Canvas& canvas, const Theme& theme)
         canvas.Restore();
     }
 
+    if (holder != nullptr)
+    {
+        return;
+    }
     canvas.StrokeRoundedRectangle(box, RadiusSmall, border, focused ? theme.accent : theme.line);
     if (focused)
     {

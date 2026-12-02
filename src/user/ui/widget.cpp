@@ -300,6 +300,11 @@ int32_t Widget::FocusRadius() const
     return RadiusSmall;
 }
 
+bool Widget::FramedContent() const
+{
+    return false;
+}
+
 bool Widget::StateAffectsPaint() const
 {
     return true;

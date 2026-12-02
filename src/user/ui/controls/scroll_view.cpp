@@ -39,6 +39,68 @@ public:
     }
 };
 
+int32_t FrameBorder(const Theme& theme)
+{
+    return theme.family == Family::HighContrast ? ContrastBorderWidth : 1;
+}
+
+void PaintFrame(Graphics::Canvas& canvas, const Theme& theme, const Rectangle& box, bool focused)
+{
+    const int32_t border = FrameBorder(theme);
+    canvas.StrokeRoundedRectangle(box, RadiusSmall, border, focused ? theme.accent : theme.line);
+    if (focused)
+    {
+        canvas.StrokeRoundedRectangle({box.x + border, box.y + border,
+                                       std::max(0, box.width - 2 * border),
+                                       std::max(0, box.height - 2 * border)},
+                                      std::max(0, RadiusSmall - border), 1, theme.accent);
+    }
+}
+
+// Drawn over the viewport and the bars so that scrolled content never covers it; a pointer goes
+// through it.
+class Frame : public Widget
+{
+public:
+    explicit Frame(const ScrollView& owner) : m_owner(owner) {}
+
+    Rectangle HitBounds() const override
+    {
+        return {0, 0, 0, 0};
+    }
+
+    bool StateAffectsPaint() const override
+    {
+        return false;
+    }
+
+    bool SemanticTransparent() const override
+    {
+        return true;
+    }
+
+    void Paint(Graphics::Canvas& canvas, const PaintContext& context) override
+    {
+        if (!m_owner.ContentFramed())
+        {
+            return;
+        }
+        const Rectangle bounds = Bounds();
+        const Rectangle box{0, 0, bounds.width, bounds.height};
+        const bool focused = m_owner.Content()->Focused();
+        if (!Faded(*this))
+        {
+            PaintFrame(canvas, context.theme, box, focused);
+            return;
+        }
+        PaintFaded(canvas, box, DisabledOpacity, [&](Graphics::Canvas& scratch)
+                   { PaintFrame(scratch, context.theme, box, focused); });
+    }
+
+private:
+    const ScrollView& m_owner;
+};
+
 int64_t PageFor(int64_t viewport)
 {
     return std::max<int64_t>(1, viewport * 9 / 10);
@@ -308,14 +370,42 @@ int32_t ScrollView::OffsetFor(int32_t track, int32_t viewport, int32_t content, 
 
 ScrollView::ScrollView()
     : m_viewport(nullptr), m_holder(nullptr), m_vertical_bar(nullptr), m_horizontal_bar(nullptr),
-      m_content(nullptr), m_scroll_x(true), m_scroll_y(true), m_focusable(false), m_preferred{0, 0},
-      m_metrics{false, false, 0, 0, 0, 0}, m_offset_x(0), m_offset_y(0)
+      m_frame(nullptr), m_content(nullptr), m_scroll_x(true), m_scroll_y(true), m_focusable(false),
+      m_preferred{0, 0}, m_metrics{false, false, 0, 0, 0, 0}, m_offset_x(0), m_offset_y(0)
 {
     SetRole(Role::ScrollView);
     m_viewport = &Add(std::make_unique<Passive>());
     m_holder = &m_viewport->Add(std::make_unique<Passive>());
     m_vertical_bar = &Add(std::make_unique<ScrollBar>(*this, true));
     m_horizontal_bar = &Add(std::make_unique<ScrollBar>(*this, false));
+    m_frame = &Add(std::make_unique<Frame>(*this));
+}
+
+bool ScrollView::ContentFramed() const
+{
+    return m_content != nullptr && m_content->Visible() && m_content->FramedContent();
+}
+
+Rectangle ScrollView::ViewportRectangle() const
+{
+    return {m_offset_x, m_offset_y, m_metrics.viewport_width, m_metrics.viewport_height};
+}
+
+void ScrollView::Paint(Graphics::Canvas& canvas, const PaintContext& context)
+{
+    if (!ContentFramed())
+    {
+        return;
+    }
+    const Rectangle bounds = Bounds();
+    const Rectangle box{0, 0, bounds.width, bounds.height};
+    if (!Faded(*this))
+    {
+        canvas.FillRoundedRectangle(box, RadiusSmall, context.theme.sunken);
+        return;
+    }
+    PaintFaded(canvas, box, DisabledOpacity, [&](Graphics::Canvas& scratch)
+               { scratch.FillRoundedRectangle(box, RadiusSmall, context.theme.sunken); });
 }
 
 Widget& ScrollView::SetContent(std::unique_ptr<Widget> content)
@@ -513,6 +603,7 @@ void ScrollView::Arrange(const Rectangle& bounds)
                                                    : Rectangle{0, 0, 0, 0});
     m_vertical_bar->Invalidate();
     m_horizontal_bar->Invalidate();
+    m_frame->Arrange({0, 0, own.width, own.height});
 }
 
 bool ScrollView::Focusable() const

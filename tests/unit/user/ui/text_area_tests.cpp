@@ -1467,11 +1467,55 @@ std::vector<UITest::SheetCell> AreaCells()
     };
 }
 
-constexpr uint32_t AreaPins[UI::ThemeCount] = {0x313429ae, 0xc1c3cf15, 0x45ac9884, 0xe89bbdf0, 0x295bf7a3, 0x431fe07b, 0x9bd418dc, 0x66ff3c08};
+constexpr uint32_t AreaPins[UI::ThemeCount] = {0xb4dc8432, 0xdde46fa2, 0x290a3d78, 0xcaf8e98e, 0xe8808739, 0x3be6f4b5, 0x11f997f1, 0xacabab88};
 
 } // namespace
 
 TEST_CASE("ui text area sheets, in every theme", "[ui]")
 {
     UITest::CheckSheets("text-area", AreaPins, AreaCells(), 2);
+}
+
+TEST_CASE("ui text area in a scroll view: the frame stays on the viewport while the text scrolls",
+          "[ui]")
+{
+    Rig rig(150, 100);
+    std::string text;
+    for (int32_t line = 0; line < 20; ++line)
+    {
+        text += "line " + std::to_string(line) + "\n";
+    }
+    rig.Fill(text);
+    rig.Focus();
+    const UI::Rectangle bounds = rig.view->Bounds();
+    const int32_t x = bounds.x + bounds.width / 2;
+    const uint32_t accent = Rgb(rig.theme.accent);
+    const uint32_t line = Rgb(rig.theme.line);
+
+    const auto expect_frame = [&](uint32_t color)
+    {
+        rig.driver.Settle();
+        CHECK(rig.Pixel(x, bounds.y) == color);
+        CHECK(rig.Pixel(x, bounds.y + bounds.height - 1) == color);
+        CHECK(rig.Pixel(bounds.x, bounds.y + bounds.height / 2) == color);
+        // No row of the frame inside the viewport, in a column that holds no text.
+        for (int32_t y = bounds.y + 2; y < bounds.y + bounds.height - 2; ++y)
+        {
+            CHECK(rig.Pixel(bounds.x + 2 + 1, y) != color);
+        }
+    };
+    expect_frame(accent);
+
+    rig.view->ScrollTo(0, rig.view->ContentSize().height);
+    REQUIRE(rig.view->OffsetY() > 0);
+    expect_frame(accent);
+
+    // A repaint of a small part inside the viewport draws no edge of its own.
+    rig.area->Invalidate({20, rig.view->OffsetY() + 20, 30, 10});
+    expect_frame(accent);
+    rig.ExpectCleanPaint();
+
+    REQUIRE(rig.window.SetFocus(nullptr));
+    expect_frame(line);
+    rig.ExpectCleanPaint();
 }

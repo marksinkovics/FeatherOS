@@ -26,6 +26,10 @@ namespace FeatherOS::UI
 // towards it. Arrow keys (24 px), Page Up and Down, Home and End from the view itself or from a
 // focused descendant that did not take them. Keeping a focused or revealed widget inside the
 // viewport is Widget::Reveal's.
+//
+// Content that is FramedContent() (a text area) gets its sunken field and its border and focus ring
+// from the view: the field fills the whole view, the frame is drawn over the viewport and the bars
+// and does not scroll.
 class ScrollView : public Widget
 {
 public:
@@ -73,12 +77,16 @@ public:
     Size ViewportSize() const;
     bool HorizontalBarShown() const;
     bool VerticalBarShown() const;
+    // The visible part in the content's coordinates.
+    Rectangle ViewportRectangle() const;
+    bool ContentFramed() const;
     // The offset, cut to what the last layout allows; a change damages the viewport.
     void ScrollTo(int32_t x, int32_t y);
     // Returns whether the offset changed.
     bool ScrollBy(int64_t dx, int64_t dy);
 
     Size Measure(int32_t available_width) override;
+    void Paint(Graphics::Canvas& canvas, const PaintContext& context) override;
     void Arrange(const Rectangle& bounds) override;
     bool Focusable() const override;
     int32_t FocusRadius() const override;
@@ -105,6 +113,7 @@ private:
     Widget* m_holder;
     Widget* m_vertical_bar;
     Widget* m_horizontal_bar;
+    Widget* m_frame;
     Widget* m_content;
     bool m_scroll_x;
     bool m_scroll_y;

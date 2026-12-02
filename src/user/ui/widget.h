@@ -123,6 +123,9 @@ public:
     // Whether a change of Hovered, Pressed or Focused changes the widget's own pixels, which the
     // root then repaints. A layout says no.
     virtual bool StateAffectsPaint() const;
+    // Whether, as the content of a ScrollView, the widget leaves its sunken field, border and focus
+    // ring to the view, which keeps them on its viewport while only the content scrolls.
+    virtual bool FramedContent() const;
     // A layer's root says that its picture, focus ring included, is drawn faded to `opacity` and
     // moved by `offset` (a dialog or a toast coming and going); false draws it as it is. The owner
     // invalidates the layer while the answer changes.

@@ -17,6 +17,7 @@
 namespace FeatherOS::UI
 {
 
+class ScrollView;
 class Window;
 
 // Several lines of editable text, wrapped to the width (design 1.6 and 1.7): a TextField's look in
@@ -107,6 +108,7 @@ public:
     bool Focusable() const override;
     bool ShowsFocusRing() const override;
     bool StateAffectsPaint() const override;
+    bool FramedContent() const override;
     bool OnPointer(const PointerEvent& event) override;
     bool OnKey(const KeyEvent& event) override;
     bool OnText(char32_t code_point) override;
@@ -121,6 +123,9 @@ public:
     Point ContextPoint() const override;
 
 private:
+    // The ScrollView around the area, whose viewport carries the frame; null when there is none.
+    ScrollView* Holder() const;
+
     struct Snapshot
     {
         size_t caret;
