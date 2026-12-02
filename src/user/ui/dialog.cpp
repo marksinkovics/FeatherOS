@@ -27,9 +27,9 @@ GlyphId GlyphOf(AlertType type)
     switch (type)
     {
     case AlertType::Warning:
-        return GlyphId::Bell;
+        return GlyphId::Warning;
     case AlertType::Error:
-        return GlyphId::Close;
+        return GlyphId::Error;
     case AlertType::Info:
         return GlyphId::Info;
     default:

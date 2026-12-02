@@ -76,7 +76,7 @@ TEST_CASE("GlyphId names its drawing", "[art]")
                       "glyph.close") == 0);
     CHECK(std::strcmp(UI::GlyphDrawingNames[static_cast<uint32_t>(GlyphId::Folder)],
                       "glyph.folder") == 0);
-    CHECK(std::strcmp(UI::GlyphDrawingNames[UI::GlyphCount - 1], "glyph.arrow") == 0);
+    CHECK(std::strcmp(UI::GlyphDrawingNames[UI::GlyphCount - 1], "glyph.error") == 0);
 }
 
 TEST_CASE("the close glyph at 16 px is symmetric about both diagonals", "[art]")

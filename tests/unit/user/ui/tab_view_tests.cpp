@@ -264,8 +264,8 @@ TEST_CASE("ui dialog: an alert's type gives it a glyph in the badge's tone", "[u
     };
     const Case cases[] = {
         {UI::AlertType::Ok, UI::GlyphId::Check, UI::Tone::Ok},
-        {UI::AlertType::Warning, UI::GlyphId::Bell, UI::Tone::Warn},
-        {UI::AlertType::Error, UI::GlyphId::Close, UI::Tone::Bad},
+        {UI::AlertType::Warning, UI::GlyphId::Warning, UI::Tone::Warn},
+        {UI::AlertType::Error, UI::GlyphId::Error, UI::Tone::Bad},
         {UI::AlertType::Info, UI::GlyphId::Info, UI::Tone::Info},
     };
     UITest::UseSystemFonts();
