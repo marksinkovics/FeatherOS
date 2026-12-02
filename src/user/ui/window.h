@@ -177,6 +177,7 @@ private:
     {
         const Widget* layer;
         Widget* returns_to;
+        bool trap;
     };
 
     struct Held

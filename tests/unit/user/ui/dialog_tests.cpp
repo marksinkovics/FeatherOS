@@ -6,6 +6,7 @@
 #include "user/ui/art.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/label.h"
+#include "user/ui/controls/scroll_view.h"
 #include "user/ui/dialog.h"
 #include "user/ui/fonts.h"
 #include "user/ui/gallery.h"
@@ -769,6 +770,97 @@ TEST_CASE("ui toast: the close button, by pointer and by key, sends it away", "[
     rig.driver.Tap(KeyEnter);
     CHECK(rig.window.ToastCount() == 0);
     CHECK(rig.window.Focus() != nullptr);
+}
+
+// The "Show toast" button sits at the bottom of a scrolled page, as in the gallery.
+class ScrolledToastRig
+{
+public:
+    ScrolledToastRig() : host(WindowSize), window(host), driver(host, window)
+    {
+        UITest::UseSystemFonts();
+        LoadTestArt();
+        window.SetTextSource(&UI::KeyToCodePoint);
+        window.SetReduceMotion(true);
+        auto scroll = std::make_unique<UI::ScrollView>();
+        scroll->SetPreferredSize({300, 200});
+        auto column = std::make_unique<UI::Box>(UI::Box::Direction::Column);
+        column->Add(std::make_unique<UI::PushButton>("Top"));
+        for (int32_t row = 0; row < 40; ++row)
+        {
+            column->Add(std::make_unique<UI::Label>("Row " + std::to_string(row)));
+        }
+        auto opener = std::make_unique<UI::PushButton>("Show toast");
+        opener->SetOnActivated([this] { window.ShowToast(UI::GlyphId::Check, "Saved", ""); });
+        button = opener.get();
+        column->Add(std::move(opener));
+        scroll->SetContent(std::move(column));
+        view = scroll.get();
+        window.GetRoot().SetContent(std::move(scroll));
+        driver.Settle();
+        driver.KeyFocus(true);
+        view->ScrollTo(0, 100000);
+        driver.Settle();
+        offset = view->OffsetY();
+    }
+
+    void ShowFromButton()
+    {
+        const UI::Rectangle bounds = button->Bounds();
+        driver.Click(bounds.x + 4, bounds.y + 4 - view->OffsetY());
+        driver.Settle();
+        REQUIRE(window.ToastCount() == 1);
+    }
+
+    UI::OffscreenHost host;
+    UI::Window window;
+    Driver driver;
+    UI::PushButton* button = nullptr;
+    UI::ScrollView* view = nullptr;
+    int32_t offset = 0;
+};
+
+TEST_CASE("ui toast: closing a focused toast keeps the scroll and returns the focus",
+          "[ui][toast]")
+{
+    ScrolledToastRig rig;
+    REQUIRE(rig.offset > 0);
+    rig.ShowFromButton();
+    const UI::Rectangle close = rig.window.ToastAt(0)->CloseButton().Bounds();
+    rig.driver.Click(close.x + 4, close.y + 4);
+    CHECK(rig.window.ToastCount() == 0);
+    rig.driver.Settle();
+    CHECK(rig.view->OffsetY() == rig.offset);
+    CHECK(rig.window.Focus() == rig.button);
+}
+
+TEST_CASE("ui toast: a focused toast leaving by its timer keeps the scroll", "[ui][toast]")
+{
+    ScrolledToastRig rig;
+    rig.ShowFromButton();
+    rig.driver.Tap(KeyTab);
+    REQUIRE(rig.window.Focus() == &rig.window.ToastAt(0)->CloseButton());
+    rig.driver.Advance(4500);
+    rig.driver.Settle();
+    CHECK(rig.window.ToastCount() == 0);
+    CHECK(rig.view->OffsetY() == rig.offset);
+    CHECK(rig.window.Focus() == rig.button);
+}
+
+TEST_CASE("ui toast: a toast leaving while nothing has focus gives focus to nothing",
+          "[ui][toast]")
+{
+    ScrolledToastRig rig;
+    rig.window.SetFocus(nullptr);
+    REQUIRE(rig.window.Focus() == nullptr);
+    rig.window.ShowToast(UI::GlyphId::Check, "Saved", "");
+    rig.driver.Settle();
+    REQUIRE(rig.window.ToastCount() == 1);
+    rig.driver.Advance(4500);
+    rig.driver.Settle();
+    CHECK(rig.window.ToastCount() == 0);
+    CHECK(rig.view->OffsetY() == rig.offset);
+    CHECK(rig.window.Focus() == nullptr);
 }
 
 TEST_CASE("ui toast: the box takes the pointer, the rest of the window does not", "[ui][toast]")

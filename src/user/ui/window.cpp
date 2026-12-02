@@ -370,9 +370,9 @@ Widget& Window::AddLayer(std::unique_ptr<Widget> layer, const LayerOptions& opti
 {
     Widget* returns_to = m_focus;
     Widget& added = m_root.AddLayer(std::move(layer), options);
+    m_returns.push_back({&added, returns_to, options.trap_focus});
     if (options.trap_focus)
     {
-        m_returns.push_back({&added, returns_to});
         Root::Pass pass(m_root);
         m_ring_on = m_keyboard_input;
         ApplyFocus(EligibleFrom(nullptr));
@@ -388,8 +388,11 @@ std::unique_ptr<Widget> Window::RemoveLayer(Widget& layer)
     bool restore = false;
     if (record != m_returns.end())
     {
-        restore = m_focus == nullptr || m_focus->Within(layer);
-        m_prefer = restore ? record->returns_to : nullptr;
+        restore = m_focus == nullptr ? record->trap : m_focus->Within(layer);
+        if (restore || record->trap)
+        {
+            m_prefer = restore ? record->returns_to : nullptr;
+        }
         m_returns.erase(record);
     }
     if (restore && m_focus == nullptr)
