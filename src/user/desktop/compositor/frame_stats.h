@@ -14,6 +14,20 @@ constexpr uint32_t NoInput = UINT32_MAX;
 // "The poll did not time out for this frame": skipped by Summarize(Metric::Timeout).
 constexpr uint32_t NoTimeout = UINT32_MAX;
 
+// What the user was doing while a frame was drawn (design M40 8). A switcher or overview open
+// outranks a grab under it, a grab a running transition.
+enum class Activity : uint8_t
+{
+    None,
+    Drag,
+    Resize,
+    Transition,
+    Switcher,
+    Overview,
+};
+constexpr size_t ActivityCount = 6;
+const char* ActivityName(Activity activity);
+
 struct FrameSample
 {
     uint32_t frame_us;
@@ -24,6 +38,7 @@ struct FrameSample
     uint32_t input_us;
     uint32_t pixels;
     bool slipped;
+    Activity activity = Activity::None;
 };
 
 enum class Metric : uint8_t
@@ -67,6 +82,19 @@ public:
     size_t Stored() const;
     uint64_t Overflow() const;
 
+    // The frames of one activity, and its summary of one metric (the samples stored).
+    uint64_t FramesOf(Activity activity) const;
+    Summary Summarize(Metric metric, Activity activity) const;
+    // The activity with the most frames, None for an empty stretch; the first one on a tie.
+    Activity Busiest() const;
+
+    // Size requests (design M40 8): the microseconds from the policy's wish to the frame that
+    // showed the answer. Fixed room, no allocation; one past ResizeCapacity is counted only.
+    static constexpr size_t ResizeCapacity = 512;
+    void RecordResize(uint32_t microseconds);
+    uint64_t Resizes() const;
+    Summary SummarizeResizes() const;
+
     // Nearest rank: the median is the value at rank ceil(n/2) and p95 at rank ceil(0.95 n) of the
     // sorted values. Allocates; call it after the measurement.
     Summary Summarize(Metric metric) const;
@@ -80,6 +108,9 @@ private:
     bool m_has_due = false;
     int64_t m_last_due = 0;
     uint64_t m_inputs = 0;
+    uint64_t m_by_activity[ActivityCount] = {};
+    uint32_t m_resize_us[ResizeCapacity] = {};
+    uint64_t m_resizes = 0;
 };
 
 } // namespace FeatherOS::Desktop

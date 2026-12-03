@@ -101,6 +101,9 @@ constexpr uint32_t FormatPremultipliedArgb = 2;
 
 constexpr uint32_t StateFocused = 1;
 constexpr uint32_t StateMaximized = 2;
+// The window is in a zone: its size is the compositor's to fix, so a client does not resize
+// itself. A client ignores state bits it does not know.
+constexpr uint32_t StateSnapped = 4;
 
 constexpr uint32_t KeyRelease = 0;
 constexpr uint32_t KeyPress = 1;

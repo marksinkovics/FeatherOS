@@ -72,12 +72,20 @@ add_library(featheros_user_support STATIC
     desktop/client/window.cpp
     desktop/compositor/clock.cpp
     desktop/compositor/cursor.cpp
+    desktop/compositor/decoration.cpp
+    desktop/compositor/desk.cpp
+    desktop/compositor/effects.cpp
+    desktop/compositor/frame_menu.cpp
     desktop/compositor/frame_stats.cpp
     desktop/compositor/log_budget.cpp
     desktop/compositor/output.cpp
+    desktop/compositor/overview_view.cpp
+    desktop/compositor/scene_file.cpp
     desktop/compositor/seat.cpp
     desktop/compositor/server.cpp
     desktop/compositor/stage.cpp
+    desktop/compositor/switcher_view.cpp
+    desktop/compositor/thumbnails.cpp
     desktop/compositor/transport.cpp
     desktop/placement.cpp
     desktop/scene/scene.cpp
@@ -85,6 +93,14 @@ add_library(featheros_user_support STATIC
     desktop/wire/descriptor_slot.cpp
     desktop/wire/encoder.cpp
     desktop/wire/messages.cpp
+    desktop/wm/animation.cpp
+    desktop/wm/geometry.cpp
+    desktop/wm/manager.cpp
+    desktop/wm/menu.cpp
+    desktop/wm/overview.cpp
+    desktop/wm/resize.cpp
+    desktop/wm/shortcuts.cpp
+    desktop/wm/switcher.cpp
     dhcp_lease.cpp
     dhcp_message.cpp
     file_copy.cpp
@@ -174,6 +190,33 @@ target_compile_options(featheros_user_support PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:${FEATHEROS_USER_FLAGS}> $<$<COMPILE_LANGUAGE:C>:${FEATHEROS_USER_C_FLAGS}>)
 target_include_directories(featheros_user_support PRIVATE ${SRCROOT})
 target_link_libraries(featheros_user_support PRIVATE featheros_c)
+
+# The desktop's painting is per pixel: at -O0 a drag frame with decorations takes four to five
+# times its Release time (design M39 section 8, M39 D1 rule), most of it the shadows' blends. These
+# sources compile at -O2 in Debug too; -g and the toolchain's ISA flags stay.
+if (CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(FEATHEROS_DESKTOP_PAINTING_SOURCES
+        desktop/scene/scene.cpp
+        desktop/compositor/decoration.cpp
+        desktop/compositor/effects.cpp
+        desktop/compositor/frame_menu.cpp
+        desktop/compositor/overview_view.cpp
+        desktop/compositor/scene_file.cpp
+        desktop/compositor/stage.cpp
+        desktop/compositor/switcher_view.cpp
+        desktop/compositor/thumbnails.cpp
+        graphics/canvas.cpp
+        graphics/corner_mask.cpp
+        graphics/dirty_region.cpp
+        graphics/mask.cpp
+        graphics/nine_slice.cpp
+        graphics/outline_cache.cpp
+        graphics/outline_renderer.cpp
+        graphics/region.cpp
+        graphics/surface.cpp)
+    set_source_files_properties(${FEATHEROS_DESKTOP_PAINTING_SOURCES}
+        PROPERTIES COMPILE_OPTIONS "-O2")
+endif ()
 
 function(featheros_link_program name source)
     set(target user_${name})

@@ -105,6 +105,169 @@ RESOURCES = re.compile(
     rb"shared (\d+)(?: gone \d+)?\r?\n",
     re.MULTILINE,
 )
+# What another program printed without its newline may precede a line the
+# compositor wrote whole: the scene's lines are found after such text too.
+THEME_LINE = re.compile(rb"theme (?:[a-z]+)(?: [a-z]+)?\r?$", re.MULTILINE)
+IDLE_ANYWHERE = re.compile(
+    rb"compositor: idle after (\d+) frames\r?$", re.MULTILINE
+)
+SCENE_LINE = re.compile(
+    rb"(?:buttons (?:left|right)"
+    rb"|reserve \d+,\d+,\d+,\d+"
+    rb"|workspace \d+"
+    rb"|pointer -?\d+,-?\d+(?:,\w+)?"
+    rb"|frame \d+ -?\d+,-?\d+,\d+,\d+ \S+ \d+ \S+ [^\r\n]*"
+    rb"|menu \d+ -?\d+,-?\d+ -?\d+ \d+ \d+ (?:-|forcequit)"
+    rb"|switcher \d+ \d+ \d+(?:,\d+)*"
+    rb"|overview \d+ \d+ \d+ (?:-|\d+(?:,\d+)*)(?: (?:hover|focus|drag)=\S+)*"
+    rb"|preview -?\d+,-?\d+,\d+,\d+)\r?$",
+    re.MULTILINE,
+)
+FRAME_LINE = re.compile(
+    r"^frame (\d+) (-?\d+),(-?\d+),(\d+),(\d+) (\S+) (\d+) (\S+) (\S+)"
+    r"(?: (.*))?$"
+)
+# The window management's pinned numbers (design M40 1.2, 1.3, D5) at the
+# default theme with the buttons on the left and nothing reserved: a window's
+# frame is its content grown by 1 px all round and a 32 px title bar, and the
+# n-th window of the cascade is at (24 + 26 n, 12 + 22 n).
+BORDER = 1
+TITLE_BAR = 32
+CASCADE = (24, 12)
+CASCADE_STEP = (26, 22)
+
+
+def Frame(content_width, content_height, index):
+    """The frame the n-th window gets: x, y, width, height."""
+    return (
+        CASCADE[0] + CASCADE_STEP[0] * index,
+        CASCADE[1] + CASCADE_STEP[1] * index,
+        content_width + 2 * BORDER,
+        content_height + TITLE_BAR + 2 * BORDER,
+    )
+
+
+MINIMUM_FRAME = (140, 35)
+
+
+def CascadeFrame(content_width, content_height, index, output):
+    """The frame the n-th window gets when the cascade has to be cut to the
+    work area (Place, then ClampToArea, with nothing reserved): the frame is
+    never smaller than the four buttons, at most the output less 16 and 12,
+    and moved in when it would end beyond it."""
+    width = max(content_width + 2 * BORDER, MINIMUM_FRAME[0])
+    height = max(content_height + TITLE_BAR + 2 * BORDER, MINIMUM_FRAME[1])
+    width = min(width, output[0] - 16)
+    height = min(height, output[1] - 12)
+    x = CASCADE[0] + CASCADE_STEP[0] * index
+    y = CASCADE[1] + CASCADE_STEP[1] * index
+    return (
+        max(0, min(x, output[0] - width)),
+        max(0, min(y, output[1] - height)),
+        width,
+        height,
+    )
+
+
+def LastScene(clean_output, start=0):
+    """The scene file the compositor printed last since `start`: the text from
+    the last `theme` line that an `idle` line follows, with the lines that
+    belong to a scene (docs/development.md, 'Window management') and nothing
+    else, so a line another program printed between them does not matter."""
+    for theme in reversed(list(THEME_LINE.finditer(clean_output, start))):
+        idle = IDLE_ANYWHERE.search(clean_output, theme.end())
+        if idle is None:
+            continue
+        lines = [theme.group(0)] + [
+            found.group(0)
+            for found in SCENE_LINE.finditer(
+                clean_output, theme.end(), idle.start()
+            )
+        ]
+        return b"\n".join(line.rstrip(b"\r") for line in lines) + b"\n"
+    return None
+
+
+def SceneFrames(scene):
+    """The `frame` lines of a scene file, bottom to top, as dictionaries."""
+    frames = []
+    for line in scene.decode(errors="replace").splitlines():
+        found = FRAME_LINE.match(line)
+        if found is None:
+            continue
+        number, x, y, w, h, zone, workspace, flags, app, title = found.groups()
+        frames.append(
+            {
+                "number": int(number),
+                "x": int(x),
+                "y": int(y),
+                "w": int(w),
+                "h": int(h),
+                "zone": zone,
+                "workspace": int(workspace),
+                "flags": flags,
+                "app": app,
+                "title": title or "",
+            }
+        )
+    return frames
+
+
+def RenderScene(
+    directory,
+    width,
+    height,
+    scene,
+    pointer,
+    popups=(),
+    contents=(),
+    images=(),
+    frame=None,
+):
+    """guirender desktop's picture of a scene file the compositor printed, its
+    windows drawn with wintest's patterns of their titles (or, for a window
+    number in `contents`, with the PPM given as (number, path), which the
+    frame cuts to its content rectangle), the pointer at a pixel of the
+    harness's own (or none), popups (x, y, w, h, title) above the windows and
+    images (x, y, path) of popups above those; `frame` is the drawing of a
+    spinner pointer."""
+    lines = [
+        line
+        for line in scene.decode().splitlines()
+        if not line.startswith("pointer ")
+    ]
+    scene_path = Path(directory) / "scene.txt"
+    scene_path.write_text("\n".join(lines) + "\n")
+    path = Path(directory) / "windows.ppm"
+    command = [
+        str(GUIRENDER),
+        "desktop",
+        "--size",
+        f"{width}x{height}",
+        "--scene",
+        str(scene_path),
+        "--patterns",
+        "--system",
+        str(SYSTEM),
+        "--out",
+        str(path),
+    ]
+    for x, y, w, h, title in popups:
+        command += ["--pattern", f"{x},{y},{w},{h},{title},argb"]
+    for number, image in contents:
+        command += ["--content", f"{number},{image}"]
+    for x, y, image in images:
+        command += ["--image", f"{x},{y},{image}"]
+    if pointer is not None:
+        # A shape's name may follow the pixel (the resize pointers).
+        command += ["--pointer", ",".join(str(value) for value in pointer)]
+    if frame is not None:
+        # The spinner's drawing, for the Working pointer.
+        command += ["--frame", str(frame)]
+    subprocess.run(command, check=True)
+    return ReadPpm(path, (width, height))
+
+
 ABSOLUTE_RANGE = 32767
 SWITCH_SECONDS = 5.0
 # A key typed in the fifth run (Linux KEY_A) and the Super key's QEMU name.
@@ -256,7 +419,9 @@ class Compositor(ScreenCase, Case):
         self.run_done = False
         self.ev_stage = 0
         self.ev_mark = 0
-        self.ev_windows = []
+        self.ev_start = None
+        self.ev_frames = {}
+        self.win_frames = {}
         self.ev_pair = ()
         self.ev_pointer = None
         self.pop_stage = 0
@@ -328,34 +493,59 @@ class Compositor(ScreenCase, Case):
             path, (self.width, self.height)
         )
 
-    def RenderWindows(self, windows, pointer):
-        """guirender desktop's picture of the windows, bottom to top, with the
-        pointer at the pixel (or none)."""
-        path = Path(self.references.name) / "windows.ppm"
-        command = [
-            str(GUIRENDER),
-            "desktop",
-            "--size",
-            f"{self.width}x{self.height}",
-            "--theme",
-            "dusk",
-            "--system",
-            str(SYSTEM),
-            "--out",
-            str(path),
-        ]
-        for window in windows:
-            command += [
-                "--pattern",
-                f"{window['x']},{window['y']},{window['w']},{window['h']},"
-                f"{window['title']}" + (",argb" if window["argb"] else ""),
-            ]
-        if pointer is not None:
-            command += ["--pointer", f"{pointer[0]},{pointer[1]}"]
-        subprocess.run(command, check=True)
-        return ReadPpm(path, (self.width, self.height))
+    def Picture(self, name, clean_output, pointer, popups=(), seconds=2.0):
+        """The screen against guirender desktop's picture of the scene the
+        compositor last printed, with the pointer where the harness put it and
+        popups above the windows."""
+        scene = LastScene(clean_output)
+        if scene is None:
+            self.failure = f"{name}: the compositor printed no scene"
+            return None
+        expected = RenderScene(
+            self.references.name,
+            self.width,
+            self.height,
+            scene,
+            pointer,
+            popups,
+        )
+        self.Step(
+            name,
+            lambda pixels, wanted=expected: Difference(
+                pixels, wanted, self.width
+            ),
+            seconds,
+        )
+        self.current = expected
+        return scene
 
-    def Start(self):
+    def Frames(self, clean_output, titles, start=0):
+        """The frames of the scene the compositor last printed when it lists
+        exactly these window titles, else None: the state the harness waits
+        for before it looks at the screen."""
+        scene = LastScene(clean_output, start)
+        if scene is None:
+            return None
+        frames = SceneFrames(scene)
+        if [frame["title"] for frame in frames] != list(titles):
+            return None
+        return frames
+
+    def Pinned(self, name, frames, expected):
+        """The frames are the policy's pinned numbers (design 1.3, D5)."""
+        wanted = [dict(zip(("x", "y", "w", "h"), item)) for item in expected]
+        found = [
+            {k: frame[k] for k in ("x", "y", "w", "h")} for frame in frames
+        ]
+        if found != wanted:
+            self.failure = (
+                f"{name}: the frames are {found}, the policy's numbers are "
+                f"{wanted}"
+            )
+            return False
+        return True
+
+    def BuildGuirender(self):
         if not (UNIT_BUILD / "build.ninja").exists():
             raise RuntimeError(
                 "guirender is not built: run ./build.sh unit-test first"
@@ -372,6 +562,9 @@ class Compositor(ScreenCase, Case):
                 + built.stdout[-400:]
                 + built.stderr
             )
+
+    def Start(self):
+        self.BuildGuirender()
         for theme in dict.fromkeys(THEMES):
             for place in (None, *range(len(self.places))):
                 self.Render(theme, place)
@@ -452,20 +645,24 @@ class Compositor(ScreenCase, Case):
             self.command_id += 1
         return pixel
 
-    def Mapped(self, clean_output, ready, clients):
+    def Mapped(self, clean_output, ready, clients, by_size=True):
         """The windows the compositor reported, in mapping order, named by
-        their size, and where the last mapped line ends."""
+        their size (or by their order when by_size is off), and where the last
+        mapped line ends. A window's place is its content rectangle's."""
         mapped = list(MAPPED.finditer(clean_output, ready.end()))
         if len(mapped) < len(clients):
             return None, 0
         sizes = {(w, h): (title, argb) for title, w, h, argb in clients}
         windows = []
-        for found in mapped[: len(clients)]:
+        for index, found in enumerate(mapped[: len(clients)]):
             number, x, y, w, h = (int(group) for group in found.groups())
-            if (w, h) not in sizes:
-                self.failure = f"a window of {w}x{h} was mapped"
-                return None, 0
-            title, argb = sizes[(w, h)]
+            if by_size:
+                if (w, h) not in sizes:
+                    self.failure = f"a window of {w}x{h} was mapped"
+                    return None, 0
+                title, argb = sizes[(w, h)]
+            else:
+                title, _, _, argb = clients[index]
             windows.append(
                 {
                     "number": number,
@@ -504,14 +701,25 @@ class Compositor(ScreenCase, Case):
         if self.win_stage == 1:
             if IDLE.search(clean_output, self.win_mark) is None:
                 return False
-            expected = self.RenderWindows(self.windows, None)
-            self.Step(
+            titles = [window["title"] for window in self.windows]
+            frames = self.Frames(clean_output, titles, ready.end())
+            if frames is None:
+                return False
+            # The first, second and third window of the cascade, in the order
+            # they were mapped, each the one before's neighbour.
+            # The clients map in whichever order they start: the n-th to map
+            # is the n-th of the cascade.
+            self.win_frames = {
+                window["title"]: Frame(window["w"], window["h"], index)
+                for index, window in enumerate(self.windows)
+            }
+            if not self.Pinned(
                 "three windows",
-                lambda pixels, wanted=expected: Difference(
-                    pixels, wanted, self.width
-                ),
-            )
-            self.current = expected
+                frames,
+                [self.win_frames[window["title"]] for window in self.windows],
+            ):
+                return False
+            self.Picture("three windows", clean_output, None)
             self.win_stage = 2
         while self.win_stage == 2 and self.failure is None:
             if self.win_kill == len(KILL_ORDER):
@@ -539,12 +747,20 @@ class Compositor(ScreenCase, Case):
             )
             if resources is None:
                 return False
-            expected = self.RenderWindows(remaining, self.pointer)
-            self.Step(
+            frames = self.Frames(
+                clean_output, [w["title"] for w in remaining], gone.end()
+            )
+            if frames is None:
+                return False
+            # The windows that stay are where they were: a kill moves nothing.
+            if not self.Pinned(
                 f"after {title} was killed",
-                lambda pixels, wanted=expected: Difference(
-                    pixels, wanted, self.width
-                ),
+                frames,
+                [self.win_frames[w["title"]] for w in remaining],
+            ):
+                return False
+            self.Picture(
+                f"after {title} was killed", clean_output, self.pointer
             )
             objects, fds, shared = resources
             if objects != wanted_objects:
@@ -607,31 +823,38 @@ class Compositor(ScreenCase, Case):
                     return False
         return True
 
-    def Picture(self, name, windows, pointer, seconds=2.0):
-        expected = self.RenderWindows(windows, pointer)
-        self.Step(
-            name,
-            lambda pixels, wanted=expected: Difference(
-                pixels, wanted, self.width
-            ),
-            seconds,
-        )
-        self.current = expected
-
     def AdvanceEvents(self, clean_output, ready):
         """The fifth run (T12, T13): two windows that stay open. The picture
-        must be guirender's; a click on the lower one raises it and its
-        client alone hears the pointer in its own coordinates and gets the
-        keys; Super and the left button move a window and the clients hear
-        nothing of it. True when the run is over and the compositor is to be
-        ended."""
+        must be guirender's of the scene the compositor printed, at the
+        policy's pinned frames; a click on the lower one raises and focuses it
+        and its client alone hears the pointer in its own coordinates and gets
+        the keys; a press on a title is nobody's but the compositor's; Super
+        and the left button move a window by what the pointer went, and the
+        clients hear nothing of it. True when the run is over and the
+        compositor is to be ended."""
         if self.ev_stage == 0:
             windows, mark = self.Mapped(clean_output, ready, EVENT_CLIENTS)
             if windows is None or IDLE.search(clean_output, mark) is None:
                 return False
-            self.ev_windows = windows
+            frames = self.Frames(
+                clean_output,
+                [window["title"] for window in windows],
+                ready.end(),
+            )
+            if frames is None:
+                return False
             self.ev_pair = tuple(windows)
-            self.Picture("two windows", windows, None)
+            self.ev_frames = {
+                window["title"]: Frame(window["w"], window["h"], index)
+                for index, window in enumerate(windows)
+            }
+            if not self.Pinned(
+                "two windows",
+                frames,
+                [self.ev_frames[window["title"]] for window in windows],
+            ):
+                return False
+            self.Picture("two windows", clean_output, None)
             self.ev_stage = 1
         lower, upper = self.ev_pair
         title = lower["title"]
@@ -673,9 +896,20 @@ class Compositor(ScreenCase, Case):
                 (KEY_LEAVE,),
             ):
                 return False
-            self.ev_windows = [upper, lower]
+            # The press raised and focused the lower window: it is the top
+            # of the stack and the one that is focused.
+            frames = self.Frames(clean_output, [other, title], self.ev_mark)
+            if frames is None or "focused" not in frames[-1]["flags"]:
+                return False
+            # Raising moves nothing: the same frames, the other order.
+            if not self.Pinned(
+                f"after a click on {title}",
+                frames,
+                [self.ev_frames[other], self.ev_frames[title]],
+            ):
+                return False
             self.Picture(
-                f"after a click on {title}", self.ev_windows, self.ev_pointer
+                f"after a click on {title}", clean_output, self.ev_pointer
             )
             self.ev_stage = 3
         if self.ev_stage == 3:
@@ -697,9 +931,10 @@ class Compositor(ScreenCase, Case):
             self.ev_stage = 5
         if self.ev_stage == 5:
             self.ev_mark = len(clean_output)
-            moved = dict(lower)
-            moved["x"] += DRAG[0]
-            moved["y"] += DRAG[1]
+            frames = self.Frames(clean_output, [other, title], 0)
+            if frames is None:
+                return False
+            self.ev_start = frames[-1]
             x, y = self.ev_pointer
             target = (x + DRAG[0], y + DRAG[1])
             self.Chord((SUPER_KEY, True))
@@ -727,20 +962,42 @@ class Compositor(ScreenCase, Case):
             )
             self.command_id += 1
             self.Chord((SUPER_KEY, False))
-            self.ev_windows = [upper, moved]
             self.ev_pointer = target
             self.ev_stage = 6
             return False
         if self.ev_stage == 6:
+            # The window went by what the pointer went, and is still on top.
+            frames = self.Frames(clean_output, [other, title], self.ev_mark)
+            if frames is None:
+                return False
+            moved = frames[-1]
+            first = self.ev_frames[title]
+            expected = (
+                first[0] + DRAG[0],
+                first[1] + DRAG[1],
+                first[2],
+                first[3],
+            )
+            if (moved["x"], moved["y"]) != expected[:2]:
+                return False
+            # By the pointer's own movement, from where the case pinned it,
+            # with the other window and the size where they were.
+            if not self.Pinned(
+                f"after {title} was dragged with Super",
+                frames,
+                [self.ev_frames[other], expected],
+            ):
+                return False
             # The clients may hear the pointer arrive again after the drag
             # (an enter), but not its press, motion or release. The Super key
             # itself is an ordinary key to the focused window (the seat passes
-            # it on; shortcuts are M40's), so `key` lines are not refused.
+            # it on; the desk's shortcuts are for other keys), so `key` lines
+            # are not refused.
             self.Picture(
                 f"after {title} was dragged with Super",
-                self.ev_windows,
+                clean_output,
                 self.ev_pointer,
-                SWITCH_SECONDS,
+                seconds=SWITCH_SECONDS,
             )
             self.Silent(
                 clean_output,
@@ -782,8 +1039,8 @@ class Compositor(ScreenCase, Case):
 
     def PopupSettled(self, clean_output, pixel):
         """The popup the compositor logged after the press at the pixel: its
-        place must be D14's, its size the buffer's. Returns the pattern
-        window to draw, or None while it is not there yet."""
+        place must be D14's, its size the buffer's. Returns the popup to draw
+        (x, y, w, h, title), or None while it is not there yet."""
         found = POPUP_MAPPED.search(clean_output, self.pop_mark)
         reports = self.Reports(clean_output, "w", self.pop_mark)
         opened = [r for r in reports if r.startswith("popup open")]
@@ -803,35 +1060,52 @@ class Compositor(ScreenCase, Case):
                 f"{POPUP_BUFFER[1]} for a press at {pixel}"
             )
             return None
-        return {
-            "x": x,
-            "y": y,
-            "w": w,
-            "h": h,
-            "title": "w popup",
-            "argb": True,
-        }
+        return (x, y, w, h, "w popup")
 
     def AdvancePopup(self, clean_output, ready):
-        """The sixth run (T25): a window as large as the screen with
-        wintest --popup. A right press opens a popup at the pointer, at the
-        window's corner and at the output's bottom-right corner, where it is
-        clamped; its picture must be guirender's at the place the compositor
-        logs, which must be the one D14 gives. A press outside ends it
-        ('popup done') and no window gets that press; Alt+F2 ends it too.
-        True when the run is over and the compositor is to be ended."""
+        """The sixth run (T25): a window as large as the screen (so the
+        policy cuts it to the work area) with wintest --popup. A right press
+        opens a popup at the pointer, at the window's corner and at the
+        output's bottom-right corner, where it is clamped; its picture must be
+        guirender's at the place the compositor logs, which must be the one
+        D14 gives. A press outside, on the title bar, ends it ('popup done')
+        and no window gets that press; Alt+F2 ends it too. True when the run
+        is over and the compositor is to be ended."""
         if self.pop_stage == 0:
             windows, mark = self.Mapped(
-                clean_output, ready, (("w", self.width, self.height, False),)
+                clean_output,
+                ready,
+                (("w", self.width, self.height, False),),
+                by_size=False,
             )
             if windows is None or IDLE.search(clean_output, mark) is None:
                 return False
+            frames = self.Frames(clean_output, ["w"], ready.end())
+            if frames is None:
+                return False
+            frame = frames[0]
+            if (
+                frame["x"] < 0
+                or frame["y"] < 0
+                or frame["x"] + frame["w"] > self.width
+                or frame["y"] + frame["h"] > self.height
+            ):
+                self.failure = (
+                    f"the window of {self.width}x{self.height} was not cut "
+                    f"to the screen: its frame is {frame}"
+                )
+                return False
             self.pop_window = windows[0]
-            self.Picture("the large window", windows, None)
+            self.Picture("the large window", clean_output, None)
             self.pop_stage = 1
         window = self.pop_window
         corner = (window["x"] + CLICK_OFFSET, window["y"] + CLICK_OFFSET)
-        far = (self.width - 3, self.height - 3)
+        # Not (w - 3, h - 3): the south-east corner's handle is a 10 x 10 box
+        # that starts a pixel outside the frame (and the edges' bands reach 4
+        # px in), so the content's own last pixels are the handle's. Eight
+        # pixels in is the nearest that is the content's, and still within a
+        # popup's reach of the output's corner.
+        far = (window["x"] + window["w"] - 8, window["y"] + window["h"] - 8)
         outside = (20, 20)
         if self.pop_stage == 1:
             self.PopPress(clean_output, corner, "right")
@@ -842,7 +1116,10 @@ class Compositor(ScreenCase, Case):
             if popup is None:
                 return False
             self.Picture(
-                "the popup at the window's corner", [window, popup], corner
+                "the popup at the window's corner",
+                clean_output,
+                corner,
+                (popup,),
             )
             self.pop_stage = 3
         if self.pop_stage == 3:
@@ -855,8 +1132,9 @@ class Compositor(ScreenCase, Case):
                 return False
             self.Picture(
                 "the popup at the output's bottom-right corner",
-                [window, popup],
+                clean_output,
                 far,
+                (popup,),
             )
             self.pop_stage = 5
         if self.pop_stage == 5:
@@ -871,7 +1149,7 @@ class Compositor(ScreenCase, Case):
             if IDLE.search(clean_output, self.pop_mark) is None:
                 return False
             time.sleep(SETTLE_SECONDS)
-            self.Picture("after a press outside", [window], outside)
+            self.Picture("after a press outside", clean_output, outside)
             # The press and its release went nowhere: the window heard no
             # button at all.
             heard = [
@@ -906,7 +1184,10 @@ class Compositor(ScreenCase, Case):
             self.Tap("alt", "f1")
             time.sleep(SETTLE_SECONDS)
             self.Picture(
-                "after Alt+F2 and Alt+F1", [window], corner, SWITCH_SECONDS
+                "after Alt+F2 and Alt+F1",
+                clean_output,
+                corner,
+                seconds=SWITCH_SECONDS,
             )
             self.pop_stage = 10
         return self.pop_stage == 10 and self.failure is None

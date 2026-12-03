@@ -174,15 +174,28 @@ add_executable(featheros_unit_tests
     user/desktop/client_tests.cpp
     user/desktop/clock_tests.cpp
     user/desktop/cursor_tests.cpp
+    user/desktop/decoration_tests.cpp
+    user/desktop/desk_tests.cpp
+    user/desktop/effects_tests.cpp
+    user/desktop/frame_menu_tests.cpp
     user/desktop/frame_stats_tests.cpp
     user/desktop/log_budget_tests.cpp
+    user/desktop/overview_tests.cpp
     user/desktop/placement_tests.cpp
     user/desktop/scene_tests.cpp
     user/desktop/seat_tests.cpp
     user/desktop/server_tests.cpp
     user/desktop/stage_tests.cpp
+    user/desktop/switcher_tests.cpp
+    user/desktop/thumbnails_tests.cpp
     user/desktop/transport_tests.cpp
     user/desktop/wire_tests.cpp
+    user/desktop/wm_animation_tests.cpp
+    user/desktop/wm_geometry_tests.cpp
+    user/desktop/wm_manager_tests.cpp
+    user/desktop/wm_resize_tests.cpp
+    user/desktop/wm_menu_tests.cpp
+    user/desktop/wm_shortcuts_tests.cpp
     user/ui/animation_tests.cpp
     user/ui/contrast_tests.cpp
     user/ui/controls_tests.cpp
@@ -224,6 +237,7 @@ add_executable(featheros_unit_tests
     libc/address_text_tests.cpp
     libc/local_address_tests.cpp
     libc/message_control_tests.cpp
+    libc/copy_bytes_tests.cpp
     libc/dns_message_tests.cpp
     libc/environment_table_tests.cpp
     libc/float_parse_tests.cpp
@@ -331,6 +345,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/libc/big_integer.cpp"
     "${FEATHEROS_ROOT}/src/libc/dns_message.cpp"
     "${FEATHEROS_ROOT}/src/libc/environment_table.cpp"
+    "${FEATHEROS_ROOT}/src/libc/copy_bytes.cpp"
     "${FEATHEROS_ROOT}/src/libc/float_bits.cpp"
     "${FEATHEROS_ROOT}/src/libc/float_format.cpp"
     "${FEATHEROS_ROOT}/src/libc/float_parse.cpp"
@@ -371,11 +386,19 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/client/window.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/clock.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/cursor.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/decoration.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/desk.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/effects.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/frame_menu.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/overview_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/scene_file.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/frame_stats.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/log_budget.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/seat.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/stage.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/switcher_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/thumbnails.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/transport.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/placement.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/scene/scene.cpp"
@@ -383,6 +406,14 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/wire/descriptor_slot.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/encoder.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/messages.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/animation.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/geometry.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/manager.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/menu.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/overview.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/resize.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/shortcuts.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/switcher.cpp"
     "${FEATHEROS_ROOT}/src/user/dhcp_lease.cpp"
     "${FEATHEROS_ROOT}/src/user/dhcp_message.cpp"
     "${FEATHEROS_ROOT}/src/user/gfx_check.cpp"
@@ -602,9 +633,20 @@ add_executable(guirender
     "${FEATHEROS_ROOT}/src/kernel/framebuffer/console_font.c"
     "${FEATHEROS_ROOT}/src/user/desktop/client/test_pattern.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/cursor.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/decoration.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/effects.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/frame_menu.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/overview_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/scene_file.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/stage.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/switcher_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/thumbnails.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/placement.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/scene/scene.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/geometry.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/menu.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/overview.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/switcher.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/canvas.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/corner_mask.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/dirty_region.cpp"
@@ -698,6 +740,12 @@ add_test(NAME gui.boot
 add_test(NAME gui.pointers
     COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/pointers_check.py"
         --guirender "$<TARGET_FILE:guirender>" --system "${FEATHEROS_ROOT}/initramfs")
+# `guirender desktop --scene` draws a scene file's decorated windows (it fails on a bad file); the
+# pictures themselves are pinned by the decoration tests.
+add_test(NAME gui.scene
+    COMMAND guirender desktop --size 1024x768 --system "${FEATHEROS_ROOT}/initramfs"
+        --scene "${CMAKE_CURRENT_SOURCE_DIR}/user/data/desktop_scene.txt"
+        --out "${CMAKE_CURRENT_BINARY_DIR}/gui-scene-check.ppm")
 # No matrix case but the splash's, and no *_TEST run, gets boot=splash or Limine's quiet (M38 T13).
 add_test(NAME build.command_lines
     COMMAND python3 "${FEATHEROS_ROOT}/tools/check_command_lines.py")

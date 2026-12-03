@@ -6,11 +6,13 @@
 #include "user/desktop/wire/messages.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <limits>
 #include <map>
+#include <utility>
 #include <random>
 #include <set>
 #include <sstream>
@@ -258,6 +260,10 @@ public:
             Violation("key on a surface not focused");
         }
         const bool down = state.keys.count(code) != 0;
+        if (taken_down.count(static_cast<uint16_t>(code)) != 0)
+        {
+            Violation("a key the host took was sent to a surface");
+        }
         switch (kind)
         {
         case KeyKind::Press:
@@ -288,17 +294,78 @@ public:
         log.push_back(L("key", surface, code, name, modifiers));
     }
 
-    // What the host answers to the first press of a capture; the default delivers to the surface.
-    std::function<PressOutcome(SurfaceId)> decide;
-    std::vector<SurfaceId> presses;
-
-    PressOutcome Press(SurfaceId surface) override
+    // What the host answers to the first press of a capture. The default is the compositor's:
+    // a surface under the pointer is raised and gets the focus and the press, and Super with the
+    // left button grabs it; over nothing the press goes nowhere.
+    struct PressCall
     {
-        presses.push_back(surface);
-        return decide ? decide(surface) : PressOutcome{false, surface};
+        int32_t x;
+        int32_t y;
+        uint32_t button;
+        uint32_t modifiers;
+        uint32_t time;
+        SurfaceId under;
+    };
+    std::function<PressResult(const PressCall&)> decide;
+    std::vector<SurfaceId> presses; // the surface under the pointer at each Press
+    std::vector<PressCall> press_calls;
+    bool super = false;
+    std::vector<uint32_t> modifier_calls;
+    // InputReset's calls, and the number of them each ModifiersChanged(0) that followed had seen.
+    int resets = 0;
+    std::vector<int> resets_at_release;
+    std::vector<std::pair<int32_t, int32_t>> hovers;
+    std::vector<std::array<int32_t, 4>> wheels;
+    // Keys the host takes, by code; the answer to a repeat or a release is not used by the seat.
+    std::function<bool(uint16_t, KeyKind, uint32_t)> take;
+    std::vector<std::string> take_calls;
+    std::set<uint16_t> taken_down;
+    bool grab_active = false;
+    bool grab_cancelled = false;
+    int grabs_started = 0;
+    int grabs_ended = 0;
+    SurfaceId grab_surface = 0;
+    int32_t grab_x = 0;
+    int32_t grab_y = 0;
+
+    PressResult Press(int32_t x, int32_t y, uint32_t button, uint32_t modifiers,
+                      uint32_t time_ms) override
+    {
+        const SurfaceId under = SurfaceAt(x, y);
+        const PressCall call{x, y, button, modifiers, time_ms, under};
+        presses.push_back(under);
+        press_calls.push_back(call);
+        PressResult result = {PressAction::Swallow, false, 0};
+        if (decide)
+        {
+            result = decide(call);
+        }
+        else if (under != 0)
+        {
+            Raise(under);
+            result = {button == BTN_LEFT && super ? PressAction::Grab : PressAction::Deliver, true,
+                      under};
+        }
+        else
+        {
+            result = {PressAction::Deliver, false, 0};
+        }
+        if (result.action == PressAction::Grab)
+        {
+            if (grab_active)
+            {
+                Violation("a grab started during a grab");
+            }
+            grab_active = true;
+            ++grabs_started;
+            grab_surface = under;
+            grab_x = x;
+            grab_y = y;
+        }
+        return result;
     }
 
-    void Raise(SurfaceId surface) override
+    void Raise(SurfaceId surface)
     {
         Alive(surface, "raise");
         const auto at = std::find_if(surfaces.begin(), surfaces.end(),
@@ -310,21 +377,75 @@ public:
         log.push_back(L("raise", surface));
     }
 
-    void MoveWindow(SurfaceId surface, int32_t dx, int32_t dy) override
+    void GrabMotion(int32_t x, int32_t y, uint32_t) override
     {
-        Alive(surface, "move");
-        if (Rect* rect = Find(surface))
+        if (!grab_active)
         {
-            rect->x += dx;
-            rect->y += dy;
+            Violation("grab motion with no grab");
         }
-        log.push_back(L("move", surface, dx, dy));
+        // The window the grab moves may be gone: telling the seat is the compositor's job.
+        if (Rect* rect = Find(grab_surface))
+        {
+            rect->x += x - grab_x;
+            rect->y += y - grab_y;
+        }
+        log.push_back(L("move", grab_surface, x - grab_x, y - grab_y));
+        grab_x = x;
+        grab_y = y;
     }
 
-    void MoveWindowEnd(SurfaceId surface) override
+    void GrabEnd(bool cancelled, uint32_t) override
     {
-        Alive(surface, "move end");
-        log.push_back(L("moveend", surface));
+        if (!grab_active)
+        {
+            Violation("a grab ended that was not there");
+        }
+        grab_active = false;
+        grab_cancelled = cancelled;
+        ++grabs_ended;
+        log.push_back(L("moveend", grab_surface));
+    }
+
+    void Hover(int32_t x, int32_t y) override
+    {
+        hovers.emplace_back(x, y);
+    }
+
+    void Wheel(int32_t x, int32_t y, int32_t horizontal, int32_t vertical, uint32_t) override
+    {
+        wheels.push_back({x, y, horizontal, vertical});
+    }
+
+    bool TakeKey(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t) override
+    {
+        take_calls.push_back(L("take", code, kind == KeyKind::Press    ? "press"
+                                            : kind == KeyKind::Repeat ? "repeat"
+                                                                      : "release"));
+        const bool taken = take && take(code, kind, modifiers);
+        if (taken && kind == KeyKind::Press)
+        {
+            taken_down.insert(code);
+        }
+        else if (kind == KeyKind::Release)
+        {
+            taken_down.erase(code);
+        }
+        return taken;
+    }
+
+    void ModifiersChanged(uint32_t modifiers, bool super_held) override
+    {
+        modifier_calls.push_back(modifiers);
+        super = super_held;
+        if (modifiers == 0)
+        {
+            resets_at_release.push_back(resets);
+        }
+    }
+
+    void InputReset() override
+    {
+        ++resets;
     }
 
 private:
@@ -343,7 +464,7 @@ private:
 
     void NotDragging(const char* what)
     {
-        if (seat != nullptr && seat->IsDragging())
+        if (seat != nullptr && seat->IsGrabbing())
         {
             Violation(std::string(what) + " during a move");
         }
@@ -659,6 +780,34 @@ TEST_CASE("scroll goes to the surface under the pointer, or the one a press hold
     f.NoViolations();
 }
 
+TEST_CASE("a wheel over no surface and with no button held is the host's own, and a held press "
+          "swallows it",
+          "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(700, 700);
+    f.Report({Rel(REL_WHEEL, -2), Rel(REL_HWHEEL, 3)});
+    REQUIRE(f.host.wheels.size() == 1);
+    CHECK(f.host.wheels[0] == std::array<int32_t, 4>{700, 700, 3, -2});
+    CHECK(f.host.Take().empty());
+    // Over a surface it is the surface's.
+    f.MoveTo(150, 150);
+    f.host.Take();
+    f.Report({Rel(REL_WHEEL, 1)});
+    CHECK(f.host.wheels.size() == 1);
+    // A press the host swallowed holds the pointer: no wheel to anyone.
+    f.MoveTo(700, 700);
+    f.host.decide = [](const FakeHost::PressCall&) {
+        return PressResult{PressAction::Swallow, false, 0};
+    };
+    f.Press(Left);
+    f.Report({Rel(REL_WHEEL, 1)});
+    CHECK(f.host.wheels.size() == 1);
+    f.Release(Left);
+    f.NoViolations();
+}
+
 TEST_CASE("a report applies its movement, then its buttons in order, then its wheels", "[seat]")
 {
     Fixture f;
@@ -855,6 +1004,38 @@ TEST_CASE("a button pressed before hidden and released while hidden is released 
     f.NoViolations();
 }
 
+TEST_CASE("hidden and lost input tell the host before the modifiers they release (a switcher is "
+          "cancelled, not committed)",
+          "[seat]")
+{
+    for (const bool hidden : {true, false})
+    {
+        Fixture f;
+        TwoSurfaces(f);
+        f.Key(KeyA, KeyKind::Press, ModSuper);
+        REQUIRE(f.host.resets == 0);
+        f.host.resets_at_release.clear();
+        if (hidden)
+        {
+            f.seat.Hidden(500);
+        }
+        else
+        {
+            f.seat.LostInput(500);
+        }
+        CHECK(f.host.resets == 1);
+        REQUIRE(f.host.resets_at_release.size() == 1);
+        CHECK(f.host.resets_at_release[0] == 1);
+        // A release of the key by the user is not a reset.
+        f.host.Take();
+    }
+    Fixture g;
+    TwoSurfaces(g);
+    g.Key(KeyA, KeyKind::Press, ModSuper);
+    g.Key(KeyA, KeyKind::Release, 0);
+    CHECK(g.host.resets == 0);
+}
+
 TEST_CASE("shown with the pointer where nothing was gives it the surface now under it", "[seat]")
 {
     Fixture f;
@@ -1049,14 +1230,14 @@ TEST_CASE("super and the left button move a surface and it hears none of it", "[
 
     f.Press(Left);
     CHECK(f.host.Take() == Log{L("raise", 1)});
-    CHECK(f.seat.IsDragging());
+    CHECK(f.seat.IsGrabbing());
     f.MoveTo(170, 160);
     f.MoveTo(165, 200);
     f.Report({Rel(REL_WHEEL, 1)});
     CHECK(f.host.Take() == Log{L("move", 1, 20, 10), L("move", 1, -5, 40)});
     f.Release(Left);
     CHECK(f.host.Take() == Log{L("moveend", 1)});
-    CHECK_FALSE(f.seat.IsDragging());
+    CHECK_FALSE(f.seat.IsGrabbing());
     CHECK(f.host.Find(1)->x == 115);
     CHECK(f.host.Find(1)->y == 150);
 
@@ -1093,14 +1274,14 @@ TEST_CASE("other buttons and super without the left button reach the client", "[
     f.Press(Right);
     CHECK(f.host.Take() ==
           Log{L("raise", 1), L("keyenter", 1, ModSuper), L("button", 1, Right, "down", ModSuper)});
-    CHECK_FALSE(f.seat.IsDragging());
+    CHECK_FALSE(f.seat.IsGrabbing());
     f.Release(Right);
     f.host.Take();
     f.MoveTo(50, 50);
     f.host.Take();
     f.Press(Left);
     CHECK(f.host.Take().empty());
-    CHECK_FALSE(f.seat.IsDragging());
+    CHECK_FALSE(f.seat.IsGrabbing());
     f.MoveTo(150, 150);
     CHECK(f.host.Take().empty());
     f.Release(Left);
@@ -1163,7 +1344,7 @@ TEST_CASE("a move follows the pointer only as far as the pointer went", "[seat]"
     f.NoViolations();
 }
 
-TEST_CASE("a surface that goes mid move ends it quietly and the pointer enters below", "[seat]")
+TEST_CASE("a surface that goes mid grab leaves the grab to the host, which cancels it", "[seat]")
 {
     Fixture f;
     f.host.Add(2, 0, 0, 1000, 700);
@@ -1174,11 +1355,19 @@ TEST_CASE("a surface that goes mid move ends it quietly and the pointer enters b
     f.MoveTo(160, 150);
     f.host.Take();
     f.Remove(1);
-    CHECK(f.host.Take() == Log{L("enter", 2, 160, 150)});
-    CHECK_FALSE(f.seat.IsDragging());
+    // The surface under the pointer is forgotten; the grab and the press go on and nothing enters.
+    CHECK(f.host.Take().empty());
+    CHECK(f.seat.IsGrabbing());
+    CHECK(f.seat.Over() == 0);
+    f.seat.CancelGrab(900);
+    CHECK(f.host.Take() == Log{L("moveend", 1)});
+    CHECK(f.host.grab_cancelled);
+    CHECK_FALSE(f.seat.IsGrabbing());
+    // The press is still swallowed up to the release, then the pointer enters what is below.
     f.MoveTo(170, 150);
+    CHECK(f.host.Take().empty());
     f.Release(Left);
-    CHECK(f.host.Take() == Log{L("motion", 2, 170, 150)});
+    CHECK(f.host.Take() == Log{L("enter", 2, 170, 150)});
     f.NoViolations();
 }
 
@@ -1203,7 +1392,7 @@ TEST_CASE("hidden and lost input end a move", "[seat]")
         }
         const Log log = f.host.Take();
         CHECK(std::count(log.begin(), log.end(), L("moveend", 1)) == 1);
-        CHECK_FALSE(f.seat.IsDragging());
+        CHECK_FALSE(f.seat.IsGrabbing());
         f.NoViolations();
     }
 }
@@ -1217,15 +1406,15 @@ TEST_CASE("control and alt count as super only when asked", "[seat]")
         f.MoveTo(150, 150);
         f.Key(KeyA, KeyKind::Press, ModControl);
         f.Press(Left);
-        CHECK_FALSE(f.seat.IsDragging());
+        CHECK_FALSE(f.seat.IsGrabbing());
         f.Release(Left);
         f.Key(KeyA, KeyKind::Press, ModControl | ModAlt);
         f.Press(Left);
-        CHECK(f.seat.IsDragging() == asked);
+        CHECK(f.seat.IsGrabbing() == asked);
         f.Release(Left);
         f.Key(KeyA, KeyKind::Release, ModAlt);
         f.Press(Left);
-        CHECK_FALSE(f.seat.IsDragging());
+        CHECK_FALSE(f.seat.IsGrabbing());
         f.Release(Left);
         f.NoViolations();
     }
@@ -1258,6 +1447,29 @@ public:
     explicit Scenario(uint32_t seed) : m_random(seed), m_seat(&m_host, m_random() % 2 == 0)
     {
         m_host.seat = &m_seat;
+        m_host.take = [](uint16_t code, KeyKind, uint32_t modifiers)
+        { return code % 5 == 0 && (modifiers & ModSuper) != 0; };
+        m_host.decide = [this](const FakeHost::PressCall& call)
+        {
+            // Mostly the compositor's answer; sometimes a swallow, or a grab of nothing in particular.
+            const uint32_t roll = Pick(12);
+            if (roll == 0)
+            {
+                return PressResult{PressAction::Swallow, Pick(2) == 0, RandomSurface()};
+            }
+            if (roll == 1)
+            {
+                return PressResult{PressAction::Grab, Pick(2) == 0, RandomSurface()};
+            }
+            if (call.under == 0)
+            {
+                return PressResult{PressAction::Deliver, false, 0};
+            }
+            m_host.Raise(call.under);
+            return PressResult{call.button == BTN_LEFT && m_host.super ? PressAction::Grab
+                                                                       : PressAction::Deliver,
+                               true, call.under};
+        };
         m_width = static_cast<int32_t>(200 + m_random() % 1500);
         m_height = static_cast<int32_t>(150 + m_random() % 900);
         m_seat.SetOutput(m_width, m_height);
@@ -1433,6 +1645,7 @@ private:
                     m_keys.clear();
                 }
                 m_seat.Hidden(++m_time);
+                m_host.taken_down.clear();
                 CHECK(m_host.NothingHeld());
             }
             else
@@ -1451,6 +1664,7 @@ private:
             {
                 m_seat.MouseRecord(EV_SYN, SYN_DROPPED, 0, m_time);
             }
+            m_host.taken_down.clear();
             if (!m_seat.IsHidden())
             {
                 CHECK(m_host.NothingHeld());
@@ -1502,6 +1716,9 @@ private:
                 REQUIRE(m_seat.Focus() == entry.first);
             }
         }
+        // I10: a grab the host started is the seat's until it ends, exactly once.
+        REQUIRE(m_host.grab_active == m_seat.IsGrabbing());
+        REQUIRE(m_host.grabs_started - m_host.grabs_ended == (m_host.grab_active ? 1 : 0));
         REQUIRE(m_seat.X() >= 0);
         REQUIRE(m_seat.X() < m_width);
         REQUIRE(m_seat.Y() >= 0);
@@ -1518,7 +1735,7 @@ private:
         {
             REQUIRE(m_host.NothingHeld());
         }
-        else if (m_seat.ButtonsDown() == 0 && m_seat.PointerSeen() && !m_seat.IsDragging())
+        else if (m_seat.ButtonsDown() == 0 && m_seat.PointerSeen() && !m_seat.IsGrabbing())
         {
             REQUIRE(m_seat.Over() == m_host.SurfaceAt(m_seat.X(), m_seat.Y()));
         }
@@ -1548,6 +1765,7 @@ private:
         REQUIRE(m_host.violations.empty());
         REQUIRE(m_host.NothingHeld());
         REQUIRE(m_seat.ButtonsDown() == 0);
+        REQUIRE_FALSE(m_host.grab_active);
     }
 
     std::mt19937 m_random;
@@ -1596,7 +1814,8 @@ TEST_CASE("a swallowed press, its motion, buttons, scroll and release go nowhere
     REQUIRE(fixture.seat.Focus() == 1);
     fixture.host.Take();
 
-    fixture.host.decide = [](SurfaceId) { return PressOutcome{true, 0}; };
+    fixture.host.decide = [](const FakeHost::PressCall&)
+    { return PressResult{PressAction::Swallow, false, 0}; };
     fixture.MoveTo(450, 150);
     fixture.host.Take();
     fixture.Press(Left);
@@ -1627,12 +1846,13 @@ TEST_CASE("a swallowed press over nothing and with Super starts no move", "[seat
 {
     Fixture fixture;
     fixture.host.Add(1, 100, 100, 200, 200);
-    fixture.host.decide = [](SurfaceId) { return PressOutcome{true, 0}; };
+    fixture.host.decide = [](const FakeHost::PressCall&)
+    { return PressResult{PressAction::Swallow, false, 0}; };
     fixture.MoveTo(150, 150);
     fixture.Key(KeyMeta, KeyKind::Press, ModSuper);
     fixture.host.Take();
     fixture.Press(Left);
-    CHECK_FALSE(fixture.seat.IsDragging());
+    CHECK_FALSE(fixture.seat.IsGrabbing());
     fixture.MoveTo(250, 250);
     fixture.Release(Left);
     CHECK(fixture.host.Take().empty());
@@ -1644,8 +1864,10 @@ TEST_CASE("the focus goes where the host says, never to a popup over it", "[seat
     Fixture fixture;
     fixture.host.Add(1, 100, 100, 400, 400); // the parent
     fixture.host.Add(9, 150, 150, 100, 100); // the popup, on top
-    fixture.host.decide = [](SurfaceId surface)
-    { return PressOutcome{false, surface == 9 ? SurfaceId{1} : surface}; };
+    fixture.host.decide = [](const FakeHost::PressCall& call)
+    {
+        return PressResult{PressAction::Deliver, true, call.under == 9 ? SurfaceId{1} : call.under};
+    };
     fixture.seat.SetFocus(1);
     fixture.host.Take();
     fixture.MoveTo(160, 160);
@@ -1662,7 +1884,8 @@ TEST_CASE("the focus goes where the host says, never to a popup over it", "[seat
     fixture.NoViolations();
 
     // Focus 0 leaves the focus alone.
-    fixture.host.decide = [](SurfaceId) { return PressOutcome{false, 0}; };
+    fixture.host.decide = [](const FakeHost::PressCall&)
+    { return PressResult{PressAction::Deliver, false, 0}; };
     fixture.Press(Left);
     fixture.Release(Left);
     CHECK(fixture.seat.Focus() == 1);
@@ -1674,8 +1897,10 @@ TEST_CASE("a surface that goes under a held press is not sent the release", "[se
     Fixture fixture;
     fixture.host.Add(1, 100, 100, 400, 400);
     fixture.host.Add(9, 150, 150, 100, 100);
-    fixture.host.decide = [](SurfaceId surface)
-    { return PressOutcome{false, surface == 9 ? SurfaceId{1} : surface}; };
+    fixture.host.decide = [](const FakeHost::PressCall& call)
+    {
+        return PressResult{PressAction::Deliver, true, call.under == 9 ? SurfaceId{1} : call.under};
+    };
     fixture.seat.SetFocus(1);
     fixture.MoveTo(160, 160);
     fixture.Press(Left);
@@ -1700,4 +1925,356 @@ TEST_CASE("random input, focus, hidden, lost input and surface changes keep ever
         Scenario scenario(seed);
         scenario.Run(400);
     }
+}
+
+// ----------------------------------------------------------------------------------------------
+// M40 1.4, D8: the host decides a press, grabs and keys; the seat keeps the promises (I9, I10)
+
+namespace
+{
+
+constexpr uint16_t KeyW = 17;
+constexpr uint16_t KeyM = 50;
+
+PressResult Answer(PressAction action, bool set_focus = false, SurfaceId focus = 0)
+{
+    return PressResult{action, set_focus, focus};
+}
+
+// Takes the keys in `codes` whatever the modifiers.
+void TakeKeys(Fixture& f, std::set<uint16_t> codes)
+{
+    f.host.take = [codes](uint16_t code, KeyKind, uint32_t) { return codes.count(code) != 0; };
+}
+
+} // namespace
+
+TEST_CASE("the host is asked at the pointer's place, with the button, the modifiers and the time",
+          "[seat]")
+{
+    Fixture f;
+    f.host.Add(1, 100, 100, 200, 200);
+    f.MoveTo(150, 160);
+    f.Key(KeyA, KeyKind::Press, ModShift);
+    const uint32_t time = f.Press(Right);
+    REQUIRE(f.host.press_calls.size() == 1);
+    const FakeHost::PressCall& call = f.host.press_calls[0];
+    CHECK(call.x == 150);
+    CHECK(call.y == 160);
+    CHECK(call.button == Right);
+    CHECK(call.modifiers == ModShift);
+    CHECK(call.time == time);
+    CHECK(call.under == 1);
+    // A press over nothing is asked too, at its own place.
+    f.Release(Right);
+    f.MoveTo(600, 500);
+    f.Press(Left);
+    REQUIRE(f.host.press_calls.size() == 2);
+    CHECK(f.host.press_calls[1].x == 600);
+    CHECK(f.host.press_calls[1].under == 0);
+    f.NoViolations();
+}
+
+TEST_CASE("a swallowed press can still move the focus, and a delivered one can leave it", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(150, 150);
+    f.seat.SetFocus(2);
+    f.host.Take();
+    // Swallowed, with the focus to 1: nothing is delivered, the focus moves.
+    f.host.decide = [](const FakeHost::PressCall&) { return Answer(PressAction::Swallow, true, 1); };
+    f.Press(Left);
+    f.Release(Left);
+    CHECK(f.host.Take() == Log{L("keyleave", 2), L("keyenter", 1, 0)});
+    // Delivered with set_focus false: the focus stays on 1 though the press is on 1 too.
+    f.host.decide = [](const FakeHost::PressCall&) { return Answer(PressAction::Deliver, false, 2); };
+    f.Press(Left);
+    f.Release(Left);
+    CHECK(f.seat.Focus() == 1);
+    // set_focus with 0 clears it.
+    f.host.decide = [](const FakeHost::PressCall&) { return Answer(PressAction::Deliver, true, 0); };
+    f.Press(Left);
+    f.Release(Left);
+    CHECK(f.seat.Focus() == 0);
+    f.NoViolations();
+}
+
+TEST_CASE("a grab over no surface takes the motion and ends with its button", "[seat]")
+{
+    Fixture f;
+    f.host.Add(1, 100, 100, 200, 200);
+    f.host.decide = [](const FakeHost::PressCall&) { return Answer(PressAction::Grab); };
+    f.MoveTo(50, 50);
+    f.host.Take();
+    f.Press(Left);
+    CHECK(f.seat.IsGrabbing());
+    f.MoveTo(150, 150);
+    f.Report({Rel(REL_WHEEL, 1)});
+    f.Press(Right);
+    f.Release(Right);
+    f.MoveTo(160, 150);
+    // Nothing is entered or delivered while the grab holds the pointer.
+    CHECK(f.host.Take() == Log{L("move", 0, 100, 100), L("move", 0, 10, 0)});
+    f.Release(Left);
+    CHECK(f.host.Take() == Log{L("moveend", 0), L("enter", 1, 60, 50)});
+    CHECK(f.host.grabs_started == 1);
+    CHECK(f.host.grabs_ended == 1);
+    CHECK_FALSE(f.host.grab_cancelled);
+    f.NoViolations();
+}
+
+TEST_CASE("a grab is ended once by each way it can end", "[seat]")
+{
+    enum class Way
+    {
+        Release,
+        Hidden,
+        Lost,
+        Cancel,
+        Dropped,
+    };
+    for (const Way way : {Way::Release, Way::Hidden, Way::Lost, Way::Cancel, Way::Dropped})
+    {
+        Fixture f;
+        TwoSurfaces(f);
+        f.host.decide = [](const FakeHost::PressCall&) { return Answer(PressAction::Grab); };
+        f.MoveTo(150, 150);
+        f.Press(Left);
+        f.Press(Right);
+        f.MoveTo(160, 150);
+        switch (way)
+        {
+        case Way::Release:
+            f.Release(Right);
+            CHECK(f.seat.IsGrabbing());
+            f.Release(Left);
+            break;
+        case Way::Hidden:
+            f.seat.Hidden(900);
+            f.seat.Hidden(901);
+            break;
+        case Way::Lost:
+            f.seat.LostInput(900);
+            break;
+        case Way::Cancel:
+            f.seat.CancelGrab(900);
+            f.seat.CancelGrab(901);
+            break;
+        case Way::Dropped:
+            f.seat.MouseRecord(EV_SYN, SYN_DROPPED, 0, 900);
+            break;
+        }
+        // I10: ended by that way alone, and exactly once whatever comes after.
+        CHECK(f.host.grabs_ended == 1);
+        CHECK_FALSE(f.seat.IsGrabbing());
+        f.seat.CancelGrab(950);
+        f.seat.LostInput(960);
+        CHECK(f.host.grabs_started == 1);
+        CHECK(f.host.grabs_ended == 1);
+        CHECK(f.host.grab_cancelled == (way != Way::Release));
+        CHECK_FALSE(f.seat.IsGrabbing());
+        f.NoViolations();
+    }
+}
+
+TEST_CASE("a cancelled grab keeps swallowing the buttons to the last release", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.host.decide = [](const FakeHost::PressCall&) { return Answer(PressAction::Grab); };
+    f.MoveTo(150, 150);
+    f.Press(Left);
+    f.Press(Right);
+    f.host.Take();
+    f.seat.CancelGrab(900);
+    CHECK(f.host.Take() == Log{L("moveend", 1)});
+    f.MoveTo(170, 160);
+    f.Release(Left);
+    f.Press(Middle);
+    f.Release(Middle);
+    f.Report({Rel(REL_WHEEL, 1)});
+    CHECK(f.host.Take().empty());
+    f.Release(Right);
+    CHECK(f.host.Take().empty());
+    CHECK(f.host.presses.size() == 1);
+    // The press is over: the surface hears the pointer again.
+    f.MoveTo(180, 160);
+    CHECK(f.host.Take() == Log{L("motion", 1, 80, 60)});
+    f.NoViolations();
+}
+
+TEST_CASE("cancelling a grab that is not there does nothing", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(150, 150);
+    f.Press(Left);
+    f.host.Take();
+    f.seat.CancelGrab(900);
+    CHECK(f.host.Take().empty());
+    f.MoveTo(160, 150);
+    CHECK(f.host.Take() == Log{L("motion", 1, 60, 50)});
+    f.NoViolations();
+}
+
+TEST_CASE("the host hears the modifiers before it is asked for a key, with or without a focus",
+          "[seat]")
+{
+    Fixture f(true);
+    TwoSurfaces(f);
+    TakeKeys(f, {KeyW});
+    f.Key(KeyW, KeyKind::Press, ModControl | ModAlt);
+    REQUIRE(f.host.modifier_calls.size() == 1);
+    CHECK(f.host.modifier_calls[0] == (ModControl | ModAlt));
+    CHECK(f.host.super);
+    CHECK(f.host.take_calls == std::vector<std::string>{L("take", KeyW, "press")});
+    f.Key(KeyW, KeyKind::Release, 0);
+    CHECK_FALSE(f.host.super);
+    // Nothing had the focus, nothing was sent.
+    CHECK(f.host.Take().empty());
+    f.NoViolations();
+}
+
+TEST_CASE("a key the host takes never reaches a client, nor its repeats or release", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.seat.SetFocus(1);
+    TakeKeys(f, {KeyW});
+    f.host.Take();
+    f.Key(KeyW, KeyKind::Press, ModSuper);
+    f.Key(KeyW, KeyKind::Repeat, ModSuper);
+    f.Key(KeyW, KeyKind::Press, ModSuper);
+    f.Key(KeyW, KeyKind::Release, ModSuper);
+    CHECK(f.host.Take().empty());
+    // The host is told of all four (a repeat steps the switcher), and the key is free again.
+    CHECK(f.host.take_calls.size() == 4);
+    TakeKeys(f, {});
+    f.Key(KeyW, KeyKind::Press, 0);
+    CHECK(f.host.Take() == Log{L("key", 1, KeyW, "press", 0)});
+    f.NoViolations();
+}
+
+TEST_CASE("a taken key stays taken when the focus moves, and its release goes nowhere", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.seat.SetFocus(1);
+    TakeKeys(f, {KeyW});
+    f.Key(KeyW, KeyKind::Press, ModSuper);
+    f.host.Take();
+    f.seat.SetFocus(2);
+    f.Key(KeyW, KeyKind::Repeat, ModSuper);
+    f.Key(KeyW, KeyKind::Release, 0);
+    CHECK(f.host.Take() == Log{L("keyleave", 1), L("keyenter", 2, ModSuper)});
+    // The same when the surface that had the focus goes.
+    f.Key(KeyW, KeyKind::Press, ModSuper);
+    f.Remove(2);
+    f.Key(KeyW, KeyKind::Release, 0);
+    CHECK(f.host.Take().empty());
+    f.NoViolations();
+}
+
+TEST_CASE("a key a client was sent is not taken from it later, and keeps its release", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.seat.SetFocus(1);
+    f.host.Take();
+    f.Key(KeyM, KeyKind::Press, 0);
+    TakeKeys(f, {KeyM});
+    f.Key(KeyM, KeyKind::Repeat, ModSuper);
+    f.Key(KeyM, KeyKind::Release, ModSuper);
+    CHECK(f.host.Take() == Log{L("key", 1, KeyM, "press", 0), L("key", 1, KeyM, "repeat", ModSuper),
+                               L("key", 1, KeyM, "release", ModSuper)});
+    f.NoViolations();
+}
+
+TEST_CASE("keys are asked with no focus, and only a key not taken goes on to a client", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    TakeKeys(f, {KeyM});
+    f.Key(KeyM, KeyKind::Press, ModSuper);
+    f.Key(KeyA, KeyKind::Press, 0);
+    f.Key(KeyA, KeyKind::Release, 0);
+    f.Key(KeyM, KeyKind::Release, 0);
+    CHECK(f.host.take_calls.size() == 3);
+    CHECK(f.host.Take().empty());
+    // A key a client has not been sent a press for has neither repeat nor release for it.
+    f.seat.SetFocus(1);
+    f.host.Take();
+    f.Key(KeyB, KeyKind::Repeat, 0);
+    f.Key(KeyB, KeyKind::Release, 0);
+    CHECK(f.host.Take().empty());
+    f.NoViolations();
+}
+
+TEST_CASE("hidden and lost input forget the taken keys and tell the host the modifiers are gone",
+          "[seat]")
+{
+    for (const bool hidden : {false, true})
+    {
+        Fixture f;
+        TwoSurfaces(f);
+        f.seat.SetFocus(1);
+        TakeKeys(f, {KeyW});
+        f.Key(KeyMeta, KeyKind::Press, ModSuper);
+        f.Key(KeyW, KeyKind::Press, ModSuper);
+        f.host.Take();
+        CHECK(f.host.super);
+        if (hidden)
+        {
+            f.seat.Hidden(900);
+            f.seat.Shown();
+        }
+        else
+        {
+            f.seat.LostInput(900);
+        }
+        CHECK_FALSE(f.host.super);
+        // The key is up as far as anyone knows: a new press is asked again, and a release of the
+        // old one is nothing.
+        f.host.take_calls.clear();
+        f.Key(KeyW, KeyKind::Release, 0);
+        CHECK(f.host.take_calls.empty());
+        f.Key(KeyW, KeyKind::Press, ModSuper);
+        CHECK(f.host.take_calls.size() == 1);
+        f.NoViolations();
+    }
+}
+
+TEST_CASE("the pointer over nothing is the host's to hover, while no button is held", "[seat]")
+{
+    Fixture f;
+    f.host.Add(1, 100, 100, 200, 200);
+    CHECK(f.host.hovers.empty());
+    f.seat.Refresh();
+    CHECK(f.host.hovers.empty());
+    f.MoveTo(50, 50);
+    REQUIRE_FALSE(f.host.hovers.empty());
+    CHECK(f.host.hovers.back() == std::make_pair(50, 50));
+    f.MoveTo(60, 70);
+    CHECK(f.host.hovers.back() == std::make_pair(60, 70));
+    // Entering a surface is not a hover; leaving it into nothing is.
+    const size_t before = f.host.hovers.size();
+    f.MoveTo(150, 150);
+    CHECK(f.host.hovers.size() == before);
+    f.MoveTo(20, 20);
+    CHECK(f.host.hovers.size() > before);
+    CHECK(f.host.hovers.back() == std::make_pair(20, 20));
+    // A press holds the pointer: no hover until it is up.
+    f.Press(Left);
+    const size_t held = f.host.hovers.size();
+    f.MoveTo(30, 30);
+    CHECK(f.host.hovers.size() == held);
+    f.Release(Left);
+    CHECK(f.host.hovers.back() == std::make_pair(30, 30));
+    // A changed hit test is followed.
+    f.host.Find(1)->x = 0;
+    f.host.Find(1)->y = 0;
+    f.seat.Refresh();
+    CHECK(f.seat.Over() == 1);
+    f.NoViolations();
 }

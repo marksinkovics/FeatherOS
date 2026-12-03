@@ -28,7 +28,9 @@ namespace Wire = FeatherOS::Desktop::Wire;
 
 constexpr char Usage[] =
     "usage: wintest [--title text] [--size WxH] [--argb] [--frames n]\n"
-    "               [--die-on-click [--mid-frame]] [--popup] [--stop-file path]\n"
+    "               [--die-on-click [--mid-frame]] [--die-on-enter] [--die-on-resize] [--popup]\n"
+    "               [--stop-file path]\n"
+    "               [--slow-resize ms | --ignore-resize] [--self-resize WxH] [--pointer n]\n"
     "       wintest --crash|--churn|--lie-size|--lie-opaque|--bad-message|--flood|\n"
     "               --no-read|--hang|--many|--under-flood [argument] (--help)\n";
 constexpr char Help[] =
@@ -40,10 +42,21 @@ constexpr char Help[] =
     "--frames n draws the pattern n times, each when the compositor has shown the last, prints\n"
     "'done' and exits. --die-on-click ends the program with SIGKILL at the first button press in\n"
     "its window; --mid-frame first leaves a new buffer attached and a commit half sent.\n"
+    "--die-on-enter does the same when the pointer first enters its window; --die-on-resize when\n"
+    "the compositor first asks for a size, so that the request is never answered.\n"
     "--popup opens a 160x100 popup (margins of 8, at the pointer, the test pattern of '<title>\n"
     "popup') at each right press in the window, destroying the one open, and prints 'popup\n"
     "open X Y' (the pointer) and, when the compositor ends it, 'popup done'.\n"
-    "--stop-file ends it, with 'stopping', once the file exists.\n";
+    "--stop-file ends it, with 'stopping', once the file exists.\n"
+    "--slow-resize ms takes that long to draw a size the compositor asks for: it prints 'resize "
+    "WxH'\n"
+    "when it has drawn it, and acknowledges a newer Configure only then. --ignore-resize\n"
+    "acknowledges every Configure and keeps its own size, printing 'ignored WxH'. --self-resize "
+    "WxH\n"
+    "resizes itself to that size when its window is first presented and prints 'self-resize "
+    "WxH'.\n"
+    "--pointer n asks for the pointer shape n (1 Arrow, 2 Link, 3 Text, ... 13 Precise) over the "
+    "window.\n";
 
 constexpr int ConnectTimeoutMs = 5000;
 constexpr int DieFlushTimeoutMs = 1000;
@@ -61,9 +74,17 @@ struct Options
     bool argb = false;
     unsigned long frames = 0;
     bool die_on_click = false;
+    bool die_on_enter = false;
+    bool die_on_resize = false;
     bool mid_frame = false;
     bool popup = false;
     const char* stop_file = nullptr;
+    unsigned long slow_resize_ms = 0;
+    bool ignore_resize = false;
+    bool self_resize = false;
+    uint32_t self_width = 0;
+    uint32_t self_height = 0;
+    uint32_t pointer = 0;
 };
 
 bool ParseSize(const char* text, uint32_t* width, uint32_t* height)
@@ -119,6 +140,14 @@ bool ParseOptions(int argc, char** argv, Options* options)
         {
             options->die_on_click = true;
         }
+        else if (strcmp(argv[i], "--die-on-enter") == 0)
+        {
+            options->die_on_enter = true;
+        }
+        else if (strcmp(argv[i], "--die-on-resize") == 0)
+        {
+            options->die_on_resize = true;
+        }
         else if (strcmp(argv[i], "--mid-frame") == 0)
         {
             options->mid_frame = true;
@@ -131,12 +160,45 @@ bool ParseOptions(int argc, char** argv, Options* options)
         {
             options->stop_file = argv[++i];
         }
+        else if (strcmp(argv[i], "--slow-resize") == 0 && i + 1 < argc)
+        {
+            unsigned long long milliseconds = 0;
+            if (!FeatherOS::User::ParseUnsigned(argv[++i], &milliseconds) || milliseconds == 0 ||
+                milliseconds > 60000)
+            {
+                return false;
+            }
+            options->slow_resize_ms = static_cast<unsigned long>(milliseconds);
+        }
+        else if (strcmp(argv[i], "--ignore-resize") == 0)
+        {
+            options->ignore_resize = true;
+        }
+        else if (strcmp(argv[i], "--self-resize") == 0 && i + 1 < argc)
+        {
+            if (!ParseSize(argv[++i], &options->self_width, &options->self_height))
+            {
+                return false;
+            }
+            options->self_resize = true;
+        }
+        else if (strcmp(argv[i], "--pointer") == 0 && i + 1 < argc)
+        {
+            unsigned long long shape = 0;
+            if (!FeatherOS::User::ParseUnsigned(argv[++i], &shape) ||
+                !Wire::ValidPointerShape(static_cast<uint32_t>(shape)))
+            {
+                return false;
+            }
+            options->pointer = static_cast<uint32_t>(shape);
+        }
         else
         {
             return false;
         }
     }
-    return options->die_on_click || !options->mid_frame;
+    return (options->die_on_click || !options->mid_frame) &&
+           !(options->slow_resize_ms != 0 && options->ignore_resize);
 }
 
 const char* ReasonName(D::DisconnectReason reason)
@@ -207,6 +269,15 @@ private:
     D::Connection* m_connection;
     D::Window m_window;
     D::Popup m_popup;
+    // A size the compositor asked for and --slow-resize has not drawn yet: its serial is the newest
+    // Configure's, which is acknowledged only with the drawing.
+    void ApplyResize(uint32_t serial, uint32_t width, uint32_t height);
+    int64_t m_resized_at = -1;
+    bool m_slow_pending = false;
+    int64_t m_slow_due = 0;
+    uint32_t m_slow_serial = 0;
+    uint32_t m_slow_width = 0;
+    uint32_t m_slow_height = 0;
     bool m_presented = false;
     bool m_redraw = false;
     bool m_done = false;
@@ -240,8 +311,17 @@ bool Client::Draw()
     {
         m_window.RequestFrame();
     }
-    m_window.EndDraw(G::Region(G::Rectangle{0, 0, surface->Width(), surface->Height()}));
+    const int32_t width = surface->Width();
+    const int32_t height = surface->Height();
+    m_window.EndDraw(G::Region(G::Rectangle{0, 0, width, height}));
     ++m_drawn;
+    if (m_resized_at >= 0)
+    {
+        // What the compositor's patience (Wm::ResizePatience) is chosen against.
+        Say("drew %dx%d in %lld ms", width, height,
+            static_cast<long long>(m_connection->NowMilliseconds() - m_resized_at));
+        m_resized_at = -1;
+    }
     return true;
 }
 
@@ -285,6 +365,10 @@ int Client::Run()
         return 1;
     }
     m_window.SetTitle(m_options.title);
+    if (m_options.pointer != 0)
+    {
+        m_window.SetPointer(static_cast<Wire::PointerShape>(m_options.pointer));
+    }
     while (!m_window.Configured())
     {
         if (m_connection->Dispatch(1000) < 0)
@@ -297,8 +381,24 @@ int Client::Run()
         printf("wintest: cannot show the window\n");
         return 1;
     }
-    while (!m_done && m_connection->Dispatch(m_options.stop_file != nullptr ? StopPollMs : -1) >= 0)
+    for (;;)
     {
+        int timeout = m_options.stop_file != nullptr ? StopPollMs : -1;
+        if (m_slow_pending)
+        {
+            const int64_t left = m_slow_due - m_connection->NowMilliseconds();
+            const int wait = left <= 0 ? 0 : static_cast<int>(left);
+            timeout = timeout < 0 ? wait : (wait < timeout ? wait : timeout);
+        }
+        if (m_done || m_connection->Dispatch(timeout) < 0)
+        {
+            break;
+        }
+        if (m_slow_pending && m_connection->NowMilliseconds() >= m_slow_due)
+        {
+            m_slow_pending = false;
+            ApplyResize(m_slow_serial, m_slow_width, m_slow_height);
+        }
         if (m_options.stop_file != nullptr && access(m_options.stop_file, F_OK) == 0)
         {
             // The shell that created the file may still have it open, and the kernel refuses to
@@ -329,13 +429,57 @@ void Client::OnConfigure(D::Window* window, uint32_t serial, uint32_t width, uin
                          uint32_t state)
 {
     Say("configure %u %ux%u state %u", serial, width, height, state);
+    if (m_options.die_on_resize && width != 0 && height != 0)
+    {
+        Die();
+    }
     // The size the compositor asks for (0x0 leaves the choice to the client), and the answer that
     // says it has been acted on, whether or not the size was taken.
-    if (width != 0 && height != 0 && window->Resize(width, height))
+    if (m_options.ignore_resize)
     {
+        if (width != 0 && height != 0)
+        {
+            Say("ignored %ux%u", width, height);
+        }
+        window->Acknowledge(serial);
+        return;
+    }
+    if (m_options.slow_resize_ms != 0)
+    {
+        const bool sized = width != 0 && height != 0;
+        if (!m_slow_pending && !sized)
+        {
+            window->Acknowledge(serial);
+            return;
+        }
+        // One at a time: a newer size replaces the one that waits, and the delay is not
+        // restarted, so a stream of requests is drawn at the pace of the delay.
+        if (!m_slow_pending)
+        {
+            m_slow_pending = true;
+            m_slow_due =
+                m_connection->NowMilliseconds() + static_cast<int64_t>(m_options.slow_resize_ms);
+        }
+        m_slow_serial = serial;
+        if (sized)
+        {
+            m_slow_width = width;
+            m_slow_height = height;
+        }
+        return;
+    }
+    ApplyResize(serial, width, height);
+}
+
+void Client::ApplyResize(uint32_t serial, uint32_t width, uint32_t height)
+{
+    if (width != 0 && height != 0 && m_window.Resize(width, height))
+    {
+        Say("resize %ux%u", width, height);
+        m_resized_at = m_connection->NowMilliseconds();
         m_redraw = true;
     }
-    window->Acknowledge(serial);
+    m_window.Acknowledge(serial);
 }
 
 void Client::OnPopupDone(D::Window* popup)
@@ -359,6 +503,11 @@ void Client::OnFrame(D::Window*, uint32_t)
     {
         m_presented = true;
         Say("presented");
+        if (m_options.self_resize && m_window.Resize(m_options.self_width, m_options.self_height))
+        {
+            Say("self-resize %ux%u", m_options.self_width, m_options.self_height);
+            m_redraw = true;
+        }
     }
     if (m_options.frames != 0)
     {
@@ -384,6 +533,10 @@ void Client::OnPointerEnter(D::Window* window, int32_t x, int32_t y)
     m_x = x;
     m_y = y;
     Say("pointer enter %d %d", x, y);
+    if (m_options.die_on_enter)
+    {
+        Die();
+    }
 }
 
 void Client::OnPointerLeave(D::Window* window)

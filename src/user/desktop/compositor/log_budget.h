@@ -16,10 +16,11 @@ public:
     static constexpr int64_t Capacity = 256;
     static constexpr int64_t RefillMs = 100;
 
-    // Spends one line if there is one.
-    bool Take(int64_t now);
-    // When a line can next be taken: now or earlier when one can be taken at once.
-    int64_t NextAt(int64_t now);
+    // Spends `lines` lines (a long report is charged for its size: one per 8 KiB or part), if there
+    // are as many; more than Capacity count as Capacity.
+    bool Take(int64_t now, int64_t lines = 1);
+    // When that many lines can next be taken: now or earlier when they can be taken at once.
+    int64_t NextAt(int64_t now, int64_t lines = 1);
     // A line that was not printed for want of budget.
     void CountDropped();
     // The lines dropped since the last call, and forgets them.

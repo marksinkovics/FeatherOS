@@ -15,11 +15,6 @@ namespace
 using Wire::ErrorCode;
 using Wire::Opcode;
 
-// A new window is placed at (64, 64) plus 32 px for each window mapped before it, and wraps after
-// PlaceCycle of them.
-constexpr int32_t PlaceOrigin = 64;
-constexpr int32_t PlaceStep = 32;
-constexpr uint32_t PlaceCycle = 8;
 constexpr uint32_t ScaleThousandths = 1000;
 
 // A protocol error may be queued past MaxQueuedOutput: it is the last message.
@@ -86,72 +81,6 @@ private:
     int m_descriptor;
 };
 
-class Server::SeatAdapter final : public SeatHost
-{
-public:
-    explicit SeatAdapter(Server* server) : m_server(server) {}
-
-    SurfaceId SurfaceAt(int32_t x, int32_t y) override
-    {
-        return m_server->SurfaceAt(x, y);
-    }
-    bool SurfaceOrigin(SurfaceId surface, int32_t* x, int32_t* y) override
-    {
-        return m_server->SurfaceOrigin(surface, x, y);
-    }
-    void PointerEnter(SurfaceId surface, int32_t x, int32_t y) override
-    {
-        m_server->SendPointerEnter(surface, x, y);
-    }
-    void PointerLeave(SurfaceId surface) override
-    {
-        m_server->SendPointerLeave(surface);
-    }
-    void PointerMotion(SurfaceId surface, int32_t x, int32_t y, uint32_t time_ms) override
-    {
-        m_server->SendPointerMotion(surface, x, y, time_ms);
-    }
-    void PointerButton(SurfaceId surface, uint32_t button, bool pressed, uint32_t time_ms,
-                       uint32_t modifiers) override
-    {
-        m_server->SendPointerButton(surface, button, pressed, time_ms, modifiers);
-    }
-    void PointerScroll(SurfaceId surface, int32_t horizontal, int32_t vertical,
-                       uint32_t time_ms) override
-    {
-        m_server->SendPointerScroll(surface, horizontal, vertical, time_ms);
-    }
-    void KeyEnter(SurfaceId surface, uint32_t modifiers) override
-    {
-        m_server->SendKeyEnter(surface, modifiers);
-    }
-    void KeyLeave(SurfaceId surface) override
-    {
-        m_server->SendKeyLeave(surface);
-    }
-    void Key(SurfaceId surface, uint32_t code, KeyKind kind, uint32_t modifiers,
-             uint32_t time_ms) override
-    {
-        m_server->SendKey(surface, code, kind, modifiers, time_ms);
-    }
-    PressOutcome Press(SurfaceId surface) override
-    {
-        return m_server->OnPress(surface);
-    }
-    void Raise(SurfaceId surface) override
-    {
-        m_server->RaiseSurface(surface);
-    }
-    void MoveWindow(SurfaceId surface, int32_t dx, int32_t dy) override
-    {
-        m_server->MoveSurface(surface, dx, dy);
-    }
-    void MoveWindowEnd(SurfaceId) override {}
-
-private:
-    Server* m_server;
-};
-
 Server::Client::Client(ClientId client_id, Transport* transport)
     : id(client_id), decoder(Wire::Direction::Requests), slot(&Server::CloseThunk, transport)
 {
@@ -171,10 +100,7 @@ Server::Fault Server::Failure(ErrorCode code, const char* text)
     return fault;
 }
 
-Server::Server(Transport* transport, Scene* scene)
-    : m_transport(transport), m_scene(scene), m_host(std::make_unique<SeatAdapter>(this))
-{
-}
+Server::Server(Transport* transport, Scene* scene) : m_transport(transport), m_scene(scene) {}
 
 Server::~Server()
 {
@@ -467,8 +393,88 @@ void Server::Flush()
             FlushMotion(surf.get());
         }
         TryFlush(client);
+        FlushConfigure(client);
+        FlushClose(client);
     }
     ReapDoomed();
+}
+
+// A Configure is appended only to an empty queue, so a client that does not read holds back at
+// most the one in the queue and one waiting here per surface, and nothing already queued is ever
+// touched: its first message may be half sent.
+void Server::FlushConfigure(Client* client)
+{
+    for (const auto& surf : client->surfaces)
+    {
+        if (client->doomed || !client->out.empty())
+        {
+            return;
+        }
+        if (!surf->configure_wanted || surf->role != Wire::RoleWindow)
+        {
+            continue;
+        }
+        surf->configure_wanted = false;
+        SendConfigure(surf.get(), surf->configure_width, surf->configure_height,
+                      surf->configure_state);
+        TryFlush(client);
+    }
+}
+
+bool Server::ConfigureWaiting() const
+{
+    for (const auto& entry : m_clients)
+    {
+        const Client* client = entry.second.get();
+        if (client->doomed || !client->out.empty())
+        {
+            continue;
+        }
+        for (const auto& surf : client->surfaces)
+        {
+            if (surf->configure_wanted && surf->role == Wire::RoleWindow)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+uint32_t Server::Configure(SurfaceId surface, uint32_t width, uint32_t height, uint32_t state)
+{
+    Surf* surf = FindById(surface);
+    if (surf == nullptr || surf->role != Wire::RoleWindow || surf->client->doomed)
+    {
+        return 0;
+    }
+    surf->configure_wanted = true;
+    surf->configure_width = width;
+    surf->configure_height = height;
+    surf->configure_state = state;
+    return surf->configure_serial + 1;
+}
+
+void Server::FlushClose(Client* client)
+{
+    if (client->doomed || client->unresponsive || !client->out.empty())
+    {
+        return;
+    }
+    bool queued = false;
+    for (const auto& surf : client->surfaces)
+    {
+        if (surf->close_wanted && surf->mapped && surf->role == Wire::RoleWindow)
+        {
+            QueueBare(client, Opcode::Close, surf->number);
+            queued = true;
+        }
+        surf->close_wanted = false;
+    }
+    if (queued)
+    {
+        TryFlush(client);
+    }
 }
 
 void Server::SendGreeting(Client* client)
@@ -652,6 +658,21 @@ bool Server::AnyFrameOwed() const
     return false;
 }
 
+bool Server::FrameOwedTo(const Surf* surf, const std::vector<NodeId>& visible) const
+{
+    if (!surf->frame_wanted || !surf->mapped)
+    {
+        return false;
+    }
+    if (std::binary_search(visible.begin(), visible.end(), surf->node))
+    {
+        return true;
+    }
+    // A covered window whose thumbnail is shown counts as drawn, at an interval of its own.
+    return std::binary_search(m_thumbnailed.begin(), m_thumbnailed.end(), surf->id) &&
+           m_now - surf->frame_sent_at >= ThumbnailFrameInterval;
+}
+
 bool Server::NeedsFrame() const
 {
     if (!AnyFrameOwed())
@@ -663,8 +684,7 @@ bool Server::NeedsFrame() const
     {
         for (const auto& surf : entry.second->surfaces)
         {
-            if (surf->frame_wanted && surf->mapped &&
-                std::binary_search(visible.begin(), visible.end(), surf->node))
+            if (FrameOwedTo(surf.get(), visible))
             {
                 return true;
             }
@@ -683,10 +703,10 @@ void Server::Presented(uint32_t time_ms)
             Client* client = entry.second.get();
             for (const auto& surf : client->surfaces)
             {
-                if (surf->frame_wanted && surf->mapped &&
-                    std::binary_search(visible.begin(), visible.end(), surf->node))
+                if (FrameOwedTo(surf.get(), visible))
                 {
                     surf->frame_wanted = false;
+                    surf->frame_sent_at = m_now;
                     Wire::Frame frame = {};
                     frame.time = time_ms;
                     FlushMotion(surf.get());
@@ -696,6 +716,42 @@ void Server::Presented(uint32_t time_ms)
         }
     }
     ReapDoomed();
+}
+
+void Server::SetThumbnailed(const std::vector<SurfaceId>& surfaces)
+{
+    m_thumbnailed = surfaces;
+    std::sort(m_thumbnailed.begin(), m_thumbnailed.end());
+    m_thumbnailed.erase(std::unique(m_thumbnailed.begin(), m_thumbnailed.end()),
+                        m_thumbnailed.end());
+}
+
+int64_t Server::FrameWake() const
+{
+    if (m_thumbnailed.empty() || !AnyFrameOwed())
+    {
+        return -1;
+    }
+    const std::vector<NodeId> visible = m_scene->VisibleNodes();
+    int64_t next = -1;
+    for (const auto& entry : m_clients)
+    {
+        for (const auto& surf : entry.second->surfaces)
+        {
+            if (!surf->frame_wanted || !surf->mapped ||
+                std::binary_search(visible.begin(), visible.end(), surf->node) ||
+                !std::binary_search(m_thumbnailed.begin(), m_thumbnailed.end(), surf->id))
+            {
+                continue;
+            }
+            const int64_t due = surf->frame_sent_at + ThumbnailFrameInterval;
+            if (due > m_now && (next < 0 || due < next))
+            {
+                next = due;
+            }
+        }
+    }
+    return next;
 }
 
 // Requests
@@ -822,6 +878,10 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
             return Failure(ErrorCode::BadMessage, "title on a popup");
         }
         Wire::CopyString(surf->title, Wire::TitleLength, body.set_title.title);
+        if (m_observer != nullptr)
+        {
+            m_observer->WindowChanged(surf->id);
+        }
         return Fault();
     case Opcode::SetSizeLimits:
         if (surf->role != Wire::RoleWindow)
@@ -832,6 +892,10 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
         surf->limits[1] = std::min(body.set_size_limits.min_height, Wire::MaxBufferSide);
         surf->limits[2] = std::min(body.set_size_limits.max_width, Wire::MaxBufferSide);
         surf->limits[3] = std::min(body.set_size_limits.max_height, Wire::MaxBufferSide);
+        if (m_observer != nullptr)
+        {
+            m_observer->WindowChanged(surf->id);
+        }
         return Fault();
     case Opcode::Attach:
         return OnAttach(surf, body.attach.buffer);
@@ -957,7 +1021,12 @@ Server::Fault Server::OnCreateBuffer(Client* client, uint32_t number,
         return Failure(ErrorCode::LimitExceeded, "buffer limit");
     }
     uint32_t* pixels = nullptr;
-    const Transport::MapError mapped = m_transport->Map(descriptor.Get(), bytes, &pixels);
+    Transport::MapError mapped = m_transport->Map(descriptor.Get(), bytes, &pixels);
+    if (mapped == Transport::MapError::NoMemory && m_observer != nullptr)
+    {
+        m_observer->MemoryTight();
+        mapped = m_transport->Map(descriptor.Get(), bytes, &pixels);
+    }
     if (mapped == Transport::MapError::NoMemory)
     {
         return Failure(ErrorCode::NoMemory, "no memory");
@@ -1057,7 +1126,7 @@ Server::Fault Server::OnCommit(Surf* surf, uint32_t serial)
     {
         return Failure(ErrorCode::BadMessage, "popup not placed");
     }
-    ApplyCommit(surf);
+    ApplyCommit(surf, serial);
     return Fault();
 }
 
@@ -1095,7 +1164,7 @@ void Server::ClearPending(Surf* surf, bool release)
     FreeIfUnused(surf->client, pending);
 }
 
-void Server::ApplyCommit(Surf* surf)
+void Server::ApplyCommit(Surf* surf, uint32_t serial)
 {
     Client* client = surf->client;
     if (surf->role != Wire::RoleWindow && !ApplyPopupBuffer(surf))
@@ -1124,6 +1193,11 @@ void Server::ApplyCommit(Surf* surf)
             {
                 EndChildrenOf(surf);
             }
+            if (next == nullptr && surf->mapped && surf->role == Wire::RoleWindow &&
+                m_observer != nullptr)
+            {
+                m_observer->WindowUnmapping(surf->id);
+            }
             // I2: the node stops pointing at the old buffer before it can be unmapped.
             surf->current = next;
             if (next != nullptr)
@@ -1133,7 +1207,7 @@ void Server::ApplyCommit(Surf* surf)
             m_scene->SetSource(surf->node, next != nullptr ? &next->view : nullptr);
             if (opens && m_observer != nullptr)
             {
-                m_observer->WindowMapped(surf->id, surf->x, surf->y, next->width, next->height);
+                m_observer->WindowMapped(surf->id, next->width, next->height);
             }
             if (next == nullptr && surf->mapped)
             {
@@ -1160,18 +1234,16 @@ void Server::ApplyCommit(Surf* surf)
             surf->frame_wanted = true;
         }
     }
+    if (surf->role == Wire::RoleWindow && surf->mapped && surf->current != nullptr &&
+        m_observer != nullptr)
+    {
+        m_observer->WindowCommitted(surf->id, serial, surf->current->width, surf->current->height);
+    }
 }
 
 void Server::MapWindow(Surf* surf)
 {
-    const int32_t at = PlaceOrigin + PlaceStep * static_cast<int32_t>(m_placed % PlaceCycle);
-    ++m_placed;
-    surf->x = at;
-    surf->y = at;
     surf->mapped = true;
-    m_scene->SetPosition(surf->node, at, at);
-    m_scene->Raise(surf->node);
-    m_stack.push_back(surf->id);
     PushAction(SeatAction::Kind::Refresh, 0);
 }
 
@@ -1184,8 +1256,9 @@ void Server::UnmapWindow(Surf* surf)
     }
     surf->mapped = false;
     surf->frame_wanted = false;
+    surf->close_wanted = false;
+    surf->configure_wanted = false;
     surf->opaque = Graphics::Rectangle{0, 0, 0, 0};
-    RemoveFromStack(surf->id);
     PushAction(SeatAction::Kind::Removed, surf->id);
     PushAction(SeatAction::Kind::Refresh, 0);
     if (m_observer != nullptr)
@@ -1249,13 +1322,18 @@ void Server::DestroySurf(Surf* surf)
     {
         m_focused = 0;
     }
+    if (surf->mapped && surf->role == Wire::RoleWindow && m_observer != nullptr)
+    {
+        m_observer->WindowUnmapping(surf->id);
+    }
     m_scene->SetSource(surf->node, nullptr);
     m_scene->Remove(surf->node);
     m_nodes.erase(surf->node);
     m_surfaces.erase(surf->id);
+    m_thumbnailed.erase(std::remove(m_thumbnailed.begin(), m_thumbnailed.end(), surf->id),
+                        m_thumbnailed.end());
     if (surf->mapped)
     {
-        RemoveFromStack(surf->id);
         PushAction(SeatAction::Kind::Removed, surf->id);
         PushAction(SeatAction::Kind::Refresh, 0);
         if (m_observer != nullptr && surf->role == Wire::RoleWindow)
@@ -1600,13 +1678,13 @@ void Server::EndPopups(SurfaceId window)
     }
 }
 
-// The first press of a capture. Any press ends a tooltip. A press on neither a popup nor a surface
-// of the popup's client dismisses that popup and goes nowhere; one on the client's own surfaces
-// (the parent included, so a menu can track) is delivered. The focus never goes to a popup.
-PressOutcome Server::OnPress(SurfaceId target)
+// Any press ends a tooltip. A press on neither a popup nor a surface of the popup's client
+// dismisses that popup and goes nowhere; one on the client's own surfaces (the parent included, so
+// a menu can track) is delivered.
+bool Server::DismissPopups(SurfaceId under)
 {
     EndTooltips();
-    const Surf* hit = target != 0 ? FindById(target) : nullptr;
+    const Surf* hit = under != 0 ? FindById(under) : nullptr;
     bool dismissed = false;
     for (const auto& entry : m_clients)
     {
@@ -1621,15 +1699,7 @@ PressOutcome Server::OnPress(SurfaceId target)
             }
         }
     }
-    if (dismissed)
-    {
-        return PressOutcome{true, 0};
-    }
-    if (hit != nullptr && hit->role != Wire::RoleWindow)
-    {
-        return PressOutcome{false, hit->parent};
-    }
-    return PressOutcome{false, target};
+    return dismissed;
 }
 
 // Seat
@@ -1656,11 +1726,6 @@ void Server::PushAction(SeatAction::Kind kind, SurfaceId surface)
     m_actions.push_back(SeatAction{kind, surface});
 }
 
-void Server::RemoveFromStack(SurfaceId surface)
-{
-    m_stack.erase(std::remove(m_stack.begin(), m_stack.end(), surface), m_stack.end());
-}
-
 void Server::ApplySeatActions(Seat* seat)
 {
     while (!m_actions.empty())
@@ -1672,23 +1737,18 @@ void Server::ApplySeatActions(Seat* seat)
             seat->Refresh();
             continue;
         }
-        const bool had_focus = seat->Focus() == action.surface;
         seat->SurfaceRemoved(action.surface);
-        if (had_focus)
-        {
-            seat->SetFocus(TopSurface());
-        }
     }
+}
+
+bool Server::SeatActionsPending() const
+{
+    return !m_actions.empty();
 }
 
 void Server::SetObserver(WindowObserver* observer)
 {
     m_observer = observer;
-}
-
-SeatHost* Server::Host()
-{
-    return m_host.get();
 }
 
 SurfaceId Server::NextSurfaceId()
@@ -1722,41 +1782,65 @@ bool Server::SurfaceOrigin(SurfaceId surface, int32_t* x, int32_t* y) const
     return true;
 }
 
-void Server::RaiseSurface(SurfaceId surface)
+void Server::PlaceSurface(SurfaceId surface, int32_t x, int32_t y)
 {
     Surf* surf = FindById(surface);
-    if (surf == nullptr || !surf->mapped || surf->role != Wire::RoleWindow)
+    if (surf == nullptr || surf->role != Wire::RoleWindow)
     {
         return;
     }
-    m_scene->Raise(surf->node);
-    RemoveFromStack(surface);
-    m_stack.push_back(surface);
-    PushAction(SeatAction::Kind::Refresh, 0);
-}
-
-void Server::MoveSurface(SurfaceId surface, int32_t dx, int32_t dy)
-{
-    Surf* surf = FindById(surface);
-    if (surf == nullptr || !surf->mapped || surf->role != Wire::RoleWindow)
-    {
-        return;
-    }
-    const int32_t was_x = surf->x;
-    const int32_t was_y = surf->y;
-    surf->x = ClampPosition(int64_t{surf->x} + dx);
-    surf->y = ClampPosition(int64_t{surf->y} + dy);
-    if (surf->x != was_x || surf->y != was_y)
+    const int32_t at_x = ClampPosition(x);
+    const int32_t at_y = ClampPosition(y);
+    if ((at_x != surf->x || at_y != surf->y) && surf->mapped)
     {
         EndChildrenOf(surf);
     }
-    m_scene->SetPosition(surf->node, surf->x, surf->y);
+    surf->x = at_x;
+    surf->y = at_y;
+    m_scene->SetPosition(surf->node, at_x, at_y);
     PushAction(SeatAction::Kind::Refresh, 0);
 }
 
-SurfaceId Server::TopSurface() const
+void Server::RequestClose(SurfaceId surface)
 {
-    return m_stack.empty() ? 0 : m_stack.back();
+    Surf* surf = FindById(surface);
+    if (surf == nullptr || !surf->mapped || surf->role != Wire::RoleWindow)
+    {
+        return;
+    }
+    surf->close_wanted = true;
+}
+
+bool Server::SurfaceUnresponsive(SurfaceId surface) const
+{
+    const Surf* surf = FindById(surface);
+    return surf != nullptr && surf->client->unresponsive;
+}
+
+bool Server::ForceQuit(SurfaceId surface)
+{
+    const Surf* surf = FindById(surface);
+    if (surf == nullptr || !surf->client->unresponsive)
+    {
+        return false;
+    }
+    Client* client = surf->client;
+    m_transport->Kill(client->id);
+    Terminate(client, false, ErrorCode::LimitExceeded, "");
+    return true;
+}
+
+const char* Server::AppIdOf(SurfaceId surface) const
+{
+    const Surf* surf = FindById(surface);
+    return surf == nullptr ? "" : surf->client->app_id;
+}
+
+bool Server::ArgbOf(SurfaceId surface) const
+{
+    const Surf* surf = FindById(surface);
+    return surf != nullptr && surf->current != nullptr &&
+           surf->current->format == Wire::FormatPremultipliedArgb;
 }
 
 // Delivery

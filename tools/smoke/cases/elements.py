@@ -8,6 +8,9 @@ from pathlib import Path
 from smoke.boot import PANIC_MARKER
 from smoke.cases.base import Case, SkipCase
 from smoke.cases.compositor import (
+    BORDER,
+    CASCADE,
+    CASCADE_STEP,
     COMPOSITOR_TIMEOUT_SECONDS,
     GUIRENDER,
     IDLE,
@@ -20,8 +23,11 @@ from smoke.cases.compositor import (
     SWITCH_SECONDS,
     SYSTEM,
     TABLET_MARKER,
+    TITLE_BAR,
     UNIT_BUILD,
     Command,
+    LastScene,
+    RenderScene,
     TabletFor,
 )
 from smoke.cases.screen import Difference, ReadPpm, ScreenCase
@@ -42,16 +48,20 @@ THEMES = ("dusk", "hcl")
 CLICKED = ("button", "Primary")
 ACTIVATED = b"elements: activated Primary"
 
-# The third run (T21) has `elements` as large as the screen, so that a context
-# menu at the screen's bottom-right corner is clamped on both sides, and a
-# bystander window that is mapped first and so is left a strip of the cascade
-# (a window starts 32 px right and down of the one before) at the window's
-# top-left, where a press is nobody's but the bystander's.
+# The third run (T21) has `elements` as large as the cascade leaves room for on
+# the screen: its content ends at the screen's bottom-right corner, so that a
+# context menu there is clamped on both sides. A bystander window is mapped
+# first and so is left a strip of the cascade (the second window starts 26 px
+# right and 22 px down of the first, M40 D5) at its left, where a press is
+# nobody's but the bystander's.
 MENU_RUN = len(THEMES)
 BYSTANDER = ("b", 150, 90)
 BYSTANDER_START = "wintest --title b --size 150x90"
 # The delay puts the bystander first in the cascade: both start at once.
 MENU_START = "elements --still --log --delay 1500 --size {size}"
+# The second window's frame at the cascade and what is left of the screen for
+# its content: the frame less the border all round and the title bar.
+SECOND = (CASCADE[0] + CASCADE_STEP[0], CASCADE[1] + CASCADE_STEP[1])
 MENU_BUTTON = ("button", "Open menu")
 OTHER_BUTTON = ("button", "Delete")
 # What the menu of the gallery measures (design 1.6): its box, and the margin
@@ -66,6 +76,7 @@ MENU_OPENED = b"elements: menu opened"
 CONTEXT_OPENED = b"elements: context menu opened"
 CHOSE = b"elements: chose Rename"
 UNWANTED = b"elements: activated Delete"
+POINTER_ENTERED = b"wintest b: pointer enter"
 # The Tab stops of the page before the menu button and the dialog button
 # (ui gallery's Stops(), which a unit test walks); the run waits for the focus
 # line of the stop it wants, so a count that drifted fails there.
@@ -82,6 +93,12 @@ KEYS_OPEN = (KEY_TAB,) * TABS_TO_MENU + (KEY_ENTER,)
 KEYS_DOWN = (*KEYS_OPEN, KEY_DOWN)
 KEYS_CHOSEN = (*KEYS_DOWN, KEY_ENTER)
 CLICK_SETTLE_SECONDS = 1.0
+# How far inside the screen's corner the context menu's press lands: in the
+# window's content (it ends 1 px from the corner), clear of the frame's resize
+# handles (4 px) and of the page's scroll bar (about 16 px), which takes a
+# right press without a menu, and below the menu once it is clamped 6 px inside
+# the screen (a pointer over a row would light it, which guirender does not).
+FAR_INSET = (24, 5)
 TAB_SECONDS = 0.15
 # A press on the page's padding, which no control takes, gives the window the
 # keyboard.
@@ -159,9 +176,10 @@ WALK_STOPS = (
 )
 WALK_TOAST = "Button Show notification"
 WALK_BACK = 5
-# Where the press that closes a menu lands on the bystander: inside its strip,
-# clear of the window that covers the rest.
-BYSTANDER_PRESS = (6, 6)
+# Where the press that closes a menu lands on the bystander, from its content's
+# top-left: inside its strip, clear of the frame that covers the rest and of
+# the shadow's edge around it.
+BYSTANDER_PRESS = (6, 40)
 
 
 def Crop(pixels, width, x, y, w, h):
@@ -173,6 +191,25 @@ def Crop(pixels, width, x, y, w, h):
     )
 
 
+def Masked(pixels, width, height, radius):
+    """The 3-byte pixels of a width x height content rectangle with the two
+    bottom corner squares of `radius` blanked: the frame's rounded corners are
+    drawn over them (M40, decoration.h ContentRadius), and the frame's
+    own picture is pinned by the decoration tests and the WM smoke test."""
+    rows = bytearray(pixels)
+    for row in range(height - radius, height):
+        for start in (0, width - radius):
+            offset = 3 * (row * width + start)
+            rows[offset : offset + 3 * radius] = bytes(3 * radius)
+    return bytes(rows)
+
+
+def ContentRadius(theme):
+    """The radius of the content's bottom corners: the medium radius (6) less
+    the border (2 px in the high-contrast themes, else 1)."""
+    return 6 - (2 if theme in ("hcd", "hcl") else BORDER)
+
+
 class Elements(ScreenCase, Case):
     """Runs the compositor in dusk and in the light high-contrast theme with
     `elements --still --log` started by it, and compares the window's content
@@ -182,20 +219,23 @@ class Elements(ScreenCase, Case):
     button must print `elements: activated Primary` and, with the pointer
     away again, leave the window as it was. Before any of that, `elements`
     without a compositor must say so and stop. The compositor's windows have
-    no decorations until M40, and it sends no size, so a resize is checked by
-    the unit tests only.
+    windows have title bars (M40) and the window's frame is the compositor's
+    to draw; a resize is checked by the unit tests only.
 
-    A third run (T21) starts a bystander window and `elements` as large as the
-    screen, and compares the whole screen with `guirender desktop`, which lays
-    the gallery's picture (`guirender elements --keys`), the bystander's
-    pattern and the popup's picture (`--popup-out`) at the places the
-    compositor logs: the menu opened by a Tab and an Enter on the first
+    A third run (T21) starts a bystander window and `elements` with the
+    largest content the cascade leaves on the screen, and compares the whole
+    screen with `guirender desktop --scene` over the scene the compositor
+    printed, which draws the decorated windows and lays the gallery's picture
+    (`guirender elements --keys`) in its window (`--content`), the
+    bystander's pattern and the popup's picture (`--popup-out`) at the places
+    the compositor logs: the menu opened by a Tab and an Enter on the first
     control (placed 3 px below it and checked against the pinned numbers), the
     Down key's row, the choice made by Enter, a context menu at the screen's
     bottom-right corner (clamped 6 px inside it on both sides), a press on a
     control of the window while it is open (it closes the menu and the control
     hears nothing), and a press on the bystander while it is open again (it
-    closes the menu and the bystander hears nothing).
+    closes the menu and the bystander hears nothing; a press that closes a
+    popup does not raise a window, so the scene is the same).
 
     A fourth run (T22) starts `elements` at its own size and compares its
     window with `guirender elements` after each step of a keyboard session:
@@ -233,7 +273,10 @@ class Elements(ScreenCase, Case):
         self.sent = False
         self.prompt_from = 0
         self.menu_stage = 0
+        self.started = time.monotonic()
+        self.run_ends = []
         self.menu_windows = None
+        self.menu_scene = None
         self.menu_pointer = None
         self.menu_popup = None
         self.menu_buttons = {}
@@ -367,21 +410,35 @@ class Elements(ScreenCase, Case):
         where = tuple(int(value) for value in result.stdout.split())
         return window, (popup_path if popup else None), where
 
+    def MenuSize(self):
+        """The content `elements` is given in the third run: what the second
+        window's frame at the cascade leaves of the screen, less its border
+        and title bar."""
+        return (
+            self.width - SECOND[0] - 2 * BORDER,
+            self.height - SECOND[1] - TITLE_BAR - 2 * BORDER,
+        )
+
     def RenderMenuReferences(self):
-        first, _, menu = self.Guirender("first", find=MENU_BUTTON)
-        _, _, other = self.Guirender("other", find=OTHER_BUTTON)
+        size = self.MenuSize()
+        first, _, menu = self.Guirender("first", find=MENU_BUTTON, size=size)
+        _, _, other = self.Guirender("other", find=OTHER_BUTTON, size=size)
         self.menu_buttons = {"menu": menu, "other": other}
         self.menu_images = {
             "first": (first, None),
-            "open": self.Guirender("open", KEYS_OPEN, popup=True)[:2],
-            "down": self.Guirender("down", KEYS_DOWN, popup=True)[:2],
-            "chosen": self.Guirender("chosen", KEYS_CHOSEN)[:2],
+            "open": self.Guirender("open", KEYS_OPEN, popup=True, size=size)[
+                :2
+            ],
+            "down": self.Guirender("down", KEYS_DOWN, popup=True, size=size)[
+                :2
+            ],
+            "chosen": self.Guirender("chosen", KEYS_CHOSEN, size=size)[:2],
         }
         # The window after the right press is the chosen one; the menu at the
         # pointer is the same drawing wherever in the window the press is.
-        popup = self.Guirender("context", KEYS_CHOSEN, (100, 100), popup=True)[
-            1
-        ]
+        popup = self.Guirender(
+            "context", KEYS_CHOSEN, (100, 100), popup=True, size=size
+        )[1]
         self.menu_images["context"] = (self.menu_images["chosen"][0], popup)
 
     def RenderDialogReferences(self):
@@ -408,7 +465,9 @@ class Elements(ScreenCase, Case):
                 "dusk",
                 (
                     BYSTANDER_START,
-                    MENU_START.format(size=f"{self.width}x{self.height}"),
+                    MENU_START.format(
+                        size="x".join(str(side) for side in self.MenuSize())
+                    ),
                 ),
             )
         )
@@ -477,7 +536,12 @@ class Elements(ScreenCase, Case):
                 window["w"],
                 window["h"],
             )
-            return Difference(shown, wanted, window["w"])
+            radius = ContentRadius(theme)
+            return Difference(
+                Masked(shown, window["w"], window["h"], radius),
+                Masked(wanted, window["w"], window["h"], radius),
+                window["w"],
+            )
 
         self.Step(f"{theme} {name}", check, SWITCH_SECONDS)
 
@@ -494,41 +558,32 @@ class Elements(ScreenCase, Case):
             )
             self.command_id += 1
 
-    def ComposeMenu(self, window_image, popup_image, pointer):
-        """guirender desktop's picture of the bystander, the gallery's window
-        and the popup, at the places the compositor logged."""
-        path = Path(self.references.name) / "screen.ppm"
-        bystander = self.menu_windows["bystander"]
+    def ComposeMenu(self, window_image, popup_image, pointer, scene):
+        """guirender desktop's picture of the scene the compositor printed,
+        with the gallery's picture in its window and the popup's above, at
+        the place the compositor logged."""
         elements = self.menu_windows["elements"]
-        command = [
-            str(GUIRENDER),
-            "desktop",
-            "--size",
-            f"{self.width}x{self.height}",
-            "--theme",
-            "dusk",
-            "--system",
-            str(SYSTEM),
-            "--out",
-            str(path),
-            "--pattern",
-            f"{bystander['x']},{bystander['y']},{bystander['w']},"
-            f"{bystander['h']},{BYSTANDER[0]}",
-            "--image",
-            f"{elements['x']},{elements['y']},{window_image}",
-        ]
+        images = []
         if popup_image is not None:
             popup = self.menu_popup
-            command += ["--image", f"{popup['x']},{popup['y']},{popup_image}"]
-        if pointer is not None:
-            command += ["--pointer", ",".join(str(v) for v in pointer)]
-        subprocess.run(command, check=True)
-        return ReadPpm(path, (self.width, self.height))
+            images.append((popup["x"], popup["y"], popup_image))
+        return RenderScene(
+            self.references.name,
+            self.width,
+            self.height,
+            scene,
+            pointer,
+            contents=((elements["number"], window_image),),
+            images=images,
+        )
 
-    def MenuPicture(self, name, state, with_popup, pointer):
+    def MenuPicture(self, name, state, with_popup, pointer, scene=None):
         window_image, popup_image = self.menu_images[state]
         expected = self.ComposeMenu(
-            window_image, popup_image if with_popup else None, pointer
+            window_image,
+            popup_image if with_popup else None,
+            pointer,
+            scene or self.menu_scene,
         )
         self.Step(
             f"menu run, {name}",
@@ -581,7 +636,7 @@ class Elements(ScreenCase, Case):
                 "bystander"
                 if (w, h) == BYSTANDER[1:]
                 else "elements"
-                if (w, h) == (self.width, self.height)
+                if (w, h) == self.MenuSize()
                 else None
             )
             if kind is None or kind in windows:
@@ -593,12 +648,15 @@ class Elements(ScreenCase, Case):
         bystander = windows["bystander"]
         if (
             order != ["bystander", "elements"]
-            or elements["x"] != bystander["x"] + 32
-            or elements["y"] != bystander["y"] + 32
+            or elements["x"] != bystander["x"] + CASCADE_STEP[0]
+            or elements["y"] != bystander["y"] + CASCADE_STEP[1]
+            or (elements["x"] + elements["w"], elements["y"] + elements["h"])
+            != (self.width - BORDER, self.height - BORDER)
         ):
             self.failure = (
                 "the bystander was not mapped before the gallery, or not "
-                "in the cascade: its strip would be covered"
+                "in the cascade: its strip would be covered, or the gallery "
+                "does not end at the screen's corner"
             )
             return False
         if IDLE.search(clean_output, mapped[1].end()) is None:
@@ -612,11 +670,15 @@ class Elements(ScreenCase, Case):
         if self.menu_stage == 0:
             if not self.MenuMapped(clean_output, ready):
                 return
+            self.menu_scene = LastScene(clean_output)
+            if self.menu_scene is None:
+                self.failure = "the compositor printed no scene"
+                return
             self.MenuPicture("first frame", "first", False, None)
             self.menu_stage = 1
         elements = self.menu_windows["elements"]
         bystander = self.menu_windows["bystander"]
-        far = (self.width - 3, self.height - 3)
+        far = (self.width - FAR_INSET[0], self.height - FAR_INSET[1])
         if self.menu_stage == 1:
             # A click on a part of the page no control takes gives the window
             # the keyboard: a window takes it at a press.
@@ -717,15 +779,26 @@ class Elements(ScreenCase, Case):
                 bystander["x"] + BYSTANDER_PRESS[0],
                 bystander["y"] + BYSTANDER_PRESS[1],
             )
+            self.mark = len(clean_output)
             self.Press(outside, "left")
             time.sleep(CLICK_SETTLE_SECONDS)
+            self.menu_stage = 7
+            return
+        if self.menu_stage == 7:
+            # The press that closes a popup goes nowhere and does not raise
+            # the window (M40 Desk::Press): the scene is as it was. The
+            # pointer entering the bystander is the sign it was processed.
+            if POINTER_ENTERED not in clean_output[self.mark :]:
+                return
+            outside = (
+                bystander["x"] + BYSTANDER_PRESS[0],
+                bystander["y"] + BYSTANDER_PRESS[1],
+            )
             self.MenuPicture(
                 "after a press on the bystander", "chosen", False, outside
             )
-            self.menu_stage = 7
-        if self.menu_stage == 7:
-            # The compositor ignores a window's SetPointer until M40, so the
-            # cursor tiles' pointers are checked by the unit tests only.
+            # The cursor tiles' pointers are checked by the unit tests; the
+            # compositor shows a client's SetPointer (WM_PART=overview).
             if UNWANTED in clean_output[self.unwanted_from :]:
                 self.failure = (
                     "a press on Delete reached the button while a menu was "
@@ -745,7 +818,14 @@ class Elements(ScreenCase, Case):
                 window["w"],
                 window["h"],
             )
-            return Difference(shown, self.dialog_images[image], window["w"])
+            radius = ContentRadius("dusk")
+            return Difference(
+                Masked(shown, window["w"], window["h"], radius),
+                Masked(
+                    self.dialog_images[image], window["w"], window["h"], radius
+                ),
+                window["w"],
+            )
 
         self.Step(f"dialog run, {name}", check, seconds)
 
@@ -962,6 +1042,7 @@ class Elements(ScreenCase, Case):
                 return
             if SHELL_PROMPT.search(clean_output, self.prompt_from) is None:
                 return
+            self.run_ends.append(round(time.monotonic() - self.started))
             self.run += 1
             self.step = 0
             self.sent = False
@@ -999,6 +1080,7 @@ class Elements(ScreenCase, Case):
         if not self.finished:
             return (
                 f"the session ended early{result.limit_note}, in run "
-                f"{self.run} at step {self.step}"
+                f"{self.run} at step {self.step}, menu stage "
+                f"{self.menu_stage}, runs ended after {self.run_ends} s"
             )
         return None

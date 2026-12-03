@@ -78,3 +78,38 @@ TEST_CASE("log budget counts the lines it dropped and forgets them when asked", 
     CHECK(budget.TakeDropped() == 3);
     CHECK(budget.TakeDropped() == 0);
 }
+
+TEST_CASE("log budget charges a long report for each line it stands for", "[log]")
+{
+    LogBudget budget;
+    // Three lines at once, and nothing left over for a fourth of the burst's last.
+    CHECK(budget.Take(0, 3));
+    int taken = 0;
+    while (budget.Take(0))
+    {
+        ++taken;
+    }
+    CHECK(taken == LogBudget::Capacity - 3);
+    // Five lines are not there until five refills have passed.
+    CHECK(budget.NextAt(0, 5) == 5 * LogBudget::RefillMs);
+    CHECK_FALSE(budget.Take(5 * LogBudget::RefillMs - 1, 5));
+    CHECK(budget.Take(5 * LogBudget::RefillMs, 5));
+    // More than the capacity is the capacity: it can be paid, after a full refill, and no more.
+    CHECK(budget.Take(10'000'000, 100000));
+    CHECK_FALSE(budget.Take(10'000'000));
+    // A cost below one is one.
+    CHECK(budget.Take(10'000'000 + LogBudget::RefillMs, 0));
+}
+
+TEST_CASE("log budget over a long time lets through at most the refill's worth of bytes", "[log]")
+{
+    LogBudget budget;
+    const int64_t seconds = 600;
+    int64_t units = 0;
+    // Reports of 20 KiB, three lines each, asked for every millisecond.
+    for (int64_t now = 0; now < seconds * 1000; ++now)
+    {
+        units += budget.Take(now, 3) ? 3 : 0;
+    }
+    CHECK(units <= LogBudget::Capacity + seconds * 1000 / LogBudget::RefillMs);
+}

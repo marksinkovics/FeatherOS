@@ -23,6 +23,11 @@ namespace FeatherOS::Desktop
 //   MaxMappedPerWake, so a flooding one cannot starve the loop, nor one that makes the server map
 //   and unmap. What is left stays queued and the next poll reports it again.
 // - Sends never raise SIGPIPE.
+// Whether Force Quit may signal `process`: a positive process number that fits pid_t and is not
+// the compositor's own (`self`). 0, -1 and the negative numbers name groups or everything to
+// kill().
+bool MayKill(int64_t process, int64_t self);
+
 class SocketTransport final : public Transport
 {
 public:
@@ -43,6 +48,8 @@ public:
     ~SocketTransport() override;
 
     void BindServer(Server* server);
+    // Whether Kill reports what it did (the compositor's --log); it prints nothing otherwise.
+    void SetLog(bool log);
 
     // Listens on an abstract name (1 to 106 bytes). Nothing is left open on a failure.
     ListenResult Listen(const char* name);
@@ -73,6 +80,7 @@ public:
     void Unmap(uint32_t* pixels, uint64_t bytes) override;
     void CloseDescriptor(int descriptor) override;
     void Disconnect(ClientId client) override;
+    void Kill(ClientId client) override;
 
 private:
     static constexpr size_t ReadChunk = 2048; // what the kernel hands over per read
@@ -85,10 +93,14 @@ private:
 
     Server* m_server = nullptr;
     int m_listener = -1;
+    bool m_log = false;
     int m_error = 0;
     int64_t m_paused_until = -1;
     ClientId m_last_id = 0;
     std::map<ClientId, int> m_clients;
+    // The process that connected, from SO_PEERCRED at accept; 0 when the kernel gave none. The one
+    // source of a Force Quit's target.
+    std::map<ClientId, int64_t> m_processes;
     // Bytes Map has mapped since the current ReadClient began: every Map is inside its Receive.
     uint64_t m_mapped_in_read = 0;
 };

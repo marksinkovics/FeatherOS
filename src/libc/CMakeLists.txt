@@ -7,6 +7,7 @@ add_library(featheros_c STATIC
     arc4random.cpp
     ctype.cpp
     compiler_runtime.cpp
+    copy_bytes.cpp
     cxx_runtime.cpp
     dirent.cpp
     dns_message.cpp

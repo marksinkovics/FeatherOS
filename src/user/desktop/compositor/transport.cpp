@@ -2,7 +2,9 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -154,6 +156,15 @@ void SocketTransport::AcceptPending(int64_t now)
         }
         const ClientId id = NextId();
         m_clients[id] = descriptor;
+#ifdef SO_PEERCRED
+        struct ucred credentials = {};
+        socklen_t size = sizeof(credentials);
+        if (getsockopt(descriptor, SOL_SOCKET, SO_PEERCRED, &credentials, &size) == 0 &&
+            size >= sizeof(credentials))
+        {
+            m_processes[id] = credentials.pid;
+        }
+#endif
         if (!m_server->Accept(id, now))
         {
             // Refused: the Server has queued its Error and disconnected, which closed the socket.
@@ -184,6 +195,7 @@ void SocketTransport::Drop(ClientId client)
     }
     const int descriptor = found->second;
     m_clients.erase(found);
+    m_processes.erase(client);
     m_server->ClientGone(client);
     close(descriptor);
 }
@@ -329,6 +341,45 @@ void SocketTransport::Disconnect(ClientId client)
     }
     close(found->second);
     m_clients.erase(found);
+    m_processes.erase(client);
+}
+
+bool MayKill(int64_t process, int64_t self)
+{
+    return process > 0 && process <= INT32_MAX && process != self;
+}
+
+void SocketTransport::SetLog(bool log)
+{
+    m_log = log;
+}
+
+void SocketTransport::Kill(ClientId client)
+{
+    const auto found = m_processes.find(client);
+    if (found == m_processes.end() || !MayKill(found->second, getpid()))
+    {
+        if (m_log)
+        {
+            printf("compositor: force quit: client %u has no process to end\n", client);
+            fflush(stdout);
+        }
+        return;
+    }
+    const int result = kill(static_cast<pid_t>(found->second), SIGKILL);
+    if (m_log)
+    {
+        if (result != 0)
+        {
+            printf("compositor: force quit: kill %lld: %s\n", static_cast<long long>(found->second),
+                   strerror(errno));
+        }
+        else
+        {
+            printf("compositor: force quit: process %lld\n", static_cast<long long>(found->second));
+        }
+        fflush(stdout);
+    }
 }
 
 } // namespace FeatherOS::Desktop

@@ -3,6 +3,7 @@
 #include "user/desktop/compositor/frame_stats.h"
 
 #include <cstdint>
+#include <string>
 
 using namespace FeatherOS::Desktop;
 
@@ -178,4 +179,61 @@ TEST_CASE("inputs are counted apart from frames", "[frame_stats]")
     }
     CHECK(stats.Inputs() == 200);
     CHECK(stats.Frames() == 0);
+}
+
+TEST_CASE("frames are counted and summarized by activity, and the busiest names the stretch",
+          "[frame_stats]")
+{
+    FrameStats stats(16);
+    CHECK(stats.Busiest() == Activity::None);
+    const Activity pattern[] = {Activity::Drag,   Activity::Drag,       Activity::Drag,
+                                Activity::Resize, Activity::Transition, Activity::Transition};
+    uint32_t frame = 100;
+    for (const Activity activity : pattern)
+    {
+        FrameSample sample = Sample(frame);
+        sample.activity = activity;
+        stats.Record(sample);
+        frame += 100;
+    }
+    CHECK(stats.Frames() == 6);
+    CHECK(stats.FramesOf(Activity::Drag) == 3);
+    CHECK(stats.FramesOf(Activity::Resize) == 1);
+    CHECK(stats.FramesOf(Activity::Overview) == 0);
+    CHECK(stats.Busiest() == Activity::Drag);
+    const Summary drag = stats.Summarize(Metric::Frame, Activity::Drag);
+    CHECK(drag.count == 3);
+    CHECK(drag.median == 200);
+    CHECK(drag.max == 300);
+    CHECK(stats.Summarize(Metric::Frame, Activity::Transition).median == 500);
+    CHECK(stats.Summarize(Metric::Frame, Activity::Switcher).count == 0);
+    CHECK(std::string(ActivityName(Activity::Overview)) == "overview");
+    stats.Reset();
+    CHECK(stats.FramesOf(Activity::Drag) == 0);
+    CHECK(stats.Busiest() == Activity::None);
+}
+
+TEST_CASE("size requests are summarized, counted past their room and cleared by a reset",
+          "[frame_stats]")
+{
+    FrameStats stats(4);
+    CHECK(stats.SummarizeResizes().count == 0);
+    for (uint32_t value : {40000u, 10000u, 30000u, 20000u, 50000u})
+    {
+        stats.RecordResize(value);
+    }
+    CHECK(stats.Resizes() == 5);
+    const Summary summary = stats.SummarizeResizes();
+    CHECK(summary.count == 5);
+    CHECK(summary.median == 30000);
+    CHECK(summary.max == 50000);
+    for (size_t index = 0; index < FrameStats::ResizeCapacity + 10; ++index)
+    {
+        stats.RecordResize(1);
+    }
+    CHECK(stats.Resizes() == FrameStats::ResizeCapacity + 15);
+    CHECK(stats.SummarizeResizes().count == FrameStats::ResizeCapacity);
+    stats.Reset();
+    CHECK(stats.Resizes() == 0);
+    CHECK(stats.SummarizeResizes().count == 0);
 }

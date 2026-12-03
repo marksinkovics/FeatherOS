@@ -1,3 +1,5 @@
+#include "copy_bytes.h"
+
 #include <errno.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -32,12 +34,7 @@ char* tokenizer_state = nullptr;
 
 void* memcpy(void* destination, const void* source, size_t count)
 {
-    auto* to = static_cast<unsigned char*>(destination);
-    const auto* from = static_cast<const unsigned char*>(source);
-    for (size_t index = 0; index < count; ++index)
-    {
-        to[index] = from[index];
-    }
+    FeatherOS::LibC::CopyBytes(destination, source, count);
     return destination;
 }
 

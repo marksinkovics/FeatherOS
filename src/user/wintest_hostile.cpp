@@ -79,7 +79,8 @@ const char HostileHelp[] =
     "  --hang-popup         a window with a popup open whose client then stops reading and\n"
     "                       answering Ping, until its gate file; then it reads and says whether\n"
     "                       the compositor ended the popup meanwhile.\n"
-    "  --many n             n windows from n connections at once, all kept until the gate file.\n"
+    "  --many n [--size WxH]  n windows (96x64 unless sized) from n connections at once, all kept\n"
+    "                       until the gate file.\n"
     "  --under-flood n [small|unseen|maps|none]  a window asks for n frames alone, then n with a "
     "--flood "
     "client running,\n"
@@ -235,6 +236,8 @@ public:
             }
             if (sent < 0 && errno != EAGAIN)
             {
+                // The server may have said why before it closed: read that first.
+                Pump(0);
                 m_closed = true;
                 return false;
             }
@@ -1879,7 +1882,7 @@ int RunHangPopup()
 
 // Many
 
-int RunMany(unsigned long count)
+int RunMany(unsigned long count, uint32_t width, uint32_t height)
 {
     std::vector<LibraryWindow*> clients;
     unsigned refused = 0;
@@ -1891,7 +1894,7 @@ int RunMany(unsigned long count)
         D::DisconnectReason reason = D::DisconnectReason::None;
         char title[32];
         snprintf(title, sizeof(title), "many %lu", index + 1);
-        if (client->Open(title, 96, 64))
+        if (client->Open(title, width, height))
         {
             clients.push_back(client);
             continue;
@@ -2202,11 +2205,25 @@ int RunHostile(int argc, char** argv)
     const char* argument = argc > 2 ? argv[2] : nullptr;
     unsigned long long number = 0;
     int signal_fd = -1;
+    uint32_t many_width = 96;
+    uint32_t many_height = 64;
     for (int index = 2; index < argc; ++index)
     {
         if (strcmp(argv[index], "--quiet") == 0)
         {
             Quiet = true;
+        }
+        else if (strcmp(argv[index], "--size") == 0 && index + 1 < argc)
+        {
+            char* end = nullptr;
+            const unsigned long width = strtoul(argv[++index], &end, 10);
+            const unsigned long height = *end == 'x' ? strtoul(end + 1, &end, 10) : 0;
+            if (width == 0 || height == 0 || *end != '\0' || width > 4096 || height > 4096)
+            {
+                return 2;
+            }
+            many_width = static_cast<uint32_t>(width);
+            many_height = static_cast<uint32_t>(height);
         }
         else if (strcmp(argv[index], "--signal-fd") == 0 && index + 1 < argc)
         {
@@ -2268,7 +2285,7 @@ int RunHostile(int argc, char** argv)
     }
     if (strcmp(mode, "many") == 0)
     {
-        return RunMany(static_cast<unsigned long>(count(33)));
+        return RunMany(static_cast<unsigned long>(count(33)), many_width, many_height);
     }
     if (strcmp(mode, "under-flood") == 0)
     {

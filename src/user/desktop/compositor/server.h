@@ -34,6 +34,9 @@ using ClientId = uint32_t;
 // a client that has not answered for UnresponsiveAfter is unresponsive.
 constexpr int64_t PingInterval = 2000;
 constexpr int64_t UnresponsiveAfter = 5000;
+// A window whose thumbnail is shown but which nothing else shows is sent Frame at most this often
+// (design M40 1.8, the same 100 ms as ThumbnailInterval).
+constexpr int64_t ThumbnailFrameInterval = 100;
 
 // Everything the server needs from the system. The server runs in the compositor's one loop and
 // every call returns at once. A descriptor passed to Map or CloseDescriptor is closed by the
@@ -64,10 +67,15 @@ public:
     // Closes the connection. The transport may report it again with ClientGone; the server ignores
     // that.
     virtual void Disconnect(ClientId client) = 0;
+    // Ends the process that made the connection, as the kernel named it when the connection was
+    // accepted (SO_PEERCRED), never one a message named. Called before Disconnect; a failure is the
+    // transport's to log.
+    virtual void Kill(ClientId client) = 0;
 };
 
-// What the loop wants to hear about windows, for its log. Called while the server changes state:
-// the observer may not call the server.
+// What the window policy hears about windows (design M40 1.9). Called while the server changes
+// state, inside a request: the observer may not call the server or the seat, but WindowUnmapping,
+// where it may draw a snapshot through the scene.
 class WindowObserver
 {
 public:
@@ -76,8 +84,21 @@ public:
     WindowObserver& operator=(const WindowObserver&) = delete;
     virtual ~WindowObserver() = default;
 
-    virtual void WindowMapped(SurfaceId surface, int32_t x, int32_t y, uint32_t width,
-                              uint32_t height) = 0;
+    // A buffer could not be mapped for lack of memory; the observer gives back what it keeps spare
+    // (the mapping is tried once more). Not called from inside the observer's own calls.
+    virtual void MemoryTight() {}
+
+    // A window's first buffer was committed; its size is the buffer's.
+    virtual void WindowMapped(SurfaceId surface, uint32_t width, uint32_t height) = 0;
+    // A commit of a mapped window that stays mapped, with the serial the client named and the
+    // size of the buffer it now shows.
+    virtual void WindowCommitted(SurfaceId surface, uint32_t serial, uint32_t width,
+                                 uint32_t height) = 0;
+    // The title or the size limits changed.
+    virtual void WindowChanged(SurfaceId surface) = 0;
+    // A mapped window is about to go: its node still shows its buffer and the buffer is still
+    // mapped. The one event during which Scene::Snapshot may be called.
+    virtual void WindowUnmapping(SurfaceId surface) = 0;
     // A mapped window went: unmapped by its client, or its surface or client ended.
     virtual void WindowUnmapped(SurfaceId surface) = 0;
     // A popup or tooltip opened, or a buffer of another size placed it anew: the buffer's place,
@@ -92,8 +113,9 @@ public:
 // - What a client sends is checked before it is used as a size, an index or a count. A protocol
 //   error sends Error, disconnects that client and unmaps what it had; nobody else is touched.
 // - I2: a node's source is cleared before the mapping it points at goes, on every path.
-// - Seat callbacks never call the seat. What the server wants of the seat is queued as actions
-//   and applied by ApplySeatActions, which the loop calls after each seat call and each request.
+// - The server has no window policy: placement, stacking and the focus are the observer's and the
+//   seat host's (Desk). What the server wants of the seat is queued as actions and applied by
+//   ApplySeatActions, which the policy calls after each seat call and each request.
 // - A client whose output queue would pass MaxQueuedOutput is marked and disconnected at the next
 //   Flush; nothing iterates over clients while one is removed.
 //
@@ -130,6 +152,14 @@ public:
     // A frame was painted and presented: every surface that asked for one and is not covered gets
     // Frame, once. Not called while the console is hidden.
     void Presented(uint32_t time_ms);
+    // The windows whose thumbnails are on the screen (design M40 1.8): such a window counts as
+    // drawn though it is covered, so a request for a frame is answered at most every
+    // ThumbnailFrameInterval; one that is visible by itself gets Frame as before. Replaces the
+    // last list.
+    void SetThumbnailed(const std::vector<SurfaceId>& surfaces);
+    // The absolute time (the loop's) at which a thumbnailed, covered window that asked for a frame
+    // is next owed one, -1 for none and for one owed already (NeedsFrame says that).
+    int64_t FrameWake() const;
     // Clients get Close for their windows, then everything is torn down.
     void Shutdown();
 
@@ -139,24 +169,53 @@ public:
     void SetOutput(int32_t width, int32_t height);
     void SetTheme(uint32_t theme, uint32_t accent, uint32_t flags);
 
-    // Applies what callbacks and requests decided to the seat, in order.
+    // Applies what requests decided to the seat, in order: hit tests to refresh, surfaces that
+    // went. It never moves the focus.
     void ApplySeatActions(Seat* seat);
-    // The seat's host for M39's policy: raise on press, move with Super. Its Press ends popups
-    // (M41 1.8.1 rules 4 and 7).
-    SeatHost* Host();
+    bool SeatActionsPending() const;
 
     // Popups and tooltips (M41 1.8.1): PopupDone for every one of the window's, or of all windows
     // when the window is 0, that has not ended yet. For what ends them that the server does not
     // see itself: the console went away, the policy moved, resized, hid or unfocused the window.
     void EndPopups(SurfaceId window);
 
+    // A press on a surface (0 over a decoration, a view or the desktop): the first press of a
+    // capture ends every tooltip, and every popup the press is not on a surface of the same
+    // client as. True when one was dismissed: the press goes nowhere (M41 1.8.1 rule 4).
+    bool DismissPopups(SurfaceId under);
+    // Every tooltip, for what ends them that the server does not see itself: a key the policy took.
+    void EndTooltips();
+
     // The topmost surface that takes input at the point, 0 for none; the surface's top-left.
     SurfaceId SurfaceAt(int32_t x, int32_t y) const;
     bool SurfaceOrigin(SurfaceId surface, int32_t* x, int32_t* y) const;
-    void RaiseSurface(SurfaceId surface);
-    void MoveSurface(SurfaceId surface, int32_t dx, int32_t dy);
-    // The newest mapped surface, 0 for none.
-    SurfaceId TopSurface() const;
+    // A window's content origin, mapped or not: the only way a content node moves. Pointer
+    // coordinates and popup places follow from it. A move of a mapped window ends its popups.
+    void PlaceSurface(SurfaceId surface, int32_t x, int32_t y);
+    // Asks the client to close the window; the client decides. At most one Close per surface waits
+    // unsent: it goes out at the next Flush that finds the client's queue empty, and never to a
+    // client that is unresponsive, so a second request while one waits adds nothing.
+    void RequestClose(SurfaceId surface);
+    // The surface's client has not answered a Ping for UnresponsiveAfter; false for an unknown one.
+    bool SurfaceUnresponsive(SurfaceId surface) const;
+    // Force Quit: ends the process the transport recorded for the surface's client and then the
+    // connection, so the client's windows go as for a client death. Only an unresponsive client:
+    // false, and nothing happens, for one that has answered meanwhile or an unknown surface.
+    bool ForceQuit(SurfaceId surface);
+    // Asks that the window be sent a Configure with this size (0x0: the client's choice) and
+    // state, and returns the serial it will carry. At most one waits per surface and a newer one
+    // replaces it, with the same serial; it is appended by the Flush that finds the client's queue
+    // empty, so a surface has at most one Configure in the queue and the queue is never rewritten
+    // (M40 1.5 rule 10). 0 for an unknown surface, a popup, or a client that ended.
+    uint32_t Configure(SurfaceId surface, uint32_t width, uint32_t height, uint32_t state);
+    // A Configure waits and the next Flush would append it: its client lives and its queue is
+    // empty. False while the queue is not (POLLOUT wakes the loop then), so the loop never spins
+    // on it.
+    bool ConfigureWaiting() const;
+    // The app_id the surface's client greeted with; empty for an unknown surface.
+    const char* AppIdOf(SurfaceId surface) const;
+    // The surface's buffer has an alpha channel; false for none.
+    bool ArgbOf(SurfaceId surface) const;
 
     // Delivery to the client of a surface; unknown surfaces and unresponsive clients' motion are
     // dropped silently. Motion is held until another event for the surface or Flush, and a newer
@@ -252,8 +311,18 @@ private:
         Graphics::Rectangle opaque = {0, 0, 0, 0};
         bool frame_pending = false;
         bool frame_wanted = false;
+        // When Frame was last sent, for the thumbnailed windows' interval.
+        int64_t frame_sent_at = INT64_MIN / 4;
+        // RequestClose asked and the Close is not in the queue yet.
+        bool close_wanted = false;
 
+        // The serial of the newest Configure appended to the queue; a commit may name at most this.
         uint32_t configure_serial = 0;
+        // A Configure waits outside the queue until the queue is empty.
+        bool configure_wanted = false;
+        uint32_t configure_width = 0;
+        uint32_t configure_height = 0;
+        uint32_t configure_state = 0;
         // Popups and tooltips. A popup that ended keeps its number until the client destroys it.
         uint32_t role = Wire::RoleWindow;
         bool placed = false;
@@ -324,7 +393,6 @@ private:
     };
 
     class DescriptorGuard;
-    class SeatAdapter;
 
     static void CloseThunk(void* context, int descriptor);
     static Fault Failure(Wire::ErrorCode code, const char* text);
@@ -337,6 +405,7 @@ private:
     // Sends Error when asked and the queue allows, then disconnects and removes the client.
     void Terminate(Client* client, bool send_error, Wire::ErrorCode code, const char* text);
     bool AnyFrameOwed() const;
+    bool FrameOwedTo(const Surf* surf, const std::vector<NodeId>& visible) const;
     void Teardown(Client* client);
     void ReapDoomed();
     void AdvanceTo(int64_t now);
@@ -347,6 +416,8 @@ private:
     template <typename Body> void Queue(Client* client, uint32_t object, const Body& body);
     void QueueBare(Client* client, Wire::Opcode opcode, uint32_t object);
     void FlushMotion(Surf* surf);
+    void FlushClose(Client* client);
+    void FlushConfigure(Client* client);
     void SendGreeting(Client* client);
 
     Fault Handle(Client* client, const Wire::Message& message);
@@ -364,7 +435,7 @@ private:
     void DestroySurf(Surf* surf);
     void Detach(Surf* surf);
     void ClearPending(Surf* surf, bool release);
-    void ApplyCommit(Surf* surf);
+    void ApplyCommit(Surf* surf, uint32_t serial);
     bool ApplyPopupBuffer(Surf* surf);
     bool OpenPopup(Surf* surf);
     void PositionPopup(Surf* surf, const Buffer& buffer);
@@ -372,9 +443,7 @@ private:
     void DetachCurrent(Surf* surf);
     void EndPopup(Surf* surf);
     void EndChildrenOf(const Surf* parent);
-    void EndTooltips();
     void EndPopupsOf(Client* client);
-    PressOutcome OnPress(SurfaceId target);
     void ApplyOpaque(Surf* surf);
     void ApplyDamage(Surf* surf);
     void MapWindow(Surf* surf);
@@ -383,7 +452,6 @@ private:
     void FreeIfUnused(Client* client, Buffer* buffer);
 
     void PushAction(SeatAction::Kind kind, SurfaceId surface);
-    void RemoveFromStack(SurfaceId surface);
     SurfaceId NextSurfaceId();
 
     Transport* m_transport;
@@ -392,13 +460,12 @@ private:
     std::map<ClientId, std::unique_ptr<Client>> m_clients;
     std::map<SurfaceId, Surf*> m_surfaces;
     std::map<NodeId, Surf*> m_nodes;
-    std::vector<SurfaceId> m_stack; // mapped surfaces, bottom to top
     std::deque<SeatAction> m_actions;
     size_t m_total_buffers = 0;
     uint64_t m_gone = 0;
     SurfaceId m_last_surface = 0;
     SurfaceId m_focused = 0;
-    uint32_t m_placed = 0;
+    std::vector<SurfaceId> m_thumbnailed;
     int64_t m_now = 0;
     bool m_shutdown = false;
     int32_t m_output_width = 0;
@@ -406,7 +473,6 @@ private:
     uint32_t m_theme = 0;
     uint32_t m_accent = 0;
     uint32_t m_theme_flags = 0;
-    std::unique_ptr<SeatHost> m_host;
 };
 
 } // namespace FeatherOS::Desktop

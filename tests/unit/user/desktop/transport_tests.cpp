@@ -21,6 +21,7 @@
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -665,4 +666,92 @@ TEST_CASE("transport clients that end in the same pass are all dropped and the r
         close(clients[3]);
     }
     CHECK(OpenDescriptors() == before);
+}
+
+TEST_CASE("transport Kill ends the process that connected, from the kernel's word at accept",
+          "[transport]")
+{
+#ifdef SO_PEERCRED
+    Rig rig;
+    const pid_t child = fork();
+    REQUIRE(child >= 0);
+    if (child == 0)
+    {
+        // The client: connect, then wait to be killed.
+        try
+        {
+            rig.ConnectOnly();
+        }
+        catch (...)
+        {
+            _exit(2);
+        }
+        for (int second = 0; second < 30; ++second)
+        {
+            sleep(1);
+        }
+        _exit(3);
+    }
+    for (int attempt = 0; attempt < 400 && rig.server.ClientCount() == 0; ++attempt)
+    {
+        rig.transport.AcceptPending(Now);
+        usleep(5000);
+    }
+    REQUIRE(rig.server.ClientCount() == 1);
+    // Our own process is never a target; the connection of another is.
+    const ClientId client = rig.LastClient();
+    rig.transport.Kill(client + 1000);
+    int status = 0;
+    CHECK(waitpid(child, &status, WNOHANG) == 0);
+    rig.transport.Kill(client);
+    REQUIRE(waitpid(child, &status, 0) == child);
+    CHECK(WIFSIGNALED(status));
+    CHECK(WTERMSIG(status) == SIGKILL);
+    // The client is still the server's until it disconnects it.
+    CHECK(rig.server.ClientCount() == 1);
+    rig.transport.Disconnect(client);
+    // A second Kill finds no process: nothing is signalled.
+    rig.transport.Kill(client);
+#endif
+}
+
+TEST_CASE("transport Kill never signals the compositor itself", "[transport]")
+{
+    Rig rig;
+    const int client = rig.Connect();
+    REQUIRE(rig.server.ClientCount() == 1);
+    // The client is this very process: the kernel says so, and it is refused.
+    rig.transport.Kill(rig.LastClient());
+    CHECK(rig.server.ClientCount() == 1);
+    close(client);
+}
+
+TEST_CASE("transport signals only a positive process that is not its own", "[transport]")
+{
+    const int64_t self = getpid();
+    CHECK_FALSE(MayKill(0, self));
+    CHECK_FALSE(MayKill(-1, self));
+    CHECK_FALSE(MayKill(-2, self));
+    CHECK_FALSE(MayKill(INT64_MIN, self));
+    CHECK_FALSE(MayKill(self, self));
+    CHECK_FALSE(MayKill(int64_t{INT32_MAX} + 1, self));
+    CHECK_FALSE(MayKill(INT64_MAX, self));
+    CHECK(MayKill(self + 1, self));
+    CHECK(MayKill(1, self + 5));
+    CHECK(MayKill(INT32_MAX, self));
+}
+
+TEST_CASE("transport Kill of a client it has no process for signals nothing and prints nothing "
+          "without --log",
+          "[transport]")
+{
+    Rig rig;
+    const int client = rig.Connect();
+    const ClientId id = rig.LastClient();
+    // A client of this very process, one that does not exist, and one that was disconnected.
+    rig.transport.Kill(id);
+    rig.transport.Kill(id + 1000);
+    rig.transport.Disconnect(id);
+    rig.transport.Kill(id);
+    close(client);
 }

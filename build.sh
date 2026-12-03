@@ -43,7 +43,8 @@ _usage() {
     printf 'SCREEN_SIZE_TEST=ON boots at 1920x1080 on both architectures unless SCREEN is set.\n'
     printf 'SCREEN_GRANTED=WxH (tests only) is the size the guest is expected to have when SCREEN is refused.\n'
     printf 'COMPOSITOR_TEST=ON runs the compositor with a USB tablet and compares the screen with guirender desktop (needs ./build.sh unit-test first).\n'
-    printf 'COMPOSITOR_STATS_TEST=ON drags a window 200 steps with compositor --stats, checks the picture and prints the timing lines; BUILD_TYPE and SCREEN choose the build (needs ./build.sh unit-test first).\n'
+    printf 'WM_TEST=ON runs the compositor'"'"'s window management (decorated windows, the window menu, Force Quit) and compares the screen with guirender desktop; WM_PART=frames (decorated windows and the window menu), forcequit (Force Quit of a hung client) or resize (the handles and the size requests) or zones (the snap zones, their preview, the Super arrows and the window menu rows) or motion (every transition held at 60 ms and at 200 ms, ended by Ctrl+Alt+End) or spaces (workspaces: the digit keys, the window menu Move to rows and the switch held at 60 ms) or switcher (Super+Tab: minimized windows brought back, the keys, a click, Escape, Hidden, a window that ends, a window that draws all the time) or overview (Super+O: the grid of three and of four windows, the fade held, hover, Tab, a drag to a workspace, Add, the x and clicks, Escape, Hidden, the switcher and a digit), robust (50 clients killed mid-resize, the hostile modes under a drag, the switcher, the overview and held transitions, Alt+F2 in each; not part of the default run), the first eight when unset (needs ./build.sh unit-test first).\n'
+    printf 'COMPOSITOR_STATS_TEST=ON drags a window 200 steps with compositor --stats, checks the picture and prints the timing lines; COMPOSITOR_STATS_ACTIVITY=drag|resize|transition|switcher|overview picks what the stretch holds (resize: 200 steps of a handle, transition: workspace switches, switcher and overview: 200 pointer steps over eight windows); BUILD_TYPE and SCREEN choose the build (needs ./build.sh unit-test first).\n'
     printf 'COMPOSITOR_HOSTILE_TEST=ON runs the compositor against misbehaving clients (wintest --crash, --flood, ...) and checks its picture and resources (needs ./build.sh unit-test first).\n'
     printf 'SPLASH_TEST=ON boots the splash with the kernel hook SPLASH_PART names (frames, the default: the boot holds each of\n'
     printf 'its pictures for a screendump, then ends in the console) and compares the screen with guirender boot (needs ./build.sh unit-test first).\n'
@@ -771,6 +772,9 @@ smoke_test() {
     fi
     if _is_on "${COMPOSITOR_HOSTILE_TEST:-OFF}"; then
         smoke_args+=(--expect-compositor-hostile)
+    fi
+    if _is_on "${WM_TEST:-OFF}"; then
+        smoke_args+=(--expect-wm)
     fi
     if _is_on "${ELEMENTS_TEST:-OFF}"; then
         smoke_args+=(--expect-elements)

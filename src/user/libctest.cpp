@@ -169,6 +169,119 @@ void CheckMemory()
           "memchr");
 }
 
+// Not loops the compiler may turn into calls to memcpy or memmove.
+void ReferenceCopy(volatile unsigned char* to, const volatile unsigned char* from, size_t count)
+{
+    for (size_t index = 0; index < count; ++index)
+    {
+        to[index] = from[index];
+    }
+}
+
+constexpr size_t CopyGuard = 16;
+constexpr size_t CopyLongest = 4096 + 3;
+constexpr unsigned char CopyGuardByte = 0xA5;
+alignas(16) unsigned char copy_source[CopyLongest + 32];
+alignas(16) unsigned char copy_target[CopyGuard + 16 + CopyLongest + CopyGuard + 16];
+alignas(16) unsigned char copy_expected[sizeof(copy_target)];
+alignas(16) unsigned char copy_saved[CopyLongest];
+
+bool CopiesExactly(size_t destination, size_t source, size_t count)
+{
+    const size_t size = CopyGuard + destination + count + CopyGuard;
+    for (size_t index = 0; index < size; ++index)
+    {
+        copy_target[index] = CopyGuardByte;
+        copy_expected[index] = CopyGuardByte;
+    }
+    ReferenceCopy(copy_expected + CopyGuard + destination, copy_source + source, count);
+    const void* returned =
+        memcpy(copy_target + CopyGuard + destination, copy_source + source, count);
+    if (returned != copy_target + CopyGuard + destination)
+    {
+        return false;
+    }
+    for (size_t index = 0; index < size; ++index)
+    {
+        if (copy_target[index] != copy_expected[index])
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Both ranges in one buffer, so the pairs overlap forwards, backwards and not at all.
+bool MovesExactly(size_t destination, size_t source, size_t count)
+{
+    const size_t size = CopyGuard + 16 + count + CopyGuard;
+    for (size_t index = 0; index < size; ++index)
+    {
+        copy_target[index] = static_cast<unsigned char>(index * 5 + 1);
+        copy_expected[index] = copy_target[index];
+    }
+    ReferenceCopy(copy_saved, copy_target + CopyGuard + source, count);
+    ReferenceCopy(copy_expected + CopyGuard + destination, copy_saved, count);
+    const void* returned =
+        memmove(copy_target + CopyGuard + destination, copy_target + CopyGuard + source, count);
+    if (returned != copy_target + CopyGuard + destination)
+    {
+        return false;
+    }
+    for (size_t index = 0; index < size; ++index)
+    {
+        if (copy_target[index] != copy_expected[index])
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Every pair of offsets into a word and every short length, then a long one that ends 3 bytes past
+// a word; memcpy goes by words where it can, so the guard bytes either side must stay.
+void CheckMemoryCopy()
+{
+    for (size_t index = 0; index < sizeof(copy_source); ++index)
+    {
+        copy_source[index] = static_cast<unsigned char>(index * 7 + 3);
+    }
+    for (size_t destination = 0; destination < 16; ++destination)
+    {
+        bool exact = true;
+        for (size_t source = 0; source < 16; ++source)
+        {
+            for (size_t count = 0; count <= 80; ++count)
+            {
+                exact = CopiesExactly(destination, source, count) && exact;
+            }
+        }
+        Check(exact, "memcpy at every offset pair and length up to 80");
+    }
+    bool exact = true;
+    for (size_t destination = 0; destination < 16; ++destination)
+    {
+        for (size_t source = 0; source < 16; ++source)
+        {
+            exact = CopiesExactly(destination, source, CopyLongest) && exact;
+        }
+    }
+    Check(exact, "memcpy of 4099 bytes at every offset pair");
+    exact = true;
+    for (size_t destination = 0; destination < 16; ++destination)
+    {
+        for (size_t source = 0; source < 16; ++source)
+        {
+            for (size_t count = 0; count <= 80; ++count)
+            {
+                exact = MovesExactly(destination, source, count) && exact;
+            }
+            exact = MovesExactly(destination, source, CopyLongest) && exact;
+        }
+    }
+    Check(exact, "memmove at every offset pair, overlapping or not");
+}
+
 void CheckStrings()
 {
     char buffer[16];
@@ -3929,6 +4042,7 @@ int main(int argc, char** argv)
     CheckArguments(argc, argv);
     CheckStartup();
     CheckMemory();
+    CheckMemoryCopy();
     CheckStrings();
     CheckCharacterClasses();
     CheckIntegerParsing();

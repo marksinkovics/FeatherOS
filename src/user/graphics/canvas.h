@@ -61,6 +61,12 @@ public:
     // An area average of the source pixels each destination pixel covers when shrinking an axis,
     // the nearest source pixel when enlarging it.
     void DrawSurfaceScaled(const Surface& source, const Rectangle& destination);
+    // The same for `window`, a rectangle in the source's coordinates that may reach past its
+    // pixels: the destination is the whole window, a destination pixel averages the part of its
+    // range that the source has and is left untouched when none. Never reads outside the source,
+    // and a pixel's value does not depend on the clip, so pieces drawn one after another meet.
+    void DrawSurfaceScaledFrom(const Surface& source, const Rectangle& window,
+                               const Rectangle& destination);
 
     // The mask's corners are copied, its edges and centre stretched to fill `outer`. An `outer`
     // smaller than the two insets together shares its size between them in proportion. With

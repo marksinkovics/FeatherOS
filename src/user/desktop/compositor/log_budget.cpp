@@ -23,21 +23,34 @@ void LogBudget::Credit(int64_t now)
     }
 }
 
-bool LogBudget::Take(int64_t now)
+namespace
+{
+
+int64_t CostOf(int64_t lines)
+{
+    return (lines < 1 ? 1 : (lines > LogBudget::Capacity ? LogBudget::Capacity : lines)) *
+           LogBudget::RefillMs;
+}
+
+} // namespace
+
+bool LogBudget::Take(int64_t now, int64_t lines)
 {
     Credit(now);
-    if (m_earned < RefillMs)
+    const int64_t cost = CostOf(lines);
+    if (m_earned < cost)
     {
         return false;
     }
-    m_earned -= RefillMs;
+    m_earned -= cost;
     return true;
 }
 
-int64_t LogBudget::NextAt(int64_t now)
+int64_t LogBudget::NextAt(int64_t now, int64_t lines)
 {
     Credit(now);
-    return m_earned >= RefillMs ? now : now + (RefillMs - m_earned);
+    const int64_t cost = CostOf(lines);
+    return m_earned >= cost ? now : now + (cost - m_earned);
 }
 
 void LogBudget::CountDropped()

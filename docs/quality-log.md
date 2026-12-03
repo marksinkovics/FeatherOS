@@ -208,3 +208,22 @@ One row per committed step (used by the global `autopilot` skill since 2026-11-2
 | m39-K2a | M39 K2a compositor rounding, sleeptest | M39-K2.md | sonnet (high) | 0 | 1/1 (T1) | | 1.7M wtok: agents sonnet 1.7M; coord - |
 | m39-K4 | M39 K4 virtio-blk stall | M39.md | sonnet (high) | 0 | 2/2 | | 1.4M wtok: agents sonnet 1.4M; coord - |
 | m39-K3 | M39 K3 frame gap from the start | M39-K2.md | sonnet (high) | 0 | 2/2 | | 1.1M wtok: agents sonnet 1.1M; coord - |
+| m40-A1a | M40 A1a scene layers and shapes | M40.md | sonnet (high) | 0 | 3/3 | | 3.0M wtok: agents sonnet 3.0M; coord - |
+| m40-A1b | M40 A1b and A1c window policy and decorations | M40.md | sonnet (high) | 0 | 5/5 | | 5.3M wtok: agents sonnet 5.3M; coord - |
+| m40-A1d | M40 A1d decorated windows, the desk | M40.md | sonnet (high) | 1 | 10/10 | | 23.3M wtok: agents sonnet 23.3M; coord - |
+| m40-A1e | M40 A1e window menu and Force Quit | M40.md | sonnet (high) | 1 | 21/22 | | 22.8M wtok: agents sonnet 22.8M; coord - |
+| m40-merge | M40 merge of feat/gui, smoke cases adapted | M40.md | sonnet (high) | 0 | - | | 3.6M wtok: agents sonnet 3.6M; coord - |
+| m40-A1f | M40 A1f drag cost, -O2 painting, memcpy | M40.md | sonnet (high) | 1 | 5/5 | | 3.2M wtok: agents sonnet 3.2M; coord - |
+| m40-A2a | M40 A2a title-bar drag | M40.md | sonnet (high) | 0 | 9/9 | | 2.6M wtok: agents sonnet 2.6M; coord - |
+| m40-A2b | M40 A2b resize by handles, configure states | M40.md | sonnet (high) | 1 | 7/7 | client pointer shapes never shown (owner, fixed with A7a) | 19.5M wtok: agents sonnet 19.5M; coord - |
+| m40-A3 | M40 A3 snapping | M40.md | sonnet (high) | 0 | 7/7 | | 4.7M wtok: agents sonnet 4.7M; coord - |
+| m40-A4a | M40 A4a animation engine, fades, holds | M40.md | sonnet (high) | 0 | 2/2 | | 3.4M wtok: agents sonnet 3.4M; coord - |
+| m40-A4b | M40 A4b transitions (tokens in A4a's row) | M40.md | sonnet (high) | 0 | - | | 4.4M wtok: agents sonnet 4.4M (A4a and A4b together 7.8M); coord - |
+| m40-A5 | M40 A5 workspaces | M40.md | sonnet (high) | 0 | 4/6 | | 3.1M wtok: agents sonnet 3.1M; coord - |
+| m40-A6a | M40 A6a thumbnails | M40.md | sonnet (high) | 1 | 8/8 | | 5.1M wtok: agents sonnet 5.1M; coord - |
+| m40-A6b | M40 A6b the switcher | M40.md | sonnet (high) | 0 | 3/3 | | 8.0M wtok: agents sonnet 8.0M; coord - |
+| m40-A7a | M40 A7a overview view, client pointer shapes | M40.md | sonnet (high) | 0 | 4/4 | | 9.1M wtok: agents sonnet 9.1M; coord - |
+| m40-A7b | M40 A7b overview pointer and keyboard | M40.md | sonnet (high) | 1 | 3/3 | | 8.2M wtok: agents sonnet 8.2M; coord - |
+| m40-A7c-1 | M40 A7c-1 robustness part, per-activity stats | M40.md | sonnet (high) | 0 | 4/4 | | 8.9M wtok: agents sonnet 8.9M; coord - |
+| m40-A7c-3 | M40 A7c-3 faster fades and overview | M40.md | sonnet (high) | 0 | 3/3 | | 2.3M wtok: agents sonnet 2.3M; coord - |
+| m40-A7c-2 | M40 A7c-2 measurements, docs, final matrix, held-pump fix | M40.md | sonnet | 0 | - | robust held check raced the pump (fixed 1679088) | 2.8M wtok: agents sonnet 2.8M; coord - |

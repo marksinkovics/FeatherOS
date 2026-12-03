@@ -3,10 +3,10 @@
 //
 //   guirender pointer --name N --size S --accent RRGGBB [--frame F] --system DIR --out FILE
 //   guirender card --size WxH --page N --theme ID --accent ID --system DIR --out FILE
-//   guirender desktop --size WxH [--theme ID] [--accent ID] [--pointer X,Y[,NAME]]
+//   guirender desktop --size WxH [--theme ID] [--accent ID] [--pointer X,Y[,NAME]] [--frame F]
 //                     [--window X,Y,W,H,RRGGBB | --pattern X,Y,W,H,TITLE[,argb] |
 //                      --image X,Y,FILE]...
-//                     --system DIR --out FILE
+//                     [--scene FILE [--patterns] [--content N,FILE]...] --system DIR --out FILE
 //   guirender boot-frames --outlines FVOL --samples FILE --line TEXT x5 --system DIR --out FILE
 //   guirender boot --size WxH --sample N --bar PX --stage N --file FFBP --out FILE
 //   guirender elements --size WxH [--theme ID] [--accent ID] [--find ROLE:LABEL]
@@ -21,7 +21,15 @@
 // the compositor's picture: the same Stage draws it, with the wallpaper, the windows listed
 // (flat colours, or the test pattern of a title that wintest draws, bottom to top) and the
 // pointer's hotspot at X,Y in the shape NAME (default
-// "default"; no --pointer, no pointer). boot-frames writes the boot splash's frame file
+// "default"; no --pointer, no pointer). --scene adds the windows of a scene file (the format of
+// compositor/scene_file.h), decorated as the compositor decorates them, below those listed (which
+// are then popups); its theme and pointer apply unless the options name their own. A window of the
+// file has no pixels of its own
+// unless its line says `fill=`; with --patterns it shows wintest's pattern of its title instead, at
+// its buffer's size (argb when its line says so) from the content's top-left, cut to the content
+// rectangle, and the frame fills what the buffer leaves bare. --content N,FILE gives the window
+// of the file's frame N the pixels of a PPM or PAM instead, the same way.
+// boot-frames writes the boot splash's frame file
 // (src/user/boot_picture/frame_file.h) from the temporary outlines file and boot_samples.txt that
 // tools/gui/boot.py makes; its --line texts are the wordmark and then the four stage lines. boot
 // is the splash's picture (src/user/boot_picture/painter.h) at one sample, bar width in pixels and
@@ -40,8 +48,16 @@
 #include "boot_frames.h"
 #include "user/boot_picture/frame_file.h"
 #include "user/boot_picture/painter.h"
+#include "user/desktop/compositor/decoration.h"
+#include "user/desktop/compositor/effects.h"
+#include "user/desktop/compositor/frame_menu.h"
+#include "user/desktop/compositor/overview_view.h"
+#include "user/desktop/compositor/scene_file.h"
 #include "user/desktop/client/test_pattern.h"
 #include "user/desktop/compositor/stage.h"
+#include "user/desktop/compositor/switcher_view.h"
+#include "user/desktop/compositor/thumbnails.h"
+#include "user/desktop/wm/overview.h"
 #include "user/graphics/canvas.h"
 #include "user/graphics/surface.h"
 #include "user/ui/art.h"
@@ -57,7 +73,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <memory>
+#include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Graphics = FeatherOS::Graphics;
@@ -95,6 +115,7 @@ struct Options
     std::string out;
     std::string system;
     std::string theme = "dusk";
+    bool theme_set = false;
     // RRGGBB for a pointer, an accent id for a card.
     std::string accent_text;
     uint32_t size = 0;
@@ -106,6 +127,10 @@ struct Options
     uint32_t stage = 0;
     std::string file;
     std::string pointer;
+    std::string scene;
+    bool patterns = false;
+    std::vector<std::pair<uint32_t, std::string>> contents;
+    // The value of --window, or of --pattern with `pattern` set, in the order given.
     std::string outlines;
     std::string samples;
     std::vector<std::string> lines;
@@ -161,6 +186,12 @@ Options ParseOptions(int argc, char** argv)
     Options options;
     for (int i = 2; i < argc; i += 2)
     {
+        if (std::strcmp(argv[i], "--patterns") == 0)
+        {
+            options.patterns = true;
+            --i;
+            continue;
+        }
         if (i + 1 >= argc)
         {
             Fail("an option without a value");
@@ -191,6 +222,7 @@ Options ParseOptions(int argc, char** argv)
         else if (std::strcmp(key, "--theme") == 0)
         {
             options.theme = value;
+            options.theme_set = true;
         }
         else if (std::strcmp(key, "--pointer") == 0)
         {
@@ -255,6 +287,20 @@ Options ParseOptions(int argc, char** argv)
         else if (std::strcmp(key, "--pattern") == 0)
         {
             options.windows.push_back({true, value});
+        }
+        else if (std::strcmp(key, "--scene") == 0)
+        {
+            options.scene = value;
+        }
+        else if (std::strcmp(key, "--content") == 0)
+        {
+            const char* comma = std::strchr(value, ',');
+            uint32_t number = 0;
+            if (comma == nullptr || !ParseNumber(std::string(value, comma).c_str(), 10, number))
+            {
+                Fail("--content is not N,FILE");
+            }
+            options.contents.emplace_back(number, comma + 1);
         }
         else if (std::strcmp(key, "--image") == 0)
         {
@@ -439,6 +485,281 @@ bool ParseSigned(const std::string& text, int32_t& value)
     return true;
 }
 
+// The thumbnails of the switcher's windows are drawn from windows of a scene of their own, as the
+// compositor draws them from its windows' nodes.
+struct SwitcherParts
+{
+    FeatherOS::Desktop::Scene scene;
+    std::vector<std::unique_ptr<FeatherOS::Desktop::WindowDecoration>> decorations;
+    FeatherOS::Desktop::Thumbnails thumbnails;
+    FeatherOS::Desktop::Wm::Switcher model;
+    FeatherOS::Desktop::SwitcherView view;
+};
+
+// The overview's thumbnails are made the same way.
+struct OverviewParts
+{
+    FeatherOS::Desktop::Scene scene;
+    std::vector<std::unique_ptr<FeatherOS::Desktop::WindowDecoration>> decorations;
+    FeatherOS::Desktop::Thumbnails thumbnails;
+    FeatherOS::Desktop::Wm::Overview model;
+    FeatherOS::Desktop::OverviewView view;
+};
+
+// The decorated windows of a scene file, which the scene borrows until the picture is made.
+struct SceneWindows
+{
+    std::vector<Graphics::Surface> sources;
+    std::vector<std::unique_ptr<FeatherOS::Desktop::WindowDecoration>> decorations;
+    std::unique_ptr<FeatherOS::Desktop::FrameMenu> menu;
+    std::unique_ptr<SwitcherParts> switcher;
+    std::unique_ptr<OverviewParts> overview;
+    std::unique_ptr<FeatherOS::Desktop::SnapPreview> preview;
+};
+
+bool ReadImage(const std::string& path, Graphics::Surface& surface);
+
+SceneWindows AddSceneWindows(FeatherOS::Desktop::Stage& stage,
+                             const FeatherOS::Desktop::SceneFile& file, const UI::Theme& theme,
+                             bool patterns,
+                             const std::vector<std::pair<uint32_t, std::string>>& contents,
+                             int32_t output_width, int32_t output_height)
+{
+    namespace Desktop = FeatherOS::Desktop;
+    SceneWindows result;
+    // A window the switcher lists has a second buffer, for its thumbnail.
+    result.sources.reserve(2 * file.windows.size());
+    const FeatherOS::Desktop::Wm::FrameStyle style = Desktop::StyleOf(theme, file.buttons);
+    const auto look_of = [&](const Desktop::SceneWindow& window)
+    {
+        Desktop::FrameLook look;
+        look.frame = {window.frame.width, window.frame.height};
+        look.title = window.title;
+        look.glyph = Desktop::GlyphForApp(window.app.c_str());
+        look.theme = theme;
+        look.style = style;
+        look.focused = window.focused;
+        look.zone = window.zone;
+        look.hovered = window.hovered;
+        look.pressed = window.pressed;
+        return look;
+    };
+    // The buffer a window shows, from --content, a fill or the pattern of its title; null for none.
+    const auto source_of = [&](const Desktop::SceneWindow& window, Desktop::FrameLook& look)
+    {
+        const Desktop::Wm::Rectangle content = Desktop::Wm::ContentRect(look.frame, style);
+        const Graphics::Surface* source = nullptr;
+        const std::string* image = nullptr;
+        for (const auto& [number, path] : contents)
+        {
+            if (number == window.id)
+            {
+                image = &path;
+            }
+        }
+        if (image != nullptr)
+        {
+            result.sources.emplace_back(1, 1);
+            if (!ReadImage(*image, result.sources.back()))
+            {
+                Fail("--content is not a readable PPM or PAM");
+            }
+            look.buffer = {result.sources.back().Width(), result.sources.back().Height()};
+            source = &result.sources.back();
+        }
+        else if (window.has_fill || patterns)
+        {
+            const FeatherOS::UI::Size size =
+                window.has_buffer ? window.buffer
+                                  : FeatherOS::UI::Size{content.width, content.height};
+            result.sources.emplace_back(std::max(size.width, 1), std::max(size.height, 1),
+                                        window.argb ? Graphics::PixelFormat::PremultipliedArgb
+                                                    : Graphics::PixelFormat::Xrgb);
+            if (window.has_fill)
+            {
+                result.sources.back().Fill(window.fill);
+            }
+            else
+            {
+                Desktop::DrawTestPattern(&result.sources.back(),
+                                         Desktop::TestPatternSeed(window.title.c_str()));
+            }
+            look.buffer = size;
+            source = size.width > 0 && size.height > 0 ? &result.sources.back() : nullptr;
+        }
+        return source;
+    };
+    for (const Desktop::SceneWindow& window : file.windows)
+    {
+        if (window.workspace != file.workspace || window.minimized)
+        {
+            continue;
+        }
+        Desktop::FrameLook look = look_of(window);
+        const Graphics::Surface* source = source_of(window, look);
+        Desktop::DecorationNodes nodes;
+        nodes.shadow = stage.GetScene().Add(Desktop::Layer::Normal);
+        nodes.frame = stage.GetScene().Add(Desktop::Layer::Normal);
+        nodes.content = stage.GetScene().Add(Desktop::Layer::Normal);
+        result.decorations.push_back(std::make_unique<Desktop::WindowDecoration>());
+        result.decorations.back()->Apply(stage.GetScene(), nodes, window.frame.x, window.frame.y,
+                                         look, source);
+    }
+    if (file.has_menu)
+    {
+        for (const Desktop::SceneWindow& window : file.windows)
+        {
+            if (window.id != file.menu.window)
+            {
+                continue;
+            }
+            Desktop::Wm::MenuContext context;
+            context.zone = window.zone;
+            context.workspace = window.workspace;
+            context.workspace_count = file.menu.workspaces;
+            context.unresponsive = file.menu.force_quit;
+            Desktop::Wm::Menu menu;
+            menu.Open(window.id, context, false, {output_width, output_height});
+            menu.Select(file.menu.selected);
+            menu.SetScroll(file.menu.scroll);
+            const Desktop::MenuLook look =
+                Desktop::MakeMenuLook(menu, Desktop::MenuWidth(menu.Items()), theme);
+            result.menu = std::make_unique<Desktop::FrameMenu>();
+            result.menu->Apply(stage.GetScene(), stage.GetScene().Add(Desktop::Layer::Top),
+                               file.menu.x, file.menu.y, look);
+        }
+    }
+    // The windows a panel lists, each decorated in a scene of the panel's own with its thumbnail
+    // drawn from there, as the compositor draws them from its windows' nodes.
+    struct Listed
+    {
+        uint32_t window = 0;
+        bool minimized = false;
+        std::string name;
+        std::string app;
+    };
+    const auto thumbnail_windows =
+        [&](const std::vector<uint32_t>& numbers, Desktop::Wm::Size box, Desktop::Scene& scene,
+            std::vector<std::unique_ptr<Desktop::WindowDecoration>>& decorations,
+            Desktop::Thumbnails& thumbnails)
+    {
+        std::vector<Desktop::ThumbnailSpec> specs;
+        std::vector<Listed> listed;
+        for (const uint32_t number : numbers)
+        {
+            for (const Desktop::SceneWindow& window : file.windows)
+            {
+                if (window.id != number)
+                {
+                    continue;
+                }
+                Desktop::FrameLook look = look_of(window);
+                const Graphics::Surface* source = source_of(window, look);
+                Desktop::DecorationNodes nodes;
+                nodes.shadow = scene.Add(Desktop::Layer::Normal);
+                nodes.frame = scene.Add(Desktop::Layer::Normal);
+                nodes.content = scene.Add(Desktop::Layer::Normal);
+                decorations.push_back(std::make_unique<Desktop::WindowDecoration>());
+                decorations.back()->Apply(scene, nodes, 0, 0, look, source);
+                Desktop::ThumbnailSpec spec;
+                spec.window = window.id;
+                spec.content = nodes.content;
+                spec.look = look;
+                spec.box = box;
+                specs.push_back(std::move(spec));
+                listed.push_back({window.id, window.minimized,
+                                  window.title.empty() ? window.app : window.title, window.app});
+            }
+        }
+        thumbnails.Set(specs);
+        int64_t now = 0;
+        for (int round = 0; round < 100000 && thumbnails.Pending(); ++round)
+        {
+            now += Desktop::ThumbnailInterval;
+            thumbnails.Advance(scene, now);
+        }
+        return listed;
+    };
+    if (file.has_switcher)
+    {
+        result.switcher = std::make_unique<SwitcherParts>();
+        SwitcherParts& parts = *result.switcher;
+        std::vector<Desktop::SwitcherEntry> entries;
+        for (const Listed& item : thumbnail_windows(
+                 file.switcher.windows,
+                 {Desktop::Wm::SwitcherThumbWidth, Desktop::Wm::SwitcherThumbHeight}, parts.scene,
+                 parts.decorations, parts.thumbnails))
+        {
+            entries.push_back({item.window, item.minimized, item.name, item.app});
+        }
+        parts.model.Open(file.switcher.windows, false, false);
+        parts.model.Select(file.switcher.selected);
+        parts.model.Place(Desktop::SwitcherSizes(entries, parts.thumbnails),
+                          {output_width, output_height});
+        parts.model.SetScroll(file.switcher.scroll);
+        const Desktop::SwitcherLook look =
+            Desktop::MakeSwitcherLook(parts.model, entries, theme, &parts.thumbnails);
+        const Desktop::Wm::Rectangle box = parts.model.Box();
+        parts.view.Apply(stage.GetScene(), stage.GetScene().Add(Desktop::Layer::Top), box.x,
+                         box.y, look);
+    }
+    if (file.has_overview)
+    {
+        result.overview = std::make_unique<OverviewParts>();
+        OverviewParts& parts = *result.overview;
+        Desktop::Wm::OverviewConfig config;
+        config.output = {output_width, output_height};
+        config.top = file.reserve.top;
+        config.workspaces = file.overview.workspaces;
+        config.current = file.workspace;
+        config.add_label_width = Desktop::OverviewAddLabelWidth();
+        parts.model.Open();
+        parts.model.SetWindows(file.overview.windows);
+        parts.model.Configure(config);
+        std::vector<Desktop::OverviewEntry> entries;
+        for (const Listed& item : thumbnail_windows(file.overview.windows,
+                                                    parts.model.ThumbnailBox(), parts.scene,
+                                                    parts.decorations, parts.thumbnails))
+        {
+            entries.push_back({item.window, item.minimized, item.name, item.app});
+        }
+        parts.model.Place(
+            Desktop::OverviewSizes(entries, parts.thumbnails, parts.model.ThumbnailBox()));
+        parts.model.SetScroll(file.overview.scroll);
+        parts.model.SetStripScroll(file.overview.strip_scroll);
+        parts.model.Place(
+            Desktop::OverviewSizes(entries, parts.thumbnails, parts.model.ThumbnailBox()));
+        std::vector<std::vector<Desktop::OverviewSpaceWindow>> spaces(file.overview.workspaces);
+        for (const Desktop::SceneWindow& window : file.windows)
+        {
+            if (!window.minimized && window.workspace >= 1 &&
+                window.workspace <= file.overview.workspaces)
+            {
+                spaces[window.workspace - 1].push_back({window.frame, window.app});
+            }
+        }
+        const Desktop::Wm::Rectangle panel = parts.model.Plan().panel;
+        parts.model.SetHover(file.overview.hover);
+        parts.model.SetFocus(file.overview.focus);
+        if (file.overview.drag_window != 0)
+        {
+            parts.model.BeginDrag(file.overview.drag_window, file.overview.drag_x - panel.x,
+                                  file.overview.drag_y - panel.y);
+        }
+        const Desktop::OverviewLook look =
+            Desktop::MakeOverviewLook(parts.model, entries, spaces, theme, &parts.thumbnails);
+        parts.view.Apply(stage.GetScene(), stage.GetScene().Add(Desktop::Layer::Top), panel.x,
+                         panel.y, look);
+    }
+    if (file.has_preview)
+    {
+        result.preview = std::make_unique<Desktop::SnapPreview>();
+        result.preview->Show(stage.GetScene(), stage.GetScene().Add(Desktop::Layer::Effect),
+                             file.preview, theme);
+    }
+    return result;
+}
+
 // A PPM (P6, a window) or a PAM (P7 RGB_ALPHA with premultiplied colour, a popup) as a surface.
 bool ReadImage(const std::string& path, Graphics::Surface& surface)
 {
@@ -522,6 +843,28 @@ int RenderDesktop(const Options& options)
     {
         Fail("--accent is not an accent id");
     }
+    FeatherOS::Desktop::SceneFile scene;
+    if (!options.scene.empty())
+    {
+        std::ifstream input(options.scene, std::ios::binary);
+        std::ostringstream text;
+        text << input.rdbuf();
+        std::string error;
+        if (!input || !FeatherOS::Desktop::ParseSceneFile(text.str(), &scene, &error))
+        {
+            std::fprintf(stderr, "guirender: --scene: %s\n",
+                         input ? error.c_str() : "cannot read the file");
+            std::exit(1);
+        }
+        if (scene.has_theme && !options.theme_set)
+        {
+            theme = scene.theme;
+        }
+        if (scene.has_theme && options.accent_text.empty())
+        {
+            accent = scene.accent;
+        }
+    }
     if (options.size == 0 || options.height == 0 || options.size > 4096 || options.height > 4096 ||
         options.out.empty() || options.system.empty())
     {
@@ -556,8 +899,9 @@ int RenderDesktop(const Options& options)
             {
                 Fail("--image is not a readable PPM or PAM");
             }
-            const FeatherOS::Desktop::NodeId node =
-                stage.GetScene().Add(FeatherOS::Desktop::Layer::Normal);
+            const FeatherOS::Desktop::NodeId node = stage.GetScene().Add(
+                options.scene.empty() ? FeatherOS::Desktop::Layer::Normal
+                                      : FeatherOS::Desktop::Layer::Overlay);
             stage.GetScene().SetSource(node, &sources.back());
             stage.GetScene().SetPosition(node, x, y);
             continue;
@@ -589,15 +933,35 @@ int RenderDesktop(const Options& options)
         {
             sources.back().Fill(color);
         }
-        const FeatherOS::Desktop::NodeId node =
-            stage.GetScene().Add(FeatherOS::Desktop::Layer::Normal);
+        // With a scene file these are popups: above its windows.
+        const FeatherOS::Desktop::NodeId node = stage.GetScene().Add(
+            options.scene.empty() ? FeatherOS::Desktop::Layer::Normal
+                                  : FeatherOS::Desktop::Layer::Overlay);
         stage.GetScene().SetSource(node, &sources.back());
         stage.GetScene().SetPosition(node, x, y);
     }
 
-    if (!options.pointer.empty())
+    SceneWindows scene_windows;
+    if (!options.scene.empty())
     {
-        const std::vector<std::string> parts = SplitCommas(options.pointer);
+        const std::string fonts = options.system + "/fonts/";
+        UI::SetFontDirectory(fonts.c_str());
+        scene_windows = AddSceneWindows(stage, scene, UI::WithAccent(UI::BaseTheme(theme), accent),
+                                        options.patterns, options.contents, width, height);
+    }
+
+    std::string pointer_text = options.pointer;
+    if (pointer_text.empty() && scene.has_pointer)
+    {
+        pointer_text = std::to_string(scene.pointer_x) + "," + std::to_string(scene.pointer_y);
+        if (!scene.pointer_name.empty())
+        {
+            pointer_text += "," + scene.pointer_name;
+        }
+    }
+    if (!pointer_text.empty())
+    {
+        const std::vector<std::string> parts = SplitCommas(pointer_text);
         int32_t x = 0;
         int32_t y = 0;
         UI::PointerId shape = UI::PointerId::Arrow;
@@ -624,6 +988,7 @@ int RenderDesktop(const Options& options)
         }
         FeatherOS::Desktop::Cursor& cursor = stage.GetCursor();
         cursor.SetShape(shape);
+        cursor.SetFrame(options.frame);
         cursor.SetPosition(x, y);
         cursor.SetVisible(true);
     }

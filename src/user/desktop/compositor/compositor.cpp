@@ -1,8 +1,10 @@
 #include "user/command_line.h"
 #include "user/desktop/compositor/clock.h"
+#include "user/desktop/compositor/desk.h"
 #include "user/desktop/compositor/frame_stats.h"
 #include "user/desktop/compositor/log_budget.h"
 #include "user/desktop/compositor/output.h"
+#include "user/desktop/compositor/scene_file.h"
 #include "user/desktop/compositor/seat.h"
 #include "user/desktop/compositor/server.h"
 #include "user/desktop/compositor/stage.h"
@@ -33,6 +35,7 @@
 namespace
 {
 
+using FeatherOS::Desktop::DeskLog;
 using FeatherOS::Desktop::KeyKind;
 using FeatherOS::Desktop::Output;
 using FeatherOS::Desktop::Seat;
@@ -40,39 +43,72 @@ using FeatherOS::Desktop::Server;
 using FeatherOS::Desktop::SocketTransport;
 using FeatherOS::Desktop::Stage;
 using FeatherOS::Desktop::SurfaceId;
-using FeatherOS::Desktop::WindowObserver;
 using FeatherOS::Graphics::Event;
 using FeatherOS::Graphics::EventKind;
 using FeatherOS::Graphics::Status;
 
-constexpr char Usage[] = "usage: compositor [--dev] [--theme id] [--log] [--stats] "
-                         "[--ctrl-alt-super] [--start \"program args\"]\n";
+constexpr char Usage[] =
+    "usage: compositor [--dev] [--theme id] [--buttons left|right] [--reserve t,r,b,l] "
+    "[--workspaces n] [--log] [--stats] [--reduce-motion] [--hold-animations ms] "
+    "[--ctrl-alt-super] [--start \"program args\"]\n";
 constexpr char Help[] =
-    "usage: compositor [--dev] [--theme id] [--log] [--stats] [--ctrl-alt-super]\n"
-    "                  [--start \"program args\"]\n"
+    "usage: compositor [--dev] [--theme id] [--buttons left|right] [--reserve t,r,b,l]\n"
+    "                  [--workspaces n] [--log] [--stats] [--reduce-motion]\n"
+    "                  [--hold-animations ms] [--ctrl-alt-super] [--start \"program args\"]\n"
     "Takes the screen of the console it runs on and shows the desktop's wallpaper, the pointer\n"
     "and the windows of the programs that connect to the abstract socket FEATHER_DISPLAY (default\n"
     "feather-desktop). --dev ends it with Ctrl+Alt+Backspace; SIGTERM always does. --theme takes\n"
-    "one of dusk, airy, ink, paper, ember, terra, hcd, hcl (default dusk). --ctrl-alt-super makes\n"
-    "Control and Alt together count as Super. --start runs a program once the compositor is\n"
-    "ready; repeat it for several. --log prints 'compositor: ready WxH' once the screen is\n"
-    "taken, 'compositor: window N mapped X Y W H' and 'compositor: window N unmapped' as windows\n"
-    "come and go, 'compositor: popup N mapped X Y W H' as a popup or tooltip opens or is placed\n"
-    "anew, 'compositor: idle after F frames' whenever it has drawn and gone quiet, and\n"
-    "'compositor: resources ...' after clients came or went or buffers were made or freed. No\n"
-    "client can make it print fast: the window and popup lines have a burst of 256 and then ten a\n"
-    "second, and what is over is dropped ('compositor: N log lines dropped' says how many came\n"
-    "before the next); the idle and resources lines have a budget of their own and wait for it.\n"
+    "one of dusk, airy, ink, paper, ember, terra, hcd, hcl (default dusk). Windows get a title "
+    "bar\n"
+    "with the buttons on the left (--buttons, default left); --reserve keeps the work area clear\n"
+    "of that many pixels on each side (default 0,0,0,0; it refuses a value that leaves less\n"
+    "than 200x100); --workspaces sets their number (1 to 9, default 4). Super+W asks the\n"
+    "focused window to close, Super+M minimizes it and Super+F5 opens its menu, which has Force\n"
+    "Quit while the client has not answered for 5 s: it ends the connection and the process that\n"
+    "made it.\n"
+    "Windows fade in (120 ms) and out (80 ms), an outline flies to the dock position and back\n"
+    "when one is minimized or restored (140 ms), the snap preview's edges move (80 ms) and the\n"
+    "pointer is the busy one for 500 ms after a window maps; with --log 'compositor: transitions\n"
+    "started S ended by the budget B' is printed when it ends.\n"
+    "--reduce-motion starts no transition and tells clients to move less. --hold-animations (with\n"
+    "--dev only) stops every transition that many milliseconds after its start and logs\n"
+    "'compositor: held NAME' once the frame is drawn; Ctrl+Alt+End ends what is held. Two frames "
+    "in\n"
+    "a row whose painting and present took 20 ms or more end every running transition, which\n"
+    "--stats counts.\n"
+    "--ctrl-alt-super makes Control and Alt together count as Super. --start runs a program once\n"
+    "the compositor is ready; repeat it for several. --log prints 'compositor: ready WxH' once\n"
+    "the screen is taken, 'compositor: window N mapped X Y W H' (its content rectangle) and\n"
+    "'compositor: window N unmapped' as windows come and go, 'compositor: window N close "
+    "requested'\n"
+    "when the user asked it to close, 'compositor: popup N mapped X Y W H'\n"
+    "as a popup or tooltip opens or is placed anew, 'compositor: process P exited with C' or\n"
+    "'ended by signal S' when a program --start made ends, the windows as scene lines "
+    "(docs/development.md,\n"
+    "'Window management') and 'compositor: idle after F frames' whenever it has drawn and gone\n"
+    "quiet, and 'compositor: resources ...' after clients came or went or buffers were made or\n"
+    "freed. No client can make it print fast: the window and popup lines have a burst of 256 and\n"
+    "then ten a second, and what is over is dropped ('compositor: N log lines dropped' says how\n"
+    "many came before the next); the scene, idle and resources lines have a budget of their own\n"
+    "and wait for it.\n"
     "--stats times the frames of a stretch the keys F9 (start) and F10 (end) mark, and neither\n"
-    "key reaches a client. F10 prints 'compositor: stats drag frames F slipped S skipped K\n"
+    "key reaches a client or a desk shortcut. F10 prints 'compositor: stats <activity> frames F "
+    "slipped S skipped K\n"
     "inputs I stored N' and one 'compositor: stats <name> n N median M p95 P max X' line each for\n"
     "frame_us (poll return to present done), paint_us, present_us, late_us (how late that poll\n"
     "returned after the frame was due, whatever ended it), timeout_us (the same, only for frames\n"
     "whose poll ran out its timeout), input_us (the oldest pointer report since the last frame,\n"
-    "by its tick, to present done) and pixels (painted). A slipped frame is done more than 20 ms\n"
+    "by its tick, to present done) and pixels (painted); <activity> is the one with most frames. "
+    "Then\n"
+    "'stats activity <name> frames F' with frame_us and input_us of its frames, for none, drag,\n"
+    "resize, transition, switcher and overview (an open panel outranks a grab, a grab a running\n"
+    "transition), 'stats resize answers A n N median M p95 P max X' (microseconds from the\n"
+    "policy's wish for a size to the frame that shows the client's answer) and 'stats budget\n"
+    "ended B' (the transitions the budget ended in the stretch). A slipped frame is done more than "
+    "20 ms\n"
     "after it was due. skipped counts the 20 ms ticks between the due times of two frames in a\n"
-    "row beyond the first, idle time included. Nothing is printed and no idle or resources line\n"
-    "comes while the stretch runs; only the first 4096 frames of a stretch are timed.";
+    "row beyond the first, idle time included. Nothing is printed and no scene, idle or resources\n"
+    "line comes while the stretch runs; only the first 4096 frames of a stretch are timed.";
 
 constexpr int MaxPresentFailures = 10;
 // The screen, the pointer, the wake pipe and the listener, before the clients.
@@ -81,6 +117,9 @@ constexpr size_t MouseBatch = 64;
 constexpr size_t MouseLimit = 2048;
 constexpr uint32_t ControlAlt = FB_MOD_CONTROL | FB_MOD_ALT;
 constexpr size_t StatsCapacity = 4096;
+constexpr long MaxHoldMilliseconds = 60000;
+// Flush and Settle passes after the loop's last one while a Configure still waits.
+constexpr int MaxConfigureRounds = 4;
 
 volatile sig_atomic_t Terminated = 0;
 int WakeWriter = -1;
@@ -100,9 +139,45 @@ struct Options
     bool log = false;
     bool ctrl_alt_super = false;
     bool stats = false;
+    bool reduce_motion = false;
+    int64_t hold_animations = 0;
     FeatherOS::UI::ThemeId theme = FeatherOS::UI::ThemeId::Dusk;
+    FeatherOS::Desktop::Wm::ButtonLayout buttons = FeatherOS::Desktop::Wm::ButtonLayout::Left;
+    FeatherOS::Desktop::Wm::Reserved reserve;
+    uint32_t workspaces = 4;
     std::vector<std::string> starts;
 };
+
+// "t,r,b,l", each 0 to 4096.
+bool ParseReserve(const char* text, FeatherOS::Desktop::Wm::Reserved* reserve)
+{
+    int32_t values[4] = {};
+    for (int32_t& value : values)
+    {
+        char* end = nullptr;
+        const long parsed = strtol(text, &end, 10);
+        if (end == text || parsed < 0 || parsed > 4096)
+        {
+            return false;
+        }
+        value = static_cast<int32_t>(parsed);
+        text = end;
+        if (&value != &values[3])
+        {
+            if (*text != ',')
+            {
+                return false;
+            }
+            ++text;
+        }
+    }
+    if (*text != '\0')
+    {
+        return false;
+    }
+    *reserve = {values[0], values[1], values[2], values[3]};
+    return true;
+}
 
 bool ParseOptions(int argc, char** argv, Options* options)
 {
@@ -121,6 +196,22 @@ bool ParseOptions(int argc, char** argv, Options* options)
         {
             options->stats = true;
         }
+        else if (strcmp(key, "--reduce-motion") == 0)
+        {
+            options->reduce_motion = true;
+        }
+        else if (strcmp(key, "--hold-animations") == 0)
+        {
+            char* end = nullptr;
+            const long parsed = i + 1 < argc ? strtol(argv[i + 1], &end, 10) : 0;
+            if (i + 1 >= argc || end == argv[i + 1] || *end != '\0' || parsed < 1 ||
+                parsed > MaxHoldMilliseconds)
+            {
+                return false;
+            }
+            options->hold_animations = parsed;
+            ++i;
+        }
         else if (strcmp(key, "--ctrl-alt-super") == 0)
         {
             options->ctrl_alt_super = true;
@@ -132,6 +223,37 @@ bool ParseOptions(int argc, char** argv, Options* options)
                 return false;
             }
             options->starts.emplace_back(argv[i + 1]);
+            ++i;
+        }
+        else if (strcmp(key, "--buttons") == 0)
+        {
+            if (i + 1 >= argc ||
+                (strcmp(argv[i + 1], "left") != 0 && strcmp(argv[i + 1], "right") != 0))
+            {
+                return false;
+            }
+            options->buttons = strcmp(argv[i + 1], "left") == 0
+                                   ? FeatherOS::Desktop::Wm::ButtonLayout::Left
+                                   : FeatherOS::Desktop::Wm::ButtonLayout::Right;
+            ++i;
+        }
+        else if (strcmp(key, "--reserve") == 0)
+        {
+            if (i + 1 >= argc || !ParseReserve(argv[i + 1], &options->reserve))
+            {
+                return false;
+            }
+            ++i;
+        }
+        else if (strcmp(key, "--workspaces") == 0)
+        {
+            char* end = nullptr;
+            const long parsed = i + 1 < argc ? strtol(argv[i + 1], &end, 10) : 0;
+            if (i + 1 >= argc || end == argv[i + 1] || *end != '\0' || parsed < 1 || parsed > 9)
+            {
+                return false;
+            }
+            options->workspaces = static_cast<uint32_t>(parsed);
             ++i;
         }
         else if (strcmp(key, "--theme") == 0)
@@ -147,7 +269,8 @@ bool ParseOptions(int argc, char** argv, Options* options)
             return false;
         }
     }
-    return true;
+    // A hold is for tests, which run with --dev.
+    return options->dev || options->hold_animations == 0;
 }
 
 int64_t NowMilliseconds()
@@ -223,15 +346,16 @@ Resources MeasureResources()
     return resources;
 }
 
-class Compositor final : private WindowObserver
+class Compositor final : private DeskLog
 {
 public:
     explicit Compositor(const Options& options)
         : m_options(options), m_server(&m_transport, &m_stage.GetScene()),
-          m_seat(m_server.Host(), options.ctrl_alt_super)
+          m_desk(&m_server, &m_stage.GetScene()), m_seat(&m_desk, options.ctrl_alt_super)
     {
         m_transport.BindServer(&m_server);
-        m_server.SetObserver(this);
+        m_transport.SetLog(options.log);
+        m_desk.SetLog(this);
     }
     Compositor(const Compositor&) = delete;
     Compositor& operator=(const Compositor&) = delete;
@@ -243,6 +367,7 @@ private:
     void WindowMapped(SurfaceId surface, int32_t x, int32_t y, uint32_t width,
                       uint32_t height) override;
     void WindowUnmapped(SurfaceId surface) override;
+    void WindowCloseRequested(SurfaceId surface) override;
     void PopupMapped(SurfaceId surface, int32_t x, int32_t y, uint32_t width,
                      uint32_t height) override;
 
@@ -273,11 +398,12 @@ private:
     void PrintResources();
 
     // The order is the order of construction: the server works on the stage's scene and through
-    // the transport, and the seat calls into the server.
+    // the transport, the desk over the server and the scene, and the seat calls into the desk.
     Options m_options;
     Stage m_stage;
     SocketTransport m_transport;
     Server m_server;
+    FeatherOS::Desktop::Desk m_desk;
     Seat m_seat;
     Output m_output;
     FeatherOS::Desktop::FrameClock m_clock;
@@ -295,6 +421,7 @@ private:
     FeatherOS::Desktop::LogBudget m_report_lines;
     // When a report that found the budget spent can try again, -1 for none.
     int64_t m_log_retry = -1;
+    std::string m_scene_reported;
     std::vector<uint64_t> m_children;
     int m_present_failures = 0;
     bool m_quit = false;
@@ -307,6 +434,7 @@ private:
     // Set only with --stats, so a run without it reads no clock the loop did not read before.
     std::unique_ptr<FeatherOS::Desktop::FrameStats> m_stats;
     bool m_measuring = false;
+    uint64_t m_budget_base = 0;
     int64_t m_woke_us = 0;
     bool m_timed_out = false;
     bool m_has_input = false;
@@ -322,7 +450,7 @@ Compositor::~Compositor()
     // both free; waiting for the clients comes last.
     m_transport.CloseListener();
     // The server's own destructor would report to an observer that is already half gone.
-    m_server.SetObserver(nullptr);
+    m_desk.SetLog(nullptr);
     m_server.Shutdown();
     m_output.Close();
     CloseMouse();
@@ -396,6 +524,15 @@ bool Compositor::Start()
         }
         return false;
     }
+    if (!FeatherOS::Desktop::Wm::ReservedFits({m_output.Width(), m_output.Height()},
+                                              m_options.reserve))
+    {
+        printf("compositor: --reserve leaves no work area on a %dx%d screen (at least %dx%d must "
+               "stay)\n",
+               m_output.Width(), m_output.Height(), FeatherOS::Desktop::Wm::MinimumAreaWidth,
+               FeatherOS::Desktop::Wm::MinimumAreaHeight);
+        return false;
+    }
     // Opened after the screen, so a failure here leaves nothing to undo but the pointer.
     m_mouse = open("/dev/mouse", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (m_mouse < 0)
@@ -405,9 +542,19 @@ bool Compositor::Start()
     m_stage.SetOutput(m_output.Width(), m_output.Height());
     m_stage.SetTheme(m_options.theme, FeatherOS::UI::AccentId::Default);
     m_seat.SetOutput(m_output.Width(), m_output.Height());
+    m_desk.SetTheme(m_options.theme, FeatherOS::UI::AccentId::Default);
+    m_desk.SetLayout(m_options.buttons);
+    m_desk.SetReserved(m_options.reserve);
+    m_desk.SetWorkspaceCount(m_options.workspaces);
+    m_desk.SetMotion(m_options.reduce_motion, m_options.hold_animations);
+    m_desk.SetTransitions(FeatherOS::Desktop::Desk::AllTransitions);
+    m_desk.SetClock(&NowMilliseconds);
+    m_desk.SetOutput(m_output.Width(), m_output.Height());
     m_server.SetOutput(m_output.Width(), m_output.Height());
     m_server.SetTheme(static_cast<uint32_t>(m_options.theme),
-                      static_cast<uint32_t>(FeatherOS::UI::AccentId::Default), 0);
+                      static_cast<uint32_t>(FeatherOS::UI::AccentId::Default),
+                      m_options.reduce_motion ? FeatherOS::Desktop::Wire::ThemeFlagReduceMotion
+                                              : 0);
     return true;
 }
 
@@ -430,8 +577,24 @@ void Compositor::ReapClients()
     for (size_t index = m_children.size(); index > 0; --index)
     {
         int status = 0;
-        if (waitpid(static_cast<pid_t>(m_children[index - 1]), &status, WNOHANG) != 0)
+        const pid_t reaped = waitpid(static_cast<pid_t>(m_children[index - 1]), &status, WNOHANG);
+        if (reaped != 0)
         {
+            if (m_options.log && reaped > 0)
+            {
+                // The programs --start made only, so a test can see a Force Quit's process go.
+                if (WIFSIGNALED(status))
+                {
+                    printf("compositor: process %lld ended by signal %d\n",
+                           static_cast<long long>(reaped), WTERMSIG(status));
+                }
+                else
+                {
+                    printf("compositor: process %lld exited with %d\n",
+                           static_cast<long long>(reaped), WEXITSTATUS(status));
+                }
+                fflush(stdout);
+            }
             m_children.erase(m_children.begin() + static_cast<std::ptrdiff_t>(index - 1));
         }
     }
@@ -486,6 +649,16 @@ void Compositor::WindowUnmapped(SurfaceId surface)
         return;
     }
     printf("compositor: window %u unmapped\n", surface);
+    fflush(stdout);
+}
+
+void Compositor::WindowCloseRequested(SurfaceId surface)
+{
+    if (!m_options.log || !SpendWindowLine(NowMilliseconds()))
+    {
+        return;
+    }
+    printf("compositor: window %u close requested\n", surface);
     fflush(stdout);
 }
 
@@ -554,6 +727,7 @@ void Compositor::ApplyOutputEvent(const Event& event)
     {
     case EventKind::Shown:
         m_output.SetShown(true);
+        m_desk.Shown();
         m_seat.Shown();
         ReplayAbsolute(event.time_ms);
         m_clock.Suspend(false);
@@ -563,6 +737,7 @@ void Compositor::ApplyOutputEvent(const Event& event)
     case EventKind::Hidden:
         m_output.SetShown(false);
         m_seat.Hidden(event.time_ms);
+        m_desk.Hidden();
         m_server.EndPopups(0);
         m_clock.Suspend(true);
         break;
@@ -578,6 +753,16 @@ void Compositor::ApplyOutputEvent(const Event& event)
             (event.modifiers & ControlAlt) == ControlAlt)
         {
             m_quit = true;
+            break;
+        }
+        if (m_options.hold_animations != 0 && event.code == KEY_END &&
+            (event.modifiers & ControlAlt) == ControlAlt)
+        {
+            // Only the press acts; the whole key stays from the clients and the desk.
+            if (event.kind == EventKind::Press)
+            {
+                m_desk.EndAnimations();
+            }
             break;
         }
         m_seat.KeyEvent(event.code, static_cast<KeyKind>(event.kind), event.modifiers,
@@ -674,11 +859,11 @@ void Compositor::Apply()
     }
 }
 
-// What the server decided while the seat called it, or while a request changed the windows, is
-// told to the seat between two seat calls, never inside one.
+// What the server and the policy decided while the seat called them, or while a request changed
+// the windows, is told to the seat between two seat calls, never inside one.
 void Compositor::Settle()
 {
-    m_server.ApplySeatActions(&m_seat);
+    m_desk.Settle(&m_seat);
 }
 
 void Compositor::Feed(int64_t now)
@@ -686,6 +871,8 @@ void Compositor::Feed(int64_t now)
     FeatherOS::Desktop::Cursor& cursor = m_stage.GetCursor();
     cursor.SetVisible(m_seat.PointerSeen());
     cursor.SetPosition(m_seat.X(), m_seat.Y());
+    cursor.SetShape(m_desk.Pointer());
+    cursor.SetFrame(m_desk.PointerFrame());
     if (!m_stage.GetScene().Damaged().Empty())
     {
         m_clock.Damaged(now);
@@ -695,7 +882,12 @@ void Compositor::Feed(int64_t now)
         m_clock.PointerMoved(now);
     }
     // A client that asked for a frame is answered by presenting one even when nothing changed.
-    if (m_server.NeedsFrame())
+    // A running transition wants every tick of the grid; Damaged keeps the earliest time asked, so
+    // asking again before the frame leaves its tick where it was.
+    // A held spinner needs the frame that shows it, which names it in the log. A thumbnail being
+    // drawn is advanced at the start of each frame, one slice at a tick of the grid.
+    if (m_server.NeedsFrame() || m_desk.Animating() || m_desk.HoldDue() ||
+        m_desk.ThumbnailsWorking(now))
     {
         m_clock.Damaged(now);
     }
@@ -710,6 +902,8 @@ void Compositor::StatsKey(const Event& event)
     if (event.code == KEY_F9)
     {
         m_stats->Reset();
+        m_budget_base = m_desk.BudgetEnds();
+        m_desk.RecordResizeAnswers(true);
         m_has_input = false;
         m_moved = false;
         m_measuring = true;
@@ -718,6 +912,7 @@ void Compositor::StatsKey(const Event& event)
     if (m_measuring)
     {
         m_measuring = false;
+        m_desk.RecordResizeAnswers(false);
         PrintStats();
     }
 }
@@ -747,6 +942,7 @@ void Compositor::StatsFrame(int64_t start_us, int64_t painted_us, int64_t presen
             sample.timeout_us = sample.late_us;
         }
     }
+    sample.activity = m_desk.CurrentActivity();
     sample.slipped = has_due && presented_us - due_ms * 1000 > FeatherOS::Desktop::FrameGrid * 1000;
     sample.input_us = FeatherOS::Desktop::NoInput;
     if (m_has_input)
@@ -762,8 +958,10 @@ void Compositor::StatsFrame(int64_t start_us, int64_t painted_us, int64_t presen
 
 void Compositor::PrintStats() const
 {
+    using FeatherOS::Desktop::Activity;
     using FeatherOS::Desktop::Metric;
-    printf("compositor: stats drag frames %llu slipped %llu skipped %llu inputs %llu stored %zu\n",
+    printf("compositor: stats %s frames %llu slipped %llu skipped %llu inputs %llu stored %zu\n",
+           FeatherOS::Desktop::ActivityName(m_stats->Busiest()),
            static_cast<unsigned long long>(m_stats->Frames()),
            static_cast<unsigned long long>(m_stats->Slipped()),
            static_cast<unsigned long long>(m_stats->Skipped()),
@@ -782,11 +980,34 @@ void Compositor::PrintStats() const
         printf("compositor: stats %s n %zu median %u p95 %u max %u\n", line.name, summary.count,
                summary.median, summary.p95, summary.max);
     }
+    const Activity activities[] = {Activity::None,       Activity::Drag,     Activity::Resize,
+                                   Activity::Transition, Activity::Switcher, Activity::Overview};
+    for (const Activity activity : activities)
+    {
+        printf("compositor: stats activity %s frames %llu\n",
+               FeatherOS::Desktop::ActivityName(activity),
+               static_cast<unsigned long long>(m_stats->FramesOf(activity)));
+        for (const auto& line : {lines[0], lines[5]})
+        {
+            const FeatherOS::Desktop::Summary summary = m_stats->Summarize(line.metric, activity);
+            printf("compositor: stats activity %s %s n %zu median %u p95 %u max %u\n",
+                   FeatherOS::Desktop::ActivityName(activity), line.name, summary.count,
+                   summary.median, summary.p95, summary.max);
+        }
+    }
+    const FeatherOS::Desktop::Summary resizes = m_stats->SummarizeResizes();
+    printf("compositor: stats resize answers %llu n %zu median %u p95 %u max %u\n",
+           static_cast<unsigned long long>(m_stats->Resizes()), resizes.count, resizes.median,
+           resizes.p95, resizes.max);
+    printf("compositor: stats budget ended %llu\n",
+           static_cast<unsigned long long>(m_desk.BudgetEnds() - m_budget_base));
     fflush(stdout);
 }
 
 void Compositor::Frame(int64_t start_ms)
 {
+    const bool animated = m_desk.Animating();
+    m_desk.Advance(start_ms);
     int64_t start_us = 0;
     int64_t due_ms = FeatherOS::Desktop::NoDeadline;
     if (m_measuring)
@@ -799,15 +1020,38 @@ void Compositor::Frame(int64_t start_ms)
     const Status status = m_output.Present(changed);
     if (m_measuring && status == Status::Ok)
     {
-        StatsFrame(start_us, painted_us, NowMicroseconds(), due_ms, changed);
+        const int64_t presented_us = NowMicroseconds();
+        StatsFrame(start_us, painted_us, presented_us, due_ms, changed);
+        for (size_t index = 0; index < m_desk.ResizeAnswerCount(); ++index)
+        {
+            m_stats->RecordResize(Clamp32(presented_us - m_desk.ResizeAnswerAt(index) * 1000));
+        }
+        m_desk.ClearResizeAnswers();
     }
     const int64_t now = NowMilliseconds();
     m_clock.Presented(start_ms, now);
+    const uint64_t budget_ends = m_desk.BudgetEnds();
+    m_desk.FrameDone(animated, now - start_ms);
+    if (m_desk.BudgetEnds() != budget_ends && m_options.log && SpendWindowLine(now))
+    {
+        printf("compositor: budget ended the transitions (%llu so far)\n",
+               static_cast<unsigned long long>(m_desk.BudgetEnds()));
+        fflush(stdout);
+    }
     if (status == Status::Ok)
     {
         m_present_failures = 0;
         ++m_frames;
         m_server.Presented(static_cast<uint32_t>(now));
+        const std::vector<std::string> held = m_desk.TakeHeld();
+        for (const std::string& name : held)
+        {
+            printf("compositor: held %s\n", name.c_str());
+        }
+        if (!held.empty())
+        {
+            fflush(stdout);
+        }
         return;
     }
     // The painted pixels are in the back buffer and Output keeps what was not presented; try
@@ -838,20 +1082,45 @@ bool Compositor::SpendWindowLine(int64_t now)
     return true;
 }
 
+// The scene file's text and its size are what the report is charged for; the pointer's line is
+// printed with the rest but does not make the scene new (a moving pointer would otherwise print
+// it again at every frame).
 void Compositor::ReportIdle(int64_t now)
 {
     if (!m_options.log || m_measuring || m_frames == m_frames_reported || !m_output.Shown() ||
-        m_output.Behind() || m_stage.Pending() ||
+        m_output.Behind() || m_stage.Pending() || m_desk.ResizeWaiting() ||
+        m_desk.AnimationsPending() || m_desk.ThumbnailsPending() ||
         m_clock.DueAt(now) != FeatherOS::Desktop::NoDeadline)
     {
         return;
     }
-    if (!m_report_lines.Take(now))
+    FeatherOS::Desktop::SceneFile file;
+    m_desk.Describe(&file);
+    const std::string key = FeatherOS::Desktop::FormatSceneFile(file);
+    const bool print_scene = key != m_scene_reported;
+    if (m_seat.PointerSeen())
     {
-        m_log_retry = m_report_lines.NextAt(now);
+        file.has_pointer = true;
+        file.pointer_x = m_seat.X();
+        file.pointer_y = m_seat.Y();
+        file.pointer_name = FeatherOS::Desktop::PointerNameOf(m_desk.Pointer());
+    }
+    const std::string text =
+        print_scene ? FeatherOS::Desktop::FormatSceneFile(file) : std::string();
+    constexpr size_t UnitBytes = 8192;
+    // The idle line is part of it.
+    const auto lines = static_cast<int64_t>((text.size() + 64 + UnitBytes - 1) / UnitBytes);
+    if (!m_report_lines.Take(now, lines))
+    {
+        m_log_retry = m_report_lines.NextAt(now, lines);
         return;
     }
     m_frames_reported = m_frames;
+    if (print_scene)
+    {
+        m_scene_reported = key;
+        fputs(text.c_str(), stdout);
+    }
     printf("compositor: idle after %llu frames\n", static_cast<unsigned long long>(m_frames));
     fflush(stdout);
 }
@@ -909,6 +1178,16 @@ int32_t Compositor::Timeout(int64_t now_us) const
         }
     };
     earlier(m_server.NextDeadline());
+    // A Configure the last Settle asked for and the loop has not sent (its rounds ran out): the
+    // queue is empty, so the next Flush appends it and this stops.
+    if (m_server.ConfigureWaiting())
+    {
+        timeout = 0;
+    }
+    earlier(m_desk.NextDeadline());
+    earlier(m_desk.AnimationWake(now));
+    earlier(m_desk.ThumbnailWake(now));
+    earlier(m_server.FrameWake());
     earlier(m_transport.ResumeAt(now));
     earlier(m_log_retry);
     return timeout;
@@ -1009,6 +1288,7 @@ int Compositor::Run()
         }
         const int64_t woke = NowMilliseconds();
         m_server.Tick(woke);
+        m_desk.Tick(woke);
         Settle();
         if (descriptors[3].revents != 0)
         {
@@ -1036,8 +1316,23 @@ int Compositor::Run()
         }
         m_server.Flush();
         Settle();
+        // What that Settle asked of a client (a focus or zone state, a resend after an answer) goes
+        // out now, not at some later wake: its patience starts when it is asked for. Each pass
+        // appends what waits, so this ends; the rounds are few and Timeout() takes up what is left.
+        for (int round = 0; round < MaxConfigureRounds && m_server.ConfigureWaiting(); ++round)
+        {
+            m_server.Flush();
+            Settle();
+        }
         // Flush may have ended clients, whose windows leave damage behind.
         Feed(NowMilliseconds());
+    }
+    if (m_options.log)
+    {
+        printf("compositor: transitions started %llu ended by the budget %llu\n",
+               static_cast<unsigned long long>(m_desk.Started()),
+               static_cast<unsigned long long>(m_desk.BudgetEnds()));
+        fflush(stdout);
     }
     return m_failed ? 1 : 0;
 }

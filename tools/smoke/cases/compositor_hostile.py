@@ -3,7 +3,6 @@ import re
 import subprocess
 import tempfile
 import time
-from pathlib import Path
 
 from smoke.boot import PANIC_MARKER
 from smoke.cases.base import Case, SkipCase
@@ -11,12 +10,16 @@ from smoke.cases.compositor import (
     GUIRENDER,
     KEYBOARD_MARKER,
     NEUTRAL,
-    SYSTEM,
     TABLET_MARKER,
     UNIT_BUILD,
+    CascadeFrame,
+    Frame,
+    LastScene,
+    RenderScene,
+    SceneFrames,
     TabletFor,
 )
-from smoke.cases.screen import Difference, ReadPpm, ScreenCase
+from smoke.cases.screen import Difference, ScreenCase
 from smoke.cases.usb_keys import Button
 from smoke.cases.usb_tablet import Position
 from smoke.qemu import SendQmpCommand
@@ -339,44 +342,104 @@ class CompositorHostile(ScreenCase, Case):
             )
             self.command_id += 1
 
-    def Render(self, windows, pointer):
-        path = Path(self.references.name) / "windows.ppm"
-        command = [
-            str(GUIRENDER),
-            "desktop",
-            "--size",
-            f"{self.width}x{self.height}",
-            "--theme",
-            "dusk",
-            "--system",
-            str(SYSTEM),
-            "--out",
-            str(path),
-        ]
-        for window in windows:
-            command += [
-                "--pattern",
-                f"{window['x']},{window['y']},{window['w']},{window['h']},"
-                f"{window['title']}" + (",argb" if window["argb"] else ""),
-            ]
-        if pointer is not None:
-            command += ["--pointer", f"{pointer[0]},{pointer[1]}"]
-        subprocess.run(command, check=True)
-        return ReadPpm(path, (self.width, self.height))
-
-    def Picture(self, name, windows, edit=None):
-        expected = self.Render(windows, self.pointer)
-        if edit is not None:
-            expected = edit(bytearray(expected))
-        expected = bytes(expected)
-        self.Step(
-            f"{name}",
-            lambda pixels: Difference(pixels, expected, self.width),
-            PICTURE_SECONDS,
+    def Expected(self, scene, popups, hollow):
+        """guirender desktop's picture of the scene the compositor printed.
+        `hollow` is the frame number of the window of a client that lies
+        about its pixels, when it is in the scene: its buffer is transparent
+        (what the client drew), where its pattern would be."""
+        lines = scene.decode().splitlines()
+        if hollow is not None:
+            for index, line in enumerate(lines):
+                fields = line.split(" ", 6)
+                if fields[0] == "frame" and int(fields[1]) == hollow:
+                    flags = [] if fields[5] == "-" else fields[5].split(",")
+                    flags += ["fill=000000"]
+                    if "argb" not in flags:
+                        flags.append("argb")
+                    fields[5] = ",".join(flags)
+                    lines[index] = " ".join(fields)
+        return bytearray(
+            RenderScene(
+                self.references.name,
+                self.width,
+                self.height,
+                ("\n".join(lines) + "\n").encode(),
+                self.pointer,
+                popups,
+            )
         )
-        if self.failure is not None:
-            self.failure = f"{self.part}: {self.failure}"
-            raise Aborted
+
+    def Picture(self, name, windows, edit=None, hollow=False):
+        """The screen against the picture of the scene the compositor last
+        printed, once that scene lists exactly the windows given (a popup is
+        no window: it goes above them), with the pointer where the harness put
+        it. `hollow` lets one window more be listed, whose content is
+        transparent (a lie about its pixels). A scene that does not give the
+        picture is looked at again when the compositor prints another; the
+        same scene again is a failure."""
+        titles = sorted(w["title"] for w in windows if not w.get("popup"))
+        popups = [
+            (w["x"], w["y"], w["w"], w["h"], w["title"])
+            for w in windows
+            if w.get("popup")
+        ]
+        self.waiting = f"the scene for {name}"
+        deadline = time.monotonic() + WAIT_SECONDS
+        failed = None
+        while True:
+            scene = LastScene(self.output)
+            if failed is not None and scene == failed[0]:
+                self.Fail(f"{name}: {failed[1]}")
+            frames = SceneFrames(scene) if scene is not None else []
+            listed = sorted(frame["title"] for frame in frames)
+            extra = [frame for frame in frames if frame["title"] not in titles]
+            fits = (
+                scene is not None
+                and all(title in listed for title in titles)
+                and len(extra) == (1 if hollow else 0)
+                and len(listed) == len(titles) + (1 if hollow else 0)
+            )
+            if fits:
+                lie = extra[0]["number"] if hollow else None
+                # The one window more is the lying client's, which sets no
+                # title: not whatever else a part left behind.
+                if hollow and (
+                    extra[0]["app"] != hollow or extra[0]["title"] != ""
+                ):
+                    self.Fail(
+                        f"{name}: the window more in the scene is "
+                        f"{extra[0]['app']} '{extra[0]['title']}', not "
+                        f"{hollow}"
+                    )
+                expected = self.Expected(scene, popups, lie)
+                if edit is not None:
+                    expected = edit(expected)
+                wanted = bytes(expected)
+                failure = self.Dump(
+                    lambda pixels, wanted=wanted: Difference(
+                        pixels, wanted, self.width
+                    ),
+                    PICTURE_SECONDS,
+                )
+                if failure is None:
+                    return
+                failed = (scene, failure)
+                self.waiting = f"a picture for {name} ({failure})"
+            if time.monotonic() > deadline:
+                self.Fail(f"timed out waiting for {self.waiting}")
+            yield
+
+    def Pin(self, name, expected):
+        """The frames of the scene the compositor last printed are the
+        policy's numbers (design 1.3), bottom to top."""
+        scene = LastScene(self.output)
+        frames = SceneFrames(scene) if scene is not None else []
+        found = [(f["x"], f["y"], f["w"], f["h"]) for f in frames]
+        if found != list(expected):
+            self.Fail(
+                f"{name}: the frames are {found}, the policy's numbers are "
+                f"{list(expected)}"
+            )
 
     def Black(self, x, y, width, height):
         """An edit that paints the rectangle (clipped) black."""
@@ -386,6 +449,34 @@ class CompositorHostile(ScreenCase, Case):
                 start = 3 * (row * self.width + max(x, 0))
                 end = 3 * (row * self.width + min(x + width, self.width))
                 pixels[start:end] = bytes(end - start)
+            return pixels
+
+        return Paint
+
+    def KeepCorners(self, edit, x, y, width, height, radius=5):
+        """The edit, but for the two bottom corner squares of the content
+        rectangle (the content's rounded corners, dusk's 6 px less its 1 px
+        border), which the frame paints and a claim does not reach."""
+
+        def Paint(pixels):
+            squares = [
+                (cx, row)
+                for cx in (x, x + width - radius)
+                for row in range(y + height - radius, y + height)
+            ]
+            kept = {
+                (cx, row): bytes(
+                    pixels[
+                        3 * (row * self.width + cx) : 3
+                        * (row * self.width + cx + radius)
+                    ]
+                )
+                for cx, row in squares
+            }
+            edit(pixels)
+            for (cx, row), saved in kept.items():
+                start = 3 * (row * self.width + cx)
+                pixels[start : start + len(saved)] = saved
             return pixels
 
         return Paint
@@ -421,7 +512,7 @@ class CompositorHostile(ScreenCase, Case):
             self.base1,
             mark,
         )
-        self.Picture(f"after {what}", [self.probe])
+        yield from self.Picture(f"after {what}", [self.probe])
 
     def Crash(self):
         for how in ("fault", "kill"):
@@ -483,12 +574,19 @@ class CompositorHostile(ScreenCase, Case):
                 lambda mark=mark: self.Mapped(mark, 200, 120),
             )
             at = window[0]
-            self.Picture(
+            yield from self.Picture(
                 f"transparent window claiming {variant}",
                 [self.probe],
-                self.Black(
-                    at["x"] + clip[0], at["y"] + clip[1], clip[2], clip[3]
+                self.KeepCorners(
+                    self.Black(
+                        at["x"] + clip[0], at["y"] + clip[1], clip[2], clip[3]
+                    ),
+                    at["x"],
+                    at["y"],
+                    200,
+                    120,
                 ),
+                hollow="hostile-lie-opaque",
             )
             yield from self.Release("lie-opaque")
             yield from self.Await(
@@ -540,12 +638,12 @@ class CompositorHostile(ScreenCase, Case):
             "argb": False,
         }
         windows = [self.probe, noread]
-        self.Picture("the window that does not read", windows)
+        yield from self.Picture("the window that does not read", windows)
         # The pointer enters and moves over it and clicks: all queued for a
         # client that never reads.
         for dx, dy in ((30, 30), (80, 60)):
             self.Pointer((noread["x"] + dx, noread["y"] + dy))
-            self.Picture("pointer over it", windows)
+            yield from self.Picture("pointer over it", windows)
         self.Click()
         yield from self.Await(
             "seven seconds without reading",
@@ -555,9 +653,9 @@ class CompositorHostile(ScreenCase, Case):
         # dropped, and a click and the pointer leaving still work.
         for dx, dy in ((100, 90), (60, 40)):
             self.Pointer((noread["x"] + dx, noread["y"] + dy))
-            self.Picture("pointer over it, later", windows)
+            yield from self.Picture("pointer over it, later", windows)
         self.Pointer(POINTER)
-        self.Picture("pointer away", windows)
+        yield from self.Picture("pointer away", windows)
         # Another client is served meanwhile.
         yield from self.Ok("beside a client that does not read")
         yield from self.Release("no-read")
@@ -625,7 +723,7 @@ class CompositorHostile(ScreenCase, Case):
             "argb": False,
         }
         windows = [self.probe, hang]
-        self.Picture("the window that does not answer", windows)
+        yield from self.Picture("the window that does not answer", windows)
         yield from self.Await(
             "its first Ping",
             lambda: self.Said("hang", rb"ping \d+ seen, not answering", mark),
@@ -638,7 +736,7 @@ class CompositorHostile(ScreenCase, Case):
         # pointer entering it is told, but motion is not sent.
         for dx, dy in ((30, 30), (70, 50)):
             self.Pointer((hang["x"] + dx, hang["y"] + dy))
-            self.Picture("pointer over the window", windows)
+            yield from self.Picture("pointer over the window", windows)
         yield from self.Ok("beside a client that does not answer")
         yield from self.Release("hang")
         found = yield from self.Await(
@@ -710,12 +808,13 @@ class CompositorHostile(ScreenCase, Case):
             "h": h,
             "title": "hangpopup popup",
             "argb": True,
+            "popup": True,
         }
         yield from self.Await(
             "the client to stop answering",
             lambda: self.Said("hang-popup", rb"popup open.*", mark),
         )
-        self.Picture(
+        yield from self.Picture(
             "the popup of a client that still answers", [*windows, popup]
         )
         yield from self.Await(
@@ -723,7 +822,7 @@ class CompositorHostile(ScreenCase, Case):
             lambda: self.Said("hang-popup", rb"\d+ s without an answer", mark),
         )
         # Unresponsive: the compositor ended the popup, the window stays.
-        self.Picture("after the client stopped answering", windows)
+        yield from self.Picture("after the client stopped answering", windows)
         yield from self.Release("hang-popup")
         found = yield from self.Await(
             "what it heard",
@@ -770,7 +869,9 @@ class CompositorHostile(ScreenCase, Case):
             str(MAX_CLIENTS),
         ):
             self.Fail(found.group(0).decode())
-        windows = self.Mapped(mark, 96, 64, MAX_CLIENTS)
+        # A frame is never narrower than the four buttons: 140, so the
+        # content rectangle of a 96 px buffer is 138 wide.
+        windows = self.Mapped(mark, 138, 64, MAX_CLIENTS)
         if windows is None:
             self.Fail("not all 32 windows were reported mapped")
         patterns = [
@@ -784,7 +885,16 @@ class CompositorHostile(ScreenCase, Case):
             }
             for index, window in enumerate(windows)
         ]
-        self.Picture("32 windows", patterns)
+        yield from self.Picture("32 windows", patterns)
+        # The 32 windows of 96x64 are 140x98 frames in the cascade, the last
+        # ones moved up into the work area (the output ends at 768 or more).
+        self.Pin(
+            "32 windows",
+            [
+                CascadeFrame(96, 64, index, (self.width, self.height))
+                for index in range(MAX_CLIENTS)
+            ],
+        )
         self.gone += 1  # the 33rd, turned away
         # One mapped object and one descriptor each, and the refused 33rd's
         # descriptor closed.
@@ -848,7 +958,8 @@ class CompositorHostile(ScreenCase, Case):
                 lambda: self.Resources(1, self.gone, mark, True),
             )
             self.base1 = found[1]
-        self.Picture("the probe", [self.probe])
+        yield from self.Picture("the probe", [self.probe])
+        self.Pin("the probe", [Frame(240, 160, 0)])
 
     def Timed(self, what):
         """A new window asks for 30 frames alone, and says how long each took

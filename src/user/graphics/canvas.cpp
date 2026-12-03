@@ -93,6 +93,74 @@ uint32_t CompositePixel(uint32_t destination, uint32_t source, bool source_premu
                                      : OverXrgb(destination, scaled);
 }
 
+// Two channels in the 16-bit lanes of one word (0x00FF00FF); every lane stays below 2^16, so no
+// carry crosses into its neighbour. Round255 is Div255 of each lane, exact for lanes up to 65025
+// (canvas_tests walks every value).
+constexpr uint32_t Lanes = 0x00FF00FFU;
+
+uint32_t Round255(uint32_t lanes)
+{
+    const uint32_t biased = lanes + 0x00800080U;
+    return ((biased + ((biased >> 8) & Lanes)) >> 8) & Lanes;
+}
+
+uint32_t ScaleLanes(uint32_t pixel, uint32_t factor)
+{
+    return Round255((pixel & Lanes) * factor) | (Round255(((pixel >> 8) & Lanes) * factor) << 8);
+}
+
+// OverChannel on each of the four channels, the cap included.
+uint32_t OverLanes(uint32_t destination, uint32_t source)
+{
+    const uint32_t inverse = 255 - (source >> 24);
+    uint32_t result = 0;
+    for (int shift = 0; shift <= 8; shift += 8)
+    {
+        const uint32_t sum =
+            ((source >> shift) & Lanes) + Round255(((destination >> shift) & Lanes) * inverse);
+        const uint32_t carry = (sum >> 8) & 0x00010001U;
+        result |= (((sum | (carry * 255)) & Lanes) << shift);
+    }
+    return result;
+}
+
+void PremultipliedRow(uint32_t* to, const uint32_t* from, size_t count,
+                      bool destination_premultiplied, uint32_t opacity)
+{
+    for (size_t column = 0; column < count; ++column)
+    {
+        const uint32_t source = opacity == 255 ? from[column] : ScaleLanes(from[column], opacity);
+        const uint32_t alpha = source >> 24;
+        if (alpha == 0)
+        {
+            continue;
+        }
+        if (alpha == 255)
+        {
+            to[column] = destination_premultiplied ? source : (source & ColorMask);
+            continue;
+        }
+        const uint32_t result = OverLanes(to[column], source);
+        to[column] = destination_premultiplied ? result : (result & ColorMask);
+    }
+}
+
+void OpaqueOntoPremultipliedRow(uint32_t* to, const uint32_t* from, size_t count, uint32_t opacity)
+{
+    if (opacity == 255)
+    {
+        for (size_t column = 0; column < count; ++column)
+        {
+            to[column] = from[column] | 0xFF000000U;
+        }
+        return;
+    }
+    for (size_t column = 0; column < count; ++column)
+    {
+        to[column] = OverLanes(to[column], ScaleLanes(from[column] | 0xFF000000U, opacity));
+    }
+}
+
 void PaintPixel(uint32_t& pixel, Color color, uint32_t color_alpha, uint32_t coverage,
                 bool premultiplied)
 {
@@ -349,6 +417,16 @@ void Canvas::Composite(const Surface& source, int32_t sx, int32_t sy, int32_t wi
             memcpy(to, from, count * sizeof(uint32_t));
             continue;
         }
+        if (source_premultiplied && opacity <= 255)
+        {
+            PremultipliedRow(to, from, count, destination_premultiplied, opacity);
+            continue;
+        }
+        if (!source_premultiplied && destination_premultiplied && opacity <= 255)
+        {
+            OpaqueOntoPremultipliedRow(to, from, count, opacity);
+            continue;
+        }
         for (size_t column = 0; column < count; ++column)
         {
             to[column] = CompositePixel(to[column], from[column], source_premultiplied,
@@ -359,8 +437,18 @@ void Canvas::Composite(const Surface& source, int32_t sx, int32_t sy, int32_t wi
 
 void Canvas::DrawSurfaceScaled(const Surface& source, const Rectangle& destination)
 {
+    if (!source.Valid())
+    {
+        return;
+    }
+    DrawSurfaceScaledFrom(source, {0, 0, source.Width(), source.Height()}, destination);
+}
+
+void Canvas::DrawSurfaceScaledFrom(const Surface& source, const Rectangle& window,
+                                   const Rectangle& destination)
+{
     if (!m_surface.Valid() || !source.Valid() || &source == &m_surface || destination.width <= 0 ||
-        destination.height <= 0)
+        destination.height <= 0 || window.width <= 0 || window.height <= 0)
     {
         return;
     }
@@ -373,22 +461,38 @@ void Canvas::DrawSurfaceScaled(const Surface& source, const Rectangle& destinati
     }
     const bool source_premultiplied = source.Format() == PixelFormat::PremultipliedArgb;
     const bool destination_premultiplied = m_surface.Format() == PixelFormat::PremultipliedArgb;
+    // The ranges are cut to the source here, so no read goes past its pixels whatever the window.
+    const auto cut = [&](int64_t index, int64_t count, int64_t window_size, int64_t window_start,
+                         int64_t source_size, int64_t* first, int64_t* last)
+    {
+        SourceRange(index, count, window_size, first, last);
+        *first = Max(*first + window_start, 0);
+        *last = Min(*last + window_start, source_size);
+    };
     const auto count = static_cast<size_t>(area.right - area.left);
     std::vector<int64_t> first(count);
     std::vector<int64_t> last(count);
     for (size_t column = 0; column < count; ++column)
     {
-        SourceRange(area.left - x + static_cast<int64_t>(column), destination.width, source.Width(),
-                    &first[column], &last[column]);
+        cut(area.left - x + static_cast<int64_t>(column), destination.width, window.width, window.x,
+            source.Width(), &first[column], &last[column]);
     }
     for (int64_t row = area.top; row < area.bottom; ++row)
     {
         int64_t top = 0;
         int64_t bottom = 0;
-        SourceRange(row - y, destination.height, source.Height(), &top, &bottom);
+        cut(row - y, destination.height, window.height, window.y, source.Height(), &top, &bottom);
+        if (top >= bottom)
+        {
+            continue;
+        }
         uint32_t* to = m_surface.Pixels() + Index(row, area.left, m_surface.Width());
         for (size_t column = 0; column < count; ++column)
         {
+            if (first[column] >= last[column])
+            {
+                continue;
+            }
             const uint64_t pixels = static_cast<uint64_t>(bottom - top) *
                                     static_cast<uint64_t>(last[column] - first[column]);
             uint64_t sums[4] = {0, 0, 0, 0};

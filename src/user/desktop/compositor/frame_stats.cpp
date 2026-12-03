@@ -39,7 +39,37 @@ uint32_t Rank(const std::vector<uint32_t>& sorted, uint64_t percent)
     return sorted[rank == 0 ? 0 : rank - 1];
 }
 
+Summary Ranked(std::vector<uint32_t>* values)
+{
+    if (values->empty())
+    {
+        return {0, 0, 0, 0};
+    }
+    std::sort(values->begin(), values->end());
+    return {values->size(), Rank(*values, 50), Rank(*values, 95), values->back()};
+}
+
 } // namespace
+
+const char* ActivityName(Activity activity)
+{
+    switch (activity)
+    {
+    case Activity::None:
+        return "none";
+    case Activity::Drag:
+        return "drag";
+    case Activity::Resize:
+        return "resize";
+    case Activity::Transition:
+        return "transition";
+    case Activity::Switcher:
+        return "switcher";
+    case Activity::Overview:
+        return "overview";
+    }
+    return "none";
+}
 
 FrameStats::FrameStats(size_t capacity) : m_capacity(capacity)
 {
@@ -54,6 +84,11 @@ void FrameStats::Reset()
     m_skipped = 0;
     m_has_due = false;
     m_inputs = 0;
+    for (uint64_t& count : m_by_activity)
+    {
+        count = 0;
+    }
+    m_resizes = 0;
 }
 
 void FrameStats::Record(const FrameSample& sample)
@@ -63,6 +98,7 @@ void FrameStats::Record(const FrameSample& sample)
     {
         ++m_slipped;
     }
+    ++m_by_activity[static_cast<size_t>(sample.activity)];
     if (m_samples.size() < m_capacity)
     {
         m_samples.push_back(sample);
@@ -132,12 +168,64 @@ Summary FrameStats::Summarize(Metric metric) const
             values.push_back(value);
         }
     }
-    if (values.empty())
+    return Ranked(&values);
+}
+
+uint64_t FrameStats::FramesOf(Activity activity) const
+{
+    return m_by_activity[static_cast<size_t>(activity)];
+}
+
+Summary FrameStats::Summarize(Metric metric, Activity activity) const
+{
+    std::vector<uint32_t> values;
+    values.reserve(m_samples.size());
+    for (const FrameSample& sample : m_samples)
     {
-        return {0, 0, 0, 0};
+        const uint32_t value = ValueOf(sample, metric);
+        const bool absent = (metric == Metric::Input && value == NoInput) ||
+                            (metric == Metric::Timeout && value == NoTimeout);
+        if (sample.activity == activity && !absent)
+        {
+            values.push_back(value);
+        }
     }
-    std::sort(values.begin(), values.end());
-    return {values.size(), Rank(values, 50), Rank(values, 95), values.back()};
+    return Ranked(&values);
+}
+
+Activity FrameStats::Busiest() const
+{
+    size_t best = 0;
+    for (size_t index = 1; index < ActivityCount; ++index)
+    {
+        if (m_by_activity[index] > m_by_activity[best])
+        {
+            best = index;
+        }
+    }
+    return m_by_activity[best] == 0 ? Activity::None : static_cast<Activity>(best);
+}
+
+void FrameStats::RecordResize(uint32_t microseconds)
+{
+    if (m_resizes < ResizeCapacity)
+    {
+        m_resize_us[m_resizes] = microseconds;
+    }
+    ++m_resizes;
+}
+
+uint64_t FrameStats::Resizes() const
+{
+    return m_resizes;
+}
+
+Summary FrameStats::SummarizeResizes() const
+{
+    const size_t count =
+        m_resizes < ResizeCapacity ? static_cast<size_t>(m_resizes) : ResizeCapacity;
+    std::vector<uint32_t> values(m_resize_us, m_resize_us + count);
+    return Ranked(&values);
 }
 
 } // namespace FeatherOS::Desktop

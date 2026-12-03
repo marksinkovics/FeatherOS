@@ -24,7 +24,7 @@ Approved by the owner on 2026-11-28. An item starts when the items it needs are 
 | 4 | Main | M39 B3 to D1 | `feat/compositor-server` | 1, 2 | `m39.md` | done (K2b to K2e after M40) |
 | 5 | Second | M41 A1 to A4 | `feat/toolkit` | 3 | `m41.md` | done |
 | – | Main | M39 D1's four decisions by the rules of M39 section 8, written up in `docs/plans/m39-decisions.md` for the owner to revisit (owner, 2026-11-29: no stop). Run-time resolution without a need from the frame times is decided after it | – | 4 | – | – |
-| 6 | Third | M40 | `feat/window-management` | A1a to A1c: 5; A1d on: 4 (B3 to C2), and item 7's A5a and A5b merged before A1d | `m40.md` | running (A1d) |
+| 6 | Third | M40 | `feat/window-management` | A1a to A1c: 5; A1d on: 4 (B3 to C2), and item 7's A5a and A5b merged before A1d | `m40.md` | done |
 | 7 | Second | M41 A5 and A6 | `feat/toolkit-elements` (A5a, A5b: `feat/toolkit-windows`) | 4 (B3 to C2), 5; A5a and A5b are merged by themselves first | `m41.md` | done |
 | 8 | Main | M42 | `feat/desktop-shell` | 6, 7 | to write, with `M42.md` | waiting |
 | 9 | Second | M38 | `feat/boot-splash` | A1a, A1b, A3a: 3; A3b on: 4 (B3 to C2) | `m38.md` | done |
@@ -48,7 +48,7 @@ M44 and later are queued when M43 is near its end.
 | M38, boot splash | done | done | done, on `feat/gui` |
 | M39 A1, B1, B2, wire, scene, first pixels | done | done | done, on `feat/gui` |
 | M39 B3 to D1, server, clients, measurement | done | done | done, on `feat/gui` |
-| M40, window management | done | done | running |
+| M40, window management | done | done | done, on `feat/gui` |
 | M41 A1 to A4, toolkit | done | done | done, on `feat/gui` |
 | M41 A5, A6 | done | done | done, on `feat/gui` |
 | M42, desktop shell | – | – | waiting: M40, M41 |
@@ -97,6 +97,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 
 ## Log
 
+- 2026-12-03: M40 complete and squashed into `feat/gui` after a full matrix of 197 of 197 on the lane with `feat/gui` merged in. The robust check's held flake was the harness's pump ending an open inside its 60 ms hold, fixed in the harness. M42 A1d2 running on `feat/desktop-shell-keys`.
 - 2026-11-30: the owner: one full matrix per lane a night instead of one per part by day; the Mac stays on every night unless they say otherwise; rights keep running at the lowest priority. The goal for Friday is a preview: move, resize, snap, minimize and workspaces in a booted desktop. M40's A1 part passed its matrix (166 of 166) with libc's word-wise `memcpy` and `-O2` painting in Debug.
 - 2026-11-30: M39 complete (D1, K2a, K3, K4; K2b to K2e after M40) and merged into `feat/gui` after a matrix of 159 of 159. M42 A1a and A1b done on `feat/desktop-shell`; the rights lane `feat/rights` started with S1a-1.
 - 2026-11-30: M38 complete and merged into `feat/gui` after a matrix of 157 of 157 (M41 in it). M42's design revised after an attack review (`M42.md`, `m42.md` on `feat/gui-design`); the rights work planned (`rights.md`, same branch).

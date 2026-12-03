@@ -23,14 +23,23 @@ enum class KeyKind : uint32_t
     Repeat = 2,
 };
 
-// What the host decides for the first press of a capture (M41 1.8.1 rule 4).
-struct PressOutcome
+// What the host decides for the first press of a capture (D8).
+enum class PressAction : uint8_t
 {
-    // The press, its motion and every other button of the capture go nowhere: the press only
-    // dismissed something, and the seat neither raises nor focuses.
-    bool swallow;
-    // The surface that gets the focus when the press is not swallowed: the surface itself, or the
-    // window a popup belongs to (keys never go to a popup). 0 leaves the focus where it is.
+    // The press goes to the surface under the pointer, if there is one.
+    Deliver,
+    // The press, its motion and every other button of the capture go nowhere.
+    Swallow,
+    // As Swallow, and the motion goes to GrabMotion until the button that started it goes up.
+    Grab,
+};
+
+struct PressResult
+{
+    PressAction action;
+    // True: the keyboard focus goes to `focus` (0 for none) before anything is delivered. False
+    // leaves it where it is.
+    bool set_focus;
     SurfaceId focus;
 };
 
@@ -59,24 +68,36 @@ public:
                                uint32_t modifiers) = 0;
     virtual void PointerScroll(SurfaceId surface, int32_t horizontal, int32_t vertical,
                                uint32_t time_ms) = 0;
+    // The wheel turned with no surface under the pointer and no button held, at (x, y).
+    virtual void Wheel(int32_t, int32_t, int32_t, int32_t, uint32_t) {}
     // KeyLeave ends every key the surface was sent a press for.
     virtual void KeyEnter(SurfaceId surface, uint32_t modifiers) = 0;
     virtual void KeyLeave(SurfaceId surface) = 0;
     virtual void Key(SurfaceId surface, uint32_t code, KeyKind kind, uint32_t modifiers,
                      uint32_t time_ms) = 0;
 
-    // The first press of a capture, with the surface under the pointer (0 over nothing), before
-    // anything else is done with it. Not called for the other buttons of the capture.
-    virtual PressOutcome Press(SurfaceId surface)
-    {
-        return PressOutcome{false, surface};
-    }
-    // A press on a surface: raise it. Sent before the press itself is.
-    virtual void Raise(SurfaceId surface) = 0;
-    // Super and the left button held over a surface: move it by the pointer's own movement. The
-    // surface gets none of the press, the motion and the release.
-    virtual void MoveWindow(SurfaceId surface, int32_t dx, int32_t dy) = 0;
-    virtual void MoveWindowEnd(SurfaceId surface) = 0;
+    // The first button of a capture, with the pointer's place, before anything else is done with
+    // it: also over a decoration or the desktop, where no surface has the pointer. `button` is
+    // /dev/mouse's code and `modifiers` the bits held now.
+    virtual PressResult Press(int32_t x, int32_t y, uint32_t button, uint32_t modifiers,
+                              uint32_t time_ms) = 0;
+    // The pointer moved during a grab, to (x, y) in the output's pixels.
+    virtual void GrabMotion(int32_t x, int32_t y, uint32_t time_ms) = 0;
+    // The grab ended: by the release of the button that started it, or cancelled (Hidden, lost
+    // input, CancelGrab). Called exactly once per grab.
+    virtual void GrabEnd(bool cancelled, uint32_t time_ms) = 0;
+    // The pointer moved, or what is under it changed, and no surface has it (and no button is
+    // held): over a decoration, a view or the desktop.
+    virtual void Hover(int32_t x, int32_t y) = 0;
+    // Called for every key event before the focus is looked at, also when nothing has the focus.
+    // True keeps the key from the client: its press, its repeats and its release.
+    virtual bool TakeKey(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t time_ms) = 0;
+    // Before TakeKey, with the modifier bits of the event and whether they make Super (the bit, or
+    // Control and Alt together when the seat was asked to count them).
+    virtual void ModifiersChanged(uint32_t modifiers, bool super_held) = 0;
+    // Before everything the seat holds is released at once (Hidden, lost input): the releases that
+    // follow, modifiers included, are nobody's choice.
+    virtual void InputReset() {}
 };
 
 // The one place that decides which surface hears which input (I9). Input comes in time order,
@@ -88,11 +109,13 @@ public:
 // - Every press the seat sent gets its release or, for keys, a KeyLeave: when the focus moves
 //   (a held key is not released to the new surface), on Hidden, on lost input, and when a
 //   surface goes. The surface that goes is told nothing.
-// - A press on a surface raises it and gives it the focus (the surface the host's Press names).
-//   With Super held (or Control and Alt with ctrl_alt_super) the left button's press starts a
-//   move of that surface instead: the surface gets none of the press, nor of the motion and the
-//   other buttons, up to the last release. Letting go of Super does not end the move; letting go
-//   of the left button does.
+// - The host's Press decides what a press is (D8): delivered to the surface under the pointer,
+//   swallowed, or the start of a grab, with the focus it names. A grab and a swallowed press keep
+//   the surface and the other buttons of the capture away from the pointer up to the last release.
+//   A grab ends with the release of the button that started it, or is cancelled, once.
+// - A key is offered to the host's TakeKey first. A key it takes, its repeats and its release
+//   never reach a client, whatever the focus does meanwhile; a key a client was sent a press for is
+//   not taken from it later.
 // - A report of /dev/mouse is applied at its SYN_REPORT: the movement first, then the buttons in
 //   order, then the wheels.
 class Seat
@@ -116,8 +139,12 @@ public:
 
     // The host's hit test changed (a window moved, appeared or went).
     void Refresh();
-    // After the host removed the surface from its hit test.
+    // After the host removed the surface from its hit test. A grab or a swallowed press goes on:
+    // the host ends a grab whose window went with CancelGrab.
     void SurfaceRemoved(SurfaceId surface);
+    // Ends a grab with GrabEnd(true); the buttons held go nowhere up to the last release. Nothing
+    // without a grab.
+    void CancelGrab(uint32_t time_ms);
     // 0 for none.
     void SetFocus(SurfaceId surface);
 
@@ -129,7 +156,7 @@ public:
     SurfaceId Focus() const;
     uint32_t Modifiers() const;
     bool IsHidden() const;
-    bool IsDragging() const;
+    bool IsGrabbing() const;
     uint32_t ButtonsDown() const;
 
 private:
@@ -149,6 +176,8 @@ private:
     bool Retarget();
     bool Local(SurfaceId surface, int32_t* x, int32_t* y);
     bool SuperHeld() const;
+    void EndGrab(bool cancelled, uint32_t time_ms);
+    void DropClientKeys();
     void ReleaseHeld(uint32_t time_ms);
     void ClearPending();
     int32_t ClampX(int64_t x) const;
@@ -167,13 +196,21 @@ private:
 
     SurfaceId m_over = 0;
     SurfaceId m_focus = 0;
-    SurfaceId m_drag = 0;
     uint32_t m_buttons = 0; // held, as the seat knows
     uint32_t m_sent = 0;    // held, and pressed on m_over
     bool m_capture = false;
-    bool m_swallow = false; // a move owns the buttons until the last is up
+    bool m_swallow = false; // a grab or a swallowed press owns the buttons until the last is up
+    bool m_grab = false;
+    uint32_t m_grab_button = 0;
 
-    uint16_t m_keys[MaxKeys] = {};
+    // A key the client got a press for, or one the host took; a taken one stays through focus
+    // changes until its release.
+    struct HeldKey
+    {
+        uint16_t code;
+        bool taken;
+    };
+    HeldKey m_keys[MaxKeys] = {};
     uint32_t m_key_count = 0;
 
     int64_t m_rel_x = 0;

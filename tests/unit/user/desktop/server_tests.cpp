@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "libc/include/featheros/input.h"
+#include "fake_transport.h"
 #include "user/desktop/compositor/seat.h"
 #include "user/desktop/compositor/server.h"
 #include "user/desktop/scene/scene.h"
@@ -22,192 +23,16 @@
 #include <vector>
 
 using namespace FeatherOS::Desktop;
+using namespace FeatherOS::Desktop::Testing;
 namespace W = FeatherOS::Desktop::Wire;
 namespace G = FeatherOS::Graphics;
 
 namespace
 {
 
-using Bytes = std::vector<uint8_t>;
 using Msgs = std::vector<W::Message>;
-
-constexpr uint32_t Poison = 0x00DEAD99;
 constexpr int32_t OutputWidth = 640;
 constexpr int32_t OutputHeight = 480;
-
-// Stands in for the sockets and the memory objects: it counts every descriptor and mapping, and
-// poisons a mapping's memory when it is unmapped so a read through a stale pointer shows.
-class FakeTransport final : public Transport
-{
-public:
-    struct Object
-    {
-        uint64_t bytes;
-        bool memory;
-    };
-
-    struct Mapping
-    {
-        std::vector<uint32_t> storage;
-        uint64_t bytes = 0;
-        bool live = true;
-    };
-
-    std::map<int, Object> objects;
-    int next_descriptor = 100;
-    int double_closes = 0;
-    int closes = 0;
-    int unknown_maps = 0;
-    int bad_unmaps = 0;
-    int map_calls = 0;
-    int unmap_calls = 0;
-    std::vector<std::unique_ptr<Mapping>> mappings;
-    std::map<int, Mapping*> mapping_of; // live mappings, by the descriptor they came from
-    MapError forced = MapError::None;
-    uint64_t map_limit = UINT64_MAX;
-
-    // Runs right after an unmap poisoned the memory, to look for a node that still shows it (I2).
-    std::function<void()> after_unmap;
-
-    std::map<ClientId, Bytes> sent;
-    std::map<ClientId, size_t> capacity;
-    std::set<ClientId> failing;
-    std::vector<ClientId> disconnects;
-
-    int Open(uint64_t bytes, bool memory = true)
-    {
-        const int descriptor = next_descriptor++;
-        objects[descriptor] = Object{bytes, memory};
-        return descriptor;
-    }
-
-    uint64_t LiveBytes() const
-    {
-        uint64_t total = 0;
-        for (const auto& mapping : mappings)
-        {
-            total += mapping->live ? mapping->bytes : 0;
-        }
-        return total;
-    }
-
-    size_t LiveMappings() const
-    {
-        size_t count = 0;
-        for (const auto& mapping : mappings)
-        {
-            count += mapping->live ? 1 : 0;
-        }
-        return count;
-    }
-
-    // Frees what unmapping poisoned; called only when nothing can be reading it.
-    void Trim()
-    {
-        mappings.erase(std::remove_if(mappings.begin(), mappings.end(),
-                                      [](const std::unique_ptr<Mapping>& mapping)
-                                      { return !mapping->live; }),
-                       mappings.end());
-    }
-
-    size_t Disconnects(ClientId client) const
-    {
-        return static_cast<size_t>(std::count(disconnects.begin(), disconnects.end(), client));
-    }
-
-    int64_t Send(ClientId client, const uint8_t* bytes, size_t length) override
-    {
-        if (failing.count(client) != 0)
-        {
-            return -1;
-        }
-        size_t take = length;
-        const auto limit = capacity.find(client);
-        if (limit != capacity.end())
-        {
-            take = std::min(take, limit->second);
-            limit->second -= take;
-        }
-        Bytes& out = sent[client];
-        out.insert(out.end(), bytes, bytes + take);
-        return static_cast<int64_t>(take);
-    }
-
-    MapError Map(int descriptor, uint64_t bytes, uint32_t** pixels) override
-    {
-        ++map_calls;
-        const auto object = objects.find(descriptor);
-        if (object == objects.end())
-        {
-            ++unknown_maps;
-            return MapError::Invalid;
-        }
-        if (!object->second.memory || object->second.bytes < bytes)
-        {
-            return MapError::Invalid;
-        }
-        if (forced != MapError::None)
-        {
-            return forced;
-        }
-        if (LiveBytes() + bytes > map_limit)
-        {
-            return MapError::NoMemory;
-        }
-        auto mapping = std::make_unique<Mapping>();
-        mapping->storage.assign(std::max<size_t>(bytes / 4, 1), 0xFF102030U + descriptor);
-        mapping->bytes = bytes;
-        *pixels = mapping->storage.data();
-        mapping_of[descriptor] = mapping.get();
-        mappings.push_back(std::move(mapping));
-        return MapError::None;
-    }
-
-    void Unmap(uint32_t* pixels, uint64_t bytes) override
-    {
-        ++unmap_calls;
-        for (auto& mapping : mappings)
-        {
-            if (mapping->live && mapping->storage.data() == pixels)
-            {
-                if (mapping->bytes != bytes)
-                {
-                    ++bad_unmaps;
-                }
-                std::fill(mapping->storage.begin(), mapping->storage.end(), 0xFF000000U | Poison);
-                mapping->live = false;
-                for (auto at = mapping_of.begin(); at != mapping_of.end(); ++at)
-                {
-                    if (at->second == mapping.get())
-                    {
-                        mapping_of.erase(at);
-                        break;
-                    }
-                }
-                if (after_unmap)
-                {
-                    after_unmap();
-                }
-                return;
-            }
-        }
-        ++bad_unmaps;
-    }
-
-    void CloseDescriptor(int descriptor) override
-    {
-        ++closes;
-        if (objects.erase(descriptor) == 0)
-        {
-            ++double_closes;
-        }
-    }
-
-    void Disconnect(ClientId client) override
-    {
-        disconnects.push_back(client);
-    }
-};
 
 template <typename Body> Bytes Make(uint32_t object, const Body& body)
 {
@@ -255,6 +80,178 @@ Bytes Cat(const std::vector<Bytes>& parts)
     return out;
 }
 
+// The window policy these tests run the server under: M39's, which the server had until the desk
+// took it over (design M40 1.9): the cascade placement, the stack, raise on a press, the focus
+// moving to the top window after a removal and the Super drag. The real policy is Desk's, and
+// desk_tests.cpp tests that one over the same server. Unlike the desk, this one places a window
+// inside the observer call, so that a request leaves the window where the tests look for it.
+class TestPolicy final : public SeatHost, public WindowObserver
+{
+public:
+    TestPolicy(Server* server, Scene* scene) : m_server(server), m_scene(scene)
+    {
+        m_server->SetObserver(this);
+    }
+    ~TestPolicy() override
+    {
+        m_server->SetObserver(nullptr);
+    }
+
+    SurfaceId Top() const
+    {
+        return m_stack.empty() ? 0 : m_stack.back();
+    }
+
+    void Raise(SurfaceId surface)
+    {
+        if (m_server->RoleOf(surface) != W::RoleWindow || !m_server->IsMapped(surface))
+        {
+            return;
+        }
+        m_scene->Raise(m_server->NodeOf(surface));
+        m_stack.erase(std::remove(m_stack.begin(), m_stack.end(), surface), m_stack.end());
+        m_stack.push_back(surface);
+    }
+
+    void Move(SurfaceId surface, int32_t dx, int32_t dy)
+    {
+        int32_t x = 0;
+        int32_t y = 0;
+        if (m_server->RoleOf(surface) != W::RoleWindow || !m_server->IsMapped(surface) ||
+            !m_server->SurfaceOrigin(surface, &x, &y))
+        {
+            return;
+        }
+        const auto narrow = [](int64_t value)
+        { return static_cast<int32_t>(std::clamp<int64_t>(value, INT32_MIN, INT32_MAX)); };
+        m_server->PlaceSurface(surface, narrow(int64_t{x} + dx), narrow(int64_t{y} + dy));
+    }
+
+    // What the loop does after each seat call and request.
+    void Settle(Seat* seat)
+    {
+        const SurfaceId focus = seat->Focus();
+        m_server->ApplySeatActions(seat);
+        if (focus != 0 && seat->Focus() == 0 && !m_server->IsMapped(focus))
+        {
+            seat->SetFocus(Top());
+        }
+        if (m_grab != 0 && !m_server->IsMapped(m_grab))
+        {
+            m_grab = 0;
+            seat->CancelGrab(0);
+        }
+    }
+
+    void WindowMapped(SurfaceId surface, uint32_t, uint32_t) override
+    {
+        const int32_t at = 64 + 32 * static_cast<int32_t>(m_placed++ % 8);
+        m_server->PlaceSurface(surface, at, at);
+        m_scene->Raise(m_server->NodeOf(surface));
+        m_stack.push_back(surface);
+    }
+    void WindowCommitted(SurfaceId, uint32_t, uint32_t, uint32_t) override {}
+    void WindowChanged(SurfaceId) override {}
+    void WindowUnmapping(SurfaceId) override {}
+    void WindowUnmapped(SurfaceId surface) override
+    {
+        m_stack.erase(std::remove(m_stack.begin(), m_stack.end(), surface), m_stack.end());
+    }
+    void PopupMapped(SurfaceId, int32_t, int32_t, uint32_t, uint32_t) override {}
+
+    SurfaceId SurfaceAt(int32_t x, int32_t y) override
+    {
+        return m_server->SurfaceAt(x, y);
+    }
+    bool SurfaceOrigin(SurfaceId surface, int32_t* x, int32_t* y) override
+    {
+        return m_server->SurfaceOrigin(surface, x, y);
+    }
+    void PointerEnter(SurfaceId surface, int32_t x, int32_t y) override
+    {
+        m_server->SendPointerEnter(surface, x, y);
+    }
+    void PointerLeave(SurfaceId surface) override
+    {
+        m_server->SendPointerLeave(surface);
+    }
+    void PointerMotion(SurfaceId surface, int32_t x, int32_t y, uint32_t time_ms) override
+    {
+        m_server->SendPointerMotion(surface, x, y, time_ms);
+    }
+    void PointerButton(SurfaceId surface, uint32_t button, bool pressed, uint32_t time_ms,
+                       uint32_t modifiers) override
+    {
+        m_server->SendPointerButton(surface, button, pressed, time_ms, modifiers);
+    }
+    void PointerScroll(SurfaceId surface, int32_t horizontal, int32_t vertical,
+                       uint32_t time_ms) override
+    {
+        m_server->SendPointerScroll(surface, horizontal, vertical, time_ms);
+    }
+    void KeyEnter(SurfaceId surface, uint32_t modifiers) override
+    {
+        m_server->SendKeyEnter(surface, modifiers);
+    }
+    void KeyLeave(SurfaceId surface) override
+    {
+        m_server->SendKeyLeave(surface);
+    }
+    void Key(SurfaceId surface, uint32_t code, KeyKind kind, uint32_t modifiers,
+             uint32_t time_ms) override
+    {
+        m_server->SendKey(surface, code, kind, modifiers, time_ms);
+    }
+    PressResult Press(int32_t x, int32_t y, uint32_t button, uint32_t, uint32_t) override
+    {
+        const SurfaceId under = m_server->SurfaceAt(x, y);
+        if (m_server->DismissPopups(under) || under == 0)
+        {
+            return {PressAction::Swallow, false, 0};
+        }
+        Raise(under);
+        const SurfaceId focus =
+            m_server->RoleOf(under) != W::RoleWindow ? m_server->ParentOf(under) : under;
+        if (button == BTN_LEFT && m_super)
+        {
+            m_grab = under;
+            m_last_x = x;
+            m_last_y = y;
+            return {PressAction::Grab, focus != 0, focus};
+        }
+        return {PressAction::Deliver, focus != 0, focus};
+    }
+    void GrabMotion(int32_t x, int32_t y, uint32_t) override
+    {
+        Move(m_grab, x - m_last_x, y - m_last_y);
+        m_last_x = x;
+        m_last_y = y;
+    }
+    void GrabEnd(bool, uint32_t) override
+    {
+        m_grab = 0;
+    }
+    void Hover(int32_t, int32_t) override {}
+    bool TakeKey(uint16_t, KeyKind, uint32_t, uint32_t) override
+    {
+        return false;
+    }
+    void ModifiersChanged(uint32_t, bool super_held) override
+    {
+        m_super = super_held;
+    }
+
+private:
+    Server* m_server;
+    Scene* m_scene;
+    std::vector<SurfaceId> m_stack; // bottom to top
+    uint32_t m_placed = 0;
+    bool m_super = false;
+    SurfaceId m_grab = 0;
+    int32_t m_last_x = 0;
+    int32_t m_last_y = 0;
+};
+
 struct Rig;
 bool CleanPicture(Rig& rig);
 
@@ -263,13 +260,14 @@ struct Rig
     FakeTransport fake;
     Scene scene;
     Server server;
+    TestPolicy policy;
     std::map<ClientId, size_t> seen;
     int stale_reads = 0;
     int unmaps_seen = 0;
     int64_t now = 0;
     std::function<void(const G::Surface&)> on_picture;
 
-    Rig() : server(&fake, &scene)
+    Rig() : server(&fake, &scene), policy(&server, &scene)
     {
         scene.SetOutput(OutputWidth, OutputHeight);
         server.SetOutput(OutputWidth, OutputHeight);
@@ -645,7 +643,7 @@ TEST_CASE("server places windows at 64 plus 32 for each one mapped", "[server]")
     // The newer one is on top where they overlap.
     CHECK(rig.server.SurfaceAt(100, 100) == rig.Id(A, 2));
     CHECK(rig.server.SurfaceAt(70, 70) == rig.Id(A, 1));
-    CHECK(rig.server.TopSurface() == rig.Id(A, 2));
+    CHECK(rig.policy.Top() == rig.Id(A, 2));
 }
 
 TEST_CASE("server wraps the placement after eight windows", "[server]")
@@ -848,7 +846,7 @@ TEST_CASE("server attach 0 and commit unmaps the window and releases its buffer"
     CHECK(!rig.server.IsMapped(surface));
     CHECK(rig.server.CurrentBuffer(surface) == 0);
     CHECK(rig.server.SurfaceAt(70, 70) == 0);
-    CHECK(rig.server.TopSurface() == 0);
+    CHECK(rig.policy.Top() == 0);
     CHECK(CleanPicture(rig));
     // The buffer is still the client's, and a window can come back: placed anew.
     rig.Attach(A, 1, 1);
@@ -1199,7 +1197,7 @@ TEST_CASE("server sends no Frame to a covered window until it would be drawn", "
     // B's window is opaque and larger, on top, at (96, 96): A at (64, 64) is only partly hidden;
     // move B over A by hand through the seat's host.
     rig.Window(B, 1, 1, 200, 200);
-    rig.server.MoveSurface(rig.Id(B, 1), -32, -32);
+    rig.policy.Move(rig.Id(B, 1), -32, -32);
     rig.New(A);
     rig.New(B);
     REQUIRE(rig.scene.Covered(rig.server.NodeOf(rig.Id(A, 1))));
@@ -1212,13 +1210,145 @@ TEST_CASE("server sends no Frame to a covered window until it would be drawn", "
     CHECK(rig.server.FramePending(rig.Id(A, 1)));
 
     // Uncover it: it is drawn, so the frame goes.
-    rig.server.MoveSurface(rig.Id(B, 1), 300, 0);
+    rig.policy.Move(rig.Id(B, 1), 300, 0);
     CHECK(rig.server.NeedsFrame());
     rig.server.Presented(200);
     const Msgs events = rig.New(A);
     REQUIRE(events.size() == 1);
     CHECK(events[0].opcode == W::Opcode::Frame);
     CHECK(events[0].body.frame.time == 200);
+}
+
+TEST_CASE("server sends Frame to a covered window whose thumbnail is shown, at most every 100 ms",
+          "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Connect(B);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.Window(B, 1, 1, 200, 200);
+    rig.policy.Move(rig.Id(B, 1), -32, -32);
+    const SurfaceId covered = rig.Id(A, 1);
+    REQUIRE(rig.scene.Covered(rig.server.NodeOf(covered)));
+    const auto ask = [&](int64_t time)
+    {
+        rig.now = time;
+        rig.server.Tick(time);
+        rig.Bare(A, W::Opcode::RequestFrame, 1);
+        rig.Commit(A, 1);
+    };
+    const auto frames = [&](uint32_t time)
+    {
+        rig.server.Presented(time);
+        return Count(rig.New(A), W::Opcode::Frame);
+    };
+    rig.New(A);
+    rig.New(B);
+
+    SECTION("a window that is not thumbnailed waits to be uncovered")
+    {
+        ask(1000);
+        CHECK(!rig.server.NeedsFrame());
+        CHECK(rig.server.FrameWake() == -1);
+        CHECK(frames(1000) == 0);
+    }
+    SECTION("the first frame goes at once, the next after the interval")
+    {
+        rig.server.SetThumbnailed({covered});
+        ask(1000);
+        CHECK(rig.server.NeedsFrame());
+        CHECK(rig.server.FrameWake() == -1);
+        CHECK(frames(1000) == 1);
+        CHECK(!rig.server.NeedsFrame());
+
+        ask(1050);
+        CHECK(!rig.server.NeedsFrame());
+        CHECK(rig.server.FrameWake() == 1100);
+        CHECK(frames(1050) == 0);
+        rig.server.Tick(1099);
+        CHECK(!rig.server.NeedsFrame());
+        CHECK(rig.server.FrameWake() == 1100);
+        rig.server.Tick(1100);
+        CHECK(rig.server.NeedsFrame());
+        CHECK(rig.server.FrameWake() == -1);
+        CHECK(frames(1100) == 1);
+        // Asking again at once starts the next interval from the frame sent.
+        ask(1101);
+        CHECK(rig.server.FrameWake() == 1200);
+        CHECK(frames(1150) == 0);
+        rig.server.Tick(1200);
+        CHECK(frames(1200) == 1);
+        // Nothing asked, nothing owed: the loop may sleep.
+        CHECK(rig.server.FrameWake() == -1);
+        CHECK(!rig.server.NeedsFrame());
+    }
+    SECTION("a flood of requests is answered once per interval")
+    {
+        rig.server.SetThumbnailed({covered});
+        size_t sent = 0;
+        for (int64_t time = 1000; time < 3000; ++time)
+        {
+            ask(time);
+            if (rig.server.NeedsFrame())
+            {
+                sent += frames(static_cast<uint32_t>(time));
+            }
+        }
+        CHECK(sent == 20);
+    }
+    SECTION("taking the window off the list ends it, and so does a window that goes")
+    {
+        rig.server.SetThumbnailed({covered});
+        ask(1000);
+        CHECK(frames(1000) == 1);
+        ask(1010);
+        CHECK(rig.server.FrameWake() == 1100);
+        rig.server.SetThumbnailed({});
+        CHECK(rig.server.FrameWake() == -1);
+        CHECK(!rig.server.NeedsFrame());
+        rig.server.Tick(1200);
+        CHECK(frames(1200) == 0);
+
+        rig.server.SetThumbnailed({covered, covered, 9999});
+        CHECK(rig.server.NeedsFrame());
+        rig.Bare(A, W::Opcode::DestroySurface, 1);
+        CHECK(!rig.server.NeedsFrame());
+        CHECK(rig.server.FrameWake() == -1);
+    }
+    SECTION("a window that unmaps is owed nothing")
+    {
+        rig.server.SetThumbnailed({covered});
+        ask(1000);
+        CHECK(frames(1000) == 1);
+        ask(1010);
+        rig.Attach(A, 1, 0);
+        rig.Commit(A, 1);
+        CHECK(rig.server.FrameWake() == -1);
+        CHECK(!rig.server.NeedsFrame());
+        rig.server.Tick(1500);
+        CHECK(frames(1500) == 0);
+    }
+}
+
+TEST_CASE("server keeps sending Frame at every present to a window that shows by itself",
+          "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.New(A);
+    rig.server.SetThumbnailed({rig.Id(A, 1)});
+    for (int64_t time = 1000; time < 1060; time += 10)
+    {
+        rig.now = time;
+        rig.server.Tick(time);
+        rig.Bare(A, W::Opcode::RequestFrame, 1);
+        rig.Commit(A, 1);
+        CHECK(rig.server.NeedsFrame());
+        CHECK(rig.server.FrameWake() == -1);
+        rig.server.Presented(static_cast<uint32_t>(time));
+        CHECK(Count(rig.New(A), W::Opcode::Frame) == 1);
+    }
 }
 
 TEST_CASE("server asks for no frame while the console is hidden because the loop does not present",
@@ -1252,7 +1382,7 @@ TEST_CASE("server destroying a surface removes its node and its window", "[serve
     CHECK(rig.server.SurfaceAt(70, 70) == 0);
     CHECK(!rig.scene.Damaged().Empty());
     CHECK(rig.fake.LiveMappings() == 1);
-    CHECK(rig.server.TopSurface() == 0);
+    CHECK(rig.policy.Top() == 0);
     // The number is free; the buffer is still the client's.
     rig.CreateSurface(A, 1);
     CHECK(rig.server.HasClient(A));
@@ -1371,7 +1501,7 @@ TEST_CASE("server merges pointer motion to the newest and keeps the order around
     rig.Window(A, 1, 1, 40, 40);
     rig.New(A);
     const SurfaceId surface = rig.Id(A, 1);
-    SeatHost* host = rig.server.Host();
+    SeatHost* host = &rig.policy;
     host->PointerEnter(surface, 1, 1);
     for (int32_t step = 0; step < 100; ++step)
     {
@@ -1403,7 +1533,7 @@ TEST_CASE("server keeps a slow client's queue short by replacing unsent motion",
     rig.New(A);
     rig.fake.capacity[A] = 0;
     const SurfaceId surface = rig.Id(A, 1);
-    SeatHost* host = rig.server.Host();
+    SeatHost* host = &rig.policy;
     host->PointerEnter(surface, 1, 1);
     rig.server.Flush();
     const size_t base = rig.server.QueuedBytes(A);
@@ -1435,7 +1565,7 @@ TEST_CASE("server drops motion for an unresponsive client and keeps its buttons"
     REQUIRE(rig.server.Unresponsive(A));
     REQUIRE(rig.server.Unresponsive(B));
     rig.Req(B, 0, W::Pong{1});
-    SeatHost* host = rig.server.Host();
+    SeatHost* host = &rig.policy;
     host->PointerEnter(rig.Id(A, 1), 1, 1);
     host->PointerMotion(rig.Id(A, 1), 2, 2, 1);
     host->PointerButton(rig.Id(A, 1), 0x110, true, 2, 0);
@@ -1459,7 +1589,7 @@ TEST_CASE("server disconnects a client whose queue passes 64 KiB and nobody else
     rig.Window(A, 1, 1, 40, 40);
     rig.Window(B, 1, 1, 40, 40);
     rig.fake.capacity[A] = 0;
-    SeatHost* host = rig.server.Host();
+    SeatHost* host = &rig.policy;
     size_t sent = 0;
     while (rig.server.HasClient(A) && sent < 100000)
     {
@@ -1567,19 +1697,19 @@ TEST_CASE("server with a seat: a press raises and focuses, and the actions wait 
     rig.Connect(B);
     rig.Window(A, 1, 1, 100, 100);
     rig.Window(B, 1, 1, 100, 100);
-    Seat seat(rig.server.Host(), false);
+    Seat seat(&rig.policy, false);
     seat.SetOutput(OutputWidth, OutputHeight);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
     rig.New(A);
     rig.New(B);
-    REQUIRE(rig.server.TopSurface() == rig.Id(B, 1));
+    REQUIRE(rig.policy.Top() == rig.Id(B, 1));
 
     SeatMove(seat, 70, 70, 10);
     CHECK(seat.Over() == rig.Id(A, 1));
     SeatButton(seat, true, 20);
     CHECK(seat.Focus() == rig.Id(A, 1));
-    CHECK(rig.server.TopSurface() == rig.Id(A, 1));
-    rig.server.ApplySeatActions(&seat);
+    CHECK(rig.policy.Top() == rig.Id(A, 1));
+    rig.policy.Settle(&seat);
     SeatButton(seat, false, 30);
     const Msgs a = rig.New(A);
     CHECK(Count(a, W::Opcode::PointerEnter) == 1);
@@ -1596,11 +1726,11 @@ TEST_CASE("server with a seat: Super and the left button move the window and the
     Rig rig;
     rig.Connect(A);
     rig.Window(A, 1, 1, 100, 100);
-    Seat seat(rig.server.Host(), false);
+    Seat seat(&rig.policy, false);
     seat.SetOutput(OutputWidth, OutputHeight);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
     SeatMove(seat, 100, 100, 10);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
     rig.New(A);
     seat.KeyEvent(125, KeyKind::Press, ModSuper, 15);
     SeatButton(seat, true, 20);
@@ -1611,7 +1741,7 @@ TEST_CASE("server with a seat: Super and the left button move the window and the
     REQUIRE(rig.server.SurfaceOrigin(rig.Id(A, 1), &x, &y));
     CHECK(x == 94);
     CHECK(y == 84);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
     const Msgs events = rig.New(A);
     CHECK(Count(events, W::Opcode::PointerButton) == 0);
     CHECK(Count(events, W::Opcode::PointerMotion) == 0);
@@ -1625,9 +1755,9 @@ TEST_CASE("server with a seat: unmapping the focused window moves the focus belo
     rig.Connect(B);
     rig.Window(A, 1, 1, 100, 100);
     rig.Window(B, 1, 1, 100, 100);
-    Seat seat(rig.server.Host(), false);
+    Seat seat(&rig.policy, false);
     seat.SetOutput(OutputWidth, OutputHeight);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
     seat.SetFocus(rig.Id(B, 1));
     rig.New(A);
     rig.New(B);
@@ -1636,7 +1766,7 @@ TEST_CASE("server with a seat: unmapping the focused window moves the focus belo
     rig.Commit(B, 1);
     // Nothing called the seat from inside the request.
     CHECK(seat.Focus() == rig.Id(B, 1));
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
     CHECK(seat.Focus() == rig.Id(A, 1));
     CHECK(Count(rig.New(A), W::Opcode::KeyEnter) == 1);
     // The unmapped surface heard nothing more of the seat.
@@ -1650,18 +1780,18 @@ TEST_CASE("server with a seat: a client that goes with a button held ends the pr
     rig.Connect(B);
     rig.Window(B, 1, 1, 200, 200);
     rig.Window(A, 1, 1, 100, 100);
-    Seat seat(rig.server.Host(), false);
+    Seat seat(&rig.policy, false);
     seat.SetOutput(OutputWidth, OutputHeight);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
     SeatMove(seat, 100, 100, 10);
     SeatButton(seat, true, 20);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
     REQUIRE(seat.Over() == rig.Id(A, 1));
     rig.New(A);
     rig.New(B);
 
     rig.server.ClientGone(A);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
     // The press ended, the pointer entered what is below, and the release goes nowhere.
     CHECK(seat.Over() == rig.Id(B, 1));
     CHECK(seat.Focus() == rig.Id(B, 1));
@@ -1691,9 +1821,9 @@ TEST_CASE("server with a seat: a flood of map and unmap toggles applies cleanly"
         }
     }
     rig.Send(A, burst);
-    Seat seat(rig.server.Host(), false);
+    Seat seat(&rig.policy, false);
     seat.SetOutput(OutputWidth, OutputHeight);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
     CHECK(rig.server.HasClient(A));
     CHECK(!rig.server.IsMapped(rig.Id(A, 1)));
 }
@@ -2426,7 +2556,7 @@ TEST_CASE("server a client that dies with a window up removes it and what it cov
     rig.server.ClientGone(B);
     CHECK(rig.server.SurfaceAt(120, 120) == rig.Id(A, 1));
     CHECK(rig.fake.LiveMappings() == 1);
-    CHECK(rig.server.TopSurface() == rig.Id(A, 1));
+    CHECK(rig.policy.Top() == rig.Id(A, 1));
     CHECK(CleanPicture(rig));
     rig.server.ClientGone(A);
     ExpectNothingLeft(rig);
@@ -2491,7 +2621,7 @@ TEST_CASE("server a client that stops reading, floods and sends garbage never de
     rig.Window(B, 1, 1, 40, 40);
     rig.New(B);
     rig.fake.capacity[A] = 0;
-    SeatHost* host = rig.server.Host();
+    SeatHost* host = &rig.policy;
     rig.Window(A, 1, 1, 40, 40);
     for (int round = 0; round < 6000 && rig.server.HasClient(A); ++round)
     {
@@ -2595,7 +2725,7 @@ TEST_CASE("server key events keep their place after pending motion", "[server]")
     rig.Window(A, 1, 1, 40, 40);
     rig.New(A);
     const SurfaceId surface = rig.Id(A, 1);
-    SeatHost* host = rig.server.Host();
+    SeatHost* host = &rig.policy;
     host->PointerMotion(surface, 3, 4, 10);
     host->KeyEnter(surface, 0);
     host->PointerMotion(surface, 5, 6, 11);
@@ -2874,7 +3004,7 @@ public:
 class Simulation
 {
 public:
-    explicit Simulation(uint32_t seed) : m_random(seed), m_seat(rig.server.Host(), false)
+    explicit Simulation(uint32_t seed) : m_random(seed), m_seat(&rig.policy, false)
     {
         m_seat.SetOutput(OutputWidth, OutputHeight);
         rig.WatchUnmaps(32);
@@ -3009,11 +3139,11 @@ private:
                     rig.server.FindSurface(model.id, model.surfaces[Roll(static_cast<uint32_t>(model.surfaces.size()))].number);
                 if (Roll(2) == 0)
                 {
-                    rig.server.Host()->Raise(surface);
+                    rig.policy.Raise(surface);
                 }
                 else
                 {
-                    rig.server.Host()->MoveWindow(surface, static_cast<int32_t>(Roll(200)) - 100,
+                    rig.policy.Move(surface, static_cast<int32_t>(Roll(200)) - 100,
                                                   static_cast<int32_t>(Roll(200)) - 100);
                 }
             }
@@ -3059,11 +3189,11 @@ private:
                     m_seat.MouseRecord(EV_SYN, SYN_REPORT, 0, wheel);
                 }
             }
-            rig.server.ApplySeatActions(&m_seat);
+            rig.policy.Settle(&m_seat);
         }
         else if (pick == 4)
         {
-            rig.server.ApplySeatActions(&m_seat);
+            rig.policy.Settle(&m_seat);
             rig.server.Flush();
         }
         else if (pick == 5)
@@ -3440,7 +3570,7 @@ private:
         {
             rig.Req(id, 0, W::Pong{model.ping_serial});
         }
-        rig.server.ApplySeatActions(&m_seat);
+        rig.policy.Settle(&m_seat);
         if (!rig.server.HasClient(id))
         {
             const Msgs events = rig.Decode(id);
@@ -3915,7 +4045,7 @@ TEST_CASE("server clears a node's source before the mapping it showed goes", "[s
         rig.Connect(A);
         rig.Window(A, 1, 1, 40, 40);
         rig.fake.capacity[A] = 0;
-        SeatHost* host = rig.server.Host();
+        SeatHost* host = &rig.policy;
         for (int round = 0; round < 4000 && rig.server.HasClient(A); ++round)
         {
             host->KeyEnter(rig.Id(A, 1), 0);
@@ -3960,15 +4090,15 @@ TEST_CASE("server with a seat: a client that goes in the middle of a Super drag 
     rig.Connect(B);
     rig.Window(B, 1, 1, 200, 200);
     rig.Window(A, 1, 1, 100, 100);
-    Seat seat(rig.server.Host(), false);
+    Seat seat(&rig.policy, false);
     seat.SetOutput(OutputWidth, OutputHeight);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
     SeatMove(seat, 120, 120, 10);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
     seat.KeyEvent(125, KeyKind::Press, ModSuper, 15);
     SeatButton(seat, true, 20);
     SeatMove(seat, 130, 125, 30);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
     int32_t x = 0;
     int32_t y = 0;
     REQUIRE(rig.server.SurfaceOrigin(rig.Id(A, 1), &x, &y));
@@ -3977,13 +4107,15 @@ TEST_CASE("server with a seat: a client that goes in the middle of a Super drag 
     rig.New(B);
 
     rig.server.ClientGone(A);
-    rig.server.ApplySeatActions(&seat);
-    // The move is over and nothing else carries on with it: the pointer is B's, and the rest of the
-    // motion and the release reach no one as a button.
-    CHECK(seat.Over() == rig.Id(B, 1));
+    rig.policy.Settle(&seat);
+    // The policy cancelled the move, and the press stays swallowed up to its release: the rest of
+    // the motion and the release reach no one, and then the pointer is B's.
+    CHECK_FALSE(seat.IsGrabbing());
+    CHECK(seat.Over() == 0);
     SeatMove(seat, 170, 170, 40);
     SeatButton(seat, false, 50);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
+    CHECK(seat.Over() == rig.Id(B, 1));
     const Msgs b = rig.New(B);
     CHECK(Count(b, W::Opcode::PointerEnter) >= 1);
     CHECK(Count(b, W::Opcode::PointerButton) == 0);
@@ -4003,17 +4135,17 @@ TEST_CASE("server with a seat: a client that goes with the pointer over it gives
     rig.Connect(B);
     rig.Window(B, 1, 1, 200, 200);
     rig.Window(A, 1, 1, 100, 100);
-    Seat seat(rig.server.Host(), false);
+    Seat seat(&rig.policy, false);
     seat.SetOutput(OutputWidth, OutputHeight);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
     SeatMove(seat, 120, 120, 10);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
     REQUIRE(seat.Over() == rig.Id(A, 1));
     rig.New(A);
     rig.New(B);
 
     rig.server.ClientGone(A);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
     CHECK(seat.Over() == rig.Id(B, 1));
     const Msgs b = rig.New(B);
     REQUIRE(Count(b, W::Opcode::PointerEnter) == 1);
@@ -4028,7 +4160,7 @@ TEST_CASE("server with a seat: a client that goes with the pointer over it gives
     }
     // Moving on is fine, and nothing is addressed to the client that went.
     SeatMove(seat, 130, 130, 20);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
     CHECK(Count(rig.New(B), W::Opcode::PointerMotion) == 1);
     CHECK(rig.fake.disconnects.empty());
 }
@@ -4074,12 +4206,12 @@ TEST_CASE("server clients that fail in the same pass all go once and the others 
         rig.Connect(client);
         rig.Window(client, 1, 1, 60, 60);
     }
-    Seat seat(rig.server.Host(), false);
+    Seat seat(&rig.policy, false);
     seat.SetOutput(OutputWidth, OutputHeight);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
     SeatMove(seat, 70, 70, 10);
     SeatButton(seat, true, 20);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
     for (ClientId client : {1U, 2U, 3U, 4U})
     {
         rig.New(client);
@@ -4091,7 +4223,7 @@ TEST_CASE("server clients that fail in the same pass all go once and the others 
     // that same Flush; clients 3 and 4 are fine.
     rig.fake.capacity[1] = 0;
     rig.fake.failing.insert(2);
-    SeatHost* host = rig.server.Host();
+    SeatHost* host = &rig.policy;
     for (int round = 0; round < 4000; ++round)
     {
         host->KeyEnter(rig.Id(1, 1), 0);
@@ -4107,11 +4239,11 @@ TEST_CASE("server clients that fail in the same pass all go once and the others 
     CHECK(rig.server.HasClient(4));
     CHECK(rig.server.ClientsGone() == 2);
     CHECK(rig.fake.LiveMappings() == 2);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
 
     rig.Send(3, Raw(999, 8, 0));
     rig.server.ClientGone(4);
-    rig.server.ApplySeatActions(&seat);
+    rig.policy.Settle(&seat);
     CHECK(rig.server.ClientsGone() == 4);
     CHECK(rig.fake.Disconnects(3) == 1);
     CHECK(rig.fake.Disconnects(4) == 0);
@@ -4155,8 +4287,8 @@ TEST_CASE("server a window dragged far off the screen stays clipped and comes ba
     const SurfaceId surface = rig.Id(A, 1);
     for (int round = 0; round < 40; ++round)
     {
-        rig.server.MoveSurface(surface, INT32_MAX, INT32_MAX);
-        rig.server.MoveSurface(surface, INT32_MAX, INT32_MAX);
+        rig.policy.Move(surface, INT32_MAX, INT32_MAX);
+        rig.policy.Move(surface, INT32_MAX, INT32_MAX);
     }
     int32_t x = 0;
     int32_t y = 0;
@@ -4167,13 +4299,13 @@ TEST_CASE("server a window dragged far off the screen stays clipped and comes ba
     CHECK(CleanPicture(rig));
     for (int round = 0; round < 80; ++round)
     {
-        rig.server.MoveSurface(surface, INT32_MIN, INT32_MIN);
+        rig.policy.Move(surface, INT32_MIN, INT32_MIN);
     }
     REQUIRE(rig.server.SurfaceOrigin(surface, &x, &y));
     CHECK(x == -G::Region::Limit);
     CHECK(rig.server.SurfaceAt(10, 10) == 0);
     CHECK(CleanPicture(rig));
-    rig.server.MoveSurface(surface, G::Region::Limit + 100, G::Region::Limit + 100);
+    rig.policy.Move(surface, G::Region::Limit + 100, G::Region::Limit + 100);
     CHECK(rig.server.SurfaceAt(150, 150) == surface);
     CHECK(rig.server.IsMapped(surface));
     CHECK(rig.fake.LiveMappings() == 1);
@@ -4289,7 +4421,7 @@ void PlaceAt(Rig& rig, SurfaceId surface, int32_t x, int32_t y)
     int32_t now_x = 0;
     int32_t now_y = 0;
     REQUIRE(rig.server.SurfaceOrigin(surface, &now_x, &now_y));
-    rig.server.MoveSurface(surface, x - now_x, y - now_y);
+    rig.policy.Move(surface, x - now_x, y - now_y);
 }
 
 } // namespace
@@ -4332,19 +4464,20 @@ TEST_CASE("server frames for many covered windows cost one pass over the scene, 
     const uint64_t before = rig.scene.VisibilityPasses();
     CHECK(!rig.server.NeedsFrame());
     CHECK(rig.scene.VisibilityPasses() - before == 1);
+    // The answer is kept until a node changes: the frame that follows asks nothing more.
     rig.server.Presented(2);
-    CHECK(rig.scene.VisibilityPasses() - before == 2);
+    CHECK(rig.scene.VisibilityPasses() - before == 1);
     for (int index = 0; index < Hidden; ++index)
     {
         CHECK(Count(rig.New(First + static_cast<ClientId>(index)), W::Opcode::Frame) == 0);
     }
 
-    // Uncovered, all 96 frames go in the one pass.
-    rig.server.MoveSurface(rig.Id(B, 1), 400, 0);
+    // Uncovered, all 96 frames go in the one pass, which the frame that follows shares.
+    rig.policy.Move(rig.Id(B, 1), 400, 0);
     const uint64_t uncovered = rig.scene.VisibilityPasses();
     CHECK(rig.server.NeedsFrame());
     rig.server.Presented(3);
-    CHECK(rig.scene.VisibilityPasses() - uncovered == 2);
+    CHECK(rig.scene.VisibilityPasses() - uncovered == 1);
     for (int index = 0; index < Hidden; ++index)
     {
         CHECK(Count(rig.New(First + static_cast<ClientId>(index)), W::Opcode::Frame) == 4);
@@ -4381,7 +4514,7 @@ TEST_CASE("server a covered window gets its frame once whatever uncovers it", "[
         switch (how)
         {
         case Moved:
-            rig.server.MoveSurface(rig.Id(B, 1), 300, 0);
+            rig.policy.Move(rig.Id(B, 1), 300, 0);
             break;
         case Unmapped:
             rig.Attach(B, 1, 0);
@@ -4401,7 +4534,7 @@ TEST_CASE("server a covered window gets its frame once whatever uncovers it", "[
             rig.Commit(B, 1);
             break;
         case Raised:
-            rig.server.RaiseSurface(rig.Id(A, 1));
+            rig.policy.Raise(rig.Id(A, 1));
             break;
         case OwnerGone:
             rig.server.ClientGone(B);
@@ -4450,7 +4583,7 @@ struct PopupRig
     Seat seat;
     uint32_t time = 100;
 
-    PopupRig() : seat(rig.server.Host(), false)
+    PopupRig() : seat(&rig.policy, false)
     {
         seat.SetOutput(OutputWidth, OutputHeight);
         Settle();
@@ -4458,7 +4591,7 @@ struct PopupRig
 
     void Settle()
     {
-        rig.server.ApplySeatActions(&seat);
+        rig.policy.Settle(&seat);
     }
 
     void Windows()
@@ -4583,7 +4716,7 @@ TEST_CASE("popup maps in the overlay at the placed position, above every window"
     CHECK(p.rig.server.SurfaceAt(x + 99, y + 59) == popup);
     CHECK(p.rig.server.SurfaceAt(x + 100, y + 60) != popup);
     // A popup is no window: not on top of the stack, not given a Configure, not focused.
-    CHECK(p.rig.server.TopSurface() == p.Id(B, 1));
+    CHECK(p.rig.policy.Top() == p.Id(B, 1));
     CHECK(p.seat.Focus() == p.Id(A, 1));
     const Msgs events = p.rig.New(A);
     CHECK(Count(events, W::Opcode::Configure, 2) == 0);
@@ -5072,11 +5205,11 @@ TEST_CASE("popup a press that dismisses goes nowhere, and neither does its relea
         at[1] = y + 90;
         // A's popup, at (74, 111) and 100x60, does not reach it.
         REQUIRE(p.rig.server.SurfaceAt(at[0], at[1]) == p.Id(C, 1));
-        const SurfaceId top = p.rig.server.TopSurface();
+        const SurfaceId top = p.rig.policy.Top();
         p.Move(at);
         p.Down();
         CHECK(Done(p.rig.New(A), 2) == 1);
-        CHECK(p.rig.server.TopSurface() == top);
+        CHECK(p.rig.policy.Top() == top);
         CHECK(p.seat.Focus() == p.Id(A, 1));
         p.Up();
         const Msgs c = p.rig.New(C);
@@ -5151,7 +5284,7 @@ TEST_CASE("popup a press on the parent or the popup is delivered and keeps it op
         const int32_t inside[2] = {x + 20, y + 20};
         p.Move(inside);
         p.rig.New(A);
-        const SurfaceId top = p.rig.server.TopSurface();
+        const SurfaceId top = p.rig.policy.Top();
         p.Down();
         p.Up();
         const Msgs events = p.rig.New(A);
@@ -5162,7 +5295,7 @@ TEST_CASE("popup a press on the parent or the popup is delivered and keeps it op
         CHECK(Done(events, 2) == 0);
         CHECK(p.Mapped(A, 2));
         CHECK(p.seat.Focus() == p.Id(A, 1));
-        CHECK(p.rig.server.TopSurface() == top);
+        CHECK(p.rig.policy.Top() == top);
         // The popup got the pointer's enter and the parent its leave.
         p.Move(AOnly);
         const Msgs after = p.rig.New(A);
@@ -5205,7 +5338,7 @@ TEST_CASE("popup keys go to the parent, and the popup never takes the keyboard",
     CHECK(Count(events, W::Opcode::Key, 2) == 0);
     CHECK(p.Mapped(A, 2));
     // What a host sends a popup by mistake goes nowhere.
-    SeatHost* host = p.rig.server.Host();
+    SeatHost* host = &p.rig.policy;
     host->KeyEnter(p.Id(A, 2), 0);
     host->Key(p.Id(A, 2), 30, KeyKind::Press, 0, 5);
     host->KeyLeave(p.Id(A, 2));
@@ -5289,10 +5422,10 @@ TEST_CASE("popup ends with PopupDone, once, when the parent is moved", "[server]
     SECTION("by the host")
     {
         Open p;
-        p.rig.server.Host()->MoveWindow(p.Id(A, 1), 0, 0);
+        p.rig.policy.Move(p.Id(A, 1), 0, 0);
         p.rig.server.EndPopups(0);
         Open q;
-        q.rig.server.Host()->MoveWindow(q.Id(A, 1), 7, 0);
+        q.rig.policy.Move(q.Id(A, 1), 7, 0);
         q.Settle();
         q.ExpectEndedOnce();
     }
@@ -5322,7 +5455,7 @@ TEST_CASE("popup ends with PopupDone, once, when the parent is moved", "[server]
 TEST_CASE("popup a move that moves nothing keeps it", "[server][popup]")
 {
     Open p;
-    p.rig.server.Host()->MoveWindow(p.Id(A, 1), 0, 0);
+    p.rig.policy.Move(p.Id(A, 1), 0, 0);
     p.Settle();
     p.Gather();
     CHECK(Done(p.all, 2) == 0);
@@ -5367,13 +5500,13 @@ TEST_CASE("popup ends with PopupDone, once, when the parent loses the focus", "[
     SECTION("because the host says so")
     {
         Open p;
-        p.rig.server.Host()->KeyLeave(p.Id(A, 1));
+        p.rig.policy.KeyLeave(p.Id(A, 1));
         p.ExpectEndedOnce();
     }
     SECTION("the tooltip alone ends when its popup's parent is not the one that left")
     {
         Open p;
-        p.rig.server.Host()->KeyLeave(p.Id(B, 1));
+        p.rig.policy.KeyLeave(p.Id(B, 1));
         p.Gather();
         CHECK(Done(p.all, 2) == 0);
         CHECK(p.Mapped(A, 2));
@@ -5576,7 +5709,7 @@ TEST_CASE("popup a tooltip is never hit, never hovered and gone at any press or 
         CHECK(p.seat.Over() != p.Id(A, 2));
         CHECK(Count(p.rig.New(A), W::Opcode::PointerEnter, 2) == 0);
         // A host that sends it pointer events by mistake is not obeyed.
-        SeatHost* host = p.rig.server.Host();
+        SeatHost* host = &p.rig.policy;
         host->PointerEnter(p.Id(A, 2), 1, 1);
         host->PointerMotion(p.Id(A, 2), 2, 2, 5);
         host->PointerButton(p.Id(A, 2), BTN_LEFT, true, 5, 0);
@@ -5841,7 +5974,7 @@ namespace
 class PopupSimulation
 {
 public:
-    explicit PopupSimulation(uint32_t seed) : m_random(seed), m_seat(rig.server.Host(), false)
+    explicit PopupSimulation(uint32_t seed) : m_random(seed), m_seat(&rig.policy, false)
     {
         m_seat.SetOutput(OutputWidth, OutputHeight);
         rig.WatchUnmaps(16);
@@ -5950,7 +6083,7 @@ private:
 
     void Settle()
     {
-        rig.server.ApplySeatActions(&m_seat);
+        rig.policy.Settle(&m_seat);
     }
 
     void Start(size_t slot)
@@ -6667,7 +6800,7 @@ private:
             const Client* popup_owner = Owner(popup, &popup_number);
             dismisses = dismisses || popup_owner != hit_owner || hit_owner == nullptr;
         }
-        const SurfaceId top = rig.server.TopSurface();
+        const SurfaceId top = rig.policy.Top();
         const SurfaceId focus = m_seat.Focus();
         const size_t before = m_buttons_seen;
         m_can_end = {true, true, true, true};
@@ -6679,7 +6812,7 @@ private:
             ++m_dismissals;
             REQUIRE(m_buttons_seen == before);
             REQUIRE(m_seat.Focus() == focus);
-            REQUIRE(rig.server.TopSurface() == top);
+            REQUIRE(rig.policy.Top() == top);
             for (const SurfaceId popup : shown)
             {
                 REQUIRE(rig.server.PopupEnded(popup));
@@ -6920,7 +7053,7 @@ TEST_CASE("popup a surface that is not mapped hears no pointer or key event from
     p.rig.Commit(A, 1, 1);
     p.rig.server.EndPopups(0);
     p.rig.New(A);
-    SeatHost* host = p.rig.server.Host();
+    SeatHost* host = &p.rig.policy;
     for (const uint32_t number : {1U, 2U, 5U})
     {
         const SurfaceId surface = p.Id(A, number);
@@ -6963,7 +7096,7 @@ TEST_CASE("popup after a press dismissed it a client cannot reopen one and swall
           "[server][popup]")
 {
     Dismissed p;
-    const SurfaceId top = p.rig.server.TopSurface();
+    const SurfaceId top = p.rig.policy.Top();
     REQUIRE(top == p.Id(B, 1));
     // The next attempt ends at once, as without the focus.
     p.rig.Bare(A, W::Opcode::DestroySurface, 2);
@@ -6996,7 +7129,7 @@ TEST_CASE("popup the click after a refused reopen reaches the other window and f
     CHECK(Count(b, W::Opcode::PointerButton, 1) == 2);
     CHECK(Count(b, W::Opcode::KeyEnter, 1) == 1);
     CHECK(p.seat.Focus() == p.Id(B, 1));
-    CHECK(p.rig.server.TopSurface() == p.Id(B, 1));
+    CHECK(p.rig.policy.Top() == p.Id(B, 1));
     CHECK(Done(p.rig.New(A), 3) == 0);
 }
 
@@ -7114,9 +7247,31 @@ public:
 
     std::vector<Entry> popups;
     int windows = 0;
+    // The policy the windows are placed by, which hears everything too.
+    WindowObserver* policy = nullptr;
 
-    void WindowMapped(SurfaceId, int32_t, int32_t, uint32_t, uint32_t) override { ++windows; }
-    void WindowUnmapped(SurfaceId) override {}
+    void WindowMapped(SurfaceId surface, uint32_t width, uint32_t height) override
+    {
+        ++windows;
+        policy->WindowMapped(surface, width, height);
+    }
+    void WindowCommitted(SurfaceId surface, uint32_t serial, uint32_t width,
+                         uint32_t height) override
+    {
+        policy->WindowCommitted(surface, serial, width, height);
+    }
+    void WindowChanged(SurfaceId surface) override
+    {
+        policy->WindowChanged(surface);
+    }
+    void WindowUnmapping(SurfaceId surface) override
+    {
+        policy->WindowUnmapping(surface);
+    }
+    void WindowUnmapped(SurfaceId surface) override
+    {
+        policy->WindowUnmapped(surface);
+    }
     void PopupMapped(SurfaceId surface, int32_t x, int32_t y, uint32_t width,
                      uint32_t height) override
     {
@@ -7131,6 +7286,7 @@ TEST_CASE("popup PopupMapped at each opening and re-placement, with the node's p
 {
     PopupRig p;
     PopupLog log;
+    log.policy = &p.rig.policy;
     p.rig.server.SetObserver(&log);
     p.Windows();
     p.FocusA();
@@ -7293,4 +7449,803 @@ TEST_CASE("popup an unresponsive client's popup does not end another client's", 
     p.Popup(B, 2, 3, 80, 40);
     CHECK(Done(p.rig.New(B), 2) == 0);
     CHECK(p.Mapped(B, 2));
+}
+
+// ----------------------------------------------------------------------------------------------
+// M40 A1d: the server has no window policy; it tells an observer and is placed from outside
+
+namespace
+{
+
+// What a policy hears, with what the server still showed at that moment (I2 and the one event
+// during which a snapshot may be drawn).
+struct Recorder final : WindowObserver
+{
+    explicit Recorder(Rig* rig_) : rig(rig_) {}
+
+    Rig* rig;
+    std::vector<std::string> log;
+    std::vector<bool> intact;
+
+    void WindowMapped(SurfaceId surface, uint32_t width, uint32_t height) override
+    {
+        log.push_back("mapped " + std::to_string(width) + "x" + std::to_string(height));
+        intact.push_back(rig->server.IsMapped(surface) && rig->server.CurrentBuffer(surface) != 0);
+    }
+    void WindowCommitted(SurfaceId surface, uint32_t serial, uint32_t width,
+                         uint32_t height) override
+    {
+        log.push_back("committed " + std::to_string(serial) + " " + std::to_string(width) + "x" +
+                      std::to_string(height));
+        intact.push_back(rig->server.IsMapped(surface));
+    }
+    void WindowChanged(SurfaceId) override
+    {
+        log.push_back("changed");
+        intact.push_back(true);
+    }
+    void WindowUnmapping(SurfaceId surface) override
+    {
+        log.push_back("unmapping");
+        // The buffer is still current and mapped, and a paint reads it.
+        intact.push_back(rig->server.IsMapped(surface) && rig->server.CurrentBuffer(surface) != 0 &&
+                         rig->fake.LiveMappings() > 0 && CleanPicture(*rig));
+    }
+    void WindowUnmapped(SurfaceId surface) override
+    {
+        log.push_back("unmapped");
+        intact.push_back(!rig->server.IsMapped(surface));
+    }
+    void PopupMapped(SurfaceId, int32_t, int32_t, uint32_t, uint32_t) override
+    {
+        log.push_back("popup");
+        intact.push_back(true);
+    }
+
+    bool AllIntact() const
+    {
+        return std::all_of(intact.begin(), intact.end(), [](bool ok) { return ok; });
+    }
+};
+
+} // namespace
+
+TEST_CASE("server tells its observer of a mapping, each commit, a change and the unmapping", "[server]")
+{
+    Rig rig;
+    Recorder recorder(&rig);
+    rig.server.SetObserver(&recorder);
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 80);
+    REQUIRE(recorder.log.size() == 2);
+    CHECK(recorder.log[0] == "mapped 100x80");
+    // The mapping's own commit is also a commit of a mapped window, with the serial it named.
+    CHECK(recorder.log[1] == "committed 1 100x80");
+
+    recorder.log.clear();
+    W::SetTitle title = {};
+    W::CopyString(title.title, W::TitleLength, "hello");
+    rig.Req(A, 1, title);
+    rig.Req(A, 1, W::SetSizeLimits{10, 20, 0, 0});
+    rig.Commit(A, 1, 1);
+    CHECK(recorder.log == std::vector<std::string>{"changed", "changed", "committed 1 100x80"});
+
+    recorder.log.clear();
+    rig.CreateBuffer(A, 2, 60, 40);
+    rig.Attach(A, 1, 2);
+    rig.Commit(A, 1, 1);
+    CHECK(recorder.log == std::vector<std::string>{"committed 1 60x40"});
+
+    recorder.log.clear();
+    rig.Attach(A, 1, 0);
+    rig.Commit(A, 1, 1);
+    CHECK(recorder.log == std::vector<std::string>{"unmapping", "unmapped"});
+    CHECK(recorder.AllIntact());
+    rig.Bare(A, W::Opcode::DestroySurface, 1);
+    CHECK(recorder.log.size() == 2);
+}
+
+TEST_CASE("server tells its observer of a surface destroyed while mapped, before its buffer goes",
+          "[server]")
+{
+    Rig rig;
+    Recorder recorder(&rig);
+    rig.server.SetObserver(&recorder);
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 80);
+    rig.Bare(A, W::Opcode::DestroyBuffer, 1);
+    recorder.log.clear();
+    recorder.intact.clear();
+    rig.Bare(A, W::Opcode::DestroySurface, 1);
+    CHECK(recorder.log == std::vector<std::string>{"unmapping", "unmapped"});
+    CHECK(recorder.AllIntact());
+    CHECK(rig.fake.LiveMappings() == 0);
+}
+
+TEST_CASE("server tells its observer of a client that dies with a mapped window", "[server]")
+{
+    Rig rig;
+    Recorder recorder(&rig);
+    rig.server.SetObserver(&recorder);
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 80);
+    rig.Window(A, 2, 2, 50, 40);
+    recorder.log.clear();
+    recorder.intact.clear();
+    rig.server.ClientGone(A);
+    CHECK(std::count(recorder.log.begin(), recorder.log.end(), "unmapping") == 2);
+    CHECK(std::count(recorder.log.begin(), recorder.log.end(), "unmapped") == 2);
+    CHECK(recorder.AllIntact());
+    ExpectNothingLeft(rig);
+}
+
+TEST_CASE("server places a window only when asked, and a move ends its popups", "[server]")
+{
+    Rig rig;
+    Recorder recorder(&rig);
+    rig.server.SetObserver(&recorder);
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 80);
+    const SurfaceId window = rig.Id(A, 1);
+    int32_t x = -1;
+    int32_t y = -1;
+    // Nothing placed it: its origin is the scene's, and nothing is at 64, 64.
+    REQUIRE(rig.server.SurfaceOrigin(window, &x, &y));
+    CHECK(x == 0);
+    CHECK(y == 0);
+    rig.server.PlaceSurface(window, 200, 120);
+    REQUIRE(rig.server.SurfaceOrigin(window, &x, &y));
+    CHECK(x == 200);
+    CHECK(y == 120);
+    CHECK(rig.server.SurfaceAt(250, 150) == window);
+    CHECK(rig.server.SurfaceAt(50, 50) == 0);
+    rig.server.PlaceSurface(window, INT32_MAX, INT32_MIN);
+    REQUIRE(rig.server.SurfaceOrigin(window, &x, &y));
+    CHECK(x == G::Region::Limit);
+    CHECK(y == -G::Region::Limit);
+    // Unknown surfaces and a surface that is not a window change nothing.
+    rig.server.PlaceSurface(9999, 5, 5);
+    rig.server.PlaceSurface(0, 5, 5);
+}
+
+TEST_CASE("server sends Close only to a mapped window", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.CreateSurface(A, 1);
+    rig.New(A);
+    rig.server.RequestClose(rig.Id(A, 1));
+    CHECK(rig.New(A).empty());
+    rig.CreateBuffer(A, 1, 100, 80);
+    rig.Attach(A, 1, 1);
+    rig.Commit(A, 1);
+    rig.New(A);
+    rig.server.RequestClose(rig.Id(A, 1));
+    rig.server.RequestClose(0);
+    rig.server.RequestClose(9999);
+    const Msgs events = rig.New(A);
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].opcode == W::Opcode::Close);
+    CHECK(events[0].object == 1);
+}
+
+TEST_CASE("server keeps at most one Close per surface waiting", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 80);
+    rig.Window(A, 2, 2, 100, 80);
+    rig.New(A);
+    const SurfaceId first = rig.Id(A, 1);
+    // Three requests before a flush are one Close; another surface has its own.
+    rig.server.RequestClose(first);
+    rig.server.RequestClose(first);
+    rig.server.RequestClose(rig.Id(A, 2));
+    rig.server.RequestClose(first);
+    Msgs events = rig.New(A);
+    CHECK(Count(events, W::Opcode::Close, 1) == 1);
+    CHECK(Count(events, W::Opcode::Close, 2) == 1);
+    // Once it was sent, a later request asks again: the client may have kept the window.
+    rig.server.RequestClose(first);
+    CHECK(Count(rig.New(A), W::Opcode::Close, 1) == 1);
+    CHECK(Count(rig.New(A), W::Opcode::Close) == 0);
+}
+
+TEST_CASE("server holds a Close back from a client that is not answering until it does",
+          "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 80);
+    rig.New(A);
+    rig.server.Tick(2000);
+    rig.New(A);
+    rig.server.Tick(7000);
+    REQUIRE(rig.server.Unresponsive(A));
+    const SurfaceId window = rig.Id(A, 1);
+    CHECK(rig.server.SurfaceUnresponsive(window));
+    rig.server.RequestClose(window);
+    rig.server.RequestClose(window);
+    CHECK(Count(rig.New(A), W::Opcode::Close) == 0);
+    rig.server.Tick(30000);
+    CHECK(Count(rig.New(A), W::Opcode::Close) == 0);
+    CHECK(rig.server.HasClient(A));
+    CHECK(rig.server.IsMapped(window));
+    // The answer lets the one request through, once.
+    rig.Req(A, 0, W::Pong{1});
+    CHECK_FALSE(rig.server.SurfaceUnresponsive(window));
+    CHECK(Count(rig.New(A), W::Opcode::Close, 1) == 1);
+    CHECK(Count(rig.New(A), W::Opcode::Close) == 0);
+}
+
+TEST_CASE("server does not put a Close behind output the client has not taken", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 80);
+    rig.New(A);
+    rig.fake.capacity[A] = 0;
+    // Output the socket does not take stays queued.
+    rig.server.SendKeyEnter(rig.Id(A, 1), 0);
+    rig.server.Flush();
+    REQUIRE(rig.server.QueuedBytes(A) > 0);
+    rig.server.RequestClose(rig.Id(A, 1));
+    rig.server.Flush();
+    const size_t waiting = rig.server.QueuedBytes(A);
+    rig.server.RequestClose(rig.Id(A, 1));
+    rig.server.Flush();
+    CHECK(rig.server.QueuedBytes(A) == waiting);
+    rig.fake.capacity.erase(A);
+    rig.server.Flush();
+    CHECK(Count(rig.New(A), W::Opcode::Close, 1) == 1);
+}
+
+TEST_CASE("server forgets a Close that was asked for before the window was unmapped", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 80);
+    rig.New(A);
+    rig.server.RequestClose(rig.Id(A, 1));
+    // The client unmaps and maps again before the flush: the new window is not asked.
+    rig.Req(A, 1, W::Attach{0});
+    rig.Req(A, 1, W::Commit{1});
+    rig.Attach(A, 1, 1);
+    rig.Commit(A, 1);
+    CHECK(Count(rig.New(A), W::Opcode::Close) == 0);
+}
+
+TEST_CASE("server Force Quit ends the connection and asks the transport to kill its process",
+          "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Connect(B);
+    rig.Window(A, 1, 1, 100, 80);
+    rig.Window(A, 2, 2, 100, 80);
+    rig.Window(B, 1, 1, 100, 80);
+    rig.New(A);
+    rig.New(B);
+    rig.server.Tick(2000);
+    rig.New(B);
+    rig.Req(B, 0, W::Pong{1});
+    rig.server.Tick(7000);
+    REQUIRE(rig.server.Unresponsive(A));
+    REQUIRE_FALSE(rig.server.Unresponsive(B));
+    const SurfaceId other = rig.Id(B, 1);
+    // A client that is answering cannot be force quit, whichever surface is named.
+    CHECK_FALSE(rig.server.ForceQuit(other));
+    CHECK(rig.fake.kills.empty());
+    CHECK(rig.server.HasClient(B));
+    CHECK_FALSE(rig.server.ForceQuit(0));
+    CHECK_FALSE(rig.server.ForceQuit(9999));
+    CHECK(rig.fake.kills.empty());
+
+    const SurfaceId second = rig.Id(A, 2);
+    CHECK(rig.server.ForceQuit(second));
+    CHECK(rig.fake.kills == std::vector<ClientId>{A});
+    CHECK(rig.fake.Disconnects(A) == 1);
+    CHECK_FALSE(rig.server.HasClient(A));
+    CHECK(rig.server.SurfaceCount(A) == 0);
+    CHECK_FALSE(rig.server.IsMapped(rig.Id(A, 1)));
+    CHECK_FALSE(rig.server.SurfaceExists(second));
+    // The other client and its window are as they were.
+    CHECK(rig.server.HasClient(B));
+    CHECK(rig.server.IsMapped(other));
+    // The connection ended with nothing sent, no Error.
+    CHECK(Count(rig.New(A), W::Opcode::Error) == 0);
+    // Nothing is killed twice.
+    CHECK_FALSE(rig.server.ForceQuit(second));
+    CHECK(rig.fake.kills.size() == 1);
+}
+
+TEST_CASE("server Force Quit names the process by the connection and by nothing a client sent",
+          "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Connect(B);
+    // The processes the kernel named at accept; the fake kills what the transport was asked for.
+    rig.fake.process_of[A] = 4001;
+    rig.fake.process_of[B] = 4002;
+    rig.Window(A, 1, 1, 100, 80);
+    rig.Window(B, 1, 1, 100, 80);
+    rig.New(A);
+    rig.New(B);
+    rig.server.Tick(2000);
+    rig.server.Tick(7000);
+    REQUIRE(rig.server.Unresponsive(A));
+    REQUIRE(rig.server.Unresponsive(B));
+    // What A can say that holds a number: another client's process as a title and as limits.
+    W::SetTitle title = {};
+    W::CopyString(title.title, W::TitleLength, "4002");
+    rig.Req(A, 1, title);
+    rig.Req(A, 1, W::SetSizeLimits{4002, 4002, 4002, 4002});
+    CHECK(rig.server.ForceQuit(rig.Id(A, 1)));
+    CHECK(rig.fake.kills == std::vector<ClientId>{A});
+    CHECK(rig.fake.killed == std::vector<int64_t>{4001});
+    // B is untouched, and its own request names B's process.
+    CHECK(rig.server.HasClient(B));
+    CHECK(rig.server.ForceQuit(rig.Id(B, 1)));
+    CHECK(rig.fake.killed == (std::vector<int64_t>{4001, 4002}));
+}
+
+TEST_CASE("server Force Quit with a Close waiting, a client that goes and a flush", "[server]")
+{
+    for (const int order : {0, 1, 2})
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Connect(B);
+        rig.fake.process_of[A] = 4001;
+        rig.Window(A, 1, 1, 100, 80);
+        rig.Window(A, 2, 2, 100, 80);
+        rig.Window(B, 1, 1, 100, 80);
+        rig.New(A);
+        rig.New(B);
+        rig.server.Tick(2000);
+        rig.New(B);
+        rig.Req(B, 0, W::Pong{1});
+        rig.server.Tick(7000);
+        REQUIRE(rig.server.Unresponsive(A));
+        REQUIRE_FALSE(rig.server.Unresponsive(B));
+        const SurfaceId first = rig.Id(A, 1);
+        const SurfaceId second = rig.Id(A, 2);
+        // Closes wait for a client that is not answering.
+        rig.server.RequestClose(first);
+        rig.server.RequestClose(second);
+        INFO("order " << order);
+        if (order == 0)
+        {
+            // The socket ends, then Force Quit finds nothing.
+            rig.server.ClientGone(A);
+            CHECK_FALSE(rig.server.ForceQuit(first));
+        }
+        else if (order == 1)
+        {
+            CHECK(rig.server.ForceQuit(first));
+            CHECK_FALSE(rig.server.ForceQuit(second));
+        }
+        else
+        {
+            CHECK(rig.server.ForceQuit(first));
+            rig.server.ClientGone(A);
+        }
+        rig.server.Flush();
+        rig.server.Flush();
+        CHECK(rig.fake.killed.size() == (order == 0 ? 0u : 1u));
+        CHECK(Count(rig.Decode(A), W::Opcode::Close) == 0);
+        CHECK_FALSE(rig.server.HasClient(A));
+        CHECK(rig.server.HasClient(B));
+        // B's windows and a later Close are not disturbed.
+        rig.server.RequestClose(rig.Id(B, 1));
+        CHECK(Count(rig.New(B), W::Opcode::Close, 1) == 1);
+    }
+}
+
+TEST_CASE("server Close waits through a recovery while the socket is full, then goes once",
+          "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 80);
+    rig.Window(A, 2, 2, 100, 80);
+    rig.New(A);
+    rig.server.Tick(2000);
+    rig.New(A);
+    rig.server.Tick(7000);
+    REQUIRE(rig.server.Unresponsive(A));
+    rig.server.RequestClose(rig.Id(A, 1));
+    rig.server.RequestClose(rig.Id(A, 2));
+    rig.server.RequestClose(rig.Id(A, 1));
+    // The client answers while its socket takes nothing.
+    rig.fake.capacity[A] = 0;
+    rig.Req(A, 0, W::Pong{1});
+    REQUIRE_FALSE(rig.server.Unresponsive(A));
+    rig.server.SendKeyEnter(rig.Id(A, 1), 0);
+    rig.server.Flush();
+    CHECK(Count(rig.Decode(A), W::Opcode::Close) == 0);
+    rig.fake.capacity.erase(A);
+    const Msgs events = rig.New(A);
+    CHECK(Count(events, W::Opcode::Close, 1) == 1);
+    CHECK(Count(events, W::Opcode::Close, 2) == 1);
+    CHECK(Count(rig.New(A), W::Opcode::Close) == 0);
+}
+
+TEST_CASE("server answers the app id and the buffer format of a surface", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.CreateSurface(A, 1);
+    CHECK(std::string(rig.server.AppIdOf(rig.Id(A, 1))) == "test");
+    CHECK(std::string(rig.server.AppIdOf(9999)) == "");
+    CHECK(!rig.server.ArgbOf(rig.Id(A, 1)));
+    rig.CreateBuffer(A, 1, 20, 20, W::FormatPremultipliedArgb);
+    rig.Attach(A, 1, 1);
+    rig.Commit(A, 1);
+    CHECK(rig.server.ArgbOf(rig.Id(A, 1)));
+    CHECK(!rig.server.ArgbOf(9999));
+}
+
+TEST_CASE("server leaves the focus to the policy when a focused window goes", "[server]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 80);
+    rig.Window(A, 2, 2, 100, 80);
+    Seat seat(&rig.policy, false);
+    seat.SetOutput(OutputWidth, OutputHeight);
+    seat.SetFocus(rig.Id(A, 1));
+    rig.Bare(A, W::Opcode::DestroySurface, 1);
+    // The server's actions only forget the surface; nothing but the policy picks the next focus.
+    rig.server.ApplySeatActions(&seat);
+    CHECK(seat.Focus() == 0);
+    CHECK(rig.server.FocusedSurface() == 0);
+}
+
+// ----------------------------------------------------------------------------------------------
+// M40 A2b: a Configure waits outside the queue (design 1.5 rule 10, I7)
+
+namespace
+{
+
+std::vector<W::Configure> Configures(const Msgs& messages, uint32_t object)
+{
+    std::vector<W::Configure> found;
+    for (const W::Message& message : messages)
+    {
+        if (message.opcode == W::Opcode::Configure && message.object == object)
+        {
+            found.push_back(message.body.configure);
+        }
+    }
+    return found;
+}
+
+} // namespace
+
+TEST_CASE("a Configure goes out at the Flush with the serial it was promised", "[server][configure]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.New(A);
+    const SurfaceId surface = rig.Id(A, 1);
+    REQUIRE(rig.server.ConfigureSerial(surface) == 1);
+    const uint32_t promised = rig.server.Configure(surface, 300, 200, W::StateFocused);
+    CHECK(promised == 2);
+    // Nothing is queued before the Flush, and the serial only counts once it is.
+    CHECK(rig.server.QueuedBytes(A) == 0);
+    CHECK(rig.server.ConfigureSerial(surface) == 1);
+    const std::vector<W::Configure> sent = Configures(rig.New(A), 1);
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].serial == promised);
+    CHECK(sent[0].width == 300);
+    CHECK(sent[0].height == 200);
+    CHECK(sent[0].state == W::StateFocused);
+    CHECK(rig.server.ConfigureSerial(surface) == 2);
+    // The state bits of M40 D7.
+    CHECK(W::StateSnapped == 4);
+    rig.server.Configure(surface, 0, 0, W::StateSnapped | W::StateMaximized);
+    const std::vector<W::Configure> next = Configures(rig.New(A), 1);
+    REQUIRE(next.size() == 1);
+    CHECK(next[0].serial == 3);
+    CHECK(next[0].state == 6);
+}
+
+TEST_CASE("a newer Configure replaces the one that waits and keeps its serial", "[server][configure]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.New(A);
+    const SurfaceId surface = rig.Id(A, 1);
+    for (uint32_t width = 100; width < 150; ++width)
+    {
+        CHECK(rig.server.Configure(surface, width, 90, 0) == 2);
+    }
+    const std::vector<W::Configure> sent = Configures(rig.New(A), 1);
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].serial == 2);
+    CHECK(sent[0].width == 149);
+    CHECK(rig.server.ConfigureSerial(surface) == 2);
+    CHECK(rig.server.Configure(surface, 1, 1, 0) == 3);
+}
+
+TEST_CASE("a Configure is never appended to a queue that is not empty (I7)", "[server][configure]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.New(A);
+    const SurfaceId surface = rig.Id(A, 1);
+    // Something is queued and the socket takes nothing.
+    rig.fake.capacity[A] = 0;
+    rig.server.SendPointerEnter(surface, 1, 1);
+    rig.server.Flush();
+    const size_t base = rig.server.QueuedBytes(A);
+    REQUIRE(base > 0);
+    for (uint32_t round = 0; round < 1000; ++round)
+    {
+        rig.server.Configure(surface, 100 + round, 100, round % 2);
+        rig.server.Flush();
+        REQUIRE(rig.server.QueuedBytes(A) == base);
+    }
+    CHECK(rig.server.ConfigureSerial(surface) == 1);
+    CHECK(rig.server.HasClient(A));
+    // The socket opens: the queue goes first, then one Configure, the newest.
+    rig.fake.capacity.erase(A);
+    const Msgs events = rig.New(A);
+    REQUIRE(events.size() == 2);
+    CHECK(events[0].opcode == W::Opcode::PointerEnter);
+    REQUIRE(events[1].opcode == W::Opcode::Configure);
+    CHECK(events[1].body.configure.serial == 2);
+    CHECK(events[1].body.configure.width == 1099);
+    CHECK(events[1].body.configure.state == 1);
+}
+
+TEST_CASE("a message half sent is never touched and the Configure comes after it whole",
+          "[server][configure]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.New(A);
+    const SurfaceId surface = rig.Id(A, 1);
+    rig.fake.capacity[A] = 5;
+    rig.server.SendPointerEnter(surface, 1, 1);
+    rig.server.Flush();
+    REQUIRE(rig.server.QueuedBytes(A) > 0);
+    rig.server.Configure(surface, 200, 100, 1);
+    rig.server.Flush();
+    // Seven bytes at a time: every message is whole when it is read.
+    for (int round = 0; round < 100 && rig.server.QueuedBytes(A) > 0; ++round)
+    {
+        rig.fake.capacity[A] = 7;
+        rig.server.Flush();
+        rig.server.Configure(surface, 200, 100, 1);
+    }
+    rig.fake.capacity.erase(A);
+    rig.server.Flush();
+    const Msgs events = rig.Decode(A);
+    REQUIRE(!events.empty());
+    size_t enters = 0;
+    for (const W::Message& message : events)
+    {
+        enters += message.opcode == W::Opcode::PointerEnter ? 1 : 0;
+    }
+    CHECK(enters == 1);
+    const std::vector<W::Configure> sent = Configures(events, 1);
+    REQUIRE(sent.size() >= 2);
+    // Serials run on without a gap, and the one sent first is the creation's.
+    for (size_t index = 1; index < sent.size(); ++index)
+    {
+        CHECK(sent[index].serial == sent[index - 1].serial + 1);
+    }
+    CHECK(sent.back().width == 200);
+}
+
+TEST_CASE("1000 sizes, state changes and closes against a full socket keep one Configure in the "
+          "queue and whole messages",
+          "[server][configure]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.Window(A, 2, 2, 40, 40);
+    rig.New(A);
+    const SurfaceId first = rig.Id(A, 1);
+    const SurfaceId second = rig.Id(A, 2);
+    std::mt19937 random(7);
+    uint32_t last_first = 0;
+    uint32_t last_second = 0;
+    rig.fake.capacity[A] = 0;
+    for (int round = 0; round < 1000; ++round)
+    {
+        switch (random() % 5)
+        {
+        case 0:
+            last_first = 100 + static_cast<uint32_t>(random() % 500);
+            rig.server.Configure(first, last_first, 90, random() % 8);
+            break;
+        case 1:
+            last_second = 100 + static_cast<uint32_t>(random() % 500);
+            rig.server.Configure(second, last_second, 90, random() % 8);
+            break;
+        case 2:
+            rig.server.RequestClose(first);
+            break;
+        case 3:
+            rig.server.RequestClose(second);
+            break;
+        default:
+            rig.fake.capacity[A] = random() % 20;
+            break;
+        }
+        rig.server.Flush();
+        // Never more in the queue than the creation's messages and one Configure and Close each.
+        REQUIRE(rig.server.QueuedBytes(A) <=
+                2 * (W::HeaderSize + sizeof(W::Configure) + W::HeaderSize) + 20);
+        REQUIRE(rig.server.HasClient(A));
+    }
+    rig.fake.capacity.erase(A);
+    rig.server.Flush();
+    rig.server.Flush();
+    const Msgs events = rig.Decode(A);
+    const std::vector<W::Configure> one = Configures(events, 1);
+    const std::vector<W::Configure> two = Configures(events, 2);
+    for (size_t index = 1; index < one.size(); ++index)
+    {
+        CHECK(one[index].serial == one[index - 1].serial + 1);
+    }
+    for (size_t index = 1; index < two.size(); ++index)
+    {
+        CHECK(two[index].serial == two[index - 1].serial + 1);
+    }
+    if (last_first != 0)
+    {
+        REQUIRE_FALSE(one.empty());
+        CHECK(one.back().width == last_first);
+    }
+    if (last_second != 0)
+    {
+        REQUIRE_FALSE(two.empty());
+        CHECK(two.back().width == last_second);
+    }
+}
+
+TEST_CASE("a commit may name a serial that was appended, not one that only waits",
+          "[server][configure]")
+{
+    SECTION("a serial that waits")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.New(A);
+        const SurfaceId surface = rig.Id(A, 1);
+        const uint32_t promised = rig.server.Configure(surface, 100, 100, 0);
+        rig.Commit(A, 1, promised);
+        ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
+    }
+    SECTION("the same serial once it went out, and an older one")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.New(A);
+        const SurfaceId surface = rig.Id(A, 1);
+        const uint32_t promised = rig.server.Configure(surface, 100, 100, 0);
+        rig.New(A);
+        rig.Commit(A, 1, promised);
+        rig.Commit(A, 1, 1);
+        rig.Commit(A, 1, 0);
+        CHECK(rig.server.HasClient(A));
+        rig.Commit(A, 1, promised + 1);
+        ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
+    }
+}
+
+TEST_CASE("a Configure for no window, a popup or a surface that unmapped is not kept",
+          "[server][configure]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 40, 40);
+    rig.Req(A, 2, W::CreateSurface{W::RolePopup});
+    rig.New(A);
+    CHECK(rig.server.Configure(99999, 10, 10, 0) == 0);
+    CHECK(rig.server.Configure(rig.Id(A, 2), 10, 10, 0) == 0);
+    const SurfaceId surface = rig.Id(A, 1);
+    REQUIRE(rig.server.Configure(surface, 10, 10, 0) == 2);
+    // The window goes before the Configure does: nothing of it is sent.
+    rig.Req(A, 1, W::Attach{0});
+    rig.Commit(A, 1, 1);
+    CHECK_FALSE(rig.server.IsMapped(surface));
+    CHECK(Configures(rig.New(A), 1).empty());
+    // Once the client has gone, the surface is gone too.
+    rig.server.ClientGone(A);
+    CHECK(rig.server.Configure(surface, 10, 10, 0) == 0);
+}
+
+TEST_CASE("ConfigureWaiting is true while a Configure waits and its client's queue is empty",
+          "[server][configure]")
+{
+    SECTION("until the Flush")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.New(A);
+        const SurfaceId surface = rig.Id(A, 1);
+        CHECK_FALSE(rig.server.ConfigureWaiting());
+        rig.server.Configure(surface, 100, 100, 0);
+        CHECK(rig.server.ConfigureWaiting());
+        rig.server.Configure(surface, 120, 100, 0);
+        CHECK(rig.server.ConfigureWaiting());
+        rig.server.Flush();
+        CHECK_FALSE(rig.server.ConfigureWaiting());
+    }
+    SECTION("not while the client's queue is not empty, so the loop wakes by POLLOUT")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.New(A);
+        const SurfaceId surface = rig.Id(A, 1);
+        rig.fake.capacity[A] = 0;
+        rig.server.SendPointerEnter(surface, 1, 1);
+        rig.server.Flush();
+        REQUIRE(rig.server.QueuedBytes(A) > 0);
+        rig.server.Configure(surface, 100, 100, 0);
+        CHECK_FALSE(rig.server.ConfigureWaiting());
+        rig.server.Flush();
+        CHECK_FALSE(rig.server.ConfigureWaiting());
+        // The socket takes the queue: the Configure can go.
+        rig.fake.capacity.erase(A);
+        rig.server.Flush();
+        CHECK_FALSE(rig.server.ConfigureWaiting());
+        CHECK(Configures(rig.Decode(A), 1).size() == 2);
+    }
+    SECTION("it is true for one client while another's queue is full")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Connect(B);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.Window(B, 1, 1, 40, 40);
+        rig.New(A);
+        rig.New(B);
+        rig.fake.capacity[A] = 0;
+        rig.server.SendPointerEnter(rig.Id(A, 1), 1, 1);
+        rig.server.Flush();
+        rig.server.Configure(rig.Id(A, 1), 100, 100, 0);
+        CHECK_FALSE(rig.server.ConfigureWaiting());
+        rig.server.Configure(rig.Id(B, 1), 100, 100, 0);
+        CHECK(rig.server.ConfigureWaiting());
+    }
+    SECTION("not for a doomed client, a popup or a window that unmapped")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 40, 40);
+        rig.Req(A, 2, W::CreateSurface{W::RolePopup});
+        rig.New(A);
+        rig.server.Configure(rig.Id(A, 2), 10, 10, 0);
+        CHECK_FALSE(rig.server.ConfigureWaiting());
+        rig.server.Configure(rig.Id(A, 1), 100, 100, 0);
+        CHECK(rig.server.ConfigureWaiting());
+        rig.Req(A, 1, W::Attach{0});
+        rig.Commit(A, 1, 1);
+        CHECK_FALSE(rig.server.ConfigureWaiting());
+        rig.Window(A, 3, 3, 40, 40);
+        rig.New(A);
+        rig.server.Configure(rig.Id(A, 3), 100, 100, 0);
+        CHECK(rig.server.ConfigureWaiting());
+        // The socket fails: the client is doomed and nothing is left to send.
+        rig.fake.failing.insert(A);
+        rig.server.Flush();
+        CHECK_FALSE(rig.server.ConfigureWaiting());
+        CHECK_FALSE(rig.server.HasClient(A));
+    }
 }

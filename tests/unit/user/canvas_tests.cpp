@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "user/graphics/blend.h"
 #include "user/graphics/canvas.h"
 #include "user/graphics/color.h"
 #include "user/graphics/mask.h"
@@ -926,6 +927,308 @@ TEST_CASE("Scaling never writes outside the clip for extreme destinations", "[ca
                         REQUIRE(target.PixelAt(x, y) == before[static_cast<size_t>(y) * 30 + x]);
                     }
                 }
+            }
+        }
+    }
+}
+
+TEST_CASE("A scaled window is the block mean of the part the source has", "[canvas]")
+{
+    std::mt19937 random(71);
+    Surface source(12, 8);
+    for (int32_t i = 0; i < 12 * 8; ++i)
+    {
+        source.Pixels()[i] = static_cast<uint32_t>(random()) & 0xFFFFFF;
+    }
+    // A window inside the source, halved: the same as scaling a copy of it.
+    Surface half(4, 3);
+    Canvas(half).DrawSurfaceScaledFrom(source, {2, 1, 8, 6}, {0, 0, 4, 3});
+    for (int32_t y = 0; y < 3; ++y)
+    {
+        for (int32_t x = 0; x < 4; ++x)
+        {
+            REQUIRE(half.PixelAt(x, y) == BlockMean(source, 2 + 2 * x, 1 + 2 * y, 2, 2));
+        }
+    }
+    // A window that reaches past the right and bottom edges: destination pixels with no source
+    // are untouched, the others average what exists.
+    Surface edge(6, 6);
+    edge.Fill(0x123456);
+    Canvas(edge).DrawSurfaceScaledFrom(source, {6, 4, 12, 8}, {0, 0, 6, 4});
+    for (int32_t y = 0; y < 6; ++y)
+    {
+        for (int32_t x = 0; x < 6; ++x)
+        {
+            const bool has = x < 3 && y < 2;
+            REQUIRE(edge.PixelAt(x, y) ==
+                    (has ? BlockMean(source, 6 + 2 * x, 4 + 2 * y, 2, 2) : 0x123456));
+        }
+    }
+    // A window left of and above the source.
+    Surface before(4, 4);
+    before.Fill(0x654321);
+    Canvas(before).DrawSurfaceScaledFrom(source, {-4, -4, 8, 8}, {0, 0, 4, 4});
+    CHECK(before.PixelAt(0, 0) == 0x654321);
+    CHECK(before.PixelAt(1, 1) == 0x654321);
+    CHECK(before.PixelAt(2, 2) == BlockMean(source, 0, 0, 2, 2));
+    // The whole source as the window is DrawSurfaceScaled.
+    Surface a(5, 3);
+    Surface b(5, 3);
+    Canvas(a).DrawSurfaceScaled(source, {0, 0, 5, 3});
+    Canvas(b).DrawSurfaceScaledFrom(source, {0, 0, 12, 8}, {0, 0, 5, 3});
+    CHECK(PixelsOf(a) == PixelsOf(b));
+}
+
+TEST_CASE("Scaled windows drawn in clipped pieces equal one pass and never read outside",
+          "[canvas]")
+{
+    std::mt19937 random(72);
+    for (const PixelFormat format : {PixelFormat::Xrgb, PixelFormat::PremultipliedArgb})
+    {
+        for (int round = 0; round < 200; ++round)
+        {
+            const int32_t width = 1 + static_cast<int32_t>(random() % 20);
+            const int32_t height = 1 + static_cast<int32_t>(random() % 20);
+            // The exact allocation, so that a read past it is an error under ASan.
+            Surface source(width, height, format);
+            for (int32_t i = 0; i < width * height; ++i)
+            {
+                const uint32_t alpha = format == PixelFormat::Xrgb ? 0 : random() % 256;
+                const uint32_t pixel = static_cast<uint32_t>(random());
+                source.Pixels()[i] =
+                    format == PixelFormat::Xrgb
+                        ? (pixel & 0xFFFFFF)
+                        : (alpha << 24) | ((((pixel >> 16) & 0xFF) * alpha / 255) << 16) |
+                              ((((pixel >> 8) & 0xFF) * alpha / 255) << 8) |
+                              ((pixel & 0xFF) * alpha / 255);
+            }
+            const Rectangle window{static_cast<int32_t>(random() % 30) - 15,
+                                   static_cast<int32_t>(random() % 30) - 15,
+                                   1 + static_cast<int32_t>(random() % 40),
+                                   1 + static_cast<int32_t>(random() % 40)};
+            const Rectangle to{static_cast<int32_t>(random() % 6), static_cast<int32_t>(random() % 6),
+                               1 + static_cast<int32_t>(random() % 24),
+                               1 + static_cast<int32_t>(random() % 24)};
+            Surface whole(32, 32, format);
+            whole.Fill(format == PixelFormat::Xrgb ? 0x203040 : 0xFF203040);
+            Surface pieces(32, 32, format);
+            pieces.Fill(format == PixelFormat::Xrgb ? 0x203040 : 0xFF203040);
+            Canvas(whole).DrawSurfaceScaledFrom(source, window, to);
+            const int32_t cut = 1 + static_cast<int32_t>(random() % 7);
+            for (int32_t y = 0; y < 32; y += cut)
+            {
+                for (int32_t x = 0; x < 32; x += 9)
+                {
+                    Canvas canvas(pieces);
+                    canvas.ClipTo({x, y, 9, cut});
+                    canvas.DrawSurfaceScaledFrom(source, window, to);
+                }
+            }
+            REQUIRE(PixelsOf(whole) == PixelsOf(pieces));
+        }
+    }
+}
+
+namespace
+{
+
+// The per-pixel rules the row loops of Canvas::Composite must equal byte for byte.
+uint32_t ReferenceComposite(uint32_t destination, uint32_t source, bool source_premultiplied,
+                            bool destination_premultiplied, uint32_t opacity)
+{
+    using namespace Graphics;
+    if (!source_premultiplied)
+    {
+        if (opacity == 255)
+        {
+            return destination_premultiplied ? (source | 0xFF000000U) : source;
+        }
+        if (destination_premultiplied)
+        {
+            return OverArgb(destination, ScalePixel(source | 0xFF000000U, opacity));
+        }
+        return MixPixel(destination, source, opacity);
+    }
+    const uint32_t scaled = opacity == 255 ? source : ScalePixel(source, opacity);
+    const uint32_t alpha = scaled >> 24;
+    if (alpha == 0)
+    {
+        return destination;
+    }
+    if (alpha == 255)
+    {
+        return destination_premultiplied ? scaled : (scaled & 0x00FFFFFFU);
+    }
+    return destination_premultiplied ? OverArgb(destination, scaled)
+                                     : OverXrgb(destination, scaled);
+}
+
+PixelFormat FormatOf(bool premultiplied)
+{
+    return premultiplied ? PixelFormat::PremultipliedArgb : PixelFormat::Xrgb;
+}
+
+} // namespace
+
+TEST_CASE("every lane of the row loops' rounding equals Div255", "[canvas][composite]")
+{
+    // A 1x256 premultiplied source over every destination value of a channel, at every opacity:
+    // the blended channel exercises Round255 on all products from 0 to 255 * 255.
+    for (const bool destination_premultiplied : {true, false})
+    {
+        for (uint32_t destination_value = 0; destination_value < 256; ++destination_value)
+        {
+            const uint32_t destination_pixel = (destination_value << 24) | (destination_value << 16) |
+                                               ((255 - destination_value) << 8) | destination_value;
+            Surface source(256, 1, PixelFormat::PremultipliedArgb);
+            for (uint32_t alpha = 0; alpha < 256; ++alpha)
+            {
+                source.Pixels()[alpha] =
+                    (alpha << 24) | ((alpha / 2) << 16) | (alpha << 8) | (255 - alpha);
+            }
+            for (uint32_t opacity = 1; opacity < 256; opacity += (opacity < 8 || opacity > 247) ? 1 : 7)
+            {
+                Surface target(256, 1, FormatOf(destination_premultiplied));
+                for (int32_t column = 0; column < 256; ++column)
+                {
+                    target.Pixels()[column] = destination_pixel;
+                }
+                Canvas canvas(target);
+                canvas.DrawSurfaceFaded(source, 0, 0, static_cast<uint8_t>(opacity));
+                for (uint32_t column = 0; column < 256; ++column)
+                {
+                    const uint32_t expected = ReferenceComposite(
+                        destination_pixel, source.Pixels()[column], true,
+                        destination_premultiplied, opacity);
+                    REQUIRE(target.Pixels()[column] == expected);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("every alpha and opacity of a premultiplied source equals the per-pixel rule",
+          "[canvas][composite]")
+{
+    // Valid pixels (channels up to alpha) and invalid ones (a channel above it, which OverChannel
+    // caps), over destinations that include a nonzero top byte on XRGB.
+    std::mt19937 random(7);
+    for (const bool destination_premultiplied : {true, false})
+    {
+        for (uint32_t opacity = 0; opacity < 256; ++opacity)
+        {
+            Surface source(256, 1, PixelFormat::PremultipliedArgb);
+            Surface target(256, 1, FormatOf(destination_premultiplied));
+            for (uint32_t alpha = 0; alpha < 256; ++alpha)
+            {
+                const bool valid = (random() & 1) != 0;
+                uint32_t pixel = alpha << 24;
+                for (int shift = 16; shift >= 0; shift -= 8)
+                {
+                    const uint32_t channel = random() & 0xFF;
+                    pixel |= (valid ? channel * alpha / 255 : channel) << shift;
+                }
+                source.Pixels()[alpha] = pixel;
+                target.Pixels()[alpha] = random();
+            }
+            const std::vector<uint32_t> before(target.Pixels(), target.Pixels() + 256);
+            Canvas canvas(target);
+            canvas.DrawSurfaceFaded(source, 0, 0, static_cast<uint8_t>(opacity));
+            for (size_t column = 0; column < 256; ++column)
+            {
+                const uint32_t expected =
+                    opacity == 0 ? before[column]
+                                 : ReferenceComposite(before[column], source.Pixels()[column],
+                                                      true, destination_premultiplied, opacity);
+                REQUIRE(target.Pixels()[column] == expected);
+            }
+        }
+    }
+}
+
+TEST_CASE("random parts, clips and opacities blend as the per-pixel rule says", "[canvas][composite]")
+{
+    std::mt19937 random(2026);
+    const uint32_t opacities[] = {0, 1, 128, 254, 255};
+    for (int round = 0; round < 3000; ++round)
+    {
+        const bool source_premultiplied = (random() & 1) != 0;
+        const bool destination_premultiplied = (random() & 1) != 0;
+        const int32_t source_width = 1 + static_cast<int32_t>(random() % 37);
+        const int32_t source_height = 1 + static_cast<int32_t>(random() % 6);
+        const int32_t target_width = 1 + static_cast<int32_t>(random() % 41);
+        const int32_t target_height = 1 + static_cast<int32_t>(random() % 7);
+        Surface source(source_width, source_height, FormatOf(source_premultiplied));
+        Surface target(target_width, target_height, FormatOf(destination_premultiplied));
+        for (int32_t index = 0; index < source_width * source_height; ++index)
+        {
+            uint32_t pixel = random();
+            if (source_premultiplied && (random() & 3) != 0)
+            {
+                const uint32_t alpha = (random() & 7) == 0 ? ((random() & 1) != 0 ? 0 : 255)
+                                                           : (pixel >> 24);
+                pixel = (alpha << 24) | (((pixel >> 16) & 0xFF) * alpha / 255) << 16 |
+                        (((pixel >> 8) & 0xFF) * alpha / 255) << 8 | ((pixel & 0xFF) * alpha / 255);
+            }
+            source.Pixels()[index] = pixel;
+        }
+        for (int32_t index = 0; index < target_width * target_height; ++index)
+        {
+            target.Pixels()[index] = random();
+        }
+        const std::vector<uint32_t> before(target.Pixels(),
+                                           target.Pixels() + target_width * target_height);
+        const auto between = [&](int32_t low, int32_t high)
+        { return low + static_cast<int32_t>(random() % static_cast<uint32_t>(high - low + 1)); };
+        const int32_t part_x = between(-2, source_width);
+        const int32_t part_y = between(-2, source_height);
+        const int32_t part_width = between(0, source_width + 2);
+        const int32_t part_height = between(0, source_height + 2);
+        const int32_t x = between(-source_width, target_width);
+        const int32_t y = between(-source_height, target_height);
+        const Rectangle clip{between(-2, target_width), between(-2, target_height),
+                             between(0, target_width + 2), between(0, target_height + 2)};
+        const uint32_t opacity = opacities[random() % 5];
+
+        Canvas canvas(target);
+        canvas.ClipTo(clip);
+        if (opacity == 255)
+        {
+            canvas.DrawSurfacePart(source, part_x, part_y, part_width, part_height, x, y);
+        }
+        else
+        {
+            canvas.Save();
+            canvas.Translate(x - part_x, y - part_y);
+            canvas.ClipTo({part_x, part_y, part_width, part_height});
+            canvas.DrawSurfaceFaded(source, 0, 0, static_cast<uint8_t>(opacity));
+            canvas.Restore();
+        }
+        for (int32_t row = 0; row < target_height; ++row)
+        {
+            for (int32_t column = 0; column < target_width; ++column)
+            {
+                const int32_t source_column = column - x + part_x;
+                const int32_t source_row = row - y + part_y;
+                const bool inside_part = source_column >= part_x &&
+                                         source_column < part_x + part_width &&
+                                         source_row >= part_y && source_row < part_y + part_height &&
+                                         source_column >= 0 && source_column < source_width &&
+                                         source_row >= 0 && source_row < source_height;
+                const bool inside_clip = column >= clip.x && column < clip.x + clip.width &&
+                                         row >= clip.y && row < clip.y + clip.height;
+                const size_t index = static_cast<size_t>(row) * target_width + column;
+                uint32_t expected = before[index];
+                if (inside_part && inside_clip && opacity != 0)
+                {
+                    expected = ReferenceComposite(
+                        before[index],
+                        source.Pixels()[static_cast<size_t>(source_row) * source_width +
+                                        source_column],
+                        source_premultiplied, destination_premultiplied, opacity);
+                }
+                INFO("round " << round << " at " << column << "," << row);
+                REQUIRE(target.Pixels()[index] == expected);
             }
         }
     }

@@ -42,6 +42,7 @@ from smoke.cases.usb_storage_hotplug import UsbStorageHotplug
 from smoke.cases.usb_storage_large import UsbStorageLarge
 from smoke.cases.usb_tablet import UsbTablet
 from smoke.cases.user_preemption import UserPreemption
+from smoke.cases.wm import Wm
 
 # Each --expect-<name> switch: its case and help text.
 SWITCHES = {
@@ -102,6 +103,12 @@ SWITCHES = {
         "Run the compositor against clients that crash, lie, flood, stop "
         "reading or answering and send bad messages, and expect it to keep "
         "serving, draw the right picture and leak nothing",
+    ),
+    "wm": (
+        Wm,
+        "Run the compositor's window management (decorated windows, "
+        "the window menu, Force Quit) on a USB keyboard and tablet and "
+        "compare the screen with the host render of the same picture",
     ),
     "compositor-stats": (
         CompositorStats,

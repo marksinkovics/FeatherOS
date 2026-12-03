@@ -105,6 +105,10 @@ bool Seat::Retarget()
     }
     if (target == m_over)
     {
+        if (target == 0 && !m_capture)
+        {
+            m_host->Hover(m_x, m_y);
+        }
         return false;
     }
     if (m_over != 0)
@@ -116,6 +120,10 @@ bool Seat::Retarget()
     {
         m_host->PointerEnter(target, local_x, local_y);
     }
+    else if (!m_capture)
+    {
+        m_host->Hover(m_x, m_y);
+    }
     return true;
 }
 
@@ -125,20 +133,11 @@ void Seat::MovePointer(int32_t x, int32_t y, uint32_t time_ms)
     {
         return;
     }
-    const int32_t dx = x - m_x;
-    const int32_t dy = y - m_y;
     m_x = x;
     m_y = y;
-    if (m_drag != 0)
+    if (m_grab)
     {
-        int32_t origin_x = 0;
-        int32_t origin_y = 0;
-        if (!m_host->SurfaceOrigin(m_drag, &origin_x, &origin_y))
-        {
-            SurfaceRemoved(m_drag);
-            return;
-        }
-        m_host->MoveWindow(m_drag, dx, dy);
+        m_host->GrabMotion(x, y, time_ms);
         return;
     }
     const bool entered = !m_capture && Retarget();
@@ -154,6 +153,12 @@ void Seat::MovePointer(int32_t x, int32_t y, uint32_t time_ms)
         return;
     }
     m_host->PointerMotion(m_over, local_x, local_y, time_ms);
+}
+
+void Seat::EndGrab(bool cancelled, uint32_t time_ms)
+{
+    m_grab = false;
+    m_host->GrabEnd(cancelled, time_ms);
 }
 
 void Seat::ApplyButton(uint32_t index, bool pressed, uint32_t time_ms)
@@ -174,25 +179,20 @@ void Seat::ApplyButton(uint32_t index, bool pressed, uint32_t time_ms)
         if (!m_capture)
         {
             m_capture = true;
-            const PressOutcome outcome = m_host->Press(m_over);
-            if (outcome.swallow)
+            const PressResult result = m_host->Press(m_x, m_y, code, m_modifiers, time_ms);
+            if (result.set_focus)
+            {
+                SetFocus(result.focus);
+            }
+            if (result.action != PressAction::Deliver)
             {
                 m_swallow = true;
+                if (result.action == PressAction::Grab)
+                {
+                    m_grab = true;
+                    m_grab_button = index;
+                }
                 return;
-            }
-            if (m_over != 0)
-            {
-                m_host->Raise(m_over);
-                if (outcome.focus != 0)
-                {
-                    SetFocus(outcome.focus);
-                }
-                if (index == 0 && SuperHeld())
-                {
-                    m_drag = m_over;
-                    m_swallow = true;
-                    return;
-                }
             }
         }
         if (m_swallow || m_over == 0)
@@ -213,11 +213,9 @@ void Seat::ApplyButton(uint32_t index, bool pressed, uint32_t time_ms)
         m_sent &= ~bit;
         m_host->PointerButton(m_over, code, false, time_ms, m_modifiers);
     }
-    if (index == 0 && m_drag != 0)
+    if (m_grab && index == m_grab_button)
     {
-        const SurfaceId dragged = m_drag;
-        m_drag = 0;
-        m_host->MoveWindowEnd(dragged);
+        EndGrab(false, time_ms);
     }
     if (m_buttons == 0)
     {
@@ -278,9 +276,16 @@ void Seat::FlushReport(uint32_t time_ms)
     {
         ApplyButton(changes[index].index, changes[index].pressed, time_ms);
     }
-    if ((horizontal != 0 || vertical != 0) && m_over != 0 && !m_swallow)
+    if ((horizontal != 0 || vertical != 0) && !m_swallow)
     {
-        m_host->PointerScroll(m_over, horizontal, vertical, time_ms);
+        if (m_over != 0)
+        {
+            m_host->PointerScroll(m_over, horizontal, vertical, time_ms);
+        }
+        else if (!m_capture)
+        {
+            m_host->Wheel(m_x, m_y, horizontal, vertical, time_ms);
+        }
     }
 }
 
@@ -356,20 +361,26 @@ void Seat::KeyEvent(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t ti
     }
     m_time = time_ms;
     m_modifiers = modifiers;
-    if (m_focus == 0)
-    {
-        return;
-    }
+    m_host->ModifiersChanged(modifiers, SuperHeld());
     uint32_t slot = m_key_count;
     for (uint32_t index = 0; index < m_key_count; ++index)
     {
-        if (m_keys[index] == code)
+        if (m_keys[index].code == code)
         {
             slot = index;
             break;
         }
     }
     const bool held = slot < m_key_count;
+    if (held && m_keys[slot].taken)
+    {
+        m_host->TakeKey(code, kind, modifiers, time_ms);
+        if (kind == KeyKind::Release)
+        {
+            m_keys[slot] = m_keys[--m_key_count];
+        }
+        return;
+    }
     switch (kind)
     {
     case KeyKind::Press:
@@ -377,9 +388,16 @@ void Seat::KeyEvent(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t ti
         {
             m_host->Key(m_focus, code, KeyKind::Repeat, modifiers, time_ms);
         }
-        else if (m_key_count < MaxKeys)
+        else if (m_host->TakeKey(code, kind, modifiers, time_ms))
         {
-            m_keys[m_key_count++] = code;
+            if (m_key_count < MaxKeys)
+            {
+                m_keys[m_key_count++] = {code, true};
+            }
+        }
+        else if (m_focus != 0 && m_key_count < MaxKeys)
+        {
+            m_keys[m_key_count++] = {code, false};
             m_host->Key(m_focus, code, KeyKind::Press, modifiers, time_ms);
         }
         break;
@@ -399,14 +417,31 @@ void Seat::KeyEvent(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t ti
     }
 }
 
+void Seat::DropClientKeys()
+{
+    uint32_t kept = 0;
+    for (uint32_t index = 0; index < m_key_count; ++index)
+    {
+        if (m_keys[index].taken)
+        {
+            m_keys[kept++] = m_keys[index];
+        }
+    }
+    m_key_count = kept;
+}
+
 void Seat::ReleaseHeld(uint32_t time_ms)
 {
+    m_host->InputReset();
+    const bool had_modifiers = m_modifiers != 0;
     m_modifiers = 0;
-    if (m_drag != 0)
+    if (had_modifiers)
     {
-        const SurfaceId dragged = m_drag;
-        m_drag = 0;
-        m_host->MoveWindowEnd(dragged);
+        m_host->ModifiersChanged(0, false);
+    }
+    if (m_grab)
+    {
+        EndGrab(true, time_ms);
     }
     for (uint32_t index = 0; index < ButtonCount; ++index)
     {
@@ -419,11 +454,19 @@ void Seat::ReleaseHeld(uint32_t time_ms)
     m_buttons = 0;
     m_capture = false;
     m_swallow = false;
+    HeldKey keys[MaxKeys];
     const uint32_t key_count = m_key_count;
+    for (uint32_t index = 0; index < key_count; ++index)
+    {
+        keys[index] = m_keys[index];
+    }
     m_key_count = 0;
     for (uint32_t index = 0; index < key_count; ++index)
     {
-        m_host->Key(m_focus, m_keys[index], KeyKind::Release, 0, time_ms);
+        if (!keys[index].taken)
+        {
+            m_host->Key(m_focus, keys[index].code, KeyKind::Release, 0, time_ms);
+        }
     }
 }
 
@@ -477,17 +520,28 @@ void Seat::SurfaceRemoved(SurfaceId surface)
     if (m_focus == surface)
     {
         m_focus = 0;
-        m_key_count = 0;
+        DropClientKeys();
     }
     if (m_over == surface)
     {
         m_over = 0;
         m_sent = 0;
-        m_drag = 0;
-        m_capture = false;
-        m_swallow = false;
-        Retarget();
+        if (!m_grab && !m_swallow)
+        {
+            m_capture = false;
+            Retarget();
+        }
     }
+}
+
+void Seat::CancelGrab(uint32_t time_ms)
+{
+    if (!m_grab)
+    {
+        return;
+    }
+    m_time = time_ms;
+    EndGrab(true, time_ms);
 }
 
 void Seat::SetFocus(SurfaceId surface)
@@ -499,7 +553,7 @@ void Seat::SetFocus(SurfaceId surface)
     if (m_focus != 0)
     {
         const SurfaceId left = m_focus;
-        m_key_count = 0;
+        DropClientKeys();
         m_focus = 0;
         m_host->KeyLeave(left);
     }
@@ -545,9 +599,9 @@ bool Seat::IsHidden() const
     return m_hidden;
 }
 
-bool Seat::IsDragging() const
+bool Seat::IsGrabbing() const
 {
-    return m_drag != 0;
+    return m_grab;
 }
 
 uint32_t Seat::ButtonsDown() const

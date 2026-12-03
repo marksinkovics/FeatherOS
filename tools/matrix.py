@@ -39,6 +39,7 @@ TOGGLES = (
     "SPLASH_TEST",
     "COMPOSITOR_TEST",
     "COMPOSITOR_HOSTILE_TEST",
+    "WM_TEST",
     "COMPOSITOR_STATS_TEST",
     "ELEMENTS_TEST",
     "SCREEN_SIZE_TEST",
@@ -71,6 +72,7 @@ WEIGHTS = {
     "SPLASH_TEST": 2,
     "COMPOSITOR_TEST": 3,
     "COMPOSITOR_HOSTILE_TEST": 4,
+    "WM_TEST": 4,
     "COMPOSITOR_STATS_TEST": 3,
     "ELEMENTS_TEST": 3,
     "SCREEN_SIZE_TEST": 1,
@@ -268,6 +270,158 @@ CASES = [
     *Both(118, "shutdown_race", POWER_TEST="race"),
     # The compositor against clients that misbehave on purpose (M39 T14).
     *Both(120, "compositor_hostile", COMPOSITOR_HOSTILE_TEST=ON),
+    # Window management (M40): the decorated windows and the window menu
+    # (WM_PART=frames) at 1024x768 on both architectures, at 1920x1080 on both
+    # and once in Release, Force Quit of a hung client (WM_PART=forcequit) and
+    # the eight handles with clients that answer in their own ways
+    # (WM_PART=resize) and the zones (WM_PART=zones) on both, all against
+    # guirender desktop.
+    *Both(180, "wm_frames", WM_TEST=ON, WM_PART="frames"),
+    Case(
+        "182_x86_64_wm_frames_1080p",
+        "x86_64",
+        WM_TEST=ON,
+        WM_PART="frames",
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "183_aarch64_wm_frames_1080p",
+        "aarch64",
+        WM_TEST=ON,
+        WM_PART="frames",
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "184_x86_64_wm_frames_release",
+        "x86_64",
+        build_type="Release",
+        WM_TEST=ON,
+        WM_PART="frames",
+    ),
+    *Both(185, "wm_forcequit", WM_TEST=ON, WM_PART="forcequit"),
+    # The handles and the size requests of a client that is slow, keeps its
+    # size, resizes itself or is silent (WM_PART=resize).
+    *Both(187, "wm_resize", WM_TEST=ON, WM_PART="resize"),
+    # A drag into each zone with its preview, the Super arrows and the menu's
+    # zones (WM_PART=zones), at both sizes on both architectures.
+    *Both(189, "wm_zones", WM_TEST=ON, WM_PART="zones"),
+    Case(
+        "191_x86_64_wm_zones_1080p",
+        "x86_64",
+        WM_TEST=ON,
+        WM_PART="zones",
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "192_aarch64_wm_zones_1080p",
+        "aarch64",
+        WM_TEST=ON,
+        WM_PART="zones",
+        SCREEN="1920x1080",
+    ),
+    # Every transition held at 60 ms and at 200 ms (WM_PART=motion, M40 T15):
+    # the Working pointer's drawings, the preview's edges, the minimize flight
+    # and the fade of a client that dies, on both architectures, at 1920x1080
+    # on both and once in Release.
+    *Both(193, "wm_motion", WM_TEST=ON, WM_PART="motion"),
+    Case(
+        "195_x86_64_wm_motion_1080p",
+        "x86_64",
+        WM_TEST=ON,
+        WM_PART="motion",
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "196_aarch64_wm_motion_1080p",
+        "aarch64",
+        WM_TEST=ON,
+        WM_PART="motion",
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "197_x86_64_wm_motion_release",
+        "x86_64",
+        build_type="Release",
+        WM_TEST=ON,
+        WM_PART="motion",
+    ),
+    # Workspaces (WM_PART=spaces, M40 T16, T17): the digit keys, the menu's
+    # Move to and the switch held at 60 ms, on both architectures and at
+    # 1920x1080 on both.
+    *Both(198, "wm_spaces", WM_TEST=ON, WM_PART="spaces"),
+    Case(
+        "200_x86_64_wm_spaces_1080p",
+        "x86_64",
+        WM_TEST=ON,
+        WM_PART="spaces",
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "201_aarch64_wm_spaces_1080p",
+        "aarch64",
+        WM_TEST=ON,
+        WM_PART="spaces",
+        SCREEN="1920x1080",
+    ),
+    # The switcher (WM_PART=switcher, M40 T19, T20): minimized windows come
+    # back through it, the keys, the click and the cancels, on both
+    # architectures and at 1920x1080 on x86-64.
+    *Both(204, "wm_switcher", WM_TEST=ON, WM_PART="switcher"),
+    Case(
+        "206_x86_64_wm_switcher_1080p",
+        "x86_64",
+        WM_TEST=ON,
+        WM_PART="switcher",
+        SCREEN="1920x1080",
+    ),
+    # The overview (WM_PART=overview, M40 T21, T22): Super+O over three and
+    # over four windows, its fade held, and its closes, on both architectures
+    # and at 1920x1080 on x86-64.
+    *Both(207, "wm_overview", WM_TEST=ON, WM_PART="overview"),
+    Case(
+        "209_x86_64_wm_overview_1080p",
+        "x86_64",
+        WM_TEST=ON,
+        WM_PART="overview",
+        SCREEN="1920x1080",
+    ),
+    # Robustness (WM_PART=robust, M40 T23): 50 clients killed mid-resize and
+    # the hostile modes under a drag, the switcher, the overview and held
+    # transitions, Alt+F2 in each; on both architectures and once in Release.
+    *Both(210, "wm_robust", WM_TEST=ON, WM_PART="robust"),
+    # The switcher and the overview at 1920x1080 on AArch64 (x86-64 has them
+    # in cases 206 and 209), and the parts that have no Release case yet.
+    Case(
+        "212_aarch64_wm_switcher_1080p",
+        "aarch64",
+        WM_TEST=ON,
+        WM_PART="switcher",
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "213_aarch64_wm_overview_1080p",
+        "aarch64",
+        WM_TEST=ON,
+        WM_PART="overview",
+        SCREEN="1920x1080",
+    ),
+    *[
+        Case(
+            f"{number}_x86_64_wm_{part}_release",
+            "x86_64",
+            build_type="Release",
+            WM_TEST=ON,
+            WM_PART=part,
+        )
+        for number, part in (
+            (214, "robust"),
+            (215, "switcher"),
+            (216, "overview"),
+            (217, "spaces"),
+            (218, "zones"),
+            (219, "resize"),
+        )
+    ],
     # The drag of M39 T15 at 1024x768 in Debug; the measuring runs are
     # tools/desktop_stats.py.
     *Both(122, "compositor_stats", COMPOSITOR_STATS_TEST=ON),
@@ -372,6 +526,8 @@ def Environment(arch, build_type, settings=None, out_dir=None):
         "KERNEL_STORAGE",
         "SCREEN",
         "SCREEN_GRANTED",
+        "WM_PART",
+        "COMPOSITOR_STATS_ACTIVITY",
         "SPLASH",
         "SPLASH_PART",
     ):
