@@ -1,8 +1,8 @@
 # Status detail
 
-Summaries of what is built, moved out of `CLAUDE.md`. Full records are in `docs/roadmap.md`.
+Summaries of what is built, moved out of `CLAUDE.md`. Full records are in `docs/milestones/` (index: `docs/roadmap.md`).
 
-A finished milestone gets one line here. Its full summary (design, files, tests) goes in `docs/roadmap.md`. Only the milestone in progress gets detail.
+A finished milestone gets one line here. Its full summary (design, files, tests) goes in `docs/milestones/M<N>.md`. Only the milestone in progress gets detail.
 
 - **Complete, all on `main`:** M1–M16, M19 Part 2, M20–M26, M29, M30, M32–M34.
   - M1–M7: multi-arch build, exceptions/IRQs, physical/virtual memory and heap, timers and keyboard, initramfs/VFS/FAT16 over virtio-blk, ELF64 and user mode with syscalls, preemptive scheduler, processes and shell.

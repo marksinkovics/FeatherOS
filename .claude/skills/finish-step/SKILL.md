@@ -1,11 +1,11 @@
 ---
 name: finish-step
-description: Update FeatherOS's docs when a milestone step, part or whole milestone is done - docs/roadmap.md, docs/development.md, docs/posix.md, docs/status.md, docs/limits.md and CLAUDE.md's Status - in the house style. Use when the user says a step or part is finished, or asks to update the docs or the handover.
+description: Update FeatherOS's docs when a milestone step, part or whole milestone is done - docs/milestones/, docs/roadmap.md, docs/development/, docs/posix.md, docs/status.md, docs/limits.md and CLAUDE.md's Status - in the house style. Use when the user says a step or part is finished, or asks to update the docs or the handover.
 ---
 
 # Finishing a step, part or milestone
 
-The user clears the conversation between steps, so these docs are the handover. The next session must be able to continue from CLAUDE.md's Status, docs/status.md and the roadmap alone.
+The user clears the conversation between steps, so these docs are the handover. The next session must be able to continue from CLAUDE.md's Status, docs/status.md and the milestone's file alone.
 
 ## 1. Check it is really done
 
@@ -13,17 +13,17 @@ The user clears the conversation between steps, so these docs are the handover. 
 - `bash tools/quality.sh check` passes.
 - Any limitation left behind is written down (step 4) and not lost.
 
-## 2. `docs/roadmap.md`
+## 2. `docs/milestones/M<N>.md` and `docs/roadmap.md`
 
-- Find the milestone (`### <N>. <Title>`). Its parts are bullets of the form `- **Part K: <name> (done).** <what was built>`.
+- Open the milestone's file (`# <N>. <Title>`). Its parts are bullets of the form `- **Part K: <name> (done).** <what was built>`.
 - For a finished part: add ` (done)` inside the bold label and replace the plan text with what was actually built. Name the files, types and functions a later reader needs to find it (`src/...`, `Namespace::Function`), say which test checks it (smoke mode, matrix case, CTest name), and record decisions and anything that turned out differently from the plan. Write in full sentences, past or present tense, no marketing.
 - For a step inside a part, add it to that part's text in the same way (`step N done: ...`).
 - Work that was moved out goes to `docs/ideas.md` or another milestone, with a note where it went.
-- For a finished milestone: change the heading to `### <N>. <Title> (Complete)`, add a `**Summary:**` paragraph right under the heading (what the milestone gives the system, in a few sentences), and check the milestone's **Complete when** list item by item.
+- For a finished milestone: change the heading to `# <N>. <Title> (Complete)` and the status on its line in `docs/roadmap.md`, add a `**Summary:**` paragraph right under the heading (what the milestone gives the system, in a few sentences), and check the milestone's **Complete when** list item by item.
 
-## 3. `docs/development.md` and `docs/posix.md`
+## 3. `docs/development/` and `docs/posix.md`
 
-- `development.md` is for users and developers: new programs and their options, test modes and environment toggles, syscalls (the syscall table), build options, how a subsystem behaves. Put each item into the existing section it belongs to. Do not write a changelog.
+- `docs/development/<area>.md` (a new `##` or `###` section also gets a row in `docs/development.md`) is for users and developers: new programs and their options, test modes and environment toggles, syscalls (the syscall table), build options, how a subsystem behaves. Put each item into the existing section it belongs to. Do not write a changelog.
 - Every new or changed libc function or header goes in `docs/posix.md`, including how it differs from POSIX and what is left out.
 
 ## 4. `CLAUDE.md` Status, `docs/status.md`, `docs/limits.md`

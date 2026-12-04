@@ -1,0 +1,137 @@
+# Development: Tools, builds and boot
+
+## Code Quality Tools
+
+The repository uses clang-format and clang-tidy for C/C++, Ruff for Python, and ShellCheck and shfmt for Bash.
+
+On macOS with Homebrew:
+
+```sh
+brew install llvm ruff shellcheck shfmt pre-commit
+brew install ninja
+export PATH="$(brew --prefix llvm)/bin:$PATH"
+```
+
+On Ubuntu:
+
+```sh
+sudo apt-get install clang-format clang-tidy shellcheck shfmt pre-commit pipx ninja-build
+pipx install ruff
+```
+
+Run `bash tools/quality.sh --fix` to apply available formatting and lint fixes, then install the pre-commit hook with `pre-commit install` once per clone. Each check is its own hook (clang-format, clang-tidy per architecture, the filesystem core's include check, Ruff, ShellCheck, shfmt) that runs only when the commit touches files it covers, prints its duration, and prints diagnostics on failure. The clang-tidy hooks check only the sources the staged files affect: the staged sources and every source whose last build included a staged header, from Ninja's dependency log (`ninja -t deps`); a staged `.clang-tidy` or CMake file, or a missing log, checks everything. `bash tools/quality.sh check` runs every stage with one timed line each; `bash tools/quality.sh check clang-tidy-x86_64` runs one (`bash tools/quality.sh stages` lists them). Build at least one architecture first so clang-tidy can use `build/<arch>/compile_commands.json`; issues without automatic fixes are reported for manual repair.
+
+The `fs-core` stage keeps `src/fs/core/` ready to leave the repository: every source, CMake file and script there must start with `// SPDX-License-Identifier: MIT OR Apache-2.0` (`#` in CMake and scripts), every quoted include must name a file inside the folder (without `..`), and the library's angle-bracket includes must be one of `<cstdint>`, `<cstddef>`, `<array>`, `<span>`, `<string_view>`, `<optional>`, `<expected>`, `<bit>`, `<type_traits>` and `<utility>`. Only `tests/`, `host/` and `tools/`, which run on a host, may include other standard and system headers and Catch2. clang-tidy checks the core's library through the kernel builds, which compile it; its tests, `host/` and `tools/` are not in a kernel's compile database and, like `tests/unit/`, are not tidied.
+
+### clang-tidy checks
+
+`.clang-tidy` turns every warning into an error, so a commit with one fails. It enables `bugprone-*`, `clang-analyzer-*` and `performance-*`, minus the checks that flag what a kernel and its C library do on purpose: integers made into pointers for MMIO and physical memory (`performance-no-int-to-ptr`), enum widths set by hardware and the ABI (`performance-enum-size`), flag enums that combine bits (`EnumCastOutOfRange`), layouts that follow hardware (`Padding`), libc's own `strcpy` and `malloc(0)`, and case-by-case `if` ladders (`bugprone-branch-clone`). Multiplications of constants are not flagged as widening; any other `uint32_t` product that becomes a 64-bit address or offset is computed in 64 bits (`static_cast<uint64_t>(index) * PageSize`), since sector, page and cluster numbers are where 32-bit overflow hides. A finding the analyzer gets wrong takes a `NOLINT(<check>)` with the reason on the line above; `libctest` misuses functions on purpose and turns those checks off for the whole file.
+
+### Lock annotations
+
+clang-tidy runs Clang's thread-safety analysis (`-Wthread-safety`, passed through `ExtraArgsBefore`; GCC builds the code and ignores the annotations). The macros are in `src/user/thread_safety.h`, shared by the kernel and libc:
+
+- `Sync::SpinLock`, `Sync::Mutex` and `Sync::VolumeMutex` in the kernel, and `LibC::Lock`/`RecursiveLock` in libc, are capabilities; their guards (`SpinLockGuard`, `MutexGuard`, `LibC::Guard`) take and release them for a scope.
+- Data a lock protects is declared `GUARDED_BY(lock)` (`PT_GUARDED_BY` for what a pointer points at), with the lock declared first. Reading or writing it without the lock is an error.
+- A function that expects its caller to hold a lock says `REQUIRES(lock)`; by convention its name ends in `Locked`. `Scheduler::WaitOn` requires the lock it sleeps on.
+- `NO_THREAD_SAFETY_ANALYSIS`, with a comment saying why, marks the few places that are right but cannot be expressed: the lock primitives themselves, a panic breaking the serial lock, `Files::Quiesce` holding the namespace lock, every volume lock and the table lock until shutdown, objects set up before any other CPU can see them or freed after none can, a process reading its own group and session, and stdio's `flockfile` family.
+- Data that each CPU writes for itself and others read, or that is set once at boot, is read and written with `__atomic` builtins instead of a lock, and says so where it is declared.
+- `Sync::VolumeMutex` is a `Mutex` that records its owner (`HeldByCurrentTask`); a task holds at most one volume lock (`Scheduler::CurrentLocal().held_volume`), except the one that quiesces every mount (`LockWithOthers`), and taking a second panics `VFS: two volume locks`. Planned order for the per-volume locking of M30 Part 5 (design `docs/design/M30-P5.md`, D15): the namespace mutex, one volume lock, the descriptor-table lock, `mount_lock`, then leaf spinlocks; nothing takes an earlier one while holding a later one.
+- `Memory::ReleaseMappings` (`user_mappings.cpp`) runs in `RunProcess` after the last thread has ended and before the descriptors close, so a zombie holds no object frame and `DestroyAddressSpace`, which frees every leaf frame it finds, never sees one; `ReleaseUserProgram` panics if an object region is still there. It allocates nothing and cannot fail: one region at a time, from its top in chunks of 4096 pages, each chunk one hold of `memory_lock`, then the shootdown, then the reference's release with no lock held. A process's `memory_lock` is near a leaf: `futex_lock`, `process_lock`, `table_lock` or an object's lock may be held when it is taken, under it only the page-table lock and then the page allocator, and no holder of it takes the futex, process, table or scheduler lock or a volume lock. User copies hold it one page at a time (see "Threads"). The memory-object lock (`object_lock`, `memory/memory_object.cpp`) guards only the transition to sized and is a leaf: the owner hooks (`ChargeObjectPages`, `UnchargeObjectPages`, which take `process_lock` and then `memory_lock`) run with no lock of that module held. The system total of object pages (`Shared`) and an object's reference count are atomic, and an object's size and frames are read lock-free once it is sized, so `memory_lock` holders and `DescribeMaps` read them without a lock; the last `ReleaseObject` frees the frames with no lock held.
+
+New shared state gets a lock and `GUARDED_BY` when it is added.
+
+## Prerequisite for the GCC + Binutils
+
+- sudo apt-get install libgmp3-dev
+- sudo apt-get install libmpc-dev
+
+## Prerequisite for Running
+
+On macOS:
+
+```sh
+brew install xorriso qemu mtools e2fsprogs
+```
+
+Homebrew installs `e2fsprogs` keg-only, outside `PATH`; the core's CMake looks for `mke2fs` and `debugfs` in `/opt/homebrew/opt/e2fsprogs/sbin` and `/usr/local/opt/e2fsprogs/sbin` first, then on `PATH`. The core's tests use them for its ext2 images and skip those tests without them. `tools/create_test_disk.py` needs `mke2fs` for every QEMU run, since the test disk has ext2, ext3 and ext4 partitions; it looks in the same Homebrew directories, then on `PATH`, `/usr/sbin` and `/sbin`, and stops with an install hint when it finds none.
+
+Install Ninja and CMake 3.20 or newer as well; kernel and unit-test CMake builds use the Ninja generator. GNU Make is still used to build Limine. Every target, the kernel, libc, the programs and the host tests, is C++ built as `gnu++23`.
+
+- sudo apt-get install -y xorriso
+- sudo apt-get install -y qemu-system-x86-64
+- sudo apt-get install -y qemu-system-arm
+- sudo apt-get install -y mtools
+- sudo apt-get install -y e2fsprogs
+- sudo apt-get install -y python3
+
+Swift programs (optional) need a swift.org toolchain, installed with [swiftly](https://www.swift.org/install/). `swiftly install` in the checkout installs the version `.swift-version` pins, and `build.sh` asks swiftly for its location, or uses `SWIFTC=/path/to/swiftc` when set. Xcode's `swiftc` is not used, since it does not reliably target ELF. Without a usable toolchain the build says so and skips the Swift programs, and the shell smoke test skips their checks. With one, `build.sh` also fetches the Swift and libc++ sources that the concurrency runtime is built from, and that build needs `python3` (see "Swift concurrency").
+
+## Boot Menu And USB Stick
+
+Limine's menu is hidden by default (`timeout: 0` in `configs/<arch>/limine.conf`). `LIMINE_TIMEOUT=N ./build.sh --arch x86_64 iso` writes a copy of the config with `timeout: N` into the ISO, so the menu shows for N seconds and `e` edits the kernel command line (`usb=poll`, `usb=off`, `ps2=off`, `usbhid=report`, `root=vdaN`, `storage=ro|rw`); the number must be a non-negative integer.
+`SCREEN=WxH ./build.sh --arch <arch> iso` (default `1024x768`) writes that size into both resolution lines of the ISO's `limine.conf`; each number must be 320 to 16384 and `build.sh` refuses anything else before it builds. The kernel's console and `/dev/fb0` take the size the firmware grants and the kernel logs it as `Display: WxH, console CxR`. QEMU's x86-64 VGA grants any size up to 16 MiB of pixels. On AArch64 the firmware's `ramfb` lists only 640x480, 800x600 and 1024x768 and Limine falls back to 800x600 for any other request, so `build.sh` also puts `screen=WxH` on the kernel command line and the kernel sets the mode itself by writing `etc/ramfb` through `fw_cfg` (`Display: mode set through ramfb` in the log); a size it cannot set (above QEMU's limits, no memory, no `ramfb` device) keeps the firmware's screen with `KERN/W: Display: WxH not available (size|memory|device), keeping W2xH2`. x86-64 only logs that warning for a size Limine did not grant. `tools/smoke_test.py --screen WxH` tells the harness the size the guest has (`build.sh` passes it); `SCREEN_GRANTED=WxH` (tests only) names the size the guest is expected to have when `SCREEN` is refused, and `build.sh` then passes `--screen WxH --screen-requested $SCREEN` so that `SCREEN_SIZE` also requires the warning; the modes that compare the screen with fixed 1024x768 layouts (`GRAPHICS`, `DUNGEON`, `FONTS`) refuse any other. `fbdemo` draws its pattern for the screen's size.
+
+`boot=splash` on the kernel command line plays the boot animation (M38, `docs/design/M38.md`) on the screen instead of the text console: the kernel puts console 0 into graphics mode, fills the screen with the background and draws `/system/gui/boot.ffbp` from CPU 0's timer tick, so everything logged meanwhile waits in the console's cells and the serial log is unchanged. It ends, with `KERN/I: Splash: <why>, <n> frames drawn, <k> skipped, longest <us> us`, when a program waits for input on `tty1` (`console`, the shell) once the animation has played its 2.3 s and the bar is full, when `init` exits, or after 15 s without a new boot stage; the console is then repainted whole. A missing or damaged file, or a machine without a framebuffer, gives `KERN/W: Splash: <reason>; showing the console` (or nothing) and a text boot. `boot=verbose`, or no `boot=`, is the text console, which the default stays until the desktop (M43); the last `boot=` wins and any other value counts as absent. `build.sh` writes `boot=splash`, and `quiet: yes` into Limine's config when `LIMINE_TIMEOUT` is 0 (it hides Limine's two "Loading executable/module" lines on x86-64 BIOS and UEFI and on AArch64; the firmware's own logo and text stay), when `SPLASH=ON`; the default is ON for `iso`, `run`, `debug` and `all` and OFF where a test runs (`test`, `smoke`, `test-all`, `benchmark`, or any `*_TEST` toggle on), so no test's command line changes. `SPLASH=OFF ./build.sh --arch <arch> iso` gives a text-console ISO. Any `*_TEST` toggle counts as a test for this, `POWER_TEST=shutdown|reboot|race` too (it takes those words, not `ON`), and `SPLASH_TEST=ON` is the one test that plays it. `./build.sh command-line` (and `command-line-smoke`, as `smoke` would run) prints the kernel command line and `quiet` that `iso` writes, which CTest `build.command_lines` (`tools/check_command_lines.py`) checks for every matrix case: only the splash cases carry `boot=splash` or `quiet: yes` (M38 T13). **Esc** (once the keyboard is up) opens a log under the picture, the newest lines of the kernel log (a static 8 KiB snapshot, wrapped to the screen, `src/kernel/splash/log_view.cpp`) in `#8e99a9` in the rows between the picture and 44 px above the bottom, redrawn every 100 ms when it changed; Esc again fills the rectangle with the background, and a screen too low for three rows ends the splash instead (`End::Switch`). Every Esc transition is swallowed while the splash is up, so none reaches `tty1`. The status task draws it, one text row per hold of `display_lock`; the animation goes on under it. `Alt+F2` to `Alt+F4` end the splash first (`Show`, `KERN/I: Splash: switch`): console 0 leaves graphics mode while hidden and is repainted when `Alt+F1` shows it again. **A program that takes console 0 during the splash** (`FB_ACQUIRE`, M38 1.7 and A4a) succeeds at once and its first event is `Hidden` (`ShownToOwnerLocked` in `console.cpp`: console 0 is not shown to its owner while `splash_up`): `FB_PRESENT` changes nothing (`PresentRowDirect` and `PresentRow` drop it), every key is swallowed for it and for `tty1`'s terminal, `Ctrl+C` included (`TakeKey`; Esc still toggles the log), and releasing or exiting before `Shown` leaves the splash playing (`Player::OwnerGone`; `ReleaseDisplay` does not repaint the console). `FB_GET_INFO` from `tty1` moves the stage to Desktop (`Console::BootStage` in `ReportFramebufferInfo`). At the end the owner gets, in `FinishSplashLocked`, the log's rectangle filled with the background if Esc had opened it and the last picture (`FinalState`) drawn, or a black screen if it did not ask to keep it, then `Shown` and a wakeup of its readers: not before 2.3 s after the timer's start and 260 ms after the later of that and its arrival. An end that finds the owner gone is `Console` instead, and `Alt+F2` to `Alt+F4` leave it `Hidden` until `Alt+F1`. **A panic is always on the screen** (M38 1.8), splash or not, once `InitializeDisplay` has run (`Console::SetPanicScreen`): `Panic` masks interrupts, writes the serial line as before, and `Console::RevealForPanic` takes `panic_cpu` by compare-exchange (a panic on another CPU parks that CPU, a second one on this CPU goes on from where the first stopped or halts, so the reveal runs once), stops the other CPUs for good (`Smp::StopOtherCpus(PanicSpinLimit)`: 1,000,000 `CpuRelax`, which took 150 ms under x86-64 TCG and 12 ms under AArch64 TCG, against `HaltSpinLimit`, 100 million, for shutdown; `OnIpi` parks with `HaltCpu`, interrupts masked, never `WaitForInterrupt`), then, with no lock, hides every `Term`, takes console 0 out of graphics mode, resets its modes (`Term::ResetModes`: the main screen, normal video, a visible cursor, no half-written escape or UTF-8 sequence, so a program's state cannot hide or eat the reason), shows it and prints `KERN/PANIC: <reason>` after the log so far. A CPU that never enables interrupts again (it waits for a lock the panicking CPU holds) is left after the limit, and once `panic_cpu` is set `PresentRow`, `PresentRowDirect`, `DrawStatus`, `Show` and the console's text output draw nothing, so it cannot paint over the reason (`KLogger`'s own writes to `Term` 0 are not covered); a CPU still starting (`SecondaryCpuEntry`) checks the halt request after it is counted online and parks, or the IPI that follows finds it online; `HaltCpu` on AArch64 disables the physical timer (`CNTP_CTL_EL0`) first, since `WFI` returns at once on a pending masked interrupt and a parked CPU would spin (the QEMU process used 157 percent of a host core after a panic without it, 0 with it); the x86-64 `SendIpi` spins on the APIC's delivery bit without a limit of its own. **Debug speed:** `src/kernel/CMakeLists.txt` compiles `boot_picture/{painter,frame_file,layout}.cpp` and `string/copy_forward.cpp` with `-O2` in the Debug kernel (not in Release, not for user programs), which brings the longest draw from about 8 ms to 2.4 to 3 ms and the frames drawn from 80 to 99 percent of 116 (M38 section 8).
+
+`bash tools/make_usb_stick.sh [image]` builds `build/x86_64/featheros-usb.img` from the artifacts of `./build.sh --arch x86_64 build`: a GPT disk (protective MBR, both headers with CRCs, written by an inline python3 script) with one FAT32 EFI system partition at 1 MiB, made with mtools (`mformat`, `mmd`, `mcopy`; the partition is sized from the kernel and initramfs, at least 64 MiB, about 100 MiB in a Debug build) holding `EFI/BOOT/BOOTX64.EFI` (Limine's), `limine.conf` (the x86-64 config with `LIMINE_TIMEOUT`, default 5 here, and `KERNEL_CMDLINE` as `cmdline:`), `kernel.elf` and `initramfs.tar`. Write it with `dd` to a stick (`docs/hardware.md`, which also has the laptop checklist and the QEMU command that rehearses the stick under OVMF).
+
+## Architecture Builds
+
+An architecture must be specified for `build`, `iso`, `run`, `test`, `debug`, and `all`; there is no implicit architecture default. Select it with `--arch <x86_64|aarch64>` or the `ARCH` environment variable. The command-line option takes precedence if both are supplied.
+
+```sh
+./build.sh --arch x86_64 test
+ARCH=x86_64 ./build.sh test
+./build.sh test-all
+```
+
+`BUILD_TYPE` chooses how the kernel, the C library and the programs are compiled:
+- **Debug** (the default) builds at `-O0 -g`, and Swift at `-Onone` with `-g` for the programs. The `FeatherSupport` module is built without `-g`, because swiftc cannot combine `-g` with `-emit-module` for ELF, and the programs compile in its code anyway.
+- **Release** builds at `-O2`, and Swift at `-O`. It keeps `assert`, which the tests rely on.
+
+`build/<arch>/programs` keeps each program with its debug information and symbols for gdb. The copies in the initramfs are stripped with `--strip-all`, which keeps the initramfs small: debug information alone is most of a program's file, and Embedded Swift's mangled names take about a quarter of what is left of a Swift program (`hello` at `-Onone` is 1.2 MB with symbols and 0.9 MB without). Each build starts with `cmake --fresh`, so switching types rebuilds everything:
+
+```sh
+BUILD_TYPE=Release ./build.sh --arch aarch64 test
+```
+
+Optimization brought two fixes:
+- GCC turns the loops inside `memset` and `memcpy` into calls to themselves. `src/kernel/string/memory_functions.cpp` and `src/libc/string.cpp` turn that off with `#pragma GCC optimize("no-tree-loop-distribute-patterns")`. It is a pragma rather than a flag, because clang-tidy reads the compile commands and does not know the flag.
+- AArch64 shifts `unsigned __int128` values right through libgcc's `__lshrti3`, which the C library provides in `src/libc/compiler_runtime.cpp`.
+
+## AArch64 Target
+
+The cross-toolchain builder installs under `~/.local` by default and does not need `sudo`. It adds `~/.local/bin` to `PATH` when building. Build the AArch64 cross-compiler, then select that target for each build action:
+
+```sh
+./toolchains/build_toolchain.sh --binutils --gcc --arch aarch64-elf
+ARCH=aarch64 ./build.sh build
+ARCH=aarch64 ./build.sh iso
+QEMU_EFI=/path/to/AAVMF_CODE.fd ARCH=aarch64 ./build.sh test
+```
+
+The AArch64 ISO is UEFI-only and uses Limine's `BOOTAA64.EFI`. QEMU runs with the `virt` machine. Interactive runs let the guest restart and power off, so the shell's `reboot` boots again and `shutdown` closes QEMU; set `QEMU_NO_REBOOT=1` to make a reset exit QEMU instead, which helps catch a triple fault during boot. The window scales the guest's 1024×768 screen with its size (`-display cocoa,zoom-to-fit=on` on macOS, GTK elsewhere), since pixel for pixel it is small on a Retina display; resize the window or use View → Zoom To Fit. Set `QEMU_ZOOM=0` for the default display at its native size, as on a QEMU built without Cocoa or GTK. They copy serial output to the launching terminal and to `build/<arch>/serial.log` as it arrives, removing the screen-clearing control sequences the firmware and Limine send on every boot. The log covers the whole session, including the boots after a `reboot`, and each new run starts a fresh log. Set `QEMU_EFI` to an AArch64 UEFI firmware image if the script cannot find one in a common system location.
+
+On macOS, the toolchain builder automatically selects Apple Clang, the active Xcode SDK, GNU89 host flags, and system zlib for Binutils. Build each stage separately:
+
+```sh
+./toolchains/build_toolchain.sh --binutils --arch aarch64-elf
+./toolchains/build_toolchain.sh --gcc --arch aarch64-elf
+```
+
+The builder accepts `HOST_CC`, `HOST_CFLAGS`, and `SDKROOT` overrides if needed.
+
+## Source Layout
+
+- `src/kernel/` — architecture-neutral kernel: `kernel.cpp` (startup), `scheduler.*`, `process.*`, `syscall.*`, `console.*`, `exception.*`, `panic.*`, `klogger.*`, `smp.*` (secondary CPU startup), `cpu.*` (per-CPU index), `kernel_test.*` (in-kernel QEMU test hooks), plus `memory/`, `filesystem/` (USTAR, VFS, tmpfs, `core_driver.*` for the shared core's filesystems), `network/` (virtio-net, Ethernet, ARP, IPv4, IPv6, ICMP, ICMPv6, neighbor discovery, UDP, sockets, settings and name servers), `virtio/` (shared virtqueue), `elf/`, `framebuffer/`, `input/`, `storage/`, `sync/` (spinlocks), `time/`, `string/`.
+- `src/kernel/ipc/` — local sockets and descriptor passing (M36); memory objects and mappings are in `src/kernel/memory/`.
+- `src/kernel/arch/{x86_64,aarch64}/` — entry, GDT/IDT/TSS or vectors/GIC, paging, context switch, syscall entry, UART, RTC, PIC/PIT or Generic Timer, virtio PCI/MMIO.
+- `src/fs/core/` — the shared filesystem core (M22, namespace `FeatherDisk`, MIT OR Apache-2.0): self-contained, with its own `CMakeLists.txt` and `tests/`, built into the kernel and `unit-test`; `fat/` is the FAT16 driver, `ext/` the ext2 driver, `partition/` MBR/GPT, `tools/fscli/` the host command-line tool.
+- `src/libcxx/` — the C++ standard library (M26), in `std`: headers in `include/`, the compiled part `featheros_cxx` in `src/`, the Clang module `std` for Swift in `swift/`; `cxxtest` checks them.
+- `src/libc/` — the C library: C headers in `include/`, freestanding C++ implementation, `start.cpp` (`_start` → `main`), `arch/<arch>/setjmp.cpp`.
+- `src/user/graphics/`, `src/user/ui/` — the pixel library (`Canvas`, outlines) and the desktop's tokens, artwork, test card (M37) and toolkit (M41: widgets, `controls/`, `Application`, the `elements` gallery), no floating point; `tools/gui/` — their generators and checks, `initramfs/gui/outlines.fvo` (`docs/development.md`, "Desktop pixels and artwork").
+- `src/user/desktop/` — the desktop (M39, M40): `wire/`, `scene/`, `compositor/` (the window server, `Desk`, decorations, switcher and overview views), `wm/` (the pure window policy: geometry, manager, resize, menu, shortcuts, animation, switcher, overview), `client/` (the window library).
+- `src/user/` — userspace programs (`shell`, `calc`, `date`, `echo`, `upper`, `uptime`, `ls`, `cat`, `write`, `rm`, `test_program`, …) the shared `command_line.h`, and the ABI the C library and kernel tests use (`syscall_abi.h`, `syscall.h`).
+- `tools/matrix.py` — QEMU integration matrix (cases run side by side, `-j N`, `-k <name>`). `tests/unit/` — Catch2 host tests.
+- `tools/` — `smoke_test.py` (entry point; the harness, one file per mode and per shell feature, in `tools/smoke/`), `qemu_run.py`, `create_test_disk.py`, `quality.sh`, font generation. `toolchains/` — cross-compiler builder. `configs/<arch>/` — Limine configs.

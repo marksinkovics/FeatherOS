@@ -38,7 +38,7 @@ Swift sources borrowed from another program's directory go in `FEATHEROS_SWIFT_S
 ## 4. Discoverability and docs
 
 - Add the command to the shell's built-in help list in `src/user/shell.cpp` (the `"wc, grep <text>, sort, "` string).
-- Describe it in `docs/development.md` in the list of programs (one bullet: synopsis with options, then what it does), plus a section if it has a protocol, format or design worth explaining.
+- Describe it in the list of programs in `docs/development/` (find it through the `docs/development.md` index) (one bullet: synopsis with options, then what it does), plus a section if it has a protocol, format or design worth explaining.
 - Programs that need data files put them under `initramfs/` (`system/` and `etc/` are copied in).
 
 ## 5. Verify

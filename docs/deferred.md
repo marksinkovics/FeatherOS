@@ -21,12 +21,12 @@ What was read, and what was not, is at the end.
 
 | Feature | Milestone | Source |
 |---|---|---|
-| Native toolchain: assembler, linker, C compiler, C++ subset; self-hosting as a stretch. Open decision: port TCC first (owner did not want to decide, 2026-10-27, session) | M17 | `docs/roadmap.md` 17 |
-| Shell scripts (a POSIX `sh` subset) and a Python subset | M18 | `docs/roadmap.md` 18 |
-| FAT32, exFAT, NTFS, APFS drivers, read then write; partitions mounted under `/media/<label>` | M19 Part 1 | `docs/roadmap.md` 19 |
+| Native toolchain: assembler, linker, C compiler, C++ subset; self-hosting as a stretch. Open decision: port TCC first (owner did not want to decide, 2026-10-27, session) | M17 | `docs/milestones/M17.md` |
+| Shell scripts (a POSIX `sh` subset) and a Python subset | M18 | `docs/milestones/M18.md` |
+| FAT32, exFAT, NTFS, APFS drivers, read then write; partitions mounted under `/media/<label>` | M19 Part 1 | `docs/milestones/M19.md` |
 | The laptop run: boot an x86-64 UEFI laptop from the stick and record the log (manual) | M19 Part 2 step 5b, and M45 item 8 | `docs/hardware.md` "Runs"; `docs/plans/gui-plan.md` M45 |
-| Split the shell smoke case into parallel sessions; start Debug cases while Release builds | M28 Part 3 (maybe) | `docs/roadmap.md` 28 |
-| FeatherFS, a journaling filesystem of our own; the Feather Disk repository split | M31 (deferred after M29; design deferred again, owner, 2026-11-29) | `docs/roadmap.md` 31 |
+| Split the shell smoke case into parallel sessions; start Debug cases while Release builds | M28 Part 3 (maybe) | `docs/milestones/M28.md` |
+| FeatherFS, a journaling filesystem of our own; the Feather Disk repository split | M31 (deferred after M29; design deferred again, owner, 2026-11-29) | `docs/milestones/M31.md` |
 | `FB_MAP` and `FB_FLUSH` (the compositor maps the kernel's back buffer) | M36 Part D, conditional on M39 D1 | `docs/plans/gui-plan.md` D9, M36 D1 |
 | Decorations, move, resize, snapping, animations, workspaces, shortcuts, switcher, overview; Force Quit in the window menu | M40 | `docs/plans/m40.md` |
 | Menu bar, dock, Feather menu, Quill, notifications, desktop icons, trash, customize mode, the settings file, the app registry, layer surfaces, privileged roles, Quit and Force Quit in the dock | M42 | `docs/plans/gui-plan.md` M42 |
@@ -34,7 +34,7 @@ What was read, and what was not, is at the end.
 | Password, `passwd`, `login` on the text consoles, greeter, lock, the `desktop` session, log out, restart and shut-down screens, the desktop as default on `tty1` | M43 | `docs/plans/gui-plan.md` M43 |
 | The crossfade from the splash, bar and dock motion; "Shutting down" with the feather | M43 A5, A4 | `docs/design/M38.md` "Left out" |
 | Terminal (shared VT core), Files, System Settings, Task Manager (with disk and network counters in `/proc`), Notes, Calculator, the games in windows | M44 | `docs/plans/gui-plan.md` M44 |
-| A key-repeat setting in the kernel; a control channel in `init` | M44 C2 | `docs/roadmap.md` 44 |
+| A key-repeat setting in the kernel; a control channel in `init` | M44 C2 | `docs/milestones/M44.md` |
 | Drag and drop between apps (Files onto the trash), the system clipboard | M45 item 1 | `docs/plans/gui-plan.md` M45, assumption 10; `docs/design/M41.md` "Left out" |
 | Motion audit, reduce motion | M45 item 2 | `docs/plans/gui-plan.md` M45 |
 | Error states (app quit unexpectedly, disk full, boot failure), the first-run flow, a designed panic screen. They need designs first | M45 item 3 | `docs/plans/gui-plan.md` M45; `docs/design/M38.md` 1.8 |
@@ -45,7 +45,7 @@ What was read, and what was not, is at the end.
 | Compact mode below 720 px, a check at 800x600 | M45 item 7 | `docs/plans/gui-plan.md` M45 |
 | virtio-gpu 2D driver, `FB_SET_MODE`, the mode list, following the QEMU window, run-time resolution change | M46 Part A, conditional on M39 D1; the owner decides run-time resolution after D1 (2026-11-29) | `docs/plans/gui-plan.md` M46; `docs/plans/gui-status.md` Queue |
 | Hardware cursor, page flips, blur, scaled transitions, dock magnification | M46 Part B | `docs/plans/gui-plan.md` M46 |
-| `featherfall` and `wickdeep` laid out for any size, more detailed drawing; layouts for small windows | M47 (deferred until the desktop is done, 2026-11-28) | `docs/roadmap.md` 47 |
+| `featherfall` and `wickdeep` laid out for any size, more detailed drawing; layouts for small windows | M47 (deferred until the desktop is done, 2026-11-28) | `docs/milestones/M47.md` |
 
 Proposed in the two designs, with a time but no plan yet:
 
@@ -107,7 +107,7 @@ Also in `docs/ideas.md`: "A basic browser and 3D graphics", "Image viewer", "Gam
 | Styled text in editable areas: bold, italic, underline, strikethrough and size for a selection (styled runs kept through edits, mixed line heights, the controls to apply them) | Owner, 2026-12-02: postponed to a later milestone; days of work, and bold and italic need fonts first (the bold row above; italic or a synthetic oblique) | The bold row above, an editor such as Quill (M42 A5b, M44) | L | owner, 2026-12-02 |
 | Hyphenation; dictionary-order sorting per language; search that ignores accents | Deferred in the design | X2 | M | same, 9, 1.10 |
 | GPOS mark anchors (marks are placed by a rule) | With X8 or X9 | X3 | M | same, 9 |
-| FAT16 long names beyond ASCII and 63 characters | "Left for M19's FAT work" | M19 Part 1 | S | `docs/roadmap.md` 22 (line 753); `CLAUDE.md` limits |
+| FAT16 long names beyond ASCII and 63 characters | "Left for M19's FAT work" | M19 Part 1 | S | `docs/milestones/M22.md` (line 65); `CLAUDE.md` limits |
 | `locale.h`, `wchar.h`, multibyte functions | "Not scheduled"; ASCII and the "C" locale only | – | M | `docs/posix.md` "Left out on purpose" |
 
 Also in `docs/ideas.md`: "A console font that scales with the screen".
@@ -158,17 +158,17 @@ Also in `docs/ideas.md`: "Software rasterizer", "virtio-gpu with 3D", "Shaders",
 
 | Feature | Why postponed | Depends on | Size | Source |
 |---|---|---|---|---|
-| The Feather Disk app (Mac first, Windows later) | Follows the M31 split; no milestone of its own | M31 | L | `docs/roadmap.md` 31, 22 |
+| The Feather Disk app (Mac first, Windows later) | Follows the M31 split; no milestone of its own | M31 | L | `docs/milestones/M31.md`, 22 |
 | btrfs and XFS, maybe, from documentation only | Mentioned once as later filesystems | M19 Part 1 | L | owner, 2026-11-14, session |
-| Mounting a USB drive at `/media/<label>` when it is plugged in | The owner: by hand with `mount` for now | M19 Part 2 (done) | S | `docs/roadmap.md` 19; `docs/design/M19-P2.md` 0 |
+| Mounting a USB drive at `/media/<label>` when it is plugged in | The owner: by hand with `mount` for now | M19 Part 2 (done) | S | `docs/milestones/M19.md`; `docs/design/M19-P2.md` 0 |
 | UAS, streams, several LUNs, the root on a USB drive | Left out of M19 Part 2 | – | M | `docs/design/M19-P2.md` (line 17), 8 |
-| NCQ, several I/O queues, SGLs, zero-copy DMA, TRIM, controller hot-plug, ATAPI, SD and eMMC | Left out of M16; one command in flight | – | M each | `docs/design/M16.md` "Left out"; `docs/roadmap.md` 16 |
-| NVMe and AHCI on real hardware (writes need `storage=rw`) | M16 was tested in QEMU only | The laptop run | S | `docs/roadmap.md` 16; `CLAUDE.md` limits |
-| Page cache write-back and read-ahead | Write-through "for now", to keep the crash ordering | – | M | `docs/roadmap.md` 30; `CLAUDE.md` limits |
+| NCQ, several I/O queues, SGLs, zero-copy DMA, TRIM, controller hot-plug, ATAPI, SD and eMMC | Left out of M16; one command in flight | – | M each | `docs/design/M16.md` "Left out"; `docs/milestones/M16.md` |
+| NVMe and AHCI on real hardware (writes need `storage=rw`) | M16 was tested in QEMU only | The laptop run | S | `docs/milestones/M16.md`; `CLAUDE.md` limits |
+| Page cache write-back and read-ahead | Write-through "for now", to keep the crash ordering | – | M | `docs/milestones/M30.md`; `CLAUDE.md` limits |
 | Parallel requests on virtio-blk | Out of scope of M30 Part 5 | – | M | `docs/design/M30-P5.md` D20 |
 | POSIX `unlink` and rename of open files (open-unlinked inodes) | "Left for a later part"; both give `EBUSY` (owner kept `EBUSY`, 2026-11-20, session) | – | M | `docs/design/M30-P2.md` (line 47); `CLAUDE.md` limits |
-| Hard links on tmpfs | Needs a name and node split, "left for when it is wanted" | – | S | `docs/roadmap.md` 22 (line 759) |
-| FAT timestamps | "Left for later" | The file timestamps idea | S | `docs/roadmap.md` 22 (line 752) |
+| Hard links on tmpfs | Needs a name and node split, "left for when it is wanted" | – | S | `docs/milestones/M22.md` (line 71) |
+| FAT timestamps | "Left for later" | The file timestamps idea | S | `docs/milestones/M22.md` (line 64) |
 | ext features refused or read-only: meta_bg, inline_data, encryption, casefold, large_dir, bigalloc, external or version 1 journals, fast commits; no `commit=` option; block maps never converted; directories never shrink; blocks only below 2^32; data journalling (ordered mode accepted, owner, 2026-11-18, session) | Chosen limits of M22 | – | M each | `CLAUDE.md` limits; `docs/design/M22-P6-s4.md` 9 |
 | FAT16 on 4096-byte sectors; block nodes in `/dev`; a volume at more than one mount point; bind and move mounts, `umount2` | Chosen limits | – | S each | `CLAUDE.md` limits; `docs/posix.md` `sys/mount.h` |
 | A writable `/etc` on a read-only root (today a RAM copy whose edits are lost) | Chosen limit of M29 | – | S | `CLAUDE.md` limits |
@@ -180,8 +180,8 @@ Also in `docs/ideas.md`: "File timestamps", "swapping pages out to disk", "Insta
 | Feature | Why postponed | Depends on | Size | Source |
 |---|---|---|---|---|
 | A firewall: a stateful packet filter with per-program rules | The owner deferred its design; it is in no plan. Per-program rules need the security model | Security S3; an app ID from the launcher | L | owner, 2026-11-29; `docs/design/security.md` 7.5 |
-| TCP SACK | "May follow" | – | M | `docs/roadmap.md` 10 (line 201) |
-| Booting with the network off; following QEMU's link status | "Can follow later" | – | S | `docs/roadmap.md` 10 (line 216) |
+| TCP SACK | "May follow" | – | M | `docs/milestones/M10.md` (line 71) |
+| Booting with the network off; following QEMU's link status | "Can follow later" | – | S | `docs/milestones/M10.md` (line 86) |
 | EDNS, search domains, a services database | Missing from the resolver | – | S | `docs/posix.md` `netdb.h` |
 | Local sockets: datagram and sequenced-packet kinds, socket files, `SCM_CREDENTIALS`, `MSG_PEEK`, `SO_RCVTIMEO`, passing a local socket over a local socket | Left out of M36 | – | S each | `docs/design/M36.md` "Left out"; `docs/posix.md` `sys/un.h` |
 | An RFC 5961 ACK throttle | Accepted limit of the review fixes | – | S | `docs/plans/review-fixes.md` run log D4 |
@@ -193,15 +193,15 @@ Also in `docs/ideas.md`: "TLS 1.3", "HTTP/1.1 client and JSON parser", "Remote s
 
 | Feature | Why postponed | Depends on | Size | Source |
 |---|---|---|---|---|
-| The scheduler design: per-CPU run queues, work stealing, fair scheduling | The owner deferred the design; better judged after M39 D1's numbers | M39 D1 | L | owner, 2026-11-29; `CLAUDE.md` limits; `docs/roadmap.md` 8 "Follow-on work" |
-| `malloc` taking large blocks from `mmap` (M36 A3), so any freed block returns to the kernel | Optional, skipped: no dependants and Part A needed a fix round | M36 (done) | S (doc) | `docs/plans/m36.md` A3 and run log; `docs/roadmap.md` 11 (line 416) |
+| The scheduler design: per-CPU run queues, work stealing, fair scheduling | The owner deferred the design; better judged after M39 D1's numbers | M39 D1 | L | owner, 2026-11-29; `CLAUDE.md` limits; `docs/milestones/M8.md` "Follow-on work" |
+| `malloc` taking large blocks from `mmap` (M36 A3), so any freed block returns to the kernel | Optional, skipped: no dependants and Part A needed a fix round | M36 (done) | S (doc) | `docs/plans/m36.md` A3 and run log; `docs/milestones/M11.md` (line 197) |
 | `fork`, `exec*` and copy-on-write | `posix_spawn` covers process creation; `docs/posix.md` still says "M11, if adopted" though M11 is complete | – | L | `docs/posix.md` "Left out on purpose"; history: `main` ba33832 |
 | `mprotect`, `mremap`, `MAP_FIXED`, `PROT_EXEC`, file-backed `mmap`, `msync`, `mlock`, `madvise`; growing or sealing a memory object | Left out of M36; sealing alone is proposed as X7a ("Text and languages") | – | M | `docs/design/M36.md` "Left out"; `docs/posix.md` `sys/mman.h` |
-| Shared libraries, a dynamic linker, `dlopen` | Static PIEs only; `docs/posix.md` points to `docs/ideas.md`, which has no entry | – | L | `docs/posix.md` "Left out on purpose"; `docs/development.md` (line 401) |
+| Shared libraries, a dynamic linker, `dlopen` | Static PIEs only; `docs/posix.md` points to `docs/ideas.md`, which has no entry | – | L | `docs/posix.md` "Left out on purpose"; `docs/development/userspace.md` (line 147) |
 | A higher per-process memory limit than 64 MiB | Chosen limit; 4K screens wait for it | – | S to M | `CLAUDE.md` limits; `docs/plans/gui-plan.md` D8 |
 | More than 16 threads per process; larger argument and environment limits | Chosen limits | – | S | `CLAUDE.md` limits |
 | A console end-of-file key (Ctrl+D) | Chosen limit | – | S | `CLAUDE.md` limits |
-| A lock for `KLogger`'s serial and screen output | Follow-on from M8; lines from two CPUs can interleave on screen, and split exact-match hook lines in the smoke tests (`75_aarch64_nvme`, 2026-12-01) | – | S | `docs/roadmap.md` 8 (line 100); `CLAUDE.md` limits |
+| A lock for `KLogger`'s serial and screen output | Follow-on from M8; lines from two CPUs can interleave on screen, and split exact-match hook lines in the smoke tests (`75_aarch64_nvme`, 2026-12-01) | – | S | `docs/milestones/M8.md` (line 13); `CLAUDE.md` limits |
 | A performance audit of the code | After M39 D1 gives measured numbers | M39 D1 | M | owner, 2026-11-29, session |
 
 Also in `docs/ideas.md`: "Scalability" (per-CPU run queues, swapping), "A `cron` service", "Stack traces with symbol names on panic", "GDB stub over serial", "Sampling profiler", "`dmesg`" leftovers, "Develop FeatherOS on FeatherOS".
@@ -220,7 +220,7 @@ Also in `docs/ideas.md`: "Scalability" (per-CPU run queues, swapping), "A `cron`
 | `getrusage`, `prlimit`, limits other than `RLIMIT_NOFILE`, `clock`, `CLOCK_PROCESS_CPUTIME_ID` | Not provided | – | S | `docs/posix.md` `sys/resource.h`, `time.h` |
 | `fenv.h`, `lround`, `nextafter`, `erf`, `lgamma`; `long double` arithmetic on AArch64; exact `sin` and `cos` for large arguments | Not provided; AArch64 has no 128-bit float runtime | – | M | `docs/posix.md` `math.h`; `CLAUDE.md` limits |
 | Time zones in libc (everything is UTC) | "Not scheduled" in `docs/posix.md`, though M45 item 6 plans time zones | M45 | S | `docs/posix.md` "Left out on purpose" |
-| libcxx: iostreams, locales, `<regex>`, `<filesystem>`, time zones, most of `<ranges>`, `<stacktrace>` | Out of scope of M26 | – | M each | `docs/roadmap.md` 26 (line 961) |
+| libcxx: iostreams, locales, `<regex>`, `<filesystem>`, time zones, most of `<ranges>`, `<stacktrace>` | Out of scope of M26 | – | M each | `docs/milestones/M26.md` (line 20) |
 
 Also in `docs/ideas.md`: "`ppoll` and `pselect`" (with `select` and `sigsuspend`).
 
@@ -229,7 +229,7 @@ Also in `docs/ideas.md`: "`ppoll` and `pselect`" (with `select` and `sigsuspend`
 | Feature | Why postponed | Depends on | Size | Source |
 |---|---|---|---|---|
 | I2C-HID keyboards and touchpads | Out of scope of M14: needs ACPI AML, an I2C and a GPIO driver. A laptop needs a USB mouse until then | ACPI AML | L | `docs/design/M14.md` 1; `docs/plans/gui-plan.md` 4 "Real hardware" |
-| EHCI, OHCI and UHCI controllers | Logged as unsupported | – | L | `docs/roadmap.md` 14; `docs/hardware.md` 4 |
+| EHCI, OHCI and UHCI controllers | Logged as unsupported | – | L | `docs/milestones/M14.md`; `docs/hardware.md` 4 |
 | PS/2 mice; PS/2 keyboard LEDs | Left out of M35 and M14 | – | S | `docs/design/M35.md` "Left out"; `docs/design/M14.md` (line 236) |
 | The laptop blockers: firmware-enabled x2APIC, a gated 8254 PIT | "Known blockers this milestone does not fix" | The laptop run | M | `docs/hardware.md` 6 |
 | The xHCI Debug Capability as a serial console | "A possible later serial console" | – | M | `docs/hardware.md` 5 |
@@ -243,7 +243,7 @@ Also in `docs/ideas.md`: "Real hardware" (Raspberry Pi, a real PC), "RISC-V port
 | Feature | Why postponed | Depends on | Size | Source |
 |---|---|---|---|---|
 | A Swift binding for the toolkit | Left out of M41; Swift reaches C++ through interop | M41 | M | `docs/design/M41.md` "Left out"; `docs/plans/gui-plan.md` D2 |
-| The canvas headers in the `FeatherGraphics` Swift module | Left out of M37; M47's `featherfall` needs them | – | S | `docs/design/M37.md` "Left out"; `docs/roadmap.md` 47 |
+| The canvas headers in the `FeatherGraphics` Swift module | Left out of M37; M47's `featherfall` needs them | – | S | `docs/design/M37.md` "Left out"; `docs/milestones/M47.md` |
 | The window client library from Swift | "Usable from Swift through interop later" | M39 C1 | S | `docs/design/M39.md` 4 (line 201) |
 | Full-Swift programs importing Embedded modules; smaller full-Swift binaries (2.4 to 3.1 MB) | Chosen limits of M27 | – | M | `CLAUDE.md` limits |
 
@@ -274,7 +274,7 @@ Also in `docs/ideas.md`: "Continuous integration".
 | `docs/plans/m39-decisions.md` | Written after D1 | M39 D1 | S | `docs/plans/gui-status.md` Queue |
 | `docs/handover.md` | Stale: its next steps moved to the plan, and it says to delete it then | – | S | `docs/handover.md` |
 | `docs/posix.md` "Left out on purpose": stale rows (`fork` "M11, if adopted"; dynamic linking "ideas.md"; users "Not scheduled") | Not updated | – | S | `docs/posix.md` |
-| `docs/roadmap.md` 28: heading not marked complete while Part 3 is "maybe" | Owner's call | – | S | `CLAUDE.md` Status |
+| `docs/milestones/M28.md`: heading not marked complete while Part 3 is "maybe" | Owner's call | – | S | `CLAUDE.md` Status |
 
 ## 4. Known defects and follow-ups that are not features
 
@@ -305,10 +305,10 @@ Also in `docs/ideas.md`: "Continuous integration".
 
 So they are not proposed again. Each is "never" or "not by us" in its source, not "later".
 
-- Outside code other than Limine and the Swift sources; porting GCC or Clang. `docs/ideas.md` intro; `docs/roadmap.md` 17.
-- Full C++ in the M17 compiler (general templates, exceptions, RTTI). `docs/roadmap.md` 17.
+- Outside code other than Limine and the Swift sources; porting GCC or Clang. `docs/ideas.md` intro; `docs/milestones/M17.md`.
+- Full C++ in the M17 compiler (general templates, exceptions, RTTI). `docs/milestones/M17.md`.
 - Running real Windows or macOS programs. `docs/ideas.md` "Executable Formats".
-- Foundation, and compiling Swift on FeatherOS. `docs/roadmap.md` 27 "Out of scope"; `docs/ideas.md` "Other Languages".
+- Foundation, and compiling Swift on FeatherOS. `docs/milestones/M27.md` "Out of scope"; `docs/ideas.md` "Other Languages".
 - NVIDIA and AMD GPU drivers (closed firmware). `docs/ideas.md` "3D Graphics". Intel is in section 3: the owner reopened it.
 - HarfBuzz, ICU or FreeType; a run-time OpenType engine or TrueType rasterizer of our own (`docs/design/M34.md` says one "may come later as its own milestone"). `docs/design/ui-text-accessibility.md` "Non-goals", "Alternatives weighed".
 - Arabic Nastaliq; vertical text; ligatures; sub-pixel glyph positions; smeared bold. Same design, "Non-goals", D6, D11.
@@ -319,7 +319,7 @@ So they are not proposed again. Each is "never" or "not by us" in its source, no
 - Keyboard focus on the title-bar buttons: the window menu and its shortcut replace it. `docs/design/M40.md` "Left out", 9.
 - Pre-rendered artwork: icons, tiles, pointers and shadows are drawn live; only the boot frames are pre-rendered. `docs/plans/gui-plan.md` D12.
 - The shell inside the compositor; virtio-gpu in place of `ramfb` at boot; the Bochs registers for run-time modes on x86-64. `docs/plans/gui-plan.md` D7, D3.
-- Changing the approved boot animation's motion. `docs/roadmap.md` 38.
+- Changing the approved boot animation's motion. `docs/milestones/M38.md`.
 - Closing a window quitting its app (apps may opt in). `docs/design/GUI.md` 15; owner, 2026-11-29.
 - `Alt+F1` to `Alt+F4` for the desktop: they stay with the kernel's consoles. `docs/plans/gui-plan.md` D10.
 - `select`: `poll` does the job. `docs/posix.md` "Left out on purpose" (`docs/ideas.md` "`ppoll` and `pselect`" would add it over the same syscall).
@@ -351,7 +351,7 @@ Order of dependencies: A before M43 if its answer is yes, and before J's firewal
 | The shutdown race with `init` respawning | Fixed by M39's K1: `Spawn` gives `ESHUTDOWN` once a shutdown begins and the kill repeats every tick; `POWER` kind `race`, matrix cases 118 and 119. The original failure was never reproduced | `CLAUDE.md` Status; `docs/plans/review-fixes.md` E4; `docs/plans/m36.md` run log |
 | `ReleaseStackSlot` freeing a slot before its TLB shootdown | Fixed by the same K1 | `docs/plans/m36.md` run log A2 |
 | M37's T21, the test card at 1920x1080 | Done, matrix cases 116 and 117 | `docs/plans/m37.md` run log; `docs/plans/m35d.md` run log |
-| `mmap` and `munmap` "still open" | Anonymous and shared mappings are built (M36); only `malloc` on `mmap` is left (section 3) | `docs/roadmap.md` 11 (line 416) |
+| `mmap` and `munmap` "still open" | Anonymous and shared mappings are built (M36); only `malloc` on `mmap` is left (section 3) | `docs/milestones/M11.md` (line 197) |
 | TLB shootdown | Built with threads (M11) | `docs/ideas.md` "Scalability" |
 | A virtio-gpu driver to get AArch64 screens above 1024x768 | The size is solved by M35 Part D (`ramfb`); the driver remains as M46 Part A | `docs/ideas.md` "Graphics And Sound" (says so itself) |
 | `/etc` as a RAM copy, "find a better way later" (owner, 2026-10-29, session) | `/etc` is on the root since M29; the RAM copy remains only on a read-only root | – |
@@ -363,7 +363,7 @@ Order of dependencies: A before M43 if its answer is yes, and before J's firewal
 | Item | What was found | Check |
 |---|---|---|
 | A test race: Ctrl+C can arrive before the second process of `sleep 100 \| sleep 100` starts (`38_aarch64_shell_release`) | The owner chose "commit, then fix race" | owner, 2026-11-22, session. No fix commit was found by message search; the matrix has since passed many times |
-| I/O APIC routing for x86-64 device interrupts | Listed as follow-on work of M8 | `docs/roadmap.md` 8 (line 100). No I/O APIC code was found under `src/kernel/arch/x86_64`; devices use MSI and the PIC. Whether it is still wanted is the owner's call |
+| I/O APIC routing for x86-64 device interrupts | Listed as follow-on work of M8 | `docs/milestones/M8.md` (line 13). No I/O APIC code was found under `src/kernel/arch/x86_64`; devices use MSI and the PIC. Whether it is still wanted is the owner's call |
 | SD and eMMC for ARM boards | An early roadmap line | history: `main` 85d4b42; also `docs/design/M16.md` "Left out" |
 | The laptop blocker "no 1024x768 GOP mode" | Listed in the checklist | `docs/hardware.md` 6. M35 takes any size from the bootloader, so it may no longer apply |
 | An overlay mount or a configuration partition for `/etc` | Alternatives in an old roadmap text | history: `main` 5878148. Superseded by M29; listed only so it is not rediscovered |
