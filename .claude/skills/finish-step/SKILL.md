@@ -1,11 +1,11 @@
 ---
 name: finish-step
-description: Update FeatherOS's docs when a milestone step, part or whole milestone is done - docs/roadmap.md, docs/development.md, docs/posix.md and CLAUDE.md's Status - in the house style. Use when the user says a step or part is finished, or asks to update the docs or the handover.
+description: Update FeatherOS's docs when a milestone step, part or whole milestone is done - docs/roadmap.md, docs/development.md, docs/posix.md, docs/status.md, docs/limits.md and CLAUDE.md's Status - in the house style. Use when the user says a step or part is finished, or asks to update the docs or the handover.
 ---
 
 # Finishing a step, part or milestone
 
-The user clears the conversation between steps, so these docs are the handover. The next session must be able to continue from CLAUDE.md's Status and the roadmap alone.
+The user clears the conversation between steps, so these docs are the handover. The next session must be able to continue from CLAUDE.md's Status, docs/status.md and the roadmap alone.
 
 ## 1. Check it is really done
 
@@ -26,12 +26,11 @@ The user clears the conversation between steps, so these docs are the handover. 
 - `development.md` is for users and developers: new programs and their options, test modes and environment toggles, syscalls (the syscall table), build options, how a subsystem behaves. Put each item into the existing section it belongs to. Do not write a changelog.
 - Every new or changed libc function or header goes in `docs/posix.md`, including how it differs from POSIX and what is left out.
 
-## 4. `CLAUDE.md` Status
+## 4. `CLAUDE.md` Status, `docs/status.md`, `docs/limits.md`
 
-- Keep it short. A finished milestone is one line in the "Complete, all on `main`" list (only once it is merged; until then it stays as "in progress" with its branch).
-- The milestone in progress gets one bullet: branch, and `Part K done: <one or two sentences with the key files>` per finished part, then `Next: Part K+1, <name>.` Move detail from earlier parts to the roadmap if the bullet grows past about 15 lines.
-- Update "Known hard limits" when a limit changes, and the Branches section when a branch is cut or merged.
-- When a milestone completes, collapse its bullet to one line in the complete list and name the next milestone.
+- `CLAUDE.md` Status stays at a few short lines: milestone numbers on `main`, on `feat/gui`, in progress, planned. Never add detail there.
+- Per-milestone summaries go in `docs/status.md` (a finished milestone is one bullet; the one in progress gets one bullet with its branch, finished parts and `Next:`).
+- A changed limit goes in `docs/limits.md`. Update `CLAUDE.md`'s Branches section when a branch is cut or merged.
 
 ## 5. Memory and handover
 
