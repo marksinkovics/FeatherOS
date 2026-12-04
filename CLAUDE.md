@@ -105,7 +105,9 @@ Settings for the global `autopilot` skill. The plan of the milestone in progress
 - **Full verification:** `tools/check.sh --arch both --matrix`, run through `test-runner`. It prints one line per stage and, for each failed case, its FAIL lines with `build/matrix/<case>/`; one case re-runs with `python3 tools/matrix.py --no-build -k <name>`. After a fully green run, `rm -rf build/matrix` (about 13 GB); keep it while a failure is diagnosed.
 - **Filtered tests:** `build/unit-tests-ninja/featheros_unit_tests "<tag or name>"` (built by `./build.sh unit-test`, which runs once in full at the end), `./build.sh unit-test-tsan` for `[concurrency]`, and `tools/check.sh --arch x86_64 --modes "<MODES>"` while iterating, `--arch both` once at the end, after the lint steps in "Change workflow" pass.
 - **Verification cadence:** tiered, with one override: the matrix runs only after a plan part that changes shared code (kernel, libc, the build, the disk image or the test harness) and at the end of the milestone, without asking. Otherwise a task's unit tests, `quality.sh check` and affected smoke modes on both architectures are its verification, also when an invocation stops.
-- **Worker docs:** at the end of a task the worker updates the roadmap, CLAUDE.md Status and `docs/development.md`/`docs/posix.md` per the `finish-step` skill.
+- **Worker docs:** workers do not update docs per task (design "As built" notes aside). At each stage end one docs worker updates the roadmap, CLAUDE.md Status and `docs/development.md`/`docs/posix.md` per the `finish-step` skill. Run-log entries in a plan are at most two lines.
+- **Mutations:** at most two per risky task, none for other tasks.
+- **Plans:** frozen; fix only what a task finds wrong.
 - **Protected paths:** `build/`, `deps/`, `.claude/settings.local.json`.
 - **Risky tasks, also:** device register and DMA protocols (bring-up, reset, recovery), the boot order, the syscall ABI, filesystem writes.
 - **Failure logs:** `build/check/<stage>.log`, `build/<arch>/smoke-output.txt`, `build/matrix/<case>/`. "(stopped at the N s limit)" is a timeout; kernel failures show `PANIC`, `KERN/E`, fault lines and register dumps.
