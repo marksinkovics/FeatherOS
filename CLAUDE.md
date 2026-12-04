@@ -83,6 +83,8 @@ Settings for the global `autopilot` skill. The plan of the milestone in progress
 - **Protected paths:** `build/`, `deps/`, `.claude/settings.local.json`.
 - **Risky tasks, also:** device register and DMA protocols (bring-up, reset, recovery), the boot order, the syscall ABI, filesystem writes.
 - **Failure logs:** `build/check/<stage>.log`, `build/<arch>/smoke-output.txt`, `build/matrix/<case>/`. "(stopped at the N s limit)" is a timeout; kernel failures show `PANIC`, `KERN/E`, fault lines and register dumps.
+- **Helpers** (`tools/autopilot/`): `outline.py <file>...` (definitions with line numbers), `review-diff.sh` (review summary of the uncommitted tree), `resume.sh` (checkpoint, lanes, night summary), `record.py` (tick, run log, quality row, budget line).
+- **Outline first:** workers use `tools/autopilot/outline.py` before reading a large file.
 
 ## Deeper docs
 
