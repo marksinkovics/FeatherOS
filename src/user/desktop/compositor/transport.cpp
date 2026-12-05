@@ -62,7 +62,11 @@ SocketTransport::ListenResult SocketTransport::Listen(const char* name)
         m_error = EINVAL;
         return ListenResult::Failed;
     }
+#ifdef SOCK_CLOEXEC
+    const int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+#else
     const int listener = socket(AF_UNIX, SOCK_STREAM, 0);
+#endif
     if (listener < 0)
     {
         m_error = errno;
@@ -125,6 +129,11 @@ ClientId SocketTransport::NextId()
     return m_last_id;
 }
 
+void SocketTransport::SetAcceptHook(AcceptHook* hook)
+{
+    m_accept_hook = hook;
+}
+
 void SocketTransport::AcceptPending(int64_t now)
 {
     if (m_listener < 0 || m_server == nullptr || ListenerDescriptor(now) < 0)
@@ -133,7 +142,11 @@ void SocketTransport::AcceptPending(int64_t now)
     }
     for (int accepted = 0; accepted < MaxAcceptsPerPass;)
     {
+#ifdef SOCK_CLOEXEC
+        const int descriptor = accept4(m_listener, nullptr, nullptr, SOCK_CLOEXEC);
+#else
         const int descriptor = accept(m_listener, nullptr, nullptr);
+#endif
         if (descriptor < 0)
         {
             if (errno == EINTR)
@@ -156,16 +169,22 @@ void SocketTransport::AcceptPending(int64_t now)
         }
         const ClientId id = NextId();
         m_clients[id] = descriptor;
+        int64_t process = 0;
 #ifdef SO_PEERCRED
         struct ucred credentials = {};
         socklen_t size = sizeof(credentials);
         if (getsockopt(descriptor, SOL_SOCKET, SO_PEERCRED, &credentials, &size) == 0 &&
             size >= sizeof(credentials))
         {
-            m_processes[id] = credentials.pid;
+            process = credentials.pid;
+            m_processes[id] = process;
         }
 #endif
-        if (!m_server->Accept(id, now))
+        if (m_accept_hook != nullptr)
+        {
+            m_accept_hook->BeforeAccept(now);
+        }
+        if (!m_server->Accept(id, process, now))
         {
             // Refused: the Server has queued its Error and disconnected, which closed the socket.
             // The bytes sent stay readable by the peer after the close.

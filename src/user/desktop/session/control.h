@@ -1,0 +1,168 @@
+#ifndef FEATHEROS_USER_DESKTOP_SESSION_CONTROL_H
+#define FEATHEROS_USER_DESKTOP_SESSION_CONTROL_H
+
+#include "user/desktop/session/frame.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+namespace FeatherOS::Desktop::Session
+{
+
+// The control channel between `desktop` and the compositor (design 1.2): a socket pair the
+// compositor inherits as descriptor 3. Roles are bits.
+constexpr uint32_t RoleShell = 1;
+constexpr uint32_t RoleAssistive = 2;
+constexpr uint32_t RoleSettings = 4;
+constexpr uint32_t RoleLock = 8;   // M43; a Grant of it is refused until then
+constexpr uint32_t RoleTasks = 16; // Task Manager's Force Quit (M44 D2); refused until then
+constexpr uint32_t GrantableRoles = RoleShell | RoleAssistive | RoleSettings;
+// Grant::flags: the launch came from the shell or a click, not from a program asking. Bits 8 to
+// 15 are reserved for the session's number (M43) and refused, as is every other bit.
+constexpr uint32_t GrantByUser = 1;
+
+constexpr uint32_t ControlAppIdLength = 64;
+constexpr uint32_t MaxOutputSide = 16384;
+
+enum class ControlOp : uint16_t
+{
+    Grant = 1,
+    Revoke = 2,
+    EndClients = 3,
+    Quit = 4,
+    AppEnded = 5,
+    // 6 is M43's, 104 an app that refuses to quit: reserved, not decoded.
+    Ping = 7,
+
+    Ready = 101,
+    Stuck = 102,
+    ExitAsked = 103,
+    Pong = 105,
+};
+
+struct Grant
+{
+    static constexpr ControlOp Op = ControlOp::Grant;
+    uint32_t process_low;
+    uint32_t process_high;
+    uint32_t roles; // may be 0: every app `desktop` launches is granted, to name it (D10)
+    uint32_t flags; // GrantByUser; no other bit
+    char app_id[ControlAppIdLength];
+};
+static_assert(sizeof(Grant) == 80 && offsetof(Grant, process_low) == 0 &&
+              offsetof(Grant, process_high) == 4 && offsetof(Grant, roles) == 8 &&
+              offsetof(Grant, flags) == 12 && offsetof(Grant, app_id) == 16);
+
+struct Revoke
+{
+    static constexpr ControlOp Op = ControlOp::Revoke;
+    uint32_t process_low;
+    uint32_t process_high;
+};
+static_assert(sizeof(Revoke) == 8);
+
+// An app has ended with a status that is not 0, sent before its Revoke.
+struct AppEnded
+{
+    static constexpr ControlOp Op = ControlOp::AppEnded;
+    uint32_t process_low;
+    uint32_t process_high;
+    uint32_t status; // the exit status, or 128 + the signal; 1 to 255
+};
+static_assert(sizeof(AppEnded) == 12 && offsetof(AppEnded, status) == 8);
+
+struct Ready
+{
+    static constexpr ControlOp Op = ControlOp::Ready;
+    uint32_t width;
+    uint32_t height;
+};
+static_assert(sizeof(Ready) == 8);
+
+// A granted process has not answered for 10 s.
+struct Stuck
+{
+    static constexpr ControlOp Op = ControlOp::Stuck;
+    uint32_t process_low;
+    uint32_t process_high;
+};
+static_assert(sizeof(Stuck) == 8);
+
+// The heartbeat: `desktop` sends a Ping while the compositor runs and the compositor answers from
+// its loop with a Pong of the same serial, so a compositor that does not run its loop is found
+// however little of the channel it was sent.
+struct Ping
+{
+    static constexpr ControlOp Op = ControlOp::Ping;
+    uint32_t serial;
+};
+static_assert(sizeof(Ping) == 4);
+
+struct Pong
+{
+    static constexpr ControlOp Op = ControlOp::Pong;
+    uint32_t serial;
+};
+static_assert(sizeof(Pong) == 4);
+
+union ControlBody
+{
+    Grant grant;
+    Revoke revoke;
+    AppEnded ended;
+    Ready ready;
+    Stuck stuck;
+    Ping ping;
+    Pong pong;
+};
+
+struct ControlMessage
+{
+    ControlOp op;
+    ControlBody body;
+};
+
+enum class ControlDirection : uint8_t
+{
+    ToCompositor, // Grant, Revoke, EndClients, Quit, AppEnded, Ping
+    ToDesktop,    // Ready, Stuck, ExitAsked, Pong
+};
+
+class ControlDecoder
+{
+public:
+    explicit ControlDecoder(ControlDirection direction);
+
+    size_t Feed(const uint8_t* bytes, size_t length);
+    // Ready: message holds the frame, after the checks of ValidGrant and the others, which a
+    // frame that passes the layout but not them makes Bad.
+    Wire::DecodeStatus Next(ControlMessage* message);
+    bool Empty() const;
+    bool Failed() const;
+
+private:
+    FrameDecoder m_frames;
+    bool m_bad;
+};
+
+uint64_t ProcessOf(uint32_t low, uint32_t high);
+
+bool ValidGrant(const Grant& grant);
+bool ValidRevoke(const Revoke& revoke);
+bool ValidAppEnded(const AppEnded& ended);
+bool ValidReady(const Ready& ready);
+bool ValidStuck(const Stuck& stuck);
+
+size_t EncodeControl(ControlOp op, const void* body, size_t body_size, uint8_t* out,
+                     size_t capacity);
+
+template <typename Body> size_t EncodeControl(const Body& body, uint8_t* out, size_t capacity)
+{
+    return EncodeControl(Body::Op, &body, sizeof(Body), out, capacity);
+}
+
+size_t EncodeControlBare(ControlOp op, uint8_t* out, size_t capacity);
+
+} // namespace FeatherOS::Desktop::Session
+
+#endif

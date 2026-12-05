@@ -12,6 +12,7 @@
 
 #include <deque>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -38,6 +39,23 @@ struct DialogButton
     ButtonKind kind = ButtonKind::Default;
     // Runs once the dialog is gone; may show another dialog.
     std::function<void()> action;
+};
+
+// A widget between a dialog's title and its buttons, and the box it wants: the box is as wide
+// and as high as the window allows up to `size`. `focus` (inside `widget`) takes the focus when
+// the dialog opens, else the default button does.
+class DialogBox;
+
+struct DialogContent
+{
+    std::unique_ptr<Widget> widget;
+    Size size{0, 0};
+    Widget* focus = nullptr;
+    // Asked with a button's index before the dialog closes; false keeps it open and runs no
+    // action.
+    std::function<bool(size_t)> allowed;
+    // Called once the box is in the window, with it.
+    std::function<void(DialogBox&)> opened;
 };
 
 // The scrim under a dialog (design 1.6): `#05080E` at 115 of 255 over the whole window. It is
@@ -78,13 +96,17 @@ public:
     // primary whatever its kind. `activated` is called with the button's index.
     DialogBox(std::string_view title, std::string_view body, std::vector<DialogButton> buttons,
               bool alert, const std::function<void(size_t)>& activated,
-              AlertType type = AlertType::None);
+              AlertType type = AlertType::None, std::unique_ptr<Widget> content = {},
+              Size content_box = {0, 0});
 
     const std::string& Title() const;
     size_t ButtonCount() const;
     PushButton& ButtonAt(size_t index) const;
     // What the button runs after the dialog closes; empty for none.
     std::function<void()> ActionOf(size_t index) const;
+    // False when the content's guard refuses the button.
+    bool Allowed(size_t index) const;
+    void SetGuard(std::function<bool(size_t)> allowed);
     // The button that takes the focus when the dialog opens: the first primary one, else the
     // first.
     PushButton& DefaultButton() const;
@@ -119,6 +141,9 @@ private:
     GlyphView* m_icon;
     std::vector<PushButton*> m_buttons;
     std::vector<std::function<void()>> m_actions;
+    std::function<bool(size_t)> m_guard;
+    Widget* m_content;
+    Size m_content_box;
     bool m_alert;
     AlertType m_type;
     std::function<void()> m_on_cancel;
@@ -142,6 +167,8 @@ public:
 
     void Show(std::string title, std::string body, std::vector<DialogButton> buttons, bool alert,
               std::function<void()> on_cancel, AlertType type = AlertType::None);
+    void ShowContent(std::string title, DialogContent content, std::vector<DialogButton> buttons,
+                     std::function<void()> on_cancel);
     bool Open() const;
     size_t Waiting() const;
     // The open dialog's box, null with none.
@@ -156,8 +183,10 @@ private:
         bool alert;
         std::function<void()> on_cancel;
         AlertType type;
+        DialogContent content;
     };
 
+    void Enqueue(Request request);
     void OpenNow(Request request);
     void Chosen(size_t index);
     void Finish(const std::function<void()>& action);

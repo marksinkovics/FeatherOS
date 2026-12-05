@@ -14,6 +14,9 @@ PROGRAMS_INPUT = (
     b"typed into stdin\nread by fgets\n42 answer\nenv\n"
     # The C++ standard library's headers, then the help and an error.
     b"cxxtest\ncxxtest -h\ncxxtest extra\n"
+    # launch asks `desktop`, which does not run here: the help, two errors in
+    # its own arguments, and the refused connection.
+    b"launch -h\nlaunch\nlaunch Bad/Id\nlaunch files\n"
 )
 EXPECTED_PROGRAMS_OUTPUT = (
     "usage: date",
@@ -43,6 +46,9 @@ EXPECTED_PROGRAMS_OUTPUT = (
     "fanout: 6 children exited",
     f"cxxtest: {CXXTEST_CHECKS} checks passed",
     "usage: cxxtest",
+    "usage: launch [--new] <app id>",
+    "launch: Bad/Id is not an app ID",
+    "launch: cannot connect to the session: Connection refused",
 )
 # libctest checks the x87 long double functions only on x86-64.
 LIBCTEST_CHECKS = {"x86_64": 670, "aarch64": 658}

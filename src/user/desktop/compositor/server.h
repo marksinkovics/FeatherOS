@@ -1,12 +1,15 @@
 #ifndef FEATHEROS_USER_DESKTOP_COMPOSITOR_SERVER_H
 #define FEATHEROS_USER_DESKTOP_COMPOSITOR_SERVER_H
 
+#include "user/desktop/compositor/effects.h"
 #include "user/desktop/compositor/seat.h"
 #include "user/desktop/placement.h"
 #include "user/desktop/scene/scene.h"
+#include "user/desktop/session/roles.h"
 #include "user/desktop/wire/decoder.h"
 #include "user/desktop/wire/descriptor_slot.h"
 #include "user/desktop/wire/messages.h"
+#include "user/desktop/wm/geometry.h"
 #include "user/graphics/dirty_region.h"
 #include "user/graphics/surface.h"
 
@@ -34,6 +37,19 @@ using ClientId = uint32_t;
 // a client that has not answered for UnresponsiveAfter is unresponsive.
 constexpr int64_t PingInterval = 2000;
 constexpr int64_t UnresponsiveAfter = 5000;
+// A client that holds the Shell or the Assistive role and has not answered two pings by then is
+// reported to `desktop` (TakeStuckRoleHolders), unless the compositor's own loop was late
+// meanwhile: it is asked to wake every LoopWatchStep while such a ping is out, and a wake more than
+// LoopLateAfter after that restarts the clocks of those pings, so a paused guest ends nobody.
+constexpr int64_t StuckAfter = 10000;
+constexpr int64_t LoopWatchStep = 1000;
+constexpr int64_t LoopLateAfter = 1000;
+// A process granted the Shell or Assistive role that has no greeted connection by then is reported
+// to `desktop` (TakeUngreetedRoleHolders).
+constexpr int64_t RoleGreetingMs = 10000;
+// The zones the layers of a shell reserved stay this long after its connection ended, or until a
+// new shell maps its first layer (M42 1.3, I9): windows do not move while it is restarted.
+constexpr int64_t LayerGraceMs = 5000;
 // A window whose thumbnail is shown but which nothing else shows is sent Frame at most this often
 // (design M40 1.8, the same 100 ms as ThumbnailInterval).
 constexpr int64_t ThumbnailFrameInterval = 100;
@@ -73,6 +89,17 @@ public:
     virtual void Kill(ClientId client) = 0;
 };
 
+// Which mapped layers EndLayers ends with LayerDone (M42 1.3).
+enum class LayerEnd : uint8_t
+{
+    // Every dismissable layer: a view opened, the console went, the output changed.
+    Dismissable,
+    // The dismissable modal layers: a press outside the topmost one's box.
+    Modals,
+    // The modal layers and popovers, dismissable or not, of the clients that do not answer.
+    Unresponsive,
+};
+
 // What the window policy hears about windows (design M40 1.9). Called while the server changes
 // state, inside a request: the observer may not call the server or the seat, but WindowUnmapping,
 // where it may draw a snapshot through the scene.
@@ -105,6 +132,19 @@ public:
     // its margins included (M41 1.8.1).
     virtual void PopupMapped(SurfaceId surface, int32_t x, int32_t y, uint32_t width,
                              uint32_t height) = 0;
+    // The shell asked for a window action (M42 1.5) that the policy carries out: Activate to
+    // WindowMenu and HideApp. Checked and bounded by the server; the observer queues it like any
+    // other event and acts at its next Settle.
+    virtual void ShellActed(const Wire::ShellAction& action)
+    {
+        (void)action;
+    }
+    // The shell sent a SetLook that differs from the last (M42 1.12): checked, and already sent
+    // to the clients as Theme. The observer applies what it keeps.
+    virtual void ShellLooked(const Wire::SetLook& look)
+    {
+        (void)look;
+    }
 };
 
 // The compositor's server side (M39 section 3): clients, surfaces, buffers, the limits of 1.5 and
@@ -128,11 +168,37 @@ public:
     Server& operator=(const Server&) = delete;
     ~Server();
 
-    // A new connection. False when it was refused: the 33rd client or one after Shutdown (it has
-    // been sent an Error and disconnected), or an id that is already a client or 0 (nothing is
-    // sent or disconnected: the id belongs to the live client). A connection that sends no good
-    // Hello within UnresponsiveAfter gets Error and is disconnected by Tick.
-    bool Accept(ClientId client, int64_t now);
+    // A new connection of `process`, which the kernel named (SO_PEERCRED), 0 when it did not. False
+    // when it was refused: past MaxClients (two of them kept for processes that hold a role), past
+    // MaxClientsPerProcess of one process, or after Shutdown (it has been sent an Error and
+    // disconnected), or an id that is already a client or 0 (nothing is sent or disconnected: the
+    // id belongs to the live client). A connection that sends no good Hello within
+    // UnresponsiveAfter gets Error and is disconnected by Tick.
+    bool Accept(ClientId client, int64_t process, int64_t now);
+    // `desktop`'s word on who holds a role (M42 1.2, I1). A role is asked of the table at each
+    // request, by the connection's process, and never kept in the client; Revoke takes it from the
+    // process's open connections too.
+    // The two limits of Accept, which a test of the 32-client cap needs without 32 processes.
+    void SetClientLimits(uint32_t kept_for_roles, uint32_t per_process);
+    // now is when the grant was written, -1 for the Server's own clock, which is the last round's.
+    bool GrantRole(const Session::Grant& grant, int64_t now = -1);
+    void RevokeRole(uint64_t process);
+    // The processes granted the Shell or the Assistive role that have no connection that said
+    // Hello RoleGreetingMs after their grant (stopped before connecting, or waiting for room
+    // in the listener's backlog), each once: `desktop` ends them as it ends one that stops
+    // answering. Taken after Tick.
+    void TakeUngreetedRoleHolders(std::vector<uint64_t>* processes);
+    // The processes with the Shell or the Assistive role that did not answer two pings in
+    // StuckAfter, or that the user's key named (ReportShellStuck), each once per press or per
+    // silence. Taken after Tick and after the input.
+    void TakeStuckRoleHolders(std::vector<uint64_t>* processes);
+    // `Super+Shift+Alt+Esc` (M42 1.3): the shell process that has a connection is reported stuck.
+    void ReportShellStuck();
+    uint32_t RolesOf(ClientId client) const;
+    // QuitRequested to every client that has greeted, windows or not, and to each that greets
+    // later: one that was at its gate or had not said Hello is asked as well.
+    void EndClients();
+
     // The socket ended or failed. Everything of the client goes; nothing is sent.
     void ClientGone(ClientId client);
     // What one read gave: its bytes and the descriptors that came with them (taken over: every
@@ -186,6 +252,26 @@ public:
     // Every tooltip, for what ends them that the server does not see itself: a key the policy took.
     void EndTooltips();
 
+    // Layers that end with LayerDone: the surface is unmapped and answers to nothing but
+    // DestroySurface (PopupEnded says so), and a layer that held the keyboard gives it back.
+    void EndLayers(LayerEnd which);
+    // The layers that can hold the keyboard (M42 1.4), as Desk::KeyboardOwner asks: the topmost
+    // mapped layer of the kind with keyboard 2, 0 for none. A layer of a client that does not
+    // answer is none.
+    SurfaceId ModalLayer() const;
+    SurfaceId PopoverWithKeyboard() const;
+    // The layer parent of the newest open popup of a layer with keyboard 1 or 2, 0 for none.
+    SurfaceId PopupLayerParent() const;
+    // The layer ShellFocus gave the keyboard to, 0 for none.
+    SurfaceId ShellFocusLayer() const;
+    // A press elsewhere, a view or Hidden: the keyboard goes back.
+    void ReturnShellFocus();
+    // SetLayer::flags of a layer whose SetLayer has been applied, 0 for any other surface.
+    uint32_t LayerFlagsOf(SurfaceId surface) const;
+    // A grab or a view is on: no popup of a layer opens (M42 1.3). The policy tells it at each
+    // Settle.
+    void SetLayerPopupsBlocked(bool blocked);
+
     // The topmost surface that takes input at the point, 0 for none; the surface's top-left.
     SurfaceId SurfaceAt(int32_t x, int32_t y) const;
     bool SurfaceOrigin(SurfaceId surface, int32_t* x, int32_t* y) const;
@@ -198,10 +284,9 @@ public:
     void RequestClose(SurfaceId surface);
     // The surface's client has not answered a Ping for UnresponsiveAfter; false for an unknown one.
     bool SurfaceUnresponsive(SurfaceId surface) const;
-    // Force Quit: ends the process the transport recorded for the surface's client and then the
-    // connection, so the client's windows go as for a client death. Only an unresponsive client:
-    // false, and nothing happens, for one that has answered meanwhile or an unknown surface.
-    bool ForceQuit(SurfaceId surface);
+    // ForceQuit for the surface's client; false for an unknown surface. Another name than the
+    // client's, since both numbers are plain integers.
+    bool ForceQuitWindow(SurfaceId surface);
     // Asks that the window be sent a Configure with this size (0x0: the client's choice) and
     // state, and returns the serial it will carry. At most one waits per surface and a newer one
     // replaces it, with the same serial; it is appended by the Flush that finds the client's queue
@@ -262,14 +347,119 @@ public:
     // A Wire::PointerShape number.
     uint32_t PointerShapeOf(SurfaceId surface) const;
     uint32_t ConfigureSerial(SurfaceId surface) const;
-    // Wire::RoleWindow, RolePopup or RoleTooltip; 0 for an unknown surface.
+    // Wire::RoleWindow, RolePopup, RoleTooltip or RoleLayer; 0 for an unknown surface.
     uint32_t RoleOf(SurfaceId surface) const;
     // A popup that has ended is mapped no more and answers to nothing but DestroySurface.
     bool PopupEnded(SurfaceId surface) const;
     // 0 until PlacePopup.
     SurfaceId ParentOf(SurfaceId surface) const;
+    // The window or layer a popup or tooltip hangs from, through its popups; 0 for any other
+    // surface and for a chain that is broken.
+    SurfaceId PopupOwnerOf(SurfaceId surface) const;
     // The surface that has the keyboard as the seat last told the server, 0 for none.
     SurfaceId FocusedSurface() const;
+
+    // The shell link (M42 1.5). The connection of the process that holds the Shell role and sent
+    // ShellAttach, 0 for none; the newest attach wins and the older connection is superseded.
+    ClientId ShellClient() const;
+    // The client of a surface, 0 for an unknown one.
+    ClientId ClientOf(SurfaceId surface) const;
+    // What the shell is told about an app (ShellApp): a connection that is greeted, holds neither
+    // the Shell nor the Assistive role, and has a window, app flags or a grant from `desktop`.
+    struct AppInfo
+    {
+        ClientId client;
+        uint64_t process;
+        uint32_t flags; // Wire::ShellApp* bits
+        uint32_t windows;
+        char app_id[Wire::AppIdLength];
+    };
+    // In client order.
+    void AppsOf(std::vector<AppInfo>* apps) const;
+    // The newest complete menu list of a client (M42 1.6). `generation` is never the same for two
+    // lists, whatever serial the client gave them; `states` counts MenuState changes of the list.
+    struct MenuInfo
+    {
+        uint64_t generation;
+        uint32_t serial;
+        uint32_t count;
+        uint64_t states;
+    };
+    // False for a client with no complete list.
+    bool MenuOf(ClientId client, MenuInfo* info) const;
+    // An item of that list, valid until the server next handles a request; null when out of range.
+    const Wire::MenuItem* MenuItemOf(ClientId client, uint32_t index) const;
+    // Bytes the client's lists hold, the one that is complete and the one that is being sent.
+    size_t MenuBytesOf(ClientId client) const;
+    // The mapped windows of a client, in surface order.
+    void WindowsOf(ClientId client, std::vector<SurfaceId>* windows) const;
+    // A grant of `desktop` names the process (a launched app, the shell, the reader).
+    bool Granted(uint64_t process) const;
+    // Queues one encoded event for a client; false for an unknown one or one that would pass its
+    // queue's limit (which dooms it: callers check QueuedBytes first).
+    bool SendEvent(ClientId client, Wire::Opcode opcode, uint32_t object, const uint8_t* message,
+                   size_t size);
+    // M42 1.4, who gets the focus when a window maps. Called once for each window the policy
+    // takes, with the window that has the focus now (0 for none); false means the window opens
+    // below the focused one and its app is marked Attention. With no shell attached it is true.
+    bool FocusOnMap(SurfaceId window, SurfaceId focused);
+    // Force Quit (M42 1.5, I5), by the app's number as the shell names it. True only when all
+    // three checks hold when this is called: the client lives and has greeted, no role of its
+    // process is granted, and it is unresponsive now (the shell's ShellApp was maybe stale, so the
+    // flag is looked at again here). Then the process the kernel recorded for its connection is
+    // ended, and the connection.
+    bool ForceQuit(ClientId client);
+    // The dock's item for an app, in the output's pixels: the flights' target. False without one.
+    bool IconRectOf(ClientId client, Graphics::Rectangle* rectangle) const;
+
+    // Notifications (M42 1.9, I10): what clients sent that the shell has not been sent yet, the
+    // oldest first, at most Wire::MaxPendingNotices. A client's burst and rate are checked when it
+    // sends; what passes them goes here, and a shell that is slow or away loses the oldest.
+    struct Notice
+    {
+        ClientId app;
+        Wire::Notify body;
+    };
+    // Null when none waits; valid until the next call that changes the ring.
+    const Notice* NoticeFront() const;
+    void PopNotice();
+    size_t NoticeCount() const;
+    // Notifications dropped for a client's rate or for the ring, since the start.
+    uint64_t NoticesDropped() const;
+
+    // The shell's shortcuts (M42 1.4): the key's modifiers are ModifiersBesideSuper of the event.
+    // False when the shell registered no such key.
+    bool MatchShortcut(uint16_t code, uint32_t modifiers, uint32_t* id, uint32_t* flags) const;
+    // Shortcut {id, time} to the shell; false when it was not sent (no shell, or one that does not
+    // read: a key press never dooms it).
+    bool SendShortcut(uint32_t id, uint32_t time_ms);
+    size_t ShortcutCount() const;
+    // Registrations ignored: a key of the window table, a key held under another number, past 32.
+    uint64_t ShortcutsRefused() const;
+
+    // Layer surfaces (M42 1.3). One that is mapped: its place, what it asks for.
+    struct LayerInfo
+    {
+        SurfaceId surface;
+        uint32_t layer;
+        // The buffer's top-left and size, and the box (the buffer less the shadow), in the output.
+        Graphics::Rectangle buffer;
+        Graphics::Rectangle box;
+        uint32_t keyboard;
+        uint32_t exclusive;
+        uint32_t flags;
+        uint32_t scrim;
+    };
+    // The mapped layers, in surface order.
+    void LayersOf(std::vector<LayerInfo>* layers) const;
+    // The topmost mapped layer surface that takes input at the point, 0 for none: a window above
+    // it hides it, and so does a popup, which SurfaceAt would answer.
+    SurfaceId LayerAt(int32_t x, int32_t y) const;
+    // SetLayer::layer of a layer whose SetLayer has been applied, 0 for any other surface.
+    uint32_t LayerKindOf(SurfaceId surface) const;
+    // What the mapped layers reserve, summed on each side, and the zones of a shell that ended
+    // within LayerGraceMs. Not cut to the output (Wm::ClampReserved is the policy's).
+    Wm::Reserved LayerReserved() const;
 
 private:
     struct Client;
@@ -335,6 +525,19 @@ private:
         uint32_t limits[4] = {};
         uint32_t shape = static_cast<uint32_t>(Wire::PointerShape::Arrow);
 
+        // Layers. A SetLayer waits for the commit as an Attach does; the box is where the layer's
+        // shadowless part is in the output.
+        bool layer_next_set = false;
+        Wire::SetLayer layer_next = {};
+        bool layer_set = false;
+        Wire::SetLayer layer = {};
+        // Which of two layers is the newer, for "the topmost" (a layer maps once and stays).
+        uint64_t layer_order = 0;
+        Graphics::Rectangle box = {0, 0, 0, 0};
+        // The tint under a modal layer: a node of the layer's scene layer below the layer's own.
+        std::unique_ptr<ScrimPainter> scrim;
+        NodeId scrim_node = 0;
+
         bool motion_pending = false;
         int32_t motion_x = 0;
         int32_t motion_y = 0;
@@ -346,6 +549,8 @@ private:
         Client(ClientId client_id, Transport* transport);
 
         ClientId id;
+        // The kernel's word on the connection's process, 0 for none; a role is looked up by it.
+        uint64_t process = 0;
         Wire::Decoder decoder;
         Wire::DescriptorSlot slot;
         bool greeted = false;
@@ -355,10 +560,56 @@ private:
         std::vector<std::unique_ptr<Buffer>> buffers;
         uint64_t mapped_bytes = 0;
         bool tearing = false;
+        // Another connection of its process took the shell's layers (M42 4): this one's end, and
+        // its requests that need the Shell role are NotPermitted.
+        bool superseded = false;
         // Set when a press dismissed one of its popups; no popup of the client opens again until
         // a press or a key press has been delivered to one of its surfaces, so a client cannot
         // swallow every click by reopening a popup each time.
         bool popups_blocked = false;
+        // ShellAttach was accepted (M42 1.5).
+        bool shell_attached = false;
+        // SetAppFlags, M42 1.5: Wire::AppOpensWindows, AppQuitsWithLastWindow.
+        uint32_t app_flags = 0;
+        // A window of it did not take the focus when it mapped (M42 1.4); cleared when one has it.
+        bool attention = false;
+        // The windows the policy has taken, so that "its first window" is told.
+        uint32_t windows_taken = 0;
+        // The shell opened a window for it or activated one of its windows, -1 for never.
+        int64_t asked_at = -1;
+        bool has_icon = false;
+        Graphics::Rectangle icon = {0, 0, 0, 0};
+        // The client's menus (M42 1.6): the complete list, and the one MenuBegin started.
+        struct MenuList
+        {
+            std::vector<Wire::MenuItem> items;
+            uint32_t serial = 0;
+            uint64_t generation = 0;
+            uint64_t states = 0;
+        };
+        struct MenuBuild
+        {
+            std::vector<Wire::MenuItem> items;
+            bool active = false;
+            uint32_t serial = 0;
+            uint32_t count = 0;
+            uint32_t titles = 0;
+            uint32_t max_menu = 0;
+        };
+        MenuList menu;
+        MenuBuild menu_build;
+        // What the shell registered (M42 1.4), by its own numbers.
+        struct ShortcutEntry
+        {
+            uint32_t id;
+            uint32_t code;
+            uint32_t modifiers;
+            uint32_t flags;
+        };
+        std::vector<ShortcutEntry> shortcuts;
+        // The rate of Notify: thousandths of a notification, refilled at NoticesPerSecond.
+        int64_t notice_tokens = int64_t{Wire::NoticeBurst} * 1000;
+        int64_t notice_at = -1;
 
         std::vector<uint8_t> out;
         // Where the newest message in out starts, -1 when none or when part of it has been sent.
@@ -372,6 +623,10 @@ private:
         bool ping_outstanding = false;
         uint32_t ping_serial = 0;
         bool unresponsive = false;
+        // Pings sent since the last answer: a role holder that stays silent is sent a second one
+        // when it becomes unresponsive, and an answer to either clears both.
+        uint32_t pings_unanswered = 0;
+        bool stuck_reported = false;
     };
 
     struct Fault
@@ -397,6 +652,8 @@ private:
     static void CloseThunk(void* context, int descriptor);
     static Fault Failure(Wire::ErrorCode code, const char* text);
 
+    static bool IsPopup(const Surf* surf);
+    static bool TakesKeys(const Surf* surf);
     Client* FindClient(ClientId id) const;
     Surf* FindSurf(Client& client, uint32_t number) const;
     Surf* FindById(SurfaceId id) const;
@@ -430,6 +687,23 @@ private:
     Fault OnCommit(Surf* surf, uint32_t serial);
     Fault OnPong(Client* client, uint32_t serial);
     Fault OnPlacePopup(Client* client, Surf* surf, const Wire::PlacePopup& request);
+    Fault OnSetLayer(Surf* surf, const Wire::SetLayer& request);
+    Fault OnShellFocus(Surf* surf, const Wire::ShellFocus& request);
+    Fault OnShellAttach(Client* client, const Wire::ShellAttach& request);
+    Fault OnShellAction(Client* client, const Wire::ShellAction& action);
+    Fault OnSetIconRect(Client* client, const Wire::SetIconRect& request);
+    Fault OnMenuBegin(Client* client, const Wire::MenuBegin& begin);
+    Fault OnMenuItem(Client* client, const Wire::MenuItem& item);
+    Fault OnMenuEnd(Client* client, const Wire::MenuEnd& end);
+    Fault OnMenuState(Client* client, const Wire::MenuState& state);
+    Fault OnAppMenuChoose(Client* client, const Wire::AppMenuChoose& choose);
+    Fault OnNotify(Client* client, const Wire::Notify& notify);
+    Fault OnRegisterShortcut(Client* client, const Wire::RegisterShortcut& request);
+    Fault OnSetLook(Client* client, const Wire::SetLook& look);
+    // The app as the shell names it: greeted, and holding neither the Shell nor the Assistive role.
+    Client* FindApp(ClientId id) const;
+    bool HasAppSurface(const Client* client) const;
+    void DropIconRects();
 
     void SendConfigure(Surf* surf, uint32_t width, uint32_t height, uint32_t state);
     void DestroySurf(Surf* surf);
@@ -438,6 +712,30 @@ private:
     void ApplyCommit(Surf* surf, uint32_t serial);
     bool ApplyPopupBuffer(Surf* surf);
     bool OpenPopup(Surf* surf);
+    void ApplyLayerCommit(Surf* surf);
+    void BuildLayerNodes(Surf* surf);
+    void DropLayerNodes(Surf* surf);
+    void UnmapLayer(Surf* surf);
+    // Puts the node and its input rectangle where the output and the placement say; FollowScrim
+    // sizes and tints the scrim.
+    void FollowLayer(Surf* surf);
+    void FollowScrim(Surf* surf);
+    void WantLayerConfigure(Surf* surf);
+    void FollowLayers();
+    Wm::Reserved ZonesOf(const Client* client) const;
+    void KeepZones(const Wm::Reserved& zones);
+    void EndLayersOf(Client* client);
+    // The one place that ends a layer with LayerDone, at most once.
+    void EndLayer(Surf* surf);
+    void EndPopupsOfOtherLayers(const Surf* keep);
+    bool HoldsWatchedRole(const Client* client) const;
+    bool WatchedPingOutstanding() const;
+    SurfaceId TopLayerWithKeyboard(uint32_t kind) const;
+    bool LayerParentAllowsPopup(const Surf* popup, const Surf* parent) const;
+    void EndStaleLayers();
+    void SupersedeOthers(const Client* client);
+    bool IsShell(const Client* client) const;
+    static bool HasConfigure(const Surf* surf);
     void PositionPopup(Surf* surf, const Buffer& buffer);
     void UnmapPopup(Surf* surf);
     void DetachCurrent(Surf* surf);
@@ -457,6 +755,9 @@ private:
     Transport* m_transport;
     Scene* m_scene;
     WindowObserver* m_observer = nullptr;
+    Session::RoleTable m_roles;
+    uint32_t m_kept_for_roles = Wire::ClientsKeptForRoles;
+    uint32_t m_per_process = Wire::MaxClientsPerProcess;
     std::map<ClientId, std::unique_ptr<Client>> m_clients;
     std::map<SurfaceId, Surf*> m_surfaces;
     std::map<NodeId, Surf*> m_nodes;
@@ -465,9 +766,37 @@ private:
     uint64_t m_gone = 0;
     SurfaceId m_last_surface = 0;
     SurfaceId m_focused = 0;
+    SurfaceId m_shell_focus = 0;
+    uint64_t m_layer_orders = 0;
+    uint64_t m_menu_generation = 0;
+    std::deque<Notice> m_notices;
+    uint64_t m_notices_dropped = 0;
+    uint64_t m_shortcuts_refused = 0;
+    Wire::SetLook m_look = {};
+    bool m_layer_popups_blocked = false;
+    int64_t m_watch_due = -1;
+    std::vector<uint64_t> m_stuck;
     std::vector<SurfaceId> m_thumbnailed;
     int64_t m_now = 0;
     bool m_shutdown = false;
+    bool m_ending = false;
+    Wm::Reserved m_grace;
+    bool m_grace_active = false;
+    int64_t m_grace_until = 0;
+    struct RoleWatch
+    {
+        uint64_t process;
+        int64_t due;
+    };
+    std::vector<RoleWatch> m_role_watch;
+    std::vector<uint64_t> m_ungreeted;
+    // When each granted process was granted, for "within 60 s of the grant" (M42 1.4).
+    struct GrantTime
+    {
+        uint64_t process;
+        int64_t at;
+    };
+    std::vector<GrantTime> m_grant_times;
     int32_t m_output_width = 0;
     int32_t m_output_height = 0;
     uint32_t m_theme = 0;

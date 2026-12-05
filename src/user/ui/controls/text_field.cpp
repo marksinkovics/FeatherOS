@@ -197,6 +197,15 @@ void TextField::SetProtected(bool protect)
     NoteComposing();
 }
 
+void TextField::SetBare(TypeRole role, int32_t height)
+{
+    m_bare = true;
+    m_role = role;
+    m_height = std::max(1, height);
+    InvalidateLayout();
+    Invalidate();
+}
+
 void TextField::SetPreferredWidth(int32_t width)
 {
     if (m_preferred_width != width)
@@ -248,8 +257,8 @@ TextField::Geometry TextField::GeometryFor(int32_t border) const
     geometry.border = border;
     geometry.content_left = border + PaddingX;
     geometry.content_width = std::max(0, Bounds().width - 2 * geometry.content_left);
-    geometry.line_height = FontSetOf(TextStyle(TypeRole::Body)).LineHeight();
-    geometry.text_top = border + (ControlHeight - 2 * border - geometry.line_height) / 2;
+    geometry.line_height = FontSetOf(TextStyle(m_role)).LineHeight();
+    geometry.text_top = border + (m_height - 2 * border - geometry.line_height) / 2;
     return geometry;
 }
 
@@ -291,7 +300,7 @@ const Text::Layout& TextField::Laid() const
     {
         m_buffer.Decorations(options.decorations);
     }
-    return m_cache.Lay(Shown(), TextStyle(TypeRole::Body), options);
+    return m_cache.Lay(Shown(), TextStyle(m_role), options);
 }
 
 int32_t TextField::PenAt(size_t display_offset) const
@@ -342,7 +351,7 @@ Rectangle TextField::CaretRectangle() const
 void TextField::InvalidateInside()
 {
     const int32_t border = CurrentBorder();
-    Invalidate(Inset({0, 0, Bounds().width, ControlHeight}, border));
+    Invalidate(Inset({0, 0, Bounds().width, m_height}, border));
 }
 
 void TextField::InvalidateCaret()
@@ -451,7 +460,7 @@ void TextField::Touched(bool text_changed, bool selection_moved)
 
 Size TextField::Measure(int32_t available_width)
 {
-    int32_t height = ControlHeight;
+    int32_t height = m_height;
     if (!m_error.empty())
     {
         height += MessageGap + FontSetOf(TextStyle(TypeRole::Body)).LineHeight();
@@ -471,7 +480,7 @@ void TextField::Arrange(const Rectangle& bounds)
 Rectangle TextField::HitBounds() const
 {
     const Rectangle bounds = Bounds();
-    return {bounds.x, bounds.y, bounds.width, std::min(bounds.height, ControlHeight)};
+    return {bounds.x, bounds.y, bounds.width, std::min(bounds.height, m_height)};
 }
 
 bool TextField::Focusable() const
@@ -868,14 +877,17 @@ void TextField::Paint(Graphics::Canvas& canvas, const PaintContext& context)
 
 void TextField::PaintField(Graphics::Canvas& canvas, const Theme& theme)
 {
-    const Text::Style style = TextStyle(TypeRole::Body);
+    const Text::Style style = TextStyle(m_role);
     const int32_t border = BorderFor(theme);
     const Geometry geometry = GeometryFor(border);
     const int32_t width = Bounds().width;
-    const Rectangle box{0, 0, width, ControlHeight};
+    const Rectangle box{0, 0, width, m_height};
     const bool focused = Focused();
 
-    canvas.FillRoundedRectangle(box, RadiusSmall, theme.sunken);
+    if (!m_bare)
+    {
+        canvas.FillRoundedRectangle(box, RadiusSmall, theme.sunken);
+    }
 
     if (canvas.Save())
     {
@@ -914,6 +926,10 @@ void TextField::PaintField(Graphics::Canvas& canvas, const Theme& theme)
         canvas.Restore();
     }
 
+    if (m_bare)
+    {
+        return;
+    }
     // The border and the line inside it go over the text, which runs under them when scrolled.
     const Graphics::Color edge =
         !m_error.empty() ? theme.bad : (focused ? theme.accent : theme.line);
@@ -927,7 +943,7 @@ void TextField::PaintField(Graphics::Canvas& canvas, const Theme& theme)
     if (!m_error.empty())
     {
         canvas.DrawLayout(m_notes.Line(m_error, style, width),
-                          {0, ControlHeight + MessageGap, width, geometry.line_height}, theme.bad);
+                          {0, m_height + MessageGap, width, geometry.line_height}, theme.bad);
     }
 }
 

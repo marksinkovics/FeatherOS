@@ -1,0 +1,12 @@
+name=Window B
+short=Window B
+description=A test window for the desktop preview
+icon=calc
+color=#5a9a52
+category=Accessories
+command=/system/wintest --title "Window B" --size 340x220
+keywords=preview test window
+flags=single
+role=
+rights=all
+view=

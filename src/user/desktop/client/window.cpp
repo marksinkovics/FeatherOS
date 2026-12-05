@@ -150,6 +150,27 @@ bool Window::SetOpaque(const Rectangle& area)
         m_connection->Send(m_number, Wire::SetOpaque{area.x, area.y, area.width, area.height}));
 }
 
+bool Window::SetLayer(const Wire::SetLayer& placement)
+{
+    return Usable() && m_role == Wire::RoleLayer && Finish(m_connection->Send(m_number, placement));
+}
+
+bool Window::SetShellFocus(bool focus)
+{
+    return Usable() && m_role == Wire::RoleLayer &&
+           Finish(m_connection->Send(m_number, Wire::ShellFocus{focus ? 1U : 0U}));
+}
+
+bool Window::CommitNow()
+{
+    if (!Usable() || m_drawing != nullptr)
+    {
+        return false;
+    }
+    m_committed_serial = CommitSerial();
+    return Finish(m_connection->Send(m_number, Wire::Commit{m_committed_serial}));
+}
+
 bool Window::PlacePopup(const Wire::PlacePopup& request)
 {
     return Usable() && Finish(m_connection->Send(m_number, request));

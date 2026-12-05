@@ -1,0 +1,1412 @@
+#include "user/desktop/shell/shell_app.h"
+
+#include "user/desktop/session/directory_source.h"
+#include "user/desktop/session/session_client.h"
+#include "user/desktop/shell/bar_menus.h"
+#include "user/desktop/shell/feather_model.h"
+#include "user/desktop/shell/quill_state.h"
+#include "user/desktop/shell/status.h"
+#include "user/desktop/trash/system_files.h"
+#include "user/desktop/wire/shell_messages.h"
+#include "user/process_table.h"
+#include "user/text/foreign.h"
+#include "user/ui/layer_host.h"
+#include "user/ui/menu.h"
+
+#include <stdarg.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <memory>
+#include <string>
+#include <utility>
+
+namespace FeatherOS::Desktop::Shell
+{
+
+namespace
+{
+
+// Text of another process on a line that a test splits at its newlines.
+std::string Plain(const char* text)
+{
+    std::string result(text);
+    for (char& byte : result)
+    {
+        if (static_cast<unsigned char>(byte) < 0x20 || byte == 0x7F)
+        {
+            byte = '?';
+        }
+    }
+    return result;
+}
+
+int64_t SystemMilliseconds()
+{
+    timespec now = {};
+    clock_gettime(CLOCK_REALTIME, &now);
+    return static_cast<int64_t>(now.tv_sec) * 1000 + now.tv_nsec / 1000000;
+}
+
+} // namespace
+
+ShellApp::ShellApp(UI::Application& application, Connection& connection,
+                   const ShellOptions& options)
+    : m_application(application), m_connection(connection), m_options(options),
+      m_toasts({[this](const Wire::SetLayer& placement, UI::Size size)
+                { return m_application.OpenLayer(placement, size); },
+                [this](UI::Window* window, const Wire::SetLayer& placement, UI::Size size)
+                {
+                    UI::LayerHost* host = m_application.LayerOf(window);
+                    return host != nullptr && host->Resize(size, placement);
+                },
+                [this](UI::Window* window) { m_application.Close(window); },
+                [this](uint64_t serial)
+                {
+                    const auto& toasts = m_notices.Toasts();
+                    for (size_t index = 0; index < toasts.size(); ++index)
+                    {
+                        if (toasts[index].serial == serial)
+                        {
+                            m_notices.DismissToast(index);
+                            break;
+                        }
+                    }
+                    NoticesChanged();
+                },
+                [this](uint64_t serial)
+                {
+                    const auto& toasts = m_notices.Toasts();
+                    for (size_t index = 0; index < toasts.size(); ++index)
+                    {
+                        if (toasts[index].serial != serial)
+                        {
+                            continue;
+                        }
+                        const NoticePress press =
+                            m_notices.Press(index, m_connection.NowMilliseconds());
+                        if (press.handled)
+                        {
+                            Say("toast pressed app %u id %u", press.app, press.id);
+                            if (press.activate)
+                            {
+                                m_connection.ShellAct(Wire::ActionNotifyActivated, 0, press.app,
+                                                      press.id);
+                            }
+                            NoticesChanged();
+                        }
+                        break;
+                    }
+                }}),
+      m_popover({[this](const Wire::SetLayer& placement, UI::Size size)
+                 { return m_application.OpenLayer(placement, size); },
+                 [this](UI::Window* window, const Wire::SetLayer& placement, UI::Size size)
+                 {
+                     UI::LayerHost* host = m_application.LayerOf(window);
+                     return host != nullptr && host->Resize(size, placement);
+                 },
+                 [this](UI::Window* window) { m_application.Close(window); },
+                 [this](uint64_t serial)
+                 {
+                     m_notices.Remove(serial);
+                     NoticesChanged();
+                 },
+                 [this]
+                 {
+                     m_notices.Clear();
+                     NoticesChanged();
+                 },
+                 [this](bool on) { SetDnd(on); }, [this] { Say("notices popover closed"); }}),
+      m_menus(m_bar, {[this](const BarRow& row) { ChooseBarRow(row); },
+                      [this](bool on)
+                      {
+                          if (on)
+                          {
+                              LeaveDock();
+                          }
+                          if (m_bar_host != nullptr)
+                          {
+                              m_bar_host->SetShellFocus(on);
+                          }
+                      },
+                      [this](const std::string& line) { Say("%s", line.c_str()); }}),
+      m_dialogs(m_mirror, m_registry,
+                {[this] { return OpenDialogLayer(); }, [this](UI::Window* window)
+                 { m_application.Close(window); }, [this](uint32_t kind) { EndSession(kind); },
+                 [this](uint32_t app) { ForceQuit(app); }, [this] { RunTrashEmpty(); },
+                 [this](const std::string& line) { Say("%s", line.c_str()); }}),
+      m_quill({[this](const Wire::SetLayer& placement, UI::Size size)
+               { return m_application.OpenLayer(placement, size); }, [this](UI::Window* window)
+               { m_application.Close(window); }, [this](const Item& item, bool alternate)
+               { RunQuillItem(item, alternate); }, [this] { m_quill_window = 0; },
+               [this](const std::string& line) { Say("%s", line.c_str()); }})
+{
+}
+
+void ShellApp::Say(const char* format, ...)
+{
+    if (!m_options.log)
+    {
+        return;
+    }
+    fputs("shell: ", stdout);
+    va_list arguments;
+    va_start(arguments, format);
+    vprintf(format, arguments);
+    va_end(arguments);
+    putchar('\n');
+    fflush(stdout);
+}
+
+bool ShellApp::Start()
+{
+    Say("started pid %d", static_cast<int>(getpid()));
+    m_application.SetShellListener(this);
+    if (!m_connection.ShellAttach())
+    {
+        Say("cannot attach");
+        return false;
+    }
+    Say("attached");
+    if (!m_options.clock.empty() || m_options.cpu >= 0 || !m_options.net.empty())
+    {
+        Say("status clock \"%s\" cpu %d net %s", m_options.clock.c_str(), m_options.cpu,
+            m_options.net.c_str());
+    }
+    if (!m_options.clock.empty() && !ParseClock(m_options.clock, &m_fixed_clock))
+    {
+        Say("the clock \"%s\" is not YYYY-MM-DD HH:MM", m_options.clock.c_str());
+        m_fixed_clock = -1;
+    }
+    Session::DirectorySource source(m_options.apps);
+    m_registry.Load(source);
+    // One change, before the first layer maps (M42 1.12).
+    LoadSettings();
+    if (!OpenBar() || (m_options.dock && !OpenDock()))
+    {
+        return false;
+    }
+    NoticesChanged();
+    return true;
+}
+
+void ShellApp::LoadSettings()
+{
+    m_settings = DefaultSettings(m_options.pinned);
+    m_settings.dock_size = static_cast<uint32_t>(m_options.dock_size);
+    std::string path = m_options.settings_path;
+    const char* home = getenv("HOME");
+    if (path.empty() && home != nullptr && home[0] != '\0')
+    {
+        path = std::string(home) + "/.config/desktop.conf";
+    }
+    if (!path.empty())
+    {
+        m_settings_file = std::make_unique<SettingsFile>(UI::SystemDocumentFiles(), path);
+        m_saver = std::make_unique<SettingsSaver>(*m_settings_file);
+        LoadedSettings loaded = m_settings_file->Load(m_settings);
+        m_settings = std::move(loaded.settings);
+        Say("settings %s", loaded.file_found ? "read" : "none");
+        const int64_t now = m_connection.NowMilliseconds();
+        for (const std::string& problem : loaded.problems)
+        {
+            Say("settings problem \"%s\"", problem.c_str());
+            m_notices.PostOwn(problem, now);
+        }
+    }
+    m_notices.SetSeconds(m_settings.notify_seconds);
+    m_notices.SetDnd(m_settings.dnd);
+    m_connection.SetLook(LookOf(m_settings));
+    Say("look theme %u accent %u flags %u workspaces %u dnd %s seconds %u",
+        ThemeNumber(m_settings.theme_family, m_settings.theme_light), m_settings.accent,
+        LookOf(m_settings).flags, m_settings.workspaces, m_settings.dnd ? "on" : "off",
+        m_settings.notify_seconds);
+}
+
+void ShellApp::SettingsChanged()
+{
+    if (m_saver == nullptr)
+    {
+        return;
+    }
+    m_saver->Changed(m_settings, m_connection.NowMilliseconds());
+    ScheduleSave();
+}
+
+void ShellApp::ScheduleSave()
+{
+    if (m_bar_window == nullptr)
+    {
+        return;
+    }
+    if (m_save_timer != 0)
+    {
+        m_bar_window->CancelTimer(m_save_timer);
+        m_save_timer = 0;
+    }
+    const int64_t delay = m_saver->NextDelay(m_connection.NowMilliseconds());
+    if (delay >= 0)
+    {
+        m_save_timer = m_bar_window->AddTimer(static_cast<uint32_t>(delay), [this] { SaveDue(); });
+    }
+}
+
+void ShellApp::SaveDue()
+{
+    m_save_timer = 0;
+    const int64_t now = m_connection.NowMilliseconds();
+    std::string message;
+    switch (m_saver->Poll(now, &message))
+    {
+    case SettingsSaver::Result::Saved:
+        Say("settings saved");
+        break;
+    case SettingsSaver::Result::Retry:
+        Say("settings busy");
+        break;
+    case SettingsSaver::Result::Failed:
+        Say("settings failed \"%s\"", message.c_str());
+        PostOwn(message);
+        break;
+    case SettingsSaver::Result::Idle:
+        break;
+    }
+    ScheduleSave();
+}
+
+void ShellApp::PostOwn(const std::string& text)
+{
+    const int64_t now = m_connection.NowMilliseconds();
+    m_notices.Advance(now);
+    m_notices.PostOwn(text, now);
+    NoticesChanged();
+}
+
+void ShellApp::NoticesChanged()
+{
+    const int64_t now = m_connection.NowMilliseconds();
+    m_toasts.Sync(m_notices);
+    m_popover.Refresh(m_notices, now);
+    Say("notices %zu toasts %zu", m_notices.Notices().size(), m_notices.Toasts().size());
+    if (m_bar_window == nullptr)
+    {
+        return;
+    }
+    if (m_notice_timer != 0)
+    {
+        m_bar_window->CancelTimer(m_notice_timer);
+        m_notice_timer = 0;
+    }
+    int64_t deadline = 0;
+    if (m_notices.NextDeadline(&deadline))
+    {
+        const int64_t delay = std::max<int64_t>(deadline - now, 1);
+        m_notice_timer =
+            m_bar_window->AddTimer(static_cast<uint32_t>(delay), [this] { NoticesDue(); });
+    }
+}
+
+void ShellApp::NoticesDue()
+{
+    m_notice_timer = 0;
+    m_notices.Advance(m_connection.NowMilliseconds());
+    NoticesChanged();
+}
+
+void ShellApp::ToggleNotices()
+{
+    if (m_popover.IsOpen())
+    {
+        m_popover.Close();
+        return;
+    }
+    int32_t right = static_cast<int32_t>(m_connection.OutputWidth());
+    for (const BarItem& item : m_bar.Items())
+    {
+        if (item.kind == BarItemKind::Notifications)
+        {
+            right = item.rect.x + item.rect.width;
+        }
+    }
+    m_popover.Open(m_notices, m_connection.NowMilliseconds(),
+                   static_cast<int32_t>(m_connection.OutputWidth()), right);
+    Say("notices popover %s", m_popover.IsOpen() ? "open" : "not opened");
+}
+
+void ShellApp::SetDnd(bool on)
+{
+    m_settings.dnd = on;
+    m_notices.SetDnd(on);
+    Say("do not disturb %s", on ? "on" : "off");
+    SettingsChanged();
+    NoticesChanged();
+}
+
+bool ShellApp::OpenBar()
+{
+    const uint32_t width = m_connection.OutputWidth();
+    if (width == 0)
+    {
+        Say("no output");
+        return false;
+    }
+    const UI::Size size{static_cast<int32_t>(width), BarHeight};
+    // XRGB as guirender's offscreen surface: a premultiplied buffer rounds edges differently.
+    UI::Window* window =
+        m_application.OpenLayer(BarView::Placement(), size, Graphics::PixelFormat::Xrgb);
+    if (window == nullptr)
+    {
+        Say("cannot open the bar");
+        return false;
+    }
+    window->SetTooltipsWithoutFocus(true);
+    m_bar_window = window;
+    m_bar_host = m_application.LayerOf(window);
+    BarView::Callbacks callbacks = m_menus.Callbacks();
+    callbacks.open = [this, open = callbacks.open](size_t item)
+    {
+        const bool bell =
+            item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Notifications;
+        const bool quill =
+            item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Quill;
+        const bool workspaces =
+            item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Workspaces;
+        if (quill)
+        {
+            m_menus.Release();
+            ToggleQuill();
+            return;
+        }
+        if (!bell)
+        {
+            m_popover.Close();
+        }
+        open(item);
+        if (bell)
+        {
+            ToggleNotices();
+        }
+        if (workspaces)
+        {
+            OpenOverview();
+        }
+    };
+    callbacks.press = [this]
+    {
+        if (m_options.die_on_press)
+        {
+            kill(getpid(), SIGKILL);
+        }
+    };
+    auto view = std::make_unique<BarView>(m_bar, std::move(callbacks));
+    m_bar_view = view.get();
+    window->GetRoot().SetContent(std::move(view));
+    m_menus.Attach(*window, *m_bar_view);
+    for (const auto& key :
+         {std::pair{ShortcutFocusBar, std::pair{uint32_t{60}, uint32_t{0}}},
+          std::pair{ShortcutFeather, std::pair{uint32_t{57}, uint32_t{Wire::ModShift}}},
+          std::pair{ShortcutForceQuit, std::pair{uint32_t{1}, uint32_t{Wire::ModAlt}}},
+          std::pair{ShortcutQuill, std::pair{uint32_t{57}, uint32_t{0}}}})
+    {
+        if (!m_connection.RegisterShortcut(key.first, key.second.first, key.second.second, 0))
+        {
+            Say("cannot register the key %u", key.first);
+        }
+    }
+    if (m_options.test_keys)
+    {
+        for (const auto& key : {std::pair{ShortcutTestHang, uint32_t{67}},
+                                std::pair{ShortcutTestKillCompositor, uint32_t{68}},
+                                std::pair{ShortcutTestDie, uint32_t{87}}})
+        {
+            if (!m_connection.RegisterShortcut(key.first, key.second, 0, 0))
+            {
+                Say("cannot register the key %u", key.first);
+            }
+        }
+    }
+    m_application.HostOf(window)->SetFrameObserver(
+        [this, size, first = true](int64_t, int64_t) mutable
+        {
+            if (first)
+            {
+                first = false;
+                Say("bar mapped %dx%d exclusive %d top", size.width, size.height, BarHeight);
+            }
+        });
+    RefreshBar();
+    if (m_fixed_clock < 0)
+    {
+        m_bar_window->AddTimer(static_cast<uint32_t>(ClockTimerMilliseconds(SystemMilliseconds())),
+                               [this] { ClockDue(); });
+    }
+    return true;
+}
+
+// I18: the clock is the only reason the bar wakes by itself, once a minute.
+void ShellApp::ClockDue()
+{
+    RefreshBar();
+    m_bar_window->AddTimer(static_cast<uint32_t>(ClockTimerMilliseconds(SystemMilliseconds())),
+                           [this] { ClockDue(); });
+}
+
+void ShellApp::RefreshBar()
+{
+    if (m_bar_view == nullptr)
+    {
+        return;
+    }
+    m_bar.Update(m_mirror, m_registry);
+    m_bar.SetClock(m_fixed_clock >= 0 ? m_fixed_clock : SystemMilliseconds() / 1000);
+    m_bar.Arrange(static_cast<int32_t>(m_connection.OutputWidth()), &BarView::Measure);
+    m_bar_view->Rebuild();
+    m_menus.Refresh();
+    LogBar();
+}
+
+void ShellApp::LogBar()
+{
+    if (!m_options.log)
+    {
+        return;
+    }
+    std::string text = "bar items " + std::to_string(m_bar.Items().size()) + " left out " +
+                       std::to_string(m_bar.LeftOut());
+    for (const BarItem& item : m_bar.Items())
+    {
+        if (!item.shown)
+        {
+            continue;
+        }
+        std::string name;
+        switch (item.kind)
+        {
+        case BarItemKind::Feather:
+            name = "feather";
+            break;
+        case BarItemKind::AppName:
+            name = "app \"" + Plain(std::string(m_bar.AppMenu().title.Bytes()).c_str()) + "\"";
+            break;
+        case BarItemKind::Title:
+            name = "title " + std::to_string(item.menu + 1) + " \"" +
+                   Plain(std::string(m_bar.Menus()[item.menu].title.Bytes()).c_str()) + "\"";
+            break;
+        case BarItemKind::Quill:
+            name = "quill";
+            break;
+        case BarItemKind::Workspaces:
+            name = "workspaces";
+            break;
+        case BarItemKind::Notifications:
+            name = "notifications";
+            break;
+        case BarItemKind::Clock:
+            name = "clock \"" + std::string(m_bar.ClockLabel().Bytes()) + "\"";
+            break;
+        }
+        text += "\nshell: bar item " + name + " at " + std::to_string(item.rect.x) + ',' +
+                std::to_string(item.rect.y) + ' ' + std::to_string(item.rect.width) + 'x' +
+                std::to_string(item.rect.height);
+    }
+    if (text != m_bar_log)
+    {
+        m_bar_log = text;
+        Say("%s", text.c_str());
+    }
+}
+
+bool ShellApp::OpenDock()
+{
+    const int32_t width = static_cast<int32_t>(m_connection.OutputWidth());
+    m_dock.SetPinned(m_settings.dock_items);
+    m_dock.SetTrash(true);
+    m_dock.SetGeometry(static_cast<int32_t>(m_settings.dock_size), DockAvailable(width));
+    m_dock.Update(m_mirror, m_registry, m_connection.NowMilliseconds());
+
+    DockView::Callbacks callbacks;
+    callbacks.click = [this](size_t item) { m_dock.Click(item, *this); };
+    callbacks.menu = [this](size_t item, UI::Point at) { ShowDockMenu(item, at, false); };
+    callbacks.move = [this](int delta)
+    {
+        m_dock.Move(delta);
+        Say("dock focus item %zu", m_dock.KeyboardItem());
+        m_dock_view->Invalidate();
+    };
+    callbacks.enter = [this] { m_dock.Enter(*this); };
+    callbacks.keyboard_menu = [this]
+    {
+        if (m_dock.KeyboardFocused())
+        {
+            const UI::Rectangle rect = m_dock_view->ItemRect(m_dock.KeyboardItem());
+            ShowDockMenu(m_dock.KeyboardItem(), {rect.x, rect.y}, true);
+        }
+    };
+    callbacks.leave = [this] { LeaveDock(); };
+    auto view = std::make_unique<DockView>(m_dock, std::move(callbacks));
+    m_dock_view = view.get();
+    m_dock_view->Rebuild();
+
+    const UI::Size size = DockView::BufferSize(m_dock.Layout());
+    m_dock_buffer = size;
+    m_dock_window = m_application.OpenLayer(DockView::Placement(m_dock.Size()), size);
+    if (m_dock_window == nullptr)
+    {
+        Say("cannot open the dock");
+        return false;
+    }
+    m_dock_host = m_application.LayerOf(m_dock_window);
+    m_dock_window->SetTooltipsWithoutFocus(true);
+    m_dock_window->GetRoot().SetContent(std::move(view));
+    m_dock_window->AddRepeating(1000,
+                                [this]
+                                {
+                                    for (const DockItem& item : m_dock.Items())
+                                    {
+                                        if (item.starting)
+                                        {
+                                            RefreshDock();
+                                            return;
+                                        }
+                                    }
+                                });
+    m_dock_window->AddRepeating(TrashPollMilliseconds,
+                                [this]
+                                {
+                                    // An unchanged trash must not draw a frame (P4).
+                                    const char* home = getenv("HOME");
+                                    Trash::SystemFiles files;
+                                    if (ReadTrashContents(files, home != nullptr ? home : "") !=
+                                        m_trash)
+                                    {
+                                        ReadTrash();
+                                    }
+                                });
+    for (const auto& key :
+         {std::pair{ShortcutQuitApp, uint32_t{16}}, std::pair{ShortcutHideApp, uint32_t{35}},
+          std::pair{ShortcutFocusDock, uint32_t{61}}})
+    {
+        if (!m_connection.RegisterShortcut(key.first, key.second, 0, 0))
+        {
+            Say("cannot register the key %u", key.first);
+        }
+    }
+    m_application.HostOf(m_dock_window)
+        ->SetFrameObserver(
+            [this, first = true](int64_t, int64_t) mutable
+            {
+                if (first)
+                {
+                    first = false;
+                    Say("dock mapped %dx%d exclusive %d bottom", m_dock_buffer.width,
+                        m_dock_buffer.height, m_dock.Size() + DockShadowAllowance);
+                }
+            });
+    ReadTrash();
+    return true;
+}
+
+void ShellApp::RefreshDock()
+{
+    if (m_dock_view == nullptr)
+    {
+        return;
+    }
+    m_dock.Update(m_mirror, m_registry, m_connection.NowMilliseconds());
+    const UI::Size size = DockView::BufferSize(m_dock.Layout());
+    if (!(size == m_dock_buffer) && m_dock_host->Resize(size, DockView::Placement(m_dock.Size())))
+    {
+        m_dock_buffer = size;
+        m_dock_window->Resized();
+    }
+    m_dock_view->Rebuild();
+    const std::vector<DockIconRect> icons =
+        m_dock.IconRects(static_cast<int32_t>(m_connection.OutputWidth()),
+                         static_cast<int32_t>(m_connection.OutputHeight()));
+    for (const DockIconRect& icon : icons)
+    {
+        const auto known = std::find_if(m_icons.begin(), m_icons.end(),
+                                        [&](const DockIconRect& old)
+                                        {
+                                            return old.app == icon.app &&
+                                                   old.rect.x == icon.rect.x &&
+                                                   old.rect.y == icon.rect.y &&
+                                                   old.rect.width == icon.rect.width &&
+                                                   old.rect.height == icon.rect.height;
+                                        });
+        if (known == m_icons.end())
+        {
+            m_connection.SetIconRect(icon.app, icon.rect.x, icon.rect.y, icon.rect.width,
+                                     icon.rect.height);
+        }
+    }
+    m_icons = icons;
+    LogDock();
+}
+
+void ShellApp::LogDock()
+{
+    if (!m_options.log)
+    {
+        return;
+    }
+    const DockLayout& layout = m_dock.Layout();
+    const int32_t left = (static_cast<int32_t>(m_connection.OutputWidth()) - layout.width) / 2;
+    const int32_t top =
+        static_cast<int32_t>(m_connection.OutputHeight()) - DockMargin - layout.height;
+    static const char* const dots[] = {"none", "running", "focused", "minimized"};
+    std::string text;
+    char line[160];
+    snprintf(line, sizeof(line), "dock items %zu left out %zu box %d,%d %dx%d", layout.slots.size(),
+             layout.left_out, left, top, layout.width, layout.height);
+    text += line;
+    for (const DockSlot& slot : layout.slots)
+    {
+        const DockItem& item = m_dock.Items()[slot.item];
+        if (item.kind == DockKind::Separator)
+        {
+            snprintf(line, sizeof(line), "\nshell: dock separator");
+        }
+        else
+        {
+            snprintf(line, sizeof(line), "\nshell: dock item %s at %d,%d %dx%d dot %s%s%s%s",
+                     Plain(item.id.c_str()).c_str(), left + slot.rect.x, top + slot.rect.y,
+                     slot.rect.width, slot.rect.height, dots[static_cast<size_t>(item.dot)],
+                     item.pinned ? " pinned" : "", item.starting ? " starting" : "",
+                     item.unresponsive ? " unresponsive" : "");
+        }
+        text += line;
+    }
+    if (text != m_dock_log)
+    {
+        m_dock_log = text;
+        Say("%s", text.c_str());
+    }
+}
+
+void ShellApp::ShowDockMenu(size_t item, UI::Point at, bool keyboard)
+{
+    const std::vector<DockMenuItem> rows = keyboard ? m_dock.KeyboardMenu() : m_dock.Menu(item);
+    if (rows.empty())
+    {
+        return;
+    }
+    Say("dock menu item %zu rows %zu", item, rows.size());
+    m_dock_window->OpenMenuAt(
+        MakeDockMenu(rows, [this, item](size_t row) { m_dock.Choose(item, row, *this); }), at);
+}
+
+void ShellApp::FocusDock()
+{
+    if (m_dock_view == nullptr || !m_dock.FocusDock())
+    {
+        return;
+    }
+    m_menus.Release();
+    m_dock_host->SetShellFocus(true);
+    m_dock_window->SetFocus(m_dock_view);
+    Say("dock focus item %zu", m_dock.KeyboardItem());
+    m_dock_view->Invalidate();
+}
+
+void ShellApp::LeaveDock()
+{
+    if (!m_dock.KeyboardFocused())
+    {
+        return;
+    }
+    m_dock.LeaveDock();
+    m_dock_host->SetShellFocus(false);
+    Say("dock focus left");
+    m_dock_view->Invalidate();
+}
+
+void ShellApp::ChooseBarRow(const BarRow& row)
+{
+    const std::string command(row.command);
+    Say("bar chose %s %u", Plain(command.c_str()).c_str(), row.argument);
+    const uint32_t app = m_bar.FocusedApp();
+    const uint32_t window = m_mirror.state.focused_window;
+    if (row.command == BarCommandAppItem)
+    {
+        const auto list = m_mirror.menus.find(app);
+        if (list != m_mirror.menus.end())
+        {
+            m_connection.AppMenuChoose(app, list->second.serial, row.argument);
+        }
+    }
+    else if (row.command == BarCommandAppHide)
+    {
+        HideApp(app);
+    }
+    else if (row.command == BarCommandAppQuit)
+    {
+        Quit(app);
+    }
+    else if (row.command == BarCommandAppForceQuit)
+    {
+        ForceQuit(app);
+    }
+    else if (row.command == BarCommandNewWindow)
+    {
+        OpenWindow(app);
+    }
+    else if (row.command == "window.minimize")
+    {
+        Minimize(window);
+    }
+    else if (row.command == "window.close")
+    {
+        m_connection.ShellAct(Wire::ActionClose, window, 0, 0);
+    }
+    else if (row.command == "desktop.show")
+    {
+        m_connection.ShellAct(Wire::ActionShowDesktop, 0, 0, 0);
+    }
+    else if (row.command == BarCommandOpenSettings)
+    {
+        Launch("settings");
+    }
+    else
+    {
+        RunBarCommand(row);
+    }
+}
+
+UI::Window* ShellApp::OpenDialogLayer()
+{
+    const uint32_t width = m_connection.OutputWidth();
+    const uint32_t height = m_connection.OutputHeight();
+    if (width == 0 || height == 0)
+    {
+        return nullptr;
+    }
+    Wire::SetLayer placement = {};
+    placement.layer = Wire::LayerModal;
+    placement.edges = 15;
+    placement.keyboard = Wire::KeyboardWhileMapped;
+    return m_application.OpenLayer(placement,
+                                   {static_cast<int32_t>(width), static_cast<int32_t>(height)});
+}
+
+void ShellApp::EndSession(uint32_t kind)
+{
+    Session::Answer answer;
+    const Session::AskError error = Session::AskEndSession(kind, &answer);
+    Say("end session %u %s", kind,
+        error == Session::AskError::None ? Session::LaunchStatusText(answer.status) : "not asked");
+}
+
+void ShellApp::RunBarCommand(const BarRow& row)
+{
+    if (row.command == "system.about")
+    {
+        m_menus.Release();
+        m_dialogs.About();
+    }
+    else if (row.command == BarCommandForceQuitList)
+    {
+        m_menus.Release();
+        m_dialogs.ForceQuitList();
+    }
+    else if (row.command == "session.restart")
+    {
+        m_dialogs.Confirm(Session::EndRestart);
+    }
+    else if (row.command == "session.shutdown")
+    {
+        m_dialogs.Confirm(Session::EndShutDown);
+    }
+    else if (row.command == "session.logout")
+    {
+        m_dialogs.Confirm(Session::EndLogOut);
+    }
+    else if (!RunCommandById(row.command, row.argument, Context(), *this))
+    {
+        const std::string command(row.command);
+        Say("command %s %u not wired", Plain(command.c_str()).c_str(), row.argument);
+    }
+}
+
+void ShellApp::Launch(std::string_view id)
+{
+    const std::string name(id);
+    Session::Answer answer;
+    const Session::AskError error = Session::AskLaunch(name.c_str(), false, &answer);
+    Say("dock launch %s %s", Plain(name.c_str()).c_str(),
+        error == Session::AskError::None ? Session::LaunchStatusText(answer.status) : "not asked");
+    if (error == Session::AskError::None && answer.status == Session::LaunchStatus::Started)
+    {
+        m_dock.NoteLaunch(id, m_connection.NowMilliseconds());
+        RefreshDock();
+    }
+    else if (error != Session::AskError::None ||
+             answer.status != Session::LaunchStatus::AlreadyRunning)
+    {
+        std::string label = name;
+        if (const Session::AppEntry* entry = m_registry.Find(name); entry != nullptr)
+        {
+            label = entry->name;
+        }
+        PostOwn(LaunchFailedText(Text::Foreign(label).Bytes(),
+                                 error == Session::AskError::None
+                                     ? Session::LaunchStatusText(answer.status)
+                                     : "The desktop did not answer"));
+    }
+}
+
+void ShellApp::Activate(uint32_t window)
+{
+    Say("dock activate window %u", window);
+    m_connection.ShellAct(Wire::ActionActivate, window, 0, 0);
+}
+
+void ShellApp::Minimize(uint32_t window)
+{
+    Say("dock minimize window %u", window);
+    m_connection.ShellAct(Wire::ActionMinimize, window, 0, 0);
+}
+
+void ShellApp::OpenWindow(uint32_t app)
+{
+    Say("dock open window app %u", app);
+    m_connection.ShellAct(Wire::ActionOpenWindow, 0, app, 0);
+}
+
+void ShellApp::Quit(uint32_t app)
+{
+    Say("dock quit app %u", app);
+    m_connection.ShellAct(Wire::ActionQuit, 0, app, 0);
+}
+
+void ShellApp::ForceQuit(uint32_t app)
+{
+    Say("dock force quit app %u", app);
+    m_connection.ShellAct(Wire::ActionForceQuit, 0, app, 0);
+}
+
+void ShellApp::HideApp(uint32_t app)
+{
+    Say("dock hide app %u", app);
+    m_connection.ShellAct(Wire::ActionHideApp, 0, app, 0);
+}
+
+void ShellApp::PinsChanged(const std::vector<std::string>& pinned)
+{
+    std::string list;
+    for (const std::string& id : pinned)
+    {
+        list += (list.empty() ? "" : ",") + id;
+    }
+    Say("dock pins %s", Plain(list.c_str()).c_str());
+    m_settings.dock_items = pinned;
+    SettingsChanged();
+    RefreshDock();
+}
+
+void ShellApp::Notify(const std::string& text)
+{
+    Say("dock notice \"%s\"", Plain(text.c_str()).c_str());
+    PostOwn(text);
+}
+
+void ShellApp::OnShellState(const Wire::ShellState& body)
+{
+    m_mirror.OnShellState(body);
+    RefreshDock();
+    RefreshBar();
+    Say("state workspace %u of %u focused window %u app %u flags %u", body.workspace,
+        body.workspace_count, body.focused_window, body.focused_app, body.flags);
+}
+
+void ShellApp::OnShellWindow(uint32_t window, const Wire::ShellWindow& body)
+{
+    m_mirror.OnShellWindow(window, body);
+    RefreshDock();
+    RefreshBar();
+    RefreshQuill();
+    Say("window %u app %u flags %u workspace %u zone %u order %u \"%s\"", window, body.app,
+        body.flags, body.workspace, body.zone, body.order, Plain(body.title).c_str());
+}
+
+void ShellApp::OnShellWindowGone(uint32_t window)
+{
+    m_mirror.OnShellWindowGone(window);
+    RefreshDock();
+    RefreshBar();
+    RefreshQuill();
+    Say("window %u gone", window);
+}
+
+void ShellApp::OnShellApp(uint32_t app, const Wire::ShellApp& body)
+{
+    m_mirror.OnShellApp(app, body);
+    m_dialogs.Refresh();
+    RefreshDock();
+    RefreshBar();
+    Say("app %u %s flags %u windows %u", app, Plain(body.app_id).c_str(), body.flags, body.windows);
+}
+
+void ShellApp::OnShellAppGone(uint32_t app)
+{
+    m_mirror.OnShellAppGone(app);
+    m_dialogs.Refresh();
+    RefreshDock();
+    RefreshBar();
+    Say("app %u gone", app);
+}
+
+void ShellApp::OnShellHint(uint32_t kind, uint32_t value)
+{
+    m_mirror.OnShellHint(kind, value);
+    Say("hint %u %u", kind, value);
+    std::string name;
+    if (kind == Wire::HintAppEndedBadly && !m_mirror.hints.empty() &&
+        m_mirror.hints.back().app_known)
+    {
+        name = AppLabel(m_mirror.hints.back().app, m_registry);
+    }
+    else if (kind == Wire::HintAppEndedBadly)
+    {
+        return;
+    }
+    const std::string text = HintNoticeText(kind, value, name);
+    if (!text.empty())
+    {
+        PostOwn(text);
+    }
+}
+
+void ShellApp::OnAppMenuBegin(uint32_t app, const Wire::MenuBegin& body)
+{
+    m_mirror.OnAppMenuBegin(app, body);
+}
+
+void ShellApp::OnAppMenuItem(uint32_t app, const Wire::MenuItem& body)
+{
+    m_mirror.OnAppMenuItem(app, body);
+}
+
+void ShellApp::OnAppMenuEnd(uint32_t app, const Wire::MenuEnd& body)
+{
+    m_mirror.OnAppMenuEnd(app, body);
+    Say("menu %u serial %u", app, body.serial);
+    RefreshBar();
+}
+
+void ShellApp::OnAppMenuState(uint32_t app, const Wire::MenuState& body)
+{
+    m_mirror.OnAppMenuState(app, body);
+    Say("menu-state %u serial %u id %u flags %u", app, body.serial, body.id, body.flags);
+    RefreshBar();
+}
+
+void ShellApp::OnNotification(uint32_t app, const Wire::Notify& body)
+{
+    Say("notice %u %u \"%s\"", app, body.id, Plain(body.text).c_str());
+    const int64_t now = m_connection.NowMilliseconds();
+    m_notices.Advance(now);
+    m_notices.Post(app, body, now);
+    NoticesChanged();
+}
+
+void ShellApp::OnShortcut(uint32_t id, uint32_t)
+{
+    Say("shortcut %u", id);
+    switch (id)
+    {
+    case ShortcutQuitApp:
+        m_dock.QuitFocused(*this);
+        break;
+    case ShortcutHideApp:
+        m_dock.HideFocused(*this);
+        break;
+    case ShortcutFocusDock:
+        FocusDock();
+        break;
+    case ShortcutFocusBar:
+        m_menus.Focus();
+        break;
+    case ShortcutFeather:
+        m_menus.ToggleFeather();
+        break;
+    case ShortcutForceQuit:
+        m_menus.Release();
+        m_dialogs.ForceQuitList();
+        break;
+    case ShortcutQuill:
+        ToggleQuill();
+        break;
+    case ShortcutTestHang:
+        kill(getpid(), SIGSTOP);
+        break;
+    case ShortcutTestKillCompositor:
+        KillCompositor();
+        break;
+    case ShortcutTestDie:
+        kill(getpid(), SIGKILL);
+        break;
+    default:
+        break;
+    }
+}
+
+CommandContext ShellApp::Context() const
+{
+    CommandContext context;
+    context.workspace = m_mirror.state.workspace;
+    context.workspace_count = m_mirror.state.workspace_count;
+    context.theme_family = m_settings.theme_family;
+    context.theme_mode = m_settings.theme_light ? ThemeMode::Light : ThemeMode::Dark;
+    context.motion = m_settings.motion;
+    context.window_buttons_left = m_settings.buttons_left;
+    context.trash_items = m_trash == TrashContents::Full ? 1 : 0;
+    const uint32_t window = TargetWindow();
+    const auto found = m_mirror.windows.find(window);
+    if (window != 0 && found != m_mirror.windows.end())
+    {
+        context.has_focus = true;
+        context.focused_workspace = found->second.workspace;
+        switch (found->second.zone)
+        {
+        case 1:
+            context.focused_snap = Snap::Maximized;
+            break;
+        case 2:
+            context.focused_snap = Snap::Left;
+            break;
+        case 3:
+            context.focused_snap = Snap::Right;
+            break;
+        default:
+            break;
+        }
+        const auto app = m_mirror.apps.find(found->second.app);
+        context.focused_name =
+            app != m_mirror.apps.end() ? AppLabel(app->second, m_registry) : std::string("App");
+    }
+    return context;
+}
+
+uint32_t ShellApp::TargetWindow() const
+{
+    return m_quill_running ? m_quill_window : m_mirror.state.focused_window;
+}
+
+void ShellApp::KillCompositor()
+{
+    User::ProcessInfo table[User::MaximumListedProcesses];
+    const size_t count = User::ReadProcessTable(table, User::MaximumListedProcesses);
+    for (size_t index = 0; index < count; ++index)
+    {
+        if (strcmp(table[index].name, "compositor") == 0 &&
+            table[index].parent == static_cast<unsigned long long>(getppid()))
+        {
+            kill(static_cast<pid_t>(table[index].pid), SIGKILL);
+        }
+    }
+}
+
+void ShellApp::ToggleQuill()
+{
+    if (m_quill.IsOpen())
+    {
+        m_quill.Close();
+        return;
+    }
+    OpenQuill();
+}
+
+void ShellApp::OpenQuill()
+{
+    if (m_dialogs.Open() || m_connection.OutputWidth() == 0)
+    {
+        return;
+    }
+    m_menus.Release();
+    m_popover.Close();
+    m_quill_window = m_mirror.state.focused_window;
+    QuillSources sources = BuildQuillSources(m_mirror, m_registry, Context(),
+                                             m_trash == TrashContents::Full, m_recent);
+    m_quill_commands = std::move(sources.commands);
+    m_quill.Open(sources.pools, "",
+                 {static_cast<int32_t>(m_connection.OutputWidth()),
+                  static_cast<int32_t>(m_connection.OutputHeight())});
+}
+
+void ShellApp::RefreshQuill()
+{
+    if (!m_quill.IsOpen())
+    {
+        return;
+    }
+    QuillSources sources = BuildQuillSources(m_mirror, m_registry, Context(),
+                                             m_trash == TrashContents::Full, m_recent);
+    m_quill_commands = std::move(sources.commands);
+    m_quill.Refresh(sources.pools);
+}
+
+void ShellApp::NoteRecent(std::string_view id)
+{
+    const std::string name(id);
+    m_recent.erase(std::remove(m_recent.begin(), m_recent.end(), name), m_recent.end());
+    m_recent.insert(m_recent.begin(), name);
+    constexpr size_t MaxRecent = 8;
+    if (m_recent.size() > MaxRecent)
+    {
+        m_recent.resize(MaxRecent);
+    }
+}
+
+void ShellApp::RunQuillItem(const Item& item, bool alternate)
+{
+    if (!item.enabled)
+    {
+        return;
+    }
+    const Pools& pools = m_quill.State().GetPools();
+    const auto pick = [&](const std::vector<Candidate>& pool) -> const Candidate*
+    {
+        return item.source >= 0 && static_cast<size_t>(item.source) < pool.size()
+                   ? &pool[static_cast<size_t>(item.source)]
+                   : nullptr;
+    };
+    m_quill_running = true;
+    switch (item.kind)
+    {
+    case ItemKind::Window:
+        if (const Candidate* window = pick(pools.windows); window != nullptr)
+        {
+            const uint32_t id = static_cast<uint32_t>(strtoul(window->id.c_str(), nullptr, 10));
+            m_connection.ShellAct(alternate ? Wire::ActionClose : Wire::ActionActivate, id, 0, 0);
+        }
+        break;
+    case ItemKind::App:
+        if (const Candidate* app = pick(pools.apps); app != nullptr)
+        {
+            Launch(app->id);
+            NoteRecent(app->id);
+        }
+        break;
+    case ItemKind::Command:
+        if (item.source >= 0 && static_cast<size_t>(item.source) < m_quill_commands.size())
+        {
+            RunCommand(m_quill_commands[static_cast<size_t>(item.source)], Context(), *this);
+        }
+        break;
+    case ItemKind::Setting:
+        Launch("settings");
+        break;
+    case ItemKind::Run:
+        Launch("terminal");
+        break;
+    default:
+        break;
+    }
+    m_quill_running = false;
+}
+
+void ShellApp::ApplyLook()
+{
+    m_connection.SetLook(LookOf(m_settings));
+    SettingsChanged();
+}
+
+void ShellApp::SnapFocused(Snap snap)
+{
+    uint32_t zone = 0;
+    switch (snap)
+    {
+    case Snap::Left:
+        zone = 2;
+        break;
+    case Snap::Right:
+        zone = 3;
+        break;
+    case Snap::Maximized:
+        zone = 1;
+        break;
+    case Snap::None:
+        break;
+    }
+    m_connection.ShellAct(Wire::ActionSnap, TargetWindow(), 0, zone);
+}
+
+void ShellApp::MinimizeFocused()
+{
+    m_connection.ShellAct(Wire::ActionMinimize, TargetWindow(), 0, 0);
+}
+
+void ShellApp::CloseFocused()
+{
+    m_connection.ShellAct(Wire::ActionClose, TargetWindow(), 0, 0);
+}
+
+void ShellApp::MoveFocusedToWorkspace(uint32_t workspace)
+{
+    m_connection.ShellAct(Wire::ActionMoveToWorkspace, TargetWindow(), 0, workspace);
+}
+
+void ShellApp::GoToWorkspace(uint32_t workspace)
+{
+    m_connection.ShellAct(Wire::ActionSetWorkspace, 0, 0, workspace);
+}
+
+void ShellApp::ShowDesktop()
+{
+    m_connection.ShellAct(Wire::ActionShowDesktop, 0, 0, 0);
+}
+
+void ShellApp::SetThemeFamily(uint32_t family)
+{
+    m_settings.theme_family = family;
+    ApplyLook();
+}
+
+void ShellApp::SetThemeMode(ThemeMode mode)
+{
+    m_settings.theme_light = mode == ThemeMode::Light;
+    ApplyLook();
+}
+
+void ShellApp::OpenOverview()
+{
+    m_connection.ShellAct(Wire::ActionOverview, 0, 0, 0);
+}
+
+void ShellApp::SwitchWindow()
+{
+    m_connection.ShellAct(Wire::ActionSwitcher, 0, 0, 0);
+}
+
+void ShellApp::SetWindowButtonsLeft(bool left)
+{
+    m_settings.buttons_left = left;
+    ApplyLook();
+}
+
+void ShellApp::SetMotion(bool on)
+{
+    m_settings.motion = on;
+    ApplyLook();
+}
+
+void ShellApp::CustomizePanels()
+{
+    PostOwn("Customizing the panels is not available yet");
+}
+
+void ShellApp::ShowShortcuts()
+{
+    PostOwn("The shortcut list is not available yet");
+}
+
+void ShellApp::ShowAbout()
+{
+    m_menus.Release();
+    m_dialogs.About();
+}
+
+void ShellApp::LockScreen()
+{
+    PostOwn("Locking the screen is not available yet");
+}
+
+void ShellApp::Sleep()
+{
+    PostOwn("Sleep is not available yet");
+}
+
+void ShellApp::LogOut()
+{
+    m_dialogs.Confirm(Session::EndLogOut);
+}
+
+void ShellApp::Restart()
+{
+    m_dialogs.Confirm(Session::EndRestart);
+}
+
+void ShellApp::ShutDown()
+{
+    m_dialogs.Confirm(Session::EndShutDown);
+}
+
+void ShellApp::OpenTrash()
+{
+    Launch("files");
+}
+
+void ShellApp::EmptyTrash()
+{
+    if (m_trash == TrashContents::Empty)
+    {
+        PostOwn(TrashAlreadyEmptyText());
+        return;
+    }
+    m_dialogs.ConfirmEmptyTrash();
+}
+
+void ShellApp::ReadTrash()
+{
+    const char* home = getenv("HOME");
+    Trash::SystemFiles files;
+    m_trash = ReadTrashContents(files, home != nullptr ? home : "");
+    m_dock.SetTrashFull(m_trash == TrashContents::Full);
+    RefreshDock();
+    RefreshQuill();
+}
+
+void ShellApp::RunTrashEmpty()
+{
+    if (m_trash_child != 0)
+    {
+        return;
+    }
+    char program[] = "trash";
+    char verb[] = "empty";
+    char* arguments[] = {program, verb, nullptr};
+    // Only HOME matters to `trash`; the host has no `environ` declaration to pass on.
+    const char* home = getenv("HOME");
+    std::string home_entry = std::string("HOME=") + (home != nullptr ? home : "");
+    char* environment[] = {home_entry.data(), nullptr};
+    pid_t child = 0;
+    if (posix_spawn(&child, "/system/trash", nullptr, nullptr, arguments, environment) != 0)
+    {
+        PostOwn(TrashEmptyFailedText());
+        return;
+    }
+    Say("trash empty started pid %d", static_cast<int>(child));
+    m_trash_child = static_cast<int>(child);
+    m_trash_timer =
+        m_bar_window != nullptr ? m_bar_window->AddRepeating(100, [this] { TrashChildDue(); }) : 0;
+}
+
+void ShellApp::TrashChildDue()
+{
+    int status = 0;
+    const pid_t done = waitpid(static_cast<pid_t>(m_trash_child), &status, WNOHANG);
+    if (done == 0)
+    {
+        return;
+    }
+    if (m_bar_window != nullptr && m_trash_timer != 0)
+    {
+        m_bar_window->CancelTimer(m_trash_timer);
+    }
+    m_trash_timer = 0;
+    m_trash_child = 0;
+    const bool ok = done > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    Say("trash empty %s", ok ? "done" : "failed");
+    PostOwn(ok ? TrashEmptiedText() : TrashEmptyFailedText());
+    ReadTrash();
+}
+
+} // namespace FeatherOS::Desktop::Shell

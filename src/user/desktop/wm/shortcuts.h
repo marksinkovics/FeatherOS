@@ -39,12 +39,27 @@ enum class Shortcut : uint8_t
     Overview,
     // Taken, and nothing yet (design 1.4: Space, Shift+Space, L).
     Reserved,
+    // Super+Shift+Alt+Esc: the compositor's own key, which ends a shell that covers the screen
+    // (design 1.3). Taken whatever is open.
+    EndShell,
 };
 
 // `super_held` is the seat's: the Super bit, or Control and Alt together when it counts them. The
 // modifiers that formed it and Caps Lock are removed; the rest must be exactly none or Shift. A key
 // is a Linux key code.
 Shortcut LookupShortcut(uint16_t code, uint32_t modifiers, bool super_held);
+
+// What LookupShortcut compares: the modifiers less Caps Lock and the ones that formed Super (Super
+// itself, or Control and Alt when they count as Super).
+uint32_t ModifiersBesideSuper(uint32_t modifiers);
+
+// A key the table takes for itself, which a shell may not register (design M42 1.4): any but the
+// ones it only reserves (Space, Shift+Space, L). `beside_super` is as ModifiersBesideSuper gives.
+bool IsTableKey(uint16_t code, uint32_t beside_super);
+
+// The shortcuts that act on the focused window (W, M, the arrows, Shift+digit): taken and ignored
+// while a layer of the shell has the keyboard (design 1.4).
+bool ActsOnWindow(Shortcut shortcut);
 
 // The workspace a digit key names, 1 to 9; 0 for any other key.
 uint32_t WorkspaceOfKey(uint16_t code);

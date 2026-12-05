@@ -1,5 +1,6 @@
 #include "user/desktop/client/connection.h"
 
+#include "user/desktop/client/shell.h"
 #include "user/desktop/client/window.h"
 
 #include <algorithm>
@@ -25,6 +26,10 @@ void Listener::OnPointerScroll(Window*, int32_t, int32_t, uint32_t) {}
 void Listener::OnKeyEnter(Window*, uint32_t) {}
 void Listener::OnKeyLeave(Window*) {}
 void Listener::OnKey(Window*, uint32_t, uint32_t, uint32_t, uint32_t) {}
+void Listener::OnQuitRequested() {}
+void Listener::OnOpenWindow() {}
+void Listener::OnMenuChosen(uint32_t, uint32_t) {}
+void Listener::OnNotifyActivated(uint32_t) {}
 void Listener::OnDisconnected(DisconnectReason, uint32_t, const char*) {}
 
 Connection::Connection(Peer* peer) : m_peer(peer), m_decoder(Wire::Direction::Events) {}
@@ -42,6 +47,71 @@ Connection::~Connection()
 void Connection::SetListener(Listener* listener)
 {
     m_listener = listener;
+}
+
+void Connection::SetShellListener(ShellListener* listener)
+{
+    m_shell_listener = listener;
+}
+
+bool Connection::ShellAttach()
+{
+    return SendNow(0, Wire::ShellAttach{0});
+}
+
+bool Connection::ShellAct(uint32_t action, uint32_t window, uint32_t app, uint32_t value)
+{
+    return SendNow(0, Wire::ShellAction{action, window, app, value});
+}
+
+bool Connection::SetIconRect(uint32_t app, int32_t x, int32_t y, int32_t width, int32_t height)
+{
+    return SendNow(0, Wire::SetIconRect{app, x, y, width, height});
+}
+
+bool Connection::SetAppFlags(uint32_t flags)
+{
+    return SendNow(0, Wire::SetAppFlags{flags});
+}
+
+bool Connection::MenuBegin(uint32_t serial, uint32_t count)
+{
+    return SendNow(0, Wire::MenuBegin{serial, count});
+}
+
+bool Connection::MenuItem(const Wire::MenuItem& item)
+{
+    return SendNow(0, item);
+}
+
+bool Connection::MenuEnd(uint32_t serial)
+{
+    return SendNow(0, Wire::MenuEnd{serial});
+}
+
+bool Connection::MenuState(uint32_t serial, uint32_t id, uint32_t flags)
+{
+    return SendNow(0, Wire::MenuState{serial, id, flags});
+}
+
+bool Connection::AppMenuChoose(uint32_t app, uint32_t serial, uint32_t id)
+{
+    return SendNow(0, Wire::AppMenuChoose{app, serial, id});
+}
+
+bool Connection::Notify(const Wire::Notify& notify)
+{
+    return SendNow(0, notify);
+}
+
+bool Connection::RegisterShortcut(uint32_t id, uint32_t code, uint32_t modifiers, uint32_t flags)
+{
+    return SendNow(0, Wire::RegisterShortcut{id, code, modifiers, flags});
+}
+
+bool Connection::SetLook(const Wire::SetLook& look)
+{
+    return SendNow(0, look);
 }
 
 bool Connection::Alive() const
@@ -570,11 +640,12 @@ bool Connection::OnWelcome(const Wire::Welcome& welcome)
     {
         return false;
     }
-    m_limits.max_surfaces = std::min(welcome.max_surfaces, Wire::MaxSurfacesPerClient);
-    m_limits.max_buffers = std::min(welcome.max_buffers, Wire::MaxBuffersPerClient);
+    // The Shell role's limits are the larger ones; the server sends the client's own.
+    m_limits.max_surfaces = std::min(welcome.max_surfaces, Wire::MaxShellSurfaces);
+    m_limits.max_buffers = std::min(welcome.max_buffers, Wire::MaxShellBuffers);
     m_limits.max_buffer_side = std::min(welcome.max_buffer_side, Wire::MaxBufferSide);
     m_limits.max_buffer_pixels = std::min(welcome.max_buffer_pixels, Wire::MaxBufferPixels);
-    m_limits.max_mapped_bytes = std::min(welcome.max_mapped_bytes, Wire::MaxMappedBytesPerClient);
+    m_limits.max_mapped_bytes = std::min(welcome.max_mapped_bytes, Wire::MaxShellMappedBytes);
     m_limits.max_damage = std::min(welcome.max_damage, Wire::MaxPendingDamage);
     if (m_limits.max_surfaces == 0 || m_limits.max_buffers == 0 || m_limits.max_buffer_side == 0 ||
         m_limits.max_buffer_pixels == 0 || m_limits.max_mapped_bytes == 0 ||
@@ -642,7 +713,45 @@ bool Connection::Handle(const Wire::Message& message)
         }
         return true;
     case Opcode::PopupDone:
+    case Opcode::LayerDone:
         return HandlePopupDone(message.object);
+    case Opcode::QuitRequested:
+        if (m_listener != nullptr)
+        {
+            m_listener->OnQuitRequested();
+        }
+        return true;
+    case Opcode::OpenWindow:
+        if (m_listener != nullptr)
+        {
+            m_listener->OnOpenWindow();
+        }
+        return true;
+    case Opcode::ShellState:
+    case Opcode::ShellWindow:
+    case Opcode::ShellWindowGone:
+    case Opcode::ShellApp:
+    case Opcode::ShellAppGone:
+    case Opcode::ShellHint:
+    case Opcode::AppMenuBegin:
+    case Opcode::AppMenuItem:
+    case Opcode::AppMenuEnd:
+    case Opcode::AppMenuState:
+    case Opcode::Notification:
+    case Opcode::Shortcut:
+        return DeliverShellEvent(message, m_shell_listener);
+    case Opcode::NotifyActivated:
+        if (m_listener != nullptr)
+        {
+            m_listener->OnNotifyActivated(message.body.notify_activated.id);
+        }
+        return true;
+    case Opcode::MenuChosen:
+        if (m_listener != nullptr)
+        {
+            m_listener->OnMenuChosen(message.body.menu_chosen.serial, message.body.menu_chosen.id);
+        }
+        return true;
     default:
         return HandleWindowEvent(message);
     }

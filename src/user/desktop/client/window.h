@@ -54,7 +54,7 @@ public:
     Window& operator=(const Window&) = delete;
 
     // The first buffers will be width x height; false for a size outside the server's limits, a
-    // connection that is not open, or too many windows. Only Popup passes another role.
+    // connection that is not open, or too many windows. Only Popup and Layer pass another role.
     bool Create(Connection* connection, uint32_t width, uint32_t height,
                 Graphics::PixelFormat format = Graphics::PixelFormat::Xrgb,
                 uint32_t role = Wire::RoleWindow);
@@ -70,6 +70,15 @@ public:
     bool SetPointer(Wire::PointerShape shape);
     // Pending until the next commit; counts only for ARGB buffers.
     bool SetOpaque(const Graphics::Rectangle& area);
+    // A layer surface's placement (M42 1.3), pending until the next commit. False for any other
+    // role.
+    bool SetLayer(const Wire::SetLayer& placement);
+    // Asks for the keyboard, or gives it back: a layer with keyboard 1 (M42 1.4). False for any
+    // other role.
+    bool SetShellFocus(bool focus);
+    // A commit that attaches nothing, with the serial EndDraw would send: it applies a pending
+    // SetLayer and moves the layer without a new buffer. False while a draw is in progress.
+    bool CommitNow();
 
     bool Resize(uint32_t width, uint32_t height);
     // The size the next BeginDraw gives.

@@ -16,6 +16,7 @@ namespace FeatherOS::Desktop
 {
 
 class Window;
+class ShellListener;
 
 enum class DisconnectReason : uint8_t
 {
@@ -67,6 +68,13 @@ public:
     virtual void OnKeyLeave(Window* window);
     virtual void OnKey(Window* window, uint32_t code, uint32_t kind, uint32_t modifiers,
                        uint32_t time_ms);
+    // The shell asks the app to quit, or to open a window (M42 1.5). The app decides.
+    virtual void OnQuitRequested();
+    virtual void OnOpenWindow();
+    // The shell chose an item of the list with this serial (M42 1.6).
+    virtual void OnMenuChosen(uint32_t serial, uint32_t id);
+    // The user clicked the app's notification of this id (M42 1.9).
+    virtual void OnNotifyActivated(uint32_t id);
     // Once, when the connection ends for any reason but the program's own Close. It is called from
     // Dispatch (or Open) only, never from inside a Window call, Flush or SendRaw that found the
     // failure: those return false and the next Dispatch reports it, before it returns -1, so a
@@ -119,6 +127,9 @@ public:
     Connection& operator=(const Connection&) = delete;
 
     void SetListener(Listener* listener);
+    // Where the shell's lists go once ShellAttach was sent; a connection that is not the shell's
+    // is never sent them.
+    void SetShellListener(ShellListener* listener);
 
     // Sends Hello and waits for Welcome (Output and Theme follow it at once and are dispatched).
     bool Open(const char* app_id, int timeout_ms = DefaultOpenTimeoutMs);
@@ -152,6 +163,29 @@ public:
     uint32_t Theme() const;
     uint32_t Accent() const;
     uint32_t ThemeFlags() const;
+
+    // The requests of M42 1.5. The first three need the Shell role (the compositor ends the
+    // connection of a program that has none); ShellAttach is once, and everything is sent after it.
+    bool ShellAttach();
+    bool ShellAct(uint32_t action, uint32_t window, uint32_t app, uint32_t value);
+    bool SetIconRect(uint32_t app, int32_t x, int32_t y, int32_t width, int32_t height);
+    // What an app tells of itself: Wire::AppOpensWindows, Wire::AppQuitsWithLastWindow.
+    bool SetAppFlags(uint32_t flags);
+    // An app's menu list (M42 1.6), as MenuBegin, MenuItem for each item and MenuEnd; the server
+    // takes only a complete list. Each is queued without the others, so that a mode of wintest can
+    // send a list that is not one. AppMenuChoose is the shell's.
+    bool MenuBegin(uint32_t serial, uint32_t count);
+    bool MenuItem(const Wire::MenuItem& item);
+    bool MenuEnd(uint32_t serial);
+    bool MenuState(uint32_t serial, uint32_t id, uint32_t flags);
+    bool AppMenuChoose(uint32_t app, uint32_t serial, uint32_t id);
+    // A notification (M42 1.9, any client): `text` is the title, a newline and the body. Sent as it
+    // is; the toolkit's Notify cleans what a program passes. More than a burst of 8 and then 4 a
+    // second are dropped by the compositor, silently.
+    bool Notify(const Wire::Notify& notify);
+    // The shell's: a key it takes, a click on a toast, and the look (M42 1.4, 1.9, 1.12).
+    bool RegisterShortcut(uint32_t id, uint32_t code, uint32_t modifiers, uint32_t flags);
+    bool SetLook(const Wire::SetLook& look);
 
     // Queues bytes as they are, in order with everything else: for the robustness modes of
     // wintest, which send what the library never would.
@@ -187,6 +221,12 @@ private:
         const size_t size = Wire::Encode(object, body, message, sizeof(message));
         return size != 0 && Queue(message, size, -1, false);
     }
+    template <typename Body> bool SendNow(uint32_t object, const Body& body)
+    {
+        const bool queued = Alive() && Send(object, body);
+        Kick();
+        return queued && Alive();
+    }
     bool SendBare(Wire::Opcode opcode, uint32_t object);
     // Takes the descriptor whatever happens.
     bool SendBuffer(uint32_t number, const Wire::CreateBuffer& body, int descriptor);
@@ -207,6 +247,7 @@ private:
 
     Peer* m_peer;
     Listener* m_listener = nullptr;
+    ShellListener* m_shell_listener = nullptr;
     Wire::Decoder m_decoder;
     std::deque<Outgoing> m_out;
     size_t m_out_bytes = 0;

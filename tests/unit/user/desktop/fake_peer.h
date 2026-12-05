@@ -72,6 +72,11 @@ public:
         bool placed = false;
         W::PlacePopup place = {};
         bool ended = false;
+        // Layers (M42 1.3): the SetLayer that waits for a commit, and the one applied.
+        bool layer_pending = false;
+        W::SetLayer layer_next = {};
+        bool layer_set = false;
+        W::SetLayer layer = {};
     };
 
     // The client's side
@@ -388,6 +393,18 @@ private:
         case W::Opcode::PlacePopup:
             PlacePopup(message);
             break;
+        case W::Opcode::SetLayer:
+            if (Surface(message.object) != nullptr)
+            {
+                ServerSurface* surface = Surface(message.object);
+                if (surface->role != W::RoleLayer || !W::ValidLayer(message.body.set_layer))
+                {
+                    violations.push_back("a SetLayer on a surface that is no layer, or a bad one");
+                }
+                surface->layer_pending = true;
+                surface->layer_next = message.body.set_layer;
+            }
+            break;
         case W::Opcode::SetTitle:
         case W::Opcode::SetSizeLimits:
             if (Surface(message.object) != nullptr &&
@@ -562,9 +579,20 @@ private:
         {
             violations.push_back("a serial never sent");
         }
-        if (surface->role != W::RoleWindow && (serial != 0 || (surface->attach_pending && !surface->placed)))
+        const bool popup = surface->role == W::RolePopup || surface->role == W::RoleTooltip;
+        if (popup && (serial != 0 || (surface->attach_pending && !surface->placed)))
         {
             violations.push_back("a popup commit with a serial, or before PlacePopup");
+        }
+        if (surface->layer_pending)
+        {
+            surface->layer_pending = false;
+            surface->layer = surface->layer_next;
+            surface->layer_set = true;
+        }
+        if (surface->role == W::RoleLayer && surface->attach_pending && !surface->layer_set)
+        {
+            violations.push_back("a layer's buffer committed before its SetLayer");
         }
         surface->last_serial = serial;
         ++surface->commits;

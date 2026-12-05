@@ -58,7 +58,7 @@ One file per milestone, with its plan and completion record.
 - 39. [Compositor And Window Protocol](milestones/M39.md): Complete
 - 40. [Window Management](milestones/M40.md): Complete
 - 41. [Toolkit And UI Elements](milestones/M41.md): Complete
-- 42. [Desktop Shell](milestones/M42.md): Planned, Not Started
+- 42. [Desktop Shell](milestones/M42.md): Complete on `feat/gui`, not yet on `main`; P4 (idle CPU) is met
 - 43. [Session: Login, Lock, Power](milestones/M43.md): Planned, Not Started
 - 44. [Core Apps](milestones/M44.md): Planned, Not Started
 - 45. [Polish, Scaling And Real Hardware](milestones/M45.md): Planned, Not Started

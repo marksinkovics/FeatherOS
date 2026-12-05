@@ -69,9 +69,11 @@ bool DialogScrim::StateAffectsPaint() const
 
 DialogBox::DialogBox(std::string_view title, std::string_view body,
                      std::vector<DialogButton> buttons, bool alert,
-                     const std::function<void(size_t)>& activated, AlertType type)
-    : m_title(nullptr), m_body(nullptr), m_icon(nullptr), m_alert(alert),
-      m_type(alert ? type : AlertType::None), m_box{0, 0, 0, 0}, m_motion(Motion::Whole)
+                     const std::function<void(size_t)>& activated, AlertType type,
+                     std::unique_ptr<Widget> content, Size content_box)
+    : m_title(nullptr), m_body(nullptr), m_icon(nullptr), m_content(nullptr),
+      m_content_box(content_box), m_alert(alert), m_type(alert ? type : AlertType::None),
+      m_box{0, 0, 0, 0}, m_motion(Motion::Whole)
 {
     SetRole(alert ? Role::Alert : Role::Dialog);
     SetLabel(std::string(title));
@@ -84,6 +86,11 @@ DialogBox::DialogBox(std::string_view title, std::string_view body,
     text->SetVisible(!body.empty());
     m_body = text.get();
     Add(std::move(text));
+    if (content != nullptr)
+    {
+        m_content = content.get();
+        Add(std::move(content));
+    }
     if (buttons.empty())
     {
         buttons.push_back({"OK", ButtonKind::Primary, {}});
@@ -126,6 +133,16 @@ PushButton& DialogBox::ButtonAt(size_t index) const
 std::function<void()> DialogBox::ActionOf(size_t index) const
 {
     return index < m_actions.size() ? m_actions[index] : std::function<void()>();
+}
+
+bool DialogBox::Allowed(size_t index) const
+{
+    return !m_guard || m_guard(index);
+}
+
+void DialogBox::SetGuard(std::function<bool(size_t)> allowed)
+{
+    m_guard = std::move(allowed);
 }
 
 PushButton& DialogBox::DefaultButton() const
@@ -180,7 +197,8 @@ void DialogBox::Arrange(const Rectangle& bounds)
 {
     Widget::Arrange(bounds);
     const int32_t inset = 1 + Padding;
-    const int32_t box_width = std::min(Width, std::max(0, bounds.width - 2 * EdgeMargin));
+    const int32_t box_width = std::min(m_content != nullptr ? m_content_box.width : Width,
+                                       std::max(0, bounds.width - 2 * EdgeMargin));
     const int32_t content = std::max(0, box_width - 2 * inset);
     const int32_t indent = m_icon != nullptr ? IconSize + Gap : 0;
     const int32_t text_width = std::max(0, content - indent);
@@ -224,6 +242,15 @@ void DialogBox::Arrange(const Rectangle& bounds)
         height += Gap + body.height;
     }
     height += Gap + ActionsExtra + actions_height;
+    int32_t content_height = 0;
+    if (m_content != nullptr)
+    {
+        const int64_t fixed = height + Gap;
+        const int64_t wanted =
+            std::min<int64_t>(m_content_box.height, std::max(0, bounds.height - 2 * EdgeMargin));
+        height = std::max(fixed, wanted);
+        content_height = Saturate(height - fixed);
+    }
     const int32_t box_height = Saturate(height);
     m_box = {(bounds.width - box_width) / 2, std::max(0, (bounds.height - box_height) / 2),
              box_width, box_height};
@@ -241,6 +268,12 @@ void DialogBox::Arrange(const Rectangle& bounds)
         y += Gap;
         m_body->Arrange({left + indent, y, text_width, body.height});
         y += body.height;
+    }
+    if (m_content != nullptr)
+    {
+        y += Gap;
+        m_content->Arrange({left, y, content, content_height});
+        y += content_height;
     }
     y += Gap + ActionsExtra;
     for (const Row& row : rows)
@@ -337,8 +370,29 @@ DialogQueue::DialogQueue(Window& window)
 void DialogQueue::Show(std::string title, std::string body, std::vector<DialogButton> buttons,
                        bool alert, std::function<void()> on_cancel, AlertType type)
 {
-    Request request{
-        std::move(title), std::move(body), std::move(buttons), alert, std::move(on_cancel), type};
+    Enqueue(Request{std::move(title),
+                    std::move(body),
+                    std::move(buttons),
+                    alert,
+                    std::move(on_cancel),
+                    type,
+                    {}});
+}
+
+void DialogQueue::ShowContent(std::string title, DialogContent content,
+                              std::vector<DialogButton> buttons, std::function<void()> on_cancel)
+{
+    Enqueue(Request{std::move(title),
+                    {},
+                    std::move(buttons),
+                    false,
+                    std::move(on_cancel),
+                    AlertType::None,
+                    std::move(content)});
+}
+
+void DialogQueue::Enqueue(Request request)
+{
     if (m_box != nullptr || m_closing || m_timer || !m_waiting.empty())
     {
         m_waiting.push_back(std::move(request));
@@ -367,8 +421,8 @@ void DialogQueue::OpenNow(Request request)
     m_window.CloseMenu();
     m_scrim = static_cast<DialogScrim*>(&m_window.AddLayer(std::make_unique<DialogScrim>(), {}));
     auto box = std::make_unique<DialogBox>(
-        request.title, request.body, std::move(request.buttons), request.alert,
-        [this](size_t index) { Chosen(index); }, request.type);
+        request.title, request.body, std::move(request.buttons), request.alert, [this](size_t index)
+        { Chosen(index); }, request.type, std::move(request.content.widget), request.content.size);
     if (!request.alert)
     {
         box->SetOnCancel([this, cancelled = std::move(request.on_cancel)] { Finish(cancelled); });
@@ -378,13 +432,19 @@ void DialogQueue::OpenNow(Request request)
     options.modal = true;
     options.takes_keys = true;
     m_box = static_cast<DialogBox*>(&m_window.AddLayer(std::move(box), options));
+    m_box->SetGuard(std::move(request.content.allowed));
     m_box->Open();
-    m_window.SetFocus(&m_box->DefaultButton());
+    m_window.SetFocus(request.content.focus != nullptr ? request.content.focus
+                                                       : &m_box->DefaultButton());
+    if (request.content.opened)
+    {
+        request.content.opened(*m_box);
+    }
 }
 
 void DialogQueue::Chosen(size_t index)
 {
-    if (m_box != nullptr)
+    if (m_box != nullptr && m_box->Allowed(index))
     {
         Finish(m_box->ActionOf(index));
     }

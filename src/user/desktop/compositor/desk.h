@@ -72,12 +72,20 @@ public:
     // The theme, the buttons' side and the reserved zones may change at any time; windows follow.
     void SetTheme(UI::ThemeId theme, UI::AccentId accent);
     void SetLayout(Wm::ButtonLayout layout);
-    // What a shell reserves is cut to leave the minimum work area (Wm::ClampReserved).
+    // What the command line reserves for a shell that is not there. The zones the layers of a real
+    // shell reserve (Server::LayerReserved) are added to it, the larger of the two on each side,
+    // and the result is cut to leave the minimum work area (Wm::ClampReserved).
     void SetReserved(const Wm::Reserved& reserved);
     void SetWorkspaceCount(uint32_t count);
     // The output changed (also the first size): floating windows are fitted, a grab is cancelled,
     // popups end.
     void SetOutput(int32_t width, int32_t height);
+
+    // The surface that has the keyboard (design M42 1.4, D6): the layer of an open popup; else the
+    // topmost modal layer that takes the keyboard; else the topmost popover that does; else the
+    // layer ShellFocus gave it to; else the focused window. A layer holds it without any window
+    // losing its focused look or its place. Settle gives the seat this.
+    SurfaceId KeyboardOwner() const;
 
     // Until nothing is queued: the server's actions, the events in order, the scene and the server
     // follow the policy, the seat's focus follows the policy's, a grab that lost its window is
@@ -314,6 +322,16 @@ public:
     void WindowUnmapped(SurfaceId surface) override;
     void PopupMapped(SurfaceId surface, int32_t x, int32_t y, uint32_t width,
                      uint32_t height) override;
+    void ShellActed(const Wire::ShellAction& action) override;
+    void ShellLooked(const Wire::SetLook& look) override;
+
+    // The shell's look (M42 1.12) as the policy applied it: the theme, the buttons' side, the
+    // workspace count and reduce motion are the desk's own; the wallpaper and the pointer's size
+    // are the stage's, which the compositor sets from this. True once for each look applied.
+    bool TakeLook(Wire::SetLook* look);
+
+    // The switcher, the overview or the window menu is open (ShellState::flags bit 1).
+    bool ViewOpen() const;
 
 private:
     struct Event
@@ -325,6 +343,8 @@ private:
             Changed,
             Unmapped,
             PopupMapped,
+            ShellAction,
+            Look,
         };
         Kind kind;
         SurfaceId surface;
@@ -333,6 +353,12 @@ private:
         int32_t x = 0;
         int32_t y = 0;
         uint32_t serial = 0;
+        // ShellAction: the action, the app's number and the value; the window is `surface`.
+        uint32_t action = 0;
+        uint32_t app = 0;
+        uint32_t value = 0;
+        // Look: what SetLook said.
+        Wire::SetLook look = {};
     };
 
     struct Entry
@@ -359,6 +385,8 @@ private:
         // What the client was last told; every field is sent anew at a mapping.
         uint32_t sent_state = UINT32_MAX;
         Wm::Size sent_size{0, 0};
+        // HideApp minimized it: no flight (D20), once.
+        bool quiet_minimize = false;
     };
 
     struct Grab
@@ -407,10 +435,30 @@ private:
     void OnCommitted(const Event& event);
     void OnChanged(const Event& event);
     void OnUnmapped(const Event& event);
+    // The shell's window actions of design 1.5 (the ones that are the policy's).
+    void DoShellAction(const Event& event);
+    bool TakeRegistered(uint32_t id, uint32_t flags, KeyKind kind, uint32_t time_ms);
+    void DoLook(const Wire::SetLook& look);
+    // Where a minimize or a restore of the window flies to: its app's dock item, else the default.
+    Wm::Rectangle FlightTarget(SurfaceId window) const;
 
     Entry* Find(SurfaceId surface) const;
     Wm::ContentLimits LimitsOf(SurfaceId surface) const;
     Wm::Reserved Applied() const;
+    // The two sources of reserved zones merged, not yet cut to the output.
+    Wm::Reserved Wanted() const;
+    // Takes the layers' zones from the server when they changed: the area changes as an output
+    // change does (running transitions end, a drag or resize is cancelled, windows are fitted and
+    // sized again).
+    void FollowZones();
+    void CancelGrab();
+    // A view opened, the console went or the output changed: the dismissable layers of the shell
+    // end and a layer's hold on the keyboard goes back.
+    void EndShellLayers();
+    // The window keys are taken and do nothing while a layer has the keyboard.
+    bool LayerHasKeyboard() const;
+    // A press while a modal layer is mapped (design 1.3).
+    PressResult ModalPress(int32_t x, int32_t y, SurfaceId modal);
     // The style the theme and the layout make; the manager and every look use it.
     Wm::FrameStyle Style() const;
     // Makes the window's three nodes follow the policy; true when something changed.
@@ -527,7 +575,11 @@ private:
     UI::AccentId m_accent_id = UI::AccentId::Default;
     UI::Theme m_theme = UI::BaseTheme(UI::ThemeId::Dusk);
     Wm::ButtonLayout m_layout = Wm::ButtonLayout::Left;
+    int64_t m_hold_ms = 0;
+    bool m_look_pending = false;
+    Wire::SetLook m_look = {};
     Wm::Reserved m_reserved;
+    Wm::Reserved m_layer_reserved;
     std::map<SurfaceId, std::unique_ptr<Entry>> m_entries;
     // The order last applied to the scene, bottom first.
     std::vector<SurfaceId> m_order;

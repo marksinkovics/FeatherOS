@@ -42,6 +42,7 @@ TOGGLES = (
     "WM_TEST",
     "COMPOSITOR_STATS_TEST",
     "ELEMENTS_TEST",
+    "SHELL_UI_TEST",
     "SCREEN_SIZE_TEST",
     "PCI_TEST",
     "USB_TEST",
@@ -75,6 +76,7 @@ WEIGHTS = {
     "WM_TEST": 4,
     "COMPOSITOR_STATS_TEST": 3,
     "ELEMENTS_TEST": 3,
+    "SHELL_UI_TEST": 3,
     "SCREEN_SIZE_TEST": 1,
     "IPC_TEST": 2,
 }
@@ -363,6 +365,10 @@ CASES = [
         WM_PART="spaces",
         SCREEN="1920x1080",
     ),
+    # The shell's layers (WM_PART=layers, M42 T6 and T7): the zones a stand-in
+    # for the shell reserves, its boxes and shadows under the pointer, and the
+    # grace after its end, on both architectures.
+    *Both(202, "wm_layers", WM_TEST=ON, WM_PART="layers"),
     # The switcher (WM_PART=switcher, M40 T19, T20): minimized windows come
     # back through it, the keys, the click and the cancels, on both
     # architectures and at 1920x1080 on x86-64.
@@ -422,6 +428,23 @@ CASES = [
             (219, "resize"),
         )
     ],
+    # The shell link and Force Quit (WM_PART=shell, M42 1.5, T8 and T9): a
+    # stand-in for the shell asks for what it must not get, and Force Quit
+    # meets an app that answers and one that hangs.
+    *Both(220, "wm_shell", WM_TEST=ON, WM_PART="shell"),
+    # The shell process under desktop (SHELL_UI_PART=bar and dock, M42 A1f,
+    # T22): the bar's and the dock's layers, the window between them, a layer
+    # refused to an app, and a killed shell started again.
+    *Both(222, "shell_ui_bar", SHELL_UI_TEST=ON, SHELL_UI_PART="bar"),
+    *Both(224, "shell_ui_dock", SHELL_UI_TEST=ON, SHELL_UI_PART="dock"),
+    # The default screen at 1920x1080 against guirender (M42 A10, T33).
+    Case(
+        "226_x86_64_shell_ui_1080p",
+        "x86_64",
+        SHELL_UI_TEST=ON,
+        SHELL_UI_PART="screen",
+        SCREEN="1920x1080",
+    ),
     # The drag of M39 T15 at 1024x768 in Debug; the measuring runs are
     # tools/desktop_stats.py.
     *Both(122, "compositor_stats", COMPOSITOR_STATS_TEST=ON),
@@ -527,6 +550,7 @@ def Environment(arch, build_type, settings=None, out_dir=None):
         "SCREEN",
         "SCREEN_GRANTED",
         "WM_PART",
+        "SHELL_UI_PART",
         "COMPOSITOR_STATS_ACTIVITY",
         "SPLASH",
         "SPLASH_PART",

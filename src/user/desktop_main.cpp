@@ -1,0 +1,820 @@
+#include "user/command_line.h"
+#include "user/desktop/session/directory_source.h"
+#include "user/desktop/session/gate.h"
+#include "user/desktop/session/launch_plan.h"
+#include "user/desktop/session/registry.h"
+#include "user/desktop/session/session_server.h"
+#include "user/desktop/session/session_sockets.h"
+#include "user/desktop/session/supervisor.h"
+#include "user/process_table.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/reboot.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+namespace
+{
+
+using namespace FeatherOS::Desktop::Session;
+
+constexpr char Usage[] =
+    "usage: desktop [--apps DIR] [--compositor \"ARGS\"] [--shell \"PROGRAM ARGS\"] [--start "
+    "ID[,ID...]]\n"
+    "               [--start-assistive \"PROGRAM ARGS\"] [--no-watchdog] [--log]\n"
+    "               [--grant-delay MS] [--shell-at-end]\n";
+constexpr char Help[] =
+    "usage: desktop [--apps DIR] [--compositor \"ARGS\"] [--shell \"PROGRAM ARGS\"] [--start "
+    "ID[,ID...]]\n"
+    "               [--start-assistive \"PROGRAM ARGS\"] [--no-watchdog] [--log]\n"
+    "Starts and watches the desktop (design M42 1.2): the compositor, which it tells who holds\n"
+    "which role by process, then the shell, and the apps that are asked for. Meant for a console\n"
+    "service, as a session leader. The compositor gets ARGS after --session-fd 3; a program of\n"
+    "the session is granted by process, waits at a gate until the grant has been sent, and gets\n"
+    "no descriptor but its own. A shell that ends is started again (at most every 30 s from the\n"
+    "fifth end in a minute); a compositor that ends takes the clients with it and is started\n"
+    "again, and after three ends in a minute a text shell runs on this console. SIGTERM logs\n"
+    "out: the clients are asked to quit, then terminated after 5 s and killed 2 s later. It binds\n"
+    "the abstract name feather-session (FEATHER_SESSION names another), retrying for 10 s, and\n"
+    "never ends sooner than 3 s after it started. --apps names the folder of .app files\n"
+    "(default /system/apps), --start starts that app once the compositor is ready (repeatable),\n"
+    "--start-assistive runs a reader that holds the Assistive role, --no-watchdog does not kill a\n"
+    "program with a role that the compositor calls stuck, --log prints each program that starts\n"
+    "and ends. --grant-delay holds each grant back that long (a test hook: a program that does "
+    "not\n"
+    "wait at its gate then shows). --shell-at-end runs a text shell on this console after a log\n"
+    "out and ends when it does, instead of ending at once.";
+
+constexpr char DefaultApps[] = "/system/apps";
+constexpr char CompositorProgram[] = "/system/compositor";
+constexpr char TextShellProgram[] = "/system/shell";
+constexpr char DefaultSessionName[] = "feather-session";
+constexpr int MaxPollMilliseconds = 100;
+constexpr int PollMilliseconds = 50;
+constexpr int64_t EndKillMilliseconds = 2000;
+constexpr int GateDescriptor = 3;
+constexpr int ControlDescriptor = 3;
+// The ceiling of `RLIMIT_NOFILE`.
+constexpr int MaxInheritedDescriptor = 1024;
+
+volatile sig_atomic_t Terminated = 0;
+
+void OnTerminate(int)
+{
+    Terminated = 1;
+}
+
+int64_t NowMilliseconds()
+{
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return static_cast<int64_t>(now.tv_sec) * 1000 + now.tv_nsec / 1000000;
+}
+
+bool Split(const std::string& text, std::vector<std::string>* words)
+{
+    std::string copy = text;
+    std::vector<char*> pointers(copy.size() + 2, nullptr);
+    size_t count = 0;
+    if (FeatherOS::User::SplitCommandLine(copy.data(), pointers.data(), pointers.size(), &count) !=
+        FeatherOS::User::SplitResult::Done)
+    {
+        return false;
+    }
+    for (size_t index = 0; index < count; ++index)
+    {
+        words->emplace_back(pointers[index]);
+    }
+    return true;
+}
+
+// What /proc says this process has used, for the log: a loop that spins shows in it.
+unsigned long long CpuMilliseconds()
+{
+    char text[512];
+    FeatherOS::User::ProcessInfo info = {};
+    if (!FeatherOS::User::ReadSmallFile("/proc/self/status", text, sizeof(text)) ||
+        !FeatherOS::User::ParseProcessStatus(text, &info))
+    {
+        return 0;
+    }
+    return info.cpu_milliseconds;
+}
+
+class SystemHost final : public Host
+{
+public:
+    SystemHost(bool log, int64_t grant_delay) : m_log(log), m_grant_delay(grant_delay) {}
+    ~SystemHost() override
+    {
+        for (const Gate& gate : m_gates)
+        {
+            close(gate.write_end);
+        }
+        Close(&m_control);
+        Close(&m_listener);
+    }
+
+    bool Spawn(const SpawnRequest& request, uint64_t* process) override;
+    void OpenGate(uint64_t process) override;
+    bool Reap(uint64_t* process, uint32_t* status) override;
+    void Signal(uint64_t process, bool kill_it) override;
+    int64_t Read(uint8_t* buffer, size_t capacity) override;
+    int64_t Write(const uint8_t* bytes, size_t length) override;
+    NameStatus BindName() override;
+    bool IsSessionLeader() override;
+    bool Power(bool restart) override;
+    void Log(const char* text) override;
+
+    int Control() const
+    {
+        return m_control;
+    }
+    int Listener() const
+    {
+        return m_listener;
+    }
+    // The end of a --grant-delay hold, 0 when there is none: until then Write takes nothing, so
+    // polling for room to write would return at once, round after round.
+    int64_t HoldUntil() const
+    {
+        return m_hold_until;
+    }
+
+private:
+    struct Gate
+    {
+        pid_t process;
+        int write_end;
+    };
+
+    static void Close(int* descriptor)
+    {
+        if (*descriptor >= 0)
+        {
+            close(*descriptor);
+            *descriptor = -1;
+        }
+    }
+
+    bool m_log;
+    int64_t m_grant_delay;
+    int64_t m_hold_until = 0;
+    int m_control = -1;
+    int m_listener = -1;
+    std::vector<Gate> m_gates;
+    std::vector<pid_t> m_live;
+    pid_t m_text_shell = 0;
+};
+
+const char* KindWord(Kind kind)
+{
+    static const char* const Words[] = {"compositor", "shell", "reader", "app", "text shell"};
+    return Words[static_cast<size_t>(kind)];
+}
+
+bool SystemHost::Spawn(const SpawnRequest& request, uint64_t* process)
+{
+    if (request.words.empty())
+    {
+        return false;
+    }
+    int channel_child = -1;
+    int gate_read = -1;
+    int gate_write = -1;
+    if (request.control)
+    {
+        int pair[2];
+        if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) != 0)
+        {
+            return false;
+        }
+        const int mine = MoveToOwnRange(pair[0]);
+        channel_child = MoveToOwnRange(pair[1]);
+        const int flags = mine < 0 ? -1 : fcntl(mine, F_GETFL);
+        if (mine < 0 || channel_child < 0 || flags < 0 ||
+            fcntl(mine, F_SETFL, flags | O_NONBLOCK) != 0)
+        {
+            if (mine >= 0)
+            {
+                close(mine);
+            }
+            if (channel_child >= 0)
+            {
+                close(channel_child);
+            }
+            return false;
+        }
+        Close(&m_control);
+        m_control = mine;
+    }
+    if (request.gate)
+    {
+        int ends[2];
+        if (pipe2(ends, O_CLOEXEC) != 0)
+        {
+            return false;
+        }
+        gate_read = MoveToOwnRange(ends[0]);
+        gate_write = MoveToOwnRange(ends[1]);
+        if (gate_read < 0 || gate_write < 0)
+        {
+            if (gate_read >= 0)
+            {
+                close(gate_read);
+            }
+            if (gate_write >= 0)
+            {
+                close(gate_write);
+            }
+            return false;
+        }
+    }
+
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawnattr_t attributes;
+    posix_spawnattr_init(&attributes);
+    int error = 0;
+    const bool part_of_desktop = request.kind == Kind::Compositor || request.kind == Kind::Shell ||
+                                 request.kind == Kind::Reader;
+    if (part_of_desktop)
+    {
+        // `desktop`'s own group, which holds the console: the screen can be taken only from the
+        // foreground group, and Ctrl+C on this console reaches what it started, but not `desktop`
+        // when it is the session's leader, which the kernel never interrupts.
+        posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
+        posix_spawnattr_setpgroup(&attributes, getpgrp());
+    }
+    if (request.kind == Kind::TextShell)
+    {
+        // A group of its own with the console: Ctrl+C and Ctrl+Z there are for the shell and what
+        // it runs, not for `desktop`, which waits behind it.
+        posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
+        posix_spawnattr_setpgroup(&attributes, 0);
+    }
+    if (request.detached)
+    {
+        posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSID);
+        error = posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+        error = error != 0
+                    ? error
+                    : posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);
+        error = error != 0
+                    ? error
+                    : posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
+    }
+    if (error == 0 && channel_child >= 0)
+    {
+        error = posix_spawn_file_actions_adddup2(&actions, channel_child, ControlDescriptor);
+    }
+    if (error == 0 && gate_read >= 0)
+    {
+        error = posix_spawn_file_actions_adddup2(&actions, gate_read, GateDescriptor);
+    }
+
+    // Nothing of the caller's environment but what a program of the session may see: a gate that
+    // was set by whoever started `desktop` is not passed on, and this one names the pipe and this
+    // process. The gate comes first, so that when the kernel's limits (1 KiB, 32 variables) leave
+    // no room for all of the variables, the last ones are what goes.
+    std::vector<std::string> variables;
+    if (gate_read >= 0)
+    {
+        variables.push_back(std::string(GateVariable) + "=" +
+                            GateValue(GateDescriptor, static_cast<long>(getpid())));
+    }
+    for (char** entry = environ; entry != nullptr && *entry != nullptr; ++entry)
+    {
+        if (strncmp(*entry, "FEATHER_GATE=", 13) != 0)
+        {
+            variables.emplace_back(*entry);
+        }
+    }
+    size_t dropped = 0;
+    if (!FitEnvironment(&variables, &dropped))
+    {
+        error = E2BIG;
+    }
+    else if (dropped != 0)
+    {
+        printf("desktop: %zu variables of the environment left out of %s for the limits\n", dropped,
+               KindWord(request.kind));
+        fflush(stdout);
+    }
+    std::vector<char*> environment;
+    environment.reserve(variables.size());
+    for (std::string& variable : variables)
+    {
+        environment.push_back(variable.data());
+    }
+    environment.push_back(nullptr);
+    std::vector<std::string> words = request.words;
+    std::vector<char*> arguments;
+    arguments.reserve(words.size());
+    for (std::string& word : words)
+    {
+        arguments.push_back(word.data());
+    }
+    arguments.push_back(nullptr);
+
+    pid_t child = 0;
+    if (error == 0)
+    {
+        error = posix_spawn(&child, words[0].c_str(), &actions, &attributes, arguments.data(),
+                            environment.data());
+    }
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attributes);
+    if (channel_child >= 0)
+    {
+        close(channel_child);
+    }
+    if (gate_read >= 0)
+    {
+        close(gate_read);
+    }
+    if (error != 0)
+    {
+        if (gate_write >= 0)
+        {
+            close(gate_write);
+        }
+        if (request.control)
+        {
+            Close(&m_control);
+        }
+        printf("desktop: cannot start %s %s: %s\n", KindWord(request.kind), words[0].c_str(),
+               strerror(error));
+        fflush(stdout);
+        return false;
+    }
+    if (gate_write >= 0)
+    {
+        m_gates.push_back({child, gate_write});
+    }
+    m_live.push_back(child);
+    m_text_shell = request.kind == Kind::TextShell ? child : m_text_shell;
+    if (gate_write >= 0 && m_grant_delay > 0)
+    {
+        m_hold_until = NowMilliseconds() + m_grant_delay;
+    }
+    *process = static_cast<uint64_t>(child);
+    if (m_log)
+    {
+        printf("desktop: started %s %d\n", KindWord(request.kind), static_cast<int>(child));
+        fflush(stdout);
+    }
+    return true;
+}
+
+void SystemHost::OpenGate(uint64_t process)
+{
+    for (size_t index = 0; index < m_gates.size(); ++index)
+    {
+        if (static_cast<uint64_t>(m_gates[index].process) == process)
+        {
+            close(m_gates[index].write_end);
+            m_gates.erase(m_gates.begin() + static_cast<std::ptrdiff_t>(index));
+            return;
+        }
+    }
+}
+
+bool SystemHost::Reap(uint64_t* process, uint32_t* status)
+{
+    for (size_t index = 0; index < m_live.size(); ++index)
+    {
+        const pid_t child = m_live[index];
+        int raw = 0;
+        const pid_t result = waitpid(child, &raw, WNOHANG | WUNTRACED);
+        if (result == 0)
+        {
+            continue;
+        }
+        if (result == child && WIFSTOPPED(raw))
+        {
+            // The text shell is not a session leader, so Ctrl+Z at its prompt stops it, and
+            // nothing else would ever continue it: this is the one place that waits for it.
+            if (child == m_text_shell)
+            {
+                kill(child, SIGCONT);
+            }
+            continue;
+        }
+        uint32_t decoded = 255;
+        if (result == child)
+        {
+            decoded = WIFSIGNALED(raw) ? 128 + static_cast<uint32_t>(WTERMSIG(raw))
+                                       : static_cast<uint32_t>(WEXITSTATUS(raw));
+        }
+        if (m_log)
+        {
+            printf("desktop: process %d ended with %u\n", static_cast<int>(child), decoded);
+            fflush(stdout);
+        }
+        m_live.erase(m_live.begin() + static_cast<std::ptrdiff_t>(index));
+        m_text_shell = child == m_text_shell ? 0 : m_text_shell;
+        OpenGate(static_cast<uint64_t>(child));
+        *process = static_cast<uint64_t>(child);
+        *status = std::min<uint32_t>(decoded, 255);
+        return true;
+    }
+    return false;
+}
+
+void SystemHost::Signal(uint64_t process, bool kill_it)
+{
+    const pid_t child = static_cast<pid_t>(process);
+    // Only a child that was started here and has not been reaped: never a group, never 0.
+    if (child > 0 && std::find(m_live.begin(), m_live.end(), child) != m_live.end())
+    {
+        kill(child, kill_it ? SIGKILL : SIGTERM);
+        if (!kill_it)
+        {
+            // A stopped process holds every signal but SIGKILL and SIGCONT until it continues.
+            kill(child, SIGCONT);
+        }
+    }
+}
+
+int64_t SystemHost::Read(uint8_t* buffer, size_t capacity)
+{
+    if (m_control < 0)
+    {
+        return -1;
+    }
+    for (;;)
+    {
+        const ssize_t count = recv(m_control, buffer, capacity, MSG_DONTWAIT);
+        if (count > 0)
+        {
+            return count;
+        }
+        if (count == 0)
+        {
+            return -1;
+        }
+        if (errno == EINTR)
+        {
+            continue;
+        }
+        return errno == EAGAIN || errno == EWOULDBLOCK ? 0 : -1;
+    }
+}
+
+int64_t SystemHost::Write(const uint8_t* bytes, size_t length)
+{
+    if (m_control < 0)
+    {
+        return -1;
+    }
+    if (m_hold_until != 0 && NowMilliseconds() < m_hold_until)
+    {
+        return 0;
+    }
+    for (;;)
+    {
+        const ssize_t count = send(m_control, bytes, length, MSG_DONTWAIT | MSG_NOSIGNAL);
+        if (count >= 0)
+        {
+            return count;
+        }
+        if (errno == EINTR)
+        {
+            continue;
+        }
+        return errno == EAGAIN || errno == EWOULDBLOCK ? 0 : -1;
+    }
+}
+
+NameStatus SystemHost::BindName()
+{
+    if (m_listener >= 0)
+    {
+        return NameStatus::Bound;
+    }
+    const char* name = getenv("FEATHER_SESSION");
+    if (name == nullptr || name[0] == '\0')
+    {
+        name = DefaultSessionName;
+    }
+    sockaddr_un address = {};
+    const size_t length = strlen(name);
+    if (length + 1 >= sizeof(address.sun_path))
+    {
+        return NameStatus::Failed;
+    }
+    const int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (listener < 0)
+    {
+        return NameStatus::Failed;
+    }
+    address.sun_family = AF_UNIX;
+    memcpy(address.sun_path + 1, name, length);
+    const auto size = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + 1 + length);
+    if (bind(listener, reinterpret_cast<sockaddr*>(&address), size) != 0 ||
+        listen(listener, 16) != 0)
+    {
+        const bool taken = errno == EADDRINUSE;
+        close(listener);
+        return taken ? NameStatus::Taken : NameStatus::Failed;
+    }
+    m_listener = MoveToOwnRange(listener);
+    // A connection that is gone by the time of the accept must not block the loop.
+    const int flags = m_listener < 0 ? -1 : fcntl(m_listener, F_GETFL);
+    if (flags < 0 || fcntl(m_listener, F_SETFL, flags | O_NONBLOCK) != 0)
+    {
+        Close(&m_listener);
+        return NameStatus::Failed;
+    }
+    return NameStatus::Bound;
+}
+
+bool SystemHost::IsSessionLeader()
+{
+    return getsid(0) == getpid();
+}
+
+bool SystemHost::Power(bool restart)
+{
+    sync();
+    return reboot(restart ? RB_AUTOBOOT : RB_POWER_OFF) == 0;
+}
+
+void SystemHost::Log(const char* text)
+{
+    printf("%s\n", text);
+    fflush(stdout);
+}
+
+struct Options
+{
+    std::string apps = DefaultApps;
+    std::string compositor;
+    std::string shell;
+    std::string reader;
+    std::vector<std::string> starts;
+    bool watchdog = true;
+    bool log = false;
+    int64_t grant_delay = 0;
+    bool shell_at_end = false;
+};
+
+bool ParseOptions(int argc, char** argv, Options* options)
+{
+    for (int i = 1; i < argc; ++i)
+    {
+        const std::string key = argv[i];
+        const bool has_value = i + 1 < argc;
+        if (key == "--no-watchdog")
+        {
+            options->watchdog = false;
+        }
+        else if (key == "--log")
+        {
+            options->log = true;
+        }
+        else if (key == "--shell-at-end")
+        {
+            options->shell_at_end = true;
+        }
+        else if (key == "--grant-delay" && has_value)
+        {
+            unsigned long long milliseconds = 0;
+            if (!FeatherOS::User::ParseUnsigned(argv[++i], &milliseconds) || milliseconds > 5000)
+            {
+                return false;
+            }
+            options->grant_delay = static_cast<int64_t>(milliseconds);
+        }
+        else if (key == "--apps" && has_value)
+        {
+            options->apps = argv[++i];
+        }
+        else if (key == "--compositor" && has_value)
+        {
+            options->compositor = argv[++i];
+        }
+        else if (key == "--shell" && has_value)
+        {
+            options->shell = argv[++i];
+        }
+        else if (key == "--start" && has_value)
+        {
+            // One or several ids, separated by commas.
+            const std::string ids = argv[++i];
+            for (size_t at = 0; at <= ids.size();)
+            {
+                size_t end = ids.find(',', at);
+                end = end == std::string::npos ? ids.size() : end;
+                options->starts.push_back(ids.substr(at, end - at));
+                at = end + 1;
+            }
+        }
+        else if (key == "--start-assistive" && has_value)
+        {
+            options->reader = argv[++i];
+        }
+        else
+        {
+            return false;
+        }
+    }
+    return !options->apps.empty();
+}
+
+void RunTextShell(SystemHost& host)
+{
+    SpawnRequest request;
+    request.kind = Kind::TextShell;
+    request.words = {TextShellProgram};
+    uint64_t process = 0;
+    if (!host.Spawn(request, &process))
+    {
+        return;
+    }
+    // Not a blocking wait: the shell stops at Ctrl+Z at its prompt, and is continued here; a
+    // SIGTERM to `desktop` reaches it, and a shell that does not end is killed.
+    const auto child = static_cast<pid_t>(process);
+    int64_t terminated_at = -1;
+    bool killed = false;
+    for (;;)
+    {
+        int status = 0;
+        const pid_t result = waitpid(child, &status, WNOHANG | WUNTRACED);
+        if (result == child && WIFSTOPPED(status))
+        {
+            kill(child, SIGCONT);
+        }
+        else if (result == child || (result < 0 && errno != EINTR))
+        {
+            return;
+        }
+        const int64_t now = NowMilliseconds();
+        if (Terminated != 0 && terminated_at < 0)
+        {
+            terminated_at = now;
+            kill(child, SIGTERM);
+            kill(child, SIGCONT);
+        }
+        if (terminated_at >= 0 && !killed && now - terminated_at >= EndKillMilliseconds)
+        {
+            killed = true;
+            kill(child, SIGKILL);
+        }
+        usleep(PollMilliseconds * 1000);
+    }
+}
+
+bool BuildConfig(const Options& options, const Registry& registry, Config* config)
+{
+    config->watchdog = options.watchdog;
+    config->compositor = {CompositorProgram, "--session-fd", std::to_string(ControlDescriptor)};
+    if (!Split(options.compositor, &config->compositor) || !Split(options.shell, &config->shell) ||
+        !Split(options.reader, &config->reader))
+    {
+        fputs("desktop: an unclosed quote in an option\n", stderr);
+        return false;
+    }
+    config->text_shell = {TextShellProgram};
+    for (const std::string& id : options.starts)
+    {
+        const AppEntry* entry = registry.Find(id);
+        LaunchPlan plan;
+        uint32_t status = 0;
+        if (entry == nullptr || !PlanLaunch(*entry, 0, 0, &plan, &status))
+        {
+            printf("desktop: --start %s: %s\n", id.c_str(),
+                   entry == nullptr ? "no such app" : "cannot be started");
+            return false;
+        }
+        config->start.push_back(plan);
+    }
+    return true;
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    if (FeatherOS::User::HelpRequested(argc, argv))
+    {
+        puts(Help);
+        return 0;
+    }
+    // First thing: whatever descriptor the program that started `desktop` left open is not for
+    // anything `desktop` starts, and is closed, not marked close-on-exec: the C library's spawn
+    // puts an inherited number back with a plain dup2 after it acted on it, which would lose the
+    // mark for the next program (3 is the one that matters). 0 to 2 are the console.
+    for (int descriptor = 3; descriptor < MaxInheritedDescriptor; ++descriptor)
+    {
+        close(descriptor);
+    }
+    Options options;
+    if (!ParseOptions(argc, argv, &options))
+    {
+        fputs(Usage, stderr);
+        return 1;
+    }
+    // Nothing of a gate that whoever started `desktop` left in the environment is passed on.
+    unsetenv(GateVariable);
+    Registry registry;
+    DirectorySource source(options.apps);
+    registry.Load(source);
+    if (options.log)
+    {
+        for (const std::string& problem : registry.Problems())
+        {
+            printf("desktop: %s\n", problem.c_str());
+        }
+    }
+    Config config;
+    if (!BuildConfig(options, registry, &config))
+    {
+        return 1;
+    }
+    struct sigaction action = {};
+    action.sa_handler = OnTerminate;
+    sigaction(SIGTERM, &action, nullptr);
+    sigaction(SIGINT, &action, nullptr);
+
+    SystemHost host(options.log, options.grant_delay);
+    Supervisor supervisor(host, config);
+    DesktopBackend backend(registry, supervisor);
+    SessionServer server(backend);
+    SessionSockets sockets(server);
+    const int64_t started = NowMilliseconds();
+    supervisor.Start(started);
+    bool exit_asked = false;
+    unsigned long long rounds = 0;
+    for (;;)
+    {
+        ++rounds;
+        int64_t now = NowMilliseconds();
+        if (Terminated != 0 && !exit_asked)
+        {
+            exit_asked = true;
+            supervisor.RequestExit(now);
+        }
+        supervisor.Step(now);
+        now = NowMilliseconds();
+        int code = 0;
+        if (supervisor.Finished(now, &code))
+        {
+            if (options.shell_at_end && code == 0 && Terminated == 0)
+            {
+                RunTextShell(host);
+            }
+            if (options.log)
+            {
+                printf("desktop: exit %d cpu %llu ms of %lld ms rounds %llu\n", code,
+                       CpuMilliseconds(), static_cast<long long>(now - started), rounds);
+                fflush(stdout);
+            }
+            return code;
+        }
+        // A grant that is held back (a test hook) waits for a time, not for room in the channel.
+        const bool holding = now < host.HoldUntil();
+        // Only a channel that can still carry something: a dead one reports hang-up at once, for
+        // as long as it is open, and would turn the loop into a spin.
+        std::vector<pollfd> waiting;
+        waiting.push_back(
+            {supervisor.ChannelOpen() ? host.Control() : -1,
+             static_cast<short>(POLLIN | (supervisor.WantsWrite() && !holding ? POLLOUT : 0)), 0});
+        sockets.Prepare(host.Listener(), now, &waiting);
+        // The children are polled, as `init` polls its services; the loop also wakes for the
+        // channel, the connections and the supervisor's own deadlines.
+        int timeout = MaxPollMilliseconds;
+        for (const int64_t deadline :
+             {supervisor.NextDeadline(), sockets.NextDeadline(), holding ? host.HoldUntil() : -1})
+        {
+            if (deadline >= 0)
+            {
+                timeout = std::min<int>(timeout, static_cast<int>(std::clamp<int64_t>(
+                                                     deadline - now, 0, MaxPollMilliseconds)));
+            }
+        }
+        const int ready = poll(waiting.data(), waiting.size(), timeout);
+        if (ready < 0 && errno != EINTR)
+        {
+            printf("desktop: poll: %s\n", strerror(errno));
+            return 1;
+        }
+        sockets.Dispatch(host.Listener(), waiting, NowMilliseconds());
+    }
+}

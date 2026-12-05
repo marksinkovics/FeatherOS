@@ -179,6 +179,8 @@ bool ReadCommandLine(const char* prompt, char* line, size_t size, LineHistory* h
     }
 }
 
+void IgnoreInterrupt(int) {}
+
 // The settings the shell runs programs with, put back when a job stops.
 termios shell_settings;
 bool has_shell_settings = false;
@@ -842,6 +844,15 @@ int main(int argc, char** argv)
                                     : WEXITSTATUS(status);
     }
     puts("FeatherOS shell. Type 'help' for commands.");
+    if (getsid(0) != getpid())
+    {
+        // Run by `desktop` as its text shell, not as a console's session leader, which the kernel
+        // never interrupts: Ctrl+C in a command of the shell's own (`wait`) must not end it. A
+        // handler, not SIG_IGN, so that what it starts has the default again.
+        struct sigaction action = {};
+        action.sa_handler = IgnoreInterrupt;
+        sigaction(SIGINT, &action, nullptr);
+    }
     WatchWindowSize();
     char line[MaximumCommandLineLength];
     LineHistory history;
@@ -945,8 +956,10 @@ int main(int argc, char** argv)
                  "[count], "
                  "env, kill [-signal] <pid>, ps, keys, clear, "
                  "fbdemo [--keys] [seconds], fbbench [--quick], fontview [name|--card|--check "
-                 "path], uicard [--page N], compositor [--dev], wintest [--title t], "
-                 "elements [--still], featherfall "
+                 "path], uicard [--page N], compositor [--dev], desktop [--start id], launch "
+                 "[--new] <id>, "
+                 "wintest [--title t], "
+                 "elements [--still], trash put|list|restore|empty, featherfall "
                  "[--seed N], "
                  "wickdeep [--seed N], "
                  "vi [file], script [-c command] [file], stty, ping [-6] [-c count] <host>, "

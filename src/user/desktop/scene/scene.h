@@ -17,15 +17,23 @@ class Canvas;
 namespace FeatherOS::Desktop
 {
 
-// Effect (snap preview, outline flight, snapshots) is above the windows and below Overlay (popups);
-// Top holds the window menu, switcher and overview. NodeAt ignores Background and Effect.
+// Bottom to top, after the prototype's z-index (M42 1.3). Desktop is the shell's icons, below the
+// windows; Effect (snap preview, snapshots) is above them, then the shell's Dock, then Flight (the
+// outline between a window and its dock item), the Bar, Overlay (popups and popovers), Notice, Top
+// (window menu, switcher, overview) and Modal. NodeAt ignores Background, Effect and Flight.
 enum class Layer : uint8_t
 {
     Background,
+    Desktop,
     Normal,
     Effect,
+    Dock,
+    Flight,
+    Bar,
     Overlay,
+    Notice,
     Top,
+    Modal,
 };
 
 using NodeId = uint32_t; // 0 is none
@@ -88,6 +96,10 @@ public:
     void SetOpacity(NodeId node, uint8_t opacity);
     // A node with input off is drawn but never returned by NodeAt (a tooltip). On by default.
     void SetInput(NodeId node, bool input);
+    // NodeAt returns the node only inside this rectangle (node coordinates): a layer's shadow is
+    // drawn and takes no input. An empty rectangle takes none. Cleared by ClearInputRect.
+    void SetInputRect(NodeId node, const Graphics::Rectangle& rectangle);
+    void ClearInputRect(NodeId node);
     // To the top of its layer.
     void Raise(NodeId node);
     // Node coordinates, cut to what the node draws.
@@ -111,7 +123,8 @@ public:
 
     // The topmost visible node with input and a source or a painter that draws the point (inside
     // its shape and its window, and not where a rounded corner covers nothing), whatever its
-    // opacity and the output's size; nodes of the Background and Effect layers are never returned.
+    // opacity and the output's size; nodes of the Background, Effect and Flight layers are never
+    // returned.
     // 0 when there is none.
     NodeId NodeAt(int32_t x, int32_t y) const;
     // True when painting the whole output would draw nothing of the node: it is hidden, off the
@@ -168,6 +181,8 @@ private:
         int32_t radius = 0;
         bool shaped = false;
         Graphics::Region shape;
+        bool input_limited = false;
+        Graphics::Rectangle input_rect{0, 0, 0, 0};
     };
 
     struct Node

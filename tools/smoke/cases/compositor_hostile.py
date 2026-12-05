@@ -51,7 +51,7 @@ FLOOD_MEDIAN_LIMIT_US = {
     "maps": 2_000_000,
     "unseen": 250_000,
 }
-# With 143 windows that owe a frame, another window's frames still come: the
+# With 123 windows that owe a frame, another window's frames still come: the
 # median and the maximum, in microseconds, against 40 to 100 ms measured. The
 # cascade puts every window on one of eight places, so a pass over the scene is
 # cheap here whatever their number; the host test counts the passes.
@@ -64,7 +64,19 @@ PROBE = {"x": 0, "y": 0, "w": 240, "h": 160, "title": "probe", "argb": False}
 PROBE_STOP = "/tmp/probe.stop"
 GATE = "/tmp/hostile-{}.go"
 MANY = 33
-MAX_CLIENTS = 32
+# One process has at most 8 connections, and two of the 32 places are kept for
+# processes that hold a role (M42 A1c1): clients with no role fill 30, which
+# takes four processes; the shell of --start-role takes the other two.
+MAX_PER_PROCESS = 8
+MAX_CLIENTS = 30
+GROUP = ((0, 8), (8, 8), (16, 8), (24, 8))
+# The stack of windows (a very small one owes a frame): 23 clients of five
+# windows each in four processes, then the covers in a fifth, 24 connections.
+# Of the 160 buffers 32 are kept for the shell (M42 1.3), so the others' 123
+# windows and the window that measures beside them fit the 128 left.
+STACK_TINY = (6, 6, 6, 5)
+STACK_WINDOWS = 123
+STACK_CONNECTIONS = 24
 # The pointer stays here but for the parts that move it: clear of every window.
 POINTER = NEUTRAL
 
@@ -120,9 +132,9 @@ class CompositorHostile(ScreenCase, Case):
     window's frames timed alone, flooded and after (I5), and the log
     staying within its budget; a client that never reads, with the pointer
     over it, and one that is cut off when its queue is full; a client that
-    stops answering Ping, with a popup open (it must end); 32 clients at
-    once and a 33rd refused; and 100 clients killed in the middle of
-    drawing, four at a time."""
+    stops answering Ping, with a popup open (it must end); 8 clients of
+    one process at once and the rest refused; and 100 clients killed in the
+    middle of drawing, four at a time."""
 
     any_screen = True
     serial_input = True
@@ -158,8 +170,8 @@ class CompositorHostile(ScreenCase, Case):
             "and opacity, every kind of bad message, a flood (other "
             "windows' frames within bounds, the log within its budget), "
             "clients that never read or never answer Ping (one with a popup "
-            "open loses it), 32 clients at "
-            "once with a 33rd refused and 100 killed mid-draw; after each "
+            "open loses it), 8 clients of one process at "
+            "once with the rest refused and 100 killed mid-draw; after each "
             "its mapped objects, descriptors and Shared were what they "
             "were before. " + "; ".join(self.measurements)
         )
@@ -848,12 +860,13 @@ class CompositorHostile(ScreenCase, Case):
             self.base0,
             0,
         )
+        # One process asks for 33 connections and gets 8.
         mark = len(self.output)
-        yield from self.Command(f"wintest --many {MANY} &")
+        yield from self.Command(f"wintest --many {MANY} --tag p &")
         found = yield from self.Await(
-            "32 windows and a refusal",
+            "8 windows and the refusals of one process",
             lambda: self.Said(
-                "many",
+                "many-p",
                 rb"(\d+) accepted, (\d+) refused "
                 rb"\(error (\d+) \"([^\"]*)\"\), (\d+) presented",
                 mark,
@@ -862,18 +875,76 @@ class CompositorHostile(ScreenCase, Case):
         accepted, refused, code, text, presented = (
             found.group(i).decode() for i in (1, 2, 3, 4, 5)
         )
-        if (accepted, refused, code, presented) != (
-            str(MAX_CLIENTS),
-            "1",
+        if (accepted, refused, code, text, presented) != (
+            str(MAX_PER_PROCESS),
+            str(MANY - MAX_PER_PROCESS),
             "7",
-            str(MAX_CLIENTS),
+            "too many connections of this program",
+            str(MAX_PER_PROCESS),
         ):
             self.Fail(found.group(0).decode())
+        self.gone += MANY - MAX_PER_PROCESS
+        windows = self.Mapped(mark, 138, 64, MAX_PER_PROCESS)
+        if windows is None:
+            self.Fail("not all 8 windows were reported mapped")
+        yield from self.Expect(
+            "8 clients, one object and one descriptor each",
+            MAX_PER_PROCESS,
+            self.gone,
+            (self.base0[0] + MAX_PER_PROCESS, self.base0[1] + MAX_PER_PROCESS),
+            mark,
+        )
+        yield from self.Release("many-p")
+        yield from self.Await(
+            "the 8 to leave",
+            lambda: self.Said(
+                "many-p", rb"\d+ of \d+ still connected.*", mark
+            ),
+        )
+        self.gone += MAX_PER_PROCESS
+        yield from self.Expect(
+            "no clients again and what the compositor started with",
+            0,
+            self.gone,
+            self.base0,
+            mark,
+        )
+
+        # Four processes of 8 ask for 32 places: 30 windows, the last two
+        # refused with "too many clients", the two kept for a role untouched.
+        mark = len(self.output)
+        for index, (offset, count) in enumerate(GROUP):
+            tag = "abcd"[index]
+            window_count = min(count, MAX_CLIENTS - offset)
+            yield from self.Command(
+                f"wintest --many {count} --offset {offset} --tag {tag} &"
+            )
+            found = yield from self.Await(
+                f"the windows of process {tag}",
+                lambda tag=tag: self.Said(
+                    f"many-{tag}",
+                    rb"(\d+) accepted, (\d+) refused "
+                    rb"\(error (\d+) \"([^\"]*)\"\), (\d+) presented",
+                    mark,
+                ),
+            )
+            accepted, refused, code, text, presented = (
+                found.group(i).decode() for i in (1, 2, 3, 4, 5)
+            )
+            expected = (
+                str(window_count),
+                str(count - window_count),
+                "7" if window_count < count else "0",
+                "too many clients" if window_count < count else "",
+                str(window_count),
+            )
+            if (accepted, refused, code, text, presented) != expected:
+                self.Fail(f"{tag}: {found.group(0).decode()}")
         # A frame is never narrower than the four buttons: 140, so the
         # content rectangle of a 96 px buffer is 138 wide.
         windows = self.Mapped(mark, 138, 64, MAX_CLIENTS)
         if windows is None:
-            self.Fail("not all 32 windows were reported mapped")
+            self.Fail("not all 30 windows were reported mapped")
         patterns = [
             {
                 "x": window["x"],
@@ -885,34 +956,87 @@ class CompositorHostile(ScreenCase, Case):
             }
             for index, window in enumerate(windows)
         ]
-        yield from self.Picture("32 windows", patterns)
-        # The 32 windows of 96x64 are 140x98 frames in the cascade, the last
+        yield from self.Picture("30 windows", patterns)
+        # The 30 windows of 96x64 are 140x98 frames in the cascade, the last
         # ones moved up into the work area (the output ends at 768 or more).
         self.Pin(
-            "32 windows",
+            "30 windows",
             [
                 CascadeFrame(96, 64, index, (self.width, self.height))
                 for index in range(MAX_CLIENTS)
             ],
         )
-        self.gone += 1  # the 33rd, turned away
-        # One mapped object and one descriptor each, and the refused 33rd's
-        # descriptor closed.
+        self.gone += 2  # the two turned away
+        # One mapped object and one descriptor each, and the refused ones'
+        # descriptors closed.
         found = yield from self.Expect(
-            "32 clients, one object and one descriptor each",
+            "30 clients, one object and one descriptor each",
             MAX_CLIENTS,
             self.gone,
             (self.base0[0] + MAX_CLIENTS, self.base0[1] + MAX_CLIENTS),
             mark,
         )
         if int(found.group(4)) <= self.base0[2]:
-            self.Fail("32 windows added no Shared")
-        yield from self.Release("many")
-        yield from self.Await(
-            "the 32 to leave",
-            lambda: self.Said("many", rb"\d+ of \d+ still connected.*", mark),
+            self.Fail("30 windows added no Shared")
+        # The 30 are taken: a program with no role is turned away, and the
+        # shell the compositor started with --start-role still connects, in
+        # the two places kept for it.
+        said = (
+            rb"(\d+) accepted, (\d+) refused "
+            rb"\(error (\d+) \"([^\"]*)\"\), (\d+) presented"
         )
-        self.gone += MAX_CLIENTS
+        yield from self.Command("wintest --many 1 --offset 40 --tag z &")
+        found = yield from self.Await(
+            "the refusal of a program with no role",
+            lambda: self.Said("many-z", said, mark),
+        )
+        if tuple(found.group(i) for i in (1, 2, 3, 4, 5)) != (
+            b"0",
+            b"1",
+            b"7",
+            b"too many clients",
+            b"0",
+        ):
+            self.Fail(found.group(0).decode())
+        self.gone += 1
+        yield from self.Release("role-many-r")
+        found = yield from self.Await(
+            "the two windows of the role holder",
+            lambda: self.Said("role-many-r", said, mark),
+        )
+        if tuple(found.group(i) for i in (1, 2, 3, 4, 5)) != (
+            b"2",
+            b"0",
+            b"0",
+            b"",
+            b"2",
+        ):
+            self.Fail(found.group(0).decode())
+        yield from self.Expect(
+            "32 clients, the two kept places taken by the role holder",
+            MAX_CLIENTS + 2,
+            self.gone,
+            (self.base0[0] + MAX_CLIENTS + 2, self.base0[1] + MAX_CLIENTS + 2),
+            mark,
+        )
+        # One at a time: the shell's echo of the next command would cut the
+        # line a process that leaves prints.
+        for name in (
+            "many-z",
+            "role-many-r",
+            "many-a",
+            "many-b",
+            "many-c",
+            "many-d",
+        ):
+            yield from self.Release(name)
+            yield from self.Await(
+                f"{name} to leave",
+                lambda name=name: self.Said(
+                    name, rb"\d+ of \d+ still connected.*", mark
+                ),
+            )
+        self.gone += MAX_CLIENTS + 2
         yield from self.Expect(
             "no clients again and what the compositor started with",
             0,
@@ -920,7 +1044,10 @@ class CompositorHostile(ScreenCase, Case):
             self.base0,
             mark,
         )
-        self.measurements.append("32 clients at once and a 33rd refused")
+        self.measurements.append(
+            "8 of 33 from one process; 30 from four with the rest refused, "
+            "and the role holder's 2 in the places kept for it"
+        )
         yield from self.StartProbe()
 
     def StopProbe(self):
@@ -985,39 +1112,53 @@ class CompositorHostile(ScreenCase, Case):
         return median, worst
 
     def Stack(self):
-        """135 small windows that owe a frame, eight big ones above them: the
-        compositor must find which are covered once for all of them, so a new
-        window's frames still come (I5)."""
+        """115 small windows that owe a frame, eight big ones above them, from
+        five processes (one has at most 8 connections): the compositor must
+        find which are covered once for all of them, so a new window's frames
+        still come (I5)."""
         self.part = "stack"
         alone, _ = yield from self.Timed("without the stack")
         mark = len(self.output)
-        yield from self.Command("wintest --stack &")
-        found = yield from self.Await(
-            "the stack of windows",
-            lambda: self.Said(
-                "stack", rb"(\d+) windows up on (\d+) connections", mark
-            ),
-            120.0,
-        )
-        windows, connections = int(found.group(1)), int(found.group(2))
-        if (windows, connections) != (143, 28):
-            self.Fail(found.group(0).decode())
+        windows = connections = 0
+        steps = [(f"s{i}", str(count)) for i, count in enumerate(STACK_TINY)]
+        steps.append(("c", "cover"))
+        for tag, argument in steps:
+            yield from self.Command(
+                f"wintest --stack {argument} --tag {tag} &"
+            )
+            found = yield from self.Await(
+                f"the windows of process {tag}",
+                lambda tag=tag: self.Said(
+                    f"stack-{tag}",
+                    rb"(\d+) windows up on (\d+) connections",
+                    mark,
+                ),
+                120.0,
+            )
+            windows += int(found.group(1))
+            connections += int(found.group(2))
+        if (windows, connections) != (STACK_WINDOWS, STACK_CONNECTIONS):
+            self.Fail(f"{windows} windows on {connections} connections")
         median, worst = yield from self.Timed("beside the stack")
         self.measurements.append(
-            f"143 windows owing frames: median {median / 1000:.0f} ms, "
-            f"max {worst / 1000:.0f} ms, alone {alone / 1000:.0f} ms"
+            f"{STACK_WINDOWS} windows owing frames: median "
+            f"{median / 1000:.0f} ms, max {worst / 1000:.0f} ms, alone "
+            f"{alone / 1000:.0f} ms"
         )
         if median > STACK_MEDIAN_LIMIT_US or worst > STACK_FRAME_LIMIT_US:
             self.Fail(
-                f"frames took {median} us (at most {worst} us) beside 143 "
-                f"windows owing one, {alone} us without them"
+                f"frames took {median} us (at most {worst} us) beside "
+                f"{STACK_WINDOWS} windows owing one, {alone} us without them"
             )
-        yield from self.Release("stack")
-        yield from self.Await(
-            "the clients to leave",
-            lambda: self.Said("stack", rb"leaving", mark),
-        )
-        yield from self.Settled(28, self.part)
+        # One at a time: the shell's echo of the next command would cut the
+        # line a process that leaves prints.
+        for tag, _ in steps:
+            yield from self.Release(f"stack-{tag}")
+            yield from self.Await(
+                f"the clients of process {tag} to leave",
+                lambda tag=tag: self.Said(f"stack-{tag}", rb"leaving", mark),
+            )
+        yield from self.Settled(STACK_CONNECTIONS, self.part)
 
     def Flood(self):
         self.part = "flood"
@@ -1191,7 +1332,10 @@ class CompositorHostile(ScreenCase, Case):
         self.part = "start"
         # The compositor holds the console: it runs in the foreground and
         # starts a second shell, which the harness types the clients into.
-        yield from self.Command("compositor --log --dev --start shell")
+        yield from self.Command(
+            "compositor --log --dev --start shell "
+            '--start-role shell "wintest --role-many --offset 30 --tag r"'
+        )
         ready = yield from self.Await(
             "the compositor", lambda: READY.search(self.output)
         )

@@ -48,8 +48,12 @@ public:
     static constexpr uint32_t Unpainted = 0x00FF00FF;
 
     explicit OffscreenHost(Size size);
+    // The window's own surface in `format` (premultiplied ARGB for a layer with a transparent
+    // root).
+    OffscreenHost(Size size, Graphics::PixelFormat format);
     // The output the popups are placed in is `output`.
-    OffscreenHost(Size size, Size output);
+    OffscreenHost(Size size, Size output,
+                  Graphics::PixelFormat format = Graphics::PixelFormat::Xrgb);
     ~OffscreenHost() override;
     OffscreenHost(const OffscreenHost&) = delete;
     OffscreenHost& operator=(const OffscreenHost&) = delete;

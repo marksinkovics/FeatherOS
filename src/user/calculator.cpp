@@ -75,6 +75,84 @@ bool Multiply(const Rational& left, const Rational& right, Rational* result)
     return Make(numerator, denominator, result);
 }
 
+bool Remainder(const Rational& left, const Rational& right, Rational* result)
+{
+    // The sign follows the left side, as in the prototype's JavaScript: left - right * trunc(left /
+    // right).
+    const Rational inverse = right.numerator < 0 ? Rational{-right.denominator, -right.numerator}
+                                                 : Rational{right.denominator, right.numerator};
+    Rational ratio;
+    Rational product;
+    if (!Multiply(left, inverse, &ratio) ||
+        !Multiply(right, Rational{ratio.numerator / ratio.denominator, 1}, &product))
+    {
+        return false;
+    }
+    product.numerator = -product.numerator;
+    return Add(left, product, result);
+}
+
+bool Raise(const Rational& base, int64_t exponent, Rational* result)
+{
+    Rational factor = base;
+    if (exponent < 0)
+    {
+        factor = base.numerator < 0 ? Rational{-base.denominator, -base.numerator}
+                                    : Rational{base.denominator, base.numerator};
+        exponent = -exponent;
+    }
+    Rational product = {1, 1};
+    for (; exponent > 0; --exponent)
+    {
+        if (!Multiply(product, factor, &product))
+        {
+            return false;
+        }
+    }
+    *result = product;
+    return true;
+}
+
+namespace
+{
+
+class DepthGuard
+{
+public:
+    explicit DepthGuard(uint32_t* depth) : m_depth(depth)
+    {
+        ++*m_depth;
+    }
+    ~DepthGuard()
+    {
+        --*m_depth;
+    }
+    DepthGuard(const DepthGuard&) = delete;
+    DepthGuard& operator=(const DepthGuard&) = delete;
+
+private:
+    uint32_t* m_depth;
+};
+
+int DigitValue(char character)
+{
+    if (character >= '0' && character <= '9')
+    {
+        return character - '0';
+    }
+    if (character >= 'a' && character <= 'f')
+    {
+        return character - 'a' + 10;
+    }
+    if (character >= 'A' && character <= 'F')
+    {
+        return character - 'A' + 10;
+    }
+    return 99;
+}
+
+} // namespace
+
 Parser::Parser(const char* text) : m_text(text) {}
 
 Calculation Parser::Run()
@@ -134,28 +212,38 @@ bool Parser::Expression(Rational* value)
 
 bool Parser::Term(Rational* value)
 {
-    if (!Factor(value))
+    if (!Unary(value))
     {
         return false;
     }
-    for (char operation = Peek(); operation == '*' || operation == '/'; operation = Peek())
+    for (char operation = Peek(); operation == '*' || operation == '/' || operation == '%';
+         operation = Peek())
     {
         ++m_position;
         Rational right;
-        if (!Factor(&right))
+        if (!Unary(&right))
         {
             return false;
         }
-        if (operation == '/')
+        if (operation != '*' && right.numerator == 0)
         {
-            if (right.numerator == 0)
-            {
-                return Fail(CalculationError::DivisionByZero);
-            }
-            right = right.numerator < 0 ? Rational{-right.denominator, -right.numerator}
-                                        : Rational{right.denominator, right.numerator};
+            return Fail(CalculationError::DivisionByZero);
         }
-        if (!Multiply(*value, right, value))
+        bool fits;
+        if (operation == '%')
+        {
+            fits = Remainder(*value, right, value);
+        }
+        else
+        {
+            if (operation == '/')
+            {
+                right = right.numerator < 0 ? Rational{-right.denominator, -right.numerator}
+                                            : Rational{right.denominator, right.numerator};
+            }
+            fits = Multiply(*value, right, value);
+        }
+        if (!fits)
         {
             return Fail(CalculationError::Overflow);
         }
@@ -163,13 +251,18 @@ bool Parser::Term(Rational* value)
     return true;
 }
 
-bool Parser::Factor(Rational* value)
+bool Parser::Unary(Rational* value)
 {
+    const DepthGuard guard(&m_depth);
+    if (m_depth > MaximumDepth)
+    {
+        return Fail(CalculationError::TooDeep);
+    }
     const char next = Peek();
     if (next == '+' || next == '-')
     {
         ++m_position;
-        if (!Factor(value))
+        if (!Unary(value))
         {
             return false;
         }
@@ -179,7 +272,40 @@ bool Parser::Factor(Rational* value)
         }
         return true;
     }
-    if (next == '(')
+    return Power(value);
+}
+
+bool Parser::Power(Rational* value)
+{
+    if (!Atom(value))
+    {
+        return false;
+    }
+    if (Peek() != '^')
+    {
+        return true;
+    }
+    ++m_position;
+    Rational exponent;
+    if (!Unary(&exponent))
+    {
+        return false;
+    }
+    if (exponent.denominator != 1 || exponent.numerator < -MaximumExponent ||
+        exponent.numerator > MaximumExponent)
+    {
+        return Fail(CalculationError::BadExponent);
+    }
+    if (exponent.numerator < 0 && value->numerator == 0)
+    {
+        return Fail(CalculationError::DivisionByZero);
+    }
+    return Raise(*value, exponent.numerator, value) || Fail(CalculationError::Overflow);
+}
+
+bool Parser::Atom(Rational* value)
+{
+    if (Peek() == '(')
     {
         ++m_position;
         if (!Expression(value))
@@ -196,8 +322,37 @@ bool Parser::Factor(Rational* value)
     return Number(value);
 }
 
+bool Parser::RadixNumber(Rational* value, uint32_t radix)
+{
+    m_position += 2;
+    int64_t numerator = 0;
+    for (int digit = DigitValue(m_text[m_position]); digit < static_cast<int>(radix);
+         digit = DigitValue(m_text[++m_position]))
+    {
+        if (__builtin_mul_overflow(numerator, static_cast<int64_t>(radix), &numerator) ||
+            __builtin_add_overflow(numerator, static_cast<int64_t>(digit), &numerator))
+        {
+            return Fail(CalculationError::Overflow);
+        }
+    }
+    return Make(numerator, 1, value) || Fail(CalculationError::Overflow);
+}
+
 bool Parser::Number(Rational* value)
 {
+    if (m_text[m_position] == '0')
+    {
+        const char marker = static_cast<char>(m_text[m_position + 1] | 0x20);
+        // A prefix with no digit after it is the number 0 followed by a stray letter.
+        if (marker == 'x' && DigitValue(m_text[m_position + 2]) < 16)
+        {
+            return RadixNumber(value, 16);
+        }
+        if (marker == 'b' && DigitValue(m_text[m_position + 2]) < 2)
+        {
+            return RadixNumber(value, 2);
+        }
+    }
     int64_t numerator = 0;
     int64_t denominator = 1;
     bool digits = false;
@@ -302,6 +457,32 @@ void FormatRational(const Rational& value, char (&buffer)[FormattedRationalLengt
         }
     }
     buffer[length] = '\0';
+}
+
+bool FormatBase(const Rational& value, uint32_t base, char (&buffer)[FormattedBaseLength])
+{
+    if ((base != 16 && base != 2) || value.denominator != 1 || value.numerator < 0 ||
+        value.numerator > MaximumBaseValue)
+    {
+        return false;
+    }
+    auto number = static_cast<uint64_t>(value.numerator);
+    char digits[53];
+    uint32_t count = 0;
+    do
+    {
+        digits[count++] = "0123456789abcdef"[number % base];
+        number /= base;
+    } while (number != 0);
+    uint32_t length = 0;
+    buffer[length++] = '0';
+    buffer[length++] = base == 16 ? 'x' : 'b';
+    while (count > 0)
+    {
+        buffer[length++] = digits[--count];
+    }
+    buffer[length] = '\0';
+    return true;
 }
 
 } // namespace FeatherOS::User

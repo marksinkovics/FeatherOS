@@ -230,3 +230,49 @@ TEST_CASE("stage: without the art file the desk colour and an empty box", "[desk
     CHECK((target.PixelAt(Width - 1, Height - 1) & Mask24) == desk);
     UseRealFile();
 }
+
+TEST_CASE("stage: the plain wallpaper is the theme's desk colour and nothing else", "[stage]")
+{
+    UseRealFile();
+    Stage stage;
+    stage.SetOutput(Width, Height);
+    stage.SetTheme(UI::ThemeId::Ember, UI::AccentId::Teal);
+    Surface drawn(Width, Height);
+    stage.Compose(&drawn);
+    const Graphics::Color desk =
+        UI::WithAccent(UI::BaseTheme(UI::ThemeId::Ember), UI::AccentId::Teal).desk;
+    // The feather is drawn: not every pixel is the desk's.
+    bool feather = false;
+    for (int32_t y = 0; y < Height && !feather; ++y)
+    {
+        for (int32_t x = 0; x < Width; ++x)
+        {
+            feather = feather || (drawn.PixelAt(x, y) & Mask24) != (desk & Mask24);
+        }
+    }
+    CHECK(feather);
+
+    stage.SetPlainWallpaper(true);
+    CHECK(stage.Pending());
+    Surface plain(Width, Height);
+    const Region changed = stage.Compose(&plain);
+    CHECK(changed.Contains(Width / 2, Height / 2));
+    for (int32_t y = 0; y < Height; ++y)
+    {
+        for (int32_t x = 0; x < Width; ++x)
+        {
+            REQUIRE((plain.PixelAt(x, y) & Mask24) == (desk & Mask24));
+        }
+    }
+
+    SECTION("the same again changes nothing, and false brings the feather back")
+    {
+        stage.SetPlainWallpaper(true);
+        CHECK_FALSE(stage.Pending());
+        stage.SetPlainWallpaper(false);
+        CHECK(stage.Pending());
+        Surface again(Width, Height);
+        stage.Compose(&again);
+        CHECK(Equal(again, drawn));
+    }
+}

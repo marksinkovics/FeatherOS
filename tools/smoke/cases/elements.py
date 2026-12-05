@@ -170,12 +170,20 @@ WALK_STOPS = (
     ("Button Show notification", ()),
     ("SegmentedControl Alert type", (("right", "selected Error"),)),
     ("ScrollView Scroll bar sample", (("down", ""),)),
+    (
+        "Button Open file",
+        (("ret", "open dialog opened"), ("esc", "open cancelled")),
+    ),
+    (
+        "Button Save file",
+        (("ret", "save dialog opened"), ("esc", "save cancelled")),
+    ),
     ("Table Sample table", (("down", "selected wickdeep"),)),
     ("IconGrid Sample icons", (("right", "selected Files"),)),
     ("TextArea Sample text", (("x", "edited Sample text"),)),
 )
 WALK_TOAST = "Button Show notification"
-WALK_BACK = 5
+WALK_BACK = 7
 # Where the press that closes a menu lands on the bystander, from its content's
 # top-left: inside its strip, clear of the frame that covers the rest and of
 # the shadow's edge around it.

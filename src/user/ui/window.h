@@ -3,6 +3,7 @@
 
 #include "dialog.h"
 #include "event.h"
+#include "file_dialog.h"
 #include "glyph_ids.h"
 #include "host.h"
 #include "menu.h"
@@ -123,6 +124,12 @@ public:
     bool OpenMenuAt(MenuModel model, Point position);
     void CloseMenu();
     bool MenuOpen() const;
+    // Called after an open menu closed, whoever closed it and before a chosen row's action runs;
+    // also when another menu replaces it.
+    void SetOnMenuClosed(std::function<void()> callback);
+    // The compositor ended this layer (a press elsewhere, a view opening): it is unmapped and only
+    // to be closed.
+    void SetOnLayerDone(std::function<void()> callback);
     // The open menu, for tests; null with none.
     Menu* OpenedMenu() const;
 
@@ -132,6 +139,8 @@ public:
     // shows while a menu is open.
     bool TooltipShown() const;
     const Widget* TooltipTarget() const;
+    // A layer of the shell has the keyboard only for a moment, if ever, and still shows its tips.
+    void SetTooltipsWithoutFocus(bool enabled);
 
     // Dialogs and alerts (design 1.8.2) are layers over the window that take the pointer and trap
     // the keyboard focus. The call returns at once; one dialog is open at a time and the rest wait
@@ -142,6 +151,15 @@ public:
                     std::function<void()> on_cancel = {});
     void ShowAlert(std::string title, std::string body, std::vector<DialogButton> buttons,
                    AlertType type = AlertType::None);
+    // A dialog with a widget of its own between the title and the buttons (the file dialogs).
+    void ShowContentDialog(std::string title, DialogContent content,
+                           std::vector<DialogButton> buttons, std::function<void()> on_cancel);
+    // Design 1.11: the callback gets the chosen file, null for Cancel. In-window layers, queued
+    // with the other dialogs.
+    void ShowOpenDialog(const FileDialogOptions& options,
+                        std::function<void(std::unique_ptr<Document>)> done);
+    void ShowSaveDialog(const FileDialogOptions& options,
+                        std::function<void(std::unique_ptr<Document>)> done);
     bool DialogOpen() const;
     size_t DialogsWaiting() const;
     // The open dialog, for tests; null with none.
@@ -258,6 +276,8 @@ private:
     TextInputInfo m_text_input;
 
     std::unique_ptr<PopupSurface> m_menu;
+    std::function<void()> m_on_menu_closed;
+    std::function<void()> m_on_layer_done;
     Menu* m_menu_view;
     size_t m_menu_choice;
     uint8_t m_menu_buttons;
@@ -267,6 +287,7 @@ private:
     Widget* m_tip_target;
     uint32_t m_tip_timer;
     bool m_tip_done;
+    bool m_tips_without_focus = false;
 
     uint8_t m_buttons;
     bool m_click_valid;

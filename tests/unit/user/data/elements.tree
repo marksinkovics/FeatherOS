@@ -134,6 +134,8 @@ Window "UI Elements" {Enabled,Visible}
     Group "Table, icons and text area" {Enabled,Visible}
       Heading "Table, icons and text area" {Enabled,Visible}
       Separator "" {Enabled,Visible}
+      Button "Open file" {Enabled,Visible,Focusable}
+      Button "Save file" {Enabled,Visible,Focusable}
       Table "Sample table" {Enabled,Visible,Focusable}
         ColumnHeader "Name" {Enabled,Visible,Clipped}
         ColumnHeader "Size (KiB)" {Enabled,Visible,Clipped}

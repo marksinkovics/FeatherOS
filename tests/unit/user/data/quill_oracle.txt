@@ -1,0 +1,6059 @@
+# Made by tools/gui/quill_oracle.mjs from docs/design/gui/prototype.html. Do not edit.
+# score: query, text, qScore(query, text). calc: expression, kind, value, hex, bin.
+score			100
+score		a	90
+score		Files	90
+score		files	90
+score		FILES	90
+score		Show Desktop	90
+score		Go to Workspace 2	90
+score		abc def	90
+score		xaxbxc	90
+score		a b c	90
+score		Calculator	90
+score		Arithmetic and functions	90
+score		ünï	90
+score		tile half	90
+score		color colour	90
+score		Browse the disks	90
+score		System	90
+score		Terminal	90
+score		Shell on a pseudo-terminal	90
+score		Notes	90
+score		Plain-text editor	90
+score		Accessories	90
+score		Featherfall	90
+score		Falling-block puzzle	90
+score		Games	90
+score		Wickdeep	90
+score		Turn-based dungeon crawl	90
+score		System Settings	90
+score		Configure this computer	90
+score		Settings	90
+score		Task Manager	90
+score		Processes and performance	90
+score		UI Elements	90
+score		Component gallery for this design	90
+score		Appearance	90
+score		Settings · Personal	90
+score		settings preferences Personal	90
+score		Desktop	90
+score		Dock	90
+score		Menu Bar	90
+score		Workspaces	90
+score		Notifications	90
+score		Display	90
+score		Settings · Hardware	90
+score		settings preferences Hardware	90
+score		Keyboard	90
+score		Mouse	90
+score		Sound	90
+score		Power	90
+score		Disks	90
+score		Network	90
+score		Settings · Network	90
+score		settings preferences Network	90
+score		Sharing	90
+score		Users	90
+score		Settings · System	90
+score		settings preferences System	90
+score		Date & Time	90
+score		Services	90
+score		About	90
+score		Switch workspace	90
+score		desktop space	90
+score		Go to Workspace 3	90
+score		Go to Workspace 4	90
+score		Minimize this workspace	90
+score		hide all	90
+score		Theme: Paper and Ink	90
+score		Theme: Ember and Terracotta	90
+score		Theme: High contrast	90
+score		Mode: Light	90
+score		dark light night day appearance	90
+score		Mode: Auto	90
+score		Workspace Overview	90
+score		All workspaces and windows	90
+score		expose mission control spaces	90
+score		Switch Window	90
+score		Super+Tab	90
+score		alt tab	90
+score		Empty Trash…	90
+score		0 items	90
+score		delete bin	90
+score		Compare Themes	90
+score		side by side	90
+score		Rendering: GPU Tier	90
+score		blur effects	90
+score		Window Buttons: Right	90
+score		title bar controls	90
+score		Animations: Off	90
+score		motion reduce	90
+score		Customize Panels	90
+score		Menu bar and dock	90
+score		edit plugins	90
+score		Keyboard Shortcuts	90
+score		Help	90
+score		keys hotkeys	90
+score		About FeatherOS	90
+score		version	90
+score		Lock Screen	90
+score		secure	90
+score		Sleep	90
+score		suspend	90
+score		Log Out…	90
+score		Asks first	90
+score		sign out	90
+score		Restart…	90
+score		reboot	90
+score		Shut Down…	90
+score		poweroff turn off	90
+score		Workspace 1	90
+score		window running	90
+score		Workspace 2 · minimized	90
+score		Workspace 3	90
+score		Snap Window Right	90
+score		Maximize Window	90
+score		full zoom	90
+score		Restore Window	90
+score		unsnap	90
+score		Minimize Window	90
+score		hide	90
+score		Close Window	90
+score		quit exit	90
+score		Move Window to Workspace 2	90
+score		send	90
+score		Move Window to Workspace 3	90
+score		Go to Workspace 1	90
+score		Theme: Dusk and Airy	90
+score		Mode: Dark	90
+score		3 items	90
+score		Window Buttons: Left	90
+score		Animations: On	90
+score		Snap Window Left	90
+score		2 items	90
+score	a		0
+score	a	a	100
+score	a	Files	0
+score	a	files	0
+score	a	FILES	0
+score	a	Show Desktop	0
+score	a	Go to Workspace 2	55
+score	a	abc def	90
+score	a	xaxbxc	55
+score	a	a b c	90
+score	a	Calculator	55
+score	a	Arithmetic and functions	90
+score	a	ünï	0
+score	a	tile half	55
+score	a	color colour	0
+score	a	Browse the disks	0
+score	a	System	0
+score	a	Terminal	55
+score	a	Shell on a pseudo-terminal	75
+score	a	Notes	0
+score	a	Plain-text editor	55
+score	a	Accessories	90
+score	a	Featherfall	55
+score	a	Falling-block puzzle	55
+score	a	Games	55
+score	a	Wickdeep	0
+score	a	Turn-based dungeon crawl	55
+score	a	System Settings	0
+score	a	Configure this computer	0
+score	a	Settings	0
+score	a	Task Manager	55
+score	a	Processes and performance	75
+score	a	UI Elements	0
+score	a	Component gallery for this design	55
+score	a	Appearance	90
+score	a	Settings · Personal	55
+score	a	settings preferences Personal	55
+score	a	Desktop	0
+score	a	Dock	0
+score	a	Menu Bar	55
+score	a	Workspaces	55
+score	a	Notifications	55
+score	a	Display	55
+score	a	Settings · Hardware	55
+score	a	settings preferences Hardware	55
+score	a	Keyboard	55
+score	a	Mouse	0
+score	a	Sound	0
+score	a	Power	0
+score	a	Disks	0
+score	a	Network	0
+score	a	Settings · Network	0
+score	a	settings preferences Network	0
+score	a	Sharing	55
+score	a	Users	0
+score	a	Settings · System	0
+score	a	settings preferences System	0
+score	a	Date & Time	55
+score	a	Services	0
+score	a	About	90
+score	a	Switch workspace	55
+score	a	desktop space	55
+score	a	Go to Workspace 3	55
+score	a	Go to Workspace 4	55
+score	a	Minimize this workspace	55
+score	a	hide all	75
+score	a	Theme: Paper and Ink	75
+score	a	Theme: Ember and Terracotta	75
+score	a	Theme: High contrast	55
+score	a	Mode: Light	0
+score	a	dark light night day appearance	75
+score	a	Mode: Auto	75
+score	a	Workspace Overview	55
+score	a	All workspaces and windows	90
+score	a	expose mission control spaces	55
+score	a	Switch Window	0
+score	a	Super+Tab	55
+score	a	alt tab	90
+score	a	Empty Trash…	55
+score	a	0 items	0
+score	a	delete bin	0
+score	a	Compare Themes	55
+score	a	side by side	0
+score	a	Rendering: GPU Tier	0
+score	a	blur effects	0
+score	a	Window Buttons: Right	0
+score	a	title bar controls	55
+score	a	Animations: Off	90
+score	a	motion reduce	0
+score	a	Customize Panels	55
+score	a	Menu bar and dock	75
+score	a	edit plugins	0
+score	a	Keyboard Shortcuts	55
+score	a	Help	0
+score	a	keys hotkeys	0
+score	a	About FeatherOS	90
+score	a	version	0
+score	a	Lock Screen	0
+score	a	secure	0
+score	a	Sleep	0
+score	a	suspend	0
+score	a	Log Out…	0
+score	a	Asks first	90
+score	a	sign out	0
+score	a	Restart…	55
+score	a	reboot	0
+score	a	Shut Down…	0
+score	a	poweroff turn off	0
+score	a	Workspace 1	55
+score	a	window running	0
+score	a	Workspace 2 · minimized	55
+score	a	Workspace 3	55
+score	a	Snap Window Right	55
+score	a	Maximize Window	55
+score	a	full zoom	0
+score	a	Restore Window	0
+score	a	unsnap	55
+score	a	Minimize Window	0
+score	a	hide	0
+score	a	Close Window	0
+score	a	quit exit	0
+score	a	Move Window to Workspace 2	55
+score	a	send	0
+score	a	Move Window to Workspace 3	55
+score	a	Go to Workspace 1	55
+score	a	Theme: Dusk and Airy	75
+score	a	Mode: Dark	55
+score	a	3 items	0
+score	a	Window Buttons: Left	0
+score	a	Animations: On	90
+score	a	Snap Window Left	55
+score	a	2 items	0
+score	f		0
+score	f	a	0
+score	f	Files	90
+score	f	files	90
+score	f	FILES	90
+score	f	Show Desktop	0
+score	f	Go to Workspace 2	0
+score	f	abc def	55
+score	f	xaxbxc	0
+score	f	a b c	0
+score	f	Calculator	0
+score	f	Arithmetic and functions	75
+score	f	ünï	0
+score	f	tile half	55
+score	f	color colour	0
+score	f	Browse the disks	0
+score	f	System	0
+score	f	Terminal	0
+score	f	Shell on a pseudo-terminal	0
+score	f	Notes	0
+score	f	Plain-text editor	0
+score	f	Accessories	0
+score	f	Featherfall	90
+score	f	Falling-block puzzle	90
+score	f	Games	0
+score	f	Wickdeep	0
+score	f	Turn-based dungeon crawl	0
+score	f	System Settings	0
+score	f	Configure this computer	55
+score	f	Settings	0
+score	f	Task Manager	0
+score	f	Processes and performance	55
+score	f	UI Elements	0
+score	f	Component gallery for this design	75
+score	f	Appearance	0
+score	f	Settings · Personal	0
+score	f	settings preferences Personal	55
+score	f	Desktop	0
+score	f	Dock	0
+score	f	Menu Bar	0
+score	f	Workspaces	0
+score	f	Notifications	55
+score	f	Display	0
+score	f	Settings · Hardware	0
+score	f	settings preferences Hardware	55
+score	f	Keyboard	0
+score	f	Mouse	0
+score	f	Sound	0
+score	f	Power	0
+score	f	Disks	0
+score	f	Network	0
+score	f	Settings · Network	0
+score	f	settings preferences Network	55
+score	f	Sharing	0
+score	f	Users	0
+score	f	Settings · System	0
+score	f	settings preferences System	55
+score	f	Date & Time	0
+score	f	Services	0
+score	f	About	0
+score	f	Switch workspace	0
+score	f	desktop space	0
+score	f	Go to Workspace 3	0
+score	f	Go to Workspace 4	0
+score	f	Minimize this workspace	0
+score	f	hide all	0
+score	f	Theme: Paper and Ink	0
+score	f	Theme: Ember and Terracotta	0
+score	f	Theme: High contrast	0
+score	f	Mode: Light	0
+score	f	dark light night day appearance	0
+score	f	Mode: Auto	0
+score	f	Workspace Overview	0
+score	f	All workspaces and windows	0
+score	f	expose mission control spaces	0
+score	f	Switch Window	0
+score	f	Super+Tab	0
+score	f	alt tab	0
+score	f	Empty Trash…	0
+score	f	0 items	0
+score	f	delete bin	0
+score	f	Compare Themes	0
+score	f	side by side	0
+score	f	Rendering: GPU Tier	0
+score	f	blur effects	55
+score	f	Window Buttons: Right	0
+score	f	title bar controls	0
+score	f	Animations: Off	55
+score	f	motion reduce	0
+score	f	Customize Panels	0
+score	f	Menu bar and dock	0
+score	f	edit plugins	0
+score	f	Keyboard Shortcuts	0
+score	f	Help	0
+score	f	keys hotkeys	0
+score	f	About FeatherOS	75
+score	f	version	0
+score	f	Lock Screen	0
+score	f	secure	0
+score	f	Sleep	0
+score	f	suspend	0
+score	f	Log Out…	0
+score	f	Asks first	75
+score	f	sign out	0
+score	f	Restart…	0
+score	f	reboot	0
+score	f	Shut Down…	0
+score	f	poweroff turn off	55
+score	f	Workspace 1	0
+score	f	window running	0
+score	f	Workspace 2 · minimized	0
+score	f	Workspace 3	0
+score	f	Snap Window Right	0
+score	f	Maximize Window	0
+score	f	full zoom	90
+score	f	Restore Window	0
+score	f	unsnap	0
+score	f	Minimize Window	0
+score	f	hide	0
+score	f	Close Window	0
+score	f	quit exit	0
+score	f	Move Window to Workspace 2	0
+score	f	send	0
+score	f	Move Window to Workspace 3	0
+score	f	Go to Workspace 1	0
+score	f	Theme: Dusk and Airy	0
+score	f	Mode: Dark	0
+score	f	3 items	0
+score	f	Window Buttons: Left	55
+score	f	Animations: On	0
+score	f	Snap Window Left	55
+score	f	2 items	0
+score	fi		0
+score	fi	a	0
+score	fi	Files	90
+score	fi	files	90
+score	fi	FILES	90
+score	fi	Show Desktop	0
+score	fi	Go to Workspace 2	0
+score	fi	abc def	0
+score	fi	xaxbxc	0
+score	fi	a b c	0
+score	fi	Calculator	0
+score	fi	Arithmetic and functions	0
+score	fi	ünï	0
+score	fi	tile half	0
+score	fi	color colour	0
+score	fi	Browse the disks	0
+score	fi	System	0
+score	fi	Terminal	0
+score	fi	Shell on a pseudo-terminal	0
+score	fi	Notes	0
+score	fi	Plain-text editor	0
+score	fi	Accessories	0
+score	fi	Featherfall	0
+score	fi	Falling-block puzzle	0
+score	fi	Games	0
+score	fi	Wickdeep	0
+score	fi	Turn-based dungeon crawl	0
+score	fi	System Settings	0
+score	fi	Configure this computer	55
+score	fi	Settings	0
+score	fi	Task Manager	0
+score	fi	Processes and performance	0
+score	fi	UI Elements	0
+score	fi	Component gallery for this design	0
+score	fi	Appearance	0
+score	fi	Settings · Personal	0
+score	fi	settings preferences Personal	0
+score	fi	Desktop	0
+score	fi	Dock	0
+score	fi	Menu Bar	0
+score	fi	Workspaces	0
+score	fi	Notifications	55
+score	fi	Display	0
+score	fi	Settings · Hardware	0
+score	fi	settings preferences Hardware	0
+score	fi	Keyboard	0
+score	fi	Mouse	0
+score	fi	Sound	0
+score	fi	Power	0
+score	fi	Disks	0
+score	fi	Network	0
+score	fi	Settings · Network	0
+score	fi	settings preferences Network	0
+score	fi	Sharing	0
+score	fi	Users	0
+score	fi	Settings · System	0
+score	fi	settings preferences System	0
+score	fi	Date & Time	0
+score	fi	Services	0
+score	fi	About	0
+score	fi	Switch workspace	0
+score	fi	desktop space	0
+score	fi	Go to Workspace 3	0
+score	fi	Go to Workspace 4	0
+score	fi	Minimize this workspace	0
+score	fi	hide all	0
+score	fi	Theme: Paper and Ink	0
+score	fi	Theme: Ember and Terracotta	0
+score	fi	Theme: High contrast	0
+score	fi	Mode: Light	0
+score	fi	dark light night day appearance	0
+score	fi	Mode: Auto	0
+score	fi	Workspace Overview	0
+score	fi	All workspaces and windows	0
+score	fi	expose mission control spaces	0
+score	fi	Switch Window	0
+score	fi	Super+Tab	0
+score	fi	alt tab	0
+score	fi	Empty Trash…	0
+score	fi	0 items	0
+score	fi	delete bin	0
+score	fi	Compare Themes	0
+score	fi	side by side	0
+score	fi	Rendering: GPU Tier	0
+score	fi	blur effects	0
+score	fi	Window Buttons: Right	0
+score	fi	title bar controls	0
+score	fi	Animations: Off	0
+score	fi	motion reduce	0
+score	fi	Customize Panels	0
+score	fi	Menu bar and dock	0
+score	fi	edit plugins	0
+score	fi	Keyboard Shortcuts	0
+score	fi	Help	0
+score	fi	keys hotkeys	0
+score	fi	About FeatherOS	0
+score	fi	version	0
+score	fi	Lock Screen	0
+score	fi	secure	0
+score	fi	Sleep	0
+score	fi	suspend	0
+score	fi	Log Out…	0
+score	fi	Asks first	75
+score	fi	sign out	0
+score	fi	Restart…	0
+score	fi	reboot	0
+score	fi	Shut Down…	0
+score	fi	poweroff turn off	0
+score	fi	Workspace 1	0
+score	fi	window running	0
+score	fi	Workspace 2 · minimized	0
+score	fi	Workspace 3	0
+score	fi	Snap Window Right	0
+score	fi	Maximize Window	0
+score	fi	full zoom	0
+score	fi	Restore Window	0
+score	fi	unsnap	0
+score	fi	Minimize Window	0
+score	fi	hide	0
+score	fi	Close Window	0
+score	fi	quit exit	0
+score	fi	Move Window to Workspace 2	0
+score	fi	send	0
+score	fi	Move Window to Workspace 3	0
+score	fi	Go to Workspace 1	0
+score	fi	Theme: Dusk and Airy	0
+score	fi	Mode: Dark	0
+score	fi	3 items	0
+score	fi	Window Buttons: Left	0
+score	fi	Animations: On	0
+score	fi	Snap Window Left	0
+score	fi	2 items	0
+score	files		0
+score	files	a	0
+score	files	Files	100
+score	files	files	100
+score	files	FILES	100
+score	files	Show Desktop	0
+score	files	Go to Workspace 2	0
+score	files	abc def	0
+score	files	xaxbxc	0
+score	files	a b c	0
+score	files	Calculator	0
+score	files	Arithmetic and functions	0
+score	files	ünï	0
+score	files	tile half	0
+score	files	color colour	0
+score	files	Browse the disks	0
+score	files	System	0
+score	files	Terminal	0
+score	files	Shell on a pseudo-terminal	0
+score	files	Notes	0
+score	files	Plain-text editor	0
+score	files	Accessories	0
+score	files	Featherfall	0
+score	files	Falling-block puzzle	0
+score	files	Games	0
+score	files	Wickdeep	0
+score	files	Turn-based dungeon crawl	0
+score	files	System Settings	0
+score	files	Configure this computer	0
+score	files	Settings	0
+score	files	Task Manager	0
+score	files	Processes and performance	0
+score	files	UI Elements	0
+score	files	Component gallery for this design	0
+score	files	Appearance	0
+score	files	Settings · Personal	0
+score	files	settings preferences Personal	0
+score	files	Desktop	0
+score	files	Dock	0
+score	files	Menu Bar	0
+score	files	Workspaces	0
+score	files	Notifications	0
+score	files	Display	0
+score	files	Settings · Hardware	0
+score	files	settings preferences Hardware	0
+score	files	Keyboard	0
+score	files	Mouse	0
+score	files	Sound	0
+score	files	Power	0
+score	files	Disks	0
+score	files	Network	0
+score	files	Settings · Network	0
+score	files	settings preferences Network	0
+score	files	Sharing	0
+score	files	Users	0
+score	files	Settings · System	0
+score	files	settings preferences System	0
+score	files	Date & Time	0
+score	files	Services	0
+score	files	About	0
+score	files	Switch workspace	0
+score	files	desktop space	0
+score	files	Go to Workspace 3	0
+score	files	Go to Workspace 4	0
+score	files	Minimize this workspace	0
+score	files	hide all	0
+score	files	Theme: Paper and Ink	0
+score	files	Theme: Ember and Terracotta	0
+score	files	Theme: High contrast	0
+score	files	Mode: Light	0
+score	files	dark light night day appearance	0
+score	files	Mode: Auto	0
+score	files	Workspace Overview	0
+score	files	All workspaces and windows	0
+score	files	expose mission control spaces	0
+score	files	Switch Window	0
+score	files	Super+Tab	0
+score	files	alt tab	0
+score	files	Empty Trash…	0
+score	files	0 items	0
+score	files	delete bin	0
+score	files	Compare Themes	0
+score	files	side by side	0
+score	files	Rendering: GPU Tier	0
+score	files	blur effects	0
+score	files	Window Buttons: Right	0
+score	files	title bar controls	0
+score	files	Animations: Off	0
+score	files	motion reduce	0
+score	files	Customize Panels	0
+score	files	Menu bar and dock	0
+score	files	edit plugins	0
+score	files	Keyboard Shortcuts	0
+score	files	Help	0
+score	files	keys hotkeys	0
+score	files	About FeatherOS	0
+score	files	version	0
+score	files	Lock Screen	0
+score	files	secure	0
+score	files	Sleep	0
+score	files	suspend	0
+score	files	Log Out…	0
+score	files	Asks first	0
+score	files	sign out	0
+score	files	Restart…	0
+score	files	reboot	0
+score	files	Shut Down…	0
+score	files	poweroff turn off	0
+score	files	Workspace 1	0
+score	files	window running	0
+score	files	Workspace 2 · minimized	0
+score	files	Workspace 3	0
+score	files	Snap Window Right	0
+score	files	Maximize Window	0
+score	files	full zoom	0
+score	files	Restore Window	0
+score	files	unsnap	0
+score	files	Minimize Window	0
+score	files	hide	0
+score	files	Close Window	0
+score	files	quit exit	0
+score	files	Move Window to Workspace 2	0
+score	files	send	0
+score	files	Move Window to Workspace 3	0
+score	files	Go to Workspace 1	0
+score	files	Theme: Dusk and Airy	0
+score	files	Mode: Dark	0
+score	files	3 items	0
+score	files	Window Buttons: Left	0
+score	files	Animations: On	0
+score	files	Snap Window Left	0
+score	files	2 items	0
+score	file		0
+score	file	a	0
+score	file	Files	90
+score	file	files	90
+score	file	FILES	90
+score	file	Show Desktop	0
+score	file	Go to Workspace 2	0
+score	file	abc def	0
+score	file	xaxbxc	0
+score	file	a b c	0
+score	file	Calculator	0
+score	file	Arithmetic and functions	0
+score	file	ünï	0
+score	file	tile half	0
+score	file	color colour	0
+score	file	Browse the disks	0
+score	file	System	0
+score	file	Terminal	0
+score	file	Shell on a pseudo-terminal	0
+score	file	Notes	0
+score	file	Plain-text editor	0
+score	file	Accessories	0
+score	file	Featherfall	0
+score	file	Falling-block puzzle	0
+score	file	Games	0
+score	file	Wickdeep	0
+score	file	Turn-based dungeon crawl	0
+score	file	System Settings	0
+score	file	Configure this computer	0
+score	file	Settings	0
+score	file	Task Manager	0
+score	file	Processes and performance	0
+score	file	UI Elements	0
+score	file	Component gallery for this design	0
+score	file	Appearance	0
+score	file	Settings · Personal	0
+score	file	settings preferences Personal	0
+score	file	Desktop	0
+score	file	Dock	0
+score	file	Menu Bar	0
+score	file	Workspaces	0
+score	file	Notifications	0
+score	file	Display	0
+score	file	Settings · Hardware	0
+score	file	settings preferences Hardware	0
+score	file	Keyboard	0
+score	file	Mouse	0
+score	file	Sound	0
+score	file	Power	0
+score	file	Disks	0
+score	file	Network	0
+score	file	Settings · Network	0
+score	file	settings preferences Network	0
+score	file	Sharing	0
+score	file	Users	0
+score	file	Settings · System	0
+score	file	settings preferences System	0
+score	file	Date & Time	0
+score	file	Services	0
+score	file	About	0
+score	file	Switch workspace	0
+score	file	desktop space	0
+score	file	Go to Workspace 3	0
+score	file	Go to Workspace 4	0
+score	file	Minimize this workspace	0
+score	file	hide all	0
+score	file	Theme: Paper and Ink	0
+score	file	Theme: Ember and Terracotta	0
+score	file	Theme: High contrast	0
+score	file	Mode: Light	0
+score	file	dark light night day appearance	0
+score	file	Mode: Auto	0
+score	file	Workspace Overview	0
+score	file	All workspaces and windows	0
+score	file	expose mission control spaces	0
+score	file	Switch Window	0
+score	file	Super+Tab	0
+score	file	alt tab	0
+score	file	Empty Trash…	0
+score	file	0 items	0
+score	file	delete bin	0
+score	file	Compare Themes	0
+score	file	side by side	0
+score	file	Rendering: GPU Tier	0
+score	file	blur effects	0
+score	file	Window Buttons: Right	0
+score	file	title bar controls	0
+score	file	Animations: Off	0
+score	file	motion reduce	0
+score	file	Customize Panels	0
+score	file	Menu bar and dock	0
+score	file	edit plugins	0
+score	file	Keyboard Shortcuts	0
+score	file	Help	0
+score	file	keys hotkeys	0
+score	file	About FeatherOS	0
+score	file	version	0
+score	file	Lock Screen	0
+score	file	secure	0
+score	file	Sleep	0
+score	file	suspend	0
+score	file	Log Out…	0
+score	file	Asks first	0
+score	file	sign out	0
+score	file	Restart…	0
+score	file	reboot	0
+score	file	Shut Down…	0
+score	file	poweroff turn off	0
+score	file	Workspace 1	0
+score	file	window running	0
+score	file	Workspace 2 · minimized	0
+score	file	Workspace 3	0
+score	file	Snap Window Right	0
+score	file	Maximize Window	0
+score	file	full zoom	0
+score	file	Restore Window	0
+score	file	unsnap	0
+score	file	Minimize Window	0
+score	file	hide	0
+score	file	Close Window	0
+score	file	quit exit	0
+score	file	Move Window to Workspace 2	0
+score	file	send	0
+score	file	Move Window to Workspace 3	0
+score	file	Go to Workspace 1	0
+score	file	Theme: Dusk and Airy	0
+score	file	Mode: Dark	0
+score	file	3 items	0
+score	file	Window Buttons: Left	0
+score	file	Animations: On	0
+score	file	Snap Window Left	0
+score	file	2 items	0
+score	FILES		0
+score	FILES	a	0
+score	FILES	Files	100
+score	FILES	files	100
+score	FILES	FILES	100
+score	FILES	Show Desktop	0
+score	FILES	Go to Workspace 2	0
+score	FILES	abc def	0
+score	FILES	xaxbxc	0
+score	FILES	a b c	0
+score	FILES	Calculator	0
+score	FILES	Arithmetic and functions	0
+score	FILES	ünï	0
+score	FILES	tile half	0
+score	FILES	color colour	0
+score	FILES	Browse the disks	0
+score	FILES	System	0
+score	FILES	Terminal	0
+score	FILES	Shell on a pseudo-terminal	0
+score	FILES	Notes	0
+score	FILES	Plain-text editor	0
+score	FILES	Accessories	0
+score	FILES	Featherfall	0
+score	FILES	Falling-block puzzle	0
+score	FILES	Games	0
+score	FILES	Wickdeep	0
+score	FILES	Turn-based dungeon crawl	0
+score	FILES	System Settings	0
+score	FILES	Configure this computer	0
+score	FILES	Settings	0
+score	FILES	Task Manager	0
+score	FILES	Processes and performance	0
+score	FILES	UI Elements	0
+score	FILES	Component gallery for this design	0
+score	FILES	Appearance	0
+score	FILES	Settings · Personal	0
+score	FILES	settings preferences Personal	0
+score	FILES	Desktop	0
+score	FILES	Dock	0
+score	FILES	Menu Bar	0
+score	FILES	Workspaces	0
+score	FILES	Notifications	0
+score	FILES	Display	0
+score	FILES	Settings · Hardware	0
+score	FILES	settings preferences Hardware	0
+score	FILES	Keyboard	0
+score	FILES	Mouse	0
+score	FILES	Sound	0
+score	FILES	Power	0
+score	FILES	Disks	0
+score	FILES	Network	0
+score	FILES	Settings · Network	0
+score	FILES	settings preferences Network	0
+score	FILES	Sharing	0
+score	FILES	Users	0
+score	FILES	Settings · System	0
+score	FILES	settings preferences System	0
+score	FILES	Date & Time	0
+score	FILES	Services	0
+score	FILES	About	0
+score	FILES	Switch workspace	0
+score	FILES	desktop space	0
+score	FILES	Go to Workspace 3	0
+score	FILES	Go to Workspace 4	0
+score	FILES	Minimize this workspace	0
+score	FILES	hide all	0
+score	FILES	Theme: Paper and Ink	0
+score	FILES	Theme: Ember and Terracotta	0
+score	FILES	Theme: High contrast	0
+score	FILES	Mode: Light	0
+score	FILES	dark light night day appearance	0
+score	FILES	Mode: Auto	0
+score	FILES	Workspace Overview	0
+score	FILES	All workspaces and windows	0
+score	FILES	expose mission control spaces	0
+score	FILES	Switch Window	0
+score	FILES	Super+Tab	0
+score	FILES	alt tab	0
+score	FILES	Empty Trash…	0
+score	FILES	0 items	0
+score	FILES	delete bin	0
+score	FILES	Compare Themes	0
+score	FILES	side by side	0
+score	FILES	Rendering: GPU Tier	0
+score	FILES	blur effects	0
+score	FILES	Window Buttons: Right	0
+score	FILES	title bar controls	0
+score	FILES	Animations: Off	0
+score	FILES	motion reduce	0
+score	FILES	Customize Panels	0
+score	FILES	Menu bar and dock	0
+score	FILES	edit plugins	0
+score	FILES	Keyboard Shortcuts	0
+score	FILES	Help	0
+score	FILES	keys hotkeys	0
+score	FILES	About FeatherOS	0
+score	FILES	version	0
+score	FILES	Lock Screen	0
+score	FILES	secure	0
+score	FILES	Sleep	0
+score	FILES	suspend	0
+score	FILES	Log Out…	0
+score	FILES	Asks first	0
+score	FILES	sign out	0
+score	FILES	Restart…	0
+score	FILES	reboot	0
+score	FILES	Shut Down…	0
+score	FILES	poweroff turn off	0
+score	FILES	Workspace 1	0
+score	FILES	window running	0
+score	FILES	Workspace 2 · minimized	0
+score	FILES	Workspace 3	0
+score	FILES	Snap Window Right	0
+score	FILES	Maximize Window	0
+score	FILES	full zoom	0
+score	FILES	Restore Window	0
+score	FILES	unsnap	0
+score	FILES	Minimize Window	0
+score	FILES	hide	0
+score	FILES	Close Window	0
+score	FILES	quit exit	0
+score	FILES	Move Window to Workspace 2	0
+score	FILES	send	0
+score	FILES	Move Window to Workspace 3	0
+score	FILES	Go to Workspace 1	0
+score	FILES	Theme: Dusk and Airy	0
+score	FILES	Mode: Dark	0
+score	FILES	3 items	0
+score	FILES	Window Buttons: Left	0
+score	FILES	Animations: On	0
+score	FILES	Snap Window Left	0
+score	FILES	2 items	0
+score	desk		0
+score	desk	a	0
+score	desk	Files	0
+score	desk	files	0
+score	desk	FILES	0
+score	desk	Show Desktop	75
+score	desk	Go to Workspace 2	0
+score	desk	abc def	0
+score	desk	xaxbxc	0
+score	desk	a b c	0
+score	desk	Calculator	0
+score	desk	Arithmetic and functions	0
+score	desk	ünï	0
+score	desk	tile half	0
+score	desk	color colour	0
+score	desk	Browse the disks	0
+score	desk	System	0
+score	desk	Terminal	0
+score	desk	Shell on a pseudo-terminal	0
+score	desk	Notes	0
+score	desk	Plain-text editor	0
+score	desk	Accessories	0
+score	desk	Featherfall	0
+score	desk	Falling-block puzzle	0
+score	desk	Games	0
+score	desk	Wickdeep	0
+score	desk	Turn-based dungeon crawl	0
+score	desk	System Settings	0
+score	desk	Configure this computer	0
+score	desk	Settings	0
+score	desk	Task Manager	0
+score	desk	Processes and performance	0
+score	desk	UI Elements	0
+score	desk	Component gallery for this design	0
+score	desk	Appearance	0
+score	desk	Settings · Personal	0
+score	desk	settings preferences Personal	0
+score	desk	Desktop	90
+score	desk	Dock	0
+score	desk	Menu Bar	0
+score	desk	Workspaces	0
+score	desk	Notifications	0
+score	desk	Display	0
+score	desk	Settings · Hardware	0
+score	desk	settings preferences Hardware	0
+score	desk	Keyboard	0
+score	desk	Mouse	0
+score	desk	Sound	0
+score	desk	Power	0
+score	desk	Disks	0
+score	desk	Network	0
+score	desk	Settings · Network	0
+score	desk	settings preferences Network	0
+score	desk	Sharing	0
+score	desk	Users	0
+score	desk	Settings · System	0
+score	desk	settings preferences System	0
+score	desk	Date & Time	0
+score	desk	Services	0
+score	desk	About	0
+score	desk	Switch workspace	0
+score	desk	desktop space	90
+score	desk	Go to Workspace 3	0
+score	desk	Go to Workspace 4	0
+score	desk	Minimize this workspace	0
+score	desk	hide all	0
+score	desk	Theme: Paper and Ink	0
+score	desk	Theme: Ember and Terracotta	0
+score	desk	Theme: High contrast	0
+score	desk	Mode: Light	0
+score	desk	dark light night day appearance	0
+score	desk	Mode: Auto	0
+score	desk	Workspace Overview	0
+score	desk	All workspaces and windows	0
+score	desk	expose mission control spaces	0
+score	desk	Switch Window	0
+score	desk	Super+Tab	0
+score	desk	alt tab	0
+score	desk	Empty Trash…	0
+score	desk	0 items	0
+score	desk	delete bin	0
+score	desk	Compare Themes	0
+score	desk	side by side	0
+score	desk	Rendering: GPU Tier	0
+score	desk	blur effects	0
+score	desk	Window Buttons: Right	0
+score	desk	title bar controls	0
+score	desk	Animations: Off	0
+score	desk	motion reduce	0
+score	desk	Customize Panels	0
+score	desk	Menu bar and dock	0
+score	desk	edit plugins	0
+score	desk	Keyboard Shortcuts	0
+score	desk	Help	0
+score	desk	keys hotkeys	0
+score	desk	About FeatherOS	0
+score	desk	version	0
+score	desk	Lock Screen	0
+score	desk	secure	0
+score	desk	Sleep	0
+score	desk	suspend	0
+score	desk	Log Out…	0
+score	desk	Asks first	0
+score	desk	sign out	0
+score	desk	Restart…	0
+score	desk	reboot	0
+score	desk	Shut Down…	0
+score	desk	poweroff turn off	0
+score	desk	Workspace 1	0
+score	desk	window running	0
+score	desk	Workspace 2 · minimized	0
+score	desk	Workspace 3	0
+score	desk	Snap Window Right	0
+score	desk	Maximize Window	0
+score	desk	full zoom	0
+score	desk	Restore Window	0
+score	desk	unsnap	0
+score	desk	Minimize Window	0
+score	desk	hide	0
+score	desk	Close Window	0
+score	desk	quit exit	0
+score	desk	Move Window to Workspace 2	0
+score	desk	send	0
+score	desk	Move Window to Workspace 3	0
+score	desk	Go to Workspace 1	0
+score	desk	Theme: Dusk and Airy	0
+score	desk	Mode: Dark	0
+score	desk	3 items	0
+score	desk	Window Buttons: Left	0
+score	desk	Animations: On	0
+score	desk	Snap Window Left	0
+score	desk	2 items	0
+score	show		0
+score	show	a	0
+score	show	Files	0
+score	show	files	0
+score	show	FILES	0
+score	show	Show Desktop	90
+score	show	Go to Workspace 2	0
+score	show	abc def	0
+score	show	xaxbxc	0
+score	show	a b c	0
+score	show	Calculator	0
+score	show	Arithmetic and functions	0
+score	show	ünï	0
+score	show	tile half	0
+score	show	color colour	0
+score	show	Browse the disks	0
+score	show	System	0
+score	show	Terminal	0
+score	show	Shell on a pseudo-terminal	0
+score	show	Notes	0
+score	show	Plain-text editor	0
+score	show	Accessories	0
+score	show	Featherfall	0
+score	show	Falling-block puzzle	0
+score	show	Games	0
+score	show	Wickdeep	0
+score	show	Turn-based dungeon crawl	0
+score	show	System Settings	0
+score	show	Configure this computer	0
+score	show	Settings	0
+score	show	Task Manager	0
+score	show	Processes and performance	0
+score	show	UI Elements	0
+score	show	Component gallery for this design	0
+score	show	Appearance	0
+score	show	Settings · Personal	0
+score	show	settings preferences Personal	0
+score	show	Desktop	0
+score	show	Dock	0
+score	show	Menu Bar	0
+score	show	Workspaces	0
+score	show	Notifications	0
+score	show	Display	0
+score	show	Settings · Hardware	0
+score	show	settings preferences Hardware	0
+score	show	Keyboard	0
+score	show	Mouse	0
+score	show	Sound	0
+score	show	Power	0
+score	show	Disks	0
+score	show	Network	0
+score	show	Settings · Network	0
+score	show	settings preferences Network	0
+score	show	Sharing	0
+score	show	Users	0
+score	show	Settings · System	0
+score	show	settings preferences System	0
+score	show	Date & Time	0
+score	show	Services	0
+score	show	About	0
+score	show	Switch workspace	0
+score	show	desktop space	0
+score	show	Go to Workspace 3	0
+score	show	Go to Workspace 4	0
+score	show	Minimize this workspace	0
+score	show	hide all	0
+score	show	Theme: Paper and Ink	0
+score	show	Theme: Ember and Terracotta	0
+score	show	Theme: High contrast	0
+score	show	Mode: Light	0
+score	show	dark light night day appearance	0
+score	show	Mode: Auto	0
+score	show	Workspace Overview	0
+score	show	All workspaces and windows	0
+score	show	expose mission control spaces	0
+score	show	Switch Window	0
+score	show	Super+Tab	0
+score	show	alt tab	0
+score	show	Empty Trash…	0
+score	show	0 items	0
+score	show	delete bin	0
+score	show	Compare Themes	0
+score	show	side by side	0
+score	show	Rendering: GPU Tier	0
+score	show	blur effects	0
+score	show	Window Buttons: Right	0
+score	show	title bar controls	0
+score	show	Animations: Off	0
+score	show	motion reduce	0
+score	show	Customize Panels	0
+score	show	Menu bar and dock	0
+score	show	edit plugins	0
+score	show	Keyboard Shortcuts	0
+score	show	Help	0
+score	show	keys hotkeys	0
+score	show	About FeatherOS	0
+score	show	version	0
+score	show	Lock Screen	0
+score	show	secure	0
+score	show	Sleep	0
+score	show	suspend	0
+score	show	Log Out…	0
+score	show	Asks first	0
+score	show	sign out	0
+score	show	Restart…	0
+score	show	reboot	0
+score	show	Shut Down…	20
+score	show	poweroff turn off	0
+score	show	Workspace 1	0
+score	show	window running	0
+score	show	Workspace 2 · minimized	0
+score	show	Workspace 3	0
+score	show	Snap Window Right	0
+score	show	Maximize Window	0
+score	show	full zoom	0
+score	show	Restore Window	0
+score	show	unsnap	0
+score	show	Minimize Window	0
+score	show	hide	0
+score	show	Close Window	0
+score	show	quit exit	0
+score	show	Move Window to Workspace 2	0
+score	show	send	0
+score	show	Move Window to Workspace 3	0
+score	show	Go to Workspace 1	0
+score	show	Theme: Dusk and Airy	0
+score	show	Mode: Dark	0
+score	show	3 items	0
+score	show	Window Buttons: Left	0
+score	show	Animations: On	0
+score	show	Snap Window Left	0
+score	show	2 items	0
+score	work		0
+score	work	a	0
+score	work	Files	0
+score	work	files	0
+score	work	FILES	0
+score	work	Show Desktop	0
+score	work	Go to Workspace 2	75
+score	work	abc def	0
+score	work	xaxbxc	0
+score	work	a b c	0
+score	work	Calculator	0
+score	work	Arithmetic and functions	0
+score	work	ünï	0
+score	work	tile half	0
+score	work	color colour	0
+score	work	Browse the disks	0
+score	work	System	0
+score	work	Terminal	0
+score	work	Shell on a pseudo-terminal	0
+score	work	Notes	0
+score	work	Plain-text editor	0
+score	work	Accessories	0
+score	work	Featherfall	0
+score	work	Falling-block puzzle	0
+score	work	Games	0
+score	work	Wickdeep	0
+score	work	Turn-based dungeon crawl	0
+score	work	System Settings	0
+score	work	Configure this computer	0
+score	work	Settings	0
+score	work	Task Manager	0
+score	work	Processes and performance	0
+score	work	UI Elements	0
+score	work	Component gallery for this design	0
+score	work	Appearance	0
+score	work	Settings · Personal	0
+score	work	settings preferences Personal	0
+score	work	Desktop	0
+score	work	Dock	0
+score	work	Menu Bar	0
+score	work	Workspaces	90
+score	work	Notifications	0
+score	work	Display	0
+score	work	Settings · Hardware	0
+score	work	settings preferences Hardware	0
+score	work	Keyboard	0
+score	work	Mouse	0
+score	work	Sound	0
+score	work	Power	0
+score	work	Disks	0
+score	work	Network	55
+score	work	Settings · Network	55
+score	work	settings preferences Network	55
+score	work	Sharing	0
+score	work	Users	0
+score	work	Settings · System	0
+score	work	settings preferences System	0
+score	work	Date & Time	0
+score	work	Services	0
+score	work	About	0
+score	work	Switch workspace	75
+score	work	desktop space	0
+score	work	Go to Workspace 3	75
+score	work	Go to Workspace 4	75
+score	work	Minimize this workspace	75
+score	work	hide all	0
+score	work	Theme: Paper and Ink	0
+score	work	Theme: Ember and Terracotta	0
+score	work	Theme: High contrast	0
+score	work	Mode: Light	0
+score	work	dark light night day appearance	0
+score	work	Mode: Auto	0
+score	work	Workspace Overview	90
+score	work	All workspaces and windows	75
+score	work	expose mission control spaces	0
+score	work	Switch Window	0
+score	work	Super+Tab	0
+score	work	alt tab	0
+score	work	Empty Trash…	0
+score	work	0 items	0
+score	work	delete bin	0
+score	work	Compare Themes	0
+score	work	side by side	0
+score	work	Rendering: GPU Tier	0
+score	work	blur effects	0
+score	work	Window Buttons: Right	0
+score	work	title bar controls	0
+score	work	Animations: Off	0
+score	work	motion reduce	0
+score	work	Customize Panels	0
+score	work	Menu bar and dock	0
+score	work	edit plugins	0
+score	work	Keyboard Shortcuts	0
+score	work	Help	0
+score	work	keys hotkeys	0
+score	work	About FeatherOS	0
+score	work	version	0
+score	work	Lock Screen	0
+score	work	secure	0
+score	work	Sleep	0
+score	work	suspend	0
+score	work	Log Out…	0
+score	work	Asks first	0
+score	work	sign out	0
+score	work	Restart…	0
+score	work	reboot	0
+score	work	Shut Down…	0
+score	work	poweroff turn off	0
+score	work	Workspace 1	90
+score	work	window running	0
+score	work	Workspace 2 · minimized	90
+score	work	Workspace 3	90
+score	work	Snap Window Right	0
+score	work	Maximize Window	0
+score	work	full zoom	0
+score	work	Restore Window	0
+score	work	unsnap	0
+score	work	Minimize Window	0
+score	work	hide	0
+score	work	Close Window	0
+score	work	quit exit	0
+score	work	Move Window to Workspace 2	75
+score	work	send	0
+score	work	Move Window to Workspace 3	75
+score	work	Go to Workspace 1	75
+score	work	Theme: Dusk and Airy	0
+score	work	Mode: Dark	0
+score	work	3 items	0
+score	work	Window Buttons: Left	0
+score	work	Animations: On	0
+score	work	Snap Window Left	0
+score	work	2 items	0
+score	work 2		0
+score	work 2	a	0
+score	work 2	Files	0
+score	work 2	files	0
+score	work 2	FILES	0
+score	work 2	Show Desktop	0
+score	work 2	Go to Workspace 2	20
+score	work 2	abc def	0
+score	work 2	xaxbxc	0
+score	work 2	a b c	0
+score	work 2	Calculator	0
+score	work 2	Arithmetic and functions	0
+score	work 2	ünï	0
+score	work 2	tile half	0
+score	work 2	color colour	0
+score	work 2	Browse the disks	0
+score	work 2	System	0
+score	work 2	Terminal	0
+score	work 2	Shell on a pseudo-terminal	0
+score	work 2	Notes	0
+score	work 2	Plain-text editor	0
+score	work 2	Accessories	0
+score	work 2	Featherfall	0
+score	work 2	Falling-block puzzle	0
+score	work 2	Games	0
+score	work 2	Wickdeep	0
+score	work 2	Turn-based dungeon crawl	0
+score	work 2	System Settings	0
+score	work 2	Configure this computer	0
+score	work 2	Settings	0
+score	work 2	Task Manager	0
+score	work 2	Processes and performance	0
+score	work 2	UI Elements	0
+score	work 2	Component gallery for this design	0
+score	work 2	Appearance	0
+score	work 2	Settings · Personal	0
+score	work 2	settings preferences Personal	0
+score	work 2	Desktop	0
+score	work 2	Dock	0
+score	work 2	Menu Bar	0
+score	work 2	Workspaces	0
+score	work 2	Notifications	0
+score	work 2	Display	0
+score	work 2	Settings · Hardware	0
+score	work 2	settings preferences Hardware	0
+score	work 2	Keyboard	0
+score	work 2	Mouse	0
+score	work 2	Sound	0
+score	work 2	Power	0
+score	work 2	Disks	0
+score	work 2	Network	0
+score	work 2	Settings · Network	0
+score	work 2	settings preferences Network	0
+score	work 2	Sharing	0
+score	work 2	Users	0
+score	work 2	Settings · System	0
+score	work 2	settings preferences System	0
+score	work 2	Date & Time	0
+score	work 2	Services	0
+score	work 2	About	0
+score	work 2	Switch workspace	0
+score	work 2	desktop space	0
+score	work 2	Go to Workspace 3	0
+score	work 2	Go to Workspace 4	0
+score	work 2	Minimize this workspace	0
+score	work 2	hide all	0
+score	work 2	Theme: Paper and Ink	0
+score	work 2	Theme: Ember and Terracotta	0
+score	work 2	Theme: High contrast	0
+score	work 2	Mode: Light	0
+score	work 2	dark light night day appearance	0
+score	work 2	Mode: Auto	0
+score	work 2	Workspace Overview	0
+score	work 2	All workspaces and windows	0
+score	work 2	expose mission control spaces	0
+score	work 2	Switch Window	0
+score	work 2	Super+Tab	0
+score	work 2	alt tab	0
+score	work 2	Empty Trash…	0
+score	work 2	0 items	0
+score	work 2	delete bin	0
+score	work 2	Compare Themes	0
+score	work 2	side by side	0
+score	work 2	Rendering: GPU Tier	0
+score	work 2	blur effects	0
+score	work 2	Window Buttons: Right	0
+score	work 2	title bar controls	0
+score	work 2	Animations: Off	0
+score	work 2	motion reduce	0
+score	work 2	Customize Panels	0
+score	work 2	Menu bar and dock	0
+score	work 2	edit plugins	0
+score	work 2	Keyboard Shortcuts	0
+score	work 2	Help	0
+score	work 2	keys hotkeys	0
+score	work 2	About FeatherOS	0
+score	work 2	version	0
+score	work 2	Lock Screen	0
+score	work 2	secure	0
+score	work 2	Sleep	0
+score	work 2	suspend	0
+score	work 2	Log Out…	0
+score	work 2	Asks first	0
+score	work 2	sign out	0
+score	work 2	Restart…	0
+score	work 2	reboot	0
+score	work 2	Shut Down…	0
+score	work 2	poweroff turn off	0
+score	work 2	Workspace 1	0
+score	work 2	window running	0
+score	work 2	Workspace 2 · minimized	20
+score	work 2	Workspace 3	0
+score	work 2	Snap Window Right	0
+score	work 2	Maximize Window	0
+score	work 2	full zoom	0
+score	work 2	Restore Window	0
+score	work 2	unsnap	0
+score	work 2	Minimize Window	0
+score	work 2	hide	0
+score	work 2	Close Window	0
+score	work 2	quit exit	0
+score	work 2	Move Window to Workspace 2	20
+score	work 2	send	0
+score	work 2	Move Window to Workspace 3	0
+score	work 2	Go to Workspace 1	0
+score	work 2	Theme: Dusk and Airy	0
+score	work 2	Mode: Dark	0
+score	work 2	3 items	0
+score	work 2	Window Buttons: Left	0
+score	work 2	Animations: On	0
+score	work 2	Snap Window Left	0
+score	work 2	2 items	0
+score	to w		0
+score	to w	a	0
+score	to w	Files	0
+score	to w	files	0
+score	to w	FILES	0
+score	to w	Show Desktop	0
+score	to w	Go to Workspace 2	75
+score	to w	abc def	0
+score	to w	xaxbxc	0
+score	to w	a b c	0
+score	to w	Calculator	0
+score	to w	Arithmetic and functions	0
+score	to w	ünï	0
+score	to w	tile half	0
+score	to w	color colour	0
+score	to w	Browse the disks	0
+score	to w	System	0
+score	to w	Terminal	0
+score	to w	Shell on a pseudo-terminal	0
+score	to w	Notes	0
+score	to w	Plain-text editor	0
+score	to w	Accessories	0
+score	to w	Featherfall	0
+score	to w	Falling-block puzzle	0
+score	to w	Games	0
+score	to w	Wickdeep	0
+score	to w	Turn-based dungeon crawl	0
+score	to w	System Settings	0
+score	to w	Configure this computer	0
+score	to w	Settings	0
+score	to w	Task Manager	0
+score	to w	Processes and performance	0
+score	to w	UI Elements	0
+score	to w	Component gallery for this design	0
+score	to w	Appearance	0
+score	to w	Settings · Personal	0
+score	to w	settings preferences Personal	0
+score	to w	Desktop	0
+score	to w	Dock	0
+score	to w	Menu Bar	0
+score	to w	Workspaces	0
+score	to w	Notifications	0
+score	to w	Display	0
+score	to w	Settings · Hardware	0
+score	to w	settings preferences Hardware	0
+score	to w	Keyboard	0
+score	to w	Mouse	0
+score	to w	Sound	0
+score	to w	Power	0
+score	to w	Disks	0
+score	to w	Network	0
+score	to w	Settings · Network	0
+score	to w	settings preferences Network	0
+score	to w	Sharing	0
+score	to w	Users	0
+score	to w	Settings · System	0
+score	to w	settings preferences System	0
+score	to w	Date & Time	0
+score	to w	Services	0
+score	to w	About	0
+score	to w	Switch workspace	0
+score	to w	desktop space	0
+score	to w	Go to Workspace 3	75
+score	to w	Go to Workspace 4	75
+score	to w	Minimize this workspace	0
+score	to w	hide all	0
+score	to w	Theme: Paper and Ink	0
+score	to w	Theme: Ember and Terracotta	0
+score	to w	Theme: High contrast	0
+score	to w	Mode: Light	0
+score	to w	dark light night day appearance	0
+score	to w	Mode: Auto	0
+score	to w	Workspace Overview	0
+score	to w	All workspaces and windows	0
+score	to w	expose mission control spaces	0
+score	to w	Switch Window	0
+score	to w	Super+Tab	0
+score	to w	alt tab	0
+score	to w	Empty Trash…	0
+score	to w	0 items	0
+score	to w	delete bin	0
+score	to w	Compare Themes	0
+score	to w	side by side	0
+score	to w	Rendering: GPU Tier	0
+score	to w	blur effects	0
+score	to w	Window Buttons: Right	0
+score	to w	title bar controls	0
+score	to w	Animations: Off	0
+score	to w	motion reduce	0
+score	to w	Customize Panels	0
+score	to w	Menu bar and dock	0
+score	to w	edit plugins	0
+score	to w	Keyboard Shortcuts	0
+score	to w	Help	0
+score	to w	keys hotkeys	0
+score	to w	About FeatherOS	0
+score	to w	version	0
+score	to w	Lock Screen	0
+score	to w	secure	0
+score	to w	Sleep	0
+score	to w	suspend	0
+score	to w	Log Out…	0
+score	to w	Asks first	0
+score	to w	sign out	0
+score	to w	Restart…	0
+score	to w	reboot	0
+score	to w	Shut Down…	0
+score	to w	poweroff turn off	0
+score	to w	Workspace 1	0
+score	to w	window running	0
+score	to w	Workspace 2 · minimized	0
+score	to w	Workspace 3	0
+score	to w	Snap Window Right	0
+score	to w	Maximize Window	0
+score	to w	full zoom	0
+score	to w	Restore Window	20
+score	to w	unsnap	0
+score	to w	Minimize Window	0
+score	to w	hide	0
+score	to w	Close Window	0
+score	to w	quit exit	0
+score	to w	Move Window to Workspace 2	75
+score	to w	send	0
+score	to w	Move Window to Workspace 3	75
+score	to w	Go to Workspace 1	75
+score	to w	Theme: Dusk and Airy	0
+score	to w	Mode: Dark	0
+score	to w	3 items	0
+score	to w	Window Buttons: Left	0
+score	to w	Animations: On	0
+score	to w	Snap Window Left	0
+score	to w	2 items	0
+score	abc		0
+score	abc	a	0
+score	abc	Files	0
+score	abc	files	0
+score	abc	FILES	0
+score	abc	Show Desktop	0
+score	abc	Go to Workspace 2	0
+score	abc	abc def	90
+score	abc	xaxbxc	20
+score	abc	a b c	20
+score	abc	Calculator	0
+score	abc	Arithmetic and functions	0
+score	abc	ünï	0
+score	abc	tile half	0
+score	abc	color colour	0
+score	abc	Browse the disks	0
+score	abc	System	0
+score	abc	Terminal	0
+score	abc	Shell on a pseudo-terminal	0
+score	abc	Notes	0
+score	abc	Plain-text editor	0
+score	abc	Accessories	0
+score	abc	Featherfall	0
+score	abc	Falling-block puzzle	0
+score	abc	Games	0
+score	abc	Wickdeep	0
+score	abc	Turn-based dungeon crawl	0
+score	abc	System Settings	0
+score	abc	Configure this computer	0
+score	abc	Settings	0
+score	abc	Task Manager	0
+score	abc	Processes and performance	0
+score	abc	UI Elements	0
+score	abc	Component gallery for this design	0
+score	abc	Appearance	0
+score	abc	Settings · Personal	0
+score	abc	settings preferences Personal	0
+score	abc	Desktop	0
+score	abc	Dock	0
+score	abc	Menu Bar	0
+score	abc	Workspaces	0
+score	abc	Notifications	0
+score	abc	Display	0
+score	abc	Settings · Hardware	0
+score	abc	settings preferences Hardware	0
+score	abc	Keyboard	0
+score	abc	Mouse	0
+score	abc	Sound	0
+score	abc	Power	0
+score	abc	Disks	0
+score	abc	Network	0
+score	abc	Settings · Network	0
+score	abc	settings preferences Network	0
+score	abc	Sharing	0
+score	abc	Users	0
+score	abc	Settings · System	0
+score	abc	settings preferences System	0
+score	abc	Date & Time	0
+score	abc	Services	0
+score	abc	About	0
+score	abc	Switch workspace	0
+score	abc	desktop space	0
+score	abc	Go to Workspace 3	0
+score	abc	Go to Workspace 4	0
+score	abc	Minimize this workspace	0
+score	abc	hide all	0
+score	abc	Theme: Paper and Ink	0
+score	abc	Theme: Ember and Terracotta	0
+score	abc	Theme: High contrast	0
+score	abc	Mode: Light	0
+score	abc	dark light night day appearance	0
+score	abc	Mode: Auto	0
+score	abc	Workspace Overview	0
+score	abc	All workspaces and windows	0
+score	abc	expose mission control spaces	0
+score	abc	Switch Window	0
+score	abc	Super+Tab	0
+score	abc	alt tab	0
+score	abc	Empty Trash…	0
+score	abc	0 items	0
+score	abc	delete bin	0
+score	abc	Compare Themes	0
+score	abc	side by side	0
+score	abc	Rendering: GPU Tier	0
+score	abc	blur effects	0
+score	abc	Window Buttons: Right	0
+score	abc	title bar controls	0
+score	abc	Animations: Off	0
+score	abc	motion reduce	0
+score	abc	Customize Panels	0
+score	abc	Menu bar and dock	0
+score	abc	edit plugins	0
+score	abc	Keyboard Shortcuts	0
+score	abc	Help	0
+score	abc	keys hotkeys	0
+score	abc	About FeatherOS	0
+score	abc	version	0
+score	abc	Lock Screen	0
+score	abc	secure	0
+score	abc	Sleep	0
+score	abc	suspend	0
+score	abc	Log Out…	0
+score	abc	Asks first	0
+score	abc	sign out	0
+score	abc	Restart…	0
+score	abc	reboot	0
+score	abc	Shut Down…	0
+score	abc	poweroff turn off	0
+score	abc	Workspace 1	0
+score	abc	window running	0
+score	abc	Workspace 2 · minimized	0
+score	abc	Workspace 3	0
+score	abc	Snap Window Right	0
+score	abc	Maximize Window	0
+score	abc	full zoom	0
+score	abc	Restore Window	0
+score	abc	unsnap	0
+score	abc	Minimize Window	0
+score	abc	hide	0
+score	abc	Close Window	0
+score	abc	quit exit	0
+score	abc	Move Window to Workspace 2	0
+score	abc	send	0
+score	abc	Move Window to Workspace 3	0
+score	abc	Go to Workspace 1	0
+score	abc	Theme: Dusk and Airy	0
+score	abc	Mode: Dark	0
+score	abc	3 items	0
+score	abc	Window Buttons: Left	0
+score	abc	Animations: On	0
+score	abc	Snap Window Left	0
+score	abc	2 items	0
+score	adc		0
+score	adc	a	0
+score	adc	Files	0
+score	adc	files	0
+score	adc	FILES	0
+score	adc	Show Desktop	0
+score	adc	Go to Workspace 2	0
+score	adc	abc def	0
+score	adc	xaxbxc	0
+score	adc	a b c	0
+score	adc	Calculator	0
+score	adc	Arithmetic and functions	0
+score	adc	ünï	0
+score	adc	tile half	0
+score	adc	color colour	0
+score	adc	Browse the disks	0
+score	adc	System	0
+score	adc	Terminal	0
+score	adc	Shell on a pseudo-terminal	0
+score	adc	Notes	0
+score	adc	Plain-text editor	0
+score	adc	Accessories	0
+score	adc	Featherfall	0
+score	adc	Falling-block puzzle	0
+score	adc	Games	0
+score	adc	Wickdeep	0
+score	adc	Turn-based dungeon crawl	0
+score	adc	System Settings	0
+score	adc	Configure this computer	0
+score	adc	Settings	0
+score	adc	Task Manager	0
+score	adc	Processes and performance	0
+score	adc	UI Elements	0
+score	adc	Component gallery for this design	0
+score	adc	Appearance	0
+score	adc	Settings · Personal	0
+score	adc	settings preferences Personal	0
+score	adc	Desktop	0
+score	adc	Dock	0
+score	adc	Menu Bar	0
+score	adc	Workspaces	0
+score	adc	Notifications	0
+score	adc	Display	0
+score	adc	Settings · Hardware	0
+score	adc	settings preferences Hardware	0
+score	adc	Keyboard	0
+score	adc	Mouse	0
+score	adc	Sound	0
+score	adc	Power	0
+score	adc	Disks	0
+score	adc	Network	0
+score	adc	Settings · Network	0
+score	adc	settings preferences Network	0
+score	adc	Sharing	0
+score	adc	Users	0
+score	adc	Settings · System	0
+score	adc	settings preferences System	0
+score	adc	Date & Time	0
+score	adc	Services	0
+score	adc	About	0
+score	adc	Switch workspace	0
+score	adc	desktop space	0
+score	adc	Go to Workspace 3	0
+score	adc	Go to Workspace 4	0
+score	adc	Minimize this workspace	0
+score	adc	hide all	0
+score	adc	Theme: Paper and Ink	0
+score	adc	Theme: Ember and Terracotta	0
+score	adc	Theme: High contrast	0
+score	adc	Mode: Light	0
+score	adc	dark light night day appearance	0
+score	adc	Mode: Auto	0
+score	adc	Workspace Overview	0
+score	adc	All workspaces and windows	0
+score	adc	expose mission control spaces	0
+score	adc	Switch Window	0
+score	adc	Super+Tab	0
+score	adc	alt tab	0
+score	adc	Empty Trash…	0
+score	adc	0 items	0
+score	adc	delete bin	0
+score	adc	Compare Themes	0
+score	adc	side by side	0
+score	adc	Rendering: GPU Tier	0
+score	adc	blur effects	0
+score	adc	Window Buttons: Right	0
+score	adc	title bar controls	0
+score	adc	Animations: Off	0
+score	adc	motion reduce	0
+score	adc	Customize Panels	0
+score	adc	Menu bar and dock	0
+score	adc	edit plugins	0
+score	adc	Keyboard Shortcuts	0
+score	adc	Help	0
+score	adc	keys hotkeys	0
+score	adc	About FeatherOS	0
+score	adc	version	0
+score	adc	Lock Screen	0
+score	adc	secure	0
+score	adc	Sleep	0
+score	adc	suspend	0
+score	adc	Log Out…	0
+score	adc	Asks first	0
+score	adc	sign out	0
+score	adc	Restart…	0
+score	adc	reboot	0
+score	adc	Shut Down…	0
+score	adc	poweroff turn off	0
+score	adc	Workspace 1	0
+score	adc	window running	0
+score	adc	Workspace 2 · minimized	0
+score	adc	Workspace 3	0
+score	adc	Snap Window Right	0
+score	adc	Maximize Window	0
+score	adc	full zoom	0
+score	adc	Restore Window	0
+score	adc	unsnap	0
+score	adc	Minimize Window	0
+score	adc	hide	0
+score	adc	Close Window	0
+score	adc	quit exit	0
+score	adc	Move Window to Workspace 2	0
+score	adc	send	0
+score	adc	Move Window to Workspace 3	0
+score	adc	Go to Workspace 1	0
+score	adc	Theme: Dusk and Airy	0
+score	adc	Mode: Dark	0
+score	adc	3 items	0
+score	adc	Window Buttons: Left	0
+score	adc	Animations: On	0
+score	adc	Snap Window Left	0
+score	adc	2 items	0
+score	acb		0
+score	acb	a	0
+score	acb	Files	0
+score	acb	files	0
+score	acb	FILES	0
+score	acb	Show Desktop	0
+score	acb	Go to Workspace 2	0
+score	acb	abc def	0
+score	acb	xaxbxc	0
+score	acb	a b c	0
+score	acb	Calculator	0
+score	acb	Arithmetic and functions	0
+score	acb	ünï	0
+score	acb	tile half	0
+score	acb	color colour	0
+score	acb	Browse the disks	0
+score	acb	System	0
+score	acb	Terminal	0
+score	acb	Shell on a pseudo-terminal	0
+score	acb	Notes	0
+score	acb	Plain-text editor	0
+score	acb	Accessories	0
+score	acb	Featherfall	0
+score	acb	Falling-block puzzle	0
+score	acb	Games	0
+score	acb	Wickdeep	0
+score	acb	Turn-based dungeon crawl	0
+score	acb	System Settings	0
+score	acb	Configure this computer	0
+score	acb	Settings	0
+score	acb	Task Manager	0
+score	acb	Processes and performance	0
+score	acb	UI Elements	0
+score	acb	Component gallery for this design	0
+score	acb	Appearance	0
+score	acb	Settings · Personal	0
+score	acb	settings preferences Personal	0
+score	acb	Desktop	0
+score	acb	Dock	0
+score	acb	Menu Bar	0
+score	acb	Workspaces	0
+score	acb	Notifications	0
+score	acb	Display	0
+score	acb	Settings · Hardware	0
+score	acb	settings preferences Hardware	0
+score	acb	Keyboard	0
+score	acb	Mouse	0
+score	acb	Sound	0
+score	acb	Power	0
+score	acb	Disks	0
+score	acb	Network	0
+score	acb	Settings · Network	0
+score	acb	settings preferences Network	0
+score	acb	Sharing	0
+score	acb	Users	0
+score	acb	Settings · System	0
+score	acb	settings preferences System	0
+score	acb	Date & Time	0
+score	acb	Services	0
+score	acb	About	0
+score	acb	Switch workspace	0
+score	acb	desktop space	0
+score	acb	Go to Workspace 3	0
+score	acb	Go to Workspace 4	0
+score	acb	Minimize this workspace	0
+score	acb	hide all	0
+score	acb	Theme: Paper and Ink	0
+score	acb	Theme: Ember and Terracotta	0
+score	acb	Theme: High contrast	0
+score	acb	Mode: Light	0
+score	acb	dark light night day appearance	0
+score	acb	Mode: Auto	0
+score	acb	Workspace Overview	0
+score	acb	All workspaces and windows	0
+score	acb	expose mission control spaces	0
+score	acb	Switch Window	0
+score	acb	Super+Tab	0
+score	acb	alt tab	0
+score	acb	Empty Trash…	0
+score	acb	0 items	0
+score	acb	delete bin	0
+score	acb	Compare Themes	0
+score	acb	side by side	0
+score	acb	Rendering: GPU Tier	0
+score	acb	blur effects	0
+score	acb	Window Buttons: Right	0
+score	acb	title bar controls	0
+score	acb	Animations: Off	0
+score	acb	motion reduce	0
+score	acb	Customize Panels	0
+score	acb	Menu bar and dock	0
+score	acb	edit plugins	0
+score	acb	Keyboard Shortcuts	0
+score	acb	Help	0
+score	acb	keys hotkeys	0
+score	acb	About FeatherOS	0
+score	acb	version	0
+score	acb	Lock Screen	0
+score	acb	secure	0
+score	acb	Sleep	0
+score	acb	suspend	0
+score	acb	Log Out…	0
+score	acb	Asks first	0
+score	acb	sign out	0
+score	acb	Restart…	0
+score	acb	reboot	0
+score	acb	Shut Down…	0
+score	acb	poweroff turn off	0
+score	acb	Workspace 1	0
+score	acb	window running	0
+score	acb	Workspace 2 · minimized	0
+score	acb	Workspace 3	0
+score	acb	Snap Window Right	0
+score	acb	Maximize Window	0
+score	acb	full zoom	0
+score	acb	Restore Window	0
+score	acb	unsnap	0
+score	acb	Minimize Window	0
+score	acb	hide	0
+score	acb	Close Window	0
+score	acb	quit exit	0
+score	acb	Move Window to Workspace 2	0
+score	acb	send	0
+score	acb	Move Window to Workspace 3	0
+score	acb	Go to Workspace 1	0
+score	acb	Theme: Dusk and Airy	0
+score	acb	Mode: Dark	0
+score	acb	3 items	0
+score	acb	Window Buttons: Left	0
+score	acb	Animations: On	0
+score	acb	Snap Window Left	0
+score	acb	2 items	0
+score	bc		0
+score	bc	a	0
+score	bc	Files	0
+score	bc	files	0
+score	bc	FILES	0
+score	bc	Show Desktop	0
+score	bc	Go to Workspace 2	0
+score	bc	abc def	55
+score	bc	xaxbxc	0
+score	bc	a b c	0
+score	bc	Calculator	0
+score	bc	Arithmetic and functions	0
+score	bc	ünï	0
+score	bc	tile half	0
+score	bc	color colour	0
+score	bc	Browse the disks	0
+score	bc	System	0
+score	bc	Terminal	0
+score	bc	Shell on a pseudo-terminal	0
+score	bc	Notes	0
+score	bc	Plain-text editor	0
+score	bc	Accessories	0
+score	bc	Featherfall	0
+score	bc	Falling-block puzzle	0
+score	bc	Games	0
+score	bc	Wickdeep	0
+score	bc	Turn-based dungeon crawl	0
+score	bc	System Settings	0
+score	bc	Configure this computer	0
+score	bc	Settings	0
+score	bc	Task Manager	0
+score	bc	Processes and performance	0
+score	bc	UI Elements	0
+score	bc	Component gallery for this design	0
+score	bc	Appearance	0
+score	bc	Settings · Personal	0
+score	bc	settings preferences Personal	0
+score	bc	Desktop	0
+score	bc	Dock	0
+score	bc	Menu Bar	0
+score	bc	Workspaces	0
+score	bc	Notifications	0
+score	bc	Display	0
+score	bc	Settings · Hardware	0
+score	bc	settings preferences Hardware	0
+score	bc	Keyboard	0
+score	bc	Mouse	0
+score	bc	Sound	0
+score	bc	Power	0
+score	bc	Disks	0
+score	bc	Network	0
+score	bc	Settings · Network	0
+score	bc	settings preferences Network	0
+score	bc	Sharing	0
+score	bc	Users	0
+score	bc	Settings · System	0
+score	bc	settings preferences System	0
+score	bc	Date & Time	0
+score	bc	Services	0
+score	bc	About	0
+score	bc	Switch workspace	0
+score	bc	desktop space	0
+score	bc	Go to Workspace 3	0
+score	bc	Go to Workspace 4	0
+score	bc	Minimize this workspace	0
+score	bc	hide all	0
+score	bc	Theme: Paper and Ink	0
+score	bc	Theme: Ember and Terracotta	0
+score	bc	Theme: High contrast	0
+score	bc	Mode: Light	0
+score	bc	dark light night day appearance	0
+score	bc	Mode: Auto	0
+score	bc	Workspace Overview	0
+score	bc	All workspaces and windows	0
+score	bc	expose mission control spaces	0
+score	bc	Switch Window	0
+score	bc	Super+Tab	0
+score	bc	alt tab	0
+score	bc	Empty Trash…	0
+score	bc	0 items	0
+score	bc	delete bin	0
+score	bc	Compare Themes	0
+score	bc	side by side	0
+score	bc	Rendering: GPU Tier	0
+score	bc	blur effects	0
+score	bc	Window Buttons: Right	0
+score	bc	title bar controls	0
+score	bc	Animations: Off	0
+score	bc	motion reduce	0
+score	bc	Customize Panels	0
+score	bc	Menu bar and dock	0
+score	bc	edit plugins	0
+score	bc	Keyboard Shortcuts	0
+score	bc	Help	0
+score	bc	keys hotkeys	0
+score	bc	About FeatherOS	0
+score	bc	version	0
+score	bc	Lock Screen	0
+score	bc	secure	0
+score	bc	Sleep	0
+score	bc	suspend	0
+score	bc	Log Out…	0
+score	bc	Asks first	0
+score	bc	sign out	0
+score	bc	Restart…	0
+score	bc	reboot	0
+score	bc	Shut Down…	0
+score	bc	poweroff turn off	0
+score	bc	Workspace 1	0
+score	bc	window running	0
+score	bc	Workspace 2 · minimized	0
+score	bc	Workspace 3	0
+score	bc	Snap Window Right	0
+score	bc	Maximize Window	0
+score	bc	full zoom	0
+score	bc	Restore Window	0
+score	bc	unsnap	0
+score	bc	Minimize Window	0
+score	bc	hide	0
+score	bc	Close Window	0
+score	bc	quit exit	0
+score	bc	Move Window to Workspace 2	0
+score	bc	send	0
+score	bc	Move Window to Workspace 3	0
+score	bc	Go to Workspace 1	0
+score	bc	Theme: Dusk and Airy	0
+score	bc	Mode: Dark	0
+score	bc	3 items	0
+score	bc	Window Buttons: Left	0
+score	bc	Animations: On	0
+score	bc	Snap Window Left	0
+score	bc	2 items	0
+score	ace		0
+score	ace	a	0
+score	ace	Files	0
+score	ace	files	0
+score	ace	FILES	0
+score	ace	Show Desktop	0
+score	ace	Go to Workspace 2	55
+score	ace	abc def	20
+score	ace	xaxbxc	0
+score	ace	a b c	0
+score	ace	Calculator	0
+score	ace	Arithmetic and functions	0
+score	ace	ünï	0
+score	ace	tile half	0
+score	ace	color colour	0
+score	ace	Browse the disks	0
+score	ace	System	0
+score	ace	Terminal	0
+score	ace	Shell on a pseudo-terminal	0
+score	ace	Notes	0
+score	ace	Plain-text editor	0
+score	ace	Accessories	20
+score	ace	Featherfall	0
+score	ace	Falling-block puzzle	0
+score	ace	Games	0
+score	ace	Wickdeep	0
+score	ace	Turn-based dungeon crawl	0
+score	ace	System Settings	0
+score	ace	Configure this computer	0
+score	ace	Settings	0
+score	ace	Task Manager	0
+score	ace	Processes and performance	20
+score	ace	UI Elements	0
+score	ace	Component gallery for this design	0
+score	ace	Appearance	20
+score	ace	Settings · Personal	0
+score	ace	settings preferences Personal	0
+score	ace	Desktop	0
+score	ace	Dock	0
+score	ace	Menu Bar	0
+score	ace	Workspaces	55
+score	ace	Notifications	0
+score	ace	Display	0
+score	ace	Settings · Hardware	0
+score	ace	settings preferences Hardware	0
+score	ace	Keyboard	0
+score	ace	Mouse	0
+score	ace	Sound	0
+score	ace	Power	0
+score	ace	Disks	0
+score	ace	Network	0
+score	ace	Settings · Network	0
+score	ace	settings preferences Network	0
+score	ace	Sharing	0
+score	ace	Users	0
+score	ace	Settings · System	0
+score	ace	settings preferences System	0
+score	ace	Date & Time	0
+score	ace	Services	0
+score	ace	About	0
+score	ace	Switch workspace	55
+score	ace	desktop space	55
+score	ace	Go to Workspace 3	55
+score	ace	Go to Workspace 4	55
+score	ace	Minimize this workspace	55
+score	ace	hide all	0
+score	ace	Theme: Paper and Ink	0
+score	ace	Theme: Ember and Terracotta	0
+score	ace	Theme: High contrast	0
+score	ace	Mode: Light	0
+score	ace	dark light night day appearance	20
+score	ace	Mode: Auto	0
+score	ace	Workspace Overview	55
+score	ace	All workspaces and windows	55
+score	ace	expose mission control spaces	55
+score	ace	Switch Window	0
+score	ace	Super+Tab	0
+score	ace	alt tab	0
+score	ace	Empty Trash…	0
+score	ace	0 items	0
+score	ace	delete bin	0
+score	ace	Compare Themes	0
+score	ace	side by side	0
+score	ace	Rendering: GPU Tier	0
+score	ace	blur effects	0
+score	ace	Window Buttons: Right	0
+score	ace	title bar controls	0
+score	ace	Animations: Off	0
+score	ace	motion reduce	0
+score	ace	Customize Panels	0
+score	ace	Menu bar and dock	0
+score	ace	edit plugins	0
+score	ace	Keyboard Shortcuts	0
+score	ace	Help	0
+score	ace	keys hotkeys	0
+score	ace	About FeatherOS	0
+score	ace	version	0
+score	ace	Lock Screen	0
+score	ace	secure	0
+score	ace	Sleep	0
+score	ace	suspend	0
+score	ace	Log Out…	0
+score	ace	Asks first	0
+score	ace	sign out	0
+score	ace	Restart…	0
+score	ace	reboot	0
+score	ace	Shut Down…	0
+score	ace	poweroff turn off	0
+score	ace	Workspace 1	55
+score	ace	window running	0
+score	ace	Workspace 2 · minimized	55
+score	ace	Workspace 3	55
+score	ace	Snap Window Right	0
+score	ace	Maximize Window	0
+score	ace	full zoom	0
+score	ace	Restore Window	0
+score	ace	unsnap	0
+score	ace	Minimize Window	0
+score	ace	hide	0
+score	ace	Close Window	0
+score	ace	quit exit	0
+score	ace	Move Window to Workspace 2	55
+score	ace	send	0
+score	ace	Move Window to Workspace 3	55
+score	ace	Go to Workspace 1	55
+score	ace	Theme: Dusk and Airy	0
+score	ace	Mode: Dark	0
+score	ace	3 items	0
+score	ace	Window Buttons: Left	0
+score	ace	Animations: On	0
+score	ace	Snap Window Left	0
+score	ace	2 items	0
+score	xyz		0
+score	xyz	a	0
+score	xyz	Files	0
+score	xyz	files	0
+score	xyz	FILES	0
+score	xyz	Show Desktop	0
+score	xyz	Go to Workspace 2	0
+score	xyz	abc def	0
+score	xyz	xaxbxc	0
+score	xyz	a b c	0
+score	xyz	Calculator	0
+score	xyz	Arithmetic and functions	0
+score	xyz	ünï	0
+score	xyz	tile half	0
+score	xyz	color colour	0
+score	xyz	Browse the disks	0
+score	xyz	System	0
+score	xyz	Terminal	0
+score	xyz	Shell on a pseudo-terminal	0
+score	xyz	Notes	0
+score	xyz	Plain-text editor	0
+score	xyz	Accessories	0
+score	xyz	Featherfall	0
+score	xyz	Falling-block puzzle	0
+score	xyz	Games	0
+score	xyz	Wickdeep	0
+score	xyz	Turn-based dungeon crawl	0
+score	xyz	System Settings	0
+score	xyz	Configure this computer	0
+score	xyz	Settings	0
+score	xyz	Task Manager	0
+score	xyz	Processes and performance	0
+score	xyz	UI Elements	0
+score	xyz	Component gallery for this design	0
+score	xyz	Appearance	0
+score	xyz	Settings · Personal	0
+score	xyz	settings preferences Personal	0
+score	xyz	Desktop	0
+score	xyz	Dock	0
+score	xyz	Menu Bar	0
+score	xyz	Workspaces	0
+score	xyz	Notifications	0
+score	xyz	Display	0
+score	xyz	Settings · Hardware	0
+score	xyz	settings preferences Hardware	0
+score	xyz	Keyboard	0
+score	xyz	Mouse	0
+score	xyz	Sound	0
+score	xyz	Power	0
+score	xyz	Disks	0
+score	xyz	Network	0
+score	xyz	Settings · Network	0
+score	xyz	settings preferences Network	0
+score	xyz	Sharing	0
+score	xyz	Users	0
+score	xyz	Settings · System	0
+score	xyz	settings preferences System	0
+score	xyz	Date & Time	0
+score	xyz	Services	0
+score	xyz	About	0
+score	xyz	Switch workspace	0
+score	xyz	desktop space	0
+score	xyz	Go to Workspace 3	0
+score	xyz	Go to Workspace 4	0
+score	xyz	Minimize this workspace	0
+score	xyz	hide all	0
+score	xyz	Theme: Paper and Ink	0
+score	xyz	Theme: Ember and Terracotta	0
+score	xyz	Theme: High contrast	0
+score	xyz	Mode: Light	0
+score	xyz	dark light night day appearance	0
+score	xyz	Mode: Auto	0
+score	xyz	Workspace Overview	0
+score	xyz	All workspaces and windows	0
+score	xyz	expose mission control spaces	0
+score	xyz	Switch Window	0
+score	xyz	Super+Tab	0
+score	xyz	alt tab	0
+score	xyz	Empty Trash…	0
+score	xyz	0 items	0
+score	xyz	delete bin	0
+score	xyz	Compare Themes	0
+score	xyz	side by side	0
+score	xyz	Rendering: GPU Tier	0
+score	xyz	blur effects	0
+score	xyz	Window Buttons: Right	0
+score	xyz	title bar controls	0
+score	xyz	Animations: Off	0
+score	xyz	motion reduce	0
+score	xyz	Customize Panels	0
+score	xyz	Menu bar and dock	0
+score	xyz	edit plugins	0
+score	xyz	Keyboard Shortcuts	0
+score	xyz	Help	0
+score	xyz	keys hotkeys	0
+score	xyz	About FeatherOS	0
+score	xyz	version	0
+score	xyz	Lock Screen	0
+score	xyz	secure	0
+score	xyz	Sleep	0
+score	xyz	suspend	0
+score	xyz	Log Out…	0
+score	xyz	Asks first	0
+score	xyz	sign out	0
+score	xyz	Restart…	0
+score	xyz	reboot	0
+score	xyz	Shut Down…	0
+score	xyz	poweroff turn off	0
+score	xyz	Workspace 1	0
+score	xyz	window running	0
+score	xyz	Workspace 2 · minimized	0
+score	xyz	Workspace 3	0
+score	xyz	Snap Window Right	0
+score	xyz	Maximize Window	0
+score	xyz	full zoom	0
+score	xyz	Restore Window	0
+score	xyz	unsnap	0
+score	xyz	Minimize Window	0
+score	xyz	hide	0
+score	xyz	Close Window	0
+score	xyz	quit exit	0
+score	xyz	Move Window to Workspace 2	0
+score	xyz	send	0
+score	xyz	Move Window to Workspace 3	0
+score	xyz	Go to Workspace 1	0
+score	xyz	Theme: Dusk and Airy	0
+score	xyz	Mode: Dark	0
+score	xyz	3 items	0
+score	xyz	Window Buttons: Left	0
+score	xyz	Animations: On	0
+score	xyz	Snap Window Left	0
+score	xyz	2 items	0
+score	calc		0
+score	calc	a	0
+score	calc	Files	0
+score	calc	files	0
+score	calc	FILES	0
+score	calc	Show Desktop	0
+score	calc	Go to Workspace 2	0
+score	calc	abc def	0
+score	calc	xaxbxc	0
+score	calc	a b c	0
+score	calc	Calculator	90
+score	calc	Arithmetic and functions	0
+score	calc	ünï	0
+score	calc	tile half	0
+score	calc	color colour	0
+score	calc	Browse the disks	0
+score	calc	System	0
+score	calc	Terminal	0
+score	calc	Shell on a pseudo-terminal	0
+score	calc	Notes	0
+score	calc	Plain-text editor	0
+score	calc	Accessories	0
+score	calc	Featherfall	0
+score	calc	Falling-block puzzle	0
+score	calc	Games	0
+score	calc	Wickdeep	0
+score	calc	Turn-based dungeon crawl	0
+score	calc	System Settings	0
+score	calc	Configure this computer	0
+score	calc	Settings	0
+score	calc	Task Manager	0
+score	calc	Processes and performance	0
+score	calc	UI Elements	0
+score	calc	Component gallery for this design	0
+score	calc	Appearance	0
+score	calc	Settings · Personal	0
+score	calc	settings preferences Personal	0
+score	calc	Desktop	0
+score	calc	Dock	0
+score	calc	Menu Bar	0
+score	calc	Workspaces	0
+score	calc	Notifications	0
+score	calc	Display	0
+score	calc	Settings · Hardware	0
+score	calc	settings preferences Hardware	0
+score	calc	Keyboard	0
+score	calc	Mouse	0
+score	calc	Sound	0
+score	calc	Power	0
+score	calc	Disks	0
+score	calc	Network	0
+score	calc	Settings · Network	0
+score	calc	settings preferences Network	0
+score	calc	Sharing	0
+score	calc	Users	0
+score	calc	Settings · System	0
+score	calc	settings preferences System	0
+score	calc	Date & Time	0
+score	calc	Services	0
+score	calc	About	0
+score	calc	Switch workspace	0
+score	calc	desktop space	0
+score	calc	Go to Workspace 3	0
+score	calc	Go to Workspace 4	0
+score	calc	Minimize this workspace	0
+score	calc	hide all	0
+score	calc	Theme: Paper and Ink	0
+score	calc	Theme: Ember and Terracotta	0
+score	calc	Theme: High contrast	0
+score	calc	Mode: Light	0
+score	calc	dark light night day appearance	0
+score	calc	Mode: Auto	0
+score	calc	Workspace Overview	0
+score	calc	All workspaces and windows	0
+score	calc	expose mission control spaces	0
+score	calc	Switch Window	0
+score	calc	Super+Tab	0
+score	calc	alt tab	0
+score	calc	Empty Trash…	0
+score	calc	0 items	0
+score	calc	delete bin	0
+score	calc	Compare Themes	0
+score	calc	side by side	0
+score	calc	Rendering: GPU Tier	0
+score	calc	blur effects	0
+score	calc	Window Buttons: Right	0
+score	calc	title bar controls	0
+score	calc	Animations: Off	0
+score	calc	motion reduce	0
+score	calc	Customize Panels	0
+score	calc	Menu bar and dock	0
+score	calc	edit plugins	0
+score	calc	Keyboard Shortcuts	0
+score	calc	Help	0
+score	calc	keys hotkeys	0
+score	calc	About FeatherOS	0
+score	calc	version	0
+score	calc	Lock Screen	0
+score	calc	secure	0
+score	calc	Sleep	0
+score	calc	suspend	0
+score	calc	Log Out…	0
+score	calc	Asks first	0
+score	calc	sign out	0
+score	calc	Restart…	0
+score	calc	reboot	0
+score	calc	Shut Down…	0
+score	calc	poweroff turn off	0
+score	calc	Workspace 1	0
+score	calc	window running	0
+score	calc	Workspace 2 · minimized	0
+score	calc	Workspace 3	0
+score	calc	Snap Window Right	0
+score	calc	Maximize Window	0
+score	calc	full zoom	0
+score	calc	Restore Window	0
+score	calc	unsnap	0
+score	calc	Minimize Window	0
+score	calc	hide	0
+score	calc	Close Window	0
+score	calc	quit exit	0
+score	calc	Move Window to Workspace 2	0
+score	calc	send	0
+score	calc	Move Window to Workspace 3	0
+score	calc	Go to Workspace 1	0
+score	calc	Theme: Dusk and Airy	0
+score	calc	Mode: Dark	0
+score	calc	3 items	0
+score	calc	Window Buttons: Left	0
+score	calc	Animations: On	0
+score	calc	Snap Window Left	0
+score	calc	2 items	0
+score	cal		0
+score	cal	a	0
+score	cal	Files	0
+score	cal	files	0
+score	cal	FILES	0
+score	cal	Show Desktop	0
+score	cal	Go to Workspace 2	0
+score	cal	abc def	0
+score	cal	xaxbxc	0
+score	cal	a b c	0
+score	cal	Calculator	90
+score	cal	Arithmetic and functions	0
+score	cal	ünï	0
+score	cal	tile half	0
+score	cal	color colour	0
+score	cal	Browse the disks	0
+score	cal	System	0
+score	cal	Terminal	0
+score	cal	Shell on a pseudo-terminal	0
+score	cal	Notes	0
+score	cal	Plain-text editor	0
+score	cal	Accessories	0
+score	cal	Featherfall	0
+score	cal	Falling-block puzzle	0
+score	cal	Games	0
+score	cal	Wickdeep	0
+score	cal	Turn-based dungeon crawl	20
+score	cal	System Settings	0
+score	cal	Configure this computer	0
+score	cal	Settings	0
+score	cal	Task Manager	0
+score	cal	Processes and performance	0
+score	cal	UI Elements	0
+score	cal	Component gallery for this design	0
+score	cal	Appearance	0
+score	cal	Settings · Personal	0
+score	cal	settings preferences Personal	0
+score	cal	Desktop	0
+score	cal	Dock	0
+score	cal	Menu Bar	0
+score	cal	Workspaces	0
+score	cal	Notifications	0
+score	cal	Display	0
+score	cal	Settings · Hardware	0
+score	cal	settings preferences Hardware	0
+score	cal	Keyboard	0
+score	cal	Mouse	0
+score	cal	Sound	0
+score	cal	Power	0
+score	cal	Disks	0
+score	cal	Network	0
+score	cal	Settings · Network	0
+score	cal	settings preferences Network	0
+score	cal	Sharing	0
+score	cal	Users	0
+score	cal	Settings · System	0
+score	cal	settings preferences System	0
+score	cal	Date & Time	0
+score	cal	Services	0
+score	cal	About	0
+score	cal	Switch workspace	0
+score	cal	desktop space	0
+score	cal	Go to Workspace 3	0
+score	cal	Go to Workspace 4	0
+score	cal	Minimize this workspace	0
+score	cal	hide all	0
+score	cal	Theme: Paper and Ink	0
+score	cal	Theme: Ember and Terracotta	0
+score	cal	Theme: High contrast	0
+score	cal	Mode: Light	0
+score	cal	dark light night day appearance	0
+score	cal	Mode: Auto	0
+score	cal	Workspace Overview	0
+score	cal	All workspaces and windows	0
+score	cal	expose mission control spaces	0
+score	cal	Switch Window	0
+score	cal	Super+Tab	0
+score	cal	alt tab	0
+score	cal	Empty Trash…	0
+score	cal	0 items	0
+score	cal	delete bin	0
+score	cal	Compare Themes	0
+score	cal	side by side	0
+score	cal	Rendering: GPU Tier	0
+score	cal	blur effects	0
+score	cal	Window Buttons: Right	0
+score	cal	title bar controls	0
+score	cal	Animations: Off	0
+score	cal	motion reduce	0
+score	cal	Customize Panels	0
+score	cal	Menu bar and dock	0
+score	cal	edit plugins	0
+score	cal	Keyboard Shortcuts	0
+score	cal	Help	0
+score	cal	keys hotkeys	0
+score	cal	About FeatherOS	0
+score	cal	version	0
+score	cal	Lock Screen	0
+score	cal	secure	0
+score	cal	Sleep	0
+score	cal	suspend	0
+score	cal	Log Out…	0
+score	cal	Asks first	0
+score	cal	sign out	0
+score	cal	Restart…	0
+score	cal	reboot	0
+score	cal	Shut Down…	0
+score	cal	poweroff turn off	0
+score	cal	Workspace 1	0
+score	cal	window running	0
+score	cal	Workspace 2 · minimized	0
+score	cal	Workspace 3	0
+score	cal	Snap Window Right	0
+score	cal	Maximize Window	0
+score	cal	full zoom	0
+score	cal	Restore Window	0
+score	cal	unsnap	0
+score	cal	Minimize Window	0
+score	cal	hide	0
+score	cal	Close Window	0
+score	cal	quit exit	0
+score	cal	Move Window to Workspace 2	0
+score	cal	send	0
+score	cal	Move Window to Workspace 3	0
+score	cal	Go to Workspace 1	0
+score	cal	Theme: Dusk and Airy	0
+score	cal	Mode: Dark	0
+score	cal	3 items	0
+score	cal	Window Buttons: Left	0
+score	cal	Animations: On	0
+score	cal	Snap Window Left	0
+score	cal	2 items	0
+score	clr		0
+score	clr	a	0
+score	clr	Files	0
+score	clr	files	0
+score	clr	FILES	0
+score	clr	Show Desktop	0
+score	clr	Go to Workspace 2	0
+score	clr	abc def	0
+score	clr	xaxbxc	0
+score	clr	a b c	0
+score	clr	Calculator	0
+score	clr	Arithmetic and functions	0
+score	clr	ünï	0
+score	clr	tile half	0
+score	clr	color colour	20
+score	clr	Browse the disks	0
+score	clr	System	0
+score	clr	Terminal	0
+score	clr	Shell on a pseudo-terminal	0
+score	clr	Notes	0
+score	clr	Plain-text editor	0
+score	clr	Accessories	0
+score	clr	Featherfall	0
+score	clr	Falling-block puzzle	0
+score	clr	Games	0
+score	clr	Wickdeep	0
+score	clr	Turn-based dungeon crawl	0
+score	clr	System Settings	0
+score	clr	Configure this computer	0
+score	clr	Settings	0
+score	clr	Task Manager	0
+score	clr	Processes and performance	0
+score	clr	UI Elements	0
+score	clr	Component gallery for this design	0
+score	clr	Appearance	0
+score	clr	Settings · Personal	0
+score	clr	settings preferences Personal	0
+score	clr	Desktop	0
+score	clr	Dock	0
+score	clr	Menu Bar	0
+score	clr	Workspaces	0
+score	clr	Notifications	0
+score	clr	Display	0
+score	clr	Settings · Hardware	0
+score	clr	settings preferences Hardware	0
+score	clr	Keyboard	0
+score	clr	Mouse	0
+score	clr	Sound	0
+score	clr	Power	0
+score	clr	Disks	0
+score	clr	Network	0
+score	clr	Settings · Network	0
+score	clr	settings preferences Network	0
+score	clr	Sharing	0
+score	clr	Users	0
+score	clr	Settings · System	0
+score	clr	settings preferences System	0
+score	clr	Date & Time	0
+score	clr	Services	0
+score	clr	About	0
+score	clr	Switch workspace	0
+score	clr	desktop space	0
+score	clr	Go to Workspace 3	0
+score	clr	Go to Workspace 4	0
+score	clr	Minimize this workspace	0
+score	clr	hide all	0
+score	clr	Theme: Paper and Ink	0
+score	clr	Theme: Ember and Terracotta	0
+score	clr	Theme: High contrast	0
+score	clr	Mode: Light	0
+score	clr	dark light night day appearance	0
+score	clr	Mode: Auto	0
+score	clr	Workspace Overview	0
+score	clr	All workspaces and windows	0
+score	clr	expose mission control spaces	0
+score	clr	Switch Window	0
+score	clr	Super+Tab	0
+score	clr	alt tab	0
+score	clr	Empty Trash…	0
+score	clr	0 items	0
+score	clr	delete bin	0
+score	clr	Compare Themes	0
+score	clr	side by side	0
+score	clr	Rendering: GPU Tier	0
+score	clr	blur effects	0
+score	clr	Window Buttons: Right	0
+score	clr	title bar controls	0
+score	clr	Animations: Off	0
+score	clr	motion reduce	0
+score	clr	Customize Panels	0
+score	clr	Menu bar and dock	0
+score	clr	edit plugins	0
+score	clr	Keyboard Shortcuts	0
+score	clr	Help	0
+score	clr	keys hotkeys	0
+score	clr	About FeatherOS	0
+score	clr	version	0
+score	clr	Lock Screen	0
+score	clr	secure	0
+score	clr	Sleep	0
+score	clr	suspend	0
+score	clr	Log Out…	0
+score	clr	Asks first	0
+score	clr	sign out	0
+score	clr	Restart…	0
+score	clr	reboot	0
+score	clr	Shut Down…	0
+score	clr	poweroff turn off	0
+score	clr	Workspace 1	0
+score	clr	window running	0
+score	clr	Workspace 2 · minimized	0
+score	clr	Workspace 3	0
+score	clr	Snap Window Right	0
+score	clr	Maximize Window	0
+score	clr	full zoom	0
+score	clr	Restore Window	0
+score	clr	unsnap	0
+score	clr	Minimize Window	0
+score	clr	hide	0
+score	clr	Close Window	0
+score	clr	quit exit	0
+score	clr	Move Window to Workspace 2	0
+score	clr	send	0
+score	clr	Move Window to Workspace 3	0
+score	clr	Go to Workspace 1	0
+score	clr	Theme: Dusk and Airy	0
+score	clr	Mode: Dark	0
+score	clr	3 items	0
+score	clr	Window Buttons: Left	0
+score	clr	Animations: On	0
+score	clr	Snap Window Left	0
+score	clr	2 items	0
+score	cc		0
+score	cc	a	0
+score	cc	Files	0
+score	cc	files	0
+score	cc	FILES	0
+score	cc	Show Desktop	0
+score	cc	Go to Workspace 2	0
+score	cc	abc def	0
+score	cc	xaxbxc	0
+score	cc	a b c	0
+score	cc	Calculator	0
+score	cc	Arithmetic and functions	0
+score	cc	ünï	0
+score	cc	tile half	0
+score	cc	color colour	0
+score	cc	Browse the disks	0
+score	cc	System	0
+score	cc	Terminal	0
+score	cc	Shell on a pseudo-terminal	0
+score	cc	Notes	0
+score	cc	Plain-text editor	0
+score	cc	Accessories	55
+score	cc	Featherfall	0
+score	cc	Falling-block puzzle	0
+score	cc	Games	0
+score	cc	Wickdeep	0
+score	cc	Turn-based dungeon crawl	0
+score	cc	System Settings	0
+score	cc	Configure this computer	0
+score	cc	Settings	0
+score	cc	Task Manager	0
+score	cc	Processes and performance	0
+score	cc	UI Elements	0
+score	cc	Component gallery for this design	0
+score	cc	Appearance	0
+score	cc	Settings · Personal	0
+score	cc	settings preferences Personal	0
+score	cc	Desktop	0
+score	cc	Dock	0
+score	cc	Menu Bar	0
+score	cc	Workspaces	0
+score	cc	Notifications	0
+score	cc	Display	0
+score	cc	Settings · Hardware	0
+score	cc	settings preferences Hardware	0
+score	cc	Keyboard	0
+score	cc	Mouse	0
+score	cc	Sound	0
+score	cc	Power	0
+score	cc	Disks	0
+score	cc	Network	0
+score	cc	Settings · Network	0
+score	cc	settings preferences Network	0
+score	cc	Sharing	0
+score	cc	Users	0
+score	cc	Settings · System	0
+score	cc	settings preferences System	0
+score	cc	Date & Time	0
+score	cc	Services	0
+score	cc	About	0
+score	cc	Switch workspace	0
+score	cc	desktop space	0
+score	cc	Go to Workspace 3	0
+score	cc	Go to Workspace 4	0
+score	cc	Minimize this workspace	0
+score	cc	hide all	0
+score	cc	Theme: Paper and Ink	0
+score	cc	Theme: Ember and Terracotta	0
+score	cc	Theme: High contrast	0
+score	cc	Mode: Light	0
+score	cc	dark light night day appearance	0
+score	cc	Mode: Auto	0
+score	cc	Workspace Overview	0
+score	cc	All workspaces and windows	0
+score	cc	expose mission control spaces	0
+score	cc	Switch Window	0
+score	cc	Super+Tab	0
+score	cc	alt tab	0
+score	cc	Empty Trash…	0
+score	cc	0 items	0
+score	cc	delete bin	0
+score	cc	Compare Themes	0
+score	cc	side by side	0
+score	cc	Rendering: GPU Tier	0
+score	cc	blur effects	0
+score	cc	Window Buttons: Right	0
+score	cc	title bar controls	0
+score	cc	Animations: Off	0
+score	cc	motion reduce	0
+score	cc	Customize Panels	0
+score	cc	Menu bar and dock	0
+score	cc	edit plugins	0
+score	cc	Keyboard Shortcuts	0
+score	cc	Help	0
+score	cc	keys hotkeys	0
+score	cc	About FeatherOS	0
+score	cc	version	0
+score	cc	Lock Screen	0
+score	cc	secure	0
+score	cc	Sleep	0
+score	cc	suspend	0
+score	cc	Log Out…	0
+score	cc	Asks first	0
+score	cc	sign out	0
+score	cc	Restart…	0
+score	cc	reboot	0
+score	cc	Shut Down…	0
+score	cc	poweroff turn off	0
+score	cc	Workspace 1	0
+score	cc	window running	0
+score	cc	Workspace 2 · minimized	0
+score	cc	Workspace 3	0
+score	cc	Snap Window Right	0
+score	cc	Maximize Window	0
+score	cc	full zoom	0
+score	cc	Restore Window	0
+score	cc	unsnap	0
+score	cc	Minimize Window	0
+score	cc	hide	0
+score	cc	Close Window	0
+score	cc	quit exit	0
+score	cc	Move Window to Workspace 2	0
+score	cc	send	0
+score	cc	Move Window to Workspace 3	0
+score	cc	Go to Workspace 1	0
+score	cc	Theme: Dusk and Airy	0
+score	cc	Mode: Dark	0
+score	cc	3 items	0
+score	cc	Window Buttons: Left	0
+score	cc	Animations: On	0
+score	cc	Snap Window Left	0
+score	cc	2 items	0
+score	tile		0
+score	tile	a	0
+score	tile	Files	0
+score	tile	files	0
+score	tile	FILES	0
+score	tile	Show Desktop	0
+score	tile	Go to Workspace 2	0
+score	tile	abc def	0
+score	tile	xaxbxc	0
+score	tile	a b c	0
+score	tile	Calculator	0
+score	tile	Arithmetic and functions	0
+score	tile	ünï	0
+score	tile	tile half	90
+score	tile	color colour	0
+score	tile	Browse the disks	0
+score	tile	System	0
+score	tile	Terminal	0
+score	tile	Shell on a pseudo-terminal	0
+score	tile	Notes	0
+score	tile	Plain-text editor	0
+score	tile	Accessories	0
+score	tile	Featherfall	0
+score	tile	Falling-block puzzle	0
+score	tile	Games	0
+score	tile	Wickdeep	0
+score	tile	Turn-based dungeon crawl	0
+score	tile	System Settings	0
+score	tile	Configure this computer	0
+score	tile	Settings	0
+score	tile	Task Manager	0
+score	tile	Processes and performance	0
+score	tile	UI Elements	0
+score	tile	Component gallery for this design	0
+score	tile	Appearance	0
+score	tile	Settings · Personal	0
+score	tile	settings preferences Personal	0
+score	tile	Desktop	0
+score	tile	Dock	0
+score	tile	Menu Bar	0
+score	tile	Workspaces	0
+score	tile	Notifications	0
+score	tile	Display	0
+score	tile	Settings · Hardware	0
+score	tile	settings preferences Hardware	0
+score	tile	Keyboard	0
+score	tile	Mouse	0
+score	tile	Sound	0
+score	tile	Power	0
+score	tile	Disks	0
+score	tile	Network	0
+score	tile	Settings · Network	0
+score	tile	settings preferences Network	0
+score	tile	Sharing	0
+score	tile	Users	0
+score	tile	Settings · System	0
+score	tile	settings preferences System	0
+score	tile	Date & Time	0
+score	tile	Services	0
+score	tile	About	0
+score	tile	Switch workspace	0
+score	tile	desktop space	0
+score	tile	Go to Workspace 3	0
+score	tile	Go to Workspace 4	0
+score	tile	Minimize this workspace	0
+score	tile	hide all	0
+score	tile	Theme: Paper and Ink	0
+score	tile	Theme: Ember and Terracotta	0
+score	tile	Theme: High contrast	0
+score	tile	Mode: Light	0
+score	tile	dark light night day appearance	0
+score	tile	Mode: Auto	0
+score	tile	Workspace Overview	0
+score	tile	All workspaces and windows	0
+score	tile	expose mission control spaces	0
+score	tile	Switch Window	0
+score	tile	Super+Tab	0
+score	tile	alt tab	0
+score	tile	Empty Trash…	0
+score	tile	0 items	0
+score	tile	delete bin	0
+score	tile	Compare Themes	0
+score	tile	side by side	0
+score	tile	Rendering: GPU Tier	0
+score	tile	blur effects	0
+score	tile	Window Buttons: Right	0
+score	tile	title bar controls	20
+score	tile	Animations: Off	0
+score	tile	motion reduce	0
+score	tile	Customize Panels	0
+score	tile	Menu bar and dock	0
+score	tile	edit plugins	0
+score	tile	Keyboard Shortcuts	0
+score	tile	Help	0
+score	tile	keys hotkeys	0
+score	tile	About FeatherOS	0
+score	tile	version	0
+score	tile	Lock Screen	0
+score	tile	secure	0
+score	tile	Sleep	0
+score	tile	suspend	0
+score	tile	Log Out…	0
+score	tile	Asks first	0
+score	tile	sign out	0
+score	tile	Restart…	0
+score	tile	reboot	0
+score	tile	Shut Down…	0
+score	tile	poweroff turn off	0
+score	tile	Workspace 1	0
+score	tile	window running	0
+score	tile	Workspace 2 · minimized	0
+score	tile	Workspace 3	0
+score	tile	Snap Window Right	0
+score	tile	Maximize Window	0
+score	tile	full zoom	0
+score	tile	Restore Window	0
+score	tile	unsnap	0
+score	tile	Minimize Window	0
+score	tile	hide	0
+score	tile	Close Window	0
+score	tile	quit exit	0
+score	tile	Move Window to Workspace 2	0
+score	tile	send	0
+score	tile	Move Window to Workspace 3	0
+score	tile	Go to Workspace 1	0
+score	tile	Theme: Dusk and Airy	0
+score	tile	Mode: Dark	0
+score	tile	3 items	0
+score	tile	Window Buttons: Left	0
+score	tile	Animations: On	0
+score	tile	Snap Window Left	0
+score	tile	2 items	0
+score	half		0
+score	half	a	0
+score	half	Files	0
+score	half	files	0
+score	half	FILES	0
+score	half	Show Desktop	0
+score	half	Go to Workspace 2	0
+score	half	abc def	0
+score	half	xaxbxc	0
+score	half	a b c	0
+score	half	Calculator	0
+score	half	Arithmetic and functions	0
+score	half	ünï	0
+score	half	tile half	75
+score	half	color colour	0
+score	half	Browse the disks	0
+score	half	System	0
+score	half	Terminal	0
+score	half	Shell on a pseudo-terminal	0
+score	half	Notes	0
+score	half	Plain-text editor	0
+score	half	Accessories	0
+score	half	Featherfall	0
+score	half	Falling-block puzzle	0
+score	half	Games	0
+score	half	Wickdeep	0
+score	half	Turn-based dungeon crawl	0
+score	half	System Settings	0
+score	half	Configure this computer	0
+score	half	Settings	0
+score	half	Task Manager	0
+score	half	Processes and performance	0
+score	half	UI Elements	0
+score	half	Component gallery for this design	0
+score	half	Appearance	0
+score	half	Settings · Personal	0
+score	half	settings preferences Personal	0
+score	half	Desktop	0
+score	half	Dock	0
+score	half	Menu Bar	0
+score	half	Workspaces	0
+score	half	Notifications	0
+score	half	Display	0
+score	half	Settings · Hardware	0
+score	half	settings preferences Hardware	0
+score	half	Keyboard	0
+score	half	Mouse	0
+score	half	Sound	0
+score	half	Power	0
+score	half	Disks	0
+score	half	Network	0
+score	half	Settings · Network	0
+score	half	settings preferences Network	0
+score	half	Sharing	0
+score	half	Users	0
+score	half	Settings · System	0
+score	half	settings preferences System	0
+score	half	Date & Time	0
+score	half	Services	0
+score	half	About	0
+score	half	Switch workspace	0
+score	half	desktop space	0
+score	half	Go to Workspace 3	0
+score	half	Go to Workspace 4	0
+score	half	Minimize this workspace	0
+score	half	hide all	0
+score	half	Theme: Paper and Ink	0
+score	half	Theme: Ember and Terracotta	0
+score	half	Theme: High contrast	0
+score	half	Mode: Light	0
+score	half	dark light night day appearance	0
+score	half	Mode: Auto	0
+score	half	Workspace Overview	0
+score	half	All workspaces and windows	0
+score	half	expose mission control spaces	0
+score	half	Switch Window	0
+score	half	Super+Tab	0
+score	half	alt tab	0
+score	half	Empty Trash…	0
+score	half	0 items	0
+score	half	delete bin	0
+score	half	Compare Themes	0
+score	half	side by side	0
+score	half	Rendering: GPU Tier	0
+score	half	blur effects	0
+score	half	Window Buttons: Right	0
+score	half	title bar controls	0
+score	half	Animations: Off	0
+score	half	motion reduce	0
+score	half	Customize Panels	0
+score	half	Menu bar and dock	0
+score	half	edit plugins	0
+score	half	Keyboard Shortcuts	0
+score	half	Help	0
+score	half	keys hotkeys	0
+score	half	About FeatherOS	0
+score	half	version	0
+score	half	Lock Screen	0
+score	half	secure	0
+score	half	Sleep	0
+score	half	suspend	0
+score	half	Log Out…	0
+score	half	Asks first	0
+score	half	sign out	0
+score	half	Restart…	0
+score	half	reboot	0
+score	half	Shut Down…	0
+score	half	poweroff turn off	0
+score	half	Workspace 1	0
+score	half	window running	0
+score	half	Workspace 2 · minimized	0
+score	half	Workspace 3	0
+score	half	Snap Window Right	0
+score	half	Maximize Window	0
+score	half	full zoom	0
+score	half	Restore Window	0
+score	half	unsnap	0
+score	half	Minimize Window	0
+score	half	hide	0
+score	half	Close Window	0
+score	half	quit exit	0
+score	half	Move Window to Workspace 2	0
+score	half	send	0
+score	half	Move Window to Workspace 3	0
+score	half	Go to Workspace 1	0
+score	half	Theme: Dusk and Airy	0
+score	half	Mode: Dark	0
+score	half	3 items	0
+score	half	Window Buttons: Left	0
+score	half	Animations: On	0
+score	half	Snap Window Left	0
+score	half	2 items	0
+score	colour		0
+score	colour	a	0
+score	colour	Files	0
+score	colour	files	0
+score	colour	FILES	0
+score	colour	Show Desktop	0
+score	colour	Go to Workspace 2	0
+score	colour	abc def	0
+score	colour	xaxbxc	0
+score	colour	a b c	0
+score	colour	Calculator	0
+score	colour	Arithmetic and functions	0
+score	colour	ünï	0
+score	colour	tile half	0
+score	colour	color colour	75
+score	colour	Browse the disks	0
+score	colour	System	0
+score	colour	Terminal	0
+score	colour	Shell on a pseudo-terminal	0
+score	colour	Notes	0
+score	colour	Plain-text editor	0
+score	colour	Accessories	0
+score	colour	Featherfall	0
+score	colour	Falling-block puzzle	0
+score	colour	Games	0
+score	colour	Wickdeep	0
+score	colour	Turn-based dungeon crawl	0
+score	colour	System Settings	0
+score	colour	Configure this computer	0
+score	colour	Settings	0
+score	colour	Task Manager	0
+score	colour	Processes and performance	0
+score	colour	UI Elements	0
+score	colour	Component gallery for this design	0
+score	colour	Appearance	0
+score	colour	Settings · Personal	0
+score	colour	settings preferences Personal	0
+score	colour	Desktop	0
+score	colour	Dock	0
+score	colour	Menu Bar	0
+score	colour	Workspaces	0
+score	colour	Notifications	0
+score	colour	Display	0
+score	colour	Settings · Hardware	0
+score	colour	settings preferences Hardware	0
+score	colour	Keyboard	0
+score	colour	Mouse	0
+score	colour	Sound	0
+score	colour	Power	0
+score	colour	Disks	0
+score	colour	Network	0
+score	colour	Settings · Network	0
+score	colour	settings preferences Network	0
+score	colour	Sharing	0
+score	colour	Users	0
+score	colour	Settings · System	0
+score	colour	settings preferences System	0
+score	colour	Date & Time	0
+score	colour	Services	0
+score	colour	About	0
+score	colour	Switch workspace	0
+score	colour	desktop space	0
+score	colour	Go to Workspace 3	0
+score	colour	Go to Workspace 4	0
+score	colour	Minimize this workspace	0
+score	colour	hide all	0
+score	colour	Theme: Paper and Ink	0
+score	colour	Theme: Ember and Terracotta	0
+score	colour	Theme: High contrast	0
+score	colour	Mode: Light	0
+score	colour	dark light night day appearance	0
+score	colour	Mode: Auto	0
+score	colour	Workspace Overview	0
+score	colour	All workspaces and windows	0
+score	colour	expose mission control spaces	0
+score	colour	Switch Window	0
+score	colour	Super+Tab	0
+score	colour	alt tab	0
+score	colour	Empty Trash…	0
+score	colour	0 items	0
+score	colour	delete bin	0
+score	colour	Compare Themes	0
+score	colour	side by side	0
+score	colour	Rendering: GPU Tier	0
+score	colour	blur effects	0
+score	colour	Window Buttons: Right	0
+score	colour	title bar controls	0
+score	colour	Animations: Off	0
+score	colour	motion reduce	0
+score	colour	Customize Panels	0
+score	colour	Menu bar and dock	0
+score	colour	edit plugins	0
+score	colour	Keyboard Shortcuts	0
+score	colour	Help	0
+score	colour	keys hotkeys	0
+score	colour	About FeatherOS	0
+score	colour	version	0
+score	colour	Lock Screen	0
+score	colour	secure	0
+score	colour	Sleep	0
+score	colour	suspend	0
+score	colour	Log Out…	0
+score	colour	Asks first	0
+score	colour	sign out	0
+score	colour	Restart…	0
+score	colour	reboot	0
+score	colour	Shut Down…	0
+score	colour	poweroff turn off	0
+score	colour	Workspace 1	0
+score	colour	window running	0
+score	colour	Workspace 2 · minimized	0
+score	colour	Workspace 3	0
+score	colour	Snap Window Right	0
+score	colour	Maximize Window	0
+score	colour	full zoom	0
+score	colour	Restore Window	0
+score	colour	unsnap	0
+score	colour	Minimize Window	0
+score	colour	hide	0
+score	colour	Close Window	0
+score	colour	quit exit	0
+score	colour	Move Window to Workspace 2	0
+score	colour	send	0
+score	colour	Move Window to Workspace 3	0
+score	colour	Go to Workspace 1	0
+score	colour	Theme: Dusk and Airy	0
+score	colour	Mode: Dark	0
+score	colour	3 items	0
+score	colour	Window Buttons: Left	0
+score	colour	Animations: On	0
+score	colour	Snap Window Left	0
+score	colour	2 items	0
+score	col		0
+score	col	a	0
+score	col	Files	0
+score	col	files	0
+score	col	FILES	0
+score	col	Show Desktop	0
+score	col	Go to Workspace 2	0
+score	col	abc def	0
+score	col	xaxbxc	0
+score	col	a b c	0
+score	col	Calculator	0
+score	col	Arithmetic and functions	0
+score	col	ünï	0
+score	col	tile half	0
+score	col	color colour	90
+score	col	Browse the disks	0
+score	col	System	0
+score	col	Terminal	0
+score	col	Shell on a pseudo-terminal	0
+score	col	Notes	0
+score	col	Plain-text editor	0
+score	col	Accessories	0
+score	col	Featherfall	0
+score	col	Falling-block puzzle	0
+score	col	Games	0
+score	col	Wickdeep	0
+score	col	Turn-based dungeon crawl	0
+score	col	System Settings	0
+score	col	Configure this computer	0
+score	col	Settings	0
+score	col	Task Manager	0
+score	col	Processes and performance	0
+score	col	UI Elements	0
+score	col	Component gallery for this design	0
+score	col	Appearance	0
+score	col	Settings · Personal	0
+score	col	settings preferences Personal	0
+score	col	Desktop	0
+score	col	Dock	0
+score	col	Menu Bar	0
+score	col	Workspaces	0
+score	col	Notifications	0
+score	col	Display	0
+score	col	Settings · Hardware	0
+score	col	settings preferences Hardware	0
+score	col	Keyboard	0
+score	col	Mouse	0
+score	col	Sound	0
+score	col	Power	0
+score	col	Disks	0
+score	col	Network	0
+score	col	Settings · Network	0
+score	col	settings preferences Network	0
+score	col	Sharing	0
+score	col	Users	0
+score	col	Settings · System	0
+score	col	settings preferences System	0
+score	col	Date & Time	0
+score	col	Services	0
+score	col	About	0
+score	col	Switch workspace	0
+score	col	desktop space	0
+score	col	Go to Workspace 3	0
+score	col	Go to Workspace 4	0
+score	col	Minimize this workspace	0
+score	col	hide all	0
+score	col	Theme: Paper and Ink	0
+score	col	Theme: Ember and Terracotta	0
+score	col	Theme: High contrast	0
+score	col	Mode: Light	0
+score	col	dark light night day appearance	0
+score	col	Mode: Auto	0
+score	col	Workspace Overview	0
+score	col	All workspaces and windows	0
+score	col	expose mission control spaces	0
+score	col	Switch Window	0
+score	col	Super+Tab	0
+score	col	alt tab	0
+score	col	Empty Trash…	0
+score	col	0 items	0
+score	col	delete bin	0
+score	col	Compare Themes	0
+score	col	side by side	0
+score	col	Rendering: GPU Tier	0
+score	col	blur effects	0
+score	col	Window Buttons: Right	0
+score	col	title bar controls	0
+score	col	Animations: Off	0
+score	col	motion reduce	0
+score	col	Customize Panels	0
+score	col	Menu bar and dock	0
+score	col	edit plugins	0
+score	col	Keyboard Shortcuts	0
+score	col	Help	0
+score	col	keys hotkeys	0
+score	col	About FeatherOS	0
+score	col	version	0
+score	col	Lock Screen	0
+score	col	secure	0
+score	col	Sleep	0
+score	col	suspend	0
+score	col	Log Out…	0
+score	col	Asks first	0
+score	col	sign out	0
+score	col	Restart…	0
+score	col	reboot	0
+score	col	Shut Down…	0
+score	col	poweroff turn off	0
+score	col	Workspace 1	0
+score	col	window running	0
+score	col	Workspace 2 · minimized	0
+score	col	Workspace 3	0
+score	col	Snap Window Right	0
+score	col	Maximize Window	0
+score	col	full zoom	0
+score	col	Restore Window	0
+score	col	unsnap	0
+score	col	Minimize Window	0
+score	col	hide	0
+score	col	Close Window	0
+score	col	quit exit	0
+score	col	Move Window to Workspace 2	0
+score	col	send	0
+score	col	Move Window to Workspace 3	0
+score	col	Go to Workspace 1	0
+score	col	Theme: Dusk and Airy	0
+score	col	Mode: Dark	0
+score	col	3 items	0
+score	col	Window Buttons: Left	0
+score	col	Animations: On	0
+score	col	Snap Window Left	0
+score	col	2 items	0
+score	thm		0
+score	thm	a	0
+score	thm	Files	0
+score	thm	files	0
+score	thm	FILES	0
+score	thm	Show Desktop	0
+score	thm	Go to Workspace 2	0
+score	thm	abc def	0
+score	thm	xaxbxc	0
+score	thm	a b c	0
+score	thm	Calculator	0
+score	thm	Arithmetic and functions	55
+score	thm	ünï	0
+score	thm	tile half	0
+score	thm	color colour	0
+score	thm	Browse the disks	0
+score	thm	System	0
+score	thm	Terminal	0
+score	thm	Shell on a pseudo-terminal	0
+score	thm	Notes	0
+score	thm	Plain-text editor	0
+score	thm	Accessories	0
+score	thm	Featherfall	0
+score	thm	Falling-block puzzle	0
+score	thm	Games	0
+score	thm	Wickdeep	0
+score	thm	Turn-based dungeon crawl	0
+score	thm	System Settings	0
+score	thm	Configure this computer	0
+score	thm	Settings	0
+score	thm	Task Manager	0
+score	thm	Processes and performance	0
+score	thm	UI Elements	0
+score	thm	Component gallery for this design	0
+score	thm	Appearance	0
+score	thm	Settings · Personal	0
+score	thm	settings preferences Personal	0
+score	thm	Desktop	0
+score	thm	Dock	0
+score	thm	Menu Bar	0
+score	thm	Workspaces	0
+score	thm	Notifications	0
+score	thm	Display	0
+score	thm	Settings · Hardware	0
+score	thm	settings preferences Hardware	0
+score	thm	Keyboard	0
+score	thm	Mouse	0
+score	thm	Sound	0
+score	thm	Power	0
+score	thm	Disks	0
+score	thm	Network	0
+score	thm	Settings · Network	0
+score	thm	settings preferences Network	0
+score	thm	Sharing	0
+score	thm	Users	0
+score	thm	Settings · System	0
+score	thm	settings preferences System	0
+score	thm	Date & Time	0
+score	thm	Services	0
+score	thm	About	0
+score	thm	Switch workspace	0
+score	thm	desktop space	0
+score	thm	Go to Workspace 3	0
+score	thm	Go to Workspace 4	0
+score	thm	Minimize this workspace	0
+score	thm	hide all	0
+score	thm	Theme: Paper and Ink	20
+score	thm	Theme: Ember and Terracotta	20
+score	thm	Theme: High contrast	20
+score	thm	Mode: Light	0
+score	thm	dark light night day appearance	0
+score	thm	Mode: Auto	0
+score	thm	Workspace Overview	0
+score	thm	All workspaces and windows	0
+score	thm	expose mission control spaces	0
+score	thm	Switch Window	0
+score	thm	Super+Tab	0
+score	thm	alt tab	0
+score	thm	Empty Trash…	0
+score	thm	0 items	0
+score	thm	delete bin	0
+score	thm	Compare Themes	20
+score	thm	side by side	0
+score	thm	Rendering: GPU Tier	0
+score	thm	blur effects	0
+score	thm	Window Buttons: Right	0
+score	thm	title bar controls	0
+score	thm	Animations: Off	0
+score	thm	motion reduce	0
+score	thm	Customize Panels	0
+score	thm	Menu bar and dock	0
+score	thm	edit plugins	0
+score	thm	Keyboard Shortcuts	0
+score	thm	Help	0
+score	thm	keys hotkeys	0
+score	thm	About FeatherOS	0
+score	thm	version	0
+score	thm	Lock Screen	0
+score	thm	secure	0
+score	thm	Sleep	0
+score	thm	suspend	0
+score	thm	Log Out…	0
+score	thm	Asks first	0
+score	thm	sign out	0
+score	thm	Restart…	0
+score	thm	reboot	0
+score	thm	Shut Down…	0
+score	thm	poweroff turn off	0
+score	thm	Workspace 1	0
+score	thm	window running	0
+score	thm	Workspace 2 · minimized	0
+score	thm	Workspace 3	0
+score	thm	Snap Window Right	0
+score	thm	Maximize Window	0
+score	thm	full zoom	0
+score	thm	Restore Window	0
+score	thm	unsnap	0
+score	thm	Minimize Window	0
+score	thm	hide	0
+score	thm	Close Window	0
+score	thm	quit exit	0
+score	thm	Move Window to Workspace 2	0
+score	thm	send	0
+score	thm	Move Window to Workspace 3	0
+score	thm	Go to Workspace 1	0
+score	thm	Theme: Dusk and Airy	20
+score	thm	Mode: Dark	0
+score	thm	3 items	0
+score	thm	Window Buttons: Left	0
+score	thm	Animations: On	0
+score	thm	Snap Window Left	0
+score	thm	2 items	0
+score	ws2		0
+score	ws2	a	0
+score	ws2	Files	0
+score	ws2	files	0
+score	ws2	FILES	0
+score	ws2	Show Desktop	0
+score	ws2	Go to Workspace 2	0
+score	ws2	abc def	0
+score	ws2	xaxbxc	0
+score	ws2	a b c	0
+score	ws2	Calculator	0
+score	ws2	Arithmetic and functions	0
+score	ws2	ünï	0
+score	ws2	tile half	0
+score	ws2	color colour	0
+score	ws2	Browse the disks	0
+score	ws2	System	0
+score	ws2	Terminal	0
+score	ws2	Shell on a pseudo-terminal	0
+score	ws2	Notes	0
+score	ws2	Plain-text editor	0
+score	ws2	Accessories	0
+score	ws2	Featherfall	0
+score	ws2	Falling-block puzzle	0
+score	ws2	Games	0
+score	ws2	Wickdeep	0
+score	ws2	Turn-based dungeon crawl	0
+score	ws2	System Settings	0
+score	ws2	Configure this computer	0
+score	ws2	Settings	0
+score	ws2	Task Manager	0
+score	ws2	Processes and performance	0
+score	ws2	UI Elements	0
+score	ws2	Component gallery for this design	0
+score	ws2	Appearance	0
+score	ws2	Settings · Personal	0
+score	ws2	settings preferences Personal	0
+score	ws2	Desktop	0
+score	ws2	Dock	0
+score	ws2	Menu Bar	0
+score	ws2	Workspaces	0
+score	ws2	Notifications	0
+score	ws2	Display	0
+score	ws2	Settings · Hardware	0
+score	ws2	settings preferences Hardware	0
+score	ws2	Keyboard	0
+score	ws2	Mouse	0
+score	ws2	Sound	0
+score	ws2	Power	0
+score	ws2	Disks	0
+score	ws2	Network	0
+score	ws2	Settings · Network	0
+score	ws2	settings preferences Network	0
+score	ws2	Sharing	0
+score	ws2	Users	0
+score	ws2	Settings · System	0
+score	ws2	settings preferences System	0
+score	ws2	Date & Time	0
+score	ws2	Services	0
+score	ws2	About	0
+score	ws2	Switch workspace	0
+score	ws2	desktop space	0
+score	ws2	Go to Workspace 3	0
+score	ws2	Go to Workspace 4	0
+score	ws2	Minimize this workspace	0
+score	ws2	hide all	0
+score	ws2	Theme: Paper and Ink	0
+score	ws2	Theme: Ember and Terracotta	0
+score	ws2	Theme: High contrast	0
+score	ws2	Mode: Light	0
+score	ws2	dark light night day appearance	0
+score	ws2	Mode: Auto	0
+score	ws2	Workspace Overview	0
+score	ws2	All workspaces and windows	0
+score	ws2	expose mission control spaces	0
+score	ws2	Switch Window	0
+score	ws2	Super+Tab	0
+score	ws2	alt tab	0
+score	ws2	Empty Trash…	0
+score	ws2	0 items	0
+score	ws2	delete bin	0
+score	ws2	Compare Themes	0
+score	ws2	side by side	0
+score	ws2	Rendering: GPU Tier	0
+score	ws2	blur effects	0
+score	ws2	Window Buttons: Right	0
+score	ws2	title bar controls	0
+score	ws2	Animations: Off	0
+score	ws2	motion reduce	0
+score	ws2	Customize Panels	0
+score	ws2	Menu bar and dock	0
+score	ws2	edit plugins	0
+score	ws2	Keyboard Shortcuts	0
+score	ws2	Help	0
+score	ws2	keys hotkeys	0
+score	ws2	About FeatherOS	0
+score	ws2	version	0
+score	ws2	Lock Screen	0
+score	ws2	secure	0
+score	ws2	Sleep	0
+score	ws2	suspend	0
+score	ws2	Log Out…	0
+score	ws2	Asks first	0
+score	ws2	sign out	0
+score	ws2	Restart…	0
+score	ws2	reboot	0
+score	ws2	Shut Down…	0
+score	ws2	poweroff turn off	0
+score	ws2	Workspace 1	0
+score	ws2	window running	0
+score	ws2	Workspace 2 · minimized	0
+score	ws2	Workspace 3	0
+score	ws2	Snap Window Right	0
+score	ws2	Maximize Window	0
+score	ws2	full zoom	0
+score	ws2	Restore Window	0
+score	ws2	unsnap	0
+score	ws2	Minimize Window	0
+score	ws2	hide	0
+score	ws2	Close Window	0
+score	ws2	quit exit	0
+score	ws2	Move Window to Workspace 2	0
+score	ws2	send	0
+score	ws2	Move Window to Workspace 3	0
+score	ws2	Go to Workspace 1	0
+score	ws2	Theme: Dusk and Airy	0
+score	ws2	Mode: Dark	0
+score	ws2	3 items	0
+score	ws2	Window Buttons: Left	0
+score	ws2	Animations: On	0
+score	ws2	Snap Window Left	0
+score	ws2	2 items	0
+score	é		0
+score	é	a	0
+score	é	Files	0
+score	é	files	0
+score	é	FILES	0
+score	é	Show Desktop	0
+score	é	Go to Workspace 2	0
+score	é	abc def	0
+score	é	xaxbxc	0
+score	é	a b c	0
+score	é	Calculator	0
+score	é	Arithmetic and functions	0
+score	é	ünï	0
+score	é	tile half	0
+score	é	color colour	0
+score	é	Browse the disks	0
+score	é	System	0
+score	é	Terminal	0
+score	é	Shell on a pseudo-terminal	0
+score	é	Notes	0
+score	é	Plain-text editor	0
+score	é	Accessories	0
+score	é	Featherfall	0
+score	é	Falling-block puzzle	0
+score	é	Games	0
+score	é	Wickdeep	0
+score	é	Turn-based dungeon crawl	0
+score	é	System Settings	0
+score	é	Configure this computer	0
+score	é	Settings	0
+score	é	Task Manager	0
+score	é	Processes and performance	0
+score	é	UI Elements	0
+score	é	Component gallery for this design	0
+score	é	Appearance	0
+score	é	Settings · Personal	0
+score	é	settings preferences Personal	0
+score	é	Desktop	0
+score	é	Dock	0
+score	é	Menu Bar	0
+score	é	Workspaces	0
+score	é	Notifications	0
+score	é	Display	0
+score	é	Settings · Hardware	0
+score	é	settings preferences Hardware	0
+score	é	Keyboard	0
+score	é	Mouse	0
+score	é	Sound	0
+score	é	Power	0
+score	é	Disks	0
+score	é	Network	0
+score	é	Settings · Network	0
+score	é	settings preferences Network	0
+score	é	Sharing	0
+score	é	Users	0
+score	é	Settings · System	0
+score	é	settings preferences System	0
+score	é	Date & Time	0
+score	é	Services	0
+score	é	About	0
+score	é	Switch workspace	0
+score	é	desktop space	0
+score	é	Go to Workspace 3	0
+score	é	Go to Workspace 4	0
+score	é	Minimize this workspace	0
+score	é	hide all	0
+score	é	Theme: Paper and Ink	0
+score	é	Theme: Ember and Terracotta	0
+score	é	Theme: High contrast	0
+score	é	Mode: Light	0
+score	é	dark light night day appearance	0
+score	é	Mode: Auto	0
+score	é	Workspace Overview	0
+score	é	All workspaces and windows	0
+score	é	expose mission control spaces	0
+score	é	Switch Window	0
+score	é	Super+Tab	0
+score	é	alt tab	0
+score	é	Empty Trash…	0
+score	é	0 items	0
+score	é	delete bin	0
+score	é	Compare Themes	0
+score	é	side by side	0
+score	é	Rendering: GPU Tier	0
+score	é	blur effects	0
+score	é	Window Buttons: Right	0
+score	é	title bar controls	0
+score	é	Animations: Off	0
+score	é	motion reduce	0
+score	é	Customize Panels	0
+score	é	Menu bar and dock	0
+score	é	edit plugins	0
+score	é	Keyboard Shortcuts	0
+score	é	Help	0
+score	é	keys hotkeys	0
+score	é	About FeatherOS	0
+score	é	version	0
+score	é	Lock Screen	0
+score	é	secure	0
+score	é	Sleep	0
+score	é	suspend	0
+score	é	Log Out…	0
+score	é	Asks first	0
+score	é	sign out	0
+score	é	Restart…	0
+score	é	reboot	0
+score	é	Shut Down…	0
+score	é	poweroff turn off	0
+score	é	Workspace 1	0
+score	é	window running	0
+score	é	Workspace 2 · minimized	0
+score	é	Workspace 3	0
+score	é	Snap Window Right	0
+score	é	Maximize Window	0
+score	é	full zoom	0
+score	é	Restore Window	0
+score	é	unsnap	0
+score	é	Minimize Window	0
+score	é	hide	0
+score	é	Close Window	0
+score	é	quit exit	0
+score	é	Move Window to Workspace 2	0
+score	é	send	0
+score	é	Move Window to Workspace 3	0
+score	é	Go to Workspace 1	0
+score	é	Theme: Dusk and Airy	0
+score	é	Mode: Dark	0
+score	é	3 items	0
+score	é	Window Buttons: Left	0
+score	é	Animations: On	0
+score	é	Snap Window Left	0
+score	é	2 items	0
+score	ünï		0
+score	ünï	a	0
+score	ünï	Files	0
+score	ünï	files	0
+score	ünï	FILES	0
+score	ünï	Show Desktop	0
+score	ünï	Go to Workspace 2	0
+score	ünï	abc def	0
+score	ünï	xaxbxc	0
+score	ünï	a b c	0
+score	ünï	Calculator	0
+score	ünï	Arithmetic and functions	0
+score	ünï	ünï	100
+score	ünï	tile half	0
+score	ünï	color colour	0
+score	ünï	Browse the disks	0
+score	ünï	System	0
+score	ünï	Terminal	0
+score	ünï	Shell on a pseudo-terminal	0
+score	ünï	Notes	0
+score	ünï	Plain-text editor	0
+score	ünï	Accessories	0
+score	ünï	Featherfall	0
+score	ünï	Falling-block puzzle	0
+score	ünï	Games	0
+score	ünï	Wickdeep	0
+score	ünï	Turn-based dungeon crawl	0
+score	ünï	System Settings	0
+score	ünï	Configure this computer	0
+score	ünï	Settings	0
+score	ünï	Task Manager	0
+score	ünï	Processes and performance	0
+score	ünï	UI Elements	0
+score	ünï	Component gallery for this design	0
+score	ünï	Appearance	0
+score	ünï	Settings · Personal	0
+score	ünï	settings preferences Personal	0
+score	ünï	Desktop	0
+score	ünï	Dock	0
+score	ünï	Menu Bar	0
+score	ünï	Workspaces	0
+score	ünï	Notifications	0
+score	ünï	Display	0
+score	ünï	Settings · Hardware	0
+score	ünï	settings preferences Hardware	0
+score	ünï	Keyboard	0
+score	ünï	Mouse	0
+score	ünï	Sound	0
+score	ünï	Power	0
+score	ünï	Disks	0
+score	ünï	Network	0
+score	ünï	Settings · Network	0
+score	ünï	settings preferences Network	0
+score	ünï	Sharing	0
+score	ünï	Users	0
+score	ünï	Settings · System	0
+score	ünï	settings preferences System	0
+score	ünï	Date & Time	0
+score	ünï	Services	0
+score	ünï	About	0
+score	ünï	Switch workspace	0
+score	ünï	desktop space	0
+score	ünï	Go to Workspace 3	0
+score	ünï	Go to Workspace 4	0
+score	ünï	Minimize this workspace	0
+score	ünï	hide all	0
+score	ünï	Theme: Paper and Ink	0
+score	ünï	Theme: Ember and Terracotta	0
+score	ünï	Theme: High contrast	0
+score	ünï	Mode: Light	0
+score	ünï	dark light night day appearance	0
+score	ünï	Mode: Auto	0
+score	ünï	Workspace Overview	0
+score	ünï	All workspaces and windows	0
+score	ünï	expose mission control spaces	0
+score	ünï	Switch Window	0
+score	ünï	Super+Tab	0
+score	ünï	alt tab	0
+score	ünï	Empty Trash…	0
+score	ünï	0 items	0
+score	ünï	delete bin	0
+score	ünï	Compare Themes	0
+score	ünï	side by side	0
+score	ünï	Rendering: GPU Tier	0
+score	ünï	blur effects	0
+score	ünï	Window Buttons: Right	0
+score	ünï	title bar controls	0
+score	ünï	Animations: Off	0
+score	ünï	motion reduce	0
+score	ünï	Customize Panels	0
+score	ünï	Menu bar and dock	0
+score	ünï	edit plugins	0
+score	ünï	Keyboard Shortcuts	0
+score	ünï	Help	0
+score	ünï	keys hotkeys	0
+score	ünï	About FeatherOS	0
+score	ünï	version	0
+score	ünï	Lock Screen	0
+score	ünï	secure	0
+score	ünï	Sleep	0
+score	ünï	suspend	0
+score	ünï	Log Out…	0
+score	ünï	Asks first	0
+score	ünï	sign out	0
+score	ünï	Restart…	0
+score	ünï	reboot	0
+score	ünï	Shut Down…	0
+score	ünï	poweroff turn off	0
+score	ünï	Workspace 1	0
+score	ünï	window running	0
+score	ünï	Workspace 2 · minimized	0
+score	ünï	Workspace 3	0
+score	ünï	Snap Window Right	0
+score	ünï	Maximize Window	0
+score	ünï	full zoom	0
+score	ünï	Restore Window	0
+score	ünï	unsnap	0
+score	ünï	Minimize Window	0
+score	ünï	hide	0
+score	ünï	Close Window	0
+score	ünï	quit exit	0
+score	ünï	Move Window to Workspace 2	0
+score	ünï	send	0
+score	ünï	Move Window to Workspace 3	0
+score	ünï	Go to Workspace 1	0
+score	ünï	Theme: Dusk and Airy	0
+score	ünï	Mode: Dark	0
+score	ünï	3 items	0
+score	ünï	Window Buttons: Left	0
+score	ünï	Animations: On	0
+score	ünï	Snap Window Left	0
+score	ünï	2 items	0
+score	ni		0
+score	ni	a	0
+score	ni	Files	0
+score	ni	files	0
+score	ni	FILES	0
+score	ni	Show Desktop	0
+score	ni	Go to Workspace 2	0
+score	ni	abc def	0
+score	ni	xaxbxc	0
+score	ni	a b c	0
+score	ni	Calculator	0
+score	ni	Arithmetic and functions	0
+score	ni	ünï	0
+score	ni	tile half	0
+score	ni	color colour	0
+score	ni	Browse the disks	0
+score	ni	System	0
+score	ni	Terminal	0
+score	ni	Shell on a pseudo-terminal	0
+score	ni	Notes	0
+score	ni	Plain-text editor	0
+score	ni	Accessories	0
+score	ni	Featherfall	0
+score	ni	Falling-block puzzle	0
+score	ni	Games	0
+score	ni	Wickdeep	0
+score	ni	Turn-based dungeon crawl	0
+score	ni	System Settings	0
+score	ni	Configure this computer	0
+score	ni	Settings	0
+score	ni	Task Manager	0
+score	ni	Processes and performance	0
+score	ni	UI Elements	0
+score	ni	Component gallery for this design	0
+score	ni	Appearance	0
+score	ni	Settings · Personal	0
+score	ni	settings preferences Personal	0
+score	ni	Desktop	0
+score	ni	Dock	0
+score	ni	Menu Bar	0
+score	ni	Workspaces	0
+score	ni	Notifications	0
+score	ni	Display	0
+score	ni	Settings · Hardware	0
+score	ni	settings preferences Hardware	0
+score	ni	Keyboard	0
+score	ni	Mouse	0
+score	ni	Sound	0
+score	ni	Power	0
+score	ni	Disks	0
+score	ni	Network	0
+score	ni	Settings · Network	0
+score	ni	settings preferences Network	0
+score	ni	Sharing	0
+score	ni	Users	0
+score	ni	Settings · System	0
+score	ni	settings preferences System	0
+score	ni	Date & Time	0
+score	ni	Services	0
+score	ni	About	0
+score	ni	Switch workspace	0
+score	ni	desktop space	0
+score	ni	Go to Workspace 3	0
+score	ni	Go to Workspace 4	0
+score	ni	Minimize this workspace	55
+score	ni	hide all	0
+score	ni	Theme: Paper and Ink	0
+score	ni	Theme: Ember and Terracotta	0
+score	ni	Theme: High contrast	0
+score	ni	Mode: Light	0
+score	ni	dark light night day appearance	75
+score	ni	Mode: Auto	0
+score	ni	Workspace Overview	0
+score	ni	All workspaces and windows	0
+score	ni	expose mission control spaces	0
+score	ni	Switch Window	0
+score	ni	Super+Tab	0
+score	ni	alt tab	0
+score	ni	Empty Trash…	0
+score	ni	0 items	0
+score	ni	delete bin	0
+score	ni	Compare Themes	0
+score	ni	side by side	0
+score	ni	Rendering: GPU Tier	0
+score	ni	blur effects	0
+score	ni	Window Buttons: Right	0
+score	ni	title bar controls	0
+score	ni	Animations: Off	55
+score	ni	motion reduce	0
+score	ni	Customize Panels	0
+score	ni	Menu bar and dock	0
+score	ni	edit plugins	0
+score	ni	Keyboard Shortcuts	0
+score	ni	Help	0
+score	ni	keys hotkeys	0
+score	ni	About FeatherOS	0
+score	ni	version	0
+score	ni	Lock Screen	0
+score	ni	secure	0
+score	ni	Sleep	0
+score	ni	suspend	0
+score	ni	Log Out…	0
+score	ni	Asks first	0
+score	ni	sign out	0
+score	ni	Restart…	0
+score	ni	reboot	0
+score	ni	Shut Down…	0
+score	ni	poweroff turn off	0
+score	ni	Workspace 1	0
+score	ni	window running	55
+score	ni	Workspace 2 · minimized	55
+score	ni	Workspace 3	0
+score	ni	Snap Window Right	0
+score	ni	Maximize Window	0
+score	ni	full zoom	0
+score	ni	Restore Window	0
+score	ni	unsnap	0
+score	ni	Minimize Window	55
+score	ni	hide	0
+score	ni	Close Window	0
+score	ni	quit exit	0
+score	ni	Move Window to Workspace 2	0
+score	ni	send	0
+score	ni	Move Window to Workspace 3	0
+score	ni	Go to Workspace 1	0
+score	ni	Theme: Dusk and Airy	0
+score	ni	Mode: Dark	0
+score	ni	3 items	0
+score	ni	Window Buttons: Left	0
+score	ni	Animations: On	55
+score	ni	Snap Window Left	0
+score	ni	2 items	0
+calc	1+2	exact	3	hex 0x3	bin 0b11
+calc	4 + 66 - (3 / 4)	exact	69.25		
+calc	 7 	exact	7	hex 0x7	bin 0b111
+calc	2 * (3 + 4)	exact	14	hex 0xe	bin 0b1110
+calc	-3 * -(2 + 1)	exact	9	hex 0x9	bin 0b1001
+calc	+5	exact	5	hex 0x5	bin 0b101
+calc	10 - 2 - 3	exact	5	hex 0x5	bin 0b101
+calc	8 / 2 / 2	exact	2	hex 0x2	bin 0b10
+calc	0.1 + 0.2	exact	0.3		
+calc	.5 + .5	exact	1	hex 0x1	bin 0b1
+calc	1. + 2	exact	3	hex 0x3	bin 0b11
+calc	1.5 * 2	exact	3	hex 0x3	bin 0b11
+calc	-1 / 8	exact	-0.125		
+calc	10 % 3	exact	1	hex 0x1	bin 0b1
+calc	-7 % 3	exact	-1		
+calc	7 % -3	exact	1	hex 0x1	bin 0b1
+calc	-7 % -3	exact	-1		
+calc	5.5 % 2	exact	1.5		
+calc	0.5 % 0.2	exact	0.1		
+calc	8 % 8	exact	0	hex 0x0	bin 0b0
+calc	0 % 5	exact	0	hex 0x0	bin 0b0
+calc	7 % 3 * 2	exact	2	hex 0x2	bin 0b10
+calc	2 + 7 % 4	exact	5	hex 0x5	bin 0b101
+calc	100 % 7 % 3	exact	2	hex 0x2	bin 0b10
+calc	2^10	exact	1024	hex 0x400	bin 0b10000000000
+calc	2 ^ 3	exact	8	hex 0x8	bin 0b1000
+calc	2^-1	exact	0.5		
+calc	2 ^ -3	exact	0.125		
+calc	10^0	exact	1	hex 0x1	bin 0b1
+calc	0^0	exact	1	hex 0x1	bin 0b1
+calc	0^5	exact	0	hex 0x0	bin 0b0
+calc	(-2)^3	exact	-8		
+calc	(-2)^2	exact	4	hex 0x4	bin 0b100
+calc	-2^2	exact	-4		
+calc	-2^3	exact	-8		
+calc	2^3^2	exact	512	hex 0x200	bin 0b1000000000
+calc	2^-1^2	exact	0.5		
+calc	2^+3	exact	8	hex 0x8	bin 0b1000
+calc	3^2*2	exact	18	hex 0x12	bin 0b10010
+calc	2*3^2	exact	18	hex 0x12	bin 0b10010
+calc	(1/2)^3	exact	0.125		
+calc	0.5^2	exact	0.25		
+calc	10^6	exact	1000000	hex 0xf4240	bin 0b11110100001001000000
+calc	1.5^2	exact	2.25		
+calc	(1+1)^(2+1)	exact	8	hex 0x8	bin 0b1000
+calc	2^(1+2)^2	exact	512	hex 0x200	bin 0b1000000000
+calc	0x1F	exact	31	hex 0x1f	bin 0b11111
+calc	0XFF	exact	255	hex 0xff	bin 0b11111111
+calc	0x10 + 1	exact	17	hex 0x11	bin 0b10001
+calc	0xdeadbeef	exact	3735928559	hex 0xdeadbeef	bin 0b11011110101011011011111011101111
+calc	0b101	exact	5	hex 0x5	bin 0b101
+calc	0B11	exact	3	hex 0x3	bin 0b11
+calc	0b1111 * 2	exact	30	hex 0x1e	bin 0b11110
+calc	0b0	exact	0	hex 0x0	bin 0b0
+calc	0x0	exact	0	hex 0x0	bin 0b0
+calc	0xA + 0b1	exact	11	hex 0xb	bin 0b1011
+calc	(0x10)	exact	16	hex 0x10	bin 0b10000
+calc	-0x10	exact	-16		
+calc	0x10 % 7	exact	2	hex 0x2	bin 0b10
+calc	2^0x3	exact	8	hex 0x8	bin 0b1000
+calc	0b11^2	exact	9	hex 0x9	bin 0b1001
+calc	1000000000000 - 1	exact	999999999999	hex 0xe8d4a50fff	bin 0b1110100011010100101001010000111111111111
+calc	123456789 * 1000	exact	123456789000	hex 0x1cbe991a08	bin 0b1110010111110100110010001101000001000
+calc	0.000001	exact	0.000001		
+calc	0.999999	exact	0.999999		
+calc	1234.5678	exact	1234.5678		
+calc	-0.5	exact	-0.5		
+calc	12.0	exact	12	hex 0xc	bin 0b1100
+calc		error			
+calc	   	error			
+calc	1+	error			
+calc	+	error			
+calc	*2	error			
+calc	(1	error			
+calc	1)	error			
+calc	()	error			
+calc	1/0	error			
+calc	0/0	error			
+calc	5 % 0	error			
+calc	5 % (2 - 2)	error			
+calc	0^-1	error			
+calc	2^	error			
+calc	^2	error			
+calc	2^^3	error			
+calc	1 2	error			
+calc	x	error			
+calc	1 + x	error			
+calc	0x	error			
+calc	0b	error			
+calc	0b2	error			
+calc	0xg	error			
+calc	1.2.3	error			
+calc	1..2	error			
+calc	1 + * 2	error			
+calc	.	error			
+calc	1,5	error			
+calc	--	error			
+calc	2 3 4	error			
+calc	abc	error			
+calc	1e3	unsupported	1000	hex 0x3e8	bin 0b1111101000
+calc	2e-2	unsupported	0.02		
+calc	2^0.5	unsupported	1.41421356237		
+calc	4^0.5	unsupported	2	hex 0x2	bin 0b10
+calc	2^64	unsupported	18446744073700000000		
+calc	2^100	unsupported	1.26765060023e+30		
+calc	2^-100	unsupported	7.88860905221e-31		
+calc	2^1000	unsupported	1.07150860719e+301		
+calc	9^64	unsupported	1.17901845777e+61		
+calc	4294967296 * 4294967296	unsupported	18446744073700000000		
+calc	pi	unsupported	3.14159265359		
+calc	pi * 2	unsupported	6.28318530718		
+calc	e	unsupported	2.71828182846		
+calc	sqrt(16)	unsupported	4	hex 0x4	bin 0b100
+calc	abs(-3)	unsupported	3	hex 0x3	bin 0b11
+calc	sin(0)	unsupported	0	hex 0x0	bin 0b0
+calc	ln(1)	unsupported	0	hex 0x0	bin 0b0
+calc	log(100)	unsupported	2	hex 0x2	bin 0b10
+calc	floor(2.5)	unsupported	2	hex 0x2	bin 0b10
+calc	ceil(2.5)	unsupported	3	hex 0x3	bin 0b11
+calc	round(2.5)	unsupported	3	hex 0x3	bin 0b11
+calc	cos(0)	unsupported	1	hex 0x1	bin 0b1
+calc	tan(0)	unsupported	0	hex 0x0	bin 0b0
+calc	9223372036854775808	unsupported	9223372036850000000		
+scenario	bare
+state	0	dark	1	4	1	left	0	0		none	0
+command	Go to Workspace 2	Switch workspace	desktop space
+command	Go to Workspace 3	Switch workspace	desktop space
+command	Go to Workspace 4	Switch workspace	desktop space
+command	Show Desktop	Minimize this workspace	hide all
+command	Theme: Paper and Ink	Appearance	color colour
+command	Theme: Ember and Terracotta	Appearance	color colour
+command	Theme: High contrast	Appearance	color colour
+command	Mode: Light	Appearance	dark light night day appearance
+command	Mode: Auto	Appearance	dark light night day appearance
+command	Workspace Overview	All workspaces and windows	expose mission control spaces
+command	Switch Window	Super+Tab	alt tab
+command	Empty Trash…	0 items	delete bin
+command	Compare Themes	Appearance	side by side
+command	Rendering: GPU Tier	Appearance	blur effects
+command	Window Buttons: Right	Appearance	title bar controls
+command	Animations: Off	Appearance	motion reduce
+command	Customize Panels	Menu bar and dock	edit plugins
+command	Keyboard Shortcuts	Help	keys hotkeys
+command	About FeatherOS	System	version
+command	Lock Screen	System	secure
+command	Sleep	System	suspend
+command	Log Out…	Asks first	sign out
+command	Restart…	Asks first	reboot
+command	Shut Down…	Asks first	poweroff turn off
+app	files	Files	Browse the disks	System
+app	terminal	Terminal	Shell on a pseudo-terminal	System
+app	notes	Notes	Plain-text editor	Accessories
+app	calc	Calculator	Arithmetic and functions	Accessories
+app	featherfall	Featherfall	Falling-block puzzle	Games
+app	wickdeep	Wickdeep	Turn-based dungeon crawl	Games
+app	settings	System Settings	Configure this computer	Settings
+app	tasks	Task Manager	Processes and performance	System
+app	elements	UI Elements	Component gallery for this design	Accessories
+setting	Appearance	Settings · Personal	settings preferences Personal
+setting	Desktop	Settings · Personal	settings preferences Personal
+setting	Dock	Settings · Personal	settings preferences Personal
+setting	Menu Bar	Settings · Personal	settings preferences Personal
+setting	Workspaces	Settings · Personal	settings preferences Personal
+setting	Notifications	Settings · Personal	settings preferences Personal
+setting	Display	Settings · Hardware	settings preferences Hardware
+setting	Keyboard	Settings · Hardware	settings preferences Hardware
+setting	Mouse	Settings · Hardware	settings preferences Hardware
+setting	Sound	Settings · Hardware	settings preferences Hardware
+setting	Power	Settings · Hardware	settings preferences Hardware
+setting	Disks	Settings · Hardware	settings preferences Hardware
+setting	Network	Settings · Network	settings preferences Network
+setting	Sharing	Settings · Network	settings preferences Network
+setting	Users	Settings · System	settings preferences System
+setting	Date & Time	Settings · System	settings preferences System
+setting	Services	Settings · System	settings preferences System
+setting	About	Settings · System	settings preferences System
+recent	terminal settings wickdeep
+query	
+group	Suggested
+item	app	1	Terminal	Shell on a pseudo-terminal	Open		
+item	app	6	System Settings	Configure this computer	Open		
+item	app	5	Wickdeep	Turn-based dungeon crawl	Open		
+group	Quick actions
+item	cmd	3	Show Desktop	Minimize this workspace	Run		
+item	cmd	16	Customize Panels	Menu bar and dock	Run		
+item	cmd	19	Lock Screen	System	Run		
+query	   
+group	Suggested
+item	app	1	Terminal	Shell on a pseudo-terminal	Open		
+item	app	6	System Settings	Configure this computer	Open		
+item	app	5	Wickdeep	Turn-based dungeon crawl	Open		
+group	Quick actions
+item	cmd	3	Show Desktop	Minimize this workspace	Run		
+item	cmd	16	Customize Panels	Menu bar and dock	Run		
+item	cmd	19	Lock Screen	System	Run		
+query	fi
+group	Top hit
+item	app	0	Files	Browse the disks	Open		
+group	Apps
+item	app	6	System Settings	Configure this computer	Open		
+group	Commands
+item	cmd	21	Log Out…	Asks first	Run		
+item	cmd	22	Restart…	Asks first	Run		
+item	cmd	23	Shut Down…	Asks first	Run		
+group	Settings
+item	set	5	Notifications	Settings · Personal	Open Setting		
+group	Run
+item	shell	-1	fi	Run in Terminal, simulated	Run in Terminal		
+query	files
+group	Top hit
+item	app	0	Files	Browse the disks	Open		
+group	Run
+item	shell	-1	files	Run in Terminal, simulated	Run in Terminal		
+query	FILES
+group	Top hit
+item	app	0	Files	Browse the disks	Open		
+group	Run
+item	shell	-1	FILES	Run in Terminal, simulated	Run in Terminal		
+query	term
+group	Top hit
+item	app	1	Terminal	Shell on a pseudo-terminal	Open		
+group	Run
+item	shell	-1	term	Run in Terminal, simulated	Run in Terminal		
+query	ter
+group	Top hit
+item	app	1	Terminal	Shell on a pseudo-terminal	Open		
+group	Apps
+item	app	6	System Settings	Configure this computer	Open		
+item	app	4	Featherfall	Falling-block puzzle	Open		
+group	Commands
+item	cmd	5	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	13	Rendering: GPU Tier	Appearance	Run		
+item	cmd	18	About FeatherOS	System	Run		
+group	Run
+item	shell	-1	ter	Run in Terminal, simulated	Run in Terminal		
+query	cal
+group	Top hit
+item	app	3	Calculator	Arithmetic and functions	Open		
+group	Apps
+item	app	5	Wickdeep	Turn-based dungeon crawl	Open		
+group	Run
+item	shell	-1	cal	Run in Terminal, simulated	Run in Terminal		
+query	calc
+group	Top hit
+item	app	3	Calculator	Arithmetic and functions	Open		
+group	Run
+item	shell	-1	calc	Run in Terminal, simulated	Run in Terminal		
+query	set
+group	Top hit
+item	app	6	System Settings	Configure this computer	Open		
+group	Apps
+item	app	0	Files	Browse the disks	Open		
+group	Settings
+item	set	0	Appearance	Settings · Personal	Open Setting		
+item	set	1	Desktop	Settings · Personal	Open Setting		
+item	set	2	Dock	Settings · Personal	Open Setting		
+item	set	3	Menu Bar	Settings · Personal	Open Setting		
+group	Run
+item	shell	-1	set	Run in Terminal, simulated	Run in Terminal		
+query	settings
+group	Top hit
+item	app	6	System Settings	Configure this computer	Open		
+group	Settings
+item	set	0	Appearance	Settings · Personal	Open Setting		
+item	set	1	Desktop	Settings · Personal	Open Setting		
+item	set	2	Dock	Settings · Personal	Open Setting		
+item	set	3	Menu Bar	Settings · Personal	Open Setting		
+group	Run
+item	shell	-1	settings	Run in Terminal, simulated	Run in Terminal		
+query	sno
+group	Top hit
+item	cmd	21	Log Out…	Asks first	Run		
+group	Run
+item	shell	-1	sno	Run in Terminal, simulated	Run in Terminal		
+query	snap
+group	Run
+item	shell	-1	snap	Run in Terminal, simulated	Run in Terminal		
+query	maxi
+group	Run
+item	shell	-1	maxi	Run in Terminal, simulated	Run in Terminal		
+query	work
+group	Top hit
+item	cmd	9	Workspace Overview	All workspaces and windows	Run		
+group	Commands
+item	cmd	0	Go to Workspace 2	Switch workspace	Run		
+item	cmd	1	Go to Workspace 3	Switch workspace	Run		
+item	cmd	2	Go to Workspace 4	Switch workspace	Run		
+item	cmd	3	Show Desktop	Minimize this workspace	Run		
+group	Settings
+item	set	4	Workspaces	Settings · Personal	Open Setting		
+item	set	12	Network	Settings · Network	Open Setting		
+item	set	13	Sharing	Settings · Network	Open Setting		
+group	Run
+item	shell	-1	work	Run in Terminal, simulated	Run in Terminal		
+query	workspace 2
+group	Top hit
+item	cmd	0	Go to Workspace 2	Switch workspace	Run		
+group	Run
+item	shell	-1	workspace 2	Run in Terminal, simulated	Run in Terminal		
+query	go to
+group	Top hit
+item	cmd	0	Go to Workspace 2	Switch workspace	Run		
+group	Commands
+item	cmd	1	Go to Workspace 3	Switch workspace	Run		
+item	cmd	2	Go to Workspace 4	Switch workspace	Run		
+group	Run
+item	shell	-1	go to	Run in Terminal, simulated	Run in Terminal		
+query	dark
+group	Top hit
+item	cmd	7	Mode: Light	Appearance	Run		
+group	Commands
+item	cmd	8	Mode: Auto	Appearance	Run		
+group	Run
+item	shell	-1	dark	Run in Terminal, simulated	Run in Terminal		
+query	ligth
+group	Top hit
+item	cmd	7	Mode: Light	Appearance	Run		
+group	Commands
+item	cmd	8	Mode: Auto	Appearance	Run		
+group	Run
+item	shell	-1	ligth	Run in Terminal, simulated	Run in Terminal		
+query	thm
+group	Top hit
+item	app	3	Calculator	Arithmetic and functions	Open		
+group	Commands
+item	cmd	4	Theme: Paper and Ink	Appearance	Run		
+item	cmd	5	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	6	Theme: High contrast	Appearance	Run		
+item	cmd	12	Compare Themes	Appearance	Run		
+group	Run
+item	shell	-1	thm	Run in Terminal, simulated	Run in Terminal		
+query	theme
+group	Top hit
+item	cmd	4	Theme: Paper and Ink	Appearance	Run		
+group	Commands
+item	cmd	5	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	6	Theme: High contrast	Appearance	Run		
+item	cmd	12	Compare Themes	Appearance	Run		
+group	Run
+item	shell	-1	theme	Run in Terminal, simulated	Run in Terminal		
+query	colour
+group	Top hit
+item	cmd	4	Theme: Paper and Ink	Appearance	Run		
+group	Commands
+item	cmd	5	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	6	Theme: High contrast	Appearance	Run		
+group	Run
+item	shell	-1	colour	Run in Terminal, simulated	Run in Terminal		
+query	wall
+group	Run
+item	shell	-1	wall	Run in Terminal, simulated	Run in Terminal		
+query	sleep
+group	Top hit
+item	cmd	20	Sleep	System	Run		
+group	Run
+item	shell	-1	sleep	Run in Terminal, simulated	Run in Terminal		
+query	lock
+group	Top hit
+item	cmd	19	Lock Screen	System	Run		
+group	Apps
+item	app	4	Featherfall	Falling-block puzzle	Open		
+group	Run
+item	shell	-1	lock	Run in Terminal, simulated	Run in Terminal		
+query	quit
+group	Run
+item	shell	-1	quit	Run in Terminal, simulated	Run in Terminal		
+query	tile
+group	Top hit
+item	cmd	14	Window Buttons: Right	Appearance	Run		
+group	Run
+item	shell	-1	tile	Run in Terminal, simulated	Run in Terminal		
+query	switch
+group	Top hit
+item	cmd	10	Switch Window	Super+Tab	Run		
+group	Commands
+item	cmd	0	Go to Workspace 2	Switch workspace	Run		
+item	cmd	1	Go to Workspace 3	Switch workspace	Run		
+item	cmd	2	Go to Workspace 4	Switch workspace	Run		
+group	Run
+item	shell	-1	switch	Run in Terminal, simulated	Run in Terminal		
+query	drk
+group	Top hit
+item	cmd	7	Mode: Light	Appearance	Run		
+group	Commands
+item	cmd	8	Mode: Auto	Appearance	Run		
+group	Run
+item	shell	-1	drk	Run in Terminal, simulated	Run in Terminal		
+query	es
+group	Top hit
+item	app	0	Files	Browse the disks	Open		
+group	Apps
+item	app	2	Notes	Plain-text editor	Open		
+item	app	3	Calculator	Arithmetic and functions	Open		
+item	app	4	Featherfall	Falling-block puzzle	Open		
+item	app	5	Wickdeep	Turn-based dungeon crawl	Open		
+group	Commands
+item	cmd	3	Show Desktop	Minimize this workspace	Run		
+item	cmd	12	Compare Themes	Appearance	Run		
+item	cmd	22	Restart…	Asks first	Run		
+item	cmd	0	Go to Workspace 2	Switch workspace	Run		
+group	Settings
+item	set	1	Desktop	Settings · Personal	Open Setting		
+item	set	4	Workspaces	Settings · Personal	Open Setting		
+item	set	16	Services	Settings · System	Open Setting		
+item	set	0	Appearance	Settings · Personal	Open Setting		
+group	Run
+item	shell	-1	es	Run in Terminal, simulated	Run in Terminal		
+query	ws
+group	Top hit
+item	app	0	Files	Browse the disks	Open		
+group	Commands
+item	cmd	9	Workspace Overview	All workspaces and windows	Run		
+group	Run
+item	shell	-1	ws	Run in Terminal, simulated	Run in Terminal		
+query	ThEmE
+group	Top hit
+item	cmd	4	Theme: Paper and Ink	Appearance	Run		
+group	Commands
+item	cmd	5	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	6	Theme: High contrast	Appearance	Run		
+item	cmd	12	Compare Themes	Appearance	Run		
+group	Run
+item	shell	-1	ThEmE	Run in Terminal, simulated	Run in Terminal		
+query	move
+group	Run
+item	shell	-1	move	Run in Terminal, simulated	Run in Terminal		
+query	trash
+group	Top hit
+item	cmd	11	Empty Trash…	0 items	Run		
+group	Run
+item	shell	-1	trash	Run in Terminal, simulated	Run in Terminal		
+query	empty
+group	Top hit
+item	cmd	11	Empty Trash…	0 items	Run		
+group	Run
+item	shell	-1	empty	Run in Terminal, simulated	Run in Terminal		
+query	buttons
+group	Top hit
+item	cmd	14	Window Buttons: Right	Appearance	Run		
+group	Run
+item	shell	-1	buttons	Run in Terminal, simulated	Run in Terminal		
+query	anim
+group	Top hit
+item	cmd	15	Animations: Off	Appearance	Run		
+group	Run
+item	shell	-1	anim	Run in Terminal, simulated	Run in Terminal		
+query	custom
+group	Top hit
+item	cmd	16	Customize Panels	Menu bar and dock	Run		
+group	Run
+item	shell	-1	custom	Run in Terminal, simulated	Run in Terminal		
+query	about
+group	Top hit
+item	set	17	About	Settings · System	Open Setting		
+group	Commands
+item	cmd	18	About FeatherOS	System	Run		
+group	Run
+item	shell	-1	about	Run in Terminal, simulated	Run in Terminal		
+query	shut
+group	Top hit
+item	cmd	23	Shut Down…	Asks first	Run		
+group	Commands
+item	cmd	17	Keyboard Shortcuts	Help	Run		
+group	Run
+item	shell	-1	shut	Run in Terminal, simulated	Run in Terminal		
+query	restart
+group	Top hit
+item	cmd	22	Restart…	Asks first	Run		
+group	Run
+item	shell	-1	restart	Run in Terminal, simulated	Run in Terminal		
+query	log
+group	Top hit
+item	cmd	21	Log Out…	Asks first	Run		
+group	Run
+item	shell	-1	log	Run in Terminal, simulated	Run in Terminal		
+query	app
+group	Top hit
+item	set	0	Appearance	Settings · Personal	Open Setting		
+group	Commands
+item	cmd	4	Theme: Paper and Ink	Appearance	Run		
+item	cmd	5	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	6	Theme: High contrast	Appearance	Run		
+item	cmd	7	Mode: Light	Appearance	Run		
+group	Run
+item	shell	-1	app	Run in Terminal, simulated	Run in Terminal		
+query	game
+group	Top hit
+item	app	4	Featherfall	Falling-block puzzle	Open		
+group	Apps
+item	app	5	Wickdeep	Turn-based dungeon crawl	Open		
+group	Run
+item	shell	-1	game	Run in Terminal, simulated	Run in Terminal		
+query	dock
+group	Top hit
+item	set	2	Dock	Settings · Personal	Open Setting		
+group	Commands
+item	cmd	16	Customize Panels	Menu bar and dock	Run		
+group	Run
+item	shell	-1	dock	Run in Terminal, simulated	Run in Terminal		
+query	notif
+group	Top hit
+item	set	5	Notifications	Settings · Personal	Open Setting		
+group	Run
+item	shell	-1	notif	Run in Terminal, simulated	Run in Terminal		
+query	2+2
+group	Answer
+item	calc	-1	4	2+2 =	Copy Result		hex 0x4|bin 0b100
+group	Run
+item	shell	-1	2+2	Run in Terminal, simulated	Run in Terminal		
+query	(1+2)*3
+group	Answer
+item	calc	-1	9	(1+2)*3 =	Copy Result		hex 0x9|bin 0b1001
+group	Run
+item	shell	-1	(1+2)*3	Run in Terminal, simulated	Run in Terminal		
+query	2^10
+group	Answer
+item	calc	-1	1024	2^10 =	Copy Result		hex 0x400|bin 0b10000000000
+group	Run
+item	shell	-1	2^10	Run in Terminal, simulated	Run in Terminal		
+query	2 ^ -2
+group	Answer
+item	calc	-1	0.25	2 ^ -2 =	Copy Result		
+group	Run
+item	shell	-1	2 ^ -2	Run in Terminal, simulated	Run in Terminal		
+query	-2^2
+group	Answer
+item	calc	-1	-4	-2^2 =	Copy Result		
+group	Run
+item	shell	-1	-2^2	Run in Terminal, simulated	Run in Terminal		
+query	2^3^2
+group	Answer
+item	calc	-1	512	2^3^2 =	Copy Result		hex 0x200|bin 0b1000000000
+group	Run
+item	shell	-1	2^3^2	Run in Terminal, simulated	Run in Terminal		
+query	0x1F + 1
+group	Answer
+item	calc	-1	32	0x1F + 1 =	Copy Result		hex 0x20|bin 0b100000
+group	Run
+item	shell	-1	0x1F + 1	Run in Terminal, simulated	Run in Terminal		
+query	0XFF
+group	Answer
+item	calc	-1	255	0XFF =	Copy Result		hex 0xff|bin 0b11111111
+group	Run
+item	shell	-1	0XFF	Run in Terminal, simulated	Run in Terminal		
+query	0b101
+group	Answer
+item	calc	-1	5	0b101 =	Copy Result		hex 0x5|bin 0b101
+group	Run
+item	shell	-1	0b101	Run in Terminal, simulated	Run in Terminal		
+query	0B11 * 2
+group	Answer
+item	calc	-1	6	0B11 * 2 =	Copy Result		hex 0x6|bin 0b110
+group	Run
+item	shell	-1	0B11 * 2	Run in Terminal, simulated	Run in Terminal		
+query	10 % 3
+group	Answer
+item	calc	-1	1	10 % 3 =	Copy Result		hex 0x1|bin 0b1
+group	Run
+item	shell	-1	10 % 3	Run in Terminal, simulated	Run in Terminal		
+query	-7 % 3
+group	Answer
+item	calc	-1	-1	-7 % 3 =	Copy Result		
+group	Run
+item	shell	-1	-7 % 3	Run in Terminal, simulated	Run in Terminal		
+query	7 % -3
+group	Answer
+item	calc	-1	1	7 % -3 =	Copy Result		hex 0x1|bin 0b1
+group	Run
+item	shell	-1	7 % -3	Run in Terminal, simulated	Run in Terminal		
+query	5.5 % 2
+group	Answer
+item	calc	-1	1.5	5.5 % 2 =	Copy Result		
+group	Run
+item	shell	-1	5.5 % 2	Run in Terminal, simulated	Run in Terminal		
+query	1/3
+group	Answer
+item	calc	-1	0.333333333333	1/3 =	Copy Result		
+group	Run
+item	shell	-1	1/3	Run in Terminal, simulated	Run in Terminal		
+query	7/2
+group	Answer
+item	calc	-1	3.5	7/2 =	Copy Result		
+group	Run
+item	shell	-1	7/2	Run in Terminal, simulated	Run in Terminal		
+query	12
+group	Run
+item	shell	-1	12	Run in Terminal, simulated	Run in Terminal		
+query	1+
+group	Run
+item	shell	-1	1+	Run in Terminal, simulated	Run in Terminal		
+query	a*b
+group	Run
+item	shell	-1	a*b	Run in Terminal, simulated	Run in Terminal		
+query	3*4 files
+group	Run
+item	shell	-1	3*4 files	Run in Terminal, simulated	Run in Terminal		
+query	4 apples
+group	Run
+item	shell	-1	4 apples	Run in Terminal, simulated	Run in Terminal		
+query	(2
+group	Run
+item	shell	-1	(2	Run in Terminal, simulated	Run in Terminal		
+query	2)
+group	Run
+item	shell	-1	2)	Run in Terminal, simulated	Run in Terminal		
+query	0x
+group	Run
+item	shell	-1	0x	Run in Terminal, simulated	Run in Terminal		
+query	0b2
+group	Run
+item	shell	-1	0b2	Run in Terminal, simulated	Run in Terminal		
+query	1/0
+group	Run
+item	shell	-1	1/0	Run in Terminal, simulated	Run in Terminal		
+query	5 % 0
+group	Run
+item	shell	-1	5 % 0	Run in Terminal, simulated	Run in Terminal		
+query	>snap
+query	> 
+group	Commands
+item	cmd	0	Go to Workspace 2	Switch workspace	Run		
+item	cmd	1	Go to Workspace 3	Switch workspace	Run		
+item	cmd	2	Go to Workspace 4	Switch workspace	Run		
+item	cmd	3	Show Desktop	Minimize this workspace	Run		
+item	cmd	4	Theme: Paper and Ink	Appearance	Run		
+item	cmd	5	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	6	Theme: High contrast	Appearance	Run		
+item	cmd	7	Mode: Light	Appearance	Run		
+item	cmd	8	Mode: Auto	Appearance	Run		
+item	cmd	9	Workspace Overview	All workspaces and windows	Run		
+item	cmd	10	Switch Window	Super+Tab	Run		
+item	cmd	11	Empty Trash…	0 items	Run		
+item	cmd	12	Compare Themes	Appearance	Run		
+item	cmd	13	Rendering: GPU Tier	Appearance	Run		
+item	cmd	14	Window Buttons: Right	Appearance	Run		
+item	cmd	15	Animations: Off	Appearance	Run		
+item	cmd	16	Customize Panels	Menu bar and dock	Run		
+item	cmd	17	Keyboard Shortcuts	Help	Run		
+item	cmd	18	About FeatherOS	System	Run		
+item	cmd	19	Lock Screen	System	Run		
+item	cmd	20	Sleep	System	Run		
+item	cmd	21	Log Out…	Asks first	Run		
+item	cmd	22	Restart…	Asks first	Run		
+item	cmd	23	Shut Down…	Asks first	Run		
+query	>
+group	Commands
+item	cmd	0	Go to Workspace 2	Switch workspace	Run		
+item	cmd	1	Go to Workspace 3	Switch workspace	Run		
+item	cmd	2	Go to Workspace 4	Switch workspace	Run		
+item	cmd	3	Show Desktop	Minimize this workspace	Run		
+item	cmd	4	Theme: Paper and Ink	Appearance	Run		
+item	cmd	5	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	6	Theme: High contrast	Appearance	Run		
+item	cmd	7	Mode: Light	Appearance	Run		
+item	cmd	8	Mode: Auto	Appearance	Run		
+item	cmd	9	Workspace Overview	All workspaces and windows	Run		
+item	cmd	10	Switch Window	Super+Tab	Run		
+item	cmd	11	Empty Trash…	0 items	Run		
+item	cmd	12	Compare Themes	Appearance	Run		
+item	cmd	13	Rendering: GPU Tier	Appearance	Run		
+item	cmd	14	Window Buttons: Right	Appearance	Run		
+item	cmd	15	Animations: Off	Appearance	Run		
+item	cmd	16	Customize Panels	Menu bar and dock	Run		
+item	cmd	17	Keyboard Shortcuts	Help	Run		
+item	cmd	18	About FeatherOS	System	Run		
+item	cmd	19	Lock Screen	System	Run		
+item	cmd	20	Sleep	System	Run		
+item	cmd	21	Log Out…	Asks first	Run		
+item	cmd	22	Restart…	Asks first	Run		
+item	cmd	23	Shut Down…	Asks first	Run		
+query	>  dark
+group	Commands
+item	cmd	7	Mode: Light	Appearance	Run		
+item	cmd	8	Mode: Auto	Appearance	Run		
+query	=2+2
+group	Answer
+item	calc	-1	4	2+2 =	Copy Result		hex 0x4|bin 0b100
+query	= 0xff
+group	Answer
+item	calc	-1	255	0xff =	Copy Result		hex 0xff|bin 0b11111111
+query	=1/0
+query	=
+query	=12
+group	Answer
+item	calc	-1	12	12 =	Copy Result		hex 0xc|bin 0b1100
+query	=7/2
+group	Answer
+item	calc	-1	3.5	7/2 =	Copy Result		
+query	$ls -la
+group	Run
+item	shell	-1	ls -la	Run in Terminal, simulated	Run in Terminal		
+query	$
+query	@term
+query	@
+query	@files
+query	@zzz
+query	  >theme  
+group	Commands
+item	cmd	4	Theme: Paper and Ink	Appearance	Run		
+item	cmd	5	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	6	Theme: High contrast	Appearance	Run		
+item	cmd	12	Compare Themes	Appearance	Run		
+query	>zzzz
+query	nothing at all
+group	Run
+item	shell	-1	nothing at all	Run in Terminal, simulated	Run in Terminal		
+query	xx
+group	Run
+item	shell	-1	xx	Run in Terminal, simulated	Run in Terminal		
+end
+scenario	busy
+state	1	light	2	3	0	right	3	1	Files	left	1
+command	Snap Window Right	Files	tile half
+command	Maximize Window	Files	full zoom
+command	Restore Window	Files	unsnap
+command	Minimize Window	Files	hide
+command	Close Window	Files	quit exit
+command	Move Window to Workspace 2	Files	send
+command	Move Window to Workspace 3	Files	send
+command	Go to Workspace 1	Switch workspace	desktop space
+command	Go to Workspace 3	Switch workspace	desktop space
+command	Show Desktop	Minimize this workspace	hide all
+command	Theme: Dusk and Airy	Appearance	color colour
+command	Theme: Ember and Terracotta	Appearance	color colour
+command	Theme: High contrast	Appearance	color colour
+command	Mode: Dark	Appearance	dark light night day appearance
+command	Mode: Auto	Appearance	dark light night day appearance
+command	Workspace Overview	All workspaces and windows	expose mission control spaces
+command	Switch Window	Super+Tab	alt tab
+command	Empty Trash…	3 items	delete bin
+command	Compare Themes	Appearance	side by side
+command	Rendering: GPU Tier	Appearance	blur effects
+command	Window Buttons: Left	Appearance	title bar controls
+command	Animations: On	Appearance	motion reduce
+command	Customize Panels	Menu bar and dock	edit plugins
+command	Keyboard Shortcuts	Help	keys hotkeys
+command	About FeatherOS	System	version
+command	Lock Screen	System	secure
+command	Sleep	System	suspend
+command	Log Out…	Asks first	sign out
+command	Restart…	Asks first	reboot
+command	Shut Down…	Asks first	poweroff turn off
+window	Files	Workspace 1	window running	files
+window	Terminal	Workspace 2 · minimized	window running	terminal
+window	Notes	Workspace 1	window running	notes
+window	Calculator	Workspace 3	window running	calc
+app	featherfall	Featherfall	Falling-block puzzle	Games
+app	wickdeep	Wickdeep	Turn-based dungeon crawl	Games
+app	settings	System Settings	Configure this computer	Settings
+app	tasks	Task Manager	Processes and performance	System
+app	elements	UI Elements	Component gallery for this design	Accessories
+setting	Appearance	Settings · Personal	settings preferences Personal
+setting	Desktop	Settings · Personal	settings preferences Personal
+setting	Dock	Settings · Personal	settings preferences Personal
+setting	Menu Bar	Settings · Personal	settings preferences Personal
+setting	Workspaces	Settings · Personal	settings preferences Personal
+setting	Notifications	Settings · Personal	settings preferences Personal
+setting	Display	Settings · Hardware	settings preferences Hardware
+setting	Keyboard	Settings · Hardware	settings preferences Hardware
+setting	Mouse	Settings · Hardware	settings preferences Hardware
+setting	Sound	Settings · Hardware	settings preferences Hardware
+setting	Power	Settings · Hardware	settings preferences Hardware
+setting	Disks	Settings · Hardware	settings preferences Hardware
+setting	Network	Settings · Network	settings preferences Network
+setting	Sharing	Settings · Network	settings preferences Network
+setting	Users	Settings · System	settings preferences System
+setting	Date & Time	Settings · System	settings preferences System
+setting	Services	Settings · System	settings preferences System
+setting	About	Settings · System	settings preferences System
+recent	calc terminal files settings wickdeep
+query	
+group	Running
+item	win	0	Files	Workspace 1	Switch to Window	Close Window	
+item	win	1	Terminal	Workspace 2 · minimized	Switch to Window	Close Window	
+item	win	2	Notes	Workspace 1	Switch to Window	Close Window	
+item	win	3	Calculator	Workspace 3	Switch to Window	Close Window	
+group	Suggested
+item	app	2	System Settings	Configure this computer	Open		
+item	app	1	Wickdeep	Turn-based dungeon crawl	Open		
+group	Quick actions
+item	cmd	9	Show Desktop	Minimize this workspace	Run		
+item	cmd	22	Customize Panels	Menu bar and dock	Run		
+item	cmd	25	Lock Screen	System	Run		
+query	   
+group	Running
+item	win	0	Files	Workspace 1	Switch to Window	Close Window	
+item	win	1	Terminal	Workspace 2 · minimized	Switch to Window	Close Window	
+item	win	2	Notes	Workspace 1	Switch to Window	Close Window	
+item	win	3	Calculator	Workspace 3	Switch to Window	Close Window	
+group	Suggested
+item	app	2	System Settings	Configure this computer	Open		
+item	app	1	Wickdeep	Turn-based dungeon crawl	Open		
+group	Quick actions
+item	cmd	9	Show Desktop	Minimize this workspace	Run		
+item	cmd	22	Customize Panels	Menu bar and dock	Run		
+item	cmd	25	Lock Screen	System	Run		
+query	fi
+group	Top hit
+item	win	0	Files	Workspace 1	Switch to Window	Close Window	
+group	Apps
+item	app	2	System Settings	Configure this computer	Open		
+group	Commands
+item	cmd	0	Snap Window Right	Files	Run		
+item	cmd	1	Maximize Window	Files	Run		
+item	cmd	2	Restore Window	Files	Run		
+item	cmd	3	Minimize Window	Files	Run		
+group	Settings
+item	set	5	Notifications	Settings · Personal	Open Setting		
+group	Run
+item	shell	-1	fi	Run in Terminal, simulated	Run in Terminal		
+query	files
+group	Top hit
+item	win	0	Files	Workspace 1	Switch to Window	Close Window	
+group	Commands
+item	cmd	0	Snap Window Right	Files	Run		
+item	cmd	1	Maximize Window	Files	Run		
+item	cmd	2	Restore Window	Files	Run		
+item	cmd	3	Minimize Window	Files	Run		
+group	Run
+item	shell	-1	files	Run in Terminal, simulated	Run in Terminal		
+query	FILES
+group	Top hit
+item	win	0	Files	Workspace 1	Switch to Window	Close Window	
+group	Commands
+item	cmd	0	Snap Window Right	Files	Run		
+item	cmd	1	Maximize Window	Files	Run		
+item	cmd	2	Restore Window	Files	Run		
+item	cmd	3	Minimize Window	Files	Run		
+group	Run
+item	shell	-1	FILES	Run in Terminal, simulated	Run in Terminal		
+query	term
+group	Top hit
+item	win	1	Terminal	Workspace 2 · minimized	Switch to Window	Close Window	
+group	Run
+item	shell	-1	term	Run in Terminal, simulated	Run in Terminal		
+query	ter
+group	Top hit
+item	win	1	Terminal	Workspace 2 · minimized	Switch to Window	Close Window	
+group	Apps
+item	app	2	System Settings	Configure this computer	Open		
+item	app	0	Featherfall	Falling-block puzzle	Open		
+group	Commands
+item	cmd	11	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	19	Rendering: GPU Tier	Appearance	Run		
+item	cmd	24	About FeatherOS	System	Run		
+group	Run
+item	shell	-1	ter	Run in Terminal, simulated	Run in Terminal		
+query	cal
+group	Top hit
+item	win	3	Calculator	Workspace 3	Switch to Window	Close Window	
+group	Apps
+item	app	1	Wickdeep	Turn-based dungeon crawl	Open		
+group	Run
+item	shell	-1	cal	Run in Terminal, simulated	Run in Terminal		
+query	calc
+group	Top hit
+item	win	3	Calculator	Workspace 3	Switch to Window	Close Window	
+group	Run
+item	shell	-1	calc	Run in Terminal, simulated	Run in Terminal		
+query	set
+group	Top hit
+item	app	2	System Settings	Configure this computer	Open		
+group	Settings
+item	set	0	Appearance	Settings · Personal	Open Setting		
+item	set	1	Desktop	Settings · Personal	Open Setting		
+item	set	2	Dock	Settings · Personal	Open Setting		
+item	set	3	Menu Bar	Settings · Personal	Open Setting		
+group	Run
+item	shell	-1	set	Run in Terminal, simulated	Run in Terminal		
+query	settings
+group	Top hit
+item	app	2	System Settings	Configure this computer	Open		
+group	Settings
+item	set	0	Appearance	Settings · Personal	Open Setting		
+item	set	1	Desktop	Settings · Personal	Open Setting		
+item	set	2	Dock	Settings · Personal	Open Setting		
+item	set	3	Menu Bar	Settings · Personal	Open Setting		
+group	Run
+item	shell	-1	settings	Run in Terminal, simulated	Run in Terminal		
+query	sno
+group	Top hit
+item	cmd	27	Log Out…	Asks first	Run		
+group	Run
+item	shell	-1	sno	Run in Terminal, simulated	Run in Terminal		
+query	snap
+group	Top hit
+item	cmd	0	Snap Window Right	Files	Run		
+group	Commands
+item	cmd	2	Restore Window	Files	Run		
+group	Run
+item	shell	-1	snap	Run in Terminal, simulated	Run in Terminal		
+query	maxi
+group	Top hit
+item	cmd	1	Maximize Window	Files	Run		
+group	Run
+item	shell	-1	maxi	Run in Terminal, simulated	Run in Terminal		
+query	work
+group	Top hit
+item	cmd	15	Workspace Overview	All workspaces and windows	Run		
+group	Windows
+item	win	0	Files	Workspace 1	Switch to Window	Close Window	
+item	win	1	Terminal	Workspace 2 · minimized	Switch to Window	Close Window	
+item	win	2	Notes	Workspace 1	Switch to Window	Close Window	
+item	win	3	Calculator	Workspace 3	Switch to Window	Close Window	
+group	Commands
+item	cmd	5	Move Window to Workspace 2	Files	Run		
+item	cmd	6	Move Window to Workspace 3	Files	Run		
+item	cmd	7	Go to Workspace 1	Switch workspace	Run		
+item	cmd	8	Go to Workspace 3	Switch workspace	Run		
+group	Settings
+item	set	4	Workspaces	Settings · Personal	Open Setting		
+item	set	12	Network	Settings · Network	Open Setting		
+item	set	13	Sharing	Settings · Network	Open Setting		
+group	Run
+item	shell	-1	work	Run in Terminal, simulated	Run in Terminal		
+query	workspace 2
+group	Top hit
+item	win	1	Terminal	Workspace 2 · minimized	Switch to Window	Close Window	
+group	Commands
+item	cmd	5	Move Window to Workspace 2	Files	Run		
+group	Run
+item	shell	-1	workspace 2	Run in Terminal, simulated	Run in Terminal		
+query	go to
+group	Top hit
+item	cmd	7	Go to Workspace 1	Switch workspace	Run		
+group	Commands
+item	cmd	8	Go to Workspace 3	Switch workspace	Run		
+group	Run
+item	shell	-1	go to	Run in Terminal, simulated	Run in Terminal		
+query	dark
+group	Top hit
+item	cmd	13	Mode: Dark	Appearance	Run		
+group	Commands
+item	cmd	14	Mode: Auto	Appearance	Run		
+group	Run
+item	shell	-1	dark	Run in Terminal, simulated	Run in Terminal		
+query	ligth
+group	Top hit
+item	cmd	13	Mode: Dark	Appearance	Run		
+group	Commands
+item	cmd	14	Mode: Auto	Appearance	Run		
+group	Run
+item	shell	-1	ligth	Run in Terminal, simulated	Run in Terminal		
+query	thm
+group	Top hit
+item	cmd	10	Theme: Dusk and Airy	Appearance	Run		
+group	Commands
+item	cmd	11	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	12	Theme: High contrast	Appearance	Run		
+item	cmd	18	Compare Themes	Appearance	Run		
+group	Run
+item	shell	-1	thm	Run in Terminal, simulated	Run in Terminal		
+query	theme
+group	Top hit
+item	cmd	10	Theme: Dusk and Airy	Appearance	Run		
+group	Commands
+item	cmd	11	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	12	Theme: High contrast	Appearance	Run		
+item	cmd	18	Compare Themes	Appearance	Run		
+group	Run
+item	shell	-1	theme	Run in Terminal, simulated	Run in Terminal		
+query	colour
+group	Top hit
+item	cmd	10	Theme: Dusk and Airy	Appearance	Run		
+group	Commands
+item	cmd	11	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	12	Theme: High contrast	Appearance	Run		
+group	Run
+item	shell	-1	colour	Run in Terminal, simulated	Run in Terminal		
+query	wall
+group	Run
+item	shell	-1	wall	Run in Terminal, simulated	Run in Terminal		
+query	sleep
+group	Top hit
+item	cmd	26	Sleep	System	Run		
+group	Run
+item	shell	-1	sleep	Run in Terminal, simulated	Run in Terminal		
+query	lock
+group	Top hit
+item	cmd	25	Lock Screen	System	Run		
+group	Apps
+item	app	0	Featherfall	Falling-block puzzle	Open		
+group	Run
+item	shell	-1	lock	Run in Terminal, simulated	Run in Terminal		
+query	quit
+group	Top hit
+item	cmd	4	Close Window	Files	Run		
+group	Run
+item	shell	-1	quit	Run in Terminal, simulated	Run in Terminal		
+query	tile
+group	Top hit
+item	cmd	0	Snap Window Right	Files	Run		
+group	Commands
+item	cmd	20	Window Buttons: Left	Appearance	Run		
+group	Run
+item	shell	-1	tile	Run in Terminal, simulated	Run in Terminal		
+query	switch
+group	Top hit
+item	cmd	16	Switch Window	Super+Tab	Run		
+group	Commands
+item	cmd	7	Go to Workspace 1	Switch workspace	Run		
+item	cmd	8	Go to Workspace 3	Switch workspace	Run		
+group	Run
+item	shell	-1	switch	Run in Terminal, simulated	Run in Terminal		
+query	drk
+group	Top hit
+item	cmd	13	Mode: Dark	Appearance	Run		
+group	Commands
+item	cmd	14	Mode: Auto	Appearance	Run		
+group	Run
+item	shell	-1	drk	Run in Terminal, simulated	Run in Terminal		
+query	es
+group	Top hit
+item	win	0	Files	Workspace 1	Switch to Window	Close Window	
+group	Windows
+item	win	2	Notes	Workspace 1	Switch to Window	Close Window	
+group	Apps
+item	app	0	Featherfall	Falling-block puzzle	Open		
+item	app	1	Wickdeep	Turn-based dungeon crawl	Open		
+item	app	4	UI Elements	Component gallery for this design	Open		
+item	app	3	Task Manager	Processes and performance	Open		
+group	Commands
+item	cmd	2	Restore Window	Files	Run		
+item	cmd	9	Show Desktop	Minimize this workspace	Run		
+item	cmd	18	Compare Themes	Appearance	Run		
+item	cmd	28	Restart…	Asks first	Run		
+group	Settings
+item	set	1	Desktop	Settings · Personal	Open Setting		
+item	set	4	Workspaces	Settings · Personal	Open Setting		
+item	set	16	Services	Settings · System	Open Setting		
+item	set	0	Appearance	Settings · Personal	Open Setting		
+group	Run
+item	shell	-1	es	Run in Terminal, simulated	Run in Terminal		
+query	ws
+group	Top hit
+item	cmd	15	Workspace Overview	All workspaces and windows	Run		
+group	Run
+item	shell	-1	ws	Run in Terminal, simulated	Run in Terminal		
+query	ThEmE
+group	Top hit
+item	cmd	10	Theme: Dusk and Airy	Appearance	Run		
+group	Commands
+item	cmd	11	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	12	Theme: High contrast	Appearance	Run		
+item	cmd	18	Compare Themes	Appearance	Run		
+group	Run
+item	shell	-1	ThEmE	Run in Terminal, simulated	Run in Terminal		
+query	move
+group	Top hit
+item	cmd	5	Move Window to Workspace 2	Files	Run		
+group	Commands
+item	cmd	6	Move Window to Workspace 3	Files	Run		
+group	Run
+item	shell	-1	move	Run in Terminal, simulated	Run in Terminal		
+query	trash
+group	Top hit
+item	cmd	17	Empty Trash…	3 items	Run		
+group	Run
+item	shell	-1	trash	Run in Terminal, simulated	Run in Terminal		
+query	empty
+group	Top hit
+item	cmd	17	Empty Trash…	3 items	Run		
+group	Run
+item	shell	-1	empty	Run in Terminal, simulated	Run in Terminal		
+query	buttons
+group	Top hit
+item	cmd	20	Window Buttons: Left	Appearance	Run		
+group	Run
+item	shell	-1	buttons	Run in Terminal, simulated	Run in Terminal		
+query	anim
+group	Top hit
+item	cmd	21	Animations: On	Appearance	Run		
+group	Run
+item	shell	-1	anim	Run in Terminal, simulated	Run in Terminal		
+query	custom
+group	Top hit
+item	cmd	22	Customize Panels	Menu bar and dock	Run		
+group	Run
+item	shell	-1	custom	Run in Terminal, simulated	Run in Terminal		
+query	about
+group	Top hit
+item	set	17	About	Settings · System	Open Setting		
+group	Commands
+item	cmd	24	About FeatherOS	System	Run		
+group	Run
+item	shell	-1	about	Run in Terminal, simulated	Run in Terminal		
+query	shut
+group	Top hit
+item	cmd	29	Shut Down…	Asks first	Run		
+group	Commands
+item	cmd	23	Keyboard Shortcuts	Help	Run		
+group	Run
+item	shell	-1	shut	Run in Terminal, simulated	Run in Terminal		
+query	restart
+group	Top hit
+item	cmd	28	Restart…	Asks first	Run		
+group	Run
+item	shell	-1	restart	Run in Terminal, simulated	Run in Terminal		
+query	log
+group	Top hit
+item	cmd	27	Log Out…	Asks first	Run		
+group	Run
+item	shell	-1	log	Run in Terminal, simulated	Run in Terminal		
+query	app
+group	Top hit
+item	set	0	Appearance	Settings · Personal	Open Setting		
+group	Commands
+item	cmd	10	Theme: Dusk and Airy	Appearance	Run		
+item	cmd	11	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	12	Theme: High contrast	Appearance	Run		
+item	cmd	13	Mode: Dark	Appearance	Run		
+group	Run
+item	shell	-1	app	Run in Terminal, simulated	Run in Terminal		
+query	game
+group	Top hit
+item	app	0	Featherfall	Falling-block puzzle	Open		
+group	Apps
+item	app	1	Wickdeep	Turn-based dungeon crawl	Open		
+group	Run
+item	shell	-1	game	Run in Terminal, simulated	Run in Terminal		
+query	dock
+group	Top hit
+item	set	2	Dock	Settings · Personal	Open Setting		
+group	Commands
+item	cmd	22	Customize Panels	Menu bar and dock	Run		
+group	Run
+item	shell	-1	dock	Run in Terminal, simulated	Run in Terminal		
+query	notif
+group	Top hit
+item	set	5	Notifications	Settings · Personal	Open Setting		
+group	Run
+item	shell	-1	notif	Run in Terminal, simulated	Run in Terminal		
+query	2+2
+group	Answer
+item	calc	-1	4	2+2 =	Copy Result		hex 0x4|bin 0b100
+group	Run
+item	shell	-1	2+2	Run in Terminal, simulated	Run in Terminal		
+query	(1+2)*3
+group	Answer
+item	calc	-1	9	(1+2)*3 =	Copy Result		hex 0x9|bin 0b1001
+group	Run
+item	shell	-1	(1+2)*3	Run in Terminal, simulated	Run in Terminal		
+query	2^10
+group	Answer
+item	calc	-1	1024	2^10 =	Copy Result		hex 0x400|bin 0b10000000000
+group	Run
+item	shell	-1	2^10	Run in Terminal, simulated	Run in Terminal		
+query	2 ^ -2
+group	Answer
+item	calc	-1	0.25	2 ^ -2 =	Copy Result		
+group	Run
+item	shell	-1	2 ^ -2	Run in Terminal, simulated	Run in Terminal		
+query	-2^2
+group	Answer
+item	calc	-1	-4	-2^2 =	Copy Result		
+group	Run
+item	shell	-1	-2^2	Run in Terminal, simulated	Run in Terminal		
+query	2^3^2
+group	Answer
+item	calc	-1	512	2^3^2 =	Copy Result		hex 0x200|bin 0b1000000000
+group	Run
+item	shell	-1	2^3^2	Run in Terminal, simulated	Run in Terminal		
+query	0x1F + 1
+group	Answer
+item	calc	-1	32	0x1F + 1 =	Copy Result		hex 0x20|bin 0b100000
+group	Run
+item	shell	-1	0x1F + 1	Run in Terminal, simulated	Run in Terminal		
+query	0XFF
+group	Answer
+item	calc	-1	255	0XFF =	Copy Result		hex 0xff|bin 0b11111111
+group	Run
+item	shell	-1	0XFF	Run in Terminal, simulated	Run in Terminal		
+query	0b101
+group	Answer
+item	calc	-1	5	0b101 =	Copy Result		hex 0x5|bin 0b101
+group	Run
+item	shell	-1	0b101	Run in Terminal, simulated	Run in Terminal		
+query	0B11 * 2
+group	Answer
+item	calc	-1	6	0B11 * 2 =	Copy Result		hex 0x6|bin 0b110
+group	Run
+item	shell	-1	0B11 * 2	Run in Terminal, simulated	Run in Terminal		
+query	10 % 3
+group	Answer
+item	calc	-1	1	10 % 3 =	Copy Result		hex 0x1|bin 0b1
+group	Run
+item	shell	-1	10 % 3	Run in Terminal, simulated	Run in Terminal		
+query	-7 % 3
+group	Answer
+item	calc	-1	-1	-7 % 3 =	Copy Result		
+group	Run
+item	shell	-1	-7 % 3	Run in Terminal, simulated	Run in Terminal		
+query	7 % -3
+group	Answer
+item	calc	-1	1	7 % -3 =	Copy Result		hex 0x1|bin 0b1
+group	Run
+item	shell	-1	7 % -3	Run in Terminal, simulated	Run in Terminal		
+query	5.5 % 2
+group	Answer
+item	calc	-1	1.5	5.5 % 2 =	Copy Result		
+group	Run
+item	shell	-1	5.5 % 2	Run in Terminal, simulated	Run in Terminal		
+query	1/3
+group	Answer
+item	calc	-1	0.333333333333	1/3 =	Copy Result		
+group	Run
+item	shell	-1	1/3	Run in Terminal, simulated	Run in Terminal		
+query	7/2
+group	Answer
+item	calc	-1	3.5	7/2 =	Copy Result		
+group	Run
+item	shell	-1	7/2	Run in Terminal, simulated	Run in Terminal		
+query	12
+group	Run
+item	shell	-1	12	Run in Terminal, simulated	Run in Terminal		
+query	1+
+group	Run
+item	shell	-1	1+	Run in Terminal, simulated	Run in Terminal		
+query	a*b
+group	Run
+item	shell	-1	a*b	Run in Terminal, simulated	Run in Terminal		
+query	3*4 files
+group	Run
+item	shell	-1	3*4 files	Run in Terminal, simulated	Run in Terminal		
+query	4 apples
+group	Run
+item	shell	-1	4 apples	Run in Terminal, simulated	Run in Terminal		
+query	(2
+group	Run
+item	shell	-1	(2	Run in Terminal, simulated	Run in Terminal		
+query	2)
+group	Run
+item	shell	-1	2)	Run in Terminal, simulated	Run in Terminal		
+query	0x
+group	Run
+item	shell	-1	0x	Run in Terminal, simulated	Run in Terminal		
+query	0b2
+group	Run
+item	shell	-1	0b2	Run in Terminal, simulated	Run in Terminal		
+query	1/0
+group	Run
+item	shell	-1	1/0	Run in Terminal, simulated	Run in Terminal		
+query	5 % 0
+group	Run
+item	shell	-1	5 % 0	Run in Terminal, simulated	Run in Terminal		
+query	>snap
+group	Commands
+item	cmd	0	Snap Window Right	Files	Run		
+item	cmd	2	Restore Window	Files	Run		
+query	> 
+group	Commands
+item	cmd	0	Snap Window Right	Files	Run		
+item	cmd	1	Maximize Window	Files	Run		
+item	cmd	2	Restore Window	Files	Run		
+item	cmd	3	Minimize Window	Files	Run		
+item	cmd	4	Close Window	Files	Run		
+item	cmd	5	Move Window to Workspace 2	Files	Run		
+item	cmd	6	Move Window to Workspace 3	Files	Run		
+item	cmd	7	Go to Workspace 1	Switch workspace	Run		
+item	cmd	8	Go to Workspace 3	Switch workspace	Run		
+item	cmd	9	Show Desktop	Minimize this workspace	Run		
+item	cmd	10	Theme: Dusk and Airy	Appearance	Run		
+item	cmd	11	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	12	Theme: High contrast	Appearance	Run		
+item	cmd	13	Mode: Dark	Appearance	Run		
+item	cmd	14	Mode: Auto	Appearance	Run		
+item	cmd	15	Workspace Overview	All workspaces and windows	Run		
+item	cmd	16	Switch Window	Super+Tab	Run		
+item	cmd	17	Empty Trash…	3 items	Run		
+item	cmd	18	Compare Themes	Appearance	Run		
+item	cmd	19	Rendering: GPU Tier	Appearance	Run		
+item	cmd	20	Window Buttons: Left	Appearance	Run		
+item	cmd	21	Animations: On	Appearance	Run		
+item	cmd	22	Customize Panels	Menu bar and dock	Run		
+item	cmd	23	Keyboard Shortcuts	Help	Run		
+item	cmd	24	About FeatherOS	System	Run		
+item	cmd	25	Lock Screen	System	Run		
+item	cmd	26	Sleep	System	Run		
+item	cmd	27	Log Out…	Asks first	Run		
+item	cmd	28	Restart…	Asks first	Run		
+item	cmd	29	Shut Down…	Asks first	Run		
+query	>
+group	Commands
+item	cmd	0	Snap Window Right	Files	Run		
+item	cmd	1	Maximize Window	Files	Run		
+item	cmd	2	Restore Window	Files	Run		
+item	cmd	3	Minimize Window	Files	Run		
+item	cmd	4	Close Window	Files	Run		
+item	cmd	5	Move Window to Workspace 2	Files	Run		
+item	cmd	6	Move Window to Workspace 3	Files	Run		
+item	cmd	7	Go to Workspace 1	Switch workspace	Run		
+item	cmd	8	Go to Workspace 3	Switch workspace	Run		
+item	cmd	9	Show Desktop	Minimize this workspace	Run		
+item	cmd	10	Theme: Dusk and Airy	Appearance	Run		
+item	cmd	11	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	12	Theme: High contrast	Appearance	Run		
+item	cmd	13	Mode: Dark	Appearance	Run		
+item	cmd	14	Mode: Auto	Appearance	Run		
+item	cmd	15	Workspace Overview	All workspaces and windows	Run		
+item	cmd	16	Switch Window	Super+Tab	Run		
+item	cmd	17	Empty Trash…	3 items	Run		
+item	cmd	18	Compare Themes	Appearance	Run		
+item	cmd	19	Rendering: GPU Tier	Appearance	Run		
+item	cmd	20	Window Buttons: Left	Appearance	Run		
+item	cmd	21	Animations: On	Appearance	Run		
+item	cmd	22	Customize Panels	Menu bar and dock	Run		
+item	cmd	23	Keyboard Shortcuts	Help	Run		
+item	cmd	24	About FeatherOS	System	Run		
+item	cmd	25	Lock Screen	System	Run		
+item	cmd	26	Sleep	System	Run		
+item	cmd	27	Log Out…	Asks first	Run		
+item	cmd	28	Restart…	Asks first	Run		
+item	cmd	29	Shut Down…	Asks first	Run		
+query	>  dark
+group	Commands
+item	cmd	13	Mode: Dark	Appearance	Run		
+item	cmd	14	Mode: Auto	Appearance	Run		
+query	=2+2
+group	Answer
+item	calc	-1	4	2+2 =	Copy Result		hex 0x4|bin 0b100
+query	= 0xff
+group	Answer
+item	calc	-1	255	0xff =	Copy Result		hex 0xff|bin 0b11111111
+query	=1/0
+query	=
+query	=12
+group	Answer
+item	calc	-1	12	12 =	Copy Result		hex 0xc|bin 0b1100
+query	=7/2
+group	Answer
+item	calc	-1	3.5	7/2 =	Copy Result		
+query	$ls -la
+group	Run
+item	shell	-1	ls -la	Run in Terminal, simulated	Run in Terminal		
+query	$
+query	@term
+group	Windows
+item	win	1	Terminal	Workspace 2 · minimized	Switch to Window	Close Window	
+query	@
+group	Windows
+item	win	0	Files	Workspace 1	Switch to Window	Close Window	
+item	win	1	Terminal	Workspace 2 · minimized	Switch to Window	Close Window	
+item	win	2	Notes	Workspace 1	Switch to Window	Close Window	
+item	win	3	Calculator	Workspace 3	Switch to Window	Close Window	
+query	@files
+group	Windows
+item	win	0	Files	Workspace 1	Switch to Window	Close Window	
+query	@zzz
+query	  >theme  
+group	Commands
+item	cmd	10	Theme: Dusk and Airy	Appearance	Run		
+item	cmd	11	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	12	Theme: High contrast	Appearance	Run		
+item	cmd	18	Compare Themes	Appearance	Run		
+query	>zzzz
+query	nothing at all
+group	Run
+item	shell	-1	nothing at all	Run in Terminal, simulated	Run in Terminal		
+query	xx
+group	Run
+item	shell	-1	xx	Run in Terminal, simulated	Run in Terminal		
+end
+scenario	maxed
+state	3	dark	1	1	1	left	2	1	System Settings	right	1
+command	Snap Window Left	System Settings	tile half
+command	Maximize Window	System Settings	full zoom
+command	Restore Window	System Settings	unsnap
+command	Minimize Window	System Settings	hide
+command	Close Window	System Settings	quit exit
+command	Show Desktop	Minimize this workspace	hide all
+command	Theme: Dusk and Airy	Appearance	color colour
+command	Theme: Paper and Ink	Appearance	color colour
+command	Theme: Ember and Terracotta	Appearance	color colour
+command	Mode: Light	Appearance	dark light night day appearance
+command	Mode: Auto	Appearance	dark light night day appearance
+command	Workspace Overview	All workspaces and windows	expose mission control spaces
+command	Switch Window	Super+Tab	alt tab
+command	Empty Trash…	2 items	delete bin
+command	Compare Themes	Appearance	side by side
+command	Rendering: GPU Tier	Appearance	blur effects
+command	Window Buttons: Right	Appearance	title bar controls
+command	Animations: Off	Appearance	motion reduce
+command	Customize Panels	Menu bar and dock	edit plugins
+command	Keyboard Shortcuts	Help	keys hotkeys
+command	About FeatherOS	System	version
+command	Lock Screen	System	secure
+command	Sleep	System	suspend
+command	Log Out…	Asks first	sign out
+command	Restart…	Asks first	reboot
+command	Shut Down…	Asks first	poweroff turn off
+window	System Settings	Workspace 1	window running	settings
+app	files	Files	Browse the disks	System
+app	terminal	Terminal	Shell on a pseudo-terminal	System
+app	notes	Notes	Plain-text editor	Accessories
+app	calc	Calculator	Arithmetic and functions	Accessories
+app	featherfall	Featherfall	Falling-block puzzle	Games
+app	wickdeep	Wickdeep	Turn-based dungeon crawl	Games
+app	tasks	Task Manager	Processes and performance	System
+app	elements	UI Elements	Component gallery for this design	Accessories
+setting	Appearance	Settings · Personal	settings preferences Personal
+setting	Desktop	Settings · Personal	settings preferences Personal
+setting	Dock	Settings · Personal	settings preferences Personal
+setting	Menu Bar	Settings · Personal	settings preferences Personal
+setting	Workspaces	Settings · Personal	settings preferences Personal
+setting	Notifications	Settings · Personal	settings preferences Personal
+setting	Display	Settings · Hardware	settings preferences Hardware
+setting	Keyboard	Settings · Hardware	settings preferences Hardware
+setting	Mouse	Settings · Hardware	settings preferences Hardware
+setting	Sound	Settings · Hardware	settings preferences Hardware
+setting	Power	Settings · Hardware	settings preferences Hardware
+setting	Disks	Settings · Hardware	settings preferences Hardware
+setting	Network	Settings · Network	settings preferences Network
+setting	Sharing	Settings · Network	settings preferences Network
+setting	Users	Settings · System	settings preferences System
+setting	Date & Time	Settings · System	settings preferences System
+setting	Services	Settings · System	settings preferences System
+setting	About	Settings · System	settings preferences System
+recent	
+query	
+group	Running
+item	win	0	System Settings	Workspace 1	Switch to Window	Close Window	
+group	Quick actions
+item	cmd	5	Show Desktop	Minimize this workspace	Run		
+item	cmd	18	Customize Panels	Menu bar and dock	Run		
+item	cmd	21	Lock Screen	System	Run		
+query	   
+group	Running
+item	win	0	System Settings	Workspace 1	Switch to Window	Close Window	
+group	Quick actions
+item	cmd	5	Show Desktop	Minimize this workspace	Run		
+item	cmd	18	Customize Panels	Menu bar and dock	Run		
+item	cmd	21	Lock Screen	System	Run		
+query	fi
+group	Top hit
+item	app	0	Files	Browse the disks	Open		
+group	Commands
+item	cmd	23	Log Out…	Asks first	Run		
+item	cmd	24	Restart…	Asks first	Run		
+item	cmd	25	Shut Down…	Asks first	Run		
+group	Settings
+item	set	5	Notifications	Settings · Personal	Open Setting		
+group	Run
+item	shell	-1	fi	Run in Terminal, simulated	Run in Terminal		
+query	files
+group	Top hit
+item	app	0	Files	Browse the disks	Open		
+group	Run
+item	shell	-1	files	Run in Terminal, simulated	Run in Terminal		
+query	FILES
+group	Top hit
+item	app	0	Files	Browse the disks	Open		
+group	Run
+item	shell	-1	FILES	Run in Terminal, simulated	Run in Terminal		
+query	term
+group	Top hit
+item	app	1	Terminal	Shell on a pseudo-terminal	Open		
+group	Run
+item	shell	-1	term	Run in Terminal, simulated	Run in Terminal		
+query	ter
+group	Top hit
+item	app	1	Terminal	Shell on a pseudo-terminal	Open		
+group	Apps
+item	app	4	Featherfall	Falling-block puzzle	Open		
+group	Commands
+item	cmd	8	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	15	Rendering: GPU Tier	Appearance	Run		
+item	cmd	20	About FeatherOS	System	Run		
+group	Run
+item	shell	-1	ter	Run in Terminal, simulated	Run in Terminal		
+query	cal
+group	Top hit
+item	app	3	Calculator	Arithmetic and functions	Open		
+group	Apps
+item	app	5	Wickdeep	Turn-based dungeon crawl	Open		
+group	Run
+item	shell	-1	cal	Run in Terminal, simulated	Run in Terminal		
+query	calc
+group	Top hit
+item	app	3	Calculator	Arithmetic and functions	Open		
+group	Run
+item	shell	-1	calc	Run in Terminal, simulated	Run in Terminal		
+query	set
+group	Top hit
+item	set	0	Appearance	Settings · Personal	Open Setting		
+group	Windows
+item	win	0	System Settings	Workspace 1	Switch to Window	Close Window	
+group	Apps
+item	app	0	Files	Browse the disks	Open		
+group	Commands
+item	cmd	0	Snap Window Left	System Settings	Run		
+item	cmd	1	Maximize Window	System Settings	Run		
+item	cmd	2	Restore Window	System Settings	Run		
+item	cmd	3	Minimize Window	System Settings	Run		
+group	Settings
+item	set	1	Desktop	Settings · Personal	Open Setting		
+item	set	2	Dock	Settings · Personal	Open Setting		
+item	set	3	Menu Bar	Settings · Personal	Open Setting		
+item	set	4	Workspaces	Settings · Personal	Open Setting		
+group	Run
+item	shell	-1	set	Run in Terminal, simulated	Run in Terminal		
+query	settings
+group	Top hit
+item	set	0	Appearance	Settings · Personal	Open Setting		
+group	Windows
+item	win	0	System Settings	Workspace 1	Switch to Window	Close Window	
+group	Commands
+item	cmd	0	Snap Window Left	System Settings	Run		
+item	cmd	1	Maximize Window	System Settings	Run		
+item	cmd	2	Restore Window	System Settings	Run		
+item	cmd	3	Minimize Window	System Settings	Run		
+group	Settings
+item	set	1	Desktop	Settings · Personal	Open Setting		
+item	set	2	Dock	Settings · Personal	Open Setting		
+item	set	3	Menu Bar	Settings · Personal	Open Setting		
+item	set	4	Workspaces	Settings · Personal	Open Setting		
+group	Run
+item	shell	-1	settings	Run in Terminal, simulated	Run in Terminal		
+query	sno
+group	Top hit
+item	cmd	23	Log Out…	Asks first	Run		
+group	Run
+item	shell	-1	sno	Run in Terminal, simulated	Run in Terminal		
+query	snap
+group	Top hit
+item	cmd	0	Snap Window Left	System Settings	Run		
+group	Commands
+item	cmd	2	Restore Window	System Settings	Run		
+group	Run
+item	shell	-1	snap	Run in Terminal, simulated	Run in Terminal		
+query	maxi
+group	Top hit
+item	cmd	1	Maximize Window	System Settings	Run		
+group	Run
+item	shell	-1	maxi	Run in Terminal, simulated	Run in Terminal		
+query	work
+group	Top hit
+item	cmd	11	Workspace Overview	All workspaces and windows	Run		
+group	Windows
+item	win	0	System Settings	Workspace 1	Switch to Window	Close Window	
+group	Commands
+item	cmd	5	Show Desktop	Minimize this workspace	Run		
+group	Settings
+item	set	4	Workspaces	Settings · Personal	Open Setting		
+item	set	12	Network	Settings · Network	Open Setting		
+item	set	13	Sharing	Settings · Network	Open Setting		
+group	Run
+item	shell	-1	work	Run in Terminal, simulated	Run in Terminal		
+query	workspace 2
+group	Run
+item	shell	-1	workspace 2	Run in Terminal, simulated	Run in Terminal		
+query	go to
+group	Run
+item	shell	-1	go to	Run in Terminal, simulated	Run in Terminal		
+query	dark
+group	Top hit
+item	cmd	9	Mode: Light	Appearance	Run		
+group	Commands
+item	cmd	10	Mode: Auto	Appearance	Run		
+group	Run
+item	shell	-1	dark	Run in Terminal, simulated	Run in Terminal		
+query	ligth
+group	Top hit
+item	cmd	9	Mode: Light	Appearance	Run		
+group	Commands
+item	cmd	10	Mode: Auto	Appearance	Run		
+group	Run
+item	shell	-1	ligth	Run in Terminal, simulated	Run in Terminal		
+query	thm
+group	Top hit
+item	app	3	Calculator	Arithmetic and functions	Open		
+group	Commands
+item	cmd	6	Theme: Dusk and Airy	Appearance	Run		
+item	cmd	7	Theme: Paper and Ink	Appearance	Run		
+item	cmd	8	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	14	Compare Themes	Appearance	Run		
+group	Run
+item	shell	-1	thm	Run in Terminal, simulated	Run in Terminal		
+query	theme
+group	Top hit
+item	cmd	6	Theme: Dusk and Airy	Appearance	Run		
+group	Commands
+item	cmd	7	Theme: Paper and Ink	Appearance	Run		
+item	cmd	8	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	14	Compare Themes	Appearance	Run		
+group	Run
+item	shell	-1	theme	Run in Terminal, simulated	Run in Terminal		
+query	colour
+group	Top hit
+item	cmd	6	Theme: Dusk and Airy	Appearance	Run		
+group	Commands
+item	cmd	7	Theme: Paper and Ink	Appearance	Run		
+item	cmd	8	Theme: Ember and Terracotta	Appearance	Run		
+group	Run
+item	shell	-1	colour	Run in Terminal, simulated	Run in Terminal		
+query	wall
+group	Run
+item	shell	-1	wall	Run in Terminal, simulated	Run in Terminal		
+query	sleep
+group	Top hit
+item	cmd	22	Sleep	System	Run		
+group	Run
+item	shell	-1	sleep	Run in Terminal, simulated	Run in Terminal		
+query	lock
+group	Top hit
+item	cmd	21	Lock Screen	System	Run		
+group	Apps
+item	app	4	Featherfall	Falling-block puzzle	Open		
+group	Run
+item	shell	-1	lock	Run in Terminal, simulated	Run in Terminal		
+query	quit
+group	Top hit
+item	cmd	4	Close Window	System Settings	Run		
+group	Run
+item	shell	-1	quit	Run in Terminal, simulated	Run in Terminal		
+query	tile
+group	Top hit
+item	cmd	0	Snap Window Left	System Settings	Run		
+group	Commands
+item	cmd	16	Window Buttons: Right	Appearance	Run		
+group	Run
+item	shell	-1	tile	Run in Terminal, simulated	Run in Terminal		
+query	switch
+group	Top hit
+item	cmd	12	Switch Window	Super+Tab	Run		
+group	Run
+item	shell	-1	switch	Run in Terminal, simulated	Run in Terminal		
+query	drk
+group	Top hit
+item	cmd	9	Mode: Light	Appearance	Run		
+group	Commands
+item	cmd	10	Mode: Auto	Appearance	Run		
+group	Run
+item	shell	-1	drk	Run in Terminal, simulated	Run in Terminal		
+query	es
+group	Top hit
+item	app	0	Files	Browse the disks	Open		
+group	Apps
+item	app	2	Notes	Plain-text editor	Open		
+item	app	3	Calculator	Arithmetic and functions	Open		
+item	app	4	Featherfall	Falling-block puzzle	Open		
+item	app	5	Wickdeep	Turn-based dungeon crawl	Open		
+group	Commands
+item	cmd	2	Restore Window	System Settings	Run		
+item	cmd	5	Show Desktop	Minimize this workspace	Run		
+item	cmd	14	Compare Themes	Appearance	Run		
+item	cmd	24	Restart…	Asks first	Run		
+group	Settings
+item	set	1	Desktop	Settings · Personal	Open Setting		
+item	set	4	Workspaces	Settings · Personal	Open Setting		
+item	set	16	Services	Settings · System	Open Setting		
+item	set	0	Appearance	Settings · Personal	Open Setting		
+group	Run
+item	shell	-1	es	Run in Terminal, simulated	Run in Terminal		
+query	ws
+group	Top hit
+item	app	0	Files	Browse the disks	Open		
+group	Commands
+item	cmd	11	Workspace Overview	All workspaces and windows	Run		
+group	Run
+item	shell	-1	ws	Run in Terminal, simulated	Run in Terminal		
+query	ThEmE
+group	Top hit
+item	cmd	6	Theme: Dusk and Airy	Appearance	Run		
+group	Commands
+item	cmd	7	Theme: Paper and Ink	Appearance	Run		
+item	cmd	8	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	14	Compare Themes	Appearance	Run		
+group	Run
+item	shell	-1	ThEmE	Run in Terminal, simulated	Run in Terminal		
+query	move
+group	Run
+item	shell	-1	move	Run in Terminal, simulated	Run in Terminal		
+query	trash
+group	Top hit
+item	cmd	13	Empty Trash…	2 items	Run		
+group	Run
+item	shell	-1	trash	Run in Terminal, simulated	Run in Terminal		
+query	empty
+group	Top hit
+item	cmd	13	Empty Trash…	2 items	Run		
+group	Run
+item	shell	-1	empty	Run in Terminal, simulated	Run in Terminal		
+query	buttons
+group	Top hit
+item	cmd	16	Window Buttons: Right	Appearance	Run		
+group	Run
+item	shell	-1	buttons	Run in Terminal, simulated	Run in Terminal		
+query	anim
+group	Top hit
+item	cmd	17	Animations: Off	Appearance	Run		
+group	Run
+item	shell	-1	anim	Run in Terminal, simulated	Run in Terminal		
+query	custom
+group	Top hit
+item	cmd	18	Customize Panels	Menu bar and dock	Run		
+group	Run
+item	shell	-1	custom	Run in Terminal, simulated	Run in Terminal		
+query	about
+group	Top hit
+item	set	17	About	Settings · System	Open Setting		
+group	Commands
+item	cmd	20	About FeatherOS	System	Run		
+group	Run
+item	shell	-1	about	Run in Terminal, simulated	Run in Terminal		
+query	shut
+group	Top hit
+item	cmd	25	Shut Down…	Asks first	Run		
+group	Commands
+item	cmd	19	Keyboard Shortcuts	Help	Run		
+group	Run
+item	shell	-1	shut	Run in Terminal, simulated	Run in Terminal		
+query	restart
+group	Top hit
+item	cmd	24	Restart…	Asks first	Run		
+group	Run
+item	shell	-1	restart	Run in Terminal, simulated	Run in Terminal		
+query	log
+group	Top hit
+item	cmd	23	Log Out…	Asks first	Run		
+group	Run
+item	shell	-1	log	Run in Terminal, simulated	Run in Terminal		
+query	app
+group	Top hit
+item	set	0	Appearance	Settings · Personal	Open Setting		
+group	Commands
+item	cmd	6	Theme: Dusk and Airy	Appearance	Run		
+item	cmd	7	Theme: Paper and Ink	Appearance	Run		
+item	cmd	8	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	9	Mode: Light	Appearance	Run		
+group	Run
+item	shell	-1	app	Run in Terminal, simulated	Run in Terminal		
+query	game
+group	Top hit
+item	app	4	Featherfall	Falling-block puzzle	Open		
+group	Apps
+item	app	5	Wickdeep	Turn-based dungeon crawl	Open		
+group	Run
+item	shell	-1	game	Run in Terminal, simulated	Run in Terminal		
+query	dock
+group	Top hit
+item	set	2	Dock	Settings · Personal	Open Setting		
+group	Commands
+item	cmd	18	Customize Panels	Menu bar and dock	Run		
+group	Run
+item	shell	-1	dock	Run in Terminal, simulated	Run in Terminal		
+query	notif
+group	Top hit
+item	set	5	Notifications	Settings · Personal	Open Setting		
+group	Run
+item	shell	-1	notif	Run in Terminal, simulated	Run in Terminal		
+query	2+2
+group	Answer
+item	calc	-1	4	2+2 =	Copy Result		hex 0x4|bin 0b100
+group	Run
+item	shell	-1	2+2	Run in Terminal, simulated	Run in Terminal		
+query	(1+2)*3
+group	Answer
+item	calc	-1	9	(1+2)*3 =	Copy Result		hex 0x9|bin 0b1001
+group	Run
+item	shell	-1	(1+2)*3	Run in Terminal, simulated	Run in Terminal		
+query	2^10
+group	Answer
+item	calc	-1	1024	2^10 =	Copy Result		hex 0x400|bin 0b10000000000
+group	Run
+item	shell	-1	2^10	Run in Terminal, simulated	Run in Terminal		
+query	2 ^ -2
+group	Answer
+item	calc	-1	0.25	2 ^ -2 =	Copy Result		
+group	Run
+item	shell	-1	2 ^ -2	Run in Terminal, simulated	Run in Terminal		
+query	-2^2
+group	Answer
+item	calc	-1	-4	-2^2 =	Copy Result		
+group	Run
+item	shell	-1	-2^2	Run in Terminal, simulated	Run in Terminal		
+query	2^3^2
+group	Answer
+item	calc	-1	512	2^3^2 =	Copy Result		hex 0x200|bin 0b1000000000
+group	Run
+item	shell	-1	2^3^2	Run in Terminal, simulated	Run in Terminal		
+query	0x1F + 1
+group	Answer
+item	calc	-1	32	0x1F + 1 =	Copy Result		hex 0x20|bin 0b100000
+group	Run
+item	shell	-1	0x1F + 1	Run in Terminal, simulated	Run in Terminal		
+query	0XFF
+group	Answer
+item	calc	-1	255	0XFF =	Copy Result		hex 0xff|bin 0b11111111
+group	Run
+item	shell	-1	0XFF	Run in Terminal, simulated	Run in Terminal		
+query	0b101
+group	Answer
+item	calc	-1	5	0b101 =	Copy Result		hex 0x5|bin 0b101
+group	Run
+item	shell	-1	0b101	Run in Terminal, simulated	Run in Terminal		
+query	0B11 * 2
+group	Answer
+item	calc	-1	6	0B11 * 2 =	Copy Result		hex 0x6|bin 0b110
+group	Run
+item	shell	-1	0B11 * 2	Run in Terminal, simulated	Run in Terminal		
+query	10 % 3
+group	Answer
+item	calc	-1	1	10 % 3 =	Copy Result		hex 0x1|bin 0b1
+group	Run
+item	shell	-1	10 % 3	Run in Terminal, simulated	Run in Terminal		
+query	-7 % 3
+group	Answer
+item	calc	-1	-1	-7 % 3 =	Copy Result		
+group	Run
+item	shell	-1	-7 % 3	Run in Terminal, simulated	Run in Terminal		
+query	7 % -3
+group	Answer
+item	calc	-1	1	7 % -3 =	Copy Result		hex 0x1|bin 0b1
+group	Run
+item	shell	-1	7 % -3	Run in Terminal, simulated	Run in Terminal		
+query	5.5 % 2
+group	Answer
+item	calc	-1	1.5	5.5 % 2 =	Copy Result		
+group	Run
+item	shell	-1	5.5 % 2	Run in Terminal, simulated	Run in Terminal		
+query	1/3
+group	Answer
+item	calc	-1	0.333333333333	1/3 =	Copy Result		
+group	Run
+item	shell	-1	1/3	Run in Terminal, simulated	Run in Terminal		
+query	7/2
+group	Answer
+item	calc	-1	3.5	7/2 =	Copy Result		
+group	Run
+item	shell	-1	7/2	Run in Terminal, simulated	Run in Terminal		
+query	12
+group	Run
+item	shell	-1	12	Run in Terminal, simulated	Run in Terminal		
+query	1+
+group	Run
+item	shell	-1	1+	Run in Terminal, simulated	Run in Terminal		
+query	a*b
+group	Run
+item	shell	-1	a*b	Run in Terminal, simulated	Run in Terminal		
+query	3*4 files
+group	Run
+item	shell	-1	3*4 files	Run in Terminal, simulated	Run in Terminal		
+query	4 apples
+group	Run
+item	shell	-1	4 apples	Run in Terminal, simulated	Run in Terminal		
+query	(2
+group	Run
+item	shell	-1	(2	Run in Terminal, simulated	Run in Terminal		
+query	2)
+group	Run
+item	shell	-1	2)	Run in Terminal, simulated	Run in Terminal		
+query	0x
+group	Run
+item	shell	-1	0x	Run in Terminal, simulated	Run in Terminal		
+query	0b2
+group	Run
+item	shell	-1	0b2	Run in Terminal, simulated	Run in Terminal		
+query	1/0
+group	Run
+item	shell	-1	1/0	Run in Terminal, simulated	Run in Terminal		
+query	5 % 0
+group	Run
+item	shell	-1	5 % 0	Run in Terminal, simulated	Run in Terminal		
+query	>snap
+group	Commands
+item	cmd	0	Snap Window Left	System Settings	Run		
+item	cmd	2	Restore Window	System Settings	Run		
+query	> 
+group	Commands
+item	cmd	0	Snap Window Left	System Settings	Run		
+item	cmd	1	Maximize Window	System Settings	Run		
+item	cmd	2	Restore Window	System Settings	Run		
+item	cmd	3	Minimize Window	System Settings	Run		
+item	cmd	4	Close Window	System Settings	Run		
+item	cmd	5	Show Desktop	Minimize this workspace	Run		
+item	cmd	6	Theme: Dusk and Airy	Appearance	Run		
+item	cmd	7	Theme: Paper and Ink	Appearance	Run		
+item	cmd	8	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	9	Mode: Light	Appearance	Run		
+item	cmd	10	Mode: Auto	Appearance	Run		
+item	cmd	11	Workspace Overview	All workspaces and windows	Run		
+item	cmd	12	Switch Window	Super+Tab	Run		
+item	cmd	13	Empty Trash…	2 items	Run		
+item	cmd	14	Compare Themes	Appearance	Run		
+item	cmd	15	Rendering: GPU Tier	Appearance	Run		
+item	cmd	16	Window Buttons: Right	Appearance	Run		
+item	cmd	17	Animations: Off	Appearance	Run		
+item	cmd	18	Customize Panels	Menu bar and dock	Run		
+item	cmd	19	Keyboard Shortcuts	Help	Run		
+item	cmd	20	About FeatherOS	System	Run		
+item	cmd	21	Lock Screen	System	Run		
+item	cmd	22	Sleep	System	Run		
+item	cmd	23	Log Out…	Asks first	Run		
+item	cmd	24	Restart…	Asks first	Run		
+item	cmd	25	Shut Down…	Asks first	Run		
+query	>
+group	Commands
+item	cmd	0	Snap Window Left	System Settings	Run		
+item	cmd	1	Maximize Window	System Settings	Run		
+item	cmd	2	Restore Window	System Settings	Run		
+item	cmd	3	Minimize Window	System Settings	Run		
+item	cmd	4	Close Window	System Settings	Run		
+item	cmd	5	Show Desktop	Minimize this workspace	Run		
+item	cmd	6	Theme: Dusk and Airy	Appearance	Run		
+item	cmd	7	Theme: Paper and Ink	Appearance	Run		
+item	cmd	8	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	9	Mode: Light	Appearance	Run		
+item	cmd	10	Mode: Auto	Appearance	Run		
+item	cmd	11	Workspace Overview	All workspaces and windows	Run		
+item	cmd	12	Switch Window	Super+Tab	Run		
+item	cmd	13	Empty Trash…	2 items	Run		
+item	cmd	14	Compare Themes	Appearance	Run		
+item	cmd	15	Rendering: GPU Tier	Appearance	Run		
+item	cmd	16	Window Buttons: Right	Appearance	Run		
+item	cmd	17	Animations: Off	Appearance	Run		
+item	cmd	18	Customize Panels	Menu bar and dock	Run		
+item	cmd	19	Keyboard Shortcuts	Help	Run		
+item	cmd	20	About FeatherOS	System	Run		
+item	cmd	21	Lock Screen	System	Run		
+item	cmd	22	Sleep	System	Run		
+item	cmd	23	Log Out…	Asks first	Run		
+item	cmd	24	Restart…	Asks first	Run		
+item	cmd	25	Shut Down…	Asks first	Run		
+query	>  dark
+group	Commands
+item	cmd	9	Mode: Light	Appearance	Run		
+item	cmd	10	Mode: Auto	Appearance	Run		
+query	=2+2
+group	Answer
+item	calc	-1	4	2+2 =	Copy Result		hex 0x4|bin 0b100
+query	= 0xff
+group	Answer
+item	calc	-1	255	0xff =	Copy Result		hex 0xff|bin 0b11111111
+query	=1/0
+query	=
+query	=12
+group	Answer
+item	calc	-1	12	12 =	Copy Result		hex 0xc|bin 0b1100
+query	=7/2
+group	Answer
+item	calc	-1	3.5	7/2 =	Copy Result		
+query	$ls -la
+group	Run
+item	shell	-1	ls -la	Run in Terminal, simulated	Run in Terminal		
+query	$
+query	@term
+query	@
+group	Windows
+item	win	0	System Settings	Workspace 1	Switch to Window	Close Window	
+query	@files
+query	@zzz
+query	  >theme  
+group	Commands
+item	cmd	6	Theme: Dusk and Airy	Appearance	Run		
+item	cmd	7	Theme: Paper and Ink	Appearance	Run		
+item	cmd	8	Theme: Ember and Terracotta	Appearance	Run		
+item	cmd	14	Compare Themes	Appearance	Run		
+query	>zzzz
+query	nothing at all
+group	Run
+item	shell	-1	nothing at all	Run in Terminal, simulated	Run in Terminal		
+query	xx
+group	Run
+item	shell	-1	xx	Run in Terminal, simulated	Run in Terminal		
+end

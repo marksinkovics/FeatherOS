@@ -2,6 +2,7 @@
 
 #include "user/desktop/compositor/decoration.h"
 #include "user/desktop/compositor/scene_file.h"
+#include "user/desktop/wire/messages.h"
 #include "user/graphics/canvas.h"
 #include "user/graphics/nine_slice.h"
 #include "user/graphics/surface.h"
@@ -1349,4 +1350,70 @@ TEST_CASE("zone and part names round-trip", "[decoration]")
     CHECK_FALSE(Desktop::ParsePart("Close", &part));
     CHECK(std::string(Desktop::ZoneName(static_cast<Wm::Zone>(99))) == "none");
     CHECK(std::string(Desktop::PartName(static_cast<Wm::Part>(99))) == "none");
+}
+
+TEST_CASE("a scene file lists the shell's layers and refuses the ones it cannot read",
+          "[decoration]")
+{
+    Desktop::SceneFile file;
+    Desktop::SceneLayer bar;
+    bar.id = 4;
+    bar.kind = Desktop::Wire::LayerBar;
+    bar.buffer = {0, 0, 1024, 28};
+    bar.box = {0, 0, 1024, 28};
+    bar.exclusive = 28;
+    file.layers.push_back(bar);
+    Desktop::SceneLayer modal;
+    modal.id = 9;
+    modal.kind = Desktop::Wire::LayerModal;
+    modal.buffer = {300, 200, 424, 368};
+    modal.box = {312, 212, 400, 344};
+    modal.flags = Desktop::Wire::LayerDismissable | Desktop::Wire::LayerScrim |
+                  Desktop::Wire::LayerHidesInViews | Desktop::Wire::LayerNoInput;
+    modal.scrim = 0x66000000;
+    modal.keyboard = 2;
+    file.layers.push_back(modal);
+
+    const std::string text = Desktop::FormatSceneFile(file);
+    CHECK(text.find("layer 4 bar 0,0,1024,28 0,0,1024,28 exclusive=28\n") != std::string::npos);
+    CHECK(text.find("layer 9 modal 300,200,424,368 312,212,400,344 "
+                    "dismissable,noinput,hides,scrim=66000000,keyboard=2\n") != std::string::npos);
+    Desktop::SceneFile parsed;
+    std::string error;
+    REQUIRE(Desktop::ParseSceneFile(text, &parsed, &error));
+    CHECK(Desktop::FormatSceneFile(parsed) == text);
+    REQUIRE(parsed.layers.size() == 2);
+    CHECK(parsed.layers[0].exclusive == 28);
+    CHECK(parsed.layers[1].scrim == 0x66000000U);
+    CHECK(parsed.layers[1].box.width == 400);
+    CHECK((parsed.layers[1].flags & Desktop::Wire::LayerScrim) != 0);
+
+    const char* const bad[] = {
+        "layer",
+        "layer 1 bar 0,0,10,10 0,0,10,10",
+        "layer 0 bar 0,0,10,10 0,0,10,10 -",
+        "layer 1 floor 0,0,10,10 0,0,10,10 -",
+        "layer 1 bar 0,0,10 0,0,10,10 -",
+        "layer 1 bar 0,0,10,10 0,0,10,-1 -",
+        "layer 1 bar 0,0,10,10 0,0,10,10 sideways",
+        "layer 1 bar 0,0,10,10 0,0,10,10 scrim=1234567",
+        "layer 1 bar 0,0,10,10 0,0,10,10 scrim=1234567g",
+        "layer 1 bar 0,0,10,10 0,0,10,10 keyboard=3",
+        "layer 1 bar 0,0,10,10 0,0,10,10 exclusive=257",
+        "layer 1 bar 0,0,10,10 0,0,10,10 -\nlayer 1 dock 0,0,10,10 0,0,10,10 -",
+    };
+    for (const char* line : bad)
+    {
+        Desktop::SceneFile untouched = parsed;
+        INFO(line);
+        CHECK_FALSE(Desktop::ParseSceneFile(line, &untouched, &error));
+        CHECK(untouched.layers.size() == parsed.layers.size());
+    }
+    std::string many;
+    for (int i = 1; i <= 17; ++i)
+    {
+        many += "layer " + std::to_string(i) + " dock 0,0,10,10 0,0,10,10 -\n";
+    }
+    CHECK_FALSE(Desktop::ParseSceneFile(many, &file, &error));
+    CHECK(error == "line 17: too many layers");
 }

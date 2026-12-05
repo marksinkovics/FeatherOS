@@ -19,6 +19,7 @@
 #include "user/ui/tokens.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
@@ -330,7 +331,7 @@ struct Rig final : DeskLog
 
     void Connect(ClientId client, const char* app = "settings")
     {
-        REQUIRE(server.Accept(client, now));
+        REQUIRE(server.Accept(client, 1000 + client, now));
         W::Hello hello = {};
         hello.magic = W::Magic;
         hello.version = W::Version;
@@ -10079,6 +10080,425 @@ TEST_CASE("during a client's press the shape stays its own wherever the pointer 
     CHECK(busy.desk.Pointer() == UI::PointerId::Text);
 }
 
+// ----------------------------------------------------------------------------------------------
+// T7, M42 A1d1: the shell's layers under the desk: the zones they reserve are the work area (I9),
+// a press on them leaves the windows' focus alone, and the scene file lists them.
+
+namespace
+{
+
+namespace S = FeatherOS::Desktop::Session;
+
+constexpr uint32_t ShellClient = 5;
+
+W::SetLayer Placed(uint32_t kind, uint32_t edges, std::array<int32_t, 4> margin = {0, 0, 0, 0},
+                   std::array<int32_t, 4> inset = {0, 0, 0, 0}, uint32_t exclusive = 0,
+                   uint32_t flags = 0)
+{
+    W::SetLayer layer = {};
+    layer.layer = kind;
+    layer.edges = edges;
+    for (size_t side = 0; side < 4; ++side)
+    {
+        layer.margin[side] = margin[side];
+        layer.inset[side] = inset[side];
+    }
+    layer.exclusive = exclusive;
+    layer.flags = flags;
+    return layer;
+}
+
+void MakeShell(Rig& rig, ClientId client = ShellClient)
+{
+    S::Grant grant = {};
+    grant.process_low = static_cast<uint32_t>(1000 + client);
+    grant.roles = S::RoleShell;
+    std::strncpy(grant.app_id, "shell", sizeof(grant.app_id) - 1);
+    REQUIRE(rig.server.GrantRole(grant));
+    rig.Connect(client, "shell");
+}
+
+void OpenLayer(Rig& rig, ClientId client, uint32_t number, uint32_t width, uint32_t height,
+               const W::SetLayer& placement)
+{
+    rig.CreateSurface(client, number, W::RoleLayer);
+    rig.Req(client, number, placement);
+    const uint32_t buffer = 200 + number;
+    rig.CreateBuffer(client, buffer, width, height, W::FormatPremultipliedArgb);
+    rig.Attach(client, number, buffer);
+    rig.Commit(client, number, 0);
+}
+
+Wm::Rectangle WantedOf(Rig& rig, SurfaceId window)
+{
+    Wm::Rectangle frame{0, 0, 0, 0};
+    REQUIRE(rig.desk.WantedFrameOf(window, &frame));
+    return frame;
+}
+
+// The time passes for the server too: its grace runs on its own clock.
+void Elapse(Rig& rig, int64_t milliseconds)
+{
+    rig.now += milliseconds;
+    rig.server.Tick(rig.now);
+    rig.Settle();
+}
+
+constexpr uint32_t EdgeTop = W::EdgeTop;
+constexpr uint32_t EdgeLeft = W::EdgeLeft;
+constexpr uint32_t EdgeRight = W::EdgeRight;
+constexpr uint32_t EdgeBottom = W::EdgeBottom;
+
+} // namespace
+
+TEST_CASE("desk T7: the zones the layers reserve are the work area the windows maximize into",
+          "[desk][layers]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 200, 150);
+    const SurfaceId window = rig.Id(A, 1);
+    SuperTap(rig, KeyUp);
+    CHECK(WantedOf(rig, window) == Wm::Rectangle{0, 0, 800, 600});
+
+    MakeShell(rig);
+    OpenLayer(rig, ShellClient, 1, 800, 28, Placed(W::LayerBar, EdgeTop | EdgeLeft | EdgeRight, {}, {}, 28));
+    CHECK(rig.desk.GetManager().GetArea() == Wm::Rectangle{0, 28, 800, 572});
+    CHECK(WantedOf(rig, window) == Wm::Rectangle{0, 28, 800, 572});
+    OpenLayer(rig, ShellClient, 2, 400, 62, Placed(W::LayerDock, EdgeBottom, {}, {}, 62));
+    CHECK(rig.desk.GetManager().GetArea() == Wm::Rectangle{0, 28, 800, 510});
+    CHECK(WantedOf(rig, window) == Wm::Rectangle{0, 28, 800, 510});
+    // A side dock too: left 82.
+    OpenLayer(rig, ShellClient, 3, 82, 300, Placed(W::LayerDesktop, EdgeLeft, {}, {}, 82));
+    CHECK(rig.desk.GetManager().GetArea() == Wm::Rectangle{82, 28, 718, 510});
+
+    // Taken away one by one, the area is given back, and the window follows it.
+    rig.Bare(ShellClient, W::Opcode::DestroySurface, 3);
+    CHECK(rig.desk.GetManager().GetArea() == Wm::Rectangle{0, 28, 800, 510});
+    rig.Req(ShellClient, 2, W::Attach{0});
+    rig.Commit(ShellClient, 2, 0);
+    CHECK(rig.desk.GetManager().GetArea() == Wm::Rectangle{0, 28, 800, 572});
+    rig.Bare(ShellClient, W::Opcode::DestroySurface, 1);
+    CHECK(rig.desk.GetManager().GetArea() == Wm::Rectangle{0, 0, 800, 600});
+    CHECK(WantedOf(rig, window) == Wm::Rectangle{0, 0, 800, 600});
+    CHECK(rig.CleanPicture());
+}
+
+TEST_CASE("desk T7: the zones a shell asks for and the command line's are merged by the larger "
+          "on each side, and cut to the minimum area (I9)",
+          "[desk][layers]")
+{
+    Rig rig;
+    rig.desk.SetReserved(Wm::Reserved{0, 0, 0, 100});
+    rig.Settle();
+    CHECK(rig.desk.GetManager().GetArea() == Wm::Rectangle{100, 0, 700, 600});
+    MakeShell(rig);
+    OpenLayer(rig, ShellClient, 1, 800, 28, Placed(W::LayerBar, EdgeTop | EdgeLeft | EdgeRight, {}, {}, 28));
+    CHECK(rig.desk.GetManager().GetArea() == Wm::Rectangle{100, 28, 700, 572});
+    // The same side asked by both is not added.
+    rig.desk.SetReserved(Wm::Reserved{20, 0, 0, 100});
+    rig.Settle();
+    CHECK(rig.desk.GetManager().GetArea() == Wm::Rectangle{100, 28, 700, 572});
+    rig.desk.SetReserved(Wm::Reserved{40, 0, 0, 0});
+    rig.Settle();
+    CHECK(rig.desk.GetManager().GetArea() == Wm::Rectangle{0, 40, 800, 560});
+    rig.desk.SetReserved(Wm::Reserved{});
+    rig.Settle();
+
+    // Whatever the layers ask for, the minimum area stays.
+    OpenLayer(rig, ShellClient, 2, 800, 256, Placed(W::LayerBar, EdgeTop | EdgeLeft | EdgeRight, {}, {}, 256));
+    OpenLayer(rig, ShellClient, 3, 800, 256, Placed(W::LayerDesktop, EdgeTop | EdgeLeft | EdgeRight, {}, {}, 256));
+    OpenLayer(rig, ShellClient, 4, 800, 256, Placed(W::LayerDock, EdgeBottom, {}, {}, 256));
+    OpenLayer(rig, ShellClient, 5, 256, 600, Placed(W::LayerNotice, EdgeLeft, {}, {}, 256));
+    OpenLayer(rig, ShellClient, 6, 256, 600, Placed(W::LayerNotice, EdgeRight, {}, {}, 256));
+    OpenLayer(rig, ShellClient, 7, 256, 600, Placed(W::LayerNotice, EdgeRight, {}, {}, 256));
+    const Wm::Rectangle area = rig.desk.GetManager().GetArea();
+    CHECK(area.width == Wm::MinimumAreaWidth);
+    CHECK(area.height == Wm::MinimumAreaHeight);
+    CHECK(rig.desk.GetManager().GetOutput().width == 800);
+    // The scene file says what is applied.
+    SceneFile file;
+    rig.desk.Describe(&file);
+    CHECK(file.reserve == Wm::ClampReserved({800, 600}, rig.server.LayerReserved()));
+}
+
+TEST_CASE("desk T7: a shell that ended leaves its zones for 5 s, then the windows move", "[desk][layers]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 200, 150);
+    const SurfaceId window = rig.Id(A, 1);
+    SuperTap(rig, KeyUp);
+    MakeShell(rig);
+    OpenLayer(rig, ShellClient, 1, 800, 28, Placed(W::LayerBar, EdgeTop | EdgeLeft | EdgeRight, {}, {}, 28));
+    OpenLayer(rig, ShellClient, 2, 400, 62, Placed(W::LayerDock, EdgeBottom, {}, {}, 62));
+    const Wm::Rectangle area = rig.desk.GetManager().GetArea();
+    REQUIRE(area == Wm::Rectangle{0, 28, 800, 510});
+    const Wm::Rectangle before = WantedOf(rig, window);
+
+    rig.server.ClientGone(ShellClient);
+    rig.Settle();
+    CHECK(rig.desk.GetManager().GetArea() == area);
+    CHECK(WantedOf(rig, window) == before);
+    Elapse(rig, LayerGraceMs - 1);
+    CHECK(rig.desk.GetManager().GetArea() == area);
+    CHECK(WantedOf(rig, window) == before);
+    Elapse(rig, 1);
+    CHECK(rig.desk.GetManager().GetArea() == Wm::Rectangle{0, 0, 800, 600});
+    CHECK(WantedOf(rig, window) == Wm::Rectangle{0, 0, 800, 600});
+
+    SECTION("a shell that comes back in time takes the grace over, and the windows stay put")
+    {
+        Rig again;
+        again.Connect(A);
+        again.Window(A, 1, 1, 200, 150);
+        SuperTap(again, KeyUp);
+        MakeShell(again);
+        OpenLayer(again, ShellClient, 1, 800, 28,
+                  Placed(W::LayerBar, EdgeTop | EdgeLeft | EdgeRight, {}, {}, 28));
+        again.server.ClientGone(ShellClient);
+        again.Settle();
+        Elapse(again, 2000);
+        const Wm::Rectangle kept = WantedOf(again, again.Id(A, 1));
+        // The restarted shell is another connection of the process that holds the role.
+        REQUIRE(again.server.Accept(6, 1000 + ShellClient, again.now));
+        W::Hello hello = {};
+        hello.magic = W::Magic;
+        hello.version = W::Version;
+        W::CopyString(hello.app_id, W::AppIdLength, "shell");
+        again.Req(6, 0, hello);
+        again.New(6);
+        CHECK(again.desk.GetManager().GetArea() == Wm::Rectangle{0, 28, 800, 572});
+        OpenLayer(again, 6, 1, 800, 28, Placed(W::LayerBar, EdgeTop | EdgeLeft | EdgeRight, {}, {}, 28));
+        // The new bar's zone is the same as the old one's: nothing moved.
+        CHECK(again.desk.GetManager().GetArea() == Wm::Rectangle{0, 28, 800, 572});
+        CHECK(WantedOf(again, again.Id(A, 1)) == kept);
+        Elapse(again, 10000);
+        CHECK(again.desk.GetManager().GetArea() == Wm::Rectangle{0, 28, 800, 572});
+    }
+}
+
+TEST_CASE("desk T7: a change of the zones ends the transitions and asks the windows for their new "
+          "size",
+          "[desk][layers]")
+{
+    Rig rig;
+    rig.desk.SetTransitions(Desk::TransitionClose);
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 200, 150);
+    rig.Connect(B);
+    rig.Window(B, 1, 1, 200, 150);
+    MakeShell(rig);
+    // A window goes: its snapshot fades, and a bar that maps ends the fade as an output change does.
+    Unmap(rig, B, 1, 1);
+    REQUIRE(rig.desk.Animating());
+    OpenLayer(rig, ShellClient, 1, 800, 28, Placed(W::LayerBar, EdgeTop | EdgeLeft | EdgeRight, {}, {}, 28));
+    CHECK(Still(rig));
+
+    SECTION("a window in a zone is asked for the size of the new area")
+    {
+        const SurfaceId window = rig.Id(A, 1);
+        SuperTap(rig, KeyUp);
+        const std::vector<Cfg> first = Requests(rig.New(A));
+        REQUIRE_FALSE(first.empty());
+        Answer(rig, A, 1, first.back().width, first.back().height, first.back().serial);
+        rig.New(A);
+        OpenLayer(rig, ShellClient, 2, 400, 62, Placed(W::LayerDock, EdgeBottom, {}, {}, 62));
+        const std::vector<Cfg> after = Requests(rig.New(A));
+        REQUIRE_FALSE(after.empty());
+        // The area is 800x510: the content is the frame less 2 and 34.
+        CHECK(static_cast<int32_t>(after.back().width) == 798);
+        CHECK(static_cast<int32_t>(after.back().height) == 510 - 34);
+        Answer(rig, A, 1, after.back().width, after.back().height, after.back().serial);
+        CHECK(rig.Frame(window) == Wm::Rectangle{0, 28, 800, 510});
+        CHECK(rig.CleanPicture());
+    }
+}
+
+TEST_CASE("desk T7: a press on a layer does not move the focus, and only the box takes it",
+          "[desk][layers]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 400, 300);
+    const SurfaceId window = rig.Id(A, 1);
+    MakeShell(rig);
+    OpenLayer(rig, ShellClient, 1, 800, 28, Placed(W::LayerBar, EdgeTop | EdgeLeft | EdgeRight, {}, {}, 28));
+    // A dock centred at the bottom, with a 10 px shadow round a 300x60 box.
+    OpenLayer(rig, ShellClient, 2, 320, 80,
+              Placed(W::LayerDock, EdgeBottom, {0, 0, 0, 12}, {10, 10, 10, 10}, 72));
+    rig.New(A);
+    rig.New(ShellClient);
+    REQUIRE(rig.seat.Focus() == window);
+
+    // The pointer over the bar: the shell is told, and the window is not.
+    rig.MoveIntoContent(window, 5, 5);
+    rig.New(A);
+    rig.New(ShellClient);
+    rig.MoveTo(300, 10);
+    const Msgs entered = rig.New(ShellClient);
+    CHECK(Count(entered, W::Opcode::PointerEnter, 1) == 1);
+    CHECK(Count(rig.New(A), W::Opcode::PointerEnter) == 0);
+    rig.Press();
+    Msgs shell = rig.New(ShellClient);
+    CHECK(Count(shell, W::Opcode::PointerButton, 1) == 1);
+    // The window keeps the keyboard: no KeyLeave, no Focus change in the policy.
+    CHECK(rig.seat.Focus() == window);
+    CHECK(rig.desk.GetManager().Focused() == window);
+    CHECK(Count(rig.New(A), W::Opcode::KeyLeave) == 0);
+    rig.Release();
+    rig.New(ShellClient);
+
+    // The shadow of the dock is not the dock: the point over it belongs to what is below.
+    const int32_t dock_top = 600 - 12 - 60;
+    rig.MoveTo(400, dock_top - 5);
+    CHECK(Count(rig.New(ShellClient), W::Opcode::PointerEnter, 2) == 0);
+    rig.MoveTo(400, dock_top + 5);
+    CHECK(Count(rig.New(ShellClient), W::Opcode::PointerEnter, 2) == 1);
+
+    SECTION("the desktop's layer is under the windows")
+    {
+        Rig second;
+        second.Connect(A);
+        second.Window(A, 1, 1, 400, 300);
+        MakeShell(second);
+        OpenLayer(second, ShellClient, 1, 800, 600,
+                  Placed(W::LayerDesktop, EdgeLeft | EdgeTop | EdgeRight | EdgeBottom));
+        second.New(A);
+        second.New(ShellClient);
+        const SurfaceId window2 = second.Id(A, 1);
+        second.MoveIntoContent(window2, 10, 10);
+        CHECK(Count(second.New(A), W::Opcode::PointerEnter) == 1);
+        CHECK(Count(second.New(ShellClient), W::Opcode::PointerEnter) == 0);
+        second.MoveTo(790, 590);
+        CHECK(Count(second.New(ShellClient), W::Opcode::PointerEnter, 1) == 1);
+        second.Press();
+        CHECK(Count(second.New(ShellClient), W::Opcode::PointerButton, 1) == 1);
+        // A press on the desktop's layer leaves the window focused, as a press on the desktop did.
+        CHECK(second.seat.Focus() == window2);
+        second.Release();
+    }
+}
+
+TEST_CASE("desk T7: the scene file lists the layers, and what a layer leaves is not left in it",
+          "[desk][layers]")
+{
+    Rig rig;
+    MakeShell(rig);
+    SceneFile file;
+    rig.desk.Describe(&file);
+    CHECK(file.layers.empty());
+    OpenLayer(rig, ShellClient, 1, 800, 28, Placed(W::LayerBar, EdgeTop | EdgeLeft | EdgeRight, {}, {}, 28));
+    OpenLayer(rig, ShellClient, 2, 320, 80,
+              Placed(W::LayerDock, EdgeBottom, {0, 0, 0, 12}, {10, 10, 10, 10}, 72));
+    rig.desk.Describe(&file);
+    REQUIRE(file.layers.size() == 2);
+    CHECK(file.layers[0].kind == W::LayerBar);
+    CHECK(file.layers[0].box == Wm::Rectangle{0, 0, 800, 28});
+    CHECK(file.layers[0].exclusive == 28);
+    CHECK(file.layers[1].kind == W::LayerDock);
+    CHECK(file.layers[1].buffer == Wm::Rectangle{240, 518, 320, 80});
+    CHECK(file.layers[1].box == Wm::Rectangle{250, 528, 300, 60});
+    CHECK(file.reserve == Wm::Reserved{28, 0, 72, 0});
+    const std::string text = FormatSceneFile(file);
+    CHECK(text.find("layer 1 bar 0,0,800,28 0,0,800,28 exclusive=28\n") != std::string::npos);
+    CHECK(text.find("reserve 28,0,72,0\n") != std::string::npos);
+    SceneFile parsed;
+    std::string error;
+    REQUIRE(ParseSceneFile(text, &parsed, &error));
+    CHECK(FormatSceneFile(parsed) == text);
+    rig.Bare(ShellClient, W::Opcode::DestroySurface, 1);
+    rig.desk.Describe(&file);
+    CHECK(file.layers.size() == 1);
+}
+
+TEST_CASE("desk T7: a change of the zones cancels a title drag, a handle resize and a preview as an "
+          "output change does",
+          "[desk][layers]")
+{
+    const auto bar = [](Rig& rig)
+    {
+        MakeShell(rig);
+        OpenLayer(rig, ShellClient, 1, 800, 28,
+                  Placed(W::LayerBar, EdgeTop | EdgeLeft | EdgeRight, {}, {}, 28));
+    };
+    SECTION("a title drag")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 200, 150);
+        const SurfaceId window = rig.Id(A, 1);
+        PressTitle(rig, window);
+        rig.MoveTo(rig.seat.X() + 300, rig.seat.Y() + 200);
+        REQUIRE(rig.desk.Grabbing());
+        bar(rig);
+        CHECK(rig.desk.GetManager().GetArea() == Wm::Rectangle{0, 28, 800, 572});
+        CHECK_FALSE(rig.desk.Grabbing());
+        CHECK(rig.spy.grab_ends == 1);
+        CHECK(InfoOf(rig, window).zone == Wm::Zone::None);
+        CHECK(InArea(rig.Frame(window), rig.desk.GetManager().GetArea()));
+        const Wm::Rectangle frame = rig.Frame(window);
+        rig.MoveTo(10, 10);
+        rig.Release();
+        CHECK(rig.Frame(window) == frame);
+        CHECK(rig.spy.grab_ends == 1);
+        CHECK(rig.CleanPicture());
+    }
+    SECTION("a handle resize")
+    {
+        ResizeDesk d;
+        PressHandle(d, d.window, Wm::Part::SouthEast);
+        const auto at = HandleAt(d.rig.Frame(d.window), Wm::Part::SouthEast);
+        d.rig.MoveTo(at.first + 20, at.second + 20);
+        REQUIRE(d.rig.desk.Grabbing());
+        bar(d.rig);
+        CHECK_FALSE(d.rig.desk.Grabbing());
+        CHECK(d.rig.spy.grab_ends == 1);
+        CHECK(InArea(d.rig.Frame(d.window), d.rig.desk.GetManager().GetArea()));
+        const Wm::Rectangle frame = d.rig.Frame(d.window);
+        d.rig.MoveTo(at.first + 60, at.second + 60);
+        d.rig.Release();
+        CHECK(d.rig.Frame(d.window) == frame);
+        CHECK(d.rig.spy.grab_ends == 1);
+        CHECK(d.rig.CleanPicture());
+    }
+    SECTION("a preview that is showing")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 200, 150);
+        const SurfaceId window = rig.Id(A, 1);
+        PressTitle(rig, window);
+        rig.MoveTo(795, 5);
+        REQUIRE(rig.desk.PreviewZone() == Wm::Zone::TopRight);
+        bar(rig);
+        CHECK(rig.desk.PreviewZone() == Wm::Zone::None);
+        CHECK_FALSE(PreviewShown(rig));
+        CHECK_FALSE(rig.desk.Grabbing());
+        rig.Release();
+        CHECK(InfoOf(rig, window).zone == Wm::Zone::None);
+        CHECK(InArea(rig.Frame(window), rig.desk.GetManager().GetArea()));
+        CHECK(rig.spy.grab_ends == 1);
+    }
+    SECTION("a zone change by the shell's end after the grace cancels the same")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 200, 150);
+        const SurfaceId window = rig.Id(A, 1);
+        bar(rig);
+        rig.server.ClientGone(ShellClient);
+        rig.Settle();
+        PressTitle(rig, window);
+        rig.MoveTo(rig.seat.X() + 100, rig.seat.Y() + 100);
+        REQUIRE(rig.desk.Grabbing());
+        Elapse(rig, LayerGraceMs);
+        CHECK(rig.desk.GetManager().GetArea() == Wm::Rectangle{0, 0, 800, 600});
+        CHECK_FALSE(rig.desk.Grabbing());
+        CHECK(rig.spy.grab_ends == 1);
+    }
+}
+
 TEST_CASE("the activity names what the user is doing and is None once it ends (design 8)",
           "[desk][stats]")
 {
@@ -10164,4 +10584,1739 @@ TEST_CASE("an answered size request is recorded from when its size was first wan
     CHECK(d.rig.desk.ResizeAnswerCount() == 0);
     d.rig.desk.RecordResizeAnswers(false);
     d.rig.Release();
+}
+
+// ----------------------------------------------------------------------------------------------
+// T7, M42 A1d2: the keyboard owner (I8), modal layers, popovers, popups of layers, window keys under
+// a layer, the always-taken key and the watchdog (I7).
+
+namespace
+{
+
+constexpr uint16_t Key2 = 3;
+
+std::vector<uint32_t> Objects(const Msgs& messages, W::Opcode opcode)
+{
+    std::vector<uint32_t> objects;
+    for (const W::Message& message : messages)
+    {
+        if (message.opcode == opcode)
+        {
+            objects.push_back(message.object);
+        }
+    }
+    return objects;
+}
+
+W::SetLayer Kbd(W::SetLayer layer, uint32_t keyboard, uint32_t flags = 0)
+{
+    layer.keyboard = keyboard;
+    layer.flags |= flags;
+    return layer;
+}
+
+constexpr uint32_t OnDemand = W::KeyboardOnDemand;
+constexpr uint32_t WhileMapped = W::KeyboardWhileMapped;
+constexpr uint32_t Dismissable = W::LayerDismissable;
+
+// A bar at the top that can take the keyboard, a 200x100 modal layer in the middle (300,250 to
+// 500,350), a popover and a dock without the keyboard.
+struct KeyRig
+{
+    Rig rig;
+    SurfaceId window = 0;
+
+    KeyRig()
+    {
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 300, 200);
+        window = rig.Id(A, 1);
+        MakeShell(rig);
+        OpenLayer(rig, ShellClient, 1, 800, 28,
+                  Kbd(Placed(W::LayerBar, EdgeTop | EdgeLeft | EdgeRight, {}, {}, 28), OnDemand));
+        OpenLayer(rig, ShellClient, 2, 320, 80,
+                  Kbd(Placed(W::LayerDock, EdgeBottom, {0, 0, 0, 12}, {10, 10, 10, 10}, 72), 0));
+        Drain();
+    }
+
+    void Drain()
+    {
+        rig.New(A);
+        rig.New(ShellClient);
+    }
+
+    SurfaceId Shell(uint32_t number)
+    {
+        return rig.Id(ShellClient, number);
+    }
+
+    void Modal(uint32_t number, uint32_t flags)
+    {
+        OpenLayer(rig, ShellClient, number, 200, 100, Kbd(Placed(W::LayerModal, 0), WhileMapped, flags));
+    }
+
+    void Popover(uint32_t number, uint32_t keyboard, uint32_t flags)
+    {
+        OpenLayer(rig, ShellClient, number, 100, 60,
+                  Kbd(Placed(W::LayerPopover, EdgeTop | EdgeLeft, {20, 40, 0, 0}), keyboard, flags));
+    }
+
+    void LayerPopup(uint32_t number, uint32_t parent, uint32_t role = W::RolePopup)
+    {
+        rig.CreateSurface(ShellClient, number, role);
+        W::PlacePopup place = {};
+        place.parent = parent;
+        place.anchor_width = 10;
+        place.anchor_height = 10;
+        place.side = W::SideBelow;
+        rig.Req(ShellClient, number, place);
+        rig.CreateBuffer(ShellClient, 300 + number, 40, 30, W::FormatPremultipliedArgb);
+        rig.Attach(ShellClient, number, 300 + number);
+        rig.Commit(ShellClient, number, 0);
+    }
+
+    void Focus(uint32_t number = 1)
+    {
+        rig.Req(ShellClient, number, W::ShellFocus{1});
+    }
+
+    // What the pointer must be at for a press on the window's content, the bar, the desktop.
+    void PressOnWindow()
+    {
+        rig.MoveIntoContent(window, 150, 100);
+        rig.Press();
+        rig.Release();
+    }
+
+    void PressAt(int32_t x, int32_t y)
+    {
+        rig.MoveTo(x, y);
+        rig.Press();
+        rig.Release();
+    }
+
+    // The keys each client heard, then both lists emptied.
+    std::vector<uint32_t> KeysOf(ClientId client)
+    {
+        return KeyCodes(rig.New(client));
+    }
+};
+
+constexpr int32_t InModalX = 400;
+constexpr int32_t InModalY = 300;
+constexpr int32_t OutsideModalX = 700;
+constexpr int32_t OutsideModalY = 400;
+
+} // namespace
+
+TEST_CASE("desk T7: ShellFocus gives a layer the keyboard; the window keeps its look and its place",
+          "[desk][layers][keyboard]")
+{
+    KeyRig k;
+    Rig& rig = k.rig;
+    REQUIRE(rig.seat.Focus() == k.window);
+    CHECK(rig.desk.KeyboardOwner() == k.window);
+
+    k.Focus();
+    CHECK(rig.desk.KeyboardOwner() == k.Shell(1));
+    CHECK(rig.seat.Focus() == k.Shell(1));
+    CHECK(rig.desk.GetManager().Focused() == k.window);
+    CHECK(Count(rig.New(A), W::Opcode::KeyLeave, 1) == 1);
+    CHECK(Count(rig.New(ShellClient), W::Opcode::KeyEnter, 1) == 1);
+    rig.Tap(KeyA, 0);
+    CHECK(k.KeysOf(ShellClient) == std::vector<uint32_t>{KeyA, KeyA});
+    CHECK(k.KeysOf(A).empty());
+
+    SECTION("ShellFocus 0 gives it back, with a KeyEnter for the window")
+    {
+        rig.Req(ShellClient, 1, W::ShellFocus{0});
+        CHECK(rig.seat.Focus() == k.window);
+        CHECK(Count(rig.New(A), W::Opcode::KeyEnter, 1) == 1);
+        CHECK(Count(rig.New(ShellClient), W::Opcode::KeyLeave, 1) == 1);
+    }
+    SECTION("a press on the window returns it, and the press is the window's")
+    {
+        k.PressOnWindow();
+        CHECK(rig.desk.KeyboardOwner() == k.window);
+        CHECK(rig.seat.Focus() == k.window);
+        CHECK(Count(rig.New(A), W::Opcode::PointerButton, 1) == 2);
+    }
+    SECTION("a press on the layer itself keeps it; one on another layer returns it")
+    {
+        k.PressAt(300, 10);
+        CHECK(rig.seat.Focus() == k.Shell(1));
+        k.PressAt(400, 600 - 12 - 30);
+        CHECK(rig.seat.Focus() == k.window);
+    }
+    SECTION("the layer unmapped or destroyed gives it back")
+    {
+        rig.Bare(ShellClient, W::Opcode::DestroySurface, 1);
+        CHECK(rig.seat.Focus() == k.window);
+        CHECK(rig.desk.KeyboardOwner() == k.window);
+    }
+    SECTION("a view and Hidden return it")
+    {
+        rig.SuperDown();
+        rig.Tap(KeyTab, ModSuper);
+        CHECK(rig.desk.SwitcherOpen());
+        rig.SuperUp();
+        CHECK_FALSE(rig.desk.SwitcherOpen());
+        CHECK(rig.seat.Focus() == k.window);
+        k.Focus();
+        REQUIRE(rig.seat.Focus() == k.Shell(1));
+        rig.desk.Hidden();
+        rig.Settle();
+        CHECK(rig.seat.Focus() == k.window);
+    }
+    SECTION("a layer with no keyboard on demand cannot be given it")
+    {
+        rig.Req(ShellClient, 2, W::ShellFocus{1});
+        CHECK_FALSE(rig.server.HasClient(ShellClient));
+        CHECK(rig.seat.Focus() == k.window);
+    }
+}
+
+TEST_CASE("desk T7: an open popup of a layer makes the layer the keyboard owner (I8)",
+          "[desk][layers][keyboard]")
+{
+    KeyRig k;
+    Rig& rig = k.rig;
+    REQUIRE(rig.seat.Focus() == k.window);
+    k.LayerPopup(3, 1);
+    REQUIRE(rig.server.IsMapped(rig.Id(ShellClient, 3)));
+    CHECK(rig.desk.KeyboardOwner() == k.Shell(1));
+    CHECK(rig.seat.Focus() == k.Shell(1));
+    CHECK(rig.desk.GetManager().Focused() == k.window);
+    rig.New(A);
+    rig.New(ShellClient);
+    rig.Tap(KeyA, 0);
+    CHECK(k.KeysOf(ShellClient) == std::vector<uint32_t>{KeyA, KeyA});
+    CHECK(k.KeysOf(A).empty());
+
+    SECTION("the popup ending gives the keyboard back to the window")
+    {
+        rig.Bare(ShellClient, W::Opcode::DestroySurface, 3);
+        CHECK(rig.seat.Focus() == k.window);
+        CHECK(Count(rig.New(A), W::Opcode::KeyEnter, 1) == 1);
+    }
+    SECTION("a layer's popup that ends does not take the shell focus with it")
+    {
+        k.Focus();
+        rig.Bare(ShellClient, W::Opcode::DestroySurface, 3);
+        CHECK(rig.seat.Focus() == k.Shell(1));
+    }
+    SECTION("a popup of a layer with no keyboard ends")
+    {
+        k.LayerPopup(4, 2);
+        CHECK(rig.server.PopupEnded(rig.Id(ShellClient, 4)));
+        CHECK(rig.desk.KeyboardOwner() == k.Shell(1));
+    }
+    SECTION("a press on the window ends the popup and the window has the keyboard again")
+    {
+        k.PressOnWindow();
+        CHECK(rig.server.PopupEnded(rig.Id(ShellClient, 3)));
+        CHECK(rig.seat.Focus() == k.window);
+    }
+    SECTION("a press on the popup is the shell's own")
+    {
+        int32_t x = 0;
+        int32_t y = 0;
+        REQUIRE(rig.server.SurfaceOrigin(rig.Id(ShellClient, 3), &x, &y));
+        k.PressAt(x + 5, y + 5);
+        CHECK(rig.server.IsMapped(rig.Id(ShellClient, 3)));
+        CHECK(Count(rig.New(ShellClient), W::Opcode::PointerButton, 3) == 2);
+    }
+    SECTION("a view opening ends it, and a grab keeps a new one from opening")
+    {
+        rig.SuperDown();
+        rig.Tap(KeyTab, ModSuper);
+        CHECK(rig.server.PopupEnded(rig.Id(ShellClient, 3)));
+        rig.SuperUp();
+        const Wm::Rectangle frame = rig.Frame(k.window);
+        const auto title = rig.InTitle(k.window);
+        rig.MoveTo(title.first, title.second);
+        rig.Press();
+        REQUIRE(rig.desk.Grabbing());
+        k.LayerPopup(5, 1);
+        CHECK(rig.server.PopupEnded(rig.Id(ShellClient, 5)));
+        rig.Release();
+        (void)frame;
+        k.LayerPopup(6, 1);
+        CHECK(rig.server.IsMapped(rig.Id(ShellClient, 6)));
+    }
+}
+
+TEST_CASE("desk T7: a modal layer takes the keyboard and swallows the presses outside its box",
+          "[desk][layers][keyboard]")
+{
+    KeyRig k;
+    Rig& rig = k.rig;
+    k.Modal(3, 0);
+    k.Drain();
+    REQUIRE(rig.server.IsMapped(k.Shell(3)));
+    CHECK(rig.desk.KeyboardOwner() == k.Shell(3));
+    CHECK(rig.seat.Focus() == k.Shell(3));
+    rig.Tap(KeyA, 0);
+    CHECK(k.KeysOf(ShellClient) == std::vector<uint32_t>{KeyA, KeyA});
+    CHECK(k.KeysOf(A).empty());
+
+    SECTION("a press on the window, the bar or the desktop goes nowhere, and the layer stays")
+    {
+        k.PressOnWindow();
+        k.PressAt(300, 10);
+        k.PressAt(790, 590);
+        const Msgs a = rig.New(A);
+        const Msgs shell = rig.New(ShellClient);
+        CHECK(Count(a, W::Opcode::PointerButton) == 0);
+        CHECK(Count(shell, W::Opcode::PointerButton) == 0);
+        CHECK(Count(shell, W::Opcode::LayerDone) == 0);
+        CHECK(rig.server.IsMapped(k.Shell(3)));
+        CHECK(rig.seat.Focus() == k.Shell(3));
+        CHECK(rig.desk.GetManager().Focused() == k.window);
+    }
+    SECTION("a press inside the box is delivered")
+    {
+        k.PressAt(InModalX, InModalY);
+        CHECK(Count(rig.New(ShellClient), W::Opcode::PointerButton, 3) == 2);
+        CHECK(rig.server.IsMapped(k.Shell(3)));
+    }
+    SECTION("the shadow is not the box")
+    {
+        Rig other;
+        other.Connect(A);
+        other.Window(A, 1, 1, 300, 200);
+        MakeShell(other);
+        OpenLayer(other, ShellClient, 3, 240, 140,
+                  Kbd(Placed(W::LayerModal, 0, {}, {20, 20, 20, 20}), WhileMapped));
+        other.New(ShellClient);
+        other.MoveTo(400, 300);
+        other.Press();
+        other.Release();
+        CHECK(Count(other.New(ShellClient), W::Opcode::PointerButton, 3) == 2);
+        other.MoveTo(290, 300);
+        other.Press();
+        other.Release();
+        CHECK(Count(other.New(ShellClient), W::Opcode::PointerButton) == 0);
+    }
+    SECTION("one that is dismissable ends with LayerDone, and the window has the keyboard again")
+    {
+        Rig other;
+        other.Connect(A);
+        other.Window(A, 1, 1, 300, 200);
+        MakeShell(other);
+        OpenLayer(other, ShellClient, 3, 200, 100,
+                  Kbd(Placed(W::LayerModal, 0), WhileMapped, Dismissable));
+        other.New(A);
+        other.New(ShellClient);
+        other.MoveTo(OutsideModalX, OutsideModalY);
+        other.Press();
+        other.Release();
+        CHECK(Count(other.New(ShellClient), W::Opcode::LayerDone, 3) == 1);
+        CHECK(other.seat.Focus() == other.Id(A, 1));
+        CHECK(Count(other.New(A), W::Opcode::PointerButton) == 0);
+        // One press ended it; the next one is the window's again.
+        other.MoveIntoContent(other.Id(A, 1), 30, 30);
+        other.Press();
+        other.Release();
+        CHECK(Count(other.New(A), W::Opcode::PointerButton, 1) == 2);
+    }
+    SECTION("the one mapped last is the topmost, and ends first")
+    {
+        k.Modal(4, Dismissable);
+        CHECK(rig.desk.KeyboardOwner() == k.Shell(4));
+        k.PressAt(OutsideModalX, OutsideModalY);
+        CHECK_FALSE(rig.server.IsMapped(k.Shell(4)));
+        CHECK(rig.server.IsMapped(k.Shell(3)));
+        CHECK(rig.desk.KeyboardOwner() == k.Shell(3));
+    }
+    SECTION("it closes a window menu, a switcher and an overview that were open")
+    {
+        Rig other;
+        other.Connect(A);
+        other.Window(A, 1, 1, 300, 200);
+        MakeShell(other);
+        other.SuperDown();
+        other.Tap(KeyO, ModSuper);
+        other.SuperUp();
+        REQUIRE(other.desk.OverviewOpen());
+        OpenLayer(other, ShellClient, 3, 200, 100, Kbd(Placed(W::LayerModal, 0), WhileMapped));
+        CHECK_FALSE(other.desk.OverviewOpen());
+    }
+}
+
+TEST_CASE("desk T7: a press on a popup of a modal or of the shell-focus layer is the layer's own",
+          "[desk][layers][keyboard]")
+{
+    KeyRig k;
+    Rig& rig = k.rig;
+    const auto press_on = [&](uint32_t number)
+    {
+        int32_t x = 0;
+        int32_t y = 0;
+        REQUIRE(rig.server.SurfaceOrigin(rig.Id(ShellClient, number), &x, &y));
+        k.PressAt(x + 5, y + 5);
+    };
+
+    SECTION("under a dismissable modal layer")
+    {
+        // The popups are drawn below a modal layer, so this one lies outside its small box.
+        OpenLayer(rig, ShellClient, 3, 12, 12,
+                  Kbd(Placed(W::LayerModal, 0), WhileMapped, Dismissable));
+        k.LayerPopup(4, 3);
+        k.Drain();
+        REQUIRE(rig.server.IsMapped(k.Shell(4)));
+        CHECK(rig.server.PopupOwnerOf(k.Shell(4)) == k.Shell(3));
+        press_on(4);
+        const Msgs shell = rig.New(ShellClient);
+        CHECK(Count(shell, W::Opcode::PointerButton, 4) == 2);
+        CHECK(Count(shell, W::Opcode::LayerDone) == 0);
+        CHECK(rig.server.IsMapped(k.Shell(3)));
+        CHECK(rig.desk.KeyboardOwner() == k.Shell(3));
+        CHECK(Count(rig.New(A), W::Opcode::PointerButton) == 0);
+    }
+    SECTION("under the layer that was given the keyboard")
+    {
+        k.Focus();
+        k.LayerPopup(3, 1);
+        k.Drain();
+        REQUIRE(rig.server.IsMapped(k.Shell(3)));
+        CHECK(rig.server.PopupOwnerOf(k.Shell(3)) == k.Shell(1));
+        press_on(3);
+        const Msgs shell = rig.New(ShellClient);
+        CHECK(Count(shell, W::Opcode::PointerButton, 3) == 2);
+        CHECK(rig.seat.Focus() == k.Shell(1));
+        CHECK(rig.desk.GetManager().Focused() == k.window);
+        CHECK(Count(rig.New(A), W::Opcode::PointerButton) == 0);
+    }
+    SECTION("a tooltip of a popup is owned by the layer the popup hangs from")
+    {
+        OpenLayer(rig, ShellClient, 3, 12, 12,
+                  Kbd(Placed(W::LayerModal, 0), WhileMapped, Dismissable));
+        k.LayerPopup(4, 3);
+        k.LayerPopup(5, 4, W::RoleTooltip);
+        REQUIRE(rig.server.IsMapped(k.Shell(4)));
+        REQUIRE(rig.server.IsMapped(k.Shell(5)));
+        CHECK(rig.server.PopupOwnerOf(k.Shell(5)) == k.Shell(3));
+        CHECK(rig.server.PopupOwnerOf(k.Shell(4)) == k.Shell(3));
+    }
+    SECTION("the owner of a surface that is no popup, and of an unknown one, is none")
+    {
+        CHECK(rig.server.PopupOwnerOf(k.Shell(1)) == 0);
+        CHECK(rig.server.PopupOwnerOf(k.window) == 0);
+        CHECK(rig.server.PopupOwnerOf(0) == 0);
+    }
+}
+
+TEST_CASE("desk T7: a popover that takes the keyboard, and one that is dismissable",
+          "[desk][layers][keyboard]")
+{
+    KeyRig k;
+    Rig& rig = k.rig;
+    k.Popover(3, WhileMapped, Dismissable);
+    k.Popover(4, 0, Dismissable);
+    k.Drain();
+    CHECK(rig.desk.KeyboardOwner() == k.Shell(3));
+    CHECK(rig.seat.Focus() == k.Shell(3));
+
+    SECTION("a press on no surface of the shell ends the dismissable ones and goes nowhere")
+    {
+        k.PressOnWindow();
+        const Msgs shell = rig.New(ShellClient);
+        CHECK(Objects(shell, W::Opcode::LayerDone) == (std::vector<uint32_t>{3, 4}));
+        CHECK(Count(rig.New(A), W::Opcode::PointerButton) == 0);
+        CHECK(rig.seat.Focus() == k.window);
+    }
+    SECTION("a press on a surface of the shell is delivered and ends nothing")
+    {
+        k.PressAt(300, 10);
+        const Msgs shell = rig.New(ShellClient);
+        CHECK(Count(shell, W::Opcode::LayerDone) == 0);
+        CHECK(Count(shell, W::Opcode::PointerButton, 1) == 2);
+        CHECK(rig.seat.Focus() == k.Shell(3));
+    }
+    SECTION("a view ends them, Hidden too, and so does a new output")
+    {
+        rig.SuperDown();
+        rig.Tap(KeyO, ModSuper);
+        CHECK(Objects(rig.New(ShellClient), W::Opcode::LayerDone) == (std::vector<uint32_t>{3, 4}));
+        rig.SuperUp();
+
+        KeyRig hidden;
+        hidden.Popover(3, WhileMapped, Dismissable);
+        hidden.Drain();
+        hidden.rig.desk.Hidden();
+        hidden.rig.Settle();
+        CHECK(Count(hidden.rig.New(ShellClient), W::Opcode::LayerDone, 3) == 1);
+
+        KeyRig resized;
+        resized.Popover(3, WhileMapped, Dismissable);
+        resized.Drain();
+        resized.rig.desk.SetOutput(OutputWidth, OutputHeight + 100);
+        resized.rig.Settle();
+        CHECK(Count(resized.rig.New(ShellClient), W::Opcode::LayerDone, 3) == 1);
+    }
+    SECTION("one that is not dismissable stays through a press elsewhere")
+    {
+        KeyRig other;
+        other.Popover(3, WhileMapped, 0);
+        other.Drain();
+        other.PressOnWindow();
+        CHECK(other.rig.server.IsMapped(other.Shell(3)));
+        CHECK(Count(other.rig.New(A), W::Opcode::PointerButton, 1) == 2);
+    }
+}
+
+TEST_CASE("desk T7: the window keys do nothing while a layer has the keyboard; Super+W under Quill",
+          "[desk][layers][keyboard]")
+{
+    KeyRig k;
+    Rig& rig = k.rig;
+    // A second window, so that Super+M and Super+Left have something to act on.
+    k.Modal(3, Dismissable);
+    k.Drain();
+    REQUIRE(rig.desk.KeyboardOwner() == k.Shell(3));
+    const Wm::Rectangle before = rig.Frame(k.window);
+
+    rig.SuperDown();
+    rig.Tap(KeyW, ModSuper);
+    rig.Tap(KeyM, ModSuper);
+    rig.Tap(KeyLeft, ModSuper);
+    rig.Tap(Key2, ModSuper | ModShift);
+    rig.SuperUp();
+    const Msgs a = rig.New(A);
+    CHECK(Count(a, W::Opcode::Close) == 0);
+    CHECK(rig.close_requests.empty());
+    Wm::WindowInfo info;
+    REQUIRE(rig.desk.GetManager().Info(k.window, &info));
+    CHECK_FALSE(info.minimized);
+    CHECK(info.zone == Wm::Zone::None);
+    CHECK(info.workspace == 1);
+    CHECK(rig.Frame(k.window) == before);
+    // The keys are taken: the layer does not hear them either, only the Super key.
+    CHECK(KeyCodes(rig.New(ShellClient)) == std::vector<uint32_t>{KeyMeta, KeyMeta});
+    CHECK(rig.server.IsMapped(k.Shell(3)));
+
+    SECTION("a layer from ShellFocus holds them back as well")
+    {
+        KeyRig other;
+        other.Focus();
+        other.rig.SuperDown();
+        other.rig.Tap(KeyW, ModSuper);
+        other.rig.SuperUp();
+        CHECK(Count(other.rig.New(A), W::Opcode::Close) == 0);
+        // Given back, the window's own key works again.
+        other.rig.Req(ShellClient, 1, W::ShellFocus{0});
+        other.rig.SuperDown();
+        other.rig.Tap(KeyW, ModSuper);
+        other.rig.SuperUp();
+        CHECK(Count(other.rig.New(A), W::Opcode::Close, 1) == 1);
+    }
+    SECTION("without a layer Super+W closes, as before")
+    {
+        KeyRig other;
+        other.rig.SuperDown();
+        other.rig.Tap(KeyW, ModSuper);
+        other.rig.SuperUp();
+        CHECK(Count(other.rig.New(A), W::Opcode::Close, 1) == 1);
+    }
+    SECTION("Tab ends Quill and the switcher opens")
+    {
+        rig.SuperDown();
+        rig.Tap(KeyTab, ModSuper);
+        CHECK(Count(rig.New(ShellClient), W::Opcode::LayerDone, 3) == 1);
+        CHECK(rig.desk.SwitcherOpen());
+        rig.SuperUp();
+    }
+    SECTION("O, F5 and a digit end Quill, and then act")
+    {
+        KeyRig o;
+        o.Modal(3, Dismissable);
+        o.rig.SuperDown();
+        o.rig.Tap(KeyO, ModSuper);
+        CHECK(o.rig.desk.OverviewOpen());
+        CHECK(o.rig.server.PopupEnded(o.Shell(3)));
+        o.rig.SuperUp();
+
+        KeyRig f5;
+        f5.Modal(3, Dismissable);
+        f5.rig.SuperDown();
+        f5.rig.Tap(KeyF5, ModSuper);
+        CHECK(f5.rig.desk.GetMenu().IsOpen());
+        CHECK(f5.rig.server.PopupEnded(f5.Shell(3)));
+        f5.rig.SuperUp();
+
+        KeyRig digit;
+        digit.Modal(3, Dismissable);
+        digit.rig.SuperDown();
+        digit.rig.Tap(Key2, ModSuper);
+        CHECK(digit.rig.desk.GetManager().Workspace() == 2);
+        CHECK(digit.rig.server.PopupEnded(digit.Shell(3)));
+        digit.rig.SuperUp();
+    }
+}
+
+TEST_CASE("desk T7: a dialog takes and ignores the whole shortcut table", "[desk][layers][keyboard]")
+{
+    KeyRig k;
+    Rig& rig = k.rig;
+    k.Modal(3, 0);
+    k.Drain();
+    rig.SuperDown();
+    rig.Tap(KeyW, ModSuper);
+    rig.Tap(KeyTab, ModSuper);
+    rig.Tap(KeyO, ModSuper);
+    rig.Tap(KeyF5, ModSuper);
+    rig.Tap(Key2, ModSuper);
+    rig.Tap(KeySpace, ModSuper);
+    rig.SuperUp();
+    CHECK_FALSE(rig.desk.SwitcherOpen());
+    CHECK_FALSE(rig.desk.OverviewOpen());
+    CHECK_FALSE(rig.desk.GetMenu().IsOpen());
+    CHECK(rig.desk.GetManager().Workspace() == 1);
+    CHECK(rig.close_requests.empty());
+    CHECK(rig.server.IsMapped(k.Shell(3)));
+    CHECK(KeyCodes(rig.New(ShellClient)) == std::vector<uint32_t>{KeyMeta, KeyMeta});
+    // The keys that are no shortcut go to the dialog.
+    rig.Tap(KeyA, 0);
+    CHECK(KeyCodes(rig.New(ShellClient)) == std::vector<uint32_t>{KeyA, KeyA});
+}
+
+TEST_CASE("desk T7: Super+Shift+Alt+Esc is always taken and reports the shell", "[desk][layers][keyboard]")
+{
+    const auto stuck = [](Rig& rig)
+    {
+        std::vector<uint64_t> processes;
+        rig.server.TakeStuckRoleHolders(&processes);
+        return processes;
+    };
+    const uint64_t shell = static_cast<uint64_t>(1000 + ShellClient);
+    KeyRig k;
+    Rig& rig = k.rig;
+
+    SECTION("on a plain desktop, press only; repeats and release are taken and report nothing")
+    {
+        rig.SuperDown();
+        rig.Key(KeyEsc, KeyKind::Press, ModSuper | ModShift | ModAlt);
+        CHECK(stuck(rig) == std::vector<uint64_t>{shell});
+        rig.Key(KeyEsc, KeyKind::Repeat, ModSuper | ModShift | ModAlt);
+        rig.Key(KeyEsc, KeyKind::Release, ModSuper | ModShift | ModAlt);
+        CHECK(stuck(rig).empty());
+        rig.SuperUp();
+        CHECK(k.KeysOf(A) == std::vector<uint32_t>{KeyMeta, KeyMeta});
+        CHECK(k.KeysOf(ShellClient).empty());
+    }
+    SECTION("without the Alt or the Shift it is an ordinary key")
+    {
+        rig.SuperDown();
+        rig.Key(KeyEsc, KeyKind::Press, ModSuper | ModShift);
+        rig.Key(KeyEsc, KeyKind::Press, ModSuper | ModAlt);
+        rig.Key(KeyEsc, KeyKind::Press, ModShift | ModAlt);
+        rig.Key(KeyEsc, KeyKind::Press, ModSuper);
+        CHECK(stuck(rig).empty());
+        rig.SuperUp();
+    }
+    SECTION("under a dialog, in a view and in a grab")
+    {
+        k.Modal(3, 0);
+        rig.Key(KeyMeta, KeyKind::Press, ModSuper);
+        rig.Key(KeyEsc, KeyKind::Press, ModSuper | ModShift | ModAlt);
+        CHECK(stuck(rig) == std::vector<uint64_t>{shell});
+        CHECK(rig.server.IsMapped(k.Shell(3)));
+        rig.SuperUp();
+
+        KeyRig view;
+        view.rig.SuperDown();
+        view.rig.Tap(KeyO, ModSuper);
+        REQUIRE(view.rig.desk.OverviewOpen());
+        view.rig.Key(KeyEsc, KeyKind::Press, ModSuper | ModShift | ModAlt);
+        CHECK(stuck(view.rig) == std::vector<uint64_t>{shell});
+        CHECK(view.rig.desk.OverviewOpen());
+
+        KeyRig grab;
+        const auto title = grab.rig.InTitle(grab.window);
+        grab.rig.MoveTo(title.first, title.second);
+        grab.rig.Press();
+        REQUIRE(grab.rig.desk.Grabbing());
+        grab.rig.Key(KeyMeta, KeyKind::Press, ModSuper);
+        grab.rig.Key(KeyEsc, KeyKind::Press, ModSuper | ModShift | ModAlt);
+        CHECK(stuck(grab.rig) == std::vector<uint64_t>{shell});
+    }
+    SECTION("with no shell there is nobody to report")
+    {
+        Rig bare;
+        bare.Connect(A);
+        bare.Window(A, 1, 1, 100, 100);
+        bare.Key(KeyMeta, KeyKind::Press, ModSuper);
+        bare.Key(KeyEsc, KeyKind::Press, ModSuper | ModShift | ModAlt);
+        CHECK(stuck(bare).empty());
+    }
+}
+
+TEST_CASE("desk T7: a shell that does not answer gives the keyboard back, and ends its dialog (I7)",
+          "[desk][layers][keyboard][watchdog]")
+{
+    KeyRig k;
+    Rig& rig = k.rig;
+    k.Modal(3, 0);
+    k.Focus();
+    k.Drain();
+    REQUIRE(rig.seat.Focus() == k.Shell(3));
+    // A client that answers its pings, so that only the shell is silent.
+    for (int64_t at = 2000; at <= 8000; at += 1000)
+    {
+        rig.now = at;
+        rig.server.Tick(at);
+        rig.Settle();
+        const Msgs events = rig.New(A);
+        for (const W::Message& message : events)
+        {
+            if (message.opcode == W::Opcode::Ping)
+            {
+                rig.Req(A, 0, W::Pong{message.body.ping.serial});
+            }
+        }
+    }
+    CHECK(rig.server.Unresponsive(ShellClient));
+    CHECK_FALSE(rig.server.IsMapped(k.Shell(3)));
+    CHECK(rig.seat.Focus() == k.window);
+    CHECK(rig.desk.KeyboardOwner() == k.window);
+    // The windows work again at once: a key reaches the window and the table acts.
+    rig.Tap(KeyA, 0);
+    CHECK(KeyCodes(rig.New(A)) == std::vector<uint32_t>{KeyA, KeyA});
+    rig.SuperDown();
+    rig.Tap(KeyW, ModSuper);
+    rig.SuperUp();
+    CHECK(Count(rig.New(A), W::Opcode::Close, 1) == 1);
+}
+
+namespace
+{
+
+// Layers 3 popover, 4 Quill and 5 dialog, popups 6 (of the bar), 7 (a tooltip of the bar) and 8 (of
+// the dock, which takes no keyboard). What the model believes is mapped comes from what the shell
+// was told (LayerDone, PopupDone) and its own requests; the owner it expects is 1.4's rule over
+// that, so a layer the desk ended without saying so, or a keyboard left on a layer that is gone,
+// is a difference.
+struct KeyModel
+{
+    KeyRig k;
+    std::mt19937 random{20261203};
+    bool mapped[9] = {};
+    uint64_t order[9] = {};
+    uint64_t sequence = 0;
+    bool shell_focus = false;
+    std::set<std::pair<ClientId, uint32_t>> holders;
+    std::vector<std::pair<ClientId, uint32_t>> probes;
+    size_t close_requests = 0;
+    // The last actions, for the report of a difference.
+    std::string trail;
+
+    void Note(const char* what, uint32_t argument)
+    {
+        trail += std::string(what) + std::to_string(argument) + " ";
+        if (trail.size() > 120)
+        {
+            trail.erase(0, trail.size() - 120);
+        }
+    }
+
+    KeyModel()
+    {
+        mapped[1] = true;
+        mapped[2] = true;
+        // The window got its KeyEnter before the model began to read.
+        holders.insert({A, 1});
+        Pump();
+    }
+
+    Rig& R()
+    {
+        return k.rig;
+    }
+
+    void Pump()
+    {
+        probes.clear();
+        for (const ClientId client : {A, ShellClient})
+        {
+            const Msgs fresh = R().New(client);
+            // New decodes everything sent so far each time: the long run empties what it read.
+            R().fake.sent[client].clear();
+            R().seen[client] = 0;
+            for (const W::Message& message : fresh)
+            {
+                const std::pair<ClientId, uint32_t> at{client, message.object};
+                if (message.opcode == W::Opcode::LayerDone || message.opcode == W::Opcode::PopupDone)
+                {
+                    mapped[message.object] = false;
+                    holders.erase(at);
+                }
+                else if (message.opcode == W::Opcode::KeyEnter)
+                {
+                    holders.insert(at);
+                }
+                else if (message.opcode == W::Opcode::KeyLeave)
+                {
+                    holders.erase(at);
+                }
+                else if (message.opcode == W::Opcode::Key && message.body.key.code == KeyA)
+                {
+                    probes.push_back(at);
+                }
+                else if (message.opcode == W::Opcode::Close)
+                {
+                    ++close_requests;
+                }
+            }
+        }
+    }
+
+    int LatestModal() const
+    {
+        if (mapped[4] && mapped[5])
+        {
+            return order[4] > order[5] ? 4 : 5;
+        }
+        return mapped[4] ? 4 : (mapped[5] ? 5 : 0);
+    }
+
+    std::pair<ClientId, uint32_t> Expected() const
+    {
+        if (mapped[6])
+        {
+            return {ShellClient, 1};
+        }
+        if (const int modal = LatestModal(); modal != 0)
+        {
+            return {ShellClient, static_cast<uint32_t>(modal)};
+        }
+        if (mapped[3])
+        {
+            return {ShellClient, 3};
+        }
+        return shell_focus ? std::make_pair(ShellClient, 1U) : std::make_pair(A, 1U);
+    }
+
+    void Destroy(uint32_t number)
+    {
+        if (R().Id(ShellClient, number) != 0)
+        {
+            R().Bare(ShellClient, W::Opcode::DestroySurface, number);
+            const uint32_t buffer = (number >= 6 ? 300 : 200) + number;
+            R().Bare(ShellClient, W::Opcode::DestroyBuffer, buffer);
+        }
+        mapped[number] = false;
+        holders.erase({ShellClient, number});
+    }
+
+    void Map(uint32_t number)
+    {
+        Pump();
+        if (mapped[number])
+        {
+            return;
+        }
+        Destroy(number);
+        if (number == 3)
+        {
+            k.Popover(3, WhileMapped, Dismissable);
+        }
+        else if (number == 4)
+        {
+            k.Modal(4, Dismissable);
+        }
+        else
+        {
+            k.Modal(5, 0);
+        }
+        mapped[number] = true;
+        order[number] = ++sequence;
+    }
+
+    void Popup(uint32_t number)
+    {
+        Pump();
+        Destroy(number);
+        k.LayerPopup(number, number == 8 ? 2 : 1, number == 7 ? W::RoleTooltip : W::RolePopup);
+        mapped[number] = true;
+    }
+
+    void Press(uint32_t target)
+    {
+        Pump();
+        const int modal = LatestModal();
+        int32_t x = 0;
+        int32_t y = 0;
+        switch (target)
+        {
+        case 0:
+            x = 215, y = 196;
+            break;
+        case 1:
+            x = 300, y = 10;
+            break;
+        case 2:
+            x = 400, y = 550;
+            break;
+        case 3:
+            x = 700, y = 500;
+            break;
+        case 4:
+            x = 70, y = 70;
+            break;
+        case 5:
+            x = 400, y = 300;
+            break;
+        default:
+            if (!mapped[6] || !R().server.SurfaceOrigin(R().Id(ShellClient, 6), &x, &y))
+            {
+                return;
+            }
+            x += 5;
+            y += 5;
+            break;
+        }
+        if (modal != 0)
+        {
+            // Swallowed outside the topmost one's box; inside it is delivered. Nothing returns
+            // the shell's focus.
+        }
+        else if (shell_focus && target != 1 && target != 6)
+        {
+            shell_focus = false;
+        }
+        k.PressAt(x, y);
+        Pump();
+    }
+
+    void Check()
+    {
+        Pump();
+        const SurfaceId owner = R().desk.KeyboardOwner();
+        const auto expected = Expected();
+        INFO(trail);
+        INFO("shell focus " << shell_focus << " mapped 3.." << mapped[3] << mapped[4] << mapped[5]
+                            << " popups " << mapped[6] << mapped[7] << mapped[8]);
+        REQUIRE(R().seat.Focus() == owner);
+        REQUIRE(owner == R().Id(expected.first, expected.second));
+        // At most one surface has the keyboard, and it is the owner's.
+        REQUIRE(holders.size() == 1);
+        REQUIRE(*holders.begin() == expected);
+        // A key goes to the owner and to nothing else.
+        R().Tap(KeyA, 0);
+        Pump();
+        REQUIRE(probes.size() == 2);
+        for (const auto& probe : probes)
+        {
+            REQUIRE(probe == expected);
+        }
+    }
+
+    void Step()
+    {
+        const uint32_t action = random() % 24;
+        if (action < 3)
+        {
+            const uint32_t number = 3 + random() % 3;
+            Note("map", number);
+            Map(number);
+        }
+        else if (action < 5)
+        {
+            const uint32_t number = 3 + random() % 3;
+            Note("destroy", number);
+            Destroy(number);
+        }
+        else if (action < 7)
+        {
+            const bool give = random() % 2 == 0;
+            Note("focus", give);
+            R().Req(ShellClient, 1, W::ShellFocus{give ? 1U : 0U});
+            shell_focus = give;
+        }
+        else if (action < 10)
+        {
+            const uint32_t number = 6 + random() % 3;
+            Note("popup", number);
+            Popup(number);
+        }
+        else if (action < 11)
+        {
+            const uint32_t number = 6 + random() % 3;
+            Note("destroy", number);
+            Destroy(number);
+        }
+        else if (action < 21)
+        {
+            const uint32_t target = random() % 7;
+            Note("press", target);
+            Press(target);
+        }
+        else if (action < 22)
+        {
+            Note("view", 0);
+            Pump();
+            const bool dialog = LatestModal() == 5;
+            R().SuperDown();
+            R().Tap(KeyTab, ModSuper);
+            R().SuperUp();
+            if (!dialog)
+            {
+                shell_focus = false;
+            }
+        }
+        else
+        {
+            Note("super-w", 0);
+            Pump();
+            close_requests = 0;
+            const auto before = Expected();
+            R().SuperDown();
+            R().Tap(KeyW, ModSuper);
+            R().SuperUp();
+            Pump();
+            if (before.first == ShellClient)
+            {
+                REQUIRE(close_requests == 0);
+            }
+        }
+    }
+};
+
+} // namespace
+
+constexpr int RandomSteps = 100000;
+
+TEST_CASE("desk T7: the keyboard owner after every action is the model's, and keys reach it alone, "
+          "over 100000 random actions (I6, I8)",
+          "[desk][layers][keyboard][random]")
+{
+    KeyModel m;
+    for (int step = 0; step < RandomSteps; ++step)
+    {
+        m.Step();
+        m.Check();
+    }
+}
+
+// M42 A1e1: the focus rule of design 1.4 and the shell's actions on windows (T8, T9, T34).
+
+namespace
+{
+
+constexpr uint32_t C = 3;
+constexpr uint32_t D = 4;
+constexpr uint32_t E = 6;
+
+void AttachShell(Rig& rig)
+{
+    MakeShell(rig);
+    rig.Req(ShellClient, 0, W::ShellAttach{0});
+    REQUIRE(rig.server.ShellClient() == ShellClient);
+}
+
+void GrantApp(Rig& rig, ClientId client, const char* app, bool by_user)
+{
+    S::Grant grant = {};
+    grant.process_low = static_cast<uint32_t>(1000 + client);
+    grant.flags = by_user ? S::GrantByUser : 0;
+    std::strncpy(grant.app_id, app, sizeof(grant.app_id) - 1);
+    REQUIRE(rig.server.GrantRole(grant, rig.now));
+}
+
+SurfaceId FocusedWindow(Rig& rig)
+{
+    return rig.desk.GetManager().Focused();
+}
+
+// The windows' numbers from the top of the stack.
+std::vector<SurfaceId> Stack(Rig& rig)
+{
+    std::vector<Wm::WindowInfo> infos;
+    rig.desk.GetManager().Infos(&infos);
+    std::vector<SurfaceId> stack;
+    for (const Wm::WindowInfo& info : infos)
+    {
+        stack.push_back(info.id);
+    }
+    return stack;
+}
+
+bool Attention(Rig& rig, ClientId client)
+{
+    std::vector<Server::AppInfo> apps;
+    rig.server.AppsOf(&apps);
+    for (const Server::AppInfo& info : apps)
+    {
+        if (info.client == client)
+        {
+            return (info.flags & W::ShellAppAttention) != 0;
+        }
+    }
+    return false;
+}
+
+void Act(Rig& rig, uint32_t action, uint32_t window, uint32_t app = 0, uint32_t value = 0)
+{
+    rig.Req(ShellClient, 0, W::ShellAction{action, window, app, value});
+}
+
+} // namespace
+
+TEST_CASE("desk T8: without an attached shell every window takes the focus", "[desk][shell]")
+{
+    Rig rig;
+    rig.Connect(A, "one");
+    rig.Connect(B, "two");
+    rig.Window(A, 1, 1, 200, 150);
+    SECTION("no shell at all")
+    {
+        rig.Window(B, 1, 1, 200, 150);
+        CHECK(FocusedWindow(rig) == rig.Id(B, 1));
+    }
+    SECTION("a shell that has not attached")
+    {
+        MakeShell(rig);
+        rig.Window(B, 1, 1, 200, 150);
+        CHECK(FocusedWindow(rig) == rig.Id(B, 1));
+        CHECK_FALSE(Attention(rig, B));
+    }
+}
+
+TEST_CASE("desk T8: with a shell a new window of another app opens below the focused one",
+          "[desk][shell]")
+{
+    Rig rig;
+    AttachShell(rig);
+    rig.Connect(A, "one");
+    rig.Connect(B, "two");
+    rig.Window(A, 1, 1, 200, 150);
+    // Nothing was focused: the first window takes it.
+    REQUIRE(FocusedWindow(rig) == rig.Id(A, 1));
+    rig.Window(B, 1, 1, 200, 150);
+    CHECK(FocusedWindow(rig) == rig.Id(A, 1));
+    CHECK(Stack(rig) == (std::vector<SurfaceId>{rig.Id(A, 1), rig.Id(B, 1)}));
+    CHECK(Attention(rig, B));
+    CHECK_FALSE(Attention(rig, A));
+    // The keys still go to the app that has the focus.
+    CHECK(rig.seat.Focus() == rig.Id(A, 1));
+
+    SECTION("a window of the focused app takes it")
+    {
+        rig.Window(A, 2, 2, 100, 100);
+        CHECK(FocusedWindow(rig) == rig.Id(A, 2));
+        CHECK(Stack(rig).front() == rig.Id(A, 2));
+    }
+    SECTION("a second window of the app that waits still waits")
+    {
+        rig.Window(B, 2, 2, 100, 100);
+        CHECK(FocusedWindow(rig) == rig.Id(A, 1));
+        CHECK(Stack(rig).front() == rig.Id(A, 1));
+    }
+    SECTION("the app's attention ends when its window gets the focus")
+    {
+        Act(rig, W::ActionActivate, rig.Id(B, 1));
+        CHECK(FocusedWindow(rig) == rig.Id(B, 1));
+        CHECK_FALSE(Attention(rig, B));
+    }
+}
+
+TEST_CASE("desk T8: the first window of an app the user started takes the focus for 60 s",
+          "[desk][shell]")
+{
+    Rig rig;
+    AttachShell(rig);
+    rig.Connect(A, "one");
+    rig.Window(A, 1, 1, 200, 150);
+    GrantApp(rig, C, "calc", true);
+    GrantApp(rig, D, "daemon", false);
+    GrantApp(rig, E, "late", true);
+    rig.Connect(C, "calc");
+    rig.Connect(D, "daemon");
+    rig.Connect(E, "late");
+
+    SECTION("started by the user: the first window")
+    {
+        rig.now += 59000;
+        rig.Window(C, 1, 1, 200, 150);
+        CHECK(FocusedWindow(rig) == rig.Id(C, 1));
+        CHECK_FALSE(Attention(rig, C));
+    }
+    SECTION("the user flag decides, the app's own say does not")
+    {
+        rig.now += 1000;
+        rig.Window(D, 1, 1, 200, 150);
+        CHECK(FocusedWindow(rig) == rig.Id(A, 1));
+        CHECK(Attention(rig, D));
+    }
+    SECTION("too late")
+    {
+        rig.now += 61000;
+        rig.Window(E, 1, 1, 200, 150);
+        CHECK(FocusedWindow(rig) == rig.Id(A, 1));
+        CHECK(Attention(rig, E));
+    }
+    SECTION("only the first window")
+    {
+        rig.now += 1000;
+        rig.Window(C, 1, 1, 200, 150);
+        REQUIRE(FocusedWindow(rig) == rig.Id(C, 1));
+        Act(rig, W::ActionActivate, rig.Id(A, 1));
+        REQUIRE(FocusedWindow(rig) == rig.Id(A, 1));
+        rig.Window(C, 2, 2, 100, 100);
+        CHECK(FocusedWindow(rig) == rig.Id(A, 1));
+        CHECK(Attention(rig, C));
+    }
+}
+
+TEST_CASE("desk T8: a window the shell asked for or activated takes the focus for 10 s",
+          "[desk][shell]")
+{
+    Rig rig;
+    AttachShell(rig);
+    rig.Connect(A, "one");
+    rig.Connect(B, "two");
+    rig.Window(A, 1, 1, 200, 150);
+    rig.Window(B, 1, 1, 200, 150);
+    REQUIRE(FocusedWindow(rig) == rig.Id(A, 1));
+    rig.New(B);
+
+    SECTION("OpenWindow asks the app and opens the way for its window")
+    {
+        Act(rig, W::ActionOpenWindow, 0, B);
+        CHECK(Count(rig.New(B), W::Opcode::OpenWindow) == 1);
+        rig.now += 9000;
+        rig.Window(B, 2, 2, 100, 100);
+        CHECK(FocusedWindow(rig) == rig.Id(B, 2));
+    }
+    SECTION("Activate of one of its windows does too")
+    {
+        Act(rig, W::ActionActivate, rig.Id(B, 1));
+        REQUIRE(FocusedWindow(rig) == rig.Id(B, 1));
+        Act(rig, W::ActionActivate, rig.Id(A, 1));
+        REQUIRE(FocusedWindow(rig) == rig.Id(A, 1));
+        rig.now += 9000;
+        rig.Window(B, 2, 2, 100, 100);
+        CHECK(FocusedWindow(rig) == rig.Id(B, 2));
+    }
+    SECTION("after 10 s it is a window like any other")
+    {
+        Act(rig, W::ActionOpenWindow, 0, B);
+        rig.now += 11000;
+        rig.Window(B, 2, 2, 100, 100);
+        CHECK(FocusedWindow(rig) == rig.Id(A, 1));
+        CHECK(Attention(rig, B));
+    }
+    SECTION("the request is for the app asked, not for every app")
+    {
+        rig.Connect(C, "calc");
+        Act(rig, W::ActionOpenWindow, 0, B);
+        rig.Window(C, 1, 1, 100, 100);
+        CHECK(FocusedWindow(rig) == rig.Id(A, 1));
+    }
+    SECTION("an app that does not answer is not sent the request")
+    {
+        rig.server.Tick(rig.now + 2000);
+        rig.server.Tick(rig.now + 8000);
+        REQUIRE(rig.server.Unresponsive(B));
+        rig.New(B);
+        Act(rig, W::ActionOpenWindow, 0, B);
+        Act(rig, W::ActionQuit, 0, B);
+        CHECK(Count(rig.New(B), W::Opcode::OpenWindow) == 0);
+    }
+}
+
+TEST_CASE("desk T9: the shell's actions on a window that is there, gone or not a window",
+          "[desk][shell]")
+{
+    Rig rig;
+    AttachShell(rig);
+    rig.Connect(A, "one");
+    rig.Connect(B, "two");
+    rig.Window(A, 1, 1, 200, 150);
+    rig.Window(B, 1, 1, 200, 150);
+    rig.Window(A, 2, 2, 150, 100);
+    const SurfaceId first = rig.Id(A, 1);
+    const SurfaceId other = rig.Id(B, 1);
+    const SurfaceId third = rig.Id(A, 2);
+    // The shell's own surface number, one that never was, and the maximum.
+    const std::vector<uint32_t> strangers = {0, ShellClient, 99, 0x7FFFFFFFU, 0xFFFFFFFFU};
+
+    SECTION("Activate raises and focuses, on its workspace")
+    {
+        Act(rig, W::ActionActivate, first);
+        CHECK(FocusedWindow(rig) == first);
+        CHECK(Stack(rig).front() == first);
+        Act(rig, W::ActionMoveToWorkspace, other, 0, 2);
+        REQUIRE(rig.desk.GetManager().Workspace() == 1);
+        Act(rig, W::ActionActivate, other);
+        CHECK(rig.desk.GetManager().Workspace() == 2);
+        CHECK(FocusedWindow(rig) == other);
+    }
+    SECTION("Minimize and Restore")
+    {
+        Act(rig, W::ActionMinimize, other);
+        Wm::WindowInfo info;
+        REQUIRE(rig.desk.GetManager().Info(other, &info));
+        CHECK(info.minimized);
+        Act(rig, W::ActionRestore, other);
+        REQUIRE(rig.desk.GetManager().Info(other, &info));
+        CHECK_FALSE(info.minimized);
+        CHECK(FocusedWindow(rig) == other);
+    }
+    SECTION("Close asks the window")
+    {
+        Act(rig, W::ActionClose, other);
+        CHECK(rig.close_requests == std::vector<SurfaceId>{other});
+        CHECK(rig.server.IsMapped(other));
+    }
+    SECTION("Snap and the workspaces")
+    {
+        Act(rig, W::ActionSnap, first, 0, 1);
+        Wm::WindowInfo info;
+        REQUIRE(rig.desk.GetManager().Info(first, &info));
+        CHECK(info.zone != Wm::Zone::None);
+        Act(rig, W::ActionMoveToWorkspace, other, 0, 2);
+        REQUIRE(rig.desk.GetManager().Info(other, &info));
+        CHECK(info.workspace == 2);
+        Act(rig, W::ActionSetWorkspace, 0, 0, 2);
+        CHECK(rig.desk.GetManager().Workspace() == 2);
+        Act(rig, W::ActionSetWorkspaceCount, 0, 0, 6);
+        CHECK(rig.desk.GetManager().WorkspaceCount() == 6);
+    }
+    SECTION("Show Desktop and Hide App minimize, and nothing flies for a hidden app")
+    {
+        Act(rig, W::ActionHideApp, 0, A);
+        Wm::WindowInfo info;
+        REQUIRE(rig.desk.GetManager().Info(first, &info));
+        CHECK(info.minimized);
+        REQUIRE(rig.desk.GetManager().Info(third, &info));
+        CHECK(info.minimized);
+        REQUIRE(rig.desk.GetManager().Info(other, &info));
+        CHECK_FALSE(info.minimized);
+        Act(rig, W::ActionShowDesktop, 0);
+        REQUIRE(rig.desk.GetManager().Info(other, &info));
+        CHECK(info.minimized);
+    }
+    SECTION("a number that is no window of anyone changes nothing")
+    {
+        const std::vector<SurfaceId> before = Stack(rig);
+        const SurfaceId focus = FocusedWindow(rig);
+        for (const uint32_t number : strangers)
+        {
+            for (const uint32_t action :
+                 {W::ActionActivate, W::ActionMinimize, W::ActionRestore, W::ActionClose,
+                  W::ActionWindowMenu})
+            {
+                INFO(number << " " << action);
+                Act(rig, action, number);
+                CHECK(rig.server.HasClient(ShellClient));
+            }
+            Act(rig, W::ActionSnap, number, 0, 2);
+            Act(rig, W::ActionMoveToWorkspace, number, 0, 3);
+            Act(rig, W::ActionHideApp, 0, number);
+            Act(rig, W::ActionOpenWindow, 0, number);
+            Act(rig, W::ActionQuit, 0, number);
+            Act(rig, W::ActionForceQuit, 0, number);
+        }
+        CHECK(Stack(rig) == before);
+        CHECK(FocusedWindow(rig) == focus);
+        CHECK(rig.close_requests.empty());
+        CHECK(rig.fake.kills.empty());
+        CHECK(rig.server.HasClient(A));
+        CHECK(rig.server.HasClient(B));
+    }
+    SECTION("a window that was destroyed since the shell's list")
+    {
+        rig.Send(A, MakeBare(W::Opcode::DestroySurface, 1));
+        REQUIRE_FALSE(rig.server.SurfaceExists(first));
+        Act(rig, W::ActionActivate, first);
+        Act(rig, W::ActionClose, first);
+        Act(rig, W::ActionMinimize, first);
+        CHECK(rig.close_requests.empty());
+        CHECK(rig.server.HasClient(ShellClient));
+    }
+    SECTION("a layer surface or a popup is no window")
+    {
+        OpenLayer(rig, ShellClient, 1, 800, 28,
+                  Placed(W::LayerBar, EdgeTop | EdgeLeft | EdgeRight, {}, {}, 28));
+        const SurfaceId layer = rig.Id(ShellClient, 1);
+        REQUIRE(layer != 0);
+        Act(rig, W::ActionClose, layer);
+        Act(rig, W::ActionMinimize, layer);
+        Act(rig, W::ActionActivate, layer);
+        CHECK(rig.close_requests.empty());
+        CHECK(rig.server.IsMapped(layer));
+    }
+}
+
+TEST_CASE("desk T9: while a view or a grab is on, only Close acts", "[desk][shell]")
+{
+    Rig rig;
+    AttachShell(rig);
+    rig.Connect(A, "one");
+    rig.Window(A, 1, 1, 200, 150);
+    rig.Window(A, 2, 2, 200, 150);
+    const SurfaceId first = rig.Id(A, 1);
+    const SurfaceId second = rig.Id(A, 2);
+    REQUIRE(FocusedWindow(rig) == second);
+    Act(rig, W::ActionSwitcher, 0);
+    REQUIRE(rig.desk.ViewOpen());
+    Act(rig, W::ActionMinimize, first);
+    Act(rig, W::ActionActivate, first);
+    Act(rig, W::ActionSetWorkspace, 0, 0, 2);
+    Wm::WindowInfo info;
+    REQUIRE(rig.desk.GetManager().Info(first, &info));
+    CHECK_FALSE(info.minimized);
+    CHECK(rig.desk.GetManager().Workspace() == 1);
+    Act(rig, W::ActionClose, first);
+    CHECK(rig.close_requests == std::vector<SurfaceId>{first});
+}
+
+// T9, M42 A1e3: the shell's shortcuts (design 1.4): taken as a key of the table is, matched
+// exactly, one Shortcut per press, and nothing a dialog, a grab or a view would let through.
+
+namespace
+{
+
+constexpr uint16_t KeyQ = 16;
+constexpr uint16_t KeyH = 35;
+constexpr uint16_t KeyL = 38;
+constexpr uint16_t KeyEscape2 = 1;
+
+struct ShortcutRig
+{
+    Rig rig;
+    SurfaceId window = 0;
+
+    explicit ShortcutRig(bool ctrl_alt_super = false) : rig(ctrl_alt_super)
+    {
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 300, 200);
+        window = rig.Id(A, 1);
+        MakeShell(rig);
+        rig.Req(ShellClient, 0, W::ShellAttach{0});
+        REQUIRE(rig.server.ShellClient() == ShellClient);
+        Drain();
+    }
+
+    void Drain()
+    {
+        rig.New(A);
+        rig.New(ShellClient);
+    }
+
+    void Register(uint32_t id, uint32_t code, uint32_t modifiers = 0, uint32_t flags = 0)
+    {
+        rig.Req(ShellClient, 0, W::RegisterShortcut{id, code, modifiers, flags});
+    }
+
+    // The numbers of the Shortcut events the shell got since the last call.
+    std::vector<uint32_t> Heard()
+    {
+        std::vector<uint32_t> ids;
+        for (const W::Message& message : rig.New(ShellClient))
+        {
+            if (message.opcode == W::Opcode::Shortcut)
+            {
+                CHECK(message.object == 0);
+                ids.push_back(message.body.shortcut.id);
+            }
+        }
+        return ids;
+    }
+
+    // The keys the window heard, without the Super key's own.
+    std::vector<uint32_t> WindowKeys()
+    {
+        std::vector<uint32_t> codes = KeyCodes(rig.New(A));
+        codes.erase(std::remove(codes.begin(), codes.end(), uint32_t{KeyMeta}), codes.end());
+        return codes;
+    }
+};
+
+} // namespace
+
+TEST_CASE("desk T9: a registered key goes to the shell once per press and not to the window",
+          "[desk][shortcuts]")
+{
+    ShortcutRig s;
+    Rig& rig = s.rig;
+    s.Register(7, KeyQ);
+    rig.SuperDown();
+    rig.Key(KeyQ, KeyKind::Press, ModSuper);
+    rig.Key(KeyQ, KeyKind::Repeat, ModSuper);
+    rig.Key(KeyQ, KeyKind::Repeat, ModSuper);
+    rig.Key(KeyQ, KeyKind::Release, ModSuper);
+    rig.Tap(KeyQ, ModSuper);
+    rig.SuperUp();
+    CHECK(s.Heard() == std::vector<uint32_t>{7, 7});
+    CHECK(s.WindowKeys().empty());
+    CHECK(Count(rig.New(A), W::Opcode::Close) == 0);
+
+    SECTION("Caps Lock does not change the key")
+    {
+        rig.SuperDown();
+        rig.Tap(KeyQ, ModSuper | ModCapsLock);
+        rig.SuperUp();
+        CHECK(s.Heard() == std::vector<uint32_t>{7});
+        CHECK(s.WindowKeys().empty());
+    }
+    SECTION("another modifier, or none, is another key and goes to the window")
+    {
+        rig.SuperDown();
+        rig.Tap(KeyQ, ModSuper | ModShift);
+        rig.Tap(KeyQ, ModSuper | ModControl);
+        rig.Tap(KeyQ, ModSuper | ModAlt);
+        rig.SuperUp();
+        rig.Tap(KeyQ, 0);
+        CHECK(s.Heard().empty());
+        CHECK(s.WindowKeys() == std::vector<uint32_t>{KeyQ, KeyQ, KeyQ, KeyQ, KeyQ, KeyQ, KeyQ, KeyQ});
+    }
+    SECTION("another key with Super goes to the window")
+    {
+        rig.SuperDown();
+        rig.Tap(KeyH, ModSuper);
+        rig.SuperUp();
+        CHECK(s.Heard().empty());
+        CHECK(s.WindowKeys() == std::vector<uint32_t>{KeyH, KeyH});
+    }
+}
+
+TEST_CASE("desk T9: a registered key with Shift, Control or Alt is matched exactly",
+          "[desk][shortcuts]")
+{
+    ShortcutRig s;
+    Rig& rig = s.rig;
+    s.Register(1, KeyQ, W::ModShift);
+    s.Register(2, KeyH, W::ModControl);
+    s.Register(3, KeyL + 2, W::ModShift | W::ModAlt);
+    rig.SuperDown();
+    rig.Tap(KeyQ, ModSuper | ModShift);
+    rig.Tap(KeyH, ModSuper | ModControl);
+    rig.Tap(KeyL + 2, ModSuper | ModShift | ModAlt);
+    rig.Tap(KeyQ, ModSuper);
+    rig.Tap(KeyH, ModSuper | ModControl | ModShift);
+    rig.SuperUp();
+    CHECK(s.Heard() == std::vector<uint32_t>{1, 2, 3});
+}
+
+TEST_CASE("desk T9: Control and Alt as Super take the key, and a key that names them cannot exist",
+          "[desk][shortcuts]")
+{
+    ShortcutRig s(true);
+    Rig& rig = s.rig;
+    s.Register(1, KeyQ);
+    // With --ctrl-alt-super Control and Alt form Super: Ctrl+Alt+Q is Super+Q.
+    rig.Tap(KeyQ, ModControl | ModAlt);
+    CHECK(s.Heard() == std::vector<uint32_t>{1});
+    // The registered Control+Alt would be a key with Super and both: the spent ones cannot be named.
+    s.Register(2, KeyH, W::ModControl | W::ModAlt);
+    rig.Tap(KeyH, ModControl | ModAlt);
+    CHECK(s.Heard().empty());
+    // The real Super with Control and Alt names it.
+    rig.SuperDown();
+    rig.Tap(KeyH, ModSuper | ModControl | ModAlt);
+    rig.SuperUp();
+    CHECK(s.Heard() == std::vector<uint32_t>{2});
+
+    SECTION("without the option Control and Alt are not Super")
+    {
+        ShortcutRig plain(false);
+        plain.Register(1, KeyQ);
+        plain.rig.Tap(KeyQ, ModControl | ModAlt);
+        CHECK(plain.Heard().empty());
+        CHECK(plain.WindowKeys() == std::vector<uint32_t>{KeyQ, KeyQ});
+    }
+}
+
+TEST_CASE("desk T9: a key of the window table is not the shell's, one it reserves is",
+          "[desk][shortcuts]")
+{
+    ShortcutRig s;
+    Rig& rig = s.rig;
+    s.Register(1, KeyW);
+    s.Register(2, KeyM);
+    s.Register(3, KeyEscape2, W::ModShift | W::ModAlt);
+    s.Register(4, KeySpace);
+    s.Register(5, KeySpace, W::ModShift);
+    s.Register(6, KeyL);
+    CHECK(rig.server.ShortcutCount() == 3);
+    CHECK(rig.server.ShortcutsRefused() == 3);
+    rig.SuperDown();
+    rig.Tap(KeySpace, ModSuper);
+    rig.Tap(KeySpace, ModSuper | ModShift);
+    rig.Tap(KeyL, ModSuper);
+    CHECK(s.Heard() == std::vector<uint32_t>{4, 5, 6});
+    // The window's own keys act as before.
+    rig.Tap(KeyW, ModSuper);
+    rig.SuperUp();
+    CHECK(s.Heard().empty());
+    CHECK(Count(rig.New(A), W::Opcode::Close, 1) == 1);
+}
+
+TEST_CASE("desk T9: without a registration only the three reserved keys are taken",
+          "[desk][shortcuts]")
+{
+    ShortcutRig s;
+    Rig& rig = s.rig;
+    rig.SuperDown();
+    rig.Tap(KeySpace, ModSuper);
+    rig.Tap(KeySpace, ModSuper | ModShift);
+    rig.Tap(KeyL, ModSuper);
+    rig.Tap(KeyQ, ModSuper);
+    rig.Tap(KeyH, ModSuper);
+    rig.SuperUp();
+    CHECK(s.Heard().empty());
+    CHECK(s.WindowKeys() == std::vector<uint32_t>{KeyQ, KeyQ, KeyH, KeyH});
+}
+
+TEST_CASE("desk T9: a dialog takes a shortcut unless it was registered for dialogs",
+          "[desk][shortcuts]")
+{
+    ShortcutRig s;
+    Rig& rig = s.rig;
+    s.Register(1, KeyQ);
+    s.Register(2, KeyH, 0, W::ShortcutInDialog);
+    OpenLayer(rig, ShellClient, 1, 200, 100,
+              Kbd(Placed(W::LayerModal, 0), WhileMapped, 0));
+    s.Drain();
+    REQUIRE(rig.server.ModalLayer() != 0);
+    rig.SuperDown();
+    rig.Tap(KeyQ, ModSuper);
+    rig.Tap(KeyH, ModSuper);
+    rig.SuperUp();
+    CHECK(s.Heard() == std::vector<uint32_t>{2});
+    CHECK(s.WindowKeys().empty());
+
+    SECTION("a modal layer that can be dismissed is not a dialog")
+    {
+        ShortcutRig other;
+        other.Register(1, KeyQ);
+        OpenLayer(other.rig, ShellClient, 1, 200, 100,
+                  Kbd(Placed(W::LayerModal, 0), WhileMapped, Dismissable));
+        other.Drain();
+        other.rig.SuperDown();
+        other.rig.Tap(KeyQ, ModSuper);
+        other.rig.SuperUp();
+        CHECK(other.Heard() == std::vector<uint32_t>{1});
+    }
+}
+
+TEST_CASE("desk T9: during a drag, the overview and the switcher a registered key is taken and does "
+          "nothing",
+          "[desk][shortcuts]")
+{
+    SECTION("a grab")
+    {
+        ShortcutRig s;
+        Rig& rig = s.rig;
+        s.Register(1, KeyQ);
+        rig.MoveIntoContent(s.window, 10, 10);
+        rig.SuperDown();
+        rig.Press();
+        REQUIRE(rig.seat.IsGrabbing());
+        rig.Tap(KeyQ, ModSuper);
+        rig.Release();
+        CHECK(s.Heard().empty());
+        rig.Tap(KeyQ, ModSuper);
+        rig.SuperUp();
+        CHECK(s.Heard() == std::vector<uint32_t>{1});
+        CHECK(s.WindowKeys().empty());
+    }
+    SECTION("the overview")
+    {
+        ShortcutRig s;
+        Rig& rig = s.rig;
+        s.Register(1, KeyQ);
+        rig.SuperDown();
+        rig.Tap(KeyO, ModSuper);
+        REQUIRE(rig.desk.OverviewOpen());
+        rig.Tap(KeyQ, ModSuper);
+        rig.SuperUp();
+        CHECK(s.Heard().empty());
+        CHECK(rig.desk.OverviewOpen());
+    }
+    SECTION("the switcher")
+    {
+        ShortcutRig s;
+        Rig& rig = s.rig;
+        rig.Connect(B);
+        rig.Window(B, 1, 1, 200, 150);
+        s.Register(1, KeyQ);
+        rig.SuperDown();
+        rig.Tap(KeyTab, ModSuper);
+        REQUIRE(rig.desk.SwitcherOpen());
+        rig.Tap(KeyQ, ModSuper);
+        CHECK(s.Heard().empty());
+        rig.SuperUp();
+    }
+}
+
+TEST_CASE("desk T9: a shortcut closes the window menu and goes to a shell that holds the keyboard",
+          "[desk][shortcuts]")
+{
+    KeyRig k;
+    Rig& rig = k.rig;
+    rig.Req(ShellClient, 0, W::ShellAttach{0});
+    rig.Req(ShellClient, 0, W::RegisterShortcut{9, KeyQ, 0, 0});
+    k.Focus();
+    k.Drain();
+    REQUIRE(rig.desk.KeyboardOwner() == k.Shell(1));
+    rig.SuperDown();
+    rig.Tap(KeyQ, ModSuper);
+    rig.SuperUp();
+    const Msgs heard = rig.New(ShellClient);
+    CHECK(Count(heard, W::Opcode::Shortcut) == 1);
+    // The layer does not hear the key itself, only the Super key.
+    CHECK(KeyCodes(heard) == std::vector<uint32_t>{KeyMeta, KeyMeta});
+}
+
+TEST_CASE("desk T9: the shell's look is applied to the policy once, and handed on once",
+          "[desk][look]")
+{
+    ShortcutRig s;
+    Rig& rig = s.rig;
+    W::SetLook taken = {};
+    CHECK_FALSE(rig.desk.TakeLook(&taken));
+    REQUIRE(rig.desk.GetManager().GetStyle().layout == Wm::ButtonLayout::Left);
+    REQUIRE(rig.desk.GetManager().WorkspaceCount() == 4);
+
+    rig.Req(ShellClient, 0,
+            W::SetLook{6, 2, W::LookButtonsRight | W::LookPlainWallpaper, 7, 32, 0});
+    CHECK(rig.desk.GetManager().GetStyle().layout == Wm::ButtonLayout::Right);
+    // The high-contrast themes draw a border of two.
+    CHECK(rig.desk.GetManager().GetStyle().border == 2);
+    CHECK(rig.desk.GetManager().WorkspaceCount() == 7);
+    REQUIRE(rig.desk.TakeLook(&taken));
+    CHECK(taken.theme == 6);
+    CHECK(taken.accent == 2);
+    CHECK(taken.flags == (W::LookButtonsRight | W::LookPlainWallpaper));
+    CHECK(taken.pointer_size == 32);
+    CHECK_FALSE(rig.desk.TakeLook(&taken));
+
+    SECTION("the same look again is not handed on again")
+    {
+        rig.Req(ShellClient, 0,
+                W::SetLook{6, 2, W::LookButtonsRight | W::LookPlainWallpaper, 7, 32, 0});
+        CHECK_FALSE(rig.desk.TakeLook(&taken));
+    }
+    SECTION("what changed is applied and the rest is left")
+    {
+        rig.Req(ShellClient, 0, W::SetLook{0, 0, 0, 7, 32, 0});
+        CHECK(rig.desk.GetManager().GetStyle().layout == Wm::ButtonLayout::Left);
+        CHECK(rig.desk.GetManager().GetStyle().border == 1);
+        CHECK(rig.desk.GetManager().WorkspaceCount() == 7);
+        REQUIRE(rig.desk.TakeLook(&taken));
+        CHECK(taken.flags == 0);
+    }
+    SECTION("fewer workspaces bring the windows of the ones that go to the last")
+    {
+        REQUIRE(rig.desk.MoveToWorkspace(s.window, 7));
+        rig.Req(ShellClient, 0, W::SetLook{6, 2, 0, 3, 32, 0});
+        Wm::WindowInfo info;
+        REQUIRE(rig.desk.GetManager().Info(s.window, &info));
+        CHECK(info.workspace == 3);
+        CHECK(rig.desk.GetManager().WorkspaceCount() == 3);
+    }
 }

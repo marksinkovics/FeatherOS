@@ -130,6 +130,8 @@ const std::vector<Stop>& Stops()
         {UI::Role::Button, "Show notification", {}, ""},
         {UI::Role::SegmentedControl, "Alert type", {KeyRight}, "selected Error"},
         {UI::Role::ScrollView, "Scroll bar sample", {KeyDown}, ""},
+        {UI::Role::Button, "Open file", {KeyEnter}, "open dialog opened"},
+        {UI::Role::Button, "Save file", {KeyEnter}, "save dialog opened"},
         {UI::Role::Table, "Sample table", {KeyDown}, "selected wickdeep"},
         {UI::Role::IconGrid, "Sample icons", {KeyRight}, "selected Files"},
         {UI::Role::TextArea, "Sample text", {}, ""},
@@ -199,7 +201,9 @@ TEST_CASE("ui gallery: the trial buttons are in their sections", "[ui][gallery]"
                       {"Menu and tooltip", "Hover for tip"},
                       {"Dialogs and notifications", "Show dialog"},
                       {"Dialogs and notifications", "Show alert"},
-                      {"Dialogs and notifications", "Show notification"}};
+                      {"Dialogs and notifications", "Show notification"},
+                      {"Table, icons and text area", "Open file"},
+                      {"Table, icons and text area", "Save file"}};
     for (const auto& placement : placements)
     {
         INFO(placement.button);
@@ -285,7 +289,7 @@ TEST_CASE("ui gallery: each control is operated by key and says what it did (T24
     gallery.driver.Type("x");
     CHECK(gallery.lines.back() == "edited Sample text");
     // The notification button last: a toast is a layer with a close button that Tab reaches.
-    for (int back = 0; back < 5; ++back)
+    for (int back = 0; back < 7; ++back)
     {
         gallery.driver.Tap(KeyTab, Shift);
     }
@@ -436,8 +440,8 @@ TEST_CASE("ui gallery: a text field has no menu of its own yet, so the page's op
 namespace
 {
 
-constexpr uint32_t GalleryPins[UI::ThemeCount] = {0xdbcd3f10, 0x5651cb4e, 0xc55953af, 0x7107d8d3,
-                                                  0x3c4bde1a, 0xd74b5eb0, 0xc3d52c7b, 0xbccd22b1};
+constexpr uint32_t GalleryPins[UI::ThemeCount] = {0xf5ad2b08, 0x899e6cc6, 0x3025a4a7, 0x667763e3,
+                                                  0x2ba11a22, 0x10ebe250, 0x0a2c3fbb, 0x34a28151};
 
 } // namespace
 

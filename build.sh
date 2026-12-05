@@ -43,7 +43,7 @@ _usage() {
     printf 'SCREEN_SIZE_TEST=ON boots at 1920x1080 on both architectures unless SCREEN is set.\n'
     printf 'SCREEN_GRANTED=WxH (tests only) is the size the guest is expected to have when SCREEN is refused.\n'
     printf 'COMPOSITOR_TEST=ON runs the compositor with a USB tablet and compares the screen with guirender desktop (needs ./build.sh unit-test first).\n'
-    printf 'WM_TEST=ON runs the compositor'"'"'s window management (decorated windows, the window menu, Force Quit) and compares the screen with guirender desktop; WM_PART=frames (decorated windows and the window menu), forcequit (Force Quit of a hung client) or resize (the handles and the size requests) or zones (the snap zones, their preview, the Super arrows and the window menu rows) or motion (every transition held at 60 ms and at 200 ms, ended by Ctrl+Alt+End) or spaces (workspaces: the digit keys, the window menu Move to rows and the switch held at 60 ms) or switcher (Super+Tab: minimized windows brought back, the keys, a click, Escape, Hidden, a window that ends, a window that draws all the time) or overview (Super+O: the grid of three and of four windows, the fade held, hover, Tab, a drag to a workspace, Add, the x and clicks, Escape, Hidden, the switcher and a digit), robust (50 clients killed mid-resize, the hostile modes under a drag, the switcher, the overview and held transitions, Alt+F2 in each; not part of the default run), the first eight when unset (needs ./build.sh unit-test first).\n'
+    printf 'WM_TEST=ON runs the compositor'"'"'s window management (decorated windows, the window menu, Force Quit) and compares the screen with guirender desktop; WM_PART=frames (decorated windows and the window menu), forcequit (Force Quit of a hung client) or resize (the handles and the size requests) or zones (the snap zones, their preview, the Super arrows and the window menu rows) or motion (every transition held at 60 ms and at 200 ms, ended by Ctrl+Alt+End) or spaces (workspaces: the digit keys, the window menu Move to rows and the switch held at 60 ms) or switcher (Super+Tab: minimized windows brought back, the keys, a click, Escape, Hidden, a window that ends, a window that draws all the time) or overview (Super+O: the grid of three and of four windows, the fade held, hover, Tab, a drag to a workspace, Add, the x and clicks, Escape, Hidden, the switcher and a digit) or layers (a stand-in for the shell with a bar and a dock: their zones, boxes and the grace after its end) or shell (a stand-in for the shell that asks for what it must not get, and Force Quit of an app that answers and of one that hangs), or robust (50 clients killed mid-resize, the hostile modes under a drag, the switcher, the overview and held transitions, Alt+F2 in each; not part of the default run), the first ten when unset (needs ./build.sh unit-test first).\n'
     printf 'COMPOSITOR_STATS_TEST=ON drags a window 200 steps with compositor --stats, checks the picture and prints the timing lines; COMPOSITOR_STATS_ACTIVITY=drag|resize|transition|switcher|overview picks what the stretch holds (resize: 200 steps of a handle, transition: workspace switches, switcher and overview: 200 pointer steps over eight windows); BUILD_TYPE and SCREEN choose the build (needs ./build.sh unit-test first).\n'
     printf 'COMPOSITOR_HOSTILE_TEST=ON runs the compositor against misbehaving clients (wintest --crash, --flood, ...) and checks its picture and resources (needs ./build.sh unit-test first).\n'
     printf 'SPLASH_TEST=ON boots the splash with the kernel hook SPLASH_PART names (frames, the default: the boot holds each of\n'
@@ -55,9 +55,14 @@ _usage() {
     printf 'animation plays until the text console or a program takes the screen. The default is ON for iso, run, debug and all, OFF\n'
     printf 'where a test runs (test, smoke, test-all, benchmark, or any *_TEST toggle on), so no test'"'"'s command line changes.\n'
     printf 'ELEMENTS_TEST=ON runs elements under the compositor and compares its window with guirender elements (needs ./build.sh unit-test first).\n'
+    printf 'SHELL_UI_TEST=ON runs desktop with the shell process (deskshell) and checks its bar, its log lines and a restart; SHELL_UI_PART=bar (default) or dock adds the dock stand-in.\n'
+    printf 'DESKTOP_TEST=ON boots that image headless and checks the windows on the screen, Alt+F2 to tty2 with launch, and a killed compositor.\n'
+    printf 'DESKTOP=ON makes iso write, and run boot, a disk image (desktop-disk.img) whose tty1 runs the desktop with elements and three wintest\n'
+    printf 'windows, the bar and the dock, on a USB keyboard and tablet; the other consoles keep the text shell. DESKTOP_LOG=ON adds --log. The desktop action is\n'
+    printf 'build, iso and run with DESKTOP=ON.\n'
     printf 'LIMINE_TIMEOUT=N makes the ISO'"'"'s Limine wait N seconds at its menu (default 0, which hides it).\n'
     printf 'Actions: build, iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
-    printf '         benchmark, debug, all, clean, fullclean, command-line (prints what iso, or with\n'
+    printf '         benchmark, debug, desktop, all, clean, fullclean, command-line (prints what iso, or with\n'
     printf '         command-line-smoke what smoke, would put on the kernel command line and in limine.conf)\n'
 }
 
@@ -106,6 +111,29 @@ _out_dir() {
 
 _kernel_iso() {
     printf '%s/featheros.iso\n' "$(_out_dir)"
+}
+
+_desktop_wanted() {
+    _is_on "${DESKTOP:-OFF}" || _is_on "${DESKTOP_TEST:-OFF}"
+}
+
+# The disk image the ISO is run with: the desktop preview has its own, so the test disk of every
+# other command stays what it was.
+_disk_image() {
+    if _desktop_wanted; then
+        printf '%s/desktop-disk.img\n' "$(_out_dir)"
+    else
+        printf '%s/virtio-disk.img\n' "$(_out_dir)"
+    fi
+}
+
+# Control and Alt together count as Super on a Mac host (docs/design/M39.md), where Command is taken.
+_desktop_compositor_arguments() {
+    local arguments=--dev
+    if [ "$(uname -s)" = Darwin ]; then
+        arguments="$arguments --ctrl-alt-super"
+    fi
+    printf '%s\n' "$arguments"
 }
 
 _is_on() {
@@ -476,7 +504,8 @@ _image_inputs() {
         "$SCRIPT_DIR/initramfs/sample.json" "$SCRIPT_DIR/initramfs/http-request.txt" \
         "$SCRIPT_DIR/initramfs/http-response.txt" "$system_dir/"
     cp -R "$SCRIPT_DIR/initramfs/etc" "$root_dir/"
-    cp -R "$SCRIPT_DIR/initramfs/fonts" "$SCRIPT_DIR/initramfs/gui" "$system_dir/"
+    cp -R "$SCRIPT_DIR/initramfs/fonts" "$SCRIPT_DIR/initramfs/gui" "$SCRIPT_DIR/initramfs/apps" \
+        "$system_dir/"
     # Debug builds keep their debug information and symbols in build/<arch>/programs for gdb; the
     # copies the system runs leave both out, so they stay small (Embedded Swift's mangled names
     # alone take a quarter of a Swift program, and debug information three quarters of a
@@ -571,9 +600,20 @@ iso() {
         exit 1
     fi
     mkdir -p "$out_dir"
-    python3 "$SCRIPT_DIR/tools/create_test_disk.py" "$out_dir/virtio-disk.img" \
+    local -a disk_args=()
+    if _desktop_wanted; then
+        disk_args+=(--desktop-preview --desktop-compositor "$(_desktop_compositor_arguments)")
+        if _is_on "${DESKTOP_LOG:-OFF}" || _is_on "${DESKTOP_TEST:-OFF}"; then
+            disk_args+=(--desktop-log)
+        fi
+        # DESKTOP_TEST's smoke case compares the screen without a shell.
+        if ! _is_on "${DESKTOP_TEST:-OFF}"; then
+            disk_args+=(--desktop-shell)
+        fi
+    fi
+    python3 "$SCRIPT_DIR/tools/create_test_disk.py" "$(_disk_image)" \
         "$SCRIPT_DIR/initramfs/block.txt" --programs "$build_dir/disk-programs" \
-        --layout "${DISK_LAYOUT:-mbr}"
+        --layout "${DISK_LAYOUT:-mbr}" "${disk_args[@]}"
 
     local iso_root="$out_dir/iso_root"
     local iso_path
@@ -669,10 +709,13 @@ run() {
         if [[ "${QEMU_ZOOM:-ON}" != OFF && "${QEMU_ZOOM:-ON}" != 0 ]]; then
             run_args+=(--zoom)
         fi
+        if _desktop_wanted; then
+            run_args+=(--usb-input)
+        fi
         python3 "$SCRIPT_DIR/tools/qemu_run.py" \
             --arch aarch64 \
             --firmware "$firmware" \
-            --disk "$out_dir/virtio-disk.img" \
+            --disk "$(_disk_image)" \
             --log-file "$out_dir/serial.log" \
             "${run_args[@]}" "$iso_path"
     elif [ "$ARCH" = "x86_64" ]; then
@@ -687,9 +730,12 @@ run() {
         if [[ "${QEMU_ZOOM:-ON}" != OFF && "${QEMU_ZOOM:-ON}" != 0 ]]; then
             run_args+=(--zoom)
         fi
+        if _desktop_wanted; then
+            run_args+=(--usb-input)
+        fi
         python3 "$SCRIPT_DIR/tools/qemu_run.py" \
             --arch x86_64 \
-            --disk "$out_dir/virtio-disk.img" \
+            --disk "$(_disk_image)" \
             --log-file "$out_dir/serial.log" \
             "${run_args[@]}" "$iso_path"
     else
@@ -705,8 +751,8 @@ smoke_test() {
     local iso_path build_dir out_dir
     build_dir=$(_build_dir)
     out_dir=$(_out_dir)
-    local -a smoke_args=(--arch "$ARCH" --build-dir "$build_dir" --disk "$out_dir/virtio-disk.img"
-        --session-output "$out_dir/smoke-output.txt")
+    local -a smoke_args=(--arch "$ARCH" --build-dir "$build_dir" --disk "$(_disk_image)"
+    --session-output "$out_dir/smoke-output.txt")
     if [[ "${PANIC_TEST:-OFF}" == ON || "${PANIC_TEST:-OFF}" == 1 ]]; then
         smoke_args+=(--expect-panic)
     fi
@@ -778,6 +824,12 @@ smoke_test() {
     fi
     if _is_on "${ELEMENTS_TEST:-OFF}"; then
         smoke_args+=(--expect-elements)
+    fi
+    if _is_on "${SHELL_UI_TEST:-OFF}"; then
+        smoke_args+=(--expect-shell-ui)
+    fi
+    if _is_on "${DESKTOP_TEST:-OFF}"; then
+        smoke_args+=(--expect-desktop-preview)
     fi
     if _is_on "${PCI_TEST:-OFF}"; then
         smoke_args+=(--expect-pci)
@@ -1063,6 +1115,12 @@ for action in "${ACTIONS[@]}"; do
             benchmark
             ;;
         debug)
+            build
+            iso
+            run
+            ;;
+        desktop)
+            DESKTOP=ON
             build
             iso
             run

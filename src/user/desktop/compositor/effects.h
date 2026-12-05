@@ -71,6 +71,26 @@ private:
     bool m_shown = false;
 };
 
+// The flat tint under a modal layer (M42 D5): one painted node of the layer's own scene layer the
+// size of the output, so that no ARGB buffer of that size exists. The scene borrows this object
+// until the node goes.
+class ScrimPainter final : public NodePainter
+{
+public:
+    ScrimPainter() = default;
+    ScrimPainter(const ScrimPainter&) = delete;
+    ScrimPainter& operator=(const ScrimPainter&) = delete;
+
+    // 0xAARRGGBB with straight alpha.
+    void SetColor(Graphics::Color color);
+    Graphics::Color Color() const;
+
+    void Paint(Graphics::Canvas& canvas) const override;
+
+private:
+    Graphics::Color m_color = 0;
+};
+
 // The pixels of some nodes, drawn once into an ARGB surface of the compositor's own (design D9,
 // I13) and shown by one node of the Effect layer that the caller owns. It holds nothing of a
 // client: the nodes are drawn when Capture is called and never read again, so what they showed may

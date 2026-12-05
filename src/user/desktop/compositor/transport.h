@@ -47,7 +47,18 @@ public:
     SocketTransport() = default;
     ~SocketTransport() override;
 
+    // Called after each connection is taken and before the Server is asked about it, so that what
+    // the Server's answer depends on (a grant that has just been written to the control channel)
+    // is in before it is given.
+    class AcceptHook
+    {
+    public:
+        virtual ~AcceptHook() = default;
+        virtual void BeforeAccept(int64_t now) = 0;
+    };
+
     void BindServer(Server* server);
+    void SetAcceptHook(AcceptHook* hook);
     // Whether Kill reports what it did (the compositor's --log); it prints nothing otherwise.
     void SetLog(bool log);
 
@@ -92,6 +103,7 @@ private:
     void Drop(ClientId client);
 
     Server* m_server = nullptr;
+    AcceptHook* m_accept_hook = nullptr;
     int m_listener = -1;
     bool m_log = false;
     int m_error = 0;

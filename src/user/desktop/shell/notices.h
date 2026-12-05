@@ -1,0 +1,108 @@
+#ifndef FEATHEROS_USER_DESKTOP_SHELL_NOTICES_H
+#define FEATHEROS_USER_DESKTOP_SHELL_NOTICES_H
+
+#include "user/desktop/wire/messages.h"
+#include "user/desktop/wire/shell_messages.h"
+#include "user/text/foreign.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace FeatherOS::Desktop::Shell
+{
+
+// The notices the shell holds (M42 1.9, I17: the list is lost with the shell). Without a view: the
+// toasts layer and the popover show Notices() and Toasts().
+constexpr size_t MaxNotices = 64;
+constexpr size_t MaxToasts = 4;
+constexpr size_t NoticeTitleBytes = 96;
+// A press on a toast younger than this does nothing, so that a click meant for a window does not
+// land on a toast that came under it.
+constexpr int64_t ToastPressGuardMs = 400;
+
+struct Notice
+{
+    uint64_t serial = 0;
+    uint32_t app = 0; // 0 is the shell's own
+    uint32_t id = 0;
+    uint32_t glyph = 0;
+    Text::Foreign title;
+    Text::Foreign body;
+    int64_t posted_ms = 0;
+};
+
+struct Toast
+{
+    uint64_t serial = 0; // of the notice in the list
+    int64_t shown_ms = 0;
+    int64_t expires_ms = -1; // -1: stays until dismissed
+};
+
+struct NoticePress
+{
+    // False: the press was too early, or there is no such toast.
+    bool handled = false;
+    // True for an app's notice: the shell sends NotifyActivated and activates the app.
+    bool activate = false;
+    uint32_t app = 0;
+    uint32_t id = 0;
+};
+
+// The shell's own words (M42 1.9): "No windows", "Moved to Workspace n", "<app> quit
+// unexpectedly", else empty. `value` is the workspace for kind 2; `app_name` is for kind 3.
+std::string HintNoticeText(uint32_t kind, uint32_t value, std::string_view app_name);
+std::string LaunchFailedText(std::string_view name, std::string_view reason);
+// The list's time: "now", "5 min ago", "2 h ago", "3 d ago".
+std::string NoticeAge(int64_t age_ms);
+
+class NoticeModel final
+{
+public:
+    // 5, 10 or 0 (until dismissed); anything else is 5.
+    void SetSeconds(uint32_t seconds);
+    // On: no toast is made, and the toasts shown go (the list keeps them).
+    void SetDnd(bool on);
+    bool Dnd() const;
+
+    // The first line of `text` is the title, the rest the body; a notice with no text at all is
+    // dropped. With NoticeReplaces the app's notice of the same id goes first, so the new one is
+    // the newest in both lists. True when a toast was made.
+    bool Post(uint32_t app, const Wire::Notify& notify, int64_t now_ms);
+    // The shell's own: the same text twice shows once, as the newest.
+    bool PostOwn(std::string_view text, int64_t now_ms);
+
+    // Removes the toasts that are due; true when any went.
+    bool Advance(int64_t now_ms);
+    // The next time Advance has work, or false.
+    bool NextDeadline(int64_t* deadline_ms) const;
+
+    NoticePress Press(size_t toast, int64_t now_ms);
+    void DismissToast(size_t toast);
+    void Remove(uint64_t serial);
+    void Clear();
+
+    // Newest first.
+    const std::vector<Notice>& Notices() const;
+    // Oldest first.
+    const std::vector<Toast>& Toasts() const;
+    const Notice* Find(uint64_t serial) const;
+
+private:
+    void Add(Notice notice, int64_t now_ms, bool* toasted);
+    void Drop(uint64_t serial);
+    template <typename Match> void DropWhere(Match match);
+
+    std::vector<Notice> m_notices;
+    std::vector<Toast> m_toasts;
+    uint64_t m_serial = 0;
+    uint32_t m_seconds = 5;
+    bool m_dnd = false;
+};
+
+} // namespace FeatherOS::Desktop::Shell
+
+#endif

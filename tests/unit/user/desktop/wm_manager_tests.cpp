@@ -1299,3 +1299,37 @@ TEST_CASE("the cap and the count are never trusted: nothing grows with a client'
     CHECK(manager.Count() == Wm::Manager::MaximumWindows);
     CheckInvariants(manager);
 }
+
+TEST_CASE("Infos lists every window from the top of the stack, as Info says of each", "[wm]")
+{
+    Wm::Manager manager = MakeManager();
+    std::vector<WindowInfo> infos;
+    manager.Infos(&infos);
+    CHECK(infos.empty());
+    CHECK(manager.Open(1, {300, 200}));
+    CHECK(manager.Open(2, {300, 200}));
+    CHECK(manager.Open(3, {300, 200}));
+    CHECK(manager.MoveToWorkspace(1, 2));
+    CHECK(manager.Minimize(2));
+    manager.Infos(&infos);
+    REQUIRE(infos.size() == 3);
+    const std::vector<WindowId> stack = manager.Stack();
+    for (size_t index = 0; index < infos.size(); ++index)
+    {
+        const WindowInfo single = InfoOf(manager, stack[index]);
+        CHECK(infos[index].id == stack[index]);
+        CHECK(infos[index].frame == single.frame);
+        CHECK(infos[index].floating == single.floating);
+        CHECK(infos[index].zone == single.zone);
+        CHECK(infos[index].workspace == single.workspace);
+        CHECK(infos[index].minimized == single.minimized);
+        CHECK(infos[index].focused == single.focused);
+        CHECK(infos[index].visible == single.visible);
+    }
+    // The vector is the caller's: a second call replaces, never appends.
+    manager.Infos(&infos);
+    CHECK(infos.size() == 3);
+    CHECK(manager.Remove(3));
+    manager.Infos(&infos);
+    CHECK(infos.size() == 2);
+}

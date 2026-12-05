@@ -30,6 +30,41 @@ constexpr Layout Layouts[] = {
     {Opcode::Pong, Request, None, sizeof(Pong), 0, NoString},
     {Opcode::PlacePopup, Request, Numbered, sizeof(PlacePopup), 0, NoString},
 
+    {Opcode::MenuBegin, Request, None, sizeof(MenuBegin), 0, NoString},
+    {Opcode::MenuItem, Request, None, sizeof(MenuItem), offsetof(MenuItem, text), MenuTextLength},
+    {Opcode::MenuEnd, Request, None, sizeof(MenuEnd), 0, NoString},
+    {Opcode::MenuState, Request, None, sizeof(MenuState), 0, NoString},
+    {Opcode::Notify, Request, None, sizeof(Notify), offsetof(Notify, text), NoticeTextLength},
+    {Opcode::SetLayer, Request, Numbered, sizeof(SetLayer), 0, NoString},
+    {Opcode::ShellFocus, Request, Numbered, sizeof(ShellFocus), 0, NoString},
+    {Opcode::RegisterShortcut, Request, None, sizeof(RegisterShortcut), 0, NoString},
+    {Opcode::ShellAttach, Request, None, sizeof(ShellAttach), 0, NoString},
+    {Opcode::ShellAction, Request, None, sizeof(ShellAction), 0, NoString},
+    {Opcode::SetIconRect, Request, None, sizeof(SetIconRect), 0, NoString},
+    {Opcode::SetLook, Request, None, sizeof(SetLook), 0, NoString},
+    {Opcode::SetAppFlags, Request, None, sizeof(SetAppFlags), 0, NoString},
+    {Opcode::AppMenuChoose, Request, None, sizeof(AppMenuChoose), 0, NoString},
+    {Opcode::SettingSet, Request, None, sizeof(SettingSet), offsetof(SettingSet, text),
+     SettingTextLength},
+    {Opcode::SettingValue, Request, None, sizeof(SettingValue), offsetof(SettingValue, text),
+     SettingTextLength},
+
+    // Replies of an app are requests of its surface; a reader's own requests have no object.
+    {Opcode::AccessAttach, Request, None, sizeof(AccessAttach), 0, NoString},
+    {Opcode::AccessQuery, Request, None, sizeof(AccessQuery), 0, NoString},
+    {Opcode::AccessAction, Request, None, sizeof(AccessAction), offsetof(AccessAction, text),
+     AccessTextLength},
+    {Opcode::AccessHighlight, Request, None, sizeof(AccessHighlight), 0, NoString},
+    {Opcode::AccessNode, Request, Numbered, sizeof(AccessNode), 0, NoString},
+    {Opcode::AccessChildren, Request, Numbered, sizeof(AccessChildren), 0, NoString},
+    {Opcode::AccessString, Request, Numbered, sizeof(AccessString), offsetof(AccessString, text),
+     AccessTextLength},
+    {Opcode::AccessRange, Request, Numbered, sizeof(AccessRange), 0, NoString},
+    {Opcode::AccessDone, Request, Numbered, sizeof(AccessDone), 0, NoString},
+    {Opcode::AccessEvent, Request, Numbered, sizeof(AccessEvent), 0, NoString},
+    {Opcode::AccessAnnounce, Request, Numbered, sizeof(AccessAnnounce),
+     offsetof(AccessAnnounce, text), AccessTextLength},
+
     {Opcode::Welcome, Event, None, sizeof(Welcome), 0, NoString},
     {Opcode::Output, Event, None, sizeof(Output), 0, NoString},
     {Opcode::Theme, Event, None, sizeof(Theme), 0, NoString},
@@ -48,6 +83,47 @@ constexpr Layout Layouts[] = {
     {Opcode::Ping, Event, None, sizeof(Ping), 0, NoString},
     {Opcode::Error, Event, None, sizeof(Error), offsetof(Error, text), ErrorTextLength},
     {Opcode::PopupDone, Event, Numbered, 0, 0, NoString},
+
+    {Opcode::MenuChosen, Event, None, sizeof(MenuChosen), 0, NoString},
+    {Opcode::LayerDone, Event, Numbered, 0, 0, NoString},
+    {Opcode::QuitRequested, Event, None, 0, 0, NoString},
+    {Opcode::NotifyActivated, Event, None, sizeof(NotifyActivated), 0, NoString},
+    {Opcode::SettingChanged, Event, None, sizeof(SettingValue), offsetof(SettingValue, text),
+     SettingTextLength},
+    {Opcode::OpenWindow, Event, None, 0, 0, NoString},
+    {Opcode::Shortcut, Event, None, sizeof(Shortcut), 0, NoString},
+    {Opcode::BackgroundPress, Event, None, sizeof(BackgroundPress), 0, NoString},
+    {Opcode::ShellState, Event, None, sizeof(ShellState), 0, NoString},
+    {Opcode::ShellWindow, Event, Numbered, sizeof(ShellWindow), offsetof(ShellWindow, title),
+     TitleLength},
+    {Opcode::AppMenuBegin, Event, Numbered, sizeof(MenuBegin), 0, NoString},
+    {Opcode::AppMenuItem, Event, Numbered, sizeof(MenuItem), offsetof(MenuItem, text),
+     MenuTextLength},
+    {Opcode::AppMenuEnd, Event, Numbered, sizeof(MenuEnd), 0, NoString},
+    {Opcode::AppMenuState, Event, Numbered, sizeof(MenuState), 0, NoString},
+    {Opcode::ShellApp, Event, Numbered, sizeof(ShellApp), offsetof(ShellApp, app_id), AppIdLength},
+    {Opcode::Notification, Event, Numbered, sizeof(Notify), offsetof(Notify, text),
+     NoticeTextLength},
+    {Opcode::ShellWindowGone, Event, Numbered, 0, 0, NoString},
+    {Opcode::ShellAppGone, Event, Numbered, 0, 0, NoString},
+    {Opcode::ShellHint, Event, None, sizeof(ShellHint), 0, NoString},
+    {Opcode::AppSetting, Event, Numbered, sizeof(SettingSet), offsetof(SettingSet, text),
+     SettingTextLength},
+
+    {Opcode::AccessState, Event, None, sizeof(AccessState), 0, NoString},
+    {Opcode::AccessKey, Event, None, sizeof(AccessKey), 0, NoString},
+    {Opcode::RelayAccessQuery, Event, Numbered, sizeof(AccessQuery), 0, NoString},
+    {Opcode::RelayAccessAction, Event, Numbered, sizeof(AccessAction), offsetof(AccessAction, text),
+     AccessTextLength},
+    {Opcode::RelayAccessNode, Event, None, sizeof(AccessNode), 0, NoString},
+    {Opcode::RelayAccessChildren, Event, None, sizeof(AccessChildren), 0, NoString},
+    {Opcode::RelayAccessString, Event, None, sizeof(AccessString), offsetof(AccessString, text),
+     AccessTextLength},
+    {Opcode::RelayAccessRange, Event, None, sizeof(AccessRange), 0, NoString},
+    {Opcode::RelayAccessDone, Event, None, sizeof(AccessDone), 0, NoString},
+    {Opcode::RelayAccessEvent, Event, None, sizeof(AccessEvent), 0, NoString},
+    {Opcode::RelayAccessAnnounce, Event, None, sizeof(AccessAnnounce),
+     offsetof(AccessAnnounce, text), AccessTextLength},
 };
 
 constexpr size_t LayoutCount = sizeof(Layouts) / sizeof(Layouts[0]);
@@ -211,6 +287,81 @@ bool ValidBody(const Layout& layout, uint32_t object, const uint8_t* body, size_
     return true;
 }
 
+bool ValidUtf8(const char* bytes, size_t length)
+{
+    const auto* data = reinterpret_cast<const uint8_t*>(bytes);
+    size_t at = 0;
+    while (at < length)
+    {
+        const size_t used = SequenceLength(data + at, length - at);
+        if (used == 0)
+        {
+            return false;
+        }
+        at += used;
+    }
+    return true;
+}
+
+size_t Utf8SequenceLength(const char* bytes, size_t available)
+{
+    return available == 0 ? 0 : SequenceLength(reinterpret_cast<const uint8_t*>(bytes), available);
+}
+
+uint32_t Utf8CodePoint(const char* bytes, size_t length)
+{
+    const auto* data = reinterpret_cast<const uint8_t*>(bytes);
+    if (length == 1)
+    {
+        return data[0];
+    }
+    uint32_t code = data[0] & (0xFFU >> (length + 1));
+    for (size_t index = 1; index < length; ++index)
+    {
+        code = code << 6 | (data[index] & 0x3FU);
+    }
+    return code;
+}
+
+bool IsDirectionOrInvisible(uint32_t code_point)
+{
+    return (code_point >= 0x202A && code_point <= 0x202E) ||
+           (code_point >= 0x2066 && code_point <= 0x2069) || code_point == 0x200B ||
+           code_point == 0x200E || code_point == 0x200F || code_point == 0x061C ||
+           code_point == 0x2028 || code_point == 0x2029 || code_point == 0xFEFF;
+}
+
+bool IsBlank(uint32_t code_point)
+{
+    return code_point == 0x20 || code_point == 0xA0 || code_point == 0x1680 ||
+           (code_point >= 0x2000 && code_point <= 0x200A) || code_point == 0x202F ||
+           code_point == 0x205F || code_point == 0x3000;
+}
+
+bool ValidDisplayString(const char* field, size_t length, bool allow_tab, bool allow_newline)
+{
+    if (!ValidString(field, length))
+    {
+        return false;
+    }
+    const auto* bytes = reinterpret_cast<const uint8_t*>(field);
+    for (size_t at = 0; at < length && bytes[at] != 0; ++at)
+    {
+        const uint8_t byte = bytes[at];
+        if (byte == 0x7F ||
+            (byte < 0x20 && !(byte == '\t' && allow_tab) && !(byte == '\n' && allow_newline)))
+        {
+            return false;
+        }
+        // U+0080 to U+009F are 0xC2 0x80 to 0xC2 0x9F; ValidString has checked the sequence.
+        if (byte == 0xC2 && bytes[at + 1] < 0xA0)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool ValidPointerShape(uint32_t shape)
 {
     return shape >= static_cast<uint32_t>(PointerShape::Arrow) &&
@@ -219,12 +370,12 @@ bool ValidPointerShape(uint32_t shape)
 
 bool ValidRole(uint32_t role)
 {
-    return role >= RoleWindow && role <= RoleTooltip;
+    return role >= RoleWindow && role <= RoleLayer;
 }
 
 bool ValidSide(uint32_t side)
 {
-    return side >= SideBelow && side <= SideAbove;
+    return side >= SideBelow && side <= SideLeft;
 }
 
 bool ValidBufferFormat(uint32_t format)

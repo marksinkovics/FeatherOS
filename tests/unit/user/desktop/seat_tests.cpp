@@ -2278,3 +2278,34 @@ TEST_CASE("the pointer over nothing is the host's to hover, while no button is h
     CHECK(f.seat.Over() == 1);
     f.NoViolations();
 }
+
+TEST_CASE("the keyboard handed back and forth between two surfaces: one has it, and a key goes to "
+          "that one alone (I8)",
+          "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.seat.SetFocus(1);
+    f.host.Take();
+    // A layer takes the keyboard and gives it back, each time with a key held down.
+    for (int round = 0; round < 3; ++round)
+    {
+        f.Key(KeyA, KeyKind::Press);
+        f.seat.SetFocus(2);
+        f.Key(KeyB, KeyKind::Press);
+        f.Key(KeyA, KeyKind::Release);
+        f.seat.SetFocus(1);
+        f.Key(KeyB, KeyKind::Release);
+        const Log log = f.host.Take();
+        CHECK(log == Log{L("key", 1, KeyA, "press", 0), L("keyleave", 1), L("keyenter", 2, 0),
+                         L("key", 2, KeyB, "press", 0), L("keyleave", 2), L("keyenter", 1, 0)});
+        f.NoViolations();
+    }
+    // The surface that held it going while the other is asked for it.
+    f.seat.SetFocus(2);
+    f.Remove(2);
+    f.seat.SetFocus(1);
+    CHECK(f.host.Take() == Log{L("keyleave", 1), L("keyenter", 2, 0), L("keyenter", 1, 0)});
+    CHECK(f.seat.Focus() == 1);
+    f.NoViolations();
+}

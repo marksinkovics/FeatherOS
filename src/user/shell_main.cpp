@@ -1,0 +1,169 @@
+#include "user/command_line.h"
+#include "user/desktop/client/connection.h"
+#include "user/desktop/client/socket_peer.h"
+#include "user/desktop/shell/shell_app.h"
+#include "user/desktop/shell/status.h"
+#include "user/ui/application.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <algorithm>
+#include <string>
+
+namespace
+{
+
+namespace D = FeatherOS::Desktop;
+namespace UI = FeatherOS::UI;
+
+constexpr char Usage[] =
+    "usage: deskshell [--log] [--dock] [--apps DIR] [--pin ID,...] [--dock-size "
+    "PIXELS] [--settings FILE] [--die-on-press] [--test-keys] [--clock TIME] [--cpu PERCENT] "
+    "[--net ADDRESS]\n";
+constexpr char Help[] =
+    "usage: deskshell [--log] [--dock] [--apps DIR] [--pin ID,...] [--dock-size PIXELS]\n"
+    "                 [--settings FILE] [--die-on-press] [--test-keys] [--clock TIME]\n"
+    "                 [--cpu PERCENT] [--net ADDRESS]\n"
+    "The desktop's shell: a client with the Shell role that `desktop --shell` starts. It attaches\n"
+    "to the compositor and keeps a bar at the top of the screen; --dock adds the dock at the\n"
+    "bottom, with the apps of --apps (default /system/apps), --pin ids kept in it and --dock-size\n"
+    "32 to 64 (44), both defaults of the settings file's dock.items and dock.size. The file is\n"
+    "--settings FILE (default $HOME/.config/desktop.conf): it sets the look, the dock and Do Not\n"
+    "Disturb, and the dock's Keep and Remove are written to it. --log prints one line per state\n"
+    "change as 'shell: <what>' ('attached', 'bar mapped 1024x28 exclusive 28 top', 'window 3 app 2 "
+    "...', 'bar item clock \"Mon 30 Nov  09:41\" at 875,2 143x24', 'dock item win at 460,706 "
+    "44x44 ...').\n"
+    "--die-on-press ends the shell with SIGKILL at a press on the bar (a test of the restart).\n"
+    "--test-keys registers Super+F9 (stop the shell), Super+F10 (kill the compositor) and\n"
+    "Super+F11 (kill the shell), for the robustness tests, and implies --die-on-press.\n"
+    "--clock 'YYYY-MM-DD HH:MM' (or with a T between, UTC) fixes the bar's clock, so that a\n"
+    "picture can be reproduced; the bar has no CPU or network item, so --cpu and --net are only\n"
+    "logged.\n";
+
+constexpr int ConnectTimeoutMs = 5000;
+
+bool ParseOptions(int argc, char** argv, D::Shell::ShellOptions* options)
+{
+    for (int i = 1; i < argc; ++i)
+    {
+        if (strcmp(argv[i], "--log") == 0)
+        {
+            options->log = true;
+        }
+        else if (strcmp(argv[i], "--dock") == 0)
+        {
+            options->dock = true;
+        }
+        else if (strcmp(argv[i], "--apps") == 0 && i + 1 < argc)
+        {
+            options->apps = argv[++i];
+        }
+        else if (strcmp(argv[i], "--pin") == 0 && i + 1 < argc)
+        {
+            const std::string list = argv[++i];
+            size_t start = 0;
+            while (start <= list.size())
+            {
+                const size_t comma = std::min(list.find(',', start), list.size());
+                if (comma > start)
+                {
+                    options->pinned.push_back(list.substr(start, comma - start));
+                }
+                start = comma + 1;
+            }
+        }
+        else if (strcmp(argv[i], "--dock-size") == 0 && i + 1 < argc)
+        {
+            char* end = nullptr;
+            const long size = strtol(argv[i + 1], &end, 10);
+            if (end == argv[i + 1] || *end != '\0' || size < D::Shell::DockSizeMin ||
+                size > D::Shell::DockSizeMax)
+            {
+                return false;
+            }
+            options->dock_size = static_cast<int32_t>(size);
+            ++i;
+        }
+        else if (strcmp(argv[i], "--settings") == 0 && i + 1 < argc)
+        {
+            options->settings_path = argv[++i];
+        }
+        else if (strcmp(argv[i], "--die-on-press") == 0)
+        {
+            options->die_on_press = true;
+        }
+        else if (strcmp(argv[i], "--test-keys") == 0)
+        {
+            options->test_keys = true;
+            options->die_on_press = true;
+        }
+        else if (strcmp(argv[i], "--clock") == 0 && i + 1 < argc)
+        {
+            options->clock = argv[++i];
+            int64_t seconds = 0;
+            if (!D::Shell::ParseClock(options->clock, &seconds))
+            {
+                return false;
+            }
+        }
+        else if (strcmp(argv[i], "--net") == 0 && i + 1 < argc)
+        {
+            options->net = argv[++i];
+        }
+        else if (strcmp(argv[i], "--cpu") == 0 && i + 1 < argc)
+        {
+            char* end = nullptr;
+            const long percent = strtol(argv[i + 1], &end, 10);
+            if (end == argv[i + 1] || *end != '\0' || percent < 0 || percent > 100)
+            {
+                return false;
+            }
+            options->cpu = static_cast<int>(percent);
+            ++i;
+        }
+        else
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    if (FeatherOS::User::HelpRequested(argc, argv))
+    {
+        fputs(Help, stdout);
+        return 0;
+    }
+    D::Shell::ShellOptions options;
+    if (!ParseOptions(argc, argv, &options))
+    {
+        fputs(Usage, stderr);
+        return 1;
+    }
+    D::SocketPeer peer;
+    if (!peer.Connect(nullptr, ConnectTimeoutMs))
+    {
+        fprintf(stderr, "deskshell: cannot connect to the compositor: %s\n", strerror(errno));
+        return 1;
+    }
+    D::Connection connection(&peer);
+    if (!connection.Open("shell"))
+    {
+        fprintf(stderr, "deskshell: the compositor did not answer\n");
+        return 1;
+    }
+    UI::Application application(connection);
+    D::Shell::ShellApp shell(application, connection, options);
+    if (!shell.Start())
+    {
+        return 1;
+    }
+    return application.Run();
+}

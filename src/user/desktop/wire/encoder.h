@@ -28,6 +28,14 @@ size_t Encode(uint32_t object, const Body& body, uint8_t* out, size_t capacity)
     return EncodeRaw(Body::Op, object, &body, sizeof(Body), out, capacity);
 }
 
+// A body that has an event's opcode of its own (EventOp): what the server relays under the other
+// direction's opcode.
+template <typename Body>
+size_t EncodeRelayed(uint32_t object, const Body& body, uint8_t* out, size_t capacity)
+{
+    return EncodeRaw(Body::EventOp, object, &body, sizeof(Body), out, capacity);
+}
+
 } // namespace FeatherOS::Desktop::Wire
 
 #endif

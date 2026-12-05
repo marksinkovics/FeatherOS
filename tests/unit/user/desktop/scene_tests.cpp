@@ -3405,3 +3405,139 @@ TEST_CASE("scene.scaled: DrawScaled changes nothing in the scene", "[scene]")
     CHECK(scene.Damaged().Empty());
     CHECK(scene.VisibilityPasses() == passes);
 }
+
+TEST_CASE("scene.layers: the shell's layers stack as the prototype's z-index does", "[scene]")
+{
+    // Added in an order that is not the stack's, each a different colour over the same point.
+    const std::vector<std::pair<Layer, uint32_t>> bottom_to_top = {
+        {Layer::Background, 0x010101}, {Layer::Desktop, 0x020202}, {Layer::Normal, 0x030303},
+        {Layer::Effect, 0x040404},     {Layer::Dock, 0x050505},    {Layer::Flight, 0x060606},
+        {Layer::Bar, 0x070707},        {Layer::Overlay, 0x080808}, {Layer::Notice, 0x090909},
+        {Layer::Top, 0x0A0A0A},        {Layer::Modal, 0x0B0B0B}};
+    std::vector<size_t> order = {7, 2, 10, 0, 5, 9, 1, 8, 3, 6, 4};
+    for (size_t rotation = 0; rotation < order.size(); ++rotation)
+    {
+        std::rotate(order.begin(), order.begin() + 1, order.end());
+        Scene scene;
+        scene.SetOutput(10, 10);
+        std::vector<Surface> sources;
+        sources.reserve(bottom_to_top.size());
+        std::vector<NodeId> nodes(bottom_to_top.size());
+        for (const size_t index : order)
+        {
+            sources.push_back(
+                MakeSurface(10, 10, PixelFormat::Xrgb, bottom_to_top[index].second));
+        }
+        for (size_t at = 0; at < order.size(); ++at)
+        {
+            const size_t index = order[at];
+            nodes[index] = scene.Add(bottom_to_top[index].first);
+            scene.SetSource(nodes[index], &sources[at]);
+        }
+        Surface target(10, 10);
+        scene.Paint(&target);
+        CHECK(Pixel(target, 5, 5) == 0x0B0B0BU);
+        // Taking the top away one at a time shows the next one down, and input skips the layers
+        // that are only drawn: Background never takes it, nor Effect and Flight.
+        for (size_t index = bottom_to_top.size(); index > 0; --index)
+        {
+            const Layer layer = bottom_to_top[index - 1].first;
+            const bool takes = layer != Layer::Background && layer != Layer::Effect &&
+                               layer != Layer::Flight;
+            if (takes)
+            {
+                CHECK(scene.NodeAt(5, 5) == nodes[index - 1]);
+            }
+            scene.Remove(nodes[index - 1]);
+            scene.Paint(&target);
+            if (index > 1)
+            {
+                CHECK(Pixel(target, 5, 5) == bottom_to_top[index - 2].second);
+            }
+        }
+    }
+}
+
+TEST_CASE("scene.layers: input skips Background, Effect and Flight whatever is above or below",
+          "[scene]")
+{
+    Scene scene;
+    scene.SetOutput(10, 10);
+    const Surface square = MakeSurface(10, 10, PixelFormat::Xrgb, 0x111111);
+    const NodeId icons = scene.Add(Layer::Desktop);
+    const NodeId effect = scene.Add(Layer::Effect);
+    const NodeId flight = scene.Add(Layer::Flight);
+    scene.SetSource(icons, &square);
+    scene.SetSource(effect, &square);
+    scene.SetSource(flight, &square);
+    CHECK(scene.NodeAt(5, 5) == icons);
+    scene.Remove(icons);
+    CHECK(scene.NodeAt(5, 5) == 0);
+    const NodeId window = scene.Add(Layer::Normal);
+    scene.SetSource(window, &square);
+    CHECK(scene.NodeAt(5, 5) == window);
+    // The desktop's icons are below a window, the dock above it.
+    const NodeId again = scene.Add(Layer::Desktop);
+    scene.SetSource(again, &square);
+    CHECK(scene.NodeAt(5, 5) == window);
+    const NodeId dock = scene.Add(Layer::Dock);
+    scene.SetSource(dock, &square);
+    CHECK(scene.NodeAt(5, 5) == dock);
+}
+
+TEST_CASE("scene.input rectangle: a node takes input only inside it, and is drawn all the same",
+          "[scene]")
+{
+    Scene scene;
+    scene.SetOutput(30, 30);
+    const Surface below = MakeSurface(30, 30, PixelFormat::Xrgb, 0x112233);
+    const Surface layer = MakeSurface(20, 20, PixelFormat::Xrgb, 0x445566);
+    const NodeId window = scene.Add(Layer::Normal);
+    const NodeId dock = scene.Add(Layer::Dock);
+    scene.SetSource(window, &below);
+    scene.SetSource(dock, &layer);
+    scene.SetPosition(dock, 5, 5);
+    Surface target(30, 30);
+    scene.Paint(&target);
+
+    // The box is the middle 10x10 of the 20x20 buffer (a shadow of 5 round it).
+    scene.SetInputRect(dock, Rectangle{5, 5, 10, 10});
+    CHECK(scene.Damaged().Empty());
+    CHECK(scene.NodeAt(12, 12) == dock);
+    CHECK(scene.NodeAt(10, 10) == dock);
+    CHECK(scene.NodeAt(14, 14) == dock);
+    CHECK(scene.NodeAt(19, 19) == dock);
+    CHECK(scene.NodeAt(9, 9) == window);
+    CHECK(scene.NodeAt(20, 20) == window);
+    CHECK(scene.NodeAt(8, 20) == window);
+    CHECK(scene.NodeAt(24, 24) == window);
+    CHECK(Pixel(target, 6, 6) == 0x445566U);
+    // It follows the node, is in node coordinates and survives a raise.
+    scene.SetPosition(dock, 0, 0);
+    CHECK(scene.NodeAt(7, 7) == dock);
+    CHECK(scene.NodeAt(4, 4) == window);
+    scene.Raise(dock);
+    CHECK(scene.NodeAt(7, 7) == dock);
+    CHECK(scene.NodeAt(16, 16) == window);
+    // An empty rectangle takes nothing; clearing it gives the whole node back.
+    scene.SetInputRect(dock, Rectangle{5, 5, 0, 0});
+    CHECK(scene.NodeAt(7, 7) == window);
+    scene.SetInputRect(dock, Rectangle{-5, -5, 10, 10});
+    CHECK(scene.NodeAt(2, 2) == dock);
+    CHECK(scene.NodeAt(6, 6) == window);
+    scene.ClearInputRect(dock);
+    CHECK(scene.NodeAt(16, 16) == dock);
+    // A node the scene does not have, and 0, change nothing.
+    scene.SetInputRect(0, Rectangle{0, 0, 1, 1});
+    scene.SetInputRect(9999, Rectangle{0, 0, 1, 1});
+    scene.ClearInputRect(9999);
+    // Input off still wins inside the rectangle.
+    scene.SetInputRect(dock, Rectangle{0, 0, 20, 20});
+    scene.SetInput(dock, false);
+    CHECK(scene.NodeAt(7, 7) == window);
+    // The picture is the same with and without it.
+    scene.Paint(&target);
+    Surface full(30, 30);
+    FullRepaint(scene, &full, 30, 30);
+    CHECK(SamePicture(target, full, 30, 30));
+}

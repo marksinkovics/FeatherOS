@@ -1,0 +1,12 @@
+name=Window A
+short=Window A
+description=A test window for the desktop preview
+icon=note
+color=#3c7ea8
+category=Accessories
+command=/system/wintest --title "Window A" --size 400x260
+keywords=preview test window
+flags=single
+role=
+rights=all
+view=

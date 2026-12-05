@@ -1,0 +1,166 @@
+#ifndef FEATHEROS_USER_UI_DOCUMENT_H
+#define FEATHEROS_USER_UI_DOCUMENT_H
+
+#include "../text/foreign.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include <memory>
+#include <string>
+#include <string_view>
+
+namespace FeatherOS::UI
+{
+
+// A file the user chose (design 1.11, invariant I20). Nothing in the interface is a path:
+// `RawPath` is the one way out, for Files and Terminal, and `document_path.cpp` the one file that
+// knows what a document is made of (S8 replaces it with a descriptor).
+
+constexpr size_t DocumentReadLimit = 4U << 20;
+// A temporary is ".NAME.PID.tmp": a longer name is cut to this in it, so the longest file name
+// (255) can be saved.
+constexpr size_t DocumentTempNameBytes = 200;
+constexpr int DocumentTempTries = 16;
+
+enum class FileError : uint8_t
+{
+    None,
+    NotFound,
+    Exists,
+    Denied,
+    IsDirectory,
+    NotDirectory,
+    TooBig,
+    NoSpace,
+    ReadOnly,
+    Busy,
+    NotSupported,
+    Loop,
+    Failed,
+};
+
+enum class FileKind : uint8_t
+{
+    File,
+    Directory,
+    Link,
+    Other,
+};
+
+struct FileStatus
+{
+    FileKind kind = FileKind::File;
+    // The permission bits only (0777).
+    uint32_t mode = 0;
+    uint32_t owner = 0;
+    uint64_t size = 0;
+};
+
+// What a document and the directory lister need of the file system, one call each, so that a test
+// can fail every one in turn. A handle is valid from the call that returns it to its Close.
+class DocumentFiles
+{
+public:
+    using Handle = int64_t;
+
+    virtual ~DocumentFiles() = default;
+
+    // Every link on the way followed; a name that does not exist is NotFound.
+    virtual FileError Resolve(const std::string& path, std::string* real) = 0;
+    // follow = false describes a link itself.
+    virtual FileError Stat(const std::string& path, bool follow, FileStatus* status) = 0;
+
+    virtual FileError OpenRead(const std::string& path, Handle* handle) = 0;
+    // At most count bytes; *got may be less (a short read), and 0 is the end.
+    virtual FileError Read(Handle handle, char* buffer, size_t count, size_t* got) = 0;
+    // A new file that no link or earlier file is at (Exists); mode is a request, which a file
+    // system may ignore.
+    virtual FileError CreateTemp(const std::string& path, uint32_t mode, Handle* handle) = 0;
+    virtual FileError Write(Handle handle, const char* data, size_t count, size_t* written) = 0;
+    // NotSupported where the file system keeps no modes (FAT16).
+    virtual FileError SetMode(Handle handle, uint32_t mode) = 0;
+    virtual FileError Sync(Handle handle) = 0;
+    // A file that is open cannot be renamed or removed: close it first.
+    virtual FileError Close(Handle handle) = 0;
+    // The target of a rename that is a file is replaced, and is Busy while it is open.
+    virtual FileError Rename(const std::string& from, const std::string& to) = 0;
+    virtual FileError Unlink(const std::string& path) = 0;
+    // One folder whose parent exists; Exists when something is there already.
+    virtual FileError MakeDirectory(const std::string& path, uint32_t mode) = 0;
+
+    virtual FileError OpenDirectory(const std::string& path, Handle* handle) = 0;
+    // The next name, never "." or ".."; *end is true, and no name given, past the last one.
+    virtual FileError ReadName(Handle handle, std::string* name, bool* end) = 0;
+    virtual FileError CloseDirectory(Handle handle) = 0;
+
+    virtual uint32_t ProcessId() = 0;
+    // Until users exist (S6) every file and process is owner 0.
+    virtual uint32_t CurrentUser() = 0;
+};
+
+DocumentFiles& SystemDocumentFiles();
+
+class Document
+{
+public:
+    enum class Error : uint8_t
+    {
+        None,
+        NotFound,
+        NotPermitted,
+        NotAFile,
+        TooLarge,
+        NoSpace,
+        ReadOnly,
+        Busy,
+        Damaged,
+        Failed,
+    };
+
+    Document(const Document&) = delete;
+    Document& operator=(const Document&) = delete;
+
+    const Text::Foreign& Name() const;
+    // Chosen by a save dialog and not saved yet.
+    bool IsNew() const;
+    // *bytes is empty after a failure.
+    Error Read(std::string* bytes, size_t limit = DocumentReadLimit) const;
+    // I20: the whole old file or the whole new one is under the name, whichever step fails, with
+    // the old file's permission bits (a new file's are 0644). Busy says a program holds the file
+    // open; the caller tries again later.
+    Error Save(std::string_view bytes);
+
+private:
+    friend class DocumentFactory;
+    friend class RawPath;
+
+    Document(DocumentFiles& files, std::string path, bool is_new);
+
+    DocumentFiles& m_files;
+    std::string m_path;
+    Text::Foreign m_name;
+    bool m_new;
+};
+
+Document::Error ToDocumentError(FileError error);
+
+// The dialogs' way to make a document; the path is what they chose.
+class DocumentFactory
+{
+public:
+    static std::unique_ptr<Document> FromPath(std::string path, bool is_new);
+    static std::unique_ptr<Document> FromPath(DocumentFiles& files, std::string path, bool is_new);
+};
+
+class RawPath
+{
+public:
+    static bool Of(const Document& document, std::string* path);
+};
+
+const char* DescribeDocumentError(Document::Error error);
+
+} // namespace FeatherOS::UI
+
+#endif

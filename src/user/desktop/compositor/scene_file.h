@@ -27,6 +27,7 @@
 //   switcher SELECTED SCROLL N,N,...
 //   overview SCROLL STRIPSCROLL COUNT N,N,...|- [hover=T] [focus=T] [drag=N,X,Y]
 //   preview X,Y,W,H
+//   layer N KIND X,Y,W,H BX,BY,BW,BH FLAGS
 //
 // `frame` is one window, listed from the bottom of the stack to the top. N is its number; X,Y,W,H
 // its FRAME rectangle (the content less nothing: the policy keeps frames, D5; the design's
@@ -54,6 +55,11 @@
 // being dragged and the pointer's place in the output.
 // `preview` is the snap preview (design 1.6), drawn over the windows: the zone's rectangle in the
 // output, which a title drag shows while the pointer is in a zone.
+// `layer` is a mapped layer surface of the shell (M42 1.3), in surface order: N its number, KIND
+// desktop, dock, bar, popover, notice or modal, X,Y,W,H its buffer's place in the output and
+// BX,BY,BW,BH its box (the buffer less the shadow, what takes input). FLAGS is `-` or
+// comma-separated: `dismissable`, `noinput`, `hides`, `scrim=AARRGGBB`, `keyboard=N`,
+// `exclusive=N`. The scene file does not say what the layer shows.
 // In APP and TITLE a backslash starts an escape: `\\` is a backslash and `\xHH` a byte; the
 // printer writes every control byte, 0x7F, a backslash and, in APP, a space that way.
 namespace FeatherOS::Desktop
@@ -90,6 +96,18 @@ struct SceneMenu
     bool force_quit = false;
 };
 
+struct SceneLayer
+{
+    uint32_t id = 0;
+    uint32_t kind = 0;
+    Wm::Rectangle buffer{0, 0, 0, 0};
+    Wm::Rectangle box{0, 0, 0, 0};
+    uint32_t flags = 0;
+    uint32_t scrim = 0;
+    uint32_t keyboard = 0;
+    uint32_t exclusive = 0;
+};
+
 struct SceneSwitcher
 {
     int32_t selected = 0;
@@ -113,6 +131,7 @@ struct SceneOverview
 struct SceneFile
 {
     static constexpr size_t MaximumWindows = 256;
+    static constexpr size_t MaximumLayers = 16;
     static constexpr size_t MaximumTextBytes = 1U << 20;
 
     UI::ThemeId theme = UI::ThemeId::Dusk;
@@ -134,11 +153,13 @@ struct SceneFile
     SceneOverview overview;
     bool has_preview = false;
     Wm::Rectangle preview{0, 0, 0, 0};
+    std::vector<SceneLayer> layers;
 };
 
 // False with a message that names the line, for text past MaximumTextBytes, a line that is not
 // one of the above, a number outside its range (coordinates +-100000, sizes 0 to 16384, window
-// numbers 1 and up), a window number used twice or more than MaximumWindows windows. `file` is
+// numbers 1 and up), a window number used twice or more than MaximumWindows windows, a layer number
+// used twice or more than MaximumLayers layers. `file` is
 // left as it was on failure.
 bool ParseSceneFile(const std::string& text, SceneFile* file, std::string* error);
 // The same text again: ParseSceneFile(FormatSceneFile(f)) gives f. Lines for what is not set are

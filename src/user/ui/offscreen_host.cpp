@@ -11,10 +11,10 @@ namespace FeatherOS::UI
 namespace
 {
 
-Graphics::Surface MakeSurface(Size size)
+Graphics::Surface MakeSurface(Size size, Graphics::PixelFormat format)
 {
     Graphics::Surface surface(std::clamp(size.width, 1, Graphics::MaximumDimension),
-                              std::clamp(size.height, 1, Graphics::MaximumDimension));
+                              std::clamp(size.height, 1, Graphics::MaximumDimension), format);
     surface.Fill(OffscreenHost::Unpainted);
     return surface;
 }
@@ -127,8 +127,14 @@ OffscreenHost::OffscreenHost(Size size) : OffscreenHost(size, size)
     m_output_set = false;
 }
 
-OffscreenHost::OffscreenHost(Size size, Size output)
-    : m_surface(MakeSurface(size)), m_composed(1, 1), m_output(output), m_output_set(true),
+OffscreenHost::OffscreenHost(Size size, Graphics::PixelFormat format)
+    : OffscreenHost(size, size, format)
+{
+    m_output_set = false;
+}
+
+OffscreenHost::OffscreenHost(Size size, Size output, Graphics::PixelFormat format)
+    : m_surface(MakeSurface(size, format)), m_composed(1, 1), m_output(output), m_output_set(true),
       m_popups_refused(false), m_popups_opened(0), m_fails(false), m_owed(false), m_ready(false),
       m_requests(0), m_begun(0), m_now(0), m_shape(PointerId::Arrow), m_shape_calls(0),
       m_text_input_set(false), m_text_input_calls(0)
@@ -302,7 +308,7 @@ const std::string& OffscreenHost::Title() const
 
 void OffscreenHost::Resize(Size size)
 {
-    m_surface = MakeSurface(size);
+    m_surface = MakeSurface(size, m_surface.Format());
 }
 
 void OffscreenHost::SetBeginFrameFails(bool fails)

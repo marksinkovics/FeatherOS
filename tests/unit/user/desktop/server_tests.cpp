@@ -5,9 +5,12 @@
 #include "user/desktop/compositor/seat.h"
 #include "user/desktop/compositor/server.h"
 #include "user/desktop/scene/scene.h"
+#include "user/desktop/session/control.h"
+#include "user/desktop/session/control_reader.h"
 #include "user/desktop/wire/decoder.h"
 #include "user/desktop/wire/encoder.h"
 #include "user/desktop/wire/messages.h"
+#include "user/desktop/wm/shortcuts.h"
 #include "user/graphics/surface.h"
 
 #include <algorithm>
@@ -20,6 +23,7 @@
 #include <random>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace FeatherOS::Desktop;
@@ -158,6 +162,12 @@ public:
         m_stack.erase(std::remove(m_stack.begin(), m_stack.end(), surface), m_stack.end());
     }
     void PopupMapped(SurfaceId, int32_t, int32_t, uint32_t, uint32_t) override {}
+    void ShellLooked(const W::SetLook& look) override
+    {
+        looks.push_back(look);
+    }
+    // The looks the shell sent that differed from the one before, in order.
+    std::vector<W::SetLook> looks;
 
     SurfaceId SurfaceAt(int32_t x, int32_t y) override
     {
@@ -272,11 +282,24 @@ struct Rig
         scene.SetOutput(OutputWidth, OutputHeight);
         server.SetOutput(OutputWidth, OutputHeight);
         server.SetTheme(3, 1, 0);
+        // The older tests fill all 32 places with clients of no role; the limits of M42 A1c1 have
+        // tests of their own (RealLimits).
+        server.SetClientLimits(0, W::MaxClients);
+    }
+
+    void RealLimits()
+    {
+        server.SetClientLimits(W::ClientsKeptForRoles, W::MaxClientsPerProcess);
+    }
+
+    static int64_t ProcessOf(ClientId client)
+    {
+        return 1000 + client;
     }
 
     bool Accept(ClientId client)
     {
-        return server.Accept(client, now);
+        return server.Accept(client, ProcessOf(client), now);
     }
 
     // After every `every`th unmap, the whole scene is painted: a node that still showed the
@@ -1902,6 +1925,13 @@ TEST_CASE("server refuses a Hello with the wrong magic or version", "[server]")
         rig.Send(A, HelloBytes(W::Magic, 0));
         ExpectDisconnected(rig, A, W::ErrorCode::BadVersion);
     }
+    SECTION("version 2, the last before the shell's messages")
+    {
+        Rig rig;
+        REQUIRE(rig.Accept(A));
+        rig.Send(A, HelloBytes(W::Magic, 2));
+        ExpectDisconnected(rig, A, W::ErrorCode::BadVersion);
+    }
 }
 
 TEST_CASE("server refuses a second Hello", "[server]")
@@ -1945,6 +1975,150 @@ TEST_CASE("server refuses malformed messages", "[server]")
         fresh.Send(A, entry.second);
         ExpectDisconnected(fresh, A, W::ErrorCode::BadMessage);
         ExpectNothingLeft(fresh);
+    }
+}
+
+// M42 A1a, I1 and I13: no process holds a role yet, so each request that needs one ends the
+// connection with NotPermitted and changes nothing.
+TEST_CASE("server: a request that needs a role is NotPermitted", "[server]")
+{
+    const auto privileged = [](W::Opcode opcode, uint32_t object, const Bytes& body)
+    {
+        return Raw(static_cast<uint16_t>(opcode), static_cast<uint16_t>(8 + body.size()), object,
+                   body);
+    };
+    const std::vector<std::pair<const char*, Bytes>> cases = {
+        {"ShellAttach", Make(0, W::ShellAttach{0})},
+        {"ShellAction", Make(0, W::ShellAction{W::ActionActivate, 1, 1, 0})},
+        {"SetIconRect", Make(0, W::SetIconRect{1, 0, 0, 10, 10})},
+        {"SetLook", Make(0, W::SetLook{0, 0, 0, 4, 24, 0})},
+        {"RegisterShortcut", Make(0, W::RegisterShortcut{1, 57, 0, 0})},
+        {"AppMenuChoose", Make(0, W::AppMenuChoose{1, 1, 1})},
+        {"SetLayer on a surface of the client", Make(1, W::SetLayer{})},
+        {"SetLayer on a number it has none of", Make(77, W::SetLayer{})},
+        {"ShellFocus", Make(1, W::ShellFocus{1})},
+        {"SettingSet", privileged(W::Opcode::SettingSet, 0, Bytes(516, 0))},
+        {"SettingValue", privileged(W::Opcode::SettingValue, 0, Bytes(516, 0))},
+        {"AccessAttach", Make(0, W::AccessAttach{W::AccessAttachTree})},
+        {"AccessQuery", Make(0, W::AccessQuery{})},
+        {"AccessAction", privileged(W::Opcode::AccessAction, 0, Bytes(280, 0))},
+        {"AccessHighlight", Make(0, W::AccessHighlight{})},
+    };
+    // What the client calls itself decides nothing (D10, I1).
+    for (const char* name : {"test", "shell", "settings", "uitest", "desktop", "compositor"})
+    {
+        for (const auto& entry : cases)
+        {
+            INFO(entry.first << " as " << name);
+            Rig fresh;
+            REQUIRE(fresh.Accept(A));
+            W::Hello hello = {};
+            hello.magic = W::Magic;
+            hello.version = W::Version;
+            W::CopyString(hello.app_id, W::AppIdLength, name);
+            fresh.Req(A, 0, hello);
+            fresh.New(A);
+            fresh.CreateSurface(A, 1);
+            fresh.Send(A, entry.second);
+            ExpectDisconnected(fresh, A, W::ErrorCode::NotPermitted);
+            ExpectNothingLeft(fresh);
+        }
+    }
+    SECTION("before the hello it is still the hello that is missing")
+    {
+        Rig rig;
+        REQUIRE(rig.Accept(A));
+        rig.Send(A, Make(0, W::ShellAttach{0}));
+        ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
+    }
+    SECTION("an app's notification with no text is a bad message, not a missing role")
+    {
+        Rig fresh;
+        fresh.Connect(A);
+        fresh.Send(A, Make(0, W::Notify{}));
+        ExpectDisconnected(fresh, A, W::ErrorCode::BadMessage);
+    }
+    SECTION("a request that is not privileged is checked first by the decoder")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Send(A, Raw(static_cast<uint16_t>(W::Opcode::ShellAttach), 8, 0));
+        ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
+    }
+}
+
+// Every request M42 and Y2 added, with an empty body, as a client with no role sends it: the
+// ones that need a role are NotPermitted (requests 56 to 66 and the settings relay's for everybody,
+// until M42b and M44 C1 build them), the rest are served or a bad message. Nothing is left behind.
+TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "[server]")
+{
+    const std::vector<W::Opcode> privileged = {
+        W::Opcode::SetLayer,         W::Opcode::ShellFocus,    W::Opcode::RegisterShortcut,
+        W::Opcode::ShellAttach,      W::Opcode::ShellAction,   W::Opcode::SetIconRect,
+        W::Opcode::SetLook,          W::Opcode::AppMenuChoose, W::Opcode::SettingSet,
+        W::Opcode::SettingValue,     W::Opcode::AccessAttach,  W::Opcode::AccessQuery,
+        W::Opcode::AccessAction,     W::Opcode::AccessHighlight, W::Opcode::AccessNode,
+        W::Opcode::AccessChildren,   W::Opcode::AccessString,  W::Opcode::AccessRange,
+        W::Opcode::AccessDone,       W::Opcode::AccessEvent,   W::Opcode::AccessAnnounce,
+    };
+    size_t covered = 0;
+    for (uint32_t number = 0; number < 0x10000; ++number)
+    {
+        const W::Layout* layout = W::FindLayout(static_cast<uint16_t>(number));
+        if (layout == nullptr || layout->direction != W::Direction::Requests || number < 16)
+        {
+            continue;
+        }
+        INFO(number);
+        ++covered;
+        // Served: an empty body is "no flags" (A1e1), a list of no items begun, a state of an item
+        // no list has (A1e2); each from any client.
+        if (layout->opcode == W::Opcode::SetAppFlags || layout->opcode == W::Opcode::MenuBegin ||
+            layout->opcode == W::Opcode::MenuState)
+        {
+            continue;
+        }
+        const bool needs_role =
+            std::find(privileged.begin(), privileged.end(), layout->opcode) != privileged.end();
+        for (const uint32_t object : {0U, 1U, 99U})
+        {
+            if ((layout->object == W::ObjectRule::None) != (object == 0))
+            {
+                continue;
+            }
+            Rig rig;
+            rig.Connect(A);
+            rig.CreateSurface(A, 1);
+            rig.Send(A, Raw(static_cast<uint16_t>(number),
+                            static_cast<uint16_t>(8 + layout->body_size), object,
+                            Bytes(layout->body_size, 0)));
+            ExpectDisconnected(rig, A,
+                               needs_role ? W::ErrorCode::NotPermitted : W::ErrorCode::BadMessage);
+            ExpectNothingLeft(rig);
+        }
+    }
+    // 16 to 20, 21 to 28, 31, 43, 44 and 56 to 66.
+    CHECK(covered == 5 + 8 + 1 + 2 + 11);
+    CHECK(privileged.size() == 21);
+
+    SECTION("a descriptor with a privileged request is a bad descriptor, and is closed once")
+    {
+        Rig rig;
+        rig.Connect(A);
+        const int descriptor = rig.fake.Open(4096);
+        rig.Send(A, Make(0, W::ShellAttach{0}), {descriptor});
+        ExpectDisconnected(rig, A, W::ErrorCode::BadDescriptor);
+        ExpectNothingLeft(rig);
+        CHECK(rig.fake.double_closes == 0);
+    }
+    SECTION("the same with a descriptor beside a request that is not served")
+    {
+        Rig rig;
+        rig.Connect(A);
+        const int descriptor = rig.fake.Open(4096);
+        rig.Send(A, Make(0, W::SetAppFlags{1}), {descriptor});
+        ExpectDisconnected(rig, A, W::ErrorCode::BadDescriptor);
+        ExpectNothingLeft(rig);
     }
 }
 
@@ -2308,7 +2482,7 @@ TEST_CASE("server descriptors: every one is mapped and closed, or closed, once",
     {
         Rig rig;
         rig.Connect(A);
-        rig.Req(A, 1, W::CreateSurface{4});
+        rig.Req(A, 1, W::CreateSurface{5});
         ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
         Rig other;
         other.Connect(A);
@@ -2439,10 +2613,10 @@ TEST_CASE("server limits: surfaces, buffers and mapped bytes per client", "[serv
         ExpectDisconnected(rig, A, W::ErrorCode::LimitExceeded);
         ExpectNothingLeft(rig);
     }
-    SECTION("160 buffers in all")
+    SECTION("160 buffers in all, 32 of them kept for the shell (1.3)")
     {
         Rig rig;
-        for (ClientId client = 1; client <= 10; ++client)
+        for (ClientId client = 1; client <= 8; ++client)
         {
             rig.Connect(client);
             for (uint32_t number = 1; number <= 16; ++number)
@@ -2450,15 +2624,15 @@ TEST_CASE("server limits: surfaces, buffers and mapped bytes per client", "[serv
                 rig.CreateBuffer(client, number, 1, 1);
             }
         }
-        CHECK(rig.server.TotalBuffers() == 160);
-        rig.Connect(11);
-        rig.CreateBuffer(11, 1, 1, 1);
-        ExpectDisconnected(rig, 11, W::ErrorCode::LimitExceeded);
-        CHECK(rig.server.TotalBuffers() == 160);
-        CHECK(rig.server.ClientCount() == 10);
+        CHECK(rig.server.TotalBuffers() == 128);
+        rig.Connect(9);
+        rig.CreateBuffer(9, 1, 1, 1);
+        ExpectDisconnected(rig, 9, W::ErrorCode::LimitExceeded);
+        CHECK(rig.server.TotalBuffers() == 128);
+        CHECK(rig.server.ClientCount() == 8);
         // A client's end gives its share back.
         rig.server.ClientGone(1);
-        CHECK(rig.server.TotalBuffers() == 144);
+        CHECK(rig.server.TotalBuffers() == 112);
         rig.Connect(12);
         rig.CreateBuffer(12, 1, 1, 1);
         CHECK(rig.server.HasClient(12));
@@ -4891,7 +5065,7 @@ TEST_CASE("popup bad requests: parents, roles, sides and what a window may not d
     }
     SECTION("a side that is not one")
     {
-        for (const uint32_t side : {0U, 5U, 0xFFFFFFFFU})
+        for (const uint32_t side : {0U, 7U, 0xFFFFFFFFU})
         {
             fails(W::ErrorCode::BadMessage,
                   [side](PopupRig& p)
@@ -4905,11 +5079,15 @@ TEST_CASE("popup bad requests: parents, roles, sides and what a window may not d
     }
     SECTION("a role that is not one")
     {
-        for (const uint32_t role : {0U, 4U, 0xFFFFFFFFU})
+        for (const uint32_t role : {0U, 5U, 16U, 0xFFFFFFFFU})
         {
             fails(W::ErrorCode::BadMessage,
                   [role](PopupRig& p) { p.Create(A, 2, role); });
         }
+    }
+    SECTION("a layer without the shell role")
+    {
+        fails(W::ErrorCode::NotPermitted, [](PopupRig& p) { p.Create(A, 2, W::RoleLayer); });
     }
     SECTION("a title or size limits on a popup")
     {
@@ -7734,15 +7912,15 @@ TEST_CASE("server Force Quit ends the connection and asks the transport to kill 
     REQUIRE_FALSE(rig.server.Unresponsive(B));
     const SurfaceId other = rig.Id(B, 1);
     // A client that is answering cannot be force quit, whichever surface is named.
-    CHECK_FALSE(rig.server.ForceQuit(other));
+    CHECK_FALSE(rig.server.ForceQuitWindow(other));
     CHECK(rig.fake.kills.empty());
     CHECK(rig.server.HasClient(B));
-    CHECK_FALSE(rig.server.ForceQuit(0));
-    CHECK_FALSE(rig.server.ForceQuit(9999));
+    CHECK_FALSE(rig.server.ForceQuitWindow(0));
+    CHECK_FALSE(rig.server.ForceQuitWindow(9999));
     CHECK(rig.fake.kills.empty());
 
     const SurfaceId second = rig.Id(A, 2);
-    CHECK(rig.server.ForceQuit(second));
+    CHECK(rig.server.ForceQuitWindow(second));
     CHECK(rig.fake.kills == std::vector<ClientId>{A});
     CHECK(rig.fake.Disconnects(A) == 1);
     CHECK_FALSE(rig.server.HasClient(A));
@@ -7755,7 +7933,7 @@ TEST_CASE("server Force Quit ends the connection and asks the transport to kill 
     // The connection ended with nothing sent, no Error.
     CHECK(Count(rig.New(A), W::Opcode::Error) == 0);
     // Nothing is killed twice.
-    CHECK_FALSE(rig.server.ForceQuit(second));
+    CHECK_FALSE(rig.server.ForceQuitWindow(second));
     CHECK(rig.fake.kills.size() == 1);
 }
 
@@ -7781,12 +7959,12 @@ TEST_CASE("server Force Quit names the process by the connection and by nothing 
     W::CopyString(title.title, W::TitleLength, "4002");
     rig.Req(A, 1, title);
     rig.Req(A, 1, W::SetSizeLimits{4002, 4002, 4002, 4002});
-    CHECK(rig.server.ForceQuit(rig.Id(A, 1)));
+    CHECK(rig.server.ForceQuitWindow(rig.Id(A, 1)));
     CHECK(rig.fake.kills == std::vector<ClientId>{A});
     CHECK(rig.fake.killed == std::vector<int64_t>{4001});
     // B is untouched, and its own request names B's process.
     CHECK(rig.server.HasClient(B));
-    CHECK(rig.server.ForceQuit(rig.Id(B, 1)));
+    CHECK(rig.server.ForceQuitWindow(rig.Id(B, 1)));
     CHECK(rig.fake.killed == (std::vector<int64_t>{4001, 4002}));
 }
 
@@ -7819,16 +7997,16 @@ TEST_CASE("server Force Quit with a Close waiting, a client that goes and a flus
         {
             // The socket ends, then Force Quit finds nothing.
             rig.server.ClientGone(A);
-            CHECK_FALSE(rig.server.ForceQuit(first));
+            CHECK_FALSE(rig.server.ForceQuitWindow(first));
         }
         else if (order == 1)
         {
-            CHECK(rig.server.ForceQuit(first));
-            CHECK_FALSE(rig.server.ForceQuit(second));
+            CHECK(rig.server.ForceQuitWindow(first));
+            CHECK_FALSE(rig.server.ForceQuitWindow(second));
         }
         else
         {
-            CHECK(rig.server.ForceQuit(first));
+            CHECK(rig.server.ForceQuitWindow(first));
             rig.server.ClientGone(A);
         }
         rig.server.Flush();
@@ -7901,6 +8079,679 @@ TEST_CASE("server leaves the focus to the policy when a focused window goes", "[
     rig.server.ApplySeatActions(&seat);
     CHECK(seat.Focus() == 0);
     CHECK(rig.server.FocusedSurface() == 0);
+}
+
+// ----------------------------------------------------------------------------------------------
+// T5, M42 A1c1: roles come from `desktop`'s grant by the connection's process, asked at each
+// request (I1, I13); connections are kept for role holders and capped per process (I24); Force
+// Quit never reaches a process with a role (I5); EndClients reaches every client.
+
+namespace
+{
+
+namespace S = FeatherOS::Desktop::Session;
+
+S::Grant GrantFor(uint64_t process, uint32_t roles, const char* app = "granted")
+{
+    S::Grant grant = {};
+    grant.process_low = static_cast<uint32_t>(process);
+    grant.process_high = static_cast<uint32_t>(process >> 32);
+    grant.roles = roles;
+    std::strncpy(grant.app_id, app, sizeof(grant.app_id) - 1);
+    return grant;
+}
+
+// A connection of `process` that greeted as `name`.
+void ConnectAs(Rig& rig, ClientId client, int64_t process, const char* name = "test")
+{
+    REQUIRE(rig.server.Accept(client, process, rig.now));
+    W::Hello hello = {};
+    hello.magic = W::Magic;
+    hello.version = W::Version;
+    W::CopyString(hello.app_id, W::AppIdLength, name);
+    rig.Req(client, 0, hello);
+    rig.New(client);
+}
+
+// The error code the client was ended with, 0 when it is still there.
+uint32_t EndedWith(Rig& rig, ClientId client)
+{
+    const Msgs events = rig.New(client);
+    if (rig.server.HasClient(client))
+    {
+        return 0;
+    }
+    REQUIRE(!events.empty());
+    REQUIRE(events.back().opcode == W::Opcode::Error);
+    return events.back().body.error.code;
+}
+
+constexpr uint32_t NotPermitted = static_cast<uint32_t>(W::ErrorCode::NotPermitted);
+constexpr uint32_t BadMessage = static_cast<uint32_t>(W::ErrorCode::BadMessage);
+
+} // namespace
+
+TEST_CASE("server T5: a role is the grant of the connection's process and nothing a client says",
+          "[server][roles]")
+{
+    const Bytes attach = Make(0, W::ShellAttach{0});
+    const Bytes access = Make(0, W::AccessAttach{W::AccessAttachTree});
+
+    SECTION("no grant, whatever the Hello says")
+    {
+        for (const char* name : {"shell", "desktop", "settings", "assistive", "uitest"})
+        {
+            Rig rig;
+            ConnectAs(rig, A, 4001, name);
+            rig.Send(A, attach);
+            CHECK(EndedWith(rig, A) == NotPermitted);
+        }
+    }
+    SECTION("the grant of the process, not of the name it greeted with")
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleShell, "shell")));
+        // Another process that says it is the shell.
+        ConnectAs(rig, B, 4002, "shell");
+        rig.Send(B, attach);
+        CHECK(EndedWith(rig, B) == NotPermitted);
+        // The granted process, under any name, holds the role: its attach is served.
+        ConnectAs(rig, A, 4001, "something else");
+        CHECK(rig.server.RolesOf(A) == S::RoleShell);
+        rig.Send(A, attach);
+        CHECK(EndedWith(rig, A) == 0);
+        CHECK(rig.server.ShellClient() == A);
+    }
+    SECTION("each role opens its own requests")
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleShell)));
+        REQUIRE(rig.server.GrantRole(GrantFor(4002, S::RoleAssistive)));
+        REQUIRE(rig.server.GrantRole(GrantFor(4003, S::RoleSettings)));
+        const std::vector<std::pair<uint32_t, Bytes>> cases = {
+            {S::RoleShell, attach}, {S::RoleAssistive, access}};
+        for (const auto& entry : cases)
+        {
+            for (const int64_t process : {4001, 4002, 4003, 4004})
+            {
+                Rig fresh;
+                REQUIRE(fresh.server.GrantRole(GrantFor(4001, S::RoleShell)));
+                REQUIRE(fresh.server.GrantRole(GrantFor(4002, S::RoleAssistive)));
+                REQUIRE(fresh.server.GrantRole(GrantFor(4003, S::RoleSettings)));
+                ConnectAs(fresh, A, process);
+                const bool holds = fresh.server.RolesOf(A) == entry.first;
+                fresh.Send(A, entry.second);
+                // The shell's attach is served; the reader's request is nobody's until M42b.
+                const uint32_t served = entry.first == S::RoleShell ? 0 : NotPermitted;
+                CHECK(EndedWith(fresh, A) == (holds ? served : NotPermitted));
+            }
+        }
+    }
+    SECTION("the settings relay is nobody's until M44")
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleShell)));
+        REQUIRE(rig.server.GrantRole(GrantFor(4002, S::RoleSettings)));
+        for (const int64_t process : {4001, 4002})
+        {
+            Rig fresh;
+            REQUIRE(fresh.server.GrantRole(GrantFor(4001, S::RoleShell)));
+            REQUIRE(fresh.server.GrantRole(GrantFor(4002, S::RoleSettings)));
+            ConnectAs(fresh, A, process);
+            fresh.Send(A, Raw(static_cast<uint16_t>(W::Opcode::SettingSet), 8 + 516, 0,
+                              Bytes(516, 0)));
+            CHECK(EndedWith(fresh, A) == NotPermitted);
+        }
+    }
+    SECTION("requests 56 to 66 are nobody's until M42b: NotPermitted, a granted reader too")
+    {
+        size_t covered = 0;
+        for (uint32_t number = 56; number <= 66; ++number)
+        {
+            const W::Layout* layout = W::FindLayout(static_cast<uint16_t>(number));
+            REQUIRE(layout != nullptr);
+            ++covered;
+            for (const int64_t process : {4001, 4002, 4003, 4004})
+            {
+                INFO(number << " from " << process);
+                Rig fresh;
+                REQUIRE(fresh.server.GrantRole(GrantFor(4001, S::RoleShell)));
+                REQUIRE(fresh.server.GrantRole(GrantFor(4002, S::RoleAssistive)));
+                REQUIRE(fresh.server.GrantRole(GrantFor(4003, S::RoleSettings)));
+                ConnectAs(fresh, A, process);
+                fresh.Send(A, Raw(static_cast<uint16_t>(number),
+                                  static_cast<uint16_t>(8 + layout->body_size),
+                                  layout->object == W::ObjectRule::None ? 0 : 1,
+                                  Bytes(layout->body_size, 0)));
+                CHECK(EndedWith(fresh, A) == NotPermitted);
+            }
+        }
+        CHECK(covered == 11);
+    }
+    SECTION("a layer surface needs the shell role")
+    {
+        for (const int64_t process : {4001, 4002, 4003})
+        {
+            Rig rig;
+            REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleShell)));
+            REQUIRE(rig.server.GrantRole(GrantFor(4002, S::RoleAssistive)));
+            ConnectAs(rig, A, process);
+            rig.Req(A, 1, W::CreateSurface{W::RoleLayer});
+            CHECK(EndedWith(rig, A) == (process == 4001 ? 0 : NotPermitted));
+        }
+    }
+}
+
+TEST_CASE("server T5: the role is asked at each request, never kept from the accept",
+          "[server][roles]")
+{
+    const Bytes attach = Make(0, W::ShellAttach{0});
+
+    SECTION("a grant that comes after the connection counts")
+    {
+        Rig rig;
+        ConnectAs(rig, A, 4001);
+        CHECK(rig.server.RolesOf(A) == 0);
+        REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleShell)));
+        CHECK(rig.server.RolesOf(A) == S::RoleShell);
+        rig.Send(A, attach);
+        CHECK(EndedWith(rig, A) == 0);
+    }
+    SECTION("a revoked role is gone on the open connection")
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleShell)));
+        ConnectAs(rig, A, 4001);
+        rig.Window(A, 1, 1, 40, 40);
+        CHECK(rig.server.RolesOf(A) == S::RoleShell);
+        rig.server.RevokeRole(4001);
+        CHECK(rig.server.RolesOf(A) == 0);
+        // The connection and its window stay: only the privilege goes.
+        CHECK(rig.server.HasClient(A));
+        CHECK(rig.server.IsMapped(rig.Id(A, 1)));
+        rig.Send(A, attach);
+        CHECK(EndedWith(rig, A) == NotPermitted);
+    }
+    SECTION("a revoke of another process changes nothing")
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleShell)));
+        ConnectAs(rig, A, 4001);
+        rig.server.RevokeRole(4002);
+        rig.server.RevokeRole(0);
+        CHECK(rig.server.RolesOf(A) == S::RoleShell);
+    }
+    SECTION("two shells: the second grant is refused and its process has no role")
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleShell)));
+        CHECK(!rig.server.GrantRole(GrantFor(4002, S::RoleShell)));
+        CHECK(!rig.server.GrantRole(GrantFor(4001, S::RoleShell)));
+        ConnectAs(rig, B, 4002);
+        CHECK(rig.server.RolesOf(B) == 0);
+        rig.Send(B, attach);
+        CHECK(EndedWith(rig, B) == NotPermitted);
+        // A new shell can be granted once the old one is revoked.
+        rig.server.RevokeRole(4001);
+        CHECK(rig.server.GrantRole(GrantFor(4002, S::RoleShell)));
+    }
+    SECTION("a grant that is not valid changes nothing")
+    {
+        Rig rig;
+        S::Grant grant = GrantFor(4001, S::RoleLock);
+        CHECK(!rig.server.GrantRole(grant));
+        grant = GrantFor(0, S::RoleShell);
+        CHECK(!rig.server.GrantRole(grant));
+        ConnectAs(rig, A, 4001);
+        CHECK(rig.server.RolesOf(A) == 0);
+    }
+    SECTION("a connection the kernel named no process for has no role")
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleShell)));
+        ConnectAs(rig, A, 0);
+        CHECK(rig.server.RolesOf(A) == 0);
+        ConnectAs(rig, B, -1);
+        CHECK(rig.server.RolesOf(B) == 0);
+    }
+}
+
+TEST_CASE("server T5: EndClients asks every client that greeted to quit, windows or not",
+          "[server][roles]")
+{
+    Rig rig;
+    ConnectAs(rig, A, 4001);
+    ConnectAs(rig, B, 4002);
+    rig.Window(B, 1, 1, 40, 40);
+    // One that has not said Hello yet gets nothing.
+    REQUIRE(rig.server.Accept(3, 4003, rig.now));
+    rig.New(A);
+    rig.New(B);
+    rig.server.EndClients();
+    rig.server.Flush();
+    for (const ClientId client : {A, B})
+    {
+        const Msgs events = rig.New(client);
+        REQUIRE(Count(events, W::Opcode::QuitRequested) == 1);
+        for (const W::Message& event : events)
+        {
+            if (event.opcode == W::Opcode::QuitRequested)
+            {
+                CHECK(event.object == 0);
+            }
+        }
+        CHECK(rig.server.HasClient(client));
+    }
+    CHECK(rig.New(3).empty());
+    CHECK(rig.server.HasClient(3));
+}
+
+TEST_CASE("server T5: a client that greets after EndClients is asked to quit when it does",
+          "[server][roles]")
+{
+    Rig rig;
+    ConnectAs(rig, A, 4001);
+    // Accepted, at its gate or not yet greeted when the end began; and one that comes later.
+    REQUIRE(rig.server.Accept(3, 4003, rig.now));
+    rig.server.EndClients();
+    rig.server.Flush();
+    CHECK(rig.New(3).empty());
+    W::Hello hello = {};
+    hello.magic = W::Magic;
+    hello.version = W::Version;
+    W::CopyString(hello.app_id, W::AppIdLength, "late");
+    rig.Req(3, 0, hello);
+    rig.server.Flush();
+    const Msgs greeted = rig.New(3);
+    CHECK(Count(greeted, W::Opcode::Welcome) == 1);
+    CHECK(Count(greeted, W::Opcode::QuitRequested) == 1);
+    REQUIRE(rig.server.Accept(4, 4004, rig.now));
+    rig.Req(4, 0, hello);
+    rig.server.Flush();
+    CHECK(Count(rig.New(4), W::Opcode::QuitRequested) == 1);
+    // Once each.
+    rig.server.Flush();
+    CHECK(Count(rig.New(3), W::Opcode::QuitRequested) == 0);
+}
+
+TEST_CASE("server T5: a Shell or Reader with no greeted connection 10 s after its grant is reported once",
+          "[server][roles]")
+{
+    SECTION("never connected, or connected and silent")
+    {
+        Rig rig;
+        rig.server.GrantRole(GrantFor(4001, S::RoleShell, "shell"), 1000);
+        rig.server.GrantRole(GrantFor(4002, S::RoleAssistive, "reader"), 1000);
+        // Neither of these is watched: a settings app, and an app of no role.
+        rig.server.GrantRole(GrantFor(4003, S::RoleSettings, "settings"), 1000);
+        rig.server.GrantRole(GrantFor(4004, 0, "files"), 1000);
+        CHECK(rig.server.NextDeadline() == 1000 + RoleGreetingMs);
+        // Connected and silent: its connection is cut after 5 s, the role holder is reported at 10.
+        REQUIRE(rig.server.Accept(7, 4002, 1000));
+        std::vector<uint64_t> processes;
+        rig.server.Tick(1000 + RoleGreetingMs - 1);
+        rig.server.TakeUngreetedRoleHolders(&processes);
+        CHECK(processes.empty());
+        rig.server.Tick(1000 + RoleGreetingMs);
+        rig.server.TakeUngreetedRoleHolders(&processes);
+        REQUIRE(processes.size() == 2);
+        CHECK(std::find(processes.begin(), processes.end(), 4001) != processes.end());
+        CHECK(std::find(processes.begin(), processes.end(), 4002) != processes.end());
+        rig.server.Tick(1000 + 2 * RoleGreetingMs);
+        rig.server.TakeUngreetedRoleHolders(&processes);
+        CHECK(processes.empty());
+        CHECK(rig.server.NextDeadline() == -1);
+    }
+    SECTION("a greeted connection, a revoked role, and a grant that is not written until later")
+    {
+        Rig rig;
+        rig.server.GrantRole(GrantFor(4001, S::RoleShell, "shell"), 1000);
+        rig.server.GrantRole(GrantFor(4002, S::RoleShell, "shell"), 1000);
+        ConnectAs(rig, A, 4001, "shell");
+        rig.server.RevokeRole(4002);
+        // Written after a long wait of the loop: the time is the caller's.
+        rig.server.GrantRole(GrantFor(4005, S::RoleAssistive, "reader"), 20000);
+        std::vector<uint64_t> processes;
+        rig.server.Tick(1000 + RoleGreetingMs);
+        rig.server.TakeUngreetedRoleHolders(&processes);
+        CHECK(processes.empty());
+        rig.server.Tick(20000 + RoleGreetingMs - 1);
+        rig.server.TakeUngreetedRoleHolders(&processes);
+        CHECK(processes.empty());
+        rig.server.Tick(20000 + RoleGreetingMs);
+        rig.server.TakeUngreetedRoleHolders(&processes);
+        CHECK(processes == std::vector<uint64_t>{4005});
+    }
+    SECTION("a refused grant is not watched")
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleShell, "shell"), 0));
+        CHECK(!rig.server.GrantRole(GrantFor(4002, S::RoleShell, "shell"), 0));
+        std::vector<uint64_t> processes;
+        rig.server.Tick(RoleGreetingMs);
+        rig.server.TakeUngreetedRoleHolders(&processes);
+        CHECK(processes == std::vector<uint64_t>{4001});
+    }
+}
+
+TEST_CASE("server T5: Force Quit never reaches a process with a role", "[server][roles]")
+{
+    Rig rig;
+    REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleShell)));
+    ConnectAs(rig, A, 4001);
+    ConnectAs(rig, B, 4002);
+    rig.fake.process_of[A] = 4001;
+    rig.fake.process_of[B] = 4002;
+    rig.Window(A, 1, 1, 100, 80);
+    rig.Window(B, 1, 1, 100, 80);
+    rig.New(A);
+    rig.New(B);
+    // The loop wakes every second while the role holder's ping is out (a longer gap is a late loop).
+    for (int64_t now = 2000; now <= 7000; now += 1000)
+    {
+        rig.server.Tick(now);
+    }
+    REQUIRE(rig.server.Unresponsive(A));
+    REQUIRE(rig.server.Unresponsive(B));
+    CHECK_FALSE(rig.server.ForceQuitWindow(rig.Id(A, 1)));
+    CHECK(rig.fake.kills.empty());
+    CHECK(rig.server.HasClient(A));
+    // Without the role it is an ordinary program again.
+    rig.server.RevokeRole(4001);
+    CHECK(rig.server.ForceQuitWindow(rig.Id(A, 1)));
+    CHECK(rig.fake.killed == std::vector<int64_t>{4001});
+    CHECK(rig.server.ForceQuitWindow(rig.Id(B, 1)));
+    CHECK(rig.fake.killed == (std::vector<int64_t>{4001, 4002}));
+}
+
+TEST_CASE("server T5: two places of 32 are kept for processes with a role, one process has 8",
+          "[server][roles]")
+{
+    const auto refused = [](Rig& rig, ClientId client, int64_t process)
+    {
+        const bool taken = rig.server.Accept(client, process, rig.now);
+        const Msgs events = rig.Decode(client);
+        if (taken)
+        {
+            return false;
+        }
+        REQUIRE(events.size() == 1);
+        CHECK(events[0].opcode == W::Opcode::Error);
+        CHECK(events[0].body.error.code == static_cast<uint32_t>(W::ErrorCode::TooManyClients));
+        CHECK(rig.fake.Disconnects(client) == 1);
+        return true;
+    };
+
+    SECTION("hostile programs fill 30 places and the shell still connects")
+    {
+        Rig rig;
+        rig.RealLimits();
+        ClientId next = 100;
+        size_t taken = 0;
+        // Four programs of eight connections each, then more.
+        for (const int64_t process : {5001, 5002, 5003, 5004})
+        {
+            for (int index = 0; index < 8; ++index)
+            {
+                if (rig.server.Accept(next, process, rig.now))
+                {
+                    ++taken;
+                }
+                else
+                {
+                    rig.Decode(next);
+                }
+                ++next;
+            }
+        }
+        CHECK(taken == 30);
+        CHECK(rig.server.ClientCount() == 30);
+        // The shell and the reader, both granted before or after the crowd.
+        REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleShell)));
+        REQUIRE(rig.server.GrantRole(GrantFor(4002, S::RoleAssistive)));
+        CHECK(rig.server.Accept(1, 4001, rig.now));
+        CHECK(rig.server.Accept(2, 4002, rig.now));
+        CHECK(rig.server.ClientCount() == 32);
+        // Nothing past 32, not even for a role.
+        CHECK(refused(rig, 3, 4001));
+        CHECK(refused(rig, 4, 5005));
+    }
+    SECTION("a program with no role cannot take the last two places")
+    {
+        Rig rig;
+        rig.RealLimits();
+        for (ClientId client = 1; client <= 30; ++client)
+        {
+            REQUIRE(rig.server.Accept(client, 6000 + client, rig.now));
+        }
+        CHECK(refused(rig, 31, 7001));
+        REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleShell)));
+        CHECK(rig.server.Accept(32, 4001, rig.now));
+        CHECK(rig.server.ClientCount() == 31);
+        // A place that frees up is not for the hostile ones either while 30 are in.
+        rig.server.ClientGone(5);
+        CHECK(refused(rig, 33, 7002));
+        rig.server.ClientGone(6);
+        CHECK(rig.server.Accept(34, 7003, rig.now));
+    }
+    SECTION("no process has more than 8, a role holder too")
+    {
+        Rig rig;
+        rig.RealLimits();
+        REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleShell)));
+        for (ClientId client = 1; client <= 8; ++client)
+        {
+            REQUIRE(rig.server.Accept(client, 4001, rig.now));
+            REQUIRE(rig.server.Accept(client + 10, 5001, rig.now));
+        }
+        CHECK(refused(rig, 9, 4001));
+        CHECK(refused(rig, 19, 5001));
+        // The count is of live connections: one that ends makes room.
+        rig.server.ClientGone(3);
+        CHECK(rig.server.Accept(9, 4001, rig.now));
+        CHECK(rig.server.Accept(30, 5002, rig.now));
+    }
+    SECTION("a connection of no known process has no per-process limit, only the 30")
+    {
+        Rig rig;
+        rig.RealLimits();
+        for (ClientId client = 1; client <= 30; ++client)
+        {
+            REQUIRE(rig.server.Accept(client, 0, rig.now));
+        }
+        CHECK(refused(rig, 31, 0));
+    }
+}
+
+TEST_CASE("server T5: a server as the compositor builds it keeps two places for roles and caps a process at 8",
+          "[server][roles]")
+{
+    FakeTransport fake;
+    Scene scene;
+    Server server(&fake, &scene);
+    for (ClientId client = 1; client <= 8; ++client)
+    {
+        CHECK(server.Accept(client, 7000, 0));
+    }
+    CHECK(!server.Accept(9, 7000, 0));
+    for (ClientId client = 10; client < 10 + 22; ++client)
+    {
+        CHECK(server.Accept(client, 7000 + client, 0));
+    }
+    CHECK(server.ClientCount() == 30);
+    CHECK(!server.Accept(50, 7999, 0));
+    REQUIRE(server.GrantRole(GrantFor(4001, S::RoleShell)));
+    CHECK(server.Accept(51, 4001, 0));
+    CHECK(server.Accept(52, 4001, 0));
+    CHECK(!server.Accept(53, 4001, 0));
+    CHECK(server.ClientCount() == 32);
+}
+
+TEST_CASE("server T5: settings apps cannot take the places kept for the shell and a reader",
+          "[server][roles]")
+{
+    Rig rig;
+    rig.RealLimits();
+    for (int64_t process = 5000; process < 5040; ++process)
+    {
+        REQUIRE(rig.server.GrantRole(GrantFor(static_cast<uint64_t>(process), S::RoleSettings)));
+    }
+    ClientId next = 1;
+    size_t taken = 0;
+    for (int64_t process = 5000; process < 5040; ++process)
+    {
+        taken += rig.server.Accept(next++, process, rig.now) ? 1 : 0;
+    }
+    CHECK(taken == 30);
+    CHECK(rig.server.ClientCount() == 30);
+    REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleShell)));
+    REQUIRE(rig.server.GrantRole(GrantFor(4002, S::RoleAssistive)));
+    CHECK(rig.server.Accept(next++, 4001, rig.now));
+    CHECK(rig.server.Accept(next++, 4002, rig.now));
+    CHECK(rig.server.ClientCount() == 32);
+    // A 33rd, whatever it holds.
+    CHECK(!rig.server.Accept(next++, 4001, rig.now));
+}
+
+namespace
+{
+
+namespace S2 = FeatherOS::Desktop::Session;
+
+class BytesSource final : public S2::ControlSource
+{
+public:
+    Bytes bytes;
+    size_t at = 0;
+    bool end_after = false;
+    size_t reads = 0;
+
+    int64_t Read(uint8_t* buffer, size_t capacity) override
+    {
+        ++reads;
+        if (at >= bytes.size())
+        {
+            return end_after ? -1 : 0;
+        }
+        const size_t count = std::min(capacity, bytes.size() - at);
+        std::copy(bytes.begin() + static_cast<std::ptrdiff_t>(at),
+                  bytes.begin() + static_cast<std::ptrdiff_t>(at + count), buffer);
+        at += count;
+        return static_cast<int64_t>(count);
+    }
+};
+
+class ServerSink final : public S2::ControlSink
+{
+public:
+    explicit ServerSink(Server* server) : m_server(server) {}
+    void OnGrant(const S2::Grant& grant) override
+    {
+        m_server->GrantRole(grant);
+        ++grants;
+    }
+    void OnRevoke(uint64_t process) override
+    {
+        m_server->RevokeRole(process);
+        ++revokes;
+    }
+    void OnAppEnded(uint64_t, uint32_t) override
+    {
+        ++ended;
+    }
+    void OnEndClients() override
+    {
+        m_server->EndClients();
+    }
+    void OnQuit() override
+    {
+        quit = true;
+    }
+    size_t grants = 0;
+    size_t revokes = 0;
+    size_t ended = 0;
+    bool quit = false;
+
+private:
+    Server* m_server;
+};
+
+void Append(Bytes* out, S2::ControlOp op, const void* body, size_t size)
+{
+    uint8_t frame[S2::MaxFrameSize];
+    const size_t length = S2::EncodeControl(op, body, size, frame, sizeof(frame));
+    REQUIRE(length != 0);
+    out->insert(out->end(), frame, frame + length);
+}
+
+} // namespace
+
+TEST_CASE("server T5: the control channel is read to its end, and a grant behind a long queue counts",
+          "[server][roles]")
+{
+    Rig rig;
+    BytesSource source;
+    // More than 4 KiB of other messages first: AppEnded and Revoke of other processes.
+    for (uint32_t process = 100; process < 400; ++process)
+    {
+        S2::AppEnded ended = {process, 0, 1};
+        Append(&source.bytes, S2::ControlOp::AppEnded, &ended, sizeof(ended));
+        S2::Revoke revoke = {process, 0};
+        Append(&source.bytes, S2::ControlOp::Revoke, &revoke, sizeof(revoke));
+    }
+    REQUIRE(source.bytes.size() > 4096 * 2);
+    const S2::Grant grant = GrantFor(4001, S2::RoleShell, "shell");
+    Append(&source.bytes, S2::ControlOp::Grant, &grant, sizeof(grant));
+
+    ServerSink sink(&rig.server);
+    S2::ControlReader reader;
+    // The connection exists and its first request comes in the same round.
+    ConnectAs(rig, A, 4001);
+    CHECK(reader.Drain(source, sink) == S2::DrainResult::Idle);
+    CHECK(sink.ended == 300);
+    CHECK(sink.revokes == 300);
+    CHECK(sink.grants == 1);
+    CHECK(source.at == source.bytes.size());
+    rig.Send(A, Make(0, W::ShellAttach{0}));
+    CHECK(EndedWith(rig, A) == 0);
+
+    SECTION("an end after the data is told after the data was handled")
+    {
+        Rig again;
+        BytesSource closing;
+        closing.bytes = source.bytes;
+        closing.end_after = true;
+        ServerSink other(&again.server);
+        S2::ControlReader second;
+        CHECK(second.Drain(closing, other) == S2::DrainResult::Lost);
+        CHECK(other.grants == 1);
+    }
+    SECTION("EndClients and Quit")
+    {
+        BytesSource more;
+        Append(&more.bytes, S2::ControlOp::EndClients, nullptr, 0);
+        Append(&more.bytes, S2::ControlOp::Quit, nullptr, 0);
+        CHECK(reader.Drain(more, sink) == S2::DrainResult::Idle);
+        CHECK(sink.quit);
+    }
+    SECTION("a message that is not valid ends the reading")
+    {
+        BytesSource bad;
+        bad.bytes.assign(24, 0xFF);
+        S2::ControlReader third;
+        CHECK(third.Drain(bad, sink) == S2::DrainResult::Bad);
+    }
+    SECTION("a flood stops at the limit of a round")
+    {
+        BytesSource flood;
+        for (int index = 0; index < 100; ++index)
+        {
+            Append(&flood.bytes, S2::ControlOp::EndClients, nullptr, 0);
+        }
+        S2::ControlReader fourth;
+        CHECK(fourth.Drain(flood, sink, 256) == S2::DrainResult::Idle);
+        CHECK(flood.at < flood.bytes.size());
+    }
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -8247,5 +9098,3082 @@ TEST_CASE("ConfigureWaiting is true while a Configure waits and its client's que
         rig.server.Flush();
         CHECK_FALSE(rig.server.ConfigureWaiting());
         CHECK_FALSE(rig.server.HasClient(A));
+    }
+}
+
+// ----------------------------------------------------------------------------------------------
+// T6 and T7, M42 A1d1: layer surfaces (1.3), their placement, input rectangles, zones and grace,
+// the scrim, and the buffers of a layer whose client goes (I6, I9).
+
+namespace
+{
+
+W::SetLayer LayerOf(uint32_t kind, uint32_t edges, std::array<int32_t, 4> margin = {0, 0, 0, 0},
+                    std::array<int32_t, 4> inset = {0, 0, 0, 0}, uint32_t exclusive = 0,
+                    uint32_t flags = 0, uint32_t scrim = 0, uint32_t keyboard = 0)
+{
+    W::SetLayer layer = {};
+    layer.layer = kind;
+    layer.edges = edges;
+    for (size_t side = 0; side < 4; ++side)
+    {
+        layer.margin[side] = margin[side];
+        layer.inset[side] = inset[side];
+    }
+    layer.exclusive = exclusive;
+    layer.keyboard = keyboard;
+    layer.flags = flags;
+    layer.scrim = scrim;
+    return layer;
+}
+
+// The client is granted the Shell role, by the process the Rig gives it.
+void MakeShell(Rig& rig, ClientId client = A)
+{
+    REQUIRE(rig.server.GrantRole(GrantFor(Rig::ProcessOf(client), S::RoleShell, "shell")));
+    rig.Connect(client);
+}
+
+// A layer surface with its placement and a first buffer of width x height, committed. The serial
+// is 0: the server has sent a layer no Configure yet.
+int OpenLayer(Rig& rig, ClientId client, uint32_t number, uint32_t buffer, uint32_t width,
+              uint32_t height, const W::SetLayer& placement)
+{
+    rig.Req(client, number, W::CreateSurface{W::RoleLayer});
+    rig.Req(client, number, placement);
+    const int descriptor =
+        rig.CreateBuffer(client, buffer, width, height, W::FormatPremultipliedArgb);
+    rig.Attach(client, number, buffer);
+    rig.Commit(client, number, 0);
+    return descriptor;
+}
+
+W::Message ConfigureOf(const Msgs& messages, uint32_t object)
+{
+    for (const W::Message& message : messages)
+    {
+        if (message.opcode == W::Opcode::Configure && message.object == object)
+        {
+            return message;
+        }
+    }
+    return W::Message{};
+}
+
+constexpr uint32_t Left = W::EdgeLeft;
+constexpr uint32_t Top = W::EdgeTop;
+constexpr uint32_t Right = W::EdgeRight;
+constexpr uint32_t Bottom = W::EdgeBottom;
+
+} // namespace
+
+TEST_CASE("server T6: a layer needs the shell role, and the shell has larger limits",
+          "[server][layers]")
+{
+    SECTION("the welcome carries the limits of the role")
+    {
+        Rig rig;
+        MakeShell(rig, A);
+        rig.Connect(B);
+        const Msgs shell = rig.Decode(A);
+        const Msgs other = rig.Decode(B);
+        REQUIRE(!shell.empty());
+        REQUIRE(!other.empty());
+        REQUIRE(shell[0].opcode == W::Opcode::Welcome);
+        CHECK(shell[0].body.welcome.max_surfaces == W::MaxShellSurfaces);
+        CHECK(shell[0].body.welcome.max_buffers == W::MaxShellBuffers);
+        CHECK(shell[0].body.welcome.max_mapped_bytes == W::MaxShellMappedBytes);
+        CHECK(other[0].body.welcome.max_surfaces == W::MaxSurfacesPerClient);
+        CHECK(other[0].body.welcome.max_buffers == W::MaxBuffersPerClient);
+    }
+    SECTION("16 surfaces for the shell, 8 for the others")
+    {
+        Rig shell;
+        MakeShell(shell);
+        for (uint32_t number = 1; number <= W::MaxShellSurfaces; ++number)
+        {
+            shell.Req(A, number, W::CreateSurface{W::RoleLayer});
+        }
+        CHECK(shell.server.HasClient(A));
+        CHECK(shell.server.SurfaceCount(A) == W::MaxShellSurfaces);
+        shell.Req(A, 99, W::CreateSurface{W::RoleLayer});
+        ExpectDisconnected(shell, A, W::ErrorCode::LimitExceeded);
+
+        Rig other;
+        other.Connect(A);
+        for (uint32_t number = 1; number <= W::MaxSurfacesPerClient; ++number)
+        {
+            other.CreateSurface(A, number);
+        }
+        other.CreateSurface(A, 99);
+        ExpectDisconnected(other, A, W::ErrorCode::LimitExceeded);
+    }
+    SECTION("32 buffers for the shell, and of the 160 it keeps 32")
+    {
+        Rig rig;
+        MakeShell(rig);
+        // Eight other clients take what the others may have, which is not the shell's 32.
+        for (ClientId client = 2; client <= 9; ++client)
+        {
+            rig.Connect(client);
+            for (uint32_t number = 1; number <= W::MaxBuffersPerClient; ++number)
+            {
+                rig.CreateBuffer(client, number, 4, 4);
+            }
+            CHECK(rig.server.HasClient(client));
+        }
+        CHECK(rig.server.TotalBuffers() == W::MaxBuffersInAll - W::MaxShellBuffers);
+        rig.Connect(10);
+        rig.CreateBuffer(10, 1, 4, 4);
+        ExpectDisconnected(rig, 10, W::ErrorCode::LimitExceeded);
+        for (uint32_t number = 1; number <= W::MaxShellBuffers; ++number)
+        {
+            rig.CreateBuffer(A, number, 4, 4);
+        }
+        CHECK(rig.server.HasClient(A));
+        CHECK(rig.server.TotalBuffers() == W::MaxBuffersInAll);
+        rig.CreateBuffer(A, 99, 4, 4);
+        ExpectDisconnected(rig, A, W::ErrorCode::LimitExceeded);
+    }
+    SECTION("the others cannot make a layer, whatever they say")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Req(A, 1, W::CreateSurface{W::RoleLayer});
+        ExpectDisconnected(rig, A, W::ErrorCode::NotPermitted);
+        ExpectNothingLeft(rig);
+    }
+}
+
+TEST_CASE("server T6: what is wrong with a layer's request ends the connection", "[server][layers]")
+{
+    const auto fails = [](const char* what, W::ErrorCode code, const std::function<void(Rig&)>& act)
+    {
+        INFO(what);
+        Rig rig;
+        MakeShell(rig);
+        act(rig);
+        ExpectDisconnected(rig, A, code);
+        ExpectNothingLeft(rig);
+    };
+    fails("a SetLayer on a window", W::ErrorCode::BadMessage,
+          [](Rig& rig)
+          {
+              rig.CreateSurface(A, 1);
+              rig.Req(A, 1, LayerOf(W::LayerBar, Top | Left | Right));
+          });
+    fails("a SetLayer with a layer that is none", W::ErrorCode::BadMessage,
+          [](Rig& rig)
+          {
+              rig.Req(A, 1, W::CreateSurface{W::RoleLayer});
+              rig.Req(A, 1, LayerOf(0, 0));
+          });
+    fails("a scrim on a layer that is not modal", W::ErrorCode::BadMessage,
+          [](Rig& rig)
+          {
+              rig.Req(A, 1, W::CreateSurface{W::RoleLayer});
+              rig.Req(A, 1, LayerOf(W::LayerDock, Bottom, {}, {}, 0, W::LayerScrim, 0x80000000U));
+          });
+    fails("an exclusive zone on two edges", W::ErrorCode::BadMessage,
+          [](Rig& rig)
+          {
+              rig.Req(A, 1, W::CreateSurface{W::RoleLayer});
+              rig.Req(A, 1, LayerOf(W::LayerBar, Top | Left, {}, {}, 28));
+          });
+    fails("a SetLayer on a surface it has none of", W::ErrorCode::BadObject,
+          [](Rig& rig) { rig.Req(A, 7, LayerOf(W::LayerBar, Top | Left | Right)); });
+    fails("a buffer committed before any SetLayer", W::ErrorCode::BadMessage,
+          [](Rig& rig)
+          {
+              rig.Req(A, 1, W::CreateSurface{W::RoleLayer});
+              rig.CreateBuffer(A, 1, 40, 20, W::FormatPremultipliedArgb);
+              rig.Attach(A, 1, 1);
+              rig.Commit(A, 1, 0);
+          });
+    fails("a title on a layer", W::ErrorCode::BadMessage,
+          [](Rig& rig)
+          {
+              rig.Req(A, 1, W::CreateSurface{W::RoleLayer});
+              rig.Req(A, 1, W::SetTitle{});
+          });
+    fails("size limits on a layer", W::ErrorCode::BadMessage,
+          [](Rig& rig)
+          {
+              rig.Req(A, 1, W::CreateSurface{W::RoleLayer});
+              rig.Req(A, 1, W::SetSizeLimits{10, 10, 20, 20});
+          });
+    fails("a popup placement on a layer", W::ErrorCode::BadMessage,
+          [](Rig& rig)
+          {
+              rig.Req(A, 1, W::CreateSurface{W::RoleLayer});
+              W::PlacePopup place = {};
+              place.parent = 2;
+              place.side = W::SideBelow;
+              rig.Req(A, 1, place);
+          });
+    SECTION("a second SetLayer replaces the first, and a layer with no buffer maps nothing")
+    {
+        Rig rig;
+        MakeShell(rig);
+        rig.Req(A, 1, W::CreateSurface{W::RoleLayer});
+        rig.Req(A, 1, LayerOf(W::LayerBar, Top | Left | Right));
+        rig.Req(A, 1, LayerOf(W::LayerDock, Bottom));
+        rig.Commit(A, 1, 0);
+        CHECK(rig.server.HasClient(A));
+        CHECK(rig.server.LayerKindOf(rig.Id(A, 1)) == W::LayerDock);
+        CHECK_FALSE(rig.server.IsMapped(rig.Id(A, 1)));
+    }
+}
+
+TEST_CASE("server T6: a layer is placed where its edges and margins say, and only its box takes "
+          "input",
+          "[server][layers]")
+{
+    Rig rig;
+    MakeShell(rig);
+    // A dock: a 400x64 box at the bottom with 8 px under it, in a buffer with a 12 px shadow.
+    const std::array<int32_t, 4> shadow = {12, 12, 12, 12};
+    OpenLayer(rig, A, 1, 1, 424, 88, LayerOf(W::LayerDock, Bottom, {0, 0, 0, 8}, shadow));
+    const SurfaceId dock = rig.Id(A, 1);
+    REQUIRE(rig.server.IsMapped(dock));
+    // The 640x480 output: the box is at (120, 408), the buffer 12 px up and left of that.
+    int32_t x = 0;
+    int32_t y = 0;
+    REQUIRE(rig.server.SurfaceOrigin(dock, &x, &y));
+    CHECK(x == 108);
+    CHECK(y == 396);
+    CHECK(rig.server.LayerKindOf(dock) == W::LayerDock);
+    CHECK(rig.server.RoleOf(dock) == W::RoleLayer);
+
+    CHECK(rig.server.SurfaceAt(300, 440) == dock);
+    CHECK(rig.server.LayerAt(300, 440) == dock);
+    // The shadow is drawn and takes nothing.
+    CHECK(rig.server.SurfaceAt(110, 440) == 0);
+    CHECK(rig.server.SurfaceAt(300, 398) == 0);
+    CHECK(rig.server.SurfaceAt(300, 472) == 0);
+    CHECK(rig.server.LayerAt(300, 398) == 0);
+    CHECK(rig.server.SurfaceAt(119, 440) == 0);
+    CHECK(rig.server.SurfaceAt(120, 440) == dock);
+    CHECK(rig.server.SurfaceAt(519, 440) == dock);
+    CHECK(rig.server.SurfaceAt(520, 440) == 0);
+
+    std::vector<Server::LayerInfo> layers;
+    rig.server.LayersOf(&layers);
+    REQUIRE(layers.size() == 1);
+    CHECK(layers[0].surface == dock);
+    CHECK(layers[0].layer == W::LayerDock);
+    CHECK(layers[0].buffer.x == 108);
+    CHECK(layers[0].buffer.width == 424);
+    CHECK(layers[0].box.x == 120);
+    CHECK(layers[0].box.y == 408);
+    CHECK(layers[0].box.width == 400);
+    CHECK(layers[0].box.height == 64);
+
+    // A window under the dock's shadow is hit there; over the box the dock wins.
+    rig.Connect(B);
+    rig.Window(B, 1, 1, 640, 480);
+    CHECK(rig.server.SurfaceAt(300, 398) == rig.Id(B, 1));
+    CHECK(rig.server.SurfaceAt(300, 440) == dock);
+    // A layer of no input is drawn and never hit.
+    rig.Req(A, 1, LayerOf(W::LayerDock, Bottom, {0, 0, 0, 8}, shadow, 0, W::LayerNoInput));
+    rig.Commit(A, 1, 0);
+    CHECK(rig.server.SurfaceAt(300, 440) == rig.Id(B, 1));
+}
+
+TEST_CASE("server T6: a layer that spans an axis is told the size the output leaves it",
+          "[server][layers]")
+{
+    Rig rig;
+    MakeShell(rig);
+    OpenLayer(rig, A, 1, 1, 640, 28, LayerOf(W::LayerBar, Top | Left | Right, {}, {}, 28));
+    const Msgs events = rig.New(A);
+    const W::Message configure = ConfigureOf(events, 1);
+    REQUIRE(configure.opcode == W::Opcode::Configure);
+    CHECK(configure.body.configure.serial == 1);
+    CHECK(configure.body.configure.width == 640);
+    CHECK(configure.body.configure.height == 0);
+    CHECK(configure.body.configure.state == 0);
+    CHECK(rig.server.ConfigureSerial(rig.Id(A, 1)) == 1);
+    // Acknowledged, the next commit is good.
+    rig.Commit(A, 1, 1);
+    CHECK(rig.server.HasClient(A));
+
+    SECTION("an output change places it again and sends the new size")
+    {
+        rig.server.SetOutput(800, 600);
+        const Msgs after = rig.New(A);
+        const W::Message again = ConfigureOf(after, 1);
+        REQUIRE(again.opcode == W::Opcode::Configure);
+        CHECK(again.body.configure.width == 800);
+        CHECK(again.body.configure.serial == 2);
+        // The old buffer is the layer's still: the box is 800 wide, the picture 640.
+        CHECK(rig.server.SurfaceAt(10, 5) == rig.Id(A, 1));
+        CHECK(rig.server.SurfaceAt(700, 5) == 0);
+        rig.CreateBuffer(A, 2, 800, 28, W::FormatPremultipliedArgb);
+        rig.Attach(A, 1, 2);
+        rig.Commit(A, 1, 2);
+        CHECK(rig.server.SurfaceAt(700, 5) == rig.Id(A, 1));
+    }
+    SECTION("a commit that names a serial never sent is a protocol error")
+    {
+        rig.Commit(A, 1, 2);
+        ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
+    }
+    SECTION("a layer on one axis is sent no Configure")
+    {
+        Rig plain;
+        MakeShell(plain);
+        OpenLayer(plain, A, 1, 1, 100, 100, LayerOf(W::LayerNotice, Top | Right, {0, 10, 10, 0}));
+        const Msgs none = plain.New(A);
+        CHECK(Count(none, W::Opcode::Configure) == 0);
+        int32_t x = 0;
+        int32_t y = 0;
+        REQUIRE(plain.server.SurfaceOrigin(plain.Id(A, 1), &x, &y));
+        CHECK(x == 640 - 10 - 100);
+        CHECK(y == 10);
+    }
+}
+
+TEST_CASE("server T6: a SetLayer waits for the commit, and one with no buffer moves the node only",
+          "[server][layers]")
+{
+    Rig rig;
+    MakeShell(rig);
+    OpenLayer(rig, A, 1, 1, 400, 64, LayerOf(W::LayerDock, Bottom, {0, 0, 0, 8}));
+    rig.New(A);
+    const SurfaceId dock = rig.Id(A, 1);
+    int32_t x = 0;
+    int32_t y = 0;
+    REQUIRE(rig.server.SurfaceOrigin(dock, &x, &y));
+    CHECK(y == 480 - 8 - 64);
+
+    // The slide: nothing changes until the commit, and the buffer is the same one.
+    rig.Req(A, 1, LayerOf(W::LayerDock, Bottom, {0, 0, 0, -64}));
+    REQUIRE(rig.server.SurfaceOrigin(dock, &x, &y));
+    CHECK(y == 480 - 8 - 64);
+    CHECK(rig.server.SurfaceAt(300, 450) == dock);
+    rig.Commit(A, 1, 0);
+    REQUIRE(rig.server.SurfaceOrigin(dock, &x, &y));
+    CHECK(y == 480);
+    CHECK(rig.server.CurrentBuffer(dock) == 1);
+    CHECK(rig.server.SurfaceAt(300, 450) == 0);
+    const Msgs moved = rig.New(A);
+    CHECK(Count(moved, W::Opcode::Release) == 0);
+    CHECK(Count(moved, W::Opcode::PopupDone) == 0);
+    rig.Req(A, 1, LayerOf(W::LayerDock, Bottom, {0, 0, 0, 8}));
+    rig.Commit(A, 1, 0);
+    CHECK(rig.server.SurfaceAt(300, 450) == dock);
+
+    SECTION("a new kind of layer moves the node to its scene layer")
+    {
+        rig.Connect(B);
+        rig.Window(B, 1, 1, 640, 480);
+        // The dock is above a window; the desktop's icons are below.
+        CHECK(rig.server.SurfaceAt(300, 450) == dock);
+        rig.Req(A, 1, LayerOf(W::LayerDesktop, Bottom, {0, 0, 0, 8}));
+        rig.Commit(A, 1, 0);
+        CHECK(rig.server.LayerKindOf(dock) == W::LayerDesktop);
+        CHECK(rig.server.SurfaceAt(300, 450) == rig.Id(B, 1));
+        rig.Req(A, 1, LayerOf(W::LayerBar, Bottom, {0, 0, 0, 8}));
+        rig.Commit(A, 1, 0);
+        CHECK(rig.server.SurfaceAt(300, 450) == dock);
+        CHECK(rig.server.HasClient(A));
+    }
+    SECTION("a SetLayer on a layer that has no buffer yet maps nothing")
+    {
+        rig.Req(A, 2, W::CreateSurface{W::RoleLayer});
+        rig.Req(A, 2, LayerOf(W::LayerBar, Top | Left | Right, {}, {}, 28));
+        rig.Commit(A, 2, 0);
+        CHECK_FALSE(rig.server.IsMapped(rig.Id(A, 2)));
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{});
+    }
+}
+
+TEST_CASE("server T6: the layers stack as the prototype's z-index does", "[server][layers]")
+{
+    Rig rig;
+    MakeShell(rig);
+    rig.Connect(B);
+    rig.Window(B, 1, 1, 640, 480);
+    // Each layer is a 100x100 box at the middle, mapped in an order that is not the stack's.
+    std::map<uint32_t, uint32_t> number;
+    uint32_t next = 1;
+    for (const uint32_t kind : {W::LayerBar, W::LayerDesktop, W::LayerModal, W::LayerDock,
+                                W::LayerPopover, W::LayerNotice})
+    {
+        OpenLayer(rig, A, next, next, 100, 100, LayerOf(kind, 0));
+        number[kind] = next++;
+    }
+    const std::vector<uint32_t> top_down = {W::LayerModal, W::LayerNotice, W::LayerPopover,
+                                            W::LayerBar, W::LayerDock};
+    for (const uint32_t kind : top_down)
+    {
+        INFO(kind);
+        const SurfaceId layer = rig.Id(A, number[kind]);
+        CHECK(rig.server.SurfaceAt(320, 240) == layer);
+        CHECK(rig.server.LayerAt(320, 240) == layer);
+        rig.Bare(A, W::Opcode::DestroySurface, number[kind]);
+    }
+    // The window is over the desktop's layer.
+    CHECK(rig.server.SurfaceAt(320, 240) == rig.Id(B, 1));
+    CHECK(rig.server.LayerAt(320, 240) == 0);
+}
+
+TEST_CASE("server T6: a scrim is one painted node under a modal layer and takes no input",
+          "[server][layers]")
+{
+    Rig rig;
+    MakeShell(rig);
+    rig.Connect(B);
+    rig.Window(B, 1, 1, 640, 480);
+    const G::Surface bare = [&rig]
+    {
+        G::Surface target(OutputWidth, OutputHeight);
+        rig.scene.SetOutput(OutputWidth, OutputHeight);
+        rig.scene.Paint(&target);
+        return target;
+    }();
+    const uint32_t tint = 0x80000000U;
+    OpenLayer(rig, A, 1, 1, 100, 60,
+              LayerOf(W::LayerModal, 0, {}, {}, 0, W::LayerScrim | W::LayerDismissable, tint, 2));
+    const SurfaceId modal = rig.Id(A, 1);
+    // The picture: the scrim darkens the window's pixel by half, the modal layer is over it.
+    G::Surface after(OutputWidth, OutputHeight);
+    rig.scene.Paint(&after);
+    const uint32_t window_pixel = bare.PixelAt(100, 100) & 0x00FFFFFFU;
+    const uint32_t shown = after.PixelAt(100, 100) & 0x00FFFFFFU;
+    CHECK(shown != window_pixel);
+    // Half of each channel, within a rounding step.
+    for (const int shift : {0, 8, 16})
+    {
+        const int want = static_cast<int>((window_pixel >> shift) & 0xFFU) / 2;
+        const int got = static_cast<int>((shown >> shift) & 0xFFU);
+        CHECK(std::abs(got - want) <= 1);
+    }
+    // The scrim takes no input: the point is the window's, and the modal layer's own box is its.
+    CHECK(rig.server.SurfaceAt(100, 100) == rig.Id(B, 1));
+    CHECK(rig.server.SurfaceAt(320, 240) == modal);
+
+    SECTION("a new colour repaints, and no scrim gives the picture back")
+    {
+        rig.Req(A, 1, LayerOf(W::LayerModal, 0, {}, {}, 0, W::LayerScrim, 0xFF000000U, 2));
+        rig.Commit(A, 1, 0);
+        G::Surface black(OutputWidth, OutputHeight);
+        rig.scene.Paint(&black);
+        CHECK((black.PixelAt(100, 100) & 0x00FFFFFFU) == 0);
+        rig.Req(A, 1, LayerOf(W::LayerModal, 0, {}, {}, 0, 0, 0, 2));
+        rig.Commit(A, 1, 0);
+        G::Surface plain(OutputWidth, OutputHeight);
+        rig.scene.Paint(&plain);
+        CHECK((plain.PixelAt(100, 100) & 0x00FFFFFFU) == window_pixel);
+    }
+    SECTION("the scrim follows an output change")
+    {
+        rig.server.SetOutput(800, 600);
+        rig.scene.SetOutput(800, 600);
+        G::Surface wide(800, 600);
+        rig.scene.Paint(&wide);
+        const uint32_t black_part = wide.PixelAt(780, 580) & 0x00FFFFFFU;
+        // Beyond the window, the output is black and the tint over it stays black.
+        CHECK(black_part == 0);
+        CHECK((wide.PixelAt(100, 100) & 0x00FFFFFFU) == shown);
+    }
+    SECTION("unmapped, the scrim goes with the layer")
+    {
+        rig.Req(A, 1, W::Attach{0});
+        rig.Commit(A, 1, 0);
+        G::Surface gone(OutputWidth, OutputHeight);
+        rig.scene.Paint(&gone);
+        CHECK((gone.PixelAt(100, 100) & 0x00FFFFFFU) == window_pixel);
+        CHECK(rig.server.SurfaceAt(320, 240) == rig.Id(B, 1));
+    }
+}
+
+TEST_CASE("server T7: the layers reserve zones, and a shell that ended leaves them for 5 s (I9)",
+          "[server][layers]")
+{
+    Rig rig;
+    rig.now = 1000;
+    MakeShell(rig);
+    CHECK(rig.server.LayerReserved() == Wm::Reserved{});
+    OpenLayer(rig, A, 1, 1, 640, 28, LayerOf(W::LayerBar, Top | Left | Right, {}, {}, 28));
+    OpenLayer(rig, A, 2, 2, 400, 70, LayerOf(W::LayerDock, Bottom, {}, {}, 70));
+    CHECK(rig.server.LayerReserved() == Wm::Reserved{28, 0, 70, 0});
+    // A side zone, and a layer with no zone, add as they are.
+    OpenLayer(rig, A, 3, 3, 82, 300, LayerOf(W::LayerDesktop, Left, {}, {}, 82));
+    OpenLayer(rig, A, 4, 4, 100, 100, LayerOf(W::LayerNotice, Top | Right, {0, 40, 10, 0}));
+    CHECK(rig.server.LayerReserved() == Wm::Reserved{28, 0, 70, 82});
+
+    SECTION("only a mapped layer reserves")
+    {
+        rig.Req(A, 1, W::Attach{0});
+        rig.Commit(A, 1, 0);
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{0, 0, 70, 82});
+        rig.Req(A, 5, W::CreateSurface{W::RoleLayer});
+        rig.Req(A, 5, LayerOf(W::LayerBar, Top | Left | Right, {}, {}, 56));
+        rig.Commit(A, 5, 0);
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{0, 0, 70, 82});
+        rig.Bare(A, W::Opcode::DestroySurface, 2);
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{0, 0, 0, 82});
+        // Taken away by the shell itself, no zone stays after the shell's end either.
+        rig.Bare(A, W::Opcode::DestroySurface, 3);
+        rig.server.ClientGone(A);
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{});
+        rig.server.Tick(RoleGreetingMs);
+        CHECK(rig.server.NextDeadline() == -1);
+    }
+    SECTION("the shell's end keeps the zones for 5 s, and then they go")
+    {
+        rig.server.ClientGone(A);
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{28, 0, 70, 82});
+        CHECK(rig.server.NextDeadline() == 1000 + LayerGraceMs);
+        rig.server.Tick(1000 + LayerGraceMs - 1);
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{28, 0, 70, 82});
+        rig.server.Tick(1000 + LayerGraceMs);
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{});
+        // What is left is the wait for the grant's connection to greet, which this one did.
+        rig.server.Tick(RoleGreetingMs);
+        CHECK(rig.server.NextDeadline() == -1);
+    }
+    SECTION("an error that ends the shell does the same")
+    {
+        rig.Send(A, Raw(999, 8, 0));
+        CHECK_FALSE(rig.server.HasClient(A));
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{28, 0, 70, 82});
+        rig.server.Tick(1000 + LayerGraceMs);
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{});
+    }
+    SECTION("a new shell's first layer ends the grace, and its own zones count")
+    {
+        rig.server.ClientGone(A);
+        // Another connection of the same process: connected, no layer yet.
+        REQUIRE(rig.server.Accept(B, Rig::ProcessOf(A), rig.now));
+        rig.Hello(B);
+        rig.New(B);
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{28, 0, 70, 82});
+        OpenLayer(rig, B, 1, 1, 640, 20, LayerOf(W::LayerBar, Top | Left | Right, {}, {}, 20));
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{20, 0, 0, 0});
+        rig.server.Tick(1000 + LayerGraceMs);
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{20, 0, 0, 0});
+    }
+    SECTION("a shell that held no zone leaves none, and a server that shuts down keeps none")
+    {
+        Rig plain;
+        plain.now = 1000;
+        MakeShell(plain);
+        OpenLayer(plain, A, 1, 1, 100, 100, LayerOf(W::LayerNotice, Top | Right, {0, 40, 10, 0}));
+        plain.server.ClientGone(A);
+        CHECK(plain.server.LayerReserved() == Wm::Reserved{});
+        plain.server.Tick(RoleGreetingMs);
+        CHECK(plain.server.NextDeadline() == -1);
+
+        rig.server.Shutdown();
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{});
+    }
+    SECTION("two ends in a row keep the larger of the sides")
+    {
+        rig.server.ClientGone(A);
+        rig.now = 2000;
+        REQUIRE(rig.server.Accept(B, Rig::ProcessOf(A), rig.now));
+        rig.Hello(B);
+        rig.New(B);
+        // It maps nothing, so the grace goes on, and its end does not shorten it.
+        rig.server.ClientGone(B);
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{28, 0, 70, 82});
+        rig.server.Tick(1000 + LayerGraceMs - 1);
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{28, 0, 70, 82});
+        rig.server.Tick(1000 + LayerGraceMs);
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{});
+    }
+}
+
+TEST_CASE("server I6: the buffers of a layer go as any other's, at every way out", "[server][layers]")
+{
+    SECTION("the client's end")
+    {
+        Rig rig;
+        rig.WatchUnmaps(1);
+        MakeShell(rig);
+        OpenLayer(rig, A, 1, 1, 640, 28, LayerOf(W::LayerBar, Top | Left | Right, {}, {}, 28));
+        OpenLayer(rig, A, 2, 2, 100, 60,
+                  LayerOf(W::LayerModal, 0, {}, {}, 0, W::LayerScrim, 0x66000000U));
+        rig.CreateBuffer(A, 3, 50, 50, W::FormatPremultipliedArgb);
+        rig.Attach(A, 2, 3);
+        rig.server.ClientGone(A);
+        ExpectNothingLeft(rig);
+    }
+    SECTION("an error ends it with a layer and a pending buffer")
+    {
+        Rig rig;
+        rig.WatchUnmaps(1);
+        MakeShell(rig);
+        OpenLayer(rig, A, 1, 1, 100, 60, LayerOf(W::LayerDock, Bottom));
+        rig.CreateBuffer(A, 2, 100, 60, W::FormatPremultipliedArgb);
+        rig.Attach(A, 1, 2);
+        rig.Send(A, Raw(999, 8, 0));
+        ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
+        ExpectNothingLeft(rig);
+    }
+    SECTION("Attach 0 unmaps it, releases the buffer once and leaves the client its numbers")
+    {
+        Rig rig;
+        rig.WatchUnmaps(1);
+        MakeShell(rig);
+        OpenLayer(rig, A, 1, 1, 100, 60, LayerOf(W::LayerDock, Bottom, {}, {}, 60));
+        rig.New(A);
+        rig.Req(A, 1, W::Attach{0});
+        rig.Commit(A, 1, 0);
+        const Msgs events = rig.New(A);
+        CHECK(Count(events, W::Opcode::Release, 1) == 1);
+        CHECK_FALSE(rig.server.IsMapped(rig.Id(A, 1)));
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{});
+        CHECK(rig.server.SurfaceAt(50, 450) == 0);
+        CHECK(rig.server.LayerKindOf(rig.Id(A, 1)) == W::LayerDock);
+        // It maps again with the same buffer, and the memory is still the client's.
+        rig.Attach(A, 1, 1);
+        rig.Commit(A, 1, 0);
+        CHECK(rig.server.IsMapped(rig.Id(A, 1)));
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{0, 0, 60, 0});
+        rig.Bare(A, W::Opcode::DestroySurface, 1);
+        rig.Bare(A, W::Opcode::DestroyBuffer, 1);
+        CHECK(rig.server.BufferCount(A) == 0);
+        CHECK(rig.fake.LiveMappings() == 0);
+        CHECK(rig.stale_reads == 0);
+        CHECK(CleanPicture(rig));
+    }
+    SECTION("a buffer replaced at the commit is released then, and a destroyed one stays mapped "
+            "while the layer shows it")
+    {
+        Rig rig;
+        rig.WatchUnmaps(1);
+        MakeShell(rig);
+        OpenLayer(rig, A, 1, 1, 100, 60, LayerOf(W::LayerDock, Bottom));
+        rig.New(A);
+        rig.CreateBuffer(A, 2, 120, 60, W::FormatPremultipliedArgb);
+        rig.Attach(A, 1, 2);
+        CHECK(Count(rig.New(A), W::Opcode::Release) == 0);
+        rig.Bare(A, W::Opcode::DestroyBuffer, 1);
+        CHECK(rig.fake.LiveMappings() == 2);
+        rig.Commit(A, 1, 0);
+        CHECK(Count(rig.New(A), W::Opcode::Release, 1) == 0);
+        CHECK(rig.fake.LiveMappings() == 1);
+        CHECK(rig.server.CurrentBuffer(rig.Id(A, 1)) == 2);
+        // The new size is the layer's, and its box with it.
+        std::vector<Server::LayerInfo> layers;
+        rig.server.LayersOf(&layers);
+        REQUIRE(layers.size() == 1);
+        CHECK(layers[0].box.width == 120);
+        CHECK(rig.stale_reads == 0);
+        CHECK(CleanPicture(rig));
+    }
+    SECTION("a layer destroyed with a pending attach frees both buffers once they are destroyed")
+    {
+        Rig rig;
+        rig.WatchUnmaps(1);
+        MakeShell(rig);
+        OpenLayer(rig, A, 1, 1, 100, 60, LayerOf(W::LayerDock, Bottom));
+        rig.CreateBuffer(A, 2, 100, 60, W::FormatPremultipliedArgb);
+        rig.Attach(A, 1, 2);
+        rig.Bare(A, W::Opcode::DestroySurface, 1);
+        rig.Bare(A, W::Opcode::DestroyBuffer, 1);
+        rig.Bare(A, W::Opcode::DestroyBuffer, 2);
+        CHECK(rig.server.BufferCount(A) == 0);
+        CHECK(rig.fake.LiveMappings() == 0);
+        CHECK(rig.stale_reads == 0);
+        CHECK(CleanPicture(rig));
+    }
+    SECTION("a kind that changes under a mapped layer never shows memory that is gone")
+    {
+        Rig rig;
+        rig.WatchUnmaps(1);
+        MakeShell(rig);
+        OpenLayer(rig, A, 1, 1, 100, 60,
+                  LayerOf(W::LayerModal, 0, {}, {}, 0, W::LayerScrim, 0x66000000U));
+        for (const uint32_t kind : {W::LayerBar, W::LayerDock, W::LayerModal, W::LayerPopover})
+        {
+            rig.Req(A, 1, LayerOf(kind, 0, {}, {}, 0, kind == W::LayerModal ? W::LayerScrim : 0,
+                                  kind == W::LayerModal ? 0x40000000U : 0));
+            rig.Commit(A, 1, 0);
+            CHECK(rig.server.LayerKindOf(rig.Id(A, 1)) == kind);
+            CHECK(rig.server.SurfaceAt(320, 240) == rig.Id(A, 1));
+        }
+        rig.server.ClientGone(A);
+        ExpectNothingLeft(rig);
+    }
+}
+
+TEST_CASE("server T6: IsPopup is false for a layer, in every place a popup is handled",
+          "[server][layers]")
+{
+    Rig rig;
+    rig.WatchUnmaps(1);
+    MakeShell(rig);
+    OpenLayer(rig, A, 1, 1, 100, 60, LayerOf(W::LayerDock, Bottom, {}, {}, 60));
+    // A window with a popup and a tooltip beside it, of another client.
+    rig.Connect(B);
+    rig.Window(B, 1, 1, 200, 150);
+    const SurfaceId layer = rig.Id(A, 1);
+    rig.New(A);
+    // The window has the keyboard in the policy of these tests only once it is pressed.
+    rig.server.SendKeyEnter(rig.Id(B, 1), 0);
+
+    const auto pristine = [&]
+    {
+        CHECK(rig.server.IsMapped(layer));
+        CHECK_FALSE(rig.server.PopupEnded(layer));
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{0, 0, 60, 0});
+        const Msgs events = rig.New(A);
+        CHECK(Count(events, W::Opcode::PopupDone) == 0);
+        CHECK(Count(events, W::Opcode::Release) == 0);
+        CHECK(rig.server.HasClient(A));
+    };
+    SECTION("the places that end popups leave a layer")
+    {
+        rig.server.EndPopups(0);
+        pristine();
+        rig.server.EndPopups(rig.Id(B, 1));
+        pristine();
+        rig.server.EndTooltips();
+        pristine();
+        CHECK_FALSE(rig.server.DismissPopups(rig.Id(B, 1)));
+        CHECK_FALSE(rig.server.DismissPopups(layer));
+        CHECK_FALSE(rig.server.DismissPopups(0));
+        pristine();
+        rig.server.SetOutput(800, 600);
+        pristine();
+        rig.server.SendKeyLeave(rig.Id(B, 1));
+        pristine();
+    }
+    SECTION("a popup of a window opens, ends, and nothing of it touches the layer")
+    {
+        rig.Req(B, 2, W::CreateSurface{W::RolePopup});
+        W::PlacePopup place = {};
+        place.parent = 1;
+        place.side = W::SideBelow;
+        rig.Req(B, 2, place);
+        rig.CreateBuffer(B, 5, 50, 30, W::FormatPremultipliedArgb);
+        rig.Attach(B, 2, 5);
+        rig.Commit(B, 2, 0);
+        CHECK(rig.server.IsMapped(rig.Id(B, 2)));
+        rig.server.EndPopups(0);
+        CHECK(rig.server.PopupEnded(rig.Id(B, 2)));
+        pristine();
+    }
+    SECTION("a tooltip's parent may not be a layer's surface of another role either")
+    {
+        // A layer's parent is not a popup: the placement of one that belongs to the layer is the
+        // server's to refuse or end, and the layer stays whichever it does.
+        rig.Req(A, 2, W::CreateSurface{W::RoleTooltip});
+        W::PlacePopup place = {};
+        place.parent = 1;
+        place.side = W::SideAbove;
+        rig.Req(A, 2, place);
+        rig.CreateBuffer(A, 5, 30, 20, W::FormatPremultipliedArgb);
+        rig.Attach(A, 2, 5);
+        rig.Commit(A, 2, 0);
+        CHECK(rig.server.HasClient(A));
+        CHECK(rig.server.IsMapped(layer));
+        rig.server.EndTooltips();
+        CHECK(rig.server.IsMapped(layer));
+    }
+    SECTION("the shell's shutdown closes windows and ends popups, and a layer is just torn down")
+    {
+        rig.server.Shutdown();
+        CHECK(rig.server.ClientCount() == 0);
+        CHECK(rig.stale_reads == 0);
+    }
+}
+
+TEST_CASE("server I6: random layer requests leave no buffer, node or zone behind", "[server][layers]")
+{
+    Rig rig;
+    rig.WatchUnmaps(7);
+    MakeShell(rig);
+    rig.Connect(B);
+    rig.Window(B, 1, 1, 300, 200);
+    std::mt19937 random(0x1A4E5);
+    const std::vector<W::SetLayer> placements = {
+        LayerOf(W::LayerBar, Top | Left | Right, {}, {}, 28),
+        LayerOf(W::LayerDock, Bottom, {0, 0, 0, 8}, {4, 4, 4, 4}, 0),
+        LayerOf(W::LayerDesktop, Left | Top | Right | Bottom),
+        LayerOf(W::LayerModal, 0, {}, {}, 0, W::LayerScrim | W::LayerDismissable, 0x66000000U, 2),
+        LayerOf(W::LayerNotice, Top | Right, {0, 40, 10, 0}),
+        LayerOf(W::LayerPopover, 0, {}, {}, 0, W::LayerDismissable, 0, 1),
+        LayerOf(W::LayerDock, Left, {}, {}, 82),
+        LayerOf(W::LayerDock, Left | Top | Bottom, {}, {}, 60),
+    };
+    std::set<uint32_t> surfaces;
+    std::set<uint32_t> buffers;
+    const auto pick = [&random](uint32_t count) { return static_cast<uint32_t>(random() % count); };
+    for (int step = 0; step < 4000; ++step)
+    {
+        const uint32_t number = 1 + pick(8);
+        switch (pick(9))
+        {
+        case 0:
+            if (surfaces.count(number) == 0)
+            {
+                rig.Req(A, number, W::CreateSurface{W::RoleLayer});
+                rig.Req(A, number, placements[pick(placements.size())]);
+                surfaces.insert(number);
+            }
+            break;
+        case 1:
+            if (buffers.count(number) == 0)
+            {
+                rig.CreateBuffer(A, number, 8 + pick(120), 8 + pick(80),
+                                 W::FormatPremultipliedArgb);
+                buffers.insert(number);
+            }
+            break;
+        case 2:
+            if (surfaces.count(number) != 0 && buffers.count(number) != 0)
+            {
+                rig.Attach(A, number, number);
+            }
+            break;
+        case 3:
+            if (surfaces.count(number) != 0)
+            {
+                rig.Req(A, number, W::Attach{0});
+            }
+            break;
+        case 4:
+        case 5:
+            if (surfaces.count(number) != 0)
+            {
+                rig.Commit(A, number, 0);
+            }
+            break;
+        case 6:
+            if (surfaces.count(number) != 0)
+            {
+                rig.Req(A, number, placements[pick(placements.size())]);
+            }
+            break;
+        case 7:
+            if (surfaces.count(number) != 0)
+            {
+                rig.Bare(A, W::Opcode::DestroySurface, number);
+                surfaces.erase(number);
+            }
+            break;
+        default:
+            if (buffers.count(number) != 0)
+            {
+                rig.Bare(A, W::Opcode::DestroyBuffer, number);
+                buffers.erase(number);
+            }
+            break;
+        }
+        REQUIRE(rig.server.HasClient(A));
+        if (step % 500 == 0)
+        {
+            rig.New(A);
+            rig.server.SetOutput(step % 1000 == 0 ? 800 : 640, step % 1000 == 0 ? 600 : 480);
+            REQUIRE(CleanPicture(rig));
+        }
+    }
+    CHECK(rig.stale_reads == 0);
+    rig.server.ClientGone(A);
+    rig.server.Tick(rig.now + LayerGraceMs);
+    CHECK(rig.server.LayerReserved() == Wm::Reserved{});
+    rig.server.ClientGone(B);
+    ExpectNothingLeft(rig);
+}
+
+TEST_CASE("server T7: a connection that loses the shell role loses its layers, buffers after nodes",
+          "[server][layers]")
+{
+    Rig rig;
+    rig.WatchUnmaps(1);
+    rig.now = 1000;
+    MakeShell(rig);
+    OpenLayer(rig, A, 1, 1, 640, 28, LayerOf(W::LayerBar, Top | Left | Right, {}, {}, 28));
+    OpenLayer(rig, A, 2, 2, 100, 60,
+              LayerOf(W::LayerModal, 0, {}, {}, 0, W::LayerScrim, 0x66000000U));
+    rig.CreateBuffer(A, 3, 50, 50, W::FormatPremultipliedArgb);
+    rig.Attach(A, 2, 3);
+    rig.New(A);
+    REQUIRE(rig.server.LayerReserved() == Wm::Reserved{28, 0, 0, 0});
+
+    rig.server.RevokeRole(Rig::ProcessOf(A));
+    CHECK_FALSE(rig.server.IsMapped(rig.Id(A, 1)));
+    CHECK_FALSE(rig.server.IsMapped(rig.Id(A, 2)));
+    CHECK(rig.server.SurfaceAt(320, 5) == 0);
+    CHECK(rig.server.SurfaceAt(320, 240) == 0);
+    const Msgs ended = rig.New(A);
+    // The shown buffers and the pending one are released, once each.
+    CHECK(Count(ended, W::Opcode::Release, 1) == 1);
+    CHECK(Count(ended, W::Opcode::Release, 2) == 1);
+    CHECK(Count(ended, W::Opcode::Release, 3) == 1);
+    CHECK(rig.server.CurrentBuffer(rig.Id(A, 1)) == 0);
+    CHECK(rig.server.PendingBuffer(rig.Id(A, 2)) == 0);
+    CHECK(rig.stale_reads == 0);
+    CHECK(CleanPicture(rig));
+    // The zones are kept for the grace of the end, and then go.
+    CHECK(rig.server.LayerReserved() == Wm::Reserved{28, 0, 0, 0});
+    rig.server.Tick(1000 + LayerGraceMs);
+    CHECK(rig.server.LayerReserved() == Wm::Reserved{});
+
+    SECTION("its next commit of a layer is NotPermitted, its other requests are its own")
+    {
+        rig.Bare(A, W::Opcode::DestroyBuffer, 3);
+        CHECK(rig.server.HasClient(A));
+        rig.Attach(A, 1, 1);
+        rig.Commit(A, 1, 0);
+        ExpectDisconnected(rig, A, W::ErrorCode::NotPermitted);
+        ExpectNothingLeft(rig);
+    }
+    SECTION("a SetLayer or a new layer is NotPermitted as well")
+    {
+        rig.Req(A, 1, LayerOf(W::LayerBar, Top | Left | Right));
+        ExpectDisconnected(rig, A, W::ErrorCode::NotPermitted);
+    }
+    SECTION("the client may take its layers down, and its end leaves nothing")
+    {
+        rig.Bare(A, W::Opcode::DestroySurface, 1);
+        rig.Bare(A, W::Opcode::DestroySurface, 2);
+        rig.Bare(A, W::Opcode::DestroyBuffer, 1);
+        rig.Bare(A, W::Opcode::DestroyBuffer, 2);
+        rig.Bare(A, W::Opcode::DestroyBuffer, 3);
+        CHECK(rig.server.BufferCount(A) == 0);
+        rig.server.ClientGone(A);
+        ExpectNothingLeft(rig);
+    }
+}
+
+TEST_CASE("server T7: the shell's other connection and a new holder take the layers, and zones "
+          "never add up",
+          "[server][layers]")
+{
+    SECTION("the process's new connection takes them, and the old one is NotPermitted")
+    {
+        Rig rig;
+        rig.WatchUnmaps(1);
+        MakeShell(rig);
+        OpenLayer(rig, A, 1, 1, 640, 28, LayerOf(W::LayerBar, Top | Left | Right, {}, {}, 28));
+        REQUIRE(rig.server.Accept(B, Rig::ProcessOf(A), rig.now));
+        rig.Hello(B);
+        rig.New(B);
+        rig.New(A);
+        // Nothing changes until the new one maps a layer.
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{28, 0, 0, 0});
+        OpenLayer(rig, B, 1, 1, 640, 20, LayerOf(W::LayerBar, Top | Left | Right, {}, {}, 20));
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{20, 0, 0, 0});
+        CHECK_FALSE(rig.server.IsMapped(rig.Id(A, 1)));
+        CHECK(Count(rig.New(A), W::Opcode::Release, 1) == 1);
+        CHECK(rig.stale_reads == 0);
+        CHECK(CleanPicture(rig));
+        // No grace is kept for the old one's zones.
+        rig.server.Tick(rig.now + LayerGraceMs);
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{20, 0, 0, 0});
+        // The old connection cannot take them back.
+        rig.Attach(A, 1, 1);
+        rig.Commit(A, 1, 0);
+        ExpectDisconnected(rig, A, W::ErrorCode::NotPermitted);
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{20, 0, 0, 0});
+        CHECK(rig.server.IsMapped(rig.Id(B, 1)));
+    }
+    SECTION("another process granted the role after a revoke: its zones alone, the old kept until "
+            "its first layer")
+    {
+        Rig rig;
+        MakeShell(rig);
+        OpenLayer(rig, A, 1, 1, 640, 28, LayerOf(W::LayerBar, Top | Left | Right, {}, {}, 28));
+        rig.server.RevokeRole(Rig::ProcessOf(A));
+        REQUIRE(rig.server.GrantRole(GrantFor(Rig::ProcessOf(B), S::RoleShell, "shell")));
+        rig.Connect(B);
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{28, 0, 0, 0});
+        OpenLayer(rig, B, 1, 1, 640, 20, LayerOf(W::LayerBar, Top | Left | Right, {}, {}, 20));
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{20, 0, 0, 0});
+        CHECK_FALSE(rig.server.IsMapped(rig.Id(A, 1)));
+    }
+    SECTION("a grant of another role leaves the shell's layers alone")
+    {
+        Rig rig;
+        MakeShell(rig);
+        OpenLayer(rig, A, 1, 1, 640, 28, LayerOf(W::LayerBar, Top | Left | Right, {}, {}, 28));
+        rig.Connect(B);
+        REQUIRE(rig.server.GrantRole(GrantFor(Rig::ProcessOf(B), S::RoleAssistive)));
+        CHECK(rig.server.IsMapped(rig.Id(A, 1)));
+        CHECK(rig.server.LayerReserved() == Wm::Reserved{28, 0, 0, 0});
+    }
+}
+
+// ----------------------------------------------------------------------------------------------
+// T7, M42 A1d2: the keyboard's layers, LayerDone, popups of layers and the watchdog (1.3, 1.4)
+
+namespace
+{
+
+constexpr uint32_t KeyboardOnDemand = W::KeyboardOnDemand;
+constexpr uint32_t KeyboardWhileMapped = W::KeyboardWhileMapped;
+constexpr uint32_t Dismissable = W::LayerDismissable;
+
+// A 100x40 layer of the kind; a modal one is centred.
+void OpenKind(Rig& rig, uint32_t number, uint32_t kind, uint32_t keyboard, uint32_t flags = 0,
+              ClientId client = A)
+{
+    const uint32_t edges = kind == W::LayerModal ? 0 : Top | Left;
+    OpenLayer(rig, client, number, number, 100, 40,
+              LayerOf(kind, edges, {}, {}, 0, flags, 0, keyboard));
+}
+
+// A popup or tooltip of `parent`, committed with a 20x20 buffer.
+void OpenPopupOf(Rig& rig, ClientId client, uint32_t number, uint32_t parent,
+                 uint32_t role = W::RolePopup)
+{
+    rig.Req(client, number, W::CreateSurface{role});
+    W::PlacePopup place = {};
+    place.parent = parent;
+    place.anchor_width = 10;
+    place.anchor_height = 10;
+    place.side = W::SideBelow;
+    rig.Req(client, number, place);
+    rig.CreateBuffer(client, 100 + number, 20, 20, W::FormatPremultipliedArgb);
+    rig.Attach(client, number, 100 + number);
+    rig.Commit(client, number, 0);
+}
+
+void Pong(Rig& rig, ClientId client, uint32_t serial)
+{
+    rig.Req(client, 0, W::Pong{serial});
+}
+
+// Ticks once a second, as the loop does while a role holder's ping is out.
+void TickSeconds(Rig& rig, int64_t from, int64_t to)
+{
+    for (int64_t at = from; at <= to; at += 1000)
+    {
+        rig.now = at;
+        rig.server.Tick(at);
+    }
+}
+
+} // namespace
+
+TEST_CASE("server T7: ShellFocus gives a layer with keyboard 1 the keyboard and takes it back",
+          "[server][layers][keyboard]")
+{
+    Rig rig;
+    MakeShell(rig);
+    OpenKind(rig, 1, W::LayerBar, KeyboardOnDemand);
+    OpenKind(rig, 2, W::LayerDock, W::KeyboardNever);
+    OpenKind(rig, 3, W::LayerPopover, KeyboardWhileMapped);
+    const SurfaceId bar = rig.Id(A, 1);
+    CHECK(rig.server.ShellFocusLayer() == 0);
+    rig.Req(A, 1, W::ShellFocus{1});
+    CHECK(rig.server.ShellFocusLayer() == bar);
+    rig.Req(A, 1, W::ShellFocus{0});
+    CHECK(rig.server.ShellFocusLayer() == 0);
+
+    SECTION("a press elsewhere, a view and Hidden return it")
+    {
+        rig.Req(A, 1, W::ShellFocus{1});
+        rig.server.ReturnShellFocus();
+        CHECK(rig.server.ShellFocusLayer() == 0);
+    }
+    SECTION("the layer unmapped, destroyed or ended gives it back")
+    {
+        rig.Req(A, 1, W::ShellFocus{1});
+        rig.Req(A, 1, W::Attach{0});
+        rig.Commit(A, 1, 0);
+        CHECK(rig.server.ShellFocusLayer() == 0);
+        // A layer that is not mapped is not given it.
+        rig.Req(A, 1, W::ShellFocus{1});
+        CHECK(rig.server.ShellFocusLayer() == 0);
+
+        Rig second;
+        MakeShell(second);
+        OpenKind(second, 1, W::LayerBar, KeyboardOnDemand, Dismissable);
+        second.Req(A, 1, W::ShellFocus{1});
+        second.server.EndLayers(LayerEnd::Dismissable);
+        CHECK(second.server.ShellFocusLayer() == 0);
+
+        Rig third;
+        MakeShell(third);
+        OpenKind(third, 1, W::LayerBar, KeyboardOnDemand);
+        third.Req(A, 1, W::ShellFocus{1});
+        third.Bare(A, W::Opcode::DestroySurface, 1);
+        CHECK(third.server.ShellFocusLayer() == 0);
+    }
+    SECTION("the others cannot ask for it")
+    {
+        rig.Connect(B);
+        rig.Window(B, 1, 50, 40, 40);
+        rig.Req(B, 1, W::ShellFocus{1});
+        CHECK(EndedWith(rig, B) == NotPermitted);
+        CHECK(rig.server.ShellFocusLayer() == 0);
+    }
+}
+
+TEST_CASE("server T7: a bad ShellFocus ends the shell's connection", "[server][layers][keyboard]")
+{
+    const auto fails = [](const std::function<void(Rig&)>& act)
+    {
+        Rig rig;
+        MakeShell(rig);
+        OpenKind(rig, 1, W::LayerBar, KeyboardOnDemand);
+        OpenKind(rig, 2, W::LayerDock, W::KeyboardNever);
+        rig.Connect(B);
+        act(rig);
+        CHECK(EndedWith(rig, A) == BadMessage);
+        CHECK(rig.server.ShellFocusLayer() == 0);
+    };
+    fails([](Rig& rig) { rig.Req(A, 2, W::ShellFocus{1}); });
+    fails(
+        [](Rig& rig)
+        {
+            rig.CreateSurface(A, 3);
+            rig.Req(A, 3, W::ShellFocus{1});
+        });
+    fails([](Rig& rig) { rig.Send(A, Loose(1, W::ShellFocus{2})); });
+}
+
+TEST_CASE("server T7: EndLayers sends LayerDone to what the kind names and nothing else",
+          "[server][layers][keyboard]")
+{
+    Rig rig;
+    rig.WatchUnmaps(1);
+    MakeShell(rig);
+    OpenKind(rig, 1, W::LayerBar, W::KeyboardNever);
+    OpenKind(rig, 2, W::LayerPopover, W::KeyboardNever, Dismissable);
+    OpenKind(rig, 3, W::LayerPopover, W::KeyboardNever);
+    OpenKind(rig, 4, W::LayerModal, KeyboardWhileMapped, Dismissable);
+    OpenKind(rig, 5, W::LayerModal, KeyboardWhileMapped);
+    rig.New(A);
+
+    SECTION("Modals ends the dismissable modal layers only")
+    {
+        rig.server.EndLayers(LayerEnd::Modals);
+        const Msgs events = rig.New(A);
+        CHECK(Objects(events, W::Opcode::LayerDone) == std::vector<uint32_t>{4});
+        CHECK_FALSE(rig.server.IsMapped(rig.Id(A, 4)));
+        CHECK(rig.server.IsMapped(rig.Id(A, 2)));
+        CHECK(rig.server.IsMapped(rig.Id(A, 5)));
+    }
+    SECTION("Dismissable ends every dismissable layer, once")
+    {
+        rig.server.EndLayers(LayerEnd::Dismissable);
+        rig.server.EndLayers(LayerEnd::Dismissable);
+        const Msgs events = rig.New(A);
+        CHECK(Objects(events, W::Opcode::LayerDone) == (std::vector<uint32_t>{2, 4}));
+        CHECK(rig.server.IsMapped(rig.Id(A, 1)));
+        CHECK(rig.server.IsMapped(rig.Id(A, 3)));
+        CHECK(rig.server.IsMapped(rig.Id(A, 5)));
+        CHECK(rig.server.PopupEnded(rig.Id(A, 2)));
+        CHECK(rig.server.NodeOf(rig.Id(A, 2)) == 0);
+        // The buffer is released, and the surface answers to nothing but DestroySurface.
+        CHECK(Count(events, W::Opcode::Release, 2) == 1);
+        CHECK(rig.server.CurrentBuffer(rig.Id(A, 2)) == 0);
+        rig.Attach(A, 2, 2);
+        rig.Commit(A, 2, 0);
+        rig.Req(A, 2, LayerOf(W::LayerBar, Top | Left));
+        CHECK(rig.server.HasClient(A));
+        CHECK_FALSE(rig.server.IsMapped(rig.Id(A, 2)));
+        rig.Bare(A, W::Opcode::DestroySurface, 2);
+        CHECK(rig.server.HasClient(A));
+        CHECK(rig.server.SurfaceCount(A) == 4);
+        CHECK(rig.stale_reads == 0);
+        CHECK(CleanPicture(rig));
+    }
+    SECTION("the zones of an ended layer are not kept")
+    {
+        Rig zones;
+        MakeShell(zones);
+        OpenLayer(zones, A, 1, 1, 100, 40,
+                  LayerOf(W::LayerPopover, Top | Left | Right, {}, {}, 40, Dismissable, 0, 0));
+        CHECK(zones.server.LayerReserved() == Wm::Reserved{40, 0, 0, 0});
+        zones.server.EndLayers(LayerEnd::Dismissable);
+        CHECK(zones.server.LayerReserved() == Wm::Reserved{});
+    }
+}
+
+TEST_CASE("server T7: the topmost modal layer and popover with the keyboard", "[server][layers][keyboard]")
+{
+    Rig rig;
+    MakeShell(rig);
+    CHECK(rig.server.ModalLayer() == 0);
+    CHECK(rig.server.PopoverWithKeyboard() == 0);
+    // Keyboard 1 and 0 never take it by being mapped.
+    OpenKind(rig, 1, W::LayerModal, KeyboardOnDemand);
+    OpenKind(rig, 2, W::LayerPopover, W::KeyboardNever);
+    CHECK(rig.server.ModalLayer() == 0);
+    CHECK(rig.server.PopoverWithKeyboard() == 0);
+    OpenKind(rig, 3, W::LayerModal, KeyboardWhileMapped);
+    OpenKind(rig, 4, W::LayerModal, KeyboardWhileMapped);
+    OpenKind(rig, 5, W::LayerPopover, KeyboardWhileMapped);
+    CHECK(rig.server.ModalLayer() == rig.Id(A, 4));
+    CHECK(rig.server.PopoverWithKeyboard() == rig.Id(A, 5));
+    // The one mapped last is the topmost, not the one made last.
+    rig.Req(A, 3, W::Attach{0});
+    rig.Commit(A, 3, 0);
+    rig.Attach(A, 3, 3);
+    rig.Commit(A, 3, 0);
+    CHECK(rig.server.ModalLayer() == rig.Id(A, 3));
+    CHECK(rig.server.LayerFlagsOf(rig.Id(A, 3)) == 0);
+    CHECK(rig.server.LayerFlagsOf(rig.Id(A, 3) + 1000) == 0);
+    rig.server.EndLayers(LayerEnd::Dismissable);
+    CHECK(rig.server.ModalLayer() == rig.Id(A, 3));
+}
+
+TEST_CASE("server T7: a press on no surface of the shell ends the dismissable popovers",
+          "[server][layers][keyboard]")
+{
+    Rig rig;
+    MakeShell(rig);
+    rig.Connect(B);
+    rig.Window(B, 1, 50, 40, 40);
+    OpenKind(rig, 1, W::LayerBar, W::KeyboardNever);
+    OpenKind(rig, 2, W::LayerPopover, W::KeyboardNever, Dismissable);
+    OpenKind(rig, 3, W::LayerPopover, W::KeyboardNever);
+    rig.New(A);
+
+    SECTION("on a surface of the shell it is delivered and nothing ends")
+    {
+        CHECK_FALSE(rig.server.DismissPopups(rig.Id(A, 1)));
+        CHECK(rig.server.IsMapped(rig.Id(A, 2)));
+        CHECK(Count(rig.New(A), W::Opcode::LayerDone) == 0);
+    }
+    SECTION("on another client's surface, or on none, the dismissable one ends and the press "
+            "goes nowhere")
+    {
+        CHECK(rig.server.DismissPopups(rig.Id(B, 1)));
+        const Msgs events = rig.New(A);
+        CHECK(Objects(events, W::Opcode::LayerDone) == std::vector<uint32_t>{2});
+        CHECK(rig.server.IsMapped(rig.Id(A, 3)));
+        CHECK_FALSE(rig.server.DismissPopups(0));
+        CHECK(rig.server.IsMapped(rig.Id(A, 3)));
+    }
+    SECTION("on no surface at all")
+    {
+        CHECK(rig.server.DismissPopups(0));
+        CHECK(Objects(rig.New(A), W::Opcode::LayerDone) == std::vector<uint32_t>{2});
+    }
+}
+
+TEST_CASE("server T7: popups of a layer open without focus, where the layer takes the keyboard",
+          "[server][layers][keyboard][popup]")
+{
+    Rig rig;
+    MakeShell(rig);
+    OpenKind(rig, 1, W::LayerBar, KeyboardOnDemand);
+    OpenKind(rig, 2, W::LayerDock, W::KeyboardNever);
+    rig.New(A);
+    CHECK(rig.server.PopupLayerParent() == 0);
+
+    SECTION("a popup of a layer with keyboard 1 maps, and its layer is the parent")
+    {
+        OpenPopupOf(rig, A, 3, 1);
+        CHECK(rig.server.IsMapped(rig.Id(A, 3)));
+        CHECK(rig.server.ParentOf(rig.Id(A, 3)) == rig.Id(A, 1));
+        CHECK(rig.server.PopupLayerParent() == rig.Id(A, 1));
+        CHECK(Count(rig.New(A), W::Opcode::PopupDone) == 0);
+        // The popup ends: the keyboard goes back.
+        rig.server.EndPopups(0);
+        CHECK(rig.server.PopupLayerParent() == 0);
+    }
+    SECTION("a popup of a layer with keyboard 0 ends instead of opening; a tooltip maps")
+    {
+        OpenPopupOf(rig, A, 3, 2);
+        CHECK_FALSE(rig.server.IsMapped(rig.Id(A, 3)));
+        CHECK(rig.server.PopupEnded(rig.Id(A, 3)));
+        CHECK(Count(rig.New(A), W::Opcode::PopupDone, 3) == 1);
+        OpenPopupOf(rig, A, 4, 2, W::RoleTooltip);
+        CHECK(rig.server.IsMapped(rig.Id(A, 4)));
+        // A tooltip never holds the keyboard.
+        OpenPopupOf(rig, A, 5, 1, W::RoleTooltip);
+        CHECK(rig.server.IsMapped(rig.Id(A, 5)));
+        CHECK(rig.server.PopupLayerParent() == 0);
+    }
+    SECTION("during a grab or a view none opens")
+    {
+        rig.server.SetLayerPopupsBlocked(true);
+        OpenPopupOf(rig, A, 3, 1);
+        CHECK(rig.server.PopupEnded(rig.Id(A, 3)));
+        OpenPopupOf(rig, A, 4, 1, W::RoleTooltip);
+        CHECK(rig.server.PopupEnded(rig.Id(A, 4)));
+        rig.server.SetLayerPopupsBlocked(false);
+        OpenPopupOf(rig, A, 5, 1);
+        CHECK(rig.server.IsMapped(rig.Id(A, 5)));
+    }
+    SECTION("under a modal layer of the shell's, only that layer's popups open")
+    {
+        OpenKind(rig, 6, W::LayerModal, KeyboardWhileMapped);
+        OpenPopupOf(rig, A, 3, 1);
+        CHECK(rig.server.PopupEnded(rig.Id(A, 3)));
+        OpenPopupOf(rig, A, 4, 6);
+        CHECK(rig.server.IsMapped(rig.Id(A, 4)));
+        CHECK(rig.server.PopupLayerParent() == rig.Id(A, 6));
+    }
+    SECTION("a modal layer that maps ends the popups of the other layers")
+    {
+        OpenPopupOf(rig, A, 3, 1);
+        OpenPopupOf(rig, A, 4, 2, W::RoleTooltip);
+        REQUIRE(rig.server.IsMapped(rig.Id(A, 3)));
+        OpenKind(rig, 6, W::LayerModal, KeyboardWhileMapped);
+        CHECK(rig.server.PopupEnded(rig.Id(A, 3)));
+        CHECK(rig.server.PopupEnded(rig.Id(A, 4)));
+        CHECK(rig.server.PopupLayerParent() == 0);
+    }
+    SECTION("a window's popup still needs the window's focus, and a layer's popup ends with the layer")
+    {
+        OpenPopupOf(rig, A, 3, 1);
+        rig.Bare(A, W::Opcode::DestroySurface, 1);
+        CHECK(rig.server.PopupLayerParent() == 0);
+        CHECK(rig.server.PopupEnded(rig.Id(A, 3)));
+    }
+    SECTION("a layer's popups end when its client stops answering")
+    {
+        OpenPopupOf(rig, A, 3, 1);
+        TickSeconds(rig, 2000, 8000);
+        CHECK(rig.server.Unresponsive(A));
+        CHECK(rig.server.PopupEnded(rig.Id(A, 3)));
+        CHECK(rig.server.PopupLayerParent() == 0);
+    }
+}
+
+TEST_CASE("server T7: keys and key focus go to a layer as to a window", "[server][layers][keyboard]")
+{
+    Rig rig;
+    MakeShell(rig);
+    OpenKind(rig, 1, W::LayerBar, KeyboardOnDemand);
+    OpenKind(rig, 2, W::LayerDock, W::KeyboardNever);
+    rig.New(A);
+    rig.server.SendKeyEnter(rig.Id(A, 1), 0);
+    rig.server.SendKey(rig.Id(A, 1), 30, KeyKind::Press, 0, 5);
+    rig.server.SendKeyLeave(rig.Id(A, 1));
+    const Msgs events = rig.New(A);
+    CHECK(Count(events, W::Opcode::KeyEnter, 1) == 1);
+    CHECK(Count(events, W::Opcode::Key, 1) == 1);
+    CHECK(Count(events, W::Opcode::KeyLeave, 1) == 1);
+    CHECK(rig.server.FocusedSurface() == 0);
+    // An unmapped layer hears nothing.
+    rig.Req(A, 2, W::Attach{0});
+    rig.Commit(A, 2, 0);
+    rig.server.SendKeyEnter(rig.Id(A, 2), 0);
+    CHECK(Count(rig.New(A), W::Opcode::KeyEnter) == 0);
+}
+
+TEST_CASE("server T7: a shell that does not answer loses its modal layers, popovers and popups "
+          "(I7)",
+          "[server][layers][watchdog]")
+{
+    Rig rig;
+    rig.WatchUnmaps(1);
+    MakeShell(rig);
+    OpenKind(rig, 1, W::LayerBar, KeyboardOnDemand);
+    OpenKind(rig, 2, W::LayerModal, KeyboardWhileMapped);
+    OpenKind(rig, 3, W::LayerPopover, W::KeyboardNever, Dismissable);
+    OpenKind(rig, 4, W::LayerNotice, W::KeyboardNever);
+    OpenKind(rig, 5, W::LayerModal, KeyboardWhileMapped, Dismissable);
+    OpenPopupOf(rig, A, 6, 1);
+    // The popup of the bar went when the modal layer mapped; open one again to see the watchdog.
+    rig.Req(A, 1, W::ShellFocus{1});
+    rig.New(A);
+    REQUIRE(rig.server.ModalLayer() != 0);
+
+    rig.now = 2000;
+    rig.server.Tick(2000);
+    CHECK(Count(rig.New(A), W::Opcode::Ping) == 1);
+    TickSeconds(rig, 3000, 6000);
+    // Not yet: 5 s of silence are needed.
+    CHECK_FALSE(rig.server.Unresponsive(A));
+    CHECK(rig.server.ModalLayer() != 0);
+    TickSeconds(rig, 7000, 7000);
+    REQUIRE(rig.server.Unresponsive(A));
+    const Msgs events = rig.New(A);
+    CHECK(Objects(events, W::Opcode::LayerDone) == (std::vector<uint32_t>{2, 3, 5}));
+    CHECK(rig.server.ModalLayer() == 0);
+    CHECK(rig.server.PopoverWithKeyboard() == 0);
+    CHECK(rig.server.ShellFocusLayer() == 0);
+    // The bar and the notice are not covering anything the user must get past.
+    CHECK(rig.server.IsMapped(rig.Id(A, 1)));
+    CHECK(rig.server.IsMapped(rig.Id(A, 4)));
+    CHECK(rig.stale_reads == 0);
+
+    SECTION("an answer makes it a shell again, with the layers it has")
+    {
+        Pong(rig, A, 2);
+        CHECK_FALSE(rig.server.Unresponsive(A));
+        CHECK(rig.server.IsMapped(rig.Id(A, 1)));
+        OpenKind(rig, 7, W::LayerModal, KeyboardWhileMapped);
+        CHECK(rig.server.ModalLayer() == rig.Id(A, 7));
+    }
+    SECTION("a layer of an unresponsive shell that is still mapped is not the keyboard's")
+    {
+        Rig second;
+        MakeShell(second);
+        OpenKind(second, 1, W::LayerModal, KeyboardWhileMapped);
+        // Marked unresponsive between two ticks.
+        TickSeconds(second, 2000, 7000);
+        CHECK(second.server.ModalLayer() == 0);
+    }
+}
+
+TEST_CASE("server T7: a shell is pinged with or without a surface, an ordinary client is not",
+          "[server][watchdog]")
+{
+    Rig rig;
+    MakeShell(rig);
+    rig.Connect(B);
+    rig.server.Tick(1999);
+    CHECK(Count(rig.New(A), W::Opcode::Ping) == 0);
+    rig.server.Tick(2000);
+    CHECK(Count(rig.New(A), W::Opcode::Ping) == 1);
+    CHECK(Count(rig.New(B), W::Opcode::Ping) == 0);
+    CHECK(rig.server.NextDeadline() > 0);
+
+    SECTION("a reader too")
+    {
+        Rig other;
+        REQUIRE(other.server.GrantRole(GrantFor(Rig::ProcessOf(A), S::RoleAssistive)));
+        other.Connect(A);
+        other.server.Tick(2000);
+        CHECK(Count(other.New(A), W::Opcode::Ping) == 1);
+    }
+    SECTION("a settings app has no window and no ping")
+    {
+        Rig other;
+        REQUIRE(other.server.GrantRole(GrantFor(Rig::ProcessOf(A), 0)));
+        other.Connect(A);
+        other.server.Tick(2000);
+        CHECK(Count(other.New(A), W::Opcode::Ping) == 0);
+    }
+    SECTION("the deadline is there for a shell with no layer")
+    {
+        Rig other;
+        MakeShell(other);
+        CHECK(other.server.NextDeadline() == 2000);
+    }
+}
+
+TEST_CASE("server T7: two unanswered pings and 10 s make a role holder stuck, once", "[server][watchdog]")
+{
+    Rig rig;
+    MakeShell(rig);
+    rig.now = 2000;
+    rig.server.Tick(2000);
+    CHECK(Count(rig.New(A), W::Opcode::Ping) == 1);
+    TickSeconds(rig, 3000, 6000);
+    CHECK(Count(rig.New(A), W::Opcode::Ping) == 0);
+    TickSeconds(rig, 7000, 7000);
+    // The second ping goes when the first one has been unanswered for 5 s.
+    const Msgs second = rig.New(A);
+    REQUIRE(Count(second, W::Opcode::Ping) == 1);
+    std::vector<uint64_t> stuck;
+    TickSeconds(rig, 8000, 11000);
+    rig.server.TakeStuckRoleHolders(&stuck);
+    CHECK(stuck.empty());
+    TickSeconds(rig, 12000, 12000);
+    rig.server.TakeStuckRoleHolders(&stuck);
+    CHECK(stuck == std::vector<uint64_t>{static_cast<uint64_t>(Rig::ProcessOf(A))});
+    TickSeconds(rig, 13000, 30000);
+    rig.server.TakeStuckRoleHolders(&stuck);
+    CHECK(stuck.empty());
+    // No wake is asked for any more.
+    CHECK(rig.server.NextDeadline() < 0);
+
+    SECTION("an answer to either ping clears both")
+    {
+        Rig other;
+        MakeShell(other);
+        other.now = 2000;
+        other.server.Tick(2000);
+        TickSeconds(other, 3000, 7000);
+        REQUIRE(other.server.Unresponsive(A));
+        Pong(other, A, 1);
+        CHECK_FALSE(other.server.Unresponsive(A));
+        TickSeconds(other, 8000, 8000);
+        std::vector<uint64_t> none;
+        other.server.TakeStuckRoleHolders(&none);
+        CHECK(none.empty());
+        CHECK(other.server.HasClient(A));
+    }
+    SECTION("a ping never sent is still an error")
+    {
+        Rig other;
+        MakeShell(other);
+        Pong(other, A, 5);
+        CHECK(EndedWith(other, A) == BadMessage);
+    }
+}
+
+TEST_CASE("server T7: a late loop ends nobody and restarts the count (I7)", "[server][watchdog]")
+{
+    Rig rig;
+    MakeShell(rig);
+    OpenKind(rig, 1, W::LayerModal, KeyboardWhileMapped);
+    rig.now = 2000;
+    rig.server.Tick(2000);
+    TickSeconds(rig, 3000, 4000);
+    // The guest was paused for a minute.
+    rig.now = 64000;
+    rig.server.Tick(64000);
+    CHECK_FALSE(rig.server.Unresponsive(A));
+    CHECK(rig.server.IsMapped(rig.Id(A, 1)));
+    std::vector<uint64_t> stuck;
+    rig.server.TakeStuckRoleHolders(&stuck);
+    CHECK(stuck.empty());
+    // The count starts at the late wake: 5 s to unresponsive, 10 s to stuck.
+    TickSeconds(rig, 65000, 68000);
+    CHECK_FALSE(rig.server.Unresponsive(A));
+    TickSeconds(rig, 69000, 69000);
+    CHECK(rig.server.Unresponsive(A));
+    CHECK_FALSE(rig.server.IsMapped(rig.Id(A, 1)));
+    TickSeconds(rig, 70000, 73000);
+    rig.server.TakeStuckRoleHolders(&stuck);
+    CHECK(stuck.empty());
+    TickSeconds(rig, 74000, 74000);
+    rig.server.TakeStuckRoleHolders(&stuck);
+    CHECK(stuck.size() == 1);
+
+    SECTION("a wake a second late is not late")
+    {
+        Rig other;
+        MakeShell(other);
+        other.now = 2000;
+        other.server.Tick(2000);
+        // Due at 3000: 4000 is exactly one second late.
+        other.now = 4000;
+        other.server.Tick(4000);
+        TickSeconds(other, 5000, 7000);
+        CHECK(other.server.Unresponsive(A));
+    }
+    SECTION("an ordinary client is counted by its own clock as before")
+    {
+        Rig other;
+        other.Connect(A);
+        other.Window(A, 1, 1, 40, 40);
+        other.now = 2000;
+        other.server.Tick(2000);
+        other.now = 64000;
+        other.server.Tick(64000);
+        CHECK(other.server.Unresponsive(A));
+    }
+}
+
+TEST_CASE("server T7: Super+Shift+Alt+Esc reports the shell once until it answers",
+          "[server][watchdog]")
+{
+    Rig rig;
+    std::vector<uint64_t> stuck;
+    rig.server.ReportShellStuck();
+    rig.server.TakeStuckRoleHolders(&stuck);
+    CHECK(stuck.empty());
+    MakeShell(rig);
+    rig.Connect(B);
+    rig.server.ReportShellStuck();
+    rig.server.ReportShellStuck();
+    rig.server.TakeStuckRoleHolders(&stuck);
+    CHECK(stuck == std::vector<uint64_t>{static_cast<uint64_t>(Rig::ProcessOf(A))});
+    // The process is already named: more presses, and the watchdog's silence, queue nothing.
+    rig.server.ReportShellStuck();
+    rig.server.TakeStuckRoleHolders(&stuck);
+    CHECK(stuck.empty());
+    rig.now = 2000;
+    rig.server.Tick(2000);
+    TickSeconds(rig, 3000, 20000);
+    rig.server.TakeStuckRoleHolders(&stuck);
+    CHECK(stuck.empty());
+
+    SECTION("an answer makes it reportable again")
+    {
+        Rig other;
+        MakeShell(other);
+        other.server.ReportShellStuck();
+        other.server.TakeStuckRoleHolders(&stuck);
+        other.now = 2000;
+        other.server.Tick(2000);
+        Pong(other, A, 1);
+        other.server.ReportShellStuck();
+        other.server.TakeStuckRoleHolders(&stuck);
+        CHECK(stuck.size() == 1);
+    }
+    SECTION("two presses and then silence name the process once")
+    {
+        Rig other;
+        MakeShell(other);
+        other.now = 2000;
+        other.server.Tick(2000);
+        other.server.ReportShellStuck();
+        other.server.ReportShellStuck();
+        TickSeconds(other, 3000, 14000);
+        other.server.TakeStuckRoleHolders(&stuck);
+        CHECK(stuck == std::vector<uint64_t>{static_cast<uint64_t>(Rig::ProcessOf(A))});
+        other.server.ReportShellStuck();
+        other.server.TakeStuckRoleHolders(&stuck);
+        CHECK(stuck.empty());
+    }
+}
+
+// M42 A1e1: who may ask Force Quit and which process it ends (design 1.5, I5, I13, T9).
+
+namespace
+{
+
+constexpr uint32_t Shell = 40;
+constexpr uint32_t Daemon = 41;
+constexpr uint32_t Bystander = 42;
+
+// A shell that has attached, and the processes the kernel named for the other connections.
+struct ForceRig
+{
+    Rig rig;
+
+    ForceRig()
+    {
+        REQUIRE(rig.server.GrantRole(GrantFor(Rig::ProcessOf(Shell), S::RoleShell, "shell")));
+        rig.Connect(Shell);
+        rig.Req(Shell, 0, W::ShellAttach{0});
+        REQUIRE(rig.server.ShellClient() == Shell);
+        for (const ClientId client : {A, B, Daemon, Bystander})
+        {
+            rig.fake.process_of[client] = Rig::ProcessOf(client);
+        }
+    }
+
+    // `client` has a window and has not answered for long enough to be unresponsive.
+    void Hang(ClientId client)
+    {
+        rig.Connect(client);
+        rig.Window(client, 1, 1, 100, 80);
+        rig.New(client);
+    }
+
+    void Hangs()
+    {
+        rig.server.Tick(2000);
+        rig.server.Tick(7000);
+    }
+
+    void ForceQuit(uint32_t app, uint32_t window = 0)
+    {
+        rig.Req(Shell, 0, W::ShellAction{W::ActionForceQuit, window, app, 0});
+    }
+};
+
+} // namespace
+
+TEST_CASE("server T9: Force Quit needs an attached shell and ends only an app that does not answer",
+          "[server][shell]")
+{
+    SECTION("a client with no role is ended for asking")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Connect(B);
+        rig.Window(B, 1, 1, 100, 80);
+        rig.server.Tick(2000);
+        rig.server.Tick(7000);
+        REQUIRE(rig.server.Unresponsive(B));
+        rig.Req(A, 0, W::ShellAction{W::ActionForceQuit, 0, B, 0});
+        CHECK(EndedWith(rig, A) == NotPermitted);
+        CHECK(rig.fake.kills.empty());
+        CHECK(rig.server.HasClient(B));
+    }
+    SECTION("a client with another role is ended for asking")
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(Rig::ProcessOf(A), S::RoleSettings)));
+        rig.Connect(A);
+        rig.Connect(B);
+        rig.Window(B, 1, 1, 100, 80);
+        rig.server.Tick(2000);
+        rig.server.Tick(7000);
+        rig.Req(A, 0, W::ShellAction{W::ActionForceQuit, 0, B, 0});
+        CHECK(EndedWith(rig, A) == NotPermitted);
+        CHECK(rig.fake.kills.empty());
+    }
+    SECTION("a shell that has not attached is ended for asking")
+    {
+        Rig rig;
+        MakeShell(rig, A);
+        rig.Connect(B);
+        rig.Window(B, 1, 1, 100, 80);
+        rig.server.Tick(2000);
+        rig.server.Tick(7000);
+        rig.Req(A, 0, W::ShellAction{W::ActionForceQuit, 0, B, 0});
+        CHECK(EndedWith(rig, A) == BadMessage);
+        CHECK(rig.fake.kills.empty());
+        CHECK(rig.server.HasClient(B));
+    }
+    SECTION("an app that answers is not ended")
+    {
+        ForceRig f;
+        f.Hang(A);
+        f.rig.server.Tick(2000);
+        f.rig.Req(A, 0, W::Pong{1});
+        f.rig.server.Tick(7000);
+        REQUIRE_FALSE(f.rig.server.Unresponsive(A));
+        f.ForceQuit(A);
+        CHECK(f.rig.fake.kills.empty());
+        CHECK(f.rig.server.HasClient(A));
+        CHECK(f.rig.server.HasClient(Shell));
+    }
+}
+
+TEST_CASE("server T9: Force Quit asks again at the moment it acts (the second check)",
+          "[server][shell]")
+{
+    ForceRig f;
+    f.Hang(A);
+    f.Hangs();
+    REQUIRE(f.rig.server.Unresponsive(A));
+    // The shell saw the flag, then the app answered: the shell's list is a step behind.
+    f.rig.Req(A, 0, W::Pong{1});
+    REQUIRE_FALSE(f.rig.server.Unresponsive(A));
+    f.ForceQuit(A);
+    CHECK(f.rig.fake.kills.empty());
+    CHECK(f.rig.server.HasClient(A));
+    // Hung again: now it is ended.
+    f.rig.server.Tick(20000);
+    f.rig.server.Tick(26000);
+    REQUIRE(f.rig.server.Unresponsive(A));
+    f.ForceQuit(A);
+    CHECK(f.rig.fake.kills == std::vector<ClientId>{A});
+    CHECK_FALSE(f.rig.server.HasClient(A));
+}
+
+TEST_CASE("server T9: Force Quit ends the process the connection was accepted from and no other",
+          "[server][shell]")
+{
+    ForceRig f;
+    f.Hang(A);
+    f.Hang(B);
+    f.Hangs();
+    REQUIRE(f.rig.server.Unresponsive(A));
+    REQUIRE(f.rig.server.Unresponsive(B));
+    // What the shell can put in a request besides the app: another app's window and a value that
+    // looks like another process.
+    f.ForceQuit(A, f.rig.Id(B, 1));
+    f.rig.Req(Shell, 0, W::ShellAction{W::ActionForceQuit, f.rig.Id(B, 1), A, 0});
+    CHECK(f.rig.fake.kills == std::vector<ClientId>{A});
+    CHECK(f.rig.fake.killed == std::vector<int64_t>{Rig::ProcessOf(A)});
+    CHECK(f.rig.server.HasClient(B));
+    CHECK(f.rig.server.IsMapped(f.rig.Id(B, 1)));
+    // A title that names B's process changes nothing either.
+    W::SetTitle title = {};
+    W::CopyString(title.title, W::TitleLength, std::to_string(Rig::ProcessOf(A)).c_str());
+    f.rig.Req(B, 1, title);
+    f.ForceQuit(B);
+    CHECK(f.rig.fake.killed == (std::vector<int64_t>{Rig::ProcessOf(A), Rig::ProcessOf(B)}));
+    // Nothing is ended twice.
+    f.ForceQuit(A);
+    CHECK(f.rig.fake.kills.size() == 2);
+}
+
+TEST_CASE("server T9: Force Quit never reaches a process that holds a role (I5)", "[server][shell]")
+{
+    ForceRig f;
+    // A settings process that stopped answering.
+    REQUIRE(f.rig.server.GrantRole(GrantFor(Rig::ProcessOf(Daemon), S::RoleSettings, "settings")));
+    f.Hang(Daemon);
+    f.Hangs();
+    REQUIRE(f.rig.server.Unresponsive(Daemon));
+    f.ForceQuit(Daemon);
+    CHECK(f.rig.fake.kills.empty());
+    CHECK(f.rig.server.HasClient(Daemon));
+    // The shell itself, named as an app and as a window's app.
+    f.ForceQuit(Shell);
+    CHECK(f.rig.fake.kills.empty());
+    CHECK(f.rig.server.HasClient(Shell));
+    // The role is asked now: once revoked the process is an app like any other.
+    f.rig.server.RevokeRole(Rig::ProcessOf(Daemon));
+    f.ForceQuit(Daemon);
+    CHECK(f.rig.fake.kills == std::vector<ClientId>{Daemon});
+}
+
+TEST_CASE("server T9: Force Quit names an app that has no window by its flags, and no other number",
+          "[server][shell]")
+{
+    ForceRig f;
+    f.rig.Connect(Daemon);
+    f.rig.Req(Daemon, 0, W::SetAppFlags{W::AppOpensWindows});
+    f.rig.Connect(Bystander);
+    f.rig.New(Daemon);
+    f.Hangs();
+    REQUIRE(f.rig.server.Unresponsive(Daemon));
+    // A connection that told nothing is nobody's to end, however it is named.
+    f.ForceQuit(Bystander);
+    CHECK(f.rig.fake.kills.empty());
+    for (const uint32_t number : {0U, 9999U, 0xFFFFFFFFU})
+    {
+        f.ForceQuit(number);
+    }
+    CHECK(f.rig.fake.kills.empty());
+    f.ForceQuit(Daemon);
+    CHECK(f.rig.fake.kills == std::vector<ClientId>{Daemon});
+    CHECK(f.rig.server.HasClient(Bystander));
+}
+
+TEST_CASE("server T9: the shell's actions on numbers it was never given end nothing",
+          "[server][shell]")
+{
+    ForceRig f;
+    f.rig.Connect(A);
+    f.rig.Window(A, 1, 1, 100, 80);
+    f.rig.New(A);
+    const uint32_t numbers[] = {0, 1, 2, Shell, 77, 0x80000000U, 0xFFFFFFFFU};
+    for (const uint32_t number : numbers)
+    {
+        for (const uint32_t action :
+             {W::ActionActivate, W::ActionMinimize, W::ActionRestore, W::ActionClose,
+              W::ActionShowDesktop, W::ActionWindowMenu, W::ActionOpenWindow, W::ActionQuit,
+              W::ActionForceQuit, W::ActionHideApp})
+        {
+            INFO(number << " " << action);
+            f.rig.Req(Shell, 0, W::ShellAction{action, number, number, 0});
+            CHECK(f.rig.server.HasClient(Shell));
+        }
+    }
+    CHECK(f.rig.fake.kills.empty());
+    CHECK(f.rig.server.HasClient(A));
+    // An invalid action ends the shell's connection and nothing else.
+    f.rig.Req(Shell, 0, W::ShellAction{99, 0, 0, 0});
+    CHECK(EndedWith(f.rig, Shell) == BadMessage);
+    CHECK(f.rig.server.HasClient(A));
+}
+
+TEST_CASE("server T9: Quit and OpenWindow reach the app, and only a living app that answers",
+          "[server][shell]")
+{
+    ForceRig f;
+    f.rig.Connect(A);
+    f.rig.Window(A, 1, 1, 100, 80);
+    f.rig.New(A);
+    f.rig.Req(Shell, 0, W::ShellAction{W::ActionQuit, 0, A, 0});
+    f.rig.Req(Shell, 0, W::ShellAction{W::ActionOpenWindow, 0, A, 0});
+    const Msgs events = f.rig.New(A);
+    CHECK(Count(events, W::Opcode::QuitRequested) == 1);
+    CHECK(Count(events, W::Opcode::OpenWindow) == 1);
+    f.rig.Req(Shell, 0, W::ShellAction{W::ActionQuit, 0, Shell, 0});
+    f.rig.Req(Shell, 0, W::ShellAction{W::ActionQuit, 0, 5000, 0});
+    CHECK(f.rig.server.HasClient(Shell));
+    CHECK(Count(f.rig.New(Shell), W::Opcode::QuitRequested) == 0);
+    f.Hangs();
+    f.rig.New(A);
+    f.rig.Req(Shell, 0, W::ShellAction{W::ActionQuit, 0, A, 0});
+    CHECK(Count(f.rig.New(A), W::Opcode::QuitRequested) == 0);
+}
+
+TEST_CASE("server T9: a second shell attach by the same process takes the place", "[server][shell]")
+{
+    ForceRig f;
+    constexpr ClientId Next = 43;
+    REQUIRE(f.rig.server.Accept(Next, Rig::ProcessOf(Shell), f.rig.now));
+    W::Hello hello = {};
+    hello.magic = W::Magic;
+    hello.version = W::Version;
+    W::CopyString(hello.app_id, W::AppIdLength, "shell");
+    f.rig.Req(Next, 0, hello);
+    f.rig.Req(Next, 0, W::ShellAttach{0});
+    CHECK(f.rig.server.ShellClient() == Next);
+    // The old connection is no longer the shell's: its actions end it.
+    f.rig.Req(Shell, 0, W::ShellAction{W::ActionActivate, 0, 0, 0});
+    CHECK(EndedWith(f.rig, Shell) == NotPermitted);
+}
+
+TEST_CASE("server T9: the shell's own requests are checked, and a bad one ends only the shell",
+          "[server][shell]")
+{
+    SECTION("attach: flags, twice, and before it")
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(Rig::ProcessOf(Shell), S::RoleShell, "shell")));
+        rig.Connect(Shell);
+        rig.Req(Shell, 0, W::ShellAttach{1});
+        CHECK(EndedWith(rig, Shell) == BadMessage);
+        rig.Connect(Shell);
+        rig.Req(Shell, 0, W::SetIconRect{1, 0, 0, 10, 10});
+        CHECK(EndedWith(rig, Shell) == BadMessage);
+        rig.Connect(Shell);
+        rig.Req(Shell, 0, W::ShellAttach{0});
+        rig.Req(Shell, 0, W::ShellAttach{0});
+        CHECK(EndedWith(rig, Shell) == BadMessage);
+        CHECK(rig.server.ShellClient() == 0);
+    }
+    SECTION("values the action does not take")
+    {
+        const std::vector<W::ShellAction> bad = {
+            {W::ActionSnap, 1, 0, 8},          {W::ActionSetWorkspace, 0, 0, 0},
+            {W::ActionSetWorkspace, 0, 0, 10}, {W::ActionMoveToWorkspace, 1, 0, 0},
+            {W::ActionClose, 1, 0, 1},         {W::ActionForceQuit, 0, 1, 1},
+            {0, 0, 0, 0},                      {99, 0, 0, 0},
+        };
+        for (const W::ShellAction& action : bad)
+        {
+            INFO(action.action << " " << action.value);
+            ForceRig f;
+            f.rig.Connect(A);
+            f.rig.Req(Shell, 0, action);
+            CHECK(EndedWith(f.rig, Shell) == BadMessage);
+            CHECK(f.rig.server.HasClient(A));
+            CHECK(f.rig.fake.kills.empty());
+        }
+    }
+    SECTION("icon rectangles: only for apps that are there, at most 32, and not kept across a shell")
+    {
+        ForceRig f;
+        f.rig.Connect(A);
+        f.rig.Window(A, 1, 1, 100, 80);
+        G::Rectangle rect;
+        f.rig.Req(Shell, 0, W::SetIconRect{A, 10, 20, 30, 40});
+        REQUIRE(f.rig.server.IconRectOf(A, &rect));
+        CHECK(rect.x == 10);
+        CHECK(rect.height == 40);
+        f.rig.Req(Shell, 0, W::SetIconRect{A, 0, 0, 0, 0});
+        CHECK_FALSE(f.rig.server.IconRectOf(A, &rect));
+        // An app that is not there, and the shell itself, which is no app.
+        f.rig.Req(Shell, 0, W::SetIconRect{77, 1, 1, 10, 10});
+        f.rig.Req(Shell, 0, W::SetIconRect{Shell, 1, 1, 10, 10});
+        CHECK_FALSE(f.rig.server.IconRectOf(77, &rect));
+        CHECK_FALSE(f.rig.server.IconRectOf(Shell, &rect));
+        CHECK(f.rig.server.HasClient(Shell));
+        f.rig.Req(Shell, 0, W::SetIconRect{A, 1, 1, 10, 10});
+        REQUIRE(f.rig.server.IconRectOf(A, &rect));
+        // A new shell connection of the process starts with none.
+        REQUIRE(f.rig.server.Accept(43, Rig::ProcessOf(Shell), f.rig.now));
+        W::Hello hello = {};
+        hello.magic = W::Magic;
+        hello.version = W::Version;
+        W::CopyString(hello.app_id, W::AppIdLength, "shell");
+        f.rig.Req(43, 0, hello);
+        f.rig.Req(43, 0, W::ShellAttach{0});
+        CHECK_FALSE(f.rig.server.IconRectOf(A, &rect));
+        // Out of range values end the shell.
+        f.rig.Req(43, 0, W::SetIconRect{A, 0, 0, 100000, 10});
+        CHECK(EndedWith(f.rig, 43) == BadMessage);
+    }
+}
+
+// ----------------------------------------------------------------------------------------------
+// M42 A1e2: the menus an app exports and the choices the shell sends back (design 1.6, D8, I10,
+// I12, T8)
+
+namespace
+{
+
+W::MenuItem MenuEntry(uint32_t serial, uint32_t index, uint32_t menu, uint32_t id,
+                      const char* text, uint32_t kind = W::MenuKindItem,
+                      uint32_t flags = W::MenuEnabled)
+{
+    W::MenuItem item = {};
+    item.serial = serial;
+    item.index = index;
+    item.menu = menu;
+    item.kind = kind;
+    item.flags = flags;
+    item.id = id;
+    W::CopyString(item.text, W::MenuTextLength, text);
+    return item;
+}
+
+// One title, then `count - 1` items of it; ids are the index.
+std::vector<W::MenuItem> MenuList(uint32_t serial, uint32_t count)
+{
+    std::vector<W::MenuItem> items;
+    for (uint32_t index = 0; index < count; ++index)
+    {
+        items.push_back(index == 0 ? MenuEntry(serial, 0, 0, 0, "File")
+                                   : MenuEntry(serial, index, 1, index, "Item"));
+    }
+    return items;
+}
+
+void SendMenu(Rig& rig, ClientId client, uint32_t serial, const std::vector<W::MenuItem>& items)
+{
+    rig.Req(client, 0, W::MenuBegin{serial, static_cast<uint32_t>(items.size())});
+    for (const W::MenuItem& item : items)
+    {
+        rig.Req(client, 0, item);
+    }
+    rig.Req(client, 0, W::MenuEnd{serial});
+}
+
+constexpr size_t MenuBound = size_t{2} * W::MaxMenuItems * sizeof(W::MenuItem);
+
+struct MenuRig
+{
+    Rig rig;
+
+    MenuRig()
+    {
+        REQUIRE(rig.server.GrantRole(GrantFor(Rig::ProcessOf(Shell), S::RoleShell, "shell")));
+        rig.Connect(Shell);
+        rig.Req(Shell, 0, W::ShellAttach{0});
+        REQUIRE(rig.server.ShellClient() == Shell);
+    }
+
+    Server::MenuInfo Info(ClientId client)
+    {
+        Server::MenuInfo info = {};
+        REQUIRE(rig.server.MenuOf(client, &info));
+        return info;
+    }
+
+    std::vector<W::MenuChosen> Chosen(ClientId client)
+    {
+        std::vector<W::MenuChosen> found;
+        for (const W::Message& message : rig.New(client))
+        {
+            if (message.opcode == W::Opcode::MenuChosen)
+            {
+                CHECK(message.object == 0);
+                found.push_back(message.body.menu_chosen);
+            }
+        }
+        return found;
+    }
+};
+
+} // namespace
+
+TEST_CASE("server T8: a complete menu list is kept, and only a complete one replaces it",
+          "[server][menus]")
+{
+    MenuRig f;
+    f.rig.Connect(A);
+    Server::MenuInfo none = {};
+    CHECK_FALSE(f.rig.server.MenuOf(A, &none));
+    SendMenu(f.rig, A, 7, MenuList(7, 5));
+    REQUIRE(f.rig.server.HasClient(A));
+    const Server::MenuInfo first = f.Info(A);
+    CHECK(first.serial == 7);
+    CHECK(first.count == 5);
+    for (uint32_t index = 0; index < 5; ++index)
+    {
+        const W::MenuItem* item = f.rig.server.MenuItemOf(A, index);
+        REQUIRE(item != nullptr);
+        CHECK(item->index == index);
+        CHECK(item->id == index);
+    }
+    CHECK(f.rig.server.MenuItemOf(A, 5) == nullptr);
+    CHECK(f.rig.server.MenuItemOf(77, 0) == nullptr);
+
+    SECTION("a list that is begun and not ended leaves the old one")
+    {
+        f.rig.Req(A, 0, W::MenuBegin{8, 3});
+        f.rig.Req(A, 0, MenuEntry(8, 0, 0, 0, "Edit"));
+        CHECK(f.Info(A).serial == 7);
+        CHECK(f.Info(A).generation == first.generation);
+        // A third begin throws the partial list away, and so does a list begun and ended again.
+        SendMenu(f.rig, A, 9, MenuList(9, 2));
+        CHECK(f.Info(A).serial == 9);
+        CHECK(f.Info(A).count == 2);
+        CHECK(f.Info(A).generation > first.generation);
+    }
+    SECTION("a list with the same serial is another list")
+    {
+        SendMenu(f.rig, A, 7, MenuList(7, 3));
+        CHECK(f.Info(A).generation > first.generation);
+        CHECK(f.Info(A).count == 3);
+    }
+    SECTION("an empty list is a list")
+    {
+        SendMenu(f.rig, A, 8, {});
+        CHECK(f.Info(A).count == 0);
+        CHECK(f.Info(A).generation > first.generation);
+    }
+    SECTION("the biggest list")
+    {
+        SendMenu(f.rig, A, 9, MenuList(9, W::MaxMenuItems));
+        REQUIRE(f.rig.server.HasClient(A));
+        CHECK(f.Info(A).count == W::MaxMenuItems);
+        CHECK(f.rig.server.MenuBytesOf(A) <= MenuBound);
+    }
+    SECTION("lists are the client's own")
+    {
+        f.rig.Connect(B);
+        CHECK_FALSE(f.rig.server.MenuOf(B, &none));
+        SendMenu(f.rig, B, 1, MenuList(1, 2));
+        CHECK(f.Info(A).serial == 7);
+        CHECK(f.Info(B).serial == 1);
+        CHECK(f.Info(B).generation != f.Info(A).generation);
+    }
+    SECTION("the app is marked as having menus while its list has items")
+    {
+        f.rig.Req(A, 0, W::SetAppFlags{W::AppOpensWindows});
+        std::vector<Server::AppInfo> apps;
+        f.rig.server.AppsOf(&apps);
+        REQUIRE(apps.size() == 1);
+        CHECK((apps[0].flags & W::ShellAppHasMenus) != 0);
+        SendMenu(f.rig, A, 8, {});
+        f.rig.server.AppsOf(&apps);
+        CHECK((apps[0].flags & W::ShellAppHasMenus) == 0);
+    }
+    SECTION("the client's end takes its lists")
+    {
+        f.rig.server.ClientGone(A);
+        CHECK_FALSE(f.rig.server.MenuOf(A, &none));
+        CHECK(f.rig.server.MenuBytesOf(A) == 0);
+    }
+}
+
+TEST_CASE("server T8: a list that is not a list ends the client, and the old list stays",
+          "[server][menus]")
+{
+    struct Case
+    {
+        const char* name;
+        std::vector<Bytes> messages;
+    };
+    const auto begin = [](uint32_t serial, uint32_t count) { return Make(0, W::MenuBegin{serial, count}); };
+    const auto item = [](const W::MenuItem& entry) { return Make(0, entry); };
+    const auto end = [](uint32_t serial) { return Make(0, W::MenuEnd{serial}); };
+    W::MenuItem control = MenuEntry(2, 1, 1, 1, "Item");
+    control.text[1] = '\x01';
+    W::MenuItem checked = MenuEntry(2, 1, 1, 1, "Item", W::MenuKindItem, W::MenuChecked);
+    W::MenuItem glyph = MenuEntry(2, 1, 1, 1, "Item");
+    glyph.glyph = 0xFFFF;
+    W::MenuItem separator_text = MenuEntry(2, 1, 1, 1, "x", W::MenuKindSeparator);
+    W::MenuItem title_header = MenuEntry(2, 0, 0, 0, "File", W::MenuKindHeader);
+    W::MenuItem tab_first = MenuEntry(2, 1, 1, 1, "\tOpen");
+    W::MenuItem empty = MenuEntry(2, 1, 1, 1, "");
+    W::MenuItem menu_13 = MenuEntry(2, 1, 13, 1, "Item");
+    W::MenuItem index_256 = MenuEntry(2, 256, 1, 1, "Item");
+    W::MenuItem unknown_kind = MenuEntry(2, 1, 1, 1, "Item", 3);
+    const std::vector<Case> cases = {
+        {"count 257", {begin(2, 257)}},
+        {"count of a million", {begin(2, 1000000)}},
+        {"an item before any begin", {item(MenuEntry(2, 0, 0, 0, "File"))}},
+        {"an end before any begin", {end(2)}},
+        {"an item of another serial", {begin(2, 2), item(MenuEntry(3, 0, 0, 0, "File"))}},
+        {"an item past the count", {begin(2, 1), item(MenuEntry(2, 0, 0, 0, "File")),
+                                    item(MenuEntry(2, 1, 1, 1, "Item"))}},
+        {"an item out of order", {begin(2, 2), item(MenuEntry(2, 1, 1, 1, "Item"))}},
+        {"an item twice", {begin(2, 2), item(MenuEntry(2, 0, 0, 0, "File")),
+                           item(MenuEntry(2, 0, 0, 0, "File"))}},
+        {"an end with a missing item", {begin(2, 3), item(MenuEntry(2, 0, 0, 0, "File")),
+                                        item(MenuEntry(2, 1, 1, 1, "Item")), end(2)}},
+        {"an end of another serial", {begin(2, 1), item(MenuEntry(2, 0, 0, 0, "File")), end(3)}},
+        {"an end twice", {begin(2, 1), item(MenuEntry(2, 0, 0, 0, "File")), end(2), end(2)}},
+        {"an item after the end", {begin(2, 1), item(MenuEntry(2, 0, 0, 0, "File")), end(2),
+                                   item(MenuEntry(2, 1, 1, 1, "Item"))}},
+        {"an item of a menu with no title", {begin(2, 2), item(MenuEntry(2, 0, 0, 0, "File")),
+                                             item(menu_13), end(2)}},
+        {"a control character", {begin(2, 2), item(MenuEntry(2, 0, 0, 0, "File")), item(control)}},
+        {"checked without check", {begin(2, 2), item(MenuEntry(2, 0, 0, 0, "File")),
+                                   item(checked)}},
+        {"an unknown glyph", {begin(2, 2), item(MenuEntry(2, 0, 0, 0, "File")), item(glyph)}},
+        {"a separator with text", {begin(2, 2), item(MenuEntry(2, 0, 0, 0, "File")),
+                                   item(separator_text)}},
+        {"a header as a title", {begin(2, 1), item(title_header)}},
+        {"a label that starts with a tab", {begin(2, 2), item(MenuEntry(2, 0, 0, 0, "File")),
+                                            item(tab_first)}},
+        {"an empty label", {begin(2, 2), item(MenuEntry(2, 0, 0, 0, "File")), item(empty)}},
+        {"index 256", {begin(2, 256), item(index_256)}},
+        {"an unknown kind", {begin(2, 2), item(MenuEntry(2, 0, 0, 0, "File")), item(unknown_kind)}},
+        {"flags that are not menu flags", {Make(0, W::MenuState{1, 1, 8})}},
+    };
+    for (const Case& entry : cases)
+    {
+        INFO(entry.name);
+        MenuRig f;
+        f.rig.Connect(A);
+        SendMenu(f.rig, A, 1, MenuList(1, 3));
+        const Server::MenuInfo before = f.Info(A);
+        for (const Bytes& message : entry.messages)
+        {
+            if (f.rig.server.HasClient(A))
+            {
+                f.rig.Send(A, message);
+            }
+        }
+        CHECK(EndedWith(f.rig, A) == BadMessage);
+        CHECK(f.rig.server.MenuBytesOf(A) == 0);
+        // Nobody else is touched.
+        CHECK(f.rig.server.HasClient(Shell));
+    }
+
+    SECTION("a client that only wrote half a list keeps the list it had")
+    {
+        MenuRig f;
+        f.rig.Connect(A);
+        SendMenu(f.rig, A, 1, MenuList(1, 3));
+        f.rig.Req(A, 0, W::MenuBegin{2, 10});
+        f.rig.Req(A, 0, MenuEntry(2, 0, 0, 0, "File"));
+        CHECK(f.Info(A).serial == 1);
+        CHECK(f.Info(A).count == 3);
+    }
+    SECTION("twelve titles and a thirteenth")
+    {
+        MenuRig f;
+        f.rig.Connect(A);
+        std::vector<W::MenuItem> twelve;
+        for (uint32_t index = 0; index < 12; ++index)
+        {
+            twelve.push_back(MenuEntry(1, index, 0, 0, "Menu"));
+        }
+        SendMenu(f.rig, A, 1, twelve);
+        REQUIRE(f.rig.server.HasClient(A));
+        CHECK(f.Info(A).count == 12);
+        twelve.push_back(MenuEntry(2, 12, 0, 0, "Menu"));
+        for (W::MenuItem& entry : twelve)
+        {
+            entry.serial = 2;
+        }
+        SendMenu(f.rig, A, 2, twelve);
+        CHECK(EndedWith(f.rig, A) == BadMessage);
+    }
+}
+
+TEST_CASE("server T8: a client's lists stay within their bound, whatever it sends",
+          "[server][menus]")
+{
+    // A new list at every step, some of them cut short or wrong, from all 32 clients.
+    MenuRig f;
+    std::mt19937 random(2026);
+    size_t worst = 0;
+    for (ClientId client = 1; client <= 30; ++client)
+    {
+        f.rig.Connect(client);
+    }
+    for (int step = 0; step < 3000; ++step)
+    {
+        const ClientId client = 1 + random() % 30;
+        if (!f.rig.server.HasClient(client))
+        {
+            f.rig.Connect(client);
+        }
+        const uint32_t serial = 1 + random() % 6;
+        const uint32_t count = random() % 10 == 0 ? W::MaxMenuItems : random() % 20;
+        switch (random() % 4)
+        {
+        case 0:
+            SendMenu(f.rig, client, serial, MenuList(serial, count));
+            break;
+        case 1:
+            f.rig.Req(client, 0, W::MenuBegin{serial, count});
+            for (uint32_t index = 0; index < count && index < 5; ++index)
+            {
+                f.rig.Req(client, 0, MenuList(serial, count)[index]);
+            }
+            break;
+        case 2:
+            f.rig.Req(client, 0, W::MenuState{serial, random() % 6, random() % 8});
+            break;
+        default:
+            f.rig.Req(client, 0, W::MenuBegin{serial, count});
+            f.rig.Req(client, 0, W::MenuEnd{serial});
+            break;
+        }
+        size_t total = 0;
+        for (ClientId each = 1; each <= 30; ++each)
+        {
+            const size_t bytes = f.rig.server.MenuBytesOf(each);
+            CHECK(bytes <= MenuBound);
+            total += bytes;
+        }
+        worst = std::max(worst, total);
+    }
+    CHECK(worst <= size_t{32} * MenuBound);
+    CHECK(worst > 0);
+}
+
+TEST_CASE("server T8: a state changes the first item with its id, on the list it names",
+          "[server][menus]")
+{
+    MenuRig f;
+    f.rig.Connect(A);
+    SendMenu(f.rig, A, 3, MenuList(3, 4));
+    const Server::MenuInfo before = f.Info(A);
+    f.rig.Req(A, 0, W::MenuState{3, 2, W::MenuCheck | W::MenuChecked | W::MenuEnabled});
+    CHECK(f.rig.server.MenuItemOf(A, 2)->flags == (W::MenuCheck | W::MenuChecked | W::MenuEnabled));
+    CHECK(f.Info(A).states == before.states + 1);
+    CHECK(f.Info(A).generation == before.generation);
+    // The same flags again change nothing.
+    f.rig.Req(A, 0, W::MenuState{3, 2, W::MenuCheck | W::MenuChecked | W::MenuEnabled});
+    CHECK(f.Info(A).states == before.states + 1);
+    // An old serial and an id that is not there are not errors and change nothing.
+    f.rig.Req(A, 0, W::MenuState{2, 1, 0});
+    f.rig.Req(A, 0, W::MenuState{3, 99, 0});
+    REQUIRE(f.rig.server.HasClient(A));
+    CHECK(f.rig.server.MenuItemOf(A, 1)->flags == W::MenuEnabled);
+    CHECK(f.Info(A).states == before.states + 1);
+    // A state for the list being sent applies to it, and the complete list is left as it is.
+    f.rig.Req(A, 0, W::MenuBegin{4, 2});
+    f.rig.Req(A, 0, MenuEntry(4, 0, 0, 0, "File"));
+    f.rig.Req(A, 0, MenuEntry(4, 1, 1, 1, "Item"));
+    f.rig.Req(A, 0, W::MenuState{4, 1, 0});
+    CHECK(f.rig.server.MenuItemOf(A, 1)->flags == W::MenuEnabled);
+    f.rig.Req(A, 0, W::MenuEnd{4});
+    CHECK(f.rig.server.MenuItemOf(A, 1)->flags == 0);
+    CHECK(f.Info(A).states == 0);
+    // The next list with the same serial: a state between its begin and end is not lost.
+    f.rig.Req(A, 0, W::MenuBegin{4, 4});
+    for (const W::MenuItem& item : MenuList(4, 4))
+    {
+        f.rig.Req(A, 0, item);
+    }
+    f.rig.Req(A, 0, W::MenuState{4, 1, 0});
+    CHECK(f.rig.server.MenuItemOf(A, 1)->flags == 0);
+    f.rig.Req(A, 0, W::MenuEnd{4});
+    CHECK(f.rig.server.MenuItemOf(A, 1)->flags == 0);
+    CHECK(f.rig.server.MenuItemOf(A, 2)->flags == W::MenuEnabled);
+}
+
+TEST_CASE("server T8: a choice reaches the app that owns the list it names, and no other",
+          "[server][menus]")
+{
+    MenuRig f;
+    f.rig.Connect(A);
+    f.rig.Connect(B);
+    SendMenu(f.rig, A, 5, MenuList(5, 4));
+    SendMenu(f.rig, B, 5, MenuList(5, 4));
+    f.rig.New(A);
+    f.rig.New(B);
+
+    f.rig.Req(Shell, 0, W::AppMenuChoose{A, 5, 2});
+    const std::vector<W::MenuChosen> chosen = f.Chosen(A);
+    REQUIRE(chosen.size() == 1);
+    CHECK(chosen[0].serial == 5);
+    CHECK(chosen[0].id == 2);
+    CHECK(f.Chosen(B).empty());
+
+    SECTION("an old serial, a newer one and one that was never used are dropped")
+    {
+        SendMenu(f.rig, A, 6, MenuList(6, 4));
+        f.rig.New(A);
+        f.rig.Req(Shell, 0, W::AppMenuChoose{A, 5, 2});
+        f.rig.Req(Shell, 0, W::AppMenuChoose{A, 7, 2});
+        f.rig.Req(Shell, 0, W::AppMenuChoose{A, 0, 2});
+        f.rig.Req(Shell, 0, W::AppMenuChoose{A, 0xFFFFFFFFU, 2});
+        CHECK(f.Chosen(A).empty());
+        CHECK(f.rig.server.HasClient(Shell));
+        f.rig.Req(Shell, 0, W::AppMenuChoose{A, 6, 3});
+        REQUIRE(f.Chosen(A).size() == 1);
+    }
+    SECTION("an id that is no enabled item of the list is dropped")
+    {
+        std::vector<W::MenuItem> items = MenuList(6, 3);
+        items.push_back(MenuEntry(6, 3, 1, 3, "Off", W::MenuKindItem, 0));
+        items.push_back(MenuEntry(6, 4, 1, 4, "", W::MenuKindSeparator, 0));
+        items.push_back(MenuEntry(6, 5, 1, 5, "Head", W::MenuKindHeader));
+        SendMenu(f.rig, A, 6, items);
+        f.rig.New(A);
+        // The title (id 0), a disabled item, a separator, a header and ids never listed.
+        for (const uint32_t id : {0U, 3U, 4U, 5U, 6U, 99U, 0xFFFFFFFFU})
+        {
+            f.rig.Req(Shell, 0, W::AppMenuChoose{A, 6, id});
+        }
+        CHECK(f.Chosen(A).empty());
+        CHECK(f.rig.server.HasClient(Shell));
+        f.rig.Req(Shell, 0, W::AppMenuChoose{A, 6, 2});
+        REQUIRE(f.Chosen(A).size() == 1);
+        // Enabled meanwhile by a state: now it is one.
+        f.rig.Req(A, 0, W::MenuState{6, 3, W::MenuEnabled});
+        f.rig.Req(Shell, 0, W::AppMenuChoose{A, 6, 3});
+        CHECK(f.Chosen(A).size() == 1);
+    }
+    SECTION("a reused serial does not let an id of the old list through")
+    {
+        SendMenu(f.rig, A, 5, MenuList(5, 2));
+        f.rig.New(A);
+        f.rig.Req(Shell, 0, W::AppMenuChoose{A, 5, 3});
+        CHECK(f.Chosen(A).empty());
+    }
+    SECTION("a list that is being sent does not change what a serial names")
+    {
+        f.rig.Req(A, 0, W::MenuBegin{9, 2});
+        f.rig.Req(Shell, 0, W::AppMenuChoose{A, 9, 1});
+        CHECK(f.Chosen(A).empty());
+        f.rig.Req(Shell, 0, W::AppMenuChoose{A, 5, 1});
+        CHECK(f.Chosen(A).size() == 1);
+    }
+    SECTION("an app, a shell and a number that are not what the choice needs")
+    {
+        f.rig.Req(Shell, 0, W::AppMenuChoose{77, 5, 1});
+        f.rig.Req(Shell, 0, W::AppMenuChoose{Shell, 5, 1});
+        f.rig.Req(Shell, 0, W::AppMenuChoose{0, 5, 1});
+        f.rig.Connect(C);
+        f.rig.Req(Shell, 0, W::AppMenuChoose{C, 0, 1});
+        CHECK(f.Chosen(C).empty());
+        CHECK(f.rig.server.HasClient(Shell));
+        CHECK(f.rig.New(Shell).size() < 4);
+    }
+    SECTION("an app that does not answer is sent nothing")
+    {
+        f.rig.Window(A, 1, 1, 100, 80);
+        f.rig.New(A);
+        f.rig.server.Tick(2000);
+        f.rig.server.Tick(7000);
+        REQUIRE(f.rig.server.Unresponsive(A));
+        f.rig.Req(Shell, 0, W::AppMenuChoose{A, 5, 1});
+        CHECK(f.rig.server.QueuedBytes(A) <= 64);
+        f.rig.server.Flush();
+        CHECK(f.Chosen(A).empty());
+    }
+    SECTION("an app that reads nothing is never ended by choices")
+    {
+        f.rig.fake.capacity[A] = 0;
+        for (int index = 0; index < 20000; ++index)
+        {
+            f.rig.Req(Shell, 0, W::AppMenuChoose{A, 5, 1});
+        }
+        CHECK(f.rig.server.HasClient(A));
+        CHECK(f.rig.server.HasClient(Shell));
+        CHECK(f.rig.server.QueuedBytes(A) <= W::MaxQueuedOutput / 2 + 16);
+        CHECK(f.rig.server.QueuedBytes(A) > 0);
+    }
+    SECTION("only the shell may choose, and only after it attached")
+    {
+        f.rig.Req(B, 0, W::AppMenuChoose{A, 5, 1});
+        CHECK(EndedWith(f.rig, B) == NotPermitted);
+        CHECK(f.Chosen(A).empty());
+
+        Rig other;
+        other.Connect(A);
+        SendMenu(other, A, 5, MenuList(5, 2));
+        REQUIRE(other.server.GrantRole(GrantFor(Rig::ProcessOf(43), S::RoleShell, "shell")));
+        other.Connect(43);
+        other.Req(43, 0, W::AppMenuChoose{A, 5, 1});
+        CHECK(EndedWith(other, 43) == BadMessage);
+    }
+}
+
+// M42 A1e3: notifications, shortcuts and the look (design 1.9, 1.4, 1.12; T8, T9).
+
+namespace
+{
+
+W::Notify MakeNotify(uint32_t id, const char* text, uint32_t flags = 0, uint32_t glyph = 0)
+{
+    W::Notify notify = {};
+    notify.id = id;
+    notify.glyph = glyph;
+    notify.flags = flags;
+    W::CopyString(notify.text, W::NoticeTextLength, text);
+    return notify;
+}
+
+// The bytes as they are: the encoder refuses a text the wire would, which is what these send.
+void SendNotifyAsIs(Rig& rig, ClientId client, const W::Notify& notify)
+{
+    Bytes body(sizeof(notify));
+    std::memcpy(body.data(), &notify, sizeof(notify));
+    rig.Send(client, Raw(static_cast<uint16_t>(W::Opcode::Notify),
+                         static_cast<uint16_t>(8 + sizeof(notify)), 0, body));
+}
+
+// The shell has attached; clients numbered from `First` are plain apps with a process each.
+struct NoticeRig
+{
+    Rig rig;
+    static constexpr ClientId First = 60;
+
+    NoticeRig()
+    {
+        REQUIRE(rig.server.GrantRole(GrantFor(Rig::ProcessOf(Shell), S::RoleShell, "shell")));
+        rig.Connect(Shell);
+        rig.Req(Shell, 0, W::ShellAttach{0});
+        REQUIRE(rig.server.ShellClient() == Shell);
+    }
+
+    std::vector<uint32_t> Activated(ClientId client)
+    {
+        std::vector<uint32_t> found;
+        for (const W::Message& message : rig.New(client))
+        {
+            if (message.opcode == W::Opcode::NotifyActivated)
+            {
+                CHECK(message.object == 0);
+                found.push_back(message.body.notify_activated.id);
+            }
+        }
+        return found;
+    }
+};
+
+} // namespace
+
+TEST_CASE("server T8: a client's notifications pass its burst of 8 and then 4 a second",
+          "[server][notices]")
+{
+    NoticeRig f;
+    f.rig.Connect(A);
+    f.rig.Connect(B);
+    for (uint32_t id = 1; id <= 20; ++id)
+    {
+        f.rig.Req(A, 0, MakeNotify(id, "Title\nBody"));
+    }
+    // The ninth and the rest are dropped without a word: the client is still there.
+    CHECK(f.rig.server.HasClient(A));
+    CHECK(f.rig.server.NoticeCount() == W::NoticeBurst);
+    CHECK(f.rig.server.NoticesDropped() == 12);
+    CHECK(f.rig.New(A).empty());
+
+    SECTION("another client has a burst of its own")
+    {
+        f.rig.Req(B, 0, MakeNotify(100, "Other"));
+        CHECK(f.rig.server.NoticeCount() == W::NoticeBurst + 1);
+    }
+    SECTION("a second gives it four more, and no more than four")
+    {
+        f.rig.now = 1000;
+        for (uint32_t id = 21; id <= 30; ++id)
+        {
+            f.rig.Req(A, 0, MakeNotify(id, "again"));
+        }
+        CHECK(f.rig.server.NoticeCount() == W::NoticeBurst + 4);
+    }
+    SECTION("a long wait refills no more than the burst")
+    {
+        f.rig.now = 3600 * 1000;
+        for (uint32_t id = 21; id <= 40; ++id)
+        {
+            f.rig.Req(A, 0, MakeNotify(id, "again"));
+        }
+        CHECK(f.rig.server.NoticeCount() == 2 * W::NoticeBurst);
+    }
+    SECTION("a quarter of a second gives it none")
+    {
+        f.rig.now = 249;
+        f.rig.Req(A, 0, MakeNotify(21, "again"));
+        CHECK(f.rig.server.NoticeCount() == W::NoticeBurst);
+        f.rig.now = 250;
+        f.rig.Req(A, 0, MakeNotify(21, "again"));
+        CHECK(f.rig.server.NoticeCount() == W::NoticeBurst + 1);
+    }
+}
+
+TEST_CASE("server T8: the ring holds 32, the oldest go, and nothing is sent to the shell here",
+          "[server][notices]")
+{
+    NoticeRig f;
+    // Five clients of 8 each, 40 in all: the first eight are lost.
+    for (ClientId client = NoticeRig::First; client < NoticeRig::First + 5; ++client)
+    {
+        f.rig.Connect(client);
+        for (uint32_t id = 1; id <= W::NoticeBurst; ++id)
+        {
+            f.rig.Req(client, 0, MakeNotify(client * 100 + id, "x"));
+        }
+    }
+    CHECK(f.rig.server.NoticeCount() == W::MaxPendingNotices);
+    CHECK(f.rig.server.NoticesDropped() == 8);
+    const Server::Notice* front = f.rig.server.NoticeFront();
+    REQUIRE(front != nullptr);
+    CHECK(front->app == NoticeRig::First + 1);
+    CHECK(front->body.id == (NoticeRig::First + 1) * 100 + 1);
+    // The shell's queue got nothing from the server itself: the link sends them.
+    CHECK(f.rig.server.QueuedBytes(Shell) < 64);
+    f.rig.server.PopNotice();
+    CHECK(f.rig.server.NoticeCount() == W::MaxPendingNotices - 1);
+}
+
+TEST_CASE("server T8: a notification that replaces takes the place of the app's one of that id",
+          "[server][notices]")
+{
+    NoticeRig f;
+    f.rig.Connect(A);
+    f.rig.Connect(B);
+    f.rig.Req(A, 0, MakeNotify(1, "first"));
+    f.rig.Req(B, 0, MakeNotify(1, "other app"));
+    f.rig.Req(A, 0, MakeNotify(2, "second"));
+    f.rig.Req(A, 0, MakeNotify(1, "newer", W::NoticeReplaces));
+    REQUIRE(f.rig.server.NoticeCount() == 3);
+    const Server::Notice* front = f.rig.server.NoticeFront();
+    REQUIRE(front != nullptr);
+    CHECK(front->app == A);
+    CHECK(std::string(front->body.text) == "newer");
+    f.rig.server.PopNotice();
+    CHECK(f.rig.server.NoticeFront()->app == B);
+    CHECK(std::string(f.rig.server.NoticeFront()->body.text) == "other app");
+
+    SECTION("without the flag a second of the same id is a second notification")
+    {
+        f.rig.Req(A, 0, MakeNotify(2, "plain"));
+        CHECK(f.rig.server.NoticeCount() == 3);
+    }
+    SECTION("a replacement that finds nothing is added")
+    {
+        f.rig.Req(A, 0, MakeNotify(77, "none", W::NoticeReplaces));
+        CHECK(f.rig.server.NoticeCount() == 3);
+    }
+}
+
+TEST_CASE("server T8: a notification the wire refuses ends its client and keeps nothing",
+          "[server][notices]")
+{
+    std::vector<std::pair<const char*, W::Notify>> bad;
+    bad.emplace_back("no text", MakeNotify(1, ""));
+    bad.emplace_back("a body but no title", MakeNotify(1, "\nbody"));
+    bad.emplace_back("a control character", MakeNotify(1, "a\x01"));
+    bad.emplace_back("a tab", MakeNotify(1, "a\tb"));
+    W::Notify truncated = MakeNotify(1, "ab");
+    truncated.text[1] = static_cast<char>(0xC3);
+    bad.emplace_back("bad UTF-8", truncated);
+    bad.emplace_back("an unknown flag", MakeNotify(1, "a", 2));
+    bad.emplace_back("an unknown glyph", MakeNotify(1, "a", 0, 0xFFFFFFFFU));
+    W::Notify dirty = MakeNotify(1, "a");
+    dirty.text[10] = 'z';
+    bad.emplace_back("bytes after the end", dirty);
+    for (const auto& entry : bad)
+    {
+        INFO(entry.first);
+        NoticeRig f;
+        f.rig.Connect(A);
+        SendNotifyAsIs(f.rig, A, entry.second);
+        CHECK(EndedWith(f.rig, A) == BadMessage);
+        CHECK(f.rig.server.NoticeCount() == 0);
+        CHECK(f.rig.server.HasClient(Shell));
+    }
+    SECTION("a text that does not end")
+    {
+        NoticeRig f;
+        f.rig.Connect(A);
+        W::Notify unterminated = MakeNotify(1, "a");
+        std::memset(unterminated.text, 'a', W::NoticeTextLength);
+        SendNotifyAsIs(f.rig, A, unterminated);
+        CHECK(EndedWith(f.rig, A) == BadMessage);
+        CHECK(f.rig.server.NoticeCount() == 0);
+    }
+    SECTION("the longest text is kept whole")
+    {
+        NoticeRig f;
+        f.rig.Connect(A);
+        W::Notify longest = MakeNotify(7, "");
+        std::memset(longest.text, 'a', W::NoticeTextLength - 1);
+        f.rig.Req(A, 0, longest);
+        REQUIRE(f.rig.server.NoticeCount() == 1);
+        CHECK(std::strlen(f.rig.server.NoticeFront()->body.text) == W::NoticeTextLength - 1);
+    }
+}
+
+TEST_CASE("server T8: a notification waits for a shell that is away and is not lost with its app",
+          "[server][notices]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Req(A, 0, MakeNotify(1, "done"));
+    rig.server.ClientGone(A);
+    REQUIRE(rig.server.NoticeCount() == 1);
+    CHECK(rig.server.NoticeFront()->app == A);
+}
+
+TEST_CASE("server T9: a click on a toast reaches the app that sent it, and only a living one",
+          "[server][notices]")
+{
+    NoticeRig f;
+    f.rig.Connect(A);
+    f.rig.Connect(B);
+    f.rig.Req(Shell, 0, W::ShellAction{W::ActionNotifyActivated, 0, A, 42});
+    CHECK(f.Activated(A) == std::vector<uint32_t>{42});
+    CHECK(f.Activated(B).empty());
+    CHECK(f.rig.server.HasClient(Shell));
+
+    SECTION("numbers that are no app, the shell itself and a dead one")
+    {
+        for (const uint32_t app : {0U, 77U, Shell, 0xFFFFFFFFU})
+        {
+            f.rig.Req(Shell, 0, W::ShellAction{W::ActionNotifyActivated, 0, app, 1});
+        }
+        f.rig.server.ClientGone(B);
+        f.rig.Req(Shell, 0, W::ShellAction{W::ActionNotifyActivated, 0, B, 1});
+        CHECK(f.Activated(A).empty());
+        CHECK(f.rig.server.HasClient(Shell));
+    }
+    SECTION("an app that does not answer is sent nothing")
+    {
+        f.rig.Window(A, 1, 1, 100, 80);
+        f.rig.New(A);
+        f.rig.server.Tick(2000);
+        f.rig.server.Tick(7000);
+        REQUIRE(f.rig.server.Unresponsive(A));
+        f.rig.Req(Shell, 0, W::ShellAction{W::ActionNotifyActivated, 0, A, 1});
+        CHECK(f.rig.server.QueuedBytes(A) <= 64);
+    }
+    SECTION("an app that reads nothing is never ended by clicks")
+    {
+        f.rig.fake.capacity[A] = 0;
+        for (int index = 0; index < 20000; ++index)
+        {
+            f.rig.Req(Shell, 0, W::ShellAction{W::ActionNotifyActivated, 0, A, 1});
+        }
+        CHECK(f.rig.server.HasClient(A));
+        CHECK(f.rig.server.QueuedBytes(A) <= W::MaxQueuedOutput);
+    }
+    SECTION("an ordinary client cannot click for the user")
+    {
+        f.rig.Req(B, 0, W::ShellAction{W::ActionNotifyActivated, 0, A, 1});
+        CHECK(EndedWith(f.rig, B) == NotPermitted);
+    }
+}
+
+namespace
+{
+
+constexpr uint32_t KeySpace = 57;
+constexpr uint32_t KeyQ = 16;
+constexpr uint32_t KeyH = 35;
+constexpr uint32_t KeyEsc = 1;
+constexpr uint32_t KeyL = 38;
+
+} // namespace
+
+TEST_CASE("server T9: a shortcut is registered by the attached shell, and matched exactly",
+          "[server][shortcuts]")
+{
+    NoticeRig f;
+    uint32_t id = 0;
+    uint32_t flags = 0;
+    CHECK(f.rig.server.ShortcutCount() == 0);
+    CHECK_FALSE(f.rig.server.MatchShortcut(KeyQ, 0, &id, &flags));
+
+    f.rig.Req(Shell, 0, W::RegisterShortcut{7, KeyQ, 0, 0});
+    f.rig.Req(Shell, 0, W::RegisterShortcut{8, KeyH, W::ModShift, W::ShortcutInDialog});
+    f.rig.Req(Shell, 0, W::RegisterShortcut{9, KeyQ, W::ModControl | W::ModAlt, 0});
+    CHECK(f.rig.server.ShortcutCount() == 3);
+    CHECK(f.rig.server.ShortcutsRefused() == 0);
+    REQUIRE(f.rig.server.MatchShortcut(KeyQ, 0, &id, &flags));
+    CHECK(id == 7);
+    CHECK(flags == 0);
+    REQUIRE(f.rig.server.MatchShortcut(KeyH, W::ModShift, &id, &flags));
+    CHECK(id == 8);
+    CHECK(flags == W::ShortcutInDialog);
+    REQUIRE(f.rig.server.MatchShortcut(KeyQ, W::ModControl | W::ModAlt, &id, &flags));
+    CHECK(id == 9);
+    // Exactly: a modifier more or less, or another key, is none.
+    CHECK_FALSE(f.rig.server.MatchShortcut(KeyQ, W::ModShift, &id, &flags));
+    CHECK_FALSE(f.rig.server.MatchShortcut(KeyQ, W::ModControl, &id, &flags));
+    CHECK_FALSE(f.rig.server.MatchShortcut(KeyH, 0, &id, &flags));
+    CHECK_FALSE(f.rig.server.MatchShortcut(KeyH, W::ModShift | W::ModAlt, &id, &flags));
+    CHECK_FALSE(f.rig.server.MatchShortcut(KeyL + 100, 0, &id, &flags));
+
+    SECTION("the same number again replaces its key")
+    {
+        f.rig.Req(Shell, 0, W::RegisterShortcut{7, KeyH, 0, 0});
+        CHECK(f.rig.server.ShortcutCount() == 3);
+        CHECK_FALSE(f.rig.server.MatchShortcut(KeyQ, 0, &id, &flags));
+        CHECK(f.rig.server.MatchShortcut(KeyH, 0, &id, &flags));
+    }
+    SECTION("a key held under another number is not given away")
+    {
+        f.rig.Req(Shell, 0, W::RegisterShortcut{20, KeyQ, 0, 0});
+        CHECK(f.rig.server.ShortcutCount() == 3);
+        CHECK(f.rig.server.ShortcutsRefused() == 1);
+        REQUIRE(f.rig.server.MatchShortcut(KeyQ, 0, &id, &flags));
+        CHECK(id == 7);
+        CHECK(f.rig.server.HasClient(Shell));
+    }
+    SECTION("the shell that attached again starts with none, and the old one's are not matched")
+    {
+        constexpr ClientId Next = 43;
+        REQUIRE(f.rig.server.Accept(Next, Rig::ProcessOf(Shell), f.rig.now));
+        W::Hello hello = {};
+        hello.magic = W::Magic;
+        hello.version = W::Version;
+        W::CopyString(hello.app_id, W::AppIdLength, "shell");
+        f.rig.Req(Next, 0, hello);
+        f.rig.Req(Next, 0, W::ShellAttach{0});
+        CHECK(f.rig.server.ShortcutCount() == 0);
+        CHECK_FALSE(f.rig.server.MatchShortcut(KeyQ, 0, &id, &flags));
+    }
+    SECTION("the connection's end takes them")
+    {
+        f.rig.server.ClientGone(Shell);
+        CHECK(f.rig.server.ShortcutCount() == 0);
+        CHECK_FALSE(f.rig.server.MatchShortcut(KeyQ, 0, &id, &flags));
+    }
+    SECTION("a revoked role takes them")
+    {
+        f.rig.server.RevokeRole(Rig::ProcessOf(Shell));
+        CHECK_FALSE(f.rig.server.MatchShortcut(KeyQ, 0, &id, &flags));
+        CHECK(f.rig.server.ShortcutCount() == 0);
+    }
+}
+
+TEST_CASE("server T9: a key of the window table is ignored, the three it reserves are not",
+          "[server][shortcuts]")
+{
+    NoticeRig f;
+    size_t table = 0;
+    size_t refused = 0;
+    uint32_t number = 0;
+    for (uint32_t code = 1; code <= W::MaxKeyCode; ++code)
+    {
+        for (uint32_t modifiers = 0; modifiers < 8; ++modifiers)
+        {
+            const bool taken =
+                Wm::IsTableKey(static_cast<uint16_t>(code), modifiers);
+            ++number;
+            if (taken)
+            {
+                ++table;
+            }
+            // Each in a shell of its own, so that the 32 of the limit never gets in the way.
+            Rig rig;
+            REQUIRE(rig.server.GrantRole(GrantFor(Rig::ProcessOf(Shell), S::RoleShell, "shell")));
+            rig.Connect(Shell);
+            rig.Req(Shell, 0, W::ShellAttach{0});
+            rig.Req(Shell, 0, W::RegisterShortcut{number, code, modifiers, 0});
+            CHECK(rig.server.HasClient(Shell));
+            CHECK(rig.server.ShortcutCount() == (taken ? 0U : 1U));
+            refused += rig.server.ShortcutsRefused();
+            uint32_t id = 0;
+            uint32_t flags = 0;
+            CHECK(rig.server.MatchShortcut(static_cast<uint16_t>(code), modifiers, &id, &flags) ==
+                  !taken);
+        }
+    }
+    CHECK(refused == table);
+    // Super with W, M, the arrows, F5, the digits and Tab, O and Escape: many, not all.
+    CHECK(table > 30);
+
+    SECTION("by name")
+    {
+        // Table: Super+W, Super+Tab, Super+Shift+Alt+Esc, Super+3. Reserved: Super+Space,
+        // Super+Shift+Space, Super+L. Neither: Super+Q, Super+H, Super+Alt+Esc, Ctrl+Super+Q.
+        const std::vector<std::tuple<uint32_t, uint32_t, bool>> keys = {
+            {17, 0, true},
+            {15, 0, true},
+            {KeyEsc, W::ModShift | W::ModAlt, true},
+            {4, 0, true},
+            {4, W::ModShift, true},
+            {KeySpace, 0, false},
+            {KeySpace, W::ModShift, false},
+            {KeyL, 0, false},
+            {KeyQ, 0, false},
+            {KeyH, 0, false},
+            {KeyEsc, W::ModAlt, false},
+            {KeyQ, W::ModControl, false},
+        };
+        uint32_t next = 1;
+        for (const auto& key : keys)
+        {
+            Rig rig;
+            REQUIRE(rig.server.GrantRole(GrantFor(Rig::ProcessOf(Shell), S::RoleShell, "shell")));
+            rig.Connect(Shell);
+            rig.Req(Shell, 0, W::ShellAttach{0});
+            rig.Req(Shell, 0, W::RegisterShortcut{next++, std::get<0>(key), std::get<1>(key), 0});
+            CHECK(rig.server.ShortcutCount() == (std::get<2>(key) ? 0U : 1U));
+        }
+    }
+}
+
+TEST_CASE("server T9: at most 32 shortcuts, and what is refused ends nothing", "[server][shortcuts]")
+{
+    NoticeRig f;
+    // Keys no table has: the F keys and the letters beside Control.
+    uint32_t registered = 0;
+    for (uint32_t code = 59; code < 59 + 40; ++code)
+    {
+        f.rig.Req(Shell, 0, W::RegisterShortcut{code, code, 0, 0});
+        ++registered;
+    }
+    CHECK(f.rig.server.HasClient(Shell));
+    CHECK(f.rig.server.ShortcutCount() == W::MaxShortcuts);
+    CHECK(f.rig.server.ShortcutsRefused() == registered - W::MaxShortcuts);
+    // A number it has replaces its key even when the table is full.
+    f.rig.Req(Shell, 0, W::RegisterShortcut{59, 200, W::ModShift, 0});
+    CHECK(f.rig.server.ShortcutCount() == W::MaxShortcuts);
+    uint32_t id = 0;
+    uint32_t flags = 0;
+    CHECK(f.rig.server.MatchShortcut(200, W::ModShift, &id, &flags));
+    CHECK_FALSE(f.rig.server.MatchShortcut(59, 0, &id, &flags));
+}
+
+TEST_CASE("server T9: a registration is checked, and needs the shell role and an attach",
+          "[server][shortcuts]")
+{
+    const std::vector<std::pair<const char*, W::RegisterShortcut>> bad = {
+        {"code 0", {1, 0, 0, 0}},
+        {"code past the table", {1, W::MaxKeyCode + 1, 0, 0}},
+        {"code far past it", {1, 0xFFFFFFFFU, 0, 0}},
+        {"a modifier that is not one", {1, 60, 8, 0}},
+        {"Super as a modifier", {1, 60, 16, 0}},
+        {"a flag that is not one", {1, 60, 0, 2}},
+    };
+    for (const auto& entry : bad)
+    {
+        INFO(entry.first);
+        NoticeRig f;
+        f.rig.Req(Shell, 0, entry.second);
+        CHECK(EndedWith(f.rig, Shell) == BadMessage);
+        CHECK(f.rig.server.ShortcutCount() == 0);
+    }
+    SECTION("before the attach")
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(Rig::ProcessOf(Shell), S::RoleShell, "shell")));
+        rig.Connect(Shell);
+        rig.Req(Shell, 0, W::RegisterShortcut{1, 60, 0, 0});
+        CHECK(EndedWith(rig, Shell) == BadMessage);
+    }
+    SECTION("from a client with no role, whatever it is called")
+    {
+        for (const char* name : {"shell", "desktop", "compositor"})
+        {
+            NoticeRig f;
+            ConnectAs(f.rig, A, 4001, name);
+            f.rig.Req(A, 0, W::RegisterShortcut{1, 60, 0, 0});
+            CHECK(EndedWith(f.rig, A) == NotPermitted);
+            CHECK(f.rig.server.ShortcutCount() == 0);
+        }
+    }
+}
+
+TEST_CASE("server T9: a shortcut goes to the shell once, and never dooms it", "[server][shortcuts]")
+{
+    NoticeRig f;
+    f.rig.New(Shell);
+    REQUIRE(f.rig.server.SendShortcut(5, 1234));
+    const Msgs heard = f.rig.New(Shell);
+    REQUIRE(Count(heard, W::Opcode::Shortcut) == 1);
+    for (const W::Message& message : heard)
+    {
+        if (message.opcode == W::Opcode::Shortcut)
+        {
+            CHECK(message.object == 0);
+            CHECK(message.body.shortcut.id == 5);
+            CHECK(message.body.shortcut.time == 1234);
+        }
+    }
+
+    SECTION("a shell that reads nothing is sent no more than half its queue")
+    {
+        f.rig.fake.capacity[Shell] = 0;
+        size_t sent = 0;
+        for (int index = 0; index < 20000; ++index)
+        {
+            sent += f.rig.server.SendShortcut(1, 1) ? 1 : 0;
+        }
+        CHECK(sent > 0);
+        CHECK(sent < 20000);
+        CHECK(f.rig.server.HasClient(Shell));
+        CHECK(f.rig.server.QueuedBytes(Shell) <= W::MaxQueuedOutput / 2 + 16);
+    }
+    SECTION("a shell that does not answer is sent none")
+    {
+        // In steps: a role holder's ping that sees a late loop restarts its clock.
+        for (int64_t time = 1000; time <= 9000; time += 500)
+        {
+            f.rig.server.Tick(time);
+        }
+        REQUIRE(f.rig.server.Unresponsive(Shell));
+        CHECK_FALSE(f.rig.server.SendShortcut(1, 1));
+    }
+    SECTION("without a shell there is nobody to send to")
+    {
+        f.rig.server.ClientGone(Shell);
+        CHECK_FALSE(f.rig.server.SendShortcut(1, 1));
+    }
+}
+
+namespace
+{
+
+W::SetLook Look(uint32_t theme = 0, uint32_t accent = 0, uint32_t flags = 0, uint32_t count = 4,
+                uint32_t pointer = 24)
+{
+    return W::SetLook{theme, accent, flags, count, pointer, 0};
+}
+
+std::vector<W::Theme> ThemesOf(const Msgs& messages)
+{
+    std::vector<W::Theme> found;
+    for (const W::Message& message : messages)
+    {
+        if (message.opcode == W::Opcode::Theme)
+        {
+            found.push_back(message.body.theme);
+        }
+    }
+    return found;
+}
+
+} // namespace
+
+TEST_CASE("server T9: a look reaches every client as Theme and the policy as one change",
+          "[server][look]")
+{
+    NoticeRig f;
+    f.rig.Connect(A);
+    f.rig.Connect(B);
+    f.rig.New(Shell);
+
+    f.rig.Req(Shell, 0, Look(3, 5, W::LookReduceMotion | W::LookPlainWallpaper, 6, 32));
+    REQUIRE(f.rig.policy.looks.size() == 1);
+    CHECK(f.rig.policy.looks[0].workspace_count == 6);
+    CHECK(f.rig.policy.looks[0].pointer_size == 32);
+    for (const ClientId client : {A, B, Shell})
+    {
+        const std::vector<W::Theme> themes = ThemesOf(f.rig.New(client));
+        REQUIRE(themes.size() == 1);
+        CHECK(themes[0].theme == 3);
+        CHECK(themes[0].accent == 5);
+        CHECK(themes[0].flags == W::ThemeFlagReduceMotion);
+    }
+
+    SECTION("the same look again does nothing")
+    {
+        f.rig.Req(Shell, 0, Look(3, 5, W::LookReduceMotion | W::LookPlainWallpaper, 6, 32));
+        CHECK(f.rig.policy.looks.size() == 1);
+        CHECK(ThemesOf(f.rig.New(A)).empty());
+    }
+    SECTION("a change the clients do not see goes to the policy only")
+    {
+        f.rig.Req(Shell, 0, Look(3, 5, W::LookReduceMotion | W::LookButtonsRight, 7, 32));
+        CHECK(f.rig.policy.looks.size() == 2);
+        CHECK(ThemesOf(f.rig.New(A)).empty());
+        f.rig.Req(Shell, 0, Look(3, 5, W::LookReduceMotion, 7, 40));
+        CHECK(f.rig.policy.looks.size() == 3);
+        CHECK(ThemesOf(f.rig.New(A)).empty());
+    }
+    SECTION("a client that connects later is told the new look in its Theme")
+    {
+        Rig& rig = f.rig;
+        REQUIRE(rig.server.Accept(70, Rig::ProcessOf(70), rig.now));
+        rig.Hello(70);
+        const std::vector<W::Theme> themes = ThemesOf(rig.New(70));
+        REQUIRE(!themes.empty());
+        CHECK(themes.back().theme == 3);
+        CHECK(themes.back().accent == 5);
+    }
+}
+
+TEST_CASE("server T9: a look the wire refuses, from a shell that attached, ends only the shell",
+          "[server][look]")
+{
+    const std::vector<std::pair<const char*, W::SetLook>> bad = {
+        {"theme 8", Look(8)},
+        {"accent 8", Look(0, 8)},
+        {"flags 8", Look(0, 0, 8)},
+        {"no workspaces", Look(0, 0, 0, 0)},
+        {"ten workspaces", Look(0, 0, 0, 10)},
+        {"pointer 0", Look(0, 0, 0, 4, 0)},
+        {"pointer 129", Look(0, 0, 0, 4, 129)},
+        {"reserved", W::SetLook{0, 0, 0, 4, 24, 1}},
+        {"everything", Look(0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU)},
+    };
+    for (const auto& entry : bad)
+    {
+        INFO(entry.first);
+        NoticeRig f;
+        f.rig.Connect(A);
+        f.rig.New(A);
+        f.rig.Req(Shell, 0, entry.second);
+        CHECK(EndedWith(f.rig, Shell) == BadMessage);
+        CHECK(f.rig.policy.looks.empty());
+        CHECK(ThemesOf(f.rig.New(A)).empty());
+        CHECK(f.rig.server.HasClient(A));
+    }
+    SECTION("before the attach")
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(Rig::ProcessOf(Shell), S::RoleShell, "shell")));
+        rig.Connect(Shell);
+        rig.Req(Shell, 0, Look());
+        CHECK(EndedWith(rig, Shell) == BadMessage);
+    }
+    SECTION("the extremes that are valid")
+    {
+        NoticeRig f;
+        f.rig.Req(Shell, 0, Look(7, 7, 7, 9, 128));
+        f.rig.Req(Shell, 0, Look(0, 0, 0, 1, 1));
+        CHECK(f.rig.policy.looks.size() == 2);
+        CHECK(f.rig.server.HasClient(Shell));
     }
 }

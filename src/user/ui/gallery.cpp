@@ -16,6 +16,7 @@
 #include "controls/text_area.h"
 #include "controls/text_field.h"
 #include "controls/toggle.h"
+#include "file_dialog.h"
 #include "fonts.h"
 #include "layout.h"
 #include "menu.h"
@@ -718,10 +719,61 @@ std::unique_ptr<ScrollView> MakeArea(Window& window, const Log& log)
     return scroll;
 }
 
+std::unique_ptr<Plain<Flow>> FileDialogButtons(Window& window, const Log& log)
+{
+    Window* owner = &window;
+    auto buttons = MakeFlow();
+    // The chosen file is read, or written with a fixed text, so that the dialogs can be tried
+    // on a real file system.
+    const auto chosen = [log](bool save)
+    {
+        return [log, save](std::unique_ptr<Document> document)
+        {
+            const std::string verb = save ? "save" : "open";
+            if (document == nullptr)
+            {
+                Say(log, verb + " cancelled");
+                return;
+            }
+            const std::string name(document->Name().Bytes());
+            std::string bytes;
+            const Document::Error error =
+                save ? document->Save("Saved by elements.\n") : document->Read(&bytes);
+            Say(log, verb + " chose " + name +
+                         (error == Document::Error::None
+                              ? (save ? " saved" : " read " + std::to_string(bytes.size()))
+                              : std::string(" failed: ") + DescribeDocumentError(error)));
+        };
+    };
+    auto open = std::make_unique<PushButton>("Open file");
+    open->SetOnActivated(
+        [owner, log, chosen]
+        {
+            FileDialogOptions options;
+            options.title = "Open file";
+            owner->ShowOpenDialog(options, chosen(false));
+            Say(log, "open dialog opened");
+        });
+    buttons->Add(std::move(open));
+    auto save = std::make_unique<PushButton>("Save file");
+    save->SetOnActivated(
+        [owner, log, chosen]
+        {
+            FileDialogOptions options;
+            options.title = "Save file";
+            options.name = "untitled.txt";
+            owner->ShowSaveDialog(options, chosen(true));
+            Say(log, "save dialog opened");
+        });
+    buttons->Add(std::move(save));
+    return buttons;
+}
+
 std::unique_ptr<Section> DataSection(Window& window, const Log& log)
 {
     auto section = std::make_unique<Section>("Table, icons and text area");
     section->SetLayout(Spanning());
+    section->Add(FileDialogButtons(window, log));
     auto panes = std::make_unique<Plain<GridLayout>>();
     panes->SetMinimumColumnWidth(TablePaneWidth);
     panes->SetGaps(ColumnGap, RowGap);

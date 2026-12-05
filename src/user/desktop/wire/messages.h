@@ -10,7 +10,7 @@ namespace FeatherOS::Desktop::Wire
 static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "the wire is little-endian, copied as is");
 
 constexpr uint32_t Magic = 0x4B534446; // "FDSK"
-constexpr uint32_t Version = 2;
+constexpr uint32_t Version = 3;
 
 // The abstract name the compositor listens on; FEATHER_DISPLAY replaces it on both ends.
 constexpr char DefaultDisplayName[] = "feather-desktop";
@@ -23,6 +23,10 @@ constexpr uint32_t TitleLength = 128;
 constexpr uint32_t ErrorTextLength = 64;
 
 constexpr uint32_t MaxClients = 32;
+// Two of the 32 are for processes that hold a role, so hostile programs cannot keep the shell or
+// a reader from connecting (I24); and no process has more than eight connections.
+constexpr uint32_t ClientsKeptForRoles = 2;
+constexpr uint32_t MaxClientsPerProcess = 8;
 constexpr uint32_t MaxSurfacesPerClient = 8;
 constexpr uint32_t MaxBuffersPerClient = 16;
 constexpr uint32_t MaxBuffersInAll = 160;
@@ -56,6 +60,40 @@ enum class Opcode : uint16_t
     Pong = 14,
     PlacePopup = 15,
 
+    // M42 (design 1.3 to 1.6, 1.9, 1.12): requests 16 to 47 and events 119 to 147. 48 to 55 and
+    // 148 to 155 are typing's (ui-text-accessibility.md 1.11).
+    MenuBegin = 16,
+    MenuItem = 17,
+    MenuEnd = 18,
+    MenuState = 19,
+    Notify = 20,
+    SetLayer = 21,
+    ShellFocus = 22,
+    RegisterShortcut = 23,
+    ShellAttach = 24,
+    ShellAction = 25,
+    SetIconRect = 26,
+    SetLook = 27,
+    SetAppFlags = 28,
+    AppMenuChoose = 31,
+    SettingSet = 43,
+    SettingValue = 44,
+
+    // The accessibility protocol, Y2 (ui-text-accessibility.md 2.3; design 1.15): requests 56 to
+    // 66 and events 156 to 166. A reader's request and the relayed event are two opcodes with one
+    // body (D13).
+    AccessAttach = 56,
+    AccessQuery = 57,
+    AccessAction = 58,
+    AccessHighlight = 59,
+    AccessNode = 60,
+    AccessChildren = 61,
+    AccessString = 62,
+    AccessRange = 63,
+    AccessDone = 64,
+    AccessEvent = 65,
+    AccessAnnounce = 66,
+
     Welcome = 101,
     Output = 102,
     Theme = 103,
@@ -74,6 +112,39 @@ enum class Opcode : uint16_t
     Ping = 116,
     Error = 117,
     PopupDone = 118,
+
+    MenuChosen = 119,
+    LayerDone = 120,
+    QuitRequested = 121,
+    NotifyActivated = 122,
+    SettingChanged = 123,
+    OpenWindow = 124,
+    Shortcut = 125,
+    BackgroundPress = 126,
+    ShellState = 127,
+    ShellWindow = 128,
+    AppMenuBegin = 129,
+    AppMenuItem = 130,
+    AppMenuEnd = 131,
+    AppMenuState = 132,
+    ShellApp = 133,
+    Notification = 134,
+    ShellWindowGone = 135,
+    ShellAppGone = 136,
+    ShellHint = 137,
+    AppSetting = 138,
+
+    AccessState = 156,
+    AccessKey = 157,
+    RelayAccessQuery = 158,
+    RelayAccessAction = 159,
+    RelayAccessNode = 160,
+    RelayAccessChildren = 161,
+    RelayAccessString = 162,
+    RelayAccessRange = 163,
+    RelayAccessDone = 164,
+    RelayAccessEvent = 165,
+    RelayAccessAnnounce = 166,
 };
 
 struct Header
@@ -89,12 +160,17 @@ static_assert(offsetof(Header, opcode) == 0 && offsetof(Header, size) == 2 &&
 constexpr uint32_t RoleWindow = 1;
 constexpr uint32_t RolePopup = 2;
 constexpr uint32_t RoleTooltip = 3;
+// Only for a process that holds the Shell role (1.3).
+constexpr uint32_t RoleLayer = 4;
 
 // Where a popup goes relative to its anchor (PlacePopup::side, placement.h).
 constexpr uint32_t SideBelow = 1;
 constexpr uint32_t SideBelowRight = 2;
 constexpr uint32_t SideCorner = 3;
 constexpr uint32_t SideAbove = 4;
+// For a dock at the side of the screen (M42 1.3): right of the anchor, left of it.
+constexpr uint32_t SideRight = 5;
+constexpr uint32_t SideLeft = 6;
 
 constexpr uint32_t FormatXrgb = 1;
 constexpr uint32_t FormatPremultipliedArgb = 2;
@@ -139,10 +215,13 @@ enum class ErrorCode : uint32_t
     NoMemory = 5,
     BadVersion = 6,
     TooManyClients = 7,
+    // A request that needs a role the client's process does not hold; the connection ends (I13).
+    NotPermitted = 8,
 };
 
 // Requests with no struct below have an empty body: DestroySurface, DestroyBuffer, RequestFrame;
-// events: Close, Release, PointerLeave, KeyLeave, PopupDone.
+// events: Close, Release, PointerLeave, KeyLeave, PopupDone, and M42's LayerDone, QuitRequested,
+// OpenWindow, ShellWindowGone, ShellAppGone.
 
 struct Hello
 {
@@ -393,6 +472,15 @@ struct Error
 };
 static_assert(sizeof(Error) == 68 && offsetof(Error, code) == 0 && offsetof(Error, text) == 4);
 
+// M42's and Y2's bodies, which need Opcode and the constants above and open the namespace again.
+} // namespace FeatherOS::Desktop::Wire
+
+#include "user/desktop/wire/shell_messages.h"
+#include "user/desktop/wire/access_messages.h"
+
+namespace FeatherOS::Desktop::Wire
+{
+
 enum class Direction : uint8_t
 {
     Requests,
@@ -444,6 +532,43 @@ union Body
     Key key;
     Ping ping;
     Error error;
+    MenuBegin menu_begin;
+    MenuItem menu_item;
+    MenuEnd menu_end;
+    MenuState menu_state;
+    Notify notify;
+    SetLayer set_layer;
+    ShellFocus shell_focus;
+    RegisterShortcut register_shortcut;
+    ShellAttach shell_attach;
+    ShellAction shell_action;
+    SetIconRect set_icon_rect;
+    SetLook set_look;
+    SetAppFlags set_app_flags;
+    AppMenuChoose app_menu_choose;
+    SettingSet setting_set;
+    SettingValue setting_value;
+    MenuChosen menu_chosen;
+    NotifyActivated notify_activated;
+    Shortcut shortcut;
+    BackgroundPress background_press;
+    ShellState shell_state;
+    ShellWindow shell_window;
+    ShellApp shell_app;
+    ShellHint shell_hint;
+    AccessAttach access_attach;
+    AccessQuery access_query;
+    AccessAction access_action;
+    AccessHighlight access_highlight;
+    AccessNode access_node;
+    AccessChildren access_children;
+    AccessString access_string;
+    AccessRange access_range;
+    AccessDone access_done;
+    AccessEvent access_event;
+    AccessAnnounce access_announce;
+    AccessState access_state;
+    AccessKey access_key;
 };
 
 struct Message
@@ -473,7 +598,26 @@ void CopyString(char* field, size_t length, const char* text);
 // rule and the string. body points at body_size bytes, or is null for a layout with none.
 bool ValidBody(const Layout& layout, uint32_t object, const uint8_t* body, size_t body_size);
 
+bool ValidUtf8(const char* bytes, size_t length);
+
+// 1 to 4 for the valid sequence at bytes, 0 for a bad or cut one; Utf8CodePoint reads such a
+// sequence.
+size_t Utf8SequenceLength(const char* bytes, size_t available);
+uint32_t Utf8CodePoint(const char* bytes, size_t length);
+
+// Characters that turn text around or draw nothing: U+202A to U+202E, U+2066 to U+2069, U+200B,
+// U+200E, U+200F, U+061C, U+2028, U+2029 and U+FEFF. U+200C and U+200D join letters and stay.
+// ValidDisplayString does not refuse them: a title from a right-to-left file must not end an app,
+// and the shell draws such text through Foreign. Names in the registry and Clean* do.
+bool IsDirectionOrInvisible(uint32_t code_point);
+
+// Spaces that show nothing: U+0020, U+00A0, U+1680, U+2000 to U+200A, U+202F, U+205F, U+3000.
+bool IsBlank(uint32_t code_point);
+
+bool ValidDisplayString(const char* field, size_t length, bool allow_tab, bool allow_newline);
+
 bool ValidPointerShape(uint32_t shape);
+// Any role a CreateSurface may name; RoleLayer needs the Shell role besides.
 bool ValidRole(uint32_t role);
 bool ValidSide(uint32_t side);
 bool ValidBufferFormat(uint32_t format);

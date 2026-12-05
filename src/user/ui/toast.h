@@ -59,6 +59,8 @@ public:
     Rectangle Box() const;
     // Called when the close button is used.
     void SetOnClose(std::function<void()> callback);
+    // Called when the box is pressed and released, away from the close button.
+    void SetOnPress(std::function<void()> callback);
     // Called once the leaving motion is over.
     void SetOnGone(std::function<void()> callback);
 
@@ -98,6 +100,7 @@ private:
     Phase m_phase;
     Animation m_animation;
     std::function<void()> m_on_close;
+    std::function<void()> m_on_press;
     std::function<void()> m_on_gone;
 };
 

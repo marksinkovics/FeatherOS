@@ -79,15 +79,19 @@ const char HostileHelp[] =
     "  --hang-popup         a window with a popup open whose client then stops reading and\n"
     "                       answering Ping, until its gate file; then it reads and says whether\n"
     "                       the compositor ended the popup meanwhile.\n"
-    "  --many n [--size WxH]  n windows (96x64 unless sized) from n connections at once, all kept\n"
-    "                       until the gate file.\n"
+    "  --many n [--offset k] [--size WxH]  n windows (96x64 unless sized) from n connections at\n"
+    "                       once, all kept until the gate file; titles 'many k+1' on. One process\n"
+    "                       has at most 8 connections.\n"
     "  --under-flood n [small|unseen|maps|none]  a window asks for n frames alone, then n with a "
     "--flood "
     "client running,\n"
     "                       and prints the times between its commit and the Frame ('none': "
     "alone).\n"
-    "  --stack              27 clients with five 1x1 windows each, all asking for frames and\n"
-    "                       never reading, and a client with eight windows of 800x600 above them,\n"
+    "  --role-many [--offset k]  started by compositor --start-role shell: waits for its gate\n"
+    "                       file, then opens two windows (and keeps them) like --many 2.\n"
+    "  --stack [n|cover]    n (default 7) clients with five 1x1 windows each, all asking for\n"
+    "                       frames and never reading, or with 'cover' one client with eight\n"
+    "                       windows of 800x600 (started after the others, to be above them),\n"
     "                       until the gate file.\n"
     "  --hold-screen        owns the console's screen until its gate file, so that a compositor\n"
     "                       started meanwhile finds it taken.\n"
@@ -95,7 +99,9 @@ const char HostileHelp[] =
     "--stack, "
     "--hold-screen) run "
     "in the\n"
-    "background and go on when the file /tmp/hostile-<mode>.go exists.\n";
+    "background and go on when the file /tmp/hostile-<mode>.go exists. --tag t makes the mode's "
+    "name\n"
+    "<mode>-t in its lines and its gate file, for several processes of one mode.\n";
 
 namespace
 {
@@ -110,7 +116,7 @@ constexpr int ConnectMs = 5000;
 constexpr int ReplyMs = 5000;
 constexpr uint32_t SilentSeconds = 7;
 
-const char* Mode = "";
+char Mode[48] = "";
 bool Quiet = false;
 
 // One write, so that a line from this process is never cut by one from another.
@@ -1882,7 +1888,7 @@ int RunHangPopup()
 
 // Many
 
-int RunMany(unsigned long count, uint32_t width, uint32_t height)
+int RunMany(unsigned long count, unsigned long offset, uint32_t width, uint32_t height)
 {
     std::vector<LibraryWindow*> clients;
     unsigned refused = 0;
@@ -1893,7 +1899,7 @@ int RunMany(unsigned long count, uint32_t width, uint32_t height)
         auto* client = new LibraryWindow;
         D::DisconnectReason reason = D::DisconnectReason::None;
         char title[32];
-        snprintf(title, sizeof(title), "many %lu", index + 1);
+        snprintf(title, sizeof(title), "many %lu", index + 1 + offset);
         if (client->Open(title, width, height))
         {
             clients.push_back(client);
@@ -1903,15 +1909,15 @@ int RunMany(unsigned long count, uint32_t width, uint32_t height)
         ++refused;
         refused_code = client->connection.ErrorCode();
         snprintf(refused_text, sizeof(refused_text), "%s", client->connection.ErrorText());
-        Say("client %lu refused: reason %d, error %u \"%s\"", index + 1, static_cast<int>(reason),
-            refused_code, refused_text);
+        Say("client %lu refused: reason %d, error %u \"%s\"", index + 1 + offset,
+            static_cast<int>(reason), refused_code, refused_text);
         delete client;
     }
     unsigned presented = 0;
     for (size_t index = 0; index < clients.size(); ++index)
     {
         char title[32];
-        snprintf(title, sizeof(title), "many %zu", index + 1);
+        snprintf(title, sizeof(title), "many %zu", index + 1 + offset);
         // Each asks for its own frame in turn: a window is up when its Frame arrived.
         presented += clients[index]->Draw(title) ? 1 : 0;
     }
@@ -2094,16 +2100,16 @@ int RunUnderFlood(unsigned long frames, const char* flavour)
 }
 
 // Many windows that owe a frame: the compositor's cost of finding which are covered must not grow
-// with them for another client's frames.
-int RunStack()
+// with them for another client's frames. One process has at most 8 connections, so a stack is
+// made by several processes, `tiny` clients of five windows each, then one with the covers.
+int RunStack(unsigned tiny, bool cover)
 {
-    constexpr unsigned Tiny = 27;
     constexpr uint32_t Covers = 8;
     constexpr uint32_t PerClient = 5;
     std::vector<Link*> links;
     Memory memory;
     unsigned windows = 0;
-    for (unsigned index = 0; index < Tiny; ++index)
+    for (unsigned index = 0; index < tiny; ++index)
     {
         auto* link = new Link;
         links.push_back(link);
@@ -2122,28 +2128,32 @@ int RunStack()
             ++windows;
         }
     }
-    // The server places windows in a cycle of eight positions: eight covers, one on each, are above
-    // every tiny window wherever it is.
-    auto* big = new Link;
-    links.push_back(big);
-    if (!big->Connect() || !big->Greet("hostile-stack"))
+    if (cover)
     {
-        Say("the covering client cannot connect");
-        return 1;
-    }
-    for (uint32_t surface = 1; surface <= Covers; ++surface)
-    {
-        if (!ShowWindow(big, surface, surface, 800, 600, Wire::FormatXrgb, "stack-cover", &memory))
+        // The server places windows in a cycle of eight positions: eight covers, one on each, are
+        // above every tiny window wherever it is.
+        auto* big = new Link;
+        links.push_back(big);
+        if (!big->Connect() || !big->Greet("hostile-stack"))
         {
-            Say("cannot show cover %u", surface);
+            Say("the covering client cannot connect");
             return 1;
         }
-        ++windows;
-    }
-    if (!Presented(big))
-    {
-        Say("the covers were not presented");
-        return 1;
+        for (uint32_t surface = 1; surface <= Covers; ++surface)
+        {
+            if (!ShowWindow(big, surface, surface, 800, 600, Wire::FormatXrgb, "stack-cover",
+                            &memory))
+            {
+                Say("cannot show cover %u", surface);
+                return 1;
+            }
+            ++windows;
+        }
+        if (!Presented(big))
+        {
+            Say("the covers were not presented");
+            return 1;
+        }
     }
     Say("%u windows up on %zu connections", windows, links.size());
     // Silent from here on: nothing is read and no Ping is answered.
@@ -2185,9 +2195,9 @@ int RunHoldScreen()
 bool IsHostileMode(const char* flag)
 {
     static const char* const Flags[] = {
-        "--crash", "--churn",       "--lie-size",  "--lie-opaque", "--bad-message",
-        "--flood", "--no-read",     "--hang",      "--many",       "--under-flood",
-        "--stack", "--hold-screen", "--hang-popup"};
+        "--crash", "--churn",       "--lie-size",   "--lie-opaque", "--bad-message",
+        "--flood", "--no-read",     "--hang",       "--many",       "--under-flood",
+        "--stack", "--hold-screen", "--hang-popup", "--role-many"};
     for (const char* known : Flags)
     {
         if (strcmp(flag, known) == 0)
@@ -2201,7 +2211,9 @@ bool IsHostileMode(const char* flag)
 int RunHostile(int argc, char** argv)
 {
     const char* mode = argv[1] + 2;
-    Mode = mode;
+    const char* tag = nullptr;
+    unsigned long long offset = 0;
+    snprintf(Mode, sizeof(Mode), "%s", mode);
     const char* argument = argc > 2 ? argv[2] : nullptr;
     unsigned long long number = 0;
     int signal_fd = -1;
@@ -2212,6 +2224,14 @@ int RunHostile(int argc, char** argv)
         if (strcmp(argv[index], "--quiet") == 0)
         {
             Quiet = true;
+        }
+        else if (strcmp(argv[index], "--tag") == 0 && index + 1 < argc)
+        {
+            tag = argv[++index];
+        }
+        else if (strcmp(argv[index], "--offset") == 0 && index + 1 < argc)
+        {
+            User::ParseUnsigned(argv[++index], &offset);
         }
         else if (strcmp(argv[index], "--size") == 0 && index + 1 < argc)
         {
@@ -2234,11 +2254,16 @@ int RunHostile(int argc, char** argv)
             }
         }
     }
+    if (tag != nullptr)
+    {
+        // Several processes of one mode each have a gate file and a name of their own.
+        snprintf(Mode, sizeof(Mode), "%s-%s", mode, tag);
+    }
     if (argument != nullptr && argument[0] == '-')
     {
         argument = nullptr;
     }
-    const char* flavour = argc > 3 && argv[3][0] != '-' ? argv[3] : nullptr;
+    const char* flavour = argc > 3 && argv[3] != nullptr && argv[3][0] != '-' ? argv[3] : nullptr;
     const auto count = [&](unsigned long long fallback)
     {
         if (argument == nullptr)
@@ -2285,15 +2310,27 @@ int RunHostile(int argc, char** argv)
     }
     if (strcmp(mode, "many") == 0)
     {
-        return RunMany(static_cast<unsigned long>(count(33)), many_width, many_height);
+        return RunMany(static_cast<unsigned long>(count(33)), static_cast<unsigned long>(offset),
+                       many_width, many_height);
     }
     if (strcmp(mode, "under-flood") == 0)
     {
         return RunUnderFlood(static_cast<unsigned long>(count(60)), flavour);
     }
+    if (strcmp(mode, "role-many") == 0)
+    {
+        // Started by `compositor --start-role shell`: holds a role and no connection until its
+        // gate file, then opens two windows and keeps them like --many.
+        while (!GateOpen())
+        {
+            usleep(50 * 1000);
+        }
+        return RunMany(2, static_cast<unsigned long>(offset), many_width, many_height);
+    }
     if (strcmp(mode, "stack") == 0)
     {
-        return RunStack();
+        const bool cover_only = argument != nullptr && strcmp(argument, "cover") == 0;
+        return RunStack(cover_only ? 0 : static_cast<unsigned>(count(7)), cover_only);
     }
     if (strcmp(mode, "hold-screen") == 0)
     {

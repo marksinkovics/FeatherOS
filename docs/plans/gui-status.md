@@ -26,7 +26,7 @@ Approved by the owner on 2026-11-28. An item starts when the items it needs are 
 | – | Main | M39 D1's four decisions by the rules of M39 section 8, written up in `docs/plans/m39-decisions.md` for the owner to revisit (owner, 2026-11-29: no stop). Run-time resolution without a need from the frame times is decided after it | – | 4 | – | – |
 | 6 | Third | M40 | `feat/window-management` | A1a to A1c: 5; A1d on: 4 (B3 to C2), and item 7's A5a and A5b merged before A1d | `m40.md` | done |
 | 7 | Second | M41 A5 and A6 | `feat/toolkit-elements` (A5a, A5b: `feat/toolkit-windows`) | 4 (B3 to C2), 5; A5a and A5b are merged by themselves first | `m41.md` | done |
-| 8 | Main | M42 | `feat/desktop-shell` | 6, 7 | to write, with `M42.md` | waiting |
+| 8 | Main | M42 | `feat/desktop-shell-keys` | 6, 7 | `m42.md` | done |
 | 9 | Second | M38 | `feat/boot-splash` | A1a, A1b, A3a: 3; A3b on: 4 (B3 to C2) | `m38.md` | done |
 | 10 | Second | M46 A, if the owner said yes | `feat/virtio-gpu` | 3, 4, the decisions | to write | conditional |
 | 11 | Main | M43 | `feat/session` | 8, 9 | to write, with `M43.md` | waiting |
@@ -51,7 +51,7 @@ M44 and later are queued when M43 is near its end.
 | M40, window management | done | done | done, on `feat/gui` |
 | M41 A1 to A4, toolkit | done | done | done, on `feat/gui` |
 | M41 A5, A6 | done | done | done, on `feat/gui` |
-| M42, desktop shell | – | – | waiting: M40, M41 |
+| M42, desktop shell | done | done | done, on `feat/gui` |
 | M43, session | – | – | waiting: M42, M38 (A1 is independent) |
 | M44, core apps | – | – | waiting: M41, M42 (D1 is independent) |
 | M45, polish and hardware | – | – | waiting: M44 |
@@ -97,6 +97,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 
 ## Log
 
+- 2026-12-05: M42 complete and squashed into `feat/gui` after the owner tried it ("it is perfect") and a full matrix of 206 on the lane: 204 passed; `36_aarch64_network` (300 s cap) and `225_aarch64_shell_ui_dock` (hung-shell bound, 15.7 s against 14) ran beside another lane's checks and passed on an idle re-run.
 - 2026-12-04: the text groundwork X3 (X3a to X3e: pair kerning in the shaper, combining marks, tabular forms, picture-dump hook, `tools/text/repin.py`, kerning matrices in the sans fonts and the one re-pin of text pictures) squashed into `feat/gui` from `feat/text-groundwork`; full matrix 197 of 197 after re-running seven cases (six pinned the old `gfxcheck` checksum, fixed; `68_x86_64_usb_storage_hotplug` flaked once). Unblocks M42 A2a, A2b+A4, A5b+A7b and A6b.
 - 2026-12-03: M40 complete and squashed into `feat/gui` after a full matrix of 197 of 197 on the lane with `feat/gui` merged in. The robust check's held flake was the harness's pump ending an open inside its 60 ms hold, fixed in the harness. M42 A1d2 running on `feat/desktop-shell-keys`.
 - 2026-11-30: the owner: one full matrix per lane a night instead of one per part by day; the Mac stays on every night unless they say otherwise; rights keep running at the lowest priority. The goal for Friday is a preview: move, resize, snap, minimize and workspaces in a booted desktop. M40's A1 part passed its matrix (166 of 166) with libc's word-wise `memcpy` and `-O2` painting in Debug.

@@ -163,6 +163,48 @@ private:
     bool m_key_down = false;
 };
 
+// The box's body: a left press and release on it is the toast's own press.
+class ToastCatcher final : public Widget
+{
+public:
+    explicit ToastCatcher(std::function<void()>& pressed) : m_pressed(pressed) {}
+
+    bool OnPointer(const PointerEvent& event) override
+    {
+        if (event.button != Button::Left)
+        {
+            return false;
+        }
+        if (event.kind == PointerKind::Press)
+        {
+            m_down = true;
+            return true;
+        }
+        if (event.kind == PointerKind::Cancel)
+        {
+            m_down = false;
+            return false;
+        }
+        if (event.kind != PointerKind::Release || !m_down)
+        {
+            return false;
+        }
+        m_down = false;
+        const Rectangle bounds = Bounds();
+        if (m_pressed && event.position.x >= 0 && event.position.y >= 0 &&
+            event.position.x < bounds.width && event.position.y < bounds.height)
+        {
+            const std::function<void()> callback = m_pressed;
+            callback();
+        }
+        return true;
+    }
+
+private:
+    std::function<void()>& m_pressed;
+    bool m_down = false;
+};
+
 } // namespace
 
 ToastView::ToastView(GlyphId glyph, std::string_view title, std::string_view body)
@@ -170,7 +212,7 @@ ToastView::ToastView(GlyphId glyph, std::string_view title, std::string_view bod
 {
     SetRole(Role::Toast);
     SetLabel(std::string(title));
-    auto catcher = std::make_unique<Widget>();
+    auto catcher = std::make_unique<ToastCatcher>(m_on_press);
     m_catcher = catcher.get();
     Add(std::move(catcher));
     auto icon = std::make_unique<GlyphView>(glyph, GlyphSize, Tone::Accent);
@@ -232,6 +274,11 @@ Rectangle ToastView::Box() const
 void ToastView::SetOnClose(std::function<void()> callback)
 {
     m_on_close = std::move(callback);
+}
+
+void ToastView::SetOnPress(std::function<void()> callback)
+{
+    m_on_press = std::move(callback);
 }
 
 void ToastView::SetOnGone(std::function<void()> callback)

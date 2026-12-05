@@ -8,6 +8,9 @@
 #include "user/desktop/wire/messages.h"
 #include "user/graphics/region.h"
 #include "user/wintest_hostile.h"
+#include "user/wintest_layer.h"
+#include "user/wintest_session.h"
+#include "user/wintest_shell.h"
 
 #include <errno.h>
 #include <signal.h>
@@ -32,7 +35,13 @@ constexpr char Usage[] =
     "               [--stop-file path]\n"
     "               [--slow-resize ms | --ignore-resize] [--self-resize WxH] [--pointer n]\n"
     "       wintest --crash|--churn|--lie-size|--lie-opaque|--bad-message|--flood|\n"
-    "               --no-read|--hang|--many|--under-flood [argument] (--help)\n";
+    "               --no-read|--hang|--many|--under-flood [argument] (--help)\n"
+    "       wintest --descriptors FILE | --start-shell [FILE]\n"
+    "       wintest --layer NAME:KEY=VALUE,... [--layer ...] [--update ...] [--destroy NAME]\n"
+    "       wintest --app|--menu|--menu-flood|--notify ID [--title T] [--no-window] "
+    "[--ignore-quit] [--hang] [--count N]\n"
+    "       wintest --shell-hostile [--target ID] [--bystander ID] [--no-role]\n"
+    "               [--menus APP,FLOODER] [--notices ID] [--keys]\n";
 constexpr char Help[] =
     "usage: wintest [--title text] [--size WxH] [--argb] [--frames n]\n"
     "               [--die-on-click [--mid-frame]] [--popup] [--stop-file path]\n"
@@ -244,6 +253,7 @@ public:
     void OnConfigure(D::Window* window, uint32_t serial, uint32_t width, uint32_t height,
                      uint32_t state) override;
     void OnCloseRequest(D::Window* window) override;
+    void OnQuitRequested() override;
     void OnPopupDone(D::Window* popup) override;
     void OnFrame(D::Window* window, uint32_t time_ms) override;
     void OnPointerEnter(D::Window* window, int32_t x, int32_t y) override;
@@ -497,6 +507,12 @@ void Client::OnCloseRequest(D::Window*)
     m_done = true;
 }
 
+void Client::OnQuitRequested()
+{
+    Say("quit requested");
+    m_done = true;
+}
+
 void Client::OnFrame(D::Window*, uint32_t)
 {
     if (!m_presented)
@@ -649,7 +665,22 @@ int main(int argc, char** argv)
     {
         fputs(Help, stdout);
         fputs(FeatherOS::Wintest::HostileHelp, stdout);
+        fputs(FeatherOS::Wintest::SessionHelp, stdout);
+        fputs(FeatherOS::Wintest::LayerHelp, stdout);
+        fputs(FeatherOS::Wintest::ShellHelp, stdout);
         return 0;
+    }
+    if (argc > 1 && FeatherOS::Wintest::IsSessionMode(argv[1]))
+    {
+        return FeatherOS::Wintest::RunSession(argc, argv);
+    }
+    if (argc > 1 && FeatherOS::Wintest::IsShellMode(argv[1]))
+    {
+        return FeatherOS::Wintest::RunShellMode(argc, argv);
+    }
+    if (argc > 1 && FeatherOS::Wintest::IsLayerMode(argv[1]))
+    {
+        return FeatherOS::Wintest::RunLayer(argc, argv);
     }
     if (argc > 1 && FeatherOS::Wintest::IsHostileMode(argv[1]))
     {
@@ -662,6 +693,7 @@ int main(int argc, char** argv)
         return 1;
     }
     D::SocketPeer peer;
+    // Connect passes the gate, so a program started by `desktop` is granted before its Hello.
     if (!peer.Connect(nullptr, ConnectTimeoutMs))
     {
         printf("wintest: cannot connect: %s\n", strerror(errno));

@@ -3,8 +3,10 @@
 #include "fake_peer.h"
 
 #include "user/desktop/client/connection.h"
+#include "user/desktop/client/layer.h"
 #include "user/desktop/client/peer.h"
 #include "user/desktop/client/popup.h"
+#include "user/desktop/client/shell.h"
 #include "user/desktop/client/window.h"
 #include "user/desktop/wire/decoder.h"
 #include "user/desktop/wire/encoder.h"
@@ -228,7 +230,25 @@ TEST_CASE("client: a Welcome with another version or a zero limit ends the conne
         REQUIRE(rig.connection->Open("test"));
         CHECK(rig.connection->Limits().max_buffer_side == W::MaxBufferSide);
         CHECK(rig.connection->Limits().max_buffer_pixels == W::MaxBufferPixels);
-        CHECK(rig.connection->Limits().max_buffers == W::MaxBuffersPerClient);
+        // The largest limits are the Shell role's, which the server sends to that role only.
+        CHECK(rig.connection->Limits().max_buffers == W::MaxShellBuffers);
+    }
+    SECTION("what the server sends the shell is taken as it is")
+    {
+        Rig rig(false);
+        rig.peer.welcome.max_surfaces = W::MaxShellSurfaces;
+        rig.peer.welcome.max_buffers = W::MaxShellBuffers;
+        rig.peer.welcome.max_mapped_bytes = W::MaxShellMappedBytes;
+        REQUIRE(rig.connection->Open("test"));
+        CHECK(rig.connection->Limits().max_surfaces == W::MaxShellSurfaces);
+        CHECK(rig.connection->Limits().max_buffers == W::MaxShellBuffers);
+        CHECK(rig.connection->Limits().max_mapped_bytes == W::MaxShellMappedBytes);
+        Rig more(false);
+        more.peer.welcome.max_surfaces = 17;
+        more.peer.welcome.max_buffers = 33;
+        REQUIRE(more.connection->Open("test"));
+        CHECK(more.connection->Limits().max_surfaces == W::MaxShellSurfaces);
+        CHECK(more.connection->Limits().max_buffers == W::MaxShellBuffers);
     }
 }
 
@@ -2091,5 +2111,441 @@ TEST_CASE("popup client: PopupDone for a window, or for a surface that is gone",
         rig.Settle();
         CHECK(rig.connection->Connected());
         CHECK(rig.events.log.back() != "popup done");
+    }
+}
+
+TEST_CASE("layer client: SetLayer goes out right after CreateSurface, before any buffer",
+          "[desktop][client][layer]")
+{
+    Rig rig;
+    LayerSurface layer;
+    CHECK(layer.Surface() == nullptr);
+    W::SetLayer bar = {};
+    bar.layer = W::LayerBar;
+    bar.edges = W::EdgeTop | W::EdgeLeft | W::EdgeRight;
+    bar.exclusive = 28;
+    REQUIRE(layer.Open(rig.connection.get(), 64, 28, bar));
+    rig.Settle();
+    REQUIRE(layer.Surface() != nullptr);
+    CHECK(layer.Surface()->Role() == W::RoleLayer);
+    CHECK(layer.Placement().exclusive == 28);
+    CHECK_FALSE(layer.Open(rig.connection.get(), 64, 28, bar));
+    const uint32_t number = layer.Surface()->Number();
+
+    const auto& requests = rig.peer.requests;
+    const auto created = std::find_if(requests.begin(), requests.end(), [&](const W::Message& m)
+                                      { return m.opcode == W::Opcode::CreateSurface; });
+    REQUIRE(created != requests.end());
+    CHECK(created->body.create_surface.role == W::RoleLayer);
+    const auto placed = created + 1;
+    REQUIRE(placed != requests.end());
+    CHECK(placed->opcode == W::Opcode::SetLayer);
+    CHECK(placed->object == number);
+    CHECK(placed->body.set_layer.layer == W::LayerBar);
+    CHECK(placed->body.set_layer.edges == (W::EdgeTop | W::EdgeLeft | W::EdgeRight));
+    CHECK(placed->body.set_layer.exclusive == 28);
+
+    // The layer has no Configure of its own yet, so its first commit carries serial 0.
+    REQUIRE(Draw(layer.Surface(), 0xFF202020, G::Rectangle{0, 0, 64, 28}));
+    CHECK(rig.peer.surfaces.at(number).commits == 1);
+    CHECK(rig.peer.surfaces.at(number).last_serial == 0);
+    CHECK(rig.peer.surfaces.at(number).layer_set);
+    CHECK(rig.peer.surfaces.at(number).layer.layer == W::LayerBar);
+    CHECK(rig.peer.violations.empty());
+
+    // The bar's layer is XRGB (M42 1.7); the default stays premultiplied for the dock's shadow.
+    LayerSurface opaque;
+    REQUIRE(opaque.Open(rig.connection.get(), 64, 28, bar, G::PixelFormat::Xrgb));
+    rig.Settle();
+    G::Region stale;
+    G::Surface* surface = opaque.Surface()->BeginDraw(&stale);
+    REQUIRE(surface != nullptr);
+    CHECK(surface->Format() == G::PixelFormat::Xrgb);
+    std::vector<uint32_t> formats;
+    for (const W::Message& message : rig.peer.requests)
+    {
+        if (message.opcode == W::Opcode::CreateBuffer)
+        {
+            formats.push_back(message.body.create_buffer.format);
+        }
+    }
+    CHECK(formats.front() == W::FormatPremultipliedArgb);
+    CHECK(formats.back() == W::FormatXrgb);
+}
+
+TEST_CASE("layer client: a placement the wire refuses is not sent, and Place moves a layer with a "
+          "commit that attaches nothing",
+          "[desktop][client][layer]")
+{
+    Rig rig;
+    LayerSurface layer;
+    W::SetLayer dock = {};
+    dock.layer = W::LayerDock;
+    dock.edges = W::EdgeBottom;
+    W::SetLayer bad = dock;
+    bad.layer = 0;
+    CHECK_FALSE(layer.Open(rig.connection.get(), 64, 28, bad));
+    CHECK(rig.peer.requests.size() == 1);
+    W::SetLayer scrim = dock;
+    scrim.flags = W::LayerScrim;
+    scrim.scrim = 0x80000000U;
+    CHECK_FALSE(layer.Open(rig.connection.get(), 64, 28, scrim));
+    CHECK_FALSE(layer.Place(dock, true));
+    REQUIRE(layer.Open(rig.connection.get(), 64, 28, dock));
+    rig.Settle();
+    REQUIRE(Draw(layer.Surface(), 0xFF303030, G::Rectangle{0, 0, 64, 28}));
+    const uint32_t number = layer.Surface()->Number();
+    const uint32_t commits = rig.peer.surfaces.at(number).commits;
+
+    // A SetLayer alone waits for a commit.
+    W::SetLayer slid = dock;
+    slid.margin[3] = -28;
+    CHECK(layer.Place(slid, false));
+    CHECK(rig.peer.surfaces.at(number).commits == commits);
+    CHECK(rig.peer.surfaces.at(number).layer.margin[3] == 0);
+    CHECK(layer.Place(slid, true));
+    CHECK(rig.peer.surfaces.at(number).commits == commits + 1);
+    CHECK(rig.peer.surfaces.at(number).layer.margin[3] == -28);
+    CHECK(rig.peer.surfaces.at(number).current != 0);
+    CHECK(layer.Placement().margin[3] == -28);
+    CHECK(rig.peer.violations.empty());
+
+    SECTION("not while a draw is in progress")
+    {
+        G::Region stale;
+        REQUIRE(layer.Surface()->BeginDraw(&stale) != nullptr);
+        CHECK_FALSE(layer.Surface()->CommitNow());
+        CHECK(layer.Surface()->EndDraw(G::Region()));
+    }
+    SECTION("a layer is destroyed with its buffers, and may be opened again")
+    {
+        layer.Destroy();
+        CHECK(layer.Surface() == nullptr);
+        rig.Settle();
+        CHECK(rig.peer.surfaces.count(number) == 0);
+        CHECK(rig.peer.mappings.empty());
+        REQUIRE(layer.Open(rig.connection.get(), 64, 28, dock));
+        CHECK(layer.Surface()->Number() != number);
+    }
+    SECTION("only a layer takes a SetLayer, and a window takes no title as a layer")
+    {
+        Window window;
+        REQUIRE(rig.Make(&window));
+        CHECK_FALSE(window.SetLayer(dock));
+        CHECK_FALSE(layer.Surface()->SetTitle("title"));
+        CHECK_FALSE(layer.Surface()->SetSizeLimits(1, 1, 2, 2));
+    }
+    CHECK(rig.peer.violations.empty());
+}
+
+TEST_CASE("layer client: a Configure for a layer reaches the program, which follows it with Resize",
+          "[desktop][client][layer]")
+{
+    Rig rig;
+    LayerSurface layer;
+    W::SetLayer bar = {};
+    bar.layer = W::LayerBar;
+    bar.edges = W::EdgeTop | W::EdgeLeft | W::EdgeRight;
+    REQUIRE(layer.Open(rig.connection.get(), 64, 28, bar));
+    rig.Settle();
+    REQUIRE(Draw(layer.Surface(), 0xFF202020, G::Rectangle{0, 0, 64, 28}));
+    const uint32_t number = layer.Surface()->Number();
+    rig.events.on_configure = [&layer](Window* window, uint32_t serial, uint32_t width, uint32_t,
+                                       uint32_t)
+    {
+        REQUIRE(window == layer.Surface());
+        CHECK(window->Resize(width, 28));
+        CHECK(window->Acknowledge(serial));
+    };
+    rig.peer.Configure(number, 96, 0);
+    rig.Settle();
+    CHECK(rig.events.last_width == 96);
+    CHECK(layer.Surface()->ConfigureSerial() == rig.peer.configure_serial);
+    CHECK(layer.Surface()->Width() == 96);
+    REQUIRE(Draw(layer.Surface(), 0xFF404040, G::Rectangle{0, 0, 96, 28}));
+    CHECK(rig.peer.surfaces.at(number).last_serial == rig.peer.configure_serial);
+    CHECK(rig.peer.violations.empty());
+}
+
+namespace
+{
+
+class AppEvents final : public Listener
+{
+public:
+    int quits = 0;
+    int opens = 0;
+    void OnQuitRequested() override { ++quits; }
+    void OnOpenWindow() override { ++opens; }
+    void OnMenuChosen(uint32_t serial, uint32_t id) override { chosen.push_back({serial, id}); }
+    void OnNotifyActivated(uint32_t id) override { activated.push_back(id); }
+    std::vector<std::pair<uint32_t, uint32_t>> chosen;
+    std::vector<uint32_t> activated;
+};
+
+W::ShellWindow ShellWindowOf(uint32_t app, const char* title)
+{
+    W::ShellWindow body = {};
+    body.app = app;
+    body.flags = W::ShellWindowVisible;
+    W::CopyString(body.title, W::TitleLength, title);
+    return body;
+}
+
+} // namespace
+
+TEST_CASE("client: the shell's requests go out as sent, and the app's own say is SetAppFlags",
+          "[desktop][client][shell]")
+{
+    Rig rig;
+    const size_t before = rig.peer.requests.size();
+    CHECK(rig.connection->SetAppFlags(W::AppOpensWindows | W::AppQuitsWithLastWindow));
+    CHECK(rig.connection->ShellAttach());
+    CHECK(rig.connection->ShellAct(W::ActionSnap, 7, 3, 2));
+    CHECK(rig.connection->SetIconRect(3, -4, 5, 40, 30));
+    REQUIRE(rig.peer.requests.size() == before + 4);
+    const auto& flags = rig.peer.requests[before];
+    CHECK(flags.opcode == W::Opcode::SetAppFlags);
+    CHECK(flags.body.set_app_flags.flags == (W::AppOpensWindows | W::AppQuitsWithLastWindow));
+    CHECK(rig.peer.requests[before + 1].opcode == W::Opcode::ShellAttach);
+    const auto& act = rig.peer.requests[before + 2];
+    CHECK(act.opcode == W::Opcode::ShellAction);
+    CHECK(act.object == 0);
+    CHECK(act.body.shell_action.action == W::ActionSnap);
+    CHECK(act.body.shell_action.window == 7);
+    CHECK(act.body.shell_action.app == 3);
+    CHECK(act.body.shell_action.value == 2);
+    const auto& icon = rig.peer.requests[before + 3];
+    CHECK(icon.opcode == W::Opcode::SetIconRect);
+    CHECK(icon.body.set_icon_rect.app == 3);
+    CHECK(icon.body.set_icon_rect.x == -4);
+    CHECK(icon.body.set_icon_rect.width == 40);
+}
+
+TEST_CASE("client: QuitRequested and OpenWindow reach the listener and nothing else",
+          "[desktop][client][shell]")
+{
+    Rig rig(false);
+    AppEvents app;
+    rig.connection->SetListener(&app);
+    REQUIRE(rig.connection->Open("test"));
+    rig.peer.SayBare(W::Opcode::QuitRequested, 0);
+    rig.peer.SayBare(W::Opcode::OpenWindow, 0);
+    rig.peer.SayBare(W::Opcode::OpenWindow, 0);
+    rig.Settle();
+    CHECK(app.quits == 1);
+    CHECK(app.opens == 2);
+    CHECK(rig.connection->Connected());
+}
+
+TEST_CASE("client: the shell's events fill a mirror, and are ignored without a listener",
+          "[desktop][client][shell]")
+{
+    SECTION("a mirror follows the six events")
+    {
+        Rig rig;
+        ShellMirror mirror;
+        rig.connection->SetShellListener(&mirror);
+        W::ShellState state = {};
+        state.workspace = 2;
+        state.workspace_count = 4;
+        state.focused_window = 9;
+        W::ShellApp app = {};
+        app.windows = 1;
+        W::CopyString(app.app_id, W::AppIdLength, "calc");
+        rig.peer.Say(0, state);
+        rig.peer.Say(3, app);
+        rig.peer.Say(9, ShellWindowOf(3, "Calculator"));
+        rig.Settle();
+        CHECK(mirror.has_state);
+        CHECK(mirror.state.workspace == 2);
+        REQUIRE(mirror.windows.count(9) == 1);
+        CHECK(std::string(mirror.windows.at(9).title) == "Calculator");
+        REQUIRE(mirror.apps.count(3) == 1);
+        rig.peer.Say(0, W::ShellHint{W::HintAppEndedBadly, 3});
+        rig.peer.SayBare(W::Opcode::ShellWindowGone, 9);
+        rig.peer.SayBare(W::Opcode::ShellAppGone, 3);
+        rig.Settle();
+        CHECK(mirror.windows.empty());
+        CHECK(mirror.apps.empty());
+        REQUIRE(mirror.hints.size() == 1);
+        CHECK(mirror.hints[0].app_known);
+        CHECK(std::string(mirror.hints[0].app.app_id) == "calc");
+        CHECK(mirror.messages == 6);
+        CHECK(rig.connection->Connected());
+    }
+    SECTION("no listener: the events are read and dropped")
+    {
+        Rig rig;
+        rig.peer.Say(9, ShellWindowOf(3, "Calculator"));
+        rig.peer.SayBare(W::Opcode::ShellAppGone, 3);
+        rig.Settle();
+        CHECK(rig.connection->Connected());
+    }
+}
+
+namespace
+{
+
+template <typename Body> void SayRelayed(Rig& rig, uint32_t app, const Body& body)
+{
+    uint8_t message[W::MaxMessageSize];
+    const size_t size = W::EncodeRelayed(app, body, message, sizeof(message));
+    REQUIRE(size != 0);
+    rig.peer.PushRaw(Bytes(message, message + size));
+}
+
+W::MenuItem MenuEntryOf(uint32_t serial, uint32_t index, uint32_t id, const char* text)
+{
+    W::MenuItem item = {};
+    item.serial = serial;
+    item.index = index;
+    item.menu = index == 0 ? 0 : 1;
+    item.flags = W::MenuEnabled;
+    item.id = id;
+    W::CopyString(item.text, W::MenuTextLength, text);
+    return item;
+}
+
+} // namespace
+
+TEST_CASE("client: menu requests go out as sent and a choice reaches the listener",
+          "[desktop][client][menus]")
+{
+    Rig rig(false);
+    AppEvents app;
+    rig.connection->SetListener(&app);
+    REQUIRE(rig.connection->Open("test"));
+    const size_t before = rig.peer.requests.size();
+    CHECK(rig.connection->MenuBegin(5, 2));
+    CHECK(rig.connection->MenuItem(MenuEntryOf(5, 0, 0, "File")));
+    CHECK(rig.connection->MenuItem(MenuEntryOf(5, 1, 7, "Open")));
+    CHECK(rig.connection->MenuEnd(5));
+    CHECK(rig.connection->MenuState(5, 7, 0));
+    CHECK(rig.connection->AppMenuChoose(3, 5, 7));
+    REQUIRE(rig.peer.requests.size() == before + 6);
+    CHECK(rig.peer.requests[before].opcode == W::Opcode::MenuBegin);
+    CHECK(rig.peer.requests[before].body.menu_begin.count == 2);
+    CHECK(rig.peer.requests[before + 2].body.menu_item.id == 7);
+    CHECK(std::string(rig.peer.requests[before + 2].body.menu_item.text) == "Open");
+    CHECK(rig.peer.requests[before + 3].opcode == W::Opcode::MenuEnd);
+    CHECK(rig.peer.requests[before + 4].body.menu_state.flags == 0);
+    CHECK(rig.peer.requests[before + 5].opcode == W::Opcode::AppMenuChoose);
+    CHECK(rig.peer.requests[before + 5].body.app_menu_choose.app == 3);
+
+    rig.peer.Say(0, W::MenuChosen{5, 7});
+    rig.peer.Say(0, W::MenuChosen{6, 1});
+    rig.Settle();
+    REQUIRE(app.chosen.size() == 2);
+    CHECK(app.chosen[0] == std::make_pair(5U, 7U));
+    CHECK(app.chosen[1] == std::make_pair(6U, 1U));
+    CHECK(rig.connection->Connected());
+}
+
+TEST_CASE("client: the shell's mirror swaps a menu list at its end and follows its states",
+          "[desktop][client][menus]")
+{
+    Rig rig;
+    ShellMirror mirror;
+    rig.connection->SetShellListener(&mirror);
+    SayRelayed(rig, 3, W::MenuBegin{1, 2});
+    SayRelayed(rig, 3, MenuEntryOf(1, 0, 0, "File"));
+    SayRelayed(rig, 3, MenuEntryOf(1, 1, 7, "Open"));
+    rig.Settle();
+    CHECK(mirror.menus.empty());
+    SayRelayed(rig, 3, W::MenuEnd{1});
+    SayRelayed(rig, 3, W::MenuState{1, 7, 0});
+    rig.Settle();
+    REQUIRE(mirror.menus.count(3) == 1);
+    CHECK(mirror.menus.at(3).items.size() == 2);
+    CHECK(mirror.menus.at(3).items[1].flags == 0);
+    CHECK(mirror.menu_errors == 0);
+
+    SECTION("a list begun again keeps the old one until its end, and a wrong item drops it")
+    {
+        SayRelayed(rig, 3, W::MenuBegin{2, 3});
+        SayRelayed(rig, 3, MenuEntryOf(2, 0, 0, "Edit"));
+        rig.Settle();
+        CHECK(mirror.menus.at(3).serial == 1);
+        SayRelayed(rig, 3, MenuEntryOf(2, 2, 9, "Cut"));
+        SayRelayed(rig, 3, W::MenuEnd{2});
+        rig.Settle();
+        CHECK(mirror.menus.at(3).serial == 1);
+        CHECK(mirror.menu_errors == 2);
+    }
+    SECTION("an end of another serial and a state of another serial change nothing")
+    {
+        SayRelayed(rig, 3, W::MenuBegin{2, 0});
+        SayRelayed(rig, 3, W::MenuEnd{3});
+        SayRelayed(rig, 3, W::MenuState{9, 7, W::MenuEnabled});
+        rig.Settle();
+        CHECK(mirror.menus.at(3).serial == 1);
+        CHECK(mirror.menus.at(3).items[1].flags == 0);
+        CHECK(mirror.menu_errors == 2);
+    }
+    SECTION("a count above the limit is an error, and the app's end takes its list")
+    {
+        SayRelayed(rig, 3, W::MenuBegin{2, 257});
+        rig.Settle();
+        CHECK(mirror.menu_errors == 1);
+        rig.peer.SayBare(W::Opcode::ShellAppGone, 3);
+        rig.Settle();
+        CHECK(mirror.menus.empty());
+    }
+    CHECK(rig.connection->Connected());
+}
+
+TEST_CASE("client: notifications, shortcuts and the look go out as sent, their events come back",
+          "[desktop][client][notices]")
+{
+    Rig rig(false);
+    AppEvents app;
+    ShellMirror mirror;
+    rig.connection->SetListener(&app);
+    rig.connection->SetShellListener(&mirror);
+    REQUIRE(rig.connection->Open("test"));
+    const size_t before = rig.peer.requests.size();
+    W::Notify notify = {};
+    notify.id = 4;
+    notify.flags = W::NoticeReplaces;
+    W::CopyString(notify.text, W::NoticeTextLength, "Title\nBody");
+    CHECK(rig.connection->Notify(notify));
+    CHECK(rig.connection->RegisterShortcut(7, 16, W::ModShift, W::ShortcutInDialog));
+    CHECK(rig.connection->SetLook(W::SetLook{3, 5, W::LookReduceMotion, 6, 32, 0}));
+    CHECK(rig.connection->ShellAct(W::ActionNotifyActivated, 0, 9, 4));
+    REQUIRE(rig.peer.requests.size() == before + 4);
+    CHECK(rig.peer.requests[before].opcode == W::Opcode::Notify);
+    CHECK(rig.peer.requests[before].body.notify.id == 4);
+    CHECK(std::string(rig.peer.requests[before].body.notify.text) == "Title\nBody");
+    CHECK(rig.peer.requests[before + 1].opcode == W::Opcode::RegisterShortcut);
+    CHECK(rig.peer.requests[before + 1].body.register_shortcut.code == 16);
+    CHECK(rig.peer.requests[before + 1].body.register_shortcut.modifiers == W::ModShift);
+    CHECK(rig.peer.requests[before + 1].body.register_shortcut.flags == W::ShortcutInDialog);
+    CHECK(rig.peer.requests[before + 2].opcode == W::Opcode::SetLook);
+    CHECK(rig.peer.requests[before + 2].body.set_look.workspace_count == 6);
+    CHECK(rig.peer.requests[before + 3].body.shell_action.value == 4);
+
+    rig.peer.Say(0, W::NotifyActivated{4});
+    SayRelayed(rig, 3, notify);
+    rig.peer.Say(0, W::Shortcut{7, 1234});
+    rig.Settle();
+    REQUIRE(app.activated.size() == 1);
+    CHECK(app.activated[0] == 4);
+    REQUIRE(mirror.notices.size() == 1);
+    CHECK(mirror.notices[0].app == 3);
+    CHECK(mirror.notices[0].body.id == 4);
+    REQUIRE(mirror.presses.size() == 1);
+    CHECK(mirror.presses[0].id == 7);
+    CHECK(mirror.presses[0].time == 1234);
+    CHECK(rig.connection->Connected());
+
+    SECTION("a client with no shell listener ignores the shell's events")
+    {
+        rig.connection->SetShellListener(nullptr);
+        SayRelayed(rig, 3, notify);
+        rig.peer.Say(0, W::Shortcut{7, 1});
+        rig.Settle();
+        CHECK(rig.connection->Connected());
+        CHECK(mirror.notices.size() == 1);
     }
 }

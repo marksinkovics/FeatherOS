@@ -1,5 +1,6 @@
 #include "user/desktop/compositor/stage.h"
 
+#include "user/graphics/canvas.h"
 #include "user/ui/art.h"
 
 namespace FeatherOS::Desktop
@@ -30,6 +31,16 @@ void Stage::SetTheme(UI::ThemeId theme, UI::AccentId accent)
     m_cursor.SetAccent(UI::WithAccent(UI::BaseTheme(theme), accent).accent);
 }
 
+void Stage::SetPlainWallpaper(bool plain)
+{
+    if (plain != m_plain)
+    {
+        m_plain = plain;
+        m_wallpaper_current = false;
+        m_scene.SetOutput(m_width, m_height);
+    }
+}
+
 Scene& Stage::GetScene()
 {
     return m_scene;
@@ -49,7 +60,15 @@ void Stage::DrawWallpaper()
 {
     m_scene.SetSource(m_background, nullptr);
     m_wallpaper = Graphics::Surface(m_width, m_height);
-    UI::DrawWallpaper(&m_wallpaper, UI::WithAccent(UI::BaseTheme(m_theme), m_accent));
+    const UI::Theme theme = UI::WithAccent(UI::BaseTheme(m_theme), m_accent);
+    if (m_plain)
+    {
+        Graphics::Canvas(m_wallpaper).FillRectangle({0, 0, m_width, m_height}, theme.desk);
+    }
+    else
+    {
+        UI::DrawWallpaper(&m_wallpaper, theme);
+    }
     m_scene.SetSource(m_background, &m_wallpaper);
     m_wallpaper_current = true;
 }

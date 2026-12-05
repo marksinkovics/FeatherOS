@@ -34,6 +34,7 @@ from smoke.cases.shell import (
     swift_full,
     text_tools,
     top,
+    trash,
     vi,
     workers,
 )
@@ -56,6 +57,7 @@ PARTS = (
     ext4.PART,
     root_programs.PART,
     links.PART,
+    trash.PART,
     ping.PART,
     text_tools.PART,
     pipes.PART,

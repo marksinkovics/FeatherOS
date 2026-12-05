@@ -6,6 +6,7 @@ namespace FeatherOS::Desktop::Wm
 namespace
 {
 
+constexpr uint16_t KeyEsc = 1;
 constexpr uint16_t KeyW = 17;
 constexpr uint16_t Key1 = 2;
 constexpr uint16_t Key9 = 10;
@@ -28,12 +29,25 @@ uint32_t WorkspaceOfKey(uint16_t code)
     return code >= Key1 && code <= Key9 ? static_cast<uint32_t>(code - Key1 + 1) : 0;
 }
 
-Shortcut LookupShortcut(uint16_t code, uint32_t modifiers, bool super_held)
+bool ActsOnWindow(Shortcut shortcut)
 {
-    if (!super_held)
+    switch (shortcut)
     {
-        return Shortcut::None;
+    case Shortcut::Minimize:
+    case Shortcut::Close:
+    case Shortcut::SnapLeft:
+    case Shortcut::SnapRight:
+    case Shortcut::SnapUp:
+    case Shortcut::RestoreOrMinimize:
+    case Shortcut::MoveToWorkspace:
+        return true;
+    default:
+        return false;
     }
+}
+
+uint32_t ModifiersBesideSuper(uint32_t modifiers)
+{
     uint32_t rest = modifiers & ~KeyModCapsLock;
     if ((rest & KeyModSuper) != 0)
     {
@@ -42,6 +56,26 @@ Shortcut LookupShortcut(uint16_t code, uint32_t modifiers, bool super_held)
     else
     {
         rest &= ~(KeyModControl | KeyModAlt);
+    }
+    return rest;
+}
+
+bool IsTableKey(uint16_t code, uint32_t beside_super)
+{
+    const Shortcut found = LookupShortcut(code, beside_super | KeyModSuper, true);
+    return found != Shortcut::None && found != Shortcut::Reserved;
+}
+
+Shortcut LookupShortcut(uint16_t code, uint32_t modifiers, bool super_held)
+{
+    if (!super_held)
+    {
+        return Shortcut::None;
+    }
+    const uint32_t rest = ModifiersBesideSuper(modifiers);
+    if (code == KeyEsc && rest == (KeyModShift | KeyModAlt))
+    {
+        return Shortcut::EndShell;
     }
     const bool plain = rest == 0;
     const bool shifted = rest == KeyModShift;

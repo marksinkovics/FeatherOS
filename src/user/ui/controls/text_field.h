@@ -63,6 +63,9 @@ public:
     bool Protected() const;
     void SetProtected(bool protect);
     void SetPreferredWidth(int32_t width);
+    // The field without its box, border and focus ring, in a type role and a height of its own:
+    // an input that a panel draws around (Quill's).
+    void SetBare(TypeRole role, int32_t height);
 
     void SetOnChanged(std::function<void()> callback);
     void SetOnActivated(std::function<void()> callback);
@@ -146,6 +149,9 @@ private:
     bool m_notified_composing = false;
     mutable std::string m_bullets;
     int32_t m_preferred_width;
+    TypeRole m_role = TypeRole::Body;
+    int32_t m_height = ControlHeight;
+    bool m_bare = false;
     int32_t m_scroll;
     bool m_caret_lit;
     uint32_t m_blink_timer;

@@ -120,7 +120,8 @@ SCENE_LINE = re.compile(
     rb"|menu \d+ -?\d+,-?\d+ -?\d+ \d+ \d+ (?:-|forcequit)"
     rb"|switcher \d+ \d+ \d+(?:,\d+)*"
     rb"|overview \d+ \d+ \d+ (?:-|\d+(?:,\d+)*)(?: (?:hover|focus|drag)=\S+)*"
-    rb"|preview -?\d+,-?\d+,\d+,\d+)\r?$",
+    rb"|preview -?\d+,-?\d+,\d+,\d+"
+    rb"|layer \d+ \w+ -?\d+,-?\d+,\d+,\d+ -?\d+,-?\d+,\d+,\d+ \S+)\r?$",
     re.MULTILINE,
 )
 FRAME_LINE = re.compile(

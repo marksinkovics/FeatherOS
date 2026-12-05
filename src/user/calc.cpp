@@ -34,6 +34,12 @@ bool PrintCalculation(const char* expression)
     case CalculationError::Overflow:
         puts("calc: number too large");
         return false;
+    case CalculationError::BadExponent:
+        puts("calc: an exponent must be a whole number from -63 to 63");
+        return false;
+    case CalculationError::TooDeep:
+        puts("calc: expression too deeply nested");
+        return false;
     }
     return false;
 }
@@ -51,7 +57,9 @@ const char* SkipSpaces(const char* text)
 
 constexpr char Help[] =
     "usage: calc [expression]\n"
-    "Evaluates + - * / with parentheses and decimals, e.g. calc 4 + 66 - (3 / 4).\n"
+    "Evaluates + - * / % ^ with parentheses, decimals and 0x or 0b numbers,\n"
+    "e.g. calc 4 + 66 - (3 / 4). % keeps the sign of its left side; the exponent of ^ is a\n"
+    "whole number from -63 to 63.\n"
     "Without an expression, reads one per line at a calc> prompt; type exit to quit.";
 
 int main(int argc, char** argv)

@@ -61,6 +61,22 @@ void SnapPreview::Paint(Graphics::Canvas& canvas) const
     canvas.StrokeRoundedRectangle(outer, UI::RadiusMedium, BorderWidth, m_accent);
 }
 
+void ScrimPainter::SetColor(Graphics::Color color)
+{
+    m_color = color;
+}
+
+Graphics::Color ScrimPainter::Color() const
+{
+    return m_color;
+}
+
+// The canvas's clip is inside the node, so a rectangle larger than any node fills what is asked.
+void ScrimPainter::Paint(Graphics::Canvas& canvas) const
+{
+    canvas.FillRectangle({0, 0, Graphics::Region::Limit, Graphics::Region::Limit}, m_color);
+}
+
 Graphics::Region OutlineFlight::ShapeOf(int32_t width, int32_t height)
 {
     const Graphics::Rectangle all{0, 0, width, height};

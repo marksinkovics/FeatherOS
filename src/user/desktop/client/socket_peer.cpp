@@ -1,5 +1,6 @@
 #include "user/desktop/client/socket_peer.h"
 
+#include "user/desktop/session/gate.h"
 #include "user/desktop/wire/messages.h"
 
 #include <errno.h>
@@ -13,6 +14,8 @@
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
+
+#include <algorithm>
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
@@ -60,6 +63,10 @@ SocketPeer::~SocketPeer()
 
 bool SocketPeer::Connect(const char* name, int timeout_ms)
 {
+    // A program `desktop` granted a role waits here until the grant is on its way, so that its
+    // Hello is never handled before it; a program that was not started that way passes at once.
+    // The time it waits there is not the connection's: timeout_ms starts after it.
+    Session::PassGate();
     if (name == nullptr || name[0] == '\0')
     {
         name = getenv("FEATHER_DISPLAY");
@@ -80,22 +87,28 @@ bool SocketPeer::Connect(const char* name, int timeout_ms)
     const auto size = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + 1 + length);
     for (int waited = 0;; waited += ConnectRetryMs)
     {
+#ifdef SOCK_CLOEXEC
+        const int descriptor = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+#else
         const int descriptor = socket(AF_UNIX, SOCK_STREAM, 0);
+#endif
         if (descriptor < 0)
         {
             return false;
         }
+        // Non-blocking from the start: a listener whose backlog is full makes a blocking connect
+        // wait for ever, whatever timeout_ms says, and a role must not be able to hang there.
+        const int flags = fcntl(descriptor, F_GETFL);
+        if (flags < 0 || fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) != 0 ||
+            fcntl(descriptor, F_SETFD, FD_CLOEXEC) != 0)
+        {
+            const int reason = errno;
+            close(descriptor);
+            errno = reason;
+            return false;
+        }
         if (connect(descriptor, reinterpret_cast<sockaddr*>(&address), size) == 0)
         {
-            const int flags = fcntl(descriptor, F_GETFL);
-            if (flags < 0 || fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) != 0 ||
-                fcntl(descriptor, F_SETFD, FD_CLOEXEC) != 0)
-            {
-                const int reason = errno;
-                close(descriptor);
-                errno = reason;
-                return false;
-            }
             Close();
             m_socket = descriptor;
             return true;

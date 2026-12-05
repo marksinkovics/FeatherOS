@@ -10,6 +10,7 @@ Split by area. Find a section by name below.
 | Prerequisite for the GCC + Binutils | [development/build.md](development/build.md) |
 | Prerequisite for Running | [development/build.md](development/build.md) |
 | Boot Menu And USB Stick | [development/build.md](development/build.md) |
+| Desktop Preview | [development/build.md](development/build.md) |
 | Architecture Builds | [development/build.md](development/build.md) |
 | AArch64 Target | [development/build.md](development/build.md) |
 | Source Layout | [development/build.md](development/build.md) |

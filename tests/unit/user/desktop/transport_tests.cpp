@@ -92,6 +92,8 @@ public:
         transport.Adopt(listener);
         transport.BindServer(&server);
         server.SetOutput(640, 480);
+        // Every client of this rig is this process: only the cap of 32 is under test.
+        server.SetClientLimits(0, W::MaxClients);
         std::signal(SIGPIPE, SIG_IGN);
     }
     Rig(const Rig&) = delete;
@@ -624,6 +626,65 @@ TEST_CASE("transport turns the 33rd connection away with an Error and closes its
         for (const int client : clients)
         {
             close(client);
+        }
+    }
+    CHECK(OpenDescriptors() == before);
+}
+
+TEST_CASE("transport lets the hook change what the Server answers before it is asked",
+          "[transport][robust]")
+{
+    const int before = OpenDescriptors();
+    {
+        Rig rig;
+        std::vector<int> clients;
+        for (uint32_t index = 0; index < W::MaxClients; ++index)
+        {
+            clients.push_back(rig.Connect());
+        }
+        REQUIRE(rig.server.ClientCount() == W::MaxClients);
+        // The first client has hung up; a loop that reads it after it accepts would refuse the
+        // next connection for a place that is already free.
+        struct Hook final : SocketTransport::AcceptHook
+        {
+            void BeforeAccept(int64_t) override
+            {
+                ++calls;
+                if (!done)
+                {
+                    done = true;
+                    transport->ReadClient(first, Now);
+                }
+            }
+            SocketTransport* transport = nullptr;
+            ClientId first = 0;
+            int calls = 0;
+            bool done = false;
+        } hook;
+        hook.transport = &rig.transport;
+        std::vector<SocketTransport::Entry> held;
+        rig.transport.Clients(&held);
+        hook.first = held.front().id;
+        close(clients.front());
+        rig.transport.SetAcceptHook(&hook);
+        const int extra = rig.ConnectOnly();
+        rig.transport.AcceptPending(Now);
+        CHECK(hook.calls == 1);
+        CHECK(rig.server.ClientCount() == W::MaxClients);
+        // Taken, not turned away: a greeting needs no Error first.
+        CHECK(Received(extra).empty());
+        // And a hook runs for every connection taken, once each, before the Server is asked.
+        const int another = rig.ConnectOnly();
+        const int third = rig.ConnectOnly();
+        rig.transport.AcceptPending(Now);
+        CHECK(hook.calls == 3);
+        rig.transport.SetAcceptHook(nullptr);
+        close(extra);
+        close(another);
+        close(third);
+        for (size_t index = 1; index < clients.size(); ++index)
+        {
+            close(clients[index]);
         }
     }
     CHECK(OpenDescriptors() == before);

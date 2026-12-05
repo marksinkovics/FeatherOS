@@ -1,0 +1,208 @@
+#ifndef FEATHEROS_USER_DESKTOP_SHELL_SHELL_APP_H
+#define FEATHEROS_USER_DESKTOP_SHELL_SHELL_APP_H
+
+#include "user/desktop/client/connection.h"
+#include "user/desktop/client/shell.h"
+#include "user/desktop/session/registry.h"
+#include "user/desktop/shell/bar_controller.h"
+#include "user/desktop/shell/bar_model.h"
+#include "user/desktop/shell/bar_view.h"
+#include "user/desktop/shell/commands.h"
+#include "user/desktop/shell/dialogs.h"
+#include "user/desktop/shell/dock_model.h"
+#include "user/desktop/shell/dock_view.h"
+#include "user/desktop/shell/notices.h"
+#include "user/desktop/shell/popover.h"
+#include "user/desktop/shell/quill_view.h"
+#include "user/desktop/shell/settings.h"
+#include "user/desktop/shell/toast_layer.h"
+#include "user/desktop/shell/trash_state.h"
+#include "user/desktop/wire/messages.h"
+#include "user/ui/application.h"
+
+#include <stdint.h>
+
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace FeatherOS::Desktop::Shell
+{
+
+struct ShellOptions
+{
+    // One line per state change on standard output (M42 plan, A1f).
+    bool log = false;
+    // The dock at the bottom (M42 1.7): a layer that reserves the bottom of the work area.
+    bool dock = false;
+    // The folder of .app files the dock names its items from. `pinned` and `dock_size` are the
+    // defaults of `dock.items` and `dock.size`: the settings file wins.
+    std::string apps = "/system/apps";
+    std::vector<std::string> pinned;
+    int32_t dock_size = DockSizeDefault;
+    // The settings file (M42 1.12); empty is $HOME/.config/desktop.conf, and with no $HOME none is
+    // read or written.
+    std::string settings_path;
+    // The status the bar shows, fixed so that a picture can be reproduced: the clock's time
+    // ("YYYY-MM-DD HH:MM", UTC; empty for the system's), the CPU load in percent (-1 for the
+    // system's), the network's address. The bar has no CPU or network item (M42 scope).
+    std::string clock;
+    int cpu = -1;
+    std::string net;
+    // A test hook: a press on the bar ends the shell as a crash does.
+    bool die_on_press = false;
+    // A test hook: Super+F9 stops the shell (a hang), Super+F10 kills the compositor, Super+F11
+    // kills the shell.
+    bool test_keys = false;
+};
+
+// The ids of the keys the shell registers (M42 1.4).
+constexpr uint32_t ShortcutQuitApp = 1;
+constexpr uint32_t ShortcutHideApp = 2;
+constexpr uint32_t ShortcutFocusDock = 3;
+constexpr uint32_t ShortcutFocusBar = 4;
+constexpr uint32_t ShortcutFeather = 5;
+constexpr uint32_t ShortcutForceQuit = 6;
+constexpr uint32_t ShortcutQuill = 7;
+constexpr uint32_t ShortcutTestHang = 100;
+constexpr uint32_t ShortcutTestKillCompositor = 101;
+constexpr uint32_t ShortcutTestDie = 102;
+
+// The desktop's shell as a process (M42 1.5, 1.7): a client with the Shell role that attaches,
+// keeps a layer for the bar (A2a) and, with ShellOptions::dock, the dock's (A3b),
+// and says what the compositor tells it.
+class ShellApp final : public ShellListener, private DockActions, private Actions
+{
+public:
+    ShellApp(UI::Application& application, Connection& connection, const ShellOptions& options);
+
+    // Attaches and opens the layers; false when one cannot be made.
+    bool Start();
+
+    void OnShellState(const Wire::ShellState& state) override;
+    void OnShellWindow(uint32_t window, const Wire::ShellWindow& body) override;
+    void OnShellWindowGone(uint32_t window) override;
+    void OnShellApp(uint32_t app, const Wire::ShellApp& body) override;
+    void OnShellAppGone(uint32_t app) override;
+    void OnShellHint(uint32_t kind, uint32_t value) override;
+    void OnAppMenuBegin(uint32_t app, const Wire::MenuBegin& body) override;
+    void OnAppMenuItem(uint32_t app, const Wire::MenuItem& body) override;
+    void OnAppMenuEnd(uint32_t app, const Wire::MenuEnd& body) override;
+    void OnAppMenuState(uint32_t app, const Wire::MenuState& body) override;
+    void OnNotification(uint32_t app, const Wire::Notify& body) override;
+    void OnShortcut(uint32_t id, uint32_t time_ms) override;
+
+private:
+    bool OpenBar();
+    void RefreshBar();
+    void LogBar();
+    void ClockDue();
+    void LoadSettings();
+    void SettingsChanged();
+    void ScheduleSave();
+    void SaveDue();
+    void PostOwn(const std::string& text);
+    void NoticesChanged();
+    void NoticesDue();
+    void ToggleNotices();
+    void SetDnd(bool on);
+    bool OpenDock();
+    void RefreshDock();
+    void LogDock();
+    void ShowDockMenu(size_t item, UI::Point at, bool keyboard);
+    void FocusDock();
+    void LeaveDock();
+    void ChooseBarRow(const BarRow& row);
+    // The rows that ask first, About, Force Quit… and the rest of the Feather menu land here.
+    UI::Window* OpenDialogLayer();
+    void EndSession(uint32_t kind);
+    void RunBarCommand(const BarRow& row);
+    void Say(const char* format, ...) __attribute__((format(printf, 2, 3)));
+    void ToggleQuill();
+    void KillCompositor();
+    void OpenQuill();
+    void RefreshQuill();
+    void RunQuillItem(const Item& item, bool alternate);
+    CommandContext Context() const;
+    uint32_t TargetWindow() const;
+    void ApplyLook();
+    void ReadTrash();
+    void RunTrashEmpty();
+    void TrashChildDue();
+    void NoteRecent(std::string_view id);
+
+    void Launch(std::string_view id) override;
+    void Activate(uint32_t window) override;
+    void Minimize(uint32_t window) override;
+    void OpenWindow(uint32_t app) override;
+    void Quit(uint32_t app) override;
+    void ForceQuit(uint32_t app) override;
+    void HideApp(uint32_t app) override;
+    void PinsChanged(const std::vector<std::string>& pinned) override;
+    void Notify(const std::string& text) override;
+    void OpenTrash() override;
+    void EmptyTrash() override;
+    void SnapFocused(Snap snap) override;
+    void MinimizeFocused() override;
+    void CloseFocused() override;
+    void MoveFocusedToWorkspace(uint32_t workspace) override;
+    void GoToWorkspace(uint32_t workspace) override;
+    void ShowDesktop() override;
+    void SetThemeFamily(uint32_t family) override;
+    void SetThemeMode(ThemeMode mode) override;
+    void OpenOverview() override;
+    void SwitchWindow() override;
+    void SetWindowButtonsLeft(bool left) override;
+    void SetMotion(bool on) override;
+    void CustomizePanels() override;
+    void ShowShortcuts() override;
+    void ShowAbout() override;
+    void LockScreen() override;
+    void Sleep() override;
+    void LogOut() override;
+    void Restart() override;
+    void ShutDown() override;
+
+    UI::Application& m_application;
+    Connection& m_connection;
+    ShellOptions m_options;
+
+    ShellMirror m_mirror;
+    Session::Registry m_registry;
+    DockModel m_dock;
+    Settings m_settings;
+    std::unique_ptr<SettingsFile> m_settings_file;
+    std::unique_ptr<SettingsSaver> m_saver;
+    NoticeModel m_notices;
+    ToastLayer m_toasts;
+    NoticePopover m_popover;
+    uint32_t m_notice_timer = 0;
+    UI::Window* m_bar_window = nullptr;
+    BarModel m_bar;
+    BarView* m_bar_view = nullptr;
+    UI::LayerHost* m_bar_host = nullptr;
+    BarController m_menus;
+    ShellDialogs m_dialogs;
+    std::string m_bar_log;
+    int64_t m_fixed_clock = -1; // seconds since 1970, or -1 for the system's clock
+    uint32_t m_save_timer = 0;
+    UI::Window* m_dock_window = nullptr;
+    UI::LayerHost* m_dock_host = nullptr;
+    DockView* m_dock_view = nullptr;
+    std::vector<DockIconRect> m_icons;
+    UI::Size m_dock_buffer{0, 0};
+    std::string m_dock_log;
+    QuillPanel m_quill;
+    std::vector<Command> m_quill_commands;
+    std::vector<std::string> m_recent;
+    uint32_t m_quill_window = 0;
+    bool m_quill_running = false;
+    TrashContents m_trash = TrashContents::Unknown;
+    int m_trash_child = 0;
+    uint32_t m_trash_timer = 0;
+};
+
+} // namespace FeatherOS::Desktop::Shell
+
+#endif

@@ -68,6 +68,16 @@ LONG_NAME_CONTENTS = b"Long names from mtools work.\n"
 # the build's programs go to /bin and /sbin.
 ROOT_DIRECTORIES = ("home", "bin", "sbin")
 PROGRAM_MODE = 0o755
+# The desktop preview's files (build.sh desktop): the registry it runs on is
+# the elements entry and the preview-only ones, and init's console service for
+# tty1.
+REPOSITORY = Path(__file__).resolve().parent.parent
+PREVIEW_APP_FOLDERS = (
+    REPOSITORY / "initramfs" / "apps",
+    REPOSITORY / "initramfs" / "preview" / "apps",
+)
+PREVIEW_APPS_DIRECTORY = "/etc/desktop/apps"
+PREVIEW_START = "elements,wintest-a,wintest-b,wintest-c"
 # The ext4 root's /samples, which the STORAGE kernel test and the shell part
 # ext4.py read; everything on the root belongs to user and group 0. extents.bin
 # is 2 MiB of 1 KiB blocks in which every fourth block is zeros, which mke2fs
@@ -343,7 +353,36 @@ def install_programs(source, programs):
             target.chmod(PROGRAM_MODE)
 
 
-def make_root_tree(source, block_file, programs):
+def preview_files(compositor_arguments, log, shell):
+    """The root's /etc files of the desktop preview, as write_files takes
+    them."""
+    shell_option = ""
+    if shell:
+        # desktop starts it with posix_spawn, which takes a path. The preview
+        # apps are the dock's pins: the built-in ones are not installed.
+        shell_option = (
+            f'--shell "/system/deskshell {"--log " if log else ""}--dock '
+            f'--apps {PREVIEW_APPS_DIRECTORY} --pin {PREVIEW_START}" '
+        )
+    if log:
+        compositor_arguments += " --log"
+    service = (
+        "# build.sh desktop: the desktop on tty1, text shells on the others\n"
+        f"console /dev/tty1 desktop --apps {PREVIEW_APPS_DIRECTORY} "
+        f"--shell-at-end {'--log ' if log else ''}"
+        f'--compositor "{compositor_arguments}" {shell_option}'
+        f"--start {PREVIEW_START}\n"
+    )
+    files = {"etc/init.d/desktop": service.encode()}
+    for folder in PREVIEW_APP_FOLDERS:
+        for app in sorted(folder.glob("*.app")):
+            files[f"{PREVIEW_APPS_DIRECTORY[1:]}/{app.name}"] = (
+                app.read_bytes()
+            )
+    return files
+
+
+def make_root_tree(source, block_file, programs, preview=None):
     """The root's staging directory."""
     (source / "BLOCK.TXT").write_bytes(Path(block_file).read_bytes())
     (source / "BLOCK.TXT").chmod(0o644)
@@ -352,6 +391,8 @@ def make_root_tree(source, block_file, programs):
     if programs is not None:
         install_programs(source, programs)
     write_files(source / SAMPLES, EXT4_FILES, EXT4_LINKS)
+    if preview is not None:
+        write_files(source, preview, {})
     return finish_tree(source)
 
 
@@ -397,7 +438,9 @@ def run_mke2fs(
         )
 
 
-def make_root_volume(volume_path, sector_count, block_file, programs):
+def make_root_volume(
+    volume_path, sector_count, block_file, programs, preview=None
+):
     """ext4 with mke2fs's default features (extents, 64bit, flex_bg,
     metadata_csum, ...); 1 KiB blocks and 256-byte inodes whatever the host's
     mke2fs.conf says for small volumes."""
@@ -405,7 +448,7 @@ def make_root_volume(volume_path, sector_count, block_file, programs):
     mke2fs = find_mke2fs()
     with tempfile.TemporaryDirectory() as source_name:
         source = Path(source_name)
-        names = make_root_tree(source, block_file, programs)
+        names = make_root_tree(source, block_file, programs, preview)
         run_mke2fs(
             mke2fs,
             ("-t", "ext4", "-b", "1024", "-I", "256", "-J", "size=1"),
@@ -595,6 +638,27 @@ def main():
         default="mbr",
         help="Partition table type",
     )
+    parser.add_argument(
+        "--desktop-preview",
+        action="store_true",
+        help="Start the desktop on tty1 with elements and three wintest "
+        "windows (init.d/desktop and the registry in /etc/desktop/apps)",
+    )
+    parser.add_argument(
+        "--desktop-compositor",
+        default="--dev",
+        help="The compositor's options in the preview",
+    )
+    parser.add_argument(
+        "--desktop-log",
+        action="store_true",
+        help="Run the preview's desktop with --log",
+    )
+    parser.add_argument(
+        "--desktop-shell",
+        action="store_true",
+        help="Run the preview with the shell: the bar and the dock",
+    )
     args = parser.parse_args()
 
     assert CONTAINER_END <= DISK_SECTORS - GPT_TABLE_SECTORS - 1
@@ -612,7 +676,16 @@ def main():
 
     with tempfile.TemporaryDirectory() as work:
         volume = Path(work) / "root.img"
-        make_root_volume(volume, root_sectors, args.file, args.programs)
+        preview = (
+            preview_files(
+                args.desktop_compositor, args.desktop_log, args.desktop_shell
+            )
+            if args.desktop_preview
+            else None
+        )
+        make_root_volume(
+            volume, root_sectors, args.file, args.programs, preview
+        )
         copy_volume(volume, image, ROOT_START)
         volume = Path(work) / "ext3.img"
         make_ext3_volume(volume, ext3_sectors)

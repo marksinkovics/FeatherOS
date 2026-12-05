@@ -109,6 +109,8 @@ public:
     bool Contains(WindowId window) const;
     bool Info(WindowId window, WindowInfo* info) const;
     size_t Count() const;
+    // Every window's Info, top first, over all workspaces: the stack in one pass.
+    void Infos(std::vector<WindowInfo>* infos) const;
     // Top first, over all workspaces; `index` outside the list gives 0.
     WindowId StackAt(size_t index) const;
     std::vector<WindowId> Stack() const;

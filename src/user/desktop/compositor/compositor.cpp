@@ -7,8 +7,11 @@
 #include "user/desktop/compositor/scene_file.h"
 #include "user/desktop/compositor/seat.h"
 #include "user/desktop/compositor/server.h"
+#include "user/desktop/compositor/shell_link.h"
 #include "user/desktop/compositor/stage.h"
 #include "user/desktop/compositor/transport.h"
+#include "user/desktop/session/control.h"
+#include "user/desktop/session/control_reader.h"
 #include "user/proc_values.h"
 #include "user/syscall.h"
 #include "user/ui/card.h"
@@ -24,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -50,11 +54,13 @@ using FeatherOS::Graphics::Status;
 constexpr char Usage[] =
     "usage: compositor [--dev] [--theme id] [--buttons left|right] [--reserve t,r,b,l] "
     "[--workspaces n] [--log] [--stats] [--reduce-motion] [--hold-animations ms] "
-    "[--ctrl-alt-super] [--start \"program args\"]\n";
+    "[--ctrl-alt-super] [--start \"program args\"] "
+    "[--session-fd n] [--start-role shell|assistive \"program args\"]\n";
 constexpr char Help[] =
     "usage: compositor [--dev] [--theme id] [--buttons left|right] [--reserve t,r,b,l]\n"
     "                  [--workspaces n] [--log] [--stats] [--reduce-motion]\n"
     "                  [--hold-animations ms] [--ctrl-alt-super] [--start \"program args\"]\n"
+    "                  [--session-fd n] [--start-role shell|assistive \"program args\"]\n"
     "Takes the screen of the console it runs on and shows the desktop's wallpaper, the pointer\n"
     "and the windows of the programs that connect to the abstract socket FEATHER_DISPLAY (default\n"
     "feather-desktop). --dev ends it with Ctrl+Alt+Backspace; SIGTERM always does. --theme takes\n"
@@ -66,6 +72,10 @@ constexpr char Help[] =
     "focused window to close, Super+M minimizes it and Super+F5 opens its menu, which has Force\n"
     "Quit while the client has not answered for 5 s: it ends the connection and the process that\n"
     "made it.\n"
+    "--session-fd n is the control channel of `desktop` (design M42 1.2): it grants and revokes\n"
+    "roles by process, ends the clients and the compositor, and hears Ready; the compositor ends\n"
+    "when it closes, and waits up to 10 s for its name. --start-role runs a program that holds\n"
+    "that role from its start (for tests without `desktop`).\n"
     "Windows fade in (120 ms) and out (80 ms), an outline flies to the dock position and back\n"
     "when one is minimized or restored (140 ms), the snap preview's edges move (80 ms) and the\n"
     "pointer is the busy one for 500 ms after a window maps; with --log 'compositor: transitions\n"
@@ -111,8 +121,9 @@ constexpr char Help[] =
     "line comes while the stretch runs; only the first 4096 frames of a stretch are timed.";
 
 constexpr int MaxPresentFailures = 10;
-// The screen, the pointer, the wake pipe and the listener, before the clients.
-constexpr size_t FixedPolled = 4;
+// The screen, the pointer, the wake pipe, the listener and the control channel, before the
+// clients.
+constexpr size_t FixedPolled = 5;
 constexpr size_t MouseBatch = 64;
 constexpr size_t MouseLimit = 2048;
 constexpr uint32_t ControlAlt = FB_MOD_CONTROL | FB_MOD_ALT;
@@ -146,6 +157,13 @@ struct Options
     FeatherOS::Desktop::Wm::Reserved reserve;
     uint32_t workspaces = 4;
     std::vector<std::string> starts;
+    int session_fd = -1;
+    struct RoleStart
+    {
+        uint32_t role;
+        std::string command;
+    };
+    std::vector<RoleStart> role_starts;
 };
 
 // "t,r,b,l", each 0 to 4096.
@@ -224,6 +242,33 @@ bool ParseOptions(int argc, char** argv, Options* options)
             }
             options->starts.emplace_back(argv[i + 1]);
             ++i;
+        }
+        else if (strcmp(key, "--session-fd") == 0)
+        {
+            unsigned long long descriptor = 0;
+            if (i + 1 >= argc || !FeatherOS::User::ParseUnsigned(argv[i + 1], &descriptor) ||
+                descriptor < 3 || descriptor > 1023)
+            {
+                return false;
+            }
+            options->session_fd = static_cast<int>(descriptor);
+            ++i;
+        }
+        else if (strcmp(key, "--start-role") == 0)
+        {
+            if (i + 2 >= argc || argv[i + 2][0] == '\0')
+            {
+                return false;
+            }
+            const bool shell = strcmp(argv[i + 1], "shell") == 0;
+            if (!shell && strcmp(argv[i + 1], "assistive") != 0)
+            {
+                return false;
+            }
+            options->role_starts.push_back({shell ? FeatherOS::Desktop::Session::RoleShell
+                                                  : FeatherOS::Desktop::Session::RoleAssistive,
+                                            argv[i + 2]});
+            i += 2;
         }
         else if (strcmp(key, "--buttons") == 0)
         {
@@ -354,8 +399,13 @@ public:
           m_desk(&m_server, &m_stage.GetScene()), m_seat(&m_desk, options.ctrl_alt_super)
     {
         m_transport.BindServer(&m_server);
+        m_transport.SetAcceptHook(&m_accept_hook);
         m_transport.SetLog(options.log);
         m_desk.SetLog(this);
+    }
+    void AdoptControl(int descriptor)
+    {
+        m_control = descriptor;
     }
     Compositor(const Compositor&) = delete;
     Compositor& operator=(const Compositor&) = delete;
@@ -371,7 +421,27 @@ private:
     void PopupMapped(SurfaceId surface, int32_t x, int32_t y, uint32_t width,
                      uint32_t height) override;
 
+    // A grant that arrives while connections are being taken is in before the Server is asked.
+    class DrainBeforeAccept final : public SocketTransport::AcceptHook
+    {
+    public:
+        explicit DrainBeforeAccept(Compositor* owner) : m_owner(owner) {}
+        void BeforeAccept(int64_t) override
+        {
+            m_owner->DrainControl();
+        }
+
+    private:
+        Compositor* m_owner;
+    };
+
     bool Start();
+    bool Listen();
+    void DrainControl();
+    void ReadHungUpClients(int64_t now, const std::vector<SocketTransport::Entry>& clients,
+                           const std::vector<pollfd>& polled);
+    void ReportUngreetedRoleHolders();
+    bool SendControl(FeatherOS::Desktop::Session::ControlOp op, const void* body, size_t size);
     void StartClients();
     void ReapClients();
     void FinishClients();
@@ -404,16 +474,21 @@ private:
     SocketTransport m_transport;
     Server m_server;
     FeatherOS::Desktop::Desk m_desk;
+    FeatherOS::Desktop::ShellLink m_shell_link{&m_server, &m_desk};
     Seat m_seat;
     Output m_output;
     FeatherOS::Desktop::FrameClock m_clock;
     int m_mouse = -1;
+    int m_control = -1;
+    DrainBeforeAccept m_accept_hook{this};
+    FeatherOS::Desktop::Session::ControlReader m_control_reader;
     int m_wake_reader = -1;
     int m_wake_writer = -1;
     uint64_t m_frames = 0;
     uint64_t m_frames_reported = 0;
     size_t m_clients_reported = 0;
     uint64_t m_gone_reported = 0;
+    uint64_t m_shortcuts_reported = 0;
     size_t m_buffers_reported = 0;
     // Two budgets, so that windows coming and going cannot use up the lines that report idle and
     // resources, nor the other way round.
@@ -455,6 +530,10 @@ Compositor::~Compositor()
     m_output.Close();
     CloseMouse();
     FinishClients();
+    if (m_control >= 0)
+    {
+        close(m_control);
+    }
     if (m_wake_reader >= 0)
     {
         close(m_wake_reader);
@@ -475,6 +554,161 @@ void Compositor::CloseMouse()
     }
 }
 
+// Under `desktop` the name may still be held by the compositor it replaces, which is on its way
+// out (M42 1.2); a lone compositor refuses at once, as it always did.
+bool Compositor::Listen()
+{
+    const char* name = getenv("FEATHER_DISPLAY");
+    if (name == nullptr || name[0] == '\0')
+    {
+        name = FeatherOS::Desktop::Wire::DefaultDisplayName;
+    }
+    constexpr int RetryMilliseconds = 100;
+    constexpr int RetryLimitMilliseconds = 10000;
+    for (int waited = 0;; waited += RetryMilliseconds)
+    {
+        const SocketTransport::ListenResult listened = m_transport.Listen(name);
+        if (listened == SocketTransport::ListenResult::Ok)
+        {
+            return true;
+        }
+        if (listened != SocketTransport::ListenResult::InUse)
+        {
+            printf("compositor: listen: %s\n", strerror(m_transport.Error()));
+            return false;
+        }
+        if (m_control < 0 || waited >= RetryLimitMilliseconds || Terminated != 0)
+        {
+            puts("compositor: another compositor is running");
+            return false;
+        }
+        usleep(RetryMilliseconds * 1000);
+    }
+}
+
+bool Compositor::SendControl(FeatherOS::Desktop::Session::ControlOp op, const void* body,
+                             size_t size)
+{
+    if (m_control < 0)
+    {
+        return false;
+    }
+    uint8_t frame[FeatherOS::Desktop::Session::MaxFrameSize];
+    const size_t length =
+        FeatherOS::Desktop::Session::EncodeControl(op, body, size, frame, sizeof(frame));
+    return length != 0 && send(m_control, frame, length, MSG_NOSIGNAL | MSG_DONTWAIT) ==
+                              static_cast<ssize_t>(length);
+}
+
+// Read in every round, after poll and before anything that accepts or reads a client: a grant
+// reaches the table before the connection of the process it names is looked at (I2). All of what
+// is waiting is read, not a part of it.
+void Compositor::DrainControl()
+{
+    namespace S = FeatherOS::Desktop::Session;
+    if (m_control < 0)
+    {
+        return;
+    }
+    class Source final : public S::ControlSource
+    {
+    public:
+        explicit Source(int descriptor) : m_descriptor(descriptor) {}
+        int64_t Read(uint8_t* buffer, size_t capacity) override
+        {
+            for (;;)
+            {
+                const ssize_t count = recv(m_descriptor, buffer, capacity, MSG_DONTWAIT);
+                if (count > 0)
+                {
+                    return count;
+                }
+                if (count < 0 && errno == EINTR)
+                {
+                    continue;
+                }
+                if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+                {
+                    return 0;
+                }
+                return -1;
+            }
+        }
+
+    private:
+        int m_descriptor;
+    };
+    class Sink final : public S::ControlSink
+    {
+    public:
+        Sink(Compositor* compositor, Server* server) : m_compositor(compositor), m_server(server) {}
+        void OnGrant(const S::Grant& grant) override
+        {
+            const bool granted = m_server->GrantRole(grant, NowMilliseconds());
+            if (m_compositor->m_options.log)
+            {
+                printf("compositor: grant process %llu roles %u app %s flags %u%s\n",
+                       static_cast<unsigned long long>(
+                           S::ProcessOf(grant.process_low, grant.process_high)),
+                       grant.roles, grant.app_id, grant.flags, granted ? "" : " refused");
+                fflush(stdout);
+            }
+        }
+        void OnRevoke(uint64_t process) override
+        {
+            m_server->RevokeRole(process);
+            if (m_compositor->m_options.log)
+            {
+                printf("compositor: revoke process %llu\n",
+                       static_cast<unsigned long long>(process));
+                fflush(stdout);
+            }
+        }
+        void OnAppEnded(uint64_t process, uint32_t status) override
+        {
+            m_compositor->m_shell_link.AppEnded(process);
+            if (m_compositor->m_options.log)
+            {
+                printf("compositor: app ended process %llu status %u\n",
+                       static_cast<unsigned long long>(process), status);
+                fflush(stdout);
+            }
+        }
+        void OnEndClients() override
+        {
+            m_server->EndClients();
+        }
+        void OnQuit() override
+        {
+            m_compositor->m_quit = true;
+        }
+        void OnPing(uint32_t serial) override
+        {
+            S::Pong pong = {};
+            pong.serial = serial;
+            m_compositor->SendControl(S::ControlOp::Pong, &pong, sizeof(pong));
+            if (m_compositor->m_options.log)
+            {
+                printf("compositor: ping %u\n", serial);
+                fflush(stdout);
+            }
+        }
+
+    private:
+        Compositor* m_compositor;
+        Server* m_server;
+    };
+    Source source(m_control);
+    Sink sink(this, &m_server);
+    const S::DrainResult result = m_control_reader.Drain(source, sink);
+    if (result != S::DrainResult::Idle)
+    {
+        puts(result == S::DrainResult::Lost ? "compositor: desktop went away"
+                                            : "compositor: a bad message from desktop");
+        m_quit = true;
+    }
+}
+
 bool Compositor::Start()
 {
     int pipes[2];
@@ -492,20 +726,8 @@ bool Compositor::Start()
     sigaction(SIGINT, &action, nullptr);
 
     // The name comes before the screen: a second compositor must fail without taking it.
-    const char* name = getenv("FEATHER_DISPLAY");
-    if (name == nullptr || name[0] == '\0')
+    if (!Listen())
     {
-        name = FeatherOS::Desktop::Wire::DefaultDisplayName;
-    }
-    const SocketTransport::ListenResult listened = m_transport.Listen(name);
-    if (listened == SocketTransport::ListenResult::InUse)
-    {
-        puts("compositor: another compositor is running");
-        return false;
-    }
-    if (listened != SocketTransport::ListenResult::Ok)
-    {
-        printf("compositor: listen: %s\n", strerror(m_transport.Error()));
         return false;
     }
 
@@ -560,6 +782,24 @@ bool Compositor::Start()
 
 void Compositor::StartClients()
 {
+    for (const Options::RoleStart& start : m_options.role_starts)
+    {
+        const uint64_t child = FeatherOS::User::Spawn(start.command.c_str());
+        if (FeatherOS::User::IsSyscallError(child))
+        {
+            printf("compositor: cannot start \"%s\"\n", start.command.c_str());
+            continue;
+        }
+        m_children.push_back(child);
+        FeatherOS::Desktop::Session::Grant grant = {};
+        grant.process_low = static_cast<uint32_t>(child);
+        grant.process_high = static_cast<uint32_t>(child >> 32);
+        grant.roles = start.role;
+        grant.flags = FeatherOS::Desktop::Session::GrantByUser;
+        strcpy(grant.app_id,
+               start.role == FeatherOS::Desktop::Session::RoleShell ? "shell" : "reader");
+        m_server.GrantRole(grant);
+    }
     for (const std::string& command : m_options.starts)
     {
         const uint64_t child = FeatherOS::User::Spawn(command.c_str());
@@ -752,7 +992,15 @@ void Compositor::ApplyOutputEvent(const Event& event)
         if (m_options.dev && event.kind == EventKind::Press && event.code == KEY_BACKSPACE &&
             (event.modifiers & ControlAlt) == ControlAlt)
         {
-            m_quit = true;
+            // Under `desktop` the session ends, not the compositor alone.
+            if (m_control >= 0)
+            {
+                SendControl(FeatherOS::Desktop::Session::ControlOp::ExitAsked, nullptr, 0);
+            }
+            else
+            {
+                m_quit = true;
+            }
             break;
         }
         if (m_options.hold_animations != 0 && event.code == KEY_END &&
@@ -864,6 +1112,26 @@ void Compositor::Apply()
 void Compositor::Settle()
 {
     m_desk.Settle(&m_seat);
+    FeatherOS::Desktop::Wire::SetLook look;
+    if (m_desk.TakeLook(&look))
+    {
+        namespace Wire = FeatherOS::Desktop::Wire;
+        m_stage.SetTheme(static_cast<FeatherOS::UI::ThemeId>(look.theme),
+                         static_cast<FeatherOS::UI::AccentId>(look.accent));
+        m_stage.SetPlainWallpaper((look.flags & Wire::LookPlainWallpaper) != 0);
+        m_stage.GetCursor().SetSize(static_cast<int32_t>(look.pointer_size));
+    }
+    // A registration the server ignored (a key of the window table, a key held twice, past 32).
+    if (m_options.log && m_server.ShortcutsRefused() != m_shortcuts_reported)
+    {
+        m_shortcuts_reported = m_server.ShortcutsRefused();
+        if (SpendWindowLine(NowMilliseconds()))
+        {
+            printf("compositor: shortcut registrations ignored %llu\n",
+                   static_cast<unsigned long long>(m_shortcuts_reported));
+            fflush(stdout);
+        }
+    }
 }
 
 void Compositor::Feed(int64_t now)
@@ -1178,6 +1446,12 @@ int32_t Compositor::Timeout(int64_t now_us) const
         }
     };
     earlier(m_server.NextDeadline());
+    earlier(m_shell_link.NextDeadline());
+    // State for the shell that did not fit its queue, which has room again.
+    if (m_shell_link.Waiting())
+    {
+        timeout = 0;
+    }
     // A Configure the last Settle asked for and the loop has not sent (its rounds ran out): the
     // queue is empty, so the next Flush appends it and this stops.
     if (m_server.ConfigureWaiting())
@@ -1191,6 +1465,38 @@ int32_t Compositor::Timeout(int64_t now_us) const
     earlier(m_transport.ResumeAt(now));
     earlier(m_log_retry);
     return timeout;
+}
+
+// A client that hung up is read before connections are taken: it may have been holding a place
+// that a new connection needs, and a connection of the shell must not be refused for one that is
+// already gone.
+void Compositor::ReadHungUpClients(int64_t now, const std::vector<SocketTransport::Entry>& clients,
+                                   const std::vector<pollfd>& polled)
+{
+    for (size_t index = 0; index < clients.size(); ++index)
+    {
+        if ((polled[FixedPolled + index].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0)
+        {
+            m_transport.ReadClient(clients[index].id, now);
+            Settle();
+        }
+    }
+}
+
+void Compositor::ReportUngreetedRoleHolders()
+{
+    std::vector<uint64_t> processes;
+    m_server.TakeUngreetedRoleHolders(&processes);
+    std::vector<uint64_t> stuck;
+    m_server.TakeStuckRoleHolders(&stuck);
+    processes.insert(processes.end(), stuck.begin(), stuck.end());
+    for (const uint64_t process : processes)
+    {
+        FeatherOS::Desktop::Session::Stuck stuck = {};
+        stuck.process_low = static_cast<uint32_t>(process);
+        stuck.process_high = static_cast<uint32_t>(process >> 32);
+        SendControl(FeatherOS::Desktop::Session::ControlOp::Stuck, &stuck, sizeof(stuck));
+    }
 }
 
 // Each ready client in turn, at most MaxReadPerWake bytes of it (I5). A hang-up or an error is
@@ -1225,6 +1531,17 @@ int Compositor::Run()
         m_stats = std::make_unique<FeatherOS::Desktop::FrameStats>(StatsCapacity);
     }
     StartClients();
+    if (m_control >= 0)
+    {
+        FeatherOS::Desktop::Session::Ready ready = {};
+        ready.width = static_cast<uint32_t>(m_output.Width());
+        ready.height = static_cast<uint32_t>(m_output.Height());
+        if (!SendControl(FeatherOS::Desktop::Session::ControlOp::Ready, &ready, sizeof(ready)))
+        {
+            puts("compositor: cannot tell desktop it is ready");
+            return 1;
+        }
+    }
     std::vector<SocketTransport::Entry> clients;
     std::vector<pollfd> descriptors;
     while (!m_quit && !m_failed && Terminated == 0)
@@ -1251,6 +1568,7 @@ int Compositor::Run()
         descriptors.push_back({m_mouse, POLLIN, 0});
         descriptors.push_back({m_wake_reader, POLLIN, 0});
         descriptors.push_back({m_transport.ListenerDescriptor(now), POLLIN, 0});
+        descriptors.push_back({m_control, POLLIN, 0});
         for (const SocketTransport::Entry& client : clients)
         {
             const short wanted = m_server.QueuedBytes(client.id) > 0 ? POLLIN | POLLOUT : POLLIN;
@@ -1286,12 +1604,19 @@ int Compositor::Run()
         {
             break;
         }
+        DrainControl();
+        if (m_quit)
+        {
+            break;
+        }
         const int64_t woke = NowMilliseconds();
         m_server.Tick(woke);
+        ReportUngreetedRoleHolders();
         m_desk.Tick(woke);
         Settle();
         if (descriptors[3].revents != 0)
         {
+            ReadHungUpClients(woke, clients, descriptors);
             m_transport.AcceptPending(woke);
         }
         if (!DrainOutput())
@@ -1308,6 +1633,8 @@ int Compositor::Run()
             Settle();
         }
         ReadClients(woke, clients, descriptors);
+        // The user's key can make the shell stuck; `desktop` is told at once, not at the next wake.
+        ReportUngreetedRoleHolders();
         const int64_t after = NowMilliseconds();
         Feed(after);
         if (!m_quit && m_output.Shown() && m_clock.Due(after))
@@ -1324,6 +1651,11 @@ int Compositor::Run()
             m_server.Flush();
             Settle();
         }
+        // What the round changed goes to the shell as the newest state (M42 1.5), after the last
+        // Settle, so that nothing waits for the next wake.
+        m_shell_link.Flush(NowMilliseconds());
+        m_server.Flush();
+        Settle();
         // Flush may have ended clients, whose windows leave damage behind.
         Feed(NowMilliseconds());
     }
@@ -1353,5 +1685,24 @@ int main(int argc, char** argv)
         return 1;
     }
     Compositor compositor(options);
+    if (options.session_fd >= 0)
+    {
+        // First thing, so that nothing the compositor starts can hold the channel's end, and above
+        // the numbers a program's own descriptors tend to take.
+        const int moved = fcntl(options.session_fd, F_DUPFD_CLOEXEC, 16);
+        if (moved < 0)
+        {
+            printf("compositor: --session-fd %d: %s\n", options.session_fd, strerror(errno));
+            return 1;
+        }
+        close(options.session_fd);
+        const int flags = fcntl(moved, F_GETFL);
+        if (flags < 0 || fcntl(moved, F_SETFL, flags | O_NONBLOCK) != 0)
+        {
+            close(moved);
+            return 1;
+        }
+        compositor.AdoptControl(moved);
+    }
     return compositor.Run();
 }

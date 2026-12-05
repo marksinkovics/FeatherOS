@@ -87,7 +87,7 @@ public:
                                            {placement.margin.left, placement.margin.top,
                                             placement.margin.right, placement.margin.bottom}};
         m_size = size;
-        return m_popup.Open(m_owner->m_window, wire, static_cast<uint32_t>(size.width),
+        return m_popup.Open(*m_owner->m_surface, wire, static_cast<uint32_t>(size.width),
                             static_cast<uint32_t>(size.height),
                             kind == PopupKind::Tooltip ? Desktop::PopupKind::Tooltip
                                                        : Desktop::PopupKind::Popup);
@@ -142,22 +142,52 @@ private:
 };
 
 WindowHost::WindowHost(Desktop::Connection& connection)
-    : m_connection(connection), m_configure_pending(false), m_serial(0), m_width(0), m_height(0),
-      m_frame_ready(false), m_committed(false), m_buffer_wanted(false), m_retry_at(0),
-      m_ended(false), m_modifiers(0), m_pointer{0, 0}
+    : m_own_hub(std::make_unique<ConnectionHub>(connection)), m_hub(m_own_hub.get()),
+      m_connection(connection), m_surface(&m_window), m_configure_pending(false), m_serial(0),
+      m_width(0), m_height(0), m_frame_ready(false), m_committed(false), m_buffer_wanted(false),
+      m_retry_at(0), m_ended(false), m_modifiers(0), m_pointer{0, 0}
 {
-    m_connection.SetListener(this);
+    m_hub->Register(this);
+}
+
+WindowHost::WindowHost(ConnectionHub& hub)
+    : m_hub(&hub), m_connection(hub.GetConnection()), m_surface(&m_window),
+      m_configure_pending(false), m_serial(0), m_width(0), m_height(0), m_frame_ready(false),
+      m_committed(false), m_buffer_wanted(false), m_retry_at(0), m_ended(false), m_modifiers(0),
+      m_pointer{0, 0}
+{
+    m_hub->Register(this);
+    if (m_hub->Ended())
+    {
+        NoteEnded();
+    }
 }
 
 WindowHost::~WindowHost()
+{
+    Release();
+    m_hub->Unregister(this);
+}
+
+void WindowHost::Release()
 {
     for (PopupHost* popup : m_popups)
     {
         popup->Orphan();
     }
     m_popups.clear();
-    m_window.Destroy();
-    m_connection.SetListener(nullptr);
+    m_surface->Destroy();
+    m_surface = &m_window;
+}
+
+void WindowHost::SetSurface(Desktop::Window* surface)
+{
+    m_surface = surface;
+}
+
+Desktop::Connection& WindowHost::GetConnection()
+{
+    return m_connection;
 }
 
 bool WindowHost::Open(Size size)
@@ -168,8 +198,13 @@ bool WindowHost::Open(Size size)
     {
         return false;
     }
+    return AwaitConfigure();
+}
+
+bool WindowHost::AwaitConfigure()
+{
     const int64_t give_up = m_connection.NowMilliseconds() + ConfigureTimeoutMs;
-    while (!m_window.Configured())
+    while (!m_surface->Configured())
     {
         const int64_t left = give_up - m_connection.NowMilliseconds();
         if (left <= 0 || m_connection.Dispatch(static_cast<int>(left)) < 0)
@@ -184,7 +219,7 @@ bool WindowHost::Open(Size size)
 
 Size WindowHost::GetSize() const
 {
-    return {static_cast<int32_t>(m_window.Width()), static_cast<int32_t>(m_window.Height())};
+    return {static_cast<int32_t>(m_surface->Width()), static_cast<int32_t>(m_surface->Height())};
 }
 
 void WindowHost::SetFrameObserver(std::function<void(int64_t, int64_t)> observer)
@@ -209,7 +244,7 @@ Graphics::Surface* WindowHost::BeginFrame()
         m_frame_start_us = MicrosecondsNow();
     }
     Graphics::Region stale;
-    Graphics::Surface* surface = m_window.BeginDraw(&stale);
+    Graphics::Surface* surface = m_surface->BeginDraw(&stale);
     if (surface == nullptr)
     {
         m_buffer_wanted = true;
@@ -222,7 +257,7 @@ Graphics::Surface* WindowHost::BeginFrame()
 
 void WindowHost::EndFrame(const Graphics::Region& damage)
 {
-    m_window.EndDraw(damage);
+    m_surface->EndDraw(damage);
     m_committed = true;
     if (m_frame_observer)
     {
@@ -240,10 +275,14 @@ void WindowHost::RequestFrame()
 {
     if (!m_committed)
     {
+        if (!m_frame_ready)
+        {
+            m_frame_order = m_hub->NextOrder();
+        }
         m_frame_ready = true;
         return;
     }
-    m_window.RequestFrame();
+    m_surface->RequestFrame();
 }
 
 uint64_t WindowHost::NowMs()
@@ -253,12 +292,12 @@ uint64_t WindowHost::NowMs()
 
 void WindowHost::SetPointerShape(PointerId shape)
 {
-    m_window.SetPointer(ShapeOf(shape));
+    m_surface->SetPointer(ShapeOf(shape));
 }
 
 void WindowHost::SetTitle(const char* title)
 {
-    m_window.SetTitle(title);
+    m_surface->SetTitle(title);
 }
 
 std::unique_ptr<SurfaceHost> WindowHost::OpenPopup(const PopupPlacement& placement, Size size,
@@ -285,7 +324,7 @@ Size WindowHost::OutputSize() const
 
 Desktop::Window& WindowHost::GetWindow()
 {
-    return m_window;
+    return *m_surface;
 }
 
 bool WindowHost::CurrentTheme(ThemeId* theme, AccentId* accent, bool* reduce_motion) const
@@ -302,18 +341,18 @@ bool WindowHost::CurrentTheme(ThemeId* theme, AccentId* accent, bool* reduce_mot
 
 bool WindowHost::ApplyConfigure()
 {
-    if (!m_window.Configured())
+    if (!m_surface->Configured())
     {
         return false;
     }
     m_configure_pending = false;
     bool resized = false;
     if (m_width != 0 && m_height != 0 &&
-        (m_width != m_window.Width() || m_height != m_window.Height()))
+        (m_width != m_surface->Width() || m_height != m_surface->Height()))
     {
-        resized = m_window.Resize(m_width, m_height);
+        resized = m_surface->Resize(m_width, m_height);
     }
-    m_window.Acknowledge(m_serial);
+    m_surface->Acknowledge(m_serial);
     return resized;
 }
 
@@ -327,7 +366,7 @@ bool WindowHost::Take(HostEvent* event)
     }
     if (!m_events.empty())
     {
-        *event = m_events.front();
+        *event = m_events.front().event;
         m_events.pop_front();
         return true;
     }
@@ -341,6 +380,45 @@ bool WindowHost::Take(HostEvent* event)
     return false;
 }
 
+bool WindowHost::PendingOrder(uint64_t* order) const
+{
+    if (m_configure_pending)
+    {
+        *order = m_configure_order;
+    }
+    else if (!m_events.empty())
+    {
+        *order = m_events.front().order;
+    }
+    else if (m_frame_ready)
+    {
+        *order = m_frame_order;
+    }
+    else
+    {
+        return false;
+    }
+    return true;
+}
+
+bool WindowHost::RetryAt(uint64_t* at) const
+{
+    *at = m_retry_at;
+    return m_buffer_wanted;
+}
+
+void WindowHost::RetryNow()
+{
+    m_buffer_wanted = false;
+    m_frame_ready = true;
+    m_frame_order = m_hub->NextOrder();
+}
+
+void WindowHost::Queue(const HostEvent& event)
+{
+    m_events.push_back({m_hub->NextOrder(), event});
+}
+
 void WindowHost::NoteEnded()
 {
     if (m_ended)
@@ -350,51 +428,22 @@ void WindowHost::NoteEnded()
     m_ended = true;
     HostEvent event;
     event.kind = HostEventKind::Disconnected;
-    m_events.push_back(event);
+    Queue(event);
 }
 
 bool WindowHost::Wait(uint64_t deadline_ms, HostEvent* event)
 {
-    for (;;)
-    {
-        if (Take(event))
-        {
-            return true;
-        }
-        if (m_ended)
-        {
-            return false;
-        }
-        const uint64_t now = NowMs();
-        if (m_buffer_wanted && now >= m_retry_at)
-        {
-            m_buffer_wanted = false;
-            m_frame_ready = true;
-            continue;
-        }
-        const bool due = now >= deadline_ms;
-        int timeout = 0;
-        if (!due)
-        {
-            const uint64_t wake = m_buffer_wanted ? std::min(deadline_ms, m_retry_at) : deadline_ms;
-            timeout = wake == std::numeric_limits<uint64_t>::max()
-                          ? -1
-                          : static_cast<int>(std::min<uint64_t>(wake - now, 1000 * 1000));
-        }
-        if (m_connection.Dispatch(timeout) < 0)
-        {
-            NoteEnded();
-        }
-        if (due)
-        {
-            return Take(event);
-        }
-    }
+    return m_hub->WaitFor(deadline_ms, this, nullptr, event);
 }
 
 bool WindowHost::Mine(const Desktop::Window* window) const
 {
-    return window == &m_window;
+    return window == m_surface;
+}
+
+bool WindowHost::Owns(const Desktop::Window* window) const
+{
+    return Mine(window) || PopupOf(window) != nullptr;
 }
 
 WindowHost::PopupHost* WindowHost::PopupOf(const Desktop::Window* window) const
@@ -440,6 +489,10 @@ void WindowHost::OnConfigure(Desktop::Window* window, uint32_t serial, uint32_t 
 {
     if (Mine(window))
     {
+        if (!m_configure_pending)
+        {
+            m_configure_order = m_hub->NextOrder();
+        }
         m_configure_pending = true;
         m_serial = serial;
         m_width = width;
@@ -453,7 +506,7 @@ void WindowHost::OnCloseRequest(Desktop::Window* window)
     {
         HostEvent event;
         event.kind = HostEventKind::CloseRequested;
-        m_events.push_back(event);
+        Queue(event);
     }
 }
 
@@ -468,13 +521,17 @@ void WindowHost::OnTheme(uint32_t theme, uint32_t accent, uint32_t flags)
     event.theme = static_cast<ThemeId>(theme);
     event.accent = static_cast<AccentId>(accent);
     event.reduce_motion = (flags & Wire::ThemeFlagReduceMotion) != 0;
-    m_events.push_back(event);
+    Queue(event);
 }
 
 void WindowHost::OnFrame(Desktop::Window* window, uint32_t)
 {
     if (Mine(window))
     {
+        if (!m_frame_ready)
+        {
+            m_frame_order = m_hub->NextOrder();
+        }
         m_frame_ready = true;
     }
 }
@@ -483,8 +540,7 @@ void WindowHost::OnRelease(Desktop::Window* window)
 {
     if ((Mine(window) || PopupOf(window) != nullptr) && m_buffer_wanted)
     {
-        m_buffer_wanted = false;
-        m_frame_ready = true;
+        RetryNow();
     }
 }
 
@@ -493,7 +549,7 @@ void WindowHost::OnPointerEnter(Desktop::Window* window, int32_t x, int32_t y)
     if (Point* pointer = PointerOf(window))
     {
         *pointer = {x, y};
-        m_events.push_back(PointerHostEvent(HostEventKind::PointerEnter, window));
+        Queue(PointerHostEvent(HostEventKind::PointerEnter, window));
     }
 }
 
@@ -501,7 +557,7 @@ void WindowHost::OnPointerLeave(Desktop::Window* window)
 {
     if (PointerOf(window) != nullptr)
     {
-        m_events.push_back(PointerHostEvent(HostEventKind::PointerLeave, window));
+        Queue(PointerHostEvent(HostEventKind::PointerLeave, window));
     }
 }
 
@@ -510,7 +566,7 @@ void WindowHost::OnPointerMotion(Desktop::Window* window, int32_t x, int32_t y, 
     if (Point* pointer = PointerOf(window))
     {
         *pointer = {x, y};
-        m_events.push_back(PointerHostEvent(HostEventKind::PointerMove, window));
+        Queue(PointerHostEvent(HostEventKind::PointerMove, window));
     }
 }
 
@@ -538,7 +594,7 @@ void WindowHost::OnPointerButton(Desktop::Window* window, uint32_t button, bool 
         return;
     }
     event.pressed = pressed;
-    m_events.push_back(event);
+    Queue(event);
 }
 
 void WindowHost::OnPointerScroll(Desktop::Window* window, int32_t horizontal, int32_t vertical,
@@ -550,18 +606,25 @@ void WindowHost::OnPointerScroll(Desktop::Window* window, int32_t horizontal, in
         event.scroll_x = horizontal;
         // The wire counts notches up, the toolkit down.
         event.scroll_y = Negated(vertical);
-        m_events.push_back(event);
+        Queue(event);
     }
 }
 
 void WindowHost::OnPopupDone(Desktop::Window* popup)
 {
+    if (Mine(popup))
+    {
+        HostEvent event;
+        event.kind = HostEventKind::LayerDone;
+        Queue(event);
+        return;
+    }
     if (const SurfaceHost* surface = SurfaceOf(popup); surface != nullptr)
     {
         HostEvent event;
         event.kind = HostEventKind::PopupDone;
         event.surface = surface;
-        m_events.push_back(event);
+        Queue(event);
     }
 }
 
@@ -573,7 +636,7 @@ void WindowHost::OnKeyEnter(Desktop::Window* window, uint32_t modifiers)
         HostEvent event;
         event.kind = HostEventKind::KeyFocus;
         event.pressed = true;
-        m_events.push_back(event);
+        Queue(event);
     }
 }
 
@@ -584,7 +647,7 @@ void WindowHost::OnKeyLeave(Desktop::Window* window)
         HostEvent event;
         event.kind = HostEventKind::KeyFocus;
         event.pressed = false;
-        m_events.push_back(event);
+        Queue(event);
     }
 }
 
@@ -612,12 +675,7 @@ void WindowHost::OnKey(Desktop::Window* window, uint32_t code, uint32_t kind, ui
         event.key.action = KeyAction::Release;
         break;
     }
-    m_events.push_back(event);
-}
-
-void WindowHost::OnDisconnected(Desktop::DisconnectReason, uint32_t, const char*)
-{
-    NoteEnded();
+    Queue(event);
 }
 
 } // namespace FeatherOS::UI

@@ -207,3 +207,95 @@ TEST_CASE("O with Super is the overview, also as Control and Alt, and nothing wi
     CHECK(Wm::LookupShortcut(KeyO, Shift, false) == Shortcut::None);
     CHECK(Wm::LookupShortcut(KeyO, 0, false) == Shortcut::None);
 }
+
+TEST_CASE("Super+Shift+Alt+Esc is the compositor's own key, and only that chord", "[wm][shortcuts]")
+{
+    constexpr uint16_t KeyEsc = 1;
+    CHECK(Wm::LookupShortcut(KeyEsc, Super | Shift | Alt, true) == Shortcut::EndShell);
+    CHECK(Wm::LookupShortcut(KeyEsc, Super | Shift | Alt | Caps, true) == Shortcut::EndShell);
+    CHECK(Wm::LookupShortcut(KeyEsc, Super | Shift, true) == Shortcut::None);
+    CHECK(Wm::LookupShortcut(KeyEsc, Super | Alt, true) == Shortcut::None);
+    CHECK(Wm::LookupShortcut(KeyEsc, Super, true) == Shortcut::None);
+    CHECK(Wm::LookupShortcut(KeyEsc, Super | Shift | Alt | Control, true) == Shortcut::None);
+    CHECK(Wm::LookupShortcut(KeyEsc, Shift | Alt, false) == Shortcut::None);
+    CHECK(Wm::LookupShortcut(KeyA, Super | Shift | Alt, true) == Shortcut::None);
+    // With Control and Alt standing for Super the chord needs the real Super: Alt is spent.
+    CHECK(Wm::LookupShortcut(KeyEsc, Control | Alt | Shift, true) == Shortcut::None);
+}
+
+TEST_CASE("the shortcuts that act on a window are the ones a layer's keyboard takes", "[wm][shortcuts]")
+{
+    for (const Shortcut shortcut : {Shortcut::Minimize, Shortcut::Close, Shortcut::SnapLeft,
+                                    Shortcut::SnapRight, Shortcut::SnapUp,
+                                    Shortcut::RestoreOrMinimize, Shortcut::MoveToWorkspace})
+    {
+        CHECK(Wm::ActsOnWindow(shortcut));
+    }
+    for (const Shortcut shortcut :
+         {Shortcut::None, Shortcut::WindowMenu, Shortcut::SwitchWorkspace, Shortcut::Switcher,
+          Shortcut::Overview, Shortcut::Reserved, Shortcut::EndShell})
+    {
+        CHECK_FALSE(Wm::ActsOnWindow(shortcut));
+    }
+}
+
+TEST_CASE("the modifiers a registered shortcut is compared by", "[wm][shortcuts]")
+{
+    CHECK(Wm::ModifiersBesideSuper(Super) == 0);
+    CHECK(Wm::ModifiersBesideSuper(Super | Shift) == Shift);
+    CHECK(Wm::ModifiersBesideSuper(Super | Caps) == 0);
+    CHECK(Wm::ModifiersBesideSuper(Super | Control | Alt) == (Control | Alt));
+    // With no Super bit Control and Alt are what formed it.
+    CHECK(Wm::ModifiersBesideSuper(Control | Alt) == 0);
+    CHECK(Wm::ModifiersBesideSuper(Control | Alt | Shift) == Shift);
+    CHECK(Wm::ModifiersBesideSuper(Control | Alt | Shift | Caps) == Shift);
+    // What LookupShortcut compares is the same number.
+    for (uint32_t modifiers = 0; modifiers < 32; ++modifiers)
+    {
+        CHECK(Wm::LookupShortcut(KeyW, modifiers, true) ==
+              (Wm::ModifiersBesideSuper(modifiers) == 0 ? Shortcut::Close : Shortcut::None));
+    }
+}
+
+TEST_CASE("a key of the table may not be registered, one it only reserves may", "[wm][shortcuts]")
+{
+    constexpr uint16_t KeyQ = 16;
+    constexpr uint16_t KeyH = 35;
+    constexpr uint16_t KeyEsc = 1;
+    // Table.
+    CHECK(Wm::IsTableKey(KeyW, 0));
+    CHECK(Wm::IsTableKey(KeyM, 0));
+    CHECK(Wm::IsTableKey(KeyTab, 0));
+    CHECK(Wm::IsTableKey(KeyTab, Shift));
+    CHECK(Wm::IsTableKey(KeyO, 0));
+    CHECK(Wm::IsTableKey(KeyF5, 0));
+    CHECK(Wm::IsTableKey(KeyUp, 0));
+    CHECK(Wm::IsTableKey(2, 0));
+    CHECK(Wm::IsTableKey(2, Shift));
+    CHECK(Wm::IsTableKey(10, Shift));
+    CHECK(Wm::IsTableKey(KeyEsc, Shift | Alt));
+    // The three that are reserved, and what the shell names beside them.
+    CHECK_FALSE(Wm::IsTableKey(KeySpace, 0));
+    CHECK_FALSE(Wm::IsTableKey(KeySpace, Shift));
+    CHECK_FALSE(Wm::IsTableKey(KeyL, 0));
+    CHECK_FALSE(Wm::IsTableKey(KeyQ, 0));
+    CHECK_FALSE(Wm::IsTableKey(KeyH, 0));
+    CHECK_FALSE(Wm::IsTableKey(KeyEsc, Alt));
+    CHECK_FALSE(Wm::IsTableKey(KeyQ, Control));
+    // Another modifier makes it another key.
+    CHECK_FALSE(Wm::IsTableKey(KeyW, Control));
+    CHECK_FALSE(Wm::IsTableKey(KeyW, Alt));
+    CHECK_FALSE(Wm::IsTableKey(KeyW, Shift));
+    CHECK_FALSE(Wm::IsTableKey(KeyM, Shift | Control));
+    // It is the table's own answer: no key the table names is allowed, none that it does not is not.
+    for (uint32_t code = 1; code <= 0x2FF; ++code)
+    {
+        for (uint32_t modifiers = 0; modifiers < 8; ++modifiers)
+        {
+            const Shortcut found =
+                Wm::LookupShortcut(static_cast<uint16_t>(code), Super | modifiers, true);
+            CHECK(Wm::IsTableKey(static_cast<uint16_t>(code), modifiers) ==
+                  (found != Shortcut::None && found != Shortcut::Reserved));
+        }
+    }
+}

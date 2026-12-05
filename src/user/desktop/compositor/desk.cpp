@@ -198,6 +198,31 @@ void Desk::SetReserved(const Wm::Reserved& reserved)
     m_refresh = true;
 }
 
+Wm::Reserved Desk::Wanted() const
+{
+    Wm::Reserved wanted;
+    wanted.top = std::max(m_reserved.top, m_layer_reserved.top);
+    wanted.right = std::max(m_reserved.right, m_layer_reserved.right);
+    wanted.bottom = std::max(m_reserved.bottom, m_layer_reserved.bottom);
+    wanted.left = std::max(m_reserved.left, m_layer_reserved.left);
+    return wanted;
+}
+
+void Desk::FollowZones()
+{
+    const Wm::Reserved zones = m_server->LayerReserved();
+    if (zones == m_layer_reserved)
+    {
+        return;
+    }
+    m_layer_reserved = zones;
+    EndAnimations();
+    CancelGrab();
+    m_manager.SetOutput(m_manager.GetOutput(), Applied());
+    m_dirty = true;
+    m_refresh = true;
+}
+
 void Desk::SetWorkspaceCount(uint32_t count)
 {
     m_manager.SetWorkspaceCount(count);
@@ -209,6 +234,53 @@ void Desk::SetOutput(int32_t width, int32_t height)
 {
     EndAnimations();
     m_fade.Trim();
+    CancelGrab();
+    CloseMenu();
+    EndSwitcher(false);
+    m_manager.SetOutput({width, height}, Wm::ClampReserved({width, height}, Wanted()));
+    m_server->EndPopups(0);
+    EndShellLayers();
+    m_dirty = true;
+    m_refresh = true;
+}
+
+void Desk::EndShellLayers()
+{
+    m_server->EndLayers(LayerEnd::Dismissable);
+    m_server->ReturnShellFocus();
+}
+
+SurfaceId Desk::KeyboardOwner() const
+{
+    if (const SurfaceId layer = m_server->PopupLayerParent(); layer != 0)
+    {
+        return layer;
+    }
+    if (const SurfaceId layer = m_server->ModalLayer(); layer != 0)
+    {
+        return layer;
+    }
+    if (const SurfaceId layer = m_server->PopoverWithKeyboard(); layer != 0)
+    {
+        return layer;
+    }
+    if (const SurfaceId layer = m_server->ShellFocusLayer(); layer != 0)
+    {
+        return layer;
+    }
+    return m_manager.Focused();
+}
+
+bool Desk::LayerHasKeyboard() const
+{
+    const SurfaceId owner = KeyboardOwner();
+    return owner != 0 && m_server->RoleOf(owner) == Wire::RoleLayer;
+}
+
+// What a change of the area does to a drag or a resize in progress: it ends where the window is
+// (Reachable, no zone applied) and the seat is told once.
+void Desk::CancelGrab()
+{
     if (m_grab.active)
     {
         m_grab = Grab();
@@ -216,19 +288,13 @@ void Desk::SetOutput(int32_t width, int32_t height)
         m_cancel_grab = true;
     }
     CancelOverviewGrab();
-    CloseMenu();
-    EndSwitcher(false);
-    m_manager.SetOutput({width, height}, Wm::ClampReserved({width, height}, m_reserved));
-    m_server->EndPopups(0);
-    m_dirty = true;
-    m_refresh = true;
 }
 
 // A shell cannot take the whole screen: what it asks for is cut so that windows stay reachable
 // (I4), whatever the output's size becomes.
 Wm::Reserved Desk::Applied() const
 {
-    return Wm::ClampReserved(m_manager.GetOutput(), m_reserved);
+    return Wm::ClampReserved(m_manager.GetOutput(), Wanted());
 }
 
 const Wm::Manager& Desk::GetManager() const
@@ -330,6 +396,7 @@ bool Desk::Restore(SurfaceId window)
 
 void Desk::Hidden()
 {
+    EndShellLayers();
     CloseMenu();
     EndSwitcher(false);
     EndOverview(false);
@@ -355,6 +422,7 @@ void Desk::SetMotion(bool reduce_motion, int64_t hold_ms)
     {
         EndAnimations();
     }
+    m_hold_ms = hold_ms;
     m_animator.SetReduceMotion(reduce_motion);
     m_animator.SetHold(hold_ms);
     m_spinner.SetReduceMotion(reduce_motion);
@@ -864,7 +932,7 @@ bool Desk::StartFlight(SurfaceId window, const Wm::Rectangle& from, const Wm::Re
     auto flight = std::make_unique<Flight>();
     flight->window = window;
     flight->veils = veil;
-    flight->node = m_scene->Add(Layer::Effect);
+    flight->node = m_scene->Add(Layer::Flight);
     m_flights.push_back(std::move(flight));
     ShowFlight(window, from);
     return true;
@@ -1146,13 +1214,17 @@ bool Desk::Follow(Entry* entry)
     entry->rectangle = rectangle;
     entry->content_x = content_x;
     entry->content_y = content_y;
-    if (minimizing)
+    if (minimizing && !entry->quiet_minimize)
     {
-        StartFlight(entry->id, flown_from, DockRect(), false);
+        StartFlight(entry->id, flown_from, FlightTarget(entry->id), false);
     }
-    else if (restore_flight && !StartFlight(entry->id, DockRect(), rectangle, true))
+    else if (restore_flight && !StartFlight(entry->id, FlightTarget(entry->id), rectangle, true))
     {
         Unveil(entry);
+    }
+    if (info.minimized)
+    {
+        entry->quiet_minimize = false;
     }
     m_refresh = true;
     return true;
@@ -1218,12 +1290,13 @@ void Desk::Settle(Seat* seat)
     }
     for (int pass = 0; pass < MaxSettlePasses; ++pass)
     {
+        FollowZones();
         while (!m_force_quits.empty())
         {
             // The menu's row was fixed when it opened; the client may have answered since.
             const SurfaceId window = m_force_quits.front();
             m_force_quits.erase(m_force_quits.begin());
-            m_server->ForceQuit(window);
+            m_server->ForceQuitWindow(window);
         }
         m_server->ApplySeatActions(seat);
         while (!m_events.empty())
@@ -1242,11 +1315,21 @@ void Desk::Settle(Seat* seat)
             FollowAll();
             FollowOrder();
         }
+        if (m_server->ModalLayer() != 0)
+        {
+            // A modal layer has the keyboard and every press: no view stays open under it.
+            CloseMenu();
+            CloseSwitcher();
+            CloseOverview();
+        }
         CheckMenu();
         CheckSwitcher();
         CheckGrab();
         CheckOverview();
         FollowPreview();
+        m_server->SetLayerPopupsBlocked(seat->IsGrabbing() || m_grab.active ||
+                                        m_overview_grab.active || m_menu.IsOpen() ||
+                                        m_switcher.IsOpen() || m_overview.IsOpen());
         if (m_menu_dirty)
         {
             m_menu_dirty = false;
@@ -1257,9 +1340,9 @@ void Desk::Settle(Seat* seat)
             m_cancel_grab = false;
             seat->CancelGrab(m_time);
         }
-        if (seat->Focus() != m_manager.Focused())
+        if (seat->Focus() != KeyboardOwner())
         {
-            seat->SetFocus(m_manager.Focused());
+            seat->SetFocus(KeyboardOwner());
         }
         if (m_refresh)
         {
@@ -1268,7 +1351,7 @@ void Desk::Settle(Seat* seat)
         }
         if (m_events.empty() && !m_dirty && !m_menu_dirty && !m_cancel_grab && !m_refresh &&
             m_force_quits.empty() && !m_server->SeatActionsPending() &&
-            seat->Focus() == m_manager.Focused())
+            seat->Focus() == KeyboardOwner())
         {
             break;
         }
@@ -1318,6 +1401,26 @@ void Desk::Describe(SceneFile* file) const
         window.app = entry->app;
         window.title = entry->title;
         file->windows.push_back(std::move(window));
+    }
+    std::vector<Server::LayerInfo> layers;
+    m_server->LayersOf(&layers);
+    file->layers.clear();
+    for (const Server::LayerInfo& layer : layers)
+    {
+        if (file->layers.size() >= SceneFile::MaximumLayers)
+        {
+            break;
+        }
+        SceneLayer described;
+        described.id = layer.surface;
+        described.kind = layer.layer;
+        described.buffer = layer.buffer;
+        described.box = layer.box;
+        described.flags = layer.flags;
+        described.scrim = (layer.flags & Wire::LayerScrim) != 0 ? layer.scrim : 0;
+        described.keyboard = layer.keyboard;
+        described.exclusive = layer.exclusive;
+        file->layers.push_back(described);
     }
     const Wm::Zone preview = PreviewZone();
     file->has_preview = preview != Wm::Zone::None;
@@ -1486,6 +1589,188 @@ void Desk::Handle(const Event& event)
             m_log->PopupMapped(event.surface, event.x, event.y, event.width, event.height);
         }
         break;
+    case Event::Kind::ShellAction:
+        DoShellAction(event);
+        break;
+    case Event::Kind::Look:
+        DoLook(event.look);
+        break;
+    }
+}
+
+void Desk::ShellLooked(const Wire::SetLook& look)
+{
+    Event event{Event::Kind::Look, 0};
+    event.look = look;
+    Queue(event);
+}
+
+// The server checked the look (Wire::ValidSetLook): every number is in range.
+void Desk::DoLook(const Wire::SetLook& look)
+{
+    const auto theme = static_cast<UI::ThemeId>(look.theme);
+    const auto accent = static_cast<UI::AccentId>(look.accent);
+    if (theme != m_theme_id || accent != m_accent_id)
+    {
+        SetTheme(theme, accent);
+    }
+    const Wm::ButtonLayout layout = (look.flags & Wire::LookButtonsRight) != 0
+                                        ? Wm::ButtonLayout::Right
+                                        : Wm::ButtonLayout::Left;
+    if (layout != m_layout)
+    {
+        SetLayout(layout);
+    }
+    if (look.workspace_count != m_manager.WorkspaceCount())
+    {
+        SetWorkspaceCount(look.workspace_count);
+    }
+    const bool reduce = (look.flags & Wire::LookReduceMotion) != 0;
+    if (reduce != m_animator.ReduceMotion())
+    {
+        SetMotion(reduce, m_hold_ms);
+    }
+    m_look = look;
+    m_look_pending = true;
+}
+
+bool Desk::TakeLook(Wire::SetLook* look)
+{
+    if (!m_look_pending)
+    {
+        return false;
+    }
+    m_look_pending = false;
+    *look = m_look;
+    return true;
+}
+
+void Desk::ShellActed(const Wire::ShellAction& action)
+{
+    Event event{Event::Kind::ShellAction, action.window};
+    event.action = action.action;
+    event.app = action.app;
+    event.value = action.value;
+    Queue(event);
+}
+
+bool Desk::ViewOpen() const
+{
+    return m_switcher.IsOpen() || m_overview.IsOpen() || m_menu.IsOpen();
+}
+
+Wm::Rectangle Desk::FlightTarget(SurfaceId window) const
+{
+    Graphics::Rectangle icon;
+    if (m_server->IconRectOf(m_server->ClientOf(window), &icon))
+    {
+        return icon;
+    }
+    return DockRect();
+}
+
+// What the shell asked of the windows. A window or an app that is gone does nothing (the shell's
+// list may be a step behind); while a grab or a view is on only Close acts (M42 1.5).
+void Desk::DoShellAction(const Event& event)
+{
+    const SurfaceId window = event.surface;
+    const bool busy = m_grab.active || m_overview_grab.active || ViewOpen();
+    if (busy && event.action != Wire::ActionClose)
+    {
+        return;
+    }
+    Wm::WindowInfo info;
+    const bool known = Find(window) != nullptr && m_manager.Info(window, &info);
+    switch (event.action)
+    {
+    case Wire::ActionActivate:
+        if (known)
+        {
+            if (info.workspace != m_manager.Workspace())
+            {
+                SetWorkspace(info.workspace);
+            }
+            GoToWindow(window);
+        }
+        break;
+    case Wire::ActionMinimize:
+        if (known && m_manager.Minimize(window))
+        {
+            m_server->EndPopups(window);
+            m_dirty = true;
+            m_refresh = true;
+        }
+        break;
+    case Wire::ActionRestore:
+        if (known)
+        {
+            Restore(window);
+        }
+        break;
+    case Wire::ActionClose:
+        if (known)
+        {
+            CloseWindow(window);
+        }
+        break;
+    case Wire::ActionSnap:
+        if (known)
+        {
+            SnapKey(window, static_cast<Wm::Zone>(event.value));
+        }
+        break;
+    case Wire::ActionMoveToWorkspace:
+        if (known)
+        {
+            MoveToWorkspace(window, event.value);
+        }
+        break;
+    case Wire::ActionSetWorkspace:
+        SetWorkspace(event.value);
+        break;
+    case Wire::ActionSetWorkspaceCount:
+        SetWorkspaceCount(event.value);
+        break;
+    case Wire::ActionShowDesktop:
+        m_manager.ShowDesktop();
+        m_server->EndPopups(0);
+        m_dirty = true;
+        m_refresh = true;
+        break;
+    case Wire::ActionSwitcher:
+        OpenSwitcher(false, false);
+        break;
+    case Wire::ActionOverview:
+        OpenOverview();
+        break;
+    case Wire::ActionWindowMenu:
+        if (known)
+        {
+            OpenMenu(window, false);
+        }
+        break;
+    case Wire::ActionHideApp:
+    {
+        std::vector<SurfaceId> windows;
+        m_server->WindowsOf(event.app, &windows);
+        for (const SurfaceId hidden : windows)
+        {
+            Entry* entry = Find(hidden);
+            if (entry != nullptr && !entry->minimized)
+            {
+                entry->quiet_minimize = true;
+            }
+            if (m_manager.Minimize(hidden))
+            {
+                m_server->EndPopups(hidden);
+                m_dirty = true;
+                m_refresh = true;
+            }
+        }
+        break;
+    }
+    default:
+        break;
     }
 }
 
@@ -1507,7 +1792,14 @@ void Desk::OnMapped(const Event& event)
     entry->title = m_server->TitleOf(id);
     entry->app = m_server->AppIdOf(id);
     const Wm::Size wanted = Wm::FrameSize(entry->buffer, m_manager.GetStyle());
-    if (!m_manager.Open(id, wanted))
+    // With a shell, a window that may not take the focus opens just below the focused one, as one
+    // that maps during a grab or a view does (M42 1.4).
+    const bool was_held = m_manager.Held();
+    const bool takes_focus = m_server->FocusOnMap(id, m_manager.Focused());
+    m_manager.SetHold(was_held || !takes_focus);
+    const bool opened = m_manager.Open(id, wanted);
+    m_manager.SetHold(was_held);
+    if (!opened)
     {
         // More windows than the policy keeps (the protocol's limits make it impossible): the
         // window is left hidden.
@@ -1791,7 +2083,11 @@ SurfaceId Desk::SurfaceAt(int32_t x, int32_t y)
         return 0;
     }
     const SurfaceId top = m_server->SurfaceAt(x, y);
-    if (top != 0 && m_server->RoleOf(top) == Wire::RolePopup)
+    const uint32_t role = top != 0 ? m_server->RoleOf(top) : 0;
+    // A layer above the windows is the shell's bar, dock, popover or notice; the desktop's icons
+    // are below them, and the scene already puts a window over those.
+    if (top != 0 && (role == Wire::RolePopup ||
+                     (role == Wire::RoleLayer && m_server->LayerKindOf(top) != Wire::LayerDesktop)))
     {
         return top;
     }
@@ -1801,7 +2097,7 @@ SurfaceId Desk::SurfaceAt(int32_t x, int32_t y)
     {
         return hit.window;
     }
-    return 0;
+    return role == Wire::RoleLayer ? top : 0;
 }
 
 bool Desk::SurfaceOrigin(SurfaceId surface, int32_t* x, int32_t* y)
@@ -1862,9 +2158,31 @@ void Desk::Key(SurfaceId surface, uint32_t code, KeyKind kind, uint32_t modifier
     m_server->SendKey(surface, code, kind, modifiers, time_ms);
 }
 
+PressResult Desk::ModalPress(int32_t x, int32_t y, SurfaceId modal)
+{
+    const SurfaceId under = SurfaceAt(x, y);
+    const bool inside = under == modal || (under != 0 && m_server->PopupOwnerOf(under) == modal);
+    if (!inside)
+    {
+        // Swallowed; a dismissable one (Quill) also ends.
+        m_server->EndTooltips();
+        m_server->EndLayers(LayerEnd::Modals);
+        return {PressAction::Swallow, false, 0};
+    }
+    if (m_server->DismissPopups(under))
+    {
+        return {PressAction::Swallow, false, 0};
+    }
+    return {PressAction::Deliver, false, 0};
+}
+
 PressResult Desk::Press(int32_t x, int32_t y, uint32_t button, uint32_t, uint32_t time_ms)
 {
     m_time = time_ms;
+    if (const SurfaceId modal = m_server->ModalLayer(); modal != 0)
+    {
+        return ModalPress(x, y, modal);
+    }
     if (m_switcher.IsOpen())
     {
         // A press on an item chooses it, one outside cancels, and none goes to a client.
@@ -1903,14 +2221,30 @@ PressResult Desk::Press(int32_t x, int32_t y, uint32_t button, uint32_t, uint32_
     const Click previous = m_click;
     m_click = Click();
     const SurfaceId under = SurfaceAt(x, y);
+    // A press elsewhere than on the layer that was given the keyboard, or on its popup, returns it.
+    if (const SurfaceId held = m_server->ShellFocusLayer();
+        held != 0 && under != held && !(under != 0 && m_server->PopupOwnerOf(under) == held))
+    {
+        m_server->ReturnShellFocus();
+    }
     if (m_server->DismissPopups(under))
     {
         return {PressAction::Swallow, false, 0};
     }
+    // The shell's own surfaces take a press without moving the windows' focus (1.3).
+    if (under != 0 && m_server->RoleOf(under) == Wire::RoleLayer)
+    {
+        return {PressAction::Deliver, false, 0};
+    }
     SurfaceId window = 0;
     if (under != 0 && m_server->RoleOf(under) == Wire::RolePopup)
     {
-        window = m_server->ParentOf(under);
+        window = m_server->PopupOwnerOf(under);
+        // A popup of a layer is the shell's own, whatever the windows' focus is.
+        if (m_server->RoleOf(window) == Wire::RoleLayer)
+        {
+            return {PressAction::Deliver, false, 0};
+        }
     }
     else
     {
@@ -2432,11 +2766,40 @@ void Desk::Hover(int32_t x, int32_t y)
 bool Desk::TakeKey(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t time_ms)
 {
     m_time = time_ms;
+    const Wm::Shortcut shortcut = Wm::LookupShortcut(code, modifiers, m_super_held);
+    // The compositor's own key, whatever is open: it makes `desktop` end a shell that still
+    // answers.
+    if (shortcut == Wm::Shortcut::EndShell)
+    {
+        m_server->EndTooltips();
+        if (kind == KeyKind::Press)
+        {
+            m_server->ReportShellStuck();
+        }
+        return true;
+    }
+    uint32_t shortcut_id = 0;
+    uint32_t shortcut_flags = 0;
+    if (m_super_held && m_server->MatchShortcut(code, Wm::ModifiersBesideSuper(modifiers),
+                                                &shortcut_id, &shortcut_flags))
+    {
+        return TakeRegistered(shortcut_id, shortcut_flags, kind, time_ms);
+    }
+    // A dialog takes and ignores the whole table; its other keys go to it, as the keyboard owner.
+    if (const SurfaceId modal = m_server->ModalLayer();
+        modal != 0 && (m_server->LayerFlagsOf(modal) & Wire::LayerDismissable) == 0)
+    {
+        if (shortcut == Wm::Shortcut::None)
+        {
+            return false;
+        }
+        m_server->EndTooltips();
+        return true;
+    }
     if (m_switcher.IsOpen())
     {
         return SwitcherKey(code, kind, modifiers);
     }
-    const Wm::Shortcut shortcut = Wm::LookupShortcut(code, modifiers, m_super_held);
     if (shortcut == Wm::Shortcut::None && m_overview.IsOpen())
     {
         return OverviewKey(code, kind, modifiers);
@@ -2458,6 +2821,17 @@ bool Desk::TakeKey(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t tim
     m_server->EndTooltips();
     // Repeats and releases are taken and do nothing; so is every key of the table during a grab.
     if (kind != KeyKind::Press || m_grab.active)
+    {
+        return true;
+    }
+    // Tab, Grave, O, F5 and the digits open or change a view: what a press on the shell's popovers
+    // and Quill would end by itself ends first, and then the key acts.
+    if (shortcut == Wm::Shortcut::Overview || shortcut == Wm::Shortcut::Switcher ||
+        shortcut == Wm::Shortcut::WindowMenu || shortcut == Wm::Shortcut::SwitchWorkspace)
+    {
+        EndShellLayers();
+    }
+    else if (Wm::ActsOnWindow(shortcut) && LayerHasKeyboard())
     {
         return true;
     }
@@ -2535,6 +2909,28 @@ bool Desk::TakeKey(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t tim
     return true;
 }
 
+// A key the shell registered is taken as a key of the table is: the press goes to the shell once,
+// the repeats and the release go nowhere. Nothing is sent during a grab, in a view, or under a
+// dialog the registration did not name (M42 1.4, 4).
+bool Desk::TakeRegistered(uint32_t id, uint32_t flags, KeyKind kind, uint32_t time_ms)
+{
+    m_server->EndTooltips();
+    if (kind != KeyKind::Press || m_grab.active || m_overview_grab.active || m_switcher.IsOpen() ||
+        m_overview.IsOpen())
+    {
+        return true;
+    }
+    if (const SurfaceId modal = m_server->ModalLayer();
+        modal != 0 && (m_server->LayerFlagsOf(modal) & Wire::LayerDismissable) == 0 &&
+        (flags & Wire::ShortcutInDialog) == 0)
+    {
+        return true;
+    }
+    CloseMenu();
+    m_server->SendShortcut(id, time_ms);
+    return true;
+}
+
 // The window menu
 
 bool Desk::InMenu(int32_t x, int32_t y) const
@@ -2554,6 +2950,7 @@ void Desk::OpenMenu(SurfaceId window, bool keyboard)
     CloseMenu();
     // A menu over a popup would hide part of it; popups end when the menu opens (design 1.4).
     m_server->EndPopups(0);
+    EndShellLayers();
     Wm::MenuContext context;
     context.zone = info.zone;
     context.workspace = info.workspace;
@@ -2806,6 +3203,7 @@ bool Desk::OpenSwitcher(bool back, bool held)
     }
     // A switcher over a popup would hide part of it; popups end when it opens (design 1.4).
     m_server->EndPopups(0);
+    EndShellLayers();
     m_switcher_shown = true;
     m_switcher_sync = true;
     m_switcher_fade_in = true;
@@ -3151,6 +3549,7 @@ bool Desk::OpenOverview()
     EndSwitcher(false);
     // An overview over a popup would hide part of it; popups end when it opens (design 1.4).
     m_server->EndPopups(0);
+    EndShellLayers();
     m_overview.Open();
     m_overview_shown = true;
     m_overview_fade_in = true;

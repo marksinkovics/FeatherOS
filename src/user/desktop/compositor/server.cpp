@@ -1,7 +1,10 @@
 #include "user/desktop/compositor/server.h"
 
 #include "user/desktop/wire/encoder.h"
+#include "user/desktop/wm/shortcuts.h"
 #include "user/graphics/region.h"
+
+#include <string.h>
 
 #include <algorithm>
 #include <utility>
@@ -45,6 +48,104 @@ int32_t ClampPosition(int64_t value)
 {
     const int64_t limit = Graphics::Region::Limit;
     return static_cast<int32_t>(std::clamp<int64_t>(value, -limit, limit));
+}
+
+// The role a request needs, 0 for none: the shell's requests. An app's menus, notifications, flags
+// and replies need none. A bit no process can hold stands for "nobody yet": the settings relay is
+// M44 C1's and the accessibility one (requests 56 to 66) M42b's, so those answer NotPermitted to
+// everybody.
+constexpr uint32_t RoleNobody = 0x80000000U;
+
+uint32_t RoleNeeded(Opcode opcode)
+{
+    switch (opcode)
+    {
+    case Opcode::SetLayer:
+    case Opcode::ShellFocus:
+    case Opcode::RegisterShortcut:
+    case Opcode::ShellAttach:
+    case Opcode::ShellAction:
+    case Opcode::SetIconRect:
+    case Opcode::SetLook:
+    case Opcode::AppMenuChoose:
+        return Session::RoleShell;
+    case Opcode::SettingSet:
+    case Opcode::SettingValue:
+    case Opcode::AccessAttach:
+    case Opcode::AccessQuery:
+    case Opcode::AccessAction:
+    case Opcode::AccessHighlight:
+    case Opcode::AccessNode:
+    case Opcode::AccessChildren:
+    case Opcode::AccessString:
+    case Opcode::AccessRange:
+    case Opcode::AccessDone:
+    case Opcode::AccessEvent:
+    case Opcode::AccessAnnounce:
+        return RoleNobody;
+    default:
+        return 0;
+    }
+}
+
+// "Its first window may take the focus" lasts this long after the grant, and a window the shell
+// asked for or activated may take it this long after (M42 1.4).
+constexpr int64_t FirstWindowFocusMs = 60000;
+constexpr int64_t AskedFocusMs = 10000;
+
+struct Limits
+{
+    uint32_t surfaces;
+    uint32_t buffers;
+    uint32_t mapped_bytes;
+};
+
+// The Shell role's limits are larger (1.3); the other clients' are M39's.
+Limits LimitsFor(bool shell)
+{
+    if (shell)
+    {
+        return {Wire::MaxShellSurfaces, Wire::MaxShellBuffers, Wire::MaxShellMappedBytes};
+    }
+    return {Wire::MaxSurfacesPerClient, Wire::MaxBuffersPerClient, Wire::MaxMappedBytesPerClient};
+}
+
+Layer SceneLayerOf(uint32_t kind)
+{
+    switch (kind)
+    {
+    case Wire::LayerDesktop:
+        return Layer::Desktop;
+    case Wire::LayerDock:
+        return Layer::Dock;
+    case Wire::LayerBar:
+        return Layer::Bar;
+    case Wire::LayerPopover:
+        return Layer::Overlay;
+    case Wire::LayerNotice:
+        return Layer::Notice;
+    default:
+        return Layer::Modal;
+    }
+}
+
+LayerRules RulesOf(const Wire::SetLayer& layer)
+{
+    return LayerRules{layer.edges,
+                      {layer.margin[0], layer.margin[1], layer.margin[2], layer.margin[3]},
+                      {layer.inset[0], layer.inset[1], layer.inset[2], layer.inset[3]}};
+}
+
+void AddZones(Wm::Reserved* total, const Sides& sides)
+{
+    total->left =
+        static_cast<int32_t>(std::min<int64_t>(int64_t{total->left} + sides.left, INT32_MAX));
+    total->top =
+        static_cast<int32_t>(std::min<int64_t>(int64_t{total->top} + sides.top, INT32_MAX));
+    total->right =
+        static_cast<int32_t>(std::min<int64_t>(int64_t{total->right} + sides.right, INT32_MAX));
+    total->bottom =
+        static_cast<int32_t>(std::min<int64_t>(int64_t{total->bottom} + sides.bottom, INT32_MAX));
 }
 
 } // namespace
@@ -109,6 +210,17 @@ Server::~Server()
 
 // Lookups
 
+bool Server::IsPopup(const Surf* surf)
+{
+    return surf->role == Wire::RolePopup || surf->role == Wire::RoleTooltip;
+}
+
+// A window, or a layer that the policy gave the keyboard to.
+bool Server::TakesKeys(const Surf* surf)
+{
+    return surf->role == Wire::RoleWindow || surf->role == Wire::RoleLayer;
+}
+
 Server::Client* Server::FindClient(ClientId id) const
 {
     const auto found = m_clients.find(id);
@@ -147,18 +259,32 @@ Server::Buffer* Server::FindBuffer(Client& client, uint32_t number) const
 
 // Clients
 
-bool Server::Accept(ClientId client, int64_t now)
+bool Server::Accept(ClientId client, int64_t process, int64_t now)
 {
     AdvanceTo(now);
     if (client == 0 || FindClient(client) != nullptr)
     {
         return false;
     }
-    if (m_shutdown || m_clients.size() >= Wire::MaxClients)
+    const uint64_t peer = process > 0 ? static_cast<uint64_t>(process) : 0;
+    // Only the shell and a reader may take the places kept for roles: settings apps are as many as
+    // the registry has and are ordinary programs for this.
+    const bool holds_role =
+        peer != 0 && (m_roles.Of(peer) & (Session::RoleShell | Session::RoleAssistive)) != 0;
+    const size_t room = holds_role ? Wire::MaxClients : Wire::MaxClients - m_kept_for_roles;
+    size_t of_process = 0;
+    for (const auto& entry : m_clients)
+    {
+        of_process += peer != 0 && entry.second->process == peer ? 1 : 0;
+    }
+    const bool process_full = peer != 0 && of_process >= m_per_process;
+    if (m_shutdown || m_clients.size() >= room || process_full)
     {
         Wire::Error body = {};
         body.code = static_cast<uint32_t>(ErrorCode::TooManyClients);
-        Wire::CopyString(body.text, Wire::ErrorTextLength, "too many clients");
+        Wire::CopyString(body.text, Wire::ErrorTextLength,
+                         process_full ? "too many connections of this program"
+                                      : "too many clients");
         uint8_t message[Wire::MaxMessageSize];
         const size_t size = Wire::Encode(0, body, message, sizeof(message));
         if (size != 0)
@@ -172,8 +298,94 @@ bool Server::Accept(ClientId client, int64_t now)
     auto created = std::make_unique<Client>(client, m_transport);
     created->connected_at = m_now;
     created->last_answer = m_now;
+    created->process = peer;
     m_clients[client] = std::move(created);
     return true;
+}
+
+void Server::SetClientLimits(uint32_t kept_for_roles, uint32_t per_process)
+{
+    m_kept_for_roles = kept_for_roles;
+    m_per_process = per_process;
+}
+
+bool Server::GrantRole(const Session::Grant& grant, int64_t now)
+{
+    const bool granted = m_roles.Grant(grant);
+    if (granted)
+    {
+        m_grant_times.push_back(
+            {Session::ProcessOf(grant.process_low, grant.process_high), now >= 0 ? now : m_now});
+        EndStaleLayers();
+    }
+    if (granted && (grant.roles & (Session::RoleShell | Session::RoleAssistive)) != 0)
+    {
+        const int64_t at = now >= 0 ? now : m_now;
+        m_role_watch.push_back(
+            {Session::ProcessOf(grant.process_low, grant.process_high), at + RoleGreetingMs});
+    }
+    return granted;
+}
+
+void Server::RevokeRole(uint64_t process)
+{
+    m_roles.Revoke(process);
+    m_grant_times.erase(std::remove_if(m_grant_times.begin(), m_grant_times.end(),
+                                       [process](const GrantTime& entry)
+                                       { return entry.process == process; }),
+                        m_grant_times.end());
+    EndStaleLayers();
+    m_role_watch.erase(std::remove_if(m_role_watch.begin(), m_role_watch.end(),
+                                      [process](const RoleWatch& watch)
+                                      { return watch.process == process; }),
+                       m_role_watch.end());
+}
+
+void Server::TakeUngreetedRoleHolders(std::vector<uint64_t>* processes)
+{
+    processes->swap(m_ungreeted);
+    m_ungreeted.clear();
+}
+
+void Server::TakeStuckRoleHolders(std::vector<uint64_t>* processes)
+{
+    processes->swap(m_stuck);
+    m_stuck.clear();
+}
+
+void Server::ReportShellStuck()
+{
+    for (const auto& entry : m_clients)
+    {
+        Client* client = entry.second.get();
+        if (client->greeted && !client->stuck_reported &&
+            m_roles.Holds(client->process, Session::RoleShell) &&
+            std::find(m_stuck.begin(), m_stuck.end(), static_cast<uint64_t>(client->process)) ==
+                m_stuck.end())
+        {
+            client->stuck_reported = true;
+            m_stuck.push_back(static_cast<uint64_t>(client->process));
+        }
+    }
+}
+
+uint32_t Server::RolesOf(ClientId client) const
+{
+    const Client* found = FindClient(client);
+    return found == nullptr ? 0 : m_roles.Of(found->process);
+}
+
+void Server::EndClients()
+{
+    m_ending = true;
+    for (const auto& entry : m_clients)
+    {
+        Client* client = entry.second.get();
+        if (client->greeted && !client->doomed)
+        {
+            QueueBare(client, Opcode::QuitRequested, 0);
+        }
+    }
 }
 
 void Server::ClientGone(ClientId client)
@@ -191,6 +403,17 @@ void Server::ClientGone(ClientId client)
 void Server::Teardown(Client* client)
 {
     client->tearing = true;
+    if (client->shell_attached)
+    {
+        client->shell_attached = false;
+        DropIconRects();
+    }
+    // The shell's end leaves its zones for a while, so that windows stay where they are while it
+    // is started again (I9).
+    if (!m_shutdown)
+    {
+        KeepZones(ZonesOf(client));
+    }
     while (!client->surfaces.empty())
     {
         DestroySurf(client->surfaces.back().get());
@@ -272,7 +495,7 @@ void Server::Shutdown()
             {
                 QueueBare(client, Opcode::Close, surf->number);
             }
-            else if (surf->placed)
+            else if (IsPopup(surf.get()) && surf->placed)
             {
                 EndPopup(surf.get());
             }
@@ -410,7 +633,7 @@ void Server::FlushConfigure(Client* client)
         {
             return;
         }
-        if (!surf->configure_wanted || surf->role != Wire::RoleWindow)
+        if (!surf->configure_wanted || !HasConfigure(surf.get()))
         {
             continue;
         }
@@ -432,7 +655,7 @@ bool Server::ConfigureWaiting() const
         }
         for (const auto& surf : client->surfaces)
         {
-            if (surf->configure_wanted && surf->role == Wire::RoleWindow)
+            if (surf->configure_wanted && HasConfigure(surf.get()))
             {
                 return true;
             }
@@ -481,11 +704,12 @@ void Server::SendGreeting(Client* client)
 {
     Wire::Welcome welcome = {};
     welcome.version = Wire::Version;
-    welcome.max_surfaces = Wire::MaxSurfacesPerClient;
-    welcome.max_buffers = Wire::MaxBuffersPerClient;
+    const Limits limits = LimitsFor(m_roles.Holds(client->process, Session::RoleShell));
+    welcome.max_surfaces = limits.surfaces;
+    welcome.max_buffers = limits.buffers;
     welcome.max_buffer_side = Wire::MaxBufferSide;
     welcome.max_buffer_pixels = Wire::MaxBufferPixels;
-    welcome.max_mapped_bytes = Wire::MaxMappedBytesPerClient;
+    welcome.max_mapped_bytes = limits.mapped_bytes;
     welcome.max_damage = Wire::MaxPendingDamage;
     Queue(client, 0, welcome);
     Wire::Output output = {};
@@ -509,6 +733,7 @@ void Server::SetOutput(int32_t width, int32_t height)
     if (changed)
     {
         EndPopups(0);
+        FollowLayers();
     }
     Wire::Output output = {};
     output.width = static_cast<uint32_t>(m_output_width);
@@ -548,9 +773,55 @@ void Server::AdvanceTo(int64_t now)
     m_now = std::max(m_now, now);
 }
 
+bool Server::HoldsWatchedRole(const Client* client) const
+{
+    return (m_roles.Of(client->process) & (Session::RoleShell | Session::RoleAssistive)) != 0;
+}
+
+// Whether a ping of a client that holds the Shell or the Assistive role is out and Stuck is not
+// reported yet: the loop is asked to wake every LoopWatchStep meanwhile.
+bool Server::WatchedPingOutstanding() const
+{
+    for (const auto& entry : m_clients)
+    {
+        const Client* client = entry.second.get();
+        if (client->greeted && client->ping_outstanding && !client->stuck_reported &&
+            HoldsWatchedRole(client))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void Server::Tick(int64_t now)
 {
+    const int64_t watched = m_watch_due;
     AdvanceTo(now);
+    const bool late = watched >= 0 && m_now - watched > LoopLateAfter;
+    if (m_grace_active && m_now >= m_grace_until)
+    {
+        m_grace_active = false;
+    }
+    for (size_t index = 0; index < m_role_watch.size();)
+    {
+        if (m_now < m_role_watch[index].due)
+        {
+            ++index;
+            continue;
+        }
+        const uint64_t process = m_role_watch[index].process;
+        bool greeted = false;
+        for (const auto& entry : m_clients)
+        {
+            greeted = greeted || (entry.second->process == process && entry.second->greeted);
+        }
+        if (!greeted)
+        {
+            m_ungreeted.push_back(process);
+        }
+        m_role_watch.erase(m_role_watch.begin() + static_cast<std::ptrdiff_t>(index));
+    }
     std::vector<ClientId> silent;
     for (const auto& entry : m_clients)
     {
@@ -563,16 +834,37 @@ void Server::Tick(int64_t now)
             }
             continue;
         }
+        const bool watched_role = HoldsWatchedRole(client);
         if (client->ping_outstanding)
         {
+            if (late && watched_role)
+            {
+                client->ping_sent = m_now;
+            }
             if (m_now - client->ping_sent >= UnresponsiveAfter && !client->unresponsive)
             {
                 client->unresponsive = true;
                 EndPopupsOf(client);
+                if (watched_role)
+                {
+                    EndLayers(LayerEnd::Unresponsive);
+                    ++client->ping_serial;
+                    ++client->pings_unanswered;
+                    Wire::Ping ping = {};
+                    ping.serial = client->ping_serial;
+                    Queue(client, 0, ping);
+                }
+            }
+            if (watched_role && client->unresponsive && !client->stuck_reported &&
+                client->pings_unanswered >= 2 && m_now - client->ping_sent >= StuckAfter)
+            {
+                client->stuck_reported = true;
+                m_stuck.push_back(static_cast<uint64_t>(client->process));
             }
             continue;
         }
-        bool has_window = false;
+        // A window, a role or the app flags (M42 1.3): an app without a window can hang too.
+        bool has_window = watched_role || client->app_flags != 0;
         for (const auto& surf : client->surfaces)
         {
             has_window = has_window || surf->mapped;
@@ -580,6 +872,7 @@ void Server::Tick(int64_t now)
         if (has_window && m_now - client->last_answer >= PingInterval)
         {
             ++client->ping_serial;
+            client->pings_unanswered = 1;
             client->ping_outstanding = true;
             client->ping_sent = m_now;
             Wire::Ping ping = {};
@@ -587,6 +880,7 @@ void Server::Tick(int64_t now)
             Queue(client, 0, ping);
         }
     }
+    m_watch_due = WatchedPingOutstanding() ? m_now + LoopWatchStep : -1;
     for (const ClientId id : silent)
     {
         Terminate(FindClient(id), true, ErrorCode::BadMessage, "no hello");
@@ -596,7 +890,18 @@ void Server::Tick(int64_t now)
 
 int64_t Server::NextDeadline() const
 {
-    int64_t next = -1;
+    int64_t next = m_grace_active ? m_grace_until : -1;
+    if (m_watch_due >= 0 && WatchedPingOutstanding())
+    {
+        next = next < 0 || m_watch_due < next ? m_watch_due : next;
+    }
+    for (const RoleWatch& watch : m_role_watch)
+    {
+        if (next < 0 || watch.due < next)
+        {
+            next = watch.due;
+        }
+    }
     for (const auto& entry : m_clients)
     {
         const Client* client = entry.second.get();
@@ -609,7 +914,7 @@ int64_t Server::NextDeadline() const
             }
             continue;
         }
-        bool has_window = false;
+        bool has_window = HoldsWatchedRole(client) || client->app_flags != 0;
         for (const auto& surf : client->surfaces)
         {
             has_window = has_window || surf->mapped;
@@ -624,6 +929,10 @@ int64_t Server::NextDeadline() const
             if (!client->unresponsive)
             {
                 due = client->ping_sent + UnresponsiveAfter;
+            }
+            else if (HoldsWatchedRole(client) && !client->stuck_reported)
+            {
+                due = client->ping_sent + StuckAfter;
             }
         }
         else
@@ -838,6 +1147,15 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
     {
         return Failure(ErrorCode::BadDescriptor, "descriptor with a message that takes none");
     }
+    if (const uint32_t needed = RoleNeeded(message.opcode); needed != 0)
+    {
+        // Asked of the table at every request, by the process the kernel named at accept (I1).
+        if ((m_roles.Of(client->process) & needed) == 0 ||
+            (needed == Session::RoleShell && client->superseded))
+        {
+            return Failure(ErrorCode::NotPermitted, "needs a role");
+        }
+    }
     const Wire::Body& body = message.body;
     switch (message.opcode)
     {
@@ -851,6 +1169,35 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
         return OnDestroyBuffer(client, message.object);
     case Opcode::Pong:
         return OnPong(client, body.pong.serial);
+    case Opcode::ShellAttach:
+        return OnShellAttach(client, body.shell_attach);
+    case Opcode::ShellAction:
+        return OnShellAction(client, body.shell_action);
+    case Opcode::SetIconRect:
+        return OnSetIconRect(client, body.set_icon_rect);
+    case Opcode::SetAppFlags:
+        if (!Wire::ValidSetAppFlags(body.set_app_flags))
+        {
+            return Failure(ErrorCode::BadMessage, "bad app flags");
+        }
+        client->app_flags = body.set_app_flags.flags;
+        return Fault();
+    case Opcode::MenuBegin:
+        return OnMenuBegin(client, body.menu_begin);
+    case Opcode::MenuItem:
+        return OnMenuItem(client, body.menu_item);
+    case Opcode::MenuEnd:
+        return OnMenuEnd(client, body.menu_end);
+    case Opcode::MenuState:
+        return OnMenuState(client, body.menu_state);
+    case Opcode::AppMenuChoose:
+        return OnAppMenuChoose(client, body.app_menu_choose);
+    case Opcode::Notify:
+        return OnNotify(client, body.notify);
+    case Opcode::RegisterShortcut:
+        return OnRegisterShortcut(client, body.register_shortcut);
+    case Opcode::SetLook:
+        return OnSetLook(client, body.set_look);
     default:
         break;
     }
@@ -872,6 +1219,10 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
         return Fault();
     case Opcode::PlacePopup:
         return OnPlacePopup(client, surf, body.place_popup);
+    case Opcode::SetLayer:
+        return OnSetLayer(surf, body.set_layer);
+    case Opcode::ShellFocus:
+        return OnShellFocus(surf, body.shell_focus);
     case Opcode::SetTitle:
         if (surf->role != Wire::RoleWindow)
         {
@@ -948,6 +1299,10 @@ Server::Fault Server::OnHello(Client* client, const Wire::Hello& hello)
     client->greeted = true;
     client->last_answer = m_now;
     SendGreeting(client);
+    if (m_ending)
+    {
+        QueueBare(client, Opcode::QuitRequested, 0);
+    }
     return Fault();
 }
 
@@ -958,11 +1313,19 @@ Server::Fault Server::OnCreateSurface(Client* client, uint32_t number,
     {
         return Failure(ErrorCode::BadMessage, "bad role");
     }
+    if (request.role == Wire::RoleLayer)
+    {
+        if ((m_roles.Of(client->process) & Session::RoleShell) == 0 || client->superseded)
+        {
+            return Failure(ErrorCode::NotPermitted, "layer without the shell role");
+        }
+    }
     if (FindSurf(*client, number) != nullptr)
     {
         return Failure(ErrorCode::BadObject, "surface number in use");
     }
-    if (client->surfaces.size() >= Wire::MaxSurfacesPerClient)
+    if (client->surfaces.size() >=
+        LimitsFor(m_roles.Holds(client->process, Session::RoleShell)).surfaces)
     {
         return Failure(ErrorCode::LimitExceeded, "too many surfaces");
     }
@@ -1014,9 +1377,22 @@ Server::Fault Server::OnCreateBuffer(Client* client, uint32_t number,
     {
         return Failure(ErrorCode::BadObject, "buffer number in use");
     }
-    if (client->buffers.size() >= Wire::MaxBuffersPerClient ||
-        m_total_buffers >= Wire::MaxBuffersInAll ||
-        client->mapped_bytes + bytes > Wire::MaxMappedBytesPerClient)
+    const bool shell = m_roles.Holds(client->process, Session::RoleShell);
+    const Limits limits = LimitsFor(shell);
+    // The shell's buffers are kept room for: the others share what is left of the 160.
+    size_t shell_buffers = 0;
+    for (const auto& entry : m_clients)
+    {
+        if (m_roles.Holds(entry.second->process, Session::RoleShell))
+        {
+            shell_buffers += entry.second->buffers.size();
+        }
+    }
+    const size_t others = m_total_buffers - shell_buffers;
+    if (client->buffers.size() >= limits.buffers ||
+        (shell ? m_total_buffers >= Wire::MaxBuffersInAll
+               : others >= Wire::MaxBuffersInAll - Wire::MaxShellBuffers) ||
+        client->mapped_bytes + bytes > limits.mapped_bytes)
     {
         return Failure(ErrorCode::LimitExceeded, "buffer limit");
     }
@@ -1121,10 +1497,19 @@ Server::Fault Server::OnCommit(Surf* surf, uint32_t serial)
     {
         return Failure(ErrorCode::BadMessage, "serial never sent");
     }
-    if (surf->role != Wire::RoleWindow && !surf->placed && surf->attach_pending &&
-        surf->pending != nullptr)
+    if (IsPopup(surf) && !surf->placed && surf->attach_pending && surf->pending != nullptr)
     {
         return Failure(ErrorCode::BadMessage, "popup not placed");
+    }
+    // Asked at every commit, as the role of any request is (I1): a shell that lost it has no layer.
+    if (surf->role == Wire::RoleLayer && !IsShell(surf->client))
+    {
+        return Failure(ErrorCode::NotPermitted, "layer without the shell role");
+    }
+    if (surf->role == Wire::RoleLayer && !surf->layer_set && !surf->layer_next_set &&
+        surf->attach_pending && surf->pending != nullptr)
+    {
+        return Failure(ErrorCode::BadMessage, "layer not placed");
     }
     ApplyCommit(surf, serial);
     return Fault();
@@ -1136,10 +1521,13 @@ Server::Fault Server::OnPong(Client* client, uint32_t serial)
     {
         return Failure(ErrorCode::BadMessage, "pong for a ping never sent");
     }
-    if (client->ping_outstanding && serial == client->ping_serial)
+    // An answer to any ping since the last one answered clears all of them.
+    if (client->ping_outstanding && serial + client->pings_unanswered > client->ping_serial)
     {
         client->ping_outstanding = false;
         client->unresponsive = false;
+        client->pings_unanswered = 0;
+        client->stuck_reported = false;
         client->last_answer = m_now;
     }
     return Fault();
@@ -1167,7 +1555,12 @@ void Server::ClearPending(Surf* surf, bool release)
 void Server::ApplyCommit(Surf* surf, uint32_t serial)
 {
     Client* client = surf->client;
-    if (surf->role != Wire::RoleWindow && !ApplyPopupBuffer(surf))
+    if (surf->role == Wire::RoleLayer)
+    {
+        ApplyLayerCommit(surf);
+        return;
+    }
+    if (IsPopup(surf) && !ApplyPopupBuffer(surf))
     {
         return;
     }
@@ -1322,9 +1715,17 @@ void Server::DestroySurf(Surf* surf)
     {
         m_focused = 0;
     }
+    if (m_shell_focus == surf->id)
+    {
+        m_shell_focus = 0;
+    }
     if (surf->mapped && surf->role == Wire::RoleWindow && m_observer != nullptr)
     {
         m_observer->WindowUnmapping(surf->id);
+    }
+    if (surf->role == Wire::RoleLayer)
+    {
+        DropLayerNodes(surf);
     }
     m_scene->SetSource(surf->node, nullptr);
     m_scene->Remove(surf->node);
@@ -1399,7 +1800,7 @@ void Server::FreeBuffer(Client* client, Buffer* buffer)
 
 Server::Fault Server::OnPlacePopup(Client* client, Surf* surf, const Wire::PlacePopup& request)
 {
-    if (surf->role == Wire::RoleWindow)
+    if (!IsPopup(surf))
     {
         return Failure(ErrorCode::BadMessage, "place popup on a window");
     }
@@ -1447,12 +1848,16 @@ bool Server::OpenPopup(Surf* surf)
 {
     const Surf* parent = FindById(surf->parent);
     const Surf* window = parent;
-    if (parent != nullptr && parent->role != Wire::RoleWindow)
+    if (parent != nullptr && IsPopup(parent))
     {
         window = FindById(parent->parent);
     }
-    if (parent == nullptr || !parent->mapped || parent->ended || window == nullptr ||
-        m_focused != window->id || surf->client->unresponsive ||
+    // A layer's popup needs no focus of the parent; the keyboard follows the popup (M42 1.4).
+    const bool allowed =
+        window != nullptr && (window->role == Wire::RoleLayer ? LayerParentAllowsPopup(surf, window)
+                                                              : m_focused == window->id);
+    if (parent == nullptr || !parent->mapped || parent->ended || !allowed ||
+        surf->client->unresponsive ||
         (surf->role == Wire::RolePopup && surf->client->popups_blocked))
     {
         EndPopup(surf);
@@ -1596,7 +2001,7 @@ void Server::DetachCurrent(Surf* surf)
 // no more and ignoring every request but DestroySurface, until the client destroys it.
 void Server::EndPopup(Surf* surf)
 {
-    if (surf->role == Wire::RoleWindow || surf->ended)
+    if (!IsPopup(surf) || surf->ended)
     {
         return;
     }
@@ -1624,8 +2029,7 @@ void Server::EndChildrenOf(const Surf* parent)
 {
     for (const auto& surf : parent->client->surfaces)
     {
-        if (surf->role != Wire::RoleWindow && !surf->ended && surf->placed &&
-            surf->parent == parent->id)
+        if (IsPopup(surf.get()) && !surf->ended && surf->placed && surf->parent == parent->id)
         {
             EndPopup(surf.get());
         }
@@ -1650,7 +2054,7 @@ void Server::EndPopupsOf(Client* client)
 {
     for (const auto& surf : client->surfaces)
     {
-        if (surf->role != Wire::RoleWindow && surf->placed && !surf->ended)
+        if (IsPopup(surf.get()) && surf->placed && !surf->ended)
         {
             EndPopup(surf.get());
         }
@@ -1663,12 +2067,11 @@ void Server::EndPopups(SurfaceId window)
     {
         for (const auto& surf : entry.second->surfaces)
         {
-            if (surf->role != Wire::RoleWindow && surf->placed && !surf->ended)
+            if (IsPopup(surf.get()) && surf->placed && !surf->ended)
             {
                 const Surf* parent = FindById(surf->parent);
-                const Surf* owner = parent != nullptr && parent->role != Wire::RoleWindow
-                                        ? FindById(parent->parent)
-                                        : parent;
+                const Surf* owner =
+                    parent != nullptr && IsPopup(parent) ? FindById(parent->parent) : parent;
                 if (window == 0 || (owner != nullptr && owner->id == window))
                 {
                     EndPopup(surf.get());
@@ -1697,9 +2100,1303 @@ bool Server::DismissPopups(SurfaceId under)
                 surf->client->popups_blocked = true;
                 dismissed = true;
             }
+            // A popover is dismissed as a popup is: by a press on no surface of the shell's.
+            else if (surf->role == Wire::RoleLayer && surf->mapped && !surf->ended &&
+                     surf->layer_set && surf->layer.layer == Wire::LayerPopover &&
+                     (surf->layer.flags & Wire::LayerDismissable) != 0 &&
+                     (hit == nullptr || hit->client != surf->client))
+            {
+                EndLayer(surf.get());
+                dismissed = true;
+            }
         }
     }
     return dismissed;
+}
+
+// Layers (M42 1.3)
+
+bool Server::HasConfigure(const Surf* surf)
+{
+    return surf->role == Wire::RoleWindow || surf->role == Wire::RoleLayer;
+}
+
+Server::Fault Server::OnSetLayer(Surf* surf, const Wire::SetLayer& request)
+{
+    if (surf->role != Wire::RoleLayer)
+    {
+        return Failure(ErrorCode::BadMessage, "layer placement on a surface that is no layer");
+    }
+    if (!Wire::ValidLayer(request))
+    {
+        return Failure(ErrorCode::BadMessage, "bad layer");
+    }
+    surf->layer_next = request;
+    surf->layer_next_set = true;
+    return Fault();
+}
+
+// A commit of a layer: the SetLayer and the buffer that wait take effect together. A SetLayer
+// with no buffer moves the node and nothing else.
+void Server::ApplyLayerCommit(Surf* surf)
+{
+    Client* client = surf->client;
+    bool placed = false;
+    bool scrim_due = false;
+    if (surf->layer_next_set)
+    {
+        const bool rebuild =
+            surf->mapped &&
+            (surf->layer.layer != surf->layer_next.layer ||
+             ((surf->layer.flags ^ surf->layer_next.flags) & Wire::LayerScrim) != 0);
+        if (rebuild)
+        {
+            DropLayerNodes(surf);
+        }
+        surf->layer = surf->layer_next;
+        surf->layer_set = true;
+        surf->layer_next_set = false;
+        placed = true;
+        scrim_due = true;
+        if (rebuild)
+        {
+            BuildLayerNodes(surf);
+            if (surf->current != nullptr)
+            {
+                m_scene->SetSource(surf->node, &surf->current->view);
+            }
+        }
+        else if (surf->mapped)
+        {
+            m_scene->SetInput(surf->node, (surf->layer.flags & Wire::LayerNoInput) == 0);
+        }
+        WantLayerConfigure(surf);
+    }
+    if (surf->attach_pending)
+    {
+        Buffer* next = surf->pending;
+        Buffer* old = surf->current;
+        surf->attach_pending = false;
+        surf->pending = nullptr;
+        if (next != nullptr)
+        {
+            next->pending_on = nullptr;
+        }
+        if (next != old)
+        {
+            const bool opens = next != nullptr && !surf->mapped;
+            if (opens)
+            {
+                surf->mapped = true;
+                surf->layer_order = ++m_layer_orders;
+                m_grace_active = false;
+                SupersedeOthers(client);
+                BuildLayerNodes(surf);
+                scrim_due = true;
+                PushAction(SeatAction::Kind::Refresh, 0);
+                if (surf->layer.layer == Wire::LayerModal &&
+                    surf->layer.keyboard == Wire::KeyboardWhileMapped)
+                {
+                    EndPopupsOfOtherLayers(surf);
+                }
+            }
+            if (old != nullptr && next != nullptr &&
+                (old->width != next->width || old->height != next->height))
+            {
+                EndChildrenOf(surf);
+            }
+            // I2: the node stops pointing at the old buffer before it can be unmapped.
+            surf->current = next;
+            if (next != nullptr)
+            {
+                next->current_on = surf;
+                m_scene->SetSource(surf->node, &next->view);
+            }
+            else if (surf->mapped)
+            {
+                UnmapLayer(surf);
+            }
+            placed = placed || next != nullptr;
+            if (old != nullptr)
+            {
+                old->current_on = nullptr;
+                if (old->live)
+                {
+                    QueueBare(client, Opcode::Release, old->number);
+                }
+                FreeIfUnused(client, old);
+            }
+        }
+    }
+    if (surf->mapped && placed)
+    {
+        FollowLayer(surf);
+    }
+    if (surf->mapped && scrim_due)
+    {
+        FollowScrim(surf);
+    }
+    ApplyOpaque(surf);
+    ApplyDamage(surf);
+    if (surf->frame_pending)
+    {
+        surf->frame_pending = false;
+        if (surf->mapped)
+        {
+            surf->frame_wanted = true;
+        }
+    }
+}
+
+// The scrim first, so that it is below the layer's own node (the same scene layer, later is
+// higher).
+void Server::BuildLayerNodes(Surf* surf)
+{
+    const Layer layer = SceneLayerOf(surf->layer.layer);
+    if ((surf->layer.flags & Wire::LayerScrim) != 0)
+    {
+        surf->scrim = std::make_unique<ScrimPainter>();
+        surf->scrim_node = m_scene->Add(layer);
+        m_scene->SetInput(surf->scrim_node, false);
+    }
+    surf->node = m_scene->Add(layer);
+    m_nodes[surf->node] = surf;
+    m_scene->SetInput(surf->node, (surf->layer.flags & Wire::LayerNoInput) == 0);
+}
+
+// I2: the node leaves the scene, and stops pointing at the buffer, before the buffer can go. The
+// painter outlives its node.
+void Server::DropLayerNodes(Surf* surf)
+{
+    if (surf->node != 0)
+    {
+        m_scene->SetSource(surf->node, nullptr);
+        m_scene->Remove(surf->node);
+        m_nodes.erase(surf->node);
+        surf->node = 0;
+    }
+    if (surf->scrim_node != 0)
+    {
+        m_scene->Remove(surf->scrim_node);
+        surf->scrim_node = 0;
+    }
+    surf->scrim.reset();
+}
+
+void Server::UnmapLayer(Surf* surf)
+{
+    if (m_shell_focus == surf->id)
+    {
+        m_shell_focus = 0;
+    }
+    EndChildrenOf(surf);
+    DropLayerNodes(surf);
+    surf->mapped = false;
+    surf->frame_wanted = false;
+    surf->close_wanted = false;
+    surf->configure_wanted = false;
+    surf->opaque = Graphics::Rectangle{0, 0, 0, 0};
+    PushAction(SeatAction::Kind::Removed, surf->id);
+    PushAction(SeatAction::Kind::Refresh, 0);
+}
+
+void Server::FollowLayer(Surf* surf)
+{
+    const Buffer* current = surf->current;
+    if (!surf->mapped || current == nullptr || surf->node == 0)
+    {
+        return;
+    }
+    const LayerPlace place =
+        PlaceLayer(RulesOf(surf->layer), static_cast<int32_t>(current->width),
+                   static_cast<int32_t>(current->height), m_output_width, m_output_height);
+    const int32_t x = ClampPosition(place.x);
+    const int32_t y = ClampPosition(place.y);
+    const bool moved = x != surf->x || y != surf->y || place.box.x != surf->box.x ||
+                       place.box.y != surf->box.y || place.box.width != surf->box.width ||
+                       place.box.height != surf->box.height;
+    surf->x = x;
+    surf->y = y;
+    surf->box = place.box;
+    m_scene->SetPosition(surf->node, x, y);
+    m_scene->SetInputRect(surf->node, place.input);
+    if (moved)
+    {
+        PushAction(SeatAction::Kind::Refresh, 0);
+    }
+}
+
+void Server::FollowScrim(Surf* surf)
+{
+    if (surf->scrim_node == 0)
+    {
+        return;
+    }
+    const bool recoloured = surf->scrim->Color() != surf->layer.scrim;
+    surf->scrim->SetColor(surf->layer.scrim);
+    m_scene->SetPainter(surf->scrim_node, surf->scrim.get(), m_output_width, m_output_height);
+    m_scene->SetPosition(surf->scrim_node, 0, 0);
+    m_scene->SetVisible(surf->scrim_node, true);
+    if (recoloured)
+    {
+        m_scene->Damage(surf->scrim_node,
+                        Graphics::Rectangle{0, 0, m_output_width, m_output_height});
+    }
+}
+
+// A layer that spans an axis is told the size the output leaves it, as a Configure that follows
+// the policy's rule of one waiting per surface.
+void Server::WantLayerConfigure(Surf* surf)
+{
+    const LayerSize size = SpannedSize(RulesOf(surf->layer), m_output_width, m_output_height);
+    if (size.width == 0 && size.height == 0)
+    {
+        return;
+    }
+    surf->configure_wanted = true;
+    surf->configure_width = static_cast<uint32_t>(size.width);
+    surf->configure_height = static_cast<uint32_t>(size.height);
+    surf->configure_state = 0;
+}
+
+void Server::FollowLayers()
+{
+    for (const auto& entry : m_clients)
+    {
+        for (const auto& surf : entry.second->surfaces)
+        {
+            if (surf->role == Wire::RoleLayer && surf->layer_set)
+            {
+                FollowLayer(surf.get());
+                if (surf->mapped)
+                {
+                    FollowScrim(surf.get());
+                    WantLayerConfigure(surf.get());
+                }
+            }
+        }
+    }
+}
+
+// The zones stay for LayerGraceMs after their layers end for any reason but the shell's own
+// request, so that windows do not move while it is started again (I9).
+void Server::KeepZones(const Wm::Reserved& zones)
+{
+    if (zones == Wm::Reserved{})
+    {
+        return;
+    }
+    m_grace.left = std::max(m_grace_active ? m_grace.left : 0, zones.left);
+    m_grace.top = std::max(m_grace_active ? m_grace.top : 0, zones.top);
+    m_grace.right = std::max(m_grace_active ? m_grace.right : 0, zones.right);
+    m_grace.bottom = std::max(m_grace_active ? m_grace.bottom : 0, zones.bottom);
+    m_grace_active = true;
+    m_grace_until = m_now + LayerGraceMs;
+}
+
+bool Server::IsShell(const Client* client) const
+{
+    return !client->superseded && m_roles.Holds(client->process, Session::RoleShell);
+}
+
+// The layers of a client end: the nodes go before the buffers, as for any unmap (I2), and the
+// zones are kept for the grace.
+void Server::EndLayersOf(Client* client)
+{
+    KeepZones(ZonesOf(client));
+    for (const auto& surf : client->surfaces)
+    {
+        if (surf->role != Wire::RoleLayer || !surf->mapped)
+        {
+            continue;
+        }
+        UnmapLayer(surf.get());
+        ClearPending(surf.get(), true);
+        DetachCurrent(surf.get());
+        surf->attach_pending = false;
+        surf->layer_next_set = false;
+        surf->damage.clear();
+        surf->damage_requests = 0;
+        surf->opaque_pending = false;
+        surf->frame_pending = false;
+    }
+}
+
+// A client that no longer holds the Shell role (revoked, or another process was granted it) loses
+// its layers, and its later commits of a layer are NotPermitted.
+void Server::EndStaleLayers()
+{
+    for (const auto& entry : m_clients)
+    {
+        if (!IsShell(entry.second.get()))
+        {
+            EndLayersOf(entry.second.get());
+        }
+    }
+}
+
+// The shell's new connection gets the layers: the old one's end and its requests are NotPermitted
+// (design 4), so the zones of two connections never add up.
+void Server::SupersedeOthers(const Client* client)
+{
+    for (const auto& entry : m_clients)
+    {
+        Client* other = entry.second.get();
+        if (other == client || other->process != client->process || other->superseded)
+        {
+            continue;
+        }
+        bool mapped = false;
+        for (const auto& surf : other->surfaces)
+        {
+            mapped = mapped || (surf->role == Wire::RoleLayer && surf->mapped);
+        }
+        if (mapped)
+        {
+            other->superseded = true;
+            EndLayersOf(other);
+        }
+    }
+    // The new connection's layers map at once: nothing is kept for the old one's.
+    m_grace_active = false;
+}
+
+Wm::Reserved Server::ZonesOf(const Client* client) const
+{
+    Wm::Reserved zones;
+    for (const auto& surf : client->surfaces)
+    {
+        if (surf->role == Wire::RoleLayer && surf->mapped && surf->layer_set)
+        {
+            AddZones(&zones, ReservedBy(surf->layer.edges, surf->layer.exclusive));
+        }
+    }
+    return zones;
+}
+
+// What a role holder's mapped layers reserve: a connection that does not hold the Shell role has
+// no layer left (EndStaleLayers), and none of its would count, so that two never add up.
+Wm::Reserved Server::LayerReserved() const
+{
+    Wm::Reserved zones;
+    for (const auto& entry : m_clients)
+    {
+        if (!IsShell(entry.second.get()))
+        {
+            continue;
+        }
+        const Wm::Reserved part = ZonesOf(entry.second.get());
+        AddZones(&zones, Sides{part.left, part.top, part.right, part.bottom});
+    }
+    if (m_grace_active)
+    {
+        AddZones(&zones, Sides{m_grace.left, m_grace.top, m_grace.right, m_grace.bottom});
+    }
+    return zones;
+}
+
+void Server::LayersOf(std::vector<LayerInfo>* layers) const
+{
+    layers->clear();
+    for (const auto& entry : m_surfaces)
+    {
+        const Surf* surf = entry.second;
+        if (surf->role != Wire::RoleLayer || !surf->mapped || surf->current == nullptr)
+        {
+            continue;
+        }
+        layers->push_back(LayerInfo{
+            surf->id, surf->layer.layer,
+            Graphics::Rectangle{surf->x, surf->y, static_cast<int32_t>(surf->current->width),
+                                static_cast<int32_t>(surf->current->height)},
+            surf->box, surf->layer.keyboard, surf->layer.exclusive, surf->layer.flags,
+            surf->layer.scrim});
+    }
+}
+
+SurfaceId Server::LayerAt(int32_t x, int32_t y) const
+{
+    const auto found = m_nodes.find(m_scene->NodeAt(x, y));
+    if (found == m_nodes.end() || !found->second->mapped || found->second->role != Wire::RoleLayer)
+    {
+        return 0;
+    }
+    return found->second->id;
+}
+
+uint32_t Server::LayerKindOf(SurfaceId surface) const
+{
+    const Surf* surf = FindById(surface);
+    return surf != nullptr && surf->role == Wire::RoleLayer && surf->layer_set ? surf->layer.layer
+                                                                               : 0;
+}
+
+Server::Fault Server::OnShellFocus(Surf* surf, const Wire::ShellFocus& request)
+{
+    if (surf->role != Wire::RoleLayer || !Wire::ValidShellFocus(request) || !surf->layer_set ||
+        surf->layer.keyboard != Wire::KeyboardOnDemand)
+    {
+        return Failure(ErrorCode::BadMessage, "shell focus on a surface that takes none");
+    }
+    if (request.focus == 0)
+    {
+        if (m_shell_focus == surf->id)
+        {
+            m_shell_focus = 0;
+        }
+    }
+    else if (surf->mapped && !surf->client->unresponsive)
+    {
+        m_shell_focus = surf->id;
+    }
+    return Fault();
+}
+
+// The shell link (M42 1.5)
+
+Server::Client* Server::FindApp(ClientId id) const
+{
+    Client* found = FindClient(id);
+    if (found == nullptr || !found->greeted || found->doomed ||
+        (m_roles.Of(found->process) & (Session::RoleShell | Session::RoleAssistive)) != 0)
+    {
+        return nullptr;
+    }
+    return found;
+}
+
+bool Server::HasAppSurface(const Client* client) const
+{
+    for (const auto& surf : client->surfaces)
+    {
+        if (surf->role == Wire::RoleWindow && surf->mapped)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+Server::Fault Server::OnShellAttach(Client* client, const Wire::ShellAttach& request)
+{
+    if (request.flags != 0)
+    {
+        return Failure(ErrorCode::BadMessage, "bad attach flags");
+    }
+    if (client->shell_attached)
+    {
+        return Failure(ErrorCode::BadMessage, "second attach");
+    }
+    // The newest connection of the process gets the shell's place (design 4).
+    for (const auto& entry : m_clients)
+    {
+        Client* other = entry.second.get();
+        if (other != client && other->process == client->process && other->shell_attached)
+        {
+            other->shell_attached = false;
+            other->superseded = true;
+            EndLayersOf(other);
+        }
+    }
+    DropIconRects();
+    client->shell_attached = true;
+    return Fault();
+}
+
+Server::Fault Server::OnShellAction(Client* client, const Wire::ShellAction& action)
+{
+    // Who may ask: the Shell role (checked for every request in Handle) and a connection that
+    // attached, so that the lists it acts on were sent to it.
+    if (!client->shell_attached)
+    {
+        return Failure(ErrorCode::BadMessage, "attach first");
+    }
+    if (!Wire::ValidShellAction(action))
+    {
+        return Failure(ErrorCode::BadMessage, "bad action");
+    }
+    switch (action.action)
+    {
+    case Wire::ActionOpenWindow:
+    case Wire::ActionQuit:
+    {
+        // An app that has stopped answering is sent nothing it would not read.
+        Client* app = FindApp(action.app);
+        if (app != nullptr && !app->unresponsive)
+        {
+            if (action.action == Wire::ActionOpenWindow)
+            {
+                app->asked_at = m_now;
+                QueueBare(app, Opcode::OpenWindow, 0);
+            }
+            else
+            {
+                QueueBare(app, Opcode::QuitRequested, 0);
+            }
+        }
+        return Fault();
+    }
+    case Wire::ActionForceQuit:
+        ForceQuit(action.app);
+        return Fault();
+    case Wire::ActionNotifyActivated:
+    {
+        // As a choice from a menu: one that does not read is not given more.
+        Client* app = FindApp(action.app);
+        if (app != nullptr && !app->unresponsive && app->out.size() < Wire::MaxQueuedOutput / 2)
+        {
+            Queue(app, 0, Wire::NotifyActivated{action.value});
+        }
+        return Fault();
+    }
+    default:
+        break;
+    }
+    if (action.action == Wire::ActionActivate)
+    {
+        const Surf* surf = FindById(action.window);
+        if (surf != nullptr && surf->role == Wire::RoleWindow)
+        {
+            surf->client->asked_at = m_now;
+        }
+    }
+    if (m_observer != nullptr)
+    {
+        m_observer->ShellActed(action);
+    }
+    return Fault();
+}
+
+Server::Fault Server::OnSetIconRect(Client* client, const Wire::SetIconRect& request)
+{
+    if (!client->shell_attached)
+    {
+        return Failure(ErrorCode::BadMessage, "attach first");
+    }
+    if (!Wire::ValidSetIconRect(request))
+    {
+        return Failure(ErrorCode::BadMessage, "bad icon rectangle");
+    }
+    // The app may have gone since the shell last looked.
+    Client* app = FindApp(request.app);
+    if (app == nullptr)
+    {
+        return Fault();
+    }
+    if (request.width == 0 || request.height == 0)
+    {
+        app->has_icon = false;
+        return Fault();
+    }
+    if (!app->has_icon)
+    {
+        size_t held = 0;
+        for (const auto& entry : m_clients)
+        {
+            held += entry.second->has_icon ? 1 : 0;
+        }
+        if (held >= Wire::MaxIconRects)
+        {
+            return Fault();
+        }
+    }
+    app->has_icon = true;
+    app->icon = Graphics::Rectangle{request.x, request.y, request.width, request.height};
+    return Fault();
+}
+
+// Menus (M42 1.6, D8). A list is sent as MenuBegin, `count` MenuItem and MenuEnd; only a complete
+// one replaces the client's list, so a client keeps at most two, each at most MaxMenuItems long.
+
+Server::Fault Server::OnMenuBegin(Client* client, const Wire::MenuBegin& begin)
+{
+    if (!Wire::ValidMenuBegin(begin))
+    {
+        return Failure(ErrorCode::BadMessage, "bad menu count");
+    }
+    Client::MenuBuild& build = client->menu_build;
+    build.active = true;
+    build.serial = begin.serial;
+    build.count = begin.count;
+    build.titles = 0;
+    build.max_menu = 0;
+    build.items.clear();
+    build.items.reserve(begin.count);
+    return Fault();
+}
+
+Server::Fault Server::OnMenuItem(Client* client, const Wire::MenuItem& item)
+{
+    Client::MenuBuild& build = client->menu_build;
+    if (!build.active || item.serial != build.serial)
+    {
+        return Failure(ErrorCode::BadMessage, "menu item of no list");
+    }
+    if (!Wire::ValidMenuItem(item))
+    {
+        return Failure(ErrorCode::BadMessage, "bad menu item");
+    }
+    if (build.items.size() >= build.count || item.index != build.items.size())
+    {
+        return Failure(ErrorCode::BadMessage, "menu item out of order");
+    }
+    if (item.menu == 0)
+    {
+        if (++build.titles > Wire::MaxMenus)
+        {
+            return Failure(ErrorCode::BadMessage, "too many menus");
+        }
+    }
+    else
+    {
+        build.max_menu = std::max(build.max_menu, item.menu);
+    }
+    build.items.push_back(item);
+    return Fault();
+}
+
+Server::Fault Server::OnMenuEnd(Client* client, const Wire::MenuEnd& end)
+{
+    Client::MenuBuild& build = client->menu_build;
+    if (!build.active || end.serial != build.serial || build.items.size() != build.count)
+    {
+        return Failure(ErrorCode::BadMessage, "menu list incomplete");
+    }
+    if (build.max_menu > build.titles)
+    {
+        return Failure(ErrorCode::BadMessage, "item of a menu with no title");
+    }
+    Client::MenuList& list = client->menu;
+    list.items.swap(build.items);
+    list.serial = build.serial;
+    list.generation = ++m_menu_generation;
+    list.states = 0;
+    build.active = false;
+    build.items.clear();
+    return Fault();
+}
+
+namespace
+{
+
+// A state is for the first item with the id; the shell's copy follows the same rule.
+bool SetMenuFlags(std::vector<Wire::MenuItem>* items, uint32_t id, uint32_t flags)
+{
+    for (Wire::MenuItem& item : *items)
+    {
+        if (item.id == id && item.kind != Wire::MenuKindSeparator)
+        {
+            const bool changed = item.flags != flags;
+            item.flags = flags;
+            return changed;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+Server::Fault Server::OnMenuState(Client* client, const Wire::MenuState& state)
+{
+    if (!Wire::ValidMenuState(state))
+    {
+        return Failure(ErrorCode::BadMessage, "bad menu flags");
+    }
+    // A state for a list that was replaced meanwhile is not an error: the client could not know.
+    if (client->menu.generation != 0 && state.serial == client->menu.serial &&
+        SetMenuFlags(&client->menu.items, state.id, state.flags))
+    {
+        ++client->menu.states;
+    }
+    // A client that gives its next list the serial of the last one means both.
+    if (client->menu_build.active && state.serial == client->menu_build.serial)
+    {
+        SetMenuFlags(&client->menu_build.items, state.id, state.flags);
+    }
+    return Fault();
+}
+
+Server::Fault Server::OnAppMenuChoose(Client* client, const Wire::AppMenuChoose& choose)
+{
+    if (!client->shell_attached)
+    {
+        return Failure(ErrorCode::BadMessage, "attach first");
+    }
+    // The app may have gone, or its list changed under the pointer (I12): what the shell chose
+    // from is not what the app shows now.
+    Client* app = FindApp(choose.app);
+    if (app == nullptr || app->menu.generation == 0 || choose.serial != app->menu.serial)
+    {
+        return Fault();
+    }
+    // With a serial the client reused, the id is what tells the list it chose from: only an item
+    // that is there and enabled is chosen.
+    bool offered = false;
+    for (const Wire::MenuItem& item : app->menu.items)
+    {
+        offered =
+            offered || (item.id == choose.id && item.menu != 0 && item.kind == Wire::MenuKindItem &&
+                        (item.flags & Wire::MenuEnabled) != 0);
+    }
+    if (!offered)
+    {
+        return Fault();
+    }
+    // One that does not read is not given more: a choice never dooms the app.
+    if (app->unresponsive || app->out.size() >= Wire::MaxQueuedOutput / 2)
+    {
+        return Fault();
+    }
+    Queue(app, 0, Wire::MenuChosen{choose.serial, choose.id});
+    return Fault();
+}
+
+// Notifications (M42 1.9). What a client sends is bounded by its own rate before anything is kept,
+// and what is kept by the ring, so that no client fills the shell's queue or the server's memory.
+
+Server::Fault Server::OnNotify(Client* client, const Wire::Notify& notify)
+{
+    if (!Wire::ValidNotify(notify))
+    {
+        return Failure(ErrorCode::BadMessage, "bad notification");
+    }
+    constexpr int64_t Whole = 1000;
+    constexpr int64_t Capacity = int64_t{Wire::NoticeBurst} * Whole;
+    // NoticesPerSecond per second is that many thousandths per millisecond.
+    if (client->notice_at >= 0)
+    {
+        client->notice_tokens =
+            std::min(Capacity, client->notice_tokens +
+                                   (m_now - client->notice_at) * int64_t{Wire::NoticesPerSecond});
+    }
+    client->notice_at = m_now;
+    if (client->notice_tokens < Whole)
+    {
+        ++m_notices_dropped;
+        return Fault();
+    }
+    client->notice_tokens -= Whole;
+    if ((notify.flags & Wire::NoticeReplaces) != 0)
+    {
+        for (Notice& waiting : m_notices)
+        {
+            if (waiting.app == client->id && waiting.body.id == notify.id)
+            {
+                waiting.body = notify;
+                return Fault();
+            }
+        }
+    }
+    if (m_notices.size() >= Wire::MaxPendingNotices)
+    {
+        m_notices.pop_front();
+        ++m_notices_dropped;
+    }
+    m_notices.push_back({client->id, notify});
+    return Fault();
+}
+
+const Server::Notice* Server::NoticeFront() const
+{
+    return m_notices.empty() ? nullptr : &m_notices.front();
+}
+
+void Server::PopNotice()
+{
+    if (!m_notices.empty())
+    {
+        m_notices.pop_front();
+    }
+}
+
+size_t Server::NoticeCount() const
+{
+    return m_notices.size();
+}
+
+uint64_t Server::NoticesDropped() const
+{
+    return m_notices_dropped;
+}
+
+// Shortcuts (M42 1.4): the shell names keys; the compositor only matches them. A key the window
+// table takes is the policy's, and a refused registration is not an error: the shell is told
+// nothing and the count is for the log.
+
+Server::Fault Server::OnRegisterShortcut(Client* client, const Wire::RegisterShortcut& request)
+{
+    if (!client->shell_attached)
+    {
+        return Failure(ErrorCode::BadMessage, "attach first");
+    }
+    if (!Wire::ValidShortcut(request))
+    {
+        return Failure(ErrorCode::BadMessage, "bad shortcut");
+    }
+    if (Wm::IsTableKey(static_cast<uint16_t>(request.code), request.modifiers))
+    {
+        ++m_shortcuts_refused;
+        return Fault();
+    }
+    Client::ShortcutEntry* own = nullptr;
+    for (Client::ShortcutEntry& entry : client->shortcuts)
+    {
+        if (entry.code == request.code && entry.modifiers == request.modifiers &&
+            entry.id != request.id)
+        {
+            ++m_shortcuts_refused;
+            return Fault();
+        }
+        if (entry.id == request.id)
+        {
+            own = &entry;
+        }
+    }
+    if (own == nullptr && client->shortcuts.size() >= Wire::MaxShortcuts)
+    {
+        ++m_shortcuts_refused;
+        return Fault();
+    }
+    const Client::ShortcutEntry entry = {request.id, request.code, request.modifiers,
+                                         request.flags};
+    if (own != nullptr)
+    {
+        *own = entry;
+    }
+    else
+    {
+        client->shortcuts.push_back(entry);
+    }
+    return Fault();
+}
+
+bool Server::MatchShortcut(uint16_t code, uint32_t modifiers, uint32_t* id, uint32_t* flags) const
+{
+    const Client* shell = FindClient(ShellClient());
+    if (shell == nullptr)
+    {
+        return false;
+    }
+    for (const Client::ShortcutEntry& entry : shell->shortcuts)
+    {
+        if (entry.code == code && entry.modifiers == modifiers)
+        {
+            *id = entry.id;
+            *flags = entry.flags;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Server::SendShortcut(uint32_t id, uint32_t time_ms)
+{
+    Client* shell = FindClient(ShellClient());
+    if (shell == nullptr || shell->unresponsive || shell->out.size() >= Wire::MaxQueuedOutput / 2)
+    {
+        return false;
+    }
+    Queue(shell, 0, Wire::Shortcut{id, time_ms});
+    return true;
+}
+
+size_t Server::ShortcutCount() const
+{
+    const Client* shell = FindClient(ShellClient());
+    return shell == nullptr ? 0 : shell->shortcuts.size();
+}
+
+uint64_t Server::ShortcutsRefused() const
+{
+    return m_shortcuts_refused;
+}
+
+// The look (M42 1.12): checked by the wire, sent to every client as Theme when its part of it
+// changed, and handed to the policy, which keeps the rest. The same look again does nothing.
+Server::Fault Server::OnSetLook(Client* client, const Wire::SetLook& look)
+{
+    if (!client->shell_attached)
+    {
+        return Failure(ErrorCode::BadMessage, "attach first");
+    }
+    if (!Wire::ValidSetLook(look))
+    {
+        return Failure(ErrorCode::BadMessage, "bad look");
+    }
+    if (memcmp(&look, &m_look, sizeof(look)) == 0)
+    {
+        return Fault();
+    }
+    m_look = look;
+    const uint32_t flags =
+        (look.flags & Wire::LookReduceMotion) != 0 ? Wire::ThemeFlagReduceMotion : 0;
+    if (look.theme != m_theme || look.accent != m_accent || flags != m_theme_flags)
+    {
+        SetTheme(look.theme, look.accent, flags);
+    }
+    if (m_observer != nullptr)
+    {
+        m_observer->ShellLooked(look);
+    }
+    return Fault();
+}
+
+bool Server::MenuOf(ClientId client, MenuInfo* info) const
+{
+    const Client* found = FindClient(client);
+    if (found == nullptr || found->menu.generation == 0)
+    {
+        return false;
+    }
+    info->generation = found->menu.generation;
+    info->serial = found->menu.serial;
+    info->count = static_cast<uint32_t>(found->menu.items.size());
+    info->states = found->menu.states;
+    return true;
+}
+
+const Wire::MenuItem* Server::MenuItemOf(ClientId client, uint32_t index) const
+{
+    const Client* found = FindClient(client);
+    if (found == nullptr || found->menu.generation == 0 || index >= found->menu.items.size())
+    {
+        return nullptr;
+    }
+    return &found->menu.items[index];
+}
+
+size_t Server::MenuBytesOf(ClientId client) const
+{
+    const Client* found = FindClient(client);
+    return found == nullptr ? 0
+                            : (found->menu.items.capacity() + found->menu_build.items.capacity()) *
+                                  sizeof(Wire::MenuItem);
+}
+
+void Server::DropIconRects()
+{
+    for (const auto& entry : m_clients)
+    {
+        entry.second->has_icon = false;
+    }
+}
+
+bool Server::IconRectOf(ClientId client, Graphics::Rectangle* rectangle) const
+{
+    const Client* found = FindClient(client);
+    if (found == nullptr || !found->has_icon)
+    {
+        return false;
+    }
+    *rectangle = found->icon;
+    return true;
+}
+
+ClientId Server::ShellClient() const
+{
+    for (const auto& entry : m_clients)
+    {
+        const Client* client = entry.second.get();
+        if (client->shell_attached && !client->doomed && IsShell(client))
+        {
+            return client->id;
+        }
+    }
+    return 0;
+}
+
+ClientId Server::ClientOf(SurfaceId surface) const
+{
+    const Surf* surf = FindById(surface);
+    return surf == nullptr ? 0 : surf->client->id;
+}
+
+bool Server::Granted(uint64_t process) const
+{
+    return process != 0 && m_roles.AppOf(process) != nullptr;
+}
+
+void Server::AppsOf(std::vector<AppInfo>* apps) const
+{
+    apps->clear();
+    for (const auto& entry : m_clients)
+    {
+        const Client* client = entry.second.get();
+        if (FindApp(client->id) == nullptr)
+        {
+            continue;
+        }
+        const char* granted = m_roles.AppOf(client->process);
+        const bool launched = client->process != 0 && granted != nullptr;
+        uint32_t windows = 0;
+        for (const auto& surf : client->surfaces)
+        {
+            windows += surf->role == Wire::RoleWindow && surf->mapped ? 1 : 0;
+        }
+        if (windows == 0 && client->app_flags == 0 && !launched)
+        {
+            continue;
+        }
+        AppInfo info = {};
+        info.client = client->id;
+        info.process = client->process;
+        info.windows = windows;
+        // A name `desktop` gave is the program's; what the program says of itself is only a name
+        // (D10), and `launched` is what tells them apart.
+        Wire::CopyString(info.app_id, Wire::AppIdLength, launched ? granted : client->app_id);
+        info.flags =
+            (client->unresponsive ? Wire::ShellAppUnresponsive : 0) |
+            ((client->app_flags & Wire::AppOpensWindows) != 0 ? Wire::ShellAppOpensWindows : 0) |
+            (launched ? Wire::ShellAppLaunched : 0) |
+            ((client->app_flags & Wire::AppQuitsWithLastWindow) != 0
+                 ? Wire::ShellAppQuitsWithLastWindow
+                 : 0) |
+            (client->attention ? Wire::ShellAppAttention : 0) |
+            (!client->menu.items.empty() ? Wire::ShellAppHasMenus : 0);
+        apps->push_back(info);
+    }
+}
+
+void Server::WindowsOf(ClientId client, std::vector<SurfaceId>* windows) const
+{
+    windows->clear();
+    const Client* found = FindClient(client);
+    if (found == nullptr)
+    {
+        return;
+    }
+    for (const auto& surf : found->surfaces)
+    {
+        if (surf->role == Wire::RoleWindow && surf->mapped)
+        {
+            windows->push_back(surf->id);
+        }
+    }
+}
+
+bool Server::SendEvent(ClientId client, Opcode opcode, uint32_t object, const uint8_t* message,
+                       size_t size)
+{
+    Client* found = FindClient(client);
+    return found != nullptr && Append(found, opcode, object, message, size);
+}
+
+bool Server::FocusOnMap(SurfaceId window, SurfaceId focused)
+{
+    const Surf* surf = FindById(window);
+    if (surf == nullptr)
+    {
+        return true;
+    }
+    Client* client = surf->client;
+    const bool first = client->windows_taken++ == 0;
+    if (ShellClient() == 0 || focused == 0)
+    {
+        return true;
+    }
+    const Surf* having = FindById(focused);
+    if (having != nullptr && having->client == client)
+    {
+        return true;
+    }
+    if (first && m_roles.ByUser(client->process))
+    {
+        for (const GrantTime& entry : m_grant_times)
+        {
+            if (entry.process == client->process && m_now - entry.at <= FirstWindowFocusMs)
+            {
+                return true;
+            }
+        }
+    }
+    if (client->asked_at >= 0 && m_now - client->asked_at <= AskedFocusMs)
+    {
+        return true;
+    }
+    client->attention = true;
+    return false;
+}
+
+// The one place that tells the shell its layer is over, at most once: the surface stays, mapped no
+// more and ignoring every request but DestroySurface, as an ended popup does.
+void Server::EndLayer(Surf* surf)
+{
+    if (surf->role != Wire::RoleLayer || surf->ended)
+    {
+        return;
+    }
+    surf->ended = true;
+    if (m_shell_focus == surf->id)
+    {
+        m_shell_focus = 0;
+    }
+    if (surf->mapped)
+    {
+        UnmapLayer(surf);
+    }
+    ClearPending(surf, true);
+    DetachCurrent(surf);
+    surf->attach_pending = false;
+    surf->layer_next_set = false;
+    surf->damage.clear();
+    surf->damage_requests = 0;
+    surf->opaque_pending = false;
+    surf->frame_pending = false;
+    surf->motion_pending = false;
+    if (!surf->client->tearing)
+    {
+        QueueBare(surf->client, Opcode::LayerDone, surf->number);
+    }
+}
+
+void Server::EndLayers(LayerEnd which)
+{
+    std::vector<Surf*> ending;
+    for (const auto& entry : m_surfaces)
+    {
+        Surf* surf = entry.second;
+        if (surf->role != Wire::RoleLayer || !surf->mapped || surf->ended || !surf->layer_set)
+        {
+            continue;
+        }
+        const uint32_t kind = surf->layer.layer;
+        const bool dismissable = (surf->layer.flags & Wire::LayerDismissable) != 0;
+        bool ends = false;
+        switch (which)
+        {
+        case LayerEnd::Dismissable:
+            ends = dismissable;
+            break;
+        case LayerEnd::Modals:
+            ends = dismissable && kind == Wire::LayerModal;
+            break;
+        case LayerEnd::Unresponsive:
+            ends = surf->client->unresponsive &&
+                   (kind == Wire::LayerModal || kind == Wire::LayerPopover);
+            break;
+        }
+        if (ends)
+        {
+            ending.push_back(surf);
+        }
+    }
+    for (Surf* surf : ending)
+    {
+        EndLayer(surf);
+    }
+}
+
+// The popups and tooltips of every layer but `keep`: a modal layer took the keyboard.
+void Server::EndPopupsOfOtherLayers(const Surf* keep)
+{
+    for (const auto& entry : m_clients)
+    {
+        for (const auto& surf : entry.second->surfaces)
+        {
+            if (!IsPopup(surf.get()) || !surf->placed || surf->ended)
+            {
+                continue;
+            }
+            const Surf* owner = FindById(surf->parent);
+            if (owner != nullptr && IsPopup(owner))
+            {
+                owner = FindById(owner->parent);
+            }
+            if (owner != nullptr && owner->role == Wire::RoleLayer && owner != keep)
+            {
+                EndPopup(surf.get());
+            }
+        }
+    }
+}
+
+// Whether a popup or tooltip whose parent is `layer` may open now (M42 1.3): not during a grab or a
+// view, not while another modal layer holds the keyboard, and a popup (not a tooltip) only on a
+// layer that can take the keyboard.
+bool Server::LayerParentAllowsPopup(const Surf* popup, const Surf* layer) const
+{
+    if (!layer->mapped || layer->ended || !layer->layer_set || m_layer_popups_blocked)
+    {
+        return false;
+    }
+    if (const SurfaceId modal = ModalLayer(); modal != 0 && modal != layer->id)
+    {
+        return false;
+    }
+    return popup->role != Wire::RolePopup || layer->layer.keyboard >= Wire::KeyboardOnDemand;
+}
+
+void Server::SetLayerPopupsBlocked(bool blocked)
+{
+    m_layer_popups_blocked = blocked;
+}
+
+SurfaceId Server::TopLayerWithKeyboard(uint32_t kind) const
+{
+    const Surf* top = nullptr;
+    for (const auto& entry : m_surfaces)
+    {
+        const Surf* surf = entry.second;
+        if (surf->role == Wire::RoleLayer && surf->mapped && !surf->ended && surf->layer_set &&
+            surf->layer.layer == kind && surf->layer.keyboard == Wire::KeyboardWhileMapped &&
+            !surf->client->unresponsive && (top == nullptr || surf->layer_order > top->layer_order))
+        {
+            top = surf;
+        }
+    }
+    return top != nullptr ? top->id : 0;
+}
+
+SurfaceId Server::ModalLayer() const
+{
+    return TopLayerWithKeyboard(Wire::LayerModal);
+}
+
+SurfaceId Server::PopoverWithKeyboard() const
+{
+    return TopLayerWithKeyboard(Wire::LayerPopover);
+}
+
+SurfaceId Server::PopupLayerParent() const
+{
+    const Surf* newest = nullptr;
+    const Surf* layer = nullptr;
+    for (const auto& entry : m_surfaces)
+    {
+        const Surf* surf = entry.second;
+        if (surf->role != Wire::RolePopup || !surf->mapped || surf->ended || !surf->placed)
+        {
+            continue;
+        }
+        const Surf* parent = FindById(surf->parent);
+        if (parent != nullptr && parent->role == Wire::RoleLayer && parent->mapped &&
+            !parent->ended && parent->layer_set && !parent->client->unresponsive &&
+            parent->layer.keyboard >= Wire::KeyboardOnDemand &&
+            (newest == nullptr || surf->id > newest->id))
+        {
+            newest = surf;
+            layer = parent;
+        }
+    }
+    return layer != nullptr ? layer->id : 0;
+}
+
+SurfaceId Server::ShellFocusLayer() const
+{
+    const Surf* surf = FindById(m_shell_focus);
+    return surf != nullptr && surf->mapped && !surf->client->unresponsive ? surf->id : 0;
+}
+
+void Server::ReturnShellFocus()
+{
+    m_shell_focus = 0;
+}
+
+uint32_t Server::LayerFlagsOf(SurfaceId surface) const
+{
+    const Surf* surf = FindById(surface);
+    return surf != nullptr && surf->role == Wire::RoleLayer && surf->layer_set ? surf->layer.flags
+                                                                               : 0;
 }
 
 // Seat
@@ -1817,16 +3514,28 @@ bool Server::SurfaceUnresponsive(SurfaceId surface) const
     return surf != nullptr && surf->client->unresponsive;
 }
 
-bool Server::ForceQuit(SurfaceId surface)
+bool Server::ForceQuitWindow(SurfaceId surface)
 {
     const Surf* surf = FindById(surface);
-    if (surf == nullptr || !surf->client->unresponsive)
+    return surf != nullptr && ForceQuit(surf->client->id);
+}
+
+bool Server::ForceQuit(ClientId client)
+{
+    Client* found = FindClient(client);
+    // The shell's ShellApp may be older than the last answer: asked again here, at the moment the
+    // process is to die (the second check).
+    if (found == nullptr || !found->greeted || !found->unresponsive)
     {
         return false;
     }
-    Client* client = surf->client;
-    m_transport->Kill(client->id);
-    Terminate(client, false, ErrorCode::LimitExceeded, "");
+    // A process with a role is `desktop`'s to end (I5), whatever the connection says.
+    if (m_roles.Of(found->process) != 0)
+    {
+        return false;
+    }
+    m_transport->Kill(found->id);
+    Terminate(found, false, ErrorCode::LimitExceeded, "");
     return true;
 }
 
@@ -1924,11 +3633,15 @@ void Server::SendPointerScroll(SurfaceId surface, int32_t horizontal, int32_t ve
 void Server::SendKeyEnter(SurfaceId surface, uint32_t modifiers)
 {
     Surf* surf = FindById(surface);
-    if (surf == nullptr || !surf->mapped || surf->role != Wire::RoleWindow)
+    if (surf == nullptr || !surf->mapped || !TakesKeys(surf))
     {
         return;
     }
     m_focused = surface;
+    if (surf->role == Wire::RoleWindow)
+    {
+        surf->client->attention = false;
+    }
     FlushMotion(surf);
     Wire::KeyEnter body = {};
     body.modifiers = modifiers;
@@ -1942,7 +3655,7 @@ void Server::SendKeyLeave(SurfaceId surface)
     {
         m_focused = 0;
     }
-    if (surf == nullptr || !surf->mapped || surf->role != Wire::RoleWindow)
+    if (surf == nullptr || !surf->mapped || !TakesKeys(surf))
     {
         return;
     }
@@ -1956,7 +3669,7 @@ void Server::SendKey(SurfaceId surface, uint32_t code, KeyKind kind, uint32_t mo
 {
     EndTooltips();
     Surf* surf = FindById(surface);
-    if (surf == nullptr || !surf->mapped || surf->role != Wire::RoleWindow)
+    if (surf == nullptr || !surf->mapped || !TakesKeys(surf))
     {
         return;
     }
@@ -2126,6 +3839,29 @@ SurfaceId Server::ParentOf(SurfaceId surface) const
 {
     const Surf* surf = FindById(surface);
     return surf == nullptr ? 0 : surf->parent;
+}
+
+SurfaceId Server::PopupOwnerOf(SurfaceId surface) const
+{
+    const Surf* surf = FindById(surface);
+    if (surf == nullptr || !IsPopup(surf))
+    {
+        return 0;
+    }
+    // A popup chain is as long as the popups the client opened; the bound stops a cycle.
+    for (size_t depth = 0; depth <= m_surfaces.size(); ++depth)
+    {
+        surf = FindById(surf->parent);
+        if (surf == nullptr)
+        {
+            return 0;
+        }
+        if (!IsPopup(surf))
+        {
+            return surf->id;
+        }
+    }
+    return 0;
 }
 
 SurfaceId Server::FocusedSurface() const

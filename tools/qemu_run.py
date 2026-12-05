@@ -38,6 +38,13 @@ def main():
         help="Scale the guest screen with the window instead of showing it "
         "pixel for pixel, which looks small on a high-density display",
     )
+    parser.add_argument(
+        "--usb-input",
+        action="store_true",
+        help="Attach an xHCI controller with a USB keyboard and an absolute "
+        "pointing tablet, as the compositor's tests do (the desktop's "
+        "pointer is the tablet; x86-64 loses its PS/2 keyboard and mouse)",
+    )
     parser.add_argument("iso", help="Path to the bootable ISO")
     args = parser.parse_args()
 
@@ -78,6 +85,19 @@ def main():
     else:
         command.extend(
             ["-m", "2G", "-smp", str(QEMU_CPU_COUNT), "-boot", "order=d"]
+        )
+        if args.usb_input:
+            command.extend(["-machine", "pc,i8042=off"])
+    if args.usb_input:
+        command.extend(
+            [
+                "-device",
+                "qemu-xhci,id=xhci",
+                "-device",
+                "usb-kbd,bus=xhci.0,id=kbd1",
+                "-device",
+                "usb-tablet,bus=xhci.0,id=tablet1",
+            ]
         )
     command.extend(
         [

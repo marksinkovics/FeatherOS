@@ -1,5 +1,6 @@
 #include "user/desktop/compositor/scene_file.h"
 
+#include "user/desktop/wire/messages.h"
 #include "user/ui/card.h"
 
 #include <stddef.h>
@@ -356,6 +357,142 @@ bool ParseWindow(const std::string& rest, SceneWindow* window)
 
 } // namespace
 
+namespace
+{
+
+const char* const LayerKinds[] = {"", "desktop", "dock", "bar", "popover", "notice", "modal"};
+
+bool ParseRectangle(const std::string& text, Wm::Rectangle* rectangle)
+{
+    const std::vector<std::string> fields = Split(text, ',');
+    return fields.size() == 4 &&
+           ParseNumber(fields[0], -CoordinateLimit, CoordinateLimit, &rectangle->x) &&
+           ParseNumber(fields[1], -CoordinateLimit, CoordinateLimit, &rectangle->y) &&
+           ParseNumber(fields[2], 0, SizeLimit, &rectangle->width) &&
+           ParseNumber(fields[3], 0, SizeLimit, &rectangle->height);
+}
+
+std::string FormatRectangle(const Wm::Rectangle& rectangle)
+{
+    return std::to_string(rectangle.x) + "," + std::to_string(rectangle.y) + "," +
+           std::to_string(rectangle.width) + "," + std::to_string(rectangle.height);
+}
+
+bool ParseLayer(const std::string& rest, SceneLayer* layer)
+{
+    const std::vector<std::string> fields = Split(rest, ' ');
+    int32_t number = 0;
+    if (fields.size() != 5 || !ParseNumber(fields[0], 1, INT32_MAX, &number) ||
+        !ParseRectangle(fields[2], &layer->buffer) || !ParseRectangle(fields[3], &layer->box))
+    {
+        return false;
+    }
+    layer->id = static_cast<uint32_t>(number);
+    layer->kind = 0;
+    for (uint32_t kind = Wire::LayerDesktop; kind <= Wire::LayerModal; ++kind)
+    {
+        if (fields[1] == LayerKinds[kind])
+        {
+            layer->kind = kind;
+        }
+    }
+    if (layer->kind == 0)
+    {
+        return false;
+    }
+    if (fields[4] == "-")
+    {
+        return true;
+    }
+    for (const std::string& flag : Split(fields[4], ','))
+    {
+        int32_t value = 0;
+        if (flag == "dismissable")
+        {
+            layer->flags |= Wire::LayerDismissable;
+        }
+        else if (flag == "noinput")
+        {
+            layer->flags |= Wire::LayerNoInput;
+        }
+        else if (flag == "hides")
+        {
+            layer->flags |= Wire::LayerHidesInViews;
+        }
+        else if (flag.compare(0, 6, "scrim=") == 0 && flag.size() == 14)
+        {
+            uint32_t color = 0;
+            for (size_t index = 6; index < flag.size(); ++index)
+            {
+                const int digit = HexValue(flag[index]);
+                if (digit < 0)
+                {
+                    return false;
+                }
+                color = color << 4 | static_cast<uint32_t>(digit);
+            }
+            layer->flags |= Wire::LayerScrim;
+            layer->scrim = color;
+        }
+        else if (flag.compare(0, 9, "keyboard=") == 0 && ParseNumber(flag.substr(9), 0, 2, &value))
+        {
+            layer->keyboard = static_cast<uint32_t>(value);
+        }
+        else if (flag.compare(0, 10, "exclusive=") == 0 &&
+                 ParseNumber(flag.substr(10), 0, Wire::MaxLayerExclusive, &value))
+        {
+            layer->exclusive = static_cast<uint32_t>(value);
+        }
+        else
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string FormatLayer(const SceneLayer& layer)
+{
+    std::string flags;
+    const auto add = [&flags](const std::string& flag)
+    { flags += (flags.empty() ? "" : ",") + flag; };
+    if ((layer.flags & Wire::LayerDismissable) != 0)
+    {
+        add("dismissable");
+    }
+    if ((layer.flags & Wire::LayerNoInput) != 0)
+    {
+        add("noinput");
+    }
+    if ((layer.flags & Wire::LayerHidesInViews) != 0)
+    {
+        add("hides");
+    }
+    if ((layer.flags & Wire::LayerScrim) != 0)
+    {
+        static const char Digits[] = "0123456789abcdef";
+        std::string color = "scrim=";
+        for (int shift = 28; shift >= 0; shift -= 4)
+        {
+            color += Digits[(layer.scrim >> shift) & 15U];
+        }
+        add(color);
+    }
+    if (layer.keyboard != 0)
+    {
+        add("keyboard=" + std::to_string(layer.keyboard));
+    }
+    if (layer.exclusive != 0)
+    {
+        add("exclusive=" + std::to_string(layer.exclusive));
+    }
+    return "layer " + std::to_string(layer.id) + " " + LayerKinds[layer.kind] + " " +
+           FormatRectangle(layer.buffer) + " " + FormatRectangle(layer.box) + " " +
+           (flags.empty() ? "-" : flags) + "\n";
+}
+
+} // namespace
+
 const char* PointerNameOf(UI::PointerId pointer)
 {
     switch (pointer)
@@ -646,6 +783,26 @@ bool ParseSceneFile(const std::string& text, SceneFile* file, std::string* error
             result.has_preview = true;
             result.preview = zone;
         }
+        else if (key == "layer")
+        {
+            SceneLayer layer;
+            if (result.layers.size() >= SceneFile::MaximumLayers)
+            {
+                return fail(line_number, "too many layers");
+            }
+            if (!ParseLayer(rest, &layer))
+            {
+                return fail(line_number, "not a layer line");
+            }
+            for (const SceneLayer& other : result.layers)
+            {
+                if (other.id == layer.id)
+                {
+                    return fail(line_number, "a layer number used twice");
+                }
+            }
+            result.layers.push_back(layer);
+        }
         else if (key == "theme")
         {
             const std::vector<std::string> names = Split(rest, ' ');
@@ -893,6 +1050,10 @@ std::string FormatSceneFile(const SceneFile& file)
         text += "preview " + std::to_string(file.preview.x) + "," + std::to_string(file.preview.y) +
                 "," + std::to_string(file.preview.width) + "," +
                 std::to_string(file.preview.height) + "\n";
+    }
+    for (const SceneLayer& layer : file.layers)
+    {
+        text += FormatLayer(layer);
     }
     return text;
 }

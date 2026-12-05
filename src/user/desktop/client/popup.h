@@ -40,9 +40,9 @@ public:
     // The size is the buffer's, margins included. The parent is a Window, or for a tooltip an open
     // popup's Surface(). False when the parent has no committed buffer (also between a Resize's
     // BeginDraw and its commit), when a popup is already open, also an ended one not yet
-    // destroyed, and for a parent that is not allowed (a popup's parent is a window, a tooltip's
-    // a window or an open popup). A parent the program itself unmapped with an empty Attach is
-    // not known to the library, and the server ends the connection for it.
+    // destroyed, and for a parent that is not allowed (a popup's parent is a window or a layer of
+    // the shell, a tooltip's also an open popup). A parent the program itself unmapped with an
+    // empty Attach is not known to the library, and the server ends the connection for it.
     bool Open(Window& parent, const PopupPlacement& placement, uint32_t width, uint32_t height,
               PopupKind kind);
     // The window for BeginDraw, EndDraw, RequestFrame, Resize, SetOpaque and SetPointer; null

@@ -3,6 +3,7 @@ from smoke.cases.calc import Calc
 from smoke.cases.compositor import Compositor
 from smoke.cases.compositor_hostile import CompositorHostile
 from smoke.cases.compositor_stats import CompositorStats
+from smoke.cases.desktop_preview import DesktopPreview
 from smoke.cases.dungeon import Dungeon
 from smoke.cases.elements import Elements
 from smoke.cases.exception import CpuException
@@ -27,6 +28,7 @@ from smoke.cases.scheduler import Scheduler
 from smoke.cases.screen import DEFAULT_SCREEN, ScreenCase
 from smoke.cases.screen_size import ScreenSize
 from smoke.cases.shell import Shell
+from smoke.cases.shell_ui import ShellUi
 from smoke.cases.smp import Smp
 from smoke.cases.splash import PARTS as SPLASH_PARTS
 from smoke.cases.splash import CaseFor as SplashCase
@@ -110,6 +112,13 @@ SWITCHES = {
         "the window menu, Force Quit) on a USB keyboard and tablet and "
         "compare the screen with the host render of the same picture",
     ),
+    "shell-ui": (
+        ShellUi,
+        "Run desktop with the shell process (a bar, and with "
+        "SHELL_UI_PART=dock a dock's stand-in) and check the layers it "
+        "reserves, the window between them, a refused layer and a killed "
+        "shell started again",
+    ),
     "compositor-stats": (
         CompositorStats,
         "Drag a window over another 200 steps with compositor --stats, "
@@ -119,6 +128,12 @@ SWITCHES = {
         Elements,
         "Run elements under the compositor and compare its window with the "
         "host render of the same toolkit page",
+    ),
+    "desktop-preview": (
+        DesktopPreview,
+        "Boot build.sh's desktop preview (the desktop on tty1 with elements "
+        "and three wintest windows) and check the windows, tty2's launch "
+        "and the compositor's restart",
     ),
     "pci": (Pci, "Expect edu to deliver an MSI and a DMA round trip"),
     "usb": (

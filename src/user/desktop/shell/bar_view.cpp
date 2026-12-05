@@ -1,0 +1,402 @@
+#include "user/desktop/shell/bar_view.h"
+
+#include "user/text/layout.h"
+#include "user/ui/art.h"
+#include "user/ui/event.h"
+#include "user/ui/fonts.h"
+#include "user/ui/glyph_ids.h"
+
+#include <memory>
+#include <string>
+#include <utility>
+
+namespace FeatherOS::Desktop::Shell
+{
+
+namespace
+{
+
+constexpr uint16_t KeyLeft = 105;
+constexpr uint16_t KeyRight = 106;
+constexpr uint16_t KeyDown = 108;
+
+Text::Style BarStyle(bool tabular)
+{
+    Text::Style style = UI::StyleOf(UI::TypeRole::Body);
+    style.tabular = tabular;
+    return style;
+}
+
+void Lay(Text::Layout& layout, const Text::Foreign& text, bool tabular)
+{
+    const Text::Style style = BarStyle(tabular);
+    layout.Set(text, UI::FontSetOf(style), style, {});
+}
+
+const char* NameOf(BarItemKind kind)
+{
+    switch (kind)
+    {
+    case BarItemKind::Feather:
+        return "Feather menu";
+    case BarItemKind::Quill:
+        return "Quill command center";
+    case BarItemKind::Workspaces:
+        return "Workspaces";
+    case BarItemKind::Notifications:
+        return "Notifications";
+    case BarItemKind::Clock:
+        return "Clock";
+    default:
+        return "";
+    }
+}
+
+} // namespace
+
+class BarTile final : public UI::Widget
+{
+public:
+    BarTile(BarView& view, size_t item) : m_view(view), m_item(item) {}
+
+    size_t Item() const
+    {
+        return m_item;
+    }
+
+    bool StateAffectsPaint() const override
+    {
+        return true;
+    }
+
+    bool OnPointer(const UI::PointerEvent& event) override
+    {
+        const bool has_menu = m_view.m_model.MenuOf(m_item) != nullptr;
+        // The clock's popover and calendar are not built (M42 scope), so it takes no press.
+        if (!has_menu && m_view.m_model.Items()[m_item].kind == BarItemKind::Clock)
+        {
+            return false;
+        }
+        if (event.kind == UI::PointerKind::Enter)
+        {
+            if (has_menu && m_view.m_callbacks.hover)
+            {
+                m_view.m_callbacks.hover(m_item);
+            }
+            return false;
+        }
+        if (event.kind != UI::PointerKind::Press || event.button != UI::Button::Left)
+        {
+            return false;
+        }
+        if (m_view.m_callbacks.open)
+        {
+            m_view.m_callbacks.open(m_item);
+        }
+        if (m_view.m_callbacks.press)
+        {
+            m_view.m_callbacks.press();
+        }
+        return true;
+    }
+
+    void Paint(Graphics::Canvas& canvas, const UI::PaintContext& context) override
+    {
+        const UI::Theme& theme = context.theme;
+        const BarModel& model = m_view.m_model;
+        const BarItem& item = model.Items()[m_item];
+        const int32_t width = Bounds().width;
+        const bool tracked = m_view.m_tracked == m_item;
+        const bool open = tracked && m_view.m_mode == BarMode::Open;
+        const bool keyed = tracked && m_view.m_mode == BarMode::Focused;
+        const bool lit = Hovered() || keyed;
+        if (open)
+        {
+            canvas.FillRoundedRectangle({0, 0, width, BarItemHeight}, BarItemRadius, theme.accent);
+        }
+        else if (lit)
+        {
+            canvas.FillRoundedRectangle({0, 0, width, BarItemHeight}, BarItemRadius, theme.raised);
+        }
+        if (keyed)
+        {
+            canvas.StrokeRoundedRectangle({0, 0, width, BarItemHeight}, BarItemRadius, 1,
+                                          theme.accent);
+        }
+        const int32_t glyph_top = (BarItemHeight - BarStatusGlyph) / 2;
+        switch (item.kind)
+        {
+        case BarItemKind::Feather:
+        {
+            const int32_t top = (BarItemHeight - BarFeatherSize) / 2;
+            UI::DrawFeather(canvas, {BarFeatherPadding, top, BarFeatherSize, BarFeatherSize},
+                            open ? theme.on_accent : theme.accent,
+                            open ? theme.accent : (lit ? theme.raised : theme.bar));
+            break;
+        }
+        case BarItemKind::AppName:
+            DrawText(canvas, model.AppMenu().title, false, open ? theme.on_accent : theme.accent);
+            break;
+        case BarItemKind::Title:
+            DrawText(canvas, model.Menus()[item.menu].title, false,
+                     open ? theme.on_accent : (lit ? theme.text : theme.muted));
+            break;
+        case BarItemKind::Clock:
+            DrawText(canvas, model.ClockLabel(), true, theme.text);
+            break;
+        case BarItemKind::Quill:
+            UI::DrawGlyph(canvas, UI::GlyphId::Search,
+                          {BarItemPadding, glyph_top, BarStatusGlyph, BarStatusGlyph}, theme.text);
+            break;
+        case BarItemKind::Notifications:
+            UI::DrawGlyph(canvas, UI::GlyphId::Bell,
+                          {BarItemPadding, glyph_top, BarStatusGlyph, BarStatusGlyph}, theme.text);
+            break;
+        case BarItemKind::Workspaces:
+            DrawPills(canvas, theme);
+            break;
+        }
+    }
+
+private:
+    void DrawText(Graphics::Canvas& canvas, const Text::Foreign& text, bool tabular,
+                  Graphics::Color color)
+    {
+        Lay(m_layout, text, tabular);
+        const auto extent = m_layout.Extent();
+        canvas.DrawLayout(
+            m_layout,
+            {BarItemPadding, (BarItemHeight - extent.height) / 2, extent.width, extent.height},
+            color);
+    }
+
+    void DrawPills(Graphics::Canvas& canvas, const UI::Theme& theme)
+    {
+        const BarModel& model = m_view.m_model;
+        const int32_t top = (BarItemHeight - BarPillHeight) / 2;
+        for (uint32_t number = 1; number <= model.WorkspaceCount(); ++number)
+        {
+            const UI::Rectangle pill{BarItemPadding + static_cast<int32_t>(number - 1) *
+                                                          (BarPillWidth + BarPillGap),
+                                     top, BarPillWidth, BarPillHeight};
+            const bool current = number == model.Workspace();
+            if (current || model.Occupied(number))
+            {
+                canvas.FillRoundedRectangle(pill, BarPillRadius,
+                                            current ? theme.accent : theme.muted);
+            }
+            canvas.StrokeRoundedRectangle(pill, BarPillRadius, 1,
+                                          current ? theme.accent : theme.muted);
+        }
+    }
+
+    BarView& m_view;
+    size_t m_item;
+    Text::Layout m_layout;
+};
+
+BarView::BarView(const BarModel& model, Callbacks callbacks)
+    : m_model(model), m_callbacks(std::move(callbacks))
+{
+    SetRole(UI::Role::MenuBar);
+    SetLabel("Menu bar");
+}
+
+BarView::~BarView() = default;
+
+Wire::SetLayer BarView::Placement()
+{
+    Wire::SetLayer placement = {};
+    placement.layer = Wire::LayerBar;
+    placement.edges = Wire::EdgeLeft | Wire::EdgeTop | Wire::EdgeRight;
+    placement.exclusive = static_cast<uint32_t>(BarHeight);
+    // A menu is a popup of this layer, which needs the keyboard (M42 1.3).
+    placement.keyboard = Wire::KeyboardOnDemand;
+    return placement;
+}
+
+int32_t BarView::Measure(const Text::Foreign& text, bool tabular)
+{
+    Text::Layout layout;
+    Lay(layout, text, tabular);
+    return layout.Extent().width;
+}
+
+bool BarView::Rebuild()
+{
+    const std::vector<BarItem>& items = m_model.Items();
+    std::vector<std::string> names(items.size());
+    std::string built;
+    for (size_t index = 0; index < items.size(); ++index)
+    {
+        const BarItem& item = items[index];
+        if (!item.shown)
+        {
+            continue;
+        }
+        std::string& name = names[index];
+        name = NameOf(item.kind);
+        if (item.kind == BarItemKind::AppName)
+        {
+            name = m_model.AppMenu().title.Bytes();
+        }
+        else if (item.kind == BarItemKind::Title)
+        {
+            name = m_model.Menus()[item.menu].title.Bytes();
+        }
+        else if (item.kind == BarItemKind::Clock)
+        {
+            name = m_model.ClockLabel().Bytes();
+        }
+        built += std::to_string(index) + ' ' + std::to_string(item.rect.x) + ',' +
+                 std::to_string(item.rect.y) + ' ' + std::to_string(item.rect.width) + 'x' +
+                 std::to_string(item.rect.height) + ' ' + name + '\n';
+    }
+    std::string drawn = built + std::to_string(m_model.Workspace());
+    for (uint32_t number = 1; number <= m_model.WorkspaceCount(); ++number)
+    {
+        drawn += m_model.Occupied(number) ? '+' : '-';
+    }
+    if (drawn == m_drawn)
+    {
+        return false;
+    }
+    m_drawn = std::move(drawn);
+    if (built == m_built)
+    {
+        Invalidate();
+        return true;
+    }
+    m_built = std::move(built);
+
+    while (ChildCount() > 0)
+    {
+        Remove(*ChildAt(ChildCount() - 1));
+    }
+    m_tiles.clear();
+    for (size_t index = 0; index < items.size(); ++index)
+    {
+        const BarItem& item = items[index];
+        if (!item.shown)
+        {
+            continue;
+        }
+        auto tile = std::make_unique<BarTile>(*this, index);
+        tile->SetLabel(std::move(names[index]));
+        tile->SetRole(item.kind == BarItemKind::Workspaces || item.kind == BarItemKind::Clock
+                          ? UI::Role::Button
+                          : UI::Role::MenuItem);
+        m_tiles.push_back(tile.get());
+        Add(std::move(tile));
+    }
+    InvalidateLayout();
+    Invalidate();
+    return true;
+}
+
+void BarView::Arrange(const UI::Rectangle& bounds)
+{
+    Widget::Arrange(bounds);
+    for (BarTile* tile : m_tiles)
+    {
+        const BarRect& rect = m_model.Items()[tile->Item()].rect;
+        tile->Arrange({rect.x, rect.y, rect.width, rect.height});
+    }
+}
+
+void BarView::Paint(Graphics::Canvas& canvas, const UI::PaintContext& context)
+{
+    const UI::Rectangle bounds = Bounds();
+    canvas.FillRectangle({0, 0, bounds.width, bounds.height}, context.theme.bar);
+    canvas.FillRectangle({0, bounds.height - 1, bounds.width, 1}, context.theme.line);
+}
+
+bool BarView::OnPointer(const UI::PointerEvent& event)
+{
+    if (event.kind == UI::PointerKind::Press && m_callbacks.press)
+    {
+        m_callbacks.press();
+        return true;
+    }
+    return false;
+}
+
+void BarView::SetTracking(BarMode mode, size_t item)
+{
+    if (mode == m_mode && item == m_tracked)
+    {
+        return;
+    }
+    m_mode = mode;
+    m_tracked = item;
+    for (BarTile* tile : m_tiles)
+    {
+        tile->Invalidate();
+    }
+}
+
+UI::Widget* BarView::TileOf(size_t item) const
+{
+    for (BarTile* tile : m_tiles)
+    {
+        if (tile->Item() == item)
+        {
+            return tile;
+        }
+    }
+    return nullptr;
+}
+
+bool BarView::Focusable() const
+{
+    return true;
+}
+
+bool BarView::ShowsFocusRing() const
+{
+    return false;
+}
+
+bool BarView::OnKey(const UI::KeyEvent& event)
+{
+    if (m_mode != BarMode::Focused || event.action == UI::KeyAction::Release)
+    {
+        return false;
+    }
+    switch (event.code)
+    {
+    case KeyLeft:
+    case KeyRight:
+        if (m_callbacks.move)
+        {
+            m_callbacks.move(event.code == KeyRight ? 1 : -1);
+        }
+        return true;
+    case KeyDown:
+    case UI::KeyEnter:
+    case UI::KeySpace:
+        if (event.action == UI::KeyAction::Press && m_callbacks.enter)
+        {
+            m_callbacks.enter();
+        }
+        return true;
+    case UI::KeyEscape:
+        if (m_callbacks.leave)
+        {
+            m_callbacks.leave();
+        }
+        return true;
+    default:
+        return false;
+    }
+}
+
+void BarView::OnFocus(bool focused)
+{
+    if (!focused && m_mode == BarMode::Focused && m_callbacks.leave)
+    {
+        m_callbacks.leave();
+    }
+}
+
+} // namespace FeatherOS::Desktop::Shell

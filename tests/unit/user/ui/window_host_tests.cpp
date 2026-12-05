@@ -775,15 +775,21 @@ TEST_CASE("ui application: the compositor's theme at the start and when it chang
     CHECK(rig.peer.violations.empty());
 }
 
-TEST_CASE("ui application: a second window is refused and a failed one leaves none",
+TEST_CASE("ui application: a failed window leaves none and the ninth is refused",
           "[ui][window_host][application]")
 {
     Rig rig(false);
     UI::Application application(*rig.connection);
     CHECK(application.OpenWindow("t", {0, 0}) == nullptr);
     CHECK(application.GetWindow() == nullptr);
-    CHECK(application.OpenWindow("t", {50, 50}) != nullptr);
+    for (size_t index = 0; index < UI::Application::MaxWindows; ++index)
+    {
+        CAPTURE(index);
+        CHECK(application.OpenWindow("t", {50, 50}) != nullptr);
+    }
+    CHECK(application.WindowCount() == UI::Application::MaxWindows);
     CHECK(application.OpenWindow("u", {50, 50}) == nullptr);
+    CHECK(rig.peer.violations.empty());
 }
 
 TEST_CASE("ui application: the end of the connection ends Run", "[ui][window_host][application]")

@@ -1,0 +1,12 @@
+name=Window C
+short=Window C
+description=A test window for the desktop preview
+icon=lamp
+color=#c0903a
+category=Accessories
+command=/system/wintest --title "Window C" --size 300x200
+keywords=preview test window
+flags=single
+role=
+rights=all
+view=

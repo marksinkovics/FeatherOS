@@ -28,6 +28,8 @@ public:
     void SetOutput(int32_t width, int32_t height);
     // The pointer is drawn in the theme's accent.
     void SetTheme(UI::ThemeId theme, UI::AccentId accent);
+    // The desk's colour alone, with no feather (the shell's `wallpaper=plain`, M42 1.12).
+    void SetPlainWallpaper(bool plain);
 
     Scene& GetScene();
     Cursor& GetCursor();
@@ -51,6 +53,7 @@ private:
     int32_t m_height = 0;
     UI::ThemeId m_theme = UI::ThemeId::Dusk;
     UI::AccentId m_accent = UI::AccentId::Default;
+    bool m_plain = false;
     bool m_wallpaper_current = false;
 };
 

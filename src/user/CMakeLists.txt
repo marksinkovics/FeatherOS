@@ -14,6 +14,7 @@ set(FEATHEROS_PROGRAMS
     umount:umount ln:ln readlink:readlink sync:sync fbtest:fbtest fbdemo:fbdemo fbbench:fbbench fontview:fontview
     uicard:uicard lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
     compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements
+    trash:trash desktop:desktop_main launch:launch deskshell:shell_main
 )
 # Programs that define _start themselves instead of linking the C library's, which calls main.
 # The kernel's own tests run test_program and read the raw arguments block; hardening runs
@@ -66,7 +67,9 @@ add_library(featheros_user_support STATIC
     calculator.cpp
     command_line.cpp
     desktop/client/connection.cpp
+    desktop/client/layer.cpp
     desktop/client/popup.cpp
+    desktop/client/shell.cpp
     desktop/client/socket_peer.cpp
     desktop/client/test_pattern.cpp
     desktop/client/window.cpp
@@ -83,16 +86,56 @@ add_library(featheros_user_support STATIC
     desktop/compositor/scene_file.cpp
     desktop/compositor/seat.cpp
     desktop/compositor/server.cpp
+    desktop/compositor/shell_link.cpp
     desktop/compositor/stage.cpp
     desktop/compositor/switcher_view.cpp
     desktop/compositor/thumbnails.cpp
     desktop/compositor/transport.cpp
     desktop/placement.cpp
     desktop/scene/scene.cpp
+    desktop/session/control.cpp
+    desktop/session/control_reader.cpp
+    desktop/session/directory_source.cpp
+    desktop/session/frame.cpp
+    desktop/session/gate.cpp
+    desktop/session/launch_plan.cpp
+    desktop/session/registry.cpp
+    desktop/session/roles.cpp
+    desktop/session/session_client.cpp
+    desktop/session/session_server.cpp
+    desktop/session/session_sockets.cpp
+    desktop/session/session_wire.cpp
+    desktop/session/supervisor.cpp
+    desktop/shell/bar_controller.cpp
+    desktop/shell/bar_menus.cpp
+    desktop/shell/bar_model.cpp
+    desktop/shell/bar_tracking.cpp
+    desktop/shell/dialogs.cpp
+    desktop/shell/bar_view.cpp
+    desktop/shell/commands.cpp
+    desktop/shell/dock_model.cpp
+    desktop/shell/dock_view.cpp
+    desktop/shell/feather_model.cpp
+    desktop/shell/notices.cpp
+    desktop/shell/popover.cpp
+    desktop/shell/quill_state.cpp
+    desktop/shell/quill_view.cpp
+    desktop/shell/results.cpp
+    desktop/shell/score.cpp
+    desktop/shell/settings.cpp
+    desktop/shell/shell_app.cpp
+    desktop/shell/status.cpp
+    desktop/shell/toast_layer.cpp
+    desktop/shell/trash_state.cpp
+    desktop/trash/system_files.cpp
+    desktop/trash/trash.cpp
+    desktop/wire/access_messages.cpp
     desktop/wire/decoder.cpp
     desktop/wire/descriptor_slot.cpp
     desktop/wire/encoder.cpp
+    desktop/wire/glyphs.cpp
     desktop/wire/messages.cpp
+    desktop/wire/shell_messages.cpp
     desktop/wm/animation.cpp
     desktop/wm/geometry.cpp
     desktop/wm/manager.cpp
@@ -129,6 +172,9 @@ add_library(featheros_user_support STATIC
     raw_terminal.cpp
     tcp_client.cpp
     wintest_hostile.cpp
+    wintest_layer.cpp
+    wintest_session.cpp
+    wintest_shell.cpp
     text/face.cpp
     text/flow.cpp
     text/font_data.cpp
@@ -144,6 +190,7 @@ add_library(featheros_user_support STATIC
     ui/art.cpp
     ui/card.cpp
     ui/clipboard.cpp
+    ui/connection_hub.cpp
     ui/controls/button.cpp
     ui/controls/icon_grid.cpp
     ui/controls/label.cpp
@@ -160,13 +207,19 @@ add_library(featheros_user_support STATIC
     ui/controls/text_field.cpp
     ui/controls/toggle.cpp
     ui/dialog.cpp
+    ui/directory_lister.cpp
+    ui/document.cpp
+    ui/document_path.cpp
     ui/fade.cpp
+    ui/file_dialog.cpp
     ui/fonts.cpp
     ui/gallery.cpp
     ui/host.cpp
     ui/keymap.cpp
+    ui/layer_host.cpp
     ui/layout.cpp
     ui/menu.cpp
+    ui/menu_bar_model.cpp
     ui/offscreen_host.cpp
     ui/popup_surface.cpp
     ui/root.cpp

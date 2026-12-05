@@ -13,6 +13,9 @@
 //                      [--keys CODE,...] [--hover ROLE:LABEL] [--context X,Y]
 //                      [--advance MS] [--popup-out FILE]
 //                      --system DIR --out FILE
+//   guirender shell --size WxH [--theme ID] [--accent ID] [--app ID:NAME] [--workspaces N]
+//                   [--workspace N] [--clock "YYYY-MM-DD HH:MM"]
+//                   [--also ID:NAME,... --pins ID,... --dock-out FILE] --system DIR --out FILE
 //
 // DIR is a folder laid out like /system (gui/outlines.fvo and fonts/ inside).
 //
@@ -45,6 +48,13 @@
 // --out is the window alone, and --popup-out writes the surface of the popup that is open then
 // (a menu or a tooltip) as a PAM, which --image of the desktop subcommand places at the position
 // the compositor logs. An --image is a PPM (a window) or a PAM (premultiplied, a popup).
+// shell is the shell's bar (M42 1.7) at the width of --size, 28 rows high, as a PPM: the desktop's
+// menus, or with --app those of a launched app of that name whose one window is focused on the
+// current workspace. --dock-out also writes the dock's layer buffer as a PAM (--pins its pinned
+// ids in order, default the --app and then the --also apps; --also adds apps that are registered
+// and not running), over the Trash item, as the shell's dock draws it for that screen.
+// notices is the shell's toasts (--out) and its notification list (--popup-out), each a PPM of its
+// layer's buffer, over a built-in sample of three notices (M42 1.9).
 #include "boot_frames.h"
 #include "user/boot_picture/frame_file.h"
 #include "user/boot_picture/painter.h"
@@ -54,6 +64,11 @@
 #include "user/desktop/compositor/overview_view.h"
 #include "user/desktop/compositor/scene_file.h"
 #include "user/desktop/client/test_pattern.h"
+#include "user/desktop/shell/bar_view.h"
+#include "user/desktop/shell/dock_view.h"
+#include "user/desktop/shell/popover.h"
+#include "user/desktop/shell/toast_layer.h"
+#include "user/desktop/shell/status.h"
 #include "user/desktop/compositor/stage.h"
 #include "user/desktop/compositor/switcher_view.h"
 #include "user/desktop/compositor/thumbnails.h"
@@ -69,11 +84,13 @@
 #include "user/ui/tooltip.h"
 #include "user/ui/window.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -140,6 +157,13 @@ struct Options
     std::string context;
     std::string popup_out;
     uint32_t advance = 0;
+    std::string app;
+    std::string also;
+    std::string pins;
+    std::string dock_out;
+    uint32_t workspaces = 4;
+    uint32_t workspace = 1;
+    std::string clock = "2026-11-30 09:41";
     // The value of --window, of --pattern with `pattern` set, or of --image with `image` set, in
     // the order given.
     struct Window
@@ -313,6 +337,34 @@ Options ParseOptions(int argc, char** argv)
         else if (std::strcmp(key, "--frame") == 0)
         {
             ok = ParseNumber(value, 10, options.frame);
+        }
+        else if (std::strcmp(key, "--app") == 0)
+        {
+            options.app = value;
+        }
+        else if (std::strcmp(key, "--also") == 0)
+        {
+            options.also = value;
+        }
+        else if (std::strcmp(key, "--pins") == 0)
+        {
+            options.pins = value;
+        }
+        else if (std::strcmp(key, "--dock-out") == 0)
+        {
+            options.dock_out = value;
+        }
+        else if (std::strcmp(key, "--workspaces") == 0)
+        {
+            ok = ParseNumber(value, 10, options.workspaces);
+        }
+        else if (std::strcmp(key, "--workspace") == 0)
+        {
+            ok = ParseNumber(value, 10, options.workspace);
+        }
+        else if (std::strcmp(key, "--clock") == 0)
+        {
+            options.clock = value;
         }
         else
         {
@@ -1267,14 +1319,279 @@ int RenderElements(const Options& options)
     return 0;
 }
 
+class AppFiles final : public FeatherOS::Desktop::Session::FileSource
+{
+public:
+    void Add(const std::string& id, const std::string& name)
+    {
+        m_files[id + ".app"] = "name=" + name + "\ncommand=/system/" + id + "\n";
+    }
+
+    bool List(std::vector<std::string>* names, size_t limit) override
+    {
+        names->clear();
+        for (const auto& file : m_files)
+        {
+            if (names->size() < limit)
+            {
+                names->push_back(file.first);
+            }
+        }
+        return true;
+    }
+
+    bool Read(const std::string& name, std::string* bytes, size_t limit) override
+    {
+        const auto found = m_files.find(name);
+        if (found == m_files.end())
+        {
+            return false;
+        }
+        *bytes = found->second.substr(0, limit + 1);
+        return true;
+    }
+
+private:
+    std::map<std::string, std::string> m_files;
+};
+
+int RenderShell(const Options& options)
+{
+    namespace Desktop = FeatherOS::Desktop;
+    namespace Shell = FeatherOS::Desktop::Shell;
+    UI::ThemeId theme = UI::ThemeId::Dusk;
+    UI::AccentId accent = UI::AccentId::Default;
+    if (!UI::ParseThemeId(options.theme.c_str(), &theme))
+    {
+        Fail("--theme is not a theme id");
+    }
+    if (!options.accent_text.empty() && !UI::ParseAccentId(options.accent_text.c_str(), &accent))
+    {
+        Fail("--accent is not an accent id");
+    }
+    if (options.size == 0 || options.size > 4096 || options.out.empty() || options.system.empty())
+    {
+        Fail("--size WxH, --system and --out are required");
+    }
+    if (options.workspaces == 0 || options.workspace == 0 ||
+        options.workspace > options.workspaces)
+    {
+        Fail("--workspace is not one of --workspaces");
+    }
+    int64_t clock = 0;
+    if (!Shell::ParseClock(options.clock, &clock))
+    {
+        Fail("--clock is not YYYY-MM-DD HH:MM");
+    }
+    Desktop::ShellMirror mirror;
+    mirror.has_state = true;
+    mirror.state.output_width = options.size;
+    mirror.state.workspace = options.workspace;
+    mirror.state.workspace_count = options.workspaces;
+    AppFiles source;
+    std::vector<std::string> ids;
+    const auto split = [](const std::string& list)
+    {
+        std::vector<std::string> parts;
+        std::size_t start = 0;
+        while (start < list.size())
+        {
+            const std::size_t comma = std::min(list.find(',', start), list.size());
+            parts.push_back(list.substr(start, comma - start));
+            start = comma + 1;
+        }
+        return parts;
+    };
+    const auto parse_app = [](const std::string& text, std::string* id, std::string* name)
+    {
+        const std::size_t colon = text.find(':');
+        if (colon == std::string::npos || colon == 0 || colon + 1 == text.size() ||
+            colon >= sizeof(Desktop::Wire::ShellApp{}.app_id))
+        {
+            Fail("--app and --also are not ID:NAME");
+        }
+        *id = text.substr(0, colon);
+        *name = text.substr(colon + 1);
+    };
+    for (const std::string& text : split(options.also))
+    {
+        std::string id;
+        std::string name;
+        parse_app(text, &id, &name);
+        source.Add(id, name);
+        ids.push_back(id);
+    }
+    if (!options.app.empty())
+    {
+        std::string id;
+        std::string name;
+        parse_app(options.app, &id, &name);
+        Desktop::Wire::ShellApp app = {};
+        app.flags = Desktop::Wire::ShellAppLaunched;
+        app.windows = 1;
+        std::memcpy(app.app_id, id.data(), id.size());
+        mirror.apps[1] = app;
+        Desktop::Wire::ShellWindow window = {};
+        window.app = 1;
+        window.workspace = options.workspace;
+        window.flags = Desktop::Wire::ShellWindowFocused;
+        mirror.windows[2] = window;
+        mirror.state.focused_window = 2;
+        mirror.state.focused_app = 1;
+        source.Add(id, name);
+        ids.insert(ids.begin(), id);
+    }
+    Desktop::Session::Registry registry;
+    registry.Load(source);
+
+    LoadSystemArt(options.system);
+    const std::string fonts = options.system + "/fonts/";
+    UI::SetFontDirectory(fonts.c_str());
+    Shell::BarModel model;
+    model.Update(mirror, registry);
+    model.SetClock(clock);
+    model.Arrange(static_cast<int32_t>(options.size), &Shell::BarView::Measure);
+    auto view = std::make_unique<Shell::BarView>(model, Shell::BarView::Callbacks{});
+    view->Rebuild();
+    UI::OffscreenHost host({static_cast<int32_t>(options.size), Shell::BarHeight});
+    UI::Window window(host);
+    window.SetReduceMotion(true);
+    window.SetTheme(UI::WithAccent(UI::BaseTheme(theme), accent));
+    window.GetRoot().SetContent(std::move(view));
+    for (int round = 0; round < 16; ++round)
+    {
+        window.Frame(0);
+    }
+    if (!WritePpm(options.out, host.WindowPixels()))
+    {
+        Fail("cannot write --out");
+    }
+    if (!options.dock_out.empty())
+    {
+        Shell::DockModel dock;
+        dock.SetPinned(options.pins.empty() ? ids : split(options.pins));
+        dock.SetTrash(true);
+        dock.SetGeometry(Shell::DockSizeDefault,
+                         Shell::DockAvailable(static_cast<int32_t>(options.size)));
+        dock.Update(mirror, registry, 0);
+        auto dock_view = std::make_unique<Shell::DockView>(dock, Shell::DockView::Callbacks{});
+        dock_view->Rebuild();
+        UI::OffscreenHost dock_host(Shell::DockView::BufferSize(dock.Layout()),
+                                    Graphics::PixelFormat::PremultipliedArgb);
+        UI::Window dock_window(dock_host);
+        dock_window.SetReduceMotion(true);
+        dock_window.SetTheme(UI::WithAccent(UI::BaseTheme(theme), accent));
+        dock_window.GetRoot().SetTransparent(true);
+        dock_window.GetRoot().SetContent(std::move(dock_view));
+        for (int round = 0; round < 16; ++round)
+        {
+            dock_window.Frame(0);
+        }
+        if (!WritePam(options.dock_out, dock_host.WindowPixels()))
+        {
+            Fail("cannot write --dock-out");
+        }
+    }
+    return 0;
+}
+
+int RenderNotices(const Options& options)
+{
+    namespace Desktop = FeatherOS::Desktop;
+    namespace Shell = FeatherOS::Desktop::Shell;
+    UI::ThemeId theme = UI::ThemeId::Dusk;
+    UI::AccentId accent = UI::AccentId::Default;
+    if (!UI::ParseThemeId(options.theme.c_str(), &theme))
+    {
+        Fail("--theme is not a theme id");
+    }
+    if (!options.accent_text.empty() && !UI::ParseAccentId(options.accent_text.c_str(), &accent))
+    {
+        Fail("--accent is not an accent id");
+    }
+    if (options.out.empty() || options.popup_out.empty() || options.system.empty())
+    {
+        Fail("--system, --out and --popup-out are required");
+    }
+    LoadSystemArt(options.system);
+    const std::string fonts = options.system + "/fonts/";
+    UI::SetFontDirectory(fonts.c_str());
+
+    Shell::NoticeModel model;
+    model.SetSeconds(0);
+    const auto notify = [&model](uint32_t app, uint32_t id, uint32_t glyph, const char* text,
+                                 int64_t now)
+    {
+        Desktop::Wire::Notify wire = {};
+        wire.id = id;
+        wire.glyph = glyph;
+        std::strncpy(wire.text, text, sizeof(wire.text) - 1);
+        model.Post(app, wire, now);
+    };
+    notify(2, 1, 5, "Download finished\nThe file is in your Downloads folder.", 0);
+    notify(3, 2, 0,
+           "Backup failed\nThe backup could not be finished because the disk is full and nothing "
+           "at all was written to it.",
+           10);
+    model.PostOwn("Moved to Workspace 2", 20);
+
+    std::vector<std::unique_ptr<UI::OffscreenHost>> hosts;
+    std::vector<std::unique_ptr<UI::Window>> windows;
+    const auto open = [&](const Desktop::Wire::SetLayer&, UI::Size size) -> UI::Window*
+    {
+        hosts.push_back(std::make_unique<UI::OffscreenHost>(size));
+        windows.push_back(std::make_unique<UI::Window>(*hosts.back()));
+        windows.back()->SetReduceMotion(true);
+        windows.back()->SetTheme(UI::WithAccent(UI::BaseTheme(theme), accent));
+        return windows.back().get();
+    };
+    const auto resize = [&](UI::Window* window, const Desktop::Wire::SetLayer&, UI::Size size)
+    {
+        for (size_t index = 0; index < windows.size(); ++index)
+        {
+            if (windows[index].get() == window)
+            {
+                hosts[index]->Resize(size);
+                return true;
+            }
+        }
+        return false;
+    };
+    Shell::ToastLayer::Hooks toast_hooks;
+    toast_hooks.open = open;
+    toast_hooks.resize = resize;
+    Shell::ToastLayer toasts(toast_hooks);
+    toasts.Sync(model);
+    Shell::NoticePopover::Hooks popover_hooks;
+    popover_hooks.open = open;
+    Shell::NoticePopover popover(popover_hooks);
+    popover.Open(model, 120000, 1024, 1000);
+    if (toasts.Surface() == nullptr || popover.Surface() == nullptr)
+    {
+        Fail("no layer");
+    }
+    for (size_t index = 0; index < windows.size(); ++index)
+    {
+        for (int round = 0; round < 16; ++round)
+        {
+            windows[index]->Frame(0);
+        }
+        if (!WritePpm(index == 0 ? options.out : options.popup_out, hosts[index]->WindowPixels()))
+        {
+            Fail("cannot write the picture");
+        }
+    }
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
 {
     if (argc < 2)
     {
-        Fail("usage: guirender pointer|card|desktop|boot|boot-frames|elements --size S --system DIR "
-             "--out FILE ...");
+        Fail("usage: guirender pointer|card|desktop|boot|boot-frames|elements|shell|notices --size S "
+             "--system DIR --out FILE ...");
     }
     const Options options = ParseOptions(argc, argv);
     if (std::strcmp(argv[1], "pointer") == 0)
@@ -1300,6 +1617,14 @@ int main(int argc, char** argv)
     if (std::strcmp(argv[1], "elements") == 0)
     {
         return RenderElements(options);
+    }
+    if (std::strcmp(argv[1], "shell") == 0)
+    {
+        return RenderShell(options);
+    }
+    if (std::strcmp(argv[1], "notices") == 0)
+    {
+        return RenderNotices(options);
     }
     Fail("unknown subcommand");
 }

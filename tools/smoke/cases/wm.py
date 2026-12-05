@@ -84,6 +84,9 @@ PROBE = ("probe", 240, 160, False)
 HELD_PROBE = ("hprobe", 240, 160, False)
 BYSTANDER_ROBUST = ("other", 200, 140, False)
 SHELL = ("shell", 0, 0, False)
+# The notices run of the shell part has no window of its own: the app that
+# sends them has one.
+NOTICER = ("notices", 0, 0, False)
 ROBUST = (PROBE, BYSTANDER_ROBUST, SHELL)
 ROBUST_HELD = (HELD_PROBE, BYSTANDER_ROBUST, SHELL)
 OPTIONS = {
@@ -201,6 +204,9 @@ ALL_RUNS = (
     ("dusk", "left", (BUSY,), "switcher"),
     ("dusk", "left", SWITCH_WINDOWS, "overview"),
     ("dusk", "left", MANY_WINDOWS, "overview"),
+    ("dusk", "left", (LONE,), "layers"),
+    ("dusk", "left", (LONE,), "shell"),
+    ("dusk", "left", (NOTICER,), "shell"),
     ("dusk", "left", ROBUST, "robust"),
     ("dusk", "left", ROBUST_HELD, "robust"),
 )
@@ -215,6 +221,8 @@ DEFAULT_PARTS = (
     "spaces",
     "switcher",
     "overview",
+    "layers",
+    "shell",
 )
 PARTS = (
     "frames",
@@ -225,12 +233,92 @@ PARTS = (
     "spaces",
     "switcher",
     "overview",
+    "layers",
+    "shell",
     "robust",
 )
 # What the compositor holds the transitions at, in ms (design 1.6): 60 ms is
 # the Working pointer's drawing 0, 200 ms its drawing 2.
 HOLD_MS = 60
 LONE_HOLD_MS = 200
+# The layers run (design M42 1.3, T6, T7): a stand-in for the shell, started
+# by the compositor with the Shell role, opens a bar that reserves 28 px at the
+# top and a dock that reserves 62 px at the bottom, in a buffer with a 10 px
+# shadow on three sides, both transparent so that the picture is the windows'.
+# A press on the bar ends it.
+LAYER_DOCK_SIZE = (360, 62)
+LAYER_SHADOW = 10
+LAYER_BAR = "bar:edges=ltr,size=0x28,exclusive=28,draw=clear"
+LAYER_DOCK_BUFFER = (
+    f"{LAYER_DOCK_SIZE[0] + 2 * LAYER_SHADOW}x"
+    f"{LAYER_DOCK_SIZE[1] + LAYER_SHADOW}"
+)
+LAYER_DOCK = (
+    f"dock:edges=b,size={LAYER_DOCK_BUFFER},"
+    f"inset={LAYER_SHADOW}/{LAYER_SHADOW}/{LAYER_SHADOW}/0,exclusive=62,"
+    "keyboard=1,focus=2,draw=clear"
+)
+LAYER_LINE = re.compile(
+    r"^layer (\d+) (\w+) (-?\d+),(-?\d+),(\d+),(\d+) "
+    r"(-?\d+),(-?\d+),(\d+),(\d+) (\S+)$",
+    re.MULTILINE,
+)
+# The shell run (design M42 1.5, T8, T9): a stand-in for the shell that asks
+# for what it must not get, each on a connection of its own, a process with no
+# role that asks the same, an app that hangs and one that answers. What each
+# connection was ended with is the Error code of the wire (1 BadMessage, 8
+# NotPermitted).
+SHELL_COMMAND = (
+    "compositor --log --dev "
+    '--start-role shell "wintest --shell-hostile --target calc '
+    '--bystander mn --menus mn,fl" '
+    '--start "wintest --shell-hostile --no-role" '
+    '--start "wintest --app calc --hang" --start "wintest --menu mn" '
+    '--start "wintest --menu-flood fl"\n'
+)
+# The menus of design 1.6 (T8): the list of an app reaches the shell and a
+# choice reaches the app; a choice from a list that was replaced does not; a
+# flood of 256-item lists reaches the shell ten times a second at most and
+# the shell, which stops reading for a while, is not ended.
+SHELL_MENU_INTERVAL_MS = 100
+SHELL_MENU_FLOOD = re.compile(
+    rb"wintest shell-hostile: menu-flood: begins (\d+) in (\d+) ms, "
+    rb"(survived|ended), errors (\d+), final serial (\d+)"
+)
+# The notifications, shortcuts and look of design 1.4, 1.9 and 1.12 (T8, T9):
+# an app that sends twelve at once, a stand-in for the shell that counts what
+# reaches it and clicks one, registers keys (two of them the window table's)
+# and sets a look. The line is short: the guest's console takes 255
+# characters of one.
+NOTICE_COMMAND = (
+    "compositor --log --dev "
+    '--start-role shell "wintest --shell-hostile --notices nt --keys" '
+    '--start "wintest --notify nt"\n'
+)
+# The burst of 8 passes; the refill (4 a second) may give a ninth while the
+# twelve are read.
+NOTICE_BURST = 8
+SHELL_ENDED = {
+    "attach-without-role": 8,
+    "action-without-role": 8,
+    "action-before-attach": 1,
+    "unknown-action": 1,
+    "action-zero": 1,
+    "snap-zone-8": 1,
+    "workspace-0": 1,
+    "workspace-10": 1,
+    "value-on-close": 1,
+    "second-attach": 1,
+    "icon-before-attach": 1,
+}
+SHELL_SURVIVED = ("attach", "foreign-numbers", "force-quit-numbers")
+SHELL_VERDICT = re.compile(
+    rb"wintest shell-hostile: ([a-z0-9-]+): (survived|ended (\d+))"
+)
+# The zones of a shell that ended are kept this long (5 s); the case allows a
+# little for the time between the end and the line that told it.
+LAYER_GRACE_SECONDS = 5
+LAYER_GRACE_MINIMUM = 3.0
 # The scene of a desktop with no window, for the pointer's own picture.
 EMPTY_SCENE = (
     b"theme dusk\nbuttons left\nreserve "
@@ -274,6 +362,7 @@ SLOW_STAGES = (
     ("the menu of the hung window shows Force Quit", 150),
     ("ending the compositor", 90),
     ("every kind of bad message", 150),
+    ("the shell stand-in finished", 300),
 )
 # The shell is given this long after its prompt before the command is typed,
 # and a command that is not echoed within RETYPE_SECONDS is typed again after
@@ -583,7 +672,8 @@ class Wm(Compositor):
         if self.part != "all" and self.part not in PARTS:
             raise RuntimeError(
                 f"WM_PART={self.part} is not frames, forcequit, resize, "
-                "zones, motion, spaces, switcher, overview or robust"
+                "zones, motion, spaces, switcher, overview, layers, "
+                "shell or robust"
             )
         self.runs = tuple(
             run
@@ -676,7 +766,22 @@ class Wm(Compositor):
             "and Hidden closed it, Super+Tab replaced it with the switcher, a "
             "digit showed another workspace's grid, its fade held halfway "
             "differed from both ends, and no client heard a key or a press "
-            "of it"
+            "of it; "
+            "a stand-in for the shell was ended with NotPermitted when it "
+            "held no role and with BadMessage for each action it must not "
+            "send, an action on a number that is no window or app changed "
+            "nothing, Force Quit left the app that answers and ended the one "
+            "that hung, by signal 9, and no other process; an app's twelve "
+            "notifications at once reached the shell as its burst of eight, a "
+            "click on one reached the app, the shell's keys reached it once "
+            "each and the two of the window table were ignored, and its look "
+            "reached the scene; "
+            "layers of a shell's stand-in reserved the zones the window "
+            "maximized into, took the pointer in their boxes and not in their "
+            "shadows, left the focus where it was, one was given the keyboard "
+            "(the window kept its look, Super+W did nothing, a press on the "
+            "window gave it back), and their zones stayed "
+            "until the grace of the shell's end was over"
         )
 
     @property
@@ -745,6 +850,17 @@ class Wm(Compositor):
                     + (" --argb" if argb else "")
                     + OPTIONS.get(title, "")
                 )
+        if kind == "shell":
+            return SHELL_COMMAND if windows == (LONE,) else NOTICE_COMMAND
+        if kind == "layers":
+            # The zones come from the layers, not from --reserve, and the line
+            # is short: the guest's console takes 255 characters of one.
+            return (
+                "compositor --log --dev "
+                f'--start "wintest --title {windows[0][0]}" '
+                f'--start-role shell "wintest --layer {LAYER_BAR} '
+                f'--layer {LAYER_DOCK} --stop-on-press bar"\n'
+            )
         # The console's line is 256 bytes: the switcher run's four programs
         # fit only without the options that are the defaults.
         defaults = (
@@ -988,6 +1104,12 @@ class Wm(Compositor):
                 yield from self.RunZones(ready, windows)
             elif kind == "motion":
                 yield from self.RunMotion(ready, windows)
+            elif kind == "layers":
+                yield from self.RunLayers(ready, windows)
+            elif kind == "shell" and windows == (NOTICER,):
+                yield from self.RunNotices(ready)
+            elif kind == "shell":
+                yield from self.RunShell(ready)
             elif kind == "spaces":
                 yield from self.RunSpaces(ready, windows)
             elif kind == "switcher":
@@ -1469,6 +1591,431 @@ class Wm(Compositor):
         self.Move(pointer)
         self.last_pointer = pointer + (SHAPES[part],)
         return start, pointer, mark
+
+    def Told(self, mark, text, what):
+        """Waits (a generator) for a line another program printed after
+        `mark`."""
+        self.stage = what
+        while text.encode() not in self.out[mark:]:
+            yield
+
+    def RunLayers(self, ready, windows):
+        """Design M42 1.3, tests T6 and T7: a stand-in for the shell, started
+        with the Shell role, opens a bar and a dock. The scene file lists them
+        with the places their edges and margins give, and reserves their
+        zones, so Super+Up maximizes the window into the work area between
+        them and the picture is the windows' alone; the pointer is told in a
+        layer's box and not over its shadow, where the window below has it; a
+        press on the dock leaves the window focused; and when the bar's press
+        ends the shell its zones stay for the grace of 5 s and then go, the
+        window following the area."""
+        title = windows[0][0]
+        width, height = self.width, self.height
+        bar = (0, 0, width, 28)
+        box = ((width - LAYER_DOCK_SIZE[0]) // 2, height - LAYER_DOCK_SIZE[1])
+        dock_box = (box[0], box[1], *LAYER_DOCK_SIZE)
+        dock_buffer = (
+            box[0] - LAYER_SHADOW,
+            box[1] - LAYER_SHADOW,
+            LAYER_DOCK_SIZE[0] + 2 * LAYER_SHADOW,
+            LAYER_DOCK_SIZE[1] + LAYER_SHADOW,
+        )
+        reserve = f"reserve {RESERVE_OPTION}"
+
+        def Layers(scene):
+            return [
+                found.groups()
+                for found in LAYER_LINE.finditer(scene.text.decode())
+            ]
+
+        def Mapped(scene):
+            return (
+                len(Layers(scene)) == 2
+                and reserve in scene.text.decode()
+                and self.Frame(scene, title) is not None
+            )
+
+        scene = yield from self.Until(
+            ready.end(), "the layers and the window mapped", Mapped
+        )
+        by_kind = {layer[1]: layer for layer in Layers(scene)}
+        for kind, buffer, inside, flags in (
+            ("bar", bar, bar, "exclusive=28"),
+            ("dock", dock_buffer, dock_box, "keyboard=1,exclusive=62"),
+        ):
+            layer = by_kind.get(kind)
+            wanted = (*buffer, *inside)
+            if layer is None or tuple(int(n) for n in layer[2:10]) != wanted:
+                self.failure = (
+                    f"the {kind} is {layer}, expected the buffer {buffer} "
+                    f"and the box {inside}"
+                )
+                return
+            if layer[10] != flags:
+                self.failure = f"the {kind} has the flags {layer[10]}"
+                return
+
+        # The window maximizes into the area the layers leave.
+        area = Area(width, height)
+        mark = len(self.out)
+        self.SuperKey("up")
+        scene = yield from self.Until(
+            mark,
+            f"{title} maximized between the layers",
+            self.Where(title, "max", ZoneRect("max", area)),
+        )
+        self.Look("maximized between the layers", None)
+        if self.failure is not None:
+            return
+
+        # The box takes the pointer and the shadow does not: over the shadow
+        # that the window is under, the window has it and the dock is told
+        # nothing.
+        mark = len(self.out)
+        self.Move((dock_box[0] + 20, dock_box[1] + 20))
+        yield from self.Told(
+            mark,
+            "wintest layer dock: pointer enter",
+            "the pointer in the dock",
+        )
+        mark = len(self.out)
+        self.Move((width // 2, height // 2))
+        yield from self.Told(
+            mark,
+            f"wintest {title}: pointer enter",
+            "the pointer in the window",
+        )
+        mark = len(self.out)
+        self.Move((dock_box[0] + 20, dock_box[1] - 4))
+        self.stage = "the pointer over the dock's shadow"
+        until = time.monotonic() + 1.5
+        while time.monotonic() < until:
+            yield
+        if b"wintest layer dock: pointer enter" in self.out[mark:]:
+            self.failure = "the dock's shadow took the pointer"
+            return
+        # A press on the dock is its own, and the window keeps the focus.
+        mark = len(self.out)
+        self.Click((dock_box[0] + 20, dock_box[1] + 20))
+        yield from self.Told(
+            mark,
+            "wintest layer dock: pointer button 272 release",
+            "a click on the dock",
+        )
+        if not self.Silent(
+            [title],
+            ("key leave", "pointer button"),
+            mark,
+            "a click on the dock",
+        ):
+            return
+        if not self.Focused(self.SceneOf(ready.end()), title):
+            self.failure = f"{title} lost the focus to a click on the dock"
+            return
+
+        # The dock asks for the keyboard at its second press (ShellFocus, 1.4):
+        # it has it, the window keeps its look and place, and the keys that act
+        # on a window do nothing; a press on the window gives it back.
+        mark = len(self.out)
+        self.Click((dock_box[0] + 20, dock_box[1] + 20))
+        yield from self.Told(
+            mark,
+            "wintest layer dock: key enter",
+            "the dock given the keyboard",
+        )
+        yield from self.Told(
+            mark, f"wintest {title}: key leave", "the window's key leave"
+        )
+        if not self.Focused(self.SceneOf(ready.end()), title):
+            self.failure = (
+                f"{title} lost its focused look to the dock's keyboard"
+            )
+            return
+        mark = len(self.out)
+        self.SuperKey("w")
+        yield from self.Told(
+            mark, "wintest layer dock: key 125", "the Super key at the dock"
+        )
+        self.stage = "Super+W under the dock's keyboard"
+        until = time.monotonic() + 1.5
+        while time.monotonic() < until:
+            yield
+        if not self.Silent([title], ("close", "key"), mark, "Super+W"):
+            return
+        mark = len(self.out)
+        self.Click((width // 2, height // 2))
+        yield from self.Told(
+            mark,
+            f"wintest {title}: key enter",
+            "the keyboard back at the window",
+        )
+
+        # The bar's press ends the shell. Its zones stay for the grace, and
+        # then the window has the whole screen.
+        mark = len(self.out)
+        self.Click((width // 2, 10))
+        yield from self.Told(
+            mark, "wintest layer bar: stopping", "the shell's end"
+        )
+        ended = time.monotonic()
+        self.stage = "the zones kept for the grace"
+        while time.monotonic() - ended < 2.0:
+            yield
+        scene = self.SceneOf(mark)
+        if (
+            scene is None
+            or Layers(scene)
+            or reserve not in scene.text.decode()
+            or not self.Where(title, "max", ZoneRect("max", area))(scene)
+        ):
+            self.failure = (
+                "the zones of the shell that ended were not kept, or its "
+                "layers are still listed"
+            )
+            return
+        full = (0, 0, width, height)
+        scene = yield from self.Until(
+            mark,
+            "the zones given back after the grace",
+            lambda s: (
+                "reserve 0,0,0,0" in s.text.decode()
+                and self.Where(title, "max", full)(s)
+            ),
+        )
+        kept = time.monotonic() - ended
+        if kept < LAYER_GRACE_MINIMUM:
+            self.failure = (
+                f"the zones of the shell that ended stayed {kept:.1f} s, "
+                f"not the {LAYER_GRACE_SECONDS} s of the grace"
+            )
+            return
+        self.Look("with the zones given back", self.last_pointer)
+
+    def RunShell(self, ready):
+        """Design M42 1.5, tests T8 and T9: see SHELL_COMMAND."""
+        mark = ready.end()
+        yield from self.Told(
+            mark,
+            "wintest shell-hostile: done without a role",
+            "the process with no role asked",
+        )
+        yield from self.Told(
+            mark,
+            "wintest shell-hostile: done with the role",
+            "the shell stand-in finished",
+        )
+        verdicts = {
+            found.group(1).decode(): found.group(2).decode()
+            for found in SHELL_VERDICT.finditer(self.out, mark)
+        }
+        for name, code in SHELL_ENDED.items():
+            if verdicts.get(name) != f"ended {code}":
+                self.failure = (
+                    f"{name}: {verdicts.get(name)!r}, expected ended {code}"
+                )
+                return
+        for name in SHELL_SURVIVED:
+            if verdicts.get(name) != "survived":
+                self.failure = (
+                    f"{name}: {verdicts.get(name)!r}, expected survived"
+                )
+                return
+        if "flood" not in verdicts:
+            self.failure = "the flood of actions has no verdict"
+            return
+        text = self.out[mark:]
+        for line in (
+            b"wintest shell-hostile: force-quit mn: refused while it answers",
+            b"wintest shell-hostile: target calc: unresponsive",
+            b"wintest shell-hostile: force-quit calc: ended it",
+        ):
+            if line not in text:
+                self.failure = f"missing {line.decode()!r}"
+                return
+        forced = list(FORCE_QUIT_LINE.finditer(self.out, mark))
+        if len(forced) != 1:
+            self.failure = (
+                f"Force Quit ended {len(forced)} processes, expected only "
+                "the one that hung"
+            )
+            return
+        process = int(forced[0].group(1))
+        self.stage = "the process Force Quit ended"
+        while not any(
+            int(line.group(1)) == process
+            for line in PROCESS_ENDED.finditer(self.out, mark)
+        ):
+            yield
+        ended = next(
+            line
+            for line in PROCESS_ENDED.finditer(self.out, mark)
+            if int(line.group(1)) == process
+        )
+        if ended.group(2) != b"9":
+            self.failure = (
+                f"process {process} ended as {ended.group(0)!r}, not by "
+                "signal 9"
+            )
+            return
+        for line in PROCESS_ENDED.finditer(self.out, mark):
+            if (
+                int(line.group(1)) != process
+                and b"shell-hostile" not in line.group(0)
+                and line.group(3) not in (None, b"0")
+            ):
+                self.failure = f"another process failed: {line.group(0)!r}"
+                return
+        # The shell was told the app and then that it was gone; a hint 3, if
+        # `desktop` reported the end, came first.
+        if not self.CheckShellMenus(text):
+            return
+        listed = re.search(rb"wintest shell: app (\d+) calc flags", text)
+        if listed is None:
+            self.failure = "the shell was never told of the app calc"
+            return
+        number = listed.group(1)
+        gone = re.search(rb"wintest shell: app " + number + rb" gone", text)
+        if gone is None:
+            self.failure = "the shell was never told that the app calc is gone"
+            return
+        hint = re.search(rb"wintest shell: hint 3 " + number, text)
+        if hint is not None and hint.start() > gone.start():
+            self.failure = "ShellHint 3 came after ShellAppGone"
+            return
+
+    def RunNotices(self, ready):
+        """Design M42 1.4, 1.9, 1.12, tests T8 and T9: see NOTICE_COMMAND."""
+        mark = ready.end()
+        yield from self.Told(
+            mark,
+            "wintest shell-hostile: keys ready",
+            "the shell stand-in registered its keys",
+        )
+        text = self.out[mark:]
+        ids = [
+            int(found)
+            for found in re.findall(
+                rb'wintest shell: notice \d+ (\d+) "wintest note', text
+            )
+        ]
+        if len(ids) not in (NOTICE_BURST, NOTICE_BURST + 1) or ids != list(
+            range(1, len(ids) + 1)
+        ):
+            self.failure = (
+                f"the shell was sent the notifications {ids}, expected the "
+                f"first {NOTICE_BURST} of twelve"
+            )
+            return
+        for line in (
+            b"wintest app nt: notified 12",
+            b"wintest shell-hostile: notices: clicked 1, survived",
+            b"wintest app nt: notify activated 1",
+        ):
+            if line not in text:
+                self.failure = f"missing {line.decode()!r}"
+                return
+        # The click on a number that is no app's, or 0, reached nobody.
+        if len(re.findall(rb"notify activated", text)) != 1:
+            self.failure = "a click reached an app it did not name"
+            return
+        yield from self.Told(
+            mark,
+            "compositor: shortcut registrations ignored 2",
+            "the compositor ignoring the window table's two keys",
+        )
+        # The look: the scene the compositor describes names the theme and
+        # the buttons.
+        self.stage = "the shell's look in the scene"
+        # Another program's line can come between the two.
+        while (
+            b"theme ember teal" not in self.out[mark:]
+            or b"buttons right" not in self.out[mark:]
+        ):
+            yield
+        # The keys: Super+Q, Super+Shift+H and Super+Space are the shell's,
+        # one press each.
+        self.SuperKey("q")
+        time.sleep(SETTLE_SECONDS)
+        self.SuperShiftKey("h")
+        time.sleep(SETTLE_SECONDS)
+        self.SuperKey("spc")
+        yield from self.Told(
+            mark,
+            "wintest shell-hostile: keys heard 3, survived",
+            "the shell stand-in heard its keys",
+        )
+        pressed = re.findall(
+            rb"wintest shell: shortcut (\d+)", self.out[mark:]
+        )
+        if pressed != [b"1", b"2", b"3"]:
+            self.failure = (
+                f"the shell was sent the keys {pressed!r}, not 1, 2, 3"
+            )
+            return
+        yield from self.Told(
+            mark,
+            "wintest shell-hostile: done with the role",
+            "the shell stand-in finished",
+        )
+
+    def CheckShellMenus(self, text):
+        """The menu lines of RunShell; False with the failure set."""
+        for line in (
+            b"wintest shell-hostile: menu-choose: list 1 has 8 items",
+            b"wintest shell-hostile: menu-choose: chose 1 2",
+            b"wintest app mn: chosen 1 2",
+            b"wintest app mn: exported 2 items 3",
+            b"wintest shell-hostile: menu-choose: list 2, item 11 flags 0",
+            b"wintest app mn: chosen 2 12",
+            b"wintest shell-hostile: menu-choose: done survived",
+        ):
+            if line not in text:
+                self.failure = f"missing {line.decode()!r}"
+                return False
+        chosen = re.findall(rb"wintest app mn: chosen (\d+) (\d+)", text)
+        if chosen != [(b"1", b"2"), (b"2", b"12")]:
+            self.failure = (
+                f"the app mn was sent {chosen!r}; a choice from the "
+                "replaced list, or from another app, must be dropped"
+            )
+            return False
+        flood = SHELL_MENU_FLOOD.search(text)
+        done = re.search(
+            rb"wintest app fl: flood done lists (\d+) last serial (\d+)", text
+        )
+        if flood is None or done is None:
+            self.failure = "the flood of menu lists has no verdict"
+            return False
+        begins, elapsed, verdict, errors, final = (
+            int(flood.group(1)),
+            int(flood.group(2)),
+            flood.group(3),
+            int(flood.group(4)),
+            int(flood.group(5)),
+        )
+        if verdict != b"survived" or errors != 0:
+            self.failure = f"the shell was {verdict.decode()} by the flood"
+            return False
+        limit = elapsed // SHELL_MENU_INTERVAL_MS + 2
+        if not 1 <= begins <= limit:
+            self.failure = (
+                f"{begins} menu lists begun in {elapsed} ms, expected 1 to "
+                f"{limit}"
+            )
+            return False
+        if int(done.group(1)) <= begins:
+            self.failure = (
+                f"the app sent {done.group(1).decode()} lists and the shell "
+                f"was told {begins}: nothing was left out"
+            )
+            return False
+        if final != int(done.group(2)):
+            self.failure = (
+                f"the shell ended on list {final}, the app's last was "
+                f"{done.group(2).decode()}"
+            )
+            return False
+        return True
 
     def RunResize(self, ready, windows):
         """Design 1.3 and 1.5, tests T8 to T10: each handle gives its pointer;
@@ -4071,6 +4618,8 @@ class Wm(Compositor):
                 if self.failure is not None:
                     return
                 self.pump = activity == "held"
+                # A tap at once ends an open before its hold starts.
+                self.pumped = time.monotonic()
                 self.pump_after = mark if self.pump and maps else None
                 connections = yield from mode()
                 self.pump = False
@@ -4115,6 +4664,8 @@ class Wm(Compositor):
             )
             self.stage = f"the new window after the {activity}"
             self.pump = activity == "held"
+            # A tap at once ends an open before its hold starts.
+            self.pumped = time.monotonic()
             while OK_DONE.search(self.out, mark) is None:
                 self.Pump()
                 yield

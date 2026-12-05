@@ -7,8 +7,8 @@ Hobby kernel for **x86-64 and AArch64**, booted by Limine, freestanding C/C++ + 
 One short line per item; summaries in `docs/status.md`, full records in `docs/milestones/`.
 
 - **On `main`:** M1–M16, M19 Part 2, M20–M30 (M28 Part 3 optional), M32–M34, the 2026-11 review fixes.
-- **On `feat/gui`, not yet on `main`:** M35–M41 (screen/input, IPC, pixels, splash, compositor, window management, toolkit), text groundwork X1–X3 (kerning, marks, tabular forms).
-- **In progress:** M42 desktop shell (`feat/desktop-shell-keys`), rights (`feat/rights`, `docs/plans/rights.md`); state in `docs/plans/gui-status.md`.
+- **On `feat/gui`, not yet on `main`:** M35–M42 (screen/input, IPC, pixels, splash, compositor, window management, toolkit, desktop shell), text groundwork X1–X3 (kerning, marks, tabular forms).
+- **In progress:** rights (`feat/rights`, `docs/plans/rights.md`); state in `docs/plans/gui-status.md`.
 - **Planned:** M19 Part 1, M31, GUI M43–M46 (`docs/plans/gui-plan.md`), M47 deferred.
 - **Known hard limits:** `docs/limits.md`. Read it before changing a size, a limit or a filesystem, storage, network or process behaviour.
 

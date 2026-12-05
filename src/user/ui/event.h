@@ -98,6 +98,7 @@ enum class HostEventKind : uint8_t
     ThemeChanged,
     CloseRequested,
     PopupDone,
+    LayerDone,
     Disconnected,
     // An input method's uncommitted text (`text`, the offsets, `preedit_end`) and its final text.
     Preedit,

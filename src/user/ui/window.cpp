@@ -157,6 +157,26 @@ void Window::ShowAlert(std::string title, std::string body, std::vector<DialogBu
     m_dialogs->Show(std::move(title), std::move(body), std::move(buttons), true, {}, type);
 }
 
+void Window::ShowContentDialog(std::string title, DialogContent content,
+                               std::vector<DialogButton> buttons, std::function<void()> on_cancel)
+{
+    DismissTooltip();
+    m_dialogs->ShowContent(std::move(title), std::move(content), std::move(buttons),
+                           std::move(on_cancel));
+}
+
+void Window::ShowOpenDialog(const FileDialogOptions& options,
+                            std::function<void(std::unique_ptr<Document>)> done)
+{
+    ShowFileDialog(*this, options, false, std::move(done));
+}
+
+void Window::ShowSaveDialog(const FileDialogOptions& options,
+                            std::function<void(std::unique_ptr<Document>)> done)
+{
+    ShowFileDialog(*this, options, true, std::move(done));
+}
+
 bool Window::DialogOpen() const
 {
     return m_dialogs->Open();
@@ -1153,6 +1173,14 @@ void Window::Dispatch(const HostEvent& event, uint64_t now_ms)
         m_root.CancelCapture();
         PopupEnded(event.surface);
         break;
+    case HostEventKind::LayerDone:
+        m_root.CancelCapture();
+        if (m_on_layer_done)
+        {
+            const std::function<void()> callback = m_on_layer_done;
+            callback();
+        }
+        break;
     case HostEventKind::Disconnected:
         Quit();
         break;
@@ -1238,10 +1266,27 @@ bool Window::OpenPopupMenu(MenuModel model, const Rectangle& anchor, PopupSide s
 
 void Window::CloseMenu()
 {
+    const bool was_open = m_menu != nullptr;
     m_menu_view = nullptr;
     m_menu_choice = Menu::None;
     m_menu_buttons = 0;
     m_menu.reset();
+    if (was_open && m_on_menu_closed)
+    {
+        // A copy: the callback may open a menu, which closes none, or set another callback.
+        const std::function<void()> callback = m_on_menu_closed;
+        callback();
+    }
+}
+
+void Window::SetOnLayerDone(std::function<void()> callback)
+{
+    m_on_layer_done = std::move(callback);
+}
+
+void Window::SetOnMenuClosed(std::function<void()> callback)
+{
+    m_on_menu_closed = std::move(callback);
 }
 
 bool Window::MenuOpen() const
@@ -1415,10 +1460,15 @@ const Widget* Window::TooltipTarget() const
     return m_tip_target;
 }
 
+void Window::SetTooltipsWithoutFocus(bool enabled)
+{
+    m_tips_without_focus = enabled;
+}
+
 void Window::UpdateTooltip()
 {
     Widget* target = nullptr;
-    if (m_active && m_menu == nullptr && m_root.PointerInside())
+    if ((m_active || m_tips_without_focus) && m_menu == nullptr && m_root.PointerInside())
     {
         for (Widget* widget : m_root.HoverChain())
         {
@@ -1445,8 +1495,8 @@ void Window::UpdateTooltip()
 void Window::ShowTooltip(Widget* target)
 {
     m_tip_timer = 0;
-    if (m_quit || !m_active || m_menu != nullptr || m_tip_target != target || m_tip_done ||
-        m_tip != nullptr || !m_root.Attached(*target))
+    if (m_quit || !(m_active || m_tips_without_focus) || m_menu != nullptr ||
+        m_tip_target != target || m_tip_done || m_tip != nullptr || !m_root.Attached(*target))
     {
         return;
     }

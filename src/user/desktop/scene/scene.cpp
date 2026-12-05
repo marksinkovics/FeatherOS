@@ -413,6 +413,25 @@ void Scene::SetInput(NodeId node, bool input)
     }
 }
 
+void Scene::SetInputRect(NodeId node, const Rectangle& rectangle)
+{
+    const size_t index = Find(node);
+    if (index != m_nodes.size())
+    {
+        m_nodes[index].extras.input_limited = true;
+        m_nodes[index].extras.input_rect = rectangle;
+    }
+}
+
+void Scene::ClearInputRect(NodeId node)
+{
+    const size_t index = Find(node);
+    if (index != m_nodes.size())
+    {
+        m_nodes[index].extras.input_limited = false;
+    }
+}
+
 void Scene::Raise(NodeId node)
 {
     m_visible_valid = false;
@@ -573,8 +592,8 @@ NodeId Scene::NodeAt(int32_t x, int32_t y) const
         {
             break;
         }
-        if (entry.layer == Layer::Effect || !HasContent(entry) || !entry.extras.visible ||
-            !entry.input)
+        if (entry.layer == Layer::Effect || entry.layer == Layer::Flight || !HasContent(entry) ||
+            !entry.extras.visible || !entry.input)
         {
             continue;
         }
@@ -586,6 +605,15 @@ NodeId Scene::NodeAt(int32_t x, int32_t y) const
             dy >= static_cast<int64_t>(content.y) + content.height)
         {
             continue;
+        }
+        if (entry.extras.input_limited)
+        {
+            const Rectangle& limit = entry.extras.input_rect;
+            if (dx < limit.x || dy < limit.y || dx >= static_cast<int64_t>(limit.x) + limit.width ||
+                dy >= static_cast<int64_t>(limit.y) + limit.height)
+            {
+                continue;
+            }
         }
         if (entry.extras.shaped &&
             !entry.extras.shape.Contains(static_cast<int32_t>(dx), static_cast<int32_t>(dy)))

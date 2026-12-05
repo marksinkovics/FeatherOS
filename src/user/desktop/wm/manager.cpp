@@ -387,6 +387,26 @@ bool Manager::Info(WindowId window, WindowInfo* info) const
     return true;
 }
 
+void Manager::Infos(std::vector<WindowInfo>* infos) const
+{
+    infos->clear();
+    infos->reserve(m_windows.size());
+    for (size_t index = 0; index < m_windows.size(); ++index)
+    {
+        const Window& source = m_windows[index];
+        WindowInfo info;
+        info.id = source.id;
+        info.frame = FrameAt(index);
+        info.floating = source.floating;
+        info.zone = source.zone;
+        info.workspace = source.workspace;
+        info.minimized = source.minimized;
+        info.focused = source.id == m_focus;
+        info.visible = VisibleAt(index);
+        infos->push_back(info);
+    }
+}
+
 size_t Manager::Count() const
 {
     return m_windows.size();
