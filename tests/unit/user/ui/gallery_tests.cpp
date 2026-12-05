@@ -436,8 +436,8 @@ TEST_CASE("ui gallery: a text field has no menu of its own yet, so the page's op
 namespace
 {
 
-constexpr uint32_t GalleryPins[UI::ThemeCount] = {0x2ad6c7bc, 0xa3758dfe, 0xbb75ebf7, 0xbb194647,
-                                                  0xb22ff172, 0x7db11d20, 0xf0976fa3, 0x40d7025};
+constexpr uint32_t GalleryPins[UI::ThemeCount] = {0xdbcd3f10, 0x5651cb4e, 0xc55953af, 0x7107d8d3,
+                                                  0x3c4bde1a, 0xd74b5eb0, 0xc3d52c7b, 0xbccd22b1};
 
 } // namespace
 

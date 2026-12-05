@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "support/font_builder.h"
 #include "user/graphics/canvas.h"
 #include "user/graphics/font.h"
 #include "user/graphics/surface.h"
@@ -312,4 +313,29 @@ TEST_CASE("ui fonts: a style's font set is its file, found by size and kept", "[
     CHECK(&before != &after);
     CHECK(&after.Primary().View() == &Font::Console()->View());
     CHECK(before.Primary().View().Valid());
+}
+
+TEST_CASE("ui fonts: a version 1 file is refused and the console font draws instead", "[ui]")
+{
+    namespace Text = FeatherOS::Text;
+    const RestoreFonts restore;
+    Text::Style body;
+    body.line_px = 16;
+    for (const uint16_t version : {1, 2})
+    {
+        TemporaryDirectory folder;
+        FeatherOS::TestSupport::TestFont font = FeatherOS::TestSupport::SampleFont();
+        font.version = version;
+        const std::vector<uint8_t> bytes = FeatherOS::TestSupport::BuildFont(font);
+        {
+            std::ofstream file(folder.path / "sans-16.ffnt", std::ios::binary);
+            file.write(reinterpret_cast<const char*>(bytes.data()),
+                       static_cast<std::streamsize>(bytes.size()));
+        }
+        UI::SetFontDirectory(folder.Directory().c_str());
+        const Text::FontSet& set = UI::FontSetOf(body);
+        INFO("version " << version);
+        CHECK((&set.Primary().View() == &Font::Console()->View()) == (version == 1));
+        CHECK(IsConsole(UI::FontOf(UI::TypeRole::Body)) == (version == 1));
+    }
 }

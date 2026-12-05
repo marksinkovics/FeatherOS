@@ -49,7 +49,8 @@ size_t NextLineStart(std::string_view text, size_t start, int32_t width, bool ha
                 break;
             }
             const bool space = (cluster.flags & ClusterFlag::Space) != 0;
-            if (limited && pen + cluster.advance > limit && cluster.offset > start && !space)
+            if (limited && pen + cluster.advance - KerningOf(fonts, cluster) > limit &&
+                cluster.offset > start && !space)
             {
                 stop = after_space != SIZE_MAX ? after_space : size_t{cluster.offset};
                 done = true;
@@ -83,6 +84,11 @@ size_t NextLineStart(std::string_view text, size_t start, int32_t width, bool ha
         while (collect->size() > base && collect->back().offset >= stop)
         {
             collect->pop_back();
+        }
+        if (collect->size() > base)
+        {
+            Cluster& last = collect->back();
+            last.advance = static_cast<int16_t>(last.advance - KerningOf(fonts, last));
         }
     }
     return stop;
@@ -199,6 +205,11 @@ void Layout::Splice(size_t prefix, size_t suffix, const std::vector<Cluster>& do
         prefix < m_clusters.size() ? m_clusters[prefix].offset : m_text.size();
     const size_t suffix_begin = m_clusters.size() - suffix;
     const size_t hidden_end = suffix == 0 ? m_text.size() : m_clusters[suffix_begin].offset;
+    if (prefix > 0)
+    {
+        Cluster& last = result.back();
+        last.advance = static_cast<int16_t>(last.advance - KerningOf(m_fonts, last));
+    }
     for (Cluster cluster : dots)
     {
         cluster.offset = static_cast<uint32_t>(hidden_begin);
@@ -223,7 +234,9 @@ void Layout::CutEnd(int32_t width)
     size_t prefix = 0;
     for (size_t index = 0; index < m_clusters.size(); ++index)
     {
-        if (used + dots_width <= width)
+        const int64_t kept =
+            index > 0 ? used - KerningOf(m_fonts, m_clusters[index - 1]) : int64_t{0};
+        if (kept + dots_width <= width)
         {
             prefix = index;
             found = true;
@@ -269,8 +282,10 @@ void Layout::CutMiddle(int32_t width)
     }
     size_t prefix = 0;
     int64_t used = 0;
-    while (prefix + suffix < count &&
-           used + m_clusters[prefix].advance + dots_width + suffix_width <= width)
+    while (prefix + suffix < count && used + m_clusters[prefix].advance -
+                                              KerningOf(m_fonts, m_clusters[prefix]) + dots_width +
+                                              suffix_width <=
+                                          width)
     {
         used += m_clusters[prefix].advance;
         ++prefix;

@@ -97,6 +97,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 
 ## Log
 
+- 2026-12-04: the text groundwork X3 (X3a to X3e: pair kerning in the shaper, combining marks, tabular forms, picture-dump hook, `tools/text/repin.py`, kerning matrices in the sans fonts and the one re-pin of text pictures) squashed into `feat/gui` from `feat/text-groundwork`; full matrix 197 of 197 after re-running seven cases (six pinned the old `gfxcheck` checksum, fixed; `68_x86_64_usb_storage_hotplug` flaked once). Unblocks M42 A2a, A2b+A4, A5b+A7b and A6b.
 - 2026-12-03: M40 complete and squashed into `feat/gui` after a full matrix of 197 of 197 on the lane with `feat/gui` merged in. The robust check's held flake was the harness's pump ending an open inside its 60 ms hold, fixed in the harness. M42 A1d2 running on `feat/desktop-shell-keys`.
 - 2026-11-30: the owner: one full matrix per lane a night instead of one per part by day; the Mac stays on every night unless they say otherwise; rights keep running at the lowest priority. The goal for Friday is a preview: move, resize, snap, minimize and workspaces in a booted desktop. M40's A1 part passed its matrix (166 of 166) with libc's word-wise `memcpy` and `-O2` painting in Debug.
 - 2026-11-30: M39 complete (D1, K2a, K3, K4; K2b to K2e after M40) and merged into `feat/gui` after a matrix of 159 of 159. M42 A1a and A1b done on `feat/desktop-shell`; the rights lane `feat/rights` started with S1a-1.

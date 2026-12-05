@@ -590,6 +590,11 @@ TEST_CASE("renderings through Surface::DrawText match tools/fonts/ffnt.py", "[gr
             start = tab + 1;
         }
         const std::string text = line.substr(start);
+        if (fields[0].find(':') != std::string::npos)
+        {
+            // A feature line (:tnum): Surface::DrawText has no style, font_data_tests checks it.
+            continue;
+        }
         const Font font = LoadFont(fields[0]);
         Surface surface(font.MeasureText(text.c_str()) + 8, font.LineHeight() + 8);
         REQUIRE(surface.Valid());
@@ -605,7 +610,7 @@ TEST_CASE("renderings through Surface::DrawText match tools/fonts/ffnt.py", "[gr
         CHECK(checksum.str() == fields[1]);
         ++checked;
     }
-    CHECK(checked == 70);
+    CHECK(checked == 100);
 }
 
 TEST_CASE("gfxcheck's plain-loop reference equals the library's picture", "[graphics][font]")

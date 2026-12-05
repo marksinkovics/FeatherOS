@@ -530,7 +530,7 @@ TEST_CASE("boot picture: pinned checksums of 13 states at 1024x768", "[bootpictu
     // From the committed boot.ffbp: a changed picture changes these, and a look at it comes first.
     constexpr uint32_t Pins[13] = {0x09894A85, 0xD70F7149, 0xF5B648CB, 0xBBAF3466, 0xB441388D,
                                    0x15E3D6D6, 0x7A4383AA, 0x1FFF99CC, 0x10BC0599, 0x8F08D214,
-                                   0x8BAFB321, 0x32F400C4, 0x4B6341E9};
+                                   0x46A9D5E1, 0xD4365B1C, 0x94975EDD};
     uint32_t index = 0;
     for (const Case& c : Cases)
     {

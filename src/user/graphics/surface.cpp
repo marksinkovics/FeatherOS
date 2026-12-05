@@ -11,6 +11,11 @@
 namespace FeatherOS::Graphics
 {
 
+#ifdef FEATHEROS_HOST_TEST
+// The unit tests' picture dump (tests/unit/support/picture_dump.cpp) replaces this.
+__attribute__((weak)) void OnChecksum(const Surface&, uint32_t) {}
+#endif
+
 namespace
 {
 
@@ -209,6 +214,9 @@ uint32_t Surface::Checksum() const
             hash = (hash ^ ((pixel >> shift) & 0xFFU)) * 16777619U;
         }
     }
+#ifdef FEATHEROS_HOST_TEST
+    OnChecksum(*this, hash);
+#endif
     return hash;
 }
 

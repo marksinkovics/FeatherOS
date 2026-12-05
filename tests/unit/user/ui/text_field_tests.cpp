@@ -1557,8 +1557,8 @@ namespace
 // ContrastDark, ContrastLight.
 constexpr uint32_t TextFieldPins[UI::ThemeCount] = {0x5584cbca, 0x595212ef, 0xc4bff7b9, 0x4accb826,
                                                     0x379e5feb, 0x2f1c19f1, 0xa2c07331, 0x82e49eba};
-constexpr uint32_t LabelPins[UI::ThemeCount] = {0xccd917c8, 0x9bdf4b63, 0x9fd2750d, 0x35d411dd,
-                                                0xcc561352, 0x7b6f192c, 0x3830f7dd, 0xc214c0d7};
+constexpr uint32_t LabelPins[UI::ThemeCount] = {0x68c9e6ac, 0x7c6f7397, 0x153804ad, 0xbbea97d9,
+                                                0xab6b3406, 0x7b5382ec, 0x21b5f62d, 0xd71d07ef};
 
 UITest::SheetCell FieldCell(const std::string& name, UI::Size size,
                             std::function<void(UI::Window&, UI::TextField&)> setup, bool focus)

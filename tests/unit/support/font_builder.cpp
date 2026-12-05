@@ -6,7 +6,8 @@ namespace FeatherOS::TestSupport
 namespace
 {
 
-constexpr size_t HeaderBytes = 64;
+constexpr size_t HeaderBytes = 96;
+constexpr size_t OldHeaderBytes = 64;
 
 void Append16(std::vector<uint8_t>& out, uint16_t value)
 {
@@ -98,6 +99,44 @@ TestFont SampleFont()
     return font;
 }
 
+size_t SampleRecord(uint32_t code_point)
+{
+    if (code_point >= 0x20 && code_point <= 0x7E)
+    {
+        return 1 + (code_point - 0x20);
+    }
+    const TestFont font = SampleFont();
+    for (size_t index = 0; index < font.glyphs.size(); ++index)
+    {
+        if (font.glyphs[index].code_point == code_point)
+        {
+            return index;
+        }
+    }
+    return 0;
+}
+
+TestFont KerningFont()
+{
+    TestFont font = SampleFont();
+    font.glyphs[SampleRecord('A')].first_class = 1;
+    font.glyphs[SampleRecord('T')].first_class = 2;
+    font.glyphs[SampleRecord('V')].second_class = 1;
+    font.glyphs[SampleRecord('A')].second_class = 2;
+    font.kerning_rows = 3;
+    font.kerning_columns = 3;
+    font.kerning = {0, 0, 0, 0, -2, 0, 0, 0, -1};
+    for (const char digit : {'1', '2'})
+    {
+        TestGlyph tabular = MakeGlyph(UnencodedCodePoint, 3, 3);
+        tabular.advance = 7;
+        font.glyphs.push_back(tabular);
+        font.substitutions.push_back({1, static_cast<uint16_t>(SampleRecord(digit)),
+                                      static_cast<uint16_t>(font.glyphs.size() - 1)});
+    }
+    return font;
+}
+
 std::vector<uint8_t> BuildFont(const TestFont& font)
 {
     std::vector<uint8_t> table;
@@ -111,7 +150,8 @@ std::vector<uint8_t> BuildFont(const TestFont& font)
         Append16(table, static_cast<uint16_t>(glyph.left));
         Append16(table, static_cast<uint16_t>(glyph.top));
         Append16(table, glyph.advance);
-        Append16(table, glyph.spare);
+        table.push_back(glyph.first_class);
+        table.push_back(glyph.second_class);
         for (int y = 0; y < glyph.height; ++y)
         {
             for (int x = 0; x < glyph.width; x += 2)
@@ -131,15 +171,52 @@ std::vector<uint8_t> BuildFont(const TestFont& font)
     text.push_back(0);
     text.insert(text.end(), font.text_suffix.begin(), font.text_suffix.end());
 
-    const size_t table_offset = HeaderBytes;
+    std::vector<uint8_t> kerning;
+    if (!font.kerning.empty())
+    {
+        kerning = {font.kerning_rows, font.kerning_columns, 0, 0};
+        for (const int8_t value : font.kerning)
+        {
+            kerning.push_back(static_cast<uint8_t>(value));
+        }
+        kerning.resize((kerning.size() + 3) & ~static_cast<size_t>(3), 0);
+    }
+    std::vector<uint8_t> substitutions;
+    if (!font.substitutions.empty())
+    {
+        Append32(substitutions, static_cast<uint32_t>(font.substitutions.size()));
+        for (const TestSubstitution& entry : font.substitutions)
+        {
+            substitutions.push_back(entry.feature);
+            substitutions.push_back(0);
+            Append16(substitutions, entry.source);
+            Append16(substitutions, entry.target);
+            Append16(substitutions, 0);
+        }
+    }
+    uint32_t encoded = 0;
+    for (const TestGlyph& glyph : font.glyphs)
+    {
+        encoded += glyph.code_point != UnencodedCodePoint ? 1U : 0U;
+    }
+
+    const bool old = font.version == 1;
+    const size_t header = old ? OldHeaderBytes : HeaderBytes;
+    const auto align4 = [](size_t value) { return (value + 3) & ~static_cast<size_t>(3); };
+    const size_t table_offset = header;
     const size_t bitmaps_offset = table_offset + table.size();
-    const size_t text_offset = (bitmaps_offset + bitmaps.size() + 3) & ~static_cast<size_t>(3);
+    size_t cursor = bitmaps_offset + bitmaps.size();
+    const size_t kerning_offset = kerning.empty() ? 0 : align4(cursor);
+    cursor = kerning.empty() ? cursor : kerning_offset + kerning.size();
+    const size_t substitutions_offset = substitutions.empty() ? 0 : align4(cursor);
+    cursor = substitutions.empty() ? cursor : substitutions_offset + substitutions.size();
+    const size_t text_offset = align4(cursor);
     const size_t size = text_offset + text.size();
 
     std::vector<uint8_t> out;
     out.insert(out.end(), {'F', 'F', 'N', 'T'});
-    Append16(out, 1);
-    Append16(out, HeaderBytes);
+    Append16(out, font.version);
+    Append16(out, static_cast<uint16_t>(header));
     Append32(out, static_cast<uint32_t>(size));
     Append32(out, font.monospace ? 1U : 0U);
     Append16(out, font.em);
@@ -156,9 +233,30 @@ std::vector<uint8_t> BuildFont(const TestFont& font)
     Append32(out, static_cast<uint32_t>(bitmaps.size()));
     Append32(out, static_cast<uint32_t>(text_offset));
     Append32(out, static_cast<uint32_t>(text.size()));
-    out.resize(HeaderBytes, 0);
+    out.resize(FontOffset::Checksum + 8, 0);
+    if (!old)
+    {
+        Append16(out, font.x_height);
+        Append16(out, font.cap_height);
+        Append32(out, encoded);
+        Append32(out, static_cast<uint32_t>(kerning_offset));
+        Append32(out, static_cast<uint32_t>(kerning.size()));
+        Append32(out, static_cast<uint32_t>(substitutions_offset));
+        Append32(out, static_cast<uint32_t>(substitutions.size()));
+    }
+    out.resize(header, 0);
     out.insert(out.end(), table.begin(), table.end());
     out.insert(out.end(), bitmaps.begin(), bitmaps.end());
+    if (!kerning.empty())
+    {
+        out.resize(kerning_offset, 0);
+        out.insert(out.end(), kerning.begin(), kerning.end());
+    }
+    if (!substitutions.empty())
+    {
+        out.resize(substitutions_offset, 0);
+        out.insert(out.end(), substitutions.begin(), substitutions.end());
+    }
     out.resize(text_offset, 0);
     out.insert(out.end(), text.begin(), text.end());
     Seal(out);

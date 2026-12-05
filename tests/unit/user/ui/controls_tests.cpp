@@ -1165,7 +1165,7 @@ namespace
 // The sheets' pins, in the order of UI::ThemeId: Dusk, Airy, Ink, Paper, Ember, Terracotta,
 // ContrastDark, ContrastLight.
 constexpr uint32_t ButtonPins[UI::ThemeCount] = {0xa42ce555, 0x0a5b20ce, 0x7504f2da, 0xb6e2e5d3, 0x3f8876e5, 0x0d21a265, 0x8ac66203, 0xac528857};
-constexpr uint32_t BadgePins[UI::ThemeCount] = {0xad248b58, 0x1c40a0d3, 0x2f15c79d, 0xcd63f09e, 0x491f81ef, 0x39e2ac0d, 0x5a297cfa, 0x355fd42c};
+constexpr uint32_t BadgePins[UI::ThemeCount] = {0x675baec4, 0xd6a8a3d7, 0xc6b772b1, 0x39c33802, 0x08eb252b, 0x13bd55f9, 0xeb12192e, 0x7c1e4abc};
 constexpr uint32_t SeparatorPins[UI::ThemeCount] = {0x1dac6e25, 0x8bc738e5, 0x95aa2685, 0x3076e0fd, 0x119ed4a5, 0x8e68955d, 0x0f7140c5, 0xa70a02c5};
 constexpr uint32_t GlyphViewPins[UI::ThemeCount] = {0x50287a61, 0x3796b66d, 0xaea04f07, 0x8d916787, 0x8b78fb84, 0x46d17918, 0x1982f602, 0xc67ab45a};
 constexpr uint32_t AppTilePins[UI::ThemeCount] = {0xbf1fa5ad, 0xad7a08ba, 0xb843a0b7, 0x40d2d9c6, 0x620fd2df, 0xec27effd, 0x9b0793e2, 0x6c2a48a2};
@@ -3418,7 +3418,7 @@ namespace
 constexpr uint32_t CheckBoxPins[UI::ThemeCount] = {0xd1eabcd7, 0xc9342268, 0xd57b03e3, 0x4190b1e5, 0x2a757cd1, 0xd4d05fa4, 0x1048ec30, 0x377d6215};
 constexpr uint32_t RadioPins[UI::ThemeCount] = {0xf14f7d0c, 0x88a5603f, 0x0a525d12, 0xfbff8f83, 0x4be10dc6, 0x57e2f4a6, 0xca708df4, 0xc70de6e4};
 constexpr uint32_t SwitchPins[UI::ThemeCount] = {0x2dbb6fca, 0x1f835cff, 0xc85a2ff0, 0xd09d5916, 0xd253baf3, 0x2f6d23c4, 0x2831414c, 0xd1e38b80};
-constexpr uint32_t SegmentedPins[UI::ThemeCount] = {0xe325e236, 0x87e40ace, 0x4b74fdea, 0x734563e3, 0x7b0c6a93, 0x37f001c7, 0xe9665e62, 0x4ddff6b3};
+constexpr uint32_t SegmentedPins[UI::ThemeCount] = {0x319f0b49, 0x69599b4d, 0xb6897233, 0x94a979f7, 0x370ec990, 0xdab415b1, 0x0b6ef3e2, 0x93a49f37};
 constexpr uint32_t SliderPins[UI::ThemeCount] = {0x40a6d831, 0x445cef11, 0x3d61c3c9, 0xf46f4dc1, 0xeba41331, 0xedc08ba5, 0xfc90e305, 0x67f92a3d};
 constexpr uint32_t ProgressPins[UI::ThemeCount] = {0x7aad7cb9, 0xe89b2105, 0xd6b2716d, 0xc383782d, 0x06fe3eb1, 0x58b2e70d, 0x543600f1, 0x9ffbf18d};
 

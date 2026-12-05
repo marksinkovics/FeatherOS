@@ -1770,7 +1770,7 @@ std::vector<UITest::SheetCell> GridCells()
     };
 }
 
-constexpr uint32_t GridPins[UI::ThemeCount] = {0x2d245ccc, 0x19c2720f, 0xd88005be, 0x3d2a6570, 0x7d079eae, 0xa0c52063, 0xd5bf1c03, 0x480a4189};
+constexpr uint32_t GridPins[UI::ThemeCount] = {0x246b545c, 0xc8cd5843, 0x9160c7c2, 0xb02140f8, 0x137d8ad6, 0xd6685027, 0x4f7df32f, 0xcef65f4d};
 
 } // namespace
 

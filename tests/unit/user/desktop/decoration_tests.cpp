@@ -975,7 +975,7 @@ Surface RenderSheet(uint32_t theme)
 // contrast included).
 // FEATHEROS_UI_DUMP=dir writes them as PNGs, and one that differs from its pin is written there
 // or to the temporary folder.
-constexpr uint32_t SheetPins[UI::ThemeCount] = {0x18565aaa, 0x68f530fa, 0x14d95680, 0x2d9ec10c, 0xa10ff3db, 0x2685de58, 0xe71aca61, 0x45365347};
+constexpr uint32_t SheetPins[UI::ThemeCount] = {0xf7076e92, 0xe2ad6a62, 0x471c674c, 0xe0bbd5dc, 0x6e7cb02f, 0x937d1b50, 0xc5774c29, 0x736983e7};
 
 } // namespace
 

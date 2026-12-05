@@ -200,6 +200,32 @@ uint32_t PlainDecode(const char*& text)
     return code;
 }
 
+// The kerning matrix read straight from the file: pixels after `record` before the code point at
+// `following`; none for the end of the text, a control or the missing box.
+int32_t PlainKerning(const PlainFont& font, size_t record, const char* following)
+{
+    const size_t matrix = font.Le(72, 4);
+    const size_t table = font.Le(32, 4);
+    if (matrix == 0 || *following == '\0' || record == table)
+    {
+        return 0;
+    }
+    const uint32_t next = PlainDecode(following);
+    if (next < 0x20 || next == 0x7F)
+    {
+        return 0;
+    }
+    const size_t other = font.Record(next);
+    if (other == table)
+    {
+        return 0;
+    }
+    const size_t columns = font.bytes[matrix + 1];
+    const size_t row = font.bytes[record + 18];
+    const size_t column = font.bytes[other + 19];
+    return static_cast<int8_t>(font.bytes[matrix + 4 + row * columns + column]);
+}
+
 int32_t PlainText(const Target& target, const PlainFont& font, int32_t left, int32_t top,
                   const char* text, uint32_t color, bool on, uint32_t background)
 {
@@ -214,7 +240,9 @@ int32_t PlainText(const Target& target, const PlainFont& font, int32_t left, int
             const uint32_t code_point = PlainDecode(scan);
             if (code_point >= 0x20 && code_point != 0x7F)
             {
-                width += static_cast<int32_t>(font.Le(font.Record(code_point) + 16, 2));
+                const size_t record = font.Record(code_point);
+                width += static_cast<int32_t>(font.Le(record + 16, 2)) +
+                         PlainKerning(font, record, scan);
             }
         }
         for (int32_t y = top; y < top + line; ++y)
@@ -255,7 +283,7 @@ int32_t PlainText(const Target& target, const PlainFont& font, int32_t left, int
                 }
             }
         }
-        left += static_cast<int32_t>(font.Le(record + 16, 2));
+        left += static_cast<int32_t>(font.Le(record + 16, 2)) + PlainKerning(font, record, scan);
     }
     return left;
 }

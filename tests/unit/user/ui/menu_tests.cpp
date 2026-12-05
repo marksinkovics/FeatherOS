@@ -986,7 +986,7 @@ namespace
 
 // The pins are in the order of UI::ThemeId: Dusk, Airy, Ink, Paper, Ember, Terracotta,
 // ContrastDark, ContrastLight.
-constexpr uint32_t MenuPins[UI::ThemeCount] = {0x150aaeba, 0x093aa4c3, 0x810b7733, 0x8066669d, 0xe20ded8b, 0xdb464186, 0xcddad5c8, 0x360b0e0e};
+constexpr uint32_t MenuPins[UI::ThemeCount] = {0x3a30628a, 0xd8ee13f7, 0x0b3df8a3, 0x6f9c375d, 0x01420667, 0x82c26df2, 0x48621e54, 0x882344a6};
 constexpr uint32_t MenuScrollPins[UI::ThemeCount] = {0xeb1e6276, 0xc73be447, 0xe0bd0143, 0x5e444901, 0xbf01e411, 0x54aa9f61, 0x83dbf4a1, 0x05f57fd0};
 
 // A window of `size` holding a button at (12, 12); `show` brings up the popup to be pictured.

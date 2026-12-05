@@ -84,6 +84,60 @@ int16_t AdvanceOf(const FontSet& fonts, const Pick& pick)
     return static_cast<int16_t>(advance > INT16_MAX ? INT16_MAX : advance);
 }
 
+// Shapes the cluster at `offset` into *cluster, kerning excluded; returns the bytes it covers.
+size_t ShapeOne(std::string_view text, size_t offset, const FontSet& fonts, const Style& style,
+                const uint8_t* order, size_t order_count, Policy policy, Cluster* cluster)
+{
+    size_t used = 0;
+    const char32_t code_point = DecodeNext(text.data() + offset, text.size() - offset, &used);
+    *cluster = {static_cast<uint32_t>(offset), static_cast<uint16_t>(used), 0, NoGlyph, 0, 0};
+    if (order_count == 0)
+    {
+        return used;
+    }
+    Pick pick;
+    switch (Classify(code_point, policy))
+    {
+    case Treatment::Control:
+        return used;
+    case Treatment::Replacement:
+        pick = Find(fonts, order, order_count, ReplacementCharacter);
+        break;
+    case Treatment::Box:
+        break;
+    case Treatment::Normal:
+        pick = Find(fonts, order, order_count, code_point);
+        break;
+    }
+    if (style.tabular && pick.glyph != 0)
+    {
+        const uint32_t record = fonts.At(pick.face).View().Substitute(Feature::Tabular, pick.glyph);
+        pick.glyph = record < NoGlyph ? static_cast<uint16_t>(record) : pick.glyph;
+    }
+    cluster->glyph = pick.glyph;
+    cluster->advance = AdvanceOf(fonts, pick);
+    cluster->flags = static_cast<uint8_t>(pick.face & ClusterFlag::FontMask);
+    if (code_point == U' ')
+    {
+        cluster->flags |= ClusterFlag::Space;
+    }
+    return used;
+}
+
+void AddKerning(const FontSet& fonts, Cluster* current, const Cluster& next)
+{
+    const uint8_t face = current->flags & ClusterFlag::FontMask;
+    if (current->glyph == NoGlyph || current->glyph == 0 || next.glyph == NoGlyph ||
+        next.glyph == 0 || face != (next.flags & ClusterFlag::FontMask))
+    {
+        return;
+    }
+    const int32_t sum =
+        current->advance + fonts.At(face).View().Kerning(current->glyph, next.glyph);
+    current->advance =
+        static_cast<int16_t>(sum > INT16_MAX ? INT16_MAX : (sum < INT16_MIN ? INT16_MIN : sum));
+}
+
 } // namespace
 
 size_t Shape(std::string_view text, size_t offset, const FontSet& fonts, const Style& style,
@@ -93,40 +147,40 @@ size_t Shape(std::string_view text, size_t offset, const FontSet& fonts, const S
     const size_t order_count = fonts.Order(style.language, order);
     size_t count = 0;
     offset = ClusterStart(text, offset);
-    while (offset < text.size() && count < capacity)
+    Cluster pending;
+    bool have = false;
+    while (capacity != 0 && offset < text.size())
     {
-        size_t used = 0;
-        const char32_t code_point = DecodeNext(text.data() + offset, text.size() - offset, &used);
-        Cluster& cluster = out[count++];
-        cluster = {static_cast<uint32_t>(offset), static_cast<uint16_t>(used), 0, NoGlyph, 0, 0};
-        offset += used;
-        if (order_count == 0)
+        Cluster next;
+        offset += ShapeOne(text, offset, fonts, style, order, order_count, policy, &next);
+        if (have)
         {
-            continue;
+            AddKerning(fonts, &pending, next);
+            out[count++] = pending;
         }
-        Pick pick;
-        switch (Classify(code_point, policy))
+        pending = next;
+        have = true;
+        if (count == capacity)
         {
-        case Treatment::Control:
-            continue;
-        case Treatment::Replacement:
-            pick = Find(fonts, order, order_count, ReplacementCharacter);
-            break;
-        case Treatment::Box:
-            break;
-        case Treatment::Normal:
-            pick = Find(fonts, order, order_count, code_point);
-            break;
-        }
-        cluster.glyph = pick.glyph;
-        cluster.advance = AdvanceOf(fonts, pick);
-        cluster.flags = static_cast<uint8_t>(pick.face & ClusterFlag::FontMask);
-        if (code_point == U' ')
-        {
-            cluster.flags |= ClusterFlag::Space;
+            return count;
         }
     }
+    if (have)
+    {
+        out[count++] = pending;
+    }
     return count;
+}
+
+int32_t KerningOf(const FontSet& fonts, const Cluster& cluster)
+{
+    if (cluster.glyph == NoGlyph || cluster.glyph == 0 || (cluster.flags & ClusterFlag::Synthetic))
+    {
+        return 0;
+    }
+    const uint32_t advance =
+        fonts.At(cluster.flags & ClusterFlag::FontMask).View().GlyphAt(cluster.glyph).advance;
+    return cluster.advance - static_cast<int32_t>(advance > INT16_MAX ? INT16_MAX : advance);
 }
 
 int32_t TotalAdvance(const Cluster* clusters, size_t count)

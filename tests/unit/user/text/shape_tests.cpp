@@ -43,8 +43,9 @@ int64_t Total(const std::vector<Text::Cluster>& clusters)
 }
 
 // Draw as the code did before the shaper, straight from the font's records.
+// With `kerned`, the pen also moves by the matrix's value for the glyph and the one after it.
 int32_t LegacyDraw(Graphics::Surface& surface, const Graphics::Font& font, int32_t x, int32_t y,
-                   std::string_view text, uint32_t color)
+                   std::string_view text, uint32_t color, bool kerned = false)
 {
     const Text::FontView& view = font.View();
     int64_t pen = x;
@@ -79,6 +80,19 @@ int32_t LegacyDraw(Graphics::Surface& surface, const Graphics::Font& font, int32
             }
         }
         pen += glyph.advance;
+        if (kerned && offset < text.size())
+        {
+            size_t next_used = 0;
+            const char32_t next =
+                Text::DecodeNext(text.data() + offset, text.size() - offset, &next_used);
+            uint32_t first = 0;
+            uint32_t second = 0;
+            if (next >= 0x20 && next != 0x7F && view.Locate(code_point, &first) &&
+                view.Locate(next, &second))
+            {
+                pen += view.Kerning(first, second);
+            }
+        }
     }
     return static_cast<int32_t>(pen);
 }
@@ -159,7 +173,7 @@ TEST_CASE("text shape: Canvas and Surface draw what they drew before and end whe
             legacy.Fill(0x203050);
             surface.Fill(0x203050);
             painted.Fill(0x203050);
-            const int32_t legacy_end = LegacyDraw(legacy, *font, x, y, text, 0xF0E0C0);
+            const int32_t legacy_end = LegacyDraw(legacy, *font, x, y, text, 0xF0E0C0, true);
             const int32_t surface_end = surface.DrawText(font, x, y, text.c_str(), 0xF0E0C0);
             Graphics::Canvas canvas(painted);
             const int32_t canvas_end = canvas.DrawText(*font, x, y, text.c_str(), 0xFFF0E0C0);
@@ -201,13 +215,16 @@ TEST_CASE("text shape: no ink falls outside the extent grown by one line height"
     }
 }
 
-TEST_CASE("text shape: no kerning, so a cluster's advance never depends on its neighbours",
+TEST_CASE("text shape: a cluster's advance depends on its right neighbour only by the matrix",
           "[text]")
 {
-    const Text::FontSet fonts(TextTest::Sans().View());
+    const Graphics::Font& font = TextTest::Sans();
+    const Text::FontSet fonts(font.View());
     const std::vector<Text::Cluster> pair = ShapeAll("AV", fonts);
     REQUIRE(pair.size() == 2);
-    CHECK(pair[0].advance == ShapeAll("A", fonts)[0].advance);
+    REQUIRE(TextTest::KerningAfter(font, "AV", 0) < 0);
+    CHECK(pair[0].advance ==
+          ShapeAll("A", fonts)[0].advance + TextTest::KerningAfter(font, "AV", 0));
     CHECK(pair[1].advance == ShapeAll("V", fonts)[0].advance);
     std::mt19937 random(5);
     for (int round = 0; round < 2000; ++round)
@@ -222,7 +239,9 @@ TEST_CASE("text shape: no kerning, so a cluster's advance never depends on its n
             Text::IsValidUtf8(right.data(), right.size()))
         {
             REQUIRE(together.size() == first.size() + second.size());
-            REQUIRE(Total(together) == Total(first) + Total(second));
+            const size_t last = first.back().offset;
+            REQUIRE(Total(together) == Total(first) + Total(second) +
+                                           TextTest::KerningAfter(font, left + right, last));
         }
     }
 }
@@ -254,7 +273,7 @@ TEST_CASE("text shape: every unknown cluster is one box, controls draw nothing",
               .size() == 4);
 }
 
-TEST_CASE("text shape: spaces are marked and a tabular style changes nothing yet", "[text]")
+TEST_CASE("text shape: spaces are marked and a tabular style gives the digits one width", "[text]")
 {
     const Text::FontSet fonts(TextTest::Sans().View());
     const std::vector<Text::Cluster> plain = ShapeAll("1 2 3", fonts);
@@ -262,11 +281,18 @@ TEST_CASE("text shape: spaces are marked and a tabular style changes nothing yet
     tabular.tabular = true;
     const std::vector<Text::Cluster> tab = ShapeAll("1 2 3", fonts, tabular);
     REQUIRE(plain.size() == tab.size());
+    const uint32_t encoded = TextTest::Sans().View().EncodedCount();
     for (size_t index = 0; index < plain.size(); ++index)
     {
-        CHECK(plain[index].advance == tab[index].advance);
-        CHECK(plain[index].glyph == tab[index].glyph);
-        CHECK(((plain[index].flags & Text::ClusterFlag::Space) != 0) == (index % 2 == 1));
+        const bool space = index % 2 == 1;
+        CHECK(((plain[index].flags & Text::ClusterFlag::Space) != 0) == space);
+        CHECK(((tab[index].flags & Text::ClusterFlag::Space) != 0) == space);
+        if (!space)
+        {
+            CHECK(plain[index].glyph < encoded);
+            CHECK(tab[index].glyph >= encoded);
+            CHECK(tab[index].advance == tab[0].advance);
+        }
     }
 }
 
@@ -445,4 +471,222 @@ TEST_CASE("text shape: untrusted text never draws a control and never acts", "[t
           ShapeAll("a", fonts)[0].glyph);
     CHECK((ShapeAll(" ", fonts, {}, Text::Policy::Untrusted)[0].flags & Text::ClusterFlag::Space) !=
           0);
+}
+
+namespace
+{
+
+// The pair advances of TextTest::Kerned(): A before V -2, T before A -1.
+int32_t Adv(const Graphics::Font& font, char32_t code_point)
+{
+    return font.Advance(code_point);
+}
+
+} // namespace
+
+TEST_CASE("text shape: the kerning of a pair is folded into the first cluster's advance", "[text]")
+{
+    const Graphics::Font& font = TextTest::Kerned();
+    const Text::FontSet fonts(font.View());
+    const std::vector<Text::Cluster> av = ShapeAll("AV", fonts);
+    REQUIRE(av.size() == 2);
+    CHECK(av[0].advance == Adv(font, 'A') - 2);
+    CHECK(av[1].advance == Adv(font, 'V'));
+    CHECK(Text::KerningOf(fonts, av[0]) == -2);
+    CHECK(Text::KerningOf(fonts, av[1]) == 0);
+    const std::vector<Text::Cluster> ta = ShapeAll("TA", fonts);
+    CHECK(ta[0].advance == Adv(font, 'T') - 1);
+    CHECK(Text::KerningOf(fonts, ta[0]) == -1);
+    // A pair the matrix lists as zero, and the reverse of a listed pair.
+    CHECK(ShapeAll("AA", fonts)[0].advance == Adv(font, 'A'));
+    CHECK(ShapeAll("VA", fonts)[0].advance == Adv(font, 'V'));
+    CHECK(ShapeAll("TV", fonts)[0].advance == Adv(font, 'T'));
+    // The class-0 glyphs (a space) kern with nothing.
+    CHECK(ShapeAll("A ", fonts)[0].advance == Adv(font, 'A'));
+    CHECK(ShapeAll(" V", fonts)[0].advance == Adv(font, ' '));
+    // A synthetic cluster has no kerning of its own.
+    Text::Cluster dots = av[0];
+    dots.flags |= Text::ClusterFlag::Synthetic;
+    CHECK(Text::KerningOf(fonts, dots) == 0);
+}
+
+TEST_CASE("text shape: nothing kerns across a face, a control, a box or the end", "[text]")
+{
+    const Graphics::Font& font = TextTest::Kerned();
+    const Text::FontSet fonts(font.View());
+    CHECK(ShapeAll("A", fonts)[0].advance == Adv(font, 'A'));
+    CHECK(ShapeAll("A\x01V", fonts)[0].advance == Adv(font, 'A'));
+    CHECK(ShapeAll("A\xE4\xB8\xAD", fonts)[0].advance == Adv(font, 'A'));
+    CHECK(ShapeAll("\xE4\xB8\xAD"
+                   "V",
+                   fonts)[0]
+              .advance == Adv(font, 0x4E2D));
+    // A monospace file has no matrix.
+    const Text::FontSet mono(TextTest::Mono().View());
+    CHECK(!TextTest::Mono().View().HasKerning());
+    CHECK(ShapeAll("AV", mono)[0].advance == TextTest::Mono().Advance('A'));
+
+    // The first face has no V, so the V is the second face's and the pair crosses faces.
+    Support::TestFont first = Support::KerningFont();
+    first.substitutions.clear();
+    first.glyphs.resize(first.glyphs.size() - 2);
+    std::erase_if(first.glyphs,
+                  [](const Support::TestGlyph& glyph) { return glyph.code_point == 'V'; });
+    first.name = "first 16";
+    const std::vector<uint8_t> first_bytes = Support::BuildFont(first);
+    Graphics::Font first_font;
+    REQUIRE(first_font.LoadMemory(first_bytes.data(), first_bytes.size()) == Text::FontStatus::Ok);
+    Text::FontSet chain(first_font.View());
+    REQUIRE(chain.Add(Text::Face(&font.View())));
+    const std::vector<Text::Cluster> crossed = ShapeAll("AV", chain);
+    REQUIRE(crossed.size() == 2);
+    CHECK((crossed[0].flags & Text::ClusterFlag::FontMask) == 0);
+    CHECK((crossed[1].flags & Text::ClusterFlag::FontMask) == 1);
+    CHECK(crossed[0].advance == Adv(first_font, 'A'));
+    CHECK(Text::KerningOf(chain, crossed[0]) == 0);
+    CHECK(ShapeAll("AA", chain)[0].advance == Adv(first_font, 'A'));
+}
+
+TEST_CASE("text shape: kerning does not depend on the capacity or the starting offset", "[text]")
+{
+    for (const Graphics::Font* font : {&TextTest::Kerned(), &TextTest::KernedPositive()})
+    {
+        const Text::FontSet fonts(font->View());
+        std::mt19937 random(8);
+        for (int round = 0; round < 300; ++round)
+        {
+            const std::string text =
+                TextTest::RandomText(random, TextTest::KernAlphabet(), random() % 24);
+            const std::vector<Text::Cluster> whole = ShapeAll(text, fonts);
+            for (size_t capacity = 1; capacity <= whole.size() + 1; ++capacity)
+            {
+                std::vector<Text::Cluster> pieces;
+                for (size_t offset = 0; offset < text.size();)
+                {
+                    std::vector<Text::Cluster> batch(capacity);
+                    const size_t count =
+                        Text::Shape(text, offset, fonts, {}, batch.data(), capacity);
+                    REQUIRE(count >= 1);
+                    pieces.insert(pieces.end(), batch.begin(),
+                                  batch.begin() + static_cast<std::ptrdiff_t>(count));
+                    offset = size_t{batch[count - 1].offset} + batch[count - 1].length;
+                    // The first `count` clusters of a longer run are the same.
+                }
+                REQUIRE(pieces.size() == whole.size());
+                for (size_t index = 0; index < whole.size(); ++index)
+                {
+                    REQUIRE(pieces[index].advance == whole[index].advance);
+                    REQUIRE(pieces[index].glyph == whole[index].glyph);
+                }
+            }
+            for (size_t index = 0; index < whole.size(); ++index)
+            {
+                std::vector<Text::Cluster> tail(whole.size());
+                const size_t count =
+                    Text::Shape(text, whole[index].offset, fonts, {}, tail.data(), tail.size());
+                REQUIRE(count == whole.size() - index);
+                for (size_t at = 0; at < count; ++at)
+                {
+                    REQUIRE(tail[at].advance == whole[index + at].advance);
+                }
+            }
+            // A prefix of the clusters is what a smaller capacity gives.
+            for (size_t capacity = 0; capacity <= whole.size(); ++capacity)
+            {
+                std::vector<Text::Cluster> few(capacity + 1);
+                const size_t count = Text::Shape(text, 0, fonts, {}, few.data(), capacity);
+                REQUIRE(count == capacity);
+                for (size_t index = 0; index < count; ++index)
+                {
+                    REQUIRE(few[index].advance == whole[index].advance);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("text shape: untrusted text kerns its letters and nothing it replaces", "[text]")
+{
+    const Graphics::Font& font = TextTest::Kerned();
+    const Text::FontSet fonts(font.View());
+    const auto untrusted = [&](std::string_view text)
+    { return ShapeAll(text, fonts, {}, Text::Policy::Untrusted); };
+    CHECK(untrusted("AV")[0].advance == Adv(font, 'A') - 2);
+    // A control becomes the replacement character, which has class 0, and an invisible code point
+    // a box.
+    CHECK(untrusted("A\x01V")[0].advance == Adv(font, 'A'));
+    CHECK(untrusted("A\xE2\x80\x8BV")[0].advance == Adv(font, 'A'));
+    CHECK(untrusted("A\xC2\x85V")[0].advance == Adv(font, 'A'));
+}
+
+TEST_CASE("text shape: a tabular style takes the equal-width forms and kerns by their classes",
+          "[text]")
+{
+    const Graphics::Font& font = TextTest::Kerned();
+    const Text::FontSet fonts(font.View());
+    Text::Style tabular;
+    tabular.tabular = true;
+    const std::vector<Text::Cluster> plain = ShapeAll("12A3", fonts);
+    const std::vector<Text::Cluster> forms = ShapeAll("12A3", fonts, tabular);
+    REQUIRE(forms.size() == 4);
+    CHECK(forms[0].advance == 7);
+    CHECK(forms[1].advance == 7);
+    CHECK(forms[0].glyph != plain[0].glyph);
+    CHECK(forms[0].glyph >= font.View().EncodedCount());
+    // Letters and a digit without a form stay.
+    CHECK(forms[2].glyph == plain[2].glyph);
+    CHECK(forms[3].glyph == plain[3].glyph);
+    CHECK(forms[3].advance == plain[3].advance);
+    // The default style leaves the digits alone; a font with no substitution too.
+    CHECK(plain[0].advance == Adv(font, '1'));
+    const Text::FontSet mono(TextTest::Mono().View());
+    const std::vector<Text::Cluster> mono_plain = ShapeAll("0123456789", mono);
+    const std::vector<Text::Cluster> mono_forms = ShapeAll("0123456789", mono, tabular);
+    REQUIRE(mono_plain.size() == mono_forms.size());
+    for (size_t index = 0; index < mono_plain.size(); ++index)
+    {
+        CHECK(mono_plain[index].glyph == mono_forms[index].glyph);
+        CHECK(mono_plain[index].advance == mono_forms[index].advance);
+    }
+    // The committed sans fonts: ten digits, one advance (T11).
+    const Text::FontSet sans(TextTest::Sans().View());
+    const std::vector<Text::Cluster> sans_plain = ShapeAll("0123456789", sans);
+    const std::vector<Text::Cluster> sans_forms = ShapeAll("0123456789", sans, tabular);
+    REQUIRE(sans_plain.size() == 10);
+    REQUIRE(sans_forms.size() == 10);
+    for (size_t index = 0; index < sans_forms.size(); ++index)
+    {
+        CHECK(sans_forms[index].advance == sans_forms[0].advance);
+        CHECK(sans_forms[index].glyph != sans_plain[index].glyph);
+    }
+}
+
+TEST_CASE("text shape: Canvas and Surface draw kerned text as the matrix says", "[text]")
+{
+    std::mt19937 random(29);
+    for (const Graphics::Font* font : {&TextTest::Kerned(), &TextTest::KernedPositive()})
+    {
+        for (int round = 0; round < 400; ++round)
+        {
+            const std::string text =
+                TextTest::RandomText(random, TextTest::KernAlphabet(), random() % 14);
+            const int32_t x = static_cast<int32_t>(random() % 12) - 3;
+            Graphics::Surface legacy(220, 40);
+            Graphics::Surface surface(220, 40);
+            Graphics::Surface painted(220, 40);
+            legacy.Fill(0x203050);
+            surface.Fill(0x203050);
+            painted.Fill(0x203050);
+            const int32_t legacy_end = LegacyDraw(legacy, *font, x, 2, text, 0xF0E0C0, true);
+            const int32_t surface_end = surface.DrawText(font, x, 2, text.c_str(), 0xF0E0C0);
+            Graphics::Canvas canvas(painted);
+            const int32_t canvas_end = canvas.DrawText(*font, x, 2, text.c_str(), 0xFFF0E0C0);
+            INFO("text " << text);
+            REQUIRE(surface_end == legacy_end);
+            REQUIRE(canvas_end == legacy_end);
+            REQUIRE(legacy_end == x + font->MeasureText(text.c_str()));
+            REQUIRE(surface.Checksum() == legacy.Checksum());
+            REQUIRE(painted.Checksum() == legacy.Checksum());
+        }
+    }
 }

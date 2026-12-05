@@ -165,6 +165,7 @@ add_executable(featheros_unit_tests
     support/device_tree_builder.cpp
     support/font_builder.cpp
     support/outline_builder.cpp
+    support/picture_dump.cpp
     user/font_data_tests.cpp
     user/font_tests.cpp
     user/art_tests.cpp
@@ -559,6 +560,7 @@ target_compile_definitions(featheros_unit_tests PRIVATE FEATHEROS_HOST_TEST
     FEATHEROS_BOOT_FILE="${FEATHEROS_ROOT}/initramfs/gui/boot.ffbp"
     FEATHEROS_BOOT_SAMPLES="${FEATHEROS_ROOT}/tools/gui/boot_samples.txt"
     FEATHEROS_FONT_REFERENCE="${CMAKE_CURRENT_SOURCE_DIR}/user/data/font_reference.txt"
+    FEATHEROS_FONT_CASES="${CMAKE_CURRENT_SOURCE_DIR}/user/data/ffnt_cases.txt"
     FEATHEROS_TREE_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/user/data")
 set_source_files_properties(libcxx/algorithm_tests.cpp libcxx/array_span_tests.cpp
     libcxx/atomic_tests.cpp libcxx/charconv_tests.cpp libcxx/chrono_tests.cpp libcxx/deque_tests.cpp
@@ -711,12 +713,29 @@ target_compile_features(guirender PRIVATE cxx_std_23)
 target_compile_definitions(guirender PRIVATE FEATHEROS_HOST_TEST)
 target_include_directories(guirender PRIVATE "${FEATHEROS_ROOT}/src" "${CMAKE_CURRENT_SOURCE_DIR}")
 
+# tools/text/repin.py, the picture pins' review and rewrite, on a fabricated run.
+add_test(NAME text.repin COMMAND python3 "${FEATHEROS_ROOT}/tools/text/test_repin.py")
+
 # The committed fonts: their checksums and files, and byte-identical regeneration, which needs
 # freetype-py (tools/fonts/requirements.txt) and is skipped without it.
 add_test(NAME fonts.files COMMAND python3 "${FEATHEROS_ROOT}/tools/fonts/check.py")
 add_test(NAME fonts.reproducible
     COMMAND python3 "${FEATHEROS_ROOT}/tools/fonts/generate.py" --check)
 set_tests_properties(fonts.reproducible PROPERTIES SKIP_RETURN_CODE 77)
+# opentype.py against synthetic tables and the HarfBuzz reference; needs neither freetype-py nor
+# hb-shape. fonts.kerning_hb checks every pair of the repertoire against hb-shape itself and skips
+# (77) without hb-shape or with another HarfBuzz version than the reference's. fonts.cases is the
+# mutated-file list being what ffnt_cases.py writes; font_data_tests.cpp checks the parser on it.
+add_test(NAME fonts.kerning COMMAND python3 "${FEATHEROS_ROOT}/tools/fonts/test_opentype.py"
+    WORKING_DIRECTORY "${FEATHEROS_ROOT}/tools/fonts")
+add_test(NAME fonts.shape COMMAND python3 "${FEATHEROS_ROOT}/tools/fonts/test_ffnt_text.py"
+    WORKING_DIRECTORY "${FEATHEROS_ROOT}/tools/fonts")
+add_test(NAME fonts.kerning_hb
+    COMMAND python3 "${FEATHEROS_ROOT}/tools/fonts/kerning_reference.py" --verify-hb
+    WORKING_DIRECTORY "${FEATHEROS_ROOT}/tools/fonts")
+set_tests_properties(fonts.kerning_hb PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME fonts.cases COMMAND python3 "${FEATHEROS_ROOT}/tools/fonts/ffnt_cases.py" --check
+    WORKING_DIRECTORY "${FEATHEROS_ROOT}/tools/fonts")
 # The design tokens: the generated C++ is current, the prototype equals tools/gui/tokens.json, and
 # every theme and accent passes the contrast pairs.
 add_test(NAME gui.tokens COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/check.py")

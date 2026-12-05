@@ -23,6 +23,16 @@ namespace
 
 constexpr int32_t Widths[] = {0, 9, 24, 60, 100, 220, Text::Unbounded};
 
+struct LayoutProbe : Text::Layout
+{
+    using Text::Layout::LineClusters;
+};
+
+struct FlowProbe : Text::Flow
+{
+    using Text::Flow::LineClusters;
+};
+
 struct Edit
 {
     size_t begin;
@@ -235,4 +245,75 @@ TEST_CASE("text flow: an empty flow is one empty line", "[text]")
     CHECK(flow.LineCount() == 1);
     CHECK(flow.LineStop(0) == 0);
     CHECK(flow.HitTest({4, 4}).offset == 0);
+}
+
+TEST_CASE("text flow: with kerning a patched flow equals a rebuilt one and the naive rule",
+          "[text]")
+{
+    std::mt19937 random(73);
+    int64_t edits = 0;
+    for (const Graphics::Font* font : {&TextTest::Kerned(), &TextTest::KernedPositive()})
+    {
+        const Text::FontSet fonts(font->View());
+        int64_t done = 0;
+        while (done < 50000)
+        {
+            const int32_t width = Widths[random() % 7];
+            std::string text =
+                TextTest::RandomText(random, TextTest::KernAlphabet(), random() % 60);
+            Text::Flow flow;
+            flow.SetText(text, fonts, {}, width);
+            for (int round = 0; round < 25; ++round, ++done, ++edits)
+            {
+                Edit edit = RandomEdit(random, text);
+                static const std::vector<std::string> pieces = {"A", "V",  "AV", "TA",
+                                                                " ", "\n", "a",  "AVA"};
+                edit.insert = pieces[random() % pieces.size()];
+                text.replace(edit.begin, edit.removed, edit.insert);
+                flow.Apply(text, {edit.begin, edit.removed, edit.insert.size()});
+                Text::Flow fresh;
+                fresh.SetText(text, fonts, {}, width);
+                INFO("edit " << edits << " at width " << width);
+                REQUIRE(flow.LineStarts() == fresh.LineStarts());
+                REQUIRE(flow.LineStarts() == TextTest::NaiveKernedLineStarts(*font, text, width));
+            }
+        }
+    }
+    CHECK(edits >= 100000);
+}
+
+TEST_CASE("text flow: with kerning a flow and a layout answer the same", "[text]")
+{
+    std::mt19937 random(79);
+    const Graphics::Font& font = TextTest::Kerned();
+    const Text::FontSet fonts(font.View());
+    for (int round = 0; round < 3000; ++round)
+    {
+        const std::string text =
+            TextTest::RandomText(random, TextTest::KernAlphabet(), random() % 50);
+        const int32_t width = Widths[random() % 7];
+        FlowProbe flow;
+        flow.SetText(text, fonts, {}, width);
+        Text::Layout::Options options;
+        options.width = width;
+        options.wrap = true;
+        LayoutProbe layout;
+        layout.Set(text, fonts, {}, options);
+        INFO("text " << text << " width " << width);
+        REQUIRE(layout.LineCount() == flow.LineCount());
+        for (size_t line = 0; line < flow.LineCount(); ++line)
+        {
+            REQUIRE(layout.LineWidth(line, true) == flow.LineWidth(line, true));
+            REQUIRE(layout.LineWidth(line, false) == flow.LineWidth(line, false));
+            size_t flow_count = 0;
+            size_t layout_count = 0;
+            const Text::Cluster* from_flow = flow.LineClusters(line, &flow_count);
+            const Text::Cluster* from_layout = layout.LineClusters(line, &layout_count);
+            REQUIRE(flow_count == layout_count);
+            for (size_t index = 0; index < flow_count; ++index)
+            {
+                REQUIRE(from_flow[index].advance == from_layout[index].advance);
+            }
+        }
+    }
 }

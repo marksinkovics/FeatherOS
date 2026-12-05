@@ -489,8 +489,8 @@ namespace
 
 // The pins are in the order of UI::ThemeId: Dusk, Airy, Ink, Paper, Ember, Terracotta,
 // ContrastDark, ContrastLight.
-constexpr uint32_t DialogPins[UI::ThemeCount] = {0x979cc4b6, 0xdeae0f8e, 0x079b9844, 0x74d1110f, 0x1f52435b, 0x29949cd6, 0xf620d1bb, 0xa677d07c};
-constexpr uint32_t ToastPins[UI::ThemeCount] = {0x41091b65, 0x7005cfab, 0xa1c9ea41, 0x84c3afb1, 0xc41d30ee, 0xce3369f7, 0x7409d9cb, 0x9dc6c2f3};
+constexpr uint32_t DialogPins[UI::ThemeCount] = {0xa44042a1, 0x61d213dd, 0xa127a8ca, 0x0b588c11, 0x3bc895c4, 0xd59170c7, 0x81ef1e9d, 0xa2f0ac08};
+constexpr uint32_t ToastPins[UI::ThemeCount] = {0xaac43718, 0x2f9a494b, 0xd912412d, 0xbce0caa1, 0x5db6e1b7, 0xa40dad53, 0x5f7c6dc3, 0x71dcf0c3};
 
 // A window of `size` with a page behind and, when `keyboard`, the focus having come by a key, so
 // that the dialog's button shows its ring; `show` brings the dialog or the toasts up.

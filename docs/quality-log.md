@@ -227,3 +227,8 @@ One row per committed step (used by the global `autopilot` skill since 2026-11-2
 | m40-A7c-1 | M40 A7c-1 robustness part, per-activity stats | M40.md | sonnet (high) | 0 | 4/4 | | 8.9M wtok: agents sonnet 8.9M; coord - |
 | m40-A7c-3 | M40 A7c-3 faster fades and overview | M40.md | sonnet (high) | 0 | 3/3 | | 2.3M wtok: agents sonnet 2.3M; coord - |
 | m40-A7c-2 | M40 A7c-2 measurements, docs, final matrix, held-pump fix | M40.md | sonnet | 0 | - | robust held check raced the pump (fixed 1679088) | 2.8M wtok: agents sonnet 2.8M; coord - |
+| text-X3a | text X3a shaping with pair kerning | text.md | sonnet (high) | 0 | |  | 1.7M wtok: agents sonnet 1.7M; coord - |
+| text-X3b | text X3b combining marks and tabular forms | text.md | sonnet (high) | 0 | |  | 721.1k wtok: agents sonnet 721.1k; coord - |
+| text-X3c | text X3c wrap/cut and picture-dump hook | text.md | sonnet (high) | 0 | |  | 1.2M wtok: agents sonnet 1.2M; coord - |
+| text-X3d | text X3d repin tool | text.md | sonnet (high) | 0 | |  | 1.5M wtok: agents sonnet 1.5M; coord - |
+| text-X3e | text X3e kerning matrices and the one re-pin | text.md | sonnet (high) | 0 | | stale gfxcheck smoke pin (fixed 7a4e116) | 1.2M wtok: agents sonnet 1.2M; coord - |

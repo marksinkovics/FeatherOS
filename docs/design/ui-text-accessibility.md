@@ -840,7 +840,7 @@ Outside oracles are named. Unit tests run on the host under ASan and UBSan in `t
 | A key in a `TextArea` inside a 16 KiB span | 2 ms of layout | |
 | First layout of 256 KiB at 600 px | 150 ms | |
 | Tables in a program, in the kernel | 32 KiB, 8 KiB | 28, 6 (a trial generation, not built code) |
-| Font bytes added by version 2 | 100 KiB | about 80 (63 measured as matrices, the rest estimated) |
+| Font bytes added by version 2 | 100 KiB | 94.8 KiB (97 120 bytes over the ten files: 61.6 KiB of matrices, 92x95 at `sans-16` to 113x113 at `sans-64`, the rest headers, 13 marks and the `tnum` records; X3e) |
 | The East Asian font in the image; in RAM while `fontd` runs | 16 MB; 32 MB | 15.8; 31.6 (stand-in fonts, 1.4.1) |
 | Per program for East Asian text | 0 pages of its limit for the font; 512 KiB of glyph cache | by construction |
 | `fontd` ready after its start (read, check, seal); the first layout that needs the fallback (connect, map 3 856 pages) | 1 s; 20 ms | not measured |

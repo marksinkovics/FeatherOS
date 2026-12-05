@@ -1364,6 +1364,7 @@ void Window::PopupEnded(const SurfaceHost* surface)
         m_tip.reset();
         m_tip_done = true;
     }
+    UpdateTextInput();
 }
 
 bool Window::PaintPopups(uint64_t now_ms)

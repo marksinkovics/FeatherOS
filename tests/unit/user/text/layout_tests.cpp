@@ -84,7 +84,9 @@ void WrapParagraph(const Graphics::Font& font, const std::string& text, size_t b
         while (offset < end && text[offset] != ' ')
         {
             size_t size = 0;
-            word_width += font.Advance(Text::DecodeNext(text.data() + offset, end - offset, &size));
+            word_width +=
+                font.Advance(Text::DecodeNext(text.data() + offset, end - offset, &size)) +
+                TextTest::KerningAfter(font, text, offset);
             offset += size;
         }
         if (!has_word)
@@ -121,7 +123,7 @@ void WrapParagraph(const Graphics::Font& font, const std::string& text, size_t b
                 line_begin = at;
                 used = 0;
             }
-            used += advance;
+            used += advance + TextTest::KerningAfter(font, text, at);
             at += size;
         }
         line_end = offset;
@@ -330,9 +332,25 @@ TEST_CASE("text layout: a caret stop hits itself, and a selection covers what it
                     covered += rectangles[index].width;
                     REQUIRE(rectangles[index].height == font->LineHeight());
                 }
-                std::string selected = text.substr(from, to - from);
-                std::erase(selected, '\n');
-                REQUIRE(covered == TextTest::OldWidth(*font, selected));
+                // Kerning belongs to the left cluster's advance, except on a line's last cluster.
+                int64_t expected = 0;
+                for (size_t line = 0; line < layout.LineCount(); ++line)
+                {
+                    const size_t end = std::min(to, layout.LineEnd(line));
+                    for (size_t at = std::max(from, layout.LineBegin(line)); at < end;)
+                    {
+                        size_t used = 0;
+                        const char32_t code_point =
+                            Text::DecodeNext(text.data() + at, text.size() - at, &used);
+                        expected += font->Advance(code_point);
+                        if (at + used < layout.LineEnd(line))
+                        {
+                            expected += TextTest::KerningAfter(*font, text, at);
+                        }
+                        at += used;
+                    }
+                }
+                REQUIRE(covered == expected);
                 REQUIRE((count == 0) == (from == to));
             }
         }
@@ -348,9 +366,10 @@ TEST_CASE("text layout: a click goes to the nearer edge of the cluster it lands 
     for (size_t at = 0; at < text.size();)
     {
         size_t used = 0;
-        const int32_t advance =
+        const int32_t base =
             font.Advance(Text::DecodeNext(text.data() + at, text.size() - at, &used));
-        REQUIRE(advance >= 2);
+        REQUIRE(base >= 2);
+        const int32_t advance = base + TextTest::KerningAfter(font, text, at);
         const Text::Caret before{static_cast<uint32_t>(at), false};
         const Text::Caret after{static_cast<uint32_t>(at + used), false};
         // Left of the middle is this edge; the middle and right of it is the next.
@@ -414,6 +433,13 @@ TEST_CASE("text layout: moves go where TextArea's went", "[text]")
             const size_t end = line + 1 < starts.size() ? starts[line + 1] : text.size();
             return end > starts[line] && text[end - 1] == '\n';
         };
+        // A cluster's advance carries its kerning to the next, except at the end of the line.
+        const auto step = [&](size_t line, size_t at, size_t* used)
+        {
+            const char32_t code_point = Text::DecodeNext(text.data() + at, text.size() - at, used);
+            return font.Advance(code_point) +
+                   (at + *used < content_end(line) ? TextTest::KerningAfter(font, text, at) : 0);
+        };
         // TextArea's OffsetAtX, written out over the naive index.
         const auto offset_at = [&](size_t line, int64_t x)
         {
@@ -421,8 +447,7 @@ TEST_CASE("text layout: moves go where TextArea's went", "[text]")
             for (size_t at = starts[line]; at < content_end(line);)
             {
                 size_t used = 0;
-                const int32_t advance =
-                    font.Advance(Text::DecodeNext(text.data() + at, text.size() - at, &used));
+                const int32_t advance = step(line, at, &used);
                 if (2 * x < 2 * pen + advance)
                 {
                     return Text::Caret{static_cast<uint32_t>(at), false};
@@ -453,7 +478,7 @@ TEST_CASE("text layout: moves go where TextArea's went", "[text]")
             for (size_t scan = starts[line]; scan < at;)
             {
                 size_t used = 0;
-                x += font.Advance(Text::DecodeNext(text.data() + scan, text.size() - scan, &used));
+                x += step(line, scan, &used);
                 scan += used;
             }
             goal = -1;
@@ -514,28 +539,33 @@ TEST_CASE("text layout: an ellipsis draws what DrawTextEllipsis drew before", "[
                 Graphics::Canvas canvas(expected);
                 canvas.ClipTo(box);
                 const int64_t dots_width = font->MeasureText(ellipsis.c_str());
+                // The cluster before the dots carries no kerning, so the prefix is measured
+                // without the kerning of its last cluster.
                 int64_t used = 0;
+                int64_t last_kerning = 0;
                 int64_t prefix_width = 0;
                 size_t prefix_end = 0;
                 bool has_prefix = false;
                 bool fits = true;
                 for (size_t offset = 0; offset < text.size();)
                 {
-                    if (used + dots_width <= width)
+                    if (used - last_kerning + dots_width <= width)
                     {
                         prefix_end = offset;
-                        prefix_width = used;
+                        prefix_width = used - last_kerning;
                         has_prefix = true;
                     }
                     size_t step = 0;
                     used += font->Advance(
                         Text::DecodeNext(text.data() + offset, text.size() - offset, &step));
-                    offset += step;
                     if (used > width)
                     {
                         fits = false;
                         break;
                     }
+                    last_kerning = TextTest::KerningAfter(*font, text, offset);
+                    used += last_kerning;
+                    offset += step;
                 }
                 if (fits)
                 {
@@ -600,14 +630,19 @@ TEST_CASE("text layout: a middle ellipsis keeps the last eight clusters when the
         {
             ++prefix;
         }
-        const std::string shown =
-            name.substr(0, prefix) + ellipsis + name.substr(name.size() - keep);
-        CHECK(extent.width == font.MeasureText(shown.c_str()));
+        // The dots are shaped alone: the cluster before them and the dots carry no kerning.
+        const std::string head = name.substr(0, prefix);
+        const std::string tail = name.substr(name.size() - keep);
+        const int32_t head_width = font.MeasureText(head.c_str());
+        CHECK(extent.width == head_width + dots + font.MeasureText(tail.c_str()));
         Graphics::Surface expected(260, 24);
         Graphics::Surface actual(260, 24);
         Fill(expected);
         Fill(actual);
-        Graphics::Canvas(expected).DrawText(font, 2, 2, shown.c_str(), 0xFFFFFFFF);
+        Graphics::Canvas pieces(expected);
+        pieces.DrawText(font, 2, 2, head.c_str(), 0xFFFFFFFF);
+        pieces.DrawText(font, 2 + head_width, 2, ellipsis.c_str(), 0xFFFFFFFF);
+        pieces.DrawText(font, 2 + head_width + dots, 2, tail.c_str(), 0xFFFFFFFF);
         Graphics::Canvas canvas(actual);
         layout.Draw(canvas, {2, 2}, 0xFFFFFFFF);
         CHECK(actual.Checksum() == expected.Checksum());
@@ -799,4 +834,179 @@ TEST_CASE("text layout: empty and invalid fonts give an empty layout", "[text]")
     Graphics::Surface surface(10, 10);
     Graphics::Canvas canvas(surface);
     layout.Draw(canvas, {0, 0}, 0xFFFFFFFF);
+}
+
+namespace
+{
+
+struct Probe : Text::Layout
+{
+    using Text::Layout::Hidden;
+    using Text::Layout::LineClusters;
+};
+
+Probe MakeProbe(std::string_view text, const Graphics::Font& font, int32_t width, bool wrap,
+                Text::Overflow overflow = Text::Overflow::Clip)
+{
+    Text::Layout::Options options;
+    options.width = width;
+    options.wrap = wrap;
+    options.overflow = overflow;
+    Probe layout;
+    layout.Set(text, Text::FontSet(font.View()), Text::Style{}, options);
+    return layout;
+}
+
+int64_t ShapedWidth(const Text::FontSet& fonts, std::string_view text)
+{
+    std::vector<Text::Cluster> clusters(text.size() + 1);
+    clusters.resize(Text::Shape(text, 0, fonts, {}, clusters.data(), clusters.size()));
+    return Text::TotalAdvance(clusters.data(), clusters.size());
+}
+
+int64_t Advances(const Probe& lines, size_t line)
+{
+    size_t count = 0;
+    const Text::Cluster* clusters = lines.LineClusters(line, &count);
+    return Text::TotalAdvance(clusters, count);
+}
+
+} // namespace
+
+TEST_CASE("text layout: wrapping with kerning is the naive rule, and a line is what Shape gives it",
+          "[text]")
+{
+    std::mt19937 random(53);
+    int strings = 0;
+    for (const Graphics::Font* font : {&TextTest::Kerned(), &TextTest::KernedPositive()})
+    {
+        const Text::FontSet fonts(font->View());
+        for (int round = 0; round < 5000; ++round, ++strings)
+        {
+            const std::string text =
+                TextTest::RandomText(random, TextTest::KernAlphabet(), random() % 30);
+            const int32_t width = static_cast<int32_t>(random() % 90);
+            const Probe layout = MakeProbe(text, *font, width, true);
+            INFO("text " << text << " width " << width);
+            REQUIRE(Starts(layout) == TextTest::NaiveKernedLineStarts(*font, text, width));
+            int64_t travel = 0;
+            for (size_t line = 0; line < layout.LineCount(); ++line)
+            {
+                const std::string_view piece = std::string_view(text).substr(
+                    layout.LineBegin(line), layout.LineEnd(line) - layout.LineBegin(line));
+                size_t count = 0;
+                const Text::Cluster* clusters = layout.LineClusters(line, &count);
+                std::vector<Text::Cluster> expected(piece.size() + 1);
+                expected.resize(Text::Shape(piece, 0, fonts, {}, expected.data(), expected.size()));
+                INFO("line " << line << " [" << layout.LineBegin(line) << ","
+                             << layout.LineStop(line) << ")");
+                REQUIRE(count == expected.size());
+                for (size_t index = 0; index < count; ++index)
+                {
+                    REQUIRE(clusters[index].advance == expected[index].advance);
+                    REQUIRE(clusters[index].glyph == expected[index].glyph);
+                }
+                if (count > 0)
+                {
+                    CHECK(Text::KerningOf(fonts, clusters[count - 1]) == 0);
+                }
+                REQUIRE(layout.LineWidth(line, true) == Advances(layout, line));
+                travel += Advances(layout, line);
+            }
+            REQUIRE(layout.Extent().width <= std::max<int64_t>(width, travel));
+        }
+    }
+    CHECK(strings == 10000);
+}
+
+TEST_CASE("text layout: a line's last cluster is measured and drawn without its kerning", "[text]")
+{
+    const Graphics::Font& font = TextTest::Kerned();
+    const Text::FontSet fonts(font.View());
+    const int32_t a = font.Advance('A');
+    const int32_t v = font.Advance('V');
+    // A V kerns by -2, so both fit in a + v - 2, and at a + v - 3 the V wraps and the A then
+    // ends its line at full width.
+    const std::string_view text = "AV";
+    Text::Layout fits = Make(text, font, a + v - 2, true);
+    CHECK(fits.LineCount() == 1);
+    CHECK(fits.LineWidth(0, true) == a + v - 2);
+    Text::Layout wraps = Make(text, font, a + v - 3, true);
+    REQUIRE(wraps.LineCount() == 2);
+    CHECK(wraps.LineWidth(0, true) == a);
+    CHECK(wraps.LineWidth(1, true) == v);
+    // Without wrapping the text is one line, the last cluster of which has no kerning to give.
+    Text::Layout one = Make("AVA", font, Text::Unbounded, false);
+    CHECK(one.LineWidth(0, true) == 2 * a + v - 2);
+    // A space ends a line with the cluster before it kerned towards nothing.
+    Text::Layout spaced = Make("A V", font, 0, true);
+    CHECK(spaced.LineWidth(0, true) == a + font.Advance(' '));
+}
+
+TEST_CASE("text layout: an ellipsis leaves no kerning on the cluster before it", "[text]")
+{
+    std::mt19937 random(61);
+    for (const Graphics::Font* font : {&TextTest::Kerned(), &TextTest::KernedPositive()})
+    {
+        const Text::FontSet fonts(font->View());
+        const std::string ellipsis = font->HasGlyph(0x2026) ? "\xE2\x80\xA6" : "...";
+        const int64_t dots = ShapedWidth(fonts, ellipsis);
+        for (const Text::Overflow overflow :
+             {Text::Overflow::EllipsisEnd, Text::Overflow::EllipsisMiddle})
+        {
+            for (int round = 0; round < 3000; ++round)
+            {
+                const std::string text =
+                    TextTest::RandomText(random, TextTest::KernAlphabet(), random() % 24);
+                const int32_t width = static_cast<int32_t>(random() % 100);
+                const Probe layout = MakeProbe(text, *font, width, false, overflow);
+                uint32_t begin = 0;
+                uint32_t end = 0;
+                layout.Hidden(&begin, &end);
+                size_t count = 0;
+                const Text::Cluster* clusters = layout.LineClusters(0, &count);
+                int64_t total = 0;
+                for (size_t index = 0; index < count; ++index)
+                {
+                    total += clusters[index].advance;
+                }
+                INFO("text " << text << " width " << width << " hidden " << begin << " " << end);
+                if (begin == 0 && end == 0)
+                {
+                    REQUIRE(total == ShapedWidth(fonts, text));
+                    continue;
+                }
+                const std::string_view whole = text;
+                const int64_t prefix = ShapedWidth(fonts, whole.substr(0, begin));
+                const int64_t suffix = ShapedWidth(fonts, whole.substr(end));
+                if (count == 0)
+                {
+                    CHECK(begin == 0);
+                    CHECK(end == text.size());
+                    continue;
+                }
+                REQUIRE(total == prefix + dots + suffix);
+                REQUIRE(total <= width);
+                if (begin < end)
+                {
+                    size_t used = 0;
+                    Text::DecodeNext(text.data() + begin, text.size() - begin, &used);
+                    REQUIRE(ShapedWidth(fonts, whole.substr(0, begin + used)) + dots + suffix >
+                            width);
+                }
+                // The dots are shaped alone, and the cluster before them has no kerning.
+                size_t prefix_count = 0;
+                for (size_t index = 0;
+                     index < count && !(clusters[index].flags & Text::ClusterFlag::Synthetic);
+                     ++index)
+                {
+                    ++prefix_count;
+                }
+                if (prefix_count > 0)
+                {
+                    REQUIRE(Text::KerningOf(fonts, clusters[prefix_count - 1]) == 0);
+                }
+            }
+        }
+    }
 }
