@@ -78,7 +78,7 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 
 `/autopilot parallel docs/plans/m36.md "docs/plans/m39.md A1-B2"`
 
-- **Coordinator:** one session in `FeatherOS-gui`. It owns this file, `feat/gui` and the matrix. At most three tracks (owner, 2026-11-29), one worker each, each in its own worktree; first M36 in `../FeatherOS-shared-memory` (`feat/shared-memory`), M39 in `../FeatherOS-compositor` (`feat/compositor`).
+- **Coordinator:** one session in `FeatherOS-gui`. It owns this file, `feat/gui` and the matrix. At most six tracks (owner, 2026-12-05; three before), one worker each, each in its own worktree; first M36 in `../FeatherOS-shared-memory` (`feat/shared-memory`), M39 in `../FeatherOS-compositor` (`feat/compositor`).
 - **Night matrices (owner, 2026-11-30):** lanes' full matrices run at night, one lane after another at full speed, in a separate worktree at each lane's HEAD; by day a lane runs its unit tests, lint and affected smoke modes without holding the others. A milestone's final matrix before its squash still runs when it is due. Priority until Friday's preview (2026-12-04): M40, then M42's preview steps, then the rights lane.
 - **Matrix:** one at a time across all worktrees. A worker never starts one; it asks, and the coordinator runs it. `tools/matrix.py` also takes a lock shared by all worktrees (`featheros-matrix.lock` in the common git folder): a second run waits and says for whom. A waiting track goes on with work that needs no matrix.
 - **Performance numbers** are taken on an idle host only.
