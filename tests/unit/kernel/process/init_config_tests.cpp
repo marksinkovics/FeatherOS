@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "user/init_config.h"
+#include "user/security_names.h"
+#include "user/syscall_abi.h"
 
 #include <memory>
 #include <string>
@@ -400,4 +402,178 @@ TEST_CASE("SetVariable replaces a value in place of the old one or leaves the bl
     REQUIRE(std::string(block, used + 1) == std::string("AB=2\0A=long value\0\0", 19));
     REQUIRE(SetVariable(block, sizeof(block), &used, &count, "AB=x"));
     REQUIRE(count == 2);
+}
+
+TEST_CASE("T13: key=value words before the command are options")
+{
+    Service service{};
+    REQUIRE(Parse("respawn user=_dhcp rights=net-admin,net-client,net-server dhcp -v a=b",
+                  &service) == LineKind::Service);
+    REQUIRE(std::string(service.user) == "_dhcp");
+    REQUIRE(service.has_rights);
+    REQUIRE(service.rights == (FeatherOS::User::RightNetAdmin | FeatherOS::User::RightNetClient |
+                               FeatherOS::User::RightNetServer));
+    REQUIRE_FALSE(service.keep);
+    REQUIRE(std::string(service.command) == "dhcp -v a=b");
+
+    REQUIRE(Parse("console /dev/tty2 restart=keep\tuser=feather shell", &service) ==
+            LineKind::Service);
+    REQUIRE(std::string(service.terminal) == "/dev/tty2");
+    REQUIRE(std::string(service.user) == "feather");
+    REQUIRE(service.keep);
+    REQUIRE_FALSE(service.has_rights);
+    REQUIRE(std::string(service.command) == "shell");
+
+    // A line without options starts nothing different from before.
+    REQUIRE(Parse("once echo a=b", &service) == LineKind::Service);
+    REQUIRE(std::string(service.user).empty());
+    REQUIRE_FALSE(service.has_rights);
+    REQUIRE_FALSE(service.keep);
+    REQUIRE(std::string(service.command) == "echo a=b");
+
+    REQUIRE(Parse("once rights=all id", &service) == LineKind::Service);
+    REQUIRE(service.rights == FeatherOS::User::RightsAll);
+    REQUIRE(Parse("once rights=none id", &service) == LineKind::Service);
+    REQUIRE(service.has_rights);
+    REQUIRE(service.rights == 0);
+}
+
+TEST_CASE("T13: every right has a name, in the order of its bit")
+{
+    const char* const names[] = {"identity",   "elevate",    "signal", "mount",
+                                 "net-admin",  "net-client", "net-server", "time",
+                                 "power",      "seat",       "service",    "ipc"};
+    for (uint64_t bit = 0; bit < FeatherOS::User::RightCount; ++bit)
+    {
+        INFO(names[bit]);
+        REQUIRE(std::string(FeatherOS::User::RightName(bit)) == names[bit]);
+        Service service{};
+        REQUIRE(Parse(std::string("once rights=") + names[bit] + " id", &service) ==
+                LineKind::Service);
+        REQUIRE(service.rights == 1ULL << bit);
+    }
+    REQUIRE(FeatherOS::User::RightName(FeatherOS::User::RightCount) == nullptr);
+}
+
+TEST_CASE("T13: an unknown key, user or right makes the line invalid")
+{
+    Service service{};
+    for (const char* line : {
+             "once group=admin id",
+             "once view=/system:r id",
+             "once =x id",
+             "once user= id",
+             "once user=Root id",
+             "once user=a user=b id",
+             "once rights= id",
+             "once rights=ipc,root id",
+             "once rights=ipc, id",
+             "once rights=ipc,,time id",
+             "once rights=all,ipc id",
+             "once rights=ipc rights=time id",
+             "once restart=keep id",
+             "respawn restart=always id",
+             "respawn restart=keep restart=keep id",
+             "respawn user=_dhcp",
+             "login shell",
+             "login /dev/tty1",
+         })
+    {
+        INFO(line);
+        REQUIRE(Parse(line, &service) == LineKind::Invalid);
+    }
+    Messages messages;
+    const auto config = Load("console /dev/tty1 shell\n", &messages);
+    REQUIRE(Add(config.get(), "login /dev/tty1 rights=everything login\n", &messages) ==
+            FileResult::Invalid);
+    REQUIRE(Commands(*config) == Strings{"shell"});
+}
+
+TEST_CASE("T13: a login service holds its terminal as a console does")
+{
+    Service service{};
+    REQUIRE(Parse("login /dev/tty1 restart=keep login", &service) == LineKind::Service);
+    REQUIRE(service.policy == Policy::Login);
+    REQUIRE(std::string(service.terminal) == "/dev/tty1");
+    REQUIRE(std::string(service.command) == "login");
+
+    Messages messages;
+    const auto config = Load("console /dev/tty1 shell\nconsole /dev/tty2 shell\n", &messages);
+    REQUIRE(Add(config.get(), "login /dev/tty1 login\n", &messages) == FileResult::Merged);
+    REQUIRE(Commands(*config) == Strings{"shell", "login"});
+    REQUIRE(Add(config.get(), "console /dev/tty1 vi\n", &messages) == FileResult::TerminalTaken);
+
+    // No uid 0 shell is added beside a login.
+    const auto alone = Load("login /dev/tty2 login\n", &messages);
+    REQUIRE_FALSE(EnsureConsole(alone.get(), ReporterFor(&messages)));
+    const std::string list = "/dev/tty2\n";
+    REQUIRE(DisableBuiltIns(alone.get(), list.data(), list.size(), ReporterFor(&messages)) == 1);
+}
+
+TEST_CASE("T13: restart=keep is never given up on and then waits between starts")
+{
+    using FeatherOS::User::Init::AfterExit;
+    using FeatherOS::User::Init::Restart;
+    using FeatherOS::User::Init::TakeDueRestart;
+    constexpr uint64_t Window = FeatherOS::User::Init::RestartWindowMilliseconds;
+
+    Service plain{};
+    REQUIRE(Parse("respawn crashy", &plain) == LineKind::Service);
+    Service kept{};
+    REQUIRE(Parse("respawn restart=keep crashy", &kept) == LineKind::Service);
+    uint64_t now = 1000;
+    for (uint32_t exit = 0; exit < FeatherOS::User::Init::MaximumRestarts; ++exit, now += 100)
+    {
+        REQUIRE(AfterExit(&plain, now) == Restart::Now);
+        REQUIRE(AfterExit(&kept, now) == Restart::Now);
+    }
+    REQUIRE(AfterExit(&plain, now) == Restart::Never);
+    REQUIRE(AfterExit(&kept, now) == Restart::Later);
+    REQUIRE_FALSE(TakeDueRestart(&kept, now + Window - 1));
+    now += Window;
+    REQUIRE(TakeDueRestart(&kept, now));
+    REQUIRE_FALSE(TakeDueRestart(&kept, now));
+
+    // Still dying: one start per window, for as long as it goes on.
+    for (uint32_t start = 0; start < 20; ++start)
+    {
+        REQUIRE(AfterExit(&kept, now + 100) == Restart::Later);
+        REQUIRE_FALSE(TakeDueRestart(&kept, now + Window - 1));
+        now += Window;
+        REQUIRE(TakeDueRestart(&kept, now));
+    }
+    // One that lived through a window is restarted at once again.
+    REQUIRE(AfterExit(&kept, now + Window) == Restart::Now);
+    REQUIRE(AfterExit(&kept, now + Window + 1) == Restart::Now);
+
+    // A start that failed waits as long.
+    FeatherOS::User::Init::DelayRestart(&kept, 50000);
+    REQUIRE_FALSE(TakeDueRestart(&kept, 50000 + Window - 1));
+    REQUIRE(TakeDueRestart(&kept, 50000 + Window));
+}
+
+TEST_CASE("T13: the session, group and descriptors a service starts with")
+{
+    using FeatherOS::User::Init::Grouping;
+    using FeatherOS::User::Init::PlacementOf;
+    using FeatherOS::User::Init::Stdio;
+    const auto Check = [](const char* line, Grouping grouping, Stdio stdio, bool only_stdio)
+    {
+        INFO(line);
+        Service service{};
+        REQUIRE(Parse(line, &service) == LineKind::Service);
+        const auto placement = PlacementOf(service);
+        REQUIRE(placement.grouping == grouping);
+        REQUIRE(placement.stdio == stdio);
+        REQUIRE(placement.only_stdio == only_stdio);
+    };
+    Check("respawn user=_dhcp dhcp", Grouping::Session, Stdio::NullAndConsole, true);
+    Check("login /dev/tty1 login", Grouping::OwnGroup, Stdio::Terminal, true);
+    Check("login /dev/tty1 user=_greeter greeter", Grouping::OwnGroup, Stdio::Terminal, true);
+    Check("console /dev/tty1 user=feather shell", Grouping::Session, Stdio::Terminal, true);
+    Check("once user=_ntp ntp", Grouping::Inherit, Stdio::Inherit, true);
+    // Without user= or login, as before.
+    Check("once echo", Grouping::Inherit, Stdio::Inherit, false);
+    Check("respawn rights=none dhcp", Grouping::BackgroundGroup, Stdio::Inherit, false);
+    Check("console /dev/tty1 shell", Grouping::Session, Stdio::Terminal, false);
 }

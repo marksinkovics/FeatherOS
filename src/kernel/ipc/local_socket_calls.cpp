@@ -52,6 +52,63 @@ uint64_t ReadName(const Caller& caller, uint64_t address, char (&name)[MaximumNa
     return 0;
 }
 
+constexpr char ReservedPrefix[] = "feather-";
+constexpr char UserPrefix[] = "feather-user-";
+
+// The name starts with the zero byte of an abstract address.
+bool StartsWith(const char* name, uint32_t length, const char* prefix, uint32_t prefix_length)
+{
+    return length > prefix_length && memcmp(name + 1, prefix, prefix_length) == 0;
+}
+
+enum class NameClass : uint8_t
+{
+    Ordinary,
+    Reserved,
+    ReservedForUsers,
+};
+
+NameClass Classify(const char* name, uint32_t length)
+{
+    if (StartsWith(name, length, UserPrefix, sizeof(UserPrefix) - 1))
+    {
+        return NameClass::ReservedForUsers;
+    }
+    return StartsWith(name, length, ReservedPrefix, sizeof(ReservedPrefix) - 1)
+               ? NameClass::Reserved
+               : NameClass::Ordinary;
+}
+
+// A name that does not start with the zero byte is no abstract name; the call refuses it later.
+bool MayBind(const Security::Credentials& credentials, const char* name, uint32_t length)
+{
+    if (name[0] != '\0')
+    {
+        return true;
+    }
+    switch (Classify(name, length))
+    {
+    case NameClass::ReservedForUsers:
+        return Security::Has(credentials, User::RightService);
+    case NameClass::Reserved:
+        return Security::Has(credentials, User::RightService) && credentials.user == 0 &&
+               credentials.real_user == 0;
+    case NameClass::Ordinary:
+        break;
+    }
+    return Security::Has(credentials, User::RightIpc);
+}
+
+bool MayConnect(const Security::Credentials& credentials, const char* name, uint32_t length)
+{
+    if (name[0] != '\0')
+    {
+        return true;
+    }
+    return Classify(name, length) != NameClass::Ordinary ||
+           Security::Has(credentials, User::RightIpc);
+}
+
 uint64_t WriteAddress(const Caller& caller, uint64_t address, const char* name, uint32_t length)
 {
     User::LocalSocketAddress result = {};
@@ -178,7 +235,15 @@ uint64_t Bind(const Caller& caller, uint64_t descriptor, uint64_t address)
     char name[MaximumNameLength];
     uint32_t length = 0;
     const uint64_t read = ReadName(caller, address, name, &length);
-    return User::IsSyscallError(read) ? read : LocalSockets::Bind(endpoint, name, length);
+    if (User::IsSyscallError(read))
+    {
+        return read;
+    }
+    if (caller.credentials == nullptr || !MayBind(*caller.credentials, name, length))
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    return LocalSockets::Bind(endpoint, name, length);
 }
 
 uint64_t Connect(const Caller& caller, uint64_t descriptor, uint64_t address)
@@ -195,10 +260,17 @@ uint64_t Connect(const Caller& caller, uint64_t descriptor, uint64_t address)
     char name[MaximumNameLength];
     uint32_t length = 0;
     const uint64_t read = ReadName(caller, address, name, &length);
-    return User::IsSyscallError(read)
-               ? read
-               : LocalSockets::Connect(endpoint, name, length, caller.process_id,
-                                       caller.interrupted, nonblocking);
+    if (User::IsSyscallError(read))
+    {
+        return read;
+    }
+    if (caller.credentials == nullptr || !MayConnect(*caller.credentials, name, length))
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    const User::PeerCredentials owner =
+        Security::ToPeerCredentials(*caller.credentials, caller.process_id);
+    return LocalSockets::Connect(endpoint, name, length, owner, caller.interrupted, nonblocking);
 }
 
 uint64_t Listen(const Caller& caller, uint64_t descriptor, uint64_t backlog)
@@ -206,8 +278,16 @@ uint64_t Listen(const Caller& caller, uint64_t descriptor, uint64_t backlog)
     Files::FileHold hold;
     Endpoint* endpoint = nullptr;
     const uint64_t found = Files::FindLocalSocket(caller.files, descriptor, &hold, &endpoint);
-    return User::IsSyscallError(found) ? found
-                                       : LocalSockets::Listen(endpoint, backlog, caller.process_id);
+    if (User::IsSyscallError(found))
+    {
+        return found;
+    }
+    if (caller.credentials == nullptr)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    return LocalSockets::Listen(
+        endpoint, backlog, Security::ToPeerCredentials(*caller.credentials, caller.process_id));
 }
 
 uint64_t Accept(const Caller& caller, uint64_t descriptor, uint64_t address, uint64_t flags)
@@ -518,6 +598,22 @@ uint64_t GetOption(const Caller& caller, uint64_t descriptor, uint64_t option, u
     if (User::IsSyscallError(found))
     {
         return found;
+    }
+    if (option == User::SocketOptionPeerCredentials)
+    {
+        if (!UserCopy::RangeMapped(caller.memory, value, sizeof(User::PeerCredentials), true))
+        {
+            return User::SyscallErrorBadAddress;
+        }
+        User::PeerCredentials peer;
+        const uint64_t read = LocalSockets::PeerCredentials(endpoint, &peer);
+        if (User::IsSyscallError(read))
+        {
+            return read;
+        }
+        return UserCopy::CopyOut(caller.memory, value, &peer, sizeof(peer))
+                   ? 0
+                   : User::SyscallErrorBadAddress;
     }
     if (option != User::SocketOptionPeerProcess && option != User::SocketOptionError)
     {

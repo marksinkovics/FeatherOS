@@ -1,5 +1,7 @@
 #include "init_config.h"
 
+#include "security_names.h"
+
 #include <stdint.h>
 
 namespace FeatherOS::User::Init
@@ -50,18 +52,18 @@ bool NextLine(const char* text, uint64_t length, uint64_t* start, uint64_t* end)
     return true;
 }
 
-bool IsConsole(const Service& service)
+bool HoldsOwnTerminal(const Service& service)
 {
-    return service.policy == Policy::Console;
+    return service.policy == Policy::Console || service.policy == Policy::Login;
 }
 
 bool SameService(const Service& left, const Service& right)
 {
-    if (IsConsole(left) != IsConsole(right))
+    if (HoldsOwnTerminal(left) != HoldsOwnTerminal(right))
     {
         return false;
     }
-    if (IsConsole(left))
+    if (HoldsOwnTerminal(left))
     {
         return Equal(left.terminal, right.terminal);
     }
@@ -77,7 +79,7 @@ bool HoldsTerminal(const Configuration& config, const char* terminal, bool built
     for (uint32_t index = 0; index < config.service_count; ++index)
     {
         const Service& held = config.services[index];
-        if (IsConsole(held) && held.built_in == built_in && Equal(held.terminal, terminal))
+        if (HoldsOwnTerminal(held) && held.built_in == built_in && Equal(held.terminal, terminal))
         {
             return true;
         }
@@ -98,11 +100,84 @@ bool Disables(const Service& service, const char* name)
 {
     if (name[0] == '/')
     {
-        return IsConsole(service) && Equal(service.terminal, name);
+        return HoldsOwnTerminal(service) && Equal(service.terminal, name);
     }
     char program[MaximumCommandLineLength];
     ProgramName(service, program, sizeof(program));
     return Equal(program, name);
+}
+
+bool ParseOption(const char* key, uint64_t key_length, const char* value, uint64_t value_length,
+                 Service* service)
+{
+    if (value_length == 0)
+    {
+        return false;
+    }
+    if (Matches(key, key_length, "user"))
+    {
+        if (service->user[0] != '\0' || !Auth::ValidName(value, value_length))
+        {
+            return false;
+        }
+        for (uint64_t index = 0; index < value_length; ++index)
+        {
+            service->user[index] = value[index];
+        }
+        service->user[value_length] = '\0';
+        return true;
+    }
+    if (Matches(key, key_length, "rights"))
+    {
+        if (service->has_rights || !ParseRights(value, value_length, &service->rights))
+        {
+            return false;
+        }
+        service->has_rights = true;
+        return true;
+    }
+    if (Matches(key, key_length, "restart"))
+    {
+        if (service->keep || service->policy == Policy::Once ||
+            !Matches(value, value_length, "keep"))
+        {
+            return false;
+        }
+        service->keep = true;
+        return true;
+    }
+    // view= comes with views (S4); until then a service that asks for one does not start.
+    return false;
+}
+
+// Moves *start past the key=value words before the command; false for one that is not valid.
+bool ParseOptions(const char* line, uint64_t length, uint64_t* start, Service* service)
+{
+    while (*start < length)
+    {
+        uint64_t end = *start;
+        uint64_t separator = 0;
+        bool found = false;
+        for (; end < length && line[end] != ' ' && line[end] != '\t'; ++end)
+        {
+            if (line[end] == '=' && !found)
+            {
+                separator = end;
+                found = true;
+            }
+        }
+        if (!found)
+        {
+            break;
+        }
+        if (!ParseOption(line + *start, separator - *start, line + separator + 1,
+                         end - separator - 1, service))
+        {
+            return false;
+        }
+        *start = SkipBlanks(line, end, length);
+    }
+    return true;
 }
 
 } // namespace
@@ -143,6 +218,7 @@ LineKind ParseLine(const char* line, uint64_t length, Service* service)
     }
     const char* word = line + start;
     const uint64_t word_length = word_end - start;
+    *service = Service{};
     const bool variable = Matches(word, word_length, "env");
     if (variable)
     {
@@ -160,13 +236,16 @@ LineKind ParseLine(const char* line, uint64_t length, Service* service)
     {
         service->policy = Policy::Console;
     }
+    else if (Matches(word, word_length, "login"))
+    {
+        service->policy = Policy::Login;
+    }
     else
     {
         return LineKind::Invalid;
     }
     uint64_t command_start = SkipBlanks(line, word_end, length);
-    service->terminal[0] = '\0';
-    if (service->policy == Policy::Console)
+    if (HoldsOwnTerminal(*service))
     {
         uint64_t terminal_end = command_start;
         while (terminal_end < length && line[terminal_end] != ' ' && line[terminal_end] != '\t')
@@ -185,6 +264,10 @@ LineKind ParseLine(const char* line, uint64_t length, Service* service)
         }
         service->terminal[terminal_length] = '\0';
         command_start = SkipBlanks(line, terminal_end, length);
+    }
+    if (!variable && !ParseOptions(line, length, &command_start, service))
+    {
+        return LineKind::Invalid;
     }
     const uint64_t command_length = length - command_start;
     if (command_length == 0 || command_length >= MaximumCommandLineLength)
@@ -217,12 +300,6 @@ LineKind ParseLine(const char* line, uint64_t length, Service* service)
         service->command[index] = line[command_start + index];
     }
     service->command[command_length] = '\0';
-    service->process_id = 0;
-    service->window_start = 0;
-    service->restarts = 0;
-    service->running = false;
-    service->disabled = false;
-    service->built_in = false;
     return variable ? LineKind::Variable : LineKind::Service;
 }
 
@@ -325,7 +402,7 @@ void AddBuiltIn(Configuration* config, const char* text, uint64_t length, const 
                             &config->environment_used, &config->environment_count, service.command);
         }
         else if (kind == LineKind::Service && config->service_count != MaximumServices &&
-                 !(IsConsole(service) && HoldsTerminal(*config, service.terminal, true)))
+                 !(HoldsOwnTerminal(service) && HoldsTerminal(*config, service.terminal, true)))
         {
             service.built_in = true;
             config->services[config->service_count++] = service;
@@ -390,7 +467,7 @@ bool EnsureConsole(Configuration* config, const Reporter& reporter)
 {
     for (uint32_t index = 0; index < config->service_count; ++index)
     {
-        if (IsConsole(config->services[index]))
+        if (HoldsOwnTerminal(config->services[index]))
         {
             return false;
         }
@@ -421,7 +498,7 @@ FileResult AddServiceFile(Configuration* config, const char* text, uint64_t leng
                             &file.environment_count, service.command);
         }
         else if (kind == LineKind::Service && file.service_count != MaximumServices &&
-                 !(IsConsole(service) && HoldsTerminal(file, service.terminal, false)))
+                 !(HoldsOwnTerminal(service) && HoldsTerminal(file, service.terminal, false)))
         {
             file.services[file.service_count++] = service;
             accepted = true;
@@ -469,7 +546,7 @@ FileResult AddServiceFile(Configuration* config, const char* text, uint64_t leng
     }
     for (uint32_t index = 0; index < file.service_count; ++index)
     {
-        if (IsConsole(file.services[index]) &&
+        if (HoldsOwnTerminal(file.services[index]) &&
             HoldsTerminal(*config, file.services[index].terminal, false))
         {
             return FileResult::TerminalTaken;
@@ -509,6 +586,27 @@ FileResult AddServiceFile(Configuration* config, const char* text, uint64_t leng
     return FileResult::Merged;
 }
 
+Placement PlacementOf(const Service& service)
+{
+    const bool has_user = service.user[0] != '\0';
+    switch (service.policy)
+    {
+    case Policy::Console:
+        return {Grouping::Session, Stdio::Terminal, has_user};
+    case Policy::Login:
+        return {Grouping::OwnGroup, Stdio::Terminal, true};
+    case Policy::Respawn:
+        if (has_user)
+        {
+            return {Grouping::Session, Stdio::NullAndConsole, true};
+        }
+        return {Grouping::BackgroundGroup, Stdio::Inherit, false};
+    case Policy::Once:
+        break;
+    }
+    return {Grouping::Inherit, Stdio::Inherit, has_user};
+}
+
 bool AllowRestart(Service* service, uint64_t now)
 {
     if (service->restarts == 0 || now - service->window_start >= RestartWindowMilliseconds)
@@ -517,6 +615,47 @@ bool AllowRestart(Service* service, uint64_t now)
         service->restarts = 0;
     }
     return ++service->restarts <= MaximumRestarts;
+}
+
+Restart AfterExit(Service* service, uint64_t now)
+{
+    if (service->keep && service->throttled)
+    {
+        if (now - service->window_start < RestartWindowMilliseconds)
+        {
+            service->restart_at = service->window_start + RestartWindowMilliseconds;
+            return Restart::Later;
+        }
+        service->throttled = false;
+        service->restarts = 0;
+    }
+    if (AllowRestart(service, now))
+    {
+        return Restart::Now;
+    }
+    if (!service->keep)
+    {
+        return Restart::Never;
+    }
+    DelayRestart(service, now);
+    return Restart::Later;
+}
+
+void DelayRestart(Service* service, uint64_t now)
+{
+    service->restart_at = now + RestartWindowMilliseconds;
+}
+
+bool TakeDueRestart(Service* service, uint64_t now)
+{
+    if (service->restart_at == 0 || now < service->restart_at)
+    {
+        return false;
+    }
+    service->restart_at = 0;
+    service->window_start = now;
+    service->throttled = true;
+    return true;
 }
 
 } // namespace FeatherOS::User::Init

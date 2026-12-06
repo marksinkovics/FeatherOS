@@ -13,6 +13,8 @@ import uuid
 import zlib
 from pathlib import Path
 
+import disk_accounts
+
 DISK_SIZE = 166 * 1024 * 1024
 SECTOR_SIZE = 512
 DISK_SECTORS = DISK_SIZE // SECTOR_SIZE
@@ -66,7 +68,8 @@ LONG_NAME_FILE = "Read Me First.txt"
 LONG_NAME_CONTENTS = b"Long names from mtools work.\n"
 # The root's directories besides lost+found: the shell starts in /home, and
 # the build's programs go to /bin and /sbin.
-ROOT_DIRECTORIES = ("home", "bin", "sbin")
+ROOT_DIRECTORIES = ("home", "bin", "sbin", "etc")
+ACCOUNT_HOME = "home/feather"
 PROGRAM_MODE = 0o755
 # The desktop preview's files (build.sh desktop): the registry it runs on is
 # the elements entry and the preview-only ones, and init's console service for
@@ -107,6 +110,11 @@ EXT4_FILES = {
 EXT4_LINKS = {"link": "docs/nested/deep.txt"}
 # The ext2 partition, which the STORAGE kernel test and the shell part ext2.py
 # read and write. big.txt is past 64 KiB, so it needs an indirect block.
+# Version 2, so that a boot with root= on one of these volumes does not offer
+# to tighten it and write into the shared image.
+VOLUME_VERSION = {
+    "etc/security-version": f"{disk_accounts.SECURITY_VERSION}\n".encode()
+}
 EXT2_FILES = {
     "hello.txt": b"Hello from the ext2 partition.\n",
     "big.txt": b"".join(b"ext2 line %05d\n" % line for line in range(5000)),
@@ -294,7 +302,26 @@ def ext2_owner_of(name):
     return EXT2_OWNER, EXT2_SPECIAL_GROUPS.get(name, EXT2_OWNER)
 
 
-def set_owners(debugfs, volume_path, names, links, owner_of, environment):
+def root_owner_of(name):
+    if name == ACCOUNT_HOME:
+        return disk_accounts.HOME_USER, disk_accounts.HOME_USER
+    return 0, 0
+
+
+def root_modes():
+    """Full i_mode values (type and permission bits) for the root's account
+    files and the home."""
+    modes = {
+        f"etc/{name}": 0o100000 | mode
+        for name, (_, mode) in disk_accounts.ETC_FILES.items()
+    }
+    modes[ACCOUNT_HOME] = 0o040000 | disk_accounts.HOME_MODE
+    return modes
+
+
+def set_owners(
+    debugfs, volume_path, names, links, owner_of, environment, modes=None
+):
     """-d copies the host's owners, and the host's modes for links."""
     commands = []
     for name in names:
@@ -303,6 +330,8 @@ def set_owners(debugfs, volume_path, names, links, owner_of, environment):
         commands.append(f"sif /{name} gid {group}")
         if name in links:
             commands.append(f"sif /{name} mode 0120777")
+        if name in (modes or {}):
+            commands.append(f"sif /{name} mode 0{modes[name]:o}")
     with tempfile.NamedTemporaryFile("w", suffix=".txt") as command_file:
         command_file.write("\n".join(commands) + "\n")
         command_file.flush()
@@ -391,6 +420,10 @@ def make_root_tree(source, block_file, programs, preview=None):
     if programs is not None:
         install_programs(source, programs)
     write_files(source / SAMPLES, EXT4_FILES, EXT4_LINKS)
+    (source / ACCOUNT_HOME).mkdir()
+    for name, (text, mode) in disk_accounts.ETC_FILES.items():
+        (source / "etc" / name).write_text(text)
+        (source / "etc" / name).chmod(mode)
     if preview is not None:
         write_files(source, preview, {})
     return finish_tree(source)
@@ -465,8 +498,9 @@ def make_root_volume(
         volume_path,
         names,
         links,
-        lambda name: (0, 0),
+        root_owner_of,
         environment,
+        root_modes(),
     )
 
 
@@ -475,7 +509,9 @@ def make_ext2_volume(volume_path, sector_count):
     mke2fs = find_mke2fs()
     with tempfile.TemporaryDirectory() as source_name:
         source = Path(source_name)
-        write_files(source, EXT2_FILES, EXT2_LINKS, EXT2_SPECIAL_MODES)
+        write_files(
+            source, EXT2_FILES | VOLUME_VERSION, EXT2_LINKS, EXT2_SPECIAL_MODES
+        )
         names = finish_tree(source)
         run_mke2fs(
             mke2fs,
@@ -502,7 +538,7 @@ def make_ext3_volume(volume_path, sector_count):
     mke2fs = find_mke2fs()
     with tempfile.TemporaryDirectory() as source_name:
         source = Path(source_name)
-        write_files(source, EXT3_FILES, EXT3_LINKS)
+        write_files(source, EXT3_FILES | VOLUME_VERSION, EXT3_LINKS)
         names = finish_tree(source)
         run_mke2fs(
             mke2fs,

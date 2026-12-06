@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "kernel/files_caller.h"
 #include "kernel/files.h"
 #include "kernel/network/socket.h"
 #include "kernel/pipe.h"
@@ -15,6 +16,8 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+using FeatherOS::Testing::Root;
 
 // Reproductions for the process-lifetime findings of docs/reviews/2026-11-review.md. Each test
 // asserts the correct behaviour, so it fails on the current code when the bug is real.
@@ -209,7 +212,7 @@ struct PseudoTerminal
 
     void Open()
     {
-        master = Files::Open(&descriptors.table, "/dev/ptmx", ReadWrite);
+        master = Files::Open(&descriptors.table, "/dev/ptmx", ReadWrite, Root());
         REQUIRE_FALSE(User::IsSyscallError(master));
         REQUIRE(Files::FindPseudoTerminal(&descriptors.table, master, &pair) == 0);
         PseudoTerminals::SetLocked(pair, false);
@@ -219,7 +222,7 @@ struct PseudoTerminal
     void OpenSlave()
     {
         const std::string path = "/dev/pts/" + std::to_string(number);
-        slave = Files::Open(&descriptors.table, path.c_str(), ReadWrite);
+        slave = Files::Open(&descriptors.table, path.c_str(), ReadWrite, Root());
         REQUIRE_FALSE(User::IsSyscallError(slave));
     }
 

@@ -54,6 +54,8 @@ _usage() {
     printf 'SPLASH=ON|OFF puts boot=splash on the kernel command line (and quiet: yes in Limine'"'"'s config when LIMINE_TIMEOUT is 0): the boot\n'
     printf 'animation plays until the text console or a program takes the screen. The default is ON for iso, run, debug and all, OFF\n'
     printf 'where a test runs (test, smoke, test-all, benchmark, or any *_TEST toggle on), so no test'"'"'s command line changes.\n'
+    printf 'SECURITY_TEST=ON runs sectest, whose checks start as user 1000 with SpawnWith (refused operations, narrowing rights, descriptor limits, process IDs).\n'
+    printf 'MIGRATION_TEST=ON boots twice on a root from before owners and modes were enforced: init lists what it would change and applies it after a key.\n'
     printf 'ELEMENTS_TEST=ON runs elements under the compositor and compares its window with guirender elements (needs ./build.sh unit-test first).\n'
     printf 'SHELL_UI_TEST=ON runs desktop with the shell process (deskshell) and checks its bar, its log lines and a restart; SHELL_UI_PART=bar (default) or dock adds the dock stand-in.\n'
     printf 'DESKTOP_TEST=ON boots that image headless and checks the windows on the screen, Alt+F2 to tty2 with launch, and a killed compositor.\n'
@@ -824,6 +826,12 @@ smoke_test() {
     fi
     if _is_on "${ELEMENTS_TEST:-OFF}"; then
         smoke_args+=(--expect-elements)
+    fi
+    if _is_on "${MIGRATION_TEST:-OFF}"; then
+        smoke_args+=(--expect-migration)
+    fi
+    if _is_on "${SECURITY_TEST:-OFF}"; then
+        smoke_args+=(--expect-security)
     fi
     if _is_on "${SHELL_UI_TEST:-OFF}"; then
         smoke_args+=(--expect-shell-ui)

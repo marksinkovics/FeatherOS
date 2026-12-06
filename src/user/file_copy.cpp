@@ -36,7 +36,15 @@ bool CopyFile(const char* program, const char* source, const char* target)
         printf("%s: %s: %s\n", program, source, strerror(errno));
         return false;
     }
-    const int output = open(target, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    struct stat source_status;
+    if (fstat(input, &source_status) != 0)
+    {
+        printf("%s: %s: %s\n", program, source, strerror(errno));
+        close(input);
+        return false;
+    }
+    // The file mask still applies, and an existing target keeps its mode.
+    const int output = open(target, O_WRONLY | O_CREAT | O_TRUNC, source_status.st_mode & 0777);
     if (output < 0)
     {
         printf("%s: %s: %s\n", program, target, strerror(errno));

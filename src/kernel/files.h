@@ -6,6 +6,7 @@
 #include "kernel/memory/memory_object.h"
 #include "kernel/network/socket.h"
 #include "kernel/pipe.h"
+#include "kernel/security/credentials.h"
 #include "kernel/sync/mutex.h"
 #include "user/syscall_abi.h"
 
@@ -38,6 +39,31 @@ namespace FeatherOS::Files
 {
 
 struct OpenFile;
+
+// Who a call is for: the credentials it decides on, held by the caller for the whole call, and the
+// file mask it creates under. The kernel's own calls use KernelCaller (uid 0, no mask).
+struct Caller
+{
+    const Security::Credentials* credentials;
+    uint32_t file_mask;
+};
+extern const Caller KernelCaller;
+
+// What a path call asks of the node it names, or of its parent for the calls that change a
+// directory.
+enum class Want : uint8_t
+{
+    Lookup,
+    Stat,
+    Search,
+    List,
+    Read,
+    Write,
+    Execute,
+    CreateIn,
+    RemoveFrom,
+    Attributes,
+};
 
 enum class Kind : uint8_t
 {
@@ -113,10 +139,12 @@ private:
 // Puts the console, whose terminal is console, at descriptors 0, 1, and 2, and gives the table the
 // default limits. False if the table could not be allocated.
 bool OpenConsole(Table* table, Terminals::Terminal* console);
-// Gives child every descriptor of parent that is not close-on-exec, and parent's limits, except
-// Framebuffer ones. False,
+// No bound: Inherit gives every descriptor.
+constexpr uint32_t InheritAll = UINT32_MAX;
+// Gives child every descriptor of parent below bound that is not close-on-exec, and parent's
+// limits, except Framebuffer ones. A bound of 3 keeps descriptors 0 to 2, one of 0 none. False,
 // with child empty and nothing shared, if the child's table could not be allocated.
-bool Inherit(Table* child, const Table* parent);
+bool Inherit(Table* child, const Table* parent, uint32_t bound = InheritAll);
 // Stores the table's limits in previous and then, if requested is not null, sets them:
 // SyscallErrorInvalidArgument if soft is above hard, and SyscallErrorNotPermitted if hard is above
 // User::MaximumDescriptorLimit.
@@ -135,20 +163,52 @@ uint64_t HoldFramebuffer(Table* table, uint64_t descriptor, const void** owner,
 void DropFramebuffer(const void* owner);
 // Reads and writes on terminals go through the process instead of this table.
 Kind KindOf(const Table* table, uint64_t descriptor);
-// "/dev/tty" opens controlling_terminal, or fails with SyscallErrorNoDevice if it is null.
+// The caller's controlling terminal and the generation it saw it at, from one look at the process
+// (docs/design/security-S3a-2.md 1.6). A bare terminal stands for its present generation.
+struct Controlling
+{
+    Controlling(Terminals::Terminal* found = nullptr, uint64_t seen = 0)
+        : terminal(found), generation(seen)
+    {
+    }
+    Terminals::Terminal* terminal;
+    uint64_t generation;
+};
+// What a terminal call needs of the open file behind a descriptor. generation is 0 (Exempt) for a
+// file no hang-up ends.
+struct TerminalUse
+{
+    Terminals::Terminal* terminal;
+    uint64_t generation;
+    bool readable;
+};
+// "/dev/tty" opens controlling.terminal, or fails with SyscallErrorNoDevice if it is null.
 // "/dev/ptmx" creates a pseudo-terminal pair and opens its master, and "/dev/pts/N" opens a slave.
-// With User::OpenNoFollow a link in the last component fails with SyscallErrorLoop.
-uint64_t Open(Table* table, const char* path, uint64_t flags,
-              Terminals::Terminal* controlling_terminal = nullptr);
+// With User::OpenNoFollow a link in the last component fails with SyscallErrorLoop. mode is 0 (a
+// new file gets 0666) or User::ModeGiven plus the bits, else SyscallErrorInvalidArgument; a new
+// file gets caller's user and group and the mode less its mask. User::OpenExclusive with
+// OpenCreate: a name that exists is SyscallErrorExists. A file opened for writing has its set-ID
+// bits cleared on the medium before the descriptor exists (docs/design/security-S2a.md 4); a
+// refused open changes nothing. The caller's uid 0 gives the open file the right to take the
+// blocks a volume keeps for it.
+// A device is opened by the rules of docs/design/security-S3a-2.md 2: SyscallErrorAccessDenied for
+// a console the caller's effective uid is not 0 for, or another user's pty slave, and
+// SyscallErrorNotPermitted for fb0 and mouse without RightSeat. A console file is stamped with the
+// console's generation, except one opened without OpenRead by a real uid of 0.
+uint64_t Open(Table* table, const char* path, uint64_t flags, const Caller& caller,
+              const Controlling& controlling = {}, uint64_t mode = 0);
 // The terminal behind a descriptor, or SyscallErrorNotTerminal for another kind. Terminals live
 // as long as the kernel.
 uint64_t FindTerminal(Table* table, uint64_t descriptor, Terminals::Terminal** terminal);
+// The same with the open file's stamp and whether it can read.
+uint64_t FindTerminal(Table* table, uint64_t descriptor, TerminalUse* use);
 // The same, for a call that reads or writes the terminal: a pseudo-terminal slave stays open, and
 // its pair and output pipe stay allocated, until hold ends, though another thread closes the
 // descriptor meanwhile. hold stays empty for the console. A write waiting for the master to read
 // fails with SyscallErrorBadDescriptor once the last descriptor of the slave is closed.
 uint64_t FindTerminal(Table* table, uint64_t descriptor, Terminals::Terminal** terminal,
                       FileHold* hold);
+uint64_t FindTerminal(Table* table, uint64_t descriptor, TerminalUse* use, FileHold* hold);
 // The pair behind a master descriptor, or SyscallErrorNotTerminal for another kind. It stays in
 // use while the caller's descriptor holds it.
 uint64_t FindPseudoTerminal(Table* table, uint64_t descriptor, PseudoTerminals::Pair** pair);
@@ -232,28 +292,30 @@ uint64_t StatusFlags(Table* table, uint64_t descriptor, bool set, uint64_t value
 uint64_t CountOpen(const Table* table);
 uint64_t CountOpenLocked(const Table* table) REQUIRES(table_lock);
 // A file or a symbolic link, not followed.
-uint64_t Remove(const char* path);
-uint64_t ReadDirectory(const char* path, uint64_t index, User::DirectoryEntry* entry);
-// A link at path, not followed, makes it SyscallErrorExists.
-uint64_t MakeDirectory(const char* path);
+uint64_t Remove(const char* path, const Caller& caller);
+uint64_t ReadDirectory(const char* path, uint64_t index, User::DirectoryEntry* entry,
+                       const Caller& caller);
+// A link at path, not followed, makes it SyscallErrorExists. mode as for Open, 0 being 0777.
+uint64_t MakeDirectory(const char* path, const Caller& caller, uint64_t mode = 0);
 // 0 for a directory, otherwise SyscallErrorNotDirectory or SyscallErrorNotFound.
-uint64_t CheckDirectory(const char* path);
+uint64_t CheckDirectory(const char* path, const Caller& caller);
 // Checks the directory and copies its physical path, without links, into working_directory under
 // the namespace lock, so an unmount sees either the old working directory or the new one.
-uint64_t ChangeDirectory(const char* path, char (&working_directory)[User::MaximumPathLength]);
+uint64_t ChangeDirectory(const char* path, char (&working_directory)[User::MaximumPathLength],
+                         const Caller& caller);
 // Mounts the instance of type named source at point, which must be a directory or not exist, in an
 // existing directory. SyscallErrorUnknownFilesystemType for a type nothing registered,
 // SyscallErrorNotFound for an unknown source, SyscallErrorBusy if the point is taken or the
 // instance is mounted elsewhere, SyscallErrorInputOutput if its volume could not be reopened. A
 // filesystem that refuses writes mounts read-only whatever mode asks.
-uint64_t Mount(const char* source, const char* point, const char* type,
+uint64_t Mount(const char* source, const char* point, const char* type, const Caller& caller,
                Filesystem::MountMode mode = Filesystem::MountMode::ReadWrite);
 // True if some process's working directory is point or lies inside it.
 using WorkingDirectoryCheck = bool (*)(const char* point);
 // SyscallErrorNotFound if point does not exist, SyscallErrorInvalidArgument if it is not a mount
 // point, SyscallErrorBusy while a file on it is open, a working directory is inside it or another
 // mount point lies inside it, and SyscallErrorInputOutput if its data could not be synced.
-uint64_t Unmount(const char* point, WorkingDirectoryCheck in_use);
+uint64_t Unmount(const char* point, WorkingDirectoryCheck in_use, const Caller& caller);
 // Unmounts every mount of the removable disk called disk, flushes the drive and stops it.
 // SyscallErrorNotFound for an unknown disk, SyscallErrorOperationNotSupported for one that is not
 // removable (vda), SyscallErrorBusy while any of its mounts is in use, with nothing unmounted, and
@@ -266,36 +328,48 @@ uint64_t Eject(const char* disk, WorkingDirectoryCheck in_use);
 // SyscallErrorReadOnly for read-write on /system, /proc or a filesystem that refuses writes, and
 // SyscallErrorInputOutput if it could not be made read-only (it stays mounted and refusing
 // writes if its journal aborted).
-uint64_t Remount(const char* point, Filesystem::MountMode mode);
+uint64_t Remount(const char* point, Filesystem::MountMode mode, const Caller& caller);
 // SyscallErrorInputOutput if a mounted filesystem could not write its changes.
 uint64_t SyncAll();
 // What the writeback task calls: syncs the mounts that want it, SyscallErrorInputOutput if one
 // failed.
 uint64_t SyncPeriodic();
 // Fails unless the directory is empty; a link is SyscallErrorNotDirectory.
-uint64_t RemoveDirectory(const char* path);
+uint64_t RemoveDirectory(const char* path, const Caller& caller);
 // Within one filesystem; replaces a file or link at to, but neither a directory nor an open file.
 // Links in the last components are not followed.
-uint64_t Rename(const char* from, const char* to);
-uint64_t Stat(const char* path, User::FileStatus* status);
+uint64_t Rename(const char* from, const char* to, const Caller& caller);
+uint64_t Stat(const char* path, User::FileStatus* status, const Caller& caller);
 // Stat that describes a link in the last component itself, as lstat does.
-uint64_t LinkStat(const char* path, User::FileStatus* status);
+uint64_t LinkStat(const char* path, User::FileStatus* status, const Caller& caller);
 // Copies at most capacity bytes of the target of the link at path (not followed), without a
 // terminator, and returns how many. SyscallErrorInvalidArgument for something else than a link.
-uint64_t ReadLink(const char* path, char* buffer, uint64_t capacity);
+uint64_t ReadLink(const char* path, char* buffer, uint64_t capacity, const Caller& caller);
 // Makes path (not followed) a symbolic link to target, stored as given and not checked; an empty
 // target fails with SyscallErrorNotFound. SyscallErrorExists if path exists, SyscallErrorReadOnly
 // on a read-only filesystem, SyscallErrorNotPermitted where the filesystem cannot hold links
 // (FAT16 and the virtual filesystems, as Linux's vfat answers).
-uint64_t SymbolicLink(const char* target, const char* path);
+uint64_t SymbolicLink(const char* target, const char* path, const Caller& caller);
 // A second name, to, for the file from; neither is followed, as on Linux. SyscallErrorCrossDevice
 // across filesystems, SyscallErrorNotPermitted for a directory or where the filesystem cannot hold
 // hard links (every writable one so far), and the other errors as SymbolicLink.
-uint64_t Link(const char* from, const char* to);
+uint64_t Link(const char* from, const char* to, const Caller& caller);
+// Sets the permission bits of what path names (a final link followed unless User::ChangeNoFollow,
+// which makes a link SyscallErrorOperationNotSupported), at most 07777 else
+// SyscallErrorInvalidArgument. SyscallErrorNotPermitted unless the caller owns it or is uid 0, and
+// where the filesystem stores no owners; SyscallErrorReadOnly on a read-only mount (after the
+// owner test); a regular file keeps 07777 and anything else 01777; 02000 needs a group the caller
+// is in or uid 0; a set-ID bit added to a file with an open writer is SyscallErrorBusy.
+uint64_t ChangeMode(const char* path, uint64_t mode, uint64_t flags, const Caller& caller);
+// Gives what path names the user in bits 0 to 31 of ids and the group in bits 32 to 63
+// (User::KeepId leaves one). The user only by uid 0 or, naming the present one, by the owner; the
+// group by uid 0 or by the owner to a group it is in. Naming either takes a regular file's set-ID
+// bits in the same write; both kept does nothing. Errors as ChangeMode, and flags too.
+uint64_t ChangeOwner(const char* path, uint64_t ids, uint64_t flags, const Caller& caller);
 // Copies the physical path of what path names, with its terminator, as realpath gives it.
 // SyscallErrorNotFound if it does not exist, SyscallErrorRange if it does not fit; returns its
 // length.
-uint64_t ResolvePath(const char* path, char* buffer, uint64_t capacity);
+uint64_t ResolvePath(const char* path, char* buffer, uint64_t capacity, const Caller& caller);
 uint64_t StatDescriptor(Table* table, uint64_t descriptor, User::FileStatus* status);
 void CloseAll(Table* table);
 
@@ -312,7 +386,7 @@ public:
     // 0, or SyscallErrorNotFound, SyscallErrorIsDirectory, SyscallErrorNotExecutable for a device
     // or an empty file, SyscallErrorBusy while it is open for writing,
     // SyscallErrorTooManyFilesInSystem or SyscallErrorNoMemory.
-    uint64_t Open(const char* path);
+    uint64_t Open(const char* path, const Caller& caller);
     uint64_t Size() const;
     // Fills the whole buffer or fails.
     bool ReadAt(uint64_t offset, void* buffer, uint64_t size);

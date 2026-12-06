@@ -4,9 +4,11 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <featheros/security.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -17,6 +19,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
+#include <sys/wait.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
@@ -299,6 +302,24 @@ long Drain(int descriptor)
     Require(getsockopt(accepted, SOL_SOCKET, SO_PEERCRED, &credentials, &credentials_size) == 0 &&
                 credentials.pid == getpid(),
             "SO_PEERCRED of the server side is wrong");
+    // Both ends were made by this process, so they carry its credentials as of the calls.
+    struct feather_credentials own = {};
+    Require(feather_credentials(&own) == 0, "feather_credentials failed");
+    Require(credentials.uid == own.user && credentials.gid == own.group,
+            "SO_PEERCRED has the wrong user");
+    const int ends_made_here[] = {first, accepted};
+    for (const int end : ends_made_here)
+    {
+        struct feather_peer_credentials peer = {};
+        Require(feather_peer(end, &peer) == 0, "feather_peer failed");
+        Require(peer.process == static_cast<uint64_t>(getpid()) && peer.user == own.user &&
+                    peer.group == own.group && peer.real_user == own.real_user &&
+                    peer.rights == own.rights && peer.flags == 0,
+                "the peer credentials are not the caller's");
+    }
+    struct feather_peer_credentials loose = {};
+    RequireError(feather_peer(server, &loose), ENOTCONN, "feather_peer of a listener");
+    RequireError(feather_peer(0, &loose), ENOTSOCK, "feather_peer of a terminal");
     int error = 1;
     socklen_t error_size = sizeof(error);
     Require(getsockopt(first, SOL_SOCKET, SO_ERROR, &error, &error_size) == 0 && error == 0,
@@ -504,6 +525,23 @@ void CountPipeSignal(int)
     exit(0);
 }
 
+// An end of a socketpair says who made it and nothing else (docs/design/security.md 5.7).
+void RequireClaimsNothing(int descriptor, pid_t maker)
+{
+    struct feather_peer_credentials peer = {};
+    Require(feather_peer(descriptor, &peer) == 0, "feather_peer of a pair end failed");
+    Require(peer.process == static_cast<uint64_t>(maker) && peer.user == 0xFFFFFFFF &&
+                peer.group == 0xFFFFFFFF && peer.real_user == 0xFFFFFFFF && peer.rights == 0 &&
+                peer.flags == FEATHER_CREDENTIAL_PAIR,
+            "a pair end claims credentials");
+    struct ucred credentials = {};
+    socklen_t size = sizeof(credentials);
+    Require(getsockopt(descriptor, SOL_SOCKET, SO_PEERCRED, &credentials, &size) == 0 &&
+                credentials.pid == maker && credentials.uid == 0xFFFFFFFF &&
+                credentials.gid == 0xFFFFFFFF,
+            "SO_PEERCRED of a pair end claims a user");
+}
+
 [[noreturn]] void PairChild(int descriptor)
 {
     command = "pair-child";
@@ -512,6 +550,7 @@ void CountPipeSignal(int)
     Require(getsockopt(descriptor, SOL_SOCKET, SO_PEERCRED, &credentials, &size) == 0 &&
                 credentials.pid == getppid(),
             "the peer of the child's end is not its parent");
+    RequireClaimsNothing(descriptor, getppid());
     char text[16];
     for (int round = 0; round < 3; ++round)
     {
@@ -535,6 +574,7 @@ void CountPipeSignal(int)
     Require(getsockopt(ends[0], SOL_SOCKET, SO_PEERCRED, &credentials, &size) == 0 &&
                 credentials.pid == getpid(),
             "the peer of the parent's end is not the parent");
+    RequireClaimsNothing(ends[0], getpid());
     char line[48];
     snprintf(line, sizeof(line), "unixtest pair-child %d", ends[1]);
     const uint64_t child = SpawnChild(line);
@@ -557,6 +597,188 @@ void CountPipeSignal(int)
     RequireError(send(ends[0], "x", 1, MSG_NOSIGNAL), EPIPE, "send after the child exited");
     close(ends[0]);
     printf("unixtest: pair ok, a socketpair shared with a child, peer process checked\n");
+    exit(0);
+}
+
+// The names of the rights command: a reserved one and an ordinary one, both bound by the parent.
+void RightsNames(pid_t parent, char* reserved, char* plain, size_t capacity)
+{
+    snprintf(reserved, capacity, "feather-unixtest-%d", static_cast<int>(parent));
+    snprintf(plain, capacity, "unixtest-plain-%d", static_cast<int>(parent));
+}
+
+int BindTo(int descriptor, const char* tail)
+{
+    sockaddr_un address;
+    const socklen_t length = MakeAddress(&address, tail);
+    return bind(descriptor, reinterpret_cast<sockaddr*>(&address), length);
+}
+
+int ConnectTo(int descriptor, const char* tail)
+{
+    sockaddr_un address;
+    const socklen_t length = MakeAddress(&address, tail);
+    return connect(descriptor, reinterpret_cast<sockaddr*>(&address), length);
+}
+
+// What the three kinds of child do with names (D11), as the user 1000 that the parent made them.
+// plain has Ipc, service has Ipc and Service, bare has no right.
+[[noreturn]] void RightsChild(const char* kind, pid_t parent)
+{
+    command = "rights-child";
+    char reserved[64];
+    char plain[64];
+    RightsNames(parent, reserved, plain, sizeof(reserved));
+    const bool has_ipc = strcmp(kind, "bare") != 0;
+    const bool has_service = strcmp(kind, "service") == 0;
+    struct feather_credentials own = {};
+    Require(feather_credentials(&own) == 0 && own.user == 1000 && own.real_user == 1000,
+            "the child is not user 1000");
+
+    // A reserved name is bound with Service and uid 0 only, and feather-user- with Service alone.
+    int socket_a = NewSocket();
+    RequireError(BindTo(socket_a, "feather-unixtest-child"), EPERM, "a user bound feather-");
+    if (has_service)
+    {
+        Require(BindTo(socket_a, "feather-user-unixtest") == 0 && listen(socket_a, 1) == 0,
+                "Service could not bind feather-user-");
+    }
+    else
+    {
+        RequireError(BindTo(socket_a, "feather-user-unixtest"), EPERM, "bound feather-user-");
+    }
+    close(socket_a);
+
+    // An ordinary name needs Ipc, to bind and to connect; a reserved one is open to connect.
+    socket_a = NewSocket();
+    char own_name[64];
+    snprintf(own_name, sizeof(own_name), "unixtest-%s-%d", kind, static_cast<int>(getpid()));
+    if (has_ipc)
+    {
+        Require(BindTo(socket_a, own_name) == 0, "Ipc could not bind an ordinary name");
+        Require(ConnectTo(NewSocket(), plain) == 0, "Ipc could not connect to an ordinary name");
+    }
+    else
+    {
+        RequireError(BindTo(socket_a, own_name), EPERM, "bound an ordinary name without Ipc");
+        RequireError(ConnectTo(NewSocket(), plain), EPERM,
+                     "connected to an ordinary name without Ipc");
+    }
+    const int client = NewSocket();
+    Require(ConnectTo(client, reserved) == 0, "connecting to a reserved name was refused");
+    SendAll(client, kind, 1);
+    char answer;
+    ReceiveAll(client, &answer, 1);
+    Require(answer == 'k', "the parent's answer is wrong");
+    exit(0);
+}
+
+void RequirePeer(int descriptor, uint64_t process, uint32_t user, uint64_t rights, const char* what)
+{
+    struct feather_peer_credentials peer = {};
+    Require(feather_peer(descriptor, &peer) == 0, what);
+    Require(peer.process == process && peer.user == user && peer.real_user == user &&
+                peer.group == 1000 && peer.rights == rights && peer.flags == 0,
+            what);
+    struct ucred credentials = {};
+    socklen_t size = sizeof(credentials);
+    Require(getsockopt(descriptor, SOL_SOCKET, SO_PEERCRED, &credentials, &size) == 0 &&
+                credentials.pid == static_cast<pid_t>(process) && credentials.uid == user,
+            what);
+}
+
+pid_t StartRightsChild(const char* kind, uint64_t rights)
+{
+    posix_spawnattr_t attributes;
+    posix_spawnattr_init(&attributes);
+    Require(posix_spawnattr_setcredentials_np(&attributes, 1000, 1000, nullptr, 0, 022) == 0,
+            "could not set the child's identity");
+    posix_spawnattr_setrights_np(&attributes, rights);
+    posix_spawnattr_setdescriptors_np(&attributes, 3);
+    char program[] = "unixtest";
+    char verb[] = "rights-child";
+    char kind_text[16];
+    char parent_text[16];
+    snprintf(kind_text, sizeof(kind_text), "%s", kind);
+    snprintf(parent_text, sizeof(parent_text), "%d", static_cast<int>(getpid()));
+    char* arguments[] = {program, verb, kind_text, parent_text, nullptr};
+    pid_t child = 0;
+    const int error = posix_spawn(&child, "unixtest", nullptr, &attributes, arguments, environ);
+    errno = error;
+    Require(error == 0, "could not start a child of user 1000");
+    return child;
+}
+
+// Each child binds and connects as D11 says, and the parent sees what the kernel copied at the
+// children's connect calls, and its own copy keeps what it had after it gives rights up.
+[[noreturn]] void RightsCommand()
+{
+    char reserved[64];
+    char plain[64];
+    RightsNames(getpid(), reserved, plain, sizeof(reserved));
+    const int reserved_server = NewSocket();
+    Require(BindTo(reserved_server, reserved) == 0 && listen(reserved_server, 8) == 0,
+            "uid 0 with Service could not bind a feather- name");
+    const int plain_server = NewSocket();
+    Require(BindTo(plain_server, plain) == 0 && listen(plain_server, 8) == 0,
+            "could not bind an ordinary name");
+
+    struct Kind
+    {
+        const char* name;
+        uint64_t rights;
+    };
+    const Kind kinds[] = {
+        {"plain", User::RightIpc}, {"service", User::RightIpc | User::RightService}, {"bare", 0}};
+    for (const Kind& kind : kinds)
+    {
+        const pid_t child = StartRightsChild(kind.name, kind.rights);
+        const int connection = accept(reserved_server, nullptr, nullptr);
+        Require(connection >= 0, "accept of a child failed");
+        char which;
+        ReceiveAll(connection, &which, 1);
+        Require(which == kind.name[0], "the wrong child connected");
+        RequirePeer(connection, static_cast<uint64_t>(child), 1000, kind.rights,
+                    "the child's credentials were not copied at connect");
+        SendAll(connection, "k", 1);
+        int status = 0;
+        Require(waitpid(child, &status, 0) == child && WIFEXITED(status) &&
+                    WEXITSTATUS(status) == 0,
+                "a child failed");
+        close(connection);
+        if (kind.rights != 0)
+        {
+            // The same child's other connection, to the ordinary name, carries them too.
+            const int second = accept(plain_server, nullptr, nullptr);
+            Require(second >= 0, "accept of an ordinary connection failed");
+            RequirePeer(second, static_cast<uint64_t>(child), 1000, kind.rights,
+                        "the credentials of an ordinary connection");
+            close(second);
+        }
+    }
+
+    // The copy stays after the maker gives its rights up, and what it may do then is checked anew.
+    struct feather_credentials own = {};
+    Require(feather_credentials(&own) == 0 && own.user == 0, "the parent is not uid 0");
+    const int client = NewSocket();
+    Require(ConnectTo(client, plain) == 0, "the parent could not connect");
+    const int accepted = accept(plain_server, nullptr, nullptr);
+    Require(accepted >= 0, "accept failed");
+    struct feather_peer_credentials before = {};
+    Require(feather_peer(accepted, &before) == 0 && before.rights == own.rights &&
+                before.rights != 0 && before.user == 0,
+            "the parent's own credentials were not copied");
+    Require(feather_restrict(0) == 0, "restrict failed");
+    struct feather_peer_credentials after = {};
+    Require(feather_peer(accepted, &after) == 0 && after.rights == before.rights &&
+                after.process == before.process,
+            "the copy changed with the maker's rights");
+    RequireError(BindTo(NewSocket(), "unixtest-late"), EPERM, "bound a name without rights");
+    RequireError(ConnectTo(NewSocket(), plain), EPERM, "connected without Ipc");
+    RequireError(BindTo(NewSocket(), "feather-unixtest-late"), EPERM,
+                 "bound a reserved name without rights");
+    Require(ConnectTo(NewSocket(), reserved) == 0, "a reserved name is open to connect");
+    printf("unixtest: rights ok, names by right and uid, peer credentials copied at the call\n");
     exit(0);
 }
 
@@ -1402,7 +1624,7 @@ uint64_t RawSend(int descriptor, const void* bytes, uint64_t length, const int* 
 } // namespace
 
 constexpr char Help[] =
-    "usage: unixtest names|serve|poll|signal|pair|kill|leak|gather|pass-receive|pass-send\n"
+    "usage: unixtest names|serve|poll|signal|pair|rights|kill|leak|gather|pass-receive|pass-send\n"
     "Checks local (AF_UNIX) stream sockets: names, the address and listen rules; serve, a server\n"
     "and four client processes exchanging 1 MiB each way with checksums; poll, wake-ups on data,\n"
     "room and hang-up; signal, EPIPE with and without MSG_NOSIGNAL; pair, a socketpair shared "
@@ -1422,8 +1644,8 @@ int main(int argc, char** argv)
     }
     if (argc < 2)
     {
-        puts(
-            "usage: unixtest names|serve|poll|signal|pair|kill|leak|gather|pass-receive|pass-send");
+        puts("usage: unixtest "
+             "names|serve|poll|signal|pair|rights|kill|leak|gather|pass-receive|pass-send");
         return 1;
     }
     command = argv[1];
@@ -1448,6 +1670,14 @@ int main(int argc, char** argv)
     if (argc == 2 && strcmp(command, "pair") == 0)
     {
         Pair();
+    }
+    if (argc == 2 && strcmp(command, "rights") == 0)
+    {
+        RightsCommand();
+    }
+    if (argc == 4 && strcmp(command, "rights-child") == 0)
+    {
+        RightsChild(argv[2], static_cast<pid_t>(number(3)));
     }
     if (argc == 2 && strcmp(command, "kill") == 0)
     {
@@ -1497,6 +1727,7 @@ int main(int argc, char** argv)
     {
         ReadChild(number(2));
     }
-    puts("usage: unixtest names|serve|poll|signal|pair|kill|leak|gather|pass-receive|pass-send");
+    puts("usage: unixtest "
+         "names|serve|poll|signal|pair|rights|kill|leak|gather|pass-receive|pass-send");
     return 1;
 }

@@ -21,6 +21,7 @@ struct Node
     bool directory;
     // Its data is the target.
     bool link;
+    Attributes attributes;
     uint8_t* data;
     uint64_t size;
     uint64_t capacity;
@@ -48,6 +49,11 @@ void EnsureRoot(Root root)
         node = {};
         node.used = true;
         node.directory = true;
+        node.attributes = DefaultDirectory;
+        if (root == Root::Tmp)
+        {
+            node.attributes.mode = 01777;
+        }
     }
 }
 
@@ -146,7 +152,8 @@ bool LookupParent(Root root, const char* path, uint32_t* parent, const char** na
     return LookupPrefix(root, path, last_separator, parent) && nodes[*parent].directory;
 }
 
-bool AddNode(Root root, const char* path, bool directory, uint32_t* node)
+bool AddNode(Root root, const char* path, bool directory, uint32_t* node,
+             const Attributes& attributes)
 {
     uint32_t parent;
     const char* name;
@@ -171,6 +178,8 @@ bool AddNode(Root root, const char* path, bool directory, uint32_t* node)
         nodes[index].parent = parent;
         nodes[index].used = true;
         nodes[index].directory = directory;
+        nodes[index].attributes = attributes;
+        nodes[index].attributes.mode &= StoredModeMask;
         *node = index;
         return true;
     }
@@ -280,9 +289,35 @@ bool Open(Root root, const char* path, uint32_t* node)
     return true;
 }
 
-bool Create(Root root, const char* path, uint32_t* node)
+bool Create(Root root, const char* path, uint32_t* node, const Attributes& attributes)
 {
-    return path != nullptr && node != nullptr && AddNode(root, path, false, node);
+    return path != nullptr && node != nullptr && AddNode(root, path, false, node, attributes);
+}
+
+Attributes AttributesOf(uint32_t node)
+{
+    return node < MaximumNodes && nodes[node].used ? nodes[node].attributes : Attributes{};
+}
+
+void SetAttributes(uint32_t node, const Filesystem::AttributeChange& change)
+{
+    if (node >= MaximumNodes || !nodes[node].used)
+    {
+        return;
+    }
+    Attributes& attributes = nodes[node].attributes;
+    if (change.mode)
+    {
+        attributes.mode = *change.mode & StoredModeMask;
+    }
+    if (change.owner)
+    {
+        attributes.owner = *change.owner;
+    }
+    if (change.group)
+    {
+        attributes.group = *change.group;
+    }
 }
 
 uint64_t Size(uint32_t node)
@@ -361,10 +396,10 @@ bool Remove(Root root, const char* path)
     return true;
 }
 
-bool MakeDirectory(Root root, const char* path)
+bool MakeDirectory(Root root, const char* path, const Attributes& attributes)
 {
     uint32_t node;
-    return path != nullptr && AddNode(root, path, true, &node);
+    return path != nullptr && AddNode(root, path, true, &node, attributes);
 }
 
 bool RemoveDirectory(Root root, const char* path)
@@ -457,7 +492,8 @@ bool ReadDirectory(Root root, const char* path, uint32_t index, Filesystem::Dire
     return false;
 }
 
-bool SymbolicLink(Root root, const char* path, const char* target, uint32_t* node)
+bool SymbolicLink(Root root, const char* path, const char* target, uint32_t* node,
+                  const Attributes& attributes)
 {
     if (path == nullptr || target == nullptr || node == nullptr)
     {
@@ -472,7 +508,7 @@ bool SymbolicLink(Root root, const char* path, const char* target, uint32_t* nod
         }
     }
     uint32_t created;
-    if (!AddNode(root, path, false, &created))
+    if (!AddNode(root, path, false, &created, attributes))
     {
         return false;
     }

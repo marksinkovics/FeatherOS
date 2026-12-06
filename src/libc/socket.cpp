@@ -565,28 +565,38 @@ int setsockopt(int socket, int level, int option, const void* value, socklen_t l
 
 int getsockopt(int socket, int level, int option, void* value, socklen_t* length)
 {
-    if (level != SOL_SOCKET ||
-        (option != SO_ERROR && option != SO_RCVTIMEO && option != SO_PEERCRED))
+    if (level != SOL_SOCKET || (option != SO_ERROR && option != SO_RCVTIMEO &&
+                                option != SO_PEERCRED && option != SO_PEERCRED_FEATHER))
     {
         errno = ENOPROTOOPT;
         return -1;
     }
-    if (option == SO_PEERCRED)
+    if (option == SO_PEERCRED || option == SO_PEERCRED_FEATHER)
     {
-        if (value == nullptr || length == nullptr || *length < sizeof(ucred))
+        const socklen_t wanted =
+            option == SO_PEERCRED ? sizeof(ucred) : sizeof(FeatherOS::User::PeerCredentials);
+        if (value == nullptr || length == nullptr || *length < wanted)
         {
             errno = EINVAL;
             return -1;
         }
-        uint64_t process = 0;
-        if (Check<int>(FeatherOS::User::GetSocketOption(static_cast<uint64_t>(socket),
-                                                        FeatherOS::User::SocketOptionPeerProcess,
-                                                        &process)) < 0)
+        FeatherOS::User::PeerCredentials peer;
+        if (Check<int>(FeatherOS::User::GetSocketOption(
+                static_cast<uint64_t>(socket), FeatherOS::User::SocketOptionPeerCredentials,
+                &peer)) < 0)
         {
             return -1;
         }
-        *static_cast<ucred*>(value) = {.pid = static_cast<pid_t>(process), .uid = 0, .gid = 0};
-        *length = sizeof(ucred);
+        if (option == SO_PEERCRED)
+        {
+            *static_cast<ucred*>(value) = {
+                .pid = static_cast<pid_t>(peer.process), .uid = peer.user, .gid = peer.group};
+        }
+        else
+        {
+            memcpy(value, &peer, sizeof(peer));
+        }
+        *length = wanted;
         return 0;
     }
     const socklen_t size = option == SO_ERROR ? sizeof(int) : sizeof(timeval);

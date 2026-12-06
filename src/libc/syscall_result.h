@@ -105,6 +105,8 @@ constexpr int ErrorNumber(uint64_t result)
         return ETOOMANYREFS;
     case User::SyscallErrorShuttingDown:
         return ESHUTDOWN;
+    case User::SyscallErrorAccessDenied:
+        return EACCES;
     case User::SyscallErrorDestinationRequired:
         return EDESTADDRREQ;
     case User::SyscallErrorOptionNotSupported:

@@ -13,6 +13,7 @@
 #include <cstring>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -196,6 +197,28 @@ TEST_CASE("FAT16 creates a file and writes it across clusters")
     REQUIRE(FreeBlocks(*fat) == free_before - 3);
     REQUIRE(std::memcmp(image.RootEntry(1), "NEW     TXT", 11) == 0);
     REQUIRE(ReadAll(*fat, Lookup(*fat, "NEW.TXT")) == contents);
+}
+
+TEST_CASE("FAT16 ignores the owner, group and mode a node is created with")
+{
+    Fat16Image image;
+    MountedFilesystem fat(Fat16Type(), image.Device());
+    const FeatherDisk::NewNode node = {
+        .mode = 0600, .owner = 70000, .group = 70001, .reserve = FeatherDisk::Reserve::Keep};
+    const NodeId plain = Value(fat->Create(fat->Root(), "PLAIN.TXT", 0644));
+    const NodeId owned = Value(fat->Create(fat->Root(), "OWNED.TXT", node));
+    const NodeId plain_directory = Value(fat->MakeDirectory(fat->Root(), "PLAIND", 0755));
+    const NodeId owned_directory = Value(fat->MakeDirectory(fat->Root(), "OWNEDD", node));
+    for (const auto& [first, second] :
+         {std::pair{plain, owned}, std::pair{plain_directory, owned_directory}})
+    {
+        const FeatherDisk::Attributes before = Value(fat->GetAttributes(first));
+        const FeatherDisk::Attributes after = Value(fat->GetAttributes(second));
+        REQUIRE(after.mode == before.mode);
+        REQUIRE(after.owner == before.owner);
+        REQUIRE(after.group == before.group);
+    }
+    REQUIRE(ErrorOf(fat->SymbolicLink(fat->Root(), "LINK", "x", node)) == Error::Unsupported);
 }
 
 TEST_CASE("FAT16 overwrites in place and appends at a cluster boundary")

@@ -5,6 +5,7 @@
 #include "kernel/ipc/local_socket_calls.h"
 #include "kernel/memory/user_copy.h"
 #include "kernel/scheduler.h"
+#include "kernel/security/credentials.h"
 #include "support/heap_failure.h"
 #include "support/scheduler_stubs.h"
 #include "user/syscall_abi.h"
@@ -29,6 +30,7 @@ namespace LS = FeatherOS::LocalSockets;
 namespace Calls = FeatherOS::LocalSockets::Calls;
 namespace Files = FeatherOS::Files;
 namespace User = FeatherOS::User;
+namespace Security = FeatherOS::Security;
 using LS::Endpoint;
 
 bool Interrupt()
@@ -110,19 +112,31 @@ struct Pair
     Endpoint* second = nullptr;
 };
 
+User::PeerCredentials Peer(uint64_t process, uint64_t rights = User::RightsAll,
+                           uint32_t user = 1000)
+{
+    User::PeerCredentials peer{};
+    peer.process = process;
+    peer.rights = rights;
+    peer.user = user;
+    peer.group = user;
+    peer.real_user = user;
+    return peer;
+}
+
 Endpoint* NewListener(const std::string& name, uint64_t backlog = 16, uint64_t owner = 5)
 {
     Endpoint* endpoint = LS::Create();
     REQUIRE(endpoint != nullptr);
     REQUIRE(LS::Bind(endpoint, name.data(), name.size()) == 0);
-    REQUIRE(LS::Listen(endpoint, backlog, owner) == 0);
+    REQUIRE(LS::Listen(endpoint, backlog, Peer(owner)) == 0);
     return endpoint;
 }
 
 uint64_t ConnectTo(Endpoint* endpoint, const std::string& name, bool nonblocking = true,
                    LS::InterruptCheck check = nullptr)
 {
-    return LS::Connect(endpoint, name.data(), name.size(), 9, check, nonblocking);
+    return LS::Connect(endpoint, name.data(), name.size(), Peer(9), check, nonblocking);
 }
 
 Endpoint* AcceptFrom(Endpoint* listener)
@@ -500,7 +514,7 @@ TEST_CASE("local sockets T12: connect, listen and accept refuse what does not fi
     const std::string name = Abstract("rules");
     Endpoint* socket = LS::Create();
     REQUIRE(ConnectTo(socket, name) == User::SyscallErrorConnectionRefused);
-    REQUIRE(LS::Listen(socket, 4, 1) == User::SyscallErrorInvalidArgument);
+    REQUIRE(LS::Listen(socket, 4, Peer(1)) == User::SyscallErrorInvalidArgument);
     Endpoint* connection = nullptr;
     REQUIRE(LS::Accept(socket, &connection, nullptr, true) == User::SyscallErrorInvalidArgument);
     REQUIRE(LS::Bind(socket, name.data(), name.size()) == 0);
@@ -508,12 +522,12 @@ TEST_CASE("local sockets T12: connect, listen and accept refuse what does not fi
     Endpoint* client = LS::Create();
     REQUIRE(ConnectTo(client, name) == User::SyscallErrorConnectionRefused);
     REQUIRE(LS::Accept(socket, &connection, nullptr, true) == User::SyscallErrorInvalidArgument);
-    REQUIRE(LS::Listen(socket, 4, 1) == 0);
-    REQUIRE(LS::Listen(socket, 2, 1) == 0);
+    REQUIRE(LS::Listen(socket, 4, Peer(1)) == 0);
+    REQUIRE(LS::Listen(socket, 2, Peer(1)) == 0);
     REQUIRE(ConnectTo(socket, name) == User::SyscallErrorInvalidArgument);
     REQUIRE(ConnectTo(client, "x", true) == User::SyscallErrorInvalidArgument);
     REQUIRE(ConnectTo(client, name) == 0);
-    REQUIRE(LS::Listen(client, 4, 1) == User::SyscallErrorInvalidArgument);
+    REQUIRE(LS::Listen(client, 4, Peer(1)) == User::SyscallErrorInvalidArgument);
     REQUIRE(LS::Bind(client, name.data(), name.size()) == User::SyscallErrorInvalidArgument);
     REQUIRE(LS::Accept(client, &connection, nullptr, true) == User::SyscallErrorInvalidArgument);
     REQUIRE(LS::Accept(socket, &connection, nullptr, true) == 0);
@@ -737,7 +751,7 @@ TEST_CASE("local sockets T12: poll events in every state", "[local_socket]")
     const std::string name = Abstract("poll");
     REQUIRE(LS::Bind(loose, name.data(), name.size()) == 0);
     REQUIRE(LS::PollEvents(loose) == User::PollHangUp);
-    REQUIRE(LS::Listen(loose, 2, 1) == 0);
+    REQUIRE(LS::Listen(loose, 2, Peer(1)) == 0);
     REQUIRE(LS::PollEvents(loose) == 0);
     Endpoint* client = LS::Create();
     REQUIRE(ConnectTo(client, name) == 0);
@@ -955,9 +969,22 @@ void RaisePipe()
     ++pipe_signals;
 }
 
+Security::Snapshot UserCredentials(uint64_t rights, uint32_t user = 1000,
+                                   uint32_t real_user = 1000, uint32_t flags = 0)
+{
+    Security::Fields fields{};
+    fields.user = fields.saved_user = user;
+    fields.real_user = real_user;
+    fields.group = fields.real_group = fields.saved_group = 1000;
+    fields.flags = flags;
+    fields.permitted = rights;
+    fields.base = rights;
+    return Security::Snapshot(Security::Create(fields));
+}
+
 struct CallsEnvironment
 {
-    CallsEnvironment()
+    CallsEnvironment() : credentials(UserCredentials(User::RightsAll))
     {
         pipe_signals = 0;
         Files::OpenConsole(&table, nullptr);
@@ -968,7 +995,11 @@ struct CallsEnvironment
     }
     Calls::Caller Caller(LS::InterruptCheck check = nullptr)
     {
-        return {&table, space.Target(), 77, check, RaisePipe};
+        return {&table, space.Target(), 77, check, RaisePipe, credentials.Get()};
+    }
+    Calls::Caller CallerWith(const Security::Snapshot& other, uint64_t process = 77)
+    {
+        return {&table, space.Target(), process, nullptr, RaisePipe, other.Get()};
     }
     uint64_t PutName(uint64_t address, const std::string& name)
     {
@@ -979,6 +1010,7 @@ struct CallsEnvironment
         space.Put(address, value);
         return address;
     }
+    Security::Snapshot credentials;
     Files::Table table{};
     FakeSpace space;
 };
@@ -1954,4 +1986,215 @@ TEST_CASE("local sockets T14: pins, installs and closes race without losing or d
     REQUIRE(Files::PinnedCount() == accounting.pins);
     REQUIRE(Files::Close(&environment.table, environment.writer) == 0);
     REQUIRE(PipeEnded(&environment.table, environment.reader));
+}
+
+namespace
+{
+
+User::PeerCredentials ReadPeer(CallsEnvironment& environment, uint64_t descriptor)
+{
+    REQUIRE(Calls::GetOption(environment.Caller(), descriptor, User::SocketOptionPeerCredentials,
+                             AddressSlot + 0x400) == 0);
+    return environment.space.Get<User::PeerCredentials>(AddressSlot + 0x400);
+}
+
+// A listener bound to name by `listener_credentials`, and a client connected to it by `client`.
+struct Connection
+{
+    Connection(CallsEnvironment& environment, const std::string& name,
+               const Security::Snapshot& listener_credentials,
+               const Security::Snapshot& client_credentials)
+    {
+        const auto listener_caller = environment.CallerWith(listener_credentials, 21);
+        listener = Calls::CreateSocket(listener_caller, User::SocketStream, 0);
+        environment.PutName(AddressSlot, name);
+        REQUIRE(Calls::Bind(listener_caller, listener, AddressSlot) == 0);
+        REQUIRE(Calls::Listen(listener_caller, listener, 4) == 0);
+        const auto client_caller = environment.CallerWith(client_credentials, 22);
+        client = Calls::CreateSocket(client_caller, User::SocketStream, 0);
+        REQUIRE(Calls::Connect(client_caller, client, AddressSlot) == 0);
+        accepted = Calls::Accept(listener_caller, listener, 0, 0);
+        REQUIRE_FALSE(IsError(accepted));
+    }
+    uint64_t listener;
+    uint64_t client;
+    uint64_t accepted;
+};
+
+} // namespace
+
+TEST_CASE("local sockets T9: each end carries a copy of its maker's credentials", "[local_socket]")
+{
+    Accounting accounting;
+    CallsEnvironment environment;
+    const uint64_t service_rights = User::RightIpc | User::RightService;
+    Security::Snapshot server = UserCredentials(service_rights, 3000, 3000);
+    const Security::Snapshot client = UserCredentials(User::RightIpc | User::RightNetClient, 1000,
+                                                      1000, User::CredentialSetId);
+    Connection connection(environment, Abstract("copy"), server, client);
+
+    const User::PeerCredentials of_client = ReadPeer(environment, connection.accepted);
+    CHECK(of_client.process == 22);
+    CHECK(of_client.rights == (User::RightIpc | User::RightNetClient));
+    CHECK(of_client.user == 1000);
+    CHECK(of_client.real_user == 1000);
+    CHECK(of_client.group == 1000);
+    CHECK(of_client.flags == User::CredentialSetId);
+    const User::PeerCredentials of_listener = ReadPeer(environment, connection.client);
+    CHECK(of_listener.process == 21);
+    CHECK(of_listener.rights == service_rights);
+    CHECK(of_listener.user == 3000);
+    CHECK(of_listener.flags == 0);
+
+    // The makers cut their rights afterwards: the ends still say what they were at the call.
+    server = UserCredentials(0, 3000, 3000);
+    const User::PeerCredentials again = ReadPeer(environment, connection.client);
+    CHECK(again.rights == service_rights);
+    CHECK(ReadPeer(environment, connection.accepted).rights == of_client.rights);
+}
+
+TEST_CASE("local sockets T9: a later Listen changes only the connections made after it",
+          "[local_socket]")
+{
+    Accounting accounting;
+    CallsEnvironment environment;
+    const Security::Snapshot first = UserCredentials(User::RightIpc | User::RightTime, 1000, 1000);
+    const Security::Snapshot second = UserCredentials(User::RightIpc, 1001, 1001);
+    const auto listener_caller = environment.CallerWith(first, 21);
+    const uint64_t listener = Calls::CreateSocket(listener_caller, User::SocketStream, 0);
+    environment.PutName(AddressSlot, Abstract("relisten"));
+    REQUIRE(Calls::Bind(listener_caller, listener, AddressSlot) == 0);
+    REQUIRE(Calls::Listen(listener_caller, listener, 4) == 0);
+    const auto client_caller = environment.CallerWith(second, 22);
+    const uint64_t early = Calls::CreateSocket(client_caller, User::SocketStream, 0);
+    REQUIRE(Calls::Connect(client_caller, early, AddressSlot) == 0);
+    const auto relisten = environment.CallerWith(second, 23);
+    REQUIRE(Calls::Listen(relisten, listener, 4) == 0);
+    const uint64_t late = Calls::CreateSocket(client_caller, User::SocketStream, 0);
+    REQUIRE(Calls::Connect(client_caller, late, AddressSlot) == 0);
+    CHECK(ReadPeer(environment, early).process == 21);
+    CHECK(ReadPeer(environment, early).user == 1000);
+    CHECK(ReadPeer(environment, late).process == 23);
+    CHECK(ReadPeer(environment, late).user == 1001);
+}
+
+TEST_CASE("local sockets T9: a socketpair end claims nothing", "[local_socket]")
+{
+    Accounting accounting;
+    CallsEnvironment environment;
+    REQUIRE(Calls::CreatePair(environment.Caller(), 1, User::SocketStream, PairSlot) == 0);
+    for (uint64_t offset : {0, 4})
+    {
+        const auto end = static_cast<uint64_t>(environment.space.Get<int32_t>(PairSlot + offset));
+        const User::PeerCredentials peer = ReadPeer(environment, end);
+        CHECK(peer.process == 77);
+        CHECK(peer.rights == 0);
+        CHECK(peer.user == User::PeerUnknownId);
+        CHECK(peer.group == User::PeerUnknownId);
+        CHECK(peer.real_user == User::PeerUnknownId);
+        CHECK(peer.flags == User::CredentialPair);
+    }
+    const uint64_t loose = Calls::CreateSocket(environment.Caller(), User::SocketStream, 0);
+    CHECK(Calls::GetOption(environment.Caller(), loose, User::SocketOptionPeerCredentials,
+                           AddressSlot) == User::SyscallErrorNotConnected);
+    CHECK(Calls::GetOption(environment.Caller(), loose, User::SocketOptionPeerCredentials,
+                           Base + PageCount * PageSize) == User::SyscallErrorBadAddress);
+}
+
+TEST_CASE("local sockets T9: Bind, Connect and Listen without credentials are refused",
+          "[local_socket]")
+{
+    Accounting accounting;
+    CallsEnvironment environment;
+    const Security::Snapshot owner = UserCredentials(User::RightsAll);
+    const auto caller = environment.CallerWith(owner);
+    const uint64_t listener = Calls::CreateSocket(caller, User::SocketStream, 0);
+    environment.PutName(AddressSlot, Abstract("nobody"));
+    REQUIRE(Calls::Bind(caller, listener, AddressSlot) == 0);
+    REQUIRE(Calls::Listen(caller, listener, 1) == 0);
+    const uint64_t other = Calls::CreateSocket(caller, User::SocketStream, 0);
+    Calls::Caller anonymous = caller;
+    anonymous.credentials = nullptr;
+    CHECK(Calls::Bind(anonymous, other, AddressSlot) == User::SyscallErrorNotPermitted);
+    CHECK(Calls::Connect(anonymous, other, AddressSlot) == User::SyscallErrorNotPermitted);
+    CHECK(Calls::Listen(anonymous, other, 1) == User::SyscallErrorNotPermitted);
+}
+
+TEST_CASE("local sockets T9: the feather- names are bound by Service and uid 0", "[local_socket]")
+{
+    Accounting accounting;
+    CallsEnvironment environment;
+    struct Row
+    {
+        const char* what;
+        Security::Snapshot credentials;
+        const char* name;
+        uint64_t result;
+    };
+    constexpr uint64_t Denied = User::SyscallErrorNotPermitted;
+    const Row rows[] = {
+        {"uid 0 with Service", UserCredentials(User::RightsAll, 0, 0), "feather-a", 0},
+        {"uid 0 without Service", UserCredentials(User::RightIpc, 0, 0), "feather-b", Denied},
+        {"a user with Service", UserCredentials(User::RightsAll, 1000, 1000), "feather-c", Denied},
+        {"uid 0 effective, another real uid",
+         UserCredentials(User::RightsAll, 0, 1000, User::CredentialSetId), "feather-d", Denied},
+        {"real uid 0, another effective uid", UserCredentials(User::RightsAll, 1000, 0),
+         "feather-e", Denied},
+        {"a user with Service for feather-user-", UserCredentials(User::RightService, 1000, 1000),
+         "feather-user-f", 0},
+        {"a user without Service for feather-user-", UserCredentials(User::RightsAll & ~User::RightService, 1000, 1000),
+         "feather-user-g", Denied},
+        {"uid 0 with Service for feather-user-", UserCredentials(User::RightService, 0, 0),
+         "feather-user-h", 0},
+        {"the bare prefix", UserCredentials(User::RightsAll, 1000, 1000), "feather-", Denied},
+        {"a name that only resembles it", UserCredentials(User::RightIpc, 1000, 1000),
+         "feather", 0},
+        {"another prefix without Ipc", UserCredentials(User::RightService, 1000, 1000), "other",
+         Denied},
+        {"another name with Ipc", UserCredentials(User::RightIpc, 1000, 1000), "other", 0},
+    };
+    for (const Row& row : rows)
+    {
+        INFO(row.what);
+        const auto caller = environment.CallerWith(row.credentials);
+        const uint64_t socket = Calls::CreateSocket(caller, User::SocketStream, 0);
+        environment.PutName(AddressSlot, Abstract(row.name));
+        CHECK(Calls::Bind(caller, socket, AddressSlot) == row.result);
+        Files::Close(&environment.table, socket);
+    }
+}
+
+TEST_CASE("local sockets T9: Connect is free to feather- names and needs Ipc for the rest",
+          "[local_socket]")
+{
+    Accounting accounting;
+    CallsEnvironment environment;
+    const Security::Snapshot service = UserCredentials(User::RightsAll, 0, 0);
+    const Security::Snapshot nothing = UserCredentials(0, 1000, 1000);
+    const auto service_caller = environment.CallerWith(service, 21);
+    const uint64_t reserved = Calls::CreateSocket(service_caller, User::SocketStream, 0);
+    environment.PutName(AddressSlot, Abstract("feather-open"));
+    REQUIRE(Calls::Bind(service_caller, reserved, AddressSlot) == 0);
+    REQUIRE(Calls::Listen(service_caller, reserved, 4) == 0);
+    const uint64_t plain = Calls::CreateSocket(service_caller, User::SocketStream, 0);
+    environment.PutName(AddressSlot + 0x200, Abstract("plain"));
+    REQUIRE(Calls::Bind(service_caller, plain, AddressSlot + 0x200) == 0);
+    REQUIRE(Calls::Listen(service_caller, plain, 4) == 0);
+
+    const auto caller = environment.CallerWith(nothing, 22);
+    const uint64_t client = Calls::CreateSocket(caller, User::SocketStream, 0);
+    CHECK(Calls::Connect(caller, client, AddressSlot + 0x200) == User::SyscallErrorNotPermitted);
+    CHECK(Calls::Connect(caller, client, AddressSlot) == 0);
+    const User::PeerCredentials peer = ReadPeer(environment, client);
+    CHECK(peer.process == 21);
+    CHECK(peer.user == 0);
+    // A reserved name nobody listens on is refused as any missing one, not as a denial.
+    environment.PutName(AddressSlot + 0x300, Abstract("feather-missing"));
+    const uint64_t second = Calls::CreateSocket(caller, User::SocketStream, 0);
+    CHECK(Calls::Connect(caller, second, AddressSlot + 0x300) ==
+          User::SyscallErrorConnectionRefused);
+    const Security::Snapshot with_ipc = UserCredentials(User::RightIpc, 1000, 1000);
+    const auto ipc_caller = environment.CallerWith(with_ipc, 23);
+    const uint64_t third = Calls::CreateSocket(ipc_caller, User::SocketStream, 0);
+    CHECK(Calls::Connect(ipc_caller, third, AddressSlot + 0x200) == 0);
 }

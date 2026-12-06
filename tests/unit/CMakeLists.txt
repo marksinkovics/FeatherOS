@@ -42,6 +42,8 @@ add_executable(featheros_unit_tests
     kernel/filesystem/symbolic_link_tests.cpp
     kernel/filesystem/pin_tests.cpp
     kernel/filesystem/pipe_tests.cpp
+    kernel/filesystem/recording_driver.cpp
+    kernel/filesystem/recording_driver_tests.cpp
     kernel/filesystem/virtual_files_tests.cpp
     kernel/elf/elf_loader_tests.cpp
     kernel/framebuffer/framebuffer_tests.cpp
@@ -111,6 +113,13 @@ add_executable(featheros_unit_tests
     kernel/usb/scsi_tests.cpp
     kernel/usb/service_tests.cpp
     kernel/usb/storage_driver_tests.cpp
+    kernel/security/access_tests.cpp
+    kernel/security/derive_tests.cpp
+    kernel/security/files_source_tests.cpp
+    kernel/security/rights_tests.cpp
+    kernel/security/set_id_tests.cpp
+    kernel/security/signal_tests.cpp
+    kernel/security/spawn_request_tests.cpp
     kernel/sync/volume_mutex_tests.cpp
     kernel/support/physical_memory.cpp
     support/network_stubs.cpp
@@ -156,6 +165,7 @@ add_executable(featheros_unit_tests
     kernel/splash/player_tests.cpp
     kernel/syscall/syscall_tests.cpp
     kernel/terminal/pseudo_terminal_tests.cpp
+    kernel/terminal/switch_hold_tests.cpp
     kernel/terminal/terminal_tests.cpp
     kernel/time/calendar_tests.cpp
     kernel/time/monotonic_tests.cpp
@@ -165,6 +175,20 @@ add_executable(featheros_unit_tests
     support/device_tree_builder.cpp
     support/font_builder.cpp
     support/outline_builder.cpp
+    user/auth_accounts_tests.cpp
+    user/auth_elevate_tests.cpp
+    user/auth_first_accounts_tests.cpp
+    user/auth_hash_tests.cpp
+    user/auth_job_tests.cpp
+    user/auth_login_tests.cpp
+    user/auth_migration_tests.cpp
+    user/auth_new_user_tests.cpp
+    user/auth_shadow_file_tests.cpp
+    user/auth_shadow_tests.cpp
+    user/auth_ticket_tests.cpp
+    user/auth_test_disk_tests.cpp
+    user/file_copy_tests.cpp
+    user/file_mode_tests.cpp
     support/picture_dump.cpp
     user/font_data_tests.cpp
     user/font_tests.cpp
@@ -260,10 +284,12 @@ add_executable(featheros_unit_tests
     libc/copy_bytes_tests.cpp
     libc/dns_message_tests.cpp
     libc/environment_table_tests.cpp
+    libc/file_mode_tests.cpp
     libc/float_parse_tests.cpp
     libc/heap_allocator_tests.cpp
     libc/heap_sort_tests.cpp
     libc/hosts_file_tests.cpp
+    libc/identity_tests.cpp
     libc/integer_parse_tests.cpp
     libc/math_tests.cpp
     libc/printf_tests.cpp
@@ -365,6 +391,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/libc/big_integer.cpp"
     "${FEATHEROS_ROOT}/src/libc/dns_message.cpp"
     "${FEATHEROS_ROOT}/src/libc/environment_table.cpp"
+    "${FEATHEROS_ROOT}/src/libc/file_mode.cpp"
     "${FEATHEROS_ROOT}/src/libc/copy_bytes.cpp"
     "${FEATHEROS_ROOT}/src/libc/float_bits.cpp"
     "${FEATHEROS_ROOT}/src/libc/float_format.cpp"
@@ -373,6 +400,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/libc/heap_allocator.cpp"
     "${FEATHEROS_ROOT}/src/libc/heap_sort.cpp"
     "${FEATHEROS_ROOT}/src/libc/hosts_file.cpp"
+    "${FEATHEROS_ROOT}/src/libc/identity.cpp"
     "${FEATHEROS_ROOT}/src/libc/math_functions.cpp"
     "${FEATHEROS_ROOT}/src/libc/regex_engine.cpp"
     "${FEATHEROS_ROOT}/src/libc/resolv_conf.cpp"
@@ -477,6 +505,22 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/wm/switcher.cpp"
     "${FEATHEROS_ROOT}/src/user/dhcp_lease.cpp"
     "${FEATHEROS_ROOT}/src/user/dhcp_message.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/account_files.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/accounts.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/attempts.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/elevate.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/first_accounts.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/held_file.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/job.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/login.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/migration.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/new_user.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/sha256.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/shadow.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/shadow_file.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/ticket.cpp"
+    "${FEATHEROS_ROOT}/src/user/file_copy.cpp"
+    "${FEATHEROS_ROOT}/src/user/file_mode.cpp"
     "${FEATHEROS_ROOT}/src/user/gfx_check.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/canvas.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/corner_mask.cpp"
@@ -494,6 +538,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/graphics/tile_sheet.cpp"
     "${FEATHEROS_ROOT}/src/user/http_message.cpp"
     "${FEATHEROS_ROOT}/src/user/init_config.cpp"
+    "${FEATHEROS_ROOT}/src/user/security_names.cpp"
     "${FEATHEROS_ROOT}/src/user/key_decoder.cpp"
     "${FEATHEROS_ROOT}/src/user/line_editor.cpp"
     "${FEATHEROS_ROOT}/src/user/ntp_message.cpp"
@@ -597,6 +642,12 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/usb/xhci/td.cpp"
     "${FEATHEROS_ROOT}/src/kernel/usb/xhci/transfer.cpp"
     "${FEATHEROS_ROOT}/src/kernel/process_arguments.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/security/access.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/security/credentials.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/security/derive.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/security/rights.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/security/signal_rule.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/security/spawn_request.cpp"
     "${FEATHEROS_ROOT}/src/kernel/splash/log_view.cpp"
     "${FEATHEROS_ROOT}/src/kernel/splash/player.cpp"
     "${FEATHEROS_ROOT}/src/kernel/sync/volume_mutex.cpp"
@@ -613,6 +664,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/poll.cpp"
     "${FEATHEROS_ROOT}/src/kernel/signals.cpp"
     "${FEATHEROS_ROOT}/src/kernel/terminal/pseudo_terminal.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/terminal/switch_hold.cpp"
     "${FEATHEROS_ROOT}/src/kernel/terminal/terminal.cpp"
     "${FEATHEROS_ROOT}/src/kernel/string/copy_forward.cpp"
     "${FEATHEROS_ROOT}/src/kernel/string/format.cpp"
@@ -623,6 +675,8 @@ target_compile_features(featheros_unit_tests PRIVATE cxx_std_23)
 target_compile_definitions(featheros_unit_tests PRIVATE FEATHEROS_HOST_TEST
     FEATHEROS_STD_NAMESPACE=featheros_std
     FEATHEROS_FONT_DIRECTORY="${FEATHEROS_ROOT}/initramfs/fonts"
+    FEATHEROS_SYSCALL_ABI_HEADER="${FEATHEROS_ROOT}/src/user/syscall_abi.h"
+    FEATHEROS_FILES_SOURCE="${FEATHEROS_ROOT}/src/kernel/files.cpp"
     FEATHEROS_OUTLINES_FILE="${FEATHEROS_ROOT}/initramfs/gui/outlines.fvo"
     FEATHEROS_BOOT_FILE="${FEATHEROS_ROOT}/initramfs/gui/boot.ffbp"
     FEATHEROS_BOOT_SAMPLES="${FEATHEROS_ROOT}/tools/gui/boot_samples.txt"
@@ -677,6 +731,12 @@ endif ()
 if (FEATHERDISK_E2FSCK)
     target_compile_definitions(featheros_unit_tests PRIVATE FEATHEROS_E2FSCK="${FEATHERDISK_E2FSCK}")
 endif ()
+# Only the set-ID tests read an image back with debugfs, and a target-wide definition would
+# rebuild every test.
+if (FEATHERDISK_DEBUGFS)
+    set_property(SOURCE kernel/filesystem/filesystem_tests.cpp APPEND PROPERTY
+        COMPILE_DEFINITIONS FEATHEROS_DEBUGFS="${FEATHERDISK_DEBUGFS}")
+endif ()
 
 # The frame file's test re-renders the frames from the outlines boot.py makes; without Python it
 # skips that part.
@@ -691,6 +751,22 @@ if (FEATHEROS_PYTHON)
     add_custom_target(boot_outlines_file DEPENDS "${boot_outlines}")
     add_dependencies(featheros_unit_tests boot_outlines_file)
     target_compile_definitions(featheros_unit_tests PRIVATE FEATHEROS_BOOT_OUTLINES="${boot_outlines}")
+endif ()
+
+# The test disk's account files (tools/disk_accounts.py), parsed by the code `login` runs.
+if (FEATHEROS_PYTHON)
+    set(disk_accounts_directory "${CMAKE_CURRENT_BINARY_DIR}/disk_accounts")
+    set(disk_accounts_stamp "${CMAKE_CURRENT_BINARY_DIR}/disk_accounts.stamp")
+    add_custom_command(OUTPUT "${disk_accounts_stamp}"
+        COMMAND "${FEATHEROS_PYTHON}" "${FEATHEROS_ROOT}/tools/disk_accounts.py"
+            --write "${disk_accounts_directory}"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${disk_accounts_stamp}"
+        DEPENDS "${FEATHEROS_ROOT}/tools/disk_accounts.py"
+        VERBATIM)
+    add_custom_target(disk_accounts_files DEPENDS "${disk_accounts_stamp}")
+    add_dependencies(featheros_unit_tests disk_accounts_files)
+    target_compile_definitions(featheros_unit_tests PRIVATE
+        FEATHEROS_DISK_ACCOUNTS="${disk_accounts_directory}")
 endif ()
 
 catch_discover_tests(featheros_unit_tests)

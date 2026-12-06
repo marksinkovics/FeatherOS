@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "kernel/security/rights.h"
 #include "kernel/syscall.h"
 #include "user/syscall_abi.h"
 
@@ -14,14 +15,29 @@ struct OutputTarget
     char character = '\0';
     uint32_t write_count = 0;
     uint64_t last_arguments[3] = {};
+    // What the fake credentials give the caller; the default is every right.
+    uint64_t rights = FeatherOS::User::RightsAll;
+    uint32_t rights_calls = 0;
 };
 
-bool CaptureCharacter(void* context, char character)
+uint64_t CaptureCharacter(void* context, char character)
 {
     auto* output = static_cast<OutputTarget*>(context);
     output->character = character;
     ++output->write_count;
-    return true;
+    return 0;
+}
+
+uint64_t RefuseCharacter(void*, char)
+{
+    return FeatherOS::User::SyscallErrorNotPermitted;
+}
+
+uint64_t ReadRights(void* context)
+{
+    auto* output = static_cast<OutputTarget*>(context);
+    ++output->rights_calls;
+    return output->rights;
 }
 
 uint64_t RecordReadLine(void* context, uint64_t buffer, uint64_t capacity, uint64_t prompt)
@@ -93,11 +109,12 @@ uint64_t ReadFixedParentProcessId(void*)
     return 4;
 }
 
-uint64_t RecordOpen(void* context, uint64_t path, uint64_t flags)
+uint64_t RecordOpen(void* context, uint64_t path, uint64_t flags, uint64_t mode)
 {
     auto* output = static_cast<OutputTarget*>(context);
     output->last_arguments[0] = path;
     output->last_arguments[1] = flags;
+    output->last_arguments[2] = mode;
     return 7;
 }
 
@@ -139,9 +156,18 @@ uint64_t RecordRemove(void* context, uint64_t path)
     return 0;
 }
 
+uint64_t RecordMakeDirectory(void* context, uint64_t path, uint64_t mode)
+{
+    auto* output = static_cast<OutputTarget*>(context);
+    output->last_arguments[1] = mode;
+    output->last_arguments[2] = path;
+    return 0;
+}
+
 constexpr FeatherOS::Syscall::Handlers WriteOnly = {.write_character = CaptureCharacter};
 constexpr FeatherOS::Syscall::Handlers AllHandlers = {
     .write_character = CaptureCharacter,
+    .rights = ReadRights,
     .read_line = RecordReadLine,
     .spawn = RecordSpawn,
     .wait = RecordWait,
@@ -157,7 +183,7 @@ constexpr FeatherOS::Syscall::Handlers AllHandlers = {
     .seek = RecordSeekFrom,
     .remove = RecordRemove,
     .read_directory = RecordTransfer,
-    .make_directory = RecordRemove,
+    .make_directory = RecordMakeDirectory,
     .remove_directory = RecordRemove,
     .change_directory = RecordRemove,
     .current_directory = RecordSeek,
@@ -209,6 +235,14 @@ constexpr FeatherOS::Syscall::Handlers AllHandlers = {
     .socket_pair = RecordSeekFrom,
     .send_message = RecordSeekFrom,
     .receive_message = RecordSeekFrom,
+    .credentials = RecordDescriptor,
+    .restrict_rights = RecordDescriptor,
+    .set_user_ids = RecordSeekFrom,
+    .set_group_ids = RecordSeekFrom,
+    .spawn_with = RecordSeekFrom,
+    .change_mode = RecordSeekFrom,
+    .change_owner = RecordSeekFrom,
+    .set_file_mask = RecordDescriptor,
 };
 
 FeatherOS::Syscall::Request MakeRequest(Number number, uint64_t first = 0, uint64_t second = 0,
@@ -273,8 +307,6 @@ TEST_CASE("syscall dispatcher rejects process syscalls without handlers")
             Action::Invalid);
     REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::ReadClock), WriteOnly, &output)
                 .action == Action::Invalid);
-    REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::SetClock), WriteOnly, &output)
-                .action == Action::Invalid);
     REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::ReadUptime), WriteOnly, &output)
                 .action == Action::Invalid);
     REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::ReadMonotonic), WriteOnly, &output)
@@ -284,8 +316,7 @@ TEST_CASE("syscall dispatcher rejects process syscalls without handlers")
     for (const Number number : {Number::Open, Number::Read, Number::Write, Number::Close,
                                 Number::Seek, Number::Remove, Number::ReadDirectory,
                                 Number::MakeDirectory, Number::RemoveDirectory,
-                                Number::ChangeDirectory, Number::CurrentDirectory,
-                                Number::Shutdown})
+                                Number::ChangeDirectory, Number::CurrentDirectory})
     {
         REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(number), WriteOnly, &output).action ==
                 Action::Invalid);
@@ -373,6 +404,7 @@ TEST_CASE("syscall dispatcher routes file syscalls with their arguments")
     REQUIRE(result.value == 7);
     REQUIRE(output.last_arguments[0] == 0x5000);
     REQUIRE(output.last_arguments[1] == 6);
+    REQUIRE(output.last_arguments[2] == 0);
 
     for (const Number number : {Number::Read, Number::Write, Number::ReadDirectory})
     {
@@ -512,8 +544,6 @@ TEST_CASE("syscall signal-return is left to the architecture code")
     REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::Unmount, 0x40), AllHandlers, &output)
                 .action == Action::Return);
     REQUIRE(output.last_arguments[0] == 0x40);
-    REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::Unmount, 0x40), WriteOnly, &output)
-                .action == Action::Invalid);
     REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::LinkStat, 0x50, 0x58), AllHandlers,
                                          &output)
                 .action == Action::Return);
@@ -592,7 +622,7 @@ TEST_CASE("syscall signal-return is left to the architecture code")
     REQUIRE(static_cast<uint64_t>(Number::ReceiveMessage) == 82);
     for (const Number number : {Number::LinkStat, Number::ReadLink, Number::SymbolicLink,
                                 Number::Link, Number::ResolvePath, Number::Sync,
-                                Number::ResourceLimit, Number::DeviceControl, Number::Eject,
+                                Number::ResourceLimit, Number::DeviceControl,
                                 Number::MemoryMap, Number::MemoryUnmap,
                                 Number::MemoryObjectCreate, Number::Truncate, Number::SocketPair,
                                 Number::SendMessage, Number::ReceiveMessage})
@@ -641,3 +671,232 @@ TEST_CASE("syscall signal-return is left to the architecture code")
     REQUIRE(output.last_arguments[1] == 0x7100);
 }
 
+
+TEST_CASE("syscall T6: a refused write-character is a returned error, not the end of the program",
+          "[security][syscall]")
+{
+    constexpr FeatherOS::Syscall::Handlers refusing = {.write_character = RefuseCharacter};
+    const FeatherOS::Syscall::Result result =
+        FeatherOS::Syscall::Dispatch(MakeRequest(Number::WriteCharacter, 'A'), refusing, nullptr);
+    REQUIRE(result.action == Action::Return);
+    REQUIRE(result.value == FeatherOS::User::SyscallErrorNotPermitted);
+    // A character the ABI does not allow still ends the program, as before.
+    REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::WriteCharacter, '\t'), refusing,
+                                         nullptr)
+                .action == Action::Invalid);
+}
+
+TEST_CASE("syscall T6: a gated call is refused before its handler runs, and runs with its right",
+          "[security][syscall]")
+{
+    namespace Security = FeatherOS::Security;
+    uint32_t gated = 0;
+    for (uint64_t number = 0; number <= static_cast<uint64_t>(FeatherOS::User::LastSyscallNumber);
+         ++number)
+    {
+        if (Security::DecisionOf(number) != Security::Decision::Gated)
+        {
+            continue;
+        }
+        ++gated;
+        INFO("number " << number);
+        const uint64_t right = Security::RightOf(number);
+        const FeatherOS::Syscall::Request request = {number, {1, 2, 3}};
+
+        // Not one of the handlers' arguments may be seen by a refused call.
+        for (const uint64_t rights : {uint64_t{0}, FeatherOS::User::RightsAll & ~right})
+        {
+            OutputTarget refused;
+            refused.rights = rights;
+            const FeatherOS::Syscall::Result result =
+                FeatherOS::Syscall::Dispatch(request, AllHandlers, &refused);
+            CHECK(result.action == Action::Return);
+            CHECK(result.value == FeatherOS::User::SyscallErrorNotPermitted);
+            CHECK(refused.last_arguments[0] == 0);
+            CHECK(refused.last_arguments[1] == 0);
+            CHECK(refused.last_arguments[2] == 0);
+            CHECK(refused.rights_calls == 1);
+        }
+
+        OutputTarget allowed;
+        allowed.rights = right;
+        const FeatherOS::Syscall::Result result =
+            FeatherOS::Syscall::Dispatch(request, AllHandlers, &allowed);
+        CHECK(result.action == Action::Return);
+        CHECK(result.value != FeatherOS::User::SyscallErrorNotPermitted);
+        CHECK(allowed.last_arguments[0] == 1);
+
+        // No way to learn the caller's rights: refused, not allowed.
+        constexpr FeatherOS::Syscall::Handlers blind = {.write_character = CaptureCharacter,
+                                                        .shutdown = RecordDescriptor,
+                                                        .set_clock = RecordDescriptor,
+                                                        .mount = RecordSeekFrom,
+                                                        .unmount = RecordDescriptor,
+                                                        .eject = RecordDescriptor};
+        OutputTarget none;
+        const FeatherOS::Syscall::Result blind_result =
+            FeatherOS::Syscall::Dispatch(request, blind, &none);
+        CHECK(blind_result.value == FeatherOS::User::SyscallErrorNotPermitted);
+        CHECK(none.last_arguments[0] == 0);
+    }
+    // Power, Time and Mount (Unmount and Eject too).
+    CHECK(gated == 5);
+}
+
+TEST_CASE("syscall T6: a call that is not gated never asks for the rights", "[security][syscall]")
+{
+    namespace Security = FeatherOS::Security;
+    OutputTarget output;
+    output.rights = 0;
+    for (uint64_t number = 0; number <= static_cast<uint64_t>(FeatherOS::User::LastSyscallNumber);
+         ++number)
+    {
+        if (Security::DecisionOf(number) == Security::Decision::Gated ||
+            number == static_cast<uint64_t>(Number::WriteCharacter))
+        {
+            continue;
+        }
+        INFO("number " << number);
+        const FeatherOS::Syscall::Result result =
+            FeatherOS::Syscall::Dispatch({number, {1, 2, 3}}, AllHandlers, &output);
+        CHECK(result.value != FeatherOS::User::SyscallErrorNotPermitted);
+    }
+    CHECK(output.rights_calls == 0);
+}
+
+TEST_CASE("syscall T6: a gated call without a handler is refused first, then invalid",
+          "[security][syscall]")
+{
+    namespace Security = FeatherOS::Security;
+    constexpr FeatherOS::Syscall::Handlers rights_only = {.write_character = CaptureCharacter,
+                                                          .rights = ReadRights};
+    uint32_t gated = 0;
+    for (uint64_t number = 0; number <= static_cast<uint64_t>(FeatherOS::User::LastSyscallNumber);
+         ++number)
+    {
+        if (Security::DecisionOf(number) != Security::Decision::Gated)
+        {
+            continue;
+        }
+        ++gated;
+        INFO("number " << number);
+        OutputTarget output;
+        output.rights = 0;
+        const FeatherOS::Syscall::Result refused =
+            FeatherOS::Syscall::Dispatch({number, {1, 2, 3}}, rights_only, &output);
+        CHECK(refused.action == Action::Return);
+        CHECK(refused.value == FeatherOS::User::SyscallErrorNotPermitted);
+        // WriteOnly cannot tell the rights: refused too.
+        CHECK(FeatherOS::Syscall::Dispatch({number, {1, 2, 3}}, WriteOnly, &output).value ==
+              FeatherOS::User::SyscallErrorNotPermitted);
+        output.rights = FeatherOS::User::RightsAll;
+        CHECK(FeatherOS::Syscall::Dispatch({number, {1, 2, 3}}, rights_only, &output).action ==
+              Action::Invalid);
+    }
+    CHECK(gated == 5);
+}
+
+TEST_CASE("syscall T6: every gated number of the table is refused with no rights and reaches its "
+          "handler with all",
+          "[security][syscall]")
+{
+    namespace Security = FeatherOS::Security;
+    for (uint64_t number = 0; number <= static_cast<uint64_t>(FeatherOS::User::LastSyscallNumber);
+         ++number)
+    {
+        if (Security::DecisionOf(number) != Security::Decision::Gated)
+        {
+            continue;
+        }
+        INFO("number " << number);
+        OutputTarget none;
+        none.rights = 0;
+        const FeatherOS::Syscall::Result refused =
+            FeatherOS::Syscall::Dispatch({number, {1, 2, 3}}, AllHandlers, &none);
+        CHECK(refused.value == FeatherOS::User::SyscallErrorNotPermitted);
+        CHECK(none.last_arguments[0] == 0);
+        OutputTarget all;
+        all.rights = FeatherOS::User::RightsAll;
+        const FeatherOS::Syscall::Result reached =
+            FeatherOS::Syscall::Dispatch({number, {1, 2, 3}}, AllHandlers, &all);
+        CHECK(reached.action == Action::Return);
+        CHECK(all.last_arguments[0] == 1);
+    }
+}
+
+TEST_CASE("syscall: Credentials, Restrict, SetUserIds and SetGroupIds pass their arguments",
+          "[security][syscall]")
+{
+    OutputTarget output;
+    REQUIRE(static_cast<uint64_t>(Number::Credentials) == 83);
+    REQUIRE(static_cast<uint64_t>(Number::Restrict) == 84);
+    REQUIRE(static_cast<uint64_t>(Number::SetUserIds) == 85);
+    REQUIRE(static_cast<uint64_t>(Number::SetGroupIds) == 86);
+    REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::Credentials, 0x1230), AllHandlers,
+                                         &output)
+                .action == Action::Return);
+    REQUIRE(output.last_arguments[0] == 0x1230);
+    REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::Restrict, 0x55), AllHandlers, &output)
+                .action == Action::Return);
+    REQUIRE(output.last_arguments[0] == 0x55);
+    for (const Number number : {Number::SetUserIds, Number::SetGroupIds})
+    {
+        output.last_arguments[0] = output.last_arguments[1] = output.last_arguments[2] = 0;
+        const FeatherOS::Syscall::Result result = FeatherOS::Syscall::Dispatch(
+            MakeRequest(number, 7, FeatherOS::User::KeepId, 9), AllHandlers, &output);
+        REQUIRE(result.action == Action::Return);
+        REQUIRE(output.last_arguments[0] == 7);
+        REQUIRE(output.last_arguments[1] == FeatherOS::User::KeepId);
+        REQUIRE(output.last_arguments[2] == 9);
+    }
+    for (const Number number : {Number::Credentials, Number::Restrict, Number::SetUserIds,
+                                Number::SetGroupIds, Number::SpawnWith})
+    {
+        REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(number), WriteOnly, &output).action ==
+                Action::Invalid);
+    }
+    REQUIRE(static_cast<uint64_t>(Number::SpawnWith) == 87);
+    output.last_arguments[0] = output.last_arguments[1] = output.last_arguments[2] = 0;
+    REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::SpawnWith, 0x1000, 0x2000, 0x3000),
+                                         AllHandlers, &output)
+                .action == Action::Return);
+    REQUIRE(output.last_arguments[0] == 0x1000);
+    REQUIRE(output.last_arguments[1] == 0x2000);
+    REQUIRE(output.last_arguments[2] == 0x3000);
+}
+
+TEST_CASE("syscall: Open and MakeDirectory take a mode, ChangeMode, ChangeOwner and SetFileMask exist",
+          "[security][syscall]")
+{
+    OutputTarget output;
+    REQUIRE(static_cast<uint64_t>(Number::ChangeMode) == 88);
+    REQUIRE(static_cast<uint64_t>(Number::ChangeOwner) == 89);
+    REQUIRE(static_cast<uint64_t>(Number::SetFileMask) == 90);
+    REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::Open, 0x5000, 6, 0x101ED), AllHandlers,
+                                         &output)
+                .value == 7);
+    REQUIRE(output.last_arguments[2] == 0x101ED);
+    REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::MakeDirectory, 0x7000, 0x101ED),
+                                         AllHandlers, &output)
+                .action == Action::Return);
+    REQUIRE(output.last_arguments[1] == 0x101ED);
+    REQUIRE(output.last_arguments[2] == 0x7000);
+    for (const Number number : {Number::ChangeMode, Number::ChangeOwner})
+    {
+        output.last_arguments[0] = output.last_arguments[1] = output.last_arguments[2] = 0;
+        REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(number, 0x1000, 0x2000, 1), AllHandlers,
+                                             &output)
+                    .action == Action::Return);
+        REQUIRE(output.last_arguments[0] == 0x1000);
+        REQUIRE(output.last_arguments[1] == 0x2000);
+        REQUIRE(output.last_arguments[2] == 1);
+        REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(number), WriteOnly, &output).action ==
+                Action::Invalid);
+    }
+    REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::SetFileMask, 022), AllHandlers,
+                                         &output)
+                .action == Action::Return);
+    REQUIRE(output.last_arguments[0] == 022);
+    REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::SetFileMask), WriteOnly, &output)
+                .action == Action::Invalid);
+}

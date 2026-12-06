@@ -35,11 +35,11 @@ struct InterruptContext
     uint64_t spsr;
 };
 
-bool WriteSyscallCharacter(void*, char character)
+uint64_t WriteSyscallCharacter(void*, char character)
 {
     const char output[] = {character, '\0'};
     FeatherOS::Serial::Write(output);
-    return true;
+    return 0;
 }
 
 constexpr FeatherOS::Syscall::Handlers SerialSyscallHandlers = {.write_character =

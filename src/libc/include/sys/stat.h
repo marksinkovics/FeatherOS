@@ -39,8 +39,7 @@
 
 // Modes, owners, link counts and times are what the filesystem stores: ext2 has them all, FAT16
 // only 0644 or 0755 (0444 or 0555 read-only) and no times, and the virtual filesystems fixed
-// modes. Owners and permissions are not enforced, since there are no users yet. st_dev is a
-// number per mount.
+// modes. Owners and permissions are not enforced yet. st_dev is a number per mount.
 struct stat
 {
     dev_t st_dev;
@@ -68,8 +67,17 @@ __BEGIN_DECLS
 int stat(const char* path, struct stat* status);
 int lstat(const char* path, struct stat* status);
 int fstat(int descriptor, struct stat* status);
-// The mode is ignored, since there are no permissions yet.
+// The mode is cut to 0777 and by the file mask (umask) on a filesystem that stores modes; FAT16 and
+// the virtual filesystems keep their fixed ones.
 int mkdir(const char* path, mode_t mode);
+// Follows a symbolic link. The permission bits of mode are 07777: the type bits are ignored. EPERM
+// unless the caller is uid 0 or owns the file, and for a set-group-ID bit on a file whose group
+// the caller is not in; EBUSY for a set-ID bit added to a file open for writing; EPERM on FAT16 and
+// the virtual filesystems, EROFS on a read-only one.
+int chmod(const char* path, mode_t mode);
+// Sets the file mask (mask & 0777) that open, creat and mkdir clear from the modes they are given,
+// and returns the previous one. It starts at 022 and a spawned program inherits it.
+mode_t umask(mode_t mask);
 
 __END_DECLS
 

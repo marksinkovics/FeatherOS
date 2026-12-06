@@ -155,8 +155,9 @@ def BuildRootFourK(directory, programs):
             volume,
             names,
             {f"{disks.SAMPLES}/{name}" for name in disks.EXT4_LINKS},
-            lambda name: (0, 0),
+            disks.root_owner_of,
             environment,
+            disks.root_modes(),
         )
         usb_disks.Copy(volume, path, ROOT_4K_START * ROOT_4K_SECTOR_SIZE)
     return path

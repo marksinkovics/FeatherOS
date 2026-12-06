@@ -5,10 +5,12 @@ from smoke.build_tree import ProgramBuilt
 from smoke.cases import storage
 from smoke.cases.base import SHELL_TIMEOUT_SECONDS, Case
 from smoke.cases.shell import (
+    accounts,
     calculator,
     cppbench,
     dmesg,
     editing,
+    elevate,
     ext2,
     ext4,
     files,
@@ -20,6 +22,7 @@ from smoke.cases.shell import (
     limits,
     links,
     mounts,
+    permissions,
     ping,
     pipes,
     programs,
@@ -57,6 +60,9 @@ PARTS = (
     ext4.PART,
     root_programs.PART,
     links.PART,
+    permissions.PART,
+    accounts.PART,
+    elevate.PART,
     trash.PART,
     ping.PART,
     text_tools.PART,

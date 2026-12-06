@@ -72,6 +72,11 @@ int link(const char* from, const char* to);
 ssize_t readlinkat(int directory, const char* path, char* buffer, size_t size);
 int symlinkat(const char* target, int directory, const char* path);
 int linkat(int from_directory, const char* from, int to_directory, const char* to, int flags);
+// An id of (uid_t)-1 or (gid_t)-1 keeps that half. chown follows a symbolic link, lchown changes
+// the link itself. EPERM unless the caller is uid 0, or owns the file and keeps its owner and
+// names a group it is in; a change of owner clears the set-id bits.
+int chown(const char* path, uid_t user, gid_t group);
+int lchown(const char* path, uid_t user, gid_t group);
 int chdir(const char* path);
 char* getcwd(char* buffer, size_t size);
 int access(const char* path, int mode);
@@ -97,6 +102,41 @@ int tcsetpgrp(int descriptor, pid_t group);
 pid_t setsid(void);
 // Fails with ESRCH for a process that does not exist.
 pid_t getsid(pid_t pid);
+
+// The real and the effective ids, as the kernel keeps them per process (docs/design/security.md).
+// Every process starts with the ids of its parent, init with 0, until a program with the Identity
+// right changes them.
+uid_t getuid(void);
+uid_t geteuid(void);
+gid_t getgid(void);
+gid_t getegid(void);
+// The supplementary groups only, at most four. size 0 returns their number and stores nothing;
+// EINVAL when size is smaller than the number.
+int getgroups(int size, gid_t* list);
+// The saved ids too.
+int getresuid(uid_t* real, uid_t* effective, uid_t* saved);
+int getresgid(gid_t* real, gid_t* effective, gid_t* saved);
+// "root" for a process whose real uid is 0, else NULL with ENXIO: there are no accounts to name
+// anyone else yet.
+char* getlogin(void);
+// POSIX's setuid: with effective uid 0 and the Identity right all three ids become uid, else only
+// the effective one changes, and only to the real or the saved one; EPERM otherwise. The kernel
+// decides in one step, so a thread that changes the ids meanwhile cannot make it set more. A uid
+// of (uid_t)-1 is EINVAL. setgid is the same for the groups.
+int setuid(uid_t uid);
+int setgid(gid_t gid);
+// Only the effective id, to the real, the effective or the saved one (any with uid 0 and Identity).
+int seteuid(uid_t uid);
+int setegid(gid_t gid);
+// The kernel's own call: each id may be (uid_t)-1 to keep it; the rule of the kernel's SetUserIds
+// (a rearrangement of the process's own ids, or any with uid 0 and Identity). setreuid, setregid,
+// setgroups and initgroups are not provided: a spawner sets groups with
+// posix_spawnattr_setcredentials_np.
+int setresuid(uid_t real, uid_t effective, uid_t saved);
+int setresgid(gid_t real, gid_t effective, gid_t saved);
+// Nonzero for a process started through a set-id program, and for what it started with a plain
+// spawn: it may hold more than its caller's authority.
+int issetugid(void);
 __attribute__((__noreturn__)) void _exit(int status);
 // Waits for a signal; returns -1 with EINTR once its handler has run.
 int pause(void);

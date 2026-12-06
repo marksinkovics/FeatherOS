@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "kernel/files_caller.h"
 #include "kernel/files.h"
 #include "kernel/filesystem/tmpfs.h"
 #include "kernel/filesystem/vfs.h"
@@ -7,6 +8,8 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+using FeatherOS::Testing::Root;
 
 namespace
 {
@@ -18,10 +21,33 @@ using FeatherOS::VFS::WalkResult;
 // As the kernel does at boot.
 [[maybe_unused]] const bool built_in_mounted = FeatherOS::VFS::MountBuiltIn();
 
+class PassingGate final : public FeatherOS::VFS::WalkGate
+{
+public:
+    WalkResult Leaving(const char* directory) override
+    {
+        if (FeatherOS::VFS::IsDirectory(directory))
+        {
+            return WalkResult::Done;
+        }
+        FeatherOS::VFS::FileInfo info;
+        return FeatherOS::VFS::Stat(directory, &info) ? WalkResult::NotDirectory
+                                                      : WalkResult::NotFound;
+    }
+
+    WalkResult ReadLink(const char* link, char* target, uint32_t capacity,
+                        uint32_t* length) override
+    {
+        return FeatherOS::VFS::ReadLink(link, target, capacity, length) ? WalkResult::Done
+                                                                        : WalkResult::NotFound;
+    }
+};
+
 WalkResult Walk(const std::string& path, Follow follow, std::string* resolved = nullptr)
 {
     const auto walk = std::make_unique<FeatherOS::VFS::PathWalk>();
-    const WalkResult result = FeatherOS::VFS::ResolvePath(path.c_str(), follow, walk.get());
+    PassingGate gate;
+    const WalkResult result = FeatherOS::VFS::ResolvePath(path.c_str(), follow, walk.get(), gate);
     if (resolved != nullptr)
     {
         *resolved = walk->path;
@@ -40,7 +66,7 @@ void WriteFile(const char* path, const std::string& contents)
 {
     FeatherOS::Files::Table table{};
     const uint64_t descriptor =
-        FeatherOS::Files::Open(&table, path, User::OpenWrite | User::OpenCreate);
+        FeatherOS::Files::Open(&table, path, User::OpenWrite | User::OpenCreate, Root());
     REQUIRE_FALSE(User::IsSyscallError(descriptor));
     REQUIRE(FeatherOS::Files::Write(&table, descriptor, contents.data(), contents.size()) ==
             contents.size());
@@ -50,7 +76,7 @@ void WriteFile(const char* path, const std::string& contents)
 std::string ReadFile(const char* path)
 {
     FeatherOS::Files::Table table{};
-    const uint64_t descriptor = FeatherOS::Files::Open(&table, path, User::OpenRead);
+    const uint64_t descriptor = FeatherOS::Files::Open(&table, path, User::OpenRead, Root());
     REQUIRE_FALSE(User::IsSyscallError(descriptor));
     std::string contents;
     char buffer[64];
@@ -71,7 +97,7 @@ std::string ReadFile(const char* path)
 uint64_t OpenResult(const char* path, uint64_t flags)
 {
     FeatherOS::Files::Table table{};
-    const uint64_t result = FeatherOS::Files::Open(&table, path, flags);
+    const uint64_t result = FeatherOS::Files::Open(&table, path, flags, Root());
     FeatherOS::Files::CloseAll(&table);
     return result;
 }
@@ -79,33 +105,33 @@ uint64_t OpenResult(const char* path, uint64_t flags)
 std::string ReadLink(const char* path)
 {
     char target[User::MaximumPathLength];
-    const uint64_t length = FeatherOS::Files::ReadLink(path, target, sizeof(target));
+    const uint64_t length = FeatherOS::Files::ReadLink(path, target, sizeof(target), Root());
     REQUIRE_FALSE(User::IsSyscallError(length));
     return {target, length};
 }
 
 void Link(const char* target, const char* path)
 {
-    REQUIRE(FeatherOS::Files::SymbolicLink(target, path) == 0);
+    REQUIRE(FeatherOS::Files::SymbolicLink(target, path, Root()) == 0);
 }
 
 // /tmp/dir/file.txt, and /tmp/a/b/f.txt with /tmp/other beside it.
 void MakeTree()
 {
     FeatherOS::Tmpfs::Reset();
-    REQUIRE(FeatherOS::Files::MakeDirectory("/tmp/dir") == 0);
+    REQUIRE(FeatherOS::Files::MakeDirectory("/tmp/dir", Root()) == 0);
     WriteFile("/tmp/dir/file.txt", "contents");
-    REQUIRE(FeatherOS::Files::MakeDirectory("/tmp/a") == 0);
-    REQUIRE(FeatherOS::Files::MakeDirectory("/tmp/a/b") == 0);
+    REQUIRE(FeatherOS::Files::MakeDirectory("/tmp/a", Root()) == 0);
+    REQUIRE(FeatherOS::Files::MakeDirectory("/tmp/a/b", Root()) == 0);
     WriteFile("/tmp/a/b/f.txt", "deep");
-    REQUIRE(FeatherOS::Files::MakeDirectory("/tmp/other") == 0);
+    REQUIRE(FeatherOS::Files::MakeDirectory("/tmp/other", Root()) == 0);
 }
 
 std::vector<std::string> List(const char* path)
 {
     std::vector<std::string> names;
     User::DirectoryEntry entry{};
-    for (uint64_t index = 0; FeatherOS::Files::ReadDirectory(path, index, &entry) == 0; ++index)
+    for (uint64_t index = 0; FeatherOS::Files::ReadDirectory(path, index, &entry, Root()) == 0; ++index)
     {
         const bool link = entry.type == User::ModeSymbolicLink >> User::EntryTypeShift;
         names.push_back(std::string(entry.name) + (link ? "@" : ""));
@@ -137,7 +163,7 @@ TEST_CASE("symbolic links resolve absolute and relative targets, and chains of t
                                                      "relative@", "chain1@", "chain2@"});
     // Programs run through links too.
     FeatherOS::Files::ProgramFile program;
-    REQUIRE(program.Open("/tmp/chain2") == 0);
+    REQUIRE(program.Open("/tmp/chain2", Root()) == 0);
     REQUIRE(program.Size() == 8);
 }
 
@@ -183,8 +209,8 @@ TEST_CASE("links cross mounts into /tmp and out of it")
     REQUIRE(Resolve("/tmp/etc-link/../tmp/dir") == "/tmp/dir");
     REQUIRE(Resolve("/tmp/etc-link/into-tmp/../a/b") == "/tmp/a/b");
     REQUIRE(Resolve("/tmp/proc-link/meminfo") == "/proc/meminfo");
-    REQUIRE(FeatherOS::Files::Remove("/etc/into-tmp") == 0);
-    REQUIRE(FeatherOS::Files::Remove("/etc/settings.conf") == 0);
+    REQUIRE(FeatherOS::Files::Remove("/etc/into-tmp", Root()) == 0);
+    REQUIRE(FeatherOS::Files::Remove("/etc/settings.conf", Root()) == 0);
 }
 
 TEST_CASE("loops fail with ELOOP after 40 links, and a chain of 40 still resolves")
@@ -200,10 +226,10 @@ TEST_CASE("loops fail with ELOOP after 40 links, and a chain of 40 still resolve
     REQUIRE(Walk("/tmp/growing", Follow::All) == WalkResult::Loop);
     REQUIRE(OpenResult("/tmp/loop-a", User::OpenRead) == User::SyscallErrorLoop);
     User::FileStatus status{};
-    REQUIRE(FeatherOS::Files::Stat("/tmp/loop-a", &status) == User::SyscallErrorLoop);
-    REQUIRE(FeatherOS::Files::LinkStat("/tmp/loop-a", &status) == 0);
+    REQUIRE(FeatherOS::Files::Stat("/tmp/loop-a", &status, Root()) == User::SyscallErrorLoop);
+    REQUIRE(FeatherOS::Files::LinkStat("/tmp/loop-a", &status, Root()) == 0);
     REQUIRE(status.type == User::FileType::SymbolicLink);
-    REQUIRE(FeatherOS::Files::Remove("/tmp/loop-a") == 0);
+    REQUIRE(FeatherOS::Files::Remove("/tmp/loop-a", Root()) == 0);
 
     // link-k resolves through k + 1 links.
     Link("/tmp/dir/file.txt", "/tmp/link-0");
@@ -225,18 +251,18 @@ TEST_CASE("a dangling link opens nothing but describes itself, and O_CREAT makes
 
     REQUIRE(OpenResult("/tmp/dangling", User::OpenRead) == User::SyscallErrorNotFound);
     User::FileStatus status{};
-    REQUIRE(FeatherOS::Files::Stat("/tmp/dangling", &status) == User::SyscallErrorNotFound);
-    REQUIRE(FeatherOS::Files::LinkStat("/tmp/dangling", &status) == 0);
+    REQUIRE(FeatherOS::Files::Stat("/tmp/dangling", &status, Root()) == User::SyscallErrorNotFound);
+    REQUIRE(FeatherOS::Files::LinkStat("/tmp/dangling", &status, Root()) == 0);
     REQUIRE(status.mode == (User::ModeSymbolicLink | 0777));
     REQUIRE(status.size == 12);
     REQUIRE(ReadLink("/tmp/dangling") == "/tmp/nowhere");
     char resolved[User::MaximumPathLength];
-    REQUIRE(FeatherOS::Files::ResolvePath("/tmp/dangling", resolved, sizeof(resolved)) ==
+    REQUIRE(FeatherOS::Files::ResolvePath("/tmp/dangling", resolved, sizeof(resolved), Root()) ==
             User::SyscallErrorNotFound);
 
     WriteFile("/tmp/dangling", "made through the link");
     REQUIRE(ReadFile("/tmp/nowhere") == "made through the link");
-    REQUIRE(FeatherOS::Files::Stat("/tmp/dangling", &status) == 0);
+    REQUIRE(FeatherOS::Files::Stat("/tmp/dangling", &status, Root()) == 0);
     REQUIRE(status.type == User::FileType::Regular);
 }
 
@@ -267,9 +293,9 @@ TEST_CASE("lstat describes a link, stat what it names")
     User::FileStatus file{};
     User::FileStatus followed{};
     User::FileStatus link{};
-    REQUIRE(FeatherOS::Files::Stat("/tmp/dir/file.txt", &file) == 0);
-    REQUIRE(FeatherOS::Files::Stat("/tmp/absolute", &followed) == 0);
-    REQUIRE(FeatherOS::Files::LinkStat("/tmp/absolute", &link) == 0);
+    REQUIRE(FeatherOS::Files::Stat("/tmp/dir/file.txt", &file, Root()) == 0);
+    REQUIRE(FeatherOS::Files::Stat("/tmp/absolute", &followed, Root()) == 0);
+    REQUIRE(FeatherOS::Files::LinkStat("/tmp/absolute", &link, Root()) == 0);
     REQUIRE(followed.node == file.node);
     REQUIRE(followed.type == User::FileType::Regular);
     REQUIRE(followed.size == 8);
@@ -279,12 +305,12 @@ TEST_CASE("lstat describes a link, stat what it names")
     REQUIRE(link.type == User::FileType::SymbolicLink);
     REQUIRE(link.size == sizeof("/tmp/dir/file.txt") - 1);
     REQUIRE_FALSE(link.read_only);
-    REQUIRE(FeatherOS::Files::Stat("/tmp/to-a", &followed) == 0);
+    REQUIRE(FeatherOS::Files::Stat("/tmp/to-a", &followed, Root()) == 0);
     REQUIRE(followed.type == User::FileType::Directory);
-    REQUIRE(FeatherOS::Files::LinkStat("/tmp/to-a", &link) == 0);
+    REQUIRE(FeatherOS::Files::LinkStat("/tmp/to-a", &link, Root()) == 0);
     REQUIRE(link.type == User::FileType::SymbolicLink);
     // A link in the middle is followed by both.
-    REQUIRE(FeatherOS::Files::LinkStat("/tmp/to-a/b/f.txt", &link) == 0);
+    REQUIRE(FeatherOS::Files::LinkStat("/tmp/to-a/b/f.txt", &link, Root()) == 0);
     REQUIRE(link.type == User::FileType::Regular);
 }
 
@@ -301,7 +327,7 @@ TEST_CASE("a path that passes PATH_MAX once a link is expanded fails with ENAMET
     REQUIRE(path.size() < User::MaximumPathLength);
     REQUIRE(Walk(path, Follow::All) == WalkResult::NameTooLong);
     User::FileStatus status{};
-    REQUIRE(FeatherOS::Files::Stat(path.c_str(), &status) == User::SyscallErrorNameTooLong);
+    REQUIRE(FeatherOS::Files::Stat(path.c_str(), &status, Root()) == User::SyscallErrorNameTooLong);
     REQUIRE(OpenResult(path.c_str(), User::OpenWrite | User::OpenCreate) ==
             User::SyscallErrorNameTooLong);
     // A shorter tail still fits.
@@ -326,16 +352,16 @@ TEST_CASE("chdir through a link keeps the physical path")
     Link("/tmp/nowhere", "/tmp/dangling");
 
     char working_directory[User::MaximumPathLength] = "/";
-    REQUIRE(FeatherOS::Files::ChangeDirectory("/tmp/other/to-b", working_directory) == 0);
+    REQUIRE(FeatherOS::Files::ChangeDirectory("/tmp/other/to-b", working_directory, Root()) == 0);
     REQUIRE(std::string(working_directory) == "/tmp/a/b");
-    REQUIRE(FeatherOS::Files::ChangeDirectory("/tmp/other/to-b/..", working_directory) == 0);
+    REQUIRE(FeatherOS::Files::ChangeDirectory("/tmp/other/to-b/..", working_directory, Root()) == 0);
     REQUIRE(std::string(working_directory) == "/tmp/a");
-    REQUIRE(FeatherOS::Files::ChangeDirectory("/tmp/absolute", working_directory) ==
+    REQUIRE(FeatherOS::Files::ChangeDirectory("/tmp/absolute", working_directory, Root()) ==
             User::SyscallErrorNotDirectory);
-    REQUIRE(FeatherOS::Files::ChangeDirectory("/tmp/dangling", working_directory) ==
+    REQUIRE(FeatherOS::Files::ChangeDirectory("/tmp/dangling", working_directory, Root()) ==
             User::SyscallErrorNotFound);
     REQUIRE(std::string(working_directory) == "/tmp/a");
-    REQUIRE(FeatherOS::Files::CheckDirectory("/tmp/other/to-b") == 0);
+    REQUIRE(FeatherOS::Files::CheckDirectory("/tmp/other/to-b", Root()) == 0);
 }
 
 TEST_CASE("rm, rename, rmdir and mkdir act on a link itself")
@@ -346,28 +372,28 @@ TEST_CASE("rm, rename, rmdir and mkdir act on a link itself")
     Link("/tmp/a/b", "/tmp/to-b");
     Link("/tmp/nowhere", "/tmp/dangling");
 
-    REQUIRE(FeatherOS::Files::Remove("/tmp/relative") == 0);
+    REQUIRE(FeatherOS::Files::Remove("/tmp/relative", Root()) == 0);
     REQUIRE(ReadFile("/tmp/dir/file.txt") == "contents");
     User::FileStatus status{};
-    REQUIRE(FeatherOS::Files::LinkStat("/tmp/relative", &status) == User::SyscallErrorNotFound);
-    REQUIRE(FeatherOS::Files::RemoveDirectory("/tmp/to-b") == User::SyscallErrorNotDirectory);
-    REQUIRE(FeatherOS::Files::Remove("/tmp/to-b") == 0);
-    REQUIRE(FeatherOS::Files::CheckDirectory("/tmp/a/b") == 0);
-    REQUIRE(FeatherOS::Files::MakeDirectory("/tmp/dangling") == User::SyscallErrorExists);
-    REQUIRE(FeatherOS::Files::CheckDirectory("/tmp/nowhere") == User::SyscallErrorNotFound);
+    REQUIRE(FeatherOS::Files::LinkStat("/tmp/relative", &status, Root()) == User::SyscallErrorNotFound);
+    REQUIRE(FeatherOS::Files::RemoveDirectory("/tmp/to-b", Root()) == User::SyscallErrorNotDirectory);
+    REQUIRE(FeatherOS::Files::Remove("/tmp/to-b", Root()) == 0);
+    REQUIRE(FeatherOS::Files::CheckDirectory("/tmp/a/b", Root()) == 0);
+    REQUIRE(FeatherOS::Files::MakeDirectory("/tmp/dangling", Root()) == User::SyscallErrorExists);
+    REQUIRE(FeatherOS::Files::CheckDirectory("/tmp/nowhere", Root()) == User::SyscallErrorNotFound);
 
-    REQUIRE(FeatherOS::Files::Rename("/tmp/absolute", "/tmp/renamed") == 0);
+    REQUIRE(FeatherOS::Files::Rename("/tmp/absolute", "/tmp/renamed", Root()) == 0);
     REQUIRE(Resolve("/tmp/renamed") == "/tmp/dir/file.txt");
-    REQUIRE(FeatherOS::Files::LinkStat("/tmp/absolute", &status) == User::SyscallErrorNotFound);
+    REQUIRE(FeatherOS::Files::LinkStat("/tmp/absolute", &status, Root()) == User::SyscallErrorNotFound);
     // Renaming over a link replaces the link, not what it names.
     WriteFile("/tmp/new.txt", "new");
-    REQUIRE(FeatherOS::Files::Rename("/tmp/new.txt", "/tmp/renamed") == 0);
-    REQUIRE(FeatherOS::Files::LinkStat("/tmp/renamed", &status) == 0);
+    REQUIRE(FeatherOS::Files::Rename("/tmp/new.txt", "/tmp/renamed", Root()) == 0);
+    REQUIRE(FeatherOS::Files::LinkStat("/tmp/renamed", &status, Root()) == 0);
     REQUIRE(status.type == User::FileType::Regular);
     REQUIRE(ReadFile("/tmp/dir/file.txt") == "contents");
-    REQUIRE(FeatherOS::Files::Rename("/tmp/dangling", "/tmp/dir/moved") == 0);
+    REQUIRE(FeatherOS::Files::Rename("/tmp/dangling", "/tmp/dir/moved", Root()) == 0);
     REQUIRE(ReadLink("/tmp/dir/moved") == "/tmp/nowhere");
-    REQUIRE(FeatherOS::Files::Rename("/tmp/a", "/tmp/dir/moved") == User::SyscallErrorNotDirectory);
+    REQUIRE(FeatherOS::Files::Rename("/tmp/a", "/tmp/dir/moved", Root()) == User::SyscallErrorNotDirectory);
 }
 
 TEST_CASE("symlink, link and readlink fail as Linux's do")
@@ -375,35 +401,35 @@ TEST_CASE("symlink, link and readlink fail as Linux's do")
     MakeTree();
     Link("/tmp/dir/file.txt", "/tmp/absolute");
 
-    REQUIRE(FeatherOS::Files::SymbolicLink("x", "/tmp/dir/file.txt") == User::SyscallErrorExists);
-    REQUIRE(FeatherOS::Files::SymbolicLink("x", "/tmp/absolute") == User::SyscallErrorExists);
-    REQUIRE(FeatherOS::Files::SymbolicLink("x", "/tmp/missing/link") ==
+    REQUIRE(FeatherOS::Files::SymbolicLink("x", "/tmp/dir/file.txt", Root()) == User::SyscallErrorExists);
+    REQUIRE(FeatherOS::Files::SymbolicLink("x", "/tmp/absolute", Root()) == User::SyscallErrorExists);
+    REQUIRE(FeatherOS::Files::SymbolicLink("x", "/tmp/missing/link", Root()) ==
             User::SyscallErrorNotFound);
-    REQUIRE(FeatherOS::Files::SymbolicLink("", "/tmp/empty") == User::SyscallErrorNotFound);
-    REQUIRE(FeatherOS::Files::SymbolicLink("x", "/system/link") == User::SyscallErrorReadOnly);
-    REQUIRE(FeatherOS::Files::SymbolicLink("x", "/proc/link") == User::SyscallErrorReadOnly);
-    REQUIRE(FeatherOS::Files::SymbolicLink("x", "/dev/link") == User::SyscallErrorReadOnly);
+    REQUIRE(FeatherOS::Files::SymbolicLink("", "/tmp/empty", Root()) == User::SyscallErrorNotFound);
+    REQUIRE(FeatherOS::Files::SymbolicLink("x", "/system/link", Root()) == User::SyscallErrorReadOnly);
+    REQUIRE(FeatherOS::Files::SymbolicLink("x", "/proc/link", Root()) == User::SyscallErrorReadOnly);
+    REQUIRE(FeatherOS::Files::SymbolicLink("x", "/dev/link", Root()) == User::SyscallErrorReadOnly);
 
     char target[4];
-    REQUIRE(FeatherOS::Files::ReadLink("/tmp/absolute", target, sizeof(target)) == 4);
+    REQUIRE(FeatherOS::Files::ReadLink("/tmp/absolute", target, sizeof(target), Root()) == 4);
     REQUIRE(std::string(target, 4) == "/tmp");
-    REQUIRE(FeatherOS::Files::ReadLink("/tmp/absolute", target, 0) ==
+    REQUIRE(FeatherOS::Files::ReadLink("/tmp/absolute", target, 0, Root()) ==
             User::SyscallErrorInvalidArgument);
-    REQUIRE(FeatherOS::Files::ReadLink("/tmp/dir/file.txt", target, sizeof(target)) ==
+    REQUIRE(FeatherOS::Files::ReadLink("/tmp/dir/file.txt", target, sizeof(target), Root()) ==
             User::SyscallErrorInvalidArgument);
-    REQUIRE(FeatherOS::Files::ReadLink("/tmp/none", target, sizeof(target)) ==
+    REQUIRE(FeatherOS::Files::ReadLink("/tmp/none", target, sizeof(target), Root()) ==
             User::SyscallErrorNotFound);
 
     // tmpfs holds no hard links: a node keeps its own name.
-    REQUIRE(FeatherOS::Files::Link("/tmp/dir/file.txt", "/tmp/hard") ==
+    REQUIRE(FeatherOS::Files::Link("/tmp/dir/file.txt", "/tmp/hard", Root()) ==
             User::SyscallErrorNotPermitted);
-    REQUIRE(FeatherOS::Files::Link("/tmp/dir/file.txt", "/etc/hard") ==
+    REQUIRE(FeatherOS::Files::Link("/tmp/dir/file.txt", "/etc/hard", Root()) ==
             User::SyscallErrorCrossDevice);
-    REQUIRE(FeatherOS::Files::Link("/tmp/dir", "/tmp/dir2") == User::SyscallErrorNotPermitted);
-    REQUIRE(FeatherOS::Files::Link("/tmp/none", "/tmp/x") == User::SyscallErrorNotFound);
-    REQUIRE(FeatherOS::Files::Link("/tmp/dir/file.txt", "/tmp/absolute") ==
+    REQUIRE(FeatherOS::Files::Link("/tmp/dir", "/tmp/dir2", Root()) == User::SyscallErrorNotPermitted);
+    REQUIRE(FeatherOS::Files::Link("/tmp/none", "/tmp/x", Root()) == User::SyscallErrorNotFound);
+    REQUIRE(FeatherOS::Files::Link("/tmp/dir/file.txt", "/tmp/absolute", Root()) ==
             User::SyscallErrorExists);
-    REQUIRE(FeatherOS::Files::Link("/tmp/dir/file.txt", "/tmp/missing/x") ==
+    REQUIRE(FeatherOS::Files::Link("/tmp/dir/file.txt", "/tmp/missing/x", Root()) ==
             User::SyscallErrorNotFound);
 }
 
@@ -414,13 +440,13 @@ TEST_CASE("realpath's walk resolves links, dots and repeated slashes of an exist
 
     char resolved[User::MaximumPathLength];
     REQUIRE(FeatherOS::Files::ResolvePath("/tmp/other//to-b/../b/./f.txt", resolved,
-                                          sizeof(resolved)) == sizeof("/tmp/a/b/f.txt") - 1);
+                                          sizeof(resolved), Root()) == sizeof("/tmp/a/b/f.txt") - 1);
     REQUIRE(std::string(resolved) == "/tmp/a/b/f.txt");
-    REQUIRE(FeatherOS::Files::ResolvePath("/tmp/other/to-b", resolved, sizeof(resolved)) == 8);
-    REQUIRE(FeatherOS::Files::ResolvePath("/", resolved, sizeof(resolved)) == 1);
+    REQUIRE(FeatherOS::Files::ResolvePath("/tmp/other/to-b", resolved, sizeof(resolved), Root()) == 8);
+    REQUIRE(FeatherOS::Files::ResolvePath("/", resolved, sizeof(resolved), Root()) == 1);
     REQUIRE(std::string(resolved) == "/");
-    REQUIRE(FeatherOS::Files::ResolvePath("/tmp/other/to-b/none", resolved, sizeof(resolved)) ==
+    REQUIRE(FeatherOS::Files::ResolvePath("/tmp/other/to-b/none", resolved, sizeof(resolved), Root()) ==
             User::SyscallErrorNotFound);
-    REQUIRE(FeatherOS::Files::ResolvePath("/tmp/other/to-b", resolved, 8) ==
+    REQUIRE(FeatherOS::Files::ResolvePath("/tmp/other/to-b", resolved, 8, Root()) ==
             User::SyscallErrorRange);
 }

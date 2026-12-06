@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include "kernel/files_caller.h"
 #include "kernel/files.h"
 #include "kernel/filesystem/core_driver.h"
 #include "kernel/filesystem/drivers.h"
@@ -25,6 +26,8 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+using FeatherOS::Testing::Root;
 
 // Volumes of USB disks (sda, sdb, ...) beside the boot disk's, opened by the storage worker and
 // killed when their disk goes. The tests run the worker's jobs by hand.
@@ -545,7 +548,7 @@ TEST_CASE("a dead volume fails every operation before the device, shows ro, and 
         REQUIRE(volume.LastError() == User::SyscallErrorInputOutput);
         REQUIRE_FALSE(volume.Sync());
         REQUIRE(volume.LastError() == User::SyscallErrorInputOutput);
-        REQUIRE_FALSE(volume.Create("NEW.TXT", &node, &size));
+        REQUIRE_FALSE(volume.Create("NEW.TXT", FeatherOS::Filesystem::KernelFile, &node, &size));
         REQUIRE(volume.LastError() == User::SyscallErrorInputOutput);
     }
     char buffer[8];
@@ -583,12 +586,12 @@ TEST_CASE("USB T28 a dead volume answers EIO to the system calls that would say 
     REQUIRE(Mount("fat16", rig.Source(1).c_str(), "/usb1") == VFS::MountResult::Done);
     REQUIRE_FALSE(VFS::IsDead("/usb1/BLOCK.TXT"));
     FeatherOS::Files::Table table{};
-    const uint64_t descriptor = FeatherOS::Files::Open(&table, "/usb1/BLOCK.TXT", User::OpenRead);
+    const uint64_t descriptor = FeatherOS::Files::Open(&table, "/usb1/BLOCK.TXT", User::OpenRead, Root());
     REQUIRE_FALSE(User::IsSyscallError(descriptor));
     const uint64_t written =
-        FeatherOS::Files::Open(&table, "/usb1/OPEN.TXT", User::OpenWrite | User::OpenCreate);
+        FeatherOS::Files::Open(&table, "/usb1/OPEN.TXT", User::OpenWrite | User::OpenCreate, Root());
     REQUIRE_FALSE(User::IsSyscallError(written));
-    REQUIRE(FeatherOS::Files::Open(&table, "/usb1/MISSING.TXT", User::OpenRead) ==
+    REQUIRE(FeatherOS::Files::Open(&table, "/usb1/MISSING.TXT", User::OpenRead, Root()) ==
             User::SyscallErrorNotFound);
 
     rig.Unplug();
@@ -599,16 +602,16 @@ TEST_CASE("USB T28 a dead volume answers EIO to the system calls that would say 
     REQUIRE(User::IsSyscallError(FeatherOS::Files::Read(&table, descriptor, buffer, sizeof(buffer))));
     REQUIRE(FeatherOS::Files::Write(&table, written, buffer, sizeof(buffer)) ==
             User::SyscallErrorInputOutput);
-    REQUIRE(FeatherOS::Files::MakeDirectory("/usb1/DIR") == User::SyscallErrorInputOutput);
-    REQUIRE(FeatherOS::Files::Open(&table, "/usb1/BLOCK.TXT", User::OpenRead) ==
+    REQUIRE(FeatherOS::Files::MakeDirectory("/usb1/DIR", Root()) == User::SyscallErrorInputOutput);
+    REQUIRE(FeatherOS::Files::Open(&table, "/usb1/BLOCK.TXT", User::OpenRead, Root()) ==
             User::SyscallErrorInputOutput);
-    REQUIRE(FeatherOS::Files::Open(&table, "/usb1/NEW.TXT", User::OpenWrite | User::OpenCreate) ==
+    REQUIRE(FeatherOS::Files::Open(&table, "/usb1/NEW.TXT", User::OpenWrite | User::OpenCreate, Root()) ==
             User::SyscallErrorInputOutput);
     User::FileStatus status = {};
-    REQUIRE(FeatherOS::Files::Stat("/usb1/BLOCK.TXT", &status) == User::SyscallErrorInputOutput);
+    REQUIRE(FeatherOS::Files::Stat("/usb1/BLOCK.TXT", &status, Root()) == User::SyscallErrorInputOutput);
     User::DirectoryEntry entry = {};
-    REQUIRE(FeatherOS::Files::ReadDirectory("/usb1", 0, &entry) == User::SyscallErrorInputOutput);
-    REQUIRE(FeatherOS::Files::Remove("/usb1/BLOCK.TXT") == User::SyscallErrorInputOutput);
+    REQUIRE(FeatherOS::Files::ReadDirectory("/usb1", 0, &entry, Root()) == User::SyscallErrorInputOutput);
+    REQUIRE(FeatherOS::Files::Remove("/usb1/BLOCK.TXT", Root()) == User::SyscallErrorInputOutput);
     FeatherOS::Files::CloseAll(&table);
     REQUIRE(VFS::Unmount("/usb1") == VFS::MountResult::Done);
     REQUIRE(rig.driver.Calls() == calls);

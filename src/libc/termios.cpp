@@ -119,3 +119,24 @@ int tcsetwinsize(int descriptor, const struct winsize* size)
     return Check<int>(FeatherOS::User::TerminalControl(
         static_cast<uint64_t>(descriptor), FeatherOS::User::TerminalControlSetSize, packed));
 }
+
+int tcflush(int descriptor, int queue)
+{
+    if (descriptor < 0)
+    {
+        errno = EBADF;
+        return -1;
+    }
+    if (queue != TCIFLUSH && queue != TCOFLUSH && queue != TCIOFLUSH)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    if (queue == TCOFLUSH)
+    {
+        struct termios unused;
+        return tcgetattr(descriptor, &unused);
+    }
+    return Check<int>(FeatherOS::User::TerminalControl(static_cast<uint64_t>(descriptor),
+                                                       FeatherOS::User::TerminalControlFlush, 0));
+}

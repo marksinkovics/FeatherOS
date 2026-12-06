@@ -46,9 +46,14 @@ struct sockaddr_storage
 // getsockopt only: the error a non-blocking connect ended with, or a connected UDP socket's from
 // an ICMP message, which reading clears; 0 for none.
 #define SO_ERROR 4
-// getsockopt only, on local sockets: struct ucred with the peer's process ID; the user and group
-// IDs are 0, as there are no users.
+// getsockopt only, on local sockets: struct ucred with the process ID of whoever made the peer, and
+// the effective user and group they had when they called connect, listen or socketpair. A
+// socketpair end reports 0xFFFFFFFF for both: the pair says nothing about who holds the other end.
+// A setuid program looks like its file's owner here; only feather_peer tells (its SETID flag).
 #define SO_PEERCRED 17
+// getsockopt only, on local sockets: the same as a struct feather_peer_credentials (see
+// <featheros/security.h>), which feather_peer reads.
+#define SO_PEERCRED_FEATHER 0x10011
 #define SO_RCVTIMEO 20
 
 #define SOMAXCONN 16

@@ -14,6 +14,7 @@ set(FEATHEROS_PROGRAMS
     umount:umount ln:ln readlink:readlink sync:sync fbtest:fbtest fbdemo:fbdemo fbbench:fbbench fontview:fontview
     uicard:uicard lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
     compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements
+    chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest sudo:sudo su:su
     trash:trash desktop:desktop_main launch:launch deskshell:shell_main
 )
 # Programs that define _start themselves instead of linking the C library's, which calls main.
@@ -64,6 +65,23 @@ set(USER_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/linker_${ARCH}.ld)
 
 # Helpers the programs share; each program links only the parts it uses.
 add_library(featheros_user_support STATIC
+    account_names.cpp
+    auth/account_files.cpp
+    auth/attempts.cpp
+    auth/elevate.cpp
+    auth/first_accounts.cpp
+    auth/held_file.cpp
+    auth/job.cpp
+    auth/login.cpp
+    auth/migration.cpp
+    auth/migration_files.cpp
+    auth/new_user.cpp
+    auth/run_as.cpp
+    auth/sha256.cpp
+    auth/shadow.cpp
+    auth/shadow_file.cpp
+    auth/terminal_prompt.cpp
+    auth/ticket.cpp
     calculator.cpp
     command_line.cpp
     desktop/client/connection.cpp
@@ -147,6 +165,7 @@ add_library(featheros_user_support STATIC
     dhcp_lease.cpp
     dhcp_message.cpp
     file_copy.cpp
+    file_mode.cpp
     graphics/canvas.cpp
     graphics/corner_mask.cpp
     graphics/dirty_region.cpp
@@ -170,6 +189,7 @@ add_library(featheros_user_support STATIC
     proc_values.cpp
     process_table.cpp
     raw_terminal.cpp
+    security_names.cpp
     tcp_client.cpp
     wintest_hostile.cpp
     wintest_layer.cpp

@@ -1,3 +1,4 @@
+#include "libc/file_mode.h"
 #include "libc/syscall_result.h"
 #include "user/syscall.h"
 
@@ -61,4 +62,16 @@ int fstat(int descriptor, struct stat* status)
     FeatherOS::User::FileStatus file_status = {};
     return Convert(FeatherOS::User::StatDescriptor(static_cast<uint64_t>(descriptor), &file_status),
                    file_status, status);
+}
+
+int chmod(const char* path, mode_t mode)
+{
+    return FeatherOS::LibC::Check<int>(
+        FeatherOS::User::ChangeMode(path, FeatherOS::LibC::ChangeModeArgument(mode)));
+}
+
+mode_t umask(mode_t mask)
+{
+    return static_cast<mode_t>(
+        FeatherOS::User::SetFileMask(FeatherOS::LibC::FileMaskArgument(mask)));
 }

@@ -127,8 +127,9 @@ void SetFileRelease(FileRelease release);
 
 // An unconnected socket: no buffer yet, no name. nullptr without memory.
 Endpoint* Create();
-// Two connected endpoints, each with a ring; owner is the process ID both report as the peer's.
-// SyscallErrorNoBuffers or SyscallErrorNoMemory, with nothing created.
+// Two connected endpoints, each with a ring; owner is the process ID both report as the peer's,
+// with the credentials of a pair (Security::PairPeerCredentials). SyscallErrorNoBuffers or
+// SyscallErrorNoMemory, with nothing created.
 uint64_t CreatePair(uint64_t owner, Endpoint** first, Endpoint** second);
 // Frees the endpoint once no call holds it: unbinds it, hangs up its peer (which reads what is
 // queued, then 0, and whose sends fail with SyscallErrorBrokenPipe), closes the connections still
@@ -143,17 +144,19 @@ void Revoke(Endpoint* endpoint);
 // SyscallErrorNoBuffers for a full table.
 uint64_t Bind(Endpoint* endpoint, const char* name, uint32_t length);
 // A bound socket listens, keeping up to backlog connections (1 to MaximumBacklog, others cut to
-// the nearest) for Accept; Listen again changes the limit. owner is the process ID clients report
-// as their peer. SyscallErrorInvalidArgument for an unbound or connected socket.
-uint64_t Listen(Endpoint* endpoint, uint64_t backlog, uint64_t owner);
+// the nearest) for Accept; Listen again changes the limit. owner is the caller's credentials at
+// this call, which clients report as their peer's; a later Listen, also by another holder of the
+// socket, replaces them for later connections only.
+// SyscallErrorInvalidArgument for an unbound or connected socket.
+uint64_t Listen(Endpoint* endpoint, uint64_t backlog, const User::PeerCredentials& owner);
 // Connects at once to the listener of the name, so the caller may send before it accepts; owner
-// is the connecting process, the server side's peer. SyscallErrorConnectionRefused for no
-// listener, SyscallErrorAlreadyConnected, SyscallErrorInvalidArgument for a listening socket or a
-// bad name. With the backlog full it waits for room, or non-blocking fails with
-// SyscallErrorWouldBlock; the wait ends, with the same checks again, when a connection is accepted
-// or a listener closes.
-uint64_t Connect(Endpoint* endpoint, const char* name, uint32_t length, uint64_t owner,
-                 InterruptCheck interrupted, bool nonblocking);
+// is the connecting process's credentials as the call took them, the server side's peer.
+// SyscallErrorConnectionRefused for no listener, SyscallErrorAlreadyConnected,
+// SyscallErrorInvalidArgument for a listening socket or a bad name. With the backlog full it waits
+// for room, or non-blocking fails with SyscallErrorWouldBlock; the wait ends, with the same checks
+// again, when a connection is accepted or a listener closes.
+uint64_t Connect(Endpoint* endpoint, const char* name, uint32_t length,
+                 const User::PeerCredentials& owner, InterruptCheck interrupted, bool nonblocking);
 // The oldest connection of a listener, even one whose client already closed, which then reads
 // what it sent and then 0. Waits for one, or non-blocking fails with SyscallErrorWouldBlock.
 // SyscallErrorInvalidArgument for a socket that is not listening. The caller owns the new
@@ -189,6 +192,9 @@ uint64_t Shutdown(Endpoint* endpoint, uint64_t how);
 uint64_t Name(Endpoint* endpoint, bool peer, char* name, uint32_t* length);
 // The process ID of the peer's maker, which stays after the peer has gone.
 uint64_t PeerProcess(Endpoint* endpoint, uint64_t* process);
+// The credentials the peer's maker had when it made that end (a copy, which stays).
+// SyscallErrorNotConnected for an unconnected socket.
+uint64_t PeerCredentials(Endpoint* endpoint, User::PeerCredentials* credentials);
 // User::Poll* events. Listening: readable with a connection waiting. Connected: readable with
 // bytes queued or at the end of the stream; writable with WritableSpace of room in the peer's ring
 // or when a send fails at once; PollHangUp once the peer has closed or both directions are shut

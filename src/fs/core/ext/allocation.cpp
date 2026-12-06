@@ -304,9 +304,28 @@ Status Ext2Filesystem::WriteGroups()
     return {};
 }
 
-// The reserved blocks (s_r_blocks_count) are for the superuser, and FeatherOS has no users: every
-// caller counts as root, so the search may take every free block. Block maps hold 32-bit numbers,
-// so blocks from 2^32 on are never handed out.
+Ext2Filesystem::ReserveScope::ReserveScope(Ext2Filesystem& owner, Reserve reserve)
+    : owner(owner), before(owner.reserve_access)
+{
+    owner.reserve_access = reserve;
+}
+
+Ext2Filesystem::ReserveScope::~ReserveScope()
+{
+    owner.reserve_access = before;
+}
+
+std::uint64_t Ext2Filesystem::AllocatableBlocks() const
+{
+    const std::uint64_t free = superblock.free_blocks_count;
+    if (reserve_access == Reserve::Use)
+    {
+        return free;
+    }
+    return free > superblock.reserved_blocks_count ? free - superblock.reserved_blocks_count : 0;
+}
+
+// Block maps hold 32-bit numbers, so blocks from 2^32 on are never handed out.
 Result<std::uint32_t> Ext2Filesystem::AllocateBlock(std::uint32_t goal,
                                                     std::span<std::uint8_t> bitmap)
 {
@@ -323,7 +342,8 @@ Result<std::uint32_t> Ext2Filesystem::AllocateBlock(std::uint32_t goal,
 Result<AllocatedRun> Ext2Filesystem::AllocateBlocks(std::uint32_t goal, std::uint32_t wanted,
                                                     std::span<std::uint8_t> bitmap)
 {
-    if (superblock.free_blocks_count == 0)
+    const std::uint64_t allocatable = AllocatableBlocks();
+    if (allocatable == 0)
     {
         return std::unexpected(Error::NoSpace);
     }
@@ -397,7 +417,7 @@ Result<AllocatedRun> Ext2Filesystem::AllocateBlocks(std::uint32_t goal, std::uin
         }
         std::uint32_t taken = 0;
         while (taken < wanted && *bit + taken < count && taken < descriptor.free_blocks &&
-               taken < superblock.free_blocks_count && !TestBit(search, *bit + taken) &&
+               taken < allocatable && !TestBit(search, *bit + taken) &&
                IsDataBlock(block + taken) && !IsGroupMetadata(group, block + taken))
         {
             SetBit(bitmap, *bit + taken);

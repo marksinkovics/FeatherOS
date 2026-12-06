@@ -3,6 +3,7 @@
 #include "kernel/memory/heap.h"
 #include "kernel/poll.h"
 #include "kernel/scheduler.h"
+#include "kernel/security/credentials.h"
 #include "kernel/string/memory_functions.h"
 #include "kernel/sync/spinlock.h"
 
@@ -259,9 +260,10 @@ struct Endpoint
     uint8_t peer_name_length GUARDED_BY(lock);
     char name[MaximumNameLength] GUARDED_BY(lock);
     char peer_name[MaximumNameLength] GUARDED_BY(lock);
-    // The process ID a listener reports to its clients.
-    uint64_t owner GUARDED_BY(lock);
-    uint64_t peer_process GUARDED_BY(lock);
+    // What a listener reports to its clients: the caller of its last Listen, as it was then.
+    User::PeerCredentials owner GUARDED_BY(lock);
+    // The peer's maker as it was when it made its end; never read from the process afterwards.
+    User::PeerCredentials peer_credentials GUARDED_BY(lock);
     // Null for an endpoint that is not connected or whose peer closed.
     Endpoint* peer GUARDED_BY(lock);
     uint32_t backlog_count GUARDED_BY(lock);
@@ -477,8 +479,8 @@ uint64_t CreatePair(uint64_t owner, Endpoint** first, Endpoint** second)
         two->peer = one;
         one->state = State::Connected;
         two->state = State::Connected;
-        one->peer_process = owner;
-        two->peer_process = owner;
+        one->peer_credentials = Security::PairPeerCredentials(owner);
+        two->peer_credentials = one->peer_credentials;
     }
     *first = one;
     *second = two;
@@ -559,7 +561,7 @@ uint64_t Bind(Endpoint* endpoint, const char* name, uint32_t length)
     return 0;
 }
 
-uint64_t Listen(Endpoint* endpoint, uint64_t backlog, uint64_t owner)
+uint64_t Listen(Endpoint* endpoint, uint64_t backlog, const User::PeerCredentials& owner)
 {
     Sync::SpinLockGuard guard(lock);
     if (endpoint->state != State::Bound && endpoint->state != State::Listening)
@@ -577,8 +579,8 @@ uint64_t Listen(Endpoint* endpoint, uint64_t backlog, uint64_t owner)
     return 0;
 }
 
-uint64_t Connect(Endpoint* endpoint, const char* name, uint32_t length, uint64_t owner,
-                 InterruptCheck interrupted, bool nonblocking)
+uint64_t Connect(Endpoint* endpoint, const char* name, uint32_t length,
+                 const User::PeerCredentials& owner, InterruptCheck interrupted, bool nonblocking)
 {
     if (!ValidName(name, length) || name[0] != '\0')
     {
@@ -641,13 +643,13 @@ uint64_t Connect(Endpoint* endpoint, const char* name, uint32_t length, uint64_t
         Endpoint* const server = prepared.server;
         server->state = State::Connected;
         server->peer = endpoint;
-        server->peer_process = owner;
+        server->peer_credentials = owner;
         CopyName(server->name, server->name_length, listener->name, listener->name_length);
         CopyName(server->peer_name, server->peer_name_length, endpoint->name,
                  endpoint->name_length);
         endpoint->state = State::Connected;
         endpoint->peer = server;
-        endpoint->peer_process = listener->owner;
+        endpoint->peer_credentials = listener->owner;
         endpoint->receive.Attach(prepared.client_ring);
         CopyName(endpoint->peer_name, endpoint->peer_name_length, listener->name,
                  listener->name_length);
@@ -947,7 +949,18 @@ uint64_t PeerProcess(Endpoint* endpoint, uint64_t* process)
     {
         return User::SyscallErrorNotConnected;
     }
-    *process = endpoint->peer_process;
+    *process = endpoint->peer_credentials.process;
+    return 0;
+}
+
+uint64_t PeerCredentials(Endpoint* endpoint, User::PeerCredentials* credentials)
+{
+    Sync::SpinLockGuard guard(lock);
+    if (endpoint->state != State::Connected)
+    {
+        return User::SyscallErrorNotConnected;
+    }
+    *credentials = endpoint->peer_credentials;
     return 0;
 }
 

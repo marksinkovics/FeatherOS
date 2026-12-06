@@ -1,5 +1,8 @@
 #include "command_line.h"
 #include "init_config.h"
+#include "user/auth/account_files.h"
+#include "user/auth/first_accounts.h"
+#include "user/auth/migration_files.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -27,10 +30,20 @@ constexpr uint64_t MaximumConfigSize = 2048;
 constexpr uint32_t MaximumServiceFiles = 16;
 constexpr uint64_t ServiceFileNameCapacity = 64;
 constexpr uint64_t PollMilliseconds = 200;
+constexpr char EtcDirectory[] = "/etc";
+constexpr char PasswdPath[] = "/etc/passwd";
+constexpr char GroupPath[] = "/etc/group";
+constexpr unsigned AccountBusyMilliseconds = 2000;
+// The messages of a user= service, and nothing of tty1's keys.
+constexpr char MessageConsole[] = "/dev/tty1";
+constexpr char NullDevice[] = "/dev/null";
+constexpr mode_t ServiceMask = 022;
 
 const char* current_path = BuiltInConfigPath;
 char config_text[MaximumConfigSize];
 Configuration configuration;
+char passwd_text[Auth::AccountFileCapacity];
+char group_text[Auth::AccountFileCapacity];
 // Every service starts with the variables from the env lines. The entries point into the
 // configuration's environment block.
 char* environment_entries[MaximumEnvironmentVariables + 1];
@@ -228,8 +241,69 @@ void SetHome()
                    has_home ? "HOME=/home" : "HOME=/");
 }
 
-// A console service leads its own session on its terminal, so Ctrl+C stops at it; respawned
-// services run in the background, without a terminal.
+// Before any service: the accounts that user= is looked up in, and the directory of passwd's and
+// sudo's locks, made before anyone else could make it.
+void PrepareAccounts()
+{
+    if (Auth::CreateFirstAccounts(EtcDirectory) == Auth::FirstAccounts::Failed)
+    {
+        printf("init: cannot create the first accounts: %s\n", strerror(errno));
+    }
+    // It says itself what it could not do; the boot goes on.
+    Auth::MigrateDisk();
+    if (!Auth::MakeAuthDirectory(Auth::AuthDirectory))
+    {
+        printf("init: cannot make %s\n", Auth::AuthDirectory);
+    }
+}
+
+// The user, group and groups of user= as passwd and group have them now. False when there is no
+// such user to be found: the service must not start as anyone else.
+bool SetUser(posix_spawnattr_t* attributes, const char* name)
+{
+    const Auth::AccountFile passwd =
+        Auth::ReadAccountFile(PasswdPath, passwd_text, AccountBusyMilliseconds);
+    Auth::PasswdEntry account;
+    if (!passwd.whole || !Auth::FindPasswdByName(passwd.text, passwd.length, name, &account))
+    {
+        return false;
+    }
+    const Auth::AccountFile group =
+        Auth::ReadAccountFile(GroupPath, group_text, AccountBusyMilliseconds);
+    uint32_t groups[Auth::SessionGroupLimit];
+    const size_t count = Auth::SupplementaryGroups(group, account, groups);
+    gid_t supplementary[Auth::SessionGroupLimit];
+    for (size_t index = 0; index < count; ++index)
+    {
+        supplementary[index] = groups[index];
+    }
+    return posix_spawnattr_setcredentials_np(attributes, account.uid, account.gid, supplementary,
+                                             static_cast<int>(count), ServiceMask) == 0;
+}
+
+uint64_t MillisecondsSinceBoot()
+{
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return static_cast<uint64_t>(now.tv_sec) * 1000 + static_cast<uint64_t>(now.tv_nsec) / 1000000;
+}
+
+short SpawnFlags(Grouping grouping)
+{
+    switch (grouping)
+    {
+    case Grouping::Session:
+        return POSIX_SPAWN_SETSID;
+    case Grouping::OwnGroup:
+        return POSIX_SPAWN_SETPGROUP;
+    case Grouping::BackgroundGroup:
+        return POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_BACKGROUND;
+    case Grouping::Inherit:
+        break;
+    }
+    return 0;
+}
+
 void Start(Service* service)
 {
     char command[MaximumCommandLineLength];
@@ -238,26 +312,47 @@ void Start(Service* service)
     size_t count = 0;
     posix_spawnattr_t attributes;
     posix_spawnattr_init(&attributes);
-    posix_spawnattr_setflags(
-        &attributes, static_cast<short>(service->policy == Policy::Console ? POSIX_SPAWN_SETSID
-                                        : service->policy == Policy::Respawn
-                                            ? POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_BACKGROUND
-                                            : 0));
+    const Placement placement = PlacementOf(*service);
+    posix_spawnattr_setflags(&attributes, SpawnFlags(placement.grouping));
     posix_spawn_file_actions_t file_actions;
     posix_spawn_file_actions_init(&file_actions);
-    if (service->policy == Policy::Console)
+    const bool has_user = service->user[0] != '\0';
+    if (placement.stdio == Stdio::Terminal)
     {
         posix_spawn_file_actions_addopen(&file_actions, STDIN_FILENO, service->terminal, O_RDWR, 0);
         posix_spawn_file_actions_adddup2(&file_actions, STDIN_FILENO, STDOUT_FILENO);
         posix_spawn_file_actions_adddup2(&file_actions, STDIN_FILENO, STDERR_FILENO);
     }
+    else if (placement.stdio == Stdio::NullAndConsole)
+    {
+        posix_spawn_file_actions_addopen(&file_actions, STDIN_FILENO, NullDevice, O_RDONLY, 0);
+        posix_spawn_file_actions_addopen(&file_actions, STDOUT_FILENO, MessageConsole, O_WRONLY, 0);
+        posix_spawn_file_actions_adddup2(&file_actions, STDOUT_FILENO, STDERR_FILENO);
+    }
+    if (placement.only_stdio)
+    {
+        posix_spawnattr_setdescriptors_np(&attributes, STDERR_FILENO + 1);
+    }
+    if (service->has_rights)
+    {
+        posix_spawnattr_setrights_np(&attributes, service->rights);
+    }
     pid_t process_id = 0;
-    const bool split =
-        SplitCommandLine(command, words, MaximumArgumentCount + 1, &count) == SplitResult::Done &&
-        count != 0;
-    const int error = split ? posix_spawnp(&process_id, words[0], &file_actions, &attributes, words,
-                                           environment_entries)
-                            : EINVAL;
+    int error = 0;
+    if (has_user && !SetUser(&attributes, service->user))
+    {
+        printf("init: no user %s for %s\n", service->user, service->command);
+        error = ENOENT;
+    }
+    else
+    {
+        const bool split = SplitCommandLine(command, words, MaximumArgumentCount + 1, &count) ==
+                               SplitResult::Done &&
+                           count != 0;
+        error = split ? posix_spawnp(&process_id, words[0], &file_actions, &attributes, words,
+                                     environment_entries)
+                      : EINVAL;
+    }
     posix_spawn_file_actions_destroy(&file_actions);
     posix_spawnattr_destroy(&attributes);
     if (error != 0)
@@ -268,7 +363,14 @@ void Start(Service* service)
         {
             Report("cannot start ", *service);
         }
-        service->disabled = true;
+        if (service->keep && error != ESHUTDOWN)
+        {
+            DelayRestart(service, MillisecondsSinceBoot());
+        }
+        else
+        {
+            service->disabled = true;
+        }
         return;
     }
     service->process_id = static_cast<uint64_t>(process_id);
@@ -285,13 +387,6 @@ void ReportExit(const Service& service, int status)
     printf("init: %s exited with status %d\n", service.command, WEXITSTATUS(status));
 }
 
-uint64_t MillisecondsSinceBoot()
-{
-    timespec now{};
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    return static_cast<uint64_t>(now.tv_sec) * 1000 + static_cast<uint64_t>(now.tv_nsec) / 1000000;
-}
-
 } // namespace
 
 constexpr char Help[] = "usage: init\n"
@@ -300,7 +395,9 @@ constexpr char Help[] = "usage: init\n"
                         "replacing the built-in service that runs the same program), minus the\n"
                         "built-in programs named in /etc/init.disabled, with their env\n"
                         "variables (HOME is /home when it exists, else /, unless a file sets\n"
-                        "it), and restarts those that exit. The kernel runs it at boot.";
+                        "it), and restarts those that exit. Before them it writes the first\n"
+                        "accounts into /etc if none were ever stored, and makes /tmp/.auth.\n"
+                        "The kernel runs it at boot.";
 
 int main(int argc, char** argv)
 {
@@ -328,6 +425,7 @@ int main(int argc, char** argv)
     }
     SetHome();
     ListEnvironment();
+    PrepareAccounts();
 
     // One-shot services run in order and keep the console while they do.
     for (uint32_t index = 0; index < configuration.service_count; ++index)
@@ -361,22 +459,34 @@ int main(int argc, char** argv)
         {
             Service& service = configuration.services[index];
             int status = 0;
-            if (!service.running ||
-                waitpid(static_cast<pid_t>(service.process_id), &status, WNOHANG) == 0)
+            if (!service.running)
+            {
+                if (TakeDueRestart(&service, MillisecondsSinceBoot()))
+                {
+                    Report("restarting ", service);
+                    Start(&service);
+                }
+                continue;
+            }
+            if (waitpid(static_cast<pid_t>(service.process_id), &status, WNOHANG) == 0)
             {
                 continue;
             }
             service.running = false;
             ReportExit(service, status);
-            if (AllowRestart(&service, MillisecondsSinceBoot()))
+            switch (AfterExit(&service, MillisecondsSinceBoot()))
             {
+            case Restart::Now:
                 Report("restarting ", service);
                 Start(&service);
-            }
-            else
-            {
+                break;
+            case Restart::Later:
+                Report("restarted too often; waiting 10 s for ", service);
+                break;
+            case Restart::Never:
                 Report("restarted too often; disabled ", service);
                 service.disabled = true;
+                break;
             }
         }
     }

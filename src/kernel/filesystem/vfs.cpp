@@ -518,6 +518,13 @@ void RegisterVolume(Filesystem::CoreDriver& driver)
     RegisterVolumeLocked(driver);
 }
 
+bool RegisterVolume(Filesystem::Driver& driver, const char* type, const char* source)
+{
+    Sync::SpinLockGuard guard(mount_lock);
+    types.Unregister(&driver);
+    return types.Register(type, source, &driver);
+}
+
 bool UnregisterVolumeIfUnmounted(const Filesystem::Driver* driver)
 {
     Sync::SpinLockGuard guard(mount_lock);
@@ -1017,7 +1024,7 @@ void Close(FileHandle* file)
     *file = {};
 }
 
-bool Create(const char* path, FileHandle* file)
+bool Create(const char* path, FileHandle* file, const Filesystem::Creation& creation)
 {
     if (path == nullptr || file == nullptr)
     {
@@ -1027,11 +1034,11 @@ bool Create(const char* path, FileHandle* file)
     Filesystem::Node node = {};
     uint64_t size = 0;
     if (!MayChange(use.driver, use.inner) ||
-        !Changed(use.driver, use.driver->Create(use.inner, &node, &size)))
+        !Changed(use.driver, use.driver->Create(use.inner, creation, &node, &size)))
     {
         return false;
     }
-    *file = {use.driver, node, size, 0, true};
+    *file = {use.driver, node, size, 0, true, creation.reserve};
     use.Keep();
     return true;
 }
@@ -1058,7 +1065,7 @@ bool Write(FileHandle* file, const void* buffer, uint64_t length, uint64_t* byte
     const Held held(file->driver);
     const bool written =
         Changed(file->driver, file->driver->Write(&file->node, &file->size, file->offset, buffer,
-                                                  length, bytes_written));
+                                                  length, bytes_written, file->reserve));
     if (HasSize(*file))
     {
         file->offset += *bytes_written;
@@ -1251,7 +1258,7 @@ bool DeviceNode(const FileHandle& file, uint32_t* node)
     return true;
 }
 
-bool MakeDirectory(const char* path)
+bool MakeDirectory(const char* path, const Filesystem::Creation& creation)
 {
     if (path == nullptr)
     {
@@ -1259,7 +1266,7 @@ bool MakeDirectory(const char* path)
     }
     const Use use(path);
     return MayChange(use.driver, use.inner) &&
-           Changed(use.driver, use.driver->MakeDirectory(use.inner));
+           Changed(use.driver, use.driver->MakeDirectory(use.inner, creation));
 }
 
 bool RemoveDirectory(const char* path)
@@ -1293,7 +1300,7 @@ bool SameFilesystem(const char* left, const char* right)
     return Locate(left, &inner) == Locate(right, &inner);
 }
 
-bool Rename(const char* from, const char* to)
+bool Rename(const char* from, const char* to, bool reserve)
 {
     if (from == nullptr || to == nullptr)
     {
@@ -1320,7 +1327,7 @@ bool Rename(const char* from, const char* to)
         return Refuse(User::SyscallErrorCrossDevice);
     }
     return MayChange(use.driver, to_inner) &&
-           Changed(use.driver, use.driver->Rename(use.inner, to_inner));
+           Changed(use.driver, use.driver->Rename(use.inner, to_inner, reserve));
 }
 
 uint32_t FirstLink(char* path, uint32_t from)
@@ -1381,7 +1388,7 @@ bool ReadLink(const char* path, char* buffer, uint32_t capacity, uint32_t* lengt
            use.driver->ReadLink(use.inner, buffer, capacity, length);
 }
 
-bool SymbolicLink(const char* path, const char* target)
+bool SymbolicLink(const char* path, const char* target, const Filesystem::Creation& creation)
 {
     if (path == nullptr || target == nullptr)
     {
@@ -1389,10 +1396,10 @@ bool SymbolicLink(const char* path, const char* target)
     }
     const Use use(path);
     return MayChange(use.driver, use.inner) &&
-           Changed(use.driver, use.driver->SymbolicLink(use.inner, target));
+           Changed(use.driver, use.driver->SymbolicLink(use.inner, target, creation));
 }
 
-bool Link(const char* from, const char* to)
+bool Link(const char* from, const char* to, bool reserve)
 {
     if (from == nullptr || to == nullptr)
     {
@@ -1415,7 +1422,58 @@ bool Link(const char* from, const char* to)
         return Refuse(User::SyscallErrorCrossDevice);
     }
     return MayChange(use.driver, to_inner) &&
-           Changed(use.driver, use.driver->Link(use.inner, to_inner));
+           Changed(use.driver, use.driver->Link(use.inner, to_inner, reserve));
+}
+
+bool ClearSetIdBits(FileHandle* file)
+{
+    if (file == nullptr || !file->open || file->driver == nullptr)
+    {
+        return Refuse(User::SyscallErrorBadDescriptor);
+    }
+    if (file->driver->Dead())
+    {
+        return Refuse(User::SyscallErrorInputOutput);
+    }
+    if (file->driver->IsMountedReadOnly())
+    {
+        return Refuse(User::SyscallErrorReadOnly);
+    }
+    const Held held(file->driver);
+    return Changed(file->driver, file->driver->ClearSetIdBits(file->node));
+}
+
+bool StoresAttributes(const char* path)
+{
+    if (path == nullptr)
+    {
+        return false;
+    }
+    const Use use(path);
+    return use.driver != nullptr && use.driver->StoresAttributes();
+}
+
+bool SetAttributes(const char* path, const Filesystem::AttributeChange& change)
+{
+    if (path == nullptr)
+    {
+        return false;
+    }
+    const Use use(path);
+    // A mount's root takes attributes too, unlike a rename or a removal.
+    if (use.driver == nullptr)
+    {
+        return Refuse(User::SyscallErrorNotFound);
+    }
+    if (use.driver->Dead())
+    {
+        return Refuse(User::SyscallErrorInputOutput);
+    }
+    if (use.driver->IsMountedReadOnly())
+    {
+        return Refuse(User::SyscallErrorReadOnly);
+    }
+    return Changed(use.driver, use.driver->SetAttributes(use.inner, change));
 }
 
 uint64_t LastError()

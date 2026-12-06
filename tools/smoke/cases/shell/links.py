@@ -3,6 +3,8 @@ import re
 from smoke.cases.shell.part import Part
 from smoke.script import Lines
 
+ROOT = r"(?:0|root)"
+
 # Symbolic links in /tmp, which holds them as the ext2 root does; tmpfs holds
 # no hard links. The VFS follows links and stops loops after 40.
 LINKS_INPUT = (
@@ -29,7 +31,7 @@ LINK_LINES = tuple(
         r"> cat /tmp/link\.txt\r?\nlinked text\r?$",
         r"> readlink /tmp/link\.txt\r?\ntarget\.txt\r?$",
         r"> readlink -f /tmp/link\.txt\r?\n/tmp/target\.txt\r?$",
-        r"^lrwxrwxrwx +1 +0 +0 +10 1970-01-01 00:00 link\.txt"
+        rf"^lrwxrwxrwx +1 +{ROOT} +{ROOT} +10 1970-01-01 00:00 link\.txt"
         r" -> target\.txt\r?$",
         # rm took the link away and left its target.
         r"> rm /tmp/link\.txt\r?\n[^\n]*> cat /tmp/target\.txt\r?\n"

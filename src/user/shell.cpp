@@ -49,7 +49,7 @@ bool PrepareRedirects(const Redirect* redirects, size_t count, int* opened,
         const int flags = redirect.kind == RedirectKind::Input    ? O_RDONLY
                           : redirect.kind == RedirectKind::Append ? O_WRONLY | O_CREAT | O_APPEND
                                                                   : O_WRONLY | O_CREAT | O_TRUNC;
-        opened[index] = open(redirect.path, flags | O_CLOEXEC, 0644);
+        opened[index] = open(redirect.path, flags | O_CLOEXEC, 0666);
         if (opened[index] < 0)
         {
             printf("shell: %s: %s\n", redirect.path, strerror(errno));
@@ -951,6 +951,8 @@ int main(int argc, char** argv)
                  "rm <file>, cp <source> <target>, mv <source> <target>, touch <file>, head, tail, "
                  "wc, grep <text>, sort, "
                  "mkdir <dir>, rmdir <dir>, ln [-s] <target> <link>, readlink [-f] <path>, "
+                 "chmod <mode> <file>, chown <uid>[:<gid>] <file>, id, whoami, passwd [-S] [user], "
+                 "useradd [-u uid] [-c name] <name>, sudo [-u user] [-S] <command>, su [user], "
                  "mount [-t type source target], umount <target>, eject <disk>, sync, lsusb, "
                  "dmesg, mousetest "
                  "[count], "

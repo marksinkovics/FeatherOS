@@ -129,3 +129,4 @@ The owner asked on 2026-11-28 for one coordinator to run the GUI work: worktrees
 - 2026-11-28: GUI first, M47 deferred; M35 Part D and M46 Part A added; M39 A1 and B1 moved beside M36.
 - 2026-11-28: present regression fixed, full matrix green; baseline for the lanes. M39 designed and planned.
 - 2026-11-28: the matrix of 2026-11-26 15:45 turned out to have run at `95b0b34` (no source changed since), so it was not repeated; its `fbbench` output showed the present regression.
+- 2026-12-05: `feat/rights-pure` squashed into `feat/gui` (S6a, S6b-3/-4, S6c-1/-2 and what they build on; S6b-1 not ticked) after a matrix of 204 of 211 under load and the 7 failed cases passing on an unchanged re-run. `feat/rights` (S3b-5 rest) still has to take `feat/gui` in.

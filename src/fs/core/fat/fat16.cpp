@@ -257,16 +257,20 @@ public:
     Result<Attributes> GetAttributes(NodeId node) override;
     Result<std::size_t> Read(NodeId file, std::uint64_t offset,
                              std::span<std::uint8_t> buffer) override;
-    Result<std::size_t> Write(NodeId file, std::uint64_t offset,
-                              std::span<const std::uint8_t> data) override;
+    using Filesystem::Write;
+    Result<std::size_t> Write(NodeId file, std::uint64_t offset, std::span<const std::uint8_t> data,
+                              Reserve reserve) override;
     Status Truncate(NodeId file, std::uint64_t size) override;
-    Result<NodeId> Create(NodeId directory, std::string_view name, std::uint32_t mode) override;
+    using Filesystem::Create;
+    using Filesystem::MakeDirectory;
+    Result<NodeId> Create(NodeId directory, std::string_view name, const NewNode& node) override;
     Result<NodeId> MakeDirectory(NodeId directory, std::string_view name,
-                                 std::uint32_t mode) override;
+                                 const NewNode& node) override;
     Status Remove(NodeId directory, std::string_view name) override;
     Status RemoveDirectory(NodeId directory, std::string_view name) override;
+    using Filesystem::Rename;
     Status Rename(NodeId from_directory, std::string_view from_name, NodeId to_directory,
-                  std::string_view to_name) override;
+                  std::string_view to_name, Reserve reserve) override;
     Status Sync() override;
     Status MakeReadOnly() override;
 
@@ -1703,7 +1707,7 @@ Result<std::size_t> Fat16Filesystem::Read(NodeId file, std::uint64_t offset,
 }
 
 Result<std::size_t> Fat16Filesystem::Write(NodeId file, std::uint64_t offset,
-                                           std::span<const std::uint8_t> data)
+                                           std::span<const std::uint8_t> data, Reserve /*reserve*/)
 {
     if (const Status writable = Writable(); !writable)
     {
@@ -1739,7 +1743,7 @@ Status Fat16Filesystem::Truncate(NodeId file, std::uint64_t size)
 }
 
 Result<NodeId> Fat16Filesystem::Create(NodeId directory, std::string_view name,
-                                       std::uint32_t /*mode*/)
+                                       const NewNode& /*node*/)
 {
     if (const Status writable = Writable(); !writable)
     {
@@ -1769,7 +1773,7 @@ Result<NodeId> Fat16Filesystem::Create(NodeId directory, std::string_view name,
 }
 
 Result<NodeId> Fat16Filesystem::MakeDirectory(NodeId directory, std::string_view name,
-                                              std::uint32_t /*mode*/)
+                                              const NewNode& /*node*/)
 {
     if (const Status writable = Writable(); !writable)
     {
@@ -1908,7 +1912,7 @@ Status Fat16Filesystem::RemoveDirectory(NodeId directory, std::string_view name)
 }
 
 Status Fat16Filesystem::Rename(NodeId from_directory, std::string_view from_name,
-                               NodeId to_directory, std::string_view to_name)
+                               NodeId to_directory, std::string_view to_name, Reserve /*reserve*/)
 {
     if (const Status writable = Writable(); !writable)
     {

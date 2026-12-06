@@ -37,7 +37,7 @@ void CopyBytes(char* destination, const char* source, uint32_t length)
 class Walker
 {
 public:
-    explicit Walker(PathWalk* walk) : walk(walk) {}
+    Walker(PathWalk* walk, WalkGate& gate) : walk(walk), gate(gate) {}
 
     WalkResult Run(const char* path, Follow follow)
     {
@@ -154,10 +154,10 @@ private:
         {
             return WalkResult::Done;
         }
-        if (!IsDirectory(walk->path))
+        const WalkResult left = gate.Leaving(walk->path);
+        if (left != WalkResult::Done)
         {
-            FileInfo info;
-            return Stat(walk->path, &info) ? WalkResult::NotDirectory : WalkResult::NotFound;
+            return left;
         }
         DropLastComponent();
         checked = path_length;
@@ -200,7 +200,12 @@ private:
             return WalkResult::Loop;
         }
         uint32_t length = 0;
-        if (!ReadLink(walk->path, walk->target, Capacity, &length) || length == 0)
+        const WalkResult read = gate.ReadLink(walk->path, walk->target, Capacity, &length);
+        if (read != WalkResult::Done)
+        {
+            return read;
+        }
+        if (length == 0)
         {
             return WalkResult::NotFound;
         }
@@ -224,6 +229,7 @@ private:
     }
 
     PathWalk* walk;
+    WalkGate& gate;
     uint32_t start = 0;
     uint32_t path_length = 0;
     uint32_t checked = 0;
@@ -232,7 +238,7 @@ private:
 
 } // namespace
 
-WalkResult ResolvePath(const char* path, Follow follow, PathWalk* walk)
+WalkResult ResolvePath(const char* path, Follow follow, PathWalk* walk, WalkGate& gate)
 {
     if (path == nullptr || walk == nullptr)
     {
@@ -252,7 +258,7 @@ WalkResult ResolvePath(const char* path, Follow follow, PathWalk* walk)
         walk->path[length] = '\0';
         return WalkResult::Done;
     }
-    return Walker(walk).Run(path, follow);
+    return Walker(walk, gate).Run(path, follow);
 }
 
 } // namespace FeatherOS::VFS

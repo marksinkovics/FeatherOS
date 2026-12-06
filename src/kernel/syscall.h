@@ -33,13 +33,20 @@ struct Request
     uint64_t arguments[3];
 };
 
-using WriteCharacter = bool (*)(void* context, char character);
+// Returns 0 once the character is written, else the error the caller receives.
+using WriteCharacter = uint64_t (*)(void* context, char character);
 
 // Services behind each syscall. A null handler makes that syscall invalid for the caller.
-// Handlers other than write_character return the value the user program receives.
+// Every handler returns the value the user program receives.
 struct Handlers
 {
     WriteCharacter write_character = nullptr;
+    // The rights the caller's credentials give, from one snapshot taken for this call. Gated
+    // syscalls (kernel/security/rights.h) are refused with SyscallErrorNotPermitted before their
+    // handler runs unless these include the entry's right; without this function every one is,
+    // also when it has no handler. The snapshot is dropped before the handler runs, so a handler
+    // that consults the credentials itself takes one snapshot for its whole decision (I4).
+    uint64_t (*rights)(void* context) = nullptr;
     uint64_t (*read_line)(void* context, uint64_t buffer, uint64_t capacity,
                           uint64_t prompt) = nullptr;
     uint64_t (*spawn)(void* context, uint64_t command_line, uint64_t flags,
@@ -51,7 +58,7 @@ struct Handlers
     uint64_t (*sleep)(void* context, uint64_t milliseconds) = nullptr;
     uint64_t (*read_uptime)(void* context) = nullptr;
     uint64_t (*current_cpu)(void* context) = nullptr;
-    uint64_t (*open)(void* context, uint64_t path, uint64_t flags) = nullptr;
+    uint64_t (*open)(void* context, uint64_t path, uint64_t flags, uint64_t mode) = nullptr;
     uint64_t (*read)(void* context, uint64_t descriptor, uint64_t buffer,
                      uint64_t length) = nullptr;
     uint64_t (*write)(void* context, uint64_t descriptor, uint64_t buffer,
@@ -62,7 +69,7 @@ struct Handlers
     uint64_t (*remove)(void* context, uint64_t path) = nullptr;
     uint64_t (*read_directory)(void* context, uint64_t path, uint64_t index,
                                uint64_t entry) = nullptr;
-    uint64_t (*make_directory)(void* context, uint64_t path) = nullptr;
+    uint64_t (*make_directory)(void* context, uint64_t path, uint64_t mode) = nullptr;
     uint64_t (*remove_directory)(void* context, uint64_t path) = nullptr;
     uint64_t (*change_directory)(void* context, uint64_t path) = nullptr;
     uint64_t (*current_directory)(void* context, uint64_t buffer, uint64_t capacity) = nullptr;
@@ -150,6 +157,17 @@ struct Handlers
                              uint64_t flags) = nullptr;
     uint64_t (*receive_message)(void* context, uint64_t descriptor, uint64_t header,
                                 uint64_t flags) = nullptr;
+    uint64_t (*credentials)(void* context, uint64_t buffer) = nullptr;
+    uint64_t (*restrict_rights)(void* context, uint64_t rights) = nullptr;
+    uint64_t (*set_user_ids)(void* context, uint64_t real, uint64_t effective,
+                             uint64_t saved) = nullptr;
+    uint64_t (*set_group_ids)(void* context, uint64_t real, uint64_t effective,
+                              uint64_t saved) = nullptr;
+    uint64_t (*spawn_with)(void* context, uint64_t command_line, uint64_t request,
+                           uint64_t environment) = nullptr;
+    uint64_t (*change_mode)(void* context, uint64_t path, uint64_t mode, uint64_t flags) = nullptr;
+    uint64_t (*change_owner)(void* context, uint64_t path, uint64_t ids, uint64_t flags) = nullptr;
+    uint64_t (*set_file_mask)(void* context, uint64_t mask) = nullptr;
 };
 
 Result Dispatch(const Request& request, const Handlers& handlers, void* context);

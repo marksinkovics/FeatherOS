@@ -6,7 +6,9 @@
 #include <dirent.h>
 #include <errno.h>
 #include <featheros.h>
+#include <featheros/security.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <malloc.h>
@@ -15,6 +17,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
+#include <pwd.h>
 #include <sched.h>
 #include <sched.h>
 #include <setjmp.h>
@@ -25,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/reboot.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -997,7 +1001,7 @@ void CheckDirectories()
     struct stat note_status;
     Check(entry != nullptr && stat("/home/libcwork/note.txt", &note_status) == 0 &&
               entry->d_ino == note_status.st_ino && note_status.st_ino != 0 &&
-              note_status.st_nlink == 1 && (note_status.st_mode & 07777) == 0666,
+              note_status.st_nlink == 1 && (note_status.st_mode & 07777) == 0644,
           "d_ino is stat's st_ino");
     Check(readdir(listing) == nullptr, "readdir at the end");
     rewinddir(listing);
@@ -1021,6 +1025,244 @@ void CheckDirectories()
     Check(chdir(WorkDirectory) == 0 && unlink("note.txt") == 0 && chdir(original) == 0,
           "unlink relative to the working directory");
     Check(rmdir(WorkDirectory) == 0, "rmdir");
+}
+
+constexpr char ModesDirectory[] = "/home/libcmodes";
+
+// Permission bits of what path names, or -1.
+long ModeOf(const char* path, bool follow = true)
+{
+    struct stat status;
+    return (follow ? stat(path, &status) : lstat(path, &status)) == 0
+               ? static_cast<long>(status.st_mode & 07777)
+               : -1;
+}
+
+bool OwnedBy(const char* path, uid_t user, gid_t group, bool follow = true)
+{
+    struct stat status;
+    return (follow ? stat(path, &status) : lstat(path, &status)) == 0 && status.st_uid == user &&
+           status.st_gid == group;
+}
+
+int CreateFile(const char* path, int flags, mode_t mode)
+{
+    const int descriptor = open(path, O_WRONLY | O_CREAT | flags, mode);
+    return descriptor < 0 ? -1 : close(descriptor);
+}
+
+bool WriteAccountFile(const char* path, const char* text)
+{
+    const int descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (descriptor < 0)
+    {
+        return false;
+    }
+    const bool written =
+        write(descriptor, text, strlen(text)) == static_cast<ssize_t>(strlen(text));
+    return close(descriptor) == 0 && written;
+}
+
+// The real files belong to init: where there are none, the lookups read files written here, and
+// where there are, the test disk's accounts (tools/disk_accounts.py). Both make seven checks.
+void CheckStoredAccountLookups()
+{
+    const passwd* user = getpwnam("feather");
+    Check(user != nullptr && strcmp(user->pw_name, "feather") == 0 && user->pw_uid == 1000 &&
+              user->pw_gid == 1000 && strcmp(user->pw_gecos, "Feather User") == 0 &&
+              strcmp(user->pw_dir, "/home/feather") == 0 &&
+              strcmp(user->pw_shell, "/system/shell") == 0 && strcmp(user->pw_passwd, "x") == 0,
+          "stored getpwnam");
+    user = getpwuid(0);
+    Check(user != nullptr && strcmp(user->pw_name, "root") == 0 && getpwuid(7) == nullptr &&
+              getpwnam("nobody") == nullptr,
+          "stored getpwuid");
+    const group* admins = getgrnam("admin");
+    Check(admins != nullptr && admins->gr_gid == 100 && admins->gr_mem[0] != nullptr &&
+              strcmp(admins->gr_mem[0], "feather") == 0 && admins->gr_mem[1] == nullptr,
+          "stored getgrnam");
+    admins = getgrgid(0);
+    Check(admins != nullptr && strcmp(admins->gr_name, "root") == 0 &&
+              admins->gr_mem[0] == nullptr && getgrgid(5) == nullptr,
+          "stored getgrgid");
+    user = getpwuid(1000);
+    admins = getgrgid(1000);
+    Check(user != nullptr && strcmp(user->pw_name, "feather") == 0 && admins != nullptr &&
+              strcmp(admins->gr_name, "feather") == 0,
+          "stored lookups by the person's number");
+    user = getpwnam("_dhcp");
+    Check(user != nullptr && user->pw_uid == 10 && getpwuid(21) != nullptr &&
+              strcmp(getpwuid(21)->pw_name, "_greeter") == 0,
+          "stored service accounts");
+    Check(access("/etc/passwd", F_OK) == 0 && access("/etc/group", F_OK) == 0 &&
+              getpwnam("feather") != nullptr,
+          "the lookups leave the account files");
+}
+
+void CheckAccountLookups()
+{
+    if (access("/etc/passwd", F_OK) == 0 || access("/etc/group", F_OK) == 0)
+    {
+        CheckStoredAccountLookups();
+        return;
+    }
+    Check(getpwnam("feather") == nullptr && getpwuid(0) == nullptr &&
+              getgrnam("admin") == nullptr && getgrgid(0) == nullptr,
+          "no account files, no lookups");
+    Check(WriteAccountFile("/etc/passwd",
+                           "root:x:0:0:Root:/:/system/shell\n"
+                           "broken line\n"
+                           "feather:x:1000:100:Feather User:/home/feather:/system/shell\n") &&
+              WriteAccountFile("/etc/group", "root:x:0:\nadmin:x:100:feather,alice\n"),
+          "write the account files");
+    const passwd* user = getpwnam("feather");
+    Check(user != nullptr && strcmp(user->pw_name, "feather") == 0 && user->pw_uid == 1000 &&
+              user->pw_gid == 100 && strcmp(user->pw_gecos, "Feather User") == 0 &&
+              strcmp(user->pw_dir, "/home/feather") == 0 &&
+              strcmp(user->pw_shell, "/system/shell") == 0 && strcmp(user->pw_passwd, "x") == 0,
+          "getpwnam");
+    user = getpwuid(0);
+    Check(user != nullptr && strcmp(user->pw_name, "root") == 0 && getpwuid(7) == nullptr &&
+              getpwnam("nobody") == nullptr,
+          "getpwuid");
+    const group* admins = getgrnam("admin");
+    Check(admins != nullptr && admins->gr_gid == 100 && admins->gr_mem[0] != nullptr &&
+              strcmp(admins->gr_mem[0], "feather") == 0 &&
+              strcmp(admins->gr_mem[1], "alice") == 0 && admins->gr_mem[2] == nullptr,
+          "getgrnam");
+    admins = getgrgid(0);
+    Check(admins != nullptr && strcmp(admins->gr_name, "root") == 0 &&
+              admins->gr_mem[0] == nullptr && getgrgid(5) == nullptr,
+          "getgrgid");
+    Check(unlink("/etc/passwd") == 0 && unlink("/etc/group") == 0 && getpwnam("feather") == nullptr,
+          "remove the account files");
+}
+
+void CheckFileModes()
+{
+    const mode_t inherited = umask(0);
+    Check(inherited == 022, "the file mask starts at 022");
+    Check(umask(077) == 0 && umask(07777) == 077 && umask(022) == 0777,
+          "umask returns the previous mask and keeps 0777");
+    Check(mkdir(ModesDirectory, 0777) == 0 && ModeOf(ModesDirectory) == 0755,
+          "mkdir under the file mask");
+    Check(chdir(ModesDirectory) == 0, "chdir to the modes directory");
+
+    Check(CreateFile("a", 0, 0666) == 0 && ModeOf("a") == 0644, "open O_CREAT under mask 022");
+    Check(CreateFile("b", 0, 04755) == 0 && ModeOf("b") == 0755, "set-id bits of a new file go");
+    Check(CreateFile("none", 0, 0) == 0 && ModeOf("none") == 0, "a mode of 0 is a mode");
+    const int created = creat("c", 0600);
+    Check(created >= 0 && close(created) == 0 && ModeOf("c") == 0600, "creat");
+    Check(mkdir("d", 01777) == 0 && ModeOf("d") == 0755, "mkdir drops the sticky bit under 022");
+    const int through_at = openat(AT_FDCWD, "e", O_WRONLY | O_CREAT, 0664);
+    Check(through_at >= 0 && close(through_at) == 0 && ModeOf("e") == 0644, "openat");
+    const int fixed = featheros_open("f", O_WRONLY | O_CREAT, 0640);
+    Check(fixed >= 0 && close(fixed) == 0 && ModeOf("f") == 0640, "featheros_open");
+
+    umask(0);
+    Check(CreateFile("g", 0, 0666) == 0 && ModeOf("g") == 0666 && mkdir("h", 0777) == 0 &&
+              ModeOf("h") == 0777,
+          "mask 0 keeps the whole mode");
+    umask(077);
+    Check(CreateFile("i", 0, 0666) == 0 && ModeOf("i") == 0600 && mkdir("j", 0777) == 0 &&
+              ModeOf("j") == 0700,
+          "mask 077");
+    umask(022);
+
+    Check(CreateFile("a", 0, 0600) == 0 && ModeOf("a") == 0644,
+          "O_CREAT on an existing file keeps its mode");
+    const int plain = open("a", O_RDONLY);
+    struct stat status;
+    Check(plain >= 0 && fstat(plain, &status) == 0 && close(plain) == 0,
+          "open without O_CREAT reads no mode");
+
+    Check(chmod("a", 0600) == 0 && ModeOf("a") == 0600, "chmod");
+    Check(chmod("a", 0100755) == 0 && ModeOf("a") == 0755, "chmod ignores the type bits");
+    Check(chmod("a", 04755) == 0 && ModeOf("a") == 04755, "chmod sets a set-user-ID bit");
+    Check(chmod("a", 0644) == 0 && ModeOf("a") == 0644, "chmod clears it");
+    errno = 0;
+    Check(chmod("missing", 0644) == -1 && errno == ENOENT, "chmod of a missing file");
+    errno = 0;
+    Check(chmod("/system/hello.txt", 0600) == -1 && errno == EROFS, "chmod on a read-only mount");
+    Check(symlink("a", "ln") == 0 && chmod("ln", 0640) == 0 && ModeOf("a") == 0640 &&
+              ModeOf("ln", false) == 0777,
+          "chmod follows a link");
+
+    Check(chown("a", 1000, 100) == 0 && OwnedBy("a", 1000, 100), "chown");
+    Check(chown("a", static_cast<uid_t>(-1), 5) == 0 && OwnedBy("a", 1000, 5), "chown keeps a uid");
+    Check(chown("a", 7, static_cast<gid_t>(-1)) == 0 && OwnedBy("a", 7, 5), "chown keeps a gid");
+    Check(chmod("a", 04755) == 0 &&
+              chown("a", static_cast<uid_t>(-1), static_cast<gid_t>(-1)) == 0 &&
+              ModeOf("a") == 04755,
+          "chown with both ids kept changes nothing");
+    Check(chown("a", 7, 5) == 0 && ModeOf("a") == 0755,
+          "chown naming the present ids clears set-id");
+    Check(lchown("ln", 11, 12) == 0 && OwnedBy("ln", 11, 12, false) && OwnedBy("a", 7, 5),
+          "lchown changes the link");
+    Check(chown("ln", 21, 22) == 0 && OwnedBy("a", 21, 22) && OwnedBy("ln", 11, 12, false),
+          "chown follows the link");
+    errno = 0;
+    Check(chown("missing", 0, 0) == -1 && errno == ENOENT && lchown("missing", 0, 0) == -1 &&
+              errno == ENOENT,
+          "chown of a missing file");
+    errno = 0;
+    Check(chown("/system/hello.txt", 0, 0) == -1 && errno == EROFS, "chown on a read-only mount");
+
+    Check(symlink("nowhere", "dangling") == 0, "a dangling link");
+    errno = 0;
+    Check(open("dangling", O_WRONLY | O_CREAT | O_EXCL, 0644) == -1 && errno == EEXIST &&
+              ModeOf("nowhere") == -1,
+          "O_EXCL on a dangling link");
+    errno = 0;
+    Check(open("dangling", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644) == -1 && errno == EEXIST,
+          "O_EXCL | O_NOFOLLOW on a dangling link");
+    errno = 0;
+    Check(open("a", O_WRONLY | O_CREAT | O_EXCL, 0644) == -1 && errno == EEXIST,
+          "O_EXCL on a file");
+    errno = 0;
+    Check(open("d", O_WRONLY | O_CREAT | O_EXCL, 0644) == -1 && errno == EEXIST,
+          "O_EXCL on a directory");
+    Check(CreateFile("k", O_EXCL, 0640) == 0 && ModeOf("k") == 0640, "O_EXCL creates");
+    const int ignored = open("a", O_RDONLY | O_EXCL);
+    Check(ignored >= 0 && close(ignored) == 0, "O_EXCL without O_CREAT does nothing");
+
+    umask(0);
+    posix_spawn_file_actions_t actions;
+    char* echo_arguments[] = {const_cast<char*>("echo"), const_cast<char*>("modes"), nullptr};
+    pid_t child = 0;
+    int exit_status = -1;
+    Check(posix_spawn_file_actions_init(&actions) == 0 &&
+              posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "spawned",
+                                               O_WRONLY | O_CREAT | O_TRUNC, 0600) == 0 &&
+              posix_spawn(&child, "echo", &actions, nullptr, echo_arguments, environ) == 0 &&
+              waitpid(child, &exit_status, 0) == child && WIFEXITED(exit_status) &&
+              ModeOf("spawned") == 0600,
+          "posix_spawn_file_actions_addopen passes its mode");
+    Check(posix_spawn_file_actions_destroy(&actions) == 0, "destroying the file actions");
+    umask(inherited);
+
+    bool removed = true;
+    const char* const files[] = {"a", "b", "c",    "e",  "f",        "g",
+                                 "i", "k", "none", "ln", "dangling", "spawned"};
+    for (const char* name : files)
+    {
+        if (unlink(name) != 0)
+        {
+            printf("libctest: unlink %s: %s\n", name, strerror(errno));
+            removed = false;
+        }
+    }
+    const char* const directories[] = {"d", "h", "j"};
+    for (const char* name : directories)
+    {
+        if (rmdir(name) != 0)
+        {
+            printf("libctest: rmdir %s: %s\n", name, strerror(errno));
+            removed = false;
+        }
+    }
+    Check(removed, "removing the mode test files");
+    Check(chdir("/") == 0 && rmdir(ModesDirectory) == 0, "removing the modes directory");
 }
 
 // PATH_MAX counts the terminator, so a path of PATH_MAX characters is too long and one of
@@ -1640,6 +1882,753 @@ void CheckSpawnAttributes()
               waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0,
           "POSIX_SPAWN_SETSID");
     Check(posix_spawnattr_destroy(&attributes) == 0, "posix_spawnattr_destroy");
+}
+
+// The children SpawnWith's checks start: "libctest probe <what> ..." exits 0 if what it was given
+// holds, so the parent learns what the kernel did to the child without reading its mind.
+using FeatherOS::User::ProcessCredentials;
+
+bool ReadOwnCredentials(ProcessCredentials* credentials)
+{
+    return !FeatherOS::User::IsSyscallError(FeatherOS::User::Syscall(
+        FeatherOS::User::SyscallNumber::Credentials, reinterpret_cast<uint64_t>(credentials)));
+}
+
+unsigned long long Number(const char* text)
+{
+    return strtoull(text, nullptr, 0);
+}
+
+// probe credentials <user> <group> <mask> <rights> <group_count> [groups...]
+int ProbeCredentials(int argc, char** argv)
+{
+    ProcessCredentials own = {};
+    if (argc < 8 || !ReadOwnCredentials(&own))
+    {
+        return 1;
+    }
+    const unsigned count = static_cast<unsigned>(Number(argv[7]));
+    bool matches = own.user == Number(argv[3]) && own.real_user == own.user &&
+                   own.saved_user == own.user && own.group == Number(argv[4]) &&
+                   own.real_group == own.group && own.saved_group == own.group &&
+                   own.file_mask == Number(argv[5]) && own.rights == Number(argv[6]) &&
+                   own.group_count == count && argc == 8 + static_cast<int>(count);
+    for (unsigned index = 0; matches && index < count; ++index)
+    {
+        matches = own.groups[index] == Number(argv[8 + index]);
+    }
+    return matches ? 0 : 1;
+}
+
+int Probe(int argc, char** argv)
+{
+    if (argc == 5 && strcmp(argv[2], "descriptor") == 0)
+    {
+        const bool open = fcntl(static_cast<int>(Number(argv[3])), F_GETFD) != -1;
+        return open == (Number(argv[4]) != 0) ? 0 : 1;
+    }
+    if (argc == 4 && strcmp(argv[2], "directory") == 0)
+    {
+        char directory[PATH_MAX];
+        return getcwd(directory, sizeof(directory)) != nullptr && strcmp(directory, argv[3]) == 0
+                   ? 0
+                   : 1;
+    }
+    if (strcmp(argv[2], "credentials") == 0)
+    {
+        return ProbeCredentials(argc, argv);
+    }
+    return 1;
+}
+
+// What the parent's own credentials say, as the arguments ProbeCredentials takes.
+struct ProbeText
+{
+    char user[16], group[16], mask[16], rights[24];
+};
+
+bool DescribeOwn(ProbeText* text)
+{
+    ProcessCredentials own = {};
+    if (!ReadOwnCredentials(&own))
+    {
+        return false;
+    }
+    snprintf(text->user, sizeof(text->user), "%u", own.user);
+    snprintf(text->group, sizeof(text->group), "%u", own.group);
+    snprintf(text->mask, sizeof(text->mask), "%u", own.file_mask);
+    snprintf(text->rights, sizeof(text->rights), "%llu",
+             static_cast<unsigned long long>(own.rights));
+    return true;
+}
+
+// posix_spawn's error, or the child's exit status once it is waited for (-1 if that fails).
+int RunProbe(const posix_spawnattr_t* attributes, const posix_spawn_file_actions_t* actions,
+             char* const arguments[], int* error)
+{
+    pid_t child = 0;
+    *error = posix_spawn(&child, "libctest", actions, attributes, arguments, environ);
+    if (*error != 0)
+    {
+        return -1;
+    }
+    int status = -1;
+    return waitpid(child, &status, 0) == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+// probe refuse: a child with a few rights and no Identity asks for more, in every way.
+int ProbeRefusals()
+{
+    posix_spawnattr_t attributes;
+    char echo[] = "echo";
+    char* arguments[] = {echo, nullptr};
+    pid_t child = 0;
+    int result = 0;
+
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setrights_np(&attributes, FeatherOS::User::RightMount);
+    result |=
+        posix_spawn(&child, "echo", nullptr, &attributes, arguments, environ) == EPERM ? 0 : 1;
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setrights_np(&attributes, FeatherOS::User::RightsAll);
+    result |=
+        posix_spawn(&child, "echo", nullptr, &attributes, arguments, environ) == EPERM ? 0 : 2;
+    // Not a right at all.
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setrights_np(&attributes, 1ULL << 40);
+    result |=
+        posix_spawn(&child, "echo", nullptr, &attributes, arguments, environ) == EINVAL ? 0 : 4;
+    // Another identity needs Identity, which this child was never given.
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setcredentials_np(&attributes, 1001, 100, nullptr, 0, 022);
+    result |=
+        posix_spawn(&child, "echo", nullptr, &attributes, arguments, environ) == EPERM ? 0 : 8;
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setcredentials_np(&attributes, 0, 0, nullptr, 0, 022);
+    result |=
+        posix_spawn(&child, "echo", nullptr, &attributes, arguments, environ) == EPERM ? 0 : 16;
+    // Its own identity, with fewer rights and another mask, is allowed.
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setcredentials_np(&attributes, 1000, 100, nullptr, 0, 077);
+    posix_spawnattr_setrights_np(&attributes, FeatherOS::User::RightSignal);
+    char* quiet[] = {
+        const_cast<char*>("libctest"), const_cast<char*>("probe"), const_cast<char*>("credentials"),
+        const_cast<char*>("1000"),     const_cast<char*>("100"),   const_cast<char*>("63"),
+        const_cast<char*>("4"),        const_cast<char*>("0"),     nullptr};
+    int error = 0;
+    result |= RunProbe(&attributes, nullptr, quiet, &error) == 0 ? 0 : 32;
+    // The refusal comes before the program is looked for: a missing one is EPERM too, and only a
+    // request that is allowed finds that it is missing.
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setcredentials_np(&attributes, 1001, 100, nullptr, 0, 022);
+    result |=
+        posix_spawn(&child, "/no/such/program", nullptr, &attributes, arguments, environ) == EPERM
+            ? 0
+            : 1;
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setrights_np(&attributes, FeatherOS::User::RightMount);
+    result |=
+        posix_spawn(&child, "/no/such/program", nullptr, &attributes, arguments, environ) == EPERM
+            ? 0
+            : 1;
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setrights_np(&attributes, FeatherOS::User::RightSignal);
+    result |=
+        posix_spawn(&child, "/no/such/program", nullptr, &attributes, arguments, environ) == ENOENT
+            ? 0
+            : 1;
+    // The cap on children cannot be raised without Identity.
+    rlimit limits = {17, 17};
+    result |= setrlimit(RLIMIT_NPROC, &limits) == -1 && errno == EPERM ? 0 : 64;
+    limits = {4, 16};
+    result |= setrlimit(RLIMIT_NPROC, &limits) == 0 && getrlimit(RLIMIT_NPROC, &limits) == 0 &&
+                      limits.rlim_cur == 4 && limits.rlim_max == 16
+                  ? 0
+                  : 128;
+    return result;
+}
+
+// probe plain-child: a child of a real uid other than 0 starts a plain child of its own.
+int ProbePlainChild()
+{
+    char* arguments[] = {
+        const_cast<char*>("libctest"), const_cast<char*>("probe"), const_cast<char*>("credentials"),
+        const_cast<char*>("1000"),     const_cast<char*>("100"),   const_cast<char*>("18"),
+        const_cast<char*>("4"),        const_cast<char*>("0"),     nullptr};
+    int error = 0;
+    return RunProbe(nullptr, nullptr, arguments, &error) == 0 && error == 0 ? 0 : 1;
+}
+
+// Starts and reaps a child of the cap's size, and sees the next one refused.
+bool ChildrenUpToCap(unsigned cap)
+{
+    posix_spawn_file_actions_t quiet;
+    posix_spawn_file_actions_init(&quiet);
+    posix_spawn_file_actions_addopen(&quiet, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    char echo[] = "echo";
+    char* arguments[] = {echo, nullptr};
+    pid_t children[FeatherOS::User::MaximumChildLimit + 1];
+    bool good = true;
+    for (unsigned index = 0; index < cap; ++index)
+    {
+        good =
+            posix_spawn(&children[index], "echo", &quiet, nullptr, arguments, environ) == 0 && good;
+    }
+    pid_t extra = 0;
+    // EAGAIN, not ENOMEM: a full cap is not a lack of memory.
+    good = posix_spawn(&extra, "echo", &quiet, nullptr, arguments, environ) == EAGAIN && good;
+    // Each child once, in any order.
+    for (unsigned index = 0; index < cap; ++index)
+    {
+        int status = -1;
+        const pid_t reaped = waitpid(-1, &status, 0);
+        bool known = false;
+        for (unsigned other = 0; other < cap; ++other)
+        {
+            if (children[other] == reaped)
+            {
+                children[other] = -1;
+                known = true;
+            }
+        }
+        good = known && WIFEXITED(status) && WEXITSTATUS(status) == 0 && good;
+    }
+    errno = 0;
+    return good && waitpid(-1, nullptr, 0) == -1 && errno == ECHILD;
+}
+
+// probe caps: a child that was given Identity raises its cap, loses Identity to Restrict, and is
+// held to 16 at once: the cap it set reads and works as the ceiling it has now.
+int ProbeCaps()
+{
+    rlimit limits = {128, 128};
+    if (setrlimit(RLIMIT_NPROC, &limits) != 0 || getrlimit(RLIMIT_NPROC, &limits) != 0 ||
+        limits.rlim_cur != 128 || limits.rlim_max != 128)
+    {
+        return 1;
+    }
+    if (FeatherOS::User::IsSyscallError(FeatherOS::User::Syscall(
+            FeatherOS::User::SyscallNumber::Restrict, FeatherOS::User::RightSignal)))
+    {
+        return 2;
+    }
+    if (getrlimit(RLIMIT_NPROC, &limits) != 0 || limits.rlim_cur != 16 || limits.rlim_max != 16)
+    {
+        return 3;
+    }
+    return ChildrenUpToCap(16) ? 0 : 4;
+}
+
+// What /proc/<pid>/status says of the caller's credentials, one line each as the kernel prints it.
+bool StatusHas(const char* uid_line, const char* gid_line)
+{
+    char path[48];
+    char text[1024];
+    snprintf(path, sizeof(path), "/proc/%d/status", static_cast<int>(getpid()));
+    const int file = open(path, O_RDONLY);
+    if (file < 0)
+    {
+        return false;
+    }
+    const ssize_t length = read(file, text, sizeof(text) - 1);
+    close(file);
+    if (length <= 0)
+    {
+        return false;
+    }
+    text[length] = '\0';
+    return strstr(text, uid_line) != nullptr && strstr(text, gid_line) != nullptr;
+}
+
+bool IdsAre(uid_t real, uid_t effective, uid_t saved)
+{
+    uid_t r = 99, e = 99, s = 99;
+    return getresuid(&r, &e, &s) == 0 && r == real && e == effective && s == saved;
+}
+
+bool GroupIdsAre(gid_t real, gid_t effective, gid_t saved)
+{
+    gid_t r = 99, e = 99, s = 99;
+    return getresgid(&r, &e, &s) == 0 && r == real && e == effective && s == saved;
+}
+
+bool Refused(int result, int error)
+{
+    return result == -1 && errno == error;
+}
+
+// probe ids <scenario>: a child changes its own ids and checks what the getters, the setuid family
+// and its status file say. The exit status is the number of the first step that went wrong.
+int ProbeIds(const char* scenario)
+{
+    using FeatherOS::User::RightsAll;
+    struct feather_credentials own = {};
+    if (strcmp(scenario, "initial") == 0)
+    {
+        if (getuid() != 0 || geteuid() != 0 || getgid() != 0 || getegid() != 0)
+        {
+            return 1;
+        }
+        if (getgroups(0, nullptr) != 0 || !IdsAre(0, 0, 0) || !GroupIdsAre(0, 0, 0))
+        {
+            return 2;
+        }
+        const char* login = getlogin();
+        if (login == nullptr || strcmp(login, "root") != 0 || issetugid() != 0)
+        {
+            return 3;
+        }
+        if (feather_credentials(&own) != 0 || own.user != 0 || own.real_user != 0 ||
+            own.rights != RightsAll || own.flags != 0 || own.group_count != 0)
+        {
+            return 4;
+        }
+        return StatusHas("Uid:\t0\t0\t0\n", "Gid:\t0\t0\t0\n") ? 0 : 5;
+    }
+    if (strcmp(scenario, "temporary") == 0)
+    {
+        // The group first: with effective uid 1000 the gids are no longer the process's to change.
+        if (setegid(100) != 0 || seteuid(1000) != 0)
+        {
+            return 1;
+        }
+        if (getuid() != 0 || geteuid() != 1000)
+        {
+            return 2;
+        }
+        if (getgid() != 0 || getegid() != 100)
+        {
+            return 3;
+        }
+        if (!IdsAre(0, 1000, 0) || !GroupIdsAre(0, 100, 0))
+        {
+            return 4;
+        }
+        if (!StatusHas("Uid:\t0\t1000\t0\n", "Gid:\t0\t100\t0\n"))
+        {
+            return 5;
+        }
+        const char* login = getlogin();
+        if (login == nullptr || strcmp(login, "root") != 0)
+        {
+            return 6;
+        }
+        if (seteuid(0) != 0 || setegid(0) != 0 || geteuid() != 0 || getegid() != 0)
+        {
+            return 7;
+        }
+        return IdsAre(0, 0, 0) ? 0 : 8;
+    }
+    if (strcmp(scenario, "drop") == 0)
+    {
+        if (setgid(100) != 0 || !GroupIdsAre(100, 100, 100))
+        {
+            return 1;
+        }
+        if (setuid(1000) != 0 || !IdsAre(1000, 1000, 1000))
+        {
+            return 2;
+        }
+        if (getuid() != 1000 || geteuid() != 1000 || getgid() != 100 || getegid() != 100)
+        {
+            return 3;
+        }
+        errno = 0;
+        if (getlogin() != nullptr || errno != ENXIO || getgroups(0, nullptr) != 0)
+        {
+            return 4;
+        }
+        errno = 0;
+        if (!Refused(setuid(0), EPERM) || !Refused(seteuid(0), EPERM) ||
+            !Refused(setresuid(0, 0, 0), EPERM))
+        {
+            return 5;
+        }
+        errno = 0;
+        if (!Refused(setgid(0), EPERM) || !Refused(setresgid(0, 0, 0), EPERM) ||
+            !IdsAre(1000, 1000, 1000))
+        {
+            return 6;
+        }
+        return StatusHas("Uid:\t1000\t1000\t1000\n", "Gid:\t100\t100\t100\n") ? 0 : 7;
+    }
+    if (strcmp(scenario, "posix") == 0)
+    {
+        // Real 1000, effective 1000, saved 0: a user that may still become root.
+        if (setresuid(1000, 1000, 0) != 0 || !IdsAre(1000, 1000, 0))
+        {
+            return 1;
+        }
+        errno = 0;
+        if (!Refused(setuid(2000), EPERM) || !IdsAre(1000, 1000, 0))
+        {
+            return 2;
+        }
+        // Unprivileged: setuid changes the effective uid only.
+        if (setuid(0) != 0 || !IdsAre(1000, 0, 0))
+        {
+            return 3;
+        }
+        // Effective 0: setuid sets all three, and the real uid leaving 0 or not, nothing is left.
+        if (setuid(500) != 0 || !IdsAre(500, 500, 500))
+        {
+            return 4;
+        }
+        errno = 0;
+        return Refused(setuid(0), EPERM) && Refused(seteuid(0), EPERM) ? 0 : 5;
+    }
+    if (strcmp(scenario, "invalid") == 0)
+    {
+        errno = 0;
+        if (!Refused(setuid(static_cast<uid_t>(-1)), EINVAL) ||
+            !Refused(seteuid(static_cast<uid_t>(-1)), EINVAL) ||
+            !Refused(setgid(static_cast<gid_t>(-1)), EINVAL) ||
+            !Refused(setegid(static_cast<gid_t>(-1)), EINVAL))
+        {
+            return 1;
+        }
+        if (setresuid(static_cast<uid_t>(-1), static_cast<uid_t>(-1), static_cast<uid_t>(-1)) !=
+                0 ||
+            !IdsAre(0, 0, 0))
+        {
+            return 2;
+        }
+        gid_t list[4];
+        errno = 0;
+        if (!Refused(getgroups(1, nullptr), EFAULT) || !Refused(getgroups(-1, list), EINVAL))
+        {
+            return 3;
+        }
+        errno = 0;
+        return Refused(getresuid(nullptr, nullptr, nullptr), EFAULT) &&
+                       Refused(feather_credentials(nullptr), EFAULT)
+                   ? 0
+                   : 4;
+    }
+    if (strcmp(scenario, "restrict") == 0)
+    {
+        const uint64_t kept = FEATHER_RIGHT_SIGNAL | FEATHER_RIGHT_NET_CLIENT;
+        if (feather_restrict(kept) != 0 || feather_credentials(&own) != 0 || own.rights != kept)
+        {
+            return 1;
+        }
+        // Identity went with the rest: no other user, seteuid(0) brings nothing back, and
+        // Restrict only narrows.
+        errno = 0;
+        if (!Refused(seteuid(1000), EPERM) || seteuid(0) != 0 || feather_restrict(RightsAll) != 0 ||
+            feather_credentials(&own) != 0 || own.rights != kept)
+        {
+            return 2;
+        }
+        return StatusHas("Rights:\t0x24\n", "Confined:\t0\n") ? 0 : 3;
+    }
+    return 99;
+}
+
+// Each scenario in a child of its own, so this process stays uid 0 with every right.
+void CheckUserIds()
+{
+    Check(getuid() == 0 && geteuid() == 0 && getgid() == 0 && getegid() == 0,
+          "getuid, geteuid, getgid and getegid of a shell program");
+    uid_t real = 99, effective = 99, saved = 99;
+    Check(getresuid(&real, &effective, &saved) == 0 && real == 0 && effective == 0 && saved == 0,
+          "getresuid");
+    Check(getgroups(0, nullptr) == 0 && issetugid() == 0, "getgroups and issetugid");
+    struct feather_credentials credentials = {};
+    Check(feather_credentials(&credentials) == 0 && credentials.rights == FEATHER_RIGHTS_ALL &&
+              credentials.user == 0 && credentials.flags == 0,
+          "feather_credentials of a shell program");
+    char libctest[] = "libctest";
+    char probe[] = "probe";
+    char ids[] = "ids";
+    const char* scenarios[] = {"initial", "temporary", "drop", "posix", "invalid", "restrict"};
+    for (const char* scenario : scenarios)
+    {
+        char name[16];
+        snprintf(name, sizeof(name), "%s", scenario);
+        char* arguments[] = {libctest, probe, ids, name, nullptr};
+        int error = 0;
+        const int result = RunProbe(nullptr, nullptr, arguments, &error);
+        char label[64];
+        snprintf(label, sizeof(label), "ids probe %s (step %d)", scenario, result);
+        Check(result == 0 && error == 0, label);
+    }
+}
+
+void CheckSpawnExtras()
+{
+    ProbeText own;
+    Check(DescribeOwn(&own), "the Credentials call");
+    char probe[] = "probe";
+    char credentials[] = "credentials";
+    char libctest[] = "libctest";
+    int error = 0;
+
+    // D13: nothing asked, nothing changed.
+    char* plain[] = {libctest,  probe,    credentials, own.user,
+                     own.group, own.mask, own.rights,  const_cast<char*>("0"),
+                     nullptr};
+    Check(RunProbe(nullptr, nullptr, plain, &error) == 0 && error == 0,
+          "a plain posix_spawn passes on the caller's credentials");
+
+    // An identity and rights, with groups and a mask.
+    const gid_t groups[] = {27, 28};
+    posix_spawnattr_t attributes;
+    posix_spawnattr_init(&attributes);
+    Check(posix_spawnattr_setcredentials_np(&attributes, 1000, 100, groups, 2, 077) == 0 &&
+              posix_spawnattr_setrights_np(&attributes, FeatherOS::User::RightSignal |
+                                                            FeatherOS::User::RightNetClient) == 0,
+          "credentials and rights attributes");
+    char rights_36[] = "36";
+    char mask_63[] = "63";
+    char user_1000[] = "1000";
+    char group_100[] = "100";
+    char two[] = "2";
+    char g27[] = "27";
+    char g28[] = "28";
+    char* identity[] = {libctest,  probe, credentials, user_1000, group_100, mask_63,
+                        rights_36, two,   g27,         g28,       nullptr};
+    Check(RunProbe(&attributes, nullptr, identity, &error) == 0 && error == 0,
+          "SpawnWith gives the child an identity, groups, a mask and rights");
+    // The caller is what it was.
+    ProbeText after;
+    Check(DescribeOwn(&after) && strcmp(after.user, own.user) == 0 &&
+              strcmp(after.rights, own.rights) == 0,
+          "SpawnWith leaves the caller's credentials alone");
+
+    // Only some rights: the caller's identity stays.
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setrights_np(&attributes, FeatherOS::User::RightSignal);
+    char signal_only[] = "4";
+    char* rights_only[] = {libctest,  probe,    credentials, own.user,
+                           own.group, own.mask, signal_only, const_cast<char*>("0"),
+                           nullptr};
+    Check(RunProbe(&attributes, nullptr, rights_only, &error) == 0 && error == 0,
+          "SpawnWith with rights only keeps the caller's identity");
+
+    // A child that was given an identity and few rights cannot ask for more, and a plain child of
+    // it has no Service or Identity (D14) whatever it was given.
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setcredentials_np(&attributes, 1000, 100, nullptr, 0, 022);
+    posix_spawnattr_setrights_np(&attributes,
+                                 FeatherOS::User::RightSignal | FeatherOS::User::RightNetClient);
+    char* refuse[] = {libctest, const_cast<char*>("probe"), const_cast<char*>("refuse"), nullptr};
+    Check(RunProbe(&attributes, nullptr, refuse, &error) == 0 && error == 0,
+          "a child with fewer rights is refused more, in every way");
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setcredentials_np(&attributes, 1000, 100, nullptr, 0, 022);
+    posix_spawnattr_setrights_np(&attributes, FeatherOS::User::RightSignal |
+                                                  FeatherOS::User::RightService |
+                                                  FeatherOS::User::RightIdentity);
+    char* plain_child[] = {libctest, probe, const_cast<char*>("plain-child"), nullptr};
+    Check(RunProbe(&attributes, nullptr, plain_child, &error) == 0 && error == 0,
+          "a real uid other than 0 passes on neither Service nor Identity to a plain child");
+
+    // Refusals leave no child behind: a failed SpawnWith gives its slot back, 20 times over.
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setrights_np(&attributes, 1ULL << 40);
+    char echo[] = "echo";
+    char* echo_arguments[] = {echo, nullptr};
+    pid_t child = 0;
+    errno = 0;
+    Check(posix_spawn(&child, "echo", nullptr, &attributes, echo_arguments, environ) == EINVAL &&
+              waitpid(-1, nullptr, 0) == -1 && errno == ECHILD,
+          "a request with a reserved right leaves no child");
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setdirectory_np(&attributes, "/no/such/directory");
+    for (int round = 0; round < 20; ++round)
+    {
+        if (posix_spawn(&child, "echo", nullptr, &attributes, echo_arguments, environ) != ENOENT)
+        {
+            Check(false, "a missing working directory refuses the spawn");
+        }
+    }
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setdirectory_np(&attributes, "/system/echo");
+    Check(posix_spawn(&child, "echo", nullptr, &attributes, echo_arguments, environ) == ENOTDIR,
+          "a file as the working directory refuses the spawn");
+    Check(ChildrenUpToCap(16), "16 children, then the cap, after twenty failed spawns");
+
+    // An identity without rights is a user without Service and Identity: Identity (bit 0) and
+    // Service (bit 10) are gone from the other 12 bits.
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setcredentials_np(&attributes, 1000, 100, nullptr, 0, 022);
+    char without_two[] = "3070";
+    char* user_only[] = {libctest,    probe,
+                         credentials, user_1000,
+                         group_100,   const_cast<char*>("18"),
+                         without_two, const_cast<char*>("0"),
+                         nullptr};
+    Check(RunProbe(&attributes, nullptr, user_only, &error) == 0 && error == 0,
+          "an identity asked for without rights gets none of Service and Identity");
+    // Asking for them is the way to have them.
+    posix_spawnattr_setrights_np(&attributes, FeatherOS::User::RightService |
+                                                  FeatherOS::User::RightIdentity |
+                                                  FeatherOS::User::RightSignal);
+    char asked_three[] = "1029";
+    char* user_asked[] = {libctest,    probe,
+                          credentials, user_1000,
+                          group_100,   const_cast<char*>("18"),
+                          asked_three, const_cast<char*>("0"),
+                          nullptr};
+    Check(RunProbe(&attributes, nullptr, user_asked, &error) == 0 && error == 0,
+          "an identity with the rights asked for has them");
+
+    // The cap: lowered below the number of live children it refuses the next, with EAGAIN.
+    posix_spawn_file_actions_t quiet_output;
+    posix_spawn_file_actions_init(&quiet_output);
+    posix_spawn_file_actions_addopen(&quiet_output, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    char sleep_word[] = "sleep";
+    char delay[] = "0.3";
+    char* sleeper[] = {sleep_word, delay, nullptr};
+    pid_t sleepers[3] = {};
+    bool started = true;
+    for (pid_t& sleeper_id : sleepers)
+    {
+        started =
+            posix_spawn(&sleeper_id, "sleep", &quiet_output, nullptr, sleeper, environ) == 0 &&
+            started;
+    }
+    rlimit lowered = {2, 128};
+    pid_t refused_child = 0;
+    Check(started && setrlimit(RLIMIT_NPROC, &lowered) == 0 &&
+              posix_spawn(&refused_child, "sleep", &quiet_output, nullptr, sleeper, environ) ==
+                  EAGAIN,
+          "a cap below the live children refuses the next one with EAGAIN");
+    int sleeper_status = 0;
+    for (const pid_t sleeper_id : sleepers)
+    {
+        Check(waitpid(sleeper_id, &sleeper_status, 0) == sleeper_id, "reaping the sleepers");
+    }
+    lowered = {16, 128};
+    Check(setrlimit(RLIMIT_NPROC, &lowered) == 0, "the cap back to 16 after the sleepers");
+    // Raised, then Identity lost to Restrict: the ceiling of the moment applies.
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setrights_np(&attributes,
+                                 FeatherOS::User::RightIdentity | FeatherOS::User::RightSignal);
+    char* caps_child[] = {libctest, probe, const_cast<char*>("caps"), nullptr};
+    Check(RunProbe(&attributes, nullptr, caps_child, &error) == 0 && error == 0,
+          "a cap raised with Identity is held to 16 once Identity is gone");
+
+    // The working directory.
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setdirectory_np(&attributes, "/tmp");
+    char* directory[] = {libctest, probe, const_cast<char*>("directory"), const_cast<char*>("/tmp"),
+                         nullptr};
+    Check(RunProbe(&attributes, nullptr, directory, &error) == 0 && error == 0,
+          "SpawnWith starts the child in the directory asked for");
+    errno = 0;
+    char long_path[PATH_MAX + 1];
+    memset(long_path, 'a', sizeof(long_path) - 1);
+    long_path[sizeof(long_path) - 1] = '\0';
+    Check(posix_spawnattr_setdirectory_np(&attributes, long_path) == ENAMETOOLONG &&
+              posix_spawnattr_setdirectory_np(&attributes, "") == EINVAL &&
+              posix_spawnattr_setdescriptors_np(&attributes, -1) == EINVAL &&
+              posix_spawnattr_setdescriptors_np(&attributes, 1025) == EINVAL &&
+              posix_spawnattr_setcredentials_np(&attributes, 1, 1, groups, 5, 022) == EINVAL &&
+              posix_spawnattr_setcredentials_np(&attributes, 1, 1, groups, 2, 01000) == EINVAL &&
+              posix_spawnattr_setcredentials_np(&attributes, 0xFFFFFFFF, 1, groups, 2, 022) ==
+                  EINVAL,
+          "attribute setters refuse what the kernel would");
+
+    // Descriptors below the bound only, close-on-exec ones never.
+    const int null_descriptor = open("/dev/null", O_RDONLY);
+    Check(null_descriptor >= 0 && dup2(null_descriptor, 10) == 10 &&
+              dup2(null_descriptor, 20) == 20 && dup2(null_descriptor, 11) == 11 &&
+              fcntl(11, F_SETFD, FD_CLOEXEC) == 0,
+          "descriptors 10, 11 (close-on-exec) and 20");
+    // Descriptor 3 is surely open, and a socket, a memory object and a pty master cross like a
+    // file.
+    const bool had_three = fcntl(3, F_GETFD) != -1;
+    int pair[2] = {-1, -1};
+    const int memory = memfd_create("bound", 0);
+    const int master = posix_openpt(O_RDWR | O_NOCTTY);
+    Check((had_three || dup2(null_descriptor, 3) == 3) && fcntl(3, F_GETFD) != -1 &&
+              socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0 && dup2(pair[0], 12) == 12 &&
+              memory >= 0 && dup2(memory, 13) == 13 && master >= 0 && dup2(master, 14) == 14,
+          "descriptors 3, 12 (a socket), 13 (a memory object) and 14 (a pty master)");
+    close(pair[0]);
+    close(pair[1]);
+    close(memory);
+    close(master);
+    struct Bound
+    {
+        int count;
+        const char* descriptor;
+        const char* expect;
+    };
+    const Bound bounds[] = {
+        {3, "2", "1"},     {3, "3", "0"},   {0, "0", "0"},   {1, "0", "1"},   {1, "1", "0"},
+        {10, "10", "0"},   {11, "10", "1"}, {15, "11", "0"}, {15, "20", "0"}, {21, "20", "1"},
+        {1024, "20", "1"}, {3, "3", "0"},   {4, "3", "1"},   {12, "12", "0"}, {13, "12", "1"},
+        {13, "13", "0"},   {14, "13", "1"}, {14, "14", "0"}, {15, "14", "1"}, {1024, "14", "1"},
+    };
+    for (const Bound& bound : bounds)
+    {
+        posix_spawnattr_init(&attributes);
+        posix_spawnattr_setdescriptors_np(&attributes, bound.count);
+        char* arguments[] = {libctest,
+                             probe,
+                             const_cast<char*>("descriptor"),
+                             const_cast<char*>(bound.descriptor),
+                             const_cast<char*>(bound.expect),
+                             nullptr};
+        Check(RunProbe(&attributes, nullptr, arguments, &error) == 0 && error == 0,
+              "SpawnLimitDescriptors inherits exactly the descriptors below the bound");
+    }
+    close(10);
+    close(11);
+    close(12);
+    close(13);
+    close(14);
+    close(20);
+    if (!had_three)
+    {
+        close(3);
+    }
+    if (null_descriptor != 3)
+    {
+        close(null_descriptor);
+    }
+
+    // The cap on children: 16, then 128 for a caller with Identity.
+    rlimit limits = {};
+    Check(getrlimit(RLIMIT_NPROC, &limits) == 0 && limits.rlim_cur == 16 && limits.rlim_max == 128,
+          "the cap on children starts at 16 with a ceiling of 128");
+    errno = 0;
+    limits = {129, 129};
+    Check(setrlimit(RLIMIT_NPROC, &limits) == -1 && errno == EPERM, "129 children are refused");
+    errno = 0;
+    limits = {5, 4};
+    Check(setrlimit(RLIMIT_NPROC, &limits) == -1 && errno == EINVAL, "a cap above its maximum");
+    limits = {128, 128};
+    Check(setrlimit(RLIMIT_NPROC, &limits) == 0, "raising the cap to 128");
+    Check(ChildrenUpToCap(128), "128 tracked children, each waited for once, then the cap");
+    limits = {16, 128};
+    Check(setrlimit(RLIMIT_NPROC, &limits) == 0, "the cap back to 16");
+
+    // dup2 clears close-on-exec, so a descriptor a file action replaced must get it back.
+    const int kept = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    Check(kept >= 0 && (fcntl(kept, F_GETFD) & FD_CLOEXEC) != 0 &&
+              posix_spawn_file_actions_addopen(&actions, kept, "/dev/null", O_WRONLY, 0) == 0,
+          "a close-on-exec descriptor a file action will replace");
+    char* quiet_arguments[] = {libctest,
+                               probe,
+                               const_cast<char*>("descriptor"),
+                               const_cast<char*>("0"),
+                               const_cast<char*>("1"),
+                               nullptr};
+    Check(RunProbe(nullptr, &actions, quiet_arguments, &error) == 0 && error == 0 &&
+              (fcntl(kept, F_GETFD) & FD_CLOEXEC) != 0,
+          "a replaced descriptor is close-on-exec again afterwards");
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addclose(&actions, kept);
+    Check(RunProbe(nullptr, &actions, quiet_arguments, &error) == 0 && error == 0 &&
+              fcntl(kept, F_GETFD) != -1 && (fcntl(kept, F_GETFD) & FD_CLOEXEC) != 0,
+          "a closed descriptor comes back close-on-exec");
+    close(kept);
 }
 
 pid_t SpawnSleeper(short flags, pid_t group)
@@ -4012,6 +5001,14 @@ int main(int argc, char** argv)
     {
         return RunLimitChild();
     }
+    if (argc >= 3 && strcmp(argv[1], "probe") == 0)
+    {
+        return strcmp(argv[2], "refuse") == 0             ? ProbeRefusals()
+               : strcmp(argv[2], "plain-child") == 0      ? ProbePlainChild()
+               : strcmp(argv[2], "caps") == 0             ? ProbeCaps()
+               : strcmp(argv[2], "ids") == 0 && argc == 4 ? ProbeIds(argv[3])
+                                                          : Probe(argc, argv);
+    }
     if (argc == 2 && strcmp(argv[1], "window-size") == 0)
     {
         return RunWindowSizeChild();
@@ -4061,6 +5058,8 @@ int main(int argc, char** argv)
     CheckDescriptorFiles();
     CheckFixedParameterCalls();
     CheckDirectories();
+    CheckFileModes();
+    CheckAccountLookups();
     CheckPathLimits();
     CheckSymbolicLinks();
     CheckRename();
@@ -4070,6 +5069,8 @@ int main(int argc, char** argv)
     CheckSpawn();
     CheckDiskPrograms();
     CheckSpawnAttributes();
+    CheckSpawnExtras();
+    CheckUserIds();
     CheckProcessGroups();
     CheckSessions();
     CheckSignalSets();

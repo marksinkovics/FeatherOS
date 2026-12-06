@@ -21,6 +21,8 @@ TOGGLES = (
     "INTERRUPT_TEST",
     "MEMORY_TEST",
     "IPC_TEST",
+    "SECURITY_TEST",
+    "MIGRATION_TEST",
     "TIMER_TEST",
     "SCHEDULER_TEST",
     "USER_PREEMPTION_TEST",
@@ -79,6 +81,7 @@ WEIGHTS = {
     "SHELL_UI_TEST": 3,
     "SCREEN_SIZE_TEST": 1,
     "IPC_TEST": 2,
+    "SECURITY_TEST": 2,
 }
 
 
@@ -529,6 +532,16 @@ CASES = [
     *Both(150, "elements", ELEMENTS_TEST=ON),
     # The same at 1920x1080 (M41 T23).
     *Both(170, "elements_1080p", ELEMENTS_TEST=ON, SCREEN="1920x1080"),
+    # sectest's cases as user 1000 (security design T17, T18, T19, T23).
+    *Both(220, "security", SECURITY_TEST=ON),
+    Case(
+        "222_x86_64_security_release",
+        "x86_64",
+        build_type="Release",
+        SECURITY_TEST=ON,
+    ),
+    # An old disk tightened at its first boot (security design T27).
+    *Both(224, "migration", MIGRATION_TEST=ON),
 ]
 
 

@@ -104,6 +104,7 @@ set(SRC
     ${SRCROOT}/firmware/fw_cfg.cpp
     ${SRCROOT}/writeback.cpp
     ${SRCROOT}/terminal/pseudo_terminal.cpp
+    ${SRCROOT}/terminal/switch_hold.cpp
     ${SRCROOT}/terminal/terminal.cpp
     ${SRCROOT}/files.cpp
     ${SRCROOT}/ipc/local_socket.cpp
@@ -116,6 +117,12 @@ set(SRC
     ${SRCROOT}/process.cpp
     ${SRCROOT}/process_arguments.cpp
     ${SRCROOT}/scheduler.cpp
+    ${SRCROOT}/security/access.cpp
+    ${SRCROOT}/security/credentials.cpp
+    ${SRCROOT}/security/derive.cpp
+    ${SRCROOT}/security/rights.cpp
+    ${SRCROOT}/security/signal_rule.cpp
+    ${SRCROOT}/security/spawn_request.cpp
     ${SRCROOT}/splash/log_view.cpp
     ${SRCROOT}/splash/player.cpp
     ${SRCROOT}/sync/volume_mutex.cpp

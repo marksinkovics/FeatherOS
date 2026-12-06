@@ -24,12 +24,29 @@ constexpr User::TerminalSettings DefaultSettings = {User::TerminalDefaultFlags, 
 // The group of a reader the foreground group does not apply to: one whose controlling terminal
 // this is not.
 constexpr uint64_t AnyGroup = UINT64_MAX;
+// AccessGroup for a caller outside the terminal's session whose real uid is not 0.
+constexpr uint64_t Outsider = UINT64_MAX - 1;
+// A stamp no hang-up ends; generations start at 1.
+constexpr uint64_t Exempt = 0;
 
-// A process as the session rules see it.
+// A process as the session rules see it. real_root is a real uid of 0.
 struct Caller
 {
     uint64_t session;
     uint64_t group;
+    bool real_root = false;
+};
+
+// What one call on an open file presents: the group AccessGroup gave, and the generation the
+// file was stamped with when it was opened. A bare group converts, for a file no hang-up ends.
+struct Access
+{
+    constexpr Access(uint64_t group, uint64_t generation = Exempt)
+        : group(group), generation(generation)
+    {
+    }
+    uint64_t group;
+    uint64_t generation;
 };
 
 // What the terminal draws on. Each call is one unit that other output cannot interleave with.
@@ -116,32 +133,43 @@ public:
     // Prints text and newlines. Escape sequences, \r and \b pass through, and so do the bytes
     // above 0x7F, which the display decodes as UTF-8. Tab prints as a space, DEL as '?', and
     // other control bytes are dropped. Returns how many bytes of text it took, or the device's
-    // error if it took none; SyscallErrorInputOutput once hung up.
-    uint64_t Write(const char* text, size_t length);
+    // error if it took none; SyscallErrorInputOutput once hung up or when stamp is neither
+    // Exempt nor the terminal's present one.
+    uint64_t Write(const char* text, size_t length, uint64_t stamp = Exempt);
     // For output that bypassed Write, such as kernel messages: wakes readers watching for it.
     void NotifyOutput();
 
     // A read for the program in group: one line in canonical mode, ending in '\n', of which the
     // part that does not fit stays for the next read; otherwise as the minimum and timeout say.
     // Returns the byte count, zero once hung up, SyscallErrorNotForeground outside the foreground
-    // group, or SyscallErrorInterrupted when a signal arrived before any byte.
-    uint64_t Read(uint64_t group, char* buffer, size_t capacity);
+    // group, or SyscallErrorInterrupted when a signal arrived before any byte. A call whose
+    // access is Outsider, or whose generation is old, also when it was waiting when the
+    // generation rose, fails with SyscallErrorInputOutput and takes nothing from the queue.
+    uint64_t Read(const Access& access, char* buffer, size_t capacity);
     // Shows prompt, then edits a line until Enter, regardless of the mode's canonical flag.
     // buffer receives at most capacity - 1 characters and a terminator. Returns the line length,
     // the same errors as Read, or SyscallErrorInputOutput once hung up.
-    uint64_t ReadLine(uint64_t group, const char* prompt, char* buffer, size_t capacity);
-    // Readable for the foreground group: a line kept from a canonical read, or queued input.
-    bool HasInput(uint64_t group);
+    uint64_t ReadLine(const Access& access, const char* prompt, char* buffer, size_t capacity);
+    // Readable for the foreground group: a line kept from a canonical read, or queued input. False
+    // for an Outsider or an old generation.
+    bool HasInput(const Access& access);
+
+    // Drops queued input and the kept rest of a line, as a read would be allowed to take them.
+    // 0, or SyscallErrorInputOutput for an Outsider or an old generation.
+    uint64_t DiscardInput(const Access& access);
 
     User::TerminalSettings Settings();
     // owner keeps settings other than the defaults until it sets the defaults or ReleaseSettings
-    // restores them, together with the device's cursor and video modes.
-    void SetSettings(const User::TerminalSettings& settings, uint64_t owner);
+    // restores them, together with the device's cursor and video modes. 0, or
+    // SyscallErrorInputOutput for an Outsider or an old generation.
+    uint64_t SetSettings(const User::TerminalSettings& settings, uint64_t owner,
+                         const Access& access = AnyGroup);
     void ReleaseSettings(uint64_t owner);
 
     void Size(uint32_t* rows, uint32_t* columns);
-    // A change sends SIGWINCH to the foreground group.
-    void SetSize(uint32_t rows, uint32_t columns);
+    // A change sends SIGWINCH to the foreground group. 0, or SyscallErrorInputOutput for an
+    // Outsider or an old generation.
+    uint64_t SetSize(uint32_t rows, uint32_t columns, const Access& access = AnyGroup);
 
     // Zero while no group has the terminal. Changes, and those of the session, must be
     // serialized by the caller, which checks the groups that exist.
@@ -156,12 +184,19 @@ public:
     // The session this is the controlling terminal of, or zero.
     uint64_t Session();
     // Becomes session's controlling terminal with group in the foreground, unless a session
-    // already has it or it hung up.
-    bool Acquire(uint64_t session, uint64_t group);
-    // Once session's leader has exited, no session or group has the terminal.
+    // already has it, it hung up, or the descriptor is not readable or carries an old generation.
+    bool Acquire(uint64_t session, uint64_t group, uint64_t stamp = Exempt, bool readable = true);
+    // Once session's leader has exited, no session or group has the terminal, the generation
+    // rises and the input is dropped, so every descriptor opened before fails (Read, Write, ...)
+    // with SyscallErrorInputOutput, a waiting reader included.
     void Release(uint64_t session);
+    // Raised by Release and Reset, never lowered. Descriptors opened without a hang-up of their
+    // own are stamped Exempt instead.
+    uint64_t Generation();
+    // True for a stamp that is neither Exempt nor the present generation.
+    bool Stale(uint64_t stamp);
     // The group a read or a mode change by caller is checked against: its own on its controlling
-    // terminal, otherwise AnyGroup.
+    // terminal, AnyGroup for a real uid of 0, otherwise Outsider.
     uint64_t AccessGroup(const Caller& caller);
     // tcgetpgrp: the foreground group, or SyscallErrorNotTerminal unless this is caller's
     // controlling terminal.
@@ -176,8 +211,10 @@ public:
 
     // tcsetpgrp: on caller's controlling terminal, to a group of its session
     // (SyscallErrorNotPermitted otherwise). A caller outside the foreground group is first held
-    // to DecideBackgroundAccess. Returns 0 or the error.
-    uint64_t ChangeForegroundGroup(const Caller& caller, uint64_t group, bool group_in_session);
+    // to DecideBackgroundAccess. Returns 0 or the error; SyscallErrorInputOutput for an Outsider
+    // or an old generation.
+    uint64_t ChangeForegroundGroup(const Caller& caller, uint64_t group, bool group_in_session,
+                                   uint64_t stamp = Exempt);
 
 private:
     static constexpr uint32_t QueueCapacity = 256;
@@ -209,6 +246,7 @@ private:
     uint64_t foreground_group GUARDED_BY(lock) = 0;
     uint64_t session GUARDED_BY(lock) = 0;
     bool hung_up GUARDED_BY(lock) = false;
+    uint64_t generation GUARDED_BY(lock) = 1;
     bool room_revoked GUARDED_BY(lock) = false;
     // Readers waiting with TerminalWakeOnOutput.
     uint32_t output_watchers GUARDED_BY(lock) = 0;
@@ -218,8 +256,12 @@ private:
     uint32_t line_offset GUARDED_BY(lock) = 0;
 
     void Poll();
-    bool TryReadByte(char* byte);
-    void WaitForInput(uint64_t deadline_tick);
+    bool TryReadByte(char* byte, uint64_t stamp);
+    bool StaleLocked(uint64_t stamp) const REQUIRES(lock)
+    {
+        return stamp != Exempt && stamp != generation;
+    }
+    void WaitForInput(uint64_t deadline_tick, uint64_t stamp);
     void QueueLocked(char byte) REQUIRES(lock);
     // 0, or the device's error.
     uint64_t Output(const char* text, size_t length);
@@ -228,8 +270,9 @@ private:
     void Echo(const char* text);
     void ShowPrompt(const char* prompt);
     // Returns false when interrupted before Enter.
-    bool EditLine(const char* prompt, char* buffer, size_t capacity, size_t* length);
-    uint64_t ReadBytes(char* buffer, size_t capacity);
+    bool EditLine(const char* prompt, char* buffer, size_t capacity, size_t* length,
+                  uint64_t stamp);
+    uint64_t ReadBytes(char* buffer, size_t capacity, uint64_t stamp);
     static bool SkipSequence(SequenceState* state, char byte);
 };
 

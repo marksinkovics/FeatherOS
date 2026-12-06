@@ -21,6 +21,7 @@
 #include "kernel/splash/player.h"
 #include "kernel/string/format.h"
 #include "kernel/sync/spinlock.h"
+#include "kernel/terminal/switch_hold.h"
 #include "kernel/terminal/terminal.h"
 #include "kernel/time/timer.h"
 #include "kernel/time/wall_clock.h"
@@ -299,6 +300,10 @@ constexpr Terminals::Device ConsoleDevices[Count] = {
 };
 
 // Usable from the start: input may arrive, and be echoed, before Initialize.
+// Read by Show with no other lock held: it asks a terminal for its session before this, and a
+// terminal calls into display_lock under its own lock.
+constinit Terminals::SwitchHold switch_hold;
+
 constinit Terminals::Terminal console_terminals[Count] = {
     Terminals::Terminal(&ConsoleDevices[0]),
     Terminals::Terminal(&ConsoleDevices[1]),
@@ -954,6 +959,10 @@ void Show(uint32_t console)
     {
         return;
     }
+    if (switch_hold.Held() && !switch_hold.Permits(console_terminals[console].Session()))
+    {
+        return;
+    }
     {
         Sync::SpinLockGuard guard(display_lock);
         if (console == shown_console)
@@ -990,6 +999,30 @@ void Show(uint32_t console)
     }
     Poll::Notify();
     NotifyStatusChanged();
+}
+
+uint64_t HoldSwitch(const void* holder, uint64_t session, uint32_t console)
+{
+    if (console >= Count)
+    {
+        return User::SyscallErrorNotTerminal;
+    }
+    const uint64_t taken = switch_hold.Take(holder, session);
+    if (taken == 0)
+    {
+        Show(console);
+    }
+    return taken;
+}
+
+uint64_t ReleaseSwitchHold(const void* holder)
+{
+    return switch_hold.Release(holder);
+}
+
+void EndSwitchHold(const void* holder)
+{
+    switch_hold.End(holder);
 }
 
 uint32_t Shown()

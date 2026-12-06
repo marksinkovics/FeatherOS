@@ -89,6 +89,10 @@ ToolRun RunDebugfs(MemoryDevice& device, std::string_view name, std::string_view
 // debugfs -c -R command: opened without the allocation bitmaps, whose checksums a volume stopped
 // in the middle of a change may fail, which makes debugfs refuse the volume otherwise.
 ToolRun InspectWithDebugfs(MemoryDevice& device, std::string_view name, std::string_view command);
+// debugfs -c -f over the commands, one process for all: what each printed, in order (the line
+// debugfs echoes for the command left out).
+std::vector<std::string> InspectEachWithDebugfs(MemoryDevice& device, std::string_view name,
+                                                const std::vector<std::string>& commands);
 // The inode debugfs's stat finds for path, without following a final symbolic link; nothing when
 // the path does not exist.
 std::optional<std::uint32_t> InodeOfPath(MemoryDevice& device, std::string_view name,
@@ -140,6 +144,8 @@ struct Replayed
     Tree tree;
     // Orphan entries our mount finished.
     std::uint32_t orphans = 0;
+    // e2fsck -fy's recovery of the same volume; null without e2fsck.
+    std::unique_ptr<MemoryDevice> theirs;
 };
 
 // Both ways of recovering a crashed volume: mounted writable (journal replay, then orphan

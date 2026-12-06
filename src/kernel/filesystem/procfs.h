@@ -3,6 +3,7 @@
 
 #include "kernel/filesystem/filesystem.h"
 #include "kernel/memory/regions.h"
+#include "kernel/security/credentials.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -46,6 +47,34 @@ struct ProcessStatus
     uint64_t start_milliseconds;
     // Threads still running, the main one included; CPU time counts every thread.
     uint32_t threads;
+    // The credentials as of the read (docs/design/security.md 4.5): the ids, the supplementary
+    // groups, the rights checks see, and whether a view confines the process.
+    uint32_t real_user;
+    uint32_t user;
+    uint32_t saved_user;
+    uint32_t real_group;
+    uint32_t effective_group;
+    uint32_t saved_group;
+    uint32_t group_count;
+    uint32_t groups[User::MaximumGroups];
+    uint64_t rights;
+    bool confined;
+    // Who /proc/<pid> belongs to (D8): uid 0 while any id is 0 or a set-id program began the
+    // process, else the effective user; its group is the effective one, 0 for uid 0.
+    uint32_t owner;
+    uint32_t owner_group;
+};
+
+// Copies what "status" shows of a process's credentials: the three ids of each kind, the groups and
+// the rights checks see (not what the process may hold).
+void SetCredentials(ProcessStatus* status, const Security::Credentials& credentials);
+
+// The permission bits and owner /proc reports for a node. Nothing enforces them yet.
+struct Attributes
+{
+    uint32_t mode;
+    uint32_t owner;
+    uint32_t group;
 };
 
 enum class MapKind : uint8_t
@@ -86,6 +115,8 @@ struct SystemStatus
     uint32_t cpu_count;
     // How long each CPU ran tasks rather than idling.
     uint64_t busy_milliseconds[MaximumCpus];
+    // Credentials objects alive in the kernel (Security::LiveCount), for leak checks.
+    uint64_t credential_objects;
 };
 
 struct MountStatus
@@ -129,6 +160,10 @@ bool IsDirectory(const char* path);
 // Whether path exists, with its number for stat and whether it is a directory.
 bool Find(const char* path, uint64_t* serial_number, bool* directory);
 bool ReadDirectory(const char* path, uint32_t index, Filesystem::DirectoryEntry* entry);
+// Of an existing path, or of the node a stat number names (the reverse of Find's number); false
+// for a path that does not exist or a number that names nothing.
+bool AttributesOf(const char* path, Attributes* attributes);
+bool AttributesOfNumber(uint64_t serial_number, Attributes* attributes);
 
 } // namespace FeatherOS::Procfs
 

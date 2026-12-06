@@ -512,6 +512,9 @@ char* strerror(int error)
     case ESHUTDOWN:
         message = "The system is shutting down";
         break;
+    case EACCES:
+        message = "Permission denied";
+        break;
     case ETOOMANYREFS:
         message = "Too many references: cannot splice";
         break;

@@ -45,8 +45,10 @@
 
 __BEGIN_DECLS
 
-// O_CREAT and O_TRUNC need write access. The mode argument is accepted and ignored, since there
-// are no permissions yet.
+// O_CREAT and O_TRUNC need write access. With O_CREAT the mode argument is required: a new file
+// gets its permission bits (07777) less the file mask, of which only 0777 are kept (a set-ID bit
+// is dropped). Without O_CREAT no mode is read. O_CREAT | O_EXCL fails with EEXIST for any name
+// that exists, a dangling symbolic link too; O_EXCL without O_CREAT does nothing.
 int open(const char* path, int flags, ...);
 // Directories cannot be opened, so a relative path works only with AT_FDCWD.
 int openat(int directory, const char* path, int flags, ...);

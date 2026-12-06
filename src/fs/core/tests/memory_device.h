@@ -36,6 +36,9 @@ public:
     // Writes after the first count fail with Error::Io and change nothing, as if the machine
     // stopped there.
     void FailWritesAfter(std::uint64_t count);
+    // Flushes after the first count fail with Error::Io and make nothing durable; flush_count and
+    // the digest leave them out.
+    void FailFlushesAfter(std::uint64_t count);
     // With tracking on, the writes since the last Flush are remembered, so that a copy can show
     // the medium as if only some of them had reached it, as a drive's volatile cache may leave it
     // after a power cut.
@@ -74,6 +77,7 @@ private:
     std::uint64_t failing_sector;
     std::uint64_t failing_single = UINT64_MAX;
     std::uint64_t write_limit = UINT64_MAX;
+    std::uint64_t flush_limit = UINT64_MAX;
     bool tracking = false;
     std::vector<Unflushed> unflushed;
     // Not a vector: tests copy 8 MiB devices hundreds of times, and an unoptimised vector frees

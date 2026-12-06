@@ -5,6 +5,7 @@
 #include "kernel/memory/page_allocator.h"
 #include "kernel/memory/regions.h"
 #include "kernel/memory/virtual_memory.h"
+#include "kernel/security/spawn_request.h"
 #include "kernel/signals.h"
 #include "kernel/sync/spinlock.h"
 #include "kernel/user_context.h"
@@ -122,6 +123,25 @@ enum class SpawnStatus : uint8_t
     Loop,
     // StopOtherProcesses has begun: nothing starts again.
     ShuttingDown,
+    // The caller already has as many children as its cap allows (SyscallErrorWouldBlock, EAGAIN),
+    // which is not NoResources: no memory.
+    TooManyChildren,
+    // SpawnOptions::error says why: a rule of SpawnWith refused the child.
+    Refused,
+};
+
+// What SpawnWith adds to a Spawn.
+struct SpawnOptions
+{
+    // The parsed request: the child's rights and identity come from Security::Derive, never from
+    // the caller's own object; its flags are the Spawn flags.
+    Security::SpawnWithRequest request;
+    // With request.set_directory: the path the child starts in, joined to the caller's working
+    // directory. A path, not a reference: the directory can go before the child runs, as for a
+    // chdir that is followed by an rmdir.
+    const char* directory = nullptr;
+    // Set with SpawnStatus::Refused.
+    uint64_t error = 0;
 };
 
 void Initialize(uint64_t hhdm_offset);
@@ -154,9 +174,12 @@ uint64_t RunUserProgram(void* program);
 // '/', otherwise a path relative to the parent's working directory.
 // environment is a kernel copy of a Spawn environment block, at most
 // User::MaximumEnvironmentSize bytes, or null for none. Unless flags has User::SpawnBackground,
-// the child becomes the foreground process that receives console input.
+// the child becomes the foreground process that receives console input. With options the child is
+// a SpawnWith's: it is refused with SpawnStatus::Refused before any process exists unless
+// Security::Derive allows its identity and rights, and an inherited descriptor, its working
+// directory and its file mask follow the request.
 SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId parent,
-                  uint64_t flags, ProcessId* process_id);
+                  uint64_t flags, ProcessId* process_id, SpawnOptions* options = nullptr);
 // Waits for a spawned process to exit, then releases its task and memory and returns console
 // input to its parent.
 bool Wait(ProcessId process_id, uint64_t* exit_status);

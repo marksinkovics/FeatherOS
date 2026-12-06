@@ -20,6 +20,8 @@ Filesystem operations lock one volume; operations on different volumes run in pa
 4. `mount_lock` (a spinlock; the mount and type tables only).
 5. Leaf spinlocks: the core's per-volume host lock, the page cache's lock (an interrupt-saving spinlock around index, LRU and counter work and copies of one page; no device call, allocation, free or log under it), the virtio device lock and the heap.
 
+`Files::Open` takes `table_lock` twice with the volume lock held throughout: once to count the file in use, once to publish the descriptor, with `VFS::ClearSetIdBits` (a commit or a flush) between and `table_lock` free. `ChangeMode` asks for a writer of the file (`table_lock`) under the volume lock; no writer can appear meanwhile, since every open holds that lock from its lookup on.
+
 `VFS::LastError()` is per task (`Scheduler::CurrentLocal().filesystem_error`); a driver's own `LastError()` is read under its volume lock. `Files::Quiesce` takes every mounted volume's lock with `VolumeMutex::LockWithOthers` and keeps them. In the thread-safety analysis the volume lock is the pseudo-capability `held_volume` (`VolumeHold` acquires it; `OpenFile::handle` is `GUARDED_BY` it). The concurrency host tests (`tests/unit/kernel/filesystem/concurrency_tests.cpp`, tag `[concurrency]`) also run under ThreadSanitizer with `./build.sh unit-test-tsan`.
 
 ### Shared filesystem core

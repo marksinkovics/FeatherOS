@@ -18,7 +18,7 @@ SHM_INPUT = b"".join(
     b"shmtest " + name.encode() + b"\n" for name in SHM_COMMANDS
 )
 # The same for unixtest, the local-socket half.
-UNIX_COMMANDS = ("names", "signal", "pair", "poll", "kill", "serve")
+UNIX_COMMANDS = ("names", "signal", "pair", "rights", "poll", "kill", "serve")
 UNIX_INPUT = b"".join(
     b"unixtest " + name.encode() + b"\n" for name in UNIX_COMMANDS
 )
@@ -46,6 +46,8 @@ EXPECTED_UNIX_OUTPUT = (
     "unixtest: signal ok, EPIPE raises SIGPIPE unless MSG_NOSIGNAL",
     "unixtest: pair ok, a socketpair shared with a child, peer process "
     "checked",
+    "unixtest: rights ok, names by right and uid, peer credentials copied "
+    "at the call",
     "unixtest: poll ok, wakes on data, on room and on hang-up",
     "unixtest: kill ok, 5 children killed while connecting or reading",
     "unixtest: serve ok, 4 clients exchanged 1 MiB each way with checksums",

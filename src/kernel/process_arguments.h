@@ -19,6 +19,9 @@ bool BuildProgramArguments(const char* command_line, uint64_t user_address,
 // with a non-empty name, and an empty string ends the block. Null means an empty environment.
 bool CopyEnvironment(const char* environment, size_t size, User::ProgramArguments* arguments);
 
+// ProgramArguments::flags for a process whose credentials carry credential_flags.
+uint64_t ProgramFlags(uint32_t credential_flags);
+
 } // namespace FeatherOS::Process
 
 #endif

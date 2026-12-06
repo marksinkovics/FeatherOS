@@ -74,7 +74,7 @@ bool ParseProcessId(const char* path, uint64_t* process_id, const char** rest)
 
 bool ProcessExists(uint64_t process_id)
 {
-    ProcessStatus status;
+    ProcessStatus status = {};
     return source.process_status != nullptr && source.process_status(process_id, &status);
 }
 
@@ -187,6 +187,36 @@ uint64_t SerialNumber(Kind kind, uint64_t process_id)
     return 0;
 }
 
+// The group "admin" of docs/design/security.md 4.7, which owns /proc/kmsg with uid 0.
+constexpr uint32_t AdministratorGroup = 100;
+
+Attributes DescribeNode(Kind kind, uint64_t process_id)
+{
+    switch (kind)
+    {
+    case Kind::KernelLog:
+        return {0440, 0, AdministratorGroup};
+    case Kind::Root:
+        return {0555, 0, 0};
+    case Kind::ProcessDirectory:
+    case Kind::ProcessStatusFile:
+    case Kind::ProcessMapsFile:
+    {
+        ProcessStatus status = {};
+        if (source.process_status == nullptr || !source.process_status(process_id, &status))
+        {
+            status = {};
+        }
+        const uint32_t mode = kind == Kind::ProcessDirectory    ? 0555
+                              : kind == Kind::ProcessStatusFile ? 0444
+                                                                : 0400;
+        return {mode, status.owner, status.owner_group};
+    }
+    default:
+        return {0444, 0, 0};
+    }
+}
+
 void SetEntry(Filesystem::DirectoryEntry* entry, const char* name, Kind kind,
               uint64_t process_id = 0)
 {
@@ -252,6 +282,50 @@ void FormatHex(uint64_t value, char (&text)[17])
     text[16] = '\0';
 }
 
+// The rights mask in lower-case hexadecimal without leading zeros.
+void HexText(uint64_t value, char (&text)[17])
+{
+    char digits[16];
+    size_t count = 0;
+    do
+    {
+        digits[count++] = "0123456789abcdef"[value & 0xF];
+        value >>= 4;
+    } while (value != 0);
+    for (size_t index = 0; index < count; ++index)
+    {
+        text[index] = digits[count - 1 - index];
+    }
+    text[count] = '\0';
+}
+
+// The credential lines of "status" (docs/design/security.md 4.5), after the others.
+bool FormatCredentials(const ProcessStatus& status, char* buffer, size_t capacity)
+{
+    char groups[User::MaximumGroups * 11 + 1];
+    size_t used = 0;
+    groups[0] = '\0';
+    const uint32_t count =
+        status.group_count < User::MaximumGroups ? status.group_count : User::MaximumGroups;
+    for (uint32_t index = 0; index < count; ++index)
+    {
+        if (!String::FormatTo(groups + used, sizeof(groups) - used, index == 0 ? "{}" : " {}",
+                              status.groups[index]))
+        {
+            return false;
+        }
+        used += Length(groups + used);
+    }
+    char rights[17];
+    HexText(status.rights, rights);
+    return String::FormatTo(buffer, capacity,
+                            "Uid:\t{}\t{}\t{}\nGid:\t{}\t{}\t{}\nGroups:\t{}\nRights:\t0x{}\n"
+                            "Confined:\t{}\n",
+                            status.real_user, status.user, status.saved_user, status.real_group,
+                            status.effective_group, status.saved_group, groups, rights,
+                            status.confined ? 1 : 0);
+}
+
 // One line per range: "<start>-<end> <rw-> <kind>", with the object's length in pages after an
 // object.
 bool FormatMaps(uint64_t process_id, char* buffer, size_t capacity)
@@ -300,6 +374,28 @@ bool FormatMaps(uint64_t process_id, char* buffer, size_t capacity)
 
 } // namespace
 
+void SetCredentials(ProcessStatus* status, const Security::Credentials& credentials)
+{
+    status->real_user = credentials.real_user;
+    status->user = credentials.user;
+    status->saved_user = credentials.saved_user;
+    status->real_group = credentials.real_group;
+    status->effective_group = credentials.group;
+    status->saved_group = credentials.saved_group;
+    status->group_count = credentials.group_count;
+    for (uint32_t index = 0; index < User::MaximumGroups; ++index)
+    {
+        status->groups[index] = credentials.groups[index];
+    }
+    status->rights = credentials.rights;
+    status->confined = credentials.view != nullptr;
+    const bool root = credentials.user == 0 || credentials.real_user == 0 ||
+                      credentials.saved_user == 0 ||
+                      (credentials.flags & User::CredentialSetId) != 0;
+    status->owner = root ? 0 : credentials.user;
+    status->owner_group = root ? 0 : credentials.group;
+}
+
 void SetSource(const Source& new_source)
 {
     source = new_source;
@@ -339,8 +435,9 @@ bool Generate(const char* path, char* buffer, size_t* length)
         }
         SystemStatus system = {};
         source.system_status(&system);
-        formatted = String::FormatTo(buffer, MaximumFileSize, "UptimeMs:\t{}\nCpus:\t{}\n",
-                                     system.uptime_milliseconds, system.cpu_count);
+        formatted = String::FormatTo(
+            buffer, MaximumFileSize, "UptimeMs:\t{}\nCpus:\t{}\nCredentials:\t{}\n",
+            system.uptime_milliseconds, system.cpu_count, system.credential_objects);
         size_t used = Length(buffer);
         const uint32_t cpus = system.cpu_count < MaximumCpus ? system.cpu_count : MaximumCpus;
         for (uint32_t cpu = 0; formatted && cpu < cpus; ++cpu)
@@ -380,7 +477,7 @@ bool Generate(const char* path, char* buffer, size_t* length)
         break;
     case Kind::ProcessStatusFile:
     {
-        ProcessStatus status;
+        ProcessStatus status = {};
         if (!source.process_status(process_id, &status))
         {
             return false;
@@ -394,6 +491,11 @@ bool Generate(const char* path, char* buffer, size_t* length)
             status.name, status.state, StateName(status.state), status.process_id, status.parent_id,
             status.group, status.pages, status.object_pages, status.page_limit, status.open_files,
             status.cpu_milliseconds, status.last_cpu, status.start_milliseconds, status.threads);
+        if (formatted)
+        {
+            formatted = FormatCredentials(status, buffer + Length(buffer),
+                                          MaximumFileSize - Length(buffer));
+        }
         break;
     }
     case Kind::ProcessMapsFile:
@@ -454,6 +556,60 @@ bool Find(const char* path, uint64_t* serial_number, bool* directory)
     *serial_number = SerialNumber(kind, process_id);
     *directory = kind == Kind::Root || kind == Kind::ProcessDirectory;
     return kind != Kind::None;
+}
+
+bool AttributesOf(const char* path, Attributes* attributes)
+{
+    uint64_t process_id = 0;
+    if (path == nullptr || attributes == nullptr)
+    {
+        return false;
+    }
+    const Kind kind = Classify(path, &process_id);
+    if (kind == Kind::None)
+    {
+        return false;
+    }
+    *attributes = DescribeNode(kind, process_id);
+    return true;
+}
+
+bool AttributesOfNumber(uint64_t serial_number, Attributes* attributes)
+{
+    if (attributes == nullptr)
+    {
+        return false;
+    }
+    Kind kind = Kind::None;
+    uint64_t process_id = 0;
+    if (serial_number >= FirstProcessSerialNumber)
+    {
+        const uint64_t index = serial_number - FirstProcessSerialNumber;
+        process_id = index / 3;
+        kind = index % 3 == 0   ? Kind::ProcessDirectory
+               : index % 3 == 1 ? Kind::ProcessStatusFile
+                                : Kind::ProcessMapsFile;
+    }
+    else
+    {
+        for (size_t fixed = 0; fixed < FixedCount; ++fixed)
+        {
+            if (SerialNumber(FixedKinds[fixed], 0) == serial_number)
+            {
+                kind = FixedKinds[fixed];
+            }
+        }
+        if (serial_number == RootSerialNumber)
+        {
+            kind = Kind::Root;
+        }
+    }
+    if (kind == Kind::None)
+    {
+        return false;
+    }
+    *attributes = DescribeNode(kind, process_id);
+    return true;
 }
 
 bool ReadDirectory(const char* path, uint32_t index, Filesystem::DirectoryEntry* entry)

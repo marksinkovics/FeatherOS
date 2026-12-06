@@ -43,6 +43,9 @@ Change Move(std::string from, std::string to);
 Change Hard(std::string existing, std::string path);
 Change Symlink(std::string path, std::string target);
 Change Mode(std::string path, std::uint32_t mode);
+Change Chattr(std::string path, std::optional<std::uint32_t> mode,
+              std::optional<std::uint32_t> owner, std::optional<std::uint32_t> group);
+Change ClearBits(std::string path);
 Change Together(std::vector<Change> parts);
 
 // Every file that ever held the 0xA5 fill has "a5" in its name.

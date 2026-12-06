@@ -61,6 +61,20 @@ bool ParseOctal(const char* field, size_t field_size, uint64_t* value)
     return true;
 }
 
+constexpr uint64_t OwnerExecuteBit = 0100;
+constexpr uint32_t SetUserIdBit = 04000;
+
+uint32_t ReportedMode(const TarHeader& header)
+{
+    uint64_t bits = 0;
+    if (!ParseOctal(header.mode, sizeof(header.mode), &bits))
+    {
+        bits = 0;
+    }
+    const uint32_t mode = (bits & OwnerExecuteBit) != 0 ? 0555U : 0444U;
+    return mode | (static_cast<uint32_t>(bits) & SetUserIdBit);
+}
+
 bool IsZeroBlock(const uint8_t* block)
 {
     for (uint64_t index = 0; index < TarBlockSize; ++index)
@@ -215,8 +229,33 @@ bool Open(const char* directory, const char* name, File* file)
             file->data = data;
             file->size = size;
             file->serial = static_cast<uint64_t>(data - archive_data) + 1;
+            file->mode = ReportedMode(header);
             return true;
         });
+}
+
+bool OpenSerial(uint64_t serial, File* file)
+{
+    if (archive_data == nullptr || file == nullptr || serial <= TarBlockSize ||
+        serial - 1 > archive_size)
+    {
+        return false;
+    }
+    const uint64_t data_offset = serial - 1;
+    const auto* header =
+        reinterpret_cast<const TarHeader*>(archive_data + data_offset - TarBlockSize);
+    uint64_t file_size;
+    if ((header->type != '\0' && header->type != '0') || !HasValidChecksum(*header) ||
+        !ParseOctal(header->size, sizeof(header->size), &file_size) ||
+        file_size > archive_size - data_offset)
+    {
+        return false;
+    }
+    file->data = archive_data + data_offset;
+    file->size = file_size;
+    file->serial = serial;
+    file->mode = ReportedMode(*header);
+    return true;
 }
 
 bool ReadDirectory(const char* directory, uint32_t index, char (&name)[NameCapacity], File* file)
@@ -252,6 +291,7 @@ bool ReadDirectory(const char* directory, uint32_t index, char (&name)[NameCapac
             file->data = data;
             file->size = file_size;
             file->serial = static_cast<uint64_t>(data - archive_data) + 1;
+            file->mode = ReportedMode(header);
             return true;
         });
 }

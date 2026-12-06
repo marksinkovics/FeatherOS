@@ -91,28 +91,33 @@ public:
 
     bool Open(const char* path, Node* node, uint64_t* size) override;
     bool Stat(const char* path, FileInfo* info) override;
+    // One walk over the nodes ResolveParent visits, with no lookup repeated.
+    ChainEnd StatChain(const char* path, ChainCheck& check) override;
     bool StatNode(const Node& node, FileInfo* info) override;
     bool Read(const Node& node, uint64_t size, uint64_t offset, void* buffer, uint64_t length,
               uint64_t* bytes_read) override;
-    bool Create(const char* path, Node* node, uint64_t* size) override;
+    bool Create(const char* path, const Creation& creation, Node* node, uint64_t* size) override;
     bool Write(Node* node, uint64_t* size, uint64_t offset, const void* buffer, uint64_t length,
-               uint64_t* bytes_written) override;
+               uint64_t* bytes_written, bool reserve) override;
     // Only shrinks, as the VFS promises.
     bool Truncate(Node* node, uint64_t* size, uint64_t new_size) override;
     bool Remove(const char* path) override;
-    bool MakeDirectory(const char* path) override;
+    bool MakeDirectory(const char* path, const Creation& creation) override;
     bool RemoveDirectory(const char* path) override;
     // Onto a missing name, or onto the same node under another case; files.cpp removes a file
     // that a rename replaces first.
-    bool Rename(const char* from, const char* to) override;
+    bool Rename(const char* from, const char* to, bool reserve) override;
     bool IsDirectory(const char* path) override;
     bool ReadDirectory(const char* path, uint32_t index, DirectoryEntry* entry) override;
     // What the mounted filesystem's capabilities say, writable or not.
     bool SupportsLinks(LinkKind kind) override;
     bool FindLink(const char* path, uint32_t* link_end) override;
     bool ReadLink(const char* path, char* buffer, uint32_t capacity, uint32_t* length) override;
-    bool SymbolicLink(const char* path, const char* target) override;
-    bool Link(const char* from, const char* to) override;
+    bool SymbolicLink(const char* path, const char* target, const Creation& creation) override;
+    bool Link(const char* from, const char* to, bool reserve) override;
+    bool StoresAttributes() const override;
+    bool SetAttributes(const char* path, const AttributeChange& change) override;
+    bool ClearSetIdBits(const Node& node) override;
     bool Sync() override;
     // Unmounts the core, which closes a journal, and reopens it read-only, for the volumes that
     // ask for it; a plain Sync for the rest.

@@ -4,6 +4,7 @@
 #include "kernel/files.h"
 #include "kernel/ipc/local_socket.h"
 #include "kernel/memory/user_copy.h"
+#include "kernel/security/credentials.h"
 
 #include <stdint.h>
 
@@ -24,6 +25,9 @@ struct Caller
     InterruptCheck interrupted;
     // Raises SIGPIPE for the calling process; may be null.
     void (*raise_pipe_signal)();
+    // The caller's credentials, one snapshot the caller of the call keeps alive across it. Bind,
+    // Connect and Listen need it (null is SyscallErrorNotPermitted); the others ignore it.
+    const Security::Credentials* credentials = nullptr;
 };
 
 // On the kernel stack, which is 16 KiB.
@@ -34,7 +38,11 @@ constexpr uint64_t CopyChunkSize = 2048;
 uint64_t CreateSocket(const Caller& caller, uint64_t type, uint64_t protocol);
 // family must be local (SyscallErrorOperationNotSupported); descriptors points at two int32_t.
 uint64_t CreatePair(const Caller& caller, uint64_t family, uint64_t type, uint64_t descriptors);
-// The address is a User::LocalSocketAddress: the family is read first, then the rest.
+// The address is a User::LocalSocketAddress: the family is read first, then the rest. A name
+// beginning "feather-" is reserved (D11 in docs/design/security.md): Bind needs the Service right,
+// and for all but "feather-user-" names real and effective uid 0, and Connect is free. Any other
+// name needs the Ipc right to bind or connect. SyscallErrorNotPermitted for a missing one. Connect
+// and Listen give the peer a copy of the caller's credentials taken at the call.
 uint64_t Bind(const Caller& caller, uint64_t descriptor, uint64_t address);
 uint64_t Connect(const Caller& caller, uint64_t descriptor, uint64_t address);
 uint64_t Listen(const Caller& caller, uint64_t descriptor, uint64_t backlog);
@@ -63,8 +71,9 @@ uint64_t ReceiveMessage(const Caller& caller, uint64_t descriptor, uint64_t mess
 // read and write on the descriptor; a write raises SIGPIPE on a broken connection.
 uint64_t Read(const Caller& caller, uint64_t descriptor, uint64_t buffer, uint64_t length);
 uint64_t Write(const Caller& caller, uint64_t descriptor, uint64_t buffer, uint64_t length);
-// Only User::SocketOptionPeerProcess and User::SocketOptionError (always 0) can be read, and
-// nothing can be set (SyscallErrorOptionNotSupported).
+// Only User::SocketOptionPeerProcess, User::SocketOptionPeerCredentials (a User::PeerCredentials)
+// and User::SocketOptionError (always 0) can be read, and nothing can be set
+// (SyscallErrorOptionNotSupported).
 uint64_t GetOption(const Caller& caller, uint64_t descriptor, uint64_t option, uint64_t value);
 uint64_t SetOption(const Caller& caller, uint64_t descriptor, uint64_t option, uint64_t value);
 

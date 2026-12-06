@@ -283,3 +283,46 @@ TEST_CASE("pin T15: pins, installs and closes of one file race without a leak or
     REQUIRE(Files::Close(&tables.first, tables.writer) == 0);
     REQUIRE(PipeEnded(&tables.first, tables.reader));
 }
+
+TEST_CASE("inherit bound: descriptor 3, a pipe, sockets and a memory object cross exactly below it",
+          "[pin][inherit]")
+{
+    PinTables tables;
+    // The fixture's pipe holds 3 and 4, so 3 is surely open.
+    REQUIRE(tables.reader == 3);
+    REQUIRE(tables.writer == 4);
+    uint64_t ends[2];
+    REQUIRE(Files::CreateLocalSocketPair(&tables.first, 0, 1, &ends[0], &ends[1]) == 0);
+    REQUIRE(ends[0] == 5);
+    REQUIRE(ends[1] == 6);
+    const uint64_t listener = Files::CreateLocalSocket(&tables.first, 0);
+    REQUIRE(listener == 7);
+    const uint64_t object = Files::CreateMemoryObject(&tables.first, 0);
+    REQUIRE(object == 8);
+    const uint64_t closing = Files::CreateMemoryObject(&tables.first, User::MemoryObjectCloseOnExec);
+    REQUIRE(closing == 9);
+
+    const Files::Kind expected[] = {Files::Kind::Terminal,    Files::Kind::Terminal,
+                                    Files::Kind::Terminal,    Files::Kind::Pipe,
+                                    Files::Kind::Pipe,        Files::Kind::LocalSocket,
+                                    Files::Kind::LocalSocket, Files::Kind::LocalSocket,
+                                    Files::Kind::Memory,      Files::Kind::None};
+    for (uint32_t bound = 0; bound <= 12; ++bound)
+    {
+        INFO("bound " << bound);
+        Files::Table child{};
+        REQUIRE(Files::Inherit(&child, &tables.first, bound));
+        for (uint32_t descriptor = 0; descriptor < 12; ++descriptor)
+        {
+            INFO("descriptor " << descriptor);
+            const Files::Kind want = descriptor < bound && descriptor < 10
+                                         ? expected[descriptor]
+                                         : Files::Kind::None;
+            REQUIRE(Files::KindOf(&child, descriptor) == want);
+        }
+        Files::CloseAll(&child);
+    }
+    // Closing the children's shares did not close the parent's.
+    REQUIRE(Files::KindOf(&tables.first, 3) == Files::Kind::Pipe);
+    REQUIRE(Files::KindOf(&tables.first, 8) == Files::Kind::Memory);
+}

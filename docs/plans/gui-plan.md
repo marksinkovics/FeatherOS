@@ -443,7 +443,7 @@ Goal: the prototype's default desktop: menu bar, dock, Feather menu, Quill, noti
 
 | Step | Delivers | Needs | Tests | Size |
 |---|---|---|---|---|
-| A1 | SHA-256 and PBKDF2-HMAC-SHA256 in a small support library, the `passwd` program, the hash file. | – | Host: the published test vectors. QEMU: a shell part sets and checks a password, both. | S–M |
+| A1 | Only Settings' use of the hash and the `passwd` program: the SHA-256 and PBKDF2 library and the file format are `src/user/auth/` from the rights plan (S6a-1), and `passwd` is S6c-1. | S6a-1, S6c-1 | Host: the published test vectors. QEMU: a shell part sets and checks a password, both. | S–M |
 | A2 | `login` on the virtual consoles when a password is set (D4). | A1 | QEMU: with a password, `tty2` asks for it and refuses a wrong one; without one, nothing changes, both. | S–M |
 | A3 | The `greeter` and the session-lock role: the login and lock screens as in the prototype (clock, avatar, password field, the shake on an empty or wrong password, restart and shut down), `Super+L`, automatic login. | A1, M42 | Host: lock state machine. QEMU: `SESSION_TEST`: wrong password refused, right one enters; while locked no key reaches a client; killing the greeter leaves the screen locked, both. | M |
 | A4 | The `desktop` session program and its `init` entry; log out (ask apps to close, then stop them), restart and shut down with their screens; Sleep disabled with its reason. The desktop becomes the default on `tty1` for interactive builds; tests keep the text console unless they ask for the desktop. | A3 | QEMU: log out returns to login; shut down from the Feather menu powers off cleanly, both. | M |

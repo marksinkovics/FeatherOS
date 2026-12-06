@@ -677,6 +677,287 @@ void RunSignalViolation(const char* name)
 #endif
 }
 
+// Calls a right guards, each safe to make with the right: it fails for a reason of its own, never
+// reaches the hardware. A child cuts one right with Restrict, and each call must then give EPERM
+// while the others still pass the gate.
+uint64_t CallPower()
+{
+    return Shutdown(99);
+}
+
+uint64_t CallNetAdmin()
+{
+    return ExchangeNetworkSettings(nullptr, nullptr, 1);
+}
+
+uint64_t CallMount()
+{
+    return Mount("none", "/tmp/no-such-mount-point", "nosuchfs", 0);
+}
+
+uint64_t CallUnmount()
+{
+    return Unmount("/home/no-such-mount-point");
+}
+
+uint64_t CallEject()
+{
+    return Eject("nosuchdisk");
+}
+
+uint64_t CallTime()
+{
+    return SetClock(UINT64_MAX);
+}
+
+using RightCall = uint64_t (*)();
+
+bool AllPass(const RightCall* calls, size_t count)
+{
+    for (size_t index = 0; index < count; ++index)
+    {
+        if (calls[index]() == SyscallErrorNotPermitted)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool AllRefused(const RightCall* calls, size_t count)
+{
+    for (size_t index = 0; index < count; ++index)
+    {
+        if (calls[index]() != SyscallErrorNotPermitted)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool OwnRights(uint64_t* rights)
+{
+    ProcessCredentials own = {};
+    if (IsSyscallError(ReadCredentials(&own)))
+    {
+        return false;
+    }
+    *rights = own.rights;
+    return true;
+}
+
+// Before the cut every call passes the gate and the rights are all of them; after it the guarded
+// calls are refused, the others still pass, and the rights are all but the cut one.
+bool CutRight(uint64_t right, const RightCall* guarded, size_t guarded_count,
+              const RightCall* others, size_t other_count)
+{
+    uint64_t rights = 0;
+    if (!AllPass(guarded, guarded_count) || !AllPass(others, other_count) || !OwnRights(&rights) ||
+        rights != RightsAll)
+    {
+        return false;
+    }
+    if (Restrict(RightsAll & ~right) != 0 || !OwnRights(&rights) || rights != (RightsAll & ~right))
+    {
+        return false;
+    }
+    return AllRefused(guarded, guarded_count) && AllPass(others, other_count);
+}
+
+bool OwnIdsAre(uint32_t user, uint32_t group)
+{
+    ProcessCredentials own = {};
+    return !IsSyscallError(ReadCredentials(&own)) && own.user == user && own.real_user == user &&
+           own.saved_user == user && own.group == group && own.real_group == group &&
+           own.saved_group == group && own.group_count == 0;
+}
+
+// What a process started by init's descendants has: uid 0 and gid 0 in all three, no groups, every
+// right, and no flags.
+bool InitialCredentials()
+{
+    ProcessCredentials own = {};
+    return !IsSyscallError(ReadCredentials(&own)) && OwnIdsAre(0, 0) && own.rights == RightsAll &&
+           own.flags == 0 && own.view_count == 0;
+}
+
+bool PowerCut()
+{
+    // A session leader, so that the guard of the right is the only thing between it and Shutdown.
+    const RightCall guarded[] = {CallPower};
+    const RightCall others[] = {CallTime};
+    return setsid() > 0 && CutRight(RightPower, guarded, 1, others, 1) &&
+           Shutdown(ShutdownPowerOff) == SyscallErrorNotPermitted &&
+           Shutdown(ShutdownRestart) == SyscallErrorNotPermitted;
+}
+
+bool NetAdminCut()
+{
+    const RightCall guarded[] = {CallNetAdmin};
+    const RightCall others[] = {CallTime, CallMount};
+    return CutRight(RightNetAdmin, guarded, 1, others, 2);
+}
+
+bool MountCut()
+{
+    const RightCall guarded[] = {CallMount, CallUnmount, CallEject};
+    const RightCall others[] = {CallTime, CallNetAdmin};
+    return CutRight(RightMount, guarded, 3, others, 2);
+}
+
+bool TimeCut()
+{
+    const RightCall guarded[] = {CallTime};
+    const RightCall others[] = {CallMount, CallNetAdmin};
+    const uint64_t before = ReadClock();
+    const bool cut = CutRight(RightTime, guarded, 1, others, 2);
+    // The refused call changed nothing: the wall clock is still near where it was.
+    const uint64_t after = ReadClock();
+    return cut && after >= before && after - before < 60ULL * 1000000000ULL;
+}
+
+SpawnRequest IdentityRequest()
+{
+    SpawnRequest request = {};
+    request.flags = SpawnSetIdentity;
+    request.user = 1000;
+    request.group = 1000;
+    return request;
+}
+
+// SpawnWith to another identity passes Derive for a holder of Identity (and fails at the missing
+// file), and is refused once Identity is cut, with SetUserIds and SetGroupIds, which change
+// nothing.
+bool IdentityCut()
+{
+    const SpawnRequest request = IdentityRequest();
+    if (SpawnWith("no-such-hardening-program", &request) != SyscallErrorNotFound)
+    {
+        return false;
+    }
+    if (Restrict(RightsAll & ~RightIdentity) != 0)
+    {
+        return false;
+    }
+    return SpawnWith("no-such-hardening-program", &request) == SyscallErrorNotPermitted &&
+           SetUserIds(1000, 1000, 1000) == SyscallErrorNotPermitted &&
+           SetUserIds(0, 1000, KeepId) == SyscallErrorNotPermitted &&
+           SetGroupIds(1000, 1000, 1000) == SyscallErrorNotPermitted && OwnIdsAre(0, 0);
+}
+
+// A uid 1000 process may not write on the first console, nor become uid 0 again by any call, and
+// what it starts with a plain Spawn has neither Service nor Identity.
+bool UserDrop()
+{
+    // The group first: once the uid is 1000 the gids are no longer the process's to change.
+    if (SetGroupIds(100, 100, 100) != 0 || SetUserIds(1000, 1000, 1000) != 0 ||
+        !OwnIdsAre(1000, 100))
+    {
+        return false;
+    }
+    return WriteCharacter('x') == SyscallErrorNotPermitted &&
+           SetUserIds(0, 0, 0) == SyscallErrorNotPermitted &&
+           SetUserIds(KeepId, 0, KeepId) == SyscallErrorNotPermitted &&
+           SetUserIds(0, KeepId, KeepId) == SyscallErrorNotPermitted &&
+           SetUserIds(KeepId, KeepId, 0) == SyscallErrorNotPermitted &&
+           SetGroupIds(0, 0, 0) == SyscallErrorNotPermitted && OwnIdsAre(1000, 100) &&
+           ChildExitedCleanly("hardening rights-user");
+}
+
+bool UserChild()
+{
+    ProcessCredentials own = {};
+    return OwnIdsAre(1000, 100) && !IsSyscallError(ReadCredentials(&own)) &&
+           own.rights == (RightsAll & ~(RightService | RightIdentity)) &&
+           SetUserIds(0, 0, 0) == SyscallErrorNotPermitted &&
+           WriteCharacter('x') == SyscallErrorNotPermitted;
+}
+
+constexpr uint64_t InheritedCut = RightPower | RightTime;
+
+// A plain Spawn by a process that restricted itself gives the child the same cut, and the child
+// cannot take any of it back, by Restrict or by asking SpawnWith for more.
+bool RestrictedParent()
+{
+    return Restrict(RightsAll & ~InheritedCut) == 0 &&
+           ChildExitedCleanly("hardening rights-inherited");
+}
+
+bool InheritedChild()
+{
+    uint64_t rights = 0;
+    SpawnRequest all = {};
+    all.flags = SpawnSetRights;
+    all.rights = RightsAll;
+    const RightCall power[] = {CallPower};
+    const RightCall time[] = {CallTime};
+    const RightCall kept[] = {CallNetAdmin, CallMount};
+    return OwnRights(&rights) && rights == (RightsAll & ~InheritedCut) && setsid() > 0 &&
+           AllRefused(power, 1) && AllRefused(time, 1) && AllPass(kept, 2) &&
+           Restrict(RightsAll) == 0 && OwnRights(&rights) &&
+           rights == (RightsAll & ~InheritedCut) &&
+           SpawnWith("echo", &all) == SyscallErrorNotPermitted && AllRefused(power, 1);
+}
+
+uint64_t LiveCredentialObjects()
+{
+    FILE* file = fopen("/proc/stat", "r");
+    if (file == nullptr)
+    {
+        return UINT64_MAX;
+    }
+    char line[64];
+    uint64_t count = UINT64_MAX;
+    while (fgets(line, sizeof(line), file) != nullptr)
+    {
+        constexpr char Key[] = "Credentials:";
+        if (strncmp(line, Key, sizeof(Key) - 1) == 0)
+        {
+            char* end = nullptr;
+            const unsigned long long value = strtoull(line + sizeof(Key) - 1, &end, 10);
+            if (end != line + sizeof(Key) - 1)
+            {
+                count = value;
+            }
+        }
+    }
+    fclose(file);
+    return count;
+}
+
+// Whatever a spawn made for a child, finished or refused, is freed once the child is reaped: the
+// count of live objects is where it was. Processes of the system may come and go, so it gets a
+// second to settle.
+bool CredentialsDoNotLeak()
+{
+    const uint64_t before = LiveCredentialObjects();
+    const SpawnRequest identity = IdentityRequest();
+    SpawnRequest reserved = {};
+    reserved.flags = SpawnSetRights;
+    reserved.rights = 1ULL << 40;
+    bool good = before != UINT64_MAX;
+    for (int round = 0; good && round < 24; ++round)
+    {
+        uint64_t status = 1;
+        const uint64_t child = SpawnWith("echo", &identity);
+        good = !IsSyscallError(child) && !IsSyscallError(Wait(child, &status)) && status == 0;
+        good = good && SpawnWith("no-such-hardening-program", &identity) == SyscallErrorNotFound;
+        good = good && SpawnWith("echo", &reserved) == SyscallErrorInvalidArgument;
+        good = good && ChildExitedCleanly("hardening rights-restrict-only");
+        good = good && ChildEndedWith("hardening rights-user-only", 0);
+    }
+    for (int wait = 0; good && wait < 20; ++wait)
+    {
+        if (LiveCredentialObjects() == before)
+        {
+            return true;
+        }
+        Sleep(50);
+    }
+    return false;
+}
+
 // write-code writes to this function's own code. GCC 14 at -O2 inlines it into main and drops the
 // copy whose address that takes, so the link fails unless it stays out of line.
 [[noreturn, gnu::noinline]] void RunViolation(const char* name)
@@ -748,6 +1029,54 @@ void RunSignalViolation(const char* name)
     else if (strcmp(name, "bad-syscall") == 0)
     {
         Syscall(static_cast<SyscallNumber>(99));
+    }
+    else if (strcmp(name, "rights-initial") == 0)
+    {
+        exit(InitialCredentials() ? 0 : 1);
+    }
+    else if (strcmp(name, "rights-power") == 0)
+    {
+        exit(PowerCut() ? 0 : 1);
+    }
+    else if (strcmp(name, "rights-net-admin") == 0)
+    {
+        exit(NetAdminCut() ? 0 : 1);
+    }
+    else if (strcmp(name, "rights-mount") == 0)
+    {
+        exit(MountCut() ? 0 : 1);
+    }
+    else if (strcmp(name, "rights-time") == 0)
+    {
+        exit(TimeCut() ? 0 : 1);
+    }
+    else if (strcmp(name, "rights-identity") == 0)
+    {
+        exit(IdentityCut() ? 0 : 1);
+    }
+    else if (strcmp(name, "rights-drop") == 0)
+    {
+        exit(UserDrop() ? 0 : 1);
+    }
+    else if (strcmp(name, "rights-user") == 0)
+    {
+        exit(UserChild() ? 0 : 1);
+    }
+    else if (strcmp(name, "rights-restrict") == 0)
+    {
+        exit(RestrictedParent() ? 0 : 1);
+    }
+    else if (strcmp(name, "rights-inherited") == 0)
+    {
+        exit(InheritedChild() ? 0 : 1);
+    }
+    else if (strcmp(name, "rights-restrict-only") == 0)
+    {
+        exit(Restrict(RightsAll & ~RightPower) == 0 ? 0 : 1);
+    }
+    else if (strcmp(name, "rights-user-only") == 0)
+    {
+        exit(SetUserIds(1000, 1000, 1000) == 0 ? 0 : 1);
     }
     else
     {
@@ -823,7 +1152,7 @@ void CheckZeroLengthRanges()
 
 constexpr char Help[] =
     "usage: hardening\n"
-    "Runs 85 checks that the kernel rejects bad syscalls, pointers, program files,\n"
+    "Runs 94 checks that the kernel rejects bad syscalls, pointers, program files,\n"
     "and memory violations from user programs.";
 
 int main(int argc, char** argv)
@@ -900,6 +1229,23 @@ int main(int argc, char** argv)
     Check(ChildTerminated("hardening signal-misaligned-handler"),
           "a signal handler at a misaligned address");
 #endif
+
+    Check(ChildExitedCleanly("hardening rights-initial"),
+          "a child of the shell has uid 0, gid 0, every right and no flags");
+    Check(ChildExitedCleanly("hardening rights-power"),
+          "Shutdown from a session leader without Power is refused and the system stays up");
+    Check(ChildExitedCleanly("hardening rights-net-admin"),
+          "NetworkSettings changes without NetAdmin are refused");
+    Check(ChildExitedCleanly("hardening rights-mount"),
+          "Mount, Unmount and Eject without Mount are refused");
+    Check(ChildExitedCleanly("hardening rights-time"), "SetClock without Time is refused");
+    Check(ChildExitedCleanly("hardening rights-identity"),
+          "SpawnWith and SetUserIds without Identity are refused");
+    Check(ChildExitedCleanly("hardening rights-drop"),
+          "after SetUserIds to 1000 the console and uid 0 are out of reach");
+    Check(ChildExitedCleanly("hardening rights-restrict"),
+          "a plain Spawn by a process that restricted itself passes the cut on");
+    Check(CredentialsDoNotLeak(), "spawns, refusals and exits leave no credentials behind");
 
     constexpr uint64_t ChildLimit = 16;
     uint64_t children[ChildLimit];

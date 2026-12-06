@@ -35,6 +35,14 @@ void Initialize(Term* terms, Framebuffer* framebuffer);
 // Draws console on the framebuffer and sends it the keys; may run in interrupt context.
 void Show(uint32_t console);
 uint32_t Shown();
+// The switch hold (TerminalControlHoldSwitch, security design 5.5): while holder has it, Show
+// refuses a console whose terminal has a session other than session. Taking it shows console, the
+// holder's own. SyscallErrorBusy while another holder has it; ReleaseSwitchHold is
+// SyscallErrorNotPermitted from a process that is not the holder. EndSwitchHold is the holder's
+// exit and does nothing for anyone else.
+uint64_t HoldSwitch(const void* holder, uint64_t session, uint32_t console);
+uint64_t ReleaseSwitchHold(const void* holder);
+void EndSwitchHold(const void* holder);
 // Redraws the status bar soon, e.g. after the foreground program changes.
 void NotifyStatusChanged();
 // The console from 0 that terminal belongs to, or Count for a pseudo-terminal or null.

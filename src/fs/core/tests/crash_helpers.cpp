@@ -187,6 +187,29 @@ Change Mode(std::string path, std::uint32_t mode)
     };
 }
 
+Change Chattr(std::string path, std::optional<std::uint32_t> mode,
+              std::optional<std::uint32_t> owner, std::optional<std::uint32_t> group)
+{
+    return [path, mode, owner, group](Filesystem& fs) -> Status
+    {
+        const Result<NodeId> node = Walk(fs, path);
+        AttributeChanges changes{};
+        changes.mode = mode;
+        changes.owner = owner;
+        changes.group = group;
+        return node ? fs.SetAttributes(*node, changes) : std::unexpected(node.error());
+    };
+}
+
+Change ClearBits(std::string path)
+{
+    return [path](Filesystem& fs) -> Status
+    {
+        const Result<NodeId> node = Walk(fs, path);
+        return node ? fs.ClearSetIdBits(*node) : std::unexpected(node.error());
+    };
+}
+
 Change Together(std::vector<Change> parts)
 {
     return [parts](Filesystem& fs) -> Status

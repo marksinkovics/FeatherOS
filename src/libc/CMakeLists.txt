@@ -1,6 +1,7 @@
 set(CMAKE_CXX_FLAGS "")
 
 add_library(featheros_c STATIC
+    account_database.cpp
     address_text.cpp
     local_address.cpp
     message_control.cpp
@@ -22,16 +23,19 @@ add_library(featheros_c STATIC
     lock.cpp
     big_integer.cpp
     environment_table.cpp
+    file_mode.cpp
     float_bits.cpp
     float_format.cpp
     float_parse.cpp
     format.cpp
     heap_allocator.cpp
     heap_sort.cpp
+    identity.cpp
     math_functions.cpp
     scan.cpp
     spawn_request.cpp
     time_format.cpp
+    ../user/auth/accounts.cpp
     ../user/calendar.cpp
     pseudo_terminal.cpp
     termios.cpp
@@ -58,6 +62,7 @@ add_library(featheros_c STATIC
     uchar.cpp
     unicode_conversion.cpp
     unistd.cpp
+    user_ids.cpp
     wide_division.cpp
     arch/${ARCH}/setjmp.cpp
     arch/${ARCH}/signal_return.cpp

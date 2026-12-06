@@ -28,6 +28,7 @@ struct __posix_spawn_file_action
     int descriptor;
     int source;
     int flags;
+    mode_t mode;
     char path[PATH_MAX];
 };
 
@@ -37,10 +38,21 @@ typedef struct
     struct __posix_spawn_file_action actions[POSIX_SPAWN_MAXIMUM_FILE_ACTIONS];
 } posix_spawn_file_actions_t;
 
+// The fields after process_group are FeatherOS's (the _np setters below); use the functions, not
+// the fields. A spawn whose attributes set none of them is a plain Spawn.
 typedef struct
 {
     short flags;
     pid_t process_group;
+    unsigned int selected;
+    uid_t user;
+    gid_t group;
+    unsigned int group_count;
+    gid_t groups[4];
+    mode_t file_mask;
+    unsigned long long rights;
+    unsigned int descriptors;
+    char directory[PATH_MAX];
 } posix_spawnattr_t;
 
 __BEGIN_DECLS
@@ -60,7 +72,8 @@ int posix_spawnp(pid_t* pid, const char* file, const posix_spawn_file_actions_t*
 int posix_spawn_file_actions_init(posix_spawn_file_actions_t* file_actions);
 int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t* file_actions);
 // Each fails with ENOMEM past POSIX_SPAWN_MAXIMUM_FILE_ACTIONS, and addopen with ENAMETOOLONG
-// for a path of PATH_MAX characters or more.
+// for a path of PATH_MAX characters or more. addopen's mode is open's, applied with the caller's
+// file mask when the action runs (in the caller, before the child starts); it needs O_CREAT.
 int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t* file_actions, int descriptor,
                                      int target);
 int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t* file_actions, int descriptor,
@@ -72,6 +85,23 @@ int posix_spawnattr_getflags(const posix_spawnattr_t* attributes, short* flags);
 int posix_spawnattr_setflags(posix_spawnattr_t* attributes, short flags);
 int posix_spawnattr_getpgroup(const posix_spawnattr_t* attributes, pid_t* process_group);
 int posix_spawnattr_setpgroup(posix_spawnattr_t* attributes, pid_t process_group);
+
+// FeatherOS extensions, for a caller that holds the right to ask (docs/design/security.md 4.1).
+// The kernel decides; a refusal comes back from posix_spawn as EPERM (an identity or a right the
+// caller may not give) or EINVAL.
+// The child gets these user and group ids, all three of each, and the supplementary groups (at
+// most 4), and the file creation mask (at most 0777). Needs the caller's Identity right unless the
+// ids are its own. EINVAL for more than 4 groups, a mask above 0777 or an id of 0xFFFFFFFF.
+int posix_spawnattr_setcredentials_np(posix_spawnattr_t* attributes, uid_t user, gid_t group,
+                                      const gid_t* groups, int group_count, mode_t file_mask);
+// The child's rights: a subset of the caller's, else EPERM from posix_spawn. 0 asks for none.
+int posix_spawnattr_setrights_np(posix_spawnattr_t* attributes, unsigned long long rights);
+// The child starts in this directory (a path, relative to the caller's working directory).
+// ENAMETOOLONG for PATH_MAX characters or more, EINVAL for an empty path.
+int posix_spawnattr_setdirectory_np(posix_spawnattr_t* attributes, const char* path);
+// The child inherits only the descriptors numbered below count (3 for the standard ones), and
+// that of those which are not close-on-exec. EINVAL for a count below 0 or above 1024.
+int posix_spawnattr_setdescriptors_np(posix_spawnattr_t* attributes, int count);
 
 __END_DECLS
 

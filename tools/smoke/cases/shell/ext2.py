@@ -3,6 +3,10 @@ import re
 from smoke.cases.shell.part import Part
 from smoke.script import Lines
 
+ROOT = r"(?:0|root)"
+PERSON = r"(?:1000|feather)"
+ADMIN = r"(?:100|admin)"
+
 # The ext2 partition is vda6 (tools/create_test_disk.py). Everything on it but
 # lost+found belongs to user and group 1000, hello.txt is 0640 in group 100,
 # and every time is 2026-01-01. The part first mounts the FAT16 partition,
@@ -63,21 +67,23 @@ EXPECTED_EXT2_OUTPUT = (
 # ls shows the long name whole, and stat gives links their own size.
 LISTING = re.compile(
     r"^" + re.escape(LONG_EXT2_NAME.decode()) + r" 15\r?$"
-    r"(?s:.*?)^2 directories, 5 files, 80119 bytes\r?$",
+    r"(?s:.*?)^3 directories, 5 files, 80119 bytes\r?$",
     re.MULTILINE,
 )
 LONG_LISTING = tuple(
     re.compile(line, re.MULTILINE)
     for line in (
-        r"^-rw-r--r-- +1 +1000 +1000 +15 2026-01-01 00:00 "
+        rf"^-rw-r--r-- +1 +{PERSON} +{PERSON} +15 2026-01-01 00:00 "
         + re.escape(LONG_EXT2_NAME.decode())
         + r"\r?$",
-        r"^drwxr-xr-x +3 +1000 +1000 +1024 2026-01-01 00:00 docs\r?$",
-        r"^lrwxrwxrwx +1 +1000 +1000 +9 2026-01-01 00:00 fast-link"
+        rf"^drwxr-xr-x +3 +{PERSON} +{PERSON} +1024 2026-01-01 00:00 docs\r?$",
+        rf"^lrwxrwxrwx +1 +{PERSON} +{PERSON} +9 2026-01-01 00:00 fast-link"
         r" -> hello\.txt\r?$",
-        r"^lrwxrwxrwx +1 +1000 +1000 +64 2026-01-01 00:00 slow-link -> "
+        rf"^lrwxrwxrwx +1 +{PERSON} +{PERSON} +64 2026-01-01 00:00 "
+        r"slow-link -> "
         r"docs/notes/(\.\./notes/){5}deep\.txt\r?$",
-        r"^-rw-r----- +1 +1000 +100 +31 2026-01-01 00:00 hello\.txt\r?$",
+        rf"^-rw-r----- +1 +{PERSON} +{ADMIN} +31 2026-01-01 00:00 "
+        r"hello\.txt\r?$",
     )
 )
 # The VFS follows both links: the fast one's target is in its inode, the slow
@@ -94,7 +100,7 @@ WRITTEN = tuple(
     re.compile(line, re.MULTILINE)
     for line in (
         r"> cat /mnt/soft\r?\nshell wrote this\r?$",
-        r"^-rw-rw-rw- +2 +0 +0 +17 \S+ \S+ renamed\.txt\r?$",
+        rf"^-rw-r--r-- +2 +{ROOT} +{ROOT} +17 \S+ \S+ renamed\.txt\r?$",
     )
 )
 TMP_LISTING = re.compile(

@@ -13,6 +13,7 @@ from smoke.cases.interrupt import Interrupt
 from smoke.cases.ipc import Ipc
 from smoke.cases.keyboard import Keyboard
 from smoke.cases.memory import Memory
+from smoke.cases.migration import Migration
 from smoke.cases.network import Network
 from smoke.cases.no_disk import NoDisk
 from smoke.cases.normal_boot import NormalBoot
@@ -27,6 +28,7 @@ from smoke.cases.root_disk import RootDisk
 from smoke.cases.scheduler import Scheduler
 from smoke.cases.screen import DEFAULT_SCREEN, ScreenCase
 from smoke.cases.screen_size import ScreenSize
+from smoke.cases.security import Security
 from smoke.cases.shell import Shell
 from smoke.cases.shell_ui import ShellUi
 from smoke.cases.smp import Smp
@@ -60,6 +62,17 @@ SWITCHES = {
         "Run shmtest (shared memory objects mapped by several processes, "
         "faults, killed mappers, exit order and leaks) and unixtest (local "
         "stream sockets)",
+    ),
+    "migration": (
+        Migration,
+        "Boot twice on a root from before owners and modes were enforced: "
+        "init lists what it would change and applies it after a key",
+    ),
+    "security": (
+        Security,
+        "Run sectest, which starts its checks as user 1000 with SpawnWith: "
+        "refused operations, narrowing rights, descriptor limits and process "
+        "IDs",
     ),
     "timer": (Timer, "Expect the architecture-specific periodic timer test"),
     "scheduler": (Scheduler, "Expect cooperative task switching to pass"),
