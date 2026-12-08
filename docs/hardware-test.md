@@ -1,0 +1,163 @@
+# The hardware run (M45 L2)
+
+Boot FeatherOS from a USB stick on a real x86-64 UEFI machine, from a stick written on a Mac. About an hour when nothing fails. Reference (boot words, log lines, stick layout, record of runs): `docs/hardware.md`.
+
+**Nothing here has been run on real hardware.** What was checked is the stick image in QEMU with the edk2 UEFI firmware, booted from a USB drive: with a Debug build both menu entries, with a Release build the desktop entry; `hwreport --save` wrote its report to the stick from each, and the desktop entry drew a picture at 1920x1080 (the picture was not compared with a reference, and the steps of section 5 other than the report were not driven from the stick). The `dd` and `diskutil` commands and Limine's menu keys below were not tried.
+
+## 0. Before you start
+
+- This is an experimental kernel. Back up anything on the test machine that matters.
+- Nothing in the stick's boot configuration mounts an internal disk, and NVMe and AHCI disks are read-only unless the command line has `storage=rw`. **Do not add `storage=rw`.** These drivers were tested only in QEMU.
+- You need: a USB stick of 256 MB or more (it is erased), a USB mouse in case the touchpad does not move (touchpads that use I2C do not work), a USB keyboard in case the internal one does not type, and a phone for photographs.
+
+## 1. Build the stick image (on the Mac)
+
+In the repository, on the branch under test; note the commit (`git rev-parse --short HEAD`).
+
+```sh
+BUILD_TYPE=Release ./build.sh --arch x86_64 build
+BUILD_DIR=build/x86_64-release bash tools/make_usb_stick.sh
+```
+
+The image is `build/x86_64-release/featheros-usb.img`. `make_usb_stick.sh` needs mtools (`brew install mtools`) and python3.
+
+The desktop entry asks for 1920x1080. If the panel is something else, set it, up to 2560x1600:
+
+```sh
+SCREEN=1366x768 BUILD_DIR=build/x86_64-release bash tools/make_usb_stick.sh
+SCREEN=auto BUILD_DIR=build/x86_64-release bash tools/make_usb_stick.sh
+```
+
+`auto` leaves the choice to the firmware. On a panel above 2560x1600 that choice can be a mode FeatherOS does not support, and then nothing is shown. What the boot loader does when the asked size does not exist is not known.
+
+On a dense panel, where text at 100% is too small to read, build the desktop at 200%:
+
+```sh
+SCALE=200 BUILD_DIR=build/x86_64-release bash tools/make_usb_stick.sh
+```
+
+`SCALE` is 100 (the default) or 200, is set when the stick is built, and does not change the text console entry. It combines with `SCREEN`.
+
+## 2. Write the stick
+
+Either let the script do it (it lists external disks, asks for the disk name again, writes, reads back and ejects; `--list`, `--dry-run`, `--image PATH`, or pass `diskN`):
+
+```sh
+bash tools/write_usb_stick.sh
+```
+
+It was tried only without a stick (its refusals), never on one. Or by hand:
+
+**`dd` overwrites whatever device you name, without asking and with no undo. A wrong number destroys the Mac's disk or another drive.** Unplug other external drives first.
+
+```sh
+diskutil list external physical        # without the stick: note what is there
+# plug the stick in
+diskutil list external physical        # the new /dev/diskN is the stick; check its size
+diskutil unmountDisk /dev/diskN
+sudo dd if=build/x86_64-release/featheros-usb.img of=/dev/rdiskN bs=4m
+diskutil eject /dev/diskN
+```
+
+Replace `N` in all three places. If you are not certain which disk is the stick, stop.
+
+## 3. Firmware settings
+
+- UEFI boot; no CSM or legacy boot is needed, and the stick has no BIOS boot.
+- Secure Boot off.
+- Fast Boot off.
+- Write down "USB legacy support" and "xHCI mode". Start with legacy support on.
+
+Boot the stick from the firmware's one-time boot menu. Limine shows its menu for 5 seconds:
+
+- `FeatherOS` (the default): the desktop.
+- `FeatherOS (text console)`: a verbose boot (no `boot=splash`, so the kernel log is on the screen) at 1024x768.
+
+No menu means the stick holds `featheros.iso`, which hides it, and not `featheros-usb.img`.
+
+**Choose the text console first.** Press an arrow key to stop the countdown.
+
+## 4. Text console
+
+1. Wait for the shell prompt (the user is root; no login). Photograph the screen if anything in the log looks wrong.
+2. Type on the internal keyboard, then on the USB keyboard.
+3. Save the report:
+
+   ```sh
+   hwreport --save
+   ```
+
+   Expected last line: `hwreport: saved logs/report-1.txt on sda2 and ejected sda` (the names may differ). `fbbench` draws on the screen meanwhile. A stick that does not report itself removable ends in `... and unmounted it; sda is not removable, so it was not ejected` instead: the report is written, and step 4 is not needed.
+4. Unplug the stick and plug it in again, then wait a few seconds. It is needed for the next save. Re-plugging after an eject was not tried; it may come back as `sdb`, which `hwreport` handles by itself.
+5. Also try `lsusb` and `mousetest 20` (move the USB mouse).
+6. `shutdown`. Note whether the machine turns off.
+
+## 5. Desktop
+
+Boot again and let the default entry start.
+
+**Login.** The image has one person, `feather`, with an **empty password** (an administrator). `root` cannot log in. With an empty password the desktop starts at once, with no login screen. Everything is in RAM: a password you set, files and settings are gone after a reboot.
+
+Keys: `Super` is the Windows or Command key. `Super+Space` opens the launcher, `Super+Tab` switches windows, `Super+W` closes a window, `Super+Q` quits an app, `Super+Alt+Esc` opens Force Quit.
+
+Check, and note what fails:
+
+1. **Splash:** whole and centred, the progress bar fills, it hands over to the desktop with no black or text screen in between. Any flicker.
+2. **Desktop:** the right size, the mouse moves, a window drags without tearing or lag.
+3. **Terminal:** run `ls`; resize the window; open a second window (New Window).
+4. **Files:** make a folder (`Super+Shift+N`), move it to the Trash (`Delete`), Empty Trash.
+5. **Notes:** write a note, save it, close it, open it again.
+6. **Calculator** and **System Settings:** open each; try the Desktop, Dock, Menu Bar, Workspaces and Notifications panes.
+7. **Password:** in Terminal run `passwd`. At `Old password:` press Enter, then type the new one twice.
+8. **Lock:** `Super+L`. A wrong password is refused, the right one unlocks. Note how long unlocking takes. While locked, try `Alt+F2` and `Alt+F1`: the other console must ask for a login and the desktop must still be locked afterwards.
+9. **Log out:** Feather menu, `Log Out…`. The login screen appears; log in again. On the login and lock screens Restart and Shut Down work with the pointer only, and Caps Lock is not shown.
+10. **Report:** press `Alt+F2` (with `Fn` if the keyboard needs it), log in as `feather`, run
+
+    ```sh
+    sudo hwreport --save
+    ```
+
+    and give the password again (Enter if you did not set one). Wait for the `hwreport: saved` line, then `Alt+F1` returns to the desktop.
+11. **Shut Down:** Feather menu, `Shut Down…`. The machine should turn off. A refused power off returns to the login screen with no message. If it stays on, hold the power button; nothing can be lost.
+
+These also close open checks of M43 (an interactive boot, set a password and lock) and M44 (use the five apps). The review of the "Scope" sections of `docs/design/M43.md` and `docs/design/M44.md` is yours too.
+
+Known defect, do not report it again: a document handed to an app running as uid 0 can be saved over even when it was passed read-only (`docs/deferred.md`, "Known defects").
+
+## 6. If it hangs or shows nothing
+
+| What happens | Do |
+|---|---|
+| The firmware does not offer or start the stick | Check section 3; try another port (USB 2 and USB 3); write the stick again. Record the firmware version |
+| The menu appears, then nothing, on both entries | Photograph. At the menu press `e`, add the words below one at a time, boot with `F10` |
+| The text console works, the desktop does not | Boot the text entry and `hwreport --save`. Rebuild the stick with another `SCREEN` |
+| The splash stays | `Esc` shows the kernel log, `Alt+F2` goes to a login console. Without boot progress the splash ends by itself after 15 s |
+| No keyboard | Use the USB keyboard; try `ps2=off`, then `usb=off` |
+| The touchpad or TrackPoint misbehaves (jumps, wrong or stuck buttons, no motion) | Add `ps2=relative`: the pad is then a plain relative mouse without two-finger scrolling. Record the `Mouse:` lines of `dmesg` from both boots |
+| The mouse or the stick is not seen | `usb=poll`, other port, legacy support off |
+| Wrong keys from a USB keyboard | `usbhid=report` (the layout is US only) |
+| The log stops after the `PCI:` lines | On the text console entry press `e`, add `calibrate=pit`, `calibrate=hpet`, `calibrate=pmtimer` or `apic=x2apic` to `cmdline:`, one at a time, and record the last line of each |
+| A panic | Photograph the whole screen, including the registers |
+| The panic is `IPI target APIC id does not fit the xAPIC` | Boot with `apic=x2apic` |
+| The clock runs clearly fast or slow | Record the `Timer` lines of `dmesg` |
+
+The words to add after `cmdline:` (add the line if the text entry has none), one at a time: `usb=poll`, `ps2=off`, `ps2=relative`, `usb=off`, `usbhid=report`. They can also be built in: `KERNEL_CMDLINE=usb=poll BUILD_DIR=build/x86_64-release bash tools/make_usb_stick.sh`.
+
+If `hwreport --save` cannot find or write the stick, photograph its message and the output of `cat /proc/partitions` and `dmesg | tail -n 60`.
+
+USB keyboards and mice: `dmesg | grep " hid "` shows, per HID interface, its endpoint and descriptor length, then the mode chosen or why it was skipped, and the first 4 refused resubmits. Report contents are never logged.
+
+## 7. What to record
+
+Add an entry under "Runs" in `docs/hardware.md`: date, commit, machine, CPU, firmware version and settings, entry and added words, panel size, keyboard, mouse, each check of section 5 that failed, and the report file names.
+
+On the Mac the stick's `FEATHERLOG` volume holds `logs/report-*.txt`. Copy them to `docs/hardware/` after reading them (they list the machine's devices and disks). Keep the photographs with your notes.
+
+## 8. Known limits
+
+- Not supported: Wi-Fi, sound, battery, sleep, the lid, backlight control, I2C-HID keyboards and touchpads, EHCI-only USB ports, panels above 2560x1600.
+- Nothing is saved across a reboot (RAM root).
+- One person and one session at a time.
+- The kernel log keeps 64 KiB; on a long boot or after much use the oldest lines are gone from the report, so save the first report early.
+- Frame times of a dragged window are not measured; the report has `fbbench --quick` only.
+- More: `docs/limits.md`, `docs/hardware.md` section 6.

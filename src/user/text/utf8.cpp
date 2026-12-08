@@ -192,6 +192,27 @@ bool Utf8Units::Pending() const
     return m_decoder.Pending();
 }
 
+size_t EncodeUtf8(char32_t code_point, char out[4])
+{
+    if (code_point > 0x10FFFF || (code_point >= 0xD800 && code_point <= 0xDFFF))
+    {
+        code_point = ReplacementCharacter;
+    }
+    if (code_point < 0x80)
+    {
+        out[0] = static_cast<char>(code_point);
+        return 1;
+    }
+    const size_t length = code_point < 0x800 ? 2 : code_point < 0x10000 ? 3 : 4;
+    constexpr uint8_t Leads[] = {0xC0, 0xE0, 0xF0};
+    out[0] = static_cast<char>(Leads[length - 2] | (code_point >> (6 * (length - 1))));
+    for (size_t index = 1; index < length; ++index)
+    {
+        out[index] = static_cast<char>(0x80 | ((code_point >> (6 * (length - 1 - index))) & 0x3F));
+    }
+    return length;
+}
+
 char32_t DecodeNext(const char* text, size_t length, size_t* used)
 {
     if (length == 0)

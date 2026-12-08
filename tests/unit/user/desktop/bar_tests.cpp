@@ -1,0 +1,665 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include "../ui/render_support.h"
+
+#include "user/desktop/shell/bar_model.h"
+#include "user/desktop/shell/bar_view.h"
+#include "user/desktop/shell/status.h"
+#include "user/desktop/wire/shell_messages.h"
+#include "user/ui/art.h"
+
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+using namespace FeatherOS::Desktop;
+using namespace FeatherOS::Desktop::Shell;
+namespace UI = FeatherOS::UI;
+namespace Text = FeatherOS::Text;
+
+namespace
+{
+
+class MemorySource final : public Session::FileSource
+{
+public:
+    std::map<std::string, std::string> files;
+
+    bool List(std::vector<std::string>* names, size_t limit) override
+    {
+        names->clear();
+        for (const auto& file : files)
+        {
+            if (names->size() < limit)
+            {
+                names->push_back(file.first);
+            }
+        }
+        return true;
+    }
+
+    bool Read(const std::string& name, std::string* bytes, size_t limit) override
+    {
+        const auto found = files.find(name);
+        if (found == files.end())
+        {
+            return false;
+        }
+        *bytes = found->second.substr(0, limit + 1);
+        return true;
+    }
+};
+
+Session::Registry MakeRegistry(const std::vector<std::pair<std::string, std::string>>& apps)
+{
+    MemorySource source;
+    for (const auto& [id, name] : apps)
+    {
+        source.files[id + ".app"] = "name=" + name + "\ncommand=/system/" + id + "\n";
+    }
+    Session::Registry registry;
+    registry.Load(source);
+    return registry;
+}
+
+int64_t Clock(const char* text)
+{
+    int64_t seconds = 0;
+    REQUIRE(ParseClock(text, &seconds));
+    return seconds;
+}
+
+std::string Bytes(const Text::Foreign& text)
+{
+    return std::string(text.Bytes());
+}
+
+std::vector<std::string> Titles(const BarModel& bar)
+{
+    std::vector<std::string> titles;
+    for (const BarMenu& menu : bar.Menus())
+    {
+        titles.push_back(Bytes(menu.title));
+    }
+    return titles;
+}
+
+std::vector<std::string> Labels(const BarMenu& menu)
+{
+    std::vector<std::string> labels;
+    for (const BarRow& row : menu.rows)
+    {
+        labels.push_back(row.kind == BarRowKind::Separator ? "-"
+                         : row.kind == BarRowKind::Header  ? "[" + Bytes(row.label) + "]"
+                                                           : Bytes(row.label));
+    }
+    return labels;
+}
+
+const BarRow& RowNamed(const BarMenu& menu, const std::string& label)
+{
+    for (const BarRow& row : menu.rows)
+    {
+        if (Bytes(row.label) == label)
+        {
+            return row;
+        }
+    }
+    FAIL("no row " << label);
+    return menu.rows.front();
+}
+
+const BarMenu& MenuNamed(const BarModel& bar, const std::string& title)
+{
+    for (const BarMenu& menu : bar.Menus())
+    {
+        if (Bytes(menu.title) == title)
+        {
+            return menu;
+        }
+    }
+    FAIL("no menu " << title);
+    return bar.Menus().front();
+}
+
+void SetText(char* field, size_t size, const std::string& text)
+{
+    std::memset(field, 0, size);
+    std::memcpy(field, text.data(), std::min(text.size(), size - 1));
+}
+
+struct Scene
+{
+    ShellMirror mirror;
+
+    Scene()
+    {
+        mirror.has_state = true;
+        mirror.state.output_width = 1024;
+        mirror.state.output_height = 768;
+        mirror.state.workspace = 1;
+        mirror.state.workspace_count = 4;
+    }
+
+    void App(uint32_t app, const std::string& id, uint32_t flags)
+    {
+        Wire::ShellApp body = {};
+        body.flags = flags;
+        body.windows = 1;
+        SetText(body.app_id, sizeof(body.app_id), id);
+        mirror.apps[app] = body;
+    }
+
+    void Window(uint32_t window, uint32_t app, uint32_t workspace, uint32_t zone = 0)
+    {
+        Wire::ShellWindow body = {};
+        body.app = app;
+        body.workspace = workspace;
+        body.zone = zone;
+        SetText(body.title, sizeof(body.title), "window");
+        mirror.windows[window] = body;
+    }
+
+    void Focus(uint32_t window)
+    {
+        mirror.state.focused_window = window;
+        mirror.state.focused_app = window == 0 ? 0 : mirror.windows[window].app;
+    }
+
+    // The app's own list: `menus` titles, each with the rows given.
+    void Menus(uint32_t app, const std::vector<std::pair<std::string, std::vector<std::string>>>& menus)
+    {
+        ShellMirror::Menu list;
+        list.serial = 1;
+        uint32_t index = 0;
+        uint32_t id = 1;
+        const auto add = [&](uint32_t menu, uint32_t kind, uint32_t flags, const std::string& text)
+        {
+            Wire::MenuItem item = {};
+            item.serial = 1;
+            item.index = index++;
+            item.menu = menu;
+            item.kind = kind;
+            item.flags = flags;
+            item.id = kind == Wire::MenuKindItem && menu != 0 ? id++ : 0;
+            SetText(item.text, sizeof(item.text), text);
+            list.items.push_back(item);
+        };
+        for (const auto& menu : menus)
+        {
+            add(0, Wire::MenuKindItem, Wire::MenuEnabled, menu.first);
+        }
+        for (uint32_t number = 1; number <= menus.size(); ++number)
+        {
+            for (const std::string& row : menus[number - 1].second)
+            {
+                if (row == "-")
+                {
+                    add(number, Wire::MenuKindSeparator, 0, "");
+                }
+                else if (row[0] == '!')
+                {
+                    add(number, Wire::MenuKindItem, 0, row.substr(1));
+                }
+                else
+                {
+                    add(number, Wire::MenuKindItem, Wire::MenuEnabled, row);
+                }
+            }
+        }
+        mirror.menus[app] = list;
+    }
+};
+
+int32_t Measure(const Text::Foreign& text, bool tabular)
+{
+    UITest::UseSystemFonts();
+    return BarView::Measure(text, tabular);
+}
+
+// Seven pixels per byte: a stand-in for any font, so overflow is tested without one.
+int32_t FixedMeasure(const Text::Foreign& text, bool)
+{
+    return static_cast<int32_t>(text.Size()) * 7;
+}
+
+bool IsStatus(BarItemKind kind)
+{
+    return kind == BarItemKind::Quill || kind == BarItemKind::Workspaces ||
+           kind == BarItemKind::Notifications || kind == BarItemKind::Clock;
+}
+
+// The bar's overflow rule at one width: the status is whole at the right, every shown item of
+// the left ends before it, and what is left out is the end of the left's list.
+void CheckOverflow(const BarModel& bar, int32_t width)
+{
+    INFO("width " << width);
+    int32_t status_left = width;
+    int32_t status_right = 0;
+    for (const BarItem& item : bar.Items())
+    {
+        if (IsStatus(item.kind))
+        {
+            REQUIRE(item.shown);
+            status_left = std::min(status_left, item.rect.x);
+            status_right = std::max(status_right, item.rect.x + item.rect.width);
+        }
+    }
+    CHECK(status_right == width - BarPadding);
+    bool gone = false;
+    int32_t last_right = 0;
+    size_t left_out = 0;
+    for (const BarItem& item : bar.Items())
+    {
+        if (IsStatus(item.kind))
+        {
+            continue;
+        }
+        if (!item.shown)
+        {
+            gone = true;
+            ++left_out;
+            continue;
+        }
+        CHECK_FALSE(gone);
+        CHECK(item.rect.x >= last_right);
+        CHECK(item.rect.x + item.rect.width + BarGap <= status_left);
+        last_right = item.rect.x + item.rect.width;
+    }
+    CHECK(left_out == bar.LeftOut());
+}
+
+} // namespace
+
+TEST_CASE("bar clock texts", "[bar]")
+{
+    CHECK(ClockText(Clock("2026-11-30 09:41")) == "Mon 30 Nov  09:41");
+    CHECK(ClockText(Clock("2026-11-30T09:41")) == "Mon 30 Nov  09:41");
+    CHECK(ClockText(0) == "Thu 1 Jan  00:00");
+    CHECK(ClockText(Clock("2024-02-29 23:59")) == "Thu 29 Feb  23:59");
+    CHECK(ClockText(Clock("2026-01-04 12:05")) == "Sun 4 Jan  12:05");
+    CHECK(ClockText(Clock("2026-01-05 00:00")) == "Mon 5 Jan  00:00");
+    CHECK(ClockText(Clock("2000-12-31 18:30")) == "Sun 31 Dec  18:30");
+    CHECK(ClockText(Clock("2026-11-30 09:41") + 59) == "Mon 30 Nov  09:41");
+    CHECK(ClockText(Clock("2026-11-30 09:41") + 60) == "Mon 30 Nov  09:42");
+    CHECK(ClockTime(Clock("2026-11-30 09:41")) == "09:41");
+    CHECK(ClockTime(Clock("2026-01-05 00:00")) == "00:00");
+    CHECK(ClockDate(Clock("2026-11-30 09:41")) == "Monday 30 November");
+    CHECK(ClockDate(Clock("2026-01-04 12:05")) == "Sunday 4 January");
+
+    int64_t seconds = 7;
+    for (const char* bad : {"09:41", "2026-11-30 9:41", "2026-02-29 10:00", "2026-13-01 00:00",
+                            "2026-04-31 00:00", "2026-11-30 24:00", "1969-12-31 23:59",
+                            "2026/11/30 09:41", "2026-11-30 09:41 "})
+    {
+        INFO(bad);
+        CHECK_FALSE(ParseClock(bad, &seconds));
+    }
+    CHECK(seconds == 7);
+
+    CHECK(MillisecondsToNextMinute(0) == 60000);
+    CHECK(MillisecondsToNextMinute(1) == 59999);
+    CHECK(MillisecondsToNextMinute(59999) == 1);
+    CHECK(MillisecondsToNextMinute(Clock("2026-11-30 09:41") * 1000 + 30500) == 29500);
+    CHECK(ClockTimerMilliseconds(0) == 60000);
+    CHECK(ClockTimerMilliseconds(59949) == 51);
+    CHECK(ClockTimerMilliseconds(59950) == 50);
+    CHECK(ClockTimerMilliseconds(59997) == 50);
+    CHECK(ClockTimerMilliseconds(59999) == 50);
+}
+
+TEST_CASE("bar view keeps its tiles while nothing drawn changes", "[bar]")
+{
+    Scene scene;
+    scene.App(2, "win", Wire::ShellAppLaunched);
+    scene.Window(5, 2, 1);
+    scene.Focus(5);
+    const Session::Registry registry = MakeRegistry({{"win", "Win"}});
+    BarModel bar;
+    int64_t clock = Clock("2026-11-30 09:41");
+    const auto refresh = [&]
+    {
+        bar.Update(scene.mirror, registry);
+        bar.SetClock(clock);
+        bar.Arrange(1024, &BarView::Measure);
+    };
+    refresh();
+    BarView view(bar, {});
+    REQUIRE(view.Rebuild());
+    const size_t count = view.ChildCount();
+    REQUIRE(count > 0);
+    const UI::Widget* first = view.ChildAt(0);
+    const UI::Widget* last = view.ChildAt(count - 1);
+
+    refresh();
+    CHECK_FALSE(view.Rebuild());
+    CHECK(view.ChildAt(0) == first);
+
+    // The pills repaint on the same tiles.
+    scene.mirror.state.workspace = 2;
+    refresh();
+    CHECK(view.Rebuild());
+    CHECK(view.ChildCount() == count);
+    CHECK(view.ChildAt(0) == first);
+    CHECK(view.ChildAt(count - 1) == last);
+    CHECK_FALSE(view.Rebuild());
+
+    clock += 60;
+    refresh();
+    CHECK(view.Rebuild());
+    REQUIRE(view.ChildCount() == count);
+    CHECK(view.ChildAt(count - 1)->Label() == bar.ClockLabel().Bytes());
+    CHECK_FALSE(view.Rebuild());
+}
+
+TEST_CASE("bar menus with no focused window are the desktop's", "[bar]")
+{
+    Scene scene;
+    BarModel bar;
+    bar.Update(scene.mirror, MakeRegistry({}));
+    CHECK(Bytes(bar.AppMenu().title) == "Desktop");
+    CHECK(bar.FocusedApp() == 0);
+    CHECK(Titles(bar) == std::vector<std::string>{"File", "View", "Window", "Help"});
+    CHECK(Labels(bar.AppMenu()) == std::vector<std::string>{"About FeatherOS", "System Settings…"});
+    CHECK_FALSE(RowNamed(bar.AppMenu(), "System Settings…").enabled);
+    CHECK_FALSE(RowNamed(MenuNamed(bar, "File"), "Open Terminal Here").enabled);
+    CHECK_FALSE(RowNamed(MenuNamed(bar, "View"), "Customize Panels…").enabled);
+    CHECK(RowNamed(MenuNamed(bar, "Window"), "Minimize All").command == "desktop.show");
+
+    bar.Update(scene.mirror, MakeRegistry({{"terminal", "Terminal"}, {"settings", "Settings"}}));
+    CHECK(RowNamed(MenuNamed(bar, "File"), "Open Terminal Here").enabled);
+    CHECK(RowNamed(bar.AppMenu(), "System Settings…").enabled);
+
+    // A focused window the shell was not told of is no focus.
+    scene.mirror.state.focused_window = 9;
+    bar.Update(scene.mirror, MakeRegistry({}));
+    CHECK(Bytes(bar.AppMenu().title) == "Desktop");
+}
+
+TEST_CASE("bar menus of an app without its own list are the shell's", "[bar]")
+{
+    Scene scene;
+    scene.App(2, "win", Wire::ShellAppLaunched);
+    scene.Window(5, 2, 2);
+    scene.Focus(5);
+    const Session::Registry registry = MakeRegistry({{"win", "Win"}});
+    BarModel bar;
+    bar.Update(scene.mirror, registry);
+    CHECK(bar.FocusedApp() == 2);
+    CHECK(Bytes(bar.AppMenu().title) == "Win");
+    CHECK(Labels(bar.AppMenu()) ==
+          std::vector<std::string>{"About Win", "-", "Hide", "Minimize", "Quit Win"});
+    CHECK(Titles(bar) == std::vector<std::string>{"File", "Edit", "Window", "Help"});
+    CHECK_FALSE(RowNamed(MenuNamed(bar, "File"), "New Window").enabled);
+    CHECK(Bytes(RowNamed(MenuNamed(bar, "File"), "Close Window").keys) == "Super+W");
+    CHECK(Labels(MenuNamed(bar, "Edit")) ==
+          std::vector<std::string>{"Undo", "-", "Cut", "Copy", "Paste"});
+    for (const BarRow& row : MenuNamed(bar, "Edit").rows)
+    {
+        CHECK_FALSE(row.enabled);
+    }
+    CHECK(Labels(MenuNamed(bar, "Window")) ==
+          std::vector<std::string>{"Minimize", "Maximize", "-", "[Snap to]", "Left half",
+                                   "Right half", "Top left", "Top right", "Bottom left",
+                                   "Bottom right", "-", "[Move to]", "Workspace 1", "Workspace 2",
+                                   "Workspace 3", "Workspace 4", "-", "Close"});
+    CHECK(RowNamed(MenuNamed(bar, "Window"), "Workspace 2").checked);
+    CHECK_FALSE(RowNamed(MenuNamed(bar, "Window"), "Workspace 1").checked);
+    CHECK(RowNamed(MenuNamed(bar, "Window"), "Workspace 3").argument == 3);
+    CHECK(Bytes(RowNamed(MenuNamed(bar, "Window"), "Workspace 3").keys) == "Super+Shift+3");
+    CHECK(RowNamed(MenuNamed(bar, "Window"), "Bottom right").argument == 7);
+    CHECK(Labels(MenuNamed(bar, "Help")) ==
+          std::vector<std::string>{"Win Help", "Keyboard Shortcuts"});
+
+    // Maximized, opening windows, not answering.
+    scene.Window(5, 2, 2, 1);
+    scene.App(2, "win",
+              Wire::ShellAppLaunched | Wire::ShellAppOpensWindows | Wire::ShellAppUnresponsive);
+    bar.Update(scene.mirror, registry);
+    CHECK(RowNamed(MenuNamed(bar, "Window"), "Restore").command == "window.restore");
+    CHECK(RowNamed(MenuNamed(bar, "File"), "New Window").enabled);
+    CHECK(Labels(bar.AppMenu()).back() == "Force Quit Win");
+
+    // A program that was not launched is named by its id, never by the registry (D10).
+    scene.App(2, "win", 0);
+    bar.Update(scene.mirror, registry);
+    CHECK(Bytes(bar.AppMenu().title) == "win");
+}
+
+TEST_CASE("bar menus of an app with its own list come before Window and Help", "[bar]")
+{
+    Scene scene;
+    scene.App(3, "notes", Wire::ShellAppLaunched | Wire::ShellAppHasMenus);
+    scene.Window(7, 3, 1);
+    scene.Focus(7);
+    scene.Menus(3, {{"File", {"Open\tCtrl+O", "-", "!Save\tCtrl+S"}}, {"Format", {"Bold"}}});
+    BarModel bar;
+    bar.Update(scene.mirror, MakeRegistry({{"notes", "Notes"}}));
+    CHECK(Titles(bar) == std::vector<std::string>{"File", "Format", "Window", "Help"});
+    const BarMenu& file = MenuNamed(bar, "File");
+    CHECK(file.from_app);
+    CHECK(Labels(file) == std::vector<std::string>{"Open", "-", "Save"});
+    CHECK(Bytes(file.rows[0].keys) == "Ctrl+O");
+    CHECK(file.rows[0].enabled);
+    CHECK(file.rows[0].command == BarCommandAppItem);
+    CHECK(file.rows[0].argument == 1);
+    CHECK_FALSE(file.rows[2].enabled);
+    CHECK(file.rows[2].argument == 2);
+    CHECK_FALSE(MenuNamed(bar, "Window").from_app);
+
+    // The focus moves to the desktop: the app's list stays the app's, the bar shows the desktop.
+    scene.Focus(0);
+    bar.Update(scene.mirror, MakeRegistry({}));
+    CHECK(Titles(bar) == std::vector<std::string>{"File", "View", "Window", "Help"});
+}
+
+TEST_CASE("bar workspaces follow the state and the windows", "[bar]")
+{
+    Scene scene;
+    scene.mirror.state.workspace = 3;
+    scene.mirror.state.workspace_count = 5;
+    scene.App(2, "a", 0);
+    scene.Window(4, 2, 2);
+    scene.Window(5, 2, 5);
+    BarModel bar;
+    bar.Update(scene.mirror, MakeRegistry({}));
+    CHECK(bar.Workspace() == 3);
+    CHECK(bar.WorkspaceCount() == 5);
+    CHECK_FALSE(bar.Occupied(1));
+    CHECK(bar.Occupied(2));
+    CHECK_FALSE(bar.Occupied(3));
+    CHECK(bar.Occupied(5));
+    CHECK_FALSE(bar.Occupied(6));
+    CHECK(BarPillsWidth(4) == 65);
+    CHECK(BarPillsWidth(0) == 14);
+    CHECK(BarPillsWidth(30) == 9 * 14 + 8 * 3);
+
+    scene.mirror.state.workspace_count = 40;
+    bar.Update(scene.mirror, MakeRegistry({}));
+    CHECK(bar.WorkspaceCount() == BarMaxWorkspaces);
+}
+
+TEST_CASE("bar item places at 1024 px", "[bar]")
+{
+    Scene scene;
+    scene.App(2, "win", Wire::ShellAppLaunched);
+    scene.Window(5, 2, 1);
+    scene.Focus(5);
+    BarModel bar;
+    bar.Update(scene.mirror, MakeRegistry({{"win", "Win"}}));
+    bar.SetClock(Clock("2026-11-30 09:41"));
+    bar.Arrange(1024, &Measure);
+    std::vector<std::string> places;
+    for (const BarItem& item : bar.Items())
+    {
+        places.push_back(std::to_string(static_cast<int>(item.kind)) + " " +
+                         std::to_string(item.rect.x) + "," + std::to_string(item.rect.y) + " " +
+                         std::to_string(item.rect.width) + "x" +
+                         std::to_string(item.rect.height));
+    }
+    // The prototype's numbers: feather 6+17+6 at the padding, gap 2; text items padded 8 and 8;
+    // status gap 1 ending 6 before the edge; the pills 4 x 14 and 3 x 3.
+    CHECK(places == std::vector<std::string>{
+                        "0 6,2 29x24",
+                        "1 37,2 40x24",
+                        "2 79,2 38x24",
+                        "2 119,2 39x24",
+                        "2 160,2 67x24",
+                        "2 229,2 45x24",
+                        "3 727,2 32x24",
+                        "4 760,2 81x24",
+                        "5 842,2 32x24",
+                        "6 875,2 143x24",
+                    });
+    CHECK(bar.LeftOut() == 0);
+    CHECK(bar.ItemAt(6, 2) == 0);
+    CHECK(bar.ItemAt(5, 2) == NoBarItem);
+    CHECK(bar.ItemAt(20, 1) == NoBarItem);
+    CHECK(bar.ItemAt(20, 26) == NoBarItem);
+}
+
+TEST_CASE("bar titles that do not fit are left out from the right at 600 to 1920 px", "[bar]")
+{
+    Scene scene;
+    scene.App(3, "long", Wire::ShellAppLaunched | Wire::ShellAppHasMenus);
+    scene.Window(7, 3, 1);
+    scene.Focus(7);
+    std::vector<std::pair<std::string, std::vector<std::string>>> menus;
+    for (int number = 1; number <= 12; ++number)
+    {
+        menus.push_back({"A rather long menu title " + std::to_string(number), {"Item"}});
+    }
+    scene.Menus(3, menus);
+    const Session::Registry registry = MakeRegistry({});
+    for (const auto& measure : {BarMeasure(&FixedMeasure), BarMeasure(&Measure)})
+    {
+        BarModel bar;
+        bar.Update(scene.mirror, registry);
+        bar.SetClock(Clock("2026-11-30 09:41"));
+        for (int32_t width = 600; width <= 1920; width += 8)
+        {
+            bar.Arrange(width, measure);
+            CheckOverflow(bar, width);
+        }
+        bar.Arrange(600, measure);
+        CHECK(bar.LeftOut() > 0);
+        CHECK(bar.Items()[0].shown);
+        bar.Arrange(1920, measure);
+        CHECK(bar.LeftOut() > 0);
+    }
+
+    // One title as long as the wire allows does not fit at 600 and does not cut the status.
+    scene.Menus(3, {{std::string(Wire::MenuTextLength - 1, 'W'), {"Item"}}, {"Short", {"Item"}}});
+    BarModel bar;
+    bar.Update(scene.mirror, registry);
+    bar.Arrange(600, &Measure);
+    CheckOverflow(bar, 600);
+    CHECK_FALSE(bar.Items()[2].shown);
+    CHECK_FALSE(bar.Items()[3].shown);
+
+    // The desktop's few titles fit everywhere.
+    scene.Focus(0);
+    bar.Update(scene.mirror, registry);
+    for (int32_t width = 600; width <= 1920; width += 40)
+    {
+        bar.Arrange(width, &Measure);
+        CheckOverflow(bar, width);
+        CHECK(bar.LeftOut() == 0);
+    }
+}
+
+TEST_CASE("bar sheets in dusk and the light high-contrast theme", "[bar]")
+{
+    REQUIRE(UI::LoadArt(FEATHEROS_OUTLINES_FILE) == FeatherOS::Graphics::OutlineStatus::Ok);
+    struct Cell
+    {
+        std::string name;
+        int32_t width;
+        uint32_t focus;
+        int32_t hover_x;
+    };
+    // The desktop; an app at 1024 px with the pointer on its second title; a long list at 600 px.
+    const std::vector<Cell> cells = {
+        {"desktop", 1024, 0, -1}, {"app", 1024, 5, 0}, {"long", 600, 7, -1}};
+    std::vector<UITest::SheetCell> sheet;
+    for (const Cell& cell : cells)
+    {
+        sheet.push_back(
+            {cell.name,
+             {cell.width, BarHeight},
+             [cell](UITest::Driver& driver)
+             {
+                 auto scene = std::make_unique<Scene>();
+                 scene->mirror.state.workspace = 2;
+                 scene->App(2, "win", Wire::ShellAppLaunched);
+                 scene->Window(5, 2, 2);
+                 scene->Window(6, 2, 3);
+                 scene->App(3, "long", Wire::ShellAppLaunched | Wire::ShellAppHasMenus);
+                 scene->Window(7, 3, 2);
+                 std::vector<std::pair<std::string, std::vector<std::string>>> menus;
+                 for (int number = 1; number <= 12; ++number)
+                 {
+                     menus.push_back({"Menu title " + std::to_string(number), {"Item"}});
+                 }
+                 scene->Menus(3, menus);
+                 scene->Focus(cell.focus);
+                 auto bar = std::make_shared<BarModel>();
+                 bar->Update(scene->mirror, MakeRegistry({{"win", "Win"}}));
+                 bar->SetClock(Clock("2026-11-30 09:41"));
+                 bar->Arrange(cell.width, &BarView::Measure);
+                 // The callback holds the model the view refers to for as long as the view.
+                 auto view = std::make_unique<BarView>(*bar, BarView::Callbacks{[bar] {}});
+                 view->Rebuild();
+                 driver.window.GetRoot().SetContent(std::move(view));
+                 driver.window.GetRoot().Layout();
+                 if (cell.hover_x >= 0)
+                 {
+                     const BarRect& title = bar->Items()[3].rect;
+                     driver.Enter(title.x + 4, 12);
+                     driver.Move(title.x + 5, 12);
+                 }
+             }});
+    }
+    static const uint32_t BarSheetPins[] = {0xc07df0e7, 0xe43714aa};
+    const UI::ThemeId themes[] = {UI::ThemeId::Dusk, UI::ThemeId::ContrastLight};
+    for (size_t index = 0; index < 2; ++index)
+    {
+        const UI::Theme& theme = UI::BaseTheme(themes[index]);
+        const FeatherOS::Graphics::Surface picture = UITest::RenderSheet(theme, sheet, 1);
+        INFO("theme " << theme.name);
+        const char* dump = std::getenv("FEATHEROS_UI_DUMP");
+        if (dump != nullptr && dump[0] != '\0')
+        {
+            UITest::WritePng(std::filesystem::path(dump) /
+                                 ("bar-" + std::to_string(index) + ".png"),
+                             picture);
+        }
+        CHECK(picture.Checksum() == BarSheetPins[index]);
+    }
+}
+
+TEST_CASE("bar at 200%: the zone, the items and the pills are twice as large", "[bar][scale]")
+{
+    CHECK(BarView::Placement(2000).exclusive == 2 * BarView::Placement().exclusive);
+    CHECK(BarPillsWidth(3, 2000) == 2 * BarPillsWidth(3));
+    const Session::Registry registry = MakeRegistry({{"win", "Win"}});
+    Scene scene;
+    BarModel bar;
+    bar.Update(scene.mirror, registry);
+    bar.Arrange(2048, [](const Text::Foreign&, bool) { return 80; }, 2000);
+    BarModel plain;
+    plain.Update(scene.mirror, registry);
+    plain.Arrange(1024, [](const Text::Foreign&, bool) { return 40; });
+    REQUIRE(bar.Items().size() == plain.Items().size());
+    for (size_t index = 0; index < bar.Items().size(); ++index)
+    {
+        CHECK(bar.Items()[index].rect.x == 2 * plain.Items()[index].rect.x);
+        CHECK(bar.Items()[index].rect.width == 2 * plain.Items()[index].rect.width);
+        CHECK(bar.Items()[index].rect.height == 2 * plain.Items()[index].rect.height);
+    }
+}

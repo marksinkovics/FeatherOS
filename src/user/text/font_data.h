@@ -36,14 +36,24 @@ struct Glyph
     int16_t left;
     int16_t top;
     uint16_t advance;
+    uint8_t first_class;
+    uint8_t second_class;
+};
+
+enum class Feature : uint8_t
+{
+    Tabular = 1,
 };
 
 class FontView
 {
 public:
     static constexpr size_t MaximumFileSize = size_t{4} << 20;
-    static constexpr size_t HeaderSize = 64;
+    static constexpr size_t HeaderSize = 96;
     static constexpr size_t RecordSize = 20;
+    static constexpr uint16_t FormatVersion = 2;
+    static constexpr char32_t Unencoded = 0xFFFFFFFF;
+    static constexpr uint32_t MaximumRecords = 65535;
 
     static FontStatus Parse(const uint8_t* bytes, size_t size, FontView* view);
 
@@ -55,6 +65,11 @@ public:
     int16_t Descent() const;
     uint16_t CellWidth() const;
     uint32_t GlyphCount() const;
+    // Records [0, EncodedCount()) are sorted by code point; the rest are reached only by
+    // Substitute.
+    uint32_t EncodedCount() const;
+    uint16_t XHeight() const;
+    uint16_t CapHeight() const;
     const char* Name() const;
     const char* Notice() const;
 
@@ -68,15 +83,30 @@ public:
     const uint8_t* Bitmap(const Glyph& glyph) const;
     static size_t BitmapStride(uint32_t width);
 
-private:
-    bool Lookup(char32_t code_point, uint32_t* index) const;
+    // The record number of the code point; false, with *index untouched, when the font lacks it.
+    bool Locate(char32_t code_point, uint32_t* index) const;
 
+    bool HasKerning() const;
+    // Pixels after record `first` before record `second`; 0 with no matrix or a record >= count.
+    int32_t Kerning(uint32_t first, uint32_t second) const;
+    // The record `feature` turns `record` into; `record` itself when none.
+    uint32_t Substitute(Feature feature, uint32_t record) const;
+
+private:
     const uint8_t* m_table = nullptr;
     const uint8_t* m_bitmaps = nullptr;
     const char* m_name = nullptr;
     const char* m_notice = nullptr;
     uint32_t m_count = 0;
+    const uint8_t* m_matrix = nullptr;
+    const uint8_t* m_substitutions = nullptr;
+    uint32_t m_encoded = 0;
+    uint32_t m_substitution_count = 0;
     uint32_t m_dense = 0;
+    uint16_t m_x_height = 0;
+    uint16_t m_cap_height = 0;
+    uint8_t m_rows = 0;
+    uint8_t m_columns = 0;
     uint16_t m_em = 0;
     uint16_t m_line_height = 0;
     int16_t m_ascent = 0;

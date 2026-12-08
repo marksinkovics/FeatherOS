@@ -92,7 +92,13 @@ void ForceUnlock() NO_THREAD_SAFETY_ANALYSIS
 
 bool ReadCharacter(char* character)
 {
-    if (character == nullptr || (In(Port + 5) & 0x01U) == 0)
+    if (character == nullptr)
+    {
+        return false;
+    }
+    // With no UART the bus floats to 0xFF, which reads as a byte ready forever.
+    const uint8_t status = In(Port + 5);
+    if (status == 0xFF || (status & 0x01U) == 0)
     {
         return false;
     }

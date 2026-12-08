@@ -1,0 +1,176 @@
+#include "user/hardware_report.h"
+
+#include <stdio.h>
+#include <string.h>
+
+namespace FeatherOS::User::HardwareReport
+{
+
+namespace
+{
+
+constexpr char FirstLine[] = "Limine transferred control";
+constexpr char Unknown[] = "unknown (the start of the log is gone)";
+constexpr size_t MaximumWords = 8;
+
+struct Word
+{
+    const char* text;
+    size_t length;
+};
+
+bool Is(const Word& word, const char* text)
+{
+    return strlen(text) == word.length && memcmp(word.text, text, word.length) == 0;
+}
+
+size_t Split(const char* line, size_t length, Word* words)
+{
+    size_t count = 0;
+    size_t at = 0;
+    while (at < length && count < MaximumWords)
+    {
+        while (at < length && line[at] == ' ')
+        {
+            ++at;
+        }
+        const size_t start = at;
+        while (at < length && line[at] != ' ' && line[at] != '\r')
+        {
+            ++at;
+        }
+        if (at == start)
+        {
+            break;
+        }
+        words[count++] = {line + start, at - start};
+    }
+    return count;
+}
+
+bool IsPartitionOf(const Word& name, const char* disk)
+{
+    const size_t length = strlen(disk);
+    if (length == 0 || name.length <= length || name.length >= MaximumDiskName ||
+        memcmp(name.text, disk, length) != 0)
+    {
+        return false;
+    }
+    for (size_t index = length; index < name.length; ++index)
+    {
+        if (name.text[index] < '0' || name.text[index] > '9')
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Contains(const char* line, size_t length, const char* text)
+{
+    const size_t wanted = strlen(text);
+    for (size_t at = 0; at + wanted <= length; ++at)
+    {
+        if (memcmp(line + at, text, wanted) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+size_t FindLogCandidates(const char* partitions, Candidate* out, size_t capacity)
+{
+    char disk[MaximumDiskName] = {};
+    bool removable = false;
+    size_t count = 0;
+    const char* line = partitions;
+    while (*line != '\0' && count < capacity)
+    {
+        const char* end = strchr(line, '\n');
+        const size_t length = end != nullptr ? static_cast<size_t>(end - line) : strlen(line);
+        Word words[MaximumWords];
+        const size_t found = Split(line, length, words);
+        // A disk's line: name, KiB, sector size, kind, then its state. A writable disk that is
+        // not removable has no state, so only its kind tells it from a partition's line.
+        if (found >= 4 && words[0].length < MaximumDiskName && (found >= 5 || Is(words[3], "usb")))
+        {
+            disk[0] = '\0';
+            removable = found == 6 && Is(words[4], "removable") && Is(words[5], "rw");
+            if (Is(words[3], "usb") && (found == 4 || removable))
+            {
+                memcpy(disk, words[0].text, words[0].length);
+                disk[words[0].length] = '\0';
+            }
+        }
+        else if (found == 4 && Is(words[3], "fat16") && IsPartitionOf(words[0], disk))
+        {
+            Candidate& candidate = out[count++];
+            candidate = {};
+            memcpy(candidate.disk, disk, strlen(disk));
+            memcpy(candidate.partition, words[0].text, words[0].length);
+            candidate.removable = removable;
+        }
+        line += end != nullptr ? length + 1 : length;
+    }
+    return count;
+}
+
+void FormatSaved(char* out, size_t capacity, const char* report, const Candidate& chosen)
+{
+    if (chosen.removable)
+    {
+        snprintf(out, capacity, "hwreport: saved %s on %s and ejected %s", report, chosen.partition,
+                 chosen.disk);
+        return;
+    }
+    snprintf(out, capacity,
+             "hwreport: saved %s on %s and unmounted it; %s is not removable, so it was not "
+             "ejected",
+             report, chosen.partition, chosen.disk);
+}
+
+bool IsHardwareLine(const char* line, size_t length)
+{
+    constexpr const char* Words[] = {"KERN/E",      "KERN/W", "PANIC",   "Display:", "Framebuffer",
+                                     "Local APIC:", "Timer",  "Splash:", "SMP:",     "Keyboard",
+                                     "ACPI:",       "USB",    "Storage:"};
+    for (const char* word : Words)
+    {
+        if (Contains(line, length, word))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+const char* ApicSummary(const char* log)
+{
+    if (strstr(log, "x2APIC mode kept from the firmware") != nullptr)
+    {
+        return "x2APIC, kept from the firmware";
+    }
+    if (strstr(log, "x2APIC mode (apic=x2apic)") != nullptr)
+    {
+        return "x2APIC, asked for by apic=x2apic";
+    }
+    return strstr(log, FirstLine) != nullptr ? "xAPIC" : Unknown;
+}
+
+const char* FramebufferSummary(const char* log)
+{
+    if (strstr(log, "Framebuffer: PAT write-combining window") != nullptr)
+    {
+        return "mapped write-combining through the PAT";
+    }
+    if (strstr(log, "PAT: a CPU did not keep") != nullptr)
+    {
+        return "not remapped: a CPU did not keep the PAT entry";
+    }
+    return strstr(log, FirstLine) != nullptr ? "the bootloader's mapping" : Unknown;
+}
+
+} // namespace FeatherOS::User::HardwareReport

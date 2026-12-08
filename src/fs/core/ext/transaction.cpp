@@ -1044,6 +1044,7 @@ Status Ext2Filesystem::CommitTransaction()
     state.freed_groups.Clear();
     state.running_since.reset();
     state.superblock_dirty = false;
+    set_id_unsettled = false;
     ++state.activity.transactions;
     state.activity.largest_transaction =
         blocks > state.activity.largest_transaction ? blocks : state.activity.largest_transaction;

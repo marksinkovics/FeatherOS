@@ -75,7 +75,7 @@ public:
             m_descriptor = STDOUT_FILENO;
             return true;
         }
-        m_descriptor = open(m_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        m_descriptor = open(m_path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
         if (m_descriptor < 0)
         {
             fprintf(stderr, "fetch: %s: %s\n", m_path, strerror(errno));

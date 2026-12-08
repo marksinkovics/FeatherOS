@@ -1,6 +1,8 @@
 #include "virtual_memory.h"
 
+#include "kernel/arch/cpu_features.h"
 #include "kernel/arch/interrupts.h"
+#include "kernel/arch/x86_64/page_attributes.h"
 #include "kernel/cpu.h"
 #include "kernel/memory/page_allocator.h"
 #include "kernel/sync/spinlock.h"
@@ -12,6 +14,8 @@ namespace FeatherOS::Memory::Arch::X86_64
 {
 namespace
 {
+
+namespace PageAttributes = FeatherOS::Arch::X86_64::PageAttributes;
 
 constexpr uint64_t PageAddressMask = 0x000FFFFFFFFFF000;
 constexpr uint64_t Present = 1;
@@ -154,11 +158,22 @@ bool MapPageInRoot(volatile uint64_t* selected_root, uint64_t virtual_address,
     {
         entry |= NoExecute;
     }
+    PageAttributes::Caching caching = PageAttributes::Caching::WriteBack;
     if ((static_cast<uint8_t>(flags) & static_cast<uint8_t>(PageFlags::Device)) != 0)
     {
-        entry |= CacheDisable | WriteThrough;
+        caching = PageAttributes::Caching::Device;
     }
-    page_table[pt_index] = entry;
+    else if ((static_cast<uint8_t>(flags) & static_cast<uint8_t>(PageFlags::WriteCombining)) != 0)
+    {
+        caching = PageAttributes::Caching::WriteCombining;
+    }
+    uint64_t caching_bits;
+    if (!PageAttributes::EntryBits(caching, FeatherOS::Arch::CpuFeatures::WriteCombiningAvailable(),
+                                   &caching_bits))
+    {
+        return false;
+    }
+    page_table[pt_index] = entry | caching_bits;
     InvalidatePage(virtual_address);
     return true;
 }

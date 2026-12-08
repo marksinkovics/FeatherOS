@@ -38,6 +38,15 @@ enum class Device : uint8_t
     Mouse,
 };
 
+// What /dev reports (docs/design/security.md 4.7): the permission bits and the owner. Nothing
+// enforces them yet.
+struct Attributes
+{
+    uint32_t mode;
+    uint32_t owner;
+    uint32_t group;
+};
+
 void SetFramebuffer(bool present);
 void SetConsoles(Terminals::Terminal* const* terminals, uint32_t count);
 // path is relative to the mount, such as "null" or "pts/0". node receives the device and, for a
@@ -51,8 +60,21 @@ bool IsDirectory(const char* path);
 // Numbers for stat: a device's comes from its node, and the two directories have their own.
 uint64_t SerialNumber(uint32_t node);
 uint64_t DirectorySerialNumber(const char* path);
+Attributes AttributesOf(uint32_t node);
+Attributes DirectoryAttributes();
+// The owner of /dev/pts/number, from the user and group that opened its master.
+void SetSlaveOwner(uint32_t number, uint32_t user, uint32_t group);
+// The uid SetSlaveOwner stored; 0 for a number no pair has.
+uint32_t SlaveOwner(uint32_t number);
+// True for the terminal of a virtual console SetConsoles named.
+bool IsConsole(const Terminals::Terminal* terminal);
 void Read(Device device, void* buffer, uint64_t length, uint64_t* bytes_read);
 bool ReadDirectory(const char* path, uint32_t index, Filesystem::DirectoryEntry* entry);
+// Whether path is the directory whose entries come and go, listed by ReadSlavesFrom.
+bool IsSlaveDirectory(const char* path);
+// Driver::ReadDirectoryFrom for it; the cursor is the terminal number to look at next.
+void ReadSlavesFrom(uint64_t* cursor, Filesystem::DirectoryEntry* entries, uint32_t capacity,
+                    uint32_t* count);
 
 } // namespace FeatherOS::Devices
 

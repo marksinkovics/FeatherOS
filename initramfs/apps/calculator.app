@@ -1,0 +1,12 @@
+name=Calculator
+short=Calculator
+description=Arithmetic by keys or pointer
+icon=calc
+color=#9a7b4f
+command=/system/calculator
+category=Accessories
+keywords=arithmetic calculate maths
+flags=single
+role=
+rights=all
+view=

@@ -1,0 +1,307 @@
+#ifndef FEATHEROS_USER_DESKTOP_CLIENT_CONNECTION_H
+#define FEATHEROS_USER_DESKTOP_CLIENT_CONNECTION_H
+
+#include "user/desktop/client/peer.h"
+#include "user/desktop/wire/decoder.h"
+#include "user/desktop/wire/encoder.h"
+#include "user/desktop/wire/messages.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include <deque>
+#include <vector>
+
+namespace FeatherOS::Desktop
+{
+
+class Window;
+class ShellListener;
+
+enum class DisconnectReason : uint8_t
+{
+    None,
+    Closed,      // the program's own Close
+    PeerClosed,  // end of file
+    IoError,     // a read, write, wait or descriptor failed
+    BadMessage,  // the server sent what the protocol does not allow
+    ServerError, // an Error event: code and text say which
+    OutputFull,  // the server stopped reading and the queue reached its limit
+    Timeout,     // Open got no Welcome in time
+};
+
+// Events, called from Dispatch (and Open) only, on the program's thread. A callback may destroy
+// a window, create one or close the connection; nothing in the library holds a Window across a
+// callback. Every method has an empty default.
+class Listener
+{
+public:
+    Listener() = default;
+    Listener(const Listener&) = delete;
+    Listener& operator=(const Listener&) = delete;
+    virtual ~Listener() = default;
+
+    virtual void OnOutput(uint32_t width, uint32_t height, uint32_t scale);
+    virtual void OnTheme(uint32_t theme, uint32_t accent, uint32_t flags);
+    // The sizes are the server's and unchecked: 0 means the client's choice. Window::Resize checks
+    // what it is given.
+    virtual void OnConfigure(Window* window, uint32_t serial, uint32_t width, uint32_t height,
+                             uint32_t state);
+    virtual void OnCloseRequest(Window* window);
+    // The server ended a popup or tooltip. The window is marked ended first: until the program
+    // destroys the Popup, nothing is sent for it and BeginDraw gives null. The callback may
+    // destroy it.
+    virtual void OnPopupDone(Window* popup);
+    virtual void OnFrame(Window* window, uint32_t time_ms);
+    // The server released a buffer of the window (read from Dispatch): a BeginDraw that found none
+    // free may succeed now. One for the buffer the server still shows, or for one already free,
+    // is reported too; the window's state is already updated.
+    virtual void OnRelease(Window* window);
+    virtual void OnPointerEnter(Window* window, int32_t x, int32_t y);
+    virtual void OnPointerLeave(Window* window);
+    virtual void OnPointerMotion(Window* window, int32_t x, int32_t y, uint32_t time_ms);
+    virtual void OnPointerButton(Window* window, uint32_t button, bool pressed, uint32_t time_ms,
+                                 uint32_t modifiers);
+    virtual void OnPointerScroll(Window* window, int32_t horizontal, int32_t vertical,
+                                 uint32_t time_ms);
+    virtual void OnKeyEnter(Window* window, uint32_t modifiers);
+    virtual void OnKeyLeave(Window* window);
+    virtual void OnKey(Window* window, uint32_t code, uint32_t kind, uint32_t modifiers,
+                       uint32_t time_ms);
+    // The shell asks the app to quit, or to open a window (M42 1.5). The app decides.
+    virtual void OnQuitRequested();
+    virtual void OnOpenWindow();
+    // The shell chose an item of the list with this serial (M42 1.6).
+    virtual void OnMenuChosen(uint32_t serial, uint32_t id);
+    // The user clicked the app's notification of this id (M42 1.9).
+    virtual void OnNotifyActivated(uint32_t id);
+    // A chunk of the text asked for with ClipboardGet; already checked by
+    // Wire::ValidClipboardChunk.
+    virtual void OnClipboardData(const Wire::ClipboardSet& chunk);
+    // The shell's value of a setting (M44 1.6), only to a process with the Settings role: `serial`
+    // is the one the process gave its SettingSet, 0 for a change it did not ask for. The text is
+    // `key=value`, `key=` for a refusal, and has passed Wire::ValidSettingValue.
+    virtual void OnSettingChanged(const Wire::SettingValue& value);
+    // Once, when the connection ends for any reason but the program's own Close. It is called from
+    // Dispatch (or Open) only, never from inside a Window call, Flush or SendRaw that found the
+    // failure: those return false and the next Dispatch reports it, before it returns -1, so a
+    // handler may destroy or delete its windows. A Close before that cancels it. Every call on the
+    // connection and its windows fails from the moment of the failure. code and text are the
+    // server's for ServerError.
+    virtual void OnDisconnected(DisconnectReason reason, uint32_t code, const char* text);
+};
+
+// The limits the server's Welcome gave, each already cut down to this library's own.
+struct ServerLimits
+{
+    uint32_t max_surfaces = 0;
+    uint32_t max_buffers = 0;
+    uint32_t max_buffer_side = 0;
+    uint32_t max_buffer_pixels = 0;
+    uint32_t max_mapped_bytes = 0;
+    uint32_t max_damage = 0;
+};
+
+// The client's end of the wire (M39 design 4). Single-threaded, no exceptions, no floating point.
+//
+// - Requests are queued and written without blocking: each Window call ends with one write
+//   attempt, Dispatch writes what the socket takes when it is writable, and Flush does so on
+//   demand. A server that does not read therefore never blocks the program. The queue holds
+//   MaxQueuedBytes; one request past that ends the connection (OutputFull), so the program
+//   cannot deadlock on a full socket and cannot grow without bound.
+// - Dispatch waits for input, or for room to write while output is queued, so a program that
+//   only calls Dispatch also drains its output. It reads at most MaxReadPerDispatch bytes, so a
+//   flooding server cannot keep it inside one call.
+// - Ping is answered inside Dispatch. A server's garbage, an Error event or a lost socket ends the
+//   connection: every call fails at once and OnDisconnected comes once, from the next Dispatch.
+//   A write that finds the socket closed (EPIPE) drops the output and refuses requests, but
+//   Dispatch still reads what the server sent before closing, so the Error it sent is the reason
+//   reported; a peer with nothing left to say is reported as PeerClosed by the first Dispatch.
+//   Descriptors are closed exactly once: the memory object of a CreateBuffer as soon as its message
+//   was written, or when the connection ends.
+class Connection
+{
+public:
+    static constexpr size_t MaxQueuedBytes = size_t{64} * 1024;
+    static constexpr size_t MaxReadPerDispatch = size_t{16} * 1024;
+    static constexpr size_t ReadChunk = 2048; // what the kernel hands over per read
+    static constexpr int DefaultOpenTimeoutMs = 5000;
+
+    // The peer must outlive the connection and is closed by it.
+    explicit Connection(Peer* peer);
+    ~Connection();
+    Connection(const Connection&) = delete;
+    Connection& operator=(const Connection&) = delete;
+
+    void SetListener(Listener* listener);
+    // Where the shell's lists go once ShellAttach was sent; a connection that is not the shell's
+    // is never sent them.
+    void SetShellListener(ShellListener* listener);
+
+    // Sends Hello and waits for Welcome (Output and Theme follow it at once and are dispatched).
+    bool Open(const char* app_id, int timeout_ms = DefaultOpenTimeoutMs);
+    bool Connected() const;
+    DisconnectReason Reason() const;
+    uint32_t ErrorCode() const;
+    const char* ErrorText() const;
+
+    // The socket for the program's own poll (POLLIN, and POLLOUT while HasOutput), negative once
+    // the connection has ended.
+    int Descriptor() const;
+    // The peer polls `descriptor` with the socket (Peer::Watch); Dispatch records what it found,
+    // for TakeWatchReady, and a caller that waits through Dispatch returns to look.
+    void Watch(int descriptor, uint32_t interest);
+    bool WatchReady() const;
+    // The Peer::Watch* bits seen since the last call.
+    uint32_t TakeWatchReady();
+    bool HasOutput() const;
+    size_t QueuedBytes() const;
+
+    // -1 for ever, 0 to poll. Returns the number of events handled, 0 for a timeout or a signal,
+    // -1 once the connection has ended (after OnDisconnected, if it was not yet called). While a
+    // closed socket is being read dry it never waits.
+    int Dispatch(int timeout_ms);
+    // Writes what the socket takes; with a timeout, waits that long for the queue to empty. True
+    // when the queue is empty and the connection alive. Never reads.
+    bool Flush(int timeout_ms = 0);
+    // Ends the connection, silently. Windows stay valid objects whose calls fail.
+    void Close();
+
+    // The peer's clock, so that a host built on the library needs no second one.
+    int64_t NowMilliseconds() const;
+
+    const ServerLimits& Limits() const;
+    uint32_t OutputWidth() const;
+    uint32_t OutputHeight() const;
+    uint32_t OutputScale() const;
+    uint32_t Theme() const;
+    uint32_t Accent() const;
+    uint32_t ThemeFlags() const;
+
+    // The requests of M42 1.5. The first three need the Shell role (the compositor ends the
+    // connection of a program that has none); ShellAttach is once, and everything is sent after it.
+    bool ShellAttach();
+    bool ShellAct(uint32_t action, uint32_t window, uint32_t app, uint32_t value);
+    bool SetIconRect(uint32_t app, int32_t x, int32_t y, int32_t width, int32_t height);
+    // What an app tells of itself: Wire::AppOpensWindows, Wire::AppQuitsWithLastWindow.
+    bool SetAppFlags(uint32_t flags);
+    // An app's menu list (M42 1.6), as MenuBegin, MenuItem for each item and MenuEnd; the server
+    // takes only a complete list. Each is queued without the others, so that a mode of wintest can
+    // send a list that is not one. AppMenuChoose is the shell's.
+    bool MenuBegin(uint32_t serial, uint32_t count);
+    bool MenuItem(const Wire::MenuItem& item);
+    bool MenuEnd(uint32_t serial);
+    bool MenuState(uint32_t serial, uint32_t id, uint32_t flags);
+    bool AppMenuChoose(uint32_t app, uint32_t serial, uint32_t id);
+    bool ClipboardSet(const Wire::ClipboardSet& chunk);
+    bool ClipboardGet(uint32_t serial);
+    // The Settings role's ask (M44 1.6): `key=value` sets, `key` asks. Sent as it is; the answer is
+    // OnSettingChanged. SettingValue is the shell's answer or its own change, `serial` as the
+    // AppSetting brought it (0 for a change of its own).
+    bool SettingSet(uint32_t serial, const char* text);
+    bool SettingValue(uint32_t serial, const char* text);
+    // A notification (M42 1.9, any client): `text` is the title, a newline and the body. Sent as it
+    // is; the toolkit's Notify cleans what a program passes. More than a burst of 8 and then 4 a
+    // second are dropped by the compositor, silently.
+    bool Notify(const Wire::Notify& notify);
+    // The shell's: a key it takes, a click on a toast, and the look (M42 1.4, 1.9, 1.12).
+    bool RegisterShortcut(uint32_t id, uint32_t code, uint32_t modifiers, uint32_t flags);
+    bool SetLook(const Wire::SetLook& look);
+
+    // Queues bytes as they are, in order with everything else: for the robustness modes of
+    // wintest, which send what the library never would.
+    bool SendRaw(const uint8_t* bytes, size_t length);
+
+private:
+    friend class Window;
+
+    struct Outgoing
+    {
+        std::vector<uint8_t> bytes;
+        size_t sent = 0;
+        int descriptor = -1;
+        bool with_descriptor = false;
+    };
+
+    bool Alive() const;
+    Peer* PeerOf() const;
+    bool Welcomed() const;
+    uint32_t NextSurface();
+    uint32_t NextBuffer();
+    void Register(Window* window);
+    void Unregister(const Window* window);
+    Window* FindWindow(uint32_t surface) const;
+    size_t WindowCount() const;
+    bool ReserveBuffer(uint64_t bytes, bool third);
+    void ReturnBuffer(uint64_t bytes);
+
+    bool Queue(const uint8_t* message, size_t size, int descriptor, bool with_descriptor);
+    template <typename Body> bool Send(uint32_t object, const Body& body)
+    {
+        uint8_t message[Wire::MaxMessageSize];
+        const size_t size = Wire::Encode(object, body, message, sizeof(message));
+        return size != 0 && Queue(message, size, -1, false);
+    }
+    template <typename Body> bool SendNow(uint32_t object, const Body& body)
+    {
+        const bool queued = Alive() && Send(object, body);
+        Kick();
+        return queued && Alive();
+    }
+    bool SendBare(Wire::Opcode opcode, uint32_t object);
+    // Takes the descriptor whatever happens.
+    bool SendBuffer(uint32_t number, const Wire::CreateBuffer& body, int descriptor);
+    // One write attempt of what is queued.
+    void Kick();
+    void WriteQueued();
+    void Fail(DisconnectReason reason, uint32_t code, const char* text);
+    void BeginDrain();
+    void DropOutput();
+    void Deliver();
+    int DispatchOnce(int timeout_ms);
+    int Drain();
+    int ReadAvailable();
+    bool Handle(const Wire::Message& message);
+    bool HandleWindowEvent(const Wire::Message& message);
+    bool HandlePopupDone(uint32_t surface);
+    bool OnWelcome(const Wire::Welcome& welcome);
+
+    Peer* m_peer;
+    uint32_t m_watch_ready = 0;
+    Listener* m_listener = nullptr;
+    ShellListener* m_shell_listener = nullptr;
+    Wire::Decoder m_decoder;
+    std::deque<Outgoing> m_out;
+    size_t m_out_bytes = 0;
+    std::vector<Window*> m_windows;
+    ServerLimits m_limits;
+    enum class State : uint8_t
+    {
+        Open,
+        Draining, // a write found the socket closed; reading on for the server's last words
+        Dead,
+    };
+
+    State m_state = State::Open;
+    bool m_notify = false;
+    bool m_read_idle = false;
+    bool m_hello_sent = false;
+    bool m_welcomed = false;
+    DisconnectReason m_reason = DisconnectReason::None;
+    uint32_t m_error_code = 0;
+    char m_error_text[Wire::ErrorTextLength] = {};
+    uint32_t m_last_surface = 0;
+    uint32_t m_last_buffer = 0;
+    uint32_t m_buffers_live = 0;
+    uint64_t m_mapped_bytes = 0;
+    uint32_t m_output_width = 0;
+    uint32_t m_output_height = 0;
+    uint32_t m_output_scale = 0;
+    uint32_t m_theme = 0;
+    uint32_t m_accent = 0;
+    uint32_t m_theme_flags = 0;
+};
+
+} // namespace FeatherOS::Desktop
+
+#endif

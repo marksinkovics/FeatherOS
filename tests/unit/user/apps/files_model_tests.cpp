@@ -1,0 +1,293 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include "files_fake.h"
+#include "user/apps/files/model.h"
+#include "user/apps/files/places.h"
+
+using namespace FeatherOS::FilesApp;
+using namespace FeatherOS::FilesApp::Testing;
+
+namespace
+{
+
+void ReadAll(Model& model)
+{
+    for (int steps = 0; steps < 1000 && model.State() == Listing::Reading; ++steps)
+    {
+        model.Step();
+    }
+}
+
+std::vector<std::string> Names(const Model& model)
+{
+    std::vector<std::string> names;
+    for (size_t index = 0; index < model.Count(); ++index)
+    {
+        names.push_back(model.At(index).name);
+    }
+    return names;
+}
+
+} // namespace
+
+TEST_CASE("folders come first, then names by bytes", "[files]")
+{
+    FakeFiles files;
+    files.AddFile("/home/b.txt", "");
+    files.AddFile("/home/B.txt", "");
+    files.AddDir("/home/zeta");
+    files.AddDir("/home/alpha");
+    files.AddFile("/home/a.txt", "");
+    Model model(files, "/home");
+    model.GoTo("/home");
+    ReadAll(model);
+    CHECK(model.State() == Listing::Done);
+    CHECK(Names(model) ==
+          std::vector<std::string>{"alpha", "zeta", "B.txt", "a.txt", "b.txt"});
+    CHECK(model.At(0).is_folder);
+    CHECK_FALSE(model.At(2).is_folder);
+}
+
+TEST_CASE("hidden names are off until asked for", "[files]")
+{
+    FakeFiles files;
+    files.AddFile("/home/.profile", "");
+    files.AddFile("/home/visible", "");
+    files.AddDir("/home/.config");
+    Model model(files, "/home");
+    model.GoTo("/home");
+    ReadAll(model);
+    CHECK(Names(model) == std::vector<std::string>{"visible"});
+    model.SetShowHidden(true);
+    CHECK(Names(model) == std::vector<std::string>{".config", ".profile", "visible"});
+    model.SetShowHidden(false);
+    CHECK(model.Count() == 1);
+}
+
+TEST_CASE("one item is selected, by name, and it survives a listing and a hidden toggle", "[files]")
+{
+    FakeFiles files;
+    files.AddFile("/home/.hidden", "");
+    files.AddFile("/home/a", "");
+    files.AddFile("/home/b", "");
+    Model model(files, "/home");
+    model.GoTo("/home");
+    ReadAll(model);
+    CHECK(model.Selected() == nullptr);
+    model.Select("b");
+    REQUIRE(model.Selected() != nullptr);
+    CHECK(model.Selected()->name == "b");
+    CHECK(model.SelectedIndex() == 1);
+    files.AddFile("/home/0", "");
+    model.Reload();
+    ReadAll(model);
+    CHECK(model.Selected()->name == "b");
+    CHECK(model.SelectedIndex() == 2);
+    model.Select(".hidden");
+    CHECK(model.Selected() == nullptr);
+    model.SetShowHidden(true);
+    CHECK(model.Selected() != nullptr);
+    model.GoTo("/");
+    CHECK(model.Selected() == nullptr);
+    model.Select("a");
+    model.ClearSelection();
+    CHECK(model.SelectedIndex() == -1);
+}
+
+TEST_CASE("history goes back and forward and a new place clears the forward ones", "[files]")
+{
+    FakeFiles files;
+    files.AddDir("/home/a");
+    files.AddDir("/home/b");
+    Model model(files, "/home");
+    CHECK_FALSE(model.CanBack());
+    CHECK_FALSE(model.Back());
+    model.GoTo("/home/a");
+    model.GoTo("/home/b");
+    CHECK(model.Path() == "/home/b");
+    CHECK(model.Back());
+    CHECK(model.Path() == "/home/a");
+    CHECK(model.CanForward());
+    CHECK(model.Back());
+    CHECK(model.Path() == "/home");
+    CHECK_FALSE(model.CanBack());
+    CHECK(model.Forward());
+    CHECK(model.Path() == "/home/a");
+    model.GoTo("/home/b");
+    CHECK_FALSE(model.CanForward());
+    CHECK_FALSE(model.Forward());
+    model.GoTo("/home/b");
+    CHECK(model.Back());
+    CHECK(model.Path() == "/home/a");
+}
+
+TEST_CASE("the history keeps 64 places", "[files]")
+{
+    FakeFiles files;
+    files.AddDir("/home/a");
+    files.AddDir("/home/b");
+    Model model(files, "/home");
+    for (int count = 0; count < 100; ++count)
+    {
+        model.GoTo(count % 2 == 0 ? "/home/a" : "/home/b");
+    }
+    int back = 0;
+    while (model.Back())
+    {
+        ++back;
+    }
+    CHECK(back == static_cast<int>(MaxHistory));
+}
+
+TEST_CASE("up goes to the parent and stops at the root", "[files]")
+{
+    FakeFiles files;
+    files.AddDir("/home/a/b");
+    Model model(files, "/home/a/b");
+    model.GoTo("/home/a/b");
+    CHECK(model.Up());
+    CHECK(model.Path() == "/home/a");
+    CHECK(model.Up());
+    CHECK(model.Up());
+    CHECK(model.Path() == "/");
+    CHECK_FALSE(model.Up());
+}
+
+TEST_CASE("the trash is a place of its own", "[files]")
+{
+    FakeFiles files;
+    files.AddDir("/home/.trash/files");
+    files.AddFile("/home/.trash/files/x", "");
+    Model model(files, "/home");
+    model.GoTo("/home");
+    CHECK_FALSE(model.InTrash());
+    model.GoTo("/home/.trash/files");
+    CHECK(model.InTrash());
+    ReadAll(model);
+    CHECK(Names(model) == std::vector<std::string>{"x"});
+}
+
+TEST_CASE("a folder is read 256 names a step and 10 000 are kept", "[files]")
+{
+    FakeFiles files;
+    files.AddDir("/home/big");
+    for (int count = 0; count < 10050; ++count)
+    {
+        files.AddFile("/home/big/f" + std::to_string(100000 + count), "");
+    }
+    Model model(files, "/home");
+    model.GoTo("/home/big");
+    int steps = 0;
+    size_t before = 0;
+    while (model.State() == Listing::Reading)
+    {
+        model.Step();
+        ++steps;
+        CHECK(model.Count() - before <= NamesPerStep);
+        before = model.Count();
+    }
+    CHECK(steps >= 10000 / 256);
+    CHECK(model.State() == Listing::Done);
+    CHECK(model.Count() == MaxItems);
+    CHECK(model.More());
+    CHECK(model.At(0).name == "f100000");
+    CHECK(files.closed.count(1) == 1);
+}
+
+TEST_CASE("a folder that cannot be opened or read fails with its cause", "[files]")
+{
+    FakeFiles files;
+    files.AddFile("/home/a", "");
+    Model model(files, "/home");
+    model.GoTo("/nowhere");
+    CHECK(model.State() == Listing::Failed);
+    CHECK(model.Cause() == FeatherOS::Desktop::Trash::Error::NotFound);
+    CHECK(model.Count() == 0);
+
+    files.calls = 0;
+    files.fail_at = 3;
+    model.GoTo("/home");
+    CHECK(model.State() == Listing::Reading);
+    model.Step();
+    CHECK(model.State() == Listing::Failed);
+    CHECK(files.closed.count(1) == 1);
+    CHECK(model.Step() == Listing::Failed);
+}
+
+TEST_CASE("a name that is gone by its lstat is left out and one with bad bytes is kept", "[files]")
+{
+    FakeFiles files;
+    files.AddFile("/home/a", "");
+    files.AddFile(std::string("/home/bad\xff\xfe", 11), "");
+    files.AddFile("/home/gone", "");
+    Model model(files, "/home");
+    model.GoTo("/home");
+    files.nodes.erase("/home/gone");
+    ReadAll(model);
+    REQUIRE(model.Count() == 2);
+    CHECK(model.At(0).name == "a");
+    CHECK(model.At(1).name == std::string("bad\xff\xfe", 5));
+    CHECK(model.At(1).display.Size() == 5);
+}
+
+TEST_CASE("places are the fixed ones and a row for each mounted volume", "[files]")
+{
+    const std::string mounts =
+        "none / ext2 rw 0 0\n"
+        "proc /proc proc rw 0 0\n"
+        "devpts /dev/pts devpts rw 0 0\n"
+        "tmp /tmp tmpfs rw 0 0\n"
+        "usb0 /mnt/usb fat16 rw 0 0\n"
+        "usb0 /mnt/usb fat16 rw 0 0\n"
+        "bad ../up ext2 rw 0 0\n"
+        "oneword\n"
+        "disk2 /media/two ext4 ro 0 0\n";
+    CHECK(VolumePoints(mounts) == std::vector<std::string>{"/mnt/usb", "/media/two"});
+    const std::vector<Place> places = BuildPlaces("/home/mark", mounts);
+    REQUIRE(places.size() == 8);
+    CHECK(places[0].label == "Home");
+    CHECK(places[0].path == "/home/mark");
+    CHECK(places[1].path == "/");
+    CHECK(places[2].path == "/system");
+    CHECK(places[3].path == "/bin");
+    CHECK(places[4].path == "/tmp");
+    CHECK(places[5].kind == PlaceKind::Trash);
+    CHECK(places[5].path == "/home/mark/.trash/files");
+    CHECK(places[6].label == "usb");
+    CHECK(places[6].kind == PlaceKind::Volume);
+    CHECK(places[7].path == "/media/two");
+    CHECK(BuildPlaces("/home/mark", "").size() == 6);
+}
+
+TEST_CASE("a text of thousands of mounts gives at most 32 places", "[files]")
+{
+    std::string mounts;
+    for (int count = 0; count < 500; ++count)
+    {
+        mounts += "d /mnt/v" + std::to_string(count) + " ext2 rw 0 0\n";
+    }
+    CHECK(BuildPlaces("/home/mark", mounts).size() == MaxPlaces);
+}
+
+TEST_CASE("a link to a folder is listed and shown by the folder's real name", "[files]")
+{
+    FakeFiles files;
+    files.AddFile("/home/.trash/files/x", "x");
+    files.AddFile("/home/sub/a", "a");
+    files.AddLink("/home/ln", "/home/.trash/files");
+    files.AddLink("/home/ln2", "/home/sub");
+    files.AddLink("/home/dangling", "/home/gone");
+    Model model(files, "/home");
+    model.GoTo("/home/ln");
+    ReadAll(model);
+    CHECK(model.Path() == "/home/.trash/files");
+    CHECK(model.InTrash());
+    CHECK(Names(model) == std::vector<std::string>{"x"});
+    model.GoTo("/home/ln2");
+    ReadAll(model);
+    CHECK(model.Path() == "/home/sub");
+    CHECK(Names(model) == std::vector<std::string>{"a"});
+    model.GoTo("/home/dangling");
+    CHECK(model.State() == Listing::Failed);
+    CHECK(model.Cause() == FeatherOS::Desktop::Trash::Error::NotFound);
+}

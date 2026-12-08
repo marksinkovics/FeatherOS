@@ -1,0 +1,453 @@
+#include "user/desktop/shell/bar_model.h"
+
+#include "user/ui/tokens.h"
+
+#include "user/desktop/shell/feather_model.h"
+#include "user/desktop/shell/status.h"
+#include "user/desktop/wire/shell_messages.h"
+
+#include <string.h>
+
+#include <algorithm>
+#include <string>
+
+namespace FeatherOS::Desktop::Shell
+{
+
+namespace
+{
+
+constexpr uint32_t ZoneMax = 1; // Wm::Zone::Max
+constexpr uint32_t ZoneTopLeft = 4;
+
+std::string_view Field(const char* text, size_t size)
+{
+    return {text, strnlen(text, size)};
+}
+
+BarRow Row(std::string_view label, std::string_view command, bool enabled = true,
+           std::string_view keys = {}, uint32_t argument = 0)
+{
+    BarRow row;
+    row.label = Text::Foreign(label);
+    row.keys = Text::Foreign(keys);
+    row.enabled = enabled;
+    row.command = command;
+    row.argument = argument;
+    return row;
+}
+
+BarRow Off(std::string_view label, std::string_view keys = {})
+{
+    return Row(label, {}, false, keys);
+}
+
+BarRow Separator()
+{
+    BarRow row;
+    row.kind = BarRowKind::Separator;
+    return row;
+}
+
+BarRow Header(std::string_view label)
+{
+    BarRow row;
+    row.kind = BarRowKind::Header;
+    row.label = Text::Foreign(label);
+    return row;
+}
+
+BarMenu Menu(std::string_view title, std::vector<BarRow> rows)
+{
+    BarMenu menu;
+    menu.title = Text::Foreign(title);
+    menu.rows = std::move(rows);
+    return menu;
+}
+
+// The prototype's windowItems(w); the snap and move rows are M40's.
+std::vector<BarRow> WindowRows(const Wire::ShellWindow& window, uint32_t workspace_count)
+{
+    std::vector<BarRow> rows;
+    rows.push_back(Row("Minimize", "window.minimize", true, "Super+M"));
+    if (window.zone == ZoneMax)
+    {
+        rows.push_back(Row("Restore", "window.restore", true, "Super+Up"));
+    }
+    else
+    {
+        rows.push_back(Row("Maximize", "window.maximize", true, "Super+Up"));
+    }
+    rows.push_back(Separator());
+    rows.push_back(Header("Snap to"));
+    rows.push_back(Row("Left half", "window.snap_left", true, "Super+Left"));
+    rows.push_back(Row("Right half", "window.snap_right", true, "Super+Right"));
+    static const char* const Corners[] = {"Top left", "Top right", "Bottom left", "Bottom right"};
+    for (uint32_t corner = 0; corner < 4; ++corner)
+    {
+        rows.push_back(Row(Corners[corner], BarCommandSnap, true, {}, ZoneTopLeft + corner));
+    }
+    rows.push_back(Separator());
+    rows.push_back(Header("Move to"));
+    for (uint32_t number = 1; number <= workspace_count; ++number)
+    {
+        const std::string digit = std::to_string(number);
+        BarRow row = Row("Workspace " + digit, "window.move_to_workspace", true,
+                         "Super+Shift+" + digit, number);
+        row.check = true;
+        row.checked = window.workspace == number;
+        rows.push_back(std::move(row));
+    }
+    rows.push_back(Separator());
+    rows.push_back(Row("Close", "window.close", true, "Super+W"));
+    return rows;
+}
+
+// The app's own titles and rows (1.6): menu 0 rows are the titles 1 to 12 in order.
+std::vector<BarMenu> AppMenus(const ShellMirror::Menu& list)
+{
+    std::vector<BarMenu> menus;
+    for (const Wire::MenuItem& item : list.items)
+    {
+        if (item.menu == 0 && menus.size() < Wire::MaxMenus)
+        {
+            BarMenu menu;
+            menu.title = Text::Foreign(Field(item.text, sizeof(item.text)));
+            menu.from_app = true;
+            menus.push_back(std::move(menu));
+        }
+    }
+    for (const Wire::MenuItem& item : list.items)
+    {
+        if (item.menu == 0 || item.menu > menus.size())
+        {
+            continue;
+        }
+        BarRow row;
+        row.kind = item.kind == Wire::MenuKindSeparator ? BarRowKind::Separator
+                   : item.kind == Wire::MenuKindHeader  ? BarRowKind::Header
+                                                        : BarRowKind::Item;
+        const std::string_view text = Field(item.text, sizeof(item.text));
+        const size_t tab = text.find('\t');
+        row.label = Text::Foreign(text.substr(0, tab));
+        if (tab != std::string_view::npos)
+        {
+            row.keys = Text::Foreign(text.substr(tab + 1));
+        }
+        row.enabled = (item.flags & Wire::MenuEnabled) != 0 && row.kind == BarRowKind::Item;
+        row.check = (item.flags & Wire::MenuCheck) != 0;
+        row.checked = (item.flags & Wire::MenuChecked) != 0;
+        row.glyph = item.glyph;
+        if (row.kind == BarRowKind::Item)
+        {
+            row.command = BarCommandAppItem;
+            row.argument = item.id;
+        }
+        menus[item.menu - 1].rows.push_back(std::move(row));
+    }
+    return menus;
+}
+
+std::string AppName(const Wire::ShellApp* app, const Session::Registry& registry)
+{
+    if (app == nullptr)
+    {
+        return "App";
+    }
+    const std::string_view id = Field(app->app_id, sizeof(app->app_id));
+    if ((app->flags & Wire::ShellAppLaunched) != 0)
+    {
+        if (const Session::AppEntry* entry = registry.Find(id); entry != nullptr)
+        {
+            return entry->short_name.empty() ? entry->name : entry->short_name;
+        }
+    }
+    return id.empty() ? std::string("App") : std::string(id);
+}
+
+} // namespace
+
+int32_t BarPillsWidth(uint32_t count, int32_t scale)
+{
+    const int32_t pills = static_cast<int32_t>(std::clamp<uint32_t>(count, 1, BarMaxWorkspaces));
+    return pills * UI::ScalePx(BarPillWidth, scale) + (pills - 1) * UI::ScalePx(BarPillGap, scale);
+}
+
+BarModel::BarModel()
+{
+    m_app_menu.title = Text::Foreign("Desktop");
+    SetClock(0);
+    BuildItems();
+}
+
+void BarModel::Update(const ShellMirror& mirror, const Session::Registry& registry)
+{
+    const Wire::ShellState& state = mirror.state;
+    m_feather_menu = BuildFeatherMenu(registry);
+    m_workspace_count = std::clamp<uint32_t>(state.workspace_count, 1, BarMaxWorkspaces);
+    m_workspace = std::clamp<uint32_t>(state.workspace, 1, m_workspace_count);
+    m_occupied = 0;
+    for (const auto& [id, window] : mirror.windows)
+    {
+        if (window.workspace >= 1 && window.workspace <= m_workspace_count)
+        {
+            m_occupied |= 1U << (window.workspace - 1);
+        }
+    }
+
+    const auto focused =
+        mirror.has_state ? mirror.windows.find(state.focused_window) : mirror.windows.end();
+    m_menus.clear();
+    if (focused == mirror.windows.end())
+    {
+        m_focused_app = 0;
+        const bool terminal = registry.Find("terminal") != nullptr;
+        const bool settings = registry.Find("settings") != nullptr;
+        m_app_menu = Menu("Desktop", {Row("About FeatherOS", "system.about"),
+                                      Row("System Settings…", BarCommandOpenSettings, settings)});
+        m_menus.push_back(Menu("File", {Off("New Folder"), Row("Open Terminal Here",
+                                                               BarCommandOpenTerminal, terminal)}));
+        // Desktop icons and customize mode are not built (M42 scope).
+        m_menus.push_back(Menu("View", {Off("Show Desktop Icons"), Off("Customize Panels…")}));
+        m_menus.push_back(Menu("Window", {Row("Minimize All", "desktop.show")}));
+        m_menus.push_back(Menu("Help", {Row("About FeatherOS", "system.about")}));
+        BuildItems();
+        return;
+    }
+
+    const Wire::ShellWindow& window = focused->second;
+    m_focused_app = window.app;
+    const auto app_found = mirror.apps.find(window.app);
+    const Wire::ShellApp* app = app_found != mirror.apps.end() ? &app_found->second : nullptr;
+    const std::string name = AppName(app, registry);
+    std::vector<BarRow> app_rows = {Row("About " + name, BarCommandAppAbout), Separator(),
+                                    Row("Hide", BarCommandAppHide, true, "Super+H"),
+                                    Row("Minimize", "window.minimize", true, "Super+M"),
+                                    Row("Quit " + name, BarCommandAppQuit, true, "Super+Q")};
+    if (app != nullptr && (app->flags & Wire::ShellAppUnresponsive) != 0)
+    {
+        app_rows.push_back(Row("Force Quit " + name, BarCommandAppForceQuit));
+    }
+    m_app_menu = Menu(name, std::move(app_rows));
+
+    const auto list = mirror.menus.find(window.app);
+    std::vector<BarMenu> own;
+    if (list != mirror.menus.end())
+    {
+        own = AppMenus(list->second);
+    }
+    if (own.empty())
+    {
+        const bool opens = app != nullptr && (app->flags & Wire::ShellAppOpensWindows) != 0;
+        m_menus.push_back(Menu("File", {Row("New Window", BarCommandNewWindow, opens),
+                                        Row("Close Window", "window.close", true, "Super+W")}));
+        m_menus.push_back(Menu("Edit", {Off("Undo", "Ctrl+Z"), Separator(), Off("Cut", "Ctrl+X"),
+                                        Off("Copy", "Ctrl+Shift+C"), Off("Paste", "Ctrl+V")}));
+    }
+    else
+    {
+        m_menus = std::move(own);
+    }
+    m_menus.push_back(Menu("Window", WindowRows(window, m_workspace_count)));
+    // The shortcuts sheet is not built (M42 scope).
+    m_menus.push_back(Menu("Help", {Off(name + " Help"), Off("Keyboard Shortcuts")}));
+    BuildItems();
+}
+
+void BarModel::SetClock(int64_t epoch_seconds)
+{
+    m_clock = Text::Foreign(ClockText(epoch_seconds));
+}
+
+void BarModel::BuildItems()
+{
+    m_items.clear();
+    m_items.push_back({BarItemKind::Feather, 0, {}, false});
+    m_items.push_back({BarItemKind::AppName, 0, {}, false});
+    for (size_t menu = 0; menu < m_menus.size(); ++menu)
+    {
+        m_items.push_back({BarItemKind::Title, menu, {}, false});
+    }
+    for (const BarItemKind kind : {BarItemKind::Quill, BarItemKind::Workspaces,
+                                   BarItemKind::Notifications, BarItemKind::Clock})
+    {
+        m_items.push_back({kind, 0, {}, false});
+    }
+}
+
+void BarModel::Arrange(int32_t width, const BarMeasure& measure, int32_t scale)
+{
+    const auto px = [scale](int32_t design) { return UI::ScalePx(design, scale); };
+    const auto padded = [&px](int32_t content) { return 2 * px(BarItemPadding) + content; };
+    const int32_t item_top = px(BarItemTop);
+    const int32_t item_height = px(BarItemHeight);
+    const int32_t status_gap = px(BarStatusGap);
+    const int32_t gap = px(BarGap);
+    int32_t status_width = 0;
+    size_t status_count = 0;
+    for (BarItem& item : m_items)
+    {
+        switch (item.kind)
+        {
+        case BarItemKind::Quill:
+        case BarItemKind::Notifications:
+            item.rect.width = padded(px(BarStatusGlyph));
+            break;
+        case BarItemKind::Workspaces:
+            item.rect.width = padded(BarPillsWidth(m_workspace_count, scale));
+            break;
+        case BarItemKind::Clock:
+            item.rect.width = padded(measure(m_clock, true));
+            break;
+        default:
+            continue;
+        }
+        status_width += item.rect.width;
+        ++status_count;
+    }
+    status_width += static_cast<int32_t>(status_count - 1) * status_gap;
+
+    // The status keeps its place at the right whatever the left needs: no title is drawn over it.
+    int32_t x = std::max(width - px(BarPadding) - status_width, 0);
+    const int32_t limit = x - gap;
+    for (BarItem& item : m_items)
+    {
+        if (item.kind == BarItemKind::Quill || item.kind == BarItemKind::Workspaces ||
+            item.kind == BarItemKind::Notifications || item.kind == BarItemKind::Clock)
+        {
+            item.rect = {x, item_top, item.rect.width, item_height};
+            item.shown = true;
+            x += item.rect.width + status_gap;
+        }
+    }
+
+    m_left_out = 0;
+    x = px(BarPadding);
+    bool full = false;
+    for (BarItem& item : m_items)
+    {
+        int32_t item_width = 0;
+        switch (item.kind)
+        {
+        case BarItemKind::Feather:
+            item_width = 2 * px(BarFeatherPadding) + px(BarFeatherSize);
+            break;
+        case BarItemKind::AppName:
+            item_width = padded(measure(m_app_menu.title, false));
+            break;
+        case BarItemKind::Title:
+            item_width = padded(measure(m_menus[item.menu].title, false));
+            break;
+        default:
+            continue;
+        }
+        full = full || x + item_width > limit;
+        item.shown = !full;
+        item.rect = {full ? 0 : x, item_top, full ? 0 : item_width, item_height};
+        if (full)
+        {
+            ++m_left_out;
+            continue;
+        }
+        x += item_width + gap;
+    }
+}
+
+const std::vector<BarItem>& BarModel::Items() const
+{
+    return m_items;
+}
+
+const std::vector<BarMenu>& BarModel::Menus() const
+{
+    return m_menus;
+}
+
+const BarMenu& BarModel::AppMenu() const
+{
+    return m_app_menu;
+}
+
+const BarMenu& BarModel::FeatherMenu() const
+{
+    return m_feather_menu;
+}
+
+const BarMenu* BarModel::MenuOf(size_t item) const
+{
+    if (item >= m_items.size())
+    {
+        return nullptr;
+    }
+    switch (m_items[item].kind)
+    {
+    case BarItemKind::Feather:
+        return &m_feather_menu;
+    case BarItemKind::AppName:
+        return &m_app_menu;
+    case BarItemKind::Title:
+        return &m_menus[m_items[item].menu];
+    default:
+        return nullptr;
+    }
+}
+
+std::vector<size_t> BarModel::MenuItems() const
+{
+    std::vector<size_t> items;
+    for (size_t index = 0; index < m_items.size(); ++index)
+    {
+        if (m_items[index].shown && MenuOf(index) != nullptr)
+        {
+            items.push_back(index);
+        }
+    }
+    return items;
+}
+
+const Text::Foreign& BarModel::ClockLabel() const
+{
+    return m_clock;
+}
+
+uint32_t BarModel::Workspace() const
+{
+    return m_workspace;
+}
+
+uint32_t BarModel::WorkspaceCount() const
+{
+    return m_workspace_count;
+}
+
+bool BarModel::Occupied(uint32_t workspace) const
+{
+    return workspace >= 1 && workspace <= m_workspace_count &&
+           (m_occupied & (1U << (workspace - 1))) != 0;
+}
+
+uint32_t BarModel::FocusedApp() const
+{
+    return m_focused_app;
+}
+
+size_t BarModel::LeftOut() const
+{
+    return m_left_out;
+}
+
+size_t BarModel::ItemAt(int32_t x, int32_t y) const
+{
+    for (size_t index = 0; index < m_items.size(); ++index)
+    {
+        const BarRect& rect = m_items[index].rect;
+        if (m_items[index].shown && x >= rect.x && y >= rect.y && x < rect.x + rect.width &&
+            y < rect.y + rect.height)
+        {
+            return index;
+        }
+    }
+    return NoBarItem;
+}
+
+} // namespace FeatherOS::Desktop::Shell

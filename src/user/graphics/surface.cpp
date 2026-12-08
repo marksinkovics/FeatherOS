@@ -1,7 +1,8 @@
 #include "surface.h"
 
+#include "../text/face.h"
 #include "../text/font_data.h"
-#include "../text/utf8.h"
+#include "../text/shape.h"
 #include "font.h"
 
 #include <stdlib.h>
@@ -9,6 +10,11 @@
 
 namespace FeatherOS::Graphics
 {
+
+#ifdef FEATHEROS_HOST_TEST
+// The unit tests' picture dump (tests/unit/support/picture_dump.cpp) replaces this.
+__attribute__((weak)) void OnChecksum(const Surface&, uint32_t) {}
+#endif
 
 namespace
 {
@@ -47,6 +53,8 @@ Area Clip(int32_t x, int32_t y, int32_t width, int32_t height, int32_t limit_wid
             Clamp(static_cast<int64_t>(y) + height, limit_height)};
 }
 
+constexpr size_t ShapeBatch = 64;
+
 uint32_t* Allocate(int32_t width, int32_t height)
 {
     return static_cast<uint32_t*>(
@@ -60,7 +68,8 @@ bool ValidSize(int32_t width, int32_t height)
 
 } // namespace
 
-Surface::Surface(int32_t width, int32_t height) : m_pixels(nullptr), m_width(0), m_height(0)
+Surface::Surface(int32_t width, int32_t height, PixelFormat format)
+    : m_pixels(nullptr), m_width(0), m_height(0), m_format(format), m_owns(true)
 {
     if (!ValidSize(width, height))
     {
@@ -74,7 +83,8 @@ Surface::Surface(int32_t width, int32_t height) : m_pixels(nullptr), m_width(0),
     }
 }
 
-Surface::Surface(const Surface& other) : m_pixels(nullptr), m_width(0), m_height(0)
+Surface::Surface(const Surface& other)
+    : m_pixels(nullptr), m_width(0), m_height(0), m_format(other.m_format), m_owns(true)
 {
     if (!other.Valid())
     {
@@ -91,11 +101,13 @@ Surface::Surface(const Surface& other) : m_pixels(nullptr), m_width(0), m_height
 }
 
 Surface::Surface(Surface&& other) noexcept
-    : m_pixels(other.m_pixels), m_width(other.m_width), m_height(other.m_height)
+    : m_pixels(other.m_pixels), m_width(other.m_width), m_height(other.m_height),
+      m_format(other.m_format), m_owns(other.m_owns)
 {
     other.m_pixels = nullptr;
     other.m_width = 0;
     other.m_height = 0;
+    other.m_owns = true;
 }
 
 Surface& Surface::operator=(const Surface& other)
@@ -111,20 +123,42 @@ Surface& Surface::operator=(Surface&& other) noexcept
 {
     if (this != &other)
     {
-        free(m_pixels);
+        if (m_owns)
+        {
+            free(m_pixels);
+        }
         m_pixels = other.m_pixels;
         m_width = other.m_width;
         m_height = other.m_height;
+        m_format = other.m_format;
+        m_owns = other.m_owns;
         other.m_pixels = nullptr;
         other.m_width = 0;
         other.m_height = 0;
+        other.m_owns = true;
     }
     return *this;
 }
 
 Surface::~Surface()
 {
-    free(m_pixels);
+    if (m_owns)
+    {
+        free(m_pixels);
+    }
+}
+
+Surface Surface::View(uint32_t* pixels, int32_t width, int32_t height, PixelFormat format)
+{
+    Surface view(0, 0, format);
+    if (pixels != nullptr && ValidSize(width, height))
+    {
+        view.m_pixels = pixels;
+        view.m_width = width;
+        view.m_height = height;
+        view.m_owns = false;
+    }
+    return view;
 }
 
 bool Surface::Valid() const
@@ -140,6 +174,11 @@ int32_t Surface::Width() const
 int32_t Surface::Height() const
 {
     return m_height;
+}
+
+PixelFormat Surface::Format() const
+{
+    return m_format;
 }
 
 uint32_t* Surface::Pixels()
@@ -166,14 +205,18 @@ uint32_t Surface::Checksum() const
     // FNV-1a over the four bytes of each pixel, least significant first.
     uint32_t hash = 2166136261U;
     const size_t count = static_cast<size_t>(m_width) * static_cast<size_t>(m_height);
+    const uint32_t mask = m_format == PixelFormat::Xrgb ? ColorMask : 0xFFFFFFFFU;
     for (size_t index = 0; index < count; ++index)
     {
-        const uint32_t pixel = m_pixels[index] & ColorMask;
+        const uint32_t pixel = m_pixels[index] & mask;
         for (int shift = 0; shift < 32; shift += 8)
         {
             hash = (hash ^ ((pixel >> shift) & 0xFFU)) * 16777619U;
         }
     }
+#ifdef FEATHEROS_HOST_TEST
+    OnChecksum(*this, hash);
+#endif
     return hash;
 }
 
@@ -189,7 +232,7 @@ void Surface::FillRectangle(int32_t x, int32_t y, int32_t width, int32_t height,
     {
         return;
     }
-    const uint32_t pixel = color & ColorMask;
+    const uint32_t pixel = m_format == PixelFormat::Xrgb ? color & ColorMask : color;
     for (int32_t row = area.top; row < area.bottom; ++row)
     {
         uint32_t* destination = m_pixels + static_cast<size_t>(row) * static_cast<size_t>(m_width);
@@ -294,44 +337,50 @@ int32_t Surface::DrawText(const Font* font, int32_t x, int32_t y, const char* ut
         return x;
     }
     const Text::FontView& view = font->View();
+    const Text::FontSet fonts(view);
     const uint32_t foreground = color & ColorMask;
     const int64_t baseline = static_cast<int64_t>(y) + view.Ascent();
-    const size_t length = strlen(utf8);
+    const std::string_view text(utf8);
+    Text::Cluster batch[ShapeBatch];
     int64_t pen = x;
-    for (size_t offset = 0; offset < length;)
+    for (size_t offset = 0; offset < text.size();)
     {
-        size_t used = 0;
-        const char32_t code_point = Text::DecodeNext(utf8 + offset, length - offset, &used);
-        offset += used;
-        if (code_point < 0x20 || code_point == 0x7F)
+        const size_t count = Text::Shape(text, offset, fonts, Text::Style{}, batch, ShapeBatch);
+        for (size_t index = 0; index < count; ++index)
         {
-            continue;
-        }
-        const Text::Glyph glyph = view.Find(code_point);
-        if (m_pixels != nullptr)
-        {
-            const int64_t left = pen + glyph.left;
-            const int64_t top = baseline - glyph.top;
-            const int32_t first_column = Clamp(-left, glyph.width);
-            const int32_t last_column = Clamp(static_cast<int64_t>(m_width) - left, glyph.width);
-            const int32_t first_row = Clamp(-top, glyph.height);
-            const int32_t last_row = Clamp(static_cast<int64_t>(m_height) - top, glyph.height);
-            for (int32_t row = first_row; row < last_row; ++row)
+            const Text::Cluster& cluster = batch[index];
+            if (cluster.glyph == Text::NoGlyph)
             {
-                uint32_t* line =
-                    m_pixels + static_cast<size_t>(top + row) * static_cast<size_t>(m_width);
-                for (int32_t column = first_column; column < last_column; ++column)
+                continue;
+            }
+            const Text::Glyph glyph = view.GlyphAt(cluster.glyph);
+            if (m_pixels != nullptr)
+            {
+                const int64_t left = pen + glyph.left;
+                const int64_t top = baseline - glyph.top;
+                const int32_t first_column = Clamp(-left, glyph.width);
+                const int32_t last_column =
+                    Clamp(static_cast<int64_t>(m_width) - left, glyph.width);
+                const int32_t first_row = Clamp(-top, glyph.height);
+                const int32_t last_row = Clamp(static_cast<int64_t>(m_height) - top, glyph.height);
+                for (int32_t row = first_row; row < last_row; ++row)
                 {
-                    const uint32_t coverage = view.Coverage(glyph, column, row);
-                    if (coverage != 0)
+                    uint32_t* line =
+                        m_pixels + static_cast<size_t>(top + row) * static_cast<size_t>(m_width);
+                    for (int32_t column = first_column; column < last_column; ++column)
                     {
-                        uint32_t& pixel = line[left + column];
-                        pixel = Text::Blend(pixel & ColorMask, foreground, coverage);
+                        const uint32_t coverage = view.Coverage(glyph, column, row);
+                        if (coverage != 0)
+                        {
+                            uint32_t& pixel = line[left + column];
+                            pixel = Text::Blend(pixel & ColorMask, foreground, coverage);
+                        }
                     }
                 }
             }
+            pen += cluster.advance;
         }
-        pen += glyph.advance;
+        offset = size_t{batch[count - 1].offset} + batch[count - 1].length;
     }
     return pen > INT32_MAX ? INT32_MAX : static_cast<int32_t>(pen);
 }

@@ -41,9 +41,9 @@ FONT_DIRECTORY = TOOLS.parent / "initramfs" / "fonts"
 FONT_NAMES = sorted(path.stem for path in FONT_DIRECTORY.glob("*.ffnt"))
 BAD_FONT = "/tmp/bad.ffnt"
 CARD_LINE = b"fontview: card drawn"
-# src/user/fontview.cpp's card: the ten sizes' sample line and a missing box,
-# stacked in the top half (light on dark) and again in the bottom half (dark
-# on light), the pen at x 16 and each line 4 pixels below the one before.
+# src/user/fontview.cpp's card: the eleven sizes' sample line and a missing
+# box, stacked in the top half (light on dark) and again in the bottom half
+# (dark on light), the pen at x 16 and each line 1 pixel below the one before.
 CARD_FONTS = [
     "mono-16",
     "mono-20",
@@ -53,6 +53,7 @@ CARD_FONTS = [
     "sans-20",
     "sans-24",
     "sans-32",
+    "sans-40",
     "sans-48",
     "sans-64",
 ]
@@ -61,7 +62,7 @@ CARD_MISSING = ("sans-24", "Missing: \u0378")
 CARD_HALVES = ((0, 0x101820, 0xE8E8E8), (384, 0xF4F0E8, 0x182030))
 CARD_MARGIN = 16
 CARD_TOP = 8
-CARD_GAP = 4
+CARD_GAP = 1
 CHECK_COMMANDS = [
     f"fontview --check /system/fonts/{name}.ffnt\n" for name in FONT_NAMES
 ] + [
@@ -172,7 +173,7 @@ def IsC1(code_point):
 class Reference:
     """The sample's rows as cells rendered by ffnt.py from the committed
     mono-16 file: each cell is the glyph clipped to 8x16, blended over black
-    as the console does."""
+    as the console does, or over white for a reversed cell."""
 
     def __init__(self):
         self.ffnt = LoadFfnt()
@@ -190,12 +191,14 @@ class Reference:
         ]
         self.replacements = sum(line.count(REPLACEMENT) for line in self.lines)
 
-    def Cell(self, code_point):
-        if code_point in self.cells:
-            return self.cells[code_point]
+    def Cell(self, code_point, reverse=False):
+        key = (code_point, reverse)
+        if key in self.cells:
+            return self.cells[key]
         font = self.font
         glyph = self.glyphs.get(code_point, self.glyphs[0])
-        pixels = [[BLACK] * CELL_WIDTH for _ in range(CELL_HEIGHT)]
+        background, foreground = (WHITE, BLACK) if reverse else (BLACK, WHITE)
+        pixels = [[background] * CELL_WIDTH for _ in range(CELL_HEIGHT)]
         if code_point > 0x20:
             for y, row in enumerate(glyph.rows):
                 py = font.ascent - glyph.top + y
@@ -207,13 +210,13 @@ class Reference:
                         and 0 <= py < CELL_HEIGHT
                     ):
                         pixels[py][px] = self.ffnt.blend(
-                            BLACK, WHITE, coverage
+                            background, foreground, coverage
                         )
         rows = [
             b"".join(bytes((c >> 16, (c >> 8) & 255, c & 255)) for c in row)
             for row in pixels
         ]
-        self.cells[code_point] = rows
+        self.cells[key] = rows
         return rows
 
     def Render(self, text):

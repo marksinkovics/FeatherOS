@@ -28,6 +28,8 @@ SHELL_FILES=(
     "$REPO_ROOT/toolchains/build_toolchain.sh"
     "$REPO_ROOT/tools/check.sh"
     "$REPO_ROOT/tools/quality.sh"
+    "$REPO_ROOT/tools/autopilot/resume.sh"
+    "$REPO_ROOT/tools/autopilot/review-diff.sh"
     "$REPO_ROOT/.claude/hooks/format-edited-file.sh"
     "$REPO_ROOT/src/fs/core/tests/make_ext2_image.sh"
     "$REPO_ROOT/src/fs/core/tests/make_fat16_image.sh"

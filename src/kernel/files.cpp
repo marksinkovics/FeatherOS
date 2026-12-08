@@ -3,8 +3,11 @@
 #include "kernel/filesystem/devices.h"
 #include "kernel/input/pointer.h"
 #include "kernel/memory/heap.h"
+#include "kernel/memory/page_allocator.h"
+#include "kernel/security/access.h"
 #include "kernel/sync/mutex.h"
 #include "kernel/terminal/pseudo_terminal.h"
+#include "kernel/terminal/terminal.h"
 
 #include <atomic>
 
@@ -12,6 +15,8 @@ namespace FeatherOS::Files
 {
 
 constinit Sync::Mutex table_lock;
+
+const Caller KernelCaller{&Security::Kernel, 0};
 
 namespace
 {
@@ -67,6 +72,13 @@ struct OpenFile
     Input::Pointer::Reader pointer;
     // The number fstat reports for an object outside the mounts: never an address.
     uint64_t identity;
+    // A Memory file's object, set before the file is published.
+    Memory::Object* object;
+    // A LocalSocket file's endpoint, set before the file is published.
+    LocalSockets::Endpoint* local;
+    // A console file's hang-up generation (Terminals::Exempt for any other); set before the file
+    // is published and never changed.
+    uint64_t generation;
 };
 
 namespace
@@ -75,7 +87,7 @@ namespace
 constexpr uint64_t KnownFlags = User::OpenRead | User::OpenWrite | User::OpenCreate |
                                 User::OpenTruncate | User::OpenAppend | User::OpenCloseOnExec |
                                 User::OpenNonBlocking | User::OpenNoControllingTerminal |
-                                User::OpenNoFollow;
+                                User::OpenNoFollow | User::OpenExclusive | User::OpenNoLinks;
 constexpr uint32_t InitialOpenDiskFiles = 64;
 constexpr uint32_t MaximumOpenDiskFiles = 1024;
 constexpr uint32_t InitialDescriptors = 32;
@@ -85,6 +97,7 @@ constexpr uint32_t PipeMode = 0600;
 constexpr uint32_t PointerMode = 0666;
 constexpr uint32_t SocketMode = 0777;
 constexpr uint32_t FramebufferMode = 0660;
+constexpr uint32_t MemoryObjectMode = 0600;
 // The process console's open file is static and shared, so its number is fixed.
 constexpr uint64_t ConsoleIdentity = 1;
 
@@ -104,9 +117,13 @@ DiskFileUse* disk_files GUARDED_BY(table_lock) = nullptr;
 uint32_t disk_file_capacity GUARDED_BY(table_lock) = 0;
 uint32_t disk_file_count GUARDED_BY(table_lock) = 0;
 FramebufferRelease framebuffer_release GUARDED_BY(table_lock) = nullptr;
+// Files sent over local sockets and not yet received or dropped: each holds a reference and a
+// descriptor count of its file.
+uint32_t pinned_files GUARDED_BY(table_lock) = 0;
 // Every process's console descriptors share this one, which is never freed.
-OpenFile console = {{},    nullptr, 1,       1,       Kind::Terminal, true, true,
-                    false, false,   nullptr, nullptr, nullptr,        {},   ConsoleIdentity};
+OpenFile console = {{},   nullptr,         1,       1,       Kind::Terminal,   true,
+                    true, false,           false,   nullptr, nullptr,          nullptr,
+                    {},   ConsoleIdentity, nullptr, nullptr, Terminals::Exempt};
 
 std::atomic<uint64_t> next_identity = ConsoleIdentity + 1;
 
@@ -247,6 +264,13 @@ bool InUse(const VFS::FileKey& key)
     return FindUse(key) != nullptr;
 }
 
+bool HasWriter(const VFS::FileKey& key)
+{
+    Sync::MutexGuard guard(table_lock);
+    const DiskFileUse* use = FindUse(key);
+    return use != nullptr && use->writer;
+}
+
 // An open file's driver never changes, so it can be read to find the volume lock the handle needs.
 Filesystem::Driver* DriverOf(const OpenFile* file) NO_THREAD_SAFETY_ANALYSIS
 {
@@ -264,6 +288,9 @@ void RevokeLocked(OpenFile* file) REQUIRES(table_lock)
         break;
     case Kind::Socket:
         Network::Sockets::Revoke(file->socket);
+        break;
+    case Kind::LocalSocket:
+        LocalSockets::Revoke(file->local);
         break;
     case Kind::PseudoTerminalMaster:
         PseudoTerminals::RevokeMaster(file->pair);
@@ -329,19 +356,25 @@ OpenFile* DropReferenceLocked(OpenFile* file) REQUIRES(table_lock)
     return file;
 }
 
-OpenFile* DetachSlotLocked(Slot* slot) REQUIRES(table_lock)
+// Gives up what a descriptor or a pin holds of the file: its place among the descriptors and its
+// reference. The console is shared by every table without being counted. A slave file counts its
+// closed descriptors even with no hold left to revoke.
+OpenFile* ReleaseDescriptorLocked(OpenFile* file) REQUIRES(table_lock)
 {
-    OpenFile* const file = slot->file;
-    slot->file = nullptr;
-    slot->close_on_exec = false;
-    // The console is shared by every table without being counted. A slave file counts its closed
-    // descriptors even with no hold left to revoke.
     if (file != &console && --file->descriptors == 0 &&
         (file->references > 1 || (file->kind == Kind::Terminal && file->pair != nullptr)))
     {
         RevokeLocked(file);
     }
     return DropReferenceLocked(file);
+}
+
+OpenFile* DetachSlotLocked(Slot* slot) REQUIRES(table_lock)
+{
+    OpenFile* const file = slot->file;
+    slot->file = nullptr;
+    slot->close_on_exec = false;
+    return ReleaseDescriptorLocked(file);
 }
 
 // Takes the file's volume lock, then table_lock to forget its use, as every closer does.
@@ -378,14 +411,21 @@ protected:
     Filesystem::Driver* const driver;
 };
 
+// A mount the caller has already counted as in use, for VolumeHold to release.
+struct CountedMount
+{
+    Filesystem::Driver* driver;
+};
+
 // Holds one volume lock, unless the task has it, for a sequence of calls that must not be
 // interleaved with another task's on the same volume.
 class SCOPED_CAPABILITY VolumeHold : private MountUser, private Sync::VolumeHoldBase
 {
 public:
-    // The mount holding path, which may be null for none; the nested calls name paths on it.
-    explicit VolumeHold(const char* path) ACQUIRE(held_volume) NO_THREAD_SAFETY_ANALYSIS
-        : MountUser(VFS::AcquireMount(path)),
+    // A mount from VFS::AcquireMount, which may be null for none; the nested calls name paths on
+    // it.
+    explicit VolumeHold(CountedMount mount) ACQUIRE(held_volume) NO_THREAD_SAFETY_ANALYSIS
+        : MountUser(mount.driver),
           Sync::VolumeHoldBase(LockOf(driver))
     {
     }
@@ -400,6 +440,21 @@ public:
 
 void FinishClose(OpenFile* file) EXCLUDES(held_volume, table_lock)
 {
+    if (file != nullptr && file->kind == Kind::Memory)
+    {
+        // Freeing the frames of a big object takes a while, so it runs with no lock held.
+        Memory::ReleaseObject(file->object);
+        Memory::Deallocate(file);
+        return;
+    }
+    if (file != nullptr && file->kind == Kind::LocalSocket)
+    {
+        // Close takes the local-socket lock, and releases queued files through Files, so it runs
+        // with table_lock dropped.
+        LocalSockets::Close(file->local);
+        Memory::Deallocate(file);
+        return;
+    }
     if (file != nullptr)
     {
         const VolumeHold hold(DriverOf(file));
@@ -407,7 +462,7 @@ void FinishClose(OpenFile* file) EXCLUDES(held_volume, table_lock)
     }
 }
 
-void Unpin(OpenFile* file) EXCLUDES(held_volume, table_lock)
+void DropHold(OpenFile* file) EXCLUDES(held_volume, table_lock)
 {
     OpenFile* last = nullptr;
     {
@@ -441,7 +496,7 @@ void FileHold::Release()
 {
     if (file != nullptr)
     {
-        Unpin(file);
+        DropHold(file);
         file = nullptr;
     }
 }
@@ -545,39 +600,617 @@ uint64_t WalkError(VFS::WalkResult result)
         return User::SyscallErrorNotDirectory;
     case VFS::WalkResult::Loop:
         return User::SyscallErrorLoop;
+    case VFS::WalkResult::Refused:
+        return User::SyscallErrorAccessDenied;
     case VFS::WalkResult::NameTooLong:
         break;
     }
     return User::SyscallErrorNameTooLong;
 }
 
-// A path walked into its physical form, which the VFS calls take; its buffers are on the heap.
-class Resolved
+// What the chain of a path kept: its last node and that node's parent.
+struct Chain
+{
+    Security::ChainNode parent;
+    Security::ChainNode last;
+    bool has_parent;
+    // The final component exists. Otherwise parent is the last directory found.
+    bool present;
+};
+
+// Refuses the chain at the first directory the subject may not search. The last node is searched
+// too only for search_last: a directory the walk goes on from, or that holds a mount point.
+class ChainRule final : public Filesystem::ChainCheck
 {
 public:
-    Resolved() = default;
-    ~Resolved() = default;
-    Resolved(const Resolved&) = delete;
-    Resolved& operator=(const Resolved&) = delete;
-    Resolved(Resolved&&) = delete;
-    Resolved& operator=(Resolved&&) = delete;
-
-    uint64_t Walk(const char* path, VFS::Follow follow) EXCLUDES(held_volume)
+    ChainRule(const Security::Credentials& subject, bool search_last)
+        : subject(subject), search_last(search_last)
     {
-        if (!walk)
+    }
+
+    bool Node(const Security::ChainNode& node, bool last) override
+    {
+        // A file before the last component ends the chain as NotDirectory, which is no refusal.
+        const bool directory = (node.mode & User::ModeTypeMask) == User::ModeDirectory;
+        if (directory && (!last || search_last) &&
+            !Security::MayAccess(subject, node, Security::MayExecute))
         {
-            return User::SyscallErrorNoMemory;
+            return false;
         }
-        return WalkError(VFS::ResolvePath(path, follow, &*walk));
+        previous = current;
+        current = node;
+        ++count;
+        return true;
+    }
+
+    Chain Result(Filesystem::ChainEnd end) const
+    {
+        Chain result = {};
+        if (end == Filesystem::ChainEnd::Whole && count > 0)
+        {
+            result.last = current;
+            result.parent = previous;
+            result.has_parent = count > 1;
+            result.present = true;
+        }
+        else if (end == Filesystem::ChainEnd::Missing && count > 0)
+        {
+            result.parent = current;
+            result.has_parent = true;
+        }
+        return result;
+    }
+
+private:
+    const Security::Credentials& subject;
+    const bool search_last;
+    Security::ChainNode previous = {};
+    Security::ChainNode current = {};
+    uint32_t count = 0;
+};
+
+uint32_t ViewBitsOf(Want want)
+{
+    switch (want)
+    {
+    case Want::Read:
+    case Want::List:
+        return User::ViewRead;
+    case Want::Write:
+    case Want::CreateIn:
+    case Want::RemoveFrom:
+    case Want::Attributes:
+        return User::ViewWrite;
+    case Want::Execute:
+        return User::ViewExecute;
+    case Want::Lookup:
+    case Want::Stat:
+    case Want::Search:
+        break;
+    }
+    return 0;
+}
+
+bool HasSeparator(const char* path)
+{
+    for (; *path != '\0'; ++path)
+    {
+        if (*path == '/')
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A path walked into its physical form, which the VFS calls take, and the hold of its volume
+// until the object goes. The walk buffers are on the heap. It is the gate of its own walks, and
+// every check of the subject's rights happens here (docs/design/security.md 5.3): the walk's, in
+// Leaving and ReadLink, each under one hold of one volume, then the final path's under the hold
+// the caller keeps.
+class SCOPED_CAPABILITY Authorized final : public VFS::WalkGate
+{
+public:
+    Authorized() EXCLUDES(held_volume) = default;
+    ~Authorized() RELEASE() NO_THREAD_SAFETY_ANALYSIS
+    {
+        Release();
+        if (second != nullptr)
+        {
+            Memory::Deallocate(second);
+        }
+    }
+    Authorized(const Authorized&) = delete;
+    Authorized& operator=(const Authorized&) = delete;
+    Authorized(Authorized&&) = delete;
+    Authorized& operator=(Authorized&&) = delete;
+
+    void AllowDeadRoot()
+    {
+        dead_root_allowed = true;
+    }
+
+    // Walks path and holds the volume it is on, after checking the chain of nodes to it.
+    uint64_t Enter(const Caller& caller, const char* path, VFS::Follow follow, Want want) ACQUIRE()
+        EXCLUDES(held_volume)
+    {
+        uint64_t checked = Prepare(caller, path, follow, want, first ? &*first : nullptr);
+        if (checked != 0)
+        {
+            return checked;
+        }
+        Pause("enter.walked");
+        Take(Path());
+        checked = Examine(0, want, Path());
+        if (checked != 0)
+        {
+            Release();
+            return checked;
+        }
+        Pause("enter.held");
+        return 0;
+    }
+
+    // Walks both; holds the volume they share, or none if they are on two. Each chain is checked
+    // under its own hold of its volume.
+    uint64_t EnterPair(const Caller& caller, const char* from, Want from_want, const char* to,
+                       Want to_want) ACQUIRE() EXCLUDES(held_volume)
+    {
+        second = static_cast<VFS::PathWalk*>(Memory::AllocateZeroed(1, sizeof(VFS::PathWalk)));
+        uint64_t checked =
+            Prepare(caller, from, VFS::Follow::NotLast, from_want, first ? &*first : nullptr);
+        if (checked == 0)
+        {
+            checked = Prepare(caller, to, VFS::Follow::NotLast, to_want, second);
+        }
+        if (checked != 0)
+        {
+            return checked;
+        }
+        Pause("enter.walked");
+        same_volume = VFS::SameFilesystem(Path(), SecondPath());
+        Take(Path());
+        checked = Examine(0, from_want, Path());
+        if (checked == 0 && same_volume)
+        {
+            checked = Examine(1, to_want, SecondPath());
+        }
+        if (checked == 0 && !same_volume)
+        {
+            Release();
+            Take(SecondPath());
+            checked = Examine(1, to_want, SecondPath());
+        }
+        if (checked != 0 || !same_volume)
+        {
+            Release();
+        }
+        return checked;
+    }
+
+    // The checks that depend on what the call found, from the nodes kept by the last Enter,
+    // or EnterPair; the first path's, or the second's.
+    uint64_t Also(Want want, bool second_path = false) const
+    {
+        const Chain& kept = chain[second_path ? 1 : 0];
+        switch (want)
+        {
+        case Want::Lookup:
+        case Want::Stat:
+        case Want::Attributes:
+            return 0;
+        case Want::Search:
+            return kept.present && IsDirectoryNode(kept.last)
+                       ? Need(kept.last, Security::MayExecute)
+                       : 0;
+        case Want::List:
+            return kept.present && IsDirectoryNode(kept.last)
+                       ? Need(kept.last, Security::MayRead | Security::MayExecute)
+                       : 0;
+        case Want::Read:
+            return kept.present ? Need(kept.last, Security::MayRead) : 0;
+        case Want::Write:
+            return kept.present ? Need(kept.last, Security::MayWrite) : 0;
+        case Want::Execute:
+            if (!kept.present)
+            {
+                return 0;
+            }
+            // A squashed volume stores no execute bit: the mount decides, as noexec (5.3, 4.7).
+            if (!IsDirectoryNode(kept.last) && VFS::IsSquashed(second_path ? SecondPath() : Path()))
+            {
+                return 0;
+            }
+            return Need(kept.last, Security::MayExecute);
+        case Want::CreateIn:
+            return kept.has_parent ? Need(kept.parent, Security::MayWrite) : 0;
+        case Want::RemoveFrom:
+            // A missing target is ENOENT, which comes before a refusal of the directory's write.
+            if (!kept.present || !kept.has_parent)
+            {
+                return 0;
+            }
+            if (const uint64_t denied = Need(kept.parent, Security::MayWrite); denied != 0)
+            {
+                return denied;
+            }
+            return Security::MayRemoveEntry(*subject, kept.parent, kept.last)
+                       ? 0
+                       : User::SyscallErrorNotPermitted;
+        }
+        return 0;
+    }
+
+    // An existing regular file in a sticky directory that others can write is opened with a
+    // creating open only by its owner or the directory's, uid 0 too.
+    uint64_t AlsoOpenCreate() const
+    {
+        const Chain& kept = chain[0];
+        return !kept.present || !kept.has_parent ||
+                       Security::MayOpenCreateExisting(*subject, kept.parent, kept.last)
+                   ? 0
+                   : User::SyscallErrorAccessDenied;
+    }
+
+    // The first path's file may get a second name. A directory is left to the call's own error.
+    uint64_t AlsoLinkHard() const
+    {
+        const Chain& kept = chain[0];
+        return !kept.present || IsDirectoryNode(kept.last) ||
+                       Security::MayLinkHard(*subject, kept.last)
+                   ? 0
+                   : User::SyscallErrorNotPermitted;
+    }
+
+    // A directory moved to another parent needs write on itself, for its ".." entry.
+    uint64_t AlsoMovedDirectory() const
+    {
+        const Chain& kept = chain[0];
+        if (!kept.present || !IsDirectoryNode(kept.last) || SameParent(Path(), SecondPath()))
+        {
+            return 0;
+        }
+        return Need(kept.last, Security::MayWrite);
+    }
+
+    void ForbidLinks()
+    {
+        no_links = true;
     }
 
     const char* Path() const
     {
-        return walk->path;
+        return first->path;
+    }
+    const char* SecondPath() const
+    {
+        return second->path;
+    }
+    bool SameVolume() const
+    {
+        return same_volume;
+    }
+    bool LastPresent() const
+    {
+        return chain[0].present;
+    }
+    // noexec stops files only: a directory's search right is its mode's.
+    bool LastIsFile() const
+    {
+        return chain[0].present && !IsDirectoryNode(chain[0].last);
+    }
+
+    void Release() NO_THREAD_SAFETY_ANALYSIS
+    {
+        if (hold != nullptr)
+        {
+            hold->~VolumeHold();
+            hold = nullptr;
+            held_driver = nullptr;
+        }
+    }
+
+    VFS::WalkResult Leaving(const char* directory) override
+    {
+        if (!Security::ViewAllows(subject->view, directory, 0))
+        {
+            return VFS::WalkResult::NotFound;
+        }
+        const VFS::WalkResult outer = CheckOuter(directory);
+        if (outer != VFS::WalkResult::Done)
+        {
+            return outer;
+        }
+        Take(directory);
+        ChainRule rule(*subject, true);
+        const Filesystem::ChainEnd end = Run(rule);
+        const bool driven = held_driver != nullptr;
+        const Chain kept = rule.Result(end);
+        VFS::WalkResult result = VFS::WalkResult::NotFound;
+        if (end == Filesystem::ChainEnd::Stopped)
+        {
+            result = VFS::WalkResult::Refused;
+        }
+        else if (end == Filesystem::ChainEnd::Whole)
+        {
+            result =
+                IsDirectoryNode(kept.last) ? VFS::WalkResult::Done : VFS::WalkResult::NotDirectory;
+        }
+        else if (end != Filesystem::ChainEnd::Failed || !driven)
+        {
+            // No node to judge: the answer is what a stat of it says.
+            VFS::FileInfo info;
+            if (VFS::IsDirectory(directory))
+            {
+                result = VFS::WalkResult::Done;
+            }
+            else if (VFS::Stat(directory, &info))
+            {
+                result = VFS::WalkResult::NotDirectory;
+            }
+        }
+        Release();
+        return result;
+    }
+
+    VFS::WalkResult ReadLink(const char* link, char* target, uint32_t capacity,
+                             uint32_t* length) override
+    {
+        Pause("walk.link");
+        if (!Security::ViewAllows(subject->view, link, 0))
+        {
+            return VFS::WalkResult::NotFound;
+        }
+        const VFS::WalkResult outer = CheckOuter(link);
+        if (outer != VFS::WalkResult::Done)
+        {
+            return outer;
+        }
+        // The target is read under the hold that checked the chain, so no one swaps the link
+        // for another in between.
+        Take(link);
+        ChainRule rule(*subject, false);
+        const Filesystem::ChainEnd end = Run(rule);
+        const Chain kept = rule.Result(end);
+        VFS::WalkResult result = VFS::WalkResult::NotFound;
+        if (end == Filesystem::ChainEnd::Stopped ||
+            (end == Filesystem::ChainEnd::Whole && kept.has_parent &&
+             !Security::MayFollowLink(*subject, kept.parent, kept.last)))
+        {
+            result = VFS::WalkResult::Refused;
+        }
+        else if (end == Filesystem::ChainEnd::Whole && no_links)
+        {
+            result = VFS::WalkResult::Loop;
+        }
+        else if (end == Filesystem::ChainEnd::Whole)
+        {
+            Pause("link.held");
+            if (VFS::ReadLink(link, target, capacity, length))
+            {
+                // uid 0 included: a link a stick plants must not reach the system (I11).
+                result = VFS::IsSquashed(link) &&
+                                 LeavesVolume(target, *length < capacity ? *length : capacity)
+                             ? VFS::WalkResult::Refused
+                             : VFS::WalkResult::Done;
+            }
+        }
+        Release();
+        return result;
     }
 
 private:
-    Memory::HeapObject<VFS::PathWalk> walk;
+    // The root is a mount too, so a path crosses fewer mounts than the table holds.
+    static constexpr uint32_t MaximumLevels = VFS::MountTable::Capacity;
+
+    static bool IsDirectoryNode(const Security::ChainNode& node)
+    {
+        return (node.mode & User::ModeTypeMask) == User::ModeDirectory;
+    }
+
+    // The target is absolute or has a ".." component.
+    static bool LeavesVolume(const char* target, uint32_t length)
+    {
+        if (length > 0 && target[0] == '/')
+        {
+            return true;
+        }
+        for (uint32_t index = 0; index < length; ++index)
+        {
+            const bool starts = index == 0 || target[index - 1] == '/';
+            if (starts && target[index] == '.' && index + 1 < length && target[index + 1] == '.' &&
+                (index + 2 == length || target[index + 2] == '/'))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static bool SameParent(const char* from, const char* to)
+    {
+        uint32_t from_end = 0;
+        uint32_t to_end = 0;
+        for (uint32_t index = 0; from[index] != '\0'; ++index)
+        {
+            from_end = from[index] == '/' ? index : from_end;
+        }
+        for (uint32_t index = 0; to[index] != '\0'; ++index)
+        {
+            to_end = to[index] == '/' ? index : to_end;
+        }
+        if (from_end != to_end)
+        {
+            return false;
+        }
+        for (uint32_t index = 0; index < from_end; ++index)
+        {
+            if (from[index] != to[index])
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    uint64_t Need(const Security::ChainNode& node, uint32_t bits) const
+    {
+        return Security::MayAccess(*subject, node, bits) ? 0 : User::SyscallErrorAccessDenied;
+    }
+
+    uint64_t Walk(const char* path, VFS::Follow follow, VFS::PathWalk* walk)
+    {
+        if (walk == nullptr)
+        {
+            return User::SyscallErrorNoMemory;
+        }
+        return WalkError(VFS::ResolvePath(path, follow, walk, *this));
+    }
+
+    // Steps 1 to 4 of 5.3: the walk, the view of its result, and the directories of every volume
+    // the result's path crosses before its last, which are only read, one volume at a time.
+    uint64_t Prepare(const Caller& caller, const char* path, VFS::Follow follow, Want want,
+                     VFS::PathWalk* walk)
+    {
+        subject = caller.credentials;
+        if (subject != &Security::Kernel && !HasSeparator(path))
+        {
+            return User::SyscallErrorNotFound;
+        }
+        const uint64_t walked = Walk(path, follow, walk);
+        if (walked != 0)
+        {
+            return walked;
+        }
+        if (!Security::ViewAllows(subject->view, walk->path, ViewBitsOf(want)))
+        {
+            return User::SyscallErrorNotFound;
+        }
+        return WalkError(CheckOuter(walk->path));
+    }
+
+    // Checks search on the directories above the mount point of every mount that physical's path
+    // is inside, outermost first. The mount point's own volume is not part of it.
+    VFS::WalkResult CheckOuter(const char* physical)
+    {
+        if (physical[0] != '/')
+        {
+            return VFS::WalkResult::Done;
+        }
+        char* const scratch = first->target;
+        uint32_t ends[MaximumLevels];
+        uint32_t levels = 0;
+        uint32_t length = Copy(scratch, physical, UINT32_MAX);
+        for (;;)
+        {
+            const char* inner = nullptr;
+            if (VFS::Locate(scratch, &inner) == nullptr)
+            {
+                break;
+            }
+            const auto offset = static_cast<uint32_t>(inner - scratch);
+            const uint32_t point = *inner == '\0' ? length : (offset > 1 ? offset - 1 : 1);
+            if (point <= 1)
+            {
+                break;
+            }
+            if (levels == MaximumLevels)
+            {
+                return VFS::WalkResult::Refused;
+            }
+            uint32_t parent = point;
+            while (parent > 0 && scratch[parent - 1] != '/')
+            {
+                --parent;
+            }
+            length = parent > 1 ? parent - 1 : 1;
+            scratch[length] = '\0';
+            ends[levels++] = length;
+        }
+        for (uint32_t level = levels; level > 0; --level)
+        {
+            Copy(scratch, physical, ends[level - 1]);
+            Take(scratch);
+            ChainRule rule(*subject, true);
+            const Filesystem::ChainEnd end = Run(rule);
+            const bool driven = held_driver != nullptr;
+            Release();
+            if (end == Filesystem::ChainEnd::Stopped)
+            {
+                return VFS::WalkResult::Refused;
+            }
+            if (end == Filesystem::ChainEnd::Failed && driven)
+            {
+                return VFS::WalkResult::NotFound;
+            }
+        }
+        return VFS::WalkResult::Done;
+    }
+
+    static uint32_t Copy(char* destination, const char* source, uint32_t limit)
+    {
+        uint32_t length = 0;
+        for (; source[length] != '\0' && length < limit; ++length)
+        {
+            destination[length] = source[length];
+        }
+        destination[length] = '\0';
+        return length;
+    }
+
+    Filesystem::ChainEnd Run(ChainRule& rule) NO_THREAD_SAFETY_ANALYSIS
+    {
+        return held_driver != nullptr ? held_driver->StatChain(held_inner, rule)
+                                      : Filesystem::ChainEnd::Failed;
+    }
+
+    // Steps 6 and 7: under the hold, the chain of the path the hold was taken for, then want.
+    uint64_t Examine(uint32_t index, Want want, const char* path)
+    {
+        // The second path of a pair on one volume goes through the same hold.
+        const char* inner = nullptr;
+        if (VFS::Locate(path, &inner) != held_driver)
+        {
+            return User::SyscallErrorNotFound;
+        }
+        held_inner = inner;
+        ChainRule rule(*subject, false);
+        const Filesystem::ChainEnd end = Run(rule);
+        if (end == Filesystem::ChainEnd::Stopped)
+        {
+            return User::SyscallErrorAccessDenied;
+        }
+        // The kernel judges nothing, so a volume that cannot be read keeps the answer the call gave
+        // before the check. A dead volume's own root stays unmountable: its mode is unreadable, and
+        // the outer chain was checked on the way in.
+        const bool dead_root = dead_root_allowed && held_inner != nullptr && held_inner[0] == '\0';
+        if (end == Filesystem::ChainEnd::Failed && held_driver != nullptr &&
+            subject != &Security::Kernel && !dead_root)
+        {
+            return User::SyscallErrorInputOutput;
+        }
+        chain[index] = rule.Result(end);
+        return Also(want, index != 0);
+    }
+
+    void Take(const char* path) NO_THREAD_SAFETY_ANALYSIS
+    {
+        Filesystem::Driver* const driver = VFS::AcquireMount(path, &held_inner);
+        held_driver = driver;
+        hold = new (hold_storage) VolumeHold(CountedMount{driver});
+    }
+
+    Memory::HeapObject<VFS::PathWalk> first;
+    VFS::PathWalk* second = nullptr;
+    const Security::Credentials* subject = &Security::Kernel;
+    Chain chain[2] = {};
+    bool same_volume = false;
+    bool dead_root_allowed = false;
+    bool no_links = false;
+    VolumeHold* hold = nullptr;
+    Filesystem::Driver* held_driver = nullptr;
+    const char* held_inner = nullptr;
+    alignas(VolumeHold) unsigned char hold_storage[sizeof(VolumeHold)] = {};
 };
 
 struct PathText
@@ -772,6 +1405,49 @@ bool FileKeyOf(const char* path, VFS::FileKey* key)
     return tracked;
 }
 
+// A mode argument: 0 for fallback, else ModeGiven plus bits of at most 07777, of which 0777 count.
+bool ModeBits(uint64_t mode, uint32_t fallback, uint32_t* bits)
+{
+    if (mode == 0)
+    {
+        *bits = fallback;
+        return true;
+    }
+    if ((mode & User::ModeGiven) == 0 ||
+        (mode & ~(User::ModeGiven | User::ModePermissionMask)) != 0)
+    {
+        return false;
+    }
+    *bits = static_cast<uint32_t>(mode) & 0777;
+    return true;
+}
+
+Filesystem::Creation CreationFor(const Caller& caller, uint32_t bits)
+{
+    return {bits & ~caller.file_mask, caller.credentials->user, caller.credentials->group,
+            caller.credentials->user == 0};
+}
+
+bool MayReserve(const Caller& caller)
+{
+    return caller.credentials->user == 0;
+}
+
+// What ChangeMode and ChangeOwner check alike once info is the target's: the caller owns it or is
+// uid 0, the mount takes changes, and its filesystem stores owners.
+uint64_t AttributeError(const char* path, const Caller& caller, const VFS::FileInfo& info)
+{
+    if (caller.credentials->user != 0 && caller.credentials->user != info.owner)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    if (VFS::IsReadOnly(path))
+    {
+        return User::SyscallErrorReadOnly;
+    }
+    return VFS::StoresAttributes(path) ? 0 : User::SyscallErrorNotPermitted;
+}
+
 // By characters alone, which is enough for resolved paths.
 bool IsWithin(const char* path, const char* base)
 {
@@ -804,6 +1480,9 @@ OpenFile* NewFile(Kind kind, bool readable, bool writable) NO_THREAD_SAFETY_ANAL
             .pair = nullptr,
             .pointer = {},
             .identity = next_identity.fetch_add(1),
+            .object = nullptr,
+            .local = nullptr,
+            .generation = Terminals::Exempt,
         };
     }
     return file;
@@ -811,7 +1490,7 @@ OpenFile* NewFile(Kind kind, bool readable, bool writable) NO_THREAD_SAFETY_ANAL
 
 // A slave's pair stays in use until the descriptor is closed, so terminal stays valid.
 uint64_t AddTerminalLocked(Table* table, uint64_t flags, Kind kind, Terminals::Terminal* terminal,
-                           PseudoTerminals::Pair* pair) REQUIRES(table_lock)
+                           PseudoTerminals::Pair* pair, uint64_t generation) REQUIRES(table_lock)
 {
     const uint64_t descriptor = FreeSlotLocked(table, 0);
     if (User::IsSyscallError(descriptor))
@@ -828,6 +1507,7 @@ uint64_t AddTerminalLocked(Table* table, uint64_t flags, Kind kind, Terminals::T
                         (flags & User::OpenNonBlocking) != 0;
     file->terminal = terminal;
     file->pair = pair;
+    file->generation = generation;
     table->slots[descriptor] = {file, (flags & User::OpenCloseOnExec) != 0};
     return descriptor;
 }
@@ -852,16 +1532,30 @@ uint64_t AddPointerLocked(Table* table, uint64_t flags) REQUIRES(table_lock)
 }
 
 uint64_t OpenDeviceLocked(Table* table, uint64_t flags, uint32_t node,
-                          Terminals::Terminal* controlling_terminal) REQUIRES(table_lock)
+                          const Controlling& controlling, const Security::Credentials& credentials)
+    REQUIRES(table_lock)
 {
-    if (Devices::DeviceOf(node) == Devices::Device::Mouse)
+    const Devices::Device device = Devices::DeviceOf(node);
+    // Every refusal comes before anything is created, so a refused open changes nothing.
+    if ((device == Devices::Device::Framebuffer || device == Devices::Device::Mouse) &&
+        !Security::Has(credentials, User::RightSeat))
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    if ((device == Devices::Device::Console && credentials.user != 0) ||
+        (device == Devices::Device::PseudoTerminalSlave && credentials.user != 0 &&
+         credentials.user != Devices::SlaveOwner(Devices::PairOf(node))))
+    {
+        return User::SyscallErrorAccessDenied;
+    }
+    if (device == Devices::Device::Mouse)
     {
         return AddPointerLocked(table, flags);
     }
     PseudoTerminals::Pair* pair = nullptr;
-    Terminals::Terminal* terminal = controlling_terminal;
+    Terminals::Terminal* terminal = controlling.terminal;
     Kind kind = Kind::Terminal;
-    switch (Devices::DeviceOf(node))
+    switch (device)
     {
     case Devices::Device::ControllingTerminal:
         if (terminal == nullptr)
@@ -877,6 +1571,7 @@ uint64_t OpenDeviceLocked(Table* table, uint64_t flags, uint32_t node,
         {
             return created;
         }
+        Devices::SetSlaveOwner(PseudoTerminals::Number(pair), credentials.user, credentials.group);
         terminal = nullptr;
         kind = Kind::PseudoTerminalMaster;
         break;
@@ -902,7 +1597,19 @@ uint64_t OpenDeviceLocked(Table* table, uint64_t flags, uint32_t node,
     default:
         return User::SyscallErrorNotFound;
     }
-    const uint64_t added = AddTerminalLocked(table, flags, kind, terminal, pair);
+    // A console descriptor that is read, or opened by anyone but a real uid of 0, dies with the
+    // console's next hang-up. Only a write-only one of init's or an administrator's outlives it, so
+    // services that keep writing after a login ends still print.
+    uint64_t generation = Terminals::Exempt;
+    if (terminal != nullptr && Devices::IsConsole(terminal) &&
+        ((flags & User::OpenRead) != 0 || credentials.real_user != 0))
+    {
+        generation = device == Devices::Device::ControllingTerminal &&
+                             controlling.generation != Terminals::Exempt
+                         ? controlling.generation
+                         : terminal->Generation();
+    }
+    const uint64_t added = AddTerminalLocked(table, flags, kind, terminal, pair, generation);
     if (User::IsSyscallError(added) && pair != nullptr)
     {
         if (kind == Kind::PseudoTerminalMaster)
@@ -918,44 +1625,51 @@ uint64_t OpenDeviceLocked(Table* table, uint64_t flags, uint32_t node,
     return added;
 }
 
-uint64_t StatPath(const char* path, User::FileStatus* status, VFS::Follow follow)
+uint64_t StatPath(const char* path, User::FileStatus* status, VFS::Follow follow,
+                  const Caller& caller)
 {
-    if (path == nullptr || status == nullptr)
+    if (path == nullptr || status == nullptr || caller.credentials == nullptr)
     {
         return User::SyscallErrorInvalidArgument;
     }
-    Resolved resolved;
-    const uint64_t walked = resolved.Walk(path, follow);
+    Authorized authorized;
+    const uint64_t walked = authorized.Enter(caller, path, follow, Want::Stat);
     if (walked != 0)
     {
         return walked;
     }
-    const VolumeHold hold(resolved.Path());
     VFS::FileInfo info;
-    if (!VFS::Stat(resolved.Path(), &info))
+    if (!VFS::Stat(authorized.Path(), &info))
     {
-        return NotFoundError(resolved.Path());
+        return NotFoundError(authorized.Path());
     }
-    *status = ToFileStatus(info, VFS::IsReadOnly(resolved.Path()));
+    *status = ToFileStatus(info, VFS::IsReadOnly(authorized.Path()));
     return 0;
 }
 
 // Why a new link cannot be made at path, in Linux's order, or 0.
-uint64_t NewNameError(const char* path, Filesystem::LinkKind kind)
+uint64_t NewNamePlace(const char* path)
 {
     if (Exists(path))
     {
         return User::SyscallErrorExists;
     }
-    if (!ParentExists(path))
-    {
-        return User::SyscallErrorNotFound;
-    }
+    return ParentExists(path) ? 0 : User::SyscallErrorNotFound;
+}
+
+uint64_t NewNameSupport(const char* path, Filesystem::LinkKind kind)
+{
     if (VFS::IsReadOnly(path))
     {
         return User::SyscallErrorReadOnly;
     }
     return VFS::SupportsLinks(path, kind) ? 0 : User::SyscallErrorNotPermitted;
+}
+
+uint64_t NewNameError(const char* path, Filesystem::LinkKind kind)
+{
+    const uint64_t placed = NewNamePlace(path);
+    return placed != 0 ? placed : NewNameSupport(path, kind);
 }
 
 bool IsSpecialDevice(const VFS::FileHandle& handle)
@@ -1005,13 +1719,14 @@ bool OpenConsole(Table* table, Terminals::Terminal* terminal)
     return true;
 }
 
-bool Inherit(Table* child, const Table* parent)
+bool Inherit(Table* child, const Table* parent, uint32_t bound)
 {
     Sync::MutexGuard guard(table_lock);
     child->soft_limit = parent->soft_limit;
     child->hard_limit = parent->hard_limit;
+    const uint32_t end = parent->capacity < bound ? parent->capacity : bound;
     uint32_t span = 0;
-    for (uint32_t descriptor = 0; descriptor < parent->capacity; ++descriptor)
+    for (uint32_t descriptor = 0; descriptor < end; ++descriptor)
     {
         if (Inheritable(parent->slots[descriptor]))
         {
@@ -1045,6 +1760,41 @@ bool Inherit(Table* child, const Table* parent)
     child->slots = slots;
     child->capacity = size;
     return true;
+}
+
+uint64_t InheritSetId(Table* child, const Table* parent, uint32_t bound)
+{
+    constexpr uint32_t Standard = User::StandardError - User::StandardInput + 1;
+    if (!Inherit(child, parent, bound < Standard ? bound : Standard))
+    {
+        return User::SyscallErrorNoMemory;
+    }
+    {
+        Sync::MutexGuard guard(table_lock);
+        child->soft_limit = User::DefaultDescriptorLimit;
+        child->hard_limit = User::MaximumDescriptorLimit;
+    }
+    // Opening takes the lowest free number, and 0 to 2 fill in order, so each call fills the
+    // lowest missing one.
+    for (uint32_t descriptor = User::StandardInput; descriptor <= User::StandardError; ++descriptor)
+    {
+        bool missing = false;
+        {
+            Sync::MutexGuard guard(table_lock);
+            missing = descriptor >= child->capacity || child->slots[descriptor].file == nullptr;
+        }
+        if (!missing)
+        {
+            continue;
+        }
+        const uint64_t opened =
+            Open(child, "/dev/null", User::OpenRead | User::OpenWrite, KernelCaller);
+        if (User::IsSyscallError(opened))
+        {
+            return opened;
+        }
+    }
+    return 0;
 }
 
 uint64_t DescriptorLimits(Table* table, const User::ResourceLimits* requested,
@@ -1083,13 +1833,16 @@ Kind KindOf(const Table* table, uint64_t descriptor)
     return table->slots[descriptor].file->kind;
 }
 
-uint64_t Open(Table* table, const char* path, uint64_t flags,
-              Terminals::Terminal* controlling_terminal)
+uint64_t Open(Table* table, const char* path, uint64_t flags, const Caller& caller,
+              const Controlling& controlling, uint64_t mode)
 {
     const bool writable = (flags & User::OpenWrite) != 0;
-    if (table == nullptr || path == nullptr || (flags & ~KnownFlags) != 0 ||
-        (flags & (User::OpenRead | User::OpenWrite)) == 0 ||
-        ((flags & (User::OpenCreate | User::OpenTruncate | User::OpenAppend)) != 0 && !writable))
+    const bool exclusive = (flags & User::OpenExclusive) != 0;
+    uint32_t mode_bits = 0;
+    if (table == nullptr || path == nullptr || caller.credentials == nullptr ||
+        (flags & ~KnownFlags) != 0 || (flags & (User::OpenRead | User::OpenWrite)) == 0 ||
+        ((flags & (User::OpenCreate | User::OpenTruncate | User::OpenAppend)) != 0 && !writable) ||
+        (exclusive && (flags & User::OpenCreate) == 0) || !ModeBits(mode, 0666, &mode_bits))
     {
         return User::SyscallErrorInvalidArgument;
     }
@@ -1102,19 +1855,46 @@ uint64_t Open(Table* table, const char* path, uint64_t flags,
             return free_descriptor;
         }
     }
-    const bool no_follow = (flags & User::OpenNoFollow) != 0;
-    Resolved resolved;
-    const uint64_t walked =
-        resolved.Walk(path, no_follow ? VFS::Follow::NotLast : VFS::Follow::All);
+    const bool no_links = (flags & User::OpenNoLinks) != 0;
+    const bool no_follow = (flags & User::OpenNoFollow) != 0 || no_links;
+    // OpenNoLinks lets the walk ask about a link in the last component too: it refuses before it
+    // reports one.
+    const bool last_kept = (no_follow && !no_links) || exclusive;
+    Authorized authorized;
+    if (no_links)
+    {
+        authorized.ForbidLinks();
+    }
+    const uint64_t walked = authorized.Enter(
+        caller, path, last_kept ? VFS::Follow::NotLast : VFS::Follow::All, Want::Lookup);
     if (walked != 0)
     {
         return walked;
     }
-    path = resolved.Path();
-    const VolumeHold hold(path);
+    path = authorized.Path();
+    if (exclusive && Exists(path))
+    {
+        return User::SyscallErrorExists;
+    }
     if (no_follow && IsLink(path))
     {
         return User::SyscallErrorLoop;
+    }
+    uint64_t denied = 0;
+    if (authorized.LastPresent())
+    {
+        denied = (flags & User::OpenRead) != 0 ? authorized.Also(Want::Read) : 0;
+        denied = denied == 0 && writable ? authorized.Also(Want::Write) : denied;
+        denied =
+            denied == 0 && (flags & User::OpenCreate) != 0 ? authorized.AlsoOpenCreate() : denied;
+    }
+    else if ((flags & User::OpenCreate) != 0)
+    {
+        denied = authorized.Also(Want::CreateIn);
+    }
+    if (denied != 0)
+    {
+        return denied;
     }
 
     VFS::FileHandle handle;
@@ -1137,7 +1917,7 @@ uint64_t Open(Table* table, const char* path, uint64_t flags,
         {
             return reserved;
         }
-        if (!VFS::Create(path, &handle))
+        if (!VFS::Create(path, &handle, CreationFor(caller, mode_bits)))
         {
             return CreateError(path);
         }
@@ -1147,13 +1927,14 @@ uint64_t Open(Table* table, const char* path, uint64_t flags,
         VFS::Close(&handle);
         return User::SyscallErrorReadOnly;
     }
+    handle.reserve = MayReserve(caller);
     Pause("open.created");
     uint32_t node;
     if (IsSpecialDevice(handle) && VFS::DeviceNode(handle, &node))
     {
         VFS::Close(&handle);
         Sync::MutexGuard guard(table_lock);
-        return OpenDeviceLocked(table, flags, node, controlling_terminal);
+        return OpenDeviceLocked(table, flags, node, controlling, *caller.credentials);
     }
     OpenFile* const file = NewFile(Kind::File, (flags & User::OpenRead) != 0, writable);
     if (file == nullptr)
@@ -1164,15 +1945,35 @@ uint64_t Open(Table* table, const char* path, uint64_t flags,
     file->handle = handle;
     file->append = (flags & User::OpenAppend) != 0;
     file->nonblocking = (flags & User::OpenNonBlocking) != 0;
+    // The file is counted as in use before it is published, so the bits can go in between: a
+    // thread that finds the descriptor must find a file whose bits are already off.
+    uint64_t counted = 0;
+    {
+        Sync::MutexGuard guard(table_lock);
+        counted = FreeSlotLocked(table, 0);
+        if (!User::IsSyscallError(counted) && VFS::IsTracked(handle))
+        {
+            const uint64_t added = AddUse(VFS::KeyOf(handle), writable);
+            counted = User::IsSyscallError(added) ? added : counted;
+        }
+    }
+    if (User::IsSyscallError(counted))
+    {
+        VFS::Close(&file->handle);
+        Memory::Deallocate(file);
+        return counted;
+    }
+    Pause("open.used");
+    if (writable && VFS::IsTracked(file->handle) && !VFS::ClearSetIdBits(&file->handle))
+    {
+        const uint64_t error = VFS::LastError();
+        FinishCloseHeld(file);
+        return error;
+    }
     uint64_t descriptor = 0;
     {
         Sync::MutexGuard guard(table_lock);
         descriptor = FreeSlotLocked(table, 0);
-        if (!User::IsSyscallError(descriptor) && VFS::IsTracked(handle))
-        {
-            const uint64_t added = AddUse(VFS::KeyOf(handle), writable);
-            descriptor = User::IsSyscallError(added) ? added : descriptor;
-        }
         if (!User::IsSyscallError(descriptor))
         {
             table->slots[descriptor] = {file, (flags & User::OpenCloseOnExec) != 0};
@@ -1180,8 +1981,7 @@ uint64_t Open(Table* table, const char* path, uint64_t flags,
     }
     if (User::IsSyscallError(descriptor))
     {
-        VFS::Close(&file->handle);
-        Memory::Deallocate(file);
+        FinishCloseHeld(file);
         return descriptor;
     }
     if ((flags & User::OpenTruncate) != 0 && !VFS::Truncate(&file->handle, 0))
@@ -1251,7 +2051,7 @@ uint64_t ReadPointer(Table* table, uint64_t descriptor, void* buffer, uint64_t l
     }
     const uint64_t result =
         Input::Pointer::Read(file->pointer, buffer, length, nonblocking, interrupted);
-    Unpin(file);
+    DropHold(file);
     return result;
 }
 
@@ -1259,9 +2059,21 @@ uint64_t Read(Table* table, uint64_t descriptor, void* buffer, uint64_t length,
               Pipes::InterruptCheck interrupted)
 {
     const Kind kind = KindOf(table, descriptor);
-    if (kind == Kind::Framebuffer)
+    if (kind == Kind::Framebuffer || kind == Kind::Memory)
     {
         return User::SyscallErrorInvalidArgument;
+    }
+    if (kind == Kind::LocalSocket)
+    {
+        bool nonblocking = false;
+        FileHold hold;
+        LocalSockets::Endpoint* endpoint = nullptr;
+        const uint64_t found = FindLocalSocket(table, descriptor, &hold, &endpoint, &nonblocking);
+        uint32_t file_count = 0;
+        return User::IsSyscallError(found)
+                   ? found
+                   : LocalSockets::Receive(endpoint, buffer, length, nullptr, &file_count,
+                                           interrupted, nonblocking);
     }
     if (kind == Kind::PseudoTerminalMaster)
     {
@@ -1308,7 +2120,7 @@ uint64_t Read(Table* table, uint64_t descriptor, void* buffer, uint64_t length,
             result = bytes_read;
         }
     }
-    Unpin(file);
+    DropHold(file);
     return result;
 }
 
@@ -1316,9 +2128,19 @@ uint64_t Write(Table* table, uint64_t descriptor, const void* buffer, uint64_t l
                Pipes::InterruptCheck interrupted)
 {
     const Kind kind = KindOf(table, descriptor);
-    if (kind == Kind::Framebuffer)
+    if (kind == Kind::Framebuffer || kind == Kind::Memory)
     {
         return User::SyscallErrorInvalidArgument;
+    }
+    if (kind == Kind::LocalSocket)
+    {
+        bool nonblocking = false;
+        FileHold hold;
+        LocalSockets::Endpoint* endpoint = nullptr;
+        const uint64_t found = FindLocalSocket(table, descriptor, &hold, &endpoint, &nonblocking);
+        return User::IsSyscallError(found) ? found
+                                           : LocalSockets::Send(endpoint, buffer, length, nullptr,
+                                                                0, interrupted, nonblocking);
     }
     if (kind == Kind::PseudoTerminalMaster)
     {
@@ -1374,7 +2196,7 @@ uint64_t Write(Table* table, uint64_t descriptor, const void* buffer, uint64_t l
         // A short write (such as a full disk) still reports the bytes that did land.
         result = complete || bytes_written > 0 ? bytes_written : VFS::LastError();
     }
-    Unpin(file);
+    DropHold(file);
     return result;
 }
 
@@ -1449,6 +2271,177 @@ uint64_t AddSocket(Table* table, Network::Sockets::Socket* socket, uint64_t flag
     return descriptor;
 }
 
+namespace
+{
+
+void ReleaseQueuedFile(void* file)
+{
+    Unpin(static_cast<OpenFile*>(file));
+}
+
+// Before the first endpoint exists, so no queue can hold a file without a way to release it.
+void RegisterFileRelease()
+{
+    LocalSockets::SetFileRelease(ReleaseQueuedFile);
+}
+
+} // namespace
+
+uint64_t CreateLocalSocket(Table* table, uint64_t flags)
+{
+    RegisterFileRelease();
+    LocalSockets::Endpoint* const endpoint = LocalSockets::Create();
+    if (endpoint == nullptr)
+    {
+        return User::SyscallErrorNoMemory;
+    }
+    return AddLocalSocket(table, endpoint, flags);
+}
+
+uint64_t AddLocalSocket(Table* table, LocalSockets::Endpoint* endpoint, uint64_t flags)
+{
+    uint64_t descriptor;
+    {
+        Sync::MutexGuard guard(table_lock);
+        descriptor = FreeSlotLocked(table, 0);
+        OpenFile* const file =
+            User::IsSyscallError(descriptor) ? nullptr : NewFile(Kind::LocalSocket, true, true);
+        if (file != nullptr)
+        {
+            file->nonblocking = (flags & User::SocketNonBlocking) != 0;
+            file->local = endpoint;
+            table->slots[descriptor] = {file, (flags & User::SocketCloseOnExec) != 0};
+            return descriptor;
+        }
+        if (!User::IsSyscallError(descriptor))
+        {
+            descriptor = User::SyscallErrorNoMemory;
+        }
+    }
+    LocalSockets::Close(endpoint);
+    return descriptor;
+}
+
+uint64_t CreateLocalSocketPair(Table* table, uint64_t flags, uint64_t owner, uint64_t* first,
+                               uint64_t* second)
+{
+    RegisterFileRelease();
+    LocalSockets::Endpoint* endpoints[2];
+    const uint64_t created = LocalSockets::CreatePair(owner, &endpoints[0], &endpoints[1]);
+    if (User::IsSyscallError(created))
+    {
+        return created;
+    }
+    uint64_t result = 0;
+    {
+        Sync::MutexGuard guard(table_lock);
+        const uint64_t one = FreeSlotLocked(table, 0);
+        const uint64_t two = User::IsSyscallError(one) ? one : FreeSlotLocked(table, one + 1);
+        OpenFile* files[2] = {nullptr, nullptr};
+        if (User::IsSyscallError(two))
+        {
+            result = two;
+        }
+        else
+        {
+            files[0] = NewFile(Kind::LocalSocket, true, true);
+            files[1] = NewFile(Kind::LocalSocket, true, true);
+            if (files[0] == nullptr || files[1] == nullptr)
+            {
+                result = User::SyscallErrorNoMemory;
+                for (OpenFile* file : files)
+                {
+                    if (file != nullptr)
+                    {
+                        Memory::Deallocate(file);
+                    }
+                }
+            }
+        }
+        if (result == 0)
+        {
+            const bool nonblocking = (flags & User::SocketNonBlocking) != 0;
+            const bool close_on_exec = (flags & User::SocketCloseOnExec) != 0;
+            for (uint32_t index = 0; index < 2; ++index)
+            {
+                files[index]->nonblocking = nonblocking;
+                files[index]->local = endpoints[index];
+            }
+            table->slots[one] = {files[0], close_on_exec};
+            table->slots[two] = {files[1], close_on_exec};
+            *first = one;
+            *second = two;
+        }
+    }
+    if (result != 0)
+    {
+        LocalSockets::Close(endpoints[0]);
+        LocalSockets::Close(endpoints[1]);
+    }
+    return result;
+}
+
+uint64_t CreateMemoryObject(Table* table, uint64_t flags)
+{
+    if ((flags & ~static_cast<uint64_t>(User::MemoryObjectCloseOnExec)) != 0)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    Memory::Object* const object = Memory::CreateObject();
+    if (object == nullptr)
+    {
+        return User::SyscallErrorNoMemory;
+    }
+    Sync::MutexGuard guard(table_lock);
+    const uint64_t descriptor = FreeSlotLocked(table, 0);
+    OpenFile* const file =
+        User::IsSyscallError(descriptor) ? nullptr : NewFile(Kind::Memory, true, true);
+    if (file == nullptr)
+    {
+        Memory::ReleaseObject(object);
+        return User::IsSyscallError(descriptor) ? descriptor : User::SyscallErrorNoMemory;
+    }
+    file->object = object;
+    table->slots[descriptor] = {file, (flags & User::MemoryObjectCloseOnExec) != 0};
+    return descriptor;
+}
+
+uint64_t FindMemoryObject(Table* table, uint64_t descriptor, Memory::Object** object)
+{
+    Sync::MutexGuard guard(table_lock);
+    const Slot* slot = FindSlot(table, descriptor);
+    if (slot == nullptr)
+    {
+        return User::SyscallErrorBadDescriptor;
+    }
+    if (slot->file->kind != Kind::Memory)
+    {
+        return User::SyscallErrorNoDevice;
+    }
+    // The slot's file holds a reference, so the count is above 0 and the retain cannot revive it.
+    Memory::RetainObject(slot->file->object);
+    *object = slot->file->object;
+    return 0;
+}
+
+uint64_t Truncate(Table* table, uint64_t descriptor, uint64_t length, uint64_t owner)
+{
+    Memory::Object* object = nullptr;
+    const uint64_t found = FindMemoryObject(table, descriptor, &object);
+    if (found != 0)
+    {
+        return found == User::SyscallErrorNoDevice ? User::SyscallErrorInvalidArgument : found;
+    }
+    uint64_t result = User::SyscallErrorInvalidArgument;
+    if (length <= static_cast<uint64_t>(INT64_MAX))
+    {
+        const uint64_t pages = length / Memory::PageSize + (length % Memory::PageSize != 0 ? 1 : 0);
+        result = Memory::SizeObject(object, pages, owner);
+    }
+    Memory::ReleaseObject(object);
+    return result;
+}
+
 int16_t PollEvents(Table* table, uint64_t descriptor)
 {
     Sync::MutexGuard guard(table_lock);
@@ -1464,6 +2457,8 @@ int16_t PollEvents(Table* table, uint64_t descriptor)
         return Pipes::PollEvents(file->pipe, file->writable);
     case Kind::Socket:
         return Network::Sockets::PollEvents(file->socket);
+    case Kind::LocalSocket:
+        return LocalSockets::PollEvents(file->local);
     case Kind::PseudoTerminalMaster:
         return PseudoTerminals::PollMaster(file->pair);
     case Kind::Framebuffer:
@@ -1507,27 +2502,37 @@ uint64_t HoldFramebuffer(Table* table, uint64_t descriptor, const void** owner, 
 
 void DropFramebuffer(const void* owner)
 {
-    Unpin(const_cast<OpenFile*>(static_cast<const OpenFile*>(owner)));
+    DropHold(const_cast<OpenFile*>(static_cast<const OpenFile*>(owner)));
+}
+
+uint64_t FindTerminal(Table* table, uint64_t descriptor, TerminalUse* use)
+{
+    Sync::MutexGuard guard(table_lock);
+    const Slot* slot = FindSlot(table, descriptor);
+    if (slot == nullptr)
+    {
+        return User::SyscallErrorBadDescriptor;
+    }
+    if (slot->file->kind != Kind::Terminal || slot->file->terminal == nullptr)
+    {
+        return User::SyscallErrorNotTerminal;
+    }
+    *use = {slot->file->terminal, slot->file->generation, slot->file->readable};
+    return 0;
 }
 
 uint64_t FindTerminal(Table* table, uint64_t descriptor, Terminals::Terminal** terminal)
 {
-    Sync::MutexGuard guard(table_lock);
-    const Slot* slot = FindSlot(table, descriptor);
-    if (slot == nullptr)
+    TerminalUse use;
+    const uint64_t found = FindTerminal(table, descriptor, &use);
+    if (found == 0)
     {
-        return User::SyscallErrorBadDescriptor;
+        *terminal = use.terminal;
     }
-    if (slot->file->kind != Kind::Terminal || slot->file->terminal == nullptr)
-    {
-        return User::SyscallErrorNotTerminal;
-    }
-    *terminal = slot->file->terminal;
-    return 0;
+    return found;
 }
 
-uint64_t FindTerminal(Table* table, uint64_t descriptor, Terminals::Terminal** terminal,
-                      FileHold* hold)
+uint64_t FindTerminal(Table* table, uint64_t descriptor, TerminalUse* use, FileHold* hold)
 {
     Sync::MutexGuard guard(table_lock);
     const Slot* slot = FindSlot(table, descriptor);
@@ -1539,13 +2544,25 @@ uint64_t FindTerminal(Table* table, uint64_t descriptor, Terminals::Terminal** t
     {
         return User::SyscallErrorNotTerminal;
     }
-    *terminal = slot->file->terminal;
+    *use = {slot->file->terminal, slot->file->generation, slot->file->readable};
     // The console is never freed, and has no pair to keep open.
     if (slot->file->pair != nullptr)
     {
         HoldAccess::Take(hold, slot->file);
     }
     return 0;
+}
+
+uint64_t FindTerminal(Table* table, uint64_t descriptor, Terminals::Terminal** terminal,
+                      FileHold* hold)
+{
+    TerminalUse use;
+    const uint64_t found = FindTerminal(table, descriptor, &use, hold);
+    if (found == 0)
+    {
+        *terminal = use.terminal;
+    }
+    return found;
 }
 
 uint64_t FindPseudoTerminal(Table* table, uint64_t descriptor, PseudoTerminals::Pair** pair)
@@ -1562,6 +2579,85 @@ uint64_t FindPseudoTerminal(Table* table, uint64_t descriptor, PseudoTerminals::
     }
     *pair = slot->file->pair;
     return 0;
+}
+
+uint64_t FindLocalSocket(Table* table, uint64_t descriptor, FileHold* hold,
+                         LocalSockets::Endpoint** endpoint, bool* nonblocking)
+{
+    Sync::MutexGuard guard(table_lock);
+    const Slot* slot = FindSlot(table, descriptor);
+    if (slot == nullptr)
+    {
+        return User::SyscallErrorBadDescriptor;
+    }
+    if (slot->file->kind != Kind::LocalSocket)
+    {
+        return User::SyscallErrorNotSocket;
+    }
+    if (nonblocking != nullptr)
+    {
+        *nonblocking = slot->file->nonblocking;
+    }
+    *endpoint = slot->file->local;
+    HoldAccess::Take(hold, slot->file);
+    return 0;
+}
+
+uint64_t Pin(Table* table, uint64_t descriptor, OpenFile** file)
+{
+    Sync::MutexGuard guard(table_lock);
+    const Slot* slot = FindSlot(table, descriptor);
+    if (slot == nullptr)
+    {
+        return User::SyscallErrorBadDescriptor;
+    }
+    // Only a local socket can hold a file in a queue, so refusing them rules out a queue that
+    // holds itself; the framebuffer has one owner and is never shared.
+    if (slot->file->kind == Kind::LocalSocket || slot->file->kind == Kind::Framebuffer)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    if (pinned_files >= User::MaximumInFlightDescriptors)
+    {
+        return User::SyscallErrorTooManyReferences;
+    }
+    // The pin takes the place of a descriptor too, so closing the last real one meanwhile revokes
+    // nothing: the file is used again once it is installed.
+    ++pinned_files;
+    ++slot->file->references;
+    ++slot->file->descriptors;
+    *file = slot->file;
+    return 0;
+}
+
+void Unpin(OpenFile* file)
+{
+    OpenFile* last = nullptr;
+    {
+        Sync::MutexGuard guard(table_lock);
+        --pinned_files;
+        last = ReleaseDescriptorLocked(file);
+    }
+    FinishClose(last);
+}
+
+uint64_t Install(Table* table, OpenFile* file, uint64_t flags)
+{
+    Sync::MutexGuard guard(table_lock);
+    const uint64_t descriptor = FreeSlotLocked(table, 0);
+    if (User::IsSyscallError(descriptor))
+    {
+        return descriptor;
+    }
+    --pinned_files;
+    table->slots[descriptor] = {file, (flags & User::DescriptorCloseOnExec) != 0};
+    return descriptor;
+}
+
+uint32_t PinnedCount()
+{
+    Sync::MutexGuard guard(table_lock);
+    return pinned_files;
 }
 
 uint64_t FindSocket(Table* table, uint64_t descriptor, FileHold* hold, bool* nonblocking)
@@ -1624,6 +2720,10 @@ uint64_t Seek(Table* table, uint64_t descriptor, uint64_t offset, uint64_t whenc
         {
             return User::SyscallErrorBadDescriptor;
         }
+        if (slot->file->kind == Kind::Memory)
+        {
+            return User::SyscallErrorInvalidArgument;
+        }
         if (slot->file->kind != Kind::File)
         {
             return User::SyscallErrorNotSeekable;
@@ -1636,7 +2736,7 @@ uint64_t Seek(Table* table, uint64_t descriptor, uint64_t offset, uint64_t whenc
         const VolumeHold hold(DriverOf(file));
         result = SeekHeld(file, offset, whence);
     }
-    Unpin(file);
+    DropHold(file);
     return result;
 }
 
@@ -1793,20 +2893,19 @@ uint64_t CountOpenLocked(const Table* table)
     return count;
 }
 
-uint64_t Remove(const char* path)
+uint64_t Remove(const char* path, const Caller& caller)
 {
-    if (path == nullptr)
+    if (path == nullptr || caller.credentials == nullptr)
     {
         return User::SyscallErrorInvalidArgument;
     }
-    Resolved resolved;
-    const uint64_t walked = resolved.Walk(path, VFS::Follow::NotLast);
+    Authorized authorized;
+    const uint64_t walked = authorized.Enter(caller, path, VFS::Follow::NotLast, Want::RemoveFrom);
     if (walked != 0)
     {
         return walked;
     }
-    path = resolved.Path();
-    const VolumeHold hold(path);
+    path = authorized.Path();
     // No handle ever opens a link, so nothing can be using it.
     if (IsLink(path))
     {
@@ -1835,19 +2934,115 @@ uint64_t Remove(const char* path)
     return VFS::Remove(path) ? 0 : VFS::LastError();
 }
 
-uint64_t ReadDirectory(const char* path, uint64_t index, User::DirectoryEntry* entry)
+namespace
 {
-    if (path == nullptr || entry == nullptr || index > UINT32_MAX)
+
+void CopyEntry(const Filesystem::DirectoryEntry& found, User::DirectoryEntry* entry)
+{
+    static_assert(sizeof(entry->name) == sizeof(found.name));
+    *entry = {};
+    for (uint32_t offset = 0; offset + 1 < sizeof(entry->name) && found.name[offset] != '\0';
+         ++offset)
     {
-        return User::SyscallErrorInvalidArgument;
+        entry->name[offset] = found.name[offset];
     }
-    Resolved resolved;
-    const uint64_t walked = resolved.Walk(path, VFS::Follow::All);
+    entry->node = found.node;
+    entry->size = found.size;
+    entry->type = (found.type & User::ModeTypeMask) >> User::EntryTypeShift;
+}
+
+// Not annotated: the caller has released its own hold, which the analysis cannot see.
+void MountedRootNode(Filesystem::Driver* child, uint64_t* node) NO_THREAD_SAFETY_ANALYSIS
+{
+    const VolumeHold held(CountedMount{child});
+    VFS::FileInfo root = {};
+    if (child->Stat("", &root))
+    {
+        *node = root.node;
+    }
+}
+
+// The batch, read with the volume held from the check on.
+uint64_t ListChecked(const Caller& caller, const char* path, uint64_t* cursor,
+                     Filesystem::DirectoryEntry* found, uint32_t capacity, uint32_t* count,
+                     Filesystem::Driver** children)
+{
+    Authorized authorized;
+    const uint64_t walked = authorized.Enter(caller, path, VFS::Follow::All, Want::List);
     if (walked != 0)
     {
         return walked;
     }
-    path = resolved.Path();
+    path = authorized.Path();
+    Pause("list.held");
+    const uint64_t result =
+        VFS::ReadDirectoryEntriesHeld(path, cursor, found, capacity, count, children);
+    // The drivers that count by index cannot tell a missing path from a file.
+    return result == User::SyscallErrorNotDirectory ? MissingError(path) : result;
+}
+
+} // namespace
+
+uint64_t ReadDirectoryEntries(const char* path, uint64_t* cursor, User::DirectoryEntry* entries,
+                              uint32_t capacity, const Caller& caller)
+{
+    if (path == nullptr || cursor == nullptr || entries == nullptr || capacity == 0 ||
+        caller.credentials == nullptr)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    capacity = capacity < User::MaximumDirectoryBatch
+                   ? capacity
+                   : static_cast<uint32_t>(User::MaximumDirectoryBatch);
+    auto* found = static_cast<Filesystem::DirectoryEntry*>(
+        Memory::AllocateZeroed(capacity, sizeof(Filesystem::DirectoryEntry)));
+    auto** children = static_cast<Filesystem::Driver**>(
+        Memory::AllocateZeroed(capacity, sizeof(Filesystem::Driver*)));
+    uint32_t count = 0;
+    uint64_t next = *cursor;
+    uint64_t result = found != nullptr && children != nullptr
+                          ? ListChecked(caller, path, &next, found, capacity, &count, children)
+                          : User::SyscallErrorNoMemory;
+    if (result == 0)
+    {
+        for (uint32_t index = 0; index < count; ++index)
+        {
+            // A volume's lock is never taken under another's, so a mount point's entry gets its
+            // node number from the mounted root once the directory's hold is gone.
+            if (children[index] != nullptr)
+            {
+                MountedRootNode(children[index], &found[index].node);
+            }
+            CopyEntry(found[index], &entries[index]);
+        }
+        *cursor = next;
+        result = count;
+    }
+    if (children != nullptr)
+    {
+        Memory::Deallocate(static_cast<void*>(children));
+    }
+    if (found != nullptr)
+    {
+        Memory::Deallocate(found);
+    }
+    return result;
+}
+
+uint64_t ReadDirectory(const char* path, uint64_t index, User::DirectoryEntry* entry,
+                       const Caller& caller)
+{
+    if (path == nullptr || entry == nullptr || index > UINT32_MAX || caller.credentials == nullptr)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    Authorized authorized;
+    const uint64_t walked = authorized.Enter(caller, path, VFS::Follow::All, Want::List);
+    if (walked != 0)
+    {
+        return walked;
+    }
+    path = authorized.Path();
     if (!VFS::IsDirectory(path))
     {
         return MissingError(path);
@@ -1857,54 +3052,54 @@ uint64_t ReadDirectory(const char* path, uint64_t index, User::DirectoryEntry* e
     {
         return User::SyscallErrorNoMemory;
     }
-    if (!VFS::ReadDirectory(path, static_cast<uint32_t>(index), &*found))
+    Filesystem::Driver* child = nullptr;
+    Pause("list.held");
+    if (!VFS::ReadDirectoryHeld(path, static_cast<uint32_t>(index), &*found, &child))
     {
         return NotFoundError(path);
     }
-    static_assert(sizeof(entry->name) == sizeof(found->name));
-    *entry = {};
-    for (uint32_t offset = 0; offset < sizeof(entry->name) && found->name[offset] != '\0'; ++offset)
+    // A volume's lock is never taken under another's, so a mount point's entry gets its node
+    // number from the mounted root once the directory's hold is gone.
+    authorized.Release();
+    if (child != nullptr)
     {
-        entry->name[offset] = found->name[offset];
+        MountedRootNode(child, &found->node);
     }
-    entry->node = found->node;
-    entry->size = found->size;
-    entry->type = (found->type & User::ModeTypeMask) >> User::EntryTypeShift;
+    CopyEntry(*found, entry);
     return 0;
 }
 
-uint64_t CheckDirectory(const char* path)
+uint64_t CheckDirectory(const char* path, const Caller& caller)
 {
-    if (path == nullptr)
+    if (path == nullptr || caller.credentials == nullptr)
     {
         return User::SyscallErrorInvalidArgument;
     }
-    Resolved resolved;
-    const uint64_t walked = resolved.Walk(path, VFS::Follow::All);
+    Authorized authorized;
+    const uint64_t walked = authorized.Enter(caller, path, VFS::Follow::All, Want::Search);
     if (walked != 0)
     {
         return walked;
     }
-    const VolumeHold hold(resolved.Path());
-    return VFS::IsDirectory(resolved.Path()) ? 0 : MissingError(resolved.Path());
+    return VFS::IsDirectory(authorized.Path()) ? 0 : MissingError(authorized.Path());
 }
 
-uint64_t ChangeDirectory(const char* path, char (&working_directory)[User::MaximumPathLength])
+uint64_t ChangeDirectory(const char* path, char (&working_directory)[User::MaximumPathLength],
+                         const Caller& caller)
 {
-    if (path == nullptr)
+    if (path == nullptr || caller.credentials == nullptr)
     {
         return User::SyscallErrorInvalidArgument;
     }
     // An unmount, which takes this lock too, sees either the old working directory or the new one.
     Sync::MutexGuard guard(namespace_lock);
-    Resolved resolved;
-    const uint64_t walked = resolved.Walk(path, VFS::Follow::All);
+    Authorized authorized;
+    const uint64_t walked = authorized.Enter(caller, path, VFS::Follow::All, Want::Search);
     if (walked != 0)
     {
         return walked;
     }
-    path = resolved.Path();
-    const VolumeHold hold(path);
+    path = authorized.Path();
     if (!VFS::IsDirectory(path))
     {
         return MissingError(path);
@@ -1918,20 +3113,21 @@ uint64_t ChangeDirectory(const char* path, char (&working_directory)[User::Maxim
     return 0;
 }
 
-uint64_t Mount(const char* source, const char* point, const char* type, Filesystem::MountMode mode)
+uint64_t Mount(const char* source, const char* point, const char* type, const Caller& caller,
+               Filesystem::MountMode mode, const VFS::MountFlags& flags)
 {
-    if (source == nullptr || point == nullptr || type == nullptr)
+    if (source == nullptr || point == nullptr || type == nullptr || caller.credentials == nullptr)
     {
         return User::SyscallErrorInvalidArgument;
     }
     Sync::MutexGuard guard(namespace_lock);
-    Resolved resolved;
-    const uint64_t walked = resolved.Walk(point, VFS::Follow::All);
+    Authorized authorized;
+    const uint64_t walked = authorized.Enter(caller, point, VFS::Follow::All, Want::Search);
     if (walked != 0)
     {
         return walked;
     }
-    point = resolved.Path();
+    point = authorized.Path();
     if (!VFS::IsMountPoint(point))
     {
         if (!Exists(point))
@@ -1946,23 +3142,25 @@ uint64_t Mount(const char* source, const char* point, const char* type, Filesyst
             return User::SyscallErrorNotDirectory;
         }
     }
-    return MountError(VFS::Mount(type, source, point, mode));
+    authorized.Release();
+    return MountError(VFS::Mount(type, source, point, mode, flags));
 }
 
-uint64_t Unmount(const char* point, WorkingDirectoryCheck in_use)
+uint64_t Unmount(const char* point, WorkingDirectoryCheck in_use, const Caller& caller)
 {
-    if (point == nullptr || in_use == nullptr)
+    if (point == nullptr || in_use == nullptr || caller.credentials == nullptr)
     {
         return User::SyscallErrorInvalidArgument;
     }
     Sync::MutexGuard guard(namespace_lock);
-    Resolved resolved;
-    const uint64_t walked = resolved.Walk(point, VFS::Follow::All);
+    Authorized authorized;
+    authorized.AllowDeadRoot();
+    const uint64_t walked = authorized.Enter(caller, point, VFS::Follow::All, Want::Search);
     if (walked != 0)
     {
         return walked;
     }
-    point = resolved.Path();
+    point = authorized.Path();
     if (!VFS::IsMountPoint(point))
     {
         return Exists(point) ? User::SyscallErrorInvalidArgument : User::SyscallErrorNotFound;
@@ -1971,6 +3169,7 @@ uint64_t Unmount(const char* point, WorkingDirectoryCheck in_use)
     {
         return User::SyscallErrorBusy;
     }
+    authorized.Release();
     const VFS::MountResult result = VFS::Unmount(point);
     return result == VFS::MountResult::NotFound ? User::SyscallErrorInvalidArgument
                                                 : MountError(result);
@@ -1986,26 +3185,28 @@ uint64_t Eject(const char* disk, WorkingDirectoryCheck in_use)
     return MountError(VFS::EjectDisk(disk, in_use));
 }
 
-uint64_t Remount(const char* point, Filesystem::MountMode mode)
+uint64_t Remount(const char* point, Filesystem::MountMode mode, const Caller& caller,
+                 const VFS::MountFlags* flags)
 {
-    if (point == nullptr)
+    if (point == nullptr || caller.credentials == nullptr)
     {
         return User::SyscallErrorInvalidArgument;
     }
     Sync::MutexGuard guard(namespace_lock);
-    Resolved resolved;
-    const uint64_t walked = resolved.Walk(point, VFS::Follow::All);
+    Authorized authorized;
+    authorized.AllowDeadRoot();
+    const uint64_t walked = authorized.Enter(caller, point, VFS::Follow::All, Want::Search);
     if (walked != 0)
     {
         return walked;
     }
-    point = resolved.Path();
+    point = authorized.Path();
     if (!VFS::IsMountPoint(point))
     {
         return Exists(point) ? User::SyscallErrorInvalidArgument : User::SyscallErrorNotFound;
     }
     // The count of open files and the change are one step: nothing opens a file in between.
-    const VolumeHold hold(point);
+    Pause("remount.held");
     const Filesystem::Driver* mounted = VFS::MountedAt(point);
     VFS::OpenFiles open = {};
     {
@@ -2019,47 +3220,50 @@ uint64_t Remount(const char* point, Filesystem::MountMode mode)
             }
         }
     }
-    const VFS::MountResult result = VFS::Remount(point, mode, open);
+    const VFS::MountResult result = VFS::Remount(point, mode, open, flags);
     return result == VFS::MountResult::NotFound ? User::SyscallErrorInvalidArgument
                                                 : MountError(result);
 }
 
-uint64_t MakeDirectory(const char* path)
+uint64_t MakeDirectory(const char* path, const Caller& caller, uint64_t mode)
 {
-    if (path == nullptr)
+    uint32_t mode_bits = 0;
+    if (path == nullptr || caller.credentials == nullptr || !ModeBits(mode, 0777, &mode_bits))
     {
         return User::SyscallErrorInvalidArgument;
     }
-    Resolved resolved;
-    const uint64_t walked = resolved.Walk(path, VFS::Follow::NotLast);
+    Authorized authorized;
+    const uint64_t walked = authorized.Enter(caller, path, VFS::Follow::NotLast, Want::Lookup);
     if (walked != 0)
     {
         return walked;
     }
-    path = resolved.Path();
-    const VolumeHold hold(path);
+    path = authorized.Path();
     if (Exists(path))
     {
         return User::SyscallErrorExists;
     }
-    return VFS::MakeDirectory(path) ? 0 : CreateError(path);
+    if (const uint64_t denied = authorized.Also(Want::CreateIn); denied != 0)
+    {
+        return denied;
+    }
+    return VFS::MakeDirectory(path, CreationFor(caller, mode_bits)) ? 0 : CreateError(path);
 }
 
-uint64_t RemoveDirectory(const char* path)
+uint64_t RemoveDirectory(const char* path, const Caller& caller)
 {
-    if (path == nullptr)
+    if (path == nullptr || caller.credentials == nullptr)
     {
         return User::SyscallErrorInvalidArgument;
     }
-    Resolved resolved;
-    const uint64_t walked = resolved.Walk(path, VFS::Follow::NotLast);
+    Authorized authorized;
+    const uint64_t walked = authorized.Enter(caller, path, VFS::Follow::NotLast, Want::RemoveFrom);
     if (walked != 0)
     {
         return walked;
     }
     const LastName last = LastNameOf(path);
-    path = resolved.Path();
-    const VolumeHold hold(path);
+    path = authorized.Path();
     if (!VFS::IsDirectory(path))
     {
         return MissingError(path);
@@ -2085,32 +3289,41 @@ uint64_t RemoveDirectory(const char* path)
     return VFS::RemoveDirectory(path) ? 0 : VFS::LastError();
 }
 
-uint64_t Rename(const char* from, const char* to)
+uint64_t Rename(const char* from, const char* to, const Caller& caller)
 {
-    if (from == nullptr || to == nullptr)
+    if (from == nullptr || to == nullptr || caller.credentials == nullptr)
     {
         return User::SyscallErrorInvalidArgument;
     }
-    Resolved resolved_from;
-    Resolved resolved_to;
-    uint64_t walked = resolved_from.Walk(from, VFS::Follow::NotLast);
-    if (walked == 0)
-    {
-        walked = resolved_to.Walk(to, VFS::Follow::NotLast);
-    }
+    Authorized authorized;
+    const uint64_t walked = authorized.EnterPair(caller, from, Want::RemoveFrom, to, Want::Lookup);
     if (walked != 0)
     {
         return walked;
     }
     const bool dot_name = LastNameOf(from) != LastName::Plain || LastNameOf(to) != LastName::Plain;
-    from = resolved_from.Path();
-    to = resolved_to.Path();
+    from = authorized.Path();
+    to = authorized.SecondPath();
     // Two volumes end in an error before any lock is taken; the checks before it run lock by lock.
-    const bool same = VFS::SameFilesystem(from, to);
-    const VolumeHold hold(same ? from : nullptr);
+    const bool same = authorized.SameVolume();
     if (!Exists(from))
     {
         return User::SyscallErrorNotFound;
+    }
+    if (const uint64_t denied = authorized.Also(Want::CreateIn, true); denied != 0)
+    {
+        return denied;
+    }
+    if (const uint64_t denied = authorized.Also(Want::RemoveFrom, true); denied != 0)
+    {
+        return denied;
+    }
+    if (!dot_name)
+    {
+        if (const uint64_t denied = authorized.AlsoMovedDirectory(); denied != 0)
+        {
+            return denied;
+        }
     }
     // As Linux: "." and ".." name a directory in use, never an entry to move.
     if (dot_name)
@@ -2180,37 +3393,110 @@ uint64_t Rename(const char* from, const char* to)
             }
         }
     }
-    if (VFS::Rename(from, to))
+    if (VFS::Rename(from, to, MayReserve(caller)))
     {
         return 0;
     }
     return ParentExists(to) ? VFS::LastError() : User::SyscallErrorNotFound;
 }
 
-uint64_t Stat(const char* path, User::FileStatus* status)
+uint64_t Stat(const char* path, User::FileStatus* status, const Caller& caller)
 {
-    return StatPath(path, status, VFS::Follow::All);
+    return StatPath(path, status, VFS::Follow::All, caller);
 }
 
-uint64_t LinkStat(const char* path, User::FileStatus* status)
+uint64_t Access(const char* path, uint64_t wanted, const Caller& caller)
 {
-    return StatPath(path, status, VFS::Follow::NotLast);
-}
-
-uint64_t ReadLink(const char* path, char* buffer, uint64_t capacity)
-{
-    if (path == nullptr || buffer == nullptr || capacity == 0)
+    if (path == nullptr || caller.credentials == nullptr)
     {
         return User::SyscallErrorInvalidArgument;
     }
-    Resolved resolved;
-    const uint64_t walked = resolved.Walk(path, VFS::Follow::NotLast);
+    constexpr uint64_t Known = User::AccessRead | User::AccessWrite | User::AccessExecute;
+    if ((wanted & ~Known) != 0)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    // The real ids judge the whole path, as POSIX has it. A setuid program asks as its user.
+    const Security::Credentials& own = *caller.credentials;
+    Security::Snapshot real;
+    Caller judged = caller;
+    if (&own != &Security::Kernel && (own.user != own.real_user || own.group != own.real_group))
+    {
+        Security::Fields fields = Security::FieldsOf(own);
+        fields.user = fields.saved_user = fields.real_user;
+        fields.group = fields.saved_group = fields.real_group;
+        real = Security::Snapshot(Security::Create(fields));
+        if (!real)
+        {
+            return User::SyscallErrorNoMemory;
+        }
+        judged.credentials = real.Get();
+    }
+    struct Bit
+    {
+        uint64_t access;
+        Want want;
+    };
+    constexpr Bit Bits[] = {
+        {User::AccessRead, Want::Read},
+        {User::AccessWrite, Want::Write},
+        {User::AccessExecute, Want::Execute},
+    };
+    bool checked = false;
+    for (const Bit& bit : Bits)
+    {
+        if ((wanted & bit.access) == 0)
+        {
+            continue;
+        }
+        checked = true;
+        Authorized authorized;
+        const uint64_t walked = authorized.Enter(judged, path, VFS::Follow::All, bit.want);
+        if (walked != 0 || !authorized.LastPresent())
+        {
+            return walked != 0 ? walked : MissingError(authorized.Path());
+        }
+        if (bit.want == Want::Write && VFS::IsReadOnly(authorized.Path()))
+        {
+            return User::SyscallErrorReadOnly;
+        }
+        if (bit.want == Want::Execute && authorized.LastIsFile() &&
+            VFS::IsNoExecute(authorized.Path()))
+        {
+            return User::SyscallErrorAccessDenied;
+        }
+    }
+    if (checked)
+    {
+        return 0;
+    }
+    Authorized authorized;
+    const uint64_t walked = authorized.Enter(judged, path, VFS::Follow::All, Want::Stat);
+    if (walked != 0 || !authorized.LastPresent())
+    {
+        return walked != 0 ? walked : MissingError(authorized.Path());
+    }
+    return 0;
+}
+
+uint64_t LinkStat(const char* path, User::FileStatus* status, const Caller& caller)
+{
+    return StatPath(path, status, VFS::Follow::NotLast, caller);
+}
+
+uint64_t ReadLink(const char* path, char* buffer, uint64_t capacity, const Caller& caller)
+{
+    if (path == nullptr || buffer == nullptr || capacity == 0 || caller.credentials == nullptr)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    Authorized authorized;
+    const uint64_t walked = authorized.Enter(caller, path, VFS::Follow::NotLast, Want::Stat);
     if (walked != 0)
     {
         return walked;
     }
-    path = resolved.Path();
-    const VolumeHold hold(path);
+    path = authorized.Path();
     if (!IsLink(path))
     {
         return Exists(path) ? User::SyscallErrorInvalidArgument : User::SyscallErrorNotFound;
@@ -2224,9 +3510,9 @@ uint64_t ReadLink(const char* path, char* buffer, uint64_t capacity)
     return length < limit ? length : limit;
 }
 
-uint64_t SymbolicLink(const char* target, const char* path)
+uint64_t SymbolicLink(const char* target, const char* path, const Caller& caller)
 {
-    if (target == nullptr || path == nullptr)
+    if (target == nullptr || path == nullptr || caller.credentials == nullptr)
     {
         return User::SyscallErrorInvalidArgument;
     }
@@ -2234,43 +3520,43 @@ uint64_t SymbolicLink(const char* target, const char* path)
     {
         return User::SyscallErrorNotFound;
     }
-    Resolved resolved;
-    const uint64_t walked = resolved.Walk(path, VFS::Follow::NotLast);
+    Authorized authorized;
+    const uint64_t walked = authorized.Enter(caller, path, VFS::Follow::NotLast, Want::Lookup);
     if (walked != 0)
     {
         return walked;
     }
-    path = resolved.Path();
-    const VolumeHold hold(path);
-    const uint64_t refused = NewNameError(path, Filesystem::LinkKind::Symbolic);
-    if (refused != 0)
+    path = authorized.Path();
+    if (const uint64_t placed = NewNamePlace(path); placed != 0)
+    {
+        return placed;
+    }
+    if (const uint64_t denied = authorized.Also(Want::CreateIn); denied != 0)
+    {
+        return denied;
+    }
+    if (const uint64_t refused = NewNameSupport(path, Filesystem::LinkKind::Symbolic); refused != 0)
     {
         return refused;
     }
-    return VFS::SymbolicLink(path, target) ? 0 : VFS::LastError();
+    return VFS::SymbolicLink(path, target, CreationFor(caller, 0777)) ? 0 : VFS::LastError();
 }
 
-uint64_t Link(const char* from, const char* to)
+uint64_t Link(const char* from, const char* to, const Caller& caller)
 {
-    if (from == nullptr || to == nullptr)
+    if (from == nullptr || to == nullptr || caller.credentials == nullptr)
     {
         return User::SyscallErrorInvalidArgument;
     }
-    Resolved resolved_from;
-    Resolved resolved_to;
-    uint64_t walked = resolved_from.Walk(from, VFS::Follow::NotLast);
-    if (walked == 0)
-    {
-        walked = resolved_to.Walk(to, VFS::Follow::NotLast);
-    }
+    Authorized authorized;
+    const uint64_t walked = authorized.EnterPair(caller, from, Want::Lookup, to, Want::Lookup);
     if (walked != 0)
     {
         return walked;
     }
-    from = resolved_from.Path();
-    to = resolved_to.Path();
-    const bool same = VFS::SameFilesystem(from, to);
-    const VolumeHold hold(same ? from : nullptr);
+    from = authorized.Path();
+    to = authorized.SecondPath();
+    const bool same = authorized.SameVolume();
     if (!Exists(from))
     {
         return User::SyscallErrorNotFound;
@@ -2282,6 +3568,14 @@ uint64_t Link(const char* from, const char* to)
     if (!ParentExists(to))
     {
         return User::SyscallErrorNotFound;
+    }
+    if (const uint64_t denied = authorized.Also(Want::CreateIn, true); denied != 0)
+    {
+        return denied;
+    }
+    if (const uint64_t denied = authorized.AlsoLinkHard(); denied != 0)
+    {
+        return denied;
     }
     if (!same)
     {
@@ -2296,27 +3590,138 @@ uint64_t Link(const char* from, const char* to)
     {
         return refused;
     }
-    return VFS::Link(from, to) ? 0 : VFS::LastError();
+    return VFS::Link(from, to, MayReserve(caller)) ? 0 : VFS::LastError();
 }
 
-uint64_t ResolvePath(const char* path, char* buffer, uint64_t capacity)
+uint64_t ChangeMode(const char* path, uint64_t mode, uint64_t flags, const Caller& caller)
 {
-    if (path == nullptr || buffer == nullptr)
+    if (path == nullptr || caller.credentials == nullptr || (flags & ~User::ChangeNoFollow) != 0 ||
+        mode > User::ModePermissionMask)
     {
         return User::SyscallErrorInvalidArgument;
     }
-    Resolved resolved;
-    const uint64_t walked = resolved.Walk(path, VFS::Follow::All);
+    Authorized authorized;
+    const uint64_t walked = authorized.Enter(
+        caller, path, (flags & User::ChangeNoFollow) != 0 ? VFS::Follow::NotLast : VFS::Follow::All,
+        Want::Stat);
     if (walked != 0)
     {
         return walked;
     }
-    if (!Exists(resolved.Path()))
+    path = authorized.Path();
+    VFS::FileInfo info;
+    if (!VFS::Stat(path, &info))
+    {
+        return NotFoundError(path);
+    }
+    const uint32_t type = info.mode & User::ModeTypeMask;
+    if (type == User::ModeSymbolicLink)
+    {
+        return User::SyscallErrorOperationNotSupported;
+    }
+    const uint64_t refused = AttributeError(path, caller, info);
+    if (refused != 0)
+    {
+        return refused;
+    }
+    const bool regular = type == User::ModeRegular;
+    uint32_t bits = static_cast<uint32_t>(mode);
+    if (!regular)
+    {
+        bits &= 01777;
+    }
+    if ((bits & 02000) != 0 && caller.credentials->user != 0 &&
+        !Security::InGroup(*caller.credentials, info.group))
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    // One open writer excludes everyone, so a file that has no bits while it is written keeps
+    // none: they may not come back under it.
+    const uint32_t added = bits & 06000 & ~info.mode;
+    VFS::FileKey key = {};
+    if (added != 0 && FileKeyOf(path, &key) && HasWriter(key))
+    {
+        return User::SyscallErrorBusy;
+    }
+    Filesystem::AttributeChange change;
+    change.mode = bits;
+    return VFS::SetAttributes(path, change) ? 0 : VFS::LastError();
+}
+
+uint64_t ChangeOwner(const char* path, uint64_t ids, uint64_t flags, const Caller& caller)
+{
+    if (path == nullptr || caller.credentials == nullptr || (flags & ~User::ChangeNoFollow) != 0)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    const auto user = static_cast<uint32_t>(ids);
+    const auto group = static_cast<uint32_t>(ids >> 32);
+    Authorized authorized;
+    const uint64_t walked = authorized.Enter(
+        caller, path, (flags & User::ChangeNoFollow) != 0 ? VFS::Follow::NotLast : VFS::Follow::All,
+        Want::Stat);
+    if (walked != 0)
+    {
+        return walked;
+    }
+    path = authorized.Path();
+    VFS::FileInfo info;
+    if (!VFS::Stat(path, &info))
+    {
+        return NotFoundError(path);
+    }
+    const uint64_t refused = AttributeError(path, caller, info);
+    if (refused != 0)
+    {
+        return refused;
+    }
+    const bool set_user = user != User::KeepId;
+    const bool set_group = group != User::KeepId;
+    if (!set_user && !set_group)
+    {
+        return 0;
+    }
+    const Security::Credentials& credentials = *caller.credentials;
+    if (credentials.user != 0 &&
+        ((set_user && user != info.owner) || (set_group && !Security::InGroup(credentials, group))))
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    Filesystem::AttributeChange change;
+    if (set_user)
+    {
+        change.owner = user;
+    }
+    if (set_group)
+    {
+        change.group = group;
+    }
+    // The ids and the dropped bits go in one write, so no crash leaves the new owner with them.
+    if ((info.mode & User::ModeTypeMask) == User::ModeRegular)
+    {
+        change.mode = info.mode & 01777;
+    }
+    return VFS::SetAttributes(path, change) ? 0 : VFS::LastError();
+}
+
+uint64_t ResolvePath(const char* path, char* buffer, uint64_t capacity, const Caller& caller)
+{
+    if (path == nullptr || buffer == nullptr || caller.credentials == nullptr)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    Authorized authorized;
+    const uint64_t walked = authorized.Enter(caller, path, VFS::Follow::All, Want::Stat);
+    if (walked != 0)
+    {
+        return walked;
+    }
+    if (!Exists(authorized.Path()))
     {
         return User::SyscallErrorNotFound;
     }
     uint64_t length = 0;
-    while (resolved.Path()[length] != '\0')
+    while (authorized.Path()[length] != '\0')
     {
         ++length;
     }
@@ -2326,7 +3731,7 @@ uint64_t ResolvePath(const char* path, char* buffer, uint64_t capacity)
     }
     for (uint64_t index = 0; index <= length; ++index)
     {
-        buffer[index] = resolved.Path()[index];
+        buffer[index] = authorized.Path()[index];
     }
     return length;
 }
@@ -2359,6 +3764,7 @@ uint64_t StatDescriptor(Table* table, uint64_t descriptor, User::FileStatus* sta
                                 Pipes::Buffered(file->pipe), !file->writable);
             return 0;
         case Kind::Socket:
+        case Kind::LocalSocket:
             *status = UnmountedStatus(file->identity, User::ModeSocket | SocketMode,
                                       User::FileType::Socket, 0, false);
             return 0;
@@ -2374,6 +3780,11 @@ uint64_t StatDescriptor(Table* table, uint64_t descriptor, User::FileStatus* sta
         case Kind::PointerEvents:
             *status = UnmountedStatus(file->identity, User::ModeCharacterDevice | PointerMode,
                                       User::FileType::Device, 0, false);
+            return 0;
+        case Kind::Memory:
+            *status = UnmountedStatus(file->identity, User::ModeRegular | MemoryObjectMode,
+                                      User::FileType::Regular,
+                                      Memory::ObjectPages(file->object) * Memory::PageSize, false);
             return 0;
         case Kind::File:
         case Kind::None:
@@ -2394,7 +3805,7 @@ uint64_t StatDescriptor(Table* table, uint64_t descriptor, User::FileStatus* sta
             result = User::SyscallErrorFailed;
         }
     }
-    Unpin(file);
+    DropHold(file);
     return result;
 }
 
@@ -2470,7 +3881,7 @@ namespace Testing
 
 void* HoldVolume(const char* path)
 {
-    return new VolumeHold(path);
+    return new VolumeHold(CountedMount{VFS::AcquireMount(path)});
 }
 
 void ReleaseVolume(void* hold)
@@ -2511,45 +3922,77 @@ ProgramFile::~ProgramFile()
     VFS::Close(&handle);
 }
 
-uint64_t ProgramFile::Open(const char* path)
+namespace
 {
-    if (path == nullptr || open)
-    {
-        return User::SyscallErrorInvalidArgument;
-    }
-    Resolved resolved;
-    const uint64_t walked = resolved.Walk(path, VFS::Follow::All);
+
+// The whole check, open and read of the node's mode under the one hold of its volume that
+// Authorized keeps until this returns.
+uint64_t OpenProgramNode(const Caller& caller, const char* path, VFS::FileHandle* handle,
+                         Security::ProgramNode* program, bool* tracked)
+{
+    Authorized authorized;
+    const uint64_t walked = authorized.Enter(caller, path, VFS::Follow::All, Want::Execute);
     if (walked != 0)
     {
         return walked;
     }
-    path = resolved.Path();
-    const VolumeHold hold(path);
-    if (!VFS::Open(path, &handle))
+    path = authorized.Path();
+    // Tested after the mode (5.3).
+    if (authorized.LastIsFile() && VFS::IsNoExecute(path))
+    {
+        return User::SyscallErrorAccessDenied;
+    }
+    if (!VFS::Open(path, handle))
     {
         return VFS::IsDirectory(path) ? User::SyscallErrorIsDirectory : NotFoundError(path);
     }
-    if (VFS::IsDevice(handle) || handle.size == 0)
+    if (VFS::IsDevice(*handle) || handle->size == 0)
     {
-        VFS::Close(&handle);
+        VFS::Close(handle);
         return User::SyscallErrorNotExecutable;
     }
-    if (VFS::IsTracked(handle))
+    // The node's own mode and owner, never a second lookup of the path (I5).
+    VFS::FileInfo info;
+    if (!VFS::StatOpen(*handle, &info))
+    {
+        VFS::Close(handle);
+        return User::SyscallErrorFailed;
+    }
+    if (VFS::IsTracked(*handle))
     {
         uint64_t added = 0;
         {
             Sync::MutexGuard guard(table_lock);
-            added = AddUse(VFS::KeyOf(handle), false);
+            added = AddUse(VFS::KeyOf(*handle), false);
         }
         if (User::IsSyscallError(added))
         {
-            VFS::Close(&handle);
+            VFS::Close(handle);
             return added;
         }
-        tracked = true;
+        *tracked = true;
     }
-    open = true;
+    *program = {info.mode, info.owner, info.group, VFS::HonoursSetId(*handle)};
     return 0;
+}
+
+} // namespace
+
+uint64_t ProgramFile::Open(const char* path, const Caller& caller)
+{
+    if (path == nullptr || open || caller.credentials == nullptr)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    const uint64_t opened = OpenProgramNode(caller, path, &handle, &program, &tracked);
+    Pause("program.opened");
+    open = opened == 0;
+    return opened;
+}
+
+const Security::ProgramNode& ProgramFile::Program() const
+{
+    return program;
 }
 
 uint64_t ProgramFile::Size() const

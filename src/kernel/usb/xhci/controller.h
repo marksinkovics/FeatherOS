@@ -70,6 +70,9 @@ public:
     // completion callbacks with no lock held.
     void ProcessEvents();
 
+    // For power-off: no port event and no PME may wake the machine.
+    void DisableWake();
+
     bool Describe(char* buffer, size_t capacity) const;
     uint32_t SlotCount() const;
     InterruptKind Interrupts() const;

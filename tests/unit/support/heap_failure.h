@@ -10,6 +10,8 @@ namespace FeatherOS::Memory::Testing
 // through.
 extern std::size_t failing_zeroed_count;
 extern std::size_t failing_zeroed_size;
+// Every Allocate of exactly this many bytes fails; 0 lets them all through.
+extern std::size_t failing_plain_size;
 
 class FailZeroedAllocations
 {
@@ -25,6 +27,21 @@ public:
     }
     FailZeroedAllocations(const FailZeroedAllocations&) = delete;
     FailZeroedAllocations& operator=(const FailZeroedAllocations&) = delete;
+};
+
+class FailPlainAllocations
+{
+public:
+    explicit FailPlainAllocations(std::size_t size)
+    {
+        failing_plain_size = size;
+    }
+    ~FailPlainAllocations()
+    {
+        failing_plain_size = 0;
+    }
+    FailPlainAllocations(const FailPlainAllocations&) = delete;
+    FailPlainAllocations& operator=(const FailPlainAllocations&) = delete;
 };
 
 } // namespace FeatherOS::Memory::Testing

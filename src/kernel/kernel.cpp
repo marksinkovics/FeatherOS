@@ -21,6 +21,10 @@
 #include <stddef.h>
 #include <limine.h>
 
+#if defined(ARCH_x86_64)
+#include "kernel/arch/x86_64/acpi.h"
+#endif
+
 // AArch64 uses revision 0 temporarily for the identity map needed by early PL011 MMIO.
 #if defined(ARCH_aarch64)
 __attribute__((used, section(".limine_requests"))) volatile LIMINE_BASE_REVISION(0);
@@ -113,6 +117,12 @@ extern "C" void kmain()
     FeatherOS::BootOptions::SelectUsbHid(FeatherOS::BootOptions::ParseUsbHid(command_line));
     FeatherOS::BootOptions::SelectPs2(FeatherOS::BootOptions::ParsePs2(command_line));
     FeatherOS::BootOptions::SelectStorage(FeatherOS::BootOptions::ParseStorage(command_line));
+    FeatherOS::BootOptions::SelectScreen(FeatherOS::BootOptions::ParseScreen(command_line));
+    FeatherOS::BootOptions::SelectBoot(FeatherOS::BootOptions::ParseBoot(command_line));
+    FeatherOS::BootOptions::SelectApic(FeatherOS::BootOptions::ParseApic(command_line));
+    FeatherOS::BootOptions::SelectCalibrate(FeatherOS::BootOptions::ParseCalibrate(command_line));
+    FeatherOS::BootOptions::SelectRecovery(FeatherOS::BootOptions::ParseRecovery(command_line));
+    FeatherOS::BootOptions::SelectSession(FeatherOS::BootOptions::ParseSession(command_line));
 #if defined(FEATHEROS_KERNEL_TESTS)
     FeatherOS::KernelTest::Mode test_mode = FeatherOS::KernelTest::Mode::None;
     if (!FeatherOS::KernelTest::ParseCommandLine(command_line, &test_mode))
@@ -174,6 +184,14 @@ extern "C" void kmain()
 
     klogger.Init(hhdm_request.response->offset);
     klogger.Info("Limine transferred control to the kernel");
+
+#if defined(ARCH_x86_64)
+    // The timer calibration runs before Power::Initialize, and the test modes before the runtime.
+    FeatherOS::Arch::X86_64::Acpi::SetRootPointer(
+        rsdp_request.response == nullptr
+            ? 0
+            : reinterpret_cast<uintptr_t>(rsdp_request.response->address));
+#endif
 
 #if defined(FEATHEROS_KERNEL_TESTS)
     FeatherOS::KernelTest::Run(platform_data);

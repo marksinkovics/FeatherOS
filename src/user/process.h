@@ -13,12 +13,18 @@ namespace FeatherOS::User
 constexpr uint64_t MaximumCommandLineLength = MaximumPathLength;
 constexpr uint64_t MaximumArgumentCount = 16;
 
+// ProgramArguments::flags. The process, or the program it descends from by plain Spawn, started
+// through a set-id program (User::CredentialSetId).
+constexpr uint64_t ProgramSetId = 1;
+
 // Read-only block the kernel maps into each program; _start receives a pointer to it.
 struct ProgramArguments
 {
     uint64_t process_id;
     uint64_t test_case;
     uint64_t user_preemption_test;
+    // ProgramSetId and the like; what issetugid reports.
+    uint64_t flags;
     // Null-terminated console line that launched the program, including the command name.
     char command_line[MaximumCommandLineLength];
     // The command line split at spaces; argument_values[0] is the command name.

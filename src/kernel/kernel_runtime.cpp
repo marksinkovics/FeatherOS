@@ -1,12 +1,17 @@
 #include "kernel_runtime.h"
 
 #include "kernel/arch/cpu_features.h"
+#include "kernel/arch/display.h"
 #include "kernel/arch/keyboard.h"
 #include "kernel/arch/pci.h"
 #include "kernel/arch/rtc.h"
 #include "kernel/arch/serial.h"
+#if defined(ARCH_x86_64)
+#include "kernel/arch/x86_64/local_apic.h"
+#endif
 #include "kernel/boot_options.h"
 #include "kernel/console.h"
+#include "kernel/display/display.h"
 #include "kernel/elf/elf_loader.h"
 #include "kernel/filesystem/initramfs.h"
 #include "kernel/filesystem/drivers.h"
@@ -17,6 +22,7 @@
 #include "kernel/input/input.h"
 #include "kernel/arch/power.h"
 #include "kernel/klogger.h"
+#include "kernel/memory/device_memory.h"
 #include "kernel/memory/page_allocator.h"
 #include "kernel/network/interface.h"
 #include "kernel/network/neighbor_discovery.h"
@@ -56,6 +62,10 @@ namespace
 
 constexpr char RootInit[] = "/sbin/init";
 constexpr char RescueInit[] = "init";
+constexpr char RootDesktopInit[] = "/sbin/init desktop";
+constexpr char RescueDesktopInit[] = "init desktop";
+// Never the root's /sbin/init, which may be the damaged program (5.12 of docs/design/security.md).
+constexpr char RecoveryInit[] = "init recovery";
 constexpr uint64_t ControllerWaitMilliseconds = 60000;
 
 Framebuffer framebuffer;
@@ -63,26 +73,202 @@ Term terms[Console::Count];
 
 bool display_ready = false;
 
-void InitializeDisplay(KLogger& logger, limine_framebuffer* framebuffer_response)
+class KernelFrames final : public Display::FrameSource
 {
-    if (framebuffer_response != nullptr && framebuffer.init(framebuffer_response))
+public:
+    constexpr KernelFrames() = default;
+
+    void SetHhdmOffset(uint64_t hhdm_offset)
     {
-        for (uint32_t console = 0; console < Console::Count; ++console)
+        hhdm_offset_ = hhdm_offset;
+    }
+
+    bool Allocate(uint64_t bytes, Memory::Dma::Buffer* buffer) override
+    {
+        if (bytes == 0 || bytes > UINT64_MAX - (Memory::PageSize - 1))
         {
-            terms[console].Init(&framebuffer);
-            terms[console].SetShown(console == 0);
+            return false;
         }
-        logger.AttachTerminal(&terms[0]);
-        display_ready = true;
-        logger.Info("Framebuffer console initialized");
-        if (Term::FontStatus() != Text::FontStatus::Ok)
+        const uint64_t pages = (bytes + Memory::PageSize - 1) / Memory::PageSize;
+        uint64_t physical;
+        if (!Memory::AllocateContiguousPageFrames(pages, &physical))
         {
-            logger.Warning("Console font rejected, cells draw as missing boxes");
+            return false;
+        }
+        if (physical > UINTPTR_MAX - hhdm_offset_)
+        {
+            Memory::Dma::Free({physical, nullptr, bytes});
+            return false;
+        }
+        *buffer = {
+            physical,
+            reinterpret_cast<volatile uint8_t*>(static_cast<uintptr_t>(hhdm_offset_ + physical)),
+            bytes};
+        return true;
+    }
+
+    void Free(const Memory::Dma::Buffer& buffer) override
+    {
+        Memory::Dma::Free(buffer);
+    }
+
+private:
+    uint64_t hhdm_offset_ = 0;
+};
+
+// The ramfb backend keeps a reference to it for the rest of the boot.
+constinit KernelFrames kernel_frames;
+
+const char* RefusalName(Display::Refusal refusal)
+{
+    switch (refusal)
+    {
+    case Display::Refusal::Size:
+        return "size";
+    case Display::Refusal::NoMemory:
+        return "memory";
+    default:
+        return "device";
+    }
+}
+
+void LogDisplayChoice(KLogger& logger, const Display::Setup& setup, const Display::Backend* backend,
+                      Display::Size wanted, const Display::Screen* firmware)
+{
+    char message[96];
+    if (setup.outcome == Display::Outcome::Backend)
+    {
+        if (String::FormatTo(message, sizeof(message), "Display: mode set through {}",
+                             backend->Name()))
+        {
+            logger.Info(message);
         }
     }
-    else
+    else if (setup.outcome == Display::Outcome::Fallback &&
+             String::FormatTo(message, sizeof(message),
+                              "Display: {}x{} not available ({}), keeping {}x{}", wanted.width,
+                              wanted.height, RefusalName(setup.refusal), firmware->width,
+                              firmware->height))
     {
-        logger.Warning("No supported framebuffer; using serial console only");
+        logger.Warning(message);
+    }
+}
+
+enum class WriteCombining
+{
+    Unavailable,
+    Refused,
+    Mapped,
+    Failed,
+};
+
+WriteCombining UseWriteCombining(Display::Screen& screen, uint64_t hhdm_offset)
+{
+    const auto address = reinterpret_cast<uintptr_t>(screen.pixels);
+    if (Arch::CpuFeatures::WriteCombiningRefused())
+    {
+        return WriteCombining::Refused;
+    }
+    if (!Arch::CpuFeatures::WriteCombiningAvailable() || address < hhdm_offset)
+    {
+        return WriteCombining::Unavailable;
+    }
+    const uintptr_t mapped = Memory::MapWriteCombining(
+        address - hhdm_offset, static_cast<uint64_t>(screen.pitch) * screen.height);
+    if (mapped == 0)
+    {
+        return WriteCombining::Failed;
+    }
+    screen.pixels = reinterpret_cast<uint8_t*>(mapped);
+    return WriteCombining::Mapped;
+}
+
+void InitializeDisplay(KLogger& logger, limine_framebuffer* framebuffer_response,
+                       const void* platform_data, uint64_t hhdm_offset)
+{
+    kernel_frames.SetHhdmOffset(hhdm_offset);
+    KernelFrames& frames = kernel_frames;
+    Display::Screen firmware_screen{};
+    const Display::Screen* firmware = nullptr;
+    WriteCombining write_combining = WriteCombining::Unavailable;
+    if (framebuffer_response != nullptr &&
+        Display::FromBootloader(framebuffer_response, &firmware_screen))
+    {
+        write_combining = UseWriteCombining(firmware_screen, hhdm_offset);
+        firmware = &firmware_screen;
+    }
+    const BootOptions::ScreenSize requested = BootOptions::SelectedScreen();
+    const Display::Size wanted{requested.width, requested.height};
+    Display::Backend* backend = nullptr;
+    if (Display::WantsBackend(firmware, wanted))
+    {
+        backend = Arch::Display::FindBackend(platform_data, frames);
+    }
+    const Display::Setup setup = Display::Open(firmware, wanted, backend, frames);
+    if (setup.outcome == Display::Outcome::None)
+    {
+        if (firmware != nullptr)
+        {
+            logger.Warning(
+                "No memory for the framebuffer's back buffer; using serial console only");
+        }
+        else if (framebuffer_response == nullptr)
+        {
+            logger.Warning("No supported framebuffer; using serial console only");
+        }
+        else
+        {
+            logger.Warning("Framebuffer mode not supported; using serial console only");
+        }
+        return;
+    }
+    if (!framebuffer.init(setup.screen, setup.back_buffer, setup.capacity))
+    {
+        logger.Warning("Framebuffer mode not supported; using serial console only");
+        return;
+    }
+    // The splash keeps console 0 shown from Init on without drawing it: SetShown(true) would
+    // paint the text console or blank the screen.
+    const bool splash = BootOptions::SelectedBoot() == BootOptions::BootMode::Splash;
+    for (uint32_t console = 0; console < Console::Count; ++console)
+    {
+        terms[console].Init(&framebuffer);
+        if (console != 0 || !splash)
+        {
+            terms[console].SetShown(console == 0);
+        }
+    }
+    Console::SetPanicScreen(terms);
+    if (splash)
+    {
+        Console::PrepareSplash(&terms[0], &framebuffer);
+    }
+    logger.AttachTerminal(&terms[0]);
+    display_ready = true;
+    logger.Info("Framebuffer console initialized");
+    if (write_combining == WriteCombining::Mapped && setup.outcome != Display::Outcome::Backend)
+    {
+        logger.Info("Framebuffer: PAT write-combining window");
+    }
+    else if (write_combining == WriteCombining::Refused)
+    {
+        logger.Warning("PAT: a CPU did not keep the write-combining entry; no window mapped");
+    }
+    else if (write_combining == WriteCombining::Failed)
+    {
+        logger.Warning("Framebuffer: write-combining mapping failed, keeping the bootloader's");
+    }
+    LogDisplayChoice(logger, setup, backend, wanted, firmware);
+    char message[64];
+    if (String::FormatTo(message, sizeof(message), "Display: {}x{}, console {}x{}",
+                         framebuffer.GetWidth(), framebuffer.GetHeight(), terms[0].Columns(),
+                         terms[0].ContentRows() + 1))
+    {
+        logger.Info(message);
+    }
+    if (Term::FontStatus() != Text::FontStatus::Ok)
+    {
+        logger.Warning("Console font rejected, cells draw as missing boxes");
     }
 }
 
@@ -128,6 +314,35 @@ void MountInitramfs(KLogger& logger, const BootInfo& boot_info)
     }
     VFS::Close(&file);
     logger.Info("VFS: hello.txt read passed");
+}
+
+void StartSplash(KLogger& logger)
+{
+#if defined(FEATHEROS_KERNEL_TESTS)
+    if (KernelTest::Selected(KernelTest::Mode::SplashPanic))
+    {
+        Console::SplashTestPanicAt(40);
+    }
+    if (KernelTest::Selected(KernelTest::Mode::SplashStall))
+    {
+        Console::SplashTestShortStall(3000);
+    }
+    if (KernelTest::Selected(KernelTest::Mode::SplashDamaged))
+    {
+        Console::SplashTestDamageFile();
+    }
+#endif
+    char reason[64];
+    Console::StartSplash(reason, sizeof(reason));
+    if (reason[0] == '\0')
+    {
+        return;
+    }
+    char message[128];
+    if (String::FormatTo(message, sizeof(message), "Splash: {}; showing the console", reason))
+    {
+        logger.Warning(message);
+    }
 }
 
 void LoadTestExecutable(KLogger& logger, const BootInfo& boot_info)
@@ -287,7 +502,9 @@ void MountRamRoot(KLogger& logger)
 
 void MountAndVerifyDisk(KLogger& logger, const BootInfo& boot_info)
 {
+    Console::BootStage(BootPicture::Stage::Disk);
     // The controller probes below wait with deadlines, which only a tick ends.
+    BootStep("Boot: timer calibration");
     if (!Time::InitializeTimer(100, boot_info.platform_data))
     {
         Panic("Periodic timer initialization failed");
@@ -309,7 +526,9 @@ void MountAndVerifyDisk(KLogger& logger, const BootInfo& boot_info)
     {
         BlockDevice::RegisterVirtioDisk();
     }
+    BootStep("Boot: storage controllers");
     Storage::StartControllers(boot_info.platform_data);
+    BootStep("Boot: waiting for the disks");
     Storage::WaitForControllers(ControllerWaitMilliseconds);
     const BootOptions::Root requested = BootOptions::SelectedRoot();
     const bool names_disk = requested.request == BootOptions::RootRequest::Partition;
@@ -331,6 +550,7 @@ void MountAndVerifyDisk(KLogger& logger, const BootInfo& boot_info)
     bool root_read_only = false;
     Storage::ReadOnlyReason read_only_reason = Storage::ReadOnlyReason::None;
     bool honored = true;
+    BootStep("Boot: mounting the root");
     if (!VFS::MountBlockDevice(partition, &honored) ||
         !VFS::DescribeRoot(&root_type, &root_source, &root_read_only, &read_only_reason))
     {
@@ -390,9 +610,11 @@ void MountAndVerifyDisk(KLogger& logger, const BootInfo& boot_info)
     {
         logger.Info(message);
     }
+    bool ram_etc = false;
     if (root_read_only)
     {
         logger.Info("VFS: /etc is the initramfs's RAM copy: the root is read-only");
+        ram_etc = true;
     }
     else if (VFS::UseRootEtc())
     {
@@ -402,6 +624,25 @@ void MountAndVerifyDisk(KLogger& logger, const BootInfo& boot_info)
     {
         logger.Warning(
             "VFS: /etc is the initramfs's RAM copy: the root's /etc could not be filled");
+        ram_etc = true;
+    }
+    if (ram_etc)
+    {
+        switch (VFS::LoadRootAccounts())
+        {
+        case VFS::RootAccounts::Copied:
+            logger.Info("VFS: /etc accounts: copied from the root");
+            break;
+        case VFS::RootAccounts::None:
+            logger.Info("VFS: /etc accounts: none on the root");
+            break;
+        case VFS::RootAccounts::Unreadable:
+            logger.Warning("VFS: /etc accounts: the root's cannot be read; nobody logs in, boot "
+                           "with recovery to repair");
+            break;
+        case VFS::RootAccounts::Failed:
+            Panic("The root's accounts cannot be read and the RAM /etc cannot hold a stand-in");
+        }
     }
 #if defined(FEATHEROS_KERNEL_TESTS)
     if (KernelTest::Selected(KernelTest::Mode::Storage))
@@ -473,6 +714,14 @@ void LogBootSummary(KLogger& logger, const Memory::Summary& memory_summary)
 void StartSecondaryCpus(KLogger& logger, limine_smp_response* smp)
 {
     const uint32_t cpu_count = Smp::StartSecondaryCpus(smp);
+#if defined(ARCH_x86_64)
+    // Each CPU enters x2APIC mode itself, so a difference is harmless; it is logged for the laptop.
+    if (smp != nullptr &&
+        ((smp->flags & LIMINE_SMP_X2APIC) != 0) != Arch::X86_64::LocalApic::X2ApicActive())
+    {
+        logger.Info("Local APIC: Limine started the other CPUs in a different mode");
+    }
+#endif
     char message[64];
     if (!String::FormatTo(message, sizeof(message), "SMP: {} CPUs online with IPIs and timers",
                           cpu_count))
@@ -540,9 +789,24 @@ void StartNetwork(KLogger& logger, const BootInfo& boot_info)
 
 [[noreturn]] void RunConsole(KLogger& logger, const BootInfo& boot_info)
 {
+    Console::BootStage(BootPicture::Stage::Services);
+#if defined(FEATHEROS_KERNEL_TESTS)
+    if (KernelTest::Selected(KernelTest::Mode::Splash))
+    {
+        KernelTest::RunSplashHolds();
+    }
+    if (KernelTest::Selected(KernelTest::Mode::SplashStall))
+    {
+        logger.Info("Stall test: the boot task spins");
+        KernelTest::RunSplashStallSpin();
+        logger.Info("Stall test: the boot task goes on");
+    }
+#endif
     Input::SetTerminal(Console::Terminal());
     // Secondary CPUs start their timers at the boot CPU's rate.
+    BootStep("Boot: starting the other CPUs");
     StartSecondaryCpus(logger, boot_info.smp);
+    BootStep("Boot: network");
     StartNetwork(logger, boot_info);
     Writeback::Start();
     logger.Info("Kernel initialization complete");
@@ -552,6 +816,7 @@ void StartNetwork(KLogger& logger, const BootInfo& boot_info)
         KernelTest::RunPciTests(boot_info.platform_data);
     }
 #endif
+    BootStep("Boot: USB");
     Usb::Initialize(boot_info.platform_data);
 #if defined(FEATHEROS_KERNEL_TESTS)
     if (KernelTest::Selected(KernelTest::Mode::UsbStorage))
@@ -582,8 +847,26 @@ void StartNetwork(KLogger& logger, const BootInfo& boot_info)
             logger.Warning("Keyboard device unavailable; use serial input");
         }
     }
+#if defined(FEATHEROS_KERNEL_TESTS)
+    if (KernelTest::Selected(KernelTest::Mode::PanicEarly))
+    {
+        KernelTest::RunPanicEarly();
+    }
+#endif
     Console::Initialize(display_ready ? terms : nullptr, display_ready ? &framebuffer : nullptr);
 #if defined(FEATHEROS_KERNEL_TESTS)
+    if (KernelTest::Selected(KernelTest::Mode::SplashKeys))
+    {
+        KernelTest::RunSplashKeysHold();
+    }
+    if (KernelTest::Selected(KernelTest::Mode::SplashHandover))
+    {
+        KernelTest::ArmSplashHandoverGate();
+    }
+    if (KernelTest::Selected(KernelTest::Mode::PanicLate))
+    {
+        KernelTest::ArmLatePanic();
+    }
     if (KernelTest::Selected(KernelTest::Mode::Input))
     {
         KernelTest::StartConsoleReports();
@@ -591,21 +874,56 @@ void StartNetwork(KLogger& logger, const BootInfo& boot_info)
 #endif
 
     // init starts and supervises the services in /etc/init.conf; restart it if it ever exits.
+    bool restarting = false;
+    const bool desktop = BootOptions::StartsDesktopSession();
     for (;;)
     {
         Process::ProcessId init;
-        if (Process::Spawn(RootInit, nullptr, 0, 0, &init) == Process::SpawnStatus::Started)
+        Process::SpawnStatus status = Process::SpawnStatus::NotFound;
+        if (BootOptions::SelectedRecovery())
         {
-            logger.Info("Init: starting /sbin/init from the root");
-        }
-        else if (Process::Spawn(RescueInit, nullptr, 0, 0, &init) == Process::SpawnStatus::Started)
-        {
-            logger.Info("Init: starting /system/init from the initramfs");
+            logger.Warning("Init: recovery: starting /system/init recovery");
+            status = Process::Spawn(RecoveryInit, nullptr, 0, 0, &init);
+            if (status != Process::SpawnStatus::Started &&
+                status != Process::SpawnStatus::ShuttingDown)
+            {
+                Panic("Could not start init recovery");
+            }
         }
         else
         {
-            Panic("Could not start init");
+            status = Process::Spawn(desktop ? RootDesktopInit : RootInit, nullptr, 0, 0, &init);
         }
+        if (status == Process::SpawnStatus::Started)
+        {
+            if (!BootOptions::SelectedRecovery())
+            {
+                logger.Info("Init: starting /sbin/init from the root");
+            }
+        }
+        else if (status != Process::SpawnStatus::ShuttingDown)
+        {
+            status = Process::Spawn(desktop ? RescueDesktopInit : RescueInit, nullptr, 0, 0, &init);
+            if (status != Process::SpawnStatus::Started &&
+                status != Process::SpawnStatus::ShuttingDown)
+            {
+                Panic("Could not start init");
+            }
+            if (status == Process::SpawnStatus::Started)
+            {
+                logger.Info("Init: starting /system/init from the initramfs");
+            }
+        }
+        // init was stopped by a shutdown, which ends in power-off or reset.
+        while (status == Process::SpawnStatus::ShuttingDown)
+        {
+            Scheduler::SleepUntil(Time::TickCount() + Time::TicksPerSecond());
+        }
+        if (restarting)
+        {
+            Console::SplashFailed();
+        }
+        restarting = true;
         uint64_t exit_status;
         if (!Process::Wait(init, &exit_status))
         {
@@ -627,8 +945,10 @@ void StartNetwork(KLogger& logger, const BootInfo& boot_info)
 {
     Process::Initialize(boot_info.hhdm_offset);
     Arch::Power::Initialize(boot_info.acpi_rsdp_physical, boot_info.platform_data);
-    InitializeDisplay(logger, boot_info.framebuffer);
+    InitializeDisplay(logger, boot_info.framebuffer, boot_info.platform_data,
+                      boot_info.hhdm_offset);
     MountInitramfs(logger, boot_info);
+    StartSplash(logger);
     LoadTestExecutable(logger, boot_info);
     LogPciDevices(logger, boot_info);
     MountAndVerifyDisk(logger, boot_info);

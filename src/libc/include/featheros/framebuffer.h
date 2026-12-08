@@ -8,10 +8,15 @@
 // file is close-on-exec, and only one at a time may own a console's screen.
 //   FB_GET_INFO  (struct fb_info*) works at any time: the screen size and the caller's console
 //                number from 1 (0 on a pseudo-terminal or without one).
-//   FB_ACQUIRE   (no argument) takes the screen: the console draws neither text nor status bar,
-//                and is blank, until the file is released. EBUSY if it or this file is taken,
-//                ENOTTY without a virtual console as the controlling terminal; a background
-//                process gets SIGTTOU first.
+//   FB_ACQUIRE   (unsigned long flags, 0 or any of FB_ACQUIRE_RAW_KEYS and
+//                FB_ACQUIRE_KEEP_SCREEN) takes the screen: the console draws neither text nor
+//                status bar, and is blank, until the file is released. With
+//                FB_ACQUIRE_RAW_KEYS, Ctrl+C is only queued as key events and sends no SIGINT;
+//                with FB_ACQUIRE_KEEP_SCREEN the screen is not blanked and keeps its pixels until
+//                the first FB_PRESENT. EINVAL for another bit, EBUSY if it or this file is taken
+//                (a repeated acquire by the owner returns 0 and keeps the first flags), ENOTTY
+//                without a virtual console as the controlling terminal; a background process gets
+//                SIGTTOU first. Alt+F1 to Alt+F4 switch consoles whatever the flags.
 //   FB_PRESENT   (const struct fb_present*) copies a rectangle of 0x00RRGGBB pixels, row after
 //                row at stride pixels, to the screen at x, y, clipped to it; EINVAL for flags
 //                other than 0, a stride below the width, a dimension above 16384, or when this
@@ -37,6 +42,17 @@
 //   the console is shown again. Keys held then start again with a press.
 //   Ctrl+C, even with ISIG off, also sends SIGINT to the console's foreground group; the key is
 //   queued too. Ctrl+Z is only queued. No key reaches the shell's terminal meanwhile.
+// While the boot splash is up (docs/design/M38.md 1.7), an acquire on console 1 succeeds at once
+// and its first event is FB_EVENT_HIDDEN: presents change nothing and no key is queued or sent to
+// the terminal, Ctrl+C included, until FB_EVENT_SHOWN, which comes when the animation has ended
+// (at least 2.3 s after the timer started) and its bar is full. The screen then holds the
+// splash's last picture (black if the program did not ask to keep the screen) and stays as it is
+// until the first present. FB_GET_INFO from console 1 tells the splash the desktop is starting.
+// A program that exits or releases before FB_EVENT_SHOWN leaves the splash playing, except in the
+// moment after the end was decided and before the kernel carried it out, when the console is
+// repainted instead. A program that waits when the boot fails (init exited) or when Esc is pressed
+// on a screen too low for the log gets FB_EVENT_SHOWN too, with the same picture. Alt+F2 to Alt+F4
+// end the splash and leave it hidden; Alt+F1 then shows it once, on a blank screen.
 // The queue holds 64 events, two of them kept for FB_EVENT_SHOWN and FB_EVENT_HIDDEN. Events that
 // do not fit are dropped, never overwritten, and counted in fb_info.dropped_events since the
 // acquire: when it grows, treat every key as released. time_ms is CLOCK_MONOTONIC in
@@ -55,7 +71,10 @@
 #define FB_MOD_CONTROL 2
 #define FB_MOD_ALT 4
 #define FB_MOD_CAPS_LOCK 8
+#define FB_MOD_SUPER 16
 #define FB_EVENT_CAPACITY 64
+#define FB_ACQUIRE_RAW_KEYS 1UL
+#define FB_ACQUIRE_KEEP_SCREEN 2UL
 
 // Linux's key codes, for every key the keyboards report.
 #define KEY_ESC 1
@@ -156,6 +175,8 @@
 #define KEY_PAGEDOWN 109
 #define KEY_INSERT 110
 #define KEY_DELETE 111
+#define KEY_LEFTMETA 125
+#define KEY_RIGHTMETA 126
 
 __BEGIN_DECLS
 

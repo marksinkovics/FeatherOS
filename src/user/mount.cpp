@@ -9,14 +9,27 @@
 
 constexpr char Usage[] = "usage: mount [-r] [-o <options>] [-t <type> <source> <target>]\n"
                          "       mount -o remount,ro|remount,rw <target>";
-constexpr char Help[] = "usage: mount [-r] [-o <options>] [-t <type> <source> <target>]\n"
-                        "       mount -o remount,ro|remount,rw <target>\n"
-                        "Without arguments, lists the mounts from /proc/mounts. With -t, mounts\n"
-                        "the filesystem of that type named source at target, such as\n"
-                        "mount -t tmpfs tmp /tmp, read-write unless -r or -o ro asks for\n"
-                        "read-only. -o takes a comma list of ro, rw and remount (the last of ro\n"
-                        "and rw wins); remount changes the mode of the mount at target and needs\n"
-                        "ro or rw, such as mount -o remount,ro /.";
+constexpr char Help[] =
+    "usage: mount [-r] [-o <options>] [-t <type> <source> <target>]\n"
+    "       mount -o remount,ro|remount,rw <target>\n"
+    "Without arguments, lists the mounts from /proc/mounts. With -t, mounts\n"
+    "the filesystem of that type named source at target, such as\n"
+    "mount -t tmpfs tmp /tmp, read-write unless -r or -o ro asks for\n"
+    "read-only. -o takes a comma list of ro, rw, remount, noexec, suid and\n"
+    "owner=<uid> (the last of ro and rw wins). noexec: programs do not run from\n"
+    "the mount. suid: setuid bits count, ext volumes only. owner=<uid>: every\n"
+    "node belongs to that user and stored owners and modes count for nothing.\n"
+    "remount changes the mode of the mount at target, needs ro or rw, and sets\n"
+    "noexec and suid as given (add them after ro or rw), such as mount -o remount,ro /.";
+
+struct Options
+{
+    unsigned long flags = 0;
+    bool remount = false;
+    bool mode_given = false;
+    char owner[24] = "";
+    bool owned = false;
+};
 
 int ListMounts()
 {
@@ -36,9 +49,9 @@ int ListMounts()
     return count < 0 ? 1 : 0;
 }
 
-bool ParseOptions(const char* list, unsigned long* flags, bool* remount, bool* mode_given)
+bool ParseOptions(const char* list, Options* options)
 {
-    char word[16];
+    char word[24];
     for (const char* cursor = list;;)
     {
         size_t length = 0;
@@ -54,13 +67,28 @@ bool ParseOptions(const char* list, unsigned long* flags, bool* remount, bool* m
         word[length] = '\0';
         if (strcmp(word, "ro") == 0 || strcmp(word, "rw") == 0)
         {
-            *flags = (*flags & ~static_cast<unsigned long>(MS_RDONLY)) |
-                     (word[1] == 'o' ? MS_RDONLY : 0UL);
-            *mode_given = true;
+            options->flags = (options->flags & ~static_cast<unsigned long>(MS_RDONLY)) |
+                             (word[1] == 'o' ? MS_RDONLY : 0UL);
+            options->mode_given = true;
         }
         else if (strcmp(word, "remount") == 0)
         {
-            *remount = true;
+            options->remount = true;
+        }
+        else if (strcmp(word, "noexec") == 0 || strcmp(word, "exec") == 0)
+        {
+            options->flags = (options->flags & ~static_cast<unsigned long>(MS_NOEXEC)) |
+                             (word[0] == 'n' ? MS_NOEXEC : 0UL);
+        }
+        else if (strcmp(word, "suid") == 0 || strcmp(word, "nosuid") == 0)
+        {
+            options->flags = (options->flags & ~static_cast<unsigned long>(MS_SETUID)) |
+                             (word[0] == 's' ? MS_SETUID : 0UL);
+        }
+        else if (strncmp(word, "owner=", 6) == 0 && length > 6 && length - 6 < 11)
+        {
+            memcpy(options->owner, word, length + 1);
+            options->owned = true;
         }
         else
         {
@@ -85,37 +113,36 @@ int main(int argc, char** argv)
     {
         return ListMounts();
     }
-    unsigned long flags = 0;
-    bool remount = false;
-    bool mode_given = false;
+    Options options;
     int first = 1;
-    for (bool options = true; options && first < argc;)
+    for (bool scanning = true; scanning && first < argc;)
     {
         if (strcmp(argv[first], "-r") == 0)
         {
-            flags |= MS_RDONLY;
-            mode_given = true;
+            options.flags |= MS_RDONLY;
+            options.mode_given = true;
             first += 1;
         }
         else if (strcmp(argv[first], "-o") == 0 && first + 1 < argc &&
-                 ParseOptions(argv[first + 1], &flags, &remount, &mode_given))
+                 ParseOptions(argv[first + 1], &options))
         {
             first += 2;
         }
         else
         {
-            options = false;
+            scanning = false;
         }
     }
-    if (remount)
+    if (options.remount)
     {
-        if (!mode_given || argc - first != 1)
+        if (!options.mode_given || argc - first != 1)
         {
             fprintf(stderr, "%s\n", Usage);
             return 1;
         }
         const char* target = argv[first];
-        if (mount(nullptr, target, nullptr, flags | MS_REMOUNT, nullptr) == 0)
+        if (mount(nullptr, target, nullptr, options.flags | MS_REMOUNT,
+                  options.owned ? options.owner : nullptr) == 0)
         {
             return 0;
         }
@@ -130,7 +157,7 @@ int main(int argc, char** argv)
     const char* type = argv[first + 1];
     const char* source = argv[first + 2];
     const char* target = argv[first + 3];
-    if (mount(source, target, type, flags, nullptr) == 0)
+    if (mount(source, target, type, options.flags, options.owned ? options.owner : nullptr) == 0)
     {
         return 0;
     }

@@ -1,5 +1,7 @@
 #include "acpi.h"
 
+#include "calibration.h"
+
 #include "kernel/memory/device_memory.h"
 
 #include <stddef.h>
@@ -14,6 +16,9 @@ constexpr uint32_t BootArchitectureOffset = 109;
 constexpr uint8_t FadtWithBootArchitecture = 3;
 constexpr uint32_t BootArchitectureEnd = BootArchitectureOffset + 2;
 
+uint64_t root_pointer = 0;
+uint16_t pm_timer_port = 0;
+bool pm_timer_wide = false;
 bool boot_architecture_known = false;
 uint16_t boot_architecture = 0;
 
@@ -102,6 +107,7 @@ const uint8_t* FindTable(uint64_t rsdp_physical, const char* signature)
 
 void RecordFadt(const uint8_t* fadt)
 {
+    Calibration::PmTimerFromFadt(fadt, &pm_timer_port, &pm_timer_wide);
     boot_architecture_known =
         fadt[8] >= FadtWithBootArchitecture && Read32(fadt + 4) >= BootArchitectureEnd;
     boot_architecture = boot_architecture_known
@@ -114,6 +120,23 @@ bool BootArchitectureFlags(uint16_t* flags)
 {
     *flags = boot_architecture;
     return boot_architecture_known;
+}
+
+void SetRootPointer(uint64_t rsdp_physical)
+{
+    root_pointer = rsdp_physical;
+}
+
+uint64_t RootPointer()
+{
+    return root_pointer;
+}
+
+bool PmTimer(uint16_t* port, bool* wide)
+{
+    *port = pm_timer_port;
+    *wide = pm_timer_wide;
+    return pm_timer_port != 0;
 }
 
 } // namespace FeatherOS::Arch::X86_64::Acpi

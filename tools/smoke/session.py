@@ -26,6 +26,9 @@ CONTROL_KEYS = {INTERRUPT_RUNNING: CONTROL_C, SUSPEND_RUNNING: CONTROL_Z}
 # echoed the command's newline, so the command has started and holds the
 # terminal; sent earlier, it would reach the shell instead.
 COMMAND_START_SECONDS = 0.5
+# A case is told of a quiet guest this often, so a step that waits on the clock
+# alone ends although nothing more is printed.
+IDLE_SECONDS = 2.0
 
 
 class Session:
@@ -76,6 +79,8 @@ def Run(command, case, arch, session_path):
     fresh_seen = None
     output_closed = False
     timed_out = False
+    clean_output = b""
+    told = time.monotonic()
     while process.poll() is None:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -99,7 +104,13 @@ def Run(command, case, arch, session_path):
         if waited:
             pending_lines.pop(0)
         if not readable and not waited:
+            if time.monotonic() - told >= IDLE_SECONDS:
+                told = time.monotonic()
+                case.OnIdle(session, clean_output)
+                if case.Finished(clean_output):
+                    break
             continue
+        told = time.monotonic()
 
         if readable:
             chunk = os.read(process.stdout.fileno(), 4096)

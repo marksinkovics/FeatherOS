@@ -1,0 +1,272 @@
+#include "user/apps/files/host_files.h"
+#include "user/apps/files/model.h"
+#include "user/apps/files/open_with.h"
+#include "user/apps/files/operations.h"
+#include "user/apps/files/view.h"
+#include "user/command_line.h"
+#include "user/desktop/client/connection.h"
+#include "user/desktop/client/socket_peer.h"
+#include "user/desktop/session/gate.h"
+#include "user/desktop/session/session_client.h"
+#include "user/ui/application.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <string>
+
+namespace
+{
+
+namespace D = FeatherOS::Desktop;
+namespace UI = FeatherOS::UI;
+namespace Files = FeatherOS::FilesApp;
+namespace Session = FeatherOS::Desktop::Session;
+
+constexpr char Usage[] = "usage: files [--log FILE] [FOLDER]\n";
+constexpr char Help[] =
+    "usage: files [--log FILE] [FOLDER]\n"
+    "Browses folders in a window of the compositor: places on the left (Home, Root, System,\n"
+    "Programs, Temporary, the Trash and each mounted volume), the folder's items on the right.\n"
+    "Enter or a double click opens a folder, or a text file in Notes; F2 renames, Delete moves\n"
+    "to the Trash, Super+Shift+N makes a folder, Super+R lists the folder again. In the Trash,\n"
+    "Put Back returns an item and Empty Trash runs `trash empty`. Files never deletes: only\n"
+    "`trash empty` does. FOLDER, or the note of the launch, is the folder to start in. One\n"
+    "process is one window. --log FILE appends 'listed FOLDER COUNT' and one 'name' line for\n"
+    "each item to FILE whenever a listing ends.\n";
+
+constexpr int ConnectTimeoutMs = 2000;
+constexpr size_t MountsLimit = 16384;
+
+class SystemServices final : public Files::Services
+{
+public:
+    ~SystemServices() override
+    {
+        if (m_child > 0)
+        {
+            int status = 0;
+            waitpid(m_child, &status, WNOHANG);
+        }
+    }
+
+    std::string Mounts() override
+    {
+        const int descriptor = open("/proc/mounts", O_RDONLY);
+        if (descriptor < 0)
+        {
+            return {};
+        }
+        std::string text;
+        char buffer[512];
+        while (text.size() < MountsLimit)
+        {
+            const ssize_t count = read(descriptor, buffer, sizeof(buffer));
+            if (count <= 0)
+            {
+                break;
+            }
+            text.append(buffer, static_cast<size_t>(count));
+        }
+        close(descriptor);
+        return text;
+    }
+
+    bool ReadHead(const std::string& path, std::string* head) override
+    {
+        const int descriptor = open(path.c_str(), O_RDONLY | O_NOFOLLOW);
+        if (descriptor < 0)
+        {
+            return false;
+        }
+        char buffer[Files::HeadBytes];
+        size_t used = 0;
+        while (used < sizeof(buffer))
+        {
+            const ssize_t count = read(descriptor, buffer + used, sizeof(buffer) - used);
+            if (count < 0)
+            {
+                close(descriptor);
+                return false;
+            }
+            if (count == 0)
+            {
+                break;
+            }
+            used += static_cast<size_t>(count);
+        }
+        close(descriptor);
+        head->assign(buffer, used);
+        return true;
+    }
+
+    bool IsFolder(const std::string& path) override
+    {
+        struct stat status;
+        return stat(path.c_str(), &status) == 0 && S_ISDIR(status.st_mode);
+    }
+
+    bool OpenInNotes(const std::string& path) override
+    {
+        const int descriptor = open(path.c_str(), O_RDONLY | O_NOFOLLOW);
+        if (descriptor < 0)
+        {
+            return false;
+        }
+        Session::LaunchWith with;
+        with.documents.push_back({path, descriptor});
+        Session::Answer answer;
+        const Session::AskError error = Session::AskLaunchWith("notes", true, with, &answer);
+        close(descriptor);
+        return error == Session::AskError::None && answer.status == Session::LaunchStatus::Started;
+    }
+
+    bool NewWindow() override
+    {
+        Session::Answer answer;
+        return Session::AskLaunch("files", true, &answer) == Session::AskError::None &&
+               answer.status == Session::LaunchStatus::Started;
+    }
+
+    std::string TrashDate() override
+    {
+        const time_t now = time(nullptr);
+        struct tm parts;
+        gmtime_r(&now, &parts);
+        char text[32];
+        snprintf(text, sizeof(text), "%04d-%02d-%02dT%02d:%02d:%02d", parts.tm_year + 1900,
+                 parts.tm_mon + 1, parts.tm_mday, parts.tm_hour, parts.tm_min, parts.tm_sec);
+        return text;
+    }
+
+    bool StartEmptyTrash() override
+    {
+        if (m_child > 0)
+        {
+            return false;
+        }
+        char program[] = "trash";
+        char verb[] = "empty";
+        char* arguments[] = {program, verb, nullptr};
+        const char* home = getenv("HOME");
+        std::string entry = std::string("HOME=") + (home != nullptr ? home : "");
+        char* environment[] = {entry.data(), nullptr};
+        pid_t child = 0;
+        if (posix_spawn(&child, "/system/trash", nullptr, nullptr, arguments, environment) != 0)
+        {
+            return false;
+        }
+        m_child = child;
+        return true;
+    }
+
+    Files::EmptyState PollEmptyTrash() override
+    {
+        if (m_child <= 0)
+        {
+            return Files::EmptyState::Failed;
+        }
+        int status = 0;
+        const pid_t done = waitpid(m_child, &status, WNOHANG);
+        if (done == 0)
+        {
+            return Files::EmptyState::Running;
+        }
+        m_child = 0;
+        return done > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0
+                   ? Files::EmptyState::Done
+                   : Files::EmptyState::Failed;
+    }
+
+private:
+    pid_t m_child = 0;
+};
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    if (FeatherOS::User::HelpRequested(argc, argv))
+    {
+        fputs(Help, stdout);
+        return 0;
+    }
+    const char* log_path = nullptr;
+    std::string folder;
+    for (int index = 1; index < argc; ++index)
+    {
+        if (strcmp(argv[index], "--log") == 0 && index + 1 < argc && log_path == nullptr)
+        {
+            log_path = argv[++index];
+        }
+        else if (argv[index][0] != '-' && folder.empty())
+        {
+            folder = argv[index];
+        }
+        else
+        {
+            fputs(Usage, stderr);
+            return 1;
+        }
+    }
+    D::SocketPeer peer;
+    if (!peer.Connect(nullptr, ConnectTimeoutMs))
+    {
+        fprintf(stderr, "files: cannot connect to the compositor: %s\n", strerror(errno));
+        return 1;
+    }
+    D::Connection connection(&peer);
+    if (!connection.Open("files"))
+    {
+        fprintf(stderr, "files: the compositor did not answer\n");
+        return 1;
+    }
+    UI::Application application(connection);
+    application.SetQuitsWithLastWindow(true);
+    UI::Window* window = application.OpenWindow("Files", Files::WindowSize);
+    if (window == nullptr)
+    {
+        fprintf(stderr, "files: cannot open a window\n");
+        return 1;
+    }
+    const char* home_variable = getenv("HOME");
+    const std::string home =
+        home_variable != nullptr && home_variable[0] == '/' ? home_variable : "/";
+    Files::HostFiles host;
+    Files::Model model(host, home);
+    Files::Operations operations(host, home);
+    SystemServices services;
+    Files::View view(*window, model, operations, services, home,
+                     [&application, window] { application.Close(window); });
+    FILE* log = log_path != nullptr ? fopen(log_path, "a") : nullptr;
+    if (log != nullptr)
+    {
+        view.SetOnListed(
+            [log](const Files::Model& listed)
+            {
+                fprintf(log, "listed %s %zu\n", listed.Path().c_str(), listed.Count());
+                for (size_t index = 0; index < listed.Count(); ++index)
+                {
+                    fprintf(log, "name %s\n", listed.At(index).name.c_str());
+                }
+                fflush(log);
+            });
+    }
+    application.SetMenus(view.Menus());
+    const std::string& note = Session::LaunchedWith().note;
+    view.Start(folder.empty() ? note : folder);
+    const int status = application.Run();
+    if (log != nullptr)
+    {
+        fclose(log);
+    }
+    return status;
+}

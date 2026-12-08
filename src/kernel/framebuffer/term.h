@@ -7,7 +7,7 @@
 #include "kernel/config.h"
 #include "kernel/framebuffer/console_font.h"
 #include "user/text/font_data.h"
-#include "user/text/utf8.h"
+#include "user/vt/screen.h"
 
 class Framebuffer;
 
@@ -18,8 +18,10 @@ struct TermConfig
 {
     static const uint32_t CellWidth = ConsoleFontCellWidth;
     static const uint32_t CellHeight = ConsoleFontCellHeight;
-    static const uint32_t Row = Config::Height / CellHeight;
-    static const uint32_t Column = Config::Width / CellWidth;
+    // The grid's static maximum, 2560x1600 pixels; a larger screen shows the console in its
+    // top-left corner.
+    static const uint32_t Row = 100;
+    static const uint32_t Column = 320;
     static const uint32_t Padding = 1;
     static const uint32_t BufferLen = Row * Column;
 };
@@ -45,6 +47,8 @@ public:
     // Back to the main screen and normal video with the cursor enabled, as after a full-screen
     // program that did not restore them.
     void ResetModes();
+    // Drops an unfinished escape sequence so that the next text is shown.
+    void EndSequence();
     // Whether the compiled-in console font parsed, as Init found it.
     static Text::FontStatus FontStatus();
     // In status text, a cell that shows a green or red dot instead of a character.
@@ -71,57 +75,37 @@ public:
     void SetShown(bool shown);
     bool Shown() const;
     // In graphics mode a program owns the screen: the terminal still takes text into its cells
-    // but draws nothing, neither text nor status bar, and the screen is blank until a present.
-    // Leaving it repaints the whole console once it is shown.
-    void SetGraphics(bool graphics);
+    // but draws nothing, neither text nor status bar, and the screen is blank until a present,
+    // or keeps what it showed with keep_screen. Leaving it repaints the whole console once it is
+    // shown.
+    void SetGraphics(bool graphics, bool keep_screen = false);
     bool Graphics() const;
+    // The splash's log: draws width cells at pixel (x, y), the first length of them from text (a
+    // byte outside 0x20 to 0x7E shows as '?'), the rest blank, in the console font on a solid
+    // background, and copies them to the screen. It reads and writes no cell, so it works in
+    // graphics mode.
+    void DrawPlainRow(uint32_t x, uint32_t y, const char* text, uint32_t length, uint32_t width,
+                      uint32_t foreground, uint32_t background);
 
 private:
     static const uint32_t StatusRow = 0;
     static const uint32_t FirstContentRow = 1;
-    static const uint32_t MaximumParameters = 4;
-    static const uint8_t Reverse = 1;
-    // A cell holds the code point in bits 0 to 20 and the attributes from bit 24.
-    static const uint32_t CodePointMask = 0x1FFFFF;
-    static const uint32_t AttributeShift = 24;
-    static const uint32_t BlankCell = ' ';
     // Darker than pure green and red, so both stand out on the white bar.
     static const uint32_t DotGreen = 0x00A000;
     static const uint32_t DotRed = 0xD00000;
 
-    enum class EscapeState : uint8_t
-    {
-        Text,
-        // After ESC.
-        Escape,
-        // After ESC [, collecting parameters.
-        Control,
-    };
-
     Framebuffer* m_framebuffer;
     bool m_shown = true;
     bool m_graphics = false;
-    uint32_t m_buffer[FeatherOS::TermConfig::Row][FeatherOS::TermConfig::Column];
+    // The status bar's cells, and the storage of the screens below it, which m_vt writes.
+    Vt::Cell m_status[TermConfig::Column] = {};
+    Vt::Cell m_main_cells[TermConfig::Row - FirstContentRow][TermConfig::Column];
+    Vt::Cell m_alternate_cells[TermConfig::Row - FirstContentRow][TermConfig::Column];
+    // The parser, the text and the cursor; its row 0 is the first row below the bar. Given its
+    // storage by Init, as a pointer into this object must not be a static initializer.
+    Vt::Screen m_vt;
     // The cells currently rendered in the framebuffer's back buffer.
     uint32_t m_screen[FeatherOS::TermConfig::Row][FeatherOS::TermConfig::Column];
-    // Applied to the characters written next.
-    uint8_t m_attribute = 0;
-    EscapeState m_escape_state = EscapeState::Text;
-    Text::Utf8Decoder m_decoder;
-    uint32_t m_parameters[MaximumParameters] = {};
-    uint32_t m_parameter_count = 0;
-    bool m_private_sequence = false;
-    // Programs hide the cursor with CSI ?25 l; it shows only while also visible for input.
-    bool m_cursor_enabled = true;
-    // The main screen's text rows and cursor, kept while a full-screen program draws on the
-    // alternate screen, so leaving it shows the shell as it was.
-    bool m_alternate_screen = false;
-    uint32_t m_main_buffer[FeatherOS::TermConfig::Row][FeatherOS::TermConfig::Column];
-    uint32_t m_main_row = 0;
-    uint32_t m_main_column = 0;
-    uint32_t m_saved_row = FirstContentRow;
-    uint32_t m_saved_column = 0;
-    uint32_t m_pending_scroll_rows = 0;
     bool m_redraw_all = true;
     uint32_t m_bg_color = FeatherOS::Color::BGColor;
     uint32_t m_fg_color = FeatherOS::Color::FGColor;
@@ -134,8 +118,6 @@ private:
     uint32_t m_row_offset = 0;
     uint32_t m_column_offset = 0;
 
-    uint32_t m_row_index = 0;
-    uint32_t m_column_index = 0;
     bool m_cursor_visible = false;
     // Where the cursor was last rendered; m_cursor_drawn is false when it is not on screen.
     bool m_cursor_drawn = false;
@@ -143,19 +125,11 @@ private:
     uint32_t m_cursor_column = 0;
 
     void Write(const char* str);
-    void Accept(char32_t code_point);
-    void WriteCharacter(char32_t character);
-    // Returns true while character belongs to an escape sequence.
-    bool HandleEscape(char32_t character);
     void RebuildPalettes();
     void DrawMissingBox(uint32_t x, uint32_t y, uint32_t color);
-    void ExecuteControl(char command);
-    void MoveCursor(uint32_t row, uint32_t column);
-    void ClearCells(uint32_t row, uint32_t first_column, uint32_t end_column);
-    void SwitchScreen(bool alternate);
+    const Vt::Cell* RowCells(uint32_t row) const;
     void Blank();
-    void Scroll();
-    void ApplyPendingScroll();
+    void ApplyPendingScroll(uint32_t scroll_rows);
     void DrawCell(uint32_t row, uint32_t column);
     void DrawDot(uint32_t x, uint32_t y, uint32_t color);
     void MarkDirty(uint32_t row, uint32_t* dirty_top, uint32_t* dirty_bottom) const;

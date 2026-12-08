@@ -1,3 +1,4 @@
+#include "account_names.h"
 #include "command_line.h"
 
 #include <dirent.h>
@@ -12,7 +13,8 @@
 constexpr char Help[] = "usage: ls [-l] [directory]\n"
                         "Lists a directory (the current one by default) with file sizes in\n"
                         "bytes; subdirectories end in /. With -l, each line has the type and\n"
-                        "permissions, the link count, owner, group, size and modification time\n"
+                        "permissions, the link count, owner, group (names from /etc/passwd and\n"
+                        "/etc/group, numbers where there are none), size and modification time\n"
                         "(UTC) before the name, and a symbolic link its target after it, as\n"
                         "name -> target. /system holds the read-only boot files.";
 
@@ -111,9 +113,12 @@ void PrintLong(const dirent& entry, const struct stat* status)
     {
         strftime(modified, sizeof(modified), "%Y-%m-%d %H:%M", &time);
     }
-    printf("%s %3lu %5u %5u %10lld %16s %s", mode, static_cast<unsigned long>(status->st_nlink),
-           status->st_uid, status->st_gid, static_cast<long long>(status->st_size), modified,
-           entry.d_name);
+    char owner[64];
+    char group[64];
+    FeatherOS::User::UserLabel(status->st_uid, owner, sizeof(owner));
+    FeatherOS::User::GroupLabel(status->st_gid, group, sizeof(group));
+    printf("%s %3lu %5s %5s %10lld %16s %s", mode, static_cast<unsigned long>(status->st_nlink),
+           owner, group, static_cast<long long>(status->st_size), modified, entry.d_name);
     char target[PATH_MAX];
     const ssize_t length =
         S_ISLNK(status->st_mode) ? readlink(entry.d_name, target, sizeof(target) - 1) : -1;

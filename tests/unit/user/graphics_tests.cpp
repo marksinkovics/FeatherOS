@@ -4,13 +4,20 @@
 #include "user/gfx_check.h"
 #include "user/graphics/display.h"
 #include "user/graphics/font.h"
+#include "user/graphics/region.h"
 #include "user/graphics/surface.h"
 
 #include <algorithm>
 #include <cerrno>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
+#include <unistd.h>
 #include <vector>
 
 namespace Graphics = FeatherOS::Graphics;
@@ -351,6 +358,55 @@ TEST_CASE("the checksum follows the pixels", "[graphics]")
     CHECK(empty.Checksum() == 2166136261U);
 }
 
+TEST_CASE("a checksum writes its picture into FEATHEROS_PICTURE_DUMP, and only then", "[graphics]")
+{
+    namespace Fs = std::filesystem;
+    const Fs::path folder =
+        Fs::temp_directory_path() / ("featheros_dump_" + std::to_string(::getpid()));
+    Fs::remove_all(folder);
+    Surface picture(3, 2);
+    picture.Fill(0x102030);
+    picture.FillRectangle(1, 1, 1, 1, Green);
+    const char* saved = std::getenv("FEATHEROS_PICTURE_DUMP");
+    const std::string kept = saved == nullptr ? "" : saved;
+
+    ::unsetenv("FEATHEROS_PICTURE_DUMP");
+    const uint32_t checksum = picture.Checksum();
+    CHECK_FALSE(Fs::exists(folder));
+
+    ::setenv("FEATHEROS_PICTURE_DUMP", folder.c_str(), 1);
+    CHECK(picture.Checksum() == checksum);
+    char name[32];
+    std::snprintf(name, sizeof(name), "%08x.ppm", checksum);
+    std::ifstream file(folder / name, std::ios::binary);
+    REQUIRE(file.good());
+    const std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const std::string header = "P6\n3 2\n255\n";
+    REQUIRE(bytes.size() == header.size() + 18);
+    CHECK(bytes.substr(0, header.size()) == header);
+    CHECK(static_cast<uint8_t>(bytes[header.size()]) == 0x10);
+    CHECK(static_cast<uint8_t>(bytes[header.size() + 2]) == 0x30);
+    const size_t middle = header.size() + (3 + 1) * 3;
+    CHECK(static_cast<uint8_t>(bytes[middle + 1]) == (Green >> 8 & 0xFF));
+    size_t files = 0;
+    for (const auto& entry : Fs::directory_iterator(folder))
+    {
+        static_cast<void>(entry);
+        ++files;
+    }
+    CHECK(files == 1);
+
+    if (saved == nullptr)
+    {
+        ::unsetenv("FEATHEROS_PICTURE_DUMP");
+    }
+    else
+    {
+        ::setenv("FEATHEROS_PICTURE_DUMP", kept.c_str(), 1);
+    }
+    Fs::remove_all(folder);
+}
+
 TEST_CASE("the picture gfxcheck draws matches its independent checksum", "[graphics][font]")
 {
     namespace Check = FeatherOS::User::GfxCheck;
@@ -372,7 +428,7 @@ TEST_CASE("the picture gfxcheck draws matches its independent checksum", "[graph
     sprite.FillRectangle(2, 2, 4, 4, 0x00FFFF);
     surface.BlitKeyed(&sprite, 50, 30, 0xFF00FF);
     const uint32_t expected = Check::ExpectedChecksum(sans_path.c_str(), mono_path.c_str());
-    CHECK(expected == 569184433U);
+    CHECK(expected == 1038214569U);
     CHECK(surface.Checksum() == expected);
     CHECK(Check::ExpectedChecksum("/nonexistent", mono_path.c_str()) == 0);
     CHECK(Check::ExpectedChecksum(sans_path.c_str(), "/nonexistent") == 0);
@@ -547,6 +603,7 @@ struct Kernel
     int opened = 0;
     int closed = 0;
     int acquired = 0;
+    uintptr_t acquire_flags = 0;
     int released = 0;
     std::vector<PresentCall> presents;
 };
@@ -592,6 +649,7 @@ int FakeControl(int descriptor, unsigned long request, void* argument)
             return -1;
         }
         ++Fake.acquired;
+        Fake.acquire_flags = reinterpret_cast<uintptr_t>(argument);
         return 0;
     case FB_PRESENT:
     {
@@ -691,6 +749,27 @@ TEST_CASE("a display opens and acquires the framebuffer", "[graphics]")
         CHECK(Fake.acquired == 1);
         CHECK(display.Open() == Status::Ok);
         CHECK(Fake.opened == 1);
+    }
+    SECTION("Open(flags) passes the flags to FB_ACQUIRE, and Open() passes none")
+    {
+        Fake.acquire_flags = 99;
+        REQUIRE(display.Open() == Status::Ok);
+        CHECK(Fake.acquire_flags == 0);
+        display.Close();
+        for (const uint32_t flags : {FB_ACQUIRE_RAW_KEYS, FB_ACQUIRE_KEEP_SCREEN,
+                                     FB_ACQUIRE_RAW_KEYS | FB_ACQUIRE_KEEP_SCREEN})
+        {
+            REQUIRE(display.Open(flags) == Status::Ok);
+            CHECK(Fake.acquire_flags == flags);
+            CHECK(display.Open(0) == Status::Ok);
+            CHECK(Fake.acquire_flags == flags);
+            display.Close();
+        }
+        Fake.acquire_fails = true;
+        Fake.acquire_error = EINVAL;
+        CHECK(display.Open(FB_ACQUIRE_RAW_KEYS) == Status::AcquireFailed);
+        CHECK(display.Error() == EINVAL);
+        CHECK_FALSE(display.IsOpen());
     }
     SECTION("an open that fails")
     {
@@ -838,6 +917,96 @@ TEST_CASE("a display presents the rectangles it was told about", "[graphics]")
         CHECK(display.Present() == Status::Ok);
         REQUIRE(Fake.presents.size() == 1);
         CHECK(Fake.presents[0].x == 1);
+    }
+}
+
+TEST_CASE("a display presents a region rectangle by rectangle", "[graphics]")
+{
+    Fake = Kernel{};
+    Display display(&FakeSystem);
+    Graphics::Region region;
+    CHECK(display.Present(region) == Status::NotOpen);
+    REQUIRE(display.Open() == Status::Ok);
+    const uint32_t* pixels = display.Screen()->Pixels();
+
+    SECTION("an empty region presents nothing")
+    {
+        CHECK(display.Present(region) == Status::Ok);
+        CHECK(Fake.presents.empty());
+    }
+    SECTION("each rectangle is presented from its place in the surface")
+    {
+        region.Add({5, 3, 10, 4});
+        region.Add({40, 30, 4, 4});
+        CHECK(display.Present(region) == Status::Ok);
+        REQUIRE(Fake.presents.size() == 2);
+        CHECK(Fake.presents[0].pixels == pixels + 3 * ScreenWidth + 5);
+        CHECK(Fake.presents[0].stride == ScreenWidth);
+        CHECK(Fake.presents[0].x == 5);
+        CHECK(Fake.presents[0].y == 3);
+        CHECK(Fake.presents[0].width == 10);
+        CHECK(Fake.presents[0].height == 4);
+        CHECK(Fake.presents[1].x == 40);
+        CHECK(Fake.presents[1].y == 30);
+    }
+    SECTION("it does not touch the rectangles Invalidate collected")
+    {
+        display.Invalidate(1, 1, 2, 2);
+        region.Add({10, 10, 3, 3});
+        CHECK(display.Present(region) == Status::Ok);
+        REQUIRE(Fake.presents.size() == 1);
+        CHECK(Fake.presents[0].x == 10);
+        CHECK(display.Present() == Status::Ok);
+        REQUIRE(Fake.presents.size() == 2);
+        CHECK(Fake.presents[1].x == 1);
+    }
+    SECTION("rectangles are clipped to the screen and the ones outside dropped")
+    {
+        region.Add({-10, ScreenHeight - 2, 20, 20});
+        region.Add({ScreenWidth + 5, 0, 10, 10});
+        region.Add({-30, -30, 10, 10});
+        CHECK(display.Present(region) == Status::Ok);
+        REQUIRE(Fake.presents.size() == 1);
+        CHECK(Fake.presents[0].x == 0);
+        CHECK(Fake.presents[0].y == ScreenHeight - 2);
+        CHECK(Fake.presents[0].width == 10);
+        CHECK(Fake.presents[0].height == 2);
+    }
+    SECTION("16 rectangles are sent one by one")
+    {
+        for (int index = 0; index < 16; ++index)
+        {
+            region.Add({(index % 4) * 16, (index / 4) * 12, 4, 4});
+        }
+        REQUIRE(region.RectangleCount() == 16);
+        CHECK(display.Present(region) == Status::Ok);
+        CHECK(Fake.presents.size() == 16);
+    }
+    SECTION("more than 16 rectangles become their bounding box")
+    {
+        for (int index = 0; index < 17; ++index)
+        {
+            region.Add({(index % 5) * 12, (index / 5) * 10, 4, 4});
+        }
+        REQUIRE(region.RectangleCount() > 16);
+        CHECK(display.Present(region) == Status::Ok);
+        REQUIRE(Fake.presents.size() == 1);
+        CHECK(Fake.presents[0].x == 0);
+        CHECK(Fake.presents[0].y == 0);
+        CHECK(Fake.presents[0].width == 4 * 12 + 4);
+        CHECK(Fake.presents[0].height == 3 * 10 + 4);
+    }
+    SECTION("a failed present returns the failure and the next one still works")
+    {
+        region.Add({1, 1, 4, 4});
+        region.Add({20, 20, 4, 4});
+        Fake.present_fails = true;
+        CHECK(display.Present(region) == Status::PresentFailed);
+        CHECK(display.Error() == EFAULT);
+        CHECK(Fake.presents.empty());
+        Fake.present_fails = false;
+        CHECK(display.Present(region) == Status::Ok);
+        CHECK(Fake.presents.size() == 2);
     }
 }
 

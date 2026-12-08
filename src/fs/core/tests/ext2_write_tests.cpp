@@ -19,6 +19,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -302,6 +303,46 @@ TEST_CASE("ext2 mounts read-only when a volume must not be written")
         MountedFilesystem ext2(Ext2Type(), *locked);
         REQUIRE_FALSE(ext2->GetCapabilities().writable);
         REQUIRE(ReadAll(*ext2, Value(Walk(*ext2, "hello.txt"))) == "Hello from ext2.\n");
+    }
+#endif
+}
+
+TEST_CASE("an ext cookie keeps its place while names come and go", "[directory-cursor]")
+{
+#ifndef FEATHERDISK_EXT_IMAGES
+    SKIP("e2fsprogs is not installed");
+#else
+    // Plain ext2 with 1 KiB blocks, and ext4 with extents and checksums.
+    for (const std::string_view variant : {"1k", "ext4"})
+    {
+        INFO(variant);
+        const std::unique_ptr<MemoryDevice> device = DeviceFrom(LoadExtImage(variant));
+        MountedFilesystem ext(Ext2Type(), *device);
+        const NodeId folder = Value(ext->MakeDirectory(ext->Root(), "walked", 0755));
+        FeatherDisk::Tests::CheckCursorAcrossChanges(*ext, folder, 7, 500);
+        std::uint64_t cookie = 0;
+        FeatherDisk::DirectoryEntry entry{};
+        // Wherever a cookie falls, the walk goes on from the next record or ends.
+        const std::set<std::string> names = [&]
+        {
+            std::set<std::string> listed;
+            while (Value(ext->ReadDirectory(folder, cookie, entry)))
+            {
+                listed.insert(std::string(entry.name.data(), entry.name_length));
+            }
+            return listed;
+        }();
+        for (std::uint64_t wild = 0; wild < 8192; ++wild)
+        {
+            std::uint64_t from = wild;
+            if (Value(ext->ReadDirectory(folder, from, entry)))
+            {
+                REQUIRE(names.contains(std::string(entry.name.data(), entry.name_length)));
+                REQUIRE(from > wild);
+            }
+        }
+        std::uint64_t beyond = (std::uint64_t{1} << 63) - 1;
+        REQUIRE_FALSE(Value(ext->ReadDirectory(folder, beyond, entry)));
     }
 #endif
 }

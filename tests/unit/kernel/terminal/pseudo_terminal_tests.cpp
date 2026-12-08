@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "kernel/files_caller.h"
 #include "kernel/files.h"
 #include "kernel/terminal/pseudo_terminal.h"
 #include "kernel/terminal/terminal.h"
@@ -7,6 +8,8 @@
 
 #include <string>
 #include <vector>
+
+using FeatherOS::Testing::Root;
 
 namespace PseudoTerminals = FeatherOS::PseudoTerminals;
 namespace Files = FeatherOS::Files;
@@ -36,7 +39,7 @@ std::vector<std::string> SlaveNames()
 {
     std::vector<std::string> names;
     User::DirectoryEntry entry{};
-    for (uint64_t index = 0; Files::ReadDirectory("/dev/pts", index, &entry) == 0; ++index)
+    for (uint64_t index = 0; Files::ReadDirectory("/dev/pts", index, &entry, Root()) == 0; ++index)
     {
         names.emplace_back(entry.name);
     }
@@ -51,11 +54,11 @@ struct PairFixture
         caller_interrupted = false;
         FeatherOS::Terminals::SetProcessHooks({nullptr, CallerInterrupted});
         Files::OpenConsole(&table, nullptr);
-        master = Files::Open(&table, "/dev/ptmx", ReadWrite);
+        master = Files::Open(&table, "/dev/ptmx", ReadWrite, Root());
         REQUIRE(master == 3);
         REQUIRE(Files::FindPseudoTerminal(&table, master, &pair) == 0);
         PseudoTerminals::SetLocked(pair, false);
-        slave = Files::Open(&table, SlavePath().c_str(), ReadWrite);
+        slave = Files::Open(&table, SlavePath().c_str(), ReadWrite, Root());
         REQUIRE(slave == 4);
         REQUIRE(Files::FindTerminal(&table, slave, &terminal) == 0);
     }
@@ -131,6 +134,25 @@ TEST_CASE("fstat names a pty master and slave by small numbers, never kernel add
     REQUIRE(again.node == slave.node);
 }
 
+TEST_CASE("a bound on inherited descriptors keeps or leaves out a pty's two ends")
+{
+    PairFixture pair;
+    REQUIRE(pair.master == 3);
+    REQUIRE(pair.slave == 4);
+    for (uint32_t bound = 0; bound <= 6; ++bound)
+    {
+        INFO("bound " << bound);
+        Files::Table child{};
+        REQUIRE(Files::Inherit(&child, &pair.table, bound));
+        REQUIRE((Files::KindOf(&child, 3) == Files::Kind::PseudoTerminalMaster) == (bound > 3));
+        REQUIRE((Files::KindOf(&child, 4) == Files::Kind::Terminal) == (bound > 4));
+        REQUIRE((Files::KindOf(&child, 2) == Files::Kind::Terminal) == (bound > 2));
+        Files::CloseAll(&child);
+    }
+    // The pair is still the parent's.
+    REQUIRE(Files::KindOf(&pair.table, 3) == Files::Kind::PseudoTerminalMaster);
+}
+
 TEST_CASE("a pty master's writes are the slave's input, and the slave's output is the master's")
 {
     PairFixture fixture;
@@ -160,27 +182,27 @@ TEST_CASE("the slave opens once unlocked, and the pair goes away with its last d
 {
     TestScheduler::Reset();
     Files::Table table{};
-    const uint64_t master = Files::Open(&table, "/dev/ptmx", ReadWrite);
+    const uint64_t master = Files::Open(&table, "/dev/ptmx", ReadWrite, Root());
     REQUIRE(master == 0);
-    REQUIRE(Files::Open(&table, "/dev/pts/0", ReadWrite) == User::SyscallErrorInputOutput);
-    REQUIRE(Files::Open(&table, "/dev/pts/1", ReadWrite) == User::SyscallErrorNotFound);
-    REQUIRE(Files::Open(&table, "/dev/pts/00", ReadWrite) == User::SyscallErrorNotFound);
+    REQUIRE(Files::Open(&table, "/dev/pts/0", ReadWrite, Root()) == User::SyscallErrorInputOutput);
+    REQUIRE(Files::Open(&table, "/dev/pts/1", ReadWrite, Root()) == User::SyscallErrorNotFound);
+    REQUIRE(Files::Open(&table, "/dev/pts/00", ReadWrite, Root()) == User::SyscallErrorNotFound);
     PseudoTerminals::Pair* pair = nullptr;
     REQUIRE(Files::FindPseudoTerminal(&table, master, &pair) == 0);
     Terminal* found = nullptr;
     REQUIRE(Files::FindTerminal(&table, master, &found) == User::SyscallErrorNotTerminal);
     PseudoTerminals::SetLocked(pair, false);
-    const uint64_t slave = Files::Open(&table, "/dev/pts/0", ReadWrite);
+    const uint64_t slave = Files::Open(&table, "/dev/pts/0", ReadWrite, Root());
     REQUIRE(slave == 1);
     REQUIRE(Files::FindPseudoTerminal(&table, slave, &pair) == User::SyscallErrorNotTerminal);
 
     REQUIRE(Files::Close(&table, master) == 0);
     REQUIRE(PseudoTerminals::InUse(0));
-    REQUIRE(Files::Open(&table, "/dev/pts/0", ReadWrite) == User::SyscallErrorInputOutput);
+    REQUIRE(Files::Open(&table, "/dev/pts/0", ReadWrite, Root()) == User::SyscallErrorInputOutput);
     REQUIRE(Files::Close(&table, slave) == 0);
     REQUIRE_FALSE(PseudoTerminals::InUse(0));
     REQUIRE(SlaveNames().empty());
-    REQUIRE(Files::Open(&table, "/dev/pts/0", ReadWrite) == User::SyscallErrorNotFound);
+    REQUIRE(Files::Open(&table, "/dev/pts/0", ReadWrite, Root()) == User::SyscallErrorNotFound);
     Files::CloseAll(&table);
 }
 
@@ -190,18 +212,43 @@ TEST_CASE("there are 16 pairs, and a closed one's number is used again")
     Files::Table table{};
     for (uint64_t number = 0; number < User::MaximumPseudoTerminals; ++number)
     {
-        REQUIRE(Files::Open(&table, "/dev/ptmx", ReadWrite) == number);
+        REQUIRE(Files::Open(&table, "/dev/ptmx", ReadWrite, Root()) == number);
     }
     REQUIRE(SlaveNames().size() == User::MaximumPseudoTerminals);
     REQUIRE(SlaveNames().back() == "15");
-    REQUIRE(Files::Open(&table, "/dev/ptmx", ReadWrite) == User::SyscallErrorNoDevice);
+    REQUIRE(Files::Open(&table, "/dev/ptmx", ReadWrite, Root()) == User::SyscallErrorNoDevice);
     REQUIRE(Files::Close(&table, 7) == 0);
-    REQUIRE(Files::Open(&table, "/dev/ptmx", ReadWrite) == 7);
+    REQUIRE(Files::Open(&table, "/dev/ptmx", ReadWrite, Root()) == 7);
     PseudoTerminals::Pair* pair = nullptr;
     REQUIRE(Files::FindPseudoTerminal(&table, 7, &pair) == 0);
     REQUIRE(PseudoTerminals::Number(pair) == 7);
     Files::CloseAll(&table);
     REQUIRE(SlaveNames().empty());
+}
+
+TEST_CASE("the cursor walks /dev/pts by pair number past one that closed", "[directory-cursor]")
+{
+    PairFixture fixture;
+    const uint64_t second = Files::Open(&fixture.table, "/dev/ptmx", ReadWrite, FeatherOS::Testing::Root());
+    const uint64_t third =
+        Files::Open(&fixture.table, "/dev/ptmx", ReadWrite, FeatherOS::Testing::Root());
+    REQUIRE(third == second + 1);
+    const std::vector<std::string> names = SlaveNames();
+    REQUIRE(names.size() == 3);
+    User::DirectoryEntry entry{};
+    uint64_t cursor = 0;
+    std::vector<std::string> walked;
+    while (Files::ReadDirectoryEntries("/dev/pts", &cursor, &entry, 1, FeatherOS::Testing::Root()) == 1)
+    {
+        walked.emplace_back(entry.name);
+        if (walked.size() == 2)
+        {
+            // By index, closing the first pair here would skip the third.
+            REQUIRE(Files::Close(&fixture.table, fixture.slave) == 0);
+            REQUIRE(Files::Close(&fixture.table, fixture.master) == 0);
+        }
+    }
+    REQUIRE(walked == names);
 }
 
 TEST_CASE("a master write waits while the slave's input queue is full")
@@ -270,11 +317,11 @@ TEST_CASE("closing the master hangs up the slave's terminal and session")
                                                hung_up_session = session;
                                            }});
     Files::Table table{};
-    const uint64_t master = Files::Open(&table, "/dev/ptmx", ReadWrite);
+    const uint64_t master = Files::Open(&table, "/dev/ptmx", ReadWrite, Root());
     PseudoTerminals::Pair* pair = nullptr;
     REQUIRE(Files::FindPseudoTerminal(&table, master, &pair) == 0);
     Terminal* terminal = PseudoTerminals::TerminalOf(pair);
-    const uint64_t tty = Files::Open(&table, "/dev/tty", ReadWrite, terminal);
+    const uint64_t tty = Files::Open(&table, "/dev/tty", ReadWrite, Root(), terminal);
     REQUIRE(tty == 1);
     REQUIRE(terminal->Acquire(5, 5));
     REQUIRE(Files::Close(&table, master) == 0);
@@ -284,12 +331,12 @@ TEST_CASE("closing the master hangs up the slave's terminal and session")
     char buffer[8];
     REQUIRE(terminal->Read(5, buffer, sizeof(buffer)) == 0);
     REQUIRE(terminal->Write("late", 4) == User::SyscallErrorInputOutput);
-    REQUIRE(Files::Open(&table, "/dev/pts/0", ReadWrite) == User::SyscallErrorInputOutput);
+    REQUIRE(Files::Open(&table, "/dev/pts/0", ReadWrite, Root()) == User::SyscallErrorInputOutput);
 
     REQUIRE(Files::Close(&table, tty) == 0);
     REQUIRE_FALSE(PseudoTerminals::InUse(0));
     REQUIRE(SlaveNames().empty());
-    const uint64_t reopened = Files::Open(&table, "/dev/ptmx", ReadWrite);
+    const uint64_t reopened = Files::Open(&table, "/dev/ptmx", ReadWrite, Root());
     REQUIRE(Files::FindPseudoTerminal(&table, reopened, &pair) == 0);
     REQUIRE(PseudoTerminals::Number(pair) == 0);
     REQUIRE_FALSE(terminal->HungUp());
@@ -310,6 +357,23 @@ TEST_CASE("a slave writer waiting for room fails once the master closes")
     REQUIRE(fixture.terminal->Write("more", 4) == User::SyscallErrorInputOutput);
 }
 
+TEST_CASE("DiscardInput wakes a master writer waiting for room")
+{
+    PairFixture fixture;
+    const std::string input(300, 'i');
+    int woken = 0;
+    TestScheduler::on_wait = [&fixture, &woken]
+    {
+        TestScheduler::on_wait = nullptr;
+        const int before = TestScheduler::wake_count;
+        REQUIRE(fixture.terminal->DiscardInput(FeatherOS::Terminals::AnyGroup) == 0);
+        woken = TestScheduler::wake_count - before;
+    };
+    REQUIRE(Files::Write(&fixture.table, fixture.master, input.data(), input.size(), nullptr) ==
+            input.size());
+    REQUIRE(woken == 1);
+}
+
 TEST_CASE("master reads end once every slave descriptor is closed")
 {
     PairFixture fixture;
@@ -322,7 +386,7 @@ TEST_CASE("master reads end once every slave descriptor is closed")
     REQUIRE(Files::Read(&fixture.table, fixture.master, buffer, sizeof(buffer), nullptr) == 0);
 
     // A slave opened again holds the pair open again.
-    fixture.slave = Files::Open(&fixture.table, fixture.SlavePath().c_str(), ReadWrite);
+    fixture.slave = Files::Open(&fixture.table, fixture.SlavePath().c_str(), ReadWrite, Root());
     REQUIRE(fixture.slave == 4);
     REQUIRE(Files::PollEvents(&fixture.table, fixture.master) == User::PollWritable);
     REQUIRE(Files::Read(&fixture.table, fixture.master, buffer, sizeof(buffer),
@@ -333,7 +397,7 @@ TEST_CASE("before its slave first opens, a master read waits")
 {
     TestScheduler::Reset();
     Files::Table table{};
-    const uint64_t master = Files::Open(&table, "/dev/ptmx", ReadWrite);
+    const uint64_t master = Files::Open(&table, "/dev/ptmx", ReadWrite, Root());
     char buffer[8];
     REQUIRE(Files::Read(&table, master, buffer, sizeof(buffer), AlwaysInterrupted) ==
             User::SyscallErrorInterrupted);

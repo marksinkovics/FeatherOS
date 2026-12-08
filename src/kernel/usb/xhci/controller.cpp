@@ -142,6 +142,44 @@ void Controller::WriteOperational(uint32_t reg, uint32_t value)
     hardware_.Write32(operational_ + reg, value);
 }
 
+void Controller::DisableWake()
+{
+    constexpr uint32_t PortWakeBits =
+        PortSc::WakeOnConnect | PortSc::WakeOnDisconnect | PortSc::WakeOnOverCurrent;
+    for (uint32_t port = 1; port <= max_ports_; ++port)
+    {
+        const uint32_t status = ReadPort(port);
+        // All ones: the controller is gone.
+        if (status != UINT32_MAX)
+        {
+            WritePort(port, PortscWriteValue(status, 0) & ~PortWakeBits);
+        }
+    }
+    // The capability list: present when status bit 4 is set, each entry an ID and the next offset.
+    constexpr uint32_t HasCapabilities = 1U << 20;
+    constexpr uint32_t PowerManagementId = 0x01;
+    constexpr uint32_t PmeEnable = 1U << 8;
+    constexpr uint32_t PmeStatus = 1U << 15;
+    if ((hardware_.ReadConfig32(0x04) & HasCapabilities) == 0)
+    {
+        return;
+    }
+    uint32_t offset = hardware_.ReadConfig32(0x34) & 0xFCU;
+    for (uint32_t step = 0; offset != 0 && step < Pci::MaximumCapabilitySteps; ++step)
+    {
+        const uint32_t header = hardware_.ReadConfig32(static_cast<uint16_t>(offset));
+        if ((header & 0xFFU) == PowerManagementId)
+        {
+            const auto control = static_cast<uint16_t>(offset + 4);
+            // PME_Status clears when written 1.
+            hardware_.WriteConfig32(control,
+                                    (hardware_.ReadConfig32(control) & ~PmeEnable) | PmeStatus);
+            return;
+        }
+        offset = (header >> 8) & 0xFCU;
+    }
+}
+
 uint32_t Controller::ReadPort(uint32_t port)
 {
     return ReadOperational(PortRegister(port, Op::PortSc));

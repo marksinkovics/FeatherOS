@@ -7,8 +7,12 @@
 #include "kernel/boot_options.h"
 #include "kernel/input/input.h"
 #include "kernel/input/keyboard.h"
+#include "kernel/input/pointer.h"
 #include "kernel/klogger.h"
 #include "kernel/string/format.h"
+#include "kernel/time/timer.h"
+#include "synaptics.h"
+#include "user/syscall_abi.h"
 
 namespace FeatherOS::Arch::X86_64
 {
@@ -25,6 +29,14 @@ Input::Keyboard keyboard;
 bool extended_scan_code = false;
 // Pause sends E1 1D 45 E1 9D C5, which no key code stands for.
 uint32_t pause_bytes_left = 0;
+I8042::MouseDecoder mouse;
+Synaptics::Touchpad touchpad;
+// Set before IRQ 12 is unmasked.
+bool touchpad_absolute = false;
+uint8_t mouse_buttons = 0;
+bool has_mouse = false;
+// Read by the tick, which runs while the controller is still being set up.
+bool controller_ready = false;
 
 uint8_t ReadPort(uint16_t port)
 {
@@ -69,6 +81,10 @@ uint16_t ExtendedKeyCode(uint8_t scan_code)
         return Input::KeyCode::Insert;
     case 0x53:
         return Input::KeyCode::Delete;
+    case 0x5B:
+        return Input::KeyCode::LeftMeta;
+    case 0x5C:
+        return Input::KeyCode::RightMeta;
     default:
         return 0;
     }
@@ -145,12 +161,124 @@ void LogSetup(const I8042::Setup& setup)
     }
 }
 
-void OnKeyboardInterrupt()
+void AddEvent(User::InputEvent* events, size_t* count, uint16_t type, uint16_t code, int32_t value)
 {
-    if ((ReadPort(KeyboardStatusPort) & 0x01U) != 0)
+    events[*count] = {};
+    events[*count].type = type;
+    events[*count].code = code;
+    events[*count].value = value;
+    ++*count;
+}
+
+void SubmitPointer(uint8_t buttons, int32_t dx, int32_t dy, int32_t wheel, int32_t pan)
+{
+    // Three buttons, four axes and the sync report.
+    User::InputEvent events[8];
+    size_t count = 0;
+    for (uint32_t button = 0; button < 3; ++button)
     {
-        const uint8_t scan_code = ReadPort(KeyboardDataPort);
-        OnKeyboardScanCode(scan_code);
+        if (((buttons ^ mouse_buttons) >> button & 1U) != 0)
+        {
+            AddEvent(events, &count, User::InputEventKey,
+                     static_cast<uint16_t>(User::InputButtonLeft + button),
+                     static_cast<int32_t>(buttons >> button & 1U));
+        }
+    }
+    mouse_buttons = buttons;
+    const uint16_t codes[4] = {User::InputRelativeX, User::InputRelativeY, User::InputRelativeWheel,
+                               User::InputRelativeHorizontalWheel};
+    const int32_t values[4] = {dx, dy, wheel, pan};
+    for (uint32_t axis = 0; axis < 4; ++axis)
+    {
+        if (values[axis] != 0)
+        {
+            AddEvent(events, &count, User::InputEventRelative, codes[axis], values[axis]);
+        }
+    }
+    if (count != 0)
+    {
+        AddEvent(events, &count, User::InputEventSync, User::InputSyncReport, 0);
+        Input::Pointer::Submit(events, count);
+    }
+}
+
+uint32_t Milliseconds()
+{
+    return static_cast<uint32_t>(Time::TickCount() * 1000 / Time::TicksPerSecond());
+}
+
+void SubmitTouchpad(const Synaptics::Output& output)
+{
+    if (output.release_first)
+    {
+        SubmitPointer(static_cast<uint8_t>(output.buttons & ~Synaptics::LeftButton), 0, 0, 0, 0);
+    }
+    SubmitPointer(output.buttons, output.dx, output.dy, output.wheel, output.pan);
+    if (output.click != 0)
+    {
+        SubmitPointer(static_cast<uint8_t>(output.buttons | output.click), 0, 0, 0, 0);
+        SubmitPointer(output.buttons, 0, 0, 0, 0);
+    }
+}
+
+void OnMouseByte(uint8_t byte)
+{
+    if (!touchpad_absolute)
+    {
+        I8042::MouseMotion motion;
+        if (mouse.Feed(byte, &motion))
+        {
+            SubmitPointer(motion.buttons, motion.dx, motion.dy, 0, 0);
+        }
+        return;
+    }
+    Synaptics::Output output;
+    if (touchpad.Feed(byte, Milliseconds(), &output))
+    {
+        SubmitTouchpad(output);
+    }
+}
+
+void LogTouchpad(const Synaptics::Queries& queries)
+{
+    if (queries.identity[1] != 0x47)
+    {
+        return;
+    }
+    const Synaptics::Config config = Synaptics::MakeConfig(queries);
+    char message[160];
+    if (String::FormatTo(message, sizeof(message),
+                         "Mouse: Synaptics {}.{} {}, x {}-{} y {}-{}, {}x{} units/mm, clickpad {}, "
+                         "extended buttons {}",
+                         queries.identity[2] & 0x0F, queries.identity[0],
+                         queries.absolute ? "absolute mode" : "relative mode", config.x_min,
+                         config.x_max, config.y_min, config.y_max, config.x_resolution,
+                         config.y_resolution, config.clickpad ? 1 : 0, config.extended_buttons))
+    {
+        logger.Info(message);
+    }
+}
+
+// Both ports share one output buffer: a byte left in it stops the other device, and a lost edge
+// interrupt is never raised again while it is full. Only CPU 0 calls this, with interrupts off.
+void DrainController()
+{
+    for (uint32_t count = 0; count < I8042::FlushLimit; ++count)
+    {
+        const uint8_t status = ReadPort(KeyboardStatusPort);
+        if ((status & I8042::StatusOutputFull) == 0)
+        {
+            return;
+        }
+        const uint8_t byte = ReadPort(KeyboardDataPort);
+        if ((status & I8042::StatusAuxiliaryData) != 0)
+        {
+            OnMouseByte(byte);
+        }
+        else
+        {
+            OnKeyboardScanCode(byte);
+        }
     }
 }
 
@@ -158,6 +286,7 @@ void OnKeyboardInterrupt()
 
 bool InitializeKeyboard()
 {
+    BootStep("Boot: i8042 keyboard");
     LogFadtFlag();
     HardwarePorts ports;
     const I8042::Setup setup = I8042::Configure(ports);
@@ -177,12 +306,56 @@ bool InitializeKeyboard()
         logger.Warning("Keyboard: i8042 did not answer");
         return false;
     }
-    RegisterInterruptHandler(1, OnKeyboardInterrupt);
+    RegisterInterruptHandler(1, DrainController);
+    RegisterInterruptHandler(12, DrainController);
     WritePort(KeyboardCommandPort, EnableFirstPortCommand);
+    BootStep("Boot: touchpad");
+    Synaptics::Queries queries;
+    const bool allow_absolute = BootOptions::SelectedPs2() != BootOptions::Ps2Mode::Relative;
+    const I8042::Mouse found = I8042::EnableMouse(ports, allow_absolute ? &queries : nullptr);
+    has_mouse = found != I8042::Mouse::None;
+    logger.Info(found == I8042::Mouse::None    ? "Mouse: no PS/2 mouse"
+                : found == I8042::Mouse::Plain ? "Mouse: PS/2 on the i8042's second port"
+                                               : "Mouse: Synaptics touchpad with pass-through");
+    LogTouchpad(queries);
+    if (queries.absolute)
+    {
+        touchpad.Reset(Synaptics::MakeConfig(queries));
+        touchpad_absolute = true;
+    }
     uint32_t flushed;
     (void)I8042::Flush(ports, &flushed);
+    __atomic_store_n(&controller_ready, true, __ATOMIC_RELEASE);
     UnmaskIrq(1);
+    if (has_mouse)
+    {
+        UnmaskIrq(12);
+    }
     return true;
+}
+
+void QuiesceKeyboard()
+{
+    if (!__atomic_load_n(&controller_ready, __ATOMIC_ACQUIRE))
+    {
+        return;
+    }
+    __atomic_store_n(&controller_ready, false, __ATOMIC_RELEASE);
+    HardwarePorts ports;
+    I8042::Quiesce(ports, has_mouse);
+}
+
+void PollKeyboard()
+{
+    if (__atomic_load_n(&controller_ready, __ATOMIC_ACQUIRE))
+    {
+        DrainController();
+        Synaptics::Output output;
+        if (touchpad_absolute && touchpad.Tick(Milliseconds(), &output))
+        {
+            SubmitTouchpad(output);
+        }
+    }
 }
 
 } // namespace FeatherOS::Arch::X86_64
@@ -199,6 +372,11 @@ bool Initialize(const void* platform_data, uint64_t hhdm_offset)
         return false;
     }
     return X86_64::InitializeKeyboard();
+}
+
+void Poll()
+{
+    X86_64::PollKeyboard();
 }
 
 } // namespace FeatherOS::Arch::Keyboard

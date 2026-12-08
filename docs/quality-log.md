@@ -134,3 +134,101 @@ One row per committed step (used by the global `autopilot` skill since 2026-11-2
 | 1a3c924 | Review E2 ELF segments outside the thread stack regions (R6-02) | - | sonnet (high) | 0 | 2/2 | | 1.2M wtok: agents sonnet 918.1k; coord opus 237.2k |
 | 79f71f4 | Review E3 counted st_ino and zeroed entry registers (R6-03, R6-04) | - | sonnet (high) | 0 | 4/6 | | 1.5M wtok: agents sonnet 1.4M; coord opus 185.7k |
 | 909f970 | Review E4 TCP sends without waiting for neighbor resolution (R6-05) | - | sonnet (high) | 0 | 2/2 | | 1.5M wtok: agents sonnet 803.8k; coord opus 701.8k |
+| A1 | M37 A1 tokens.json, tokens.py, check.py, generated UI tokens, CTest gui.tokens | - | sonnet (high) | 0 | - | | 1.1M wtok: agents sonnet 1.1M; coord opus 11.3k |
+| B1 | M37 B1 Graphics::Region, banded canonical form | - | sonnet (high) | 0 | 1/1 (I7 by T3) | GCC Release -Werror false positive in region.cpp (fixed in D1) | 362.3k wtok: agents sonnet 333.0k; coord opus 29.3k |
+| B2 | M37 B2 pixel formats, blend rules, Mask, Canvas with clip stack | - | sonnet (high) | 0 | 2/2 (I2 by T4, I4 by T5) | | 1.1M wtok: agents sonnet 1.0M; coord opus 48.0k |
+| B3 | M37 B3 rounded rectangles, strokes, pills, lines, corner masks | - | sonnet (high) | 0 | 1/1 (mirror by T7) | | 916.3k wtok: agents sonnet 901.0k; coord opus 15.3k |
+| B4 | M37 B4 outlines file, loader, integer renderer, LRU cache | M37.md 1.5 | sonnet (high) | 1 | 4/4 (I8 by T8, winding and stroke width by T9, I9 by T10) | | 3.0M wtok: agents sonnet 2.9M; coord opus 131.8k |
+| B5 | M37 B5 shadows, 9-slice, scaled surfaces, canvas text with ellipsis | - | sonnet (high) | 0 | 1/1 (I2 by T13) | | 1.3M wtok: agents sonnet 1.3M; coord opus 36.2k |
+| C1 | M37 C1 art sources, outlines.py, fvol.py, outlines.fvo, DrawGlyph | - | sonnet (high) | 0 | 1/1 (I11/I12 by T14) | | 1.8M wtok: agents sonnet 1.7M; coord opus 89.2k |
+| C2 | M37 C2 app tiles: full, small, plain, high contrast | - | sonnet (high) | 0 | 1/1 (fold by T16) | | 887.8k wtok: agents sonnet 817.2k; coord opus 70.5k |
+| C3 | M37 C3 pointers, SVG subset, DrawPointer, guirender pointer, gui.pointers | - | sonnet (high) | 0 | 1/1 (hotspot by T17) | | 1.3M wtok: agents sonnet 1.2M; coord opus 23.8k |
+| C4 | M37 C4 wallpaper and shadows by role | - | sonnet (high) | 0 | 1/1 (cover by T19) | | 899.2k wtok: agents sonnet 876.3k; coord opus 22.9k |
+| D1 | M37 D1 DrawCard, uicard, guirender card, PIXELS_TEST | - | sonnet (high) | 0 | 1/1 (accent by T20) | | 3.2M wtok: agents sonnet 3.1M; coord opus 155.5k |
+| D2 | M37 D2 docs, roadmap summary, final matrix | - | sonnet | 0 | - | | 863.6k wtok: agents <synthetic> 0, haiku 102.1k, sonnet 197.0k; coord <synthetic> 0, opus 564.6k |
+| A1 | M35 A1 back buffer and console grid sized from the bootloader | M35.md | sonnet (high) | 0 | 1/1 (I1 by T1) | | 1.8M wtok: agents sonnet 1.7M; coord opus 152.0k |
+| A2 | M35 A2 SCREEN=WxH, harness --screen, SCREEN_SIZE_TEST, cases 100-101 | - | sonnet (high) | 1 | - | | 2.8M wtok: agents opus 146.6k, sonnet 2.0M; coord opus 714.7k |
+| B1 | M35 B1 Super modifier, Meta key codes, PS/2 E0 5B/5C | - | sonnet (high) | 0 | - | | 1.2M wtok: agents <synthetic> 0, sonnet 843.0k; coord <synthetic> 0, opus 336.4k |
+| b359bc9 | M35 B2 FB_ACQUIRE raw-keys and keep-screen flags | - | sonnet (high) | 0 | 2/2 (I4 by T16, I7 by T17) | | counted in B1's row (same worker) |
+| B3 | M35 B3 absolute pointers, EV_ABS, USB_TABLET_TEST | - | sonnet (high) | 0 | 1/1 (I8 by T7) | | 1.4M wtok: agents sonnet 1.2M; coord opus 189.1k |
+| C1 | M35 C1 fine monotonic clock, syscall 75, libc sleeps to their deadline | M35.md | sonnet (high) | 1 | 2/2 (I10 by T9, I11 by T10) | | 2.5M wtok: agents sonnet 2.3M; coord opus 211.2k |
+| C2 | M35 C2 fbbench, present cost before C3 | - | sonnet | 0 | - | | 552.8k wtok: agents sonnet 432.5k; coord opus 120.3k |
+| C3 | M35 C3/C3b span-only present, direct XRGB8888 copy | - | sonnet (high) | 0 | 1/1 (I12 by T11) | | 2.0M wtok: agents sonnet 1.6M; coord opus 406.5k |
+| D1 | M35 D1 docs, roadmap summary, Complete-when check | - | sonnet | 0 | - | | 383.9k wtok: agents sonnet 159.6k; coord opus 224.3k |
+| m39-A1 | M39 A1 wire library | M39.md | sonnet (high) | 0 | 1/1 (T1) | | 762.8k wtok: agents sonnet 762.8k |
+| m39-B1 | M39 B1 scene, `Surface::View` | M39.md | sonnet (high) | 0 | 8/8 (T3, T4) | | 1.2M wtok: agents sonnet 1.2M; coord - |
+| m39-B2a | M39 B2a seat, cursor, frame clock, region present | M39.md | sonnet (high) | 0 | 2/2 (T5, T6) | | 2.7M wtok: agents sonnet 2.7M; coord - |
+| m39-B2b | M39 B2b compositor program without clients | M39.md | sonnet (high) | 0 | 2/2 (sabotage, T10 and `[stage]`) | | 4.7M wtok: agents sonnet 4.7M; coord - |
+| m35d-D1 | M35 D1 ramfb spike | M35-D.md | sonnet (high) | 0 | - | | 850.0k wtok: agents sonnet 850.0k; coord - |
+| m35d-D2a | M35 D2a fw_cfg, ramfb, lookup, `screen=` | M35-D.md | sonnet (high) | 1 | 7/7 (T1-T5) | | 2.3M wtok: agents sonnet 2.3M; coord - |
+| m35d-D2b | M35 D2b screen, backend, boot | M35-D.md | sonnet (high) | 1 | 4/4 (T6) | | 2.6M wtok: agents sonnet 2.6M; coord - |
+| m35d-D2c | M35 D2c harness, cases, numbers, docs | M35-D.md | sonnet | 0 | 1/1 (T8) | | 652.3k wtok: agents haiku 190.1k, sonnet 462.2k; coord - |
+| m36-A1 | M36 A1 region list, mapping window, `/proc/<pid>/maps` | M36.md | sonnet (high) | 0 | 1/1 (T1) | | 2.0M wtok: agents sonnet 2.0M; coord - |
+| m36-A2 | M36 A2 anonymous `mmap` and `munmap` | M36.md | sonnet (high) | 1 | 2/2 (T3, T4, T5) | | 6.7M wtok: agents sonnet 6.7M; coord - |
+| m36-B1 | M36 B1 memory objects | M36.md | sonnet (high) | 1 | 4/4 (T6, T7) | | 4.4M wtok: agents sonnet 4.4M; coord - |
+| m36-B2 | M36 B2 shared mappings, exit order, `shmtest` | M36.md | sonnet (high) | 0 | 4/4 (T8, T9, T18) | | 4.5M wtok: agents sonnet 4.5M; coord - |
+| m36-C1 | M36 C1 local stream sockets, `socketpair`, `unixtest` | M36.md | sonnet (high) | 0 | 8/9 (T10-T12; I9 by smoke) | | 6.6M wtok: agents sonnet 6.6M; coord - |
+| m36-C2 | M36 C2 descriptor passing | M36.md | sonnet (high) | 1 | 4/4 (T13-T15) | | 9.6M wtok: agents sonnet 9.6M; coord - |
+| m36-C3 | M36 C3 matrix cases, docs | M36.md | sonnet | 0 | - | | 435.6k wtok: agents sonnet 435.6k; coord - |
+| m41-A1a | M41 A1a widget tree, layout, painting | M41.md | sonnet (high) | 0 | 4/4 (T2, ownership, rectangles) | | 2.7M wtok: agents sonnet 2.7M; coord - |
+| m41-A1b | M41 A1b events, focus, timers, animation | M41.md | sonnet (high) | 1 | 7/7 (T4-T6) | | 4.7M wtok: agents sonnet 4.7M; coord - |
+| m41-A2a | M41 A2a keymap, fonts, text buffer | M41.md | sonnet (high) | 0 | 5/5 (T7-T9) | | 1.9M wtok: agents sonnet 1.9M; coord - |
+| m41-A2b | M41 A2b label, text field, clipboard, sheet helper | M41.md | sonnet (high) | 0 | 5/5 (T10) | | 2.9M wtok: agents sonnet 2.9M; coord - |
+| m41-A3a | M41 A3a button, badge, views, fade | M41.md | sonnet | 0 | 3/3 (T11) | | 2.7M wtok: agents sonnet 2.7M; coord - |
+| m41-A3b | M41 A3b checks, radios, switch, segments, slider, progress | M41.md | sonnet | 0 | 3/3 (T12) | | 3.4M wtok: agents sonnet 3.4M; coord - |
+| m41-A4a | M41 A4a scroll view, tabs, list | M41.md | sonnet (high) | 0 | 3/3 (T13) | | 6.2M wtok: agents <synthetic> 0, sonnet 6.2M; coord - |
+| m41-A3c | M41 A3c high-contrast states | M41.md | sonnet | 0 | 2/2 | | 937.4k wtok: agents sonnet 937.4k; coord - |
+| m41-T21 | M37 T21 the card at 1920x1080 | M37.md | sonnet | 0 | - | | 175.3k wtok: agents sonnet 175.3k; coord - |
+| m41-A4b | M41 A4b table, icon grid, text area | M41.md | sonnet (high) | 1 | 6/6 | | 13.3M wtok: agents sonnet 13.3M; coord - |
+| m39-B3a | M39 B3a the window server | M39.md | sonnet (high) | 1 | 10/10 (T7-T9) | | 7.5M wtok: agents <synthetic> 0, sonnet 7.5M; coord - |
+| m39-K1 | K1 shutdown and stack-slot races | - | sonnet (high) | 1 | 3/3 | | 3.9M wtok: agents sonnet 3.9M; coord - |
+| m39-B3b | M39 B3b sockets, client windows | M39.md | sonnet (high) | 1 | 3/3 | | 8.5M wtok: agents sonnet 8.5M; coord - |
+| m39-C1 | M39 C1 the client library | M39.md | sonnet (high) | 1 | 4/4 | | 8.4M wtok: agents sonnet 8.4M; coord - |
+| m39-C2 | M39 C2 hostile clients | M39.md | sonnet (high) | 1 | 7/7 (T8, T14) | | 14.1M wtok: agents sonnet 14.1M; coord - |
+| m41b-A5a | M41 A5a popup surfaces | M41.md | sonnet (high) | 1 | 3/3 | | 8.9M wtok: agents sonnet 8.9M; coord - |
+| m41b-A5b | M41 A5b client popups, acknowledge | M41.md | sonnet (high) | 1 | 7/7 (T16, T26) | | 4.5M wtok: agents sonnet 4.5M; coord - |
+| text-X1a | X1a the text library | ui-text-accessibility.md | sonnet (high) | 0 | 6/6 | | 5.1M wtok: agents sonnet 5.1M; coord - |
+| text-X1b | X1b controls on the text library | ui-text-accessibility.md | sonnet (high) | 0 | 2/2 | | 5.6M wtok: agents sonnet 5.6M; coord - |
+| text-Y1 | Y1a and Y1b semantic tree | ui-text-accessibility.md | sonnet (high) | 0 | 3/3 | | 5.9M wtok: agents sonnet 5.9M; coord - |
+| m41b-A5c | M41 A5c WindowHost, Application, elements | M41.md | sonnet (high) | 0 | 2/2 (T17) | | 6.1M wtok: agents sonnet 6.1M; coord - |
+| m41b-A5d | M41 A5d menus and tooltips | M41.md | sonnet (high) | 1 | 11/13 | | 7.9M wtok: agents sonnet 7.9M; coord - |
+| m41b-A5e | M41 A5e dialogs, alerts, toasts | M41.md | sonnet (high) | 0 | 1/1 (T19) | | 3.9M wtok: agents sonnet 3.9M; coord - |
+| m41b-A6a | M41 A6a the gallery | M41.md | sonnet (high) | 0 | 6/6 | | 7.7M wtok: agents sonnet 7.7M; coord - |
+| m41b-A6b | M41 A6b measurements, docs, review page | M41.md | sonnet | 0 | - | `SHELL` expectation stale after the help was rewrapped, found by the final matrix | 983.8k wtok: agents sonnet 983.8k; coord - |
+| m38-A1a | M38 A1a boot animation generator | M38.md | sonnet (high) | 0 | 2/2 | | 843.0k wtok: agents sonnet 843.0k; coord - |
+| m38-A1b | M38 A1b boot frame file and parser | M38.md | sonnet (high) | 1 | 4/4 | | 3.5M wtok: agents sonnet 3.5M; coord - |
+| m38-A3a | M38 A3a boot painter and player | M38.md | sonnet (high) | 0 | 4/4 | | 2.7M wtok: agents sonnet 2.7M; coord - |
+| m38-A2 | M38 A2 boot check in a browser | M38.md | sonnet | 0 | 1/1 | | 664.8k wtok: agents sonnet 664.8k; coord - |
+| m38-A3b | M38 A3b kernel splash player | M38.md | sonnet (high) | 0 | 4/4 (2 by experiment) | | 6.5M wtok: agents sonnet 6.5M; coord - |
+| m38-A3c | M38 A3c splash tests and harness | M38.md | sonnet (high) | 1 | 4/4 (T7, T8, T13) | | 3.0M wtok: agents sonnet 3.0M; coord - |
+| m38-A3d | M38 A3d panic, Esc, switches | M38.md | sonnet (high) | 1 | 10/10 | | 8.5M wtok: agents sonnet 8.5M; coord - |
+| m38-A4a | M38 A4a handover to a screen owner | M38.md | sonnet (high) | 1 | 5/6 | | 6.0M wtok: agents sonnet 6.0M; coord - |
+| m38-A4b | M38 A4b measurements and docs | M38.md | sonnet | 0 | - | | 1.2M wtok: agents sonnet 1.2M; coord - |
+| m38-A4c | M38 A4c splash painter -O2 in Debug | M38.md | sonnet | 0 | - | | 783.4k wtok: agents sonnet 783.4k; coord - |
+| m39-K2a | M39 K2a compositor rounding, sleeptest | M39-K2.md | sonnet (high) | 0 | 1/1 (T1) | | 1.7M wtok: agents sonnet 1.7M; coord - |
+| m39-K4 | M39 K4 virtio-blk stall | M39.md | sonnet (high) | 0 | 2/2 | | 1.4M wtok: agents sonnet 1.4M; coord - |
+| m39-K3 | M39 K3 frame gap from the start | M39-K2.md | sonnet (high) | 0 | 2/2 | | 1.1M wtok: agents sonnet 1.1M; coord - |
+| m40-A1a | M40 A1a scene layers and shapes | M40.md | sonnet (high) | 0 | 3/3 | | 3.0M wtok: agents sonnet 3.0M; coord - |
+| m40-A1b | M40 A1b and A1c window policy and decorations | M40.md | sonnet (high) | 0 | 5/5 | | 5.3M wtok: agents sonnet 5.3M; coord - |
+| m40-A1d | M40 A1d decorated windows, the desk | M40.md | sonnet (high) | 1 | 10/10 | | 23.3M wtok: agents sonnet 23.3M; coord - |
+| m40-A1e | M40 A1e window menu and Force Quit | M40.md | sonnet (high) | 1 | 21/22 | | 22.8M wtok: agents sonnet 22.8M; coord - |
+| m40-merge | M40 merge of feat/gui, smoke cases adapted | M40.md | sonnet (high) | 0 | - | | 3.6M wtok: agents sonnet 3.6M; coord - |
+| m40-A1f | M40 A1f drag cost, -O2 painting, memcpy | M40.md | sonnet (high) | 1 | 5/5 | | 3.2M wtok: agents sonnet 3.2M; coord - |
+| m40-A2a | M40 A2a title-bar drag | M40.md | sonnet (high) | 0 | 9/9 | | 2.6M wtok: agents sonnet 2.6M; coord - |
+| m40-A2b | M40 A2b resize by handles, configure states | M40.md | sonnet (high) | 1 | 7/7 | client pointer shapes never shown (owner, fixed with A7a) | 19.5M wtok: agents sonnet 19.5M; coord - |
+| m40-A3 | M40 A3 snapping | M40.md | sonnet (high) | 0 | 7/7 | | 4.7M wtok: agents sonnet 4.7M; coord - |
+| m40-A4a | M40 A4a animation engine, fades, holds | M40.md | sonnet (high) | 0 | 2/2 | | 3.4M wtok: agents sonnet 3.4M; coord - |
+| m40-A4b | M40 A4b transitions (tokens in A4a's row) | M40.md | sonnet (high) | 0 | - | | 4.4M wtok: agents sonnet 4.4M (A4a and A4b together 7.8M); coord - |
+| m40-A5 | M40 A5 workspaces | M40.md | sonnet (high) | 0 | 4/6 | | 3.1M wtok: agents sonnet 3.1M; coord - |
+| m40-A6a | M40 A6a thumbnails | M40.md | sonnet (high) | 1 | 8/8 | | 5.1M wtok: agents sonnet 5.1M; coord - |
+| m40-A6b | M40 A6b the switcher | M40.md | sonnet (high) | 0 | 3/3 | | 8.0M wtok: agents sonnet 8.0M; coord - |
+| m40-A7a | M40 A7a overview view, client pointer shapes | M40.md | sonnet (high) | 0 | 4/4 | | 9.1M wtok: agents sonnet 9.1M; coord - |
+| m40-A7b | M40 A7b overview pointer and keyboard | M40.md | sonnet (high) | 1 | 3/3 | | 8.2M wtok: agents sonnet 8.2M; coord - |
+| m40-A7c-1 | M40 A7c-1 robustness part, per-activity stats | M40.md | sonnet (high) | 0 | 4/4 | | 8.9M wtok: agents sonnet 8.9M; coord - |
+| m40-A7c-3 | M40 A7c-3 faster fades and overview | M40.md | sonnet (high) | 0 | 3/3 | | 2.3M wtok: agents sonnet 2.3M; coord - |
+| m40-A7c-2 | M40 A7c-2 measurements, docs, final matrix, held-pump fix | M40.md | sonnet | 0 | - | robust held check raced the pump (fixed 1679088) | 2.8M wtok: agents sonnet 2.8M; coord - |
+| text-X3a | text X3a shaping with pair kerning | text.md | sonnet (high) | 0 | |  | 1.7M wtok: agents sonnet 1.7M; coord - |
+| text-X3b | text X3b combining marks and tabular forms | text.md | sonnet (high) | 0 | |  | 721.1k wtok: agents sonnet 721.1k; coord - |
+| text-X3c | text X3c wrap/cut and picture-dump hook | text.md | sonnet (high) | 0 | |  | 1.2M wtok: agents sonnet 1.2M; coord - |
+| text-X3d | text X3d repin tool | text.md | sonnet (high) | 0 | |  | 1.5M wtok: agents sonnet 1.5M; coord - |
+| text-X3e | text X3e kerning matrices and the one re-pin | text.md | sonnet (high) | 0 | | stale gfxcheck smoke pin (fixed 7a4e116) | 1.2M wtok: agents sonnet 1.2M; coord - |

@@ -1,9 +1,14 @@
 #include "syscall.h"
 
+#include "kernel/security/rights.h"
+
 namespace FeatherOS::Syscall
 {
 
-Result Dispatch(const Request& request, const Handlers& handlers, void* context)
+namespace
+{
+
+Result Route(const Request& request, const Handlers& handlers, void* context)
 {
     const uint64_t* arguments = request.arguments;
     if (request.number == static_cast<uint64_t>(Number::Exit))
@@ -23,10 +28,10 @@ Result Dispatch(const Request& request, const Handlers& handlers, void* context)
     {
         const uint64_t character = arguments[0];
         const bool valid = (character >= 0x20 && character <= 0x7E) || character == '\n';
-        if (valid && handlers.write_character != nullptr &&
-            handlers.write_character(context, static_cast<char>(character)))
+        if (valid && handlers.write_character != nullptr)
         {
-            return {Action::Return, 0};
+            return {Action::Return,
+                    handlers.write_character(context, static_cast<char>(character))};
         }
         return {Action::Invalid, UINT64_MAX};
     }
@@ -69,7 +74,7 @@ Result Dispatch(const Request& request, const Handlers& handlers, void* context)
     }
     if (request.number == static_cast<uint64_t>(Number::Open) && handlers.open != nullptr)
     {
-        return {Action::Return, handlers.open(context, arguments[0], arguments[1])};
+        return {Action::Return, handlers.open(context, arguments[0], arguments[1], arguments[2])};
     }
     if (request.number == static_cast<uint64_t>(Number::Read) && handlers.read != nullptr)
     {
@@ -97,10 +102,16 @@ Result Dispatch(const Request& request, const Handlers& handlers, void* context)
         return {Action::Return,
                 handlers.read_directory(context, arguments[0], arguments[1], arguments[2])};
     }
+    if (request.number == static_cast<uint64_t>(Number::ReadDirectoryEntries) &&
+        handlers.read_directory_entries != nullptr)
+    {
+        return {Action::Return,
+                handlers.read_directory_entries(context, arguments[0], arguments[1])};
+    }
     if (request.number == static_cast<uint64_t>(Number::MakeDirectory) &&
         handlers.make_directory != nullptr)
     {
-        return {Action::Return, handlers.make_directory(context, arguments[0])};
+        return {Action::Return, handlers.make_directory(context, arguments[0], arguments[1])};
     }
     if (request.number == static_cast<uint64_t>(Number::RemoveDirectory) &&
         handlers.remove_directory != nullptr)
@@ -373,7 +384,115 @@ Result Dispatch(const Request& request, const Handlers& handlers, void* context)
     {
         return {Action::Return, handlers.eject(context, arguments[0])};
     }
+    if (request.number == static_cast<uint64_t>(Number::ReadMonotonic) &&
+        handlers.read_monotonic != nullptr)
+    {
+        return {Action::Return, handlers.read_monotonic(context)};
+    }
+    if (request.number == static_cast<uint64_t>(Number::MemoryMap) &&
+        handlers.memory_map != nullptr)
+    {
+        return {Action::Return, handlers.memory_map(context, arguments[0])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::MemoryUnmap) &&
+        handlers.memory_unmap != nullptr)
+    {
+        return {Action::Return, handlers.memory_unmap(context, arguments[0], arguments[1])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::MemoryObjectCreate) &&
+        handlers.memory_object_create != nullptr)
+    {
+        return {Action::Return, handlers.memory_object_create(context, arguments[0])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::Truncate) && handlers.truncate != nullptr)
+    {
+        return {Action::Return, handlers.truncate(context, arguments[0], arguments[1])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::SocketPair) &&
+        handlers.socket_pair != nullptr)
+    {
+        return {Action::Return,
+                handlers.socket_pair(context, arguments[0], arguments[1], arguments[2])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::SendMessage) &&
+        handlers.send_message != nullptr)
+    {
+        return {Action::Return,
+                handlers.send_message(context, arguments[0], arguments[1], arguments[2])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::ReceiveMessage) &&
+        handlers.receive_message != nullptr)
+    {
+        return {Action::Return,
+                handlers.receive_message(context, arguments[0], arguments[1], arguments[2])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::Credentials) &&
+        handlers.credentials != nullptr)
+    {
+        return {Action::Return, handlers.credentials(context, arguments[0])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::Restrict) &&
+        handlers.restrict_rights != nullptr)
+    {
+        return {Action::Return, handlers.restrict_rights(context, arguments[0])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::SetUserIds) &&
+        handlers.set_user_ids != nullptr)
+    {
+        return {Action::Return,
+                handlers.set_user_ids(context, arguments[0], arguments[1], arguments[2])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::SetGroupIds) &&
+        handlers.set_group_ids != nullptr)
+    {
+        return {Action::Return,
+                handlers.set_group_ids(context, arguments[0], arguments[1], arguments[2])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::SpawnWith) &&
+        handlers.spawn_with != nullptr)
+    {
+        return {Action::Return,
+                handlers.spawn_with(context, arguments[0], arguments[1], arguments[2])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::ChangeMode) &&
+        handlers.change_mode != nullptr)
+    {
+        return {Action::Return,
+                handlers.change_mode(context, arguments[0], arguments[1], arguments[2])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::ChangeOwner) &&
+        handlers.change_owner != nullptr)
+    {
+        return {Action::Return,
+                handlers.change_owner(context, arguments[0], arguments[1], arguments[2])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::SetFileMask) &&
+        handlers.set_file_mask != nullptr)
+    {
+        return {Action::Return, handlers.set_file_mask(context, arguments[0])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::Access) && handlers.access != nullptr)
+    {
+        return {Action::Return, handlers.access(context, arguments[0], arguments[1])};
+    }
     return {Action::Invalid, UINT64_MAX};
+}
+
+} // namespace
+
+Result Dispatch(const Request& request, const Handlers& handlers, void* context)
+{
+    // The table decides which numbers are gated, handler or no handler: a new gated entry is
+    // refused here without anyone editing this function.
+    if (Security::DecisionOf(request.number) == Security::Decision::Gated)
+    {
+        const uint64_t rights = handlers.rights != nullptr ? handlers.rights(context) : 0;
+        if (!Security::MayCallWith(rights, request.number))
+        {
+            return {Action::Return, User::SyscallErrorNotPermitted};
+        }
+    }
+    return Route(request, handlers, context);
 }
 
 } // namespace FeatherOS::Syscall

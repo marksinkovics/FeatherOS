@@ -99,6 +99,10 @@ Status MemoryDevice::Write(std::uint64_t first_sector, std::span<const std::uint
 
 Status MemoryDevice::Flush()
 {
+    if (flush_count >= flush_limit)
+    {
+        return std::unexpected(Error::Io);
+    }
     ++flush_count;
     Digest(0, {});
     flush_writes.push_back(write_count);
@@ -138,6 +142,11 @@ void MemoryDevice::RestoreReads()
 void MemoryDevice::FailWritesAfter(std::uint64_t count)
 {
     write_limit = count;
+}
+
+void MemoryDevice::FailFlushesAfter(std::uint64_t count)
+{
+    flush_limit = count;
 }
 
 void MemoryDevice::TrackUnflushed()

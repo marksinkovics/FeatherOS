@@ -18,6 +18,8 @@
 namespace FeatherOS::Graphics
 {
 
+class Region;
+
 enum class Status : int32_t
 {
     Ok = 0,
@@ -74,6 +76,8 @@ public:
     ~Display();
 
     Status Open();
+    // acquire_flags are the FB_ACQUIRE_* flags of a first open; an open display keeps its own.
+    Status Open(uint32_t acquire_flags);
     void Close();
     bool IsOpen() const;
 
@@ -87,14 +91,20 @@ public:
     void Invalidate(int32_t x, int32_t y, int32_t width, int32_t height);
     void InvalidateAll();
     Status Present();
+    // One FB_PRESENT per rectangle, clipped to the screen; the bounding box instead when there are
+    // more than MaxPresentRectangles. Independent of Invalidate. Stops at the first failure and
+    // returns it; a console that is not shown presents without error and without effect.
+    Status Present(const Region& region);
 
     Status WaitEvent(int32_t timeout_ms, Event* event);
     Status DroppedEvents(uint32_t* count);
 
 private:
     static constexpr uint32_t EventBatch = 16;
+    static constexpr size_t MaxPresentRectangles = 16;
 
     Status Fail(Status status);
+    Status PresentRectangle(const Rectangle& area);
 
     const System* m_system;
     int m_descriptor;

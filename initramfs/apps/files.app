@@ -1,0 +1,12 @@
+name=Files
+short=Files
+description=Browse folders and open text files
+icon=folder
+color=#d9a441
+command=/system/files
+category=Accessories
+keywords=folders browse trash documents
+flags=
+role=
+rights=all
+view=

@@ -1,5 +1,7 @@
 #include "virtual_memory.h"
 
+#include "kernel/arch/cpu_features.h"
+
 #if defined(ARCH_x86_64)
 #include "kernel/arch/x86_64/virtual_memory.h"
 #elif defined(ARCH_aarch64)
@@ -24,9 +26,12 @@ bool MapPage(uint64_t virtual_address, uint64_t physical_address, PageFlags flag
 {
     const uint8_t supported_flags =
         static_cast<uint8_t>(PageFlags::Read) | static_cast<uint8_t>(PageFlags::Write) |
-        static_cast<uint8_t>(PageFlags::Execute) | static_cast<uint8_t>(PageFlags::Device);
+        static_cast<uint8_t>(PageFlags::Execute) | static_cast<uint8_t>(PageFlags::Device) |
+        static_cast<uint8_t>(PageFlags::WriteCombining);
     if ((static_cast<uint8_t>(flags) & static_cast<uint8_t>(PageFlags::Read)) == 0 ||
-        (static_cast<uint8_t>(flags) & ~supported_flags) != 0)
+        (static_cast<uint8_t>(flags) & ~supported_flags) != 0 ||
+        ((static_cast<uint8_t>(flags) & static_cast<uint8_t>(PageFlags::WriteCombining)) != 0 &&
+         !FeatherOS::Arch::CpuFeatures::WriteCombiningAvailable()))
     {
         return false;
     }

@@ -5,10 +5,12 @@
 #include "kernel/framebuffer/console_font.h"
 #include "kernel/framebuffer/framebuffer.h"
 #include "kernel/framebuffer/term.h"
+#include "support/framebuffer_support.h"
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -42,7 +44,7 @@ TEST_CASE("framebuffer initializes and draws masked RGB pixels")
     std::array<uint8_t, 16> pixels{};
     limine_framebuffer descriptor = MakeFramebuffer(pixels.data(), 2, 2, 8, 32);
     Framebuffer framebuffer;
-    REQUIRE(framebuffer.init(&descriptor));
+    REQUIRE(FramebufferSupport::Init(framebuffer, descriptor));
     framebuffer.drawPixel(1, 1, 0x123456);
     framebuffer.draw();
 
@@ -57,7 +59,7 @@ TEST_CASE("framebuffer ignores pixels outside its bounds")
     std::array<uint8_t, 16> pixels{};
     limine_framebuffer descriptor = MakeFramebuffer(pixels.data(), 2, 2, 8, 32);
     Framebuffer framebuffer;
-    REQUIRE(framebuffer.init(&descriptor));
+    REQUIRE(FramebufferSupport::Init(framebuffer, descriptor));
     framebuffer.drawPixel(2, 0, 0xFFFFFF);
     framebuffer.drawPixel(0, 2, 0xFFFFFF);
     framebuffer.draw();
@@ -68,11 +70,11 @@ TEST_CASE("framebuffer rejects invalid descriptors")
 {
     Framebuffer framebuffer;
     limine_framebuffer descriptor{};
-    REQUIRE_FALSE(framebuffer.init(&descriptor));
+    REQUIRE_FALSE(FramebufferSupport::Init(framebuffer, descriptor));
 
     std::array<uint8_t, 16> pixels{};
     descriptor = MakeFramebuffer(pixels.data(), 2, 2, 4, 32);
-    REQUIRE_FALSE(framebuffer.init(&descriptor));
+    REQUIRE_FALSE(FramebufferSupport::Init(framebuffer, descriptor));
 }
 
 TEST_CASE("terminal rendering keeps padding around the status bar and text")
@@ -83,7 +85,7 @@ TEST_CASE("terminal rendering keeps padding around the status bar and text")
     std::array<uint8_t, width * height * 4> pixels{};
     limine_framebuffer descriptor = MakeFramebuffer(pixels.data(), width, height, pitch, 32);
     Framebuffer framebuffer;
-    REQUIRE(framebuffer.init(&descriptor));
+    REQUIRE(FramebufferSupport::Init(framebuffer, descriptor));
 
     FeatherOS::Term terminal;
     terminal.Init(&framebuffer);
@@ -135,7 +137,7 @@ TEST_CASE("status text draws green and red dots in place of their marker bytes")
     std::array<uint8_t, width * height * 4> pixels{};
     limine_framebuffer descriptor = MakeFramebuffer(pixels.data(), width, height, pitch, 32);
     Framebuffer framebuffer;
-    REQUIRE(framebuffer.init(&descriptor));
+    REQUIRE(FramebufferSupport::Init(framebuffer, descriptor));
     FeatherOS::Term terminal;
     terminal.Init(&framebuffer);
 
@@ -169,7 +171,7 @@ TEST_CASE("terminals sharing a framebuffer draw only while shown")
     std::array<uint8_t, width * height * 4> pixels{};
     limine_framebuffer descriptor = MakeFramebuffer(pixels.data(), width, height, width * 4, 32);
     Framebuffer framebuffer;
-    REQUIRE(framebuffer.init(&descriptor));
+    REQUIRE(FramebufferSupport::Init(framebuffer, descriptor));
 
     FeatherOS::Term first;
     FeatherOS::Term second;
@@ -202,7 +204,7 @@ TEST_CASE("terminals sharing a framebuffer draw only while shown")
     limine_framebuffer reference_descriptor =
         MakeFramebuffer(reference_pixels.data(), width, height, width * 4, 32);
     Framebuffer reference_framebuffer;
-    REQUIRE(reference_framebuffer.init(&reference_descriptor));
+    REQUIRE(FramebufferSupport::Init(reference_framebuffer, reference_descriptor));
     reference.Init(&reference_framebuffer);
     reference.SetStatus("first", "");
     reference.Print("first console and more");
@@ -216,7 +218,7 @@ TEST_CASE("terminal places status text at the bar's edges and input inline")
     std::array<uint8_t, width * height * 4> pixels{};
     limine_framebuffer descriptor = MakeFramebuffer(pixels.data(), width, height, width * 4, 32);
     Framebuffer framebuffer;
-    REQUIRE(framebuffer.init(&descriptor));
+    REQUIRE(FramebufferSupport::Init(framebuffer, descriptor));
 
     // 40 columns and 5 rows, minus padding: a status row and two text rows of 38 columns.
     constexpr uint32_t columns = 38;
@@ -264,7 +266,7 @@ TEST_CASE("incremental terminal rendering matches a full redraw")
     std::array<uint8_t, width * height * 4> pixels{};
     limine_framebuffer descriptor = MakeFramebuffer(pixels.data(), width, height, pitch, 32);
     Framebuffer framebuffer;
-    REQUIRE(framebuffer.init(&descriptor));
+    REQUIRE(FramebufferSupport::Init(framebuffer, descriptor));
 
     FeatherOS::Term terminal;
     terminal.Init(&framebuffer);
@@ -304,7 +306,7 @@ TEST_CASE("terminal follows VT100 cursor, erase and reverse-video sequences")
     std::array<uint8_t, width * height * 4> pixels{};
     limine_framebuffer descriptor = MakeFramebuffer(pixels.data(), width, height, width * 4, 32);
     Framebuffer framebuffer;
-    REQUIRE(framebuffer.init(&descriptor));
+    REQUIRE(FramebufferSupport::Init(framebuffer, descriptor));
 
     FeatherOS::Term terminal;
     terminal.Init(&framebuffer);
@@ -385,7 +387,7 @@ TEST_CASE("the alternate screen keeps the main screen to come back to")
     std::array<uint8_t, width * height * 4> pixels{};
     limine_framebuffer descriptor = MakeFramebuffer(pixels.data(), width, height, width * 4, 32);
     Framebuffer framebuffer;
-    REQUIRE(framebuffer.init(&descriptor));
+    REQUIRE(FramebufferSupport::Init(framebuffer, descriptor));
     FeatherOS::Term terminal;
     terminal.Init(&framebuffer);
     terminal.SetStatus("shell", "");
@@ -507,7 +509,7 @@ TEST_CASE("a row, a pixel and a present convert alike in every format")
         std::vector<uint8_t> hardware(expected.size());
         limine_framebuffer descriptor = FormatFramebuffer(hardware.data(), count, 1, format);
         auto framebuffer = std::make_unique<Framebuffer>();
-        REQUIRE(framebuffer->init(&descriptor));
+        REQUIRE(FramebufferSupport::Init(*framebuffer, descriptor));
         for (uint32_t x = 0; x < count; ++x)
         {
             framebuffer->drawPixel(x, 0, colors[x]);
@@ -541,7 +543,7 @@ TEST_CASE("a present row never writes outside the screen")
     std::vector<uint8_t> hardware(width * height * 4);
     limine_framebuffer descriptor = FormatFramebuffer(hardware.data(), width, height, Xrgb8888);
     auto framebuffer = std::make_unique<Framebuffer>();
-    REQUIRE(framebuffer->init(&descriptor));
+    REQUIRE(FramebufferSupport::Init(*framebuffer, descriptor));
     std::vector<uint32_t> colors(32);
     for (uint32_t index = 0; index < colors.size(); ++index)
     {
@@ -610,7 +612,7 @@ struct TestScreen
     TestScreen()
     {
         descriptor = MakeFramebuffer(pixels.data(), Width, Height, Width * 4, 32);
-        REQUIRE(framebuffer.init(&descriptor));
+        REQUIRE(FramebufferSupport::Init(framebuffer, descriptor));
     }
 
     std::array<uint8_t, Width * Height * 4> pixels{};
@@ -665,6 +667,27 @@ TEST_CASE("a terminal in graphics mode takes text and draws nothing")
     FeedConsole(reference);
     REQUIRE_FALSE(AllBlack(*screen));
     REQUIRE(screen->pixels == reference_screen->pixels);
+}
+
+TEST_CASE("graphics mode with keep_screen leaves every pixel as it was")
+{
+    auto screen = std::make_unique<TestScreen>();
+    FeatherOS::Term terminal;
+    terminal.Init(&screen->framebuffer);
+    terminal.SetStatus("shell", "1/4");
+    terminal.Print("before\n> ");
+    const auto before = screen->pixels;
+    REQUIRE_FALSE(AllBlack(*screen));
+
+    terminal.SetGraphics(true, true);
+    REQUIRE(terminal.Graphics());
+    REQUIRE(screen->pixels == before);
+    FeedConsole(terminal);
+    REQUIRE(screen->pixels == before);
+
+    terminal.SetGraphics(false);
+    REQUIRE_FALSE(terminal.Graphics());
+    REQUIRE(screen->pixels != before);
 }
 
 TEST_CASE("a hidden terminal in graphics mode blanks the screen when shown")
@@ -821,8 +844,8 @@ TEST_CASE("the compiled-in console font parses and fits the console cell")
     {
         REQUIRE(view.Contains(code_point));
     }
-    REQUIRE(TermConfig::Row == 48);
-    REQUIRE(TermConfig::Column == 128);
+    REQUIRE(TermConfig::Row == 100);
+    REQUIRE(TermConfig::Column == 320);
 }
 
 TEST_CASE("a terminal draws every glyph of the console font as the reference does")
@@ -836,7 +859,7 @@ TEST_CASE("a terminal draws every glyph of the console font as the reference doe
         std::vector<uint8_t> hardware(width * height * format.bytes_per_pixel);
         limine_framebuffer descriptor = FormatFramebuffer(hardware.data(), width, height, format);
         auto framebuffer = std::make_unique<Framebuffer>();
-        REQUIRE(framebuffer->init(&descriptor));
+        REQUIRE(FramebufferSupport::Init(*framebuffer, descriptor));
         uint32_t palette[16];
         for (uint32_t coverage = 0; coverage < 16; ++coverage)
         {
@@ -1117,4 +1140,383 @@ TEST_CASE("incremental rendering of wide code points matches a full redraw")
     const auto incremental = screen.pixels;
     terminal.Redraw();
     REQUIRE(screen.pixels == incremental);
+}
+
+namespace
+{
+
+struct Mode
+{
+    uint64_t width;
+    uint64_t height;
+    uint32_t columns;
+    uint32_t content_rows;
+};
+
+// The console grid is the screen in 8x16 cells, less one padding cell on each side and capped at
+// 320x100 cells before the padding comes off.
+constexpr Mode Modes[] = {
+    {800, 600, 98, 34},
+    {1024, 768, 126, 45},
+    {1920, 1080, 238, 64},
+    {1366, 768, 168, 45},
+    {3840, 2160, 318, 97},
+};
+
+} // namespace
+
+TEST_CASE("framebuffer takes the caller's back buffer at any supported size")
+{
+    for (const Mode& mode : {Modes[0], Modes[1], Modes[2], Modes[3]})
+    {
+        CAPTURE(mode.width, mode.height);
+        const uint64_t pitch = mode.width * 4;
+        std::vector<uint8_t> pixels(pitch * mode.height);
+        limine_framebuffer descriptor =
+            MakeFramebuffer(pixels.data(), mode.width, mode.height, pitch, 32);
+        REQUIRE(FramebufferSupport::RequiredBytes(descriptor) == pitch * mode.height);
+
+        std::vector<uint8_t> back(pitch * mode.height);
+        Framebuffer framebuffer;
+        REQUIRE(FramebufferSupport::Init(framebuffer, descriptor, back.data(), back.size()));
+        REQUIRE(framebuffer.GetWidth() == mode.width);
+        REQUIRE(framebuffer.GetHeight() == mode.height);
+    }
+}
+
+TEST_CASE("framebuffer pitch wider than the row is counted in the required bytes")
+{
+    constexpr uint64_t width = 100;
+    constexpr uint64_t height = 20;
+    constexpr uint64_t pitch = width * 4 + 64;
+    std::vector<uint8_t> pixels(pitch * height);
+    limine_framebuffer descriptor = MakeFramebuffer(pixels.data(), width, height, pitch, 32);
+    REQUIRE(FramebufferSupport::RequiredBytes(descriptor) == pitch * height);
+
+    std::vector<uint8_t> back(pitch * height - 1);
+    Framebuffer framebuffer;
+    REQUIRE_FALSE(FramebufferSupport::Init(framebuffer, descriptor, back.data(), back.size()));
+    back.resize(pitch * height);
+    REQUIRE(FramebufferSupport::Init(framebuffer, descriptor, back.data(), back.size()));
+}
+
+TEST_CASE("framebuffer refuses a back buffer one byte short")
+{
+    constexpr uint64_t width = 64;
+    constexpr uint64_t height = 48;
+    constexpr uint64_t pitch = width * 4;
+    std::vector<uint8_t> pixels(pitch * height);
+    limine_framebuffer descriptor = MakeFramebuffer(pixels.data(), width, height, pitch, 32);
+    Framebuffer framebuffer;
+
+    std::vector<uint8_t> back(pitch * height);
+    REQUIRE_FALSE(FramebufferSupport::Init(framebuffer, descriptor, back.data(), back.size() - 1));
+    REQUIRE_FALSE(FramebufferSupport::Init(framebuffer, descriptor, back.data(), 0));
+    REQUIRE_FALSE(FramebufferSupport::Init(framebuffer, descriptor, nullptr, back.size()));
+    REQUIRE(FramebufferSupport::Init(framebuffer, descriptor, back.data(), back.size()));
+    REQUIRE(FramebufferSupport::Init(framebuffer, descriptor, back.data(), back.size() + 1));
+}
+
+TEST_CASE("RequiredBytes is zero for every mode init refuses")
+{
+    std::vector<uint8_t> pixels(4096);
+    const auto required = [](limine_framebuffer descriptor) -> size_t
+    { return FramebufferSupport::RequiredBytes(descriptor); };
+
+    REQUIRE(required(MakeFramebuffer(pixels.data(), 16, 16, 64, 32)) == 1024);
+    REQUIRE(required(MakeFramebuffer(pixels.data(), 16, 16, 32, 16)) == 512);
+    REQUIRE(required(MakeFramebuffer(nullptr, 16, 16, 64, 32)) == 0);
+    REQUIRE(required(MakeFramebuffer(pixels.data(), 0, 16, 64, 32)) == 0);
+    REQUIRE(required(MakeFramebuffer(pixels.data(), 16, 0, 64, 32)) == 0);
+    REQUIRE(required(MakeFramebuffer(pixels.data(), 16, 16, 63, 32)) == 0);
+    REQUIRE(required(MakeFramebuffer(pixels.data(), 16, 16, 64, 8)) == 0);
+    REQUIRE(required(MakeFramebuffer(pixels.data(), 16385, 16, 70000, 32)) == 0);
+    REQUIRE(required(MakeFramebuffer(pixels.data(), 16, 16385, 64, 32)) == 0);
+    limine_framebuffer indexed = MakeFramebuffer(pixels.data(), 16, 16, 64, 32);
+    indexed.memory_model = 0;
+    REQUIRE(required(indexed) == 0);
+    limine_framebuffer wide_mask = MakeFramebuffer(pixels.data(), 16, 16, 64, 32);
+    wide_mask.red_mask_size = 9;
+    REQUIRE(required(wide_mask) == 0);
+}
+
+TEST_CASE("RequiredBytes and init on a Screen refuse what they cannot draw on")
+{
+    std::vector<uint8_t> pixels(4096);
+    const FeatherOS::Display::Screen good{pixels.data(), 16, 16, 64,
+                                          PixelFormat{4, 8, 16, 8, 8, 8, 0}};
+    const auto with = [&](auto change)
+    {
+        FeatherOS::Display::Screen screen = good;
+        change(screen);
+        return Framebuffer::RequiredBytes(screen);
+    };
+
+    REQUIRE(Framebuffer::RequiredBytes(good) == 1024);
+    REQUIRE(with([](auto& screen) { screen.pixels = nullptr; }) == 0);
+    REQUIRE(with([](auto& screen) { screen.width = 0; }) == 0);
+    REQUIRE(with([](auto& screen) { screen.height = 0; }) == 0);
+    REQUIRE(with([](auto& screen) { screen.width = 16385; screen.pitch = 70000; }) == 0);
+    REQUIRE(with([](auto& screen) { screen.height = 16385; }) == 0);
+    REQUIRE(with([](auto& screen) { screen.pitch = 63; }) == 0);
+    REQUIRE(with([](auto& screen) { screen.format.bytes_per_pixel = 1; }) == 0);
+    REQUIRE(with([](auto& screen) { screen.format.bytes_per_pixel = 5; }) == 0);
+    REQUIRE(with([](auto& screen)
+                 { screen.width = 16384; screen.height = 16384; screen.pitch = 0xFFFFFFFF; }) == 0);
+
+    std::vector<uint8_t> back(1024);
+    Framebuffer framebuffer;
+    REQUIRE(framebuffer.init(good, back.data(), back.size()));
+    REQUIRE_FALSE(framebuffer.init(good, back.data(), back.size() - 1));
+    REQUIRE_FALSE(framebuffer.init(good, nullptr, back.size()));
+}
+
+TEST_CASE("a screen's bytes change only in draw")
+{
+    constexpr uint32_t width = 40;
+    constexpr uint32_t height = 30;
+    constexpr uint32_t pitch = width * 4 + 8;
+    std::vector<uint8_t> pixels(pitch * height, 0xEE);
+    std::vector<uint8_t> back(pitch * height);
+    const FeatherOS::Display::Screen screen{pixels.data(), width, height, pitch,
+                                            PixelFormat{4, 8, 16, 8, 8, 8, 0}};
+    Framebuffer framebuffer;
+    REQUIRE(framebuffer.init(screen, back.data(), back.size()));
+
+    const auto untouched = [&]
+    { return std::all_of(pixels.begin(), pixels.end(), [](uint8_t byte) { return byte == 0xEE; }); };
+    REQUIRE(untouched());
+    framebuffer.clear(0x112233);
+    framebuffer.drawPixel(3, 3, 0xFFFFFF);
+    framebuffer.drawRectangle(5, 5, 10, 10, 0xFF0000);
+    framebuffer.scrollUp(0, height, 2, 0x000000);
+    const std::vector<uint32_t> row(width, 0x00FF00);
+    framebuffer.presentRow(0, 4, row.data(), width);
+    REQUIRE(untouched());
+
+    framebuffer.draw(4, 1);
+    REQUIRE_FALSE(untouched());
+    REQUIRE(pixels[0] == 0xEE);
+    REQUIRE(pixels[pitch * 4] == 0x00);
+    REQUIRE(pixels[pitch * 4 + 1] == 0xFF);
+    REQUIRE(pixels[pitch * 5] == 0xEE);
+}
+
+TEST_CASE("framebuffer writes nothing past its buffers at the last pixel")
+{
+    constexpr uint64_t width = 40;
+    constexpr uint64_t height = 30;
+    constexpr uint64_t pitch = width * 4 + 8;
+    constexpr size_t guard = 64;
+    constexpr size_t screen_bytes = pitch * height;
+    std::vector<uint8_t> pixels(screen_bytes + guard);
+    std::vector<uint8_t> back(screen_bytes + guard);
+    limine_framebuffer descriptor = MakeFramebuffer(pixels.data(), width, height, pitch, 32);
+    Framebuffer framebuffer;
+    REQUIRE(FramebufferSupport::Init(framebuffer, descriptor, back.data(), screen_bytes));
+
+    framebuffer.drawPixel(width - 1, height - 1, 0xFFFFFF);
+    framebuffer.drawPixel(width, height - 1, 0xFFFFFF);
+    framebuffer.drawPixel(width - 1, height, 0xFFFFFF);
+    framebuffer.drawPixel(width, height, 0xFFFFFF);
+    framebuffer.drawRectangle(width - 1, height - 1, 50, 50, 0xFFFFFF);
+    framebuffer.draw();
+
+    const size_t last = pitch * (height - 1) + (width - 1) * 4;
+    for (size_t index = 0; index < pixels.size(); ++index)
+    {
+        const bool lit = index >= last && index < last + 3;
+        CAPTURE(index);
+        REQUIRE(pixels[index] == (lit ? 0xFF : 0));
+    }
+    for (size_t index = screen_bytes; index < back.size(); ++index)
+    {
+        REQUIRE(back[index] == 0);
+    }
+}
+
+TEST_CASE("console grid follows the screen size up to the static maximum")
+{
+    for (const Mode& mode : Modes)
+    {
+        CAPTURE(mode.width, mode.height);
+        const uint64_t pitch = mode.width * 4;
+        std::vector<uint8_t> pixels(pitch * mode.height);
+        limine_framebuffer descriptor =
+            MakeFramebuffer(pixels.data(), mode.width, mode.height, pitch, 32);
+        Framebuffer framebuffer;
+        REQUIRE(FramebufferSupport::Init(framebuffer, descriptor));
+
+        auto terminal = std::make_unique<FeatherOS::Term>();
+        terminal->Init(&framebuffer);
+        REQUIRE(terminal->Columns() == mode.columns);
+        REQUIRE(terminal->ContentRows() == mode.content_rows);
+
+        terminal->SetStatus("", "XY");
+        REQUIRE(terminal->CharacterAt(0, mode.columns - 2) == U'Y');
+        REQUIRE(terminal->CharacterAt(0, mode.columns - 3) == U'X');
+        REQUIRE(terminal->CharacterAt(0, mode.columns - 1) == U' ');
+    }
+}
+
+namespace
+{
+
+constexpr PixelFormat SpanFormats[] = {Xrgb8888, Bgrx8888, Rgb888, Rgb565};
+
+uint32_t NextRandom(uint32_t& seed)
+{
+    seed = seed * 1664525 + 1013904223;
+    return seed >> 8;
+}
+
+void FillRandom(Framebuffer& framebuffer, uint32_t& seed)
+{
+    for (uint32_t y = 0; y < framebuffer.GetHeight(); ++y)
+    {
+        for (uint32_t x = 0; x < framebuffer.GetWidth(); ++x)
+        {
+            framebuffer.drawPixel(x, y, NextRandom(seed) & 0x00FFFFFF);
+        }
+    }
+}
+
+} // namespace
+
+TEST_CASE("a span draw copies exactly that span and clips at the right and bottom edges")
+{
+    constexpr uint32_t width = 37;
+    constexpr uint32_t height = 9;
+    struct Rect
+    {
+        uint32_t x, y, w, h;
+    };
+    const Rect rects[] = {
+        {0, 0, width, height}, {0, 0, 1, 1},          {1, 2, 5, 3},
+        {3, 0, 8, 1},          {width - 1, 4, 1, 1},  {30, 5, 20, 20},
+        {width, 0, 4, 4},      {0, height, 4, 4},     {5, 5, 0, 3},
+        {5, 5, 3, 0},          {UINT32_MAX, 0, 1, 1}, {2, 1, UINT32_MAX, UINT32_MAX},
+    };
+    for (const PixelFormat& format : SpanFormats)
+    {
+        const size_t bpp = format.bytes_per_pixel;
+        for (const Rect& rect : rects)
+        {
+            INFO("bytes per pixel " << bpp << " rect " << rect.x << "," << rect.y << " " << rect.w
+                                    << "x" << rect.h);
+            std::vector<uint8_t> hardware(width * height * bpp, 0xA5);
+            limine_framebuffer descriptor =
+                FormatFramebuffer(hardware.data(), width, height, format);
+            auto framebuffer = std::make_unique<Framebuffer>();
+            REQUIRE(FramebufferSupport::Init(*framebuffer, descriptor));
+            uint32_t seed = 99;
+            std::vector<uint8_t> expected(hardware.size(), 0xA5);
+            for (uint32_t y = 0; y < height; ++y)
+            {
+                for (uint32_t x = 0; x < width; ++x)
+                {
+                    const uint32_t color = NextRandom(seed) & 0x00FFFFFF;
+                    framebuffer->drawPixel(x, y, color);
+                    const bool inside = x >= rect.x && y >= rect.y &&
+                                        static_cast<uint64_t>(x) < uint64_t{rect.x} + rect.w &&
+                                        static_cast<uint64_t>(y) < uint64_t{rect.y} + rect.h;
+                    if (inside)
+                    {
+                        const uint32_t pixel = PackColor(format, color);
+                        for (size_t byte = 0; byte < bpp; ++byte)
+                        {
+                            expected[(y * width + x) * bpp + byte] =
+                                static_cast<uint8_t>(pixel >> (8 * byte));
+                        }
+                    }
+                }
+            }
+            framebuffer->draw(rect.x, rect.y, rect.w, rect.h);
+            REQUIRE(hardware == expected);
+        }
+    }
+}
+
+TEST_CASE("a present followed by a span draw leaves the screen as a whole-row draw does")
+{
+    constexpr uint32_t width = 53;
+    constexpr uint32_t height = 11;
+    for (const PixelFormat& format : SpanFormats)
+    {
+        const size_t bpp = format.bytes_per_pixel;
+        std::vector<uint8_t> span_screen(width * height * bpp);
+        std::vector<uint8_t> row_screen(span_screen.size());
+        limine_framebuffer span_descriptor =
+            FormatFramebuffer(span_screen.data(), width, height, format);
+        limine_framebuffer row_descriptor =
+            FormatFramebuffer(row_screen.data(), width, height, format);
+        auto span = std::make_unique<Framebuffer>();
+        auto row = std::make_unique<Framebuffer>();
+        REQUIRE(FramebufferSupport::Init(*span, span_descriptor));
+        REQUIRE(FramebufferSupport::Init(*row, row_descriptor));
+
+        uint32_t seed = 4242;
+        for (int round = 0; round < 200; ++round)
+        {
+            if (round % 50 == 0)
+            {
+                uint32_t background = seed;
+                FillRandom(*span, background);
+                background = seed;
+                FillRandom(*row, background);
+                span->draw();
+                row->draw();
+                seed = background;
+            }
+            const int64_t x = static_cast<int64_t>(NextRandom(seed) % (width + 20)) - 10;
+            const uint32_t y = NextRandom(seed) % height;
+            const uint32_t count = NextRandom(seed) % 40;
+            std::vector<uint32_t> colors(count);
+            for (uint32_t& color : colors)
+            {
+                color = NextRandom(seed) & 0x00FFFFFF;
+            }
+            const uint32_t screen_x = x < 0 ? 0 : static_cast<uint32_t>(x);
+            const uint32_t clipped_count =
+                x < 0 ? (count > static_cast<uint32_t>(-x) ? count - static_cast<uint32_t>(-x) : 0)
+                      : count;
+            span->presentRow(x, y, colors.data(), count);
+            span->draw(screen_x, y, clipped_count, 1);
+            row->presentRow(x, y, colors.data(), count);
+            row->draw(y, 1);
+            REQUIRE(span_screen == row_screen);
+        }
+    }
+}
+
+TEST_CASE("direct rows write exact XRGB8888 into the back buffer and refuse anything else")
+{
+    constexpr uint32_t width = 16;
+    constexpr uint32_t height = 4;
+    for (const PixelFormat& format : SpanFormats)
+    {
+        std::vector<uint8_t> hardware(width * height * format.bytes_per_pixel);
+        limine_framebuffer descriptor = FormatFramebuffer(hardware.data(), width, height, format);
+        auto framebuffer = std::make_unique<Framebuffer>();
+        REQUIRE(FramebufferSupport::Init(*framebuffer, descriptor));
+        const bool exact = format.bytes_per_pixel == 4 && format.red_shift == 16;
+        REQUIRE(framebuffer->acceptsDirectRows() == exact);
+        REQUIRE((framebuffer->directRow(0, 0, width) != nullptr) == exact);
+        REQUIRE(framebuffer->directRow(1, 0, width) == nullptr);
+        REQUIRE(framebuffer->directRow(width + 1, 0, 0) == nullptr);
+        REQUIRE(framebuffer->directRow(0, height, 1) == nullptr);
+    }
+
+    std::vector<uint8_t> hardware(width * height * 4);
+    limine_framebuffer descriptor = FormatFramebuffer(hardware.data(), width, height, Xrgb8888);
+    auto framebuffer = std::make_unique<Framebuffer>();
+    REQUIRE(FramebufferSupport::Init(*framebuffer, descriptor));
+    const std::vector<uint32_t> colors = {0xFF010203, 0x00040506, 0xAB070809};
+    uint8_t* row = framebuffer->directRow(5, 2, 3);
+    REQUIRE(row != nullptr);
+    std::memcpy(row, reinterpret_cast<const uint8_t*>(colors.data()), 12);
+    framebuffer->draw(5, 2, 3, 1);
+    std::vector<uint8_t> expected(hardware.size());
+    std::copy(row, row + 12, expected.begin() + (2 * width + 5) * 4);
+    REQUIRE(hardware == expected);
 }

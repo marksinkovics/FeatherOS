@@ -6,6 +6,19 @@
 
 namespace FeatherOS
 {
+namespace
+{
+
+constinit Term* boot_term = nullptr;
+
+} // namespace
+
+void BootStep(const char* message)
+{
+    KLogger logger;
+    logger.AttachTerminal(boot_term);
+    logger.Info(message);
+}
 
 void KLogger::Init(uint64_t hhdm_offset)
 {
@@ -15,6 +28,7 @@ void KLogger::Init(uint64_t hhdm_offset)
 void KLogger::AttachTerminal(Term* term)
 {
     m_term = term;
+    boot_term = term;
 }
 
 void KLogger::Debug(const char* message)

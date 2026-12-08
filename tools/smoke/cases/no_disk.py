@@ -13,6 +13,15 @@ FILE_CONTENTS = re.compile(r"^written without a disk\r?$", re.MULTILINE)
 ROOT_MOUNT = re.compile(r"^root / tmpfs rw 0 0\r?$", re.MULTILINE)
 ETC_MOUNT = re.compile(r"^etc /etc tmpfs rw 0 0\r?$", re.MULTILINE)
 HOME_LISTING = re.compile(r"^nodisk\.txt +23\r?$", re.MULTILINE)
+# A subfolder of the initramfs, which the desktop lists to find its apps.
+APP_LISTING = re.compile(r"^terminal\.app +\d+\r?$", re.MULTILINE)
+# init makes the first user's home on the RAM root.
+FEATHER_HOME = re.compile(
+    r"^drwxr-xr-x +\d+ +feather +feather .* feather\r?$", re.MULTILINE
+)
+NO_LOG_PARTITION = re.compile(
+    r"^hwreport: no log partition of a FeatherOS stick found", re.MULTILINE
+)
 KERNEL_LOG = re.compile(
     r"dmesg \| head -n 1\r?\n"
     r"KERN/I: Limine transferred control to the kernel\r?$"
@@ -48,9 +57,12 @@ class NoDisk(Case):
             b"write /home/nodisk.txt written without a disk\n"
             b"cat /home/nodisk.txt\n"
             b"ls /home\n"
+            b"ls /system/apps\n"
+            b"ls -l /home\n"
             b"mount\n"
             b"dmesg | head -n 1\n"
             b'grep -c "Storage: no disk" /proc/kmsg\n'
+            b"hwreport --save\n"
             b"sync\n"
             b"shutdown\n"
         )
@@ -76,9 +88,15 @@ class NoDisk(Case):
             (ECHOED, "echo did not print"),
             (FILE_CONTENTS, "the file written under /home was not read back"),
             (HOME_LISTING, "ls /home did not list the new file"),
+            (APP_LISTING, "ls /system/apps did not list the apps"),
+            (FEATHER_HOME, "feather has no home of its own"),
             (ROOT_MOUNT, "/proc/mounts does not list the tmpfs root"),
             (ETC_MOUNT, "/proc/mounts does not list the RAM /etc"),
             (KERNEL_LOG, "dmesg or /proc/kmsg did not show the kernel log"),
+            (
+                NO_LOG_PARTITION,
+                "hwreport --save did not refuse without a stick",
+            ),
         ):
             if pattern.search(output) is None:
                 return f"{failure}{result.limit_note}"

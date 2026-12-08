@@ -85,6 +85,8 @@ enum class Status : uint8_t
     NoDevice,
     Cancelled,
     ControllerError,
+    // A driver's attach: nothing here for it, which it has already logged.
+    Declined,
 };
 
 constexpr bool Succeeded(Status status)

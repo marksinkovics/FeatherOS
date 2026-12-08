@@ -33,6 +33,8 @@ struct __attribute__((packed)) TarHeader
 
 static_assert(sizeof(TarHeader) == TarBlockSize, "USTAR headers are 512 bytes");
 
+constexpr char DirectoryType = '5';
+
 const uint8_t* archive_data = nullptr;
 uint64_t archive_size = 0;
 
@@ -59,6 +61,20 @@ bool ParseOctal(const char* field, size_t field_size, uint64_t* value)
     }
     *value = result;
     return true;
+}
+
+constexpr uint64_t OwnerExecuteBit = 0100;
+constexpr uint32_t SetIdBits = 06000;
+
+uint32_t ReportedMode(const TarHeader& header)
+{
+    uint64_t bits = 0;
+    if (!ParseOctal(header.mode, sizeof(header.mode), &bits))
+    {
+        bits = 0;
+    }
+    const uint32_t mode = (bits & OwnerExecuteBit) != 0 ? 0555U : 0444U;
+    return mode | (static_cast<uint32_t>(bits) & SetIdBits);
 }
 
 bool IsZeroBlock(const uint8_t* block)
@@ -114,6 +130,13 @@ bool FullPath(const TarHeader& header, char (&path)[FullPathCapacity])
     {
         path[length++] = header.name[index];
     }
+    if (header.type == DirectoryType)
+    {
+        while (length > 0 && path[length - 1] == '/')
+        {
+            --length;
+        }
+    }
     path[length] = '\0';
     return length > 0;
 }
@@ -139,9 +162,14 @@ bool Equal(const char* left, const char* right)
     return *left == *right;
 }
 
-// Calls visit(header, data, size) for each regular file until it returns true; false if none
-// does or the archive is malformed.
-template <typename Visit> bool ForEachFile(Visit visit)
+bool IsFile(const TarHeader& header)
+{
+    return header.type == '\0' || header.type == '0';
+}
+
+// Calls visit(header, data, size) for each regular file and directory until it returns true; false
+// if none does or the archive is malformed.
+template <typename Visit> bool ForEachEntry(Visit visit)
 {
     if (archive_data == nullptr)
     {
@@ -174,7 +202,7 @@ template <typename Visit> bool ForEachFile(Visit visit)
         {
             return false;
         }
-        if ((header->type == '\0' || header->type == '0') &&
+        if ((IsFile(*header) || header->type == DirectoryType) &&
             visit(*header, block + TarBlockSize, file_size))
         {
             return true;
@@ -182,6 +210,67 @@ template <typename Visit> bool ForEachFile(Visit visit)
         offset += TarBlockSize + padded_size;
     }
     return false;
+}
+
+// The part of path inside directory's subdirectory subpath, which may be empty.
+const char* Inside(const char* path, const char* directory, const char* subpath)
+{
+    const char* inner = InDirectory(path, directory);
+    return inner == nullptr || *subpath == '\0' ? inner : InDirectory(inner, subpath);
+}
+
+size_t ComponentLength(const char* path)
+{
+    size_t length = 0;
+    while (path[length] != '\0' && path[length] != '/')
+    {
+        ++length;
+    }
+    return length;
+}
+
+bool SameComponent(const char* path, const char* name, size_t length)
+{
+    for (size_t index = 0; index < length; ++index)
+    {
+        if (path[index] != name[index])
+        {
+            return false;
+        }
+    }
+    return path[length] == '\0' || path[length] == '/';
+}
+
+// The serial of a directory comes from its first entry in the archive: header offsets are multiples
+// of the block size, so adding 2 and the depth collides with no file's serial (1 past a block) and
+// with no other directory's.
+uint64_t DirectorySerial(const uint8_t* data, const char* path, const char* end)
+{
+    uint64_t depth = 0;
+    for (; path < end; ++path)
+    {
+        depth += *path == '/' ? 1U : 0U;
+    }
+    return static_cast<uint64_t>(data - archive_data) - TarBlockSize + 2 + depth;
+}
+
+// The first entry that is, or is inside, the directory `child` (length bytes) of directory/subpath.
+bool FirstEntryOf(const char* directory, const char* subpath, const char* child, size_t length,
+                  const uint8_t** first)
+{
+    return ForEachEntry(
+        [&](const TarHeader& header, const uint8_t* data, uint64_t)
+        {
+            char path[FullPathCapacity];
+            const char* inner = FullPath(header, path) ? Inside(path, directory, subpath) : nullptr;
+            if (inner == nullptr || !SameComponent(inner, child, length) ||
+                (inner[length] != '/' && header.type != DirectoryType))
+            {
+                return false;
+            }
+            *first = data;
+            return true;
+        });
 }
 
 } // namespace
@@ -203,31 +292,32 @@ bool Open(const char* directory, const char* name, File* file)
     {
         return false;
     }
-    return ForEachFile(
+    return ForEachEntry(
         [&](const TarHeader& header, const uint8_t* data, uint64_t size)
         {
             char path[FullPathCapacity];
             const char* inner = FullPath(header, path) ? InDirectory(path, directory) : nullptr;
-            if (inner == nullptr || !Equal(inner, name))
+            if (!IsFile(header) || inner == nullptr || !Equal(inner, name))
             {
                 return false;
             }
             file->data = data;
             file->size = size;
             file->serial = static_cast<uint64_t>(data - archive_data) + 1;
+            file->mode = ReportedMode(header);
+            file->directory = false;
             return true;
         });
 }
 
-bool ReadDirectory(const char* directory, uint32_t index, char (&name)[NameCapacity], File* file)
+bool FindDirectory(const char* directory, const char* name, uint64_t* serial)
 {
-    if (directory == nullptr || file == nullptr)
+    if (directory == nullptr || name == nullptr || serial == nullptr)
     {
         return false;
     }
-    uint32_t listed = 0;
-    return ForEachFile(
-        [&](const TarHeader& header, const uint8_t* data, uint64_t file_size)
+    return ForEachEntry(
+        [&](const TarHeader& header, const uint8_t* data, uint64_t)
         {
             char path[FullPathCapacity];
             const char* inner = FullPath(header, path) ? InDirectory(path, directory) : nullptr;
@@ -235,12 +325,100 @@ bool ReadDirectory(const char* directory, uint32_t index, char (&name)[NameCapac
             {
                 return false;
             }
-            size_t length = 0;
-            while (inner[length] != '\0' && inner[length] != '/')
+            const char* end = inner;
+            if (*name != '\0')
             {
-                ++length;
+                const char* rest = InDirectory(inner, name);
+                if (rest == nullptr && !(header.type == DirectoryType && Equal(inner, name)))
+                {
+                    return false;
+                }
+                if (rest != nullptr)
+                {
+                    end = rest - 1;
+                }
+                else
+                {
+                    while (*end != '\0')
+                    {
+                        ++end;
+                    }
+                }
             }
-            if (length == 0 || inner[length] == '/' || length >= sizeof(name) || listed++ != index)
+            *serial = DirectorySerial(data, inner, end);
+            return true;
+        });
+}
+
+bool OpenSerial(uint64_t serial, File* file)
+{
+    if (archive_data == nullptr || file == nullptr || serial <= TarBlockSize ||
+        serial - 1 > archive_size)
+    {
+        return false;
+    }
+    const uint64_t data_offset = serial - 1;
+    const auto* header =
+        reinterpret_cast<const TarHeader*>(archive_data + data_offset - TarBlockSize);
+    uint64_t file_size;
+    if (!IsFile(*header) || !HasValidChecksum(*header) ||
+        !ParseOctal(header->size, sizeof(header->size), &file_size) ||
+        file_size > archive_size - data_offset)
+    {
+        return false;
+    }
+    file->data = archive_data + data_offset;
+    file->size = file_size;
+    file->serial = serial;
+    file->mode = ReportedMode(*header);
+    file->directory = false;
+    return true;
+}
+
+bool ReadDirectory(const char* directory, const char* subpath, uint32_t index,
+                   char (&name)[NameCapacity], File* file)
+{
+    if (directory == nullptr || subpath == nullptr || file == nullptr)
+    {
+        return false;
+    }
+    uint32_t listed = 0;
+    // tar writes a directory's entries together, so remembering the last child spares most of
+    // them the search for an earlier one.
+    char previous[NameCapacity] = {};
+    return ForEachEntry(
+        [&](const TarHeader& header, const uint8_t* data, uint64_t file_size)
+        {
+            char path[FullPathCapacity];
+            const char* inner = FullPath(header, path) ? Inside(path, directory, subpath) : nullptr;
+            if (inner == nullptr)
+            {
+                return false;
+            }
+            const size_t length = ComponentLength(inner);
+            if (length == 0 || length >= sizeof(name))
+            {
+                return false;
+            }
+            const bool is_directory = inner[length] == '/' || header.type == DirectoryType;
+            if (is_directory)
+            {
+                if (SameComponent(previous, inner, length))
+                {
+                    return false;
+                }
+                for (size_t character = 0; character < length; ++character)
+                {
+                    previous[character] = inner[character];
+                }
+                previous[length] = '\0';
+                const uint8_t* first = nullptr;
+                if (!FirstEntryOf(directory, subpath, inner, length, &first) || first != data)
+                {
+                    return false;
+                }
+            }
+            if (listed++ != index)
             {
                 return false;
             }
@@ -249,9 +427,22 @@ bool ReadDirectory(const char* directory, uint32_t index, char (&name)[NameCapac
                 name[character] = inner[character];
             }
             name[length] = '\0';
-            file->data = data;
-            file->size = file_size;
-            file->serial = static_cast<uint64_t>(data - archive_data) + 1;
+            file->directory = is_directory;
+            if (is_directory)
+            {
+                file->data = nullptr;
+                file->size = 0;
+                // The depth is counted below the top-level directory, as FindDirectory does.
+                file->serial = DirectorySerial(data, InDirectory(path, directory), inner + length);
+                file->mode = 0555;
+            }
+            else
+            {
+                file->data = data;
+                file->size = file_size;
+                file->serial = static_cast<uint64_t>(data - archive_data) + 1;
+                file->mode = ReportedMode(header);
+            }
             return true;
         });
 }

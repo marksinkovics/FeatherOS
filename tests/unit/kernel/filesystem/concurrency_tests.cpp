@@ -1,9 +1,11 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "kernel/files_caller.h"
 #include "kernel/files.h"
 #include "kernel/filesystem/procfs.h"
 #include "kernel/filesystem/vfs.h"
 #include "kernel/scheduler.h"
+#include "kernel/security/credentials.h"
 #include "support/filesystem_support.h"
 #include "support/scheduler_stubs.h"
 
@@ -21,6 +23,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+using FeatherOS::Testing::Root;
 
 // Tasks on two ext4 volumes at "/a" and "/b" and on /tmp. Catch2's assertions are not thread-safe,
 // so a task records what it saw and the test thread checks it.
@@ -158,7 +162,7 @@ struct TaskFiles
 uint64_t WriteFile(Files::Table* table, const char* path, const std::string& contents)
 {
     const uint64_t descriptor =
-        Files::Open(table, path, User::OpenWrite | User::OpenCreate | User::OpenTruncate);
+        Files::Open(table, path, User::OpenWrite | User::OpenCreate | User::OpenTruncate, Root());
     if (User::IsSyscallError(descriptor))
     {
         return descriptor;
@@ -176,7 +180,7 @@ uint64_t WriteFile(Files::Table* table, const char* path, const std::string& con
 // The file's bytes, or the error that stopped reading them.
 uint64_t ReadFile(Files::Table* table, const char* path, std::string* contents)
 {
-    const uint64_t descriptor = Files::Open(table, path, User::OpenRead);
+    const uint64_t descriptor = Files::Open(table, path, User::OpenRead, Root());
     if (User::IsSyscallError(descriptor))
     {
         return descriptor;
@@ -268,7 +272,7 @@ TEST_CASE("work on one volume does not wait for another volume's lock",
                 [&]
                 {
                     TaskFiles files;
-                    parked_result = Files::Open(&files.table, "/a/parked.txt", User::OpenWrite);
+                    parked_result = Files::Open(&files.table, "/a/parked.txt", User::OpenWrite, Root());
                     Files::Close(&files.table, parked_result);
                     parked_result = 0;
                 });
@@ -292,8 +296,8 @@ TEST_CASE("work on one volume does not wait for another volume's lock",
                    check(ReadFile(&files.table, "/b/own.txt", &contents) == 0 &&
                          contents == "from b");
                    User::DirectoryEntry entry;
-                   check(Files::ReadDirectory("/", 0, &entry) == 0);
-                   check(Files::ReadDirectory("/b", 0, &entry) == 0);
+                   check(Files::ReadDirectory("/", 0, &entry, Root()) == 0);
+                   check(Files::ReadDirectory("/b", 0, &entry, Root()) == 0);
                    check(WriteFile(&files.table, "/tmp/own.txt", "from tmp") == 0);
                    check(ReadFile(&files.table, "/tmp/own.txt", &contents) == 0 &&
                          contents == "from tmp");
@@ -341,7 +345,7 @@ TEST_CASE("a descriptor in use survives a close and a reopen on another thread",
     REQUIRE(files.ready);
     REQUIRE(WriteFile(&files.table, "/a/pinned.txt", std::string(16, 'x')) == 0);
     constexpr int Rounds = 5000;
-    const uint64_t descriptor = Files::Open(&files.table, "/a/pinned.txt", User::OpenRead);
+    const uint64_t descriptor = Files::Open(&files.table, "/a/pinned.txt", User::OpenRead, Root());
     REQUIRE_FALSE(User::IsSyscallError(descriptor));
 
     std::atomic<bool> finished = false;
@@ -377,7 +381,7 @@ TEST_CASE("a descriptor in use survives a close and a reopen on another thread",
                       for (int round = 0; round < Rounds; ++round)
                       {
                           Files::Close(&files.table, descriptor);
-                          if (Files::Open(&files.table, "/a/pinned.txt", User::OpenRead) !=
+                          if (Files::Open(&files.table, "/a/pinned.txt", User::OpenRead, Root()) !=
                               descriptor)
                           {
                               ++reopen_failures;
@@ -428,7 +432,7 @@ TEST_CASE("an open holds its volume from the lookup to the count of its use",
                  {
                      TaskFiles own;
                      opened = Files::Open(&own.table, "/a/f.txt",
-                                          User::OpenWrite | User::OpenCreate);
+                                          User::OpenWrite | User::OpenCreate, Root());
                      open_done = true;
                      WaitFor([&] { return removed_done.load(); }, Patience);
                      Files::Close(&own.table, opened);
@@ -437,7 +441,7 @@ TEST_CASE("an open holds its volume from the lookup to the count of its use",
     Task removing(121,
                   [&]
                   {
-                      removed = Files::Remove("/a/f.txt");
+                      removed = Files::Remove("/a/f.txt", Root());
                       removed_done = true;
                   });
     std::this_thread::sleep_for(milliseconds(200));
@@ -449,7 +453,61 @@ TEST_CASE("an open holds its volume from the lookup to the count of its use",
     removing.Join();
     REQUIRE_FALSE(User::IsSyscallError(opened));
     REQUIRE(removed == User::SyscallErrorBusy);
-    REQUIRE(Files::Remove("/a/f.txt") == 0);
+    REQUIRE(Files::Remove("/a/f.txt", Root()) == 0);
+    REQUIRE(TestScheduler::volume_violations == 0);
+}
+
+TEST_CASE("T4 16: nothing can reach the coming descriptor before the set-ID bits are cleared",
+          "[concurrency][files]")
+{
+    const TwoVolumes volumes;
+    TaskFiles setup;
+    REQUIRE(WriteFile(&setup.table, "/a/s.bin", "payload") == 0);
+    REQUIRE(Files::ChangeMode("/a/s.bin", 06755, 0, Files::KernelCaller) == 0);
+    REQUIRE(Files::SyncAll() == 0);
+
+    parked_point = "open.used";
+    parked_task = 130;
+    Files::Testing::SetPauseHook(ParkInOpen);
+    TaskFiles files;
+    REQUIRE(files.ready);
+    std::atomic<uint64_t> opened = User::SyscallErrorFailed;
+    Task opening(130,
+                 [&] { opened = Files::Open(&files.table, "/a/s.bin", User::OpenWrite, Root()); });
+    // A failed check must not leave the parked task waiting for the join.
+    struct ReleaseOnExit
+    {
+        ~ReleaseOnExit()
+        {
+            park.Release();
+        }
+    } release_on_exit;
+    REQUIRE(WaitFor([] { return parked_now.load(); }, Patience));
+
+    // Another thread of the same table, the file counted in use but not yet published: the lowest
+    // free descriptor, which the open will get, is not there.
+    constexpr uint64_t Coming = 3;
+    REQUIRE(Files::KindOf(&files.table, Coming) == Files::Kind::None);
+    REQUIRE(Files::Write(&files.table, Coming, "x", 1) == User::SyscallErrorBadDescriptor);
+    REQUIRE(Files::Duplicate(&files.table, Coming, 0, 0) == User::SyscallErrorBadDescriptor);
+    Files::OpenFile* pinned = nullptr;
+    REQUIRE(Files::Pin(&files.table, Coming, &pinned) == User::SyscallErrorBadDescriptor);
+    REQUIRE(Files::Seek(&files.table, Coming, 0, User::SeekFromStart) ==
+            User::SyscallErrorBadDescriptor);
+    User::FileStatus status{};
+    REQUIRE(Files::StatDescriptor(&files.table, Coming, &status) ==
+            User::SyscallErrorBadDescriptor);
+
+    park.Release();
+    opening.Join();
+    REQUIRE(opened == Coming);
+    REQUIRE(Files::Stat("/a/s.bin", &status, Root()) == 0);
+    REQUIRE((status.mode & 07777) == 0755);
+    std::string contents;
+    REQUIRE(ReadFile(&setup.table, "/a/s.bin", &contents) == User::SyscallErrorBusy);
+    REQUIRE(Files::Close(&files.table, Coming) == 0);
+    REQUIRE(ReadFile(&setup.table, "/a/s.bin", &contents) == 0);
+    REQUIRE(contents == "payload");
     REQUIRE(TestScheduler::volume_violations == 0);
 }
 
@@ -464,13 +522,14 @@ TEST_CASE("a task that holds one volume's lock and touches another is a violatio
 
     void* const hold = Files::Testing::HoldVolume("/a");
     User::FileStatus status{};
-    REQUIRE(Files::Stat("/b/x", &status) == 0);
+    REQUIRE(Files::Stat("/b/x", &status, Root()) == 0);
     Files::Testing::ReleaseVolume(hold);
     REQUIRE(TestScheduler::volume_violations == 1);
 
     TestScheduler::volume_violations = 0;
-    void* const same = Files::Testing::HoldVolume("/a");
-    REQUIRE(Files::Stat("/a/hello.txt", &status) == 0);
+    // A path under /a also reads the directories above its mount point, which are another volume.
+    void* const same = Files::Testing::HoldVolume("/");
+    REQUIRE(Files::Stat("/", &status, Root()) == 0);
     Files::Testing::ReleaseVolume(same);
     REQUIRE(TestScheduler::volume_violations == 0);
 }
@@ -478,7 +537,7 @@ TEST_CASE("a task that holds one volume's lock and touches another is a violatio
 TEST_CASE("each task reads back the error of its own failure", "[concurrency][errors]")
 {
     const TwoVolumes volumes;
-    REQUIRE(Files::Remount("/b", MountMode::ReadOnly) == 0);
+    REQUIRE(Files::Remount("/b", MountMode::ReadOnly, Root()) == 0);
     constexpr int Rounds = 3000;
     std::atomic<int> wrong = 0;
     const auto body = [&](const char* path, uint64_t expected)
@@ -496,7 +555,7 @@ TEST_CASE("each task reads back the error of its own failure", "[concurrency][er
         Task second(131, [&] { body("/a/missing.txt", User::SyscallErrorNotFound); });
     }
     REQUIRE(wrong == 0);
-    REQUIRE(Files::Remount("/b", MountMode::ReadWrite) == 0);
+    REQUIRE(Files::Remount("/b", MountMode::ReadWrite, Root()) == 0);
 }
 
 namespace
@@ -553,7 +612,7 @@ void Work(int worker, Expected* expected)
         }
         else if (action == 8)
         {
-            const uint64_t removed = Files::Remove(path.c_str());
+            const uint64_t removed = Files::Remove(path.c_str(), Root());
             if (removed == 0)
             {
                 expected->failures += known == expected->files.end() ? 1 : 0;
@@ -568,7 +627,7 @@ void Work(int worker, Expected* expected)
         else
         {
             User::FileStatus status{};
-            const uint64_t stat = Files::Stat(path.c_str(), &status);
+            const uint64_t stat = Files::Stat(path.c_str(), &status, Root());
             expected->failures += (stat == 0) == (known != expected->files.end()) ? 0 : 1;
         }
     }
@@ -613,11 +672,11 @@ TEST_CASE("workers on two volumes and /tmp keep their files while syncs, /proc r
                             while (working.load())
                             {
                                 const uint64_t made_read_only =
-                                    Files::Remount("/b", MountMode::ReadOnly);
+                                    Files::Remount("/b", MountMode::ReadOnly, Root());
                                 background_failures +=
                                     made_read_only == 0 || made_read_only == User::SyscallErrorBusy ? 0 : 1;
                                 std::this_thread::sleep_for(milliseconds(1));
-                                const uint64_t back = Files::Remount("/b", MountMode::ReadWrite);
+                                const uint64_t back = Files::Remount("/b", MountMode::ReadWrite, Root());
                                 background_failures +=
                                     back == 0 || back == User::SyscallErrorBusy ? 0 : 1;
                             }
@@ -634,7 +693,7 @@ TEST_CASE("workers on two volumes and /tmp keep their files while syncs, /proc r
         working = false;
     }
     REQUIRE(background_failures == 0);
-    REQUIRE(Files::Remount("/b", MountMode::ReadWrite) == 0);
+    REQUIRE(Files::Remount("/b", MountMode::ReadWrite, Root()) == 0);
 
     TaskFiles files;
     for (const Expected& worker : expected)
@@ -666,4 +725,126 @@ TEST_CASE("workers on two volumes and /tmp keep their files while syncs, /proc r
         }
     }
     REQUIRE(TestScheduler::volume_violations == 0);
+}
+
+namespace
+{
+
+class Stranger
+{
+public:
+    Stranger()
+    {
+        FeatherOS::Security::Fields fields{};
+        fields.user = fields.real_user = fields.saved_user = 1000;
+        fields.group = fields.real_group = fields.saved_group = 100;
+        fields.permitted = fields.base = User::RightsAll;
+        snapshot = FeatherOS::Security::Snapshot(FeatherOS::Security::Create(fields));
+        REQUIRE(snapshot);
+    }
+
+    Files::Caller Caller() const
+    {
+        return {snapshot.Get(), 0};
+    }
+
+private:
+    FeatherOS::Security::Snapshot snapshot;
+};
+
+} // namespace
+
+TEST_CASE("T5 11: paths walked while a directory of their chain changes mode are checked as found",
+          "[concurrency][access]")
+{
+    const TwoVolumes volumes;
+    REQUIRE(Files::MakeDirectory("/a/d", Root(), User::ModeGiven | 0755) == 0);
+    REQUIRE(Files::MakeDirectory("/a/d/e", Root(), User::ModeGiven | 0777) == 0);
+    {
+        TaskFiles setup;
+        REQUIRE(WriteFile(&setup.table, "/a/d/e/f.txt", "x") == 0);
+    }
+    REQUIRE(Files::ChangeMode("/a/d/e/f.txt", 0666, 0, Root()) == 0);
+    const Stranger stranger;
+
+    std::atomic<bool> flipping = true;
+    std::atomic<int> unexpected = 0;
+    std::atomic<int> refused = 0;
+    std::atomic<int> allowed = 0;
+    const auto judge = [&](uint64_t result)
+    {
+        if (result == User::SyscallErrorAccessDenied)
+        {
+            ++refused;
+        }
+        else if (!User::IsSyscallError(result))
+        {
+            ++allowed;
+        }
+        else
+        {
+            ++unexpected;
+        }
+    };
+    {
+        Task flipper(180,
+                     [&]
+                     {
+                         for (int round = 0; round < 150; ++round)
+                         {
+                             unexpected += Files::ChangeMode("/a/d", 0700, 0, Root()) == 0 ? 0 : 1;
+                             std::this_thread::yield();
+                             unexpected += Files::ChangeMode("/a/d", 0755, 0, Root()) == 0 ? 0 : 1;
+                             std::this_thread::yield();
+                         }
+                         flipping = false;
+                     });
+        Task statting(181,
+                      [&]
+                      {
+                          User::FileStatus status{};
+                          while (flipping.load())
+                          {
+                              judge(Files::Stat("/a/d/e/f.txt", &status, stranger.Caller()));
+                          }
+                      });
+        Task opening(182,
+                     [&]
+                     {
+                         TaskFiles files;
+                         while (flipping.load())
+                         {
+                             const uint64_t descriptor = Files::Open(
+                                 &files.table, "/a/d/e/f.txt", User::OpenRead, stranger.Caller());
+                             judge(descriptor);
+                             if (!User::IsSyscallError(descriptor))
+                             {
+                                 Files::Close(&files.table, descriptor);
+                             }
+                         }
+                     });
+        Task making(183,
+                    [&]
+                    {
+                        while (flipping.load())
+                        {
+                            const uint64_t made =
+                                Files::MakeDirectory("/a/d/e/n", stranger.Caller());
+                            judge(made);
+                            if (made == 0)
+                            {
+                                unexpected += Files::RemoveDirectory("/a/d/e/n", Root()) == 0 ? 0 : 1;
+                            }
+                        }
+                    });
+    }
+    REQUIRE(unexpected == 0);
+    REQUIRE(TestScheduler::volume_violations == 0);
+    REQUIRE(refused + allowed > 0);
+
+    User::FileStatus status{};
+    REQUIRE(Files::ChangeMode("/a/d", 0700, 0, Root()) == 0);
+    REQUIRE(Files::Stat("/a/d/e/f.txt", &status, stranger.Caller()) == User::SyscallErrorAccessDenied);
+    REQUIRE(Files::ChangeMode("/a/d", 0755, 0, Root()) == 0);
+    REQUIRE(Files::Stat("/a/d/e/f.txt", &status, stranger.Caller()) == 0);
 }

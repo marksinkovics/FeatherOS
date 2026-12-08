@@ -93,6 +93,7 @@ constexpr int ErrorNumber(uint64_t result)
     case User::SyscallErrorNoDevice:
         return ENXIO;
     case User::SyscallErrorUnknownFilesystemType:
+    case User::SyscallErrorNotMappable:
         return ENODEV;
     case User::SyscallErrorNetworkUnreachable:
         return ENETUNREACH;
@@ -100,6 +101,12 @@ constexpr int ErrorNumber(uint64_t result)
         return EHOSTUNREACH;
     case User::SyscallErrorNoBuffers:
         return ENOBUFS;
+    case User::SyscallErrorTooManyReferences:
+        return ETOOMANYREFS;
+    case User::SyscallErrorShuttingDown:
+        return ESHUTDOWN;
+    case User::SyscallErrorAccessDenied:
+        return EACCES;
     case User::SyscallErrorDestinationRequired:
         return EDESTADDRREQ;
     case User::SyscallErrorOptionNotSupported:

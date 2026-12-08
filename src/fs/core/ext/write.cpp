@@ -1354,8 +1354,15 @@ Status Ext2Filesystem::ChangeAttributes(NodeId node, const AttributeChanges& cha
     Inode inode = loaded->inode;
     if (changes.mode)
     {
-        inode.mode = static_cast<std::uint16_t>((inode.mode & ModeTypeMask) |
-                                                (*changes.mode & ModePermissions));
+        const auto stored = static_cast<std::uint16_t>((inode.mode & ModeTypeMask) |
+                                                       (*changes.mode & ModePermissions));
+        // Before the inode is written: from then on a crash or a failed commit may leave either
+        // mode, and a writer must not trust the new one until it is durable.
+        if (loaded->type == NodeType::File && (inode.mode & ~stored & ModeSetIds) != 0)
+        {
+            set_id_unsettled = true;
+        }
+        inode.mode = stored;
     }
     if (changes.owner)
     {
@@ -1386,13 +1393,74 @@ Status Ext2Filesystem::SetAttributes(NodeId node, const AttributeChanges& change
     return Journalled([&] { return ChangeAttributes(node, changes); });
 }
 
+Status Ext2Filesystem::SettleSetIdBits()
+{
+    if (journal == nullptr)
+    {
+        // The inode block went to the device when it was stored; the flush is what makes it
+        // survive a drive's cache.
+        if (const Status flushed = volume.Flush(); !flushed)
+        {
+            return flushed;
+        }
+        set_id_unsettled = false;
+        return {};
+    }
+    if (const Status committed = CommitTransaction(); !committed)
+    {
+        return committed;
+    }
+    // A commit on an aborted journal succeeds without writing.
+    if (journal->aborted)
+    {
+        return std::unexpected(Error::ReadOnly);
+    }
+    set_id_unsettled = false;
+    return {};
+}
+
+Status Ext2Filesystem::ClearSetIdBits(NodeId file)
+{
+    Buffers buffers(block_size, 1);
+    if (buffers.Empty())
+    {
+        return std::unexpected(Error::OutOfMemory);
+    }
+    const Result<Node> loaded = LoadNode(file, buffers[0]);
+    if (!loaded)
+    {
+        return Failure(loaded);
+    }
+    if (loaded->type != NodeType::File)
+    {
+        return std::unexpected(Error::InvalidArgument);
+    }
+    if ((loaded->inode.mode & ModeSetIds) != 0)
+    {
+        AttributeChanges cleared{};
+        cleared.mode =
+            std::uint32_t{loaded->inode.mode} & ModePermissions & ~std::uint32_t{ModeSetIds};
+        if (const Status changed = Journalled([&] { return ChangeAttributes(file, cleared); });
+            !changed)
+        {
+            return changed;
+        }
+    }
+    else if (!set_id_unsettled)
+    {
+        return {};
+    }
+    return SettleSetIdBits();
+}
+
 Result<std::size_t> Ext2Filesystem::Write(NodeId file, std::uint64_t offset,
-                                          std::span<const std::uint8_t> data)
+                                          std::span<const std::uint8_t> data, Reserve reserve)
 {
     if (read_only)
     {
         return Refused();
     }
+    const ReserveScope scope(*this, reserve);
     Result<std::size_t> result = Journalled([&] { return WriteFile(file, offset, data); });
     if (!result && result.error() == Error::NoSpace && OverflowedAlone())
     {
@@ -1467,7 +1535,12 @@ Status Ext2Filesystem::Sync()
         }
         superblock_clean = true;
     }
-    return volume.Flush();
+    if (const Status flushed = volume.Flush(); !flushed)
+    {
+        return flushed;
+    }
+    set_id_unsettled = false;
+    return {};
 }
 
 } // namespace FeatherDisk::Ext

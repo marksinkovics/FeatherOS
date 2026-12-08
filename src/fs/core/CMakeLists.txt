@@ -200,8 +200,11 @@ add_executable(featherdisk_core_tests
     tests/ext_journal_tests.cpp
     tests/ext_journal_write_tests.cpp
     tests/ext_orphan_tests.cpp
+    tests/ext_ownership_tests.cpp
     tests/ext_remount_tests.cpp
     tests/ext_rename_crash_tests.cpp
+    tests/ext_reserve_tests.cpp
+    tests/ext_set_id_tests.cpp
     tests/ext_transaction_crash_tests.cpp
     tests/ext_transaction_tests.cpp
     tests/fat_directory_tests.cpp

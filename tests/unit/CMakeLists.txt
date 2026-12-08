@@ -33,6 +33,8 @@ set(FEATHERDISK_CATCH2_TARGET Catch2::Catch2WithMain)
 add_subdirectory("${FEATHEROS_ROOT}/src/fs/core" "${CMAKE_CURRENT_BINARY_DIR}/fs_core")
 
 add_executable(featheros_unit_tests
+    kernel/filesystem/access_enforcement_tests.cpp
+    kernel/filesystem/access_rules_tests.cpp
     kernel/filesystem/boot_disk_tests.cpp
     kernel/filesystem/concurrency_tests.cpp
     kernel/filesystem/disk_volumes_tests.cpp
@@ -40,7 +42,10 @@ add_executable(featheros_unit_tests
     kernel/filesystem/mount_table_tests.cpp
     kernel/filesystem/path_tests.cpp
     kernel/filesystem/symbolic_link_tests.cpp
+    kernel/filesystem/pin_tests.cpp
     kernel/filesystem/pipe_tests.cpp
+    kernel/filesystem/recording_driver.cpp
+    kernel/filesystem/recording_driver_tests.cpp
     kernel/filesystem/virtual_files_tests.cpp
     kernel/elf/elf_loader_tests.cpp
     kernel/framebuffer/framebuffer_tests.cpp
@@ -78,6 +83,7 @@ add_executable(featheros_unit_tests
     kernel/storage/ahci_recovery_tests.cpp
     kernel/storage/ata_identify_tests.cpp
     kernel/storage/controllers_tests.cpp
+    kernel/storage/completion_deadline_tests.cpp
     kernel/storage/disk_tests.cpp
     kernel/storage/model_disk.cpp
     kernel/storage/fake_ahci.cpp
@@ -109,23 +115,54 @@ add_executable(featheros_unit_tests
     kernel/usb/scsi_tests.cpp
     kernel/usb/service_tests.cpp
     kernel/usb/storage_driver_tests.cpp
+    kernel/security/access_tests.cpp
+    kernel/security/derive_tests.cpp
+    kernel/security/files_source_tests.cpp
+    kernel/security/rights_tests.cpp
+    kernel/security/set_id_spawn_tests.cpp
+    kernel/security/set_id_tests.cpp
+    kernel/security/signal_tests.cpp
+    kernel/security/spawn_request_tests.cpp
     kernel/sync/volume_mutex_tests.cpp
     kernel/support/physical_memory.cpp
     support/network_stubs.cpp
     support/page_cache_host.cpp
     support/scheduler_stubs.cpp
     support/terminal_device.cpp
+    support/legacy_term.cpp
+    user/vt/vt_bounds_tests.cpp
+    user/vt/vt_differential_tests.cpp
+    user/vt/vt_fixture_tests.cpp
+    user/vt/vt_fuzz_tests.cpp
+    user/vt/vt_history_tests.cpp
+    user/vt/vt_keys_tests.cpp
+    user/vt/vt_paste_tests.cpp
+    user/vt/vt_screen_tests.cpp
     kernel/input/keyboard_tests.cpp
     kernel/input/pointer_tests.cpp
+    kernel/ipc/local_socket_tests.cpp
     kernel/boot_options_tests.cpp
+    kernel/display/display_tests.cpp
+    kernel/display/ramfb_tests.cpp
+    kernel/firmware/fake_fw_cfg.cpp
+    kernel/firmware/fw_cfg_tests.cpp
+    kernel/memory/device_tree_tests.cpp
     kernel/input/i8042_tests.cpp
+    kernel/input/synaptics_tests.cpp
     kernel/kernel_test/kernel_test_mode_tests.cpp
     kernel/klogger/klogger_tests.cpp
     kernel/klogger/log_ring_tests.cpp
     kernel/memory/dma_tests.cpp
+    kernel/memory/paging_tests.cpp
+    kernel/arch/acpi_wake_tests.cpp
+    kernel/arch/local_apic_tests.cpp
+    kernel/arch/timer_calibration_tests.cpp
     kernel/memory/kernel_stack_tests.cpp
     kernel/memory/memory_map_tests.cpp
+    kernel/memory/memory_object_tests.cpp
+    kernel/memory/regions_tests.cpp
     kernel/memory/user_copy_tests.cpp
+    kernel/memory/user_mappings_tests.cpp
     kernel/process/calculator_tests.cpp
     kernel/process/command_line_tests.cpp
     kernel/process/dhcp_lease_tests.cpp
@@ -141,26 +178,170 @@ add_executable(featheros_unit_tests
     kernel/process/process_arguments_tests.cpp
     kernel/process/process_table_tests.cpp
     kernel/process/signals_tests.cpp
+    kernel/splash/log_view_tests.cpp
+    kernel/splash/player_tests.cpp
     kernel/syscall/syscall_tests.cpp
     kernel/terminal/pseudo_terminal_tests.cpp
+    kernel/terminal/switch_hold_tests.cpp
     kernel/terminal/terminal_tests.cpp
     kernel/time/calendar_tests.cpp
+    kernel/time/monotonic_tests.cpp
     kernel/time/wall_clock_tests.cpp
+    kernel/string/copy_forward_tests.cpp
     kernel/string/format_tests.cpp
+    support/device_tree_builder.cpp
     support/font_builder.cpp
+    support/outline_builder.cpp
+    user/apps/files_format_tests.cpp
+    user/apps/files_model_tests.cpp
+    user/apps/files_operations_tests.cpp
+    user/apps/files_open_tests.cpp
+    user/apps/files_real_tests.cpp
+    user/apps/files_view_tests.cpp
+    user/apps/calc_view_tests.cpp
+    user/apps/keypad_tests.cpp
+    user/apps/notes_model_tests.cpp
+    user/apps/notes_view_tests.cpp
+    user/apps/settings_facts_tests.cpp
+    user/apps/settings_model_tests.cpp
+    user/apps/settings_view_tests.cpp
+    user/desktop/panes_tests.cpp
+    user/auth_accounts_tests.cpp
+    user/auth_backoff_tests.cpp
+    user/auth_elevate_tests.cpp
+    user/auth_first_accounts_tests.cpp
+    user/auth_hash_tests.cpp
+    user/auth_job_tests.cpp
+    user/auth_login_tests.cpp
+    user/auth_migration_tests.cpp
+    user/auth_new_user_tests.cpp
+    user/auth_shadow_file_tests.cpp
+    user/auth_shadow_tests.cpp
+    user/auth_ticket_tests.cpp
+    user/auth_vector_tests.cpp
+    user/auth_verifier_tests.cpp
+    user/auth_test_disk_tests.cpp
+    user/security_names_tests.cpp
+    user/file_copy_tests.cpp
+    user/file_mode_tests.cpp
+    support/picture_dump.cpp
     user/font_data_tests.cpp
     user/font_tests.cpp
+    user/apps/terminal/terminal_grid_tests.cpp
+    user/apps/terminal/terminal_session_tests.cpp
+    user/art_tests.cpp
+    user/boot_picture/frame_file_tests.cpp
+    user/boot_picture/painter_tests.cpp
+    user/card_tests.cpp
+    user/desktop/bar_tests.cpp
+    user/desktop/bar_menus_tests.cpp
+    user/desktop/dialogs_tests.cpp
+    user/desktop/client_tests.cpp
+    user/desktop/clipboard_tests.cpp
+    user/desktop/clock_tests.cpp
+    user/desktop/cursor_tests.cpp
+    user/desktop/decoration_tests.cpp
+    user/desktop/desk_tests.cpp
+    user/desktop/dock_tests.cpp
+    user/desktop/dock_view_tests.cpp
+    user/desktop/effects_tests.cpp
+    user/desktop/feather_tests.cpp
+    user/desktop/frame_menu_tests.cpp
+    user/desktop/frame_stats_tests.cpp
+    user/desktop/log_budget_tests.cpp
+    user/desktop/overview_tests.cpp
+    user/desktop/notices_tests.cpp
+    user/desktop/disk_watch_tests.cpp
+    user/desktop/notice_view_tests.cpp
+    user/desktop/placement_tests.cpp
+    user/desktop/quill_tests.cpp
+    user/desktop/quill_view_tests.cpp
+    user/desktop/scene_tests.cpp
+    user/desktop/veil_tests.cpp
+    user/desktop/removable_tests.cpp
+    user/desktop/seat_tests.cpp
+    user/desktop/server_tests.cpp
+    user/desktop/settings_tests.cpp
+    user/desktop/session_accounts_tests.cpp
+    user/desktop/session_config_tests.cpp
+    user/desktop/settings_relay_tests.cpp
+    user/desktop/shell_app_tests.cpp
+    user/desktop/session_server_tests.cpp
+    user/desktop/console_keeper_tests.cpp
+    user/desktop/greeter_link_tests.cpp
+    user/desktop/greeter_tests.cpp
+    user/desktop/session_state_tests.cpp
+    user/desktop/session_tests.cpp
+    user/desktop/shell_link_tests.cpp
+    user/desktop/stage_tests.cpp
+    user/desktop/supervisor_tests.cpp
+    user/desktop/switcher_tests.cpp
+    user/desktop/thumbnails_tests.cpp
+    user/desktop/transport_tests.cpp
+    user/desktop/trash_tests.cpp
+    user/desktop/wire_tests.cpp
+    user/desktop/wm_animation_tests.cpp
+    user/desktop/wm_geometry_tests.cpp
+    user/desktop/wm_manager_tests.cpp
+    user/desktop/wm_resize_tests.cpp
+    user/desktop/wm_menu_tests.cpp
+    user/desktop/wm_shortcuts_tests.cpp
+    user/ui/animation_tests.cpp
+    user/ui/contrast_tests.cpp
+    user/ui/controls_tests.cpp
+    user/ui/dialog_tests.cpp
+    user/ui/document_tests.cpp
+    user/ui/file_dialog_tests.cpp
+    user/ui/event_tests.cpp
+    user/ui/fonts_tests.cpp
+    user/ui/gallery_tests.cpp
+    user/ui/hub_tests.cpp
+    user/ui/keymap_tests.cpp
+    user/ui/layout_tests.cpp
+    user/ui/list_tests.cpp
+    user/ui/menu_tests.cpp
+    user/ui/paint_tests.cpp
+    user/ui/scroll_tests.cpp
+    user/ui/semantic_tests.cpp
+    user/ui/tab_view_tests.cpp
+    user/ui/table_tests.cpp
+    user/ui/text_area_tests.cpp
+    user/ui/text_buffer_tests.cpp
+    user/ui/text_input_tests.cpp
+    user/ui/text_field_tests.cpp
+    user/ui/window_host_tests.cpp
+    user/blend_tests.cpp
+    user/canvas_tests.cpp
+    user/shape_tests.cpp
+    user/nine_slice_tests.cpp
+    user/outlines_tests.cpp
+    user/outline_renderer_tests.cpp
     user/graphics_tests.cpp
+    user/hardware_report_tests.cpp
+    user/region_tests.cpp
     user/tile_sheet_tests.cpp
+    user/tokens_tests.cpp
+    user/text/flow_tests.cpp
+    user/text/layout_tests.cpp
+    user/text/segment_tests.cpp
+    user/text/shape_tests.cpp
+    user/text/text_support.cpp
     user/utf8_tests.cpp
     user/wickdeep_art_tests.cpp
     libc/address_text_tests.cpp
+    libc/local_address_tests.cpp
+    libc/message_control_tests.cpp
+    libc/copy_bytes_tests.cpp
+    libc/directory_stream_tests.cpp
     libc/dns_message_tests.cpp
     libc/environment_table_tests.cpp
+    libc/file_mode_tests.cpp
     libc/float_parse_tests.cpp
+    libc/fsstat_table_tests.cpp
     libc/heap_allocator_tests.cpp
     libc/heap_sort_tests.cpp
     libc/hosts_file_tests.cpp
+    libc/identity_tests.cpp
     libc/integer_parse_tests.cpp
     libc/math_tests.cpp
     libc/printf_tests.cpp
@@ -205,6 +386,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/filesystem/path.cpp"
     "${FEATHEROS_ROOT}/src/kernel/filesystem/path_walk.cpp"
     "${FEATHEROS_ROOT}/src/kernel/storage/cache_sizing.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/storage/completion_deadline.cpp"
     "${FEATHEROS_ROOT}/src/kernel/storage/core_block_device.cpp"
     "${FEATHEROS_ROOT}/src/kernel/storage/disk.cpp"
     "${FEATHEROS_ROOT}/src/kernel/storage/ahci/fis.cpp"
@@ -256,9 +438,15 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/network/tcp_connection.cpp"
     "${FEATHEROS_ROOT}/src/kernel/network/udp.cpp"
     "${FEATHEROS_ROOT}/src/libc/address_text.cpp"
+    "${FEATHEROS_ROOT}/src/libc/local_address.cpp"
+    "${FEATHEROS_ROOT}/src/libc/message_control.cpp"
     "${FEATHEROS_ROOT}/src/libc/big_integer.cpp"
     "${FEATHEROS_ROOT}/src/libc/dns_message.cpp"
     "${FEATHEROS_ROOT}/src/libc/environment_table.cpp"
+    "${FEATHEROS_ROOT}/src/libc/file_mode.cpp"
+    "${FEATHEROS_ROOT}/src/libc/fsstat_table.cpp"
+    "${FEATHEROS_ROOT}/src/libc/copy_bytes.cpp"
+    "${FEATHEROS_ROOT}/src/libc/directory_stream.cpp"
     "${FEATHEROS_ROOT}/src/libc/float_bits.cpp"
     "${FEATHEROS_ROOT}/src/libc/float_format.cpp"
     "${FEATHEROS_ROOT}/src/libc/float_parse.cpp"
@@ -266,6 +454,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/libc/heap_allocator.cpp"
     "${FEATHEROS_ROOT}/src/libc/heap_sort.cpp"
     "${FEATHEROS_ROOT}/src/libc/hosts_file.cpp"
+    "${FEATHEROS_ROOT}/src/libc/identity.cpp"
     "${FEATHEROS_ROOT}/src/libc/math_functions.cpp"
     "${FEATHEROS_ROOT}/src/libc/regex_engine.cpp"
     "${FEATHEROS_ROOT}/src/libc/resolv_conf.cpp"
@@ -287,38 +476,254 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/libcxx/src/string.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/thread.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/tree.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/files/format.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/files/host_files.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/files/model.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/files/open_with.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/files/operations.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/files/places.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/files/view.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/calc/keypad.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/calc/view.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/notes/model.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/notes/view.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/settings/facts.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/settings/model.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/settings/view.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/terminal/app.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/terminal/emulator.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/terminal/grid_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/terminal/palette.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/terminal/session.cpp"
+    "${FEATHEROS_ROOT}/src/user/boot_picture/frame_file.cpp"
+    "${FEATHEROS_ROOT}/src/user/boot_picture/layout.cpp"
+    "${FEATHEROS_ROOT}/src/user/boot_picture/painter.cpp"
     "${FEATHEROS_ROOT}/src/user/calculator.cpp"
     "${FEATHEROS_ROOT}/src/user/calendar.cpp"
     "${FEATHEROS_ROOT}/src/user/command_line.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/client/connection.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/client/layer.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/client/popup.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/client/shell.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/client/test_pattern.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/client/window.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/clipboard.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/settings_relay.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/clock.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/cursor.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/curtain.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/decoration.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/desk.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/effects.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/frame_menu.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/overview_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/scene_file.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/frame_stats.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/log_budget.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/seat.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/server.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/shell_link.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/stage.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/veil.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/switcher_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/thumbnails.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/transport.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/greeter/model.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/greeter/shake.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/greeter/view.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/placement.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/scene/scene.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/accounts.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/console_keeper.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/control.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/control_reader.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/directory_source.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/frame.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/gate.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/greeter_link.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/greeter_wire.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/launch_plan.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/password_feed.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/registry.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/removable.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/lock.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/session_config.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/roles.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/session_client.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/session_server.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/session_state.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/session_wire.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/supervisor.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/bar_controller.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/bar_menus.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/bar_model.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/bar_tracking.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/dialogs.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/bar_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/commands.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/disk_watch.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/dock_model.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/dock_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/feather_model.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/settings/panes.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/notices.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/popover.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/quill_state.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/quill_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/results.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/score.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/settings.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/shell_app.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/status.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/toast_layer.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/trash_state.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/trash/system_files.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/trash/trash.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wire/access_messages.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wire/clipboard_messages.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wire/decoder.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wire/descriptor_slot.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wire/encoder.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wire/glyphs.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wire/messages.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wire/shell_messages.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/animation.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/geometry.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/manager.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/menu.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/overview.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/resize.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/shortcuts.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/switcher.cpp"
     "${FEATHEROS_ROOT}/src/user/dhcp_lease.cpp"
     "${FEATHEROS_ROOT}/src/user/dhcp_message.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/account_files.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/accounts.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/attempts.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/backoff.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/elevate.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/first_accounts.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/held_file.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/job.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/login.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/migration.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/new_user.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/sha256.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/shadow.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/shadow_file.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/ticket.cpp"
+    "${FEATHEROS_ROOT}/src/user/auth/verifier.cpp"
+    "${FEATHEROS_ROOT}/src/user/file_copy.cpp"
+    "${FEATHEROS_ROOT}/src/user/file_mode.cpp"
     "${FEATHEROS_ROOT}/src/user/gfx_check.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/canvas.cpp"
+    "${FEATHEROS_ROOT}/src/user/hardware_report.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/corner_mask.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/dirty_region.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/display.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/font.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/font_console.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/mask.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/nine_slice.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/outline_cache.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/outline_renderer.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/outlines.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/region.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/surface.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/tile_sheet.cpp"
     "${FEATHEROS_ROOT}/src/user/http_message.cpp"
     "${FEATHEROS_ROOT}/src/user/init_config.cpp"
+    "${FEATHEROS_ROOT}/src/user/security_names.cpp"
     "${FEATHEROS_ROOT}/src/user/key_decoder.cpp"
     "${FEATHEROS_ROOT}/src/user/line_editor.cpp"
     "${FEATHEROS_ROOT}/src/user/ntp_message.cpp"
     "${FEATHEROS_ROOT}/src/user/process_table.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/face.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/flow.cpp"
     "${FEATHEROS_ROOT}/src/user/text/font_data.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/foreign.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/layout.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/lines.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/segment.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/shape.cpp"
     "${FEATHEROS_ROOT}/src/user/text/utf8.cpp"
+    "${FEATHEROS_ROOT}/src/user/vt/keys.cpp"
+    "${FEATHEROS_ROOT}/src/user/vt/paste.cpp"
+    "${FEATHEROS_ROOT}/src/user/vt/screen.cpp"
+    "${FEATHEROS_ROOT}/src/user/vt/scrollback.cpp"
+    "${FEATHEROS_ROOT}/src/user/vt/selection.cpp"
     "${FEATHEROS_ROOT}/src/user/text_tools.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/animation.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/application.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/art.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/card.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/clipboard.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/connection_hub.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/button.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/icon_grid.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/label.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/list_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/progress.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/scroll_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/segmented.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/simple.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/slider.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/table_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/tab_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/tabs.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/text_area.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/text_field.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/toggle.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/dialog.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/directory_lister.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/document.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/document_path.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/fade.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/file_dialog.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/fonts.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/gallery.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/host.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/keymap.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/layer_host.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/layout.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/menu.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/menu_bar_model.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/offscreen_host.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/popup_surface.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/root.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/semantic.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/text_buffer.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/text_cache.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/timer.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/toast.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/tokens.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/tooltip.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/widget.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/window.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/window_host.cpp"
     "${FEATHEROS_ROOT}/src/user/vi_editor.cpp"
     "${FEATHEROS_ROOT}/src/user/wickdeep/art.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/arch/aarch64/device_tree.cpp"
     "${FEATHEROS_ROOT}/src/kernel/arch/aarch64/pci_device_tree.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/display/display.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/display/ramfb.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/firmware/fw_cfg.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/arch/x86_64/acpi_wake.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/arch/x86_64/calibration.cpp"
     "${FEATHEROS_ROOT}/src/kernel/arch/x86_64/i8042.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/arch/x86_64/synaptics.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/arch/x86_64/local_apic_registers.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/arch/x86_64/page_attributes.cpp"
     "${FEATHEROS_ROOT}/src/kernel/klogger.cpp"
     "${FEATHEROS_ROOT}/src/kernel/log_ring.cpp"
     "${FEATHEROS_ROOT}/src/kernel/memory/dma.cpp"
     "${FEATHEROS_ROOT}/src/kernel/memory/kernel_stack.cpp"
     "${FEATHEROS_ROOT}/src/kernel/memory/memory_map.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/memory/memory_object.cpp"
     "${FEATHEROS_ROOT}/src/kernel/memory/page_allocator.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/memory/regions.cpp"
     "${FEATHEROS_ROOT}/src/kernel/memory/user_copy.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/memory/user_mappings.cpp"
     "${FEATHEROS_ROOT}/src/kernel/pci/msi.cpp"
     "${FEATHEROS_ROOT}/src/kernel/pci/pci.cpp"
     "${FEATHEROS_ROOT}/src/kernel/usb/descriptors.cpp"
@@ -342,18 +747,31 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/usb/xhci/td.cpp"
     "${FEATHEROS_ROOT}/src/kernel/usb/xhci/transfer.cpp"
     "${FEATHEROS_ROOT}/src/kernel/process_arguments.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/security/access.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/security/credentials.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/security/derive.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/security/rights.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/security/signal_rule.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/security/spawn_request.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/splash/log_view.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/splash/player.cpp"
     "${FEATHEROS_ROOT}/src/kernel/sync/volume_mutex.cpp"
     "${FEATHEROS_ROOT}/src/kernel/syscall.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/time/monotonic.cpp"
     "${FEATHEROS_ROOT}/src/kernel/time/wall_clock.cpp"
     "${FEATHEROS_ROOT}/src/kernel/thread_local_storage.cpp"
     "${FEATHEROS_ROOT}/src/kernel/thread_stacks.cpp"
     "${FEATHEROS_ROOT}/src/kernel/files.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/ipc/local_socket.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/ipc/local_socket_calls.cpp"
     "${FEATHEROS_ROOT}/src/kernel/futex.cpp"
     "${FEATHEROS_ROOT}/src/kernel/pipe.cpp"
     "${FEATHEROS_ROOT}/src/kernel/poll.cpp"
     "${FEATHEROS_ROOT}/src/kernel/signals.cpp"
     "${FEATHEROS_ROOT}/src/kernel/terminal/pseudo_terminal.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/terminal/switch_hold.cpp"
     "${FEATHEROS_ROOT}/src/kernel/terminal/terminal.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/string/copy_forward.cpp"
     "${FEATHEROS_ROOT}/src/kernel/string/format.cpp"
 )
 target_compile_features(featheros_unit_tests PRIVATE cxx_std_23)
@@ -362,7 +780,19 @@ target_compile_features(featheros_unit_tests PRIVATE cxx_std_23)
 target_compile_definitions(featheros_unit_tests PRIVATE FEATHEROS_HOST_TEST
     FEATHEROS_STD_NAMESPACE=featheros_std
     FEATHEROS_FONT_DIRECTORY="${FEATHEROS_ROOT}/initramfs/fonts"
-    FEATHEROS_FONT_REFERENCE="${CMAKE_CURRENT_SOURCE_DIR}/user/data/font_reference.txt")
+    FEATHEROS_SYSCALL_ABI_HEADER="${FEATHEROS_ROOT}/src/user/syscall_abi.h"
+    FEATHEROS_FILES_SOURCE="${FEATHEROS_ROOT}/src/kernel/files.cpp"
+    FEATHEROS_PROCESS_SOURCE="${FEATHEROS_ROOT}/src/kernel/process.cpp"
+    FEATHEROS_INIT_CONF="${FEATHEROS_ROOT}/initramfs/init.conf"
+    FEATHEROS_INIT_DESKTOP_CONF="${FEATHEROS_ROOT}/initramfs/init.desktop.conf"
+    FEATHEROS_OUTLINES_FILE="${FEATHEROS_ROOT}/initramfs/gui/outlines.fvo"
+    FEATHEROS_BOOT_FILE="${FEATHEROS_ROOT}/initramfs/gui/boot.ffbp"
+    FEATHEROS_BOOT_SAMPLES="${FEATHEROS_ROOT}/tools/gui/boot_samples.txt"
+    FEATHEROS_FONT_REFERENCE="${CMAKE_CURRENT_SOURCE_DIR}/user/data/font_reference.txt"
+    FEATHEROS_FONT_CASES="${CMAKE_CURRENT_SOURCE_DIR}/user/data/ffnt_cases.txt"
+    FEATHEROS_TREE_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/user/data"
+    FEATHEROS_APPS_DIRECTORY="${FEATHEROS_ROOT}/initramfs/apps"
+    FEATHEROS_APPS_TEST_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/user/data/apps")
 set_source_files_properties(libcxx/algorithm_tests.cpp libcxx/array_span_tests.cpp
     libcxx/atomic_tests.cpp libcxx/charconv_tests.cpp libcxx/chrono_tests.cpp libcxx/deque_tests.cpp
     libcxx/map_set_tests.cpp libcxx/string_tests.cpp libcxx/unordered_tests.cpp
@@ -382,6 +812,11 @@ set_source_files_properties(libcxx/algorithm_tests.cpp libcxx/array_span_tests.c
     libcxx/tuple_tests.cpp libcxx/type_traits_tests.cpp libcxx/utility_tests.cpp
     libcxx/variant_tests.cpp libcxx/vector_tests.cpp
     PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wshadow;-Werror")
+# process.h picks its address constants by architecture; the mapping code uses none of the ones
+# that differ.
+set_source_files_properties(kernel/memory/user_mappings_tests.cpp
+    "${FEATHEROS_ROOT}/src/kernel/memory/user_mappings.cpp"
+    PROPERTIES COMPILE_DEFINITIONS ARCH_x86_64)
 target_include_directories(featheros_unit_tests PRIVATE
     "${FEATHEROS_ROOT}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -389,6 +824,8 @@ target_include_directories(featheros_unit_tests PRIVATE
 )
 target_link_libraries(featheros_unit_tests PRIVATE Catch2::Catch2WithMain featherdisk_core
     featherdisk_standard_host)
+# document_path.cpp asks the host for the user that FeatherOS does not have yet.
+target_compile_definitions(featheros_unit_tests PRIVATE FEATHEROS_DOCUMENT_HOST_USER)
 # The VFS reads the core's 1 KiB ext2, ext3 and ext4 images as partitions, when e2fsprogs made
 # them.
 if (TARGET featherdisk_ext_test_images)
@@ -402,8 +839,173 @@ endif ()
 if (FEATHERDISK_E2FSCK)
     target_compile_definitions(featheros_unit_tests PRIVATE FEATHEROS_E2FSCK="${FEATHERDISK_E2FSCK}")
 endif ()
+# Only the set-ID tests read an image back with debugfs, and a target-wide definition would
+# rebuild every test.
+if (FEATHERDISK_DEBUGFS)
+    set_property(SOURCE kernel/filesystem/filesystem_tests.cpp APPEND PROPERTY
+        COMPILE_DEFINITIONS FEATHEROS_DEBUGFS="${FEATHERDISK_DEBUGFS}")
+endif ()
+
+# The frame file's test re-renders the frames from the outlines boot.py makes; without Python it
+# skips that part.
+find_program(FEATHEROS_PYTHON python3)
+if (FEATHEROS_PYTHON)
+    set(boot_outlines "${CMAKE_CURRENT_BINARY_DIR}/boot_outlines.fvo")
+    add_custom_command(OUTPUT "${boot_outlines}"
+        COMMAND "${FEATHEROS_PYTHON}" "${FEATHEROS_ROOT}/tools/gui/boot.py" --outlines "${boot_outlines}"
+        DEPENDS "${FEATHEROS_ROOT}/tools/gui/boot.py" "${FEATHEROS_ROOT}/tools/gui/art/boot.json"
+            "${FEATHEROS_ROOT}/tools/gui/fvol.py" "${FEATHEROS_ROOT}/tools/gui/outlines.py"
+        VERBATIM)
+    add_custom_target(boot_outlines_file DEPENDS "${boot_outlines}")
+    add_dependencies(featheros_unit_tests boot_outlines_file)
+    target_compile_definitions(featheros_unit_tests PRIVATE FEATHEROS_BOOT_OUTLINES="${boot_outlines}")
+endif ()
+
+# The test disk's account files (tools/disk_accounts.py), parsed by the code `login` runs.
+if (FEATHEROS_PYTHON)
+    set(disk_accounts_directory "${CMAKE_CURRENT_BINARY_DIR}/disk_accounts")
+    set(disk_accounts_second_root_directory "${CMAKE_CURRENT_BINARY_DIR}/disk_accounts_second_root")
+    set(disk_accounts_stamp "${CMAKE_CURRENT_BINARY_DIR}/disk_accounts.stamp")
+    add_custom_command(OUTPUT "${disk_accounts_stamp}"
+        COMMAND "${FEATHEROS_PYTHON}" "${FEATHEROS_ROOT}/tools/disk_accounts.py"
+            --write "${disk_accounts_directory}"
+        COMMAND "${FEATHEROS_PYTHON}" "${FEATHEROS_ROOT}/tools/disk_accounts.py"
+            --write "${disk_accounts_second_root_directory}" --second-root
+        COMMAND "${CMAKE_COMMAND}" -E touch "${disk_accounts_stamp}"
+        DEPENDS "${FEATHEROS_ROOT}/tools/disk_accounts.py"
+        VERBATIM)
+    add_custom_target(disk_accounts_files DEPENDS "${disk_accounts_stamp}")
+    add_dependencies(featheros_unit_tests disk_accounts_files)
+    target_compile_definitions(featheros_unit_tests PRIVATE
+        FEATHEROS_DISK_ACCOUNTS="${disk_accounts_directory}"
+        FEATHEROS_DISK_ACCOUNTS_SECOND_ROOT="${disk_accounts_second_root_directory}")
+endif ()
 
 catch_discover_tests(featheros_unit_tests)
+
+# The host renderer of the desktop's artwork, which the gui.* checks compare with the design. It
+# draws with the code the programs run.
+add_executable(guirender
+    tools/guirender.cpp
+    tools/boot_frames.cpp
+    "${FEATHEROS_ROOT}/src/user/apps/terminal/emulator.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/terminal/grid_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/terminal/palette.cpp"
+    "${FEATHEROS_ROOT}/src/user/boot_picture/frame_file.cpp"
+    "${FEATHEROS_ROOT}/src/user/boot_picture/layout.cpp"
+    "${FEATHEROS_ROOT}/src/user/boot_picture/painter.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/framebuffer/console_font.c"
+    "${FEATHEROS_ROOT}/src/user/desktop/client/test_pattern.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/cursor.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/greeter/model.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/greeter/shake.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/greeter/view.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/curtain.cpp"
+    "${FEATHEROS_ROOT}/src/user/command_line.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/client/shell.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/registry.cpp"
+    "${FEATHEROS_ROOT}/src/user/security_names.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/bar_model.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/bar_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/commands.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/dock_model.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/dock_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/feather_model.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/notices.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/popover.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/status.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/toast_layer.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wire/glyphs.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wire/messages.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wire/shell_messages.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/decoration.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/effects.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/frame_menu.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/overview_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/scene_file.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/stage.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/veil.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/switcher_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/thumbnails.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/placement.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/scene/scene.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/geometry.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/menu.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/overview.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wm/switcher.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/canvas.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/corner_mask.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/dirty_region.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/font.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/font_console.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/mask.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/nine_slice.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/outline_cache.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/outline_renderer.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/outlines.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/region.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/surface.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/face.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/flow.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/font_data.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/foreign.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/layout.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/lines.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/segment.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/shape.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/utf8.cpp"
+    "${FEATHEROS_ROOT}/src/user/vt/screen.cpp"
+    "${FEATHEROS_ROOT}/src/user/vt/scrollback.cpp"
+    "${FEATHEROS_ROOT}/src/user/vt/selection.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/animation.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/art.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/card.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/clipboard.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/button.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/icon_grid.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/label.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/list_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/progress.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/scroll_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/segmented.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/simple.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/slider.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/table_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/tab_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/tabs.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/text_area.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/text_field.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/toggle.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/dialog.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/directory_lister.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/document.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/document_path.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/fade.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/file_dialog.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/fonts.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/gallery.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/host.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/keymap.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/layout.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/menu.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/offscreen_host.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/popup_surface.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/root.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/semantic.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/text_buffer.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/text_cache.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/timer.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/toast.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/tokens.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/tooltip.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/widget.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/window.cpp")
+target_compile_features(guirender PRIVATE cxx_std_23)
+target_compile_definitions(guirender PRIVATE FEATHEROS_HOST_TEST FEATHEROS_DOCUMENT_HOST_USER)
+target_include_directories(guirender PRIVATE "${FEATHEROS_ROOT}/src" "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# tools/text/repin.py, the picture pins' review and rewrite, on a fabricated run.
+add_test(NAME text.repin COMMAND python3 "${FEATHEROS_ROOT}/tools/text/test_repin.py")
 
 # The committed fonts: their checksums and files, and byte-identical regeneration, which needs
 # freetype-py (tools/fonts/requirements.txt) and is skipped without it.
@@ -411,6 +1013,63 @@ add_test(NAME fonts.files COMMAND python3 "${FEATHEROS_ROOT}/tools/fonts/check.p
 add_test(NAME fonts.reproducible
     COMMAND python3 "${FEATHEROS_ROOT}/tools/fonts/generate.py" --check)
 set_tests_properties(fonts.reproducible PROPERTIES SKIP_RETURN_CODE 77)
+# opentype.py against synthetic tables and the HarfBuzz reference; needs neither freetype-py nor
+# hb-shape. fonts.kerning_hb checks every pair of the repertoire against hb-shape itself and skips
+# (77) without hb-shape or with another HarfBuzz version than the reference's. fonts.cases is the
+# mutated-file list being what ffnt_cases.py writes; font_data_tests.cpp checks the parser on it.
+add_test(NAME fonts.kerning COMMAND python3 "${FEATHEROS_ROOT}/tools/fonts/test_opentype.py"
+    WORKING_DIRECTORY "${FEATHEROS_ROOT}/tools/fonts")
+add_test(NAME fonts.shape COMMAND python3 "${FEATHEROS_ROOT}/tools/fonts/test_ffnt_text.py"
+    WORKING_DIRECTORY "${FEATHEROS_ROOT}/tools/fonts")
+add_test(NAME fonts.kerning_hb
+    COMMAND python3 "${FEATHEROS_ROOT}/tools/fonts/kerning_reference.py" --verify-hb
+    WORKING_DIRECTORY "${FEATHEROS_ROOT}/tools/fonts")
+set_tests_properties(fonts.kerning_hb PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME fonts.cases COMMAND python3 "${FEATHEROS_ROOT}/tools/fonts/ffnt_cases.py" --check
+    WORKING_DIRECTORY "${FEATHEROS_ROOT}/tools/fonts")
+# The design tokens: the generated C++ is current, the prototype equals tools/gui/tokens.json, and
+# every theme and accent passes the contrast pairs.
+add_test(NAME gui.tokens COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/check.py")
+# The toolkit and the pixel library stay integer: no float or double token in src/user/ui or
+# src/user/graphics (design M41 D2, I1).
+add_test(NAME gui.no_float COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/no_float.py")
+# The artwork: initramfs/gui's checksums and outlines file, the byte-identical regeneration from
+# tools/gui/art/, and icons.json and feather.json against the prototype's P table and featherSvg.
+# gui.prototype also checks boot.json against boot() and its CSS, and boot_samples.txt (the splash's
+# animation, tools/gui/boot.py) against boot.json, an exact-arithmetic reading of the CSS, and the
+# design's pins (M38 T1).
+add_test(NAME gui.files COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/check_art.py" files)
+add_test(NAME gui.reproducible COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/outlines.py" --check)
+add_test(NAME gui.prototype COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/check_art.py" prototype)
+# initramfs/gui/boot.ffbp is what boot.py and guirender boot-frames make of boot.json: the frames,
+# shadows, text lines and caps rendered again, byte for byte, and its line in SHA256SUMS.
+add_test(NAME gui.boot
+    COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/boot.py" --check
+        --guirender "$<TARGET_FILE:guirender>")
+# Each pointer at 24, 32 and 48 px from guirender against the design's PNG renders.
+add_test(NAME gui.pointers
+    COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/pointers_check.py"
+        --guirender "$<TARGET_FILE:guirender>" --system "${FEATHEROS_ROOT}/initramfs")
+# The same tree at 100% and at 200%: every node's edges within a pixel of the 100% edges times the
+# scale (M45 I14, T21). The elements gallery has text, so its left and right edges also get 2% of
+# their position for the glyph advances that do not double exactly.
+add_test(NAME gui.scale
+    COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/scale_check.py"
+        --guirender "$<TARGET_FILE:guirender>" --system "${FEATHEROS_ROOT}/initramfs"
+        --target layout)
+add_test(NAME gui.scale_elements
+    COMMAND python3 "${FEATHEROS_ROOT}/tools/gui/scale_check.py"
+        --guirender "$<TARGET_FILE:guirender>" --system "${FEATHEROS_ROOT}/initramfs"
+        --target elements)
+# `guirender desktop --scene` draws a scene file's decorated windows (it fails on a bad file); the
+# pictures themselves are pinned by the decoration tests.
+add_test(NAME gui.scene
+    COMMAND guirender desktop --size 1024x768 --system "${FEATHEROS_ROOT}/initramfs"
+        --scene "${CMAKE_CURRENT_SOURCE_DIR}/user/data/desktop_scene.txt"
+        --out "${CMAKE_CURRENT_BINARY_DIR}/gui-scene-check.ppm")
+# No matrix case but the splash's, and no *_TEST run, gets boot=splash or Limine's quiet (M38 T13).
+add_test(NAME build.command_lines
+    COMMAND python3 "${FEATHEROS_ROOT}/tools/check_command_lines.py")
 # The Swift programs' host-testable parts, as one host executable per program built with the
 # toolchain's own standard library rather than Embedded Swift. Skipped without a Swift toolchain.
 set(FEATHEROS_SWIFTC "" CACHE FILEPATH "swiftc from a swift.org toolchain, for the Swift tests")

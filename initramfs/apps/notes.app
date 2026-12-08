@@ -1,0 +1,12 @@
+name=Notes
+short=Notes
+description=Write and edit plain text
+icon=note
+color=#3c7ea8
+command=/system/notes
+category=Accessories
+keywords=text editor write
+flags=
+role=
+rights=all
+view=

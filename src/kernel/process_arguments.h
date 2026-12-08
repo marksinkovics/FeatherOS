@@ -19,6 +19,13 @@ bool BuildProgramArguments(const char* command_line, uint64_t user_address,
 // with a non-empty name, and an empty string ends the block. Null means an empty environment.
 bool CopyEnvironment(const char* environment, size_t size, User::ProgramArguments* arguments);
 
+// The whole environment of a set-ID program, as a block CopyEnvironment takes: the caller's is
+// dropped (docs/design/security.md 5.9).
+constexpr char SetIdEnvironment[] = "PATH=/bin:/sbin:/system\0";
+
+// ProgramArguments::flags for a process whose credentials carry credential_flags.
+uint64_t ProgramFlags(uint32_t credential_flags);
+
 } // namespace FeatherOS::Process
 
 #endif

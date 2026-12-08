@@ -120,4 +120,9 @@ bool CopyEnvironment(const char* environment, size_t size, User::ProgramArgument
     return true;
 }
 
+uint64_t ProgramFlags(uint32_t credential_flags)
+{
+    return (credential_flags & User::CredentialSetId) != 0 ? User::ProgramSetId : 0;
+}
+
 } // namespace FeatherOS::Process

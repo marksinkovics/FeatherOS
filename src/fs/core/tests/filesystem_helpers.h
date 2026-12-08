@@ -67,6 +67,10 @@ std::size_t WriteAt(Filesystem& filesystem, NodeId file, std::uint64_t offset,
                     const std::string& text);
 std::string ReadAt(Filesystem& filesystem, NodeId file, std::uint64_t offset, std::size_t length);
 std::uint32_t FreeBlocks(Filesystem& filesystem);
+// Walks directory, which holds only plain files, while names are added and removed between reads:
+// every walk ends, gives no name that never existed, and gives each name that stayed exactly once.
+void CheckCursorAcrossChanges(Filesystem& filesystem, NodeId directory, std::uint32_t seed,
+                              std::uint32_t schedules);
 
 } // namespace FeatherDisk::Tests
 

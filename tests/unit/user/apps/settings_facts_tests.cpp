@@ -1,0 +1,112 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include "user/apps/settings/facts.h"
+
+using namespace FeatherOS::SettingsApp;
+
+namespace
+{
+
+std::string ValueOf(const std::vector<InfoRow>& rows, const std::string& label)
+{
+    for (const InfoRow& row : rows)
+    {
+        if (row.label == label)
+        {
+            return row.value;
+        }
+    }
+    return "<missing>";
+}
+
+} // namespace
+
+TEST_CASE("settings facts T18: a disk is a heading and its volumes show file system, size and mount",
+          "[settings][facts]")
+{
+    Facts facts;
+    facts.partitions = "vda    65536 512 virtio\n"
+                       "vda1   16384 512 ext4\n"
+                       "vda2   32768 512 fat16\n"
+                       "vda3   1024 512 -\n"
+                       "sda    4096 512 usb removable ro ejected\n";
+    facts.mounts = "vda1 / ext4 rw 0 0\nvda2 /fat fat16 ro,noexec 0 0\ntmpfs /tmp tmpfs rw 0 0\n";
+    const std::vector<InfoRow> rows = DiskRows(facts);
+    REQUIRE(rows.size() == 5);
+    CHECK(rows[0].heading);
+    CHECK(rows[0].value == "virtio, 64.0 MiB");
+    CHECK_FALSE(rows[1].heading);
+    CHECK(ValueOf(rows, "vda1") == "ext4, 16.0 MiB, mounted on /, read-write");
+    CHECK(ValueOf(rows, "vda2") == "fat16, 32.0 MiB, mounted on /fat, read only");
+    CHECK(ValueOf(rows, "vda3") == "unknown file system, 1.0 MiB, not mounted");
+    CHECK(ValueOf(rows, "sda") == "usb, 4.0 MiB, removable, read only, ejected");
+}
+
+TEST_CASE("settings facts T18: no partitions text is not available, an empty list is none",
+          "[settings][facts]")
+{
+    Facts facts;
+    CHECK(ValueOf(DiskRows(facts), "Disks") == "Not available yet");
+    facts.partitions = "\n";
+    CHECK(ValueOf(DiskRows(facts), "Disks") == "None found");
+    facts.partitions = "garbage\nvda x 512 virtio\n";
+    CHECK(ValueOf(DiskRows(facts), "Disks") == "None found");
+}
+
+TEST_CASE("settings facts T18: the network pane shows the state, the addresses and the name servers",
+          "[settings][facts]")
+{
+    Facts facts;
+    CHECK(ValueOf(NetworkRows(facts), "Ethernet") == "Not available yet");
+    facts.network.known = true;
+    CHECK(ValueOf(NetworkRows(facts), "Ethernet") == "Not connected");
+    CHECK(ValueOf(NetworkRows(facts), "Addresses") == "None");
+    facts.network.link_up = true;
+    facts.network.addresses = {"10.0.2.15/24", "fe80::1"};
+    facts.network.gateway = "10.0.2.2";
+    facts.network.name_servers = {"10.0.2.3"};
+    facts.network.mac = "52:54:00:12:34:56";
+    const std::vector<InfoRow> rows = NetworkRows(facts);
+    CHECK(ValueOf(rows, "Ethernet") == "Connected");
+    CHECK(ValueOf(rows, "Addresses") == "10.0.2.15/24, fe80::1");
+    CHECK(ValueOf(rows, "Gateway") == "10.0.2.2");
+    CHECK(ValueOf(rows, "DNS") == "10.0.2.3");
+    CHECK(ValueOf(rows, "MAC address") == "52:54:00:12:34:56");
+}
+
+TEST_CASE("settings facts T18: display and about take their facts, a missing one is not available",
+          "[settings][facts]")
+{
+    Facts facts;
+    CHECK(ValueOf(DisplayRows(facts), "Resolution") == "Not available yet");
+    CHECK(ValueOf(DisplayRows(facts), "Night tint") == "Not available yet");
+    CHECK(ValueOf(AboutRows(facts), "Processors") == "Not available yet");
+    CHECK(ValueOf(AboutRows(facts), "Memory") == "Not available yet");
+    CHECK(ValueOf(AboutRows(facts), "Root file system") == "Not available yet");
+    facts.width = 1280;
+    facts.height = 800;
+    facts.scale = 1500;
+    facts.architecture = "AArch64";
+    facts.stat = "UptimeMs:\t9\nCpus:\t4\nCpu0BusyMs:\t1\n";
+    facts.meminfo = "MemTotal:\t524288 kB\nMemFree:\t262144 kB\n";
+    facts.mounts = "vda1 / ext4 rw 0 0\n";
+    CHECK(ValueOf(DisplayRows(facts), "Resolution") == "1280 x 800");
+    CHECK(ValueOf(DisplayRows(facts), "Interface scale") == "150%");
+    const std::vector<InfoRow> about = AboutRows(facts);
+    CHECK(ValueOf(about, "System") == "FeatherOS");
+    CHECK(ValueOf(about, "Architecture") == "AArch64");
+    CHECK(ValueOf(about, "Processors") == "4");
+    CHECK(ValueOf(about, "Memory") == "512.0 MiB, 256.0 MiB free");
+    CHECK(ValueOf(about, "Root file system") == "vda1, ext4");
+    CHECK(ValueOf(about, "Display") == "1280 x 800");
+}
+
+TEST_CASE("settings facts: FactValue reads the number after the key", "[settings][facts]")
+{
+    uint64_t value = 0;
+    CHECK(FactValue("A:\t1\nB:\t22 kB\n", "B", &value));
+    CHECK(value == 22);
+    CHECK_FALSE(FactValue("A:\t1\n", "B", &value));
+    CHECK_FALSE(FactValue("A:\tx\n", "A", &value));
+    CHECK_FALSE(FactValue("", "A", &value));
+}

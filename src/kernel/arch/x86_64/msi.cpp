@@ -43,11 +43,13 @@ void HandleInterrupt(uint64_t vector)
 namespace FeatherOS::Arch::Msi
 {
 
+// The message has 8 bits for the destination; an x2APIC id above them needs interrupt remapping,
+// which the kernel has not.
 bool Allocate(Handler handler, void* context, FeatherOS::Pci::MsiMessage* message)
 {
     uint32_t apic_id;
     if (handler == nullptr || message == nullptr || !X86_64::LocalApic::InitializeBootCpu() ||
-        !X86_64::LocalApic::BootCpuId(&apic_id))
+        !X86_64::LocalApic::BootCpuId(&apic_id) || apic_id > 0xFF)
     {
         return false;
     }

@@ -14,6 +14,8 @@ enum class PageFlags : uint8_t
     User = 8,
     // Uncached, strongly ordered device registers; kernel mappings only.
     Device = 16,
+    // x86-64 with the PAT programmed only; kernel mappings only.
+    WriteCombining = 32,
 };
 
 struct AddressSpace

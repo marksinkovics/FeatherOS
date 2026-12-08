@@ -65,10 +65,8 @@ void Term::Init(Framebuffer* framebuffer)
             Text::FontView::Parse(ConsoleFontData, ConsoleFontSize, &console_font);
     }
     m_framebuffer = framebuffer;
-    m_decoder = Text::Utf8Decoder();
     m_rows = framebuffer == nullptr ? 0 : framebuffer->GetHeight() / TermConfig::CellHeight;
     m_columns = framebuffer == nullptr ? 0 : framebuffer->GetWidth() / TermConfig::CellWidth;
-    m_pending_scroll_rows = 0;
     m_redraw_all = true;
     m_cursor_visible = false;
     m_cursor_drawn = false;
@@ -84,22 +82,15 @@ void Term::Init(Framebuffer* framebuffer)
     m_column_offset = m_columns > 2 * TermConfig::Padding ? TermConfig::Padding : 0;
     m_rows -= 2 * m_row_offset;
     m_columns -= 2 * m_column_offset;
-    m_row_index = FirstContentRow;
-    m_column_index = 0;
-    m_attribute = 0;
-    m_escape_state = EscapeState::Text;
-    m_cursor_enabled = true;
-    m_saved_row = FirstContentRow;
-    m_saved_column = 0;
     RebuildPalettes();
 
-    for (uint32_t row = 0; row < TermConfig::Row; ++row)
+    for (Vt::Cell& cell : m_status)
     {
-        for (uint32_t column = 0; column < TermConfig::Column; ++column)
-        {
-            m_buffer[row][column] = BlankCell;
-        }
+        cell = Vt::BlankCell;
     }
+    m_vt = Vt::Screen(&m_main_cells[0][0], &m_alternate_cells[0][0], TermConfig::Column,
+                      Vt::Features::Console, nullptr);
+    m_vt.Resize(ContentRows(), m_columns);
 }
 
 void Term::RebuildPalettes()
@@ -134,294 +125,24 @@ void Term::PrintLn(const char* str)
 
 void Term::Write(const char* str)
 {
-    if (str == nullptr || m_rows <= FirstContentRow || m_columns == 0)
+    if (str == nullptr)
     {
         return;
     }
-
-    for (uint32_t index = 0; str[index] != '\0'; ++index)
+    size_t length = 0;
+    while (str[length] != '\0')
     {
-        char32_t decoded[2];
-        const size_t count = m_decoder.Push(static_cast<uint8_t>(str[index]), decoded);
-        for (size_t item = 0; item < count; ++item)
-        {
-            Accept(decoded[item]);
-        }
+        ++length;
     }
-}
-
-void Term::Accept(char32_t code_point)
-{
-    if (IsC1Control(code_point))
-    {
-        return;
-    }
-    if (!HandleEscape(code_point))
-    {
-        WriteCharacter(code_point);
-    }
-}
-
-void Term::WriteCharacter(char32_t character)
-{
-    if (character == '\r')
-    {
-        m_column_index = 0;
-        return;
-    }
-    if (character == '\b')
-    {
-        m_column_index = m_column_index > 0 ? m_column_index - 1 : 0;
-        return;
-    }
-    if (character != '\n')
-    {
-        m_buffer[m_row_index][m_column_index] =
-            (character & CodePointMask) | (static_cast<uint32_t>(m_attribute) << AttributeShift);
-        ++m_column_index;
-    }
-    // The cursor wraps as soon as a row fills, so it always rests on a visible cell.
-    if (character == '\n' || m_column_index == m_columns)
-    {
-        m_column_index = 0;
-        ++m_row_index;
-        if (m_row_index >= m_rows)
-        {
-            Scroll();
-        }
-    }
-}
-
-// Sequences may arrive split across writes, so the parser keeps its state between calls.
-bool Term::HandleEscape(char32_t character)
-{
-    switch (m_escape_state)
-    {
-    case EscapeState::Text:
-        if (character != '\x1b')
-        {
-            return false;
-        }
-        m_escape_state = EscapeState::Escape;
-        return true;
-    case EscapeState::Escape:
-        if (character == '[')
-        {
-            m_escape_state = EscapeState::Control;
-            m_parameter_count = 0;
-            m_private_sequence = false;
-            for (uint32_t& parameter : m_parameters)
-            {
-                parameter = 0;
-            }
-            return true;
-        }
-        // ESC 7 and ESC 8 also save and restore the cursor; other sequences are ignored.
-        if (character == '7' || character == '8')
-        {
-            ExecuteControl(character == '7' ? 's' : 'u');
-        }
-        m_escape_state = EscapeState::Text;
-        return true;
-    case EscapeState::Control:
-        break;
-    }
-    if (character >= '0' && character <= '9')
-    {
-        m_parameter_count = m_parameter_count == 0 ? 1 : m_parameter_count;
-        uint32_t& parameter = m_parameters[m_parameter_count - 1];
-        parameter =
-            parameter < 10000 ? parameter * 10 + static_cast<uint32_t>(character - '0') : parameter;
-        return true;
-    }
-    if (character == ';')
-    {
-        m_parameter_count = m_parameter_count == 0 ? 2 : m_parameter_count + 1;
-        m_parameter_count =
-            m_parameter_count > MaximumParameters ? MaximumParameters : m_parameter_count;
-        return true;
-    }
-    if (character == '?' && m_parameter_count == 0)
-    {
-        m_private_sequence = true;
-        return true;
-    }
-    // Bytes from @ to ~ end the sequence; others, such as intermediate bytes, are skipped.
-    if (character >= '@' && character <= '~')
-    {
-        ExecuteControl(static_cast<char>(character));
-        m_escape_state = EscapeState::Text;
-    }
-    return true;
-}
-
-void Term::MoveCursor(uint32_t row, uint32_t column)
-{
-    m_row_index = row < FirstContentRow ? FirstContentRow : row >= m_rows ? m_rows - 1 : row;
-    m_column_index = column >= m_columns ? m_columns - 1 : column;
-}
-
-// Entering saves the main screen's text rows and cursor and starts on a blank screen; leaving
-// brings them back. The status bar is never part of either.
-void Term::SwitchScreen(bool alternate)
-{
-    if (alternate == m_alternate_screen)
-    {
-        return;
-    }
-    for (uint32_t row = FirstContentRow; row < m_rows; ++row)
-    {
-        for (uint32_t column = 0; column < m_columns; ++column)
-        {
-            if (alternate)
-            {
-                m_main_buffer[row][column] = m_buffer[row][column];
-                m_buffer[row][column] = BlankCell;
-            }
-            else
-            {
-                m_buffer[row][column] = m_main_buffer[row][column];
-            }
-        }
-    }
-    if (alternate)
-    {
-        m_main_row = m_row_index;
-        m_main_column = m_column_index;
-    }
-    else
-    {
-        MoveCursor(m_main_row, m_main_column);
-    }
-    m_alternate_screen = alternate;
-}
-
-void Term::ClearCells(uint32_t row, uint32_t first_column, uint32_t end_column)
-{
-    for (uint32_t column = first_column; column < end_column && column < m_columns; ++column)
-    {
-        m_buffer[row][column] = BlankCell;
-    }
-}
-
-void Term::ExecuteControl(char command)
-{
-    // A missing or zero parameter counts as 1 for movement, and as 0 for erasing modes.
-    auto count = [this](uint32_t index)
-    { return index < m_parameter_count && m_parameters[index] != 0 ? m_parameters[index] : 1; };
-    const uint32_t mode = m_parameter_count > 0 ? m_parameters[0] : 0;
-    switch (command)
-    {
-    case 'A':
-        MoveCursor(m_row_index > count(0) ? m_row_index - count(0) : 0, m_column_index);
-        break;
-    case 'B':
-        MoveCursor(m_row_index + count(0), m_column_index);
-        break;
-    case 'C':
-        MoveCursor(m_row_index, m_column_index + count(0));
-        break;
-    case 'D':
-        MoveCursor(m_row_index, m_column_index > count(0) ? m_column_index - count(0) : 0);
-        break;
-    case 'G':
-        MoveCursor(m_row_index, count(0) - 1);
-        break;
-    case 'd':
-        MoveCursor(FirstContentRow + count(0) - 1, m_column_index);
-        break;
-    case 'H':
-    case 'f':
-        MoveCursor(FirstContentRow + count(0) - 1, count(1) - 1);
-        break;
-    case 'J':
-        for (uint32_t row = FirstContentRow; row < m_rows; ++row)
-        {
-            const bool before = row < m_row_index;
-            const bool after = row > m_row_index;
-            if (mode >= 2 || (mode == 0 && after) || (mode == 1 && before))
-            {
-                ClearCells(row, 0, m_columns);
-            }
-        }
-        if (mode == 0)
-        {
-            ClearCells(m_row_index, m_column_index, m_columns);
-        }
-        else if (mode == 1)
-        {
-            ClearCells(m_row_index, 0, m_column_index + 1);
-        }
-        break;
-    case 'K':
-        ClearCells(m_row_index, mode == 0 ? m_column_index : 0,
-                   mode == 1 ? m_column_index + 1 : m_columns);
-        break;
-    case 'm':
-        for (uint32_t index = 0; index < (m_parameter_count == 0 ? 1 : m_parameter_count); ++index)
-        {
-            const uint32_t value = m_parameters[index];
-            m_attribute = value == 0 || value == 27 ? 0 : value == 7 ? Reverse : m_attribute;
-        }
-        break;
-    case 's':
-        m_saved_row = m_row_index;
-        m_saved_column = m_column_index;
-        break;
-    case 'u':
-        MoveCursor(m_saved_row, m_saved_column);
-        break;
-    case 'h':
-    case 'l':
-        if (m_private_sequence && mode == 25)
-        {
-            m_cursor_enabled = command == 'h';
-        }
-        else if (m_private_sequence && mode == 1049)
-        {
-            SwitchScreen(command == 'h');
-        }
-        break;
-    default:
-        break;
-    }
-}
-
-void Term::Scroll()
-{
-    for (uint32_t row = FirstContentRow + 1; row < m_rows; ++row)
-    {
-        for (uint32_t column = 0; column < m_columns; ++column)
-        {
-            m_buffer[row - 1][column] = m_buffer[row][column];
-        }
-    }
-    ClearCells(m_rows - 1, 0, m_columns);
-    m_row_index = m_rows - 1;
-    ++m_pending_scroll_rows;
+    m_vt.Feed(str, length);
 }
 
 void Term::EraseCharacter()
 {
-    if (m_rows <= FirstContentRow || m_columns == 0)
+    if (m_vt.EraseCharacter())
     {
-        return;
+        Refresh();
     }
-    if (m_column_index > 0)
-    {
-        --m_column_index;
-    }
-    else if (m_row_index > FirstContentRow)
-    {
-        --m_row_index;
-        m_column_index = m_columns - 1;
-    }
-    else
-    {
-        return;
-    }
-    m_buffer[m_row_index][m_column_index] = BlankCell;
-    Refresh();
 }
 
 void Term::SetCursorVisible(bool visible)
@@ -432,11 +153,13 @@ void Term::SetCursorVisible(bool visible)
 
 void Term::ResetModes()
 {
-    SwitchScreen(false);
-    m_attribute = 0;
-    m_escape_state = EscapeState::Text;
-    m_cursor_enabled = true;
+    m_vt.ResetModes();
     Refresh();
+}
+
+void Term::EndSequence()
+{
+    m_vt.EndSequence();
 }
 
 void Term::SetStatus(const char* left, const char* right)
@@ -451,42 +174,46 @@ void Term::SetStatus(const char* left, const char* right)
     const uint32_t right_length = DecodeStatus(right, right_text, TermConfig::Column);
     for (uint32_t column = 0; column < m_columns; ++column)
     {
-        m_buffer[StatusRow][column] = BlankCell;
+        m_status[column] = Vt::BlankCell;
     }
     // One blank cell separates the text from each edge of the bar.
     const uint32_t right_end = m_columns > 1 ? m_columns - 1 : m_columns;
     const uint32_t right_start = right_length < right_end ? right_end - right_length : 0;
     for (uint32_t index = 0; right_start + index < right_end; ++index)
     {
-        m_buffer[StatusRow][right_start + index] = right_text[index];
+        m_status[right_start + index] = right_text[index];
     }
     const uint32_t left_end = right_length == 0 ? right_end : right_start;
     for (uint32_t index = 0; index < left_length && 2 + index < left_end; ++index)
     {
-        m_buffer[StatusRow][1 + index] = left_text[index];
+        m_status[1 + index] = left_text[index];
     }
     Refresh();
 }
 
+const Vt::Cell* Term::RowCells(uint32_t row) const
+{
+    return row == StatusRow ? m_status : m_vt.RowCells(row - FirstContentRow);
+}
+
 char32_t Term::CharacterAt(uint32_t row, uint32_t column) const
 {
-    return row < m_rows && column < m_columns ? (m_buffer[row][column] & CodePointMask) : 0;
+    return row < m_rows && column < m_columns ? (RowCells(row)[column] & Vt::CodePointMask) : 0;
 }
 
 bool Term::ReversedAt(uint32_t row, uint32_t column) const
 {
-    return row < m_rows && column < m_columns &&
-           ((m_buffer[row][column] >> AttributeShift) & Reverse) != 0;
+    return row < m_rows && column < m_columns && (RowCells(row)[column] & Vt::ReverseBit) != 0;
 }
 
 uint32_t Term::CursorRow() const
 {
-    return m_row_index;
+    return FirstContentRow + m_vt.CursorRow();
 }
 
 uint32_t Term::CursorColumn() const
 {
-    return m_column_index;
+    return m_vt.CursorColumn();
 }
 
 uint64_t Term::OutputCount() const
@@ -506,7 +233,7 @@ uint32_t Term::Columns() const
 
 bool Term::CursorAt(uint32_t row, uint32_t column) const
 {
-    return m_cursor_visible && m_cursor_enabled && row == m_row_index && column == m_column_index;
+    return m_cursor_visible && m_vt.CursorShown() && row == CursorRow() && column == CursorColumn();
 }
 
 void Term::MarkDirty(uint32_t row, uint32_t* dirty_top, uint32_t* dirty_bottom) const
@@ -529,49 +256,58 @@ void Term::Refresh()
         return;
     }
 
+    // The screen's damaged rows go unused: comparing cells with m_screen finds the same ones, and
+    // those of the status bar.
+    Vt::DamageSet damaged;
+    int32_t scrolled = 0;
+    m_vt.TakeDamage(&damaged, &scrolled);
+
     if (m_redraw_all)
     {
         m_framebuffer->clear(m_bg_color);
         for (uint32_t row = 0; row < TermConfig::Row; ++row)
         {
             // Bar cells are drawn in inverted colors, so even its spaces must be painted.
-            const uint32_t rendered = row == StatusRow ? 0 : BlankCell;
+            const uint32_t rendered = row == StatusRow ? 0 : Vt::BlankCell;
             for (uint32_t column = 0; column < TermConfig::Column; ++column)
             {
                 m_screen[row][column] = rendered;
             }
         }
-        m_pending_scroll_rows = 0;
+        scrolled = 0;
         m_cursor_drawn = false;
     }
 
     // Pixel rows [dirty_top, dirty_bottom) must be copied to the visible framebuffer.
     uint32_t dirty_top = UINT32_MAX;
     uint32_t dirty_bottom = 0;
-    if (m_pending_scroll_rows > 0)
+    if (scrolled > 0)
     {
-        ApplyPendingScroll();
+        ApplyPendingScroll(static_cast<uint32_t>(scrolled));
         MarkDirty(FirstContentRow, &dirty_top, &dirty_bottom);
         MarkDirty(m_rows - 1, &dirty_top, &dirty_bottom);
     }
 
     for (uint32_t row = 0; row < m_rows; ++row)
     {
+        const Vt::Cell* cells = RowCells(row);
         for (uint32_t column = 0; column < m_columns; ++column)
         {
-            if (m_buffer[row][column] == m_screen[row][column])
+            if (cells[column] == m_screen[row][column])
             {
                 continue;
             }
             DrawCell(row, column);
-            m_screen[row][column] = m_buffer[row][column];
+            m_screen[row][column] = cells[column];
             MarkDirty(row, &dirty_top, &dirty_bottom);
         }
     }
 
+    const uint32_t cursor_row = CursorRow();
+    const uint32_t cursor_column = CursorColumn();
     const bool cursor_moved =
         m_cursor_drawn != m_cursor_visible ||
-        (m_cursor_drawn && (m_cursor_row != m_row_index || m_cursor_column != m_column_index));
+        (m_cursor_drawn && (m_cursor_row != cursor_row || m_cursor_column != cursor_column));
     if (cursor_moved && m_rows > FirstContentRow && m_columns > 0)
     {
         if (m_cursor_drawn)
@@ -580,8 +316,8 @@ void Term::Refresh()
             MarkDirty(m_cursor_row, &dirty_top, &dirty_bottom);
         }
         m_cursor_drawn = m_cursor_visible;
-        m_cursor_row = m_row_index;
-        m_cursor_column = m_column_index;
+        m_cursor_row = cursor_row;
+        m_cursor_column = cursor_column;
         if (m_cursor_drawn)
         {
             DrawCell(m_cursor_row, m_cursor_column);
@@ -621,7 +357,7 @@ void Term::SetShown(bool shown)
     Redraw();
 }
 
-void Term::SetGraphics(bool graphics)
+void Term::SetGraphics(bool graphics, bool keep_screen)
 {
     if (m_graphics == graphics)
     {
@@ -630,7 +366,7 @@ void Term::SetGraphics(bool graphics)
     m_graphics = graphics;
     if (graphics)
     {
-        if (m_shown)
+        if (m_shown && !keep_screen)
         {
             Blank();
         }
@@ -648,6 +384,33 @@ bool Term::Graphics() const
     return m_graphics;
 }
 
+void Term::DrawPlainRow(uint32_t x, uint32_t y, const char* text, uint32_t length, uint32_t width,
+                        uint32_t foreground, uint32_t background)
+{
+    if (m_framebuffer == nullptr || width == 0)
+    {
+        return;
+    }
+    uint32_t palette[16];
+    for (uint32_t coverage = 0; coverage < 16; ++coverage)
+    {
+        palette[coverage] = m_framebuffer->packColor(Text::Blend(background, foreground, coverage));
+    }
+    m_framebuffer->drawRectangle(x, y, width * TermConfig::CellWidth, TermConfig::CellHeight,
+                                 background);
+    for (uint32_t column = 0; column < width && column < length && console_font.Valid(); ++column)
+    {
+        const auto byte = static_cast<uint8_t>(text[column]);
+        const char32_t code_point = byte >= 0x20 && byte <= 0x7E ? byte : U'?';
+        if (code_point != U' ')
+        {
+            m_framebuffer->drawGlyph(console_font, console_font.Find(code_point),
+                                     x + column * TermConfig::CellWidth, y, palette);
+        }
+    }
+    m_framebuffer->draw(x, y, width * TermConfig::CellWidth, TermConfig::CellHeight);
+}
+
 void Term::Blank()
 {
     if (m_framebuffer == nullptr)
@@ -663,12 +426,10 @@ bool Term::Shown() const
     return m_shown;
 }
 
-void Term::ApplyPendingScroll()
+void Term::ApplyPendingScroll(uint32_t scroll_rows)
 {
     // Shift the rendered pixels and their cell record together so only the new rows differ.
-    const uint32_t scroll_rows = m_pending_scroll_rows;
     const uint32_t content_rows = m_rows - FirstContentRow;
-    m_pending_scroll_rows = 0;
     m_framebuffer->scrollUp((m_row_offset + FirstContentRow) * TermConfig::CellHeight,
                             content_rows * TermConfig::CellHeight,
                             scroll_rows * TermConfig::CellHeight, m_bg_color);
@@ -677,7 +438,8 @@ void Term::ApplyPendingScroll()
         const uint32_t source_row = row + scroll_rows;
         for (uint32_t column = 0; column < m_columns; ++column)
         {
-            m_screen[row][column] = source_row < m_rows ? m_screen[source_row][column] : BlankCell;
+            m_screen[row][column] =
+                source_row < m_rows ? m_screen[source_row][column] : Vt::BlankCell;
         }
     }
     // The rendered cursor moved up with the pixels, or scrolled off.
@@ -695,10 +457,10 @@ void Term::DrawCell(uint32_t row, uint32_t column)
 {
     const uint32_t x = (column + m_column_offset) * TermConfig::CellWidth;
     const uint32_t y = (row + m_row_offset) * TermConfig::CellHeight;
-    const uint32_t cell = m_buffer[row][column];
-    const char32_t code_point = cell & CodePointMask;
+    const Vt::Cell cell = RowCells(row)[column];
+    const char32_t code_point = cell & Vt::CodePointMask;
     // The cursor shows as the opposite of the cell's own colors.
-    const bool reversed = row == StatusRow || ((cell >> AttributeShift) & Reverse) != 0;
+    const bool reversed = row == StatusRow || (cell & Vt::ReverseBit) != 0;
     const bool inverted = CursorAt(row, column) ? !reversed : reversed;
     const uint32_t background = inverted ? m_fg_color : m_bg_color;
     const uint32_t foreground = inverted ? m_bg_color : m_fg_color;

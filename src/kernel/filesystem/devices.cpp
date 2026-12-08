@@ -30,6 +30,13 @@ constexpr char ConsolePrefix[] = "tty";
 constexpr uint32_t PairShift = 8;
 constexpr uint32_t MaximumConsoles = 9;
 
+struct Owner
+{
+    uint32_t user;
+    uint32_t group;
+};
+
+Owner slave_owners[User::MaximumPseudoTerminals] = {};
 Terminals::Terminal* const* consoles = nullptr;
 uint32_t console_count = 0;
 bool framebuffer_present = false;
@@ -178,6 +185,55 @@ uint64_t DirectorySerialNumber(const char* path)
     return *path == '\0' ? RootSerialNumber : SlaveDirectorySerialNumber;
 }
 
+Attributes AttributesOf(uint32_t node)
+{
+    switch (DeviceOf(node))
+    {
+    case Device::Console:
+    case Device::Framebuffer:
+    case Device::Mouse:
+        return {0600, 0, 0};
+    case Device::PseudoTerminalSlave:
+    {
+        const uint32_t number = PairOf(node);
+        const Owner owner = number < User::MaximumPseudoTerminals ? slave_owners[number] : Owner{};
+        return {0600, owner.user, owner.group};
+    }
+    default:
+        return {0666, 0, 0};
+    }
+}
+
+Attributes DirectoryAttributes()
+{
+    return {0755, 0, 0};
+}
+
+void SetSlaveOwner(uint32_t number, uint32_t user, uint32_t group)
+{
+    if (number < User::MaximumPseudoTerminals)
+    {
+        slave_owners[number] = {user, group};
+    }
+}
+
+uint32_t SlaveOwner(uint32_t number)
+{
+    return number < User::MaximumPseudoTerminals ? slave_owners[number].user : 0;
+}
+
+bool IsConsole(const Terminals::Terminal* terminal)
+{
+    for (uint32_t index = 0; index < console_count; ++index)
+    {
+        if (consoles[index] == terminal)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void Read(Device device, void* buffer, uint64_t length, uint64_t* bytes_read)
 {
     auto* bytes = static_cast<uint8_t*>(buffer);
@@ -202,6 +258,20 @@ void Read(Device device, void* buffer, uint64_t length, uint64_t* bytes_read)
     }
     *bytes_read = length;
 }
+
+namespace
+{
+
+void SetSlaveEntry(Filesystem::DirectoryEntry* entry, uint32_t number)
+{
+    const char name[] = {number < 10 ? static_cast<char>('0' + number) : '1',
+                         number < 10 ? '\0' : static_cast<char>('0' + number - 10), '\0'};
+    SetEntry(entry, name, false);
+    entry->node =
+        SerialNumber(static_cast<uint32_t>(Device::PseudoTerminalSlave) | (number << PairShift));
+}
+
+} // namespace
 
 bool ReadDirectory(const char* path, uint32_t index, Filesystem::DirectoryEntry* entry)
 {
@@ -244,15 +314,33 @@ bool ReadDirectory(const char* path, uint32_t index, Filesystem::DirectoryEntry*
         }
         if (index-- == 0)
         {
-            const char name[] = {number < 10 ? static_cast<char>('0' + number) : '1',
-                                 number < 10 ? '\0' : static_cast<char>('0' + number - 10), '\0'};
-            SetEntry(entry, name, false);
-            entry->node = SerialNumber(static_cast<uint32_t>(Device::PseudoTerminalSlave) |
-                                       (number << PairShift));
+            SetSlaveEntry(entry, number);
             return true;
         }
     }
     return false;
+}
+
+bool IsSlaveDirectory(const char* path)
+{
+    return Equals(path, SlaveDirectory);
+}
+
+void ReadSlavesFrom(uint64_t* cursor, Filesystem::DirectoryEntry* entries, uint32_t capacity,
+                    uint32_t* count)
+{
+    *count = 0;
+    uint64_t number = *cursor;
+    for (; number < User::MaximumPseudoTerminals && *count < capacity; ++number)
+    {
+        const auto terminal = static_cast<uint32_t>(number);
+        if (PseudoTerminals::InUse(terminal))
+        {
+            entries[*count] = {};
+            SetSlaveEntry(&entries[(*count)++], terminal);
+        }
+    }
+    *cursor = number;
 }
 
 } // namespace FeatherOS::Devices

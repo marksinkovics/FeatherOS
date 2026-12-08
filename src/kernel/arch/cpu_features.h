@@ -18,6 +18,15 @@ struct Protections
 
 void InitializeCurrentCpu();
 Protections Enabled();
+// x86-64 only: the PAT holds write-combining on every CPU. False on AArch64 and on CPUs without
+// PAT.
+bool WriteCombiningAvailable();
+// x86-64 only: a CPU reported PAT but one did not keep the write-combining entry.
+bool WriteCombiningRefused();
+#if defined(FEATHEROS_KERNEL_TESTS)
+// x86-64: the PAT each CPU held when its start-up finished; 0 for a CPU that did not run it.
+uint64_t PageAttributeTableOf(uint32_t cpu);
+#endif
 bool ReadHardwareRandom(uint64_t* value);
 void AllowUserAccess();
 void ForbidUserAccess();

@@ -30,6 +30,17 @@ enum class MountResult : uint8_t
     NotSupported,
 };
 
+// What a mount asks for besides its mode (docs/design/security.md D9). Programs do not run from a
+// mount with no_execute; setuid bits count on one with setuid; owned makes every node belong to
+// owner. A mount starts with none of them.
+struct MountFlags
+{
+    bool no_execute = false;
+    bool setuid = false;
+    bool owned = false;
+    uint32_t owner = 0;
+};
+
 // Mount points are absolute paths without "." or "..", repeated '/' or a trailing '/', such as
 // "/" or "/tmp". A driver instance is mounted at one point at most. The table needs no
 // allocation, and its caller provides the locking.
@@ -46,7 +57,7 @@ public:
     static bool IsValidPoint(const char* point);
 
     // Fails if the point is malformed or taken, the driver is mounted, or the table is full.
-    bool Add(const char* point, Filesystem::Driver* driver);
+    bool Add(const char* point, Filesystem::Driver* driver, const MountFlags& flags = {});
     // Removes the mount whatever its users, for replacing the root at startup.
     bool Remove(const char* point);
     Filesystem::Driver* Find(const char* point) const;
@@ -73,6 +84,11 @@ public:
     // while it is being unmounted.
     bool AcquireChild(const char* directory, uint32_t index, Filesystem::DirectoryEntry* entry,
                       Filesystem::Driver** driver);
+    // AcquireChild for the first child mount whose device is at least minimum_device, which
+    // *device receives: a walk by device keeps its place when another mount goes.
+    bool AcquireChildFrom(const char* directory, uint64_t minimum_device,
+                          Filesystem::DirectoryEntry* entry, Filesystem::Driver** driver,
+                          uint64_t* device);
     uint32_t ChildCount(const char* directory) const;
     // Whether a mount point directly inside directory is called name.
     bool HasChildNamed(const char* directory, const char* name) const;
@@ -81,6 +97,18 @@ public:
     // The number each mount gets when it is added, unique until the table is destroyed, for
     // st_dev; 0 for a driver that is not mounted.
     uint64_t DeviceOf(const Filesystem::Driver* driver) const;
+    // Programs do not run from the mount at point (docs/design/security.md 5.3). False if no
+    // mount is there.
+    bool SetNoExecute(const char* point, bool no_execute);
+    // False if no mount is there.
+    bool SetSetuid(const char* point, bool setuid);
+    // Whether the mount holding an absolute path has the flag.
+    bool NoExecute(const char* path) const;
+    bool Setuid(const char* path) const;
+    // The same for the mount of a driver; false if it is not mounted.
+    bool SetuidOf(const Filesystem::Driver* driver) const;
+    // The flags of the index-th mount, in mount order.
+    MountFlags FlagsAt(uint32_t index) const;
 
 private:
     struct Entry
@@ -90,8 +118,11 @@ private:
         uint64_t device;
         uint32_t users;
         bool unmounting;
+        MountFlags flags;
     };
 
+    void AcquireEntry(Entry& mount, const char* name, Filesystem::DirectoryEntry* entry,
+                      Filesystem::Driver** driver);
     int32_t IndexOf(const char* point) const;
     int32_t ResolveIndex(const char* path, const char** inner) const;
 

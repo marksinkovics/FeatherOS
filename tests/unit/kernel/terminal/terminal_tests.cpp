@@ -1,11 +1,16 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "kernel/scheduler.h"
+#include "kernel/security/credentials.h"
+#include "kernel/security/derive.h"
 #include "kernel/terminal/terminal.h"
 #include "support/scheduler_stubs.h"
 #include "support/terminal_device.h"
 
+#include <atomic>
+#include <chrono>
 #include <string>
+#include <thread>
 
 using FeatherOS::Terminals::Terminal;
 namespace User = FeatherOS::User;
@@ -490,7 +495,7 @@ TEST_CASE("the foreground group applies only to the session the terminal control
     terminal.SetForegroundGroup(Group);
     const FeatherOS::Terminals::Caller foreground = {3, Group};
     const FeatherOS::Terminals::Caller background = {3, 7};
-    const FeatherOS::Terminals::Caller outsider = {9, 9};
+    const FeatherOS::Terminals::Caller outsider = {9, 9, true};
     REQUIRE(terminal.AccessGroup(foreground) == Group);
     REQUIRE(terminal.AccessGroup(background) == 7);
     REQUIRE(terminal.AccessGroup(outsider) == FeatherOS::Terminals::AnyGroup);
@@ -515,7 +520,10 @@ TEST_CASE("tcsetpgrp rules: the session's terminal, to a group within it")
     Terminal terminal(device.Device());
     const FeatherOS::Terminals::Caller leader = {3, 3};
     const FeatherOS::Terminals::Caller member = {3, Group};
-    REQUIRE(terminal.ChangeForegroundGroup(leader, Group, true) == User::SyscallErrorNotTerminal);
+    const FeatherOS::Terminals::Caller root_leader = {3, 3, true};
+    REQUIRE(terminal.ChangeForegroundGroup(root_leader, Group, true) ==
+            User::SyscallErrorNotTerminal);
+    REQUIRE(terminal.ChangeForegroundGroup(leader, Group, true) == User::SyscallErrorInputOutput);
     REQUIRE(terminal.Acquire(3, 3));
 
     REQUIRE(terminal.ChangeForegroundGroup(leader, 1, false) == User::SyscallErrorNotPermitted);
@@ -523,8 +531,9 @@ TEST_CASE("tcsetpgrp rules: the session's terminal, to a group within it")
     REQUIRE(terminal.ForegroundGroup() == Group);
     REQUIRE(terminal.ChangeForegroundGroup(member, 3, true) == 0);
     REQUIRE(terminal.ForegroundGroup() == 3);
-    REQUIRE(terminal.ChangeForegroundGroup({9, 9}, 9, true) ==
+    REQUIRE(terminal.ChangeForegroundGroup({9, 9, true}, 9, true) ==
             User::SyscallErrorNotTerminal);
+    REQUIRE(terminal.ChangeForegroundGroup({9, 9}, 9, true) == User::SyscallErrorInputOutput);
     REQUIRE(terminal.ForegroundGroup() == 3);
 }
 
@@ -597,4 +606,205 @@ TEST_CASE("a canonical read waiting for its line ends at a hang-up")
     TestScheduler::on_wait = [&fixture] { fixture.terminal.HangUp(); };
     char buffer[8];
     REQUIRE(fixture.terminal.Read(Group, buffer, sizeof(buffer)) == 0);
+}
+
+TEST_CASE("T9b: an outsider gets the group Outsider and fails every call that takes or changes",
+          "[terminal]")
+{
+    using FeatherOS::Terminals::AnyGroup;
+    using FeatherOS::Terminals::Outsider;
+    Fixture fixture;
+    Terminal& terminal = fixture.terminal;
+    REQUIRE(terminal.Acquire(3, Group));
+    const FeatherOS::Terminals::Caller member = {3, Group};
+    const FeatherOS::Terminals::Caller other_session = {9, 9};
+    const FeatherOS::Terminals::Caller no_session = {0, 0};
+    const FeatherOS::Terminals::Caller root = {9, 9, true};
+    REQUIRE(terminal.AccessGroup(member) == Group);
+    REQUIRE(terminal.AccessGroup(root) == AnyGroup);
+    REQUIRE(terminal.AccessGroup(other_session) == Outsider);
+    REQUIRE(terminal.AccessGroup(no_session) == Outsider);
+    REQUIRE(terminal.AccessGroup({0, 0, true}) == AnyGroup);
+
+    fixture.Type("ab\r");
+    char buffer[16];
+    char line[16];
+    REQUIRE(terminal.Read(Outsider, buffer, sizeof(buffer)) == User::SyscallErrorInputOutput);
+    REQUIRE(terminal.ReadLine(Outsider, "> ", line, sizeof(line)) == User::SyscallErrorInputOutput);
+    REQUIRE_FALSE(terminal.HasInput(Outsider));
+    const User::TerminalSettings raw = {0, 1, 0, 0};
+    REQUIRE(terminal.SetSettings(raw, 9, Outsider) == User::SyscallErrorInputOutput);
+    REQUIRE(terminal.Settings().flags == FeatherOS::Terminals::DefaultSettings.flags);
+    REQUIRE(terminal.SetSize(40, 120, Outsider) == User::SyscallErrorInputOutput);
+    uint32_t rows = 0;
+    uint32_t columns = 0;
+    terminal.Size(&rows, &columns);
+    REQUIRE((rows == 24 && columns == 80));
+    REQUIRE(terminal.ChangeForegroundGroup(other_session, 9, true) ==
+            User::SyscallErrorInputOutput);
+    REQUIRE(terminal.ForegroundGroup() == Group);
+    REQUIRE(terminal.Write("out", 3, FeatherOS::Terminals::Exempt) == 3);
+
+    // Nothing was taken from the queue.
+    REQUIRE(fixture.Read() == "ab\n");
+}
+
+TEST_CASE("T9b: a set-id child of uid 1000 is an outsider of another session's terminal",
+          "[terminal][security][spawn]")
+{
+    using FeatherOS::Terminals::AnyGroup;
+    using FeatherOS::Terminals::Outsider;
+    Fixture fixture;
+    Terminal& terminal = fixture.terminal;
+    REQUIRE(terminal.Acquire(3, Group));
+
+    FeatherOS::Security::Fields fields{};
+    fields.user = fields.real_user = fields.saved_user = 1000;
+    fields.group = fields.real_group = fields.saved_group = 100;
+    fields.permitted = fields.base = User::RightsAll;
+    const FeatherOS::Security::Snapshot caller(FeatherOS::Security::Create(fields));
+    REQUIRE(caller);
+    const FeatherOS::Security::SetIdResult result = FeatherOS::Security::WithBits(
+        *caller, {User::ModeRegular | 04755, 0, 0, true}, false);
+    REQUIRE(result.reset);
+    const FeatherOS::Security::Snapshot child(result.derived.credentials);
+    REQUIRE(child);
+    REQUIRE(child->user == 0);
+
+    const FeatherOS::Terminals::Caller who =
+        FeatherOS::Terminals::CallerFor(9, 9, child.Get());
+    REQUIRE_FALSE(who.real_root);
+    REQUIRE(FeatherOS::Terminals::CallerFor(9, 9, nullptr).real_root == false);
+    REQUIRE(terminal.AccessGroup(who) == Outsider);
+    fixture.Type("ab\r");
+    char buffer[16];
+    REQUIRE(terminal.Read(terminal.AccessGroup(who), buffer, sizeof(buffer)) ==
+            User::SyscallErrorInputOutput);
+    REQUIRE(fixture.Read() == "ab\n");
+}
+
+TEST_CASE("T9b: a hang-up raises the generation, drops the input and ends older descriptors",
+          "[terminal]")
+{
+    using FeatherOS::Terminals::Exempt;
+    Fixture fixture;
+    Terminal& terminal = fixture.terminal;
+    REQUIRE(terminal.Generation() == 1);
+    REQUIRE(terminal.Acquire(3, Group, 1, true));
+    fixture.Type("kept line\rqueued");
+    char buffer[4];
+    // Take part of a line, so a kept line stays.
+    REQUIRE(terminal.Read({Group, 1}, buffer, 4) == 4);
+
+    terminal.Release(9);
+    REQUIRE(terminal.Generation() == 1);
+    terminal.Release(3);
+    REQUIRE(terminal.Generation() == 2);
+    REQUIRE(terminal.Session() == 0);
+
+    char bytes[64];
+    REQUIRE(terminal.Read({Group, 1}, bytes, sizeof(bytes)) == User::SyscallErrorInputOutput);
+    REQUIRE(terminal.Write("old", 3, 1) == User::SyscallErrorInputOutput);
+    REQUIRE(terminal.Write("exempt", 6, Exempt) == 6);
+    REQUIRE(fixture.device.output.find("old") == std::string::npos);
+    REQUIRE(fixture.device.output.find("exempt") != std::string::npos);
+    REQUIRE_FALSE(terminal.HasInput({FeatherOS::Terminals::AnyGroup, 1}));
+    REQUIRE(terminal.SetSettings({0, 1, 0, 0}, 9, {FeatherOS::Terminals::AnyGroup, 1}) ==
+            User::SyscallErrorInputOutput);
+    REQUIRE(terminal.SetSize(40, 120, {FeatherOS::Terminals::AnyGroup, 1}) ==
+            User::SyscallErrorInputOutput);
+    // Neither the queue nor the kept line is left for the present generation.
+    terminal.SetSettings({0, 0, 0, 0}, 9);
+    REQUIRE(terminal.Read({FeatherOS::Terminals::AnyGroup, 2}, bytes, sizeof(bytes)) == 0);
+    REQUIRE_FALSE(terminal.HasInput({FeatherOS::Terminals::AnyGroup, 2}));
+
+    // A descriptor with an old stamp, one not readable, or none cannot make a controlling terminal.
+    REQUIRE_FALSE(terminal.Acquire(6, 6, 1, true));
+    REQUIRE_FALSE(terminal.Acquire(6, 6, 2, false));
+    REQUIRE(terminal.Acquire(6, 6, 2, true));
+    REQUIRE(terminal.ChangeForegroundGroup({6, 6}, 6, true, 1) == User::SyscallErrorInputOutput);
+    REQUIRE(terminal.ChangeForegroundGroup({6, 6}, 6, true, 2) == 0);
+}
+
+TEST_CASE("T9b: a hang-up ends reads that are waiting", "[terminal][concurrency]")
+{
+    using FeatherOS::Terminals::AnyGroup;
+    Fixture fixture;
+    Terminal& terminal = fixture.terminal;
+    REQUIRE(terminal.Acquire(3, Group, 1, true));
+    terminal.SetSettings({0, 1, 0, 0}, 3);
+    std::atomic<int> waiting = 0;
+    std::atomic<uint64_t> read_result = 0;
+    std::atomic<uint64_t> line_result = 0;
+    std::atomic<bool> done_read = false;
+    std::atomic<bool> done_line = false;
+    std::thread reader(
+        [&]
+        {
+            waiting.fetch_add(1);
+            char buffer[16];
+            read_result = terminal.Read({AnyGroup, 1}, buffer, sizeof(buffer));
+            done_read = true;
+        });
+    std::thread liner(
+        [&]
+        {
+            waiting.fetch_add(1);
+            char buffer[16];
+            line_result = terminal.ReadLine({AnyGroup, 1}, "> ", buffer, sizeof(buffer));
+            done_line = true;
+        });
+    while (waiting.load() < 2)
+    {
+        std::this_thread::yield();
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    terminal.Release(3);
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    while (!(done_read && done_line) && std::chrono::steady_clock::now() < limit)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const bool finished = done_read && done_line;
+    // A blocked thread would hang the join, so wake it by input and report the failure after.
+    if (!finished)
+    {
+        terminal.Receive("x\r", 2);
+    }
+    reader.join();
+    liner.join();
+    REQUIRE(finished);
+    REQUIRE(read_result == User::SyscallErrorInputOutput);
+    REQUIRE(line_result == User::SyscallErrorInputOutput);
+}
+
+TEST_CASE("DiscardInput drops queued input and the kept rest of a line", "[terminal]")
+{
+    Fixture fixture;
+    fixture.Type("typed ahead");
+    REQUIRE(fixture.terminal.HasInput(Group));
+    REQUIRE(fixture.terminal.DiscardInput(Group) == 0);
+    REQUIRE(fixture.terminal.HasInput(Group) == false);
+
+    fixture.Type("hello\r");
+    REQUIRE(fixture.Read(3) == "hel");
+    REQUIRE(fixture.terminal.DiscardInput(Group) == 0);
+    REQUIRE(fixture.terminal.HasInput(Group) == false);
+    fixture.Type("next\r");
+    REQUIRE(fixture.Read() == "next\n");
+}
+
+TEST_CASE("DiscardInput is refused to an outsider and to an older descriptor", "[terminal]")
+{
+    using FeatherOS::Terminals::Outsider;
+    Fixture fixture;
+    Terminal& terminal = fixture.terminal;
+    REQUIRE(terminal.Acquire(3, Group));
+    const uint64_t stamp = terminal.Generation();
+    fixture.Type("keep\r");
+    REQUIRE(terminal.DiscardInput(Outsider) == User::SyscallErrorInputOutput);
+    REQUIRE(terminal.HasInput(Group));
+
+    terminal.Release(3);
+    REQUIRE(terminal.DiscardInput({Group, stamp}) == User::SyscallErrorInputOutput);
 }

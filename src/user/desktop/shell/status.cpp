@@ -1,0 +1,178 @@
+#include "user/desktop/shell/status.h"
+
+#include <stdio.h>
+
+#include <algorithm>
+
+namespace FeatherOS::Desktop::Shell
+{
+
+namespace
+{
+
+constexpr int64_t SecondsPerDay = 86400;
+constexpr int64_t MillisecondsPerMinute = 60000;
+
+struct Civil
+{
+    int64_t year;
+    int64_t month; // 1 to 12
+    int64_t day;   // 1 to 31
+};
+
+// Howard Hinnant's days_from_civil and civil_from_days, for the proleptic Gregorian calendar.
+int64_t DaysFromCivil(int64_t year, int64_t month, int64_t day)
+{
+    year -= month <= 2 ? 1 : 0;
+    const int64_t era = (year >= 0 ? year : year - 399) / 400;
+    const int64_t year_of_era = year - era * 400;
+    const int64_t day_of_year = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
+    const int64_t day_of_era =
+        year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    return era * 146097 + day_of_era - 719468;
+}
+
+Civil CivilFromDays(int64_t days)
+{
+    days += 719468;
+    const int64_t era = (days >= 0 ? days : days - 146096) / 146097;
+    const int64_t day_of_era = days - era * 146097;
+    const int64_t year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
+    const int64_t day_of_year =
+        day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    const int64_t shifted = (5 * day_of_year + 2) / 153;
+    const int64_t day = day_of_year - (153 * shifted + 2) / 5 + 1;
+    const int64_t month = shifted < 10 ? shifted + 3 : shifted - 9;
+    return {year_of_era + era * 400 + (month <= 2 ? 1 : 0), month, day};
+}
+
+int64_t FloorDivide(int64_t value, int64_t divisor)
+{
+    const int64_t quotient = value / divisor;
+    return quotient * divisor > value ? quotient - 1 : quotient;
+}
+
+bool Digits(std::string_view text, size_t at, size_t count, int64_t* value)
+{
+    int64_t result = 0;
+    for (size_t index = at; index < at + count; ++index)
+    {
+        if (text[index] < '0' || text[index] > '9')
+        {
+            return false;
+        }
+        result = result * 10 + (text[index] - '0');
+    }
+    *value = result;
+    return true;
+}
+
+bool LeapYear(int64_t year)
+{
+    return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+}
+
+} // namespace
+
+namespace
+{
+
+struct Parts
+{
+    int64_t weekday; // 0 Monday
+    Civil civil;
+    int64_t hour;
+    int64_t minute;
+};
+
+Parts PartsOf(int64_t epoch_seconds)
+{
+    const int64_t days = FloorDivide(epoch_seconds, SecondsPerDay);
+    const int64_t second_of_day = epoch_seconds - days * SecondsPerDay;
+    // 1970-01-01 was a Thursday, index 3 from Monday.
+    return {((days % 7) + 7 + 3) % 7, CivilFromDays(days), second_of_day / 3600,
+            second_of_day / 60 % 60};
+}
+
+} // namespace
+
+std::string ClockText(int64_t epoch_seconds)
+{
+    static const char* const Weekdays[] = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
+    static const char* const Months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    const Parts parts = PartsOf(epoch_seconds);
+    char text[32];
+    snprintf(text, sizeof(text), "%s %d %s  %02d:%02d", Weekdays[parts.weekday],
+             static_cast<int>(parts.civil.day), Months[parts.civil.month - 1],
+             static_cast<int>(parts.hour), static_cast<int>(parts.minute));
+    return text;
+}
+
+std::string ClockTime(int64_t epoch_seconds)
+{
+    const Parts parts = PartsOf(epoch_seconds);
+    char text[8];
+    snprintf(text, sizeof(text), "%02d:%02d", static_cast<int>(parts.hour),
+             static_cast<int>(parts.minute));
+    return text;
+}
+
+std::string ClockDate(int64_t epoch_seconds)
+{
+    static const char* const Weekdays[] = {"Monday", "Tuesday",  "Wednesday", "Thursday",
+                                           "Friday", "Saturday", "Sunday"};
+    static const char* const Months[] = {"January",   "February", "March",    "April",
+                                         "May",       "June",     "July",     "August",
+                                         "September", "October",  "November", "December"};
+    const Parts parts = PartsOf(epoch_seconds);
+    char text[40];
+    snprintf(text, sizeof(text), "%s %d %s", Weekdays[parts.weekday],
+             static_cast<int>(parts.civil.day), Months[parts.civil.month - 1]);
+    return text;
+}
+
+bool ParseClock(std::string_view text, int64_t* epoch_seconds)
+{
+    if (text.size() != 16 || text[4] != '-' || text[7] != '-' ||
+        (text[10] != ' ' && text[10] != 'T') || text[13] != ':')
+    {
+        return false;
+    }
+    int64_t year = 0;
+    int64_t month = 0;
+    int64_t day = 0;
+    int64_t hour = 0;
+    int64_t minute = 0;
+    if (!Digits(text, 0, 4, &year) || !Digits(text, 5, 2, &month) || !Digits(text, 8, 2, &day) ||
+        !Digits(text, 11, 2, &hour) || !Digits(text, 14, 2, &minute))
+    {
+        return false;
+    }
+    static const int64_t MonthDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (year < 1970 || month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59)
+    {
+        return false;
+    }
+    const int64_t last = MonthDays[month - 1] + (month == 2 && LeapYear(year) ? 1 : 0);
+    if (day > last)
+    {
+        return false;
+    }
+    *epoch_seconds = DaysFromCivil(year, month, day) * SecondsPerDay + hour * 3600 + minute * 60;
+    return true;
+}
+
+int64_t MillisecondsToNextMinute(int64_t epoch_ms)
+{
+    return MillisecondsPerMinute -
+           (epoch_ms - FloorDivide(epoch_ms, MillisecondsPerMinute) * MillisecondsPerMinute);
+}
+
+int64_t ClockTimerMilliseconds(int64_t epoch_ms)
+{
+    return std::max<int64_t>(MillisecondsToNextMinute(epoch_ms), 50);
+}
+
+} // namespace FeatherOS::Desktop::Shell

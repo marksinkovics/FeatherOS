@@ -33,6 +33,47 @@ MAX_CPU_PROTECTIONS = {
     "x86_64": "KERN/I: CPU protections: SMEP SMAP RDRAND",
     "aarch64": "KERN/I: CPU protections: PAN RNDR",
 }
+APIC_MESSAGES = {
+    "x2apic": "KERN/I: Local APIC: x2APIC mode (apic=x2apic)",
+    "ignored": (
+        "KERN/I: Local APIC: apic=x2apic ignored, the CPU has no x2APIC"
+    ),
+}
+TIMER_RUN_MESSAGE = "KERN/TIMER: periodic ticks passed"
+APIC_TICK_MESSAGE = (
+    "KERN/I: Timer: tick from the local APIC timer, the PIT is not "
+    "programmed, IRQ0 masked"
+)
+# Lines a run must show; during a TIMER run they must come before its end.
+CALIBRATE_MESSAGES = {
+    "hpet": [
+        "KERN/I: Timer calibration: LAPIC timer from HPET "
+        "(calibrate= forced it)",
+        APIC_TICK_MESSAGE,
+    ],
+    "pmtimer": [
+        "KERN/I: Timer calibration: LAPIC timer from ACPI PM timer "
+        "(calibrate= forced it)",
+        APIC_TICK_MESSAGE,
+    ],
+    "pit": [
+        "KERN/I: Timer calibration: LAPIC timer from PIT "
+        "(calibrate= forced it)"
+    ],
+    "unavailable": [
+        "KERN/I: Timer calibration: calibrate=cpuid is not available for "
+        "the LAPIC timer"
+    ],
+    "agree": [
+        "KERN/I: Timer calibration: LAPIC timer from HPET "
+        "(agrees with ACPI PM timer)",
+        APIC_TICK_MESSAGE,
+    ],
+    "noarat": [
+        "KERN/I: Timer: the local APIC timer is not the tick (no ARAT), "
+        "using the PIT"
+    ],
+}
 EXPECTED_ARCHITECTURE = {
     "x86_64": "KERN/I: Architecture: x86_64",
     "aarch64": "KERN/I: Architecture: aarch64",

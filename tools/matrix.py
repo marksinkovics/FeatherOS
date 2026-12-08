@@ -5,6 +5,7 @@ build/matrix/<case>/."""
 
 import argparse
 import concurrent.futures
+import fcntl
 import os
 import subprocess
 import sys
@@ -19,6 +20,9 @@ TOGGLES = (
     "EXCEPTION_TEST",
     "INTERRUPT_TEST",
     "MEMORY_TEST",
+    "IPC_TEST",
+    "SECURITY_TEST",
+    "MIGRATION_TEST",
     "TIMER_TEST",
     "SCHEDULER_TEST",
     "USER_PREEMPTION_TEST",
@@ -33,11 +37,24 @@ TOGGLES = (
     "GRAPHICS_TEST",
     "DUNGEON_TEST",
     "FONTS_TEST",
+    "PIXELS_TEST",
+    "SPLASH_TEST",
+    "COMPOSITOR_TEST",
+    "COMPOSITOR_HOSTILE_TEST",
+    "WM_TEST",
+    "COMPOSITOR_STATS_TEST",
+    "ELEMENTS_TEST",
+    "SHELL_UI_TEST",
+    "POLISH_TEST",
+    "SESSION_TEST",
+    "APPS_TEST",
+    "SCREEN_SIZE_TEST",
     "PCI_TEST",
     "USB_TEST",
     "USB_KEYS_TEST",
     "USB_FALLBACK_TEST",
     "USB_HUB_TEST",
+    "USB_TABLET_TEST",
     "USB_STORAGE_TEST",
     "USB_STORAGE_HOTPLUG_TEST",
     "USB_STORAGE_LARGE_TEST",
@@ -47,6 +64,9 @@ TOGGLES = (
     "AHCI_TEST",
     "STORAGE_POLICY_TEST",
     "NODISK_TEST",
+    "RECOVERY_TEST",
+    "LOGIN_TEST",
+    "LOGIN_FALLBACK_TEST",
     "X86_UEFI",
 )
 # Rough minutes each kind of case takes, so the longest start first.
@@ -57,6 +77,22 @@ WEIGHTS = {
     "POWER_TEST": 1,
     "DUNGEON_TEST": 2,
     "FONTS_TEST": 1,
+    "PIXELS_TEST": 2,
+    "SPLASH_TEST": 2,
+    "COMPOSITOR_TEST": 3,
+    "COMPOSITOR_HOSTILE_TEST": 4,
+    "WM_TEST": 4,
+    "COMPOSITOR_STATS_TEST": 3,
+    "ELEMENTS_TEST": 3,
+    "SHELL_UI_TEST": 3,
+    "POLISH_TEST": 3,
+    "SESSION_TEST": 4,
+    "APPS_TEST": 3,
+    "SCREEN_SIZE_TEST": 1,
+    "IPC_TEST": 2,
+    "SECURITY_TEST": 2,
+    "LOGIN_TEST": 2,
+    "LOGIN_FALLBACK_TEST": 2,
 }
 
 
@@ -140,6 +176,13 @@ CASES = [
     *Both(70, "usb_storage_large", USB_STORAGE_LARGE_TEST=ON),
     # The make_usb_stick.sh image booted from a USB drive; skipped like 63.
     Case("72_x86_64_usb_stick_uefi", "x86_64", USB_STICK_TEST=ON, X86_UEFI=ON),
+    Case(
+        "311_x86_64_usb_stick_desktop_uefi",
+        "x86_64",
+        USB_STICK_TEST=ON,
+        X86_UEFI=ON,
+        USB_STICK_PART="desktop",
+    ),
     *Both(74, "nvme", NVME_TEST=ON),
     *Both(76, "nvme_namespaces", NVME_NAMESPACES_TEST=ON),
     *Both(78, "nvme_without_usb", NVME_TEST=ON, KERNEL_USB="off"),
@@ -181,6 +224,502 @@ CASES = [
         DISK_BUS="nvme",
         KERNEL_ROOT="nvme0n1p9",
     ),
+    # The desktop's test card at 1024x768 (100, 101), at 1920x1080 (116, 117).
+    *Both(100, "pixels", PIXELS_TEST=ON),
+    # A large screen; on AArch64 the kernel sets the mode through ramfb.
+    Case(
+        "102_x86_64_screen_size",
+        "x86_64",
+        SCREEN_SIZE_TEST=ON,
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "103_aarch64_screen_size",
+        "aarch64",
+        SCREEN_SIZE_TEST=ON,
+        SCREEN="1920x1080",
+    ),
+    Case("104_x86_64_usb_tablet", "x86_64", USB_TABLET_TEST=ON),
+    Case("105_aarch64_usb_tablet", "aarch64", USB_TABLET_TEST=ON),
+    # The compositor's wallpaper and pointer against guirender desktop.
+    *Both(106, "compositor", COMPOSITOR_TEST=ON),
+    Case(
+        "108_x86_64_compositor_1080p",
+        "x86_64",
+        COMPOSITOR_TEST=ON,
+        SCREEN="1920x1080",
+    ),
+    # Interface scale 200% (M45 E3, T23): the same run at twice the size.
+    Case(
+        "108a_x86_64_compositor_1080p_scale2",
+        "x86_64",
+        COMPOSITOR_TEST=ON,
+        COMPOSITOR_SCALE="2000",
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "109_x86_64_compositor_release",
+        "x86_64",
+        build_type="Release",
+        COMPOSITOR_TEST=ON,
+    ),
+    Case(
+        "110_aarch64_screen_odd",
+        "aarch64",
+        SCREEN_SIZE_TEST=ON,
+        SCREEN="1366x768",
+    ),
+    # Beyond QEMU's 12000 lines, so the kernel keeps the firmware's 800x600.
+    Case(
+        "111_aarch64_screen_fallback",
+        "aarch64",
+        SCREEN_SIZE_TEST=ON,
+        SCREEN="16384x16384",
+        SCREEN_GRANTED="800x600",
+    ),
+    Case(
+        "112_aarch64_compositor_1080p",
+        "aarch64",
+        COMPOSITOR_TEST=ON,
+        SCREEN="1920x1080",
+    ),
+    # Shared memory and local sockets: shmtest and unixtest in one boot.
+    *Both(113, "ipc", IPC_TEST=ON),
+    Case(
+        "115_x86_64_ipc_release", "x86_64", build_type="Release", IPC_TEST=ON
+    ),
+    Case(
+        "116_x86_64_pixels_1080p", "x86_64", PIXELS_TEST=ON, SCREEN="1920x1080"
+    ),
+    Case(
+        "117_aarch64_pixels_1080p",
+        "aarch64",
+        PIXELS_TEST=ON,
+        SCREEN="1920x1080",
+    ),
+    # Processes started while the shutdown stops the others must be refused.
+    *Both(118, "shutdown_race", POWER_TEST="race"),
+    # The compositor against clients that misbehave on purpose (M39 T14).
+    *Both(120, "compositor_hostile", COMPOSITOR_HOSTILE_TEST=ON),
+    # Window management (M40): the decorated windows and the window menu
+    # (WM_PART=frames) at 1024x768 on both architectures, at 1920x1080 on both
+    # and once in Release, Force Quit of a hung client (WM_PART=forcequit) and
+    # the eight handles with clients that answer in their own ways
+    # (WM_PART=resize) and the zones (WM_PART=zones) on both, all against
+    # guirender desktop.
+    *Both(180, "wm_frames", WM_TEST=ON, WM_PART="frames"),
+    Case(
+        "182_x86_64_wm_frames_1080p",
+        "x86_64",
+        WM_TEST=ON,
+        WM_PART="frames",
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "183_aarch64_wm_frames_1080p",
+        "aarch64",
+        WM_TEST=ON,
+        WM_PART="frames",
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "184_x86_64_wm_frames_release",
+        "x86_64",
+        build_type="Release",
+        WM_TEST=ON,
+        WM_PART="frames",
+    ),
+    *Both(185, "wm_forcequit", WM_TEST=ON, WM_PART="forcequit"),
+    # The handles and the size requests of a client that is slow, keeps its
+    # size, resizes itself or is silent (WM_PART=resize).
+    *Both(187, "wm_resize", WM_TEST=ON, WM_PART="resize"),
+    # A drag into each zone with its preview, the Super arrows and the menu's
+    # zones (WM_PART=zones), at both sizes on both architectures.
+    *Both(189, "wm_zones", WM_TEST=ON, WM_PART="zones"),
+    Case(
+        "191_x86_64_wm_zones_1080p",
+        "x86_64",
+        WM_TEST=ON,
+        WM_PART="zones",
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "192_aarch64_wm_zones_1080p",
+        "aarch64",
+        WM_TEST=ON,
+        WM_PART="zones",
+        SCREEN="1920x1080",
+    ),
+    # Every transition held at 60 ms and at 200 ms (WM_PART=motion, M40 T15):
+    # the Working pointer's drawings, the preview's edges, the minimize flight
+    # and the fade of a client that dies, on both architectures, at 1920x1080
+    # on both and once in Release.
+    *Both(193, "wm_motion", WM_TEST=ON, WM_PART="motion"),
+    Case(
+        "195_x86_64_wm_motion_1080p",
+        "x86_64",
+        WM_TEST=ON,
+        WM_PART="motion",
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "196_aarch64_wm_motion_1080p",
+        "aarch64",
+        WM_TEST=ON,
+        WM_PART="motion",
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "197_x86_64_wm_motion_release",
+        "x86_64",
+        build_type="Release",
+        WM_TEST=ON,
+        WM_PART="motion",
+    ),
+    # Workspaces (WM_PART=spaces, M40 T16, T17): the digit keys, the menu's
+    # Move to and the switch held at 60 ms, on both architectures and at
+    # 1920x1080 on both.
+    *Both(198, "wm_spaces", WM_TEST=ON, WM_PART="spaces"),
+    Case(
+        "200_x86_64_wm_spaces_1080p",
+        "x86_64",
+        WM_TEST=ON,
+        WM_PART="spaces",
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "201_aarch64_wm_spaces_1080p",
+        "aarch64",
+        WM_TEST=ON,
+        WM_PART="spaces",
+        SCREEN="1920x1080",
+    ),
+    # The shell's layers (WM_PART=layers, M42 T6 and T7): the zones a stand-in
+    # for the shell reserves, its boxes and shadows under the pointer, and the
+    # grace after its end, on both architectures.
+    *Both(202, "wm_layers", WM_TEST=ON, WM_PART="layers"),
+    # The switcher (WM_PART=switcher, M40 T19, T20): minimized windows come
+    # back through it, the keys, the click and the cancels, on both
+    # architectures and at 1920x1080 on x86-64.
+    *Both(204, "wm_switcher", WM_TEST=ON, WM_PART="switcher"),
+    Case(
+        "206_x86_64_wm_switcher_1080p",
+        "x86_64",
+        WM_TEST=ON,
+        WM_PART="switcher",
+        SCREEN="1920x1080",
+    ),
+    # The overview (WM_PART=overview, M40 T21, T22): Super+O over three and
+    # over four windows, its fade held, and its closes, on both architectures
+    # and at 1920x1080 on x86-64.
+    *Both(207, "wm_overview", WM_TEST=ON, WM_PART="overview"),
+    Case(
+        "209_x86_64_wm_overview_1080p",
+        "x86_64",
+        WM_TEST=ON,
+        WM_PART="overview",
+        SCREEN="1920x1080",
+    ),
+    # Robustness (WM_PART=robust, M40 T23): 50 clients killed mid-resize and
+    # the hostile modes under a drag, the switcher, the overview and held
+    # transitions, Alt+F2 in each; on both architectures and once in Release.
+    *Both(210, "wm_robust", WM_TEST=ON, WM_PART="robust"),
+    # The switcher and the overview at 1920x1080 on AArch64 (x86-64 has them
+    # in cases 206 and 209), and the parts that have no Release case yet.
+    Case(
+        "212_aarch64_wm_switcher_1080p",
+        "aarch64",
+        WM_TEST=ON,
+        WM_PART="switcher",
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "213_aarch64_wm_overview_1080p",
+        "aarch64",
+        WM_TEST=ON,
+        WM_PART="overview",
+        SCREEN="1920x1080",
+    ),
+    *[
+        Case(
+            f"{number}_x86_64_wm_{part}_release",
+            "x86_64",
+            build_type="Release",
+            WM_TEST=ON,
+            WM_PART=part,
+        )
+        for number, part in (
+            (214, "robust"),
+            (215, "switcher"),
+            (216, "overview"),
+            (217, "spaces"),
+            (218, "zones"),
+            (219, "resize"),
+        )
+    ],
+    # The shell link and Force Quit (WM_PART=shell, M42 1.5, T8 and T9): a
+    # stand-in for the shell asks for what it must not get, and Force Quit
+    # meets an app that answers and one that hangs.
+    *Both(220, "wm_shell", WM_TEST=ON, WM_PART="shell"),
+    # The shell process under desktop (SHELL_UI_PART=bar and dock, M42 A1f,
+    # T22): the bar's and the dock's layers, the window between them, a layer
+    # refused to an app, and a killed shell started again.
+    *Both(222, "shell_ui_bar", SHELL_UI_TEST=ON, SHELL_UI_PART="bar"),
+    *Both(224, "shell_ui_dock", SHELL_UI_TEST=ON, SHELL_UI_PART="dock"),
+    # The almost-full and quit-unexpectedly notices (M45 N2, T42).
+    *Both(254, "polish_states", POLISH_TEST=ON, POLISH_PART="states"),
+    # The desktop at 200% against guirender (M45 Q4, T46).
+    *Both(
+        312,
+        "polish_scale",
+        POLISH_TEST=ON,
+        POLISH_PART="scale",
+        SCALE="200",
+        SCREEN="1920x1080",
+    ),
+    # The default screen at 1920x1080 against guirender (M42 A10, T33).
+    Case(
+        "226_x86_64_shell_ui_1080p",
+        "x86_64",
+        SHELL_UI_TEST=ON,
+        SHELL_UI_PART="screen",
+        SCREEN="1920x1080",
+    ),
+    # Notes and Calculator under desktop (APPS_PART=notes, M44 T47): 12 x 12 by
+    # keys and 7 x 8 by clicks read from the calculator's --log file; Notes
+    # saves, the file's bytes by debugfs; closing with changes asks.
+    *Both(238, "apps_notes", APPS_TEST=ON, APPS_PART="notes"),
+    # Files under desktop (APPS_PART=files, M44 B2): New Folder, Rename and
+    # Move to the Trash by keys; /home, the trash's files and info and the
+    # listings logged by --log read by debugfs after e2fsck.
+    *Both(242, "apps_files", APPS_TEST=ON, APPS_PART="files"),
+    # Settings under desktop (APPS_PART=settings, M44 C2, C4): the mode is set
+    # to Light by keys (the window turns light and desktop.conf holds it, read
+    # by debugfs), Super+W closes the window and Super+, opens it again.
+    *Both(240, "apps_settings", APPS_TEST=ON, APPS_PART="settings"),
+    # Terminal under desktop (APPS_PART=terminal, M44 A4): echo, vi, top, a
+    # 1 MiB cat with a key typed, and a word copied by double click in one
+    # window and pasted in the other; the screens logged by --log, read by
+    # debugfs after e2fsck.
+    *Both(250, "apps_terminal", APPS_TEST=ON, APPS_PART="terminal"),
+    # Terminal, Files and Settings at once at 1920x1080 (APPS_PART=together,
+    # M44 G1, T49): cat /dev/random for 10 s then Close, and the shell killed
+    # under Settings.
+    Case(
+        "252_x86_64_apps_together_1080p",
+        "x86_64",
+        APPS_TEST=ON,
+        APPS_PART="together",
+        SCREEN="1920x1080",
+    ),
+    # The drag of M39 T15 at 1024x768 in Debug; the measuring runs are
+    # tools/desktop_stats.py.
+    *Both(122, "compositor_stats", COMPOSITOR_STATS_TEST=ON),
+    # The boot splash's pictures against guirender boot, and its end in the
+    # console (M38 T7, T8).
+    *Both(124, "splash_frames", SPLASH_TEST=ON),
+    Case(
+        "126_x86_64_splash_frames_1080p",
+        "x86_64",
+        SPLASH_TEST=ON,
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "127_aarch64_splash_frames_1080p",
+        "aarch64",
+        SPLASH_TEST=ON,
+        SCREEN="1920x1080",
+    ),
+    Case(
+        "128_x86_64_splash_frames_release",
+        "x86_64",
+        build_type="Release",
+        SPLASH_TEST=ON,
+    ),
+    # Esc's log and the console switches (T9, T11), and what a panic shows
+    # with the splash up, before the console starts, and from the timer with
+    # the console, tty2 and a presenting program shown (T10).
+    *Both(129, "splash_keys", SPLASH_TEST=ON, SPLASH_PART="keys"),
+    *Both(131, "splash_panic", SPLASH_TEST=ON, SPLASH_PART="panic"),
+    *Both(133, "panic_early", SPLASH_TEST=ON, SPLASH_PART="panic_early"),
+    *Both(135, "panic_late", SPLASH_TEST=ON, SPLASH_PART="panic_late"),
+    *Both(137, "panic_tty2", SPLASH_TEST=ON, SPLASH_PART="panic_tty2"),
+    *Both(139, "panic_fb", SPLASH_TEST=ON, SPLASH_PART="panic_fb"),
+    # A panic with the terminal left in a mess, and two CPUs panicking at once.
+    *Both(143, "panic_modes", SPLASH_TEST=ON, SPLASH_PART="panic_modes"),
+    *Both(145, "panic_two", SPLASH_TEST=ON, SPLASH_PART="panic_two"),
+    # A program taking the screen from the splash, with the owner's end held
+    # back, left free, and leaving before Shown (T12).
+    *Both(147, "splash_handover", SPLASH_TEST=ON, SPLASH_PART="handover"),
+    *Both(
+        152,
+        "splash_handover_free",
+        SPLASH_TEST=ON,
+        SPLASH_PART="handover_free",
+    ),
+    *Both(
+        154,
+        "splash_handover_early",
+        SPLASH_TEST=ON,
+        SPLASH_PART="handover_early",
+    ),
+    # The same with a console switch while the owner waits, and an owner that
+    # did not ask to keep the screen.
+    *Both(
+        156,
+        "splash_handover_switch",
+        SPLASH_TEST=ON,
+        SPLASH_PART="handover_switch",
+    ),
+    *Both(
+        158,
+        "splash_handover_blank",
+        SPLASH_TEST=ON,
+        SPLASH_PART="handover_blank",
+    ),
+    # A stalled boot before the console starts (x86-64), and a damaged
+    # boot.ffbp (AArch64).
+    Case(
+        "141_x86_64_splash_stall",
+        "x86_64",
+        SPLASH_TEST=ON,
+        SPLASH_PART="stall",
+    ),
+    Case(
+        "142_aarch64_splash_damaged",
+        "aarch64",
+        SPLASH_TEST=ON,
+        SPLASH_PART="damaged",
+    ),
+    # The toolkit's elements window under the compositor against guirender
+    # elements (M41 T20).
+    *Both(150, "elements", ELEMENTS_TEST=ON),
+    # The same at 1920x1080 (M41 T23).
+    *Both(170, "elements_1080p", ELEMENTS_TEST=ON, SCREEN="1920x1080"),
+    # sectest's cases as user 1000 (security design T16 to T19, T21 to T23).
+    *Both(220, "security", SECURITY_TEST=ON),
+    Case(
+        "222_x86_64_security_release",
+        "x86_64",
+        build_type="Release",
+        SECURITY_TEST=ON,
+    ),
+    # An old disk tightened at its first boot (security design T27).
+    *Both(224, "migration", MIGRATION_TEST=ON),
+    # The recovery word: a uid 0 shell on tty1 and no services.
+    *Both(228, "recovery", RECOVERY_TEST=ON),
+    # login on tty1 of a root with a password (security design T25, T29).
+    *Both(230, "login", LOGIN_TEST=ON),
+    # init.conf unreadable: the fallback is a login (T29).
+    *Both(232, "login_fallback", LOGIN_FALLBACK_TEST=ON),
+    # The login and lock screens (M43 B7, T21, T24's three kills): the
+    # greeter over the curtain against guirender session, a wrong and a right
+    # password, Super+L, keys and a click that must not reach the window
+    # under the lock, and the greeter, the compositor and desktop killed.
+    *Both(244, "session_lock", SESSION_TEST=ON, SESSION_PART="lock"),
+    # A person's session (M43 B8, T22): no password, log out with a hung
+    # window, log in again, restart, shut down and the closed journal.
+    *Both(246, "session_end", SESSION_TEST=ON, SESSION_PART="session"),
+    Case(
+        "248_x86_64_session_lock_1080p",
+        "x86_64",
+        SESSION_TEST=ON,
+        SESSION_PART="lock",
+        SCREEN="1920x1080",
+    ),
+    # x2APIC forced on a CPU model that offers it, and asked of one that does
+    # not (M45 T35, T53, I25).
+    Case(
+        "301_x86_64_x2apic_shell",
+        "x86_64",
+        SHELL_TEST=ON,
+        KERNEL_APIC="x2apic",
+        EXPECT_APIC="x2apic",
+        QEMU_CPU="qemu64,+x2apic",
+    ),
+    Case(
+        "302_x86_64_x2apic_smp",
+        "x86_64",
+        SMP_TEST=ON,
+        KERNEL_APIC="x2apic",
+        EXPECT_APIC="x2apic",
+        QEMU_CPU="qemu64,+x2apic",
+    ),
+    Case(
+        "303_x86_64_x2apic_unsupported_shell",
+        "x86_64",
+        SHELL_TEST=ON,
+        KERNEL_APIC="x2apic",
+        EXPECT_APIC="ignored",
+        QEMU_CPU="qemu64,-x2apic",
+    ),
+    # One timer calibration source forced; QEMU offers the HPET and the ACPI
+    # PM timer but no CPUID leaf 0x15 on qemu64, and qemu64 lacks ARAT, which
+    # the local APIC timer needs to be the tick (M45 T36, H1c).
+    Case(
+        "304_x86_64_calibrate_hpet_shell",
+        "x86_64",
+        QEMU_CPU="qemu64,+arat",
+        SHELL_TEST=ON,
+        KERNEL_CALIBRATE="hpet",
+        EXPECT_CALIBRATE="hpet",
+    ),
+    Case(
+        "305_x86_64_calibrate_hpet_timer",
+        "x86_64",
+        QEMU_CPU="qemu64,+arat",
+        TIMER_TEST=ON,
+        KERNEL_CALIBRATE="hpet",
+        EXPECT_CALIBRATE="hpet",
+    ),
+    Case(
+        "306_x86_64_calibrate_pmtimer_timer",
+        "x86_64",
+        QEMU_CPU="qemu64,+arat",
+        TIMER_TEST=ON,
+        KERNEL_CALIBRATE="pmtimer",
+        EXPECT_CALIBRATE="pmtimer",
+    ),
+    Case(
+        "307_x86_64_calibrate_pit_timer",
+        "x86_64",
+        QEMU_CPU="qemu64,+arat",
+        TIMER_TEST=ON,
+        KERNEL_CALIBRATE="pit",
+        EXPECT_CALIBRATE="pit",
+    ),
+    Case(
+        "308_x86_64_calibrate_cpuid_unavailable_timer",
+        "x86_64",
+        QEMU_CPU="qemu64,+arat",
+        TIMER_TEST=ON,
+        KERNEL_CALIBRATE="cpuid",
+        EXPECT_CALIBRATE="unavailable",
+    ),
+    Case(
+        "309_x86_64_calibrate_agree_timer",
+        "x86_64",
+        QEMU_CPU="qemu64,+arat",
+        TIMER_TEST=ON,
+        EXPECT_CALIBRATE="agree",
+    ),
+    Case(
+        "310_x86_64_calibrate_no_arat_timer",
+        "x86_64",
+        TIMER_TEST=ON,
+        EXPECT_CALIBRATE="noarat",
+    ),
+    # Both bring-up words at once (M45 plan "Smoke modes and the matrix").
+    Case(
+        "314_x86_64_x2apic_calibrate_hpet_shell",
+        "x86_64",
+        QEMU_CPU="qemu64,+x2apic,+arat",
+        SHELL_TEST=ON,
+        KERNEL_APIC="x2apic",
+        EXPECT_APIC="x2apic",
+        KERNEL_CALIBRATE="hpet",
+        EXPECT_CALIBRATE="hpet",
+    ),
 ]
 
 
@@ -196,9 +735,28 @@ def Environment(arch, build_type, settings=None, out_dir=None):
         "KERNEL_ROOT",
         "DISK_BUS",
         "KERNEL_USB",
+        "KERNEL_RECOVERY",
         "KERNEL_USBHID",
         "KERNEL_PS2",
         "KERNEL_STORAGE",
+        "KERNEL_APIC",
+        "EXPECT_APIC",
+        "KERNEL_CALIBRATE",
+        "EXPECT_CALIBRATE",
+        "SCREEN",
+        "SCREEN_GRANTED",
+        "SCALE",
+        "WM_PART",
+        "SHELL_UI_PART",
+        "POLISH_PART",
+        "SESSION",
+        "SESSION_PART",
+        "APPS_PART",
+        "USB_STICK_PART",
+        "COMPOSITOR_STATS_ACTIVITY",
+        "COMPOSITOR_SCALE",
+        "SPLASH",
+        "SPLASH_PART",
     ):
         environment.pop(key, None)
     environment.update(settings or {})
@@ -287,6 +845,42 @@ def RunCase(case, print_lock):
     return status == 0
 
 
+def LockPath():
+    common = subprocess.run(
+        [
+            "git",
+            "-C",
+            REPO_ROOT,
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    folder = common.stdout.strip() if common.returncode == 0 else MATRIX_DIR
+    return os.path.join(folder, "featheros-matrix.lock")
+
+
+def TakeLock():
+    """Waits until no other worktree of this repository runs the matrix: two
+    at once slow each other past the smoke tests' time limits. The kernel
+    drops the lock when the process ends, however it ends."""
+    lock = open(LockPath(), "a+", encoding="utf-8")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.seek(0)
+        holder = lock.read().strip() or "another process"
+        print(f"Waiting for the matrix of {holder}", flush=True)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    lock.truncate(0)
+    lock.write(f"{REPO_ROOT} (pid {os.getpid()})\n")
+    lock.flush()
+    return lock
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -306,6 +900,9 @@ def main():
     parser.add_argument(
         "--no-build", action="store_true", help="use the builds already made"
     )
+    parser.add_argument(
+        "--list", action="store_true", help="print the case names and stop"
+    )
     args = parser.parse_args()
     cases = [
         case
@@ -314,7 +911,12 @@ def main():
     ]
     if not cases:
         parser.error("no case matches")
+    if args.list:
+        print("\n".join(case.name for case in cases))
+        return 0
     os.makedirs(MATRIX_DIR, exist_ok=True)
+    # Held until the process ends.
+    _lock = TakeLock()
     started = time.monotonic()
     if not args.no_build:
         builds = sorted({(case.arch, case.build_type) for case in cases})

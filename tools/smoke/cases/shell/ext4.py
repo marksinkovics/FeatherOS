@@ -3,6 +3,8 @@ import re
 from smoke.cases.shell.part import Part
 from smoke.script import Lines
 
+ROOT = r"(?:0|root)"
+
 # The root is ext4 and /samples holds its test files
 # (tools/create_test_disk.py). Its one instance is the root, so no second ext4
 # mounts. The part writes in /samples and undoes it but for /shell.txt. ext3
@@ -47,12 +49,13 @@ EXPECTED_EXT4_OUTPUT = (
 LINES = tuple(
     re.compile(line, re.MULTILINE)
     for line in (
-        r"^drwxr-xr-x +3 +0 +0 +1024 2026-01-01 00:00 docs\r?$",
-        r"^-rw-r--r-- +1 +0 +0 +2097152 2026-01-01 00:00 extents\.bin\r?$",
-        r"^lrwxrwxrwx +1 +0 +0 +20 2026-01-01 00:00 link"
+        rf"^drwxr-xr-x +3 +{ROOT} +{ROOT} +1024 2026-01-01 00:00 docs\r?$",
+        rf"^-rw-r--r-- +1 +{ROOT} +{ROOT} +2097152 2026-01-01 00:00 "
+        r"extents\.bin\r?$",
+        rf"^lrwxrwxrwx +1 +{ROOT} +{ROOT} +20 2026-01-01 00:00 link"
         r" -> docs/nested/deep\.txt\r?$",
         r"> readlink /samples/link\r?\ndocs/nested/deep\.txt\r?$",
-        r"^-rw-rw-rw- +2 +0 +0 +17 \S+ \S+ renamed\.txt\r?$",
+        rf"^-rw-r--r-- +2 +{ROOT} +{ROOT} +17 \S+ \S+ renamed\.txt\r?$",
     )
 )
 REPLACED_LISTING = re.compile(r"> ls /samples\r?\n(?:(?!> ).*\r?\n)+")

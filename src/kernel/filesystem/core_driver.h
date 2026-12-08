@@ -88,31 +88,43 @@ public:
     // The volume's partition number (Partition::Range::number, from 1); 0 with nothing open.
     size_t PartitionNumber() const;
     bool Statistics(FeatherDisk::VolumeStatistics* statistics);
+    bool Counts(VolumeCounts* counts) override;
 
     bool Open(const char* path, Node* node, uint64_t* size) override;
     bool Stat(const char* path, FileInfo* info) override;
+    // One walk over the nodes ResolveParent visits, with no lookup repeated.
+    ChainEnd StatChain(const char* path, ChainCheck& check) override;
     bool StatNode(const Node& node, FileInfo* info) override;
     bool Read(const Node& node, uint64_t size, uint64_t offset, void* buffer, uint64_t length,
               uint64_t* bytes_read) override;
-    bool Create(const char* path, Node* node, uint64_t* size) override;
+    bool Create(const char* path, const Creation& creation, Node* node, uint64_t* size) override;
     bool Write(Node* node, uint64_t* size, uint64_t offset, const void* buffer, uint64_t length,
-               uint64_t* bytes_written) override;
+               uint64_t* bytes_written, bool reserve) override;
     // Only shrinks, as the VFS promises.
     bool Truncate(Node* node, uint64_t* size, uint64_t new_size) override;
     bool Remove(const char* path) override;
-    bool MakeDirectory(const char* path) override;
+    bool MakeDirectory(const char* path, const Creation& creation) override;
     bool RemoveDirectory(const char* path) override;
     // Onto a missing name, or onto the same node under another case; files.cpp removes a file
     // that a rename replaces first.
-    bool Rename(const char* from, const char* to) override;
+    bool Rename(const char* from, const char* to, bool reserve) override;
     bool IsDirectory(const char* path) override;
     bool ReadDirectory(const char* path, uint32_t index, DirectoryEntry* entry) override;
+    // The cursor is the core's cookie.
+    uint64_t ReadDirectoryFrom(const char* path, uint64_t* cursor, DirectoryEntry* entries,
+                               uint32_t capacity, uint32_t* count) override;
     // What the mounted filesystem's capabilities say, writable or not.
     bool SupportsLinks(LinkKind kind) override;
     bool FindLink(const char* path, uint32_t* link_end) override;
     bool ReadLink(const char* path, char* buffer, uint32_t capacity, uint32_t* length) override;
-    bool SymbolicLink(const char* path, const char* target) override;
-    bool Link(const char* from, const char* to) override;
+    bool SymbolicLink(const char* path, const char* target, const Creation& creation) override;
+    bool Link(const char* from, const char* to, bool reserve) override;
+    bool StoresAttributes() const override;
+    bool IsSquashed() const override;
+    bool SquashTo(uint32_t owner) override;
+    void Unsquash() override;
+    bool SetAttributes(const char* path, const AttributeChange& change) override;
+    bool ClearSetIdBits(const Node& node) override;
     bool Sync() override;
     // Unmounts the core, which closes a journal, and reopens it read-only, for the volumes that
     // ask for it; a plain Sync for the rest.
@@ -134,6 +146,8 @@ protected:
 
 private:
     bool Fail(FeatherDisk::Error error);
+    FileInfo Reported(const FeatherDisk::Attributes& attributes) const;
+    FeatherDisk::NewNode NewNode(const Creation& creation, bool directory) const;
     void SetIdentity(const FeatherDisk::BlockDevice* disk, const FeatherDisk::Partition::Range& r,
                      const char* type_name);
     bool DetachCore();
@@ -147,6 +161,7 @@ private:
     FeatherDisk::Result<FeatherDisk::NodeId> ResolveParent(const char* path,
                                                            std::string_view* leaf);
     FeatherDisk::Result<FeatherDisk::NodeId> Resolve(const char* path);
+    FeatherDisk::Status FillEntry(const FeatherDisk::DirectoryEntry& found, DirectoryEntry* entry);
     bool IsKind(FeatherDisk::NodeId node, FeatherDisk::NodeType type);
 
     CoreOptions options;
@@ -162,6 +177,8 @@ private:
     bool core_read_only = true;
     // Written and read under the volume lock.
     uint64_t last_error = User::SyscallErrorFailed;
+    bool squash_owned = false;
+    uint32_t squash_owner = 0;
     std::atomic<bool> dead = false;
     std::atomic<bool> ejecting = false;
     // What Overlaps and Summarize read without the volume lock.

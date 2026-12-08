@@ -1,10 +1,12 @@
 #ifndef FEATHEROS_FILESYSTEM_FILESYSTEM_H
 #define FEATHEROS_FILESYSTEM_FILESYSTEM_H
 
+#include "kernel/security/access.h"
 #include "kernel/sync/mutex.h"
 #include "user/syscall_abi.h"
 
 #include <atomic>
+#include <optional>
 #include <stdint.h>
 
 // The interface between the VFS and a mounted filesystem. Paths reaching a driver are relative to
@@ -62,6 +64,28 @@ enum class LinkKind : uint8_t
     Hard,
 };
 
+// What a new file, directory or link starts with. mode is the permission bits, already cut by the
+// file mask and unused by a link; reserve says whether the call may take the blocks a volume keeps
+// for uid 0. A driver without owners ignores all of it.
+struct Creation
+{
+    uint32_t mode;
+    uint32_t owner;
+    uint32_t group;
+    bool reserve;
+};
+
+inline constexpr Creation KernelFile{0644, 0, 0, true};
+inline constexpr Creation KernelDirectory{0755, 0, 0, true};
+
+// Only the fields that are set change.
+struct AttributeChange
+{
+    std::optional<uint32_t> mode;
+    std::optional<uint32_t> owner;
+    std::optional<uint32_t> group;
+};
+
 enum class MountMode : uint8_t
 {
     ReadWrite,
@@ -77,6 +101,46 @@ struct Properties
     bool tracked;
     // Its files are devices: they have no size, accept any offset and never move it.
     bool devices;
+};
+
+// What /proc/fsstat reports for a mount, in units of block_bytes; a filesystem without a fixed
+// number of nodes reports 0 for both node counts.
+struct VolumeCounts
+{
+    uint32_t block_bytes;
+    uint64_t total_blocks;
+    uint64_t free_blocks;
+    uint64_t total_nodes;
+    uint64_t free_nodes;
+};
+
+// A driver's directory cursor stays below this; the VFS keeps its mount points above it.
+constexpr uint64_t DirectoryCursorLimit = uint64_t{1} << 63;
+
+// What StatChain gives each node of a path to, in order. There is no buffer of nodes: a path has
+// up to 512 components, so the check keeps what its rule needs.
+class ChainCheck
+{
+public:
+    // last: the node is the path's final component. false stops the walk.
+    virtual bool Node(const Security::ChainNode& node, bool last) = 0;
+
+protected:
+    ChainCheck() = default;
+    ~ChainCheck() = default;
+};
+
+enum class ChainEnd : uint8_t
+{
+    Whole,
+    // The final component is absent; every node before it was given.
+    Missing,
+    // A component before the last is not a directory or is absent.
+    NotDirectory,
+    // The check refused a node.
+    Stopped,
+    // The driver could not read a node; LastError says why.
+    Failed,
 };
 
 // Operations a driver leaves out fail.
@@ -122,24 +186,37 @@ public:
     virtual bool Open(const char* path, Node* node, uint64_t* size);
     // Any file, directory or link, "" for the root; links are not followed.
     virtual bool Stat(const char* path, FileInfo* info);
+    // The root, then each component of path in order, each given to check as the node Stat would
+    // report; a link is never followed. Under the volume lock, like every other call. The default
+    // is Stat per prefix.
+    virtual ChainEnd StatChain(const char* path, ChainCheck& check);
     // An open file; the VFS fills in the size from the handle.
     virtual bool StatNode(const Node& node, FileInfo* info);
     virtual bool Read(const Node& node, uint64_t size, uint64_t offset, void* buffer,
                       uint64_t length, uint64_t* bytes_read);
     virtual void Close(const Node& node);
-    virtual bool Create(const char* path, Node* node, uint64_t* size);
+    virtual bool Create(const char* path, const Creation& creation, Node* node, uint64_t* size);
     // offset is at most *size. Updates *size; *bytes_written may be short when space runs out.
+    // reserve: the call may take the blocks kept for uid 0.
     virtual bool Write(Node* node, uint64_t* size, uint64_t offset, const void* buffer,
-                       uint64_t length, uint64_t* bytes_written);
+                       uint64_t length, uint64_t* bytes_written, bool reserve);
     virtual bool Truncate(Node* node, uint64_t* size, uint64_t new_size);
     virtual bool Remove(const char* path);
-    virtual bool MakeDirectory(const char* path);
+    virtual bool MakeDirectory(const char* path, const Creation& creation);
     virtual bool RemoveDirectory(const char* path);
     // Both paths are on this filesystem. An existing to of the same kind (a directory only if
     // empty) is replaced as part of the same change.
-    virtual bool Rename(const char* from, const char* to);
+    virtual bool Rename(const char* from, const char* to, bool reserve);
     virtual bool IsDirectory(const char* path);
     virtual bool ReadDirectory(const char* path, uint32_t index, DirectoryEntry* entry);
+    // Up to capacity entries from *cursor: 0 at the start, then the driver's own, below 2^63. A
+    // caller may hand in any value, or one from before the directory changed. Returns 0 or a
+    // syscall error; no entry and no error is the end. *cursor ends past the entries written, so
+    // after an error that follows some, the next call meets it again. An entry that stays for a
+    // whole walk is given exactly once. The default counts by ReadDirectory's index, which keeps
+    // that only for a directory whose entries do not move.
+    virtual uint64_t ReadDirectoryFrom(const char* path, uint64_t* cursor, DirectoryEntry* entries,
+                                       uint32_t capacity, uint32_t* count);
     virtual bool IsReadOnly(const char* path);
     // Whether the filesystem can hold this kind of link at all, written or not.
     virtual bool SupportsLinks(LinkKind kind);
@@ -151,9 +228,27 @@ public:
     // terminator; *length receives the target's whole length. Fails for anything but a link.
     virtual bool ReadLink(const char* path, char* buffer, uint32_t capacity, uint32_t* length);
     // A new symbolic link at path holding target as given; path must not exist.
-    virtual bool SymbolicLink(const char* path, const char* target);
+    virtual bool SymbolicLink(const char* path, const char* target, const Creation& creation);
     // A second name, to, for the file at from; to must not exist.
-    virtual bool Link(const char* from, const char* to);
+    virtual bool Link(const char* from, const char* to, bool reserve);
+    // Whether owner, group and mode are stored, so SetAttributes can change them.
+    virtual bool StoresAttributes() const;
+    // Whether nothing stored decides access (docs/design/security.md D9): FAT16, and a volume
+    // after SquashTo.
+    virtual bool IsSquashed() const;
+    // Whether set-ID bits count on this volume whatever its mount flags say: the initramfs, which
+    // holds only what the boot image shipped (docs/design/security.md D5).
+    virtual bool CarriesSetId() const;
+    // Every node reports owner as its user and group, with fixed modes cut by 077; stored owners
+    // and modes are left alone and grant nothing, new nodes are stored as uid 0. The VFS calls it
+    // while mounting with MountOwner, and Unsquash when the mount ends. false: this driver cannot.
+    virtual bool SquashTo(uint32_t owner);
+    virtual void Unsquash();
+    // The path itself, a link not followed.
+    virtual bool SetAttributes(const char* path, const AttributeChange& change);
+    // The set-ID bits of the open regular file are off, durably, when it returns true; also those
+    // an earlier change dropped. Default: true, for a driver that stores none.
+    virtual bool ClearSetIdBits(const Node& node);
     // Makes everything written so far durable.
     virtual bool Sync();
     // Makes everything durable and leaves the medium as an unmounted volume would be. The VFS
@@ -164,6 +259,9 @@ public:
     virtual bool SyncsInBackground() const;
     // The medium is gone: every call fails with SyscallErrorInputOutput, whatever the path.
     virtual bool Dead() const;
+    // The volume's space and node counts; false for a driver with none (archive, devices, /proc)
+    // or a volume that cannot say.
+    virtual bool Counts(VolumeCounts* counts);
     // Why the call that just failed did, as a User::SyscallError code; drivers that cannot say
     // give SyscallErrorFailed.
     virtual uint64_t LastError();
@@ -186,6 +284,11 @@ private:
     std::atomic<bool> mounted_read_only;
     Sync::VolumeMutex own_lock;
 };
+
+// driver.ReadDirectoryFrom, trusting neither number it gives back: more than capacity entries,
+// or a cursor at DirectoryCursorLimit or above, is an I/O error.
+uint64_t ReadDirectoryChecked(Driver& driver, const char* path, uint64_t* cursor,
+                              DirectoryEntry* entries, uint32_t capacity, uint32_t* count);
 
 } // namespace FeatherOS::Filesystem
 

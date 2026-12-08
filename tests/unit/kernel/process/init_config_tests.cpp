@@ -1,7 +1,12 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "user/auth/accounts.h"
 #include "user/init_config.h"
+#include "user/security_names.h"
+#include "user/syscall_abi.h"
 
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -351,15 +356,17 @@ TEST_CASE("an /etc/init.d file that does not fit is skipped and changes nothing"
     REQUIRE(crowded->service_count == 1);
 }
 
-TEST_CASE("init adds a shell on tty1 when no console service is left")
+TEST_CASE("init adds a login, never a uid 0 shell, on tty1 when no console service is left")
 {
     Messages messages;
     const auto config = Load("once echo a\nrespawn dhcp\nconsole /dev/tty2 shell\n", &messages);
     const std::string list = "shell\n";
     DisableBuiltIns(config.get(), list.data(), list.size(), ReporterFor(&messages));
     REQUIRE(EnsureConsole(config.get(), ReporterFor(&messages)));
-    REQUIRE(Commands(*config) == Strings{"echo a", "dhcp", "shell"});
+    REQUIRE(Commands(*config) == Strings{"echo a", "dhcp", "/system/login"});
     REQUIRE(config->services[2].terminal == std::string("/dev/tty1"));
+    REQUIRE(config->services[2].policy == Policy::Login);
+    REQUIRE(config->services[2].keep);
     REQUIRE_FALSE(EnsureConsole(config.get(), ReporterFor(&messages)));
     REQUIRE(config->service_count == 3);
 }
@@ -400,4 +407,318 @@ TEST_CASE("SetVariable replaces a value in place of the old one or leaves the bl
     REQUIRE(std::string(block, used + 1) == std::string("AB=2\0A=long value\0\0", 19));
     REQUIRE(SetVariable(block, sizeof(block), &used, &count, "AB=x"));
     REQUIRE(count == 2);
+}
+
+TEST_CASE("T13: key=value words before the command are options")
+{
+    Service service{};
+    REQUIRE(Parse("respawn user=_dhcp rights=net-admin,net-client,net-server dhcp -v a=b",
+                  &service) == LineKind::Service);
+    REQUIRE(std::string(service.user) == "_dhcp");
+    REQUIRE(service.has_rights);
+    REQUIRE(service.rights == (FeatherOS::User::RightNetAdmin | FeatherOS::User::RightNetClient |
+                               FeatherOS::User::RightNetServer));
+    REQUIRE_FALSE(service.keep);
+    REQUIRE(std::string(service.command) == "dhcp -v a=b");
+
+    REQUIRE(Parse("console /dev/tty2 restart=keep\tuser=feather shell", &service) ==
+            LineKind::Service);
+    REQUIRE(std::string(service.terminal) == "/dev/tty2");
+    REQUIRE(std::string(service.user) == "feather");
+    REQUIRE(service.keep);
+    REQUIRE_FALSE(service.has_rights);
+    REQUIRE(std::string(service.command) == "shell");
+
+    // A line without options starts nothing different from before.
+    REQUIRE(Parse("once echo a=b", &service) == LineKind::Service);
+    REQUIRE(std::string(service.user).empty());
+    REQUIRE_FALSE(service.has_rights);
+    REQUIRE_FALSE(service.keep);
+    REQUIRE(std::string(service.command) == "echo a=b");
+
+    REQUIRE(Parse("once rights=all id", &service) == LineKind::Service);
+    REQUIRE(service.rights == FeatherOS::User::RightsAll);
+    REQUIRE(Parse("once rights=none id", &service) == LineKind::Service);
+    REQUIRE(service.has_rights);
+    REQUIRE(service.rights == 0);
+}
+
+TEST_CASE("T13: every right has a name, in the order of its bit")
+{
+    const char* const names[] = {"identity",   "elevate",    "signal", "mount",
+                                 "net-admin",  "net-client", "net-server", "time",
+                                 "power",      "seat",       "service",    "ipc"};
+    for (uint64_t bit = 0; bit < FeatherOS::User::RightCount; ++bit)
+    {
+        INFO(names[bit]);
+        REQUIRE(std::string(FeatherOS::User::RightName(bit)) == names[bit]);
+        Service service{};
+        REQUIRE(Parse(std::string("once rights=") + names[bit] + " id", &service) ==
+                LineKind::Service);
+        REQUIRE(service.rights == 1ULL << bit);
+    }
+    REQUIRE(FeatherOS::User::RightName(FeatherOS::User::RightCount) == nullptr);
+}
+
+TEST_CASE("T13: an unknown key, user or right makes the line invalid")
+{
+    Service service{};
+    for (const char* line : {
+             "once group=admin id",
+             "once view=/system:r id",
+             "once =x id",
+             "once user= id",
+             "once user=Root id",
+             "once user=a user=b id",
+             "once rights= id",
+             "once rights=ipc,root id",
+             "once rights=ipc, id",
+             "once rights=ipc,,time id",
+             "once rights=all,ipc id",
+             "once rights=ipc rights=time id",
+             "once restart=keep id",
+             "respawn restart=always id",
+             "respawn restart=keep restart=keep id",
+             "respawn user=_dhcp",
+             "login shell",
+             "login /dev/tty1",
+         })
+    {
+        INFO(line);
+        REQUIRE(Parse(line, &service) == LineKind::Invalid);
+    }
+    Messages messages;
+    const auto config = Load("console /dev/tty1 shell\n", &messages);
+    REQUIRE(Add(config.get(), "login /dev/tty1 rights=everything login\n", &messages) ==
+            FileResult::Invalid);
+    REQUIRE(Commands(*config) == Strings{"shell"});
+}
+
+TEST_CASE("T13: a login service holds its terminal as a console does")
+{
+    Service service{};
+    REQUIRE(Parse("login /dev/tty1 restart=keep login", &service) == LineKind::Service);
+    REQUIRE(service.policy == Policy::Login);
+    REQUIRE(std::string(service.terminal) == "/dev/tty1");
+    REQUIRE(std::string(service.command) == "login");
+
+    Messages messages;
+    const auto config = Load("console /dev/tty1 shell\nconsole /dev/tty2 shell\n", &messages);
+    REQUIRE(Add(config.get(), "login /dev/tty1 login\n", &messages) == FileResult::Merged);
+    REQUIRE(Commands(*config) == Strings{"shell", "login"});
+    REQUIRE(Add(config.get(), "console /dev/tty1 vi\n", &messages) == FileResult::TerminalTaken);
+
+    // No uid 0 shell is added beside a login.
+    const auto alone = Load("login /dev/tty2 login\n", &messages);
+    REQUIRE_FALSE(EnsureConsole(alone.get(), ReporterFor(&messages)));
+    const std::string list = "/dev/tty2\n";
+    REQUIRE(DisableBuiltIns(alone.get(), list.data(), list.size(), ReporterFor(&messages)) == 1);
+}
+
+TEST_CASE("T13: restart=keep is never given up on and then waits between starts")
+{
+    using FeatherOS::User::Init::AfterExit;
+    using FeatherOS::User::Init::Restart;
+    using FeatherOS::User::Init::TakeDueRestart;
+    constexpr uint64_t Window = FeatherOS::User::Init::RestartWindowMilliseconds;
+
+    Service plain{};
+    REQUIRE(Parse("respawn crashy", &plain) == LineKind::Service);
+    Service kept{};
+    REQUIRE(Parse("respawn restart=keep crashy", &kept) == LineKind::Service);
+    uint64_t now = 1000;
+    for (uint32_t exit = 0; exit < FeatherOS::User::Init::MaximumRestarts; ++exit, now += 100)
+    {
+        REQUIRE(AfterExit(&plain, now) == Restart::Now);
+        REQUIRE(AfterExit(&kept, now) == Restart::Now);
+    }
+    REQUIRE(AfterExit(&plain, now) == Restart::Never);
+    REQUIRE(AfterExit(&kept, now) == Restart::Later);
+    REQUIRE_FALSE(TakeDueRestart(&kept, now + Window - 1));
+    now += Window;
+    REQUIRE(TakeDueRestart(&kept, now));
+    REQUIRE_FALSE(TakeDueRestart(&kept, now));
+
+    // Still dying: one start per window, for as long as it goes on.
+    for (uint32_t start = 0; start < 20; ++start)
+    {
+        REQUIRE(AfterExit(&kept, now + 100) == Restart::Later);
+        REQUIRE_FALSE(TakeDueRestart(&kept, now + Window - 1));
+        now += Window;
+        REQUIRE(TakeDueRestart(&kept, now));
+    }
+    // One that lived through a window is restarted at once again.
+    REQUIRE(AfterExit(&kept, now + Window) == Restart::Now);
+    REQUIRE(AfterExit(&kept, now + Window + 1) == Restart::Now);
+
+    // A start that failed waits as long.
+    FeatherOS::User::Init::DelayRestart(&kept, 50000);
+    REQUIRE_FALSE(TakeDueRestart(&kept, 50000 + Window - 1));
+    REQUIRE(TakeDueRestart(&kept, 50000 + Window));
+}
+
+TEST_CASE("T13: the session, group and descriptors a service starts with")
+{
+    using FeatherOS::User::Init::Grouping;
+    using FeatherOS::User::Init::PlacementOf;
+    using FeatherOS::User::Init::Stdio;
+    const auto Check = [](const char* line, Grouping grouping, Stdio stdio, bool only_stdio)
+    {
+        INFO(line);
+        Service service{};
+        REQUIRE(Parse(line, &service) == LineKind::Service);
+        const auto placement = PlacementOf(service);
+        REQUIRE(placement.grouping == grouping);
+        REQUIRE(placement.stdio == stdio);
+        REQUIRE(placement.only_stdio == only_stdio);
+    };
+    Check("respawn user=_dhcp dhcp", Grouping::Session, Stdio::NullAndConsole, true);
+    Check("login /dev/tty1 login", Grouping::OwnGroup, Stdio::Terminal, true);
+    Check("login /dev/tty1 user=_greeter greeter", Grouping::OwnGroup, Stdio::Terminal, true);
+    Check("console /dev/tty1 user=feather shell", Grouping::Session, Stdio::Terminal, true);
+    Check("once user=_ntp ntp", Grouping::Inherit, Stdio::Inherit, true);
+    // Without user= or login, as before.
+    Check("once echo", Grouping::Inherit, Stdio::Inherit, false);
+    Check("respawn rights=none dhcp", Grouping::BackgroundGroup, Stdio::Inherit, false);
+    Check("console /dev/tty1 shell", Grouping::Session, Stdio::Terminal, false);
+}
+
+TEST_CASE("T29: the fallback is one keep login on tty1 by a path under /system, never a shell", "[init]")
+{
+    Messages messages;
+    const auto config = Load(FeatherOS::User::Init::FallbackConfig, &messages);
+    REQUIRE(config->service_count == 1);
+    const Service& service = config->services[0];
+    CHECK(service.policy == Policy::Login);
+    CHECK(service.keep);
+    CHECK(std::string(service.terminal) == "/dev/tty1");
+    CHECK(std::string(service.command) == "/system/login");
+    CHECK(std::string(service.user).empty());
+    CHECK(messages.ignored.empty());
+
+    Messages again;
+    const auto none = Load("once echo a\n", &again);
+    REQUIRE(EnsureConsole(none.get(), ReporterFor(&again)));
+    CHECK(std::string(none->services[1].command) == "/system/login");
+    CHECK(none->services[1].policy == Policy::Login);
+}
+
+TEST_CASE("T29: the recovery configuration is one uid 0 shell on tty1 with /system first", "[init]")
+{
+    Messages messages;
+    const auto config = Load(FeatherOS::User::Init::RecoveryConfig, &messages);
+    REQUIRE(config->service_count == 1);
+    const Service& service = config->services[0];
+    CHECK(service.policy == Policy::Console);
+    CHECK(std::string(service.terminal) == "/dev/tty1");
+    CHECK(std::string(service.command) == "/system/shell");
+    CHECK(std::string(service.user).empty());
+    CHECK_FALSE(service.has_rights);
+    CHECK(Variables(*config) == Strings{"PATH=/system:/bin:/sbin"});
+    CHECK(messages.ignored.empty());
+}
+
+TEST_CASE("S6b-2: the shipped init.conf runs dhcp as _dhcp, whatever accounts the root has", "[init]")
+{
+    std::ifstream file(FEATHEROS_INIT_CONF);
+    REQUIRE(file.is_open());
+    const std::string text((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    Messages messages;
+    const auto config = Load(text, &messages);
+    CHECK(messages.ignored.empty());
+    const Service* dhcp = nullptr;
+    for (uint32_t index = 0; index < config->service_count; ++index)
+    {
+        if (std::string(config->services[index].command) == "dhcp")
+        {
+            dhcp = &config->services[index];
+        }
+        else
+        {
+            CHECK(std::string(config->services[index].user).empty());
+        }
+    }
+    REQUIRE(dhcp != nullptr);
+    CHECK(dhcp->policy == Policy::Respawn);
+    CHECK(std::string(dhcp->user) == "_dhcp");
+    CHECK(dhcp->has_rights);
+    CHECK(dhcp->rights == (FeatherOS::User::RightNetAdmin | FeatherOS::User::RightNetClient |
+                           FeatherOS::User::RightNetServer));
+
+    // The line does not depend on passwd: with no _dhcp in it, only the lookup at start fails, and
+    // init does not start the service as uid 0 then.
+    const std::string passwd = "root:x:0:0:root:/:\n";
+    FeatherOS::User::Auth::PasswdEntry entry;
+    CHECK_FALSE(FeatherOS::User::Auth::FindPasswdByName(passwd.data(), passwd.size(), dhcp->user,
+                                                       &entry));
+    CHECK_FALSE(FeatherOS::User::Auth::FindPasswdByName("", 0, dhcp->user, &entry));
+}
+
+TEST_CASE("T15: HoldsConsole is true for a console or a login and false for the rest", "[init]")
+{
+    using FeatherOS::User::Init::HoldsConsole;
+    Messages messages;
+    CHECK(HoldsConsole(*Load("console /dev/tty1 shell\n", &messages)));
+    CHECK(HoldsConsole(*Load("once echo a\nlogin /dev/tty2 login\n", &messages)));
+    CHECK_FALSE(HoldsConsole(*Load("once echo a\nrespawn dhcp\n", &messages)));
+    CHECK_FALSE(HoldsConsole(*Load("", &messages)));
+    CHECK_FALSE(HoldsConsole(*Load("# only a comment\nenv A=b\n", &messages)));
+    CHECK_FALSE(HoldsConsole(*Load("console shell\nbogus line\n", &messages)));
+}
+
+TEST_CASE("T15: the shipped init.desktop.conf has the desktop on tty1 and a keep login on each "
+          "other console",
+          "[init]")
+{
+    std::ifstream file(FEATHEROS_INIT_DESKTOP_CONF);
+    REQUIRE(file.is_open());
+    const std::string text((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    Messages messages;
+    const auto config = Load(text, &messages);
+    CHECK(messages.ignored.empty());
+    CHECK(FeatherOS::User::Init::HoldsConsole(*config));
+
+    std::vector<std::string> terminals;
+    for (uint32_t index = 0; index < config->service_count; ++index)
+    {
+        const Service& service = config->services[index];
+        if (service.policy != Policy::Console && service.policy != Policy::Login)
+        {
+            continue;
+        }
+        const std::string terminal = service.terminal;
+        for (const std::string& seen : terminals)
+        {
+            CHECK(seen != terminal);
+        }
+        terminals.push_back(terminal);
+        CHECK(service.keep);
+        CHECK(std::string(service.user).empty());
+        if (terminal == "/dev/tty1")
+        {
+            CHECK(service.policy == Policy::Console);
+            CHECK(std::string(service.command) ==
+                  "desktop --shell \"/system/deskshell --dock\"");
+        }
+        else
+        {
+            CHECK(service.policy == Policy::Login);
+            CHECK(std::string(service.command) == "login");
+        }
+    }
+    CHECK(terminals == std::vector<std::string>{"/dev/tty1", "/dev/tty2", "/dev/tty3", "/dev/tty4"});
+}
+
+TEST_CASE("T15: a desktop file with no console is not used, and init.conf then has one", "[init]")
+{
+    using FeatherOS::User::Init::HoldsConsole;
+    Messages messages;
+    CHECK_FALSE(HoldsConsole(*Load("env PATH=/bin\nonce echo a\n", &messages)));
+    std::ifstream file(FEATHEROS_INIT_CONF);
+    REQUIRE(file.is_open());
+    const std::string text((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    CHECK(HoldsConsole(*Load(text, &messages)));
 }

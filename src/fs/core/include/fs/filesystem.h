@@ -66,6 +66,23 @@ struct AttributeChanges
     std::optional<Timestamp> modify_time;
 };
 
+// Whether an allocation may take the blocks a volume keeps for its superuser.
+enum class Reserve : std::uint8_t
+{
+    Keep,
+    Use,
+};
+
+// What a new node starts with, stored by the step that creates it. A filesystem without owners
+// ignores owner, group and reserve; mode is the permission bits (07777), unused by a link.
+struct NewNode
+{
+    std::uint32_t mode;
+    std::uint32_t owner;
+    std::uint32_t group;
+    Reserve reserve;
+};
+
 struct DirectoryEntry
 {
     NodeId node;
@@ -122,19 +139,30 @@ public:
     virtual Result<Attributes> GetAttributes(NodeId node) = 0;
     virtual Status SetAttributes(NodeId node, const AttributeChanges& changes);
 
+    // The set-ID bits of a regular file are off, on the medium, when it returns; also those an
+    // earlier change dropped. A host calls it before the first byte of a write open changes.
+    // Default: success, for a filesystem that stores none.
+    virtual Status ClearSetIdBits(NodeId file);
+
     // Fewer bytes than asked only at the end of the file.
     virtual Result<std::size_t> Read(NodeId file, std::uint64_t offset,
                                      std::span<std::uint8_t> buffer) = 0;
     // Writing past the end fills the gap with zeros. Fewer bytes than given means the volume
-    // filled up, with the bytes before that written.
+    // filled up, with the bytes before that written; NoSpace when none were.
     virtual Result<std::size_t> Write(NodeId file, std::uint64_t offset,
-                                      std::span<const std::uint8_t> data);
+                                      std::span<const std::uint8_t> data, Reserve reserve);
+    // Reserve::Use.
+    Result<std::size_t> Write(NodeId file, std::uint64_t offset,
+                              std::span<const std::uint8_t> data);
     // Grows with zeros or shrinks, freeing what the file no longer needs.
     virtual Status Truncate(NodeId file, std::uint64_t size);
 
-    virtual Result<NodeId> Create(NodeId directory, std::string_view name, std::uint32_t mode);
+    virtual Result<NodeId> Create(NodeId directory, std::string_view name, const NewNode& node);
     virtual Result<NodeId> MakeDirectory(NodeId directory, std::string_view name,
-                                         std::uint32_t mode);
+                                         const NewNode& node);
+    // Owner 0, group 0, Reserve::Use.
+    Result<NodeId> Create(NodeId directory, std::string_view name, std::uint32_t mode);
+    Result<NodeId> MakeDirectory(NodeId directory, std::string_view name, std::uint32_t mode);
     // A file, symbolic link or special node; directories go through RemoveDirectory.
     virtual Status Remove(NodeId directory, std::string_view name);
     // Only an empty directory.
@@ -142,13 +170,21 @@ public:
     // Replaces an existing target of the same kind, as POSIX rename does, and refuses to move a
     // directory inside itself. Renaming onto another name of the same node changes nothing.
     virtual Status Rename(NodeId from_directory, std::string_view from_name, NodeId to_directory,
-                          std::string_view to_name);
+                          std::string_view to_name, Reserve reserve);
+    // Reserve::Use.
+    Status Rename(NodeId from_directory, std::string_view from_name, NodeId to_directory,
+                  std::string_view to_name);
     // A hard link: Error::NotPermitted for a directory, Error::TooManyLinks past the
     // filesystem's limit.
-    virtual Status Link(NodeId node, NodeId directory, std::string_view name);
+    virtual Status Link(NodeId node, NodeId directory, std::string_view name, Reserve reserve);
+    // Reserve::Use.
+    Status Link(NodeId node, NodeId directory, std::string_view name);
     // target is stored as given and need not exist; Error::NameTooLong from MaximumPathLength on.
+    // A link's mode is 0777, whatever node.mode says.
     virtual Result<NodeId> SymbolicLink(NodeId directory, std::string_view name,
-                                        std::string_view target);
+                                        std::string_view target, const NewNode& node);
+    // Owner 0, group 0, Reserve::Use.
+    Result<NodeId> SymbolicLink(NodeId directory, std::string_view name, std::string_view target);
     virtual Result<std::size_t> ReadLink(NodeId link, std::span<char> buffer);
 
     // Writes everything the driver holds back and flushes the device.

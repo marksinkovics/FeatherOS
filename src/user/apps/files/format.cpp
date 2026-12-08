@@ -1,0 +1,69 @@
+#include "user/apps/files/format.h"
+
+#include <stddef.h>
+
+namespace FeatherOS::FilesApp
+{
+
+namespace
+{
+
+std::string Pad(int64_t value, size_t width)
+{
+    std::string text = std::to_string(value);
+    return text.size() >= width ? text : std::string(width - text.size(), '0') + text;
+}
+
+} // namespace
+
+std::string FormatSize(uint64_t bytes)
+{
+    if (bytes == 1)
+    {
+        return "1 byte";
+    }
+    if (bytes < 1024)
+    {
+        return std::to_string(bytes) + " bytes";
+    }
+    static const char* const Units[] = {"KiB", "MiB", "GiB", "TiB", "PiB", "EiB"};
+    uint64_t whole = bytes;
+    uint64_t remainder = 0;
+    size_t unit = 0;
+    for (;; ++unit)
+    {
+        remainder = whole % 1024;
+        whole /= 1024;
+        if (whole < 1024 || unit + 1 == sizeof(Units) / sizeof(Units[0]))
+        {
+            break;
+        }
+    }
+    return std::to_string(whole) + "." + std::to_string(remainder * 10 / 1024) + " " + Units[unit];
+}
+
+std::string FormatDate(int64_t seconds)
+{
+    if (seconds < 0)
+    {
+        return "-";
+    }
+    const int64_t days = seconds / 86400;
+    const int64_t of_day = seconds % 86400;
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    const int64_t shifted = days + 719468;
+    const int64_t era = shifted / 146097;
+    const int64_t day_of_era = shifted - era * 146097;
+    const int64_t year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
+    const int64_t day_of_year =
+        day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    const int64_t mp = (5 * day_of_year + 2) / 153;
+    const int64_t day = day_of_year - (153 * mp + 2) / 5 + 1;
+    const int64_t month = mp < 10 ? mp + 3 : mp - 9;
+    const int64_t year = year_of_era + era * 400 + (month <= 2 ? 1 : 0);
+    return Pad(year, 4) + "-" + Pad(month, 2) + "-" + Pad(day, 2) + " " + Pad(of_day / 3600, 2) +
+           ":" + Pad(of_day % 3600 / 60, 2);
+}
+
+} // namespace FeatherOS::FilesApp

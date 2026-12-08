@@ -1,3 +1,4 @@
+#include "libc/directory_stream.h"
 #include "libc/syscall_result.h"
 #include "user/syscall.h"
 
@@ -21,7 +22,7 @@ static_assert(DT_DIR == FeatherOS::User::ModeDirectory >> FeatherOS::User::Entry
 struct FeatherDirectory
 {
     char path[PATH_MAX];
-    uint64_t index;
+    FeatherOS::LibC::DirectoryStream stream;
     struct dirent entry;
 };
 
@@ -52,32 +53,27 @@ DIR* opendir(const char* path)
 
 struct dirent* readdir(DIR* directory)
 {
-    FeatherOS::User::DirectoryEntry entry{};
-    const uint64_t result =
-        FeatherOS::User::ReadDirectory(directory->path, directory->index, &entry);
-    static_assert(sizeof(directory->entry.d_name) == sizeof(entry.name) &&
+    const FeatherOS::User::DirectoryEntry* entry = nullptr;
+    const uint64_t result = FeatherOS::LibC::NextDirectoryEntry(
+        directory->stream, directory->path, FeatherOS::User::ReadDirectoryEntries, &entry);
+    static_assert(sizeof(directory->entry.d_name) == sizeof(entry->name) &&
                   PATH_MAX == FeatherOS::User::MaximumPathLength &&
                   NAME_MAX == FeatherOS::User::MaximumNameLength);
-    // Past the last entry is the normal end of the listing, which leaves errno alone.
-    if (result == FeatherOS::User::SyscallErrorNotFound)
+    // The end of the listing leaves errno alone, which tells it from a failure.
+    if (FeatherOS::LibC::Check<int>(result) != 0 || entry == nullptr)
     {
         return nullptr;
     }
-    if (FeatherOS::LibC::Check<int>(result) != 0)
-    {
-        return nullptr;
-    }
-    ++directory->index;
-    directory->entry.d_ino = static_cast<ino_t>(entry.node);
-    directory->entry.d_type = static_cast<unsigned char>(entry.type);
-    memcpy(directory->entry.d_name, entry.name, sizeof(directory->entry.d_name));
+    directory->entry.d_ino = static_cast<ino_t>(entry->node);
+    directory->entry.d_type = static_cast<unsigned char>(entry->type);
+    memcpy(directory->entry.d_name, entry->name, sizeof(directory->entry.d_name));
     directory->entry.d_name[sizeof(directory->entry.d_name) - 1] = '\0';
     return &directory->entry;
 }
 
 void rewinddir(DIR* directory)
 {
-    directory->index = 0;
+    directory->stream = {};
 }
 
 int closedir(DIR* directory)

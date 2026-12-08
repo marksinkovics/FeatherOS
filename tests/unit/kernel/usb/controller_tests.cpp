@@ -1338,6 +1338,60 @@ TEST_CASE("xhci: a host controller error fails a transfer that waits on it", "[x
     REQUIRE(rig.manager->SlotOfPort(1) != 0);
 }
 
+TEST_CASE("xhci: power-off clears the port wake bits and PME", "[xhci]")
+{
+    Rig rig;
+    REQUIRE(rig.Create());
+    rig.fake.Connect(2, Speed::High);
+    rig.Settle();
+    constexpr uint32_t Wakes =
+        X::PortSc::WakeOnConnect | X::PortSc::WakeOnDisconnect | X::PortSc::WakeOnOverCurrent;
+    const uint32_t operational = rig.hardware.Read32(0) & 0xFFU;
+    const uint32_t enabled = rig.fake.PortStatus(2) & X::PortSc::Enabled;
+    for (uint32_t port = 1; port <= 2; ++port)
+    {
+        rig.hardware.Write32(operational + X::Op::PortBase + (port - 1) * X::Op::PortStride,
+                             X::PortSc::Power | Wakes);
+        REQUIRE((rig.fake.PortStatus(port) & Wakes) == Wakes);
+    }
+    // Status bit 4, then MSI followed by power management with PME enabled and pending.
+    rig.hardware.SetConfig(0x04, 1U << 20);
+    rig.hardware.SetConfig(0x34, 0x50);
+    rig.hardware.SetConfig(0x50, 0x7005);
+    rig.hardware.SetConfig(0x70, 0x0001);
+    rig.hardware.SetConfig(0x74, 0x8108);
+    const size_t before = rig.hardware.ConfigWrites().size();
+
+    rig.controller->DisableWake();
+
+    for (uint32_t port = 1; port <= 2; ++port)
+    {
+        REQUIRE((rig.fake.PortStatus(port) & Wakes) == 0);
+        REQUIRE((rig.fake.PortStatus(port) & X::PortSc::Power) != 0);
+    }
+    REQUIRE((rig.fake.PortStatus(2) & X::PortSc::Enabled) == enabled);
+    REQUIRE(rig.hardware.ConfigWrites().size() == before + 1);
+    REQUIRE(rig.hardware.ConfigWrites().back().offset == 0x74);
+    REQUIRE(rig.hardware.ConfigWrites().back().value == 0x8008);
+}
+
+TEST_CASE("xhci: power-off writes no config space without a power management capability",
+          "[xhci]")
+{
+    Rig rig;
+    REQUIRE(rig.Create());
+    const size_t before = rig.hardware.ConfigWrites().size();
+    rig.controller->DisableWake();
+    REQUIRE(rig.hardware.ConfigWrites().size() == before);
+
+    // A list that loops on itself ends.
+    rig.hardware.SetConfig(0x04, 1U << 20);
+    rig.hardware.SetConfig(0x34, 0x50);
+    rig.hardware.SetConfig(0x50, 0x5005);
+    rig.controller->DisableWake();
+    REQUIRE(rig.hardware.ConfigWrites().size() == before);
+}
+
 } // namespace
 
 TEST_CASE("xhci T29: two submitters and a completer share one transfer ring",

@@ -35,7 +35,7 @@ EXPECTED_SWIFT_CXX_OUTPUT = (
     "cxxinterop: string hello, swift, 5 words, equal true, same hash true",
     "cxxinterop: chrono 90 seconds, true",
     "gfxcheck: surface 64x56, sprite 8x8",
-    "gfxcheck: checksum 569184433, match true",
+    "gfxcheck: checksum 1038214569, match true",
     "gfxcheck: tiles 2 of 8x8, loaded true",
     "gfxcheck: tile checksum 1753845943, match true",
     "gfxcheck: font checksum 1648750494, match true",

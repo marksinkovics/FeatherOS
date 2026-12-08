@@ -489,6 +489,41 @@ ToolRun InspectWithDebugfs(MemoryDevice& device, std::string_view name, std::str
     return Debugfs(device, name, "-c " + CommandOption(command), false);
 }
 
+std::vector<std::string> InspectEachWithDebugfs(MemoryDevice& device, std::string_view name,
+                                                const std::vector<std::string>& commands)
+{
+    const std::string script_path = WorkPath(name) + ".debugfs-inspect";
+    {
+        std::ofstream file(script_path, std::ios::trunc);
+        for (const std::string& command : commands)
+        {
+            file << command << '\n';
+        }
+        REQUIRE(file.good());
+    }
+    const ToolRun run = Debugfs(device, name, "-c -f \"" + script_path + "\"", false);
+    std::remove(script_path.c_str());
+    std::vector<std::string> outputs;
+    constexpr std::string_view Echo = "debugfs: ";
+    std::size_t at = 0;
+    while (at < run.output.size())
+    {
+        std::size_t end = run.output.find('\n', at);
+        end = end == std::string::npos ? run.output.size() : end + 1;
+        if (run.output.compare(at, Echo.size(), Echo) == 0)
+        {
+            outputs.emplace_back();
+        }
+        else if (!outputs.empty())
+        {
+            outputs.back().append(run.output, at, end - at);
+        }
+        at = end;
+    }
+    REQUIRE(outputs.size() == commands.size());
+    return outputs;
+}
+
 std::optional<std::uint32_t> InodeOfPath(MemoryDevice& device, std::string_view name,
                                          std::string_view path)
 {
@@ -738,7 +773,8 @@ Replayed ReplayBothWays(MemoryDevice& crashed, std::string_view name)
     {
         return replayed;
     }
-    const std::unique_ptr<MemoryDevice> theirs = CopyOf(crashed);
+    replayed.theirs = CopyOf(crashed);
+    MemoryDevice* const theirs = replayed.theirs.get();
     const ToolRun fixed = FixWithE2fsck(*theirs, std::string(name) + "-theirs");
     INFO("e2fsck -fy:\n" << fixed.output);
     REQUIRE(fixed.status <= 1);

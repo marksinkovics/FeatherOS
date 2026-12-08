@@ -1,0 +1,111 @@
+{
+  "colors": {
+    "background": "#10151f",
+    "wordmark": "#e9e4d8",
+    "vane": "#f4efe2",
+    "barb": "#10151f",
+    "shaft": "#f0a840",
+    "track": "#2a3341",
+    "bar": "#f0a840",
+    "stage": "#9aa6b6",
+    "log": "#8e99a9",
+    "shadow": "#000"
+  },
+  "feather": {
+    "size": 104,
+    "view_box": 64,
+    "origin_x_percent": 48,
+    "origin_y_percent": 52,
+    "vane": "M55 7C41 5 25 11 18 24 14 32 13 40 15 47 22 48 29 47 35 44L30 41 40 39C45 35 49 30 51 25L44 24 54 18C56 14 56 10 55 7Z",
+    "barbs": {
+      "width": 1.5,
+      "path": "M26 34L20 30M33 27L28 21M41 20L37 14"
+    },
+    "shaft": {
+      "width": 2.2,
+      "path": "M7 58C22 41 34 29 47 15"
+    }
+  },
+  "x": {
+    "duration_ms": 2100,
+    "easing": "ease",
+    "keyframes": [
+      {"at": 0, "value": -90, "easing": "cubic-bezier(.42,0,.58,1)"},
+      {"at": 52, "value": 46, "easing": "cubic-bezier(.42,0,.58,1)"},
+      {"at": 100, "value": 0}
+    ]
+  },
+  "y": {
+    "duration_ms": 2100,
+    "easing": "ease",
+    "keyframes": [
+      {"at": 0, "value": -150, "easing": "cubic-bezier(.42,0,.58,1)"},
+      {"at": 27, "value": -84, "easing": "cubic-bezier(.42,0,.58,1)"},
+      {"at": 50, "value": -100, "easing": "cubic-bezier(.5,0,.4,1)"},
+      {"at": 100, "value": 0}
+    ]
+  },
+  "angle": {
+    "duration_ms": 2100,
+    "easing": "ease",
+    "keyframes": [
+      {"at": 0, "value": 64, "easing": "cubic-bezier(.42,0,.58,1)"},
+      {"at": 52, "value": 12, "easing": "cubic-bezier(.42,0,.58,1)"},
+      {"at": 100, "value": 0}
+    ]
+  },
+  "fade": {
+    "duration_ms": 350,
+    "easing": "ease",
+    "from": 0,
+    "to": 1
+  },
+  "shadow": {
+    "left": 1,
+    "top": 95,
+    "width": 22,
+    "height": 5,
+    "duration_ms": 2100,
+    "easing": "ease-in",
+    "keyframes": [
+      {"at": 0, "opacity": 0, "scale": 0.2},
+      {"at": 55, "opacity": 0, "scale": 0.2},
+      {"at": 100, "opacity": 0.4, "scale": 1}
+    ]
+  },
+  "wordmark": {
+    "text": "FeatherOS",
+    "font_size": 27,
+    "line_height": 32,
+    "delay_ms": 1900,
+    "duration_ms": 400,
+    "easing": "linear",
+    "from": 0,
+    "to": 1
+  },
+  "column": {"gap": 14, "padding": 16},
+  "track": {
+    "max_width": 220,
+    "percent": 70,
+    "height": 3,
+    "radius": 2,
+    "transition_ms": 260,
+    "transition_easing": "linear"
+  },
+  "stage_line": {"min_height": 16},
+  "log": {
+    "left": 16,
+    "right": 16,
+    "bottom": 44,
+    "max_height_percent": 44,
+    "font_size": 13,
+    "line_height": 16
+  },
+  "stages": [
+    {"at_ms": 0, "text": "Starting processors", "percent": 12},
+    {"at_ms": 650, "text": "Mounting the system disk", "percent": 38},
+    {"at_ms": 1400, "text": "Starting services", "percent": 64},
+    {"at_ms": 2200, "text": "Starting the desktop", "percent": 88},
+    {"at_ms": 2900, "text": "", "percent": 100}
+  ]
+}

@@ -1,0 +1,11 @@
+# The windows of the prototype's seed() at 1024x768 with its bar and dock, decorated.
+theme dusk
+buttons left
+reserve 28,0,62,0
+workspace 1
+pointer 300,200,default
+frame 1 18,46,560,340 none 1 hover=close,fill=1e1e2e terminal Terminal
+frame 2 374,68,600,430 none 1 - tasks Task Manager
+frame 3 102,144,640,500 none 1 focused,hover=min,fill=2a3a4a settings System Settings
+frame 4 0,0,300,200 left 2 focused files Not drawn: another workspace
+menu 3 560,180 5 0 4 forcequit

@@ -66,6 +66,8 @@ const char* StatusName(Usb::Status status)
         return "cancelled";
     case Usb::Status::ControllerError:
         return "controller error";
+    case Usb::Status::Declined:
+        return "declined";
     }
     return "error";
 }

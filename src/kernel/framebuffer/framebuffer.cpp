@@ -1,34 +1,14 @@
-#include <limine.h>
 #include <stddef.h>
 
 #include "kernel/framebuffer/framebuffer.h"
+#include "kernel/string/copy_forward.h"
+#include "user/syscall_abi.h"
 
 namespace
 {
 
 // The back buffer is a byte array; these types let it be accessed in wider units.
 typedef uint32_t __attribute__((may_alias)) AliasedUint32;
-typedef uint64_t __attribute__((may_alias)) AliasedUint64;
-
-void CopyBytes(uint8_t* destination, const uint8_t* source, size_t length)
-{
-    size_t index = 0;
-    if (((reinterpret_cast<uintptr_t>(destination) | reinterpret_cast<uintptr_t>(source)) & 7) == 0)
-    {
-        auto* destination_words = reinterpret_cast<AliasedUint64*>(destination);
-        const auto* source_words = reinterpret_cast<const AliasedUint64*>(source);
-        const size_t words = length / 8;
-        for (; index < words; ++index)
-        {
-            destination_words[index] = source_words[index];
-        }
-        index *= 8;
-    }
-    for (; index < length; ++index)
-    {
-        destination[index] = source[index];
-    }
-}
 
 void WritePixel(uint8_t* destination, uint32_t bytes_per_pixel, uint32_t pixel)
 {
@@ -68,8 +48,8 @@ void PackRow(const PixelFormat& format, const uint32_t* source, uint8_t* destina
 {
     if (IsXrgb8888(format))
     {
-        CopyBytes(destination, reinterpret_cast<const uint8_t*>(source),
-                  static_cast<size_t>(count) * 4);
+        FeatherOS::String::CopyForward(destination, reinterpret_cast<const uint8_t*>(source),
+                                       static_cast<size_t>(count) * 4);
         return;
     }
     for (uint32_t index = 0; index < count; ++index)
@@ -79,42 +59,40 @@ void PackRow(const PixelFormat& format, const uint32_t* source, uint8_t* destina
     }
 }
 
-bool Framebuffer::init(limine_framebuffer* framebuffer)
+size_t Framebuffer::RequiredBytes(const FeatherOS::Display::Screen& screen)
 {
-    if (framebuffer == nullptr || framebuffer->address == nullptr || framebuffer->width == 0 ||
-        framebuffer->height == 0 || framebuffer->width > FeatherOS::Config::Width ||
-        framebuffer->height > FeatherOS::Config::Height || framebuffer->pitch > UINT32_MAX ||
-        framebuffer->memory_model != LIMINE_FRAMEBUFFER_RGB ||
-        (framebuffer->bpp != 16 && framebuffer->bpp != 24 && framebuffer->bpp != 32))
+    const uint32_t bytes_per_pixel = screen.format.bytes_per_pixel;
+    if (screen.pixels == nullptr || screen.width == 0 || screen.height == 0 ||
+        screen.width > FeatherOS::User::MaximumFramebufferDimension ||
+        screen.height > FeatherOS::User::MaximumFramebufferDimension || bytes_per_pixel < 2 ||
+        bytes_per_pixel > 4)
+    {
+        return 0;
+    }
+    const uint64_t bytes = static_cast<uint64_t>(screen.pitch) * screen.height;
+    if (screen.pitch < static_cast<uint64_t>(screen.width) * bytes_per_pixel || bytes > UINT32_MAX)
+    {
+        return 0;
+    }
+    return static_cast<size_t>(bytes);
+}
+
+bool Framebuffer::init(const FeatherOS::Display::Screen& screen, uint8_t* back_buffer,
+                       size_t capacity)
+{
+    const size_t required = RequiredBytes(screen);
+    if (required == 0 || back_buffer == nullptr || required > capacity)
     {
         return false;
     }
 
-    uint32_t bytes_per_pixel = (framebuffer->bpp + 7) / 8;
-    uint64_t row_bytes = framebuffer->width * bytes_per_pixel;
-    if (framebuffer->pitch < row_bytes ||
-        framebuffer->height > sizeof(m_backbuffer) / framebuffer->pitch ||
-        framebuffer->red_mask_size == 0 || framebuffer->red_mask_size > 8 ||
-        framebuffer->green_mask_size == 0 || framebuffer->green_mask_size > 8 ||
-        framebuffer->blue_mask_size == 0 || framebuffer->blue_mask_size > 8 ||
-        framebuffer->red_mask_shift + framebuffer->red_mask_size > framebuffer->bpp ||
-        framebuffer->green_mask_shift + framebuffer->green_mask_size > framebuffer->bpp ||
-        framebuffer->blue_mask_shift + framebuffer->blue_mask_size > framebuffer->bpp)
-    {
-        return false;
-    }
-
-    m_addr = (uint8_t*)framebuffer->address;
-    m_width = (uint32_t)framebuffer->width;
-    m_height = (uint32_t)framebuffer->height;
-    m_pitch = (uint32_t)framebuffer->pitch;
-    m_format = {bytes_per_pixel,
-                framebuffer->red_mask_size,
-                framebuffer->red_mask_shift,
-                framebuffer->green_mask_size,
-                framebuffer->green_mask_shift,
-                framebuffer->blue_mask_size,
-                framebuffer->blue_mask_shift};
+    m_addr = screen.pixels;
+    m_width = screen.width;
+    m_height = screen.height;
+    m_pitch = screen.pitch;
+    m_format = screen.format;
+    m_backbuffer = back_buffer;
+    m_backbuffer_capacity = capacity;
     m_backbuffer_len = m_height * m_pitch;
     for (uint32_t byte = 0; byte < m_backbuffer_len; ++byte)
     {
@@ -162,7 +140,31 @@ void Framebuffer::draw(uint32_t y, uint32_t height)
     }
     // Rows are contiguous, so the requested band is one copy.
     const size_t offset = static_cast<size_t>(m_pitch) * y;
-    CopyBytes(m_addr + offset, m_backbuffer + offset, static_cast<size_t>(m_pitch) * height);
+    FeatherOS::String::CopyForward(m_addr + offset, m_backbuffer + offset,
+                                   static_cast<size_t>(m_pitch) * height);
+}
+
+void Framebuffer::draw(uint32_t x, uint32_t y, uint32_t width, uint32_t height)
+{
+    if (x >= m_width || y >= m_height)
+    {
+        return;
+    }
+    if (width > m_width - x)
+    {
+        width = m_width - x;
+    }
+    if (height > m_height - y)
+    {
+        height = m_height - y;
+    }
+    const size_t bytes = static_cast<size_t>(m_format.bytes_per_pixel) * width;
+    size_t offset =
+        static_cast<size_t>(m_pitch) * y + static_cast<size_t>(m_format.bytes_per_pixel) * x;
+    for (uint32_t row = 0; row < height; ++row, offset += m_pitch)
+    {
+        FeatherOS::String::CopyForward(m_addr + offset, m_backbuffer + offset, bytes);
+    }
 }
 
 uint32_t Framebuffer::packColor(uint32_t color) const
@@ -277,8 +279,9 @@ void Framebuffer::scrollUp(uint32_t y, uint32_t height, uint32_t distance, uint3
     // Copying forward is safe because each destination row lies above its source row.
     for (uint32_t row = y; row + distance < y + height; ++row)
     {
-        CopyBytes(m_backbuffer + static_cast<size_t>(m_pitch) * row,
-                  m_backbuffer + static_cast<size_t>(m_pitch) * (row + distance), m_pitch);
+        FeatherOS::String::CopyForward(
+            m_backbuffer + static_cast<size_t>(m_pitch) * row,
+            m_backbuffer + static_cast<size_t>(m_pitch) * (row + distance), m_pitch);
     }
     const uint32_t pixel = packColor(color);
     for (uint32_t row = y + height - distance; row < y + height; ++row)
@@ -306,6 +309,20 @@ void Framebuffer::presentRow(int64_t x, uint32_t y, const uint32_t* pixels, uint
             m_backbuffer + static_cast<size_t>(m_pitch) * y +
                 static_cast<size_t>(m_format.bytes_per_pixel) * static_cast<size_t>(screen_x),
             static_cast<uint32_t>(last - screen_x));
+}
+
+bool Framebuffer::acceptsDirectRows() const
+{
+    return IsXrgb8888(m_format);
+}
+
+uint8_t* Framebuffer::directRow(uint32_t x, uint32_t y, uint32_t count)
+{
+    if (!IsXrgb8888(m_format) || y >= m_height || x > m_width || count > m_width - x)
+    {
+        return nullptr;
+    }
+    return m_backbuffer + static_cast<size_t>(m_pitch) * y + static_cast<size_t>(4) * x;
 }
 
 uint32_t Framebuffer::GetHeight() const

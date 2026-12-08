@@ -218,4 +218,12 @@ bool Initialize(const void* platform_data)
     return started;
 }
 
+void DisableWake()
+{
+    for (uint32_t index = 0; index < controller_count; ++index)
+    {
+        controllers[index]->DisableWake();
+    }
+}
+
 } // namespace FeatherOS::Usb

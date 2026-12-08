@@ -1,6 +1,7 @@
 #include "terminal.h"
 
 #include "kernel/arch/interrupts.h"
+#include "kernel/security/credentials.h"
 #include "kernel/time/timer.h"
 #include "user/text/utf8.h"
 
@@ -225,11 +226,20 @@ bool Terminal::HasRoom()
     return queue_size < QueueCapacity;
 }
 
-uint64_t Terminal::Write(const char* text, size_t length)
+uint32_t Terminal::QueuedBytes()
 {
-    if (HungUp())
+    Sync::SpinLockGuard guard(lock);
+    return queue_size;
+}
+
+uint64_t Terminal::Write(const char* text, size_t length, uint64_t stamp)
+{
     {
-        return User::SyscallErrorInputOutput;
+        Sync::SpinLockGuard guard(lock);
+        if (hung_up || StaleLocked(stamp))
+        {
+            return User::SyscallErrorInputOutput;
+        }
     }
     char chunk[128];
     size_t used = 0;
@@ -276,11 +286,15 @@ void Terminal::NotifyOutput()
     }
 }
 
-uint64_t Terminal::Read(uint64_t group, char* buffer, size_t capacity)
+uint64_t Terminal::Read(const Access& access, char* buffer, size_t capacity)
 {
     bool buffered;
     {
         Sync::SpinLockGuard guard(lock);
+        if (access.group == Outsider || StaleLocked(access.generation))
+        {
+            return User::SyscallErrorInputOutput;
+        }
         if (hung_up)
         {
             return 0;
@@ -290,22 +304,31 @@ uint64_t Terminal::Read(uint64_t group, char* buffer, size_t capacity)
     // A kept line is returned even if the mode changed since it was read.
     if (!buffered)
     {
-        if (!InForeground(group))
+        if (!InForeground(access.group))
         {
             return User::SyscallErrorNotForeground;
         }
         if ((Settings().flags & User::TerminalCanonical) == 0)
         {
-            return ReadBytes(buffer, capacity);
+            return ReadBytes(buffer, capacity, access.generation);
         }
         char edited[sizeof(line)];
         size_t length;
-        if (!EditLine("", edited, sizeof(edited), &length))
+        if (!EditLine("", edited, sizeof(edited), &length, access.generation))
         {
+            if (Stale(access.generation))
+            {
+                return User::SyscallErrorInputOutput;
+            }
             return HungUp() ? 0 : User::SyscallErrorInterrupted;
         }
         edited[length] = '\n';
         Sync::SpinLockGuard guard(lock);
+        // The line must not outlive the hang-up it raced with: the next session would read it.
+        if (StaleLocked(access.generation))
+        {
+            return User::SyscallErrorInputOutput;
+        }
         for (size_t index = 0; index <= length; ++index)
         {
             line[index] = edited[index];
@@ -314,6 +337,10 @@ uint64_t Terminal::Read(uint64_t group, char* buffer, size_t capacity)
         line_offset = 0;
     }
     Sync::SpinLockGuard guard(lock);
+    if (StaleLocked(access.generation))
+    {
+        return User::SyscallErrorInputOutput;
+    }
     const size_t available = line_length - line_offset;
     const size_t count = capacity < available ? capacity : available;
     for (size_t index = 0; index < count; ++index)
@@ -324,33 +351,38 @@ uint64_t Terminal::Read(uint64_t group, char* buffer, size_t capacity)
     return count;
 }
 
-uint64_t Terminal::ReadLine(uint64_t group, const char* prompt, char* buffer, size_t capacity)
+uint64_t Terminal::ReadLine(const Access& access, const char* prompt, char* buffer, size_t capacity)
 {
     if (buffer == nullptr || capacity == 0)
     {
         return User::SyscallErrorInvalidArgument;
     }
-    if (HungUp())
     {
-        return User::SyscallErrorInputOutput;
+        Sync::SpinLockGuard guard(lock);
+        if (hung_up || access.group == Outsider || StaleLocked(access.generation))
+        {
+            return User::SyscallErrorInputOutput;
+        }
     }
-    if (!InForeground(group))
+    if (!InForeground(access.group))
     {
         return User::SyscallErrorNotForeground;
     }
     size_t length;
-    if (EditLine(prompt == nullptr ? "" : prompt, buffer, capacity, &length))
+    if (EditLine(prompt == nullptr ? "" : prompt, buffer, capacity, &length, access.generation))
     {
         return length;
     }
-    return HungUp() ? User::SyscallErrorInputOutput : User::SyscallErrorInterrupted;
+    return HungUp() || Stale(access.generation) ? User::SyscallErrorInputOutput
+                                                : User::SyscallErrorInterrupted;
 }
 
-bool Terminal::HasInput(uint64_t group)
+bool Terminal::HasInput(const Access& access)
 {
     Poll();
     Sync::SpinLockGuard guard(lock);
-    return (group == AnyGroup || foreground_group == group) &&
+    return access.group != Outsider && !StaleLocked(access.generation) &&
+           (access.group == AnyGroup || foreground_group == access.group) &&
            (line_offset < line_length || queue_size != 0);
 }
 
@@ -360,11 +392,17 @@ User::TerminalSettings Terminal::Settings()
     return settings;
 }
 
-void Terminal::SetSettings(const User::TerminalSettings& requested, uint64_t owner)
+uint64_t Terminal::SetSettings(const User::TerminalSettings& requested, uint64_t owner,
+                               const Access& access)
 {
     Sync::SpinLockGuard guard(lock);
+    if (access.group == Outsider || StaleLocked(access.generation))
+    {
+        return User::SyscallErrorInputOutput;
+    }
     settings = requested;
     settings_owner = IsDefault(requested) ? 0 : owner;
+    return 0;
 }
 
 void Terminal::ReleaseSettings(uint64_t owner)
@@ -385,6 +423,25 @@ void Terminal::ReleaseSettings(uint64_t owner)
     device->reset_modes(device->context);
 }
 
+uint64_t Terminal::DiscardInput(const Access& access)
+{
+    Sync::SpinLockGuard guard(lock);
+    if (access.group == Outsider || StaleLocked(access.generation))
+    {
+        return User::SyscallErrorInputOutput;
+    }
+    queue_head = 0;
+    queue_tail = 0;
+    queue_size = 0;
+    line_length = 0;
+    line_offset = 0;
+    if (room_waiters != 0)
+    {
+        Scheduler::WakeAll(room);
+    }
+    return 0;
+}
+
 void Terminal::Size(uint32_t* row_count, uint32_t* column_count)
 {
     Sync::SpinLockGuard guard(lock);
@@ -393,14 +450,18 @@ void Terminal::Size(uint32_t* row_count, uint32_t* column_count)
 }
 
 // The hook takes the process lock, so it runs without the terminal's.
-void Terminal::SetSize(uint32_t row_count, uint32_t column_count)
+uint64_t Terminal::SetSize(uint32_t row_count, uint32_t column_count, const Access& access)
 {
     uint64_t group;
     {
         Sync::SpinLockGuard guard(lock);
+        if (access.group == Outsider || StaleLocked(access.generation))
+        {
+            return User::SyscallErrorInputOutput;
+        }
         if (rows == row_count && columns == column_count)
         {
-            return;
+            return 0;
         }
         rows = row_count;
         columns = column_count;
@@ -410,6 +471,7 @@ void Terminal::SetSize(uint32_t row_count, uint32_t column_count)
     {
         process_hooks.signal_group(group, User::SignalWindowChange);
     }
+    return 0;
 }
 
 uint64_t Terminal::ForegroundGroup()
@@ -438,10 +500,10 @@ uint64_t Terminal::Session()
     return session;
 }
 
-bool Terminal::Acquire(uint64_t new_session, uint64_t group)
+bool Terminal::Acquire(uint64_t new_session, uint64_t group, uint64_t stamp, bool readable)
 {
     Sync::SpinLockGuard guard(lock);
-    if (session != 0 || new_session == 0 || hung_up)
+    if (session != 0 || new_session == 0 || hung_up || !readable || StaleLocked(stamp))
     {
         return false;
     }
@@ -457,7 +519,31 @@ void Terminal::Release(uint64_t old_session)
     {
         session = 0;
         foreground_group = 0;
+        ++generation;
+        queue_head = 0;
+        queue_tail = 0;
+        queue_size = 0;
+        line_length = 0;
+        line_offset = 0;
+        Scheduler::WakeAll(readers);
+        Scheduler::WakeAll(room);
     }
+}
+
+uint64_t Terminal::Generation()
+{
+    Sync::SpinLockGuard guard(lock);
+    return generation;
+}
+
+bool Terminal::Stale(uint64_t stamp)
+{
+    if (stamp == Exempt)
+    {
+        return false;
+    }
+    Sync::SpinLockGuard guard(lock);
+    return StaleLocked(stamp);
 }
 
 void Terminal::Reset(const Device* new_device)
@@ -473,6 +559,7 @@ void Terminal::Reset(const Device* new_device)
     columns = DefaultColumns;
     foreground_group = 0;
     session = 0;
+    ++generation;
     hung_up = false;
     room_revoked = false;
     line_length = 0;
@@ -513,9 +600,18 @@ bool Terminal::HungUp()
     return hung_up;
 }
 
+Caller CallerFor(uint64_t session, uint64_t group, const Security::Credentials* credentials)
+{
+    return {session, group, credentials != nullptr && Security::RealRoot(*credentials)};
+}
+
 uint64_t Terminal::AccessGroup(const Caller& caller)
 {
-    return caller.session != 0 && Session() == caller.session ? caller.group : AnyGroup;
+    if (caller.session != 0 && Session() == caller.session)
+    {
+        return caller.group;
+    }
+    return caller.real_root ? AnyGroup : Outsider;
 }
 
 uint64_t Terminal::ForegroundGroupFor(const Caller& caller)
@@ -526,12 +622,16 @@ uint64_t Terminal::ForegroundGroupFor(const Caller& caller)
 }
 
 uint64_t Terminal::ChangeForegroundGroup(const Caller& caller, uint64_t group,
-                                         bool group_in_session)
+                                         bool group_in_session, uint64_t stamp)
 {
     Sync::SpinLockGuard guard(lock);
+    if (StaleLocked(stamp))
+    {
+        return User::SyscallErrorInputOutput;
+    }
     if (session == 0 || session != caller.session)
     {
-        return User::SyscallErrorNotTerminal;
+        return caller.real_root ? User::SyscallErrorNotTerminal : User::SyscallErrorInputOutput;
     }
     if (!group_in_session)
     {
@@ -554,10 +654,10 @@ void Terminal::Poll()
     }
 }
 
-bool Terminal::TryReadByte(char* byte)
+bool Terminal::TryReadByte(char* byte, uint64_t stamp)
 {
     Sync::SpinLockGuard guard(lock);
-    if (queue_size == 0)
+    if (queue_size == 0 || StaleLocked(stamp))
     {
         return false;
     }
@@ -571,10 +671,10 @@ bool Terminal::TryReadByte(char* byte)
     return true;
 }
 
-void Terminal::WaitForInput(uint64_t deadline_tick)
+void Terminal::WaitForInput(uint64_t deadline_tick, uint64_t stamp)
 {
     const uint64_t flags = lock.LockIrqSave();
-    if (queue_size == 0 && !hung_up)
+    if (queue_size == 0 && !hung_up && !StaleLocked(stamp))
     {
         Scheduler::WaitOn(readers, lock, deadline_tick);
     }
@@ -641,7 +741,8 @@ void Terminal::ShowPrompt(const char* prompt)
     device->set_cursor_visible(device->context, true);
 }
 
-bool Terminal::EditLine(const char* prompt, char* buffer, size_t capacity, size_t* line_length)
+bool Terminal::EditLine(const char* prompt, char* buffer, size_t capacity, size_t* line_length,
+                        uint64_t stamp)
 {
     ShowPrompt(prompt);
     const bool echo = (Settings().flags & User::TerminalEcho) != 0;
@@ -688,10 +789,10 @@ bool Terminal::EditLine(const char* prompt, char* buffer, size_t capacity, size_
     while (!line_complete && !interrupted)
     {
         Poll();
-        interrupted = CallerInterrupted() || HungUp();
+        interrupted = CallerInterrupted() || HungUp() || Stale(stamp);
         char byte;
         // Stop at Enter so input typed ahead stays queued for the next reader.
-        while (!line_complete && !interrupted && TryReadByte(&byte))
+        while (!line_complete && !interrupted && TryReadByte(&byte, stamp))
         {
             if (byte == '\x1b')
             {
@@ -715,15 +816,15 @@ bool Terminal::EditLine(const char* prompt, char* buffer, size_t capacity, size_
         }
         if (!line_complete && !interrupted)
         {
-            WaitForInput(0);
-            interrupted = CallerInterrupted() || HungUp();
+            WaitForInput(0, stamp);
+            interrupted = CallerInterrupted() || HungUp() || Stale(stamp);
         }
     }
     *line_length = edited.Length();
     return line_complete;
 }
 
-uint64_t Terminal::ReadBytes(char* buffer, size_t capacity)
+uint64_t Terminal::ReadBytes(char* buffer, size_t capacity, uint64_t stamp)
 {
     const User::TerminalSettings current = Settings();
     const size_t wanted = current.minimum < capacity ? current.minimum : capacity;
@@ -753,7 +854,7 @@ uint64_t Terminal::ReadBytes(char* buffer, size_t capacity)
             Poll();
             const size_t before = count;
             char byte;
-            while (count < capacity && TryReadByte(&byte))
+            while (count < capacity && TryReadByte(&byte, stamp))
             {
                 if (byte == '\r' && (current.flags & User::TerminalCarriageReturnToNewline) != 0)
                 {
@@ -775,7 +876,7 @@ uint64_t Terminal::ReadBytes(char* buffer, size_t capacity)
             {
                 break;
             }
-            if (HungUp())
+            if (HungUp() || Stale(stamp))
             {
                 break;
             }
@@ -804,7 +905,7 @@ uint64_t Terminal::ReadBytes(char* buffer, size_t capacity)
                     output_seen != output_before ? output_settles_at : now + Time::TicksPerSecond();
                 wake_at = wake_at == 0 || look_at < wake_at ? look_at : wake_at;
             }
-            WaitForInput(wake_at);
+            WaitForInput(wake_at, stamp);
         }
     }
     if (watch_output)
@@ -816,6 +917,10 @@ uint64_t Terminal::ReadBytes(char* buffer, size_t capacity)
         device->start_fresh_row(device->context);
     }
     device->set_cursor_visible(device->context, false);
+    if (Stale(stamp))
+    {
+        return User::SyscallErrorInputOutput;
+    }
     return count > 0 || !interrupted ? count : User::SyscallErrorInterrupted;
 }
 

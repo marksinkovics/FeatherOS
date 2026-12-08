@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import ffnt
+import opentype
 
 SKIP = 77
 
@@ -48,7 +49,11 @@ REFERENCE_TEXTS = (
     "┌─┬─┐│▀▄█░▒▓╔═╗╱╲╳",
     "←↑→↓↵ ■▲● … – — € ™ ͸ 中",
     "Bad \ufffd byte \ufffd\ufffd end",
+    "AVATAR To LT T. Wo",
+    "ΑΤΑΛΑΝΤΗ ΓΑΛΑΤΙΑ ΘΑΥΜΑ ΔΥΟ",
+    "АТУ ГЛАВА ТЪ ЖТ ОТ Ляо",
 )
+TABULAR_TEXT = "0123456789 11:11"
 
 
 @dataclass(frozen=True)
@@ -79,7 +84,7 @@ FAMILIES = (
         "OFL-Inter.txt",
         "LICENSE-Inter.txt",
         False,
-        (16, 20, 24, 32, 48, 64),
+        (16, 20, 24, 32, 40, 48, 64),
     ),
 )
 
@@ -114,10 +119,21 @@ SHAPES = (
     0x25CF,
 )
 SYNTHESISED = range(0x2500, 0x25A0)
+MARKS = (
+    *range(0x300, 0x305),
+    *range(0x306, 0x309),
+    *range(0x30A, 0x30D),
+    0x327,
+    0x328,
+)
+# Inter has no U+030B; its spacing double acute stands in, placed as a mark.
+MARK_FALLBACK = {0x30B: 0x2DD}
+FEATURE_TABULAR = 1
 REQUESTED = sorted(
     {
         *range(0x20, 0x7F),
         *range(0xA0, 0x180),
+        *MARKS,
         *PUNCTUATION,
         *range(0x2190, 0x219A),
         0x21B5,
@@ -176,6 +192,7 @@ class Source:
 
         self.freetype = freetype
         self.face = freetype.Face(str(path))
+        self.sfnt = opentype.load(path.read_bytes())
 
     def set_size(self, em: float) -> None:
         self.face.set_char_size(int(round(em * 64)), 0, 72, 72)
@@ -184,8 +201,12 @@ class Source:
         return self.face.get_char_index(code_point) != 0
 
     def render(self, code_point: int) -> ffnt.Glyph:
+        return self.render_index(
+            self.face.get_char_index(code_point), code_point
+        )
+
+    def render_index(self, index: int, code_point: int) -> ffnt.Glyph:
         freetype = self.freetype
-        index = self.face.get_char_index(code_point)
         self.face.load_glyph(
             index, freetype.FT_LOAD_RENDER | freetype.FT_LOAD_TARGET_LIGHT
         )
@@ -589,6 +610,134 @@ class Built:
     em: float
 
 
+def tabular_forms(
+    source: Source, glyphs: list[ffnt.Glyph]
+) -> tuple[list[ffnt.Glyph], list[tuple[int, int, int]], dict[int, int]]:
+    """The font's `tnum` single substitutions of every record taken from the
+    source: a target no record shows yet is appended as an unencoded record."""
+    forms = opentype.substitutions(source.sfnt)
+    cmap = source.sfnt.cmap
+    by_glyph: dict[int, int] = {}
+    entries = []
+    for record, glyph in enumerate(glyphs):
+        code_point = glyph.code_point
+        if record == 0 or code_point in SYNTHESISED or code_point == 0xFFFD:
+            continue
+        index = cmap.get(code_point)
+        if index is None:
+            continue
+        by_glyph.setdefault(index, record)
+        if index in forms:
+            entries.append((record, forms[index]))
+    targets = sorted({target for _, target in entries} - by_glyph.keys())
+    extra = []
+    appended = {}
+    for target in targets:
+        by_glyph[target] = len(glyphs) + len(extra)
+        appended[by_glyph[target]] = target
+        extra.append(source.render_index(target, ffnt.UNENCODED))
+    glyphs = glyphs + extra
+    substitutions = [
+        (FEATURE_TABULAR, record, by_glyph[target])
+        for record, target in entries
+    ]
+    advances = set()
+    for digit in "0123456789":
+        index = cmap.get(ord(digit))
+        if index is None or index not in forms:
+            die(f"tnum has no form for {digit!r}")
+        advances.add(glyphs[by_glyph[forms[index]]].advance)
+    if len(advances) != 1:
+        die(f"the tnum digits differ in advance: {sorted(advances)}")
+    return glyphs, substitutions, appended
+
+
+def source_glyph(
+    source: Source, glyph: ffnt.Glyph, record: int, appended: dict[int, int]
+) -> int | None:
+    """The source's glyph index of a record, or None where the generator
+    drew it or it is a space, a mark or the box: those take class 0."""
+    if record in appended:
+        return appended[record]
+    code_point = glyph.code_point
+    if (
+        record == 0
+        or code_point in SYNTHESISED
+        or code_point in (0x20, 0xA0, 0xFFFD)
+        or glyph.advance == 0
+    ):
+        return None
+    return source.sfnt.cmap.get(code_point)
+
+
+def number_classes(vectors: list[tuple[int, ...]]) -> tuple[list[int], int]:
+    """Class of each record: equal vectors share one, the all-zero vector is
+    class 0, the others are numbered in order of their first record."""
+    numbers: dict[tuple[int, ...], int] = {}
+    if vectors:
+        numbers[tuple(0 for _ in vectors[0])] = 0
+    classes = []
+    for vector in vectors:
+        if vector not in numbers:
+            numbers[vector] = len(numbers)
+        classes.append(numbers[vector])
+    return classes, len(numbers)
+
+
+def kerning_matrix(
+    source: Source,
+    glyphs: list[ffnt.Glyph],
+    appended: dict[int, int],
+    em64: int,
+    line_height: int,
+) -> ffnt.Kerning | None:
+    sfnt = source.sfnt
+    _, _, report = opentype.pair_lookups(sfnt)
+    for note in report:
+        if note.startswith("script ") or note.startswith("no "):
+            die(f"kerning lookups: {note}")
+    indices = {
+        record: source_glyph(source, glyph, record, appended)
+        for record, glyph in enumerate(glyphs)
+    }
+    pool = {index for index in indices.values() if index is not None}
+    units, _ = opentype.kerning(sfnt, pool)
+    count = len(glyphs)
+    table = [[0] * count for _ in range(count)]
+    bound = line_height // 2
+    for a, first in indices.items():
+        if first is None:
+            continue
+        for b, second in indices.items():
+            if second is None:
+                continue
+            value = units.get((first, second))
+            if not value:
+                continue
+            pixels = opentype.to_pixels(value, em64, sfnt.units_per_em)
+            if abs(pixels) > bound:
+                die(f"kerning {pixels} px between records {a} and {b}")
+            table[a][b] = pixels
+    rows = [tuple(row) for row in table]
+    columns = [tuple(table[a][b] for a in range(count)) for b in range(count)]
+    first_classes, row_count = number_classes(rows)
+    second_classes, column_count = number_classes(columns)
+    if max(row_count, column_count) > 255:
+        die(f"{row_count} x {column_count} kerning classes, at most 255")
+    if row_count == 1 and column_count == 1:
+        return None
+    values = [0] * (row_count * column_count)
+    for a in range(count):
+        for b in range(count):
+            values[first_classes[a] * column_count + second_classes[b]] = (
+                table[a][b]
+            )
+    for glyph, row, column in zip(glyphs, first_classes, second_classes):
+        glyph.first_class = row
+        glyph.second_class = column
+    return ffnt.Kerning(row_count, column_count, values)
+
+
 def build(family: Family, source: Source, size: int, notice: str) -> Built:
     width = size // 2
     em = size * 5 / 6
@@ -597,6 +746,9 @@ def build(family: Family, source: Source, size: int, notice: str) -> Built:
         em = console_em(source)
     source.set_size(em)
     ascent, descent = vertical_metrics(source, size)
+    mark_reference = width
+    if not family.monospace:
+        mark_reference = source.render(ord("o")).advance
     glyphs = [missing_box(width, em)]
     absent = []
     for code_point in REQUESTED:
@@ -608,16 +760,32 @@ def build(family: Family, source: Source, size: int, notice: str) -> Built:
             glyphs.append(ffnt.Glyph(code_point, left, top, width, rows))
         elif code_point == 0xFFFD and not family.monospace:
             glyphs.append(replacement_glyph(source, em, ascent, size))
-        elif not source.has(code_point):
+        elif not source.has(code_point) and not (
+            code_point in MARKS
+            and source.has(MARK_FALLBACK.get(code_point, 0))
+        ):
+            if code_point in MARKS:
+                die(f"the source lacks the mark U+{code_point:04X}")
             absent.append(code_point)
         else:
-            glyph = source.render(code_point)
+            if source.has(code_point):
+                glyph = source.render(code_point)
+            else:
+                glyph = source.render(MARK_FALLBACK[code_point])
+                glyph.code_point = code_point
             if family.monospace:
                 glyph.advance = width
+            if code_point in MARKS:
+                if not glyph.rows:
+                    die(f"the mark U+{code_point:04X} came out empty")
+                glyph.advance = 0
+                glyph.left = -((mark_reference + glyph.width) // 2)
             glyphs.append(glyph)
     clipped = []
     if console:
         for index, glyph in enumerate(glyphs):
+            if glyph.advance == 0:
+                continue
             glyphs[index], was_clipped = clip_to_cell(
                 glyph, ascent, width, size
             )
@@ -625,6 +793,13 @@ def build(family: Family, source: Source, size: int, notice: str) -> Built:
                 clipped.append(glyph.code_point)
         if any(c in ASCII for c in clipped):
             die("the console font clips an ASCII glyph")
+    substitutions: list[tuple[int, int, int]] = []
+    kerning = None
+    if not family.monospace:
+        glyphs, substitutions, appended = tabular_forms(source, glyphs)
+        kerning = kerning_matrix(
+            source, glyphs, appended, int(round(em * 64)), size
+        )
     font = ffnt.Font(
         f"{family.name} {size}",
         notice,
@@ -635,6 +810,10 @@ def build(family: Family, source: Source, size: int, notice: str) -> Built:
         descent,
         width if family.monospace else 0,
         glyphs,
+        source.render(ord("x")).top,
+        source.render(ord("H")).top,
+        kerning,
+        substitutions,
     )
     return Built(font, absent, clipped, em)
 
@@ -759,15 +938,23 @@ def reference_text(fonts: dict[str, ffnt.Font]) -> str:
         "# line height plus 8, filled with "
         f"0x{REFERENCE_BACKGROUND:06X}, in 0x{REFERENCE_FOREGROUND:06X};",
         "# C0 controls and DEL are skipped, a code point the font lacks",
-        "# draws record 0. The checksum is Surface::Checksum's.",
+        "# draws record 0. The checksum is Surface::Checksum's. A name",
+        "# ending in :tnum draws with the tabular forms.",
     ]
     for name in sorted(fonts):
-        for text in REFERENCE_TEXTS:
+        runs = [(name, text, False) for text in REFERENCE_TEXTS]
+        if fonts[name].substitutions:
+            runs.append((f"{name}:tnum", TABULAR_TEXT, True))
+        for label, text, tabular in runs:
             width, height, pixels = ffnt.render_text(
-                fonts[name], text, REFERENCE_BACKGROUND, REFERENCE_FOREGROUND
+                fonts[name],
+                text,
+                REFERENCE_BACKGROUND,
+                REFERENCE_FOREGROUND,
+                tabular=tabular,
             )
             lines.append(
-                f"{name}\t{ffnt.checksum32(pixels):08x}\t{width}\t{height}"
+                f"{label}\t{ffnt.checksum32(pixels):08x}\t{width}\t{height}"
                 f"\t{text}"
             )
     return "\n".join(lines) + "\n"

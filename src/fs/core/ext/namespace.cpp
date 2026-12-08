@@ -76,7 +76,8 @@ Error Dangling(Error error)
 
 } // namespace
 
-Inode Ext2Filesystem::NewInode(std::uint16_t mode, Timestamp now) const
+Inode Ext2Filesystem::NewInode(std::uint16_t mode, std::uint32_t owner, std::uint32_t group,
+                               Timestamp now) const
 {
     std::uint16_t extra_size = 0;
     if (superblock.inode_size > GoodOldInodeSize)
@@ -90,8 +91,8 @@ Inode Ext2Filesystem::NewInode(std::uint16_t mode, Timestamp now) const
     }
     return {
         .mode = mode,
-        .owner = 0,
-        .group = 0,
+        .owner = owner,
+        .group = group,
         .size = 0,
         .link_count = 1,
         .flags = 0,
@@ -390,8 +391,11 @@ Status Ext2Filesystem::DropLink(NodeId node, const Node& loaded, NodeId parent, 
 }
 
 Result<NodeId> Ext2Filesystem::CreateNode(NodeId directory, std::string_view name,
-                                          std::uint16_t mode, std::string_view target)
+                                          std::uint16_t kind, const NewNode& requested,
+                                          std::string_view target)
 {
+    const std::uint16_t mode = static_cast<std::uint16_t>(
+        kind | (kind == ModeSymbolicLink ? LinkPermissions : (requested.mode & ModePermissions)));
     if (const Status valid = CheckName(name); !valid)
     {
         return Failure(valid);
@@ -453,7 +457,7 @@ Result<NodeId> Ext2Filesystem::CreateNode(NodeId directory, std::string_view nam
     }
 
     const Timestamp now = Now();
-    Inode inode = NewInode(mode, now);
+    Inode inode = NewInode(mode, requested.owner, requested.group, now);
     // As on Linux: files, directories and links with a block of their own; a fast link's target
     // fills i_block instead.
     const bool extent_mapped =
@@ -1057,39 +1061,29 @@ Status Ext2Filesystem::RenameNode(NodeId from_directory, std::string_view from_n
     return DropLink(replaced_inode, *existing, to_directory, buffers, orphaned, !reparented);
 }
 
-Result<NodeId> Ext2Filesystem::Create(NodeId directory, std::string_view name, std::uint32_t mode)
+Result<NodeId> Ext2Filesystem::Create(NodeId directory, std::string_view name, const NewNode& node)
 {
     if (read_only)
     {
         return Refused();
     }
-    return Journalled(
-        [&]
-        {
-            return CreateNode(directory, name,
-                              static_cast<std::uint16_t>(ModeRegular | (mode & ModePermissions)),
-                              {});
-        });
+    const ReserveScope scope(*this, node.reserve);
+    return Journalled([&] { return CreateNode(directory, name, ModeRegular, node, {}); });
 }
 
 Result<NodeId> Ext2Filesystem::MakeDirectory(NodeId directory, std::string_view name,
-                                             std::uint32_t mode)
+                                             const NewNode& node)
 {
     if (read_only)
     {
         return Refused();
     }
-    return Journalled(
-        [&]
-        {
-            return CreateNode(directory, name,
-                              static_cast<std::uint16_t>(ModeDirectory | (mode & ModePermissions)),
-                              {});
-        });
+    const ReserveScope scope(*this, node.reserve);
+    return Journalled([&] { return CreateNode(directory, name, ModeDirectory, node, {}); });
 }
 
 Result<NodeId> Ext2Filesystem::SymbolicLink(NodeId directory, std::string_view name,
-                                            std::string_view target)
+                                            std::string_view target, const NewNode& node)
 {
     if (read_only)
     {
@@ -1103,8 +1097,8 @@ Result<NodeId> Ext2Filesystem::SymbolicLink(NodeId directory, std::string_view n
     {
         return std::unexpected(Error::InvalidArgument);
     }
-    return Journalled(
-        [&] { return CreateNode(directory, name, ModeSymbolicLink | LinkPermissions, target); });
+    const ReserveScope scope(*this, node.reserve);
+    return Journalled([&] { return CreateNode(directory, name, ModeSymbolicLink, node, target); });
 }
 
 Status Ext2Filesystem::Remove(NodeId directory, std::string_view name)
@@ -1143,12 +1137,13 @@ Status Ext2Filesystem::RemoveDirectory(NodeId directory, std::string_view name)
 }
 
 Status Ext2Filesystem::Rename(NodeId from_directory, std::string_view from_name,
-                              NodeId to_directory, std::string_view to_name)
+                              NodeId to_directory, std::string_view to_name, Reserve reserve)
 {
     if (read_only)
     {
         return Refused();
     }
+    const ReserveScope scope(*this, reserve);
     const Status plain =
         Journalled([&] { return RenameNode(from_directory, from_name, to_directory, to_name); });
     if (plain || plain.error() != Error::NoSpace || !OverflowedAlone())
@@ -1170,12 +1165,13 @@ Status Ext2Filesystem::Rename(NodeId from_directory, std::string_view from_name,
     return ReleaseSplit(orphaned->node, orphaned->entry);
 }
 
-Status Ext2Filesystem::Link(NodeId node, NodeId directory, std::string_view name)
+Status Ext2Filesystem::Link(NodeId node, NodeId directory, std::string_view name, Reserve reserve)
 {
     if (read_only)
     {
         return Refused();
     }
+    const ReserveScope scope(*this, reserve);
     return Journalled([&] { return LinkNode(node, directory, name); });
 }
 

@@ -24,6 +24,9 @@ private:
     Term* m_term = nullptr;
 };
 
+// Logs to the boot console's screen from any file, so a hung boot names its last step.
+void BootStep(const char* message);
+
 } // namespace FeatherOS
 
 #endif

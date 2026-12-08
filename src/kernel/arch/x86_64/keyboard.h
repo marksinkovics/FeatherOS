@@ -5,6 +5,9 @@ namespace FeatherOS::Arch::X86_64
 {
 
 bool InitializeKeyboard();
+void PollKeyboard();
+// With the other CPUs stopped and interrupts off, before a restart or power-off.
+void QuiesceKeyboard();
 
 } // namespace FeatherOS::Arch::X86_64
 

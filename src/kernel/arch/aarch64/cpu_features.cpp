@@ -50,6 +50,24 @@ void InitializeCurrentCpu()
     }
 }
 
+bool WriteCombiningAvailable()
+{
+    return false;
+}
+
+bool WriteCombiningRefused()
+{
+    return false;
+}
+
+#if defined(FEATHEROS_KERNEL_TESTS)
+uint64_t PageAttributeTableOf(uint32_t cpu)
+{
+    (void)cpu;
+    return 0;
+}
+#endif
+
 Protections Enabled()
 {
     return protections;

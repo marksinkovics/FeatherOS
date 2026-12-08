@@ -3,12 +3,14 @@ import re
 import shutil
 import struct
 import subprocess
+import time
 from pathlib import Path
 
 from create_usb_disks import SECTOR_SIZE
 
 from smoke.boot import PANIC_MARKER
 from smoke.cases.base import INPUT_TIMEOUT_SECONDS, Case, SkipCase
+from smoke.cases.screen import ScreenCase
 from smoke.disk_checks import (
     FatCopiesAgree,
     FindFsckFat,
@@ -22,20 +24,63 @@ from smoke.script import Lines, WaitFor
 
 ROOT_DIRECTORY = Path(__file__).resolve().parents[3]
 LOG_FILE = "dmesg-1.txt"
+REPORT_FILE = "report-1.txt"
+REPORT_SAVED = f"hwreport: saved logs/{REPORT_FILE} on sda2 and ejected sda"
+# What a report holds when every part of it ran.
+REPORT_PARTS = (
+    "FeatherOS hardware report",
+    "local APIC: xAPIC",
+    "framebuffer: ",
+    "KERN/I: Display: ",
+    "== lsusb",
+    "== /proc/partitions",
+    "== fbbench --quick",
+    "fbbench: done",
+    "== dmesg",
+    "Limine transferred control",
+    "== end",
+)
+DESKTOP_SCREEN = (1920, 1080)
+DESKTOP_STARTED = "Splash: owner"
+DESKTOP_TIMEOUT_SECONDS = 240
+# A text console is two colours and their blends; the desktop has far more.
+DESKTOP_COLOURS = 64
+APP_NAME = "calculator"
+PROCESS_FILE = "ps.txt"
+# Typed on tty2 after the login, each with the pause after it. The first sudo
+# asks for the password, which is empty; sudo remembers it for the rest.
+DESKTOP_COMMANDS = (
+    ("ps > /tmp/ps\n", 4.0),
+    ("sudo mkdir /mnt\n", 4.0),
+    ("\n", 8.0),
+    ("sudo mount -t fat16 sda2 /mnt\n", 6.0),
+    (f"sudo cp /tmp/ps /mnt/logs/{PROCESS_FILE}\n", 6.0),
+    ("sudo umount /mnt\n", 6.0),
+    ("sudo hwreport --save\n", 8.0),
+)
+KEY_NAMES = {
+    " ": "spc",
+    "-": "minus",
+    "\n": "ret",
+    "/": "slash",
+    ".": "dot",
+    ">": "shift-dot",
+}
 LOG_MARKER = b"Limine transferred control"
 SHELL_INPUT = f"""cat /proc/partitions
 mkdir /mnt
 mount -t fat16 sda2 /mnt
 dmesg > /mnt/logs/{LOG_FILE}
 ls /mnt/logs
-eject sda
+umount /mnt
+hwreport --save
 echo stick saved
 """.encode()
 PARTITION_LINES = (
     r"^sda +\d+ 512 usb removable rw\r?$",
     r"^sda2 +32768 512 fat16\r?$",
 )
-SHELL_OUTPUT = (f"{LOG_FILE} ", "stick saved")
+SHELL_OUTPUT = (f"{LOG_FILE} ", REPORT_SAVED, "stick saved")
 
 
 def GptPartitions(image):
@@ -55,11 +100,12 @@ def GptPartitions(image):
 class UsbStick(Case):
     """The image tools/make_usb_stick.sh builds (a FAT32 ESP with Limine and
     the kernel, then a FAT16 log partition) boots under OVMF from QEMU's
-    usb-storage drive with no virtio disk. The shell mounts the log
-    partition as sda2, saves dmesg to it and ejects the stick. The harness
-    then reads the file with mtools, runs fsck.fat -n on the log partition
-    and checks that the ESP is byte for byte what the script wrote. The
-    harness works on a copy of the image made for each run."""
+    usb-storage drive with no virtio disk, here its text console entry. The
+    shell mounts the log partition as sda2, saves dmesg to it and unmounts
+    it, then `hwreport --save` writes its report and ejects the stick. The
+    harness then reads both files with mtools, runs fsck.fat -n on the log
+    partition and checks that the ESP is byte for byte what the script wrote.
+    The harness works on a copy of the image made for each run."""
 
     timeout = INPUT_TIMEOUT_SECONDS
     serial_input = True
@@ -67,9 +113,11 @@ class UsbStick(Case):
     has_disk = False
     virtio_keyboard = False
     passed = (
-        "booted from the stick, saved dmesg to its FAT16 log partition, "
-        "ejected it, and the host found the log and an unchanged ESP"
+        "booted from the stick, saved dmesg and a hardware report to its "
+        "FAT16 log partition, ejected it, and the host found both and an "
+        "unchanged ESP"
     )
+    entry = "2"
 
     def __init__(self, args):
         super().__init__(args)
@@ -93,6 +141,7 @@ class UsbStick(Case):
                 "PATH": os.environ["PATH"],
                 "BUILD_DIR": str(self.args.build_dir),
                 "LIMINE_TIMEOUT": "1",
+                "LIMINE_DEFAULT_ENTRY": self.entry,
             },
             capture_output=True,
             text=True,
@@ -149,11 +198,9 @@ class UsbStick(Case):
     def CheckImage(self):
         (esp_first, esp_end), (log_first, log_end) = GptPartitions(self.image)
         log_spec = MtoolsSpec(self.image, log_first)
-        saved = Mtype(log_spec, f"logs/{LOG_FILE}")
-        if saved is None:
-            return f"mtools cannot read logs/{LOG_FILE} on the log partition"
-        if LOG_MARKER not in saved:
-            return f"logs/{LOG_FILE} lacks '{LOG_MARKER.decode()}'"
+        failure = self.CheckFiles(log_spec)
+        if failure is not None:
+            return failure
         if not FatCopiesAgree(self.image, log_first):
             return "the log partition's FAT copies differ"
         failure = FsckFat(self.image, log_first, log_end)
@@ -181,5 +228,157 @@ class UsbStick(Case):
             return "the ESP's bytes changed"
         return None
 
+    def CheckFiles(self, log_spec):
+        saved = Mtype(log_spec, f"logs/{LOG_FILE}")
+        if saved is None:
+            return f"mtools cannot read logs/{LOG_FILE} on the log partition"
+        if LOG_MARKER not in saved:
+            return f"logs/{LOG_FILE} lacks '{LOG_MARKER.decode()}'"
+        return self.CheckReport(log_spec)
+
+    def CheckReport(self, log_spec):
+        report = Mtype(log_spec, f"logs/{REPORT_FILE}")
+        if report is None:
+            return f"mtools cannot read logs/{REPORT_FILE}"
+        text = report.decode("utf-8", "replace")
+        for part in REPORT_PARTS:
+            if part not in text:
+                return f"logs/{REPORT_FILE} lacks '{part}'"
+        return None
+
     def PassMessage(self, result):
         return self.passed + self.fsck_note
+
+
+class UsbStickDesktop(ScreenCase, UsbStick):
+    """The stick's default entry: the splash and the desktop at 1920x1080 on
+    the RAM root, with no password so no login screen. On the USB keyboard,
+    Quill (Super+Space) opens Calculator, found in the default /system/apps.
+    Then the steps of docs/hardware-test.md: Alt+F2, log in as feather, and
+    `sudo hwreport --save`, with the process list copied to the stick first.
+    tty2 does not reach serial, so the keys are paced and the files on the
+    stick are what shows they worked."""
+
+    timeout = DESKTOP_TIMEOUT_SECONDS
+    entry = "1"
+    passed = (
+        "the stick's desktop entry showed the desktop at 1920x1080, opened "
+        "Calculator, and a login on tty2 saved a hardware report to the stick"
+    )
+
+    def __init__(self, args):
+        super().__init__(args)
+        self.InitScreen()
+        self.width, self.height = DESKTOP_SCREEN
+        self.step = 0
+        self.not_before = 0.0
+
+    def QemuArguments(self):
+        return [*UsbStick.QemuArguments(self), "-device", "usb-kbd,bus=xhci.0"]
+
+    def Script(self, session):
+        return []
+
+    def Markers(self):
+        return (PANIC_MARKER.encode(),)
+
+    def Stop(self):
+        self.CloseScreen()
+
+    def OnOutput(self, session, clean_output):
+        self.Advance(clean_output)
+
+    def OnIdle(self, session, clean_output):
+        self.Advance(clean_output)
+
+    def Finished(self, clean_output):
+        return self.failure is not None or (
+            self.step >= len(self.Actions()) and b"ejected" in clean_output
+        )
+
+    def Actions(self):
+        """(action, pause after it) in order, after the desktop starts."""
+        return [
+            (self.OpenScreen, 10.0),
+            (self.ShowDesktop, 1.0),
+            (lambda: self.Tap("meta_l", "spc"), 3.0),
+            (lambda: self.Type(APP_NAME), 3.0),
+            (lambda: self.Type("\n"), 10.0),
+            (lambda: self.Tap("alt", "f2"), 4.0),
+            (lambda: self.Type("feather\n"), 4.0),
+            (lambda: self.Type("\n"), 8.0),
+            *(
+                (lambda text=text: self.Type(text), pause)
+                for text, pause in DESKTOP_COMMANDS
+            ),
+        ]
+
+    def Advance(self, clean_output):
+        actions = self.Actions()
+        if time.monotonic() < self.not_before or self.step >= len(actions):
+            return
+        if self.step == 0 and DESKTOP_STARTED.encode() not in clean_output:
+            return
+        action, pause = actions[self.step]
+        action()
+        self.step += 1
+        self.not_before = time.monotonic() + pause
+
+    def ShowDesktop(self):
+        self.Step("the desktop", self.ShowsDesktop)
+
+    def Type(self, text):
+        self.Keys(
+            tuple(KEY_NAMES.get(character, character) for character in text)
+        )
+
+    def ShowsDesktop(self, pixels):
+        colours = {
+            bytes(pixels[at : at + 3]) for at in range(0, len(pixels), 3)
+        }
+        if len(colours) < DESKTOP_COLOURS:
+            return f"only {len(colours)} colours on the screen"
+        return None
+
+    def Check(self, result):
+        output = result.output
+        if PANIC_MARKER in output:
+            return f"the kernel panicked{result.limit_note}"
+        if self.failure is not None:
+            return self.failure
+        for text in (
+            "Display: 1920x1080",
+            "Storage: no disk",
+            DESKTOP_STARTED,
+            "ejected",
+        ):
+            if text not in output:
+                return f"the log lacks '{text}'{result.limit_note}"
+        (_, _), (log_first, log_end) = GptPartitions(self.image)
+        log_spec = MtoolsSpec(self.image, log_first)
+        failure = self.CheckProcesses(log_spec) or self.CheckReport(log_spec)
+        if failure is None:
+            failure = FsckFat(self.image, log_first, log_end)
+        if failure is None:
+            self.image.unlink(missing_ok=True)
+            self.pristine.unlink(missing_ok=True)
+        return failure
+
+    def CheckProcesses(self, log_spec):
+        processes = Mtype(log_spec, f"logs/{PROCESS_FILE}")
+        if processes is None:
+            return f"mtools cannot read logs/{PROCESS_FILE}"
+        if (
+            re.search(rf"{APP_NAME}\r?$".encode(), processes, re.MULTILINE)
+            is None
+        ):
+            return "Calculator was not running: Quill did not open it"
+        return None
+
+
+def UsbStickPart(args):
+    part = os.environ.get("USB_STICK_PART") or "text"
+    parts = {"text": UsbStick, "desktop": UsbStickDesktop}
+    if part not in parts:
+        raise ValueError(f"USB_STICK_PART must be text or desktop, not {part}")
+    return parts[part](args)

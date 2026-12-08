@@ -11,7 +11,8 @@ namespace FeatherOS::User
 // directory. False when the result is too long for a path.
 bool ResolveTarget(const char* program, const char* source, const char* target, char* path,
                    size_t capacity);
-// Replaces an existing file at target.
+// Replaces an existing file at target, which keeps its own mode; a new one takes the source's
+// permission bits (0777 of them) less the file mask.
 bool CopyFile(const char* program, const char* source, const char* target);
 
 } // namespace FeatherOS::User

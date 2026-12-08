@@ -86,7 +86,141 @@ enum class SyscallNumber : uint64_t
     ResourceLimit = 72,    // (resource, new_limits, old_limits) -> 0; either pointer may be null
     DeviceControl = 73,    // (descriptor, request, argument) -> the request's result
     Eject = 74,            // (disk name) -> 0 once its mounts are gone, it is flushed and stopped
+    ReadMonotonic = 75,    // () -> nanoseconds since the kernel's timer started, finer than a tick
+    MemoryMap = 76,        // (MemoryMapRequest*) -> address of the new mapping
+    MemoryUnmap = 77,      // (address, length) -> 0
+    MemoryObjectCreate = 78, // (flags) -> a descriptor for a new memory object of size 0
+    Truncate = 79,           // (descriptor, length) -> 0; sizes a memory object once
+    SocketPair = 80,         // (family, type with flags, pointer to two int32_t) -> 0
+    SendMessage = 81,        // (descriptor, SocketMessageHeader*, flags) -> bytes sent
+    ReceiveMessage = 82,     // (descriptor, SocketMessageHeader*, flags) -> bytes received
+    Credentials = 83,        // (ProcessCredentials*) -> 0; the caller's own
+    Restrict = 84,           // (rights) -> 0; the caller keeps the rights that are also in this
+    SetUserIds = 85,         // (real, effective, saved; KeepId keeps one) -> 0
+    SetGroupIds = 86,        // (real, effective, saved; KeepId keeps one) -> 0
+    SpawnWith = 87,   // (command_line, SpawnRequest*, environment) -> process ID of the child
+    ChangeMode = 88,  // (path, mode, flags) -> 0; mode at most 07777; ChangeNoFollow in flags
+    ChangeOwner = 89, // (path, user | group << 32, flags) -> 0; KeepId leaves a half alone
+    SetFileMask = 90, // (mask) -> the previous mask; mask at most 0777
+    Access = 91,      // (path, wanted) -> 0; judged by the real ids; AccessRead|Write|Execute or 0
+    // (path, DirectoryRead*) -> entries written; 0 is the end
+    ReadDirectoryEntries = 92,
 };
+// The last number above. Whoever adds a syscall moves it: the rights table's static_assert
+// (kernel/security/rights.cpp) and a unit test comparing it with this header refuse a table that
+// does not decide the new number.
+constexpr SyscallNumber LastSyscallNumber = SyscallNumber::ReadDirectoryEntries;
+
+// Rights (docs/design/security.md 3): a 64-bit mask of which kernel services a process may use,
+// 12 bits used, in the order of the design's table.
+constexpr uint64_t RightIdentity = 1ULL << 0;
+constexpr uint64_t RightElevate = 1ULL << 1;
+constexpr uint64_t RightSignal = 1ULL << 2;
+constexpr uint64_t RightMount = 1ULL << 3;
+constexpr uint64_t RightNetAdmin = 1ULL << 4;
+constexpr uint64_t RightNetClient = 1ULL << 5;
+constexpr uint64_t RightNetServer = 1ULL << 6;
+constexpr uint64_t RightTime = 1ULL << 7;
+constexpr uint64_t RightPower = 1ULL << 8;
+constexpr uint64_t RightSeat = 1ULL << 9;
+constexpr uint64_t RightService = 1ULL << 10;
+constexpr uint64_t RightIpc = 1ULL << 11;
+constexpr uint64_t RightCount = 12;
+constexpr uint64_t RightsAll = (1ULL << RightCount) - 1;
+
+constexpr uint32_t MaximumGroups = 4;
+constexpr uint32_t MaximumViewEntries = 16;
+// SetUserIds and SetGroupIds keep the id that has this value.
+constexpr uint32_t KeepId = 0xFFFFFFFF;
+// SetUserIds and SetGroupIds with this bit in `real` and the id below KeepId in its low 32 bits,
+// the other two arguments 0, are POSIX's setuid and setgid: the kernel decides on one snapshot
+// whether the caller may change all three (effective uid 0 with Identity) or only the effective id
+// (to one of its own). libc cannot decide that itself without a read and a write another thread
+// can come between.
+constexpr uint64_t SetIdsPosix = 1ULL << 32;
+
+// ProcessCredentials::flags and PeerCredentials::flags.
+constexpr uint32_t CredentialConfined = 1U << 0;
+constexpr uint32_t CredentialPair = 1U << 1;
+constexpr uint32_t CredentialSetId = 1U << 2;
+
+constexpr uint32_t ViewRead = 1U << 0;
+constexpr uint32_t ViewWrite = 1U << 1;
+constexpr uint32_t ViewExecute = 1U << 2;
+
+// What Credentials stores: the effective ids, the real and the saved ones, and the rights that
+// checks see.
+struct ProcessCredentials
+{
+    uint32_t user;
+    uint32_t group;
+    uint32_t real_user;
+    uint32_t real_group;
+    uint32_t saved_user;
+    uint32_t saved_group;
+    uint32_t group_count;
+    uint32_t file_mask;
+    uint32_t groups[MaximumGroups];
+    uint64_t rights;
+    uint32_t flags;
+    uint32_t view_count;
+};
+static_assert(sizeof(ProcessCredentials) == 64, "the kernel and the C library share it");
+
+struct ViewEntry
+{
+    uint64_t path;
+    uint32_t access;
+    uint32_t reserved;
+};
+static_assert(sizeof(ViewEntry) == 16, "the kernel and the C library share ViewEntry");
+
+// SpawnWith's request. The bits of flags that follow SpawnBackground, SpawnSessionLeader and
+// SpawnSetGroup (whose group is in bits 32-63) say which fields count; a field whose bit is clear
+// must be 0, as must the bits 8 to 31 of flags (SyscallErrorInvalidArgument). SpawnSetView is
+// refused until views exist, and so are view and view_count. user, group and every group are
+// below KeepId; group_count is at most MaximumGroups and the groups after it are 0; file_mask is
+// at most 0777; rights holds no bit at or above RightCount (SyscallErrorNotPermitted for one the
+// caller lacks); descriptors is at most MaximumDescriptorLimit: the child gets only the open
+// descriptors numbered below it, 0 of them for 0.
+constexpr uint64_t SpawnSetIdentity = 1U << 3;
+constexpr uint64_t SpawnSetRights = 1U << 4;
+constexpr uint64_t SpawnSetView = 1U << 5;
+constexpr uint64_t SpawnLimitDescriptors = 1U << 6;
+constexpr uint64_t SpawnSetDirectory = 1U << 7;
+
+struct SpawnRequest
+{
+    uint64_t flags;
+    uint32_t user;
+    uint32_t group;
+    uint32_t group_count;
+    uint32_t file_mask;
+    uint32_t groups[MaximumGroups];
+    uint64_t rights;
+    uint64_t view;
+    uint32_t view_count;
+    uint32_t descriptors;
+    uint64_t working_directory;
+};
+static_assert(sizeof(SpawnRequest) == 72, "the kernel and the C library share SpawnRequest");
+
+// The user and group a SocketPair end reports: the pair proves nothing about who holds the other
+// end.
+constexpr uint32_t PeerUnknownId = 0xFFFFFFFF;
+
+// user and group are the effective ids, rights those checks saw, flags CredentialConfined,
+// CredentialPair or CredentialSetId.
+struct PeerCredentials
+{
+    uint64_t process;
+    uint64_t rights;
+    uint32_t user;
+    uint32_t group;
+    uint32_t flags;
+    uint32_t real_user;
+};
+static_assert(sizeof(PeerCredentials) == 32, "the kernel and the C library share it");
 
 // Spawn flags. A child inherits every descriptor that is not close-on-exec, and joins its
 // parent's session and process group; its group takes the controlling terminal if the parent's
@@ -159,6 +293,25 @@ constexpr uint64_t OpenNonBlocking = 1U << 6;
 constexpr uint64_t OpenNoControllingTerminal = 1U << 7;
 // A symbolic link in the last component fails with SyscallErrorLoop instead of being followed.
 constexpr uint64_t OpenNoFollow = 1U << 8;
+// With OpenCreate: a name that exists, whatever it is, a dangling link too, is
+// SyscallErrorExists, decided under the volume's lock.
+constexpr uint64_t OpenExclusive = 1U << 9;
+// A symbolic link anywhere in the path, the last component included, fails with
+// SyscallErrorLoop, after the checks that decide whether the caller may look at it.
+constexpr uint64_t OpenNoLinks = 1U << 10;
+// Open's third argument and MakeDirectory's second: 0 is 0666 (0777), else ModeGiven plus the
+// permission bits (at most 07777; only 0777 of them are kept, less the file mask). Anything else
+// is SyscallErrorInvalidArgument.
+constexpr uint64_t ModeGiven = 0x10000;
+// ChangeMode and ChangeOwner act on a final symbolic link itself instead of following it
+// (ChangeMode then fails with SyscallErrorOperationNotSupported).
+constexpr uint64_t ChangeNoFollow = 1;
+// Access' second argument: any of them, or 0 for existence; anything else is
+// SyscallErrorInvalidArgument. Execute is also refused on a noexec mount, and Write on a read-only
+// one with SyscallErrorReadOnly.
+constexpr uint64_t AccessExecute = 1;
+constexpr uint64_t AccessWrite = 2;
+constexpr uint64_t AccessRead = 4;
 // PATH_MAX: a path, its terminator included, as a program passes it and once it is resolved
 // against the working directory; longer ones fail with SyscallErrorNameTooLong. NAME_MAX: one
 // component, without its terminator.
@@ -166,16 +319,31 @@ constexpr uint64_t MaximumPathLength = 1024;
 constexpr uint64_t MaximumNameLength = 255;
 // Mount's third argument: the filesystem type's name, and MountReadOnly or 0. A filesystem that
 // refuses writes, such as an ext2 volume that was not cleanly unmounted, mounts read-only anyway.
-// With MountRemount only the target and MountReadOnly count (source and type may be null): the
-// mount at target changes its mode.
+// With MountRemount only the target, MountReadOnly, MountNoExecute and MountSetuid count (source
+// and type may be null): the mount at target changes its mode and sets those two as given, so a
+// remount without them clears them. MountNoExecute: programs do not run from the mount.
+// MountSetuid: setuid bits count there; only ext volumes, and not with MountOwner. MountOwner: the
+// request is a MountOwnerRequest, and every node of the volume belongs to owner, with fixed modes
+// and no stored owner or mode counting; reserved is 0. Other flags are SyscallErrorInvalidArgument.
 struct MountRequest
 {
     uint64_t type;
     uint64_t flags;
 };
+struct MountOwnerRequest
+{
+    uint64_t type;
+    uint64_t flags;
+    uint32_t owner;
+    uint32_t reserved;
+};
 constexpr uint64_t MountReadOnly = 1U << 0;
+constexpr uint64_t MountNoExecute = 1U << 3;
 constexpr uint64_t MountRemount = 1U << 5;
+constexpr uint64_t MountOwner = 1U << 16;
+constexpr uint64_t MountSetuid = 1U << 17;
 static_assert(sizeof(MountRequest) == 16, "the kernel and the C library share MountRequest");
+static_assert(sizeof(MountOwnerRequest) == 24, "MountOwner's request is 24 bytes");
 // Descriptors 0-2 start as the console, unless the parent passed other files there. The console
 // is a terminal: in its default mode a read returns one line, ending in '\n'. On a process's
 // controlling terminal only the foreground group may read or change the mode: another group's
@@ -193,11 +361,73 @@ constexpr uint64_t DefaultDescriptorLimit = 256;
 constexpr uint64_t MaximumDescriptorLimit = 1024;
 // RLIMIT_NOFILE's number, and the pair of limits laid out as struct rlimit.
 constexpr uint64_t ResourceOpenFiles = 7;
+// RLIMIT_NPROC's number, for the caller's own cap on children that are alive or not yet waited
+// for. It starts at DefaultChildLimit and is not inherited; only a process with RightIdentity may
+// set it above that, up to MaximumChildLimit. The limits are {cap, ceiling}: a request whose
+// maximum is below its current is SyscallErrorInvalidArgument, and either above the caller's
+// ceiling SyscallErrorNotPermitted; the maximum is checked and not kept.
+constexpr uint64_t ResourceChildren = 6;
+constexpr uint64_t DefaultChildLimit = 16;
+constexpr uint64_t MaximumChildLimit = 128;
 struct ResourceLimits
 {
     uint64_t current;
     uint64_t maximum;
 };
+// MemoryMap: an anonymous mapping of length bytes (1 up to the process's page limit, rounded up to
+// pages), zeroed and populated when it is made. The kernel picks the address in the mapping
+// window and ignores any hint; there is no MAP_FIXED. protection is MemoryProtectRead, alone or
+// with MemoryProtectWrite (SyscallErrorInvalidArgument for anything else, so never executable);
+// flags are exactly MemoryMapPrivate | MemoryMapAnonymous, with descriptor -1, reserved and offset
+// 0. SyscallErrorNoMemory when the page limit, the window, the frames or the process's 256
+// regions run out, and then nothing is mapped. The values are Linux's.
+// With flags exactly MemoryMapShared the mapping is of pages of a sized memory object: descriptor
+// names it, offset (a multiple of the page size) and the length rounded up to pages must lie inside
+// it (SyscallErrorInvalidArgument otherwise, also for an unsized object, for MemoryMapPrivate with
+// an object and for a negative or past-the-end offset), SyscallErrorNotMappable for any other kind
+// of descriptor and SyscallErrorBadDescriptor for none. protection is as for an anonymous mapping,
+// so a read-only mapping is not writable and none is executable. The pages are not charged to the
+// process; one call maps at most the page limit's worth. The mapping holds a reference to the
+// object, which ends at MemoryUnmap or when the process's last thread has ended.
+// MemoryUnmap: removes the mapped pages between address (page-aligned, in the window) and address
+// + length, rounded up to pages; pages that are not mapped are skipped, and a region it cuts in
+// the middle becomes two, so it can fail with SyscallErrorNoMemory when the process already has
+// 256 regions.
+// MemoryObjectCreate: a descriptor (Kind::Memory) for a memory object that has no frames yet.
+// flags is 0 or MemoryObjectCloseOnExec (Linux's MFD_CLOEXEC); anything else is
+// SyscallErrorInvalidArgument. Truncate sizes it once: length is rounded up to pages and, if
+// above 0, allocates and zeroes that many frames, charged to the caller as a count of its own
+// against its page limit (given back when the object is destroyed, not when the caller exits). A
+// later call with the same page count succeeds, any other is SyscallErrorInvalidArgument, and 0 on
+// an object that is still empty leaves it empty. SyscallErrorFileTooLarge above
+// MaximumObjectPages, SyscallErrorNoMemory for the caller's limit, the system cap of half the
+// frames, or frames that run out (and then nothing is allocated or charged),
+// SyscallErrorInvalidArgument for a negative length or a descriptor that is no memory object.
+// Reads, writes and seeks on the descriptor are SyscallErrorInvalidArgument; fstat reports a
+// regular file whose size is the page count in bytes.
+constexpr uint32_t MemoryObjectCloseOnExec = 1;
+constexpr uint64_t MaximumObjectPages = 65536;
+constexpr uint32_t MemoryProtectRead = 1;
+constexpr uint32_t MemoryProtectWrite = 2;
+constexpr uint32_t MemoryMapShared = 1;
+constexpr uint32_t MemoryMapPrivate = 2;
+constexpr uint32_t MemoryMapAnonymous = 0x20;
+struct MemoryMapRequest
+{
+    uint64_t length;
+    uint32_t protection;
+    uint32_t flags;
+    int32_t descriptor;
+    uint32_t reserved;
+    uint64_t offset;
+};
+static_assert(sizeof(MemoryMapRequest) == 32 && offsetof(MemoryMapRequest, length) == 0 &&
+                  offsetof(MemoryMapRequest, protection) == 8 &&
+                  offsetof(MemoryMapRequest, flags) == 12 &&
+                  offsetof(MemoryMapRequest, descriptor) == 16 &&
+                  offsetof(MemoryMapRequest, reserved) == 20 &&
+                  offsetof(MemoryMapRequest, offset) == 24,
+              "the kernel and the C library share MemoryMapRequest");
 // DeviceControl on /dev/fb0, the framebuffer of the caller's virtual console. GetInfo (argument:
 // a FramebufferInfo) works at any time; Acquire (argument 0) makes the open file the console's
 // owner, which then draws only through Present until Release or the last close of the file;
@@ -235,7 +465,10 @@ constexpr uint8_t FramebufferModifierShift = 1;
 constexpr uint8_t FramebufferModifierControl = 2;
 constexpr uint8_t FramebufferModifierAlt = 4;
 constexpr uint8_t FramebufferModifierCapsLock = 8;
+constexpr uint8_t FramebufferModifierSuper = 16;
 constexpr uint32_t FramebufferEventCapacity = 64;
+constexpr uint64_t FramebufferAcquireRawKeys = 1;
+constexpr uint64_t FramebufferAcquireKeepScreen = 2;
 static_assert(sizeof(FramebufferEvent) == 8 && offsetof(FramebufferEvent, code) == 0 &&
                   offsetof(FramebufferEvent, kind) == 2 &&
                   offsetof(FramebufferEvent, modifiers) == 3 &&
@@ -279,6 +512,7 @@ constexpr uint64_t DescriptorCloseOnExec = 1U << 0;
 // sockets are UDP, the default protocol 0, or ICMP. ICMP datagram sockets send echo requests and
 // receive the replies, like Linux's unprivileged ping sockets: the kernel sets each request's
 // identifier to the socket's port and computes its checksum.
+constexpr uint64_t SocketFamilyLocal = 1;
 constexpr uint64_t SocketFamilyIpv4 = 2;
 constexpr uint64_t SocketFamilyIpv6 = 10;
 constexpr uint64_t SocketStream = 1;
@@ -297,10 +531,21 @@ constexpr uint64_t SocketProtocolIcmpv6 = 58;
 // TCP connection's, or a UDP socket's from an ICMP message, which reading it clears; 0 for none.
 constexpr uint64_t SocketOptionReceiveTimeout = 1;
 constexpr uint64_t SocketOptionError = 2;
+// Local sockets only, read only: the ID of the process that made the peer (the one that called
+// SocketPair or Connect for a server-side connection, the listener's Listen for a client).
+constexpr uint64_t SocketOptionPeerProcess = 3;
+// Local sockets only, read only: a PeerCredentials, copied from the process that made the peer when
+// it called Connect, Listen or SocketPair (docs/design/security.md 5.7).
+constexpr uint64_t SocketOptionPeerCredentials = 4;
 // SendTo flag, Linux's MSG_NOSIGNAL: a broken connection fails without raising SIGPIPE.
 constexpr uint64_t SocketMessageNoSignal = 0x4000;
 // SendTo and ReceiveFrom flag, Linux's MSG_DONTWAIT: this call is non-blocking.
 constexpr uint64_t SocketMessageDontWait = 0x40;
+// ReceiveMessage result_flags (Linux's MSG_CTRUNC): descriptors came with the bytes that the
+// array had no room for, or that the table could not take; they were closed.
+constexpr uint32_t SocketMessageControlTruncated = 8;
+// ReceiveMessage flag (Linux's MSG_CMSG_CLOEXEC): the installed descriptors are close-on-exec.
+constexpr uint64_t SocketMessageCloseOnExec = 0x40000000;
 // Listen keeps at most this many connections waiting for Accept; a larger backlog is cut down.
 constexpr uint64_t MaximumListenBacklog = 16;
 // ShutdownSocket's how: stop receiving, stop sending (TCP sends FIN), or both.
@@ -338,12 +583,15 @@ static_assert(sizeof(InputEvent) == 24 && offsetof(InputEvent, microseconds) == 
 constexpr uint16_t InputEventSync = 0;
 constexpr uint16_t InputEventKey = 1;
 constexpr uint16_t InputEventRelative = 2;
+constexpr uint16_t InputEventAbsolute = 3;
 constexpr uint16_t InputSyncReport = 0;
 constexpr uint16_t InputSyncDropped = 3;
 constexpr uint16_t InputRelativeX = 0;
 constexpr uint16_t InputRelativeY = 1;
 constexpr uint16_t InputRelativeHorizontalWheel = 6;
 constexpr uint16_t InputRelativeWheel = 8;
+constexpr uint16_t InputAbsoluteX = 0;
+constexpr uint16_t InputAbsoluteY = 1;
 constexpr uint16_t InputButtonLeft = 0x110;
 
 constexpr int16_t PollReadable = 0x1;
@@ -392,6 +640,51 @@ struct NetworkSettings
     SocketAddress name_servers[MaximumNameServers];
 };
 
+// Local (AF_UNIX) stream sockets, whose names are abstract: name[0] must be 0, and the name is
+// the first `length` bytes, 1 to MaximumLocalNameLength, embedded zero bytes included. Bind,
+// Connect, Accept and SocketName take the family first and then the rest of the address by family;
+// a local socket's address is this struct, and the others' a SocketAddress. SocketName and Accept
+// store length 0 for a socket that has no name. A name that does not start with 0 (a file path),
+// an empty one or one over the maximum is SyscallErrorInvalidArgument.
+constexpr uint32_t MaximumLocalNameLength = 107;
+constexpr uint32_t LocalSocketBufferSize = 65536;
+constexpr uint32_t MaximumPassedDescriptors = 8;
+// Descriptors sent over local sockets and not yet received or dropped, in the whole system.
+constexpr uint32_t MaximumInFlightDescriptors = 4096;
+struct LocalSocketAddress
+{
+    uint16_t family;
+    uint16_t length;
+    char name[108];
+};
+static_assert(sizeof(LocalSocketAddress) == 112 && offsetof(LocalSocketAddress, family) == 0 &&
+                  offsetof(LocalSocketAddress, length) == 2 &&
+                  offsetof(LocalSocketAddress, name) == 4,
+              "the kernel and the C library share LocalSocketAddress");
+static_assert(offsetof(SocketAddress, family) == 0, "both addresses start with the family");
+
+// For SendMessage and ReceiveMessage: one buffer, and for a local socket up to
+// MaximumPassedDescriptors descriptors (an array of int32_t) that travel with the buffer's first
+// byte, as SCM_RIGHTS does. Sending, descriptor_count says how many descriptors the array holds
+// (more than the maximum, or any with length 0, is SyscallErrorInvalidArgument; any on an IP socket
+// too). Receiving, it is the array's capacity (cut to the maximum; 0 or no array means no room) and
+// is set to the number stored, and result_flags to SocketMessageControlTruncated if descriptors
+// were closed unreceived. The kernel copies the header in once and stores only the last two fields.
+struct SocketMessageHeader
+{
+    uint64_t buffer;
+    uint64_t length;
+    uint64_t descriptors;
+    uint32_t descriptor_count;
+    uint32_t result_flags;
+};
+static_assert(sizeof(SocketMessageHeader) == 32 && offsetof(SocketMessageHeader, buffer) == 0 &&
+                  offsetof(SocketMessageHeader, length) == 8 &&
+                  offsetof(SocketMessageHeader, descriptors) == 16 &&
+                  offsetof(SocketMessageHeader, descriptor_count) == 24 &&
+                  offsetof(SocketMessageHeader, result_flags) == 28,
+              "the kernel and the C library share SocketMessageHeader");
+
 // For SendTo and ReceiveFrom; address points to a SocketAddress. SendTo needs one, and ReceiveFrom
 // stores the sender there unless it is 0.
 struct SocketMessage
@@ -429,6 +722,23 @@ struct DirectoryEntry
 static_assert(sizeof(DirectoryEntry) == 280 && offsetof(DirectoryEntry, size) == 8 &&
                   offsetof(DirectoryEntry, type) == 16 && offsetof(DirectoryEntry, name) == 24,
               "the kernel and the C library share DirectoryEntry's layout");
+
+// What one ReadDirectoryEntries call gives at most; a larger capacity counts as this.
+constexpr uint64_t MaximumDirectoryBatch = 64;
+
+// ReadDirectoryEntries' request.
+struct DirectoryRead
+{
+    // 0 at the start and opaque afterwards; advanced past the entries the call returns, and left
+    // alone by a call that fails.
+    uint64_t cursor;
+    // The address of capacity DirectoryEntry; a capacity of 0 is an invalid argument.
+    uint64_t entries;
+    uint64_t capacity;
+};
+
+static_assert(sizeof(DirectoryRead) == 24 && offsetof(DirectoryRead, cursor) == 0,
+              "the kernel and the C library share DirectoryRead's layout");
 
 enum class FileType : uint32_t
 {
@@ -570,6 +880,17 @@ constexpr uint64_t SyscallErrorFileTooLarge = UINT64_MAX - 51;
 // More disk files open in the system than the kernel tracks (as ENFILE); a process at its own
 // descriptor limit gets SyscallErrorTooManyOpenFiles.
 constexpr uint64_t SyscallErrorTooManyFilesInSystem = UINT64_MAX - 52;
+// MemoryMap with MemoryMapShared on a descriptor that is not a memory object (ENODEV).
+constexpr uint64_t SyscallErrorNotMappable = UINT64_MAX - 53;
+// SendMessage with descriptors while MaximumInFlightDescriptors are already queued in the system
+// (as Linux's ETOOMANYREFS).
+constexpr uint64_t SyscallErrorTooManyReferences = UINT64_MAX - 54;
+// Spawn once a shutdown has begun (as Linux's ESHUTDOWN): no process starts again before the
+// machine stops.
+constexpr uint64_t SyscallErrorShuttingDown = UINT64_MAX - 55;
+// A mode or an ownership rule refuses the caller (as Linux's EACCES); SyscallErrorNotPermitted is
+// for a missing right.
+constexpr uint64_t SyscallErrorAccessDenied = UINT64_MAX - 56;
 
 constexpr bool IsSyscallError(uint64_t value)
 {
@@ -656,10 +977,20 @@ constexpr uint32_t TerminalFlags = TerminalDefaultFlags | TerminalWakeOnOutput;
 // TerminalControlSetSize also works on any terminal: its argument holds the rows in bits 32-63 and
 // the columns in bits 0-31, each at most MaximumTerminalDimension, and a change sends
 // SignalWindowChange to the foreground group.
+// TerminalControlHoldSwitch (argument 1 or 0, the descriptor is ignored) is for a real uid 0 with
+// RightSeat whose controlling terminal is a text console: while it lives and holds it, no console
+// whose terminal has another session than its own can be shown, and taking it shows its console.
+// SyscallErrorBusy for a second holder, SyscallErrorNotPermitted without the right or for a
+// release by another process, SyscallErrorNotTerminal without a console.
+// TerminalControlFlush (argument 0) drops the input a terminal has not given out yet, with the
+// access a read has: SyscallErrorInputOutput for a caller outside the session or a stale
+// descriptor, SIGTTIN for a background group, SyscallErrorNotTerminal for other descriptors.
 constexpr uint32_t MaximumPseudoTerminals = 16;
 constexpr uint64_t TerminalControlNumber = 0;
 constexpr uint64_t TerminalControlLock = 1;
 constexpr uint64_t TerminalControlSetSize = 2;
+constexpr uint64_t TerminalControlHoldSwitch = 3;
+constexpr uint64_t TerminalControlFlush = 4;
 constexpr uint32_t MaximumTerminalDimension = 0xFFFF;
 
 // Exit statuses the kernel reports for programs it terminated: after a CPU exception, or because

@@ -1,0 +1,723 @@
+import os
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from create_test_disk import FAT16_START, ROOT_START
+
+from smoke.cases.compositor import BORDER, TITLE_BAR
+from smoke.cases.screen import PixelAt
+from smoke.cases.shell_ui import STARTED_SHELL, STATUS, ShellUi
+from smoke.cases.wm import SUPER_KEY
+from smoke.disk_checks import Debugfs, E2fsck, FindE2fsprogs, PartitionBytes
+from smoke.terminal import SHELL_PROMPT
+
+TYPED = "smoke test"
+# The apps run as the person of a real session, not as root.
+USER = "feather"
+HOME = "/home/feather"
+NOTES_FILE = f"{HOME}/notes.txt"
+CALC_LOG = f"{HOME}/calc.log"
+FILES_LOG = f"{HOME}/files.log"
+FILES_SEED = f"{HOME}/hello.txt"
+WINDOW_PROBE = (600, 540)
+LIGHT_MINIMUM = 160
+SETTLE_SECONDS = 8
+SETTINGS_FILE = f"cat {HOME}/.config/desktop.conf"
+KEPT = "keep"
+TRASHED = "gone"
+
+# Calculator keys by pointer: the window's content is 250 x 340 under a
+# border and a title bar; the display is about 40 px under the 12 px margin and
+# the five rows of keys share what is left, each key centred in its row.
+CALC_SIZE = (250, 340)
+CALC_MARGIN = 12
+CALC_DISPLAY = 40
+CALC_COLUMNS = 4
+CALC_ROWS = 5
+CLICKED_ROWS = {"7": (1, 0), "8": (1, 1), "*": (1, 3), "=": (4, 3)}
+KEYS_RESULT = "144"
+CLICKS_RESULT = "56"
+
+PARTS = ("terminal", "files", "settings", "notes", "together")
+TOGETHER_FLOOD_SECONDS = 10
+WINDOW_INSET = 20
+
+TERM_LOGS = (f"{HOME}/term.log", f"{HOME}/term2.log")
+TERM_COLUMNS = 80
+TERM_ROWS = 24
+TERM_PADDING = 8
+TERM_SCROLLBAR = 12
+TERM_PROMPT = len("/tmp> ")
+TERM_FLOOD_STEPS = 14
+TERM_FLOOD_SECONDS = 80
+KEY_NAMES = {" ": "spc", "/": "slash", ".": "dot", "-": "minus"}
+
+
+class Apps(ShellUi):
+    """M44's apps under `desktop --user feather`, so the shell's and the
+    apps' output goes to /dev/null: only the compositor's and `desktop`'s
+    lines reach the serial log. APPS_PART=together has Terminal, Files and
+    Settings at once (M44 G1, T49)."""
+
+    def __init__(self, args):
+        super().__init__(args)
+        self.apps_part = os.environ.get("APPS_PART", "") or "terminal"
+        if self.apps_part not in PARTS:
+            raise RuntimeError(
+                f"APPS_PART={self.apps_part} is not terminal, files, "
+                "settings, notes or together"
+            )
+
+    @property
+    def passed(self):
+        return f"APPS_PART={self.apps_part}: " + super().passed
+
+    def Command(self, run):
+        started = {
+            "notes": "notes,calculator",
+            "files": "files",
+            "settings": "settings",
+            "terminal": "terminal,terminal2",
+            "together": "terminal,files,settings",
+        }[self.apps_part]
+        hook = " --test-keys" if self.apps_part == "together" else ""
+        return (
+            f"desktop --user {USER} --log --apps /tmp/apps "
+            f"--start {started} "
+            f'--shell "deskshell --log {STATUS} --apps /tmp/apps{hook}" '
+            '--compositor "--log --dev"\n'
+        )
+
+    def Main(self):
+        yield from self.PartMain()
+        if self.failure is None:
+            yield from self.LogOutAndSync()
+
+    def LogOutAndSync(self):
+        # Check reads the disk after QEMU is killed, and the writeback task
+        # runs only every 5 s: what the last steps wrote may still be cached.
+        self.stage = "logging out for the sync"
+        mark = len(self.out)
+        self.Type(b"\x03")
+        while SHELL_PROMPT.search(self.out, mark) is None:
+            yield
+        self.stage = "the sync before the disk is read"
+        mark = len(self.out)
+        self.Type(b"sync\n")
+        while SHELL_PROMPT.search(self.out, mark) is None:
+            yield
+
+    def PartMain(self):
+        if self.apps_part == "together":
+            yield from self.TogetherMain()
+            return
+        if self.apps_part == "terminal":
+            yield from self.TerminalMain()
+            return
+        if self.apps_part == "settings":
+            yield from self.SettingsMain()
+            return
+        if self.apps_part == "files":
+            yield from self.FilesMain()
+            return
+        if self.apps_part != "notes":
+            yield from super().Main()
+            return
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        for line in (
+            "mkdir /tmp/apps",
+            f"write {NOTES_FILE} seed",
+            f"chown {USER} {NOTES_FILE}",
+            "echo name=Notes > /tmp/apps/notes.app",
+            f"echo command=/system/notes {NOTES_FILE} >> /tmp/apps/notes.app",
+            "echo name=Calculator > /tmp/apps/calculator.app",
+            f"echo command=/system/calculator --log {CALC_LOG}"
+            " >> /tmp/apps/calculator.app",
+        ):
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Until(
+            mark,
+            "the Notes and Calculator windows",
+            lambda scene: (
+                self.Frame(scene, "Notes") is not None
+                and self.Frame(scene, "Calculator") is not None
+            ),
+        )
+        time.sleep(2)
+        yield from self.Switch("Calculator")
+        for key in ("1", "2", ("shift", "8"), "1", "2", "ret"):
+            self.Tap(*(key if isinstance(key, tuple) else (key,)))
+            time.sleep(0.3)
+        time.sleep(1)
+        yield from self.Switch("Notes")
+        self.Chord(("ctrl", True))
+        self.Tap("a")
+        self.Chord(("ctrl", False))
+        for letter in TYPED:
+            self.Tap("spc" if letter == " " else letter)
+            time.sleep(0.3)
+        time.sleep(1)
+        yield from self.Switch("Calculator")
+        scene = self.SceneOf(0)
+        frame = self.Frame(scene, "Calculator")
+        border = (frame["w"] - CALC_SIZE[0]) // 2
+        left = frame["x"] + border + CALC_MARGIN
+        top = frame["y"] + frame["h"] - CALC_SIZE[1] - border
+        keys_top = top + CALC_MARGIN + CALC_DISPLAY + CALC_MARGIN
+        key_width = (CALC_SIZE[0] - 2 * CALC_MARGIN) / CALC_COLUMNS
+        row_height = (CALC_SIZE[1] - CALC_MARGIN - keys_top + top) / CALC_ROWS
+        for key in "7*8=":
+            row, column = CLICKED_ROWS[key]
+            self.Click(
+                (
+                    int(left + (column + 0.5) * key_width),
+                    int(keys_top + (row + 0.5) * row_height),
+                )
+            )
+            time.sleep(0.5)
+        time.sleep(1)
+        yield from self.Switch("Notes")
+        self.SuperKey("w")
+        self.stage = "the window kept open for the question about the changes"
+        until = time.monotonic() + 4
+        while time.monotonic() < until:
+            yield
+        scene = self.SceneOf(0)
+        if scene is None or self.Frame(scene, "Notes") is None:
+            self.failure = "Close with changes closed the window unasked"
+            return
+        self.Tap("esc")
+        time.sleep(1)
+        self.SuperKey("s")
+        time.sleep(3)
+        mark = len(self.out)
+        self.SuperKey("w")
+        yield from self.Until(
+            mark,
+            "the window closed after the save",
+            lambda scene: self.Frame(scene, "Notes") is None,
+        )
+
+    def NewFolder(self, name):
+        self.SuperShiftKey("n")
+        time.sleep(1.5)
+        self.Tap("f2")
+        time.sleep(1.5)
+        for letter in name:
+            self.Tap(letter)
+            time.sleep(0.3)
+        self.Tap("ret")
+        time.sleep(1.5)
+
+    def TypeLine(self, text, enter=True):
+        for letter in text:
+            self.Tap(KEY_NAMES.get(letter, letter))
+            time.sleep(0.3)
+        if enter:
+            self.Tap("ret")
+
+    def Wait(self, seconds, what):
+        self.stage = what
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            yield
+
+    def TerminalMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        lines = ["mkdir /tmp/apps"]
+        lines.append("write /tmp/f0 " + "flood-line-" + "x" * 50)
+        for step in range(TERM_FLOOD_STEPS):
+            lines.append(f"cat /tmp/f{step} >> /tmp/f{step + 1}")
+            lines.append(f"cat /tmp/f{step} >> /tmp/f{step + 1}")
+        for name, log in zip(("terminal", "terminal2"), TERM_LOGS):
+            lines += [
+                f"echo name={name} > /tmp/apps/{name}.app",
+                f"echo command=/system/terminal --log {log}"
+                f" >> /tmp/apps/{name}.app",
+            ]
+        for line in lines:
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Until(
+            mark,
+            "two Terminal windows",
+            lambda scene: (
+                sum(frame["title"] == "Terminal" for frame in scene.frames)
+                == 2
+            ),
+        )
+        yield from self.Wait(4, "after the window opened")
+        self.TypeLine("echo marker1")
+        yield from self.Wait(3, "after echo")
+        self.TypeLine("vi /tmp/vi.txt")
+        yield from self.Wait(4, "vi started")
+        self.TypeLine("i", enter=False)
+        self.TypeLine("viok", enter=False)
+        self.Tap("esc")
+        time.sleep(1)
+        self.Tap("shift", "semicolon")
+        self.TypeLine("wq")
+        yield from self.Wait(4, "vi ended")
+        self.TypeLine("cat /tmp/vi.txt")
+        yield from self.Wait(3, "after cat of the vi file")
+        self.TypeLine("top")
+        yield from self.Wait(6, "top started")
+        self.TypeLine("q", enter=False)
+        yield from self.Wait(3, "top ended")
+        self.TypeLine(f"cat /tmp/f{TERM_FLOOD_STEPS}")
+        self.TypeLine("echo floodkey")
+        yield from self.Wait(TERM_FLOOD_SECONDS // 2, "the cat of 1 MiB (1)")
+        yield from self.Wait(TERM_FLOOD_SECONDS // 2, "the cat of 1 MiB (2)")
+        self.TypeLine("cd /tmp")
+        yield from self.Wait(3, "after cd")
+        self.TypeLine("zzcopyword", enter=False)
+        yield from self.Wait(3, "after the word was typed")
+        scene = self.SceneOf(0)
+        frame = scene.frames[-1]
+        content_width = frame["w"] - 2 * BORDER
+        cell_width = (
+            content_width - 2 * TERM_PADDING - TERM_SCROLLBAR
+        ) / TERM_COLUMNS
+        content_height = frame["h"] - 2 * BORDER - TITLE_BAR
+        cell_height = (content_height - 2 * TERM_PADDING) / TERM_ROWS
+        left = frame["x"] + BORDER + TERM_PADDING
+        top = frame["y"] + BORDER + TITLE_BAR + TERM_PADDING
+        self.DoubleClick(
+            (
+                int(left + (TERM_PROMPT + 4.5) * cell_width),
+                int(top + (TERM_ROWS - 0.5) * cell_height),
+            )
+        )
+        time.sleep(1)
+        self.SuperKey("c")
+        time.sleep(1)
+        self.SuperKey("tab")
+        yield from self.Wait(3, "after the copy")
+        self.SuperKey("v")
+        yield from self.Wait(5, "after the paste")
+        mark = len(self.out)
+        self.SuperKey("w")
+        yield from self.Wait(3, "closing the first window")
+        self.SuperKey("w")
+        yield from self.Until(
+            mark,
+            "both Terminal windows closed",
+            lambda scene: self.Frame(scene, "Terminal") is None,
+        )
+
+    def TerminalCheck(self):
+        debugfs = FindE2fsprogs("debugfs")
+        e2fsck = FindE2fsprogs("e2fsck")
+        if debugfs is None or e2fsck is None:
+            return "debugfs not found; install e2fsprogs"
+        with tempfile.TemporaryDirectory() as work:
+            volume = Path(work) / "root.img"
+            volume.write_bytes(
+                PartitionBytes(self.args.disk, ROOT_START, FAT16_START)
+            )
+            subprocess.run([e2fsck, "-fy", str(volume)], capture_output=True)
+            logs = [
+                Debugfs(debugfs, str(volume), f"cat {log}").decode(
+                    errors="replace"
+                )
+                for log in TERM_LOGS
+            ]
+            clean = E2fsck(str(volume))
+        if clean is not None:
+            return clean
+        lines = [log.split("\n") for log in logs]
+        driven = [index for index in (0, 1) if "marker1" in lines[index]]
+        if len(driven) != 1:
+            return f"marker1 is not in exactly one log: {logs!r}"
+        first, other = driven[0], 1 - driven[0]
+        for wanted in ("viok", "floodkey"):
+            if wanted not in lines[first]:
+                return (
+                    f"{TERM_LOGS[first]} lacks {wanted}: "
+                    f"{logs[first][-600:]!r}"
+                )
+        if not any(line.startswith("flood-line-") for line in lines[first]):
+            return f"{TERM_LOGS[first]} never showed the flood"
+        if not any("zzcopyword" in line for line in lines[other]):
+            return (
+                f"{TERM_LOGS[other]} never received the pasted word: "
+                f"{logs[other][-600:]!r}"
+            )
+        return None
+
+    def FilesMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        for line in (
+            "mkdir /tmp/apps",
+            f"write {FILES_SEED} seed",
+            f"chown {USER} {FILES_SEED}",
+            "echo name=Files > /tmp/apps/files.app",
+            f"echo command=/system/files --log {FILES_LOG} {HOME}"
+            " >> /tmp/apps/files.app",
+        ):
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Until(
+            mark,
+            "the Files window",
+            lambda scene: self.Frame(scene, "Files") is not None,
+        )
+        time.sleep(2)
+        yield from self.Switch("Files")
+        self.NewFolder(KEPT)
+        self.NewFolder(TRASHED)
+        self.Tap("delete")
+        time.sleep(2)
+        self.SuperKey("r")
+        time.sleep(2)
+        mark = len(self.out)
+        self.SuperKey("w")
+        yield from self.Until(
+            mark,
+            "the Files window closed",
+            lambda scene: self.Frame(scene, "Files") is None,
+        )
+
+    def FilesCheck(self):
+        debugfs = FindE2fsprogs("debugfs")
+        e2fsck = FindE2fsprogs("e2fsck")
+        if debugfs is None or e2fsck is None:
+            return "debugfs not found; install e2fsprogs"
+        with tempfile.TemporaryDirectory() as work:
+            volume = Path(work) / "root.img"
+            volume.write_bytes(
+                PartitionBytes(self.args.disk, ROOT_START, FAT16_START)
+            )
+            subprocess.run([e2fsck, "-fy", str(volume)], capture_output=True)
+            home = Debugfs(debugfs, str(volume), f"ls -p {HOME}").decode()
+            trash = Debugfs(
+                debugfs, str(volume), f"ls -p {HOME}/.trash/files"
+            ).decode()
+            info = Debugfs(
+                debugfs, str(volume), f"cat {HOME}/.trash/info/{TRASHED}.info"
+            ).decode()
+            log = Debugfs(debugfs, str(volume), f"cat {FILES_LOG}").decode()
+            clean = E2fsck(str(volume))
+        if clean is not None:
+            return clean
+        for name in (KEPT, "hello.txt", ".trash"):
+            if f"/{name}/" not in home:
+                return f"{HOME} lacks {name}: {home!r}"
+        if f"/{TRASHED}/" in home:
+            return f"{HOME} still holds {TRASHED}: {home!r}"
+        if f"/{TRASHED}/" not in trash:
+            return f"the trash's files lack {TRASHED}: {trash!r}"
+        if f"path={HOME}/{TRASHED}" not in info:
+            return f"the info file does not name the origin: {info!r}"
+        lines = log.split("\n")
+        for name in ("hello.txt", KEPT, TRASHED):
+            if f"name {name}" not in lines:
+                return f"{FILES_LOG} never listed {name}: {lines!r}"
+        return None
+
+    def SettingsMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        for line in (
+            "mkdir /tmp/apps",
+            "echo name=Settings > /tmp/apps/settings.app",
+            "echo command=/system/settings >> /tmp/apps/settings.app",
+            "echo role=settings >> /tmp/apps/settings.app",
+            "echo flags=single >> /tmp/apps/settings.app",
+        ):
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Until(
+            mark,
+            "the Settings window",
+            lambda scene: self.Frame(scene, "Settings") is not None,
+        )
+        time.sleep(2)
+        yield from self.Switch("Settings")
+        # Tab focuses the first grid, Right selects its first cell and Return
+        # opens it, Appearance; there the second Tab reaches the mode, which
+        # Right moves to Light.
+        for key in ("tab", "right", "ret"):
+            self.Tap(key)
+            time.sleep(0.5)
+        time.sleep(1)
+        for key in ("tab", "tab", "right"):
+            self.Tap(key)
+            time.sleep(0.5)
+        # SettingsCheck reads the file the shell writes from the disk.
+        yield from self.Wait(SETTLE_SECONDS, "the settings file written")
+        failure = self.Dump(
+            lambda pixels: self.WindowIsLight(pixels, WINDOW_PROBE)
+        )
+        if failure is not None:
+            self.failure = f"Settings, mode Light: {failure}"
+            return
+        mark = len(self.out)
+        self.SuperKey("w")
+        yield from self.Until(
+            mark,
+            "the Settings window closed",
+            lambda scene: self.Frame(scene, "Settings") is None,
+        )
+        mark = len(self.out)
+        self.SuperKey("comma")
+        yield from self.Until(
+            mark,
+            "Super+, opened Settings again",
+            lambda scene: self.Frame(scene, "Settings") is not None,
+        )
+        time.sleep(SETTLE_SECONDS)
+
+    def TogetherMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        for line in (
+            "mkdir /tmp/apps",
+            "echo name=Terminal > /tmp/apps/terminal.app",
+            f"echo command=/system/terminal --log {TERM_LOGS[0]}"
+            " >> /tmp/apps/terminal.app",
+            "echo name=Files > /tmp/apps/files.app",
+            f"echo command=/system/files {HOME} >> /tmp/apps/files.app",
+            "echo name=Settings > /tmp/apps/settings.app",
+            "echo command=/system/settings >> /tmp/apps/settings.app",
+            "echo role=settings >> /tmp/apps/settings.app",
+            "echo flags=single >> /tmp/apps/settings.app",
+        ):
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Until(
+            mark,
+            "the Terminal, Files and Settings windows",
+            lambda scene: (
+                {frame["title"] for frame in scene.frames}
+                >= {"Terminal", "Files", "Settings"}
+            ),
+        )
+        yield from self.Wait(4, "after the windows opened")
+        yield from self.Raise("Terminal")
+        self.TypeLine("echo marker1")
+        yield from self.Wait(3, "after echo")
+        self.TypeLine("cat /dev/random")
+        yield from self.Wait(
+            TOGETHER_FLOOD_SECONDS, "the cat of /dev/random running"
+        )
+        # The random bytes may have set the window's title, so the Terminal
+        # is the window that is neither of the others.
+        mark = len(self.out)
+        self.SuperKey("w")
+        yield from self.Wait(3, "the question about the running program")
+        if len(self.SceneOf(0).frames) != 3:
+            self.failure = "Close ended a Terminal running cat unasked"
+            return
+        self.Tap("ret")
+        yield from self.Until(
+            mark,
+            "the flooded Terminal closed",
+            lambda scene: (
+                {frame["title"] for frame in scene.frames}
+                == {"Files", "Settings"}
+            ),
+        )
+        yield from self.Raise("Settings")
+        for key in ("tab", "right", "ret"):
+            self.Tap(key)
+            time.sleep(0.5)
+        time.sleep(1)
+        for key in ("tab", "tab"):
+            self.Tap(key)
+            time.sleep(0.5)
+        shell = int(STARTED_SHELL.findall(self.out)[-1])
+        mark = len(self.out)
+        self.SuperKey("f11")
+        yield from self.Told(
+            mark,
+            f"desktop: process {shell} ended with",
+            "the shell killed under Settings ended",
+        )
+        # Asked while there is no shell, or one that is not attached yet:
+        # Settings asks again until the new one answers.
+        self.Tap("right")
+        # TogetherCheck reads from the disk that the new shell saved the mode.
+        yield from self.Told(
+            mark, "desktop: started shell", "the shell started again"
+        )
+        yield from self.Wait(SETTLE_SECONDS, "the new shell saving the mode")
+        scene = self.SceneOf(0)
+        frame = self.Frame(scene, "Settings")
+        if frame is None:
+            self.failure = "Settings did not outlive the shell"
+            return
+        probe = (
+            frame["x"] + frame["w"] - WINDOW_INSET,
+            frame["y"] + frame["h"] - WINDOW_INSET,
+        )
+        time.sleep(2)
+        failure = self.Dump(lambda pixels: self.WindowIsLight(pixels, probe))
+        if failure is not None:
+            self.failure = f"Settings after the shell's end: {failure}"
+            return
+        yield from self.Raise("Files")
+        self.NewFolder(KEPT)
+        for title in ("Files", "Settings"):
+            yield from self.Raise(title)
+            mark = len(self.out)
+            self.SuperKey("w")
+            yield from self.Until(
+                mark,
+                f"the {title} window closed",
+                lambda scene, title=title: self.Frame(scene, title) is None,
+            )
+
+    def Raise(self, title):
+        """Super+Tab as many times as `title`'s window is deep in the stack,
+        which is the order of use."""
+        scene = self.SceneOf(0)
+        if not self.Focused(scene, title):
+            titles = [frame["title"] for frame in scene.frames]
+            if title in titles:
+                depth = len(titles) - 1 - titles.index(title)
+            else:
+                depth = len(titles) - 1
+            mark = len(self.out)
+            self.Chord((SUPER_KEY, True))
+            for _ in range(depth):
+                time.sleep(0.5)
+                self.Tap("tab")
+            time.sleep(0.5)
+            self.Chord((SUPER_KEY, False))
+            yield from self.Until(
+                mark,
+                f"{title} with the focus",
+                lambda s: self.Focused(s, title),
+            )
+        time.sleep(1)
+
+    def TogetherCheck(self):
+        debugfs = FindE2fsprogs("debugfs")
+        e2fsck = FindE2fsprogs("e2fsck")
+        if debugfs is None or e2fsck is None:
+            return "debugfs not found; install e2fsprogs"
+        with tempfile.TemporaryDirectory() as work:
+            volume = Path(work) / "root.img"
+            volume.write_bytes(
+                PartitionBytes(self.args.disk, ROOT_START, FAT16_START)
+            )
+            subprocess.run([e2fsck, "-fy", str(volume)], capture_output=True)
+            home = Debugfs(debugfs, str(volume), f"ls -p {HOME}").decode()
+            conf = Debugfs(debugfs, str(volume), SETTINGS_FILE).decode()
+            log = Debugfs(debugfs, str(volume), f"cat {TERM_LOGS[0]}").decode(
+                errors="replace"
+            )
+            clean = E2fsck(str(volume))
+        if clean is not None:
+            return clean
+        if "marker1" not in log.split("\n"):
+            return f"{TERM_LOGS[0]} lacks marker1: {log[-600:]!r}"
+        if "theme.mode=light" not in conf.split("\n"):
+            return f"{SETTINGS_FILE} does not hold theme.mode=light: {conf!r}"
+        if f"/{KEPT}/" not in home:
+            return f"{HOME} lacks {KEPT}: {home!r}"
+        return None
+
+    def Switch(self, title):
+        """Gives `title`'s window the keyboard with Super+Tab: the windows
+        cover each other, so no click can be counted on."""
+        scene = self.SceneOf(0)
+        if scene is None or not self.Focused(scene, title):
+            mark = len(self.out)
+            self.SuperKey("tab")
+            yield from self.Until(
+                mark,
+                f"{title} with the focus",
+                lambda s: self.Focused(s, title),
+            )
+        time.sleep(1)
+
+    def WindowIsLight(self, pixels, probe):
+        """The window's background, inside it and clear of the rows, is light
+        once the mode is Light (it is dark in Dusk)."""
+        color = PixelAt(pixels, probe[0], probe[1], self.width)
+        channels = (color >> 16, (color >> 8) & 255, color & 255)
+        if sum(channels) // 3 < LIGHT_MINIMUM:
+            return f"the window's pixel is {color:06X}, not light"
+        return None
+
+    def SettingsCheck(self):
+        debugfs = FindE2fsprogs("debugfs")
+        e2fsck = FindE2fsprogs("e2fsck")
+        if debugfs is None or e2fsck is None:
+            return "debugfs not found; install e2fsprogs"
+        with tempfile.TemporaryDirectory() as work:
+            volume = Path(work) / "root.img"
+            volume.write_bytes(
+                PartitionBytes(self.args.disk, ROOT_START, FAT16_START)
+            )
+            subprocess.run([e2fsck, "-fy", str(volume)], capture_output=True)
+            conf = Debugfs(debugfs, str(volume), SETTINGS_FILE).decode()
+        if "theme.mode=light" not in conf.split("\n"):
+            return f"{SETTINGS_FILE} does not hold theme.mode=light: {conf!r}"
+        return None
+
+    def Check(self, result):
+        problem = super().Check(result)
+        if problem is None and self.apps_part == "together":
+            return self.TogetherCheck()
+        if problem is None and self.apps_part == "terminal":
+            return self.TerminalCheck()
+        if problem is None and self.apps_part == "settings":
+            return self.SettingsCheck()
+        if problem is None and self.apps_part == "files":
+            return self.FilesCheck()
+        if problem is not None or self.apps_part != "notes":
+            return problem
+        debugfs = FindE2fsprogs("debugfs")
+        e2fsck = FindE2fsprogs("e2fsck")
+        if debugfs is None or e2fsck is None:
+            return "debugfs not found; install e2fsprogs"
+        with tempfile.TemporaryDirectory() as work:
+            volume = Path(work) / "root.img"
+            volume.write_bytes(
+                PartitionBytes(self.args.disk, ROOT_START, FAT16_START)
+            )
+            subprocess.run([e2fsck, "-fy", str(volume)], capture_output=True)
+            found = Debugfs(debugfs, str(volume), f"cat {NOTES_FILE}")
+            shown = Debugfs(debugfs, str(volume), f"cat {CALC_LOG}")
+        expected = TYPED
+        if found != expected.encode():
+            return f"{NOTES_FILE} holds {found!r}, not {expected!r}"
+        shown = shown.decode(errors="replace").split("\n")
+        for result in (KEYS_RESULT, CLICKS_RESULT):
+            if result not in shown:
+                return f"{CALC_LOG} never showed {result}: {shown!r}"
+        return None

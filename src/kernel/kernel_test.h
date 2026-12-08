@@ -20,6 +20,21 @@ void StartNvmeTests();
 // Waits for the first AHCI disk and runs the same checks as the NVMe test on it.
 void StartAhciTests();
 void StartStoragePolicyTests();
+// The boot task shows the splash states of docs/design/M38.md 1.10 one by one, each as a
+// KERN/SPLASH: holding line on serial, and goes on at the next byte the host sends.
+void RunSplashHolds();
+// Holds the finished picture at the keys hold of docs/design/M38.md 1.10, with the keyboard up, and
+// goes on at the next serial byte.
+void RunSplashKeysHold();
+// The splash does not hand the screen to a program that waits for it until the serial byte 0x15
+// arrives (docs/design/M38.md 1.10, T12); other bytes go on to the terminal.
+void ArmSplashHandoverGate();
+// The boot task spins, interrupts on, until the splash has ended or 12 s have passed.
+void RunSplashStallSpin();
+// Prints how long Smp::PanicSpinLimit spins take, then panics.
+void RunPanicEarly();
+// The serial byte 0x10 panics from the timer tick; any other goes on to the terminal.
+void ArmLatePanic();
 // Reports the shown console and each console's foreground program on serial when they change.
 void StartConsoleReports();
 

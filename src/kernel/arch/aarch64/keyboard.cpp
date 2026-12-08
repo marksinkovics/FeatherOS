@@ -240,4 +240,6 @@ bool Initialize(const void* platform_data, uint64_t hhdm_offset)
     return AArch64::InitializeKeyboard(platform_data, hhdm_offset);
 }
 
+void Poll() {}
+
 } // namespace FeatherOS::Arch::Keyboard

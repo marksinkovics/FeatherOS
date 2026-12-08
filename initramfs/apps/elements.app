@@ -1,0 +1,12 @@
+name=UI Elements
+short=Elements
+description=Component gallery for this design
+icon=shapes
+color=#a86a3c
+category=Accessories
+command=/system/elements
+keywords=controls widgets
+flags=single
+role=
+rights=all
+view=

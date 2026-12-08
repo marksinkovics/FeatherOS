@@ -27,7 +27,7 @@ from smoke.disk_checks import (
     PartitionBytes,
     RunDebugfsWrite,
 )
-from smoke.script import Lines
+from smoke.script import Lines, TypeWhen
 
 # The partitions of the test disk that root= can name instead of the default
 # root: the partition's range and its type. vda3 and vda6 boot as they are,
@@ -48,9 +48,9 @@ GOOD_SERVICE = (
     b"# root-service-marker\nonce grep root-service-marker /etc/init.d/good\n"
 )
 SERVICE_MARKER = "# root-service-marker"
-# Every built-in console is disabled, so init must start a shell on tty1.
+# Every built-in console is disabled, so init must start a login on tty1.
 DISABLED_CONSOLES = b"/dev/tty1\n/dev/tty2\n/dev/tty3\n/dev/tty4\n"
-NO_CONSOLE = "init: no console service; starting a shell on /dev/tty1"
+NO_CONSOLE = "init: no console service; starting a login on /dev/tty1"
 SERVICE_SKIPPED = "init: /etc/init.d/broken: does not parse; skipped"
 WRITTEN = b"written on the root\n"
 WORKING_DIRECTORY = re.compile(r"^/\r?$", re.MULTILINE)
@@ -136,6 +136,14 @@ class NamedRoot(Case):
         RunDebugfsWrite(debugfs, str(volume), str(commands))
 
     def Script(self, session):
+        if self.name == EMPTY_ROOT:
+            # The default accounts' feather has no password, and a user
+            # cannot write to the root directory.
+            return [
+                TypeWhen("login: ", b"feather\n"),
+                TypeWhen("Password: ", b"\n", fresh=True),
+                *Lines(b"pwd\ncd /tmp\npwd\ncd\npwd\nenv\nshutdown\n"),
+            ]
         return Lines(
             b"pwd\ncd /tmp\npwd\ncd\npwd\nenv\n"
             b"write /rootwrite.txt written on the root\n"
@@ -206,9 +214,10 @@ class NamedRoot(Case):
             checked = E2fsck(str(volume))
             if checked is not None:
                 return checked
-            found = Debugfs(debugfs, str(volume), "cat /rootwrite.txt")
-            if found != WRITTEN:
-                return "debugfs read a different /rootwrite.txt"
+            if self.name != EMPTY_ROOT:
+                found = Debugfs(debugfs, str(volume), "cat /rootwrite.txt")
+                if found != WRITTEN:
+                    return "debugfs read a different /rootwrite.txt"
             listed = Debugfs(debugfs, str(volume), "ls -p /").decode()
             names = {
                 line.split("/")[5] for line in listed.splitlines() if line
@@ -262,7 +271,12 @@ class NamedRoot(Case):
                 if self.name == EMPTY_ROOT
                 else ""
             )
-            + "written from the shell, closed by shutdown, and clean under "
+            + (
+                "reached through a login as the default user, "
+                if self.name == EMPTY_ROOT
+                else "written from the shell, "
+            )
+            + "closed by shutdown, and clean under "
             "e2fsck and debugfs"
         )
 

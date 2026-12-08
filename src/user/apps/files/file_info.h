@@ -1,0 +1,56 @@
+#ifndef FEATHEROS_USER_APPS_FILES_FILE_INFO_H
+#define FEATHEROS_USER_APPS_FILES_FILE_INFO_H
+
+#include "user/desktop/trash/trash.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include <string>
+#include <vector>
+
+namespace FeatherOS::FilesApp
+{
+
+// What `lstat` says of a name: the link itself, never its target.
+struct FileInfo
+{
+    Desktop::Trash::NodeKind kind = Desktop::Trash::NodeKind::File;
+    uint64_t node = 0;
+    uint64_t volume = 0;
+    uint64_t size = 0;
+    int64_t changed = 0;
+    uint32_t mode = 0;
+    uint32_t owner = 0;
+    uint32_t group = 0;
+};
+
+// The model's view of the file system, one call each, so that a test can fail every one.
+class DirectorySource
+{
+public:
+    virtual ~DirectorySource() = default;
+
+    virtual Desktop::Trash::Error Open(const std::string& path, int64_t* handle) = 0;
+    // Appends at most max names, never "." or ".."; none appended is the end.
+    virtual Desktop::Trash::Error ReadNames(int64_t handle, size_t max,
+                                            std::vector<std::string>* names) = 0;
+    virtual void Close(int64_t handle) = 0;
+    virtual Desktop::Trash::Error Lstat(const std::string& path, FileInfo* info) = 0;
+    // The path with every link on the way followed, the last one too (realpath): a folder is
+    // checked, listed and changed only by this name, so a link cannot lead into a place that is
+    // refused.
+    virtual Desktop::Trash::Error Resolve(const std::string& path, std::string* real) = 0;
+};
+
+// What the operations need: the trash library's calls and the identity of a name.
+class OperationFiles : public Desktop::Trash::Files
+{
+public:
+    virtual Desktop::Trash::Error Lstat(const std::string& path, FileInfo* info) = 0;
+    virtual Desktop::Trash::Error Resolve(const std::string& path, std::string* real) = 0;
+};
+
+} // namespace FeatherOS::FilesApp
+
+#endif

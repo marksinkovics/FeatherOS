@@ -77,11 +77,13 @@ bool Visit(const Pci::Function& function, void* context)
     }
     if (function.subclass == NvmSubclass && function.prog_if == NvmeInterface)
     {
+        BootStep("Boot: NVMe controller");
         Nvme::Probe(*static_cast<Pci::ConfigSpace*>(context), function);
         return true;
     }
     if (function.subclass == SataSubclass && function.prog_if == AhciInterface)
     {
+        BootStep("Boot: AHCI controller");
         Ahci::Probe(*static_cast<Pci::ConfigSpace*>(context), function);
         return true;
     }

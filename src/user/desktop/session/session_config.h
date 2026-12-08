@@ -1,0 +1,22 @@
+#ifndef FEATHEROS_USER_DESKTOP_SESSION_SESSION_CONFIG_H
+#define FEATHEROS_USER_DESKTOP_SESSION_SESSION_CONFIG_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include <string_view>
+
+namespace FeatherOS::Desktop::Session
+{
+
+constexpr size_t MaxSessionConfigBytes = 1024;
+
+// The interface scale of /etc/session in thousandths: 2000 for "scale=200", else 1000.
+int32_t SessionScale(std::string_view text);
+
+// 1000 for a file that is missing, no regular file, not uid 0's or too long.
+int32_t ReadSessionScale(const char* path);
+
+} // namespace FeatherOS::Desktop::Session
+
+#endif

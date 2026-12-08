@@ -33,15 +33,49 @@ _usage() {
     printf 'KERNEL_ROOT also takes sdaN (AHCI) and nvme0n1pN (NVMe), a disk the run must attach with DISK_BUS=nvme|nvme4k|ahci\n'
     printf '(smoke tests: the test disk on an NVMe namespace, one of 4096-byte blocks holding its own root, or an AHCI disk;\n'
     printf 'virtio, the default, is virtio-blk); ROOT_DISK_TEST=ON boots with them and checks the root the kernel chose.\n'
-    printf 'USB_STICK_TEST=ON X86_UEFI=ON boots the make_usb_stick.sh image from a USB drive and saves dmesg to its log partition.\n'
+    printf 'USB_STICK_TEST=ON X86_UEFI=ON boots the make_usb_stick.sh image from a USB drive and saves dmesg and a hwreport to its log partition;\nUSB_STICK_PART=text (the text console entry, the default) or desktop (the desktop entry, then hwreport --save from a login on tty2).\n'
     printf 'NODISK_TEST=ON boots with no virtio-blk device and checks the RAM root.\n'
+    printf 'KERNEL_RECOVERY=ON puts the word recovery on the kernel command line (a uid 0 shell on tty1 and no services);\n'
+    printf 'RECOVERY_TEST=ON boots with it and checks that.\n'
     printf 'KERNEL_USB=off|poll puts usb=off or usb=poll on the kernel command line (no USB, or controller events by timer).\n'
     printf 'KERNEL_USBHID=report puts usbhid=report on it (boot keyboards and mice through their report descriptors);\n'
-    printf 'KERNEL_PS2=off puts ps2=off on it (no PS/2 or virtio keyboard).\n'
+    printf 'KERNEL_PS2=off puts ps2=off on it (no PS/2 or virtio keyboard); KERNEL_PS2=relative keeps a PS/2 touchpad a relative mouse.\n'
+    printf 'KERNEL_APIC=x2apic puts apic=x2apic on it (x86-64: the local APIC in x2APIC mode; QEMU needs QEMU_CPU=qemu64,+x2apic or max).\n'
+    printf 'EXPECT_APIC=x2apic|ignored (tests only) is the log line a run with KERNEL_APIC=x2apic must show: the mode entered, or the request ignored on a CPU without x2APIC.\n'
+    printf 'KERNEL_CALIBRATE=cpuid|hpet|pmtimer|pit puts calibrate= on it (x86-64: the one source that calibrates the timers; an absent source falls back to the usual order with a log line).\n'
+    printf 'EXPECT_CALIBRATE=hpet|pmtimer|pit|unavailable|agree|noarat (tests only) are the log lines a run must show before a TIMER run ends: the source that served the LAPIC timer (the LAPIC tick needs ARAT; QEMU_CPU=qemu64,+arat), that the one asked for was absent, or that without ARAT the PIT ticks.\n'
     printf 'KERNEL_STORAGE=ro|rw puts storage=ro or storage=rw on it (NVMe and AHCI disks read-only, or writable on real hardware too).\n'
+    printf 'SCREEN=WxH sets the ISO'"'"'s Limine resolution (default 1024x768; each side 320 to 16384); the console and /dev/fb0 take the size the firmware grants.\n'
+    printf 'SCREEN_SIZE_TEST=ON boots at 1920x1080 on both architectures unless SCREEN is set.\n'
+    printf 'SCREEN_GRANTED=WxH (tests only) is the size the guest is expected to have when SCREEN is refused.\n'
+    printf 'COMPOSITOR_TEST=ON runs the compositor with a USB tablet and compares the screen with guirender desktop (needs ./build.sh unit-test first); COMPOSITOR_SCALE=2000 starts it with --scale 2000 and renders guirender with the same scale.\n'
+    printf 'WM_TEST=ON runs the compositor'"'"'s window management (decorated windows, the window menu, Force Quit) and compares the screen with guirender desktop; WM_PART=frames (decorated windows and the window menu), forcequit (Force Quit of a hung client) or resize (the handles and the size requests) or zones (the snap zones, their preview, the Super arrows and the window menu rows) or motion (every transition held at 60 ms and at 200 ms, ended by Ctrl+Alt+End) or spaces (workspaces: the digit keys, the window menu Move to rows and the switch held at 60 ms) or switcher (Super+Tab: minimized windows brought back, the keys, a click, Escape, Hidden, a window that ends, a window that draws all the time) or overview (Super+O: the grid of three and of four windows, the fade held, hover, Tab, a drag to a workspace, Add, the x and clicks, Escape, Hidden, the switcher and a digit) or layers (a stand-in for the shell with a bar and a dock: their zones, boxes and the grace after its end) or shell (a stand-in for the shell that asks for what it must not get, and Force Quit of an app that answers and of one that hangs), or robust (50 clients killed mid-resize, the hostile modes under a drag, the switcher, the overview and held transitions, Alt+F2 in each; not part of the default run), the first ten when unset (needs ./build.sh unit-test first).\n'
+    printf 'COMPOSITOR_STATS_TEST=ON drags a window 200 steps with compositor --stats, checks the picture and prints the timing lines; COMPOSITOR_STATS_ACTIVITY=drag|resize|transition|switcher|overview picks what the stretch holds (resize: 200 steps of a handle, transition: workspace switches, switcher and overview: 200 pointer steps over eight windows); BUILD_TYPE and SCREEN choose the build (needs ./build.sh unit-test first).\n'
+    printf 'COMPOSITOR_HOSTILE_TEST=ON runs the compositor against misbehaving clients (wintest --crash, --flood, ...) and checks its picture and resources (needs ./build.sh unit-test first).\n'
+    printf 'SPLASH_TEST=ON boots the splash with the kernel hook SPLASH_PART names (frames, the default: the boot holds each of\n'
+    printf 'its pictures for a screendump, then ends in the console) and compares the screen with guirender boot (needs ./build.sh unit-test first).\n'
+    printf 'The other parts: keys (Esc and the console switches), panic (inside the splash), stall, damaged, and the verbose boots\n'
+    printf 'panic_early, panic_late, panic_tty2, panic_fb, panic_modes and panic_two, which panic before the console starts or on a byte from serial.\n'
+    printf 'handover, handover_free, handover_early, handover_switch and handover_blank reboot once and run fbtest --handover on tty1 as a program taking the screen from the splash.\n'
+    printf 'SPLASH=ON|OFF puts boot=splash on the kernel command line (and quiet: yes in Limine'"'"'s config when LIMINE_TIMEOUT is 0): the boot\n'
+    printf 'animation plays until the text console or a program takes the screen. The default is ON for iso, run, debug and all, OFF\n'
+    printf 'where a test runs (test, smoke, test-all, benchmark, or any *_TEST toggle on), so no test'"'"'s command line changes.\n'
+    printf 'SCALE=100|200 is the desktop'"'"'s interface scale (default 100), staged as /etc/session in the initramfs and on the test disk.\n'
+    printf 'SESSION=desktop|text puts session=desktop on the kernel command line, so init reads /system/init.desktop.conf (the desktop on tty1,\n'
+    printf 'login on tty2 to tty4). The default is desktop for iso, run, debug and all, text where a test runs (as SPLASH); text writes nothing.\n'
+    printf 'SECURITY_TEST=ON runs sectest, whose checks start as user 1000 with SpawnWith (refused operations, narrowing rights, descriptor limits, process IDs).\n'
+    printf 'LOGIN_TEST=ON boots the ext4 root of the test disk with login on tty1 (init.d/login on the disk): wrong passwords refused, the right one gives a user shell, exit gives a new prompt.\n'
+    printf 'LOGIN_FALLBACK_TEST=ON leaves /system/init.conf out of the initramfs: init must start /system/login on tty1 and no uid 0 shell.\n'
+    printf 'MIGRATION_TEST=ON boots twice on a root from before owners and modes were enforced: init lists what it would change and applies it after a key.\n'
+    printf 'ELEMENTS_TEST=ON runs elements under the compositor and compares its window with guirender elements (needs ./build.sh unit-test first).\n'
+    printf 'APPS_TEST=ON runs the apps of M44 under desktop; APPS_PART=terminal (default), files, settings, notes or together (Terminal, Files and Settings at once).\n'
+    printf 'SHELL_UI_TEST=ON runs desktop with the shell process (deskshell) and checks its bar, its log lines and a restart; SHELL_UI_PART=bar (default) or dock adds the dock stand-in.\n'
+    printf 'POLISH_TEST=ON runs desktop with the shell and checks its notices; POLISH_PART=states (default): the almost-full disk and an app that quit; scale (with SCALE=200 SCREEN=1920x1080): the desktop, the gallery, a Terminal and the login screen against guirender.\n'
+    printf 'SESSION_TEST=ON boots the session=desktop image headless with a password on the account (the disk'"'"'s feather) and checks the login and lock screens against guirender session (build it with ./build.sh unit-test first); SESSION_PART=lock (a wrong and a right password, Super+L, keys and a click that must not reach the window under the lock, the greeter, the compositor and desktop killed while locked; the default) or session (no password and the desktop shell: log out, a hung window, log in again, restart, shut down).\n'
     printf 'LIMINE_TIMEOUT=N makes the ISO'"'"'s Limine wait N seconds at its menu (default 0, which hides it).\n'
     printf 'Actions: build, iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
-    printf '         benchmark, debug, all, clean, fullclean\n'
+    printf '         benchmark, debug, desktop, all, clean, fullclean, command-line (prints what iso, or with\n'
+    printf '         command-line-smoke what smoke, would put on the kernel command line and in limine.conf)\n'
 }
 
 _require_arch() {
@@ -91,6 +125,19 @@ _kernel_iso() {
     printf '%s/featheros.iso\n' "$(_out_dir)"
 }
 
+_disk_image() {
+    printf '%s/virtio-disk.img\n' "$(_out_dir)"
+}
+
+# Control and Alt together count as Super on a Mac host (docs/design/M39.md), where Command is taken.
+_desktop_compositor_arguments() {
+    local arguments=--dev
+    if [ "$(uname -s)" = Darwin ]; then
+        arguments="$arguments --ctrl-alt-super"
+    fi
+    printf '%s\n' "$arguments"
+}
+
 _is_on() {
     [[ "${1:-OFF}" == ON || "${1:-OFF}" == 1 ]]
 }
@@ -106,6 +153,39 @@ _kernel_test_mode() {
             modes+=("$(printf '%s' "$toggle" | tr '[:upper:]_' '[:lower:]-')")
         fi
     done
+    if _is_on "${SPLASH_TEST:-OFF}"; then
+        case "${SPLASH_PART:-frames}" in
+            frames)
+                modes+=(splash)
+                ;;
+            keys)
+                modes+=(splash_keys)
+                ;;
+            panic)
+                modes+=(splash_panic)
+                ;;
+            stall)
+                modes+=(splash_stall)
+                ;;
+            damaged)
+                modes+=(splash_damaged)
+                ;;
+            handover | handover_early | handover_switch | handover_blank)
+                modes+=(splash_handover)
+                ;;
+            handover_free) ;;
+            panic_early)
+                modes+=(panic_early)
+                ;;
+            panic_late | panic_tty2 | panic_fb | panic_modes | panic_two)
+                modes+=(panic_late)
+                ;;
+            *)
+                _err "SPLASH_PART must be frames, keys, panic, stall, damaged, handover, handover_free, handover_early, handover_switch, handover_blank, panic_early, panic_late, panic_tty2, panic_fb, panic_modes or panic_two, not '${SPLASH_PART}'."
+                return 1
+                ;;
+        esac
+    fi
     if ((${#modes[@]} > 1)); then
         _err "Choose one kernel test toggle, not ${modes[*]}."
         return 1
@@ -115,10 +195,130 @@ _kernel_test_mode() {
     fi
 }
 
+# SCREEN=WxH, each number 320 to 16384, as Limine's resolution and the kernel's screen=. The
+# default is 1024x768, or 1920x1080 with SCREEN_SIZE_TEST; AArch64 reaches sizes its ramfb
+# firmware does not list through the kernel's own ramfb mode set.
+_screen_size() {
+    local default=1024x768
+    if _is_on "${SCREEN_SIZE_TEST:-OFF}"; then
+        default=1920x1080
+    fi
+    local screen="${SCREEN:-$default}"
+    local width height
+    if [[ ! "$screen" =~ ^([0-9]+)x([0-9]+)$ ]]; then
+        _err "SCREEN must be WIDTHxHEIGHT, not '$screen'."
+        return 1
+    fi
+    width=$((10#${BASH_REMATCH[1]}))
+    height=$((10#${BASH_REMATCH[2]}))
+    if ((width < 320 || width > 16384 || height < 320 || height > 16384)); then
+        _err "SCREEN $screen is out of range: each side must be 320 to 16384."
+        return 1
+    fi
+    printf '%dx%d\n' "$width" "$height"
+}
+
+# Whether this run asks for a test: one of the test actions, a *_TEST toggle that is on, or
+# POWER_TEST, which takes shutdown, reboot or race instead of ON.
+_test_run() {
+    local action name
+    for action in "${ACTIONS[@]}"; do
+        case "$action" in
+            test | smoke | command-line-smoke | test-all | benchmark)
+                return 0
+                ;;
+        esac
+    done
+    if [ -n "${POWER_TEST:-}" ] && [ "$POWER_TEST" != OFF ]; then
+        return 0
+    fi
+    while IFS= read -r name; do
+        if [[ "$name" == *_TEST ]] && _is_on "${!name}"; then
+            return 0
+        fi
+    done < <(compgen -e)
+    return 1
+}
+
+# SPLASH=ON|OFF, else on for an interactive run and for SPLASH_TEST, off for any other test (see
+# _usage).
+_splash_wanted() {
+    if _is_on "${SPLASH_TEST:-OFF}"; then
+        # The panic parts that need no splash boot verbose, as the screen a panic shows does not depend on one.
+        case "${SPLASH_PART:-frames}" in
+            panic_early | panic_late | panic_tty2 | panic_fb | panic_modes | panic_two)
+                return 1
+                ;;
+        esac
+    fi
+    case "${SPLASH:-}" in
+        "")
+            if _is_on "${SPLASH_TEST:-OFF}"; then
+                return 0
+            fi
+            # The session's lock part checks the handover from the splash.
+            if _is_on "${SESSION_TEST:-OFF}" && [ "${SESSION_PART:-lock}" = lock ]; then
+                return 0
+            fi
+            ! _test_run
+            ;;
+        ON | 1)
+            return 0
+            ;;
+        OFF | 0)
+            if _is_on "${SPLASH_TEST:-OFF}"; then
+                _err "SPLASH_TEST=ON needs the splash, not SPLASH=$SPLASH."
+                exit 1
+            fi
+            return 1
+            ;;
+        *)
+            _err "SPLASH must be ON or OFF, not '$SPLASH'."
+            exit 1
+            ;;
+    esac
+}
+
+# SCALE=100|200: the desktop's interface scale, staged as /etc/session.
+_interface_scale() {
+    case "${SCALE:-100}" in
+        100 | 200)
+            printf '%s' "${SCALE:-100}"
+            ;;
+        *)
+            _err "SCALE must be 100 or 200, not '$SCALE'."
+            exit 1
+            ;;
+    esac
+}
+
+# SESSION=desktop|text; the default is as SPLASH's.
+_session_wanted() {
+    if _is_on "${SESSION_TEST:-OFF}"; then
+        return 0
+    fi
+    case "${SESSION:-}" in
+        "")
+            ! _test_run
+            ;;
+        text)
+            return 1
+            ;;
+        desktop)
+            return 0
+            ;;
+        *)
+            _err "SESSION must be desktop or text, not '$SESSION'."
+            exit 1
+            ;;
+    esac
+}
+
 _kernel_command_line() {
     local test_mode="$1"
+    local screen="$2"
     local root="${KERNEL_ROOT:-}"
-    local -a words=()
+    local -a words=("screen=$screen")
     if [ -z "$root" ] && _is_on "${ROOT_TEST:-OFF}"; then
         root=vda3
     fi
@@ -127,6 +327,9 @@ _kernel_command_line() {
     fi
     if [ -n "${KERNEL_USB:-}" ]; then
         words+=("usb=$KERNEL_USB")
+    fi
+    if _is_on "${KERNEL_RECOVERY:-OFF}" || _is_on "${RECOVERY_TEST:-OFF}"; then
+        words+=(recovery)
     fi
     local usbhid="${KERNEL_USBHID:-}"
     if [ -z "$usbhid" ] && _is_on "${USB_FALLBACK_TEST:-OFF}"; then
@@ -141,10 +344,41 @@ _kernel_command_line() {
     if [ -n "${KERNEL_STORAGE:-}" ]; then
         words+=("storage=$KERNEL_STORAGE")
     fi
+    if [ -n "${KERNEL_APIC:-}" ]; then
+        words+=("apic=$KERNEL_APIC")
+    fi
+    if [ -n "${KERNEL_CALIBRATE:-}" ]; then
+        words+=("calibrate=$KERNEL_CALIBRATE")
+    fi
     if [ -n "$test_mode" ]; then
         words+=("test=$test_mode")
     fi
+    if _splash_wanted; then
+        words+=("boot=splash")
+    fi
+    if _session_wanted; then
+        words+=("session=desktop")
+    fi
     printf '%s' "${words[*]}"
+}
+
+# Limine's quiet: yes, which hides its loading lines, goes with the splash and no menu.
+_limine_quiet() {
+    _splash_wanted && [ "$1" = 0 ]
+}
+
+# What iso writes into limine.conf for the kernel's command line and quiet, as two lines, for
+# tools/check_command_lines.py: the matrix runs its cases as smoke, which makes them tests.
+command_line() {
+    local test_mode screen
+    test_mode=$(_kernel_test_mode) || exit 1
+    screen=$(_screen_size) || exit 1
+    printf 'cmdline: %s\n' "$(_kernel_command_line "$test_mode" "$screen")"
+    if _limine_quiet "${LIMINE_TIMEOUT:-0}"; then
+        printf 'quiet: yes\n'
+    else
+        printf 'quiet: no\n'
+    fi
 }
 
 _aarch64_firmware() {
@@ -320,10 +554,16 @@ _image_inputs() {
     rm -rf "$root_dir" "$build_dir/system" "$disk_programs_dir"
     mkdir -p "$system_dir" "$disk_programs_dir/bin" "$disk_programs_dir/sbin"
     cp "$SCRIPT_DIR/initramfs/hello.txt" "$SCRIPT_DIR/initramfs/init.conf" \
+        "$SCRIPT_DIR/initramfs/init.desktop.conf" \
         "$SCRIPT_DIR/initramfs/sample.json" "$SCRIPT_DIR/initramfs/http-request.txt" \
         "$SCRIPT_DIR/initramfs/http-response.txt" "$system_dir/"
+    # LOGIN_FALLBACK_TEST: init must find no /system/init.conf and start its own fallback.
+    if _is_on "${LOGIN_FALLBACK_TEST:-OFF}"; then
+        rm "$system_dir/init.conf"
+    fi
     cp -R "$SCRIPT_DIR/initramfs/etc" "$root_dir/"
-    cp -R "$SCRIPT_DIR/initramfs/fonts" "$system_dir/"
+    cp -R "$SCRIPT_DIR/initramfs/fonts" "$SCRIPT_DIR/initramfs/gui" "$SCRIPT_DIR/initramfs/apps" \
+        "$system_dir/"
     # Debug builds keep their debug information and symbols in build/<arch>/programs for gdb; the
     # copies the system runs leave both out, so they stay small (Embedded Swift's mangled names
     # alone take a quarter of a Swift program, and debug information three quarters of a
@@ -337,11 +577,22 @@ _image_inputs() {
     for program in init mount umount eject sync net dhcp; do
         mv "$disk_programs_dir/bin/$program" "$disk_programs_dir/sbin/$program"
     done
+    # The set-user-ID programs (docs/design/security.md 5.9) exist only here, after the strip, so the
+    # bit is on the initramfs's copies alone; a /bin one would come before /system in PATH.
+    for program in sudo su passwd; do
+        if [ ! -f "$system_dir/$program" ]; then
+            _err "$program is not among the programs in $programs_dir."
+            exit 1
+        fi
+        rm -f "$disk_programs_dir/bin/$program"
+        chmod 4755 "$system_dir/$program"
+    done
     python3 "$SCRIPT_DIR/tools/create_bad_elf.py" --arch "$ARCH" "$system_dir/badelf"
     python3 "$SCRIPT_DIR/tools/create_bad_elf.py" --arch "$ARCH" --stack-window "$system_dir/stackelf"
     # macOS tar would otherwise add a "._name" AppleDouble entry for each file's metadata.
     export COPYFILE_DISABLE=1
     (cd "$root_dir" && tar -cf "$initramfs_path" -- system etc)
+    python3 "$SCRIPT_DIR/tools/check_set_id.py" --archive "$initramfs_path"
     make -B -C "$SCRIPT_DIR/deps/limine" limine
 
     if [ "$ARCH" = "aarch64" ]; then
@@ -418,9 +669,27 @@ iso() {
         exit 1
     fi
     mkdir -p "$out_dir"
-    python3 "$SCRIPT_DIR/tools/create_test_disk.py" "$out_dir/virtio-disk.img" \
+    local -a disk_args=()
+    if _session_wanted && ! _test_run && [ "$(uname -s)" = Darwin ]; then
+        disk_args+=(--mac-super-key)
+    fi
+    if _is_on "${SESSION_TEST:-OFF}"; then
+        disk_args+=(--session-test --session-part "${SESSION_PART:-lock}"
+            --desktop-compositor "$(_desktop_compositor_arguments)")
+    fi
+    local scale
+    scale=$(_interface_scale)
+    disk_args+=(--interface-scale "$scale")
+    if _is_on "${LOGIN_TEST:-OFF}"; then
+        disk_args+=(--login-service --second-root)
+    fi
+    if _is_on "${LOGIN_FALLBACK_TEST:-OFF}"; then
+        disk_args+=(--second-root)
+    fi
+    python3 "$SCRIPT_DIR/tools/create_test_disk.py" "$(_disk_image)" \
         "$SCRIPT_DIR/initramfs/block.txt" --programs "$build_dir/disk-programs" \
-        --layout "${DISK_LAYOUT:-mbr}"
+        --layout "${DISK_LAYOUT:-mbr}" "${disk_args[@]}"
+    python3 "$SCRIPT_DIR/tools/check_set_id.py" --image "$(_disk_image)"
 
     local iso_root="$out_dir/iso_root"
     local iso_path
@@ -434,15 +703,45 @@ iso() {
             exit 1
             ;;
     esac
-    sed "s/^timeout: .*/timeout: $limine_timeout/" "$SCRIPT_DIR/configs/$ARCH/limine.conf" \
-        >"$iso_root/limine.conf"
+    local screen
+    screen=$(_screen_size) || exit 1
+    # quiet hides Limine's "Loading executable/module" lines, which a splash would sit under; the
+    # firmware's own logo and text stay. With a menu (a timeout) the lines are the owner's to see.
+    : >"$iso_root/limine.conf"
+    if _limine_quiet "$limine_timeout"; then
+        printf 'quiet: yes\n' >>"$iso_root/limine.conf"
+    fi
+    sed -e "s/^timeout: .*/timeout: $limine_timeout/" \
+        -e "s/^\([[:space:]]*\(interface_\)\{0,1\}resolution:\) .*/\1 $screen/" \
+        "$SCRIPT_DIR/configs/$ARCH/limine.conf" >>"$iso_root/limine.conf"
     local command_line
-    command_line=$(_kernel_command_line "$test_mode")
+    command_line=$(_kernel_command_line "$test_mode" "$screen")
     if [ -n "$command_line" ]; then
         printf '\n    cmdline: %s\n' "$command_line" >>"$iso_root/limine.conf"
     fi
-    cp "$build_dir/kernel.elf" "$build_dir/initramfs.tar" "$SCRIPT_DIR/deps/limine/limine-uefi-cd.bin" \
-        "$iso_root/"
+    cp "$build_dir/kernel.elf" "$SCRIPT_DIR/deps/limine/limine-uefi-cd.bin" "$iso_root/"
+    # LOGIN_FALLBACK_TEST: init must find no /system/init.conf; SCALE adds /etc/session. The shared
+    # archive stays as built.
+    local scale
+    scale=$(_interface_scale)
+    if _is_on "${LOGIN_FALLBACK_TEST:-OFF}" || [ "$scale" != 100 ]; then
+        local repack_dir="$out_dir/initramfs-repack"
+        rm -rf "$repack_dir"
+        mkdir -p "$repack_dir"
+        tar -xpf "$build_dir/initramfs.tar" -C "$repack_dir"
+        if _is_on "${LOGIN_FALLBACK_TEST:-OFF}"; then
+            rm "$repack_dir/system/init.conf"
+        fi
+        if [ "$scale" != 100 ]; then
+            printf 'scale=%s\n' "$scale" >"$repack_dir/etc/session"
+        fi
+        export COPYFILE_DISABLE=1
+        (cd "$repack_dir" && tar -cf "$iso_root/initramfs.tar" -- system etc)
+        python3 "$SCRIPT_DIR/tools/check_set_id.py" --archive "$iso_root/initramfs.tar"
+        rm -rf "$repack_dir"
+    else
+        cp "$build_dir/initramfs.tar" "$iso_root/"
+    fi
 
     if [ "$ARCH" = "aarch64" ]; then
         _require_tools mdel
@@ -507,10 +806,13 @@ run() {
         if [[ "${QEMU_ZOOM:-ON}" != OFF && "${QEMU_ZOOM:-ON}" != 0 ]]; then
             run_args+=(--zoom)
         fi
+        if _session_wanted; then
+            run_args+=(--usb-input)
+        fi
         python3 "$SCRIPT_DIR/tools/qemu_run.py" \
             --arch aarch64 \
             --firmware "$firmware" \
-            --disk "$out_dir/virtio-disk.img" \
+            --disk "$(_disk_image)" \
             --log-file "$out_dir/serial.log" \
             "${run_args[@]}" "$iso_path"
     elif [ "$ARCH" = "x86_64" ]; then
@@ -525,9 +827,12 @@ run() {
         if [[ "${QEMU_ZOOM:-ON}" != OFF && "${QEMU_ZOOM:-ON}" != 0 ]]; then
             run_args+=(--zoom)
         fi
+        if _session_wanted; then
+            run_args+=(--usb-input)
+        fi
         python3 "$SCRIPT_DIR/tools/qemu_run.py" \
             --arch x86_64 \
-            --disk "$out_dir/virtio-disk.img" \
+            --disk "$(_disk_image)" \
             --log-file "$out_dir/serial.log" \
             "${run_args[@]}" "$iso_path"
     else
@@ -543,8 +848,8 @@ smoke_test() {
     local iso_path build_dir out_dir
     build_dir=$(_build_dir)
     out_dir=$(_out_dir)
-    local -a smoke_args=(--arch "$ARCH" --build-dir "$build_dir" --disk "$out_dir/virtio-disk.img"
-        --session-output "$out_dir/smoke-output.txt")
+    local -a smoke_args=(--arch "$ARCH" --build-dir "$build_dir" --disk "$(_disk_image)"
+    --session-output "$out_dir/smoke-output.txt")
     if [[ "${PANIC_TEST:-OFF}" == ON || "${PANIC_TEST:-OFF}" == 1 ]]; then
         smoke_args+=(--expect-panic)
     fi
@@ -556,6 +861,9 @@ smoke_test() {
     fi
     if [[ "${MEMORY_TEST:-OFF}" == ON || "${MEMORY_TEST:-OFF}" == 1 ]]; then
         smoke_args+=(--expect-memory)
+    fi
+    if _is_on "${IPC_TEST:-OFF}"; then
+        smoke_args+=(--expect-ipc)
     fi
     if [[ "${TIMER_TEST:-OFF}" == ON || "${TIMER_TEST:-OFF}" == 1 ]]; then
         smoke_args+=(--expect-timer)
@@ -587,8 +895,50 @@ smoke_test() {
     if _is_on "${DUNGEON_TEST:-OFF}"; then
         smoke_args+=(--expect-dungeon)
     fi
+    if _is_on "${SCREEN_SIZE_TEST:-OFF}"; then
+        smoke_args+=(--expect-screen-size)
+    fi
     if _is_on "${FONTS_TEST:-OFF}"; then
         smoke_args+=(--expect-fonts)
+    fi
+    if _is_on "${PIXELS_TEST:-OFF}"; then
+        smoke_args+=(--expect-pixels)
+    fi
+    if _is_on "${SPLASH_TEST:-OFF}"; then
+        smoke_args+=(--expect-splash "${SPLASH_PART:-frames}")
+    fi
+    if _is_on "${COMPOSITOR_TEST:-OFF}"; then
+        smoke_args+=(--expect-compositor)
+    fi
+    if _is_on "${COMPOSITOR_STATS_TEST:-OFF}"; then
+        smoke_args+=(--expect-compositor-stats)
+    fi
+    if _is_on "${COMPOSITOR_HOSTILE_TEST:-OFF}"; then
+        smoke_args+=(--expect-compositor-hostile)
+    fi
+    if _is_on "${WM_TEST:-OFF}"; then
+        smoke_args+=(--expect-wm)
+    fi
+    if _is_on "${ELEMENTS_TEST:-OFF}"; then
+        smoke_args+=(--expect-elements)
+    fi
+    if _is_on "${MIGRATION_TEST:-OFF}"; then
+        smoke_args+=(--expect-migration)
+    fi
+    if _is_on "${SECURITY_TEST:-OFF}"; then
+        smoke_args+=(--expect-security)
+    fi
+    if _is_on "${SHELL_UI_TEST:-OFF}"; then
+        smoke_args+=(--expect-shell-ui)
+    fi
+    if _is_on "${POLISH_TEST:-OFF}"; then
+        smoke_args+=(--expect-polish)
+    fi
+    if _is_on "${SESSION_TEST:-OFF}"; then
+        smoke_args+=(--expect-session)
+    fi
+    if _is_on "${APPS_TEST:-OFF}"; then
+        smoke_args+=(--expect-apps)
     fi
     if _is_on "${PCI_TEST:-OFF}"; then
         smoke_args+=(--expect-pci)
@@ -604,6 +954,9 @@ smoke_test() {
     fi
     if _is_on "${USB_HUB_TEST:-OFF}"; then
         smoke_args+=(--expect-usb-hub)
+    fi
+    if _is_on "${USB_TABLET_TEST:-OFF}"; then
+        smoke_args+=(--expect-usb-tablet)
     fi
     if _is_on "${USB_STORAGE_TEST:-OFF}"; then
         smoke_args+=(--expect-usb-storage)
@@ -632,8 +985,28 @@ smoke_test() {
     if _is_on "${NODISK_TEST:-OFF}"; then
         smoke_args+=(--expect-nodisk)
     fi
+    if _is_on "${RECOVERY_TEST:-OFF}"; then
+        smoke_args+=(--expect-recovery)
+    fi
+    if _is_on "${LOGIN_TEST:-OFF}"; then
+        smoke_args+=(--expect-login)
+    fi
+    if _is_on "${LOGIN_FALLBACK_TEST:-OFF}"; then
+        smoke_args+=(--expect-login-fallback)
+    fi
+    if [[ -n "${SCREEN_GRANTED:-}" ]]; then
+        smoke_args+=(--screen "$SCREEN_GRANTED" --screen-requested "$(_screen_size)")
+    else
+        smoke_args+=(--screen "$(_screen_size)")
+    fi
     if [[ -n "${QEMU_CPU:-}" ]]; then
         smoke_args+=(--cpu "$QEMU_CPU")
+    fi
+    if [[ -n "${EXPECT_APIC:-}" ]]; then
+        smoke_args+=(--expect-apic "$EXPECT_APIC")
+    fi
+    if [[ -n "${EXPECT_CALIBRATE:-}" ]]; then
+        smoke_args+=(--expect-calibrate "$EXPECT_CALIBRATE")
     fi
     if [[ -n "${POWER_TEST:-}" ]]; then
         smoke_args+=(--expect-power "$POWER_TEST")
@@ -815,6 +1188,10 @@ if ((${#ACTIONS[@]} == 0)); then
     exit 1
 fi
 
+_screen_size >/dev/null || exit 1
+_splash_wanted || true
+_session_wanted || true
+
 for action in "${ACTIONS[@]}"; do
     case "$action" in
         clean)
@@ -842,6 +1219,9 @@ for action in "${ACTIONS[@]}"; do
         smoke)
             iso
             smoke_test
+            ;;
+        command-line | command-line-smoke)
+            command_line
             ;;
         test-all)
             _require_tools python3

@@ -12,6 +12,7 @@ namespace
 {
 
 using FeatherOS::Filesystem::Driver;
+using FeatherOS::VFS::MountFlags;
 using FeatherOS::VFS::MountResult;
 using FeatherOS::VFS::MountTable;
 using FeatherOS::VFS::TypeRegistry;
@@ -335,4 +336,137 @@ TEST_CASE("the type registry holds five built-ins and thirty-two volumes and no 
     REQUIRE_FALSE(types.Register("ext4", "extra", &drivers[TypeRegistry::Capacity]));
     types.Unregister(&drivers[3]);
     REQUIRE(types.Register("ext4", "extra", &drivers[TypeRegistry::Capacity]));
+}
+
+namespace
+{
+
+// Claims what it is told to, whatever it was asked for.
+class ClaimingDriver final : public Driver
+{
+public:
+    ClaimingDriver() : Driver({}) {}
+
+    uint64_t ReadDirectoryFrom(const char* /*path*/, uint64_t* cursor,
+                               FeatherOS::Filesystem::DirectoryEntry* /*entries*/,
+                               uint32_t /*capacity*/, uint32_t* count) override
+    {
+        *cursor = next;
+        *count = claimed;
+        return 0;
+    }
+
+    uint64_t next = 1;
+    uint32_t claimed = 0;
+};
+
+} // namespace
+
+TEST_CASE("a driver's batch length and cursor are checked before use", "[directory-cursor]")
+{
+    using FeatherOS::Filesystem::ReadDirectoryChecked;
+    ClaimingDriver driver;
+    FeatherOS::Filesystem::DirectoryEntry entries[4] = {};
+    uint64_t cursor = 7;
+    uint32_t count = 99;
+    driver.claimed = 4;
+    REQUIRE(ReadDirectoryChecked(driver, "", &cursor, entries, 4, &count) == 0);
+    REQUIRE(count == 4);
+    REQUIRE(cursor == 1);
+    for (const uint32_t claimed : {5U, 1000000U, UINT32_MAX})
+    {
+        driver.claimed = claimed;
+        cursor = 7;
+        REQUIRE(ReadDirectoryChecked(driver, "", &cursor, entries, 4, &count) ==
+                FeatherOS::User::SyscallErrorInputOutput);
+        REQUIRE(count == 0);
+        REQUIRE(cursor == 7);
+    }
+    driver.claimed = 1;
+    driver.next = FeatherOS::Filesystem::DirectoryCursorLimit;
+    REQUIRE(ReadDirectoryChecked(driver, "", &cursor, entries, 4, &count) ==
+            FeatherOS::User::SyscallErrorInputOutput);
+    REQUIRE(cursor == 7);
+}
+
+TEST_CASE("a walk of mount points by device keeps its place when one goes", "[directory-cursor]")
+{
+    FakeDriver root;
+    FakeDriver one;
+    FakeDriver two;
+    FakeDriver three;
+    MountTable table;
+    REQUIRE(table.Add("/", &root));
+    REQUIRE(table.Add("/one", &one));
+    REQUIRE(table.Add("/two", &two));
+    REQUIRE(table.Add("/three", &three));
+    FeatherOS::Filesystem::DirectoryEntry entry{};
+    Driver* driver = nullptr;
+    uint64_t device = 0;
+    REQUIRE(table.AcquireChildFrom("/", 0, &entry, &driver, &device));
+    REQUIRE(std::string(entry.name) == "one");
+    table.Release(driver);
+    REQUIRE(table.Remove("/one"));
+    REQUIRE(table.AcquireChildFrom("/", device + 1, &entry, &driver, &device));
+    REQUIRE(std::string(entry.name) == "two");
+    table.Release(driver);
+    REQUIRE(table.AcquireChildFrom("/", device + 1, &entry, &driver, &device));
+    REQUIRE(std::string(entry.name) == "three");
+    table.Release(driver);
+    REQUIRE_FALSE(table.AcquireChildFrom("/", device + 1, &entry, &driver, &device));
+}
+
+TEST_CASE("the mount table keeps a noexec flag per mount, off when a mount is added")
+{
+    FakeDriver root;
+    FakeDriver usb;
+    MountTable table;
+    REQUIRE(table.Add("/", &root));
+    REQUIRE(table.Add("/media/usb", &usb));
+    REQUIRE_FALSE(table.NoExecute("/media/usb/prog"));
+
+    REQUIRE_FALSE(table.SetNoExecute("/media", true));
+    REQUIRE(table.SetNoExecute("/media/usb", true));
+    REQUIRE(table.NoExecute("/media/usb"));
+    REQUIRE(table.NoExecute("/media/usb/dir/prog"));
+    REQUIRE_FALSE(table.NoExecute("/media/usbx/prog"));
+    REQUIRE_FALSE(table.NoExecute("/bin/prog"));
+    REQUIRE_FALSE(table.NoExecute("prog"));
+
+    REQUIRE(table.Remove("/media/usb"));
+    REQUIRE(table.Add("/media/usb", &usb));
+    REQUIRE_FALSE(table.NoExecute("/media/usb/prog"));
+    REQUIRE(table.SetNoExecute("/media/usb", false));
+}
+
+TEST_CASE("the mount table keeps setuid, owner and noexec per mount from Add, and a remount sets two")
+{
+    FakeDriver root;
+    FakeDriver usb;
+    FakeDriver ext;
+    MountTable table;
+    REQUIRE(table.Add("/", &root));
+    REQUIRE(table.Add("/media/sda1", &usb, {.no_execute = true, .owned = true, .owner = 1000}));
+    REQUIRE(table.Add("/data", &ext, {.setuid = true}));
+
+    REQUIRE_FALSE(table.Setuid("/bin/x"));
+    REQUIRE(table.Setuid("/data/x"));
+    REQUIRE_FALSE(table.NoExecute("/data/x"));
+    REQUIRE(table.NoExecute("/media/sda1/x"));
+    REQUIRE_FALSE(table.Setuid("/media/sda1/x"));
+
+    const MountFlags first = table.FlagsAt(1);
+    REQUIRE(first.no_execute);
+    REQUIRE(first.owned);
+    REQUIRE(first.owner == 1000);
+    REQUIRE_FALSE(first.setuid);
+    REQUIRE_FALSE(table.FlagsAt(0).no_execute);
+    REQUIRE_FALSE(table.FlagsAt(9).owned);
+
+    REQUIRE(table.SetSetuid("/data", false));
+    REQUIRE(table.SetNoExecute("/data", true));
+    REQUIRE_FALSE(table.Setuid("/data/x"));
+    REQUIRE(table.NoExecute("/data/x"));
+    REQUIRE_FALSE(table.SetSetuid("/dat", true));
+    REQUIRE(table.FlagsAt(1).owner == 1000);
 }

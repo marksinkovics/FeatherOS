@@ -274,13 +274,18 @@ Driver* Locate(const char* path, const char** inner)
 
 Driver* AcquireMount(const char* path)
 {
+    const char* inner = nullptr;
+    return AcquireMount(path, &inner);
+}
+
+Driver* AcquireMount(const char* path, const char** inner)
+{
     if (path == nullptr)
     {
         return nullptr;
     }
-    const char* inner = nullptr;
     Sync::SpinLockGuard guard(mount_lock);
-    return AcquireLocked(path, &inner);
+    return AcquireLocked(path, inner);
 }
 
 void ReleaseMount(const Driver* driver)
@@ -454,8 +459,13 @@ bool LoadEtc()
 {
     char name[Initramfs::NameCapacity];
     Initramfs::File archive_file;
-    for (uint32_t index = 0; Initramfs::ReadDirectory("etc", index, name, &archive_file); ++index)
+    for (uint32_t index = 0; Initramfs::ReadDirectory("etc", "", index, name, &archive_file);
+         ++index)
     {
+        if (archive_file.directory)
+        {
+            continue;
+        }
         uint32_t node;
         uint64_t written;
         if ((!Tmpfs::Create(Tmpfs::Root::Etc, name, &node) &&
@@ -486,9 +496,13 @@ bool UseRootEtc()
     bool done = IsDirectory("/etc") || MakeDirectory("/etc");
     char name[Initramfs::NameCapacity];
     Initramfs::File archive_file;
-    for (uint32_t index = 0; done && Initramfs::ReadDirectory("etc", index, name, &archive_file);
-         ++index)
+    for (uint32_t index = 0;
+         done && Initramfs::ReadDirectory("etc", "", index, name, &archive_file); ++index)
     {
+        if (archive_file.directory)
+        {
+            continue;
+        }
         char path[sizeof("/etc/") + Initramfs::NameCapacity];
         CopyText(path, sizeof(path), "/etc/");
         CopyText(path + sizeof("/etc/") - 1, Initramfs::NameCapacity, name);
@@ -512,10 +526,165 @@ bool UseRootEtc()
     return done;
 }
 
+namespace
+{
+
+class AcceptEveryNode final : public Filesystem::ChainCheck
+{
+public:
+    bool Node(const Security::ChainNode&, bool) override
+    {
+        return true;
+    }
+};
+
+enum class AccountFile : uint8_t
+{
+    Absent,
+    Copied,
+    Unreadable,
+};
+
+constexpr const char* RootAccountNames[] = {"passwd", "group", "shadow", "security-version"};
+constexpr size_t RootAccountCount = sizeof(RootAccountNames) / sizeof(RootAccountNames[0]);
+constexpr size_t ShadowIndex = 2;
+constexpr size_t VersionIndex = 3;
+constexpr uint64_t AccountChunk = 512;
+// Not the "1" that init's migration takes for a disk still to do: the copy changes no disk, and
+// the migration would walk a real one that may be at 2.
+constexpr char FallbackVersion[] = "2\n";
+
+bool PutEtcFile(const char* name, const char* text, uint64_t length, uint32_t mode)
+{
+    uint32_t node;
+    uint64_t written = 0;
+    return Tmpfs::Create(Tmpfs::Root::Etc, name, &node, {mode, 0, 0}) &&
+           (length == 0 || Tmpfs::Write(node, 0, text, length, &written)) && written == length;
+}
+
+// Copies etc/<name> of the root's driver into the RAM /etc, a chunk at a time with the volume's
+// lock held for the read only. A file that is not whole in the RAM copy is removed again.
+AccountFile CopyAccountFile(Driver* driver, const char* name, uint32_t mode)
+{
+    char path[sizeof("etc/") + Initramfs::NameCapacity];
+    CopyText(path, sizeof(path), "etc/");
+    CopyText(path + sizeof("etc/") - 1, Initramfs::NameCapacity, name);
+    AcceptEveryNode accept;
+    Filesystem::ChainEnd end;
+    {
+        const Held held(driver);
+        end = driver->StatChain(path, accept);
+    }
+    if (end == Filesystem::ChainEnd::Missing || end == Filesystem::ChainEnd::NotDirectory)
+    {
+        return AccountFile::Absent;
+    }
+    if (end != Filesystem::ChainEnd::Whole)
+    {
+        return AccountFile::Unreadable;
+    }
+    Filesystem::Node node{};
+    uint64_t size = 0;
+    {
+        const Held held(driver);
+        if (!driver->Open(path, &node, &size))
+        {
+            return AccountFile::Unreadable;
+        }
+    }
+    uint32_t copy;
+    bool whole = size <= MaximumAccountFileSize &&
+                 Tmpfs::Create(Tmpfs::Root::Etc, name, &copy, {mode, 0, 0});
+    char buffer[AccountChunk];
+    for (uint64_t offset = 0; whole && offset < size; offset += AccountChunk)
+    {
+        const uint64_t want = size - offset < AccountChunk ? size - offset : AccountChunk;
+        uint64_t got = 0;
+        {
+            const Held held(driver);
+            whole = driver->Read(node, size, offset, buffer, want, &got) && got == want;
+        }
+        uint64_t written = 0;
+        whole = whole && Tmpfs::Write(copy, offset, buffer, want, &written) && written == want;
+    }
+    {
+        const Held held(driver);
+        driver->Close(node);
+    }
+    if (!whole)
+    {
+        Tmpfs::Remove(Tmpfs::Root::Etc, name);
+    }
+    return whole ? AccountFile::Copied : AccountFile::Unreadable;
+}
+
+} // namespace
+
+RootAccounts LoadRootAccounts()
+{
+    Driver* driver;
+    {
+        Sync::SpinLockGuard guard(mount_lock);
+        driver = mounts.Find("/");
+    }
+    if (driver == nullptr || driver == &Filesystem::Drivers::RamRoot())
+    {
+        return RootAccounts::None;
+    }
+    // Nothing the initramfs's etc/ holds may stand in for what the root has or lacks.
+    for (const char* name : RootAccountNames)
+    {
+        Tmpfs::Remove(Tmpfs::Root::Etc, name);
+    }
+    AccountFile found[RootAccountCount];
+    bool any = false;
+    bool unreadable = false;
+    for (size_t index = 0; index < RootAccountCount; ++index)
+    {
+        found[index] =
+            CopyAccountFile(driver, RootAccountNames[index], index == ShadowIndex ? 0600 : 0644);
+        any = any || found[index] != AccountFile::Absent;
+        unreadable = unreadable || found[index] == AccountFile::Unreadable;
+    }
+    if (!any)
+    {
+        return RootAccounts::None;
+    }
+    if (!unreadable)
+    {
+        return RootAccounts::Copied;
+    }
+    // Nothing that could keep init from making the default accounts may fail silently (I22): the
+    // version first, so a failure after it still leaves nobody able to log in. An empty shadow
+    // gives every account no line, which is "*".
+    if (found[VersionIndex] != AccountFile::Copied)
+    {
+        Tmpfs::Remove(Tmpfs::Root::Etc, RootAccountNames[VersionIndex]);
+        if (!PutEtcFile(RootAccountNames[VersionIndex], FallbackVersion,
+                        sizeof(FallbackVersion) - 1, 0644))
+        {
+            return RootAccounts::Failed;
+        }
+    }
+    Tmpfs::Remove(Tmpfs::Root::Etc, RootAccountNames[ShadowIndex]);
+    if (!PutEtcFile(RootAccountNames[ShadowIndex], "", 0, 0600))
+    {
+        return RootAccounts::Failed;
+    }
+    return RootAccounts::Unreadable;
+}
+
 void RegisterVolume(Filesystem::CoreDriver& driver)
 {
     Sync::SpinLockGuard guard(mount_lock);
     RegisterVolumeLocked(driver);
+}
+
+bool RegisterVolume(Filesystem::Driver& driver, const char* type, const char* source)
+{
+    Sync::SpinLockGuard guard(mount_lock);
+    types.Unregister(&driver);
+    return types.Register(type, source, &driver);
 }
 
 bool UnregisterVolumeIfUnmounted(const Filesystem::Driver* driver)
@@ -529,10 +698,23 @@ bool UnregisterVolumeIfUnmounted(const Filesystem::Driver* driver)
     return true;
 }
 
-MountResult Mount(const char* type, const char* source, const char* point,
-                  Filesystem::MountMode mode)
+namespace
 {
-    if (type == nullptr || source == nullptr || point == nullptr)
+
+bool IsExtType(const char* type)
+{
+    return type[0] == 'e' && type[1] == 'x' && type[2] == 't' && type[3] >= '2' && type[3] <= '4' &&
+           type[4] == '\0';
+}
+
+} // namespace
+
+MountResult Mount(const char* type, const char* source, const char* point,
+                  Filesystem::MountMode mode, const MountFlags& flags)
+{
+    if (type == nullptr || source == nullptr || point == nullptr ||
+        (flags.setuid && (flags.owned || !IsExtType(type))) ||
+        (flags.owned && flags.owner == 0xFFFFFFFFU))
     {
         return MountResult::Invalid;
     }
@@ -552,21 +734,34 @@ MountResult Mount(const char* type, const char* source, const char* point,
     // Reopening a disk filesystem waits for the disk, so it runs outside the table's lock, under
     // the volume's; the table is checked again after.
     bool prepared = false;
+    bool squashed = true;
     {
         const Held held(driver);
         prepared = driver->PrepareMount(mode);
+        if (prepared && flags.owned)
+        {
+            squashed = driver->SquashTo(flags.owner);
+        }
     }
-    if (!prepared)
+    if (!prepared || !squashed)
     {
-        return MountResult::Failed;
+        return squashed ? MountResult::Failed : MountResult::Invalid;
     }
-    Sync::SpinLockGuard guard(mount_lock);
-    const MountResult found = FindMountableLocked(type, source, point, &driver);
-    if (found != MountResult::Done)
+    MountResult result = MountResult::Done;
     {
-        return found;
+        Sync::SpinLockGuard guard(mount_lock);
+        result = FindMountableLocked(type, source, point, &driver);
+        if (result == MountResult::Done && !mounts.Add(point, driver, flags))
+        {
+            result = MountResult::Invalid;
+        }
     }
-    return mounts.Add(point, driver) ? MountResult::Done : MountResult::Invalid;
+    if (result != MountResult::Done && flags.owned)
+    {
+        const Held held(driver);
+        driver->Unsquash();
+    }
+    return result;
 }
 
 MountResult Unmount(const char* point)
@@ -584,6 +779,10 @@ MountResult Unmount(const char* point)
     {
         const Held held(driver);
         detached = driver->Detach();
+        if (detached)
+        {
+            driver->Unsquash();
+        }
     }
     {
         Sync::SpinLockGuard guard(mount_lock);
@@ -792,13 +991,15 @@ MountResult EjectDisk(const char* disk, MountInUse in_use)
     return result;
 }
 
-MountResult Remount(const char* point, Filesystem::MountMode mode, OpenFiles open)
+MountResult Remount(const char* point, Filesystem::MountMode mode, OpenFiles open,
+                    const MountFlags* flags)
 {
-    if (point == nullptr)
+    if (point == nullptr || (flags != nullptr && flags->owned))
     {
         return MountResult::Invalid;
     }
     Driver* driver = nullptr;
+    const char* type = "";
     {
         Sync::SpinLockGuard guard(mount_lock);
         driver = mounts.AcquirePoint(point);
@@ -806,12 +1007,18 @@ MountResult Remount(const char* point, Filesystem::MountMode mode, OpenFiles ope
         {
             return mounts.Find(point) != nullptr ? MountResult::Busy : MountResult::NotFound;
         }
+        const char* source = nullptr;
+        if (!types.Describe(driver, &type, &source))
+        {
+            type = "";
+        }
     }
     MountResult result = MountResult::Done;
     const Held held(driver);
     const Filesystem::Properties& properties = driver->Attributes();
     const bool read_only_mode = mode == Filesystem::MountMode::ReadOnly;
-    if (properties.devices)
+    if (properties.devices ||
+        (flags != nullptr && flags->setuid && (driver->IsSquashed() || !IsExtType(type))))
     {
         result = MountResult::Invalid;
     }
@@ -831,6 +1038,12 @@ MountResult Remount(const char* point, Filesystem::MountMode mode, OpenFiles ope
     {
         result = driver->LastError() == User::SyscallErrorReadOnly ? MountResult::ReadOnly
                                                                    : MountResult::Failed;
+    }
+    if (result == MountResult::Done && flags != nullptr)
+    {
+        Sync::SpinLockGuard guard(mount_lock);
+        mounts.SetNoExecute(point, flags->no_execute);
+        mounts.SetSetuid(point, flags->setuid);
     }
     Release(driver);
     return result;
@@ -894,6 +1107,54 @@ bool DescribeMount(uint32_t index, Procfs::MountStatus* status)
     status->source = status->source_text;
     CopyText(status->point, sizeof(status->point), point);
     status->read_only = driver->IsMountedReadOnly();
+    const MountFlags flags = mounts.FlagsAt(index);
+    status->no_execute = flags.no_execute;
+    status->setuid = flags.setuid;
+    status->owned = flags.owned;
+    status->owner = flags.owner;
+    return true;
+}
+
+constexpr uint32_t DefaultBlockBytes = 4096;
+
+bool DescribeVolume(uint32_t index, Procfs::VolumeStatus* status)
+{
+    if (status == nullptr)
+    {
+        return false;
+    }
+    *status = {};
+    status->block_bytes = DefaultBlockBytes;
+    Driver* driver = nullptr;
+    {
+        Sync::SpinLockGuard guard(mount_lock);
+        const char* point = nullptr;
+        Driver* mounted = nullptr;
+        if (!mounts.At(index, &point, &mounted))
+        {
+            return false;
+        }
+        CopyText(status->point, sizeof(status->point), point);
+        status->read_only = mounted->IsMountedReadOnly();
+        driver = mounts.AcquirePoint(point);
+    }
+    if (driver == nullptr)
+    {
+        return true;
+    }
+    {
+        const Held hold(driver);
+        Filesystem::VolumeCounts counts = {};
+        if (driver->Counts(&counts))
+        {
+            status->block_bytes = counts.block_bytes;
+            status->total_blocks = counts.total_blocks;
+            status->free_blocks = counts.free_blocks;
+            status->total_nodes = counts.total_nodes;
+            status->free_nodes = counts.free_nodes;
+        }
+    }
+    Release(driver);
     return true;
 }
 
@@ -1017,7 +1278,7 @@ void Close(FileHandle* file)
     *file = {};
 }
 
-bool Create(const char* path, FileHandle* file)
+bool Create(const char* path, FileHandle* file, const Filesystem::Creation& creation)
 {
     if (path == nullptr || file == nullptr)
     {
@@ -1027,11 +1288,11 @@ bool Create(const char* path, FileHandle* file)
     Filesystem::Node node = {};
     uint64_t size = 0;
     if (!MayChange(use.driver, use.inner) ||
-        !Changed(use.driver, use.driver->Create(use.inner, &node, &size)))
+        !Changed(use.driver, use.driver->Create(use.inner, creation, &node, &size)))
     {
         return false;
     }
-    *file = {use.driver, node, size, 0, true};
+    *file = {use.driver, node, size, 0, true, creation.reserve};
     use.Keep();
     return true;
 }
@@ -1058,7 +1319,7 @@ bool Write(FileHandle* file, const void* buffer, uint64_t length, uint64_t* byte
     const Held held(file->driver);
     const bool written =
         Changed(file->driver, file->driver->Write(&file->node, &file->size, file->offset, buffer,
-                                                  length, bytes_written));
+                                                  length, bytes_written, file->reserve));
     if (HasSize(*file))
     {
         file->offset += *bytes_written;
@@ -1090,12 +1351,40 @@ bool Truncate(FileHandle* file, uint64_t size)
     return truncated;
 }
 
-bool ReadDirectory(const char* path, uint32_t index, Filesystem::DirectoryEntry* entry)
+namespace
 {
-    if (path == nullptr || entry == nullptr)
+
+// A cursor with this bit is past the mount points and holds the driver's own in the other bits;
+// one without it is the lowest device number still to list.
+constexpr uint64_t DriverPhase = Filesystem::DirectoryCursorLimit;
+
+void SetMountedRoot(Driver* child, Filesystem::DirectoryEntry* entry)
+{
+    // A mount point's node is its filesystem's root, as stat reports it.
+    if (child != nullptr)
+    {
+        FileInfo root = {};
+        {
+            const Held held(child);
+            if (child->Stat("", &root))
+            {
+                entry->node = root.node;
+            }
+        }
+        Release(child);
+    }
+}
+
+} // namespace
+
+bool ReadDirectoryHeld(const char* path, uint32_t index, Filesystem::DirectoryEntry* entry,
+                       Driver** child_driver)
+{
+    if (path == nullptr || entry == nullptr || child_driver == nullptr)
     {
         return false;
     }
+    *child_driver = nullptr;
     Driver* child = nullptr;
     bool mount_point = false;
     uint32_t mounted_children = 0;
@@ -1136,20 +1425,111 @@ bool ReadDirectory(const char* path, uint32_t index, Filesystem::DirectoryEntry*
         }
         return false;
     }
-    // A mount point's node is its filesystem's root, as stat reports it.
-    if (child != nullptr)
-    {
-        FileInfo root = {};
-        {
-            const Held held(child);
-            if (child->Stat("", &root))
-            {
-                entry->node = root.node;
-            }
-        }
-        Release(child);
-    }
+    *child_driver = child;
     return true;
+}
+
+bool ReadDirectory(const char* path, uint32_t index, Filesystem::DirectoryEntry* entry)
+{
+    Driver* child = nullptr;
+    if (!ReadDirectoryHeld(path, index, entry, &child))
+    {
+        return false;
+    }
+    SetMountedRoot(child, entry);
+    return true;
+}
+
+namespace
+{
+
+// Moves the entries that no mount point hides to the front and returns their number.
+uint32_t DropHidden(const char* path, Filesystem::DirectoryEntry* entries, uint32_t count)
+{
+    uint32_t kept = 0;
+    for (uint32_t index = 0; index < count; ++index)
+    {
+        bool hidden = false;
+        {
+            Sync::SpinLockGuard guard(mount_lock);
+            hidden = mounts.HasChildNamed(path, entries[index].name);
+        }
+        if (hidden)
+        {
+            continue;
+        }
+        if (kept != index)
+        {
+            entries[kept] = entries[index];
+        }
+        ++kept;
+    }
+    return kept;
+}
+
+} // namespace
+
+uint64_t ReadDirectoryEntriesHeld(const char* path, uint64_t* cursor,
+                                  Filesystem::DirectoryEntry* entries, uint32_t capacity,
+                                  uint32_t* count, Driver** children)
+{
+    if (path == nullptr || cursor == nullptr || entries == nullptr || capacity == 0 ||
+        count == nullptr || children == nullptr)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    *count = 0;
+    while ((*cursor & DriverPhase) == 0 && *count < capacity)
+    {
+        Driver* child = nullptr;
+        uint64_t device = 0;
+        bool found = false;
+        {
+            Sync::SpinLockGuard guard(mount_lock);
+            found = mounts.AcquireChildFrom(path, *cursor, &entries[*count], &child, &device);
+        }
+        if (!found)
+        {
+            *cursor = DriverPhase;
+            break;
+        }
+        children[*count] = child;
+        *cursor = device + 1;
+        ++*count;
+    }
+    if (*count == capacity)
+    {
+        return 0;
+    }
+    const Use use(path);
+    if (use.driver == nullptr)
+    {
+        return *count > 0 || IsRoot(path) ? 0 : User::SyscallErrorNotFound;
+    }
+    if (use.driver->Dead())
+    {
+        return *count > 0 ? 0 : User::SyscallErrorInputOutput;
+    }
+    for (;;)
+    {
+        const uint32_t room = capacity - *count;
+        uint64_t inner = *cursor & ~DriverPhase;
+        uint32_t got = 0;
+        const uint64_t error = Filesystem::ReadDirectoryChecked(*use.driver, use.inner, &inner,
+                                                                entries + *count, room, &got);
+        if (error != 0)
+        {
+            return *count > 0 ? 0 : error;
+        }
+        *cursor = DriverPhase | inner;
+        const uint32_t kept = DropHidden(path, entries + *count, got);
+        *count += kept;
+        // A batch that was all hidden is not the end.
+        if (got == 0 || kept > 0)
+        {
+            return 0;
+        }
+    }
 }
 
 bool IsEmptyDirectory(const char* path)
@@ -1193,6 +1573,46 @@ bool IsReadOnly(const char* path)
     const Use use(path);
     return use.driver != nullptr &&
            (use.driver->IsMountedReadOnly() || use.driver->IsReadOnly(use.inner));
+}
+
+bool IsNoExecute(const char* path)
+{
+    if (path == nullptr)
+    {
+        return false;
+    }
+    Sync::SpinLockGuard guard(mount_lock);
+    return mounts.NoExecute(path);
+}
+
+bool SetNoExecute(const char* point, bool no_execute)
+{
+    Sync::SpinLockGuard guard(mount_lock);
+    return mounts.SetNoExecute(point, no_execute);
+}
+
+bool IsSetuid(const char* path)
+{
+    if (path == nullptr)
+    {
+        return false;
+    }
+    Sync::SpinLockGuard guard(mount_lock);
+    return mounts.Setuid(path);
+}
+
+bool HonoursSetId(const FileHandle& file)
+{
+    if (!file.open || file.driver == nullptr || file.driver->IsSquashed())
+    {
+        return false;
+    }
+    if (file.driver->CarriesSetId())
+    {
+        return true;
+    }
+    Sync::SpinLockGuard guard(mount_lock);
+    return mounts.SetuidOf(file.driver);
 }
 
 bool IsDead(const char* path)
@@ -1251,7 +1671,7 @@ bool DeviceNode(const FileHandle& file, uint32_t* node)
     return true;
 }
 
-bool MakeDirectory(const char* path)
+bool MakeDirectory(const char* path, const Filesystem::Creation& creation)
 {
     if (path == nullptr)
     {
@@ -1259,7 +1679,7 @@ bool MakeDirectory(const char* path)
     }
     const Use use(path);
     return MayChange(use.driver, use.inner) &&
-           Changed(use.driver, use.driver->MakeDirectory(use.inner));
+           Changed(use.driver, use.driver->MakeDirectory(use.inner, creation));
 }
 
 bool RemoveDirectory(const char* path)
@@ -1293,7 +1713,7 @@ bool SameFilesystem(const char* left, const char* right)
     return Locate(left, &inner) == Locate(right, &inner);
 }
 
-bool Rename(const char* from, const char* to)
+bool Rename(const char* from, const char* to, bool reserve)
 {
     if (from == nullptr || to == nullptr)
     {
@@ -1320,7 +1740,7 @@ bool Rename(const char* from, const char* to)
         return Refuse(User::SyscallErrorCrossDevice);
     }
     return MayChange(use.driver, to_inner) &&
-           Changed(use.driver, use.driver->Rename(use.inner, to_inner));
+           Changed(use.driver, use.driver->Rename(use.inner, to_inner, reserve));
 }
 
 uint32_t FirstLink(char* path, uint32_t from)
@@ -1381,7 +1801,7 @@ bool ReadLink(const char* path, char* buffer, uint32_t capacity, uint32_t* lengt
            use.driver->ReadLink(use.inner, buffer, capacity, length);
 }
 
-bool SymbolicLink(const char* path, const char* target)
+bool SymbolicLink(const char* path, const char* target, const Filesystem::Creation& creation)
 {
     if (path == nullptr || target == nullptr)
     {
@@ -1389,10 +1809,10 @@ bool SymbolicLink(const char* path, const char* target)
     }
     const Use use(path);
     return MayChange(use.driver, use.inner) &&
-           Changed(use.driver, use.driver->SymbolicLink(use.inner, target));
+           Changed(use.driver, use.driver->SymbolicLink(use.inner, target, creation));
 }
 
-bool Link(const char* from, const char* to)
+bool Link(const char* from, const char* to, bool reserve)
 {
     if (from == nullptr || to == nullptr)
     {
@@ -1415,7 +1835,68 @@ bool Link(const char* from, const char* to)
         return Refuse(User::SyscallErrorCrossDevice);
     }
     return MayChange(use.driver, to_inner) &&
-           Changed(use.driver, use.driver->Link(use.inner, to_inner));
+           Changed(use.driver, use.driver->Link(use.inner, to_inner, reserve));
+}
+
+bool ClearSetIdBits(FileHandle* file)
+{
+    if (file == nullptr || !file->open || file->driver == nullptr)
+    {
+        return Refuse(User::SyscallErrorBadDescriptor);
+    }
+    if (file->driver->Dead())
+    {
+        return Refuse(User::SyscallErrorInputOutput);
+    }
+    if (file->driver->IsMountedReadOnly())
+    {
+        return Refuse(User::SyscallErrorReadOnly);
+    }
+    const Held held(file->driver);
+    return Changed(file->driver, file->driver->ClearSetIdBits(file->node));
+}
+
+bool StoresAttributes(const char* path)
+{
+    if (path == nullptr)
+    {
+        return false;
+    }
+    const Use use(path);
+    return use.driver != nullptr && use.driver->StoresAttributes();
+}
+
+bool IsSquashed(const char* path)
+{
+    if (path == nullptr)
+    {
+        return false;
+    }
+    const Use use(path);
+    return use.driver != nullptr && use.driver->IsSquashed();
+}
+
+bool SetAttributes(const char* path, const Filesystem::AttributeChange& change)
+{
+    if (path == nullptr)
+    {
+        return false;
+    }
+    const Use use(path);
+    // A mount's root takes attributes too, unlike a rename or a removal.
+    if (use.driver == nullptr)
+    {
+        return Refuse(User::SyscallErrorNotFound);
+    }
+    if (use.driver->Dead())
+    {
+        return Refuse(User::SyscallErrorInputOutput);
+    }
+    if (use.driver->IsMountedReadOnly())
+    {
+        return Refuse(User::SyscallErrorReadOnly);
+    }
+    return Changed(use.driver, use.driver->SetAttributes(use.inner, change));
 }
 
 uint64_t LastError()

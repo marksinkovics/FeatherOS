@@ -1,0 +1,352 @@
+#include "command_line.h"
+#include "hardware_report.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <featheros/disk.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace
+{
+
+namespace Report = FeatherOS::User::HardwareReport;
+
+constexpr char Usage[] = "usage: hwreport [--save]";
+constexpr char Help[] =
+    "usage: hwreport [--save]\n"
+    "Prints what this machine is to the kernel: the screen, the local APIC, the timer's\n"
+    "calibration, the USB devices, the disks, 'fbbench --quick' (which paints the screen for a\n"
+    "moment) and the kernel log. --save, for uid 0, writes it to logs/report-N.txt on the log\n"
+    "partition of a FeatherOS USB stick, then ejects the stick, or only unmounts the\n"
+    "partition when the stick does not report itself removable.";
+
+// tools/make_usb_stick.sh puts this file on the log partition; no other volume is written.
+constexpr char Marker[] = "featheros-log";
+constexpr unsigned MaximumReports = 999;
+constexpr size_t LogCapacity = 64 * 1024;
+constexpr size_t PartitionsCapacity = 8 * 1024;
+constexpr size_t PathSize = 96;
+
+char kernel_log[LogCapacity + 1];
+char partitions[PartitionsCapacity + 1];
+
+struct Output
+{
+    int descriptor;
+    int error;
+
+    void Bytes(const char* text, size_t length)
+    {
+        while (length != 0 && error == 0)
+        {
+            const ssize_t written = write(descriptor, text, length);
+            if (written <= 0)
+            {
+                error = written < 0 ? errno : EIO;
+                return;
+            }
+            text += written;
+            length -= static_cast<size_t>(written);
+        }
+    }
+
+    void Text(const char* text)
+    {
+        Bytes(text, strlen(text));
+    }
+
+    void Line(const char* first, const char* second = "", const char* third = "")
+    {
+        Text(first);
+        Text(second);
+        Text(third);
+        Text("\n");
+    }
+};
+
+// The whole file, or its first capacity bytes, as a string. Returns 0 or an errno value.
+int ReadText(const char* path, char* buffer, size_t capacity)
+{
+    buffer[0] = '\0';
+    const int descriptor = open(path, O_RDONLY);
+    if (descriptor < 0)
+    {
+        return errno;
+    }
+    size_t length = 0;
+    int error = 0;
+    while (length < capacity)
+    {
+        const ssize_t got = read(descriptor, buffer + length, capacity - length);
+        if (got <= 0)
+        {
+            error = got < 0 ? errno : 0;
+            break;
+        }
+        length += static_cast<size_t>(got);
+    }
+    buffer[length] = '\0';
+    close(descriptor);
+    return error;
+}
+
+void Run(Output& output, const char* title, char* const* arguments)
+{
+    output.Line("== ", title);
+    posix_spawn_file_actions_t actions;
+    int error = posix_spawn_file_actions_init(&actions);
+    pid_t child = 0;
+    if (error == 0)
+    {
+        error = posix_spawn_file_actions_adddup2(&actions, output.descriptor, STDOUT_FILENO);
+        if (error == 0)
+        {
+            error = posix_spawn_file_actions_adddup2(&actions, output.descriptor, STDERR_FILENO);
+        }
+        if (error == 0)
+        {
+            error = posix_spawn(&child, arguments[0], &actions, nullptr, arguments, environ);
+        }
+        posix_spawn_file_actions_destroy(&actions);
+    }
+    if (error != 0)
+    {
+        output.Line("not run: ", strerror(error));
+        return;
+    }
+    int status = 0;
+    if (waitpid(child, &status, 0) != child || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
+    {
+        output.Line("failed");
+    }
+}
+
+void HardwareLines(Output& output)
+{
+    const char* line = kernel_log;
+    while (*line != '\0')
+    {
+        const char* end = strchr(line, '\n');
+        const size_t length = end != nullptr ? static_cast<size_t>(end - line) : strlen(line);
+        if (Report::IsHardwareLine(line, length))
+        {
+            output.Bytes(line, length);
+            output.Text("\n");
+        }
+        line += end != nullptr ? length + 1 : length;
+    }
+}
+
+void WriteReport(Output& output)
+{
+    const int log_error = ReadText("/proc/kmsg", kernel_log, LogCapacity);
+    output.Line("FeatherOS hardware report");
+    output.Line("== summary");
+    if (log_error != 0)
+    {
+        output.Line("/proc/kmsg: ", strerror(log_error), " (run as uid 0: sudo hwreport)");
+    }
+    else
+    {
+#if defined(__x86_64__)
+        output.Line("local APIC: ", Report::ApicSummary(kernel_log));
+        output.Line("framebuffer: ", Report::FramebufferSummary(kernel_log));
+#endif
+        HardwareLines(output);
+    }
+
+    char lsusb[] = "/system/lsusb";
+    char* lsusb_arguments[] = {lsusb, nullptr};
+    Run(output, "lsusb", lsusb_arguments);
+
+    output.Line("== /proc/partitions");
+    const int partitions_error = ReadText("/proc/partitions", partitions, PartitionsCapacity);
+    if (partitions_error != 0)
+    {
+        output.Line(strerror(partitions_error));
+    }
+    output.Text(partitions);
+
+    char fbbench[] = "/system/fbbench";
+    char quick[] = "--quick";
+    char* fbbench_arguments[] = {fbbench, quick, nullptr};
+    Run(output, "fbbench --quick", fbbench_arguments);
+
+    output.Line("== dmesg");
+    output.Text(kernel_log);
+    output.Line("== end");
+}
+
+// -1 with the reason printed. The new file's name is left in name.
+int CreateReport(const char* directory, char* name, size_t capacity)
+{
+    char path[PathSize];
+    snprintf(path, sizeof(path), "%s/logs", directory);
+    if (mkdir(path, 0755) != 0 && errno != EEXIST)
+    {
+        fprintf(stderr, "hwreport: logs: %s\n", strerror(errno));
+        return -1;
+    }
+    for (unsigned number = 1; number <= MaximumReports; ++number)
+    {
+        snprintf(name, capacity, "logs/report-%u.txt", number);
+        snprintf(path, sizeof(path), "%s/%s", directory, name);
+        const int descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+        if (descriptor >= 0)
+        {
+            return descriptor;
+        }
+        if (errno != EEXIST)
+        {
+            fprintf(stderr, "hwreport: %s: %s\n", name, strerror(errno));
+            return -1;
+        }
+    }
+    fputs("hwreport: logs: no free report number\n", stderr);
+    return -1;
+}
+
+bool HasMarker(const char* directory)
+{
+    char path[PathSize];
+    snprintf(path, sizeof(path), "%s/%s", directory, Marker);
+    struct stat status{};
+    return stat(path, &status) == 0;
+}
+
+// 0 with the stick's log partition mounted on directory.
+int MountLogPartition(const char* directory, Report::Candidate* chosen)
+{
+    const int error = ReadText("/proc/partitions", partitions, PartitionsCapacity);
+    if (error != 0)
+    {
+        fprintf(stderr, "hwreport: /proc/partitions: %s\n", strerror(error));
+        return 1;
+    }
+    Report::Candidate candidates[Report::MaximumCandidates];
+    const size_t count =
+        Report::FindLogCandidates(partitions, candidates, Report::MaximumCandidates);
+    for (size_t index = 0; index < count; ++index)
+    {
+        const char* partition = candidates[index].partition;
+        // Read-only until the marker is seen: the volume may hold someone's files.
+        if (mount(partition, directory, "fat16", MS_RDONLY | MS_NOEXEC, nullptr) != 0)
+        {
+            fprintf(stderr, "hwreport: %s: %s\n", partition, strerror(errno));
+            continue;
+        }
+        const bool marked = HasMarker(directory);
+        if (umount(directory) != 0)
+        {
+            fprintf(stderr, "hwreport: umount %s: %s\n", partition, strerror(errno));
+            return 1;
+        }
+        if (!marked)
+        {
+            continue;
+        }
+        if (mount(partition, directory, "fat16", MS_NOEXEC, nullptr) != 0)
+        {
+            fprintf(stderr, "hwreport: %s: %s\n", partition, strerror(errno));
+            continue;
+        }
+        if (HasMarker(directory))
+        {
+            *chosen = candidates[index];
+            return 0;
+        }
+        umount(directory);
+    }
+    fputs("hwreport: no log partition of a FeatherOS stick found (see /proc/partitions)\n", stderr);
+    return 1;
+}
+
+int Save()
+{
+    if (geteuid() != 0)
+    {
+        fputs("hwreport: --save needs uid 0 (sudo hwreport --save)\n", stderr);
+        return 1;
+    }
+    char directory[PathSize];
+    snprintf(directory, sizeof(directory), "/tmp/.hwreport.%d", static_cast<int>(getpid()));
+    if (mkdir(directory, 0700) != 0)
+    {
+        fprintf(stderr, "hwreport: %s: %s\n", directory, strerror(errno));
+        return 1;
+    }
+    Report::Candidate chosen{};
+    if (MountLogPartition(directory, &chosen) != 0)
+    {
+        rmdir(directory);
+        return 1;
+    }
+    char name[32];
+    const int descriptor = CreateReport(directory, name, sizeof(name));
+    Output output{descriptor, 0};
+    if (descriptor >= 0)
+    {
+        WriteReport(output);
+        if (close(descriptor) != 0 && output.error == 0)
+        {
+            output.error = errno;
+        }
+        if (output.error != 0)
+        {
+            fprintf(stderr, "hwreport: %s: %s\n", name, strerror(output.error));
+        }
+    }
+    int result = descriptor >= 0 && output.error == 0 ? 0 : 1;
+    // Unmounting a FAT16 volume flushes the drive, so a disk that cannot be ejected needs no more.
+    if (!chosen.removable)
+    {
+        if (umount(directory) != 0)
+        {
+            fprintf(stderr, "hwreport: umount %s: %s\n", chosen.partition, strerror(errno));
+            result = 1;
+        }
+    }
+    else if (eject(chosen.disk) != 0)
+    {
+        fprintf(stderr, "hwreport: eject %s: %s\n", chosen.disk, strerror(errno));
+        umount(directory);
+        result = 1;
+    }
+    if (result == 0)
+    {
+        char saved[160];
+        Report::FormatSaved(saved, sizeof(saved), name, chosen);
+        puts(saved);
+    }
+    rmdir(directory);
+    return result;
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    if (FeatherOS::User::HelpRequested(argc, argv))
+    {
+        puts(Help);
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--save") == 0)
+    {
+        return Save();
+    }
+    if (argc != 1)
+    {
+        fprintf(stderr, "%s\n", Usage);
+        return 1;
+    }
+    Output output{STDOUT_FILENO, 0};
+    WriteReport(output);
+    return output.error == 0 ? 0 : 1;
+}

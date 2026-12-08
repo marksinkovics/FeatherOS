@@ -13,6 +13,7 @@ namespace
 // so they stay reachable whichever address space is active.
 constexpr uint64_t DeviceWindowBase = 0xFFFFF00000000000;
 constexpr uint64_t DeviceWindowSize = 1ULL << 40;
+constexpr uint64_t WriteCombiningWindowBase = DeviceWindowBase + DeviceWindowSize;
 constexpr uint32_t MaximumDeviceRanges = 64;
 
 struct Range
@@ -88,6 +89,31 @@ uintptr_t MapDevice(uint64_t physical_address, uint64_t size)
         return 0;
     }
     return static_cast<uintptr_t>(DeviceWindowBase + physical_address);
+}
+
+uintptr_t MapWriteCombining(uint64_t physical_address, uint64_t size)
+{
+    if (size == 0 || physical_address >= DeviceWindowSize ||
+        size > DeviceWindowSize - physical_address)
+    {
+        return 0;
+    }
+    const uint64_t first_page = physical_address & ~(PageSize - 1);
+    const uint64_t end_page = (physical_address + size + PageSize - 1) & ~(PageSize - 1);
+
+    for (uint64_t page = first_page; page < end_page; page += PageSize)
+    {
+        if (!MapPage(WriteCombiningWindowBase + page, page,
+                     PageFlags::Read | PageFlags::Write | PageFlags::WriteCombining))
+        {
+            for (uint64_t mapped = first_page; mapped < page; mapped += PageSize)
+            {
+                UnmapPage(WriteCombiningWindowBase + mapped);
+            }
+            return 0;
+        }
+    }
+    return static_cast<uintptr_t>(WriteCombiningWindowBase + physical_address);
 }
 
 } // namespace FeatherOS::Memory

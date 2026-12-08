@@ -30,6 +30,7 @@ using FeatherOS::Usb::Speed;
 using FeatherOS::Usb::Status;
 using FeatherOS::Usb::Testing::MakeKeyboard;
 using FeatherOS::Usb::Testing::MakeMouse;
+using FeatherOS::Usb::Testing::MakeTablet;
 using FeatherOS::Usb::Testing::MakeWheelMouse;
 using FeatherOS::Usb::Testing::Rig;
 using FeatherOS::Usb::Testing::ScriptedDevice;
@@ -116,6 +117,11 @@ constexpr PointerEvent PointerSync = {User::InputEventSync, User::InputSyncRepor
 PointerEvent Rel(uint16_t code, int32_t value)
 {
     return {User::InputEventRelative, code, value};
+}
+
+PointerEvent Abs(uint16_t code, int32_t value)
+{
+    return {User::InputEventAbsolute, code, value};
 }
 
 PointerEvent Button(uint16_t code, int32_t value)
@@ -253,9 +259,8 @@ TEST_CASE("hid T31: a boot keyboard and mouse bind, use the boot layouts and que
     const Scripted mouse = MakeMouse(Speed::High);
     REQUIRE(world.Plug(1, keyboard) != 0);
     REQUIRE(world.Plug(2, mouse) != 0);
-    REQUIRE(Listing() ==
-            "1-1 dev 2 high 0627:0001 class 03/01/01 hid-keyboard\n"
-            "1-2 dev 3 high 0627:0002 class 03/01/02 hid-mouse\n");
+    REQUIRE(Listing() == "1-1 dev 2 high 0627:0001 class 03/01/01 hid-keyboard\n"
+                         "1-2 dev 3 high 0627:0002 class 03/01/02 hid-mouse\n");
 
     for (const Scripted& device : {keyboard, mouse})
     {
@@ -328,8 +333,7 @@ TEST_CASE("hid T32: keys typed on a USB keyboard reach the terminal with Shift a
     Input::SetTerminal(nullptr);
 }
 
-TEST_CASE("hid T37: usbhid=report reads the descriptor and types through the parser",
-          "[usb][hid]")
+TEST_CASE("hid T37: usbhid=report reads the descriptor and types through the parser", "[usb][hid]")
 {
     HidRig world;
     FeatherOS::BootOptions::SelectUsbHid(FeatherOS::BootOptions::UsbHidMode::Report);
@@ -368,8 +372,7 @@ TEST_CASE("hid: a boot mouse with a wheel descriptor reports the wheel by defaul
     REQUIRE(ReadPointer(reader) == PointerEvents{Rel(User::InputRelativeWheel, 2), PointerSync});
 }
 
-TEST_CASE("hid: a mouse with a refused descriptor falls back to boot and still moves",
-          "[usb][hid]")
+TEST_CASE("hid: a mouse with a refused descriptor falls back to boot and still moves", "[usb][hid]")
 {
     HidRig world;
     const Scripted mouse = MakeMouse(Speed::High);
@@ -411,8 +414,7 @@ TEST_CASE("hid: a refused report descriptor falls back to the boot protocol", "[
     REQUIRE(Count(keys, KeyB, true) == 1);
 }
 
-TEST_CASE("hid: an interface that is not a boot interface binds by its descriptor",
-          "[usb][hid]")
+TEST_CASE("hid: an interface that is not a boot interface binds by its descriptor", "[usb][hid]")
 {
     HidRig world;
     const Scripted keyboard = std::make_shared<ScriptedDevice>(
@@ -453,8 +455,7 @@ TEST_CASE("hid T35: a hot-plugged keyboard types, and the next one still works a
     REQUIRE(world.rig.hardware.Outstanding() == world.rig.baseline);
 }
 
-TEST_CASE("hid T23: a held key repeats after 500 ms every 33 ms until it is released",
-          "[usb][hid]")
+TEST_CASE("hid T23: a held key repeats after 500 ms every 33 ms until it is released", "[usb][hid]")
 {
     HidRig world;
     const Scripted keyboard = MakeKeyboard(Speed::High);
@@ -631,8 +632,7 @@ TEST_CASE("hid T33: boot mouse reports become button changes, moves and one sync
     REQUIRE(ReadPointer(reader) == PointerEvents{Button(0x111, 1), Rel(User::InputRelativeX, -128),
                                                  Rel(User::InputRelativeY, 127), PointerSync});
     world.Send(mouse, {0x00, 0, 0});
-    REQUIRE(ReadPointer(reader) ==
-            PointerEvents{Button(0x110, 0), Button(0x111, 0), PointerSync});
+    REQUIRE(ReadPointer(reader) == PointerEvents{Button(0x110, 0), Button(0x111, 0), PointerSync});
     world.Send(mouse, {0x04, 0, 0});
     REQUIRE(ReadPointer(reader) == PointerEvents{Button(0x112, 1), PointerSync});
     world.Send(mouse, {0x00, 0, 0});
@@ -657,8 +657,56 @@ TEST_CASE("hid T33: a report-protocol mouse gives wheel and pan events", "[usb][
             PointerEvents{Button(0x112, 0), Rel(User::InputRelativeWheel, 2), PointerSync});
 }
 
-TEST_CASE("hid T33: detach releases the held buttons, and mice keep their own state",
+TEST_CASE("hid T8: a tablet sends the axes that changed, both on its first report", "[usb][hid]")
+{
+    HidRig world;
+    const Scripted tablet = MakeTablet(Speed::High, 1000);
+    REQUIRE(world.Plug(1, tablet) != 0);
+    REQUIRE(Listing().find("hid\n") != std::string::npos);
+    Input::Pointer::Reader reader = Input::Pointer::Open();
+
+    world.Send(tablet, {0x00, 0xF4, 0x01, 0xF4, 0x01, 0});
+    REQUIRE(ReadPointer(reader) == PointerEvents{Abs(User::InputAbsoluteX, 16383),
+                                                 Abs(User::InputAbsoluteY, 16383), PointerSync});
+    // Only X changed, so only ABS_X is sent; a value past the device's range clamps to 32767.
+    world.Send(tablet, {0x00, 0xFF, 0xFF, 0xF4, 0x01, 0});
+    REQUIRE(ReadPointer(reader) == PointerEvents{Abs(User::InputAbsoluteX, 32767), PointerSync});
+    // The maximum itself scales to the same value: nothing changed.
+    world.Send(tablet, {0x00, 0xE8, 0x03, 0xF4, 0x01, 0});
+    REQUIRE(ReadPointer(reader).empty());
+    // A button press and a wheel step at the same place: the position stays quiet.
+    world.Send(tablet, {0x01, 0xE8, 0x03, 0xF4, 0x01, 1});
+    REQUIRE(ReadPointer(reader) ==
+            PointerEvents{Button(0x110, 1), Rel(User::InputRelativeWheel, 1), PointerSync});
+    // Only Y changed, together with a button release.
+    world.Send(tablet, {0x00, 0xE8, 0x03, 0x00, 0x00, 0});
+    REQUIRE(ReadPointer(reader) ==
+            PointerEvents{Abs(User::InputAbsoluteY, 0), Button(0x110, 0), PointerSync});
+}
+
+TEST_CASE("hid T8: detach releases a tablet's buttons and the next tablet starts afresh",
           "[usb][hid]")
+{
+    HidRig world;
+    const Scripted first = MakeTablet(Speed::High);
+    REQUIRE(world.Plug(1, first) != 0);
+    Input::Pointer::Reader reader = Input::Pointer::Open();
+    world.Send(first, {0x02, 0x10, 0x00, 0x20, 0x00, 0});
+    REQUIRE(ReadPointer(reader) == PointerEvents{Abs(User::InputAbsoluteX, 16),
+                                                 Abs(User::InputAbsoluteY, 32), Button(0x111, 1),
+                                                 PointerSync});
+    world.rig.fake.Disconnect(1);
+    world.rig.Settle();
+    REQUIRE(ReadPointer(reader) == PointerEvents{Button(0x111, 0), PointerSync});
+
+    const Scripted second = MakeTablet(Speed::High);
+    REQUIRE(world.Plug(1, second) != 0);
+    world.Send(second, {0x00, 0x10, 0x00, 0x20, 0x00, 0});
+    REQUIRE(ReadPointer(reader) == PointerEvents{Abs(User::InputAbsoluteX, 16),
+                                                 Abs(User::InputAbsoluteY, 32), PointerSync});
+}
+
+TEST_CASE("hid T33: detach releases the held buttons, and mice keep their own state", "[usb][hid]")
 {
     HidRig world;
     const Scripted first = MakeMouse(Speed::High);
@@ -668,16 +716,14 @@ TEST_CASE("hid T33: detach releases the held buttons, and mice keep their own st
     Input::Pointer::Reader reader = Input::Pointer::Open();
 
     world.Send(first, {0x05, 0, 0});
-    REQUIRE(ReadPointer(reader) ==
-            PointerEvents{Button(0x110, 1), Button(0x112, 1), PointerSync});
+    REQUIRE(ReadPointer(reader) == PointerEvents{Button(0x110, 1), Button(0x112, 1), PointerSync});
     // The second mouse sees no button of its own go up, so the first one's stay down.
     world.Send(second, {0x00, 1, 0});
     REQUIRE(ReadPointer(reader) == PointerEvents{Rel(User::InputRelativeX, 1), PointerSync});
 
     world.rig.fake.Disconnect(1);
     world.rig.Settle();
-    REQUIRE(ReadPointer(reader) ==
-            PointerEvents{Button(0x110, 0), Button(0x112, 0), PointerSync});
+    REQUIRE(ReadPointer(reader) == PointerEvents{Button(0x110, 0), Button(0x112, 0), PointerSync});
     world.rig.fake.Disconnect(2);
     world.rig.Settle();
     REQUIRE(ReadPointer(reader).empty());
@@ -730,3 +776,21 @@ TEST_CASE("hid: the sink is never entered twice at once while the event task and
 }
 
 } // namespace
+
+TEST_CASE("hid: a boot mouse that sends boot reports for a report-id map still moves", "[usb][hid]")
+{
+    HidRig world;
+    const Scripted mouse = MakeMouse(Speed::High);
+    mouse->SetReportDescriptor(
+        0, {0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x85, 0x03, 0x09, 0x01, 0xA1, 0x00, 0x05, 0x09,
+            0x19, 0x01, 0x29, 0x05, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x05, 0x81, 0x02,
+            0x75, 0x03, 0x95, 0x01, 0x81, 0x01, 0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x16, 0x01,
+            0x80, 0x26, 0xFF, 0x7F, 0x75, 0x10, 0x95, 0x02, 0x81, 0x06, 0x09, 0x38, 0x15, 0x81,
+            0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, 0x05, 0x0C, 0x0A, 0x38, 0x02, 0x15,
+            0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, 0xC0, 0xC0});
+    REQUIRE(world.Plug(1, mouse) != 0);
+    Input::Pointer::Reader reader = Input::Pointer::Open();
+    world.Send(mouse, {0x00, 5, 0xFB});
+    REQUIRE(ReadPointer(reader) == PointerEvents{Rel(User::InputRelativeX, 5),
+                                                 Rel(User::InputRelativeY, -5), PointerSync});
+}

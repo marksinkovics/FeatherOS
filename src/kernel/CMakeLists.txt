@@ -9,20 +9,28 @@ if (ARCH STREQUAL "x86_64")
         ${SRCROOT}/arch/x86_64/exceptions.cpp
         ${SRCROOT}/arch/x86_64/exceptions.asm
         ${SRCROOT}/arch/x86_64/interrupts.cpp
+        ${SRCROOT}/arch/x86_64/calibration.cpp
+        ${SRCROOT}/arch/x86_64/timer_sources.cpp
         ${SRCROOT}/arch/x86_64/local_apic.cpp
+        ${SRCROOT}/arch/x86_64/local_apic_registers.cpp
         ${SRCROOT}/arch/x86_64/msi.cpp
         ${SRCROOT}/arch/x86_64/cpu_features.cpp
+        ${SRCROOT}/arch/x86_64/page_attributes.cpp
+        ${SRCROOT}/arch/x86_64/fine_counter.cpp
         ${SRCROOT}/arch/x86_64/floating_point.cpp
         ${SRCROOT}/arch/x86_64/thread_pointer.cpp
         ${SRCROOT}/arch/x86_64/acpi.cpp
         ${SRCROOT}/arch/x86_64/i8042.cpp
+        ${SRCROOT}/arch/x86_64/synaptics.cpp
         ${SRCROOT}/arch/x86_64/keyboard.cpp
         ${SRCROOT}/arch/x86_64/block_device.cpp
         ${SRCROOT}/arch/x86_64/pci.cpp
         ${SRCROOT}/arch/x86_64/port_io.cpp
         ${SRCROOT}/arch/x86_64/virtio_net.cpp
         ${SRCROOT}/arch/x86_64/rtc.cpp
+        ${SRCROOT}/arch/x86_64/acpi_wake.cpp
         ${SRCROOT}/arch/x86_64/power.cpp
+        ${SRCROOT}/arch/x86_64/display.cpp
     )
     set(SCHEDULER_CONTEXT_SRC ${SRCROOT}/arch/x86_64/context_switch.asm)
 elseif (ARCH STREQUAL "aarch64")
@@ -34,6 +42,7 @@ elseif (ARCH STREQUAL "aarch64")
         ${SRCROOT}/arch/aarch64/exceptions.S
         ${SRCROOT}/arch/aarch64/interrupts.cpp
         ${SRCROOT}/arch/aarch64/cpu_features.cpp
+        ${SRCROOT}/arch/aarch64/fine_counter.cpp
         ${SRCROOT}/arch/aarch64/floating_point.cpp
         ${SRCROOT}/arch/aarch64/thread_pointer.cpp
         ${SRCROOT}/arch/aarch64/keyboard.cpp
@@ -41,10 +50,12 @@ elseif (ARCH STREQUAL "aarch64")
         ${SRCROOT}/arch/aarch64/virtio_mmio.cpp
         ${SRCROOT}/arch/aarch64/virtio_net.cpp
         ${SRCROOT}/arch/aarch64/gicv2m.cpp
+        ${SRCROOT}/arch/aarch64/device_tree.cpp
         ${SRCROOT}/arch/aarch64/pci_device_tree.cpp
         ${SRCROOT}/arch/aarch64/pci_ecam.cpp
         ${SRCROOT}/arch/aarch64/rtc.cpp
         ${SRCROOT}/arch/aarch64/power.cpp
+        ${SRCROOT}/arch/aarch64/display.cpp
     )
     set(SCHEDULER_CONTEXT_SRC ${SRCROOT}/arch/aarch64/context_switch.S)
 else ()
@@ -62,7 +73,10 @@ set(SRC
     ${SRCROOT}/memory/device_memory.cpp
     ${SRCROOT}/memory/dma.cpp
     ${SRCROOT}/memory/page_allocator.cpp
+    ${SRCROOT}/memory/memory_object.cpp
+    ${SRCROOT}/memory/regions.cpp
     ${SRCROOT}/memory/user_copy.cpp
+    ${SRCROOT}/memory/user_mappings.cpp
     ${SRCROOT}/memory/virtual_memory.cpp
     ${SRCROOT}/panic.cpp
     ${SRCROOT}/pci/msi.cpp
@@ -91,10 +105,16 @@ set(SRC
     ${SRCROOT}/usb/xhci/td.cpp
     ${SRCROOT}/usb/xhci/transfer.cpp
     ${SRCROOT}/console.cpp
+    ${SRCROOT}/display/display.cpp
+    ${SRCROOT}/display/ramfb.cpp
+    ${SRCROOT}/firmware/fw_cfg.cpp
     ${SRCROOT}/writeback.cpp
     ${SRCROOT}/terminal/pseudo_terminal.cpp
+    ${SRCROOT}/terminal/switch_hold.cpp
     ${SRCROOT}/terminal/terminal.cpp
     ${SRCROOT}/files.cpp
+    ${SRCROOT}/ipc/local_socket.cpp
+    ${SRCROOT}/ipc/local_socket_calls.cpp
     ${SRCROOT}/futex.cpp
     ${SRCROOT}/pipe.cpp
     ${SRCROOT}/poll.cpp
@@ -103,19 +123,33 @@ set(SRC
     ${SRCROOT}/process.cpp
     ${SRCROOT}/process_arguments.cpp
     ${SRCROOT}/scheduler.cpp
+    ${SRCROOT}/security/access.cpp
+    ${SRCROOT}/security/credentials.cpp
+    ${SRCROOT}/security/derive.cpp
+    ${SRCROOT}/security/rights.cpp
+    ${SRCROOT}/security/signal_rule.cpp
+    ${SRCROOT}/security/spawn_request.cpp
+    ${SRCROOT}/splash/log_view.cpp
+    ${SRCROOT}/splash/player.cpp
     ${SRCROOT}/sync/volume_mutex.cpp
     ${SRCROOT}/sync/volume_violation.cpp
     ${SRCROOT}/smp.cpp
     ${SRCROOT}/random.cpp
     ${SRCROOT}/cpu.cpp
     ${SRCROOT}/syscall.cpp
+    ${SRCROOT}/string/copy_forward.cpp
     ${SRCROOT}/string/format.cpp
     ${SRCROOT}/string/memory_functions.cpp
     ${SRCROOT}/thread_local_storage.cpp
     ${SRCROOT}/thread_stacks.cpp
+    ${SRCROOT}/../user/boot_picture/frame_file.cpp
+    ${SRCROOT}/../user/boot_picture/layout.cpp
+    ${SRCROOT}/../user/boot_picture/painter.cpp
     ${SRCROOT}/../user/calendar.cpp
     ${SRCROOT}/../user/text/font_data.cpp
     ${SRCROOT}/../user/text/utf8.cpp
+    ${SRCROOT}/../user/vt/screen.cpp
+    ${SRCROOT}/time/monotonic.cpp
     ${SRCROOT}/time/timer.cpp
     ${SRCROOT}/time/wall_clock.cpp
     ${SERIAL_SRC}
@@ -134,6 +168,7 @@ set(SRC
     ${SRCROOT}/filesystem/path_walk.cpp
     ${SRCROOT}/storage/cache_sizing.cpp
     ${SRCROOT}/storage/controllers.cpp
+    ${SRCROOT}/storage/completion_deadline.cpp
     ${SRCROOT}/storage/core_block_device.cpp
     ${SRCROOT}/storage/disk.cpp
     ${SRCROOT}/storage/page_cache.cpp
@@ -197,3 +232,15 @@ endif ()
 
 target_sources(${KERNEL_BINARY} PRIVATE ${SRC})
 target_link_libraries(${KERNEL_BINARY} PRIVATE featheros_cxx_headers featherdisk_core)
+
+# The splash paints under display_lock from the timer tick, so its per-pixel code and the row copy
+# it ends in are optimized in Debug too (design M38, section 8); the toolchain's ISA flags stay.
+if (CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set_source_files_properties(
+        ${SRCROOT}/../user/boot_picture/frame_file.cpp
+        ${SRCROOT}/../user/boot_picture/layout.cpp
+        ${SRCROOT}/../user/boot_picture/painter.cpp
+        ${SRCROOT}/string/copy_forward.cpp
+        TARGET_DIRECTORY ${KERNEL_BINARY}
+        PROPERTIES COMPILE_OPTIONS "-O2")
+endif ()

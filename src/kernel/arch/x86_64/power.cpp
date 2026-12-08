@@ -1,6 +1,9 @@
 #include "kernel/arch/power.h"
 
 #include "acpi.h"
+#include "acpi_wake.h"
+#include "keyboard.h"
+#include "timer.h"
 
 #include <stddef.h>
 
@@ -22,6 +25,10 @@ constexpr uint8_t GasSystemIo = 1;
 constexpr uint16_t KeyboardControllerPort = 0x64;
 constexpr uint8_t KeyboardControllerBusy = 1U << 1;
 constexpr uint8_t KeyboardControllerReset = 0xFE;
+constexpr uint16_t ResetControlPort = 0xCF9;
+// System reset and full reset: the chipset power-cycles the platform, so no device keeps state.
+constexpr uint8_t ResetControlFull = 0x0A;
+constexpr uint8_t ResetControlStart = 1U << 2;
 constexpr uint8_t AmlNameOp = 0x08;
 constexpr uint8_t AmlPackageOp = 0x12;
 constexpr uint8_t AmlBytePrefix = 0x0A;
@@ -36,6 +43,7 @@ bool can_power_off = false;
 bool reset_register = false;
 uint64_t reset_port = 0;
 uint8_t reset_value = 0;
+X86_64::Acpi::WakeBlocks wake_blocks = {};
 
 void WritePort8(uint16_t port, uint8_t value)
 {
@@ -59,6 +67,14 @@ uint16_t ReadPort16(uint16_t port)
     uint16_t value;
     asm volatile("inw %1, %0" : "=a"(value) : "Nd"(port));
     return value;
+}
+
+void Pause(uint32_t count)
+{
+    for (uint32_t attempt = 0; attempt < count; ++attempt)
+    {
+        asm volatile("pause");
+    }
 }
 
 bool ReadPackageInteger(const uint8_t* aml, uint32_t length, uint32_t* position, uint16_t* value)
@@ -107,6 +123,20 @@ bool FindSoftOffSleepTypes(const uint8_t* dsdt, uint32_t length)
     return false;
 }
 
+class HardwarePorts final : public X86_64::Acpi::WakePorts
+{
+public:
+    void Write8(uint16_t port, uint8_t value) override
+    {
+        WritePort8(port, value);
+    }
+
+    void Write16(uint16_t port, uint16_t value) override
+    {
+        WritePort16(port, value);
+    }
+};
+
 void WriteSleepControl(uint32_t port, uint16_t sleep_type)
 {
     const auto control_port = static_cast<uint16_t>(port);
@@ -131,6 +161,7 @@ void Initialize(uint64_t acpi_rsdp_physical, const void*)
     acpi_enable_value = fadt[52];
     pm1a_control = Read32(fadt + 64);
     pm1b_control = Read32(fadt + 68);
+    wake_blocks = X86_64::Acpi::ReadWakeBlocks(fadt, fadt_length);
     // ACPI 2.0 FADTs add the reset register and a 64-bit DSDT address.
     if (fadt[8] >= 2 && fadt_length >= 129 && (Read32(fadt + 112) & ResetRegisterSupported) != 0 &&
         fadt[116] == GasSystemIo)
@@ -152,6 +183,7 @@ void PowerOff()
     {
         return;
     }
+    X86_64::QuiesceKeyboard();
     const auto control_port = static_cast<uint16_t>(pm1a_control);
     if ((ReadPort16(control_port) & SciEnabled) == 0 && smi_command != 0 && acpi_enable_value != 0)
     {
@@ -161,6 +193,9 @@ void PowerOff()
         {
         }
     }
+    // A pending or enabled wake event would turn the machine on again at once.
+    HardwarePorts ports;
+    X86_64::Acpi::QuietWakeEvents(wake_blocks, ports);
     WriteSleepControl(pm1a_control, sleep_type_a);
     if (pm1b_control != 0)
     {
@@ -174,9 +209,20 @@ void PowerOff()
 
 void Reset()
 {
+    X86_64::QuiesceKeyboard();
+    X86_64::QuiesceTimers();
+    // First: the firmware's reset register or the keyboard controller may reset only a part. The
+    // reset starts as bit 2 goes from 0 to 1.
+    const auto control =
+        static_cast<uint8_t>((ReadPort8(ResetControlPort) & ~0x0EU) | ResetControlFull);
+    WritePort8(ResetControlPort, control);
+    Pause(10000);
+    WritePort8(ResetControlPort, static_cast<uint8_t>(control | ResetControlStart));
+    Pause(10000000);
     if (reset_register && reset_port <= UINT16_MAX)
     {
         WritePort8(static_cast<uint16_t>(reset_port), reset_value);
+        Pause(10000000);
     }
     for (uint32_t attempt = 0;
          attempt < 100000 && (ReadPort8(KeyboardControllerPort) & KeyboardControllerBusy) != 0;

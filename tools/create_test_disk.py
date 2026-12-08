@@ -13,6 +13,8 @@ import uuid
 import zlib
 from pathlib import Path
 
+import disk_accounts
+
 DISK_SIZE = 166 * 1024 * 1024
 SECTOR_SIZE = 512
 DISK_SECTORS = DISK_SIZE // SECTOR_SIZE
@@ -66,8 +68,11 @@ LONG_NAME_FILE = "Read Me First.txt"
 LONG_NAME_CONTENTS = b"Long names from mtools work.\n"
 # The root's directories besides lost+found: the shell starts in /home, and
 # the build's programs go to /bin and /sbin.
-ROOT_DIRECTORIES = ("home", "bin", "sbin")
+ROOT_DIRECTORIES = ("home", "bin", "sbin", "etc")
+ACCOUNT_HOME = "home/feather"
 PROGRAM_MODE = 0o755
+REPOSITORY = Path(__file__).resolve().parent.parent
+SESSION_APPS_DIRECTORY = "/etc/desktop/apps"
 # The ext4 root's /samples, which the STORAGE kernel test and the shell part
 # ext4.py read; everything on the root belongs to user and group 0. extents.bin
 # is 2 MiB of 1 KiB blocks in which every fourth block is zeros, which mke2fs
@@ -97,6 +102,11 @@ EXT4_FILES = {
 EXT4_LINKS = {"link": "docs/nested/deep.txt"}
 # The ext2 partition, which the STORAGE kernel test and the shell part ext2.py
 # read and write. big.txt is past 64 KiB, so it needs an indirect block.
+# Version 2, so that a boot with root= on one of these volumes does not offer
+# to tighten it and write into the shared image.
+VOLUME_VERSION = {
+    "etc/security-version": f"{disk_accounts.SECURITY_VERSION}\n".encode()
+}
 EXT2_FILES = {
     "hello.txt": b"Hello from the ext2 partition.\n",
     "big.txt": b"".join(b"ext2 line %05d\n" % line for line in range(5000)),
@@ -284,7 +294,26 @@ def ext2_owner_of(name):
     return EXT2_OWNER, EXT2_SPECIAL_GROUPS.get(name, EXT2_OWNER)
 
 
-def set_owners(debugfs, volume_path, names, links, owner_of, environment):
+def root_owner_of(name):
+    if name == ACCOUNT_HOME:
+        return disk_accounts.HOME_USER, disk_accounts.HOME_USER
+    return 0, 0
+
+
+def root_modes():
+    """Full i_mode values (type and permission bits) for the root's account
+    files and the home."""
+    modes = {
+        f"etc/{name}": 0o100000 | mode
+        for name, (_, mode) in disk_accounts.ETC_FILES.items()
+    }
+    modes[ACCOUNT_HOME] = 0o040000 | disk_accounts.HOME_MODE
+    return modes
+
+
+def set_owners(
+    debugfs, volume_path, names, links, owner_of, environment, modes=None
+):
     """-d copies the host's owners, and the host's modes for links."""
     commands = []
     for name in names:
@@ -293,6 +322,8 @@ def set_owners(debugfs, volume_path, names, links, owner_of, environment):
         commands.append(f"sif /{name} gid {group}")
         if name in links:
             commands.append(f"sif /{name} mode 0120777")
+        if name in (modes or {}):
+            commands.append(f"sif /{name} mode 0{modes[name]:o}")
     with tempfile.NamedTemporaryFile("w", suffix=".txt") as command_file:
         command_file.write("\n".join(commands) + "\n")
         command_file.flush()
@@ -343,7 +374,64 @@ def install_programs(source, programs):
             target.chmod(PROGRAM_MODE)
 
 
-def make_root_tree(source, block_file, programs):
+def mac_desktop_files():
+    """tty1's service of init.desktop.conf with Control and Alt counting as
+    Super, for a Mac host, which keeps Command for itself."""
+    shipped = REPOSITORY / "initramfs" / "init.desktop.conf"
+    for line in shipped.read_text().splitlines():
+        if line.startswith("console /dev/tty1 "):
+            service = f'{line} --compositor "--ctrl-alt-super"\n'
+            return {"etc/init.d/desktop": service.encode()}
+    raise SystemExit(f"{shipped}: no console service for tty1")
+
+
+LOGIN_SERVICE = b"login /dev/tty1 restart=keep /system/login\n"
+
+SESSION_APP = (
+    "name=Key\nshort=Key\ndescription=A window that turns red at its first "
+    "key or press\nicon=note\ncolor=#3c7ea8\ncategory=Accessories\n"
+    'command=/system/wintest --title "Key" --size 400x260 --key-color\n'
+    "keywords=session test\nflags=single\nrole=\nrights=all\nview=\n"
+)
+
+
+SESSION_HANG_APP = (
+    "name=Hang\nshort=Hang\ndescription=A window of a program that hangs\n"
+    "icon=note\ncolor=#a83c3c\ncategory=Accessories\n"
+    "command=/system/wintest --hang\n"
+    "keywords=session test\nflags=single\nrole=\nrights=all\nview=\n"
+)
+
+
+def session_test_files(compositor_arguments, part):
+    """The /etc files of the session test (M43 B7): tty1's desktop with logs
+    and one window that shows its first key or press, and sessiontest."""
+    extra = ""
+    if part == "session":
+        extra = (
+            f'--shell "/system/deskshell --dock '
+            f'--apps {SESSION_APPS_DIRECTORY} --pin keycolor" --start hang '
+        )
+    service = (
+        "# build.sh SESSION_TEST: the desktop of session=desktop with logs\n"
+        "console /dev/tty1 restart=keep desktop --log "
+        f"--apps {SESSION_APPS_DIRECTORY} "
+        f'--compositor "{compositor_arguments} --log" '
+        f"{extra}--start keycolor\n"
+    )
+    files = {
+        "etc/init.d/desktop": service.encode(),
+        "etc/init.d/sessiontest": b"respawn /system/sessiontest\n",
+        f"{SESSION_APPS_DIRECTORY[1:]}/keycolor.app": SESSION_APP.encode(),
+    }
+    if part == "session":
+        files[f"{SESSION_APPS_DIRECTORY[1:]}/hang.app"] = (
+            SESSION_HANG_APP.encode()
+        )
+    return files
+
+
+def make_root_tree(source, block_file, programs, extra=None, etc_files=None):
     """The root's staging directory."""
     (source / "BLOCK.TXT").write_bytes(Path(block_file).read_bytes())
     (source / "BLOCK.TXT").chmod(0o644)
@@ -352,6 +440,12 @@ def make_root_tree(source, block_file, programs):
     if programs is not None:
         install_programs(source, programs)
     write_files(source / SAMPLES, EXT4_FILES, EXT4_LINKS)
+    (source / ACCOUNT_HOME).mkdir()
+    for name, (text, mode) in (etc_files or disk_accounts.ETC_FILES).items():
+        (source / "etc" / name).write_text(text)
+        (source / "etc" / name).chmod(mode)
+    if extra is not None:
+        write_files(source, extra, {})
     return finish_tree(source)
 
 
@@ -397,7 +491,9 @@ def run_mke2fs(
         )
 
 
-def make_root_volume(volume_path, sector_count, block_file, programs):
+def make_root_volume(
+    volume_path, sector_count, block_file, programs, extra=None, etc_files=None
+):
     """ext4 with mke2fs's default features (extents, 64bit, flex_bg,
     metadata_csum, ...); 1 KiB blocks and 256-byte inodes whatever the host's
     mke2fs.conf says for small volumes."""
@@ -405,7 +501,7 @@ def make_root_volume(volume_path, sector_count, block_file, programs):
     mke2fs = find_mke2fs()
     with tempfile.TemporaryDirectory() as source_name:
         source = Path(source_name)
-        names = make_root_tree(source, block_file, programs)
+        names = make_root_tree(source, block_file, programs, extra, etc_files)
         run_mke2fs(
             mke2fs,
             ("-t", "ext4", "-b", "1024", "-I", "256", "-J", "size=1"),
@@ -422,8 +518,9 @@ def make_root_volume(volume_path, sector_count, block_file, programs):
         volume_path,
         names,
         links,
-        lambda name: (0, 0),
+        root_owner_of,
         environment,
+        root_modes(),
     )
 
 
@@ -432,7 +529,9 @@ def make_ext2_volume(volume_path, sector_count):
     mke2fs = find_mke2fs()
     with tempfile.TemporaryDirectory() as source_name:
         source = Path(source_name)
-        write_files(source, EXT2_FILES, EXT2_LINKS, EXT2_SPECIAL_MODES)
+        write_files(
+            source, EXT2_FILES | VOLUME_VERSION, EXT2_LINKS, EXT2_SPECIAL_MODES
+        )
         names = finish_tree(source)
         run_mke2fs(
             mke2fs,
@@ -459,7 +558,7 @@ def make_ext3_volume(volume_path, sector_count):
     mke2fs = find_mke2fs()
     with tempfile.TemporaryDirectory() as source_name:
         source = Path(source_name)
-        write_files(source, EXT3_FILES, EXT3_LINKS)
+        write_files(source, EXT3_FILES | VOLUME_VERSION, EXT3_LINKS)
         names = finish_tree(source)
         run_mke2fs(
             mke2fs,
@@ -595,6 +694,45 @@ def main():
         default="mbr",
         help="Partition table type",
     )
+    parser.add_argument(
+        "--mac-super-key",
+        action="store_true",
+        help="Start the desktop on tty1 with Control and Alt as Super",
+    )
+    parser.add_argument(
+        "--login-service",
+        action="store_true",
+        help="Replace tty1's shell with login (init.d/login)",
+    )
+    parser.add_argument(
+        "--second-root",
+        action="store_true",
+        help="Add a second uid 0 account, toor, with no password",
+    )
+    parser.add_argument(
+        "--desktop-compositor",
+        default="--dev",
+        help="The compositor's options in the session test",
+    )
+    parser.add_argument(
+        "--session-test",
+        action="store_true",
+        help="Run the desktop of session=desktop with logs, one test window "
+        "and the sessiontest service (build.sh SESSION_TEST)",
+    )
+    parser.add_argument(
+        "--session-part",
+        choices=("lock", "session"),
+        default="lock",
+        help="lock: the account has a password; session: it has none and "
+        "the desktop shell runs",
+    )
+    parser.add_argument(
+        "--interface-scale",
+        choices=("100", "200"),
+        default="100",
+        help="200: the desktop's scale in /etc/session",
+    )
     args = parser.parse_args()
 
     assert CONTAINER_END <= DISK_SECTORS - GPT_TABLE_SECTORS - 1
@@ -612,7 +750,27 @@ def main():
 
     with tempfile.TemporaryDirectory() as work:
         volume = Path(work) / "root.img"
-        make_root_volume(volume, root_sectors, args.file, args.programs)
+        extra = mac_desktop_files() if args.mac_super_key else None
+        if args.login_service:
+            extra = {**(extra or {}), "etc/init.d/login": LOGIN_SERVICE}
+        if args.session_test:
+            extra = {
+                **(extra or {}),
+                **session_test_files(
+                    args.desktop_compositor, args.session_part
+                ),
+            }
+        if args.interface_scale != "100":
+            text = f"scale={args.interface_scale}\n"
+            extra = {**(extra or {}), "etc/session": text.encode()}
+        accounts = None
+        if args.second_root:
+            accounts = disk_accounts.etc_files_with_second_root()
+        if args.session_test and args.session_part == "session":
+            accounts = disk_accounts.etc_files_without_password()
+        make_root_volume(
+            volume, root_sectors, args.file, args.programs, extra, accounts
+        )
         copy_volume(volume, image, ROOT_START)
         volume = Path(work) / "ext3.img"
         make_ext3_volume(volume, ext3_sectors)

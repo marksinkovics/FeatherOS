@@ -68,7 +68,8 @@ void InitializeInterruptController()
     WritePort(PicSlaveData, 0x01);
     WaitForIo();
 
-    WritePort(PicMasterData, 0xFE);
+    // IRQ0 stays masked until a PIT is programmed: an unprogrammed PIT counts from a stale divisor.
+    WritePort(PicMasterData, 0xFF);
     WritePort(PicSlaveData, 0xFF);
 }
 
@@ -98,6 +99,15 @@ void UnmaskIrq(uint8_t irq)
     }
 }
 
+bool IrqMasked(uint8_t irq)
+{
+    if (irq >= 8)
+    {
+        Panic("Invalid x86 IRQ query");
+    }
+    return (ReadPort(PicMasterData) & (1U << irq)) != 0;
+}
+
 void StartPit(uint32_t frequency_hz)
 {
     if (frequency_hz == 0 || frequency_hz > PitInputFrequency)
@@ -109,6 +119,7 @@ void StartPit(uint32_t frequency_hz)
     WritePort(PitCommand, 0x36);
     WritePort(PitChannel0, divisor & 0xFF);
     WritePort(PitChannel0, divisor >> 8);
+    UnmaskIrq(0);
 }
 
 void StopPit()

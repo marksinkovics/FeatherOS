@@ -26,6 +26,14 @@ enum class Mode : uint8_t
     Nvme,
     Ahci,
     StoragePolicy,
+    Splash,
+    SplashKeys,
+    SplashPanic,
+    SplashStall,
+    SplashDamaged,
+    SplashHandover,
+    PanicEarly,
+    PanicLate,
 };
 
 // False for a test= option that names no mode; options are separated by spaces.

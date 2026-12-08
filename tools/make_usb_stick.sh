@@ -3,9 +3,16 @@
 # initramfs from build/x86_64/, and after it a FAT16 partition "FeatherOS log" (LOG_MIB MiB,
 # default 32, with a logs/ directory) to save dmesg to, for a USB stick in an x86-64 UEFI machine.
 #
+# Limine's menu has "FeatherOS" (the splash and the desktop), "FeatherOS (text console)" (consoles
+# at 1024x768, the fallback) and the text console once for each timer setting to try when the boot
+# hangs.
+#
 # usage: tools/make_usb_stick.sh [image]            (default build/x86_64/featheros-usb.img)
 # Needs the artifacts of "./build.sh --arch x86_64 build", python3 and mtools (mformat, mcopy).
-# LIMINE_TIMEOUT=N (default 5) sets Limine's menu delay; KERNEL_CMDLINE adds kernel arguments.
+# LIMINE_TIMEOUT=N (default 5) sets Limine's menu delay; KERNEL_CMDLINE adds kernel arguments to
+# every entry. SCREEN=WxH|auto (default 1920x1080) is the desktop entry's screen; auto leaves it to
+# Limine. LIMINE_DEFAULT_ENTRY=1|2 (default 1) is the entry the menu starts with.
+# SCALE=100|200 (default 100): 200 adds /etc/session to the initramfs for the desktop at 200%.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -15,6 +22,9 @@ IMAGE="${1:-$BUILD_DIR/featheros-usb.img}"
 TIMEOUT="${LIMINE_TIMEOUT:-5}"
 CMDLINE="${KERNEL_CMDLINE:-}"
 LOG_MIB="${LOG_MIB:-32}"
+SCREEN_SIZE="${SCREEN:-1920x1080}"
+DEFAULT_ENTRY="${LIMINE_DEFAULT_ENTRY:-1}"
+SCALE="${SCALE:-100}"
 LIMINE_EFI="$ROOT_DIR/deps/limine/BOOTX64.EFI"
 CONFIG="$ROOT_DIR/configs/x86_64/limine.conf"
 
@@ -26,8 +36,23 @@ die() {
 case "$TIMEOUT" in
     "" | *[!0-9]*) die "LIMINE_TIMEOUT must be a number of seconds, not '$TIMEOUT'" ;;
 esac
+case "$DEFAULT_ENTRY" in
+    1 | 2) ;;
+    *) die "LIMINE_DEFAULT_ENTRY must be 1 or 2, not '$DEFAULT_ENTRY'" ;;
+esac
+# 2560x1600 is the largest screen the kernel's console takes.
+if [ "$SCREEN_SIZE" != auto ]; then
+    if ! [[ "$SCREEN_SIZE" =~ ^([1-9][0-9]{2,3})x([1-9][0-9]{2,3})$ ]] ||
+        [ "${BASH_REMATCH[1]}" -gt 2560 ] || [ "${BASH_REMATCH[2]}" -gt 1600 ]; then
+        die "SCREEN must be auto or WIDTHxHEIGHT up to 2560x1600, not '$SCREEN_SIZE'"
+    fi
+fi
 case "$LOG_MIB" in
     "" | *[!0-9]*) die "LOG_MIB must be a number of MiB, not '$LOG_MIB'" ;;
+esac
+case "$SCALE" in
+    100 | 200) ;;
+    *) die "SCALE must be 100 or 200, not '$SCALE'" ;;
 esac
 # FAT16 with 4 sectors per cluster needs 4085 to 65524 clusters: 16 MiB to 127 MiB.
 if [ "$LOG_MIB" -lt 16 ] || [ "$LOG_MIB" -gt 127 ]; then
@@ -53,11 +78,38 @@ log_first=$((2048 + partition_sectors))
 total_sectors=$(((partition_mib + LOG_MIB + 2) * 2048))
 
 config_file="$(mktemp)"
-trap 'rm -f "$config_file"' EXIT
-sed "s/^timeout: .*/timeout: $TIMEOUT/" "$CONFIG" >"$config_file"
-if [ -n "$CMDLINE" ]; then
-    printf '\n    cmdline: %s\n' "$CMDLINE" >>"$config_file"
+marker_file="$(mktemp)"
+scale_dir="$(mktemp -d)"
+trap 'rm -rf "$config_file" "$marker_file" "$scale_dir"' EXIT
+initramfs="$BUILD_DIR/initramfs.tar"
+if [ "$SCALE" != 100 ]; then
+    initramfs="$scale_dir/initramfs.tar"
+    cp "$BUILD_DIR/initramfs.tar" "$initramfs"
+    mkdir "$scale_dir/etc"
+    printf 'scale=%s\n' "$SCALE" >"$scale_dir/etc/session"
+    COPYFILE_DISABLE=1 tar -rf "$initramfs" -C "$scale_dir" etc/session
 fi
+
+# One menu entry from configs/x86_64/limine.conf's: name, screen (auto: no line), kernel arguments.
+entry() {
+    printf '\n/%s\n' "$1"
+    awk 'found && !/^[[:space:]]*(resolution|cmdline):/ && NF; /^\// { found = 1 }' "$CONFIG"
+    if [ "$2" != auto ]; then
+        printf '    resolution: %s\n' "$2"
+    fi
+    if [ -n "$3" ]; then
+        printf '    cmdline: %s\n' "$3"
+    fi
+}
+
+{
+    awk '/^\// { exit } { print }' "$CONFIG" | sed "s/^timeout: .*/timeout: $TIMEOUT/"
+    printf 'default_entry: %s\n' "$DEFAULT_ENTRY"
+    entry "FeatherOS" "$SCREEN_SIZE" "session=desktop boot=splash${CMDLINE:+ $CMDLINE}"
+    entry "FeatherOS (text console)" 1024x768 "$CMDLINE"
+} >"$config_file"
+printf 'The log partition of a FeatherOS stick; hwreport --save writes only where this file is.\n' \
+    >"$marker_file"
 
 mkdir -p "$(dirname "$IMAGE")"
 rm -f "$IMAGE"
@@ -126,15 +178,16 @@ log_target="$IMAGE@@$((log_first * 512))"
 mformat -i "$target" -F -T "$partition_sectors" -v FEATHEROS ::
 mformat -i "$log_target" -H "$log_first" -T "$log_sectors" -c 4 -v FEATHERLOG ::
 mmd -i "$log_target" ::/logs
+mcopy -i "$log_target" "$marker_file" ::/featheros-log
 mmd -i "$target" ::/EFI ::/EFI/BOOT
 mcopy -i "$target" "$LIMINE_EFI" ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i "$target" "$config_file" ::/limine.conf
 mcopy -i "$target" "$BUILD_DIR/kernel.elf" ::/kernel.elf
-mcopy -i "$target" "$BUILD_DIR/initramfs.tar" ::/initramfs.tar
+mcopy -i "$target" "$initramfs" ::/initramfs.tar
 
 mdir -i "$target" :: >/dev/null || die "the ESP is not readable"
 mdir -i "$target" ::/EFI/BOOT >/dev/null || die "the ESP lacks EFI/BOOT"
 mdir -i "$log_target" ::/logs >/dev/null || die "the log partition lacks logs/"
 
 printf 'Wrote %s (%d MiB, Limine timeout %s s).\n' "$IMAGE" "$((partition_mib + LOG_MIB + 2))" "$TIMEOUT"
-printf 'Write it to a stick with: sudo dd if=%s of=/dev/rdiskN bs=4m (macOS; diskutil list, unmount first)\n' "$IMAGE"
+printf 'To write it to a stick see docs/hardware-test.md: dd to the wrong disk destroys it.\n'

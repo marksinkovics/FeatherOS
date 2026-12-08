@@ -145,6 +145,8 @@ TEST_CASE("usbhid=report and ps2=off")
     REQUIRE(ParsePs2("ps2=off") == Ps2Mode::Off);
     REQUIRE(ParsePs2("usb=off ps2=off test=input") == Ps2Mode::Off);
     REQUIRE(ParsePs2("ps2=off ps2=on") == Ps2Mode::Default);
+    REQUIRE(ParsePs2("usb=off ps2=relative") == Ps2Mode::Relative);
+    REQUIRE(ParsePs2("ps2=relative ps2=off") == Ps2Mode::Off);
     REQUIRE(ParsePs2("ps2= ps2=offx xps2=off") == Ps2Mode::Default);
 
     FeatherOS::BootOptions::SelectUsbHid(UsbHidMode::Report);
@@ -177,4 +179,233 @@ TEST_CASE("storage= selects the NVMe and AHCI write mode")
     REQUIRE(FeatherOS::BootOptions::SelectedStorage() == StorageMode::ReadOnly);
     FeatherOS::BootOptions::SelectStorage(StorageMode::Auto);
     REQUIRE(FeatherOS::BootOptions::SelectedStorage() == StorageMode::Auto);
+}
+
+TEST_CASE("screen= asks for a size", "[boot_options]")
+{
+    using FeatherOS::BootOptions::ParseScreen;
+    using FeatherOS::BootOptions::ScreenSize;
+    auto size = [](const char* text)
+    {
+        const ScreenSize parsed = ParseScreen(text);
+        return std::to_string(parsed.width) + "x" + std::to_string(parsed.height);
+    };
+
+    CHECK(size(nullptr) == "0x0");
+    CHECK(size("") == "0x0");
+    CHECK(size("quiet test=shell root=vda1") == "0x0");
+    CHECK(size("screen=1920x1080") == "1920x1080");
+    CHECK(size("screen=1366x768") == "1366x768");
+    CHECK(size("screen=320x320") == "320x320");
+    CHECK(size("screen=16384x16384") == "16384x16384");
+    CHECK(size("  quiet   screen=800x600  root=vda1 ") == "800x600");
+    CHECK(size("root=vda1 screen=1024x768") == "1024x768");
+}
+
+TEST_CASE("screen=: the last one wins, and a malformed one is absent", "[boot_options]")
+{
+    using FeatherOS::BootOptions::ParseScreen;
+    auto size = [](const char* text)
+    {
+        const auto parsed = ParseScreen(text);
+        return std::to_string(parsed.width) + "x" + std::to_string(parsed.height);
+    };
+
+    CHECK(size("screen=800x600 screen=1920x1080") == "1920x1080");
+    CHECK(size("screen=1920x1080 screen=800x600") == "800x600");
+    CHECK(size("screen=1920x1080 screen=") == "0x0");
+    CHECK(size("screen=1920x1080 screen=1920") == "0x0");
+    CHECK(size("screen=junk screen=1280x720") == "1280x720");
+
+    for (const char* text :
+         {"screen=0x0", "screen=0800x600", "screen=800x0600", "screen=1920x1080x32",
+          "screen=99999x1080", "screen=1080x99999", "screen=1920x", "screen=x1080",
+          "screen=1920", "screen=1920X1080", "screen=1920 x1080", "screen=1920x1080z",
+          "screen=-1920x1080", "screen=+1920x1080", "screen=1920x-1080", "screen=1920,1080",
+          "screen=319x600", "screen=800x319", "screen=16385x600", "screen=800x16385",
+          "screen=4294967297x1080", "screen=1080x4294967297",
+          "screen=99999999999999999999x1080", "screen=1080x99999999999999999999",
+          "screen=18446744073709551617x1080", "screen=1920x1080x", "screen=0xAx600"})
+    {
+        INFO(text);
+        CHECK(size(text) == "0x0");
+    }
+
+    // Words that only end or start like the option are others.
+    CHECK(size("xscreen=1920x1080 screens=1920x1080 SCREEN=1920x1080") == "0x0");
+}
+
+TEST_CASE("screen= is kept by SelectScreen", "[boot_options]")
+{
+    using namespace FeatherOS::BootOptions;
+    SelectScreen({1920, 1080});
+    CHECK(SelectedScreen().width == 1920);
+    CHECK(SelectedScreen().height == 1080);
+    SelectScreen({0, 0});
+    CHECK(SelectedScreen().width == 0);
+    CHECK(SelectedScreen().height == 0);
+}
+
+TEST_CASE("boot= selects the splash or the text console", "[boot_options]")
+{
+    using FeatherOS::BootOptions::BootMode;
+    using FeatherOS::BootOptions::ParseBoot;
+
+    CHECK(ParseBoot(nullptr) == BootMode::Default);
+    CHECK(ParseBoot("") == BootMode::Default);
+    CHECK(ParseBoot("   ") == BootMode::Default);
+    CHECK(ParseBoot("screen=1024x768 root=vda1 test=shell") == BootMode::Default);
+    CHECK(ParseBoot("boot=splash") == BootMode::Splash);
+    CHECK(ParseBoot("boot=verbose") == BootMode::Verbose);
+    CHECK(ParseBoot("  screen=1024x768   boot=splash  test=shell ") == BootMode::Splash);
+    CHECK(ParseBoot("root=vda1 boot=verbose") == BootMode::Verbose);
+}
+
+TEST_CASE("boot=: the last one wins, and any other value is absent", "[boot_options]")
+{
+    using FeatherOS::BootOptions::BootMode;
+    using FeatherOS::BootOptions::ParseBoot;
+
+    CHECK(ParseBoot("boot=splash boot=verbose") == BootMode::Verbose);
+    CHECK(ParseBoot("boot=verbose boot=splash") == BootMode::Splash);
+    CHECK(ParseBoot("boot=splash boot=") == BootMode::Default);
+    CHECK(ParseBoot("boot=splash boot=quiet") == BootMode::Default);
+    CHECK(ParseBoot("boot=verbose boot=junk boot=splash") == BootMode::Splash);
+
+    for (const char* text : {"boot=", "boot=Splash", "boot=SPLASH", "boot=splash2", "boot=splas",
+                             "boot=splash,verbose", "boot=verbose=1", "boot= splash", "boot=1",
+                             "boot=on", "boot=splashx", "boot=\tsplash"})
+    {
+        INFO(text);
+        CHECK(ParseBoot(text) == BootMode::Default);
+    }
+
+    // Words that only end or start like the option are others.
+    CHECK(ParseBoot("reboot=splash xboot=splash boots=splash boot:splash BOOT=splash") ==
+          BootMode::Default);
+}
+
+TEST_CASE("boot= is kept by SelectBoot, and a test run never gets the splash", "[boot_options]")
+{
+    using namespace FeatherOS::BootOptions;
+    CHECK(SelectedBoot() == BootMode::Default);
+    SelectBoot(BootMode::Splash);
+    CHECK(SelectedBoot() == BootMode::Splash);
+    SelectBoot(ParseBoot("screen=1920x1080 test=shell"));
+    CHECK(SelectedBoot() == BootMode::Default);
+}
+
+TEST_CASE("apic= asks for x2APIC mode", "[boot options][local apic]")
+{
+    using FeatherOS::BootOptions::ApicMode;
+    using FeatherOS::BootOptions::ParseApic;
+    CHECK(ParseApic(nullptr) == ApicMode::Default);
+    CHECK(ParseApic("") == ApicMode::Default);
+    CHECK(ParseApic("screen=1024x768 test=smp") == ApicMode::Default);
+    CHECK(ParseApic("apic=x2apic") == ApicMode::X2Apic);
+    CHECK(ParseApic("root=vda1 apic=x2apic test=smp") == ApicMode::X2Apic);
+    CHECK(ParseApic("apic=x2apic apic=xapic") == ApicMode::Default);
+    CHECK(ParseApic("apic=xapic apic=x2apic") == ApicMode::X2Apic);
+    CHECK(ParseApic("apic=x2apicx xapic=x2apic apic=") == ApicMode::Default);
+
+    FeatherOS::BootOptions::SelectApic(ApicMode::X2Apic);
+    CHECK(FeatherOS::BootOptions::SelectedApic() == ApicMode::X2Apic);
+    FeatherOS::BootOptions::SelectApic(ApicMode::Default);
+}
+
+TEST_CASE("calibrate= forces a timer calibration source", "[boot options][timer]")
+{
+    using FeatherOS::BootOptions::CalibrateSource;
+    using FeatherOS::BootOptions::ParseCalibrate;
+    CHECK(ParseCalibrate(nullptr) == CalibrateSource::Auto);
+    CHECK(ParseCalibrate("") == CalibrateSource::Auto);
+    CHECK(ParseCalibrate("calibrate=cpuid") == CalibrateSource::Cpuid);
+    CHECK(ParseCalibrate("root=vda1 calibrate=hpet test=timer") == CalibrateSource::Hpet);
+    CHECK(ParseCalibrate("calibrate=pmtimer") == CalibrateSource::PmTimer);
+    CHECK(ParseCalibrate("calibrate=pit") == CalibrateSource::Pit);
+    CHECK(ParseCalibrate("calibrate=pit calibrate=hpet") == CalibrateSource::Hpet);
+    CHECK(ParseCalibrate("calibrate=pit calibrate=other") == CalibrateSource::Auto);
+    CHECK(ParseCalibrate("calibrate=hpetx xcalibrate=pit calibrate=") == CalibrateSource::Auto);
+}
+
+TEST_CASE("T29a: recovery is one bare word, in no other spelling", "[boot_options]")
+{
+    using FeatherOS::BootOptions::ParseRecovery;
+
+    for (const char* text : {"", "   ", "root=vda1", "recovery=1", "recovery=", "norecovery",
+                             "recoveryx", "xrecovery", "Recovery", "RECOVERY", "recover",
+                             "recovery,", "test=recovery", "root=vda1 test=recovery",
+                             "boot=recovery", "recovery:1", "root=vda1\trecovery", "recovery\ttest=shell"})
+    {
+        INFO(text);
+        CHECK_FALSE(ParseRecovery(text));
+    }
+    CHECK_FALSE(ParseRecovery(nullptr));
+    for (const char* text :
+         {"recovery", "  recovery ", "root=vda1 recovery test=input", "recovery recovery",
+          "recovery=1 recovery"})
+    {
+        INFO(text);
+        CHECK(ParseRecovery(text));
+    }
+}
+
+TEST_CASE("T29a: SelectRecovery keeps the value, and a boot without the word clears it",
+          "[boot_options]")
+{
+    using namespace FeatherOS::BootOptions;
+    CHECK_FALSE(SelectedRecovery());
+    SelectRecovery(ParseRecovery("root=vda3 recovery"));
+    CHECK(SelectedRecovery());
+    SelectRecovery(ParseRecovery("root=vda3"));
+    CHECK_FALSE(SelectedRecovery());
+}
+
+TEST_CASE("T15: session= is desktop only for that value, the last one wins", "[boot_options]")
+{
+    using FeatherOS::BootOptions::ParseSession;
+    using FeatherOS::BootOptions::SessionMode;
+
+    CHECK(ParseSession(nullptr) == SessionMode::Text);
+    CHECK(ParseSession("") == SessionMode::Text);
+    CHECK(ParseSession("screen=1024x768 root=vda1 test=shell") == SessionMode::Text);
+    CHECK(ParseSession("session=desktop") == SessionMode::Desktop);
+    CHECK(ParseSession("  screen=1024x768   session=desktop  boot=splash ") == SessionMode::Desktop);
+    CHECK(ParseSession("session=text") == SessionMode::Text);
+    CHECK(ParseSession("session=desktop session=text") == SessionMode::Text);
+    CHECK(ParseSession("session=text session=desktop") == SessionMode::Desktop);
+    CHECK(ParseSession("session=desktop session=junk") == SessionMode::Text);
+    CHECK(ParseSession("session=desktop session=") == SessionMode::Text);
+
+    for (const char* text : {"session=", "session=Desktop", "session=DESKTOP", "session=desktop2",
+                             "session=deskto", "session=desktop,text", "session=desktop=1",
+                             "session= desktop", "session=1", "session=\tdesktop", "desktop",
+                             "xsession=desktop", "sessions=desktop", "session:desktop",
+                             "boot=desktop", "test=session=desktop"})
+    {
+        INFO(text);
+        CHECK(ParseSession(text) == SessionMode::Text);
+    }
+}
+
+TEST_CASE("T15: recovery wins over session=desktop", "[boot_options]")
+{
+    using namespace FeatherOS::BootOptions;
+
+    SelectRecovery(false);
+    SelectSession(SessionMode::Text);
+    CHECK_FALSE(StartsDesktopSession());
+    SelectSession(ParseSession("session=desktop"));
+    CHECK(SelectedSession() == SessionMode::Desktop);
+    CHECK(StartsDesktopSession());
+    SelectRecovery(ParseRecovery("session=desktop recovery"));
+    CHECK(SelectedSession() == SessionMode::Desktop);
+    CHECK(SelectedRecovery());
+    CHECK_FALSE(StartsDesktopSession());
+    SelectRecovery(ParseRecovery("recovery session=desktop"));
+    CHECK_FALSE(StartsDesktopSession());
+
+    SelectRecovery(false);
+    SelectSession(ParseSession("root=vda3"));
+    CHECK_FALSE(StartsDesktopSession());
 }

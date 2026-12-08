@@ -240,7 +240,7 @@ int main(int argc, char** argv)
         return 1;
     }
     const int log = open(
-        options.file, O_WRONLY | O_CREAT | O_CLOEXEC | (options.append ? O_APPEND : O_TRUNC), 0644);
+        options.file, O_WRONLY | O_CREAT | O_CLOEXEC | (options.append ? O_APPEND : O_TRUNC), 0666);
     if (log < 0)
     {
         printf("script: %s: %s\n", options.file, strerror(errno));

@@ -19,8 +19,14 @@ constexpr int SignalSegmentationFault = 11;
 constexpr uint64_t PollMilliseconds = 10;
 // posix_spawnp's search list when PATH is not set.
 constexpr char DefaultSearchPath[] = "/bin:/sbin:/system";
-// The kernel's limit on running children per process.
-constexpr size_t MaximumChildren = 16;
+// The most children the kernel lets a process have (ResourceChildren's ceiling, which only a holder
+// of Identity can reach), so every child that can be alive is tracked.
+constexpr size_t MaximumChildren = FeatherOS::User::MaximumChildLimit;
+// What the _np setters select in posix_spawnattr_t::selected.
+constexpr unsigned SelectedCredentials = 1;
+constexpr unsigned SelectedRights = 2;
+constexpr unsigned SelectedDirectory = 4;
+constexpr unsigned SelectedDescriptors = 8;
 
 enum FileActionKind
 {
@@ -37,6 +43,9 @@ struct SavedDescriptor
     int descriptor;
     // -1 if the descriptor was closed.
     int copy;
+    // dup2 makes a descriptor that is not close-on-exec, so the flag is put back by hand: a
+    // restored descriptor that lost it would leak into the caller's next child.
+    bool close_on_exec;
 };
 
 // Keeps the first state of each descriptor the actions touch, so it can be put back.
@@ -59,7 +68,8 @@ struct SavedDescriptors
         {
             return false;
         }
-        entries[count++] = {descriptor, copy};
+        const int flags = copy >= 0 ? fcntl(descriptor, F_GETFD) : 0;
+        entries[count++] = {descriptor, copy, flags > 0 && (flags & FD_CLOEXEC) != 0};
         return true;
     }
 
@@ -72,6 +82,10 @@ struct SavedDescriptors
             if (saved.copy >= 0)
             {
                 dup2(saved.copy, saved.descriptor);
+                if (saved.close_on_exec)
+                {
+                    fcntl(saved.descriptor, F_SETFD, FD_CLOEXEC);
+                }
                 close(saved.copy);
             }
             else
@@ -107,7 +121,7 @@ int ApplyFileActions(const posix_spawn_file_actions_t& file_actions, SavedDescri
             continue;
         }
         // The open stands in for the child's, so it must not give this process a terminal.
-        const int opened = open(action.path, (action.flags & ~O_CLOEXEC) | O_NOCTTY);
+        const int opened = open(action.path, (action.flags & ~O_CLOEXEC) | O_NOCTTY, action.mode);
         if (opened < 0)
         {
             return errno;
@@ -225,12 +239,47 @@ int WaitFor(pid_t child, int* status, int options)
     return 0;
 }
 
+// What the _np setters chose, as SpawnWith takes it; the Spawn flags are already in `flags`.
+void BuildRequest(const posix_spawnattr_t& attributes, uint64_t flags,
+                  FeatherOS::User::SpawnRequest* request)
+{
+    request->flags = flags;
+    if ((attributes.selected & SelectedCredentials) != 0)
+    {
+        request->flags |= FeatherOS::User::SpawnSetIdentity;
+        request->user = attributes.user;
+        request->group = attributes.group;
+        request->group_count = attributes.group_count;
+        for (unsigned index = 0; index < attributes.group_count; ++index)
+        {
+            request->groups[index] = attributes.groups[index];
+        }
+        request->file_mask = attributes.file_mask;
+    }
+    if ((attributes.selected & SelectedRights) != 0)
+    {
+        request->flags |= FeatherOS::User::SpawnSetRights;
+        request->rights = attributes.rights;
+    }
+    if ((attributes.selected & SelectedDescriptors) != 0)
+    {
+        request->flags |= FeatherOS::User::SpawnLimitDescriptors;
+        request->descriptors = attributes.descriptors;
+    }
+    if ((attributes.selected & SelectedDirectory) != 0)
+    {
+        request->flags |= FeatherOS::User::SpawnSetDirectory;
+        request->working_directory = reinterpret_cast<uint64_t>(attributes.directory);
+    }
+}
+
 } // namespace
 
 int posix_spawn(pid_t* pid, const char* path, const posix_spawn_file_actions_t* file_actions,
                 const posix_spawnattr_t* attributes, char* const argv[], char* const envp[])
 {
     uint64_t flags = 0;
+    FeatherOS::User::SpawnRequest request = {};
     if (attributes != nullptr)
     {
         flags |=
@@ -266,7 +315,16 @@ int posix_spawn(pid_t* pid, const char* path, const posix_spawn_file_actions_t* 
             return error;
         }
     }
-    const uint64_t child = FeatherOS::User::Spawn(line, flags, environment);
+    uint64_t child;
+    if (attributes != nullptr && attributes->selected != 0)
+    {
+        BuildRequest(*attributes, flags, &request);
+        child = FeatherOS::User::SpawnWith(line, &request, environment);
+    }
+    else
+    {
+        child = FeatherOS::User::Spawn(line, flags, environment);
+    }
     saved.Restore();
     if (FeatherOS::User::IsSyscallError(child))
     {
@@ -319,13 +377,13 @@ int posix_spawn_file_actions_init(posix_spawn_file_actions_t* file_actions)
 int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t* file_actions, int descriptor,
                                      int target)
 {
-    return AddFileAction(file_actions, {ActionDuplicate, target, descriptor, 0, {}});
+    return AddFileAction(file_actions, {ActionDuplicate, target, descriptor, 0, 0, {}});
 }
 
 int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t* file_actions, int descriptor,
-                                     const char* path, int flags, mode_t)
+                                     const char* path, int flags, mode_t mode)
 {
-    __posix_spawn_file_action action = {ActionOpen, descriptor, 0, flags, {}};
+    __posix_spawn_file_action action = {ActionOpen, descriptor, 0, flags, mode, {}};
     const size_t length = strlen(path);
     if (length >= sizeof(action.path))
     {
@@ -337,7 +395,7 @@ int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t* file_actions, i
 
 int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t* file_actions, int descriptor)
 {
-    return AddFileAction(file_actions, {ActionClose, descriptor, 0, 0, {}});
+    return AddFileAction(file_actions, {ActionClose, descriptor, 0, 0, 0, {}});
 }
 
 int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t*)
@@ -347,8 +405,7 @@ int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t*)
 
 int posix_spawnattr_init(posix_spawnattr_t* attributes)
 {
-    attributes->flags = 0;
-    attributes->process_group = 0;
+    memset(attributes, 0, sizeof(*attributes));
     return 0;
 }
 
@@ -386,6 +443,69 @@ int posix_spawnattr_setpgroup(posix_spawnattr_t* attributes, pid_t process_group
         return EINVAL;
     }
     attributes->process_group = process_group;
+    return 0;
+}
+
+int posix_spawnattr_setcredentials_np(posix_spawnattr_t* attributes, uid_t user, gid_t group,
+                                      const gid_t* groups, int group_count, mode_t file_mask)
+{
+    constexpr unsigned MaximumGroups = FeatherOS::User::MaximumGroups;
+    constexpr unsigned KeepId = FeatherOS::User::KeepId;
+    bool valid = group_count >= 0 && group_count <= static_cast<int>(MaximumGroups) &&
+                 (group_count == 0 || groups != nullptr) && file_mask <= 0777 && user != KeepId &&
+                 group != KeepId;
+    for (int index = 0; valid && index < group_count; ++index)
+    {
+        valid = groups[index] != KeepId;
+    }
+    if (!valid)
+    {
+        return EINVAL;
+    }
+    attributes->selected |= SelectedCredentials;
+    attributes->user = user;
+    attributes->group = group;
+    attributes->group_count = static_cast<unsigned>(group_count);
+    memset(attributes->groups, 0, sizeof(attributes->groups));
+    for (int index = 0; index < group_count; ++index)
+    {
+        attributes->groups[index] = groups[index];
+    }
+    attributes->file_mask = file_mask;
+    return 0;
+}
+
+int posix_spawnattr_setrights_np(posix_spawnattr_t* attributes, unsigned long long rights)
+{
+    attributes->selected |= SelectedRights;
+    attributes->rights = rights;
+    return 0;
+}
+
+int posix_spawnattr_setdirectory_np(posix_spawnattr_t* attributes, const char* path)
+{
+    if (path == nullptr || *path == '\0')
+    {
+        return EINVAL;
+    }
+    const size_t length = strlen(path);
+    if (length >= sizeof(attributes->directory))
+    {
+        return ENAMETOOLONG;
+    }
+    memcpy(attributes->directory, path, length + 1);
+    attributes->selected |= SelectedDirectory;
+    return 0;
+}
+
+int posix_spawnattr_setdescriptors_np(posix_spawnattr_t* attributes, int count)
+{
+    if (count < 0 || static_cast<uint64_t>(count) > FeatherOS::User::MaximumDescriptorLimit)
+    {
+        return EINVAL;
+    }
+    attributes->selected |= SelectedDescriptors;
+    attributes->descriptors = static_cast<unsigned>(count);
     return 0;
 }
 

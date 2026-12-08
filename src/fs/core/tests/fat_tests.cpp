@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+#include <set>
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/little_endian.h"
@@ -13,6 +14,7 @@
 #include <cstring>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -198,6 +200,28 @@ TEST_CASE("FAT16 creates a file and writes it across clusters")
     REQUIRE(ReadAll(*fat, Lookup(*fat, "NEW.TXT")) == contents);
 }
 
+TEST_CASE("FAT16 ignores the owner, group and mode a node is created with")
+{
+    Fat16Image image;
+    MountedFilesystem fat(Fat16Type(), image.Device());
+    const FeatherDisk::NewNode node = {
+        .mode = 0600, .owner = 70000, .group = 70001, .reserve = FeatherDisk::Reserve::Keep};
+    const NodeId plain = Value(fat->Create(fat->Root(), "PLAIN.TXT", 0644));
+    const NodeId owned = Value(fat->Create(fat->Root(), "OWNED.TXT", node));
+    const NodeId plain_directory = Value(fat->MakeDirectory(fat->Root(), "PLAIND", 0755));
+    const NodeId owned_directory = Value(fat->MakeDirectory(fat->Root(), "OWNEDD", node));
+    for (const auto& [first, second] :
+         {std::pair{plain, owned}, std::pair{plain_directory, owned_directory}})
+    {
+        const FeatherDisk::Attributes before = Value(fat->GetAttributes(first));
+        const FeatherDisk::Attributes after = Value(fat->GetAttributes(second));
+        REQUIRE(after.mode == before.mode);
+        REQUIRE(after.owner == before.owner);
+        REQUIRE(after.group == before.group);
+    }
+    REQUIRE(ErrorOf(fat->SymbolicLink(fat->Root(), "LINK", "x", node)) == Error::Unsupported);
+}
+
 TEST_CASE("FAT16 overwrites in place and appends at a cluster boundary")
 {
     Fat16Image image;
@@ -356,6 +380,65 @@ TEST_CASE("FAT16 creates nested directories and files inside them")
     REQUIRE(ErrorOf(fat->Remove(root, "docs")) == Error::IsDirectory);
     REQUIRE(ErrorOf(Walk(*fat, "BLOCK.TXT/x")) == Error::NotDirectory);
     REQUIRE(ErrorOf(fat->RemoveDirectory(root, "BLOCK.TXT")) == Error::NotDirectory);
+}
+
+TEST_CASE("FAT16 never gives the alias of a long name made around a cookie")
+{
+    Fat16Image image;
+    MountedFilesystem fat(Fat16Type(), image.Device());
+    const NodeId docs = Value(fat->MakeDirectory(fat->Root(), "docs", 0755));
+    Value(fat->Create(docs, "A", 0644));
+    Value(fat->Create(docs, "B", 0644));
+    Value(fat->Create(docs, "C", 0644));
+    std::uint64_t cookie = 0;
+    FeatherDisk::DirectoryEntry entry{};
+    REQUIRE(Value(fat->ReadDirectory(docs, cookie, entry)));
+    REQUIRE(Value(fat->ReadDirectory(docs, cookie, entry)));
+    // The long name takes B's slot, C's and the one after: its long-name slots straddle the
+    // cookie, which stands after B.
+    Succeeds(fat->Remove(docs, "B"));
+    Succeeds(fat->Remove(docs, "C"));
+    const std::string longer = "a much longer name.txt";
+    Value(fat->Create(docs, longer, 0644));
+    REQUIRE(Value(fat->ReadDirectory(docs, cookie, entry)));
+    REQUIRE(std::string(entry.name.data(), entry.name_length) == longer);
+    REQUIRE_FALSE(Value(fat->ReadDirectory(docs, cookie, entry)));
+}
+
+TEST_CASE("a FAT16 cookie keeps its place while names come and go", "[directory-cursor]")
+{
+    Fat16Image image;
+    MountedFilesystem fat(Fat16Type(), image.Device());
+    const NodeId docs = Value(fat->MakeDirectory(fat->Root(), "docs", 0755));
+    FeatherDisk::Tests::CheckCursorAcrossChanges(*fat, docs, 11, 1000);
+}
+
+TEST_CASE("a FAT16 directory of 5000 names is walked whole, and any cookie is safe",
+          "[directory-cursor]")
+{
+    Fat16Image image;
+    MountedFilesystem fat(Fat16Type(), image.Device());
+    const NodeId docs = Value(fat->MakeDirectory(fat->Root(), "docs", 0755));
+    std::set<std::string> names;
+    for (int number = 0; number < 5000; ++number)
+    {
+        const std::string name = "F" + std::to_string(number);
+        Value(fat->Create(docs, name, 0644));
+        names.insert(name);
+    }
+    std::set<std::string> found;
+    std::uint64_t cookie = 0;
+    FeatherDisk::DirectoryEntry entry{};
+    while (Value(fat->ReadDirectory(docs, cookie, entry)))
+    {
+        REQUIRE(found.insert(std::string(entry.name.data(), entry.name_length)).second);
+    }
+    REQUIRE(found == names);
+    for (std::uint64_t wild : {std::uint64_t{65535}, std::uint64_t{65536}, std::uint64_t{1} << 32,
+                               (std::uint64_t{1} << 63) - 1})
+    {
+        REQUIRE_FALSE(Value(fat->ReadDirectory(docs, wild, entry)));
+    }
 }
 
 TEST_CASE("FAT16 grows a subdirectory past its first cluster")

@@ -188,6 +188,44 @@ TEST_CASE("mtools reads back what FAT16 wrote")
 #endif
 }
 
+TEST_CASE("FAT16's free clusters are the bytes mtools reports free")
+{
+#ifndef FEATHERDISK_MTOOLS_IMAGE
+    SKIP("mtools is not installed");
+#else
+    std::unique_ptr<MemoryDevice> device = LoadImage();
+    const std::string image = std::string(FEATHERDISK_TEST_OUTPUT) + "/fat16-statistics.img";
+    for (int round = 0; round < 2; ++round)
+    {
+        FeatherDisk::VolumeStatistics statistics{};
+        {
+            MountedFilesystem fat(Fat16Type(), *device);
+            if (round == 1)
+            {
+                WriteNewFile(*fat, "counted.txt", Pattern(70000));
+            }
+            statistics = Value(fat->Statistics());
+        }
+        SaveImage(*device, image);
+        const std::string listing = Mtools(FEATHERDISK_MDIR, image, "::");
+        const std::size_t end = listing.find(" bytes free");
+        REQUIRE(end != std::string::npos);
+        const std::size_t start = listing.rfind('\n', end) + 1;
+        std::uint64_t free_bytes = 0;
+        for (std::size_t at = start; at < end; ++at)
+        {
+            if (listing[at] >= '0' && listing[at] <= '9')
+            {
+                free_bytes = free_bytes * 10 + static_cast<std::uint64_t>(listing[at] - '0');
+            }
+        }
+        INFO(listing);
+        REQUIRE(statistics.free_blocks * statistics.block_size == free_bytes);
+        REQUIRE(statistics.free_blocks < statistics.total_blocks);
+    }
+#endif
+}
+
 TEST_CASE("mtools reads a FAT16 volume written before and after MakeReadOnly and a remount")
 {
 #ifndef FEATHERDISK_MTOOLS_IMAGE

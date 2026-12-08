@@ -1,0 +1,87 @@
+#include "user/hardware_report.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cstring>
+#include <string>
+
+namespace Report = FeatherOS::User::HardwareReport;
+
+TEST_CASE("only FAT16 partitions of writable USB disks may take a report",
+          "[hardware report]")
+{
+    Report::Candidate found[Report::MaximumCandidates];
+    const char* text = "vda    1024 512 virtio\n"
+                       "vda1   512 512 fat16\n"
+                       "nvme0n1 2048 512 nvme ro\n"
+                       "nvme0n1p1 1024 512 fat16\n"
+                       "sda    131072 512 usb removable rw\n"
+                       "sda1   65536 512 fat32\n"
+                       "sda2   32768 512 fat16\n"
+                       "sdb    131072 512 usb removable ro\n"
+                       "sdb1   32768 512 fat16\n"
+                       "sdc    131072 512 usb removable rw ejected\n"
+                       "sdc1   32768 512 fat16\n"
+                       "sdd    131072 512 usb ro\n"
+                       "sdd1   32768 512 fat16\n"
+                       "sde    131072 512 usb ejected\n"
+                       "sde1   32768 512 fat16\n"
+                       "sdf    131072 512 sata\n"
+                       "sdf1   32768 512 fat16\n"
+                       "sdg    131072 512 usb\n"
+                       "sdg1   65536 512 fat32\n"
+                       "sdg2   32768 512 fat16\n";
+    REQUIRE(Report::FindLogCandidates(text, found, Report::MaximumCandidates) == 2);
+    CHECK(std::string(found[0].disk) == "sda");
+    CHECK(std::string(found[0].partition) == "sda2");
+    CHECK(found[0].removable);
+    CHECK(std::string(found[1].disk) == "sdg");
+    CHECK(std::string(found[1].partition) == "sdg2");
+    CHECK_FALSE(found[1].removable);
+
+    CHECK(Report::FindLogCandidates("", found, Report::MaximumCandidates) == 0);
+    CHECK(Report::FindLogCandidates("sda2   32768 512 fat16\n", found,
+                                    Report::MaximumCandidates) == 0);
+    CHECK(Report::FindLogCandidates("sda 1 512 usb removable rw\nsdb2 1 512 fat16\n", found,
+                                    Report::MaximumCandidates) == 0);
+    CHECK(Report::FindLogCandidates("sda 1 512 usb removable rw\nsda2 1 512 fat16", found, 0) == 0);
+}
+
+TEST_CASE("the saved line says ejected only for a disk it can eject", "[hardware report]")
+{
+    char line[160];
+    Report::FormatSaved(line, sizeof(line), "logs/report-1.txt", {"sda", "sda2", true});
+    CHECK(std::string(line) == "hwreport: saved logs/report-1.txt on sda2 and ejected sda");
+    Report::FormatSaved(line, sizeof(line), "logs/report-999.txt",
+                        {"sdaaaaaaaaaaaa", "sdaaaaaaaaaaaa2", false});
+    CHECK(std::string(line) == "hwreport: saved logs/report-999.txt on sdaaaaaaaaaaaa2 and "
+                               "unmounted it; sdaaaaaaaaaaaa is not removable, so it was not "
+                               "ejected");
+}
+
+TEST_CASE("the report picks the kernel log's hardware lines", "[hardware report]")
+{
+    for (const char* line : {"KERN/I: Display: 1920x1080, console 240x67",
+                             "KERN/I: Timer calibration: LAPIC timer from HPET",
+                             "KERN/W: anything", "KERN/I: USB 1-1: high-speed"})
+    {
+        CHECK(Report::IsHardwareLine(line, std::strlen(line)));
+    }
+    const char* other = "KERN/I: PCI: 00:01.0 1234:1111 class 030000";
+    CHECK_FALSE(Report::IsHardwareLine(other, std::strlen(other)));
+}
+
+TEST_CASE("the report's APIC and framebuffer lines come from the log", "[hardware report]")
+{
+    const char* plain = "KERN/I: Limine transferred control to the kernel\n";
+    CHECK(std::string(Report::ApicSummary(plain)) == "xAPIC");
+    CHECK(std::string(Report::FramebufferSummary(plain)) == "the bootloader's mapping");
+    CHECK(std::string(Report::ApicSummary("")) == "unknown (the start of the log is gone)");
+    CHECK(std::string(Report::FramebufferSummary("")) == "unknown (the start of the log is gone)");
+    CHECK(std::string(Report::ApicSummary("Local APIC: x2APIC mode kept from the firmware")) ==
+          "x2APIC, kept from the firmware");
+    CHECK(std::string(Report::ApicSummary("Local APIC: x2APIC mode (apic=x2apic)")) ==
+          "x2APIC, asked for by apic=x2apic");
+    CHECK(std::string(Report::FramebufferSummary("Framebuffer: PAT write-combining window")) ==
+          "mapped write-combining through the PAT");
+}

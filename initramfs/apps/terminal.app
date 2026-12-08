@@ -1,0 +1,12 @@
+name=Terminal
+short=Terminal
+description=Run the shell in a window
+icon=term
+color=#4a8f6a
+command=/system/terminal
+category=Accessories
+keywords=shell console command line prompt
+flags=
+role=
+rights=all
+view=

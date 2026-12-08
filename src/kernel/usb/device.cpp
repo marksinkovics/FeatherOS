@@ -396,12 +396,16 @@ const char* Bus::Bind(Device& device)
         {
             continue;
         }
-        if (!Succeeded(driver->attach(device, configuration.interfaces[index],
-                                      &device.driver_state[index])))
+        const Status status =
+            driver->attach(device, configuration.interfaces[index], &device.driver_state[index]);
+        if (!Succeeded(status))
         {
             device.drivers[index] = nullptr;
             device.driver_state[index] = nullptr;
-            warning = "a driver could not attach";
+            if (status != Status::Declined)
+            {
+                warning = "a driver could not attach";
+            }
         }
     }
     return warning;

@@ -20,11 +20,31 @@ constexpr size_t Ps2OptionLength = sizeof(Ps2Option) - 1;
 constexpr char StorageOption[] = "storage=";
 constexpr size_t StorageOptionLength = sizeof(StorageOption) - 1;
 
+constexpr char ScreenOption[] = "screen=";
+constexpr size_t ScreenOptionLength = sizeof(ScreenOption) - 1;
+
+constexpr char BootOption[] = "boot=";
+constexpr size_t BootOptionLength = sizeof(BootOption) - 1;
+
+constexpr char ApicOption[] = "apic=";
+constexpr size_t ApicOptionLength = sizeof(ApicOption) - 1;
+constexpr char SessionOption[] = "session=";
+constexpr size_t SessionOptionLength = sizeof(SessionOption) - 1;
+
 constinit Root selected_root = {RootRequest::Absent, {}, 0};
 constinit UsbMode selected_usb = UsbMode::Default;
 constinit UsbHidMode selected_usb_hid = UsbHidMode::Default;
 constinit Ps2Mode selected_ps2 = Ps2Mode::Default;
+constexpr char CalibrateOption[] = "calibrate=";
+constexpr size_t CalibrateOptionLength = sizeof(CalibrateOption) - 1;
+
 constinit StorageMode selected_storage = StorageMode::Auto;
+constinit ScreenSize selected_screen = {0, 0};
+constinit BootMode selected_boot = BootMode::Default;
+constinit ApicMode selected_apic = ApicMode::Default;
+constinit CalibrateSource selected_calibrate = CalibrateSource::Auto;
+constinit bool selected_recovery = false;
+constinit SessionMode selected_session = SessionMode::Text;
 
 bool LastValue(const char* command_line, const char* option, size_t option_length,
                const char** value, size_t* value_length)
@@ -80,6 +100,18 @@ bool ParseNumber(const char* text, size_t length, size_t* position, size_t limit
         return false;
     }
     *value = number;
+    return true;
+}
+
+bool ParseScreenSide(const char* text, size_t length, size_t* position, uint32_t* side)
+{
+    size_t number = 0;
+    if (!ParseNumber(text, length, position, MaxScreenSide, &number, false) ||
+        number < MinScreenSide)
+    {
+        return false;
+    }
+    *side = static_cast<uint32_t>(number);
     return true;
 }
 
@@ -284,12 +316,15 @@ Ps2Mode ParsePs2(const char* command_line)
 {
     const char* value = nullptr;
     size_t length = 0;
-    if (LastValue(command_line, Ps2Option, Ps2OptionLength, &value, &length) &&
-        MatchesWord(value, length, "off"))
+    if (!LastValue(command_line, Ps2Option, Ps2OptionLength, &value, &length))
+    {
+        return Ps2Mode::Default;
+    }
+    if (MatchesWord(value, length, "off"))
     {
         return Ps2Mode::Off;
     }
-    return Ps2Mode::Default;
+    return MatchesWord(value, length, "relative") ? Ps2Mode::Relative : Ps2Mode::Default;
 }
 
 void SelectPs2(Ps2Mode mode)
@@ -328,6 +363,182 @@ void SelectStorage(StorageMode mode)
 StorageMode SelectedStorage()
 {
     return selected_storage;
+}
+
+ScreenSize ParseScreen(const char* command_line)
+{
+    const char* value = nullptr;
+    size_t length = 0;
+    ScreenSize size = {0, 0};
+    if (!LastValue(command_line, ScreenOption, ScreenOptionLength, &value, &length))
+    {
+        return size;
+    }
+    size_t position = 0;
+    if (!ParseScreenSide(value, length, &position, &size.width) || position >= length ||
+        value[position] != 'x')
+    {
+        return {0, 0};
+    }
+    ++position;
+    if (!ParseScreenSide(value, length, &position, &size.height) || position != length)
+    {
+        return {0, 0};
+    }
+    return size;
+}
+
+void SelectScreen(ScreenSize size)
+{
+    selected_screen = size;
+}
+
+ScreenSize SelectedScreen()
+{
+    return selected_screen;
+}
+
+BootMode ParseBoot(const char* command_line)
+{
+    const char* value = nullptr;
+    size_t length = 0;
+    if (LastValue(command_line, BootOption, BootOptionLength, &value, &length))
+    {
+        if (MatchesWord(value, length, "splash"))
+        {
+            return BootMode::Splash;
+        }
+        if (MatchesWord(value, length, "verbose"))
+        {
+            return BootMode::Verbose;
+        }
+    }
+    return BootMode::Default;
+}
+
+void SelectBoot(BootMode mode)
+{
+    selected_boot = mode;
+}
+
+BootMode SelectedBoot()
+{
+    return selected_boot;
+}
+
+ApicMode ParseApic(const char* command_line)
+{
+    const char* value = nullptr;
+    size_t length = 0;
+    if (LastValue(command_line, ApicOption, ApicOptionLength, &value, &length) &&
+        MatchesWord(value, length, "x2apic"))
+    {
+        return ApicMode::X2Apic;
+    }
+    return ApicMode::Default;
+}
+
+void SelectApic(ApicMode mode)
+{
+    selected_apic = mode;
+}
+
+ApicMode SelectedApic()
+{
+    return selected_apic;
+}
+
+CalibrateSource ParseCalibrate(const char* command_line)
+{
+    const char* value = nullptr;
+    size_t length = 0;
+    if (!LastValue(command_line, CalibrateOption, CalibrateOptionLength, &value, &length))
+    {
+        return CalibrateSource::Auto;
+    }
+    if (MatchesWord(value, length, "cpuid"))
+    {
+        return CalibrateSource::Cpuid;
+    }
+    if (MatchesWord(value, length, "hpet"))
+    {
+        return CalibrateSource::Hpet;
+    }
+    if (MatchesWord(value, length, "pmtimer"))
+    {
+        return CalibrateSource::PmTimer;
+    }
+    if (MatchesWord(value, length, "pit"))
+    {
+        return CalibrateSource::Pit;
+    }
+    return CalibrateSource::Auto;
+}
+
+void SelectCalibrate(CalibrateSource source)
+{
+    selected_calibrate = source;
+}
+
+CalibrateSource SelectedCalibrate()
+{
+    return selected_calibrate;
+}
+
+bool ParseRecovery(const char* command_line)
+{
+    if (command_line == nullptr)
+    {
+        return false;
+    }
+    const char* cursor = command_line;
+    const char* word = nullptr;
+    size_t length = 0;
+    while (NextWord(&cursor, &word, &length))
+    {
+        if (MatchesWord(word, length, "recovery"))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void SelectRecovery(bool recovery)
+{
+    selected_recovery = recovery;
+}
+
+bool SelectedRecovery()
+{
+    return selected_recovery;
+}
+
+SessionMode ParseSession(const char* command_line)
+{
+    const char* value = nullptr;
+    size_t length = 0;
+    if (LastValue(command_line, SessionOption, SessionOptionLength, &value, &length) &&
+        MatchesWord(value, length, "desktop"))
+    {
+        return SessionMode::Desktop;
+    }
+    return SessionMode::Text;
+}
+
+void SelectSession(SessionMode mode)
+{
+    selected_session = mode;
+}
+
+SessionMode SelectedSession()
+{
+    return selected_session;
+}
+
+bool StartsDesktopSession()
+{
+    return !selected_recovery && selected_session == SessionMode::Desktop;
 }
 
 } // namespace FeatherOS::BootOptions

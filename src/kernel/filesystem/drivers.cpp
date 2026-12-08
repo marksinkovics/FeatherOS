@@ -31,26 +31,24 @@ namespace
 constexpr Properties Writable = {.read_only = false, .tracked = true, .devices = false};
 constexpr Properties ReadOnly = {.read_only = true, .tracked = false, .devices = false};
 constexpr Properties DeviceFiles = {.read_only = false, .tracked = false, .devices = true};
-constexpr uint32_t ReadOnlyFileMode = User::ModeRegular | 0444;
 constexpr uint32_t ReadOnlyDirectoryMode = User::ModeDirectory | 0555;
-constexpr uint32_t WritableFileMode = User::ModeRegular | 0644;
-constexpr uint32_t WritableDirectoryMode = User::ModeDirectory | 0755;
-constexpr uint32_t DeviceMode = User::ModeCharacterDevice | 0666;
-constexpr uint32_t LinkMode = User::ModeSymbolicLink | 0777;
 // The number every in-memory filesystem gives its root.
 constexpr uint64_t RootSerialNumber = 1;
 
 // /tmp and /etc share Tmpfs's node table.
 constinit Sync::VolumeMutex tmpfs_lock;
 
-// The virtual filesystems have no owners, times or hard links.
-FileInfo MakeInfo(uint64_t node, uint32_t mode, uint64_t size)
+// The virtual filesystems have no times or hard links.
+FileInfo MakeInfo(uint64_t node, uint32_t mode, uint64_t size, uint32_t owner = 0,
+                  uint32_t group = 0)
 {
     FileInfo info = {};
     info.node = node;
     info.mode = mode;
     info.size = size;
     info.link_count = 1;
+    info.owner = owner;
+    info.group = group;
     return info;
 }
 
@@ -86,7 +84,7 @@ bool CopyFromMemory(const Node& node, uint64_t size, uint64_t offset, void* buff
     return true;
 }
 
-// One top-level directory of the initramfs.
+// One top-level directory of the initramfs, with everything below it.
 class ArchiveDriver final : public Driver
 {
 public:
@@ -116,15 +114,28 @@ public:
         Initramfs::File file;
         if (!Initramfs::Open(directory, path, &file))
         {
-            return false;
+            uint64_t serial = 0;
+            if (!Initramfs::FindDirectory(directory, path, &serial))
+            {
+                return false;
+            }
+            *info = MakeInfo(serial, ReadOnlyDirectoryMode, 0);
+            return true;
         }
-        *info = MakeInfo(file.serial, ReadOnlyFileMode, file.size);
+        *info = MakeInfo(file.serial, User::ModeRegular | file.mode, file.size);
+        return true;
+    }
+
+    bool CarriesSetId() const override
+    {
         return true;
     }
 
     bool StatNode(const Node& node, FileInfo* info) override
     {
-        *info = MakeInfo(node.payload, ReadOnlyFileMode, 0);
+        Initramfs::File file;
+        const uint32_t mode = Initramfs::OpenSerial(node.payload, &file) ? file.mode : 0444;
+        *info = MakeInfo(node.payload, User::ModeRegular | mode, 0);
         return true;
     }
 
@@ -134,14 +145,20 @@ public:
         return CopyFromMemory(node, size, offset, buffer, length, bytes_read);
     }
 
+    bool IsDirectory(const char* path) override
+    {
+        uint64_t serial = 0;
+        return *path == '\0' || Initramfs::FindDirectory(directory, path, &serial);
+    }
+
     bool ReadDirectory(const char* path, uint32_t index, DirectoryEntry* entry) override
     {
         Initramfs::File file;
-        if (*path != '\0' || !Initramfs::ReadDirectory(directory, index, entry->name, &file))
+        if (!Initramfs::ReadDirectory(directory, path, index, entry->name, &file))
         {
             return false;
         }
-        entry->type = User::ModeRegular;
+        entry->type = file.directory ? User::ModeDirectory : User::ModeRegular;
         entry->node = file.serial;
         entry->size = file.size;
         return true;
@@ -173,8 +190,11 @@ public:
     {
         if (FeatherOS::Devices::IsDirectory(path))
         {
+            const FeatherOS::Devices::Attributes directory =
+                FeatherOS::Devices::DirectoryAttributes();
             *info =
-                MakeInfo(FeatherOS::Devices::DirectorySerialNumber(path), WritableDirectoryMode, 0);
+                MakeInfo(FeatherOS::Devices::DirectorySerialNumber(path),
+                         User::ModeDirectory | directory.mode, 0, directory.owner, directory.group);
             return true;
         }
         uint32_t device;
@@ -182,14 +202,20 @@ public:
         {
             return false;
         }
-        *info = MakeInfo(FeatherOS::Devices::SerialNumber(device), DeviceMode, 0);
+        const FeatherOS::Devices::Attributes attributes = FeatherOS::Devices::AttributesOf(device);
+        *info = MakeInfo(FeatherOS::Devices::SerialNumber(device),
+                         User::ModeCharacterDevice | attributes.mode, 0, attributes.owner,
+                         attributes.group);
         return true;
     }
 
     bool StatNode(const Node& node, FileInfo* info) override
     {
-        *info = MakeInfo(FeatherOS::Devices::SerialNumber(static_cast<uint32_t>(node.id)),
-                         DeviceMode, 0);
+        const auto device = static_cast<uint32_t>(node.id);
+        const FeatherOS::Devices::Attributes attributes = FeatherOS::Devices::AttributesOf(device);
+        *info = MakeInfo(FeatherOS::Devices::SerialNumber(device),
+                         User::ModeCharacterDevice | attributes.mode, 0, attributes.owner,
+                         attributes.group);
         return true;
     }
 
@@ -202,7 +228,7 @@ public:
     }
 
     bool Write(Node* /*node*/, uint64_t* /*size*/, uint64_t /*offset*/, const void* /*buffer*/,
-               uint64_t length, uint64_t* bytes_written) override
+               uint64_t length, uint64_t* bytes_written, bool /*reserve*/) override
     {
         *bytes_written = length;
         return true;
@@ -223,6 +249,17 @@ public:
         return FeatherOS::Devices::ReadDirectory(path, index, entry);
     }
 
+    uint64_t ReadDirectoryFrom(const char* path, uint64_t* cursor, DirectoryEntry* entries,
+                               uint32_t capacity, uint32_t* count) override
+    {
+        if (!FeatherOS::Devices::IsSlaveDirectory(path))
+        {
+            return Driver::ReadDirectoryFrom(path, cursor, entries, capacity, count);
+        }
+        FeatherOS::Devices::ReadSlavesFrom(cursor, entries, capacity, count);
+        return 0;
+    }
+
     bool IsReadOnly(const char* path) override
     {
         uint32_t device;
@@ -236,6 +273,25 @@ class ProcDriver final : public Driver
 public:
     constexpr ProcDriver() : Driver(ReadOnly) {}
 
+private:
+    // /proc/fsstat takes each mounted volume's lock in turn, and a task holds one volume lock at
+    // a time, so this driver's goes meanwhile.
+    bool GenerateOutsideLock(const char* path, char* text, size_t* length) NO_THREAD_SAFETY_ANALYSIS
+    {
+        const bool release = Procfs::ReadsVolumes(path) && VolumeLock().HeldByCurrentTask();
+        if (release)
+        {
+            VolumeLock().Unlock();
+        }
+        const bool generated = Procfs::Generate(path, text, length);
+        if (release)
+        {
+            VolumeLock().Lock();
+        }
+        return generated;
+    }
+
+public:
     // The payload is the file's number for stat.
     bool Open(const char* path, Node* node, uint64_t* size) override
     {
@@ -251,7 +307,7 @@ public:
         {
             return false;
         }
-        if (!Procfs::Generate(path, text, &length))
+        if (!GenerateOutsideLock(path, text, &length))
         {
             Memory::Deallocate(text);
             return false;
@@ -269,14 +325,21 @@ public:
         {
             return false;
         }
+        Procfs::Attributes attributes = {};
+        Procfs::AttributesOf(path, &attributes);
+        const auto make = [&](uint32_t type, uint64_t size)
+        {
+            return MakeInfo(serial_number, type | attributes.mode, size, attributes.owner,
+                            attributes.group);
+        };
         if (directory)
         {
-            *info = MakeInfo(serial_number, ReadOnlyDirectoryMode, 0);
+            *info = make(User::ModeDirectory, 0);
             return true;
         }
         if (Procfs::FileCapacity(path) > Procfs::MaximumFileSize)
         {
-            *info = MakeInfo(serial_number, ReadOnlyFileMode, 0);
+            *info = make(User::ModeRegular, 0);
             return true;
         }
         const Memory::HeapObject<GeneratedText> generated;
@@ -285,13 +348,16 @@ public:
         {
             return false;
         }
-        *info = MakeInfo(serial_number, ReadOnlyFileMode, length);
+        *info = make(User::ModeRegular, length);
         return true;
     }
 
     bool StatNode(const Node& node, FileInfo* info) override
     {
-        *info = MakeInfo(node.payload, ReadOnlyFileMode, 0);
+        Procfs::Attributes attributes = {0444, 0, 0};
+        Procfs::AttributesOfNumber(node.payload, &attributes);
+        *info = MakeInfo(node.payload, User::ModeRegular | attributes.mode, 0, attributes.owner,
+                         attributes.group);
         return true;
     }
 
@@ -318,6 +384,17 @@ public:
     {
         return Procfs::ReadDirectory(path, index, entry);
     }
+
+    uint64_t ReadDirectoryFrom(const char* path, uint64_t* cursor, DirectoryEntry* entries,
+                               uint32_t capacity, uint32_t* count) override
+    {
+        if (!Procfs::ListsById(path))
+        {
+            return Driver::ReadDirectoryFrom(path, cursor, entries, capacity, count);
+        }
+        Procfs::ReadRootFrom(cursor, entries, capacity, count);
+        return 0;
+    }
 };
 
 // A tmpfs node's ID is its node index.
@@ -329,6 +406,15 @@ public:
     Sync::VolumeMutex& VolumeLock() override
     {
         return tmpfs_lock;
+    }
+
+    bool Counts(VolumeCounts* counts) override
+    {
+        constexpr uint32_t BlockBytes = 4096;
+        *counts = {BlockBytes, Tmpfs::MaximumBytes / BlockBytes,
+                   (Tmpfs::MaximumBytes - Tmpfs::UsedBytes()) / BlockBytes, Tmpfs::MaximumEntries,
+                   Tmpfs::MaximumEntries - Tmpfs::UsedEntries()};
+        return true;
     }
 
     bool Open(const char* path, Node* node, uint64_t* size) override
@@ -350,16 +436,13 @@ public:
         {
             return false;
         }
-        const uint32_t mode = Tmpfs::IsDirectoryNode(index) ? WritableDirectoryMode
-                              : Tmpfs::IsLinkNode(index)    ? LinkMode
-                                                            : WritableFileMode;
-        *info = MakeInfo(Tmpfs::SerialNumber(index), mode, Tmpfs::Size(index));
+        *info = Describe(index, Tmpfs::Size(index));
         return true;
     }
 
     bool StatNode(const Node& node, FileInfo* info) override
     {
-        *info = MakeInfo(Tmpfs::SerialNumber(Index(node)), WritableFileMode, 0);
+        *info = Describe(Index(node), 0);
         return true;
     }
 
@@ -369,10 +452,10 @@ public:
         return Tmpfs::Read(Index(node), offset, buffer, length, bytes_read);
     }
 
-    bool Create(const char* path, Node* node, uint64_t* size) override
+    bool Create(const char* path, const Creation& creation, Node* node, uint64_t* size) override
     {
         uint32_t index;
-        if (!Tmpfs::Create(root, path, &index))
+        if (!Tmpfs::Create(root, path, &index, AttributesOf(creation)))
         {
             return false;
         }
@@ -382,7 +465,7 @@ public:
     }
 
     bool Write(Node* node, uint64_t* size, uint64_t offset, const void* buffer, uint64_t length,
-               uint64_t* bytes_written) override
+               uint64_t* bytes_written, bool /*reserve*/) override
     {
         const bool written = Tmpfs::Write(Index(*node), offset, buffer, length, bytes_written);
         *size = Tmpfs::Size(Index(*node));
@@ -401,9 +484,9 @@ public:
         return Tmpfs::Remove(root, path);
     }
 
-    bool MakeDirectory(const char* path) override
+    bool MakeDirectory(const char* path, const Creation& creation) override
     {
-        return Tmpfs::MakeDirectory(root, path);
+        return Tmpfs::MakeDirectory(root, path, AttributesOf(creation));
     }
 
     bool RemoveDirectory(const char* path) override
@@ -411,7 +494,7 @@ public:
         return Tmpfs::RemoveDirectory(root, path);
     }
 
-    bool Rename(const char* from, const char* to) override
+    bool Rename(const char* from, const char* to, bool /*reserve*/) override
     {
         return Tmpfs::Rename(root, from, to);
     }
@@ -424,6 +507,12 @@ public:
     bool ReadDirectory(const char* path, uint32_t index, DirectoryEntry* entry) override
     {
         return Tmpfs::ReadDirectory(root, path, index, entry);
+    }
+
+    uint64_t ReadDirectoryFrom(const char* path, uint64_t* cursor, DirectoryEntry* entries,
+                               uint32_t capacity, uint32_t* count) override
+    {
+        return Tmpfs::ReadDirectoryFrom(root, path, cursor, entries, capacity, count);
     }
 
     bool SupportsLinks(LinkKind kind) override
@@ -442,13 +531,46 @@ public:
         return Tmpfs::Find(root, path, &index) && Tmpfs::ReadLink(index, buffer, capacity, length);
     }
 
-    bool SymbolicLink(const char* path, const char* target) override
+    bool SymbolicLink(const char* path, const char* target, const Creation& creation) override
     {
         uint32_t index;
-        return Tmpfs::SymbolicLink(root, path, target, &index);
+        Tmpfs::Attributes attributes = AttributesOf(creation);
+        attributes.mode = Tmpfs::DefaultLink.mode;
+        return Tmpfs::SymbolicLink(root, path, target, &index, attributes);
+    }
+
+    bool StoresAttributes() const override
+    {
+        return true;
+    }
+
+    bool SetAttributes(const char* path, const AttributeChange& change) override
+    {
+        uint32_t index;
+        if (!Tmpfs::Find(root, path, &index))
+        {
+            return false;
+        }
+        Tmpfs::SetAttributes(index, change);
+        return true;
     }
 
 private:
+    static Tmpfs::Attributes AttributesOf(const Creation& creation)
+    {
+        return {creation.mode, creation.owner, creation.group};
+    }
+
+    static FileInfo Describe(uint32_t index, uint64_t size)
+    {
+        const Tmpfs::Attributes attributes = Tmpfs::AttributesOf(index);
+        const uint32_t type = Tmpfs::IsDirectoryNode(index) ? User::ModeDirectory
+                              : Tmpfs::IsLinkNode(index)    ? User::ModeSymbolicLink
+                                                            : User::ModeRegular;
+        return MakeInfo(Tmpfs::SerialNumber(index), type | attributes.mode, size, attributes.owner,
+                        attributes.group);
+    }
+
     static uint32_t Index(const Node& node)
     {
         return static_cast<uint32_t>(node.id);

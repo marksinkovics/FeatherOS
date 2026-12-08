@@ -17,6 +17,12 @@ const uint8_t* FindTable(uint64_t rsdp_physical, const char* signature);
 void RecordFadt(const uint8_t* fadt);
 bool BootArchitectureFlags(uint16_t* flags);
 
+void SetRootPointer(uint64_t rsdp_physical);
+uint64_t RootPointer();
+// The ACPI PM timer's I/O port and whether its counter is 32 bits (otherwise 24); false when the
+// FADT names none.
+bool PmTimer(uint16_t* port, bool* wide);
+
 } // namespace FeatherOS::Arch::X86_64::Acpi
 
 #endif

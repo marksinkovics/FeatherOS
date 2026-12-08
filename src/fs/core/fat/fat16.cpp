@@ -38,6 +38,9 @@ constexpr std::uint8_t VolumeLabelAttribute = 0x08;
 constexpr std::uint32_t RootDirectory = 0;
 // FAT limits a directory to 65536 entries; the bound also stops a looping cluster chain.
 constexpr std::uint32_t MaximumDirectoryEntries = 65536;
+// The long-name slots before the short entry of the longest name read.
+constexpr std::uint32_t MaximumLongSlots =
+    (MaximumNameLength + CharactersPerLongEntry - 1) / CharactersPerLongEntry;
 // Directory entries store sizes in 32 bits.
 constexpr std::uint64_t MaximumFileSize = UINT32_MAX;
 // Short-name aliases run from "~1" to "~9999".
@@ -257,16 +260,20 @@ public:
     Result<Attributes> GetAttributes(NodeId node) override;
     Result<std::size_t> Read(NodeId file, std::uint64_t offset,
                              std::span<std::uint8_t> buffer) override;
-    Result<std::size_t> Write(NodeId file, std::uint64_t offset,
-                              std::span<const std::uint8_t> data) override;
+    using Filesystem::Write;
+    Result<std::size_t> Write(NodeId file, std::uint64_t offset, std::span<const std::uint8_t> data,
+                              Reserve reserve) override;
     Status Truncate(NodeId file, std::uint64_t size) override;
-    Result<NodeId> Create(NodeId directory, std::string_view name, std::uint32_t mode) override;
+    using Filesystem::Create;
+    using Filesystem::MakeDirectory;
+    Result<NodeId> Create(NodeId directory, std::string_view name, const NewNode& node) override;
     Result<NodeId> MakeDirectory(NodeId directory, std::string_view name,
-                                 std::uint32_t mode) override;
+                                 const NewNode& node) override;
     Status Remove(NodeId directory, std::string_view name) override;
     Status RemoveDirectory(NodeId directory, std::string_view name) override;
+    using Filesystem::Rename;
     Status Rename(NodeId from_directory, std::string_view from_name, NodeId to_directory,
-                  std::string_view to_name) override;
+                  std::string_view to_name, Reserve reserve) override;
     Status Sync() override;
     Status MakeReadOnly() override;
 
@@ -1636,10 +1643,14 @@ Result<bool> Fat16Filesystem::ReadDirectory(NodeId directory, std::uint64_t& coo
     {
         return false;
     }
-    return ScanNames(*cluster, static_cast<std::uint32_t>(cookie),
+    // A cookie can fall among the long-name slots of a name made after it was handed out. The
+    // scan starts early enough to read them all, or that name would show as its short alias.
+    const auto next = static_cast<std::uint32_t>(cookie);
+    const std::uint32_t start = next > MaximumLongSlots ? next - MaximumLongSlots : 0;
+    return ScanNames(*cluster, start,
                      [&](std::string_view name, const std::uint8_t* raw, Slot slot, std::uint32_t)
                      {
-                         if (IsDotEntry(raw))
+                         if (slot.index < next || IsDotEntry(raw))
                          {
                              return false;
                          }
@@ -1703,7 +1714,7 @@ Result<std::size_t> Fat16Filesystem::Read(NodeId file, std::uint64_t offset,
 }
 
 Result<std::size_t> Fat16Filesystem::Write(NodeId file, std::uint64_t offset,
-                                           std::span<const std::uint8_t> data)
+                                           std::span<const std::uint8_t> data, Reserve /*reserve*/)
 {
     if (const Status writable = Writable(); !writable)
     {
@@ -1739,7 +1750,7 @@ Status Fat16Filesystem::Truncate(NodeId file, std::uint64_t size)
 }
 
 Result<NodeId> Fat16Filesystem::Create(NodeId directory, std::string_view name,
-                                       std::uint32_t /*mode*/)
+                                       const NewNode& /*node*/)
 {
     if (const Status writable = Writable(); !writable)
     {
@@ -1769,7 +1780,7 @@ Result<NodeId> Fat16Filesystem::Create(NodeId directory, std::string_view name,
 }
 
 Result<NodeId> Fat16Filesystem::MakeDirectory(NodeId directory, std::string_view name,
-                                              std::uint32_t /*mode*/)
+                                              const NewNode& /*node*/)
 {
     if (const Status writable = Writable(); !writable)
     {
@@ -1908,7 +1919,7 @@ Status Fat16Filesystem::RemoveDirectory(NodeId directory, std::string_view name)
 }
 
 Status Fat16Filesystem::Rename(NodeId from_directory, std::string_view from_name,
-                               NodeId to_directory, std::string_view to_name)
+                               NodeId to_directory, std::string_view to_name, Reserve /*reserve*/)
 {
     if (const Status writable = Writable(); !writable)
     {

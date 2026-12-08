@@ -2,7 +2,10 @@
 #define FEATHEROS_PROCESS_H
 
 #include "kernel/elf/elf_loader.h"
+#include "kernel/memory/page_allocator.h"
+#include "kernel/memory/regions.h"
 #include "kernel/memory/virtual_memory.h"
+#include "kernel/security/spawn_request.h"
 #include "kernel/signals.h"
 #include "kernel/sync/spinlock.h"
 #include "kernel/user_context.h"
@@ -42,12 +45,24 @@ constexpr uint64_t RandomHeapOffsetPages = 1ULL << 16;
 constexpr uint64_t RandomImageWindowBase = 0x0000100000000000;
 constexpr uint64_t RandomImageWindowPages = 1ULL << 28;
 
+// Mappings live in their own window, above the image window and below the stack windows. A
+// random layout starts a process's first mapping at a random page below MapRandomPages.
+constexpr uint64_t MapWindowBase = 0x0000200000000000;
+constexpr uint64_t MapWindowSize = 1ULL << 37;
+constexpr uint64_t MapRandomPages = 1ULL << 24;
+static_assert(MapRandomPages * Memory::PageSize < MapWindowSize);
+static_assert(RandomImageWindowBase + RandomImageWindowPages * Memory::PageSize <= MapWindowBase);
+static_assert(MapWindowBase + MapWindowSize <= RandomStackWindowBase);
+static_assert(DefaultImageBase + (1ULL << 32) <= MapWindowBase ||
+              MapWindowBase + MapWindowSize <= DefaultImageBase);
+
 struct UserLayout
 {
     uint64_t image_base;
     uint64_t stack_top;
     uint64_t arguments_address;
     uint64_t heap_offset;
+    uint64_t map_base;
 };
 
 UserLayout DefaultUserLayout();
@@ -61,9 +76,13 @@ struct UserProgram
     // Threads on different CPUs map pages at once: it guards the mappings and the page count.
     mutable Sync::SpinLock memory_lock;
     uint32_t mapped_page_count GUARDED_BY(memory_lock);
+    // Frames of the memory objects this process sized, which count against page_limit on their
+    // own (Memory::ObjectOwnerHooks).
+    uint32_t object_pages GUARDED_BY(memory_lock);
     uint32_t page_limit;
     // Bit n is set while thread stack slot n holds a thread's stack, from its creation until it
-    // is joined; slot 0 is the main thread's.
+    // is joined and its pages are gone from every CPU (Memory::ReleaseThreadStack); slot 0 is the
+    // main thread's.
     uint32_t stack_slots GUARDED_BY(memory_lock);
     // The PT_TLS template in the program's memory; each thread's TLS block starts as a copy.
     uint64_t tls_template;
@@ -75,6 +94,16 @@ struct UserProgram
     uint64_t argument_pointer;
     uint64_t heap_start;
     uint64_t heap_break;
+    // The image's pages and the union of its segments' permissions, for /proc/<pid>/maps.
+    uint64_t image_start;
+    uint64_t image_end;
+    bool image_writable;
+    bool image_executable;
+    // The mappings in the window starting at layout.map_base.
+    Memory::RegionList regions GUARDED_BY(memory_lock);
+    // Holds of memory_lock that cleared window entries whose shootdown and frame release are not
+    // finished (see user_mappings.h).
+    uint32_t unflushed_unmaps GUARDED_BY(memory_lock);
     UserLayout layout;
     UserExecutionContext execution_context;
 };
@@ -92,6 +121,29 @@ enum class SpawnStatus : uint8_t
     Busy,
     // Too many symbolic links on the way to the program.
     Loop,
+    // StopOtherProcesses has begun: nothing starts again.
+    ShuttingDown,
+    // The caller already has as many children as its cap allows (SyscallErrorWouldBlock, EAGAIN),
+    // which is not NoResources: no memory.
+    TooManyChildren,
+    // SpawnOptions::error says why: a rule of SpawnWith refused the child.
+    Refused,
+    // The program has no execute bit for the caller, or lies on a noexec mount (EACCES).
+    AccessDenied,
+};
+
+// What SpawnWith adds to a Spawn.
+struct SpawnOptions
+{
+    // The parsed request: the child's rights and identity come from Security::Derive, never from
+    // the caller's own object; its flags are the Spawn flags.
+    Security::SpawnWithRequest request;
+    // With request.set_directory: the path the child starts in, joined to the caller's working
+    // directory. A path, not a reference: the directory can go before the child runs, as for a
+    // chdir that is followed by an rmdir.
+    const char* directory = nullptr;
+    // Set with SpawnStatus::Refused.
+    uint64_t error = 0;
 };
 
 void Initialize(uint64_t hhdm_offset);
@@ -124,14 +176,19 @@ uint64_t RunUserProgram(void* program);
 // '/', otherwise a path relative to the parent's working directory.
 // environment is a kernel copy of a Spawn environment block, at most
 // User::MaximumEnvironmentSize bytes, or null for none. Unless flags has User::SpawnBackground,
-// the child becomes the foreground process that receives console input.
+// the child becomes the foreground process that receives console input. With options the child is
+// a SpawnWith's: it is refused with SpawnStatus::Refused before any process exists unless
+// Security::Derive allows its identity and rights, and an inherited descriptor, its working
+// directory and its file mask follow the request.
 SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId parent,
-                  uint64_t flags, ProcessId* process_id);
+                  uint64_t flags, ProcessId* process_id, SpawnOptions* options = nullptr);
 // Waits for a spawned process to exit, then releases its task and memory and returns console
 // input to its parent.
 bool Wait(ProcessId process_id, uint64_t* exit_status);
-// For shutdown: marks every process except caller and its ancestors for termination and waits up
-// to two seconds for them to exit. False if some are still running.
+// For shutdown: from now on Spawn fails with ShuttingDown, for good (a shutdown does not return).
+// Marks every process except caller and its ancestors for termination, again at every tick (a
+// process in the middle of Spawn or ThreadCreate, or one init restarted, is caught by a later
+// pass), and waits up to two seconds for them to exit. False if some are still running.
 bool StopOtherProcesses(ProcessId caller);
 // Ctrl+C or Ctrl+Z: sends signal to the group's job. Returns false when only the session leader
 // is in it.

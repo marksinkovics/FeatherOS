@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "kernel/files_caller.h"
 #include "kernel/files.h"
 #include "kernel/filesystem/procfs.h"
 #include "kernel/filesystem/vfs.h"
@@ -8,6 +9,8 @@
 #include <set>
 #include <string>
 #include <vector>
+
+using FeatherOS::Testing::Root;
 
 namespace
 {
@@ -38,7 +41,7 @@ class TmpMovedInto
 public:
     explicit TmpMovedInto(const char* point) : point_(point)
     {
-        REQUIRE(Files::Unmount("/tmp", NoWorkingDirectory) == 0);
+        REQUIRE(Files::Unmount("/tmp", NoWorkingDirectory, Root()) == 0);
         moved_ = true;
     }
 
@@ -49,8 +52,8 @@ public:
     {
         if (moved_)
         {
-            Files::Unmount(point_, NoWorkingDirectory);
-            Files::Mount("tmp", "/tmp", "tmpfs");
+            Files::Unmount(point_, NoWorkingDirectory, Root());
+            Files::Mount("tmp", "/tmp", "tmpfs", Root());
         }
     }
 
@@ -104,11 +107,11 @@ bool SixteenLongMountsAt(uint32_t index, Procfs::MountStatus* status)
 
 TEST_CASE("R2-08 a mount point on an existing directory is listed once", "[R2-08]")
 {
-    REQUIRE(Files::MakeDirectory("/etc/usb") == 0);
-    REQUIRE(Files::MakeDirectory("/etc/other") == 0);
+    REQUIRE(Files::MakeDirectory("/etc/usb", Root()) == 0);
+    REQUIRE(Files::MakeDirectory("/etc/other", Root()) == 0);
     {
         const TmpMovedInto moved("/etc/usb");
-        REQUIRE(Files::Mount("tmp", "/etc/usb", "tmpfs") == 0);
+        REQUIRE(Files::Mount("tmp", "/etc/usb", "tmpfs", Root()) == 0);
         int listed = 0;
         for (const std::string& name : Names("/etc"))
         {
@@ -119,28 +122,28 @@ TEST_CASE("R2-08 a mount point on an existing directory is listed once", "[R2-08
         CHECK(std::set<std::string>(names.begin(), names.end()).size() == names.size());
         CHECK(std::count(names.begin(), names.end(), "other") == 1);
     }
-    Files::RemoveDirectory("/etc/other");
-    Files::RemoveDirectory("/etc/usb");
+    Files::RemoveDirectory("/etc/other", Root());
+    Files::RemoveDirectory("/etc/usb", Root());
 }
 
 TEST_CASE("R2-09 renaming a directory with a mount point inside is refused", "[R2-09]")
 {
     namespace User = FeatherOS::User;
-    REQUIRE(Files::MakeDirectory("/etc/outer") == 0);
-    REQUIRE(Files::MakeDirectory("/etc/outer/vol") == 0);
+    REQUIRE(Files::MakeDirectory("/etc/outer", Root()) == 0);
+    REQUIRE(Files::MakeDirectory("/etc/outer/vol", Root()) == 0);
     {
         const TmpMovedInto moved("/etc/outer/vol");
-        REQUIRE(Files::Mount("tmp", "/etc/outer/vol", "tmpfs") == 0);
-        CHECK(Files::Rename("/etc/outer", "/etc/moved") == User::SyscallErrorBusy);
+        REQUIRE(Files::Mount("tmp", "/etc/outer/vol", "tmpfs", Root()) == 0);
+        CHECK(Files::Rename("/etc/outer", "/etc/moved", Root()) == User::SyscallErrorBusy);
         CHECK(VFS::MountedAt("/etc/outer/vol") != nullptr);
         CHECK(VFS::MountedAt("/etc/moved/vol") == nullptr);
         CHECK_FALSE(VFS::Rename("/etc/outer", "/etc/moved"));
         CHECK(VFS::MountedAt("/etc/outer/vol") != nullptr);
-        Files::Unmount("/etc/outer/vol", NoWorkingDirectory);
+        Files::Unmount("/etc/outer/vol", NoWorkingDirectory, Root());
     }
-    CHECK(Files::Rename("/etc/outer", "/etc/moved") == 0);
-    CHECK(Files::RemoveDirectory("/etc/moved/vol") == 0);
-    CHECK(Files::RemoveDirectory("/etc/moved") == 0);
+    CHECK(Files::Rename("/etc/outer", "/etc/moved", Root()) == 0);
+    CHECK(Files::RemoveDirectory("/etc/moved/vol", Root()) == 0);
+    CHECK(Files::RemoveDirectory("/etc/moved", Root()) == 0);
 }
 
 TEST_CASE("R2-10 /proc/mounts opens when a mount point is long", "[R2-10]")

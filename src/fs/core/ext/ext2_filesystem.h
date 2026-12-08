@@ -296,19 +296,26 @@ public:
     Status SetAttributes(NodeId node, const AttributeChanges& changes) override;
     Result<std::size_t> Read(NodeId file, std::uint64_t offset,
                              std::span<std::uint8_t> buffer) override;
-    Result<std::size_t> Write(NodeId file, std::uint64_t offset,
-                              std::span<const std::uint8_t> data) override;
+    Status ClearSetIdBits(NodeId file) override;
+    using Filesystem::Write;
+    Result<std::size_t> Write(NodeId file, std::uint64_t offset, std::span<const std::uint8_t> data,
+                              Reserve reserve) override;
     Status Truncate(NodeId file, std::uint64_t size) override;
-    Result<NodeId> Create(NodeId directory, std::string_view name, std::uint32_t mode) override;
+    using Filesystem::Create;
+    using Filesystem::MakeDirectory;
+    using Filesystem::SymbolicLink;
+    Result<NodeId> Create(NodeId directory, std::string_view name, const NewNode& node) override;
     Result<NodeId> MakeDirectory(NodeId directory, std::string_view name,
-                                 std::uint32_t mode) override;
+                                 const NewNode& node) override;
     Status Remove(NodeId directory, std::string_view name) override;
     Status RemoveDirectory(NodeId directory, std::string_view name) override;
+    using Filesystem::Rename;
     Status Rename(NodeId from_directory, std::string_view from_name, NodeId to_directory,
-                  std::string_view to_name) override;
-    Status Link(NodeId node, NodeId directory, std::string_view name) override;
-    Result<NodeId> SymbolicLink(NodeId directory, std::string_view name,
-                                std::string_view target) override;
+                  std::string_view to_name, Reserve reserve) override;
+    using Filesystem::Link;
+    Status Link(NodeId node, NodeId directory, std::string_view name, Reserve reserve) override;
+    Result<NodeId> SymbolicLink(NodeId directory, std::string_view name, std::string_view target,
+                                const NewNode& node) override;
     Result<std::size_t> ReadLink(NodeId link, std::span<char> buffer) override;
     Status Sync() override;
     Status MakeReadOnly() override;
@@ -402,7 +409,23 @@ private:
                       TransactionCheck& check, Buffers& buffers);
     Status ClearRecoveryFlag(std::span<std::uint8_t> scratch);
 
+    // Sets reserve_access for one change and puts it back.
+    class ReserveScope
+    {
+    public:
+        ReserveScope(Ext2Filesystem& owner, Reserve reserve);
+        ~ReserveScope();
+        ReserveScope(const ReserveScope&) = delete;
+        ReserveScope& operator=(const ReserveScope&) = delete;
+
+    private:
+        Ext2Filesystem& owner;
+        Reserve before;
+    };
+
     // Groups and bitmaps (allocation.cpp).
+    // The free blocks, less the superuser's reserve unless reserve_access is Use.
+    std::uint64_t AllocatableBlocks() const;
     std::uint32_t BlocksInGroup(std::uint32_t group) const;
     std::uint64_t GroupFirstBlock(std::uint32_t group) const;
     std::uint32_t GroupOfInode(NodeId node) const;
@@ -614,9 +637,13 @@ private:
                                   bool zeroed = false);
     Status TruncateFile(NodeId file, std::uint64_t size);
     Status ChangeAttributes(NodeId node, const AttributeChanges& changes);
+    // Makes a set-ID bit that an earlier change dropped durable: a commit with a journal, a flush
+    // without.
+    Status SettleSetIdBits();
 
     // The directory tree (namespace.cpp).
-    Inode NewInode(std::uint16_t mode, Timestamp now) const;
+    Inode NewInode(std::uint16_t mode, std::uint32_t owner, std::uint32_t group,
+                   Timestamp now) const;
     // Looks for name, and for a record with room for needed bytes when it is not there.
     Result<NameSearch> SearchDirectory(const Inode& directory, std::string_view name,
                                        std::size_t needed, Buffers& buffers);
@@ -648,8 +675,8 @@ private:
     Status DropLink(NodeId node, const Node& loaded, NodeId parent, Buffers& buffers,
                     std::optional<OrphanedInode>* orphaned = nullptr,
                     bool parent_loses_link = true);
-    Result<NodeId> CreateNode(NodeId directory, std::string_view name, std::uint16_t mode,
-                              std::string_view target);
+    Result<NodeId> CreateNode(NodeId directory, std::string_view name, std::uint16_t kind,
+                              const NewNode& node, std::string_view target);
     Status RemoveNode(NodeId directory, std::string_view name, bool directory_wanted,
                       std::optional<OrphanedInode>* orphaned = nullptr);
     Status RenameNode(NodeId from_directory, std::string_view from_name, NodeId to_directory,
@@ -686,6 +713,12 @@ private:
     std::uint64_t descriptor_blocks;
     // Non-null only on a writable mount with a usable internal journal.
     JournalState* journal = nullptr;
+    // A set-ID bit was dropped and may still be on the medium: it stays set until a commit or a
+    // flush after the change, and no ClearSetIdBits succeeds before then.
+    bool set_id_unsettled = false;
+    // Read by AllocatableBlocks alone. Use outside a ReserveScope, so replay and orphan cleanup
+    // never fail for the reserve.
+    Reserve reserve_access = Reserve::Use;
 };
 
 template <typename Visit>

@@ -54,6 +54,11 @@ uint8_t LedState();
 void SetLedCallback(void (*callback)(uint8_t led_state));
 // Reads what the serial port received.
 void Poll();
+#if defined(FEATHEROS_KERNEL_TESTS)
+// Test hook: Poll offers each serial byte to the sink first, even before SetTerminal, and the
+// terminal does not see a byte it took. Called from the timer interrupt; nullptr removes it.
+void SetSerialSink(bool (*sink)(char byte));
+#endif
 
 } // namespace FeatherOS::Input
 

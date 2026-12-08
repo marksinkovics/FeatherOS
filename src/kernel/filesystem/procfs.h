@@ -2,13 +2,15 @@
 #define FEATHEROS_FILESYSTEM_PROCFS_H
 
 #include "kernel/filesystem/filesystem.h"
+#include "kernel/memory/regions.h"
+#include "kernel/security/credentials.h"
 
 #include <stddef.h>
 #include <stdint.h>
 
 // The generated files mounted at /proc: "meminfo", "stat", "mounts", "usb", "kmsg", and a directory
-// per process holding "status". Paths are relative to the mount ("" is the root). A file's text is
-// made when it is opened, so a reader sees one consistent snapshot.
+// per process holding "status" and "maps". Paths are relative to the mount ("" is the root). A
+// file's text is made when it is opened, so a reader sees one consistent snapshot.
 namespace FeatherOS::Procfs
 {
 
@@ -20,7 +22,14 @@ constexpr size_t MaximumPartitionsFileSize = 2048;
 // "mounts" holds up to 16 lines of at most 15 + 1023 + 16 + 12 bytes (source, point, type, the
 // rest); its size is reported as 0 like Linux's.
 constexpr size_t MaximumMountsFileSize = 20 * 1024;
+// "fsstat" holds up to 16 lines of a point of at most 1023 bytes (four times that escaped), five
+// numbers and "ro"; a line that does not fit is left out. Its size is reported as 0 like Linux's.
+constexpr size_t MaximumFsstatFileSize = 20 * 1024;
 constexpr uint32_t MaximumCpus = 16;
+// "maps" lists the image, the heap, every stack slot and every region: at most 2 + 16 + 256 lines
+// of 66 bytes; its size is reported as 0 like Linux's.
+constexpr uint32_t MaximumMapEntries = 2 + User::MaximumThreads + Memory::MaximumRegions;
+constexpr size_t MaximumMapsFileSize = 20 * 1024;
 
 struct ProcessStatus
 {
@@ -31,6 +40,8 @@ struct ProcessStatus
     uint64_t parent_id;
     uint64_t group;
     uint64_t pages;
+    // Frames of the memory objects the process sized; they count against page_limit separately.
+    uint64_t object_pages;
     uint64_t page_limit;
     uint64_t open_files;
     // Time spent running, on any CPU, the CPU it last ran on, and when it started, as uptime.
@@ -39,6 +50,57 @@ struct ProcessStatus
     uint64_t start_milliseconds;
     // Threads still running, the main one included; CPU time counts every thread.
     uint32_t threads;
+    // The credentials as of the read (docs/design/security.md 4.5): the ids, the supplementary
+    // groups, the rights checks see, and whether a view confines the process.
+    uint32_t real_user;
+    uint32_t user;
+    uint32_t saved_user;
+    uint32_t real_group;
+    uint32_t effective_group;
+    uint32_t saved_group;
+    uint32_t group_count;
+    uint32_t groups[User::MaximumGroups];
+    uint64_t rights;
+    bool confined;
+    // CredentialSetId: the process began as a set-id program.
+    bool set_id;
+    // Who /proc/<pid> belongs to (D8): uid 0 while any id is 0 or a set-id program began the
+    // process, else the effective user; its group is the effective one, 0 for uid 0.
+    uint32_t owner;
+    uint32_t owner_group;
+};
+
+// Copies what "status" shows of a process's credentials: the three ids of each kind, the groups and
+// the rights checks see (not what the process may hold).
+void SetCredentials(ProcessStatus* status, const Security::Credentials& credentials);
+
+// The permission bits and owner /proc reports for a node. Nothing enforces them yet.
+struct Attributes
+{
+    uint32_t mode;
+    uint32_t owner;
+    uint32_t group;
+};
+
+enum class MapKind : uint8_t
+{
+    Image,
+    Heap,
+    Stack,
+    Anonymous,
+    Object,
+};
+
+// A mapped range of a process, readable and, as the flags say, writable and executable.
+struct MapEntry
+{
+    uint64_t start;
+    uint64_t end;
+    // For an object, the length of its memory object.
+    uint64_t object_pages;
+    MapKind kind;
+    bool writable;
+    bool executable;
 };
 
 struct MemoryStatus
@@ -48,6 +110,8 @@ struct MemoryStatus
     uint64_t kernel_heap_bytes;
     uint64_t tmp_bytes;
     uint64_t cached_bytes;
+    // Frames of every memory object.
+    uint64_t shared_bytes;
 };
 
 struct SystemStatus
@@ -56,6 +120,8 @@ struct SystemStatus
     uint32_t cpu_count;
     // How long each CPU ran tasks rather than idling.
     uint64_t busy_milliseconds[MaximumCpus];
+    // Credentials objects alive in the kernel (Security::LiveCount), for leak checks.
+    uint64_t credential_objects;
 };
 
 struct MountStatus
@@ -65,7 +131,22 @@ struct MountStatus
     const char* type;
     char point[User::MaximumPathLength];
     bool read_only;
+    bool no_execute;
+    bool setuid;
+    bool owned;
+    uint32_t owner;
     char source_text[16];
+};
+
+struct VolumeStatus
+{
+    char point[User::MaximumPathLength];
+    uint32_t block_bytes;
+    uint64_t total_blocks;
+    uint64_t free_blocks;
+    uint64_t total_nodes;
+    uint64_t free_nodes;
+    bool read_only;
 };
 
 // The kernel's process table, memory counters and mounts, which the host tests replace.
@@ -84,6 +165,15 @@ struct Source
     size_t (*kernel_log)(char* buffer, size_t capacity) = nullptr;
     // Writes /proc/partitions' lines, whole ones only; returns the text's length.
     size_t (*partitions)(char* buffer, size_t capacity) = nullptr;
+    // Writes the process's ranges in address order, at most `capacity` of them, and their number
+    // into *count; false when the process is gone.
+    bool (*process_maps)(uint64_t process_id, MapEntry* entries, uint32_t capacity,
+                         uint32_t* count) = nullptr;
+    // The live process with the lowest id of at least minimum_id; false past the last one.
+    bool (*process_from)(uint64_t minimum_id, uint64_t* process_id) = nullptr;
+    // The index-th mount's space counts, in mount order; false past the last one. It takes the
+    // volume's lock, so the caller holds none.
+    bool (*volume_at)(uint32_t index, VolumeStatus* status) = nullptr;
 };
 
 void SetSource(const Source& source);
@@ -92,9 +182,21 @@ size_t FileCapacity(const char* path);
 // Writes the file's text into buffer (FileCapacity(path) bytes) and its length into *length.
 bool Generate(const char* path, char* buffer, size_t* length);
 bool IsDirectory(const char* path);
+// Whether Generate calls Source::volume_at for path.
+bool ReadsVolumes(const char* path);
 // Whether path exists, with its number for stat and whether it is a directory.
 bool Find(const char* path, uint64_t* serial_number, bool* directory);
 bool ReadDirectory(const char* path, uint32_t index, Filesystem::DirectoryEntry* entry);
+// Whether path is the root and the source can list it by process id, so that a process that exits
+// during a walk makes it skip no other.
+bool ListsById(const char* path);
+// Driver::ReadDirectoryFrom for such a root.
+void ReadRootFrom(uint64_t* cursor, Filesystem::DirectoryEntry* entries, uint32_t capacity,
+                  uint32_t* count);
+// Of an existing path, or of the node a stat number names (the reverse of Find's number); false
+// for a path that does not exist or a number that names nothing.
+bool AttributesOf(const char* path, Attributes* attributes);
+bool AttributesOfNumber(uint64_t serial_number, Attributes* attributes);
 
 } // namespace FeatherOS::Procfs
 

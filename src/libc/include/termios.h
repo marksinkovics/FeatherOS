@@ -73,6 +73,11 @@ struct winsize
 #define TCSADRAIN 1
 #define TCSAFLUSH 2
 
+// tcflush's queues. Output is never buffered, so TCOFLUSH has nothing to drop.
+#define TCIFLUSH 0
+#define TCOFLUSH 1
+#define TCIOFLUSH 2
+
 __BEGIN_DECLS
 
 // The console only; other descriptors fail with ENOTTY. Only the foreground group may change the
@@ -81,6 +86,9 @@ __BEGIN_DECLS
 int tcgetattr(int descriptor, struct termios* settings);
 int tcsetattr(int descriptor, int when, const struct termios* settings);
 void cfmakeraw(struct termios* settings);
+// Drops the input typed but not yet read, with the access a read has: EIO outside the terminal's
+// session, SIGTTIN for a background group, ENOTTY on other descriptors, EINVAL for another queue.
+int tcflush(int descriptor, int queue);
 // POSIX 2024's ioctl-free TIOCGWINSZ and TIOCSWINSZ, which Swift can call, unlike the variadic
 // ioctl. On a terminal or a pty master, which stands for its slave; other descriptors fail with
 // ENOTTY. The console's size is the text area below the status bar.

@@ -1,0 +1,12 @@
+name=Settings
+short=Settings
+description=Change how the desktop looks and behaves
+icon=sliders
+color=#6b7280
+command=/system/settings
+category=Settings
+keywords=preferences appearance theme
+flags=single
+role=settings
+rights=all
+view=

@@ -6,9 +6,15 @@ import shutil
 import sys
 
 from smoke import qemu, session
-from smoke.boot import MAX_CPU_PROTECTIONS
+from smoke.boot import (
+    APIC_MESSAGES,
+    CALIBRATE_MESSAGES,
+    MAX_CPU_PROTECTIONS,
+    TIMER_RUN_MESSAGE,
+)
 from smoke.cases import AddArguments, Select
 from smoke.cases.base import SkipCase
+from smoke.cases.screen import DEFAULT_SCREEN, SCREEN_PATTERN
 
 
 def main():
@@ -42,9 +48,41 @@ def main():
     parser.add_argument(
         "--cpu", help="QEMU CPU model; 'max' also requires its CPU protections"
     )
+    parser.add_argument(
+        "--expect-apic",
+        choices=tuple(APIC_MESSAGES),
+        help="The kernel was given apic=x2apic: expect its log line for the "
+        "mode entered (x2apic) or for a CPU without x2APIC (ignored)",
+    )
+    parser.add_argument(
+        "--expect-calibrate",
+        choices=tuple(CALIBRATE_MESSAGES),
+        help="The kernel was given calibrate=: expect its log line for the "
+        "source that served the LAPIC timer, or for a source that was absent",
+    )
+    parser.add_argument(
+        "--screen",
+        default=DEFAULT_SCREEN,
+        metavar="WxH",
+        help="The screen size the ISO was built with (SCREEN in build.sh)",
+    )
+    parser.add_argument(
+        "--screen-requested",
+        metavar="WxH",
+        help="The size screen= asked for when the guest is expected to have "
+        "another (SCREEN_GRANTED in build.sh)",
+    )
     AddArguments(parser)
     parser.add_argument("iso", help="Path to the bootable FeatherOS ISO")
     args = parser.parse_args()
+    if SCREEN_PATTERN.fullmatch(args.screen) is None:
+        parser.error(f"--screen {args.screen!r} is not WIDTHxHEIGHT")
+    if args.screen_requested is not None:
+        if SCREEN_PATTERN.fullmatch(args.screen_requested) is None:
+            parser.error(
+                f"--screen-requested {args.screen_requested!r} is not "
+                "WIDTHxHEIGHT"
+            )
     case = Select(parser, args)
 
     qemu_name = (
@@ -89,6 +127,25 @@ def main():
             file=sys.stderr,
         )
         return 1
+    if (
+        args.expect_apic
+        and APIC_MESSAGES[args.expect_apic] not in result.output
+    ):
+        print(
+            f"FAIL: no '{APIC_MESSAGES[args.expect_apic]}' line",
+            file=sys.stderr,
+        )
+        return 1
+    if args.expect_calibrate:
+        end = result.output.find(TIMER_RUN_MESSAGE)
+        for line in CALIBRATE_MESSAGES[args.expect_calibrate]:
+            position = result.output.find(line)
+            if position < 0 or (end >= 0 and position > end):
+                print(
+                    f"FAIL: no '{line}' line before the end of the run",
+                    file=sys.stderr,
+                )
+                return 1
     failure = case.Check(result)
     if failure is not None:
         print(f"FAIL: {failure}", file=sys.stderr)

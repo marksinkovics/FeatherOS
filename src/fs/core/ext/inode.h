@@ -42,6 +42,7 @@ constexpr std::uint16_t ModeDirectory = 0x4000;
 constexpr std::uint16_t ModeCharacterDevice = 0x2000;
 constexpr std::uint16_t ModeFifo = 0x1000;
 constexpr std::uint16_t ModePermissions = 07777;
+constexpr std::uint16_t ModeSetIds = 06000;
 
 struct Inode
 {

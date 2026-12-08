@@ -1,12 +1,20 @@
 from smoke.cases.ahci import Ahci
+from smoke.cases.apps import Apps
 from smoke.cases.calc import Calc
+from smoke.cases.compositor import Compositor
+from smoke.cases.compositor_hostile import CompositorHostile
+from smoke.cases.compositor_stats import CompositorStats
 from smoke.cases.dungeon import Dungeon
+from smoke.cases.elements import Elements
 from smoke.cases.exception import CpuException
 from smoke.cases.fonts import Fonts
 from smoke.cases.graphics import Graphics
 from smoke.cases.interrupt import Interrupt
+from smoke.cases.ipc import Ipc
 from smoke.cases.keyboard import Keyboard
+from smoke.cases.login import Login, LoginFallback
 from smoke.cases.memory import Memory
+from smoke.cases.migration import Migration
 from smoke.cases.network import Network
 from smoke.cases.no_disk import NoDisk
 from smoke.cases.normal_boot import NormalBoot
@@ -14,23 +22,35 @@ from smoke.cases.nvme import Nvme
 from smoke.cases.nvme_namespaces import NvmeNamespaces
 from smoke.cases.panic import Panic
 from smoke.cases.pci import Pci
+from smoke.cases.pixels import Pixels
+from smoke.cases.polish import PolishCase
 from smoke.cases.power import Power
+from smoke.cases.recovery import Recovery
 from smoke.cases.root import RootOption
 from smoke.cases.root_disk import RootDisk
 from smoke.cases.scheduler import Scheduler
+from smoke.cases.screen import DEFAULT_SCREEN, ScreenCase
+from smoke.cases.screen_size import ScreenSize
+from smoke.cases.security import Security
+from smoke.cases.session import SessionCase
 from smoke.cases.shell import Shell
+from smoke.cases.shell_ui import ShellUi
 from smoke.cases.smp import Smp
+from smoke.cases.splash import PARTS as SPLASH_PARTS
+from smoke.cases.splash import CaseFor as SplashCase
 from smoke.cases.storage import Storage
 from smoke.cases.storage_policy import StoragePolicy
 from smoke.cases.timer import Timer
 from smoke.cases.usb import Usb
 from smoke.cases.usb_hub import UsbHub
 from smoke.cases.usb_keys import UsbFallback, UsbKeys
-from smoke.cases.usb_stick import UsbStick
+from smoke.cases.usb_stick import UsbStickPart
 from smoke.cases.usb_storage import UsbStorage
 from smoke.cases.usb_storage_hotplug import UsbStorageHotplug
 from smoke.cases.usb_storage_large import UsbStorageLarge
+from smoke.cases.usb_tablet import UsbTablet
 from smoke.cases.user_preemption import UserPreemption
+from smoke.cases.wm import Wm
 
 # Each --expect-<name> switch: its case and help text.
 SWITCHES = {
@@ -41,6 +61,23 @@ SWITCHES = {
         "Expect the architecture-specific hardware interrupt test",
     ),
     "memory": (Memory, "Expect the physical and virtual memory tests to pass"),
+    "ipc": (
+        Ipc,
+        "Run shmtest (shared memory objects mapped by several processes, "
+        "faults, killed mappers, exit order and leaks) and unixtest (local "
+        "stream sockets)",
+    ),
+    "migration": (
+        Migration,
+        "Boot twice on a root from before owners and modes were enforced: "
+        "init lists what it would change and applies it after a key",
+    ),
+    "security": (
+        Security,
+        "Run sectest, which starts its checks as user 1000 with SpawnWith: "
+        "refused operations, narrowing rights, descriptor limits and process "
+        "IDs",
+    ),
     "timer": (Timer, "Expect the architecture-specific periodic timer test"),
     "scheduler": (Scheduler, "Expect cooperative task switching to pass"),
     "smp": (Smp, "Expect tasks to run concurrently on several CPUs"),
@@ -65,6 +102,72 @@ SWITCHES = {
         Fonts,
         "Print UTF-8 text and compare the screen with the font's glyphs",
     ),
+    "pixels": (
+        Pixels,
+        "Run uicard's test card pages and compare the screen with the host "
+        "render",
+    ),
+    "screen-size": (
+        ScreenSize,
+        "Boot at the SCREEN size and check the console, fbdemo's pattern and "
+        "the status bar against QEMU's screendump",
+    ),
+    "compositor": (
+        Compositor,
+        "Run the compositor with a USB tablet and compare the screen with "
+        "the host render of the same picture",
+    ),
+    "compositor-hostile": (
+        CompositorHostile,
+        "Run the compositor against clients that crash, lie, flood, stop "
+        "reading or answering and send bad messages, and expect it to keep "
+        "serving, draw the right picture and leak nothing",
+    ),
+    "wm": (
+        Wm,
+        "Run the compositor's window management (decorated windows, "
+        "the window menu, Force Quit) on a USB keyboard and tablet and "
+        "compare the screen with the host render of the same picture",
+    ),
+    "shell-ui": (
+        ShellUi,
+        "Run desktop with the shell process (a bar, and with "
+        "SHELL_UI_PART=dock a dock's stand-in) and check the layers it "
+        "reserves, the window between them, a refused layer and a killed "
+        "shell started again",
+    ),
+    "polish": (
+        PolishCase(),
+        "Run desktop with the shell on a full home volume and kill an app "
+        "(POLISH_PART=states): the almost-full and quit notices and their "
+        "buttons; or, with SCALE=200 (POLISH_PART=scale), compare the "
+        "desktop, two windows and the login screen with guirender at 200%%",
+    ),
+    "session": (
+        SessionCase(),
+        "Boot session=desktop; SESSION_PART=session logs a person without a "
+        "password out and in, restarts and shuts down, and lock (default) "
+        "has a password on the account and checks the "
+        "login and lock pictures against guirender session, a wrong and the "
+        "right password, keys and a click under the lock, and the greeter, "
+        "the compositor and desktop killed while locked",
+    ),
+    "apps": (
+        Apps,
+        "Boot a session of feather under desktop for APPS_PART=terminal, "
+        "files, settings, notes or together and reach the shell's bar; the "
+        "apps' own steps are added as each lands",
+    ),
+    "compositor-stats": (
+        CompositorStats,
+        "Drag a window over another 200 steps with compositor --stats, "
+        "check the picture and the stats lines, and print them",
+    ),
+    "elements": (
+        Elements,
+        "Run elements under the compositor and compare its window with the "
+        "host render of the same toolkit page",
+    ),
     "pci": (Pci, "Expect edu to deliver an MSI and a DMA round trip"),
     "usb": (
         Usb,
@@ -78,6 +181,11 @@ SWITCHES = {
         UsbFallback,
         "Type on a full-speed USB keyboard through the report parser, "
         "without MSI",
+    ),
+    "usb-tablet": (
+        UsbTablet,
+        "Move a USB tablet to the corners and the centre and expect "
+        "absolute positions on /dev/mouse",
     ),
     "usb-hub": (
         UsbHub,
@@ -129,13 +237,28 @@ SWITCHES = {
         "see the write refused, and check the image on the host",
     ),
     "usb-stick": (
-        UsbStick,
+        UsbStickPart,
         "Boot from the make_usb_stick.sh image on a USB drive, save dmesg "
         "to its FAT16 log partition and check the image on the host",
     ),
     "nodisk": (
         NoDisk,
         "Boot with no disk and expect a RAM root, a shell and a shutdown",
+    ),
+    "recovery": (
+        Recovery,
+        "Boot with the word recovery and expect a uid 0 shell on tty1, "
+        "no /tmp/.auth and no DHCP client",
+    ),
+    "login": (
+        Login,
+        "Boot with login on tty1 of the ext4 root and check wrong and right "
+        "passwords, the user's shell, and a new prompt after exit",
+    ),
+    "login-fallback": (
+        LoginFallback,
+        "Boot without /system/init.conf and expect init's fallback to be "
+        "login, with no uid 0 shell",
     ),
     "calc": (Calc, "Send a calculator command and expect its result"),
     "shell": (Shell, "Run shell commands and expect their output"),
@@ -149,9 +272,18 @@ def AddArguments(parser):
         )
     parser.add_argument(
         "--expect-power",
-        choices=("shutdown", "reboot"),
-        help="Run the shell's shutdown or reboot and expect QEMU to exit or "
-        "boot again",
+        choices=("shutdown", "reboot", "race"),
+        help="Run the shell's shutdown or reboot, or shutdownrace, and "
+        "expect QEMU to exit or boot again",
+    )
+    parser.add_argument(
+        "--expect-splash",
+        choices=SPLASH_PARTS,
+        help="Boot with the boot splash and a kernel hook, and compare the "
+        "screen with guirender boot (frames: every picture, then the end "
+        "in the console; keys: Esc and the console switches; panic*, "
+        "stall and damaged: what the screen shows then; handover*: a program "
+        "taking the screen from the splash, over two boots)",
     )
     parser.add_argument(
         "--expect-root",
@@ -186,10 +318,23 @@ def Select(parser, args):
     ]
     if args.expect_power:
         chosen.append(Power)
+    if args.expect_splash:
+        chosen.append(SplashCase(args.expect_splash))
     if args.expect_root:
         chosen.append(RootOption)
     if args.expect_storage_boot:
         chosen.append(Storage)
     if len(chosen) > 1:
         parser.error("select at most one expected result")
-    return (chosen[0] if chosen else NormalBoot)(args)
+    case = chosen[0] if chosen else NormalBoot
+    if (
+        isinstance(case, type)
+        and issubclass(case, ScreenCase)
+        and not case.any_screen
+        and args.screen != DEFAULT_SCREEN
+    ):
+        parser.error(
+            f"{case.__name__} checks a {DEFAULT_SCREEN} screen, not "
+            f"{args.screen}"
+        )
+    return case(args)

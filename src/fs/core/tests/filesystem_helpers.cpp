@@ -3,6 +3,10 @@
 
 #include "tests/page_cache_support.h"
 
+#include <set>
+#include <random>
+#include <map>
+#include <iterator>
 #include <algorithm>
 #include <span>
 
@@ -153,6 +157,86 @@ std::string ReadAt(Filesystem& filesystem, NodeId file, std::uint64_t offset, st
 std::uint32_t FreeBlocks(Filesystem& filesystem)
 {
     return static_cast<std::uint32_t>(Value(filesystem.Statistics()).free_blocks);
+}
+
+void CheckCursorAcrossChanges(Filesystem& filesystem, NodeId directory, std::uint32_t seed,
+                              std::uint32_t schedules)
+{
+    std::mt19937 random(seed);
+    std::set<std::string> present;
+    std::uint32_t made = 0;
+    const auto below = [&](std::uint32_t bound)
+    { return static_cast<std::uint32_t>(random()) % bound; };
+    const auto add = [&]
+    {
+        // Short and long names, so that a freed run of slots is taken by a longer one.
+        std::string name = "n" + std::to_string(made++);
+        name += std::string(below(3) == 0 ? 20 + below(30) : 0, 'x');
+        Value(filesystem.Create(directory, name, 0644));
+        present.insert(name);
+        return name;
+    };
+    const auto remove = [&]
+    {
+        const auto victim =
+            std::next(present.begin(), below(static_cast<std::uint32_t>(present.size())));
+        const std::string name = *victim;
+        Succeeds(filesystem.Remove(directory, name));
+        present.erase(victim);
+        return name;
+    };
+    for (std::uint32_t schedule = 0; schedule < schedules; ++schedule)
+    {
+        while (present.size() < 12)
+        {
+            add();
+        }
+        std::set<std::string> stable = present;
+        std::set<std::string> existed = present;
+        std::map<std::string, int> seen;
+        std::uint64_t cookie = 0;
+        DirectoryEntry entry{};
+        bool more = true;
+        // The directory stays below 24 names, so a walk that goes on this long loops.
+        for (int calls = 0; more; ++calls)
+        {
+            REQUIRE(calls < 2000);
+            for (std::uint32_t batch = 1 + below(4); batch > 0 && more; --batch)
+            {
+                more = Value(filesystem.ReadDirectory(directory, cookie, entry));
+                if (more)
+                {
+                    ++seen[std::string(entry.name.data(), entry.name_length)];
+                }
+            }
+            for (std::uint32_t changes = calls < 40 ? below(5) : 0; changes > 0; --changes)
+            {
+                if (present.size() < 24 && (present.empty() || below(2) == 0))
+                {
+                    existed.insert(add());
+                }
+                else
+                {
+                    stable.erase(remove());
+                }
+            }
+        }
+        INFO("seed " << seed << " schedule " << schedule);
+        for (const auto& [name, count] : seen)
+        {
+            INFO("name " << name << " given " << count << " times");
+            REQUIRE(existed.contains(name));
+        }
+        for (const std::string& name : stable)
+        {
+            INFO("name " << name);
+            REQUIRE(seen[name] == 1);
+        }
+        while (present.size() > 12)
+        {
+            remove();
+        }
+    }
 }
 
 } // namespace FeatherDisk::Tests

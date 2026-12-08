@@ -1,0 +1,72 @@
+#ifndef FEATHEROS_USER_DESKTOP_SESSION_LAUNCH_PLAN_H
+#define FEATHEROS_USER_DESKTOP_SESSION_LAUNCH_PLAN_H
+
+#include "user/desktop/session/registry.h"
+#include "user/desktop/session/session_wire.h"
+
+#include <stddef.h>
+#include <stdint.h>
+#include <string_view>
+
+namespace FeatherOS::Desktop::Session
+{
+
+// The live children `desktop` may have: the ceiling of `ResourceChildren` that its `Identity`
+// reaches (`User::MaximumChildLimit`, also the size of libc's table of them), which `desktop`
+// raises its cap to at start (security 5.10, S7-2). It counts the compositor, the shell, the
+// readers and the apps against it, so a launch is refused when `running` has reached it.
+constexpr size_t MaxChildren = User::MaximumChildLimit;
+
+// What an unconfined app (Terminal, Files, Settings, Task Manager) holds (security 5.10, Q7): the
+// session's own rights less `Seat` and `Service`, which only the desktop's parts hold, and the
+// identity and administrative ones (`Identity`, `Mount`, `NetAdmin`, `Time`) that `desktop` keeps.
+constexpr uint64_t UnconfinedAppRights = User::RightSignal | User::RightNetClient |
+                                         User::RightNetServer | User::RightIpc | User::RightPower |
+                                         User::RightElevate;
+
+// What an app starts with: what its entry asks (all, when it says nothing), at most an
+// unconfined app's, and without `Elevate` when the entry has a view, which makes it confined.
+uint64_t AppRights(const AppEntry& entry);
+
+// out holds MaxNoteBytes + 1 bytes. Bytes that are not UTF-8, controls and bidi characters are
+// dropped; a note is cut between characters. Returns its length.
+size_t CleanNote(std::string_view note, char* out);
+
+// What `desktop` does for one launch, decided from the registry's entry alone: the program's
+// words, its identity and the roles it is granted. Holds its own bytes, so a plan outlives the
+// entry and the request.
+class LaunchPlan
+{
+public:
+    size_t WordCount() const;
+    // The program's path first, then its arguments; nullptr past the last.
+    const char* Word(size_t index) const;
+    const char* AppId() const;
+    uint32_t Roles() const;
+    uint64_t Rights() const;
+    // The app runs once: `desktop` answers AlreadyRunning, with the process, when it does.
+    bool Single() const;
+
+private:
+    friend bool PlanLaunch(const AppEntry&, size_t, size_t, LaunchPlan*, uint32_t*);
+
+    char m_command[MaxCommandBytes + 1] = {};
+    uint16_t m_offsets[MaxCommandWords] = {};
+    size_t m_words = 0;
+    char m_app_id[MaxIdLength + 1] = {};
+    uint32_t m_roles = 0;
+    uint64_t m_rights = 0;
+    bool m_single = false;
+};
+
+// documents is how many the request brings; running is how many children `desktop` has now.
+// True with *status LaunchStatus::Started and the plan made; otherwise false, *status says why
+// and the plan is left as it was: Refused (more documents than MaxDocuments, or an entry whose
+// command does not split), NoScreen (a full-screen app), TooManyPrograms (running has reached
+// MaxChildren). Whether a `single` app runs already is `desktop`'s to know (Single).
+bool PlanLaunch(const AppEntry& entry, size_t documents, size_t running, LaunchPlan* plan,
+                uint32_t* status);
+
+} // namespace FeatherOS::Desktop::Session
+
+#endif

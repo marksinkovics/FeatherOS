@@ -1,0 +1,30 @@
+#ifndef FEATHEROS_USER_DESKTOP_SHELL_STATUS_H
+#define FEATHEROS_USER_DESKTOP_SHELL_STATUS_H
+
+#include <stdint.h>
+
+#include <string>
+#include <string_view>
+
+namespace FeatherOS::Desktop::Shell
+{
+
+// The bar's clock (M42 1.7), in UTC: the prototype's en-GB `Mon 30 Nov  09:41`.
+std::string ClockText(int64_t epoch_seconds);
+// The lock screen's two lines (M43 1.6): `09:41` and `Monday 30 November`.
+std::string ClockTime(int64_t epoch_seconds);
+std::string ClockDate(int64_t epoch_seconds);
+
+// "YYYY-MM-DD HH:MM" or "YYYY-MM-DDTHH:MM" (the form a test passes through a quoted command
+// line), years 1970 to 9999. False, and nothing written, for anything else.
+bool ParseClock(std::string_view text, int64_t* epoch_seconds);
+
+// The milliseconds from `epoch_ms` to the next whole minute, 1 to 60000 (I18).
+int64_t MillisecondsToNextMinute(int64_t epoch_ms);
+// The clock's timer from `epoch_ms`: at least 50, so a timer that fires just before the minute
+// does not re-arm in a burst.
+int64_t ClockTimerMilliseconds(int64_t epoch_ms);
+
+} // namespace FeatherOS::Desktop::Shell
+
+#endif

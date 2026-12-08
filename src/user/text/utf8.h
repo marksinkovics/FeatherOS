@@ -55,6 +55,10 @@ private:
     uint8_t m_length = 0;
 };
 
+// Writes at most 4 bytes and returns how many; a surrogate or a value past U+10FFFF is written as
+// U+FFFD.
+size_t EncodeUtf8(char32_t code_point, char out[4]);
+
 // Returns 0 with *used 0 for an empty string, else the code point of the first sequence.
 char32_t DecodeNext(const char* text, size_t length, size_t* used);
 

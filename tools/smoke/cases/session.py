@@ -1,0 +1,769 @@
+import json
+import os
+import re
+import subprocess
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from create_test_disk import FAT16_START, ROOT_START
+
+from smoke.boot import PANIC_MARKER
+from smoke.cases.base import Case
+from smoke.cases.compositor import GUIRENDER, SYSTEM
+from smoke.cases.screen import ScreenCase
+from smoke.cases.usb_keys import Button
+from smoke.cases.usb_tablet import Position
+from smoke.disk_checks import (
+    E2fsck,
+    IsMarkedClean,
+    NeedsRecovery,
+    PartitionBytes,
+)
+from smoke.qemu import SendQmpCommand
+
+SESSION_TIMEOUT_SECONDS = 300
+SUPER_KEY = "meta_l"
+SETTLE_SECONDS = 1.0
+PICTURE_SECONDS = 20.0
+RESTART_SECONDS = 45
+ABSOLUTE_RANGE = 32767
+GREETER_KILLS = 3
+WRONG_GUESS = "zebra7"
+PASSWORD = "feather"
+# Clocks whose renders differ at every pixel the greeter's clock can ink.
+CLOCKS = (
+    "2026-01-01 00:00",
+    "2026-12-28 23:59",
+    "2026-05-17 11:11",
+    "2026-09-30 08:08",
+    "2026-02-22 22:22",
+    "2026-07-13 15:45",
+)
+# Pixels that may differ from the render outside the clock: the caret blinks.
+SAME_AT_MOST = 0.003
+GREEN = (0x22, 0xAA, 0x22)
+RED = (0xCC, 0x22, 0x22)
+WINDOW_PIXELS = 30000
+READY = re.compile(rb"^compositor: ready (\d+)x(\d+)\r?$", re.MULTILINE)
+STARTED = re.compile(
+    rb"^desktop: started (compositor|greeter|app) (\d+)\r?$", re.MULTILINE
+)
+MAPPED = re.compile(rb"^compositor: window (\d+) mapped", re.MULTILINE)
+SESSIONTEST_READY = b"sessiontest: ready"
+PICTURES = ("login", "login-wrong", "lock", "lock-wait")
+HANDOVER_SECONDS = 90
+LAST_SAMPLE = 115
+VEIL_FIRST = re.compile(
+    rb"^compositor: veil first frame differs in (\d+) pixels", re.MULTILINE
+)
+VEIL_GONE = b"compositor: veil gone"
+
+
+def Count(pixels, color):
+    pattern = bytes(color)
+    total = 0
+    at = pixels.find(pattern)
+    while at >= 0:
+        if at % 3 == 0:
+            total += 1
+        at = pixels.find(pattern, at + 1)
+    return total
+
+
+def Tablet(pixel, side):
+    return round(pixel * ABSOLUTE_RANGE / (side - 1))
+
+
+class SessionLock(ScreenCase, Case):
+    """M43 B7, T21 and T24's three kills, on a disk whose account has a
+    password: the login picture, a wrong guess and the right password, the
+    desktop with a window that turns red at its first key or press, Super+L,
+    keys and a click that must not reach that window, the greeter killed
+    three times, the compositor killed while locked and desktop killed while
+    locked. Pictures are guirender session's, compared outside the clock."""
+
+    any_screen = True
+    # The boot has the splash, whose handover is checked (T23).
+    handover = True
+    serial_input = True
+    virtio_keyboard = False
+    timeout = SESSION_TIMEOUT_SECONDS
+    passed = (
+        "the login and lock pictures matched guirender session, a wrong "
+        "password was refused, the right one opened the desktop, nothing "
+        "typed or clicked under the lock reached the window, and the "
+        "greeter, the compositor and desktop killed while locked were "
+        "started again"
+    )
+
+    def __init__(self, args):
+        super().__init__(args)
+        self.InitScreen()
+        self.references = tempfile.TemporaryDirectory(prefix="fs-")
+        self.pictures = {}
+        self.mask = None
+        self.session = None
+        self.opened = False
+        self.finished = False
+        self.step = 0
+        self.deadline = 0.0
+        self.what = ""
+        self.kills = 0
+        self.greeters = 0
+        self.compositors = 0
+        self.desktops = 0
+        self.dumps = []
+        self.sampler = None
+        self.sampling = True
+        self.splash = None
+        self.band = (0, 0)
+
+    def QemuArguments(self):
+        arguments = [
+            "-device",
+            "qemu-xhci,id=xhci",
+            "-device",
+            "usb-kbd,bus=xhci.0,id=kbd1",
+            "-device",
+            "usb-tablet,bus=xhci.0,id=tablet1",
+        ]
+        if self.args.arch == "x86_64":
+            arguments = ["-machine", "pc,i8042=off", *arguments]
+        return arguments
+
+    def Markers(self):
+        return (PANIC_MARKER.encode(),)
+
+    def Finished(self, clean_output):
+        return self.finished
+
+    def Render(self, name, clock):
+        path = (
+            Path(self.references.name)
+            / f"{name}-{clock[5:10]}-{clock[11:13]}.ppm"
+        )
+        command = [
+            str(GUIRENDER),
+            "session",
+            "--size",
+            f"{self.width}x{self.height}",
+            "--system",
+            str(SYSTEM),
+            "--name",
+            name,
+            "--clock",
+            clock,
+            "--out",
+            str(path),
+        ]
+        done = subprocess.run(command, capture_output=True, check=False)
+        if done.returncode != 0:
+            raise RuntimeError(
+                f"guirender session {name}: {done.stderr.decode()[:200]}"
+            )
+        return Path(path).read_bytes().split(b"\n", 3)[3]
+
+    def Start(self):
+        if not GUIRENDER.exists():
+            raise RuntimeError(
+                "guirender is not built: run ./build.sh unit-test first"
+            )
+        row = 3 * self.width
+        for name in PICTURES:
+            renders = [self.Render(name, clock) for clock in CLOCKS]
+            self.pictures[name] = renders[0]
+            top, bottom = self.height, -1
+            left, right = self.width, -1
+            for other in renders[1:]:
+                for y in range(self.height):
+                    a = renders[0][y * row : (y + 1) * row]
+                    b = other[y * row : (y + 1) * row]
+                    if a == b:
+                        continue
+                    for x in range(self.width):
+                        if a[3 * x : 3 * x + 3] != b[3 * x : 3 * x + 3]:
+                            top, bottom = min(top, y), max(bottom, y)
+                            left, right = min(left, x), max(right, x)
+            if bottom < 0:
+                raise RuntimeError(f"the clock does not show in {name}")
+            self.mask = (
+                self.Widen(self.mask, (left, top, right, bottom))
+                if self.mask is not None
+                else (left, top, right, bottom)
+            )
+        if self.handover:
+            self.PrepareHandover()
+
+    def Boot(self, bar, stage):
+        path = Path(self.references.name) / f"boot-{bar}-{stage}.ppm"
+        command = [
+            str(GUIRENDER),
+            "boot",
+            "--size",
+            f"{self.width}x{self.height}",
+            "--sample",
+            str(LAST_SAMPLE),
+            "--bar",
+            str(bar),
+            "--stage",
+            str(stage),
+            "--file",
+            str(SYSTEM / "gui" / "boot.ffbp"),
+            "--out",
+            str(path),
+        ]
+        subprocess.run(command, capture_output=True, check=True)
+        return path.read_bytes().split(b"\n", 3)[3]
+
+    def PrepareHandover(self):
+        self.splash = self.Render("handover", CLOCKS[0])
+        # The rows the progress bar and the stage line change.
+        empty = self.Boot(0, 0)
+        row = 3 * self.width
+        rows = [
+            y
+            for y in range(self.height)
+            if empty[y * row : (y + 1) * row]
+            != self.splash[y * row : (y + 1) * row]
+        ]
+        self.band = (min(rows), max(rows))
+
+    def Sample(self):
+        """Every distinct screen from the start of QEMU to the login screen."""
+        deadline = time.monotonic() + HANDOVER_SECONDS
+        login = self.Is("login")
+        while self.sampling and time.monotonic() < deadline:
+            try:
+                self.command_id += 1
+                SendQmpCommand(
+                    self.channel,
+                    self.command_id,
+                    "screendump",
+                    {"filename": self.dump_path},
+                )
+                pixels = self.ReadDump()
+            except (OSError, RuntimeError, ValueError):
+                time.sleep(0.05)
+                continue
+            if not self.dumps or pixels != self.dumps[-1]:
+                self.dumps.append(pixels)
+                if login(pixels) is None:
+                    return
+            time.sleep(0.01)
+
+    def OutsideBand(self, pixels, expected):
+        row = 3 * self.width
+        top, bottom = self.band
+        return (
+            pixels[: top * row] == expected[: top * row]
+            and pixels[(bottom + 1) * row :] == expected[(bottom + 1) * row :]
+        )
+
+    def Outside(self, pixels):
+        """The pixels not between the splash's last picture and the login."""
+        splash, login = self.splash, self.pictures["login"]
+        left, top, right, bottom = self.mask
+        row = 3 * self.width
+        total = 0
+        for y in range(self.height):
+            span = slice(y * row, (y + 1) * row)
+            a, s, t = pixels[span], splash[span], login[span]
+            if a in (s, t):
+                continue
+            for index in range(row):
+                low, high = s[index], t[index]
+                if low > high:
+                    low, high = high, low
+                if low <= a[index] <= high:
+                    continue
+                if not (top <= y <= bottom and left <= index // 3 <= right):
+                    total += 1
+        return total
+
+    def CheckHandover(self):
+        start = next(
+            (
+                index
+                for index, pixels in enumerate(self.dumps)
+                if self.OutsideBand(pixels, self.splash)
+            ),
+            None,
+        )
+        if start is None:
+            return "the splash's last picture was never seen"
+        limit = int(self.width * self.height * SAME_AT_MOST)
+        between = 0
+        for number, pixels in enumerate(self.dumps[start:]):
+            if self.OutsideBand(pixels, self.splash):
+                continue
+            outside = self.Outside(pixels)
+            if outside > limit:
+                return (
+                    f"handover screen {number}: {outside} values are neither "
+                    "the splash's, the login's nor between them"
+                )
+            between += self.Is("login")(pixels) is not None
+        if self.Is("login")(self.dumps[-1]) is not None:
+            return "the handover did not end at the login screen"
+        print(
+            f"handover: {len(self.dumps) - start} screens checked, "
+            f"{between} between"
+        )
+        return None
+
+    @staticmethod
+    def Widen(first, second):
+        return (
+            min(first[0], second[0]),
+            min(first[1], second[1]),
+            max(first[2], second[2]),
+            max(first[3], second[3]),
+        )
+
+    def Different(self, pixels, expected):
+        """The pixels that differ outside the clock's box."""
+        left, top, right, bottom = self.mask
+        row = 3 * self.width
+        total = 0
+        for y in range(self.height):
+            a = pixels[y * row : (y + 1) * row]
+            b = expected[y * row : (y + 1) * row]
+            if a == b:
+                continue
+            for x in range(self.width):
+                if (top <= y <= bottom and left <= x <= right) or a[
+                    3 * x : 3 * x + 3
+                ] == b[3 * x : 3 * x + 3]:
+                    continue
+                total += 1
+        return total
+
+    def Is(self, name):
+        limit = int(self.width * self.height * SAME_AT_MOST)
+
+        def Check(pixels):
+            own = self.Different(pixels, self.pictures[name])
+            if own > limit:
+                return f"{own} pixels differ from the {name} picture"
+            return None
+
+        return Check
+
+    def NoWindow(self, pixels):
+        if Count(pixels, GREEN) + Count(pixels, RED) >= WINDOW_PIXELS // 10:
+            return "the window is on the screen"
+        return None
+
+    def Window(self, pixels):
+        if Count(pixels, RED) > 0:
+            return "the window turned red"
+        if Count(pixels, GREEN) < WINDOW_PIXELS:
+            return "the window is not on the screen"
+        return None
+
+    def Fail(self, why):
+        if self.failure is None:
+            self.failure = why
+        self.finished = True
+
+    def Look(self, what, check, seconds=PICTURE_SECONDS):
+        failure = self.Dump(check, seconds)
+        if failure is not None:
+            self.Fail(f"{what}: {failure}")
+            return False
+        return True
+
+    def Wait(self, what):
+        self.deadline = time.monotonic() + RESTART_SECONDS
+        self.what = what
+
+    def Late(self):
+        if time.monotonic() > self.deadline:
+            self.Fail(f"{self.what} did not happen")
+        return False
+
+    def Say(self, text):
+        self.session.process.stdin.write(text.encode() + b"\n")
+        self.session.process.stdin.flush()
+
+    def Type(self, text):
+        names = {" ": "spc", "\n": "ret"}
+        self.Keys(tuple(names.get(character, character) for character in text))
+
+    def SuperKey(self, key):
+        self.Chord((SUPER_KEY, True))
+        time.sleep(SETTLE_SECONDS)
+        self.Tap(key)
+        self.Chord((SUPER_KEY, False))
+
+    def Click(self, x, y):
+        events = list(Position(Tablet(x, self.width), Tablet(y, self.height)))
+        for batch in (events, [Button("left", True)], [Button("left", False)]):
+            self.command_id += 1
+            SendQmpCommand(
+                self.channel,
+                self.command_id,
+                "input-send-event",
+                {"events": batch},
+            )
+            time.sleep(0.2)
+
+    def WindowCentre(self, pixels):
+        row = 3 * self.width
+        xs, ys = [], []
+        for y in range(self.height):
+            line = pixels[y * row : (y + 1) * row]
+            if bytes(GREEN) not in line:
+                continue
+            for x in range(self.width):
+                if line[3 * x : 3 * x + 3] == bytes(GREEN):
+                    xs.append(x)
+                    ys.append(y)
+        return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
+
+    def Count(self, output, pattern):
+        return len(pattern.findall(output))
+
+    def Advance(self, output):
+        if self.step == 0:
+            if (
+                SESSIONTEST_READY not in output
+                or not READY.search(output)
+                or b"desktop: started greeter" not in output
+            ):
+                return
+            if self.sampler is not None:
+                self.sampler.join()
+            time.sleep(2 * SETTLE_SECONDS)
+            if self.handover:
+                failure = self.CheckHandover()
+                if failure is not None:
+                    self.Fail(failure)
+                    return
+                self.dumps = []
+            if not self.Look("the login picture", self.Is("login")):
+                return
+            self.Type(WRONG_GUESS + "\n")
+            self.step = 1
+        elif self.step == 1:
+            if not self.Look("the wrong picture", self.Is("login-wrong")):
+                return
+            # The first wrong guess costs a one second wait, in which the
+            # field takes nothing.
+            time.sleep(4 * SETTLE_SECONDS)
+            self.Type(PASSWORD + "\n")
+            self.step = 2
+        elif self.step == 2:
+            if not self.Look("the desktop", self.Window, RESTART_SECONDS):
+                return
+            self.centre = self.WindowCentre(self.ReadDump())
+            self.SuperKey("l")
+            self.step = 3
+        elif self.step == 3:
+            if not self.Look("the lock picture", self.Is("lock")):
+                return
+            self.Type("qw")
+            self.Tap("backspace")
+            self.Tap("backspace")
+            for key in ("q", "w", "spc", "tab"):
+                self.SuperKey(key)
+            self.Click(*self.centre)
+            self.Click(self.centre[0], max(self.centre[1] - 150, 5))
+            time.sleep(SETTLE_SECONDS)
+            if not self.Look(
+                "the lock picture after the keys", self.Is("lock")
+            ):
+                return
+            self.kills = 0
+            self.step = 4
+        elif self.step == 4:
+            if self.kills >= GREETER_KILLS:
+                self.step = 6
+                return
+            self.greeters = output.count(b"desktop: started greeter")
+            self.Say("kill greeter")
+            self.Wait("the greeter's death")
+            self.step = 5
+        elif self.step == 5:
+            if output.count(b"sessiontest: killed greeter") <= self.kills:
+                self.Late()
+                return
+            if output.count(b"desktop: started greeter") <= self.greeters:
+                self.Late()
+                return
+            self.kills += 1
+            if not self.Look(
+                "the screen after the greeter's death", self.NoWindow, 2
+            ):
+                return
+            if not self.Look("the lock picture again", self.Is("lock")):
+                return
+            self.step = 4
+        elif self.step == 6:
+            self.Type(PASSWORD + "\n")
+            self.step = 61
+        elif self.step == 61:
+            if not self.Look("the desktop after the unlock", self.Window, 30):
+                return
+            self.SuperKey("l")
+            self.step = 7
+        elif self.step == 7:
+            if not self.Look("the lock picture again", self.Is("lock")):
+                return
+            self.compositors = self.Count(output, STARTED)
+            self.Say("kill compositor")
+            self.Wait("the compositor's death")
+            self.step = 8
+        elif self.step == 8:
+            if (
+                b"sessiontest: killed compositor" not in output
+                or self.Count(output, STARTED) <= self.compositors
+            ):
+                self.Late()
+                return
+            if not self.Look(
+                "the screen after the compositor's death", self.Is("lock"), 30
+            ):
+                return
+            self.desktops = self.Count(output, STARTED)
+            self.Say("kill desktop")
+            self.Wait("desktop's death")
+            self.step = 9
+        elif self.step == 9:
+            if (
+                b"sessiontest: killed desktop" not in output
+                or self.Count(output, STARTED) <= self.desktops
+            ):
+                self.Late()
+                return
+            if not self.Look(
+                "the login picture of the new desktop", self.Is("login"), 30
+            ):
+                return
+            self.Say("ps")
+            self.Wait("the process list")
+            self.step = 10
+        elif self.step == 10:
+            if b"sessiontest: ps done" not in output:
+                self.Late()
+                return
+            self.finished = True
+
+    def OnOutput(self, session, clean_output):
+        if self.finished:
+            return
+        self.session = session
+        try:
+            if not self.opened:
+                self.OpenScreen()
+                self.opened = True
+                if self.handover:
+                    self.sampler = threading.Thread(target=self.Sample)
+                    self.sampler.start()
+            self.Advance(clean_output)
+        except (OSError, RuntimeError, ValueError, json.JSONDecodeError) as e:
+            self.Fail(f"screendump or QMP failed: {e}")
+
+    def Stop(self):
+        self.sampling = False
+        if self.sampler is not None:
+            self.sampler.join()
+        self.CloseScreen()
+        self.references.cleanup()
+
+    def Check(self, result):
+        if PANIC_MARKER in result.output:
+            return "the kernel panicked"
+        if self.failure is not None:
+            return self.failure
+        if not self.finished:
+            return (
+                f"the session ended early at step {self.step}"
+                f"{result.limit_note}"
+            )
+        output = result.captured
+        if WRONG_GUESS.encode() in output:
+            return "the wrong password is in the session's serial log"
+        if self.handover:
+            found = VEIL_FIRST.search(output)
+            if found is None or found.group(1) != b"0":
+                return f"the veil's first frame changed pixels: {found}"
+            if VEIL_GONE not in output:
+                return "the veil never went"
+        return None
+
+
+SHELL_STARTED = re.compile(rb"^desktop: started shell \d+\r?$", re.MULTILINE)
+GREETER_STARTED = re.compile(
+    rb"^desktop: started greeter \d+\r?$", re.MULTILINE
+)
+PS_DONE = re.compile(rb"^sessiontest: ps done \d+\r?$", re.MULTILINE)
+PROCESS = re.compile(
+    rb"^sessiontest: process \d+ (\S+) uid (-?\d+)\r?$", re.MULTILINE
+)
+PERSON = b"1000"
+BOOTED = b"Limine transferred control to the kernel"
+# 5 s of grace, 2 s to SIGKILL, and room for emulation.
+LOG_OUT_SECONDS = 15
+SHELL_SECONDS = 5.0
+
+
+class SessionEnd(SessionLock):
+    """M43 B8, T22 without the refusal, on a disk whose account has no
+    password: the desktop at once; log out by Quill's command with a hung
+    window, after which nothing of uid 1000 runs and the greeter shows no
+    window; Enter starts a session without the old windows; restart boots
+    again and signs in again; shut down ends QEMU with a closed journal."""
+
+    handover = False
+    reboots = True
+    shuts_down = True
+    passed = (
+        "a person without a password was logged in, logged out with a hung "
+        "window, logged in again, restarted and shut down"
+    )
+
+    def __init__(self, args):
+        super().__init__(args)
+        self.listed = 0
+        self.asked = 0.0
+
+    def Command(self, words):
+        """Runs a command that asks first: Quill, its name, then the dialog's
+        second button."""
+        time.sleep(SHELL_SECONDS)
+        self.SuperKey("spc")
+        time.sleep(SHELL_SECONDS)
+        self.Type(words)
+        time.sleep(SETTLE_SECONDS)
+        self.Tap("ret")
+        time.sleep(SHELL_SECONDS)
+        self.Tap("tab")
+        time.sleep(SETTLE_SECONDS)
+        self.Tap("spc")
+
+    def Shown(self, pixels):
+        # The hung window can map on top, its shadow over most of this one.
+        if Count(pixels, RED) > 0:
+            return "the window turned red"
+        if Count(pixels, GREEN) < WINDOW_PIXELS // 10:
+            return "the window is not on the screen"
+        return None
+
+    def AskProcesses(self, output):
+        self.listed = len(PS_DONE.findall(output))
+        self.Say("ps")
+
+    def Processes(self, output):
+        """The (name, uid) of the listing asked for last, or None."""
+        ends = list(PS_DONE.finditer(output))
+        if len(ends) <= self.listed:
+            return None
+        end = ends[self.listed]
+        begin = ends[self.listed - 1].end() if self.listed > 0 else 0
+        return PROCESS.findall(output[begin : end.start()])
+
+    def Next(self, what):
+        self.step += 1
+        self.Wait(what)
+
+    def Advance(self, output):
+        shells = self.Count(output, SHELL_STARTED)
+        greeters = self.Count(output, GREETER_STARTED)
+        if self.step == 0:
+            if SESSIONTEST_READY not in output or shells < 1:
+                return
+            time.sleep(SHELL_SECONDS)
+            if greeters != 0:
+                self.Fail("a person without a password was shown a greeter")
+            elif self.Look("the first session's window", self.Shown):
+                self.AskProcesses(output)
+                self.Next("the first listing")
+        elif self.step == 1:
+            found = self.Processes(output)
+            if found is None:
+                self.Late()
+                return
+            names = {name for name, uid in found if uid == PERSON}
+            if not {b"deskshell", b"wintest"} <= names:
+                self.Fail(f"the session does not run as uid 1000: {found}")
+                return
+            self.Command("log out")
+            self.asked = time.monotonic()
+            self.Next("the greeter after log out")
+        elif self.step == 2:
+            if greeters < 1:
+                self.Late()
+                return
+            if time.monotonic() - self.asked > LOG_OUT_SECONDS:
+                self.Fail("log out with a hung window was too slow")
+                return
+            time.sleep(SHELL_SECONDS)
+            if self.Look("the screen after log out", self.NoWindow):
+                self.AskProcesses(output)
+                self.Next("the listing after log out")
+        elif self.step == 3:
+            found = self.Processes(output)
+            if found is None:
+                self.Late()
+                return
+            left = [name for name, uid in found if uid == PERSON]
+            if left or shells != 1:
+                self.Fail(f"the session's processes are left: {left}")
+                return
+            self.Tap("ret")
+            self.Next("the second session")
+        elif self.step == 4:
+            if shells < 2:
+                self.Late()
+                return
+            time.sleep(SHELL_SECONDS)
+            if self.Look("the second session's screen", self.NoWindow):
+                self.Command("restart")
+                self.Next("the restart")
+        elif self.step == 5:
+            if self.Count(output, READY) < 2 or shells < 3:
+                self.Late()
+                return
+            if output.count(SESSIONTEST_READY) < 2:
+                self.Late()
+                return
+            time.sleep(SHELL_SECONDS)
+            # The ending screen of the old boot was a greeter; the new one
+            # has none.
+            second = output.rsplit(BOOTED, 1)[-1]
+            if GREETER_STARTED.search(second):
+                self.Fail("the new boot did not log in by itself")
+            elif self.Look("the window after the restart", self.Shown):
+                self.Command("shut down")
+                self.Next("the shutdown")
+        elif self.step == 6:
+            self.Late()
+
+    def Check(self, result):
+        if PANIC_MARKER in result.output:
+            return "the kernel panicked"
+        if self.failure is not None:
+            return self.failure
+        if self.step != 6 or not result.exited_by_itself:
+            return (
+                f"the session ended early at step {self.step}"
+                f"{result.limit_note}"
+            )
+        with tempfile.TemporaryDirectory() as work:
+            volume = Path(work) / "root.img"
+            volume.write_bytes(
+                PartitionBytes(self.args.disk, ROOT_START, FAT16_START)
+            )
+            if NeedsRecovery(volume):
+                return "the root's journal was not closed"
+            if not IsMarkedClean(volume):
+                return "the root was not marked clean by the shutdown"
+            return E2fsck(str(volume))
+
+
+def SessionCase():
+    part = os.environ.get("SESSION_PART") or "lock"
+    return {"lock": SessionLock, "session": SessionEnd}[part]

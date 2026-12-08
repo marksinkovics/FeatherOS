@@ -56,6 +56,15 @@ inline uint64_t Spawn(const char* command_line, uint64_t flags = 0,
                    reinterpret_cast<uint64_t>(environment));
 }
 
+// Spawn with a SpawnRequest: the child's identity, rights, descriptors, directory and file mask as
+// the request asks and the caller's own rights allow.
+inline uint64_t SpawnWith(const char* command_line, const SpawnRequest* request,
+                          const char* environment = nullptr)
+{
+    return Syscall(SyscallNumber::SpawnWith, reinterpret_cast<uint64_t>(command_line),
+                   reinterpret_cast<uint64_t>(request), reinterpret_cast<uint64_t>(environment));
+}
+
 // Waits for a child started with Spawn and stores its exit status.
 inline uint64_t Wait(uint64_t process_id, uint64_t* status, uint64_t flags = 0)
 {
@@ -83,14 +92,39 @@ inline uint64_t ReadUptime()
     return Syscall(SyscallNumber::ReadUptime);
 }
 
+inline uint64_t ReadMonotonic()
+{
+    return Syscall(SyscallNumber::ReadMonotonic);
+}
+
+inline uint64_t MemoryMap(const MemoryMapRequest* request)
+{
+    return Syscall(SyscallNumber::MemoryMap, reinterpret_cast<uint64_t>(request));
+}
+
+inline uint64_t MemoryUnmap(uint64_t address, uint64_t length)
+{
+    return Syscall(SyscallNumber::MemoryUnmap, address, length);
+}
+
+inline uint64_t MemoryObjectCreate(uint64_t flags)
+{
+    return Syscall(SyscallNumber::MemoryObjectCreate, flags);
+}
+
+inline uint64_t Truncate(uint64_t descriptor, uint64_t length)
+{
+    return Syscall(SyscallNumber::Truncate, descriptor, length);
+}
+
 inline uint64_t CurrentCpu()
 {
     return Syscall(SyscallNumber::CurrentCpu);
 }
 
-inline uint64_t OpenFile(const char* path, uint64_t flags)
+inline uint64_t OpenFile(const char* path, uint64_t flags, uint64_t mode = 0)
 {
-    return Syscall(SyscallNumber::Open, reinterpret_cast<uint64_t>(path), flags);
+    return Syscall(SyscallNumber::Open, reinterpret_cast<uint64_t>(path), flags, mode);
 }
 
 inline uint64_t ReadFile(uint64_t descriptor, void* buffer, uint64_t length)
@@ -118,9 +152,31 @@ inline uint64_t RemoveFile(const char* path)
     return Syscall(SyscallNumber::Remove, reinterpret_cast<uint64_t>(path));
 }
 
-inline uint64_t MakeDirectory(const char* path)
+inline uint64_t MakeDirectory(const char* path, uint64_t mode = 0)
 {
-    return Syscall(SyscallNumber::MakeDirectory, reinterpret_cast<uint64_t>(path));
+    return Syscall(SyscallNumber::MakeDirectory, reinterpret_cast<uint64_t>(path), mode);
+}
+
+inline uint64_t ChangeMode(const char* path, uint64_t mode, uint64_t flags = 0)
+{
+    return Syscall(SyscallNumber::ChangeMode, reinterpret_cast<uint64_t>(path), mode, flags);
+}
+
+// A half of ids that is KeepId stays as it is.
+inline uint64_t ChangeOwner(const char* path, uint32_t user, uint32_t group, uint64_t flags = 0)
+{
+    return Syscall(SyscallNumber::ChangeOwner, reinterpret_cast<uint64_t>(path),
+                   user | (static_cast<uint64_t>(group) << 32), flags);
+}
+
+inline uint64_t SetFileMask(uint64_t mask)
+{
+    return Syscall(SyscallNumber::SetFileMask, mask);
+}
+
+inline uint64_t Access(const char* path, uint64_t wanted)
+{
+    return Syscall(SyscallNumber::Access, reinterpret_cast<uint64_t>(path), wanted);
 }
 
 inline uint64_t RemoveDirectory(const char* path)
@@ -153,6 +209,12 @@ inline uint64_t ReadDirectory(const char* path, uint64_t index, DirectoryEntry* 
 {
     return Syscall(SyscallNumber::ReadDirectory, reinterpret_cast<uint64_t>(path), index,
                    reinterpret_cast<uint64_t>(entry));
+}
+
+inline uint64_t ReadDirectoryEntries(const char* path, DirectoryRead* read)
+{
+    return Syscall(SyscallNumber::ReadDirectoryEntries, reinterpret_cast<uint64_t>(path),
+                   reinterpret_cast<uint64_t>(read));
 }
 
 inline uint64_t Stat(const char* path, FileStatus* status)
@@ -258,9 +320,10 @@ inline uint64_t TerminalControl(uint64_t descriptor, uint64_t request, uint64_t 
     return Syscall(SyscallNumber::TerminalControl, descriptor, request, argument);
 }
 
-inline uint64_t Mount(const char* source, const char* target, const char* type, uint64_t flags)
+inline uint64_t Mount(const char* source, const char* target, const char* type, uint64_t flags,
+                      uint32_t owner = 0)
 {
-    const MountRequest request = {reinterpret_cast<uint64_t>(type), flags};
+    const MountOwnerRequest request = {reinterpret_cast<uint64_t>(type), flags, owner, 0};
     return Syscall(SyscallNumber::Mount, reinterpret_cast<uint64_t>(source),
                    reinterpret_cast<uint64_t>(target), reinterpret_cast<uint64_t>(&request));
 }
@@ -273,6 +336,26 @@ inline uint64_t Unmount(const char* target)
 inline uint64_t Eject(const char* disk)
 {
     return Syscall(SyscallNumber::Eject, reinterpret_cast<uint64_t>(disk));
+}
+
+inline uint64_t ReadCredentials(ProcessCredentials* credentials)
+{
+    return Syscall(SyscallNumber::Credentials, reinterpret_cast<uint64_t>(credentials));
+}
+
+inline uint64_t Restrict(uint64_t rights)
+{
+    return Syscall(SyscallNumber::Restrict, rights);
+}
+
+inline uint64_t SetUserIds(uint64_t real, uint64_t effective, uint64_t saved)
+{
+    return Syscall(SyscallNumber::SetUserIds, real, effective, saved);
+}
+
+inline uint64_t SetGroupIds(uint64_t real, uint64_t effective, uint64_t saved)
+{
+    return Syscall(SyscallNumber::SetGroupIds, real, effective, saved);
 }
 
 inline uint64_t ProcessId()
@@ -290,7 +373,8 @@ inline uint64_t CreateSocket(uint64_t family, uint64_t type, uint64_t protocol)
     return Syscall(SyscallNumber::Socket, family, type, protocol);
 }
 
-inline uint64_t Bind(uint64_t descriptor, const SocketAddress* address)
+// address is a SocketAddress, or a LocalSocketAddress for a local socket.
+inline uint64_t Bind(uint64_t descriptor, const void* address)
 {
     return Syscall(SyscallNumber::Bind, descriptor, reinterpret_cast<uint64_t>(address));
 }
@@ -311,7 +395,7 @@ inline uint64_t SetSocketOption(uint64_t descriptor, uint64_t option, uint64_t v
     return Syscall(SyscallNumber::SetSocketOption, descriptor, option, value);
 }
 
-inline uint64_t GetSocketOption(uint64_t descriptor, uint64_t option, uint64_t* value)
+inline uint64_t GetSocketOption(uint64_t descriptor, uint64_t option, void* value)
 {
     return Syscall(SyscallNumber::GetSocketOption, descriptor, option,
                    reinterpret_cast<uint64_t>(value));
@@ -324,7 +408,7 @@ inline uint64_t ExchangeNetworkSettings(const NetworkSettings* new_settings,
                    reinterpret_cast<uint64_t>(old_settings), changes);
 }
 
-inline uint64_t Connect(uint64_t descriptor, const SocketAddress* address)
+inline uint64_t Connect(uint64_t descriptor, const void* address)
 {
     return Syscall(SyscallNumber::Connect, descriptor, reinterpret_cast<uint64_t>(address));
 }
@@ -334,7 +418,7 @@ inline uint64_t Listen(uint64_t descriptor, uint64_t backlog)
     return Syscall(SyscallNumber::Listen, descriptor, backlog);
 }
 
-inline uint64_t Accept(uint64_t descriptor, SocketAddress* address, uint64_t flags)
+inline uint64_t Accept(uint64_t descriptor, void* address, uint64_t flags)
 {
     return Syscall(SyscallNumber::Accept, descriptor, reinterpret_cast<uint64_t>(address), flags);
 }
@@ -344,10 +428,28 @@ inline uint64_t ShutdownSocket(uint64_t descriptor, uint64_t how)
     return Syscall(SyscallNumber::ShutdownSocket, descriptor, how);
 }
 
-inline uint64_t SocketName(uint64_t descriptor, SocketAddress* address, bool peer)
+inline uint64_t SocketName(uint64_t descriptor, void* address, bool peer)
 {
     return Syscall(SyscallNumber::SocketName, descriptor, reinterpret_cast<uint64_t>(address),
                    peer ? 1 : 0);
+}
+
+inline uint64_t SocketPair(uint64_t family, uint64_t type, int32_t* descriptors)
+{
+    return Syscall(SyscallNumber::SocketPair, family, type,
+                   reinterpret_cast<uint64_t>(descriptors));
+}
+
+inline uint64_t SendMessage(uint64_t descriptor, const SocketMessageHeader* header, uint64_t flags)
+{
+    return Syscall(SyscallNumber::SendMessage, descriptor, reinterpret_cast<uint64_t>(header),
+                   flags);
+}
+
+inline uint64_t ReceiveMessage(uint64_t descriptor, SocketMessageHeader* header, uint64_t flags)
+{
+    return Syscall(SyscallNumber::ReceiveMessage, descriptor, reinterpret_cast<uint64_t>(header),
+                   flags);
 }
 
 inline uint64_t PollDescriptors(PollDescriptor* descriptors, uint64_t count, uint64_t milliseconds)

@@ -168,11 +168,11 @@ void SetEntry(size_t vector, uintptr_t handler, uint16_t selector, uint8_t ist,
     };
 }
 
-bool WriteSyscallCharacter(void*, char character)
+uint64_t WriteSyscallCharacter(void*, char character)
 {
     const char output[] = {character, '\0'};
     FeatherOS::Serial::Write(output);
-    return true;
+    return 0;
 }
 
 constexpr FeatherOS::Syscall::Handlers SerialSyscallHandlers = {.write_character =

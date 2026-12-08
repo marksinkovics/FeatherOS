@@ -9,6 +9,7 @@
 #include "kernel/smp.h"
 #include "kernel/storage/controllers.h"
 #include "kernel/storage/disk.h"
+#include "kernel/usb/usb.h"
 
 namespace FeatherOS::Power
 {
@@ -35,9 +36,13 @@ void Shutdown(Action action, uint64_t caller_process)
                                                : "KERN/W: Shutdown: disk flush failed");
     }
     Storage::ShutdownControllers(action);
+    if (action == Action::PowerOff)
+    {
+        Usb::DisableWake();
+    }
     Console::WriteLine(action == Action::PowerOff ? "KERN/I: Powering off" : "KERN/I: Restarting");
     // Nothing may print after this point: a stopped CPU could be holding the console's locks.
-    const bool stopped = Smp::StopOtherCpus();
+    const bool stopped = Smp::StopOtherCpus(Smp::HaltSpinLimit);
     Arch::Interrupts::SaveAndDisable();
     if (stopped)
     {

@@ -49,7 +49,7 @@ bool PrepareRedirects(const Redirect* redirects, size_t count, int* opened,
         const int flags = redirect.kind == RedirectKind::Input    ? O_RDONLY
                           : redirect.kind == RedirectKind::Append ? O_WRONLY | O_CREAT | O_APPEND
                                                                   : O_WRONLY | O_CREAT | O_TRUNC;
-        opened[index] = open(redirect.path, flags | O_CLOEXEC, 0644);
+        opened[index] = open(redirect.path, flags | O_CLOEXEC, 0666);
         if (opened[index] < 0)
         {
             printf("shell: %s: %s\n", redirect.path, strerror(errno));
@@ -178,6 +178,8 @@ bool ReadCommandLine(const char* prompt, char* line, size_t size, LineHistory* h
         }
     }
 }
+
+void IgnoreInterrupt(int) {}
 
 // The settings the shell runs programs with, put back when a job stops.
 termios shell_settings;
@@ -842,6 +844,15 @@ int main(int argc, char** argv)
                                     : WEXITSTATUS(status);
     }
     puts("FeatherOS shell. Type 'help' for commands.");
+    if (getsid(0) != getpid())
+    {
+        // Run by `desktop` as its text shell, not as a console's session leader, which the kernel
+        // never interrupts: Ctrl+C in a command of the shell's own (`wait`) must not end it. A
+        // handler, not SIG_IGN, so that what it starts has the default again.
+        struct sigaction action = {};
+        action.sa_handler = IgnoreInterrupt;
+        sigaction(SIGINT, &action, nullptr);
+    }
     WatchWindowSize();
     char line[MaximumCommandLineLength];
     LineHistory history;
@@ -930,19 +941,30 @@ int main(int argc, char** argv)
         if (strcmp(command, "help") == 0)
         {
             puts("Commands: calc [expression], date, echo <words...>, fanout <n>, "
-                 "aslr, hardening, memtest [overflow|exhaust], primes <workers> [limit], "
-                 "sleep <seconds>, threads <threads> [limit], upper, uptime, filetest, fptest, "
+                 "aslr, hardening, memtest [overflow|exhaust|map|object], shmtest <check>, "
+                 "shutdownrace <poweroff|restart>, "
+                 "unixtest <check>, primes <workers> [limit], "
+                 "sleep <seconds>, sleeptest [--quick], threads <threads> [limit], upper, uptime, "
+                 "filetest, fptest, "
                  "libctest, cxxtest, ls, cat <file>, write [-a] "
                  "<file> <text>, "
                  "rm <file>, cp <source> <target>, mv <source> <target>, touch <file>, head, tail, "
                  "wc, grep <text>, sort, "
                  "mkdir <dir>, rmdir <dir>, ln [-s] <target> <link>, readlink [-f] <path>, "
-                 "mount [-t type source target], umount <target>, eject <disk>, sync, lsusb, "
-                 "dmesg, mousetest "
+                 "chmod <mode> <file>, chown <uid>[:<gid>] <file>, id, whoami, passwd [-S] [user], "
+                 "useradd [-u uid] [-c name] <name>, sudo [-u user] [-S] <command>, su [user], "
+                 "mount [-t type source target], umount <target>, df [path...], eject <disk>, "
+                 "sync, lsusb, "
+                 "dmesg, hwreport [--save], mousetest "
                  "[count], "
                  "env, kill [-signal] <pid>, ps, keys, clear, "
-                 "fbdemo [--keys] [seconds], fontview [name|--card|--check path], featherfall "
-                 "[--seed N], wickdeep [--seed N], "
+                 "fbdemo [--keys] [seconds], fbbench [--quick], fontview [name|--card|--check "
+                 "path], uicard [--page N], compositor [--dev], desktop [--start id], launch "
+                 "[--new] <id>, "
+                 "wintest [--title t], "
+                 "elements [--still], trash put|list|restore|empty, featherfall "
+                 "[--seed N], "
+                 "wickdeep [--seed N], "
                  "vi [file], script [-c command] [file], stty, ping [-6] [-c count] <host>, "
                  "host [-4|-6] <name>, net, dhcp, "
                  "top [-n "

@@ -1,3 +1,4 @@
+#include "libc/file_mode.h"
 #include "libc/syscall_result.h"
 #include "user/syscall.h"
 
@@ -48,7 +49,7 @@ bool FromWorkingDirectory(int directory, const char* path)
 
 } // namespace
 
-int featheros_open(const char* path, int flags, mode_t /*mode*/)
+int featheros_open(const char* path, int flags, mode_t mode)
 {
     if (path == nullptr)
     {
@@ -70,10 +71,8 @@ int featheros_open(const char* path, int flags, mode_t /*mode*/)
     {
         open_flags |= FeatherOS::User::OpenWrite;
     }
-    if ((flags & O_CREAT) != 0)
-    {
-        open_flags |= FeatherOS::User::OpenCreate;
-    }
+    const bool creating = (flags & O_CREAT) != 0;
+    open_flags |= FeatherOS::LibC::CreateFlags(creating, (flags & O_EXCL) != 0);
     if ((flags & O_TRUNC) != 0)
     {
         open_flags |= FeatherOS::User::OpenTruncate;
@@ -98,15 +97,8 @@ int featheros_open(const char* path, int flags, mode_t /*mode*/)
     {
         open_flags |= FeatherOS::User::OpenNoFollow;
     }
-    // Only one program can write a file at a time, so checking first leaves no race that
-    // matters. A link there counts, even a dangling one, as POSIX asks.
-    struct stat status;
-    if ((flags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL) && lstat(path, &status) == 0)
-    {
-        errno = EEXIST;
-        return -1;
-    }
-    return Check<int>(FeatherOS::User::OpenFile(path, open_flags));
+    return Check<int>(FeatherOS::User::OpenFile(path, open_flags,
+                                                FeatherOS::LibC::OpenModeArgument(creating, mode)));
 }
 
 int open(const char* path, int flags, ...)
@@ -208,6 +200,12 @@ int dup2(int descriptor, int target)
     return Check<int>(FeatherOS::User::Duplicate(static_cast<uint64_t>(descriptor),
                                                  static_cast<uint64_t>(target),
                                                  FeatherOS::User::DuplicateExact));
+}
+
+int ftruncate(int descriptor, off_t length)
+{
+    return Check<int>(FeatherOS::User::Truncate(static_cast<uint64_t>(descriptor),
+                                                static_cast<uint64_t>(length)));
 }
 
 int featheros_fcntl(int descriptor, int command, intptr_t value)
@@ -393,9 +391,21 @@ int rmdir(const char* path)
     return Check<int>(FeatherOS::User::RemoveDirectory(path));
 }
 
-int mkdir(const char* path, mode_t)
+int mkdir(const char* path, mode_t mode)
 {
-    return Check<int>(FeatherOS::User::MakeDirectory(path));
+    return Check<int>(
+        FeatherOS::User::MakeDirectory(path, FeatherOS::LibC::DirectoryModeArgument(mode)));
+}
+
+int chown(const char* path, uid_t user, gid_t group)
+{
+    return Check<int>(FeatherOS::User::ChangeOwner(path, user, group));
+}
+
+int lchown(const char* path, uid_t user, gid_t group)
+{
+    return Check<int>(
+        FeatherOS::User::ChangeOwner(path, user, group, FeatherOS::User::ChangeNoFollow));
 }
 
 int chdir(const char* path)
@@ -414,20 +424,17 @@ char* getcwd(char* buffer, size_t size)
     return Check<int64_t>(FeatherOS::User::CurrentDirectory(buffer, size)) < 0 ? nullptr : buffer;
 }
 
-// Permissions are not enforced, so only a read-only filesystem refuses writing.
 int access(const char* path, int mode)
 {
-    FeatherOS::User::FileStatus status{};
-    if (Check<int>(FeatherOS::User::Stat(path, &status)) < 0)
+    if ((mode & ~(R_OK | W_OK | X_OK)) != 0)
     {
+        errno = EINVAL;
         return -1;
     }
-    if ((mode & W_OK) != 0 && status.read_only)
-    {
-        errno = EROFS;
-        return -1;
-    }
-    return 0;
+    static_assert(R_OK == FeatherOS::User::AccessRead && W_OK == FeatherOS::User::AccessWrite &&
+                      X_OK == FeatherOS::User::AccessExecute,
+                  "access takes the kernel's bits");
+    return Check<int>(FeatherOS::User::Access(path, static_cast<uint64_t>(mode)));
 }
 
 // Devices under /dev are character devices too, so the kernel's file type tells terminals
@@ -464,7 +471,9 @@ unsigned int sleep(unsigned int seconds)
 
 int usleep(unsigned int microseconds)
 {
-    return Check<int>(FeatherOS::User::Sleep((static_cast<uint64_t>(microseconds) + 999) / 1000));
+    const struct timespec duration = {static_cast<time_t>(microseconds / 1000000),
+                                      static_cast<long>(microseconds % 1000000) * 1000};
+    return nanosleep(&duration, nullptr);
 }
 
 // The kernel takes a negative increment as its two's-complement value. Shrinking below the start

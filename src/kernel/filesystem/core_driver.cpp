@@ -20,8 +20,6 @@ using FeatherDisk::NodeId;
 using FeatherDisk::NodeType;
 using FeatherDisk::Result;
 
-constexpr uint32_t NewFileMode = 0666;
-constexpr uint32_t NewDirectoryMode = 0777;
 constexpr uint32_t IncompatibleNeedsRecovery = 0x4;
 
 constinit KLogger logger;
@@ -62,6 +60,19 @@ FileInfo ToFileInfo(const FeatherDisk::Attributes& attributes)
     info.modify_time = ToTimestamp(attributes.modify_time);
     info.change_time = ToTimestamp(attributes.change_time);
     return info;
+}
+
+FeatherDisk::NewNode ToNewNode(const Creation& creation)
+{
+    return {creation.mode & User::ModePermissionMask, creation.owner, creation.group,
+            creation.reserve ? FeatherDisk::Reserve::Use : FeatherDisk::Reserve::Keep};
+}
+
+constexpr uint32_t SquashMask = 077;
+
+FeatherDisk::Reserve ToReserve(bool reserve)
+{
+    return reserve ? FeatherDisk::Reserve::Use : FeatherDisk::Reserve::Keep;
 }
 
 // The component of path at or after *position, past any '/'s; empty at the end.
@@ -462,6 +473,18 @@ bool CoreDriver::Statistics(FeatherDisk::VolumeStatistics* statistics)
     return true;
 }
 
+bool CoreDriver::Counts(VolumeCounts* counts)
+{
+    FeatherDisk::VolumeStatistics statistics = {};
+    if (counts == nullptr || !Statistics(&statistics))
+    {
+        return false;
+    }
+    *counts = {statistics.block_size, statistics.total_blocks, statistics.free_blocks,
+               statistics.total_nodes, statistics.free_nodes};
+    return true;
+}
+
 Result<NodeId> CoreDriver::ResolveParent(const char* path, std::string_view* leaf)
 {
     if (Dead())
@@ -542,6 +565,58 @@ bool CoreDriver::Stat(const char* path, FileInfo* info)
     return StatNode({*found, 0}, info);
 }
 
+ChainEnd CoreDriver::StatChain(const char* path, ChainCheck& check)
+{
+    if (Dead() || filesystem == nullptr)
+    {
+        Fail(Error::Io);
+        return ChainEnd::Failed;
+    }
+    if (path == nullptr)
+    {
+        return ChainEnd::Failed;
+    }
+    NodeId node = filesystem->Root();
+    size_t position = 0;
+    std::string_view component = NextComponent(path, &position);
+    for (;;)
+    {
+        const Result<FeatherDisk::Attributes> attributes = filesystem->GetAttributes(node);
+        if (!attributes)
+        {
+            Fail(attributes.error());
+            return ChainEnd::Failed;
+        }
+        const FileInfo info = Reported(*attributes);
+        const bool last = component.empty();
+        if (!check.Node({info.mode, info.owner, info.group}, last))
+        {
+            return ChainEnd::Stopped;
+        }
+        if (last)
+        {
+            return ChainEnd::Whole;
+        }
+        if (attributes->type != NodeType::Directory)
+        {
+            return ChainEnd::NotDirectory;
+        }
+        const std::string_view next = NextComponent(path, &position);
+        const Result<NodeId> found = filesystem->Lookup(node, component);
+        if (!found)
+        {
+            if (found.error() != Error::NotFound)
+            {
+                Fail(found.error());
+                return ChainEnd::Failed;
+            }
+            return next.empty() ? ChainEnd::Missing : ChainEnd::NotDirectory;
+        }
+        node = *found;
+        component = next;
+    }
+}
+
 bool CoreDriver::StatNode(const Node& node, FileInfo* info)
 {
     if (Dead() || filesystem == nullptr)
@@ -553,7 +628,7 @@ bool CoreDriver::StatNode(const Node& node, FileInfo* info)
     {
         return false;
     }
-    *info = ToFileInfo(*attributes);
+    *info = Reported(*attributes);
     return true;
 }
 
@@ -584,7 +659,7 @@ bool CoreDriver::Read(const Node& node, uint64_t size, uint64_t offset, void* bu
     return true;
 }
 
-bool CoreDriver::Create(const char* path, Node* node, uint64_t* size)
+bool CoreDriver::Create(const char* path, const Creation& creation, Node* node, uint64_t* size)
 {
     std::string_view leaf;
     const Result<NodeId> parent = ResolveParent(path, &leaf);
@@ -596,7 +671,7 @@ bool CoreDriver::Create(const char* path, Node* node, uint64_t* size)
     {
         return Fail(Error::IsDirectory);
     }
-    const Result<NodeId> created = filesystem->Create(*parent, leaf, NewFileMode);
+    const Result<NodeId> created = filesystem->Create(*parent, leaf, NewNode(creation, false));
     if (!created)
     {
         return Fail(created.error());
@@ -607,7 +682,7 @@ bool CoreDriver::Create(const char* path, Node* node, uint64_t* size)
 }
 
 bool CoreDriver::Write(Node* node, uint64_t* size, uint64_t offset, const void* buffer,
-                       uint64_t length, uint64_t* bytes_written)
+                       uint64_t length, uint64_t* bytes_written, bool reserve)
 {
     *bytes_written = 0;
     if (Dead() || filesystem == nullptr)
@@ -620,7 +695,8 @@ bool CoreDriver::Write(Node* node, uint64_t* size, uint64_t offset, const void* 
     }
     const Result<size_t> written = filesystem->Write(
         node->id, offset,
-        std::span(static_cast<const uint8_t*>(buffer), static_cast<size_t>(length)));
+        std::span(static_cast<const uint8_t*>(buffer), static_cast<size_t>(length)),
+        ToReserve(reserve));
     if (!written)
     {
         return Fail(written.error());
@@ -675,7 +751,7 @@ bool CoreDriver::Remove(const char* path)
     return removed || Fail(removed.error());
 }
 
-bool CoreDriver::MakeDirectory(const char* path)
+bool CoreDriver::MakeDirectory(const char* path, const Creation& creation)
 {
     std::string_view leaf;
     const Result<NodeId> parent = ResolveParent(path, &leaf);
@@ -687,7 +763,7 @@ bool CoreDriver::MakeDirectory(const char* path)
     {
         return Fail(Error::Exists);
     }
-    const Result<NodeId> made = filesystem->MakeDirectory(*parent, leaf, NewDirectoryMode);
+    const Result<NodeId> made = filesystem->MakeDirectory(*parent, leaf, NewNode(creation, true));
     return made || Fail(made.error());
 }
 
@@ -707,7 +783,7 @@ bool CoreDriver::RemoveDirectory(const char* path)
     return removed || Fail(removed.error());
 }
 
-bool CoreDriver::Rename(const char* from, const char* to)
+bool CoreDriver::Rename(const char* from, const char* to, bool reserve)
 {
     std::string_view from_leaf;
     std::string_view to_leaf;
@@ -731,7 +807,7 @@ bool CoreDriver::Rename(const char* from, const char* to)
         return Fail(source.error());
     }
     const FeatherDisk::Status renamed =
-        filesystem->Rename(*from_parent, from_leaf, *to_parent, to_leaf);
+        filesystem->Rename(*from_parent, from_leaf, *to_parent, to_leaf, ToReserve(reserve));
     return renamed || Fail(renamed.error());
 }
 
@@ -758,10 +834,16 @@ bool CoreDriver::ReadDirectory(const char* path, uint32_t index, DirectoryEntry*
             return false;
         }
     }
+    return FillEntry(found, entry).has_value();
+}
+
+FeatherDisk::Status CoreDriver::FillEntry(const FeatherDisk::DirectoryEntry& found,
+                                          DirectoryEntry* entry)
+{
     static_assert(sizeof(entry->name) > FeatherDisk::MaximumNameLength);
     if (found.name_length > FeatherDisk::MaximumNameLength)
     {
-        return false;
+        return std::unexpected(Error::Corrupt);
     }
     for (size_t offset = 0; offset < found.name_length; ++offset)
     {
@@ -774,13 +856,52 @@ bool CoreDriver::ReadDirectory(const char* path, uint32_t index, DirectoryEntry*
     if (found.type != NodeType::Directory)
     {
         const Result<FeatherDisk::Attributes> attributes = filesystem->GetAttributes(found.node);
-        if (!attributes)
+        // A name left pointing at a freed inode stays listed, with size 0: NotFound from a
+        // listing means that the directory itself is gone.
+        if (attributes)
         {
-            return false;
+            entry->size = attributes->size;
         }
-        entry->size = attributes->size;
+        else if (attributes.error() != Error::NotFound)
+        {
+            return std::unexpected(attributes.error());
+        }
     }
-    return true;
+    return {};
+}
+
+uint64_t CoreDriver::ReadDirectoryFrom(const char* path, uint64_t* cursor, DirectoryEntry* entries,
+                                       uint32_t capacity, uint32_t* count)
+{
+    *count = 0;
+    const Result<NodeId> directory = Resolve(path);
+    if (!directory)
+    {
+        return SyscallError(directory.error());
+    }
+    FeatherDisk::DirectoryEntry found{};
+    while (*count < capacity)
+    {
+        // Committed only with its entry, so that a failed one is met again.
+        uint64_t next = *cursor;
+        const Result<bool> more = filesystem->ReadDirectory(*directory, next, found);
+        if (!more)
+        {
+            return *count > 0 ? 0 : SyscallError(more.error());
+        }
+        if (!*more)
+        {
+            break;
+        }
+        const FeatherDisk::Status filled = FillEntry(found, &entries[*count]);
+        if (!filled)
+        {
+            return *count > 0 ? 0 : SyscallError(filled.error());
+        }
+        *cursor = next;
+        ++*count;
+    }
+    return 0;
 }
 
 bool CoreDriver::SupportsLinks(LinkKind kind)
@@ -858,7 +979,7 @@ bool CoreDriver::ReadLink(const char* path, char* buffer, uint32_t capacity, uin
     return true;
 }
 
-bool CoreDriver::SymbolicLink(const char* path, const char* target)
+bool CoreDriver::SymbolicLink(const char* path, const char* target, const Creation& creation)
 {
     if (target == nullptr)
     {
@@ -874,11 +995,12 @@ bool CoreDriver::SymbolicLink(const char* path, const char* target)
     {
         return Fail(Error::Exists);
     }
-    const Result<NodeId> made = filesystem->SymbolicLink(*parent, leaf, target);
+    const Result<NodeId> made =
+        filesystem->SymbolicLink(*parent, leaf, target, NewNode(creation, false));
     return made || Fail(made.error());
 }
 
-bool CoreDriver::Link(const char* from, const char* to)
+bool CoreDriver::Link(const char* from, const char* to, bool reserve)
 {
     const Result<NodeId> source = Resolve(from);
     if (!source)
@@ -895,8 +1017,91 @@ bool CoreDriver::Link(const char* from, const char* to)
     {
         return Fail(Error::Exists);
     }
-    const FeatherDisk::Status linked = filesystem->Link(*source, *parent, leaf);
+    const FeatherDisk::Status linked = filesystem->Link(*source, *parent, leaf, ToReserve(reserve));
     return linked || Fail(linked.error());
+}
+
+bool CoreDriver::StoresAttributes() const
+{
+    return !squash_owned && filesystem != nullptr && filesystem->GetCapabilities().permissions;
+}
+
+bool CoreDriver::IsSquashed() const
+{
+    return squash_owned || (filesystem != nullptr && !filesystem->GetCapabilities().permissions);
+}
+
+bool CoreDriver::SquashTo(uint32_t owner)
+{
+    squash_owned = true;
+    squash_owner = owner;
+    return true;
+}
+
+void CoreDriver::Unsquash()
+{
+    squash_owned = false;
+    squash_owner = 0;
+}
+
+FileInfo CoreDriver::Reported(const FeatherDisk::Attributes& attributes) const
+{
+    FileInfo info = ToFileInfo(attributes);
+    if (!squash_owned)
+    {
+        return info;
+    }
+    // A volume that stores modes is shown as FAT16 shows itself, so what it holds decides nothing.
+    uint32_t permissions = info.mode & User::ModePermissionMask;
+    if (filesystem != nullptr && filesystem->GetCapabilities().permissions)
+    {
+        permissions = attributes.type == NodeType::Directory ? 0755 : 0644;
+    }
+    info.mode = (info.mode & ~User::ModePermissionMask) | (permissions & ~SquashMask);
+    info.owner = squash_owner;
+    info.group = squash_owner;
+    return info;
+}
+
+FeatherDisk::NewNode CoreDriver::NewNode(const Creation& creation, bool directory) const
+{
+    if (!squash_owned)
+    {
+        return ToNewNode(creation);
+    }
+    return ToNewNode({directory ? 0755U : 0644U, 0, 0, creation.reserve});
+}
+
+bool CoreDriver::SetAttributes(const char* path, const AttributeChange& change)
+{
+    const Result<NodeId> found = Resolve(path);
+    if (!found)
+    {
+        return Fail(found.error());
+    }
+    FeatherDisk::AttributeChanges changes;
+    if (change.mode)
+    {
+        changes.mode = *change.mode & User::ModePermissionMask;
+    }
+    changes.owner = change.owner;
+    changes.group = change.group;
+    const FeatherDisk::Status set = filesystem->SetAttributes(*found, changes);
+    return set || Fail(set.error());
+}
+
+bool CoreDriver::ClearSetIdBits(const Node& node)
+{
+    if (squash_owned)
+    {
+        return true;
+    }
+    if (Dead() || filesystem == nullptr)
+    {
+        return Fail(Error::Io);
+    }
+    const FeatherDisk::Status cleared = filesystem->ClearSetIdBits(node.id);
+    return cleared || Fail(cleared.error());
 }
 
 bool CoreDriver::Sync()

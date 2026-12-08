@@ -859,11 +859,16 @@ Result<Attributes> Ext2Filesystem::GetAttributes(NodeId node)
         return Failure(loaded);
     }
     const Inode& inode = loaded->inode;
+    // Without the replay a clear that was committed but not checkpointed is not seen, while the
+    // file's bytes are already in place: the set-ID bits it dropped must not show.
+    const bool unreplayed =
+        (superblock.incompatible & IncompatibleRecover) != 0 && journal == nullptr;
     return Attributes{
         .node = node,
         .type = loaded->type,
         .size = inode.size,
-        .mode = std::uint32_t{inode.mode} & ModePermissions,
+        .mode = std::uint32_t{inode.mode} & ModePermissions &
+                ~(unreplayed ? std::uint32_t{ModeSetIds} : 0),
         .owner = inode.owner,
         .group = inode.group,
         .link_count = inode.link_count,

@@ -13,9 +13,12 @@
 #include "kernel/filesystem/tmpfs.h"
 #include "kernel/filesystem/vfs.h"
 #include "kernel/framebuffer/graphics_mode.h"
+#include "kernel/ipc/local_socket_calls.h"
 #include "kernel/memory/heap.h"
+#include "kernel/memory/memory_object.h"
 #include "kernel/memory/page_allocator.h"
 #include "kernel/memory/user_copy.h"
+#include "kernel/memory/user_mappings.h"
 #include "kernel/network/settings.h"
 #include "kernel/panic.h"
 #include "kernel/poll.h"
@@ -23,6 +26,11 @@
 #include "kernel/process_arguments.h"
 #include "kernel/random.h"
 #include "kernel/scheduler.h"
+#include "kernel/security/credentials.h"
+#include "kernel/security/signal_rule.h"
+#include "kernel/security/derive.h"
+#include "kernel/security/rights.h"
+#include "kernel/security/spawn_request.h"
 #include "kernel/smp.h"
 #include "kernel/storage/disk.h"
 #include "kernel/storage/page_cache.h"
@@ -42,6 +50,8 @@
 #include "kernel/arch/aarch64/exceptions.h"
 #endif
 
+#include <new>
+#include <utility>
 #include <stddef.h>
 
 namespace FeatherOS::Process
@@ -53,12 +63,13 @@ namespace
 constexpr uint32_t DefaultProcessPageLimit = 16384;
 // File bytes pass through a kernel buffer of this size on their way to a program's pages.
 constexpr uint64_t ProgramLoadBufferSize = 64 * 1024;
-constexpr uint32_t MaximumChildrenPerProcess = 16;
 constexpr size_t MaximumCommandNameLength = 32;
 // Room for the shell's prompt, which shows its working directory.
 constexpr size_t MaximumPromptLength = User::MaximumPathLength + 8;
 // init, and so the shell, start in /home, or in / on a disk without one.
 constexpr char HomeDirectory[] = "/home";
+// What the kernel's own first process starts with, and what a child inherits.
+constexpr uint32_t DefaultFileMask = 022;
 
 // Where a program named without a '/' is found.
 constexpr char SystemDirectory[] = "/system";
@@ -70,6 +81,9 @@ constexpr uint16_t UserMachine = ELF::MachineAArch64;
 #endif
 
 constinit Sync::SpinLock process_lock;
+// Set once by StopOtherProcesses. Spawn tests it in the hold of process_lock that publishes the
+// new record, so a record is either seen by the shutdown's scans or never made.
+bool shutting_down GUARDED_BY(process_lock) = false;
 
 struct ProcessRecord;
 
@@ -113,11 +127,18 @@ struct ProcessRecord
     // The tick the process was spawned at, for ps.
     uint64_t start_tick;
     uint32_t live_children GUARDED_BY(process_lock);
+    // Spawn fails with NoResources at this many; set at creation, never inherited
+    // (ResourceChildren).
+    uint32_t child_limit GUARDED_BY(process_lock);
     Scheduler::TaskId task;
     char name[MaximumCommandNameLength + 1];
     Files::Table files;
     // Relative paths in file syscalls start here; children inherit it.
     char working_directory[User::MaximumPathLength];
+    // Constructed by LinkLocked, so a record other processes can see always has credentials. Its
+    // threads share it; a syscall works from one Snapshot of it.
+    Security::Slot credentials GUARDED_BY(process_lock);
+    uint32_t file_mask GUARDED_BY(process_lock);
     UserProgram program;
     ThreadRecord threads[User::MaximumThreads - 1];
     uint64_t next_thread_id;
@@ -227,6 +248,18 @@ bool MapUserSegment(void* context, uint64_t virtual_address, uint64_t memory_siz
     {
         program->heap_start = page_end;
     }
+    if (program->image_end == 0 || (virtual_address & ~(page_size - 1)) < program->image_start)
+    {
+        program->image_start = virtual_address & ~(page_size - 1);
+    }
+    if (page_end > program->image_end)
+    {
+        program->image_end = page_end;
+    }
+    program->image_writable =
+        program->image_writable || (segment_flags & ELF::SegmentFlagWrite) != 0;
+    program->image_executable =
+        program->image_executable || (segment_flags & ELF::SegmentFlagExecute) != 0;
     return true;
 }
 
@@ -416,14 +449,17 @@ bool SetUpThreadArea(UserProgram* program, uint64_t slot_top, uint64_t* thread_p
 }
 
 // An image page in a thread's stack region would be taken for stack, written by the thread's TLS
-// setup, and unmapped when the thread is joined.
-bool ImageOverlapsStacks(const ELF::Image& image, const UserLayout& layout)
+// setup, and unmapped when the thread is joined. One in the mapping window would collide with a
+// mapping.
+bool ImageOverlapsReserved(const ELF::Image& image, const UserLayout& layout)
 {
     const uint64_t load_bias = image.position_independent ? layout.image_base : 0;
     for (uint16_t index = 0; index < image.load_segment_count; ++index)
     {
         const ELF::LoadSegment& segment = image.segments[index];
         if (segment.virtual_address > UINT64_MAX - load_bias ||
+            (segment.virtual_address + load_bias < MapWindowBase + MapWindowSize &&
+             segment.virtual_address + load_bias + segment.memory_size > MapWindowBase) ||
             ThreadStacks::Overlaps(layout.stack_top, UserStackRegionPages, User::MaximumThreads,
                                    layout.arguments_address + Memory::PageSize - layout.stack_top,
                                    segment.virtual_address + load_bias, segment.memory_size))
@@ -524,7 +560,8 @@ bool MapProgramPages(const ELF::Image& image, const ELF::Source& source,
 #else
     program->stack_pointer = stack_start;
 #endif
-    program->heap_start += program->layout.heap_offset * Memory::PageSize;
+    program->heap_start = Memory::HeapStartOutsideWindow(
+        program->heap_start + program->layout.heap_offset * Memory::PageSize);
     program->heap_break = program->heap_start;
     program->argument_pointer = program->layout.arguments_address;
     return true;
@@ -532,6 +569,17 @@ bool MapProgramPages(const ELF::Image& image, const ELF::Source& source,
 
 void ReleaseUserProgram(UserProgram* program)
 {
+    // DestroyAddressSpace frees every leaf frame it finds, so an object's must be gone (I3).
+    if (Memory::HoldsObjectMappings(*program))
+    {
+        Panic("A process ended with a memory object still mapped");
+    }
+    Memory::MappedRegion* regions;
+    {
+        Sync::SpinLockGuard guard(program->memory_lock);
+        regions = program->regions.Detach();
+    }
+    Memory::RegionList::FreeArray(regions);
     if (program->address_space.root_physical_address != 0 &&
         !Memory::DestroyAddressSpace(&program->address_space))
     {
@@ -543,6 +591,7 @@ void ReleaseUserProgram(UserProgram* program)
 void RemoveProcess(ProcessRecord* process)
 {
     bool release;
+    const Security::Credentials* credentials;
     {
         Sync::SpinLockGuard guard(process_lock);
         for (ProcessRecord* parent = process_list; parent != nullptr; parent = parent->next)
@@ -562,7 +611,10 @@ void RemoveProcess(ProcessRecord* process)
         }
         process->unlinked = true;
         release = process->pins == 0;
+        credentials = process->credentials.Detach();
     }
+    // The last reference frees the object, which a spinlock must not wait for (I19).
+    Security::Release(credentials);
     if (release)
     {
         Memory::Deallocate(process);
@@ -593,6 +645,76 @@ ProcessRecord* FindProcessLocked(ProcessId process_id) REQUIRES(process_lock)
         }
     }
     return nullptr;
+}
+
+// A record becomes visible with its credentials or not at all: until it is linked another process
+// cannot find it, and after it, every judgment of it already has them.
+void LinkLocked(ProcessRecord* process, Security::Snapshot& credentials) REQUIRES(process_lock)
+{
+    if (!credentials)
+    {
+        Panic("A process was linked without credentials");
+    }
+    new (&process->credentials) Security::Slot(credentials.Detach());
+    process->next = process_list;
+    process_list = process;
+}
+
+// The caller's credentials, which stay one object until the snapshot is dropped. Empty only for a
+// process that is gone. Drop the result with no spinlock held (I19).
+Security::Snapshot TakeCredentials(const ProcessRecord* process)
+{
+    Sync::SpinLockGuard guard(process_lock);
+    return process->credentials.Take();
+}
+
+// The credentials and the file mask a file call decides on, from one hold of process_lock so they
+// belong together. The credentials are empty only for a process that is gone.
+struct CallerView
+{
+    Security::Snapshot credentials;
+    uint32_t file_mask;
+
+    Files::Caller Get() const
+    {
+        return {credentials.Get(), file_mask};
+    }
+};
+
+CallerView TakeCaller(const ProcessRecord* process)
+{
+    Sync::SpinLockGuard guard(process_lock);
+    return {process->credentials.Take(), process->file_mask};
+}
+
+// Replaces the caller's credentials by what `derive` makes of the ones it sees: another thread may
+// change them meanwhile, in which case the change is made again from the new ones, so no thread's
+// cut is lost (ReplaceIf).
+template <typename Derive> uint64_t ChangeCredentials(ProcessRecord* process, Derive derive)
+{
+    for (;;)
+    {
+        const Security::Snapshot current = TakeCredentials(process);
+        if (!current)
+        {
+            return User::SyscallErrorNotPermitted;
+        }
+        const Security::Derived derived = derive(*current);
+        if (derived.credentials == nullptr)
+        {
+            return derived.error;
+        }
+        bool replaced;
+        {
+            Sync::SpinLockGuard guard(process_lock);
+            replaced = process->credentials.ReplaceIf(current, derived.credentials);
+        }
+        if (replaced)
+        {
+            return 0;
+        }
+        Security::Release(derived.credentials);
+    }
 }
 
 // Keeps a record readable while its holder waits for the process, which another thread of the
@@ -781,15 +903,25 @@ bool IsSessionLeader(const ProcessRecord& process)
     return OwnSession(process) == process.id;
 }
 
+// Takes and drops its own snapshot, so it may not run under a spinlock (I19). A process that is
+// gone is no real root.
 Terminals::Caller CallerOf(const ProcessRecord& process)
 {
-    return {OwnSession(process), OwnGroup(process)};
+    const Security::Snapshot credentials = TakeCredentials(&process);
+    return Terminals::CallerFor(OwnSession(process), OwnGroup(process), credentials.Get());
 }
 
-Terminals::Terminal* ControllingTerminal(const ProcessRecord& process)
+// The terminal and its generation from one hold of process_lock: a process still pointing at the
+// terminal there belongs to a session whose hang-up has not run, so the generation is the one its
+// descriptors share. Read apart, a hang-up between the two would stamp a new descriptor current.
+Files::Controlling ControllingTerminal(const ProcessRecord& process)
 {
     Sync::SpinLockGuard guard(process_lock);
-    return process.terminal;
+    if (process.terminal == nullptr)
+    {
+        return {};
+    }
+    return {process.terminal, process.terminal->Generation()};
 }
 
 // A read (SIGTTIN) or a change (SIGTTOU) of terminal by the calling thread: 0 to go ahead,
@@ -798,7 +930,13 @@ Terminals::Terminal* ControllingTerminal(const ProcessRecord& process)
 uint64_t CheckBackgroundAccess(const ProcessRecord& process, Terminals::Terminal* terminal,
                                int signal)
 {
-    if (terminal->InForeground(terminal->AccessGroup(CallerOf(process))))
+    const uint64_t group = terminal->AccessGroup(CallerOf(process));
+    // Never a signal for a caller whose session this is not.
+    if (group == Terminals::Outsider)
+    {
+        return User::SyscallErrorInputOutput;
+    }
+    if (terminal->InForeground(group))
     {
         return 0;
     }
@@ -859,15 +997,16 @@ bool GroupInSessionLocked(ProcessId session, ProcessId group) REQUIRES(process_l
 // Spawn gave it at descriptor 0.
 void AcquireTerminal(ProcessRecord* process, uint64_t descriptor)
 {
-    Terminals::Terminal* terminal;
-    if (Files::FindTerminal(&process->files, descriptor, &terminal) != 0)
+    Files::TerminalUse use;
+    if (Files::FindTerminal(&process->files, descriptor, &use) != 0)
     {
         return;
     }
+    Terminals::Terminal* const terminal = use.terminal;
     {
         Sync::SpinLockGuard guard(process_lock);
         if (!IsSessionLeader(*process) || process->terminal != nullptr ||
-            !terminal->Acquire(process->session, process->group))
+            !terminal->Acquire(process->session, process->group, use.generation, use.readable))
         {
             return;
         }
@@ -876,8 +1015,10 @@ void AcquireTerminal(ProcessRecord* process, uint64_t descriptor)
     Console::NotifyStatusChanged();
 }
 
-// When a session leader exits, its terminal is no longer anyone's controlling terminal.
-// Does nothing for a process that does not lead a session.
+// When a session leader exits, its terminal is no longer anyone's controlling terminal, and the
+// descriptors opened on it so far end (Terminal::Release). Does nothing for a process that does not
+// lead a session. This runs before SIGCHLD and before the task ends, so init, which Wait wakes
+// after that, opens the console again at the new generation (K3).
 void ReleaseSession(const ProcessRecord& process)
 {
     {
@@ -895,6 +1036,7 @@ void ReleaseSession(const ProcessRecord& process)
             }
         }
     }
+    Poll::Notify();
     Console::NotifyStatusChanged();
 }
 
@@ -1033,10 +1175,123 @@ uint64_t CopyEnvironmentFromUser(const ProcessRecord& process, uint64_t address,
                                   : User::SyscallErrorInvalidArgument;
 }
 
-bool WriteCharacterSyscall(void*, char character)
+// The first console is uid 0's. The real uid decides, not the effective one: a setuid program
+// keeps its caller's, so it cannot write here for a caller who may not.
+uint64_t WriteCharacterSyscall(void* context, char character)
 {
+    const Security::Snapshot credentials = TakeCredentials(static_cast<ProcessRecord*>(context));
+    if (!credentials || credentials->real_user != 0)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
     Console::WriteCharacter(character);
+    return 0;
+}
+
+uint64_t RightsSyscall(void* context)
+{
+    const Security::Snapshot credentials = TakeCredentials(static_cast<ProcessRecord*>(context));
+    return credentials ? credentials->rights : 0;
+}
+
+uint64_t CredentialsSyscall(void* context, uint64_t buffer)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    if (!UserRangeWritable(*process, buffer, sizeof(User::ProcessCredentials)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    const Security::Snapshot credentials = TakeCredentials(process);
+    if (!credentials)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    uint32_t file_mask;
+    {
+        Sync::SpinLockGuard guard(process_lock);
+        file_mask = process->file_mask;
+    }
+    const User::ProcessCredentials result = Security::ToProcessCredentials(*credentials, file_mask);
+    return CopyToUser(*process, buffer, &result, sizeof(result)) ? 0 : User::SyscallErrorBadAddress;
+}
+
+uint64_t RestrictSyscall(void* context, uint64_t rights)
+{
+    return ChangeCredentials(static_cast<ProcessRecord*>(context),
+                             [rights](const Security::Credentials& current)
+                             { return Security::Restrict(current, rights); });
+}
+
+// A user id is 32 bits; User::KeepId is the one that leaves an id alone.
+bool IsIdArgument(uint64_t value)
+{
+    return value <= UINT32_MAX;
+}
+
+// The arguments of the POSIX form: SetIdsPosix and one id in `real`, 0 elsewhere.
+bool PosixIdArgument(uint64_t real, uint64_t effective, uint64_t saved, uint32_t* id)
+{
+    const uint64_t value = real & ~User::SetIdsPosix;
+    if (effective != 0 || saved != 0 || value >= User::KeepId)
+    {
+        return false;
+    }
+    *id = static_cast<uint32_t>(value);
     return true;
+}
+
+uint64_t SetUserIdsSyscall(void* context, uint64_t real, uint64_t effective, uint64_t saved)
+{
+    if ((real & User::SetIdsPosix) != 0)
+    {
+        uint32_t id;
+        if (!PosixIdArgument(real, effective, saved, &id))
+        {
+            return User::SyscallErrorInvalidArgument;
+        }
+        return ChangeCredentials(static_cast<ProcessRecord*>(context),
+                                 [id](const Security::Credentials& current)
+                                 { return Security::SetUserId(current, id); });
+    }
+    if (!IsIdArgument(real) || !IsIdArgument(effective) || !IsIdArgument(saved))
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    return ChangeCredentials(static_cast<ProcessRecord*>(context),
+                             [=](const Security::Credentials& current)
+                             {
+                                 return Security::ChangeUserIds(current,
+                                                                static_cast<uint32_t>(real),
+                                                                static_cast<uint32_t>(effective),
+                                                                static_cast<uint32_t>(saved));
+                             });
+}
+
+uint64_t SetGroupIdsSyscall(void* context, uint64_t real, uint64_t effective, uint64_t saved)
+{
+    if ((real & User::SetIdsPosix) != 0)
+    {
+        uint32_t id;
+        if (!PosixIdArgument(real, effective, saved, &id))
+        {
+            return User::SyscallErrorInvalidArgument;
+        }
+        return ChangeCredentials(static_cast<ProcessRecord*>(context),
+                                 [id](const Security::Credentials& current)
+                                 { return Security::SetGroupId(current, id); });
+    }
+    if (!IsIdArgument(real) || !IsIdArgument(effective) || !IsIdArgument(saved))
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    return ChangeCredentials(static_cast<ProcessRecord*>(context),
+                             [=](const Security::Credentials& current)
+                             {
+                                 return Security::ChangeGroupIds(current,
+                                                                 static_cast<uint32_t>(real),
+                                                                 static_cast<uint32_t>(effective),
+                                                                 static_cast<uint32_t>(saved));
+                             });
 }
 
 struct ReadLineText
@@ -1071,7 +1326,8 @@ uint64_t ReadLineSyscall(void* context, uint64_t buffer, uint64_t capacity, uint
     {
         return User::SyscallErrorBadAddress;
     }
-    Terminals::Terminal* terminal = ControllingTerminal(*process);
+    const Files::Controlling controlling = ControllingTerminal(*process);
+    Terminals::Terminal* const terminal = controlling.terminal;
     if (terminal == nullptr)
     {
         return User::SyscallErrorNotTerminal;
@@ -1081,8 +1337,8 @@ uint64_t ReadLineSyscall(void* context, uint64_t buffer, uint64_t capacity, uint
     {
         return access;
     }
-    const uint64_t length =
-        terminal->ReadLine(OwnGroup(*process), text->prompt, line, line_capacity);
+    const uint64_t length = terminal->ReadLine({OwnGroup(*process), controlling.generation},
+                                               text->prompt, line, line_capacity);
     if (User::IsSyscallError(length))
     {
         return length;
@@ -1100,40 +1356,9 @@ struct SpawnText
     char environment[User::MaximumEnvironmentSize];
 };
 
-uint64_t SpawnSyscall(void* context, uint64_t command_line, uint64_t flags, uint64_t environment)
+uint64_t SpawnError(SpawnStatus status, const SpawnOptions* options, ProcessId child)
 {
-    const auto* process = static_cast<const ProcessRecord*>(context);
-    constexpr uint64_t KnownFlags =
-        User::SpawnBackground | User::SpawnSessionLeader | User::SpawnSetGroup;
-    const uint64_t low_flags = flags & ((1ULL << User::SpawnGroupShift) - 1);
-    if ((low_flags & ~KnownFlags) != 0 ||
-        ((low_flags & User::SpawnSetGroup) == 0 && (flags >> User::SpawnGroupShift) != 0))
-    {
-        return User::SyscallErrorInvalidArgument;
-    }
-    const Memory::HeapObject<SpawnText> text;
-    if (!text)
-    {
-        return User::SyscallErrorNoMemory;
-    }
-    const uint64_t copied =
-        CopyStringFromUser(*process, command_line, text->line, sizeof(text->line));
-    if (copied != 0)
-    {
-        return copied;
-    }
-    if (environment != 0)
-    {
-        const uint64_t environment_copied =
-            CopyEnvironmentFromUser(*process, environment, text->environment);
-        if (environment_copied != 0)
-        {
-            return environment_copied;
-        }
-    }
-    ProcessId child;
-    switch (Spawn(text->line, environment != 0 ? text->environment : nullptr, process->id, flags,
-                  &child))
+    switch (status)
     {
     case SpawnStatus::Started:
         return child;
@@ -1153,9 +1378,90 @@ uint64_t SpawnSyscall(void* context, uint64_t command_line, uint64_t flags, uint
         return User::SyscallErrorBusy;
     case SpawnStatus::Loop:
         return User::SyscallErrorLoop;
+    case SpawnStatus::ShuttingDown:
+        return User::SyscallErrorShuttingDown;
+    case SpawnStatus::TooManyChildren:
+        return User::SyscallErrorWouldBlock;
+    case SpawnStatus::Refused:
+        return options != nullptr ? options->error : User::SyscallErrorFailed;
+    case SpawnStatus::AccessDenied:
+        return User::SyscallErrorAccessDenied;
     default:
         return User::SyscallErrorFailed;
     }
+}
+
+// The command line and the environment are copied from the caller once each, then Spawn works on
+// the copies.
+uint64_t SpawnChild(const ProcessRecord& process, uint64_t command_line, uint64_t flags,
+                    uint64_t environment, SpawnOptions* options)
+{
+    const Memory::HeapObject<SpawnText> text;
+    if (!text)
+    {
+        return User::SyscallErrorNoMemory;
+    }
+    const uint64_t copied =
+        CopyStringFromUser(process, command_line, text->line, sizeof(text->line));
+    if (copied != 0)
+    {
+        return copied;
+    }
+    if (environment != 0)
+    {
+        const uint64_t environment_copied =
+            CopyEnvironmentFromUser(process, environment, text->environment);
+        if (environment_copied != 0)
+        {
+            return environment_copied;
+        }
+    }
+    ProcessId child = 0;
+    const SpawnStatus status = Spawn(text->line, environment != 0 ? text->environment : nullptr,
+                                     process.id, flags, &child, options);
+    return SpawnError(status, options, child);
+}
+
+uint64_t SpawnSyscall(void* context, uint64_t command_line, uint64_t flags, uint64_t environment)
+{
+    const auto* process = static_cast<const ProcessRecord*>(context);
+    constexpr uint64_t KnownFlags =
+        User::SpawnBackground | User::SpawnSessionLeader | User::SpawnSetGroup;
+    const uint64_t low_flags = flags & ((1ULL << User::SpawnGroupShift) - 1);
+    if ((low_flags & ~KnownFlags) != 0 ||
+        ((low_flags & User::SpawnSetGroup) == 0 && (flags >> User::SpawnGroupShift) != 0))
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    return SpawnChild(*process, command_line, flags, environment, nullptr);
+}
+
+uint64_t SpawnWithSyscall(void* context, uint64_t command_line, uint64_t request_address,
+                          uint64_t environment)
+{
+    const auto* process = static_cast<const ProcessRecord*>(context);
+    User::SpawnRequest request;
+    if (!CopyFromUser(*process, request_address, &request, sizeof(request)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    SpawnOptions options;
+    const uint64_t parsed = Security::ParseSpawnRequest(request, &options.request);
+    if (parsed != 0)
+    {
+        return parsed;
+    }
+    const Memory::HeapObject<UserPath> directory;
+    if (options.request.set_directory)
+    {
+        const uint64_t copied = CopyPathFromUser(*process, request.working_directory, directory);
+        if (copied != 0)
+        {
+            return copied;
+        }
+        options.directory = directory->resolved;
+    }
+    return SpawnChild(*process, command_line, options.request.spawn_flags, environment, &options);
 }
 
 struct ReportWatch
@@ -1313,29 +1619,6 @@ uint64_t ShrinkHeap(UserProgram& program, uint64_t decrement)
     return previous_break;
 }
 
-// A joined thread's stack, TLS area included, goes back; the next thread in the slot maps fresh
-// pages as it needs them.
-void ReleaseStackSlot(UserProgram& program, uint32_t slot)
-{
-    const uint64_t top = ThreadStacks::Top(program.layout.stack_top, UserStackRegionPages, slot);
-    const uint64_t bottom = top - (UserStackRegionPages - 1) * Memory::PageSize;
-    uint64_t frames[UserStackRegionPages];
-    size_t count = 0;
-    {
-        Sync::SpinLockGuard guard(program.memory_lock);
-        program.stack_slots &= ~(1U << slot);
-        for (uint64_t page = bottom; page < top; page += Memory::PageSize)
-        {
-            if (Memory::UnmapUserPage(program.address_space, page, &frames[count]))
-            {
-                ++count;
-                --program.mapped_page_count;
-            }
-        }
-    }
-    FreeUnmappedFrames(program, frames, count);
-}
-
 // A negative increment, as a two's-complement value, shrinks the heap.
 uint64_t ExtendHeapSyscall(void* context, uint64_t increment)
 {
@@ -1346,10 +1629,12 @@ uint64_t ExtendHeapSyscall(void* context, uint64_t increment)
     }
     Sync::SpinLockGuard guard(program.memory_lock);
     const uint64_t previous_break = program.heap_break;
-    // The heap may grow up to, but never into, the lowest thread stack slot's guard page.
+    // The heap may grow up to, but never into, the lowest thread stack slot's guard page or the
+    // mapping window above it.
     const uint64_t stack_region_base =
         ThreadStacks::Bottom(program.layout.stack_top, UserStackRegionPages, User::MaximumThreads);
-    if (previous_break > stack_region_base || increment > stack_region_base - previous_break)
+    const uint64_t heap_limit = Memory::HeapCeiling(program.heap_start, stack_region_base);
+    if (previous_break > heap_limit || increment > heap_limit - previous_break)
     {
         return User::SyscallErrorInvalidArgument;
     }
@@ -1389,6 +1674,64 @@ uint64_t ExtendHeapSyscall(void* context, uint64_t increment)
     }
     program.heap_break = new_break;
     return previous_break;
+}
+
+uint64_t MemoryMapSyscall(void* context, uint64_t request_address)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    User::MemoryMapRequest request;
+    if (!CopyFromUser(*process, request_address, &request, sizeof(request)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    constexpr uint32_t Rights = User::MemoryProtectRead | User::MemoryProtectWrite;
+    const bool anonymous = request.flags == (User::MemoryMapPrivate | User::MemoryMapAnonymous);
+    const bool shared = request.flags == User::MemoryMapShared;
+    if (request.length == 0 || request.reserved != 0 || (request.protection & ~Rights) != 0 ||
+        (request.protection & User::MemoryProtectRead) == 0 || !(anonymous || shared) ||
+        (anonymous && (request.descriptor != -1 || request.offset != 0)) ||
+        (shared && request.offset % Memory::PageSize != 0))
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    const uint64_t pages =
+        request.length / Memory::PageSize + (request.length % Memory::PageSize != 0 ? 1 : 0);
+    const Memory::PageFlags protection = (request.protection & User::MemoryProtectWrite) != 0
+                                             ? Memory::PageFlags::Read | Memory::PageFlags::Write
+                                             : Memory::PageFlags::Read;
+    if (anonymous)
+    {
+        return Memory::MapAnonymous(process->program, pages, protection);
+    }
+    Memory::Object* object = nullptr;
+    const uint64_t found =
+        request.descriptor < 0
+            ? User::SyscallErrorBadDescriptor
+            : Files::FindMemoryObject(&process->files, request.descriptor, &object);
+    if (found != 0)
+    {
+        return found == User::SyscallErrorNoDevice ? User::SyscallErrorNotMappable : found;
+    }
+    const uint64_t result = Memory::MapObject(process->program, object,
+                                              request.offset / Memory::PageSize, pages, protection);
+    Memory::ReleaseObject(object);
+    return result;
+}
+
+uint64_t MemoryUnmapSyscall(void* context, uint64_t address, uint64_t length)
+{
+    return Memory::Unmap(static_cast<ProcessRecord*>(context)->program, address, length);
+}
+
+uint64_t MemoryObjectCreateSyscall(void* context, uint64_t flags)
+{
+    return Files::CreateMemoryObject(&static_cast<ProcessRecord*>(context)->files, flags);
+}
+
+uint64_t TruncateSyscall(void* context, uint64_t descriptor, uint64_t length)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    return Files::Truncate(&process->files, descriptor, length, process->id);
 }
 
 uint64_t SleepSyscall(void*, uint64_t milliseconds)
@@ -1444,6 +1787,11 @@ uint64_t ReadUptimeSyscall(void*)
     return Time::TicksPerSecond() == 0 ? User::SyscallErrorFailed : Time::UptimeMilliseconds();
 }
 
+uint64_t ReadMonotonicSyscall(void*)
+{
+    return Time::TicksPerSecond() == 0 ? User::SyscallErrorFailed : Time::MonotonicNanoseconds();
+}
+
 uint64_t CurrentCpuSyscall(void*)
 {
     return Cpu::CurrentIndex();
@@ -1453,7 +1801,7 @@ uint64_t CurrentCpuSyscall(void*)
 // call.
 constexpr uint64_t FileChunkSize = 512;
 
-uint64_t OpenSyscall(void* context, uint64_t path, uint64_t flags)
+uint64_t OpenSyscall(void* context, uint64_t path, uint64_t flags, uint64_t mode)
 {
     auto* process = static_cast<ProcessRecord*>(context);
     const Memory::HeapObject<UserPath> path_text;
@@ -1462,8 +1810,13 @@ uint64_t OpenSyscall(void* context, uint64_t path, uint64_t flags)
     {
         return copied;
     }
-    const uint64_t descriptor =
-        Files::Open(&process->files, path_text->resolved, flags, ControllingTerminal(*process));
+    const CallerView caller = TakeCaller(process);
+    if (!caller.credentials)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    const uint64_t descriptor = Files::Open(&process->files, path_text->resolved, flags,
+                                            caller.Get(), ControllingTerminal(*process), mode);
     if (!User::IsSyscallError(descriptor) && (flags & User::OpenNoControllingTerminal) == 0)
     {
         AcquireTerminal(process, descriptor);
@@ -1471,9 +1824,10 @@ uint64_t OpenSyscall(void* context, uint64_t path, uint64_t flags)
     return descriptor;
 }
 
-uint64_t ReadTerminal(ProcessRecord* process, Terminals::Terminal* terminal, uint64_t buffer,
+uint64_t ReadTerminal(ProcessRecord* process, const Files::TerminalUse& use, uint64_t buffer,
                       uint64_t length)
 {
+    Terminals::Terminal* const terminal = use.terminal;
     if (!UserRangeWritable(*process, buffer, length))
     {
         return User::SyscallErrorBadAddress;
@@ -1484,13 +1838,43 @@ uint64_t ReadTerminal(ProcessRecord* process, Terminals::Terminal* terminal, uin
         return access;
     }
     char bytes[FileChunkSize];
-    const uint64_t count = terminal->Read(terminal->AccessGroup(CallerOf(*process)), bytes,
-                                          length < sizeof(bytes) ? length : sizeof(bytes));
+    const uint64_t count =
+        terminal->Read({terminal->AccessGroup(CallerOf(*process)), use.generation}, bytes,
+                       length < sizeof(bytes) ? length : sizeof(bytes));
     if (User::IsSyscallError(count))
     {
         return count;
     }
     return CopyToUser(*process, buffer, bytes, count) ? count : User::SyscallErrorBadAddress;
+}
+
+void RaisePipeSignal()
+{
+    Signals::Send(&CallerContext()->signals, User::SignalPipe);
+}
+
+LocalSockets::Calls::Caller LocalCaller(ProcessRecord* process,
+                                        const Security::Credentials* credentials = nullptr)
+{
+    return {&process->files,   CopyTarget(*process), process->id,
+            CallerInterrupted, RaisePipeSignal,      credentials};
+}
+
+// Bind, Connect and Listen judge and copy the caller's credentials as of one snapshot, held until
+// the call returns.
+template <typename Call> uint64_t WithCredentials(ProcessRecord* process, Call call)
+{
+    const Security::Snapshot credentials = TakeCredentials(process);
+    if (!credentials)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    return call(LocalCaller(process, credentials.Get()));
+}
+
+bool IsLocalSocket(ProcessRecord* process, uint64_t descriptor)
+{
+    return Files::KindOf(&process->files, descriptor) == Files::Kind::LocalSocket;
 }
 
 // A datagram goes out whole; a stream is sent piece by piece.
@@ -1663,20 +2047,28 @@ uint64_t ReadSyscall(void* context, uint64_t descriptor, uint64_t buffer, uint64
     {
         return User::SyscallErrorBadDescriptor;
     }
+    if (kind == Files::Kind::Memory)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
     if (kind == Files::Kind::Framebuffer)
     {
         return ReadFramebufferEvents(process, descriptor, buffer, length);
     }
     if (kind == Files::Kind::Terminal)
     {
-        Terminals::Terminal* terminal;
+        Files::TerminalUse use;
         Files::FileHold hold;
-        const uint64_t found = Files::FindTerminal(&process->files, descriptor, &terminal, &hold);
+        const uint64_t found = Files::FindTerminal(&process->files, descriptor, &use, &hold);
         if (found != 0)
         {
             return found;
         }
-        return length == 0 ? 0 : ReadTerminal(process, terminal, buffer, length);
+        return length == 0 ? 0 : ReadTerminal(process, use, buffer, length);
+    }
+    if (kind == Files::Kind::LocalSocket)
+    {
+        return LocalSockets::Calls::Read(LocalCaller(process), descriptor, buffer, length);
     }
     if (kind == Files::Kind::Socket)
     {
@@ -1744,9 +2136,13 @@ uint64_t WriteSyscall(void* context, uint64_t descriptor, uint64_t buffer, uint6
     {
         return User::SyscallErrorBadDescriptor;
     }
-    if (kind == Files::Kind::Framebuffer)
+    if (kind == Files::Kind::Framebuffer || kind == Files::Kind::Memory)
     {
         return User::SyscallErrorInvalidArgument;
+    }
+    if (kind == Files::Kind::LocalSocket)
+    {
+        return LocalSockets::Calls::Write(LocalCaller(process), descriptor, buffer, length);
     }
     if (kind == Files::Kind::Socket)
     {
@@ -1757,17 +2153,18 @@ uint64_t WriteSyscall(void* context, uint64_t descriptor, uint64_t buffer, uint6
                                            : SendSocketData(process, hold.Socket(), buffer, length,
                                                             nullptr, true, nonblocking);
     }
-    Terminals::Terminal* terminal = nullptr;
+    Files::TerminalUse use = {};
     Files::FileHold terminal_hold;
     if (kind == Files::Kind::Terminal)
     {
         const uint64_t found =
-            Files::FindTerminal(&process->files, descriptor, &terminal, &terminal_hold);
+            Files::FindTerminal(&process->files, descriptor, &use, &terminal_hold);
         if (found != 0)
         {
             return found;
         }
     }
+    Terminals::Terminal* const terminal = use.terminal;
     if (length == 0)
     {
         return terminal != nullptr ? 0 : Files::Write(&process->files, descriptor, nullptr, 0);
@@ -1786,7 +2183,8 @@ uint64_t WriteSyscall(void* context, uint64_t descriptor, uint64_t buffer, uint6
         }
         if (terminal != nullptr)
         {
-            const uint64_t written = terminal->Write(reinterpret_cast<const char*>(chunk), wanted);
+            const uint64_t written =
+                terminal->Write(reinterpret_cast<const char*>(chunk), wanted, use.generation);
             if (User::IsSyscallError(written))
             {
                 return total > 0 ? total : written;
@@ -1846,11 +2244,26 @@ uint64_t ProcessGroupSyscall(void* context, uint64_t process_id)
 uint64_t ForegroundGroupSyscall(void* context, uint64_t descriptor, uint64_t set, uint64_t group)
 {
     auto* caller = static_cast<ProcessRecord*>(context);
-    Terminals::Terminal* terminal;
-    const uint64_t found = Files::FindTerminal(&caller->files, descriptor, &terminal);
+    Files::TerminalUse use;
+    const uint64_t found = Files::FindTerminal(&caller->files, descriptor, &use);
+    if (found == User::SyscallErrorNotTerminal && set == 0)
+    {
+        // As Linux: a pty master tells the slave's foreground group, so that the program on the
+        // master's side can tell a shell at its prompt from a job.
+        PseudoTerminals::Pair* pair;
+        if (Files::FindPseudoTerminal(&caller->files, descriptor, &pair) == 0)
+        {
+            return PseudoTerminals::TerminalOf(pair)->ForegroundGroup();
+        }
+    }
     if (found != 0)
     {
         return found;
+    }
+    Terminals::Terminal* const terminal = use.terminal;
+    if (terminal->Stale(use.generation))
+    {
+        return User::SyscallErrorInputOutput;
     }
     if (set != 0)
     {
@@ -1861,14 +2274,15 @@ uint64_t ForegroundGroupSyscall(void* context, uint64_t descriptor, uint64_t set
             return access;
         }
     }
+    const Terminals::Caller who = CallerOf(*caller);
     {
         Sync::SpinLockGuard guard(process_lock);
         if (set == 0)
         {
-            return terminal->ForegroundGroupFor(CallerOf(*caller));
+            return terminal->ForegroundGroupFor(who);
         }
         const uint64_t changed = terminal->ChangeForegroundGroup(
-            CallerOf(*caller), group, GroupInSessionLocked(caller->session, group));
+            who, group, GroupInSessionLocked(caller->session, group), use.generation);
         if (changed != 0)
         {
             return changed;
@@ -1902,19 +2316,29 @@ uint64_t SessionIdSyscall(void* context, uint64_t process_id)
 }
 
 // target as kill(2): a process ID, 0 for the caller's group, -1 for every process but init and
-// the caller, or -group. Signal 0 only checks that the target exists. init cannot be signaled.
+// the caller, or -group. Signal 0 only checks that the target exists and may be signaled. The
+// rule is Security::MaySignal (5.6); a target that only holds refused ones is EPERM.
 uint64_t KillSyscall(void* context, uint64_t target, uint64_t signal)
 {
-    const auto* caller = static_cast<const ProcessRecord*>(context);
+    auto* caller = static_cast<ProcessRecord*>(context);
     const auto signal_number = static_cast<int>(signal);
     if (signal > static_cast<uint64_t>(User::SignalCount) ||
         (signal != 0 && !Signals::IsValid(signal_number)))
     {
         return User::SyscallErrorInvalidArgument;
     }
+    // Declared before the lock: the last release may free, which no spinlock may hold (I19).
+    const Security::Snapshot credentials = TakeCredentials(caller);
+    if (!credentials)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
     const auto requested = static_cast<int64_t>(target);
     Sync::SpinLockGuard guard(process_lock);
+    const Security::SignalSender sender{caller->id, credentials->user, credentials->rights,
+                                        caller->group, caller->session};
     bool found = false;
+    bool refused = false;
     for (ProcessRecord* candidate = process_list; candidate != nullptr; candidate = candidate->next)
     {
         const bool matches = requested > 0    ? candidate->id == static_cast<ProcessId>(requested)
@@ -1934,13 +2358,29 @@ uint64_t KillSyscall(void* context, uint64_t target, uint64_t signal)
             }
             continue;
         }
+        const Security::Credentials* theirs = candidate->credentials.Peek();
+        const uint32_t owner = theirs == nullptr ? 0
+                                                 : Security::Owner(theirs->real_user, theirs->user,
+                                                                   theirs->saved_user);
+        const Security::SignalTarget goal{candidate->id, candidate->parent == 0, owner,
+                                          candidate->group, candidate->session};
+        if (!Security::MaySignal(sender, goal, DescendsFromLocked(candidate, caller->id),
+                                 signal_number))
+        {
+            refused = true;
+            continue;
+        }
         found = true;
         if (signal != 0)
         {
             SendSignalLocked(candidate, signal_number);
         }
     }
-    return found ? 0 : User::SyscallErrorNotFound;
+    if (found)
+    {
+        return 0;
+    }
+    return refused ? User::SyscallErrorNotPermitted : User::SyscallErrorNotFound;
 }
 
 uint64_t SignalActionSyscall(void* context, uint64_t signal, uint64_t new_action,
@@ -2183,8 +2623,9 @@ uint64_t ThreadJoinSyscall(void* context, uint64_t thread_id, uint64_t value)
         return User::SyscallErrorInterrupted;
     }
     Scheduler::ReapTask(thread->task);
-    // While the slot is still taken, so no new thread maps pages in it meanwhile.
-    ReleaseStackSlot(process->program, static_cast<uint32_t>(thread - process->threads) + 1);
+    // The slot stays taken until the stack's pages are gone from every CPU.
+    Memory::ReleaseThreadStack(process->program,
+                               static_cast<uint32_t>(thread - process->threads) + 1);
     {
         Sync::SpinLockGuard guard(process_lock);
         thread->task = 0;
@@ -2376,11 +2817,13 @@ void HangUpSession(Terminals::Terminal* terminal, uint64_t session)
     Console::NotifyStatusChanged();
 }
 
-// A terminal, or a pty master standing for its slave's.
-uint64_t FindTerminalOrMaster(ProcessRecord* process, uint64_t descriptor,
-                              Terminals::Terminal** terminal)
+// A terminal, or a pty master standing for its slave's. A master's holder is never an outsider,
+// and its terminal has no hang-up generation.
+uint64_t FindTerminalOrMaster(ProcessRecord* process, uint64_t descriptor, Files::TerminalUse* use,
+                              bool* master)
 {
-    const uint64_t found = Files::FindTerminal(&process->files, descriptor, terminal);
+    const uint64_t found = Files::FindTerminal(&process->files, descriptor, use);
+    *master = false;
     if (found != User::SyscallErrorNotTerminal)
     {
         return found;
@@ -2390,18 +2833,25 @@ uint64_t FindTerminalOrMaster(ProcessRecord* process, uint64_t descriptor,
     {
         return found;
     }
-    *terminal = PseudoTerminals::TerminalOf(pair);
+    *use = {PseudoTerminals::TerminalOf(pair), Terminals::Exempt, true};
+    *master = true;
     return 0;
 }
 
 uint64_t TerminalSizeSyscall(void* context, uint64_t descriptor)
 {
     auto* process = static_cast<ProcessRecord*>(context);
-    Terminals::Terminal* terminal;
-    const uint64_t found = FindTerminalOrMaster(process, descriptor, &terminal);
+    Files::TerminalUse use;
+    bool master;
+    const uint64_t found = FindTerminalOrMaster(process, descriptor, &use, &master);
     if (found != 0)
     {
         return found;
+    }
+    Terminals::Terminal* const terminal = use.terminal;
+    if (terminal->Stale(use.generation))
+    {
+        return User::SyscallErrorInputOutput;
     }
     uint32_t rows = 0;
     uint32_t columns = 0;
@@ -2413,11 +2863,16 @@ uint64_t TerminalModeSyscall(void* context, uint64_t descriptor, uint64_t new_se
                              uint64_t old_settings)
 {
     auto* process = static_cast<ProcessRecord*>(context);
-    Terminals::Terminal* terminal;
-    const uint64_t found = Files::FindTerminal(&process->files, descriptor, &terminal);
+    Files::TerminalUse use;
+    const uint64_t found = Files::FindTerminal(&process->files, descriptor, &use);
     if (found != 0)
     {
         return found;
+    }
+    Terminals::Terminal* const terminal = use.terminal;
+    if (terminal->Stale(use.generation))
+    {
+        return User::SyscallErrorInputOutput;
     }
     User::TerminalSettings requested;
     if (new_settings != 0 && !CopyFromUser(*process, new_settings, &requested, sizeof(requested)))
@@ -2445,7 +2900,12 @@ uint64_t TerminalModeSyscall(void* context, uint64_t descriptor, uint64_t new_se
     const User::TerminalSettings previous = terminal->Settings();
     if (new_settings != 0)
     {
-        terminal->SetSettings(requested, process->id);
+        const uint64_t set = terminal->SetSettings(
+            requested, process->id, {terminal->AccessGroup(CallerOf(*process)), use.generation});
+        if (set != 0)
+        {
+            return set;
+        }
     }
     if (old_settings != 0 && !CopyToUser(*process, old_settings, &previous, sizeof(previous)))
     {
@@ -2454,14 +2914,74 @@ uint64_t TerminalModeSyscall(void* context, uint64_t descriptor, uint64_t new_se
     return 0;
 }
 
+// The real uid decides, not the effective one: a setuid program keeps its caller's, so it cannot
+// pin the consoles for a caller who may not.
+uint64_t HoldSwitchSyscall(ProcessRecord* process, uint64_t argument)
+{
+    if (argument > 1)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    const Security::Snapshot credentials = TakeCredentials(process);
+    if (!credentials || credentials->real_user != 0 ||
+        !Security::Has(*credentials, User::RightSeat))
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    if (argument == 0)
+    {
+        return Console::ReleaseSwitchHold(process);
+    }
+    const uint32_t console = Console::IndexOf(ControllingTerminal(*process).terminal);
+    if (console >= Console::Count)
+    {
+        return User::SyscallErrorNotTerminal;
+    }
+    return Console::HoldSwitch(process, OwnSession(*process), console);
+}
+
+uint64_t FlushSyscall(ProcessRecord* process, uint64_t descriptor, uint64_t argument)
+{
+    if (argument != 0)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    Files::TerminalUse use;
+    const uint64_t found = Files::FindTerminal(&process->files, descriptor, &use);
+    if (found != 0)
+    {
+        return found;
+    }
+    Terminals::Terminal* const terminal = use.terminal;
+    if (terminal->Stale(use.generation))
+    {
+        return User::SyscallErrorInputOutput;
+    }
+    const uint64_t access = CheckBackgroundAccess(*process, terminal, User::SignalTerminalInput);
+    if (access != 0)
+    {
+        return access;
+    }
+    return terminal->DiscardInput({terminal->AccessGroup(CallerOf(*process)), use.generation});
+}
+
 uint64_t TerminalControlSyscall(void* context, uint64_t descriptor, uint64_t request,
                                 uint64_t argument)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if (request == User::TerminalControlHoldSwitch)
+    {
+        return HoldSwitchSyscall(process, argument);
+    }
+    if (request == User::TerminalControlFlush)
+    {
+        return FlushSyscall(process, descriptor, argument);
+    }
     if (request == User::TerminalControlSetSize)
     {
-        Terminals::Terminal* terminal;
-        const uint64_t found = FindTerminalOrMaster(process, descriptor, &terminal);
+        Files::TerminalUse use;
+        bool master;
+        const uint64_t found = FindTerminalOrMaster(process, descriptor, &use, &master);
         if (found != 0)
         {
             return found;
@@ -2472,8 +2992,10 @@ uint64_t TerminalControlSyscall(void* context, uint64_t descriptor, uint64_t req
         {
             return User::SyscallErrorInvalidArgument;
         }
-        terminal->SetSize(rows, columns);
-        return 0;
+        const Terminals::Access access = {master ? Terminals::AnyGroup
+                                                 : use.terminal->AccessGroup(CallerOf(*process)),
+                                          use.generation};
+        return use.terminal->SetSize(rows, columns, access);
     }
     PseudoTerminals::Pair* pair;
     const uint64_t found = Files::FindPseudoTerminal(&process->files, descriptor, &pair);
@@ -2531,8 +3053,18 @@ uint64_t PipeSyscall(void* context, uint64_t descriptors, uint64_t flags)
 
 uint64_t SocketSyscall(void* context, uint64_t family, uint64_t type, uint64_t protocol)
 {
-    return Files::CreateSocket(&static_cast<ProcessRecord*>(context)->files, family, type,
-                               protocol);
+    auto* process = static_cast<ProcessRecord*>(context);
+    if (family == User::SocketFamilyLocal)
+    {
+        return LocalSockets::Calls::CreateSocket(LocalCaller(process), type, protocol);
+    }
+    return Files::CreateSocket(&process->files, family, type, protocol);
+}
+
+uint64_t SocketPairSyscall(void* context, uint64_t family, uint64_t type, uint64_t descriptors)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    return LocalSockets::Calls::CreatePair(LocalCaller(process), family, type, descriptors);
 }
 
 uint64_t CopySocketAddressFromUser(const ProcessRecord& process, uint64_t address,
@@ -2547,9 +3079,23 @@ uint64_t CopySocketAddressFromUser(const ProcessRecord& process, uint64_t addres
     return 0;
 }
 
+// Security::MayUseAddress on the caller's rights (5.1). Decided before the socket changes.
+uint64_t CheckAddressUse(ProcessRecord* process, Security::AddressUse use, uint16_t port)
+{
+    const Security::Snapshot credentials = TakeCredentials(process);
+    return credentials && Security::MayUseAddress(credentials->rights, use, port)
+               ? 0
+               : User::SyscallErrorNotPermitted;
+}
+
 uint64_t BindSyscall(void* context, uint64_t descriptor, uint64_t address)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return WithCredentials(process, [&](const LocalSockets::Calls::Caller& caller)
+                               { return LocalSockets::Calls::Bind(caller, descriptor, address); });
+    }
     Files::FileHold hold;
     uint64_t result = Files::FindSocket(&process->files, descriptor, &hold);
     Network::Sockets::Endpoint local;
@@ -2557,24 +3103,17 @@ uint64_t BindSyscall(void* context, uint64_t descriptor, uint64_t address)
     {
         result = CopySocketAddressFromUser(*process, address, &local);
     }
+    if (!User::IsSyscallError(result))
+    {
+        result = CheckAddressUse(process, Security::AddressUse::Bind, local.port);
+    }
     return User::IsSyscallError(result) ? result : Network::Sockets::Bind(hold.Socket(), local);
 }
 
-uint64_t SendToSyscall(void* context, uint64_t descriptor, uint64_t message, uint64_t flags)
+// The IP path of SendTo and SendMessage, after the descriptor and the request are known.
+uint64_t SendIpMessage(ProcessRecord* process, const Files::FileHold& hold, bool nonblocking,
+                       const User::SocketMessage& request, uint64_t flags)
 {
-    auto* process = static_cast<ProcessRecord*>(context);
-    Files::FileHold hold;
-    bool nonblocking = false;
-    const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold, &nonblocking);
-    if (User::IsSyscallError(found))
-    {
-        return found;
-    }
-    User::SocketMessage request;
-    if (!CopyFromUser(*process, message, &request, sizeof(request)))
-    {
-        return User::SyscallErrorBadAddress;
-    }
     if ((flags & ~(User::SocketMessageNoSignal | User::SocketMessageDontWait)) != 0)
     {
         return User::SyscallErrorInvalidArgument;
@@ -2587,6 +3126,12 @@ uint64_t SendToSyscall(void* context, uint64_t descriptor, uint64_t message, uin
         {
             return copied;
         }
+        const uint64_t allowed =
+            CheckAddressUse(process, Security::AddressUse::SendTo, destination.port);
+        if (User::IsSyscallError(allowed))
+        {
+            return allowed;
+        }
     }
     return SendSocketData(process, hold.Socket(), request.buffer, request.length,
                           request.address != 0 ? &destination : nullptr,
@@ -2594,9 +3139,63 @@ uint64_t SendToSyscall(void* context, uint64_t descriptor, uint64_t message, uin
                           nonblocking || (flags & User::SocketMessageDontWait) != 0);
 }
 
+uint64_t SendToSyscall(void* context, uint64_t descriptor, uint64_t message, uint64_t flags)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::SendTo(LocalCaller(process), descriptor, message, flags);
+    }
+    Files::FileHold hold;
+    bool nonblocking = false;
+    const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold, &nonblocking);
+    if (User::IsSyscallError(found))
+    {
+        return found;
+    }
+    User::SocketMessage request;
+    if (!CopyFromUser(*process, message, &request, sizeof(request)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    return SendIpMessage(process, hold, nonblocking, request, flags);
+}
+
+// An IP socket takes one buffer and no descriptors, and sends it as SendTo does without an
+// address.
+uint64_t SendMessageSyscall(void* context, uint64_t descriptor, uint64_t message, uint64_t flags)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::SendMessage(LocalCaller(process), descriptor, message, flags);
+    }
+    Files::FileHold hold;
+    bool nonblocking = false;
+    const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold, &nonblocking);
+    if (User::IsSyscallError(found))
+    {
+        return found;
+    }
+    User::SocketMessageHeader header;
+    if (!CopyFromUser(*process, message, &header, sizeof(header)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    if (header.descriptor_count != 0)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    return SendIpMessage(process, hold, nonblocking, {header.buffer, header.length, 0}, flags);
+}
+
 uint64_t ReceiveFromSyscall(void* context, uint64_t descriptor, uint64_t message, uint64_t flags)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::ReceiveFrom(LocalCaller(process), descriptor, message, flags);
+    }
     Files::FileHold hold;
     bool nonblocking = false;
     const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold, &nonblocking);
@@ -2618,9 +3217,57 @@ uint64_t ReceiveFromSyscall(void* context, uint64_t descriptor, uint64_t message
                              nonblocking || (flags & User::SocketMessageDontWait) != 0);
 }
 
+// An IP socket receives as ReceiveFrom does without an address, and reports no descriptors.
+uint64_t ReceiveMessageSyscall(void* context, uint64_t descriptor, uint64_t message, uint64_t flags)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::ReceiveMessage(LocalCaller(process), descriptor, message,
+                                                   flags);
+    }
+    Files::FileHold hold;
+    bool nonblocking = false;
+    const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold, &nonblocking);
+    if (User::IsSyscallError(found))
+    {
+        return found;
+    }
+    User::SocketMessageHeader header;
+    if (!CopyFromUser(*process, message, &header, sizeof(header)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    constexpr uint64_t Tail = offsetof(User::SocketMessageHeader, descriptor_count);
+    const uint32_t outcome[2] = {0, 0};
+    if ((flags & ~User::SocketMessageDontWait) != 0)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    if (!UserRangeWritable(*process, message + Tail, sizeof(outcome)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    const uint64_t received =
+        ReceiveSocketData(process, hold.Socket(), header.buffer, header.length, 0,
+                          nonblocking || (flags & User::SocketMessageDontWait) != 0);
+    if (!User::IsSyscallError(received) &&
+        !CopyToUser(*process, message + Tail, outcome, sizeof(outcome)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    return received;
+}
+
 uint64_t ConnectSyscall(void* context, uint64_t descriptor, uint64_t address)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return WithCredentials(
+            process, [&](const LocalSockets::Calls::Caller& caller)
+            { return LocalSockets::Calls::Connect(caller, descriptor, address); });
+    }
     Files::FileHold hold;
     bool nonblocking = false;
     uint64_t result = Files::FindSocket(&process->files, descriptor, &hold, &nonblocking);
@@ -2628,6 +3275,10 @@ uint64_t ConnectSyscall(void* context, uint64_t descriptor, uint64_t address)
     if (!User::IsSyscallError(result))
     {
         result = CopySocketAddressFromUser(*process, address, &remote);
+    }
+    if (!User::IsSyscallError(result))
+    {
+        result = CheckAddressUse(process, Security::AddressUse::Connect, remote.port);
     }
     return User::IsSyscallError(result)
                ? result
@@ -2637,14 +3288,28 @@ uint64_t ConnectSyscall(void* context, uint64_t descriptor, uint64_t address)
 uint64_t ListenSyscall(void* context, uint64_t descriptor, uint64_t backlog)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return WithCredentials(
+            process, [&](const LocalSockets::Calls::Caller& caller)
+            { return LocalSockets::Calls::Listen(caller, descriptor, backlog); });
+    }
     Files::FileHold hold;
-    const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold);
-    return User::IsSyscallError(found) ? found : Network::Sockets::Listen(hold.Socket(), backlog);
+    uint64_t result = Files::FindSocket(&process->files, descriptor, &hold);
+    if (!User::IsSyscallError(result))
+    {
+        result = CheckAddressUse(process, Security::AddressUse::Listen, 0);
+    }
+    return User::IsSyscallError(result) ? result : Network::Sockets::Listen(hold.Socket(), backlog);
 }
 
 uint64_t AcceptSyscall(void* context, uint64_t descriptor, uint64_t address, uint64_t flags)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::Accept(LocalCaller(process), descriptor, address, flags);
+    }
     Files::FileHold hold;
     bool nonblocking = false;
     const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold, &nonblocking);
@@ -2685,6 +3350,10 @@ uint64_t AcceptSyscall(void* context, uint64_t descriptor, uint64_t address, uin
 uint64_t ShutdownSocketSyscall(void* context, uint64_t descriptor, uint64_t how)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::Shutdown(LocalCaller(process), descriptor, how);
+    }
     Files::FileHold hold;
     const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold);
     return User::IsSyscallError(found) ? found : Network::Sockets::Shutdown(hold.Socket(), how);
@@ -2693,6 +3362,10 @@ uint64_t ShutdownSocketSyscall(void* context, uint64_t descriptor, uint64_t how)
 uint64_t SocketNameSyscall(void* context, uint64_t descriptor, uint64_t address, uint64_t peer)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::SocketName(LocalCaller(process), descriptor, address, peer);
+    }
     Files::FileHold hold;
     const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold);
     if (User::IsSyscallError(found))
@@ -2717,17 +3390,24 @@ uint64_t SocketNameSyscall(void* context, uint64_t descriptor, uint64_t address,
 
 int16_t TerminalPollEvents(ProcessRecord* process, uint64_t descriptor)
 {
-    Terminals::Terminal* terminal;
-    if (Files::FindTerminal(&process->files, descriptor, &terminal) != 0)
+    Files::TerminalUse use;
+    if (Files::FindTerminal(&process->files, descriptor, &use) != 0)
     {
         return User::PollInvalid;
     }
-    // Reads return end of file at once, and writes fail.
-    if (terminal->HungUp())
+    Terminals::Terminal* const terminal = use.terminal;
+    // Reads end at once, or fail, and writes fail.
+    if (terminal->HungUp() || terminal->Stale(use.generation))
     {
         return static_cast<int16_t>(User::PollReadable | User::PollWritable | User::PollHangUp);
     }
-    const bool readable = terminal->HasInput(terminal->AccessGroup(CallerOf(*process)));
+    const uint64_t group = terminal->AccessGroup(CallerOf(*process));
+    // Readable, so the caller reads and learns of its error at once instead of waiting.
+    if (group == Terminals::Outsider)
+    {
+        return static_cast<int16_t>(User::PollReadable | User::PollWritable);
+    }
+    const bool readable = terminal->HasInput({group, use.generation});
     return static_cast<int16_t>(User::PollWritable | (readable ? User::PollReadable : 0));
 }
 
@@ -2839,6 +3519,10 @@ uint64_t PollSyscall(void* context, uint64_t descriptors, uint64_t count, uint64
 uint64_t SetSocketOptionSyscall(void* context, uint64_t descriptor, uint64_t option, uint64_t value)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::SetOption(LocalCaller(process), descriptor, option, value);
+    }
     Files::FileHold hold;
     const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold);
     if (User::IsSyscallError(found))
@@ -2855,6 +3539,10 @@ uint64_t SetSocketOptionSyscall(void* context, uint64_t descriptor, uint64_t opt
 uint64_t GetSocketOptionSyscall(void* context, uint64_t descriptor, uint64_t option, uint64_t value)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if (IsLocalSocket(process, descriptor))
+    {
+        return LocalSockets::Calls::GetOption(LocalCaller(process), descriptor, option, value);
+    }
     Files::FileHold hold;
     const uint64_t found = Files::FindSocket(&process->files, descriptor, &hold);
     if (User::IsSyscallError(found))
@@ -2876,7 +3564,7 @@ uint64_t GetSocketOptionSyscall(void* context, uint64_t descriptor, uint64_t opt
     return CopyToUser(*process, value, &result, sizeof(result)) ? 0 : User::SyscallErrorBadAddress;
 }
 
-// Settings are shared by every process; with no users, any process may change them.
+// Settings are shared by every process; changing them needs NetAdmin, reading them is free.
 uint64_t NetworkSettingsSyscall(void* context, uint64_t new_settings, uint64_t old_settings,
                                 uint64_t changes)
 {
@@ -2902,6 +3590,13 @@ uint64_t NetworkSettingsSyscall(void* context, uint64_t new_settings, uint64_t o
     {
         return 0;
     }
+    {
+        const Security::Snapshot credentials = TakeCredentials(process);
+        if (!credentials || !Security::Has(*credentials, User::RightNetAdmin))
+        {
+            return User::SyscallErrorNotPermitted;
+        }
+    }
     if (new_settings == 0)
     {
         return User::SyscallErrorInvalidArgument;
@@ -2926,7 +3621,8 @@ uint64_t FileStatusFlagsSyscall(void* context, uint64_t descriptor, uint64_t set
 }
 
 // Copies the path argument and passes it to one of the path-only Files calls.
-uint64_t PathSyscall(void* context, uint64_t path, uint64_t (*operation)(const char*))
+uint64_t PathSyscall(void* context, uint64_t path,
+                     uint64_t (*operation)(const char*, const Files::Caller&))
 {
     const auto* process = static_cast<const ProcessRecord*>(context);
     const Memory::HeapObject<UserPath> path_text;
@@ -2935,7 +3631,9 @@ uint64_t PathSyscall(void* context, uint64_t path, uint64_t (*operation)(const c
     {
         return copied;
     }
-    return operation(path_text->resolved);
+    const CallerView caller = TakeCaller(process);
+    return caller.credentials ? operation(path_text->resolved, caller.Get())
+                              : User::SyscallErrorNotPermitted;
 }
 
 uint64_t RemoveSyscall(void* context, uint64_t path)
@@ -2943,9 +3641,75 @@ uint64_t RemoveSyscall(void* context, uint64_t path)
     return PathSyscall(context, path, Files::Remove);
 }
 
-uint64_t MakeDirectorySyscall(void* context, uint64_t path)
+uint64_t MakeDirectorySyscall(void* context, uint64_t path, uint64_t mode)
 {
-    return PathSyscall(context, path, Files::MakeDirectory);
+    auto* process = static_cast<ProcessRecord*>(context);
+    const Memory::HeapObject<UserPath> path_text;
+    const uint64_t copied = CopyPathFromUser(*process, path, path_text);
+    if (copied != 0)
+    {
+        return copied;
+    }
+    const CallerView caller = TakeCaller(process);
+    return caller.credentials ? Files::MakeDirectory(path_text->resolved, caller.Get(), mode)
+                              : User::SyscallErrorNotPermitted;
+}
+
+uint64_t ChangeModeSyscall(void* context, uint64_t path, uint64_t mode, uint64_t flags)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    const Memory::HeapObject<UserPath> path_text;
+    const uint64_t copied = CopyPathFromUser(*process, path, path_text);
+    if (copied != 0)
+    {
+        return copied;
+    }
+    const CallerView caller = TakeCaller(process);
+    return caller.credentials ? Files::ChangeMode(path_text->resolved, mode, flags, caller.Get())
+                              : User::SyscallErrorNotPermitted;
+}
+
+uint64_t ChangeOwnerSyscall(void* context, uint64_t path, uint64_t ids, uint64_t flags)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    const Memory::HeapObject<UserPath> path_text;
+    const uint64_t copied = CopyPathFromUser(*process, path, path_text);
+    if (copied != 0)
+    {
+        return copied;
+    }
+    const CallerView caller = TakeCaller(process);
+    return caller.credentials ? Files::ChangeOwner(path_text->resolved, ids, flags, caller.Get())
+                              : User::SyscallErrorNotPermitted;
+}
+
+uint64_t AccessSyscall(void* context, uint64_t path, uint64_t wanted)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    const Memory::HeapObject<UserPath> path_text;
+    const uint64_t copied = CopyPathFromUser(*process, path, path_text);
+    if (copied != 0)
+    {
+        return copied;
+    }
+    const CallerView caller = TakeCaller(process);
+    return caller.credentials ? Files::Access(path_text->resolved, wanted, caller.Get())
+                              : User::SyscallErrorNotPermitted;
+}
+
+constexpr uint64_t MaximumFileMask = 0777;
+
+uint64_t SetFileMaskSyscall(void* context, uint64_t mask)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    if (mask > MaximumFileMask)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    Sync::SpinLockGuard guard(process_lock);
+    const uint32_t previous = process->file_mask;
+    process->file_mask = static_cast<uint32_t>(mask);
+    return previous;
 }
 
 uint64_t RemoveDirectorySyscall(void* context, uint64_t path)
@@ -2955,7 +3719,7 @@ uint64_t RemoveDirectorySyscall(void* context, uint64_t path)
 
 uint64_t RenameSyscall(void* context, uint64_t from, uint64_t to)
 {
-    const auto* process = static_cast<const ProcessRecord*>(context);
+    auto* process = static_cast<ProcessRecord*>(context);
     const Memory::HeapObject<UserPath> from_text;
     const Memory::HeapObject<UserPath> to_text;
     uint64_t copied = CopyPathFromUser(*process, from, from_text);
@@ -2963,7 +3727,13 @@ uint64_t RenameSyscall(void* context, uint64_t from, uint64_t to)
     {
         copied = CopyPathFromUser(*process, to, to_text);
     }
-    return copied != 0 ? copied : Files::Rename(from_text->resolved, to_text->resolved);
+    if (copied != 0)
+    {
+        return copied;
+    }
+    const CallerView caller = TakeCaller(process);
+    return caller.credentials ? Files::Rename(from_text->resolved, to_text->resolved, caller.Get())
+                              : User::SyscallErrorNotPermitted;
 }
 
 uint64_t ChangeDirectorySyscall(void* context, uint64_t path)
@@ -2975,7 +3745,10 @@ uint64_t ChangeDirectorySyscall(void* context, uint64_t path)
     {
         return copied;
     }
-    return Files::ChangeDirectory(path_text->resolved, process->working_directory);
+    const CallerView caller = TakeCaller(process);
+    return caller.credentials ? Files::ChangeDirectory(path_text->resolved,
+                                                       process->working_directory, caller.Get())
+                              : User::SyscallErrorNotPermitted;
 }
 
 // Whether directory is point or lies inside it, by characters alone, as both are resolved.
@@ -3022,9 +3795,29 @@ uint64_t MountSyscall(void* context, uint64_t source, uint64_t target, uint64_t 
     {
         return User::SyscallErrorBadAddress;
     }
-    if ((request.flags & ~(User::MountReadOnly | User::MountRemount)) != 0)
+    constexpr uint64_t Known = User::MountReadOnly | User::MountRemount | User::MountNoExecute |
+                               User::MountOwner | User::MountSetuid;
+    if ((request.flags & ~Known) != 0)
     {
         return User::SyscallErrorInvalidArgument;
+    }
+    VFS::MountFlags flags;
+    flags.no_execute = (request.flags & User::MountNoExecute) != 0;
+    flags.setuid = (request.flags & User::MountSetuid) != 0;
+    if ((request.flags & User::MountOwner) != 0)
+    {
+        User::MountOwnerRequest owned = {};
+        if (!CopyFromUser(*process, request_address, &owned, sizeof(owned)))
+        {
+            return User::SyscallErrorBadAddress;
+        }
+        if (owned.reserved != 0 || owned.owner == 0xFFFFFFFFU || flags.setuid ||
+            (request.flags & User::MountRemount) != 0)
+        {
+            return User::SyscallErrorInvalidArgument;
+        }
+        flags.owned = true;
+        flags.owner = owned.owner;
     }
     const Filesystem::MountMode mode = (request.flags & User::MountReadOnly) != 0
                                            ? Filesystem::MountMode::ReadOnly
@@ -3033,7 +3826,14 @@ uint64_t MountSyscall(void* context, uint64_t source, uint64_t target, uint64_t 
     if ((request.flags & User::MountRemount) != 0)
     {
         const uint64_t copied = CopyPathFromUser(*process, target, target_text);
-        return copied != 0 ? copied : Files::Remount(target_text->resolved, mode);
+        if (copied != 0)
+        {
+            return copied;
+        }
+        const CallerView caller = TakeCaller(process);
+        return caller.credentials
+                   ? Files::Remount(target_text->resolved, mode, caller.Get(), &flags)
+                   : User::SyscallErrorNotPermitted;
     }
     const Memory::HeapObject<MountText> names;
     if (!names)
@@ -3049,8 +3849,14 @@ uint64_t MountSyscall(void* context, uint64_t source, uint64_t target, uint64_t 
     {
         copied = CopyStringFromUser(*process, request.type, names->type, sizeof(names->type));
     }
-    return copied != 0 ? copied
-                       : Files::Mount(names->source, target_text->resolved, names->type, mode);
+    if (copied != 0)
+    {
+        return copied;
+    }
+    const CallerView caller = TakeCaller(process);
+    return caller.credentials ? Files::Mount(names->source, target_text->resolved, names->type,
+                                             caller.Get(), mode, flags)
+                              : User::SyscallErrorNotPermitted;
 }
 
 uint64_t UnmountSyscall(void* context, uint64_t target)
@@ -3058,7 +3864,14 @@ uint64_t UnmountSyscall(void* context, uint64_t target)
     const auto* process = static_cast<const ProcessRecord*>(context);
     const Memory::HeapObject<UserPath> target_text;
     const uint64_t copied = CopyPathFromUser(*process, target, target_text);
-    return copied != 0 ? copied : Files::Unmount(target_text->resolved, AnyWorkingDirectoryWithin);
+    if (copied != 0)
+    {
+        return copied;
+    }
+    const CallerView caller = TakeCaller(process);
+    return caller.credentials
+               ? Files::Unmount(target_text->resolved, AnyWorkingDirectoryWithin, caller.Get())
+               : User::SyscallErrorNotPermitted;
 }
 
 uint64_t EjectSyscall(void* context, uint64_t disk)
@@ -3123,7 +3936,13 @@ uint64_t ReadDirectorySyscall(void* context, uint64_t path, uint64_t index, uint
     {
         return User::SyscallErrorBadAddress;
     }
-    const uint64_t result = Files::ReadDirectory(path_text->resolved, index, &*directory_entry);
+    const CallerView caller = TakeCaller(process);
+    if (!caller.credentials)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    const uint64_t result =
+        Files::ReadDirectory(path_text->resolved, index, &*directory_entry, caller.Get());
     if (User::IsSyscallError(result))
     {
         return result;
@@ -3131,6 +3950,56 @@ uint64_t ReadDirectorySyscall(void* context, uint64_t path, uint64_t index, uint
     return CopyToUser(*process, entry, &*directory_entry, sizeof(User::DirectoryEntry))
                ? 0
                : User::SyscallErrorBadAddress;
+}
+
+uint64_t ReadDirectoryEntriesSyscall(void* context, uint64_t path, uint64_t read)
+{
+    const auto* process = static_cast<const ProcessRecord*>(context);
+    const Memory::HeapObject<UserPath> path_text;
+    const uint64_t copied = CopyPathFromUser(*process, path, path_text);
+    if (copied != 0)
+    {
+        return copied;
+    }
+    User::DirectoryRead request{};
+    if (!CopyFromUser(*process, read, &request, sizeof(request)) ||
+        !UserRangeWritable(*process, read, sizeof(request)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    if (request.capacity == 0)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    const uint64_t capacity = request.capacity < User::MaximumDirectoryBatch
+                                  ? request.capacity
+                                  : User::MaximumDirectoryBatch;
+    if (!UserRangeWritable(*process, request.entries, capacity * sizeof(User::DirectoryEntry)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    auto* entries = static_cast<User::DirectoryEntry*>(
+        Memory::AllocateZeroed(capacity, sizeof(User::DirectoryEntry)));
+    if (entries == nullptr)
+    {
+        return User::SyscallErrorNoMemory;
+    }
+    const CallerView caller = TakeCaller(process);
+    uint64_t result = User::SyscallErrorNotPermitted;
+    if (caller.credentials)
+    {
+        result = Files::ReadDirectoryEntries(path_text->resolved, &request.cursor, entries,
+                                             static_cast<uint32_t>(capacity), caller.Get());
+    }
+    // The copies happen here, with no filesystem lock held.
+    if (!User::IsSyscallError(result) &&
+        (!CopyToUser(*process, request.entries, entries, result * sizeof(User::DirectoryEntry)) ||
+         !CopyToUser(*process, read, &request.cursor, sizeof(request.cursor))))
+    {
+        result = User::SyscallErrorBadAddress;
+    }
+    Memory::Deallocate(entries);
+    return result;
 }
 
 uint64_t CopyStatusToUser(const ProcessRecord& process, uint64_t address,
@@ -3148,8 +4017,13 @@ uint64_t StatSyscall(void* context, uint64_t path, uint64_t status)
     {
         return copied;
     }
+    const CallerView caller = TakeCaller(process);
+    if (!caller.credentials)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
     User::FileStatus file_status = {};
-    const uint64_t result = Files::Stat(path_text->resolved, &file_status);
+    const uint64_t result = Files::Stat(path_text->resolved, &file_status, caller.Get());
     return User::IsSyscallError(result) ? result : CopyStatusToUser(*process, status, file_status);
 }
 
@@ -3162,8 +4036,13 @@ uint64_t LinkStatSyscall(void* context, uint64_t path, uint64_t status)
     {
         return copied;
     }
+    const CallerView caller = TakeCaller(process);
+    if (!caller.credentials)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
     User::FileStatus file_status = {};
-    const uint64_t result = Files::LinkStat(path_text->resolved, &file_status);
+    const uint64_t result = Files::LinkStat(path_text->resolved, &file_status, caller.Get());
     return User::IsSyscallError(result) ? result : CopyStatusToUser(*process, status, file_status);
 }
 
@@ -3190,8 +4069,13 @@ uint64_t ReadLinkSyscall(void* context, uint64_t path, uint64_t buffer, uint64_t
     {
         return User::SyscallErrorInvalidArgument;
     }
+    const CallerView caller = TakeCaller(process);
+    if (!caller.credentials)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
     const uint64_t length =
-        Files::ReadLink(path_text->resolved, target->text, sizeof(target->text));
+        Files::ReadLink(path_text->resolved, target->text, sizeof(target->text), caller.Get());
     if (User::IsSyscallError(length))
     {
         return length;
@@ -3202,7 +4086,7 @@ uint64_t ReadLinkSyscall(void* context, uint64_t path, uint64_t buffer, uint64_t
 
 uint64_t SymbolicLinkSyscall(void* context, uint64_t target, uint64_t path)
 {
-    const auto* process = static_cast<const ProcessRecord*>(context);
+    auto* process = static_cast<ProcessRecord*>(context);
     const Memory::HeapObject<PathText> target_text;
     const Memory::HeapObject<UserPath> path_text;
     if (!target_text)
@@ -3219,12 +4103,19 @@ uint64_t SymbolicLinkSyscall(void* context, uint64_t target, uint64_t path)
     {
         copied = CopyPathFromUser(*process, path, path_text);
     }
-    return copied != 0 ? copied : Files::SymbolicLink(target_text->text, path_text->resolved);
+    if (copied != 0)
+    {
+        return copied;
+    }
+    const CallerView caller = TakeCaller(process);
+    return caller.credentials
+               ? Files::SymbolicLink(target_text->text, path_text->resolved, caller.Get())
+               : User::SyscallErrorNotPermitted;
 }
 
 uint64_t LinkSyscall(void* context, uint64_t from, uint64_t to)
 {
-    const auto* process = static_cast<const ProcessRecord*>(context);
+    auto* process = static_cast<ProcessRecord*>(context);
     const Memory::HeapObject<UserPath> from_text;
     const Memory::HeapObject<UserPath> to_text;
     uint64_t copied = CopyPathFromUser(*process, from, from_text);
@@ -3232,7 +4123,13 @@ uint64_t LinkSyscall(void* context, uint64_t from, uint64_t to)
     {
         copied = CopyPathFromUser(*process, to, to_text);
     }
-    return copied != 0 ? copied : Files::Link(from_text->resolved, to_text->resolved);
+    if (copied != 0)
+    {
+        return copied;
+    }
+    const CallerView caller = TakeCaller(process);
+    return caller.credentials ? Files::Link(from_text->resolved, to_text->resolved, caller.Get())
+                              : User::SyscallErrorNotPermitted;
 }
 
 uint64_t SyncSyscall(void* /*context*/)
@@ -3240,10 +4137,50 @@ uint64_t SyncSyscall(void* /*context*/)
     return Files::SyncAll();
 }
 
+// The caller's own cap on children. The rule, with its ceiling by Identity, is Security's; the
+// decision is made on one snapshot. The cap reads as it is enforced, clamped to the ceiling.
+uint64_t ChildLimits(ProcessRecord* process, uint64_t requested, uint64_t previous)
+{
+    User::ResourceLimits wanted = {};
+    if (requested != 0 && !CopyFromUser(*process, requested, &wanted, sizeof(wanted)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    if (previous != 0 && !UserRangeWritable(*process, previous, sizeof(User::ResourceLimits)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    const Security::Snapshot credentials = TakeCredentials(process);
+    if (!credentials)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    const uint64_t refused = requested != 0 ? Security::CheckChildLimits(*credentials, wanted) : 0;
+    User::ResourceLimits old = {};
+    {
+        Sync::SpinLockGuard guard(process_lock);
+        old = {Security::EffectiveChildLimit(process->child_limit, *credentials),
+               Security::ChildLimitCeiling(*credentials)};
+        if (requested != 0 && refused == 0)
+        {
+            process->child_limit = static_cast<uint32_t>(wanted.current);
+        }
+    }
+    if (previous != 0 && !CopyToUser(*process, previous, &old, sizeof(old)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    return refused;
+}
+
 uint64_t ResourceLimitSyscall(void* context, uint64_t resource, uint64_t requested,
                               uint64_t previous)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if (resource == User::ResourceChildren)
+    {
+        return ChildLimits(process, requested, previous);
+    }
     if (resource != User::ResourceOpenFiles)
     {
         return User::SyscallErrorInvalidArgument;
@@ -3272,20 +4209,25 @@ uint64_t ReportFramebufferInfo(const ProcessRecord& process, const void* owner, 
     User::FramebufferInfo info = {};
     info.dropped_events = Console::DroppedEvents(owner);
     Console::DisplaySize(&info.width, &info.height);
-    const uint32_t console = Console::IndexOf(ControllingTerminal(process));
+    const uint32_t console = Console::IndexOf(ControllingTerminal(process).terminal);
     info.console = console == Console::Count ? 0 : console + 1;
+    if (console == 0)
+    {
+        // A program on tty1 asking about the screen is the desktop starting (design 1.7, rule 7).
+        Console::BootStage(BootPicture::Stage::Desktop);
+    }
     return CopyToUser(process, argument, &info, sizeof(info)) ? 0 : User::SyscallErrorBadAddress;
 }
 
 uint64_t AcquireFramebuffer(const ProcessRecord& process, const void* owner, uint64_t argument)
 {
-    if (argument != 0)
+    if ((argument & ~(User::FramebufferAcquireRawKeys | User::FramebufferAcquireKeepScreen)) != 0)
     {
         return User::SyscallErrorInvalidArgument;
     }
-    Terminals::Terminal* terminal = ControllingTerminal(process);
+    Terminals::Terminal* terminal = ControllingTerminal(process).terminal;
     const uint32_t console = Console::IndexOf(terminal);
-    if (console == Console::Count)
+    if (terminal == nullptr || console == Console::Count)
     {
         return User::SyscallErrorNotTerminal;
     }
@@ -3294,7 +4236,20 @@ uint64_t AcquireFramebuffer(const ProcessRecord& process, const void* owner, uin
     {
         return access;
     }
-    return Console::AcquireDisplay(console, owner);
+    return Console::AcquireDisplay(console, owner, argument);
+}
+
+struct RowSource
+{
+    const ProcessRecord* process;
+    uint64_t address;
+    size_t bytes;
+};
+
+bool CopyRowFromUser(void* context, uint8_t* destination)
+{
+    const auto* source = static_cast<const RowSource*>(context);
+    return CopyFromUser(*source->process, source->address, destination, source->bytes);
 }
 
 // Every visible row's pages are checked before the first one is drawn.
@@ -3338,7 +4293,25 @@ uint64_t PresentFramebuffer(const ProcessRecord& process, const void* owner, uin
             return User::SyscallErrorBadAddress;
         }
     }
-    auto* bounce = static_cast<uint32_t*>(Memory::Allocate(Config::Width * PixelSize));
+    if (Console::DirectPresentSupported())
+    {
+        for (uint32_t row = 0; row < clipped.height; ++row)
+        {
+            RowSource source = {&process, row_address(row), static_cast<size_t>(row_bytes)};
+            switch (Console::PresentRowDirect(owner, clipped.screen_x, clipped.screen_y + row,
+                                              clipped.width, CopyRowFromUser, &source))
+            {
+            case Console::DirectPresent::Presented:
+                break;
+            case Console::DirectPresent::FillFailed:
+                return User::SyscallErrorBadAddress;
+            default:
+                return User::SyscallErrorInvalidArgument;
+            }
+        }
+        return 0;
+    }
+    auto* bounce = static_cast<uint32_t*>(Memory::Allocate(screen_width * PixelSize));
     if (bounce == nullptr)
     {
         return User::SyscallErrorNoMemory;
@@ -3400,8 +4373,13 @@ uint64_t ResolvePathSyscall(void* context, uint64_t path, uint64_t buffer, uint6
     {
         return User::SyscallErrorNoMemory;
     }
+    const CallerView caller = TakeCaller(process);
+    if (!caller.credentials)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
     const uint64_t length =
-        Files::ResolvePath(path_text->resolved, result->text, sizeof(result->text));
+        Files::ResolvePath(path_text->resolved, result->text, sizeof(result->text), caller.Get());
     if (User::IsSyscallError(length))
     {
         return length;
@@ -3436,6 +4414,7 @@ uint64_t ParentProcessIdSyscall(void* context)
 
 constexpr Syscall::Handlers ProcessSyscallHandlers = {
     .write_character = WriteCharacterSyscall,
+    .rights = RightsSyscall,
     .read_line = ReadLineSyscall,
     .spawn = SpawnSyscall,
     .wait = WaitSyscall,
@@ -3451,6 +4430,7 @@ constexpr Syscall::Handlers ProcessSyscallHandlers = {
     .seek = SeekSyscall,
     .remove = RemoveSyscall,
     .read_directory = ReadDirectorySyscall,
+    .read_directory_entries = ReadDirectoryEntriesSyscall,
     .make_directory = MakeDirectorySyscall,
     .remove_directory = RemoveDirectorySyscall,
     .change_directory = ChangeDirectorySyscall,
@@ -3507,6 +4487,23 @@ constexpr Syscall::Handlers ProcessSyscallHandlers = {
     .resource_limit = ResourceLimitSyscall,
     .device_control = DeviceControlSyscall,
     .eject = EjectSyscall,
+    .read_monotonic = ReadMonotonicSyscall,
+    .memory_map = MemoryMapSyscall,
+    .memory_unmap = MemoryUnmapSyscall,
+    .memory_object_create = MemoryObjectCreateSyscall,
+    .truncate = TruncateSyscall,
+    .socket_pair = SocketPairSyscall,
+    .send_message = SendMessageSyscall,
+    .receive_message = ReceiveMessageSyscall,
+    .credentials = CredentialsSyscall,
+    .restrict_rights = RestrictSyscall,
+    .set_user_ids = SetUserIdsSyscall,
+    .set_group_ids = SetGroupIdsSyscall,
+    .spawn_with = SpawnWithSyscall,
+    .change_mode = ChangeModeSyscall,
+    .change_owner = ChangeOwnerSyscall,
+    .set_file_mask = SetFileMaskSyscall,
+    .access = AccessSyscall,
 };
 
 // Children never outlive their parent: an exiting process stops and reaps any still running.
@@ -3520,6 +4517,7 @@ uint64_t RunProcess(void* context)
         ExitProcess(process, main_status);
     }
     WaitForThreads(process);
+    Memory::ReleaseMappings(process->program);
     uint64_t exit_status;
     {
         // A signal from another process may be ending this one at the same time.
@@ -3559,6 +4557,7 @@ uint64_t RunProcess(void* context)
         }
     }
     ReleaseSession(*process);
+    Console::EndSwitchHold(process);
     {
         Sync::SpinLockGuard guard(process_lock);
         ProcessRecord* parent = FindProcessLocked(process->parent);
@@ -3577,6 +4576,21 @@ uint64_t TicksToMilliseconds(uint64_t ticks)
 }
 
 // Processes are listed by ascending ID.
+bool ProcessFrom(uint64_t minimum_id, uint64_t* process_id)
+{
+    Sync::SpinLockGuard guard(process_lock);
+    bool found = false;
+    for (const ProcessRecord* process = process_list; process != nullptr; process = process->next)
+    {
+        if (process->id >= minimum_id && (!found || process->id < *process_id))
+        {
+            *process_id = process->id;
+            found = true;
+        }
+    }
+    return found;
+}
+
 bool ProcessAt(uint32_t index, uint64_t* process_id)
 {
     Sync::SpinLockGuard guard(process_lock);
@@ -3662,12 +4676,69 @@ bool DescribeProcess(uint64_t process_id, Procfs::ProcessStatus* status)
     {
         Sync::SpinLockGuard memory_guard(process->program.memory_lock);
         status->pages = process->program.mapped_page_count;
+        status->object_pages = process->program.object_pages;
     }
     status->page_limit = process->program.page_limit;
     status->open_files = Files::CountOpenLocked(&process->files);
     status->cpu_milliseconds = TicksToMilliseconds(run_ticks);
     status->last_cpu = last_cpu;
     status->start_milliseconds = TicksToMilliseconds(process->start_tick);
+    // Peek is valid under process_lock; nothing here keeps the pointer.
+    if (const Security::Credentials* credentials = process->credentials.Peek())
+    {
+        Procfs::SetCredentials(status, *credentials);
+    }
+    return true;
+}
+
+// The image, the heap, the regions and the stacks in use, from low to high addresses.
+bool DescribeMaps(uint64_t process_id, Procfs::MapEntry* entries, uint32_t capacity,
+                  uint32_t* count)
+{
+    Sync::SpinLockGuard guard(process_lock);
+    ProcessRecord* process = FindProcessLocked(process_id);
+    if (process == nullptr)
+    {
+        return false;
+    }
+    UserProgram& program = process->program;
+    Sync::SpinLockGuard memory_guard(program.memory_lock);
+    uint32_t used = 0;
+    const auto add = [&](uint64_t start, uint64_t end, Procfs::MapKind kind, bool writable,
+                         bool executable, uint64_t object_pages)
+    {
+        if (used < capacity && start < end)
+        {
+            entries[used++] = {start, end, object_pages, kind, writable, executable};
+        }
+    };
+    add(program.image_start, program.image_end, Procfs::MapKind::Image, program.image_writable,
+        program.image_executable, 0);
+    const uint64_t heap_end = (program.heap_break + Memory::PageSize - 1) & ~(Memory::PageSize - 1);
+    add(program.heap_start, heap_end, Procfs::MapKind::Heap, true, false, 0);
+    for (uint32_t index = 0; index < program.regions.Count(); ++index)
+    {
+        const Memory::MappedRegion& region = program.regions.At(index);
+        const bool object = region.kind == Memory::RegionKind::Object;
+        add(region.start, region.start + region.pages * Memory::PageSize,
+            object ? Procfs::MapKind::Object : Procfs::MapKind::Anonymous,
+            (static_cast<uint8_t>(region.protection) &
+             static_cast<uint8_t>(Memory::PageFlags::Write)) != 0,
+            (static_cast<uint8_t>(region.protection) &
+             static_cast<uint8_t>(Memory::PageFlags::Execute)) != 0,
+            object ? Memory::ObjectPages(region.object) : 0);
+    }
+    for (uint32_t slot = User::MaximumThreads; slot-- > 0;)
+    {
+        if ((program.stack_slots & (1U << slot)) != 0)
+        {
+            const uint64_t top =
+                ThreadStacks::Top(program.layout.stack_top, UserStackRegionPages, slot);
+            add(top - (UserStackRegionPages - 1) * Memory::PageSize, top, Procfs::MapKind::Stack,
+                true, false, 0);
+        }
+    }
+    *count = used;
     return true;
 }
 
@@ -3684,12 +4755,49 @@ void DescribeSystem(Procfs::SystemStatus* status)
         status->busy_milliseconds[cpu] =
             cpu < Cpu::MaximumCpus ? TicksToMilliseconds(Scheduler::BusyTickCount(cpu)) : 0;
     }
+    status->credential_objects = Security::LiveCount();
+}
+
+// Owners of memory objects are named by process ID, which next_process_id only raises, so a
+// process that was reaped is not found and a new one never takes its place. Memory::SizeObject
+// calls them with no lock of its own held; they take process_lock and then memory_lock, their usual
+// order.
+bool ChargeObjectPages(uint64_t owner, uint64_t pages)
+{
+    Sync::SpinLockGuard guard(process_lock);
+    ProcessRecord* process = FindProcessLocked(owner);
+    if (process == nullptr)
+    {
+        return false;
+    }
+    UserProgram& program = process->program;
+    Sync::SpinLockGuard memory_guard(program.memory_lock);
+    if (pages > program.page_limit || program.object_pages + pages > program.page_limit)
+    {
+        return false;
+    }
+    program.object_pages += static_cast<uint32_t>(pages);
+    return true;
+}
+
+void UnchargeObjectPages(uint64_t owner, uint64_t pages)
+{
+    Sync::SpinLockGuard guard(process_lock);
+    ProcessRecord* process = FindProcessLocked(owner);
+    if (process == nullptr)
+    {
+        return;
+    }
+    UserProgram& program = process->program;
+    Sync::SpinLockGuard memory_guard(program.memory_lock);
+    program.object_pages -= static_cast<uint32_t>(pages);
 }
 
 void DescribeMemory(Procfs::MemoryStatus* status)
 {
     Memory::PageAllocatorStats stats = {};
     Memory::GetPageAllocatorStats(&stats);
+    status->shared_bytes = Memory::SharedObjectPages() * Memory::PageSize;
     status->total_bytes = stats.total_frames * Memory::PageSize;
     status->free_bytes = stats.free_frames * Memory::PageSize;
     status->kernel_heap_bytes = Memory::HeapMappedBytes();
@@ -3701,7 +4809,7 @@ void DescribeMemory(Procfs::MemoryStatus* status)
 
 UserLayout DefaultUserLayout()
 {
-    return {DefaultImageBase, UserStackTop, ArgumentsAddress, 0};
+    return {DefaultImageBase, UserStackTop, ArgumentsAddress, 0, MapWindowBase};
 }
 
 UserLayout RandomUserLayout()
@@ -3714,16 +4822,18 @@ UserLayout RandomUserLayout()
         RandomStackWindowBase + (StackPages + Random::Next() % SlotCount) * Memory::PageSize;
     const uint64_t image_base =
         RandomImageWindowBase + (Random::Next() % RandomImageWindowPages) * Memory::PageSize;
-    return {image_base, stack_top, stack_top + Memory::PageSize,
-            Random::Next() % RandomHeapOffsetPages};
+    const uint64_t heap_offset = Random::Next() % RandomHeapOffsetPages;
+    const uint64_t map_base = MapWindowBase + (Random::Next() % MapRandomPages) * Memory::PageSize;
+    return {image_base, stack_top, stack_top + Memory::PageSize, heap_offset, map_base};
 }
 
 void Initialize(uint64_t offset)
 {
     Procfs::SetSource({ProcessAt, DescribeProcess, DescribeMemory, DescribeSystem,
                        VFS::DescribeMount, Usb::FormatDevices, KernelLog::Snapshot,
-                       Storage::FormatPartitions});
+                       Storage::FormatPartitions, DescribeMaps, ProcessFrom, VFS::DescribeVolume});
     Terminals::SetProcessHooks({InterruptGroup, CallerInterrupted, SignalGroup, HangUpSession});
+    Memory::SetObjectOwnerHooks({ChargeObjectPages, UnchargeObjectPages});
     hhdm_offset = offset;
     Sync::SpinLockGuard guard(process_lock);
     process_list = nullptr;
@@ -3739,6 +4849,7 @@ void InitializeUserProgram(UserProgram* program) NO_THREAD_SAFETY_ANALYSIS
 {
     program->address_space.root_physical_address = 0;
     program->mapped_page_count = 0;
+    program->object_pages = 0;
     program->page_limit = DefaultProcessPageLimit;
     program->stack_slots = 1;
     program->tls_template = 0;
@@ -3750,6 +4861,12 @@ void InitializeUserProgram(UserProgram* program) NO_THREAD_SAFETY_ANALYSIS
     program->argument_pointer = 0;
     program->heap_start = 0;
     program->heap_break = 0;
+    program->image_start = 0;
+    program->image_end = 0;
+    program->image_writable = false;
+    program->image_executable = false;
+    program->regions = {};
+    program->unflushed_unmaps = 0;
     program->layout = DefaultUserLayout();
     program->execution_context.address_space_root_physical_address = 0;
     program->execution_context.kernel_stack_pointer = 0;
@@ -3848,14 +4965,66 @@ struct SpawnBuffers
     char path[Path::MaximumLength];
 };
 
+// The child's credentials from the parent's snapshot, by the rule of the kind of spawn. Started
+// means `child` holds them. The kernel's own object is the child of a parent that is 0; a parent
+// that is gone gives no rights to pass on, so nothing starts.
+SpawnStatus DeriveChild(const Security::Snapshot& parent_credentials, ProcessId parent,
+                        SpawnOptions* options, Security::Snapshot* child)
+{
+    if (parent == 0)
+    {
+        *child = Security::Snapshot(Security::Acquire(&Security::Kernel));
+        return SpawnStatus::Started;
+    }
+    if (!parent_credentials)
+    {
+        return SpawnStatus::NoResources;
+    }
+    const Security::Derived derived = Security::DeriveForChild(
+        *parent_credentials, options != nullptr ? &options->request.choice : nullptr);
+    *child = Security::Snapshot(derived.credentials);
+    if (*child)
+    {
+        return SpawnStatus::Started;
+    }
+    if (options == nullptr)
+    {
+        return SpawnStatus::NoResources;
+    }
+    options->error = derived.error;
+    return SpawnStatus::Refused;
+}
+
+// What the program's set-ID bits make of `derived`, by Security::WithBits alone: the one object the
+// child is linked with, and whether everything a set-ID program must not inherit is reset (5.9).
+SpawnStatus ApplyBits(const Security::Snapshot& derived, const Security::ProgramNode& node,
+                      const SpawnOptions* options, Security::Snapshot* child, bool* reset)
+{
+    const bool chosen = options != nullptr && (options->request.choice.set_identity ||
+                                               options->request.choice.set_rights);
+    const Security::SetIdResult result = Security::WithBits(*derived, node, chosen);
+    *child = Security::Snapshot(result.derived.credentials);
+    *reset = result.reset;
+    return *child ? SpawnStatus::Started : SpawnStatus::NoResources;
+}
+
 } // namespace
 
 SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId parent,
-                  uint64_t flags, ProcessId* process_id)
+                  uint64_t flags, ProcessId* process_id, SpawnOptions* options)
 {
     if (command_line == nullptr || process_id == nullptr)
     {
         return SpawnStatus::InvalidArguments;
+    }
+    // Only a shortcut: it keeps a refused start off the disk. The test that counts is the one
+    // that publishes the record.
+    {
+        Sync::SpinLockGuard guard(process_lock);
+        if (shutting_down)
+        {
+            return SpawnStatus::ShuttingDown;
+        }
     }
     const Memory::HeapObject<SpawnBuffers> buffers;
     if (!buffers)
@@ -3876,11 +5045,18 @@ SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId p
     }
     // The first argument, without the quotes that may group a path with spaces.
     const char* program = arguments.argument_storage;
+    // Destroyed after every lock of this function is released, on each way out (I19).
+    Security::Snapshot parent_credentials;
+    Security::Snapshot child_credentials;
     {
         char (&parent_directory)[User::MaximumPathLength] = buffers->working_directory;
         parent_directory[0] = '/';
         Sync::SpinLockGuard guard(process_lock);
         const ProcessRecord* parent_record = FindProcessLocked(parent);
+        if (parent_record != nullptr)
+        {
+            parent_credentials = parent_record->credentials.Take();
+        }
         for (size_t index = 0; parent_record != nullptr && index < sizeof(parent_directory);
              ++index)
         {
@@ -3891,12 +5067,34 @@ SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId p
             }
         }
     }
+    // Before the disk is touched, so a refused identity or right reveals nothing about the file.
+    // The requested working directory is searched as the child, with what Derive gave it, so no
+    // process is made for a place the child could not go itself.
+    {
+        const SpawnStatus derived =
+            DeriveChild(parent_credentials, parent, options, &child_credentials);
+        if (derived != SpawnStatus::Started)
+        {
+            return derived;
+        }
+        if (options != nullptr && options->request.set_directory)
+        {
+            const uint64_t searched =
+                Files::CheckDirectory(options->directory, {child_credentials.Get(), 0});
+            if (searched != 0)
+            {
+                options->error = searched;
+                return SpawnStatus::Refused;
+            }
+        }
+    }
     if (!BuildProgramPath(program, buffers->working_directory, buffers->path))
     {
         return SpawnStatus::NameTooLong;
     }
     Files::ProgramFile file;
-    switch (file.Open(buffers->path))
+    const Files::Caller program_caller = {child_credentials.Get(), 0};
+    switch (file.Open(buffers->path, program_caller))
     {
     case 0:
         break;
@@ -3913,92 +5111,213 @@ SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId p
         return SpawnStatus::InvalidExecutable;
     case User::SyscallErrorBusy:
         return SpawnStatus::Busy;
+    case User::SyscallErrorAccessDenied:
+        return SpawnStatus::AccessDenied;
     default:
         return SpawnStatus::NoResources;
     }
     const ELF::Source source = {&file, ReadProgramFile};
     ELF::Image image;
-    if (!ELF::Parse(source, file.Size(), UserMachine, &image) || ImageOverlapsStacks(image, layout))
+    if (!ELF::Parse(source, file.Size(), UserMachine, &image) ||
+        ImageOverlapsReserved(image, layout))
     {
         return SpawnStatus::InvalidExecutable;
     }
 
+    // The credentials the open and the directory search were judged by stay `child_credentials`
+    // (K6); `opened_as` keeps them for the retry below.
+    Security::Snapshot opened_as(Security::Acquire(child_credentials.Get()));
+    Security::Snapshot linked_credentials;
+    bool reset = false;
+    if (ApplyBits(child_credentials, file.Program(), options, &linked_credentials, &reset) !=
+        SpawnStatus::Started)
+    {
+        return SpawnStatus::NoResources;
+    }
+
     // Checked outside the process lock, since it reads the disk.
-    const bool home_exists = parent == 0 && Files::CheckDirectory(HomeDirectory) == 0;
+    const bool home_exists =
+        parent == 0 && Files::CheckDirectory(HomeDirectory, Files::KernelCaller) == 0;
     auto* process = static_cast<ProcessRecord*>(Memory::AllocateZeroed(1, sizeof(ProcessRecord)));
     if (process == nullptr)
     {
         return SpawnStatus::NoResources;
     }
     ProcessId id = 0;
+    uint32_t set_id_flags = 0;
     const ProcessRecord* inherited_from = nullptr;
+    for (;;)
     {
-        Sync::SpinLockGuard guard(process_lock);
-        ProcessRecord* parent_record = nullptr;
-        for (ProcessRecord* candidate = process_list; candidate != nullptr;
-             candidate = candidate->next)
+        bool changed = false;
         {
-            if (candidate->id == parent)
-            {
-                parent_record = candidate;
-            }
-        }
-        const char* working_directory = home_exists ? HomeDirectory : "/";
-        const ProcessId requested_group =
-            (flags & User::SpawnSetGroup) != 0 ? flags >> User::SpawnGroupShift : 0;
-        if (requested_group != 0 &&
-            (parent_record == nullptr || !GroupJoinableLocked(*parent_record, requested_group)))
-        {
-            Memory::Deallocate(process);
-            return SpawnStatus::InvalidArguments;
-        }
-        if (parent_record != nullptr)
-        {
-            if (parent_record->live_children == MaximumChildrenPerProcess)
+            Sync::SpinLockGuard guard(process_lock);
+            if (shutting_down)
             {
                 Memory::Deallocate(process);
-                return SpawnStatus::NoResources;
+                return SpawnStatus::ShuttingDown;
             }
-            ++parent_record->live_children;
-            working_directory = parent_record->working_directory;
-        }
-        for (size_t index = 0; index < sizeof(process->working_directory); ++index)
-        {
-            process->working_directory[index] = working_directory[index];
-            if (working_directory[index] == '\0')
+            ProcessRecord* parent_record = nullptr;
+            for (ProcessRecord* candidate = process_list; candidate != nullptr;
+                 candidate = candidate->next)
             {
-                break;
+                if (candidate->id == parent)
+                {
+                    parent_record = candidate;
+                }
+            }
+            // Another thread of the parent may have changed its credentials since the child's were
+            // derived, and a change that came before the link must reach the child (I1): nothing is
+            // linked from an object the parent no longer holds. The snapshot's reference keeps its
+            // address from being reused, so the comparison cannot be fooled.
+            changed =
+                parent_record != nullptr && !parent_record->credentials.Holds(parent_credentials);
+            if (!changed)
+            {
+                const char* working_directory = home_exists ? HomeDirectory : "/";
+                const ProcessId requested_group =
+                    (flags & User::SpawnSetGroup) != 0 ? flags >> User::SpawnGroupShift : 0;
+                if (requested_group != 0 && (parent_record == nullptr ||
+                                             !GroupJoinableLocked(*parent_record, requested_group)))
+                {
+                    Memory::Deallocate(process);
+                    return SpawnStatus::InvalidArguments;
+                }
+                if (parent_record != nullptr)
+                {
+                    if (parent_record->live_children >=
+                        Security::EffectiveChildLimit(parent_record->child_limit,
+                                                      *parent_credentials))
+                    {
+                        Memory::Deallocate(process);
+                        return SpawnStatus::TooManyChildren;
+                    }
+                    ++parent_record->live_children;
+                    working_directory = parent_record->working_directory;
+                }
+                for (size_t index = 0; index < sizeof(process->working_directory); ++index)
+                {
+                    process->working_directory[index] = working_directory[index];
+                    if (working_directory[index] == '\0')
+                    {
+                        break;
+                    }
+                }
+                process->child_limit = static_cast<uint32_t>(User::DefaultChildLimit);
+                id = next_process_id++;
+                process->id = id;
+                process->next_thread_id = 2;
+                process->parent = parent;
+                process->start_tick = Time::TickCount();
+                // The kernel starts init in a session of its own, without a controlling terminal.
+                if ((flags & User::SpawnSessionLeader) != 0 || parent_record == nullptr)
+                {
+                    process->session = id;
+                    process->group = id;
+                }
+                else
+                {
+                    process->session = parent_record->session;
+                    process->terminal = parent_record->terminal;
+                    process->group = requested_group != 0                 ? requested_group
+                                     : (flags & User::SpawnSetGroup) != 0 ? id
+                                                                          : parent_record->group;
+                }
+                process->file_mask =
+                    parent_record != nullptr ? parent_record->file_mask : DefaultFileMask;
+                if (options != nullptr && options->request.set_file_mask)
+                {
+                    process->file_mask = options->request.file_mask;
+                }
+                if (reset)
+                {
+                    process->file_mask = DefaultFileMask;
+                }
+                set_id_flags = linked_credentials->flags;
+                LinkLocked(process, linked_credentials);
+                inherited_from = parent_record;
             }
         }
-        id = next_process_id++;
-        process->id = id;
-        process->next_thread_id = 2;
-        process->parent = parent;
-        process->start_tick = Time::TickCount();
-        // The kernel starts init in a session of its own, without a controlling terminal.
-        if ((flags & User::SpawnSessionLeader) != 0 || parent_record == nullptr)
+        if (!changed)
         {
-            process->session = id;
-            process->group = id;
+            break;
         }
-        else
+        // Outside every lock: the objects it replaces may be freed here (I19).
         {
-            process->session = parent_record->session;
-            process->terminal = parent_record->terminal;
-            process->group = requested_group != 0                 ? requested_group
-                             : (flags & User::SpawnSetGroup) != 0 ? id
-                                                                  : parent_record->group;
+            Security::Snapshot current;
+            {
+                Sync::SpinLockGuard guard(process_lock);
+                const ProcessRecord* parent_record = FindProcessLocked(parent);
+                if (parent_record != nullptr)
+                {
+                    current = parent_record->credentials.Take();
+                }
+            }
+            parent_credentials = std::move(current);
         }
-        process->next = process_list;
-        process_list = process;
-        inherited_from = parent_record;
+        child_credentials = Security::Snapshot();
+        linked_credentials = Security::Snapshot();
+        const SpawnStatus derived =
+            DeriveChild(parent_credentials, parent, options, &child_credentials);
+        if (derived != SpawnStatus::Started)
+        {
+            Memory::Deallocate(process);
+            return derived;
+        }
+        // The execute and search checks were made as other ids: nothing starts from them.
+        if (!Security::SameIds(*opened_as, *child_credentials))
+        {
+            Memory::Deallocate(process);
+            return SpawnStatus::TooManyChildren;
+        }
+        if (ApplyBits(child_credentials, file.Program(), options, &linked_credentials, &reset) !=
+            SpawnStatus::Started)
+        {
+            Memory::Deallocate(process);
+            return SpawnStatus::NoResources;
+        }
+    }
+    // The environment of the caller is kept until the loop ends, so a retry cannot leave a stale
+    // one in either direction (K3).
+    if (reset && !CopyEnvironment(SetIdEnvironment, sizeof(SetIdEnvironment), &arguments))
+    {
+        RemoveProcess(process);
+        return SpawnStatus::NoResources;
+    }
+    // The child is linked with its parent's directory, which an unmount already counts, and takes
+    // the asked one under the same lock chdir uses.
+    if (options != nullptr && options->request.set_directory)
+    {
+        const uint64_t changed = Files::ChangeDirectory(
+            options->directory, process->working_directory, {child_credentials.Get(), 0});
+        if (changed != 0)
+        {
+            options->error = changed;
+            RemoveProcess(process);
+            return SpawnStatus::Refused;
+        }
     }
     // The parent is the caller, which cannot change its descriptors while it waits here.
-    const bool descriptors_ready = inherited_from != nullptr
-                                       ? Files::Inherit(&process->files, &inherited_from->files)
-                                       : Files::OpenConsole(&process->files, ConsoleTerminal());
+    const uint32_t descriptor_bound = options != nullptr && options->request.limit_descriptors
+                                          ? options->request.descriptors
+                                          : Files::InheritAll;
+    bool descriptors_ready = false;
+    if (inherited_from == nullptr)
+    {
+        descriptors_ready = Files::OpenConsole(&process->files, ConsoleTerminal());
+    }
+    else if (reset)
+    {
+        descriptors_ready =
+            Files::InheritSetId(&process->files, &inherited_from->files, descriptor_bound) == 0;
+    }
+    else
+    {
+        descriptors_ready =
+            Files::Inherit(&process->files, &inherited_from->files, descriptor_bound);
+    }
     if (!descriptors_ready)
     {
+        Files::CloseAll(&process->files);
         RemoveProcess(process);
         return SpawnStatus::NoResources;
     }
@@ -4009,14 +5328,22 @@ SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId p
 
     SetProcessName(process, program);
     arguments.process_id = id;
+    arguments.flags = ProgramFlags(set_id_flags);
     InitializeUserProgram(&process->program);
     process->program.layout = layout;
     process->program.execution_context.syscall_handlers = &ProcessSyscallHandlers;
     process->program.execution_context.syscall_context = process;
     if (inherited_from != nullptr)
     {
-        Signals::Inherit(&process->program.execution_context.signals,
-                         inherited_from->program.execution_context.signals);
+        if (reset)
+        {
+            Signals::Reset(&process->program.execution_context.signals);
+        }
+        else
+        {
+            Signals::Inherit(&process->program.execution_context.signals,
+                             inherited_from->program.execution_context.signals);
+        }
     }
     const bool loaded = LoadUserProgram(image, source, arguments, &process->program);
     // Spawned programs are time-sliced: user mode runs with interrupts unmasked, and each timer
@@ -4125,23 +5452,27 @@ bool HoldWhileStopped(UserExecutionContext* context)
 
 bool StopOtherProcesses(ProcessId caller)
 {
-    const auto others_running = [caller](bool request_kill)
+    // A record with no task yet is a Spawn in progress: it will have one, so it counts as running
+    // until it does and a later pass kills it.
+    const auto others_running = [caller](bool begin)
     {
         Sync::SpinLockGuard guard(process_lock);
+        if (begin)
+        {
+            shutting_down = true;
+        }
         const ProcessRecord* caller_record = FindProcessLocked(caller);
         bool running = false;
         for (ProcessRecord* candidate = process_list; candidate != nullptr;
              candidate = candidate->next)
         {
-            if (candidate->task == 0 || DescendsFromLocked(caller_record, candidate->id) ||
-                Scheduler::GetState(candidate->task) == Scheduler::TaskState::Complete)
+            if (DescendsFromLocked(caller_record, candidate->id) ||
+                (candidate->task != 0 &&
+                 Scheduler::GetState(candidate->task) == Scheduler::TaskState::Complete))
             {
                 continue;
             }
-            if (request_kill)
-            {
-                RequestKillLocked(candidate);
-            }
+            RequestKillLocked(candidate);
             running = true;
         }
         return running;
@@ -4150,11 +5481,11 @@ bool StopOtherProcesses(ProcessId caller)
     const uint64_t deadline = Time::TickCount() + 2 * static_cast<uint64_t>(Time::TicksPerSecond());
     while (Time::TickCount() < deadline)
     {
+        Scheduler::SleepUntil(Time::TickCount() + 1);
         if (!others_running(false))
         {
             return true;
         }
-        Scheduler::SleepUntil(Time::TickCount() + 1);
     }
     return !others_running(false);
 }

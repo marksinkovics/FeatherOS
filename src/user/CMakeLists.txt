@@ -6,13 +6,16 @@ set(CMAKE_EXE_LINKER_FLAGS "")
 # build/<arch>/programs, and every program there goes into the initramfs.
 set(FEATHEROS_PROGRAMS
     init:init shell:shell calc:calc echo:echo upper:upper date:date fanout:fanout
-    memtest:memtest sleep:sleep hardening:hardening aslr:aslr uptime:uptime primes:primes
+    memtest:memtest shmtest:shmtest unixtest:unixtest sleep:sleep hardening:hardening aslr:aslr uptime:uptime primes:primes
     filetest:filetest ls:ls cat:cat write:write rm:rm mkdir:mkdir rmdir:rmdir env:env
     fptest:fptest libctest:libctest kill:kill ps:ps top:top keys:keys clear:clear vi:vi threads:threads cp:cp mv:mv touch:touch head:head tail:tail wc:wc
     grep:grep sort:sort ping:ping dhcp:dhcp net:net host:host nc:nc fetch:fetch httpd:httpd
     ntp:ntp echod:echod script:script stty:stty cppbench:cppbench cxxtest:cxxtest mount:mount
-    umount:umount ln:ln readlink:readlink sync:sync fbtest:fbtest fbdemo:fbdemo fontview:fontview
-    lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject
+    umount:umount ln:ln readlink:readlink df:df sync:sync fbtest:fbtest fbdemo:fbdemo fbbench:fbbench fontview:fontview
+    uicard:uicard hwreport:hwreport lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
+    compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements
+    chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest settest:settest sudo:sudo su:su
+    trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app settings:settings_app files:files_app terminal:terminal_app
 )
 # Programs that define _start themselves instead of linking the C library's, which calls main.
 # The kernel's own tests run test_program and read the raw arguments block; hardening runs
@@ -62,15 +65,164 @@ set(USER_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/linker_${ARCH}.ld)
 
 # Helpers the programs share; each program links only the parts it uses.
 add_library(featheros_user_support STATIC
+    account_names.cpp
+    apps/files/format.cpp
+    apps/files/host_files.cpp
+    apps/files/model.cpp
+    apps/files/open_with.cpp
+    apps/files/operations.cpp
+    apps/files/places.cpp
+    apps/files/view.cpp
+    apps/calc/keypad.cpp
+    apps/calc/view.cpp
+    apps/notes/model.cpp
+    apps/notes/view.cpp
+    apps/settings/facts.cpp
+    apps/settings/model.cpp
+    apps/settings/view.cpp
+    auth/account_files.cpp
+    auth/attempts.cpp
+    auth/backoff.cpp
+    auth/elevate.cpp
+    auth/first_accounts.cpp
+    auth/held_file.cpp
+    auth/job.cpp
+    auth/login.cpp
+    auth/migration.cpp
+    auth/migration_files.cpp
+    auth/new_user.cpp
+    auth/run_as.cpp
+    auth/sha256.cpp
+    auth/shadow.cpp
+    auth/shadow_file.cpp
+    auth/terminal_prompt.cpp
+    auth/ticket.cpp
+    auth/verifier.cpp
+    boot_picture/frame_file.cpp
+    boot_picture/layout.cpp
+    boot_picture/painter.cpp
+    apps/terminal/app.cpp
+    apps/terminal/emulator.cpp
+    apps/terminal/grid_view.cpp
+    apps/terminal/palette.cpp
+    apps/terminal/session.cpp
     calculator.cpp
     command_line.cpp
+    desktop/client/connection.cpp
+    desktop/client/layer.cpp
+    desktop/client/popup.cpp
+    desktop/client/shell.cpp
+    desktop/client/socket_peer.cpp
+    desktop/client/test_pattern.cpp
+    desktop/client/window.cpp
+    desktop/compositor/clipboard.cpp
+    desktop/compositor/settings_relay.cpp
+    desktop/compositor/clock.cpp
+    desktop/compositor/cursor.cpp
+    desktop/compositor/curtain.cpp
+    desktop/compositor/decoration.cpp
+    desktop/compositor/desk.cpp
+    desktop/compositor/effects.cpp
+    desktop/compositor/frame_menu.cpp
+    desktop/compositor/frame_stats.cpp
+    desktop/compositor/log_budget.cpp
+    desktop/compositor/output.cpp
+    desktop/compositor/overview_view.cpp
+    desktop/compositor/scene_file.cpp
+    desktop/compositor/seat.cpp
+    desktop/compositor/server.cpp
+    desktop/compositor/shell_link.cpp
+    desktop/compositor/stage.cpp
+    desktop/compositor/switcher_view.cpp
+    desktop/compositor/thumbnails.cpp
+    desktop/compositor/transport.cpp
+    desktop/compositor/veil.cpp
+    desktop/greeter/app.cpp
+    desktop/greeter/model.cpp
+    desktop/greeter/shake.cpp
+    desktop/greeter/view.cpp
+    desktop/placement.cpp
+    desktop/scene/scene.cpp
+    desktop/session/accounts.cpp
+    desktop/session/console_keeper.cpp
+    desktop/session/control.cpp
+    desktop/session/control_reader.cpp
+    desktop/session/directory_source.cpp
+    desktop/session/frame.cpp
+    desktop/session/gate.cpp
+    desktop/session/greeter_link.cpp
+    desktop/session/greeter_wire.cpp
+    desktop/session/launch_plan.cpp
+    desktop/session/password_feed.cpp
+    desktop/session/registry.cpp
+    desktop/session/removable.cpp
+    desktop/session/lock.cpp
+    desktop/session/session_config.cpp
+    desktop/session/roles.cpp
+    desktop/session/session_client.cpp
+    desktop/session/session_server.cpp
+    desktop/session/session_sockets.cpp
+    desktop/session/session_state.cpp
+    desktop/session/session_wire.cpp
+    desktop/session/supervisor.cpp
+    desktop/settings/panes.cpp
+    desktop/shell/bar_controller.cpp
+    desktop/shell/bar_menus.cpp
+    desktop/shell/bar_model.cpp
+    desktop/shell/bar_tracking.cpp
+    desktop/shell/dialogs.cpp
+    desktop/shell/bar_view.cpp
+    desktop/shell/commands.cpp
+    desktop/shell/disk_watch.cpp
+    desktop/shell/dock_model.cpp
+    desktop/shell/dock_view.cpp
+    desktop/shell/feather_model.cpp
+    desktop/shell/notices.cpp
+    desktop/shell/popover.cpp
+    desktop/shell/quill_state.cpp
+    desktop/shell/quill_view.cpp
+    desktop/shell/results.cpp
+    desktop/shell/score.cpp
+    desktop/shell/settings.cpp
+    desktop/shell/shell_app.cpp
+    desktop/shell/status.cpp
+    desktop/shell/toast_layer.cpp
+    desktop/shell/trash_state.cpp
+    desktop/trash/system_files.cpp
+    desktop/trash/trash.cpp
+    desktop/wire/access_messages.cpp
+    desktop/wire/clipboard_messages.cpp
+    desktop/wire/decoder.cpp
+    desktop/wire/descriptor_slot.cpp
+    desktop/wire/encoder.cpp
+    desktop/wire/glyphs.cpp
+    desktop/wire/messages.cpp
+    desktop/wire/shell_messages.cpp
+    desktop/wm/animation.cpp
+    desktop/wm/geometry.cpp
+    desktop/wm/manager.cpp
+    desktop/wm/menu.cpp
+    desktop/wm/overview.cpp
+    desktop/wm/resize.cpp
+    desktop/wm/shortcuts.cpp
+    desktop/wm/switcher.cpp
     dhcp_lease.cpp
     dhcp_message.cpp
     file_copy.cpp
+    file_mode.cpp
+    hardware_report.cpp
+    graphics/canvas.cpp
+    graphics/corner_mask.cpp
     graphics/dirty_region.cpp
     graphics/display.cpp
     graphics/font.cpp
     graphics/font_console.cpp
+    graphics/mask.cpp
+    graphics/nine_slice.cpp
+    graphics/outline_cache.cpp
+    graphics/outline_renderer.cpp
+    graphics/outlines.cpp
+    graphics/region.cpp
     graphics/surface.cpp
     graphics/tile_sheet.cpp
     http_message.cpp
@@ -79,12 +231,78 @@ add_library(featheros_user_support STATIC
     line_editor.cpp
     ntp_message.cpp
     prime_count.cpp
+    proc_values.cpp
     process_table.cpp
     raw_terminal.cpp
+    security_names.cpp
     tcp_client.cpp
+    wintest_hostile.cpp
+    wintest_layer.cpp
+    wintest_session.cpp
+    wintest_shell.cpp
+    text/face.cpp
+    text/flow.cpp
     text/font_data.cpp
+    text/foreign.cpp
+    text/layout.cpp
+    text/lines.cpp
+    text/segment.cpp
+    text/shape.cpp
     text/utf8.cpp
+    vt/keys.cpp
+    vt/paste.cpp
+    vt/screen.cpp
+    vt/scrollback.cpp
+    vt/selection.cpp
     text_tools.cpp
+    ui/animation.cpp
+    ui/application.cpp
+    ui/art.cpp
+    ui/card.cpp
+    ui/clipboard.cpp
+    ui/connection_hub.cpp
+    ui/controls/button.cpp
+    ui/controls/icon_grid.cpp
+    ui/controls/label.cpp
+    ui/controls/list_view.cpp
+    ui/controls/progress.cpp
+    ui/controls/scroll_view.cpp
+    ui/controls/segmented.cpp
+    ui/controls/simple.cpp
+    ui/controls/slider.cpp
+    ui/controls/table_view.cpp
+    ui/controls/tab_view.cpp
+    ui/controls/tabs.cpp
+    ui/controls/text_area.cpp
+    ui/controls/text_field.cpp
+    ui/controls/toggle.cpp
+    ui/dialog.cpp
+    ui/directory_lister.cpp
+    ui/document.cpp
+    ui/document_path.cpp
+    ui/fade.cpp
+    ui/file_dialog.cpp
+    ui/fonts.cpp
+    ui/gallery.cpp
+    ui/host.cpp
+    ui/keymap.cpp
+    ui/layer_host.cpp
+    ui/layout.cpp
+    ui/menu.cpp
+    ui/menu_bar_model.cpp
+    ui/offscreen_host.cpp
+    ui/popup_surface.cpp
+    ui/root.cpp
+    ui/semantic.cpp
+    ui/text_buffer.cpp
+    ui/text_cache.cpp
+    ui/timer.cpp
+    ui/toast.cpp
+    ui/tokens.cpp
+    ui/tooltip.cpp
+    ui/widget.cpp
+    ui/window.cpp
+    ui/window_host.cpp
     vi_editor.cpp
     window_size.cpp
     ${SRCROOT}/kernel/framebuffer/console_font.c
@@ -96,10 +314,40 @@ target_compile_options(featheros_user_support PRIVATE
 target_include_directories(featheros_user_support PRIVATE ${SRCROOT})
 target_link_libraries(featheros_user_support PRIVATE featheros_c)
 
+# The desktop's painting is per pixel: at -O0 a drag frame with decorations takes four to five
+# times its Release time (design M39 section 8, M39 D1 rule), most of it the shadows' blends. These
+# sources compile at -O2 in Debug too; -g and the toolchain's ISA flags stay.
+if (CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(FEATHEROS_DESKTOP_PAINTING_SOURCES
+        desktop/scene/scene.cpp
+        desktop/compositor/decoration.cpp
+        desktop/compositor/effects.cpp
+        desktop/compositor/frame_menu.cpp
+        desktop/compositor/overview_view.cpp
+        desktop/compositor/scene_file.cpp
+        desktop/compositor/stage.cpp
+        desktop/compositor/switcher_view.cpp
+        desktop/compositor/thumbnails.cpp
+        desktop/compositor/veil.cpp
+        boot_picture/painter.cpp
+        graphics/canvas.cpp
+        graphics/corner_mask.cpp
+        graphics/dirty_region.cpp
+        graphics/mask.cpp
+        graphics/nine_slice.cpp
+        graphics/outline_cache.cpp
+        graphics/outline_renderer.cpp
+        graphics/region.cpp
+        graphics/surface.cpp)
+    set_source_files_properties(${FEATHEROS_DESKTOP_PAINTING_SOURCES}
+        PROPERTIES COMPILE_OPTIONS "-O2")
+endif ()
+
 function(featheros_link_program name source)
     set(target user_${name})
     add_executable(${target} ${source})
     target_compile_options(${target} PRIVATE ${FEATHEROS_USER_FLAGS})
+    target_include_directories(${target} PRIVATE ${SRCROOT})
     target_link_options(${target} PRIVATE ${FEATHEROS_USER_FLAGS}
         -Wl,-pie -Wl,--no-dynamic-linker -Wl,-z,text -Wl,-T,${USER_LINKER_SCRIPT}
         -Wl,-e,_start -Wl,--build-id=none -Wl,-z,max-page-size=0x1000)

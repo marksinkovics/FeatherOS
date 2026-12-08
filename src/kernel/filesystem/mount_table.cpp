@@ -122,7 +122,7 @@ bool MountTable::IsValidPoint(const char* point)
     return true;
 }
 
-bool MountTable::Add(const char* point, Filesystem::Driver* driver)
+bool MountTable::Add(const char* point, Filesystem::Driver* driver, const MountFlags& flags)
 {
     if (driver == nullptr || !IsValidPoint(point) || count == Capacity || Find(point) != nullptr ||
         Holds(driver))
@@ -140,6 +140,7 @@ bool MountTable::Add(const char* point, Filesystem::Driver* driver)
     entry.device = next_device++;
     entry.users = 0;
     entry.unmounting = false;
+    entry.flags = flags;
     return true;
 }
 
@@ -270,6 +271,26 @@ void MountTable::CancelUnmount(const char* point)
     }
 }
 
+void MountTable::AcquireEntry(Entry& mount, const char* name, Filesystem::DirectoryEntry* entry,
+                              Filesystem::Driver** driver)
+{
+    uint32_t length = 0;
+    for (; name[length] != '\0'; ++length)
+    {
+        entry->name[length] = name[length];
+    }
+    entry->name[length] = '\0';
+    entry->type = User::ModeDirectory;
+    entry->node = 0;
+    entry->size = 0;
+    *driver = nullptr;
+    if (!mount.unmounting)
+    {
+        ++mount.users;
+        *driver = mount.driver;
+    }
+}
+
 bool MountTable::AcquireChild(const char* directory, uint32_t index,
                               Filesystem::DirectoryEntry* entry, Filesystem::Driver** driver)
 {
@@ -282,26 +303,35 @@ bool MountTable::AcquireChild(const char* directory, uint32_t index,
     for (uint32_t position = 0; position < count; ++position)
     {
         const char* name = ChildName(entries[position].point, directory, directory_length);
-        if (name == nullptr || seen++ != index)
+        if (name != nullptr && seen++ == index)
         {
-            continue;
+            AcquireEntry(entries[position], name, entry, driver);
+            return true;
         }
-        uint32_t length = 0;
-        for (; name[length] != '\0'; ++length)
+    }
+    return false;
+}
+
+bool MountTable::AcquireChildFrom(const char* directory, uint64_t minimum_device,
+                                  Filesystem::DirectoryEntry* entry, Filesystem::Driver** driver,
+                                  uint64_t* device)
+{
+    if (directory == nullptr || entry == nullptr || driver == nullptr || device == nullptr ||
+        directory[0] != '/')
+    {
+        return false;
+    }
+    const uint32_t directory_length = DirectoryLength(directory);
+    // Entries stay in the order they were added, so their devices ascend.
+    for (uint32_t position = 0; position < count; ++position)
+    {
+        const char* name = ChildName(entries[position].point, directory, directory_length);
+        if (name != nullptr && entries[position].device >= minimum_device)
         {
-            entry->name[length] = name[length];
+            *device = entries[position].device;
+            AcquireEntry(entries[position], name, entry, driver);
+            return true;
         }
-        entry->name[length] = '\0';
-        entry->type = User::ModeDirectory;
-        entry->node = 0;
-        entry->size = 0;
-        *driver = nullptr;
-        if (!entries[position].unmounting)
-        {
-            ++entries[position].users;
-            *driver = entries[position].driver;
-        }
-        return true;
     }
     return false;
 }
@@ -368,6 +398,59 @@ uint64_t MountTable::DeviceOf(const Filesystem::Driver* driver) const
         }
     }
     return 0;
+}
+
+bool MountTable::SetNoExecute(const char* point, bool no_execute)
+{
+    const int32_t found = IndexOf(point);
+    if (found < 0)
+    {
+        return false;
+    }
+    entries[found].flags.no_execute = no_execute;
+    return true;
+}
+
+bool MountTable::SetSetuid(const char* point, bool setuid)
+{
+    const int32_t found = IndexOf(point);
+    if (found < 0)
+    {
+        return false;
+    }
+    entries[found].flags.setuid = setuid;
+    return true;
+}
+
+bool MountTable::NoExecute(const char* path) const
+{
+    const char* inner = nullptr;
+    const int32_t found = ResolveIndex(path, &inner);
+    return found >= 0 && entries[found].flags.no_execute;
+}
+
+bool MountTable::Setuid(const char* path) const
+{
+    const char* inner = nullptr;
+    const int32_t found = ResolveIndex(path, &inner);
+    return found >= 0 && entries[found].flags.setuid;
+}
+
+bool MountTable::SetuidOf(const Filesystem::Driver* driver) const
+{
+    for (uint32_t index = 0; index < count; ++index)
+    {
+        if (entries[index].driver == driver)
+        {
+            return entries[index].flags.setuid;
+        }
+    }
+    return false;
+}
+
+MountFlags MountTable::FlagsAt(uint32_t index) const
+{
+    return index < count ? entries[index].flags : MountFlags{};
 }
 
 int32_t MountTable::IndexOf(const char* point) const
