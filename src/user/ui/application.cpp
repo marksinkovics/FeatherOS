@@ -461,6 +461,11 @@ bool Application::Disconnected() const
     return m_disconnected;
 }
 
+bool Application::Ended() const
+{
+    return m_quit || m_disconnected || (m_quits_with_last_window && m_entries.empty());
+}
+
 void Application::Quit()
 {
     m_quit = true;

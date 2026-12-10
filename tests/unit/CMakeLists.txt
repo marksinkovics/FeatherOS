@@ -317,6 +317,7 @@ add_executable(featheros_unit_tests
     user/ui/text_field_tests.cpp
     user/ui/window_host_tests.cpp
     scene/bridge.cpp
+    scene/calculator_scene_tests.cpp
     scene/diff.cpp
     scene/access_reader_tests.cpp
     scene/elements_twin_tests.cpp
@@ -327,6 +328,8 @@ add_executable(featheros_unit_tests
     scene/picture_tests.cpp
     scene/scene.cpp
     scene/scene_tests.cpp
+    scene/shell_fixture.cpp
+    scene/shell_tests.cpp
     uitest/commands_tests.cpp
     uitest/finder_tests.cpp
     uitest/guest_backend_tests.cpp
@@ -503,6 +506,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/apps/files/operations.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/places.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/view.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/calc/app.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/calc/keypad.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/calc/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/notes/model.cpp"
@@ -817,6 +821,7 @@ target_compile_features(featheros_unit_tests PRIVATE cxx_std_23)
 target_compile_definitions(featheros_unit_tests PRIVATE FEATHEROS_HOST_TEST FEATHEROS_TEST_BUILD=1
     FEATHEROS_STD_NAMESPACE=featheros_std
     FEATHEROS_FONT_DIRECTORY="${FEATHEROS_ROOT}/initramfs/fonts"
+    FEATHEROS_APPS_DIRECTORY="${FEATHEROS_ROOT}/initramfs/apps"
     FEATHEROS_SYSCALL_ABI_HEADER="${FEATHEROS_ROOT}/src/user/syscall_abi.h"
     FEATHEROS_FILES_SOURCE="${FEATHEROS_ROOT}/src/kernel/files.cpp"
     FEATHEROS_PROCESS_SOURCE="${FEATHEROS_ROOT}/src/kernel/process.cpp"

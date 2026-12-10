@@ -4,6 +4,7 @@
 #include "user/desktop/client/connection.h"
 #include "user/desktop/client/shell.h"
 #include "user/desktop/session/registry.h"
+#include "user/desktop/session/session_client.h"
 #include "user/desktop/shell/bar_controller.h"
 #include "user/desktop/shell/bar_model.h"
 #include "user/desktop/shell/bar_view.h"
@@ -31,6 +32,21 @@
 namespace FeatherOS::Desktop::Shell
 {
 
+// What the shell asks of `desktop`, for a test to answer in its place.
+class DesktopRequests
+{
+public:
+    virtual ~DesktopRequests() = default;
+    virtual Session::AskError Launch(const char* app_id, const Session::LaunchWith& with,
+                                     Session::Answer* answer) = 0;
+    virtual Session::AskError EndSession(uint32_t kind, Session::Answer* answer) = 0;
+
+protected:
+    DesktopRequests() = default;
+    DesktopRequests(const DesktopRequests&) = default;
+    DesktopRequests& operator=(const DesktopRequests&) = default;
+};
+
 struct ShellOptions
 {
     // One line per state change on standard output (M42 plan, A1f).
@@ -56,6 +72,10 @@ struct ShellOptions
     // A test hook: Super+F9 stops the shell (a hang), Super+F10 kills the compositor, Super+F11
     // kills the shell.
     bool test_keys = false;
+    // For host tests: with no `desktop` requests go to the session's socket, and an empty
+    // `disk_stats` reads no disk statistics.
+    DesktopRequests* desktop = nullptr;
+    std::string disk_stats = "/proc/fsstat";
 };
 
 // The ids of the keys the shell registers (M42 1.4).

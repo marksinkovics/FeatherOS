@@ -155,8 +155,8 @@ Sizes after S0b (S one session, M two to four). Tasks are for the `autopilot` sk
 
 Order: T8, then T9. One worker each, `sonnet`, `effort: "high"`, no reviewer; unit tests and one smoke mode per task, the matrix only at the end of both.
 
-- [ ] T8. The shell in the harness: dock, menu bar menus and Quill driven by path; a fake for the `desktop` process that records launches and session requests and can start a program in the scene; no read of the host's `$HOME`, `/proc` or clock. Smoke `SHELL_UI` only if `src/` changed.
-- [ ] T9. Calculator in the harness: its setup moved from `main` into a function both call; a test that computes by clicks and by keys, and one that opens it from the dock. Smoke `APPS` (`APPS_PART=notes`) on both architectures.
+- [x] T8. The shell in the harness: dock, menu bar menus and Quill driven by path; a fake for the `desktop` process that records launches and session requests and can start a program in the scene; no read of the host's `$HOME`, `/proc` or clock. Smoke `SHELL_UI` only if `src/` changed.
+- [x] T9. Calculator in the harness: its setup moved from `main` into a function both call; a test that computes by clicks and by keys, and one that opens it from the dock. Smoke `APPS` (`APPS_PART=notes`) on both architectures.
 
 ### Next, planned 2026-12-09 (owner decisions: compositor time, identifier on the wire, extract first)
 
@@ -205,6 +205,8 @@ Risks: C2 and C3 change the toolkit's timer path and the wire; a program that ne
 - C5b: sonnet high, one fix round after a review (6 findings and a nit: forged `--script` framing through window titles, role grant not revoked at reap, ignored grant failure, unbounded script, `advance` cap, smoke case hang on a non-zero step). `--start-role tester PROG` (test builds only, by spawned pid), `uitest --script FILE` and `uitest advance MS`, `ACCESS_TEST` with matrix cases 315, 316; the toast step takes 0.4 s real on both arches. Full verification on the final tree: lint, full unit, full matrix green (2026-12-09, `build/matrix` removed). The fix-round report never reached the coordinator; its tree was verified by the matrix instead.
 - Run end (2026-12-09): R1 to C5 done. Not built: S7 (guest screenshots and input injection), T8 and T9.
 - WM flake fix (2026-12-09): `wintest --delay ms`; the case starts `sd` at once, `sa` after 1.5 s and `sb` after 3 s so `sd` maps first. Lint, unit, WM green on both arches. Fixed delays can still lose to a very loaded machine.
+- T8 (2026-12-10, sonnet high, 0 fix rounds): sonnet high, no reviewer. `ShellScene`/`FakeDesktop`, 5 tests; seams `ShellOptions::desktop`/`disk_stats`, `Application::Ended`. Full unit, lint, SHELL_UI x86-64 (aarch64 at the end). Trash emptying not faked; gui.md 'Not built' line stale until docs.
+- T9 (2026-12-10, sonnet high, 0 fix rounds): sonnet high. `CalcApp::Open` in `apps/calc/app`; harness revokes an exited program's role. Full unit 5606, lint, APPS notes both arches. Carried: the display label's name 'Display' is lost after the first key (`Label::SetText`), unfixed.
 
 ## Rules
 

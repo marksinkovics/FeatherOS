@@ -122,6 +122,8 @@ public:
     bool Step();
     void Quit();
     bool Disconnected() const;
+    // Run would return: what ends the process, for a caller that steps.
+    bool Ended() const;
 
 private:
     class Events;

@@ -294,22 +294,28 @@ Scene::~Scene()
 
 UI::Application& Scene::Launch(const char* app_id)
 {
-    return Start(app_id, false);
+    return Start(app_id, std::nullopt);
 }
 
 UI::Application& Scene::LaunchShell(const char* app_id)
 {
-    return Start(app_id, true);
+    return Start(app_id, Desktop::Session::RoleShell);
 }
 
-UI::Application& Scene::Start(const char* app_id, bool shell)
+UI::Application& Scene::LaunchRegistered(const char* app_id)
 {
+    return Start(app_id, 0);
+}
+
+UI::Application& Scene::Start(const char* app_id, std::optional<uint32_t> granted_roles)
+{
+    const bool shell = granted_roles == Desktop::Session::RoleShell;
     const Desktop::ClientId client = m_next_client++;
-    if (shell)
+    if (granted_roles)
     {
         Desktop::Session::Grant grant = {};
         grant.process_low = 1000 + client;
-        grant.roles = Desktop::Session::RoleShell;
+        grant.roles = *granted_roles;
         Desktop::Wire::CopyString(grant.app_id, Desktop::Session::ControlAppIdLength, app_id);
         REQUIRE(m_server.GrantRole(grant));
     }
@@ -464,6 +470,11 @@ Desktop::Connection& Scene::ConnectionOf(const UI::Application& application)
     return *m_programs.front()->connection;
 }
 
+void Scene::Later(std::function<void()> work)
+{
+    m_later.push_back(std::move(work));
+}
+
 void Scene::Kill(const UI::Application& application)
 {
     for (const std::unique_ptr<Program>& program : m_programs)
@@ -487,6 +498,22 @@ void Scene::RunRound()
         const bool worked = program->reader != nullptr ? program->reader->Service()
                                                        : program->application->Step();
         m_program_worked = m_program_worked || worked;
+        // The process exits, and its connection ends with it.
+        if (program->application != nullptr && !program->exited &&
+            program->application->Ended())
+        {
+            program->exited = true;
+            program->peer->Close();
+            // `desktop` does this when it reaps a program; until then the compositor keeps
+            // showing the shell a granted app that left.
+            m_server.RevokeRole(1000 + program->client);
+            m_program_worked = true;
+        }
+    }
+    for (const std::function<void()>& work : std::exchange(m_later, {}))
+    {
+        work();
+        m_program_worked = true;
     }
     m_driver->Service();
 }
@@ -923,7 +950,7 @@ std::vector<Scene::Root> Scene::RootsOf(const std::string& app) const
     std::vector<Root> roots;
     for (const std::unique_ptr<Program>& program : m_programs)
     {
-        if (program->application == nullptr)
+        if (program->application == nullptr || program->exited)
         {
             continue;
         }

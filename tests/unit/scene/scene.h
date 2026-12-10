@@ -24,6 +24,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -124,6 +125,11 @@ public:
     UI::Application& Launch(const char* app_id);
     // The same, granted the Shell role as `desktop` grants it.
     UI::Application& LaunchShell(const char* app_id);
+    // The same with no role: a program `desktop` started, whose app id is the one it gave.
+    UI::Application& LaunchRegistered(const char* app_id);
+    // Runs after the programs' steps of this round or the next: for what adds a program, which
+    // must not happen inside a step.
+    void Later(std::function<void()> work);
     // `roles` are Session::Role* bits; the Tester's cannot be held with the scene's own, whose
     // hold answers an Advance of another AdvanceBusy.
     Reader& LaunchReader(const char* app_id,
@@ -215,7 +221,7 @@ public:
     uint64_t AreaChanges() const;
 
 private:
-    UI::Application& Start(const char* app_id, bool shell);
+    UI::Application& Start(const char* app_id, std::optional<uint32_t> granted_roles);
 
     struct Root
     {
@@ -248,6 +254,7 @@ private:
         std::unique_ptr<Desktop::Connection> connection;
         std::unique_ptr<UI::Application> application;
         std::unique_ptr<Reader> reader;
+        bool exited = false;
     };
 
     // One wake of the compositor, after the clock moved on. True while there is more to do.
@@ -282,6 +289,7 @@ private:
     Desktop::Round m_round;
     // Input the seat has not had yet, oldest first.
     std::deque<std::function<void()>> m_input;
+    std::vector<std::function<void()>> m_later;
     std::vector<Mapped> m_windows;
     std::vector<Popup> m_popups;
     std::vector<std::unique_ptr<Program>> m_programs;

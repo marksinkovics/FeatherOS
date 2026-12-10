@@ -436,7 +436,7 @@ void ShellApp::PostQuit(const Wire::ShellApp& app)
 
 void ShellApp::ReadDisk()
 {
-    FILE* file = fopen("/proc/fsstat", "r");
+    FILE* file = fopen(m_options.disk_stats.c_str(), "r");
     if (file == nullptr)
     {
         return;
@@ -1006,7 +1006,9 @@ UI::Window* ShellApp::OpenDialogLayer()
 void ShellApp::EndSession(uint32_t kind)
 {
     Session::Answer answer;
-    const Session::AskError error = Session::AskEndSession(kind, &answer);
+    const Session::AskError error = m_options.desktop != nullptr
+                                        ? m_options.desktop->EndSession(kind, &answer)
+                                        : Session::AskEndSession(kind, &answer);
     Say("end session %u %s", kind,
         error == Session::AskError::None ? Session::LaunchStatusText(answer.status) : "not asked");
 }
@@ -1054,7 +1056,9 @@ void ShellApp::LaunchWithNote(std::string_view id, std::string_view note)
     Session::LaunchWith with;
     with.has_note = !note.empty();
     with.note = std::string(note);
-    const Session::AskError error = Session::AskLaunchWith(name.c_str(), false, with, &answer);
+    const Session::AskError error =
+        m_options.desktop != nullptr ? m_options.desktop->Launch(name.c_str(), with, &answer)
+                                     : Session::AskLaunchWith(name.c_str(), false, with, &answer);
     Say("dock launch %s %s", Plain(name.c_str()).c_str(),
         error == Session::AskError::None ? Session::LaunchStatusText(answer.status) : "not asked");
     if (error == Session::AskError::None && answer.status == Session::LaunchStatus::Started)

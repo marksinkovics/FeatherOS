@@ -1,6 +1,7 @@
 #include "scene/golden.h"
 #include "scene/picture.h"
 #include "scene/scene.h"
+#include "scene/shell_fixture.h"
 
 #include "user/desktop/compositor/seat.h"
 #include "user/desktop/shell/shell_app.h"
@@ -32,6 +33,7 @@ namespace UI = FeatherOS::UI;
 using FeatherOS::Testing::ExpectNoElement;
 using FeatherOS::Testing::ExpectState;
 using FeatherOS::Testing::ExpectTree;
+using FeatherOS::Testing::NoHome;
 using FeatherOS::Testing::Scene;
 
 constexpr int32_t Width = 1024;
@@ -146,32 +148,6 @@ bool Run(const std::string& arguments)
                                 " --system " FEATHEROS_SYSTEM_DIRECTORY " > /dev/null";
     return std::system(command.c_str()) == 0;
 }
-
-class NoHome
-{
-public:
-    NoHome()
-    {
-        const char* home = std::getenv("HOME");
-        if (home != nullptr)
-        {
-            m_home = home;
-        }
-        unsetenv("HOME");
-    }
-    ~NoHome()
-    {
-        if (m_home)
-        {
-            setenv("HOME", m_home->c_str(), 1);
-        }
-    }
-    NoHome(const NoHome&) = delete;
-    NoHome& operator=(const NoHome&) = delete;
-
-private:
-    std::optional<std::string> m_home;
-};
 
 } // namespace
 

@@ -78,6 +78,7 @@ add_library(featheros_user_support STATIC
     apps/files/operations.cpp
     apps/files/places.cpp
     apps/files/view.cpp
+    apps/calc/app.cpp
     apps/calc/keypad.cpp
     apps/calc/view.cpp
     apps/notes/model.cpp
