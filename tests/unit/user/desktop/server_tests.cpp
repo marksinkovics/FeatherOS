@@ -13,6 +13,7 @@
 #include "user/desktop/wire/messages.h"
 #include "user/desktop/wm/shortcuts.h"
 #include "user/graphics/surface.h"
+#include "user/ui/semantic.h"
 
 #include <algorithm>
 #include <array>
@@ -37,6 +38,7 @@
 
 using namespace FeatherOS::Desktop;
 using namespace FeatherOS::Desktop::Testing;
+namespace UI = FeatherOS::UI;
 namespace W = FeatherOS::Desktop::Wire;
 namespace G = FeatherOS::Graphics;
 
@@ -286,6 +288,8 @@ struct Rig
     int unmaps_seen = 0;
     int64_t now = 0;
     std::function<void(const G::Surface&)> on_picture;
+    // Compositor time's Time messages are left out of what Decode returns unless a test asks.
+    bool show_time = false;
 
     Rig() : curtain(&scene), server(&fake, &scene), policy(&server, &scene)
     {
@@ -449,7 +453,10 @@ struct Rig
                 {
                     break;
                 }
-                messages.push_back(message);
+                if (show_time || message.opcode != W::Opcode::Time)
+                {
+                    messages.push_back(message);
+                }
             }
         }
         return messages;
@@ -2088,8 +2095,8 @@ TEST_CASE("server: a request that needs a role is NotPermitted", "[server]")
 }
 
 // Every request M42 and Y2 added, with an empty body, as a client with no role sends it: the
-// ones that need a role are NotPermitted (requests 56 to 66 for everybody, until M42b builds them),
-// the rest are served or a bad message. Nothing is left behind.
+// ones that need a role are NotPermitted (the reader's four of 56 to 66), the rest are served (an
+// app's replies, events and announcements need none) or a bad message. Nothing is left behind.
 TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "[server]")
 {
     const std::vector<W::Opcode> privileged = {
@@ -2097,9 +2104,7 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
         W::Opcode::ShellAttach,      W::Opcode::ShellAction,   W::Opcode::SetIconRect,
         W::Opcode::SetLook,          W::Opcode::AppMenuChoose, W::Opcode::SettingSet,
         W::Opcode::SettingValue,     W::Opcode::AccessAttach,  W::Opcode::AccessQuery,
-        W::Opcode::AccessAction,     W::Opcode::AccessHighlight, W::Opcode::AccessNode,
-        W::Opcode::AccessChildren,   W::Opcode::AccessString,  W::Opcode::AccessRange,
-        W::Opcode::AccessDone,       W::Opcode::AccessEvent,   W::Opcode::AccessAnnounce,
+        W::Opcode::AccessAction,     W::Opcode::AccessHighlight,  W::Opcode::Advance,
     };
     size_t covered = 0;
     for (uint32_t number = 0; number < 0x10000; ++number)
@@ -2116,7 +2121,11 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
         // from any client.
         if (layout->opcode == W::Opcode::SetAppFlags || layout->opcode == W::Opcode::MenuBegin ||
             layout->opcode == W::Opcode::MenuState || layout->opcode == W::Opcode::ClipboardSet ||
-            layout->opcode == W::Opcode::ClipboardGet)
+            layout->opcode == W::Opcode::ClipboardGet || layout->opcode == W::Opcode::AccessNode ||
+            layout->opcode == W::Opcode::AccessChildren ||
+            layout->opcode == W::Opcode::AccessString || layout->opcode == W::Opcode::AccessRange ||
+            layout->opcode == W::Opcode::AccessDone || layout->opcode == W::Opcode::AccessEvent ||
+            layout->opcode == W::Opcode::AccessAnnounce || layout->opcode == W::Opcode::Wait)
         {
             continue;
         }
@@ -2139,9 +2148,9 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
             ExpectNothingLeft(rig);
         }
     }
-    // 16 to 20, 21 to 28, 30 to 32, 43, 44 and 56 to 66.
-    CHECK(covered == 5 + 8 + 3 + 2 + 11);
-    CHECK(privileged.size() == 21);
+    // 16 to 20, 21 to 28, 30 to 32, 37 and 38, 43, 44 and 56 to 66.
+    CHECK(covered == 5 + 8 + 3 + 2 + 2 + 11);
+    CHECK(privileged.size() == 15);
 
     SECTION("a descriptor with a privileged request is a bad descriptor, and is closed once")
     {
@@ -8272,9 +8281,7 @@ TEST_CASE("server T5: a role is the grant of the connection's process and nothin
                 ConnectAs(fresh, A, process);
                 const bool holds = fresh.server.RolesOf(A) == entry.first;
                 fresh.Send(A, entry.second);
-                // The shell's attach is served; the reader's request is nobody's until M42b.
-                const uint32_t served = entry.first == S::RoleShell ? 0 : NotPermitted;
-                CHECK(EndedWith(fresh, A) == (holds ? served : NotPermitted));
+                CHECK(EndedWith(fresh, A) == (holds ? 0 : NotPermitted));
             }
         }
     }
@@ -8309,7 +8316,7 @@ TEST_CASE("server T5: a role is the grant of the connection's process and nothin
             }
         }
     }
-    SECTION("requests 56 to 66 are nobody's until M42b: NotPermitted, a granted reader too")
+    SECTION("requests 56 to 59 are the reader's, 60 to 66 need no role")
     {
         size_t covered = 0;
         for (uint32_t number = 56; number <= 66; ++number)
@@ -8329,7 +8336,17 @@ TEST_CASE("server T5: a role is the grant of the connection's process and nothin
                                   static_cast<uint16_t>(8 + layout->body_size),
                                   layout->object == W::ObjectRule::None ? 0 : 1,
                                   Bytes(layout->body_size, 0)));
-                CHECK(EndedWith(fresh, A) == NotPermitted);
+                // A string of kind 0 is no string.
+                uint32_t expected = number == 62 ? BadMessage : 0;
+                if (number <= 59)
+                {
+                    // A reader that has not attached may attach, and nothing else.
+                    expected = process != 4002 ? NotPermitted
+                               : number == 56  ? 0
+                               : number == 57  ? BadMessage
+                                               : NotPermitted;
+                }
+                CHECK(EndedWith(fresh, A) == expected);
             }
         }
         CHECK(covered == 11);
@@ -13398,4 +13415,1192 @@ TEST_CASE("server: the clipboard is shut while the screen is closed and does not
     clip.Focus(A);
     clip.rig.New(A);
     CHECK(clip.Get(A) == std::string());
+}
+
+// The accessibility protocol (design M42 1.15, ui-text-accessibility.md 2.3).
+namespace
+{
+
+constexpr ClientId Reader = 9;
+
+void MakeReader(Rig& rig, uint32_t flags = W::AccessAttachTree)
+{
+    REQUIRE(rig.server.GrantRole(GrantFor(Rig::ProcessOf(Reader), S::RoleAssistive, "uitest")));
+    rig.Connect(Reader);
+    rig.Req(Reader, 0, W::AccessAttach{flags});
+    rig.New(Reader);
+}
+
+std::shared_ptr<const W::Message> First(const Msgs& messages, W::Opcode opcode)
+{
+    for (const W::Message& message : messages)
+    {
+        if (message.opcode == opcode)
+        {
+            return std::make_shared<const W::Message>(message);
+        }
+    }
+    return nullptr;
+}
+
+W::AccessNode OkNode(uint32_t serial, uint32_t widget)
+{
+    W::AccessNode node = {};
+    node.serial = serial;
+    node.widget = widget;
+    node.caret = W::AccessNone;
+    node.anchor = W::AccessNone;
+    return node;
+}
+
+void Ask(Rig& rig, uint32_t serial, uint32_t window, uint32_t widget, uint32_t sub, uint32_t kind,
+         uint32_t a = 0, uint32_t b = 0)
+{
+    rig.Req(Reader, 0, W::AccessQuery{serial, window, widget, sub, kind, a, b, 0});
+}
+
+// The serial of the query the server forwarded to `client`.
+uint32_t Forwarded(Rig& rig, ClientId client, W::Opcode opcode = W::Opcode::RelayAccessQuery)
+{
+    const Msgs events = rig.New(client);
+    const auto found = First(events, opcode);
+    REQUIRE(found != nullptr);
+    return found->body.access_query.serial;
+}
+
+constexpr uint32_t ZeroRootWidget = 1;
+constexpr uint32_t ZeroWindowWidget = 2;
+constexpr uint32_t ZeroContentWidget = 6;
+constexpr uint32_t ZeroLayerWidget = 7;
+
+} // namespace
+
+TEST_CASE("server access: a reader needs the role, one at a time, and the apps are told",
+          "[server][access]")
+{
+    SECTION("a client with no role is ended with NotPermitted, whatever it says")
+    {
+        for (const W::Opcode opcode : {W::Opcode::AccessAttach, W::Opcode::AccessQuery,
+                                       W::Opcode::AccessAction, W::Opcode::AccessHighlight})
+        {
+            Rig rig;
+            rig.Connect(A);
+            const size_t size = W::FindLayout(static_cast<uint16_t>(opcode))->body_size;
+            rig.Send(A, Raw(static_cast<uint16_t>(opcode), static_cast<uint16_t>(8 + size), 0,
+                            Bytes(size, 0)));
+            CHECK(EndedWith(rig, A) == NotPermitted);
+        }
+    }
+    SECTION("attach tells every app, a late app in its greeting, and the end tells them again")
+    {
+        Rig rig;
+        rig.Connect(A);
+        CHECK_FALSE(rig.server.ReaderAttached());
+        MakeReader(rig);
+        CHECK(rig.server.ReaderAttached());
+        const Msgs told = rig.New(A);
+        const auto state = First(told, W::Opcode::AccessState);
+        REQUIRE(state != nullptr);
+        CHECK(state->body.access_state.flags == (W::AccessQueriesMayCome | W::AccessSendFocusEvents));
+        REQUIRE(rig.Accept(B));
+        rig.Hello(B);
+        const Msgs greeting = rig.New(B);
+        REQUIRE(First(greeting, W::Opcode::AccessState) != nullptr);
+        rig.server.ClientGone(Reader);
+        CHECK_FALSE(rig.server.ReaderAttached());
+        const Msgs ended = rig.New(A);
+        const auto off = First(ended, W::Opcode::AccessState);
+        REQUIRE(off != nullptr);
+        CHECK(off->body.access_state.flags == 0);
+    }
+    SECTION("the same reader attaching again with other flags tells the apps again")
+    {
+        Rig rig;
+        rig.Connect(A);
+        MakeReader(rig);
+        rig.New(A);
+        rig.Req(Reader, 0, W::AccessAttach{W::AccessAttachHighlight});
+        const auto told = First(rig.New(A), W::Opcode::AccessState);
+        REQUIRE(told != nullptr);
+        CHECK(told->body.access_state.flags == W::AccessQueriesMayCome);
+        rig.Req(Reader, 0, W::AccessAttach{W::AccessAttachHighlight});
+        CHECK(First(rig.New(A), W::Opcode::AccessState) == nullptr);
+    }
+    SECTION("a second reader is NotPermitted and the first stays")
+    {
+        Rig rig;
+        MakeReader(rig);
+        ConnectAs(rig, B, Rig::ProcessOf(Reader), "second");
+        rig.Req(B, 0, W::AccessAttach{W::AccessAttachTree});
+        CHECK(EndedWith(rig, B) == NotPermitted);
+        CHECK(rig.server.ReaderAttached());
+    }
+    SECTION("the keys of the reader are refused until Y5, and a bad query ends the reader")
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(Rig::ProcessOf(Reader), S::RoleAssistive)));
+        rig.Connect(Reader);
+        rig.Req(Reader, 0, W::AccessAttach{W::AccessAttachKeys});
+        CHECK(EndedWith(rig, Reader) == BadMessage);
+        CHECK_FALSE(rig.server.ReaderAttached());
+    }
+    SECTION("a holder of the role that did not attach for the tree cannot ask")
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(Rig::ProcessOf(Reader), S::RoleAssistive)));
+        rig.Connect(Reader);
+        Ask(rig, 1, 0, 1, 0, W::QueryNode);
+        CHECK(EndedWith(rig, Reader) == NotPermitted);
+    }
+}
+
+TEST_CASE("server access: window 0 lists the windows and the layers of the shell",
+          "[server][access]")
+{
+    Rig rig;
+    MakeShell(rig, A);
+    OpenLayer(rig, A, 1, 1, 640, 28, LayerOf(W::LayerBar, Top | Left | Right, {}, {}, 28));
+    rig.Connect(B);
+    rig.Window(B, 1, 1, 100, 80);
+    const SurfaceId window = rig.Id(B, 1);
+    const SurfaceId layer = rig.Id(A, 1);
+    REQUIRE(rig.server.IsMapped(window));
+    REQUIRE(rig.server.IsMapped(layer));
+    MakeReader(rig);
+
+    Ask(rig, 1, 0, ZeroRootWidget, 0, W::QueryNode);
+    const Msgs root = rig.New(Reader);
+    const auto node = First(root, W::Opcode::RelayAccessNode);
+    REQUIRE(node != nullptr);
+    CHECK(node->body.access_node.serial == 1);
+    CHECK(node->body.access_node.status == W::AccessOk);
+    CHECK(node->body.access_node.child_count == 2);
+    CHECK(node->body.access_node.parent_widget == 0);
+
+    Ask(rig, 2, 0, ZeroRootWidget, 0, W::QueryChildren);
+    const Msgs listed = rig.New(Reader);
+    const auto children = First(listed, W::Opcode::RelayAccessChildren);
+    REQUIRE(children != nullptr);
+    CHECK(children->body.access_children.total == 2);
+    REQUIRE(children->body.access_children.count == 2);
+    CHECK(children->body.access_children.children[0].widget == ZeroWindowWidget);
+    CHECK(children->body.access_children.children[0].sub == window);
+    CHECK(children->body.access_children.children[1].widget == ZeroLayerWidget);
+    CHECK(children->body.access_children.children[1].sub == layer);
+
+    Ask(rig, 3, 0, ZeroLayerWidget, layer, W::QueryNode);
+    const auto bar = First(rig.New(Reader), W::Opcode::RelayAccessNode);
+    REQUIRE(bar != nullptr);
+    CHECK(bar->body.access_node.role == static_cast<uint32_t>(UI::Role::MenuBar));
+    CHECK(bar->body.access_node.parent_widget == ZeroRootWidget);
+
+    Ask(rig, 4, 0, ZeroWindowWidget, window, W::QueryNode);
+    const auto shown = First(rig.New(Reader), W::Opcode::RelayAccessNode);
+    REQUIRE(shown != nullptr);
+    CHECK(shown->body.access_node.role == static_cast<uint32_t>(UI::Role::Window));
+    CHECK((shown->body.access_node.states & UI::Mask(UI::State::Focusable)) != 0);
+    CHECK(shown->body.access_node.child_count == 1);
+    CHECK(shown->body.access_node.width == 100);
+    CHECK(shown->body.access_node.height == 80);
+
+    Ask(rig, 5, 0, ZeroWindowWidget, window, W::QueryString, W::StringName);
+    const auto name = First(rig.New(Reader), W::Opcode::RelayAccessString);
+    REQUIRE(name != nullptr);
+    CHECK(std::string(name->body.access_string.text) == "test");
+
+    Ask(rig, 9, 0, ZeroWindowWidget, window, W::QueryString, W::StringDescription);
+    const auto id = First(rig.New(Reader), W::Opcode::RelayAccessString);
+    REQUIRE(id != nullptr);
+    CHECK(std::string(id->body.access_string.text) == std::string(rig.server.AppIdOf(window)));
+    Ask(rig, 10, 0, ZeroContentWidget, window, W::QueryString, W::StringDescription);
+    const auto none_text = First(rig.New(Reader), W::Opcode::RelayAccessString);
+    REQUIRE(none_text != nullptr);
+    CHECK(std::string(none_text->body.access_string.text).empty());
+
+    Ask(rig, 6, 0, ZeroContentWidget, window, W::QueryNode);
+    const auto content = First(rig.New(Reader), W::Opcode::RelayAccessNode);
+    REQUIRE(content != nullptr);
+    CHECK(content->body.access_node.role == static_cast<uint32_t>(UI::Role::Canvas));
+
+    SECTION("a node it has none of, and what only an app's own tree could answer")
+    {
+        Ask(rig, 7, 0, 99, 0, W::QueryNode);
+        const auto none = First(rig.New(Reader), W::Opcode::RelayAccessNode);
+        REQUIRE(none != nullptr);
+        CHECK(none->body.access_node.status == W::AccessNoSuchNode);
+        Ask(rig, 8, 0, ZeroWindowWidget, window, W::QueryRectangles, 0, 1);
+        const auto range = First(rig.New(Reader), W::Opcode::RelayAccessRange);
+        REQUIRE(range != nullptr);
+        CHECK(range->body.access_range.status == W::AccessRefused);
+    }
+    SECTION("the node at a point is the topmost one there")
+    {
+        int32_t x = 0;
+        int32_t y = 0;
+        REQUIRE(rig.server.SurfaceOrigin(window, &x, &y));
+        Ask(rig, 9, 0, 0, 0, W::QueryNodeAtPoint, static_cast<uint32_t>(x + 5),
+            static_cast<uint32_t>(y + 5));
+        const auto hit = First(rig.New(Reader), W::Opcode::RelayAccessNode);
+        REQUIRE(hit != nullptr);
+        CHECK(hit->body.access_node.widget == ZeroContentWidget);
+        CHECK(hit->body.access_node.sub == window);
+    }
+    SECTION("a window that goes is no longer listed")
+    {
+        rig.server.ClientGone(B);
+        Ask(rig, 10, 0, ZeroRootWidget, 0, W::QueryNode);
+        const auto after = First(rig.New(Reader), W::Opcode::RelayAccessNode);
+        REQUIRE(after != nullptr);
+        CHECK(after->body.access_node.child_count == 1);
+    }
+}
+
+TEST_CASE("server access: a query to an app's window is relayed, answered, clamped and timed out",
+          "[server][access]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 80);
+    const SurfaceId window = rig.Id(A, 1);
+    MakeReader(rig);
+
+    SECTION("the app is asked with the server's serial and its own surface number")
+    {
+        Ask(rig, 77, window, 5, 0, W::QueryNode);
+        const Msgs asked = rig.New(A);
+        const auto query = First(asked, W::Opcode::RelayAccessQuery);
+        REQUIRE(query != nullptr);
+        CHECK(query->object == 1);
+        CHECK(query->body.access_query.widget == 5);
+        CHECK(query->body.access_query.window == 1);
+        const uint32_t serial = query->body.access_query.serial;
+        W::AccessNode node = OkNode(serial, 5);
+        node.x = -5;
+        node.y = -5;
+        node.width = 1000;
+        node.height = 1000;
+        std::memcpy(node.identifier, "save", 5);
+        rig.Req(A, 1, node);
+        const auto reply = First(rig.New(Reader), W::Opcode::RelayAccessNode);
+        REQUIRE(reply != nullptr);
+        CHECK(reply->body.access_node.serial == 77);
+        CHECK(reply->body.access_node.x == 0);
+        CHECK(reply->body.access_node.y == 0);
+        CHECK(reply->body.access_node.width == 100);
+        CHECK(reply->body.access_node.height == 80);
+        CHECK(std::string(reply->body.access_node.identifier) == "save");
+        CHECK(rig.server.AccessPending() == 0);
+    }
+    SECTION("a reply for another serial, kind, surface or client is not passed on")
+    {
+        Ask(rig, 77, window, 5, 0, W::QueryNode);
+        const uint32_t serial = Forwarded(rig, A);
+        rig.Req(A, 1, OkNode(serial + 1, 5));
+        rig.Req(A, 1, W::AccessDone{serial, 0});
+        rig.Connect(B);
+        rig.Req(B, 1, W::AccessDone{serial, 0});
+        CHECK(First(rig.New(Reader), W::Opcode::RelayAccessNode) == nullptr);
+        CHECK(rig.server.AccessPending() == 1);
+        rig.Req(A, 1, OkNode(serial, 5));
+        CHECK(First(rig.New(Reader), W::Opcode::RelayAccessNode) != nullptr);
+    }
+    SECTION("500 ms, then Timeout, and a late reply is dropped")
+    {
+        rig.now = 1000;
+        rig.server.Tick(rig.now);
+        Ask(rig, 78, window, 5, 0, W::QueryString, W::StringName);
+        const uint32_t serial = Forwarded(rig, A);
+        rig.server.Tick(1499);
+        CHECK(First(rig.New(Reader), W::Opcode::RelayAccessString) == nullptr);
+        CHECK(rig.server.NextDeadline() == 1500);
+        rig.server.Tick(1500);
+        const auto timeout = First(rig.New(Reader), W::Opcode::RelayAccessString);
+        REQUIRE(timeout != nullptr);
+        CHECK(timeout->body.access_string.serial == 78);
+        CHECK(timeout->body.access_string.status == W::AccessTimeout);
+        W::AccessString late = {};
+        late.serial = serial;
+        late.kind = W::StringName;
+        rig.Req(A, 1, late);
+        CHECK(First(rig.New(Reader), W::Opcode::RelayAccessString) == nullptr);
+        CHECK(rig.server.HasClient(A));
+    }
+    SECTION("late replies to timed out queries are not counted, a matched reply resets the count")
+    {
+        rig.now = 1000;
+        rig.server.Tick(rig.now);
+        for (uint32_t index = 0; index < 20; ++index)
+        {
+            Ask(rig, 300 + index, window, 5, 0, W::QueryNode);
+            const uint32_t serial = Forwarded(rig, A);
+            rig.now += 600;
+            rig.server.Tick(rig.now);
+            rig.Req(A, 1, OkNode(serial, 5));
+        }
+        CHECK(rig.server.HasClient(A));
+        for (uint32_t index = 0; index < 16; ++index)
+        {
+            rig.Req(A, 1, W::AccessDone{index + 7000, 0});
+        }
+        Ask(rig, 400, window, 5, 0, W::QueryNode);
+        rig.Req(A, 1, OkNode(Forwarded(rig, A), 5));
+        for (uint32_t index = 0; index < 16; ++index)
+        {
+            rig.Req(A, 1, W::AccessDone{index + 8000, 0});
+        }
+        CHECK(rig.server.HasClient(A));
+    }
+    SECTION("the app going ends every query waiting for it with Gone")
+    {
+        Ask(rig, 79, window, 5, 0, W::QueryChildren);
+        Ask(rig, 80, window, 5, 0, W::QueryNode);
+        rig.server.ClientGone(A);
+        const Msgs ended = rig.New(Reader);
+        CHECK(Count(ended, W::Opcode::RelayAccessChildren) == 1);
+        const auto gone = First(ended, W::Opcode::RelayAccessNode);
+        REQUIRE(gone != nullptr);
+        CHECK(gone->body.access_node.status == W::AccessGone);
+        CHECK(rig.server.AccessPending() == 0);
+    }
+    SECTION("a ninth query for one app is Busy, and a window that is not there is NoSuchNode")
+    {
+        for (uint32_t index = 0; index < 8; ++index)
+        {
+            Ask(rig, 100 + index, window, 5, 0, W::QueryNode);
+        }
+        CHECK(rig.server.AccessPending() == 8);
+        rig.New(Reader);
+        Ask(rig, 200, window, 5, 0, W::QueryNode);
+        const auto busy = First(rig.New(Reader), W::Opcode::RelayAccessNode);
+        REQUIRE(busy != nullptr);
+        CHECK(busy->body.access_node.status == W::AccessBusy);
+        CHECK(rig.server.AccessPending() == 8);
+        Ask(rig, 201, window + 1000, 5, 0, W::QueryNode);
+        const auto none = First(rig.New(Reader), W::Opcode::RelayAccessNode);
+        REQUIRE(none != nullptr);
+        CHECK(none->body.access_node.status == W::AccessNoSuchNode);
+    }
+    SECTION("the 17th reply nobody waits for ends the app")
+    {
+        for (uint32_t index = 0; index < 16; ++index)
+        {
+            rig.Req(A, 1, W::AccessDone{index + 5000, 0});
+        }
+        CHECK(rig.server.HasClient(A));
+        rig.Req(A, 1, W::AccessDone{9999, 0});
+        CHECK(EndedWith(rig, A) == BadMessage);
+    }
+    SECTION("an action goes the same way and ends with Done")
+    {
+        W::AccessAction action = {};
+        action.serial = 31;
+        action.window = window;
+        action.widget = 5;
+        action.action = UI::Mask(UI::Action::Press);
+        rig.Req(Reader, 0, action);
+        const Msgs asked = rig.New(A);
+        const auto forwarded = First(asked, W::Opcode::RelayAccessAction);
+        REQUIRE(forwarded != nullptr);
+        CHECK(forwarded->body.access_action.window == 1);
+        rig.Req(A, 1, W::AccessDone{forwarded->body.access_action.serial, W::AccessRefused});
+        const auto done = First(rig.New(Reader), W::Opcode::RelayAccessDone);
+        REQUIRE(done != nullptr);
+        CHECK(done->body.access_done.serial == 31);
+        CHECK(done->body.access_done.status == W::AccessRefused);
+    }
+}
+
+TEST_CASE("server access: events and announcements are limited and come from mapped surfaces",
+          "[server][access]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 80);
+    rig.Connect(B);
+    rig.Window(B, 1, 1, 100, 80);
+    const SurfaceId window = rig.Id(A, 1);
+    MakeReader(rig);
+    rig.now = 500;
+    rig.server.Tick(rig.now);
+
+    SECTION("32 events in 20 ms, then one Reset")
+    {
+        W::AccessEvent event = {};
+        event.kind = static_cast<uint32_t>(UI::SemanticEvent::State);
+        event.widget = 3;
+        event.width = 5000;
+        event.height = 5000;
+        for (int index = 0; index < 40; ++index)
+        {
+            rig.Req(A, 1, event);
+        }
+        const Msgs passed = rig.New(Reader);
+        REQUIRE(Count(passed, W::Opcode::RelayAccessEvent) == 33);
+        const auto first = First(passed, W::Opcode::RelayAccessEvent);
+        CHECK(first->body.access_event.window == window);
+        CHECK(first->body.access_event.width == 100);
+        CHECK(first->body.access_event.height == 80);
+        W::Message last = {};
+        for (const W::Message& message : passed)
+        {
+            last = message;
+        }
+        CHECK(last.body.access_event.kind == static_cast<uint32_t>(UI::SemanticEvent::Reset));
+        rig.now = 520;
+        rig.server.Tick(rig.now);
+        rig.Req(A, 1, event);
+        CHECK(Count(rig.New(Reader), W::Opcode::RelayAccessEvent) == 1);
+    }
+    SECTION("an event of a surface the app does not have goes nowhere")
+    {
+        rig.Req(A, 7, W::AccessEvent{});
+        CHECK(Count(rig.New(Reader), W::Opcode::RelayAccessEvent) == 0);
+        CHECK(rig.server.HasClient(A));
+    }
+    SECTION("an announcement passes from the app with the keyboard only, 4 a second")
+    {
+        rig.server.SendKeyEnter(window, 0);
+        W::AccessAnnounce announce = {};
+        std::memcpy(announce.text, "Level 3", 8);
+        for (int index = 0; index < 6; ++index)
+        {
+            rig.Req(A, 1, announce);
+            rig.Req(B, 1, announce);
+        }
+        const Msgs passed = rig.New(Reader);
+        REQUIRE(Count(passed, W::Opcode::RelayAccessAnnounce) == 4);
+        CHECK(First(passed, W::Opcode::RelayAccessAnnounce)->body.access_announce.window == window);
+    }
+    SECTION("with no reader, replies, events and announcements go nowhere and cost nothing")
+    {
+        rig.server.ClientGone(Reader);
+        rig.Req(A, 1, W::AccessEvent{});
+        for (int index = 0; index < 40; ++index)
+        {
+            rig.Req(A, 1, W::AccessDone{1, 0});
+        }
+        CHECK(rig.server.HasClient(A));
+    }
+}
+
+TEST_CASE("server access: the ring follows its window and goes with it or the reader",
+          "[server][access]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 80);
+    const SurfaceId window = rig.Id(A, 1);
+    int32_t x = 0;
+    int32_t y = 0;
+    REQUIRE(rig.server.SurfaceOrigin(window, &x, &y));
+
+    SECTION("without the highlight flag the reader cannot draw")
+    {
+        MakeReader(rig);
+        rig.Req(Reader, 0, W::AccessHighlight{window, 0, 0, 10, 10});
+        CHECK(EndedWith(rig, Reader) == NotPermitted);
+        CHECK(rig.server.AccessRing().width == 0);
+    }
+    SECTION("the ring is the rectangle cut to the window, moves with it, and is gone with it")
+    {
+        MakeReader(rig, W::AccessAttachTree | W::AccessAttachHighlight);
+        rig.Req(Reader, 0, W::AccessHighlight{window, -10, 20, 500, 500});
+        CHECK(rig.server.AccessRing().x == x);
+        CHECK(rig.server.AccessRing().y == y + 20);
+        CHECK(rig.server.AccessRing().width == 100);
+        CHECK(rig.server.AccessRing().height == 60);
+        rig.policy.Move(window, 7, 9);
+        rig.server.Tick(++rig.now);
+        CHECK(rig.server.AccessRing().x == x + 7);
+        CHECK(rig.server.AccessRing().y == y + 29);
+        rig.Req(Reader, 0, W::AccessHighlight{window, 0, 0, 0, 0});
+        CHECK(rig.server.AccessRing().width == 0);
+        rig.Req(Reader, 0, W::AccessHighlight{window, 1, 1, 5, 5});
+        CHECK(rig.server.AccessRing().width == 5);
+        rig.server.ClientGone(A);
+        rig.server.Tick(++rig.now);
+        CHECK(rig.server.AccessRing().width == 0);
+    }
+    SECTION("the reader going takes the ring")
+    {
+        MakeReader(rig, W::AccessAttachTree | W::AccessAttachHighlight);
+        rig.Req(Reader, 0, W::AccessHighlight{window, 1, 1, 5, 5});
+        REQUIRE(rig.server.AccessRing().width == 5);
+        rig.server.ClientGone(Reader);
+        CHECK(rig.server.AccessRing().width == 0);
+    }
+    SECTION("a rectangle outside the window draws nothing")
+    {
+        MakeReader(rig, W::AccessAttachTree | W::AccessAttachHighlight);
+        rig.Req(Reader, 0, W::AccessHighlight{window, 300, 300, 50, 50});
+        CHECK(rig.server.AccessRing().width == 0);
+    }
+}
+
+namespace
+{
+
+class HiddenWindowObserver final : public WindowObserver
+{
+public:
+    HiddenWindowObserver(Server* server, SurfaceId hidden) : m_server(server), m_hidden(hidden)
+    {
+        m_server->SetObserver(this);
+    }
+    ~HiddenWindowObserver() override
+    {
+        m_server->SetObserver(nullptr);
+    }
+    void WindowMapped(SurfaceId, uint32_t, uint32_t) override {}
+    void WindowCommitted(SurfaceId, uint32_t, uint32_t, uint32_t) override {}
+    void WindowChanged(SurfaceId) override {}
+    void WindowUnmapping(SurfaceId) override {}
+    void WindowUnmapped(SurfaceId) override {}
+    void PopupMapped(SurfaceId, int32_t, int32_t, uint32_t, uint32_t) override {}
+    bool AccessWindows(std::vector<AccessWindow>* windows) const override
+    {
+        windows->clear();
+        AccessWindow window;
+        window.surface = m_hidden;
+        window.hidden = true;
+        window.frame = {10, 10, 100, 80};
+        windows->push_back(window);
+        return true;
+    }
+
+private:
+    Server* m_server;
+    SurfaceId m_hidden;
+};
+
+} // namespace
+
+TEST_CASE("server access: the node at a point is never one that is not shown", "[server][access]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 80);
+    const SurfaceId window = rig.Id(A, 1);
+    int32_t x = 0;
+    int32_t y = 0;
+    REQUIRE(rig.server.SurfaceOrigin(window, &x, &y));
+    MakeReader(rig);
+    HiddenWindowObserver observer(&rig.server, window);
+    Ask(rig, 1, 0, 0, 0, W::QueryNodeAtPoint, static_cast<uint32_t>(x + 5),
+        static_cast<uint32_t>(y + 5));
+    const auto hit = First(rig.New(Reader), W::Opcode::RelayAccessNode);
+    REQUIRE(hit != nullptr);
+    CHECK(hit->body.access_node.widget == ZeroRootWidget);
+    Ask(rig, 2, 0, 0, 0, W::QueryNodeAtPoint, 20, 20);
+    const auto frame = First(rig.New(Reader), W::Opcode::RelayAccessNode);
+    REQUIRE(frame != nullptr);
+    CHECK(frame->body.access_node.widget == ZeroRootWidget);
+}
+
+namespace
+{
+
+constexpr ClientId Greeter = 8;
+
+SurfaceId OpenGreeterLayer(Rig& rig)
+{
+    REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleLock, "lock")));
+    ConnectAs(rig, Greeter, 4001, "lock", false, 21, 21);
+    OpenLayer(rig, Greeter, 1, 1, 100, 100, LayerOf(W::LayerLock, 0));
+    return rig.Id(Greeter, 1);
+}
+
+std::vector<std::pair<uint32_t, uint32_t>> RootChildren(Rig& rig, uint32_t serial)
+{
+    Ask(rig, serial, 0, ZeroRootWidget, 0, W::QueryChildren);
+    const auto listed = First(rig.New(Reader), W::Opcode::RelayAccessChildren);
+    REQUIRE(listed != nullptr);
+    std::vector<std::pair<uint32_t, uint32_t>> ids;
+    for (uint32_t at = 0; at < listed->body.access_children.count; ++at)
+    {
+        ids.emplace_back(listed->body.access_children.children[at].widget,
+                         listed->body.access_children.children[at].sub);
+    }
+    return ids;
+}
+
+uint32_t NodeStatus(Rig& rig)
+{
+    const auto node = First(rig.New(Reader), W::Opcode::RelayAccessNode);
+    REQUIRE(node != nullptr);
+    return node->body.access_node.status;
+}
+
+} // namespace
+
+TEST_CASE("server access: while the screen is closed only the lock's surfaces are reachable",
+          "[server][access]")
+{
+    Rig rig;
+    rig.server.SetSessionChannel(true);
+    REQUIRE(rig.server.SetSession(PhaseOf(S::SessionPhase::Active, 0)));
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 80);
+    const SurfaceId window = rig.Id(A, 1);
+    MakeReader(rig);
+    REQUIRE(RootChildren(rig, 1) ==
+            std::vector<std::pair<uint32_t, uint32_t>>{{ZeroWindowWidget, window}});
+
+    SECTION("window 0 lists the lock surface alone, queries and actions to a window are refused")
+    {
+        REQUIRE(rig.server.SetSession(PhaseOf(S::SessionPhase::Locked, 0)));
+        const SurfaceId lock = OpenGreeterLayer(rig);
+        CHECK(RootChildren(rig, 2) ==
+              std::vector<std::pair<uint32_t, uint32_t>>{{ZeroLayerWidget, lock}});
+
+        Ask(rig, 3, 0, ZeroWindowWidget, window, W::QueryNode);
+        CHECK(NodeStatus(rig) == W::AccessNoSuchNode);
+        Ask(rig, 4, window, 5, 0, W::QueryNode);
+        CHECK(NodeStatus(rig) == W::AccessNoSuchNode);
+        Ask(rig, 5, window, 5, 0, W::QueryString, W::StringName);
+        const auto text = First(rig.New(Reader), W::Opcode::RelayAccessString);
+        REQUIRE(text != nullptr);
+        CHECK(text->body.access_string.status == W::AccessNoSuchNode);
+        CHECK(First(rig.New(A), W::Opcode::RelayAccessQuery) == nullptr);
+        CHECK(rig.server.AccessPending() == 0);
+
+        W::AccessAction action = {};
+        action.serial = 6;
+        action.window = window;
+        action.widget = 5;
+        action.action = UI::Mask(UI::Action::Press);
+        rig.Req(Reader, 0, action);
+        const auto done = First(rig.New(Reader), W::Opcode::RelayAccessDone);
+        REQUIRE(done != nullptr);
+        CHECK(done->body.access_done.status == W::AccessNoSuchNode);
+        CHECK(First(rig.New(A), W::Opcode::RelayAccessAction) == nullptr);
+
+        Ask(rig, 7, lock, 5, 0, W::QueryNode);
+        const Msgs asked = rig.New(Greeter);
+        CHECK(First(asked, W::Opcode::RelayAccessQuery) != nullptr);
+        action.serial = 8;
+        action.window = lock;
+        rig.Req(Reader, 0, action);
+        CHECK(First(rig.New(Greeter), W::Opcode::RelayAccessAction) != nullptr);
+
+        REQUIRE(rig.server.SetSession(PhaseOf(S::SessionPhase::Active, 0)));
+        const auto restored = RootChildren(rig, 9);
+        CHECK(std::count(restored.begin(), restored.end(),
+                         std::pair<uint32_t, uint32_t>{ZeroWindowWidget, window}) == 1);
+        Ask(rig, 10, window, 5, 0, W::QueryNode);
+        CHECK(First(rig.New(A), W::Opcode::RelayAccessQuery) != nullptr);
+    }
+    SECTION("a reply that comes after the screen closed is not passed to the reader")
+    {
+        Ask(rig, 20, window, 5, 0, W::QueryNode);
+        const uint32_t serial = Forwarded(rig, A);
+        REQUIRE(rig.server.SetSession(PhaseOf(S::SessionPhase::Locked, 0)));
+        W::AccessNode node = OkNode(serial, 5);
+        std::memcpy(node.identifier, "secret", 7);
+        rig.Req(A, 1, node);
+        const auto reply = First(rig.New(Reader), W::Opcode::RelayAccessNode);
+        REQUIRE(reply != nullptr);
+        CHECK(reply->body.access_node.serial == 20);
+        CHECK(reply->body.access_node.status == W::AccessNoSuchNode);
+        CHECK(std::string(reply->body.access_node.identifier).empty());
+        CHECK(rig.server.AccessPending() == 0);
+        CHECK(rig.server.HasClient(A));
+    }
+    SECTION("events and announcements from a window are not passed while it is closed")
+    {
+        rig.now = 500;
+        rig.server.Tick(rig.now);
+        REQUIRE(rig.server.SetSession(PhaseOf(S::SessionPhase::Locked, 0)));
+        W::AccessEvent event = {};
+        event.kind = static_cast<uint32_t>(UI::SemanticEvent::State);
+        event.widget = 3;
+        rig.Req(A, 1, event);
+        CHECK(First(rig.New(Reader), W::Opcode::RelayAccessEvent) == nullptr);
+        REQUIRE(rig.server.SetSession(PhaseOf(S::SessionPhase::Active, 0)));
+        rig.Req(A, 1, event);
+        CHECK(First(rig.New(Reader), W::Opcode::RelayAccessEvent) != nullptr);
+    }
+}
+
+TEST_CASE("server access: the ring is clamped, the reader's alone, and gone with its window or the lock",
+          "[server][access]")
+{
+    Rig rig;
+    rig.server.SetSessionChannel(true);
+    REQUIRE(rig.server.SetSession(PhaseOf(S::SessionPhase::Active, 0)));
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 80);
+    const SurfaceId window = rig.Id(A, 1);
+    int32_t x = 0;
+    int32_t y = 0;
+    REQUIRE(rig.server.SurfaceOrigin(window, &x, &y));
+    MakeReader(rig, W::AccessAttachTree | W::AccessAttachHighlight);
+
+    SECTION("a rectangle at the edges of int32 is cut to the window or refused")
+    {
+        rig.Req(Reader, 0, W::AccessHighlight{window, INT32_MIN, INT32_MIN, 0, 0});
+        CHECK(rig.server.AccessRing().width == 0);
+        rig.Req(Reader, 0, W::AccessHighlight{window, INT32_MIN, INT32_MIN, INT32_MAX, INT32_MAX});
+        CHECK(rig.server.AccessRing().width == 0);
+        rig.Req(Reader, 0, W::AccessHighlight{window, -50, -50, 100, 100});
+        CHECK(rig.server.AccessRing().x == x);
+        CHECK(rig.server.AccessRing().y == y);
+        CHECK(rig.server.AccessRing().width == 50);
+        CHECK(rig.server.AccessRing().height == 50);
+        rig.Req(Reader, 0, W::AccessHighlight{window, INT32_MAX - 10, 0, 10, 10});
+        CHECK(rig.server.AccessRing().width == 0);
+        rig.Req(Reader, 0, W::AccessHighlight{window, 0, 0, INT32_MAX, INT32_MAX});
+        CHECK(rig.server.AccessRing().x == x);
+        CHECK(rig.server.AccessRing().width == 100);
+        CHECK(rig.server.AccessRing().height == 80);
+        CHECK(rig.server.HasClient(Reader));
+    }
+    SECTION("a rectangle that ends past int32 or has a negative side ends the reader")
+    {
+        rig.Req(Reader, 0, W::AccessHighlight{window, INT32_MAX, 0, 1, 1});
+        CHECK(EndedWith(rig, Reader) == BadMessage);
+        CHECK(rig.server.AccessRing().width == 0);
+    }
+    SECTION("an app, or a reader that did not attach for it, cannot draw")
+    {
+        rig.Req(A, 0, W::AccessHighlight{window, 0, 0, 10, 10});
+        CHECK(EndedWith(rig, A) == NotPermitted);
+        CHECK(rig.server.AccessRing().width == 0);
+    }
+    SECTION("a window that is gone or not mapped has no ring")
+    {
+        rig.Req(Reader, 0, W::AccessHighlight{window, 1, 1, 5, 5});
+        REQUIRE(rig.server.AccessRing().width == 5);
+        rig.Bare(A, W::Opcode::DestroySurface, 1);
+        rig.server.Tick(++rig.now);
+        CHECK(rig.server.AccessRing().width == 0);
+        rig.Req(Reader, 0, W::AccessHighlight{window, 1, 1, 5, 5});
+        CHECK(rig.server.AccessRing().width == 0);
+        rig.Req(Reader, 0, W::AccessHighlight{window + 1000, 1, 1, 5, 5});
+        CHECK(rig.server.AccessRing().width == 0);
+    }
+    SECTION("an attach without the highlight flag takes the ring")
+    {
+        rig.Req(Reader, 0, W::AccessHighlight{window, 1, 1, 5, 5});
+        REQUIRE(rig.server.AccessRing().width == 5);
+        rig.Req(Reader, 0, W::AccessAttach{W::AccessAttachTree});
+        CHECK(rig.server.AccessRing().width == 0);
+        rig.server.Tick(++rig.now);
+        CHECK(rig.server.AccessRing().width == 0);
+    }
+    SECTION("the ring is gone while the screen is closed, and the lock's surface may have one")
+    {
+        rig.Req(Reader, 0, W::AccessHighlight{window, 1, 1, 5, 5});
+        REQUIRE(rig.server.AccessRing().width == 5);
+        REQUIRE(rig.server.SetSession(PhaseOf(S::SessionPhase::Locked, 0)));
+        rig.server.Tick(++rig.now);
+        CHECK(rig.server.AccessRing().width == 0);
+        const SurfaceId lock = OpenGreeterLayer(rig);
+        rig.Req(Reader, 0, W::AccessHighlight{window, 1, 1, 5, 5});
+        CHECK(rig.server.AccessRing().width == 0);
+        rig.Req(Reader, 0, W::AccessHighlight{lock, 1, 1, 5, 5});
+        CHECK(rig.server.AccessRing().width == 5);
+        rig.Req(Reader, 0, W::AccessHighlight{window, 1, 1, 5, 5});
+        rig.server.Tick(++rig.now);
+        CHECK(rig.server.AccessRing().width == 0);
+    }
+    SECTION("a ring asked for before the lock does not come back with the desk")
+    {
+        rig.Req(Reader, 0, W::AccessHighlight{window, 1, 1, 5, 5});
+        REQUIRE(rig.server.SetSession(PhaseOf(S::SessionPhase::Locked, 0)));
+        rig.server.Tick(++rig.now);
+        REQUIRE(rig.server.AccessRing().width == 0);
+        REQUIRE(rig.server.SetSession(PhaseOf(S::SessionPhase::Active, 0)));
+        rig.server.Tick(++rig.now);
+        CHECK(rig.server.AccessRing().width == 0);
+    }
+}
+
+namespace
+{
+
+void Wait(Rig& rig, ClientId client, uint32_t received, int64_t wake = -1)
+{
+    const uint64_t at = wake < 0 ? UINT64_MAX : static_cast<uint64_t>(wake);
+    rig.Req(client, 0,
+            W::Wait{received, static_cast<uint32_t>(at), static_cast<uint32_t>(at >> 32)});
+}
+
+// What the client has decoded so far, Time included: the `received` of a Wait that acks it all.
+uint32_t Heard(Rig& rig, ClientId client)
+{
+    rig.server.Flush();
+    return static_cast<uint32_t>(rig.Decode(client).size());
+}
+
+std::vector<uint32_t> TimesOf(const Msgs& messages)
+{
+    std::vector<uint32_t> times;
+    for (const W::Message& message : messages)
+    {
+        if (message.opcode == W::Opcode::Time)
+        {
+            times.push_back(message.body.time.now_low);
+        }
+    }
+    return times;
+}
+
+std::vector<W::Opcode> OpcodesOf(const Msgs& messages)
+{
+    std::vector<W::Opcode> opcodes;
+    for (const W::Message& message : messages)
+    {
+        opcodes.push_back(message.opcode);
+    }
+    return opcodes;
+}
+
+} // namespace
+
+TEST_CASE("server T2: Time comes before an event that ui moved past, and a coalesced motion adds none",
+          "[server][time]")
+{
+    Rig rig;
+    rig.show_time = true;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 80);
+    rig.New(A);
+    const SurfaceId surface = rig.Id(A, 1);
+
+    SECTION("the stream is Time, event, Time, event, each Time the ui of the queueing")
+    {
+        rig.server.SetUiNow(100);
+        rig.server.SetOutput(800, 600);
+        rig.server.SetOutput(801, 600);
+        rig.server.SetUiNow(250);
+        rig.server.SetTheme(3, 2, 0);
+        const Msgs messages = rig.New(A);
+        CHECK(OpcodesOf(messages) == std::vector<W::Opcode>{W::Opcode::Time, W::Opcode::Output,
+                                                            W::Opcode::Output, W::Opcode::Time,
+                                                            W::Opcode::Theme});
+        CHECK(TimesOf(messages) == std::vector<uint32_t>{100, 250});
+    }
+    SECTION("the first event of a client, Welcome, is preceded by Time too")
+    {
+        Rig fresh;
+        fresh.show_time = true;
+        fresh.server.SetUiNow(77);
+        REQUIRE(fresh.Accept(B));
+        fresh.Hello(B);
+        const Msgs greeting = fresh.New(B);
+        REQUIRE(greeting.size() >= 2);
+        CHECK(greeting[0].opcode == W::Opcode::Time);
+        CHECK(greeting[0].body.time.now_low == 77);
+        CHECK(greeting[1].opcode == W::Opcode::Welcome);
+    }
+    SECTION("a motion rewritten in place is no new event: no Time, not counted")
+    {
+        rig.fake.capacity[A] = 0;
+        rig.server.SetUiNow(100);
+        rig.server.SendPointerEnter(surface, 5, 5);
+        rig.server.SendPointerMotion(surface, 7, 7, 11);
+        rig.server.Flush();
+        rig.server.SendPointerMotion(surface, 8, 8, 12);
+        rig.server.Flush();
+        rig.fake.capacity[A] = 1U << 20;
+        const Msgs messages = rig.New(A);
+        CHECK(OpcodesOf(messages) ==
+              std::vector<W::Opcode>{W::Opcode::Time, W::Opcode::PointerEnter,
+                                     W::Opcode::PointerMotion});
+        CHECK(TimesOf(messages) == std::vector<uint32_t>{100});
+        REQUIRE(messages.size() == 3);
+        CHECK(messages[2].body.pointer_motion.x == 8);
+        // The client decoded exactly what was counted: a Wait that acks it leaves it quiet.
+        Wait(rig, A, Heard(rig, A));
+        CHECK(rig.server.AllQuiet());
+    }
+    SECTION("a motion queued before ui moved on is not rewritten: the newer one follows a Time")
+    {
+        rig.fake.capacity[A] = 0;
+        rig.server.SetUiNow(100);
+        rig.server.SendPointerEnter(surface, 5, 5);
+        rig.server.SendPointerMotion(surface, 7, 7, 11);
+        rig.server.Flush();
+        rig.server.SetUiNow(180);
+        rig.server.SendPointerMotion(surface, 8, 8, 12);
+        rig.server.Flush();
+        rig.fake.capacity[A] = 1U << 20;
+        const Msgs messages = rig.New(A);
+        CHECK(OpcodesOf(messages) ==
+              std::vector<W::Opcode>{W::Opcode::Time, W::Opcode::PointerEnter,
+                                     W::Opcode::PointerMotion, W::Opcode::Time,
+                                     W::Opcode::PointerMotion});
+        CHECK(TimesOf(messages) == std::vector<uint32_t>{100, 180});
+        Wait(rig, A, Heard(rig, A));
+        CHECK(rig.server.AllQuiet());
+    }
+}
+
+TEST_CASE("server T6: with no wake and nothing owed, time queues nothing and asks for no wake",
+          "[server][time]")
+{
+    Rig rig;
+    rig.show_time = true;
+    rig.Connect(A);
+    Wait(rig, A, Heard(rig, A));
+    REQUIRE(rig.server.AllQuiet());
+    CHECK(rig.server.NextWake() == -1);
+    for (int tick = 1; tick <= 10; ++tick)
+    {
+        rig.now += 100;
+        rig.server.Tick(rig.now);
+        rig.server.SetUiNow(rig.now);
+        CHECK_FALSE(rig.server.TimeReached(rig.now));
+    }
+    CHECK(rig.server.QueuedBytes(A) == 0);
+    CHECK(rig.New(A).empty());
+    CHECK(rig.server.NextWake() == -1);
+
+    SECTION("a wake is reported once, delivered by one Time, and then no longer asked for")
+    {
+        Wait(rig, A, Heard(rig, A), 1500);
+        CHECK(rig.server.NextWake() == 1500);
+        CHECK_FALSE(rig.server.TimeReached(1499));
+        CHECK(rig.server.NextWake() == 1500);
+        CHECK(rig.server.TimeReached(1500));
+        const Msgs told = rig.New(A);
+        REQUIRE(told.size() == 1);
+        CHECK(told[0].opcode == W::Opcode::Time);
+        CHECK(told[0].body.time.now_low == 1500);
+        CHECK(rig.server.NextWake() == -1);
+        CHECK_FALSE(rig.server.TimeReached(1500));
+    }
+}
+
+TEST_CASE("server T7: Advance needs the Tester role, Wait does not", "[server][time][roles]")
+{
+    SECTION("a client without the role is ended with NotPermitted")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Req(A, 0, W::Advance{1, 10});
+        CHECK(EndedWith(rig, A) == NotPermitted);
+        CHECK_FALSE(rig.server.CurrentAdvance().active);
+        CHECK_FALSE(rig.server.TimePacer().Held());
+    }
+    SECTION("a role other than the Tester's does not do")
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleAssistive)));
+        ConnectAs(rig, A, 4001);
+        rig.Req(A, 0, W::Advance{1, 10});
+        CHECK(EndedWith(rig, A) == NotPermitted);
+    }
+    SECTION("the role without the Service right does not do either")
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleTester)));
+        ConnectAs(rig, A, 4001, "test", false);
+        CHECK(rig.server.RolesOf(A) == 0);
+        rig.Req(A, 0, W::Advance{1, 10});
+        CHECK(EndedWith(rig, A) == NotPermitted);
+    }
+    SECTION("any client may Wait")
+    {
+        Rig rig;
+        rig.Connect(A);
+        Wait(rig, A, 3);
+        CHECK(EndedWith(rig, A) == 0);
+    }
+    SECTION("the Tester's Advance is recorded and takes the hold")
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleTester)));
+        ConnectAs(rig, A, 4001);
+        CHECK(rig.server.RolesOf(A) == S::RoleTester);
+        rig.now = 2000;
+        rig.Req(A, 0, W::Advance{7, 300});
+        CHECK(EndedWith(rig, A) == 0);
+        const Server::ActiveAdvance& advance = rig.server.CurrentAdvance();
+        REQUIRE(advance.active);
+        CHECK(advance.tester == A);
+        CHECK(advance.serial == 7);
+        CHECK(advance.steps == 0);
+        CHECK(advance.stall_since == 2000);
+        CHECK(rig.server.TimePacer().Held());
+        CHECK(advance.target == rig.server.UiNow() + 300);
+    }
+    SECTION("a request of more than MaxAdvanceMs is a BadMessage, the maximum is not")
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleTester)));
+        ConnectAs(rig, A, 4001);
+        rig.Req(A, 0, W::Advance{1, W::MaxAdvanceMs});
+        CHECK(EndedWith(rig, A) == 0);
+        Rig other;
+        REQUIRE(other.server.GrantRole(GrantFor(4001, S::RoleTester)));
+        ConnectAs(other, A, 4001);
+        other.Req(A, 0, W::Advance{1, W::MaxAdvanceMs + 1});
+        CHECK(EndedWith(other, A) == BadMessage);
+        CHECK_FALSE(other.server.CurrentAdvance().active);
+    }
+    SECTION("a second Advance meanwhile is answered Busy and changes nothing")
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleTester)));
+        ConnectAs(rig, A, 4001);
+        rig.Req(A, 0, W::Advance{1, 100});
+        const int64_t target = rig.server.CurrentAdvance().target;
+        rig.Req(A, 0, W::Advance{2, 500});
+        const Msgs answers = rig.New(A);
+        REQUIRE(answers.size() == 1);
+        REQUIRE(answers[0].opcode == W::Opcode::Advanced);
+        CHECK(answers[0].body.advanced.serial == 2);
+        CHECK(answers[0].body.advanced.status == W::AdvanceBusy);
+        CHECK(rig.server.CurrentAdvance().serial == 1);
+        CHECK(rig.server.CurrentAdvance().target == target);
+    }
+    SECTION("AnswerAdvance sends Advanced to the Tester with the stalling app and ends the advance")
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleTester)));
+        ConnectAs(rig, A, 4001);
+        rig.Req(A, 0, W::Advance{5, 0});
+        rig.server.SetUiNow(40);
+        rig.server.AnswerAdvance(W::AdvanceStalled, W::AdvancedWorked, "org.test.slow");
+        CHECK_FALSE(rig.server.CurrentAdvance().active);
+        const Msgs answers = rig.New(A);
+        REQUIRE(answers.size() == 1);
+        const W::Advanced& answer = answers[0].body.advanced;
+        CHECK(answer.serial == 5);
+        CHECK(answer.status == W::AdvanceStalled);
+        CHECK(answer.flags == W::AdvancedWorked);
+        CHECK(answer.now_low == 40);
+        CHECK(std::string(answer.app_id) == "org.test.slow");
+        rig.server.AnswerAdvance(W::AdvanceDone, 0, nullptr);
+        CHECK(rig.New(A).empty());
+    }
+}
+
+TEST_CASE("server T9: who is waited for", "[server][time]")
+{
+    Rig rig;
+    rig.show_time = true;
+    rig.Connect(A);
+    rig.Connect(B);
+    rig.Window(A, 1, 1, 100, 80);
+    rig.New(A);
+
+    SECTION("a client that never sent Wait is not in the quiet set, whatever it left unread")
+    {
+        rig.server.SetOutput(800, 600);
+        CHECK(rig.server.AllQuiet());
+        CHECK(rig.server.FirstBusy() == 0);
+        Wait(rig, A, Heard(rig, A));
+        CHECK(rig.server.AllQuiet());
+    }
+    SECTION("a timed client is quiet only while it has acked everything sent to it")
+    {
+        Wait(rig, A, Heard(rig, A));
+        REQUIRE(rig.server.AllQuiet());
+        rig.server.SetOutput(800, 600);
+        CHECK_FALSE(rig.server.AllQuiet());
+        CHECK(rig.server.FirstBusy() == A);
+        // Behind by one: not quiet. Exactly even: quiet.
+        Wait(rig, A, Heard(rig, A) - 1);
+        CHECK(rig.server.FirstBusy() == A);
+        Wait(rig, A, Heard(rig, A));
+        CHECK(rig.server.AllQuiet());
+    }
+    SECTION("a request other than Wait and Pong ends the quiet until the next Wait")
+    {
+        Wait(rig, A, Heard(rig, A));
+        REQUIRE(rig.server.AllQuiet());
+        const uint64_t timed = rig.server.TimedRequests();
+        rig.Req(A, 1, W::SetTitle{});
+        CHECK(rig.server.TimedRequests() == timed + 1);
+        CHECK(rig.server.FirstBusy() == A);
+        Wait(rig, A, Heard(rig, A));
+        CHECK(rig.server.AllQuiet());
+        CHECK(rig.server.TimedRequests() == timed + 1);
+    }
+    SECTION("a ping is an event the client must ack, and its Pong is no activity")
+    {
+        Wait(rig, A, Heard(rig, A));
+        REQUIRE(rig.server.AllQuiet());
+        rig.now += PingInterval + 100;
+        rig.server.Tick(rig.now);
+        rig.server.Flush();
+        CHECK(rig.server.FirstBusy() == A);
+        Wait(rig, A, Heard(rig, A));
+        REQUIRE(rig.server.AllQuiet());
+        const uint64_t timed = rig.server.TimedRequests();
+        rig.Req(A, 0, W::Pong{1});
+        CHECK(rig.server.AllQuiet());
+        CHECK(rig.server.TimedRequests() == timed);
+    }
+    SECTION("requests of a client that was not quiet are counted for the stall limit")
+    {
+        const uint64_t busy = rig.server.BusyRequests();
+        Wait(rig, A, Heard(rig, A));
+        CHECK(rig.server.BusyRequests() == busy);
+        REQUIRE(rig.server.AllQuiet());
+        Wait(rig, A, Heard(rig, A));
+        CHECK(rig.server.BusyRequests() == busy);
+        rig.server.SetOutput(800, 600);
+        Wait(rig, A, 0);
+        CHECK(rig.server.BusyRequests() == busy + 1);
+    }
+    SECTION("a client that ends stops being waited for at once")
+    {
+        Wait(rig, A, Heard(rig, A));
+        rig.server.SetOutput(800, 600);
+        REQUIRE(rig.server.FirstBusy() == A);
+        rig.server.ClientGone(A);
+        CHECK(rig.server.AllQuiet());
+        CHECK(rig.server.NextWake() == -1);
+    }
+    SECTION("a client ended by an error stops being waited for")
+    {
+        Wait(rig, A, Heard(rig, A));
+        rig.server.SetOutput(800, 600);
+        REQUIRE(rig.server.FirstBusy() == A);
+        rig.Req(A, 99, W::Attach{1});
+        REQUIRE_FALSE(rig.server.HasClient(A));
+        CHECK(rig.server.AllQuiet());
+    }
+    SECTION("an excluded client is not waited for until its next Wait")
+    {
+        Wait(rig, A, Heard(rig, A));
+        rig.server.SetOutput(800, 600);
+        char app[W::AppIdLength] = {};
+        REQUIRE(rig.server.ExcludeBusy(app));
+        CHECK(std::string(app) == "test");
+        CHECK(rig.server.AllQuiet());
+        CHECK_FALSE(rig.server.ExcludeBusy(app));
+        Wait(rig, A, 0);
+        CHECK(rig.server.FirstBusy() == A);
+    }
+    SECTION("a wake at or before what the client has heard is stale and asks for nothing")
+    {
+        rig.server.SetUiNow(100);
+        rig.server.SetOutput(800, 600);
+        Wait(rig, A, Heard(rig, A), 100);
+        CHECK(rig.server.NextWake() == -1);
+        Wait(rig, A, Heard(rig, A), 101);
+        CHECK(rig.server.NextWake() == 101);
+    }
+}
+
+TEST_CASE("server T13: the hold ends with the Tester's connection and ui goes on from its value",
+          "[server][time]")
+{
+    Rig rig;
+    REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleTester)));
+    ConnectAs(rig, A, 4001);
+    rig.now = 2000;
+    rig.Req(A, 0, W::Advance{1, 100000 / 10});
+    REQUIRE(rig.server.TimePacer().Held());
+    rig.server.SetUiNow(9000);
+    CHECK(rig.server.TimePacer().Now(2500) == 9000);
+    rig.server.ClientGone(A);
+    CHECK_FALSE(rig.server.TimePacer().Held());
+    CHECK_FALSE(rig.server.CurrentAdvance().active);
+    CHECK(rig.server.TimePacer().Now(2100) == 9100);
 }

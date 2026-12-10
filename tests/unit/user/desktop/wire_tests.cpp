@@ -24,8 +24,8 @@ namespace
 {
 
 // The requests come first, then the events. M42's and Y2's follow the window protocol's own.
-constexpr size_t RequestCount = 15 + 16 + 11 + 2;
-constexpr std::array<Opcode, 94> AllOpcodes = {
+constexpr size_t RequestCount = 15 + 16 + 11 + 2 + 2;
+constexpr std::array<Opcode, 98> AllOpcodes = {
     Opcode::Hello,         Opcode::CreateSurface, Opcode::DestroySurface, Opcode::SetTitle,
     Opcode::SetSizeLimits, Opcode::CreateBuffer,  Opcode::DestroyBuffer,  Opcode::Attach,
     Opcode::Damage,        Opcode::SetOpaque,     Opcode::RequestFrame,   Opcode::Commit,
@@ -37,7 +37,7 @@ constexpr std::array<Opcode, 94> AllOpcodes = {
     Opcode::AccessAttach,  Opcode::AccessQuery,   Opcode::AccessAction,   Opcode::AccessHighlight,
     Opcode::AccessNode,    Opcode::AccessChildren, Opcode::AccessString,  Opcode::AccessRange,
     Opcode::AccessDone,    Opcode::AccessEvent,   Opcode::AccessAnnounce,
-    Opcode::ClipboardSet,  Opcode::ClipboardGet,
+    Opcode::ClipboardSet,  Opcode::ClipboardGet,  Opcode::Wait,          Opcode::Advance,
     Opcode::Welcome,       Opcode::Output,        Opcode::Theme,          Opcode::Configure,
     Opcode::Close,         Opcode::Release,       Opcode::Frame,          Opcode::PointerEnter,
     Opcode::PointerLeave,  Opcode::PointerMotion, Opcode::PointerButton,  Opcode::PointerScroll,
@@ -48,7 +48,7 @@ constexpr std::array<Opcode, 94> AllOpcodes = {
     Opcode::ShellState,    Opcode::ShellWindow,   Opcode::AppMenuBegin,   Opcode::AppMenuItem,
     Opcode::AppMenuEnd,    Opcode::AppMenuState,  Opcode::ShellApp,       Opcode::Notification,
     Opcode::ShellWindowGone, Opcode::ShellAppGone, Opcode::ShellHint,     Opcode::AppSetting,
-    Opcode::ClipboardData,
+    Opcode::ClipboardData, Opcode::Time,          Opcode::Advanced,
     Opcode::AccessState,   Opcode::AccessKey,     Opcode::RelayAccessQuery,
     Opcode::RelayAccessAction, Opcode::RelayAccessNode, Opcode::RelayAccessChildren,
     Opcode::RelayAccessString, Opcode::RelayAccessRange, Opcode::RelayAccessDone,
@@ -276,7 +276,7 @@ TEST_CASE("wire.buffer size: the limits of 1.5 in 64 bits", "[wire]")
     CHECK_FALSE(ValidRole(5));
     CHECK_FALSE(ValidRole(16));
     CHECK_FALSE(ValidRole(0xFFFFFFFF));
-    CHECK(Version == 5);
+    CHECK(Version == 6);
     CHECK(static_cast<uint32_t>(ErrorCode::NotPermitted) == 8);
     CHECK(static_cast<uint32_t>(ErrorCode::TooManyClients) == 7);
     for (uint32_t side = SideBelow; side <= SideLeft; ++side)
@@ -953,13 +953,15 @@ constexpr NumberedRow NewRows[] = {
         {Opcode::ClipboardSet, 30, Direction::Requests, ObjectRule::None, 492},
         {Opcode::AppMenuChoose, 31, Direction::Requests, ObjectRule::None, 12},
         {Opcode::ClipboardGet, 32, Direction::Requests, ObjectRule::None, 4},
+        {Opcode::Wait, 37, Direction::Requests, ObjectRule::None, 12},
+        {Opcode::Advance, 38, Direction::Requests, ObjectRule::None, 8},
         {Opcode::SettingSet, 43, Direction::Requests, ObjectRule::None, 516},
         {Opcode::SettingValue, 44, Direction::Requests, ObjectRule::None, 516},
         {Opcode::AccessAttach, 56, Direction::Requests, ObjectRule::None, 4},
         {Opcode::AccessQuery, 57, Direction::Requests, ObjectRule::None, 32},
         {Opcode::AccessAction, 58, Direction::Requests, ObjectRule::None, 280},
         {Opcode::AccessHighlight, 59, Direction::Requests, ObjectRule::None, 20},
-        {Opcode::AccessNode, 60, Direction::Requests, ObjectRule::Numbered, 104},
+        {Opcode::AccessNode, 60, Direction::Requests, ObjectRule::Numbered, 360},
         {Opcode::AccessChildren, 61, Direction::Requests, ObjectRule::Numbered, 532},
         {Opcode::AccessString, 62, Direction::Requests, ObjectRule::Numbered, 276},
         {Opcode::AccessRange, 63, Direction::Requests, ObjectRule::Numbered, 148},
@@ -987,11 +989,13 @@ constexpr NumberedRow NewRows[] = {
         {Opcode::ShellHint, 137, Direction::Events, ObjectRule::None, 8},
         {Opcode::AppSetting, 138, Direction::Events, ObjectRule::Numbered, 516},
         {Opcode::ClipboardData, 141, Direction::Events, ObjectRule::None, 492},
+        {Opcode::Time, 144, Direction::Events, ObjectRule::None, 8},
+        {Opcode::Advanced, 145, Direction::Events, ObjectRule::None, 84},
         {Opcode::AccessState, 156, Direction::Events, ObjectRule::None, 4},
         {Opcode::AccessKey, 157, Direction::Events, ObjectRule::None, 12},
         {Opcode::RelayAccessQuery, 158, Direction::Events, ObjectRule::Numbered, 32},
         {Opcode::RelayAccessAction, 159, Direction::Events, ObjectRule::Numbered, 280},
-        {Opcode::RelayAccessNode, 160, Direction::Events, ObjectRule::None, 104},
+        {Opcode::RelayAccessNode, 160, Direction::Events, ObjectRule::None, 360},
         {Opcode::RelayAccessChildren, 161, Direction::Events, ObjectRule::None, 532},
         {Opcode::RelayAccessString, 162, Direction::Events, ObjectRule::None, 276},
         {Opcode::RelayAccessRange, 163, Direction::Events, ObjectRule::None, 148},
@@ -1021,7 +1025,7 @@ template <typename Body> Body Random(std::mt19937& random)
 TEST_CASE("wire.numbers: every message of M42 and Y2 at its number, direction, object and size",
           "[wire]")
 {
-    CHECK(std::size(NewRows) == 61);
+    CHECK(std::size(NewRows) == 65);
     for (const NumberedRow& row : NewRows)
     {
         INFO(row.number);
@@ -1720,6 +1724,36 @@ TEST_CASE("wire.access: the checks the server makes of a body", "[wire]")
     node.text_length = 256 * 1024 + 1;
     node.caret = AccessNone;
     CHECK_FALSE(ValidAccessNode(node));
+    // What the toolkit does not number is no node: the last of each is valid, the next is not.
+    {
+        const auto with = [](auto change)
+        {
+            AccessNode one = {};
+            one.caret = AccessNone;
+            one.anchor = AccessNone;
+            change(one);
+            return ValidAccessNode(one);
+        };
+        CHECK(with([](AccessNode& one) { one.role = MaxAccessRole; }));
+        CHECK_FALSE(with([](AccessNode& one) { one.role = MaxAccessRole + 1; }));
+        CHECK(with([](AccessNode& one) { one.states = AccessStateBits; }));
+        CHECK_FALSE(with([](AccessNode& one) { one.states = AccessStateBits + 1; }));
+        CHECK(with([](AccessNode& one) { one.actions = AccessActionBits; }));
+        CHECK_FALSE(with([](AccessNode& one) { one.actions = AccessActionBits + 1; }));
+        CHECK(with([](AccessNode& one) { one.relation = MaxAccessRelation; }));
+        CHECK_FALSE(with([](AccessNode& one) { one.relation = MaxAccessRelation + 1; }));
+        CHECK(with([](AccessNode& one) { one.minimum = 5; one.maximum = 5; }));
+        CHECK_FALSE(with([](AccessNode& one) { one.minimum = 6; one.maximum = 5; }));
+    }
+    node = {};
+    node.caret = AccessNone;
+    node.anchor = AccessNone;
+    std::memset(node.identifier, 'i', AccessTextLength - 1);
+    CHECK(ValidAccessNode(node));
+    node.identifier[AccessTextLength - 1] = 'i';
+    CHECK_FALSE(ValidAccessNode(node));
+    std::memcpy(node.identifier, "ok\x01", 4);
+    CHECK_FALSE(ValidAccessNode(node));
     node = {};
     node.status = 6;
     CHECK_FALSE(ValidAccessNode(node));
@@ -2350,6 +2384,51 @@ TEST_CASE("wire.access: highlight, event, action, announce and the empty reply",
     }
     AccessDone done = {7, AccessGone};
     CHECK(ValidAccessDone(done));
+}
+
+TEST_CASE("wire.time: Wait, Advance, Time and Advanced", "[wire]")
+{
+    Wait wait{7, 100, 0};
+    CHECK(ValidWait(wait));
+    wait = {7, NoWake, NoWake};
+    CHECK(ValidWait(wait));
+    wait = {7, 5, NoWake};
+    CHECK_FALSE(ValidWait(wait));
+
+    Advance advance{1, MaxAdvanceMs};
+    CHECK(ValidAdvance(advance));
+    advance.milliseconds = 0;
+    CHECK(ValidAdvance(advance));
+    advance.milliseconds = MaxAdvanceMs + 1;
+    CHECK_FALSE(ValidAdvance(advance));
+
+    CHECK_FALSE(ValidAdvanceStatus(0));
+    for (uint32_t status = AdvanceDone; status <= AdvanceSteps; ++status)
+    {
+        CHECK(ValidAdvanceStatus(status));
+    }
+    CHECK_FALSE(ValidAdvanceStatus(AdvanceSteps + 1));
+
+    Advanced advanced{};
+    advanced.status = AdvanceDone;
+    advanced.flags = AdvancedWorked | AdvancedFrameOwed | AdvancedTransition;
+    CHECK(ValidAdvanced(advanced));
+    advanced.flags = 8;
+    CHECK_FALSE(ValidAdvanced(advanced));
+    advanced.flags = 0;
+    advanced.status = 0;
+    CHECK_FALSE(ValidAdvanced(advanced));
+
+    Message message;
+    std::memset(&message, 0, sizeof(message));
+    message.opcode = Opcode::Advanced;
+    message.body.advanced.serial = 3;
+    message.body.advanced.status = AdvanceStalled;
+    CopyString(message.body.advanced.app_id, AppIdLength, "org.feather.slow");
+    const Bytes bytes = EncodeToBytes(message);
+    CHECK(bytes.size() == HeaderSize + 84);
+    CHECK(DecodeOne(Direction::Events, bytes) == DecodeStatus::Ready);
+    CHECK(DecodeOne(Direction::Requests, bytes) == DecodeStatus::Bad);
 }
 
 TEST_CASE("wire.display: the environment's name never reaches a set-id program", "[wire]")

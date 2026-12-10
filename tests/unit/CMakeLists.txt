@@ -244,6 +244,7 @@ add_executable(featheros_unit_tests
     user/desktop/desk_tests.cpp
     user/desktop/dock_tests.cpp
     user/desktop/dock_view_tests.cpp
+    user/desktop/pacer_tests.cpp
     user/desktop/effects_tests.cpp
     user/desktop/feather_tests.cpp
     user/desktop/frame_menu_tests.cpp
@@ -259,12 +260,17 @@ add_executable(featheros_unit_tests
     user/desktop/scene_tests.cpp
     user/desktop/veil_tests.cpp
     user/desktop/removable_tests.cpp
+    user/desktop/round_time_tests.cpp
+    user/desktop/start_role_tests.cpp
     user/desktop/seat_tests.cpp
     user/desktop/server_tests.cpp
     user/desktop/settings_tests.cpp
     user/desktop/session_accounts_tests.cpp
     user/desktop/session_config_tests.cpp
     user/desktop/settings_relay_tests.cpp
+    user/desktop/access_relay_tests.cpp
+    user/desktop/access_client_tests.cpp
+    user/desktop/access_reader_tests.cpp
     user/desktop/shell_app_tests.cpp
     user/desktop/session_server_tests.cpp
     user/desktop/console_keeper_tests.cpp
@@ -310,6 +316,20 @@ add_executable(featheros_unit_tests
     user/ui/text_input_tests.cpp
     user/ui/text_field_tests.cpp
     user/ui/window_host_tests.cpp
+    scene/bridge.cpp
+    scene/diff.cpp
+    scene/access_reader_tests.cpp
+    scene/elements_twin_tests.cpp
+    scene/golden.cpp
+    scene/golden_tests.cpp
+    scene/guest_tests.cpp
+    scene/picture.cpp
+    scene/picture_tests.cpp
+    scene/scene.cpp
+    scene/scene_tests.cpp
+    uitest/commands_tests.cpp
+    uitest/finder_tests.cpp
+    uitest/guest_backend_tests.cpp
     user/blend_tests.cpp
     user/canvas_tests.cpp
     user/shape_tests.cpp
@@ -501,12 +521,16 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/calculator.cpp"
     "${FEATHEROS_ROOT}/src/user/calendar.cpp"
     "${FEATHEROS_ROOT}/src/user/command_line.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/client/access_provider.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/client/access_reader.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/client/connection.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/client/layer.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/client/popup.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/client/shell.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/client/static_tree.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/client/test_pattern.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/client/window.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/access_relay.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/clipboard.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/settings_relay.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/clock.cpp"
@@ -520,8 +544,14 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/scene_file.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/frame_stats.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/log_budget.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/pacer.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/time_policy.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/start_role.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/round.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/seat.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_access.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_time.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/shell_link.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/stage.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/veil.cpp"
@@ -581,6 +611,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/trash/trash.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/access_messages.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/clipboard_messages.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wire/time_messages.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/decoder.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/descriptor_slot.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/encoder.cpp"
@@ -700,7 +731,13 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/ui/tooltip.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/widget.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/window.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/window_access.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/window_host.cpp"
+    "${FEATHEROS_ROOT}/src/user/uitest/commands.cpp"
+    "${FEATHEROS_ROOT}/src/user/uitest/finder.cpp"
+    "${FEATHEROS_ROOT}/src/user/uitest/guest_backend.cpp"
+    "${FEATHEROS_ROOT}/src/user/uitest/path.cpp"
+    "${FEATHEROS_ROOT}/src/user/uitest/run.cpp"
     "${FEATHEROS_ROOT}/src/user/vi_editor.cpp"
     "${FEATHEROS_ROOT}/src/user/wickdeep/art.cpp"
     "${FEATHEROS_ROOT}/src/kernel/arch/aarch64/device_tree.cpp"
@@ -777,7 +814,7 @@ add_executable(featheros_unit_tests
 target_compile_features(featheros_unit_tests PRIVATE cxx_std_23)
 # FeatherOS's C++ library is tested in a namespace of its own, beside the host's std, and with
 # the warnings its usual place as a system include directory hides.
-target_compile_definitions(featheros_unit_tests PRIVATE FEATHEROS_HOST_TEST
+target_compile_definitions(featheros_unit_tests PRIVATE FEATHEROS_HOST_TEST FEATHEROS_TEST_BUILD=1
     FEATHEROS_STD_NAMESPACE=featheros_std
     FEATHEROS_FONT_DIRECTORY="${FEATHEROS_ROOT}/initramfs/fonts"
     FEATHEROS_SYSCALL_ABI_HEADER="${FEATHEROS_ROOT}/src/user/syscall_abi.h"
@@ -791,6 +828,8 @@ target_compile_definitions(featheros_unit_tests PRIVATE FEATHEROS_HOST_TEST
     FEATHEROS_FONT_REFERENCE="${CMAKE_CURRENT_SOURCE_DIR}/user/data/font_reference.txt"
     FEATHEROS_FONT_CASES="${CMAKE_CURRENT_SOURCE_DIR}/user/data/ffnt_cases.txt"
     FEATHEROS_TREE_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/user/data"
+    FEATHEROS_SCENE_GOLDEN_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/scene/golden"
+    FEATHEROS_SCENE_ACTUAL_DIRECTORY="${CMAKE_CURRENT_BINARY_DIR}/scene"
     FEATHEROS_APPS_DIRECTORY="${FEATHEROS_ROOT}/initramfs/apps"
     FEATHEROS_APPS_TEST_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/user/data/apps")
 set_source_files_properties(libcxx/algorithm_tests.cpp libcxx/array_span_tests.cpp
@@ -882,6 +921,18 @@ if (FEATHEROS_PYTHON)
 endif ()
 
 catch_discover_tests(featheros_unit_tests)
+
+# The production half of compositor time's security (design 7, I7): the same policy file built
+# without FEATHEROS_TEST_BUILD must refuse Wait and Advance.
+add_executable(featheros_time_production_tests
+    user/desktop/time_production_tests.cpp
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/time_policy.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/start_role.cpp")
+target_compile_features(featheros_time_production_tests PRIVATE cxx_std_23)
+target_include_directories(featheros_time_production_tests PRIVATE
+    "${FEATHEROS_ROOT}/src" "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(featheros_time_production_tests PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(featheros_time_production_tests)
 
 # The host renderer of the desktop's artwork, which the gui.* checks compare with the design. It
 # draws with the code the programs run.
@@ -1003,6 +1054,13 @@ add_executable(guirender
 target_compile_features(guirender PRIVATE cxx_std_23)
 target_compile_definitions(guirender PRIVATE FEATHEROS_HOST_TEST FEATHEROS_DOCUMENT_HOST_USER)
 target_include_directories(guirender PRIVATE "${FEATHEROS_ROOT}/src" "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# The host scene harness compares its screen with guirender's.
+add_dependencies(featheros_unit_tests guirender)
+target_compile_definitions(featheros_unit_tests PRIVATE
+    FEATHEROS_GUIRENDER="$<TARGET_FILE:guirender>"
+    FEATHEROS_SYSTEM_DIRECTORY="${FEATHEROS_ROOT}/initramfs"
+    FEATHEROS_SCENE_OUTPUT="${CMAKE_CURRENT_BINARY_DIR}")
 
 # tools/text/repin.py, the picture pins' review and rewrite, on a fabricated run.
 add_test(NAME text.repin COMMAND python3 "${FEATHEROS_ROOT}/tools/text/test_repin.py")

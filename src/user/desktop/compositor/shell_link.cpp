@@ -211,7 +211,8 @@ void ShellLink::CollectState()
     body.focused_window = manager.Focused();
     body.focused_app = m_server->ClientOf(manager.Focused());
     body.flags = (m_desk->ViewOpen() ? Wire::ShellViewOpen : 0) |
-                 (m_server->Closed() ? Wire::ShellLocked : 0);
+                 (m_server->Closed() ? Wire::ShellLocked : 0) |
+                 (m_server->ReaderAttached() ? Wire::ShellReaderAttached : 0);
     if (!Same(body, m_state))
     {
         m_state = body;

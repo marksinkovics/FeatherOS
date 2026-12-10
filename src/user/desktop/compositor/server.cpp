@@ -1,6 +1,7 @@
 #include "user/desktop/compositor/server.h"
 
 #include "user/desktop/compositor/curtain.h"
+#include "user/desktop/compositor/time_policy.h"
 #include "user/desktop/session/lock.h"
 
 #include "user/desktop/wire/encoder.h"
@@ -51,11 +52,8 @@ int32_t ClampPosition(int64_t value)
     return static_cast<int32_t>(std::clamp<int64_t>(value, -limit, limit));
 }
 
-// The role a request needs, 0 for none: the shell's requests. An app's menus, notifications, flags
-// and replies need none. A bit no process can hold stands for "nobody yet": the settings relay is
-// the accessibility one (requests 56 to 66) M42b's, so those answer NotPermitted to everybody.
-constexpr uint32_t RoleNobody = 0x80000000U;
-
+// The role a request needs, 0 for none: the shell's requests, and the reader's. An app's menus,
+// notifications, flags and replies need none.
 uint32_t RoleNeeded(Opcode opcode)
 {
     switch (opcode)
@@ -77,14 +75,7 @@ uint32_t RoleNeeded(Opcode opcode)
     case Opcode::AccessQuery:
     case Opcode::AccessAction:
     case Opcode::AccessHighlight:
-    case Opcode::AccessNode:
-    case Opcode::AccessChildren:
-    case Opcode::AccessString:
-    case Opcode::AccessRange:
-    case Opcode::AccessDone:
-    case Opcode::AccessEvent:
-    case Opcode::AccessAnnounce:
-        return RoleNobody;
+        return Session::RoleAssistive;
     default:
         return 0;
     }
@@ -414,6 +405,8 @@ bool Server::TakeLockAsked()
 void Server::ApplyPhase()
 {
     const bool closed = Closed();
+    m_ring_wanted = false;
+    HideRing();
     if (m_curtain != nullptr)
     {
         if (closed)
@@ -489,6 +482,11 @@ bool Server::GrantRole(const Session::Grant& grant, int64_t now)
             {Session::ProcessOf(grant.process_low, grant.process_high), at + RoleGreetingMs});
     }
     return granted;
+}
+
+uint32_t Server::RolesOfProcess(uint64_t process) const
+{
+    return m_roles.Of(process);
 }
 
 void Server::RevokeRole(uint64_t process)
@@ -569,7 +567,20 @@ void Server::ClientGone(ClientId client)
 void Server::Teardown(Client* client)
 {
     client->tearing = true;
+    ReleaseHold(client);
     m_settings.DropClient(client->id);
+    if (client->id == m_reader)
+    {
+        DropReader();
+    }
+    {
+        std::vector<AccessRelay::Pending> gone;
+        m_access.DropApp(client->id, &gone);
+        for (const AccessRelay::Pending& pending : gone)
+        {
+            ReplyToReader(pending.reply, pending.reader_serial, Wire::AccessGone);
+        }
+    }
     if (!client->superseded && m_roles.Holds(client->process, Session::RoleShell))
     {
         // A shell that is started again is asked again by the Settings clients (1.6).
@@ -648,6 +659,7 @@ void Server::Shutdown()
         return;
     }
     m_shutdown = true;
+    HideRing();
     std::vector<ClientId> ids;
     ids.reserve(m_clients.size());
     for (const auto& entry : m_clients)
@@ -713,6 +725,17 @@ bool Server::Append(Client* client, Opcode opcode, uint32_t object, const uint8_
     {
         return false;
     }
+#if FEATHEROS_TEST_BUILD
+    // I2: every event follows the Time of the moment it was queued.
+    if (client->heard < m_ui)
+    {
+        SendTime(client);
+        if (client->doomed)
+        {
+            return false;
+        }
+    }
+#endif
     if (client->out.size() + size > Wire::MaxQueuedOutput)
     {
         client->doomed = true;
@@ -722,6 +745,7 @@ bool Server::Append(Client* client, Opcode opcode, uint32_t object, const uint8_
     client->tail_opcode = opcode;
     client->tail_object = object;
     client->out.insert(client->out.end(), data, data + size);
+    ++client->sent;
     return true;
 }
 
@@ -767,7 +791,12 @@ void Server::FlushMotion(Surf* surf)
     {
         return;
     }
-    if (client->tail_start >= 0 && client->tail_opcode == Opcode::PointerMotion &&
+    // A motion queued before ui moved on is not rewritten: the new one must follow a Time (I2).
+    bool stale = false;
+#if FEATHEROS_TEST_BUILD
+    stale = client->heard < m_ui;
+#endif
+    if (!stale && client->tail_start >= 0 && client->tail_opcode == Opcode::PointerMotion &&
         client->tail_object == surf->number &&
         client->out.size() - static_cast<size_t>(client->tail_start) == size)
     {
@@ -905,6 +934,7 @@ void Server::SendGreeting(Client* client)
     theme.accent = m_accent;
     theme.flags = m_theme_flags;
     Queue(client, 0, theme);
+    SendAccessState(client);
 }
 
 void Server::SetScale(uint32_t scale)
@@ -988,6 +1018,8 @@ void Server::Tick(int64_t now)
     AdvanceTo(now);
     m_clipboard.Expire(m_now);
     m_settings.Expire(m_now);
+    ExpireAccess();
+    UpdateRing();
     const bool late = watched >= 0 && m_now - watched > LoopLateAfter;
     if (m_grace_active && m_now >= m_grace_until)
     {
@@ -1089,6 +1121,10 @@ int64_t Server::NextDeadline() const
     {
         next = due;
     }
+    if (const int64_t due = m_access.Deadline(); due >= 0 && (next < 0 || due < next))
+    {
+        next = due;
+    }
     if (m_watch_due >= 0 && WatchedPingOutstanding())
     {
         next = next < 0 || m_watch_due < next ? m_watch_due : next;
@@ -1175,9 +1211,11 @@ bool Server::FrameOwedTo(const Surf* surf, const std::vector<NodeId>& visible) c
     {
         return true;
     }
-    // A covered window whose thumbnail is shown counts as drawn, at an interval of its own.
+    // A covered window whose thumbnail is shown counts as drawn, at an interval of its own. Held
+    // time has no real-time throttle: the frame is owed at the next tick of the grid, or an
+    // Advance could end with it still owed.
     return std::binary_search(m_thumbnailed.begin(), m_thumbnailed.end(), surf->id) &&
-           m_now - surf->frame_sent_at >= ThumbnailFrameInterval;
+           (m_pacer.Held() || m_now - surf->frame_sent_at >= ThumbnailFrameInterval);
 }
 
 bool Server::NeedsFrame() const
@@ -1235,7 +1273,7 @@ void Server::SetThumbnailed(const std::vector<SurfaceId>& surfaces)
 
 int64_t Server::FrameWake() const
 {
-    if (m_thumbnailed.empty() || !AnyFrameOwed())
+    if (m_thumbnailed.empty() || !AnyFrameOwed() || m_pacer.Held())
     {
         return -1;
     }
@@ -1345,6 +1383,23 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
     {
         return Failure(ErrorCode::BadDescriptor, "descriptor with a message that takes none");
     }
+    if ((message.opcode == Opcode::Wait || message.opcode == Opcode::Advance) &&
+        !TimeRequestPermitted(message.opcode, HeldRoles(client)))
+    {
+        return Failure(ErrorCode::NotPermitted, "not permitted");
+    }
+    if (client->timed)
+    {
+        m_busy_requests += TimedQuiet(client) ? 0 : 1;
+        if (message.opcode != Opcode::Wait && message.opcode != Opcode::Pong)
+        {
+            ++m_timed_requests;
+        }
+    }
+    if (message.opcode != Opcode::Wait && message.opcode != Opcode::Pong)
+    {
+        client->quiet = false;
+    }
     if (const uint32_t needed = RoleNeeded(message.opcode); needed != 0)
     {
         // Asked of the table at every request, by the process the kernel named at accept (I1).
@@ -1367,6 +1422,12 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
         return OnDestroyBuffer(client, message.object);
     case Opcode::Pong:
         return OnPong(client, body.pong.serial);
+#if FEATHEROS_TEST_BUILD
+    case Opcode::Wait:
+        return OnWait(client, body.wait);
+    case Opcode::Advance:
+        return OnAdvance(client, body.advance);
+#endif
     case Opcode::ShellAttach:
         return OnShellAttach(client, body.shell_attach);
     case Opcode::ShellAction:
@@ -1404,6 +1465,28 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
         return OnRegisterShortcut(client, body.register_shortcut);
     case Opcode::SetLook:
         return OnSetLook(client, body.set_look);
+    case Opcode::AccessAttach:
+        return OnAccessAttach(client, body.access_attach);
+    case Opcode::AccessQuery:
+        return OnAccessQuery(client, body.access_query);
+    case Opcode::AccessAction:
+        return OnAccessAction(client, body.access_action);
+    case Opcode::AccessHighlight:
+        return OnAccessHighlight(client, body.access_highlight);
+    case Opcode::AccessEvent:
+        return OnAccessEvent(client, message.object, body.access_event);
+    case Opcode::AccessAnnounce:
+        return OnAccessAnnounce(client, body.access_announce);
+    case Opcode::AccessNode:
+        return OnAccessNode(client, message.object, body.access_node);
+    case Opcode::AccessChildren:
+        return OnAccessChildren(client, message.object, body.access_children);
+    case Opcode::AccessString:
+        return OnAccessString(client, message.object, body.access_string);
+    case Opcode::AccessRange:
+        return OnAccessRange(client, message.object, body.access_range);
+    case Opcode::AccessDone:
+        return OnAccessDone(client, message.object, body.access_done);
     default:
         break;
     }

@@ -1,3 +1,4 @@
+from smoke.cases.access import Access
 from smoke.cases.ahci import Ahci
 from smoke.cases.apps import Apps
 from smoke.cases.calc import Calc
@@ -162,6 +163,12 @@ SWITCHES = {
         CompositorStats,
         "Drag a window over another 200 steps with compositor --stats, "
         "check the picture and the stats lines, and print them",
+    ),
+    "access": (
+        Access,
+        "Run uitest with the Assistive and Tester roles against elements "
+        "under the compositor: dump, press, focus, and a toast that ends by "
+        "advanced time",
     ),
     "elements": (
         Elements,

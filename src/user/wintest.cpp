@@ -34,6 +34,7 @@ constexpr char Usage[] =
     "               [--die-on-click [--mid-frame]] [--die-on-enter] [--die-on-resize] [--popup]\n"
     "               [--stop-file path] [--key-color]\n"
     "               [--slow-resize ms | --ignore-resize] [--self-resize WxH] [--pointer n]\n"
+    "               [--delay ms]\n"
     "       wintest --crash|--churn|--lie-size|--lie-opaque|--bad-message|--flood|\n"
     "               --no-read|--hang|--many|--under-flood|--clipboard [argument] (--help)\n"
     "       wintest --descriptors FILE | --start-shell [FILE]\n"
@@ -68,7 +69,9 @@ constexpr char Help[] =
     "resizes itself to that size when its window is first presented and prints 'self-resize "
     "WxH'.\n"
     "--pointer n asks for the pointer shape n (1 Arrow, 2 Link, 3 Text, ... 13 Precise) over the "
-    "window.\n";
+    "window.\n"
+    "--delay ms waits that long before it connects, so that several windows started together map "
+    "in a fixed order.\n";
 
 constexpr int ConnectTimeoutMs = 5000;
 constexpr int DieFlushTimeoutMs = 1000;
@@ -94,6 +97,7 @@ struct Options
     bool popup = false;
     const char* stop_file = nullptr;
     unsigned long slow_resize_ms = 0;
+    unsigned long delay_ms = 0;
     bool ignore_resize = false;
     bool self_resize = false;
     uint32_t self_width = 0;
@@ -174,6 +178,15 @@ bool ParseOptions(int argc, char** argv, Options* options)
         else if (strcmp(argv[i], "--stop-file") == 0 && i + 1 < argc)
         {
             options->stop_file = argv[++i];
+        }
+        else if (strcmp(argv[i], "--delay") == 0 && i + 1 < argc)
+        {
+            unsigned long long milliseconds = 0;
+            if (!FeatherOS::User::ParseUnsigned(argv[++i], &milliseconds) || milliseconds > 60000)
+            {
+                return false;
+            }
+            options->delay_ms = static_cast<unsigned long>(milliseconds);
         }
         else if (strcmp(argv[i], "--slow-resize") == 0 && i + 1 < argc)
         {
@@ -729,6 +742,10 @@ int main(int argc, char** argv)
     {
         fputs(Usage, stderr);
         return 1;
+    }
+    if (options.delay_ms != 0)
+    {
+        usleep(static_cast<unsigned int>(options.delay_ms) * 1000);
     }
     D::SocketPeer peer;
     // Connect passes the gate, so a program started by `desktop` is granted before its Hello.

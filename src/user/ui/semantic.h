@@ -132,6 +132,9 @@ struct SemanticNode
     std::string_view value;
     std::string_view description;
     std::string_view shortcut;
+    // Widget::Identifier for a widget's own node (sub 0), empty for an item. App-chosen: a reader
+    // treats it as untrusted, like the name.
+    std::string_view identifier;
     uint32_t states = 0;
     uint32_t actions = 0;
     Rectangle bounds{0, 0, 0, 0};
@@ -218,13 +221,22 @@ struct WalkedNode
 {
     SemanticNode node;
     size_t depth;
+    // The same text as node.identifier: Widget::Identifier for its own node, empty for an item; a
+    // view valid until the widget changes.
+    std::string_view identifier;
 };
 std::vector<WalkedNode> WalkTree(const Window& window);
 
 // A line per node: two spaces of indent per level, the role, "the name", =value (a number or a
-// quoted string, left out when there is none), {the states}, and x,y wxh, unless `with_bounds`
-// is false. Strings stop at 255 bytes and show control characters as \xNN.
+// quoted string, left out when there is none), #"the identifier" (only when set), {the states}, and
+// x,y wxh, unless `with_bounds` is false. Strings stop at 255 bytes and show control characters
+// as \xNN.
 std::string DumpTree(const Window& window, bool with_bounds = true);
+// One line of DumpTree, without the newline.
+std::string DumpNodeLine(const WalkedNode& walked, bool with_bounds = true);
+// A string as a dump writes it inside quotes: quotes, backslashes and control bytes escaped, cut
+// past 255 bytes. For text a program chose, so that it cannot forge a line.
+std::string DumpEscaped(std::string_view text);
 
 // Decimal digits and nothing else, as an anchor in a SetSelection's text; false when it is not.
 bool ParseDecimal(std::string_view text, uint32_t* value);

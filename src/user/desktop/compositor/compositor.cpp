@@ -5,11 +5,13 @@
 #include "user/desktop/compositor/frame_stats.h"
 #include "user/desktop/compositor/log_budget.h"
 #include "user/desktop/compositor/output.h"
+#include "user/desktop/compositor/round.h"
 #include "user/desktop/compositor/scene_file.h"
 #include "user/desktop/compositor/seat.h"
 #include "user/desktop/compositor/server.h"
 #include "user/desktop/compositor/shell_link.h"
 #include "user/desktop/compositor/stage.h"
+#include "user/desktop/compositor/start_role.h"
 #include "user/desktop/compositor/transport.h"
 #include "user/desktop/compositor/veil.h"
 #include "user/desktop/session/control.h"
@@ -35,6 +37,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -62,14 +65,14 @@ constexpr char Usage[] =
     "usage: compositor [--dev] [--theme id] [--buttons left|right] [--reserve t,r,b,l] "
     "[--workspaces n] [--log] [--stats] [--reduce-motion] [--hold-animations ms] "
     "[--ctrl-alt-super] [--scale 1000|2000] [--start \"program args\"] "
-    "[--session-fd n] [--start-role shell|assistive \"program args\"] [--boot-veil] "
+    "[--session-fd n] [--start-role shell|assistive|tester \"program args\"] [--boot-veil] "
     "[--hold-veil n]\n";
 constexpr char Help[] =
     "usage: compositor [--dev] [--theme id] [--buttons left|right] [--reserve t,r,b,l]\n"
     "                  [--workspaces n] [--log] [--stats] [--reduce-motion]\n"
     "                  [--hold-animations ms] [--ctrl-alt-super] [--scale 1000|2000]\n"
     "                  [--start \"program args\"]\n"
-    "                  [--session-fd n] [--start-role shell|assistive \"program args\"]\n"
+    "                  [--session-fd n] [--start-role shell|assistive|tester \"program args\"]\n"
     "Takes the screen of the console it runs on and shows the desktop's wallpaper, the pointer\n"
     "and the windows of the programs that connect to the abstract socket FEATHER_DISPLAY (default\n"
     "feather-desktop). --dev ends it with Ctrl+Alt+Backspace; SIGTERM always does. --theme takes\n"
@@ -84,7 +87,8 @@ constexpr char Help[] =
     "--session-fd n is the control channel of `desktop` (design M42 1.2): it grants and revokes\n"
     "roles by process, ends the clients and the compositor, and hears Ready; the compositor ends\n"
     "when it closes, and waits up to 10 s for its name. --start-role runs a program that holds\n"
-    "that role from its start (for tests without `desktop`).\n"
+    "that role from its start (for tests without `desktop`); tester, in test builds only, is\n"
+    "Assistive and Tester together, for `uitest`.\n"
     "--boot-veil, when the screen is first Hidden (the boot splash is up), shows the splash's\n"
     "last picture over everything and fades it out in 240 ms once the screen under it is whole,\n"
     "or after 3 s. --hold-veil (with --dev only) keeps it at that opacity, 0 to 255.\n"
@@ -183,7 +187,6 @@ uint64_t StartAsPerson(const char* command)
     return FeatherOS::User::SpawnWith(command, &request);
 }
 
-constexpr int MaxPresentFailures = 10;
 // The screen, the pointer, the wake pipe, the listener and the control channel, before the
 // clients.
 constexpr size_t FixedPolled = 5;
@@ -192,8 +195,6 @@ constexpr size_t MouseLimit = 2048;
 constexpr uint32_t ControlAlt = FB_MOD_CONTROL | FB_MOD_ALT;
 constexpr size_t StatsCapacity = 4096;
 constexpr long MaxHoldMilliseconds = 60000;
-// Flush and Settle passes after the loop's last one while a Configure still waits.
-constexpr int MaxConfigureRounds = 4;
 
 volatile sig_atomic_t Terminated = 0;
 int WakeWriter = -1;
@@ -226,7 +227,7 @@ struct Options
     int session_fd = -1;
     struct RoleStart
     {
-        uint32_t role;
+        FeatherOS::Desktop::StartRole role;
         std::string command;
     };
     std::vector<RoleStart> role_starts;
@@ -351,14 +352,12 @@ bool ParseOptions(int argc, char** argv, Options* options)
             {
                 return false;
             }
-            const bool shell = strcmp(argv[i + 1], "shell") == 0;
-            if (!shell && strcmp(argv[i + 1], "assistive") != 0)
+            FeatherOS::Desktop::StartRole role = {};
+            if (!FeatherOS::Desktop::ParseStartRole(argv[i + 1], &role))
             {
                 return false;
             }
-            options->role_starts.push_back({shell ? FeatherOS::Desktop::Session::RoleShell
-                                                  : FeatherOS::Desktop::Session::RoleAssistive,
-                                            argv[i + 2]});
+            options->role_starts.push_back({role, argv[i + 2]});
             i += 2;
         }
         else if (strcmp(key, "--buttons") == 0)
@@ -418,6 +417,14 @@ int64_t NowMilliseconds()
         return 0;
     }
     return FeatherOS::Desktop::MillisecondsOf(now.tv_sec, now.tv_nsec);
+}
+
+// The desk's clock is compositor time, which the round keeps in the server.
+const FeatherOS::Desktop::Server* UiSource = nullptr;
+
+int64_t UiMilliseconds()
+{
+    return UiSource != nullptr ? UiSource->UiNow() : NowMilliseconds();
 }
 
 int64_t NowMicroseconds()
@@ -483,12 +490,13 @@ Resources MeasureResources()
     return resources;
 }
 
-class Compositor final : private DeskLog
+class Compositor final : private DeskLog, private FeatherOS::Desktop::RoundHost
 {
 public:
     explicit Compositor(const Options& options)
         : m_options(options), m_server(&m_transport, &m_stage.GetScene()),
-          m_desk(&m_server, &m_stage.GetScene()), m_seat(&m_desk, options.ctrl_alt_super)
+          m_desk(&m_server, &m_stage.GetScene()), m_seat(&m_desk, options.ctrl_alt_super),
+          m_round(this, &m_stage, &m_server, &m_desk, &m_shell_link, &m_seat, options.scale)
     {
         m_server.SetCurtain(&m_stage.GetCurtain());
         m_transport.BindServer(&m_server);
@@ -515,6 +523,24 @@ private:
     void PopupMapped(SurfaceId surface, int32_t x, int32_t y, uint32_t width,
                      uint32_t height) override;
 
+    int64_t Time() override;
+    FeatherOS::Graphics::Surface* Target() override;
+    bool Present(const FeatherOS::Graphics::Region& changed) override;
+    bool MayPresent() override;
+    bool ApplyNextInput() override;
+    void ReadClient(FeatherOS::Desktop::ClientId client, int64_t now) override;
+    void ReportRoles() override;
+    void ShortcutsIgnored(uint64_t count) override;
+    void VeilGone() override;
+    void VeilFirstFrame(const FeatherOS::Desktop::Veil& veil,
+                        const FeatherOS::Graphics::Surface& screen) override;
+    void Composing() override;
+    void Composed() override;
+    void FrameShown(const FeatherOS::Graphics::Region& changed) override;
+    void BudgetEnded(uint64_t ends, int64_t now) override;
+    void Held(const std::vector<std::string>& names) override;
+    void PresentFailed() override;
+
     // A grant that arrives while connections are being taken is in before the Server is asked.
     class DrainBeforeAccept final : public SocketTransport::AcceptHook
     {
@@ -534,7 +560,6 @@ private:
     void DrainControl();
     void ReadHungUpClients(int64_t now, const std::vector<SocketTransport::Entry>& clients,
                            const std::vector<pollfd>& polled);
-    void ReportUngreetedRoleHolders();
     bool SendControl(FeatherOS::Desktop::Session::ControlOp op, const void* body, size_t size);
     void StartClients();
     void ReapClients();
@@ -542,16 +567,10 @@ private:
     void CloseMouse();
     bool DrainOutput();
     void DrainMouse();
-    void Apply();
-    void Settle();
-    void ReadClients(int64_t now, const std::vector<SocketTransport::Entry>& clients,
-                     const std::vector<pollfd>& polled);
     int32_t Timeout(int64_t now_us) const;
     void ApplyOutputEvent(const Event& event);
     void ApplyMouse(const input_event& record);
     void ReplayAbsolute(uint32_t time_ms);
-    void Feed(int64_t now);
-    void Frame(int64_t start_ms);
     void StatsKey(const Event& event);
     void StatsFrame(int64_t start_us, int64_t painted_us, int64_t presented_us, int64_t due_ms,
                     const FeatherOS::Graphics::Region& changed);
@@ -565,27 +584,22 @@ private:
     // the transport, the desk over the server and the scene, and the seat calls into the desk.
     Options m_options;
     Stage m_stage;
-    // After the stage, whose scene holds its node.
-    FeatherOS::Desktop::Veil m_veil{&m_stage.GetScene()};
-    bool m_veil_reported = false;
     SocketTransport m_transport;
     Server m_server;
     FeatherOS::Desktop::Desk m_desk;
     FeatherOS::Desktop::ShellLink m_shell_link{&m_server, &m_desk};
     Seat m_seat;
     Output m_output;
-    FeatherOS::Desktop::FrameClock m_clock;
+    FeatherOS::Desktop::Round m_round;
     int m_mouse = -1;
     int m_control = -1;
     DrainBeforeAccept m_accept_hook{this};
     FeatherOS::Desktop::Session::ControlReader m_control_reader;
     int m_wake_reader = -1;
     int m_wake_writer = -1;
-    uint64_t m_frames = 0;
     uint64_t m_frames_reported = 0;
     size_t m_clients_reported = 0;
     uint64_t m_gone_reported = 0;
-    uint64_t m_shortcuts_reported = 0;
     size_t m_buffers_reported = 0;
     // Two budgets, so that windows coming and going cannot use up the lines that report idle and
     // resources, nor the other way round.
@@ -595,9 +609,9 @@ private:
     int64_t m_log_retry = -1;
     std::string m_scene_reported;
     std::vector<uint64_t> m_children;
-    int m_present_failures = 0;
+    // The children of --start-role, whose grant ends with them: a process id is reused.
+    std::vector<uint64_t> m_role_children;
     bool m_quit = false;
-    bool m_failed = false;
     // The tablet's last position while the screen was not shown (see ReplayAbsolute).
     int32_t m_away_x = 0;
     int32_t m_away_y = 0;
@@ -614,6 +628,12 @@ private:
     uint32_t m_input_ms = 0;
     std::vector<Event> m_output_events;
     std::vector<input_event> m_mouse_records;
+    size_t m_next_output = 0;
+    size_t m_next_mouse = 0;
+    // The frame being measured.
+    int64_t m_start_us = 0;
+    int64_t m_painted_us = 0;
+    int64_t m_due_ms = FeatherOS::Desktop::NoDeadline;
 };
 
 Compositor::~Compositor()
@@ -871,7 +891,7 @@ bool Compositor::Start()
     m_stage.SetOutput(m_output.Width(), m_output.Height());
     if (m_options.boot_veil)
     {
-        m_veil.Arm(&LoadBootPicture, m_options.hold_veil);
+        m_round.BootVeil().Arm(&LoadBootPicture, m_options.hold_veil);
     }
     m_stage.SetTheme(m_options.theme, FeatherOS::UI::AccentId::Default);
     m_seat.SetOutput(m_output.Width(), m_output.Height());
@@ -884,7 +904,8 @@ bool Compositor::Start()
     m_desk.SetWorkspaceCount(m_options.workspaces);
     m_desk.SetMotion(m_options.reduce_motion, m_options.hold_animations);
     m_desk.SetTransitions(FeatherOS::Desktop::Desk::AllTransitions);
-    m_desk.SetClock(&NowMilliseconds);
+    UiSource = &m_server;
+    m_desk.SetClock(&UiMilliseconds);
     m_desk.SetOutput(m_output.Width(), m_output.Height());
     m_server.SetOutput(m_output.Width(), m_output.Height());
     m_server.SetTheme(static_cast<uint32_t>(m_options.theme),
@@ -904,15 +925,19 @@ void Compositor::StartClients()
             printf("compositor: cannot start \"%s\"\n", start.command.c_str());
             continue;
         }
+        const FeatherOS::Desktop::Session::Grant grant =
+            FeatherOS::Desktop::StartGrant(child, start.role);
+        if (!m_server.GrantRole(grant))
+        {
+            // Left running it would connect without the role it was started for.
+            printf("compositor: cannot grant role to \"%s\"\n", start.command.c_str());
+            kill(static_cast<pid_t>(child), SIGKILL);
+            int status = 0;
+            waitpid(static_cast<pid_t>(child), &status, 0);
+            continue;
+        }
         m_children.push_back(child);
-        FeatherOS::Desktop::Session::Grant grant = {};
-        grant.process_low = static_cast<uint32_t>(child);
-        grant.process_high = static_cast<uint32_t>(child >> 32);
-        grant.roles = start.role;
-        grant.flags = FeatherOS::Desktop::Session::GrantByUser;
-        strcpy(grant.app_id,
-               start.role == FeatherOS::Desktop::Session::RoleShell ? "shell" : "reader");
-        m_server.GrantRole(grant);
+        m_role_children.push_back(child);
     }
     for (const std::string& command : m_options.starts)
     {
@@ -934,6 +959,19 @@ void Compositor::ReapClients()
         const pid_t reaped = waitpid(static_cast<pid_t>(m_children[index - 1]), &status, WNOHANG);
         if (reaped != 0)
         {
+            const uint64_t child = m_children[index - 1];
+            const auto holder = std::find(m_role_children.begin(), m_role_children.end(), child);
+            if (holder != m_role_children.end())
+            {
+                m_server.RevokeRole(child);
+                m_role_children.erase(holder);
+                if (m_options.log)
+                {
+                    printf("compositor: revoked process %llu roles now %u\n",
+                           static_cast<unsigned long long>(child), m_server.RolesOfProcess(child));
+                    fflush(stdout);
+                }
+            }
             if (m_options.log && reaped > 0)
             {
                 // The programs --start made only, so a test can see a Force Quit's process go.
@@ -1080,22 +1118,22 @@ void Compositor::ApplyOutputEvent(const Event& event)
     switch (event.kind)
     {
     case EventKind::Shown:
-        m_veil.ScreenShown(NowMilliseconds());
+        m_round.BootVeil().ScreenShown(m_server.UiNow());
         m_output.SetShown(true);
         m_desk.Shown();
         m_seat.Shown();
         ReplayAbsolute(event.time_ms);
-        m_clock.Suspend(false);
+        m_round.Clock().Suspend(false);
         // What was damaged meanwhile stays damaged; the screen has to come back whole.
         m_stage.SetOutput(m_output.Width(), m_output.Height());
         break;
     case EventKind::Hidden:
-        m_veil.ScreenHidden(m_output.Width(), m_output.Height());
+        m_round.BootVeil().ScreenHidden(m_output.Width(), m_output.Height());
         m_output.SetShown(false);
         m_seat.Hidden(event.time_ms);
         m_desk.Hidden();
         m_server.EndPopups(0);
-        m_clock.Suspend(true);
+        m_round.Clock().Suspend(true);
         break;
     case EventKind::Press:
     case EventKind::Repeat:
@@ -1204,92 +1242,45 @@ void Compositor::ApplyMouse(const input_event& record)
 
 // Both lists are in time order, so merging them gives the order things happened in. A key before
 // a click at the same tick goes first, so the click sees its modifiers.
-void Compositor::Apply()
+bool Compositor::ApplyNextInput()
 {
-    size_t next_output = 0;
-    size_t next_mouse = 0;
-    while (!m_quit && (next_output < m_output_events.size() || next_mouse < m_mouse_records.size()))
+    const bool has_output = m_next_output < m_output_events.size();
+    const bool has_mouse = m_next_mouse < m_mouse_records.size();
+    if (m_quit || (!has_output && !has_mouse))
     {
-        const bool output_first =
-            next_output < m_output_events.size() &&
-            (next_mouse >= m_mouse_records.size() ||
-             !FeatherOS::Desktop::TimeBefore(MouseTime(m_mouse_records[next_mouse]),
-                                             m_output_events[next_output].time_ms));
-        if (output_first)
-        {
-            ApplyOutputEvent(m_output_events[next_output++]);
-        }
-        else
-        {
-            ApplyMouse(m_mouse_records[next_mouse++]);
-        }
-        Settle();
+        return false;
+    }
+    const bool output_first =
+        has_output &&
+        (!has_mouse || !FeatherOS::Desktop::TimeBefore(MouseTime(m_mouse_records[m_next_mouse]),
+                                                       m_output_events[m_next_output].time_ms));
+    if (output_first)
+    {
+        ApplyOutputEvent(m_output_events[m_next_output++]);
+    }
+    else
+    {
+        ApplyMouse(m_mouse_records[m_next_mouse++]);
+    }
+    return true;
+}
+
+void Compositor::ShortcutsIgnored(uint64_t count)
+{
+    if (m_options.log && SpendWindowLine(NowMilliseconds()))
+    {
+        printf("compositor: shortcut registrations ignored %llu\n",
+               static_cast<unsigned long long>(count));
+        fflush(stdout);
     }
 }
 
-// What the server and the policy decided while the seat called them, or while a request changed
-// the windows, is told to the seat between two seat calls, never inside one.
-void Compositor::Settle()
+void Compositor::VeilGone()
 {
-    m_desk.Settle(&m_seat);
-    FeatherOS::Desktop::Wire::SetLook look;
-    if (m_desk.TakeLook(&look))
+    if (m_options.log)
     {
-        namespace Wire = FeatherOS::Desktop::Wire;
-        m_stage.SetTheme(static_cast<FeatherOS::UI::ThemeId>(look.theme),
-                         static_cast<FeatherOS::UI::AccentId>(look.accent));
-        m_stage.SetPlainWallpaper((look.flags & Wire::LookPlainWallpaper) != 0);
-        m_stage.GetCursor().SetSize(
-            FeatherOS::Desktop::Wm::Px(static_cast<int32_t>(look.pointer_size), m_options.scale));
-        m_seat.SetNaturalScroll((look.flags & Wire::LookScrollTraditional) == 0);
-        m_seat.SetPointerSpeed(look.pointer_speed);
-    }
-    // A registration the server ignored (a key of the window table, a key held twice, past 32).
-    if (m_options.log && m_server.ShortcutsRefused() != m_shortcuts_reported)
-    {
-        m_shortcuts_reported = m_server.ShortcutsRefused();
-        if (SpendWindowLine(NowMilliseconds()))
-        {
-            printf("compositor: shortcut registrations ignored %llu\n",
-                   static_cast<unsigned long long>(m_shortcuts_reported));
-            fflush(stdout);
-        }
-    }
-}
-
-void Compositor::Feed(int64_t now)
-{
-    if (m_veil.Up())
-    {
-        m_veil.Advance(m_server.ScreenWhole(), now);
-        if (!m_veil.Up() && m_options.log)
-        {
-            puts("compositor: veil gone");
-            fflush(stdout);
-        }
-    }
-    FeatherOS::Desktop::Cursor& cursor = m_stage.GetCursor();
-    cursor.SetVisible(m_seat.PointerSeen());
-    cursor.SetPosition(m_seat.X(), m_seat.Y());
-    cursor.SetShape(m_desk.Pointer());
-    cursor.SetFrame(m_desk.PointerFrame());
-    if (!m_stage.GetScene().Damaged().Empty())
-    {
-        m_clock.Damaged(now);
-    }
-    else if (cursor.Changed())
-    {
-        m_clock.PointerMoved(now);
-    }
-    // A client that asked for a frame is answered by presenting one even when nothing changed.
-    // A running transition wants every tick of the grid; Damaged keeps the earliest time asked, so
-    // asking again before the frame leaves its tick where it was.
-    // A held spinner needs the frame that shows it, which names it in the log. A thumbnail being
-    // drawn is advanced at the start of each frame, one slice at a tick of the grid.
-    if (m_server.NeedsFrame() || m_desk.Animating() || m_desk.HoldDue() || m_veil.Lifting() ||
-        m_desk.ThumbnailsWorking(now))
-    {
-        m_clock.Damaged(now);
+        puts("compositor: veil gone");
+        fflush(stdout);
     }
 }
 
@@ -1404,76 +1395,92 @@ void Compositor::PrintStats() const
     fflush(stdout);
 }
 
-void Compositor::Frame(int64_t start_ms)
+int64_t Compositor::Time()
 {
-    const bool animated = m_desk.Animating();
-    m_desk.Advance(start_ms);
-    int64_t start_us = 0;
-    int64_t due_ms = FeatherOS::Desktop::NoDeadline;
-    if (m_measuring)
+    return NowMilliseconds();
+}
+
+FeatherOS::Graphics::Surface* Compositor::Target()
+{
+    return m_output.Screen();
+}
+
+bool Compositor::Present(const FeatherOS::Graphics::Region& changed)
+{
+    return m_output.Present(changed) == Status::Ok;
+}
+
+bool Compositor::MayPresent()
+{
+    return !m_quit && m_output.Shown();
+}
+
+void Compositor::VeilFirstFrame(const FeatherOS::Desktop::Veil& veil,
+                                const FeatherOS::Graphics::Surface& screen)
+{
+    if (m_options.log)
     {
-        start_us = NowMicroseconds();
-        due_ms = m_clock.DueAt(start_us / 1000);
-    }
-    const FeatherOS::Graphics::Region changed = m_stage.Compose(m_output.Screen());
-    const int64_t painted_us = m_measuring ? NowMicroseconds() : 0;
-    const Status status = m_output.Present(changed);
-    if (m_veil.Up() && !m_veil_reported && status == Status::Ok)
-    {
-        m_veil_reported = true;
-        if (m_options.log)
-        {
-            printf("compositor: veil first frame differs in %zu pixels\n",
-                   m_veil.Differences(*m_output.Screen()));
-            fflush(stdout);
-        }
-        m_veil.Presented();
-    }
-    if (m_measuring && status == Status::Ok)
-    {
-        const int64_t presented_us = NowMicroseconds();
-        StatsFrame(start_us, painted_us, presented_us, due_ms, changed);
-        for (size_t index = 0; index < m_desk.ResizeAnswerCount(); ++index)
-        {
-            m_stats->RecordResize(Clamp32(presented_us - m_desk.ResizeAnswerAt(index) * 1000));
-        }
-        m_desk.ClearResizeAnswers();
-    }
-    const int64_t now = NowMilliseconds();
-    m_clock.Presented(start_ms, now);
-    const uint64_t budget_ends = m_desk.BudgetEnds();
-    m_desk.FrameDone(animated, now - start_ms);
-    if (m_desk.BudgetEnds() != budget_ends && m_options.log && SpendWindowLine(now))
-    {
-        printf("compositor: budget ended the transitions (%llu so far)\n",
-               static_cast<unsigned long long>(m_desk.BudgetEnds()));
+        printf("compositor: veil first frame differs in %zu pixels\n", veil.Differences(screen));
         fflush(stdout);
     }
-    if (status == Status::Ok)
+}
+
+void Compositor::Composing()
+{
+    m_start_us = 0;
+    m_due_ms = FeatherOS::Desktop::NoDeadline;
+    if (m_measuring)
     {
-        m_present_failures = 0;
-        ++m_frames;
-        m_server.Presented(static_cast<uint32_t>(now));
-        const std::vector<std::string> held = m_desk.TakeHeld();
-        for (const std::string& name : held)
-        {
-            printf("compositor: held %s\n", name.c_str());
-        }
-        if (!held.empty())
-        {
-            fflush(stdout);
-        }
+        m_start_us = NowMicroseconds();
+        m_due_ms = m_round.Clock().DueAt(m_start_us / 1000);
+    }
+}
+
+void Compositor::Composed()
+{
+    m_painted_us = m_measuring ? NowMicroseconds() : 0;
+}
+
+void Compositor::FrameShown(const FeatherOS::Graphics::Region& changed)
+{
+    if (!m_measuring)
+    {
         return;
     }
-    // The painted pixels are in the back buffer and Output keeps what was not presented; try
-    // again on the next tick.
+    const int64_t presented_us = NowMicroseconds();
+    StatsFrame(m_start_us, m_painted_us, presented_us, m_due_ms, changed);
+    for (size_t index = 0; index < m_desk.ResizeAnswerCount(); ++index)
+    {
+        m_stats->RecordResize(Clamp32(presented_us - m_desk.ResizeAnswerAt(index) * 1000));
+    }
+    m_desk.ClearResizeAnswers();
+}
+
+void Compositor::BudgetEnded(uint64_t ends, int64_t now)
+{
+    if (m_options.log && SpendWindowLine(now))
+    {
+        printf("compositor: budget ended the transitions (%llu so far)\n",
+               static_cast<unsigned long long>(ends));
+        fflush(stdout);
+    }
+}
+
+void Compositor::Held(const std::vector<std::string>& names)
+{
+    for (const std::string& name : names)
+    {
+        printf("compositor: held %s\n", name.c_str());
+    }
+    if (!names.empty())
+    {
+        fflush(stdout);
+    }
+}
+
+void Compositor::PresentFailed()
+{
     printf("compositor: FB_PRESENT: %s\n", strerror(m_output.Error()));
-    if (++m_present_failures >= MaxPresentFailures)
-    {
-        m_failed = true;
-        return;
-    }
-    m_clock.Damaged(now);
 }
 
 // A window line that finds the budget spent is lost, and the next one that is printed says how
@@ -1498,10 +1505,10 @@ bool Compositor::SpendWindowLine(int64_t now)
 // it again at every frame).
 void Compositor::ReportIdle(int64_t now)
 {
-    if (!m_options.log || m_measuring || m_frames == m_frames_reported || !m_output.Shown() ||
-        m_output.Behind() || m_stage.Pending() || m_desk.ResizeWaiting() ||
+    if (!m_options.log || m_measuring || m_round.Frames() == m_frames_reported ||
+        !m_output.Shown() || m_output.Behind() || m_stage.Pending() || m_desk.ResizeWaiting() ||
         m_desk.AnimationsPending() || m_desk.ThumbnailsPending() ||
-        m_clock.DueAt(now) != FeatherOS::Desktop::NoDeadline)
+        m_round.Clock().DueAt(now) != FeatherOS::Desktop::NoDeadline)
     {
         return;
     }
@@ -1526,13 +1533,14 @@ void Compositor::ReportIdle(int64_t now)
         m_log_retry = m_report_lines.NextAt(now, lines);
         return;
     }
-    m_frames_reported = m_frames;
+    m_frames_reported = m_round.Frames();
     if (print_scene)
     {
         m_scene_reported = key;
         fputs(text.c_str(), stdout);
     }
-    printf("compositor: idle after %llu frames\n", static_cast<unsigned long long>(m_frames));
+    printf("compositor: idle after %llu frames\n",
+           static_cast<unsigned long long>(m_round.Frames()));
     fflush(stdout);
 }
 
@@ -1569,12 +1577,12 @@ void Compositor::PrintResources()
     fflush(stdout);
 }
 
-// Only the frame's wait is rounded down (it may spin for the last millisecond); the others round
-// up, so that nothing else spins.
 int32_t Compositor::Timeout(int64_t now_us) const
 {
     const int64_t now = now_us / 1000;
-    int32_t timeout = m_clock.TimeoutMs(now_us);
+    int32_t timeout = m_round.Timeout(now_us);
+    // Only the frame's wait is rounded down (it may spin for the last millisecond); the others
+    // round up, so that nothing else spins.
     const auto earlier = [&timeout, now](int64_t deadline)
     {
         if (deadline < 0)
@@ -1588,24 +1596,6 @@ int32_t Compositor::Timeout(int64_t now_us) const
             timeout = limited;
         }
     };
-    earlier(m_server.NextDeadline());
-    earlier(m_shell_link.NextDeadline());
-    // State for the shell that did not fit its queue, which has room again.
-    if (m_shell_link.Waiting())
-    {
-        timeout = 0;
-    }
-    // A Configure the last Settle asked for and the loop has not sent (its rounds ran out): the
-    // queue is empty, so the next Flush appends it and this stops.
-    if (m_server.ConfigureWaiting())
-    {
-        timeout = 0;
-    }
-    earlier(m_desk.NextDeadline());
-    earlier(m_desk.AnimationWake(now));
-    earlier(m_desk.ThumbnailWake(now));
-    earlier(m_veil.Deadline());
-    earlier(m_server.FrameWake());
     earlier(m_transport.ResumeAt(now));
     earlier(m_log_retry);
     return timeout;
@@ -1621,13 +1611,17 @@ void Compositor::ReadHungUpClients(int64_t now, const std::vector<SocketTranspor
     {
         if ((polled[FixedPolled + index].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0)
         {
-            m_transport.ReadClient(clients[index].id, now);
-            Settle();
+            m_round.ReadClient(clients[index].id, now);
         }
     }
 }
 
-void Compositor::ReportUngreetedRoleHolders()
+void Compositor::ReadClient(FeatherOS::Desktop::ClientId client, int64_t now)
+{
+    m_transport.ReadClient(client, now);
+}
+
+void Compositor::ReportRoles()
 {
     // The screen closed when the key came; `desktop` is asked only now, after the input.
     if (m_server.TakeLockAsked())
@@ -1645,21 +1639,6 @@ void Compositor::ReportUngreetedRoleHolders()
         stuck.process_low = static_cast<uint32_t>(process);
         stuck.process_high = static_cast<uint32_t>(process >> 32);
         SendControl(FeatherOS::Desktop::Session::ControlOp::Stuck, &stuck, sizeof(stuck));
-    }
-}
-
-// Each ready client in turn, at most MaxReadPerWake bytes of it (I5). A hang-up or an error is
-// read too: the read finds the end and the transport reports the client gone.
-void Compositor::ReadClients(int64_t now, const std::vector<SocketTransport::Entry>& clients,
-                             const std::vector<pollfd>& polled)
-{
-    for (size_t index = 0; index < clients.size(); ++index)
-    {
-        if ((polled[FixedPolled + index].revents & ~POLLOUT) != 0)
-        {
-            m_transport.ReadClient(clients[index].id, now);
-            Settle();
-        }
     }
 }
 
@@ -1693,7 +1672,8 @@ int Compositor::Run()
     }
     std::vector<SocketTransport::Entry> clients;
     std::vector<pollfd> descriptors;
-    while (!m_quit && !m_failed && Terminated == 0)
+    std::vector<FeatherOS::Desktop::ClientId> readable;
+    while (!m_quit && !m_round.Failed() && Terminated == 0)
     {
         const int64_t now_us = NowMicroseconds();
         const int64_t now = now_us / 1000;
@@ -1759,10 +1739,7 @@ int Compositor::Run()
             break;
         }
         const int64_t woke = NowMilliseconds();
-        m_server.Tick(woke);
-        ReportUngreetedRoleHolders();
-        m_desk.Tick(woke);
-        Settle();
+        m_round.Tick(woke);
         if (descriptors[3].revents != 0)
         {
             ReadHungUpClients(woke, clients, descriptors);
@@ -1774,39 +1751,26 @@ int Compositor::Run()
         }
         const bool read_events = !m_output_events.empty();
         DrainMouse();
-        Apply();
+        m_next_output = 0;
+        m_next_mouse = 0;
+        m_round.ApplyInput();
         // Events that did not fit were the newest, so this comes after the ones that did.
         if (read_events && m_output.LostEvents())
         {
             m_seat.LostInput(m_output_events.back().time_ms);
-            Settle();
+            m_round.Settle();
         }
-        ReadClients(woke, clients, descriptors);
-        // The user's key can make the shell stuck; `desktop` is told at once, not at the next wake.
-        ReportUngreetedRoleHolders();
-        const int64_t after = NowMilliseconds();
-        Feed(after);
-        if (!m_quit && m_output.Shown() && m_clock.Due(after))
+        // Each ready client in turn. A hang-up or an error is read too: the read finds the end and
+        // the transport reports the client gone.
+        readable.clear();
+        for (size_t index = 0; index < clients.size(); ++index)
         {
-            Frame(after);
+            if ((descriptors[FixedPolled + index].revents & ~POLLOUT) != 0)
+            {
+                readable.push_back(clients[index].id);
+            }
         }
-        m_server.Flush();
-        Settle();
-        // What that Settle asked of a client (a focus or zone state, a resend after an answer) goes
-        // out now, not at some later wake: its patience starts when it is asked for. Each pass
-        // appends what waits, so this ends; the rounds are few and Timeout() takes up what is left.
-        for (int round = 0; round < MaxConfigureRounds && m_server.ConfigureWaiting(); ++round)
-        {
-            m_server.Flush();
-            Settle();
-        }
-        // What the round changed goes to the shell as the newest state (M42 1.5), after the last
-        // Settle, so that nothing waits for the next wake.
-        m_shell_link.Flush(NowMilliseconds());
-        m_server.Flush();
-        Settle();
-        // Flush may have ended clients, whose windows leave damage behind.
-        Feed(NowMilliseconds());
+        m_round.Finish(readable, woke);
     }
     if (m_options.log)
     {
@@ -1815,7 +1779,7 @@ int Compositor::Run()
                static_cast<unsigned long long>(m_desk.BudgetEnds()));
         fflush(stdout);
     }
-    return m_failed ? 1 : 0;
+    return m_round.Failed() ? 1 : 0;
 }
 
 } // namespace

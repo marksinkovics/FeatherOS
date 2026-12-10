@@ -113,9 +113,13 @@ public:
     void Unwatch();
 
     ConnectionHub& Hub();
+    uint64_t NowMs();
 
     // 0 when it ended by Quit or by the last window's close, 1 when the connection ended.
     int Run();
+    // One pass of Run that does not wait, for a caller with a loop of its own; true when it did
+    // something, so there may be more. False also once Run would have ended.
+    bool Step();
     void Quit();
     bool Disconnected() const;
 
@@ -127,6 +131,12 @@ private:
         std::unique_ptr<Window> window;
         LayerHost* layer = nullptr;
         bool close_requested = false;
+    };
+    enum class Pass : uint8_t
+    {
+        End,
+        Idle,
+        Worked,
     };
     struct Pending
     {
@@ -144,6 +154,8 @@ private:
         uint32_t second;
     };
 
+    void DeliverNote();
+    Pass Iterate(bool wait);
     Window* Adopt(std::unique_ptr<WindowHost> host);
     Entry* EntryOf(const WindowHost* host) const;
     Entry* EntryOf(const Window* window) const;

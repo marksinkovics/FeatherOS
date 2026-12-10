@@ -18,6 +18,18 @@ constexpr uint32_t MaxAccessRectangles = 8;
 // One reader; the second comes with zoom and the narrator together (M42 1.15).
 constexpr uint32_t MaxAccessReaders = 1;
 
+// Window 0's node numbers (widget); the sub is the surface, except for the desktop's 0. The desktop
+// holds the windows and layers, a window its decoration's buttons and its client's content, and a
+// popup hangs under its parent.
+constexpr uint32_t AccessZeroDesktop = 1;
+constexpr uint32_t AccessZeroWindow = 2;
+constexpr uint32_t AccessZeroClose = 3;
+constexpr uint32_t AccessZeroMinimize = 4;
+constexpr uint32_t AccessZeroMaximize = 5;
+constexpr uint32_t AccessZeroContent = 6;
+constexpr uint32_t AccessZeroLayer = 7;
+constexpr uint32_t AccessZeroPopup = 8;
+
 // AccessAttach::flags
 constexpr uint32_t AccessAttachTree = 1;
 constexpr uint32_t AccessAttachHighlight = 2;
@@ -56,6 +68,13 @@ constexpr uint32_t MaxAccessPoint = 16384;
 constexpr uint32_t AccessUnitCount = 3;
 // AccessAnnounce::urgency: polite, urgent.
 constexpr uint32_t AnnounceUrgent = 1;
+
+// The toolkit's numbers (server_access.cpp ties them to its enums): the last role, the bits of
+// states and of actions, the last relation.
+constexpr uint32_t MaxAccessRole = 38;
+constexpr uint32_t AccessStateBits = (1U << 21) - 1;
+constexpr uint32_t AccessActionBits = (1U << 13) - 1;
+constexpr uint32_t MaxAccessRelation = 4;
 
 // A caret or anchor that is not set.
 constexpr uint32_t AccessNone = 0xFFFFFFFF;
@@ -149,8 +168,10 @@ struct AccessNode
     uint32_t relation;
     uint32_t relation_widget;
     uint32_t relation_sub;
+    // The widget's Identifier: app-chosen and untrusted, empty for an item and when none is set.
+    char identifier[AccessTextLength];
 };
-static_assert(sizeof(AccessNode) == 104 && offsetof(AccessNode, serial) == 0 &&
+static_assert(sizeof(AccessNode) == 360 && offsetof(AccessNode, serial) == 0 &&
               offsetof(AccessNode, status) == 4 && offsetof(AccessNode, widget) == 8 &&
               offsetof(AccessNode, sub) == 12 && offsetof(AccessNode, parent_widget) == 16 &&
               offsetof(AccessNode, parent_sub) == 20 && offsetof(AccessNode, role) == 24 &&
@@ -163,7 +184,7 @@ static_assert(sizeof(AccessNode) == 104 && offsetof(AccessNode, serial) == 0 &&
               offsetof(AccessNode, step) == 76 && offsetof(AccessNode, text_length) == 80 &&
               offsetof(AccessNode, caret) == 84 && offsetof(AccessNode, anchor) == 88 &&
               offsetof(AccessNode, relation) == 92 && offsetof(AccessNode, relation_widget) == 96 &&
-              offsetof(AccessNode, relation_sub) == 100);
+              offsetof(AccessNode, relation_sub) == 100 && offsetof(AccessNode, identifier) == 104);
 
 struct AccessChild
 {

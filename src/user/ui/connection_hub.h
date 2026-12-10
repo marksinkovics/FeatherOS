@@ -1,13 +1,17 @@
 #ifndef FEATHEROS_USER_UI_CONNECTION_HUB_H
 #define FEATHEROS_USER_UI_CONNECTION_HUB_H
 
+#include "clock.h"
 #include "event.h"
 
+#include "user/desktop/client/access_provider.h"
 #include "user/desktop/client/connection.h"
 #include "user/desktop/client/shell.h"
 
 #include <stdint.h>
 
+#include <deque>
+#include <limits>
 #include <vector>
 
 namespace FeatherOS::UI
@@ -39,7 +43,8 @@ public:
 class ConnectionHub final : private Desktop::Listener
 {
 public:
-    explicit ConnectionHub(Desktop::Connection& connection);
+    // A null `clock` is the connection's own.
+    explicit ConnectionHub(Desktop::Connection& connection, Clock* clock = nullptr);
     ~ConnectionHub() override;
     ConnectionHub(const ConnectionHub&) = delete;
     ConnectionHub& operator=(const ConnectionHub&) = delete;
@@ -50,13 +55,26 @@ public:
     bool Wait(uint64_t deadline_ms, WindowHost** host, HostEvent* event);
     // The handler stays registered with the connection until another is set; null clears it.
     void SetAppHandler(AppHandler* handler);
+    // The program's own answers for a surface no window host answers for (design
+    // ui-text-accessibility.md 2.4); it is given the server's AccessState. Null clears it.
+    void SetAccessProvider(Desktop::AccessProvider* provider);
+    // The server's last AccessState: Wire::AccessQueriesMayCome, Wire::AccessSendFocusEvents.
+    uint32_t AccessFlags() const;
     // Makes the Wait in progress, or the next one, return false at once: for a handler that has
     // something to do outside Dispatch.
     void Wake();
+    // The program's earliest own deadline, in NowMs time, until the next call; the maximum
+    // value is none. With the compositor's clock it is what the next Wait tells the compositor
+    // to wake the program at (docs/design/compositor-time.md 6).
+    void SetWake(uint64_t deadline_ms);
 
     bool Ended() const;
     Desktop::Connection& GetConnection();
     uint64_t NowMs();
+    // Null restores the automatic clock: the compositor's where it sent Time before Welcome in a
+    // test build, else the connection's. The clock must outlive the hub or be replaced.
+    void SetClock(Clock* clock);
+    Clock& GetClock();
 
 private:
     friend class WindowHost;
@@ -67,6 +85,9 @@ private:
     bool WaitFor(uint64_t deadline_ms, WindowHost* only, WindowHost** host, HostEvent* event);
     bool TakeNext(WindowHost* only, WindowHost** host, HostEvent* event);
     uint64_t NextOrder();
+    Clock& Active();
+    bool CompositorTimed();
+    void AnnounceWait(uint64_t wake);
     WindowHost* OwnerOf(const Desktop::Window* window) const;
 
     void OnTheme(uint32_t theme, uint32_t accent, uint32_t flags) override;
@@ -93,14 +114,42 @@ private:
     void OnNotifyActivated(uint32_t id) override;
     void OnClipboardData(const Desktop::Wire::ClipboardSet& chunk) override;
     void OnSettingChanged(const Desktop::Wire::SettingValue& value) override;
+    void OnAccessState(uint32_t flags) override;
+    bool OnAccessQuery(uint32_t surface, const Desktop::Wire::AccessQuery& query) override;
+    bool OnAccessAction(uint32_t surface, const Desktop::Wire::AccessAction& action) override;
     void OnDisconnected(Desktop::DisconnectReason reason, uint32_t code, const char* text) override;
 
+    // An action runs outside Dispatch, at the next Wait, since a widget's handler may open a
+    // window or wait for the connection.
+    struct QueuedAction
+    {
+        uint32_t surface;
+        Desktop::Wire::AccessAction action;
+        // Answered by the connection's provider, not a window host.
+        bool provider;
+    };
+    static constexpr size_t MaxQueuedActions = 32;
+    WindowHost* HostOfSurface(uint32_t surface) const;
+    void RunQueuedActions();
+
     Desktop::Connection& m_connection;
+    PeerClock m_peer_clock;
+    CompositorClock m_compositor_clock;
+    Clock* m_clock;
     std::vector<WindowHost*> m_hosts;
     AppHandler* m_handler = nullptr;
     uint64_t m_order = 0;
     bool m_ended = false;
     bool m_wake = false;
+    uint64_t m_wake_at = std::numeric_limits<uint64_t>::max();
+    bool m_wait_sent = false;
+    uint32_t m_wait_received = 0;
+    uint32_t m_wait_queued = 0;
+    uint64_t m_wait_wake = 0;
+    uint32_t m_access_flags = 0;
+    Desktop::AccessProvider* m_provider = nullptr;
+    std::deque<QueuedAction> m_actions;
+    bool m_running_actions = false;
 };
 
 } // namespace FeatherOS::UI

@@ -32,6 +32,16 @@ void Listener::OnMenuChosen(uint32_t, uint32_t) {}
 void Listener::OnClipboardData(const Wire::ClipboardSet&) {}
 void Listener::OnNotifyActivated(uint32_t) {}
 void Listener::OnSettingChanged(const Wire::SettingValue&) {}
+void Listener::OnAccessState(uint32_t) {}
+void Listener::OnAdvanced(const Wire::Advanced&) {}
+bool Listener::OnAccessQuery(uint32_t, const Wire::AccessQuery&)
+{
+    return false;
+}
+bool Listener::OnAccessAction(uint32_t, const Wire::AccessAction&)
+{
+    return false;
+}
 void Listener::OnDisconnected(DisconnectReason, uint32_t, const char*) {}
 
 Connection::Connection(Peer* peer) : m_peer(peer), m_decoder(Wire::Direction::Events) {}
@@ -187,6 +197,54 @@ int64_t Connection::NowMilliseconds() const
     return m_peer->NowMilliseconds();
 }
 
+int64_t Connection::CompositorNow() const
+{
+    return m_compositor_now;
+}
+
+bool Connection::CompositorTimed() const
+{
+    return m_compositor_timed;
+}
+
+uint32_t Connection::Received() const
+{
+    return m_received;
+}
+
+uint32_t Connection::RequestsQueued() const
+{
+    return m_queued;
+}
+
+bool Connection::SendWait(uint64_t wake)
+{
+    // Only a compositor that sent Time before Welcome (a test build) accepts Wait; any other ends
+    // the connection with NotPermitted.
+    if (!m_compositor_timed)
+    {
+        return false;
+    }
+    if (wake != NoWake)
+    {
+        wake = std::min<uint64_t>(wake, INT64_MAX);
+    }
+    Wire::Wait wait = {};
+    wait.received = m_received;
+    wait.wake_low = wake == NoWake ? Wire::NoWake : static_cast<uint32_t>(wake);
+    wait.wake_high = wake == NoWake ? Wire::NoWake : static_cast<uint32_t>(wake >> 32);
+    return SendNow(0, wait);
+}
+
+bool Connection::Advance(uint32_t serial, uint32_t milliseconds)
+{
+    if (!m_compositor_timed)
+    {
+        return false;
+    }
+    return SendNow(0, Wire::Advance{serial, milliseconds});
+}
+
 const ServerLimits& Connection::Limits() const
 {
     return m_limits;
@@ -340,6 +398,7 @@ bool Connection::Queue(const uint8_t* message, size_t size, int descriptor, bool
         entry.with_descriptor = true;
     }
     m_out_bytes += size;
+    ++m_queued;
     return true;
 }
 
@@ -711,6 +770,7 @@ bool Connection::OnWelcome(const Wire::Welcome& welcome)
 bool Connection::Handle(const Wire::Message& message)
 {
     const Wire::Body& body = message.body;
+    ++m_received;
     if (message.opcode == Opcode::Error)
     {
         Fail(DisconnectReason::ServerError, body.error.code, body.error.text);
@@ -720,12 +780,34 @@ bool Connection::Handle(const Wire::Message& message)
     {
         return true; // only the server's Error matters once the socket cannot be written
     }
+    if (message.opcode == Opcode::Time)
+    {
+        if (body.time.now_high >= 0x80000000U)
+        {
+            return false;
+        }
+        const int64_t now = static_cast<int64_t>((static_cast<uint64_t>(body.time.now_high) << 32) |
+                                                 body.time.now_low);
+        m_compositor_now = std::max(m_compositor_now, now);
+        m_compositor_timed = m_compositor_timed || !m_welcomed;
+        return true;
+    }
     if (!m_welcomed)
     {
         return message.opcode == Opcode::Welcome && OnWelcome(body.welcome);
     }
     switch (message.opcode)
     {
+    case Opcode::Advanced:
+        if (!Wire::ValidAdvanced(body.advanced))
+        {
+            return false;
+        }
+        if (m_listener != nullptr)
+        {
+            m_listener->OnAdvanced(body.advanced);
+        }
+        return true;
     case Opcode::Welcome:
         return false;
     case Opcode::Output:
@@ -810,6 +892,41 @@ bool Connection::Handle(const Wire::Message& message)
             m_listener->OnSettingChanged(message.body.setting_value);
         }
         return true;
+    case Opcode::AccessState:
+        if (!Wire::ValidAccessState(message.body.access_state))
+        {
+            return false;
+        }
+        if (m_listener != nullptr)
+        {
+            m_listener->OnAccessState(message.body.access_state.flags);
+        }
+        return true;
+    case Opcode::RelayAccessQuery:
+        if (!Wire::ValidAccessQuery(message.body.access_query))
+        {
+            return false;
+        }
+        if (m_listener == nullptr ||
+            !m_listener->OnAccessQuery(message.object, message.body.access_query))
+        {
+            RefuseQuery(message.object, message.body.access_query);
+            Kick();
+        }
+        return true;
+    case Opcode::RelayAccessAction:
+        if (!Wire::ValidAccessAction(message.body.access_action))
+        {
+            return false;
+        }
+        if (m_listener == nullptr ||
+            !m_listener->OnAccessAction(message.object, message.body.access_action))
+        {
+            Send(message.object,
+                 Wire::AccessDone{message.body.access_action.serial, Wire::AccessRefused});
+            Kick();
+        }
+        return true;
     case Opcode::ClipboardData:
         if (m_listener != nullptr && Wire::ValidClipboardChunk(message.body.clipboard_set))
         {
@@ -818,6 +935,49 @@ bool Connection::Handle(const Wire::Message& message)
         return true;
     default:
         return HandleWindowEvent(message);
+    }
+}
+
+// A program with no provider answers the reader's query with its kind of reply and the status
+// Refused, so the reader does not wait for the timeout.
+void Connection::RefuseQuery(uint32_t surface, const Wire::AccessQuery& query)
+{
+    const uint32_t serial = query.serial;
+    switch (query.kind)
+    {
+    case Wire::QueryChildren:
+    {
+        Wire::AccessChildren body = {};
+        body.serial = serial;
+        body.status = Wire::AccessRefused;
+        Send(surface, body);
+        break;
+    }
+    case Wire::QueryString:
+    {
+        Wire::AccessString body = {};
+        body.serial = serial;
+        body.status = Wire::AccessRefused;
+        Send(surface, body);
+        break;
+    }
+    case Wire::QueryRectangles:
+    case Wire::QueryUnitRange:
+    {
+        Wire::AccessRange body = {};
+        body.serial = serial;
+        body.status = Wire::AccessRefused;
+        Send(surface, body);
+        break;
+    }
+    default:
+    {
+        Wire::AccessNode body = {};
+        body.serial = serial;
+        body.status = Wire::AccessRefused;
+        Send(surface, body);
+        break;
+    }
     }
 }
 

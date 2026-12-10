@@ -385,7 +385,7 @@ struct ShellState // object 0
     uint32_t workspace_count;
     uint32_t focused_window;
     uint32_t focused_app;
-    uint32_t flags; // ShellViewOpen, ShellLocked
+    uint32_t flags; // ShellViewOpen, ShellLocked, ShellReaderAttached
 };
 static_assert(sizeof(ShellState) == 44 && offsetof(ShellState, output_width) == 0 &&
               offsetof(ShellState, output_height) == 4 && offsetof(ShellState, area_x) == 8 &&

@@ -15,7 +15,7 @@ set(FEATHEROS_PROGRAMS
     uicard:uicard hwreport:hwreport lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
     compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements
     chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest settest:settest sudo:sudo su:su
-    trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app settings:settings_app files:files_app terminal:terminal_app
+    trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest
 )
 # Programs that define _start themselves instead of linking the C library's, which calls main.
 # The kernel's own tests run test_program and read the raw arguments block; hardening runs
@@ -60,6 +60,11 @@ set(FEATHEROS_SWIFT_CXX_SOURCES_fullcxxinterop cxx_interop.cpp)
 set(FEATHEROS_SWIFT_SHARED_SOURCES_swiftbench life/grid.swift)
 set(FEATHEROS_SWIFT_SHARED_SOURCES_wickdeep featherfall/random.swift)
 set(FEATHEROS_SWIFT_SHARED_SOURCES_fullswiftbench life/grid.swift)
+
+# Compositor time and its Tester role exist only in test images (docs/design/compositor-time.md 7).
+if (FEATHEROS_KERNEL_TESTS)
+    add_compile_definitions(FEATHEROS_TEST_BUILD=1)
+endif ()
 
 set(USER_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/linker_${ARCH}.ld)
 
@@ -108,13 +113,17 @@ add_library(featheros_user_support STATIC
     apps/terminal/session.cpp
     calculator.cpp
     command_line.cpp
+    desktop/client/access_provider.cpp
+    desktop/client/access_reader.cpp
     desktop/client/connection.cpp
     desktop/client/layer.cpp
     desktop/client/popup.cpp
     desktop/client/shell.cpp
     desktop/client/socket_peer.cpp
+    desktop/client/static_tree.cpp
     desktop/client/test_pattern.cpp
     desktop/client/window.cpp
+    desktop/compositor/access_relay.cpp
     desktop/compositor/clipboard.cpp
     desktop/compositor/settings_relay.cpp
     desktop/compositor/clock.cpp
@@ -127,10 +136,16 @@ add_library(featheros_user_support STATIC
     desktop/compositor/frame_stats.cpp
     desktop/compositor/log_budget.cpp
     desktop/compositor/output.cpp
+    desktop/compositor/pacer.cpp
+    desktop/compositor/time_policy.cpp
+    desktop/compositor/start_role.cpp
     desktop/compositor/overview_view.cpp
+    desktop/compositor/round.cpp
     desktop/compositor/scene_file.cpp
     desktop/compositor/seat.cpp
     desktop/compositor/server.cpp
+    desktop/compositor/server_access.cpp
+    desktop/compositor/server_time.cpp
     desktop/compositor/shell_link.cpp
     desktop/compositor/stage.cpp
     desktop/compositor/switcher_view.cpp
@@ -192,6 +207,7 @@ add_library(featheros_user_support STATIC
     desktop/trash/trash.cpp
     desktop/wire/access_messages.cpp
     desktop/wire/clipboard_messages.cpp
+    desktop/wire/time_messages.cpp
     desktop/wire/decoder.cpp
     desktop/wire/descriptor_slot.cpp
     desktop/wire/encoder.cpp
@@ -302,7 +318,13 @@ add_library(featheros_user_support STATIC
     ui/tooltip.cpp
     ui/widget.cpp
     ui/window.cpp
+    ui/window_access.cpp
     ui/window_host.cpp
+    uitest/commands.cpp
+    uitest/finder.cpp
+    uitest/guest_backend.cpp
+    uitest/path.cpp
+    uitest/run.cpp
     vi_editor.cpp
     window_size.cpp
     ${SRCROOT}/kernel/framebuffer/console_font.c

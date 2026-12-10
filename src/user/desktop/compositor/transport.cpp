@@ -1,4 +1,5 @@
 #include "user/desktop/compositor/transport.h"
+#include "user/desktop/compositor/round.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -256,9 +257,9 @@ void SocketTransport::Drop(ClientId client)
 
 void SocketTransport::ReadClient(ClientId client, int64_t now)
 {
-    size_t budget = Wire::MaxReadPerWake;
+    ReadBudget budget;
     m_mapped_in_read = 0;
-    while (budget > 0 && m_mapped_in_read < Wire::MaxMappedPerWake)
+    while (budget.Left(m_mapped_in_read))
     {
         // The Server may have ended the client during the last Receive.
         const auto found = m_clients.find(client);
@@ -268,7 +269,7 @@ void SocketTransport::ReadClient(ClientId client, int64_t now)
         }
         uint8_t bytes[ReadChunk];
         alignas(cmsghdr) char control[CMSG_SPACE(MaxRights * sizeof(int))];
-        iovec vector = {bytes, sizeof(bytes) < budget ? sizeof(bytes) : budget};
+        iovec vector = {bytes, budget.Capacity(sizeof(bytes))};
         msghdr message = {};
         message.msg_iov = &vector;
         message.msg_iovlen = 1;
@@ -325,8 +326,7 @@ void SocketTransport::ReadClient(ClientId client, int64_t now)
             Drop(client);
             return;
         }
-        const size_t charge = Wire::ReadCharge(static_cast<size_t>(count), descriptor_count);
-        budget -= charge < budget ? charge : budget;
+        budget.Charge(static_cast<size_t>(count), descriptor_count);
         m_server->Receive(client, bytes, static_cast<size_t>(count), descriptors, descriptor_count,
                           truncated, now);
     }

@@ -67,6 +67,7 @@ _usage() {
     printf 'LOGIN_TEST=ON boots the ext4 root of the test disk with login on tty1 (init.d/login on the disk): wrong passwords refused, the right one gives a user shell, exit gives a new prompt.\n'
     printf 'LOGIN_FALLBACK_TEST=ON leaves /system/init.conf out of the initramfs: init must start /system/login on tty1 and no uid 0 shell.\n'
     printf 'MIGRATION_TEST=ON boots twice on a root from before owners and modes were enforced: init lists what it would change and applies it after a key.\n'
+    printf 'ACCESS_TEST=ON runs uitest with the Tester role against elements under the compositor and advances compositor time.\n'
     printf 'ELEMENTS_TEST=ON runs elements under the compositor and compares its window with guirender elements (needs ./build.sh unit-test first).\n'
     printf 'APPS_TEST=ON runs the apps of M44 under desktop; APPS_PART=terminal (default), files, settings, notes or together (Terminal, Files and Settings at once).\n'
     printf 'SHELL_UI_TEST=ON runs desktop with the shell process (deskshell) and checks its bar, its log lines and a restart; SHELL_UI_PART=bar (default) or dock adds the dock stand-in.\n'
@@ -921,6 +922,9 @@ smoke_test() {
     fi
     if _is_on "${ELEMENTS_TEST:-OFF}"; then
         smoke_args+=(--expect-elements)
+    fi
+    if _is_on "${ACCESS_TEST:-OFF}"; then
+        smoke_args+=(--expect-access)
     fi
     if _is_on "${MIGRATION_TEST:-OFF}"; then
         smoke_args+=(--expect-migration)

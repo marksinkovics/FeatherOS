@@ -49,6 +49,10 @@ public:
     std::function<void(Window*, uint32_t, uint32_t, uint32_t, uint32_t)> on_configure;
     std::function<void()> on_output;
     std::function<void(Window*)> on_popup_done;
+    void OnAccessState(uint32_t flags) override
+    {
+        log.push_back("access " + std::to_string(flags));
+    }
     std::function<void(Window*)> on_release;
     uint32_t last_width = 0;
     uint32_t last_height = 0;
@@ -1054,6 +1058,44 @@ TEST_CASE("client: partial reads give the same events", "[desktop][client]")
         const std::vector<std::string> tail(rig.events.log.end() - 3, rig.events.log.end());
         CHECK(tail == std::vector<std::string>{"motion 10 20", "button 272 down", "key 30 1"});
     }
+}
+
+TEST_CASE("client: a reader's state is told, and a query with no provider is Refused",
+          "[desktop][client][access]")
+{
+    Rig rig;
+    rig.peer.Say(0, W::AccessState{W::AccessQueriesMayCome | W::AccessSendFocusEvents});
+    CHECK(rig.connection->Dispatch(0) == 1);
+    CHECK(rig.events.log.back() == "access 3");
+    rig.peer.Say(0, W::AccessState{0});
+    CHECK(rig.connection->Dispatch(0) == 1);
+    CHECK(rig.events.log.back() == "access 0");
+
+    Window window;
+    REQUIRE(rig.Make(&window));
+    const uint32_t surface = window.Number();
+    W::AccessQuery query = {};
+    query.serial = 9;
+    query.widget = 4;
+    query.kind = W::QueryChildren;
+    rig.peer.requests.clear();
+    rig.peer.SayRelayed(surface, query);
+    CHECK(rig.connection->Dispatch(0) == 1);
+    REQUIRE(rig.peer.requests.size() == 1);
+    CHECK(rig.peer.requests[0].opcode == W::Opcode::AccessChildren);
+    CHECK(rig.peer.requests[0].object == surface);
+    CHECK(rig.peer.requests[0].body.access_children.serial == 9);
+    CHECK(rig.peer.requests[0].body.access_children.status == W::AccessRefused);
+
+    rig.peer.requests.clear();
+    W::AccessAction action = {};
+    action.serial = 10;
+    rig.peer.SayRelayed(surface, action);
+    CHECK(rig.connection->Dispatch(0) == 1);
+    REQUIRE(rig.peer.requests.size() == 1);
+    CHECK(rig.peer.requests[0].opcode == W::Opcode::AccessDone);
+    CHECK(rig.peer.requests[0].body.access_done.serial == 10);
+    CHECK(rig.peer.requests[0].body.access_done.status == W::AccessRefused);
 }
 
 TEST_CASE("client: Ping is answered by the library", "[desktop][client]")
@@ -2636,5 +2678,131 @@ TEST_CASE("client: the settings relay goes out as sent and its events come back 
         SayRelayed(rig, 0, bad);
         rig.Settle();
         CHECK(app.changes.size() == 1);
+    }
+}
+
+namespace
+{
+
+class AdvanceEvents final : public Listener
+{
+public:
+    std::vector<W::Advanced> answers;
+
+    void OnAdvanced(const W::Advanced& advanced) override
+    {
+        answers.push_back(advanced);
+    }
+};
+
+} // namespace
+
+TEST_CASE("client: Time moves the compositor's clock forward only, and Received counts every event",
+          "[desktop][client][time]")
+{
+    Rig rig(false);
+    rig.peer.SayTime(40);
+    REQUIRE(rig.connection->Open("test"));
+    // Time, Welcome, Output and Theme.
+    CHECK(rig.connection->CompositorTimed());
+    CHECK(rig.connection->CompositorNow() == 40);
+    CHECK(rig.connection->Received() == 4);
+
+    rig.peer.SayTime(100);
+    rig.peer.SayTime(70);
+    rig.peer.SayTime((int64_t{3} << 32) | 5);
+    rig.Settle();
+    CHECK(rig.connection->CompositorNow() == ((int64_t{3} << 32) | 5));
+    CHECK(rig.connection->Received() == 7);
+    rig.peer.SayTime(100);
+    rig.Settle();
+    CHECK(rig.connection->CompositorNow() == ((int64_t{3} << 32) | 5));
+    CHECK(rig.connection->Received() == 8);
+}
+
+TEST_CASE("client: without a Time before Welcome the connection is not timed",
+          "[desktop][client][time]")
+{
+    Rig rig;
+    CHECK_FALSE(rig.connection->CompositorTimed());
+    CHECK(rig.connection->CompositorNow() == 0);
+    CHECK(rig.connection->Received() == 3);
+    rig.peer.SayTime(900);
+    rig.Settle();
+    CHECK(rig.connection->CompositorNow() == 900);
+    CHECK_FALSE(rig.connection->CompositorTimed());
+}
+
+TEST_CASE("client: Wait carries Received and the wake, and Advance is answered to the listener",
+          "[desktop][client][time]")
+{
+    Rig rig(false);
+    AdvanceEvents app;
+    rig.connection->SetListener(&app);
+    rig.peer.SayTime(10);
+    REQUIRE(rig.connection->Open("test"));
+    REQUIRE(rig.connection->Received() == 4);
+    const size_t before = rig.peer.requests.size();
+    CHECK(rig.connection->SendWait(Connection::NoWake));
+    CHECK(rig.connection->SendWait((uint64_t{2} << 32) | 77));
+    CHECK(rig.connection->Advance(9, 250));
+    // A wake with the top bit set is clamped: the server refuses one that is not a signed count.
+    CHECK(rig.connection->SendWait(uint64_t{1} << 63));
+    CHECK(rig.connection->SendWait(UINT64_MAX - 1));
+    REQUIRE(rig.peer.requests.size() == before + 5);
+    REQUIRE(rig.peer.wait_requests.size() == 4);
+    for (size_t index : {size_t{2}, size_t{3}})
+    {
+        CHECK(rig.peer.wait_requests[index].wake_low == 0xFFFFFFFFU);
+        CHECK(rig.peer.wait_requests[index].wake_high == 0x7FFFFFFFU);
+    }
+    CHECK(rig.peer.wait_requests[0].received == 4);
+    CHECK(rig.peer.wait_requests[0].wake_low == W::NoWake);
+    CHECK(rig.peer.wait_requests[0].wake_high == W::NoWake);
+    CHECK(rig.peer.wait_requests[1].wake_low == 77);
+    CHECK(rig.peer.wait_requests[1].wake_high == 2);
+    REQUIRE(rig.peer.advance_requests.size() == 1);
+    CHECK(rig.peer.advance_requests[0].serial == 9);
+    CHECK(rig.peer.advance_requests[0].milliseconds == 250);
+    CHECK(rig.peer.violations.empty());
+
+    rig.Settle();
+    REQUIRE(app.answers.size() == 1);
+    CHECK(app.answers[0].serial == 9);
+    CHECK(app.answers[0].status == W::AdvanceDone);
+    CHECK(rig.connection->Received() == 5);
+    CHECK(rig.connection->Connected());
+}
+
+TEST_CASE("client: Wait and Advance are not sent to a compositor that sent no Time first",
+          "[desktop][client][time]")
+{
+    Rig rig;
+    REQUIRE_FALSE(rig.connection->CompositorTimed());
+    const size_t before = rig.peer.requests.size();
+    CHECK_FALSE(rig.connection->SendWait(Connection::NoWake));
+    CHECK_FALSE(rig.connection->Advance(1, 10));
+    CHECK(rig.peer.requests.size() == before);
+    CHECK(rig.connection->Connected());
+}
+
+TEST_CASE("client: a Time or Advanced the protocol does not allow ends the connection",
+          "[desktop][client][time]")
+{
+    SECTION("a Time past the signed range")
+    {
+        Rig rig;
+        rig.peer.Say(0, W::Time{1, 0x80000000U});
+        rig.Settle();
+        CHECK_FALSE(rig.connection->Connected());
+        CHECK(rig.events.reason == DisconnectReason::BadMessage);
+    }
+    SECTION("an Advanced with a status of nobody's")
+    {
+        Rig rig;
+        rig.peer.Say(0, W::Advanced{});
+        rig.Settle();
+        CHECK_FALSE(rig.connection->Connected());
+        CHECK(rig.events.reason == DisconnectReason::BadMessage);
     }
 }

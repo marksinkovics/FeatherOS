@@ -1,8 +1,10 @@
 #ifndef FEATHEROS_USER_DESKTOP_COMPOSITOR_SERVER_H
 #define FEATHEROS_USER_DESKTOP_COMPOSITOR_SERVER_H
 
+#include "user/desktop/compositor/access_relay.h"
 #include "user/desktop/compositor/clipboard.h"
 #include "user/desktop/compositor/effects.h"
+#include "user/desktop/compositor/pacer.h"
 #include "user/desktop/compositor/seat.h"
 #include "user/desktop/compositor/settings_relay.h"
 #include "user/desktop/placement.h"
@@ -40,6 +42,10 @@ using ClientId = uint32_t;
 // 3.1: a ping goes out every PingInterval while a client has a window and its last answer is in;
 // a client that has not answered for UnresponsiveAfter is unresponsive.
 constexpr int64_t PingInterval = 2000;
+// Compositor time (docs/design/compositor-time.md 4): a client that does not acknowledge within
+// this much real time ends an Advance, and an Advance takes at most this many steps.
+constexpr int64_t AdvanceStallMs = 5000;
+constexpr uint32_t MaxAdvanceSteps = 4096;
 constexpr int64_t UnresponsiveAfter = 5000;
 // A client that holds the Shell or the Assistive role and has not answered two pings by then is
 // reported to `desktop` (TakeStuckRoleHolders), unless the compositor's own loop was late
@@ -109,6 +115,23 @@ enum class LayerEnd : uint8_t
     Unresponsive,
 };
 
+// A node of the reader's window 0 (server_access.cpp).
+struct AccessZeroEntry;
+
+// A window as the reader's window 0 lists it: in the output's coordinates, the buttons empty when
+// the frame has none (M42 1.15).
+struct AccessWindow
+{
+    SurfaceId surface = 0;
+    bool focused = false;
+    // Minimized, or on another workspace.
+    bool hidden = false;
+    Graphics::Rectangle frame = {0, 0, 0, 0};
+    Graphics::Rectangle close = {0, 0, 0, 0};
+    Graphics::Rectangle minimize = {0, 0, 0, 0};
+    Graphics::Rectangle maximize = {0, 0, 0, 0};
+};
+
 // What the window policy hears about windows (design M40 1.9). Called while the server changes
 // state, inside a request: the observer may not call the server or the seat, but WindowUnmapping,
 // where it may draw a snapshot through the scene.
@@ -153,6 +176,13 @@ public:
     virtual void ShellLooked(const Wire::SetLook& look)
     {
         (void)look;
+    }
+    // The windows the policy holds, bottom first, for the reader's window 0. False: it holds none
+    // to tell, and the server lists its mapped windows by number (also without an observer).
+    virtual bool AccessWindows(std::vector<AccessWindow>* windows) const
+    {
+        windows->clear();
+        return false;
     }
 };
 
@@ -235,6 +265,7 @@ public:
     // while the phase is not Active, the lock's process instead (M43 1.2).
     void ReportShellStuck();
     uint32_t RolesOf(ClientId client) const;
+    uint32_t RolesOfProcess(uint64_t process) const;
     // QuitRequested to every client that has greeted, windows or not, and to each that greets
     // later: one that was at its gate or had not said Hello is asked as well.
     void EndClients();
@@ -268,6 +299,84 @@ public:
     int64_t FrameWake() const;
     // Clients get Close for their windows, then everything is torn down.
     void Shutdown();
+
+    // Compositor time (docs/design/compositor-time.md 2 to 4), for Round::Pace. Test builds only;
+    // elsewhere nothing here is ever set and no Time is sent.
+    // The pacer owns the mode (follow or held); the Round reads `ui` from it and tells the server.
+    Pacer& TimePacer()
+    {
+        return m_pacer;
+    }
+    const Pacer& TimePacer() const
+    {
+        return m_pacer;
+    }
+    // Never moves back. Time is queued to a client before its next event when it has not heard it.
+    void SetUiNow(int64_t ui);
+    int64_t UiNow() const
+    {
+        return m_ui;
+    }
+    // The earliest wake after what the client has heard, among timed clients that are not
+    // excluded; -1 (NoDeadline) for none.
+    int64_t NextWake() const;
+    // Queues Time{ui} to every timed client whose wake is at or before `ui` and that has not heard
+    // it. Returns whether any was queued.
+    bool TimeReached(int64_t ui);
+    // Every greeted, timed, live, not excluded client is quiet (design 4).
+    bool AllQuiet() const;
+    // The first such client that is not quiet, 0 for none; its app id is copied by ExcludeBusy.
+    ClientId FirstBusy() const;
+    // Marks the first busy client excluded until its next Wait and copies its app id, which is
+    // empty when it has none. False when nobody was busy.
+    bool ExcludeBusy(char (&app_id)[Wire::AppIdLength]);
+    // The client whose wake is the earliest after what it has heard: the one an Advance that ran
+    // out of steps names. False for none.
+    bool WakeOwner(int64_t wake, char (&app_id)[Wire::AppIdLength]) const;
+    // Counters that only grow: requests read from a timed client other than Wait and Pong (the
+    // advance "worked"), and requests read from a timed client that was not quiet when it sent one
+    // (the stall limit starts over).
+    uint64_t TimedRequests() const
+    {
+        return m_timed_requests;
+    }
+    uint64_t BusyRequests() const
+    {
+        return m_busy_requests;
+    }
+    // Messages queued and not yet flushed, to any client.
+    bool OutputPending() const;
+    // Copies the app id of the first client with output pending; false for none.
+    bool PendingOwner(char (&app_id)[Wire::AppIdLength]) const;
+
+    // The Tester's active Advance. The server records it on Advance; Round::Pace steps it and
+    // ends it with AnswerAdvance.
+    struct ActiveAdvance
+    {
+        bool active = false;
+        ClientId tester = 0;
+        uint32_t serial = 0;
+        int64_t target = 0;
+        uint32_t steps = 0;
+        int64_t stall_since = 0;
+        // TimedRequests() when the advance began, for the Worked flag.
+        uint64_t timed_base = 0;
+    };
+    const ActiveAdvance& CurrentAdvance() const
+    {
+        return m_advance;
+    }
+    void CountAdvanceStep()
+    {
+        ++m_advance.steps;
+    }
+    void RestartStall(int64_t real)
+    {
+        m_advance.stall_since = real;
+    }
+    // Sends Advanced to the Tester, ends the advance. `app_id` may be null. Does nothing when no
+    // advance is active.
+    void AnswerAdvance(uint32_t status, uint32_t flags, const char* app_id);
 
     void SetObserver(WindowObserver* observer);
 
@@ -484,6 +593,22 @@ public:
     // Settings (M44 1.6, D23, I16): the asks of Settings-role clients the shell is to be sent, and
     // what is pending until it answers. An ask over a client's bounds is dropped, never an error.
     const SettingsRelay::Ask* SettingUnsent() const;
+
+    // The accessibility reader (design 1.15): at most one, the client that holds the Assistive
+    // role and attached. Its queries wait for the apps in AccessRelay's tables.
+    bool ReaderAttached() const
+    {
+        return m_reader != 0;
+    }
+    size_t AccessPending() const
+    {
+        return m_access.Count();
+    }
+    // Where the reader's ring is drawn, in the output; empty when it is not.
+    const Graphics::Rectangle& AccessRing() const
+    {
+        return m_ring_shown;
+    }
     void MarkSettingSent();
     size_t SettingsUnsent() const;
     size_t SettingsPending() const;
@@ -704,6 +829,16 @@ private:
         // when it becomes unresponsive, and an answer to either clears both.
         uint32_t pings_unanswered = 0;
         bool stuck_reported = false;
+
+        // Compositor time (design 3): set by the first Wait; `sent` counts every message queued
+        // to it, `acked` is the `received` of its last Wait, `heard` the last Time queued.
+        bool timed = false;
+        uint32_t sent = 0;
+        uint32_t acked = 0;
+        bool quiet = false;
+        int64_t wake = -1;
+        int64_t heard = -1;
+        bool excluded = false;
     };
 
     struct Fault
@@ -765,6 +900,13 @@ private:
     Fault OnSetOpaque(Surf* surf, const Wire::SetOpaque& request);
     Fault OnCommit(Surf* surf, uint32_t serial);
     Fault OnPong(Client* client, uint32_t serial);
+    Fault OnWait(Client* client, const Wire::Wait& wait);
+    Fault OnAdvance(Client* client, const Wire::Advance& advance);
+    void SendTime(Client* client);
+    void SendAdvanced(Client* client, const Wire::Advanced& body);
+    bool InQuietSet(const Client* client) const;
+    bool TimedQuiet(const Client* client) const;
+    void ReleaseHold(const Client* client);
     Fault OnPlacePopup(Client* client, Surf* surf, const Wire::PlacePopup& request);
     Fault OnSetLayer(Surf* surf, const Wire::SetLayer& request);
     Fault OnShellFocus(Surf* surf, const Wire::ShellFocus& request);
@@ -784,6 +926,32 @@ private:
     Fault OnSettingValue(const Wire::SettingValue& value);
     Fault OnRegisterShortcut(Client* client, const Wire::RegisterShortcut& request);
     Fault OnSetLook(Client* client, const Wire::SetLook& look);
+    Fault OnAccessAttach(Client* client, const Wire::AccessAttach& attach);
+    Fault OnAccessQuery(Client* client, const Wire::AccessQuery& query);
+    Fault OnAccessAction(Client* client, const Wire::AccessAction& action);
+    Fault OnAccessHighlight(Client* client, const Wire::AccessHighlight& highlight);
+    Fault OnAccessEvent(Client* client, uint32_t object, const Wire::AccessEvent& event);
+    Fault OnAccessAnnounce(Client* client, const Wire::AccessAnnounce& announce);
+    Fault OnAccessNode(Client* client, uint32_t object, Wire::AccessNode node);
+    Fault OnAccessChildren(Client* client, uint32_t object, const Wire::AccessChildren& children);
+    Fault OnAccessString(Client* client, uint32_t object, const Wire::AccessString& string);
+    Fault OnAccessRange(Client* client, uint32_t object, Wire::AccessRange range);
+    Fault OnAccessDone(Client* client, uint32_t object, const Wire::AccessDone& done);
+    Fault MatchAccessReply(Client* client, uint32_t object, uint32_t serial,
+                           AccessRelay::Reply kind, Surf** surf, AccessRelay::Pending* pending,
+                           bool* matched);
+    void BuildZero(std::vector<AccessZeroEntry>* nodes) const;
+    void AnswerZeroQuery(const Wire::AccessQuery& query);
+    void AnswerZeroAction(const Wire::AccessAction& action);
+    template <typename Body> void ToReader(const Body& body);
+    void ReplyToReader(AccessRelay::Reply kind, uint32_t serial, uint32_t status);
+    bool AccessReachable(const Surf* surf) const;
+    void SendAccessState(Client* client);
+    void TellAccessState(Client* client, const Wire::AccessState& state);
+    void DropReader();
+    void ExpireAccess();
+    void UpdateRing();
+    void HideRing();
     // The app as the shell names it: greeted, and holding neither the Shell nor the Assistive role.
     Client* FindApp(ClientId id) const;
     bool HasAppSurface(const Client* client) const;
@@ -876,6 +1044,17 @@ private:
     uint64_t m_menu_generation = 0;
     std::deque<Notice> m_notices;
     SettingsRelay m_settings;
+    AccessRelay m_access;
+    ClientId m_reader = 0;
+    uint32_t m_reader_flags = 0;
+    bool m_ring_wanted = false;
+    SurfaceId m_ring_window = 0;
+    Graphics::Rectangle m_ring_request = {0, 0, 0, 0};
+    Graphics::Rectangle m_ring_shown = {0, 0, 0, 0};
+    Graphics::Color m_ring_color = 0;
+    int32_t m_ring_border = 0;
+    NodeId m_ring_node = 0;
+    RingPainter m_ring;
     uint64_t m_notices_dropped = 0;
     uint64_t m_shortcuts_refused = 0;
     Wire::SetLook m_look = {};
@@ -884,6 +1063,12 @@ private:
     std::vector<uint64_t> m_stuck;
     std::vector<SurfaceId> m_thumbnailed;
     int64_t m_now = 0;
+    Pacer m_pacer;
+    int64_t m_ui = 0;
+    ActiveAdvance m_advance;
+    ClientId m_hold_owner = 0;
+    uint64_t m_timed_requests = 0;
+    uint64_t m_busy_requests = 0;
     bool m_shutdown = false;
     bool m_ending = false;
     Wm::Reserved m_grace;

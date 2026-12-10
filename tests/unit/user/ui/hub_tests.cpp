@@ -9,6 +9,7 @@
 #include "user/graphics/region.h"
 #include "user/graphics/surface.h"
 #include "user/ui/application.h"
+#include "user/ui/clock.h"
 #include "user/ui/clipboard.h"
 #include "user/ui/connection_hub.h"
 #include "user/ui/controls/label.h"
@@ -18,6 +19,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -389,6 +391,183 @@ TEST_CASE("hub: the compositor's requests to the application are handled between
     CHECK(quits == 1);
     CHECK(notified == std::vector<uint32_t>{7});
     CHECK(peer.violations.empty());
+}
+
+TEST_CASE("hub: the clock is the connection's until one is set", "[hub][clock]")
+{
+    class Fixed final : public UI::Clock
+    {
+    public:
+        uint64_t NowMs() override { return 424242; }
+    };
+
+    Rig rig;
+    CHECK(rig.hub.NowMs() == static_cast<uint64_t>(rig.peer.now));
+    rig.peer.now = 2500;
+    CHECK(rig.hub.NowMs() == 2500);
+
+    UI::WindowHost host(rig.hub);
+    CHECK(host.NowMs() == 2500);
+
+    Fixed fixed;
+    rig.hub.SetClock(&fixed);
+    CHECK(&rig.hub.GetClock() == &fixed);
+    CHECK(rig.hub.NowMs() == 424242);
+    CHECK(host.NowMs() == 424242);
+
+    rig.hub.SetClock(nullptr);
+    CHECK(rig.hub.NowMs() == 2500);
+    CHECK(host.NowMs() == 2500);
+
+    D::Connection other(&rig.peer);
+    UI::ConnectionHub custom(other, &fixed);
+    CHECK(custom.NowMs() == 424242);
+}
+
+namespace
+{
+
+// A compositor of a test build says Time before Welcome.
+struct TimedRig
+{
+    static constexpr int64_t Start = 1000;
+    FakePeer peer;
+    D::Connection connection;
+    UI::ConnectionHub hub;
+
+    explicit TimedRig(bool timed = true) : connection(&peer), hub(connection)
+    {
+        peer.now = 5;
+        if (timed)
+        {
+            peer.SayTime(Start);
+        }
+        REQUIRE(connection.Open("test"));
+        peer.wait_timeouts.clear();
+    }
+};
+
+constexpr uint64_t None = std::numeric_limits<uint64_t>::max();
+
+} // namespace
+
+TEST_CASE("hub: the compositor's clock is picked only when Time came before Welcome",
+          "[hub][clock][time]")
+{
+    TimedRig timed;
+    CHECK(timed.hub.NowMs() == 1000);
+    timed.peer.now = 77;
+    CHECK(timed.hub.NowMs() == 1000);
+    timed.peer.SayTime(1300);
+    timed.connection.Dispatch(0);
+    CHECK(timed.hub.NowMs() == 1300);
+    timed.hub.SetClock(nullptr);
+    CHECK(timed.hub.NowMs() == 1300);
+
+    class Fixed final : public UI::Clock
+    {
+    public:
+        uint64_t NowMs() override { return 9; }
+    };
+    Fixed fixed;
+    timed.hub.SetClock(&fixed);
+    CHECK(timed.hub.NowMs() == 9);
+    D::Connection other(&timed.peer);
+    UI::ConnectionHub explicit_clock(other, &fixed);
+    CHECK(explicit_clock.NowMs() == 9);
+
+    TimedRig plain(false);
+    CHECK(plain.hub.NowMs() == 5);
+    plain.peer.SayTime(900);
+    plain.connection.Dispatch(0);
+    CHECK(plain.hub.NowMs() == 5);
+}
+
+TEST_CASE("hub: with the compositor's clock Wait blocks without a timeout unless a timer is due",
+          "[hub][clock][time]")
+{
+    TimedRig rig;
+    UI::WindowHost* host = nullptr;
+    UI::HostEvent event;
+    rig.peer.on_wait = [&] { rig.hub.Wake(); rig.peer.spurious_ready = true; };
+
+    CHECK_FALSE(rig.hub.Wait(None, &host, &event));
+    REQUIRE(rig.peer.wait_timeouts.size() == 1);
+    CHECK(rig.peer.wait_timeouts.back() == -1);
+
+    // A deadline ahead is the compositor's to wake at, not a real-time timeout.
+    CHECK_FALSE(rig.hub.Wait(rig.hub.NowMs() + 250, &host, &event));
+    CHECK(rig.peer.wait_timeouts.back() == -1);
+
+    rig.peer.wait_timeouts.clear();
+    rig.peer.on_wait = nullptr;
+    CHECK_FALSE(rig.hub.Wait(rig.hub.NowMs(), &host, &event));
+    REQUIRE(rig.peer.wait_timeouts.size() == 1);
+    CHECK(rig.peer.wait_timeouts.back() == 0);
+}
+
+TEST_CASE("hub: a peer clock still blocks on its real-time timeout", "[hub][clock][time]")
+{
+    TimedRig rig(false);
+    UI::WindowHost* host = nullptr;
+    UI::HostEvent event;
+    CHECK_FALSE(rig.hub.Wait(rig.hub.NowMs() + 250, &host, &event));
+    REQUIRE_FALSE(rig.peer.wait_timeouts.empty());
+    CHECK(rig.peer.wait_timeouts.front() == 250);
+    CHECK(rig.peer.wait_requests.empty());
+}
+
+TEST_CASE("hub: Wait tells the compositor only what changed since the last one",
+          "[hub][clock][time]")
+{
+    TimedRig rig;
+    UI::WindowHost* host = nullptr;
+    UI::HostEvent event;
+    int calls = 0;
+    rig.peer.on_wait = [&]
+    {
+        if (++calls == 1)
+        {
+            rig.peer.SayTime(1010);
+            return;
+        }
+        rig.hub.Wake();
+        rig.peer.spurious_ready = true;
+    };
+
+    // Time, Welcome, Output and Theme were heard; then one more Time.
+    CHECK_FALSE(rig.hub.Wait(None, &host, &event));
+    REQUIRE(rig.peer.wait_requests.size() == 2);
+    CHECK(rig.peer.wait_requests[0].received == 4);
+    CHECK(rig.peer.wait_requests[1].received == 5);
+    CHECK(rig.peer.wait_requests[1].wake_low == W::NoWake);
+
+    SECTION("nothing changed: no Wait")
+    {
+        CHECK_FALSE(rig.hub.Wait(None, &host, &event));
+        CHECK(rig.peer.wait_requests.size() == 2);
+    }
+    SECTION("a new wake")
+    {
+        rig.hub.SetWake(1500);
+        CHECK_FALSE(rig.hub.Wait(None, &host, &event));
+        REQUIRE(rig.peer.wait_requests.size() == 3);
+        CHECK(rig.peer.wait_requests[2].received == 5);
+        CHECK(rig.peer.wait_requests[2].wake_low == 1500);
+        CHECK(rig.peer.wait_requests[2].wake_high == 0);
+    }
+    SECTION("a request was written")
+    {
+        REQUIRE(rig.connection.SetAppFlags(1));
+        CHECK_FALSE(rig.hub.Wait(None, &host, &event));
+        CHECK(rig.peer.wait_requests.size() == 3);
+    }
+    SECTION("a wake already past is not announced")
+    {
+        rig.hub.SetWake(900);
+        CHECK_FALSE(rig.hub.Wait(None, &host, &event));
+        CHECK(rig.peer.wait_requests.size() == 2);
+    }
 }
 
 TEST_CASE("hub: with no handler a request to quit ends the program", "[hub][application]")

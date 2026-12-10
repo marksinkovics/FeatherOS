@@ -1,5 +1,6 @@
 #include "connection_hub.h"
 
+#include "window_access.h"
 #include "window_host.h"
 
 #include <algorithm>
@@ -15,7 +16,23 @@ void AppHandler::OnNotifyActivated(uint32_t) {}
 void AppHandler::OnClipboardData(const Desktop::Wire::ClipboardSet&) {}
 void AppHandler::OnSettingChanged(const Desktop::Wire::SettingValue&) {}
 
-ConnectionHub::ConnectionHub(Desktop::Connection& connection) : m_connection(connection)
+PeerClock::PeerClock(Desktop::Connection& connection) : m_connection(connection) {}
+
+uint64_t PeerClock::NowMs()
+{
+    return static_cast<uint64_t>(std::max<int64_t>(m_connection.NowMilliseconds(), 0));
+}
+
+CompositorClock::CompositorClock(Desktop::Connection& connection) : m_connection(connection) {}
+
+uint64_t CompositorClock::NowMs()
+{
+    return static_cast<uint64_t>(std::max<int64_t>(m_connection.CompositorNow(), 0));
+}
+
+ConnectionHub::ConnectionHub(Desktop::Connection& connection, Clock* clock)
+    : m_connection(connection), m_peer_clock(connection), m_compositor_clock(connection),
+      m_clock(clock)
 {
     m_connection.SetListener(this);
 }
@@ -35,6 +52,20 @@ void ConnectionHub::SetAppHandler(AppHandler* handler)
     m_connection.SetShellListener(handler);
 }
 
+void ConnectionHub::SetAccessProvider(Desktop::AccessProvider* provider)
+{
+    m_provider = provider;
+    if (m_provider != nullptr)
+    {
+        m_provider->SetFlags(m_access_flags);
+    }
+}
+
+uint32_t ConnectionHub::AccessFlags() const
+{
+    return m_access_flags;
+}
+
 void ConnectionHub::Wake()
 {
     m_wake = true;
@@ -50,9 +81,61 @@ Desktop::Connection& ConnectionHub::GetConnection()
     return m_connection;
 }
 
+// Chosen at each call, not at construction: Time arrives before Welcome, after the hub exists.
+Clock& ConnectionHub::Active()
+{
+    if (m_clock != nullptr)
+    {
+        return *m_clock;
+    }
+    return CompositorTimed() ? static_cast<Clock&>(m_compositor_clock) : m_peer_clock;
+}
+
+bool ConnectionHub::CompositorTimed()
+{
+#if FEATHEROS_TEST_BUILD
+    return m_clock == nullptr && m_connection.CompositorTimed();
+#else
+    return false;
+#endif
+}
+
 uint64_t ConnectionHub::NowMs()
 {
-    return static_cast<uint64_t>(std::max<int64_t>(m_connection.NowMilliseconds(), 0));
+    return Active().NowMs();
+}
+
+void ConnectionHub::SetClock(Clock* clock)
+{
+    m_clock = clock;
+}
+
+Clock& ConnectionHub::GetClock()
+{
+    return Active();
+}
+
+void ConnectionHub::SetWake(uint64_t deadline_ms)
+{
+    m_wake_at = deadline_ms;
+}
+
+void ConnectionHub::AnnounceWait(uint64_t wake)
+{
+    const uint32_t received = m_connection.Received();
+    const uint32_t queued = m_connection.RequestsQueued();
+    if (m_wait_sent && received == m_wait_received && queued == m_wait_queued &&
+        wake == m_wait_wake)
+    {
+        return;
+    }
+    if (m_connection.SendWait(wake))
+    {
+        m_wait_sent = true;
+        m_wait_received = received;
+        m_wait_queued = m_connection.RequestsQueued();
+        m_wait_wake = wake;
+    }
 }
 
 uint64_t ConnectionHub::NextOrder()
@@ -129,6 +212,7 @@ bool ConnectionHub::WaitFor(uint64_t deadline_ms, WindowHost* only, WindowHost**
 {
     for (;;)
     {
+        RunQueuedActions();
         if (TakeNext(only, host, event))
         {
             return true;
@@ -168,13 +252,30 @@ bool ConnectionHub::WaitFor(uint64_t deadline_ms, WindowHost* only, WindowHost**
         }
         const bool due = now >= deadline_ms;
         int timeout = 0;
+        const bool compositor_time = CompositorTimed();
         if (!due)
         {
-            const uint64_t wake = std::min(deadline_ms, retry);
-            timeout = wake == std::numeric_limits<uint64_t>::max()
-                          ? -1
-                          : static_cast<int>(std::min<uint64_t>(wake - now, 1000 * 1000));
+            uint64_t wake = std::min(deadline_ms, retry);
+            if (compositor_time)
+            {
+                if (m_wake_at > now)
+                {
+                    wake = std::min(wake, m_wake_at);
+                }
+                // The compositor sends Time at the wake, so no real-time timeout is wanted.
+                timeout = -1;
+                AnnounceWait(wake == std::numeric_limits<uint64_t>::max()
+                                 ? Desktop::Connection::NoWake
+                                 : wake);
+            }
+            else
+            {
+                timeout = wake == std::numeric_limits<uint64_t>::max()
+                              ? -1
+                              : static_cast<int>(std::min<uint64_t>(wake - now, 1000 * 1000));
+            }
         }
+        const uint32_t received = m_connection.Received();
         if (m_connection.Dispatch(timeout) < 0)
         {
             OnDisconnected(Desktop::DisconnectReason::None, 0, "");
@@ -190,6 +291,15 @@ bool ConnectionHub::WaitFor(uint64_t deadline_ms, WindowHost* only, WindowHost**
                 return true;
             }
             m_wake = false;
+            // A polling program that read nothing new is quiet until its next deadline, and says
+            // so; what it read (a Time above all) is first to be run, which its next step does.
+            if (compositor_time && m_wake_at > now && m_connection.Received() == received)
+            {
+                const uint64_t wake = std::min(m_wake_at, retry);
+                AnnounceWait(wake == std::numeric_limits<uint64_t>::max()
+                                 ? Desktop::Connection::NoWake
+                                 : wake);
+            }
             return false;
         }
     }
@@ -357,6 +467,101 @@ void ConnectionHub::OnClipboardData(const Desktop::Wire::ClipboardSet& chunk)
     {
         m_handler->OnClipboardData(chunk);
     }
+}
+
+WindowHost* ConnectionHub::HostOfSurface(uint32_t surface) const
+{
+    for (WindowHost* host : m_hosts)
+    {
+        if (host->Access() != nullptr && host->OwnsSurface(surface))
+        {
+            return host;
+        }
+    }
+    return nullptr;
+}
+
+void ConnectionHub::OnAccessState(uint32_t flags)
+{
+    m_access_flags = flags;
+    for (WindowHost* host : m_hosts)
+    {
+        if (host->Access() != nullptr)
+        {
+            host->Access()->SetFlags(flags);
+        }
+    }
+    if (m_provider != nullptr)
+    {
+        m_provider->SetFlags(flags);
+    }
+}
+
+bool ConnectionHub::OnAccessQuery(uint32_t surface, const Desktop::Wire::AccessQuery& query)
+{
+    const auto now = static_cast<int64_t>(NowMs());
+    if (WindowHost* host = HostOfSurface(surface))
+    {
+        host->Access()->Answer(m_connection, surface, query, now);
+        return true;
+    }
+    if (m_provider != nullptr)
+    {
+        m_provider->Answer(m_connection, surface, query, now);
+        return true;
+    }
+    return false;
+}
+
+bool ConnectionHub::OnAccessAction(uint32_t surface, const Desktop::Wire::AccessAction& action)
+{
+    const bool provider = HostOfSurface(surface) == nullptr;
+    if (provider && m_provider == nullptr)
+    {
+        return false;
+    }
+    if (m_actions.size() >= MaxQueuedActions)
+    {
+        m_connection.SendAccess(
+            surface, Desktop::Wire::AccessDone{action.serial, Desktop::Wire::AccessBusy});
+        return true;
+    }
+    m_actions.push_back({surface, action, provider});
+    return true;
+}
+
+void ConnectionHub::RunQueuedActions()
+{
+    // A handler may Wait, which comes back here: only the outermost call drains, so one action
+    // never runs inside another.
+    if (m_running_actions)
+    {
+        return;
+    }
+    m_running_actions = true;
+    while (!m_actions.empty())
+    {
+        const QueuedAction queued = m_actions.front();
+        m_actions.pop_front();
+        const auto now = static_cast<int64_t>(NowMs());
+        if (queued.provider)
+        {
+            if (m_provider != nullptr)
+            {
+                m_provider->Perform(m_connection, queued.surface, queued.action, now);
+                continue;
+            }
+        }
+        else if (WindowHost* host = HostOfSurface(queued.surface))
+        {
+            host->Access()->Perform(m_connection, queued.surface, queued.action, now);
+            continue;
+        }
+        m_connection.SendAccess(
+            queued.surface,
+            Desktop::Wire::AccessDone{queued.action.serial, Desktop::Wire::AccessGone});
+    }
+    m_running_actions = false;
 }
 
 void ConnectionHub::OnDisconnected(Desktop::DisconnectReason, uint32_t, const char*)

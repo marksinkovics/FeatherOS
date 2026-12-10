@@ -60,6 +60,43 @@ void IndexTree(const Widget* top, WidgetIndex* index)
     }
 }
 
+// A menu or a tooltip is a surface of its own with a root of its own; a reader sees it as the last
+// child of the window's content, a popup of the widget it came from.
+struct Popup
+{
+    const Widget* widget;
+    uint32_t anchor;
+};
+
+uint32_t ContentId(const Window& window)
+{
+    const Widget* content = window.GetRoot().Content();
+    return content != nullptr ? content->Id() : 0;
+}
+
+std::vector<Popup> OpenPopups(const Window& window)
+{
+    std::vector<Popup> popups;
+    if (const Widget* menu = window.OpenedMenu())
+    {
+        popups.push_back(
+            {menu, window.MenuAnchorId() != 0 ? window.MenuAnchorId() : ContentId(window)});
+    }
+    if (const Widget* tip = window.OpenedTooltip())
+    {
+        const Widget* target = window.TooltipTarget();
+        popups.push_back({tip, target != nullptr ? target->Id() : ContentId(window)});
+    }
+    return popups;
+}
+
+void MarkPopup(const Window& window, const Popup& popup, SemanticNode* node)
+{
+    node->parent = {ContentId(window), 0};
+    node->relation = Relation::PopupOf;
+    node->relation_node = {popup.anchor, 0};
+}
+
 std::vector<const Widget*> TopWidgets(const Window& window)
 {
     const Root& root = window.GetRoot();
@@ -71,6 +108,10 @@ std::vector<const Widget*> TopWidgets(const Window& window)
     for (size_t index = 0; index < root.LayerCount(); ++index)
     {
         tops.push_back(root.LayerAt(index));
+    }
+    for (const Popup& popup : OpenPopups(window))
+    {
+        tops.push_back(popup.widget);
     }
     return tops;
 }
@@ -103,6 +144,8 @@ void Walk(const WidgetIndex& index, const Widget& widget, uint32_t sub, size_t d
         return;
     }
     walked.node.id = {widget.Id(), sub};
+    walked.node.identifier = sub == 0 ? std::string_view(widget.Identifier()) : std::string_view();
+    walked.identifier = walked.node.identifier;
     out->push_back(walked);
     NodeId children[ChildrenPerCall];
     size_t first = 0;
@@ -166,6 +209,13 @@ void AppendEscaped(std::string* line, std::string_view text)
 }
 
 } // namespace
+
+std::string DumpEscaped(std::string_view text)
+{
+    std::string escaped;
+    AppendEscaped(&escaped, text);
+    return escaped;
+}
 
 ItemKeys::ItemKeys(uint32_t largest) : m_next(1), m_largest(largest) {}
 
@@ -319,6 +369,17 @@ AccessStatus DescribeNode(const Window& window, NodeId id, SemanticNode* node)
         return AccessStatus::NoSuchNode;
     }
     node->id = id;
+    node->identifier = id.sub == 0 ? std::string_view(widget->Identifier()) : std::string_view();
+    if (id.sub == 0)
+    {
+        for (const Popup& popup : OpenPopups(window))
+        {
+            if (popup.widget == widget)
+            {
+                MarkPopup(window, popup, node);
+            }
+        }
+    }
     return AccessStatus::Ok;
 }
 
@@ -334,6 +395,18 @@ AccessStatus ListChildren(const Window& window, NodeId id, size_t first, NodeId*
         return AccessStatus::NoSuchNode;
     }
     *count = widget->SemanticChildren(id.sub, first, out, capacity, total);
+    if (id.sub == 0 && widget == window.GetRoot().Content())
+    {
+        for (const Popup& popup : OpenPopups(window))
+        {
+            const size_t place = (*total)++;
+            if (place >= first && place - first < capacity)
+            {
+                out[place - first] = {popup.widget->Id(), 0};
+                *count = place - first + 1;
+            }
+        }
+    }
     return AccessStatus::Ok;
 }
 
@@ -391,9 +464,19 @@ std::vector<WalkedNode> WalkTree(const Window& window)
     }
     std::vector<WalkedNode> nodes;
     std::unordered_set<uint64_t> seen;
-    for (const Widget* top : tops)
+    const std::vector<Popup> popups = OpenPopups(window);
+    for (size_t at = 0; at + popups.size() < tops.size(); ++at)
     {
-        Walk(index, *top, 0, 0, &seen, &nodes);
+        Walk(index, *tops[at], 0, 0, &seen, &nodes);
+    }
+    for (const Popup& popup : popups)
+    {
+        const size_t first = nodes.size();
+        Walk(index, *popup.widget, 0, 1, &seen, &nodes);
+        if (nodes.size() > first)
+        {
+            MarkPopup(window, popup, &nodes[first].node);
+        }
     }
     return nodes;
 }
@@ -422,46 +505,56 @@ const char* StateName(State state)
     return "";
 }
 
+std::string DumpNodeLine(const WalkedNode& walked, bool with_bounds)
+{
+    const SemanticNode& node = walked.node;
+    std::string line(walked.depth * 2, ' ');
+    line += RoleName(node.role);
+    line += " \"";
+    AppendEscaped(&line, node.name);
+    line += '"';
+    if (node.has_range)
+    {
+        line += " =" + std::to_string(node.number);
+    }
+    else if (!node.value.empty())
+    {
+        line += " =\"";
+        AppendEscaped(&line, node.value);
+        line += '"';
+    }
+    if (!walked.identifier.empty())
+    {
+        line += " #\"";
+        AppendEscaped(&line, walked.identifier);
+        line += '"';
+    }
+    line += " {";
+    bool first = true;
+    for (size_t bit = 0; bit < sizeof(StateNames) / sizeof(StateNames[0]); ++bit)
+    {
+        if ((node.states & (1U << bit)) != 0)
+        {
+            line += first ? "" : ",";
+            line += StateNames[bit];
+            first = false;
+        }
+    }
+    line += '}';
+    if (with_bounds)
+    {
+        line += ' ' + std::to_string(node.bounds.x) + ',' + std::to_string(node.bounds.y) + ' ' +
+                std::to_string(node.bounds.width) + 'x' + std::to_string(node.bounds.height);
+    }
+    return line;
+}
+
 std::string DumpTree(const Window& window, bool with_bounds)
 {
     std::string text;
     for (const WalkedNode& walked : WalkTree(window))
     {
-        const SemanticNode& node = walked.node;
-        std::string line(walked.depth * 2, ' ');
-        line += RoleName(node.role);
-        line += " \"";
-        AppendEscaped(&line, node.name);
-        line += '"';
-        if (node.has_range)
-        {
-            line += " =" + std::to_string(node.number);
-        }
-        else if (!node.value.empty())
-        {
-            line += " =\"";
-            AppendEscaped(&line, node.value);
-            line += '"';
-        }
-        line += " {";
-        bool first = true;
-        for (size_t bit = 0; bit < sizeof(StateNames) / sizeof(StateNames[0]); ++bit)
-        {
-            if ((node.states & (1U << bit)) != 0)
-            {
-                line += first ? "" : ",";
-                line += StateNames[bit];
-                first = false;
-            }
-        }
-        line += '}';
-        if (with_bounds)
-        {
-            line += ' ' + std::to_string(node.bounds.x) + ',' + std::to_string(node.bounds.y) +
-                    ' ' + std::to_string(node.bounds.width) + 'x' +
-                    std::to_string(node.bounds.height);
-        }
-        text += line;
+        text += DumpNodeLine(walked, with_bounds);
         text += '\n';
     }
     return text;

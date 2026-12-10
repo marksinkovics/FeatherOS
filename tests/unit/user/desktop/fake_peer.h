@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -123,6 +124,17 @@ public:
     uint32_t configure_serial = 1;
     uint32_t pongs = 0;
     uint32_t last_pong = 0;
+    // Compositor time: the Wait and Advance requests read, in order. Time is never sent unasked,
+    // so a client's clock stays the peer's; an Advance is answered Done at `now` unless
+    // answer_advance is off.
+    std::vector<W::Wait> wait_requests;
+    std::vector<W::Advance> advance_requests;
+    // The timeout of every Wait, and a hook run at its start; spurious_ready makes the next one
+    // report Readable with nothing to read.
+    std::vector<int> wait_timeouts;
+    std::function<void()> on_wait;
+    bool spurious_ready = false;
+    bool answer_advance = true;
 
     FakePeer() : m_decoder(W::Direction::Requests) {}
 
@@ -164,7 +176,17 @@ public:
     uint32_t Wait(uint32_t interest, int timeout_ms) override
     {
         ++waits;
+        wait_timeouts.push_back(timeout_ms);
+        if (on_wait)
+        {
+            on_wait();
+        }
         uint32_t ready = 0;
+        if (spurious_ready)
+        {
+            spurious_ready = false;
+            ready |= Readable;
+        }
         if ((interest & Readable) != 0 && (!incoming.empty() || server_eof || fail_reads))
         {
             ready |= Readable;
@@ -233,6 +255,20 @@ public:
         const size_t size = W::Encode(object, body, message, sizeof(message));
         REQUIRE(size != 0);
         PushRaw(Bytes(message, message + size));
+    }
+
+    // An event that has an opcode of its own beside the request's (EventOp).
+    template <typename Body> void SayRelayed(uint32_t object, const Body& body)
+    {
+        uint8_t message[W::MaxMessageSize];
+        const size_t size = W::EncodeRelayed(object, body, message, sizeof(message));
+        REQUIRE(size != 0);
+        PushRaw(Bytes(message, message + size));
+    }
+
+    void SayTime(int64_t now)
+    {
+        Say(0, W::Time{static_cast<uint32_t>(now), static_cast<uint32_t>(now >> 32)});
     }
 
     void SayBare(W::Opcode opcode, uint32_t object)
@@ -448,6 +484,28 @@ private:
         case W::Opcode::Pong:
             ++pongs;
             last_pong = message.body.pong.serial;
+            break;
+        case W::Opcode::Wait:
+            if (!W::ValidWait(message.body.wait))
+            {
+                violations.push_back("a bad Wait");
+            }
+            wait_requests.push_back(message.body.wait);
+            break;
+        case W::Opcode::Advance:
+            if (!W::ValidAdvance(message.body.advance))
+            {
+                violations.push_back("a bad Advance");
+            }
+            advance_requests.push_back(message.body.advance);
+            if (answer_advance)
+            {
+                W::Advanced answer = {};
+                answer.serial = message.body.advance.serial;
+                answer.status = W::AdvanceDone;
+                answer.now_low = static_cast<uint32_t>(now);
+                Say(0, answer);
+            }
             break;
         default:
             break;

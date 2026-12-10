@@ -17,6 +17,9 @@
 namespace FeatherOS::UI
 {
 
+class Window;
+class WindowAccess;
+
 // The toolkit's host over the compositor's client library (design M41 1.2): one window of a
 // Connection. The library's events are turned into HostEvents that Wait hands out one by one;
 // nothing else reads the connection. They arrive through a ConnectionHub (M42 1.10), which the
@@ -72,6 +75,12 @@ public:
     void SetFrameObserver(std::function<void(int64_t, int64_t)> observer);
 
     Desktop::Window& GetWindow();
+    // The toolkit window whose semantic tree the host gives a reader (design
+    // ui-text-accessibility.md 2.3): queries for the surface are answered from it and its events
+    // sent. It must outlive the host's calls; Application sets it.
+    void SetAccessWindow(Window& window);
+    WindowAccess* Access() const;
+    bool OwnsSurface(uint32_t number) const;
     // The compositor's theme, accent and reduce-motion flag, as the connection last heard them.
     bool CurrentTheme(ThemeId* theme, AccentId* accent, bool* reduce_motion) const;
 
@@ -163,6 +172,7 @@ private:
     // The wire's button and scroll events carry no position: the last enter or motion's.
     Point m_pointer;
     std::vector<PopupHost*> m_popups;
+    std::unique_ptr<WindowAccess> m_access;
 };
 
 } // namespace FeatherOS::UI

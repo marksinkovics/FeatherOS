@@ -93,8 +93,7 @@ ShellApp::ShellApp(UI::Application& application, Connection& connection,
                         {
                             continue;
                         }
-                        const NoticePress press =
-                            m_notices.Press(index, m_connection.NowMilliseconds());
+                        const NoticePress press = m_notices.Press(index, Now());
                         if (press.handled)
                         {
                             Say("toast pressed app %u id %u", press.app, press.id);
@@ -170,6 +169,11 @@ void ShellApp::Say(const char* format, ...)
     fflush(stdout);
 }
 
+int64_t ShellApp::Now()
+{
+    return static_cast<int64_t>(m_application.NowMs());
+}
+
 int32_t ShellApp::Scale() const
 {
     return m_connection.OutputScale() == 2000 ? 2000 : 1000;
@@ -230,7 +234,7 @@ void ShellApp::LoadSettings()
         m_settings = std::move(loaded.settings);
         m_announced = m_settings;
         Say("settings %s", loaded.file_found ? "read" : "none");
-        const int64_t now = m_connection.NowMilliseconds();
+        const int64_t now = Now();
         for (const std::string& problem : loaded.problems)
         {
             Say("settings problem \"%s\"", problem.c_str());
@@ -257,7 +261,7 @@ void ShellApp::SettingsChanged()
     {
         return;
     }
-    m_saver->Changed(m_settings, m_connection.NowMilliseconds());
+    m_saver->Changed(m_settings, Now());
     ScheduleSave();
 }
 
@@ -265,8 +269,7 @@ void ShellApp::OnAppSetting(uint32_t app, const Wire::SettingSet& body)
 {
     const Settings before = m_settings;
     bool changed = false;
-    const std::string answer = ApplySetting(body.text, &m_settings, m_saver.get(),
-                                            m_connection.NowMilliseconds(), &changed);
+    const std::string answer = ApplySetting(body.text, &m_settings, m_saver.get(), Now(), &changed);
     Say("setting %u \"%s\" -> \"%s\"", app, Plain(body.text).c_str(),
         Plain(answer.c_str()).c_str());
     m_announced = m_settings;
@@ -319,7 +322,7 @@ void ShellApp::ScheduleSave()
         m_bar_window->CancelTimer(m_save_timer);
         m_save_timer = 0;
     }
-    const int64_t delay = m_saver->NextDelay(m_connection.NowMilliseconds());
+    const int64_t delay = m_saver->NextDelay(Now());
     if (delay >= 0)
     {
         m_save_timer = m_bar_window->AddTimer(static_cast<uint32_t>(delay), [this] { SaveDue(); });
@@ -329,7 +332,7 @@ void ShellApp::ScheduleSave()
 void ShellApp::SaveDue()
 {
     m_save_timer = 0;
-    const int64_t now = m_connection.NowMilliseconds();
+    const int64_t now = Now();
     std::string message;
     switch (m_saver->Poll(now, &message))
     {
@@ -351,7 +354,7 @@ void ShellApp::SaveDue()
 
 void ShellApp::PostOwn(const std::string& text)
 {
-    const int64_t now = m_connection.NowMilliseconds();
+    const int64_t now = Now();
     m_notices.Advance(now);
     m_notices.PostOwn(text, now);
     NoticesChanged();
@@ -359,7 +362,7 @@ void ShellApp::PostOwn(const std::string& text)
 
 void ShellApp::NoticesChanged()
 {
-    const int64_t now = m_connection.NowMilliseconds();
+    const int64_t now = Now();
     m_toasts.Sync(m_notices);
     m_popover.Refresh(m_notices, now);
     Say("notices %zu toasts %zu", m_notices.Notices().size(), m_notices.Toasts().size());
@@ -384,13 +387,13 @@ void ShellApp::NoticesChanged()
 void ShellApp::NoticesDue()
 {
     m_notice_timer = 0;
-    m_notices.Advance(m_connection.NowMilliseconds());
+    m_notices.Advance(Now());
     NoticesChanged();
 }
 
 void ShellApp::ActOnNotice(uint64_t serial)
 {
-    const NoticeAnswer answer = m_notices.Act(serial, m_connection.NowMilliseconds());
+    const NoticeAnswer answer = m_notices.Act(serial, Now());
     if (answer.action == NoticeAction::None)
     {
         return;
@@ -416,7 +419,7 @@ void ShellApp::ActOnNotice(uint64_t serial)
 
 void ShellApp::PostQuit(const Wire::ShellApp& app)
 {
-    const int64_t now = m_connection.NowMilliseconds();
+    const int64_t now = Now();
     const std::string name = AppLabel(app, m_registry);
     const std::string id(app.app_id, strnlen(app.app_id, sizeof(app.app_id)));
     const bool known = m_registry.Find(id) != nullptr;
@@ -454,7 +457,7 @@ void ShellApp::ReadDisk()
     }
     ReadTrash();
     Say("disk notice \"%s\"", sentence.c_str());
-    const int64_t now = m_connection.NowMilliseconds();
+    const int64_t now = Now();
     m_notices.Advance(now);
     m_notices.PostSticky(sentence,
                          m_trash == TrashContents::Full ? NoticeAction::OpenTrash
@@ -498,8 +501,7 @@ void ShellApp::ToggleNotices()
             right = item.rect.x + item.rect.width;
         }
     }
-    m_popover.Open(m_notices, m_connection.NowMilliseconds(),
-                   static_cast<int32_t>(m_connection.OutputWidth()), right);
+    m_popover.Open(m_notices, Now(), static_cast<int32_t>(m_connection.OutputWidth()), right);
     Say("notices popover %s", m_popover.IsOpen() ? "open" : "not opened");
 }
 
@@ -731,7 +733,7 @@ bool ShellApp::OpenDock()
     m_dock.SetTrash(true);
     m_dock.SetGeometry(static_cast<int32_t>(m_settings.dock_size), DockAvailable(width, Scale()),
                        Scale());
-    m_dock.Update(m_mirror, m_registry, m_connection.NowMilliseconds());
+    m_dock.Update(m_mirror, m_registry, Now());
 
     DockView::Callbacks callbacks;
     callbacks.click = [this](size_t item) { m_dock.Click(item, *this); };
@@ -823,7 +825,7 @@ void ShellApp::RefreshDock()
     {
         return;
     }
-    m_dock.Update(m_mirror, m_registry, m_connection.NowMilliseconds());
+    m_dock.Update(m_mirror, m_registry, Now());
     const UI::Size size = DockView::BufferSize(m_dock.Layout(), Scale());
     if (!(size == m_dock_buffer) &&
         m_dock_host->Resize(size, DockView::Placement(m_dock.Size(), Scale())))
@@ -1057,7 +1059,7 @@ void ShellApp::LaunchWithNote(std::string_view id, std::string_view note)
         error == Session::AskError::None ? Session::LaunchStatusText(answer.status) : "not asked");
     if (error == Session::AskError::None && answer.status == Session::LaunchStatus::Started)
     {
-        m_dock.NoteLaunch(id, m_connection.NowMilliseconds());
+        m_dock.NoteLaunch(id, Now());
         RefreshDock();
     }
     else if (error != Session::AskError::None ||
@@ -1223,7 +1225,7 @@ void ShellApp::OnAppMenuState(uint32_t app, const Wire::MenuState& body)
 void ShellApp::OnNotification(uint32_t app, const Wire::Notify& body)
 {
     Say("notice %u %u \"%s\"", app, body.id, Plain(body.text).c_str());
-    const int64_t now = m_connection.NowMilliseconds();
+    const int64_t now = Now();
     m_notices.Advance(now);
     m_notices.Post(app, body, now);
     NoticesChanged();

@@ -3,6 +3,9 @@
 #include "render_support.h"
 #include "user/ui/art.h"
 #include "user/ui/clipboard.h"
+#include "user/desktop/wire/decoder.h"
+#include "user/desktop/wire/encoder.h"
+#include "user/desktop/wire/messages.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/icon_grid.h"
 #include "user/ui/controls/label.h"
@@ -657,6 +660,127 @@ TEST_CASE("ui semantic: a dump escapes and cuts what it prints", "[ui][semantic]
     {
         const unsigned char byte = static_cast<unsigned char>(character);
         CHECK((byte >= 0x20 || byte == '\n'));
+    }
+}
+
+TEST_CASE("ui semantic: an identifier is cut at 255 bytes", "[ui][semantic]")
+{
+    Gallery gallery;
+    CHECK(gallery.button->Identifier().empty());
+    gallery.button->SetIdentifier(std::string(255, 'a'));
+    CHECK(gallery.button->Identifier() == std::string(255, 'a'));
+    gallery.button->SetIdentifier(std::string(256, 'b'));
+    CHECK(gallery.button->Identifier() == std::string(255, 'b'));
+    gallery.button->SetIdentifier(std::string(100000, 'c'));
+    CHECK(gallery.button->Identifier().size() == 255);
+    gallery.button->SetIdentifier("ok");
+    CHECK(gallery.button->Identifier() == "ok");
+    gallery.button->SetIdentifier("");
+    CHECK(gallery.button->Identifier().empty());
+}
+
+TEST_CASE("ui semantic: a dump shows an identifier only when one is set", "[ui][semantic]")
+{
+    Gallery gallery;
+    const std::string before = UI::DumpTree(gallery.window, false);
+    CHECK(before.find('#') == std::string::npos);
+    gallery.button->SetIdentifier("ok");
+    const std::string after = UI::DumpTree(gallery.window, false);
+    CHECK(after.find("  Button \"OK\" #\"ok\" {Enabled,Visible,Focusable}\n") !=
+          std::string::npos);
+    std::string stripped = after;
+    stripped.erase(stripped.find(" #\"ok\""), 6);
+    CHECK(stripped == before);
+    gallery.button->SetIdentifier("a\"b\n");
+    CHECK(UI::DumpTree(gallery.window, false).find(" #\"a\\\"b\\x0a\" {") != std::string::npos);
+    gallery.button->SetIdentifier("");
+    CHECK(UI::DumpTree(gallery.window, false) == before);
+}
+
+TEST_CASE("ui semantic: a widget's node tells its identifier and nothing else changes",
+          "[ui][semantic]")
+{
+    Gallery gallery;
+    const UI::SemanticNode plain = gallery.Node(gallery.button);
+    CHECK(plain.identifier.empty());
+    gallery.button->SetIdentifier("ok");
+    const UI::SemanticNode named = gallery.Node(gallery.button);
+    CHECK(named.identifier == "ok");
+    CHECK(std::string(named.identifier) == gallery.button->Identifier());
+    CHECK(Line(named, true) == Line(plain, true));
+    CHECK(named.name == "OK");
+    CHECK(named.description == plain.description);
+    CHECK(named.shortcut == plain.shortcut);
+    CHECK(named.parent == plain.parent);
+    CHECK(named.id == plain.id);
+}
+
+TEST_CASE("ui semantic: the identifier of a node is the same text through the access protocol",
+          "[ui][semantic][access]")
+{
+    namespace W = FeatherOS::Desktop::Wire;
+    Gallery gallery;
+    const auto through_the_wire = [](const UI::SemanticNode& node)
+    {
+        W::AccessNode body = {};
+        body.caret = W::AccessNone;
+        body.anchor = W::AccessNone;
+        W::CopyString(body.identifier, W::AccessTextLength, std::string(node.identifier).c_str());
+        REQUIRE(W::ValidAccessNode(body));
+        uint8_t bytes[W::MaxMessageSize];
+        const size_t size = W::Encode(1, body, bytes, sizeof(bytes));
+        REQUIRE(size != 0);
+        W::Decoder decoder(W::Direction::Requests);
+        REQUIRE(decoder.Feed(bytes, size) == size);
+        W::Message message;
+        REQUIRE(decoder.Next(&message) == W::DecodeStatus::Ready);
+        REQUIRE(message.opcode == W::Opcode::AccessNode);
+        return std::string(message.body.access_node.identifier);
+    };
+    for (const std::string& identifier :
+         {std::string(), std::string("ok"), std::string(255, 'a'), std::string("h\xC3\xA9llo")})
+    {
+        gallery.button->SetIdentifier(identifier);
+        const UI::SemanticNode node = gallery.Node(gallery.button);
+        CHECK(std::string(node.identifier) == gallery.button->Identifier());
+        CHECK(through_the_wire(node) == gallery.button->Identifier());
+    }
+    gallery.list->SetIdentifier("list");
+    CHECK(through_the_wire(gallery.Node(gallery.list)) == "list");
+    CHECK(through_the_wire(gallery.Node(gallery.list, gallery.list->KeyAt(0))).empty());
+    // A longer one is cut by the widget before it is told.
+    gallery.button->SetIdentifier(std::string(1000, 'z'));
+    CHECK(through_the_wire(gallery.Node(gallery.button)) == std::string(255, 'z'));
+}
+
+TEST_CASE("ui semantic: the items of a collection have no identifier", "[ui][semantic]")
+{
+    Gallery gallery;
+    gallery.list->SetIdentifier("list");
+    gallery.table->SetIdentifier("table");
+    gallery.tabs->SetIdentifier("tabs");
+    gallery.segments->SetIdentifier("segments");
+    size_t named = 0;
+    size_t items = 0;
+    for (const UI::WalkedNode& walked : UI::WalkTree(gallery.window))
+    {
+        CHECK(walked.identifier == walked.node.identifier);
+        if (walked.node.id.sub != 0)
+        {
+            ++items;
+            CHECK(walked.identifier.empty());
+        }
+        named += walked.identifier.empty() ? 0 : 1;
+    }
+    CHECK(named == 4);
+    CHECK(items > 4);
+    const std::string dump = UI::DumpTree(gallery.window, false);
+    CHECK(dump.find("ListItem \"") != std::string::npos);
+    CHECK(dump.find("ListItem \"system\" #") == std::string::npos);
+    for (size_t at = dump.find("ListItem"); at != std::string::npos;
+         at = dump.find("ListItem", at + 1))
+    {
+        CHECK(dump.substr(at, dump.find('\n', at) - at).find('#') == std::string::npos);
     }
 }
 

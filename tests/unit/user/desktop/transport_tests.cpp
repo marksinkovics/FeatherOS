@@ -243,8 +243,9 @@ TEST_CASE("transport accepts a client, greets it and forgets it when it closes",
         rig.transport.ReadClient(rig.LastClient(), Now);
         rig.server.Flush();
         const auto events = Received(client);
-        REQUIRE(!events.empty());
-        CHECK(events[0].opcode == W::Opcode::Welcome);
+        REQUIRE(events.size() >= 2);
+        CHECK(events[0].opcode == W::Opcode::Time);
+        CHECK(events[1].opcode == W::Opcode::Welcome);
         close(client);
         rig.transport.ReadClient(rig.LastClient(), Now);
         CHECK(rig.server.ClientCount() == 0);

@@ -395,6 +395,11 @@ ConnectionHub& Application::Hub()
     return m_hub;
 }
 
+uint64_t Application::NowMs()
+{
+    return m_hub.NowMs();
+}
+
 Window* Application::GetWindow() const
 {
     return m_entries.empty() ? nullptr : m_entries.front()->window.get();
@@ -474,6 +479,7 @@ Window* Application::Adopt(std::unique_ptr<WindowHost> host)
     entry->window = std::make_unique<Window>(*entry->host);
     Entry* raw = entry.get();
     raw->window->SetTextSource(&KeyToCodePoint);
+    raw->host->SetAccessWindow(*raw->window);
     raw->window->SetCloseHandler([raw] { raw->close_requested = true; });
     ThemeId theme = ThemeId::Dusk;
     AccentId accent = AccentId::Default;
@@ -629,6 +635,25 @@ void Application::Unwatch()
 
 int Application::Run()
 {
+    DeliverNote();
+    while (!m_quit && !m_disconnected)
+    {
+        if (Iterate(true) == Pass::End)
+        {
+            break;
+        }
+    }
+    return m_disconnected ? 1 : 0;
+}
+
+bool Application::Step()
+{
+    DeliverNote();
+    return !m_quit && !m_disconnected && Iterate(false) == Pass::Worked;
+}
+
+void Application::DeliverNote()
+{
     if (!m_note_delivered && m_note_handler)
     {
         m_note_delivered = true;
@@ -638,88 +663,97 @@ int Application::Run()
             m_note_handler(note);
         }
     }
-    while (!m_quit && !m_disconnected)
+}
+
+Application::Pass Application::Iterate(bool wait)
+{
+    const bool pending = !m_pending.empty();
+    ProcessPending();
+    if (m_quit)
     {
-        ProcessPending();
+        return Pass::End;
+    }
+    if (m_tick && m_hub.NowMs() >= m_tick_due)
+    {
+        m_tick_due = m_hub.NowMs() + m_tick_interval;
+        m_tick();
         if (m_quit)
         {
-            break;
+            return Pass::End;
         }
-        if (m_tick && m_hub.NowMs() >= m_tick_due)
+    }
+    if (m_entries.empty())
+    {
+        if (m_quits_with_last_window)
         {
-            m_tick_due = m_hub.NowMs() + m_tick_interval;
-            m_tick();
-            if (m_quit)
-            {
-                break;
-            }
+            return Pass::End;
         }
-        if (m_entries.empty())
-        {
-            if (m_quits_with_last_window)
-            {
-                break;
-            }
-            // No window listens, so only the end of the connection and the events that are the
-            // program's own matter.
-            WindowHost* host = nullptr;
-            HostEvent event;
-            m_hub.Wait(m_tick ? m_tick_due : std::numeric_limits<uint64_t>::max(), &host, &event);
-            m_disconnected = m_hub.Ended();
-            continue;
-        }
-        uint64_t deadline = m_tick ? m_tick_due : std::numeric_limits<uint64_t>::max();
-        const uint64_t now = m_hub.NowMs();
-        // A handler that opens a window grows the list, so the loop counts as it goes.
-        for (size_t index = 0; index < m_entries.size(); ++index)
-        {
-            Entry& entry = *m_entries[index];
-            entry.window->Run(now);
-            uint64_t due = std::numeric_limits<uint64_t>::max();
-            if (!Closing(entry) && entry.window->NextTimerDeadline(&due))
-            {
-                deadline = std::min(deadline, due);
-            }
-        }
-        SweepClosed();
-        if (m_quit || m_entries.empty() || !m_pending.empty())
-        {
-            continue;
-        }
+        // No window listens, so only the end of the connection and the events that are the
+        // program's own matter.
         WindowHost* host = nullptr;
         HostEvent event;
-        const bool got = m_hub.Wait(deadline, &host, &event);
-        if (m_watch_handler)
+        uint64_t until = m_tick ? m_tick_due : std::numeric_limits<uint64_t>::max();
+        if (!wait)
         {
-            const uint32_t ready = m_connection.TakeWatchReady();
-            if (ready != 0)
-            {
-                const std::function<void(uint32_t)> handler = m_watch_handler;
-                handler(ready);
-            }
+            until = m_hub.NowMs();
         }
-        if (got)
-        {
-            Entry* entry = EntryOf(host);
-            if (entry != nullptr && !Closing(*entry))
-            {
-                if (event.kind == HostEventKind::Disconnected)
-                {
-                    m_disconnected = true;
-                }
-                if (event.kind == HostEventKind::ThemeChanged)
-                {
-                    ApplyTheme(*entry, event.theme, event.accent, event.reduce_motion);
-                }
-                else
-                {
-                    entry->window->Dispatch(event, m_hub.NowMs());
-                }
-            }
-        }
-        SweepClosed();
+        m_hub.SetWake(until);
+        m_hub.Wait(until, &host, &event);
+        m_disconnected = m_hub.Ended();
+        return pending || !m_pending.empty() ? Pass::Worked : Pass::Idle;
     }
-    return m_disconnected ? 1 : 0;
+    uint64_t deadline = m_tick ? m_tick_due : std::numeric_limits<uint64_t>::max();
+    const uint64_t now = m_hub.NowMs();
+    // A handler that opens a window grows the list, so the loop counts as it goes.
+    for (size_t index = 0; index < m_entries.size(); ++index)
+    {
+        Entry& entry = *m_entries[index];
+        entry.window->Run(now);
+        uint64_t due = std::numeric_limits<uint64_t>::max();
+        if (!Closing(entry) && entry.window->NextTimerDeadline(&due))
+        {
+            deadline = std::min(deadline, due);
+        }
+    }
+    SweepClosed();
+    if (m_quit || m_entries.empty() || !m_pending.empty())
+    {
+        return Pass::Worked;
+    }
+    WindowHost* host = nullptr;
+    HostEvent event;
+    m_hub.SetWake(deadline);
+    const bool got = m_hub.Wait(wait ? deadline : now, &host, &event);
+    if (m_watch_handler)
+    {
+        const uint32_t ready = m_connection.TakeWatchReady();
+        if (ready != 0)
+        {
+            const std::function<void(uint32_t)> handler = m_watch_handler;
+            handler(ready);
+        }
+    }
+    if (got)
+    {
+        Entry* entry = EntryOf(host);
+        if (entry != nullptr && !Closing(*entry))
+        {
+            if (event.kind == HostEventKind::Disconnected)
+            {
+                m_disconnected = true;
+            }
+            if (event.kind == HostEventKind::ThemeChanged)
+            {
+                ApplyTheme(*entry, event.theme, event.accent, event.reduce_motion);
+            }
+            else
+            {
+                entry->window->Dispatch(event, m_hub.NowMs());
+            }
+        }
+    }
+    SweepClosed();
+    return got || pending ? Pass::Worked : Pass::Idle;
 }
 
 } // namespace FeatherOS::UI

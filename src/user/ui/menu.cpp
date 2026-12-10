@@ -3,6 +3,7 @@
 #include "art.h"
 #include "fade.h"
 #include "fonts.h"
+#include "semantic.h"
 
 #include <algorithm>
 
@@ -535,6 +536,75 @@ void Menu::Paint(Graphics::Canvas& canvas, const PaintContext& context)
         }
         PaintRow(canvas, theme, index, index == m_active);
     }
+}
+
+bool Menu::Describe(uint32_t sub, SemanticNode* node) const
+{
+    if (sub == 0)
+    {
+        if (!Widget::Describe(0, node))
+        {
+            return false;
+        }
+        node->set_size = static_cast<uint32_t>(m_model.Count());
+        return true;
+    }
+    if (sub > m_model.Count())
+    {
+        return false;
+    }
+    const size_t index = sub - 1;
+    const MenuItem& item = m_model.At(index);
+    Role role = Role::MenuItem;
+    switch (item.kind)
+    {
+    case MenuItem::Kind::Separator:
+        role = Role::Separator;
+        break;
+    case MenuItem::Kind::Header:
+        role = Role::Heading;
+        break;
+    case MenuItem::Kind::Item:
+        break;
+    }
+    DescribeItem(node, sub, {Id(), 0}, role, item.text, RowRectangle(index), 0);
+    node->shortcut = item.shortcut;
+    node->set_size = static_cast<uint32_t>(m_model.Count());
+    node->set_index = sub;
+    if (!item.enabled)
+    {
+        node->states &= ~Mask(State::Enabled);
+    }
+    if (item.kind == MenuItem::Kind::Item)
+    {
+        node->states |= (index == m_active ? Mask(State::Selected) : 0) |
+                        (item.check && item.checked ? Mask(State::Checked) : 0);
+    }
+    return true;
+}
+
+size_t Menu::SemanticChildren(uint32_t sub, size_t first, NodeId* out, size_t capacity,
+                              size_t* total) const
+{
+    std::vector<NodeId> nodes;
+    if (sub == 0)
+    {
+        for (size_t index = 1; index <= m_model.Count(); ++index)
+        {
+            nodes.push_back({Id(), static_cast<uint32_t>(index)});
+        }
+    }
+    return SliceNodes(nodes, first, out, capacity, total);
+}
+
+bool Menu::Perform(uint32_t sub, Action action, int32_t value, std::string_view text)
+{
+    if (sub == 0 || sub > m_model.Count() || action != Action::Reveal)
+    {
+        return Widget::Perform(sub, action, value, text);
+    }
+    Reveal(sub - 1);
+    return true;
 }
 
 } // namespace FeatherOS::UI

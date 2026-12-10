@@ -232,3 +232,22 @@ One row per committed step (used by the global `autopilot` skill since 2026-11-2
 | text-X3c | text X3c wrap/cut and picture-dump hook | text.md | sonnet (high) | 0 | |  | 1.2M wtok: agents sonnet 1.2M; coord - |
 | text-X3d | text X3d repin tool | text.md | sonnet (high) | 0 | |  | 1.5M wtok: agents sonnet 1.5M; coord - |
 | text-X3e | text X3e kerning matrices and the one re-pin | text.md | sonnet (high) | 0 | | stale gfxcheck smoke pin (fixed 7a4e116) | 1.2M wtok: agents sonnet 1.2M; coord - |
+| ui-T1 | ui-testing T1 shared loop order | - | sonnet (high) | 0 | 2/2 | | 1.6M wtok: agents sonnet 1.3M; coord sonnet 268.2k |
+| ui-T2 | ui-testing T2 menus and tooltips in the semantic tree | - | sonnet (high) | 0 | - | | 982.3k wtok: agents sonnet 966.2k; coord sonnet 16.1k |
+| ui-T3 | ui-testing T3 element paths and positions | - | sonnet (high) | 0 | - | | 750.0k wtok: agents sonnet 732.4k; coord sonnet 17.6k |
+| ui-T4 | ui-testing T4 input and waiting | - | sonnet (high) | 0 | - | | 699.5k wtok: agents sonnet 699.5k; coord - |
+| ui-T5a | ui-testing T5a tree asserts and golden diffs | - | sonnet (high) | 0 | - | | 427.2k wtok: agents sonnet 427.2k; coord - |
+| ui-T5b | ui-testing T5b host twins of ELEMENTS sessions | - | sonnet (high) | 0 | - | | 1.3M wtok: agents sonnet 1.3M; coord sonnet 43.1k |
+| ui-T6 | ui-testing T6 pictures | - | sonnet (high) | 0 | - | | 969.5k wtok: agents sonnet 930.8k; coord sonnet 38.7k |
+| ui-T7 | ui-testing T7 test ids | - | sonnet (high) | 0 | - | | 639.8k wtok: agents sonnet 590.6k; coord sonnet 49.1k |
+| ui-R2 | ui-testing R2 backend-neutral finder | - | sonnet (high) | 0 | 2/2 | | 845.5k wtok: agents sonnet 584.9k; coord sonnet 260.5k |
+| ui-C1 | ui-testing C1 clock seam | - | sonnet (high) | 0 | - | | 659.2k wtok: agents sonnet 433.1k; coord sonnet 226.1k |
+| ui-C2a-pacer | ui-testing C2a Pacer class | design C0 (opus) | sonnet (high) | 0 | 8/8 | | 338.6k wtok: agents sonnet 304.6k; coord sonnet 34.0k |
+| ui-C4a | ui-testing C4a access relay and identifier on the wire (lane) | M42 1.15 (opus, earlier) | sonnet (high) | 1 | 2/2 | | 6.2M wtok: agents sonnet 4.9M; coord sonnet 1.3M |
+| ui-C2a | ui-testing C2a compositor time wire, server, client library | C0 (opus) | sonnet (high) | 1 | 2/2 | | 5.3M wtok: agents sonnet 3.8M; coord sonnet 1.5M |
+| ui-C2b | ui-testing C2b Round pace and ui time | C0 (opus) | sonnet (high) | 1 | 2/2 | | 3.1M wtok: agents sonnet 2.7M; coord sonnet 483.2k |
+| ui-C4b | ui-testing C4b access provider and static tree (lane) | M42 1.15 (opus, earlier) | sonnet (high) | 1 | 2/2 | | 5.2M wtok: agents sonnet 4.2M; coord sonnet 998.1k |
+| ui-C3a | ui-testing C3a toolkit on compositor time | C0 (opus) | sonnet (high) | 0 | 1/1 | | 881.1k wtok: agents sonnet 841.5k; coord sonnet 39.6k |
+| ui-C3b | ui-testing C3b harness on compositor time | C0 (opus) | sonnet (high) | 0 | 2/2 | | 1.6M wtok: agents sonnet 1.6M; coord - |
+| ui-C5a | ui-testing C5a guest uitest program and backend (lane) | - | sonnet (high) | 1 | 2/2 | | 4.3M wtok: agents sonnet 3.7M; coord sonnet 648.6k |
+| ui-C5b | ui-testing C5b grants, uitest script/advance, ACCESS_TEST | C0 (opus) | sonnet (high) | 1 | 1/1 | | 4.6M wtok: agents sonnet 3.9M; coord sonnet 625.3k |

@@ -429,6 +429,16 @@ void Widget::SetTip(std::string tip)
     m_tip = std::move(tip);
 }
 
+const std::string& Widget::Identifier() const
+{
+    return m_identifier;
+}
+
+void Widget::SetIdentifier(std::string_view id)
+{
+    m_identifier.assign(id.substr(0, MaximumIdentifier));
+}
+
 Widget* Widget::Find(Role role, const std::string& label)
 {
     std::vector<Widget*> pending{this};

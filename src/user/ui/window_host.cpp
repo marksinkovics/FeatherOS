@@ -1,5 +1,7 @@
 #include "window_host.h"
 
+#include "window_access.h"
+
 #include "user/desktop/wire/messages.h"
 
 #include <algorithm>
@@ -180,6 +182,24 @@ void WindowHost::Release()
     m_surface = &m_window;
 }
 
+void WindowHost::SetAccessWindow(Window& window)
+{
+    m_access = std::make_unique<WindowAccess>(
+        window, m_connection, [this] { return m_surface != nullptr ? m_surface->Number() : 0; },
+        [this] { return static_cast<int64_t>(m_hub->NowMs()); });
+    m_access->SetFlags(m_hub->AccessFlags());
+}
+
+WindowAccess* WindowHost::Access() const
+{
+    return m_access.get();
+}
+
+bool WindowHost::OwnsSurface(uint32_t number) const
+{
+    return number != 0 && m_surface != nullptr && m_surface->Number() == number;
+}
+
 void WindowHost::SetSurface(Desktop::Window* surface)
 {
     m_surface = surface;
@@ -287,7 +307,7 @@ void WindowHost::RequestFrame()
 
 uint64_t WindowHost::NowMs()
 {
-    return static_cast<uint64_t>(std::max<int64_t>(m_connection.NowMilliseconds(), 0));
+    return m_hub->NowMs();
 }
 
 void WindowHost::SetPointerShape(PointerId shape)

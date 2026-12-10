@@ -372,6 +372,30 @@ TEST_CASE("shell link T8: a shell that attaches is sent the state, then the chan
         CHECK((rig.mirror.state.flags & W::ShellLocked) == 0);
         rig.CheckMirror();
     }
+    SECTION("a reader attached is ShellReaderAttached in the state, and the windows tell their buttons")
+    {
+        CHECK((rig.mirror.state.flags & W::ShellReaderAttached) == 0);
+        REQUIRE(rig.server.GrantRole(GrantFor(1000 + 91, S::RoleAssistive, "uitest")));
+        rig.Connect(91, "uitest");
+        rig.Req(91, 0, W::AccessAttach{W::AccessAttachTree});
+        rig.Pump();
+        CHECK((rig.mirror.state.flags & W::ShellReaderAttached) != 0);
+        std::vector<FeatherOS::Desktop::AccessWindow> windows;
+        REQUIRE(rig.desk.AccessWindows(&windows));
+        REQUIRE_FALSE(windows.empty());
+        for (const FeatherOS::Desktop::AccessWindow& window : windows)
+        {
+            CHECK(window.surface != 0);
+            CHECK(window.close.width > 0);
+            CHECK(window.minimize.width > 0);
+            CHECK(window.maximize.width > 0);
+            CHECK(window.close.x >= window.frame.x);
+            CHECK(window.close.y >= window.frame.y);
+        }
+        rig.server.ClientGone(91);
+        rig.Pump();
+        CHECK((rig.mirror.state.flags & W::ShellReaderAttached) == 0);
+    }
     SECTION("a client's end takes its windows and its app")
     {
         rig.server.ClientGone(2);

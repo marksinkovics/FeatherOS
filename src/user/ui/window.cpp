@@ -1231,7 +1231,7 @@ bool Window::OpenMenu(MenuModel model, Widget& anchor)
     {
         return false;
     }
-    return OpenPopupMenu(std::move(model), RootRectangle(anchor), PopupSide::Below);
+    return OpenPopupMenu(std::move(model), RootRectangle(anchor), PopupSide::Below, anchor.Id());
 }
 
 void Window::SetOnActive(std::function<void(bool)> callback)
@@ -1248,7 +1248,8 @@ bool Window::OpenMenuAt(MenuModel model, Point position)
     return OpenPopupMenu(std::move(model), {position.x, position.y, 0, 0}, PopupSide::Corner);
 }
 
-bool Window::OpenPopupMenu(MenuModel model, const Rectangle& anchor, PopupSide side)
+bool Window::OpenPopupMenu(MenuModel model, const Rectangle& anchor, PopupSide side,
+                           uint32_t anchor_id)
 {
     CloseMenu();
     CancelTooltip();
@@ -1282,6 +1283,7 @@ bool Window::OpenPopupMenu(MenuModel model, const Rectangle& anchor, PopupSide s
                                             std::move(menu), m_root.GetTheme(),
                                             m_root.ReduceMotion(), m_root.Scale());
     m_menu_view = view;
+    m_menu_anchor = anchor_id;
     m_menu_choice = Menu::None;
     m_menu_buttons = 0;
     m_menu->Draw(Now());
@@ -1294,6 +1296,7 @@ void Window::CloseMenu()
 {
     const bool was_open = m_menu != nullptr;
     m_menu_view = nullptr;
+    m_menu_anchor = 0;
     m_menu_choice = Menu::None;
     m_menu_buttons = 0;
     m_menu.reset();
@@ -1323,6 +1326,16 @@ bool Window::MenuOpen() const
 Menu* Window::OpenedMenu() const
 {
     return m_menu_view;
+}
+
+uint32_t Window::MenuAnchorId() const
+{
+    return m_menu_anchor;
+}
+
+const Widget* Window::OpenedTooltip() const
+{
+    return m_tip != nullptr ? &m_tip->Content() : nullptr;
 }
 
 void Window::HandleMenuKey(const KeyEvent& key)

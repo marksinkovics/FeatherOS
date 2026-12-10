@@ -124,6 +124,13 @@ public:
     // window's.
     bool OnKey(const KeyEvent& event) override;
 
+    // Sub 0 is the menu; row `index` of the model is sub `index + 1`, separators and headers
+    // included.
+    bool Describe(uint32_t sub, SemanticNode* node) const override;
+    size_t SemanticChildren(uint32_t sub, size_t first, NodeId* out, size_t capacity,
+                            size_t* total) const override;
+    bool Perform(uint32_t sub, Action action, int32_t value, std::string_view text) override;
+
 private:
     struct Row
     {

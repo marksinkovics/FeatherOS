@@ -866,7 +866,7 @@ TEST_CASE("session.roles: grants that are not valid change nothing", "[session]"
     CHECK_FALSE(table.Grant(make(5, 0, RoleSettings | RoleLock, "lock")));
     CHECK_FALSE(table.Grant(make(5, 0, RoleTasks, "tasks")));
     CHECK_FALSE(table.Grant(make(5, 0, RoleShell | RoleTasks, "shell")));
-    CHECK_FALSE(table.Grant(make(5, 0, 32, "shell")));
+    CHECK_FALSE(table.Grant(make(5, 0, 64, "shell")));
     CHECK_FALSE(table.Grant(make(5, 0, 0x80000000, "shell")));
     CHECK_FALSE(table.Grant(make(5, 0, RoleShell, "")));
     CHECK_FALSE(table.Grant(make(5, 0, RoleShell, "Shell")));
@@ -2152,7 +2152,8 @@ TEST_CASE("session S1b-2: apps start without Service, the desktop's own programs
     {
         CHECK_FALSE(SetsRightsOnStart(kind));
     }
-    CHECK(RolesNeedingService == (RoleShell | RoleAssistive));
+    CHECK(RolesNeedingService == (RoleShell | RoleAssistive | RoleTester));
+    CHECK((GrantableRoles & RoleTester) != 0);
 }
 
 TEST_CASE("session S7-2: an app's rights are its entry's, at most an unconfined app's",

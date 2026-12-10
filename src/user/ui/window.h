@@ -136,6 +136,10 @@ public:
     void SetOnLayerDone(std::function<void()> callback);
     // The open menu, for tests; null with none.
     Menu* OpenedMenu() const;
+    // What a reader sees of the open popups (semantic.h): the menu's anchor, 0 for a menu opened at
+    // a point, and the tooltip's view, null with none.
+    uint32_t MenuAnchorId() const;
+    const Widget* OpenedTooltip() const;
 
     // A tooltip shows after TooltipView::DelayMs of the pointer resting on a widget with a tip,
     // only while the window has the key focus, and goes at the pointer's leaving the widget, a
@@ -220,7 +224,8 @@ private:
     uint64_t Now();
     void DispatchPointer(const HostEvent& event);
     void DispatchPopupPointer(const HostEvent& event);
-    bool OpenPopupMenu(MenuModel model, const Rectangle& anchor, PopupSide side);
+    bool OpenPopupMenu(MenuModel model, const Rectangle& anchor, PopupSide side,
+                       uint32_t anchor_id = 0);
     void HandleMenuKey(const KeyEvent& key);
     void FinishMenuChoice();
     void PopupEnded(const SurfaceHost* surface);
@@ -287,6 +292,7 @@ private:
     std::function<void(bool)> m_on_active;
     std::function<void()> m_on_layer_done;
     Menu* m_menu_view;
+    uint32_t m_menu_anchor = 0;
     size_t m_menu_choice;
     uint8_t m_menu_buttons;
     // Buttons whose press closed a menu: they and their release go no further.

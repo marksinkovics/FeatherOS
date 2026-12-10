@@ -1,0 +1,177 @@
+Window "UI Elements" {Enabled,Visible}
+  ScrollView "Gallery" {Enabled,Visible}
+    Group "Buttons" {Enabled,Visible}
+      Heading "Buttons" {Enabled,Visible}
+      Separator "" {Enabled,Visible}
+      Button "Primary" {Enabled,Visible,Focusable}
+      Button "Default" {Enabled,Visible,Focusable}
+      Button "Quiet" {Enabled,Visible,Focusable}
+      Button "Delete" {Enabled,Visible,Focusable}
+      Button "Disabled" {Visible}
+    Group "Text fields" {Enabled,Visible}
+      Heading "Text fields" {Enabled,Visible}
+      Separator "" {Enabled,Visible}
+      TextField "Search files" {Enabled,Visible,Focusable}
+      TextField "Folder name" ="feather" {Enabled,Visible,Focusable}
+      TextField "Rename to" ="bad name/" {Enabled,Visible,Focusable,Invalid}
+    Group "Checks and radios" {Enabled,Visible}
+      Heading "Checks and radios" {Enabled,Visible}
+      Separator "" {Enabled,Visible}
+      CheckBox "Show hidden files" {Enabled,Visible,Focusable,Checked}
+      CheckBox "Use 24-hour clock" {Enabled,Visible,Focusable}
+      RadioGroup "When the lid closes" ="Sleep" {Enabled,Visible}
+        RadioButton "Sleep" {Enabled,Visible,Focusable,Checked}
+        RadioButton "Shut down" {Enabled,Visible}
+    Group "Switches and segments" {Enabled,Visible}
+      Heading "Switches and segments" {Enabled,Visible}
+      Separator "" {Enabled,Visible}
+      Switch "Wi-Fi" {Enabled,Visible,Focusable,Checked}
+      Switch "Do Not Disturb" {Enabled,Visible,Focusable}
+      SegmentedControl "Range" ="Day" {Enabled,Visible,Focusable}
+        Button "Day" {Enabled,Visible,Selected}
+        Button "Week" {Enabled,Visible}
+        Button "Month" {Enabled,Visible}
+    Group "Sliders and progress" {Enabled,Visible}
+      Heading "Sliders and progress" {Enabled,Visible}
+      Separator "" {Enabled,Visible}
+      Slider "Sample slider" =62 {Enabled,Visible,Focusable}
+      ProgressBar "Copying" =480 {Enabled,Visible}
+      ProgressBar "Working" {Enabled,Visible,Busy}
+      Label "Copying 48 of 100 MiB" {Enabled,Visible}
+    Group "Tabs" {Enabled,Visible}
+      Heading "Tabs" {Enabled,Visible}
+      Separator "" {Enabled,Visible}
+      TabList "Sample tabs" ="General" {Enabled,Visible,Focusable}
+        Tab "General" {Enabled,Visible,Selected}
+        Tab "Sharing" {Enabled,Visible}
+        Tab "Details" {Enabled,Visible}
+      Label "General pane" {Enabled,Visible}
+    Group "Tab view" {Enabled,Visible}
+      Heading "Tab view" {Enabled,Visible}
+      Separator "" {Enabled,Visible}
+      SegmentedControl "Tab position" ="Top" {Enabled,Visible,Focusable}
+        Button "Top" {Enabled,Visible,Selected}
+        Button "Bottom" {Enabled,Visible}
+        Button "Left" {Enabled,Visible}
+        Button "Right" {Enabled,Visible}
+      Generic "" {Enabled,Visible}
+        TabList "View tabs" ="General" {Enabled,Visible,Focusable}
+          Tab "General" {Enabled,Visible,Selected}
+          Tab "Sharing" {Enabled,Visible}
+          Tab "Details" {Enabled,Visible}
+        TabPanel "General" {Enabled,Visible}
+          Label "General page" {Enabled,Visible}
+    Group "List" {Enabled,Visible}
+      Heading "List" {Enabled,Visible}
+      Separator "" {Enabled,Visible}
+      List "Sample list" ="home" {Enabled,Visible,Focusable}
+        ListItem "home" {Enabled,Visible,Selected}
+        ListItem "system" {Enabled,Visible}
+        ListItem "notes.txt" {Enabled,Visible}
+    Group "Menu and tooltip" {Enabled,Visible}
+      Heading "Menu and tooltip" {Enabled,Visible}
+      Separator "" {Enabled,Visible}
+      Button "Open menu" {Enabled,Visible,Focusable,Focused}
+      Button "Hover for tip" {Enabled,Visible,Focusable}
+    Group "Dialogs and notifications" {Enabled,Visible}
+      Heading "Dialogs and notifications" {Enabled,Visible}
+      Separator "" {Enabled,Visible}
+      Button "Show dialog" {Enabled,Visible,Focusable}
+      Button "Show alert" {Enabled,Visible,Focusable}
+      Button "Show notification" {Enabled,Visible,Focusable}
+      SegmentedControl "Alert type" ="Warning" {Enabled,Visible,Focusable}
+        Button "OK" {Enabled,Visible,Clipped}
+        Button "Warning" {Enabled,Visible,Selected,Clipped}
+        Button "Error" {Enabled,Visible,Clipped}
+        Button "Info" {Enabled,Visible,Clipped}
+      Badge "OK" {Enabled,Visible}
+      Badge "Warning" {Enabled,Visible}
+      Badge "Error" {Enabled,Visible}
+      Badge "Info" {Enabled,Visible}
+    Group "Cursors: hover a tile to try it" {Enabled,Visible}
+      Heading "Cursors: hover a tile to try it" {Enabled,Visible}
+      Separator "" {Enabled,Visible}
+      Image "Arrow pointer" {Enabled,Visible}
+      Image "Link pointer" {Enabled,Visible}
+      Image "Text pointer" {Enabled,Visible}
+      Image "Working pointer" {Enabled,Visible}
+      Image "Busy pointer" {Enabled,Visible}
+      Image "Move pointer" {Enabled,Visible}
+      Image "Moving pointer" {Enabled,Visible}
+      Image "Resize ↕ pointer" {Enabled,Visible}
+      Image "Resize ↔ pointer" {Enabled,Visible}
+      Image "Resize ↘ pointer" {Enabled,Visible}
+      Image "Resize ↗ pointer" {Enabled,Visible}
+      Image "Not allowed pointer" {Enabled,Visible}
+      Image "Precise pointer" {Enabled,Visible}
+    Group "Scroll bars" {Enabled,Visible}
+      Heading "Scroll bars" {Enabled,Visible}
+      Separator "" {Enabled,Visible}
+      ScrollView "Scroll bar sample" {Enabled,Visible,Focusable}
+        Label "/home/screenshots/desktop-1.bmp" {Enabled,Visible}
+        Label "/home/screenshots/desktop-2.bmp" {Enabled,Visible}
+        Label "/home/screenshots/desktop-3.bmp" {Enabled,Visible}
+        Label "/home/screenshots/desktop-4.bmp" {Enabled,Visible}
+        Label "/home/screenshots/desktop-5.bmp" {Enabled,Visible}
+        Label "/home/screenshots/desktop-6.bmp" {Enabled,Visible}
+        Label "/home/screenshots/desktop-7.bmp" {Enabled,Visible}
+        Label "/home/screenshots/desktop-8.bmp" {Enabled,Visible}
+        Label "/home/screenshots/desktop-9.bmp" {Enabled,Visible}
+        Label "/home/screenshots/desktop-10.bmp" {Enabled,Visible}
+        Label "/home/screenshots/desktop-11.bmp" {Enabled,Visible}
+        Label "/home/screenshots/desktop-12.bmp" {Enabled,Visible}
+        Label "/home/screenshots/desktop-13.bmp" {Enabled,Visible}
+        Label "/home/screenshots/desktop-14.bmp" {Enabled,Visible}
+      Label "Thin until hovered, accent while dragged" {Enabled,Visible}
+    Group "Type: Inter and JetBrains Mono, regular only" {Enabled,Visible}
+      Heading "Type: Inter and JetBrains Mono, regular only" {Enabled,Visible}
+      Separator "" {Enabled,Visible}
+      Label "Display 32" {Enabled,Visible}
+      Label "Title 24" {Enabled,Visible}
+      Label "Heading 20" {Enabled,Visible}
+      Label "Body 16" {Enabled,Visible}
+      Label "mono 16 $ ls /bin" {Enabled,Visible}
+    Group "Table, icons and text area" {Enabled,Visible}
+      Heading "Table, icons and text area" {Enabled,Visible}
+      Separator "" {Enabled,Visible}
+      Button "Open file" {Enabled,Visible,Focusable}
+      Button "Save file" {Enabled,Visible,Focusable}
+      Table "Sample table" {Enabled,Visible,Focusable}
+        ColumnHeader "Name" {Enabled,Visible,Clipped}
+        ColumnHeader "Size (KiB)" {Enabled,Visible,Clipped}
+        ColumnHeader "Age (days)" {Enabled,Visible,Clipped}
+        Row "wickdeep" {Enabled,Visible,Clipped}
+          Cell "wickdeep" {Enabled,Visible,Clipped}
+          Cell "812" {Enabled,Visible,Clipped}
+          Cell "3" {Enabled,Visible,Clipped}
+        Row "featherfall" {Enabled,Visible,Clipped}
+          Cell "featherfall" {Enabled,Visible,Clipped}
+          Cell "640" {Enabled,Visible,Clipped}
+          Cell "12" {Enabled,Visible,Clipped}
+        Row "notes.txt" {Enabled,Visible,Clipped}
+          Cell "notes.txt" {Enabled,Visible,Clipped}
+          Cell "4" {Enabled,Visible,Clipped}
+          Cell "1" {Enabled,Visible,Clipped}
+        Row "kernel.elf" {Enabled,Visible,Clipped}
+          Cell "kernel.elf" {Enabled,Visible,Clipped}
+          Cell "2048" {Enabled,Visible,Clipped}
+          Cell "7" {Enabled,Visible,Clipped}
+        Row "readme.md" {Enabled,Visible,Clipped}
+          Cell "readme.md" {Enabled,Visible,Clipped}
+          Cell "2" {Enabled,Visible,Clipped}
+          Cell "40" {Enabled,Visible,Clipped}
+        Row "fontview" {Enabled,Visible,Clipped}
+          Cell "fontview" {Enabled,Visible,Clipped}
+          Cell "96" {Enabled,Visible,Clipped}
+          Cell "21" {Enabled,Visible,Clipped}
+      ScrollView "Icons" {Enabled,Visible}
+        IconGrid "Sample icons" {Enabled,Visible,Focusable}
+      ScrollView "Text" {Enabled,Visible}
+        TextArea "Sample text" ="FeatherOS is a small kernel with a desktop of its own.\x0aEvery control here is drawn by the program itself, from outlines and tokens; nothing is a picture.\x0a\x0aSelect a line, wrap it, edit it, scroll it." {Enabled,Visible,Focusable,Multiline}
+  Menu "" {Enabled,Visible}
+    MenuItem "Open" {Enabled,Visible,Selected}
+    MenuItem "Rename" {Enabled,Visible}
+    MenuItem "Show hidden" {Enabled,Visible,Checked}
+    Separator "" {Enabled,Visible}
+    MenuItem "Unavailable" {Visible}
+    MenuItem "Move to Trash" {Enabled,Visible}

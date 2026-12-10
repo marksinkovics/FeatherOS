@@ -179,6 +179,9 @@ private:
     void Restart() override;
     void ShutDown() override;
 
+    // The toolkit's clock, which the notice, saver and dock times share with the timers.
+    int64_t Now();
+
     UI::Application& m_application;
     Connection& m_connection;
     ShellOptions m_options;

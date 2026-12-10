@@ -89,8 +89,14 @@ SHELL = ("shell", 0, 0, False)
 NOTICER = ("notices", 0, 0, False)
 ROBUST = (PROBE, BYSTANDER_ROBUST, SHELL)
 ROBUST_HELD = (HELD_PROBE, BYSTANDER_ROBUST, SHELL)
+# The switcher's windows map in this order, so that the cascade puts `sd`
+# first and nothing above it covers its upper left (the clients start together
+# and the first to present would take the first slot).
+MAP_DELAY_MS = 1500
 OPTIONS = {
     "sd": " --die-on-enter",
+    "sa": f" --delay {MAP_DELAY_MS}",
+    "sb": f" --delay {2 * MAP_DELAY_MS}",
     "mortal": " --die-on-click",
     "slow": " --slow-resize 100",
     "stubborn": " --ignore-resize",

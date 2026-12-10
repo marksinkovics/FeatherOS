@@ -110,7 +110,10 @@ SettingsApp::NetworkState ReadNetwork()
 class Sender final : public SettingsApp::Link
 {
 public:
-    Sender(D::Connection& connection) : m_connection(connection) {}
+    Sender(D::Connection& connection, UI::Application& application)
+        : m_connection(connection), m_application(application)
+    {
+    }
 
     bool Send(const SettingsApp::Outgoing& ask) override
     {
@@ -119,7 +122,7 @@ public:
 
     int64_t NowMs() override
     {
-        return static_cast<int64_t>(m_connection.NowMilliseconds());
+        return static_cast<int64_t>(m_application.NowMs());
     }
 
     SettingsApp::Facts ReadFacts() override
@@ -143,6 +146,7 @@ public:
 
 private:
     D::Connection& m_connection;
+    UI::Application& m_application;
 };
 
 } // namespace
@@ -189,7 +193,7 @@ int main(int argc, char** argv)
         const auto height = static_cast<uint32_t>(UI::ScalePx(size.height, host->Scale()));
         host->GetWindow().SetSizeLimits(width, height, width, height);
     }
-    Sender sender(connection);
+    Sender sender(connection, application);
     SettingsApp::Model model;
     SettingsApp::View view(*window, model, sender,
                            [&application, window] { application.Close(window); });

@@ -1688,6 +1688,34 @@ void Desk::ShellActed(const Wire::ShellAction& action)
     Queue(event);
 }
 
+bool Desk::AccessWindows(std::vector<AccessWindow>* windows) const
+{
+    windows->clear();
+    std::vector<Wm::WindowInfo> infos;
+    m_manager.Infos(&infos);
+    for (auto info = infos.rbegin(); info != infos.rend(); ++info)
+    {
+        AccessWindow window;
+        window.surface = info->id;
+        window.focused = info->focused;
+        window.hidden = !info->visible;
+        window.frame = info->frame;
+        const auto button = [&](Wm::Part part)
+        {
+            const Wm::Rectangle inside =
+                Wm::ButtonRect(part, {info->frame.width, info->frame.height}, m_manager.GetStyle());
+            return Wm::Rectangle{UI::Saturate(static_cast<int64_t>(info->frame.x) + inside.x),
+                                 UI::Saturate(static_cast<int64_t>(info->frame.y) + inside.y),
+                                 inside.width, inside.height};
+        };
+        window.close = button(Wm::Part::Close);
+        window.minimize = button(Wm::Part::Minimize);
+        window.maximize = button(Wm::Part::Maximize);
+        windows->push_back(window);
+    }
+    return true;
+}
+
 bool Desk::ViewOpen() const
 {
     return m_switcher.IsOpen() || m_overview.IsOpen() || m_menu.IsOpen();

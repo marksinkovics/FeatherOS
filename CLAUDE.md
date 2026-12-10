@@ -8,6 +8,7 @@ One short line per item; summaries in `docs/status.md`, full records in `docs/mi
 
 - **On `main`:** M1–M16, M19 Part 2, M20–M30 (M28 Part 3 optional), M32–M34, the 2026-11 review fixes, and the GUI merge of 2026-12-08: M35–M42 (screen/input, IPC, pixels, splash, compositor, window management, toolkit, desktop shell), M43 (session, reduced scope; matrix 229/231, the 2 stale cases fixed and re-run; open items in `docs/milestones/M43.md`), M44 (core apps, reduced scope; matrix 220/226, the 6 harness failures fixed and re-run; later fixes checked by unit and apps/shell UI cases only), text groundwork X1–X3 (kerning, marks, tabular forms), the rights lane (accounts, login, `sudo`, file and signal rules; matrix 214/217, the 3 harness failures fixed and re-run; later review fixes checked by unit and affected smoke only), M45 (reduced scope: laptop boot and stick, 200% scale, two notices; matrix on 1c22db39: 247/248, `225_aarch64_shell_ui_dock` failed once and passed alone).
 - **Open on M45:** the owner's laptop run (`docs/hardware.md`; first fixes confirmed on a T480 on 2026-12-08 and verified by the matrix, 248/248). **Planned:** rights S4, S5, S8 (listed in `docs/plans/rights.md`), M19 Part 1, M31, GUI M46 (`docs/plans/gui-plan.md`), M45b and M47 deferred.
+- **UI testing (M48, merged into `main` 2026-12-09):** plan `docs/plans/ui-testing.md`, record `docs/milestones/M48.md`; host harness (paths, input, goldens, pictures, compositor time), guest `uitest` with `ACCESS_TEST`; manual: "Host UI tests" in `docs/development/gui.md`. **Next:** T8 and T9 (shell and Calculator in the harness, branch `feat/uitests-shell`), then M49 screenshots and input injection (`docs/plans/m49.md`, branch `feat/screenshot`, design first); M50 frame pacing is an idea, design only.
 - **Known hard limits:** `docs/limits.md`. Read it before changing a size, a limit or a filesystem, storage, network or process behaviour.
 
 ## Branches
@@ -21,8 +22,8 @@ One short line per item; summaries in `docs/status.md`, full records in `docs/mi
 - `src/kernel/` — the kernel: shared code, with CPU and board code in `arch/{x86_64,aarch64}/`.
 - `src/fs/core/` — the shared filesystem core (`FeatherDisk`, MIT OR Apache-2.0, self-contained).
 - `src/libc/`, `src/libcxx/` — our C and C++ standard libraries.
-- `src/user/` — programs and shared user code; the desktop in `desktop/`, `graphics/`, `ui/` (`docs/design/desktop-map.md`).
-- `tools/` — `smoke_test.py`/`smoke/`, `matrix.py`, `check.sh`, `quality.sh`, `qemu_run.py`, generators. `tests/unit/` — Catch2 host tests. `toolchains/`, `configs/<arch>/` (Limine).
+- `src/user/` — programs and shared user code; the desktop in `desktop/`, `graphics/`, `ui/`, `uitest/` (path finder, guest backend) (`docs/design/desktop-map.md`).
+- `tools/` — `smoke_test.py`/`smoke/`, `matrix.py`, `check.sh`, `quality.sh`, `qemu_run.py`, generators. `tests/unit/` — Catch2 host tests (`scene/`: host UI scene harness, `docs/development/gui.md` "Host UI tests"). `toolchains/`, `configs/<arch>/` (Limine).
 - Directory by directory: "Source Layout" in `docs/development/build.md`.
 
 ## Commands

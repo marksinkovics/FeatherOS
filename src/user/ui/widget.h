@@ -167,6 +167,11 @@ public:
     // of its own); empty for none.
     const std::string& Tip() const;
     void SetTip(std::string tip);
+    // A name for tests that survives a change of label; cut to MaximumIdentifier bytes. Only the
+    // widget itself has one, never its items, and it is not part of the access protocol.
+    static constexpr size_t MaximumIdentifier = 255;
+    const std::string& Identifier() const;
+    void SetIdentifier(std::string_view id);
     // The first widget below this one (itself included), in tree order, with the role and label.
     Widget* Find(Role role, const std::string& label);
 
@@ -258,6 +263,7 @@ private:
     Role m_role;
     std::string m_label;
     std::string m_tip;
+    std::string m_identifier;
     std::optional<PointerId> m_pointer;
     uint32_t m_id;
 };

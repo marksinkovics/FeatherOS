@@ -75,6 +75,27 @@ Graphics::Color ScrimPainter::Color() const
 }
 
 // The canvas's clip is inside the node, so a rectangle larger than any node fills what is asked.
+void RingPainter::Set(int32_t width, int32_t height, int32_t border, Graphics::Color color)
+{
+    m_width = width;
+    m_height = height;
+    m_border = border;
+    m_color = color;
+}
+
+void RingPainter::Paint(Graphics::Canvas& canvas) const
+{
+    const int32_t side = std::min({m_border, m_width / 2, m_height / 2});
+    if (side <= 0)
+    {
+        return;
+    }
+    canvas.FillRectangle({0, 0, m_width, side}, m_color);
+    canvas.FillRectangle({0, m_height - side, m_width, side}, m_color);
+    canvas.FillRectangle({0, side, side, m_height - 2 * side}, m_color);
+    canvas.FillRectangle({m_width - side, side, side, m_height - 2 * side}, m_color);
+}
+
 void ScrimPainter::Paint(Graphics::Canvas& canvas) const
 {
     canvas.FillRectangle({0, 0, Graphics::Region::Limit, Graphics::Region::Limit}, m_color);

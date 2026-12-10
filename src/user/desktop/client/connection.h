@@ -82,6 +82,15 @@ public:
     // is the one the process gave its SettingSet, 0 for a change it did not ask for. The text is
     // `key=value`, `key=` for a refusal, and has passed Wire::ValidSettingValue.
     virtual void OnSettingChanged(const Wire::SettingValue& value);
+    // A reader attached or left: Wire::AccessQueriesMayCome, Wire::AccessSendFocusEvents, 0 for
+    // none.
+    virtual void OnAccessState(uint32_t flags);
+    // A query or an action of the reader for a surface of the program (`surface` is its number);
+    // true when the program answered it. A program that does not gets the answer Refused.
+    virtual bool OnAccessQuery(uint32_t surface, const Wire::AccessQuery& query);
+    virtual bool OnAccessAction(uint32_t surface, const Wire::AccessAction& action);
+    // The answer to an Advance of the Tester (docs/design/compositor-time.md 3).
+    virtual void OnAdvanced(const Wire::Advanced& advanced);
     // Once, when the connection ends for any reason but the program's own Close. It is called from
     // Dispatch (or Open) only, never from inside a Window call, Flush or SendRaw that found the
     // failure: those return false and the next Dispatch reports it, before it returns -1, so a
@@ -170,6 +179,21 @@ public:
     // The peer's clock, so that a host built on the library needs no second one.
     int64_t NowMilliseconds() const;
 
+    // Compositor time (docs/design/compositor-time.md 3). CompositorNow is the largest Time heard,
+    // 0 before one; CompositorTimed is true when the first one came before Welcome, which only a
+    // test build's compositor does. Received counts every event decoded, Time included, mod 2^32.
+    int64_t CompositorNow() const;
+    bool CompositorTimed() const;
+    uint32_t Received() const;
+    // Requests queued so far, Wait and Advance included, mod 2^32.
+    uint32_t RequestsQueued() const;
+    // "About to block": Received and the earliest deadline in compositor milliseconds, NoWake for
+    // none. Only a test build's compositor accepts it.
+    static constexpr uint64_t NoWake = UINT64_MAX;
+    bool SendWait(uint64_t wake);
+    // The Tester's request; the answer comes as Listener::OnAdvanced.
+    bool Advance(uint32_t serial, uint32_t milliseconds);
+
     const ServerLimits& Limits() const;
     uint32_t OutputWidth() const;
     uint32_t OutputHeight() const;
@@ -207,6 +231,11 @@ public:
     // The shell's: a key it takes, a click on a toast, and the look (M42 1.4, 1.9, 1.12).
     bool RegisterShortcut(uint32_t id, uint32_t code, uint32_t modifiers, uint32_t flags);
     bool SetLook(const Wire::SetLook& look);
+    // A reply, event or announcement of the access protocol (AccessProvider's), for `object`.
+    template <typename Body> bool SendAccess(uint32_t object, const Body& body)
+    {
+        return SendNow(object, body);
+    }
 
     // Queues bytes as they are, in order with everything else: for the robustness modes of
     // wintest, which send what the library never would.
@@ -249,6 +278,7 @@ private:
         return queued && Alive();
     }
     bool SendBare(Wire::Opcode opcode, uint32_t object);
+    void RefuseQuery(uint32_t surface, const Wire::AccessQuery& query);
     // Takes the descriptor whatever happens.
     bool SendBuffer(uint32_t number, const Wire::CreateBuffer& body, int descriptor);
     // One write attempt of what is queued.
@@ -287,6 +317,10 @@ private:
     bool m_read_idle = false;
     bool m_hello_sent = false;
     bool m_welcomed = false;
+    int64_t m_compositor_now = 0;
+    bool m_compositor_timed = false;
+    uint32_t m_received = 0;
+    uint32_t m_queued = 0;
     DisconnectReason m_reason = DisconnectReason::None;
     uint32_t m_error_code = 0;
     char m_error_text[Wire::ErrorTextLength] = {};

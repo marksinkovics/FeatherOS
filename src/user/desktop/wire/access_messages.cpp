@@ -93,9 +93,13 @@ bool ValidAccessNode(const AccessNode& node)
         return EmptyAfterStatus(node);
     }
     const bool set = node.set_size == 0 ? node.set_index == 0 : node.set_index < node.set_size;
-    return node.width >= 0 && node.height >= 0 && node.text_length <= MaxAccessTextBytes && set &&
+    return node.role <= MaxAccessRole && (node.states & ~AccessStateBits) == 0 &&
+           (node.actions & ~AccessActionBits) == 0 && node.relation <= MaxAccessRelation &&
+           node.minimum <= node.maximum && node.width >= 0 && node.height >= 0 &&
+           node.text_length <= MaxAccessTextBytes && set &&
            (node.caret == AccessNone || node.caret <= node.text_length) &&
-           (node.anchor == AccessNone || node.anchor <= node.text_length);
+           (node.anchor == AccessNone || node.anchor <= node.text_length) &&
+           AccessText(node.identifier);
 }
 
 bool ValidAccessChildren(const AccessChildren& children)

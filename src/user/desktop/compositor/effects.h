@@ -94,6 +94,25 @@ private:
     Graphics::Color m_color = 0;
 };
 
+// The reader's highlight (design 2.3 rule 9): a border of `border` pixels inside its node and
+// nothing else, so one node of the Overlay layer shows it over whatever lies below.
+class RingPainter final : public NodePainter
+{
+public:
+    RingPainter() = default;
+    RingPainter(const RingPainter&) = delete;
+    RingPainter& operator=(const RingPainter&) = delete;
+
+    void Set(int32_t width, int32_t height, int32_t border, Graphics::Color color);
+    void Paint(Graphics::Canvas& canvas) const override;
+
+private:
+    int32_t m_width = 0;
+    int32_t m_height = 0;
+    int32_t m_border = 0;
+    Graphics::Color m_color = 0;
+};
+
 // The pixels of some nodes, drawn once into an ARGB surface of the compositor's own (design D9,
 // I13) and shown by one node of the Effect layer that the caller owns. It holds nothing of a
 // client: the nodes are drawn when Capture is called and never read again, so what they showed may

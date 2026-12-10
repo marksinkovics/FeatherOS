@@ -44,6 +44,7 @@ TOGGLES = (
     "WM_TEST",
     "COMPOSITOR_STATS_TEST",
     "ELEMENTS_TEST",
+    "ACCESS_TEST",
     "SHELL_UI_TEST",
     "POLISH_TEST",
     "SESSION_TEST",
@@ -84,6 +85,7 @@ WEIGHTS = {
     "WM_TEST": 4,
     "COMPOSITOR_STATS_TEST": 3,
     "ELEMENTS_TEST": 3,
+    "ACCESS_TEST": 2,
     "SHELL_UI_TEST": 3,
     "POLISH_TEST": 3,
     "SESSION_TEST": 4,
@@ -594,6 +596,9 @@ CASES = [
     # The toolkit's elements window under the compositor against guirender
     # elements (M41 T20).
     *Both(150, "elements", ELEMENTS_TEST=ON),
+    # `uitest` with the Tester role against elements: dump, press, focus and a
+    # toast ended by advanced time (C5b).
+    *Both(315, "access", ACCESS_TEST=ON),
     # The same at 1920x1080 (M41 T23).
     *Both(170, "elements_1080p", ELEMENTS_TEST=ON, SCREEN="1920x1080"),
     # sectest's cases as user 1000 (security design T16 to T19, T21 to T23).

@@ -13,8 +13,9 @@ constexpr uint32_t Magic = 0x4B534446; // "FDSK"
 // M43 and M44 each raised it from 3, so the two together are 5. M44 raised it once for all its
 // additions (design 1.11); the numbers it takes, which later parts add with their bodies:
 // requests 33 to 36, events 139 to 140 and 142 to 143, the Configure state bit 8 and the pointer
-// shape 13 (S2 built 30, 32 and 141).
-constexpr uint32_t Version = 5;
+// shape 13 (S2 built 30, 32 and 141). Compositor time takes requests 37 and 38 and events 144 and
+// 145 (docs/design/compositor-time.md); the access lane's change shares this version.
+constexpr uint32_t Version = 6;
 
 // The abstract name the compositor listens on; FEATHER_DISPLAY replaces it on both ends.
 constexpr char DefaultDisplayName[] = "feather-desktop";
@@ -88,6 +89,8 @@ enum class Opcode : uint16_t
     ClipboardSet = 30,
     AppMenuChoose = 31,
     ClipboardGet = 32,
+    Wait = 37,
+    Advance = 38,
     SettingSet = 43,
     SettingValue = 44,
 
@@ -146,6 +149,8 @@ enum class Opcode : uint16_t
     ShellHint = 137,
     AppSetting = 138,
     ClipboardData = 141,
+    Time = 144,
+    Advanced = 145,
 
     AccessState = 156,
     AccessKey = 157,
@@ -485,12 +490,14 @@ struct Error
 };
 static_assert(sizeof(Error) == 68 && offsetof(Error, code) == 0 && offsetof(Error, text) == 4);
 
-// M42's and Y2's bodies, which need Opcode and the constants above and open the namespace again.
+// M42's, Y2's and compositor time's bodies, which need Opcode and the constants above and open the
+// namespace again.
 } // namespace FeatherOS::Desktop::Wire
 
 #include "user/desktop/wire/shell_messages.h"
 #include "user/desktop/wire/access_messages.h"
 #include "user/desktop/wire/clipboard_messages.h"
+#include "user/desktop/wire/time_messages.h"
 
 namespace FeatherOS::Desktop::Wire
 {
@@ -585,6 +592,10 @@ union Body
     AccessAnnounce access_announce;
     AccessState access_state;
     AccessKey access_key;
+    Wait wait;
+    Advance advance;
+    Time time;
+    Advanced advanced;
 };
 
 struct Message
