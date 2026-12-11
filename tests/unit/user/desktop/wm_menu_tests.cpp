@@ -66,7 +66,7 @@ TEST_CASE("the rows are the prototype's windowItems", "[wm][menu]")
     CHECK(items[6].shortcut.empty());
     CHECK(items[3].kind == MenuItem::Kind::Header);
     CHECK(items[11].kind == MenuItem::Kind::Header);
-    CHECK(items[14].shortcut == "Super+Shift+3");
+    CHECK(items[14].shortcut.empty());
     CHECK(items[16].shortcut == "Super+W");
     CHECK(items[16].action == MenuAction::Close);
     CHECK(items[0].icon == Wm::MenuIcon::Minimize);

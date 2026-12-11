@@ -236,6 +236,7 @@ add_executable(featheros_unit_tests
     user/desktop/bar_tests.cpp
     user/desktop/bar_menus_tests.cpp
     user/desktop/dialogs_tests.cpp
+    user/desktop/capture_overlay_tests.cpp
     user/desktop/client_tests.cpp
     user/desktop/clipboard_tests.cpp
     user/desktop/clock_tests.cpp
@@ -261,6 +262,7 @@ add_executable(featheros_unit_tests
     user/desktop/veil_tests.cpp
     user/desktop/removable_tests.cpp
     user/desktop/round_time_tests.cpp
+    user/desktop/injector_tests.cpp
     user/desktop/start_role_tests.cpp
     user/desktop/seat_tests.cpp
     user/desktop/server_tests.cpp
@@ -318,6 +320,8 @@ add_executable(featheros_unit_tests
     user/ui/window_host_tests.cpp
     scene/bridge.cpp
     scene/calculator_scene_tests.cpp
+    scene/capture_tests.cpp
+    scene/screenshot_keys_tests.cpp
     scene/diff.cpp
     scene/access_reader_tests.cpp
     scene/elements_twin_tests.cpp
@@ -339,7 +343,12 @@ add_executable(featheros_unit_tests
     user/nine_slice_tests.cpp
     user/outlines_tests.cpp
     user/outline_renderer_tests.cpp
+    user/graphics/deflate_tests.cpp
+    user/graphics/png_tests.cpp
     user/graphics_tests.cpp
+    user/screenshot/note_tests.cpp
+    user/screenshot/run_tests.cpp
+    user/screenshot/saver_tests.cpp
     user/hardware_report_tests.cpp
     user/region_tests.cpp
     user/tile_sheet_tests.cpp
@@ -547,15 +556,19 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/overview_view.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/scene_file.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/frame_stats.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/injector.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/log_budget.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/pacer.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/time_policy.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/capture_policy.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/start_role.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/round.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/seat.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_access.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_time.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_inject.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_capture.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/shell_link.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/stage.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/veil.cpp"
@@ -592,6 +605,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/shell/bar_menus.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/bar_model.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/bar_tracking.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/capture_overlay.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/dialogs.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/bar_view.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/commands.cpp"
@@ -616,6 +630,8 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/wire/access_messages.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/clipboard_messages.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/time_messages.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wire/capture_messages.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wire/inject_messages.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/decoder.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/descriptor_slot.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/encoder.cpp"
@@ -651,9 +667,13 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/file_copy.cpp"
     "${FEATHEROS_ROOT}/src/user/file_mode.cpp"
     "${FEATHEROS_ROOT}/src/user/gfx_check.cpp"
+    "${FEATHEROS_ROOT}/src/user/screenshot/note.cpp"
+    "${FEATHEROS_ROOT}/src/user/screenshot/run.cpp"
+    "${FEATHEROS_ROOT}/src/user/screenshot/saver.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/canvas.cpp"
     "${FEATHEROS_ROOT}/src/user/hardware_report.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/corner_mask.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/deflate.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/dirty_region.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/display.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/font.cpp"
@@ -663,6 +683,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/graphics/outline_cache.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/outline_renderer.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/outlines.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/png.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/region.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/surface.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/tile_sheet.cpp"
@@ -737,6 +758,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/ui/window.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/window_access.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/window_host.cpp"
+    "${FEATHEROS_ROOT}/src/user/uitest/chord.cpp"
     "${FEATHEROS_ROOT}/src/user/uitest/commands.cpp"
     "${FEATHEROS_ROOT}/src/user/uitest/finder.cpp"
     "${FEATHEROS_ROOT}/src/user/uitest/guest_backend.cpp"
@@ -939,6 +961,17 @@ target_include_directories(featheros_time_production_tests PRIVATE
 target_link_libraries(featheros_time_production_tests PRIVATE Catch2::Catch2WithMain)
 catch_discover_tests(featheros_time_production_tests)
 
+# A production build gives the Tester no capture (docs/design/screenshot.md I1).
+add_executable(featheros_capture_production_tests
+    user/desktop/capture_production_tests.cpp
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/capture_policy.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/time_policy.cpp")
+target_compile_features(featheros_capture_production_tests PRIVATE cxx_std_23)
+target_include_directories(featheros_capture_production_tests PRIVATE
+    "${FEATHEROS_ROOT}/src" "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(featheros_capture_production_tests PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(featheros_capture_production_tests)
+
 # The host renderer of the desktop's artwork, which the gui.* checks compare with the design. It
 # draws with the code the programs run.
 add_executable(guirender
@@ -967,6 +1000,7 @@ add_executable(guirender
     "${FEATHEROS_ROOT}/src/user/desktop/shell/dock_model.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/dock_view.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/feather_model.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/capture_overlay.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/notices.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/popover.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/status.cpp"
@@ -1066,6 +1100,17 @@ target_compile_definitions(featheros_unit_tests PRIVATE
     FEATHEROS_GUIRENDER="$<TARGET_FILE:guirender>"
     FEATHEROS_SYSTEM_DIRECTORY="${FEATHEROS_ROOT}/initramfs"
     FEATHEROS_SCENE_OUTPUT="${CMAKE_CURRENT_BINARY_DIR}")
+
+# The PNG writer's pictures, decoded by an outside inflater (design screenshot T10).
+add_executable(png_dump
+    tools/png_dump.cpp
+    "${FEATHEROS_ROOT}/src/user/graphics/deflate.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/png.cpp")
+target_include_directories(png_dump PRIVATE "${FEATHEROS_ROOT}/src")
+add_dependencies(featheros_unit_tests png_dump)
+add_test(NAME graphics.png_oracle
+    COMMAND python3 -I "${FEATHEROS_ROOT}/tools/png_check.py" "$<TARGET_FILE:png_dump>"
+        "${CMAKE_CURRENT_BINARY_DIR}/png-oracle")
 
 # tools/text/repin.py, the picture pins' review and rewrite, on a fabricated run.
 add_test(NAME text.repin COMMAND python3 "${FEATHEROS_ROOT}/tools/text/test_repin.py")

@@ -108,7 +108,9 @@ int main(int argc, char** argv)
     D::AccessReader reader(link);
     D::TesterClock clock(link);
     T::TesterTime time(clock);
-    T::GuestBackend backend(reader, time);
+    D::TesterCamera camera(link);
+    D::TesterInput input(link);
+    T::GuestBackend backend(reader, time, &camera, &input);
     reader.Attach();
     if (!backend.Start())
     {

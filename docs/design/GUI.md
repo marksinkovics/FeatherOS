@@ -372,8 +372,7 @@ Scale is per-display and applies to layout, icons, pointers, shadows and fonts t
 | `Super+O` | Workspace overview |
 | `Super+L` | Lock |
 | `Super+←/→/↑/↓` | Snap left, right, maximize; down restores or minimizes |
-| `Super+1..9` | Go to a workspace |
-| `Super+Shift+1..9` | Move the window to a workspace |
+| `Control+1..9` | Go to a workspace; during a title-bar drag the window goes along |
 | `Super+M` / `Super+W` / `Super+D` | Minimize / close window / show desktop |
 
 - `Super+Q` (quit the app) is shown in the app menu but not wired in the prototype. `Super+Esc` for Task Manager comes from the earlier version of this document and is not in the prototype.

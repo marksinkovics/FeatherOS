@@ -80,6 +80,7 @@ constexpr uint32_t MenuCheck = 2;
 constexpr uint32_t MenuChecked = 4;
 
 constexpr uint32_t NoticeReplaces = 1; // the app's notification of the same id
+constexpr uint32_t NoticeShowFolder = 2;
 
 // RegisterShortcut: the modifiers beside Super, and its flags.
 constexpr uint32_t ModShift = 1;

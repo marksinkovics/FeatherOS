@@ -49,6 +49,7 @@ public:
         Memory memory;
         uint32_t width = 0;
         uint32_t height = 0;
+        uint32_t format = 0;
         bool live = true;
         bool current = false;
         bool ever_attached = false;
@@ -135,6 +136,14 @@ public:
     std::function<void()> on_wait;
     bool spurious_ready = false;
     bool answer_advance = true;
+    // Every Capture is answered with capture_answer, under the request's serial, unless
+    // answer_capture is off.
+    std::vector<W::Capture> capture_requests;
+    W::Captured capture_answer = {0, W::CaptureDone, 0, 0, 1, 1, W::CapturedOpaque};
+    bool answer_capture = true;
+    // Every injection read, each answered Done.
+    std::vector<W::InjectKey> key_injections;
+    std::vector<W::InjectPointer> pointer_injections;
 
     FakePeer() : m_decoder(W::Direction::Requests) {}
 
@@ -507,6 +516,40 @@ private:
                 Say(0, answer);
             }
             break;
+        case W::Opcode::InjectKey:
+            if (!W::ValidInjectKey(message.body.inject_key))
+            {
+                violations.push_back("a bad InjectKey");
+            }
+            key_injections.push_back(message.body.inject_key);
+            Say(0, W::Injected{message.body.inject_key.serial, W::InjectDone});
+            break;
+        case W::Opcode::InjectPointer:
+            if (!W::ValidInjectPointer(message.body.inject_pointer))
+            {
+                violations.push_back("a bad InjectPointer");
+            }
+            pointer_injections.push_back(message.body.inject_pointer);
+            Say(0, W::Injected{message.body.inject_pointer.serial, W::InjectDone});
+            break;
+        case W::Opcode::Capture:
+        {
+            const W::Capture& request = message.body.capture;
+            const auto into = buffers.find(request.buffer);
+            if (!W::ValidCapture(request) || into == buffers.end() || !into->second.live ||
+                into->second.current || into->second.format != W::FormatPremultipliedArgb)
+            {
+                violations.push_back("a bad Capture");
+            }
+            capture_requests.push_back(request);
+            if (answer_capture)
+            {
+                W::Captured answer = capture_answer;
+                answer.serial = request.serial;
+                Say(0, answer);
+            }
+            break;
+        }
         default:
             break;
         }
@@ -587,6 +630,7 @@ private:
         buffer.memory = memory;
         buffer.width = body.width;
         buffer.height = body.height;
+        buffer.format = body.format;
         buffers[message.object] = buffer;
     }
 

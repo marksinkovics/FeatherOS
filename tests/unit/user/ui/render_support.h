@@ -10,6 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "user/graphics/png.h"
 #include "user/graphics/surface.h"
 #include "user/ui/fonts.h"
 #include "user/ui/keymap.h"
@@ -294,110 +295,36 @@ inline Graphics::Surface RenderSheet(const UI::Theme& theme, const std::vector<S
     return sheet;
 }
 
-inline uint32_t Crc32(const uint8_t* data, size_t size, uint32_t crc = 0)
+class PngFile final : public Graphics::ByteSink
 {
-    static const std::vector<uint32_t> table = []
-    {
-        std::vector<uint32_t> entries(256);
-        for (uint32_t value = 0; value < 256; ++value)
-        {
-            uint32_t entry = value;
-            for (int bit = 0; bit < 8; ++bit)
-            {
-                entry = (entry & 1) != 0 ? 0xEDB88320U ^ (entry >> 1) : entry >> 1;
-            }
-            entries[value] = entry;
-        }
-        return entries;
-    }();
-    crc = ~crc;
-    for (size_t index = 0; index < size; ++index)
-    {
-        crc = table[(crc ^ data[index]) & 0xFF] ^ (crc >> 8);
-    }
-    return ~crc;
-}
+public:
+    explicit PngFile(const std::filesystem::path& path) : m_file(path, std::ios::binary) {}
 
-// An uncompressed PNG, so no library is needed to look at a picture.
+    bool Write(const uint8_t* bytes, size_t count) override
+    {
+        m_file.write(reinterpret_cast<const char*>(bytes), static_cast<std::streamsize>(count));
+        return m_file.good();
+    }
+
+    bool Close()
+    {
+        m_file.close();
+        return m_file.good();
+    }
+
+private:
+    std::ofstream m_file;
+};
+
 inline bool WritePng(const std::filesystem::path& path, const Graphics::Surface& surface)
 {
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);
-    std::vector<uint8_t> raw;
-    const int32_t width = surface.Width();
-    const int32_t height = surface.Height();
-    for (int32_t row = 0; row < height; ++row)
-    {
-        raw.push_back(0);
-        for (int32_t column = 0; column < width; ++column)
-        {
-            const uint32_t pixel = surface.PixelAt(column, row);
-            raw.push_back(static_cast<uint8_t>(pixel >> 16));
-            raw.push_back(static_cast<uint8_t>(pixel >> 8));
-            raw.push_back(static_cast<uint8_t>(pixel));
-        }
-    }
-    std::vector<uint8_t> zlib = {0x78, 0x01};
-    uint32_t low = 1;
-    uint32_t high = 0;
-    for (const uint8_t byte : raw)
-    {
-        low = (low + byte) % 65521;
-        high = (high + low) % 65521;
-    }
-    for (size_t offset = 0; offset < raw.size() || offset == 0; offset += 65535)
-    {
-        const size_t length = std::min<size_t>(65535, raw.size() - offset);
-        const bool last = offset + length >= raw.size();
-        zlib.push_back(last ? 1 : 0);
-        zlib.push_back(static_cast<uint8_t>(length));
-        zlib.push_back(static_cast<uint8_t>(length >> 8));
-        zlib.push_back(static_cast<uint8_t>(~length));
-        zlib.push_back(static_cast<uint8_t>((~length) >> 8));
-        zlib.insert(zlib.end(), raw.begin() + static_cast<std::ptrdiff_t>(offset),
-                    raw.begin() + static_cast<std::ptrdiff_t>(offset + length));
-        if (last)
-        {
-            break;
-        }
-    }
-    const uint32_t adler = high << 16 | low;
-    for (int shift = 24; shift >= 0; shift -= 8)
-    {
-        zlib.push_back(static_cast<uint8_t>(adler >> shift));
-    }
-
-    std::ofstream file(path, std::ios::binary);
-    auto put32 = [&file](uint32_t value)
-    {
-        const char bytes[4] = {static_cast<char>(value >> 24), static_cast<char>(value >> 16),
-                               static_cast<char>(value >> 8), static_cast<char>(value)};
-        file.write(bytes, 4);
-    };
-    auto chunk = [&](const char* type, const std::vector<uint8_t>& body)
-    {
-        put32(static_cast<uint32_t>(body.size()));
-        std::vector<uint8_t> typed(type, type + 4);
-        typed.insert(typed.end(), body.begin(), body.end());
-        file.write(reinterpret_cast<const char*>(typed.data()),
-                   static_cast<std::streamsize>(typed.size()));
-        put32(Crc32(typed.data(), typed.size()));
-    };
-    const char signature[] = {static_cast<char>(0x89), 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
-    file.write(signature, 8);
-    std::vector<uint8_t> header;
-    for (const uint32_t value : {static_cast<uint32_t>(width), static_cast<uint32_t>(height)})
-    {
-        for (int shift = 24; shift >= 0; shift -= 8)
-        {
-            header.push_back(static_cast<uint8_t>(value >> shift));
-        }
-    }
-    header.insert(header.end(), {8, 2, 0, 0, 0});
-    chunk("IHDR", header);
-    chunk("IDAT", zlib);
-    chunk("IEND", {});
-    return file.good();
+    PngFile file(path);
+    // A harness picture shows the colours only, whatever the surface holds in its alpha.
+    const Graphics::PngImage image{surface.Pixels(), surface.Width(), surface.Height(),
+                                   surface.Width(), Graphics::PixelFormat::Xrgb};
+    return Graphics::WritePng(image, &file) == Graphics::PngResult::Ok && file.Close();
 }
 
 // Checks one control's sheet in each of the eight themes against `pins`, in the order of

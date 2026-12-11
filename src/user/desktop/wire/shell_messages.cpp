@@ -182,7 +182,7 @@ bool ValidNoticeText(const char* field, size_t length)
 
 bool ValidNotify(const Notify& notify)
 {
-    return (notify.flags & ~NoticeReplaces) == 0 && ValidGlyph(notify.glyph) &&
+    return (notify.flags & ~(NoticeReplaces | NoticeShowFolder)) == 0 && ValidGlyph(notify.glyph) &&
            ValidNoticeText(notify.text, NoticeTextLength);
 }
 

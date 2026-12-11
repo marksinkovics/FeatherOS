@@ -22,9 +22,7 @@ namespace
 {
 
 // The values compositor.cpp starts with.
-constexpr UI::ThemeId Theme = UI::ThemeId::Dusk;
 constexpr UI::AccentId Accent = UI::AccentId::Default;
-constexpr int32_t Scale = 1000;
 constexpr int32_t PointerSize = 24;
 constexpr uint32_t Workspaces = 4;
 constexpr size_t ReadChunk = 2048; // what the kernel hands over per read
@@ -32,12 +30,12 @@ constexpr size_t ReadChunk = 2048; // what the kernel hands over per read
 constexpr int64_t StepMs = 20;
 constexpr int64_t TabletRange = 32767;
 
-constexpr int DragSteps = 8;
 
 int64_t SceneNow = 0;
 const Desktop::Server* ActiveServer = nullptr;
 // A round is 20 ms of real time, so the server's AdvanceStallMs answers long before this.
 constexpr int MaxAdvanceRounds = 400;
+constexpr int MaxSettleSteps = 50;
 constexpr uint32_t TesterApp = 0x7f000000;
 
 bool Settle(bool ok, const std::string& text, std::string* failure)
@@ -56,50 +54,6 @@ bool Settle(bool ok, const std::string& text, std::string* failure)
 int64_t NowOfScene()
 {
     return ActiveServer->UiNow();
-}
-
-bool CodeOfKey(const std::string& word, uint16_t* code)
-{
-    static const std::pair<const char*, uint16_t> Named[] = {
-        {"Tab", KEY_TAB},   {"Enter", KEY_ENTER}, {"Escape", KEY_ESC}, {"Space", KEY_SPACE},
-        {"Backspace", KEY_BACKSPACE}, {"Delete", KEY_DELETE}, {"Home", KEY_HOME},
-        {"End", KEY_END},   {"Up", KEY_UP},       {"Down", KEY_DOWN}, {"Left", KEY_LEFT},
-        {"Right", KEY_RIGHT}, {"F11", KEY_F11},   {"F12", KEY_F12}};
-    for (const auto& [name, value] : Named)
-    {
-        if (word == name)
-        {
-            *code = value;
-            return true;
-        }
-    }
-    if (word.size() == 1)
-    {
-        // Linux's codes run along the keyboard's rows.
-        static const std::pair<const char*, uint16_t> Rows[] = {
-            {"QWERTYUIOP", KEY_Q}, {"ASDFGHJKL", KEY_A}, {"ZXCVBNM", KEY_Z}, {"1234567890", KEY_1}};
-        for (const auto& [row, first] : Rows)
-        {
-            const char* at = strchr(row, word[0]);
-            if (at != nullptr)
-            {
-                *code = static_cast<uint16_t>(first + (at - row));
-                return true;
-            }
-        }
-    }
-    // F1 to F10 are consecutive.
-    if (word.size() >= 2 && word.size() <= 3 && word[0] == 'F' && word[1] != '0' &&
-        word.find_first_not_of("0123456789", 1) == std::string::npos)
-    {
-        const int number = std::atoi(word.c_str() + 1);
-        if (number <= 10)
-        {
-            *code = static_cast<uint16_t>(KEY_F1 + (number - 1));
-            return true;
-        }
-    }
-    return false;
 }
 
 } // namespace
@@ -212,6 +166,57 @@ public:
         m_connection.Dispatch(0);
     }
 
+    Shot Capture(const Desktop::Wire::Capture& what, uint32_t width, uint32_t height,
+                 const std::function<void()>& round)
+    {
+        Desktop::Connection::CaptureBuffer buffer;
+        REQUIRE(m_connection.CreateCaptureBuffer(width, height, &buffer));
+        m_captured.reset();
+        REQUIRE(m_connection.Capture(++m_serial, buffer.number, what));
+        for (int turn = 0; turn < MaxAdvanceRounds && !m_captured.has_value(); ++turn)
+        {
+            round();
+        }
+        REQUIRE(m_captured.has_value());
+        REQUIRE(m_captured->serial == m_serial);
+        Shot shot;
+        shot.answer = *m_captured;
+        if (shot.answer.status == Desktop::Wire::CaptureDone)
+        {
+            const Graphics::Surface view = Graphics::Surface::View(
+                buffer.pixels, static_cast<int32_t>(shot.answer.width),
+                static_cast<int32_t>(shot.answer.height),
+                Graphics::PixelFormat::PremultipliedArgb);
+            shot.picture = view;
+        }
+        m_connection.DestroyCaptureBuffer(&buffer);
+        return shot;
+    }
+
+    template <typename Body> uint32_t Inject(Body event, const std::function<void()>& round)
+    {
+        event.serial = ++m_serial;
+        m_injected.reset();
+        REQUIRE(m_connection.Inject(event));
+        for (int turn = 0; turn < MaxAdvanceRounds && !m_injected.has_value(); ++turn)
+        {
+            round();
+        }
+        REQUIRE(m_injected.has_value());
+        REQUIRE(m_injected->serial == m_serial);
+        return m_injected->status;
+    }
+
+    void OnInjected(const Desktop::Wire::Injected& injected) override
+    {
+        m_injected = injected;
+    }
+
+    void OnCaptured(const Desktop::Wire::Captured& captured) override
+    {
+        m_captured = captured;
+    }
+
     bool Answered() const
     {
         return m_answered;
@@ -234,13 +239,15 @@ private:
     Desktop::Wire::Advanced m_answer = {};
     uint32_t m_serial = 0;
     bool m_answered = true;
+    std::optional<Desktop::Wire::Captured> m_captured;
+    std::optional<Desktop::Wire::Injected> m_injected;
 };
 
-Scene::Scene(int32_t width, int32_t height)
-    : m_width(width), m_height(height), m_screen(width, height),
+Scene::Scene(int32_t width, int32_t height, int32_t scale, UI::ThemeId theme)
+    : m_width(width), m_height(height), m_scale(scale), m_theme(theme), m_screen(width, height),
       m_server(&m_bridge, &m_stage.GetScene()), m_desk(&m_server, &m_stage.GetScene()),
       m_shell_link(&m_server, &m_desk), m_seat(&m_desk, false),
-      m_round(this, &m_stage, &m_server, &m_desk, &m_shell_link, &m_seat, Scale)
+      m_round(this, &m_stage, &m_server, &m_desk, &m_shell_link, &m_seat, scale)
 {
     m_host = std::make_unique<Host>(*this);
     SceneNow = 1000;
@@ -249,12 +256,12 @@ Scene::Scene(int32_t width, int32_t height)
     m_server.SetCurtain(&m_stage.GetCurtain());
     m_desk.SetLog(this);
     m_stage.SetOutput(width, height);
-    m_stage.SetTheme(Theme, Accent);
+    m_stage.SetTheme(m_theme, Accent);
     m_seat.SetOutput(width, height);
-    m_desk.SetScale(Scale);
-    m_server.SetScale(Scale);
-    m_stage.GetCursor().SetSize(PointerSize);
-    m_desk.SetTheme(Theme, Accent);
+    m_desk.SetScale(m_scale);
+    m_server.SetScale(m_scale);
+    m_stage.GetCursor().SetSize(PointerSize * m_scale / 1000);
+    m_desk.SetTheme(m_theme, Accent);
     m_desk.SetLayout(Desktop::Wm::ButtonLayout::Left);
     m_desk.SetReserved({});
     m_desk.SetWorkspaceCount(Workspaces);
@@ -264,7 +271,7 @@ Scene::Scene(int32_t width, int32_t height)
     m_desk.SetClock(&NowOfScene);
     m_desk.SetOutput(width, height);
     m_server.SetOutput(width, height);
-    m_server.SetTheme(static_cast<uint32_t>(Theme), static_cast<uint32_t>(Accent),
+    m_server.SetTheme(static_cast<uint32_t>(m_theme), static_cast<uint32_t>(Accent),
                       Desktop::Wire::ThemeFlagReduceMotion);
 
     Desktop::Session::Grant grant = {};
@@ -611,7 +618,7 @@ void Scene::Wake()
 void Scene::SetReduceMotion(bool reduce)
 {
     m_reduce_motion = reduce;
-    m_server.SetTheme(static_cast<uint32_t>(Theme), static_cast<uint32_t>(Accent),
+    m_server.SetTheme(static_cast<uint32_t>(m_theme), static_cast<uint32_t>(Accent),
                       reduce ? Desktop::Wire::ThemeFlagReduceMotion : 0);
 }
 
@@ -634,6 +641,8 @@ bool Scene::Pump()
     SceneNow += StepMs;
     const uint64_t frames = m_round.Frames();
     m_round.Tick(SceneNow);
+    // As the compositor's loop does, so that an injection queued in the last round is applied.
+    m_round.ApplyInput();
     std::vector<Desktop::ClientId> ready;
     for (const auto& [client, link] : m_bridge.Links())
     {
@@ -650,7 +659,64 @@ bool Scene::Pump()
         busy = busy || (!link.gone && (!link.to_client.empty() ||
                                        (!link.closed_by_server && !link.to_server.empty())));
     }
+    Desktop::ClientId capturer = 0;
+    Desktop::Wire::Capture capture = {};
+    busy = busy || m_server.NextCapture(&capturer, &capture);
     return busy || m_round.Clock().DueAt(SceneNow) != Desktop::NoDeadline;
+}
+
+bool Scene::MappedWritable(const uint32_t* pixels) const
+{
+    return m_bridge.Writable(pixels);
+}
+
+void Scene::SetOutputHidden(bool hidden)
+{
+    m_hidden = hidden;
+}
+
+Scene::Shot Scene::Capture(const Desktop::Wire::Capture& what)
+{
+    return m_driver->Capture(what, static_cast<uint32_t>(m_width),
+                             static_cast<uint32_t>(m_height), [this] { RunRound(); });
+}
+
+int32_t Scene::Timeout() const
+{
+    return m_round.Timeout(SceneNow * 1000);
+}
+
+void Scene::SetCaptureProbe(std::function<void(bool)> probe)
+{
+    m_capture_probe = std::move(probe);
+}
+
+void Scene::CaptureStarts()
+{
+    if (m_capture_probe)
+    {
+        m_capture_probe(true);
+    }
+}
+
+void Scene::CaptureEnded()
+{
+    if (m_capture_probe)
+    {
+        m_capture_probe(false);
+    }
+}
+
+Graphics::Surface Scene::ComposeAfresh()
+{
+    // Setting the output damages all of it, here for the fresh surface and after it for the
+    // screen.
+    Graphics::Surface fresh(m_width, m_height);
+    m_stage.GetCursor().SetVisible(false);
+    m_stage.GetScene().SetOutput(m_width, m_height);
+    m_stage.Compose(&fresh);
+    m_stage.GetScene().SetOutput(m_width, m_height);
+    return fresh;
 }
 
 int64_t Scene::Time()
@@ -676,7 +742,7 @@ bool Scene::Present(const Graphics::Region&)
 
 bool Scene::MayPresent()
 {
-    return true;
+    return !m_hidden;
 }
 
 bool Scene::ApplyNextInput()
@@ -772,10 +838,10 @@ void Scene::Drag(int32_t from_x, int32_t from_y, int32_t to_x, int32_t to_y)
 {
     MovePointer(from_x, from_y);
     Press(BTN_LEFT, true);
-    for (int step = 1; step <= DragSteps; ++step)
+    for (int step = 1; step <= UITestCore::DragSteps; ++step)
     {
-        MovePointer(from_x + (to_x - from_x) * step / DragSteps,
-                    from_y + (to_y - from_y) * step / DragSteps);
+        MovePointer(from_x + (to_x - from_x) * step / UITestCore::DragSteps,
+                    from_y + (to_y - from_y) * step / UITestCore::DragSteps);
     }
     Press(BTN_LEFT, false);
 }
@@ -876,48 +942,51 @@ void Scene::Key(uint16_t code, uint32_t modifiers)
 void Scene::Key(const std::string& chord)
 {
     Stroke stroke;
-    if (!ParseChord(chord, &stroke))
+    if (!UITestCore::ParseChord(chord, &stroke))
     {
         FAIL("no key or modifier in \"" << chord << "\"");
     }
     Key(stroke.code, stroke.modifiers);
 }
 
-bool Scene::ParseChord(const std::string& chord, Stroke* stroke)
+template <typename Body> uint32_t Scene::InjectAll(const std::vector<Body>& events)
 {
-    static const std::pair<const char*, uint32_t> Modifiers[] = {{"Ctrl", Desktop::ModControl},
-                                                                 {"Shift", Desktop::ModShift},
-                                                                 {"Alt", Desktop::ModAlt},
-                                                                 {"Super", Desktop::ModSuper}};
-    uint32_t modifiers = 0;
-    uint16_t code = 0;
-    size_t from = 0;
-    for (size_t plus = 0; plus != std::string::npos; from = plus + 1)
+    uint32_t status = Desktop::Wire::InjectDone;
+    for (const Body& event : events)
     {
-        plus = chord.find('+', from);
-        const std::string word = chord.substr(from, plus == std::string::npos ? plus : plus - from);
-        bool modifier = false;
-        for (const auto& [name, bit] : Modifiers)
-        {
-            if (word == name)
-            {
-                modifiers |= bit;
-                modifier = true;
-            }
-        }
-        // The key is the last word.
-        if (!modifier && (plus != std::string::npos || !CodeOfKey(word, &code)))
-        {
-            return false;
-        }
+        const uint32_t answer = m_driver->Inject(event, [this] { RunRound(); });
+        status = status == Desktop::Wire::InjectDone ? answer : status;
     }
-    if (code == 0)
+    for (int step = 0; step < MaxSettleSteps && Move(0); ++step)
     {
-        return false;
     }
-    stroke->code = code;
-    stroke->modifiers = modifiers;
-    return true;
+    return status;
+}
+
+uint32_t Scene::Inject(const std::string& chord)
+{
+    Stroke stroke;
+    if (!UITestCore::ParseChord(chord, &stroke))
+    {
+        FAIL("no key or modifier in \"" << chord << "\"");
+    }
+    return InjectAll(UITestCore::ChordEvents(stroke));
+}
+
+uint32_t Scene::InjectClick(int32_t x, int32_t y, bool right, bool twice)
+{
+    return InjectAll(UITestCore::ClickEvents(x, y, right, twice));
+}
+
+uint32_t Scene::InjectClick(const Element& element, bool right, bool twice)
+{
+    const UI::Point at = CentreOf(element);
+    return InjectClick(at.x, at.y, right, twice);
+}
+
+uint32_t Scene::InjectDrag(int32_t from_x, int32_t from_y, int32_t to_x, int32_t to_y)
+{
+    return InjectAll(UITestCore::DragEvents(from_x, from_y, to_x, to_y));
 }
 
 void Scene::Keys(const std::vector<Stroke>& strokes)

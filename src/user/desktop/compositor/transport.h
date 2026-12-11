@@ -99,7 +99,7 @@ public:
     void ReadClient(ClientId client, int64_t now);
 
     int64_t Send(ClientId client, const uint8_t* bytes, size_t length) override;
-    MapError Map(int descriptor, uint64_t bytes, uint32_t** pixels) override;
+    MapError Map(int descriptor, uint64_t bytes, bool writable, uint32_t** pixels) override;
     void Unmap(uint32_t* pixels, uint64_t bytes) override;
     void CloseDescriptor(int descriptor) override;
     void Disconnect(ClientId client) override;

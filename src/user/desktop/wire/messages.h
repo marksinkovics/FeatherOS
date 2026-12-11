@@ -14,8 +14,10 @@ constexpr uint32_t Magic = 0x4B534446; // "FDSK"
 // additions (design 1.11); the numbers it takes, which later parts add with their bodies:
 // requests 33 to 36, events 139 to 140 and 142 to 143, the Configure state bit 8 and the pointer
 // shape 13 (S2 built 30, 32 and 141). Compositor time takes requests 37 and 38 and events 144 and
-// 145 (docs/design/compositor-time.md); the access lane's change shares this version.
-constexpr uint32_t Version = 6;
+// 145 (docs/design/compositor-time.md); the access lane's change shares this version. 7 is M49's
+// (docs/design/screenshot.md): request 39 and event 146, the notice flag NoticeShowFolder, and the
+// numbers of input injection, which has no layouts yet.
+constexpr uint32_t Version = 7;
 
 // The abstract name the compositor listens on; FEATHER_DISPLAY replaces it on both ends.
 constexpr char DefaultDisplayName[] = "feather-desktop";
@@ -91,6 +93,9 @@ enum class Opcode : uint16_t
     ClipboardGet = 32,
     Wait = 37,
     Advance = 38,
+    Capture = 39,
+    InjectKey = 40,
+    InjectPointer = 41,
     SettingSet = 43,
     SettingValue = 44,
 
@@ -151,6 +156,8 @@ enum class Opcode : uint16_t
     ClipboardData = 141,
     Time = 144,
     Advanced = 145,
+    Captured = 146,
+    Injected = 147,
 
     AccessState = 156,
     AccessKey = 157,
@@ -490,14 +497,16 @@ struct Error
 };
 static_assert(sizeof(Error) == 68 && offsetof(Error, code) == 0 && offsetof(Error, text) == 4);
 
-// M42's, Y2's and compositor time's bodies, which need Opcode and the constants above and open the
-// namespace again.
+// M42's, Y2's, compositor time's and capture's bodies, which need Opcode and the constants above
+// and open the namespace again.
 } // namespace FeatherOS::Desktop::Wire
 
 #include "user/desktop/wire/shell_messages.h"
 #include "user/desktop/wire/access_messages.h"
 #include "user/desktop/wire/clipboard_messages.h"
 #include "user/desktop/wire/time_messages.h"
+#include "user/desktop/wire/capture_messages.h"
+#include "user/desktop/wire/inject_messages.h"
 
 namespace FeatherOS::Desktop::Wire
 {
@@ -596,6 +605,11 @@ union Body
     Advance advance;
     Time time;
     Advanced advanced;
+    Capture capture;
+    Captured captured;
+    InjectKey inject_key;
+    InjectPointer inject_pointer;
+    Injected injected;
 };
 
 struct Message

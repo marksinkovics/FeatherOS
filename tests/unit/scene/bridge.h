@@ -11,6 +11,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace FeatherOS::Testing
@@ -52,7 +53,9 @@ public:
     uint64_t Mapped() const;
 
     int64_t Send(Desktop::ClientId client, const uint8_t* bytes, size_t length) override;
-    MapError Map(int descriptor, uint64_t bytes, uint32_t** pixels) override;
+    MapError Map(int descriptor, uint64_t bytes, bool writable, uint32_t** pixels) override;
+    // Whether the server holds a writable mapping of these pixels.
+    bool Writable(const uint32_t* pixels) const;
     void Unmap(uint32_t* pixels, uint64_t bytes) override;
     void CloseDescriptor(int descriptor) override;
     void Disconnect(Desktop::ClientId client) override;
@@ -61,6 +64,7 @@ public:
 
 private:
     std::map<int, Memory> m_descriptors;
+    std::multiset<const uint32_t*> m_writable;
     std::multimap<const uint32_t*, Memory> m_mappings;
     std::map<Desktop::ClientId, Link> m_links;
     int m_next_descriptor = 100;

@@ -17,7 +17,11 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
+#include <unistd.h>
 #include <vector>
 
 namespace
@@ -26,6 +30,7 @@ namespace
 namespace D = FeatherOS::Desktop;
 namespace T = FeatherOS::UITestCore;
 namespace UI = FeatherOS::UI;
+namespace W = FeatherOS::Desktop::Wire;
 using FeatherOS::Testing::Scene;
 
 constexpr int32_t Width = 1024;
@@ -52,6 +57,40 @@ private:
     Scene& m_scene;
 };
 
+struct TemporaryFile
+{
+    std::string path = (std::filesystem::temp_directory_path() /
+                        ("featheros-shot-" + std::to_string(getpid()) + ".png"))
+                           .string();
+
+    ~TemporaryFile()
+    {
+        std::filesystem::remove(path);
+    }
+
+    // The PNG's signature and the size of its IHDR; empty without a file.
+    std::string Header() const
+    {
+        std::ifstream stream(path, std::ios::binary);
+        std::string head(24, '\0');
+        stream.read(head.data(), static_cast<std::streamsize>(head.size()));
+        return stream ? head : std::string();
+    }
+};
+
+std::string PngHeader(uint32_t width, uint32_t height)
+{
+    std::string head("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR", 16);
+    for (const uint32_t side : {width, height})
+    {
+        for (int shift = 24; shift >= 0; shift -= 8)
+        {
+            head += static_cast<char>((side >> shift) & 0xFFU);
+        }
+    }
+    return head;
+}
+
 struct Guest
 {
     Scene scene{Width, Height};
@@ -61,11 +100,15 @@ struct Guest
     D::WireLink link;
     D::AccessReader reader;
     SceneTime time;
+    D::TesterCamera camera;
+    D::TesterInput input;
     T::GuestBackend backend;
 
-    explicit Guest(bool still = true)
-        : peer(scene.LaunchGuest("uitest", D::Session::RoleAssistive)), link(&peer), reader(link),
-          time(scene), backend(reader, time)
+    // The Tester's role is for its captures; time stays the scene's own.
+    explicit Guest(bool still = true,
+                   uint32_t roles = D::Session::RoleAssistive | D::Session::RoleTester)
+        : peer(scene.LaunchGuest("uitest", roles)), link(&peer), reader(link), time(scene),
+          camera(link), input(link), backend(reader, time, &camera, &input)
     {
         UI::Application& application = scene.Launch("elements");
         application.SetStill(still);
@@ -99,6 +142,20 @@ struct Guest
         std::string error;
         REQUIRE(T::ParseCommand(words, &command, &error));
         return T::Run(backend, command);
+    }
+
+    // The window's frame and states in the compositor's own tree.
+    T::Node Frame()
+    {
+        for (const T::Node& node : backend.DesktopTree())
+        {
+            if (node.role == UI::Role::Window)
+            {
+                return node;
+            }
+        }
+        FAIL("no window in the compositor's tree");
+        return {};
     }
 };
 
@@ -256,4 +313,116 @@ TEST_CASE("guest: a program without the Tester role is refused for the clock", "
     CHECK_FALSE(clock.Advance(20, &answer));
     CHECK(answer.status == D::Wire::AdvanceBusy);
     CHECK(clock.Failure() == D::AccessResult::Refused);
+}
+
+TEST_CASE("guest: a screenshot of a window is the harness' picture of it", "[harness][guest]")
+{
+    // tools/smoke/cases/access.py pins the same line for the guest's own gallery.
+    const std::string pinned = "uitest: screenshot 762x542 checksum 0xd09af91e\n";
+    Guest guest;
+    const auto& windows = guest.scene.Windows();
+    REQUIRE(windows.size() == 1);
+    W::Capture what = {};
+    what.kind = W::CaptureWindow;
+    what.window = windows.front().surface;
+    what.flags = W::CaptureNoShadow;
+    const Scene::Shot shot = guest.scene.Capture(what);
+    REQUIRE(shot.answer.status == W::CaptureDone);
+    char line[80];
+    snprintf(line, sizeof(line), "uitest: screenshot %ux%u checksum 0x%08x\n", shot.answer.width,
+             shot.answer.height, shot.picture.Checksum());
+    CHECK(line == pinned);
+
+    const TemporaryFile file;
+    const T::Outcome taken = guest.Run({"screenshot", "--window", "elements", file.path});
+    INFO(taken.err);
+    CHECK(taken.code == 0);
+    CHECK(taken.out == pinned);
+    CHECK(file.Header() == PngHeader(shot.answer.width, shot.answer.height));
+
+    const T::Outcome shadowed =
+        guest.Run({"screenshot", "--window", "elements", "--shadow", file.path});
+    CHECK(shadowed.code == 0);
+    CHECK(file.Header() != PngHeader(shot.answer.width, shot.answer.height));
+    // The second use of the camera is of the screen.
+    CHECK(guest.Run({"screenshot", file.path}).code == 0);
+    CHECK(file.Header() == PngHeader(Width, Height));
+}
+
+TEST_CASE("guest: a screenshot with no picture says why in its exit", "[harness][guest]")
+{
+    const TemporaryFile file;
+    {
+        Guest guest;
+        const T::Outcome none = guest.Run({"screenshot", "--window", "nothing", file.path});
+        CHECK(none.code == 1);
+        CHECK(none.err == "uitest: 0 windows of nothing, one is needed\n");
+        const T::Outcome unwritable = guest.Run({"screenshot", "/nonexistent/e.png"});
+        CHECK(unwritable.code == 1);
+        CHECK(unwritable.err.starts_with("uitest: cannot write /nonexistent/e.png: "));
+
+        guest.scene.SetScreenClosed(true);
+        const T::Outcome closed = guest.Run({"screenshot", file.path});
+        CHECK(closed.code == 2);
+        CHECK(closed.out.empty());
+    }
+    Guest reader_only(true, D::Session::RoleAssistive);
+    const T::Outcome refused = reader_only.Run({"screenshot", file.path});
+    CHECK(refused.code == 2);
+    CHECK(refused.out.empty());
+    CHECK(file.Header().empty());
+}
+
+TEST_CASE("guest: injected chords copy and paste, and a click presses", "[harness][guest]")
+{
+    Guest guest;
+    CHECK(guest.Run({"click", "Button", "Primary"}).code == 0);
+    CHECK(guest.Logged("activated Primary"));
+
+    CHECK(guest.Run({"do", "TextField", "Search files", "SetText", "feather"}).code == 0);
+    CHECK(guest.Run({"click", "TextField", "Search files"}).code == 0);
+    CHECK(guest.Run({"key", "Ctrl+A", "Ctrl+C", "End", "Ctrl+V"}).code == 0);
+    CHECK(guest.Run({"text", "elements/TextField:Search files"}).out == "featherfeather\n");
+
+    const T::Outcome missing = guest.Run({"click", "Button", "No such button"});
+    CHECK(missing.code == 1);
+}
+
+TEST_CASE("guest: a title bar is dragged and double clicked, and Super+M minimizes",
+          "[harness][guest]")
+{
+    Guest guest;
+    const UI::Rectangle before = guest.Frame().bounds;
+    CAPTURE(before.x, before.y, before.width, before.height);
+    const int32_t x = before.x + before.width / 2;
+    const int32_t y = before.y + 10;
+    const auto drag = [&](int32_t dx, int32_t dy)
+    {
+        return guest.Run({"drag", std::to_string(x), std::to_string(y), std::to_string(x + dx),
+                          std::to_string(y + dy)});
+    };
+    CHECK(drag(40, 30).code == 0);
+    const UI::Rectangle moved = guest.Frame().bounds;
+    CHECK(moved.x == before.x + 40);
+    CHECK(moved.y == before.y + 30);
+
+    CHECK(guest.Run({"click", "--double", std::to_string(x + 40), std::to_string(y + 30)}).code ==
+          0);
+    REQUIRE(guest.scene.WaitIdle());
+    CHECK(guest.Frame().bounds.width == Width);
+
+    CHECK((guest.Frame().states & UI::Mask(UI::State::Visible)) != 0);
+    CHECK(guest.Run({"key", "Super+M"}).code == 0);
+    REQUIRE(guest.scene.WaitIdle());
+    CHECK((guest.Frame().states & UI::Mask(UI::State::Visible)) == 0);
+    const T::Outcome dump = guest.Run({"dump", "--desktop", "--bounds"});
+    CHECK(dump.code == 0);
+    CHECK(dump.out.find("Window \"UI Elements\"") != std::string::npos);
+}
+
+TEST_CASE("guest: injection says why in its exit", "[harness][guest]")
+{
+    Guest reader_only(true, D::Session::RoleAssistive);
+    const T::Outcome refused = reader_only.Run({"key", "Tab"});
+    CHECK(refused.code == 2);
 }

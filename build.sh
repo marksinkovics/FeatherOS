@@ -69,6 +69,7 @@ _usage() {
     printf 'MIGRATION_TEST=ON boots twice on a root from before owners and modes were enforced: init lists what it would change and applies it after a key.\n'
     printf 'ACCESS_TEST=ON runs uitest with the Tester role against elements under the compositor and advances compositor time.\n'
     printf 'ELEMENTS_TEST=ON runs elements under the compositor and compares its window with guirender elements (needs ./build.sh unit-test first).\n'
+    printf 'SCREENSHOT_TEST=ON presses the screenshot keys under desktop and reads the saved pictures from the disk.\n'
     printf 'APPS_TEST=ON runs the apps of M44 under desktop; APPS_PART=terminal (default), files, settings, notes or together (Terminal, Files and Settings at once).\n'
     printf 'SHELL_UI_TEST=ON runs desktop with the shell process (deskshell) and checks its bar, its log lines and a restart; SHELL_UI_PART=bar (default) or dock adds the dock stand-in.\n'
     printf 'POLISH_TEST=ON runs desktop with the shell and checks its notices; POLISH_PART=states (default): the almost-full disk and an app that quit; scale (with SCALE=200 SCREEN=1920x1080): the desktop, the gallery, a Terminal and the login screen against guirender.\n'
@@ -943,6 +944,9 @@ smoke_test() {
     fi
     if _is_on "${APPS_TEST:-OFF}"; then
         smoke_args+=(--expect-apps)
+    fi
+    if _is_on "${SCREENSHOT_TEST:-OFF}"; then
+        smoke_args+=(--expect-screenshot)
     fi
     if _is_on "${PCI_TEST:-OFF}"; then
         smoke_args+=(--expect-pci)

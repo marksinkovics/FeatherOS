@@ -358,15 +358,17 @@ int64_t SocketTransport::Send(ClientId client, const uint8_t* bytes, size_t leng
     }
 }
 
-Transport::MapError SocketTransport::Map(int descriptor, uint64_t bytes, uint32_t** pixels)
+Transport::MapError SocketTransport::Map(int descriptor, uint64_t bytes, bool writable,
+                                         uint32_t** pixels)
 {
     if (bytes == 0)
     {
         return MapError::Invalid;
     }
     // The kernel checks the object's size against the length before mapping, and an object never
-    // changes size once sized (M36), so what is mapped stays readable.
-    void* memory = mmap(nullptr, static_cast<size_t>(bytes), PROT_READ, MAP_SHARED, descriptor, 0);
+    // changes size once sized (M36), so what is mapped stays accessible.
+    const int protection = writable ? PROT_READ | PROT_WRITE : PROT_READ;
+    void* memory = mmap(nullptr, static_cast<size_t>(bytes), protection, MAP_SHARED, descriptor, 0);
     if (memory == MAP_FAILED)
     {
         return errno == ENOMEM ? MapError::NoMemory : MapError::Invalid;

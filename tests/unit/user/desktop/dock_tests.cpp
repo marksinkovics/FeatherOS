@@ -671,3 +671,20 @@ TEST_CASE("dock: the Trash item opens Files and empties after a question", "[doc
         CHECK(actions.calls == std::vector<std::string>{"notify Files is not installed"});
     }
 }
+
+TEST_CASE("dock: a hidden app is listed only while it has a window", "[dock]")
+{
+    MemorySource source;
+    source.files["shot.app"] = "name=Shot\ncommand=/system/shot\nflags=hidden\n";
+    Session::Registry registry;
+    registry.Load(source);
+    ShellMirror mirror;
+    SetState(mirror, 1, 0);
+    AddApp(mirror, 7, "shot", Launched);
+    DockModel dock;
+    dock.Update(mirror, registry, 0);
+    CHECK(Find(dock, "shot") == NoItem);
+    AddWindow(mirror, 3, 7, 0, 0);
+    dock.Update(mirror, registry, 0);
+    CHECK(Find(dock, "shot") != NoItem);
+}

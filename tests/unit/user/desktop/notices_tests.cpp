@@ -345,3 +345,56 @@ TEST_CASE("the third end of an app within 60 s is told apart (T12)", "[notices]"
     CHECK_FALSE(slow.Ended("calc", 30000));
     CHECK_FALSE(slow.Ended("calc", QuitWindowMs + 1));
 }
+
+TEST_CASE("notices T24: a screenshot notice has Show and its folder, and the press takes it",
+          "[notices]")
+{
+    NoticeModel model;
+    REQUIRE(model.Post(7, Make(1, "Screenshot saved\nshot.png", Wire::NoticeShowFolder), 0,
+                       NoticeAction::ShowScreenshots, "/home/u/Pictures"));
+    REQUIRE(model.Notices().size() == 1);
+    const uint64_t serial = model.Notices()[0].serial;
+    CHECK(model.Notices()[0].app == 7);
+    CHECK(model.Notices()[0].action == NoticeAction::ShowScreenshots);
+    CHECK(std::string(NoticeActionText(NoticeAction::ShowScreenshots)) == "Show");
+    CHECK(model.Act(serial, ToastPressGuardMs - 1).action == NoticeAction::None);
+
+    const NoticeAnswer answer = model.Act(serial, ToastPressGuardMs);
+    CHECK(answer.action == NoticeAction::ShowScreenshots);
+    CHECK(answer.target == "/home/u/Pictures");
+    CHECK(model.Notices().empty());
+    CHECK(model.Toasts().empty());
+}
+
+TEST_CASE("notices T24: Show works from the list under Do Not Disturb", "[notices]")
+{
+    NoticeModel model;
+    model.SetDnd(true);
+    CHECK_FALSE(model.Post(7, Make(1, "Screenshot saved", Wire::NoticeShowFolder), 0,
+                           NoticeAction::ShowScreenshots, "/home/u/Screenshots"));
+    CHECK(model.Toasts().empty());
+    REQUIRE(model.Notices().size() == 1);
+    CHECK(model.Act(model.Notices()[0].serial, 0).target == "/home/u/Screenshots");
+    CHECK(model.Notices().empty());
+}
+
+TEST_CASE("notices T24: a press on the toast's body only dismisses it", "[notices]")
+{
+    NoticeModel model;
+    model.Post(7, Make(1, "Screenshot saved", Wire::NoticeShowFolder), 0,
+               NoticeAction::ShowScreenshots, "/home/u/Screenshots");
+    const NoticePress press = model.Press(0, ToastPressGuardMs);
+    CHECK(press.handled);
+    CHECK(press.app == 7);
+    CHECK(model.Toasts().empty());
+    REQUIRE(model.Notices().size() == 1);
+    CHECK(model.Notices()[0].action == NoticeAction::ShowScreenshots);
+}
+
+TEST_CASE("notices T24: the flag alone gives a notice no button", "[notices]")
+{
+    NoticeModel model;
+    model.Post(7, Make(1, "Mine", Wire::NoticeShowFolder), 0);
+    REQUIRE(model.Notices().size() == 1);
+    CHECK(model.Notices()[0].action == NoticeAction::None);
+}

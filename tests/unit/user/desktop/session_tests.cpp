@@ -211,6 +211,21 @@ TEST_CASE("session.registry: the shipped elements.app is the design's example", 
     }
 }
 
+TEST_CASE("session.registry: the screenshot program is hidden and may only capture", "[session]")
+{
+    AppEntry entry;
+    std::string why;
+    REQUIRE(ParseAppEntry("screenshot", ReadHostFile(FEATHEROS_APPS_DIRECTORY "/screenshot.app"),
+                          &entry, &why));
+    CHECK(entry.flags == AppHidden);
+    CHECK(entry.role == RoleCapture);
+    CHECK(entry.rights == FeatherOS::User::RightIpc);
+    LaunchPlan plan;
+    uint32_t status = 0;
+    REQUIRE(PlanLaunch(entry, 0, 0, &plan, &status));
+    CHECK(plan.Roles() == RoleCapture);
+}
+
 TEST_CASE("session.registry: an id is a file name without a path", "[session]")
 {
     CHECK(ValidAppId("a"));
@@ -329,6 +344,8 @@ TEST_CASE("session.registry: each rule of 1.1 by a file that breaks it", "[sessi
         {"unknown role", with("role=Settings")},
         {"unknown role", with("role=assistive")},
         {"unknown role", with("role=lock")},
+        {"unknown role", with("role=Capture")},
+        {"unknown role", with("role=tester")},
         {"bad rights", with("rights=")},
         {"bad rights", with("rights=  ")},
         {"bad rights", with("rights=everything")},
@@ -751,7 +768,7 @@ TEST_CASE("session.registry: 100000 mutated files never break the parser", "[ses
         REQUIRE(entry.color <= 0xFFFFFF);
         REQUIRE(static_cast<uint8_t>(entry.category) <= 3);
         REQUIRE((entry.flags & ~(AppSingle | AppHidden | AppFullScreen)) == 0);
-        REQUIRE((entry.role & ~RoleSettings) == 0);
+        REQUIRE((entry.role & ~(RoleSettings | RoleCapture)) == 0);
         REQUIRE((entry.rights & ~FeatherOS::User::RightsAll) == 0);
         for (const std::string* field : {&entry.name, &entry.short_name, &entry.description,
                                          &entry.keywords, &entry.command, &entry.view})
@@ -866,7 +883,7 @@ TEST_CASE("session.roles: grants that are not valid change nothing", "[session]"
     CHECK_FALSE(table.Grant(make(5, 0, RoleSettings | RoleLock, "lock")));
     CHECK_FALSE(table.Grant(make(5, 0, RoleTasks, "tasks")));
     CHECK_FALSE(table.Grant(make(5, 0, RoleShell | RoleTasks, "shell")));
-    CHECK_FALSE(table.Grant(make(5, 0, 64, "shell")));
+    CHECK_FALSE(table.Grant(make(5, 0, 128, "shell")));
     CHECK_FALSE(table.Grant(make(5, 0, 0x80000000, "shell")));
     CHECK_FALSE(table.Grant(make(5, 0, RoleShell, "")));
     CHECK_FALSE(table.Grant(make(5, 0, RoleShell, "Shell")));
@@ -2034,11 +2051,14 @@ TEST_CASE("session.plan: statuses and the counts they depend on", "[session]")
     hand.id = "x";
     hand.role = RoleShell;
     REQUIRE(PlanLaunch(hand, 0, 0, &plan, &status));
-    // An entry can ask for the settings role and no other (I1).
+    // An entry can ask for the settings and capture roles and no other (I1).
     CHECK(plan.Roles() == 0);
     hand.role = RoleSettings | RoleShell | RoleAssistive;
     REQUIRE(PlanLaunch(hand, 0, 0, &plan, &status));
     CHECK(plan.Roles() == RoleSettings);
+    hand.role = RoleCapture | RoleTester | RoleLock;
+    REQUIRE(PlanLaunch(hand, 0, 0, &plan, &status));
+    CHECK(plan.Roles() == RoleCapture);
 }
 
 TEST_CASE("session.control: the wire glyph numbers the registry uses are the toolkit's drawings",

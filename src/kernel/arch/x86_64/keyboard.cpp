@@ -59,6 +59,9 @@ uint16_t ExtendedKeyCode(uint8_t scan_code)
         return Input::KeyCode::KeypadEnter;
     case 0x1D:
         return Input::KeyCode::RightControl;
+    // Print Screen comes as E0 2A E0 37; the first pair is a fake shift and stays unmapped.
+    case 0x37:
+        return Input::KeyCode::PrintScreen;
     case 0x38:
         return Input::KeyCode::RightAlt;
     case 0x47:

@@ -36,7 +36,7 @@ Ctrl+Alt stands in for Super in the browser.
 | Super+O | Workspace overview |
 | Super+L | Lock screen |
 | Super+←/→/↑/↓ | Snap or maximize; ↓ restores or minimizes |
-| Super+1…9, Super+Shift+1…9 | Go to a workspace; move the window to it |
+| Control+1…9 | Go to a workspace; during a title-bar drag the window goes along |
 | Super+M / Super+W / Super+D | Minimize / close / show desktop |
 
 Windows reserves Ctrl+Alt+Tab, which is why Super+\` also works.

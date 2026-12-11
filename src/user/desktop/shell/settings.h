@@ -3,11 +3,13 @@
 
 #include "user/desktop/wire/messages.h"
 #include "user/desktop/wire/shell_messages.h"
+#include "user/screenshot/note.h"
 #include "user/ui/document.h"
 
 #include <stddef.h>
 #include <stdint.h>
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -41,6 +43,7 @@ struct Settings
     uint32_t notify_seconds = 5;
     bool scroll_natural = true;
     uint32_t pointer_speed = Wire::DefaultPointerSpeed;
+    Screenshot::Folder screenshot_folder = Screenshot::Folder::Screenshots;
 
     // Every other line, in order: the keys that do nothing yet (`dock.position`, `favorites`, ...)
     // and the ones a later version wrote. Written back as they were.
@@ -73,6 +76,10 @@ std::string SettingAnswer(std::string_view text, Settings* settings, bool* chang
 std::vector<std::string> ChangedSettings(const Settings& before, const Settings& after);
 
 Wire::SetLook LookOf(const Settings& settings);
+// What a screenshot notice's "Show" opens: the folder of the last screenshot launch, else the
+// setting's (I18). Empty when `home` is not an absolute path.
+std::string ScreenshotShowFolder(std::string_view home, const Settings& settings,
+                                 std::optional<Screenshot::Folder> launched);
 // ThemeId's number of a family and mode.
 uint32_t ThemeNumber(uint32_t family, bool light);
 

@@ -59,6 +59,9 @@ public:
     virtual void BudgetEnded(uint64_t ends, int64_t now);
     virtual void Held(const std::vector<std::string>& names);
     virtual void PresentFailed();
+    // Around the drawing and the answer of one capture.
+    virtual void CaptureStarts();
+    virtual void CaptureEnded();
 };
 
 // The order in which one wake of the compositor does its work.
@@ -101,6 +104,9 @@ private:
     void Feed(int64_t ui);
     void Frame(int64_t ui);
     bool FrameDue(int64_t ui) const;
+    // The oldest capture waiting (docs/design/screenshot.md 3.3).
+    void RunCapture();
+    Wire::Captured DrawCapture(ClientId client, const Wire::Capture& capture);
     // One step of the Tester's Advance, at the end of a wake (design 4).
     void Pace(int64_t real);
     void AnswerAdvance(uint32_t status, uint32_t flags, const char* app_id);

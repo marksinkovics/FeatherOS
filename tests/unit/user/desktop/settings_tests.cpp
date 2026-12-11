@@ -40,6 +40,7 @@ Settings Changed()
     settings.notify_seconds = 10;
     settings.scroll_natural = false;
     settings.pointer_speed = 150;
+    settings.screenshot_folder = FeatherOS::Screenshot::Folder::Home;
     settings.others = {{"dock.position", "left"}, {"favorites", "files,notes"}, {"future.key", "x"}};
     return settings;
 }
@@ -85,6 +86,53 @@ TEST_CASE("every key round trips", "[settings]")
     CHECK(back.notify_seconds == 10);
     CHECK(back.others == settings.others);
     CHECK(FormatSettings(back) == FormatSettings(settings));
+}
+
+TEST_CASE("settings T25: the screenshot folder is one of four, and the default for anything else",
+          "[settings]")
+{
+    namespace S = FeatherOS::Screenshot;
+    const Settings defaults = DefaultSettings();
+    CHECK(defaults.screenshot_folder == S::Folder::Screenshots);
+    CHECK(FormatSettings(defaults).find("\nscreenshot.folder=screenshots\n") != std::string::npos);
+
+    const std::pair<const char*, S::Folder> values[] = {{"screenshots", S::Folder::Screenshots},
+                                                        {"pictures", S::Folder::Pictures},
+                                                        {"documents", S::Folder::Documents},
+                                                        {"home", S::Folder::Home}};
+    for (const auto& [name, folder] : values)
+    {
+        CAPTURE(name);
+        std::vector<std::string> problems;
+        const Settings read = ParseSettings(std::string("screenshot.folder=") + name + "\n",
+                                            defaults, &problems);
+        CHECK(problems.empty());
+        CHECK(read.screenshot_folder == folder);
+        CHECK(read.others.empty());
+        CHECK(ParseSettings(FormatSettings(read), defaults, &problems).screenshot_folder == folder);
+        CHECK(problems.empty());
+    }
+
+    for (const char* value : {"", "/etc", "Pictures", "..", "home/..", "~"})
+    {
+        CAPTURE(value);
+        std::vector<std::string> problems;
+        const Settings read = ParseSettings(std::string("screenshot.folder=") + value + "\n",
+                                            defaults, &problems);
+        CHECK(read.screenshot_folder == S::Folder::Screenshots);
+        CHECK(problems.size() == 1);
+    }
+}
+
+TEST_CASE("notices T24: Show opens the last screenshot launch's folder, else the setting's",
+          "[settings][notices]")
+{
+    namespace S = FeatherOS::Screenshot;
+    Settings settings = DefaultSettings();
+    settings.screenshot_folder = S::Folder::Documents;
+    CHECK(ScreenshotShowFolder("/home/u", settings, std::nullopt) == "/home/u/Documents");
+    CHECK(ScreenshotShowFolder("/home/u", settings, S::Folder::Pictures) == "/home/u/Pictures");
+    CHECK(ScreenshotShowFolder("", settings, std::nullopt).empty());
 }
 
 TEST_CASE("every family, mode and accent is read and written", "[settings]")

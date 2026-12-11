@@ -91,6 +91,10 @@ public:
     virtual bool OnAccessAction(uint32_t surface, const Wire::AccessAction& action);
     // The answer to an Advance of the Tester (docs/design/compositor-time.md 3).
     virtual void OnAdvanced(const Wire::Advanced& advanced);
+    // The answer to a Capture (docs/design/screenshot.md 3.1); checked by ValidCaptured.
+    virtual void OnCaptured(const Wire::Captured& captured);
+    // The answer to an injection of the Tester (docs/design/screenshot.md 7.1).
+    virtual void OnInjected(const Wire::Injected& injected);
     // Once, when the connection ends for any reason but the program's own Close. It is called from
     // Dispatch (or Open) only, never from inside a Window call, Flush or SendRaw that found the
     // failure: those return false and the next Dispatch reports it, before it returns -1, so a
@@ -193,6 +197,24 @@ public:
     bool SendWait(uint64_t wake);
     // The Tester's request; the answer comes as Listener::OnAdvanced.
     bool Advance(uint32_t serial, uint32_t milliseconds);
+    // The Tester's too, against a test compositor only; false for what the wire refuses. The
+    // answer comes as Listener::OnInjected.
+    bool Inject(const Wire::InjectKey& key);
+    bool Inject(const Wire::InjectPointer& pointer);
+
+    // A premultiplied ARGB buffer on no surface, for Capture. The mapping stays, also after a
+    // disconnect, until DestroyCaptureBuffer, which must come before the connection's end.
+    struct CaptureBuffer
+    {
+        uint32_t number = 0;
+        uint32_t* pixels = nullptr;
+        uint64_t bytes = 0;
+    };
+    bool CreateCaptureBuffer(uint32_t width, uint32_t height, CaptureBuffer* buffer);
+    void DestroyCaptureBuffer(CaptureBuffer* buffer);
+    // Needs the Capture or the Tester role. `serial` and `buffer` replace those of `what`; false
+    // for what ValidCapture refuses. The answer comes as Listener::OnCaptured.
+    bool Capture(uint32_t serial, uint32_t buffer, const Wire::Capture& what);
 
     const ServerLimits& Limits() const;
     uint32_t OutputWidth() const;

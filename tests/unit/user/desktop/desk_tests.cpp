@@ -5099,11 +5099,10 @@ constexpr uint16_t KeyDigit(uint32_t number)
     return static_cast<uint16_t>(number + 1);
 }
 
-void SuperShiftTap(Rig& rig, uint16_t code)
+void SendFocused(Rig& rig, uint32_t workspace)
 {
-    rig.SuperDown();
-    rig.Tap(code, ModSuper | FB_MOD_SHIFT);
-    rig.SuperUp();
+    rig.desk.MoveToWorkspace(rig.desk.GetManager().Focused(), workspace);
+    rig.Settle();
 }
 
 Wm::WindowInfo InfoOf(Rig& rig, SurfaceId window)
@@ -6500,13 +6499,13 @@ TEST_CASE("I11: input, hit tests, events and the policy never depend on a transi
             {
                 // The view changes, and a window goes to another workspace.
                 const uint16_t digit = KeyDigit(1 + random() % 4);
-                twins.Both([digit](Rig& rig) { SuperTap(rig, digit); });
+                twins.Both([digit](Rig& rig) { rig.Tap(digit, ModControl); });
                 break;
             }
             case 10:
             {
-                const uint16_t digit = KeyDigit(1 + random() % 4);
-                twins.Both([digit](Rig& rig) { SuperShiftTap(rig, digit); });
+                const uint32_t number = 1 + random() % 4;
+                twins.Both([number](Rig& rig) { SendFocused(rig, number); });
                 break;
             }
             default:
@@ -7043,7 +7042,7 @@ namespace
 
 void Goto(Rig& rig, uint32_t workspace)
 {
-    SuperTap(rig, KeyDigit(workspace));
+    rig.Tap(KeyDigit(workspace), ModControl);
 }
 
 // The leftmost column where the picture is not the bare desktop's.
@@ -7066,8 +7065,8 @@ constexpr int64_t SwitchFade = 120;
 
 } // namespace
 
-TEST_CASE("Super+digit switches the view, Super+Shift+digit sends the focused window, and the "
-          "client hears neither (T16)",
+TEST_CASE("Control+digit switches the view, a move sends the focused window, and the client "
+          "hears no digit (T16)",
           "[desk][workspaces]")
 {
     Rig rig;
@@ -7082,7 +7081,7 @@ TEST_CASE("Super+digit switches the view, Super+Shift+digit sends the focused wi
     REQUIRE(rig.seat.Focus() == b);
     const G::Surface both = rig.Picture();
 
-    SuperShiftTap(rig, KeyDigit(2));
+    SendFocused(rig, 2);
     CHECK(InfoOf(rig, b).workspace == 2);
     CHECK_FALSE(InfoOf(rig, b).visible);
     CHECK(rig.desk.GetManager().Workspace() == 1);
@@ -7096,8 +7095,8 @@ TEST_CASE("Super+digit switches the view, Super+Shift+digit sends the focused wi
     // A number beyond the count, and the current one, change nothing.
     for (const uint32_t number : {5U, 9U, 1U})
     {
-        SuperTap(rig, KeyDigit(number));
-        SuperShiftTap(rig, KeyDigit(number));
+        Goto(rig, number);
+        SendFocused(rig, number);
         CHECK(rig.desk.GetManager().Workspace() == 1);
         CHECK(InfoOf(rig, a).workspace == 1);
         CHECK(InfoOf(rig, b).workspace == 2);
@@ -7128,8 +7127,7 @@ TEST_CASE("Super+digit switches the view, Super+Shift+digit sends the focused wi
     CHECK(rig.CleanPicture());
 }
 
-TEST_CASE("the count bounds the digits, an empty workspace still takes the keys, and a grab "
-          "ignores them (T16)",
+TEST_CASE("the count bounds the digits and an empty workspace still takes the keys (T16)",
           "[desk][workspaces]")
 {
     Rig rig;
@@ -7141,7 +7139,7 @@ TEST_CASE("the count bounds the digits, an empty workspace still takes the keys,
     rig.desk.SetWorkspaceCount(2);
     rig.Settle();
     Goto(rig, 3);
-    SuperShiftTap(rig, KeyDigit(3));
+    SendFocused(rig, 3);
     CHECK(rig.desk.GetManager().Workspace() == 1);
     CHECK(InfoOf(rig, window).workspace == 1);
     rig.desk.SetWorkspaceCount(9);
@@ -7152,9 +7150,6 @@ TEST_CASE("the count bounds the digits, an empty workspace still takes the keys,
         CHECK(rig.desk.GetManager().Workspace() == number);
         // An empty workspace has no focus, and the keys work without one.
         CHECK(rig.seat.Focus() == 0);
-        SuperShiftTap(rig, KeyDigit(1));
-        CHECK(rig.desk.GetManager().Workspace() == number);
-        CHECK(InfoOf(rig, window).workspace == 1);
     }
     Goto(rig, 1);
     CHECK(rig.seat.Focus() == window);
@@ -7166,17 +7161,160 @@ TEST_CASE("the count bounds the digits, an empty workspace still takes the keys,
     Goto(rig, 4);
     CHECK(rig.desk.GetManager().Workspace() == 3);
     Goto(rig, 1);
-
-    // During a title drag every key of the table is taken and does nothing.
-    PressTitle(rig, window);
-    rig.MoveTo(rig.seat.X() + 30, rig.seat.Y() + 30);
-    REQUIRE(rig.seat.IsGrabbing());
-    Goto(rig, 2);
-    SuperShiftTap(rig, KeyDigit(2));
-    CHECK(rig.desk.GetManager().Workspace() == 1);
-    CHECK(InfoOf(rig, window).workspace == 1);
-    rig.Release();
     CHECK(KeysHeard(rig.New(A)).empty());
+}
+
+namespace
+{
+
+// B is on workspace 1 above A, both focusable; `window` is B's, the one a test drags.
+struct CarryRig
+{
+    Rig rig;
+    SurfaceId other = 0;
+    SurfaceId window = 0;
+
+    CarryRig()
+    {
+        rig.Connect(A);
+        rig.Connect(B);
+        rig.Window(A, 1, 1, 200, 150);
+        rig.Window(B, 1, 1, 200, 150);
+        other = rig.Id(A, 1);
+        window = rig.Id(B, 1);
+        rig.New(A);
+        rig.New(B);
+    }
+
+    void CheckCarried(uint32_t workspace)
+    {
+        CHECK(rig.desk.GetManager().Workspace() == workspace);
+        CHECK(InfoOf(rig, window).workspace == workspace);
+        CHECK(InfoOf(rig, window).visible);
+        CHECK(rig.desk.GetManager().Focused() == window);
+        CHECK(rig.seat.Focus() == window);
+        CHECK(InfoOf(rig, other).workspace == 1);
+    }
+
+    void CheckStayed()
+    {
+        CHECK(rig.desk.GetManager().Workspace() == 1);
+        CHECK(InfoOf(rig, window).workspace == 1);
+        CHECK(InfoOf(rig, other).workspace == 1);
+    }
+};
+
+} // namespace
+
+TEST_CASE("Control+digit in a title drag takes the window, grabbed under the pointer, and the "
+          "release places it there (T23)",
+          "[desk][workspaces][grab]")
+{
+    CarryRig c;
+    Rig& rig = c.rig;
+    PressTitle(rig, c.window);
+    rig.MoveTo(rig.seat.X() + 30, rig.seat.Y() + 30);
+    const Wm::Rectangle held = rig.Frame(c.window);
+
+    Goto(rig, 2);
+    c.CheckCarried(2);
+    CHECK(rig.seat.IsGrabbing());
+    CHECK(rig.Frame(c.window) == held);
+    CHECK(NodeVisible(rig, rig.server.NodeOf(c.window)));
+    CHECK_FALSE(NodeVisible(rig, rig.server.NodeOf(c.other)));
+
+    // The current workspace and one beyond the count change nothing.
+    for (const uint32_t number : {2U, 5U, 9U})
+    {
+        Goto(rig, number);
+        c.CheckCarried(2);
+        CHECK(rig.seat.IsGrabbing());
+    }
+    rig.MoveTo(rig.seat.X() + 20, rig.seat.Y() + 10);
+    CHECK(rig.Frame(c.window).x == held.x + 20);
+    CHECK(rig.Frame(c.window).y == held.y + 10);
+
+    rig.MoveTo(0, OutputHeight / 2);
+    rig.Release();
+    CHECK_FALSE(rig.seat.IsGrabbing());
+    c.CheckCarried(2);
+    CHECK(InfoOf(rig, c.window).zone == Wm::Zone::Left);
+    CHECK(KeysHeard(rig.New(A)).empty());
+    CHECK(KeysHeard(rig.New(B)).empty());
+    CHECK(rig.CleanPicture());
+}
+
+TEST_CASE("a title press that has not moved is carried too: no double click is left, and a zoned "
+          "window keeps its zone (T23)",
+          "[desk][workspaces][grab]")
+{
+    CarryRig c;
+    Rig& rig = c.rig;
+    SECTION("a first press, which the next one does not pair with")
+    {
+        PressTitle(rig, c.window);
+        Goto(rig, 2);
+        c.CheckCarried(2);
+        rig.Release();
+        PressTitle(rig, c.window);
+        rig.Release();
+        CHECK(InfoOf(rig, c.window).zone == Wm::Zone::None);
+    }
+    SECTION("a second press, which does not maximize at its release")
+    {
+        PressTitle(rig, c.window);
+        rig.Release();
+        PressTitle(rig, c.window);
+        Goto(rig, 2);
+        rig.Release();
+        c.CheckCarried(2);
+        CHECK(InfoOf(rig, c.window).zone == Wm::Zone::None);
+    }
+    SECTION("a zoned window")
+    {
+        SuperTap(rig, KeyLeft);
+        rig.Settle();
+        PressTitle(rig, c.window);
+        Goto(rig, 3);
+        rig.Release();
+        c.CheckCarried(3);
+        CHECK(InfoOf(rig, c.window).zone == Wm::Zone::Left);
+    }
+}
+
+TEST_CASE("no other grab changes workspace by key (T23)", "[desk][workspaces][grab]")
+{
+    CarryRig c;
+    Rig& rig = c.rig;
+    const Wm::Rectangle frame = rig.Frame(c.window);
+    SECTION("a resize")
+    {
+        rig.MoveTo(frame.x + frame.width - 1, frame.y + frame.height - 1);
+        rig.Press();
+        REQUIRE(rig.seat.IsGrabbing());
+        Goto(rig, 2);
+        c.CheckStayed();
+    }
+    SECTION("a title-bar button")
+    {
+        MoveToButton(rig, c.window, Wm::Part::Minimize);
+        rig.Press();
+        REQUIRE(rig.seat.IsGrabbing());
+        Goto(rig, 2);
+        c.CheckStayed();
+    }
+    SECTION("a Super drag, with Super held and after it is let go")
+    {
+        rig.MoveTo(frame.x + frame.width / 2, frame.y + frame.height / 2);
+        rig.SuperDown();
+        rig.Press();
+        REQUIRE(rig.seat.IsGrabbing());
+        rig.Tap(KeyDigit(2), ModSuper | ModControl);
+        c.CheckStayed();
+        rig.SuperUp();
+        Goto(rig, 2);
+        c.CheckStayed();
+    }
 }
 
 TEST_CASE("a switch or a move ends the popups, closes the window menu and keeps no window "
@@ -7193,7 +7331,7 @@ TEST_CASE("a switch or a move ends the popups, closes the window menu and keeps 
     SECTION("moving the window ends its popup")
     {
         PopupDesk p;
-        SuperShiftTap(p.rig, KeyDigit(3));
+        SendFocused(p.rig, 3);
         CHECK(p.Done());
         CHECK(InfoOf(p.rig, p.window).workspace == 3);
     }
@@ -7226,7 +7364,7 @@ TEST_CASE("a switch or a move ends the popups, closes the window menu and keeps 
         const SurfaceId upper = rig.Id(B, 1);
         OpenMenuByKey(rig);
         REQUIRE(rig.desk.GetMenu().IsOpen());
-        SuperShiftTap(rig, KeyDigit(4));
+        SendFocused(rig, 4);
         CHECK_FALSE(rig.desk.GetMenu().IsOpen());
         CHECK(InfoOf(rig, upper).workspace == 4);
         CHECK(rig.seat.Focus() == lower);
@@ -7263,7 +7401,7 @@ TEST_CASE("a window that waits for a size on a workspace that is not shown stops
     rig.New(A);
     SuperTap(rig, KeyLeft);
     REQUIRE(rig.desk.ResizeWaiting());
-    SuperShiftTap(rig, KeyDigit(2));
+    SendFocused(rig, 2);
     CHECK_FALSE(rig.desk.ResizeWaiting());
     // The size it was asked for is the zone's, kept; the client answers later and the window is
     // as the policy has it.
@@ -7295,7 +7433,7 @@ TEST_CASE("the switch fades the new workspace's windows from 35 percent, 2 perce
             {
                 each->Connect(A);
                 each->Window(A, 1, 1, 200, 150);
-                SuperShiftTap(*each, KeyDigit(3));
+                SendFocused(*each, 3);
                 REQUIRE(each->desk.GetManager().Focused() == 0);
             }
             window = rig.Id(A, 1);
@@ -7381,7 +7519,7 @@ TEST_CASE("with reduce motion, Hidden or the transition off, a switch shows the 
         rig.Window(A, 1, 1, 200, 150);
         rig.Window(B, 1, 1, 200, 150);
         rig.desk.EndAnimations();
-        SuperShiftTap(rig, KeyDigit(2));
+        SendFocused(rig, 2);
         REQUIRE(rig.desk.GetManager().Workspace() == 1);
         rig.desk.EndAnimations();
     };
@@ -7471,7 +7609,7 @@ TEST_CASE("held at 60 ms the switch stands halfway and Ctrl+Alt+End ends it (T17
     rig.desk.SetMotion(false, 60);
     rig.Connect(A);
     rig.Window(A, 1, 1, 200, 150);
-    SuperShiftTap(rig, KeyDigit(2));
+    SendFocused(rig, 2);
     const G::Surface bare = rig.Picture();
     Goto(rig, 2);
     REQUIRE(rig.desk.Animating());
@@ -7482,6 +7620,34 @@ TEST_CASE("held at 60 ms the switch stands halfway and Ctrl+Alt+End ends it (T17
     rig.desk.EndAnimations();
     CHECK(Still(rig));
     CHECK(NodeVisible(rig, rig.server.NodeOf(rig.Id(A, 1))));
+}
+
+TEST_CASE("held at 60 ms the switch of a carry leaves the dragged window where it is (T23)",
+          "[desk][workspaces][transitions]")
+{
+    CarryRig c;
+    Rig& rig = c.rig;
+    // A third window waits on workspace 2 and slides in.
+    rig.Window(A, 2, 2, 200, 150);
+    const SurfaceId waiting = rig.Id(A, 2);
+    REQUIRE(rig.desk.MoveToWorkspace(waiting, 2));
+    rig.Settle();
+    rig.desk.SetTransitions(Desk::TransitionWorkspace);
+    rig.desk.SetMotion(false, 60);
+    PressTitle(rig, c.window);
+    rig.MoveTo(rig.seat.X() + 30, rig.seat.Y() + 30);
+    const Wm::Rectangle held = rig.Frame(c.window);
+
+    Goto(rig, 2);
+    REQUIRE(rig.desk.Animating());
+    rig.desk.Advance(rig.now + 60);
+    CHECK(rig.desk.TakeHeld() == std::vector<std::string>{"workspace"});
+    CHECK(NodeVisible(rig, rig.server.NodeOf(c.window)));
+    CHECK_FALSE(NodeVisible(rig, rig.server.NodeOf(waiting)));
+    CHECK(rig.Frame(c.window) == held);
+    rig.desk.EndAnimations();
+    CHECK(NodeVisible(rig, rig.server.NodeOf(waiting)));
+    rig.Release();
 }
 
 namespace
@@ -8066,8 +8232,8 @@ TEST_CASE("Super+Tab with no window does nothing and is not sent; with one it se
     CHECK(ClientKeys(rig.New(A)).empty());
 
     // An empty workspace after one with a window.
+    rig.Tap(3, ModControl);
     rig.SuperDown();
-    rig.Tap(3, ModSuper);
     SuperTab(rig);
     CHECK(!rig.desk.SwitcherOpen());
     rig.SuperUp();
@@ -8416,8 +8582,8 @@ TEST_CASE("only the current workspace's windows are listed", "[desk][switcher]")
 {
     Rig rig;
     const std::vector<SurfaceId> windows = ThreeWindows(rig);
+    SendFocused(rig, 2);
     rig.SuperDown();
-    rig.Tap(3, ModShift | ModSuper);
     SuperTab(rig);
     REQUIRE(rig.desk.SwitcherOpen());
     CHECK(rig.desk.GetSwitcher().Windows() == std::vector<uint32_t>{windows[1], windows[0]});
@@ -8783,15 +8949,14 @@ TEST_CASE("the open overview takes every key but the digits, O, Tab and Grave", 
     CHECK(ClientKeys(rig.New(A)).empty());
     CHECK(Focused(rig) == windows[2]);
 
-    // A digit switches the workspace and the grid follows; Shift and a digit sends the focused
-    // window away.
+    // A digit switches the workspace and the grid follows, also when a window is sent away.
     Goto(rig, 2);
     CHECK(rig.desk.OverviewOpen());
     CHECK(rig.desk.GetManager().Workspace() == 2);
     CHECK(rig.desk.GetOverview().Windows().empty());
     Goto(rig, 1);
     CHECK(rig.desk.GetOverview().Windows() == Ascending(windows));
-    SuperShiftTap(rig, KeyDigit(2));
+    SendFocused(rig, 2);
     CHECK(rig.desk.OverviewOpen());
     CHECK(rig.desk.GetOverview().Windows() ==
           Ascending({windows[0], windows[1]}));
@@ -9537,8 +9702,7 @@ TEST_CASE("I10: a drag in the overview ends once, whatever ends it, and moves no
             rig.Key(KeyTab, KeyKind::Release, ModSuper);
             break;
         case Digit:
-            rig.SuperDown();
-            rig.Tap(KeyDigit(3), ModSuper);
+            rig.Tap(KeyDigit(3), ModControl);
             break;
         }
         CheckGrabsEnded(rig);
@@ -9546,7 +9710,7 @@ TEST_CASE("I10: a drag in the overview ends once, whatever ends it, and moves no
         CHECK(rig.desk.Pointer() != UI::PointerId::Moving);
         // The release that follows is nobody's, and nothing moved.
         rig.Release();
-        if (way == Switcher || way == Digit)
+        if (way == Switcher)
         {
             rig.SuperUp();
         }
@@ -11087,7 +11251,6 @@ TEST_CASE("desk T7: the window keys do nothing while a layer has the keyboard; S
     rig.Tap(KeyW, ModSuper);
     rig.Tap(KeyM, ModSuper);
     rig.Tap(KeyLeft, ModSuper);
-    rig.Tap(Key2, ModSuper | ModShift);
     rig.SuperUp();
     const Msgs a = rig.New(A);
     CHECK(Count(a, W::Opcode::Close) == 0);
@@ -11153,11 +11316,9 @@ TEST_CASE("desk T7: the window keys do nothing while a layer has the keyboard; S
 
         KeyRig digit;
         digit.Modal(3, Dismissable);
-        digit.rig.SuperDown();
-        digit.rig.Tap(Key2, ModSuper);
+        digit.rig.Tap(Key2, ModControl);
         CHECK(digit.rig.desk.GetManager().Workspace() == 2);
         CHECK(digit.rig.server.PopupEnded(digit.Shell(3)));
-        digit.rig.SuperUp();
     }
 }
 
@@ -11172,9 +11333,9 @@ TEST_CASE("desk T7: a dialog takes and ignores the whole shortcut table", "[desk
     rig.Tap(KeyTab, ModSuper);
     rig.Tap(KeyO, ModSuper);
     rig.Tap(KeyF5, ModSuper);
-    rig.Tap(Key2, ModSuper);
     rig.Tap(KeySpace, ModSuper);
     rig.SuperUp();
+    rig.Tap(Key2, ModControl);
     CHECK_FALSE(rig.desk.SwitcherOpen());
     CHECK_FALSE(rig.desk.OverviewOpen());
     CHECK_FALSE(rig.desk.GetMenu().IsOpen());
@@ -12204,6 +12365,57 @@ TEST_CASE("desk T9: a dialog takes a shortcut unless it was registered for dialo
         other.rig.Tap(KeyQ, ModSuper);
         other.rig.SuperUp();
         CHECK(other.Heard() == std::vector<uint32_t>{1});
+    }
+}
+
+TEST_CASE("desk T23b: Print and Shift+Print give the ids of Super+Shift+3 and 4",
+          "[desk][shortcuts]")
+{
+    constexpr uint16_t Print = 99;
+    ShortcutRig s;
+    Rig& rig = s.rig;
+
+    SECTION("registered")
+    {
+        s.Register(9, 4, W::ModShift, W::ShortcutInDialog);
+        s.Register(10, 5, W::ModShift, W::ShortcutInDialog);
+        rig.Key(Print, KeyKind::Press, 0);
+        rig.Key(Print, KeyKind::Repeat, 0);
+        rig.Key(Print, KeyKind::Release, 0);
+        rig.Tap(Print, ModShift);
+        rig.Tap(Print, ModCapsLock);
+        CHECK(s.Heard() == std::vector<uint32_t>{9, 10, 9});
+        CHECK(s.WindowKeys().empty());
+    }
+    SECTION("under a dialog, as the registration says")
+    {
+        s.Register(9, 4, W::ModShift, W::ShortcutInDialog);
+        s.Register(10, 5, W::ModShift);
+        OpenLayer(rig, ShellClient, 1, 200, 100,
+                  Kbd(Placed(W::LayerModal, 0), WhileMapped, 0));
+        s.Drain();
+        rig.Tap(Print, 0);
+        rig.Tap(Print, ModShift);
+        CHECK(s.Heard() == std::vector<uint32_t>{9});
+    }
+    SECTION("with another modifier the key reaches the window")
+    {
+        s.Register(9, 4, W::ModShift, W::ShortcutInDialog);
+        s.Register(10, 5, W::ModShift, W::ShortcutInDialog);
+        rig.Tap(Print, ModControl);
+        rig.Tap(Print, ModAlt | ModShift);
+        rig.SuperDown();
+        rig.Tap(Print, ModSuper);
+        rig.SuperUp();
+        CHECK(s.Heard().empty());
+        CHECK(s.WindowKeys() == std::vector<uint32_t>(6, Print));
+    }
+    SECTION("without a registration the key reaches the window")
+    {
+        rig.Tap(Print, 0);
+        rig.Tap(Print, ModShift);
+        CHECK(s.Heard().empty());
+        CHECK(s.WindowKeys() == std::vector<uint32_t>(4, Print));
     }
 }
 

@@ -95,6 +95,13 @@ public:
     uint64_t Resizes() const;
     Summary SummarizeResizes() const;
 
+    // The microseconds each capture took (docs/design/screenshot.md 3.3); the first
+    // CaptureCapacity of a stretch are kept.
+    static constexpr size_t CaptureCapacity = 64;
+    void RecordCapture(uint32_t microseconds);
+    uint64_t Captures() const;
+    Summary SummarizeCaptures() const;
+
     // Nearest rank: the median is the value at rank ceil(n/2) and p95 at rank ceil(0.95 n) of the
     // sorted values. Allocates; call it after the measurement.
     Summary Summarize(Metric metric) const;
@@ -111,6 +118,8 @@ private:
     uint64_t m_by_activity[ActivityCount] = {};
     uint32_t m_resize_us[ResizeCapacity] = {};
     uint64_t m_resizes = 0;
+    uint32_t m_capture_us[CaptureCapacity] = {};
+    uint64_t m_captures = 0;
 };
 
 } // namespace FeatherOS::Desktop

@@ -101,8 +101,9 @@ TEST_CASE("settings T17: the shell's results are the table", "[settings][panes]"
 TEST_CASE("settings T18: Desktop, Dock, Menu Bar, Workspaces and Notifications use keys the shell has",
           "[settings][panes]")
 {
-    const std::set<std::string_view> expected = {"wallpaper", "dock.size", "workspaces.count",
-                                                 "notify.dnd", "notify.seconds"};
+    const std::set<std::string_view> expected = {"wallpaper",        "screenshot.folder",
+                                                 "dock.size",        "workspaces.count",
+                                                 "notify.dnd",       "notify.seconds"};
     std::set<std::string_view> keys;
     for (const char* const id : {"desktop", "dockset", "menubar", "workspaces", "notify"})
     {

@@ -160,6 +160,114 @@ TEST_CASE("uitest commands: advance takes milliseconds and no target", "[uitest]
     CHECK_FALSE(Parse({"advance", "3600000"}, &command, &error));
 }
 
+TEST_CASE("uitest commands: screenshot takes a file, a window and its shadow",
+          "[uitest][commands]")
+{
+    T::Command command;
+    std::string error;
+    REQUIRE(Parse({"screenshot", "/tmp/s.png"}, &command, &error));
+    CHECK(command.verb == T::Verb::Screenshot);
+    CHECK(command.file == "/tmp/s.png");
+    CHECK(command.app.empty());
+    CHECK_FALSE(command.shadow);
+    REQUIRE(Parse({"screenshot", "--window", "elements", "--shadow", "e.png"}, &command, &error));
+    CHECK(command.app == "elements");
+    CHECK(command.shadow);
+    CHECK(command.file == "e.png");
+    CHECK_FALSE(Parse({"screenshot"}, &command, &error));
+    CHECK_FALSE(Parse({"screenshot", "a.png", "b.png"}, &command, &error));
+    CHECK_FALSE(Parse({"screenshot", "--shadow", "a.png"}, &command, &error));
+    CHECK_FALSE(Parse({"dump", "--shadow"}, &command, &error));
+}
+
+TEST_CASE("uitest commands: key takes chords, click and drag a target or a place",
+          "[uitest][commands]")
+{
+    T::Command command;
+    std::string error;
+    REQUIRE(T::ParseCommand({"key", "Super+Shift+3", "Ctrl+C"}, &command, &error));
+    CHECK(command.verb == T::Verb::Key);
+    REQUIRE(command.chords.size() == 2);
+    CHECK(command.chords[0].code == 4);
+    CHECK(command.chords[0].modifiers == 17);
+
+    REQUIRE(T::ParseCommand({"click", "--right", "--double", "Button", "OK", "--window", "notes"},
+                            &command, &error));
+    CHECK(command.verb == T::Verb::Click);
+    CHECK(command.right);
+    CHECK(command.twice);
+    REQUIRE(command.targets.size() == 1);
+    CHECK(command.targets[0].path == "notes/Button:OK");
+
+    REQUIRE(T::ParseCommand({"drag", "10", "20", "Button", "OK"}, &command, &error));
+    REQUIRE(command.targets.size() == 2);
+    CHECK(command.targets[0].path.empty());
+    CHECK(command.targets[0].x == 10);
+    CHECK(command.targets[0].y == 20);
+    CHECK(command.targets[1].path == "/Button:OK");
+
+    REQUIRE(T::ParseCommand({"dump", "--desktop", "--bounds"}, &command, &error));
+    CHECK(command.desktop);
+
+    const std::vector<std::vector<std::string>> wrong = {
+        {"key"},
+        {"key", "Hyper+A"},
+        {"key", "Tab", "--window", "notes"},
+        {"click"},
+        {"click", "10"},
+        {"click", "10", "ten"},
+        {"click", "Button"},
+        {"click", "10", "20", "30"},
+        {"click", "10", "20", "--window", "notes"},
+        {"drag", "10", "20"},
+        {"drag", "10", "20", "30"},
+        {"wait", "Button", "OK", "--right"},
+        {"drag", "--double", "1", "2", "3", "4"},
+        {"dump", "--desktop", "--window", "notes"},
+    };
+    for (const std::vector<std::string>& words : wrong)
+    {
+        std::string line;
+        for (const std::string& word : words)
+        {
+            line += word + " ";
+        }
+        CAPTURE(line);
+        CHECK_FALSE(T::ParseCommand(words, &command, &error));
+    }
+}
+
+TEST_CASE("uitest commands: the events of a chord, a click and a drag", "[uitest][commands]")
+{
+    T::Chord chord;
+    REQUIRE(T::ParseChord("Super+Shift+3", &chord));
+    const auto keys = T::ChordEvents(chord);
+    REQUIRE(keys.size() == 6);
+    const uint32_t codes[] = {125, 42, 4, 4, 42, 125};
+    for (size_t at = 0; at < keys.size(); ++at)
+    {
+        CHECK(keys[at].code == codes[at]);
+        CHECK(keys[at].pressed == (at < 3 ? 1U : 0U));
+    }
+
+    CHECK(T::ClickEvents(5, 6, false, false).size() == 3);
+    const auto twice = T::ClickEvents(5, 6, true, true);
+    REQUIRE(twice.size() == 5);
+    CHECK(twice[1].buttons == 2);
+    CHECK(twice[2].buttons == 0);
+    CHECK(twice[3].buttons == 2);
+
+    const auto drag = T::DragEvents(0, 0, 80, -16);
+    REQUIRE(drag.size() == 11);
+    CHECK(drag[0].buttons == 0);
+    CHECK(drag[1].buttons == 1);
+    CHECK(drag[2].x == 10);
+    CHECK(drag[2].y == -2);
+    CHECK(drag[9].x == 80);
+    CHECK(drag[9].buttons == 1);
+    CHECK(drag[10].buttons == 0);
+}
+
 TEST_CASE("uitest commands: a script has limits on its size, its lines and its commands",
           "[uitest][commands]")
 {

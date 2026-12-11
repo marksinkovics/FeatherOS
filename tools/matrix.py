@@ -49,6 +49,7 @@ TOGGLES = (
     "POLISH_TEST",
     "SESSION_TEST",
     "APPS_TEST",
+    "SCREENSHOT_TEST",
     "SCREEN_SIZE_TEST",
     "PCI_TEST",
     "USB_TEST",
@@ -90,6 +91,7 @@ WEIGHTS = {
     "POLISH_TEST": 3,
     "SESSION_TEST": 4,
     "APPS_TEST": 3,
+    "SCREENSHOT_TEST": 2,
     "SCREEN_SIZE_TEST": 1,
     "IPC_TEST": 2,
     "SECURITY_TEST": 2,
@@ -599,6 +601,9 @@ CASES = [
     # `uitest` with the Tester role against elements: dump, press, focus and a
     # toast ended by advanced time (C5b).
     *Both(315, "access", ACCESS_TEST=ON),
+    # The screenshot keys, the selection, the toast's Show and the folder
+    # setting (M49 T20, T23b, T24, T25).
+    *Both(317, "screenshot", SCREENSHOT_TEST=ON),
     # The same at 1920x1080 (M41 T23).
     *Both(170, "elements_1080p", ELEMENTS_TEST=ON, SCREEN="1920x1080"),
     # sectest's cases as user 1000 (security design T16 to T19, T21 to T23).

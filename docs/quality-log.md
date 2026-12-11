@@ -251,3 +251,10 @@ One row per committed step (used by the global `autopilot` skill since 2026-11-2
 | ui-C3b | ui-testing C3b harness on compositor time | C0 (opus) | sonnet (high) | 0 | 2/2 | | 1.6M wtok: agents sonnet 1.6M; coord - |
 | ui-C5a | ui-testing C5a guest uitest program and backend (lane) | - | sonnet (high) | 1 | 2/2 | | 4.3M wtok: agents sonnet 3.7M; coord sonnet 648.6k |
 | ui-C5b | ui-testing C5b grants, uitest script/advance, ACCESS_TEST | C0 (opus) | sonnet (high) | 1 | 1/1 | | 4.6M wtok: agents sonnet 3.9M; coord sonnet 625.3k |
+| M49-P2a | screenshot program, saver and capture grant | M49 P0 (opus) | sonnet (high) | 0 | 2/2 | | 1.7M wtok: agents sonnet 1.5M; coord sonnet 127.4k |
+| M49-P2b | workspace keys | M49 P0 (opus) | sonnet (high) | 0 | - | | 1.8M wtok: agents sonnet 1.5M; coord sonnet 317.8k |
+| M49-P2c | folder setting and Show | M49 P0 (opus) | sonnet (high) | 0 | - | | 863.4k wtok: agents sonnet 818.4k; coord sonnet 45.0k |
+| M49-P2d | screenshot keys and selection | M49 P0 (opus) | sonnet (high) | 0 | - | | 2.8M wtok: agents haiku 115.9k, sonnet 2.5M; coord sonnet 205.5k |
+| M49-P3 | uitest screenshot | M49 P0 (opus) | sonnet (high) | 0 | - | | 979.5k wtok: agents sonnet 859.7k; coord sonnet 119.8k |
+| M49-P4a | injection server side | M49 P0 (opus) | sonnet (high) | 1 | 2/2 | | 3.1M wtok: agents sonnet 2.7M; coord sonnet 391.0k |
+| M49-P4b | uitest key, click, drag | M49 P0 (opus) | sonnet (high) | 0 | - | | 1.5M wtok: agents sonnet 896.3k; coord sonnet 573.1k |

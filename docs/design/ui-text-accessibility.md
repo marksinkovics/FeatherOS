@@ -601,6 +601,7 @@ Query kinds: 1 node; 2 children from `a`, at most 64; 3 string of kind `a` from 
 8. Actions go to mapped windows only; under the session lock (M43) only to the lock's surface, and window 0 lists nothing else.
 9. `AccessHighlight` draws a 2 px ring in `focus` (`ContrastBorderWidth` more in high contrast) in the overlay, clipped to the window, moving with it, gone with it or the reader.
 10. Access messages count in M39's 16 KiB per wake and 64 KiB of queued output, so they cannot starve a frame.
+11. Capture and injection are not access messages and pass no reader's check; their own rules are in `docs/design/screenshot.md` section 3 and 7. A reader holds neither role by being a reader.
 
 **Limits:**
 
@@ -618,7 +619,7 @@ Query kinds: 1 node; 2 children from `a`, at most 64; 3 string of kind `a` from 
 
 **Untrusted both ways.**
 - A hostile app can lie about its own window only: names, a cycle, a million children, silence, a flood. The reader walks with a budget (4096 nodes and depth 64 per window, each id once), every string is a `Foreign`, timeouts end waits, and the app's name always comes from window 0, never from the app's tree.
-- A reader is trusted to act as the user, no further: an action is refused unless the node exists, is enabled and lists it; values pass the widget's own clamps and `TextBuffer`'s limits; there is no message that reads keys, pixels or a protected value.
+- A reader is trusted to act as the user, no further: an action is refused unless the node exists, is enabled and lists it; values pass the widget's own clamps and `TextBuffer`'s limits; no access message reads keys, pixels or a protected value. Pixels leave the compositor only through `Capture` (`docs/design/screenshot.md`), into a buffer of the asking client, for a process granted `Capture` for a launch the user made, or for `Tester` in a test build; never while the screen is closed, never of a curtain or a lock surface, and protected content only as drawn. Input enters the seat from a program only through `InjectKey` and `InjectPointer`, compiled only into test builds and only for `Tester`; no message reads keys.
 - Neither can make the compositor allocate without bound: its tables are fixed (2 readers, 32 and 8 pending, one ring each).
 
 ### 2.4 Clients without the toolkit

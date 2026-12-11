@@ -54,7 +54,8 @@ int64_t Bridge::Send(Desktop::ClientId client, const uint8_t* bytes, size_t leng
     return static_cast<int64_t>(length);
 }
 
-Desktop::Transport::MapError Bridge::Map(int descriptor, uint64_t bytes, uint32_t** pixels)
+Desktop::Transport::MapError Bridge::Map(int descriptor, uint64_t bytes, bool writable,
+                                         uint32_t** pixels)
 {
     const Memory memory = Find(descriptor);
     if (memory == nullptr || memory->size() * sizeof(uint32_t) < bytes)
@@ -63,6 +64,10 @@ Desktop::Transport::MapError Bridge::Map(int descriptor, uint64_t bytes, uint32_
     }
     *pixels = memory->data();
     m_mappings.emplace(memory->data(), memory);
+    if (writable)
+    {
+        m_writable.insert(memory->data());
+    }
     m_mapped += bytes;
     return MapError::None;
 }
@@ -74,6 +79,16 @@ void Bridge::Unmap(uint32_t* pixels, uint64_t)
     {
         m_mappings.erase(found);
     }
+    const auto written = m_writable.find(pixels);
+    if (written != m_writable.end())
+    {
+        m_writable.erase(written);
+    }
+}
+
+bool Bridge::Writable(const uint32_t* pixels) const
+{
+    return m_writable.contains(pixels);
 }
 
 void Bridge::CloseDescriptor(int descriptor)

@@ -89,6 +89,7 @@ void FrameStats::Reset()
         count = 0;
     }
     m_resizes = 0;
+    m_captures = 0;
 }
 
 void FrameStats::Record(const FrameSample& sample)
@@ -225,6 +226,28 @@ Summary FrameStats::SummarizeResizes() const
     const size_t count =
         m_resizes < ResizeCapacity ? static_cast<size_t>(m_resizes) : ResizeCapacity;
     std::vector<uint32_t> values(m_resize_us, m_resize_us + count);
+    return Ranked(&values);
+}
+
+void FrameStats::RecordCapture(uint32_t microseconds)
+{
+    if (m_captures < CaptureCapacity)
+    {
+        m_capture_us[m_captures] = microseconds;
+    }
+    ++m_captures;
+}
+
+uint64_t FrameStats::Captures() const
+{
+    return m_captures;
+}
+
+Summary FrameStats::SummarizeCaptures() const
+{
+    const size_t count =
+        m_captures < CaptureCapacity ? static_cast<size_t>(m_captures) : CaptureCapacity;
+    std::vector<uint32_t> values(m_capture_us, m_capture_us + count);
     return Ranked(&values);
 }
 

@@ -2806,3 +2806,98 @@ TEST_CASE("client: a Time or Advanced the protocol does not allow ends the conne
         CHECK(rig.events.reason == DisconnectReason::BadMessage);
     }
 }
+
+namespace
+{
+
+class CaptureEvents final : public Listener
+{
+public:
+    std::vector<W::Captured> answers;
+
+    void OnCaptured(const W::Captured& captured) override
+    {
+        answers.push_back(captured);
+    }
+};
+
+} // namespace
+
+TEST_CASE("client: Capture into a buffer on no surface is answered to the listener",
+          "[desktop][client]")
+{
+    Rig rig;
+    CaptureEvents app;
+    rig.connection->SetListener(&app);
+    Connection::CaptureBuffer buffer;
+    REQUIRE(rig.connection->CreateCaptureBuffer(64, 32, &buffer));
+    CHECK(buffer.pixels != nullptr);
+    CHECK(buffer.bytes == 64U * 32 * 4);
+    W::Capture what = {};
+    what.kind = W::CaptureScreen;
+    CHECK(rig.connection->Capture(7, buffer.number, what));
+    rig.Settle();
+    REQUIRE(rig.peer.capture_requests.size() == 1);
+    CHECK(rig.peer.capture_requests[0].serial == 7);
+    CHECK(rig.peer.capture_requests[0].buffer == buffer.number);
+    REQUIRE(app.answers.size() == 1);
+    CHECK(app.answers[0].serial == 7);
+    CHECK(app.answers[0].status == W::CaptureDone);
+
+    what.kind = 0;
+    CHECK_FALSE(rig.connection->Capture(8, buffer.number, what));
+    CHECK(rig.peer.capture_requests.size() == 1);
+    rig.connection->DestroyCaptureBuffer(&buffer);
+    CHECK(buffer.pixels == nullptr);
+    CHECK_FALSE(rig.connection->CreateCaptureBuffer(W::MaxBufferSide + 1, 1, &buffer));
+    rig.Settle();
+    CHECK(rig.peer.violations.empty());
+    CHECK(rig.connection->Connected());
+}
+
+namespace
+{
+
+class InjectEvents final : public Listener
+{
+public:
+    std::vector<W::Injected> answers;
+
+    void OnInjected(const W::Injected& injected) override
+    {
+        answers.push_back(injected);
+    }
+};
+
+} // namespace
+
+TEST_CASE("client: an injection is sent and its answer reaches the listener", "[desktop][client]")
+{
+    Rig rig;
+    InjectEvents app;
+    rig.connection->SetListener(&app);
+    CHECK(rig.connection->Inject(W::InjectKey{1, 30, 1}));
+    CHECK(rig.connection->Inject(W::InjectPointer{2, 10, 20, 1, 0, 0}));
+    CHECK_FALSE(rig.connection->Inject(W::InjectKey{3, 0, 1}));
+    CHECK_FALSE(rig.connection->Inject(W::InjectPointer{4, 0, 0, 256, 0, 0}));
+    rig.Settle();
+    CHECK(rig.peer.key_injections.size() == 1);
+    CHECK(rig.peer.pointer_injections.size() == 1);
+    REQUIRE(app.answers.size() == 2);
+    CHECK(app.answers[0].serial == 1);
+    CHECK(app.answers[1].serial == 2);
+    CHECK(rig.peer.violations.empty());
+    rig.peer.Say(0, W::Injected{5, W::InjectBusy + 1});
+    rig.Settle();
+    CHECK_FALSE(rig.connection->Connected());
+}
+
+TEST_CASE("client: a Captured the protocol does not allow ends the connection",
+          "[desktop][client]")
+{
+    Rig rig;
+    rig.peer.Say(0, W::Captured{1, W::CaptureRate + 1, 0, 0, 0, 0, 0});
+    rig.Settle();
+    CHECK_FALSE(rig.connection->Connected());
+    CHECK(rig.events.reason == DisconnectReason::BadMessage);
+}

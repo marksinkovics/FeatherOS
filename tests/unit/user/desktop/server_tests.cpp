@@ -2105,6 +2105,7 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
         W::Opcode::SetLook,          W::Opcode::AppMenuChoose, W::Opcode::SettingSet,
         W::Opcode::SettingValue,     W::Opcode::AccessAttach,  W::Opcode::AccessQuery,
         W::Opcode::AccessAction,     W::Opcode::AccessHighlight,  W::Opcode::Advance,
+        W::Opcode::Capture,          W::Opcode::InjectKey,     W::Opcode::InjectPointer,
     };
     size_t covered = 0;
     for (uint32_t number = 0; number < 0x10000; ++number)
@@ -2148,9 +2149,9 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
             ExpectNothingLeft(rig);
         }
     }
-    // 16 to 20, 21 to 28, 30 to 32, 37 and 38, 43, 44 and 56 to 66.
-    CHECK(covered == 5 + 8 + 3 + 2 + 2 + 11);
-    CHECK(privileged.size() == 15);
+    // 16 to 20, 21 to 28, 30 to 32, 37 to 39, 43, 44 and 56 to 66.
+    CHECK(covered == 5 + 8 + 3 + 3 + 2 + 11 + 2);
+    CHECK(privileged.size() == 18);
 
     SECTION("a descriptor with a privileged request is a bad descriptor, and is closed once")
     {
@@ -11897,6 +11898,43 @@ struct NoticeRig
 
 } // namespace
 
+TEST_CASE("server T24: only a capture or tester client's notice keeps the Show flag",
+          "[server][notices]")
+{
+    const struct
+    {
+        uint32_t role;
+        bool kept;
+    } senders[] = {{0, false},
+                   {S::RoleSettings, false},
+                   {S::RoleCapture, true},
+                   {S::RoleTester, true}};
+    for (const auto& sender : senders)
+    {
+        CAPTURE(sender.role);
+        NoticeRig f;
+        if (sender.role != 0)
+        {
+            REQUIRE(f.rig.server.GrantRole(GrantFor(Rig::ProcessOf(A), sender.role)));
+        }
+        f.rig.Connect(A);
+        f.rig.Req(A, 0, MakeNotify(1, "saved", W::NoticeShowFolder));
+        REQUIRE(f.rig.server.NoticeFront() != nullptr);
+        CHECK(f.rig.server.NoticeFront()->body.flags ==
+              (sender.kept ? W::NoticeShowFolder : 0U));
+
+        f.rig.Req(A, 0, MakeNotify(1, "again", W::NoticeReplaces | W::NoticeShowFolder));
+        CHECK(f.rig.server.NoticeCount() == 1);
+        CHECK(f.rig.server.NoticeFront()->body.flags ==
+              (W::NoticeReplaces | (sender.kept ? W::NoticeShowFolder : 0U)));
+
+        // The sender has left by the time the user presses its notice.
+        f.rig.server.ClientGone(A);
+        f.rig.Req(Shell, 0, W::ShellAction{W::ActionNotifyActivated, 0, A, 1});
+        CHECK(f.rig.server.ShellClient() == Shell);
+    }
+}
+
 TEST_CASE("server T8: a client's notifications pass its burst of 8 and then 4 a second",
           "[server][notices]")
 {
@@ -12014,7 +12052,7 @@ TEST_CASE("server T8: a notification the wire refuses ends its client and keeps 
     W::Notify truncated = MakeNotify(1, "ab");
     truncated.text[1] = static_cast<char>(0xC3);
     bad.emplace_back("bad UTF-8", truncated);
-    bad.emplace_back("an unknown flag", MakeNotify(1, "a", 2));
+    bad.emplace_back("an unknown flag", MakeNotify(1, "a", 4));
     bad.emplace_back("an unknown glyph", MakeNotify(1, "a", 0, 0xFFFFFFFFU));
     W::Notify dirty = MakeNotify(1, "a");
     dirty.text[10] = 'z';
@@ -12228,19 +12266,20 @@ TEST_CASE("server T9: a key of the window table is ignored, the three it reserve
         }
     }
     CHECK(refused == table);
-    // Super with W, M, the arrows, F5, the digits and Tab, O and Escape: many, not all.
-    CHECK(table > 30);
+    // Super with W, M, the arrows, F5, Tab, O, L and Escape, and no digit.
+    CHECK(table == 15);
 
     SECTION("by name")
     {
-        // Table: Super+W, Super+Tab, Super+Shift+Alt+Esc, Super+3, Super+L, Ctrl+Super+Q.
-        // Reserved: Super+Space, Super+Shift+Space. Neither: Super+Q, Super+H, Super+Alt+Esc.
+        // Table: Super+W, Super+Tab, Super+Shift+Alt+Esc, Super+L, Ctrl+Super+Q.
+        // Reserved: Super+Space, Super+Shift+Space. Neither: Super+3, Super+Shift+3, Super+Q,
+        // Super+H, Super+Alt+Esc.
         const std::vector<std::tuple<uint32_t, uint32_t, bool>> keys = {
             {17, 0, true},
             {15, 0, true},
             {KeyEsc, W::ModShift | W::ModAlt, true},
-            {4, 0, true},
-            {4, W::ModShift, true},
+            {4, 0, false},
+            {4, W::ModShift, false},
             {KeySpace, 0, false},
             {KeySpace, W::ModShift, false},
             {KeyL, 0, true},
@@ -14603,4 +14642,384 @@ TEST_CASE("server T13: the hold ends with the Tester's connection and ui goes on
     CHECK_FALSE(rig.server.TimePacer().Held());
     CHECK_FALSE(rig.server.CurrentAdvance().active);
     CHECK(rig.server.TimePacer().Now(2100) == 9100);
+}
+
+namespace
+{
+
+constexpr uint32_t BadObject = static_cast<uint32_t>(W::ErrorCode::BadObject);
+
+W::Capture ScreenCapture(uint32_t serial, uint32_t buffer)
+{
+    return W::Capture{serial, buffer, W::CaptureScreen, 0, 0, 0, 0, 0, 0};
+}
+
+// A connection of process 4000 + client with `roles` (none: no grant) and one ARGB buffer,
+// number 1. Returns the buffer's descriptor.
+int CaptureClient(Rig& rig, ClientId client, uint32_t roles, bool by_user = true,
+                  bool service = true)
+{
+    if (roles != 0)
+    {
+        S::Grant grant = GrantFor(4000 + client, roles);
+        grant.flags = by_user ? S::GrantByUser : 0;
+        REQUIRE(rig.server.GrantRole(grant));
+    }
+    ConnectAs(rig, client, 4000 + client, "test", service);
+    const int descriptor = rig.CreateBuffer(client, 1, 8, 8, W::FormatPremultipliedArgb);
+    rig.New(client);
+    return descriptor;
+}
+
+// The status of the one Captured the client got since the last look, 0 for none.
+uint32_t CapturedStatus(Rig& rig, ClientId client)
+{
+    const Msgs events = rig.New(client);
+    REQUIRE(Count(events, W::Opcode::Captured) <= 1);
+    for (const W::Message& message : events)
+    {
+        if (message.opcode == W::Opcode::Captured)
+        {
+            return message.body.captured.status;
+        }
+    }
+    return 0;
+}
+
+// Whether the client's capture is the next, which is then answered Done.
+bool RunNext(Rig& rig, ClientId client)
+{
+    ClientId next = 0;
+    W::Capture capture = {};
+    if (!rig.server.NextCapture(&next, &capture) || next != client)
+    {
+        return false;
+    }
+    return rig.server.AnswerCapture(next, {capture.serial, W::CaptureDone, 0, 0, 8, 8, 0});
+}
+
+bool Waiting(const Rig& rig)
+{
+    ClientId client = 0;
+    W::Capture capture = {};
+    return rig.server.NextCapture(&client, &capture);
+}
+
+} // namespace
+
+TEST_CASE("server.capture: only an ARGB buffer is mapped for writing", "[desktop][server]")
+{
+    Rig rig;
+    const int argb = CaptureClient(rig, 1, 0);
+    const int xrgb = rig.CreateBuffer(1, 2, 8, 8, W::FormatXrgb);
+    CHECK(rig.fake.mapping_of.at(argb)->writable);
+    CHECK_FALSE(rig.fake.mapping_of.at(xrgb)->writable);
+}
+
+TEST_CASE("server.capture: who may ask", "[desktop][server]")
+{
+    struct Asker
+    {
+        uint32_t roles;
+        bool by_user;
+        bool service;
+        bool permitted;
+    };
+    const Asker askers[] = {
+        {0, true, true, false},
+        {S::RoleCapture, false, true, false},
+        {S::RoleShell, true, true, false},
+        {S::RoleTester, true, false, false},
+        {S::RoleCapture, true, true, true},
+        {S::RoleCapture, true, false, true},
+        {S::RoleTester, false, true, true},
+    };
+    for (const Asker& asker : askers)
+    {
+        CAPTURE(asker.roles, asker.by_user, asker.service);
+        Rig rig;
+        CaptureClient(rig, 1, asker.roles, asker.by_user, asker.service);
+        rig.Req(1, 0, ScreenCapture(5, 1));
+        if (!asker.permitted)
+        {
+            CHECK_FALSE(Waiting(rig));
+            ExpectDisconnected(rig, 1, W::ErrorCode::NotPermitted);
+            continue;
+        }
+        CHECK(RunNext(rig, 1));
+        CHECK(CapturedStatus(rig, 1) == W::CaptureDone);
+    }
+}
+
+TEST_CASE("server.capture: the answer goes to the asker alone and no buffer is written",
+          "[desktop][server]")
+{
+    Rig rig;
+    std::vector<int> buffers;
+    for (ClientId client = 1; client <= 3; ++client)
+    {
+        buffers.push_back(CaptureClient(rig, client, client == 2 ? S::RoleCapture : 0));
+        auto& storage = rig.fake.mapping_of[buffers.back()]->storage;
+        std::fill(storage.begin(), storage.end(), 0xCAFE0000U + client);
+    }
+    rig.Req(2, 0, ScreenCapture(5, 1));
+    CHECK(rig.New(2).empty());
+    ClientId asker = 0;
+    W::Capture capture = {};
+    REQUIRE(rig.server.NextCapture(&asker, &capture));
+    CHECK(asker == 2);
+    CHECK(capture.serial == 5);
+    CHECK(capture.buffer == 1);
+    CHECK(rig.server.AnswerCapture(asker, {5, W::CaptureClosed, 0, 0, 0, 0, 0}));
+    CHECK_FALSE(rig.server.AnswerCapture(asker, {5, W::CaptureClosed, 0, 0, 0, 0, 0}));
+    const Msgs events = rig.New(2);
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].opcode == W::Opcode::Captured);
+    CHECK(events[0].object == 0);
+    CHECK(events[0].body.captured.serial == 5);
+    CHECK(rig.New(1).empty());
+    CHECK(rig.New(3).empty());
+    for (ClientId client = 1; client <= 3; ++client)
+    {
+        for (uint32_t pixel : rig.fake.mapping_of[buffers[client - 1]]->storage)
+        {
+            REQUIRE(pixel == 0xCAFE0000U + client);
+        }
+    }
+}
+
+TEST_CASE("server.capture: a bad request or buffer ends the client", "[desktop][server]")
+{
+    Rig rig;
+    CaptureClient(rig, 1, S::RoleCapture);
+    W::Capture capture = ScreenCapture(5, 1);
+    uint32_t expected = BadObject;
+    SECTION("unknown kind")
+    {
+        capture.kind = 4;
+        expected = BadMessage;
+    }
+    SECTION("a rectangle where none belongs")
+    {
+        capture.width = 1;
+        expected = BadMessage;
+    }
+    SECTION("a rectangle too wide")
+    {
+        capture.kind = W::CaptureRectangle;
+        capture.width = static_cast<int32_t>(W::MaxBufferSide) + 1;
+        capture.height = 1;
+        expected = BadMessage;
+    }
+    SECTION("unknown buffer")
+    {
+        capture.buffer = 2;
+    }
+    SECTION("a destroyed buffer")
+    {
+        rig.Bare(1, W::Opcode::DestroyBuffer, 1);
+    }
+    SECTION("a buffer without alpha")
+    {
+        rig.CreateBuffer(1, 2, 8, 8);
+        capture.buffer = 2;
+    }
+    SECTION("a buffer pending on a surface")
+    {
+        rig.CreateSurface(1, 3);
+        rig.Attach(1, 3, 1);
+    }
+    SECTION("a buffer shown on a surface")
+    {
+        rig.CreateSurface(1, 3);
+        rig.Attach(1, 3, 1);
+        rig.Commit(1, 3);
+    }
+    rig.New(1);
+    rig.Req(1, 0, capture);
+    CHECK_FALSE(Waiting(rig));
+    CHECK(EndedWith(rig, 1) == expected);
+}
+
+TEST_CASE("server.capture: one waits for each client, and the oldest is next", "[desktop][server]")
+{
+    Rig rig;
+    CaptureClient(rig, 1, S::RoleCapture);
+    CaptureClient(rig, 2, S::RoleCapture);
+    CHECK_FALSE(Waiting(rig));
+    rig.Req(2, 0, ScreenCapture(20, 1));
+    rig.Req(1, 0, ScreenCapture(10, 1));
+    rig.Req(2, 0, ScreenCapture(21, 1));
+    const Msgs events = rig.New(2);
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].body.captured.serial == 21);
+    CHECK(events[0].body.captured.status == W::CaptureBusy);
+
+    // The buffer's later fate is for the run to see.
+    rig.CreateSurface(2, 3);
+    rig.Attach(2, 3, 1);
+    rig.Bare(1, W::Opcode::DestroyBuffer, 1);
+
+    ClientId asker = 0;
+    W::Capture capture = {};
+    REQUIRE(rig.server.NextCapture(&asker, &capture));
+    CHECK(asker == 2);
+    CHECK(capture.serial == 20);
+    CHECK(RunNext(rig, 2));
+    CHECK(RunNext(rig, 1));
+    CHECK_FALSE(Waiting(rig));
+}
+
+TEST_CASE("server.capture: a client that goes takes its capture with it", "[desktop][server]")
+{
+    Rig rig;
+    CaptureClient(rig, 1, S::RoleCapture);
+    CaptureClient(rig, 2, S::RoleCapture);
+    rig.Req(1, 0, ScreenCapture(10, 1));
+    rig.Req(2, 0, ScreenCapture(20, 1));
+    SECTION("it hangs up")
+    {
+        rig.server.ClientGone(1);
+    }
+    SECTION("it is ended")
+    {
+        rig.Req(1, 0, ScreenCapture(11, 9));
+    }
+    CHECK_FALSE(rig.server.AnswerCapture(1, {10, W::CaptureClosed, 0, 0, 0, 0, 0}));
+    CHECK(RunNext(rig, 2));
+    CHECK_FALSE(Waiting(rig));
+}
+
+TEST_CASE("server.capture: four a second for the Capture role, no rate for the Tester",
+          "[desktop][server]")
+{
+    Rig rig;
+    CaptureClient(rig, 1, S::RoleCapture);
+    CaptureClient(rig, 2, S::RoleTester);
+    const auto ask = [&rig](ClientId client, int64_t at)
+    {
+        rig.now = at;
+        rig.Req(client, 0, ScreenCapture(1, 1));
+        const uint32_t refused = CapturedStatus(rig, client);
+        if (refused != 0)
+        {
+            return refused;
+        }
+        REQUIRE(RunNext(rig, client));
+        return CapturedStatus(rig, client);
+    };
+    for (int64_t at : {100, 200, 300, 400})
+    {
+        CHECK(ask(1, at) == W::CaptureDone);
+    }
+    CHECK(ask(1, 500) == W::CaptureRate);
+    CHECK_FALSE(Waiting(rig));
+    CHECK(ask(1, 1099) == W::CaptureRate);
+    CHECK(ask(1, 1100) == W::CaptureDone);
+    CHECK(ask(1, 1100) == W::CaptureRate);
+    CHECK(ask(1, 1200) == W::CaptureDone);
+    for (int count = 0; count < 12; ++count)
+    {
+        CHECK(ask(2, 1200) == W::CaptureDone);
+    }
+}
+
+TEST_CASE("server T24: a capture client's Revoke read before its Notify keeps the Show flag",
+          "[server][notices]")
+{
+    Rig rig;
+    CaptureClient(rig, 1, S::RoleCapture);
+    rig.Req(1, 0, ScreenCapture(5, 1));
+    REQUIRE(rig.server.AnswerCapture(1, {5, W::CaptureClosed, 0, 0, 0, 0, 0}));
+
+    // `screenshot` exits right after Notify, and the control socket is read first.
+    rig.server.RevokeRole(4001);
+    rig.Req(1, 0, MakeNotify(1, "saved", W::NoticeShowFolder));
+    REQUIRE(rig.server.NoticeFront() != nullptr);
+    CHECK(rig.server.NoticeFront()->body.flags == W::NoticeShowFolder);
+}
+
+TEST_CASE("server T14: only the Tester may inject", "[desktop][server][inject]")
+{
+    for (const uint32_t roles :
+         {0U, S::RoleCapture, S::RoleShell, S::RoleAssistive, S::RoleSettings})
+    {
+        for (const bool key : {true, false})
+        {
+            CAPTURE(roles, key);
+            Rig rig;
+            if (roles != 0)
+            {
+                REQUIRE(rig.server.GrantRole(GrantFor(4001, roles)));
+            }
+            ConnectAs(rig, A, 4001);
+            if (key)
+            {
+                rig.Req(A, 0, W::InjectKey{1, 30, 1});
+            }
+            else
+            {
+                rig.Req(A, 0, W::InjectPointer{1, 0, 0, 1, 0, 0});
+            }
+            CHECK_FALSE(rig.server.InjectionPending());
+            ExpectDisconnected(rig, A, W::ErrorCode::NotPermitted);
+        }
+    }
+}
+
+TEST_CASE("server: an injection out of range is a bad message", "[desktop][server][inject]")
+{
+    const W::InjectKey keys[] = {{1, 0, 1}, {1, 0x300, 1}, {1, 30, 2}};
+    const W::InjectPointer pointers[] = {{1, 16385, 0, 0, 0, 0},
+                                         {1, 0, -16385, 0, 0, 0},
+                                         {1, 0, 0, 256, 0, 0},
+                                         {1, 0, 0, 0, 33, 0},
+                                         {1, 0, 0, 0, 0, -33}};
+    const auto refused = [](const auto& body)
+    {
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleTester)));
+        ConnectAs(rig, A, 4001);
+        rig.Req(A, 0, body);
+        CHECK_FALSE(rig.server.InjectionPending());
+        ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
+    };
+    for (const W::InjectKey& key : keys)
+    {
+        refused(key);
+    }
+    for (const W::InjectPointer& pointer : pointers)
+    {
+        refused(pointer);
+    }
+}
+
+TEST_CASE("server T18: the 65th injection and a second connection's are Busy",
+          "[desktop][server][inject]")
+{
+    Rig rig;
+    REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleTester)));
+    ConnectAs(rig, A, 4001);
+    ConnectAs(rig, B, 4001);
+    rig.New(A);
+    rig.New(B);
+    for (uint32_t serial = 1; serial <= W::MaxInjectQueue; ++serial)
+    {
+        rig.Req(A, 0, W::InjectKey{serial, 30, serial % 2});
+    }
+    CHECK(rig.New(A).empty());
+    rig.Req(A, 0, W::InjectPointer{65, 0, 0, 0, 0, 0});
+    rig.Req(B, 0, W::InjectKey{66, 30, 1});
+    const auto busy = [&rig](ClientId client, uint32_t serial)
+    {
+        const auto answers = rig.New(client);
+        REQUIRE(answers.size() == 1);
+        REQUIRE(answers[0].opcode == W::Opcode::Injected);
+        CHECK(answers[0].body.injected.serial == serial);
+        CHECK(answers[0].body.injected.status == W::InjectBusy);
+    };
+    busy(A, 65);
+    busy(B, 66);
+    rig.server.RevokeRole(4001);
+    CHECK_FALSE(rig.server.InjectionPending());
 }

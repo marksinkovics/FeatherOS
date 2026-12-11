@@ -124,8 +124,9 @@ bool PlanLaunch(const AppEntry& entry, size_t documents, size_t running, LaunchP
     {
         made.m_app_id[at] = entry.id[at];
     }
-    // The registry's `role=settings` is the only role an entry can ask for.
-    made.m_roles = (entry.role & RoleSettings) != 0 ? RoleSettings : 0;
+    // The only roles an entry can ask for. The compositor honours Capture only for a launch the
+    // user made (GrantByUser).
+    made.m_roles = entry.role & (RoleSettings | RoleCapture);
     made.m_rights = AppRights(entry);
     made.m_single = (entry.flags & AppSingle) != 0;
     *plan = made;

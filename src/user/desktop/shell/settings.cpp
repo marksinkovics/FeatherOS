@@ -186,6 +186,10 @@ bool ApplyKnown(std::string_view key, std::string_view value, Settings* settings
         ok = Number(value, Wire::MinPointerSpeed, Wire::MaxPointerSpeed, &number);
         settings->pointer_speed = ok ? number : settings->pointer_speed;
     }
+    else if (key == "screenshot.folder")
+    {
+        ok = Screenshot::FolderNamed(value, &settings->screenshot_folder);
+    }
     else
     {
         return false;
@@ -287,9 +291,9 @@ namespace
 {
 
 constexpr const char* KnownKeys[] = {
-    "theme.family",   "theme.mode",       "theme.accent", "motion",    "window.buttons",
-    "wallpaper",      "workspaces.count", "dock.items",   "dock.size", "notify.dnd",
-    "notify.seconds", "mouse.scroll",     "mouse.speed"};
+    "theme.family",   "theme.mode",       "theme.accent", "motion",           "window.buttons",
+    "wallpaper",      "workspaces.count", "dock.items",   "dock.size",        "notify.dnd",
+    "notify.seconds", "mouse.scroll",     "mouse.speed",  "screenshot.folder"};
 
 // The value as the file writes it; false for a key the shell has no field for.
 bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
@@ -350,6 +354,10 @@ bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
     else if (key == "mouse.speed")
     {
         *value = std::to_string(settings.pointer_speed);
+    }
+    else if (key == "screenshot.folder")
+    {
+        *value = Screenshot::FolderName(settings.screenshot_folder);
     }
     else
     {
@@ -491,6 +499,12 @@ Wire::SetLook LookOf(const Settings& settings)
     look.pointer_size = SettingsPointerSize;
     look.pointer_speed = settings.pointer_speed;
     return look;
+}
+
+std::string ScreenshotShowFolder(std::string_view home, const Settings& settings,
+                                 std::optional<Screenshot::Folder> launched)
+{
+    return Screenshot::FolderPath(home, launched.value_or(settings.screenshot_folder));
 }
 
 SettingsFile::SettingsFile(UI::DocumentFiles& files, std::string path)

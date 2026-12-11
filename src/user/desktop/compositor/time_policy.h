@@ -16,6 +16,10 @@ bool TimeEnabled();
 // Whether a connection that holds `roles` may send Wait or Advance. False for every other opcode.
 bool TimeRequestPermitted(Wire::Opcode opcode, uint32_t roles);
 
+// Whether a connection that holds `roles` may send InjectKey or InjectPointer
+// (docs/design/screenshot.md I11). False for every other opcode.
+bool InjectPermitted(Wire::Opcode opcode, uint32_t roles);
+
 } // namespace FeatherOS::Desktop
 
 #endif

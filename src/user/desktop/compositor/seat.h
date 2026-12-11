@@ -43,6 +43,9 @@ struct PressResult
     SurfaceId focus;
 };
 
+// Where a tablet's value, 0 and 32767 at the edges, lies on a side of that many pixels.
+int32_t MapAbsolute(int32_t value, int32_t side);
+
 // What the seat asks of the compositor and tells it. It may not call the seat from a callback.
 // Surfaces are told only what the seat decided for them; a surface the host removed hears nothing
 // more (SurfaceRemoved).

@@ -343,11 +343,11 @@ class CompositorStats(Compositor):
             )
         return points
 
-    def SuperKey(self, key):
-        self.Chord((SUPER_KEY, True))
+    def ControlKey(self, key):
+        self.Chord(("ctrl", True))
         time.sleep(SETTLE_SECONDS)
         self.Tap(key)
-        self.Chord((SUPER_KEY, False))
+        self.Chord(("ctrl", False))
 
     def GoTo(self, pixel):
         """Moves the tablet to the pixel, going elsewhere first so that the
@@ -387,9 +387,9 @@ class CompositorStats(Compositor):
             return points[-1]
         if self.activity == "transition":
             for _ in range(SWITCHES):
-                self.SuperKey("2")
+                self.ControlKey("2")
                 time.sleep(SWITCH_PAUSE_SECONDS)
-                self.SuperKey("1")
+                self.ControlKey("1")
                 time.sleep(SWITCH_PAUSE_SECONDS)
             return press
         points = self.Sweep()

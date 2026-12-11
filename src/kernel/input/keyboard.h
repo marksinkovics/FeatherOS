@@ -29,6 +29,7 @@ constexpr uint16_t NumLock = 69;
 constexpr uint16_t ScrollLock = 70;
 constexpr uint16_t KeypadEnter = 96;
 constexpr uint16_t RightControl = 97;
+constexpr uint16_t PrintScreen = 99;
 constexpr uint16_t RightAlt = 100;
 constexpr uint16_t Home = 102;
 constexpr uint16_t Up = 103;

@@ -43,6 +43,8 @@ const char* NoticeActionText(NoticeAction action)
         return "Open Trash";
     case NoticeAction::OpenFiles:
         return "Open Files";
+    case NoticeAction::ShowScreenshots:
+        return "Show";
     case NoticeAction::None:
         break;
     }
@@ -156,7 +158,8 @@ void NoticeModel::Add(Notice notice, int64_t now_ms, bool* toasted)
     *toasted = true;
 }
 
-bool NoticeModel::Post(uint32_t app, const Wire::Notify& notify, int64_t now_ms)
+bool NoticeModel::Post(uint32_t app, const Wire::Notify& notify, int64_t now_ms,
+                       NoticeAction action, std::string_view target)
 {
     // The sender's text need not end in a NUL.
     const size_t length = strnlen(notify.text, Wire::NoticeTextLength);
@@ -170,6 +173,8 @@ bool NoticeModel::Post(uint32_t app, const Wire::Notify& notify, int64_t now_ms)
     notice.app = app;
     notice.id = notify.id;
     notice.glyph = notify.glyph;
+    notice.action = action;
+    notice.target = std::string(target);
     notice.title = Text::Foreign(text.substr(0, newline), NoticeTitleBytes);
     if (newline != std::string_view::npos)
     {

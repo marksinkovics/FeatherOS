@@ -33,4 +33,16 @@ bool TimeRequestPermitted(Wire::Opcode opcode, uint32_t roles)
 #endif
 }
 
+bool InjectPermitted(Wire::Opcode opcode, uint32_t roles)
+{
+#if FEATHEROS_TEST_BUILD
+    return (opcode == Wire::Opcode::InjectKey || opcode == Wire::Opcode::InjectPointer) &&
+           (roles & Session::RoleTester) != 0;
+#else
+    (void)opcode;
+    (void)roles;
+    return false;
+#endif
+}
+
 } // namespace FeatherOS::Desktop

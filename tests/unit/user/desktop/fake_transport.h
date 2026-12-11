@@ -35,6 +35,7 @@ public:
         std::vector<uint32_t> storage;
         uint64_t bytes = 0;
         bool live = true;
+        bool writable = false;
     };
 
     std::map<int, Object> objects;
@@ -117,7 +118,7 @@ public:
         return static_cast<int64_t>(take);
     }
 
-    MapError Map(int descriptor, uint64_t bytes, uint32_t** pixels) override
+    MapError Map(int descriptor, uint64_t bytes, bool writable, uint32_t** pixels) override
     {
         ++map_calls;
         const auto object = objects.find(descriptor);
@@ -141,6 +142,7 @@ public:
         auto mapping = std::make_unique<Mapping>();
         mapping->storage.assign(std::max<size_t>(bytes / 4, 1), 0xFF102030U + descriptor);
         mapping->bytes = bytes;
+        mapping->writable = writable;
         *pixels = mapping->storage.data();
         mapping_of[descriptor] = mapping.get();
         mappings.push_back(std::move(mapping));

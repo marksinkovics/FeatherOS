@@ -117,6 +117,7 @@ Server::Fault Server::OnAdvance(Client* client, const Wire::Advance& advance)
     m_advance.target = m_ui + advance.milliseconds;
     m_advance.stall_since = m_now;
     m_advance.timed_base = m_timed_requests;
+    m_advance.injections = m_injector.Queued();
     return Fault();
 }
 

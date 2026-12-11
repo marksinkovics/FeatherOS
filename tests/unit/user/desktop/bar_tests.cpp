@@ -411,7 +411,7 @@ TEST_CASE("bar menus of an app without its own list are the shell's", "[bar]")
     CHECK(RowNamed(MenuNamed(bar, "Window"), "Workspace 2").checked);
     CHECK_FALSE(RowNamed(MenuNamed(bar, "Window"), "Workspace 1").checked);
     CHECK(RowNamed(MenuNamed(bar, "Window"), "Workspace 3").argument == 3);
-    CHECK(Bytes(RowNamed(MenuNamed(bar, "Window"), "Workspace 3").keys) == "Super+Shift+3");
+    CHECK(Bytes(RowNamed(MenuNamed(bar, "Window"), "Workspace 3").keys).empty());
     CHECK(RowNamed(MenuNamed(bar, "Window"), "Bottom right").argument == 7);
     CHECK(Labels(MenuNamed(bar, "Help")) ==
           std::vector<std::string>{"Win Help", "Keyboard Shortcuts"});

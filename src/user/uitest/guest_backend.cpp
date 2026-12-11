@@ -47,9 +47,42 @@ int64_t TesterTime::Now()
     return m_clock.Now();
 }
 
-GuestBackend::GuestBackend(Desktop::AccessReader& reader, GuestTime& time)
-    : m_reader(reader), m_time(time)
+GuestBackend::GuestBackend(Desktop::AccessReader& reader, GuestTime& time,
+                           Desktop::TesterCamera* camera, Desktop::TesterInput* input)
+    : m_reader(reader), m_time(time), m_camera(camera), m_input(input)
 {
+}
+
+Desktop::TesterCamera* GuestBackend::Camera() const
+{
+    return m_camera;
+}
+
+Desktop::TesterInput* GuestBackend::Input() const
+{
+    return m_input;
+}
+
+void GuestBackend::Settle()
+{
+    for (size_t step = 0; step < MaxSettleSteps; ++step)
+    {
+        bool worked = false;
+        bool animating = false;
+        std::string why;
+        if (!m_time.Advance(0, &worked, &animating, &why))
+        {
+            if (m_failure.empty())
+            {
+                m_failure = "the compositor's clock: " + why;
+            }
+            return;
+        }
+        if (!worked)
+        {
+            return;
+        }
+    }
 }
 
 bool GuestBackend::Start()
@@ -272,6 +305,16 @@ void GuestBackend::Walk(uint32_t window, AccessRef parent, std::vector<Node>* ou
 
 std::vector<Node> GuestBackend::Tree(const WindowInfo& window)
 {
+    return ReadTree(static_cast<uint32_t>(window.handle), {});
+}
+
+std::vector<Node> GuestBackend::DesktopTree()
+{
+    return ReadTree(0, {W::AccessZeroDesktop, 0});
+}
+
+std::vector<Node> GuestBackend::ReadTree(uint32_t window, AccessRef root)
+{
     // A walk takes steps of time when a program answers Busy, so a toast or a menu can end under
     // it; a node that went is a changed tree to read again, not a failed query.
     std::vector<Node> tree;
@@ -280,7 +323,7 @@ std::vector<Node> GuestBackend::Tree(const WindowInfo& window)
         const std::string kept = m_failure;
         m_vanished = false;
         tree.clear();
-        Walk(static_cast<uint32_t>(window.handle), {}, &tree);
+        Walk(window, root, &tree);
         if (!m_vanished)
         {
             break;

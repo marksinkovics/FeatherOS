@@ -594,7 +594,7 @@ TEST_CASE("harness: a key is named with its modifiers", "[harness]")
     {
         CAPTURE(expected.chord);
         Stroke stroke;
-        REQUIRE(Scene::ParseChord(expected.chord, &stroke));
+        REQUIRE(FeatherOS::UITestCore::ParseChord(expected.chord, &stroke));
         CHECK(stroke.code == expected.code);
         CHECK(stroke.modifiers == expected.modifiers);
     }
@@ -603,8 +603,25 @@ TEST_CASE("harness: a key is named with its modifiers", "[harness]")
     {
         CAPTURE(bad);
         Stroke stroke;
-        CHECK_FALSE(Scene::ParseChord(bad, &stroke));
+        CHECK_FALSE(FeatherOS::UITestCore::ParseChord(bad, &stroke));
     }
+}
+
+TEST_CASE("harness: injected input reaches the program as the seat's own does", "[harness]")
+{
+    Gallery gallery;
+    CHECK(gallery.scene.InjectClick(gallery.scene.Find("elements/Button:Primary")) ==
+          FeatherOS::Desktop::Wire::InjectDone);
+    CHECK(gallery.Logged("activated Primary"));
+    CHECK(gallery.scene.Inject("Tab") == FeatherOS::Desktop::Wire::InjectDone);
+    const Scene::Element window = gallery.scene.Find("elements");
+    const UI::Rectangle before = gallery.scene.ScreenOf(window);
+    CHECK(gallery.scene.InjectDrag(before.x + before.width / 2, before.y - 10,
+                                   before.x + before.width / 2 + 24, before.y + 6) ==
+          FeatherOS::Desktop::Wire::InjectDone);
+    const UI::Rectangle after = gallery.scene.ScreenOf(gallery.scene.Find("elements"));
+    CHECK(after.x == before.x + 24);
+    CHECK(after.y == before.y + 16);
 }
 
 TEST_CASE("harness: a key by name works like its code", "[harness]")

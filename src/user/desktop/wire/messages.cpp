@@ -48,6 +48,9 @@ constexpr Layout Layouts[] = {
     {Opcode::ClipboardGet, Request, None, sizeof(ClipboardGet), 0, NoString},
     {Opcode::Wait, Request, None, sizeof(Wait), 0, NoString},
     {Opcode::Advance, Request, None, sizeof(Advance), 0, NoString},
+    {Opcode::Capture, Request, None, sizeof(Capture), 0, NoString},
+    {Opcode::InjectKey, Request, None, sizeof(InjectKey), 0, NoString},
+    {Opcode::InjectPointer, Request, None, sizeof(InjectPointer), 0, NoString},
     {Opcode::SettingSet, Request, None, sizeof(SettingSet), offsetof(SettingSet, text),
      SettingTextLength},
     {Opcode::SettingValue, Request, None, sizeof(SettingValue), offsetof(SettingValue, text),
@@ -117,6 +120,8 @@ constexpr Layout Layouts[] = {
     {Opcode::ClipboardData, Event, None, sizeof(ClipboardSet), 0, NoString},
     {Opcode::Time, Event, None, sizeof(Time), 0, NoString},
     {Opcode::Advanced, Event, None, sizeof(Advanced), offsetof(Advanced, app_id), AppIdLength},
+    {Opcode::Captured, Event, None, sizeof(Captured), 0, NoString},
+    {Opcode::Injected, Event, None, sizeof(Injected), 0, NoString},
 
     {Opcode::AccessState, Event, None, sizeof(AccessState), 0, NoString},
     {Opcode::AccessKey, Event, None, sizeof(AccessKey), 0, NoString},

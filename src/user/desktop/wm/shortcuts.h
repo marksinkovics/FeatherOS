@@ -30,9 +30,9 @@ enum class Shortcut : uint8_t
     RestoreOrMinimize,
     // F5: the focused window's menu, with the keyboard in it.
     WindowMenu,
-    // 1 to 9: the workspace of WorkspaceOfKey; Shift+1 to 9: the focused window goes there.
+    // Control with 1 to 9, without Super: the workspace of WorkspaceOfKey. A title drag takes its
+    // window along.
     SwitchWorkspace,
-    MoveToWorkspace,
     // Tab and Grave, with Shift going back: the switcher opens, or steps.
     Switcher,
     // O: the overview opens, or closes.
@@ -47,8 +47,9 @@ enum class Shortcut : uint8_t
 };
 
 // `super_held` is the seat's: the Super bit, or Control and Alt together when it counts them. The
-// modifiers that formed it and Caps Lock are removed; the rest must be exactly none or Shift. A key
-// is a Linux key code.
+// modifiers that formed it and Caps Lock are removed; the rest must be exactly none or Shift, or a
+// chord the table names. SwitchWorkspace alone needs no Super: the modifiers less Caps Lock are
+// exactly Control. A key is a Linux key code.
 Shortcut LookupShortcut(uint16_t code, uint32_t modifiers, bool super_held);
 
 // What LookupShortcut compares: the modifiers less Caps Lock and the ones that formed Super (Super
@@ -59,7 +60,7 @@ uint32_t ModifiersBesideSuper(uint32_t modifiers);
 // ones it only reserves (Space, Shift+Space). `beside_super` is as ModifiersBesideSuper gives.
 bool IsTableKey(uint16_t code, uint32_t beside_super);
 
-// The shortcuts that act on the focused window (W, M, the arrows, Shift+digit): taken and ignored
+// The shortcuts that act on the focused window (W, M, the arrows): taken and ignored
 // while a layer of the shell has the keyboard (design 1.4).
 bool ActsOnWindow(Shortcut shortcut);
 

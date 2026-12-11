@@ -5,6 +5,7 @@
 #include "user/desktop/client/shell.h"
 #include "user/desktop/session/registry.h"
 #include "user/desktop/session/session_client.h"
+#include "user/desktop/shell/capture_overlay.h"
 #include "user/desktop/shell/bar_controller.h"
 #include "user/desktop/shell/bar_model.h"
 #include "user/desktop/shell/bar_view.h"
@@ -25,6 +26,7 @@
 #include <stdint.h>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -87,6 +89,8 @@ constexpr uint32_t ShortcutFeather = 5;
 constexpr uint32_t ShortcutForceQuit = 6;
 constexpr uint32_t ShortcutQuill = 7;
 constexpr uint32_t ShortcutSettings = 8;
+constexpr uint32_t ShortcutScreenshot = 9;
+constexpr uint32_t ShortcutSelection = 10;
 constexpr uint32_t ShortcutTestHang = 100;
 constexpr uint32_t ShortcutTestKillCompositor = 101;
 constexpr uint32_t ShortcutTestDie = 102;
@@ -166,6 +170,8 @@ private:
     void NoteRecent(std::string_view id);
     // The note is the Shell role's: for Settings the pane to open.
     void LaunchWithNote(std::string_view id, std::string_view note);
+    // `selection` is the note without its place: `screen`, `rect ...` or `window ...`.
+    void TakeScreenshot(std::string selection);
 
     void Launch(std::string_view id) override;
     void Activate(uint32_t window) override;
@@ -210,6 +216,8 @@ private:
     Session::Registry m_registry;
     DockModel m_dock;
     Settings m_settings;
+    // Where the last screenshot launch saves; none before the first.
+    std::optional<Screenshot::Folder> m_screenshot_folder;
     // What the Settings clients were last told: the next change of the shell's own is the
     // difference.
     Settings m_announced;
@@ -240,6 +248,7 @@ private:
     UI::Size m_dock_buffer{0, 0};
     std::string m_dock_log;
     QuillPanel m_quill;
+    CaptureOverlay m_capture;
     std::vector<Command> m_quill_commands;
     std::vector<std::string> m_recent;
     uint32_t m_quill_window = 0;

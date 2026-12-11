@@ -18,6 +18,8 @@ constexpr int MaxSettlePasses = 16;
 
 // Linux key codes the open menu answers to.
 constexpr uint16_t CodeEscape = 1;
+constexpr uint16_t CodeDigit3 = 4;
+constexpr uint16_t CodeDigit4 = 5;
 constexpr uint16_t CodeTab = 15;
 constexpr uint16_t CodeDelete = 111;
 constexpr uint16_t CodeEnter = 28;
@@ -29,6 +31,7 @@ constexpr uint16_t CodeLeft = 105;
 constexpr uint16_t CodeRight = 106;
 constexpr uint16_t CodeEnd = 107;
 constexpr uint16_t CodeDown = 108;
+constexpr uint16_t CodePrint = 99;
 
 bool SameRectangle(const Wm::Rectangle& a, const Wm::Rectangle& b)
 {
@@ -498,6 +501,22 @@ bool Desk::MoveToWorkspace(SurfaceId window, uint32_t workspace)
     return true;
 }
 
+// The move, the switch and the focus run in one TakeKey, so CheckGrab never sees the window hidden.
+void Desk::CarryToWorkspace(uint32_t workspace)
+{
+    const SurfaceId window = m_grab.window;
+    if (workspace == m_manager.Workspace() || !MoveToWorkspace(window, workspace))
+    {
+        return;
+    }
+    EndShellLayers();
+    SetWorkspace(workspace);
+    m_manager.Focus(window);
+    // A release without motion must not maximize on the new workspace.
+    m_grab.double_click = false;
+    m_click = Click();
+}
+
 void Desk::StartSwitch()
 {
     if (!m_switch_pending)
@@ -516,11 +535,13 @@ void Desk::StartSwitch()
         EndFadeTransition();
         return;
     }
+    // A window carried by a title drag stays under the pointer.
+    const SurfaceId carried = m_grab.active && m_grab.part == Wm::Part::Title ? m_grab.window : 0;
     std::vector<SurfaceId> windows;
     for (const SurfaceId window : m_order)
     {
         const Entry* entry = Find(window);
-        if (entry != nullptr && entry->visible)
+        if (entry != nullptr && entry->visible && window != carried)
         {
             windows.push_back(window);
         }
@@ -566,6 +587,36 @@ void Desk::NodesOf(const Entry& entry, std::vector<NodeId>* nodes) const
     nodes->push_back(entry.shadow);
     nodes->push_back(entry.frame);
     nodes->push_back(entry.content);
+}
+
+bool Desk::CaptureNodes(SurfaceId surface, bool shadow, std::vector<NodeId>* nodes,
+                        Graphics::Rectangle* box, bool* opaque) const
+{
+    const Entry* entry = Find(surface);
+    // A veiled window's nodes are hidden while a transition shows its picture.
+    if (entry == nullptr || !entry->applied || !entry->visible || entry->veils > 0)
+    {
+        return false;
+    }
+    nodes->clear();
+    NodesOf(*entry, nodes);
+    Wm::Rectangle covered = entry->rectangle;
+    *opaque = false;
+    if (shadow)
+    {
+        covered = BoxOf(*entry);
+    }
+    else
+    {
+        // The shadow node also fills the frame's rounded corners.
+        std::erase(*nodes, entry->shadow);
+        const FrameLook& look = entry->decoration->Look();
+        Graphics::Region clear = FrameShape(look);
+        clear.Subtract(FrameOpaque(look));
+        *opaque = clear.Empty() && !entry->argb;
+    }
+    *box = {covered.x, covered.y, covered.width, covered.height};
+    return true;
 }
 
 bool Desk::FadeWindows(const std::vector<SurfaceId>& windows, const Wm::Timeline& timeline)
@@ -2887,6 +2938,15 @@ bool Desk::TakeKey(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t tim
     {
         return TakeRegistered(shortcut_id, shortcut_flags, kind, time_ms);
     }
+    // Print stands for Super+Shift+3 and Shift+Print for Super+Shift+4.
+    // Not ModifiersBesideSuper: without Super it drops Control and Alt.
+    if (const uint32_t held = modifiers & ~Wm::KeyModCapsLock;
+        code == CodePrint && (held == 0 || held == Wm::KeyModShift) &&
+        m_server->MatchShortcut(held == 0 ? CodeDigit3 : CodeDigit4, Wm::KeyModShift, &shortcut_id,
+                                &shortcut_flags))
+    {
+        return TakeRegistered(shortcut_id, shortcut_flags, kind, time_ms);
+    }
     // A dialog takes and ignores the whole table; its other keys go to it, as the keyboard owner.
     if (const SurfaceId modal = m_server->ModalLayer();
         modal != 0 && (m_server->LayerFlagsOf(modal) & Wire::LayerDismissable) == 0)
@@ -2921,9 +2981,18 @@ bool Desk::TakeKey(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t tim
         return true;
     }
     m_server->EndTooltips();
-    // Repeats and releases are taken and do nothing; so is every key of the table during a grab.
-    if (kind != KeyKind::Press || m_grab.active)
+    // Repeats and releases are taken and do nothing; so is every key of the table during a grab,
+    // but a workspace key in a title drag.
+    if (kind != KeyKind::Press)
     {
+        return true;
+    }
+    if (m_grab.active)
+    {
+        if (shortcut == Wm::Shortcut::SwitchWorkspace && m_grab.part == Wm::Part::Title)
+        {
+            CarryToWorkspace(Wm::WorkspaceOfKey(code));
+        }
         return true;
     }
     // Tab, Grave, O, F5 and the digits open or change a view: what a press on the shell's popovers
@@ -2944,7 +3013,7 @@ bool Desk::TakeKey(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t tim
     }
     // The open overview takes the table's keys but the digits, O, Tab and Grave.
     if (m_overview.IsOpen() && shortcut != Wm::Shortcut::SwitchWorkspace &&
-        shortcut != Wm::Shortcut::MoveToWorkspace && shortcut != Wm::Shortcut::Switcher)
+        shortcut != Wm::Shortcut::Switcher)
     {
         return true;
     }
@@ -2961,11 +3030,6 @@ bool Desk::TakeKey(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t tim
     const SurfaceId focused = m_manager.Focused();
     if (focused == 0)
     {
-        return true;
-    }
-    if (shortcut == Wm::Shortcut::MoveToWorkspace)
-    {
-        MoveToWorkspace(focused, Wm::WorkspaceOfKey(code));
         return true;
     }
     Wm::WindowInfo info;

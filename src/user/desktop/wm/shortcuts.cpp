@@ -40,7 +40,6 @@ bool ActsOnWindow(Shortcut shortcut)
     case Shortcut::SnapRight:
     case Shortcut::SnapUp:
     case Shortcut::RestoreOrMinimize:
-    case Shortcut::MoveToWorkspace:
         return true;
     default:
         return false;
@@ -69,6 +68,10 @@ bool IsTableKey(uint16_t code, uint32_t beside_super)
 
 Shortcut LookupShortcut(uint16_t code, uint32_t modifiers, bool super_held)
 {
+    if (WorkspaceOfKey(code) != 0 && (modifiers & ~KeyModCapsLock) == KeyModControl)
+    {
+        return Shortcut::SwitchWorkspace;
+    }
     if (!super_held)
     {
         return Shortcut::None;
@@ -87,10 +90,6 @@ Shortcut LookupShortcut(uint16_t code, uint32_t modifiers, bool super_held)
     if (!plain && !shifted)
     {
         return Shortcut::None;
-    }
-    if (WorkspaceOfKey(code) != 0)
-    {
-        return plain ? Shortcut::SwitchWorkspace : Shortcut::MoveToWorkspace;
     }
     switch (code)
     {

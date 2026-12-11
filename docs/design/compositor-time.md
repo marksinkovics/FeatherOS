@@ -248,7 +248,7 @@ Unchanged: tests with `FakePeer` (`hub_tests.cpp`, `window_host_tests.cpp`, `cli
   - Tiny wakes (`now+1`): each step costs a round trip; `MaxAdvanceSteps` 4096 ends the advance with `AdvanceSteps` naming it.
   - Far or bogus wakes: ignored past `target`.
   - It cannot move time, see other clients' wakes, or delay pings, which are real.
-- **What it learns:** `Time` reveals compositor milliseconds, which `Frame.time` already does. Nothing reads pixels, keys or protected values, so design rule 2.3 needs no amendment.
+- **What it learns:** `Time` reveals compositor milliseconds, which `Frame.time` already does. Nothing reads pixels, keys or protected values, so design rule 2.3 needs no amendment. Capture and injection amend 2.3 (screenshot.md 11).
 - **Under the session lock:** an advance is allowed. Time reveals nothing, and the lock's own clocks stay as they are.
 
 ## 8. Invariants and tests

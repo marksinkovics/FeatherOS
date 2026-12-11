@@ -10,6 +10,7 @@ SCRIPT_PATH = "/tmp/a"
 # quoted (src/user/uitest/commands.h, SplitWords).
 SCRIPT = (
     "wait Button Primary --timeout 3600000",
+    "screenshot --window elements /tmp/e.png",
     "dump --window elements",
     "do Button Primary Press",
     "do Button Primary Focus",
@@ -18,8 +19,32 @@ SCRIPT = (
     "dump",
     "advance 4600",
     "dump",
+    # A copy and a paste in one field double its text.
+    "do TextField 'Search files' SetText feather",
+    "click TextField 'Search files'",
+    "key Ctrl+A Ctrl+C End Ctrl+V",
+    "text 'elements/TextField:Search files'",
+    "dump --desktop --bounds",
+    # The title bar of the first window, which the compositor maps with its
+    # content at 25,45.
+    "drag 400 32 440 62",
+    "advance 1000",
+    "dump --desktop --bounds",
+    "click --double 440 62",
+    "advance 1000",
+    "dump --desktop --bounds",
+    "key Super+M",
+    "advance 1000",
+    "dump --desktop --bounds",
 )
-TOAST_STEP = 8
+TOAST_STEP = 9
+# The dumps of the compositor's tree: at the start, after the title bar's
+# drag, after its double click and after Super+M.
+DESKTOP_STEPS = (15, 18, 21, 24)
+DRAGGED = (40, 30)
+FRAME = re.compile(
+    rb'Window "UI Elements" \{([^}]*)\} (-?\d+),(-?\d+) (\d+)x(\d+)'
+)
 # The compositor runs the reader with its roles by process, and a second
 # `uitest` without any, which it must refuse.
 COMPOSITOR = (
@@ -39,6 +64,9 @@ REVOKED = re.compile(
 WINDOW = b'== elements "UI Elements"'
 PRIMARY = b'Button "Primary"'
 TOAST = b'Toast "Copy finished"'
+# The host's picture of the same window has this checksum
+# (tests/unit/scene/guest_tests.cpp).
+SHOT = b"uitest: screenshot 762x542 checksum 0xd09af91e"
 # The toast lasts 4.5 s, and the step advances compositor time by 4.6 s: it
 # must take less real time than the toast lasts.
 TOAST_REAL_SECONDS = 4.0
@@ -63,11 +91,15 @@ def Segment(output, number):
 class Access(Case):
     """The compositor starts `elements --still --log`, `uitest --script` with
     the Assistive and Tester roles (`--start-role tester`, test builds only)
-    and a plain `uitest dump`. The script dumps the gallery's window, presses
+    and a plain `uitest dump`. The script takes a screenshot of the gallery's
+    window, whose checksum is the host harness', dumps the window, presses
     the Primary button through the access tree (the gallery logs it), focuses
     it and waits for the state, opens the gallery's toast and advances the
-    compositor's time by 4600 ms, which ends the toast with no real wait. The
-    plain `uitest` must be refused as not permitted."""
+    compositor's time by 4600 ms, which ends the toast with no real wait.
+    Then, with injected input, it copies and pastes in a text field, drags
+    the window by its title bar, maximizes it with a double click and
+    minimizes it with Super+M. The plain `uitest` must be refused as not
+    permitted."""
 
     serial_input = True
     timeout = ACCESS_TIMEOUT_SECONDS
@@ -81,10 +113,12 @@ class Access(Case):
     @property
     def passed(self):
         return (
-            "uitest dumped elements, pressed and focused its Primary button, "
+            "uitest took the host's picture of elements, dumped it, pressed "
+            "and focused its Primary button, "
             "and saw the toast end after 4600 ms of advanced time in "
-            f"{self.toast_seconds:.1f} s of real time; a uitest without the "
-            "roles was refused"
+            f"{self.toast_seconds:.1f} s of real time; injected keys and "
+            "clicks pasted, moved, maximized and minimized; a uitest without "
+            "the roles was refused"
         )
 
     def Script(self, session):
@@ -135,19 +169,30 @@ class Access(Case):
             parts[number] = Segment(output, number)
         wanted = (
             (1, 0, PRIMARY, "wait for the Primary button"),
-            (2, 0, WINDOW, "dump of the elements window"),
-            (3, 0, ACTIVATED, "press on Primary"),
-            (4, 0, b"elements: focus Button Primary", "focus on Primary"),
+            (2, 0, SHOT, "screenshot of the elements window"),
+            (3, 0, WINDOW, "dump of the elements window"),
+            (4, 0, ACTIVATED, "press on Primary"),
+            (5, 0, b"elements: focus Button Primary", "focus on Primary"),
             (
-                5,
+                6,
                 0,
                 PRIMARY + b" {Enabled,Visible,Focusable,Focused}",
                 "wait for Focused",
             ),
-            (6, 0, b"elements: toast shown", "press on Show notification"),
-            (7, 0, TOAST, "dump with the toast"),
-            (8, 0, b"", "advance of 4600 ms"),
-            (9, 0, PRIMARY, "dump after the toast"),
+            (7, 0, b"elements: toast shown", "press on Show notification"),
+            (8, 0, TOAST, "dump with the toast"),
+            (9, 0, b"", "advance of 4600 ms"),
+            (10, 0, PRIMARY, "dump after the toast"),
+            (11, 0, b"", "text set in the field"),
+            (12, 0, b"", "click on the field"),
+            (13, 0, b"", "copy and paste by keys"),
+            (14, 0, b"featherfeather", "text after the paste"),
+            (16, 0, b"", "drag of the title bar"),
+            (19, 0, b"", "double click on the title bar"),
+            (22, 0, b"", "Super+M"),
+        ) + tuple(
+            (number, 0, b'Window "UI Elements"', "dump of the desktop")
+            for number in DESKTOP_STEPS
         )
         for number, code, text, what in wanted:
             body, exit_code = parts[number]
@@ -159,7 +204,10 @@ class Access(Case):
                     f"{exit_code} and printed {body[-300:]!r}, expected exit "
                     f"{code} and {text!r}"
                 )
-        if TOAST in parts[9][0]:
+        windows = self.CheckWindows(parts)
+        if windows is not None:
+            return windows
+        if TOAST in parts[10][0]:
             return "the toast was in the tree after 4600 ms of advanced time"
         if REVOKED.search(output) is None:
             return "the tester's roles were not gone when it exited"
@@ -175,4 +223,25 @@ class Access(Case):
                 f"advancing 4600 ms took {self.toast_seconds} s of real time, "
                 f"more than {limit} s"
             )
+        return None
+
+    def CheckWindows(self, parts):
+        frames = []
+        for number in DESKTOP_STEPS:
+            found = FRAME.search(parts[number][0])
+            if found is None:
+                return f"no frame of the window (script line {number})"
+            states = found.group(1)
+            frames.append((states, *map(int, found.groups()[1:])))
+        start, dragged, doubled, minimized = frames
+        moved = (dragged[1] - start[1], dragged[2] - start[2])
+        if moved != DRAGGED:
+            return (
+                f"the title bar's drag moved the window by {moved}, not "
+                f"{DRAGGED} (from {start[1:]})"
+            )
+        if doubled[3] <= dragged[3]:
+            return f"the double click did not maximize: {doubled[1:]}"
+        if b"Visible" not in doubled[0] or b"Visible" in minimized[0]:
+            return f"Super+M did not minimize: {minimized[0]!r}"
         return None

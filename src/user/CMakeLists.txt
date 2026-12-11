@@ -15,7 +15,7 @@ set(FEATHEROS_PROGRAMS
     uicard:uicard hwreport:hwreport lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
     compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements
     chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest settest:settest sudo:sudo su:su
-    trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest
+    trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot
 )
 # Programs that define _start themselves instead of linking the C library's, which calls main.
 # The kernel's own tests run test_program and read the raw arguments block; hardening runs
@@ -135,10 +135,12 @@ add_library(featheros_user_support STATIC
     desktop/compositor/effects.cpp
     desktop/compositor/frame_menu.cpp
     desktop/compositor/frame_stats.cpp
+    desktop/compositor/injector.cpp
     desktop/compositor/log_budget.cpp
     desktop/compositor/output.cpp
     desktop/compositor/pacer.cpp
     desktop/compositor/time_policy.cpp
+    desktop/compositor/capture_policy.cpp
     desktop/compositor/start_role.cpp
     desktop/compositor/overview_view.cpp
     desktop/compositor/round.cpp
@@ -147,6 +149,8 @@ add_library(featheros_user_support STATIC
     desktop/compositor/server.cpp
     desktop/compositor/server_access.cpp
     desktop/compositor/server_time.cpp
+    desktop/compositor/server_inject.cpp
+    desktop/compositor/server_capture.cpp
     desktop/compositor/shell_link.cpp
     desktop/compositor/stage.cpp
     desktop/compositor/switcher_view.cpp
@@ -186,6 +190,7 @@ add_library(featheros_user_support STATIC
     desktop/shell/bar_menus.cpp
     desktop/shell/bar_model.cpp
     desktop/shell/bar_tracking.cpp
+    desktop/shell/capture_overlay.cpp
     desktop/shell/dialogs.cpp
     desktop/shell/bar_view.cpp
     desktop/shell/commands.cpp
@@ -209,6 +214,8 @@ add_library(featheros_user_support STATIC
     desktop/wire/access_messages.cpp
     desktop/wire/clipboard_messages.cpp
     desktop/wire/time_messages.cpp
+    desktop/wire/capture_messages.cpp
+    desktop/wire/inject_messages.cpp
     desktop/wire/decoder.cpp
     desktop/wire/descriptor_slot.cpp
     desktop/wire/encoder.cpp
@@ -230,6 +237,7 @@ add_library(featheros_user_support STATIC
     hardware_report.cpp
     graphics/canvas.cpp
     graphics/corner_mask.cpp
+    graphics/deflate.cpp
     graphics/dirty_region.cpp
     graphics/display.cpp
     graphics/font.cpp
@@ -239,6 +247,7 @@ add_library(featheros_user_support STATIC
     graphics/outline_cache.cpp
     graphics/outline_renderer.cpp
     graphics/outlines.cpp
+    graphics/png.cpp
     graphics/region.cpp
     graphics/surface.cpp
     graphics/tile_sheet.cpp
@@ -321,6 +330,10 @@ add_library(featheros_user_support STATIC
     ui/window.cpp
     ui/window_access.cpp
     ui/window_host.cpp
+    screenshot/note.cpp
+    screenshot/run.cpp
+    screenshot/saver.cpp
+    uitest/chord.cpp
     uitest/commands.cpp
     uitest/finder.cpp
     uitest/guest_backend.cpp
@@ -355,11 +368,13 @@ if (CMAKE_BUILD_TYPE STREQUAL "Debug")
         boot_picture/painter.cpp
         graphics/canvas.cpp
         graphics/corner_mask.cpp
+        graphics/deflate.cpp
         graphics/dirty_region.cpp
         graphics/mask.cpp
         graphics/nine_slice.cpp
         graphics/outline_cache.cpp
         graphics/outline_renderer.cpp
+        graphics/png.cpp
         graphics/region.cpp
         graphics/surface.cpp)
     set_source_files_properties(${FEATHEROS_DESKTOP_PAINTING_SOURCES}

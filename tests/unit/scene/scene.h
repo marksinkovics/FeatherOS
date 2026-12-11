@@ -17,7 +17,9 @@
 #include "user/ui/clock.h"
 #include "user/ui/geometry.h"
 #include "user/ui/semantic.h"
+#include "user/ui/tokens.h"
 #include "user/uitest/backend.h"
+#include "user/uitest/chord.h"
 
 #include <stdint.h>
 
@@ -76,11 +78,7 @@ public:
         UI::Point Centre() const;
     };
 
-    struct Stroke
-    {
-        uint16_t code;
-        uint32_t modifiers = 0;
-    };
+    using Stroke = UITestCore::Chord;
 
     // A client with the Assistive role, over the raw wire: the client library is the apps', so a
     // reader writes its requests itself and reads the compositor's events whole. Pings are
@@ -118,7 +116,15 @@ public:
         std::deque<Desktop::Wire::Message> m_inbox;
     };
 
-    Scene(int32_t width, int32_t height);
+    struct Shot
+    {
+        Desktop::Wire::Captured answer = {};
+        // Empty (invalid) unless Done.
+        Graphics::Surface picture{0, 0};
+    };
+
+    Scene(int32_t width, int32_t height, int32_t scale = 1000,
+          UI::ThemeId theme = UI::ThemeId::Dusk);
     ~Scene() override;
 
     // A connected program, owned by the scene; the caller opens its windows.
@@ -165,6 +171,19 @@ public:
     void SetReduceMotion(bool reduce);
     // The session's phase as the channel tells it: Locked closes the screen, Active opens it.
     void SetScreenClosed(bool closed);
+    // Whether the compositor mapped a client's pixels for writing.
+    bool MappedWritable(const uint32_t* pixels) const;
+    // As after a console switch: nothing is presented.
+    void SetOutputHidden(bool hidden);
+    // A Capture of the Tester's, into a buffer of the output's size; `serial` and `buffer` of
+    // `what` are replaced.
+    Shot Capture(const Desktop::Wire::Capture& what);
+    // Round::Timeout as the loop would ask it now.
+    int32_t Timeout() const;
+    // Called with true as a capture starts and false as it ends.
+    void SetCaptureProbe(std::function<void(bool)> probe);
+    // Stage::Compose of the whole scene into a fresh surface, without the pointer.
+    Graphics::Surface ComposeAfresh();
     bool ReduceMotion() const;
 
     // Through the seat, as /dev/mouse's tablet reports it.
@@ -187,13 +206,17 @@ public:
 
     // A press and a release, as /dev/fb0 reports them, with the Linux key code.
     void Key(uint16_t code, uint32_t modifiers = 0);
-    // The same by name: "Tab", "Ctrl+Shift+A", "Super+M". Keys are Tab, Enter, Escape, Space,
-    // Backspace, Delete, Home, End, Up, Down, Left, Right, A to Z, 0 to 9 and F1 to F12;
-    // modifiers are Ctrl, Shift, Alt and Super, with FB_MOD_*'s bits. Anything else fails the test.
+    // The same by name, as UITestCore::ParseChord reads it; anything it refuses fails the test.
     void Key(const std::string& chord);
     // Several presses and releases that arrive in one read.
     void Keys(const std::vector<Stroke>& strokes);
-    static bool ParseChord(const std::string& chord, Stroke* stroke);
+
+    // As `uitest key|click|drag`: the same messages over the Tester's connection, then a settle.
+    // Returns InjectDone, or the first other status.
+    uint32_t Inject(const std::string& chord);
+    uint32_t InjectClick(int32_t x, int32_t y, bool right = false, bool twice = false);
+    uint32_t InjectClick(const Element& element, bool right = false, bool twice = false);
+    uint32_t InjectDrag(int32_t from_x, int32_t from_y, int32_t to_x, int32_t to_y);
 
     // Paths are `APP/Role:Name/Role:Name...`. APP is a program's app id or a window's title, and
     // names every window and layer that matches. Each later segment is a node of UI::RoleName
@@ -246,6 +269,7 @@ private:
 
     class Host;
     class Driver;
+    template <typename Body> uint32_t InjectAll(const std::vector<Body>& events);
 
     struct Program
     {
@@ -265,6 +289,8 @@ private:
     Graphics::Surface* Target() override;
     bool Present(const Graphics::Region& changed) override;
     bool MayPresent() override;
+    void CaptureStarts() override;
+    void CaptureEnded() override;
     bool ApplyNextInput() override;
     void ReadClient(Desktop::ClientId client, int64_t now) override;
 
@@ -279,6 +305,10 @@ private:
 
     int32_t m_width;
     int32_t m_height;
+    int32_t m_scale;
+    UI::ThemeId m_theme;
+    bool m_hidden = false;
+    std::function<void(bool)> m_capture_probe;
     Graphics::Surface m_screen;
     Bridge m_bridge;
     Desktop::Stage m_stage;

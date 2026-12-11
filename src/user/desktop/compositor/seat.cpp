@@ -26,6 +26,14 @@ int32_t ClampToSide(int64_t value, int32_t side)
     return static_cast<int32_t>(value < 0 ? 0 : (value > side - 1 ? side - 1 : value));
 }
 
+int32_t ClampNotches(int64_t value)
+{
+    return static_cast<int32_t>(value < INT32_MIN ? INT32_MIN
+                                                  : (value > INT32_MAX ? INT32_MAX : value));
+}
+
+} // namespace
+
 // 0 and 32767 are the edges.
 int32_t MapAbsolute(int32_t value, int32_t side)
 {
@@ -36,14 +44,6 @@ int32_t MapAbsolute(int32_t value, int32_t side)
     const int64_t clamped = value < 0 ? 0 : (value > AbsoluteRange ? AbsoluteRange : value);
     return static_cast<int32_t>((clamped * (side - 1) + 16383) / AbsoluteRange);
 }
-
-int32_t ClampNotches(int64_t value)
-{
-    return static_cast<int32_t>(value < INT32_MIN ? INT32_MIN
-                                                  : (value > INT32_MAX ? INT32_MAX : value));
-}
-
-} // namespace
 
 Seat::Seat(SeatHost* host, bool ctrl_alt_super) : m_host(host), m_ctrl_alt_super(ctrl_alt_super) {}
 

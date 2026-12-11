@@ -34,6 +34,8 @@ void Listener::OnNotifyActivated(uint32_t) {}
 void Listener::OnSettingChanged(const Wire::SettingValue&) {}
 void Listener::OnAccessState(uint32_t) {}
 void Listener::OnAdvanced(const Wire::Advanced&) {}
+void Listener::OnCaptured(const Wire::Captured&) {}
+void Listener::OnInjected(const Wire::Injected&) {}
 bool Listener::OnAccessQuery(uint32_t, const Wire::AccessQuery&)
 {
     return false;
@@ -243,6 +245,68 @@ bool Connection::Advance(uint32_t serial, uint32_t milliseconds)
         return false;
     }
     return SendNow(0, Wire::Advance{serial, milliseconds});
+}
+
+bool Connection::Inject(const Wire::InjectKey& key)
+{
+    return Wire::ValidInjectKey(key) && SendNow(0, key);
+}
+
+bool Connection::Inject(const Wire::InjectPointer& pointer)
+{
+    return Wire::ValidInjectPointer(pointer) && SendNow(0, pointer);
+}
+
+bool Connection::CreateCaptureBuffer(uint32_t width, uint32_t height, CaptureBuffer* buffer)
+{
+    *buffer = {};
+    uint64_t bytes = 0;
+    if (!Wire::BufferBytes(width, height, &bytes) || !ReserveBuffer(bytes, false))
+    {
+        return false;
+    }
+    int descriptor = -1;
+    uint32_t* pixels = nullptr;
+    if (!m_peer->CreateMemory(bytes, &descriptor, &pixels) || pixels == nullptr)
+    {
+        ReturnBuffer(bytes);
+        return false;
+    }
+    const uint32_t number = NextBuffer();
+    if (!SendBuffer(number, Wire::CreateBuffer{width, height, Wire::FormatPremultipliedArgb},
+                    descriptor))
+    {
+        m_peer->Unmap(pixels, bytes);
+        ReturnBuffer(bytes);
+        return false;
+    }
+    *buffer = {number, pixels, bytes};
+    Kick();
+    return true;
+}
+
+void Connection::DestroyCaptureBuffer(CaptureBuffer* buffer)
+{
+    if (buffer->pixels == nullptr)
+    {
+        return;
+    }
+    if (Alive())
+    {
+        SendBare(Wire::Opcode::DestroyBuffer, buffer->number);
+        Kick();
+    }
+    m_peer->Unmap(buffer->pixels, buffer->bytes);
+    ReturnBuffer(buffer->bytes);
+    *buffer = {};
+}
+
+bool Connection::Capture(uint32_t serial, uint32_t buffer, const Wire::Capture& what)
+{
+    Wire::Capture request = what;
+    request.serial = serial;
+    request.buffer = buffer;
+    return Wire::ValidCapture(request) && SendNow(0, request);
 }
 
 const ServerLimits& Connection::Limits() const
@@ -798,6 +862,26 @@ bool Connection::Handle(const Wire::Message& message)
     }
     switch (message.opcode)
     {
+    case Opcode::Captured:
+        if (!Wire::ValidCaptured(body.captured))
+        {
+            return false;
+        }
+        if (m_listener != nullptr)
+        {
+            m_listener->OnCaptured(body.captured);
+        }
+        return true;
+    case Opcode::Injected:
+        if (!Wire::ValidInjected(body.injected))
+        {
+            return false;
+        }
+        if (m_listener != nullptr)
+        {
+            m_listener->OnInjected(body.injected);
+        }
+        return true;
     case Opcode::Advanced:
         if (!Wire::ValidAdvanced(body.advanced))
         {

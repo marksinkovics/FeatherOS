@@ -1673,6 +1673,7 @@ struct SessionRig : Rig
         folder.files["beta.app"] = "name=Beta\ncommand=/system/beta\nflags=single\n";
         folder.files["screen.app"] = "name=Screen\ncommand=/system/screen\nflags=full-screen\n";
         folder.files["gamma.app"] = "name=Gamma\ncommand=/system/gamma\n";
+        folder.files["shot.app"] = "name=Shot\ncommand=/system/shot\nrole=capture\n";
         registry.Load(folder);
         Boot();
     }
@@ -1684,6 +1685,19 @@ struct SessionRig : Rig
         request.documents = documents;
         std::strncpy(request.app_id, id, SessionAppIdLength - 1);
         return request;
+    }
+
+    uint32_t GrantRoles(const char* id) const
+    {
+        uint32_t roles = 0xFFFF;
+        for (const ControlMessage& message : host.Sent())
+        {
+            if (message.op == ControlOp::Grant && std::string(message.body.grant.app_id) == id)
+            {
+                roles = message.body.grant.roles;
+            }
+        }
+        return roles;
     }
 
     // What the compositor was told about the newest grant of an app.
@@ -1728,6 +1742,18 @@ TEST_CASE("session.launch: only the shell's launches are the user's", "[supervis
         CHECK(other.GrantFlags("alpha") == 0);
     }
     CHECK(rig.host.gates_without_grant == 0);
+}
+
+TEST_CASE("session.launch: capture is granted as the user's only for the shell's launch",
+          "[supervisor][session]")
+{
+    for (const uint32_t asker : {RoleShell, uint32_t{0}, RoleAssistive, RoleSettings, RoleCapture})
+    {
+        SessionRig rig;
+        REQUIRE(rig.backend.Launch(rig.Request("shot"), asker, 10).status == 0);
+        CHECK(rig.GrantRoles("shot") == RoleCapture);
+        CHECK(rig.GrantFlags("shot") == (asker == RoleShell ? GrantByUser : 0));
+    }
 }
 
 TEST_CASE("session.launch: unknown, full-screen, documents and a failed start",

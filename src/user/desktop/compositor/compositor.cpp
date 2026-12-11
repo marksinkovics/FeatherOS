@@ -134,8 +134,10 @@ constexpr char Help[] =
     "resize, transition, switcher and overview (an open panel outranks a grab, a grab a running\n"
     "transition), 'stats resize answers A n N median M p95 P max X' (microseconds from the\n"
     "policy's wish for a size to the frame that shows the client's answer) and 'stats budget\n"
-    "ended B' (the transitions the budget ended in the stretch). A slipped frame is done more than "
-    "20 ms\n"
+    "ended B' (the transitions the budget ended in the stretch); after a stretch with captures, "
+    "'stats\n"
+    "capture n N median M p95 P max X' (microseconds to draw and answer one). A slipped frame is "
+    "done more than 20 ms\n"
     "after it was due. skipped counts the 20 ms ticks between the due times of two frames in a\n"
     "row beyond the first, idle time included. Nothing is printed and no scene, idle or resources\n"
     "line comes while the stretch runs; only the first 4096 frames of a stretch are timed.";
@@ -537,6 +539,8 @@ private:
     void Composing() override;
     void Composed() override;
     void FrameShown(const FeatherOS::Graphics::Region& changed) override;
+    void CaptureStarts() override;
+    void CaptureEnded() override;
     void BudgetEnded(uint64_t ends, int64_t now) override;
     void Held(const std::vector<std::string>& names) override;
     void PresentFailed() override;
@@ -633,6 +637,7 @@ private:
     // The frame being measured.
     int64_t m_start_us = 0;
     int64_t m_painted_us = 0;
+    int64_t m_capture_us = 0;
     int64_t m_due_ms = FeatherOS::Desktop::NoDeadline;
 };
 
@@ -1390,6 +1395,13 @@ void Compositor::PrintStats() const
     printf("compositor: stats resize answers %llu n %zu median %u p95 %u max %u\n",
            static_cast<unsigned long long>(m_stats->Resizes()), resizes.count, resizes.median,
            resizes.p95, resizes.max);
+    // Only when one ran: the line has the form of a frame metric's.
+    if (m_stats->Captures() != 0)
+    {
+        const FeatherOS::Desktop::Summary captures = m_stats->SummarizeCaptures();
+        printf("compositor: stats capture n %zu median %u p95 %u max %u\n", captures.count,
+               captures.median, captures.p95, captures.max);
+    }
     printf("compositor: stats budget ended %llu\n",
            static_cast<unsigned long long>(m_desk.BudgetEnds() - m_budget_base));
     fflush(stdout);
@@ -1454,6 +1466,19 @@ void Compositor::FrameShown(const FeatherOS::Graphics::Region& changed)
         m_stats->RecordResize(Clamp32(presented_us - m_desk.ResizeAnswerAt(index) * 1000));
     }
     m_desk.ClearResizeAnswers();
+}
+
+void Compositor::CaptureStarts()
+{
+    m_capture_us = m_measuring ? NowMicroseconds() : 0;
+}
+
+void Compositor::CaptureEnded()
+{
+    if (m_measuring && m_capture_us != 0)
+    {
+        m_stats->RecordCapture(Clamp32(NowMicroseconds() - m_capture_us));
+    }
 }
 
 void Compositor::BudgetEnded(uint64_t ends, int64_t now)

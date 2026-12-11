@@ -2,6 +2,7 @@
 #define FEATHEROS_USER_UITEST_COMMANDS_H
 
 #include "user/ui/semantic.h"
+#include "user/uitest/chord.h"
 
 #include <stdint.h>
 
@@ -19,12 +20,25 @@ enum class Verb : uint8_t
     Focus,
     Text,
     Advance,
+    Screenshot,
+    Key,
+    Click,
+    Drag,
+};
+
+// Where a click or a drag goes: an element's path, or a place on the screen when it is empty.
+struct Target
+{
+    std::string path;
+    int32_t x = 0;
+    int32_t y = 0;
 };
 
 struct Command
 {
     Verb verb = Verb::Dump;
-    // `--window`: the program or window the target is in; empty for any.
+    // `--window`: the program or window the target is in; empty for any, and for a screenshot of
+    // the screen.
     std::string app;
     // The element, as UITestCore's paths write it; empty for dump, and for focus without one.
     std::string path;
@@ -34,6 +48,15 @@ struct Command
     int32_t value = 0;
     std::string text;
     bool bounds = false;
+    std::string file;
+    bool shadow = false;
+    // `dump --desktop`: the compositor's own tree.
+    bool desktop = false;
+    std::vector<Chord> chords;
+    // One for a click, FROM and TO for a drag.
+    std::vector<Target> targets;
+    bool right = false;
+    bool twice = false;
     // In compositor milliseconds; -1 for the verb's own (wait 5000, the rest one look); advance's
     // is the time to move.
     int64_t timeout_ms = -1;

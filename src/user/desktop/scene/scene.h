@@ -160,6 +160,10 @@ public:
     // pixels than the output, a null list, more than MaximumSnapshotNodes names, or a call made
     // from a painter.
     bool Snapshot(const NodeId* nodes, size_t count, int32_t x, int32_t y, Graphics::Surface* argb);
+    // The same into an XRGB surface. A blend into ARGB rounds twice, so only this one gives
+    // Paint's pixels.
+    bool SnapshotXrgb(const NodeId* nodes, size_t count, int32_t x, int32_t y,
+                      Graphics::Surface* xrgb);
 
     // Draws the node's source, cut to its window, scaled so that the whole window fills `to`, into
     // `out` and inside `clip` (both in `out`'s pixels): a destination pixel is the mean of the
@@ -231,6 +235,8 @@ private:
     static uint32_t CornerCoverageAt(const Node& node, int32_t x, int32_t y);
     void DrawCorner(Graphics::Canvas& canvas, const Node& node, const Graphics::Rectangle& part,
                     bool right, int32_t dx, int32_t dy);
+    bool DrawSnapshot(const NodeId* nodes, size_t count, int32_t x, int32_t y,
+                      Graphics::PixelFormat format, Graphics::Surface* target);
     // Scene coordinates are drawn at (x + dx, y + dy) in the target.
     void DrawNodes(Graphics::Surface* target, int32_t dx, int32_t dy,
                    const std::vector<Graphics::Region>& parts);

@@ -12,6 +12,8 @@
 - `compositor/pacer`, `time_policy`, `server_time` — compositor time for test builds (virtual `now`, the quiescence rule, the Tester's `Advance`); `Round::Pace`. `wire/time_messages` — `Wait`, `Advance`, `Time`, `Advanced`.
 - `compositor/server_access`, `access_relay` — the compositor's answers to the access protocol; relay of queries to the owning program. `compositor/start_role` — `--start-role tester PROG`.
 - `compositor/server`, `transport` — protocol server; sockets and memory objects.
+- `compositor/server_capture`, `capture_policy` — screen capture: checks, who may; drawn by `Round::RunCapture`, window nodes from `Desk::CaptureNodes`. `wire/capture_messages` — `Capture`, `Captured`.
+- `compositor/injector`, `server_inject` — test builds: the Tester's keys and pointer reports into `Seat`; `InjectPermitted` is in `time_policy`. `wire/inject_messages` — `InjectKey`, `InjectPointer`, `Injected`.
 - `compositor/desk` — window policy's seat: drives `wm`, decorations, effects, log.
 - `compositor/seat` — pointer and keyboard routing.
 - `compositor/clipboard`, `settings_relay` — the session's one text clipboard; setting asks between Settings and the shell. `wire/clipboard_messages` — chunk check and assembly, both ends.
@@ -22,8 +24,16 @@
 - `compositor/scene_file`, `frame_stats`, `log_budget` — `--log`/`guirender --scene` text, `--stats`, log rate limit.
 - `wm/` — pure policy: `geometry`, `manager`, `resize`, `menu`, `shortcuts`, `animation`, `switcher`, `overview`.
 - `session/` (M43 parts; `desktop`'s side, program `src/user/desktop_main.cpp`) — `session_state` (phase machine), `session_config` (`/etc/session`: the scale), `supervisor` (carries it out), `accounts` (the one person), `greeter_wire`, `greeter_link` (channel and password check), `console_keeper` (`tty1` deaf, switch hold), `session_server` (`feather-session`).
-- `shell/` — the desktop shell's models and views (program `src/user/shell_main.cpp`); `disk_watch` reads `/proc/fsstat` for the almost-full notice.
+- `shell/` — the desktop shell's models and views (program `src/user/shell_main.cpp`); `disk_watch` reads `/proc/fsstat` for the almost-full notice; `capture_overlay` is the screenshot selection layer (`CaptureSelection`, `CaptureOverlay`).
 - `greeter/` — login and lock screens: `model`, `view`, `app`, `shake`; program `src/user/greeter_main.cpp`. The password's `verifier` and `backoff` are in `src/user/auth/`; the test service is `src/user/sessiontest.cpp`.
+
+## `src/user/graphics/` (PNG, M49)
+
+- `png`, `deflate` — PNG writer and its fixed-Huffman zlib stream; `ByteSink`.
+
+## `src/user/screenshot/` (M49; program `src/user/screenshot.cpp`)
+
+- `note` — the launch note and the folder choice; `run` — capture, encode, one notice; `saver` — file name, part file, reservation and rename.
 
 ## `src/user/ui/` (toolkit, namespace of M41)
 
@@ -49,7 +59,7 @@
 
 ## UI tests
 
-- `src/user/uitest/` — backend-neutral finder (`path`, `finder`, `backend`) shared by the host `Scene` and the guest; `guest_backend`, `commands`, `run`. Program `src/user/uitest.cpp`.
+- `src/user/uitest/` — backend-neutral finder (`path`, `finder`, `backend`) shared by the host `Scene` and the guest; `guest_backend`, `commands`, `run`; `chord` (the injected messages of a chord, click and drag, shared with the host). Program `src/user/uitest.cpp`.
 
 ## M45 programs
 

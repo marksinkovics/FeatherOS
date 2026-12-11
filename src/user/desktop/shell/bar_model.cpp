@@ -92,8 +92,7 @@ std::vector<BarRow> WindowRows(const Wire::ShellWindow& window, uint32_t workspa
     for (uint32_t number = 1; number <= workspace_count; ++number)
     {
         const std::string digit = std::to_string(number);
-        BarRow row = Row("Workspace " + digit, "window.move_to_workspace", true,
-                         "Super+Shift+" + digit, number);
+        BarRow row = Row("Workspace " + digit, "window.move_to_workspace", true, {}, number);
         row.check = true;
         row.checked = window.workspace == number;
         rows.push_back(std::move(row));

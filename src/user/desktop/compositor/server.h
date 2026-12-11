@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_USER_DESKTOP_COMPOSITOR_SERVER_H
 #define FEATHEROS_USER_DESKTOP_COMPOSITOR_SERVER_H
 
+#include "user/desktop/compositor/injector.h"
 #include "user/desktop/compositor/access_relay.h"
 #include "user/desktop/compositor/clipboard.h"
 #include "user/desktop/compositor/effects.h"
@@ -85,9 +86,10 @@ public:
     // Writes what the client's socket takes now and returns how many bytes that was, or a negative
     // number when the socket failed. Never blocks.
     virtual int64_t Send(ClientId client, const uint8_t* bytes, size_t length) = 0;
-    // Maps the object read-only for bytes bytes from offset 0. bytes is width * height * 4, checked
-    // in 64 bits against the limits of 1.5 before this call.
-    virtual MapError Map(int descriptor, uint64_t bytes, uint32_t** pixels) = 0;
+    // Maps bytes bytes of the object from offset 0, read-only unless `writable`, which only a
+    // buffer a Capture may name asks for. bytes is width * height * 4, checked in 64 bits against
+    // the limits of 1.5 before this call.
+    virtual MapError Map(int descriptor, uint64_t bytes, bool writable, uint32_t** pixels) = 0;
     virtual void Unmap(uint32_t* pixels, uint64_t bytes) = 0;
     virtual void CloseDescriptor(int descriptor) = 0;
     // Closes the connection. The transport may report it again with ClientGone; the server ignores
@@ -361,6 +363,8 @@ public:
         int64_t stall_since = 0;
         // TimedRequests() when the advance began, for the Worked flag.
         uint64_t timed_base = 0;
+        // Injector::Queued() when the advance began: what it waits for.
+        uint64_t injections = 0;
     };
     const ActiveAdvance& CurrentAdvance() const
     {
@@ -377,6 +381,21 @@ public:
     // Sends Advanced to the Tester, ends the advance. `app_id` may be null. Does nothing when no
     // advance is active.
     void AnswerAdvance(uint32_t status, uint32_t flags, const char* app_id);
+    // The oldest capture waiting, by arrival; false for none. It waits until AnswerCapture, which
+    // is false for a client that is gone or has none. Whoever draws it checks the buffer again.
+    // Injected input (docs/design/screenshot.md 7.2), in test builds only: whether a message
+    // waits, and the oldest one given to the seat and answered.
+    bool InjectionPending() const;
+    void ApplyInjection(Seat* seat);
+    // Whether an injection queued before the current Advance still waits. Later ones do not hold
+    // it, or a queue kept full would never let it end.
+    bool AdvanceAwaitsInjection() const;
+    bool NextCapture(ClientId* client, Wire::Capture* capture) const;
+    bool AnswerCapture(ClientId client, const Wire::Captured& answer);
+    // The memory a capture may write: the client's buffer `number` if it is live, premultiplied
+    // ARGB and on no surface now. `room` is in pixels.
+    bool CaptureTarget(ClientId client, uint32_t number, uint32_t** pixels, uint64_t* room);
+    Graphics::Rectangle OutputBounds() const;
 
     void SetObserver(WindowObserver* observer);
 
@@ -839,6 +858,17 @@ private:
         int64_t wake = -1;
         int64_t heard = -1;
         bool excluded = false;
+
+        // Capture (docs/design/screenshot.md 3.2): at most one waiting, and the real times of
+        // the last ones taken, -1 for none.
+        bool capture_pending = false;
+        Wire::Capture capture = {};
+        uint64_t capture_arrival = 0;
+        int64_t capture_times[Wire::CapturesPerSecond] = {-1, -1, -1, -1};
+        uint32_t capture_slot = 0;
+        // A permitted Capture was taken. `screenshot` exits right after its Notify, so its Revoke
+        // can be read before that Notify.
+        bool captured = false;
     };
 
     struct Fault
@@ -902,6 +932,13 @@ private:
     Fault OnPong(Client* client, uint32_t serial);
     Fault OnWait(Client* client, const Wire::Wait& wait);
     Fault OnAdvance(Client* client, const Wire::Advance& advance);
+    Fault OnCapture(Client* client, const Wire::Capture& request);
+    Fault OnInjectKey(Client* client, const Wire::InjectKey& request);
+    Fault OnInjectPointer(Client* client, const Wire::InjectPointer& request);
+    template <typename Body> void QueueInjection(Client* client, const Body& request);
+    void SendInjected(Client* client, uint32_t serial, uint32_t status);
+    void EndInjection();
+    void SendCaptured(Client* client, const Wire::Captured& body);
     void SendTime(Client* client);
     void SendAdvanced(Client* client, const Wire::Advanced& body);
     bool InQuietSet(const Client* client) const;
@@ -1064,11 +1101,17 @@ private:
     std::vector<SurfaceId> m_thumbnailed;
     int64_t m_now = 0;
     Pacer m_pacer;
+    // One keyboard and tablet. `m_injecting` is the connection whose messages wait or whose keys
+    // are down; its end leaves a release owed, which ApplySeatActions pays.
+    Injector m_injector;
+    ClientId m_injecting = 0;
+    bool m_injection_release = false;
     int64_t m_ui = 0;
     ActiveAdvance m_advance;
     ClientId m_hold_owner = 0;
     uint64_t m_timed_requests = 0;
     uint64_t m_busy_requests = 0;
+    uint64_t m_capture_arrivals = 0;
     bool m_shutdown = false;
     bool m_ending = false;
     Wm::Reserved m_grace;

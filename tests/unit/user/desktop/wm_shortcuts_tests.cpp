@@ -150,23 +150,30 @@ TEST_CASE("the arrows with Super snap, maximize, restore or minimize, and only p
     }
 }
 
-TEST_CASE("the digits 1 to 9 with Super switch, with Shift move, and only they", "[wm][shortcuts]")
+TEST_CASE("the digits 1 to 9 with Control alone switch, and only they (T23)", "[wm][shortcuts]")
 {
     for (uint16_t code = 2; code <= 10; ++code)
     {
         CHECK(Wm::WorkspaceOfKey(code) == code - 1U);
-        CHECK(Wm::LookupShortcut(code, Super, true) == Shortcut::SwitchWorkspace);
-        CHECK(Wm::LookupShortcut(code, Super | Caps, true) == Shortcut::SwitchWorkspace);
-        CHECK(Wm::LookupShortcut(code, Super | Shift, true) == Shortcut::MoveToWorkspace);
-        CHECK(Wm::LookupShortcut(code, Control | Alt, true) == Shortcut::SwitchWorkspace);
-        CHECK(Wm::LookupShortcut(code, Control | Alt | Shift, true) == Shortcut::MoveToWorkspace);
-        // Another modifier, or no Super, is the client's.
+        // Also with --ctrl-alt-super, where Super is not held without Alt.
+        CHECK(Wm::LookupShortcut(code, Control, false) == Shortcut::SwitchWorkspace);
+        CHECK(Wm::LookupShortcut(code, Control | Caps, false) == Shortcut::SwitchWorkspace);
+        CHECK(Wm::LookupShortcut(code, Super, true) == Shortcut::None);
+        CHECK(Wm::LookupShortcut(code, Super | Shift, true) == Shortcut::None);
+        CHECK(Wm::LookupShortcut(code, Control | Alt, true) == Shortcut::None);
+        CHECK(Wm::LookupShortcut(code, Control | Alt | Shift, true) == Shortcut::None);
+        // Another modifier, or none, is the client's.
         CHECK(Wm::LookupShortcut(code, Super | Control, true) == Shortcut::None);
         CHECK(Wm::LookupShortcut(code, Super | Alt | Shift, true) == Shortcut::None);
         CHECK(Wm::LookupShortcut(code, Control | Alt | Super, true) == Shortcut::None);
+        CHECK(Wm::LookupShortcut(code, Control | Alt, false) == Shortcut::None);
+        CHECK(Wm::LookupShortcut(code, Control | Shift, false) == Shortcut::None);
         CHECK(Wm::LookupShortcut(code, 0, false) == Shortcut::None);
         CHECK(Wm::LookupShortcut(code, Shift, false) == Shortcut::None);
         CHECK(Wm::LookupShortcut(code, Super, false) == Shortcut::None);
+        CHECK_FALSE(Wm::IsTableKey(code, 0));
+        CHECK_FALSE(Wm::IsTableKey(code, Shift));
+        CHECK_FALSE(Wm::IsTableKey(code, Control));
     }
     // Escape, 0 and the keys after the row are not digits 1 to 9.
     for (const uint16_t code : {uint16_t{0}, uint16_t{1}, uint16_t{11}, uint16_t{12}, uint16_t{13}})
@@ -230,7 +237,7 @@ TEST_CASE("the shortcuts that act on a window are the ones a layer's keyboard ta
 {
     for (const Shortcut shortcut : {Shortcut::Minimize, Shortcut::Close, Shortcut::SnapLeft,
                                     Shortcut::SnapRight, Shortcut::SnapUp,
-                                    Shortcut::RestoreOrMinimize, Shortcut::MoveToWorkspace})
+                                    Shortcut::RestoreOrMinimize})
     {
         CHECK(Wm::ActsOnWindow(shortcut));
     }
@@ -273,9 +280,6 @@ TEST_CASE("a key of the table may not be registered, one it only reserves may", 
     CHECK(Wm::IsTableKey(KeyO, 0));
     CHECK(Wm::IsTableKey(KeyF5, 0));
     CHECK(Wm::IsTableKey(KeyUp, 0));
-    CHECK(Wm::IsTableKey(2, 0));
-    CHECK(Wm::IsTableKey(2, Shift));
-    CHECK(Wm::IsTableKey(10, Shift));
     CHECK(Wm::IsTableKey(KeyEsc, Shift | Alt));
     // The two that are reserved, Lock (the compositor's own key), and what the shell names beside them.
     CHECK_FALSE(Wm::IsTableKey(KeySpace, 0));

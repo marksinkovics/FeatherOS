@@ -1,5 +1,6 @@
 #include "user/desktop/compositor/server.h"
 
+#include "user/desktop/compositor/capture_policy.h"
 #include "user/desktop/compositor/curtain.h"
 #include "user/desktop/compositor/time_policy.h"
 #include "user/desktop/session/lock.h"
@@ -76,6 +77,8 @@ uint32_t RoleNeeded(Opcode opcode)
     case Opcode::AccessAction:
     case Opcode::AccessHighlight:
         return Session::RoleAssistive;
+    case Opcode::Capture:
+        return Session::RoleCapture | Session::RoleTester;
     default:
         return 0;
     }
@@ -492,6 +495,11 @@ uint32_t Server::RolesOfProcess(uint64_t process) const
 void Server::RevokeRole(uint64_t process)
 {
     m_roles.Revoke(process);
+    if (const Client* injecting = FindClient(m_injecting);
+        injecting != nullptr && static_cast<uint64_t>(injecting->process) == process)
+    {
+        EndInjection();
+    }
     m_grant_times.erase(std::remove_if(m_grant_times.begin(), m_grant_times.end(),
                                        [process](const GrantTime& entry)
                                        { return entry.process == process; }),
@@ -568,6 +576,10 @@ void Server::Teardown(Client* client)
 {
     client->tearing = true;
     ReleaseHold(client);
+    if (client->id == m_injecting)
+    {
+        EndInjection();
+    }
     m_settings.DropClient(client->id);
     if (client->id == m_reader)
     {
@@ -1388,6 +1400,11 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
     {
         return Failure(ErrorCode::NotPermitted, "not permitted");
     }
+    if ((message.opcode == Opcode::InjectKey || message.opcode == Opcode::InjectPointer) &&
+        !InjectPermitted(message.opcode, HeldRoles(client)))
+    {
+        return Failure(ErrorCode::NotPermitted, "not permitted");
+    }
     if (client->timed)
     {
         m_busy_requests += TimedQuiet(client) ? 0 : 1;
@@ -1409,6 +1426,11 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
             return Failure(ErrorCode::NotPermitted, "needs a role");
         }
     }
+    if (message.opcode == Opcode::Capture &&
+        !CapturePermitted(HeldRoles(client), m_roles.ByUser(client->process)))
+    {
+        return Failure(ErrorCode::NotPermitted, "not permitted");
+    }
     const Wire::Body& body = message.body;
     switch (message.opcode)
     {
@@ -1427,6 +1449,10 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
         return OnWait(client, body.wait);
     case Opcode::Advance:
         return OnAdvance(client, body.advance);
+    case Opcode::InjectKey:
+        return OnInjectKey(client, body.inject_key);
+    case Opcode::InjectPointer:
+        return OnInjectPointer(client, body.inject_pointer);
 #endif
     case Opcode::ShellAttach:
         return OnShellAttach(client, body.shell_attach);
@@ -1487,6 +1513,8 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
         return OnAccessRange(client, message.object, body.access_range);
     case Opcode::AccessDone:
         return OnAccessDone(client, message.object, body.access_done);
+    case Opcode::Capture:
+        return OnCapture(client, body.capture);
     default:
         break;
     }
@@ -1691,11 +1719,13 @@ Server::Fault Server::OnCreateBuffer(Client* client, uint32_t number,
         return Failure(ErrorCode::LimitExceeded, "buffer limit");
     }
     uint32_t* pixels = nullptr;
-    Transport::MapError mapped = m_transport->Map(descriptor.Get(), bytes, &pixels);
+    // A capture writes into the client's ARGB buffer; nothing else is ever written.
+    const bool writable = request.format == Wire::FormatPremultipliedArgb;
+    Transport::MapError mapped = m_transport->Map(descriptor.Get(), bytes, writable, &pixels);
     if (mapped == Transport::MapError::NoMemory && m_observer != nullptr)
     {
         m_observer->MemoryTight();
-        mapped = m_transport->Map(descriptor.Get(), bytes, &pixels);
+        mapped = m_transport->Map(descriptor.Get(), bytes, writable, &pixels);
     }
     if (mapped == Transport::MapError::NoMemory)
     {
@@ -3350,13 +3380,18 @@ Server::Fault Server::OnNotify(Client* client, const Wire::Notify& notify)
         return Fault();
     }
     client->notice_tokens -= Whole;
+    Wire::Notify kept = notify;
+    if (!client->captured && !ShowFolderPermitted(HeldRoles(client)))
+    {
+        kept.flags &= ~Wire::NoticeShowFolder;
+    }
     if ((notify.flags & Wire::NoticeReplaces) != 0)
     {
         for (Notice& waiting : m_notices)
         {
             if (waiting.app == client->id && waiting.body.id == notify.id)
             {
-                waiting.body = notify;
+                waiting.body = kept;
                 return Fault();
             }
         }
@@ -3366,7 +3401,7 @@ Server::Fault Server::OnNotify(Client* client, const Wire::Notify& notify)
         m_notices.pop_front();
         ++m_notices_dropped;
     }
-    m_notices.push_back({client->id, notify});
+    m_notices.push_back({client->id, kept});
     return Fault();
 }
 
@@ -4017,6 +4052,11 @@ void Server::PushAction(SeatAction::Kind kind, SurfaceId surface)
 
 void Server::ApplySeatActions(Seat* seat)
 {
+    if (m_injection_release)
+    {
+        m_injection_release = false;
+        m_injector.Release(*seat, static_cast<uint32_t>(m_ui));
+    }
     while (!m_actions.empty())
     {
         const SeatAction action = m_actions.front();
@@ -4032,7 +4072,7 @@ void Server::ApplySeatActions(Seat* seat)
 
 bool Server::SeatActionsPending() const
 {
-    return !m_actions.empty();
+    return !m_actions.empty() || m_injection_release;
 }
 
 void Server::SetObserver(WindowObserver* observer)

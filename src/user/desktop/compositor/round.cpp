@@ -42,6 +42,8 @@ void RoundHost::FrameShown(const Graphics::Region&) {}
 void RoundHost::BudgetEnded(uint64_t, int64_t) {}
 void RoundHost::Held(const std::vector<std::string>&) {}
 void RoundHost::PresentFailed() {}
+void RoundHost::CaptureStarts() {}
+void RoundHost::CaptureEnded() {}
 
 Round::Round(RoundHost* host, Stage* stage, Server* server, Desk* desk, ShellLink* shell_link,
              Seat* seat, int32_t scale)
@@ -76,6 +78,12 @@ void Round::ApplyInput()
     {
         Settle();
     }
+    // Injected reports go between the devices' whole ones, and few enough not to stall a frame.
+    for (uint32_t count = 0; count < Injector::PerWake && m_server->InjectionPending(); ++count)
+    {
+        m_server->ApplyInjection(m_seat);
+        Settle();
+    }
 }
 
 void Round::ReadClient(ClientId client, int64_t now)
@@ -99,6 +107,7 @@ void Round::Finish(const std::vector<ClientId>& ready, int64_t woke)
     {
         Frame(ui);
     }
+    RunCapture();
     m_server->Flush();
     Settle();
     // What that Settle asked of a client (a focus or zone state, a resend after an answer) goes
@@ -163,6 +172,17 @@ int32_t Round::Timeout(int64_t now_us) const
     {
         timeout = 0;
     }
+    // One capture runs per wake, so another one waiting is owed a wake of its own.
+    ClientId capturer = 0;
+    Wire::Capture capture = {};
+    if (m_server->NextCapture(&capturer, &capture))
+    {
+        timeout = 0;
+    }
+    if (m_server->InjectionPending())
+    {
+        timeout = 0;
+    }
     if (held)
     {
         const Server::ActiveAdvance& advance = m_server->CurrentAdvance();
@@ -192,7 +212,9 @@ int32_t Round::Timeout(int64_t now_us) const
 
 bool Round::CanPace() const
 {
-    return m_server->CurrentAdvance().active && m_server->AllQuiet() && !m_server->OutputPending();
+    // An Advance sent after an injection does not end before the injection is applied.
+    return m_server->CurrentAdvance().active && !m_server->AdvanceAwaitsInjection() &&
+           m_server->AllQuiet() && !m_server->OutputPending();
 }
 
 bool Round::FrameDue(int64_t ui) const
@@ -249,6 +271,10 @@ void Round::Pace(int64_t real)
         return flags;
     };
     int64_t ui = m_server->UiNow();
+    if (m_server->AdvanceAwaitsInjection())
+    {
+        return;
+    }
     // a
     if (!m_server->AllQuiet())
     {
@@ -465,6 +491,104 @@ void Round::Frame(int64_t ui)
         return;
     }
     m_clock.Damaged(now);
+}
+
+void Round::RunCapture()
+{
+    ClientId client = 0;
+    Wire::Capture capture = {};
+    if (!m_server->NextCapture(&client, &capture))
+    {
+        return;
+    }
+    m_host->CaptureStarts();
+    m_server->AnswerCapture(client, DrawCapture(client, capture));
+    m_host->CaptureEnded();
+}
+
+Wire::Captured Round::DrawCapture(ClientId client, const Wire::Capture& capture)
+{
+    Wire::Captured answer = {};
+    answer.serial = capture.serial;
+    const auto refused = [&answer](uint32_t status)
+    {
+        answer.status = status;
+        return answer;
+    };
+    // Checked now, when the pixels are read, not when they were asked for.
+    if (m_server->Closed() || !m_host->MayPresent())
+    {
+        return refused(Wire::CaptureClosed);
+    }
+    uint32_t* pixels = nullptr;
+    uint64_t room = 0;
+    if (!m_server->CaptureTarget(client, capture.buffer, &pixels, &room))
+    {
+        return refused(Wire::CaptureGone);
+    }
+    Scene& scene = m_stage->GetScene();
+    Graphics::Region cut(m_server->OutputBounds());
+    std::vector<NodeId> nodes;
+    bool opaque = true;
+    if (capture.kind == Wire::CaptureWindow)
+    {
+        Graphics::Rectangle box = {};
+        if (!m_desk->CaptureNodes(capture.window, (capture.flags & Wire::CaptureNoShadow) == 0,
+                                  &nodes, &box, &opaque))
+        {
+            return refused(Wire::CaptureNoWindow);
+        }
+        cut.Intersect(box);
+    }
+    else
+    {
+        if (capture.kind == Wire::CaptureRectangle)
+        {
+            cut.Intersect(Graphics::Rectangle{capture.x, capture.y, capture.width, capture.height});
+        }
+        nodes = scene.VisibleNodes();
+    }
+    if (cut.Empty())
+    {
+        return refused(Wire::CaptureEmpty);
+    }
+    const Graphics::Rectangle area = cut.Bounds();
+    const auto width = static_cast<uint32_t>(area.width);
+    const auto height = static_cast<uint32_t>(area.height);
+    // No buffer has a side above MaxBufferSide, whatever its pixel count.
+    if (width > Wire::MaxBufferSide || height > Wire::MaxBufferSide ||
+        uint64_t{width} * height > room)
+    {
+        answer.width = width;
+        answer.height = height;
+        return refused(Wire::CaptureTooSmall);
+    }
+    // A window lies over transparency; the screen is opaque and has to be Paint's pixels.
+    const bool window = capture.kind == Wire::CaptureWindow;
+    Graphics::Surface view = Graphics::Surface::View(
+        pixels, area.width, area.height,
+        window ? Graphics::PixelFormat::PremultipliedArgb : Graphics::PixelFormat::Xrgb);
+    const bool drawn = window
+                           ? scene.Snapshot(nodes.data(), nodes.size(), area.x, area.y, &view)
+                           : scene.SnapshotXrgb(nodes.data(), nodes.size(), area.x, area.y, &view);
+    if (!drawn)
+    {
+        return refused(Wire::CaptureGone);
+    }
+    if (!window)
+    {
+        for (size_t at = 0; at < size_t{width} * height; ++at)
+        {
+            pixels[at] |= 0xFF000000U;
+        }
+    }
+    answer.status = Wire::CaptureDone;
+    answer.x = area.x;
+    answer.y = area.y;
+    answer.width = width;
+    answer.height = height;
+    answer.flags = opaque ? Wire::CapturedOpaque : 0;
+    return answer;
 }
 
 } // namespace FeatherOS::Desktop

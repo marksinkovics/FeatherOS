@@ -81,6 +81,12 @@ public:
     Reply Await(Wire::Opcode opcode, uint32_t serial, Wire::Message* out);
 
     bool Alive() const;
+    // For what only the library does (capture buffers), after Open; it must not read the peer.
+    Connection* Library();
+    // The output's size; zero until the compositor has told it.
+    void OutputSize(uint32_t* width, uint32_t* height) const;
+    // Looks at the socket, as Await does, until the output's size is known.
+    bool AwaitOutput();
     // The code of an Error event, 0 when none came.
     uint32_t ErrorCode() const;
     // The event queue holds nothing a reply waits for beyond MaxInbox messages.
@@ -95,6 +101,8 @@ private:
     std::unique_ptr<Connection> m_connection;
     Wire::Decoder m_events;
     std::deque<Wire::Message> m_inbox;
+    uint32_t m_output_width = 0;
+    uint32_t m_output_height = 0;
     std::function<void()> m_wait;
     size_t m_polls = DefaultPolls;
     bool m_closed = false;
@@ -209,6 +217,46 @@ private:
     uint32_t m_serial = 0;
     int64_t m_now = 0;
     AccessResult m_failure = AccessResult::Ok;
+};
+
+// The Tester's side of the injections (docs/design/screenshot.md 7): one message, one answer.
+class TesterInput
+{
+public:
+    explicit TesterInput(WireLink& link);
+
+    // The serial is replaced. Ok with `status` filled when the compositor answered; Refused when it
+    // ended the connection as not permitted.
+    AccessResult Send(Wire::InjectKey key, uint32_t* status);
+    AccessResult Send(Wire::InjectPointer pointer, uint32_t* status);
+
+private:
+    AccessResult Exchange(bool sent, uint32_t* status);
+
+    WireLink& m_link;
+    uint32_t m_serial = 0;
+};
+
+// The Tester's side of Capture: the library's buffer, the answer off the raw wire. It ends before
+// its link.
+class TesterCamera
+{
+public:
+    explicit TesterCamera(WireLink& link);
+    ~TesterCamera();
+    TesterCamera(const TesterCamera&) = delete;
+    TesterCamera& operator=(const TesterCamera&) = delete;
+
+    // `what` into a buffer of the output's size. Ok with `answer` filled when the compositor
+    // answered, whatever its status; Refused when it ended the connection as not permitted.
+    AccessResult Take(const Wire::Capture& what, Wire::Captured* answer);
+    // The picture of a Done answer, until the next Take.
+    uint32_t* Pixels() const;
+
+private:
+    WireLink& m_link;
+    Connection::CaptureBuffer m_buffer = {};
+    uint32_t m_serial = 0;
 };
 
 } // namespace FeatherOS::Desktop

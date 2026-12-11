@@ -18,6 +18,8 @@ constexpr uint32_t RoleLock = 8;   // the greeter's, alone: it joins no other ro
 constexpr uint32_t RoleTasks = 16; // Task Manager's Force Quit (M44 D2); refused until then
 // May Advance compositor time (docs/design/compositor-time.md 7); grantable in test builds only.
 constexpr uint32_t RoleTester = 32;
+// May Capture the screen, and only by a launch the user asked for (docs/design/screenshot.md 3.2).
+constexpr uint32_t RoleCapture = 64;
 // The roles whose holder must also have the peer right Service (security S1b-2). Settings, Lock and
 // Tasks belong to apps and the greeter, which have none.
 #if FEATHEROS_TEST_BUILD
@@ -30,9 +32,10 @@ constexpr uint32_t RolesNeedingService = RoleShell | RoleAssistive;
 constexpr uint32_t GreeterUser = 21;
 #if FEATHEROS_TEST_BUILD
 constexpr uint32_t GrantableRoles =
-    RoleShell | RoleAssistive | RoleSettings | RoleLock | RoleTester;
+    RoleShell | RoleAssistive | RoleSettings | RoleLock | RoleTester | RoleCapture;
 #else
-constexpr uint32_t GrantableRoles = RoleShell | RoleAssistive | RoleSettings | RoleLock;
+constexpr uint32_t GrantableRoles =
+    RoleShell | RoleAssistive | RoleSettings | RoleLock | RoleCapture;
 #endif
 // Grant::flags: the launch came from the shell or a click, not from a program asking. Bits 8 to
 // 15 are the session's number, 0 for the compositor's own time, the greeter and `--user` runs;

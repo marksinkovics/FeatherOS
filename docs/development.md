@@ -61,3 +61,5 @@ Split by area. Find a section by name below.
 | The widget toolkit | [development/gui.md](development/gui.md) |
 | Core apps (M44) | [development/gui.md](development/gui.md) |
 | Interface scale and the shell's notices (M45) | [development/gui.md](development/gui.md) |
+| Screen capture and PNG (M49) | [development/gui.md](development/gui.md) |
+| Screenshots (M49) | [development/gui.md](development/gui.md) |

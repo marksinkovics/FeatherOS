@@ -69,6 +69,11 @@ constexpr Row MouseRows[] = {
      {}},
 };
 
+constexpr Option ScreenshotFolders[] = {{"screenshots", "Screenshots"},
+                                        {"pictures", "Pictures"},
+                                        {"documents", "Documents"},
+                                        {"home", "Home"}};
+
 // A row without a key the shell answers is listed disabled, not left out (I20).
 constexpr Row DesktopRows[] = {
     {"wallpaper",
@@ -77,6 +82,13 @@ constexpr Row DesktopRows[] = {
      Control::Choice,
      "wallpaper",
      Wallpapers,
+     {}},
+    {"screenshots",
+     "Screenshots",
+     "Where screenshots are saved",
+     Control::Choice,
+     "screenshot.folder",
+     ScreenshotFolders,
      {}},
     {"icons", "Icons", "Show the desktop's icons", Control::Switch, {}, {}, NotAvailableYet},
     {"rootmenu",

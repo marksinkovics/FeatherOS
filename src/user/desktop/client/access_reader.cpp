@@ -26,6 +26,8 @@ bool Kept(Wire::Opcode opcode)
     case Wire::Opcode::RelayAccessRange:
     case Wire::Opcode::RelayAccessDone:
     case Wire::Opcode::Advanced:
+    case Wire::Opcode::Captured:
+    case Wire::Opcode::Injected:
         return true;
     default:
         return false;
@@ -172,6 +174,11 @@ bool WireLink::Drain(size_t* handled)
         {
             m_error = message.body.error.code;
         }
+        else if (message.opcode == Wire::Opcode::Output)
+        {
+            m_output_width = message.body.output.width;
+            m_output_height = message.body.output.height;
+        }
         else if (Kept(message.opcode))
         {
             if (m_inbox.size() >= MaxInbox)
@@ -179,6 +186,42 @@ bool WireLink::Drain(size_t* handled)
                 m_inbox.pop_front();
             }
             m_inbox.push_back(message);
+        }
+    }
+}
+
+Connection* WireLink::Library()
+{
+    return m_connection.get();
+}
+
+void WireLink::OutputSize(uint32_t* width, uint32_t* height) const
+{
+    // The handshake's reads may have taken the event, or left it to this wire.
+    const bool here = m_output_width != 0 || m_connection == nullptr;
+    *width = here ? m_output_width : m_connection->OutputWidth();
+    *height = here ? m_output_height : m_connection->OutputHeight();
+}
+
+bool WireLink::AwaitOutput()
+{
+    for (size_t poll = 0;; ++poll)
+    {
+        uint32_t width = 0;
+        uint32_t height = 0;
+        OutputSize(&width, &height);
+        if (width != 0 && height != 0)
+        {
+            return true;
+        }
+        Service();
+        if (!Alive() || poll >= m_polls)
+        {
+            return false;
+        }
+        if (m_wait)
+        {
+            m_wait();
         }
     }
 }
@@ -566,6 +609,102 @@ int64_t TesterClock::Now() const
 AccessResult TesterClock::Failure() const
 {
     return m_failure;
+}
+
+TesterInput::TesterInput(WireLink& link) : m_link(link) {}
+
+AccessResult TesterInput::Send(Wire::InjectKey key, uint32_t* status)
+{
+    key.serial = ++m_serial;
+    return Exchange(Wire::ValidInjectKey(key) && m_link.Send(key), status);
+}
+
+AccessResult TesterInput::Send(Wire::InjectPointer pointer, uint32_t* status)
+{
+    pointer.serial = ++m_serial;
+    return Exchange(Wire::ValidInjectPointer(pointer) && m_link.Send(pointer), status);
+}
+
+AccessResult TesterInput::Exchange(bool sent, uint32_t* status)
+{
+    if (!sent)
+    {
+        return m_link.Alive() ? AccessResult::Invalid : AccessResult::Closed;
+    }
+    Wire::Message message;
+    switch (m_link.Await(Wire::Opcode::Injected, m_serial, &message))
+    {
+    case WireLink::Reply::Got:
+        break;
+    case WireLink::Reply::TimedOut:
+        return AccessResult::NoReply;
+    case WireLink::Reply::Closed:
+        return m_link.ErrorCode() == static_cast<uint32_t>(Wire::ErrorCode::NotPermitted)
+                   ? AccessResult::Refused
+                   : AccessResult::Closed;
+    }
+    if (!Wire::ValidInjected(message.body.injected))
+    {
+        return AccessResult::Invalid;
+    }
+    *status = message.body.injected.status;
+    return AccessResult::Ok;
+}
+
+TesterCamera::TesterCamera(WireLink& link) : m_link(link) {}
+
+TesterCamera::~TesterCamera()
+{
+    if (m_link.Library() != nullptr)
+    {
+        m_link.Library()->DestroyCaptureBuffer(&m_buffer);
+    }
+}
+
+uint32_t* TesterCamera::Pixels() const
+{
+    return m_buffer.pixels;
+}
+
+AccessResult TesterCamera::Take(const Wire::Capture& what, Wire::Captured* answer)
+{
+    *answer = {};
+    const auto lost = [this](AccessResult otherwise)
+    {
+        if (m_link.ErrorCode() == static_cast<uint32_t>(Wire::ErrorCode::NotPermitted))
+        {
+            return AccessResult::Refused;
+        }
+        return m_link.Alive() ? otherwise : AccessResult::Closed;
+    };
+    Connection* library = m_link.Library();
+    if (library == nullptr || !m_link.AwaitOutput())
+    {
+        return lost(AccessResult::NoReply);
+    }
+    uint32_t width = 0;
+    uint32_t height = 0;
+    m_link.OutputSize(&width, &height);
+    library->DestroyCaptureBuffer(&m_buffer);
+    if (!library->CreateCaptureBuffer(width, height, &m_buffer) ||
+        !library->Capture(++m_serial, m_buffer.number, what) ||
+        !library->Flush(Connection::DefaultOpenTimeoutMs))
+    {
+        return lost(AccessResult::Invalid);
+    }
+    Wire::Message message;
+    if (m_link.Await(Wire::Opcode::Captured, m_serial, &message) != WireLink::Reply::Got)
+    {
+        return lost(AccessResult::NoReply);
+    }
+    *answer = message.body.captured;
+    if (!Wire::ValidCaptured(*answer) ||
+        (answer->status == Wire::CaptureDone &&
+         uint64_t{answer->width} * answer->height * sizeof(uint32_t) > m_buffer.bytes))
+    {
+        return AccessResult::Invalid;
+    }
+    return AccessResult::Ok;
 }
 
 } // namespace FeatherOS::Desktop

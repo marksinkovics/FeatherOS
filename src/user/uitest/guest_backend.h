@@ -41,8 +41,8 @@ private:
 };
 
 // A program's windows and trees by what a reader may ask (access queries) and time by what the
-// Tester may ask (Advance): no pixels, no input events. A failed query leaves the tree short and
-// is noted in TakeFailure.
+// Tester may ask (Advance): input events only through a TesterInput, and pixels only through a
+// camera. A failed query leaves the tree short and is noted in TakeFailure.
 class GuestBackend final : public Backend
 {
 public:
@@ -57,14 +57,19 @@ public:
     // Windows listed, and entries of the desktop's list looked at.
     static constexpr size_t MaxWindows = 256;
     static constexpr size_t MaxWindowEntries = 1024;
+    static constexpr size_t MaxSettleSteps = 50;
 
-    GuestBackend(Desktop::AccessReader& reader, GuestTime& time);
+    // Without a camera there are no screenshots, without an input no injected events.
+    GuestBackend(Desktop::AccessReader& reader, GuestTime& time,
+                 Desktop::TesterCamera* camera = nullptr, Desktop::TesterInput* input = nullptr);
 
     // Takes the clock's hold and reads its time; the first thing a run does.
     bool Start();
 
     std::vector<WindowInfo> WindowsOf(const std::string& app) override;
     std::vector<Node> Tree(const WindowInfo& window) override;
+    // The compositor's own tree: windows with their frames and buttons, in screen coordinates.
+    std::vector<Node> DesktopTree();
     bool ScreenRect(const Node& node, UI::Rectangle* screen) override;
     bool Step() override;
     bool Animating() override;
@@ -73,10 +78,15 @@ public:
     // `action` is one UI::Action.
     Desktop::AccessResult Perform(const Node& node, UI::Action action, int32_t value,
                                   const std::string& text);
+    // Advances of no time until nothing works, is owed or moves, at most MaxSettleSteps.
+    void Settle();
+    Desktop::TesterCamera* Camera() const;
+    Desktop::TesterInput* Input() const;
     // What went wrong since the last call, "" for nothing.
     std::string TakeFailure();
 
 private:
+    std::vector<Node> ReadTree(uint32_t window, Desktop::AccessRef root);
     Desktop::AccessResult Retry(const std::function<Desktop::AccessResult()>& query);
     void Fail(const std::string& what, Desktop::AccessResult result);
     void Walk(uint32_t window, Desktop::AccessRef parent, std::vector<Node>* out);
@@ -85,6 +95,8 @@ private:
 
     Desktop::AccessReader& m_reader;
     GuestTime& m_time;
+    Desktop::TesterCamera* m_camera;
+    Desktop::TesterInput* m_input;
     bool m_animating = false;
     // Time added for a step that failed, so that a wait on virtual time still ends.
     int64_t m_skew = 0;

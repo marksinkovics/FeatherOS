@@ -37,6 +37,8 @@ namespace FeatherOS::Desktop::Shell
 namespace
 {
 
+constexpr uint32_t ScreenshotDelayMs = 20;
+
 // Text of another process on a line that a test splits at its newlines.
 std::string Plain(const char* text)
 {
@@ -150,7 +152,12 @@ ShellApp::ShellApp(UI::Application& application, Connection& connection,
                { return m_application.OpenLayer(placement, size); }, [this](UI::Window* window)
                { m_application.Close(window); }, [this](const Item& item, bool alternate)
                { RunQuillItem(item, alternate); }, [this] { m_quill_window = 0; },
-               [this](const std::string& line) { Say("%s", line.c_str()); }})
+               [this](const std::string& line) { Say("%s", line.c_str()); }}),
+      m_capture(m_mirror.windows,
+                {[this] { return OpenDialogLayer(); },
+                 [this](UI::Window* window) { m_application.Close(window); },
+                 [this](const std::string& selection) { TakeScreenshot(selection); },
+                 [this](const std::string& line) { Say("%s", line.c_str()); }})
 {
 }
 
@@ -412,6 +419,9 @@ void ShellApp::ActOnNotice(uint64_t serial)
     case NoticeAction::OpenFiles:
         Launch("files");
         break;
+    case NoticeAction::ShowScreenshots:
+        LaunchWithNote("files", answer.target);
+        break;
     case NoticeAction::None:
         break;
     }
@@ -586,6 +596,15 @@ bool ShellApp::OpenBar()
             Say("cannot register the key %u", key.first);
         }
     }
+    for (const auto& key :
+         {std::pair{ShortcutScreenshot, uint32_t{4}}, std::pair{ShortcutSelection, uint32_t{5}}})
+    {
+        if (!m_connection.RegisterShortcut(key.first, key.second, Wire::ModShift,
+                                           Wire::ShortcutInDialog))
+        {
+            Say("cannot register the key %u", key.first);
+        }
+    }
     if (m_options.test_keys)
     {
         for (const auto& key : {std::pair{ShortcutTestHang, uint32_t{67}},
@@ -646,6 +665,7 @@ void ShellApp::SetLocked(bool locked)
         WatchDisk();
         return;
     }
+    m_capture.Close();
     UnwatchDisk();
     if (m_clock_timer != 0)
     {
@@ -1063,8 +1083,12 @@ void ShellApp::LaunchWithNote(std::string_view id, std::string_view note)
         error == Session::AskError::None ? Session::LaunchStatusText(answer.status) : "not asked");
     if (error == Session::AskError::None && answer.status == Session::LaunchStatus::Started)
     {
-        m_dock.NoteLaunch(id, Now());
-        RefreshDock();
+        const Session::AppEntry* entry = m_registry.Find(name);
+        if (entry == nullptr || (entry->flags & Session::AppHidden) == 0)
+        {
+            m_dock.NoteLaunch(id, Now());
+            RefreshDock();
+        }
     }
     else if (error != Session::AskError::None ||
              answer.status != Session::LaunchStatus::AlreadyRunning)
@@ -1079,6 +1103,24 @@ void ShellApp::LaunchWithNote(std::string_view id, std::string_view note)
                                      ? Session::LaunchStatusText(answer.status)
                                      : "The desktop did not answer"));
     }
+}
+
+void ShellApp::TakeScreenshot(std::string selection)
+{
+    if (m_bar_window == nullptr)
+    {
+        return;
+    }
+    // Not now: a selection layer just closed is unmapped only after the running pass, and the
+    // capture must not show it.
+    m_bar_window->AddTimer(
+        ScreenshotDelayMs,
+        [this, selection = std::move(selection)]
+        {
+            m_screenshot_folder = m_settings.screenshot_folder;
+            LaunchWithNote("screenshot",
+                           selection + " to=" + Screenshot::FolderName(*m_screenshot_folder));
+        });
 }
 
 void ShellApp::Activate(uint32_t window)
@@ -1149,6 +1191,7 @@ void ShellApp::OnShellState(const Wire::ShellState& body)
 void ShellApp::OnShellWindow(uint32_t window, const Wire::ShellWindow& body)
 {
     m_mirror.OnShellWindow(window, body);
+    m_capture.Refresh();
     RefreshDock();
     RefreshBar();
     RefreshQuill();
@@ -1159,6 +1202,7 @@ void ShellApp::OnShellWindow(uint32_t window, const Wire::ShellWindow& body)
 void ShellApp::OnShellWindowGone(uint32_t window)
 {
     m_mirror.OnShellWindowGone(window);
+    m_capture.Refresh();
     RefreshDock();
     RefreshBar();
     RefreshQuill();
@@ -1231,7 +1275,17 @@ void ShellApp::OnNotification(uint32_t app, const Wire::Notify& body)
     Say("notice %u %u \"%s\"", app, body.id, Plain(body.text).c_str());
     const int64_t now = Now();
     m_notices.Advance(now);
-    m_notices.Post(app, body, now);
+    if ((body.flags & Wire::NoticeShowFolder) != 0)
+    {
+        const char* home = getenv("HOME");
+        m_notices.Post(
+            app, body, now, NoticeAction::ShowScreenshots,
+            ScreenshotShowFolder(home != nullptr ? home : "", m_settings, m_screenshot_folder));
+    }
+    else
+    {
+        m_notices.Post(app, body, now);
+    }
     NoticesChanged();
 }
 
@@ -1264,6 +1318,14 @@ void ShellApp::OnShortcut(uint32_t id, uint32_t)
         break;
     case ShortcutSettings:
         Launch("settings");
+        break;
+    case ShortcutScreenshot:
+        m_capture.Close();
+        TakeScreenshot("screen");
+        break;
+    case ShortcutSelection:
+        m_capture.Open({static_cast<int32_t>(m_connection.OutputWidth()),
+                        static_cast<int32_t>(m_connection.OutputHeight())});
         break;
     case ShortcutTestHang:
         kill(getpid(), SIGSTOP);

@@ -78,7 +78,6 @@ std::vector<MenuItem> Menu::WindowItems(const MenuContext& context)
     {
         MenuItem item = Action(MenuAction::MoveToWorkspace, "", "");
         item.text = "Workspace " + std::to_string(number);
-        item.shortcut = "Super+Shift+" + std::to_string(number);
         item.workspace = number;
         item.check = true;
         item.checked = context.workspace == number;

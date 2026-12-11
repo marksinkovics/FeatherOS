@@ -32,6 +32,7 @@ from smoke.cases.root_disk import RootDisk
 from smoke.cases.scheduler import Scheduler
 from smoke.cases.screen import DEFAULT_SCREEN, ScreenCase
 from smoke.cases.screen_size import ScreenSize
+from smoke.cases.screenshot import Screenshot
 from smoke.cases.security import Security
 from smoke.cases.session import SessionCase
 from smoke.cases.shell import Shell
@@ -158,6 +159,11 @@ SWITCHES = {
         "Boot a session of feather under desktop for APPS_PART=terminal, "
         "files, settings, notes or together and reach the shell's bar; the "
         "apps' own steps are added as each lands",
+    ),
+    "screenshot": (
+        Screenshot,
+        "Press the screenshot keys under desktop: the screen, a rectangle, a "
+        "window, Print and the toast's Show, then the Pictures folder",
     ),
     "compositor-stats": (
         CompositorStats,

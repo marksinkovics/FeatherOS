@@ -640,10 +640,11 @@ class Wm(Compositor):
     the fade of a client that dies at a press are held where the curves put
     them, Ctrl+Alt+End ends them and the pictures are the scene file's, and
     the dead client's descriptors and objects return. WM_PART=spaces
-    (design 1.3, 1.4, 1.6, T16, T17) sends the focused window to workspace 2 by
-    Super+Shift+2, shows that nothing happens beyond the count, switches with
-    Super+2, Super+1 and Super+3 with the switch held at 60 ms, moves a window
-    by the menu's Workspace 3 row, and checks that no client heard the digits.
+    (design 1.3, 1.4, 1.6, T16, T17; M49 T23) takes the focused window to
+    workspace 2 by Control+2 in a title drag, shows that nothing happens
+    beyond the count, switches with Control+1, 2 and 3 with the switch held at
+    60 ms, moves a window by the menu's Workspace 3 row, and checks that no
+    client heard the digits.
     WM_PART=switcher (design 1.8, T19, T20) minimizes two of three windows
     and brings each back through the switcher (its picture with the
     minimized window's thumbnail half faded, and the restored window with the
@@ -747,8 +748,9 @@ class Wm(Compositor):
             "preview, minimize flight and fade of a client that died stood "
             "where the curves put them, and ending what was held gave the "
             "scene file's pictures and returned the dead client's resources; "
-            "Super+Shift+2 sent the focused window to workspace 2, a digit "
-            "beyond the count changed nothing, Super+2 and Super+1 showed the "
+            "Control+2 in a title drag took the window to workspace 2, a "
+            "digit beyond the count changed nothing, Control+1 and 2 showed "
+            "the "
             "windows of each workspace with the switch held halfway and ended "
             "on the scene file's picture, the window menu's Move to row sent "
             "a window to workspace 3, and no client heard a digit; the "
@@ -1052,6 +1054,12 @@ class Wm(Compositor):
         time.sleep(SETTLE_SECONDS)
         self.Tap(key)
         self.Chord((SUPER_KEY, False))
+
+    def ControlKey(self, key):
+        self.Chord(("ctrl", True))
+        time.sleep(SETTLE_SECONDS)
+        self.Tap(key)
+        self.Chord(("ctrl", False))
 
     def SuperShiftKey(self, key):
         self.Chord((SUPER_KEY, True))
@@ -2676,13 +2684,13 @@ class Wm(Compositor):
         return False
 
     def Switch(self, key, target, windows, what):
-        """Design 1.6, test T17: Super+`key` with the transition held at
+        """Design 1.6, test T17: Control+`key` with the transition held at
         60 ms. The held picture shows the new workspace's windows, neither
         as the desktop is without them nor as the final picture shows them;
         ending it gives the scene file's picture. Returns the scene after."""
         self.stage = what
         mark = len(self.out)
-        self.SuperKey(key)
+        self.ControlKey(key)
         yield from self.Held("workspace", mark)
         held = self.Capture(f"{what}, held")
         if held is None:
@@ -2727,15 +2735,15 @@ class Wm(Compositor):
         return scene
 
     def RunSpaces(self, ready, windows):
-        """Design 1.3, 1.4, 1.6 and 1.7, tests T16 and T17: two windows. The
-        focused one goes to workspace 2 by Super+Shift+2, the view stays;
-        Super+9 (and with Shift) with four workspaces does nothing; Super+2
-        shows it, the switch held at 60 ms is neither the desktop nor the
-        final picture and ends as the scene file's; Super+1 comes back to the
-        other window, focused; the window menu's Workspace 3 sends that one
-        away and leaves an empty workspace, Super+3 shows it, and
-        Super+Shift+9 on it does nothing. No client hears a digit or a press
-        on the menu."""
+        """Design 1.3, 1.4, 1.6 and 1.7, tests T16 and T17, and M49 T23: two
+        windows. Control+2 during a drag of the focused one's title takes it,
+        still under the pointer, to workspace 2; Control+9 with four
+        workspaces does nothing; Control+1 comes back to the other window,
+        focused, and Control+2 to the carried one, each switch held at 60 ms
+        being neither the desktop nor the final picture and ending as the
+        scene file's; the window menu's Workspace 3 sends the other one away
+        and leaves an empty workspace, Control+3 shows it, and Control+9 on it
+        does nothing. No client hears a digit or a press on the menu."""
         self.stage = "the windows map and their opens are held"
         while True:
             mapped, after = self.Mapped(self.out, ready, windows)
@@ -2768,31 +2776,61 @@ class Wm(Compositor):
             return
         first_mark = mark
 
-        # The focused window goes to workspace 2; the view and the other
-        # window stay.
+        # A drag of the focused window's title takes it to workspace 2, where
+        # it goes on following the pointer; the other window stays.
+        grab = self.TitlePoint(self.Frame(scene, away))
+        step = (grab[0] + 40, grab[1] + 30)
         mark = len(self.out)
-        self.SuperShiftKey("2")
+        self.Hold(grab)
+        self.Move(step)
+        start = self.Frame(scene, away)
         scene = yield from self.Until(
             mark,
-            f"{away} sent to workspace 2",
+            f"{away} dragged",
             lambda s: (
                 self.Frame(s, away) is not None
-                and self.Frame(s, away)["workspace"] == 2
-                and self.Focused(s, stay)
+                and self.Frame(s, away)["x"] == start["x"] + 40
+                and self.Frame(s, away)["y"] == start["y"] + 30
             ),
         )
-        if b"workspace 1\n" not in scene.text:
-            self.failure = "the view left workspace 1 with the move"
-            return
-        self.Look(f"with {away} on workspace 2", self.last_pointer)
+        mark = len(self.out)
+        self.ControlKey("2")
+        scene = yield from self.Until(
+            mark,
+            f"{away} carried to workspace 2",
+            lambda s: (
+                b"workspace 2\n" in s.text
+                and self.Frame(s, away) is not None
+                and self.Frame(s, away)["workspace"] == 2
+                and self.Frame(s, stay)["workspace"] == 1
+                and self.Focused(s, away)
+            ),
+        )
+        mark = len(self.out)
+        self.Move((step[0] + 20, step[1] + 10))
+        scene = yield from self.Until(
+            mark,
+            f"{away} still under the pointer",
+            lambda s: (
+                self.Frame(s, away) is not None
+                and self.Frame(s, away)["x"] == start["x"] + 60
+                and self.Frame(s, away)["y"] == start["y"] + 40
+            ),
+        )
+        mark = len(self.out)
+        self.Drop()
+        time.sleep(SETTLE_SECONDS)
+        self.Move(NEUTRAL)
+        # The release leaves the scene as it is, so none is printed.
+        yield from self.Told(mark, "compositor: idle", "the carry ended")
+        self.Look(f"with {away} carried to workspace 2", self.last_pointer)
         if self.failure is not None:
             return
 
         # Beyond the count, nothing: no new scene, no transition.
         mark = len(self.out)
-        self.SuperKey("9")
-        self.SuperShiftKey("9")
-        self.stage = "the keys beyond the count change nothing"
+        self.ControlKey("9")
+        self.stage = "the key beyond the count changes nothing"
         until = time.monotonic() + 2.0
         while time.monotonic() < until:
             yield
@@ -2803,9 +2841,17 @@ class Wm(Compositor):
             self.failure = "a workspace beyond the count changed the desktop"
             return
 
-        # The view goes to workspace 2 (held), and back (held).
+        # The view goes back to workspace 1 (held), and to 2 again (held).
         scene = yield from self.Switch(
-            "2", 2, [self.Frame(scene, away)], "Super+2"
+            "1", 1, [self.Frame(scene, stay)], "Control+1"
+        )
+        if self.failure is not None or scene is None:
+            return
+        if not self.Focused(scene, stay):
+            self.failure = f"{stay} is not focused again on workspace 1"
+            return
+        scene = yield from self.Switch(
+            "2", 2, [self.Frame(scene, away)], "Control+2"
         )
         if self.failure is not None or scene is None:
             return
@@ -2813,12 +2859,9 @@ class Wm(Compositor):
             self.failure = f"{away} is not focused on workspace 2"
             return
         scene = yield from self.Switch(
-            "1", 1, [self.Frame(scene, stay)], "Super+1"
+            "1", 1, [self.Frame(scene, stay)], "Control+1 again"
         )
         if self.failure is not None or scene is None:
-            return
-        if not self.Focused(scene, stay):
-            self.failure = f"{stay} is not focused again on workspace 1"
             return
 
         # The window menu's Move to row sends it to workspace 3, and its
@@ -2847,7 +2890,7 @@ class Wm(Compositor):
         if self.failure is not None:
             return
         scene = yield from self.Switch(
-            "3", 3, [self.Frame(scene, stay)], "Super+3"
+            "3", 3, [self.Frame(scene, stay)], "Control+3"
         )
         if self.failure is not None or scene is None:
             return
@@ -2855,13 +2898,13 @@ class Wm(Compositor):
             self.failure = f"{stay} is not focused on workspace 3"
             return
         mark = len(self.out)
-        self.SuperShiftKey("9")
-        self.stage = "Super+Shift+9 changes nothing"
+        self.ControlKey("9")
+        self.stage = "Control+9 changes nothing"
         until = time.monotonic() + 2.0
         while time.monotonic() < until:
             yield
         if self.SceneOf(mark) is not None:
-            self.failure = "Super+Shift+9 changed the desktop"
+            self.failure = "Control+9 changed the desktop"
             return
         self.Silent(
             titles,
@@ -3259,7 +3302,7 @@ class Wm(Compositor):
 
         # An empty workspace has nothing to switch to.
         mark = len(self.out)
-        self.SuperKey("4")
+        self.ControlKey("4")
         scene = yield from self.Until(
             mark, "workspace 4", lambda s: b"workspace 4\n" in s.text
         )
@@ -3272,7 +3315,7 @@ class Wm(Compositor):
             self.failure = "Super+Tab opened a switcher with no window"
             return
         mark = len(self.out)
-        self.SuperKey("1")
+        self.ControlKey("1")
         scene = yield from self.Until(
             mark, "workspace 1", lambda s: b"workspace 1\n" in s.text
         )
@@ -3515,7 +3558,7 @@ class Wm(Compositor):
         self.SuperKey("o")
         yield from self.OverviewOpened(mark, "the overview open")
         mark = len(self.out)
-        self.SuperKey("4")
+        self.ControlKey("4")
         scene = yield from self.Until(
             mark,
             "the overview of workspace 4",
@@ -3527,7 +3570,7 @@ class Wm(Compositor):
         )
         self.Look("with the overview of an empty workspace", self.last_pointer)
         mark = len(self.out)
-        self.SuperKey("1")
+        self.ControlKey("1")
         scene = yield from self.Until(
             mark,
             "the overview of workspace 1",

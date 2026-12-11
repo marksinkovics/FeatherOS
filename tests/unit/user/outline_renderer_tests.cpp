@@ -45,6 +45,23 @@ std::atomic<size_t> g_allocated{0};
 
 } // namespace
 
+namespace FeatherOS::TestSupport
+{
+
+void StartCountingAllocations()
+{
+    g_allocated.store(0);
+    g_counting.store(true);
+}
+
+size_t StopCountingAllocations()
+{
+    g_counting.store(false);
+    return g_allocated.load();
+}
+
+} // namespace FeatherOS::TestSupport
+
 void* operator new(size_t size)
 {
     if (g_counting.load(std::memory_order_relaxed))
@@ -62,6 +79,34 @@ void* operator new(size_t size)
 void* operator new[](size_t size)
 {
     return operator new(size);
+}
+
+// The library's nothrow forms do not call the replacements above on every host.
+void* operator new(size_t size, const std::nothrow_t&) noexcept
+{
+    try
+    {
+        return operator new(size);
+    }
+    catch (const std::bad_alloc&)
+    {
+        return nullptr;
+    }
+}
+
+void* operator new[](size_t size, const std::nothrow_t& tag) noexcept
+{
+    return operator new(size, tag);
+}
+
+void operator delete(void* block, const std::nothrow_t&) noexcept
+{
+    std::free(block);
+}
+
+void operator delete[](void* block, const std::nothrow_t&) noexcept
+{
+    std::free(block);
 }
 
 void operator delete(void* block) noexcept

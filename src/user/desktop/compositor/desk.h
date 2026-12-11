@@ -205,10 +205,10 @@ public:
     bool ThumbnailsPending() const;
     const Thumbnails& GetThumbnails() const;
 
-    // The view goes to workspace `workspace` (Super+1 to 9, the overview); popups end. False for
+    // The view goes to workspace `workspace` (Control+1 to 9, the overview); popups end. False for
     // the current one or a number beyond the count.
     bool SetWorkspace(uint32_t workspace);
-    // The window goes to a workspace (Super+Shift+1 to 9, the menu, the overview's drag); popups
+    // The window goes to a workspace (a title drag, the menu, the overview's drag); popups
     // end, and the focus moves on when it was the window's.
     bool MoveToWorkspace(SurfaceId window, uint32_t workspace);
 
@@ -338,6 +338,11 @@ public:
 
     // The switcher, the overview or the window menu is open (ShellState::flags bit 1).
     bool ViewOpen() const;
+
+    // What a capture of one window draws, and where. `opaque`: every pixel of the box will have
+    // alpha 255. False unless `surface` is a window shown on the current workspace.
+    bool CaptureNodes(SurfaceId surface, bool shadow, std::vector<NodeId>* nodes,
+                      Graphics::Rectangle* box, bool* opaque) const;
 
 private:
     struct Event
@@ -487,6 +492,8 @@ private:
     void StartOpens();
     // The fade of the windows a switch of the view shows, once the policy has settled.
     void StartSwitch();
+    // Control+digit in a title drag: the dragged window and the view go together.
+    void CarryToWorkspace(uint32_t workspace);
     bool PreviewMoving() const;
     // Gives Thumbnails the wanted windows as they are drawn now and the server the admitted ones.
     void RefreshThumbnails();

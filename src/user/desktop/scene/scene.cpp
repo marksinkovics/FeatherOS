@@ -861,19 +861,30 @@ Region Scene::Paint(Graphics::Surface* target)
 bool Scene::Snapshot(const NodeId* nodes, size_t count, int32_t x, int32_t y,
                      Graphics::Surface* argb)
 {
-    if (m_painting || argb == nullptr || !argb->Valid() ||
-        argb->Format() != Graphics::PixelFormat::PremultipliedArgb ||
+    return DrawSnapshot(nodes, count, x, y, Graphics::PixelFormat::PremultipliedArgb, argb);
+}
+
+bool Scene::SnapshotXrgb(const NodeId* nodes, size_t count, int32_t x, int32_t y,
+                         Graphics::Surface* xrgb)
+{
+    return DrawSnapshot(nodes, count, x, y, Graphics::PixelFormat::Xrgb, xrgb);
+}
+
+bool Scene::DrawSnapshot(const NodeId* nodes, size_t count, int32_t x, int32_t y,
+                         Graphics::PixelFormat format, Graphics::Surface* target)
+{
+    if (m_painting || target == nullptr || !target->Valid() || target->Format() != format ||
         (nodes == nullptr && count > 0) || count > MaximumSnapshotNodes)
     {
         return false;
     }
     const Rectangle output = m_output.Bounds();
-    if (static_cast<int64_t>(argb->Width()) * argb->Height() >
+    if (static_cast<int64_t>(target->Width()) * target->Height() >
         static_cast<int64_t>(output.width) * output.height)
     {
         return false;
     }
-    argb->Fill(0);
+    target->Fill(0);
     std::vector<uint8_t> named(m_nodes.size(), 0);
     for (size_t index = 0; index < count; ++index)
     {
@@ -886,9 +897,9 @@ bool Scene::Snapshot(const NodeId* nodes, size_t count, int32_t x, int32_t y,
     x = Clamp(x);
     y = Clamp(y);
     const std::vector<Region> parts =
-        VisibleParts(Region(Rectangle{x, y, argb->Width(), argb->Height()}), &named);
+        VisibleParts(Region(Rectangle{x, y, target->Width(), target->Height()}), &named);
     m_painting = true;
-    DrawNodes(argb, -x, -y, parts);
+    DrawNodes(target, -x, -y, parts);
     m_painting = false;
     return true;
 }

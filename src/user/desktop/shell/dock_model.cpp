@@ -130,6 +130,12 @@ void DockModel::Update(const ShellMirror& mirror, const Session::Registry& regis
             continue;
         }
         const std::string id = Bounded(entry.second.app_id, sizeof(entry.second.app_id));
+        const Session::AppEntry* known = registry.Find(id);
+        if (known != nullptr && (known->flags & Session::AppHidden) != 0 &&
+            windows.count(entry.first) == 0)
+        {
+            continue;
+        }
         auto group = std::find_if(launched.begin(), launched.end(),
                                   [&](const Group& candidate) { return candidate.id == id; });
         if (group == launched.end())

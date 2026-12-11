@@ -64,8 +64,8 @@ One file per milestone, with its plan and completion record.
 - 45. [Polish, Scaling And Real Hardware](milestones/M45.md): In progress; reduced scope, built except the rest of the owner's laptop run; M45b postponed
 - 46. [GPU Tier](milestones/M46.md): Planned, Not Started
 - 47. [Games That Fill The Screen](milestones/M47.md): Deferred
-- 48. [UI Testing](milestones/M48.md): Complete, merged into `main` 2026-12-09; host scene harness, compositor time, guest `uitest`; shell and Calculator in the harness (T8, T9) merged 2026-12-10; guest screenshots and input (S7) open
-- 49. [Screenshots And Input Injection](plans/m49.md): Planned; one capture primitive for a user screenshot tool and `uitest screenshot`, input injection in test builds; after T8 and T9
+- 48. [UI Testing](milestones/M48.md): Complete, merged into `main` 2026-12-09; host scene harness, compositor time, guest `uitest`; shell and Calculator in the harness (T8, T9) merged 2026-12-10; guest screenshots and input (S7) done in M49
+- 49. [Screenshots And Input Injection](milestones/M49.md): Complete, merged into `main` 2026-12-11; PNG writer, capture request, user screenshots, `uitest screenshot`, input injection in test builds
 - 50. Frame Pacing: Idea, design only (`docs/ideas.md`)
 
 ## Architecture Boundaries

@@ -28,13 +28,14 @@ constexpr int64_t ToastPressGuardMs = 400;
 constexpr int64_t QuitWindowMs = 60000;
 constexpr size_t QuitLimit = 3;
 
-// The one thing a notice of the shell's own offers.
+// The one thing a notice offers; only the shell chooses it.
 enum class NoticeAction : uint8_t
 {
     None,
     Reopen,
     OpenTrash,
     OpenFiles,
+    ShowScreenshots,
 };
 
 struct Notice
@@ -49,7 +50,7 @@ struct Notice
     // Its toast stays until answered, whatever the setting for how long toasts stay.
     bool sticky = false;
     NoticeAction action = NoticeAction::None;
-    std::string target; // the app id the notice is about, if any
+    std::string target; // the app id the notice is about, or the folder Show opens
 };
 
 struct NoticeAnswer
@@ -107,7 +108,8 @@ public:
     // The first line of `text` is the title, the rest the body; a notice with no text at all is
     // dropped. With NoticeReplaces the app's notice of the same id goes first, so the new one is
     // the newest in both lists. True when a toast was made.
-    bool Post(uint32_t app, const Wire::Notify& notify, int64_t now_ms);
+    bool Post(uint32_t app, const Wire::Notify& notify, int64_t now_ms,
+              NoticeAction action = NoticeAction::None, std::string_view target = {});
     // The shell's own: the same text twice shows once, as the newest.
     bool PostOwn(std::string_view text, int64_t now_ms);
     // The shell's own, sticky. It takes the place of an earlier one with the same text or about

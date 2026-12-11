@@ -4,6 +4,7 @@
 #include "user/desktop/wire/descriptor_slot.h"
 #include "user/desktop/wire/encoder.h"
 #include "user/desktop/wire/messages.h"
+#include "user/graphics/region.h"
 #include "user/ui/glyph_ids.h"
 #include "user/ui/pointer_ids.h"
 #include "user/ui/tokens.h"
@@ -24,8 +25,8 @@ namespace
 {
 
 // The requests come first, then the events. M42's and Y2's follow the window protocol's own.
-constexpr size_t RequestCount = 15 + 16 + 11 + 2 + 2;
-constexpr std::array<Opcode, 98> AllOpcodes = {
+constexpr size_t RequestCount = 15 + 16 + 11 + 2 + 2 + 1 + 2;
+constexpr std::array<Opcode, 103> AllOpcodes = {
     Opcode::Hello,         Opcode::CreateSurface, Opcode::DestroySurface, Opcode::SetTitle,
     Opcode::SetSizeLimits, Opcode::CreateBuffer,  Opcode::DestroyBuffer,  Opcode::Attach,
     Opcode::Damage,        Opcode::SetOpaque,     Opcode::RequestFrame,   Opcode::Commit,
@@ -38,6 +39,7 @@ constexpr std::array<Opcode, 98> AllOpcodes = {
     Opcode::AccessNode,    Opcode::AccessChildren, Opcode::AccessString,  Opcode::AccessRange,
     Opcode::AccessDone,    Opcode::AccessEvent,   Opcode::AccessAnnounce,
     Opcode::ClipboardSet,  Opcode::ClipboardGet,  Opcode::Wait,          Opcode::Advance,
+    Opcode::Capture,       Opcode::InjectKey,     Opcode::InjectPointer,
     Opcode::Welcome,       Opcode::Output,        Opcode::Theme,          Opcode::Configure,
     Opcode::Close,         Opcode::Release,       Opcode::Frame,          Opcode::PointerEnter,
     Opcode::PointerLeave,  Opcode::PointerMotion, Opcode::PointerButton,  Opcode::PointerScroll,
@@ -48,7 +50,8 @@ constexpr std::array<Opcode, 98> AllOpcodes = {
     Opcode::ShellState,    Opcode::ShellWindow,   Opcode::AppMenuBegin,   Opcode::AppMenuItem,
     Opcode::AppMenuEnd,    Opcode::AppMenuState,  Opcode::ShellApp,       Opcode::Notification,
     Opcode::ShellWindowGone, Opcode::ShellAppGone, Opcode::ShellHint,     Opcode::AppSetting,
-    Opcode::ClipboardData, Opcode::Time,          Opcode::Advanced,
+    Opcode::ClipboardData, Opcode::Time,          Opcode::Advanced,       Opcode::Captured,
+    Opcode::Injected,
     Opcode::AccessState,   Opcode::AccessKey,     Opcode::RelayAccessQuery,
     Opcode::RelayAccessAction, Opcode::RelayAccessNode, Opcode::RelayAccessChildren,
     Opcode::RelayAccessString, Opcode::RelayAccessRange, Opcode::RelayAccessDone,
@@ -196,7 +199,7 @@ TEST_CASE("wire.layouts: sizes, offsets and the limits", "[wire]")
     }
     CHECK(FindLayout(0) == nullptr);
     // What M42 and typing leave free, and the numbers between the requests and the events.
-    for (uint16_t opcode : {29, 42, 45, 46, 47, 48, 55, 67, 100, 139, 140, 142, 143, 147, 148, 155, 167})
+    for (uint16_t opcode : {29, 42, 45, 46, 47, 48, 55, 67, 100, 139, 140, 142, 143, 148, 155, 167})
     {
         CHECK(FindLayout(opcode) == nullptr);
     }
@@ -276,7 +279,7 @@ TEST_CASE("wire.buffer size: the limits of 1.5 in 64 bits", "[wire]")
     CHECK_FALSE(ValidRole(5));
     CHECK_FALSE(ValidRole(16));
     CHECK_FALSE(ValidRole(0xFFFFFFFF));
-    CHECK(Version == 6);
+    CHECK(Version == 7);
     CHECK(static_cast<uint32_t>(ErrorCode::NotPermitted) == 8);
     CHECK(static_cast<uint32_t>(ErrorCode::TooManyClients) == 7);
     for (uint32_t side = SideBelow; side <= SideLeft; ++side)
@@ -955,6 +958,9 @@ constexpr NumberedRow NewRows[] = {
         {Opcode::ClipboardGet, 32, Direction::Requests, ObjectRule::None, 4},
         {Opcode::Wait, 37, Direction::Requests, ObjectRule::None, 12},
         {Opcode::Advance, 38, Direction::Requests, ObjectRule::None, 8},
+        {Opcode::Capture, 39, Direction::Requests, ObjectRule::None, 36},
+        {Opcode::InjectKey, 40, Direction::Requests, ObjectRule::None, 12},
+        {Opcode::InjectPointer, 41, Direction::Requests, ObjectRule::None, 24},
         {Opcode::SettingSet, 43, Direction::Requests, ObjectRule::None, 516},
         {Opcode::SettingValue, 44, Direction::Requests, ObjectRule::None, 516},
         {Opcode::AccessAttach, 56, Direction::Requests, ObjectRule::None, 4},
@@ -991,6 +997,8 @@ constexpr NumberedRow NewRows[] = {
         {Opcode::ClipboardData, 141, Direction::Events, ObjectRule::None, 492},
         {Opcode::Time, 144, Direction::Events, ObjectRule::None, 8},
         {Opcode::Advanced, 145, Direction::Events, ObjectRule::None, 84},
+        {Opcode::Captured, 146, Direction::Events, ObjectRule::None, 28},
+        {Opcode::Injected, 147, Direction::Events, ObjectRule::None, 8},
         {Opcode::AccessState, 156, Direction::Events, ObjectRule::None, 4},
         {Opcode::AccessKey, 157, Direction::Events, ObjectRule::None, 12},
         {Opcode::RelayAccessQuery, 158, Direction::Events, ObjectRule::Numbered, 32},
@@ -1025,7 +1033,7 @@ template <typename Body> Body Random(std::mt19937& random)
 TEST_CASE("wire.numbers: every message of M42 and Y2 at its number, direction, object and size",
           "[wire]")
 {
-    CHECK(std::size(NewRows) == 65);
+    CHECK(std::size(NewRows) == 70);
     for (const NumberedRow& row : NewRows)
     {
         INFO(row.number);
@@ -1508,7 +1516,9 @@ TEST_CASE("wire.notify: the title is a first line, the rest is the body", "[wire
     notify.flags = NoticeReplaces;
     notify.glyph = 3;
     CHECK(ValidNotify(notify));
-    notify.flags = 2;
+    notify.flags = NoticeShowFolder;
+    CHECK(ValidNotify(notify));
+    notify.flags = 4;
     CHECK_FALSE(ValidNotify(notify));
     notify.flags = 0;
     notify.glyph = GlyphCount + 1;
@@ -2441,4 +2451,114 @@ TEST_CASE("wire.display: the environment's name never reaches a set-id program",
     CHECK(std::string(DisplayName("given", "other", false)) == "given");
     CHECK(std::string(DisplayName(nullptr, "other", true)) == DefaultDisplayName);
     CHECK(std::string(DisplayName("given", "other", true)) == "given");
+}
+
+TEST_CASE("wire.inject: the limits of InjectKey, InjectPointer and Injected", "[wire]")
+{
+    CHECK(ValidInjectKey({1, 1, 0}));
+    CHECK(ValidInjectKey({1, MaxKeyCode, 1}));
+    CHECK_FALSE(ValidInjectKey({1, 0, 1}));
+    CHECK_FALSE(ValidInjectKey({1, MaxKeyCode + 1, 1}));
+    CHECK_FALSE(ValidInjectKey({1, 30, 2}));
+    constexpr int32_t Far = 16384;
+    CHECK(ValidInjectPointer({1, -Far, Far, 255, -32, 32}));
+    CHECK_FALSE(ValidInjectPointer({1, -Far - 1, 0, 0, 0, 0}));
+    CHECK_FALSE(ValidInjectPointer({1, 0, Far + 1, 0, 0, 0}));
+    CHECK_FALSE(ValidInjectPointer({1, 0, 0, 256, 0, 0}));
+    CHECK_FALSE(ValidInjectPointer({1, 0, 0, 0, 33, 0}));
+    CHECK_FALSE(ValidInjectPointer({1, 0, 0, 0, 0, -33}));
+    CHECK(ValidInjected({1, InjectDone}));
+    CHECK(ValidInjected({1, InjectBusy}));
+    CHECK_FALSE(ValidInjected({1, 0}));
+    CHECK_FALSE(ValidInjected({1, InjectBusy + 1}));
+}
+
+TEST_CASE("wire.capture: Capture and Captured", "[wire]")
+{
+    const Capture screen{7, 3, CaptureScreen, 0, 0, 0, 0, 0, 0};
+    CHECK(ValidCapture(screen));
+    Capture capture = screen;
+    capture.kind = 0;
+    CHECK_FALSE(ValidCapture(capture));
+    capture.kind = CaptureRectangle + 1;
+    CHECK_FALSE(ValidCapture(capture));
+    capture = screen;
+    capture.window = 1;
+    CHECK_FALSE(ValidCapture(capture));
+    capture = screen;
+    capture.flags = CaptureNoShadow;
+    CHECK_FALSE(ValidCapture(capture));
+    for (int32_t Capture::*field : {&Capture::x, &Capture::y, &Capture::width, &Capture::height})
+    {
+        capture = screen;
+        capture.*field = 1;
+        CHECK_FALSE(ValidCapture(capture));
+    }
+
+    capture = screen;
+    capture.kind = CaptureWindow;
+    capture.window = 9;
+    CHECK(ValidCapture(capture));
+    capture.flags = CaptureNoShadow;
+    CHECK(ValidCapture(capture));
+    capture.flags = 2;
+    CHECK_FALSE(ValidCapture(capture));
+
+    const int32_t limit = FeatherOS::Graphics::Region::Limit;
+    const int32_t side = static_cast<int32_t>(MaxBufferSide);
+    const Capture rectangle{7, 3, CaptureRectangle, 0, -limit, limit, side, 1, 0};
+    CHECK(ValidCapture(rectangle));
+    for (int32_t bad : {0, -1, side + 1, INT32_MIN, INT32_MAX})
+    {
+        capture = rectangle;
+        capture.width = bad;
+        CHECK_FALSE(ValidCapture(capture));
+        capture = rectangle;
+        capture.height = bad;
+        CHECK_FALSE(ValidCapture(capture));
+    }
+    for (int32_t bad : {-limit - 1, limit + 1, INT32_MIN, INT32_MAX})
+    {
+        capture = rectangle;
+        capture.x = bad;
+        CHECK_FALSE(ValidCapture(capture));
+        capture = rectangle;
+        capture.y = bad;
+        CHECK_FALSE(ValidCapture(capture));
+    }
+    capture = rectangle;
+    capture.window = 1;
+    CHECK_FALSE(ValidCapture(capture));
+
+    const Captured done{7, CaptureDone, -3, 4, 640, 480, CapturedOpaque};
+    CHECK(ValidCaptured(done));
+    Captured captured = done;
+    captured.width = 0;
+    CHECK_FALSE(ValidCaptured(captured));
+    captured.width = MaxBufferSide + 1;
+    CHECK_FALSE(ValidCaptured(captured));
+    captured = done;
+    captured.flags = 2;
+    CHECK_FALSE(ValidCaptured(captured));
+    captured = done;
+    captured.status = 0;
+    CHECK_FALSE(ValidCaptured(captured));
+    captured.status = CaptureRate + 1;
+    CHECK_FALSE(ValidCaptured(captured));
+    const Captured small{7, CaptureTooSmall, 0, 0, MaxCaptureNeeded, 1, 0};
+    CHECK(ValidCaptured(small));
+    captured = small;
+    captured.x = 1;
+    CHECK_FALSE(ValidCaptured(captured));
+    captured = small;
+    captured.height = 0;
+    CHECK_FALSE(ValidCaptured(captured));
+    const Captured busy{7, CaptureBusy, 0, 0, 0, 0, 0};
+    CHECK(ValidCaptured(busy));
+    captured = busy;
+    captured.width = 1;
+    CHECK_FALSE(ValidCaptured(captured));
+    captured = busy;
+    captured.flags = CapturedOpaque;
+    CHECK_FALSE(ValidCaptured(captured));
 }
