@@ -1,6 +1,8 @@
 #include "user/desktop/shell/popover.h"
 
 #include "user/desktop/shell/bar_view.h"
+#include "user/desktop/shell/calendar.h"
+#include "user/desktop/shell/status.h"
 #include "user/desktop/shell/toast_layer.h"
 #include "user/graphics/nine_slice.h"
 #include "user/ui/art.h"
@@ -48,11 +50,23 @@ public:
 class Panel final : public UI::Box
 {
 public:
-    Panel(UI::Insets inset, std::function<void()> escape)
-        : UI::Box(Direction::Column), m_inset(inset), m_escape(std::move(escape))
+    Panel(UI::Insets inset, std::function<void()> escape, const char* label, bool focusable = false)
+        : UI::Box(Direction::Column), m_inset(inset), m_escape(std::move(escape)),
+          m_focusable(focusable)
     {
         SetRole(UI::Role::Group);
-        SetLabel("Notifications");
+        SetLabel(label);
+    }
+
+    // A panel with nothing to focus takes the keyboard itself, for Escape.
+    bool Focusable() const override
+    {
+        return m_focusable;
+    }
+
+    bool ShowsFocusRing() const override
+    {
+        return false;
     }
 
     void Paint(Graphics::Canvas& canvas, const UI::PaintContext& context) override
@@ -85,6 +99,7 @@ public:
 private:
     UI::Insets m_inset;
     std::function<void()> m_escape;
+    bool m_focusable;
 };
 
 // Design pixels, rounded up so that the scaled inset holds the scaled shadow.
@@ -132,6 +147,86 @@ std::unique_ptr<UI::Widget> MakeRow(const Notice& notice, int64_t now_ms,
     close->SetOnActivated(std::move(remove));
     row->Add(std::move(close));
     return row;
+}
+
+constexpr int32_t DayWidth = 32;
+
+class DayCell final : public UI::Box
+{
+public:
+    explicit DayCell(bool today) : UI::Box(Direction::Column), m_today(today)
+    {
+        SetPadding({0, 3, 0, 3});
+    }
+
+    UI::Size Measure(int32_t) override
+    {
+        return {Px(DayWidth), UI::Box::Measure(Px(DayWidth)).height};
+    }
+
+    void Paint(Graphics::Canvas& canvas, const UI::PaintContext& context) override
+    {
+        if (m_today)
+        {
+            canvas.FillRoundedRectangle({0, 0, Bounds().width, Bounds().height},
+                                        Px(UI::RadiusSmall), context.theme.accent);
+        }
+    }
+
+private:
+    bool m_today;
+};
+
+std::unique_ptr<UI::Widget> MakeDay(int32_t day, bool today)
+{
+    auto cell = std::make_unique<DayCell>(today);
+    if (day != 0)
+    {
+        auto label = std::make_unique<UI::Label>(std::to_string(day), UI::TypeRole::Body,
+                                                 today ? UI::Tone::OnAccent : UI::Tone::Text);
+        label->SetLayout({0, UI::Align::Center, false});
+        cell->Add(std::move(label));
+    }
+    if (today)
+    {
+        cell->SetIdentifier("today");
+    }
+    return cell;
+}
+
+std::unique_ptr<UI::Widget> MakeWeekdays()
+{
+    auto row = std::make_unique<UI::Box>(UI::Box::Direction::Row);
+    for (const char* name : {"M", "T", "W", "T", "F", "S", "S"})
+    {
+        auto cell = std::make_unique<DayCell>(false);
+        auto label = std::make_unique<UI::Label>(name, UI::TypeRole::Body, UI::Tone::Muted);
+        label->SetLayout({0, UI::Align::Center, false});
+        cell->Add(std::move(label));
+        row->Add(std::move(cell));
+    }
+    return row;
+}
+
+std::unique_ptr<UI::Widget> MakeMonth(const CalendarMonth& month)
+{
+    auto grid = std::make_unique<UI::Box>(UI::Box::Direction::Column);
+    grid->SetSpacing(1);
+    grid->SetLayout({0, UI::Align::Center, false});
+    grid->SetRole(UI::Role::Group);
+    grid->SetLabel("Month");
+    grid->Add(MakeWeekdays());
+    for (int32_t week = 0; week < month.Weeks(); ++week)
+    {
+        auto row = std::make_unique<UI::Box>(UI::Box::Direction::Row);
+        for (int32_t column = 0; column < 7; ++column)
+        {
+            const int32_t day = month.DayAt(week, column);
+            row->Add(MakeDay(day, day != 0 && day == month.today));
+        }
+        grid->Add(std::move(row));
+    }
+    return grid;
 }
 
 } // namespace
@@ -212,7 +307,7 @@ void NoticePopover::Build(const NoticeModel& model, int64_t now_ms, bool fresh)
     const UI::Insets design = ShadowDesignInset(m_scale);
     const UI::Insets inset{px(design.left), px(design.top), px(design.right), px(design.bottom)};
     const int32_t content = PopoverWidth - 2 * PopoverPadding;
-    auto panel = std::make_unique<Panel>(inset, [this] { Close(); });
+    auto panel = std::make_unique<Panel>(inset, [this] { Close(); }, "Notifications");
     panel->SetDetachedScale(m_scale);
     panel->SetSpacing(PopoverGap);
     panel->SetPadding({design.left + PopoverPadding, design.top + PopoverPadding,
@@ -328,6 +423,125 @@ void NoticePopover::Build(const NoticeModel& model, int64_t now_ms, bool fresh)
     }
     // Escape reaches the panel through the focus chain, so something inside it must hold the focus.
     m_window->SetFocus(dnd_switch);
+}
+
+ClockPopover::ClockPopover(Hooks hooks) : m_hooks(std::move(hooks)) {}
+
+UI::Window* ClockPopover::Surface() const
+{
+    return m_window;
+}
+
+const Wire::SetLayer& ClockPopover::Placement() const
+{
+    return m_placement;
+}
+
+UI::Size ClockPopover::BufferSize() const
+{
+    return m_size;
+}
+
+void ClockPopover::SetScale(int32_t scale)
+{
+    m_scale = scale;
+}
+
+bool ClockPopover::IsOpen() const
+{
+    return m_window != nullptr;
+}
+
+bool ClockPopover::Open(int64_t epoch_seconds, int32_t output_width, int32_t anchor_right)
+{
+    if (m_window != nullptr)
+    {
+        return true;
+    }
+    m_right = std::max(output_width - anchor_right, UI::ScalePx(MinimumRight, m_scale));
+    Build(epoch_seconds, true);
+    return m_window != nullptr;
+}
+
+void ClockPopover::Refresh(int64_t epoch_seconds)
+{
+    if (m_window != nullptr)
+    {
+        Build(epoch_seconds, false);
+    }
+}
+
+void ClockPopover::Close()
+{
+    UI::Window* window = m_window;
+    if (window == nullptr)
+    {
+        return;
+    }
+    m_window = nullptr;
+    if (m_hooks.close)
+    {
+        m_hooks.close(window);
+    }
+    if (m_hooks.closed)
+    {
+        m_hooks.closed();
+    }
+}
+
+void ClockPopover::Build(int64_t epoch_seconds, bool fresh)
+{
+    const auto px = [this](int32_t design) { return UI::ScalePx(design, m_scale); };
+    const UI::Insets design = ShadowDesignInset(m_scale);
+    const UI::Insets inset{px(design.left), px(design.top), px(design.right), px(design.bottom)};
+    auto panel = std::make_unique<Panel>(inset, [this] { Close(); }, "Calendar", true);
+    Panel* panel_widget = panel.get();
+    panel->SetDetachedScale(m_scale);
+    panel->SetSpacing(PopoverGap);
+    panel->SetPadding({design.left + PopoverPadding, design.top + PopoverPadding,
+                       design.right + PopoverPadding, design.bottom + PopoverPadding});
+    panel->Add(std::make_unique<UI::Label>(ClockTime(epoch_seconds), UI::TypeRole::Title));
+    panel->Add(
+        std::make_unique<UI::Label>(ClockDate(epoch_seconds), UI::TypeRole::Body, UI::Tone::Muted));
+    panel->Add(MakeMonth(MonthOf(epoch_seconds)));
+
+    const int32_t width = px(ClockPopoverWidth) + inset.left + inset.right;
+    const int32_t height = panel->Measure(width).height;
+    const UI::Size size{width, height};
+    Wire::SetLayer placement = {};
+    placement.layer = Wire::LayerPopover;
+    placement.edges = Wire::EdgeTop | Wire::EdgeRight;
+    placement.margin[1] = px(BarHeight) + px(BarGapBelow);
+    placement.margin[2] = m_right;
+    placement.inset[0] = inset.left;
+    placement.inset[1] = inset.top;
+    placement.inset[2] = inset.right;
+    placement.inset[3] = inset.bottom;
+    placement.keyboard = Wire::KeyboardWhileMapped;
+    placement.flags = Wire::LayerDismissable;
+
+    if (fresh)
+    {
+        m_placement = placement;
+        m_size = size;
+        m_window = m_hooks.open ? m_hooks.open(placement, size) : nullptr;
+        if (m_window == nullptr)
+        {
+            return;
+        }
+        m_window->SetOnLayerDone([this] { Close(); });
+    }
+    else if (!(size == m_size) && m_hooks.resize && m_hooks.resize(m_window, placement, size))
+    {
+        m_placement = placement;
+        m_size = size;
+    }
+    m_window->GetRoot().SetContent(std::move(panel));
+    if (!fresh)
+    {
+        m_window->Resized();
+    }
+    m_window->SetFocus(panel_widget);
 }
 
 } // namespace FeatherOS::Desktop::Shell

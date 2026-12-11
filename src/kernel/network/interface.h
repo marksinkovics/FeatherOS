@@ -44,6 +44,9 @@ bool ResolveWithoutWaiting(const IpAddress& address, MacAddress* mac);
 // Records a neighbor's hardware address. A host not known yet is only added when learn_new is
 // set, such as when it asked for one of our addresses (RFC 826, RFC 4861 7.2.3).
 void LearnNeighbor(const IpAddress& address, const MacAddress& mac, bool learn_new);
+// /proc/netstat's text: a line for the interface when there is one, else nothing. Returns the
+// text's length and takes no lock.
+size_t FormatInterfaceStats(char* buffer, size_t capacity);
 bool SendFrame(const MacAddress& destination, uint16_t type, const uint8_t* payload, size_t length);
 
 } // namespace FeatherOS::Network

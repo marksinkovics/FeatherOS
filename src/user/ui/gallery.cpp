@@ -10,6 +10,7 @@
 #include "controls/segmented.h"
 #include "controls/simple.h"
 #include "controls/slider.h"
+#include "controls/sparkline.h"
 #include "controls/table_view.h"
 #include "controls/tab_view.h"
 #include "controls/tabs.h"
@@ -644,6 +645,30 @@ std::unique_ptr<Section> TypeSection()
     return section;
 }
 
+std::unique_ptr<Section> SparklineSection()
+{
+    auto section = std::make_unique<Section>("History graphs");
+    // A wave of 40 points, 0 to 100, and a graph that has only begun.
+    uint64_t wave[Sparkline::MaximumPoints];
+    for (size_t index = 0; index < Sparkline::MaximumPoints; ++index)
+    {
+        const uint64_t phase = index % 20;
+        wave[index] = (phase < 10 ? phase : 20 - phase) * 10;
+    }
+    auto busy = std::make_unique<Sparkline>();
+    busy->SetLabel("Sample history");
+    busy->SetMaximum(100);
+    busy->SetPoints(wave, Sparkline::MaximumPoints);
+    section->Add(std::move(busy));
+    auto started = std::make_unique<Sparkline>(Tone::Ok);
+    started->SetLabel("Short history");
+    started->SetAutoMaximum(50);
+    started->SetPoints(wave, 6);
+    section->Add(std::move(started));
+    section->Add(std::make_unique<Label>("The last 40 values", TypeRole::Body, Tone::Muted));
+    return section;
+}
+
 std::unique_ptr<TableView> MakeTable(const Log& log)
 {
     auto table = std::make_unique<TableView>();
@@ -805,6 +830,7 @@ void BuildGallery(Window& window, const GalleryOptions& options)
     page->Add(ScrollSection());
     page->Add(TypeSection());
     page->Add(DataSection(window, log));
+    page->Add(SparklineSection());
 
     auto scroll = std::make_unique<ScrollView>();
     scroll->SetLabel("Gallery");

@@ -187,7 +187,8 @@ TEST_CASE("ui gallery: the window has a role and a name, and its sections come i
                                                "Cursors: hover a tile to try it",
                                                "Scroll bars",
                                                "Type: Inter and JetBrains Mono, regular only",
-                                               "Table, icons and text area"};
+                                               "Table, icons and text area",
+                                               "History graphs"};
     CHECK(sections == expected);
 }
 
@@ -442,8 +443,8 @@ TEST_CASE("ui gallery: a text field has no menu of its own yet, so the page's op
 namespace
 {
 
-constexpr uint32_t GalleryPins[UI::ThemeCount] = {0xf5ad2b08, 0x899e6cc6, 0x3025a4a7, 0x667763e3,
-                                                  0x2ba11a22, 0x10ebe250, 0x0a2c3fbb, 0x34a28151};
+constexpr uint32_t GalleryPins[UI::ThemeCount] = {0x3b31c48c, 0x69e720ee, 0x60553677, 0x951a39c3,
+                                                  0x163059ae, 0x2beb81e4, 0xc983fddb, 0x3db44131};
 
 } // namespace
 
@@ -475,7 +476,7 @@ namespace
 {
 
 constexpr uint32_t GalleryPins200[UI::ThemeCount] = {
-    0x79aa27b6, 0x52667aa3, 0x1a4c3fa0, 0x6b3e2ef1, 0x22283c47, 0x044a9254, 0x2fcdd75a, 0x1ce30770};
+    0x678b316e, 0x36295fab, 0xcb2d1ff0, 0x189505d1, 0x3ca5f2c7, 0x701e6e8c, 0x3844a0fa, 0x976e7f90};
 
 } // namespace
 

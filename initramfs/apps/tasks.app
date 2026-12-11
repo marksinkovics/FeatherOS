@@ -1,0 +1,12 @@
+name=Task Manager
+short=Tasks
+description=Processes and performance
+icon=pulse
+color=#2f6f8f
+command=/system/taskmanager
+category=System
+keywords=processes cpu memory performance monitor kill
+flags=single
+role=tasks
+rights=all
+view=

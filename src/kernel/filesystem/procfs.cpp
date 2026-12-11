@@ -19,6 +19,8 @@ enum class Kind : uint8_t
     KernelLog,
     Partitions,
     Fsstat,
+    DiskStats,
+    NetStat,
     ProcessDirectory,
     ProcessStatusFile,
     ProcessMapsFile,
@@ -31,10 +33,14 @@ constexpr char UsbName[] = "usb";
 constexpr char KernelLogName[] = "kmsg";
 constexpr char PartitionsName[] = "partitions";
 constexpr char FsstatName[] = "fsstat";
-constexpr const char* FixedNames[] = {MemoryInfoName, SystemStatName, MountsName, UsbName,
-                                      KernelLogName,  PartitionsName, FsstatName};
-constexpr Kind FixedKinds[] = {Kind::MemoryInfo, Kind::SystemStat, Kind::Mounts, Kind::UsbDevices,
-                               Kind::KernelLog,  Kind::Partitions, Kind::Fsstat};
+constexpr char DiskStatsName[] = "diskstats";
+constexpr char NetStatName[] = "netstat";
+constexpr const char* FixedNames[] = {MemoryInfoName, SystemStatName, MountsName,
+                                      UsbName,        KernelLogName,  PartitionsName,
+                                      FsstatName,     DiskStatsName,  NetStatName};
+constexpr Kind FixedKinds[] = {Kind::MemoryInfo, Kind::SystemStat, Kind::Mounts,
+                               Kind::UsbDevices, Kind::KernelLog,  Kind::Partitions,
+                               Kind::Fsstat,     Kind::DiskStats,  Kind::NetStat};
 constexpr uint32_t FixedCount = sizeof(FixedNames) / sizeof(FixedNames[0]);
 constexpr char StatusName[] = "status";
 constexpr char MapsName[] = "maps";
@@ -114,6 +120,14 @@ Kind Classify(const char* path, uint64_t* process_id)
     {
         return Kind::Fsstat;
     }
+    if (Equals(path, DiskStatsName))
+    {
+        return Kind::DiskStats;
+    }
+    if (Equals(path, NetStatName))
+    {
+        return Kind::NetStat;
+    }
     const char* rest;
     if (!ParseProcessId(path, process_id, &rest) || !ProcessExists(*process_id))
     {
@@ -183,6 +197,10 @@ uint64_t SerialNumber(Kind kind, uint64_t process_id)
         return RootSerialNumber + 6;
     case Kind::Fsstat:
         return RootSerialNumber + 7;
+    case Kind::DiskStats:
+        return RootSerialNumber + 8;
+    case Kind::NetStat:
+        return RootSerialNumber + 9;
     case Kind::ProcessDirectory:
         return FirstProcessSerialNumber + 3 * process_id;
     case Kind::ProcessStatusFile:
@@ -571,6 +589,22 @@ bool Generate(const char* path, char* buffer, size_t* length)
         }
         formatted = true;
         break;
+    case Kind::DiskStats:
+        buffer[0] = '\0';
+        if (source.disk_stats != nullptr)
+        {
+            source.disk_stats(buffer, MaximumDiskstatsFileSize);
+        }
+        formatted = true;
+        break;
+    case Kind::NetStat:
+        buffer[0] = '\0';
+        if (source.network_stats != nullptr)
+        {
+            source.network_stats(buffer, MaximumFileSize);
+        }
+        formatted = true;
+        break;
     case Kind::ProcessStatusFile:
     {
         ProcessStatus status = {};
@@ -625,6 +659,8 @@ size_t FileCapacity(const char* path)
         return MaximumMountsFileSize;
     case Kind::Fsstat:
         return MaximumFsstatFileSize;
+    case Kind::DiskStats:
+        return MaximumDiskstatsFileSize;
     case Kind::ProcessMapsFile:
         return MaximumMapsFileSize;
     default:

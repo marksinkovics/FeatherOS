@@ -3,6 +3,7 @@
 
 #include "user/desktop/compositor/desk.h"
 #include "user/desktop/compositor/server.h"
+#include "user/desktop/compositor/tasks_link.h"
 #include "user/desktop/wire/messages.h"
 
 #include <stddef.h>
@@ -57,6 +58,9 @@ public:
     bool Waiting() const;
     // The end of the nearest hold of a departed app, -1 for none.
     int64_t NextDeadline() const;
+
+    // The Tasks role's list (M44 D35), flushed with the shell's.
+    const TasksLink& Tasks() const;
 
     // Test aids: what the shell has been sent and what is still to go.
     size_t DirtyCount() const;
@@ -140,6 +144,7 @@ private:
 
     Server* m_server;
     Desk* m_desk;
+    TasksLink m_tasks;
     ClientId m_shell = 0;
     Wire::ShellState m_state = {};
     bool m_state_dirty = false;

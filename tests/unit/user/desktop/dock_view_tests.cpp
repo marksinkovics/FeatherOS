@@ -316,3 +316,86 @@ TEST_CASE("dock at 200%: the box, the insets and the zone are twice as large", "
     CHECK(DockView::Placement(44, 2000).exclusive == 2 * DockView::Placement(44).exclusive);
     CHECK(DockView::Placement(44, 2000).margin[3] == 2 * DockView::Placement(44).margin[3]);
 }
+
+TEST_CASE("dock view: at a side the buffer, box and layer follow the edge", "[dock]")
+{
+    Fixture fixture;
+    fixture.dock.SetPosition(DockPosition::Left);
+    fixture.dock.SetGeometry(44, DockAvailableVertical(768, 28));
+    const DockLayout& layout = fixture.dock.Layout();
+    CHECK(layout.width == 56);
+    CHECK(layout.height == 209);
+
+    const UI::Rectangle left = DockView::BoxOf(layout, 1000, DockPosition::Left);
+    CHECK(left.x == DockInsetBottom);
+    CHECK(left.y == DockInsetSide);
+    const UI::Rectangle right = DockView::BoxOf(layout, 1000, DockPosition::Right);
+    CHECK(right.x == DockInsetSide);
+    CHECK(right.y == DockInsetSide);
+    for (DockPosition position : {DockPosition::Left, DockPosition::Right})
+    {
+        const UI::Size buffer = DockView::BufferSize(layout, 1000, position);
+        CHECK(buffer.width == layout.width + DockInsetSide + DockInsetBottom);
+        CHECK(buffer.height == layout.height + 2 * DockInsetSide);
+    }
+
+    const Wire::SetLayer at_left = DockView::Placement(44, 1000, DockPosition::Left);
+    CHECK(at_left.edges == Wire::EdgeLeft);
+    CHECK(at_left.margin[0] == DockMargin);
+    CHECK(at_left.inset[0] == DockInsetBottom);
+    CHECK(at_left.inset[1] == DockInsetSide);
+    CHECK(at_left.inset[2] == DockInsetSide);
+    CHECK(at_left.inset[3] == DockInsetSide);
+    CHECK(at_left.exclusive == static_cast<uint32_t>(44 + DockShadowAllowance));
+    const Wire::SetLayer at_right = DockView::Placement(44, 1000, DockPosition::Right);
+    CHECK(at_right.edges == Wire::EdgeRight);
+    CHECK(at_right.margin[2] == DockMargin);
+    CHECK(at_right.inset[2] == DockInsetBottom);
+    CHECK(at_right.inset[0] == DockInsetSide);
+    CHECK(at_right.exclusive == at_left.exclusive);
+    // A layer with one edge and an exclusive zone is what the wire accepts.
+    CHECK(Wire::ValidLayer(at_left));
+    CHECK(Wire::ValidLayer(at_right));
+}
+
+TEST_CASE("dock view: a side dock moves along the column, with Up and Down", "[dock]")
+{
+    Fixture fixture;
+    fixture.dock.SetPosition(DockPosition::Right);
+    fixture.dock.SetGeometry(44, DockAvailableVertical(768, 28));
+    fixture.view->Rebuild();
+    const UI::Size size = DockView::BufferSize(fixture.dock.Layout(), 1000, DockPosition::Right);
+    fixture.view->Arrange({0, 0, size.width, size.height});
+
+    const UI::Rectangle first = fixture.view->ItemRect(0);
+    const UI::Rectangle second = fixture.view->ItemRect(1);
+    CHECK(first.x == second.x);
+    CHECK(second.y == first.y + 44 + DockGap);
+    // The tile has its room for the lift on the side away from the edge: on the left of a right dock.
+    const UI::Widget* tile = nullptr;
+    for (size_t i = 0; i < fixture.view->ChildCount(); ++i)
+    {
+        if (fixture.view->ChildAt(i)->Bounds().y == first.y)
+        {
+            tile = fixture.view->ChildAt(i);
+        }
+    }
+    REQUIRE(tile != nullptr);
+    CHECK(tile->Bounds().x == first.x - DockLift);
+    CHECK(tile->Bounds().width == 44 + DockLift);
+
+    constexpr uint16_t KeyUp = 103;
+    constexpr uint16_t KeyDown = 108;
+    REQUIRE(fixture.dock.FocusDock());
+    CHECK(fixture.view->OnKey(Key(KeyDown)));
+    CHECK(fixture.view->OnKey(Key(KeyUp)));
+    CHECK_FALSE(fixture.view->OnKey(Key(KeyRight)));
+    CHECK_FALSE(fixture.view->OnKey(Key(KeyLeft)));
+    CHECK(fixture.heard.calls == std::vector<std::string>{"move 1", "move -1"});
+
+    // At the bottom, Up and Down are not the dock's.
+    fixture.dock.SetPosition(DockPosition::Bottom);
+    fixture.heard.calls.clear();
+    CHECK_FALSE(fixture.view->OnKey(Key(KeyDown)));
+    CHECK(fixture.view->OnKey(Key(KeyRight)));
+}

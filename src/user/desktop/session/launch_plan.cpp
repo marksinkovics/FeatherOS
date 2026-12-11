@@ -94,10 +94,6 @@ bool PlanLaunch(const AppEntry& entry, size_t documents, size_t running, LaunchP
     {
         return Reject(status, LaunchStatus::Refused);
     }
-    if ((entry.flags & AppFullScreen) != 0)
-    {
-        return Reject(status, LaunchStatus::NoScreen);
-    }
     if (running >= MaxChildren)
     {
         return Reject(status, LaunchStatus::TooManyPrograms);
@@ -126,7 +122,7 @@ bool PlanLaunch(const AppEntry& entry, size_t documents, size_t running, LaunchP
     }
     // The only roles an entry can ask for. The compositor honours Capture only for a launch the
     // user made (GrantByUser).
-    made.m_roles = entry.role & (RoleSettings | RoleCapture);
+    made.m_roles = entry.role & (RoleSettings | RoleTasks | RoleCapture);
     made.m_rights = AppRights(entry);
     made.m_single = (entry.flags & AppSingle) != 0;
     *plan = made;

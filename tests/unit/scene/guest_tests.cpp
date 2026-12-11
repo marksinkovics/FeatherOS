@@ -318,7 +318,7 @@ TEST_CASE("guest: a program without the Tester role is refused for the clock", "
 TEST_CASE("guest: a screenshot of a window is the harness' picture of it", "[harness][guest]")
 {
     // tools/smoke/cases/access.py pins the same line for the guest's own gallery.
-    const std::string pinned = "uitest: screenshot 762x542 checksum 0xd09af91e\n";
+    const std::string pinned = "uitest: screenshot 762x542 checksum 0xe2e618ba\n";
     Guest guest;
     const auto& windows = guest.scene.Windows();
     REQUIRE(windows.size() == 1);

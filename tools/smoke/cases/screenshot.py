@@ -49,7 +49,8 @@ class Screenshot(ShellUi):
         # the terminal must not have wrapped.
         return (
             "desktop --user root --log --start calculator "
-            f'--shell "deskshell --log {STATUS} --dock" '
+            f'--shell "deskshell --log {STATUS} --dock '
+            '--settings /tmp/notify.conf" '
             '--compositor "--log --dev"\n'
         )
 
@@ -69,6 +70,10 @@ class Screenshot(ShellUi):
         while b'"QEMU USB Tablet" hid' not in self.out:
             yield
         self.shell_from = 0
+        # A toast that stays: the move and click below take longer than the
+        # default 5 s on a slow aarch64 guest.
+        self.Type(b"echo notify.seconds=0 > /tmp/notify.conf\n")
+        yield from self.Wait("the settings file", 2)
         mark = len(self.out)
         yield from self.StartCompositor(0)
         if self.failure is not None:
@@ -91,6 +96,9 @@ class Screenshot(ShellUi):
         scene = yield from self.Until(mark, "the toast", Toasts)
         x, y, width, height = (int(n) for n in Toasts(scene)[0][6:10])
         mark = len(self.out)
+        # The session's first tablet event does not reach the compositor on
+        # aarch64, so the click needs a move before it.
+        self.Move((x + SHOW_X, y + height - SHOW_Y))
         self.Click((x + SHOW_X, y + height - SHOW_Y))
         yield from self.Told(
             mark, "shell: dock launch files started", "Show to start Files"

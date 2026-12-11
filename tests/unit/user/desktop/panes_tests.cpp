@@ -102,7 +102,8 @@ TEST_CASE("settings T18: Desktop, Dock, Menu Bar, Workspaces and Notifications u
           "[settings][panes]")
 {
     const std::set<std::string_view> expected = {"wallpaper",        "screenshot.folder",
-                                                 "dock.size",        "workspaces.count",
+                                                 "dock.position",    "dock.size",
+                                                 "workspaces.count",
                                                  "notify.dnd",       "notify.seconds"};
     std::set<std::string_view> keys;
     for (const char* const id : {"desktop", "dockset", "menubar", "workspaces", "notify"})

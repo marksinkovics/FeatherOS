@@ -1,0 +1,44 @@
+Window "Task Manager" {Enabled,Visible}
+  Generic "" {Enabled,Visible}
+    TabList "" ="Performance" {Enabled,Visible,Focusable,Focused}
+      Tab "Processes" {Enabled,Visible}
+      Tab "Performance" {Enabled,Visible,Selected}
+      Tab "Services" {Enabled,Visible}
+    TabPanel "Performance" {Enabled,Visible}
+      ScrollView "Performance" {Enabled,Visible}
+        Generic "" {Enabled,Visible}
+          Group "CPU 0" {Enabled,Visible}
+            Generic "" {Enabled,Visible}
+              Label "CPU 0" {Enabled,Visible}
+              Label "43.1%" {Enabled,Visible}
+            Image "CPU 0 history" {Enabled,Visible}
+          Group "CPU 1" {Enabled,Visible}
+            Generic "" {Enabled,Visible}
+              Label "CPU 1" {Enabled,Visible}
+              Label "38.2%" {Enabled,Visible}
+            Image "CPU 1 history" {Enabled,Visible}
+          Group "CPU 2" {Enabled,Visible}
+            Generic "" {Enabled,Visible}
+              Label "CPU 2" {Enabled,Visible}
+              Label "39.3%" {Enabled,Visible}
+            Image "CPU 2 history" {Enabled,Visible}
+          Group "CPU 3" {Enabled,Visible}
+            Generic "" {Enabled,Visible}
+              Label "CPU 3" {Enabled,Visible}
+              Label "0.0%" {Enabled,Visible}
+            Image "CPU 3 history" {Enabled,Visible}
+          Group "Memory" {Enabled,Visible}
+            Generic "" {Enabled,Visible}
+              Label "Memory" {Enabled,Visible}
+              Label "960.0 MiB of 4096.0 MiB" {Enabled,Visible}
+            Image "Memory history" {Enabled,Visible}
+          Group "Disk" {Enabled,Visible}
+            Generic "" {Enabled,Visible}
+              Label "Disk" {Enabled,Visible}
+              Label "R 2.9 MiB/s  W 60.0 KiB/s" {Enabled,Visible}
+            Image "Disk history" {Enabled,Visible}
+          Group "Network" {Enabled,Visible}
+            Generic "" {Enabled,Visible}
+              Label "Network" {Enabled,Visible}
+              Label "In 73.2 KiB/s  Out 900 B/s" {Enabled,Visible}
+            Image "Network history" {Enabled,Visible}

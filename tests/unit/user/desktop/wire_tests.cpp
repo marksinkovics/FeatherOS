@@ -25,8 +25,8 @@ namespace
 {
 
 // The requests come first, then the events. M42's and Y2's follow the window protocol's own.
-constexpr size_t RequestCount = 15 + 16 + 11 + 2 + 2 + 1 + 2;
-constexpr std::array<Opcode, 103> AllOpcodes = {
+constexpr size_t RequestCount = 15 + 16 + 11 + 2 + 2 + 1 + 2 + 2;
+constexpr std::array<Opcode, 107> AllOpcodes = {
     Opcode::Hello,         Opcode::CreateSurface, Opcode::DestroySurface, Opcode::SetTitle,
     Opcode::SetSizeLimits, Opcode::CreateBuffer,  Opcode::DestroyBuffer,  Opcode::Attach,
     Opcode::Damage,        Opcode::SetOpaque,     Opcode::RequestFrame,   Opcode::Commit,
@@ -39,7 +39,8 @@ constexpr std::array<Opcode, 103> AllOpcodes = {
     Opcode::AccessNode,    Opcode::AccessChildren, Opcode::AccessString,  Opcode::AccessRange,
     Opcode::AccessDone,    Opcode::AccessEvent,   Opcode::AccessAnnounce,
     Opcode::ClipboardSet,  Opcode::ClipboardGet,  Opcode::Wait,          Opcode::Advance,
-    Opcode::Capture,       Opcode::InjectKey,     Opcode::InjectPointer,
+    Opcode::Capture,       Opcode::InjectKey,     Opcode::InjectPointer, Opcode::SetFullscreen,
+    Opcode::TasksAttach,
     Opcode::Welcome,       Opcode::Output,        Opcode::Theme,          Opcode::Configure,
     Opcode::Close,         Opcode::Release,       Opcode::Frame,          Opcode::PointerEnter,
     Opcode::PointerLeave,  Opcode::PointerMotion, Opcode::PointerButton,  Opcode::PointerScroll,
@@ -51,7 +52,7 @@ constexpr std::array<Opcode, 103> AllOpcodes = {
     Opcode::AppMenuEnd,    Opcode::AppMenuState,  Opcode::ShellApp,       Opcode::Notification,
     Opcode::ShellWindowGone, Opcode::ShellAppGone, Opcode::ShellHint,     Opcode::AppSetting,
     Opcode::ClipboardData, Opcode::Time,          Opcode::Advanced,       Opcode::Captured,
-    Opcode::Injected,
+    Opcode::Injected,       Opcode::TaskApp,       Opcode::TaskAppGone,
     Opcode::AccessState,   Opcode::AccessKey,     Opcode::RelayAccessQuery,
     Opcode::RelayAccessAction, Opcode::RelayAccessNode, Opcode::RelayAccessChildren,
     Opcode::RelayAccessString, Opcode::RelayAccessRange, Opcode::RelayAccessDone,
@@ -199,7 +200,7 @@ TEST_CASE("wire.layouts: sizes, offsets and the limits", "[wire]")
     }
     CHECK(FindLayout(0) == nullptr);
     // What M42 and typing leave free, and the numbers between the requests and the events.
-    for (uint16_t opcode : {29, 42, 45, 46, 47, 48, 55, 67, 100, 139, 140, 142, 143, 148, 155, 167})
+    for (uint16_t opcode : {29, 42, 45, 46, 47, 48, 55, 67, 100, 139, 140, 148, 155, 167})
     {
         CHECK(FindLayout(opcode) == nullptr);
     }
@@ -217,10 +218,33 @@ TEST_CASE("wire.pointer shapes: a stable list of their own", "[wire]")
     {
         CHECK(ValidPointerShape(shape));
     }
-    CHECK_FALSE(ValidPointerShape(PointerShapeCount + 1));
+    // None has no drawing: it comes after the last one that has.
+    CHECK(static_cast<uint32_t>(PointerShape::None) == PointerShapeCount + 1);
+    CHECK(ValidPointerShape(static_cast<uint32_t>(PointerShape::None)));
+    CHECK_FALSE(ValidPointerShape(PointerShapeCount + 2));
     CHECK_FALSE(ValidPointerShape(0xFFFFFFFF));
     CHECK(static_cast<uint32_t>(PointerShape::Arrow) == 1);
     CHECK(static_cast<uint32_t>(PointerShape::Precise) == 13);
+    CHECK(static_cast<uint32_t>(PointerShape::None) == 14);
+}
+
+TEST_CASE("wire.full screen: request 33, state bit 8, a body of one word", "[wire]")
+{
+    CHECK(static_cast<uint16_t>(Opcode::SetFullscreen) == 33);
+    CHECK(StateFullscreen == 8);
+    CHECK((StateFullscreen & (StateFocused | StateMaximized | StateSnapped)) == 0);
+    const Layout* layout = FindLayout(33);
+    REQUIRE(layout != nullptr);
+    CHECK(layout->direction == Direction::Requests);
+    CHECK(layout->object == ObjectRule::Numbered);
+    CHECK(layout->body_size == sizeof(SetFullscreen));
+    Message message;
+    std::memset(&message, 0, sizeof(message));
+    message.opcode = Opcode::SetFullscreen;
+    message.object = 3;
+    message.body.set_fullscreen = SetFullscreen{1};
+    const Bytes bytes = EncodeToBytes(message);
+    CHECK(bytes.size() == HeaderSize + 4);
 }
 
 TEST_CASE("wire.frame size: 8 to 1024 and a multiple of 4", "[wire]")
@@ -279,7 +303,7 @@ TEST_CASE("wire.buffer size: the limits of 1.5 in 64 bits", "[wire]")
     CHECK_FALSE(ValidRole(5));
     CHECK_FALSE(ValidRole(16));
     CHECK_FALSE(ValidRole(0xFFFFFFFF));
-    CHECK(Version == 7);
+    CHECK(Version == 9);
     CHECK(static_cast<uint32_t>(ErrorCode::NotPermitted) == 8);
     CHECK(static_cast<uint32_t>(ErrorCode::TooManyClients) == 7);
     for (uint32_t side = SideBelow; side <= SideLeft; ++side)
@@ -956,6 +980,7 @@ constexpr NumberedRow NewRows[] = {
         {Opcode::ClipboardSet, 30, Direction::Requests, ObjectRule::None, 492},
         {Opcode::AppMenuChoose, 31, Direction::Requests, ObjectRule::None, 12},
         {Opcode::ClipboardGet, 32, Direction::Requests, ObjectRule::None, 4},
+        {Opcode::TasksAttach, 34, Direction::Requests, ObjectRule::None, 0},
         {Opcode::Wait, 37, Direction::Requests, ObjectRule::None, 12},
         {Opcode::Advance, 38, Direction::Requests, ObjectRule::None, 8},
         {Opcode::Capture, 39, Direction::Requests, ObjectRule::None, 36},
@@ -995,6 +1020,8 @@ constexpr NumberedRow NewRows[] = {
         {Opcode::ShellHint, 137, Direction::Events, ObjectRule::None, 8},
         {Opcode::AppSetting, 138, Direction::Events, ObjectRule::Numbered, 516},
         {Opcode::ClipboardData, 141, Direction::Events, ObjectRule::None, 492},
+        {Opcode::TaskApp, 142, Direction::Events, ObjectRule::Numbered, 80},
+        {Opcode::TaskAppGone, 143, Direction::Events, ObjectRule::Numbered, 0},
         {Opcode::Time, 144, Direction::Events, ObjectRule::None, 8},
         {Opcode::Advanced, 145, Direction::Events, ObjectRule::None, 84},
         {Opcode::Captured, 146, Direction::Events, ObjectRule::None, 28},
@@ -1033,7 +1060,7 @@ template <typename Body> Body Random(std::mt19937& random)
 TEST_CASE("wire.numbers: every message of M42 and Y2 at its number, direction, object and size",
           "[wire]")
 {
-    CHECK(std::size(NewRows) == 70);
+    CHECK(std::size(NewRows) == 73);
     for (const NumberedRow& row : NewRows)
     {
         INFO(row.number);
@@ -1067,7 +1094,8 @@ TEST_CASE("wire.numbers: every message of M42 and Y2 at its number, direction, o
         layouts += FindLayout(static_cast<uint16_t>(number)) != nullptr ? 1 : 0;
     }
     CHECK(layouts == AllOpcodes.size());
-    CHECK(AllOpcodes.size() == 33 + std::size(NewRows));
+    // 33 of M39, M44's SetFullscreen, and the rows above.
+    CHECK(AllOpcodes.size() == 33 + 1 + std::size(NewRows));
 }
 
 TEST_CASE("wire.relayed bodies: two opcodes, one layout, each in its own direction", "[wire]")
@@ -1164,7 +1192,7 @@ TEST_CASE("wire.strings of the new messages: one fixed string, terminated and ze
         {Opcode::Notify, 12, 384},           {Opcode::Notification, 12, 384},
         {Opcode::SettingSet, 4, 512},        {Opcode::SettingValue, 4, 512},
         {Opcode::AppSetting, 4, 512},        {Opcode::SettingChanged, 4, 512},
-        {Opcode::ShellWindow, 36, 128},      {Opcode::ShellApp, 16, 64},
+        {Opcode::ShellWindow, 36, 128},      {Opcode::ShellApp, 16, 64}, {Opcode::TaskApp, 16, 64},
         {Opcode::AccessAction, 24, 256},     {Opcode::RelayAccessAction, 24, 256},
         {Opcode::AccessString, 20, 256},     {Opcode::RelayAccessString, 20, 256},
         {Opcode::AccessAnnounce, 8, 256},    {Opcode::RelayAccessAnnounce, 8, 256},

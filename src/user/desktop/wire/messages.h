@@ -16,8 +16,10 @@ constexpr uint32_t Magic = 0x4B534446; // "FDSK"
 // shape 13 (S2 built 30, 32 and 141). Compositor time takes requests 37 and 38 and events 144 and
 // 145 (docs/design/compositor-time.md); the access lane's change shares this version. 7 is M49's
 // (docs/design/screenshot.md): request 39 and event 146, the notice flag NoticeShowFolder, and the
-// numbers of input injection, which has no layouts yet.
-constexpr uint32_t Version = 7;
+// numbers of input injection, which has no layouts yet. 8 is M44's F1a: request 33 SetFullscreen,
+// the Configure state bit 8 and the pointer shape 14 (13 went to Precise). 9 is the Task Manager's
+// (D2c): request 34 and events 142 and 143.
+constexpr uint32_t Version = 9;
 
 // The abstract name the compositor listens on; FEATHER_DISPLAY replaces it on both ends.
 constexpr char DefaultDisplayName[] = "feather-desktop";
@@ -91,6 +93,8 @@ enum class Opcode : uint16_t
     ClipboardSet = 30,
     AppMenuChoose = 31,
     ClipboardGet = 32,
+    SetFullscreen = 33,
+    TasksAttach = 34,
     Wait = 37,
     Advance = 38,
     Capture = 39,
@@ -154,6 +158,8 @@ enum class Opcode : uint16_t
     ShellHint = 137,
     AppSetting = 138,
     ClipboardData = 141,
+    TaskApp = 142,
+    TaskAppGone = 143,
     Time = 144,
     Advanced = 145,
     Captured = 146,
@@ -205,6 +211,9 @@ constexpr uint32_t StateMaximized = 2;
 // The window is in a zone: its size is the compositor's to fix, so a client does not resize
 // itself. A client ignores state bits it does not know.
 constexpr uint32_t StateSnapped = 4;
+// The window is in the full-screen state: its size is the output's, whether or not it covers the
+// bar and the dock now (that needs the focus).
+constexpr uint32_t StateFullscreen = 8;
 
 constexpr uint32_t KeyRelease = 0;
 constexpr uint32_t KeyPress = 1;
@@ -228,7 +237,10 @@ enum class PointerShape : uint32_t
     ResizeNesw = 11,
     NotAllowed = 12,
     Precise = 13,
+    // No pointer at all; honoured only over a window that covers the screen (I27), else an arrow.
+    None = 14,
 };
+// The shapes that have a drawing; None has none.
 constexpr uint32_t PointerShapeCount = 13;
 
 enum class ErrorCode : uint32_t
@@ -246,7 +258,7 @@ enum class ErrorCode : uint32_t
 
 // Requests with no struct below have an empty body: DestroySurface, DestroyBuffer, RequestFrame;
 // events: Close, Release, PointerLeave, KeyLeave, PopupDone, and M42's LayerDone, QuitRequested,
-// OpenWindow, ShellWindowGone, ShellAppGone.
+// OpenWindow, ShellWindowGone, ShellAppGone; the request TasksAttach and the event TaskAppGone.
 
 struct Hello
 {
@@ -337,6 +349,16 @@ struct SetPointer
     uint32_t shape; // a PointerShape, checked with ValidPointerShape
 };
 static_assert(sizeof(SetPointer) == 4 && offsetof(SetPointer, shape) == 0);
+
+// Asks for the output's whole size (on 1) or gives it up (0); the compositor answers with
+// Configure. Only a window that has the focus is taken into the state; a request of any other is
+// ignored, and leaving is always allowed.
+struct SetFullscreen
+{
+    static constexpr Opcode Op = Opcode::SetFullscreen;
+    uint32_t on;
+};
+static_assert(sizeof(SetFullscreen) == 4 && offsetof(SetFullscreen, on) == 0);
 
 struct Pong
 {
@@ -547,6 +569,7 @@ union Body
     SetOpaque set_opaque;
     Commit commit;
     SetPointer set_pointer;
+    SetFullscreen set_fullscreen;
     Pong pong;
     PlacePopup place_popup;
     Welcome welcome;
@@ -587,6 +610,7 @@ union Body
     ShellState shell_state;
     ShellWindow shell_window;
     ShellApp shell_app;
+    TaskApp task_app;
     ShellHint shell_hint;
     AccessAttach access_attach;
     AccessQuery access_query;

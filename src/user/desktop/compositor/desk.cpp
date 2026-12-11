@@ -563,6 +563,11 @@ void Desk::StartSwitch()
 
 Wm::Rectangle Desk::BoxOf(const Entry& entry) const
 {
+    if (entry.covering)
+    {
+        const Wm::Size output = m_manager.GetOutput();
+        return {0, 0, output.width, output.height};
+    }
     int64_t left = entry.rectangle.x;
     int64_t top = entry.rectangle.y;
     int64_t right = left + entry.rectangle.width;
@@ -602,9 +607,10 @@ bool Desk::CaptureNodes(SurfaceId surface, bool shadow, std::vector<NodeId>* nod
     NodesOf(*entry, nodes);
     Wm::Rectangle covered = entry->rectangle;
     *opaque = false;
-    if (shadow)
+    if (shadow || entry->covering)
     {
         covered = BoxOf(*entry);
+        *opaque = entry->covering && !entry->argb;
     }
     else
     {
@@ -1131,6 +1137,19 @@ UI::PointerId Desk::Pointer() const
     return m_hover_shape;
 }
 
+bool Desk::PointerHidden() const
+{
+    if (m_spinner.Running(m_now) || m_grab.active || m_overview_grab.active ||
+        m_pointer_surface == 0 || !m_server->IsMapped(m_pointer_surface))
+    {
+        return false;
+    }
+    // Honoured over the window that covers the screen only: anywhere else the arrow shows (I27).
+    return m_server->PointerShapeOf(m_pointer_surface) ==
+               static_cast<uint32_t>(Wire::PointerShape::None) &&
+           Covering(m_pointer_surface);
+}
+
 size_t Desk::QueuedEvents() const
 {
     return m_events.size();
@@ -1140,6 +1159,73 @@ Desk::Entry* Desk::Find(SurfaceId surface) const
 {
     const auto found = m_entries.find(surface);
     return found == m_entries.end() ? nullptr : found->second.get();
+}
+
+bool Desk::FullscreenOf(SurfaceId window) const
+{
+    const Entry* entry = Find(window);
+    return entry != nullptr && entry->fullscreen;
+}
+
+bool Desk::Covering(SurfaceId window) const
+{
+    const Entry* entry = Find(window);
+    return entry != nullptr && entry->covering;
+}
+
+// I27: the layer is held by the focus, the visibility and the committed size, never by the state
+// alone.
+bool Desk::Covers(const Entry& entry, const Wm::WindowInfo& info) const
+{
+    const Wm::Size output = m_manager.GetOutput();
+    return entry.fullscreen && info.focused && info.visible && entry.buffer == output;
+}
+
+void Desk::TakeFullscreen(Entry* entry)
+{
+    bool on = false;
+    if (!m_server->TakeFullscreen(entry->id, &on))
+    {
+        return;
+    }
+    Wm::WindowInfo info;
+    if (!m_manager.Info(entry->id, &info))
+    {
+        return;
+    }
+    const Wm::FrameStyle style = m_manager.GetStyle();
+    const Wm::Size frame{info.frame.width, info.frame.height};
+    const auto leave = [&](Entry* leaving)
+    {
+        Wm::WindowInfo left;
+        if (!leaving->fullscreen || !m_manager.Info(leaving->id, &left))
+        {
+            return;
+        }
+        leaving->fullscreen = false;
+        const Wm::Size size{left.frame.width, left.frame.height};
+        leaving->resize.Start(size, size != Wm::NaturalFrame(leaving->buffer, style),
+                              Wm::CapRequest(Wm::ContentSize(size, style)), m_now);
+    };
+    if (!on)
+    {
+        leave(entry);
+    }
+    else if (m_manager.Focused() == entry->id && !entry->fullscreen)
+    {
+        // One at a time: a second request takes the state over.
+        for (auto& other : m_entries)
+        {
+            if (other.second.get() != entry)
+            {
+                leave(other.second.get());
+            }
+        }
+        entry->fullscreen = true;
+        entry->resize.Start(frame, false, {0, 0}, m_now);
+    }
+    m_dirty = true;
+    m_refresh = true;
 }
 
 bool Desk::FrameOf(SurfaceId surface, Wm::Rectangle* frame) const
@@ -1217,6 +1303,16 @@ bool Desk::Follow(Entry* entry)
     }
     const Wm::FrameStyle style = m_manager.GetStyle();
     const Wm::Rectangle rectangle = ShownFrame(*entry, info);
+    const bool cover = Covers(*entry, info);
+    const bool leaving = entry->covering && !cover;
+    if (cover)
+    {
+        m_manager.SetCover(entry->id);
+    }
+    else if (m_manager.Cover() == entry->id)
+    {
+        m_manager.SetCover(0);
+    }
     // Where the pointer finds the window is where it is drawn, also while the client's old size is.
     m_manager.SetDrawn(entry->id, entry->resize.Waiting() ? &rectangle : nullptr);
     FrameLook look;
@@ -1231,7 +1327,7 @@ bool Desk::Follow(Entry* entry)
     look.hovered = m_hover_window == entry->id ? m_hover_part : Wm::Part::None;
     look.pressed =
         m_grab.active && m_grab.window == entry->id && m_grab.shown ? m_grab.part : Wm::Part::None;
-    if (entry->applied && info.visible == entry->visible &&
+    if (entry->applied && cover == entry->covering && info.visible == entry->visible &&
         SameRectangle(rectangle, entry->rectangle) && entry->decoration->Look().SameAs(look))
     {
         return false;
@@ -1258,26 +1354,49 @@ bool Desk::Follow(Entry* entry)
     const Wm::Rectangle area = Wm::ContentRect(look.frame, style);
     const int32_t content_x = UI::Saturate(static_cast<int64_t>(rectangle.x) + area.x);
     const int32_t content_y = UI::Saturate(static_cast<int64_t>(rectangle.y) + area.y);
-    if (!entry->applied || content_x != entry->content_x || content_y != entry->content_y)
+    if (cover)
     {
-        m_server->PlaceSurface(entry->id, content_x, content_y);
+        // Edge to edge from the screen's corner, square, with nothing around it.
+        const Wm::Size output = m_manager.GetOutput();
+        if (!entry->covering)
+        {
+            m_scene->SetLayer(entry->content, Layer::Fullscreen);
+            m_server->PlaceSurface(entry->id, 0, 0);
+        }
+        m_scene->SetSourceOffset(entry->content, 0, 0, output.width, output.height);
+        m_scene->SetBottomRadius(entry->content, 0);
     }
-    // What a mapping leaves on the node (an offset, a radius, hidden) is set anew every time.
-    m_scene->SetSourceOffset(entry->content, 0, 0, area.width, area.height);
-    m_scene->SetBottomRadius(entry->content, ContentRadius(look));
-    if (!entry->applied || info.visible != entry->visible)
+    else
+    {
+        if (leaving)
+        {
+            m_scene->SetLayer(entry->content, Layer::Normal);
+            // The node came back on top of its layer: the stacking is raised anew.
+            m_order.clear();
+        }
+        if (!entry->applied || leaving || content_x != entry->content_x ||
+            content_y != entry->content_y)
+        {
+            m_server->PlaceSurface(entry->id, content_x, content_y);
+        }
+        // What a mapping leaves on the node (an offset, a radius, hidden) is set anew every time.
+        m_scene->SetSourceOffset(entry->content, 0, 0, area.width, area.height);
+        m_scene->SetBottomRadius(entry->content, ContentRadius(look));
+    }
+    if (!entry->applied || info.visible != entry->visible || cover != entry->covering)
     {
         const bool shown = info.visible && entry->veils == 0;
-        m_scene->SetVisible(entry->shadow, shown);
-        m_scene->SetVisible(entry->frame, shown);
+        m_scene->SetVisible(entry->shadow, shown && !cover);
+        m_scene->SetVisible(entry->frame, shown && !cover);
         m_scene->SetVisible(entry->content, shown);
     }
+    entry->covering = cover;
     entry->applied = true;
     entry->visible = info.visible;
     entry->minimized = info.minimized;
     entry->rectangle = rectangle;
-    entry->content_x = content_x;
-    entry->content_y = content_y;
+    entry->content_x = cover ? 0 : content_x;
+    entry->content_y = cover ? 0 : content_y;
     if (minimizing && !entry->quiet_minimize)
     {
         StartFlight(entry->id, flown_from, FlightTarget(entry->id), false);
@@ -1941,6 +2060,7 @@ void Desk::OnMapped(const Event& event)
     entry->shadow = m_scene->Add(Layer::Normal);
     entry->frame = m_scene->Add(Layer::Normal);
     m_entries[id] = std::move(created);
+    TakeFullscreen(entry);
     Follow(entry);
     if (m_shown)
     {
@@ -1990,6 +2110,12 @@ void Desk::OnCommitted(const Event& event)
     Wm::WindowInfo info;
     if (!m_manager.Info(entry->id, &info))
     {
+        return;
+    }
+    if (entry->fullscreen)
+    {
+        // The buffer is the output's; the policy's frame stays what it was before the state.
+        m_dirty = true;
         return;
     }
     // The frame the buffer makes by itself, as far as the policy lets a window go: a buffer larger
@@ -2088,6 +2214,11 @@ bool Desk::Reconcile(Entry* entry)
         entry->resize.Force();
         changed = true;
     }
+    if (entry->fullscreen)
+    {
+        // The output's size is not the policy's frame, which waits for the state to end.
+        return SendConfigure(entry, info) || changed;
+    }
     const Wm::FrameStyle style = m_manager.GetStyle();
     const Wm::Rectangle wanted = WantedFrame(*entry, info);
     const Wm::Size size{wanted.width, wanted.height};
@@ -2109,8 +2240,13 @@ bool Desk::SendConfigure(Entry* entry, const Wm::WindowInfo& info)
     uint32_t state = info.focused ? Wire::StateFocused : 0;
     state |= info.zone == Wm::Zone::Max ? Wire::StateMaximized : 0;
     state |= info.zone != Wm::Zone::None ? Wire::StateSnapped : 0;
+    state |= entry->fullscreen ? Wire::StateFullscreen : 0;
     Wm::Size size{0, 0};
-    if (entry->resize.Pending())
+    if (entry->fullscreen)
+    {
+        size = m_manager.GetOutput();
+    }
+    else if (entry->resize.Pending())
     {
         size = entry->resize.Content();
     }
@@ -2147,6 +2283,7 @@ void Desk::OnChanged(const Event& event)
     }
     entry->title = m_server->TitleOf(entry->id);
     m_manager.SetLimits(entry->id, LimitsOf(entry->id));
+    TakeFullscreen(entry);
     m_dirty = true;
 }
 
@@ -2434,7 +2571,8 @@ PressResult Desk::Press(int32_t x, int32_t y, uint32_t button, uint32_t, uint32_
             return {PressAction::Grab, true, window};
         }
     }
-    if (button == BTN_LEFT && m_super_held)
+    // The window over the whole screen is not moved by the pointer.
+    if (button == BTN_LEFT && m_super_held && window != m_manager.Cover())
     {
         Wm::WindowInfo info;
         if (m_manager.Info(window, &info))

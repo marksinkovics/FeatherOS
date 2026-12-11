@@ -688,3 +688,86 @@ TEST_CASE("dock: a hidden app is listed only while it has a window", "[dock]")
     dock.Update(mirror, registry, 0);
     CHECK(Find(dock, "shot") != NoItem);
 }
+
+TEST_CASE("dock: at a side the items run down a column and the box is centred", "[dock]")
+{
+    const Session::Registry registry = MakeRegistry({"a", "b", "c", "d", "e"});
+    ShellMirror mirror;
+    SetState(mirror, 1, 0);
+    AddApp(mirror, 1, "d", Launched);
+    AddApp(mirror, 2, "e", Launched);
+    DockModel dock;
+    dock.SetPinned({"a", "b", "c"});
+    dock.Update(mirror, registry, 0);
+    CHECK(dock.Position() == DockPosition::Bottom);
+
+    dock.SetPosition(DockPosition::Left);
+    dock.SetGeometry(44, DockAvailableVertical(1024, 28));
+    const DockLayout& layout = dock.Layout();
+    // The bottom's layout turned: the thickness is across, the length down.
+    CHECK(layout.width == 56);
+    CHECK(layout.height == 257);
+    REQUIRE(layout.slots.size() == 6);
+    const int32_t ys[] = {6, 54, 102, 152, 159, 207};
+    for (size_t i = 0; i < 6; ++i)
+    {
+        CHECK(layout.slots[i].rect.y == ys[i]);
+    }
+    CHECK(layout.slots[0].rect.x == 6);
+    CHECK(layout.slots[3].rect.x == 10);
+    CHECK(layout.slots[3].rect.width == 36);
+    CHECK(layout.slots[3].rect.height == 1);
+
+    CHECK(dock.ItemAt(20, 6) == 0);
+    CHECK(dock.ItemAt(20, 50) == NoItem);  // in the gap
+    CHECK(dock.ItemAt(20, 152) == NoItem); // the separator
+    CHECK(dock.ItemAt(20, 159) == 4);
+    CHECK(dock.ItemAt(2, 20) == NoItem);
+
+    const DockRect at_left = dock.BoxOn(1920, 1080);
+    CHECK(at_left.x == DockMargin);
+    CHECK(at_left.y == (1080 - 257) / 2);
+    const std::vector<DockIconRect> rects = dock.IconRects(1920, 1080);
+    REQUIRE(rects.size() == 2);
+    CHECK(rects[0].rect.x == DockMargin + 6);
+    CHECK(rects[0].rect.y == at_left.y + 159);
+    CHECK(rects[1].rect.y == at_left.y + 207);
+
+    dock.SetPosition(DockPosition::Right);
+    dock.SetGeometry(44, DockAvailableVertical(1024, 28));
+    CHECK(dock.Layout().width == 56);
+    const DockRect at_right = dock.BoxOn(1920, 1080);
+    CHECK(at_right.x == 1920 - DockMargin - 56);
+    CHECK(at_right.y == at_left.y);
+    CHECK(dock.IconRects(1920, 1080)[0].rect.x == at_right.x + 6);
+
+    dock.SetPosition(DockPosition::Bottom);
+    dock.SetGeometry(44, DockAvailable(1024));
+    CHECK(dock.Layout().width == 257);
+    CHECK(dock.Layout().height == 56);
+    const DockRect at_bottom = dock.BoxOn(1920, 1080);
+    CHECK(at_bottom.x == 831);
+    CHECK(at_bottom.y == 1080 - DockMargin - 56);
+}
+
+TEST_CASE("dock: a column too long for the screen leaves items out, bar and margins kept clear",
+          "[dock]")
+{
+    CHECK(DockAvailableVertical(768, 28) == 768 - 2 * (28 + DockMargin));
+    CHECK(DockAvailableVertical(1536, 28, 2000) == 1536 - 4 * (28 + DockMargin));
+
+    std::vector<std::string> ids;
+    for (int i = 0; i < 12; ++i)
+    {
+        ids.push_back("app" + std::to_string(i));
+    }
+    const Session::Registry registry = MakeRegistry(ids);
+    ShellMirror mirror;
+    DockModel dock;
+    dock.SetPinned(ids);
+    dock.SetPosition(DockPosition::Left);
+    dock.Update(mirror, registry, 0);
+    dock.SetGeometry(64, DockAvailableVertical(480, 28));
+    CHECK(dock.Layout().height <= DockAvailableVertical(480, 28));
+    CHECK(dock.Layout().left_out > 0);
+}

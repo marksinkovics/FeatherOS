@@ -60,7 +60,7 @@ One file per milestone, with its plan and completion record.
 - 41. [Toolkit And UI Elements](milestones/M41.md): Complete
 - 42. [Desktop Shell](milestones/M42.md): Complete; P4 (idle CPU) is met
 - 43. [Session: Login, Lock, Power](milestones/M43.md): Complete; reduced scope, open items in its file
-- 44. [Core Apps](milestones/M44.md): Complete; reduced scope, no Task Manager or games in windows
+- 44. [Core Apps](milestones/M44.md): Complete; reduced scope; the Task Manager and the games in windows were added on `feat/taskmanager` (night run, 2026-12-10; awaiting the owner's merge)
 - 45. [Polish, Scaling And Real Hardware](milestones/M45.md): In progress; reduced scope, built except the rest of the owner's laptop run; M45b postponed
 - 46. [GPU Tier](milestones/M46.md): Planned, Not Started
 - 47. [Games That Fill The Screen](milestones/M47.md): Deferred

@@ -3,6 +3,7 @@
 #include "libc/include/featheros/framebuffer.h"
 #include "user/gfx_check.h"
 #include "user/graphics/display.h"
+#include "user/graphics/display_backend.h"
 #include "user/graphics/font.h"
 #include "user/graphics/region.h"
 #include "user/graphics/surface.h"
@@ -1117,4 +1118,229 @@ TEST_CASE("a display decodes the events it reads", "[graphics]")
         Fake.info_fails = true;
         CHECK(display.DroppedEvents(&dropped) == Status::InfoFailed);
     }
+}
+
+namespace
+{
+
+struct BackendLog
+{
+    int made = 0;
+    int opened = 0;
+    int started = 0;
+    int closed = 0;
+    int destroyed = 0;
+    bool open_fails = false;
+    std::vector<Graphics::Rectangle> presented;
+    std::vector<size_t> calls;
+    std::vector<Graphics::Event> events;
+    int present_error = 0;
+};
+
+BackendLog Backend;
+
+class FakeBackend final : public Graphics::DisplayBackend
+{
+public:
+    ~FakeBackend() override { ++Backend.destroyed; }
+
+    Graphics::Status Open(int32_t* width, int32_t* height, uint32_t* console) override
+    {
+        ++Backend.opened;
+        if (Backend.open_fails)
+        {
+            return Graphics::Status::OpenFailed;
+        }
+        *width = 40;
+        *height = 30;
+        *console = 0;
+        return Graphics::Status::Ok;
+    }
+    Graphics::Status Start(uint32_t) override
+    {
+        ++Backend.started;
+        return Graphics::Status::Ok;
+    }
+    void Close() override { ++Backend.closed; }
+    Graphics::Status Present(const Graphics::Surface&, const Graphics::Rectangle* areas,
+                             size_t count) override
+    {
+        Backend.calls.push_back(count);
+        Backend.presented.insert(Backend.presented.end(), areas, areas + count);
+        return Backend.present_error != 0 ? Graphics::Status::PresentFailed : Graphics::Status::Ok;
+    }
+    Graphics::Status WaitEvent(int32_t, Graphics::Event* event) override
+    {
+        if (Backend.events.empty())
+        {
+            return Graphics::Status::Timeout;
+        }
+        *event = Backend.events.front();
+        Backend.events.erase(Backend.events.begin());
+        return Graphics::Status::Ok;
+    }
+    Graphics::Status DroppedEvents(uint32_t* count) override
+    {
+        *count = 7;
+        return Graphics::Status::Ok;
+    }
+    int Descriptor() const override { return 42; }
+    int Error() const override { return Backend.present_error; }
+};
+
+Graphics::DisplayBackend* MakeFakeBackend()
+{
+    ++Backend.made;
+    return new FakeBackend;
+}
+
+Graphics::DisplayBackend* MakeNoBackend()
+{
+    ++Backend.made;
+    return nullptr;
+}
+
+struct FactoryScope
+{
+    explicit FactoryScope(Graphics::WindowBackendFactory factory)
+    {
+        Backend = BackendLog{};
+        Graphics::SetWindowBackendFactory(factory);
+    }
+    ~FactoryScope() { Graphics::SetWindowBackendFactory(nullptr); }
+};
+
+} // namespace
+
+TEST_CASE("a display on a console never asks for a window (I28, T30)", "[graphics][display]")
+{
+    Fake = Kernel{};
+    FactoryScope scope(MakeFakeBackend);
+    Fake.console = 2;
+    Display display(&FakeSystem);
+    REQUIRE(display.Open() == Status::Ok);
+    CHECK(Backend.made == 0);
+    CHECK(Fake.acquired == 1);
+    CHECK(display.Console() == 2);
+    CHECK(display.Descriptor() == 7);
+    display.Close();
+    CHECK(Fake.released == 1);
+}
+
+TEST_CASE("a display off a console uses the window backend (T30)", "[graphics][display]")
+{
+    Fake = Kernel{};
+    FactoryScope scope(MakeFakeBackend);
+    Fake.console = 0;
+    Display display(&FakeSystem);
+
+    SECTION("the backend gives the size and the descriptor, and the framebuffer is untouched")
+    {
+        REQUIRE(display.Open() == Status::Ok);
+        CHECK(Backend.made == 1);
+        CHECK(Backend.started == 1);
+        CHECK(Fake.acquired == 0);
+        CHECK(display.Width() == 40);
+        CHECK(display.Height() == 30);
+        CHECK(display.Console() == 0);
+        CHECK(display.Descriptor() == 42);
+        CHECK(display.Open() == Status::Ok);
+        CHECK(Backend.made == 1);
+        display.Close();
+        CHECK(Backend.closed == 1);
+        CHECK(display.Descriptor() == -1);
+    }
+    SECTION("the rectangles reach the backend as they are, in one call")
+    {
+        REQUIRE(display.Open() == Status::Ok);
+        display.Invalidate(2, 3, 4, 5);
+        display.Invalidate(20, 20, 6, 6);
+        CHECK(display.Present() == Status::Ok);
+        REQUIRE(Backend.calls.size() == 1);
+        REQUIRE(Backend.presented.size() == 2);
+        CHECK(Backend.presented[0].x == 2);
+        CHECK(Backend.presented[0].width == 4);
+        CHECK(Backend.presented[1].y == 20);
+        CHECK(display.Present() == Status::Ok);
+        CHECK(Backend.presented.size() == 2 + 0);
+    }
+    SECTION("a region is clipped to the screen, and many rectangles become their bounds")
+    {
+        REQUIRE(display.Open() == Status::Ok);
+        Graphics::Region region;
+        region.Add(Graphics::Rectangle{30, 20, 30, 30});
+        CHECK(display.Present(region) == Status::Ok);
+        REQUIRE(Backend.presented.size() == 1);
+        CHECK(Backend.presented[0].width == 10);
+        CHECK(Backend.presented[0].height == 10);
+        Backend.presented.clear();
+        Graphics::Region many;
+        for (int index = 0; index < 20; ++index)
+        {
+            many.Add(Graphics::Rectangle{index * 2, 0, 1, 1});
+        }
+        CHECK(display.Present(many) == Status::Ok);
+        REQUIRE(Backend.presented.size() == 1);
+        CHECK(Backend.presented[0].width == 39);
+    }
+    SECTION("events, dropped counts and failures come from the backend")
+    {
+        REQUIRE(display.Open() == Status::Ok);
+        Backend.events.push_back({Graphics::EventKind::Press, 2, 30, 99});
+        Graphics::Event event = {};
+        CHECK(display.WaitEvent(0, &event) == Status::Ok);
+        CHECK(event.kind == Graphics::EventKind::Press);
+        CHECK(event.code == 30);
+        CHECK(event.modifiers == 2);
+        CHECK(display.WaitEvent(0, &event) == Status::Timeout);
+        uint32_t dropped = 0;
+        CHECK(display.DroppedEvents(&dropped) == Status::Ok);
+        CHECK(dropped == 7);
+        Backend.present_error = EPIPE;
+        display.InvalidateAll();
+        CHECK(display.Present() == Status::PresentFailed);
+        CHECK(display.Error() == EPIPE);
+    }
+    SECTION("a backend that fails to open is dropped and the framebuffer is tried")
+    {
+        Backend.open_fails = true;
+        Fake.acquire_fails = true;
+        Fake.acquire_error = ENOTTY;
+        CHECK(display.Open() == Status::AcquireFailed);
+        CHECK(display.Error() == ENOTTY);
+        CHECK(Backend.opened == 1);
+        CHECK(Backend.destroyed == 1);
+        CHECK(Fake.opened == 2);
+    }
+    SECTION("a program that cannot connect gets the framebuffer")
+    {
+        Graphics::SetWindowBackendFactory(MakeNoBackend);
+        Fake.acquire_fails = true;
+        Fake.acquire_error = ENOTTY;
+        CHECK(display.Open() == Status::AcquireFailed);
+        CHECK(Backend.made == 1);
+        CHECK(Fake.acquired == 0);
+    }
+    SECTION("the backend goes with the display")
+    {
+        {
+            Display inner(&FakeSystem);
+            REQUIRE(inner.Open() == Status::Ok);
+            Display moved(static_cast<Display&&>(inner));
+            CHECK_FALSE(inner.IsOpen());
+            CHECK(moved.IsOpen());
+        }
+        CHECK(Backend.closed == 1);
+        CHECK(Backend.destroyed == 1);
+    }
+}
+
+TEST_CASE("a display with no registered factory ignores the terminal", "[graphics][display]")
+{
+    Fake = Kernel{};
+    Fake.console = 0;
+    Display display(&FakeSystem);
+    REQUIRE(display.Open() == Status::Ok);
+    CHECK(Fake.opened == 1);
+    CHECK(Fake.acquired == 1);
 }

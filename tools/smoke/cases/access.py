@@ -66,7 +66,7 @@ PRIMARY = b'Button "Primary"'
 TOAST = b'Toast "Copy finished"'
 # The host's picture of the same window has this checksum
 # (tests/unit/scene/guest_tests.cpp).
-SHOT = b"uitest: screenshot 762x542 checksum 0xd09af91e"
+SHOT = b"uitest: screenshot 762x542 checksum 0xe2e618ba"
 # The toast lasts 4.5 s, and the step advances compositor time by 4.6 s: it
 # must take less real time than the toast lasts.
 TOAST_REAL_SECONDS = 4.0

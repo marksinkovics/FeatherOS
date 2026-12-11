@@ -421,7 +421,7 @@ void Round::Feed(int64_t ui)
         }
     }
     Cursor& cursor = m_stage->GetCursor();
-    cursor.SetVisible(m_seat->PointerSeen());
+    cursor.SetVisible(m_seat->PointerSeen() && !m_desk->PointerHidden());
     cursor.SetPosition(m_seat->X(), m_seat->Y());
     cursor.SetShape(m_desk->Pointer());
     cursor.SetFrame(m_desk->PointerFrame());

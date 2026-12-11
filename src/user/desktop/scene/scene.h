@@ -19,8 +19,9 @@ namespace FeatherOS::Desktop
 
 // Bottom to top, after the prototype's z-index (M42 1.3). Desktop is the shell's icons, below the
 // windows; Effect (snap preview, snapshots) is above them, then the shell's Dock, then Flight (the
-// outline between a window and its dock item), the Bar, Overlay (popups and popovers), Notice, Top
-// (window menu, switcher, overview) and Modal. Above Modal come Lock (the curtain and the lock's
+// outline between a window and its dock item), the Bar, Fullscreen (the one window that has the
+// focus and the whole screen, M44 F1a), Overlay (popups and popovers), Notice, Top (window menu,
+// switcher, overview) and Modal. Above Modal come Lock (the curtain and the lock's
 // layers, M43 1.2) and Veil (the boot handover). NodeAt ignores Background, Effect, Flight and
 // Veil.
 enum class Layer : uint8_t
@@ -32,6 +33,7 @@ enum class Layer : uint8_t
     Dock,
     Flight,
     Bar,
+    Fullscreen,
     Overlay,
     Notice,
     Top,
@@ -106,6 +108,8 @@ public:
     void ClearInputRect(NodeId node);
     // To the top of its layer.
     void Raise(NodeId node);
+    // To the top of another layer; damages the node's footprint, which is the same where it stays.
+    void SetLayer(NodeId node, Layer layer);
     // Node coordinates, cut to what the node draws.
     void Damage(NodeId node, const Graphics::Rectangle& part);
 

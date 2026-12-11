@@ -140,6 +140,15 @@ bool Window::SetPointer(Wire::PointerShape shape)
     return Finish(m_connection->Send(m_number, Wire::SetPointer{static_cast<uint32_t>(shape)}));
 }
 
+bool Window::SetFullscreen(bool on)
+{
+    if (!Usable() || m_role != Wire::RoleWindow)
+    {
+        return false;
+    }
+    return Finish(m_connection->Send(m_number, Wire::SetFullscreen{on ? 1U : 0U}));
+}
+
 bool Window::SetOpaque(const Rectangle& area)
 {
     if (!Usable())

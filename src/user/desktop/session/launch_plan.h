@@ -62,8 +62,9 @@ private:
 // documents is how many the request brings; running is how many children `desktop` has now.
 // True with *status LaunchStatus::Started and the plan made; otherwise false, *status says why
 // and the plan is left as it was: Refused (more documents than MaxDocuments, or an entry whose
-// command does not split), NoScreen (a full-screen app), TooManyPrograms (running has reached
-// MaxChildren). Whether a `single` app runs already is `desktop`'s to know (Single).
+// command does not split), TooManyPrograms (running has reached MaxChildren). A full-screen entry
+// is planned like any other: the app asks the compositor for the screen itself. Whether a `single`
+// app runs already is `desktop`'s to know (Single).
 bool PlanLaunch(const AppEntry& entry, size_t documents, size_t running, LaunchPlan* plan,
                 uint32_t* status);
 

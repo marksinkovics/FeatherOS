@@ -1,0 +1,11 @@
+Generic "" {Enabled,Visible,Focusable} 0,0 542x80
+  Button "Files" {Enabled,Visible} 24,20 44x48
+  Button "Terminal" {Enabled,Visible} 72,20 44x48
+  Button "Notes" {Enabled,Visible} 120,20 44x48
+  Button "Featherfall" {Enabled,Visible} 168,20 44x48
+  Button "Wickdeep" {Enabled,Visible} 216,20 44x48
+  Button "Settings" {Enabled,Visible} 264,20 44x48
+  Button "Task Manager" {Enabled,Visible} 312,20 44x48
+  Button "UI Elements" {Enabled,Visible} 360,20 44x48
+  Button "featheros.tester" {Enabled,Visible} 417,20 44x48
+  Button "Trash" {Enabled,Visible} 474,20 44x48

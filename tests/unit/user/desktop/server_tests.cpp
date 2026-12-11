@@ -696,6 +696,65 @@ TEST_CASE("server applies title, size limits and pointer shape at once", "[serve
     CHECK(rig.server.HasClient(A));
 }
 
+TEST_CASE("server SetFullscreen: a window's request is kept once, a bad one is a protocol error "
+          "(T29)",
+          "[server][fullscreen]")
+{
+    SECTION("on, off and the latest wins")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 100, 80);
+        const SurfaceId surface = rig.Id(A, 1);
+        bool on = true;
+        CHECK_FALSE(rig.server.TakeFullscreen(surface, &on));
+        rig.Req(A, 1, W::SetFullscreen{1});
+        REQUIRE(rig.server.TakeFullscreen(surface, &on));
+        CHECK(on);
+        CHECK_FALSE(rig.server.TakeFullscreen(surface, &on));
+        rig.Req(A, 1, W::SetFullscreen{1});
+        rig.Req(A, 1, W::SetFullscreen{0});
+        REQUIRE(rig.server.TakeFullscreen(surface, &on));
+        CHECK_FALSE(on);
+        CHECK_FALSE(rig.server.TakeFullscreen(0, &on));
+        CHECK(rig.server.HasClient(A));
+    }
+    SECTION("a value past 1 is a bad message")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.CreateSurface(A, 1);
+        rig.Req(A, 1, W::SetFullscreen{2});
+        ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
+    }
+    SECTION("an unknown object is a bad object")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.CreateSurface(A, 1);
+        rig.Req(A, 3, W::SetFullscreen{1});
+        ExpectDisconnected(rig, A, W::ErrorCode::BadObject);
+    }
+    SECTION("a surface that is not a window cannot ask")
+    {
+        Rig rig;
+        rig.Connect(A);
+        rig.Req(A, 1, W::CreateSurface{W::RolePopup});
+        rig.Req(A, 1, W::SetFullscreen{1});
+        ExpectDisconnected(rig, A, W::ErrorCode::BadMessage);
+    }
+}
+
+TEST_CASE("server SetPointer accepts None, which has no drawing (T29)", "[server][fullscreen]")
+{
+    Rig rig;
+    rig.Connect(A);
+    rig.Window(A, 1, 1, 100, 80);
+    rig.Req(A, 1, W::SetPointer{static_cast<uint32_t>(W::PointerShape::None)});
+    CHECK(rig.server.PointerShapeOf(rig.Id(A, 1)) == static_cast<uint32_t>(W::PointerShape::None));
+    CHECK(rig.server.HasClient(A));
+}
+
 TEST_CASE("server places windows at 64 plus 32 for each one mapped", "[server]")
 {
     Rig rig;
@@ -2106,6 +2165,7 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
         W::Opcode::SettingValue,     W::Opcode::AccessAttach,  W::Opcode::AccessQuery,
         W::Opcode::AccessAction,     W::Opcode::AccessHighlight,  W::Opcode::Advance,
         W::Opcode::Capture,          W::Opcode::InjectKey,     W::Opcode::InjectPointer,
+        W::Opcode::TasksAttach,
     };
     size_t covered = 0;
     for (uint32_t number = 0; number < 0x10000; ++number)
@@ -2118,15 +2178,16 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
         INFO(number);
         ++covered;
         // Served: an empty body is "no flags" (A1e1), a list of no items begun, a state of an item
-        // no list has (A1e2), a clipboard chunk of no bytes or a get with no keyboard (S2); each
-        // from any client.
+        // no list has (A1e2), a clipboard chunk of no bytes or a get with no keyboard (S2), a request to leave full
+        // screen (F1a); each from any client.
         if (layout->opcode == W::Opcode::SetAppFlags || layout->opcode == W::Opcode::MenuBegin ||
             layout->opcode == W::Opcode::MenuState || layout->opcode == W::Opcode::ClipboardSet ||
             layout->opcode == W::Opcode::ClipboardGet || layout->opcode == W::Opcode::AccessNode ||
             layout->opcode == W::Opcode::AccessChildren ||
             layout->opcode == W::Opcode::AccessString || layout->opcode == W::Opcode::AccessRange ||
             layout->opcode == W::Opcode::AccessDone || layout->opcode == W::Opcode::AccessEvent ||
-            layout->opcode == W::Opcode::AccessAnnounce || layout->opcode == W::Opcode::Wait)
+            layout->opcode == W::Opcode::AccessAnnounce || layout->opcode == W::Opcode::Wait ||
+            layout->opcode == W::Opcode::SetFullscreen)
         {
             continue;
         }
@@ -2149,9 +2210,9 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
             ExpectNothingLeft(rig);
         }
     }
-    // 16 to 20, 21 to 28, 30 to 32, 37 to 39, 43, 44 and 56 to 66.
-    CHECK(covered == 5 + 8 + 3 + 3 + 2 + 11 + 2);
-    CHECK(privileged.size() == 18);
+    // 16 to 20, 21 to 28, 30 to 32, 33, 34, 37 to 39, 43, 44 and 56 to 66.
+    CHECK(covered == 5 + 8 + 3 + 2 + 3 + 2 + 11 + 2);
+    CHECK(privileged.size() == 19);
 
     SECTION("a descriptor with a privileged request is a bad descriptor, and is closed once")
     {
@@ -2544,7 +2605,7 @@ TEST_CASE("server descriptors: every one is mapped and closed, or closed, once",
         Rig third;
         third.Connect(A);
         third.CreateSurface(A, 1);
-        third.Req(A, 1, W::SetPointer{14});
+        third.Req(A, 1, W::SetPointer{15});
         ExpectDisconnected(third, A, W::ErrorCode::BadMessage);
     }
 }
@@ -8422,7 +8483,7 @@ TEST_CASE("server T5: the role is asked at each request, never kept from the acc
     SECTION("a grant that is not valid changes nothing")
     {
         Rig rig;
-        S::Grant grant = GrantFor(4001, S::RoleTasks);
+        S::Grant grant = GrantFor(4001, S::RoleShell | S::RoleLock);
         CHECK(!rig.server.GrantRole(grant));
         grant = GrantFor(0, S::RoleShell);
         CHECK(!rig.server.GrantRole(grant));

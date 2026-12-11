@@ -570,6 +570,49 @@ size_t DiskRegistry::FormatPartitions(char* out, size_t capacity)
     return length;
 }
 
+size_t DiskRegistry::FormatDiskStats(char* out, size_t capacity)
+{
+    Disk* held[MaxDisks] = {};
+    {
+        Sync::SpinLockGuard guard(lock_);
+        for (uint32_t index = 0; index < MaxDisks; ++index)
+        {
+            held[index] = disks_[index];
+            if (held[index] != nullptr)
+            {
+                held[index]->Retain();
+            }
+        }
+    }
+    size_t length = 0;
+    for (Disk* disk : held)
+    {
+        if (disk == nullptr)
+        {
+            continue;
+        }
+        const DiskCounters counters = disk->Counters();
+        char line[96];
+        if (String::FormatTo(line, sizeof(line), "{} {} {} {}\n", disk->Name(),
+                             disk->Info().sector_size, counters.read_sectors,
+                             counters.written_sectors))
+        {
+            const size_t size = Length(line);
+            if (length + size < capacity)
+            {
+                std::copy(line, line + size, out + length);
+                length += size;
+            }
+        }
+        disk->Release();
+    }
+    if (capacity != 0)
+    {
+        out[length] = '\0';
+    }
+    return length;
+}
+
 DiskRegistry& Registry()
 {
     return global_registry;
@@ -648,6 +691,11 @@ size_t DiskCount()
 size_t FormatPartitions(char* out, size_t capacity)
 {
     return global_registry.FormatPartitions(out, capacity);
+}
+
+size_t FormatDiskStats(char* out, size_t capacity)
+{
+    return global_registry.FormatDiskStats(out, capacity);
 }
 
 size_t PartitionName(const char* disk, uint32_t number, char* out, size_t capacity)

@@ -455,6 +455,26 @@ void Scene::Raise(NodeId node)
     AddDamage(Footprint(m_nodes[top]));
 }
 
+void Scene::SetLayer(NodeId node, Layer layer)
+{
+    m_visible_valid = false;
+    const size_t index = Find(node);
+    if (m_painting || index == m_nodes.size() || m_nodes[index].layer == layer)
+    {
+        return;
+    }
+    Node moved = std::move(m_nodes[index]);
+    m_nodes.erase(m_nodes.begin() + static_cast<std::ptrdiff_t>(index));
+    moved.layer = layer;
+    size_t position = m_nodes.size();
+    while (position > 0 && m_nodes[position - 1].layer > layer)
+    {
+        --position;
+    }
+    m_nodes.insert(m_nodes.begin() + static_cast<std::ptrdiff_t>(position), std::move(moved));
+    AddDamage(Footprint(m_nodes[position]));
+}
+
 void Scene::Damage(NodeId node, const Rectangle& part)
 {
     const size_t index = Find(node);

@@ -46,6 +46,8 @@ constexpr Layout Layouts[] = {
     {Opcode::ClipboardSet, Request, None, sizeof(ClipboardSet), 0, NoString},
     {Opcode::AppMenuChoose, Request, None, sizeof(AppMenuChoose), 0, NoString},
     {Opcode::ClipboardGet, Request, None, sizeof(ClipboardGet), 0, NoString},
+    {Opcode::SetFullscreen, Request, Numbered, sizeof(SetFullscreen), 0, NoString},
+    {Opcode::TasksAttach, Request, None, 0, 0, NoString},
     {Opcode::Wait, Request, None, sizeof(Wait), 0, NoString},
     {Opcode::Advance, Request, None, sizeof(Advance), 0, NoString},
     {Opcode::Capture, Request, None, sizeof(Capture), 0, NoString},
@@ -118,6 +120,8 @@ constexpr Layout Layouts[] = {
     {Opcode::AppSetting, Event, Numbered, sizeof(SettingSet), offsetof(SettingSet, text),
      SettingTextLength},
     {Opcode::ClipboardData, Event, None, sizeof(ClipboardSet), 0, NoString},
+    {Opcode::TaskApp, Event, Numbered, sizeof(TaskApp), offsetof(TaskApp, app_id), AppIdLength},
+    {Opcode::TaskAppGone, Event, Numbered, 0, 0, NoString},
     {Opcode::Time, Event, None, sizeof(Time), 0, NoString},
     {Opcode::Advanced, Event, None, sizeof(Advanced), offsetof(Advanced, app_id), AppIdLength},
     {Opcode::Captured, Event, None, sizeof(Captured), 0, NoString},
@@ -379,7 +383,7 @@ bool ValidDisplayString(const char* field, size_t length, bool allow_tab, bool a
 bool ValidPointerShape(uint32_t shape)
 {
     return shape >= static_cast<uint32_t>(PointerShape::Arrow) &&
-           shape <= static_cast<uint32_t>(PointerShape::Precise);
+           shape <= static_cast<uint32_t>(PointerShape::None);
 }
 
 bool ValidRole(uint32_t role)

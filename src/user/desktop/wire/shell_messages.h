@@ -9,7 +9,7 @@
 // the other direction refuses each (D13). Which requests need which role is the server's rule.
 //
 // Messages with no body: the events LayerDone, QuitRequested, OpenWindow, ShellWindowGone and
-// ShellAppGone.
+// ShellAppGone, the request TasksAttach and the event TaskAppGone.
 
 #include "user/desktop/wire/glyphs.h"
 
@@ -429,6 +429,23 @@ struct ShellApp // object: the app's ClientId
 static_assert(sizeof(ShellApp) == 80 && offsetof(ShellApp, process_low) == 0 &&
               offsetof(ShellApp, process_high) == 4 && offsetof(ShellApp, flags) == 8 &&
               offsetof(ShellApp, windows) == 12 && offsetof(ShellApp, app_id) == 16);
+
+// What the Tasks role is told of an app (design M44 1.7, D35): the app's name, whether it was
+// launched by `desktop`, and "not responding". No window, no title and no count of them (I24).
+// `windows` is zero.
+constexpr uint32_t TaskAppFlagsAllowed = ShellAppUnresponsive | ShellAppLaunched;
+struct TaskApp // object: the app's ClientId
+{
+    static constexpr Opcode Op = Opcode::TaskApp;
+    uint32_t process_low;
+    uint32_t process_high;
+    uint32_t flags; // ShellAppUnresponsive, ShellAppLaunched
+    uint32_t windows;
+    char app_id[AppIdLength];
+};
+static_assert(sizeof(TaskApp) == sizeof(ShellApp) && offsetof(TaskApp, process_low) == 0 &&
+              offsetof(TaskApp, process_high) == 4 && offsetof(TaskApp, flags) == 8 &&
+              offsetof(TaskApp, windows) == 12 && offsetof(TaskApp, app_id) == 16);
 
 struct ShellHint // object 0
 {

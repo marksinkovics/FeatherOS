@@ -72,11 +72,6 @@ public:
     bool OnPointer(const UI::PointerEvent& event) override
     {
         const bool has_menu = m_view.m_model.MenuOf(m_item) != nullptr;
-        // The clock's popover and calendar are not built (M42 scope), so it takes no press.
-        if (!has_menu && m_view.m_model.Items()[m_item].kind == BarItemKind::Clock)
-        {
-            return false;
-        }
         if (event.kind == UI::PointerKind::Enter)
         {
             if (has_menu && m_view.m_callbacks.hover)

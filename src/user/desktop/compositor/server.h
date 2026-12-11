@@ -528,6 +528,9 @@ public:
     void SizeLimitsOf(SurfaceId surface, uint32_t limits[4]) const;
     // A Wire::PointerShape number.
     uint32_t PointerShapeOf(SurfaceId surface) const;
+    // The last SetFullscreen of a window the policy has not taken yet: true and `*on` when there
+    // is one (the policy decides by the focus and answers with Configure), false when none.
+    bool TakeFullscreen(SurfaceId surface, bool* on);
     uint32_t ConfigureSerial(SurfaceId surface) const;
     // Wire::RoleWindow, RolePopup, RoleTooltip or RoleLayer; 0 for an unknown surface.
     uint32_t RoleOf(SurfaceId surface) const;
@@ -544,6 +547,8 @@ public:
     // The shell link (M42 1.5). The connection of the process that holds the Shell role and sent
     // ShellAttach, 0 for none; the newest attach wins and the older connection is superseded.
     ClientId ShellClient() const;
+    // The connection of the Tasks role that attached (M44 D35), 0 for none.
+    ClientId TasksClient() const;
     // The client of a surface, 0 for an unknown one.
     ClientId ClientOf(SurfaceId surface) const;
     // What the shell is told about an app (ShellApp): a connection that is greeted, holds neither
@@ -730,6 +735,8 @@ private:
         char title[Wire::TitleLength] = {};
         uint32_t limits[4] = {};
         uint32_t shape = static_cast<uint32_t>(Wire::PointerShape::Arrow);
+        // SetFullscreen not taken by the policy yet: 0 none, 1 on, 2 off.
+        uint8_t fullscreen_request = 0;
 
         // Layers. A SetLayer waits for the commit as an Attach does; the box is where the layer's
         // shadowless part is in the output.
@@ -780,6 +787,8 @@ private:
         bool popups_blocked = false;
         // ShellAttach was accepted (M42 1.5).
         bool shell_attached = false;
+        // TasksAttach was accepted (M44 D35).
+        bool tasks_attached = false;
         // SetAppFlags, M42 1.5: Wire::AppOpensWindows, AppQuitsWithLastWindow.
         uint32_t app_flags = 0;
         // A window of it did not take the focus when it mapped (M42 1.4); cleared when one has it.
@@ -948,6 +957,7 @@ private:
     Fault OnSetLayer(Surf* surf, const Wire::SetLayer& request);
     Fault OnShellFocus(Surf* surf, const Wire::ShellFocus& request);
     Fault OnShellAttach(Client* client, const Wire::ShellAttach& request);
+    Fault OnTasksAttach(Client* client);
     Fault OnShellAction(Client* client, const Wire::ShellAction& action);
     Fault OnSetIconRect(Client* client, const Wire::SetIconRect& request);
     Fault OnMenuBegin(Client* client, const Wire::MenuBegin& begin);

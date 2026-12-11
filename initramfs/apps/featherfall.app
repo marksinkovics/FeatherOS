@@ -1,0 +1,12 @@
+name=Featherfall
+short=Featherfall
+description=Stack falling pieces into lines
+icon=blocks
+color=#35c6d4
+command=/system/featherfall
+category=Games
+keywords=game tetris blocks puzzle
+flags=single full-screen
+role=
+rights=all
+view=

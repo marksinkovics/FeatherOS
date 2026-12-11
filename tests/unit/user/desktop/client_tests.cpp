@@ -1511,6 +1511,32 @@ TEST_CASE("client: pointer shape, title, limits and opaque area go out as sent",
     CHECK(rig.peer.violations.empty());
 }
 
+TEST_CASE("client: SetFullscreen and the pointer shape None go out as sent (T29)",
+          "[desktop][client][fullscreen]")
+{
+    Rig rig;
+    Window window;
+    REQUIRE(rig.Make(&window));
+    CHECK(window.SetFullscreen(true));
+    CHECK(window.SetFullscreen(false));
+    CHECK(window.SetPointer(W::PointerShape::None));
+    CHECK_FALSE(window.SetPointer(static_cast<W::PointerShape>(15)));
+    std::vector<uint32_t> ons;
+    bool none = false;
+    for (const W::Message& message : rig.peer.requests)
+    {
+        if (message.opcode == W::Opcode::SetFullscreen)
+        {
+            ons.push_back(message.body.set_fullscreen.on);
+        }
+        none = none || (message.opcode == W::Opcode::SetPointer &&
+                        message.body.set_pointer.shape == 14);
+    }
+    CHECK(ons == std::vector<uint32_t>{1, 0});
+    CHECK(none);
+    CHECK(rig.peer.violations.empty());
+}
+
 TEST_CASE("client: more than the server's damage limit becomes the bounding box", "[desktop][client]")
 {
     Rig rig;

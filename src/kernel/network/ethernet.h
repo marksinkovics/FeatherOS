@@ -34,6 +34,32 @@ size_t BuildEthernetFrame(uint8_t (&frame)[MaximumFrameSize], const MacAddress& 
                           const MacAddress& source, uint16_t type, const uint8_t* payload,
                           size_t payload_length);
 
+// Never reset and read without a lock, so the transfer paths and /proc/netstat never wait for each
+// other (docs/design/M44.md D32, I22).
+struct InterfaceCounters
+{
+    uint64_t rx_bytes;
+    uint64_t rx_packets;
+    uint64_t tx_bytes;
+    uint64_t tx_packets;
+    uint64_t rx_dropped;
+};
+
+InterfaceCounters ReadInterfaceCounters();
+// Parses a received frame and keeps it when the link is up and it is for local, the broadcast
+// address or an IPv6 multicast group (RFC 2464). The one place receive counts: an accepted frame
+// adds to rx_packets and rx_bytes, any other to rx_dropped.
+bool AcceptFrame(const uint8_t* frame, size_t length, const MacAddress& local, bool link_up,
+                 EthernetFrame* parsed);
+// The one place send counts: a frame the device took adds to tx_packets and tx_bytes. The device
+// call runs before the count and holds nothing of ours.
+bool TransmitCounted(bool (*transmit)(const uint8_t* frame, size_t length), const uint8_t* frame,
+                     size_t length);
+// "<name> <up> <rx_bytes> <rx_packets> <tx_bytes> <tx_packets> <rx_dropped>\n"; false when it does
+// not fit.
+bool FormatInterfaceLine(char* buffer, size_t capacity, const char* name, bool up,
+                         const InterfaceCounters& counters);
+
 } // namespace FeatherOS::Network
 
 #endif

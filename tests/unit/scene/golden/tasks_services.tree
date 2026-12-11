@@ -1,0 +1,31 @@
+Window "Task Manager" {Enabled,Visible}
+  Generic "" {Enabled,Visible}
+    TabList "" ="Services" {Enabled,Visible,Focusable,Focused}
+      Tab "Processes" {Enabled,Visible}
+      Tab "Performance" {Enabled,Visible}
+      Tab "Services" {Enabled,Visible,Selected}
+    TabPanel "Services" {Enabled,Visible}
+      Generic "" {Enabled,Visible}
+        Table "Services" {Enabled,Visible,Focusable}
+          ColumnHeader "Name" {Enabled,Visible}
+          ColumnHeader "Kind" {Enabled,Visible}
+          ColumnHeader "State" {Enabled,Visible}
+          Row "echo" {Enabled,Visible}
+            Cell "echo" {Enabled,Visible}
+            Cell "Once" {Enabled,Visible}
+            Cell "Ran at start" {Enabled,Visible}
+          Row "dhcp" {Enabled,Visible}
+            Cell "dhcp" {Enabled,Visible}
+            Cell "Respawn" {Enabled,Visible}
+            Cell "Running" {Enabled,Visible}
+          Row "shell" {Enabled,Visible}
+            Cell "shell" {Enabled,Visible}
+            Cell "Console /dev/tty1" {Enabled,Visible}
+            Cell "Running" {Enabled,Visible}
+          Row "shell" {Enabled,Visible}
+            Cell "shell" {Enabled,Visible}
+            Cell "Console /dev/tty2" {Enabled,Visible}
+            Cell "Stopped" {Enabled,Visible}
+        Generic "" {Enabled,Visible}
+          Label "Restart needs the administrator's actions (not built)." {Enabled,Visible}
+          Button "Restart" {Visible}

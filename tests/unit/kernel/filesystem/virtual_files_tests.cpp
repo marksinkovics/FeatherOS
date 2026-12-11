@@ -1041,7 +1041,8 @@ TEST_CASE("/proc lists processes and generates their status and meminfo")
     UseFakeProcesses();
     REQUIRE(List("/proc") ==
             std::vector<std::string>{"meminfo", "stat", "mounts", "usb", "kmsg", "partitions",
-                                                     "fsstat", "1/", "4/", "12/"});
+                                                     "fsstat", "diskstats", "netstat", "1/", "4/",
+                                                     "12/"});
     REQUIRE(List("/proc/4") == std::vector<std::string>{"status", "maps"});
     REQUIRE(ReadAll("/proc/12/status") ==
             "Name:\tshell\nState:\tR (running)\nPid:\t12\nPPid:\t1\nPgid:\t4\nPages:\t37\n"
@@ -1228,6 +1229,54 @@ TEST_CASE("/proc/partitions is what the storage layer formats")
     FeatherOS::Procfs::SetSource({FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
                                   FakeSystemStatus, FakeMountAt});
     REQUIRE(ReadAll("/proc/partitions").empty());
+}
+
+namespace
+{
+
+size_t FakeDiskStats(char* buffer, size_t capacity)
+{
+    constexpr std::string_view Text = "vda 512 10 9223372036854775808\nsda 4096 0 1\n";
+    const size_t length = std::min(Text.size(), capacity - 1);
+    std::copy(Text.begin(), Text.begin() + static_cast<std::ptrdiff_t>(length), buffer);
+    buffer[length] = '\0';
+    return length;
+}
+
+size_t FakeNetworkStats(char* buffer, size_t capacity)
+{
+    constexpr std::string_view Text = "eth0 1 100 2 300 4 0\n";
+    const size_t length = std::min(Text.size(), capacity - 1);
+    std::copy(Text.begin(), Text.begin() + static_cast<std::ptrdiff_t>(length), buffer);
+    buffer[length] = '\0';
+    return length;
+}
+
+} // namespace
+
+TEST_CASE("/proc/diskstats and /proc/netstat are what the layers format, and stat as empty")
+{
+    namespace Files = FeatherOS::Files;
+    namespace User = FeatherOS::User;
+    FeatherOS::Procfs::SetSource({FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
+                                  FakeSystemStatus, FakeMountAt, nullptr, nullptr, nullptr, nullptr,
+                                  nullptr, nullptr, FakeDiskStats, FakeNetworkStats});
+    REQUIRE(ReadAll("/proc/diskstats") == "vda 512 10 9223372036854775808\nsda 4096 0 1\n");
+    REQUIRE(ReadAll("/proc/netstat") == "eth0 1 100 2 300 4 0\n");
+    Files::Table table{};
+    Files::OpenConsole(&table, nullptr);
+    User::FileStatus status{};
+    REQUIRE(Files::Stat("/proc/diskstats", &status, Root()) == 0);
+    REQUIRE(status.type == User::FileType::Regular);
+    REQUIRE(status.read_only);
+    REQUIRE(status.size == 0);
+    REQUIRE(Files::Open(&table, "/proc/netstat", OpenWrite, Root()) == User::SyscallErrorReadOnly);
+
+    FeatherOS::Procfs::SetSource({FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
+                                  FakeSystemStatus, FakeMountAt});
+    REQUIRE(ReadAll("/proc/diskstats").empty());
+    REQUIRE(ReadAll("/proc/netstat").empty());
+    UseFakeProcesses();
 }
 
 TEST_CASE("/proc/kmsg is a snapshot of the kernel log that stats as empty")
@@ -1650,7 +1699,8 @@ TEST_CASE("/proc reports its owners and modes (D8, T10)")
     namespace User = FeatherOS::User;
     UseFakeProcesses();
     ExpectNode("/proc", User::ModeDirectory | 0555, 0, 0);
-    for (const char* name : {"meminfo", "stat", "mounts", "usb", "partitions", "fsstat"})
+    for (const char* name : {"meminfo", "stat", "mounts", "usb", "partitions", "fsstat", "diskstats",
+                             "netstat"})
     {
         ExpectNode((std::string("/proc/") + name).c_str(), User::ModeRegular | 0444, 0, 0);
     }
@@ -2237,7 +2287,8 @@ TEST_CASE("a process that exits during a walk of /proc makes it skip no other",
         }
     }
     REQUIRE(seen == std::vector<std::string>{"meminfo", "stat", "mounts", "usb", "kmsg",
-                                             "partitions", "fsstat", "1", "4", "12", "20"});
+                                             "partitions", "fsstat", "diskstats", "netstat", "1", "4", "12",
+                                             "20"});
     UseFakeProcesses();
 }
 

@@ -71,6 +71,51 @@ private:
     int32_t m_right = 6;
 };
 
+constexpr int32_t ClockPopoverWidth = 248;
+
+// The clock's popover (M42 1.7): the time, the date and the month with today marked, weeks from
+// Monday, as the prototype's `statusPop('clock')`. A layer like the notice list.
+class ClockPopover final
+{
+public:
+    struct Hooks
+    {
+        std::function<UI::Window*(const Wire::SetLayer& placement, UI::Size size)> open;
+        std::function<bool(UI::Window* window, const Wire::SetLayer& placement, UI::Size size)>
+            resize;
+        std::function<void(UI::Window* window)> close;
+        // The popover is gone, by Close, Escape or the compositor.
+        std::function<void()> closed;
+    };
+
+    explicit ClockPopover(Hooks hooks);
+    ClockPopover(const ClockPopover&) = delete;
+    ClockPopover& operator=(const ClockPopover&) = delete;
+
+    // Before Open.
+    void SetScale(int32_t scale);
+    // `anchor_right` as in NoticePopover::Open.
+    bool Open(int64_t epoch_seconds, int32_t output_width, int32_t anchor_right);
+    void Close();
+    bool IsOpen() const;
+    // The minute changed.
+    void Refresh(int64_t epoch_seconds);
+
+    UI::Window* Surface() const;
+    const Wire::SetLayer& Placement() const;
+    UI::Size BufferSize() const;
+
+private:
+    void Build(int64_t epoch_seconds, bool fresh);
+
+    Hooks m_hooks;
+    int32_t m_scale = 1000;
+    UI::Window* m_window = nullptr;
+    Wire::SetLayer m_placement = {};
+    UI::Size m_size{0, 0};
+    int32_t m_right = 6;
+};
+
 } // namespace FeatherOS::Desktop::Shell
 
 #endif

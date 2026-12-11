@@ -60,6 +60,13 @@ int64_t SystemMilliseconds()
     return static_cast<int64_t>(now.tv_sec) * 1000 + now.tv_nsec / 1000000;
 }
 
+PopupSide TipSide(DockPosition position)
+{
+    return position == DockPosition::Left    ? PopupSide::Right
+           : position == DockPosition::Right ? PopupSide::Left
+                                             : PopupSide::Above;
+}
+
 } // namespace
 
 ShellApp::ShellApp(UI::Application& application, Connection& connection,
@@ -130,6 +137,15 @@ ShellApp::ShellApp(UI::Application& application, Connection& connection,
                  },
                  [this](bool on) { SetDnd(on); }, [this] { Say("notices popover closed"); },
                  [this](uint64_t serial) { ActOnNotice(serial); }}),
+      m_calendar({[this](const Wire::SetLayer& placement, UI::Size size)
+                  { return m_application.OpenLayer(placement, size); },
+                  [this](UI::Window* window, const Wire::SetLayer& placement, UI::Size size)
+                  {
+                      UI::LayerHost* host = m_application.LayerOf(window);
+                      return host != nullptr && host->Resize(size, placement);
+                  },
+                  [this](UI::Window* window) { m_application.Close(window); },
+                  [this] { Say("calendar popover closed"); }}),
       m_menus(m_bar, {[this](const BarRow& row) { ChooseBarRow(row); },
                       [this](bool on)
                       {
@@ -210,6 +226,7 @@ bool ShellApp::Start()
     m_registry.Load(source);
     m_toasts.SetScale(Scale());
     m_popover.SetScale(Scale());
+    m_calendar.SetScale(Scale());
     m_quill.SetScale(Scale());
     // One change, before the first layer maps (M42 1.12).
     LoadSettings();
@@ -226,6 +243,7 @@ void ShellApp::LoadSettings()
 {
     m_settings = DefaultSettings(m_options.pinned);
     m_settings.dock_size = static_cast<uint32_t>(m_options.dock_size);
+    m_settings.dock_position = static_cast<uint32_t>(m_options.dock_position);
     m_announced = m_settings;
     std::string path = m_options.settings_path;
     const char* home = getenv("HOME");
@@ -308,14 +326,29 @@ void ShellApp::ApplyAskedSettings(const Settings& before)
         m_notices.SetDnd(m_settings.dnd);
         NoticesChanged();
     }
-    if (before.dock_items != m_settings.dock_items || before.dock_size != m_settings.dock_size)
+    if (before.dock_items != m_settings.dock_items || before.dock_size != m_settings.dock_size ||
+        before.dock_position != m_settings.dock_position)
     {
-        const int32_t width = static_cast<int32_t>(m_connection.OutputWidth());
         m_dock.SetPinned(m_settings.dock_items);
-        m_dock.SetGeometry(static_cast<int32_t>(m_settings.dock_size),
-                           DockAvailable(width, Scale()), Scale());
+        m_dock.SetPosition(DockPlace());
+        m_dock.SetGeometry(static_cast<int32_t>(m_settings.dock_size), DockRoom(), Scale());
         RefreshDock();
     }
+}
+
+DockPosition ShellApp::DockPlace() const
+{
+    return m_settings.dock_position <= static_cast<uint32_t>(DockPosition::Right)
+               ? static_cast<DockPosition>(m_settings.dock_position)
+               : DockPosition::Bottom;
+}
+
+int32_t ShellApp::DockRoom() const
+{
+    return IsVertical(DockPlace())
+               ? DockAvailableVertical(static_cast<int32_t>(m_connection.OutputHeight()), BarHeight,
+                                       Scale())
+               : DockAvailable(static_cast<int32_t>(m_connection.OutputWidth()), Scale());
 }
 
 void ShellApp::ScheduleSave()
@@ -515,6 +548,30 @@ void ShellApp::ToggleNotices()
     Say("notices popover %s", m_popover.IsOpen() ? "open" : "not opened");
 }
 
+int64_t ShellApp::ClockSeconds() const
+{
+    return m_fixed_clock >= 0 ? m_fixed_clock : SystemMilliseconds() / 1000;
+}
+
+void ShellApp::ToggleCalendar()
+{
+    if (m_calendar.IsOpen())
+    {
+        m_calendar.Close();
+        return;
+    }
+    int32_t right = static_cast<int32_t>(m_connection.OutputWidth());
+    for (const BarItem& item : m_bar.Items())
+    {
+        if (item.kind == BarItemKind::Clock)
+        {
+            right = item.rect.x + item.rect.width;
+        }
+    }
+    m_calendar.Open(ClockSeconds(), static_cast<int32_t>(m_connection.OutputWidth()), right);
+    Say("calendar popover %s", m_calendar.IsOpen() ? "open" : "not opened");
+}
+
 void ShellApp::SetDnd(bool on)
 {
     m_settings.dnd = on;
@@ -549,6 +606,8 @@ bool ShellApp::OpenBar()
     {
         const bool bell =
             item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Notifications;
+        const bool clock =
+            item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Clock;
         const bool quill =
             item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Quill;
         const bool workspaces =
@@ -563,10 +622,18 @@ bool ShellApp::OpenBar()
         {
             m_popover.Close();
         }
+        if (!clock)
+        {
+            m_calendar.Close();
+        }
         open(item);
         if (bell)
         {
             ToggleNotices();
+        }
+        if (clock)
+        {
+            ToggleCalendar();
         }
         if (workspaces)
         {
@@ -635,6 +702,7 @@ bool ShellApp::OpenBar()
 void ShellApp::ClockDue()
 {
     m_clock_timer = 0;
+    m_calendar.Refresh(ClockSeconds());
     RefreshBar();
     ArmClock();
 }
@@ -686,7 +754,7 @@ void ShellApp::RefreshBar()
         return;
     }
     m_bar.Update(m_mirror, m_registry);
-    m_bar.SetClock(m_fixed_clock >= 0 ? m_fixed_clock : SystemMilliseconds() / 1000);
+    m_bar.SetClock(ClockSeconds());
     const int32_t scale = Scale();
     m_bar.Arrange(static_cast<int32_t>(m_connection.OutputWidth()), BarView::MeasureAt(scale),
                   scale);
@@ -748,11 +816,10 @@ void ShellApp::LogBar()
 
 bool ShellApp::OpenDock()
 {
-    const int32_t width = static_cast<int32_t>(m_connection.OutputWidth());
     m_dock.SetPinned(m_settings.dock_items);
     m_dock.SetTrash(true);
-    m_dock.SetGeometry(static_cast<int32_t>(m_settings.dock_size), DockAvailable(width, Scale()),
-                       Scale());
+    m_dock.SetPosition(DockPlace());
+    m_dock.SetGeometry(static_cast<int32_t>(m_settings.dock_size), DockRoom(), Scale());
     m_dock.Update(m_mirror, m_registry, Now());
 
     DockView::Callbacks callbacks;
@@ -778,9 +845,11 @@ bool ShellApp::OpenDock()
     m_dock_view = view.get();
     m_dock_view->Rebuild();
 
-    const UI::Size size = DockView::BufferSize(m_dock.Layout(), Scale());
+    const UI::Size size = DockView::BufferSize(m_dock.Layout(), Scale(), m_dock.Position());
     m_dock_buffer = size;
-    m_dock_window = m_application.OpenLayer(DockView::Placement(m_dock.Size(), Scale()), size);
+    m_dock_placed = m_dock.Position();
+    m_dock_window = m_application.OpenLayer(
+        DockView::Placement(m_dock.Size(), Scale(), m_dock.Position()), size);
     if (m_dock_window == nullptr)
     {
         Say("cannot open the dock");
@@ -788,6 +857,7 @@ bool ShellApp::OpenDock()
     }
     m_dock_host = m_application.LayerOf(m_dock_window);
     m_dock_window->SetTooltipsWithoutFocus(true);
+    m_dock_window->SetTooltipSide(TipSide(m_dock.Position()));
     m_dock_window->GetRoot().SetContent(std::move(view));
     m_dock_window->AddRepeating(1000,
                                 [this]
@@ -829,10 +899,12 @@ bool ShellApp::OpenDock()
                 if (first)
                 {
                     first = false;
-                    Say("dock mapped %dx%d exclusive %d bottom", m_dock_buffer.width,
+                    static const char* const names[] = {"bottom", "left", "right"};
+                    Say("dock mapped %dx%d exclusive %d %s", m_dock_buffer.width,
                         m_dock_buffer.height,
                         UI::ScalePx(m_dock.Size(), Scale()) +
-                            UI::ScalePx(DockShadowAllowance, Scale()));
+                            UI::ScalePx(DockShadowAllowance, Scale()),
+                        names[static_cast<size_t>(m_dock.Position())]);
                 }
             });
     ReadTrash();
@@ -846,11 +918,13 @@ void ShellApp::RefreshDock()
         return;
     }
     m_dock.Update(m_mirror, m_registry, Now());
-    const UI::Size size = DockView::BufferSize(m_dock.Layout(), Scale());
-    if (!(size == m_dock_buffer) &&
-        m_dock_host->Resize(size, DockView::Placement(m_dock.Size(), Scale())))
+    const UI::Size size = DockView::BufferSize(m_dock.Layout(), Scale(), m_dock.Position());
+    if ((!(size == m_dock_buffer) || m_dock.Position() != m_dock_placed) &&
+        m_dock_host->Resize(size, DockView::Placement(m_dock.Size(), Scale(), m_dock.Position())))
     {
         m_dock_buffer = size;
+        m_dock_placed = m_dock.Position();
+        m_dock_window->SetTooltipSide(TipSide(m_dock.Position()));
         m_dock_window->Resized();
     }
     m_dock_view->Rebuild();
@@ -885,9 +959,10 @@ void ShellApp::LogDock()
         return;
     }
     const DockLayout& layout = m_dock.Layout();
-    const int32_t left = (static_cast<int32_t>(m_connection.OutputWidth()) - layout.width) / 2;
-    const int32_t top = static_cast<int32_t>(m_connection.OutputHeight()) -
-                        UI::ScalePx(DockMargin, Scale()) - layout.height;
+    const DockRect box = m_dock.BoxOn(static_cast<int32_t>(m_connection.OutputWidth()),
+                                      static_cast<int32_t>(m_connection.OutputHeight()));
+    const int32_t left = box.x;
+    const int32_t top = box.y;
     static const char* const dots[] = {"none", "running", "focused", "minimized"};
     std::string text;
     char line[160];
@@ -1415,6 +1490,7 @@ void ShellApp::OpenQuill()
     }
     m_menus.Release();
     m_popover.Close();
+    m_calendar.Close();
     m_quill_window = m_mirror.state.focused_window;
     QuillSources sources = BuildQuillSources(m_mirror, m_registry, Context(),
                                              m_trash == TrashContents::Full, m_recent);

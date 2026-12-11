@@ -17,6 +17,7 @@ namespace
 constexpr const char* Families[] = {"dusk", "paper", "ember", "hc"};
 constexpr const char* Accents[] = {"default", "blue",  "teal", "green",
                                    "amber",   "coral", "pink", "violet"};
+constexpr const char* DockPositionNames[] = {"bottom", "left", "right"};
 constexpr size_t MaxKeyLength = 64;
 constexpr uint32_t FolderMode = 0700;
 
@@ -161,6 +162,10 @@ bool ApplyKnown(std::string_view key, std::string_view value, Settings* settings
     {
         ok = Items(value, &settings->dock_items);
     }
+    else if (key == "dock.position")
+    {
+        ok = Choice(value, DockPositionNames, &settings->dock_position);
+    }
     else if (key == "dock.size")
     {
         ok = Number(value, static_cast<uint32_t>(DockSizeMin), static_cast<uint32_t>(DockSizeMax),
@@ -291,9 +296,9 @@ namespace
 {
 
 constexpr const char* KnownKeys[] = {
-    "theme.family",   "theme.mode",       "theme.accent", "motion",           "window.buttons",
-    "wallpaper",      "workspaces.count", "dock.items",   "dock.size",        "notify.dnd",
-    "notify.seconds", "mouse.scroll",     "mouse.speed",  "screenshot.folder"};
+    "theme.family", "theme.mode",       "theme.accent", "motion",        "window.buttons",
+    "wallpaper",    "workspaces.count", "dock.items",   "dock.position", "dock.size",
+    "notify.dnd",   "notify.seconds",   "mouse.scroll", "mouse.speed",   "screenshot.folder"};
 
 // The value as the file writes it; false for a key the shell has no field for.
 bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
@@ -334,6 +339,10 @@ bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
         {
             *value += (value->empty() ? "" : ",") + id;
         }
+    }
+    else if (key == "dock.position")
+    {
+        *value = DockPositionNames[std::min<size_t>(settings.dock_position, 2)];
     }
     else if (key == "dock.size")
     {

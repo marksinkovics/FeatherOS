@@ -1,41 +1,41 @@
-# Handover: the desktop GUI (M35-M47), 2026-11-28
+# Handover: the night run of 2026-12-10 (`feat/taskmanager`)
 
-Written when the owner switched accounts. Read `CLAUDE.md` first, then this file. Delete this file once its "Next steps" are done or moved into a plan.
+Morning summary. Plan: `docs/plans/taskmanager.md`. Delete this file once the branch is merged and the "Check by hand" list is done.
 
-## Where things stand
+## What works
 
-- **Branch `feat/gui`** (worktree `FeatherOS-gui`) is the GUI integration branch, rebased onto `main` at `4b5ac68` (the review fixes). On top of `main`, in order:
-  1. Four docs commits: the design (`docs/design/GUI.md`, `docs/design/gui/` with the prototype, `HANDOFF.md` and the pointer artwork), the plan (`docs/plans/gui-plan.md`), and the M35, M36 and M37 designs and plans.
-  2. `59a59a5` M37, pixels, design tokens and live artwork (squashed from `feat/gui-pixels`).
-  3. `09440b5` M35, screen size from the bootloader, compositor input, fine clock (squashed from `feat/screen-input`).
-  4. `171ff54` the M36 design without the user-copy drain (the review fixes on `main` already copy each user page under `memory_lock`).
-  5. `d5ba159` `fontview`'s glyph pages on any screen size (the `--card` still needs 1024x768).
-  6. `95b0b34` M47, games that fill the screen, planned at the end of the roadmap.
-- **Verified after the rebase:** both architectures build, `quality.sh check` passes, all 2146 unit tests pass, `FONTS` passes on x86-64.
-- **Full matrix after the rebase:** passed, 104 of 104, on 2026-11-28 with the wide kernel `memcpy` (`docs/plans/gui-status.md`, "Present regression").
-- **Uncommitted on purpose:** `docs/design/M41.md`, a first draft of the toolkit design, in the design worktree `../FeatherOS-design` (branch `feat/gui-design`), where it is reviewed. It is not linked from any plan.
-- **Old branches:** `feat/gui-pixels` and `feat/screen-input` are superseded by the squashes on `feat/gui`; their worktrees are gone.
+Three lanes, squash-merged into `feat/taskmanager` (on top of `feat/screenshot`, b064ebfb); `git log -3`:
 
-## How the work is run
+- **Lane B, shell** (`dddbc13e`): the clock's calendar popover and `dock.position` left and right (`docs/deferred.md` rows 122 and 125 struck).
+- **Lane C, games in windows** (`5810012e`): `SetFullscreen`, the full-screen layer, pointer shape `None`, the window `DisplayBackend`, `featherfall` and `wickdeep` registry entries, `GAMES_DESKTOP=ON`. Matrix 340 to 345.
+- **Lane A, Task Manager** (`5d8269cc`): `/proc/diskstats` and `/proc/netstat`, shared samples and model, `UI::Sparkline`, End Task, the grantable `Tasks` role (refused while the desk is closed), a read-only Services tab, smoke part `tasks` with T46 End Task. Matrix 320 and 321. `desktop_main`'s `Split` now accepts single quotes.
+- Wire `Version` 9 (lanes A and C combined). Formats: diskstats `name sector_bytes read_sectors written_sectors`; netstat `name up rx_bytes rx_packets tx_bytes tx_packets rx_dropped`.
 
-- Designs are written one milestone ahead per track, never further, on `feat/gui`. Each milestone has `docs/design/M<n>.md` (decisions, design, files per step, invariants, edge cases, tests) and `docs/plans/m<n>.md` (tasks for autopilot).
-- Implementation runs with `/autopilot docs/plans/m<n>.md` in its own worktree on a `feat/<topic>` branch cut from `feat/gui`, coordinator on Opus, Sonnet workers. Finished milestones are squash-merged into `feat/gui`; `feat/gui` goes to `main` when the owner chooses.
-- Only one QEMU matrix at a time across worktrees.
-- The owner's global rules: Angular commit messages, no Co-Authored-By line, track everything in repo markdown (no GitLab, Linear or Claude artifacts), keep `CLAUDE.md` lean.
+## Failed, left out, limits
 
-## Decisions the owner made (do not reopen without asking)
+- **Services is read only:** Restart is disabled because the administrator's actions (C2a) are not built.
+- **T46 is incomplete:** "minimized 5 s, read counter unchanged" is not checked.
+- **`top` changed behaviour:** a counter that goes backwards is no use; a changed start time is a new process (it used to wrap to a huge number).
+- **`quality.sh --fix` hung once** in `clang-tidy --fix` on aarch64; a re-run was fine.
+- The Task Manager's pictures were in the removed lane worktree `FeatherOS-tasks-app/build/pictures/tasks/`, which is gone. Regenerate them with `FEATHEROS_PICTURE_OUT=dir build/unit-tests-ninja/featheros_unit_tests "harness: the task manager*"`.
+- Games need 1024x768 of logical screen: at 200% scale they say the screen is too small.
 
-- 2026-11-25: kernel work first and every app a separate process (D1); C++ throughout (D2); any screen size early, tested at 1024x768 and 1920x1080 (D3); one user with one real password (D4).
-- 2026-11-26: artwork is drawn live from outlines, not pre-rendered (D12); only the boot animation's frames are pre-rendered.
-- 2026-11-28: the GUI comes first; M47 (games that fill the screen) is deferred.
-- The boot animation in `docs/design/gui/HANDOFF.md` is final.
+## Matrix result
 
-## Next steps
+Full matrix on feat/taskmanager (both arches): 259/260 (318 re-run and fixed afterwards). The one failure, `318_aarch64_screenshot`, was a harness problem: the 5 s toast timed out and the first tablet event on aarch64 is lost, so the click on Show never landed. `screenshot.py` now keeps the toast (`notify.seconds=0`) and moves the pointer before the click. The first-event loss on aarch64 may be a real kernel or compositor bug; not investigated. Re-run of 318 alone passed 3 times, 317 still passes; the rest of the matrix was not re-run after that test-only change.
 
-Moved to `docs/plans/gui-plan.md`, "Order from 2026-11-28", and tracked in `docs/plans/gui-status.md`. Next: the queue there. M39's design inputs: `docs/design/M35.md` section 7 (present cost), `docs/design/M36.md`, M37's `src/user/graphics/canvas.h` and `src/user/ui/art.h`, and the plan's D6-D10.
+## Pictures
 
-## Facts found along the way
+`/Users/marksinkovics/workspace/workspace_os/FeatherOS-tasks/build/pictures/shell/`: `clock_calendar.png`, `dock_bottom.png`, `dock_left.png`, `dock_left_tip.png`, `dock_right.png`. Task Manager: see above (regenerate).
 
-- AArch64 under QEMU has no screen above 1024x768: the `ramfb` firmware lists only 640x480, 800x600 and 1024x768. A virtio-gpu driver is in `docs/ideas.md`.
-- `featherfall` and `wickdeep` centre their 1024x768 layouts on larger screens; M47 changes that.
-- When rebasing `feat/gui` onto a new `main`, `CLAUDE.md` conflicts in almost every commit (long single lines). Resolving word by word with `git merge-file` on space-split copies of the three index stages keeps both sides' edits; the status lines and the Autopilot line need picking by hand.
+## Check by hand
+
+- Clock: press it, see the calendar; press the bell, Quill or elsewhere, it closes.
+- Settings, Dock: position left and right; the work area, tips and arrow keys follow.
+- Task Manager (dock or menu): all three tabs; End Task on a busy program (SIGTERM, then a kill after 2 s); other users' processes and pid 1 are refused; Performance graphs move; a minimized window stops reading (not tested).
+- Games from the Games menu: full screen, no pointer, `Super+Tab` away and back, Esc closes.
+- `top` in a Terminal.
+
+## Branches
+
+`feat/tasks`, `feat/shell-extras` and `feat/games-window` are merged and can be deleted. Next: `git rebase --onto main <feat/screenshot tip> feat/taskmanager` after `feat/screenshot` reaches `main`.

@@ -62,6 +62,17 @@ void DockModel::SetGeometry(int32_t size, int32_t available, int32_t scale)
     Fit();
 }
 
+void DockModel::SetPosition(DockPosition position)
+{
+    m_position = position;
+    Fit();
+}
+
+DockPosition DockModel::Position() const
+{
+    return m_position;
+}
+
 int32_t DockModel::Size() const
 {
     return m_size;
@@ -364,8 +375,8 @@ void DockModel::Fit()
     }
 
     m_layout = DockLayout();
-    int32_t x = edge;
-    const int32_t y = edge;
+    const bool vertical = IsVertical(m_position);
+    int32_t run = edge;
     for (size_t i = 0; i < m_items.size(); ++i)
     {
         if (m_items[i].kind != DockKind::Separator && !m_shown[i])
@@ -380,17 +391,21 @@ void DockModel::Fit()
         slot.item = i;
         if (m_items[i].kind == DockKind::Separator)
         {
-            slot.rect = {x + separator_margin, y + px(4), separator_width, size - 2 * px(4)};
+            slot.rect = vertical ? DockRect{edge + px(4), run + separator_margin, size - 2 * px(4),
+                                            separator_width}
+                                 : DockRect{run + separator_margin, edge + px(4), separator_width,
+                                            size - 2 * px(4)};
         }
         else
         {
-            slot.rect = {x, y, size, size};
+            slot.rect =
+                vertical ? DockRect{edge, run, size, size} : DockRect{run, edge, size, size};
         }
         m_layout.slots.push_back(slot);
-        x += advance(i) + gap;
+        run += advance(i) + gap;
     }
-    m_layout.width = length();
-    m_layout.height = size + 2 * edge;
+    m_layout.width = vertical ? size + 2 * edge : length();
+    m_layout.height = vertical ? length() : size + 2 * edge;
 
     if (m_keyboard && (m_key_item >= m_items.size() || !m_shown[m_key_item] ||
                        m_items[m_key_item].kind == DockKind::Separator))
@@ -430,11 +445,36 @@ size_t DockModel::ItemAt(int32_t x, int32_t y) const
     return NoItem;
 }
 
+DockRect DockModel::BoxOn(int32_t output_width, int32_t output_height) const
+{
+    const int32_t margin = UI::ScalePx(DockMargin, m_scale);
+    DockRect box;
+    box.width = m_layout.width;
+    box.height = m_layout.height;
+    switch (m_position)
+    {
+    case DockPosition::Bottom:
+        box.x = (output_width - m_layout.width) / 2;
+        box.y = output_height - margin - m_layout.height;
+        break;
+    case DockPosition::Left:
+        box.x = margin;
+        box.y = (output_height - m_layout.height) / 2;
+        break;
+    case DockPosition::Right:
+        box.x = output_width - margin - m_layout.width;
+        box.y = (output_height - m_layout.height) / 2;
+        break;
+    }
+    return box;
+}
+
 std::vector<DockIconRect> DockModel::IconRects(int32_t output_width, int32_t output_height) const
 {
     std::vector<DockIconRect> rects;
-    const int32_t left = (output_width - m_layout.width) / 2;
-    const int32_t top = output_height - UI::ScalePx(DockMargin, m_scale) - m_layout.height;
+    const DockRect box = BoxOn(output_width, output_height);
+    const int32_t left = box.x;
+    const int32_t top = box.y;
     for (const DockSlot& slot : m_layout.slots)
     {
         const DockItem& item = m_items[slot.item];

@@ -70,7 +70,7 @@ _usage() {
     printf 'ACCESS_TEST=ON runs uitest with the Tester role against elements under the compositor and advances compositor time.\n'
     printf 'ELEMENTS_TEST=ON runs elements under the compositor and compares its window with guirender elements (needs ./build.sh unit-test first).\n'
     printf 'SCREENSHOT_TEST=ON presses the screenshot keys under desktop and reads the saved pictures from the disk.\n'
-    printf 'APPS_TEST=ON runs the apps of M44 under desktop; APPS_PART=terminal (default), files, settings, notes or together (Terminal, Files and Settings at once).\n'
+    printf 'APPS_TEST=ON runs the apps of M44 under desktop; APPS_PART=terminal (default), files, settings, notes, games (featherfall and wickdeep in a window) or together (Terminal, Files and Settings at once).\nGAMES_DESKTOP=ON with GRAPHICS_TEST=ON or DUNGEON_TEST=ON plays that game in a window under desktop instead of on the console.\n'
     printf 'SHELL_UI_TEST=ON runs desktop with the shell process (deskshell) and checks its bar, its log lines and a restart; SHELL_UI_PART=bar (default) or dock adds the dock stand-in.\n'
     printf 'POLISH_TEST=ON runs desktop with the shell and checks its notices; POLISH_PART=states (default): the almost-full disk and an app that quit; scale (with SCALE=200 SCREEN=1920x1080): the desktop, the gallery, a Terminal and the login screen against guirender.\n'
     printf 'SESSION_TEST=ON boots the session=desktop image headless with a password on the account (the disk'"'"'s feather) and checks the login and lock screens against guirender session (build it with ./build.sh unit-test first); SESSION_PART=lock (a wrong and a right password, Super+L, keys and a click that must not reach the window under the lock, the greeter, the compositor and desktop killed while locked; the default) or session (no password and the desktop shell: log out, a hung window, log in again, restart, shut down).\n'
@@ -891,11 +891,16 @@ smoke_test() {
     if [[ "${INPUT_TEST:-OFF}" == ON || "${INPUT_TEST:-OFF}" == 1 ]]; then
         smoke_args+=(--expect-input)
     fi
-    if _is_on "${GRAPHICS_TEST:-OFF}"; then
-        smoke_args+=(--expect-graphics)
-    fi
-    if _is_on "${DUNGEON_TEST:-OFF}"; then
-        smoke_args+=(--expect-dungeon)
+    # GAMES_DESKTOP=ON plays the same games in a window under desktop: the apps case, part games.
+    if _is_on "${GAMES_DESKTOP:-OFF}" && { _is_on "${GRAPHICS_TEST:-OFF}" || _is_on "${DUNGEON_TEST:-OFF}"; }; then
+        smoke_args+=(--expect-apps)
+    else
+        if _is_on "${GRAPHICS_TEST:-OFF}"; then
+            smoke_args+=(--expect-graphics)
+        fi
+        if _is_on "${DUNGEON_TEST:-OFF}"; then
+            smoke_args+=(--expect-dungeon)
+        fi
     fi
     if _is_on "${SCREEN_SIZE_TEST:-OFF}"; then
         smoke_args+=(--expect-screen-size)

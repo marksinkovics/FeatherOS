@@ -26,9 +26,9 @@ struct GalleryOptions
 };
 
 // Fills the window's root with the gallery (design 1.9): a window whose one child is the page, a
-// scrolling grid of the prototype's twelve sections and a thirteenth one, the table, the icon grid
-// and the text area. A right press on the page that no control takes, and Shift+F10 or the Menu
-// key on a control without a menu, open its context menu.
+// scrolling grid of the prototype's twelve sections and more: the table, the icon grid, the
+// text area and the history graphs. A right press on the page that no control takes, and Shift+F10
+// or the Menu key on a control without a menu, open its context menu.
 void BuildGallery(Window& window, const GalleryOptions& options);
 
 } // namespace FeatherOS::UI

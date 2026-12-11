@@ -1,0 +1,12 @@
+name=Wickdeep
+short=Wickdeep
+description=Explore a dungeon by torchlight
+icon=lamp
+color=#e0a040
+command=/system/wickdeep
+category=Games
+keywords=game dungeon roguelike explore
+flags=single full-screen
+role=
+rights=all
+view=

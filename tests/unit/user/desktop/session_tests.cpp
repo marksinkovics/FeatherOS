@@ -226,6 +226,28 @@ TEST_CASE("session.registry: the screenshot program is hidden and may only captu
     CHECK(plan.Roles() == RoleCapture);
 }
 
+TEST_CASE("session.registry: the games ask for the whole screen and start like any app",
+          "[session]")
+{
+    for (const char* id : {"featherfall", "wickdeep"})
+    {
+        AppEntry entry;
+        std::string why;
+        REQUIRE(ParseAppEntry(id,
+                              ReadHostFile(std::string(FEATHEROS_APPS_DIRECTORY "/") + id + ".app"),
+                              &entry, &why));
+        CHECK(entry.category == Category::Games);
+        CHECK(entry.flags == (AppSingle | AppFullScreen));
+        CHECK(entry.command == std::string("/system/") + id);
+        CHECK(entry.role == 0);
+        LaunchPlan plan;
+        uint32_t status = 0;
+        REQUIRE(PlanLaunch(entry, 0, 0, &plan, &status));
+        CHECK(plan.Single());
+        CHECK(plan.Roles() == 0);
+    }
+}
+
 TEST_CASE("session.registry: an id is a file name without a path", "[session]")
 {
     CHECK(ValidAppId("a"));
@@ -290,7 +312,10 @@ TEST_CASE("session.registry: every key and its default", "[session]")
     CHECK(entry.flags == (AppSingle | AppHidden | AppFullScreen));
     CHECK(entry.role == RoleSettings);
     CHECK(entry.rights == ((1ULL << 2) | (1ULL << 11)));
+
     CHECK(entry.view == "/home:rw,/system:rx");
+    REQUIRE(Parses("name=Demo\ncommand=/x\nrole=tasks\n", &entry));
+    CHECK(entry.role == RoleTasks);
 
     // An empty value is the default of an optional key.
     REQUIRE(Parses("name=Demo\ncommand=/x\nshort=\nicon=\ncolor=\ncategory=\nflags=\nrole=\n"
@@ -345,6 +370,7 @@ TEST_CASE("session.registry: each rule of 1.1 by a file that breaks it", "[sessi
         {"unknown role", with("role=assistive")},
         {"unknown role", with("role=lock")},
         {"unknown role", with("role=Capture")},
+        {"unknown role", with("role=Tasks")},
         {"unknown role", with("role=tester")},
         {"bad rights", with("rights=")},
         {"bad rights", with("rights=  ")},
@@ -783,14 +809,11 @@ TEST_CASE("session.registry: 100000 mutated files never break the parser", "[ses
         // A plan can always be made from it, and it names the same program.
         LaunchPlan plan;
         uint32_t status = 99;
-        if ((entry.flags & AppFullScreen) == 0)
-        {
-            REQUIRE(PlanLaunch(entry, 0, 0, &plan, &status));
-            REQUIRE(plan.WordCount() >= 1);
-            REQUIRE(plan.WordCount() <= MaxCommandWords);
-            REQUIRE(plan.Word(0)[0] == '/');
-            REQUIRE(plan.Word(plan.WordCount()) == nullptr);
-        }
+        REQUIRE(PlanLaunch(entry, 0, 0, &plan, &status));
+        REQUIRE(plan.WordCount() >= 1);
+        REQUIRE(plan.WordCount() <= MaxCommandWords);
+        REQUIRE(plan.Word(0)[0] == '/');
+        REQUIRE(plan.Word(plan.WordCount()) == nullptr);
     }
     CHECK(accepted > 1000);
 }
@@ -881,8 +904,7 @@ TEST_CASE("session.roles: grants that are not valid change nothing", "[session]"
     CHECK_FALSE(table.Grant(make(0, 0, RoleShell, "shell")));
     CHECK_FALSE(table.Grant(make(5, 0, RoleShell | RoleLock, "shell")));
     CHECK_FALSE(table.Grant(make(5, 0, RoleSettings | RoleLock, "lock")));
-    CHECK_FALSE(table.Grant(make(5, 0, RoleTasks, "tasks")));
-    CHECK_FALSE(table.Grant(make(5, 0, RoleShell | RoleTasks, "shell")));
+    CHECK_FALSE(table.Grant(make(5, 0, RoleTasks | RoleLock, "tasks")));
     CHECK_FALSE(table.Grant(make(5, 0, 128, "shell")));
     CHECK_FALSE(table.Grant(make(5, 0, 0x80000000, "shell")));
     CHECK_FALSE(table.Grant(make(5, 0, RoleShell, "")));
@@ -1201,7 +1223,7 @@ TEST_CASE("session.control: what the checks refuse", "[session]")
     CHECK(EncodedGrant(0, 0, RoleShell, "shell").empty());
     CHECK_FALSE(EncodedGrant(1, 0, 0, "files").empty());
     CHECK(EncodedGrant(1, 0, RoleLock | RoleShell, "shell").empty());
-    CHECK(EncodedGrant(1, 0, 16, "shell").empty());
+    CHECK(EncodedGrant(1, 0, 128, "shell").empty());
     CHECK(EncodedGrant(1, 0, RoleShell, "").empty());
     CHECK(EncodedGrant(1, 0, RoleShell, "BAD").empty());
     CHECK(EncodedGrant(1, 0, RoleShell, "a/b").empty());
@@ -1278,7 +1300,7 @@ TEST_CASE("session.control: what the checks refuse", "[session]")
     CHECK(bad(ControlDirection::ToCompositor, RawFrame(104, 0, {})));
     CHECK(bad(ControlDirection::ToDesktop, RawFrame(1, 0, grant)));
     CHECK(bad(ControlDirection::ToDesktop, RawFrame(101, 0, Bytes(8, 0))));
-    // Reserved: op 104 (an app refuses to quit) and the role Tasks.
+    // Reserved: op 104 (an app refuses to quit).
     CHECK(bad(ControlDirection::ToCompositor, RawFrame(6, 0, {})));
     CHECK(bad(ControlDirection::ToCompositor, RawFrame(6, 0, Bytes(8, 1))));
     CHECK(bad(ControlDirection::ToDesktop, RawFrame(104, 0, {})));
@@ -1287,7 +1309,7 @@ TEST_CASE("session.control: what the checks refuse", "[session]")
     above_session[14] = 1;
     CHECK(bad(ControlDirection::ToCompositor, RawFrame(1, 0, above_session)));
     Bytes tasks = grant;
-    tasks[8] = RoleTasks;
+    tasks[8] = RoleTasks | RoleLock;
     CHECK(bad(ControlDirection::ToCompositor, RawFrame(1, 0, tasks)));
     // AppEnded: a process and a status of 1 to 255.
     Bytes ended(12, 0);
@@ -2017,10 +2039,15 @@ TEST_CASE("session.plan: statuses and the counts they depend on", "[session]")
     CHECK(status == static_cast<uint32_t>(LaunchStatus::TooManyPrograms));
     CHECK_FALSE(PlanLaunch(entry, 0, SIZE_MAX, &plan, &status));
 
-    // A full-screen app has no screen under the desktop.
-    REQUIRE(Parses("name=Game\ncommand=/system/game\nflags=full-screen\n", &entry));
-    CHECK_FALSE(PlanLaunch(entry, 0, 0, &plan, &status));
-    CHECK(status == static_cast<uint32_t>(LaunchStatus::NoScreen));
+    // A full-screen app is started like any other (M44 1.8, F1c): it asks for the screen itself.
+    REQUIRE(Parses("name=Game\ncommand=/system/game\nflags=single full-screen\n", &entry));
+    CHECK((entry.flags & AppFullScreen) != 0);
+    REQUIRE(PlanLaunch(entry, 0, 0, &plan, &status));
+    CHECK(status == static_cast<uint32_t>(LaunchStatus::Started));
+    CHECK(std::string(plan.Word(0)) == "/system/game");
+    CHECK(plan.Single());
+    CHECK_FALSE(PlanLaunch(entry, 0, MaxChildren, &plan, &status));
+    CHECK(status == static_cast<uint32_t>(LaunchStatus::TooManyPrograms));
 
     // An entry that did not come from the parser is checked again.
     AppEntry hand;

@@ -149,6 +149,8 @@ public:
     const Widget* TooltipTarget() const;
     // A layer of the shell has the keyboard only for a moment, if ever, and still shows its tips.
     void SetTooltipsWithoutFocus(bool enabled);
+    // Where tips go in relation to their widget: Above (the default), Right or Left.
+    void SetTooltipSide(PopupSide side);
 
     // Dialogs and alerts (design 1.8.2) are layers over the window that take the pointer and trap
     // the keyboard focus. The call returns at once; one dialog is open at a time and the rest wait
@@ -302,6 +304,7 @@ private:
     uint32_t m_tip_timer;
     bool m_tip_done;
     bool m_tips_without_focus = false;
+    PopupSide m_tip_side = PopupSide::Above;
 
     uint8_t m_buttons;
     bool m_click_valid;

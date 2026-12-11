@@ -36,6 +36,7 @@ TOGGLES = (
     "ROOT_DISK_TEST",
     "GRAPHICS_TEST",
     "DUNGEON_TEST",
+    "GAMES_DESKTOP",
     "FONTS_TEST",
     "PIXELS_TEST",
     "SPLASH_TEST",
@@ -493,6 +494,9 @@ CASES = [
     # keys and 7 x 8 by clicks read from the calculator's --log file; Notes
     # saves, the file's bytes by debugfs; closing with changes asks.
     *Both(238, "apps_notes", APPS_TEST=ON, APPS_PART="notes"),
+    # Task Manager under desktop (APPS_PART=tasks, D2b): the window opens, the
+    # Performance tab is selected by keys, and Super+W closes the window.
+    *Both(320, "apps_tasks", APPS_TEST=ON, APPS_PART="tasks"),
     # Files under desktop (APPS_PART=files, M44 B2): New Folder, Rename and
     # Move to the Trash by keys; /home, the trash's files and info and the
     # listings logged by --log read by debugfs after e2fsck.
@@ -604,6 +608,11 @@ CASES = [
     # The screenshot keys, the selection, the toast's Show and the folder
     # setting (M49 T20, T23b, T24, T25).
     *Both(317, "screenshot", SCREENSHOT_TEST=ON),
+    # The games in a full-screen window under desktop, with the console's
+    # oracles (M44 T48): featherfall, wickdeep, then both in one session.
+    *Both(340, "games_featherfall", GRAPHICS_TEST=ON, GAMES_DESKTOP=ON),
+    *Both(342, "games_wickdeep", DUNGEON_TEST=ON, GAMES_DESKTOP=ON),
+    *Both(344, "apps_games", APPS_TEST=ON, APPS_PART="games"),
     # The same at 1920x1080 (M41 T23).
     *Both(170, "elements_1080p", ELEMENTS_TEST=ON, SCREEN="1920x1080"),
     # sectest's cases as user 1000 (security design T16 to T19, T21 to T23).

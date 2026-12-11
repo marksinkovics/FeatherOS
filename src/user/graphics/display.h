@@ -19,6 +19,7 @@ namespace FeatherOS::Graphics
 {
 
 class Region;
+class DisplayBackend;
 
 enum class Status : int32_t
 {
@@ -75,8 +76,11 @@ public:
     Display& operator=(const Display&) = delete;
     ~Display();
 
+    // On a console the framebuffer; elsewhere, when a program registered a window backend, a window
+    // of the compositor, with the framebuffer as the fallback.
     Status Open();
-    // acquire_flags are the FB_ACQUIRE_* flags of a first open; an open display keeps its own.
+    // acquire_flags are the FB_ACQUIRE_* flags of a first open; an open display keeps its own. A
+    // window ignores them.
     Status Open(uint32_t acquire_flags);
     void Close();
     bool IsOpen() const;
@@ -100,21 +104,18 @@ public:
     Status DroppedEvents(uint32_t* count);
 
 private:
-    static constexpr uint32_t EventBatch = 16;
     static constexpr size_t MaxPresentRectangles = 16;
 
-    Status Fail(Status status);
-    Status PresentRectangle(const Rectangle& area);
+    Status Note(Status status);
+    bool OnConsole() const;
 
     const System* m_system;
-    int m_descriptor;
+    DisplayBackend* m_backend;
+    bool m_open;
     int m_error;
     uint32_t m_console;
     Surface m_screen;
     DirtyRegion m_dirty;
-    Event m_events[EventBatch];
-    uint32_t m_next_event;
-    uint32_t m_event_count;
 };
 
 } // namespace FeatherOS::Graphics

@@ -68,35 +68,22 @@ void SortRows(Row* rows, size_t count)
     }
 }
 
-// A process that started during the interval is measured over the time since it started. The
-// table ends each line with line_end and shows at most maximum_lines lines.
+// The table ends each line with line_end and shows at most maximum_lines lines.
 void PrintTable(const ProcessInfo* before, size_t before_count, const SystemInfo& before_system,
                 const ProcessInfo* after, size_t after_count, const SystemInfo& after_system,
                 const char* line_end, size_t maximum_lines, bool interactive)
 {
-    const unsigned long long wall =
-        after_system.uptime_milliseconds - before_system.uptime_milliseconds;
-    unsigned long long busy = 0;
-    for (unsigned long long cpu = 0; cpu < after_system.cpus && cpu < before_system.cpus; ++cpu)
-    {
-        busy += after_system.busy_milliseconds[cpu] - before_system.busy_milliseconds[cpu];
-    }
     Row rows[FeatherOS::User::MaximumListedProcesses];
     for (size_t index = 0; index < after_count; ++index)
     {
         const ProcessInfo& process = after[index];
-        const ProcessInfo* previous = FindProcess(before, before_count, process.pid);
-        const unsigned long long used =
-            process.cpu_milliseconds - (previous != nullptr ? previous->cpu_milliseconds : 0);
-        const unsigned long long since_start =
-            after_system.uptime_milliseconds - process.start_milliseconds;
-        const unsigned long long span =
-            previous != nullptr || since_start > wall ? wall : since_start;
-        rows[index] = {&process, FeatherOS::User::CpuPermille(used, span)};
+        rows[index] = {&process, FeatherOS::User::ProcessPermille(
+                                     FindProcess(before, before_count, process.pid), process,
+                                     before_system, after_system)};
     }
     SortRows(rows, after_count);
     const unsigned long long system_permille =
-        FeatherOS::User::CpuPermille(busy, wall * after_system.cpus);
+        FeatherOS::User::SystemPermille(before_system, after_system);
     const unsigned long long uptime = after_system.uptime_milliseconds / 1000;
     printf("top: up %llu:%02llu:%02llu, %zu processes, CPU %llu.%llu%% of %llu%s%s", uptime / 3600,
            uptime / 60 % 60, uptime % 60, after_count, system_permille / 10, system_permille % 10,

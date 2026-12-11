@@ -6,7 +6,9 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <chrono>
 #include <expected>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -75,6 +77,14 @@ public:
         {
             return std::unexpected(Error::Io);
         }
+        if (stall_reads_after >= 0 && static_cast<int>(reads_done) >= stall_reads_after)
+        {
+            stalled = true;
+            while (stall)
+            {
+                std::this_thread::yield();
+            }
+        }
         ++reads_done;
         std::memcpy(buffer, image.data() + sector * sector_size,
                     static_cast<size_t>(count) * sector_size);
@@ -142,6 +152,10 @@ public:
     std::mutex lock;
     std::vector<Call> calls;
     int fail_reads_after = -1;
+    // Blocks inside the driver, holding its lock, from this read on, until stall is cleared.
+    int stall_reads_after = -1;
+    std::atomic<bool> stall = true;
+    std::atomic<bool> stalled = false;
     uint32_t reads_done = 0;
     FeatherDisk::Status write_answer;
     bool fail_flush = false;
@@ -560,6 +574,101 @@ TEST_CASE("disk T16: the partition listing shows one line per disk", "[disk]")
     registry.Remove(*vda);
     registry.Remove(*sda);
     registry.Remove(*sdb);
+}
+
+TEST_CASE("disk T23: the statistics are a line per disk with the sector size and the counters",
+          "[disk]")
+{
+    Registry fixture;
+    DiskRegistry& registry = fixture.registry;
+    char text[2048];
+    CHECK(registry.FormatDiskStats(text, sizeof(text)) == 0);
+    CHECK(std::string(text).empty());
+
+    FakeDriver virtio(DiskKind::Virtio, 1024);
+    FakeDriver advanced(DiskKind::Usb, 1024, 4096, 8192);
+    Disk* vda = registry.Register(virtio);
+    Disk* sda = registry.Register(advanced);
+    std::vector<uint8_t> buffer(3 * 512);
+    REQUIRE(vda->Read(0, buffer));
+    REQUIRE(vda->Write(10, std::span<const uint8_t>(buffer.data(), 2 * 512)));
+    std::vector<uint8_t> big(4096);
+    REQUIRE(sda->Write(1, big));
+
+    const size_t length = registry.FormatDiskStats(text, sizeof(text));
+    CHECK(length == std::strlen(text));
+    CHECK(std::string(text) == "vda 512 3 2\nsda 4096 0 1\n");
+
+    char small[16];
+    const size_t cut = registry.FormatDiskStats(small, sizeof(small));
+    CHECK(std::string(small) == "vda 512 3 2\n");
+    CHECK(cut == std::strlen(small));
+
+    char one[1];
+    CHECK(registry.FormatDiskStats(one, sizeof(one)) == 0);
+    CHECK(registry.FormatDiskStats(nullptr, 0) == 0);
+
+    registry.Remove(*vda);
+    registry.Remove(*sda);
+}
+
+TEST_CASE("disk T23: sixteen disks fit the file's bound", "[disk]")
+{
+    Registry fixture;
+    DiskRegistry& registry = fixture.registry;
+    std::vector<std::unique_ptr<FakeDriver>> drivers;
+    std::vector<Disk*> disks;
+    for (uint32_t index = 0; index < FeatherOS::Storage::MaxDisks; ++index)
+    {
+        drivers.push_back(std::make_unique<FakeDriver>(DiskKind::Virtio, 64));
+        disks.push_back(registry.Register(*drivers.back()));
+        REQUIRE(disks.back() != nullptr);
+    }
+    char text[2048];
+    const size_t length = registry.FormatDiskStats(text, sizeof(text));
+    CHECK(length == std::strlen(text));
+    CHECK(std::count(text, text + length, '\n') == 16);
+    for (Disk* disk : disks)
+    {
+        registry.Remove(*disk);
+    }
+}
+
+TEST_CASE("disk I22: reading the counters waits for no driver while a transfer is inside it",
+          "[disk]")
+{
+    Registry fixture;
+    DiskRegistry& registry = fixture.registry;
+    FakeDriver driver(DiskKind::Virtio, 1024, 512, 4096);
+    driver.stall_reads_after = 1;
+    Disk* disk = registry.Register(driver);
+    REQUIRE(disk != nullptr);
+
+    std::thread transfer(
+        [&]
+        {
+            std::vector<uint8_t> buffer(16 * 512);
+            CHECK(disk->Read(0, buffer));
+        });
+    while (!driver.stalled)
+    {
+        std::this_thread::yield();
+    }
+    auto reader = std::async(std::launch::async,
+                             [&]
+                             {
+                                 char text[256];
+                                 registry.FormatDiskStats(text, sizeof(text));
+                                 return std::string(text) +
+                                        std::to_string(disk->Counters().read_sectors);
+                             });
+    const bool answered = reader.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+    driver.stall = false;
+    transfer.join();
+    REQUIRE(answered);
+    CHECK(reader.get() == "vda 512 8 0\n8");
+    CHECK(disk->Counters().read_sectors == 16);
+    registry.Remove(*disk);
 }
 
 TEST_CASE("disk T17: transfers are split at max_transfer_bytes, in order", "[disk]")

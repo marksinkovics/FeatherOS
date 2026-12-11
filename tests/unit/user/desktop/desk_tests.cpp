@@ -13147,3 +13147,246 @@ TEST_CASE("desk T9: a random run of input around Super+L never lets a key, a pre
         }
     }
 }
+
+namespace
+{
+
+// Window A (client 1) under a bar of the shell, the focus on it; the bar's node is where the
+// bar's input is.
+struct FullscreenRig
+{
+    Rig rig;
+    SurfaceId window = 0;
+    NodeId bar = 0;
+
+    FullscreenRig()
+    {
+        rig.Connect(A);
+        rig.Window(A, 1, 1, 200, 150);
+        window = rig.Id(A, 1);
+        MakeShell(rig);
+        OpenLayer(rig, ShellClient, 1, 800, 28,
+                  Placed(W::LayerBar, EdgeTop | EdgeLeft | EdgeRight, {}, {}, 28));
+        bar = rig.server.NodeOf(rig.Id(ShellClient, 1));
+        rig.New(A);
+        rig.New(ShellClient);
+    }
+
+    NodeId Top() const
+    {
+        return rig.scene.NodeAt(5, 5);
+    }
+
+    void Ask(ClientId client, bool on)
+    {
+        rig.Req(client, 1, W::SetFullscreen{on ? 1U : 0U});
+    }
+
+    void Draw(ClientId client)
+    {
+        const std::vector<Cfg> cfgs = Cfgs(rig.New(client));
+        REQUIRE_FALSE(cfgs.empty());
+        Answer(rig, client, 1, cfgs.back().width, cfgs.back().height, cfgs.back().serial);
+    }
+
+    // The state on, and the buffer of the screen's size shown.
+    void Enter(ClientId client = A)
+    {
+        Ask(client, true);
+        Draw(client);
+    }
+
+    void FocusByTitle(SurfaceId target)
+    {
+        const auto at = rig.InTitle(target);
+        rig.MoveTo(at.first, at.second);
+        rig.Press();
+        rig.Release();
+        rig.New(A);
+        rig.New(B);
+    }
+};
+
+} // namespace
+
+TEST_CASE("desk T29: a full-screen window asks the screen's size, gets the bit, and covers the bar "
+          "once the buffer is there (I27)",
+          "[desk][fullscreen]")
+{
+    FullscreenRig f;
+    Rig& rig = f.rig;
+    CHECK(f.Top() == f.bar);
+    f.Ask(A, true);
+    CHECK(rig.desk.FullscreenOf(f.window));
+    std::vector<Cfg> cfgs = Cfgs(rig.New(A));
+    REQUIRE_FALSE(cfgs.empty());
+    CHECK(cfgs.back().state == (W::StateFocused | W::StateFullscreen));
+    CHECK(cfgs.back().width == OutputWidth);
+    CHECK(cfgs.back().height == OutputHeight);
+    // The old buffer is still what is shown: the bar stays until the new one is committed.
+    CHECK_FALSE(rig.desk.Covering(f.window));
+    CHECK(f.Top() == f.bar);
+    Answer(rig, A, 1, cfgs.back().width, cfgs.back().height, cfgs.back().serial);
+    CHECK(rig.desk.Covering(f.window));
+    CHECK(f.Top() == rig.server.NodeOf(f.window));
+    int32_t x = -1;
+    int32_t y = -1;
+    REQUIRE(rig.server.SurfaceOrigin(f.window, &x, &y));
+    CHECK(x == 0);
+    CHECK(y == 0);
+    CHECK(rig.scene.NodeAt(OutputWidth - 1, OutputHeight - 1) == rig.server.NodeOf(f.window));
+    CHECK(rig.CleanPicture());
+
+    SECTION("leaving asks for the frame's size, clears the bit and gives the bar back")
+    {
+        f.Ask(A, false);
+        CHECK_FALSE(rig.desk.FullscreenOf(f.window));
+        CHECK_FALSE(rig.desk.Covering(f.window));
+        cfgs = Cfgs(rig.New(A));
+        REQUIRE_FALSE(cfgs.empty());
+        CHECK(cfgs.back().state == W::StateFocused);
+        CHECK(cfgs.back().width == 200);
+        CHECK(cfgs.back().height == 150);
+        CHECK(f.Top() == f.bar);
+        CHECK(rig.CleanPicture());
+        // Leaving twice and asking from a window that is not in the state change nothing.
+        f.Ask(A, false);
+        CHECK(Cfgs(rig.New(A)).empty());
+    }
+}
+
+TEST_CASE("desk T29: the layer is kept only while the window has the focus, and comes back with it "
+          "(I27)",
+          "[desk][fullscreen]")
+{
+    FullscreenRig f;
+    Rig& rig = f.rig;
+    f.Enter();
+    REQUIRE(rig.desk.Covering(f.window));
+
+    rig.Connect(B);
+    rig.Window(B, 1, 1, 200, 150);
+    const SurfaceId other = rig.Id(B, 1);
+    REQUIRE(rig.desk.KeyboardOwner() == other);
+    // The window keeps the state and the size, but the bar and the dock are over it again.
+    CHECK(rig.desk.FullscreenOf(f.window));
+    CHECK_FALSE(rig.desk.Covering(f.window));
+    CHECK(f.Top() == f.bar);
+    const std::vector<Cfg> cfgs = Cfgs(rig.New(A));
+    REQUIRE_FALSE(cfgs.empty());
+    CHECK(cfgs.back().state == W::StateFullscreen);
+    CHECK(cfgs.back().width == OutputWidth);
+    CHECK(cfgs.back().height == OutputHeight);
+    CHECK(rig.CleanPicture());
+
+    f.FocusByTitle(f.window);
+    CHECK(rig.desk.KeyboardOwner() == f.window);
+    CHECK(rig.desk.Covering(f.window));
+    CHECK(f.Top() == rig.server.NodeOf(f.window));
+    CHECK(rig.CleanPicture());
+}
+
+TEST_CASE("desk T29: a second window's request takes the state over (D39)", "[desk][fullscreen]")
+{
+    FullscreenRig f;
+    Rig& rig = f.rig;
+    f.Enter();
+    rig.Connect(B);
+    rig.Window(B, 1, 1, 200, 150);
+    const SurfaceId other = rig.Id(B, 1);
+    rig.New(B);
+    f.Enter(B);
+    CHECK(rig.desk.Covering(other));
+    CHECK_FALSE(rig.desk.FullscreenOf(f.window));
+    CHECK_FALSE(rig.desk.Covering(f.window));
+    CHECK(f.Top() == rig.server.NodeOf(other));
+    const std::vector<Cfg> cfgs = Cfgs(rig.New(A));
+    REQUIRE_FALSE(cfgs.empty());
+    CHECK((cfgs.back().state & W::StateFullscreen) == 0);
+    CHECK(rig.CleanPicture());
+}
+
+TEST_CASE("desk T29: a request from a window without the focus is ignored (D39)",
+          "[desk][fullscreen]")
+{
+    FullscreenRig f;
+    Rig& rig = f.rig;
+    rig.Connect(B);
+    rig.Window(B, 1, 1, 200, 150);
+    rig.New(A);
+    f.Ask(A, true);
+    CHECK_FALSE(rig.desk.FullscreenOf(f.window));
+    CHECK(Cfgs(rig.New(A)).empty());
+    CHECK(f.Top() == f.bar);
+}
+
+TEST_CASE("desk T29: a window that closes while it covers gives the screen back", "[desk][fullscreen]")
+{
+    FullscreenRig f;
+    Rig& rig = f.rig;
+    f.Enter();
+    REQUIRE(rig.desk.Covering(f.window));
+    rig.Bare(A, W::Opcode::DestroySurface, 1);
+    CHECK(f.Top() == f.bar);
+    CHECK(rig.CleanPicture());
+}
+
+TEST_CASE("desk T29: the pointer shape None hides the pointer only over a covering window (I27)",
+          "[desk][fullscreen][pointer]")
+{
+    FullscreenRig f;
+    Rig& rig = f.rig;
+    const uint32_t none = static_cast<uint32_t>(W::PointerShape::None);
+    rig.Req(A, 1, W::SetPointer{none});
+
+    SECTION("an ordinary window shows the arrow")
+    {
+        rig.MoveIntoContent(f.window, 20, 20);
+        CHECK_FALSE(rig.desk.PointerHidden());
+        CHECK(rig.desk.Pointer() == UI::PointerId::Arrow);
+    }
+    SECTION("a covering window hides it, and a shape of its own shows again")
+    {
+        f.Enter();
+        // The pointer rests at the middle at the start: it has to move to enter the cover.
+        rig.MoveTo(123, 234);
+        CHECK(rig.desk.PointerHidden());
+        rig.Req(A, 1, W::SetPointer{static_cast<uint32_t>(W::PointerShape::Text)});
+        CHECK_FALSE(rig.desk.PointerHidden());
+        rig.Req(A, 1, W::SetPointer{none});
+        CHECK(rig.desk.PointerHidden());
+    }
+    SECTION("the window that lost the focus shows it")
+    {
+        f.Enter();
+        rig.Connect(B);
+        rig.Window(B, 1, 1, 200, 150);
+        const SurfaceId other = rig.Id(B, 1);
+        rig.MoveIntoContent(f.window, 20, 20);
+        REQUIRE(rig.desk.KeyboardOwner() == other);
+        CHECK_FALSE(rig.desk.PointerHidden());
+    }
+}
+
+TEST_CASE("desk T29: every compositor key works over a covering window, and a closed desk covers it "
+          "(I27)",
+          "[desk][fullscreen][lock]")
+{
+    LockRig l;
+    Rig& rig = l.rig;
+    rig.Req(A, 1, W::SetFullscreen{1});
+    const std::vector<Cfg> cfgs = Cfgs(rig.New(A));
+    REQUIRE_FALSE(cfgs.empty());
+    Answer(rig, A, 1, cfgs.back().width, cfgs.back().height, cfgs.back().serial);
+    REQUIRE(rig.desk.Covering(l.k.window));
+
+    l.LockWithKey();
+    CHECK(rig.server.Closed());
+    CHECK(rig.server.TakeLockAsked());
+    CHECK(rig.desk.KeyboardOwner() == l.lock);
+    CHECK(rig.desk.FullscreenOf(l.k.window));
+
+    l.Open();
+    CHECK(rig.desk.KeyboardOwner() == l.k.window);
+    CHECK(rig.desk.Covering(l.k.window));
+}

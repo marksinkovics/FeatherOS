@@ -1,7 +1,21 @@
 #include "ethernet.h"
 
+#include "kernel/string/format.h"
+
+#include <atomic>
+
 namespace FeatherOS::Network
 {
+namespace
+{
+
+std::atomic<uint64_t> rx_bytes{0};
+std::atomic<uint64_t> rx_packets{0};
+std::atomic<uint64_t> tx_bytes{0};
+std::atomic<uint64_t> tx_packets{0};
+std::atomic<uint64_t> rx_dropped{0};
+
+} // namespace
 
 bool ParseEthernetFrame(const uint8_t* frame, size_t length, EthernetFrame* parsed)
 {
@@ -44,6 +58,52 @@ size_t BuildEthernetFrame(uint8_t (&frame)[MaximumFrameSize], const MacAddress& 
         frame[length++] = 0;
     }
     return length;
+}
+
+InterfaceCounters ReadInterfaceCounters()
+{
+    return {rx_bytes.load(std::memory_order_relaxed), rx_packets.load(std::memory_order_relaxed),
+            tx_bytes.load(std::memory_order_relaxed), tx_packets.load(std::memory_order_relaxed),
+            rx_dropped.load(std::memory_order_relaxed)};
+}
+
+bool AcceptFrame(const uint8_t* frame, size_t length, const MacAddress& local, bool link_up,
+                 EthernetFrame* parsed)
+{
+    const bool accepted =
+        link_up && ParseEthernetFrame(frame, length, parsed) &&
+        (parsed->destination == local || parsed->destination == BroadcastMac ||
+         (parsed->destination.bytes[0] == 0x33 && parsed->destination.bytes[1] == 0x33));
+    if (accepted)
+    {
+        rx_packets.fetch_add(1, std::memory_order_relaxed);
+        rx_bytes.fetch_add(length, std::memory_order_relaxed);
+    }
+    else
+    {
+        rx_dropped.fetch_add(1, std::memory_order_relaxed);
+    }
+    return accepted;
+}
+
+bool TransmitCounted(bool (*transmit)(const uint8_t* frame, size_t length), const uint8_t* frame,
+                     size_t length)
+{
+    if (!transmit(frame, length))
+    {
+        return false;
+    }
+    tx_packets.fetch_add(1, std::memory_order_relaxed);
+    tx_bytes.fetch_add(length, std::memory_order_relaxed);
+    return true;
+}
+
+bool FormatInterfaceLine(char* buffer, size_t capacity, const char* name, bool up,
+                         const InterfaceCounters& counters)
+{
+    return String::FormatTo(buffer, capacity, "{} {} {} {} {} {} {}\n", name, up ? 1 : 0,
+                            counters.rx_bytes, counters.rx_packets, counters.tx_bytes,
+                            counters.tx_packets, counters.rx_dropped);
 }
 
 } // namespace FeatherOS::Network

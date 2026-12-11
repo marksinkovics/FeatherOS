@@ -3413,10 +3413,10 @@ TEST_CASE("scene.layers: the shell's layers stack as the prototype's z-index doe
     const std::vector<std::pair<Layer, uint32_t>> bottom_to_top = {
         {Layer::Background, 0x010101}, {Layer::Desktop, 0x020202}, {Layer::Normal, 0x030303},
         {Layer::Effect, 0x040404},     {Layer::Dock, 0x050505},    {Layer::Flight, 0x060606},
-        {Layer::Bar, 0x070707},        {Layer::Overlay, 0x080808}, {Layer::Notice, 0x090909},
-        {Layer::Top, 0x0A0A0A},        {Layer::Modal, 0x0B0B0B}, {Layer::Lock, 0x0C0C0C},
-        {Layer::Veil, 0x0D0D0D}};
-    std::vector<size_t> order = {7, 12, 2, 10, 0, 5, 9, 11, 1, 8, 3, 6, 4};
+        {Layer::Bar, 0x070707},        {Layer::Fullscreen, 0x0E0E0E}, {Layer::Overlay, 0x080808},
+        {Layer::Notice, 0x090909},     {Layer::Top, 0x0A0A0A},     {Layer::Modal, 0x0B0B0B},
+        {Layer::Lock, 0x0C0C0C},       {Layer::Veil, 0x0D0D0D}};
+    std::vector<size_t> order = {7, 13, 2, 11, 0, 5, 9, 12, 1, 8, 3, 6, 4, 10};
     for (size_t rotation = 0; rotation < order.size(); ++rotation)
     {
         std::rotate(order.begin(), order.begin() + 1, order.end());
@@ -3463,9 +3463,9 @@ TEST_CASE("scene.layers: the shell's layers stack as the prototype's z-index doe
 TEST_CASE("scene.layers: the curtain in Lock hides every layer below it (T7, I3)", "[scene][curtain]")
 {
     std::mt19937 random(431);
-    const Layer below[] = {Layer::Background, Layer::Desktop, Layer::Normal, Layer::Effect,
-                           Layer::Dock,       Layer::Flight,  Layer::Bar,    Layer::Overlay,
-                           Layer::Notice,     Layer::Top,     Layer::Modal};
+    const Layer below[] = {Layer::Background, Layer::Desktop, Layer::Normal,     Layer::Effect,
+                           Layer::Dock,       Layer::Flight,  Layer::Bar,        Layer::Fullscreen,
+                           Layer::Overlay,    Layer::Notice,  Layer::Top,        Layer::Modal};
     const Surface wallpaper = MakeSurface(48, 40, PixelFormat::Xrgb, 0x335577);
     for (const Curtain::Look look : {Curtain::Look::Dark, Curtain::Look::Wallpaper})
     {
@@ -3591,4 +3591,137 @@ TEST_CASE("scene.input rectangle: a node takes input only inside it, and is draw
     Surface full(30, 30);
     FullRepaint(scene, &full, 30, 30);
     CHECK(SamePicture(target, full, 30, 30));
+}
+
+TEST_CASE("scene.set layer: a moved node is where a node added there would be, in 1000 random "
+          "scenes (T29)",
+          "[scene][fullscreen]")
+{
+    const Layer layers[] = {Layer::Desktop, Layer::Normal, Layer::Dock,       Layer::Bar,
+                            Layer::Fullscreen, Layer::Overlay, Layer::Notice, Layer::Modal};
+    std::mt19937 random(2929);
+    struct Spec
+    {
+        Layer layer;
+        int32_t x;
+        int32_t y;
+        int32_t size;
+        uint32_t color;
+    };
+    for (int round = 0; round < 1000; ++round)
+    {
+        const size_t count = 2 + random() % 6;
+        std::vector<Spec> specs;
+        for (size_t index = 0; index < count; ++index)
+        {
+            specs.push_back({layers[random() % std::size(layers)], static_cast<int32_t>(random() % 12),
+                             static_cast<int32_t>(random() % 12),
+                             static_cast<int32_t>(6 + random() % 12),
+                             static_cast<uint32_t>(0x101010 * (index + 1))});
+        }
+        const size_t moved = random() % count;
+        Layer to = layers[random() % std::size(layers)];
+        if (to == specs[moved].layer)
+        {
+            // The same layer is a no-op that keeps the node's place, not a move to the top.
+            to = to == Layer::Modal ? Layer::Desktop : Layer::Modal;
+        }
+        std::vector<Surface> sources;
+        sources.reserve(count);
+        for (const Spec& spec : specs)
+        {
+            sources.push_back(MakeSurface(spec.size, spec.size, PixelFormat::Xrgb, spec.color));
+        }
+
+        Scene moving;
+        moving.SetOutput(24, 24);
+        std::vector<NodeId> first(count);
+        for (size_t index = 0; index < count; ++index)
+        {
+            first[index] = moving.Add(specs[index].layer);
+            moving.SetSource(first[index], &sources[index]);
+            moving.SetPosition(first[index], specs[index].x, specs[index].y);
+        }
+        Surface shown(24, 24);
+        moving.Paint(&shown);
+        moving.SetLayer(first[moved], to);
+
+        Scene added;
+        added.SetOutput(24, 24);
+        std::vector<NodeId> second(count);
+        for (size_t index = 0; index < count; ++index)
+        {
+            if (index == moved)
+            {
+                continue;
+            }
+            second[index] = added.Add(specs[index].layer);
+            added.SetSource(second[index], &sources[index]);
+            added.SetPosition(second[index], specs[index].x, specs[index].y);
+        }
+        second[moved] = added.Add(to);
+        added.SetSource(second[moved], &sources[moved]);
+        added.SetPosition(second[moved], specs[moved].x, specs[moved].y);
+
+        // Painting only the damage the move left gives the picture of a scene built that way.
+        moving.Paint(&shown);
+        Surface expected(24, 24);
+        added.Paint(&expected);
+        INFO("round " << round);
+        CHECK(SamePicture(shown, expected, 24, 24));
+        for (int32_t y = 0; y < 24; y += 5)
+        {
+            for (int32_t x = 0; x < 24; x += 5)
+            {
+                const auto index_of = [](const std::vector<NodeId>& nodes, NodeId node)
+                { return std::find(nodes.begin(), nodes.end(), node) - nodes.begin(); };
+                const NodeId hit = moving.NodeAt(x, y);
+                const NodeId want = added.NodeAt(x, y);
+                const bool same = hit == 0 ? want == 0
+                                           : want != 0 && index_of(first, hit) == index_of(second, want);
+                CHECK(same);
+            }
+        }
+    }
+}
+
+TEST_CASE("scene.set layer: Fullscreen sits above the bar and below popups, notices and Modal (I27)",
+          "[scene][fullscreen]")
+{
+    Scene scene;
+    scene.SetOutput(12, 12);
+    const Surface bar_source = MakeSurface(12, 4, PixelFormat::Xrgb, 0x111111);
+    const Surface game_source = MakeSurface(12, 12, PixelFormat::Xrgb, 0x222222);
+    const Surface popup_source = MakeSurface(4, 4, PixelFormat::Xrgb, 0x333333);
+    const NodeId bar = scene.Add(Layer::Bar);
+    scene.SetSource(bar, &bar_source);
+    const NodeId game = scene.Add(Layer::Normal);
+    scene.SetSource(game, &game_source);
+    const NodeId popup = scene.Add(Layer::Overlay);
+    scene.SetSource(popup, &popup_source);
+    Surface target(12, 12);
+    scene.Paint(&target);
+    CHECK(Pixel(target, 6, 2) == 0x111111U);
+    CHECK(scene.NodeAt(6, 2) == bar);
+
+    scene.SetLayer(game, Layer::Fullscreen);
+    scene.Paint(&target);
+    CHECK(Pixel(target, 6, 2) == 0x222222U);
+    CHECK(scene.NodeAt(6, 2) == game);
+    CHECK(Pixel(target, 1, 1) == 0x333333U);
+    CHECK(scene.NodeAt(1, 1) == popup);
+
+    // Back in Normal, the bar is over it again, and the repaint is the damage alone.
+    scene.SetLayer(game, Layer::Normal);
+    scene.Paint(&target);
+    CHECK(Pixel(target, 6, 2) == 0x111111U);
+    CHECK(Pixel(target, 6, 8) == 0x222222U);
+    Surface full(12, 12);
+    FullRepaint(scene, &full, 12, 12);
+    CHECK(SamePicture(target, full, 12, 12));
+
+    // The same layer, an unknown node and a call from nowhere change nothing.
+    scene.SetLayer(game, Layer::Normal);
+    scene.SetLayer(9999, Layer::Modal);
+    CHECK(scene.Damaged().Empty());
 }

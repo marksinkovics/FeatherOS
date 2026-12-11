@@ -117,6 +117,12 @@ public:
     // The pointer's shape the policy wants: a handle's resize shape while the pointer is on one and
     // through the grab it began, else the arrow.
     UI::PointerId Pointer() const;
+    // The pointer is not drawn: the client under it asked for the shape None and covers the screen.
+    bool PointerHidden() const;
+    // A window in the full-screen state (it asked, with the focus), and one that covers the bar and
+    // the dock now: the state, the focus, the screen's size committed (I27).
+    bool FullscreenOf(SurfaceId window) const;
+    bool Covering(SurfaceId window) const;
 
     // Transitions (design 1.6, D9 to D11). State is final when an action is taken; a transition
     // only shows it, as one snapshot node of the Effect layer that fades and moves while the live
@@ -389,6 +395,10 @@ private:
         // Hidden by a transition that shows its picture instead; `visible` is still the policy's.
         int veils = 0;
         bool minimized = false;
+        // The window asked for the whole output (SetFullscreen) while it had the focus.
+        bool fullscreen = false;
+        // Its node is in the Fullscreen layer, without decoration.
+        bool covering = false;
         Wm::Rectangle rectangle{0, 0, 0, 0};
         int32_t content_x = 0;
         int32_t content_y = 0;
@@ -454,6 +464,8 @@ private:
     Wm::Rectangle FlightTarget(SurfaceId window) const;
 
     Entry* Find(SurfaceId surface) const;
+    bool Covers(const Entry& entry, const Wm::WindowInfo& info) const;
+    void TakeFullscreen(Entry* entry);
     Wm::ContentLimits LimitsOf(SurfaceId surface) const;
     Wm::Reserved Applied() const;
     // The two sources of reserved zones merged, not yet cut to the output.

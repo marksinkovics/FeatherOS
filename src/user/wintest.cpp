@@ -34,7 +34,7 @@ constexpr char Usage[] =
     "               [--die-on-click [--mid-frame]] [--die-on-enter] [--die-on-resize] [--popup]\n"
     "               [--stop-file path] [--key-color]\n"
     "               [--slow-resize ms | --ignore-resize] [--self-resize WxH] [--pointer n]\n"
-    "               [--delay ms]\n"
+    "               [--fullscreen] [--delay ms]\n"
     "       wintest --crash|--churn|--lie-size|--lie-opaque|--bad-message|--flood|\n"
     "               --no-read|--hang|--many|--under-flood|--clipboard [argument] (--help)\n"
     "       wintest --descriptors FILE | --start-shell [FILE]\n"
@@ -68,8 +68,10 @@ constexpr char Help[] =
     "WxH\n"
     "resizes itself to that size when its window is first presented and prints 'self-resize "
     "WxH'.\n"
-    "--pointer n asks for the pointer shape n (1 Arrow, 2 Link, 3 Text, ... 13 Precise) over the "
-    "window.\n"
+    "--pointer n asks for the pointer shape n (1 Arrow, 2 Link, 3 Text, ... 13 Precise, 14 None) "
+    "over "
+    "the window.\n"
+    "--fullscreen asks for the whole screen once the first frame is drawn.\n"
     "--delay ms waits that long before it connects, so that several windows started together map "
     "in a fixed order.\n";
 
@@ -103,6 +105,7 @@ struct Options
     uint32_t self_width = 0;
     uint32_t self_height = 0;
     uint32_t pointer = 0;
+    bool fullscreen = false;
     bool key_color = false;
 };
 
@@ -213,6 +216,10 @@ bool ParseOptions(int argc, char** argv, Options* options)
         else if (strcmp(argv[i], "--key-color") == 0)
         {
             options->key_color = true;
+        }
+        else if (strcmp(argv[i], "--fullscreen") == 0)
+        {
+            options->fullscreen = true;
         }
         else if (strcmp(argv[i], "--pointer") == 0 && i + 1 < argc)
         {
@@ -431,6 +438,10 @@ int Client::Run()
     {
         printf("wintest: cannot show the window\n");
         return 1;
+    }
+    if (m_options.fullscreen)
+    {
+        m_window.SetFullscreen(true);
     }
     for (;;)
     {

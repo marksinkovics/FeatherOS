@@ -77,14 +77,7 @@ void HandleArp(const uint8_t* payload, size_t length)
 void HandleFrame(const uint8_t* frame, size_t length)
 {
     EthernetFrame parsed;
-    if (!ParseEthernetFrame(frame, length, &parsed))
-    {
-        return;
-    }
-    // IPv6 multicast goes to 33:33 and the group's last 32 bits (RFC 2464).
-    const bool multicast =
-        parsed.destination.bytes[0] == 0x33 && parsed.destination.bytes[1] == 0x33;
-    if (!(parsed.destination == local_mac || parsed.destination == BroadcastMac || multicast))
+    if (!AcceptFrame(frame, length, local_mac, LinkIsUp(), &parsed))
     {
         return;
     }
@@ -108,10 +101,7 @@ uint64_t RunReceiveTask(void*)
     {
         const size_t length = Device::Receive(received_frame);
         Sync::MutexGuard guard(link_mutex);
-        if (LinkIsUp())
-        {
-            HandleFrame(received_frame, length);
-        }
+        HandleFrame(received_frame, length);
     }
 }
 
@@ -316,6 +306,26 @@ void LearnNeighbor(const IpAddress& address, const MacAddress& mac, bool learn_n
     }
 }
 
+size_t FormatInterfaceStats(char* buffer, size_t capacity)
+{
+    if (capacity == 0)
+    {
+        return 0;
+    }
+    buffer[0] = '\0';
+    if (!up || !FormatInterfaceLine(buffer, capacity, "eth0", LinkIsUp(), ReadInterfaceCounters()))
+    {
+        buffer[0] = '\0';
+        return 0;
+    }
+    size_t length = 0;
+    while (buffer[length] != '\0')
+    {
+        ++length;
+    }
+    return length;
+}
+
 bool SendFrame(const MacAddress& destination, uint16_t type, const uint8_t* payload, size_t length)
 {
     if (!LinkIsUp())
@@ -325,7 +335,7 @@ bool SendFrame(const MacAddress& destination, uint16_t type, const uint8_t* payl
     uint8_t frame[MaximumFrameSize];
     const size_t frame_length =
         BuildEthernetFrame(frame, destination, local_mac, type, payload, length);
-    return frame_length != 0 && Device::Transmit(frame, frame_length);
+    return frame_length != 0 && TransmitCounted(Device::Transmit, frame, frame_length);
 }
 
 } // namespace FeatherOS::Network

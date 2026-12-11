@@ -43,6 +43,7 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace
@@ -112,19 +113,41 @@ int64_t NowMilliseconds()
     return static_cast<int64_t>(now.tv_sec) * 1000 + now.tv_nsec / 1000000;
 }
 
+// Double or single quotes group a word; a single-quoted word can hold double quotes, which the
+// shell cannot pass through an option such as --compositor "... 'uitest --script f'".
 bool Split(const std::string& text, std::vector<std::string>* words)
 {
-    std::string copy = text;
-    std::vector<char*> pointers(copy.size() + 2, nullptr);
-    size_t count = 0;
-    if (FeatherOS::User::SplitCommandLine(copy.data(), pointers.data(), pointers.size(), &count) !=
-        FeatherOS::User::SplitResult::Done)
+    size_t index = 0;
+    while (index < text.size())
     {
-        return false;
-    }
-    for (size_t index = 0; index < count; ++index)
-    {
-        words->emplace_back(pointers[index]);
+        if (text[index] == ' ')
+        {
+            ++index;
+            continue;
+        }
+        std::string word;
+        char quote = '\0';
+        while (index < text.size() && (quote != '\0' || text[index] != ' '))
+        {
+            const char c = text[index++];
+            if (quote == '\0' && (c == '"' || c == '\''))
+            {
+                quote = c;
+            }
+            else if (c == quote)
+            {
+                quote = '\0';
+            }
+            else
+            {
+                word += c;
+            }
+        }
+        if (quote != '\0')
+        {
+            return false;
+        }
+        words->push_back(std::move(word));
     }
     return true;
 }

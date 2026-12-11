@@ -1499,6 +1499,11 @@ const Widget* Window::TooltipTarget() const
     return m_tip_target;
 }
 
+void Window::SetTooltipSide(PopupSide side)
+{
+    m_tip_side = side;
+}
+
 void Window::SetTooltipsWithoutFocus(bool enabled)
 {
     m_tips_without_focus = enabled;
@@ -1544,7 +1549,7 @@ void Window::ShowTooltip(Widget* target)
     const Size box = view->Measure(Unbounded);
     view->Arrange({0, 0, box.width, box.height});
     std::unique_ptr<SurfaceHost> host = m_host.OpenPopup(
-        {RootRectangle(*target), PopupSide::Above, {0, 0, 0, 0}}, box, PopupKind::Tooltip);
+        {RootRectangle(*target), m_tip_side, {0, 0, 0, 0}}, box, PopupKind::Tooltip);
     if (host == nullptr)
     {
         m_tip_done = true;

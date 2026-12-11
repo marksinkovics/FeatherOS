@@ -205,6 +205,11 @@ add_executable(featheros_unit_tests
     user/apps/settings_facts_tests.cpp
     user/apps/settings_model_tests.cpp
     user/apps/settings_view_tests.cpp
+    user/apps/tasks_end_tests.cpp
+    user/apps/tasks_model_tests.cpp
+    user/apps/tasks_sampler_tests.cpp
+    user/apps/tasks_samples_tests.cpp
+    user/apps/tasks_view_tests.cpp
     user/desktop/panes_tests.cpp
     user/auth_accounts_tests.cpp
     user/auth_backoff_tests.cpp
@@ -234,10 +239,12 @@ add_executable(featheros_unit_tests
     user/boot_picture/painter_tests.cpp
     user/card_tests.cpp
     user/desktop/bar_tests.cpp
+    user/desktop/calendar_tests.cpp
     user/desktop/bar_menus_tests.cpp
     user/desktop/dialogs_tests.cpp
     user/desktop/capture_overlay_tests.cpp
     user/desktop/client_tests.cpp
+    user/desktop/window_display_tests.cpp
     user/desktop/clipboard_tests.cpp
     user/desktop/clock_tests.cpp
     user/desktop/cursor_tests.cpp
@@ -281,6 +288,7 @@ add_executable(featheros_unit_tests
     user/desktop/session_state_tests.cpp
     user/desktop/session_tests.cpp
     user/desktop/shell_link_tests.cpp
+    user/desktop/tasks_link_tests.cpp
     user/desktop/stage_tests.cpp
     user/desktop/supervisor_tests.cpp
     user/desktop/switcher_tests.cpp
@@ -311,6 +319,7 @@ add_executable(featheros_unit_tests
     user/ui/paint_tests.cpp
     user/ui/scroll_tests.cpp
     user/ui/semantic_tests.cpp
+    user/ui/sparkline_tests.cpp
     user/ui/tab_view_tests.cpp
     user/ui/table_tests.cpp
     user/ui/text_area_tests.cpp
@@ -320,6 +329,7 @@ add_executable(featheros_unit_tests
     user/ui/window_host_tests.cpp
     scene/bridge.cpp
     scene/calculator_scene_tests.cpp
+    scene/tasks_scene_tests.cpp
     scene/capture_tests.cpp
     scene/screenshot_keys_tests.cpp
     scene/diff.cpp
@@ -327,6 +337,8 @@ add_executable(featheros_unit_tests
     scene/elements_twin_tests.cpp
     scene/golden.cpp
     scene/golden_tests.cpp
+    scene/clock_popover_tests.cpp
+    scene/dock_position_tests.cpp
     scene/guest_tests.cpp
     scene/picture.cpp
     scene/picture_tests.cpp
@@ -523,6 +535,15 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/apps/settings/facts.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/model.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/view.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/tasks/app.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/tasks/end_task.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/tasks/feed.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/tasks/model.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/tasks/sampler.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/tasks/samples.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/tasks/services.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/tasks/system.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/tasks/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/terminal/app.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/terminal/emulator.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/terminal/grid_view.cpp"
@@ -543,6 +564,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/client/static_tree.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/client/test_pattern.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/client/window.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/client/window_display.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/access_relay.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/clipboard.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/settings_relay.cpp"
@@ -570,6 +592,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_inject.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_capture.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/shell_link.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/tasks_link.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/stage.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/veil.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/switcher_view.cpp"
@@ -615,6 +638,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/shell/feather_model.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/settings/panes.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/notices.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/calendar.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/popover.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/quill_state.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/quill_view.cpp"
@@ -724,6 +748,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/ui/controls/segmented.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/simple.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/slider.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/sparkline.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/table_view.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/tab_view.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/tabs.cpp"
@@ -1002,6 +1027,7 @@ add_executable(guirender
     "${FEATHEROS_ROOT}/src/user/desktop/shell/feather_model.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/capture_overlay.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/notices.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/calendar.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/popover.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/status.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/toast_layer.cpp"
@@ -1060,6 +1086,7 @@ add_executable(guirender
     "${FEATHEROS_ROOT}/src/user/ui/controls/segmented.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/simple.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/slider.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/sparkline.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/table_view.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/tab_view.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/tabs.cpp"

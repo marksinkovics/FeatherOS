@@ -7,6 +7,7 @@ from smoke.cases.base import SHELL_TIMEOUT_SECONDS, Case
 from smoke.cases.shell import (
     accounts,
     calculator,
+    counters,
     cppbench,
     df,
     dmesg,
@@ -43,6 +44,9 @@ from smoke.cases.shell import (
     workers,
 )
 
+# Stands where its part goes in PARTS; each run makes its own, with the QMP
+# socket and the capture file (Shell.__init__).
+COUNTERS = object()
 # In the order they are typed; later parts rely on files and directories that
 # earlier ones made. interrupt's last line must stay last, since its output
 # ends the session.
@@ -67,6 +71,7 @@ PARTS = (
     elevate.PART,
     trash.PART,
     ping.PART,
+    COUNTERS,
     text_tools.PART,
     pipes.PART,
     jobs.PART,
@@ -97,6 +102,16 @@ class Shell(Case):
     def __init__(self, args):
         super().__init__(args)
         self.parts = []
+        self.counters = counters.Counters()
+
+    def Stop(self):
+        self.counters.Stop()
+
+    def QmpSocket(self):
+        return self.counters.socket_path
+
+    def QemuArguments(self):
+        return self.counters.QemuArguments()
 
     def Script(self, session):
         build_dir = self.args.build_dir
@@ -105,6 +120,8 @@ class Shell(Case):
         )
         script = []
         for part in PARTS:
+            if part is COUNTERS:
+                part = self.counters.part
             if part.requires is not None and not ProgramBuilt(
                 build_dir, self.args.arch, part.requires
             ):

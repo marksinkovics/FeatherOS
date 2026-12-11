@@ -13,6 +13,8 @@ namespace FeatherOS::Desktop::Shell
 namespace
 {
 
+constexpr uint16_t KeyUp = 103;
+constexpr uint16_t KeyDown = 108;
 constexpr uint16_t KeyLeft = 105;
 constexpr uint16_t KeyRight = 106;
 constexpr uint16_t KeyF10 = 68;
@@ -88,8 +90,22 @@ public:
         tile.surface = context.theme.surface;
         tile.text = context.theme.text;
         const int32_t size = Px(m_view.m_model.Size());
-        const int32_t top = Hovered() ? Px(DockLift) - Px(DockHoverLift) : Px(DockLift);
-        UI::DrawAppTile(canvas, {0, top, size, size}, tile, UI::TileStyle::Full, Scale());
+        const int32_t rest = Px(DockLift);
+        const int32_t at = Hovered() ? rest - Px(DockHoverLift) : rest;
+        // The room for the lift is on the side away from the screen's edge.
+        switch (m_view.m_model.Position())
+        {
+        case DockPosition::Bottom:
+            UI::DrawAppTile(canvas, {0, at, size, size}, tile, UI::TileStyle::Full, Scale());
+            break;
+        case DockPosition::Left:
+            UI::DrawAppTile(canvas, {Hovered() ? Px(DockHoverLift) : 0, 0, size, size}, tile,
+                            UI::TileStyle::Full, Scale());
+            break;
+        case DockPosition::Right:
+            UI::DrawAppTile(canvas, {at, 0, size, size}, tile, UI::TileStyle::Full, Scale());
+            break;
+        }
     }
 
 private:
@@ -104,28 +120,41 @@ DockView::DockView(const DockModel& model, Callbacks callbacks)
 
 DockView::~DockView() = default;
 
-UI::Rectangle DockView::BoxOf(const DockLayout& layout, int32_t scale)
+UI::Rectangle DockView::BoxOf(const DockLayout& layout, int32_t scale, DockPosition position)
 {
     const int32_t inset = UI::ScalePx(DockInsetSide, scale);
-    return {inset, inset, layout.width, layout.height};
+    const int32_t edge =
+        position == DockPosition::Left ? UI::ScalePx(DockInsetBottom, scale) : inset;
+    return {edge, inset, layout.width, layout.height};
 }
 
-UI::Size DockView::BufferSize(const DockLayout& layout, int32_t scale)
+UI::Size DockView::BufferSize(const DockLayout& layout, int32_t scale, DockPosition position)
 {
     const int32_t side = UI::ScalePx(DockInsetSide, scale);
-    return {layout.width + 2 * side, layout.height + side + UI::ScalePx(DockInsetBottom, scale)};
+    const int32_t edge = UI::ScalePx(DockInsetBottom, scale);
+    if (IsVertical(position))
+    {
+        return {layout.width + side + edge, layout.height + 2 * side};
+    }
+    return {layout.width + 2 * side, layout.height + side + edge};
 }
 
-Wire::SetLayer DockView::Placement(int32_t size, int32_t scale)
+Wire::SetLayer DockView::Placement(int32_t size, int32_t scale, DockPosition position)
 {
     Wire::SetLayer placement = {};
     placement.layer = Wire::LayerDock;
-    placement.edges = Wire::EdgeBottom;
-    placement.margin[3] = UI::ScalePx(DockMargin, scale);
-    placement.inset[0] = UI::ScalePx(DockInsetSide, scale);
-    placement.inset[1] = UI::ScalePx(DockInsetSide, scale);
-    placement.inset[2] = UI::ScalePx(DockInsetSide, scale);
-    placement.inset[3] = UI::ScalePx(DockInsetBottom, scale);
+    for (int32_t& inset : placement.inset)
+    {
+        inset = UI::ScalePx(DockInsetSide, scale);
+    }
+    // Wire order: left, top, right, bottom.
+    const size_t edge =
+        position == DockPosition::Left ? 0 : (position == DockPosition::Right ? 2 : 3);
+    placement.edges = position == DockPosition::Left
+                          ? Wire::EdgeLeft
+                          : (position == DockPosition::Right ? Wire::EdgeRight : Wire::EdgeBottom);
+    placement.margin[edge] = UI::ScalePx(DockMargin, scale);
+    placement.inset[edge] = UI::ScalePx(DockInsetBottom, scale);
     placement.exclusive =
         static_cast<uint32_t>(UI::ScalePx(size, scale) + UI::ScalePx(DockShadowAllowance, scale));
     placement.keyboard = Wire::KeyboardOnDemand;
@@ -159,7 +188,7 @@ void DockView::Rebuild()
 
 UI::Rectangle DockView::ItemRect(size_t item) const
 {
-    const UI::Rectangle box = BoxOf(m_model.Layout(), m_model.Scale());
+    const UI::Rectangle box = BoxOf(m_model.Layout(), m_model.Scale(), m_model.Position());
     for (const DockSlot& slot : m_model.Layout().slots)
     {
         if (slot.item == item)
@@ -176,7 +205,19 @@ void DockView::Arrange(const UI::Rectangle& bounds)
     for (DockTile* tile : m_tiles)
     {
         const UI::Rectangle slot = ItemRect(tile->Item());
-        tile->Arrange({slot.x, slot.y - Px(DockLift), slot.width, slot.height + Px(DockLift)});
+        const int32_t lift = Px(DockLift);
+        switch (m_model.Position())
+        {
+        case DockPosition::Bottom:
+            tile->Arrange({slot.x, slot.y - lift, slot.width, slot.height + lift});
+            break;
+        case DockPosition::Left:
+            tile->Arrange({slot.x, slot.y, slot.width + lift, slot.height});
+            break;
+        case DockPosition::Right:
+            tile->Arrange({slot.x - lift, slot.y, slot.width + lift, slot.height});
+            break;
+        }
     }
 }
 
@@ -184,7 +225,7 @@ void DockView::Paint(Graphics::Canvas& canvas, const UI::PaintContext& context)
 {
     const UI::Theme& theme = context.theme;
     const DockLayout& layout = m_model.Layout();
-    const UI::Rectangle box = BoxOf(layout, m_model.Scale());
+    const UI::Rectangle box = BoxOf(layout, m_model.Scale(), m_model.Position());
     const UI::ShadowSpec spec = UI::ShadowSpecAt(UI::ShadowRole::Dock, Scale());
     canvas.DrawNineSlice(UI::ShadowFor(UI::ShadowRole::Dock, Scale()),
                          Graphics::ShadowBounds(box, spec.offset_y, spec.blur), theme.shadow,
@@ -207,27 +248,40 @@ void DockView::Paint(Graphics::Canvas& canvas, const UI::PaintContext& context)
                 {rect.x - ring, rect.y - ring, rect.width + 2 * ring, rect.height + 2 * ring},
                 Px(UI::RadiusMedium), ring, theme.accent);
         }
-        const int32_t below = rect.y + rect.height + Px(1);
         const int32_t dot_short = Px(DotShort);
         const int32_t dot_long = Px(DotLong);
+        // The indicator sits on the screen's edge side of the item, along its middle.
+        const DockPosition position = m_model.Position();
+        UI::Rectangle dot;
+        const auto place = [&](int32_t along)
+        {
+            if (position == DockPosition::Bottom)
+            {
+                dot = {rect.x + (rect.width - along) / 2, rect.y + rect.height + Px(1), along,
+                       dot_short};
+            }
+            else
+            {
+                const int32_t x = position == DockPosition::Left ? rect.x - Px(1) - dot_short
+                                                                 : rect.x + rect.width + Px(1);
+                dot = {x, rect.y + (rect.height - along) / 2, dot_short, along};
+            }
+        };
         switch (item.dot)
         {
         case DockDot::None:
             break;
         case DockDot::Running:
-            canvas.FillRoundedRectangle(
-                {rect.x + (rect.width - dot_short) / 2, below, dot_short, dot_short}, dot_short / 2,
-                theme.muted);
+            place(dot_short);
+            canvas.FillRoundedRectangle(dot, dot_short / 2, theme.muted);
             break;
         case DockDot::Focused:
-            canvas.FillRoundedRectangle(
-                {rect.x + (rect.width - dot_long) / 2, below, dot_long, dot_short}, dot_short / 2,
-                theme.accent);
+            place(dot_long);
+            canvas.FillRoundedRectangle(dot, dot_short / 2, theme.accent);
             break;
         case DockDot::Minimized:
-            canvas.StrokeRoundedRectangle(
-                {rect.x + (rect.width - dot_short) / 2, below, dot_short, dot_short}, dot_short / 2,
-                Px(1), theme.muted);
+            place(dot_short);
+            canvas.StrokeRoundedRectangle(dot, dot_short / 2, Px(1), theme.muted);
             break;
         }
     }
@@ -250,15 +304,26 @@ bool DockView::OnKey(const UI::KeyEvent& event)
         return false;
     }
     const bool shift = (event.modifiers & UI::Mask(UI::Modifier::Shift)) != 0;
+    const bool vertical = IsVertical(m_model.Position());
     switch (event.code)
     {
+    case KeyUp:
     case KeyLeft:
+        if ((event.code == KeyUp) != vertical)
+        {
+            return false;
+        }
         if (m_callbacks.move)
         {
             m_callbacks.move(-1);
         }
         return true;
+    case KeyDown:
     case KeyRight:
+        if ((event.code == KeyDown) != vertical)
+        {
+            return false;
+        }
         if (m_callbacks.move)
         {
             m_callbacks.move(1);

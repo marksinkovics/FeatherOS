@@ -124,8 +124,13 @@ public:
     // The client's limits as frame limits against the current style and area.
     FrameLimits Limits(WindowId window) const;
 
-    // The topmost visible window that has a part at the point, with that part.
+    // The topmost visible window that has a part at the point, with that part. The covering window
+    // (SetCover) has the whole output as its content, whatever its frame.
     Hit At(int32_t x, int32_t y) const;
+    // The window that covers the output now, 0 for none. At honours it only while it is focused and
+    // visible, so a focus change needs no second call to end it.
+    void SetCover(WindowId window);
+    WindowId Cover() const;
 
 private:
     struct Window
@@ -155,6 +160,7 @@ private:
 
     std::vector<Window> m_windows; // top first
     WindowId m_focus = 0;
+    WindowId m_cover = 0;
     uint32_t m_workspace = 1;
     uint32_t m_workspace_count = DefaultWorkspaces;
     Size m_output{0, 0};

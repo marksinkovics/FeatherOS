@@ -39,6 +39,26 @@ constexpr int32_t DockAvailable(int32_t output_length, int32_t scale = 1000)
     return output_length - 2 * (DockMargin * scale / 1000);
 }
 
+// The order of the settings key `dock.position`'s names (bottom left right).
+enum class DockPosition : uint8_t
+{
+    Bottom,
+    Left,
+    Right,
+};
+
+constexpr bool IsVertical(DockPosition position)
+{
+    return position != DockPosition::Bottom;
+}
+
+// A side dock is centred on the screen, so it keeps clear of the bar at the top on both ends.
+constexpr int32_t DockAvailableVertical(int32_t output_height, int32_t bar_height,
+                                        int32_t scale = 1000)
+{
+    return output_height - 2 * ((bar_height + DockMargin) * scale / 1000);
+}
+
 enum class DockKind : uint8_t
 {
     App,
@@ -162,8 +182,8 @@ struct DockIconRect
     DockRect rect; // on the screen
 };
 
-// The dock at the bottom (M42 1.7, A3a): the items, what a click does and the menu. Without a
-// view; the view draws Layout() and sends what it hears to Click, Menu and Choose.
+// The dock at the bottom, or at a side (M42 1.7, A3a): the items, what a click does and the menu.
+// Without a view; the view draws Layout() and sends what it hears to Click, Menu and Choose.
 class DockModel final
 {
 public:
@@ -174,6 +194,9 @@ public:
     // The box's thickness is size + 12; `available` is its longest side. Clamped to 32..64.
     // `size` is design pixels; `available` and the layout are device pixels at `scale`.
     void SetGeometry(int32_t size, int32_t available, int32_t scale = 1000);
+    // Left and right lay the items out down a column; `available` is then the column's length.
+    void SetPosition(DockPosition position);
+    DockPosition Position() const;
     int32_t Size() const;
     int32_t Scale() const;
 
@@ -194,6 +217,8 @@ public:
     bool Shown(size_t item) const;
     // The item under a point inside the box, or NoItem.
     size_t ItemAt(int32_t x, int32_t y) const;
+    // The box on a screen of this size, from the screen's top left corner.
+    DockRect BoxOn(int32_t output_width, int32_t output_height) const;
     // The flight's targets (32 at most, in item order) on a screen of this size.
     std::vector<DockIconRect> IconRects(int32_t output_width, int32_t output_height) const;
 
@@ -225,6 +250,7 @@ private:
     std::vector<std::string> m_pinned;
     int32_t m_size = DockSizeDefault;
     int32_t m_scale = 1000;
+    DockPosition m_position = DockPosition::Bottom;
     int32_t m_available = 0x7FFFFFFF;
     bool m_with_trash = false;
     bool m_trash_full = false;

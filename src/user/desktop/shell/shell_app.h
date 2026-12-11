@@ -60,6 +60,8 @@ struct ShellOptions
     std::string apps = "/system/apps";
     std::vector<std::string> pinned;
     int32_t dock_size = DockSizeDefault;
+    // The default of `dock.position`.
+    DockPosition dock_position = DockPosition::Bottom;
     // The settings file (M42 1.12); empty is $HOME/.config/desktop.conf, and with no $HOME none is
     // read or written.
     std::string settings_path;
@@ -132,6 +134,9 @@ private:
     void LoadSettings();
     void SettingsChanged();
     void ApplyAskedSettings(const Settings& before);
+    DockPosition DockPlace() const;
+    // The longest side of the dock's box on this screen, from the position.
+    int32_t DockRoom() const;
     void ScheduleSave();
     void SaveDue();
     void PostOwn(const std::string& text);
@@ -143,6 +148,9 @@ private:
     void WatchDisk();
     void UnwatchDisk();
     void ToggleNotices();
+    void ToggleCalendar();
+    // Seconds since 1970 of the bar's clock: the fixed one, else the system's.
+    int64_t ClockSeconds() const;
     void SetDnd(bool on);
     bool OpenDock();
     void RefreshDock();
@@ -226,6 +234,7 @@ private:
     NoticeModel m_notices;
     ToastLayer m_toasts;
     NoticePopover m_popover;
+    ClockPopover m_calendar;
     uint32_t m_notice_timer = 0;
     QuitHistory m_quits;
     DiskWatch m_disk;
@@ -246,6 +255,7 @@ private:
     DockView* m_dock_view = nullptr;
     std::vector<DockIconRect> m_icons;
     UI::Size m_dock_buffer{0, 0};
+    DockPosition m_dock_placed = DockPosition::Bottom;
     std::string m_dock_log;
     QuillPanel m_quill;
     CaptureOverlay m_capture;

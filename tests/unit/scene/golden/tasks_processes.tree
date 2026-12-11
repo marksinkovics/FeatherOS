@@ -1,0 +1,55 @@
+Window "Task Manager" {Enabled,Visible}
+  Generic "" {Enabled,Visible}
+    TabList "" ="Processes" {Enabled,Visible,Focusable}
+      Tab "Processes" {Enabled,Visible,Selected}
+      Tab "Performance" {Enabled,Visible}
+      Tab "Services" {Enabled,Visible}
+    TabPanel "Processes" {Enabled,Visible}
+      Generic "" {Enabled,Visible}
+        Table "Processes" {Enabled,Visible,Focusable}
+          ColumnHeader "Name" {Enabled,Visible}
+          ColumnHeader "PID" {Enabled,Visible}
+          ColumnHeader "User" {Enabled,Visible}
+          ColumnHeader "CPU %" {Enabled,Visible,SortedDown}
+          ColumnHeader "Memory" {Enabled,Visible}
+          ColumnHeader "State" {Enabled,Visible}
+          Row "compositor" {Enabled,Visible}
+            Cell "compositor" {Enabled,Visible}
+            Cell "20" {Enabled,Visible}
+            Cell "root" {Enabled,Visible}
+            Cell "38.0" {Enabled,Visible}
+            Cell "24.0 MiB" {Enabled,Visible}
+            Cell "running" {Enabled,Visible}
+          Row "desktop" {Enabled,Visible}
+            Cell "desktop" {Enabled,Visible}
+            Cell "31" {Enabled,Visible}
+            Cell "feather" {Enabled,Visible}
+            Cell "9.0" {Enabled,Visible}
+            Cell "16.0 MiB" {Enabled,Visible}
+            Cell "sleeping" {Enabled,Visible}
+          Row "tasks" {Enabled,Visible}
+            Cell "tasks" {Enabled,Visible}
+            Cell "52" {Enabled,Visible}
+            Cell "feather" {Enabled,Visible}
+            Cell "5.5" {Enabled,Visible}
+            Cell "6.0 MiB" {Enabled,Visible}
+            Cell "running" {Enabled,Visible}
+          Row "files" {Enabled,Visible}
+            Cell "files" {Enabled,Visible}
+            Cell "44" {Enabled,Visible}
+            Cell "feather" {Enabled,Visible}
+            Cell "3.0" {Enabled,Visible}
+            Cell "12.0 MiB" {Enabled,Visible}
+            Cell "sleeping" {Enabled,Visible}
+          Row "init" {Enabled,Visible}
+            Cell "init" {Enabled,Visible}
+            Cell "1" {Enabled,Visible}
+            Cell "root" {Enabled,Visible}
+            Cell "0.2" {Enabled,Visible}
+            Cell "4.0 MiB" {Enabled,Visible}
+            Cell "sleeping" {Enabled,Visible}
+        Generic "" {Enabled,Visible}
+          Label "5 processes" {Enabled,Visible}
+          Label "Ending programs is not available." {Enabled,Visible}
+          Label "CPU 30.2%" {Enabled,Visible}
+          Button "End Task" {Visible}

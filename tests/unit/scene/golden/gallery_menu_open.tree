@@ -168,6 +168,12 @@ Window "UI Elements" {Enabled,Visible}
         IconGrid "Sample icons" {Enabled,Visible,Focusable}
       ScrollView "Text" {Enabled,Visible}
         TextArea "Sample text" ="FeatherOS is a small kernel with a desktop of its own.\x0aEvery control here is drawn by the program itself, from outlines and tokens; nothing is a picture.\x0a\x0aSelect a line, wrap it, edit it, scroll it." {Enabled,Visible,Focusable,Multiline}
+    Group "History graphs" {Enabled,Visible}
+      Heading "History graphs" {Enabled,Visible}
+      Separator "" {Enabled,Visible}
+      Image "Sample history" {Enabled,Visible}
+      Image "Short history" {Enabled,Visible}
+      Label "The last 40 values" {Enabled,Visible}
   Menu "" {Enabled,Visible}
     MenuItem "Open" {Enabled,Visible,Selected}
     MenuItem "Rename" {Enabled,Visible}

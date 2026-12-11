@@ -35,13 +35,14 @@ Settings Changed()
     settings.wallpaper_ridges = false;
     settings.workspaces = 7;
     settings.dock_items = {"files", "calc"};
+    settings.dock_position = 2;
     settings.dock_size = 60;
     settings.dnd = true;
     settings.notify_seconds = 10;
     settings.scroll_natural = false;
     settings.pointer_speed = 150;
     settings.screenshot_folder = FeatherOS::Screenshot::Folder::Home;
-    settings.others = {{"dock.position", "left"}, {"favorites", "files,notes"}, {"future.key", "x"}};
+    settings.others = {{"dock.autohide", "on"}, {"favorites", "files,notes"}, {"future.key", "x"}};
     return settings;
 }
 
@@ -81,6 +82,7 @@ TEST_CASE("every key round trips", "[settings]")
     CHECK_FALSE(back.wallpaper_ridges);
     CHECK(back.workspaces == 7);
     CHECK(back.dock_items == settings.dock_items);
+    CHECK(back.dock_position == 2);
     CHECK(back.dock_size == 60);
     CHECK(back.dnd);
     CHECK(back.notify_seconds == 10);
@@ -237,16 +239,16 @@ TEST_CASE("an empty dock list is a list, a missing one is the default", "[settin
 TEST_CASE("unknown keys and the keys that do nothing are kept in order", "[settings]")
 {
     const Settings settings = Parse(
-        "zzz=1\ndock.position=left\ndock.autohide=on\nbar.items=clock,cpu\ndesktop.icons=off\n"
+        "zzz=1\ndock.autohide=on\nbar.items=clock,cpu\ndesktop.icons=off\n"
         "desktop.menu=on\nfavorites=a,b\nrecent=c\nfuture.thing=ok\n");
-    REQUIRE(settings.others.size() == 9);
+    REQUIRE(settings.others.size() == 8);
     CHECK(settings.others[0].first == "zzz");
-    CHECK(settings.others[1] == std::make_pair(std::string("dock.position"), std::string("left")));
-    CHECK(settings.others[8].first == "future.thing");
+    CHECK(settings.others[1] == std::make_pair(std::string("dock.autohide"), std::string("on")));
+    CHECK(settings.others[7].first == "future.thing");
     const std::string text = FormatSettings(settings);
-    CHECK(text.find("dock.position=left\n") != std::string::npos);
+    CHECK(text.find("dock.autohide=on\n") != std::string::npos);
     CHECK(text.find("future.thing=ok\n") != std::string::npos);
-    CHECK(text.find("zzz=1\n") < text.find("dock.position=left\n"));
+    CHECK(text.find("zzz=1\n") < text.find("dock.autohide=on\n"));
 }
 
 TEST_CASE("an unknown key's odd value is kept as it is", "[settings]")
@@ -849,4 +851,39 @@ TEST_CASE("settings relay T16: no pins is answered `-`, never the refusal form `
     const std::vector<std::string> texts = ChangedSettings(before, after);
     REQUIRE(texts.size() == 1);
     CHECK(texts[0] == "dock.items=-");
+}
+
+TEST_CASE("dock.position is bottom, left or right, and is acted on", "[settings][dock]")
+{
+    CHECK(DefaultSettings().dock_position == 0);
+    CHECK(Parse("dock.position=left\n").dock_position == 1);
+    CHECK(Parse("dock.position=right\n").dock_position == 2);
+    CHECK(Parse("dock.position=bottom\n").dock_position == 0);
+    CHECK(Parse("dock.position=left\n").others.empty());
+
+    std::vector<std::string> problems;
+    CHECK(Parse("dock.position=top\n", &problems).dock_position == 0);
+    CHECK(problems.size() == 1);
+
+    Settings settings = DefaultSettings();
+    settings.dock_position = 1;
+    const std::string text = FormatSettings(settings);
+    CHECK(text.find("dock.position=left\n") != std::string::npos);
+    CHECK(Parse(text).dock_position == 1);
+    CHECK(text.find("dock.items=") < text.find("dock.position=left\n"));
+    CHECK(text.find("dock.position=left\n") < text.find("dock.size="));
+
+    bool changed = false;
+    CHECK(SettingAnswer("dock.position=right", &settings, &changed) == "dock.position=right");
+    CHECK(changed);
+    CHECK(settings.dock_position == 2);
+    CHECK(SettingAnswer("dock.position", &settings, &changed) == "dock.position=right");
+    CHECK_FALSE(changed);
+    CHECK(SettingAnswer("dock.position=up", &settings, &changed) == "dock.position=");
+    CHECK_FALSE(changed);
+    CHECK(settings.dock_position == 2);
+
+    Settings after = settings;
+    after.dock_position = 0;
+    CHECK(ChangedSettings(settings, after) == std::vector<std::string>{"dock.position=bottom"});
 }

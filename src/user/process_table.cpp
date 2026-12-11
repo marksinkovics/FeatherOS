@@ -45,6 +45,38 @@ bool ReadNumber(const char* text, const char* key, unsigned long long* value)
 
 } // namespace ProcessTableDetail
 
+namespace
+{
+
+// "Uid:\treal\teffective\tsaved".
+bool ReadUsers(const char* text, ProcessInfo* info)
+{
+    const char* found = ProcessTableDetail::FindValue(text, "Uid");
+    if (found == nullptr)
+    {
+        return false;
+    }
+    char* end = nullptr;
+    info->real_user = strtoull(found, &end, 10);
+    if (end == found || *end != '\t')
+    {
+        return false;
+    }
+    const char* second = end + 1;
+    info->user = strtoull(second, &end, 10);
+    return end != second && (*end == '\t' || *end == '\n' || *end == '\0');
+}
+
+bool ReadProcess(const char* directory_name, ProcessInfo* info)
+{
+    char path[48];
+    char text[1024];
+    snprintf(path, sizeof(path), "/proc/%s/status", directory_name);
+    return ReadSmallFile(path, text, sizeof(text)) && ParseProcessStatus(text, info);
+}
+
+} // namespace
+
 bool ParseProcessStatus(const char* text, ProcessInfo* info)
 {
     using namespace ProcessTableDetail;
@@ -55,7 +87,8 @@ bool ParseProcessStatus(const char* text, ProcessInfo* info)
         !ReadNumber(text, "Pages", &info->pages) ||
         !ReadNumber(text, "CpuTimeMs", &info->cpu_milliseconds) ||
         !ReadNumber(text, "LastCpu", &info->last_cpu) ||
-        !ReadNumber(text, "StartTimeMs", &info->start_milliseconds))
+        !ReadNumber(text, "StartTimeMs", &info->start_milliseconds) ||
+        !ReadNumber(text, "Threads", &info->threads) || !ReadUsers(text, info))
     {
         return false;
     }
@@ -99,6 +132,46 @@ unsigned long long CpuPermille(unsigned long long busy, unsigned long long wall)
     return wall == 0 ? 0 : (busy * 1000 + wall / 2) / wall;
 }
 
+unsigned long long ProcessPermille(const ProcessInfo* previous, const ProcessInfo& current,
+                                   const SystemInfo& before, const SystemInfo& after)
+{
+    if (previous != nullptr && previous->start_milliseconds != current.start_milliseconds)
+    {
+        previous = nullptr;
+    }
+    const unsigned long long wall = after.uptime_milliseconds > before.uptime_milliseconds
+                                        ? after.uptime_milliseconds - before.uptime_milliseconds
+                                        : 0;
+    const unsigned long long base = previous != nullptr ? previous->cpu_milliseconds : 0;
+    const unsigned long long used =
+        current.cpu_milliseconds > base ? current.cpu_milliseconds - base : 0;
+    const unsigned long long since_start =
+        after.uptime_milliseconds > current.start_milliseconds
+            ? after.uptime_milliseconds - current.start_milliseconds
+            : 0;
+    return CpuPermille(used, previous != nullptr || since_start > wall ? wall : since_start);
+}
+
+unsigned long long SystemBusyMilliseconds(const SystemInfo& before, const SystemInfo& after)
+{
+    unsigned long long busy = 0;
+    for (unsigned long long cpu = 0; cpu < after.cpus && cpu < before.cpus; ++cpu)
+    {
+        busy += after.busy_milliseconds[cpu] > before.busy_milliseconds[cpu]
+                    ? after.busy_milliseconds[cpu] - before.busy_milliseconds[cpu]
+                    : 0;
+    }
+    return busy;
+}
+
+unsigned long long SystemPermille(const SystemInfo& before, const SystemInfo& after)
+{
+    const unsigned long long wall = after.uptime_milliseconds > before.uptime_milliseconds
+                                        ? after.uptime_milliseconds - before.uptime_milliseconds
+                                        : 0;
+    return CpuPermille(SystemBusyMilliseconds(before, after), wall * after.cpus);
+}
+
 bool ReadSmallFile(const char* path, char* text, size_t size)
 {
     FILE* file = fopen(path, "r");
@@ -123,20 +196,34 @@ size_t ReadProcessTable(ProcessInfo* table, size_t capacity)
     for (const dirent* entry = readdir(directory); entry != nullptr && count < capacity;
          entry = readdir(directory))
     {
-        if (entry->d_type != DT_DIR)
-        {
-            continue;
-        }
-        char path[48];
-        char text[1024];
-        snprintf(path, sizeof(path), "/proc/%s/status", entry->d_name);
-        if (ReadSmallFile(path, text, sizeof(text)) && ParseProcessStatus(text, &table[count]))
+        if (entry->d_type == DT_DIR && ReadProcess(entry->d_name, &table[count]))
         {
             ++count;
         }
     }
     closedir(directory);
     return count;
+}
+
+size_t ReadProcessTable(std::vector<ProcessInfo>* table)
+{
+    table->clear();
+    DIR* directory = opendir("/proc");
+    if (directory == nullptr)
+    {
+        return 0;
+    }
+    for (const dirent* entry = readdir(directory);
+         entry != nullptr && table->size() < MaximumReadProcesses; entry = readdir(directory))
+    {
+        ProcessInfo info = {};
+        if (entry->d_type == DT_DIR && ReadProcess(entry->d_name, &info))
+        {
+            table->push_back(info);
+        }
+    }
+    closedir(directory);
+    return table->size();
 }
 
 bool ReadSystemInfo(SystemInfo* info)

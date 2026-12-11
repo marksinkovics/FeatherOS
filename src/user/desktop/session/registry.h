@@ -60,7 +60,7 @@ struct AppEntry
     uint32_t color = DefaultColor; // 0xRRGGBB
     Category category = Category::Accessories;
     uint32_t flags = 0;
-    uint32_t role = 0; // 0, RoleSettings or RoleCapture
+    uint32_t role = 0; // 0, RoleSettings, RoleTasks or RoleCapture
     uint64_t rights = User::RightsAll;
 };
 

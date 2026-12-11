@@ -8,9 +8,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// The generated files mounted at /proc: "meminfo", "stat", "mounts", "usb", "kmsg", and a directory
-// per process holding "status" and "maps". Paths are relative to the mount ("" is the root). A
-// file's text is made when it is opened, so a reader sees one consistent snapshot.
+// The generated files mounted at /proc: "meminfo", "stat", "mounts", "usb", "kmsg", "partitions",
+// "fsstat", "diskstats", "netstat", and a directory per process holding "status" and "maps". Paths
+// are relative to the mount ("" is the root). A file's text is made when it is opened, so a reader
+// sees one consistent snapshot.
 namespace FeatherOS::Procfs
 {
 
@@ -25,6 +26,8 @@ constexpr size_t MaximumMountsFileSize = 20 * 1024;
 // "fsstat" holds up to 16 lines of a point of at most 1023 bytes (four times that escaped), five
 // numbers and "ro"; a line that does not fit is left out. Its size is reported as 0 like Linux's.
 constexpr size_t MaximumFsstatFileSize = 20 * 1024;
+// "diskstats" holds a line per disk, at most 16, of a name, a sector size and two counters.
+constexpr size_t MaximumDiskstatsFileSize = 2048;
 constexpr uint32_t MaximumCpus = 16;
 // "maps" lists the image, the heap, every stack slot and every region: at most 2 + 16 + 256 lines
 // of 66 bytes; its size is reported as 0 like Linux's.
@@ -174,6 +177,10 @@ struct Source
     // The index-th mount's space counts, in mount order; false past the last one. It takes the
     // volume's lock, so the caller holds none.
     bool (*volume_at)(uint32_t index, VolumeStatus* status) = nullptr;
+    // Write /proc/diskstats' and /proc/netstat's lines, whole ones only; return the text's length.
+    // Neither takes a lock a driver's transfer path takes (D32, I22).
+    size_t (*disk_stats)(char* buffer, size_t capacity) = nullptr;
+    size_t (*network_stats)(char* buffer, size_t capacity) = nullptr;
 };
 
 void SetSource(const Source& source);

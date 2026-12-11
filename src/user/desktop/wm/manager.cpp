@@ -169,6 +169,10 @@ bool Manager::Remove(WindowId window)
     {
         m_focus = 0;
     }
+    if (m_cover == window)
+    {
+        m_cover = 0;
+    }
     Settle();
     return true;
 }
@@ -470,8 +474,27 @@ FrameLimits Manager::Limits(WindowId window) const
     return LimitsOf(index == NotFound ? ContentLimits{} : m_windows[index].limits, m_style, m_area);
 }
 
+void Manager::SetCover(WindowId window)
+{
+    m_cover = window;
+}
+
+WindowId Manager::Cover() const
+{
+    return m_cover;
+}
+
 Hit Manager::At(int32_t x, int32_t y) const
 {
+    if (m_cover != 0 && m_cover == m_focus && x >= 0 && y >= 0 && x < m_output.width &&
+        y < m_output.height)
+    {
+        const size_t covering = Find(m_cover);
+        if (covering != NotFound && VisibleAt(covering))
+        {
+            return {m_cover, Part::Content};
+        }
+    }
     for (size_t index = 0; index < m_windows.size(); ++index)
     {
         if (!VisibleAt(index))

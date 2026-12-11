@@ -429,7 +429,7 @@ TEST_CASE("bar menus: a press opens the menu, hover switches it, Escape closes i
     CHECK_FALSE(rig.window.MenuOpen());
 }
 
-TEST_CASE("bar menus: a press on Quill, the workspaces or the bell opens the item, the clock's not",
+TEST_CASE("bar menus: a press on Quill, the workspaces, the bell or the clock opens the item",
           "[menus]")
 {
     Rig rig;
@@ -450,19 +450,12 @@ TEST_CASE("bar menus: a press on Quill, the workspaces or the bell opens the ite
         CHECK(rig.opened.empty());
         rig.driver.Press(at.x, at.y);
         rig.driver.Release(at.x, at.y);
-        if (kind == BarItemKind::Clock)
-        {
-            CHECK(rig.opened.empty());
-        }
-        else
-        {
-            CHECK(rig.opened == std::vector<size_t>{item});
-            ++pressed;
-        }
+        CHECK(rig.opened == std::vector<size_t>{item});
+        ++pressed;
         CHECK_FALSE(rig.window.MenuOpen());
         CHECK(rig.controller->Mode() == BarMode::Idle);
     }
-    CHECK(pressed == 3);
+    CHECK(pressed == 4);
 }
 
 TEST_CASE("bar menus: a press elsewhere closes the open menu and ends the tracking", "[menus]")

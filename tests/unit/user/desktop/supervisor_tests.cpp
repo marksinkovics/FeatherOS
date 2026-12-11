@@ -1756,17 +1756,17 @@ TEST_CASE("session.launch: capture is granted as the user's only for the shell's
     }
 }
 
-TEST_CASE("session.launch: unknown, full-screen, documents and a failed start",
+TEST_CASE("session.launch: unknown, documents and a failed start",
           "[supervisor][session]")
 {
     SessionRig rig;
     CHECK(rig.backend.Launch(rig.Request("nothing"), 0, 1).status ==
           static_cast<uint32_t>(LaunchStatus::UnknownApp));
-    CHECK(rig.backend.Launch(rig.Request("screen"), 0, 1).status ==
-          static_cast<uint32_t>(LaunchStatus::NoScreen));
+    CHECK(rig.backend.Launch(rig.Request("screen"), 0, 1).status == 0);
+    CHECK(rig.host.Spawned(Kind::App) == 1);
     CHECK(rig.backend.Launch(rig.Request("alpha", 0, 1), 0, 1).status ==
           static_cast<uint32_t>(LaunchStatus::Refused));
-    CHECK(rig.host.Spawned(Kind::App) == 0);
+    CHECK(rig.host.Spawned(Kind::App) == 1);
     rig.host.failing_kinds[static_cast<size_t>(Kind::App)] = true;
     CHECK(rig.backend.Launch(rig.Request("alpha"), 0, 1).status ==
           static_cast<uint32_t>(LaunchStatus::CannotStart));
@@ -1908,7 +1908,6 @@ TEST_CASE("session.launch: a place is spent only by a launch that is tried", "[s
         for (int index = 0; index < 20; ++index)
         {
             rig.backend.Launch(rig.Request("nothing"), 0, 10);
-            rig.backend.Launch(rig.Request("screen"), 0, 10);
             rig.backend.Launch(rig.Request("alpha", 0, 1), 0, 10);
         }
         for (int index = 0; index < 8; ++index)

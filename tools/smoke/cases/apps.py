@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -6,7 +7,9 @@ from pathlib import Path
 
 from create_test_disk import FAT16_START, ROOT_START
 
+from smoke.cases.access import Segment
 from smoke.cases.compositor import BORDER, TITLE_BAR
+from smoke.cases.games import GAMES_TIMEOUT_SECONDS, DesktopGames, GamesPart
 from smoke.cases.screen import PixelAt
 from smoke.cases.shell_ui import STARTED_SHELL, STATUS, ShellUi
 from smoke.cases.wm import SUPER_KEY
@@ -40,9 +43,44 @@ CLICKED_ROWS = {"7": (1, 0), "8": (1, 1), "*": (1, 3), "=": (4, 3)}
 KEYS_RESULT = "144"
 CLICKS_RESULT = "56"
 
-PARTS = ("terminal", "files", "settings", "notes", "together")
+PARTS = (
+    "terminal",
+    "files",
+    "settings",
+    "notes",
+    "tasks",
+    "together",
+    "games",
+)
 TOGETHER_FLOOD_SECONDS = 10
 WINDOW_INSET = 20
+
+# T46: `uitest` with the Tester role drives the Task Manager. `busy` is a
+# program of the person that counts primes for minutes, so it is the first
+# row by CPU; the compositor's row belongs to root. The question's own End
+# Task button shares its name with the window's, so Enter takes it (the
+# dialog focuses it).
+TASKS_SCRIPT_PATH = "/tmp/t"
+TASKS_BUSY = "/system/threads 1 1000000000"
+TASKS_SCRIPT = (
+    "wait Table Processes --timeout 600000",
+    "wait Row threads --timeout 600000",
+    "dump",
+    "do Row compositor Select",
+    "advance 500",
+    "dump",
+    "do Row threads Select",
+    "advance 500",
+    "do Button 'End Task' Press",
+    "wait Button Cancel --timeout 5000",
+    "dump",
+    "key Enter",
+    "advance 3000",
+    "dump",
+    "advance 3000",
+    "dump",
+)
+TASKS_LISTED, TASKS_ROOT, TASKS_ASKED, TASKS_ENDED = 3, 6, 11, 16
 
 TERM_LOGS = (f"{HOME}/term.log", f"{HOME}/term2.log")
 TERM_COLUMNS = 80
@@ -55,19 +93,26 @@ TERM_FLOOD_SECONDS = 80
 KEY_NAMES = {" ": "spc", "/": "slash", ".": "dot", "-": "minus"}
 
 
-class Apps(ShellUi):
+class Apps(GamesPart, ShellUi):
     """M44's apps under `desktop --user feather`, so the shell's and the
     apps' output goes to /dev/null: only the compositor's and `desktop`'s
     lines reach the serial log. APPS_PART=together has Terminal, Files and
-    Settings at once (M44 G1, T49)."""
+    Settings at once (M44 G1, T49). APPS_PART=games plays featherfall and
+    wickdeep in a full-screen window against the console's oracles (T48);
+    GAMES_DESKTOP=ON with GRAPHICS_TEST or DUNGEON_TEST selects it for one
+    game."""
 
     def __init__(self, args):
         super().__init__(args)
         self.apps_part = os.environ.get("APPS_PART", "") or "terminal"
+        if DesktopGames() is not None:
+            self.apps_part = "games"
+        if self.apps_part == "games":
+            self.timeout = GAMES_TIMEOUT_SECONDS
         if self.apps_part not in PARTS:
             raise RuntimeError(
                 f"APPS_PART={self.apps_part} is not terminal, files, "
-                "settings, notes or together"
+                "settings, notes, tasks, together or games"
             )
 
     @property
@@ -77,17 +122,24 @@ class Apps(ShellUi):
     def Command(self, run):
         started = {
             "notes": "notes,calculator",
+            "tasks": "tasks,busy",
             "files": "files",
             "settings": "settings",
             "terminal": "terminal,terminal2",
             "together": "terminal,files,settings",
+            "games": self.GamesStarted(),
         }[self.apps_part]
         hook = " --test-keys" if self.apps_part == "together" else ""
+        compositor = "--log --dev"
+        if self.apps_part == "tasks":
+            compositor += (
+                f" --start-role tester 'uitest --script {TASKS_SCRIPT_PATH}'"
+            )
         return (
             f"desktop --user {USER} --log --apps /tmp/apps "
             f"--start {started} "
             f'--shell "deskshell --log {STATUS} --apps /tmp/apps{hook}" '
-            '--compositor "--log --dev"\n'
+            f'--compositor "{compositor}"\n'
         )
 
     def Main(self):
@@ -116,11 +168,17 @@ class Apps(ShellUi):
         if self.apps_part == "terminal":
             yield from self.TerminalMain()
             return
+        if self.apps_part == "games":
+            yield from self.GamesMain()
+            return
         if self.apps_part == "settings":
             yield from self.SettingsMain()
             return
         if self.apps_part == "files":
             yield from self.FilesMain()
+            return
+        if self.apps_part == "tasks":
+            yield from self.TasksMain()
             return
         if self.apps_part != "notes":
             yield from super().Main()
@@ -434,6 +492,86 @@ class Apps(ShellUi):
         for name in ("hello.txt", KEPT, TRASHED):
             if f"name {name}" not in lines:
                 return f"{FILES_LOG} never listed {name}: {lines!r}"
+        return None
+
+    def TasksMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        for line in (
+            "mkdir /tmp/apps",
+            "echo name=Task Manager > /tmp/apps/tasks.app",
+            "echo command=/system/taskmanager >> /tmp/apps/tasks.app",
+            "echo role=tasks >> /tmp/apps/tasks.app",
+            "echo flags=single >> /tmp/apps/tasks.app",
+            "echo name=Busy > /tmp/apps/busy.app",
+            f"echo command={TASKS_BUSY} >> /tmp/apps/busy.app",
+            f'echo "{TASKS_SCRIPT[0]}" > {TASKS_SCRIPT_PATH}',
+            *(
+                f'echo "{line}" >> {TASKS_SCRIPT_PATH}'
+                for line in TASKS_SCRIPT[1:]
+            ),
+        ):
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Until(
+            mark,
+            "the Task Manager window",
+            lambda scene: self.Frame(scene, "Task Manager") is not None,
+        )
+        self.stage = "the script that ends the busy program"
+        while Segment(self.out, len(TASKS_SCRIPT))[1] is None:
+            yield
+        self.failure = self.TasksChecked()
+        if self.failure is not None:
+            return
+        # The sampler reads once a second while the window is drawn.
+        time.sleep(4)
+        yield from self.Switch("Task Manager")
+        # Tab focuses the tab strip; Right selects Performance, then Services.
+        for key in ("tab", "right", "right"):
+            self.Tap(key)
+            time.sleep(0.5)
+        time.sleep(4)
+        scene = self.SceneOf(0)
+        if scene is None or self.Frame(scene, "Task Manager") is None:
+            self.failure = "the Task Manager window ended on its own"
+            return
+        mark = len(self.out)
+        self.SuperKey("w")
+        yield from self.Until(
+            mark,
+            "the window closed",
+            lambda scene: self.Frame(scene, "Task Manager") is None,
+        )
+
+    def TasksChecked(self):
+        steps = {}
+        for number in range(1, len(TASKS_SCRIPT) + 1):
+            steps[number] = Segment(self.out, number)
+        for number, (_text, code) in steps.items():
+            if code != 0:
+                return (
+                    f"uitest step {number} ({TASKS_SCRIPT[number - 1]}) "
+                    f"exited with {code}"
+                )
+        rows = re.findall(rb'Row "([^"]*)"', steps[TASKS_LISTED][0])
+        if b"threads" not in rows[:3]:
+            return f"the busy program is not among the top rows: {rows[:5]}"
+        root = steps[TASKS_ROOT][0]
+        if b"Owned by root." not in root:
+            return "the compositor's row was not refused as owned by root"
+        if re.search(rb'Button "End Task" \{[^}]*Enabled', root):
+            return "End Task was enabled for a row of root"
+        asked = steps[TASKS_ASKED][0]
+        if b'Dialog "End \\"threads\\"?"' not in asked:
+            return "End Task did not ask before ending the busy program"
+        if b'Row "threads"' in steps[TASKS_ENDED][0]:
+            return "the busy program is still listed after End Task"
         return None
 
     def SettingsMain(self):

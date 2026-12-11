@@ -258,3 +258,12 @@ One row per committed step (used by the global `autopilot` skill since 2026-11-2
 | M49-P3 | uitest screenshot | M49 P0 (opus) | sonnet (high) | 0 | - | | 979.5k wtok: agents sonnet 859.7k; coord sonnet 119.8k |
 | M49-P4a | injection server side | M49 P0 (opus) | sonnet (high) | 1 | 2/2 | | 3.1M wtok: agents sonnet 2.7M; coord sonnet 391.0k |
 | M49-P4b | uitest key, click, drag | M49 P0 (opus) | sonnet (high) | 0 | - | | 1.5M wtok: agents sonnet 896.3k; coord sonnet 573.1k |
+| TM-A-D1 | /proc counters | M44 1.7 | sonnet (high) | 1 | 2/2 | | 1.7M wtok: agents sonnet |
+| TM-A-D2a | tasks model | M44 1.7 | sonnet (high) | 0 | - | | 1.1M wtok: agents sonnet |
+| TM-A-D2b | sparkline, tasks app | M44 1.7 | sonnet (high) | 0 | 1/1 | | 2.2M wtok: agents sonnet |
+| TM-A-D2c | End Task, Tasks role, Services | M44 1.7 | sonnet (high) | 1 | 3/3 | | 4.2M wtok: agents sonnet (incl. merge and T46) |
+| TM-B-B1 | clock calendar | M42 | sonnet (high) | 0 | - | | 1.8M wtok: agents sonnet |
+| TM-B-B2 | dock.position | M42 | sonnet (high) | 0 | - | | 1.5M wtok: agents sonnet |
+| TM-C-F1a | SetFullscreen, layer | M44 1.8 | sonnet (high) | 0 | 2/2 | | 2.0M wtok: agents sonnet |
+| TM-C-F1b | windowed Display | M44 1.8 | sonnet (high) | 0 | 1/1 | | 1.4M wtok: agents sonnet |
+| TM-C-F1c | games registry, smoke | M44 1.8 | sonnet (high) | 0 | - | | 1.9M wtok: agents sonnet |

@@ -127,6 +127,9 @@ public:
     bool FlushAll();
     size_t Count();
     size_t FormatPartitions(char* out, size_t capacity);
+    // "<name> <sector_bytes> <read_sectors> <written_sectors>\n" for each disk, whole lines only.
+    // Reads the counters without a lock the transfer path takes (D32, I22).
+    size_t FormatDiskStats(char* out, size_t capacity);
 
 private:
     friend class Disk;
@@ -163,6 +166,7 @@ void DeferScans(bool deferred);
 bool FlushAll();
 size_t DiskCount();
 size_t FormatPartitions(char* out, size_t capacity);
+size_t FormatDiskStats(char* out, size_t capacity);
 
 // "sda" and 1 give "sda1"; a name ending in a digit takes a "p" first, "nvme0n1p1". Returns the
 // length, or 0 when it does not fit.

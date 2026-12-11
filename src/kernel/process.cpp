@@ -19,6 +19,7 @@
 #include "kernel/memory/page_allocator.h"
 #include "kernel/memory/user_copy.h"
 #include "kernel/memory/user_mappings.h"
+#include "kernel/network/interface.h"
 #include "kernel/network/settings.h"
 #include "kernel/panic.h"
 #include "kernel/poll.h"
@@ -4831,7 +4832,8 @@ void Initialize(uint64_t offset)
 {
     Procfs::SetSource({ProcessAt, DescribeProcess, DescribeMemory, DescribeSystem,
                        VFS::DescribeMount, Usb::FormatDevices, KernelLog::Snapshot,
-                       Storage::FormatPartitions, DescribeMaps, ProcessFrom, VFS::DescribeVolume});
+                       Storage::FormatPartitions, DescribeMaps, ProcessFrom, VFS::DescribeVolume,
+                       Storage::FormatDiskStats, Network::FormatInterfaceStats});
     Terminals::SetProcessHooks({InterruptGroup, CallerInterrupted, SignalGroup, HangUpSession});
     Memory::SetObjectOwnerHooks({ChargeObjectPages, UnchargeObjectPages});
     hhdm_offset = offset;

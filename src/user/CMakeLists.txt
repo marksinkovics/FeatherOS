@@ -15,7 +15,7 @@ set(FEATHEROS_PROGRAMS
     uicard:uicard hwreport:hwreport lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
     compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements
     chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest settest:settest sudo:sudo su:su
-    trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot
+    trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot
 )
 # Programs that define _start themselves instead of linking the C library's, which calls main.
 # The kernel's own tests run test_program and read the raw arguments block; hardening runs
@@ -86,6 +86,15 @@ add_library(featheros_user_support STATIC
     apps/settings/facts.cpp
     apps/settings/model.cpp
     apps/settings/view.cpp
+    apps/tasks/app.cpp
+    apps/tasks/end_task.cpp
+    apps/tasks/feed.cpp
+    apps/tasks/model.cpp
+    apps/tasks/sampler.cpp
+    apps/tasks/samples.cpp
+    apps/tasks/services.cpp
+    apps/tasks/system.cpp
+    apps/tasks/view.cpp
     auth/account_files.cpp
     auth/attempts.cpp
     auth/backoff.cpp
@@ -124,6 +133,7 @@ add_library(featheros_user_support STATIC
     desktop/client/static_tree.cpp
     desktop/client/test_pattern.cpp
     desktop/client/window.cpp
+    desktop/client/window_display.cpp
     desktop/compositor/access_relay.cpp
     desktop/compositor/clipboard.cpp
     desktop/compositor/settings_relay.cpp
@@ -152,6 +162,7 @@ add_library(featheros_user_support STATIC
     desktop/compositor/server_inject.cpp
     desktop/compositor/server_capture.cpp
     desktop/compositor/shell_link.cpp
+    desktop/compositor/tasks_link.cpp
     desktop/compositor/stage.cpp
     desktop/compositor/switcher_view.cpp
     desktop/compositor/thumbnails.cpp
@@ -193,6 +204,7 @@ add_library(featheros_user_support STATIC
     desktop/shell/capture_overlay.cpp
     desktop/shell/dialogs.cpp
     desktop/shell/bar_view.cpp
+    desktop/shell/calendar.cpp
     desktop/shell/commands.cpp
     desktop/shell/disk_watch.cpp
     desktop/shell/dock_model.cpp
@@ -296,6 +308,7 @@ add_library(featheros_user_support STATIC
     ui/controls/segmented.cpp
     ui/controls/simple.cpp
     ui/controls/slider.cpp
+    ui/controls/sparkline.cpp
     ui/controls/table_view.cpp
     ui/controls/tab_view.cpp
     ui/controls/tabs.cpp
@@ -696,3 +709,12 @@ if (swift_usable)
         featheros_add_full_swift_program(${entry} CXX)
     endforeach ()
 endif ()
+
+# The games and fontview open their Display in a window when they were not started on a console
+# (D40); the file registers the backend from a static constructor, and names the program's window.
+foreach (name featherfall wickdeep fontview)
+    if (TARGET user_${name})
+        target_sources(user_${name} PRIVATE desktop/client/window_display_register.cpp)
+        target_compile_definitions(user_${name} PRIVATE FEATHEROS_DISPLAY_NAME="${name}")
+    endif ()
+endforeach ()

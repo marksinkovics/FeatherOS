@@ -66,10 +66,11 @@ private:
 
 // A scene with the desktop's shell as the guest starts it (`deskshell --dock`) over the repo's
 // .app files, with a fixed clock, no $HOME and no disk statistics. `pinned` replaces the dock's
-// default items.
+// default items; `position` is the default of `dock.position`.
 struct ShellScene
 {
-    ShellScene(int32_t width, int32_t height, const std::vector<std::string>& pinned = {});
+    ShellScene(int32_t width, int32_t height, const std::vector<std::string>& pinned = {},
+               Desktop::Shell::DockPosition position = Desktop::Shell::DockPosition::Bottom);
 
     NoHome no_home;
     Scene scene;

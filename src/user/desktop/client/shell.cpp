@@ -3,6 +3,8 @@
 namespace FeatherOS::Desktop
 {
 
+void TasksListener::OnTaskApp(uint32_t, const Wire::TaskApp&) {}
+void TasksListener::OnTaskAppGone(uint32_t) {}
 void ShellListener::OnShellState(const Wire::ShellState&) {}
 void ShellListener::OnShellWindow(uint32_t, const Wire::ShellWindow&) {}
 void ShellListener::OnShellWindowGone(uint32_t) {}

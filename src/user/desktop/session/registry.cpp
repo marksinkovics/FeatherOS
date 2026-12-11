@@ -356,6 +356,10 @@ bool Apply(Key key, std::string_view value, AppEntry* entry, const char** proble
         {
             entry->role = RoleSettings;
         }
+        else if (value == "tasks")
+        {
+            entry->role = RoleTasks;
+        }
         else if (value == "capture")
         {
             entry->role = RoleCapture;

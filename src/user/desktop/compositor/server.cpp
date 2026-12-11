@@ -72,6 +72,8 @@ uint32_t RoleNeeded(Opcode opcode)
         return Session::RoleShell;
     case Opcode::SettingSet:
         return Session::RoleSettings;
+    case Opcode::TasksAttach:
+        return Session::RoleTasks;
     case Opcode::AccessAttach:
     case Opcode::AccessQuery:
     case Opcode::AccessAction:
@@ -1456,6 +1458,8 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
 #endif
     case Opcode::ShellAttach:
         return OnShellAttach(client, body.shell_attach);
+    case Opcode::TasksAttach:
+        return OnTasksAttach(client);
     case Opcode::ShellAction:
         return OnShellAction(client, body.shell_action);
     case Opcode::SetIconRect:
@@ -1592,6 +1596,17 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
             return Failure(ErrorCode::BadMessage, "bad pointer shape");
         }
         surf->shape = body.set_pointer.shape;
+        return Fault();
+    case Opcode::SetFullscreen:
+        if (surf->role != Wire::RoleWindow || body.set_fullscreen.on > 1)
+        {
+            return Failure(ErrorCode::BadMessage, "bad full screen request");
+        }
+        surf->fullscreen_request = body.set_fullscreen.on != 0 ? 1 : 2;
+        if (m_observer != nullptr)
+        {
+            m_observer->WindowChanged(surf->id);
+        }
         return Fault();
     default:
         return Failure(ErrorCode::BadMessage, "unexpected message");
@@ -3028,6 +3043,28 @@ Server::Fault Server::OnShellAttach(Client* client, const Wire::ShellAttach& req
     return Fault();
 }
 
+Server::Fault Server::OnTasksAttach(Client* client)
+{
+    if (Closed())
+    {
+        return Failure(ErrorCode::NotPermitted, "the desk is closed");
+    }
+    if (client->tasks_attached)
+    {
+        return Failure(ErrorCode::BadMessage, "second attach");
+    }
+    for (const auto& entry : m_clients)
+    {
+        Client* other = entry.second.get();
+        if (other != client && other->process == client->process && other->tasks_attached)
+        {
+            other->tasks_attached = false;
+        }
+    }
+    client->tasks_attached = true;
+    return Fault();
+}
+
 Server::Fault Server::OnShellAction(Client* client, const Wire::ShellAction& action)
 {
     // Who may ask: the Shell role (checked for every request in Handle) and a connection that
@@ -3676,6 +3713,19 @@ ClientId Server::ShellClient() const
     {
         const Client* client = entry.second.get();
         if (client->shell_attached && !client->doomed && IsShell(client))
+        {
+            return client->id;
+        }
+    }
+    return 0;
+}
+
+ClientId Server::TasksClient() const
+{
+    for (const auto& entry : m_clients)
+    {
+        const Client* client = entry.second.get();
+        if (client->tasks_attached && !client->doomed && HoldsRole(client, Session::RoleTasks))
         {
             return client->id;
         }
@@ -4479,6 +4529,18 @@ uint32_t Server::PointerShapeOf(SurfaceId surface) const
 {
     const Surf* surf = FindById(surface);
     return surf == nullptr ? static_cast<uint32_t>(Wire::PointerShape::Arrow) : surf->shape;
+}
+
+bool Server::TakeFullscreen(SurfaceId surface, bool* on)
+{
+    Surf* surf = FindById(surface);
+    if (surf == nullptr || surf->fullscreen_request == 0)
+    {
+        return false;
+    }
+    *on = surf->fullscreen_request == 1;
+    surf->fullscreen_request = 0;
+    return true;
 }
 
 uint32_t Server::ConfigureSerial(SurfaceId surface) const

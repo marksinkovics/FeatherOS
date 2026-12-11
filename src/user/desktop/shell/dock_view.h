@@ -16,8 +16,8 @@
 namespace FeatherOS::Desktop::Shell
 {
 
-// Design pixels. The shadow's part of the dock layer's buffer around the box: the margin below the
-// box is the bottom's, and the screen clips what is under it.
+// Design pixels. The shadow's part of the dock layer's buffer around the box: the margin on the
+// edge side is the margin from the screen's edge, and the screen clips what is under it.
 constexpr int32_t DockInsetSide = 18;
 constexpr int32_t DockInsetBottom = DockMargin;
 constexpr int32_t DockHoverLift = 2;
@@ -45,12 +45,15 @@ public:
     DockView(const DockModel& model, Callbacks callbacks);
     ~DockView() override;
 
-    static UI::Size BufferSize(const DockLayout& layout, int32_t scale = 1000);
-    // The layer's placement: bottom, centred, the box 6 px above the edge, the
+    static UI::Size BufferSize(const DockLayout& layout, int32_t scale = 1000,
+                               DockPosition position = DockPosition::Bottom);
+    // The layer's placement: on the edge, centred along it, the box 6 px from the edge, the
     // exclusive zone size + 18.
-    static Wire::SetLayer Placement(int32_t size, int32_t scale = 1000);
+    static Wire::SetLayer Placement(int32_t size, int32_t scale = 1000,
+                                    DockPosition position = DockPosition::Bottom);
     // The box inside the buffer.
-    static UI::Rectangle BoxOf(const DockLayout& layout, int32_t scale = 1000);
+    static UI::Rectangle BoxOf(const DockLayout& layout, int32_t scale = 1000,
+                               DockPosition position = DockPosition::Bottom);
 
     // Follows the model's items and layout.
     void Rebuild();

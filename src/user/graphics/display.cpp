@@ -1,5 +1,6 @@
 #include "display.h"
 
+#include "display_backend.h"
 #include "libc/include/featheros/framebuffer.h"
 #include "region.h"
 
@@ -62,7 +63,184 @@ EventKind DecodeKind(uint8_t kind)
     }
 }
 
+WindowBackendFactory WindowFactory = nullptr;
+
+class FramebufferBackend final : public DisplayBackend
+{
+public:
+    explicit FramebufferBackend(const System* system) : m_system(system) {}
+
+    ~FramebufferBackend() override
+    {
+        Close();
+    }
+
+    Status Open(int32_t* width, int32_t* height, uint32_t* console) override
+    {
+        const int descriptor = m_system->Open("/dev/fb0");
+        if (descriptor < 0)
+        {
+            return Fail(Status::OpenFailed);
+        }
+        fb_info info = {};
+        if (m_system->Control(descriptor, FB_GET_INFO, &info) != 0)
+        {
+            const Status status = Fail(Status::InfoFailed);
+            m_system->Close(descriptor);
+            return status;
+        }
+        m_descriptor = descriptor;
+        *width = static_cast<int32_t>(info.width);
+        *height = static_cast<int32_t>(info.height);
+        *console = info.console;
+        return Status::Ok;
+    }
+
+    Status Start(uint32_t acquire_flags) override
+    {
+        if (m_system->Control(m_descriptor, FB_ACQUIRE,
+                              reinterpret_cast<void*>(static_cast<uintptr_t>(acquire_flags))) != 0)
+        {
+            const Status status = Fail(Status::AcquireFailed);
+            Abandon();
+            return status;
+        }
+        m_acquired = true;
+        m_next_event = 0;
+        m_event_count = 0;
+        return Status::Ok;
+    }
+
+    void Close() override
+    {
+        if (m_descriptor < 0)
+        {
+            return;
+        }
+        if (m_acquired)
+        {
+            m_system->Control(m_descriptor, FB_RELEASE, nullptr);
+        }
+        Abandon();
+    }
+
+    Status Present(const Surface& screen, const Rectangle* areas, size_t count) override
+    {
+        const auto stride = static_cast<uint32_t>(screen.Width());
+        for (size_t index = 0; index < count; ++index)
+        {
+            const Rectangle& area = areas[index];
+            fb_present request = {};
+            request.pixels = screen.Pixels() + static_cast<size_t>(area.y) * stride +
+                             static_cast<size_t>(area.x);
+            request.stride = stride;
+            request.x = area.x;
+            request.y = area.y;
+            request.width = static_cast<uint32_t>(area.width);
+            request.height = static_cast<uint32_t>(area.height);
+            if (m_system->Control(m_descriptor, FB_PRESENT, &request) != 0)
+            {
+                return Fail(Status::PresentFailed);
+            }
+        }
+        return Status::Ok;
+    }
+
+    Status WaitEvent(int32_t timeout_ms, Event* event) override
+    {
+        if (m_next_event == m_event_count)
+        {
+            const int ready = m_system->Poll(m_descriptor, timeout_ms);
+            if (ready < 0)
+            {
+                return errno == EINTR ? Status::Interrupted : Fail(Status::ReadFailed);
+            }
+            if (ready == 0)
+            {
+                return Status::Timeout;
+            }
+            fb_event raw[EventBatch];
+            const long length = m_system->Read(m_descriptor, raw, sizeof(raw));
+            if (length < 0)
+            {
+                if (errno == EAGAIN)
+                {
+                    return Status::Timeout;
+                }
+                return errno == EINTR ? Status::Interrupted : Fail(Status::ReadFailed);
+            }
+            if (length == 0 || static_cast<size_t>(length) % sizeof(fb_event) != 0)
+            {
+                m_error = EIO;
+                return Status::ReadFailed;
+            }
+            m_next_event = 0;
+            m_event_count = static_cast<uint32_t>(static_cast<size_t>(length) / sizeof(fb_event));
+            for (uint32_t index = 0; index < m_event_count; ++index)
+            {
+                m_events[index] = {DecodeKind(raw[index].kind), raw[index].modifiers,
+                                   raw[index].code, raw[index].time_ms};
+            }
+        }
+        if (event != nullptr)
+        {
+            *event = m_events[m_next_event];
+        }
+        ++m_next_event;
+        return Status::Ok;
+    }
+
+    Status DroppedEvents(uint32_t* count) override
+    {
+        fb_info info = {};
+        if (m_system->Control(m_descriptor, FB_GET_INFO, &info) != 0)
+        {
+            return Fail(Status::InfoFailed);
+        }
+        *count = info.dropped_events;
+        return Status::Ok;
+    }
+
+    int Descriptor() const override
+    {
+        return m_descriptor;
+    }
+    int Error() const override
+    {
+        return m_error;
+    }
+
+private:
+    static constexpr uint32_t EventBatch = 16;
+
+    Status Fail(Status status)
+    {
+        m_error = errno;
+        return status;
+    }
+
+    void Abandon()
+    {
+        m_system->Close(m_descriptor);
+        m_descriptor = -1;
+        m_acquired = false;
+    }
+
+    const System* m_system;
+    int m_descriptor = -1;
+    int m_error = 0;
+    bool m_acquired = false;
+    Event m_events[EventBatch] = {};
+    uint32_t m_next_event = 0;
+    uint32_t m_event_count = 0;
+};
+
 } // namespace
+
+void SetWindowBackendFactory(WindowBackendFactory factory)
+{
+    WindowFactory = factory;
+}
 
 const System* DefaultSystem()
 {
@@ -72,36 +250,50 @@ const System* DefaultSystem()
 Display::Display() : Display(&RealSystem) {}
 
 Display::Display(const System* system)
-    : m_system(system), m_descriptor(-1), m_error(0), m_console(0), m_screen(0, 0), m_dirty(0, 0),
-      m_events{}, m_next_event(0), m_event_count(0)
+    : m_system(system), m_backend(nullptr), m_open(false), m_error(0), m_console(0), m_screen(0, 0),
+      m_dirty(0, 0)
 {
 }
 
 // Swift imports a type only when it can be moved; the moved-from Display is closed.
 Display::Display(Display&& other) noexcept
-    : m_system(other.m_system), m_descriptor(other.m_descriptor), m_error(other.m_error),
-      m_console(other.m_console), m_screen(static_cast<Surface&&>(other.m_screen)),
-      m_dirty(other.m_dirty), m_events{}, m_next_event(other.m_next_event),
-      m_event_count(other.m_event_count)
+    : m_system(other.m_system), m_backend(other.m_backend), m_open(other.m_open),
+      m_error(other.m_error), m_console(other.m_console),
+      m_screen(static_cast<Surface&&>(other.m_screen)), m_dirty(other.m_dirty)
 {
-    for (uint32_t index = 0; index < EventBatch; ++index)
-    {
-        m_events[index] = other.m_events[index];
-    }
-    other.m_descriptor = -1;
-    other.m_next_event = 0;
-    other.m_event_count = 0;
+    other.m_backend = nullptr;
+    other.m_open = false;
 }
 
 Display::~Display()
 {
     Close();
+    delete m_backend;
 }
 
-Status Display::Fail(Status status)
+Status Display::Note(Status status)
 {
-    m_error = errno;
+    if (status != Status::Ok && status != Status::Timeout && status != Status::Interrupted &&
+        status != Status::NotOpen)
+    {
+        m_error = m_backend->Error();
+    }
     return status;
+}
+
+// A console is the controlling terminal's number from FB_GET_INFO: 0 on a pseudo-terminal or
+// without one, which is also when FB_ACQUIRE could not succeed.
+bool Display::OnConsole() const
+{
+    const int descriptor = m_system->Open("/dev/fb0");
+    if (descriptor < 0)
+    {
+        return false;
+    }
+    fb_info info = {};
+    const bool known = m_system->Control(descriptor, FB_GET_INFO, &info) == 0;
+    m_system->Close(descriptor);
+    return known && info.console != 0;
 }
 
 Status Display::Open()
@@ -115,56 +307,65 @@ Status Display::Open(uint32_t acquire_flags)
     {
         return Status::Ok;
     }
-    const int descriptor = m_system->Open("/dev/fb0");
-    if (descriptor < 0)
+    delete m_backend;
+    m_backend = nullptr;
+    int32_t width = 0;
+    int32_t height = 0;
+    uint32_t console = 0;
+    if (WindowFactory != nullptr && !OnConsole())
     {
-        return Fail(Status::OpenFailed);
+        DisplayBackend* window = WindowFactory();
+        if (window != nullptr && window->Open(&width, &height, &console) == Status::Ok)
+        {
+            m_backend = window;
+        }
+        else
+        {
+            delete window;
+        }
     }
-    fb_info info = {};
-    if (m_system->Control(descriptor, FB_GET_INFO, &info) != 0)
+    if (m_backend == nullptr)
     {
-        const Status status = Fail(Status::InfoFailed);
-        m_system->Close(descriptor);
-        return status;
+        m_backend = new FramebufferBackend(m_system);
+        const Status opened = m_backend->Open(&width, &height, &console);
+        if (opened != Status::Ok)
+        {
+            return Note(opened);
+        }
     }
-    Surface screen(static_cast<int32_t>(info.width), static_cast<int32_t>(info.height));
+    Surface screen(width, height);
     if (!screen.Valid())
     {
-        m_system->Close(descriptor);
+        m_backend->Close();
         m_error = ENOMEM;
         return Status::OutOfMemory;
     }
-    if (m_system->Control(descriptor, FB_ACQUIRE,
-                          reinterpret_cast<void*>(static_cast<uintptr_t>(acquire_flags))) != 0)
+    const Status started = m_backend->Start(acquire_flags);
+    if (started != Status::Ok)
     {
-        const Status status = Fail(Status::AcquireFailed);
-        m_system->Close(descriptor);
-        return status;
+        return Note(started);
     }
-    m_descriptor = descriptor;
-    m_console = info.console;
+    m_open = true;
+    m_console = console;
     m_screen = static_cast<Surface&&>(screen);
     m_dirty = DirtyRegion(m_screen.Width(), m_screen.Height());
-    m_next_event = 0;
-    m_event_count = 0;
     return Status::Ok;
 }
 
 void Display::Close()
 {
-    if (m_descriptor < 0)
+    if (!m_open)
     {
         return;
     }
-    m_system->Control(m_descriptor, FB_RELEASE, nullptr);
-    m_system->Close(m_descriptor);
-    m_descriptor = -1;
+    m_backend->Close();
+    m_open = false;
     m_dirty.Clear();
 }
 
 bool Display::IsOpen() const
 {
-    return m_descriptor >= 0;
+    return m_open;
 }
 
 int32_t Display::Width() const
@@ -184,7 +385,7 @@ uint32_t Display::Console() const
 
 int Display::Descriptor() const
 {
-    return m_descriptor;
+    return m_open ? m_backend->Descriptor() : -1;
 }
 
 int Display::Error() const
@@ -207,40 +408,24 @@ void Display::InvalidateAll()
     m_dirty.AddAll();
 }
 
-Status Display::PresentRectangle(const Rectangle& area)
-{
-    const auto stride = static_cast<uint32_t>(m_screen.Width());
-    fb_present request = {};
-    request.pixels =
-        m_screen.Pixels() + static_cast<size_t>(area.y) * stride + static_cast<size_t>(area.x);
-    request.stride = stride;
-    request.x = area.x;
-    request.y = area.y;
-    request.width = static_cast<uint32_t>(area.width);
-    request.height = static_cast<uint32_t>(area.height);
-    if (m_system->Control(m_descriptor, FB_PRESENT, &request) != 0)
-    {
-        return Fail(Status::PresentFailed);
-    }
-    return Status::Ok;
-}
-
 Status Display::Present()
 {
     if (!IsOpen())
     {
         return Status::NotOpen;
     }
-    for (uint32_t index = 0; index < m_dirty.Count(); ++index)
+    Rectangle areas[DirtyRegion::Capacity];
+    const uint32_t count = m_dirty.Count();
+    for (uint32_t index = 0; index < count; ++index)
     {
-        const Status status = PresentRectangle(m_dirty.At(index));
-        if (status != Status::Ok)
-        {
-            return status;
-        }
+        areas[index] = m_dirty.At(index);
     }
-    m_dirty.Clear();
-    return Status::Ok;
+    const Status status = Note(m_backend->Present(m_screen, areas, count));
+    if (status == Status::Ok)
+    {
+        m_dirty.Clear();
+    }
+    return status;
 }
 
 Status Display::Present(const Region& region)
@@ -253,17 +438,15 @@ Status Display::Present(const Region& region)
     visible.Intersect(Rectangle{0, 0, m_screen.Width(), m_screen.Height()});
     if (visible.RectangleCount() > MaxPresentRectangles)
     {
-        return PresentRectangle(visible.Bounds());
+        const Rectangle bounds = visible.Bounds();
+        return Note(m_backend->Present(m_screen, &bounds, 1));
     }
+    Rectangle areas[MaxPresentRectangles];
     for (size_t index = 0; index < visible.RectangleCount(); ++index)
     {
-        const Status status = PresentRectangle(visible.RectangleAt(index));
-        if (status != Status::Ok)
-        {
-            return status;
-        }
+        areas[index] = visible.RectangleAt(index);
     }
-    return Status::Ok;
+    return Note(m_backend->Present(m_screen, areas, visible.RectangleCount()));
 }
 
 Status Display::WaitEvent(int32_t timeout_ms, Event* event)
@@ -272,46 +455,7 @@ Status Display::WaitEvent(int32_t timeout_ms, Event* event)
     {
         return Status::NotOpen;
     }
-    if (m_next_event == m_event_count)
-    {
-        const int ready = m_system->Poll(m_descriptor, timeout_ms);
-        if (ready < 0)
-        {
-            return errno == EINTR ? Status::Interrupted : Fail(Status::ReadFailed);
-        }
-        if (ready == 0)
-        {
-            return Status::Timeout;
-        }
-        fb_event raw[EventBatch];
-        const long length = m_system->Read(m_descriptor, raw, sizeof(raw));
-        if (length < 0)
-        {
-            if (errno == EAGAIN)
-            {
-                return Status::Timeout;
-            }
-            return errno == EINTR ? Status::Interrupted : Fail(Status::ReadFailed);
-        }
-        if (length == 0 || static_cast<size_t>(length) % sizeof(fb_event) != 0)
-        {
-            m_error = EIO;
-            return Status::ReadFailed;
-        }
-        m_next_event = 0;
-        m_event_count = static_cast<uint32_t>(static_cast<size_t>(length) / sizeof(fb_event));
-        for (uint32_t index = 0; index < m_event_count; ++index)
-        {
-            m_events[index] = {DecodeKind(raw[index].kind), raw[index].modifiers, raw[index].code,
-                               raw[index].time_ms};
-        }
-    }
-    if (event != nullptr)
-    {
-        *event = m_events[m_next_event];
-    }
-    ++m_next_event;
-    return Status::Ok;
+    return Note(m_backend->WaitEvent(timeout_ms, event));
 }
 
 Status Display::DroppedEvents(uint32_t* count)
@@ -320,13 +464,7 @@ Status Display::DroppedEvents(uint32_t* count)
     {
         return Status::NotOpen;
     }
-    fb_info info = {};
-    if (m_system->Control(m_descriptor, FB_GET_INFO, &info) != 0)
-    {
-        return Fail(Status::InfoFailed);
-    }
-    *count = info.dropped_events;
-    return Status::Ok;
+    return Note(m_backend->DroppedEvents(count));
 }
 
 } // namespace FeatherOS::Graphics

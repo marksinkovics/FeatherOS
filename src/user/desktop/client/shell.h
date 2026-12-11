@@ -12,6 +12,20 @@
 namespace FeatherOS::Desktop
 {
 
+// What the compositor tells a process that holds the Tasks role and attached (M44 D35): the apps,
+// by their connection's number.
+class TasksListener
+{
+public:
+    TasksListener() = default;
+    TasksListener(const TasksListener&) = delete;
+    TasksListener& operator=(const TasksListener&) = delete;
+    virtual ~TasksListener() = default;
+
+    virtual void OnTaskApp(uint32_t app, const Wire::TaskApp& body);
+    virtual void OnTaskAppGone(uint32_t app);
+};
+
 // What the compositor tells a process that holds the Shell role and attached (M42 1.5). Called
 // from Connection::Dispatch; every method has an empty default. The numbers are the compositor's:
 // a window is its surface's id and an app its connection's, and neither comes back after it went.

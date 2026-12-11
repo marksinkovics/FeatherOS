@@ -32,6 +32,10 @@ bool DescribeSeven(uint64_t process_id, FeatherOS::Procfs::ProcessStatus* status
     status->cpu_milliseconds = 61230;
     status->last_cpu = 2;
     status->start_milliseconds = 4000;
+    status->threads = 3;
+    status->real_user = 1000;
+    status->user = 0;
+    status->saved_user = 1000;
     return true;
 }
 
@@ -117,4 +121,94 @@ TEST_CASE("CPU time prints as minutes, seconds and hundredths, and usage in tent
     REQUIRE(FeatherOS::User::CpuPermille(1000, 1000) == 1000);
     REQUIRE(FeatherOS::User::CpuPermille(1, 3) == 333);
     REQUIRE(FeatherOS::User::CpuPermille(5, 0) == 0);
+}
+
+TEST_CASE("process table: the status gives the threads and both users", "[process-table]")
+{
+    const std::string text = Generate("7/status");
+    FeatherOS::User::ProcessInfo info = {};
+    REQUIRE(FeatherOS::User::ParseProcessStatus(text.c_str(), &info));
+    REQUIRE(info.threads == 3);
+    REQUIRE(info.real_user == 1000);
+    REQUIRE(info.user == 0);
+}
+
+TEST_CASE("process table: a status with no or a broken Uid line is refused", "[process-table]")
+{
+    const std::string text = Generate("7/status");
+    const size_t uid = text.find("Uid:");
+    REQUIRE(uid != std::string::npos);
+    const size_t end = text.find('\n', uid);
+    FeatherOS::User::ProcessInfo info = {};
+    REQUIRE_FALSE(FeatherOS::User::ParseProcessStatus(
+        (text.substr(0, uid) + text.substr(end + 1)).c_str(), &info));
+    REQUIRE_FALSE(FeatherOS::User::ParseProcessStatus(
+        (text.substr(0, uid) + "Uid:\t1000\n" + text.substr(end + 1)).c_str(), &info));
+    REQUIRE_FALSE(FeatherOS::User::ParseProcessStatus(
+        (text.substr(0, uid) + "Uid:\tx\ty\tz\n" + text.substr(end + 1)).c_str(), &info));
+}
+
+namespace
+{
+
+FeatherOS::User::ProcessInfo Process(unsigned long long pid, unsigned long long cpu,
+                                     unsigned long long start)
+{
+    FeatherOS::User::ProcessInfo info = {};
+    info.pid = pid;
+    info.cpu_milliseconds = cpu;
+    info.start_milliseconds = start;
+    return info;
+}
+
+FeatherOS::User::SystemInfo System(unsigned long long uptime, unsigned long long first,
+                                   unsigned long long second)
+{
+    FeatherOS::User::SystemInfo info = {};
+    info.uptime_milliseconds = uptime;
+    info.cpus = 2;
+    info.busy_milliseconds[0] = first;
+    info.busy_milliseconds[1] = second;
+    return info;
+}
+
+} // namespace
+
+TEST_CASE("process table: a share is the use over the interval, as top shows it", "[process-table]")
+{
+    using namespace FeatherOS::User;
+    const SystemInfo before = System(10000, 4000, 1000);
+    const SystemInfo after = System(11000, 4500, 1900);
+    const ProcessInfo earlier = Process(5, 2000, 100);
+    REQUIRE(ProcessPermille(&earlier, Process(5, 2500, 100), before, after) == 500);
+    REQUIRE(SystemBusyMilliseconds(before, after) == 1400);
+    REQUIRE(SystemPermille(before, after) == 700);
+}
+
+TEST_CASE("process table: a new process is measured over the time since it started",
+          "[process-table]")
+{
+    using namespace FeatherOS::User;
+    const SystemInfo before = System(10000, 0, 0);
+    const SystemInfo after = System(11000, 0, 0);
+    REQUIRE(ProcessPermille(nullptr, Process(9, 300, 10500), before, after) == 600);
+    // Started long before the interval but not in the earlier table: the interval only.
+    REQUIRE(ProcessPermille(nullptr, Process(9, 300, 100), before, after) == 300);
+    // The process is not the earlier one when the start differs: an ID that was reused.
+    const ProcessInfo reused = Process(9, 5000, 100);
+    REQUIRE(ProcessPermille(&reused, Process(9, 200, 10500), before, after) == 400);
+}
+
+TEST_CASE("process table: a counter that went backwards is no use, not a huge one",
+          "[process-table]")
+{
+    using namespace FeatherOS::User;
+    const SystemInfo before = System(10000, 4000, 1000);
+    const SystemInfo after = System(11000, 3000, 1500);
+    const ProcessInfo earlier = Process(5, 2000, 100);
+    REQUIRE(ProcessPermille(&earlier, Process(5, 1500, 100), before, after) == 0);
+    REQUIRE(SystemBusyMilliseconds(before, after) == 500);
+    // The clock going backwards gives no interval at all.
+    REQUIRE(ProcessPermille(&earlier, Process(5, 2500, 100), after, before) == 0);
+    REQUIRE(SystemPermille(after, before) == 0);
 }

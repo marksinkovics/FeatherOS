@@ -17,6 +17,7 @@ namespace FeatherOS::Desktop
 
 class Window;
 class ShellListener;
+class TasksListener;
 
 enum class DisconnectReason : uint8_t
 {
@@ -150,6 +151,8 @@ public:
     // Where the shell's lists go once ShellAttach was sent; a connection that is not the shell's
     // is never sent them.
     void SetShellListener(ShellListener* listener);
+    // Where the Tasks role's list goes once TasksAttach was sent.
+    void SetTasksListener(TasksListener* listener);
 
     // Sends Hello and waits for Welcome (Output and Theme follow it at once and are dispatched).
     bool Open(const char* app_id, int timeout_ms = DefaultOpenTimeoutMs);
@@ -227,6 +230,8 @@ public:
     // The requests of M42 1.5. The first three need the Shell role (the compositor ends the
     // connection of a program that has none); ShellAttach is once, and everything is sent after it.
     bool ShellAttach();
+    // Needs the Tasks role (M44 D35); once. The apps follow.
+    bool TasksAttach();
     bool ShellAct(uint32_t action, uint32_t window, uint32_t app, uint32_t value);
     bool SetIconRect(uint32_t app, int32_t x, int32_t y, int32_t width, int32_t height);
     // What an app tells of itself: Wire::AppOpensWindows, Wire::AppQuitsWithLastWindow.
@@ -322,6 +327,7 @@ private:
     uint32_t m_watch_ready = 0;
     Listener* m_listener = nullptr;
     ShellListener* m_shell_listener = nullptr;
+    TasksListener* m_tasks_listener = nullptr;
     Wire::Decoder m_decoder;
     std::deque<Outgoing> m_out;
     size_t m_out_bytes = 0;

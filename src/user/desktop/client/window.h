@@ -68,6 +68,10 @@ public:
     bool SetSizeLimits(uint32_t min_width, uint32_t min_height, uint32_t max_width,
                        uint32_t max_height);
     bool SetPointer(Wire::PointerShape shape);
+    // Asks for the output's whole size (the compositor answers with Configure, state
+    // Wire::StateFullscreen) or gives it up; honoured while the window has the focus. False for any
+    // role but a window.
+    bool SetFullscreen(bool on);
     // Pending until the next commit; counts only for ARGB buffers.
     bool SetOpaque(const Graphics::Rectangle& area);
     // A layer surface's placement (M42 1.3), pending until the next commit. False for any other

@@ -19,7 +19,14 @@ template <typename Body> bool Same(const Body& first, const Body& second)
 
 } // namespace
 
-ShellLink::ShellLink(Server* server, Desk* desk) : m_server(server), m_desk(desk) {}
+ShellLink::ShellLink(Server* server, Desk* desk) : m_server(server), m_desk(desk), m_tasks(server)
+{
+}
+
+const TasksLink& ShellLink::Tasks() const
+{
+    return m_tasks;
+}
 
 void ShellLink::Reset(ClientId shell)
 {
@@ -60,6 +67,7 @@ void ShellLink::Reset(ClientId shell)
 
 void ShellLink::Flush(int64_t now)
 {
+    m_tasks.Flush();
     const ClientId shell = m_server->ShellClient();
     if (shell != m_shell)
     {
@@ -527,7 +535,7 @@ void ShellLink::AppEnded(uint64_t process)
 
 bool ShellLink::Waiting() const
 {
-    return m_shell != 0 && m_pending && Room();
+    return m_tasks.Waiting() || (m_shell != 0 && m_pending && Room());
 }
 
 int64_t ShellLink::NextDeadline() const

@@ -68,6 +68,18 @@ void Connection::SetShellListener(ShellListener* listener)
     m_shell_listener = listener;
 }
 
+void Connection::SetTasksListener(TasksListener* listener)
+{
+    m_tasks_listener = listener;
+}
+
+bool Connection::TasksAttach()
+{
+    const bool queued = Alive() && SendBare(Wire::Opcode::TasksAttach, 0);
+    Kick();
+    return queued && Alive();
+}
+
 bool Connection::ShellAttach()
 {
     return SendNow(0, Wire::ShellAttach{0});
@@ -942,6 +954,18 @@ bool Connection::Handle(const Wire::Message& message)
         if (m_listener != nullptr)
         {
             m_listener->OnOpenWindow();
+        }
+        return true;
+    case Opcode::TaskApp:
+        if (m_tasks_listener != nullptr)
+        {
+            m_tasks_listener->OnTaskApp(message.object, message.body.task_app);
+        }
+        return true;
+    case Opcode::TaskAppGone:
+        if (m_tasks_listener != nullptr)
+        {
+            m_tasks_listener->OnTaskAppGone(message.object);
         }
         return true;
     case Opcode::ShellState:
