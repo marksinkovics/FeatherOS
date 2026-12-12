@@ -2,6 +2,15 @@
 
 **Status:** draft for the owner's review, 2026-12-12. No code. Base: `docs/design/M45.md` 1.2 and 1.3 (D5, D8 to D13). Written from reading the source; nothing was built or run.
 
+## Owner decisions (2026-12-12; they override the sections below)
+
+- **Clipboard:** unchanged. A confined app may see a copied file's path. R3 is dropped and step D0 with it. The clipboard never grants file access, because an app can read it without a user action.
+- **Drops on confined apps are allowed.** The app accepts or refuses by file type. R1 is dropped. Only a completed drop grants access, to that one file, read-only, as an open from the dock does (S8 portal). This needs a `desktop`-to-portal request and an S8 addition, to be designed in D3 and reviewed as security code; it replaces R7 and the "refused" row in section 3. R2 and R4 to R6, R8 and R9 stay.
+- **Volumes:** move within one, copy only across.
+- **Scope:** desktop icons in; text drags last and cuttable.
+- **Name clashes:** a dialog with Keep Both, Replace and Skip (not "name 2" alone). Replace adds an overwrite path, so D5 is risky filesystem code.
+- **Order:** after apps surviving a compositor restart and toolkit submenus.
+
 ## 0. Where M45 no longer matches the tree
 
 - Files in the clipboard is already built (wire 11, kind 2, `UI::Clipboard::SetFiles`, `UI::DecodeFileList`). Only the confined-app rule (section 4) and Terminal paste remain.
