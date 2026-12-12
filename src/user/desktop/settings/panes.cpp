@@ -221,16 +221,6 @@ constexpr Row NotifyRows[] = {
      {}},
 };
 
-constexpr Row DateTimeRows[] = {
-    {"clock24",
-     "24-hour clock",
-     "Show the time as 00:00 to 23:59",
-     Control::Switch,
-     {},
-     {},
-     NotAvailableYet},
-};
-
 constexpr std::string_view NoSound = "FeatherOS has no sound driver";
 constexpr std::string_view NoPower = "FeatherOS has no battery or sleep support";
 
@@ -254,7 +244,7 @@ constexpr Pane Table[] = {
     {"network", "Network", Group::Network, {}, NoNetworkChanges, Info::Network},
     {"sharing", "Sharing", Group::Network, {}, NotAvailableYet},
     {"users", "Users", Group::System, {}, NotAvailableYet},
-    {"datetime", "Date & Time", Group::System, DateTimeRows, NoZoneChanges, Info::DateTime},
+    {"datetime", "Date & Time", Group::System, {}, NoZoneChanges, Info::DateTime},
     {"services", "Services", Group::System, {}, NotAvailableYet},
     {"about", "About", Group::System, {}, {}, Info::About},
 };

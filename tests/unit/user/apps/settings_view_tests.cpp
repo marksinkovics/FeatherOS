@@ -551,17 +551,6 @@ TEST_CASE("settings: the Mode row offers Auto and shows it when the shell says s
     CHECK(rig.link.sent[0].text == "theme.mode=light");
 }
 
-TEST_CASE("settings: the 24-hour clock row is disabled, with its sentence", "[settings][ui]")
-{
-    Rig rig;
-    REQUIRE(rig.view->ShowPane("datetime"));
-    const std::vector<View::RowView>& rows = rig.view->Rows();
-    REQUIRE(rows.size() == 1);
-    CHECK_FALSE(rows[0].toggle->Enabled());
-    CHECK(rows[0].note->Text() == std::string(SP::NotAvailableYet));
-    CHECK(rig.link.sent.empty());
-}
-
 TEST_CASE("settings search: typing filters the grid, Enter opens the first match and its rows",
           "[settings][ui][search]")
 {

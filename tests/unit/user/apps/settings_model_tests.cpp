@@ -167,7 +167,6 @@ TEST_CASE("settings search: words match in any case, in any order, in the pane o
     CHECK_FALSE(PaneFound(workspaces, "wrap zebra"));
     CHECK(PaneFound(about, "about"));
     CHECK_FALSE(PaneFound(about, "wrap"));
-    CHECK(PaneFound(*SP::FindPane("datetime"), "24-hour"));
 }
 
 TEST_CASE("settings search: a row is shown when its text or its pane's name matches",
