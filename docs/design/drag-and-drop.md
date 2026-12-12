@@ -17,7 +17,7 @@
 - Read-only unless the folder's "allow changes" switch is on.
 - No shared temp folder: an app that needs one gets a private one.
 - A drop or "Open With" outside a granted folder still gives that one file, without changing any setting.
-- **Full Disk Access:** any app may request it; only the user grants it, and can revoke it at any time in Settings. It never exceeds the user's own rights. The request dialog is drawn by the system, not the app, and injected input cannot answer it. Revoking must also cut what a running app already holds open (close or restart it).
+- **Full Disk Access:** any app may request it; only the user grants it, and can revoke it at any time in Settings. Two levels, like a folder grant: read-only by default, writing only with "allow changes" on. It never exceeds the user's own rights. The request dialog is drawn by the system, not the app, and injected input cannot answer it. Revoking must also cut what a running app already holds open (close or restart it).
 - The user controls what Downloads holds: files can be moved out, and the download location chosen.
 - Not yet designed; how much the S4 views already support this is unchecked.
 
