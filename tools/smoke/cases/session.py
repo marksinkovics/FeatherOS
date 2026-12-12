@@ -1,3 +1,4 @@
+import datetime
 import json
 import os
 import re
@@ -8,6 +9,7 @@ import time
 from pathlib import Path
 
 from create_test_disk import FAT16_START, ROOT_START
+from zoneinfo import ZoneInfo
 
 from smoke.boot import PANIC_MARKER
 from smoke.cases.base import Case
@@ -50,6 +52,8 @@ SAME_AT_MOST = 0.003
 GREEN = (0x22, 0xAA, 0x22)
 RED = (0xCC, 0x22, 0x22)
 WINDOW_PIXELS = 30000
+# The zone of create_test_disk's zone part: 5:45 from UTC.
+ZONE = "Asia/Kathmandu"
 READY = re.compile(rb"^compositor: ready (\d+)x(\d+)\r?$", re.MULTILINE)
 STARTED = re.compile(
     rb"^desktop: started (compositor|greeter|app) (\d+)\r?$", re.MULTILINE
@@ -868,8 +872,87 @@ class SessionIdle(SessionLock):
         return None
 
 
+def LocalMinutes():
+    """The minutes the guest's clock may show, the latest first."""
+    now = datetime.datetime.now(ZoneInfo(ZONE))
+    return [now - datetime.timedelta(minutes=back) for back in (0, 1, 2)]
+
+
+class SessionZone(SessionLock):
+    """With /etc/timezone set, the login and lock screens' clock is compared
+    with guirender session at the host's local time."""
+
+    handover = False
+    passed = f"the login and lock screens showed the time of {ZONE}"
+
+    def LocalClock(self, name):
+        def Check(pixels):
+            failure = self.Is(name)(pixels)
+            if failure is not None:
+                return failure
+            left, top, right, bottom = self.mask
+            row = 3 * self.width
+
+            def Wrong(when):
+                expected = self.Render(name, f"{when:%Y-%m-%d %H:%M}")
+                spans = (
+                    (y * row + 3 * left, y * row + 3 * (right + 1))
+                    for y in range(top, bottom + 1)
+                )
+                return sum(pixels[a:b] != expected[a:b] for a, b in spans)
+
+            rows = min(Wrong(when) for when in LocalMinutes())
+            if rows == 0:
+                return None
+            utc = datetime.datetime.now(datetime.timezone.utc)
+            return (
+                f"the clock is not {LocalMinutes()[0]:%H:%M}, {ZONE}'s "
+                f"time: {rows} rows differ, {Wrong(utc)} from UTC's"
+            )
+
+        return Check
+
+    def Advance(self, output):
+        if self.step == 0:
+            if (
+                SESSIONTEST_READY not in output
+                or not READY.search(output)
+                or b"desktop: started greeter" not in output
+            ):
+                return
+            time.sleep(2 * SETTLE_SECONDS)
+            if not self.Look("the login clock", self.LocalClock("login")):
+                return
+            self.Type(PASSWORD + "\n")
+            self.step = 1
+        elif self.step == 1:
+            if not self.Look("the desktop", self.Window, RESTART_SECONDS):
+                return
+            self.SuperKey("l")
+            self.step = 2
+        elif self.step == 2:
+            if not self.Look("the lock clock", self.LocalClock("lock"), 30):
+                return
+            self.finished = True
+
+    def Check(self, result):
+        if PANIC_MARKER in result.output:
+            return "the kernel panicked"
+        if self.failure is not None:
+            return self.failure
+        if not self.finished:
+            return (
+                f"the session ended early at step {self.step}"
+                f"{result.limit_note}"
+            )
+        return None
+
+
 def SessionCase():
     part = os.environ.get("SESSION_PART") or "lock"
-    return {"lock": SessionLock, "session": SessionEnd, "idle": SessionIdle}[
-        part
-    ]
+    return {
+        "lock": SessionLock,
+        "session": SessionEnd,
+        "idle": SessionIdle,
+        "zone": SessionZone,
+    }[part]

@@ -24,8 +24,8 @@ After the last transition, or with none, the footer's POSIX rule decides: `Mm.w.
 
 ## Desktop
 
-The bar's clock, the lock screen's clock and the calendar's "today" read `ZoneSeconds` (`desktop/shell/status.cpp`), which calls `tzset` at most once a minute. Settings' Date & Time pane shows the zone, its abbreviation and its offset, and says how to change it. The searchable list through an administrator's dialog is not built: no such dialog exists yet. The host tests keep UTC.
+The bar's clock, the lock screen's clock and the calendar's "today" read `ZoneSeconds` (`desktop/shell/status.cpp`), which calls `tzset` at most once a minute. The greeter's view is `/system` only, so `desktop` adds `/etc/timezone` to it when the file exists. Auto appearance (07:00 to 19:00) and the "Changed" date of Files' properties use the zone too. Settings' Date & Time pane shows the zone, its abbreviation and its offset, and says how to change it. The searchable list through an administrator's dialog is not built: no such dialog exists yet. The host tests keep UTC unless `SetHostZone` gives them a zone.
 
 ## Tests
 
-Unit: `tests/unit/libc/tz_tests.cpp` (table and footer lookups, both hemispheres, a half-hour and a 45-minute zone, local-to-UTC in a gap and an overlap, POSIX strings good and bad, damaged files, names, every shipped file), `settings_facts_tests.cpp`. Guest: `libctest` (`CheckZones`), matrix cases 380 and 381 (`TIMEZONE_TEST`: `timezone`, `date`, `ls -l` against the host's zone data).
+Unit: `tests/unit/libc/tz_tests.cpp` (table and footer lookups, both hemispheres, a half-hour and a 45-minute zone, local-to-UTC in a gap and an overlap, POSIX strings good and bad, damaged files, names, every shipped file), `settings_facts_tests.cpp`. Guest: `libctest` (`CheckZones`), matrix cases 380 and 381 (`TIMEZONE_TEST`: `timezone`, `date`, `ls -l` against the host's zone data). Desktop: `tests/unit/scene/zone_tests.cpp` (bar, calendar, auto appearance) matrix cases 400 and 401 (`SESSION_PART=zone`: login and lock screens) and the end of cases 380 and 381 (bar and calendar, read by `uitest`).

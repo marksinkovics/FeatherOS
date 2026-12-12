@@ -943,7 +943,7 @@ bool ShellApp::SyncAutoMode()
     {
         return false;
     }
-    const bool light = AutoModeLight(ClockSeconds());
+    const bool light = AutoModeLight(ZoneSeconds(ClockSeconds()));
     if (light == m_settings.theme_light)
     {
         return false;

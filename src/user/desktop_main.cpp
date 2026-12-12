@@ -596,7 +596,13 @@ bool SystemHost::Spawn(const SpawnRequest& request, uint64_t* process)
         }
     }
     feather_view_entry view_entries[FEATHER_VIEW_MAXIMUM];
-    if (error == 0 && !request.view.empty() && !SetView(&attributes, request.view, view_entries))
+    std::vector<ViewGrant> view = request.view;
+    // The lock screen's clock reads the zone. A view entry of a missing path fails the spawn.
+    if (greeter && access("/etc/timezone", F_OK) == 0)
+    {
+        view.push_back({"/etc/timezone", FeatherOS::User::ViewRead});
+    }
+    if (error == 0 && !view.empty() && !SetView(&attributes, view, view_entries))
     {
         error = EINVAL;
     }

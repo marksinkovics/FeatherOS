@@ -467,6 +467,8 @@ def session_test_files(compositor_arguments, part):
         files[f"{SESSION_APPS_DIRECTORY[1:]}/notes.app"] = (
             REPOSITORY / "initramfs" / "apps" / "notes.app"
         ).read_bytes()
+    if part == "zone":
+        files["etc/timezone"] = b"Asia/Kathmandu\n"
     if part == "idle":
         files[f"{ACCOUNT_HOME}/.config/desktop.conf"] = b"lock.idle=1\n"
     return files
@@ -763,10 +765,11 @@ def main():
     )
     parser.add_argument(
         "--session-part",
-        choices=("lock", "session", "idle"),
+        choices=("lock", "session", "idle", "zone"),
         default="lock",
         help="lock: the account has a password; session: it has none and "
-        "the desktop shell runs; idle: as session, with lock.idle=1",
+        "the desktop shell runs; idle: as session, with lock.idle=1; "
+        "zone: as lock, with a time zone",
     )
     parser.add_argument(
         "--apps-picture",
