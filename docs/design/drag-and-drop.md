@@ -11,6 +11,14 @@
 - **Name clashes:** a dialog with Keep Both, Replace and Skip (not "name 2" alone). Replace adds an overwrite path, so D5 is risky filesystem code.
 - **Order:** after apps surviving a compositor restart and toolkit submenus.
 
+## Next after drag and drop: folder grants for confined apps (owner, 2026-12-12)
+
+- Grants are per app, listed in Settings with Add and Remove. Downloads is the default for apps that open files.
+- Read-only unless the folder's "allow changes" switch is on.
+- No shared temp folder: an app that needs one gets a private one.
+- A drop or "Open With" outside a granted folder still gives that one file, without changing any setting.
+- Not yet designed; how much the S4 views already support this is unchecked.
+
 ## 0. Where M45 no longer matches the tree
 
 - Files in the clipboard is already built (wire 11, kind 2, `UI::Clipboard::SetFiles`, `UI::DecodeFileList`). Only the confined-app rule (section 4) and Terminal paste remain.
