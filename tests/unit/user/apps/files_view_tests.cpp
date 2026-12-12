@@ -4,11 +4,15 @@
 #include "user/apps/files/format.h"
 #include "user/apps/files/model.h"
 #include "user/apps/files/operations.h"
+#include "user/apps/files/folder_watch.h"
+#include "user/apps/files/properties.h"
 #include "user/apps/files/view.h"
 #include "user/ui/clipboard.h"
 #include "user/ui/file_list.h"
 #include "user/ui/art.h"
 #include "user/ui/controls/icon_grid.h"
+#include "user/ui/controls/label.h"
+#include "user/ui/controls/toggle.h"
 #include "user/ui/keymap.h"
 #include "user/ui/offscreen_host.h"
 #include "user/ui/render_support.h"
@@ -127,6 +131,21 @@ public:
         return state;
     }
 
+    uint32_t UserId() override
+    {
+        return user;
+    }
+
+    std::string OwnerName(uint32_t id) override
+    {
+        return "user" + std::to_string(id);
+    }
+
+    std::string GroupName(uint32_t id) override
+    {
+        return "group" + std::to_string(id);
+    }
+
     std::string mounts;
     std::string partitions;
     bool may_eject = false;
@@ -144,6 +163,7 @@ public:
     bool notes_ok = true;
     int windows = 0;
     int empties = 0;
+    uint32_t user = 1000;
     EmptyState state = EmptyState::Running;
 };
 
@@ -1455,4 +1475,479 @@ TEST_CASE("files T14: closing during a copy asks first and ends the job before f
         CHECK_FALSE(rig.files.Has("/home/sub/big.bin"));
     }
     UI::Clipboard::Clear();
+}
+
+namespace
+{
+
+constexpr uint16_t KeyDeleteForDelete = 111;
+constexpr uint16_t KeyI = 23;
+
+void CollectChecks(UI::Widget* widget, std::vector<UI::CheckBox*>* checks,
+                   std::vector<std::string>* labels)
+{
+    if (auto* check = dynamic_cast<UI::CheckBox*>(widget))
+    {
+        checks->push_back(check);
+    }
+    else if (auto* label = dynamic_cast<UI::Label*>(widget))
+    {
+        labels->push_back(label->Text());
+    }
+    for (size_t index = 0; index < widget->ChildCount(); ++index)
+    {
+        CollectChecks(widget->ChildAt(index), checks, labels);
+    }
+}
+
+struct InfoDialog
+{
+    std::vector<UI::CheckBox*> checks;
+    std::vector<std::string> labels;
+
+    bool Has(const std::string& text) const
+    {
+        return std::find(labels.begin(), labels.end(), text) != labels.end();
+    }
+};
+
+InfoDialog ReadInfo(Rig& rig)
+{
+    rig.driver.Settle();
+    InfoDialog info;
+    UI::DialogBox* dialog = rig.window.OpenDialog();
+    REQUIRE(dialog != nullptr);
+    CollectChecks(dialog, &info.checks, &info.labels);
+    return info;
+}
+
+void Confirm(Rig& rig, size_t button)
+{
+    PressDialog(rig, button);
+    rig.driver.Run(40, 4);
+}
+
+uint8_t ShiftKey()
+{
+    return UI::Mask(UI::Modifier::Shift);
+}
+
+} // namespace
+
+TEST_CASE("files I1: Delete Now asks first, Cancel has the focus, Delete removes the item",
+          "[files][delete][ui]")
+{
+    Rig rig([](FakeFiles& files) { files.AddFile("/home/a.txt", "x"); });
+    rig.Start();
+    rig.Pick(0);
+    REQUIRE(Choose(rig, "Delete Now"));
+    rig.driver.Settle();
+    REQUIRE(rig.window.OpenDialog() != nullptr);
+    CHECK(rig.window.OpenDialog()->Title() == "Delete immediately?");
+    CHECK(rig.files.Has("/home/a.txt"));
+    rig.driver.Tap(KeyEnter);
+    rig.driver.Run(40, 4);
+    CHECK_FALSE(rig.window.DialogOpen());
+    CHECK(rig.files.Has("/home/a.txt"));
+    CHECK(rig.files.unlinked.empty());
+
+    REQUIRE(Choose(rig, "Delete Now"));
+    Confirm(rig, 1);
+    CHECK_FALSE(rig.files.Has("/home/a.txt"));
+    CHECK(rig.files.unlinked == std::vector<std::string>{"/home/a.txt"});
+    CHECK(rig.Shown().empty());
+}
+
+TEST_CASE("files I1: Escape leaves the item, a folder's question says everything in it goes",
+          "[files][delete][ui]")
+{
+    Rig rig([](FakeFiles& files) { files.AddFile("/home/d/inner", "x"); });
+    rig.Start();
+    rig.Pick(0);
+    rig.view->DeleteSelected();
+    rig.driver.Settle();
+    REQUIRE(rig.window.DialogOpen());
+    rig.driver.Tap(KeyEscape);
+    rig.driver.Run(40, 4);
+    CHECK_FALSE(rig.window.DialogOpen());
+    CHECK(rig.files.Has("/home/d/inner"));
+    rig.view->DeleteSelected();
+    Confirm(rig, 1);
+    CHECK_FALSE(rig.files.Has("/home/d"));
+}
+
+TEST_CASE("files I1: Shift+Delete asks, Delete alone moves to the Trash", "[files][delete][ui]")
+{
+    Rig rig(
+        [](FakeFiles& files)
+        {
+            files.AddFile("/home/a.txt", "x");
+            files.AddFile("/home/b.txt", "y");
+        });
+    rig.Start();
+    rig.Pick(0);
+    rig.driver.Tap(KeyDeleteForDelete, ShiftKey());
+    rig.driver.Settle();
+    REQUIRE(rig.window.DialogOpen());
+    CHECK(rig.window.OpenDialog()->Title() == "Delete immediately?");
+    CHECK(rig.files.Has("/home/a.txt"));
+    rig.driver.Tap(KeyEnter);
+    rig.driver.Run(40, 4);
+    CHECK(rig.files.Has("/home/a.txt"));
+    rig.driver.Tap(KeyDeleteForDelete);
+    rig.driver.Run(40, 4);
+    CHECK_FALSE(rig.window.DialogOpen());
+    CHECK_FALSE(rig.files.Has("/home/a.txt"));
+    CHECK(rig.files.Has("/home/.trash/files/a.txt"));
+}
+
+TEST_CASE("files I2: an item that cannot go to the Trash gets the question, not the sentence",
+          "[files][delete][ui]")
+{
+    Rig rig(
+        [](FakeFiles& files)
+        {
+            files.AddFile("/tmp/usb/f", "payload");
+            files.SetVolume("/tmp/usb", 2);
+            files.SetVolume("/tmp/usb/f", 2);
+        });
+    rig.Start("/tmp/usb");
+    rig.Pick(0);
+    rig.view->TrashSelected();
+    rig.driver.Settle();
+    REQUIRE(rig.window.OpenDialog() != nullptr);
+    CHECK(rig.window.OpenDialog()->Title() == "Delete immediately?");
+    CHECK_FALSE(rig.window.OpenDialog()->IsAlert());
+    CHECK(rig.files.Data("/tmp/usb/f") == "payload");
+    Confirm(rig, 0);
+    CHECK(rig.files.Has("/tmp/usb/f"));
+    rig.view->TrashSelected();
+    Confirm(rig, 1);
+    CHECK_FALSE(rig.files.Has("/tmp/usb/f"));
+    CHECK(rig.view->AlertTitle().empty());
+}
+
+TEST_CASE("files I2: nothing is deleted in the Trash from here, nor on a disk a copy uses",
+          "[files][delete][ui]")
+{
+    SECTION("the Trash has Empty Trash")
+    {
+        Rig rig([](FakeFiles& files) { files.AddFile("/home/.trash/files/t", "t"); });
+        rig.Start("/home/.trash/files");
+        rig.Pick(0);
+        rig.view->DeleteSelected();
+        rig.driver.Settle();
+        REQUIRE(rig.window.OpenDialog() != nullptr);
+        CHECK(rig.window.OpenDialog()->IsAlert());
+        CHECK(rig.view->AlertBody().find("Empty Trash") != std::string::npos);
+        CHECK(rig.files.Has("/home/.trash/files/t"));
+    }
+    SECTION("a copy that writes the disk")
+    {
+        Rig rig(
+            [](FakeFiles& files)
+            {
+                FillBig(files);
+                files.AddFile("/tmp/usb/victim", "v");
+                files.SetVolume("/tmp/usb", 2);
+                files.SetVolume("/tmp/usb/victim", 2);
+            });
+        PlugStick(rig, false);
+        StartPaste(rig, "big.bin", "/tmp/usb");
+        PickNamed(rig, "victim");
+        rig.view->DeleteSelected();
+        rig.driver.Settle();
+        REQUIRE(rig.window.OpenDialog() != nullptr);
+        CHECK(rig.window.OpenDialog()->IsAlert());
+        CHECK(rig.view->AlertBody().find("copy") != std::string::npos);
+        rig.driver.Tap(KeyEnter);
+        rig.driver.Settle();
+        CHECK(rig.files.Has("/tmp/usb/victim"));
+        Drain(rig);
+        PickNamed(rig, "victim");
+        rig.view->DeleteSelected();
+        rig.driver.Settle();
+        CHECK_FALSE(rig.window.OpenDialog()->IsAlert());
+    }
+    SECTION("a read-only disk")
+    {
+        Rig rig(
+            [](FakeFiles& files)
+            {
+                files.AddFile("/tmp/usb/f", "v");
+                files.SetVolume("/tmp/usb", 2);
+                files.SetVolume("/tmp/usb/f", 2);
+            });
+        rig.services.mounts = "sda1 /tmp/usb vfat ro 0 0\n";
+        rig.services.partitions = StickDisks;
+        rig.Start("/tmp/usb");
+        rig.Pick(0);
+        rig.view->DeleteSelected();
+        rig.driver.Settle();
+        REQUIRE(rig.window.OpenDialog() != nullptr);
+        CHECK(rig.window.OpenDialog()->IsAlert());
+        CHECK(rig.files.Has("/tmp/usb/f"));
+    }
+}
+
+TEST_CASE("files I2: a delete that the system refuses says why and lists again",
+          "[files][delete][ui]")
+{
+    Rig rig([](FakeFiles& files) { files.AddFile("/home/a.txt", "x"); });
+    rig.Start();
+    rig.Pick(0);
+    rig.view->DeleteSelected();
+    rig.driver.Settle();
+    rig.files.Swap("/home/a.txt");
+    Confirm(rig, 1);
+    REQUIRE(rig.window.OpenDialog() != nullptr);
+    CHECK(rig.view->AlertTitle() == "The item was not deleted");
+    CHECK(rig.files.Has("/home/a.txt"));
+}
+
+TEST_CASE("files I3: Info shows the facts and the nine switches of the owner", "[files][info][ui]")
+{
+    Rig rig(
+        [](FakeFiles& files)
+        {
+            files.AddFile("/home/a.txt", std::string(1536, 'x'));
+            FakeNode& node = files.nodes["/home/a.txt"];
+            node.mode = 04640;
+            node.owner = 1000;
+            node.group = 20;
+            node.changed = 86400 * 365;
+        });
+    rig.Start();
+    rig.Pick(0);
+    rig.driver.Tap(KeyI, SuperKey());
+    InfoDialog info = ReadInfo(rig);
+    CHECK(rig.window.OpenDialog()->Title() == "Info");
+    CHECK(info.Has("Name: a.txt"));
+    CHECK(info.Has("Kind: File"));
+    CHECK(info.Has("Size: 1.5 KiB"));
+    CHECK(info.Has("Changed: 1971-01-01 00:00"));
+    CHECK(info.Has("Owner: user1000"));
+    CHECK(info.Has("Group: group20"));
+    CHECK(info.Has("Mode: rwSr----- (4640)"));
+    REQUIRE(info.checks.size() == SwitchCount);
+    for (size_t index = 0; index < SwitchCount; ++index)
+    {
+        CHECK(info.checks[index]->Text() == SwitchLabel(index));
+        CHECK(info.checks[index]->Checked() == SwitchOn(04640, index));
+        CHECK(info.checks[index]->Enabled());
+    }
+    CHECK(rig.window.OpenDialog()->ButtonCount() == 2);
+}
+
+TEST_CASE("files I3: Apply calls chmod once, keeps the set-id bit and lists again",
+          "[files][info][ui]")
+{
+    Rig rig(
+        [](FakeFiles& files)
+        {
+            files.AddFile("/home/a.txt", "x");
+            FakeNode& node = files.nodes["/home/a.txt"];
+            node.mode = 04640;
+            node.owner = 1000;
+        });
+    int chmods = 0;
+    rig.files.after_call = [&chmods](const std::string& call, const std::string&)
+    { chmods += call == "chmod" ? 1 : 0; };
+    rig.Start();
+    rig.Pick(0);
+    rig.view->ShowInfo();
+    InfoDialog info = ReadInfo(rig);
+    REQUIRE(info.checks.size() == SwitchCount);
+    // Others read on, group read off.
+    info.checks[6]->Perform(0, UI::Action::Toggle, 0, {});
+    info.checks[3]->Perform(0, UI::Action::Toggle, 0, {});
+    Confirm(rig, 1);
+    CHECK(chmods == 1);
+    CHECK(rig.files.nodes["/home/a.txt"].mode == 04604);
+    CHECK_FALSE(rig.window.DialogOpen());
+
+    rig.view->ShowInfo();
+    ReadInfo(rig);
+    Confirm(rig, 1);
+    CHECK(chmods == 1);
+}
+
+TEST_CASE("files I3: Cancel, and someone else's file, change nothing", "[files][info][ui]")
+{
+    Rig rig(
+        [](FakeFiles& files)
+        {
+            files.AddFile("/home/a.txt", "x");
+            files.nodes["/home/a.txt"].mode = 0644;
+            files.nodes["/home/a.txt"].owner = 1000;
+        });
+    rig.Start();
+    rig.Pick(0);
+    rig.view->ShowInfo();
+    InfoDialog info = ReadInfo(rig);
+    info.checks[8]->Perform(0, UI::Action::Toggle, 0, {});
+    rig.driver.Tap(KeyEscape);
+    rig.driver.Settle();
+    CHECK_FALSE(rig.window.DialogOpen());
+    CHECK(rig.files.nodes["/home/a.txt"].mode == 0644);
+
+    rig.services.user = 1001;
+    rig.view->ShowInfo();
+    info = ReadInfo(rig);
+    REQUIRE(info.checks.size() == SwitchCount);
+    for (UI::CheckBox* check : info.checks)
+    {
+        CHECK_FALSE(check->Enabled());
+    }
+    CHECK(rig.window.OpenDialog()->ButtonCount() == 1);
+    rig.driver.Tap(KeyEnter);
+    rig.driver.Settle();
+    CHECK_FALSE(rig.window.DialogOpen());
+
+    rig.services.user = 0;
+    rig.view->ShowInfo();
+    info = ReadInfo(rig);
+    CHECK(info.checks[0]->Enabled());
+}
+
+TEST_CASE("files I3: Info of a folder, a link and an item in the Trash offers no change",
+          "[files][info][ui]")
+{
+    Rig rig(
+        [](FakeFiles& files)
+        {
+            files.AddDir("/home/d");
+            files.AddLink("/home/ln", "/home/d");
+            files.nodes["/home/d"].owner = 1000;
+            files.nodes["/home/ln"].owner = 1000;
+            files.AddFile("/home/.trash/files/t", "t");
+            files.nodes["/home/.trash/files/t"].owner = 1000;
+        });
+    rig.Start();
+    PickNamed(rig, "d");
+    rig.view->ShowInfo();
+    InfoDialog info = ReadInfo(rig);
+    CHECK(info.Has("Kind: Folder"));
+    CHECK(info.Has("Size: -"));
+    CHECK(info.checks[0]->Enabled());
+    rig.driver.Tap(KeyEscape);
+    rig.driver.Settle();
+    PickNamed(rig, "ln");
+    rig.view->ShowInfo();
+    info = ReadInfo(rig);
+    CHECK(info.Has("Kind: Link"));
+    CHECK_FALSE(info.checks[0]->Enabled());
+    rig.driver.Tap(KeyEscape);
+    rig.driver.Settle();
+    rig.view->GoTo("/home/.trash/files");
+    rig.driver.Run(40, 4);
+    rig.Pick(0);
+    rig.view->ShowInfo();
+    info = ReadInfo(rig);
+    CHECK_FALSE(info.checks[0]->Enabled());
+}
+
+TEST_CASE("files I3: Info is in the File menu and the item's menu, and not behind a dialog",
+          "[files][info][ui]")
+{
+    Rig rig([](FakeFiles& files) { files.AddFile("/home/a.txt", "x"); });
+    rig.Start();
+    rig.Pick(0);
+    REQUIRE(Choose(rig, "Info"));
+    rig.driver.Settle();
+    REQUIRE(rig.window.OpenDialog() != nullptr);
+    CHECK(rig.window.OpenDialog()->Title() == "Info");
+    rig.view->ShowInfo();
+    rig.view->DeleteSelected();
+    rig.driver.Settle();
+    CHECK(rig.window.OpenDialog()->Title() == "Info");
+    rig.driver.Tap(KeyEnter);
+    rig.driver.Settle();
+    CHECK_FALSE(rig.window.DialogOpen());
+    rig.view->GoTo("/home");
+    rig.driver.Run(40, 4);
+    rig.view->Reload();
+    rig.driver.Run(40, 4);
+}
+
+TEST_CASE("files R1: the folder is listed again every 2 s when its change time moved, with one stat",
+          "[files][refresh][ui]")
+{
+    Rig rig([](FakeFiles& files) { files.nodes["/home"].changed = 100; });
+    rig.Start();
+    rig.driver.Run(40, 4);
+    REQUIRE(rig.Shown().empty());
+    const int listed = rig.listings;
+
+    rig.files.AddFile("/home/late.txt", "");
+    // The change time has not moved: a look, no listing.
+    rig.services.now_ms += WatchIntervalMs;
+    size_t before = rig.files.calls;
+    rig.driver.Advance(WatchIntervalMs);
+    rig.driver.Run(40, 4);
+    CHECK(rig.files.calls == before + 1);
+    CHECK(rig.listings == listed);
+    CHECK(rig.Shown().empty());
+
+    rig.files.nodes["/home"].changed = 101;
+    rig.services.now_ms += WatchIntervalMs;
+    rig.driver.Advance(WatchIntervalMs);
+    rig.driver.Run(40, 4);
+    CHECK(rig.listings > listed);
+    CHECK(rig.Shown() == std::vector<std::string>{"late.txt"});
+
+    // The listing took the new time: the next look finds nothing.
+    const int after = rig.listings;
+    rig.services.now_ms += WatchIntervalMs;
+    rig.driver.Advance(WatchIntervalMs);
+    rig.driver.Run(40, 4);
+    CHECK(rig.listings == after);
+}
+
+TEST_CASE("files R1: the clock decides, not the timer; a dialog holds the look back",
+          "[files][refresh][ui]")
+{
+    Rig rig(
+        [](FakeFiles& files)
+        {
+            files.AddFile("/home/a.txt", "x");
+            files.nodes["/home"].changed = 100;
+        });
+    rig.Start();
+    rig.files.AddFile("/home/late.txt", "");
+    rig.files.nodes["/home"].changed = 101;
+    // The timer fires but the injected clock says less than 2 s have passed.
+    rig.services.now_ms += WatchIntervalMs - 1;
+    rig.driver.Advance(WatchIntervalMs);
+    rig.driver.Run(40, 4);
+    CHECK(rig.Shown().size() == 1);
+
+    rig.services.now_ms += 1;
+    rig.Pick(0);
+    rig.view->ShowInfo();
+    rig.driver.Settle();
+    REQUIRE(rig.window.DialogOpen());
+    rig.driver.Advance(WatchIntervalMs);
+    rig.driver.Run(40, 4);
+    CHECK(rig.Shown().size() == 1);
+
+    rig.driver.Tap(KeyEscape);
+    rig.driver.Settle();
+    REQUIRE_FALSE(rig.window.DialogOpen());
+    rig.driver.Advance(WatchIntervalMs);
+    rig.driver.Run(40, 4);
+    CHECK(rig.Shown().size() == 2);
+}
+
+TEST_CASE("files R1: a folder that cannot be looked at is not listed again", "[files][refresh][ui]")
+{
+    Rig rig([](FakeFiles& files) { files.nodes["/home"].changed = 100; });
+    rig.Start();
+    const int listed = rig.listings;
+    rig.files.nodes["/home"].changed = 101;
+    rig.files.fail_at = rig.files.calls + 1;
+    rig.services.now_ms += WatchIntervalMs;
+    rig.driver.Advance(WatchIntervalMs);
+    rig.driver.Run(40, 4);
+    CHECK(rig.listings == listed);
 }

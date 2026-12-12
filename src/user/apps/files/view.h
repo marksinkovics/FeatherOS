@@ -2,6 +2,7 @@
 #define FEATHEROS_USER_APPS_FILES_VIEW_H
 
 #include "user/apps/files/copy.h"
+#include "user/apps/files/folder_watch.h"
 #include "user/apps/files/model.h"
 #include "user/apps/files/operations.h"
 #include "user/apps/files/places.h"
@@ -73,13 +74,19 @@ public:
     // Starts `trash empty`; false when it could not be started.
     virtual bool StartEmptyTrash() = 0;
     virtual EmptyState PollEmptyTrash() = 0;
+    // The effective user, to tell whether the owner is looking at Info.
+    virtual uint32_t UserId() = 0;
+    // The account name of a user or group number, or the number in decimal when there is none.
+    virtual std::string OwnerName(uint32_t user) = 0;
+    virtual std::string GroupName(uint32_t group) = 0;
 };
 
 // One window of Files (design M44 1.5): the head with Back, Forward, Up, the path and Empty Trash,
 // the places on the left and M41's icon grid of the folder on the right. A listing never blocks
 // the window: a timer reads NamesPerStep names at a time and the grid shows what has arrived.
 // Every change goes through Operations, which names what the grid showed (D18); afterwards, on
-// Super+R and when the window gets the keyboard the folder is listed again (D22). The places are
+// Super+R, when the window gets the keyboard and every two seconds when the folder's change time
+// moved, the folder is listed again (D22). The places are
 // read again at each listing and once a second (PlacesPollMs), so a plugged or ejected volume
 // shows without either; that poll reads only /proc/mounts and never lists a folder.
 class View
@@ -120,6 +127,10 @@ public:
     void NewFolder();
     void RenameSelected();
     void TrashSelected();
+    // Asks, then deletes for good (D19); also what Move to Trash falls back to for an item that
+    // cannot go to the Trash.
+    void DeleteSelected();
+    void ShowInfo();
     void PutBackSelected();
     void AskEmptyTrash();
     bool Emptying() const;
@@ -198,6 +209,8 @@ private:
     bool Key(const UI::KeyEvent& event);
     void StartEmpty();
     void PollEmpty();
+    void AskDelete(const Subject& subject, bool trash_failed);
+    void CheckFolder();
     void Navigate(const std::string& typed);
     void MoveFocus();
     bool Typing() const;
@@ -237,6 +250,8 @@ private:
     uint32_t m_timer = 0;
     uint32_t m_empty_timer = 0;
     uint32_t m_places_timer = 0;
+    uint32_t m_watch_timer = 0;
+    FolderWatch m_watch;
     bool m_started = false;
     // SetFocus refuses a widget the first layout has not placed yet.
     bool m_focused = false;

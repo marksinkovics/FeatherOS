@@ -25,6 +25,9 @@ struct FakeNode
     std::string data;
     std::string target;
     uint32_t mode = 0;
+    uint32_t owner = 0;
+    uint32_t group = 0;
+    int64_t changed = 0;
 };
 
 struct FakeVolume
@@ -178,11 +181,7 @@ public:
         {
             return Error::NotFound;
         }
-        info->kind = it->second.kind;
-        info->node = it->second.node;
-        info->volume = it->second.volume;
-        info->size = it->second.data.size();
-        info->mode = it->second.mode;
+        *info = InfoFrom(it->second);
         if (after_lstat)
         {
             after_lstat(path);
@@ -776,6 +775,9 @@ private:
         info.volume = node.volume;
         info.size = node.data.size();
         info.mode = node.mode;
+        info.owner = node.owner;
+        info.group = node.group;
+        info.changed = node.changed;
         return info;
     }
     int64_t NewHandle(const std::string& path, const FakeNode& node, bool write)

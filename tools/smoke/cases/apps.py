@@ -44,6 +44,8 @@ SETTLE_SECONDS = 8
 SETTINGS_FILE = f"cat {HOME}/.config/desktop.conf"
 KEPT = "keep"
 TRASHED = "gone"
+# Deleted with Shift+Delete and its question: in neither folder nor trash.
+DELETED = "doomed"
 
 # Calculator keys by pointer: the window's content is 250 x 340 under a
 # border and a title bar; the display is about 40 px under the 12 px margin and
@@ -589,6 +591,15 @@ class Apps(GamesPart, ShellUi):
         self.NewFolder(TRASHED)
         self.Tap("delete")
         time.sleep(2)
+        self.NewFolder(DELETED)
+        self.Chord(("shift", True))
+        self.Tap("delete")
+        self.Chord(("shift", False))
+        time.sleep(2)
+        self.Tap("tab")
+        time.sleep(1)
+        self.Tap("spc")
+        time.sleep(2)
         self.SuperKey("r")
         time.sleep(2)
         mark = len(self.out)
@@ -664,6 +675,9 @@ class Apps(GamesPart, ShellUi):
                 return f"{HOME} lacks {name}: {home!r}"
         if f"/{TRASHED}/" in home:
             return f"{HOME} still holds {TRASHED}: {home!r}"
+        for where, listing in ((HOME, home), ("the trash", trash)):
+            if f"/{DELETED}/" in listing:
+                return f"{where} still holds {DELETED}: {listing!r}"
         if f"/{TRASHED}/" not in trash:
             return f"the trash's files lack {TRASHED}: {trash!r}"
         if f"path={HOME}/{TRASHED}" not in info:
@@ -671,7 +685,7 @@ class Apps(GamesPart, ShellUi):
         lines = log.split("\n")
         if f"places {STICK_POINT} fat16 rw" not in lines:
             return f"{FILES_LOG} never listed the stick's row: {lines!r}"
-        for name in ("hello.txt", KEPT, TRASHED):
+        for name in ("hello.txt", KEPT, TRASHED, DELETED):
             if f"name {name}" not in lines:
                 return f"{FILES_LOG} never listed {name}: {lines!r}"
         return None

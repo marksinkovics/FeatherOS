@@ -507,9 +507,10 @@ CASES = [
     # Task Manager under desktop (APPS_PART=tasks, D2b): the window opens, the
     # Performance tab is selected by keys, and Super+W closes the window.
     *Both(320, "apps_tasks", APPS_TEST=ON, APPS_PART="tasks"),
-    # Files under desktop (APPS_PART=files, M44 B2): New Folder, Rename and
-    # Move to the Trash by keys; /home, the trash's files and info and the
-    # listings logged by --log read by debugfs after e2fsck.
+    # Files under desktop (APPS_PART=files, M44 B2): New Folder, Rename,
+    # Move to the Trash and Delete Now (Shift+Delete and its question) by
+    # keys; /home, the trash's files and info and the listings logged by
+    # --log read by debugfs after e2fsck.
     *Both(242, "apps_files", APPS_TEST=ON, APPS_PART="files"),
     # Viewer under desktop (APPS_PART=viewer, V2): a PNG on the disk is opened
     # from Files by a double click that uitest makes; the window's title and

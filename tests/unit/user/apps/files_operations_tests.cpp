@@ -5,6 +5,8 @@
 #include "user/apps/files/places.h"
 
 #include <functional>
+#include <string>
+#include <vector>
 
 using namespace FeatherOS::FilesApp;
 using namespace FeatherOS::FilesApp::Testing;
@@ -464,4 +466,308 @@ TEST_CASE("put back leaves the item in the trash or at its origin", "[files][ope
             CHECK(files.Has("/home/a") != files.Has("/home/.trash/files/a"));
         },
         "/home/a");
+}
+
+TEST_CASE("delete now removes a file and nothing else", "[files][operations][delete]")
+{
+    FakeFiles files;
+    files.AddFile("/home/docs/a.txt", "a");
+    files.AddFile("/home/docs/b.txt", "b");
+    Operations operations(files, "/home");
+    CHECK(operations.DeleteNow(Shown(files, "/home/docs", "a.txt")).Ok());
+    CHECK_FALSE(files.Has("/home/docs/a.txt"));
+    CHECK(files.Data("/home/docs/b.txt") == "b");
+    CHECK(files.unlinked == std::vector<std::string>{"/home/docs/a.txt"});
+}
+
+TEST_CASE("delete now takes a folder with everything in it and follows no link",
+          "[files][operations][delete]")
+{
+    FakeFiles files;
+    files.AddFile("/home/keep/inner", "keep");
+    files.AddFile("/home/tree/one", "1");
+    files.AddFile("/home/tree/sub/deep/two", "2");
+    files.AddFile("/home/tree/sub/three", "3");
+    files.AddDir("/home/tree/empty");
+    files.AddLink("/home/tree/to_dir", "/home/keep");
+    files.AddLink("/home/tree/sub/to_file", "/home/keep/inner");
+    files.AddLink("/home/tree/dangling", "/home/nothing");
+    Operations operations(files, "/home");
+    const OpResult result = operations.DeleteNow(Shown(files, "/home", "tree"));
+    CHECK(result.Ok());
+    CHECK_FALSE(files.Has("/home/tree"));
+    CHECK_FALSE(files.Has("/home/tree/sub/deep/two"));
+    CHECK(files.Data("/home/keep/inner") == "keep");
+    for (const std::string& path : files.unlinked)
+    {
+        CHECK(path.compare(0, 11, "/home/tree/") == 0);
+    }
+    CHECK(files.unlinked.size() == 6);
+}
+
+TEST_CASE("delete now on a link to a folder removes the link only", "[files][operations][delete]")
+{
+    FakeFiles files;
+    files.AddFile("/home/real/inner", "inner");
+    files.AddLink("/home/ln", "/home/real");
+    Operations operations(files, "/home");
+    CHECK(operations.DeleteNow(Shown(files, "/home", "ln")).Ok());
+    CHECK_FALSE(files.Has("/home/ln"));
+    CHECK(files.Data("/home/real/inner") == "inner");
+    CHECK(files.unlinked == std::vector<std::string>{"/home/ln"});
+}
+
+TEST_CASE("delete now works on a file of another volume than the trash",
+          "[files][operations][delete]")
+{
+    FakeFiles files;
+    files.AddDir("/mnt/usb");
+    files.SetVolume("/mnt/usb", 2);
+    files.AddFile("/mnt/usb/f", "payload");
+    files.SetVolume("/mnt/usb/f", 2);
+    files.AddFile("/mnt/usb/d/x", "x");
+    files.SetVolume("/mnt/usb/d", 2);
+    files.SetVolume("/mnt/usb/d/x", 2);
+    Operations operations(files, "/home");
+    CHECK(operations.MoveToTrash(Shown(files, "/mnt/usb", "f"), Date).failure ==
+          Failure::OtherVolume);
+    CHECK(operations.DeleteNow(Shown(files, "/mnt/usb", "f")).Ok());
+    CHECK(operations.DeleteNow(Shown(files, "/mnt/usb", "d")).Ok());
+    CHECK_FALSE(files.Has("/mnt/usb/f"));
+    CHECK_FALSE(files.Has("/mnt/usb/d"));
+}
+
+TEST_CASE("delete now refuses the places a trash move refuses", "[files][operations][delete]")
+{
+    FakeFiles files;
+    files.AddFile("/system/x", "x");
+    files.AddDir("/proc");
+    files.AddFile("/mnt/usb/y", "y");
+    files.mounts.insert("/mnt/usb");
+    files.AddFile("/home/.trash/files/t", "t");
+    files.AddFile("/home/f", "f");
+    Operations operations(files, "/home");
+    CHECK(operations.DeleteNow(Shown(files, "/", "system")).failure == Failure::Protected);
+    CHECK(operations.DeleteNow(Shown(files, "/system", "x")).failure == Failure::Protected);
+    CHECK(operations.DeleteNow(Shown(files, "/", "proc")).failure == Failure::Protected);
+    CHECK(operations.DeleteNow(Shown(files, "/mnt", "usb")).failure == Failure::Protected);
+    CHECK(operations.DeleteNow(Shown(files, "/home", ".trash")).failure == Failure::Protected);
+    CHECK(operations.DeleteNow(Shown(files, "/home/.trash/files", "t")).failure ==
+          Failure::Protected);
+    CHECK(operations.DeleteNow(Shown(files, "/", "home")).failure == Failure::Protected);
+    CHECK(operations.DeleteNow(Shown(files, "/home", "f")).Ok());
+    CHECK(files.unlinked == std::vector<std::string>{"/home/f"});
+    CHECK(files.Has("/system/x"));
+    CHECK(files.Has("/mnt/usb/y"));
+    CHECK(files.Has("/home/.trash/files/t"));
+}
+
+TEST_CASE("delete now does not enter a folder that is another volume's mount",
+          "[files][operations][delete]")
+{
+    FakeFiles files;
+    files.AddFile("/home/media/first", "1");
+    files.AddFile("/home/media/stick/precious", "p");
+    files.SetVolume("/home/media/stick", 2);
+    files.SetVolume("/home/media/stick/precious", 2);
+    Operations operations(files, "/home");
+    const OpResult result = operations.DeleteNow(Shown(files, "/home", "media"));
+    CHECK(result.failure == Failure::Protected);
+    CHECK(files.Data("/home/media/stick/precious") == "p");
+    for (const std::string& path : files.unlinked)
+    {
+        CHECK(path.compare(0, 18, "/home/media/stick/") != 0);
+    }
+}
+
+TEST_CASE("delete now refuses a listing that no longer matches", "[files][operations][delete]")
+{
+    FakeFiles files;
+    files.AddFile("/home/a", "a");
+    files.AddFile("/home/d/x", "x");
+    Operations operations(files, "/home");
+    const Subject file = Shown(files, "/home", "a");
+    const Subject folder = Shown(files, "/home", "d");
+    files.Swap("/home/a");
+    CHECK(operations.DeleteNow(file).failure == Failure::Changed);
+    files.nodes.erase("/home/d/x");
+    files.nodes.erase("/home/d");
+    files.AddFile("/home/d", "now a file");
+    CHECK(operations.DeleteNow(folder).failure == Failure::Changed);
+    CHECK(operations.DeleteNow(Shown(files, "/home", "gone")).failure == Failure::Changed);
+    Subject bad = file;
+    bad.name = "../a";
+    CHECK(operations.DeleteNow(bad).failure == Failure::BadName);
+    CHECK(files.unlinked.empty());
+    CHECK(files.Has("/home/a"));
+}
+
+TEST_CASE("delete now stops at the depth limit and names its other failures",
+          "[files][operations][delete]")
+{
+    {
+        FakeFiles files;
+        std::string path = "/home/deep";
+        for (int level = 0; level < 70; ++level)
+        {
+            path += "/d";
+        }
+        files.AddFile(path + "/leaf", "x");
+        Operations operations(files, "/home");
+        CHECK(operations.DeleteNow(Shown(files, "/home", "deep")).failure == Failure::TooDeep);
+        CHECK(files.Has(path + "/leaf"));
+    }
+    {
+        FakeFiles files;
+        files.AddFile("/home/a", "a");
+        Operations operations(files, "/home");
+        const Subject subject = Shown(files, "/home", "a");
+        files.volumes[1].read_only = true;
+        CHECK(operations.DeleteNow(subject).failure == Failure::ReadOnly);
+        CHECK(files.Has("/home/a"));
+    }
+    // The last call of a successful delete is the unlink; failing it names the reason.
+    const auto last_call_fails = [](Error error)
+    {
+        size_t total = 0;
+        {
+            FakeFiles files;
+            files.AddFile("/home/a", "a");
+            Operations operations(files, "/home");
+            const Subject subject = Shown(files, "/home", "a");
+            files.calls = 0;
+            REQUIRE(operations.DeleteNow(subject).Ok());
+            total = files.calls;
+        }
+        FakeFiles files;
+        files.AddFile("/home/a", "a");
+        Operations operations(files, "/home");
+        const Subject subject = Shown(files, "/home", "a");
+        files.calls = 0;
+        files.fail_at = total;
+        files.fail_error = error;
+        const Failure failure = operations.DeleteNow(subject).failure;
+        CHECK(files.Has("/home/a"));
+        return failure;
+    };
+    CHECK(last_call_fails(Error::Denied) == Failure::Denied);
+    CHECK(last_call_fails(Error::Io) == Failure::DriveGone);
+    CHECK(last_call_fails(Error::Busy) == Failure::Busy);
+    CHECK(last_call_fails(Error::Other) == Failure::Failed);
+}
+
+TEST_CASE("delete now leaves nothing outside the item whichever call fails",
+          "[files][operations][delete]")
+{
+    const auto setup = [](FakeFiles& files)
+    {
+        files.AddFile("/home/keep/inner", "keep");
+        files.AddFile("/home/tree/one", "1");
+        files.AddFile("/home/tree/sub/two", "2");
+        files.AddLink("/home/tree/ln", "/home/keep");
+        files.AddFile("/home/other", "o");
+    };
+    size_t total = 0;
+    {
+        FakeFiles files;
+        setup(files);
+        Operations operations(files, "/home");
+        files.calls = 0;
+        CHECK(operations.DeleteNow(Shown(files, "/home", "tree")).Ok());
+        total = files.calls;
+    }
+    REQUIRE(total > 5);
+    for (size_t at = 1; at <= total; ++at)
+    {
+        FakeFiles files;
+        setup(files);
+        Operations operations(files, "/home");
+        files.calls = 0;
+        files.fail_at = at;
+        const OpResult result = operations.DeleteNow(Shown(files, "/home", "tree"));
+        INFO("call " << at << " of " << total);
+        CHECK(files.Data("/home/keep/inner") == "keep");
+        CHECK(files.Data("/home/other") == "o");
+        CHECK(files.Has("/home/keep"));
+        CHECK(files.Has("/home/tree") == !result.Ok());
+        for (const std::string& path : files.unlinked)
+        {
+            CHECK(path.compare(0, 11, "/home/tree/") == 0);
+        }
+    }
+}
+
+TEST_CASE("set mode changes the nine bits and keeps the rest", "[files][operations][mode]")
+{
+    FakeFiles files;
+    files.AddFile("/home/a", "a");
+    files.AddDir("/home/d");
+    files.nodes["/home/a"].mode = 04644;
+    files.nodes["/home/d"].mode = 01755;
+    Operations operations(files, "/home");
+    CHECK(operations.SetMode(Shown(files, "/home", "a"), 0600).Ok());
+    CHECK(files.nodes["/home/a"].mode == 04600);
+    CHECK(operations.SetMode(Shown(files, "/home", "d"), 0770).Ok());
+    CHECK(files.nodes["/home/d"].mode == 01770);
+    // A caller that passes more than nine bits cannot set the set-id bits.
+    CHECK(operations.SetMode(Shown(files, "/home", "a"), 06777).Ok());
+    CHECK(files.nodes["/home/a"].mode == 04777);
+    CHECK(files.unlinked.empty());
+}
+
+TEST_CASE("set mode refuses links, other kinds, protected places and a changed listing",
+          "[files][operations][mode]")
+{
+    FakeFiles files;
+    files.AddFile("/home/real", "r");
+    files.nodes["/home/real"].mode = 0644;
+    files.AddLink("/home/ln", "/home/real");
+    files.AddOther("/home/dev");
+    files.AddFile("/system/x", "x");
+    files.AddFile("/home/.trash/files/t", "t");
+    files.AddFile("/home/a", "a");
+    files.nodes["/home/a"].mode = 0644;
+    Operations operations(files, "/home");
+    CHECK(operations.SetMode(Shown(files, "/home", "ln"), 0).failure == Failure::NoMode);
+    CHECK(operations.SetMode(Shown(files, "/home", "dev"), 0).failure == Failure::NoMode);
+    CHECK(operations.SetMode(Shown(files, "/system", "x"), 0).failure == Failure::Protected);
+    CHECK(operations.SetMode(Shown(files, "/home/.trash/files", "t"), 0).failure ==
+          Failure::Protected);
+    const Subject shown = Shown(files, "/home", "a");
+    files.Swap("/home/a");
+    CHECK(operations.SetMode(shown, 0).failure == Failure::Changed);
+    CHECK(files.nodes["/home/real"].mode == 0644);
+    CHECK(files.nodes["/home/a"].mode == 0);
+    CHECK_FALSE(std::string(Describe(Failure::NoMode)).empty());
+}
+
+TEST_CASE("set mode names a read-only disk and one that cannot hold modes",
+          "[files][operations][mode]")
+{
+    FakeFiles files;
+    files.AddFile("/home/a", "a");
+    files.nodes["/home/a"].mode = 0644;
+    Operations operations(files, "/home");
+    const Subject subject = Shown(files, "/home", "a");
+    files.volumes[1].read_only = true;
+    CHECK(operations.SetMode(subject, 0).failure == Failure::ReadOnly);
+    files.volumes[1].read_only = false;
+    files.volumes[1].kind = VolumeKind::Fat16;
+    CHECK(operations.SetMode(subject, 0).failure == Failure::NotSupported);
+    CHECK(files.nodes["/home/a"].mode == 0644);
+}
+
+TEST_CASE("set mode leaves the old mode or the new one whichever call fails",
+          "[files][operations][mode]")
+{
+    Sweep(
+        [](FakeFiles& files)
+        {
+            files.AddFile("/home/a", "a");
+            files.nodes["/home/a"].mode = 0644;
+        },
+        [](FakeFiles& files, Operations& operations)
+        { return operations.SetMode(Shown(files, "/home", "a"), 0600); },
+        [](FakeFiles& files, const OpResult& result)
+        { CHECK(files.nodes["/home/a"].mode == (result.Ok() ? 0600u : 0644u)); });
 }

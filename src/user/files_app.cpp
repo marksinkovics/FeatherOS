@@ -3,6 +3,7 @@
 #include "user/apps/files/open_with.h"
 #include "user/apps/files/operations.h"
 #include "user/apps/files/view.h"
+#include "user/account_names.h"
 #include "user/command_line.h"
 #include "user/desktop/client/connection.h"
 #include "user/desktop/client/socket_peer.h"
@@ -41,9 +42,12 @@ constexpr char Help[] =
     "Browses folders in a window of the compositor: places on the left (Home, Root, System,\n"
     "Programs, Temporary, the Trash and each mounted volume), the folder's items on the right.\n"
     "Enter or a double click opens a folder, or a text file in Notes; F2 renames, Delete moves\n"
-    "to the Trash, Super+Shift+N makes a folder, Super+R lists the folder again. In the Trash,\n"
-    "Put Back returns an item and Empty Trash runs `trash empty`. Files never deletes: only\n"
-    "`trash empty` does. FOLDER, or the note of the launch, is the folder to start in. One\n"
+    "to the Trash, Shift+Delete deletes for good after a question (so does Delete for an item\n"
+    "that cannot go to the Trash), Super+I shows Info with the nine mode switches,\n"
+    "Super+Shift+N makes a folder, Super+R lists the folder again; the folder is also listed\n"
+    "again every 2 seconds when its change time moved. In the Trash, Put Back returns an item\n"
+    "and Empty Trash runs `trash empty`. Files deletes only after its question and through\n"
+    "`trash empty`. FOLDER, or the note of the launch, is the folder to start in. One\n"
     "process is one window. --log FILE appends 'listed FOLDER COUNT' and one 'name' line for\n"
     "each item to FILE whenever a listing ends, and 'mounts TEXT' (the lines of /proc/mounts\n"
     "joined by ';') after each eject.\n";
@@ -190,6 +194,25 @@ public:
         }
         m_child = child;
         return true;
+    }
+
+    uint32_t UserId() override
+    {
+        return static_cast<uint32_t>(geteuid());
+    }
+
+    std::string OwnerName(uint32_t user) override
+    {
+        char name[64];
+        FeatherOS::User::UserLabel(static_cast<uid_t>(user), name, sizeof(name));
+        return name;
+    }
+
+    std::string GroupName(uint32_t group) override
+    {
+        char name[64];
+        FeatherOS::User::GroupLabel(static_cast<gid_t>(group), name, sizeof(name));
+        return name;
     }
 
     Files::EmptyState PollEmptyTrash() override

@@ -1,10 +1,13 @@
 #include "user/apps/files/view.h"
 
+#include "user/apps/files/delete_now.h"
 #include "user/apps/files/format.h"
 #include "user/apps/files/open_with.h"
+#include "user/apps/files/properties.h"
 #include "user/apps/files/transfer_ui.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/scroll_view.h"
+#include "user/ui/controls/toggle.h"
 #include "user/ui/dialog.h"
 #include "user/ui/event.h"
 #include "user/ui/file_dialog.h"
@@ -29,6 +32,7 @@ constexpr uint16_t KeyRightBracket = 27;
 constexpr uint16_t KeyBackspace = 14;
 constexpr uint16_t KeyR = 19;
 constexpr uint16_t KeyE = 18;
+constexpr uint16_t KeyI = 23;
 constexpr uint16_t KeyC = 46;
 constexpr uint16_t KeyV = 47;
 constexpr uint16_t KeyN = 49;
@@ -39,6 +43,8 @@ constexpr uint16_t KeyUp = 103;
 constexpr uint16_t KeyDelete = 111;
 constexpr uint32_t StepDelayMs = 1;
 constexpr uint32_t EmptyPollMs = 100;
+constexpr int32_t InfoWidth = 360;
+constexpr int32_t InfoHeight = 250;
 constexpr int32_t Margin = 8;
 constexpr size_t ReportLinesMax = 8;
 constexpr size_t PathDisplayBytes = 4 * UI::FileDialogNameBytes;
@@ -211,6 +217,10 @@ View::~View()
     {
         m_window.CancelTimer(m_places_timer);
     }
+    if (m_watch_timer != 0)
+    {
+        m_window.CancelTimer(m_watch_timer);
+    }
     if (m_eject_timer != 0)
     {
         m_window.CancelTimer(m_eject_timer);
@@ -361,6 +371,8 @@ void View::Build()
         {KeyC, Super(), &View::CopySelected},
         {KeyV, Super(), &View::Paste},
         {KeyBackspace, Super(), &View::TrashSelected},
+        {KeyBackspace, SuperShift(), &View::DeleteSelected},
+        {KeyI, Super(), &View::ShowInfo},
         {KeyPeriod, SuperShift(), &View::ShowHidden},
         {KeyUp, Super(), &View::GoUp},
         {KeyLeftBracket, Super(), &View::GoBack},
@@ -391,6 +403,8 @@ void View::BuildMenus()
     file->AddItem("Open With Viewer", [this] { OpenWith(ViewerApp); });
     file->AddItem("Rename", [this] { RenameSelected(); }).shortcut = "F2";
     file->AddItem("Move to Trash", [this] { TrashSelected(); }).shortcut = "Delete";
+    file->AddItem("Delete Now", [this] { DeleteSelected(); }).shortcut = "Shift+Delete";
+    file->AddItem("Info", [this] { ShowInfo(); }).shortcut = "Super+I";
     file->AddItem("Put Back", [this] { PutBackSelected(); });
     file->AddItem("Empty Trash", [this] { AskEmptyTrash(); });
     m_menu_state = CurrentMenuState();
@@ -499,6 +513,11 @@ void View::Start(const std::string& folder)
     {
         m_places_timer = m_window.AddRepeating(PlacesPollMs, [this] { PollPlaces(); }, m_content);
     }
+    if (m_watch_timer == 0)
+    {
+        m_watch_timer =
+            m_window.AddRepeating(WatchIntervalMs, [this] { CheckFolder(); }, m_content);
+    }
     m_started_from_note = wanted && folder != m_home;
     m_model.GoTo(wanted ? folder : m_home);
     Begin();
@@ -571,6 +590,15 @@ void View::StopTimer()
 void View::Begin()
 {
     StopTimer();
+    FileInfo folder;
+    if (m_lists.Lstat(m_model.Path(), &folder) == Desktop::Trash::Error::None)
+    {
+        m_watch.Arm(m_services.NowMs(), folder.changed);
+    }
+    else
+    {
+        m_watch.Disarm();
+    }
     RefreshPlaces();
     m_message = m_model.State() == Listing::Reading ? "Reading the folder..." : "";
     Refill();
@@ -582,6 +610,30 @@ void View::Begin()
     else
     {
         Settled();
+    }
+}
+
+void View::CheckFolder()
+{
+    if (!m_started || Reading() || m_window.DialogOpen())
+    {
+        return;
+    }
+    const bool moved =
+        m_watch.Poll(m_services.NowMs(),
+                     [this](int64_t* changed)
+                     {
+                         FileInfo folder;
+                         if (m_lists.Lstat(m_model.Path(), &folder) != Desktop::Trash::Error::None)
+                         {
+                             return false;
+                         }
+                         *changed = folder.changed;
+                         return true;
+                     });
+    if (moved)
+    {
+        Reload();
     }
 }
 
@@ -1056,8 +1108,112 @@ void View::TrashSelected()
     {
         return;
     }
-    Finished(m_operations.MoveToTrash(subject, m_services.TrashDate()),
-             "The item was not moved to the Trash");
+    const OpResult result = m_operations.MoveToTrash(subject, m_services.TrashDate());
+    if (result.failure == Failure::OtherVolume)
+    {
+        AskDelete(subject, true);
+        return;
+    }
+    Finished(result, "The item was not moved to the Trash");
+}
+
+void View::DeleteSelected()
+{
+    Subject subject;
+    if (m_window.DialogOpen() || !SelectedSubject(&subject))
+    {
+        return;
+    }
+    AskDelete(subject, false);
+}
+
+void View::AskDelete(const Subject& subject, bool trash_failed)
+{
+    const Place* here = VolumeOf(m_places, m_model.Path());
+    DeleteInputs in;
+    in.in_trash = m_model.InTrash();
+    in.job_touches = here != nullptr && JobTouches(*here);
+    in.read_only = here != nullptr && here->read_only;
+    const DeleteVerdict verdict = JudgeDeleteNow(in);
+    if (verdict != DeleteVerdict::Allowed)
+    {
+        Alert("The item was not deleted", DescribeVerdict(verdict));
+        return;
+    }
+    const DeleteQuestion question =
+        QuestionFor(UI::DisplayFileName(subject.name), subject.shown.kind, trash_failed);
+    // Cancel comes first: it holds the focus when the dialog opens, so Enter never deletes.
+    std::vector<UI::DialogButton> buttons;
+    buttons.push_back({"Cancel", UI::ButtonKind::Default, {}});
+    buttons.push_back({"Delete", UI::ButtonKind::Destructive, [this, subject]
+                       { Finished(m_operations.DeleteNow(subject), "The item was not deleted"); }});
+    m_window.ShowDialog(question.title, question.body, std::move(buttons), {});
+}
+
+void View::ShowInfo()
+{
+    Subject subject;
+    if (m_window.DialogOpen() || !SelectedSubject(&subject))
+    {
+        return;
+    }
+    const FileInfo& info = subject.shown;
+    const Place* here = VolumeOf(m_places, m_model.Path());
+    const bool editable = MayChangeMode(m_services.UserId(), info,
+                                        here != nullptr && here->read_only, m_model.InTrash());
+    struct Held
+    {
+        bool on[SwitchCount] = {};
+    };
+    auto held = std::make_shared<Held>();
+    auto box = std::make_unique<UI::Box>(UI::Box::Direction::Column);
+    box->SetLabel("Info");
+    box->SetSpacing(4);
+    for (const InfoRow& row :
+         InfoRows(info, UI::DisplayFileName(subject.name), m_services.OwnerName(info.owner),
+                  m_services.GroupName(info.group)))
+    {
+        auto line = std::make_unique<UI::Label>(row.label + ": " + row.value);
+        line->SetWrapping(true);
+        box->Add(std::move(line));
+    }
+    for (size_t first = 0; first < SwitchCount; first += 3)
+    {
+        auto row = std::make_unique<UI::Box>(UI::Box::Direction::Row);
+        row->SetSpacing(Margin);
+        for (size_t index = first; index < first + 3; ++index)
+        {
+            held->on[index] = SwitchOn(info.mode, index);
+            auto check = std::make_unique<UI::CheckBox>(SwitchLabel(index));
+            check->SetChecked(held->on[index]);
+            check->SetEnabled(editable);
+            check->SetOnToggled([held, index](bool on) { held->on[index] = on; });
+            row->Add(std::move(check));
+        }
+        box->Add(std::move(row));
+    }
+    UI::DialogContent content;
+    content.widget = std::move(box);
+    content.size = {InfoWidth, InfoHeight};
+    std::vector<UI::DialogButton> buttons;
+    if (editable)
+    {
+        buttons.push_back({"Cancel", UI::ButtonKind::Default, {}});
+        buttons.push_back({"Apply", UI::ButtonKind::Primary, [this, subject, held]
+                           {
+                               const uint32_t mode = ModeWithSwitches(subject.shown.mode, held->on);
+                               if (mode != (subject.shown.mode & 07777))
+                               {
+                                   Finished(m_operations.SetMode(subject, mode & PermissionBits),
+                                            "The mode was not changed");
+                               }
+                           }});
+    }
+    else
+    {
+        buttons.push_back({"Close", UI::ButtonKind::Default, {}});
+    }
+    m_window.ShowContentDialog("Info", std::move(content), std::move(buttons), {});
 }
 
 void View::PutBackSelected()
@@ -1247,7 +1403,14 @@ bool View::Key(const UI::KeyEvent& event)
     case KeyDelete:
         if (!Typing() && !m_model.InTrash())
         {
-            TrashSelected();
+            if ((event.modifiers & UI::Mask(UI::Modifier::Shift)) != 0)
+            {
+                DeleteSelected();
+            }
+            else
+            {
+                TrashSelected();
+            }
             return true;
         }
         return false;
@@ -1648,7 +1811,9 @@ void View::ContextMenu(UI::Point point)
         {
             menu.AddItem("Rename", [this] { RenameSelected(); });
             menu.AddItem("Move to Trash", [this] { TrashSelected(); });
+            menu.AddItem("Delete Now", [this] { DeleteSelected(); });
         }
+        menu.AddItem("Info", [this] { ShowInfo(); });
     }
     else if (m_model.InTrash())
     {

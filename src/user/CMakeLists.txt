@@ -73,12 +73,15 @@ set(USER_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/linker_${ARCH}.ld)
 add_library(featheros_user_support STATIC
     account_names.cpp
     apps/files/copy.cpp
+    apps/files/delete_now.cpp
+    apps/files/folder_watch.cpp
     apps/files/format.cpp
     apps/files/host_files.cpp
     apps/files/model.cpp
     apps/files/open_with.cpp
     apps/files/operations.cpp
     apps/files/places.cpp
+    apps/files/properties.cpp
     apps/files/transfer_ui.cpp
     apps/files/view.cpp
     apps/calc/app.cpp
