@@ -169,6 +169,24 @@ ShellApp::ShellApp(UI::Application& application, Connection& connection,
                   m_dock.Pin(id, *this);
                   RefreshEditBar();
               }}),
+      m_feather({[this](const Wire::SetLayer& placement, UI::Size size)
+                 { return m_application.OpenLayer(placement, size); }, [this](UI::Window* window)
+                 { m_application.Close(window); }, [this](size_t index) { RunFeatherSide(index); },
+                 [this](const FeatherEntry& entry)
+                 {
+                     Say("feather chose %s %s", entry.pane ? "pane" : "app",
+                         Plain(entry.id.c_str()).c_str());
+                     if (entry.pane)
+                     {
+                         LaunchWithNote("settings", entry.id);
+                     }
+                     else
+                     {
+                         Launch(entry.id);
+                     }
+                 },
+                 [this] { Say("feather popover closed"); },
+                 [this](const std::string& line) { Say("%s", Plain(line.c_str()).c_str()); }}),
       m_menus(m_bar, {[this](const BarRow& row) { ChooseBarRow(row); },
                       [this](bool on)
                       {
@@ -251,6 +269,7 @@ bool ShellApp::Start()
     m_popover.SetScale(Scale());
     m_calendar.SetScale(Scale());
     m_edit.SetScale(Scale());
+    m_feather.SetScale(Scale());
     m_quill.SetScale(Scale());
     // One change, before the first layer maps (M42 1.12).
     LoadSettings();
@@ -565,6 +584,7 @@ void ShellApp::UnwatchDisk()
 
 void ShellApp::ToggleNotices()
 {
+    m_feather.Close();
     if (m_popover.IsOpen())
     {
         m_popover.Close();
@@ -587,8 +607,140 @@ int64_t ShellApp::ClockSeconds() const
     return m_fixed_clock >= 0 ? m_fixed_clock : SystemMilliseconds() / 1000;
 }
 
+void ShellApp::ToggleFeather()
+{
+    if (m_feather.IsOpen())
+    {
+        m_feather.Close();
+        return;
+    }
+    if (m_dialogs.Open())
+    {
+        return;
+    }
+    m_menus.Release();
+    m_popover.Close();
+    m_calendar.Close();
+    m_quill.Close();
+    int32_t left = 0;
+    for (const BarItem& item : m_bar.Items())
+    {
+        if (item.kind == BarItemKind::Feather)
+        {
+            left = item.rect.x;
+        }
+    }
+
+    // The prototype's order; each row is the registry's command, so that the dialogs and the
+    // reasons are the old menu's.
+    const auto find = [this](std::string_view command)
+    {
+        for (const BarRow& row : m_bar.FeatherMenu().rows)
+        {
+            if (row.command == command)
+            {
+                return row;
+            }
+        }
+        BarRow none;
+        none.command = command;
+        return none;
+    };
+    struct Wanted
+    {
+        std::string_view command;
+        UI::GlyphId glyph;
+    };
+    const Wanted order[] = {{"system.about", UI::GlyphId::Info},
+                            {"feather.quill", UI::GlyphId::Search},
+                            {BarCommandOpenSettings, UI::GlyphId::Sliders},
+                            {"feather.tasks", UI::GlyphId::Pulse},
+                            {BarCommandForceQuitList, UI::GlyphId::Warning},
+                            {},
+                            {"session.lock", UI::GlyphId::Lock},
+                            {"session.logout", UI::GlyphId::Logout},
+                            {},
+                            {"session.sleep", UI::GlyphId::Moon},
+                            {"session.restart", UI::GlyphId::Restart},
+                            {"session.shutdown", UI::GlyphId::Power}};
+    m_feather_rows.clear();
+    std::vector<FeatherSide> side;
+    for (const Wanted& wanted : order)
+    {
+        FeatherSide entry;
+        BarRow row;
+        if (wanted.command.empty())
+        {
+            entry.separator = true;
+        }
+        else if (wanted.command == "feather.quill")
+        {
+            row.command = wanted.command;
+            entry.label = "Quill Command Center";
+        }
+        else if (wanted.command == "feather.tasks")
+        {
+            row.command = wanted.command;
+            entry.label = "Task Manager";
+            entry.enabled = m_registry.Find("tasks") != nullptr;
+            entry.reason = std::string(FeatherNeedsSettings);
+        }
+        else
+        {
+            row = find(wanted.command);
+            entry.label = MenuText(row.label);
+            entry.enabled = row.enabled;
+            entry.reason = std::string(row.reason);
+        }
+        entry.glyph = wanted.glyph;
+        side.push_back(std::move(entry));
+        m_feather_rows.push_back(std::move(row));
+    }
+
+    FeatherSource source;
+    source.registry = &m_registry;
+    source.panes = SettingsCandidates();
+    source.favorites = ReadIdList(m_settings, "favorites", DefaultFavorites(), MaxFavorites);
+    source.recent = ReadIdList(m_settings, "recent", {}, MaxFeatherRecent);
+    source.settings_installed = m_registry.Find("settings") != nullptr;
+    m_feather.Open(std::move(source), std::move(side), "FeatherOS", left);
+    Say("feather popover %s", m_feather.IsOpen() ? "open" : "not opened");
+}
+
+void ShellApp::RunFeatherSide(size_t index)
+{
+    if (index >= m_feather_rows.size())
+    {
+        return;
+    }
+    const BarRow row = m_feather_rows[index];
+    if (row.command == "feather.quill")
+    {
+        OpenQuill();
+    }
+    else if (row.command == "feather.tasks")
+    {
+        Launch("tasks");
+    }
+    else
+    {
+        ChooseBarRow(row);
+    }
+}
+
+void ShellApp::NoteFeatherRecent(std::string_view id)
+{
+    std::vector<std::string> list = ReadIdList(m_settings, "recent", {}, MaxFeatherRecent);
+    if (PushRecent(&list, id, MaxFeatherRecent))
+    {
+        WriteIdList(&m_settings, "recent", list);
+        SettingsChanged();
+    }
+}
+
 void ShellApp::ToggleCalendar()
 {
+    m_feather.Close();
     if (m_calendar.IsOpen())
     {
         m_calendar.Close();
@@ -652,6 +804,13 @@ bool ShellApp::OpenBar()
             ToggleQuill();
             return;
         }
+        if (item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Feather)
+        {
+            m_menus.Release();
+            ToggleFeather();
+            return;
+        }
+        m_feather.Close();
         if (!bell)
         {
             m_popover.Close();
@@ -1249,6 +1408,16 @@ void ShellApp::LaunchWithRequest(std::string_view id, const Session::LaunchWith&
             : Session::AskLaunchWith(name.c_str(), !with.documents.empty(), with, &answer);
     Say("dock launch %s %s", Plain(name.c_str()).c_str(),
         error == Session::AskError::None ? Session::LaunchStatusText(answer.status) : "not asked");
+    if (error == Session::AskError::None &&
+        (answer.status == Session::LaunchStatus::Started ||
+         answer.status == Session::LaunchStatus::AlreadyRunning))
+    {
+        const Session::AppEntry* entry = m_registry.Find(name);
+        if (entry != nullptr && (entry->flags & Session::AppHidden) == 0)
+        {
+            NoteFeatherRecent(id);
+        }
+    }
     if (error == Session::AskError::None && answer.status == Session::LaunchStatus::Started)
     {
         const Session::AppEntry* entry = m_registry.Find(name);
@@ -1487,7 +1656,7 @@ void ShellApp::OnShortcut(uint32_t id, uint32_t)
         m_menus.Focus();
         break;
     case ShortcutFeather:
-        m_menus.ToggleFeather();
+        ToggleFeather();
         break;
     case ShortcutForceQuit:
         m_menus.Release();
@@ -1596,6 +1765,7 @@ void ShellApp::OpenQuill()
     m_menus.Release();
     m_popover.Close();
     m_calendar.Close();
+    m_feather.Close();
     m_quill_window = m_mirror.state.focused_window;
     QuillSources sources = BuildQuillSources(m_mirror, m_registry, Context(),
                                              m_trash == TrashContents::Full, m_recent);
@@ -1862,7 +2032,9 @@ void ShellApp::RefreshEditBar()
 
 void ShellApp::ShowShortcuts()
 {
-    PostOwn("The shortcut list is not available yet");
+    m_menus.Release();
+    m_feather.Close();
+    m_dialogs.Shortcuts();
 }
 
 void ShellApp::ShowAbout()

@@ -261,6 +261,7 @@ add_executable(featheros_unit_tests
     user/desktop/dock_view_tests.cpp
     user/desktop/pacer_tests.cpp
     user/desktop/effects_tests.cpp
+    user/desktop/feather_lists_tests.cpp
     user/desktop/feather_tests.cpp
     user/desktop/frame_menu_tests.cpp
     user/desktop/frame_stats_tests.cpp
@@ -347,6 +348,7 @@ add_executable(featheros_unit_tests
     scene/golden.cpp
     scene/golden_tests.cpp
     scene/clock_popover_tests.cpp
+    scene/feather_popover_tests.cpp
     scene/dock_position_tests.cpp
     scene/guest_tests.cpp
     scene/picture.cpp
@@ -658,7 +660,9 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/shell/disk_watch.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/dock_model.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/dock_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/feather_lists.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/feather_model.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/feather_popover.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/settings/panes.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/notices.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/calendar.cpp"

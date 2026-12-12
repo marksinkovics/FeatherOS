@@ -477,6 +477,8 @@ CASES = [
     *Both(
         360, "shell_ui_customize", SHELL_UI_TEST=ON, SHELL_UI_PART="customize"
     ),
+    # The Feather popover (SHELL_UI_PART=feather, M42 A4, T50).
+    *Both(346, "shell_ui_feather", SHELL_UI_TEST=ON, SHELL_UI_PART="feather"),
     # The almost-full and quit-unexpectedly notices (M45 N2, T42).
     *Both(254, "polish_states", POLISH_TEST=ON, POLISH_PART="states"),
     # The desktop at 200% against guirender (M45 Q4, T46).

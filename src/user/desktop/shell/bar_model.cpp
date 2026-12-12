@@ -210,7 +210,8 @@ void BarModel::Update(const ShellMirror& mirror, const Session::Registry& regist
         // Desktop icons and customize mode are not built (M42 scope).
         m_menus.push_back(Menu("View", {Off("Show Desktop Icons"), Off("Customize Panels…")}));
         m_menus.push_back(Menu("Window", {Row("Minimize All", "desktop.show")}));
-        m_menus.push_back(Menu("Help", {Row("About FeatherOS", "system.about")}));
+        m_menus.push_back(Menu("Help", {Row("About FeatherOS", "system.about"),
+                                        Row("Keyboard Shortcuts", "help.shortcuts")}));
         BuildItems();
         return;
     }
@@ -249,8 +250,8 @@ void BarModel::Update(const ShellMirror& mirror, const Session::Registry& regist
         m_menus = std::move(own);
     }
     m_menus.push_back(Menu("Window", WindowRows(window, m_workspace_count)));
-    // The shortcuts sheet is not built (M42 scope).
-    m_menus.push_back(Menu("Help", {Off(name + " Help"), Off("Keyboard Shortcuts")}));
+    m_menus.push_back(
+        Menu("Help", {Off(name + " Help"), Row("Keyboard Shortcuts", "help.shortcuts")}));
     BuildItems();
 }
 

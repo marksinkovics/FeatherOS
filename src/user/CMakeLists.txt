@@ -220,7 +220,9 @@ add_library(featheros_user_support STATIC
     desktop/shell/disk_watch.cpp
     desktop/shell/dock_model.cpp
     desktop/shell/dock_view.cpp
+    desktop/shell/feather_lists.cpp
     desktop/shell/feather_model.cpp
+    desktop/shell/feather_popover.cpp
     desktop/shell/notices.cpp
     desktop/shell/popover.cpp
     desktop/shell/quill_state.cpp

@@ -415,6 +415,8 @@ TEST_CASE("bar menus of an app without its own list are the shell's", "[bar]")
     CHECK(RowNamed(MenuNamed(bar, "Window"), "Bottom right").argument == 7);
     CHECK(Labels(MenuNamed(bar, "Help")) ==
           std::vector<std::string>{"Win Help", "Keyboard Shortcuts"});
+    CHECK(RowNamed(MenuNamed(bar, "Help"), "Keyboard Shortcuts").enabled);
+    CHECK(RowNamed(MenuNamed(bar, "Help"), "Keyboard Shortcuts").command == "help.shortcuts");
 
     // Maximized, opening windows, not answering.
     scene.Window(5, 2, 2, 1);

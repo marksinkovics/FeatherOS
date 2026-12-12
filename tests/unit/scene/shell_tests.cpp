@@ -95,20 +95,20 @@ TEST_CASE("harness: the Feather menu asks before it ends the session", "[harness
 {
     ShellScene desk(Width, Height);
     Click(desk, "shell/MenuItem:Feather menu");
-    Click(desk, "shell/Menu/MenuItem:Restart…");
+    Click(desk, "shell/Dialog:Feather menu/MenuItem:Restart…");
     CHECK(desk.desktop.EndRequests().empty());
     Click(desk, "shell/Button:Cancel");
     CHECK(desk.desktop.EndRequests().empty());
     ExpectNoElement(desk.scene, "shell/Button:Cancel");
 
     Click(desk, "shell/MenuItem:Feather menu");
-    Click(desk, "shell/Menu/MenuItem:Log Out…");
+    Click(desk, "shell/Dialog:Feather menu/MenuItem:Log Out…");
     Click(desk, "shell/Button:Log Out");
     REQUIRE(desk.desktop.EndRequests().size() == 1);
     CHECK(desk.desktop.EndRequests()[0] == Session::EndLogOut);
 
     Click(desk, "shell/MenuItem:Feather menu");
-    Click(desk, "shell/Menu/MenuItem:System Settings…");
+    Click(desk, "shell/Dialog:Feather menu/MenuItem:System Settings…");
     REQUIRE(desk.desktop.Launches().size() == 1);
     CHECK(desk.desktop.Launches()[0].app == "settings");
 }

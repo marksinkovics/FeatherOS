@@ -53,7 +53,7 @@ REGISTRY = (
 )
 STATUS = "--clock 2026-11-30T09:41 --cpu 18 --net 10.0.2.15"
 SETTINGS = "/tmp/desktop.conf"
-PARTS = ("bar", "dock", "robust", "screen", "customize")
+PARTS = ("bar", "dock", "robust", "screen", "customize", "feather")
 STARTED_COMPOSITOR = re.compile(
     rb"^desktop: started compositor (\d+)\r?$", re.MULTILINE
 )
@@ -148,8 +148,8 @@ class ShellUi(Wm):
             raise RuntimeError(
                 f"SHELL_UI_PART={self.part} is not bar, dock or robust"
             )
-        self.dock = self.part in ("dock", "screen", "customize")
-        self.robust = self.part == "dock" or self.part == "robust"
+        self.dock = self.part in ("dock", "screen", "customize", "feather")
+        self.robust = self.part in ("dock", "robust")
         self.runs = (("dusk", "left", (WINDOW + (False,),), "shell_ui"),)
 
     @property
@@ -171,6 +171,12 @@ class ShellUi(Wm):
                 "; Customize Panels removed the clock by its cross, moved "
                 "Quill by a drag and unpinned a dock item by its cross, "
                 "Escape left the mode, and a new shell read the lists back"
+            )
+        if self.part == "feather":
+            return text + (
+                "; the Feather item opened its popover and Escape closed it, "
+                "Super+Shift+Space opened it again, and a search for an app "
+                "started it with Enter"
             )
         if self.dock:
             return (
@@ -223,6 +229,8 @@ class ShellUi(Wm):
         # desktop splits a command into at most 16 words: --test-keys implies
         # --die-on-press to stay within them.
         hook = "--test-keys" if self.robust else "--die-on-press"
+        if self.part == "feather":
+            hook = ""
         shell = f"deskshell --log {STATUS}" + (
             f" --dock --apps /tmp/apps --pin {','.join(PINNED)}"
             f" --settings {SETTINGS} {hook}"
@@ -441,6 +449,9 @@ class ShellUi(Wm):
                 lambda pixels: Difference(pixels, expected, self.width),
             )
             if self.failure is not None or self.part == "screen":
+                return
+            if self.part == "feather":
+                yield from self.Feather()
                 return
         if self.part == "customize":
             yield from self.Customize()
@@ -728,6 +739,59 @@ class ShellUi(Wm):
         )
         if window and self.Frame(scene, WINDOW[0]) is None:
             self.failure = "the shell's end cost the window"
+
+    def Feather(self):
+        """T50 (M42 A4): the Feather menu's popover by a press and by keys,
+        and a search that starts an app."""
+        found = re.compile(
+            rb"^shell: bar item feather at (\d+),(\d+) (\d+)x(\d+)\r?$",
+            re.MULTILINE,
+        )
+        self.stage = "the bar's Feather item"
+        # The bar logs its items once, before the steps that came first.
+        while True:
+            matches = list(found.finditer(self.out))
+            if matches:
+                match = matches[-1]
+                break
+            yield
+        x = int(match.group(1)) + int(match.group(3)) // 2
+        y = int(match.group(2)) + int(match.group(4)) // 2
+
+        mark = len(self.out)
+        self.Click((x, y))
+        yield from self.Told(
+            mark, "shell: feather popover open", "the Feather popover opened"
+        )
+        mark = len(self.out)
+        time.sleep(SETTLE_SECONDS)
+        self.Tap("esc")
+        yield from self.Told(
+            mark, "shell: feather popover closed", "Escape closed the popover"
+        )
+
+        mark = len(self.out)
+        self.Chord((SUPER_KEY, True))
+        time.sleep(SETTLE_SECONDS)
+        self.Tap("shift", "spc")
+        self.Chord((SUPER_KEY, False))
+        yield from self.Told(
+            mark,
+            "shell: feather popover open",
+            "Super+Shift+Space opened the popover",
+        )
+        mark = len(self.out)
+        for key in ("w", "i", "n"):
+            time.sleep(SETTLE_SECONDS / 2)
+            self.Tap(key)
+        time.sleep(SETTLE_SECONDS)
+        self.Tap("ret")
+        yield from self.Told(
+            mark, "shell: feather chose app win", "Enter started the match"
+        )
+        yield from self.Told(
+            mark, "shell: feather popover closed", "the popover closed"
+        )
 
     def OpenQuill(self):
         mark = len(self.out)
