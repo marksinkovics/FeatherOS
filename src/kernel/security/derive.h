@@ -18,8 +18,8 @@ struct Derived
     uint64_t error;
 };
 
-// What SpawnWith asked for, already read out of the request (the flags are booleans here). A view
-// is not part of it before S4.
+// What SpawnWith asked for, already read out of the request (the flags are booleans here). `view`
+// is a reference the caller holds; Derive adds its own.
 struct SpawnChoice
 {
     bool set_identity = false;
@@ -29,6 +29,8 @@ struct SpawnChoice
     uint32_t groups[User::MaximumGroups] = {};
     bool set_rights = false;
     uint64_t rights = 0;
+    bool set_view = false;
+    const View* view = nullptr;
 };
 
 // A plain Spawn: the parent's object shared, or for a real uid other than 0 a copy without
@@ -45,7 +47,9 @@ Derived DeriveForChild(const Credentials& parent, const SpawnChoice* choice);
 // rights asked for, which is how a login or a sudo hands a session its rights; otherwise permitted
 // and base are the parent's cut to the rights asked for. A child that gets a real uid other than 0
 // and no rights of its own to ask for gets none of Service and Identity either (D14: it is the same
-// as a plain Spawn by that user), whoever the parent is.
+// as a plain Spawn by that user), whoever the parent is. A chosen view must be within the parent's
+// (ViewWithin), else NotPermitted: it replaces an inherited one but a child cannot drop or widen
+// it. Without a chosen view the child shares the parent's.
 Derived Derive(const Credentials& parent, const SpawnChoice& choice);
 
 // A program file as ProgramFile::Open found it under one volume hold: mode (type bits included),

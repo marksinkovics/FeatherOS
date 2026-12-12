@@ -473,6 +473,9 @@ CASES = [
     # refused to an app, and a killed shell started again.
     *Both(222, "shell_ui_bar", SHELL_UI_TEST=ON, SHELL_UI_PART="bar"),
     *Both(224, "shell_ui_dock", SHELL_UI_TEST=ON, SHELL_UI_PART="dock"),
+    # The desk's icons and its root menu (SHELL_UI_PART=icons, M42b A7b, T19
+    # and T29): three icons, a right press on the bare desk, a double click.
+    *Both(350, "shell_ui_icons", SHELL_UI_TEST=ON, SHELL_UI_PART="icons"),
     # Customize mode (SHELL_UI_PART=customize, M42b A8b, T20 and T30): the
     # bar's cross and drag, the dock's cross, Escape, and the settings read
     # back.

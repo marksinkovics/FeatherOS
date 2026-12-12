@@ -8,5 +8,6 @@ category=Games
 keywords=game dungeon roguelike explore
 flags=single full-screen
 role=
-rights=all
+rights=signal,ipc
 view=
+confined=yes

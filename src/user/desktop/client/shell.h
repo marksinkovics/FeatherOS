@@ -58,9 +58,12 @@ public:
     virtual void OnAppSetting(uint32_t app, const Wire::SettingSet& body);
     // A key the shell registered, once per press (M42 1.4).
     virtual void OnShortcut(uint32_t id, uint32_t time_ms);
+    // A press that hit nothing (M42 1.13): the point in output pixels, the button as Linux numbers
+    // it, and the modifiers held.
+    virtual void OnBackgroundPress(const Wire::BackgroundPress& body);
 };
 
-// Hands one of the thirteen shell events to the listener. False when the message is none of them.
+// Hands one of the fourteen shell events to the listener. False when the message is none of them.
 bool DeliverShellEvent(const Wire::Message& message, ShellListener* listener);
 
 // A copy of the lists as the compositor last sent them: what a shell keeps, and what a test

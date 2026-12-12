@@ -1,5 +1,6 @@
 #include "tmpfs.h"
 
+#include "kernel/accounts.h"
 #include "kernel/memory/heap.h"
 
 namespace FeatherOS::Tmpfs
@@ -22,6 +23,8 @@ struct Node
     // Its data is the target.
     bool link;
     Attributes attributes;
+    // Who the entry and its bytes were charged to; they go back to exactly this payer.
+    Accounts::Payer payer;
     uint8_t* data;
     uint64_t size;
     uint64_t capacity;
@@ -153,7 +156,7 @@ bool LookupParent(Root root, const char* path, uint32_t* parent, const char** na
 }
 
 bool AddNode(Root root, const char* path, bool directory, uint32_t* node,
-             const Attributes& attributes)
+             const Attributes& attributes, const Accounts::Payer& payer)
 {
     uint32_t parent;
     const char* name;
@@ -168,7 +171,12 @@ bool AddNode(Root root, const char* path, bool directory, uint32_t* node,
         {
             continue;
         }
+        if (!Accounts::Charge(payer, Accounts::Resource::TmpEntries, 1))
+        {
+            return false;
+        }
         nodes[index] = {};
+        nodes[index].payer = payer;
         uint32_t length = 0;
         for (; name[length] != '\0'; ++length)
         {
@@ -193,9 +201,17 @@ void FreeData(Node& node)
         Memory::Deallocate(node.data);
     }
     used_bytes -= node.capacity;
+    Accounts::Uncharge(node.payer, Accounts::Resource::TmpBytes, node.capacity);
     node.data = nullptr;
     node.capacity = 0;
     node.size = 0;
+}
+
+void FreeNode(Node& node)
+{
+    FreeData(node);
+    Accounts::Uncharge(node.payer, Accounts::Resource::TmpEntries, 1);
+    node.used = false;
 }
 
 // Grows the file's buffer to hold at least wanted bytes, doubling when the limit allows. Returns
@@ -215,9 +231,20 @@ uint64_t Reserve(Node& node, uint64_t wanted)
     {
         return node.capacity;
     }
+    // An account that cannot afford the doubling is asked for what the write needs.
+    if (!Accounts::Charge(node.payer, Accounts::Resource::TmpBytes, capacity - node.capacity))
+    {
+        capacity = wanted < available ? wanted : available;
+        if (capacity <= node.capacity ||
+            !Accounts::Charge(node.payer, Accounts::Resource::TmpBytes, capacity - node.capacity))
+        {
+            return node.capacity;
+        }
+    }
     auto* data = static_cast<uint8_t*>(Memory::Allocate(capacity));
     if (data == nullptr)
     {
+        Accounts::Uncharge(node.payer, Accounts::Resource::TmpBytes, capacity - node.capacity);
         return node.capacity;
     }
     for (uint64_t index = 0; index < node.size; ++index)
@@ -289,9 +316,11 @@ bool Open(Root root, const char* path, uint32_t* node)
     return true;
 }
 
-bool Create(Root root, const char* path, uint32_t* node, const Attributes& attributes)
+bool Create(Root root, const char* path, uint32_t* node, const Attributes& attributes,
+            const Accounts::Payer& payer)
 {
-    return path != nullptr && node != nullptr && AddNode(root, path, false, node, attributes);
+    return path != nullptr && node != nullptr &&
+           AddNode(root, path, false, node, attributes, payer);
 }
 
 Attributes AttributesOf(uint32_t node)
@@ -391,15 +420,15 @@ bool Remove(Root root, const char* path)
     {
         return false;
     }
-    FreeData(nodes[node]);
-    nodes[node].used = false;
+    FreeNode(nodes[node]);
     return true;
 }
 
-bool MakeDirectory(Root root, const char* path, const Attributes& attributes)
+bool MakeDirectory(Root root, const char* path, const Attributes& attributes,
+                   const Accounts::Payer& payer)
 {
     uint32_t node;
-    return path != nullptr && AddNode(root, path, true, &node, attributes);
+    return path != nullptr && AddNode(root, path, true, &node, attributes, payer);
 }
 
 bool RemoveDirectory(Root root, const char* path)
@@ -410,7 +439,7 @@ bool RemoveDirectory(Root root, const char* path)
     {
         return false;
     }
-    nodes[node].used = false;
+    FreeNode(nodes[node]);
     return true;
 }
 
@@ -444,8 +473,7 @@ bool Rename(Root root, const char* from, const char* to)
         {
             return false;
         }
-        FreeData(nodes[existing]);
-        nodes[existing].used = false;
+        FreeNode(nodes[existing]);
     }
     uint32_t length = 0;
     for (; name[length] != '\0'; ++length)
@@ -525,7 +553,7 @@ uint64_t ReadDirectoryFrom(Root root, const char* path, uint64_t* cursor,
 }
 
 bool SymbolicLink(Root root, const char* path, const char* target, uint32_t* node,
-                  const Attributes& attributes)
+                  const Attributes& attributes, const Accounts::Payer& payer)
 {
     if (path == nullptr || target == nullptr || node == nullptr)
     {
@@ -540,7 +568,7 @@ bool SymbolicLink(Root root, const char* path, const char* target, uint32_t* nod
         }
     }
     uint32_t created;
-    if (!AddNode(root, path, false, &created, attributes))
+    if (!AddNode(root, path, false, &created, attributes, payer))
     {
         return false;
     }
@@ -548,8 +576,7 @@ bool SymbolicLink(Root root, const char* path, const char* target, uint32_t* nod
     link.link = true;
     if (Reserve(link, length) < length)
     {
-        FreeData(link);
-        link.used = false;
+        FreeNode(link);
         return false;
     }
     for (uint64_t index = 0; index < length; ++index)
@@ -628,11 +655,12 @@ uint32_t UsedEntries()
 
 void Reset()
 {
-    for (Node& node : nodes)
+    for (uint32_t index = 0; index < MaximumNodes; ++index)
     {
-        if (node.used && !node.directory)
+        Node& node = nodes[index];
+        if (node.used && !IsRoot(index))
         {
-            FreeData(node);
+            FreeNode(node);
         }
         node = {};
     }

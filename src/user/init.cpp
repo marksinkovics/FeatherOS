@@ -322,6 +322,25 @@ bool SetUser(posix_spawnattr_t* attributes, const char* name)
                                              static_cast<int>(count), ServiceMask) == 0;
 }
 
+// The view of view= and libc's devices. False when it cannot be built: the service must not
+// start without the confinement it asked for. The arrays must live until the spawn.
+bool SetView(posix_spawnattr_t* attributes, const char* text, ViewText* parsed,
+             feather_view_entry* entries)
+{
+    if (!ParseView(text, strlen(text), parsed) || parsed->count > MaximumServiceViewEntries)
+    {
+        return false;
+    }
+    feather_view_entry given[MaximumServiceViewEntries];
+    for (uint32_t index = 0; index < parsed->count; ++index)
+    {
+        given[index] = {parsed->entries[index].path, parsed->entries[index].access};
+    }
+    const int count = feather_view_with_devices(given, static_cast<int>(parsed->count), entries,
+                                                static_cast<int>(MaximumViewEntries));
+    return count > 0 && posix_spawnattr_setview_np(attributes, entries, count) == 0;
+}
+
 uint64_t MillisecondsSinceBoot()
 {
     timespec now{};
@@ -378,9 +397,18 @@ void Start(Service* service)
     {
         posix_spawnattr_setrights_np(&attributes, service->rights);
     }
+    ViewText view_text;
+    feather_view_entry view_entries[MaximumViewEntries];
+    const bool view_failed =
+        service->view[0] != '\0' && !SetView(&attributes, service->view, &view_text, view_entries);
     pid_t process_id = 0;
     int error = 0;
-    if (has_user && !SetUser(&attributes, service->user))
+    if (view_failed)
+    {
+        printf("init: no view for %s\n", service->command);
+        error = EINVAL;
+    }
+    else if (has_user && !SetUser(&attributes, service->user))
     {
         printf("init: no user %s for %s\n", service->user, service->command);
         error = ENOENT;

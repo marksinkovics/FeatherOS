@@ -607,6 +607,18 @@ PS_DONE = re.compile(rb"^sessiontest: ps done \d+\r?$", re.MULTILINE)
 PROCESS = re.compile(
     rb"^sessiontest: process \d+ (\S+) uid (-?\d+)\r?$", re.MULTILINE
 )
+PROCESS_ID = re.compile(
+    rb"^sessiontest: process (\d+) wintest uid 1000\r?$", re.MULTILINE
+)
+NOTES_ID = re.compile(
+    rb"^sessiontest: process (\d+) notes uid 1000\r?$", re.MULTILINE
+)
+NOTES_VIEW = re.compile(
+    r"r-x /system\r?\nrw- /home/[^\n]+/Library/notes\r?\nrw- /dev/null\r?\n"
+)
+CONFINED_VIEW = re.compile(
+    r"r-x /system\r?\nrw- /home/[^\n]+/Library/hang\r?\nr-- /etc\r?\n"
+)
 PERSON = b"1000"
 BOOTED = b"Limine transferred control to the kernel"
 # 5 s of grace, 2 s to SIGKILL, and room for emulation.
@@ -648,6 +660,16 @@ class SessionEnd(SessionLock):
         time.sleep(SETTLE_SECONDS)
         self.Tap("spc")
 
+    def Launch(self, words):
+        """Starts an app by name from Quill, after the first window was
+        checked: a Notes window at start would cover it."""
+        self.SuperKey("spc")
+        time.sleep(SHELL_SECONDS)
+        self.Type(words)
+        time.sleep(SETTLE_SECONDS)
+        self.Tap("ret")
+        time.sleep(SHELL_SECONDS)
+
     def Shown(self, pixels):
         # The hung window can map on top, its shadow over most of this one.
         if Count(pixels, RED) > 0:
@@ -683,6 +705,7 @@ class SessionEnd(SessionLock):
             if greeters != 0:
                 self.Fail("a person without a password was shown a greeter")
             elif self.Look("the first session's window", self.Shown):
+                self.Launch("Notes")
                 self.AskProcesses(output)
                 self.Next("the first listing")
         elif self.step == 1:
@@ -694,6 +717,10 @@ class SessionEnd(SessionLock):
             if not {b"deskshell", b"wintest"} <= names:
                 self.Fail(f"the session does not run as uid 1000: {found}")
                 return
+            # S8-0: the Hang entry has a view, so one wintest holds it.
+            for pid in PROCESS_ID.findall(output) + NOTES_ID.findall(output):
+                self.Say(f"cat /proc/{pid.decode()}/view")
+            time.sleep(SETTLE_SECONDS)
             self.Command("log out")
             self.asked = time.monotonic()
             self.Next("the greeter after log out")
@@ -751,6 +778,10 @@ class SessionEnd(SessionLock):
             return "the kernel panicked"
         if self.failure is not None:
             return self.failure
+        if not CONFINED_VIEW.search(result.output):
+            return "no wintest of the session shows the Hang entry's view"
+        if not NOTES_VIEW.search(result.output):
+            return "Notes does not show its confined view"
         if self.step != 6 or not result.exited_by_itself:
             return (
                 f"the session ended early at step {self.step}"

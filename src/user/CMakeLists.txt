@@ -14,8 +14,8 @@ set(FEATHEROS_PROGRAMS
     umount:umount ln:ln readlink:readlink df:df sync:sync fbtest:fbtest fbdemo:fbdemo fbbench:fbbench fontview:fontview
     uicard:uicard hwreport:hwreport lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
     compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements
-    chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest settest:settest sudo:sudo su:su service:service sysconf:sysconf
-    trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app viewer:viewer taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot
+    chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest limittest:limittest viewtest:viewtest settest:settest sudo:sudo su:su service:service sysconf:sysconf
+    trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app viewer:viewer taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot portal:desktop/portal/portal_main portaltest:portaltest
     timezone:timezone
 )
 # Programs that define _start themselves instead of linking the C library's, which calls main.
@@ -192,6 +192,8 @@ add_library(featheros_user_support STATIC
     desktop/session/accounts.cpp
     desktop/session/console_keeper.cpp
     desktop/session/control.cpp
+    desktop/portal/grants.cpp
+    desktop/portal/server.cpp
     desktop/session/control_reader.cpp
     desktop/session/directory_source.cpp
     desktop/session/frame.cpp
@@ -227,6 +229,7 @@ add_library(featheros_user_support STATIC
     desktop/shell/dock_view.cpp
     desktop/shell/feather_lists.cpp
     desktop/shell/feather_model.cpp
+    desktop/shell/icons_view.cpp
     desktop/shell/feather_popover.cpp
     desktop/shell/notices.cpp
     desktop/shell/popover.cpp
@@ -345,6 +348,7 @@ add_library(featheros_user_support STATIC
     ui/directory_lister.cpp
     ui/document.cpp
     ui/document_path.cpp
+    ui/portal_client.cpp
     ui/fade.cpp
     ui/file_dialog.cpp
     ui/file_list.cpp

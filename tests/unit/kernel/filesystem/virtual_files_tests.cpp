@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "kernel/files_caller.h"
+#include "kernel/accounts.h"
 #include "kernel/files.h"
 #include "kernel/filesystem/devices.h"
 #include "kernel/filesystem/procfs.h"
@@ -10,6 +11,7 @@
 #include "kernel/input/pointer.h"
 #include "kernel/memory/heap.h"
 #include "kernel/random.h"
+#include "kernel/security/view.h"
 #include "kernel/terminal/pseudo_terminal.h"
 #include "kernel/terminal/terminal.h"
 #include "support/heap_failure.h"
@@ -1041,9 +1043,9 @@ TEST_CASE("/proc lists processes and generates their status and meminfo")
     UseFakeProcesses();
     REQUIRE(List("/proc") ==
             std::vector<std::string>{"meminfo", "stat", "mounts", "usb", "kmsg", "partitions",
-                                                     "fsstat", "diskstats", "netstat", "1/", "4/",
-                                                     "12/"});
-    REQUIRE(List("/proc/4") == std::vector<std::string>{"status", "maps"});
+                                                     "fsstat", "diskstats", "netstat", "accounts",
+                                                     "1/", "4/", "12/"});
+    REQUIRE(List("/proc/4") == std::vector<std::string>{"status", "maps", "view"});
     REQUIRE(ReadAll("/proc/12/status") ==
             "Name:\tshell\nState:\tR (running)\nPid:\t12\nPPid:\t1\nPgid:\t4\nPages:\t37\n"
             "ObjectPages:\t5\nPageLimit:\t1024\nOpenFiles:\t2\nCpuTimeMs:\t120\nLastCpu:\t3\n"
@@ -1193,7 +1195,7 @@ TEST_CASE("/proc/<pid>/maps has a line per range and stats as empty")
             "0000200000002000-0000200000006000 r-- object 8\n"
             "00006fffffff0000-0000700000000000 rw- stack\n"
             "00007000000c1000-0000700000100000 rw- stack\n");
-    REQUIRE(List("/proc/4") == std::vector<std::string>{"status", "maps"});
+    REQUIRE(List("/proc/4") == std::vector<std::string>{"status", "maps", "view"});
     REQUIRE_FALSE(FeatherOS::VFS::IsDirectory("/proc/4/maps"));
 
     FeatherOS::Files::Table table{};
@@ -1276,6 +1278,62 @@ TEST_CASE("/proc/diskstats and /proc/netstat are what the layers format, and sta
                                   FakeSystemStatus, FakeMountAt});
     REQUIRE(ReadAll("/proc/diskstats").empty());
     REQUIRE(ReadAll("/proc/netstat").empty());
+    UseFakeProcesses();
+}
+
+TEST_CASE("/proc/accounts lists uid 0 first, then each account with something charged, to anyone")
+{
+    namespace Accounts = FeatherOS::Accounts;
+    namespace User = FeatherOS::User;
+    FeatherOS::Procfs::SetSource({FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
+                                  FakeSystemStatus, FakeMountAt, nullptr, nullptr, nullptr, nullptr,
+                                  nullptr, nullptr, nullptr, nullptr, nullptr, Accounts::Format});
+    Accounts::Reset();
+    REQUIRE(ReadAll("/proc/accounts") == "0 0 0 0\n");
+
+    const Accounts::Payer user{1000, false, false};
+    const Accounts::Payer other{1001, false, false};
+    REQUIRE(Accounts::Charge(user, Accounts::Resource::Processes, 3));
+    REQUIRE(Accounts::Charge(user, Accounts::Resource::UserPages, 40));
+    REQUIRE(Accounts::Charge(user, Accounts::Resource::KernelBytes, 5000));
+    REQUIRE(Accounts::Charge(other, Accounts::Resource::Processes, 1));
+    REQUIRE(Accounts::Charge({0, false, false}, Accounts::Resource::Processes, 2));
+    REQUIRE(ReadAll("/proc/accounts") == "0 2 0 0\n1000 3 40 5000\n1001 1 0 0\n");
+
+    Accounts::Uncharge(other, Accounts::Resource::Processes, 1);
+    REQUIRE(ReadAll("/proc/accounts") == "0 2 0 0\n1000 3 40 5000\n");
+
+    namespace Files = FeatherOS::Files;
+    Files::Table table{};
+    Files::OpenConsole(&table, nullptr);
+    User::FileStatus status{};
+    REQUIRE(Files::Stat("/proc/accounts", &status, Root()) == 0);
+    REQUIRE(status.read_only);
+    REQUIRE(Files::Open(&table, "/proc/accounts", OpenWrite, Root()) == User::SyscallErrorReadOnly);
+
+    FeatherOS::Procfs::SetSource({FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
+                                  FakeSystemStatus, FakeMountAt});
+    REQUIRE(ReadAll("/proc/accounts").empty());
+    Accounts::Reset();
+    UseFakeProcesses();
+}
+
+TEST_CASE("/proc/accounts holds the lines of every account at their longest")
+{
+    namespace Accounts = FeatherOS::Accounts;
+    FeatherOS::Procfs::SetSource({FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
+                                  FakeSystemStatus, FakeMountAt, nullptr, nullptr, nullptr, nullptr,
+                                  nullptr, nullptr, nullptr, nullptr, nullptr, Accounts::Format});
+    Accounts::Reset();
+    for (uint32_t user = 4000000001U; user < 4000000001U + Accounts::MaximumUserAccounts; ++user)
+    {
+        REQUIRE(Accounts::Open(user));
+        REQUIRE(Accounts::Charge({user, false, false}, Accounts::Resource::Processes, 1));
+    }
+    const std::string text = ReadAll("/proc/accounts");
+    REQUIRE(std::count(text.begin(), text.end(), '\n') == 33);
+    REQUIRE(text.size() < FeatherOS::Procfs::FileCapacity("accounts"));
+    Accounts::Reset();
     UseFakeProcesses();
 }
 
@@ -1700,7 +1758,7 @@ TEST_CASE("/proc reports its owners and modes (D8, T10)")
     UseFakeProcesses();
     ExpectNode("/proc", User::ModeDirectory | 0555, 0, 0);
     for (const char* name : {"meminfo", "stat", "mounts", "usb", "partitions", "fsstat", "diskstats",
-                             "netstat"})
+                             "netstat", "accounts"})
     {
         ExpectNode((std::string("/proc/") + name).c_str(), User::ModeRegular | 0444, 0, 0);
     }
@@ -1728,6 +1786,71 @@ TEST_CASE("/proc reports its owners and modes (D8, T10)")
     CHECK(status.mode == (User::ModeRegular | 0440));
     CHECK(status.group == 100);
     Files::CloseAll(&table);
+}
+
+namespace
+{
+
+const FeatherOS::Security::View* fake_view = nullptr;
+
+bool FakeProcessView(uint64_t process_id, char* buffer, size_t capacity)
+{
+    if (process_id != 1 && process_id != 4 && process_id != 12)
+    {
+        return false;
+    }
+    buffer[0] = '\0';
+    if (process_id == 4 && fake_view != nullptr)
+    {
+        buffer[FeatherOS::Security::FormatView(fake_view, buffer, capacity - 1)] = '\0';
+    }
+    return true;
+}
+
+} // namespace
+
+TEST_CASE("/proc/<pid>/view is the process's view, empty for none, and its owner's alone (T10, V6)")
+{
+    namespace Files = FeatherOS::Files;
+    namespace Security = FeatherOS::Security;
+    namespace User = FeatherOS::User;
+    const FeatherOS::Security::ViewPath entries[] = {{"/system", 7, User::ViewRead | User::ViewExecute},
+                                                     {"/home/u", 7, User::ViewRead | User::ViewWrite}};
+    fake_view = Security::MakeView(entries, 2);
+    REQUIRE(fake_view != nullptr);
+    FeatherOS::Procfs::SetSource({FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
+                                  FakeSystemStatus, FakeMountAt, nullptr, nullptr, nullptr, nullptr,
+                                  nullptr, nullptr, nullptr, nullptr, FakeProcessView});
+
+    CHECK(ReadAll("/proc/4/view") == "r-x /system\nrw- /home/u\n");
+    CHECK(ReadAll("/proc/1/view").empty());
+    CHECK(ReadAll("/proc/12/view").empty());
+    CHECK(List("/proc/4") == std::vector<std::string>{"status", "maps", "view"});
+    ExpectNode("/proc/4/view", User::ModeRegular | 0400, 1000, 100);
+    ExpectNode("/proc/12/view", User::ModeRegular | 0400, 0, 0);
+
+    Files::Table table{};
+    const Subject owner(1000, 100, 022);
+    const Subject other(2000, 200, 022);
+    const Subject root(0, 0, 022);
+    const uint64_t opened = Files::Open(&table, "/proc/4/view", OpenRead, owner.Caller());
+    CHECK_FALSE(User::IsSyscallError(opened));
+    CHECK(Files::Open(&table, "/proc/4/view", OpenRead, other.Caller()) ==
+          User::SyscallErrorAccessDenied);
+    const uint64_t as_root = Files::Open(&table, "/proc/4/view", OpenRead, root.Caller());
+    CHECK_FALSE(User::IsSyscallError(as_root));
+    CHECK(Files::Open(&table, "/proc/4/view", OpenWrite, root.Caller()) ==
+          User::SyscallErrorReadOnly);
+    CHECK(Files::Open(&table, "/proc/99/view", OpenRead, root.Caller()) ==
+          User::SyscallErrorNotFound);
+    Files::CloseAll(&table);
+
+    FeatherOS::Procfs::SetSource({FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
+                                  FakeSystemStatus, FakeMountAt});
+    CHECK(ReadAll("/proc/4/view").empty());
+    UseFakeProcesses();
+    Security::Release(fake_view);
+    fake_view = nullptr;
 }
 
 TEST_CASE("a process belongs to uid 0 while any of its ids is 0 or a set-id program began it (D8)")
@@ -2287,8 +2410,8 @@ TEST_CASE("a process that exits during a walk of /proc makes it skip no other",
         }
     }
     REQUIRE(seen == std::vector<std::string>{"meminfo", "stat", "mounts", "usb", "kmsg",
-                                             "partitions", "fsstat", "diskstats", "netstat", "1", "4", "12",
-                                             "20"});
+                                             "partitions", "fsstat", "diskstats", "netstat", "accounts", "1",
+                                             "4", "12", "20"});
     UseFakeProcesses();
 }
 

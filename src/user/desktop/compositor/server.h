@@ -644,6 +644,9 @@ public:
     // Shortcut {id, time} to the shell; false when it was not sent (no shell, or one that does not
     // read: a key press never dooms it).
     bool SendShortcut(uint32_t id, uint32_t time_ms);
+    // A press that hit no window and no surface (1.13); false when the shell is not there or its
+    // queue is half full.
+    bool SendBackgroundPress(int32_t x, int32_t y, uint32_t button, uint32_t modifiers);
     size_t ShortcutCount() const;
     // Registrations ignored: a key of the window table, a key held under another number, past 32.
     uint64_t ShortcutsRefused() const;

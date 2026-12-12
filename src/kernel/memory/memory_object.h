@@ -1,6 +1,8 @@
 #ifndef FEATHEROS_MEMORY_MEMORY_OBJECT_H
 #define FEATHEROS_MEMORY_MEMORY_OBJECT_H
 
+#include "kernel/accounts.h"
+
 #include <stdint.h>
 
 // A memory object: a fixed set of zeroed frames that any number of processes can map. It is sized
@@ -25,10 +27,12 @@ class Object;
 // process_lock and memory_lock, and must not call back into this module.
 struct ObjectOwnerHooks
 {
-    // False when the owner is gone or the pages do not fit its limit: nothing was charged.
-    bool (*charge)(uint64_t owner, uint64_t pages);
-    // Gives back what charge took; a no-op for an owner that has ended.
-    void (*uncharge)(uint64_t owner, uint64_t pages);
+    // False when the owner is gone or the pages do not fit its limit or its user's account:
+    // nothing was charged. Otherwise *payer is who the account was charged, which the object keeps.
+    bool (*charge)(uint64_t owner, uint64_t pages, Accounts::Payer* payer);
+    // Gives back what charge took, the account's share to `payer` whether the owner is still there
+    // or not.
+    void (*uncharge)(uint64_t owner, uint64_t pages, const Accounts::Payer& payer);
 };
 // Before any object is sized. Without hooks nothing is charged.
 void SetObjectOwnerHooks(const ObjectOwnerHooks& hooks);

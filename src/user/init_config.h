@@ -3,15 +3,16 @@
 
 #include "auth/accounts.h"
 #include "process.h"
+#include "security_names.h"
 
 #include <stdint.h>
 
 // The built-in /system/init.conf and each file of /etc/init.d/: one service per line as "<policy>
 // <command line>", "console <terminal> <command line>" (or "login <terminal> ..."), or "env
 // NAME=value" for a variable in every service's environment. Words of the form key=value before
-// the command are options: user=<name>, rights=<list> (security_names.h) and restart=keep
-// (docs/design/security.md 4.6). '#' starts a comment line. /etc/init.disabled names built-in
-// services not to start.
+// the command are options: user=<name>, rights=<list>, view=<path>:<rwx>,... (security_names.h)
+// and restart=keep (docs/design/security.md 4.6; the view is docs/design/security-S4.md 9). '#'
+// starts a comment line. /etc/init.disabled names built-in services not to start.
 namespace FeatherOS::User::Init
 {
 
@@ -29,6 +30,9 @@ enum class Policy : uint8_t
 };
 
 constexpr uint32_t MaximumServices = 16;
+// A view of 16 entries holds libc's four devices as well (feather_view_with_devices).
+constexpr uint32_t DeviceViewEntries = 4;
+constexpr uint32_t MaximumServiceViewEntries = MaximumViewEntries - DeviceViewEntries;
 constexpr uint64_t MaximumTerminalPathLength = 32;
 // A service that exits this often within the window is disabled instead of restarted.
 constexpr uint32_t MaximumRestarts = 5;
@@ -45,6 +49,9 @@ struct Service
     // rights=, when has_rights; else what the kernel gives that user.
     uint64_t rights;
     bool has_rights;
+    // view=, the text of at most MaximumServiceViewEntries entries; empty for no view (the
+    // service is not confined). init adds the devices of libc's feather_view_with_devices.
+    char view[MaximumViewTextLength];
     // restart=keep.
     bool keep;
     // A keep service that exits too often: when its next start is due (0: none waits), and

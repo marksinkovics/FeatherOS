@@ -8,5 +8,6 @@ category=Games
 keywords=game tetris blocks puzzle
 flags=single full-screen
 role=
-rights=all
+rights=signal,ipc
 view=
+confined=yes

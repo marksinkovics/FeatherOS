@@ -686,6 +686,11 @@ void Connection::Watch(int descriptor, uint32_t interest)
     m_peer->Watch(descriptor, interest);
 }
 
+void Connection::WatchReaders(const int* descriptors, size_t count)
+{
+    m_peer->WatchReaders(descriptors, count);
+}
+
 bool Connection::WatchReady() const
 {
     return m_watch_ready != 0;
@@ -981,6 +986,7 @@ bool Connection::Handle(const Wire::Message& message)
     case Opcode::Notification:
     case Opcode::AppSetting:
     case Opcode::Shortcut:
+    case Opcode::BackgroundPress:
         return DeliverShellEvent(message, m_shell_listener);
     case Opcode::NotifyActivated:
         if (m_listener != nullptr)

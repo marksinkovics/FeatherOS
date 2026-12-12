@@ -40,6 +40,7 @@ Credentials* Create(const Fields& fields)
         return nullptr;
     }
     auto* credentials = new (memory) Credentials{fields, 1, 0};
+    Acquire(credentials->view);
     credentials->rights = Effective(fields.permitted, fields.base, fields.user);
     live_objects.fetch_add(1, std::memory_order_relaxed);
     return credentials;
@@ -63,9 +64,11 @@ void Release(const Credentials* credentials)
     if (credentials->references.fetch_sub(1, std::memory_order_acq_rel) == 1)
     {
         auto* object = const_cast<Credentials*>(credentials);
+        const View* view = object->view;
         object->~Credentials();
         Memory::Deallocate(object);
         live_objects.fetch_sub(1, std::memory_order_relaxed);
+        Release(view);
     }
 }
 
@@ -172,6 +175,7 @@ User::ProcessCredentials ToProcessCredentials(const Credentials& credentials, ui
     if (credentials.view != nullptr)
     {
         result.flags |= User::CredentialConfined;
+        result.view_count = credentials.view->count;
     }
     return result;
 }

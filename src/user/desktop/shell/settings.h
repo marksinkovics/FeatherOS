@@ -51,6 +51,9 @@ struct Settings
     uint32_t repeat_delay = Wire::DefaultRepeatDelayMs;
     uint32_t repeat_rate = Wire::DefaultRepeatRate;
     Screenshot::Folder screenshot_folder = Screenshot::Folder::Screenshots;
+    // The desk's icons and its right-click menu (M42 1.13).
+    bool desktop_icons = true;
+    bool desktop_menu = true;
     uint32_t lock_idle_minutes = 0; // off, 1, 5, 15, 30
 
     // Every other line, in order: the keys that do nothing yet (`dock.autohide`, `favorites`, ...)

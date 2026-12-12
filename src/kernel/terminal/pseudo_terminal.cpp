@@ -1,5 +1,6 @@
 #include "pseudo_terminal.h"
 
+#include "kernel/accounts.h"
 #include "kernel/sync/spinlock.h"
 #include "kernel/terminal/terminal.h"
 #include "user/syscall_abi.h"
@@ -32,6 +33,8 @@ struct Pair
     bool master_open GUARDED_BY(pairs_lock) = false;
     bool locked GUARDED_BY(pairs_lock) = false;
     bool slave_opened GUARDED_BY(pairs_lock) = false;
+    // Who the pair's one PseudoTerminals was charged to.
+    Accounts::Payer payer GUARDED_BY(pairs_lock) = {};
     std::atomic<bool> at_row_start = true;
 };
 
@@ -130,6 +133,7 @@ void ReclaimLocked(Pair& pair) REQUIRES(pairs_lock)
 {
     pair.output = nullptr;
     pair.in_use = false;
+    Accounts::Uncharge(pair.payer, Accounts::Resource::PseudoTerminals, 1);
 }
 
 void AddSlaveLocked(Pair& pair) REQUIRES(pairs_lock)
@@ -172,9 +176,9 @@ void Claim(Pair* pair, Pipes::Pipe* output) REQUIRES(pairs_lock)
 
 } // namespace
 
-uint64_t Create(Pair** created)
+uint64_t Create(Pair** created, const Accounts::Payer& payer)
 {
-    Pipes::Pipe* output = Pipes::Create();
+    Pipes::Pipe* output = Pipes::Create(payer);
     if (output == nullptr)
     {
         return User::SyscallErrorNoMemory;
@@ -186,7 +190,13 @@ uint64_t Create(Pair** created)
         {
             if (!pair.in_use)
             {
+                // A refused account is as a full table, which is NoDevice today.
+                if (!Accounts::Charge(payer, Accounts::Resource::PseudoTerminals, 1))
+                {
+                    break;
+                }
                 free_pair = &pair;
+                pair.payer = payer;
                 Claim(free_pair, output);
                 break;
             }

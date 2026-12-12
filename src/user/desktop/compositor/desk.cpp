@@ -2437,7 +2437,7 @@ PressResult Desk::ModalPress(int32_t x, int32_t y, SurfaceId modal)
     return {PressAction::Deliver, false, 0};
 }
 
-PressResult Desk::Press(int32_t x, int32_t y, uint32_t button, uint32_t, uint32_t time_ms)
+PressResult Desk::Press(int32_t x, int32_t y, uint32_t button, uint32_t modifiers, uint32_t time_ms)
 {
     m_time = time_ms;
     if (m_server->Closed())
@@ -2521,9 +2521,13 @@ PressResult Desk::Press(int32_t x, int32_t y, uint32_t button, uint32_t, uint32_
     {
         window = m_manager.At(x, y).window;
     }
-    // A press on the desktop changes nothing.
+    // A press on the desktop changes nothing but tells the shell, which may have a menu for it.
     if (window == 0 || !m_manager.Focus(window))
     {
+        if (window == 0 && under == 0)
+        {
+            m_server->SendBackgroundPress(x, y, button, modifiers);
+        }
         return {PressAction::Swallow, false, 0};
     }
     m_dirty = true;

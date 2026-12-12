@@ -455,7 +455,7 @@ public:
     bool Create(const char* path, const Creation& creation, Node* node, uint64_t* size) override
     {
         uint32_t index;
-        if (!Tmpfs::Create(root, path, &index, AttributesOf(creation)))
+        if (!Tmpfs::Create(root, path, &index, AttributesOf(creation), creation.payer))
         {
             return false;
         }
@@ -486,7 +486,7 @@ public:
 
     bool MakeDirectory(const char* path, const Creation& creation) override
     {
-        return Tmpfs::MakeDirectory(root, path, AttributesOf(creation));
+        return Tmpfs::MakeDirectory(root, path, AttributesOf(creation), creation.payer);
     }
 
     bool RemoveDirectory(const char* path) override
@@ -536,7 +536,7 @@ public:
         uint32_t index;
         Tmpfs::Attributes attributes = AttributesOf(creation);
         attributes.mode = Tmpfs::DefaultLink.mode;
-        return Tmpfs::SymbolicLink(root, path, target, &index, attributes);
+        return Tmpfs::SymbolicLink(root, path, target, &index, attributes, creation.payer);
     }
 
     bool StoresAttributes() const override

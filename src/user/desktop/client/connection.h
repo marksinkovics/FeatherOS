@@ -167,6 +167,7 @@ public:
     // The peer polls `descriptor` with the socket (Peer::Watch); Dispatch records what it found,
     // for TakeWatchReady, and a caller that waits through Dispatch returns to look.
     void Watch(int descriptor, uint32_t interest);
+    void WatchReaders(const int* descriptors, size_t count);
     bool WatchReady() const;
     // The Peer::Watch* bits seen since the last call.
     uint32_t TakeWatchReady();

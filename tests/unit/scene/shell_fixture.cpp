@@ -77,7 +77,7 @@ Session::AskError FakeDesktop::EndSession(uint32_t kind, Session::Answer* answer
 }
 
 ShellScene::ShellScene(int32_t width, int32_t height, const std::vector<std::string>& pinned,
-                       Desktop::Shell::DockPosition position)
+                       Desktop::Shell::DockPosition position, bool icons)
     : scene(width, height), desktop(scene)
 {
     program = &scene.LaunchShell("shell");
@@ -85,6 +85,7 @@ ShellScene::ShellScene(int32_t width, int32_t height, const std::vector<std::str
     Desktop::Shell::ShellOptions options;
     options.apps = FEATHEROS_APPS_DIRECTORY;
     options.dock = true;
+    options.icons = icons;
     options.pinned = pinned;
     options.dock_position = position;
     options.clock = "2026-11-30 09:41";

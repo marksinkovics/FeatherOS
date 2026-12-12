@@ -1353,7 +1353,7 @@ TEST_CASE("a disk table that cannot grow gives no memory and creates nothing")
                                                        OpenRead, FeatherOS::Testing::Root())));
     }
     {
-        const Memory::Testing::FailZeroedAllocations fail(128, 24);
+        const Memory::Testing::FailZeroedAllocations fail(128, 32);
         User::FileStatus status;
         REQUIRE(Files::Open(&table, ManyFileName(64).c_str(), OpenRead,
                             FeatherOS::Testing::Root()) == User::SyscallErrorNoMemory);
@@ -6910,4 +6910,63 @@ TEST_CASE("S3c-2 2: InheritSetId keeps 0 to 2 below the bound, fills the rest wi
     }
     Files::CloseAll(&parent);
     REQUIRE(Files::Remove("/tmp/inherit-probe", FeatherOS::Testing::Root()) == 0);
+}
+
+TEST_CASE("a disk file is charged to its first opener and given back with its last use")
+{
+    using namespace FeatherOS;
+    REQUIRE(Files::ResetDiskFileTable());
+    MakeManyFilesDisk();
+    REQUIRE(VFS::MountBlockDevice());
+    // A pool of 16 makes a user's quarter 4 distinct files.
+    Accounts::Reset();
+    uint64_t pools[Accounts::ResourceCount] = {};
+    pools[static_cast<size_t>(Accounts::Resource::DiskFiles)] = 16;
+    Accounts::Configure(1000, 1ULL << 40, pools);
+    const Accounts::Payer first_user{1000, false, false};
+    const Accounts::Payer second_user{1001, false, false};
+    const Files::Caller first_caller{&Security::Kernel, 0, first_user};
+    const Files::Caller second_caller{&Security::Kernel, 0, second_user};
+    const auto charged = [](const Accounts::Payer& payer)
+    { return Accounts::Charged(payer.user, Accounts::Resource::DiskFiles); };
+
+    Files::Table first{};
+    Files::Table second{};
+    REQUIRE(Files::OpenConsole(&first, nullptr));
+    REQUIRE(Files::OpenConsole(&second, nullptr));
+    std::vector<uint64_t> held;
+    for (uint32_t number = 0; number < 4; ++number)
+    {
+        const uint64_t descriptor =
+            Files::Open(&first, ManyFileName(number).c_str(), OpenRead, first_caller);
+        REQUIRE_FALSE(User::IsSyscallError(descriptor));
+        held.push_back(descriptor);
+    }
+    CHECK(charged(first_user) == 4);
+    // The same file again is not a new use of the pool.
+    const uint64_t again = Files::Open(&first, ManyFileName(0).c_str(), OpenRead, first_caller);
+    REQUIRE_FALSE(User::IsSyscallError(again));
+    CHECK(charged(first_user) == 4);
+    // A fifth distinct file passes the quarter, with the pool's own error, and charges nothing.
+    CHECK(Files::Open(&first, ManyFileName(4).c_str(), OpenRead, first_caller) ==
+          User::SyscallErrorTooManyFilesInSystem);
+    CHECK(charged(first_user) == 4);
+
+    // Another user opening a file the first one holds is not charged for it.
+    const uint64_t shared = Files::Open(&second, ManyFileName(1).c_str(), OpenRead, second_caller);
+    REQUIRE_FALSE(User::IsSyscallError(shared));
+    CHECK(charged(second_user) == 0);
+    REQUIRE(Files::Close(&first, held[1]) == 0);
+    CHECK(charged(first_user) == 4);
+    REQUIRE(Files::Close(&second, shared) == 0);
+    CHECK(charged(first_user) == 3);
+
+    REQUIRE(Files::Close(&first, again) == 0);
+    CHECK(charged(first_user) == 3);
+    Files::CloseAll(&first);
+    Files::CloseAll(&second);
+    CHECK(charged(first_user) == 0);
+    CHECK(charged(second_user) == 0);
+    Accounts::Reset();
+    REQUIRE(Files::Remount("/", Filesystem::MountMode::ReadOnly, FeatherOS::Testing::Root()) == 0);
 }

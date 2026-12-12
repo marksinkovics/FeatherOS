@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_SECURITY_CREDENTIALS_H
 #define FEATHEROS_SECURITY_CREDENTIALS_H
 
+#include "kernel/security/view.h"
 #include "user/syscall_abi.h"
 
 #include <atomic>
@@ -15,15 +16,13 @@
 // with the old one.
 //
 // Create allocates and the last Release frees, so neither is called with a spinlock held (I19).
+// Create takes a reference to fields.view and the last Release gives it back, so a view lives as
+// long as any object that points at it.
 // The Slot's lock is taken for Take, ReplaceIf and Detach only; a Snapshot is [[nodiscard]] and
 // must be destroyed after unlocking, since its destructor may free. Slot itself gives back no
 // owned object but Detach's raw pointer, so a release inside the locked scope shows in the code.
 namespace FeatherOS::Security
 {
-
-// The path prefixes a process may name (S4). Declared so that credentials can point at one; its
-// count and its release join Release when S4 defines it.
-struct View;
 
 // What a Credentials holds besides its count and the rights checks see.
 struct Fields
@@ -63,7 +62,8 @@ constexpr uint64_t Effective(uint64_t permitted, uint64_t base, uint32_t effecti
 // Acquire and Release ignore it, so no count can free it.
 extern Credentials Kernel;
 
-// A new object with one reference and the rights derived from the fields; null without memory.
+// A new object with one reference and the rights derived from the fields; null without memory. The
+// caller keeps its own reference to fields.view, if it has one.
 Credentials* Create(const Fields& fields);
 const Credentials* Acquire(const Credentials* credentials);
 // Frees the object with its last reference. Null and Kernel are ignored.

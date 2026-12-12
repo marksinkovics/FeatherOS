@@ -27,6 +27,7 @@ constexpr unsigned SelectedCredentials = 1;
 constexpr unsigned SelectedRights = 2;
 constexpr unsigned SelectedDirectory = 4;
 constexpr unsigned SelectedDescriptors = 8;
+constexpr unsigned SelectedView = 16;
 
 enum FileActionKind
 {
@@ -241,7 +242,8 @@ int WaitFor(pid_t child, int* status, int options)
 
 // What the _np setters chose, as SpawnWith takes it; the Spawn flags are already in `flags`.
 void BuildRequest(const posix_spawnattr_t& attributes, uint64_t flags,
-                  FeatherOS::User::SpawnRequest* request)
+                  FeatherOS::User::SpawnRequest* request,
+                  FeatherOS::User::ViewEntry (&view)[FeatherOS::User::MaximumViewEntries])
 {
     request->flags = flags;
     if ((attributes.selected & SelectedCredentials) != 0)
@@ -265,6 +267,17 @@ void BuildRequest(const posix_spawnattr_t& attributes, uint64_t flags,
     {
         request->flags |= FeatherOS::User::SpawnLimitDescriptors;
         request->descriptors = attributes.descriptors;
+    }
+    if ((attributes.selected & SelectedView) != 0)
+    {
+        for (unsigned index = 0; index < attributes.view_count; ++index)
+        {
+            view[index] = {reinterpret_cast<uint64_t>(attributes.view[index].path),
+                           attributes.view[index].access, 0};
+        }
+        request->flags |= FeatherOS::User::SpawnSetView;
+        request->view = reinterpret_cast<uint64_t>(view);
+        request->view_count = attributes.view_count;
     }
     if ((attributes.selected & SelectedDirectory) != 0)
     {
@@ -318,7 +331,8 @@ int posix_spawn(pid_t* pid, const char* path, const posix_spawn_file_actions_t* 
     uint64_t child;
     if (attributes != nullptr && attributes->selected != 0)
     {
-        BuildRequest(*attributes, flags, &request);
+        FeatherOS::User::ViewEntry view[FeatherOS::User::MaximumViewEntries] = {};
+        BuildRequest(*attributes, flags, &request, view);
         child = FeatherOS::User::SpawnWith(line, &request, environment);
     }
     else
@@ -507,6 +521,70 @@ int posix_spawnattr_setdescriptors_np(posix_spawnattr_t* attributes, int count)
     attributes->selected |= SelectedDescriptors;
     attributes->descriptors = static_cast<unsigned>(count);
     return 0;
+}
+
+namespace
+{
+
+bool ValidViewEntry(const feather_view_entry& entry)
+{
+    constexpr unsigned Bits = FEATHER_VIEW_READ | FEATHER_VIEW_WRITE | FEATHER_VIEW_EXECUTE;
+    return entry.path != nullptr && entry.path[0] == '/' && entry.access != 0 &&
+           (entry.access & ~Bits) == 0;
+}
+
+} // namespace
+
+int posix_spawnattr_setview_np(posix_spawnattr_t* attributes, const feather_view_entry* view,
+                               int count)
+{
+    if (view == nullptr || count < 1 || count > FEATHER_VIEW_MAXIMUM)
+    {
+        return EINVAL;
+    }
+    for (int index = 0; index < count; ++index)
+    {
+        if (!ValidViewEntry(view[index]))
+        {
+            return EINVAL;
+        }
+    }
+    attributes->selected |= SelectedView;
+    attributes->view = view;
+    attributes->view_count = static_cast<unsigned>(count);
+    return 0;
+}
+
+int feather_view_with_devices(const feather_view_entry* in, int count, feather_view_entry* out,
+                              int capacity)
+{
+    static const feather_view_entry devices[] = {
+        {"/dev/null", FEATHER_VIEW_READ | FEATHER_VIEW_WRITE},
+        {"/dev/zero", FEATHER_VIEW_READ},
+        {"/dev/random", FEATHER_VIEW_READ},
+        {"/dev/tty", FEATHER_VIEW_READ | FEATHER_VIEW_WRITE},
+    };
+    constexpr int DeviceCount = sizeof(devices) / sizeof(devices[0]);
+    if (count < 0 || (count > 0 && in == nullptr) || out == nullptr ||
+        count + DeviceCount > FEATHER_VIEW_MAXIMUM || count + DeviceCount > capacity)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    for (int index = 0; index < count; ++index)
+    {
+        if (!ValidViewEntry(in[index]))
+        {
+            errno = EINVAL;
+            return -1;
+        }
+        out[index] = in[index];
+    }
+    for (int index = 0; index < DeviceCount; ++index)
+    {
+        out[count + index] = devices[index];
+    }
+    return count + DeviceCount;
 }
 
 pid_t waitpid(pid_t pid, int* status, int options)

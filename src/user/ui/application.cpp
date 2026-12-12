@@ -267,6 +267,14 @@ public:
         }
     }
 
+    void OnBackgroundPress(const Desktop::Wire::BackgroundPress& body) override
+    {
+        if (m_shell != nullptr)
+        {
+            m_shell->OnBackgroundPress(body);
+        }
+    }
+
 private:
     void Queue(Pending::Kind kind, uint32_t first, uint32_t second)
     {
@@ -626,6 +634,29 @@ void Application::Watch(int descriptor, uint32_t interest,
     m_connection.Watch(descriptor, interest);
 }
 
+void Application::WatchReaders(const std::vector<int>& descriptors, std::function<void()> handler)
+{
+    if (handler)
+    {
+        m_watch_handler = [handler = std::move(handler)](uint32_t) { handler(); };
+    }
+    m_connection.WatchReaders(descriptors.data(), descriptors.size());
+}
+
+void Application::RunWatchHandler()
+{
+    if (!m_watch_handler)
+    {
+        return;
+    }
+    const uint32_t ready = m_connection.TakeWatchReady();
+    if (ready != 0)
+    {
+        const std::function<void(uint32_t)> handler = m_watch_handler;
+        handler(ready);
+    }
+}
+
 void Application::SetWatchInterest(uint32_t interest)
 {
     if (m_watched >= 0)
@@ -708,6 +739,7 @@ Application::Pass Application::Iterate(bool wait)
         m_hub.SetWake(until);
         m_hub.Wait(until, &host, &event);
         m_disconnected = m_hub.Ended();
+        RunWatchHandler();
         return pending || !m_pending.empty() ? Pass::Worked : Pass::Idle;
     }
     uint64_t deadline = m_tick ? m_tick_due : std::numeric_limits<uint64_t>::max();
@@ -732,15 +764,7 @@ Application::Pass Application::Iterate(bool wait)
     HostEvent event;
     m_hub.SetWake(deadline);
     const bool got = m_hub.Wait(wait ? deadline : now, &host, &event);
-    if (m_watch_handler)
-    {
-        const uint32_t ready = m_connection.TakeWatchReady();
-        if (ready != 0)
-        {
-            const std::function<void(uint32_t)> handler = m_watch_handler;
-            handler(ready);
-        }
-    }
+    RunWatchHandler();
     if (got)
     {
         Entry* entry = EntryOf(host);

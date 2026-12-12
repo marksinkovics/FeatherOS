@@ -123,12 +123,14 @@ set(SRC
     ${SRCROOT}/process.cpp
     ${SRCROOT}/process_arguments.cpp
     ${SRCROOT}/scheduler.cpp
+    ${SRCROOT}/accounts.cpp
     ${SRCROOT}/security/access.cpp
     ${SRCROOT}/security/credentials.cpp
     ${SRCROOT}/security/derive.cpp
     ${SRCROOT}/security/rights.cpp
     ${SRCROOT}/security/signal_rule.cpp
     ${SRCROOT}/security/spawn_request.cpp
+    ${SRCROOT}/security/view.cpp
     ${SRCROOT}/splash/log_view.cpp
     ${SRCROOT}/splash/player.cpp
     ${SRCROOT}/sync/volume_mutex.cpp

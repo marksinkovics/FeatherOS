@@ -3,6 +3,8 @@
 
 #include "user/desktop/client/peer.h"
 
+#include <vector>
+
 namespace FeatherOS::Desktop
 {
 
@@ -25,6 +27,7 @@ public:
                            size_t* count) override;
     uint32_t Wait(uint32_t interest, int timeout_ms) override;
     void Watch(int descriptor, uint32_t interest) override;
+    void WatchReaders(const int* descriptors, size_t count) override;
     int64_t NowMilliseconds() override;
     int Descriptor() const override;
     void Close() override;
@@ -36,6 +39,7 @@ private:
     int m_socket = -1;
     int m_watched = -1;
     uint32_t m_watch_interest = 0;
+    std::vector<int> m_readers;
 };
 
 } // namespace FeatherOS::Desktop

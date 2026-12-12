@@ -77,9 +77,4 @@ bool MayLinkHard(const Credentials& credentials, const ChainNode& file)
            (IsRegular(file) && MayAccess(credentials, file, MayRead | MayWrite));
 }
 
-bool ViewAllows(const View* view, const char* /*physical*/, uint32_t /*view_bits*/)
-{
-    return view == nullptr;
-}
-
 } // namespace FeatherOS::Security

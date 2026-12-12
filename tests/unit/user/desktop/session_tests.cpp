@@ -20,6 +20,7 @@
 #include <fstream>
 #include <map>
 #include <random>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -197,10 +198,13 @@ TEST_CASE("session.registry: the shipped elements.app is the design's example", 
     CHECK(entry.keywords == "controls widgets");
     CHECK(entry.flags == AppSingle);
     CHECK(entry.role == 0);
-    CHECK(entry.rights == FeatherOS::User::RightsAll);
+    CHECK(entry.rights == (FeatherOS::User::RightSignal | FeatherOS::User::RightIpc));
+    CHECK(entry.confined);
     CHECK(entry.view.empty());
     CHECK(text.size() <= MaxEntryBytes);
-    // Every file of the folder is a valid entry of its name.
+    // Every file of the folder is a valid entry of its name; the apps of security S8-3 are
+    // confined with the same two rights.
+    const std::set<std::string> boxed = {"notes", "calculator", "elements", "featherfall", "wickdeep"};
     for (const auto& item : std::filesystem::directory_iterator(FEATHEROS_APPS_DIRECTORY))
     {
         const std::string name = item.path().filename().string();
@@ -208,6 +212,13 @@ TEST_CASE("session.registry: the shipped elements.app is the design's example", 
         AppEntry shipped;
         CHECK(ParseAppEntry(name.substr(0, name.size() - 4), ReadHostFile(item.path().string()),
                             &shipped, &why));
+        const std::string id = name.substr(0, name.size() - 4);
+        CHECK(shipped.confined == (boxed.count(id) != 0));
+        if (shipped.confined)
+        {
+            CHECK(shipped.rights == (FeatherOS::User::RightSignal | FeatherOS::User::RightIpc));
+            CHECK(shipped.view.empty());
+        }
     }
 }
 
@@ -339,6 +350,35 @@ TEST_CASE("session.registry: every key and its default", "[session]")
     CHECK(entry.rights == FeatherOS::User::RightsAll);
 }
 
+TEST_CASE("session.registry: confined=yes confines an entry with an empty view", "[session]")
+{
+    AppEntry entry;
+    REQUIRE(Parses("name=D\ncommand=/x\n", &entry));
+    CHECK_FALSE(entry.confined);
+    REQUIRE(Parses("name=D\ncommand=/x\nconfined=yes\n", &entry));
+    CHECK(entry.confined);
+    CHECK(entry.view.empty());
+    REQUIRE(Parses("name=D\ncommand=/x\nconfined=no\n", &entry));
+    CHECK_FALSE(entry.confined);
+    // The key may come after the others, and an empty `view=` stays empty.
+    REQUIRE(Parses("name=D\nview=\ncommand=/x\nconfined=yes\n", &entry));
+    CHECK(entry.confined);
+    CHECK(entry.view.empty());
+
+    // A view confines too, with the key or without it.
+    REQUIRE(Parses("name=D\ncommand=/x\nview=/data:r\n", &entry));
+    CHECK(entry.confined);
+    REQUIRE(Parses("name=D\ncommand=/x\nview=/data:r\nconfined=yes\n", &entry));
+    CHECK(entry.confined);
+
+    CHECK(Why("name=D\ncommand=/x\nview=/data:r\nconfined=no\n") == "view needs confined");
+    for (const char* bad : {"", "Yes", "true", "1", "yes ok", "y", "no,yes"})
+    {
+        CHECK(Why(std::string("name=D\ncommand=/x\nconfined=") + bad + "\n") == "bad confined");
+    }
+    CHECK(Why("name=D\ncommand=/x\nconfined=yes\nconfined=yes\n") == "duplicate key");
+}
+
 TEST_CASE("session.registry: each rule of 1.1 by a file that breaks it", "[session]")
 {
     const auto with = [](const std::string& line)
@@ -389,6 +429,7 @@ TEST_CASE("session.registry: each rule of 1.1 by a file that breaks it", "[sessi
         {"bad view", with("view=/home:q")},
         {"bad view", with("view=/home/../etc:r")},
         {"bad view", with("view=/a:r,/b:r,/c:r,/d:r,/e:r,/f:r,/g:r,/h:r,/i:r,/j:r,/k:r,/l:r,/m:r,/n:r,/o:r,/p:r,/q:r")},
+        {"bad view", with("view=/a:r,/b:r,/c:r,/d:r,/e:r,/f:r,/g:r,/h:r,/i:r,/j:r,/k:r")},
         {"bad command", "name=Demo\ncommand=demo\n"},
         {"bad command", "name=Demo\ncommand=bin/demo\n"},
         {"bad command", "name=Demo\ncommand=/bin/../demo\n"},
@@ -426,7 +467,7 @@ TEST_CASE("session.registry: each rule of 1.1 by a file that breaks it", "[sessi
         CHECK(Why(text) == reason);
     }
     CHECK(Parses(with("rights=signal,net-client,ipc")));
-    CHECK(Parses(with("view=/a:r,/b:w,/c:x,/d:rwx,/e:xwr,/f:r,/g:r,/h:r,/i:r,/j:r,/k:r,/l:r,/m:r,/n:r,/o:r,/p:r")));
+    CHECK(Parses(with("view=/a:r,/b:w,/c:x,/d:rwx,/e:xwr,/f:r,/g:r,/h:r,/i:r,/j:r")));
     CHECK(Parses("name=Demo\ncommand=/a 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15\n"));
     CHECK(Parses("name=Demo\ncommand=\"/bin/my demo\" \"a b\"\n"));
     CHECK(Parses(with("icon=arrow")));
@@ -2222,6 +2263,7 @@ TEST_CASE("session S7-2: an app's rights are its entry's, at most an unconfined 
     CHECK(AppRights(entry) == 0);
     entry.rights = All;
     entry.view = "/system:rx";
+    entry.confined = true;
     CHECK(AppRights(entry) == (UnconfinedAppRights & ~U::RightElevate));
 
     entry = AppEntry();
@@ -2298,4 +2340,78 @@ TEST_CASE("session S7-3: the greeter starts as _greeter with no right, nothing e
     }
     CHECK(RightsToStart(Kind::Greeter, FeatherOS::User::RightsAll) == 0);
     CHECK(SetsRightsOnStart(Kind::Greeter));
+}
+
+namespace
+{
+
+LaunchPlan ConfinedPlan(const std::string& view)
+{
+    AppEntry entry;
+    entry.id = "notes";
+    entry.command = "/system/notes";
+    entry.view = view;
+    entry.confined = !view.empty();
+    LaunchPlan plan;
+    uint32_t status = 0;
+    REQUIRE(PlanLaunch(entry, 0, 0, &plan, &status));
+    return plan;
+}
+
+std::string Text(const std::vector<ViewGrant>& view)
+{
+    namespace U = FeatherOS::User;
+    std::string text;
+    for (const ViewGrant& grant : view)
+    {
+        text += (text.empty() ? "" : ",") + grant.path + ":" +
+                ((grant.access & U::ViewRead) != 0 ? "r" : "") +
+                ((grant.access & U::ViewWrite) != 0 ? "w" : "") +
+                ((grant.access & U::ViewExecute) != 0 ? "x" : "");
+    }
+    return text;
+}
+
+} // namespace
+
+TEST_CASE("session S8-0: the greeter's and the compositor's views", "[session]")
+{
+    CHECK(Text(GreeterView()) == "/system:rx");
+    CHECK(Text(CompositorView()) == "/system:rx,/proc:r,/dev/fb0:rw,/dev/mouse:r");
+    CHECK(Text(CompositorView(true)) == "/system:rx,/proc:r,/dev/fb0:rw,/dev/mouse:r,/tmp:r");
+
+    CHECK_FALSE(StartsTester({"compositor", "--log"}));
+    CHECK_FALSE(StartsTester({"compositor", "--start-role", "shell", "x"}));
+    CHECK_FALSE(StartsTester({"compositor", "--start-role"}));
+    CHECK(StartsTester({"compositor", "--log", "--start-role", "tester", "uitest --script /tmp/t"}));
+}
+
+TEST_CASE("session S8-0: an app's view is /system, its own folder and its entry's", "[session]")
+{
+    std::vector<ViewGrant> view;
+    std::vector<std::string> folders;
+
+    const LaunchPlan plan = ConfinedPlan("/etc:r,/tmp:rw");
+    CHECK(plan.Confined());
+    REQUIRE(AppView(plan, "/home/mark", &view, &folders));
+    CHECK(Text(view) == "/system:rx,/home/mark/Library/notes:rw,/etc:r,/tmp:rw");
+    CHECK(folders == std::vector<std::string>{"/home/mark/Library", "/home/mark/Library/notes"});
+
+    REQUIRE(AppView(plan, "/home/mark/", &view, &folders));
+    CHECK(view[1].path == "/home/mark/Library/notes");
+    REQUIRE(AppView(plan, "/", &view, &folders));
+    CHECK(view[1].path == "/Library/notes");
+
+    // Without a user there is no folder to make or to give.
+    REQUIRE(AppView(plan, "", &view, &folders));
+    CHECK(Text(view) == "/system:rx,/etc:r,/tmp:rw");
+    CHECK(folders.empty());
+
+    CHECK_FALSE(ConfinedPlan("").Confined());
+    CHECK_FALSE(AppView(ConfinedPlan(""), "/home/mark", &view, &folders));
+
+    // 4 devices + /system + the folder + 10 of the entry's fill the 16.
+    const LaunchPlan full = ConfinedPlan("/a:r,/b:r,/c:r,/d:r,/e:r,/f:r,/g:r,/h:r,/i:r,/j:r");
+    REQUIRE(AppView(full, "/home/mark", &view, &folders));
+    CHECK(view.size() + 4 == FeatherOS::User::MaximumViewEntries);
 }

@@ -1,5 +1,9 @@
 #include "file_dialog.h"
 
+#ifndef FEATHEROS_DOCUMENT_HOST_USER
+#include "portal_client.h"
+#endif
+
 #include "../text/utf8.h"
 #include "controls/button.h"
 #include "controls/label.h"
@@ -632,6 +636,13 @@ void ForgetFileDialogPlace()
 void ShowFileDialog(Window& window, const FileDialogOptions& options, bool save,
                     std::function<void(std::unique_ptr<Document>)> done)
 {
+#ifndef FEATHEROS_DOCUMENT_HOST_USER
+    if (options.files == nullptr && UsesPortal())
+    {
+        ShowPortalFileDialog(window, options, save, std::move(done));
+        return;
+    }
+#endif
     std::make_shared<FileDialog>(window, options, save, std::move(done))->Show();
 }
 

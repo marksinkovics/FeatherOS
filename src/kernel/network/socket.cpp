@@ -74,6 +74,8 @@ struct Socket
     bool orphaned GUARDED_BY(socket_lock);
     // Its last descriptor closed while a call still holds the socket: calls that would wait fail.
     bool revoked GUARDED_BY(socket_lock);
+    // Set before the socket is linked, and not changed after.
+    Accounts::Payer payer;
 };
 
 namespace
@@ -606,7 +608,8 @@ uint64_t RunTcpTask(void*)
 
 } // namespace
 
-uint64_t Create(uint64_t family, uint64_t type, uint64_t protocol, Socket** socket)
+uint64_t Create(uint64_t family, uint64_t type, uint64_t protocol, Socket** socket,
+                const Accounts::Payer& payer)
 {
     if (socket == nullptr)
     {
@@ -657,6 +660,7 @@ uint64_t Create(uint64_t family, uint64_t type, uint64_t protocol, Socket** sock
     }
     created->version = ipv6 ? IpVersion::V6 : IpVersion::V4;
     created->kind = kind;
+    created->payer = payer;
     {
         Sync::SpinLockGuard guard(socket_lock);
         created->queue = queue;
@@ -811,7 +815,7 @@ uint64_t Connect(Socket* socket, const Endpoint& remote, InterruptCheck interrup
         if (!User::IsSyscallError(refused))
         {
             connection->Connect(socket->port, remote.port, initial_sequence,
-                                LocalMss(socket->version));
+                                LocalMss(socket->version), socket->payer);
             socket->connection = connection;
             socket->remote = remote;
             socket->local_address = source;
@@ -1254,7 +1258,8 @@ void DeliverTcp(const Endpoint& source, const Endpoint& destination, const TcpSe
                  PendingCountLocked(listener) < listener->backlog)
         {
             child_connection->Accept(segment, initial_sequence,
-                                     LocalMss(destination.address.version));
+                                     LocalMss(destination.address.version), listener->payer);
+            child->payer = listener->payer;
             child->connection = child_connection;
             child->version = destination.address.version;
             child->kind = Kind::Tcp;

@@ -26,11 +26,16 @@ struct SpawnWithRequest
     bool set_directory = false;
     // The user address of the path, for the caller that resolves it.
     uint64_t directory = 0;
+    // With choice.set_view: the user address of the User::ViewEntry array and its length, 1 to
+    // MaximumViewEntries. choice.view stays null: the syscall builds the view from the entries.
+    uint64_t view = 0;
+    uint32_t view_count = 0;
 };
 
 // 0, or SyscallErrorInvalidArgument for a bit or field that is reserved, unused without its flag,
-// out of range or too large; the view's flag and fields are refused until S4. `parsed` is
-// untouched on failure. The rights asked for are not compared with the caller's: Derive does.
+// out of range or too large, or for the view's flag without 1 to MaximumViewEntries entries at a
+// non-null address (and either field without the flag). `parsed` is untouched on failure. The
+// rights asked for are not compared with the caller's: Derive does.
 uint64_t ParseSpawnRequest(const User::SpawnRequest& request, SpawnWithRequest* parsed);
 
 // The most children (alive or not yet waited for) the caller may allow itself: 128 with Identity,

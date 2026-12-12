@@ -141,9 +141,9 @@ uint64_t SendUser(const Caller& caller, Endpoint* endpoint, uint64_t buffer, uin
         {
             return total > 0 ? total : User::SyscallErrorBadAddress;
         }
-        const uint64_t sent =
-            LocalSockets::Send(endpoint, chunk, wanted, total == 0 ? files : nullptr,
-                               total == 0 ? file_count : 0, caller.interrupted, nonblocking);
+        const uint64_t sent = LocalSockets::Send(
+            endpoint, chunk, wanted, total == 0 ? files : nullptr, total == 0 ? file_count : 0,
+            caller.interrupted, nonblocking, caller.payer);
         if (sent == User::SyscallErrorBrokenPipe && raise_signal &&
             caller.raise_pipe_signal != nullptr)
         {
@@ -188,7 +188,8 @@ uint64_t ReceiveUser(const Caller& caller, Endpoint* endpoint, uint64_t buffer, 
 uint64_t CreateSocket(const Caller& caller, uint64_t type, uint64_t protocol)
 {
     const uint64_t checked = CheckType(type, protocol);
-    return checked != 0 ? checked : Files::CreateLocalSocket(caller.files, type & TypeFlags);
+    return checked != 0 ? checked
+                        : Files::CreateLocalSocket(caller.files, type & TypeFlags, caller.payer);
 }
 
 uint64_t CreatePair(const Caller& caller, uint64_t family, uint64_t type, uint64_t descriptors)
@@ -207,8 +208,8 @@ uint64_t CreatePair(const Caller& caller, uint64_t family, uint64_t type, uint64
         return User::SyscallErrorBadAddress;
     }
     uint64_t ends[2];
-    const uint64_t created = Files::CreateLocalSocketPair(caller.files, type & TypeFlags,
-                                                          caller.process_id, &ends[0], &ends[1]);
+    const uint64_t created = Files::CreateLocalSocketPair(
+        caller.files, type & TypeFlags, caller.process_id, &ends[0], &ends[1], caller.payer);
     if (User::IsSyscallError(created))
     {
         return created;
@@ -243,7 +244,7 @@ uint64_t Bind(const Caller& caller, uint64_t descriptor, uint64_t address)
     {
         return User::SyscallErrorNotPermitted;
     }
-    return LocalSockets::Bind(endpoint, name, length);
+    return LocalSockets::Bind(endpoint, name, length, caller.payer);
 }
 
 uint64_t Connect(const Caller& caller, uint64_t descriptor, uint64_t address)
@@ -270,7 +271,8 @@ uint64_t Connect(const Caller& caller, uint64_t descriptor, uint64_t address)
     }
     const User::PeerCredentials owner =
         Security::ToPeerCredentials(*caller.credentials, caller.process_id);
-    return LocalSockets::Connect(endpoint, name, length, owner, caller.interrupted, nonblocking);
+    return LocalSockets::Connect(endpoint, name, length, owner, caller.interrupted, nonblocking,
+                                 caller.payer);
 }
 
 uint64_t Listen(const Caller& caller, uint64_t descriptor, uint64_t backlog)

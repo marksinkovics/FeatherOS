@@ -3,6 +3,7 @@
 #include "user/command_line.h"
 #include "user/desktop/session/control.h"
 #include "user/desktop/wire/messages.h"
+#include "user/security_names.h"
 
 namespace FeatherOS::Desktop::Session
 {
@@ -43,9 +44,53 @@ uint64_t LaunchPlan::Rights() const
     return m_rights;
 }
 
+const char* LaunchPlan::View() const
+{
+    return m_view;
+}
+
+bool LaunchPlan::Confined() const
+{
+    return m_confined;
+}
+
 bool LaunchPlan::Single() const
 {
     return m_single;
+}
+
+std::vector<ViewGrant> GreeterView()
+{
+    return {{"/system", User::ViewRead | User::ViewExecute}};
+}
+
+std::vector<ViewGrant> CompositorView(bool tester)
+{
+    std::vector<ViewGrant> view = {{"/system", User::ViewRead | User::ViewExecute},
+                                   {"/proc", User::ViewRead},
+                                   {"/dev/fb0", User::ViewRead | User::ViewWrite},
+                                   {"/dev/mouse", User::ViewRead}};
+#if FEATHEROS_TEST_BUILD
+    if (tester)
+    {
+        view.push_back({"/tmp", User::ViewRead});
+    }
+#else
+    (void)tester;
+#endif
+    return view;
+}
+
+bool StartsTester(const std::vector<std::string>& compositor_words)
+{
+    for (size_t index = 0; index + 1 < compositor_words.size(); ++index)
+    {
+        if (compositor_words[index] == "--start-role" && compositor_words[index + 1] == "tester")
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 size_t CleanNote(std::string_view name, char* out)
@@ -83,7 +128,7 @@ size_t CleanNote(std::string_view name, char* out)
 uint64_t AppRights(const AppEntry& entry)
 {
     const uint64_t cap =
-        entry.view.empty() ? UnconfinedAppRights : UnconfinedAppRights & ~User::RightElevate;
+        entry.confined ? UnconfinedAppRights & ~User::RightElevate : UnconfinedAppRights;
     return entry.rights & cap;
 }
 
@@ -124,9 +169,44 @@ bool PlanLaunch(const AppEntry& entry, size_t documents, size_t running, LaunchP
     // user made (GrantByUser).
     made.m_roles = entry.role & (RoleSettings | RoleTasks | RoleCapture);
     made.m_rights = AppRights(entry);
+    for (size_t at = 0; at < entry.view.size() && at < MaxViewBytes; ++at)
+    {
+        made.m_view[at] = entry.view[at];
+    }
+    made.m_confined = entry.confined;
     made.m_single = (entry.flags & AppSingle) != 0;
     *plan = made;
     *status = static_cast<uint32_t>(LaunchStatus::Started);
+    return true;
+}
+
+bool AppView(const LaunchPlan& plan, std::string_view home, std::vector<ViewGrant>* view,
+             std::vector<std::string>* folders)
+{
+    User::ViewText parsed;
+    if (!plan.Confined() ||
+        !User::ParseView(plan.View(), std::char_traits<char>::length(plan.View()), &parsed))
+    {
+        return false;
+    }
+    view->clear();
+    folders->clear();
+    view->push_back({"/system", User::ViewRead | User::ViewExecute});
+    if (!home.empty())
+    {
+        while (home.size() > 1 && home.back() == '/')
+        {
+            home.remove_suffix(1);
+        }
+        const std::string library = (home == "/" ? "" : std::string(home)) + "/Library";
+        const std::string folder = library + "/" + plan.AppId();
+        view->push_back({folder, User::ViewRead | User::ViewWrite});
+        *folders = {library, folder};
+    }
+    for (uint32_t index = 0; index < parsed.count; ++index)
+    {
+        view->push_back({parsed.entries[index].path, parsed.entries[index].access});
+    }
     return true;
 }
 

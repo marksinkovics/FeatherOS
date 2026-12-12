@@ -82,6 +82,10 @@ struct SpawnRequest
     // the greeter or the text shell.
     bool as_user = false;
     SessionIdentity identity = {};
+    // What the program may reach, before libc's four devices; empty for no view.
+    std::vector<ViewGrant> view;
+    // Made as the user, in order, before the spawn; an existing one is no failure.
+    std::vector<std::string> folders;
 };
 
 enum class NameStatus : uint8_t
@@ -140,6 +144,8 @@ struct Config
     // Empty for none.
     std::vector<std::string> shell;
     std::vector<std::string> reader;
+    // The portal of S8; empty for none.
+    std::vector<std::string> portal;
     std::vector<std::string> text_shell;
     // The first compositor of this process gets --boot-veil (M43 1.8).
     bool boot_veil = false;
@@ -325,6 +331,7 @@ private:
     SessionIdentity m_identity = {};
     Service m_shell;
     Service m_reader;
+    Service m_portal;
     std::vector<int64_t> m_compositor_ends;
 
     std::vector<uint8_t> m_queue;

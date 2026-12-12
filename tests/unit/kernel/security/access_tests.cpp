@@ -244,7 +244,8 @@ TEST_CASE("access T2: a hard link needs a file the caller owns or a regular one 
     }
 }
 
-TEST_CASE("ViewAllows: no view allows every path, any view refuses all until S4", "[security][access]")
+TEST_CASE("ViewAllows: no view allows every path, a view only what its entries give",
+          "[security][access]")
 {
     const char* const paths[] = {"/", "/etc/shadow", "/dev/fb0"};
     for (const char* path : paths)
@@ -252,9 +253,12 @@ TEST_CASE("ViewAllows: no view allows every path, any view refuses all until S4"
         INFO(path);
         CHECK(Security::ViewAllows(nullptr, path, 0));
         CHECK(Security::ViewAllows(nullptr, path, User::ViewWrite));
-        char stand_in = 0;
-        const auto* view = reinterpret_cast<const Security::View*>(&stand_in);
-        CHECK_FALSE(Security::ViewAllows(view, path, 0));
-        CHECK_FALSE(Security::ViewAllows(view, path, User::ViewRead));
     }
+    const Security::ViewPath entry{"/dev", 4, User::ViewRead};
+    const Security::View* view = Security::MakeView(&entry, 1);
+    REQUIRE(view != nullptr);
+    CHECK(Security::ViewAllows(view, "/dev/fb0", User::ViewRead));
+    CHECK_FALSE(Security::ViewAllows(view, "/dev/fb0", User::ViewWrite));
+    CHECK_FALSE(Security::ViewAllows(view, "/etc/shadow", 0));
+    Security::Release(view);
 }
