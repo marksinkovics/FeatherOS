@@ -350,6 +350,18 @@ void ShellApp::OnAppSetting(uint32_t app, const Wire::SettingSet& body)
     m_connection.SettingValue(body.serial, answer.c_str());
 }
 
+namespace
+{
+
+bool SameLook(const Wire::SetLook& a, const Wire::SetLook& b)
+{
+    return a.theme == b.theme && a.accent == b.accent && a.flags == b.flags &&
+           a.workspace_count == b.workspace_count && a.pointer_size == b.pointer_size &&
+           a.pointer_speed == b.pointer_speed && a.idle_seconds == b.idle_seconds;
+}
+
+} // namespace
+
 void ShellApp::ApplyAskedSettings(const Settings& before)
 {
     if (before.bar_items != m_settings.bar_items)
@@ -358,12 +370,7 @@ void ShellApp::ApplyAskedSettings(const Settings& before)
         RefreshBar();
         RefreshEditBar();
     }
-    if (LookOf(before).theme != LookOf(m_settings).theme || before.accent != m_settings.accent ||
-        before.motion != m_settings.motion || before.buttons_left != m_settings.buttons_left ||
-        before.wallpaper_ridges != m_settings.wallpaper_ridges ||
-        before.workspaces != m_settings.workspaces ||
-        before.scroll_natural != m_settings.scroll_natural ||
-        before.pointer_speed != m_settings.pointer_speed)
+    if (!SameLook(LookOf(before), LookOf(m_settings)))
     {
         m_connection.SetLook(LookOf(m_settings));
     }
