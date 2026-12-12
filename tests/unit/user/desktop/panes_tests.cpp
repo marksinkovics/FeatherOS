@@ -60,7 +60,7 @@ TEST_CASE("settings T17: a pane has rows or one sentence, and a disabled row say
         }
     }
     CHECK(built == 8);
-    for (const char* id : {"display", "disks", "network", "about"})
+    for (const char* id : {"display", "disks", "network", "about", "datetime"})
     {
         CHECK(SP::FindPane(id)->info != SP::Info::None);
     }

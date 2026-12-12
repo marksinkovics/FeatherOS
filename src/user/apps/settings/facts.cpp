@@ -2,6 +2,8 @@
 
 #include "user/apps/files/format.h"
 
+#include <stdio.h>
+
 #include <algorithm>
 #include <array>
 #include <string_view>
@@ -255,6 +257,24 @@ std::vector<InfoRow> AboutRows(const Facts& facts)
     return rows;
 }
 
+std::vector<InfoRow> DateTimeRows(const Facts& facts)
+{
+    std::vector<InfoRow> rows;
+    if (!facts.zone_known)
+    {
+        rows.push_back({"Time zone", std::string(Unavailable), false});
+        return rows;
+    }
+    rows.push_back({"Time zone", facts.zone.empty() ? std::string("UTC") : facts.zone, false});
+    rows.push_back({"Abbreviation", facts.zone_abbreviation, false});
+    const int32_t minutes = (facts.zone_offset < 0 ? -facts.zone_offset : facts.zone_offset) / 60;
+    char offset[16];
+    snprintf(offset, sizeof(offset), "UTC%c%02d:%02d", facts.zone_offset < 0 ? '-' : '+',
+             static_cast<int>(minutes / 60), static_cast<int>(minutes % 60));
+    rows.push_back({"Offset", offset, false});
+    return rows;
+}
+
 std::vector<InfoRow> InfoRows(SP::Info info, const Facts& facts)
 {
     switch (info)
@@ -267,6 +287,8 @@ std::vector<InfoRow> InfoRows(SP::Info info, const Facts& facts)
         return NetworkRows(facts);
     case SP::Info::About:
         return AboutRows(facts);
+    case SP::Info::DateTime:
+        return DateTimeRows(facts);
     case SP::Info::None:
         break;
     }

@@ -52,6 +52,7 @@ enum class Info : uint8_t
     Disks,
     Network,
     About,
+    DateTime,
 };
 
 // A pane with rows is built; one with `info` lists facts and then `sentence`, if any; one with

@@ -12,7 +12,9 @@
 #include <featheros.h>
 #include <netinet/in.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <string>
@@ -107,6 +109,33 @@ SettingsApp::NetworkState ReadNetwork()
     return state;
 }
 
+void ReadZone(SettingsApp::Facts& facts)
+{
+    tzset();
+    const time_t now = time(nullptr);
+    struct tm local;
+    if (now == static_cast<time_t>(-1) || localtime_r(&now, &local) == nullptr)
+    {
+        return;
+    }
+    char abbreviation[16];
+    if (strftime(abbreviation, sizeof(abbreviation), "%Z", &local) == 0)
+    {
+        return;
+    }
+    // timegm reads the local fields as UTC, so the difference is the offset.
+    struct tm copy = local;
+    facts.zone_offset = static_cast<int32_t>(timegm(&copy) - now);
+    facts.zone_abbreviation = abbreviation;
+    const char* environment = getenv("TZ");
+    facts.zone = environment != nullptr ? environment : ReadText("/etc/timezone");
+    while (!facts.zone.empty() && (facts.zone.back() == '\n' || facts.zone.back() == ' '))
+    {
+        facts.zone.pop_back();
+    }
+    facts.zone_known = true;
+}
+
 class Sender final : public SettingsApp::Link
 {
 public:
@@ -136,6 +165,7 @@ public:
         facts.width = m_connection.OutputWidth();
         facts.height = m_connection.OutputHeight();
         facts.scale = m_connection.OutputScale();
+        ReadZone(facts);
 #if defined(__x86_64__)
         facts.architecture = "x86-64";
 #elif defined(__aarch64__)

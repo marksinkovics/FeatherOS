@@ -31,7 +31,15 @@ private:
     bool overflowed = false;
 };
 
-template <typename Time> void Convert(Output& output, char conversion, const Time& time)
+// What %Z and %z print: the zone's abbreviation and its offset east of UTC.
+struct ZoneText
+{
+    const char* name = "UTC";
+    long offset = 0;
+};
+
+template <typename Time>
+void Convert(Output& output, char conversion, const Time& time, const ZoneText& zone)
 {
     const int weekday = time.tm_wday >= 0 && time.tm_wday < 7 ? time.tm_wday : 0;
     const int month = time.tm_mon >= 0 && time.tm_mon < 12 ? time.tm_mon : 0;
@@ -52,15 +60,15 @@ template <typename Time> void Convert(Output& output, char conversion, const Tim
         output.Text(MonthNames[month]);
         break;
     case 'c':
-        Convert(output, 'a', time);
+        Convert(output, 'a', time, zone);
         output.Put(' ');
-        Convert(output, 'b', time);
+        Convert(output, 'b', time, zone);
         output.Put(' ');
-        Convert(output, 'e', time);
+        Convert(output, 'e', time, zone);
         output.Put(' ');
-        Convert(output, 'T', time);
+        Convert(output, 'T', time, zone);
         output.Put(' ');
-        Convert(output, 'Y', time);
+        Convert(output, 'Y', time, zone);
         break;
     case 'C':
         output.Number((time.tm_year + 1900) / 100, 2, '0');
@@ -69,21 +77,21 @@ template <typename Time> void Convert(Output& output, char conversion, const Tim
         output.Number(time.tm_mday, 2, '0');
         break;
     case 'D':
-        Convert(output, 'm', time);
+        Convert(output, 'm', time, zone);
         output.Put('/');
-        Convert(output, 'd', time);
+        Convert(output, 'd', time, zone);
         output.Put('/');
-        Convert(output, 'y', time);
+        Convert(output, 'y', time, zone);
         break;
     case 'e':
         output.Number(time.tm_mday, 2, ' ');
         break;
     case 'F':
-        Convert(output, 'Y', time);
+        Convert(output, 'Y', time, zone);
         output.Put('-');
-        Convert(output, 'm', time);
+        Convert(output, 'm', time, zone);
         output.Put('-');
-        Convert(output, 'd', time);
+        Convert(output, 'd', time, zone);
         break;
     case 'H':
         output.Number(time.tm_hour, 2, '0');
@@ -107,18 +115,18 @@ template <typename Time> void Convert(Output& output, char conversion, const Tim
         output.Text(time.tm_hour < 12 ? "AM" : "PM");
         break;
     case 'r':
-        Convert(output, 'I', time);
+        Convert(output, 'I', time, zone);
         output.Put(':');
-        Convert(output, 'M', time);
+        Convert(output, 'M', time, zone);
         output.Put(':');
-        Convert(output, 'S', time);
+        Convert(output, 'S', time, zone);
         output.Put(' ');
-        Convert(output, 'p', time);
+        Convert(output, 'p', time, zone);
         break;
     case 'R':
-        Convert(output, 'H', time);
+        Convert(output, 'H', time, zone);
         output.Put(':');
-        Convert(output, 'M', time);
+        Convert(output, 'M', time, zone);
         break;
     case 'S':
         output.Number(time.tm_sec, 2, '0');
@@ -127,11 +135,11 @@ template <typename Time> void Convert(Output& output, char conversion, const Tim
         output.Put('\t');
         break;
     case 'T':
-        Convert(output, 'H', time);
+        Convert(output, 'H', time, zone);
         output.Put(':');
-        Convert(output, 'M', time);
+        Convert(output, 'M', time, zone);
         output.Put(':');
-        Convert(output, 'S', time);
+        Convert(output, 'S', time, zone);
         break;
     case 'u':
         output.Number(weekday == 0 ? 7 : weekday, 1, '0');
@@ -140,10 +148,10 @@ template <typename Time> void Convert(Output& output, char conversion, const Tim
         output.Number(weekday, 1, '0');
         break;
     case 'x':
-        Convert(output, 'D', time);
+        Convert(output, 'D', time, zone);
         break;
     case 'X':
-        Convert(output, 'T', time);
+        Convert(output, 'T', time, zone);
         break;
     case 'y':
         output.Number((time.tm_year + 1900) % 100, 2, '0');
@@ -151,12 +159,16 @@ template <typename Time> void Convert(Output& output, char conversion, const Tim
     case 'Y':
         output.Number(time.tm_year + 1900, 1, '0');
         break;
-    // Every time is UTC.
     case 'z':
-        output.Text("+0000");
+    {
+        const long magnitude = zone.offset < 0 ? -zone.offset : zone.offset;
+        output.Put(zone.offset < 0 ? '-' : '+');
+        output.Number(magnitude / 3600, 2, '0');
+        output.Number(magnitude % 3600 / 60, 2, '0');
         break;
+    }
     case 'Z':
-        output.Text("UTC");
+        output.Text(zone.name);
         break;
     case '%':
         output.Put('%');
@@ -170,10 +182,12 @@ template <typename Time> void Convert(Output& output, char conversion, const Tim
 
 } // namespace TimeFormatDetail
 
-// strftime for the "C" locale. Returns the length written, or 0 (with an empty buffer) if the
-// result and its terminator do not fit. Time is struct tm, or anything with its fields.
+// strftime for the "C" locale; %Z and %z come from `zone`, UTC by default. Returns the length
+// written, or 0 (with an empty buffer) if the result and its terminator do not fit. Time is struct
+// tm, or anything with its fields.
 template <typename Time>
-size_t FormatTime(char* buffer, size_t size, const char* format, const Time& time)
+size_t FormatTime(char* buffer, size_t size, const char* format, const Time& time,
+                  const TimeFormatDetail::ZoneText& zone = {})
 {
     TimeFormatDetail::Output output(buffer, size);
     for (; *format != '\0'; ++format)
@@ -189,7 +203,7 @@ size_t FormatTime(char* buffer, size_t size, const char* format, const Time& tim
             output.Put('%');
             break;
         }
-        TimeFormatDetail::Convert(output, *format, time);
+        TimeFormatDetail::Convert(output, *format, time, zone);
     }
     return output.Finish();
 }

@@ -44,6 +44,7 @@ from smoke.cases.splash import CaseFor as SplashCase
 from smoke.cases.storage import Storage
 from smoke.cases.storage_policy import StoragePolicy
 from smoke.cases.timer import Timer
+from smoke.cases.timezone import Timezone
 from smoke.cases.usb import Usb
 from smoke.cases.usb_hub import UsbHub
 from smoke.cases.usb_keys import UsbFallback, UsbKeys
@@ -281,6 +282,11 @@ SWITCHES = {
     ),
     "calc": (Calc, "Send a calculator command and expect its result"),
     "shell": (Shell, "Run shell commands and expect their output"),
+    "timezone": (
+        Timezone,
+        "Set time zones with the timezone program and expect date and ls -l "
+        "to show local time",
+    ),
 }
 
 

@@ -16,6 +16,7 @@ set(FEATHEROS_PROGRAMS
     compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements
     chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest settest:settest sudo:sudo su:su service:service sysconf:sysconf
     trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app viewer:viewer taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot
+    timezone:timezone
 )
 # Programs that define _start themselves instead of linking the C library's, which calls main.
 # The kernel's own tests run test_program and read the raw arguments block; hardening runs

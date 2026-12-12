@@ -109,7 +109,7 @@ void PrintLong(const dirent& entry, const struct stat* status)
     ModeText(status->st_mode, mode);
     char modified[24] = "?";
     tm time = {};
-    if (gmtime_r(&status->st_mtime, &time) != nullptr)
+    if (localtime_r(&status->st_mtime, &time) != nullptr)
     {
         strftime(modified, sizeof(modified), "%Y-%m-%d %H:%M", &time);
     }

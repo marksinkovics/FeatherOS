@@ -37,6 +37,10 @@ struct Facts
     uint32_t height = 0;
     uint32_t scale = 0; // thousandths
     std::string architecture;
+    std::string zone;              // /etc/timezone or TZ, empty for UTC
+    std::string zone_abbreviation; // "CET"
+    int32_t zone_offset = 0;       // seconds east of UTC now
+    bool zone_known = false;
 
     bool operator==(const Facts&) const = default;
 };
@@ -55,6 +59,7 @@ std::vector<InfoRow> DiskRows(const Facts& facts);
 std::vector<InfoRow> DisplayRows(const Facts& facts);
 std::vector<InfoRow> NetworkRows(const Facts& facts);
 std::vector<InfoRow> AboutRows(const Facts& facts);
+std::vector<InfoRow> DateTimeRows(const Facts& facts);
 std::vector<InfoRow> InfoRows(Desktop::SettingsPanes::Info info, const Facts& facts);
 
 // The number after `key:` in a /proc text, false when the key is missing.

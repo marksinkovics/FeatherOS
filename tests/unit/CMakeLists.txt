@@ -411,6 +411,7 @@ add_executable(featheros_unit_tests
     libc/scanf_tests.cpp
     libc/spawn_request_tests.cpp
     libc/time_format_tests.cpp
+    libc/tz_tests.cpp
     libc/unicode_conversion_tests.cpp
     libc/wide_division_tests.cpp
     libcxx/algorithm_tests.cpp
@@ -522,6 +523,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/libc/scan.cpp"
     "${FEATHEROS_ROOT}/src/libc/spawn_request.cpp"
     "${FEATHEROS_ROOT}/src/libc/time_format.cpp"
+    "${FEATHEROS_ROOT}/src/libc/tz.cpp"
     "${FEATHEROS_ROOT}/src/libc/unicode_conversion.cpp"
     "${FEATHEROS_ROOT}/src/libc/wide_division.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/atomic_wait.cpp"
@@ -910,6 +912,7 @@ target_compile_definitions(featheros_unit_tests PRIVATE FEATHEROS_HOST_TEST FEAT
     FEATHEROS_STD_NAMESPACE=featheros_std
     FEATHEROS_FONT_DIRECTORY="${FEATHEROS_ROOT}/initramfs/fonts"
     FEATHEROS_APPS_DIRECTORY="${FEATHEROS_ROOT}/initramfs/apps"
+    FEATHEROS_ZONEINFO_DIRECTORY="${FEATHEROS_ROOT}/initramfs/zoneinfo"
     FEATHEROS_SYSCALL_ABI_HEADER="${FEATHEROS_ROOT}/src/user/syscall_abi.h"
     FEATHEROS_FILES_SOURCE="${FEATHEROS_ROOT}/src/kernel/files.cpp"
     FEATHEROS_PROCESS_SOURCE="${FEATHEROS_ROOT}/src/kernel/process.cpp"

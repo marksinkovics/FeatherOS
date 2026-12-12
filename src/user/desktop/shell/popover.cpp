@@ -503,7 +503,7 @@ void ClockPopover::Build(int64_t epoch_seconds, bool fresh)
     panel->Add(std::make_unique<UI::Label>(ClockTime(epoch_seconds), UI::TypeRole::Title));
     panel->Add(
         std::make_unique<UI::Label>(ClockDate(epoch_seconds), UI::TypeRole::Body, UI::Tone::Muted));
-    panel->Add(MakeMonth(MonthOf(epoch_seconds)));
+    panel->Add(MakeMonth(MonthOf(ZoneSeconds(epoch_seconds))));
 
     const int32_t width = px(ClockPopoverWidth) + inset.left + inset.right;
     const int32_t height = panel->Measure(width).height;

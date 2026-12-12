@@ -30,6 +30,7 @@ TOGGLES = (
     "STORAGE_TEST",
     "NETWORK_TEST",
     "CALC_TEST",
+    "TIMEZONE_TEST",
     "SHELL_TEST",
     "INPUT_TEST",
     "KEYMAP_TEST",
@@ -630,6 +631,7 @@ CASES = [
     *Both(340, "games_featherfall", GRAPHICS_TEST=ON, GAMES_DESKTOP=ON),
     *Both(342, "games_wickdeep", DUNGEON_TEST=ON, GAMES_DESKTOP=ON),
     *Both(344, "apps_games", APPS_TEST=ON, APPS_PART="games"),
+    *Both(380, "timezone", TIMEZONE_TEST=ON),
     # The same at 1920x1080 (M41 T23).
     *Both(170, "elements_1080p", ELEMENTS_TEST=ON, SCREEN="1920x1080"),
     # sectest's cases as user 1000 (security design T16 to T19, T21 to T23).

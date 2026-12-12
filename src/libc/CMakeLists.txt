@@ -38,6 +38,7 @@ add_library(featheros_c STATIC
     scan.cpp
     spawn_request.cpp
     time_format.cpp
+    tz.cpp
     ../user/auth/accounts.cpp
     ../user/calendar.cpp
     pseudo_terminal.cpp

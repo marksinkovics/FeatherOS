@@ -1,12 +1,11 @@
 #include "command_line.h"
 
-#include <chrono>
-#include <print>
 #include <stdio.h>
 #include <time.h>
 
 constexpr char Help[] = "usage: date\n"
-                        "Prints the current UTC date and time.";
+                        "Prints the current date and time in the system's time zone (TZ, else "
+                        "/etc/timezone, else UTC).";
 
 int main(int argc, char** argv)
 {
@@ -21,6 +20,14 @@ int main(int argc, char** argv)
         puts("date: clock unavailable");
         return 1;
     }
-    std::println("{:%F %T %Z}", std::chrono::sys_seconds(std::chrono::seconds(now)));
+    struct tm local;
+    char text[64];
+    if (localtime_r(&now, &local) == nullptr ||
+        strftime(text, sizeof(text), "%F %T %Z", &local) == 0)
+    {
+        puts("date: time out of range");
+        return 1;
+    }
+    puts(text);
     return 0;
 }

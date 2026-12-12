@@ -51,7 +51,7 @@ EXPECTED_PROGRAMS_OUTPUT = (
     "launch: cannot connect to the session: Connection refused",
 )
 # libctest checks the x87 long double functions only on x86-64.
-LIBCTEST_CHECKS = {"x86_64": 926, "aarch64": 914}
+LIBCTEST_CHECKS = {"x86_64": 934, "aarch64": 922}
 # `date` prints only the timestamp, unlike the boot log's "Wall clock:" line.
 DATE_OUTPUT = re.compile(
     r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC\r?$", re.MULTILINE

@@ -219,6 +219,7 @@ constexpr std::string_view NoSound = "FeatherOS has no sound driver";
 constexpr std::string_view NoPower = "FeatherOS has no battery or sleep support";
 
 constexpr std::string_view NoDiskChanges = "Mounting and ejecting are not available yet";
+constexpr std::string_view NoZoneChanges = "Change the zone with sudo timezone NAME in Terminal";
 constexpr std::string_view NoNetworkChanges = "Changing the addresses is not available yet";
 
 constexpr Pane Table[] = {
@@ -237,7 +238,7 @@ constexpr Pane Table[] = {
     {"network", "Network", Group::Network, {}, NoNetworkChanges, Info::Network},
     {"sharing", "Sharing", Group::Network, {}, NotAvailableYet},
     {"users", "Users", Group::System, {}, NotAvailableYet},
-    {"datetime", "Date & Time", Group::System, {}, NotAvailableYet},
+    {"datetime", "Date & Time", Group::System, {}, NoZoneChanges, Info::DateTime},
     {"services", "Services", Group::System, {}, NotAvailableYet},
     {"about", "About", Group::System, {}, {}, Info::About},
 };
