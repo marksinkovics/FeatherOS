@@ -30,6 +30,9 @@ constexpr size_t MaxKeywordsBytes = 95;
 constexpr size_t MaxCommandBytes = 255;
 constexpr size_t MaxCommandWords = 16;
 constexpr size_t MaxViewBytes = 255;
+// An entry's `view=` adds to libc's four devices, `/system` and the app's own folder, which
+// leave room for 10 of the 16 entries a view may have (S4 1.10).
+constexpr size_t MaxViewEntries = User::MaximumViewEntries - 4 - 2;
 
 constexpr uint32_t DefaultColor = 0x555D68;
 
@@ -55,13 +58,15 @@ struct AppEntry
     std::string description;
     std::string keywords;
     std::string command;           // an absolute path and arguments
-    std::string view;              // security.md 4.6's grammar, stored; unused until S4
+    std::string view;              // security.md 4.6's grammar, added to the confined defaults
     uint32_t glyph = 0;            // a wire glyph number (Wire::GlyphByName)
     uint32_t color = DefaultColor; // 0xRRGGBB
     Category category = Category::Accessories;
     uint32_t flags = 0;
     uint32_t role = 0; // 0, RoleSettings, RoleTasks or RoleCapture
     uint64_t rights = User::RightsAll;
+    // `confined=yes`, or any `view=`: the app gets a view even when its own part is empty (S8).
+    bool confined = false;
 };
 
 // An id is a file name with no path in it.

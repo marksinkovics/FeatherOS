@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "kernel/accounts.h"
 #include "kernel/memory/memory_object.h"
 #include "kernel/memory/page_allocator.h"
 #include "kernel/memory/regions.h"
@@ -12,6 +13,7 @@
 #include "support/heap_failure.h"
 #include "support/page_cache_host.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -1693,4 +1695,192 @@ TEST_CASE("user mappings K1: a slot that never grew a page is freed without a sh
     REQUIRE(SlotTaken(space, 0));
     REQUIRE(space.table.shootdowns == 0);
     space.RequireNoLeak();
+}
+
+namespace
+{
+
+namespace Accounts = FeatherOS::Accounts;
+
+constexpr std::uint32_t Payer1000 = 1000;
+
+// The frames x86-64 and aarch64 both spend below the root: a table for each 2 MiB, 1 GiB and
+// 512 GiB window that holds a mapped page.
+std::uint64_t ModelTableFrames(const FakeTable& table)
+{
+    std::uint64_t frames = 0;
+    for (const unsigned shift : {21U, 30U, 39U})
+    {
+        std::vector<std::uint64_t> windows;
+        for (const auto& [address, page] : table.pages)
+        {
+            (void)page;
+            windows.push_back(address >> shift);
+        }
+        std::sort(windows.begin(), windows.end());
+        frames += static_cast<std::uint64_t>(std::unique(windows.begin(), windows.end()) -
+                                             windows.begin());
+    }
+    return frames;
+}
+
+struct AccountedSpace : Space
+{
+    AccountedSpace(std::uint64_t frames = 1 << 20) : Space()
+    {
+        const std::uint64_t pools[Accounts::ResourceCount] = {};
+        Accounts::Reset();
+        Accounts::Configure(frames, frames * PageSize, pools);
+        program->payer = {Payer1000, false, false};
+    }
+    ~AccountedSpace()
+    {
+        Accounts::Reset();
+    }
+
+    std::uint64_t Held()
+    {
+        return Accounts::Charged(Payer1000, Accounts::Resource::UserPages);
+    }
+
+    std::uint64_t Tables()
+    {
+        FeatherOS::Sync::SpinLockGuard guard(program->memory_lock);
+        return program->table_pages;
+    }
+
+    void RequireAccountMatches()
+    {
+        RequireConsistent();
+        REQUIRE(Held() == Charged() + Tables());
+        const std::uint64_t tables = Tables();
+        REQUIRE(tables >= ModelTableFrames(table));
+        FeatherOS::Sync::SpinLockGuard guard(program->memory_lock);
+        REQUIRE(tables == program->regions.TableFrames());
+    }
+};
+
+} // namespace
+
+TEST_CASE("accounts S5-2 T4: the table bound covers the frames for 1, 2 and 256 regions",
+          "[user_mappings][accounts]")
+{
+    for (const int regions : {1, 2, 256})
+    {
+        INFO(regions << " regions");
+        AccountedSpace space;
+        for (int index = 0; index < regions; ++index)
+        {
+            REQUIRE_FALSE(IsError(space.Map(1)));
+        }
+        space.RequireAccountMatches();
+        REQUIRE(space.Tables() == 3);
+        REQUIRE(space.Held() == static_cast<std::uint64_t>(regions) + 3);
+        for (const MappedRegion& region : space.Regions())
+        {
+            REQUIRE(space.Unmap(region.start, PageSize) == 0);
+        }
+        space.RequireEmpty();
+        REQUIRE(space.Held() == 0);
+        REQUIRE(space.Tables() == 0);
+        space.RequireNoLeak();
+    }
+}
+
+TEST_CASE("accounts S5-2 T4: regions in different 2 MiB windows each need a table, and give it back",
+          "[user_mappings][accounts]")
+{
+    for (const int keepers : {1, 2, 128})
+    {
+        INFO(keepers << " windows");
+        AccountedSpace space;
+        Memory::Object* filler = Memory::CreateObject();
+        REQUIRE(Memory::SizeObject(filler, 511, 0) == 0);
+        std::vector<std::uint64_t> fillers;
+        for (int index = 0; index < keepers; ++index)
+        {
+            const std::uint64_t at = Memory::MapObject(*space.program, filler, 0, 511, ReadWrite);
+            REQUIRE_FALSE(IsError(at));
+            fillers.push_back(at);
+            REQUIRE_FALSE(IsError(space.Map(1)));
+            REQUIRE(space.Held() == space.Charged() + space.Tables());
+        }
+        space.RequireAccountMatches();
+        REQUIRE(space.Tables() == static_cast<std::uint64_t>(keepers) + 2);
+        for (const std::uint64_t at : fillers)
+        {
+            REQUIRE(space.Unmap(at, 511 * PageSize) == 0);
+        }
+        space.RequireAccountMatches();
+        REQUIRE(space.Tables() == static_cast<std::uint64_t>(keepers) + 2);
+        for (const MappedRegion& region : space.Regions())
+        {
+            REQUIRE(space.Unmap(region.start, PageSize) == 0);
+        }
+        Memory::ReleaseObject(filler);
+        space.RequireEmpty();
+        REQUIRE(space.Held() == 0);
+        space.RequireNoLeak();
+    }
+}
+
+TEST_CASE("accounts S5-2 T4: a map the account refuses leaves nothing charged", "[user_mappings][accounts]")
+{
+    // 10 frames: a user may hold 5. One page and its 3 tables, then one more page.
+    AccountedSpace space(10);
+    REQUIRE_FALSE(IsError(space.Map(1)));
+    REQUIRE(space.Held() == 4);
+    REQUIRE_FALSE(IsError(space.Map(1)));
+    REQUIRE(space.Held() == 5);
+    REQUIRE(space.Map(1) == User::SyscallErrorNoMemory);
+    REQUIRE(space.Held() == 5);
+    REQUIRE(space.Regions().size() == 2);
+    space.RequireAccountMatches();
+    for (const MappedRegion& region : space.Regions())
+    {
+        REQUIRE(space.Unmap(region.start, PageSize) == 0);
+    }
+    REQUIRE(space.Held() == 0);
+    space.RequireEmpty();
+    space.RequireNoLeak();
+}
+
+TEST_CASE("accounts S5-2 T4: a map that needs a table the account cannot give is refused whole",
+          "[user_mappings][accounts]")
+{
+    // 3 pages for the user: one page and 3 tables do not fit, so the region is not left behind.
+    AccountedSpace space(6);
+    REQUIRE(space.Map(1) == User::SyscallErrorNoMemory);
+    REQUIRE(space.Held() == 0);
+    REQUIRE(space.Regions().empty());
+    REQUIRE(space.Tables() == 0);
+    space.RequireEmpty();
+    space.RequireNoLeak();
+}
+
+TEST_CASE("accounts S5-2 T4: MapObject regions are bounded and charged the same way",
+          "[user_mappings][accounts]")
+{
+    for (const int regions : {1, 2, 256})
+    {
+        INFO(regions << " regions");
+        AccountedSpace space;
+        Memory::Object* object = Memory::CreateObject();
+        REQUIRE(Memory::SizeObject(object, 1, 0) == 0);
+        for (int index = 0; index < regions; ++index)
+        {
+            REQUIRE_FALSE(IsError(Memory::MapObject(*space.program, object, 0, 1, ReadWrite)));
+        }
+        space.RequireAccountMatches();
+        REQUIRE(space.Tables() == 3);
+        REQUIRE(space.Tables() >= ModelTableFrames(space.table));
+        for (const MappedRegion& region : space.Regions())
+        {
+            REQUIRE(space.Unmap(region.start, PageSize) == 0);
+        }
+        Memory::ReleaseObject(object);
+        space.RequireEmpty();
+        REQUIRE(space.Held() == 0);
+        space.RequireNoLeak();
+    }
 }

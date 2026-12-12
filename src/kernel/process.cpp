@@ -32,6 +32,7 @@
 #include "kernel/security/derive.h"
 #include "kernel/security/rights.h"
 #include "kernel/security/spawn_request.h"
+#include "kernel/security/view.h"
 #include "kernel/smp.h"
 #include "kernel/storage/disk.h"
 #include "kernel/storage/page_cache.h"
@@ -194,11 +195,15 @@ bool AllocateZeroedPage(uint64_t* physical_address)
 bool AllocateProgramPage(UserProgram* program, uint64_t* physical_address)
     REQUIRES(program->memory_lock)
 {
-    if (program->mapped_page_count >= program->page_limit || !AllocateZeroedPage(physical_address))
+    if (!Memory::ChargePagesLocked(*program, 1))
     {
         return false;
     }
-    ++program->mapped_page_count;
+    if (!AllocateZeroedPage(physical_address))
+    {
+        Memory::UnchargePagesLocked(*program, 1);
+        return false;
+    }
     return true;
 }
 
@@ -381,7 +386,7 @@ bool MapStackPageLocked(UserProgram* program, uint64_t page_address) REQUIRES(pr
                              Memory::PageFlags::User))
     {
         Memory::FreePageFrame(physical_address);
-        --program->mapped_page_count;
+        Memory::UnchargePagesLocked(*program, 1);
         return false;
     }
     return true;
@@ -589,6 +594,22 @@ void ReleaseUserProgram(UserProgram* program)
     program->address_space.root_physical_address = 0;
 }
 
+// The process's own charges, which Spawn took before it linked the record: one process, the
+// record's bytes and every page its program still holds, tables included.
+void GiveBackProcess(ProcessRecord* process)
+{
+    const Accounts::Payer payer = process->program.payer;
+    uint64_t pages;
+    {
+        Sync::SpinLockGuard guard(process->program.memory_lock);
+        pages = static_cast<uint64_t>(process->program.mapped_page_count) +
+                process->program.table_pages;
+    }
+    Accounts::Uncharge(payer, Accounts::Resource::UserPages, pages);
+    Accounts::Uncharge(payer, Accounts::Resource::KernelBytes, sizeof(ProcessRecord));
+    Accounts::Uncharge(payer, Accounts::Resource::Processes, 1);
+}
+
 void RemoveProcess(ProcessRecord* process)
 {
     bool release;
@@ -614,6 +635,9 @@ void RemoveProcess(ProcessRecord* process)
         release = process->pins == 0;
         credentials = process->credentials.Detach();
     }
+    // The program's frames are gone before any caller gets here. Nothing is freed or allocated
+    // under accounts_lock, and each charge goes back to the payer that took it.
+    GiveBackProcess(process);
     // The last reference frees the object, which a spinlock must not wait for (I19).
     Security::Release(credentials);
     if (release)
@@ -675,17 +699,18 @@ struct CallerView
 {
     Security::Snapshot credentials;
     uint32_t file_mask;
+    Accounts::Payer payer;
 
     Files::Caller Get() const
     {
-        return {credentials.Get(), file_mask};
+        return {credentials.Get(), file_mask, payer};
     }
 };
 
 CallerView TakeCaller(const ProcessRecord* process)
 {
     Sync::SpinLockGuard guard(process_lock);
-    return {process->credentials.Take(), process->file_mask};
+    return {process->credentials.Take(), process->file_mask, process->program.payer};
 }
 
 // Replaces the caller's credentials by what `derive` makes of the ones it sees: another thread may
@@ -1437,6 +1462,73 @@ uint64_t SpawnSyscall(void* context, uint64_t command_line, uint64_t flags, uint
     return SpawnChild(*process, command_line, flags, environment, nullptr);
 }
 
+struct ViewText
+{
+    char text[User::MaximumPathLength];
+    char paths[User::MaximumViewEntries][User::MaximumPathLength];
+};
+
+// Reads and resolves the entries of a SpawnWith view as the caller, then makes the view. The first
+// error ends it; with 0 the caller owns one reference to *view.
+uint64_t BuildSpawnView(const ProcessRecord& process, const Security::SpawnWithRequest& request,
+                        const Security::View** view)
+{
+    User::ViewEntry entries[User::MaximumViewEntries];
+    const uint32_t count = request.view_count;
+    if (!CopyFromUser(process, request.view, entries, count * sizeof(User::ViewEntry)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    for (uint32_t index = 0; index < count; ++index)
+    {
+        const uint32_t access = entries[index].access;
+        if (entries[index].reserved != 0 || access == 0 ||
+            (access & ~(User::ViewRead | User::ViewWrite | User::ViewExecute)) != 0)
+        {
+            return User::SyscallErrorInvalidArgument;
+        }
+    }
+    const Memory::HeapObject<ViewText> texts;
+    if (!texts)
+    {
+        return User::SyscallErrorNoMemory;
+    }
+    const CallerView caller = TakeCaller(&process);
+    if (!caller.credentials)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    Security::ViewPath paths[User::MaximumViewEntries];
+    for (uint32_t index = 0; index < count; ++index)
+    {
+        char* text = texts->text;
+        const uint64_t copied =
+            CopyStringFromUser(process, entries[index].path, text, sizeof(texts->text));
+        if (copied == User::SyscallErrorBadAddress)
+        {
+            return copied;
+        }
+        if (copied != 0)
+        {
+            return User::SyscallErrorNameTooLong;
+        }
+        if (text[0] != '/')
+        {
+            return User::SyscallErrorInvalidArgument;
+        }
+        char* resolved = texts->paths[index];
+        const uint64_t length =
+            Files::ResolvePath(text, resolved, sizeof(texts->paths[index]), caller.Get());
+        if (User::IsSyscallError(length))
+        {
+            return length == User::SyscallErrorRange ? User::SyscallErrorNameTooLong : length;
+        }
+        paths[index] = {resolved, static_cast<uint32_t>(length), entries[index].access};
+    }
+    *view = Security::MakeView(paths, count);
+    return *view != nullptr ? 0 : User::SyscallErrorNoMemory;
+}
+
 uint64_t SpawnWithSyscall(void* context, uint64_t command_line, uint64_t request_address,
                           uint64_t environment)
 {
@@ -1462,7 +1554,20 @@ uint64_t SpawnWithSyscall(void* context, uint64_t command_line, uint64_t request
         }
         options.directory = directory->resolved;
     }
-    return SpawnChild(*process, command_line, options.request.spawn_flags, environment, &options);
+    const Security::View* view = nullptr;
+    if (options.request.choice.set_view)
+    {
+        const uint64_t built = BuildSpawnView(*process, options.request, &view);
+        if (built != 0)
+        {
+            return built;
+        }
+        options.request.choice.view = view;
+    }
+    const uint64_t result =
+        SpawnChild(*process, command_line, options.request.spawn_flags, environment, &options);
+    Security::Release(view);
+    return result;
 }
 
 struct ReportWatch
@@ -1610,7 +1715,7 @@ uint64_t ShrinkHeap(UserProgram& program, uint64_t decrement)
             if (Memory::UnmapUserPage(program.address_space, page_address, &physical_address))
             {
                 frames[count++] = physical_address;
-                --program.mapped_page_count;
+                Memory::UnchargePagesLocked(program, 1);
             }
         }
         program.heap_break = new_break;
@@ -1669,7 +1774,7 @@ uint64_t ExtendHeapSyscall(void* context, uint64_t increment)
                                  Memory::PageFlags::User))
         {
             Memory::FreePageFrame(physical_address);
-            --program.mapped_page_count;
+            Memory::UnchargePagesLocked(program, 1);
             return User::SyscallErrorNoMemory;
         }
     }
@@ -1857,8 +1962,8 @@ void RaisePipeSignal()
 LocalSockets::Calls::Caller LocalCaller(ProcessRecord* process,
                                         const Security::Credentials* credentials = nullptr)
 {
-    return {&process->files,   CopyTarget(*process), process->id,
-            CallerInterrupted, RaisePipeSignal,      credentials};
+    return {&process->files, CopyTarget(*process), process->id,           CallerInterrupted,
+            RaisePipeSignal, credentials,          process->program.payer};
 }
 
 // Bind, Connect and Listen judge and copy the caller's credentials as of one snapshot, held until
@@ -3038,7 +3143,8 @@ uint64_t PipeSyscall(void* context, uint64_t descriptors, uint64_t flags)
     {
         return User::SyscallErrorBadAddress;
     }
-    const uint64_t result = Files::CreatePipe(&process->files, flags, &ends[0], &ends[1]);
+    const uint64_t result =
+        Files::CreatePipe(&process->files, flags, &ends[0], &ends[1], process->program.payer);
     if (User::IsSyscallError(result))
     {
         return result;
@@ -3059,7 +3165,7 @@ uint64_t SocketSyscall(void* context, uint64_t family, uint64_t type, uint64_t p
     {
         return LocalSockets::Calls::CreateSocket(LocalCaller(process), type, protocol);
     }
-    return Files::CreateSocket(&process->files, family, type, protocol);
+    return Files::CreateSocket(&process->files, family, type, protocol, process->program.payer);
 }
 
 uint64_t SocketPairSyscall(void* context, uint64_t family, uint64_t type, uint64_t descriptors)
@@ -4697,6 +4803,23 @@ bool DescribeProcess(uint64_t process_id, Procfs::ProcessStatus* status)
     return true;
 }
 
+bool DescribeView(uint64_t process_id, char* buffer, size_t capacity)
+{
+    Sync::SpinLockGuard guard(process_lock);
+    const ProcessRecord* process = FindProcessLocked(process_id);
+    if (process == nullptr)
+    {
+        return false;
+    }
+    buffer[0] = '\0';
+    if (const Security::Credentials* credentials = process->credentials.Peek();
+        credentials != nullptr && credentials->view != nullptr)
+    {
+        buffer[Security::FormatView(credentials->view, buffer, capacity - 1)] = '\0';
+    }
+    return true;
+}
+
 // The image, the heap, the regions and the stacks in use, from low to high addresses.
 bool DescribeMaps(uint64_t process_id, Procfs::MapEntry* entries, uint32_t capacity,
                   uint32_t* count)
@@ -4768,7 +4891,7 @@ void DescribeSystem(Procfs::SystemStatus* status)
 // process that was reaped is not found and a new one never takes its place. Memory::SizeObject
 // calls them with no lock of its own held; they take process_lock and then memory_lock, their usual
 // order.
-bool ChargeObjectPages(uint64_t owner, uint64_t pages)
+bool ChargeObjectPages(uint64_t owner, uint64_t pages, Accounts::Payer* payer)
 {
     Sync::SpinLockGuard guard(process_lock);
     ProcessRecord* process = FindProcessLocked(owner);
@@ -4778,16 +4901,20 @@ bool ChargeObjectPages(uint64_t owner, uint64_t pages)
     }
     UserProgram& program = process->program;
     Sync::SpinLockGuard memory_guard(program.memory_lock);
-    if (pages > program.page_limit || program.object_pages + pages > program.page_limit)
+    if (pages > program.page_limit || program.object_pages + pages > program.page_limit ||
+        !Accounts::Charge(program.payer, Accounts::Resource::UserPages, pages))
     {
         return false;
     }
     program.object_pages += static_cast<uint32_t>(pages);
+    *payer = program.payer;
     return true;
 }
 
-void UnchargeObjectPages(uint64_t owner, uint64_t pages)
+// The account gets its pages back from the object's own payer even when the owner is gone.
+void UnchargeObjectPages(uint64_t owner, uint64_t pages, const Accounts::Payer& payer)
 {
+    Accounts::Uncharge(payer, Accounts::Resource::UserPages, pages);
     Sync::SpinLockGuard guard(process_lock);
     ProcessRecord* process = FindProcessLocked(owner);
     if (process == nullptr)
@@ -4838,7 +4965,8 @@ void Initialize(uint64_t offset)
     Procfs::SetSource({ProcessAt, DescribeProcess, DescribeMemory, DescribeSystem,
                        VFS::DescribeMount, Usb::FormatDevices, KernelLog::Snapshot,
                        Storage::FormatPartitions, DescribeMaps, ProcessFrom, VFS::DescribeVolume,
-                       Storage::FormatDiskStats, Network::FormatInterfaceStats});
+                       Storage::FormatDiskStats, Network::FormatInterfaceStats, DescribeView,
+                       Accounts::Format});
     Terminals::SetProcessHooks({InterruptGroup, CallerInterrupted, SignalGroup, HangUpSession});
     Memory::SetObjectOwnerHooks({ChargeObjectPages, UnchargeObjectPages});
     hhdm_offset = offset;
@@ -4857,6 +4985,7 @@ void InitializeUserProgram(UserProgram* program) NO_THREAD_SAFETY_ANALYSIS
     program->address_space.root_physical_address = 0;
     program->mapped_page_count = 0;
     program->object_pages = 0;
+    program->table_pages = 0;
     program->page_limit = DefaultProcessPageLimit;
     program->stack_slots = 1;
     program->tls_template = 0;
@@ -5007,12 +5136,22 @@ SpawnStatus DeriveChild(const Security::Snapshot& parent_credentials, ProcessId 
 SpawnStatus ApplyBits(const Security::Snapshot& derived, const Security::ProgramNode& node,
                       const SpawnOptions* options, Security::Snapshot* child, bool* reset)
 {
-    const bool chosen = options != nullptr && (options->request.choice.set_identity ||
-                                               options->request.choice.set_rights);
+    const bool chosen = options != nullptr &&
+                        (options->request.choice.set_identity ||
+                         options->request.choice.set_rights || options->request.choice.set_view);
     const Security::SetIdResult result = Security::WithBits(*derived, node, chosen);
     *child = Security::Snapshot(result.derived.credentials);
     *reset = result.reset;
     return *child ? SpawnStatus::Started : SpawnStatus::NoResources;
+}
+
+// Charged to the real user the child starts with, for its whole life. A child that uid 0 starts
+// for another user through SpawnWith is helped; its own children are not.
+Accounts::Payer PayerFor(const Security::Credentials& child, const Security::Credentials* parent,
+                         bool spawn_with)
+{
+    return {child.real_user, child.view != nullptr,
+            spawn_with && parent != nullptr && parent->user == 0 && child.real_user != 0};
 }
 
 } // namespace
@@ -5083,6 +5222,11 @@ SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId p
         if (derived != SpawnStatus::Started)
         {
             return derived;
+        }
+        // A 33rd user is refused before the disk is read; Charge below decides again at the link.
+        if (!Accounts::Open(child_credentials->real_user))
+        {
+            return SpawnStatus::TooManyChildren;
         }
         if (options != nullptr && options->request.set_directory)
         {
@@ -5189,6 +5333,10 @@ SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId p
                     Memory::Deallocate(process);
                     return SpawnStatus::InvalidArguments;
                 }
+                // Last test that can refuse: after it the record is linked, and RemoveProcess
+                // gives these back on every way out.
+                const Accounts::Payer payer =
+                    PayerFor(*linked_credentials, parent_credentials.Get(), options != nullptr);
                 if (parent_record != nullptr)
                 {
                     if (parent_record->live_children >=
@@ -5198,6 +5346,22 @@ SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId p
                         Memory::Deallocate(process);
                         return SpawnStatus::TooManyChildren;
                     }
+                }
+                if (!Accounts::Charge(payer, Accounts::Resource::Processes, 1))
+                {
+                    Memory::Deallocate(process);
+                    return SpawnStatus::TooManyChildren;
+                }
+                if (!Accounts::Charge(payer, Accounts::Resource::KernelBytes,
+                                      sizeof(ProcessRecord)))
+                {
+                    Accounts::Uncharge(payer, Accounts::Resource::Processes, 1);
+                    Memory::Deallocate(process);
+                    return SpawnStatus::NoResources;
+                }
+                process->program.payer = payer;
+                if (parent_record != nullptr)
+                {
                     ++parent_record->live_children;
                     working_directory = parent_record->working_directory;
                 }

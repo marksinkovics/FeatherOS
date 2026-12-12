@@ -21,7 +21,7 @@ struct Pair;
 
 // For the master's open: a new pair with its slave locked, or SyscallErrorNoDevice when every
 // pair is in use, or SyscallErrorNoMemory.
-uint64_t Create(Pair** pair);
+uint64_t Create(Pair** pair, const Accounts::Payer& payer = {});
 void CloseMaster(Pair* pair);
 // For a master whose last descriptor closed while a call still holds it: that call's waits fail
 // with SyscallErrorBadDescriptor. The pair stays open until CloseMaster.

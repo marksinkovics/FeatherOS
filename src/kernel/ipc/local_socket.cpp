@@ -61,7 +61,8 @@ uint32_t ByteQueue::FreeAttachments() const
     return MaximumAttachments - record_count;
 }
 
-uint64_t ByteQueue::Write(const void* data, uint64_t count, void* const* files, uint32_t file_count)
+uint64_t ByteQueue::Write(const void* data, uint64_t count, void* const* files, uint32_t file_count,
+                          const Accounts::Payer& payer)
 {
     const bool carries = file_count > 0;
     if (storage == nullptr || (carries && (count == 0 || file_count > MaximumFiles ||
@@ -80,6 +81,7 @@ uint64_t ByteQueue::Write(const void* data, uint64_t count, void* const* files, 
         Record& record = records[(record_start + record_count) % MaximumAttachments];
         record.position = write_position;
         record.count = file_count;
+        record.payer = payer;
         for (uint32_t index = 0; index < file_count; ++index)
         {
             record.files[index] = files[index];
@@ -130,6 +132,7 @@ uint64_t ByteQueue::Read(void* buffer, uint64_t capacity, void** files, uint32_t
             files[index] = front.files[index];
         }
         *file_count = front.count;
+        Accounts::Uncharge(front.payer, Accounts::Resource::InFlight, front.count);
         record_start = (record_start + 1) % MaximumAttachments;
         --record_count;
     }
@@ -148,6 +151,7 @@ void ByteQueue::Discard(void (*release)(void* file))
     for (; record_count > 0; --record_count)
     {
         const Record& front = records[record_start];
+        Accounts::Uncharge(front.payer, Accounts::Resource::InFlight, front.count);
         for (uint32_t index = 0; release != nullptr && index < front.count; ++index)
         {
             release(front.files[index]);
@@ -270,6 +274,12 @@ struct Endpoint
     uint32_t backlog_limit GUARDED_BY(lock);
     Endpoint* backlog[MaximumBacklog] GUARDED_BY(lock);
     ByteQueue receive GUARDED_BY(lock);
+    // What each charge on this endpoint went to, so each goes back to exactly that: the endpoint
+    // itself, its ring (made by whoever connected it) and its name. payer is set in Create, before
+    // anything else can reach the endpoint.
+    Accounts::Payer payer;
+    Accounts::Payer ring_payer GUARDED_BY(lock);
+    Accounts::Payer name_payer GUARDED_BY(lock);
     // Readers wait here, and so does a listener's Accept; senders wait on writable for room in the
     // peer's ring.
     Scheduler::WaitQueue readable;
@@ -300,35 +310,46 @@ bool SendBroken(const Endpoint& endpoint) REQUIRES(lock)
     return endpoint.shut_write || endpoint.peer_closed || endpoint.peer_shut_read;
 }
 
-bool ReserveBuffers(uint32_t count)
+// A ring is one LocalConnections of its payer and BufferSize of its kernel bytes.
+uint64_t ReserveBuffers(uint32_t count, const Accounts::Payer& payer)
 {
     Sync::SpinLockGuard guard(lock);
-    if (buffers_in_use + count > MaximumBuffers)
-    {
-        return false;
-    }
-    buffers_in_use += count;
-    return true;
-}
-
-void ReleaseBuffers(uint32_t count)
-{
-    Sync::SpinLockGuard guard(lock);
-    buffers_in_use -= count;
-}
-
-// Gives a ring to an endpoint nothing else can reach yet.
-uint64_t GiveBuffer(Endpoint* endpoint) NO_THREAD_SAFETY_ANALYSIS
-{
-    if (!ReserveBuffers(1))
+    if (buffers_in_use + count > MaximumBuffers ||
+        !Accounts::Charge(payer, Accounts::Resource::LocalConnections, count))
     {
         return User::SyscallErrorNoBuffers;
     }
-    if (!endpoint->receive.Allocate())
+    if (!Accounts::Charge(payer, Accounts::Resource::KernelBytes, count * BufferSize))
     {
-        ReleaseBuffers(1);
+        Accounts::Uncharge(payer, Accounts::Resource::LocalConnections, count);
         return User::SyscallErrorNoMemory;
     }
+    buffers_in_use += count;
+    return 0;
+}
+
+void ReleaseBuffers(uint32_t count, const Accounts::Payer& payer)
+{
+    Sync::SpinLockGuard guard(lock);
+    buffers_in_use -= count;
+    Accounts::Uncharge(payer, Accounts::Resource::LocalConnections, count);
+    Accounts::Uncharge(payer, Accounts::Resource::KernelBytes, count * BufferSize);
+}
+
+// Gives a ring to an endpoint nothing else can reach yet.
+uint64_t GiveBuffer(Endpoint* endpoint, const Accounts::Payer& payer) NO_THREAD_SAFETY_ANALYSIS
+{
+    const uint64_t reserved = ReserveBuffers(1, payer);
+    if (reserved != 0)
+    {
+        return reserved;
+    }
+    if (!endpoint->receive.Allocate())
+    {
+        ReleaseBuffers(1, payer);
+        return User::SyscallErrorNoMemory;
+    }
+    endpoint->ring_payer = payer;
     return 0;
 }
 
@@ -341,8 +362,9 @@ void Dispose(Endpoint* endpoint) NO_THREAD_SAFETY_ANALYSIS
     endpoint->receive.Free();
     if (counted)
     {
-        ReleaseBuffers(1);
+        ReleaseBuffers(1, endpoint->ring_payer);
     }
+    Accounts::Uncharge(endpoint->payer, Accounts::Resource::KernelBytes, sizeof(Endpoint));
     Memory::Deallocate(endpoint);
 }
 
@@ -368,28 +390,27 @@ struct Prepared
 {
     Endpoint* server = nullptr;
     uint8_t* client_ring = nullptr;
+    // The connector pays for both rings and the server's endpoint.
+    Accounts::Payer payer = {};
 };
 
 uint64_t Prepare(Prepared* prepared)
 {
-    prepared->server = Create();
+    prepared->server = Create(prepared->payer);
     if (prepared->server == nullptr)
     {
         return User::SyscallErrorNoMemory;
     }
-    uint64_t result = GiveBuffer(prepared->server);
+    uint64_t result = GiveBuffer(prepared->server, prepared->payer);
     if (result == 0)
     {
-        if (!ReserveBuffers(1))
-        {
-            result = User::SyscallErrorNoBuffers;
-        }
-        else
+        result = ReserveBuffers(1, prepared->payer);
+        if (result == 0)
         {
             prepared->client_ring = static_cast<uint8_t*>(Memory::Allocate(BufferSize));
             if (prepared->client_ring == nullptr)
             {
-                ReleaseBuffers(1);
+                ReleaseBuffers(1, prepared->payer);
                 result = User::SyscallErrorNoMemory;
             }
         }
@@ -413,7 +434,7 @@ void Unprepare(Prepared* prepared)
     {
         Memory::Deallocate(prepared->client_ring);
         prepared->client_ring = nullptr;
-        ReleaseBuffers(1);
+        ReleaseBuffers(1, prepared->payer);
     }
 }
 
@@ -443,23 +464,35 @@ void SetFileRelease(FileRelease release)
     file_release.store(release);
 }
 
-Endpoint* Create()
+Endpoint* Create(const Accounts::Payer& payer)
 {
-    return static_cast<Endpoint*>(Memory::AllocateZeroed(1, sizeof(Endpoint)));
+    if (!Accounts::Charge(payer, Accounts::Resource::KernelBytes, sizeof(Endpoint)))
+    {
+        return nullptr;
+    }
+    auto* endpoint = static_cast<Endpoint*>(Memory::AllocateZeroed(1, sizeof(Endpoint)));
+    if (endpoint == nullptr)
+    {
+        Accounts::Uncharge(payer, Accounts::Resource::KernelBytes, sizeof(Endpoint));
+        return nullptr;
+    }
+    endpoint->payer = payer;
+    return endpoint;
 }
 
-uint64_t CreatePair(uint64_t owner, Endpoint** first, Endpoint** second)
+uint64_t CreatePair(uint64_t owner, Endpoint** first, Endpoint** second,
+                    const Accounts::Payer& payer)
 {
-    Endpoint* const one = Create();
-    Endpoint* const two = Create();
+    Endpoint* const one = Create(payer);
+    Endpoint* const two = Create(payer);
     uint64_t result = one == nullptr || two == nullptr ? User::SyscallErrorNoMemory : 0;
     if (result == 0)
     {
-        result = GiveBuffer(one);
+        result = GiveBuffer(one, payer);
     }
     if (result == 0)
     {
-        result = GiveBuffer(two);
+        result = GiveBuffer(two, payer);
     }
     if (result != 0)
     {
@@ -496,6 +529,7 @@ void Close(Endpoint* endpoint)
         if (endpoint->named)
         {
             names.Release(endpoint);
+            Accounts::Uncharge(endpoint->name_payer, Accounts::Resource::LocalNames, 1);
             endpoint->named = false;
         }
         if (endpoint->state == State::Listening)
@@ -533,7 +567,7 @@ void Revoke(Endpoint* endpoint)
     Poll::Notify();
 }
 
-uint64_t Bind(Endpoint* endpoint, const char* name, uint32_t length)
+uint64_t Bind(Endpoint* endpoint, const char* name, uint32_t length, const Accounts::Payer& payer)
 {
     if (!ValidName(name, length) || name[0] != '\0')
     {
@@ -547,6 +581,12 @@ uint64_t Bind(Endpoint* endpoint, const char* name, uint32_t length)
     switch (names.Bind(name, length, endpoint))
     {
     case NameTable::Result::Bound:
+        if (!Accounts::Charge(payer, Accounts::Resource::LocalNames, 1))
+        {
+            names.Release(endpoint);
+            return User::SyscallErrorNoBuffers;
+        }
+        endpoint->name_payer = payer;
         break;
     case NameTable::Result::InUse:
         return User::SyscallErrorAddressInUse;
@@ -580,13 +620,15 @@ uint64_t Listen(Endpoint* endpoint, uint64_t backlog, const User::PeerCredential
 }
 
 uint64_t Connect(Endpoint* endpoint, const char* name, uint32_t length,
-                 const User::PeerCredentials& owner, InterruptCheck interrupted, bool nonblocking)
+                 const User::PeerCredentials& owner, InterruptCheck interrupted, bool nonblocking,
+                 const Accounts::Payer& payer)
 {
     if (!ValidName(name, length) || name[0] != '\0')
     {
         return User::SyscallErrorInvalidArgument;
     }
     Prepared prepared;
+    prepared.payer = payer;
     uint64_t result = 0;
     bool linked = false;
     uint64_t flags = lock.LockIrqSave();
@@ -651,6 +693,7 @@ uint64_t Connect(Endpoint* endpoint, const char* name, uint32_t length,
         endpoint->peer = server;
         endpoint->peer_credentials = listener->owner;
         endpoint->receive.Attach(prepared.client_ring);
+        endpoint->ring_payer = payer;
         CopyName(endpoint->peer_name, endpoint->peer_name_length, listener->name,
                  listener->name_length);
         listener->backlog[listener->backlog_count++] = server;
@@ -722,7 +765,8 @@ uint64_t Accept(Endpoint* listener, Endpoint** connection, InterruptCheck interr
 }
 
 uint64_t Send(Endpoint* endpoint, const void* buffer, uint64_t length, void* const* files,
-              uint32_t file_count, InterruptCheck interrupted, bool nonblocking)
+              uint32_t file_count, InterruptCheck interrupted, bool nonblocking,
+              const Accounts::Payer& payer)
 {
     const auto* source = static_cast<const uint8_t*>(buffer);
     uint64_t total = 0;
@@ -787,8 +831,19 @@ uint64_t Send(Endpoint* endpoint, const void* buffer, uint64_t length, void* con
             break;
         }
         Endpoint* const target = endpoint->peer;
-        const uint64_t sent = target->receive.Write(
-            source + total, length - total, carries ? files : nullptr, carries ? file_count : 0);
+        // Room was checked above, so the charge is the only thing that can still refuse.
+        if (carries && !Accounts::Charge(payer, Accounts::Resource::InFlight, file_count))
+        {
+            result = User::SyscallErrorTooManyReferences;
+            break;
+        }
+        const uint64_t sent =
+            target->receive.Write(source + total, length - total, carries ? files : nullptr,
+                                  carries ? file_count : 0, payer);
+        if (carries && sent == 0)
+        {
+            Accounts::Uncharge(payer, Accounts::Resource::InFlight, file_count);
+        }
         carries = false;
         total += sent;
         Scheduler::WakeAll(target->readable);

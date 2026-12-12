@@ -6,7 +6,9 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace FeatherOS::Desktop::Session
 {
@@ -25,8 +27,23 @@ constexpr uint64_t UnconfinedAppRights = User::RightSignal | User::RightNetClien
                                          User::RightElevate;
 
 // What an app starts with: what its entry asks (all, when it says nothing), at most an
-// unconfined app's, and without `Elevate` when the entry has a view, which makes it confined.
+// unconfined app's, and without `Elevate` when the entry is confined (`confined=yes`, or a
+// `view=`).
 uint64_t AppRights(const AppEntry& entry);
+
+// One entry of a view; access is User::ViewRead, ViewWrite and ViewExecute.
+struct ViewGrant
+{
+    std::string path;
+    uint32_t access = 0;
+};
+
+// The views of security 5.10 as S4 1.9 corrects them, before libc's four devices.
+std::vector<ViewGrant> GreeterView();
+// With `tester` (a test build whose compositor starts a tester role) the view also reads /tmp,
+// where the smoke tests keep the script the tester runs; the program it starts inherits the view.
+std::vector<ViewGrant> CompositorView(bool tester = false);
+bool StartsTester(const std::vector<std::string>& compositor_words);
 
 // out holds MaxNoteBytes + 1 bytes. Bytes that are not UTF-8, controls and bidi characters are
 // dropped; a note is cut between characters. Returns its length.
@@ -44,6 +61,9 @@ public:
     const char* AppId() const;
     uint32_t Roles() const;
     uint64_t Rights() const;
+    // The entry's `view=`, added to the defaults of a confined app.
+    const char* View() const;
+    bool Confined() const;
     // The app runs once: `desktop` answers AlreadyRunning, with the process, when it does.
     bool Single() const;
 
@@ -56,6 +76,8 @@ private:
     char m_app_id[MaxIdLength + 1] = {};
     uint32_t m_roles = 0;
     uint64_t m_rights = 0;
+    char m_view[MaxViewBytes + 1] = {};
+    bool m_confined = false;
     bool m_single = false;
 };
 
@@ -67,6 +89,12 @@ private:
 // app runs already is `desktop`'s to know (Single).
 bool PlanLaunch(const AppEntry& entry, size_t documents, size_t running, LaunchPlan* plan,
                 uint32_t* status);
+
+// The view of a confined app: `/system:rx`, its folder `<home>/Library/<id>:rw` (only with a
+// home) and the entry's. folders are what `desktop` makes as the user first, in order. False for a
+// plan without a view, and for one whose view does not parse.
+bool AppView(const LaunchPlan& plan, std::string_view home, std::vector<ViewGrant>* view,
+             std::vector<std::string>* folders);
 
 } // namespace FeatherOS::Desktop::Session
 

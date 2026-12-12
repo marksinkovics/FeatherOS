@@ -108,6 +108,8 @@ public:
 
 DocumentFiles& SystemDocumentFiles();
 
+class DocumentGrant;
+
 class Document
 {
 public:
@@ -134,7 +136,7 @@ public:
     // By node identity where the file system gives one, else by path. False for a held document.
     bool SameFile(const Document& other) const;
     // Made from a descriptor whose path does not name its file: it can be read, never saved (the
-    // app offers Save As).
+    // app offers Save As). A document the portal granted is saved through the grant (S8).
     bool ReadOnly() const;
     // *bytes is empty after a failure.
     Error Read(std::string* bytes, size_t limit = DocumentReadLimit) const;
@@ -149,6 +151,8 @@ private:
 
     Document(DocumentFiles& files, std::string path, bool is_new);
     Document(DocumentFiles& files, const std::string& name, std::string content, Error error);
+    Document(DocumentFiles& files, const std::string& name, std::string content, Error error,
+             bool is_new, std::shared_ptr<DocumentGrant> grant);
 
     DocumentFiles& m_files;
     std::string m_path;
@@ -157,6 +161,15 @@ private:
     bool m_held;
     std::string m_content;
     Error m_content_error = Error::None;
+    std::shared_ptr<DocumentGrant> m_grant;
+};
+
+// What a confined app saves through: the portal writes where the user chose (security-S8.md 1).
+class DocumentGrant
+{
+public:
+    virtual ~DocumentGrant() = default;
+    virtual Document::Error Save(std::string_view bytes) = 0;
 };
 
 Document::Error ToDocumentError(FileError error);
@@ -177,6 +190,10 @@ public:
     static std::unique_ptr<Document> FromDescriptor(DocumentFiles& files, int descriptor,
                                                     std::string path,
                                                     size_t limit = DocumentReadLimit);
+    // The bytes the portal's descriptor held (empty for a new file), saved through `grant`.
+    static std::unique_ptr<Document> FromGrant(const std::string& name, std::string content,
+                                               Document::Error error, bool is_new,
+                                               std::shared_ptr<DocumentGrant> grant);
 };
 
 class RawPath

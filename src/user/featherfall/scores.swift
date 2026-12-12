@@ -105,7 +105,10 @@ func highScorePath() -> String {
         return "/tmp/.featherfall"
     }
     let directory = String(cString: home)
-    return directory == "/" ? "/.featherfall" : "\(directory)/.featherfall"
+    let base = directory == "/" ? "" : directory
+    // A confined app can reach only its own folder, which `desktop` makes before it starts one.
+    let folder = "\(base)/Library/featherfall"
+    return access(folder, 0) == 0 ? "\(folder)/scores" : "\(base)/.featherfall"
 }
 
 func loadHighScores(path: String) -> HighScores {

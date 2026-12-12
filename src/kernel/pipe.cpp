@@ -24,6 +24,7 @@ struct Pipe
     // wait on that end fails instead. The end itself closes when the call returns.
     bool read_revoked GUARDED_BY(lock);
     bool write_revoked GUARDED_BY(lock);
+    Accounts::Payer payer;
 };
 
 namespace
@@ -36,13 +37,19 @@ bool Interrupted(InterruptCheck interrupted)
 
 } // namespace
 
-Pipe* Create()
+Pipe* Create(const Accounts::Payer& payer)
 {
-    auto* pipe = static_cast<Pipe*>(Memory::AllocateZeroed(1, sizeof(Pipe)));
-    if (pipe == nullptr)
+    if (!Accounts::Charge(payer, Accounts::Resource::KernelBytes, sizeof(Pipe)))
     {
         return nullptr;
     }
+    auto* pipe = static_cast<Pipe*>(Memory::AllocateZeroed(1, sizeof(Pipe)));
+    if (pipe == nullptr)
+    {
+        Accounts::Uncharge(payer, Accounts::Resource::KernelBytes, sizeof(Pipe));
+        return nullptr;
+    }
+    pipe->payer = payer;
     Sync::SpinLockGuard guard(pipe->lock);
     pipe->readers = 1;
     pipe->writers = 1;
@@ -70,6 +77,7 @@ void CloseEnd(Pipe* pipe, bool write_end)
     Poll::Notify();
     if (unused)
     {
+        Accounts::Uncharge(pipe->payer, Accounts::Resource::KernelBytes, sizeof(Pipe));
         Memory::Deallocate(pipe);
     }
 }

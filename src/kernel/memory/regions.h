@@ -51,6 +51,9 @@ public:
     // both ends of one region needs a free slot. Returns the number of pieces, or RemoveRefused
     // (nothing changed) when there is no such slot or `room` is below the pieces.
     uint32_t Remove(uint64_t start, uint64_t pages, MappedRegion* removed, uint32_t room);
+    // An upper bound on the page-table frames the regions need below the root: one for each 2 MiB,
+    // 1 GiB and 512 GiB window that a region touches. Taking pages out never raises it.
+    uint64_t TableFrames() const;
     uint32_t Count() const
     {
         return count;

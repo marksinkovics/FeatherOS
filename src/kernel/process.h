@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_PROCESS_H
 #define FEATHEROS_PROCESS_H
 
+#include "kernel/accounts.h"
 #include "kernel/elf/elf_loader.h"
 #include "kernel/memory/page_allocator.h"
 #include "kernel/memory/regions.h"
@@ -79,6 +80,10 @@ struct UserProgram
     // Frames of the memory objects this process sized, which count against page_limit on their
     // own (Memory::ObjectOwnerHooks).
     uint32_t object_pages GUARDED_BY(memory_lock);
+    // What the account was charged for the regions' page tables, which no page count includes.
+    uint32_t table_pages GUARDED_BY(memory_lock);
+    // Who pays for this process's pages: the real user it started with, for its whole life.
+    Accounts::Payer payer;
     uint32_t page_limit;
     // Bit n is set while thread stack slot n holds a thread's stack, from its creation until it
     // is joined and its pages are gone from every CPU (Memory::ReleaseThreadStack); slot 0 is the

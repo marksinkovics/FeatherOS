@@ -20,6 +20,7 @@ namespace
 {
 
 namespace Memory = FeatherOS::Memory;
+namespace Accounts = FeatherOS::Accounts;
 namespace Files = FeatherOS::Files;
 namespace User = FeatherOS::User;
 
@@ -54,7 +55,7 @@ FakeOwners owners;
 
 std::uint64_t free_at_start = 0;
 
-bool FakeCharge(std::uint64_t owner, std::uint64_t pages)
+bool FakeCharge(std::uint64_t owner, std::uint64_t pages, Accounts::Payer* payer)
 {
     const std::uint64_t held = free_at_start - Memory::FreeFrameCount();
     std::uint64_t seen = owners.held_at_charge.load();
@@ -68,13 +69,20 @@ bool FakeCharge(std::uint64_t owner, std::uint64_t pages)
     {
         return false;
     }
+    const Accounts::Payer who = {static_cast<std::uint32_t>(1000 + owner), false, false};
+    if (!Accounts::Charge(who, Accounts::Resource::UserPages, pages))
+    {
+        return false;
+    }
+    *payer = who;
     owners.charged[owner] += pages;
     ++owners.charges_taken;
     return true;
 }
 
-void FakeUncharge(std::uint64_t owner, std::uint64_t pages)
+void FakeUncharge(std::uint64_t owner, std::uint64_t pages, const Accounts::Payer& payer)
 {
+    Accounts::Uncharge(payer, Accounts::Resource::UserPages, pages);
     std::lock_guard guard(owners.lock);
     ++owners.uncharge_calls;
     if (owners.limit.find(owner) == owners.limit.end())
@@ -104,6 +112,7 @@ public:
         owners.uncharge_of_missing = 0;
         Memory::SetObjectOwnerHooks({FakeCharge, FakeUncharge});
         Memory::SetObjectPageCap(0);
+        Accounts::Reset();
     }
 
     ~Setup()
@@ -117,6 +126,8 @@ public:
 
     void RequireNoLeak() const
     {
+        REQUIRE(Accounts::Charged(1001, Accounts::Resource::UserPages) == 0);
+        REQUIRE(Accounts::Charged(1002, Accounts::Resource::UserPages) == 0);
         REQUIRE(Memory::FreeFrameCount() == free_before);
         REQUIRE(Memory::SharedObjectPages() == 0);
     }
@@ -375,6 +386,43 @@ TEST_CASE("memory object T6: the charge goes back once, and not at all for an ow
     Memory::ReleaseObject(kept);
     REQUIRE(owners.uncharge_calls == 2);
     REQUIRE(Charged(1) == 0);
+    setup.RequireNoLeak();
+}
+
+TEST_CASE("accounts S5-2 T5: an object freed after its owner is gone gives back its user's pages",
+          "[memory_object][accounts]")
+{
+    Setup setup;
+    Memory::Object* object = Memory::CreateObject();
+    REQUIRE(Memory::SizeObject(object, 3, 2) == 0);
+    REQUIRE(Accounts::Charged(1002, Accounts::Resource::UserPages) == 3);
+    {
+        std::lock_guard guard(owners.lock);
+        owners.limit.erase(2);
+        owners.charged.erase(2);
+    }
+    Memory::RetainObject(object);
+    Memory::ReleaseObject(object);
+    REQUIRE(Accounts::Charged(1002, Accounts::Resource::UserPages) == 3);
+    Memory::ReleaseObject(object);
+    REQUIRE(Accounts::Charged(1002, Accounts::Resource::UserPages) == 0);
+    setup.RequireNoLeak();
+}
+
+TEST_CASE("accounts S5-2 T5: an account that refuses leaves the object unsized and nothing charged",
+          "[memory_object][accounts]")
+{
+    Setup setup;
+    const std::uint64_t pools[Accounts::ResourceCount] = {};
+    Accounts::Configure(40, 1 << 20, pools);
+    Memory::Object* object = Memory::CreateObject();
+    REQUIRE(Memory::SizeObject(object, 21, 1) == User::SyscallErrorNoMemory);
+    REQUIRE(Memory::ObjectPages(object) == 0);
+    REQUIRE(Charged(1) == 0);
+    REQUIRE(Memory::SharedObjectPages() == 0);
+    REQUIRE(Memory::SizeObject(object, 20, 1) == 0);
+    Memory::ReleaseObject(object);
+    Accounts::Reset();
     setup.RequireNoLeak();
 }
 

@@ -4,6 +4,8 @@
 #include "kernel/files.h"
 #include "kernel/filesystem/tmpfs.h"
 #include "kernel/filesystem/vfs.h"
+#include "kernel/security/credentials.h"
+#include "kernel/security/view.h"
 
 #include <memory>
 #include <string>
@@ -449,4 +451,68 @@ TEST_CASE("realpath's walk resolves links, dots and repeated slashes of an exist
             User::SyscallErrorNotFound);
     REQUIRE(FeatherOS::Files::ResolvePath("/tmp/other/to-b", resolved, 8, Root()) ==
             User::SyscallErrorRange);
+}
+
+namespace
+{
+
+class ConfinedCaller
+{
+public:
+    ConfinedCaller(const char* path, uint32_t access)
+    {
+        const FeatherOS::Security::ViewPath entry{
+            path, static_cast<uint32_t>(std::string(path).size()), access};
+        const FeatherOS::Security::View* view = FeatherOS::Security::MakeView(&entry, 1);
+        REQUIRE(view != nullptr);
+        FeatherOS::Security::Fields fields{};
+        fields.user = fields.real_user = fields.saved_user = 1000;
+        fields.group = fields.real_group = fields.saved_group = 100;
+        fields.permitted = fields.base = User::RightsAll;
+        fields.view = view;
+        snapshot = FeatherOS::Security::Snapshot(FeatherOS::Security::Create(fields));
+        FeatherOS::Security::Release(view);
+        REQUIRE(snapshot);
+    }
+
+    FeatherOS::Files::Caller Caller() const
+    {
+        return {snapshot.Get(), 0};
+    }
+
+private:
+    FeatherOS::Security::Snapshot snapshot;
+};
+
+uint64_t OpenAs(const char* path, const FeatherOS::Files::Caller& who)
+{
+    FeatherOS::Files::Table table{};
+    const uint64_t result = FeatherOS::Files::Open(&table, path, User::OpenRead, who);
+    FeatherOS::Files::CloseAll(&table);
+    return User::IsSyscallError(result) ? result : 0;
+}
+
+} // namespace
+
+TEST_CASE("S4-2 11: a link walked under a view is checked at every step", "[files][security][view]")
+{
+    MakeTree();
+    Link("/tmp/other", "/tmp/a/b/out");
+    Link("f.txt", "/tmp/a/b/in");
+    Link("/tmp/a/b/f.txt", "/tmp/other/back");
+    Link("/tmp/other/back", "/tmp/a/b/round");
+    Link("a/b", "/tmp/c");
+    const ConfinedCaller who("/tmp/a/b", User::ViewRead);
+    const FeatherOS::Files::Caller caller = who.Caller();
+    constexpr uint64_t Missing = User::SyscallErrorNotFound;
+
+    REQUIRE(OpenAs("/tmp/a/b/f.txt", caller) == 0);
+    REQUIRE(OpenAs("/tmp/a/b/in", caller) == 0);
+    REQUIRE(OpenAs("/tmp/a/b/../b/f.txt", caller) == 0);
+    REQUIRE(OpenAs("/tmp/a/b/out/anything", caller) == Missing);
+    REQUIRE(OpenAs("/tmp/a/b/round", caller) == Missing);
+    REQUIRE(OpenAs("/tmp/c/f.txt", caller) == Missing);
+    REQUIRE(OpenAs("/tmp/other/back", caller) == Missing);
+    REQUIRE(OpenAs("/tmp/dir/file.txt", caller) == Missing);
+    REQUIRE(OpenAs("/tmp/dir/file.txt", FeatherOS::Testing::Root()) == 0);
 }

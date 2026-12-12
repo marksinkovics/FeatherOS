@@ -88,6 +88,7 @@ constexpr char DefaultApps[] = "/system/apps";
 constexpr char CompositorProgram[] = "/system/compositor";
 constexpr char SessionConfigPath[] = "/etc/session";
 constexpr char TextShellProgram[] = "/system/shell";
+constexpr char PortalProgram[] = "/system/portal";
 constexpr char DefaultSessionName[] = "feather-session";
 constexpr int MaxPollMilliseconds = 100;
 constexpr int PollMilliseconds = 50;
@@ -343,6 +344,67 @@ const char* KindWord(Kind kind)
     return Words[static_cast<size_t>(kind)];
 }
 
+// The entries of `grants` and libc's four devices; false when the kernel would refuse them.
+bool SetView(posix_spawnattr_t* attributes, const std::vector<ViewGrant>& grants,
+             feather_view_entry* out)
+{
+    feather_view_entry given[FEATHER_VIEW_MAXIMUM];
+    if (grants.size() > FEATHER_VIEW_MAXIMUM)
+    {
+        return false;
+    }
+    for (size_t index = 0; index < grants.size(); ++index)
+    {
+        given[index] = {grants[index].path.c_str(), grants[index].access};
+    }
+    const int count = feather_view_with_devices(given, static_cast<int>(grants.size()), out,
+                                                FEATHER_VIEW_MAXIMUM);
+    return count > 0 && posix_spawnattr_setview_np(attributes, out, count) == 0;
+}
+
+// As the user, never as uid 0: `desktop` must not create inside a directory the user owns, where
+// a link could send it elsewhere (S4 1.11). The exit status is ignored: a folder that exists
+// fails harmlessly, and one that is missing makes the app's own spawn fail.
+void MakeFolder(const SessionIdentity& identity, const std::string& path)
+{
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawnattr_t attributes;
+    posix_spawnattr_init(&attributes);
+    gid_t groups[FeatherOS::User::Auth::SessionGroupLimit] = {};
+    for (size_t index = 0; index < identity.group_count; ++index)
+    {
+        groups[index] = identity.groups[index];
+    }
+    int error = posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+    error = error != 0 ? error
+                       : posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);
+    error = error != 0 ? error
+                       : posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
+    error = error != 0
+                ? error
+                : posix_spawnattr_setcredentials_np(&attributes, identity.account.uid,
+                                                    identity.account.gid, groups,
+                                                    static_cast<int>(identity.group_count), 077);
+    error = error != 0 ? error : posix_spawnattr_setrights_np(&attributes, 0);
+    error = error != 0 ? error : posix_spawnattr_setdirectory_np(&attributes, "/");
+    char program[] = "/system/mkdir";
+    std::string folder = path;
+    char* arguments[] = {program, folder.data(), nullptr};
+    char* environment[] = {nullptr};
+    pid_t child = 0;
+    if (error == 0 &&
+        posix_spawn(&child, program, &actions, &attributes, arguments, environment) == 0)
+    {
+        int status = 0;
+        while (waitpid(child, &status, 0) < 0 && errno == EINTR)
+        {
+        }
+    }
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attributes);
+}
+
 bool SystemHost::Spawn(const SpawnRequest& request, uint64_t* process)
 {
     if (request.words.empty())
@@ -533,7 +595,18 @@ bool SystemHost::Spawn(const SpawnRequest& request, uint64_t* process)
             }
         }
     }
-    // No view yet: the kernel refuses one (SpawnSetView), so `/system:r` is not applied.
+    feather_view_entry view_entries[FEATHER_VIEW_MAXIMUM];
+    if (error == 0 && !request.view.empty() && !SetView(&attributes, request.view, view_entries))
+    {
+        error = EINVAL;
+    }
+    if (error == 0 && request.as_user)
+    {
+        for (const std::string& folder : request.folders)
+        {
+            MakeFolder(request.identity, folder);
+        }
+    }
     if (error == 0 && greeter)
     {
         error = posix_spawnattr_setcredentials_np(&attributes, m_greeter_user, m_greeter_group,
@@ -1103,6 +1176,7 @@ bool BuildConfig(const Options& options, const Registry& registry, Config* confi
         return false;
     }
     config->text_shell = {TextShellProgram};
+    config->portal = {PortalProgram};
     for (const std::string& id : options.starts)
     {
         const AppEntry* entry = registry.Find(id);

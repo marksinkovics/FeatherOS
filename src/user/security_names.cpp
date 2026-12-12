@@ -67,14 +67,27 @@ bool ParseRights(const char* text, uint64_t length, uint64_t* rights)
     return true;
 }
 
-bool ValidView(const char* text, uint64_t length)
+namespace
 {
+
+// The grammar of ValidView; with out set, also copies each path into it.
+bool ReadView(const char* text, uint64_t length, ViewText* out)
+{
+    if (out != nullptr)
+    {
+        out->count = 0;
+        if (length >= MaximumViewTextLength)
+        {
+            return false;
+        }
+    }
     if (length == 0)
     {
         return true;
     }
     uint64_t entries = 0;
     uint64_t start = 0;
+    uint64_t used = 0;
     for (uint64_t end = 0; end <= length; ++end)
     {
         if (end != length && text[end] != ',')
@@ -118,8 +131,37 @@ bool ValidView(const char* text, uint64_t length)
             }
             seen |= bit;
         }
+        if (out != nullptr)
+        {
+            char* path = out->text + used;
+            for (uint64_t at = 0; at < colon; ++at)
+            {
+                path[at] = entry[at];
+            }
+            path[colon] = '\0';
+            used += colon + 1;
+            out->entries[out->count++] = {path, seen};
+        }
     }
     return true;
+}
+
+} // namespace
+
+bool ValidView(const char* text, uint64_t length)
+{
+    return ReadView(text, length, nullptr);
+}
+
+bool ParseView(const char* text, uint64_t length, ViewText* out)
+{
+    if (out == nullptr)
+    {
+        return false;
+    }
+    const bool valid = ReadView(text, length, out);
+    out->count = valid ? out->count : 0;
+    return valid;
 }
 
 } // namespace FeatherOS::User

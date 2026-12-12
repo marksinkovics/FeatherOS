@@ -70,8 +70,9 @@ FONT_WARNING = re.compile(
 GLOW = 0xFFF08C
 LIT_FLOOR = 0x3E4560
 DARK_FRACTION = 0.8
-SAVE_FILE = "/home/.wickdeep-save"
-BAD_FILE = "/home/.wickdeep-save.bad"
+SAVE_FOLDER = "/home/Library/wickdeep"
+SAVE_FILE = f"{SAVE_FOLDER}/save"
+BAD_FILE = f"{SAVE_FILE}.bad"
 CHECK_LINE = re.compile(r"^wickdeep: save ok depth 1 turn (\d+)\r?\n", re.M)
 PACK_LINE = re.compile(r"^wickdeep: save ok depth 2 turn (\d+)\r?\n", re.M)
 BAD_LINE = re.compile(r"^(\d+) " + re.escape(BAD_FILE) + r"\r?\n", re.M)
@@ -308,6 +309,8 @@ class Dungeon(ScreenCase, Case):
 
     def RunGame(self, session):
         events = EventStream(session)
+        self.Type(session, "mkdir /home/Library\n")
+        self.Type(session, f"mkdir {SAVE_FOLDER}\n")
         events.origin = len(events.Text())
         self.Type(session, f"wickdeep --seed {GAME_SEED}\n")
         self.Step(

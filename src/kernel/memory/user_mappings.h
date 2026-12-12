@@ -60,6 +60,15 @@ uint64_t HeapStartOutsideWindow(uint64_t heap_start);
 // ReleaseUnmapped ends it (shootdown, free, count down), and a hold that installs a mapping while
 // UnmappedPendingLocked is true makes the caller shoot down once more before the address is
 // returned.
+// A page's charge: the process's own page limit, then its payer's account. Both are given back
+// together. Neither takes a lock of its own.
+bool ChargePagesLocked(Process::UserProgram& program, uint64_t pages) REQUIRES(program.memory_lock);
+void UnchargePagesLocked(Process::UserProgram& program, uint64_t pages)
+    REQUIRES(program.memory_lock);
+// Brings the account's charge for page tables (RegionList::TableFrames) in line with the region
+// list. False, with nothing changed, only when it would have to grow and the account refuses.
+bool SyncTableChargeLocked(Process::UserProgram& program) REQUIRES(program.memory_lock);
+
 void NoteUnmappedLocked(Process::UserProgram& program) REQUIRES(program.memory_lock);
 bool UnmappedPendingLocked(Process::UserProgram& program) REQUIRES(program.memory_lock);
 // `noted` is whether NoteUnmappedLocked ran for these frames; the shootdown then comes first and

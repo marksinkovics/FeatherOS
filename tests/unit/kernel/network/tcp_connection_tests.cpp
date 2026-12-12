@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "kernel/accounts.h"
 #include "kernel/network/tcp.h"
 #include "kernel/network/tcp_connection.h"
 #include "user/syscall_abi.h"
@@ -80,7 +81,7 @@ struct Harness
     // the handshake.
     void Establish(uint16_t mss = 1460, uint16_t window = 8192, int window_scale = NoWindowScale)
     {
-        connection->Connect(LocalPort, RemotePort, Iss, LocalMss);
+        connection->Connect(LocalPort, RemotePort, Iss, LocalMss, payer);
         REQUIRE(Drain().size() == 1);
         Deliver(PeerIss, Iss + 1, TcpSyn | TcpAck, "", window, mss, window_scale);
         REQUIRE(connection->State() == TcpState::Established);
@@ -100,7 +101,30 @@ struct Harness
     }
 
     std::unique_ptr<TcpConnection> connection = std::make_unique<TcpConnection>();
+    FeatherOS::Accounts::Payer payer = {};
     uint64_t now = 0;
+};
+
+constexpr uint32_t Tenant = 1000;
+
+struct LimitedAccounts
+{
+    explicit LimitedAccounts(uint64_t kernel_bytes_per_user)
+    {
+        FeatherOS::Accounts::Reset();
+        const uint64_t pools[FeatherOS::Accounts::ResourceCount] = {};
+        FeatherOS::Accounts::Configure(1000, kernel_bytes_per_user * 8, pools);
+    }
+
+    ~LimitedAccounts()
+    {
+        FeatherOS::Accounts::Reset();
+    }
+
+    static uint64_t Charged()
+    {
+        return FeatherOS::Accounts::Charged(Tenant, FeatherOS::Accounts::Resource::KernelBytes);
+    }
 };
 
 } // namespace
@@ -888,4 +912,73 @@ TEST_CASE("the send ring grows on demand up to its largest size")
     REQUIRE(sent.front().payload.substr(0, 1001) == std::string(1000, 'x') + "y");
     tcp.Deliver(PeerIss + 1, Iss + 1 + static_cast<uint32_t>(PayloadBytes(sent)), TcpAck);
     REQUIRE(tcp.connection->Writable() == PayloadBytes(sent));
+}
+
+TEST_CASE("each ring of a connection is charged as it grows and given back at Release")
+{
+    LimitedAccounts accounts(1024 * 1024);
+    Harness tcp;
+    tcp.payer = {Tenant, false, false};
+    tcp.Establish();
+    REQUIRE(LimitedAccounts::Charged() == 0);
+
+    REQUIRE(tcp.Write("abc") == 3);
+    REQUIRE(LimitedAccounts::Charged() == 4096);
+    tcp.Deliver(PeerIss + 1, Iss + 1, TcpAck | TcpPush, "abc");
+    REQUIRE(LimitedAccounts::Charged() == 8192);
+
+    tcp.connection->Release();
+    REQUIRE(LimitedAccounts::Charged() == 0);
+    tcp.connection->Release();
+    REQUIRE(LimitedAccounts::Charged() == 0);
+}
+
+TEST_CASE("a ring that cannot be charged does not grow and the segment is dropped")
+{
+    LimitedAccounts accounts(6000);
+    Harness tcp;
+    tcp.payer = {Tenant, false, false};
+    tcp.Establish();
+
+    REQUIRE(tcp.Write("abc") == 3);
+    REQUIRE(LimitedAccounts::Charged() == 4096);
+    tcp.Deliver(PeerIss + 1, Iss + 1, TcpAck | TcpPush, "abc");
+    REQUIRE(LimitedAccounts::Charged() == 4096);
+    REQUIRE(tcp.Read().empty());
+
+    // A sender of more than the account allows gets a short write, not an error.
+    REQUIRE(tcp.Write(std::string(8000, 'x')) < 8000);
+    REQUIRE(LimitedAccounts::Charged() == 4096);
+
+    tcp.connection->Release();
+    REQUIRE(LimitedAccounts::Charged() == 0);
+}
+
+TEST_CASE("a connection accepted for a listener charges the listener's payer")
+{
+    LimitedAccounts accounts(1024 * 1024);
+    auto connection = std::make_unique<TcpConnection>();
+    TcpSegment syn{};
+    syn.source_port = RemotePort;
+    syn.destination_port = LocalPort;
+    syn.sequence = PeerIss;
+    syn.flags = TcpSyn;
+    syn.window = 8192;
+    connection->Accept(syn, Iss, LocalMss, {Tenant, false, false});
+    uint8_t out[TcpConnection::MaximumSegmentLength];
+    REQUIRE(connection->NextSegment(0, out) != 0);
+    TcpSegment ack{};
+    ack.source_port = RemotePort;
+    ack.destination_port = LocalPort;
+    ack.sequence = PeerIss + 1;
+    ack.acknowledgment = Iss + 1;
+    ack.flags = TcpAck;
+    ack.window = 8192;
+    connection->Receive(ack, 0);
+    REQUIRE(connection->State() == TcpState::Established);
+    REQUIRE(LimitedAccounts::Charged() == 0);
+    REQUIRE(connection->Write(reinterpret_cast<const uint8_t*>("x"), 1) == 1);
+    REQUIRE(LimitedAccounts::Charged() == 4096);
+    connection->Release();
+    REQUIRE(LimitedAccounts::Charged() == 0);
 }

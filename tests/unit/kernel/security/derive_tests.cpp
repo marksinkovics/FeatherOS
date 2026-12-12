@@ -2,6 +2,7 @@
 
 #include "kernel/security/credentials.h"
 #include "kernel/security/derive.h"
+#include "kernel/security/view.h"
 #include "user/syscall_abi.h"
 
 #include <array>
@@ -9,8 +10,10 @@
 #include <cstdint>
 #include <mutex>
 #include <optional>
+#include <initializer_list>
 #include <random>
 #include <set>
+#include <string.h>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -504,8 +507,9 @@ TEST_CASE("credentials: counting, snapshots and the kernel's own", "[security][c
     CHECK(third.Get() == nullptr);
     Security::Release(detached);
 
-    Security::Release(nullptr);
-    CHECK(Security::Acquire(nullptr) == nullptr);
+    const Credentials* none = nullptr;
+    Security::Release(none);
+    CHECK(Security::Acquire(none) == nullptr);
 
     // The kernel's own object is static: nothing counts it, so nothing frees it.
     const uint32_t before = Security::Kernel.references.load();
@@ -1368,4 +1372,96 @@ TEST_CASE("derive D13: the kernel's object as the parent of every function", "[s
     CHECK(after.permitted == before.permitted);
     CHECK(after.base == before.base);
     CHECK(Security::Kernel.rights == User::RightsAll);
+}
+
+namespace
+{
+
+const Security::View* ViewOf(std::initializer_list<std::pair<const char*, uint32_t>> entries)
+{
+    std::vector<Security::ViewPath> paths;
+    for (const auto& [path, access] : entries)
+    {
+        paths.push_back({path, static_cast<uint32_t>(strlen(path)), access});
+    }
+    return Security::MakeView(paths.data(), static_cast<uint32_t>(paths.size()));
+}
+
+Snapshot WithView(const Security::View* view)
+{
+    Security::Fields fields{};
+    fields.user = fields.real_user = fields.saved_user = 1000;
+    fields.group = fields.real_group = fields.saved_group = 1000;
+    fields.permitted = fields.base = User::RightsAll;
+    fields.view = view;
+    return Snapshot(Security::Create(fields));
+}
+
+} // namespace
+
+TEST_CASE("derive: a chosen view must be within the parent's, none chosen inherits it",
+          "[security][derive][view]")
+{
+    const Security::View* wide = ViewOf({{"/a", User::ViewRead | User::ViewWrite}, {"/b", User::ViewRead}});
+    const Security::View* narrow = ViewOf({{"/a/x", User::ViewRead}});
+    const Security::View* beyond = ViewOf({{"/a", User::ViewRead | User::ViewExecute}});
+    const Security::View* elsewhere = ViewOf({{"/c", User::ViewRead}});
+    REQUIRE((wide != nullptr && narrow != nullptr && beyond != nullptr && elsewhere != nullptr));
+    const Snapshot parent = WithView(wide);
+    Security::Release(wide);
+    const uint64_t views = Security::LiveViewCount();
+
+    auto choose = [](const Security::View* view) {
+        Security::SpawnChoice choice;
+        choice.set_view = true;
+        choice.view = view;
+        return choice;
+    };
+
+    const Derived inherited = Security::Derive(*parent, Security::SpawnChoice{});
+    REQUIRE(inherited.credentials != nullptr);
+    CHECK(inherited.credentials->view == parent->view);
+    CHECK(Security::SameIds(*parent, *inherited.credentials));
+    const Derived plain = Security::DeriveForSpawn(*parent);
+    CHECK(plain.credentials->view == parent->view);
+
+    const Derived within = Security::Derive(*parent, choose(narrow));
+    REQUIRE(within.credentials != nullptr);
+    CHECK(within.credentials->view == narrow);
+    CHECK_FALSE(Security::SameIds(*parent, *within.credentials));
+    CHECK(narrow->references.load() == 2);
+
+    const Derived same = Security::Derive(*parent, choose(parent->view));
+    REQUIRE(same.credentials != nullptr);
+    CHECK(Security::SameIds(*parent, *same.credentials));
+
+    for (const Security::View* refused : {beyond, elsewhere, static_cast<const Security::View*>(nullptr)})
+    {
+        const Derived result = Security::Derive(*parent, choose(refused));
+        CHECK(result.credentials == nullptr);
+        CHECK(result.error == User::SyscallErrorNotPermitted);
+    }
+    CHECK(Security::LiveViewCount() == views);
+
+    // An unconfined parent may confine its child, and a null view leaves it unconfined.
+    const Snapshot open = WithView(nullptr);
+    const Derived confined = Security::Derive(*open, choose(elsewhere));
+    REQUIRE(confined.credentials != nullptr);
+    CHECK(confined.credentials->view == elsewhere);
+    const Derived none = Security::Derive(*open, choose(nullptr));
+    REQUIRE(none.credentials != nullptr);
+    CHECK(none.credentials->view == nullptr);
+
+    // A confined caller's set-id bits never count.
+    const Security::ProgramNode setuid{User::ModeRegular | 04755, 0, 0, true};
+    CHECK(Security::BitsCount(*open, setuid, false));
+    CHECK_FALSE(Security::BitsCount(*parent, setuid, false));
+
+    for (const Derived& each : {inherited, plain, within, same, confined, none})
+    {
+        Security::Release(each.credentials);
+    }
+    Security::Release(narrow);
+    Security::Release(beyond);
+    Security::Release(elsewhere);
 }

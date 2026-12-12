@@ -1,6 +1,8 @@
 #ifndef FEATHEROS_PIPE_H
 #define FEATHEROS_PIPE_H
 
+#include "kernel/accounts.h"
+
 #include <stdint.h>
 
 // A one-way channel between descriptors: bytes written to the write end are read, in order, from
@@ -17,8 +19,9 @@ constexpr uint64_t AtomicSize = 512;
 // True once the caller should stop waiting, such as after Ctrl+C.
 using InterruptCheck = bool (*)();
 
-// Starts with one reader and one writer; nullptr without memory.
-Pipe* Create();
+// Starts with one reader and one writer; nullptr without memory, or when payer cannot be charged
+// the pipe's bytes, which go back to it when the pipe is freed.
+Pipe* Create(const Accounts::Payer& payer = {});
 // The pipe is freed once both ends are closed.
 void CloseEnd(Pipe* pipe, bool write_end);
 // Makes a call that would wait on that end fail with SyscallErrorBadDescriptor, and wakes the ones

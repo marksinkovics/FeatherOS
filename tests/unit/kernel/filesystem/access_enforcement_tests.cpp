@@ -8,10 +8,12 @@
 #include "kernel/filesystem/tmpfs.h"
 #include "kernel/filesystem/vfs.h"
 #include "kernel/security/credentials.h"
+#include "kernel/security/view.h"
 #include "support/scheduler_stubs.h"
 
 #include <cstring>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -871,4 +873,419 @@ TEST_CASE("S3b-5 20: Access judges by the real ids and by the same rules as the 
         REQUIRE(FeatherOS::VFS::SetNoExecute(Base, false));
     }
     REQUIRE(TestScheduler::volume_violations == 0);
+}
+
+namespace
+{
+
+constexpr uint32_t VR = User::ViewRead;
+constexpr uint32_t VW = User::ViewWrite;
+constexpr uint32_t VX = User::ViewExecute;
+constexpr uint32_t VAll = VR | VW | VX;
+
+struct ViewEntry
+{
+    std::string path;
+    uint32_t access;
+};
+
+class ConfinedStranger
+{
+public:
+    explicit ConfinedStranger(const std::vector<ViewEntry>& entries)
+    {
+        std::vector<Security::ViewPath> paths;
+        for (const ViewEntry& entry : entries)
+        {
+            paths.push_back({entry.path.c_str(), static_cast<uint32_t>(entry.path.size()),
+                             entry.access});
+        }
+        const Security::View* view =
+            Security::MakeView(paths.data(), static_cast<uint32_t>(paths.size()));
+        REQUIRE(view != nullptr);
+        Security::Fields fields{};
+        fields.user = fields.real_user = fields.saved_user = 1000;
+        fields.group = fields.real_group = fields.saved_group = 100;
+        fields.permitted = fields.base = User::RightsAll;
+        fields.view = view;
+        snapshot = Security::Snapshot(Security::Create(fields));
+        Security::Release(view);
+        REQUIRE(snapshot);
+    }
+
+    Files::Caller Caller() const
+    {
+        return {snapshot.Get(), 0};
+    }
+
+private:
+    Security::Snapshot snapshot;
+};
+
+void MakeOwned(const std::string& path, const char* bytes)
+{
+    MakeFile(path.c_str(), 0777, bytes);
+    REQUIRE(Files::ChangeOwner(path.c_str(), 1000 | (uint64_t{100} << 32), 0, Root()) == 0);
+}
+
+// Everything under base the view tests act on, owned by the stranger with open modes, so only the
+// view can refuse.
+void Lay(const std::string& base)
+{
+    Make(base.c_str(), 0777);
+    MakeOwned(base + "/f", "data");
+    Make((base + "/sub").c_str(), 0777);
+    MakeFile((base + "/sub/x").c_str(), 0666);
+    Make((base + "/emp").c_str(), 0777);
+    Make((base + "/src").c_str(), 0777);
+    Make((base + "/dst").c_str(), 0777);
+    MakeOwned(base + "/src/f", "data");
+    REQUIRE(Files::SymbolicLink("f", (base + "/l").c_str(), Root()) == 0);
+}
+
+uint64_t Opened(const std::string& path, uint64_t flags, const Files::Caller& who)
+{
+    Files::Table table{};
+    const uint64_t descriptor = Files::Open(&table, path.c_str(), flags, who, {}, User::ModeGiven | 0666);
+    Files::CloseAll(&table);
+    return User::IsSyscallError(descriptor) ? descriptor : 0;
+}
+
+struct ViewOperation
+{
+    const char* name;
+    uint32_t bits;
+    std::function<uint64_t(const std::string&, const Files::Caller&)> run;
+};
+
+std::vector<ViewOperation> ViewOperations()
+{
+    return {
+        {"open read", VR,
+         [](const std::string& b, const Files::Caller& who)
+         { return Opened(b + "/f", User::OpenRead, who); }},
+        {"open write", VW,
+         [](const std::string& b, const Files::Caller& who)
+         { return Opened(b + "/f", User::OpenWrite, who); }},
+        {"open create", VW,
+         [](const std::string& b, const Files::Caller& who)
+         { return Opened(b + "/new", User::OpenWrite | User::OpenCreate, who); }},
+        {"mkdir", VW,
+         [](const std::string& b, const Files::Caller& who)
+         { return Files::MakeDirectory((b + "/nd").c_str(), who); }},
+        {"symlink", VW,
+         [](const std::string& b, const Files::Caller& who)
+         { return Files::SymbolicLink("f", (b + "/l2").c_str(), who); }},
+        {"link", VR | VW,
+         [](const std::string& b, const Files::Caller& who)
+         { return Files::Link((b + "/f").c_str(), (b + "/h").c_str(), who); }},
+        {"rename", VR | VW,
+         [](const std::string& b, const Files::Caller& who)
+         { return Files::Rename((b + "/f").c_str(), (b + "/g").c_str(), who); }},
+        {"unlink", VW,
+         [](const std::string& b, const Files::Caller& who)
+         { return Files::Remove((b + "/f").c_str(), who); }},
+        {"rmdir", VW,
+         [](const std::string& b, const Files::Caller& who)
+         { return Files::RemoveDirectory((b + "/emp").c_str(), who); }},
+        {"chmod", VW,
+         [](const std::string& b, const Files::Caller& who)
+         { return Files::ChangeMode((b + "/f").c_str(), 0600, 0, who); }},
+        {"chown", VW,
+         [](const std::string& b, const Files::Caller& who)
+         { return Files::ChangeOwner((b + "/f").c_str(), 1000 | (uint64_t{100} << 32), 0, who); }},
+        {"stat", 0,
+         [](const std::string& b, const Files::Caller& who)
+         {
+             User::FileStatus status{};
+             return Files::Stat((b + "/f").c_str(), &status, who);
+         }},
+        {"access", VR,
+         [](const std::string& b, const Files::Caller& who)
+         { return Files::Access((b + "/f").c_str(), User::AccessRead, who); }},
+        {"readlink", 0,
+         [](const std::string& b, const Files::Caller& who)
+         {
+             char buffer[16];
+             const uint64_t length = Files::ReadLink((b + "/l").c_str(), buffer, sizeof(buffer), who);
+             return User::IsSyscallError(length) ? length : 0;
+         }},
+        {"opendir", VR,
+         [](const std::string& b, const Files::Caller& who)
+         {
+             User::DirectoryEntry entry{};
+             return Files::ReadDirectory(b.c_str(), 0, &entry, who);
+         }},
+        {"chdir", 0,
+         [](const std::string& b, const Files::Caller& who)
+         {
+             char directory[User::MaximumPathLength] = {};
+             return Files::ChangeDirectory((b + "/sub").c_str(), directory, who);
+         }},
+        {"spawn program", VX,
+         [](const std::string& b, const Files::Caller& who)
+         {
+             Files::ProgramFile program;
+             return program.Open((b + "/f").c_str(), who);
+         }},
+    };
+}
+
+struct Ground
+{
+    std::optional<Rig> rig;
+    std::string base;
+
+    explicit Ground(bool recording)
+    {
+        if (recording)
+        {
+            rig.emplace();
+            base = std::string(Deep) + "/v";
+        }
+        else
+        {
+            TestScheduler::Reset();
+            FeatherOS::Tmpfs::Reset();
+            base = "/tmp/v";
+        }
+        Lay(base);
+    }
+
+    ~Ground()
+    {
+        if (!rig)
+        {
+            FeatherOS::Tmpfs::Reset();
+        }
+    }
+
+    Ground(const Ground&) = delete;
+    Ground& operator=(const Ground&) = delete;
+};
+
+constexpr uint64_t Missing = User::SyscallErrorNotFound;
+
+// A refusal changes nothing: only the reads the checks make reach the volume.
+void RequireOnlyReads(Ground& ground)
+{
+    if (ground.rig)
+    {
+        for (const RecordedCall& call : ground.rig->driver.Calls())
+        {
+            INFO(call.call << " " << call.path);
+            REQUIRE((IsRead(call) || call.call == "IsDirectory"));
+        }
+    }
+}
+
+} // namespace
+
+TEST_CASE("S4-2 10: every call outside the view is ENOENT, without the bit EACCES, with it runs",
+          "[files][security][view]")
+{
+    for (const bool recording : {true, false})
+    {
+        for (const ViewOperation& operation : ViewOperations())
+        {
+            INFO(operation.name << (recording ? " on the recording driver" : " on tmpfs"));
+            uint64_t expected = 0;
+            {
+                Ground ground(recording);
+                const Stranger plain;
+                expected = operation.run(ground.base, plain.Caller());
+                REQUIRE(expected != Refused);
+                REQUIRE(expected != Missing);
+            }
+            {
+                Ground ground(recording);
+                const ConfinedStranger outside({{"/elsewhere", VAll}});
+                if (ground.rig)
+                {
+                    ground.rig->driver.Clear();
+                }
+                REQUIRE(operation.run(ground.base, outside.Caller()) == Missing);
+                RequireOnlyReads(ground);
+            }
+            {
+                Ground ground(recording);
+                const ConfinedStranger inside({{ground.base, operation.bits != 0 ? operation.bits : VX}});
+                REQUIRE(operation.run(ground.base, inside.Caller()) == expected);
+                REQUIRE(TestScheduler::volume_violations == 0);
+            }
+            for (uint32_t bit : {VR, VW, VX})
+            {
+                if ((operation.bits & bit) == 0)
+                {
+                    continue;
+                }
+                Ground ground(recording);
+                const ConfinedStranger without({{ground.base, VAll & ~bit}});
+                if (ground.rig)
+                {
+                    ground.rig->driver.Clear();
+                }
+                REQUIRE(operation.run(ground.base, without.Caller()) == Refused);
+                RequireOnlyReads(ground);
+            }
+        }
+    }
+}
+
+TEST_CASE("S4-2 10: the view of a source and of a target are asked apart for link and rename",
+          "[files][security][view]")
+{
+    for (const bool recording : {true, false})
+    {
+        INFO((recording ? "recording driver" : "tmpfs"));
+        const auto link = [](const Ground& g, const Files::Caller& who)
+        {
+            return Files::Link((g.base + "/src/f").c_str(), (g.base + "/dst/h").c_str(), who);
+        };
+        const auto rename = [](const Ground& g, const Files::Caller& who)
+        {
+            return Files::Rename((g.base + "/src/f").c_str(), (g.base + "/dst/g").c_str(), who);
+        };
+        uint64_t linked = 0;
+        {
+            Ground ground(recording);
+            const Stranger plain;
+            linked = link(ground, plain.Caller());
+            REQUIRE(linked != Refused);
+        }
+        struct Case
+        {
+            uint32_t source;
+            uint32_t target;
+            bool link_ok;
+            bool rename_ok;
+        };
+        const Case cases[] = {
+            {VR | VW, VW, true, true},
+            {VR | VW, VR | VW, true, true},
+            // A source given only r cannot get a name in a writable folder (V1).
+            {VR, VW, false, false},
+            {VW, VW, false, false},
+            {VR | VW, VR, false, false},
+            {VR, VR, false, false},
+        };
+        for (const Case& item : cases)
+        {
+            INFO(item.source << " " << item.target);
+            {
+                Ground ground(recording);
+                const ConfinedStranger who(
+                    {{ground.base + "/src", item.source}, {ground.base + "/dst", item.target}});
+                const uint64_t result = link(ground, who.Caller());
+                REQUIRE(result == (item.link_ok ? linked : Refused));
+            }
+            {
+                Ground ground(recording);
+                const ConfinedStranger who(
+                    {{ground.base + "/src", item.source}, {ground.base + "/dst", item.target}});
+                const uint64_t result = rename(ground, who.Caller());
+                REQUIRE(result == (item.rename_ok ? 0 : Refused));
+            }
+        }
+    }
+}
+
+TEST_CASE("S4-2 11: leaving the view and coming back, links in and out, above an entry",
+          "[files][security][view]")
+{
+    for (const bool recording : {true, false})
+    {
+        INFO((recording ? "recording driver" : "tmpfs"));
+        Ground ground(recording);
+        const std::string& b = ground.base;
+        REQUIRE(Files::SymbolicLink("../f", (b + "/sub/out").c_str(), Root()) == 0);
+        REQUIRE(Files::SymbolicLink("sub/x", (b + "/inl").c_str(), Root()) == 0);
+        const ConfinedStranger who({{b + "/sub", VR | VW}});
+        const Files::Caller caller = who.Caller();
+        User::FileStatus status{};
+
+        REQUIRE(Opened(b + "/sub/x", User::OpenRead, caller) == 0);
+        REQUIRE(Opened(b + "/sub/../sub/x", User::OpenRead, caller) == 0);
+        REQUIRE(Opened(b + "/sub/../f", User::OpenRead, caller) == Missing);
+        // Out through a directory of the walk that is not in the view and back into it.
+        REQUIRE(Opened(b + "/emp/../sub/x", User::OpenRead, caller) == Missing);
+        REQUIRE(Opened(b + "/sub/../sub/../f", User::OpenRead, caller) == Missing);
+        // A link inside that points out, and one outside that points in.
+        REQUIRE(Opened(b + "/sub/out", User::OpenRead, caller) == Missing);
+        REQUIRE(Files::Stat((b + "/sub/out").c_str(), &status, caller) == Missing);
+        REQUIRE(Files::LinkStat((b + "/sub/out").c_str(), &status, caller) == 0);
+        REQUIRE(Opened(b + "/inl", User::OpenRead, caller) == Missing);
+        char text[16];
+        REQUIRE(Files::ReadLink((b + "/sub/out").c_str(), text, sizeof(text), caller) == 4);
+        REQUIRE(Files::ReadLink((b + "/inl").c_str(), text, sizeof(text), caller) == Missing);
+        REQUIRE(Files::ReadLink((b + "/l").c_str(), text, sizeof(text), caller) == Missing);
+        // Above the entry: seen and entered, not listed.
+        REQUIRE(Files::Stat(b.c_str(), &status, caller) == 0);
+        char directory[User::MaximumPathLength] = {};
+        REQUIRE(Files::ChangeDirectory(b.c_str(), directory, caller) == 0);
+        User::DirectoryEntry entry{};
+        REQUIRE(Files::ReadDirectory(b.c_str(), 0, &entry, caller) == Refused);
+        REQUIRE(Files::ReadDirectory((b + "/sub").c_str(), 0, &entry, caller) == 0);
+        REQUIRE(Files::Stat((b + "/f").c_str(), &status, caller) == Missing);
+        REQUIRE(TestScheduler::volume_violations == 0);
+    }
+}
+
+TEST_CASE("S4-2 12: an entry cannot be removed, renamed or replaced, a file entry can be written",
+          "[files][security][view]")
+{
+    for (const bool recording : {true, false})
+    {
+        INFO((recording ? "recording driver" : "tmpfs"));
+        Ground ground(recording);
+        const std::string& b = ground.base;
+        const ConfinedStranger dir({{b + "/emp", VR | VW}, {b + "/sub", VR | VW}});
+        const Files::Caller caller = dir.Caller();
+        REQUIRE(Files::RemoveDirectory((b + "/emp").c_str(), caller) == Refused);
+        REQUIRE(Files::Rename((b + "/emp").c_str(), (b + "/emp2").c_str(), caller) == Refused);
+        REQUIRE(Files::Rename((b + "/sub/x").c_str(), (b + "/emp").c_str(), caller) == Refused);
+        REQUIRE(Files::Rename((b + "/sub/x").c_str(), (b + "/sub/y").c_str(), caller) == 0);
+        REQUIRE(Files::Rename((b + "/sub/y").c_str(), (b + "/emp/y").c_str(), caller) == 0);
+
+        const ConfinedStranger file({{b + "/f", VR | VW}});
+        const Files::Caller owner = file.Caller();
+        REQUIRE(Opened(b + "/f", User::OpenWrite, owner) == 0);
+        REQUIRE(Files::Remove((b + "/f").c_str(), owner) == Refused);
+        REQUIRE(Files::Rename((b + "/f").c_str(), (b + "/g").c_str(), owner) == Refused);
+        REQUIRE(Opened(b + "/g", User::OpenWrite | User::OpenCreate, owner) == Missing);
+        REQUIRE(TestScheduler::volume_violations == 0);
+    }
+}
+
+TEST_CASE("S4-2 13: the view comes before the mode: outside is ENOENT even where search is refused",
+          "[files][security][view]")
+{
+    for (const bool recording : {true, false})
+    {
+        INFO((recording ? "recording driver" : "tmpfs"));
+        Ground ground(recording);
+        const std::string& b = ground.base;
+        const std::string closed = recording ? "/etc/fake/d1" : "/tmp";
+        const uint32_t mode = ModeOf(closed.c_str());
+        REQUIRE(Files::ChangeMode(closed.c_str(), 0700, 0, Root()) == 0);
+        User::FileStatus status{};
+        const Stranger plain;
+        const ConfinedStranger outside({{"/elsewhere", VAll}});
+        const ConfinedStranger inside({{b, VR}});
+        const ConfinedStranger blind({{b, VW}});
+
+        REQUIRE(Files::Stat((b + "/f").c_str(), &status, plain.Caller()) == Refused);
+        REQUIRE(Files::Stat((b + "/f").c_str(), &status, outside.Caller()) == Missing);
+        REQUIRE(Opened(b + "/f", User::OpenRead, outside.Caller()) == Missing);
+        // Inside the view the walk's own search check still applies, after the view's.
+        REQUIRE(Files::Stat((b + "/f").c_str(), &status, inside.Caller()) == Refused);
+        REQUIRE(Files::ChangeMode(closed.c_str(), mode, 0, Root()) == 0);
+
+        REQUIRE(Opened(b + "/f", User::OpenRead, blind.Caller()) == Refused);
+        REQUIRE(Opened(b + "/absent", User::OpenRead, blind.Caller()) == Refused);
+        REQUIRE(Opened(b + "/absent", User::OpenRead, inside.Caller()) == Missing);
+        REQUIRE(Opened(b + "/f", User::OpenRead, inside.Caller()) == 0);
+        REQUIRE(Opened(b + "/f", User::OpenWrite, inside.Caller()) == Refused);
+        REQUIRE(TestScheduler::volume_violations == 0);
+    }
 }

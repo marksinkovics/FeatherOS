@@ -61,7 +61,27 @@ struct feather_peer_credentials
 #define FEATHER_RIGHT_IPC (1ULL << 11)
 #define FEATHER_RIGHTS_ALL ((1ULL << 12) - 1)
 
+// One entry of a view (docs/design/security-S4.md): a path and what it allows, FEATHER_VIEW_READ,
+// _WRITE and _EXECUTE added together. A process with a view can name only what its entries hold.
+struct feather_view_entry
+{
+    const char* path;
+    unsigned int access;
+};
+
+#define FEATHER_VIEW_READ 0x1
+#define FEATHER_VIEW_WRITE 0x2
+#define FEATHER_VIEW_EXECUTE 0x4
+#define FEATHER_VIEW_MAXIMUM 16
+
 __BEGIN_DECLS
+
+// Copies in to out and adds libc's four devices after it (/dev/null rw, /dev/zero r, /dev/random r,
+// /dev/tty rw); returns the count, or -1 with EINVAL for a count below 0, one that would pass
+// FEATHER_VIEW_MAXIMUM or `capacity`, or an entry that posix_spawnattr_setview_np refuses. The
+// strings are not copied.
+int feather_view_with_devices(const struct feather_view_entry* in, int count,
+                              struct feather_view_entry* out, int capacity);
 
 // Stores the caller's own credentials.
 int feather_credentials(struct feather_credentials* credentials);

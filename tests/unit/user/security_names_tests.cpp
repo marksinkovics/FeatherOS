@@ -5,6 +5,7 @@
 #include "user/syscall_abi.h"
 
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -113,4 +114,70 @@ TEST_CASE("session.names: the rights mask is 64 bits wide", "[session]")
     static_assert(sizeof(RightsAll) == sizeof(uint64_t));
     REQUIRE(RightsAll == (1ULL << RightCount) - 1);
     REQUIRE((RightsAll & (1ULL << RightCount)) == 0);
+}
+
+TEST_CASE("S4-5: ParseView agrees with ValidView on every string and returns the entries in order",
+          "[session]")
+{
+    std::vector<std::string> texts = {
+        "",           "/system:rx",    "/a:r,/b:w,/c:x,/d:rwx,/e:xwr", "/home/feather/Library/app:rw",
+        "/home",      "home:r",        ":r",                           "/home:",
+        "/home:rwxr", "/home:rr",      "/home:q",                      "/home:R",
+        "/home/../etc:r", "/..:r",     "/a:r,",                        ",/a:r",
+        "/a:r,,/b:r", "/a:r:w",        "/:r",                          "/a b:r",
+    };
+    std::string full;
+    for (uint32_t count = 1; count <= MaximumViewEntries + 1; ++count)
+    {
+        full += (count > 1 ? ",/p" : "/p") + std::to_string(count) + ":r";
+        texts.push_back(full);
+    }
+    for (const std::string& text : texts)
+    {
+        INFO(text);
+        ViewText parsed;
+        parsed.count = 99;
+        REQUIRE(ParseView(text.data(), text.size(), &parsed) == View(text));
+        if (!View(text))
+        {
+            REQUIRE(parsed.count == 0);
+        }
+    }
+
+    ViewText parsed;
+    const std::string text = "/system:rx,/sbin:r,/dev/random:w,/a:rwx";
+    REQUIRE(ParseView(text.data(), text.size(), &parsed));
+    REQUIRE(parsed.count == 4);
+    const char* const paths[] = {"/system", "/sbin", "/dev/random", "/a"};
+    const uint32_t access[] = {ViewRead | ViewExecute, ViewRead, ViewWrite,
+                               ViewRead | ViewWrite | ViewExecute};
+    for (uint32_t index = 0; index < 4; ++index)
+    {
+        INFO(index);
+        REQUIRE(std::string(parsed.entries[index].path) == paths[index]);
+        REQUIRE(parsed.entries[index].access == access[index]);
+    }
+
+    REQUIRE(ParseView("", 0, &parsed));
+    REQUIRE(parsed.count == 0);
+    REQUIRE_FALSE(ParseView("/a:r", 4, nullptr));
+}
+
+TEST_CASE("S4-5: ParseView refuses text of MaximumViewTextLength bytes or more, ValidView does not",
+          "[session]")
+{
+    std::string text = "/";
+    while (text.size() + 2 < MaximumViewTextLength - 1)
+    {
+        text += 'a';
+    }
+    text += ":r";
+    REQUIRE(text.size() == MaximumViewTextLength - 1);
+    ViewText parsed;
+    REQUIRE(ParseView(text.data(), text.size(), &parsed));
+    REQUIRE(std::string(parsed.entries[0].path).size() == text.size() - 2);
+    text.insert(text.size() - 2, "a");
+    REQUIRE(View(text));
+    REQUIRE_FALSE(ParseView(text.data(), text.size(), &parsed));
+    REQUIRE(parsed.count == 0);
 }

@@ -31,12 +31,13 @@ enum Key : uint32_t
     KeyRole,
     KeyRights,
     KeyView,
+    KeyConfined,
     KeyCount,
 };
 
 constexpr std::string_view KeyNames[KeyCount] = {
-    "name",    "short",    "description", "icon", "color",  "category",
-    "command", "keywords", "flags",       "role", "rights", "view",
+    "name",     "short", "description", "icon",   "color", "category", "command",
+    "keywords", "flags", "role",        "rights", "view",  "confined",
 };
 
 bool Fail(std::string* error, const char* text)
@@ -379,12 +380,25 @@ bool Apply(Key key, std::string_view value, AppEntry* entry, const char** proble
         }
         return true;
     case KeyView:
-        if (value.size() > MaxViewBytes || !User::ValidView(value.data(), value.size()))
+        User::ViewText parsed;
+        if (value.size() > MaxViewBytes || !User::ParseView(value.data(), value.size(), &parsed) ||
+            parsed.count > MaxViewEntries)
         {
             *problem = "bad view";
             return false;
         }
         entry->view.assign(value.data(), value.size());
+        return true;
+    case KeyConfined:
+        if (value == "yes")
+        {
+            entry->confined = true;
+        }
+        else if (value != "no")
+        {
+            *problem = "bad confined";
+            return false;
+        }
         return true;
     case KeyCount:
         break;
@@ -518,6 +532,14 @@ bool ParseAppEntry(std::string_view id, std::string_view text, AppEntry* entry, 
     if (result.command.empty())
     {
         return Fail(error, "missing command");
+    }
+    if (!result.view.empty())
+    {
+        if ((seen & (1U << KeyConfined)) != 0 && !result.confined)
+        {
+            return Fail(error, "view needs confined");
+        }
+        result.confined = true;
     }
     if (result.short_name.empty())
     {

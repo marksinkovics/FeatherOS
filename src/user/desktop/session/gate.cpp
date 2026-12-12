@@ -156,7 +156,7 @@ bool ParseGatePayload(const char* bytes, size_t size, GateLaunch* launch)
         {
             std::string name;
             if (!ReadRecord(bytes, size, &at, MaxDocumentNameBytes, &name) ||
-                !ValidDocumentName(name))
+                (!name.empty() && !ValidDocumentName(name)))
             {
                 return false;
             }

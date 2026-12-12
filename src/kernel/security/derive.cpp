@@ -114,6 +114,10 @@ Derived Derive(const Credentials& parent, const SpawnChoice& choice)
     {
         return Failure(User::SyscallErrorNotPermitted);
     }
+    if (choice.set_view && !ViewWithin(choice.view, parent.view))
+    {
+        return Failure(User::SyscallErrorNotPermitted);
+    }
 
     // A parent with a real uid other than 0 passes Service and Identity only to a child that asks
     // for them (D14).
@@ -124,6 +128,10 @@ Derived Derive(const Credentials& parent, const SpawnChoice& choice)
     }
 
     Fields fields = FieldsOf(parent);
+    if (choice.set_view)
+    {
+        fields.view = choice.view;
+    }
     if (choice.set_identity && !SameIdentity(parent, choice))
     {
         if (!Has(parent, User::RightIdentity))

@@ -48,11 +48,6 @@ bool MayOpenCreateExisting(const Credentials& credentials, const ChainNode& dire
 // name never gives more than the caller already had. Directories are refused by the call itself.
 bool MayLinkHard(const Credentials& credentials, const ChainNode& file);
 
-// Whether a process's view lets it name physical, a path with no links, with view_bits
-// (User::View*). No view allows everything. S4 defines View; until then any view refuses every
-// path, so nothing outside it is ever reached.
-bool ViewAllows(const View* view, const char* physical, uint32_t view_bits);
-
 } // namespace FeatherOS::Security
 
 #endif

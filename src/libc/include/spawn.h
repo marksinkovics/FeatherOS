@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_LIBC_SPAWN_H
 #define FEATHEROS_LIBC_SPAWN_H
 
+#include <featheros/security.h>
 #include <limits.h>
 #include <sys/cdefs.h>
 #include <sys/types.h>
@@ -52,6 +53,8 @@ typedef struct
     mode_t file_mask;
     unsigned long long rights;
     unsigned int descriptors;
+    const struct feather_view_entry* view;
+    unsigned int view_count;
     char directory[PATH_MAX];
 } posix_spawnattr_t;
 
@@ -102,6 +105,14 @@ int posix_spawnattr_setdirectory_np(posix_spawnattr_t* attributes, const char* p
 // The child inherits only the descriptors numbered below count (3 for the standard ones), and
 // that of those which are not close-on-exec. EINVAL for a count below 0 or above 1024.
 int posix_spawnattr_setdescriptors_np(posix_spawnattr_t* attributes, int count);
+
+// The child can name only these paths (docs/design/security-S4.md). The array and its strings are
+// kept, not copied: they must live until the spawn. EINVAL for a count of 0 or above 16, an access
+// of 0 or with a bit other than read, write and execute, or a path that does not start with '/'.
+// posix_spawn gives the kernel's error: ENOENT or EACCES for an entry the caller cannot name, EPERM
+// for a view not within the caller's own.
+int posix_spawnattr_setview_np(posix_spawnattr_t* attributes, const struct feather_view_entry* view,
+                               int count);
 
 __END_DECLS
 

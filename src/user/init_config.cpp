@@ -151,7 +151,21 @@ bool ParseOption(const char* key, uint64_t key_length, const char* value, uint64
         service->keep = true;
         return true;
     }
-    // view= comes with views (S4); until then a service that asks for one does not start.
+    if (Matches(key, key_length, "view"))
+    {
+        ViewText parsed;
+        if (service->view[0] != '\0' || !ParseView(value, value_length, &parsed) ||
+            parsed.count == 0 || parsed.count > MaximumServiceViewEntries)
+        {
+            return false;
+        }
+        for (uint64_t index = 0; index < value_length; ++index)
+        {
+            service->view[index] = value[index];
+        }
+        service->view[value_length] = '\0';
+        return true;
+    }
     return false;
 }
 

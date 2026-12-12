@@ -3,6 +3,7 @@
 #include "kernel/process_arguments.h"
 #include "kernel/security/credentials.h"
 #include "kernel/security/derive.h"
+#include "kernel/security/view.h"
 #include "user/syscall_abi.h"
 
 #include <array>
@@ -322,9 +323,12 @@ TEST_CASE("set id T1: each condition of BitsCount alone", "[security][derive][se
         const Snapshot base_only = Make({1000, 1000, 1000}, {100, 100, 100}, Basic, Unprivileged);
         CHECK_FALSE(Security::BitsCount(*base_only, setuid, false));
         Security::Fields fields = Security::FieldsOf(*caller);
-        int view = 0;
-        fields.view = reinterpret_cast<const Security::View*>(&view);
+        const Security::ViewPath entry{"/tmp", 4, User::ViewRead};
+        const Security::View* view = Security::MakeView(&entry, 1);
+        REQUIRE(view != nullptr);
+        fields.view = view;
         const Snapshot confined(Security::Create(fields));
+        Security::Release(view);
         REQUIRE(confined);
         CHECK_FALSE(Security::BitsCount(*confined, setuid, false));
         CHECK_FALSE(Security::BitsCount(*caller, setuid, true));

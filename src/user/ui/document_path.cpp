@@ -227,7 +227,7 @@ public:
 #ifdef FEATHEROS_DOCUMENT_HOST_USER
         return static_cast<uint32_t>(geteuid());
 #else
-        return 0;
+        return static_cast<uint32_t>(getuid());
 #endif
     }
 
@@ -276,7 +276,7 @@ std::unique_ptr<Document> DocumentFactory::FromDescriptor(int descriptor, std::s
 bool RawPath::Of(const Document& document, std::string* path)
 {
     *path = document.m_path;
-    return true;
+    return !document.m_held;
 }
 
 } // namespace FeatherOS::UI

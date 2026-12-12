@@ -465,7 +465,8 @@ TEST_CASE("T13: an unknown key, user or right makes the line invalid")
     Service service{};
     for (const char* line : {
              "once group=admin id",
-             "once view=/system:r id",
+             "once view=/system id",
+             "once view= id",
              "once =x id",
              "once user= id",
              "once user=Root id",
@@ -646,6 +647,19 @@ TEST_CASE("S6b-2: the shipped init.conf runs dhcp as _dhcp, whatever accounts th
     CHECK(dhcp->rights == (FeatherOS::User::RightNetAdmin | FeatherOS::User::RightNetClient |
                            FeatherOS::User::RightNetServer));
 
+    // The program is opened as the confined child: /system and /sbin hold dhcp on the two boots.
+    FeatherOS::User::ViewText view;
+    REQUIRE(FeatherOS::User::ParseView(dhcp->view, std::string(dhcp->view).size(), &view));
+    REQUIRE(view.count == 4);
+    CHECK(std::string(view.entries[0].path) == "/system");
+    CHECK(view.entries[0].access == (FeatherOS::User::ViewRead | FeatherOS::User::ViewExecute));
+    CHECK(std::string(view.entries[1].path) == "/sbin");
+    CHECK(view.entries[1].access == (FeatherOS::User::ViewRead | FeatherOS::User::ViewExecute));
+    CHECK(std::string(view.entries[2].path) == "/etc");
+    CHECK(view.entries[2].access == FeatherOS::User::ViewRead);
+    CHECK(std::string(view.entries[3].path) == "/dev/random");
+    CHECK(view.entries[3].access == FeatherOS::User::ViewRead);
+
     // The line does not depend on passwd: with no _dhcp in it, only the lookup at start fails, and
     // init does not start the service as uid 0 then.
     const std::string passwd = "root:x:0:0:root:/:\n";
@@ -653,6 +667,59 @@ TEST_CASE("S6b-2: the shipped init.conf runs dhcp as _dhcp, whatever accounts th
     CHECK_FALSE(FeatherOS::User::Auth::FindPasswdByName(passwd.data(), passwd.size(), dhcp->user,
                                                        &entry));
     CHECK_FALSE(FeatherOS::User::Auth::FindPasswdByName("", 0, dhcp->user, &entry));
+}
+
+TEST_CASE("S4-5: view= is kept as text, with at most 12 entries so libc's four devices fit",
+          "[init]")
+{
+    using namespace FeatherOS::User;
+    Service service{};
+    REQUIRE(Parse("respawn view=/system:rx,/sbin:rx dhcp", &service) == LineKind::Service);
+    CHECK(std::string(service.view) == "/system:rx,/sbin:rx");
+    CHECK(std::string(service.command) == "dhcp");
+    REQUIRE(Parse("respawn user=_dhcp rights=net-admin restart=keep view=/a:r dhcp", &service) ==
+            LineKind::Service);
+    CHECK(std::string(service.view) == "/a:r");
+    REQUIRE(Parse("respawn dhcp", &service) == LineKind::Service);
+    CHECK(std::string(service.view).empty());
+
+    REQUIRE(Init::DeviceViewEntries == 4);
+    REQUIRE(Init::MaximumServiceViewEntries == MaximumViewEntries - 4);
+    std::string entries;
+    for (uint32_t count = 1; count <= MaximumViewEntries + 1; ++count)
+    {
+        entries += (count > 1 ? ",/p" : "/p") + std::to_string(count) + ":r";
+        INFO(count);
+        REQUIRE((Parse("respawn view=" + entries + " dhcp", &service) == LineKind::Service) ==
+                (count <= Init::MaximumServiceViewEntries));
+    }
+    // 13 entries and the 4 devices are 17: refused, as are 16 and 17.
+    REQUIRE(Parse("respawn view=" + entries + " dhcp", &service) == LineKind::Invalid);
+
+    for (const char* line : {
+             "respawn view=/a:r view=/b:r dhcp",
+             "respawn view=/a dhcp",
+             "respawn view=a:r dhcp",
+             "respawn view=/a:rr dhcp",
+             "respawn view=/a/../b:r dhcp",
+             "respawn view=/a:r, dhcp",
+             "respawn view= dhcp",
+             "respawn view=/a:r",
+         })
+    {
+        INFO(line);
+        REQUIRE(Parse(line, &service) == LineKind::Invalid);
+    }
+    const std::string too_long = "respawn view=/" + std::string(MaximumViewTextLength, 'a') + ":r dhcp";
+    REQUIRE(Parse(too_long, &service) == LineKind::Invalid);
+}
+
+TEST_CASE("S4-5: a service with a view that does not parse is reported and skipped", "[init]")
+{
+    Messages messages;
+    const auto config = Load("respawn view=nothing dhcp\nonce echo a\n", &messages);
+    CHECK(config->service_count == 1);
+    CHECK(messages.ignored.size() == 1);
 }
 
 TEST_CASE("T15: HoldsConsole is true for a console or a login and false for the rest", "[init]")

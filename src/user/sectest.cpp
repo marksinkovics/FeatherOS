@@ -1319,10 +1319,11 @@ void CheckList()
          "generations, T19 SpawnLimitDescriptors, T20 setuid programs, T20b the three set-id "
          "programs, T21 the /tmp link swap, T22 "
          "hard links, T23 "
-         "process IDs");
+         "process IDs (views, descriptors passed across views, a link swapped during a walk and a "
+         "set-id program run by a confined caller are in viewtest)");
     puts("sectest: not covered /proc/1/maps, the image after shutdown (T16), a directory renamed "
-         "during a walk and views in T21/T22 (S4), descriptors passed across views (S4), Force "
-         "Quit (S7), T20's view (S4), another session's pty as descriptor 0 (EIO), "
+         "during a walk (viewtest swaps a link, not a directory), Force "
+         "Quit (S7), another session's pty as descriptor 0 (EIO), "
          "/proc/<pid>/maps of a setuid process also after setuid(getuid()), a kill of a uid 0 "
          "process after seteuid(1000), no /dev/null for a missing descriptor 0");
 }

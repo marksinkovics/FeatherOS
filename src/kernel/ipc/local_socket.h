@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_IPC_LOCAL_SOCKET_H
 #define FEATHEROS_IPC_LOCAL_SOCKET_H
 
+#include "kernel/accounts.h"
 #include "user/syscall_abi.h"
 
 #include <stdint.h>
@@ -56,7 +57,10 @@ public:
     // Appends up to length bytes, as many as fit, and returns how many. With file_count above 0
     // the files travel with the first byte appended; that needs length above 0, at most
     // MaximumFiles files, room for one byte and a free record, and else appends nothing.
-    uint64_t Write(const void* data, uint64_t length, void* const* files, uint32_t file_count);
+    // The record keeps payer, whose InFlight charge for the files the caller made goes back when
+    // the files are read or discarded.
+    uint64_t Write(const void* data, uint64_t length, void* const* files, uint32_t file_count,
+                   const Accounts::Payer& payer = {});
     // Copies up to capacity bytes, as many as D11 allows, and returns how many. If the first byte
     // is the start of a carrying message, its files go to files (room for MaximumFiles) and
     // their count to file_count; else file_count is 0.
@@ -69,6 +73,7 @@ private:
     {
         uint64_t position;
         uint32_t count;
+        Accounts::Payer payer;
         void* files[MaximumFiles];
     };
 
@@ -125,12 +130,15 @@ using FileRelease = void (*)(void* file);
 // Before any endpoint carries files. Files that die queued are dropped without it.
 void SetFileRelease(FileRelease release);
 
-// An unconnected socket: no buffer yet, no name. nullptr without memory.
-Endpoint* Create();
+// An unconnected socket: no buffer yet, no name. nullptr without memory, or when payer cannot be
+// charged its bytes. Every charge an endpoint takes goes back, to the payer that made it, when it
+// is closed; a connection's rings and the server's endpoint are the connector's.
+Endpoint* Create(const Accounts::Payer& payer = {});
 // Two connected endpoints, each with a ring; owner is the process ID both report as the peer's,
 // with the credentials of a pair (Security::PairPeerCredentials). SyscallErrorNoBuffers or
 // SyscallErrorNoMemory, with nothing created.
-uint64_t CreatePair(uint64_t owner, Endpoint** first, Endpoint** second);
+uint64_t CreatePair(uint64_t owner, Endpoint** first, Endpoint** second,
+                    const Accounts::Payer& payer = {});
 // Frees the endpoint once no call holds it: unbinds it, hangs up its peer (which reads what is
 // queued, then 0, and whose sends fail with SyscallErrorBrokenPipe), closes the connections still
 // in a listener's backlog and releases the files still queued.
@@ -142,7 +150,8 @@ void Revoke(Endpoint* endpoint);
 // SyscallErrorInvalidArgument for a bad name (zero length, above MaximumNameLength, first byte
 // not 0: a file path) or a socket that is not unbound, SyscallErrorAddressInUse for a taken name,
 // SyscallErrorNoBuffers for a full table.
-uint64_t Bind(Endpoint* endpoint, const char* name, uint32_t length);
+uint64_t Bind(Endpoint* endpoint, const char* name, uint32_t length,
+              const Accounts::Payer& payer = {});
 // A bound socket listens, keeping up to backlog connections (1 to MaximumBacklog, others cut to
 // the nearest) for Accept; Listen again changes the limit. owner is the caller's credentials at
 // this call, which clients report as their peer's; a later Listen, also by another holder of the
@@ -156,7 +165,8 @@ uint64_t Listen(Endpoint* endpoint, uint64_t backlog, const User::PeerCredential
 // for room, or non-blocking fails with SyscallErrorWouldBlock; the wait ends, with the same checks
 // again, when a connection is accepted or a listener closes.
 uint64_t Connect(Endpoint* endpoint, const char* name, uint32_t length,
-                 const User::PeerCredentials& owner, InterruptCheck interrupted, bool nonblocking);
+                 const User::PeerCredentials& owner, InterruptCheck interrupted, bool nonblocking,
+                 const Accounts::Payer& payer = {});
 // The oldest connection of a listener, even one whose client already closed, which then reads
 // what it sent and then 0. Waits for one, or non-blocking fails with SyscallErrorWouldBlock.
 // SyscallErrorInvalidArgument for a socket that is not listening. The caller owns the new
@@ -173,7 +183,8 @@ uint64_t Accept(Endpoint* listener, Endpoint** connection, InterruptCheck interr
 // socket that is not connected. With file_count above 0 the files travel with the first byte
 // sent; length must then be above 0 and a message that cannot take them waits for a free record.
 uint64_t Send(Endpoint* endpoint, const void* buffer, uint64_t length, void* const* files,
-              uint32_t file_count, InterruptCheck interrupted, bool nonblocking);
+              uint32_t file_count, InterruptCheck interrupted, bool nonblocking,
+              const Accounts::Payer& payer = {});
 // Waits until something is queued, then returns up to capacity bytes of it (D11): 0 once the queue
 // is empty and nothing more can come (the peer closed or shut down writing, or this end shut down
 // reading). Files that travel with the first byte go to files, with room for MaximumFiles, and

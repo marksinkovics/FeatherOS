@@ -12,8 +12,8 @@
 namespace FeatherOS::Memory
 {
 
-// pages, frames, owner and charged are written once, under object_lock, before sized is stored
-// with release ordering; a reader that sees sized with acquire ordering sees them all.
+// pages, frames, owner, payer and charged are written once, under object_lock, before sized is
+// stored with release ordering; a reader that sees sized with acquire ordering sees them all.
 class Object
 {
 public:
@@ -22,6 +22,7 @@ public:
     uint64_t pages = 0;
     uint64_t* frames = nullptr;
     uint64_t owner = 0;
+    Accounts::Payer payer = {};
     bool charged = false;
 };
 
@@ -97,11 +98,11 @@ void ReleaseSystemPages(uint64_t pages)
     shared_pages.fetch_sub(pages, std::memory_order_relaxed);
 }
 
-void GiveBackReservation(uint64_t owner, uint64_t pages)
+void GiveBackReservation(uint64_t owner, uint64_t pages, const Accounts::Payer& payer)
 {
     if (hooks.charge != nullptr && hooks.uncharge != nullptr)
     {
-        hooks.uncharge(owner, pages);
+        hooks.uncharge(owner, pages, payer);
     }
     ReleaseSystemPages(pages);
 }
@@ -145,7 +146,8 @@ uint64_t SizeObject(Object* object, uint64_t pages, uint64_t owner)
     {
         return User::SyscallErrorNoMemory;
     }
-    if (hooks.charge != nullptr && !hooks.charge(owner, pages))
+    Accounts::Payer payer = {};
+    if (hooks.charge != nullptr && !hooks.charge(owner, pages, &payer))
     {
         ReleaseSystemPages(pages);
         return User::SyscallErrorNoMemory;
@@ -153,7 +155,7 @@ uint64_t SizeObject(Object* object, uint64_t pages, uint64_t owner)
     uint64_t* const frames = AllocateFrames(pages);
     if (frames == nullptr)
     {
-        GiveBackReservation(owner, pages);
+        GiveBackReservation(owner, pages, payer);
         return User::SyscallErrorNoMemory;
     }
 
@@ -170,6 +172,7 @@ uint64_t SizeObject(Object* object, uint64_t pages, uint64_t owner)
             object->pages = pages;
             object->frames = frames;
             object->owner = owner;
+            object->payer = payer;
             object->charged = hooks.charge != nullptr;
             object->sized.store(true, std::memory_order_release);
             published = true;
@@ -179,7 +182,7 @@ uint64_t SizeObject(Object* object, uint64_t pages, uint64_t owner)
     {
         FreeFrames(frames, pages);
         Deallocate(frames);
-        GiveBackReservation(owner, pages);
+        GiveBackReservation(owner, pages, payer);
     }
     return result;
 }
@@ -202,7 +205,7 @@ void ReleaseObject(Object* object)
         ReleaseSystemPages(object->pages);
         if (object->charged && hooks.uncharge != nullptr)
         {
-            hooks.uncharge(object->owner, object->pages);
+            hooks.uncharge(object->owner, object->pages, object->payer);
         }
     }
     object->~Object();
