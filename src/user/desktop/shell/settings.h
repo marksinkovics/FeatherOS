@@ -50,6 +50,7 @@ struct Settings
     uint32_t repeat_delay = Wire::DefaultRepeatDelayMs;
     uint32_t repeat_rate = Wire::DefaultRepeatRate;
     Screenshot::Folder screenshot_folder = Screenshot::Folder::Screenshots;
+    uint32_t lock_idle_minutes = 0; // off, 1, 5, 15, 30
 
     // Every other line, in order: the keys that do nothing yet (`dock.autohide`, `favorites`, ...)
     // and the ones a later version wrote. Written back as they were.

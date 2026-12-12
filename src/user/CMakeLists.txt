@@ -164,6 +164,7 @@ add_library(featheros_user_support STATIC
     desktop/compositor/start_role.cpp
     desktop/compositor/overview_view.cpp
     desktop/compositor/round.cpp
+    desktop/compositor/idle_lock.cpp
     desktop/compositor/scene_file.cpp
     desktop/compositor/seat.cpp
     desktop/compositor/server.cpp

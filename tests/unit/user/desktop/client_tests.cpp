@@ -2620,7 +2620,7 @@ TEST_CASE("client: notifications, shortcuts and the look go out as sent, their e
     W::CopyString(notify.text, W::NoticeTextLength, "Title\nBody");
     CHECK(rig.connection->Notify(notify));
     CHECK(rig.connection->RegisterShortcut(7, 16, W::ModShift, W::ShortcutInDialog));
-    CHECK(rig.connection->SetLook(W::SetLook{3, 5, W::LookReduceMotion, 6, 32, 0}));
+    CHECK(rig.connection->SetLook(W::SetLook{3, 5, W::LookReduceMotion, 6, 32, 0, 0}));
     CHECK(rig.connection->ShellAct(W::ActionNotifyActivated, 0, 9, 4));
     REQUIRE(rig.peer.requests.size() == before + 4);
     CHECK(rig.peer.requests[before].opcode == W::Opcode::Notify);

@@ -3,6 +3,7 @@
 
 #include "user/desktop/compositor/clock.h"
 #include "user/desktop/compositor/desk.h"
+#include "user/desktop/compositor/idle_lock.h"
 #include "user/desktop/compositor/seat.h"
 #include "user/desktop/compositor/server.h"
 #include "user/desktop/compositor/shell_link.h"
@@ -121,6 +122,7 @@ private:
     Veil m_veil;
     bool m_veil_reported = false;
     FrameClock m_clock;
+    IdleLock m_idle;
     uint64_t m_frames = 0;
     uint64_t m_shortcuts_reported = 0;
     int m_present_failures = 0;

@@ -1014,7 +1014,7 @@ void Hostile::Keys()
     link.connection->RegisterShortcut(4, KeyW, 0, 0);
     link.connection->RegisterShortcut(5, KeyEsc, Wire::ModShift | Wire::ModAlt, 0);
     link.connection->SetLook(
-        Wire::SetLook{4, 2, Wire::LookButtonsRight | Wire::LookPlainWallpaper, 5, 32, 0});
+        Wire::SetLook{4, 2, Wire::LookButtonsRight | Wire::LookPlainWallpaper, 5, 32, 0, 0});
     link.connection->Flush(1000);
     printf("wintest shell-hostile: keys ready\n");
     fflush(stdout);

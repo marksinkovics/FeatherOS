@@ -79,6 +79,7 @@ public:
     int64_t real = 1000;
     G::Surface target{OutputWidth, OutputHeight};
     int presents = 0;
+    int inputs = 0;
 
     int64_t Time() override
     {
@@ -99,7 +100,7 @@ public:
     }
     bool ApplyNextInput() override
     {
-        return false;
+        return inputs > 0 && inputs-- > 0;
     }
     void ReadClient(ClientId, int64_t) override {}
 };
@@ -751,4 +752,46 @@ TEST_CASE("round T14: a process id whose grant was revoked is refused Advance wh
     rig.Wake();
     CHECK(rig.Answers().empty());
     CHECK(rig.server.UiNow() == 1000);
+}
+
+TEST_CASE("round T19: idle lock closes the desk once, input and a new period move it, injection does not",
+          "[round][idle]")
+{
+    TimeRig rig;
+    rig.server.SetSessionChannel(true);
+    REQUIRE(rig.server.SetSession(S::SetSession{2, 1, 1, 0}));
+    const auto look = [&rig](uint32_t seconds)
+    {
+        rig.desk.ShellLooked(W::SetLook{0, 0, 0, 1, 32, 0, seconds});
+        rig.round.Settle();
+    };
+    // Off: never, however long.
+    rig.host.real += 3600 * 1000;
+    rig.Wake();
+    CHECK_FALSE(rig.server.Closed());
+    look(60);
+    CHECK(rig.round.Timeout(rig.host.real * 1000) <= 60 * 1000);
+    rig.host.real += 59 * 1000;
+    rig.host.inputs = 1;
+    rig.round.ApplyInput();
+    rig.host.real += 59 * 1000;
+    rig.Wake();
+    CHECK_FALSE(rig.server.Closed());
+    rig.host.real += 2 * 1000;
+    rig.Wake();
+    CHECK(rig.server.Closed());
+    CHECK(rig.server.TakeLockAsked());
+    CHECK_FALSE(rig.server.TakeLockAsked());
+    // Off again before the period ends: no lock.
+    TimeRig other;
+    other.server.SetSessionChannel(true);
+    REQUIRE(other.server.SetSession(S::SetSession{2, 1, 1, 0}));
+    other.desk.ShellLooked(W::SetLook{0, 0, 0, 1, 32, 0, 60});
+    other.round.Settle();
+    other.host.real += 30 * 1000;
+    other.desk.ShellLooked(W::SetLook{0, 0, 0, 1, 32, 0, 0});
+    other.round.Settle();
+    other.host.real += 3600 * 1000;
+    other.Wake();
+    CHECK_FALSE(other.server.Closed());
 }

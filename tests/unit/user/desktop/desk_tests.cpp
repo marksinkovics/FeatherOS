@@ -12499,7 +12499,7 @@ TEST_CASE("desk T9: the shell's look is applied to the policy once, and handed o
     REQUIRE(rig.desk.GetManager().WorkspaceCount() == 4);
 
     rig.Req(ShellClient, 0,
-            W::SetLook{6, 2, W::LookButtonsRight | W::LookPlainWallpaper, 7, 32, 0});
+            W::SetLook{6, 2, W::LookButtonsRight | W::LookPlainWallpaper, 7, 32, 0, 0});
     CHECK(rig.desk.GetManager().GetStyle().layout == Wm::ButtonLayout::Right);
     // The high-contrast themes draw a border of two.
     CHECK(rig.desk.GetManager().GetStyle().border == 2);
@@ -12514,12 +12514,12 @@ TEST_CASE("desk T9: the shell's look is applied to the policy once, and handed o
     SECTION("the same look again is not handed on again")
     {
         rig.Req(ShellClient, 0,
-                W::SetLook{6, 2, W::LookButtonsRight | W::LookPlainWallpaper, 7, 32, 0});
+                W::SetLook{6, 2, W::LookButtonsRight | W::LookPlainWallpaper, 7, 32, 0, 0});
         CHECK_FALSE(rig.desk.TakeLook(&taken));
     }
     SECTION("what changed is applied and the rest is left")
     {
-        rig.Req(ShellClient, 0, W::SetLook{0, 0, 0, 7, 32, 0});
+        rig.Req(ShellClient, 0, W::SetLook{0, 0, 0, 7, 32, 0, 0});
         CHECK(rig.desk.GetManager().GetStyle().layout == Wm::ButtonLayout::Left);
         CHECK(rig.desk.GetManager().GetStyle().border == 1);
         CHECK(rig.desk.GetManager().WorkspaceCount() == 7);
@@ -12529,7 +12529,7 @@ TEST_CASE("desk T9: the shell's look is applied to the policy once, and handed o
     SECTION("fewer workspaces bring the windows of the ones that go to the last")
     {
         REQUIRE(rig.desk.MoveToWorkspace(s.window, 7));
-        rig.Req(ShellClient, 0, W::SetLook{6, 2, 0, 3, 32, 0});
+        rig.Req(ShellClient, 0, W::SetLook{6, 2, 0, 3, 32, 0, 0});
         Wm::WindowInfo info;
         REQUIRE(rig.desk.GetManager().Info(s.window, &info));
         CHECK(info.workspace == 3);

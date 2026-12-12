@@ -2098,7 +2098,7 @@ TEST_CASE("server: a request that needs a role is NotPermitted", "[server]")
         {"ShellAttach", Make(0, W::ShellAttach{0})},
         {"ShellAction", Make(0, W::ShellAction{W::ActionActivate, 1, 1, 0})},
         {"SetIconRect", Make(0, W::SetIconRect{1, 0, 0, 10, 10})},
-        {"SetLook", Make(0, W::SetLook{0, 0, 0, 4, 24, 0})},
+        {"SetLook", Make(0, W::SetLook{0, 0, 0, 4, 24, 0, 0})},
         {"RegisterShortcut", Make(0, W::RegisterShortcut{1, 57, 0, 0})},
         {"AppMenuChoose", Make(0, W::AppMenuChoose{1, 1, 1})},
         {"SetLayer on a surface of the client", Make(1, W::SetLayer{})},
@@ -12482,7 +12482,7 @@ namespace
 W::SetLook Look(uint32_t theme = 0, uint32_t accent = 0, uint32_t flags = 0, uint32_t count = 4,
                 uint32_t pointer = 24)
 {
-    return W::SetLook{theme, accent, flags, count, pointer, 0};
+    return W::SetLook{theme, accent, flags, count, pointer, 0, 0};
 }
 
 std::vector<W::Theme> ThemesOf(const Msgs& messages)
@@ -12560,7 +12560,7 @@ TEST_CASE("server T9: a look the wire refuses, from a shell that attached, ends 
         {"ten workspaces", Look(0, 0, 0, 10)},
         {"pointer 0", Look(0, 0, 0, 4, 0)},
         {"pointer 129", Look(0, 0, 0, 4, 129)},
-        {"pointer speed", W::SetLook{0, 0, 0, 4, 24, 1}},
+        {"pointer speed", W::SetLook{0, 0, 0, 4, 24, 1, 0}},
         {"everything", Look(0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU)},
     };
     for (const auto& entry : bad)

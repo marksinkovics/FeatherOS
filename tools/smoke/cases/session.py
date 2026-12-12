@@ -28,6 +28,10 @@ SUPER_KEY = "meta_l"
 SETTLE_SECONDS = 1.0
 PICTURE_SECONDS = 20.0
 RESTART_SECONDS = 45
+# lock.idle=1 is 60 s; a key at 35 s moves the lock to 95 s at the earliest.
+IDLE_KEY_SECONDS = 35
+IDLE_AFTER_KEY_SECONDS = 50
+IDLE_LOCK_SECONDS = 90
 ABSOLUTE_RANGE = 32767
 GREETER_KILLS = 3
 WRONG_GUESS = "zebra7"
@@ -764,6 +768,77 @@ class SessionEnd(SessionLock):
             return E2fsck(str(volume))
 
 
+class SessionIdle(SessionLock):
+    """M44 D29 on a disk whose account has no password and whose settings
+    file says lock.idle=1: the desktop is not locked early, a key (Super+Space
+    and Escape) postpones the lock by a whole period, then the idle desktop
+    shows the greeter over no window, and Enter opens it again."""
+
+    handover = False
+    passed = (
+        "the desktop locked itself a minute after the last key and Enter "
+        "opened it again"
+    )
+
+    def __init__(self, args):
+        super().__init__(args)
+        self.began = 0.0
+        self.keyed = 0.0
+
+    def Advance(self, output):
+        shells = self.Count(output, SHELL_STARTED)
+        greeters = self.Count(output, GREETER_STARTED)
+        if self.step == 0:
+            if SESSIONTEST_READY not in output or shells < 1:
+                return
+            time.sleep(SHELL_SECONDS)
+            if greeters != 0:
+                self.Fail("the desktop locked before any idle time")
+            elif self.Look("the window", self.Window):
+                self.began = time.monotonic()
+                self.step = 1
+        elif self.step == 1:
+            if greeters != 0:
+                self.Fail("the desktop locked before the idle time")
+            elif time.monotonic() - self.began >= IDLE_KEY_SECONDS:
+                self.SuperKey("spc")
+                time.sleep(SHELL_SECONDS)
+                self.Tap("esc")
+                self.keyed = time.monotonic()
+                self.step = 2
+                self.Wait("the idle lock")
+                self.deadline += IDLE_LOCK_SECONDS
+        elif self.step == 2:
+            if greeters < 1:
+                self.Late()
+            elif time.monotonic() - self.keyed < IDLE_AFTER_KEY_SECONDS:
+                self.Fail("a key did not postpone the idle lock")
+            else:
+                time.sleep(SHELL_SECONDS)
+                if self.Look("the locked screen", self.NoWindow):
+                    self.Tap("ret")
+                    self.step = 3
+                    self.Wait("the unlock")
+        elif self.step == 3:
+            time.sleep(SHELL_SECONDS)
+            if self.Look("the screen after the unlock", self.Window):
+                self.finished = True
+
+    def Check(self, result):
+        if PANIC_MARKER in result.output:
+            return "the kernel panicked"
+        if self.failure is not None:
+            return self.failure
+        if not self.finished:
+            return (
+                f"the session ended early at step {self.step}"
+                f"{result.limit_note}"
+            )
+        return None
+
+
 def SessionCase():
     part = os.environ.get("SESSION_PART") or "lock"
-    return {"lock": SessionLock, "session": SessionEnd}[part]
+    return {"lock": SessionLock, "session": SessionEnd, "idle": SessionIdle}[
+        part
+    ]

@@ -243,6 +243,13 @@ bool ApplyKnown(std::string_view key, std::string_view value, Settings* settings
     {
         ok = Screenshot::FolderNamed(value, &settings->screenshot_folder);
     }
+    else if (key == "lock.idle")
+    {
+        ok = value == "off" || (Number(value, 1, 30, &number) &&
+                                (number == 1 || number == 5 || number == 15 || number == 30));
+        settings->lock_idle_minutes =
+            ok ? (value == "off" ? 0 : number) : settings->lock_idle_minutes;
+    }
     else
     {
         return false;
@@ -361,7 +368,8 @@ constexpr const char* KnownKeys[] = {"theme.family",
                                      "keyboard.layout",
                                      "keyboard.repeat_delay",
                                      "keyboard.repeat_rate",
-                                     "screenshot.folder"};
+                                     "screenshot.folder",
+                                     "lock.idle"};
 
 // The value as the file writes it; false for a key the shell has no field for.
 bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
@@ -450,6 +458,11 @@ bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
     else if (key == "screenshot.folder")
     {
         *value = Screenshot::FolderName(settings.screenshot_folder);
+    }
+    else if (key == "lock.idle")
+    {
+        *value =
+            settings.lock_idle_minutes == 0 ? "off" : std::to_string(settings.lock_idle_minutes);
     }
     else
     {
@@ -593,6 +606,7 @@ Wire::SetLook LookOf(const Settings& settings)
     look.workspace_count = settings.workspaces;
     look.pointer_size = SettingsPointerSize;
     look.pointer_speed = settings.pointer_speed;
+    look.idle_seconds = settings.lock_idle_minutes * 60;
     return look;
 }
 

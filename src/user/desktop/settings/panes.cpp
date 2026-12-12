@@ -48,6 +48,12 @@ constexpr Option WorkspaceCounts[] = {{"1", "1"}, {"2", "2"}, {"3", "3"}, {"4", 
                                       {"6", "6"}, {"7", "7"}, {"8", "8"}, {"9", "9"}};
 constexpr Option BannerTimes[] = {{"5", "5 seconds"}, {"10", "10 seconds"}, {"0", "Until closed"}};
 
+constexpr Option LockTimes[] = {{"off", "Never"},
+                                {"1", "After 1 minute"},
+                                {"5", "After 5 minutes"},
+                                {"15", "After 15 minutes"},
+                                {"30", "After 30 minutes"}};
+
 constexpr Option ScrollDirections[] = {{"natural", "Natural"}, {"traditional", "Traditional"}};
 constexpr Option PointerSpeeds[] = {
     {"50", "Slowest"}, {"75", "Slow"}, {"100", "Normal"}, {"150", "Fast"}, {"200", "Fastest"}};
@@ -200,6 +206,13 @@ constexpr Row NotifyRows[] = {
      {},
      {},
      NotAvailableYet},
+    {"idle",
+     "Lock when idle",
+     "After no key, press or movement",
+     Control::Choice,
+     "lock.idle",
+     LockTimes,
+     {}},
 };
 
 constexpr std::string_view NoSound = "FeatherOS has no sound driver";

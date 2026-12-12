@@ -303,7 +303,9 @@ bool ValidSetLook(const SetLook& look)
            look.workspace_count >= 1 && look.workspace_count <= MaxWorkspaces &&
            look.pointer_size >= 1 && look.pointer_size <= static_cast<uint32_t>(MaxPointerSize) &&
            (look.pointer_speed == 0 ||
-            (look.pointer_speed >= MinPointerSpeed && look.pointer_speed <= MaxPointerSpeed));
+            (look.pointer_speed >= MinPointerSpeed && look.pointer_speed <= MaxPointerSpeed)) &&
+           (look.idle_seconds == 0 ||
+            (look.idle_seconds >= MinIdleSeconds && look.idle_seconds <= MaxIdleSeconds));
 }
 
 bool ValidSetAppFlags(const SetAppFlags& flags)

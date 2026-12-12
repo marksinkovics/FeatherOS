@@ -656,6 +656,9 @@ CASES = [
     # A person's session (M43 B8, T22): no password, log out with a hung
     # window, log in again, restart, shut down and the closed journal.
     *Both(246, "session_end", SESSION_TEST=ON, SESSION_PART="session"),
+    # The lock after idle time (M44 D29): lock.idle=1 in the settings file, a
+    # key postpones it, the idle desktop locks and Enter opens it.
+    *Both(390, "session_idle", SESSION_TEST=ON, SESSION_PART="idle"),
     Case(
         "248_x86_64_session_lock_1080p",
         "x86_64",

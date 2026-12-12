@@ -277,6 +277,7 @@ add_executable(featheros_unit_tests
     user/desktop/veil_tests.cpp
     user/desktop/removable_tests.cpp
     user/desktop/round_time_tests.cpp
+    user/desktop/idle_lock_tests.cpp
     user/desktop/injector_tests.cpp
     user/desktop/start_role_tests.cpp
     user/desktop/seat_tests.cpp
@@ -611,6 +612,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/capture_policy.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/start_role.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/round.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/idle_lock.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/seat.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_access.cpp"
