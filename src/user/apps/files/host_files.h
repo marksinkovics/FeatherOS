@@ -37,6 +37,19 @@ public:
     Desktop::Trash::Error IsMountPoint(const std::string& path, bool* mounted) override;
     Desktop::Trash::Error Lstat(const std::string& path, FileInfo* info) override;
     Desktop::Trash::Error Resolve(const std::string& path, std::string* real) override;
+    Desktop::Trash::Error OpenRead(const std::string& path, int64_t* handle,
+                                   FileInfo* opened) override;
+    Desktop::Trash::Error CreateExclusive(const std::string& path, uint32_t mode, int64_t* handle,
+                                          FileInfo* created) override;
+    Desktop::Trash::Error ReadChunk(int64_t handle, char* buffer, size_t capacity,
+                                    size_t* got) override;
+    Desktop::Trash::Error WriteChunk(int64_t handle, const char* data, size_t size) override;
+    Desktop::Trash::Error CloseFile(int64_t handle) override;
+    Desktop::Trash::Error ReadLink(const std::string& path, std::string* target) override;
+    Desktop::Trash::Error MakeLink(const std::string& target, const std::string& path) override;
+    Desktop::Trash::Error SetMode(const std::string& path, uint32_t mode) override;
+    Desktop::Trash::Error Volume(const std::string& path, VolumeInfo* info) override;
+    void Sync() override;
 
     Desktop::Trash::Error Open(const std::string& path, int64_t* handle) override;
     Desktop::Trash::Error ReadNames(int64_t handle, size_t max,

@@ -7,6 +7,7 @@ import time
 import zlib
 from pathlib import Path
 
+import create_usb_disks as usb_disks
 from create_test_disk import FAT16_START, ROOT_START
 
 from smoke.cases.access import Segment
@@ -16,6 +17,7 @@ from smoke.cases.screen import PixelAt
 from smoke.cases.shell_ui import STARTED_SHELL, STATUS, ShellUi
 from smoke.cases.wm import SUPER_KEY
 from smoke.disk_checks import Debugfs, E2fsck, FindE2fsprogs, PartitionBytes
+from smoke.qemu import SendQmpCommand
 from smoke.terminal import SHELL_PROMPT
 
 TYPED = "smoke test"
@@ -26,6 +28,8 @@ NOTES_FILE = f"{HOME}/notes.txt"
 CALC_LOG = f"{HOME}/calc.log"
 FILES_LOG = f"{HOME}/files.log"
 FILES_SEED = f"{HOME}/hello.txt"
+STICK_POINT = "/tmp/usb"
+STICK_PLUG_SECONDS = 60
 WINDOW_PROBE = (600, 540)
 LIGHT_MINIMUM = 160
 SETTLE_SECONDS = 8
@@ -524,11 +528,15 @@ class Apps(GamesPart, ShellUi):
             "mkdir /tmp/apps",
             f"write {FILES_SEED} seed",
             f"chown {USER} {FILES_SEED}",
+            f"mkdir {STICK_POINT}",
             "echo name=Files > /tmp/apps/files.app",
             f"echo command=/system/files --log {FILES_LOG} {HOME}"
             " >> /tmp/apps/files.app",
         ):
             yield from self.Shell(line)
+        yield from self.FilesStick()
+        if self.failure is not None:
+            return
         mark = len(self.out)
         yield from self.StartCompositor(0)
         if self.failure is not None:
@@ -553,6 +561,44 @@ class Apps(GamesPart, ShellUi):
             "the Files window closed",
             lambda scene: self.Frame(scene, "Files") is None,
         )
+
+    def Qmp(self, execute, arguments):
+        self.command_id += 1
+        SendQmpCommand(self.channel, self.command_id, execute, arguments)
+
+    def FilesStick(self):
+        """Plugs a FAT stick and mounts it before the desktop starts: the
+        serial shell is not free afterwards, so the hot-plugged row is
+        covered by the unit tests only."""
+        image = Path(self.args.disk).parent / "files-usb.img"
+        usb_disks.BuildPartitioned(image)
+        self.Qmp(
+            "blockdev-add",
+            {
+                "driver": "raw",
+                "node-name": "filesusb",
+                "file": {"driver": "file", "filename": str(image)},
+            },
+        )
+        mark = len(self.out)
+        self.Qmp(
+            "device_add",
+            {
+                "driver": "usb-storage",
+                "bus": "xhci.0",
+                "drive": "filesusb",
+                "removable": True,
+                "id": "filesstick",
+            },
+        )
+        self.stage = "the stick's enumeration"
+        deadline = time.monotonic() + STICK_PLUG_SECONDS
+        while b"Storage: sda2: ext2, " not in self.out[mark:]:
+            if time.monotonic() > deadline:
+                self.failure = "the stick was never enumerated"
+                return
+            yield
+        yield from self.Shell(f"mount -t fat16 sda1 {STICK_POINT}")
 
     def FilesCheck(self):
         debugfs = FindE2fsprogs("debugfs")
@@ -586,6 +632,8 @@ class Apps(GamesPart, ShellUi):
         if f"path={HOME}/{TRASHED}" not in info:
             return f"the info file does not name the origin: {info!r}"
         lines = log.split("\n")
+        if f"places {STICK_POINT} fat16 rw" not in lines:
+            return f"{FILES_LOG} never listed the stick's row: {lines!r}"
         for name in ("hello.txt", KEPT, TRASHED):
             if f"name {name}" not in lines:
                 return f"{FILES_LOG} never listed {name}: {lines!r}"

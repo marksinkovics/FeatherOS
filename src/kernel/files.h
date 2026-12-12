@@ -352,8 +352,9 @@ uint64_t SyncPeriodic();
 // Fails unless the directory is empty; a link is SyscallErrorNotDirectory.
 uint64_t RemoveDirectory(const char* path, const Caller& caller);
 // Within one filesystem; replaces a file or link at to, but neither a directory nor an open file.
-// Links in the last components are not followed.
-uint64_t Rename(const char* from, const char* to, const Caller& caller);
+// Links in the last components are not followed. With User::RenameNoReplace, any entry at to,
+// whatever it is, gives SyscallErrorExists under the same volume lock, and nothing is replaced.
+uint64_t Rename(const char* from, const char* to, const Caller& caller, uint64_t flags = 0);
 uint64_t Stat(const char* path, User::FileStatus* status, const Caller& caller);
 // 0 if the caller's real uid and gid (the supplementary groups too) may do all of wanted
 // (User::AccessRead, AccessWrite, AccessExecute or 0 for existence) on the file at path, which

@@ -71,6 +71,7 @@ set(USER_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/linker_${ARCH}.ld)
 # Helpers the programs share; each program links only the parts it uses.
 add_library(featheros_user_support STATIC
     account_names.cpp
+    apps/files/copy.cpp
     apps/files/format.cpp
     apps/files/host_files.cpp
     apps/files/model.cpp
@@ -333,6 +334,7 @@ add_library(featheros_user_support STATIC
     ui/document_path.cpp
     ui/fade.cpp
     ui/file_dialog.cpp
+    ui/file_list.cpp
     ui/fonts.cpp
     ui/gallery.cpp
     ui/host.cpp

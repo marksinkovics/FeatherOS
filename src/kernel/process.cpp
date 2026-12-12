@@ -3718,8 +3718,12 @@ uint64_t RemoveDirectorySyscall(void* context, uint64_t path)
     return PathSyscall(context, path, Files::RemoveDirectory);
 }
 
-uint64_t RenameSyscall(void* context, uint64_t from, uint64_t to)
+uint64_t RenameSyscall(void* context, uint64_t from, uint64_t to, uint64_t flags)
 {
+    if ((flags & ~User::RenameNoReplace) != 0)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
     auto* process = static_cast<ProcessRecord*>(context);
     const Memory::HeapObject<UserPath> from_text;
     const Memory::HeapObject<UserPath> to_text;
@@ -3733,8 +3737,9 @@ uint64_t RenameSyscall(void* context, uint64_t from, uint64_t to)
         return copied;
     }
     const CallerView caller = TakeCaller(process);
-    return caller.credentials ? Files::Rename(from_text->resolved, to_text->resolved, caller.Get())
-                              : User::SyscallErrorNotPermitted;
+    return caller.credentials
+               ? Files::Rename(from_text->resolved, to_text->resolved, caller.Get(), flags)
+               : User::SyscallErrorNotPermitted;
 }
 
 uint64_t ChangeDirectorySyscall(void* context, uint64_t path)

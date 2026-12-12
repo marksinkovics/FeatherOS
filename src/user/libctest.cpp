@@ -1594,10 +1594,144 @@ void CheckRenameIn(const char* base, bool hard_links)
     Check(rmdir(base) == 0, "remove the rename checks' directory");
 }
 
+void CheckRenameNoReplaceIn(const char* base)
+{
+    struct stat status;
+    Check(mkdir(base, 0755) == 0, "mkdir for the no-replace checks");
+    Check(Put(Join(base, "a").text, "a") &&
+              renameat2(AT_FDCWD, Join(base, "a").text, AT_FDCWD, Join(base, "free").text,
+                        RENAME_NOREPLACE) == 0 &&
+              Holds(Join(base, "free").text, "a") && stat(Join(base, "a").text, &status) == -1,
+          "renameat2 with RENAME_NOREPLACE moves a file to a free name");
+
+    Check(Put(Join(base, "src").text, "s") && Put(Join(base, "file").text, "f") &&
+              mkdir(Join(base, "empty").text, 0755) == 0 &&
+              symlink("nowhere", Join(base, "dangling").text) == 0,
+          "names for the no-replace checks");
+    errno = 0;
+    Check(renameat2(AT_FDCWD, Join(base, "src").text, AT_FDCWD, Join(base, "file").text,
+                    RENAME_NOREPLACE) == -1 &&
+              errno == EEXIST && Holds(Join(base, "file").text, "f") &&
+              Holds(Join(base, "src").text, "s"),
+          "no-replace onto a file is EEXIST");
+    errno = 0;
+    Check(renameat2(AT_FDCWD, Join(base, "src").text, AT_FDCWD, Join(base, "empty").text,
+                    RENAME_NOREPLACE) == -1 &&
+              errno == EEXIST && stat(Join(base, "empty").text, &status) == 0 &&
+              S_ISDIR(status.st_mode) && Holds(Join(base, "src").text, "s"),
+          "no-replace onto an empty folder is EEXIST");
+    errno = 0;
+    Check(renameat2(AT_FDCWD, Join(base, "src").text, AT_FDCWD, Join(base, "dangling").text,
+                    RENAME_NOREPLACE) == -1 &&
+              errno == EEXIST && lstat(Join(base, "dangling").text, &status) == 0 &&
+              S_ISLNK(status.st_mode) && Holds(Join(base, "src").text, "s"),
+          "no-replace onto a dangling link is EEXIST");
+    errno = 0;
+    Check(renameat2(AT_FDCWD, Join(base, "src").text, AT_FDCWD, Join(base, "file").text, 2) == -1 &&
+              errno == EINVAL && Holds(Join(base, "file").text, "f"),
+          "an unknown renameat2 flag is EINVAL");
+    errno = 0;
+    const int descriptor = open("/dev/null", O_RDONLY);
+    Check(descriptor >= 0 &&
+              renameat2(descriptor, "src", AT_FDCWD, Join(base, "x").text, RENAME_NOREPLACE) ==
+                  -1 &&
+              errno == ENOTDIR && close(descriptor) == 0,
+          "renameat2 with a descriptor that is not a directory");
+    Check(renameat(AT_FDCWD, Join(base, "src").text, AT_FDCWD, Join(base, "file").text) == 0 &&
+              Holds(Join(base, "file").text, "s") && stat(Join(base, "src").text, &status) == -1,
+          "renameat replaces as rename does");
+
+    const char* const names[] = {"free", "file", "empty", "dangling"};
+    for (const char* name : names)
+    {
+        const Named path = Join(base, name);
+        Check(lstat(path.text, &status) == 0 &&
+                  (S_ISDIR(status.st_mode) ? rmdir(path.text) : unlink(path.text)) == 0,
+              "remove a no-replace check's file");
+    }
+    Check(rmdir(base) == 0, "remove the no-replace checks' directory");
+}
+
+constexpr int RaceRounds = 50;
+
+struct RaceSide
+{
+    const char* base;
+    int side;
+    int results[RaceRounds];
+    int errors[RaceRounds];
+};
+
+int race_arrivals[RaceRounds];
+
+void* RaceForNames(void* argument)
+{
+    auto* side = static_cast<RaceSide*>(argument);
+    for (int round = 0; round < RaceRounds; ++round)
+    {
+        char name[32];
+        char text[2] = {static_cast<char>('0' + side->side), '\0'};
+        snprintf(name, sizeof(name), "src-%d-%d", side->side, round);
+        Put(Join(side->base, name).text, text);
+        __atomic_add_fetch(&race_arrivals[round], 1, __ATOMIC_ACQ_REL);
+        while (__atomic_load_n(&race_arrivals[round], __ATOMIC_ACQUIRE) < 2)
+        {
+            sched_yield();
+        }
+        char final_name[32];
+        snprintf(final_name, sizeof(final_name), "race-%d", round);
+        errno = 0;
+        side->results[round] = renameat2(AT_FDCWD, Join(side->base, name).text, AT_FDCWD,
+                                         Join(side->base, final_name).text, RENAME_NOREPLACE);
+        side->errors[round] = errno;
+    }
+    return nullptr;
+}
+
+// Two threads rename onto one name each round: one wins, the other gets EEXIST and keeps its file.
+void CheckRenameRace(const char* base)
+{
+    Check(mkdir(base, 0755) == 0, "mkdir for the rename race");
+    RaceSide sides[2] = {{base, 0, {}, {}}, {base, 1, {}, {}}};
+    memset(race_arrivals, 0, sizeof(race_arrivals));
+    pthread_t threads[2];
+    Check(pthread_create(&threads[0], nullptr, RaceForNames, &sides[0]) == 0 &&
+              pthread_create(&threads[1], nullptr, RaceForNames, &sides[1]) == 0 &&
+              pthread_join(threads[0], nullptr) == 0 && pthread_join(threads[1], nullptr) == 0,
+          "run the rename race");
+    for (int round = 0; round < RaceRounds; ++round)
+    {
+        const int winner = sides[0].results[round] == 0 ? 0 : 1;
+        const int loser = 1 - winner;
+        char final_name[32];
+        snprintf(final_name, sizeof(final_name), "race-%d", round);
+        char winner_name[32];
+        char loser_name[32];
+        snprintf(winner_name, sizeof(winner_name), "src-%d-%d", winner, round);
+        snprintf(loser_name, sizeof(loser_name), "src-%d-%d", loser, round);
+        const char winner_text[2] = {static_cast<char>('0' + winner), '\0'};
+        const char loser_text[2] = {static_cast<char>('0' + loser), '\0'};
+        struct stat status;
+        Check(sides[winner].results[round] == 0 && sides[loser].results[round] == -1 &&
+                  sides[loser].errors[round] == EEXIST &&
+                  Holds(Join(base, final_name).text, winner_text) &&
+                  stat(Join(base, winner_name).text, &status) == -1 &&
+                  Holds(Join(base, loser_name).text, loser_text) &&
+                  unlink(Join(base, final_name).text) == 0 &&
+                  unlink(Join(base, loser_name).text) == 0,
+              "exactly one renamer wins and the loser keeps its file");
+    }
+    Check(rmdir(base) == 0, "remove the rename race's directory");
+}
+
 void CheckRename()
 {
     CheckRenameIn("/home/libc-rename", true);
     CheckRenameIn("/tmp/libc-rename", false);
+    CheckRenameNoReplaceIn("/home/libc-rename-n");
+    CheckRenameNoReplaceIn("/tmp/libc-rename-n");
+    CheckRenameRace("/home/libc-rename-r");
+    CheckRenameRace("/tmp/libc-rename-r");
 }
 
 bool FileContains(const char* path, const char* text)

@@ -184,10 +184,10 @@ inline uint64_t RemoveDirectory(const char* path)
     return Syscall(SyscallNumber::RemoveDirectory, reinterpret_cast<uint64_t>(path));
 }
 
-inline uint64_t Rename(const char* from, const char* to)
+inline uint64_t Rename(const char* from, const char* to, uint64_t flags = 0)
 {
     return Syscall(SyscallNumber::Rename, reinterpret_cast<uint64_t>(from),
-                   reinterpret_cast<uint64_t>(to));
+                   reinterpret_cast<uint64_t>(to), flags);
 }
 
 inline uint64_t Shutdown(uint64_t action)

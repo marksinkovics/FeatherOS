@@ -511,6 +511,133 @@ TEST_CASE("T4 16: nothing can reach the coming descriptor before the set-ID bits
     REQUIRE(TestScheduler::volume_violations == 0);
 }
 
+namespace
+{
+
+std::atomic<uint32_t> watched_task = 0;
+std::atomic<bool> watched_walked = false;
+
+// Parks the one task at "rename.checked", and notes when the watched task has walked its path.
+void ParkAfterRenameCheck(const char* point)
+{
+    if (std::strcmp(point, "enter.walked") == 0 && TestScheduler::current_task == watched_task.load())
+    {
+        watched_walked = true;
+    }
+    ParkInOpen(point);
+}
+
+void RaceForName(const std::string& folder, bool second_is_create)
+{
+    const std::string source = folder + "/race-a";
+    const std::string rival = folder + "/race-b";
+    const std::string final_name = folder + "/race-final";
+    TaskFiles setup;
+    REQUIRE(WriteFile(&setup.table, source.c_str(), "from A") == 0);
+    if (!second_is_create)
+    {
+        REQUIRE(WriteFile(&setup.table, rival.c_str(), "from B") == 0);
+    }
+    parked_point = "rename.checked";
+    parked_task = 140;
+    parked_now = false;
+    watched_task = 141;
+    watched_walked = false;
+    park.Reset();
+    Files::Testing::SetPauseHook(ParkAfterRenameCheck);
+    std::atomic<uint64_t> first = User::SyscallErrorFailed;
+    std::atomic<uint64_t> second = User::SyscallErrorFailed;
+    // A failed check must not leave a parked task waiting for the join; the guard is destroyed
+    // before the tasks.
+    struct ReleaseOnExit
+    {
+        ~ReleaseOnExit()
+        {
+            park.Release();
+        }
+    };
+    Task renaming(140, [&] { first = Files::Rename(source.c_str(), final_name.c_str(), Root(),
+                                                   User::RenameNoReplace); });
+    const ReleaseOnExit release_renamer;
+    REQUIRE(WaitFor([] { return parked_now.load(); }, Patience));
+    Task rival_task(141,
+                    [&]
+                    {
+                        if (second_is_create)
+                        {
+                            TaskFiles own;
+                            second = Files::Open(&own.table, final_name.c_str(),
+                                                 User::OpenWrite | User::OpenCreate | User::OpenExclusive,
+                                                 Root());
+                            if (!User::IsSyscallError(second))
+                            {
+                                Files::Close(&own.table, second);
+                            }
+                        }
+                        else
+                        {
+                            second = Files::Rename(rival.c_str(), final_name.c_str(), Root(),
+                                                   User::RenameNoReplace);
+                        }
+                    });
+    const ReleaseOnExit release_rival;
+    // The walk takes the volume's lock, so a rival that is held back never reports; one that is
+    // not held back finishes in this time.
+    WaitFor([] { return watched_walked.load(); }, milliseconds(100));
+    std::this_thread::sleep_for(milliseconds(50));
+    park.Release();
+    renaming.Join();
+    rival_task.Join();
+
+    REQUIRE(first == 0);
+    REQUIRE(second == User::SyscallErrorExists);
+    std::string contents;
+    REQUIRE(ReadFile(&setup.table, final_name.c_str(), &contents) == 0);
+    REQUIRE(contents == "from A");
+    if (!second_is_create)
+    {
+        REQUIRE(ReadFile(&setup.table, rival.c_str(), &contents) == 0);
+        REQUIRE(contents == "from B");
+    }
+    REQUIRE(Files::Remove(final_name.c_str(), Root()) == 0);
+    if (!second_is_create)
+    {
+        REQUIRE(Files::Remove(rival.c_str(), Root()) == 0);
+    }
+}
+
+} // namespace
+
+TEST_CASE("T4 rename-noreplace: a create cannot slip between the check and the rename",
+          "[concurrency][rename-noreplace]")
+{
+    const TwoVolumes volumes;
+    SECTION("ext4")
+    {
+        RaceForName("/a", true);
+    }
+    SECTION("tmpfs")
+    {
+        RaceForName("/tmp", true);
+    }
+    REQUIRE(TestScheduler::volume_violations == 0);
+}
+
+TEST_CASE("T4 rename-noreplace: of two no-replace renamers onto one name, one loses and keeps its source",
+          "[concurrency][rename-noreplace]")
+{
+    const TwoVolumes volumes;
+    SECTION("ext4")
+    {
+        RaceForName("/a", false);
+    }
+    SECTION("tmpfs")
+    {
+        RaceForName("/tmp", false);
+    }
+    REQUIRE(TestScheduler::volume_violations == 0);
+}
+
 TEST_CASE("a task that holds one volume's lock and touches another is a violation",
           "[concurrency][one_lock]")
 {

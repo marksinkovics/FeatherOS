@@ -42,10 +42,18 @@ enum class Error : uint8_t
     NotSupported,
     Busy,
     NotEmpty,
+    // EFBIG, or a read that passed its limit.
     TooBig,
     Other,
-    // EACCES from the kernel's access check: only a listing says so.
+    // EACCES from the kernel's access check: SystemFiles says so for a listing only, HostFiles for
+    // any call.
     Denied,
+    NoSpace,
+    ReadOnly,
+    // EIO, ENXIO and ENODEV: the drive failed or is gone.
+    Io,
+    // ENAMETOOLONG, EILSEQ and EINVAL: the volume cannot hold this name.
+    NameRefused,
 };
 
 enum class NodeKind : uint8_t
@@ -70,7 +78,7 @@ public:
     virtual Error CreateFile(const std::string& path, const std::string& contents) = 0;
     // TooBig when the file is longer than limit.
     virtual Error ReadFile(const std::string& path, size_t limit, std::string* contents) = 0;
-    // Neither name is followed; the target of a rename that is a file is replaced.
+    // Neither name is followed. Never replaces: a name taken, whatever it is, is Exists.
     virtual Error Rename(const std::string& from, const std::string& to) = 0;
     // Cannot overwrite: a taken name is Exists.
     virtual Error Link(const std::string& from, const std::string& to) = 0;

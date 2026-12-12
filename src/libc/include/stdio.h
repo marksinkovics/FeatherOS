@@ -76,6 +76,14 @@ int remove(const char* path);
 // Within one filesystem (EXDEV between the disk and /tmp). A file at to is replaced; a directory
 // there fails with EEXIST. Open files cannot be renamed (EBUSY).
 int rename(const char* from, const char* to);
+// renameat takes AT_FDCWD or an absolute path (a relative path with another descriptor fails as in
+// linkat). renameat2 accepts only RENAME_NOREPLACE: with it, any name at to, an empty folder or
+// a dangling link too, fails with EEXIST under the volume's lock and nothing is replaced. Other
+// bits (RENAME_EXCHANGE, RENAME_WHITEOUT too) fail with EINVAL.
+#define RENAME_NOREPLACE (1 << 0)
+int renameat(int from_directory, const char* from, int to_directory, const char* to);
+int renameat2(int from_directory, const char* from, int to_directory, const char* to,
+              unsigned int flags);
 void perror(const char* prefix);
 
 int printf(const char* format, ...) __FEATHEROS_PRINTF(1, 2);

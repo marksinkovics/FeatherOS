@@ -1,5 +1,6 @@
 #include "user/apps/files/places.h"
 
+#include "user/apps/files/format.h"
 #include "user/desktop/trash/trash.h"
 
 #include <algorithm>
@@ -34,11 +35,11 @@ std::string TrashFolder(std::string_view home)
     return path + ".trash/files";
 }
 
-std::vector<std::string> VolumePoints(std::string_view mounts)
+std::vector<Volume> Volumes(std::string_view mounts)
 {
-    std::vector<std::string> points;
+    std::vector<Volume> volumes;
     size_t start = 0;
-    while (start < mounts.size() && points.size() < MaxPlaces)
+    while (start < mounts.size() && volumes.size() < MaxPlaces)
     {
         size_t end = mounts.find('\n', start);
         if (end == std::string_view::npos)
@@ -47,24 +48,47 @@ std::vector<std::string> VolumePoints(std::string_view mounts)
         }
         const std::string_view line = mounts.substr(start, end - start);
         start = end + 1;
-        const size_t first = line.find(' ');
-        if (first == std::string_view::npos)
+        std::string_view words[4];
+        size_t count = 0;
+        size_t at = 0;
+        while (count < 4 && at < line.size())
+        {
+            size_t stop = line.find(' ', at);
+            if (stop == std::string_view::npos)
+            {
+                stop = line.size();
+            }
+            words[count++] = line.substr(at, stop - at);
+            at = stop + 1;
+        }
+        if (count < 2)
         {
             continue;
         }
-        const size_t second = line.find(' ', first + 1);
-        const std::string_view point =
-            line.substr(first + 1, second == std::string_view::npos ? std::string_view::npos
-                                                                    : second - first - 1);
+        const std::string_view point = words[1];
         if (point == "/" || !Desktop::Trash::NormalAbsolutePath(point) || Under(point, "/proc") ||
             Under(point, "/dev") || Fixed(point))
         {
             continue;
         }
-        if (std::find(points.begin(), points.end(), point) == points.end())
+        const bool seen = std::any_of(volumes.begin(), volumes.end(),
+                                      [&](const Volume& volume) { return volume.point == point; });
+        if (!seen)
         {
-            points.emplace_back(point);
+            volumes.push_back({std::string(point),
+                               count > 2 ? std::string(words[2]) : std::string(),
+                               count > 3 && words[3].substr(0, 2) == "ro"});
         }
+    }
+    return volumes;
+}
+
+std::vector<std::string> VolumePoints(std::string_view mounts)
+{
+    std::vector<std::string> points;
+    for (const Volume& volume : Volumes(mounts))
+    {
+        points.push_back(volume.point);
     }
     return points;
 }
@@ -72,21 +96,55 @@ std::vector<std::string> VolumePoints(std::string_view mounts)
 std::vector<Place> BuildPlaces(std::string_view home, std::string_view mounts)
 {
     std::vector<Place> places;
-    places.push_back({"Home", std::string(home), PlaceKind::Home});
-    places.push_back({"Root", "/", PlaceKind::Root});
-    places.push_back({"System", "/system", PlaceKind::System});
-    places.push_back({"Programs", "/bin", PlaceKind::Programs});
-    places.push_back({"Temporary", "/tmp", PlaceKind::Temporary});
-    places.push_back({"Trash", TrashFolder(home), PlaceKind::Trash});
-    for (const std::string& point : VolumePoints(mounts))
+    places.push_back({"Home", std::string(home), PlaceKind::Home, {}, false});
+    places.push_back({"Root", "/", PlaceKind::Root, {}, false});
+    places.push_back({"System", "/system", PlaceKind::System, {}, false});
+    places.push_back({"Programs", "/bin", PlaceKind::Programs, {}, false});
+    places.push_back({"Temporary", "/tmp", PlaceKind::Temporary, {}, false});
+    places.push_back({"Trash", TrashFolder(home), PlaceKind::Trash, {}, false});
+    for (const Volume& volume : Volumes(mounts))
     {
         if (places.size() >= MaxPlaces)
         {
             break;
         }
-        places.push_back({point.substr(point.rfind('/') + 1), point, PlaceKind::Volume});
+        places.push_back({volume.point.substr(volume.point.rfind('/') + 1), volume.point,
+                          PlaceKind::Volume, volume.type, volume.read_only});
     }
     return places;
+}
+
+std::string RowText(const Place& place)
+{
+    return place.kind == PlaceKind::Volume && place.read_only ? place.label + " (ro)" : place.label;
+}
+
+const Place* VolumeOf(const std::vector<Place>& places, std::string_view path)
+{
+    const Place* best = nullptr;
+    for (const Place& place : places)
+    {
+        if (place.kind == PlaceKind::Volume && Under(path, place.path) &&
+            (best == nullptr || place.path.size() > best->path.size()))
+        {
+            best = &place;
+        }
+    }
+    return best;
+}
+
+std::string VolumeDetail(const Place& place, const uint64_t* free_bytes)
+{
+    std::string text = place.type.empty() ? "volume" : place.type;
+    if (place.read_only)
+    {
+        text += ", read-only";
+    }
+    if (free_bytes != nullptr)
+    {
+        text += "\n" + FormatSize(*free_bytes) + " free";
+    }
+    return text;
 }
 
 } // namespace FeatherOS::FilesApp

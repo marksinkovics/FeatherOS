@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "user/apps/files/copy.h"
 #include "user/apps/files/host_files.h"
 #include "user/apps/files/model.h"
 #include "user/apps/files/operations.h"
@@ -9,6 +10,7 @@
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <vector>
 
 using namespace FeatherOS::FilesApp;
 namespace fs = std::filesystem;
@@ -234,4 +236,241 @@ TEST_CASE("the model lists a real folder in steps", "[files]")
     CHECK(model.Count() == 302);
     model.GoTo((fs::path(home.Home()) / "missing").string());
     CHECK(model.State() == Listing::Failed);
+}
+
+TEST_CASE("a real exclusive create never touches a name that is taken", "[files][copy]")
+{
+    using FeatherOS::Desktop::Trash::Error;
+    TempHome home;
+    HostFiles files;
+    home.Write("taken", "keep me");
+    fs::create_symlink("nowhere", home.At("dangling"));
+    struct stat before;
+    REQUIRE(stat(home.At("taken").c_str(), &before) == 0);
+
+    int64_t handle = 0;
+    FileInfo created;
+    CHECK(files.CreateExclusive(home.At("taken").string(), 0600, &handle, &created) ==
+          Error::Exists);
+    CHECK(files.CreateExclusive(home.At("dangling").string(), 0600, &handle, &created) ==
+          Error::Exists);
+    CHECK(files.CreateExclusive(home.At("none/inside").string(), 0600, &handle, &created) ==
+          Error::NotFound);
+
+    CHECK(TempHome::Read(home.At("taken")) == "keep me");
+    struct stat after;
+    REQUIRE(stat(home.At("taken").c_str(), &after) == 0);
+    CHECK(after.st_ino == before.st_ino);
+    CHECK(after.st_mode == before.st_mode);
+    CHECK(fs::is_symlink(home.At("dangling")));
+    CHECK_FALSE(fs::exists(home.At("nowhere")));
+}
+
+TEST_CASE("real chunked reads and writes, links and modes round-trip", "[files][copy]")
+{
+    using FeatherOS::Desktop::Trash::Error;
+    using FeatherOS::Desktop::Trash::NodeKind;
+    TempHome home;
+    HostFiles files;
+    const std::string path = home.At("file").string();
+
+    int64_t handle = 0;
+    FileInfo created;
+    REQUIRE(files.CreateExclusive(path, 0640, &handle, &created) == Error::None);
+    CHECK(handle != 0);
+    CHECK(created.kind == NodeKind::File);
+    CHECK(created.size == 0);
+    CHECK((created.mode & 0777) == 0640);
+    REQUIRE(files.WriteChunk(handle, "hello ", 6) == Error::None);
+    REQUIRE(files.WriteChunk(handle, "world", 5) == Error::None);
+    REQUIRE(files.CloseFile(handle) == Error::None);
+    CHECK(TempHome::Read(home.At("file")) == "hello world");
+
+    FileInfo opened;
+    REQUIRE(files.OpenRead(path, &handle, &opened) == Error::None);
+    CHECK(opened.node == created.node);
+    CHECK(opened.volume == created.volume);
+    CHECK(opened.size == 11);
+    char buffer[8];
+    size_t got = 0;
+    std::string text;
+    do
+    {
+        REQUIRE(files.ReadChunk(handle, buffer, sizeof(buffer), &got) == Error::None);
+        text.append(buffer, got);
+    } while (got != 0);
+    CHECK(text == "hello world");
+    REQUIRE(files.CloseFile(handle) == Error::None);
+
+    REQUIRE(files.SetMode(path, 0755) == Error::None);
+    FileInfo info;
+    REQUIRE(files.Lstat(path, &info) == Error::None);
+    CHECK((info.mode & 07777) == 0755);
+
+    const std::string link = home.At("link").string();
+    REQUIRE(files.MakeLink("../relative/target", link) == Error::None);
+    CHECK(files.MakeLink("other", link) == Error::Exists);
+    std::string target;
+    REQUIRE(files.ReadLink(link, &target) == Error::None);
+    CHECK(target == "../relative/target");
+    CHECK(files.ReadLink(path, &target) != Error::None);
+    CHECK(files.OpenRead(link, &handle, &opened) == Error::NotFound);
+    CHECK(files.OpenRead(home.At("missing").string(), &handle, &opened) == Error::NotFound);
+
+    VolumeInfo volume;
+    REQUIRE(files.Volume(home.Home(), &volume) == Error::None);
+    CHECK(volume.block_bytes != 0);
+    CHECK_FALSE(volume.read_only);
+    CHECK(files.Volume(home.At("missing").string(), &volume) == Error::NotFound);
+}
+
+TEST_CASE("a real create in a folder that refuses writes gives Denied", "[files][copy]")
+{
+    using FeatherOS::Desktop::Trash::Error;
+    if (geteuid() == 0)
+    {
+        SKIP("root passes the access check");
+    }
+    TempHome home;
+    HostFiles files;
+    fs::create_directory(home.At("shut"));
+    fs::permissions(home.At("shut"), fs::perms::owner_read | fs::perms::owner_exec);
+    int64_t handle = 0;
+    FileInfo created;
+    CHECK(files.CreateExclusive(home.At("shut/a").string(), 0600, &handle, &created) ==
+          Error::Denied);
+    fs::permissions(home.At("shut"), fs::perms::owner_all);
+}
+
+namespace
+{
+
+Failure RealCopy(TempFiles& files, const TempHome& home, const std::vector<std::string>& names,
+                 const std::string& destination, CopyJob& job)
+{
+    Operations operations(files, home.Home());
+    std::vector<Subject> items;
+    for (const std::string& name : names)
+    {
+        items.push_back(Shown(files, home.Home(), name));
+    }
+    return operations.Copy(items, destination, files, {}, &job);
+}
+
+size_t RealDrain(CopyJob& job)
+{
+    size_t steps = 0;
+    while (job.Step())
+    {
+        REQUIRE(++steps < 100000);
+    }
+    return steps;
+}
+
+} // namespace
+
+TEST_CASE("a real copy job copies files, folders, links and modes", "[files][copy]")
+{
+    TempHome home;
+    TempFiles files;
+    fs::create_directory(home.At("dst"));
+    home.Write("a.txt", "payload");
+    fs::permissions(home.At("a.txt"), fs::perms::owner_read | fs::perms::owner_write |
+                                          fs::perms::group_read);
+    fs::create_directory(home.At("tree"));
+    home.Write("tree/inner", std::string(200000, 'z'));
+    fs::create_symlink("inner", home.At("tree/ln"));
+    fs::create_symlink("nowhere", home.At("tree/dangling"));
+
+    CopyJob job;
+    REQUIRE(RealCopy(files, home, {"a.txt", "tree"}, home.At("dst").string(), job) ==
+            Failure::None);
+    RealDrain(job);
+    CHECK(job.Progress().state == CopyState::Done);
+    CHECK(TempHome::Read(home.At("dst/a.txt")) == "payload");
+    CHECK(fs::status(home.At("dst/a.txt")).permissions() ==
+          fs::status(home.At("a.txt")).permissions());
+    CHECK(TempHome::Read(home.At("dst/tree/inner")) == std::string(200000, 'z'));
+    CHECK(fs::is_symlink(home.At("dst/tree/ln")));
+    CHECK(fs::read_symlink(home.At("dst/tree/ln")) == "inner");
+    CHECK(fs::read_symlink(home.At("dst/tree/dangling")) == "nowhere");
+    CHECK(job.Results()[0].whole);
+    CHECK(job.Results()[1].whole);
+}
+
+TEST_CASE("a real copy into a taken name keeps the old bytes", "[files][copy]")
+{
+    TempHome home;
+    TempFiles files;
+    home.Write("a.txt", "new");
+    fs::create_directory(home.At("dst"));
+    home.Write("dst/a.txt", "old");
+    CopyJob job;
+    REQUIRE(RealCopy(files, home, {"a.txt"}, home.At("dst").string(), job) == Failure::None);
+    RealDrain(job);
+    CHECK(TempHome::Read(home.At("dst/a.txt")) == "old");
+    CHECK(TempHome::Read(home.At("dst/a copy.txt")) == "new");
+    CHECK(job.Results()[0].made == "a copy.txt");
+}
+
+TEST_CASE("a real copy of a folder into itself is refused", "[files][copy]")
+{
+    TempHome home;
+    TempFiles files;
+    fs::create_directories(home.At("a/sub"));
+    home.Write("a/f", "f");
+    fs::create_symlink(home.At("a/sub"), home.At("ln"));
+    CopyJob job;
+    CHECK(RealCopy(files, home, {"a"}, home.At("a").string(), job) == Failure::IntoItself);
+    CHECK(RealCopy(files, home, {"a"}, home.At("a/sub").string(), job) == Failure::IntoItself);
+    CHECK(RealCopy(files, home, {"a"}, home.At("ln").string(), job) == Failure::IntoItself);
+    CHECK_FALSE(fs::exists(home.At("a/sub/a")));
+}
+
+TEST_CASE("a real copy into a folder that refuses writes stops with Denied", "[files][copy]")
+{
+    if (geteuid() == 0)
+    {
+        SKIP("root passes the access check");
+    }
+    TempHome home;
+    TempFiles files;
+    home.Write("a.txt", "x");
+    fs::create_directory(home.At("shut"));
+    fs::permissions(home.At("shut"), fs::perms::owner_read | fs::perms::owner_exec);
+    CopyJob job;
+    const Failure started = RealCopy(files, home, {"a.txt"}, home.At("shut").string(), job);
+    if (started == Failure::None)
+    {
+        RealDrain(job);
+        CHECK(job.Progress().state == CopyState::Stopped);
+        CHECK(job.Stop() == Failure::Denied);
+    }
+    else
+    {
+        CHECK(started == Failure::Denied);
+    }
+    fs::permissions(home.At("shut"), fs::perms::owner_all);
+    CHECK_FALSE(fs::exists(home.At("shut/a.txt")));
+}
+
+TEST_CASE("a real copy cancelled in the middle of a file leaves no partial file",
+          "[files][copy]")
+{
+    TempHome home;
+    TempFiles files;
+    home.Write("big", std::string(1000000, 'q'));
+    fs::create_directory(home.At("dst"));
+    CopyJob job;
+    REQUIRE(RealCopy(files, home, {"big"}, home.At("dst").string(), job) == Failure::None);
+    while (job.Step() && job.Progress().bytes_done == 0)
+    {
+    }
+    REQUIRE(job.Progress().bytes_done > 0);
+    REQUIRE(job.Progress().bytes_done < 1000000);
+    job.Cancel();
+    RealDrain(job);
+    CHECK(job.Progress().state == CopyState::Cancelled);
+    CHECK_FALSE(fs::exists(home.At("dst/big")));
+    CHECK(TempHome::Read(home.At("big")) == std::string(1000000, 'q'));
 }

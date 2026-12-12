@@ -446,24 +446,31 @@ Result Trash::Put(const std::string& path, std::string_view date, std::string* n
             continue;
         }
         error = m_files.CreateFile(info, contents);
+        if (error == Error::Exists)
+        {
+            continue;
+        }
+        if (error != Error::None)
+        {
+            return Fail(Status::Failed, error);
+        }
+        error = m_files.Rename(path, item);
         if (error == Error::None)
         {
             chosen = candidate;
         }
-        else if (error != Error::Exists)
+        else
         {
-            return Fail(Status::Failed, error);
+            m_files.Unlink(info);
+            if (error != Error::Exists)
+            {
+                return FromError(error);
+            }
         }
     }
     if (chosen.empty())
     {
         return Fail(Status::TooMany);
-    }
-    error = m_files.Rename(path, Join(m_items, chosen));
-    if (error != Error::None)
-    {
-        m_files.Unlink(Join(m_infos, chosen + std::string(InfoSuffix)));
-        return FromError(error);
     }
     *name = chosen;
     return Result{};
@@ -543,8 +550,8 @@ Result Trash::Move(const std::string& item, NodeKind kind, const std::string& ta
                 return FromError(error);
             }
         }
-        // No hard links, or a folder: look again right before the move; rename would replace a
-        // file that came in since the first look.
+        // No hard links, or a folder: the move never replaces, so a name that came in since the
+        // first look is Exists and the next candidate follows.
         error = m_files.Stat(candidate, false, &found);
         if (error == Error::None)
         {

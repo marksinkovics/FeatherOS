@@ -103,7 +103,7 @@ struct Handlers
                            uint64_t milliseconds) = nullptr;
     uint64_t (*futex_wake)(void* context, uint64_t address, uint64_t count) = nullptr;
     uint64_t (*thread_detach)(void* context, uint64_t thread) = nullptr;
-    uint64_t (*rename)(void* context, uint64_t from, uint64_t to) = nullptr;
+    uint64_t (*rename)(void* context, uint64_t from, uint64_t to, uint64_t flags) = nullptr;
     uint64_t (*socket)(void* context, uint64_t family, uint64_t type, uint64_t protocol) = nullptr;
     uint64_t (*bind)(void* context, uint64_t descriptor, uint64_t address) = nullptr;
     uint64_t (*send_to)(void* context, uint64_t descriptor, uint64_t message,

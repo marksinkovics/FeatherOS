@@ -155,6 +155,10 @@ View::~View()
     {
         m_window.CancelTimer(m_empty_timer);
     }
+    if (m_places_timer != 0)
+    {
+        m_window.CancelTimer(m_places_timer);
+    }
 }
 
 void View::Build()
@@ -203,7 +207,7 @@ void View::Build()
     list->SetLabel("Places");
     for (const Place& place : m_places)
     {
-        list->AddItem(UI::DisplayFileName(place.label), PlaceGlyph(place.kind));
+        list->AddItem(UI::DisplayFileName(RowText(place)), PlaceGlyph(place.kind));
     }
     list->SetOnChanged([this](size_t index) { Chosen(index); });
     m_list = list.get();
@@ -213,7 +217,16 @@ void View::Build()
     places->SetFocusable(false);
     places->SetPreferredSize({PlacesWidth, 0});
     places->SetContent(std::move(list));
-    body->Add(std::move(places));
+    places->SetLayout(grows);
+    auto side = std::make_unique<UI::Box>(UI::Box::Direction::Column);
+    side->SetSpacing(Margin);
+    side->Add(std::move(places));
+    auto volume = std::make_unique<UI::Label>("", UI::TypeRole::Body, UI::Tone::Muted);
+    volume->SetWrapping(true);
+    volume->SetVisible(false);
+    m_volume = volume.get();
+    side->Add(std::move(volume));
+    body->Add(std::move(side));
 
     auto grid = std::make_unique<FileGrid>();
     grid->SetLabel("Files");
@@ -285,6 +298,7 @@ void View::Build()
 
 void View::BuildMenus()
 {
+    m_menus = UI::MenuBarModel();
     UI::MenuModel* file = m_menus.AddMenu("File");
     file->AddItem("New Window", [this] { m_services.NewWindow(); }).shortcut = "Super+N";
     file->AddItem("New Folder", [this] { NewFolder(); }).shortcut = "Super+Shift+N";
@@ -317,6 +331,11 @@ const UI::MenuBarModel& View::Menus() const
     return m_menus;
 }
 
+void View::SetOnMenusChanged(std::function<void()> callback)
+{
+    m_on_menus_changed = std::move(callback);
+}
+
 void View::SetOnListed(std::function<void(const Model&)> callback)
 {
     m_on_listed = std::move(callback);
@@ -335,6 +354,11 @@ const std::string& View::Message() const
 const std::vector<Place>& View::Places() const
 {
     return m_places;
+}
+
+const std::string& View::VolumeText() const
+{
+    return m_volume->Text();
 }
 
 UI::IconGrid& View::Grid()
@@ -361,6 +385,11 @@ void View::Start(const std::string& folder)
 {
     const bool wanted = !folder.empty() && Desktop::Trash::NormalAbsolutePath(folder);
     m_started = true;
+    if (m_places_timer == 0)
+    {
+        m_places_timer =
+            m_window.AddRepeating(PlacesPollMs, [this] { RefreshPlaces(); }, m_content);
+    }
     m_started_from_note = wanted && folder != m_home;
     m_model.GoTo(wanted ? folder : m_home);
     Begin();
@@ -433,6 +462,7 @@ void View::StopTimer()
 void View::Begin()
 {
     StopTimer();
+    RefreshPlaces();
     m_message = m_model.State() == Listing::Reading ? "Reading the folder..." : "";
     Refill();
     Refresh();
@@ -527,6 +557,41 @@ void View::Refresh()
     m_forward->SetEnabled(m_model.CanForward());
     m_empty->SetVisible(m_model.InTrash());
     SelectPlace();
+}
+
+void View::RefreshPlaces()
+{
+    std::vector<Place> places = BuildPlaces(m_home, m_services.Mounts());
+    if (places != m_places)
+    {
+        m_places = std::move(places);
+        m_list->Clear();
+        for (const Place& place : m_places)
+        {
+            m_list->AddItem(UI::DisplayFileName(RowText(place)), PlaceGlyph(place.kind));
+        }
+        BuildMenus();
+        if (m_on_menus_changed)
+        {
+            m_on_menus_changed();
+        }
+        SelectPlace();
+    }
+    ShowVolume();
+}
+
+void View::ShowVolume()
+{
+    const Place* volume = VolumeOf(m_places, m_model.Path());
+    std::string text;
+    if (volume != nullptr)
+    {
+        uint64_t free_bytes = 0;
+        const bool known = m_services.FreeSpace(volume->path, &free_bytes);
+        text = VolumeDetail(*volume, known ? &free_bytes : nullptr);
+    }
+    m_volume->SetText(text);
+    m_volume->SetVisible(volume != nullptr);
 }
 
 void View::SelectPlace()

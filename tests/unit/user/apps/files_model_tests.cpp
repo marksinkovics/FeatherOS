@@ -259,6 +259,46 @@ TEST_CASE("places are the fixed ones and a row for each mounted volume", "[files
     CHECK(BuildPlaces("/home/mark", "").size() == 6);
 }
 
+TEST_CASE("a volume row has its type and mode, the detail adds the free space", "[files]")
+{
+    const std::string mounts =
+        "none / ext2 rw 0 0\n"
+        "stick /media/stick fat16 rw 0 0\n"
+        "cd /media/cd iso9660 ro 0 0\n"
+        "short /media/short\n";
+    const std::vector<Volume> volumes = Volumes(mounts);
+    REQUIRE(volumes.size() == 3);
+    CHECK(volumes[0].type == "fat16");
+    CHECK_FALSE(volumes[0].read_only);
+    CHECK(volumes[1].read_only);
+    CHECK(volumes[2].type.empty());
+
+    const std::vector<Place> places = BuildPlaces("/home/mark", mounts);
+    REQUIRE(places.size() == 9);
+    CHECK(RowText(places[6]) == "stick");
+    CHECK(RowText(places[7]) == "cd (ro)");
+    CHECK(RowText(places[0]) == "Home");
+    CHECK(places[6] == BuildPlaces("/home/mark", mounts)[6]);
+    CHECK_FALSE(places[6] == places[7]);
+
+    CHECK(VolumeDetail(places[6], nullptr) == "fat16");
+    const uint64_t free_bytes = 3 * 1024 * 1024;
+    CHECK(VolumeDetail(places[7], &free_bytes) == "iso9660, read-only\n3.0 MiB free");
+    CHECK(VolumeDetail(places[8], nullptr) == "volume");
+}
+
+TEST_CASE("the volume of a path is the longest mount point above it", "[files]")
+{
+    const std::vector<Place> places =
+        BuildPlaces("/home/mark", "a /media/a fat16 rw 0 0\nb /media/a/b ext2 rw 0 0\n");
+    REQUIRE(VolumeOf(places, "/media/a/x/y") != nullptr);
+    CHECK(VolumeOf(places, "/media/a/x/y")->path == "/media/a");
+    CHECK(VolumeOf(places, "/media/a/b/c")->path == "/media/a/b");
+    CHECK(VolumeOf(places, "/media/a")->path == "/media/a");
+    CHECK(VolumeOf(places, "/media/ab") == nullptr);
+    CHECK(VolumeOf(places, "/home/mark") == nullptr);
+}
+
 TEST_CASE("a text of thousands of mounts gives at most 32 places", "[files]")
 {
     std::string mounts;

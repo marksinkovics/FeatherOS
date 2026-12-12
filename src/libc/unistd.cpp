@@ -9,6 +9,7 @@
 #include <stdarg.h>
 #include <sched.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/reboot.h>
@@ -349,6 +350,27 @@ int linkat(int from_directory, const char* from, int to_directory, const char* t
     }
     char resolved[PATH_MAX];
     return realpath(from, resolved) == nullptr ? -1 : link(resolved, to);
+}
+
+int renameat2(int from_directory, const char* from, int to_directory, const char* to,
+              unsigned int flags)
+{
+    if ((flags & ~static_cast<unsigned int>(RENAME_NOREPLACE)) != 0)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!FromWorkingDirectory(from_directory, from) || !FromWorkingDirectory(to_directory, to))
+    {
+        return -1;
+    }
+    return Check<int>(FeatherOS::User::Rename(
+        from, to, (flags & RENAME_NOREPLACE) != 0 ? FeatherOS::User::RenameNoReplace : 0));
+}
+
+int renameat(int from_directory, const char* from, int to_directory, const char* to)
+{
+    return renameat2(from_directory, from, to_directory, to, 0);
 }
 
 // The kernel walks the path as open would, and fails if the file does not exist.

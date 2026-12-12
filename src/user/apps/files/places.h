@@ -27,6 +27,22 @@ struct Place
     std::string label;
     std::string path;
     PlaceKind kind = PlaceKind::Home;
+    // A volume's file system type and mode, from its /proc/mounts line.
+    std::string type;
+    bool read_only = false;
+
+    bool operator==(const Place& other) const
+    {
+        return label == other.label && path == other.path && kind == other.kind &&
+               type == other.type && read_only == other.read_only;
+    }
+};
+
+struct Volume
+{
+    std::string point;
+    std::string type;
+    bool read_only = false;
 };
 
 constexpr size_t MaxPlaces = 32;
@@ -36,10 +52,23 @@ constexpr size_t MaxPlaces = 32;
 // and without repeats.
 std::vector<std::string> VolumePoints(std::string_view mounts);
 
+// The same volumes with the type (third word) and the mode (fourth word starts with "ro").
+std::vector<Volume> Volumes(std::string_view mounts);
+
 // Home, Root, System, Programs, Temporary, Trash, then a row per volume (MaxPlaces in all).
 std::vector<Place> BuildPlaces(std::string_view home, std::string_view mounts);
 
 std::string TrashFolder(std::string_view home);
+
+// The text of a place's row: the label, and " (ro)" on a read-only volume.
+std::string RowText(const Place& place);
+
+// The volume that holds `path` (the longest mount point that is path or a parent of it), or
+// nullptr when it is on no volume row.
+const Place* VolumeOf(const std::vector<Place>& places, std::string_view path);
+
+// "<type>, read-only" over "<free> free" (the second line only when `free_bytes` is known).
+std::string VolumeDetail(const Place& place, const uint64_t* free_bytes);
 
 } // namespace FeatherOS::FilesApp
 

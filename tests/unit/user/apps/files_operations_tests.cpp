@@ -356,7 +356,11 @@ TEST_CASE("every refusal has a sentence", "[files][operations]")
                            Failure::Changed,     Failure::NotFound,    Failure::Protected,
                            Failure::OtherVolume, Failure::Busy,        Failure::NotSupported,
                            Failure::TooMany,     Failure::TrashBroken, Failure::NoOrigin,
-                           Failure::Failed};
+                           Failure::Failed,      Failure::NoSpace,     Failure::ReadOnly,
+                           Failure::DriveGone,   Failure::Denied,      Failure::IntoItself,
+                           Failure::TooDeep,     Failure::TooLarge,    Failure::NameNotAllowed,
+                           Failure::NoLinksHere, Failure::Special,     Failure::OtherDisk,
+                           Failure::Cancelled,   Failure::Renamed};
     for (const Failure failure : all)
     {
         CHECK(std::string(Describe(failure)).size() > 5);

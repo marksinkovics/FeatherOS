@@ -11,6 +11,8 @@
 #include "user/ui/render_support.h"
 #include "user/ui/tokens.h"
 
+#include <cstdlib>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <string>
@@ -27,12 +29,28 @@ namespace
 
 constexpr uint16_t KeyEnter = 28;
 
+void Dump(Driver& driver, UI::OffscreenHost& host, const char* name)
+{
+    const char* directory = std::getenv("FEATHEROS_UI_DUMP");
+    if (directory != nullptr && directory[0] != '\0')
+    {
+        driver.Settle();
+        UITest::WritePng(std::filesystem::path(directory) / name, host.Compose());
+    }
+}
+
 class FakeServices final : public Services
 {
 public:
     std::string Mounts() override
     {
-        return "";
+        return mounts;
+    }
+
+    bool FreeSpace(const std::string&, uint64_t* free_bytes) override
+    {
+        *free_bytes = free;
+        return free_known;
     }
 
     bool ReadHead(const std::string& path, std::string* head) override
@@ -76,6 +94,9 @@ public:
         return state;
     }
 
+    std::string mounts;
+    uint64_t free = 0;
+    bool free_known = false;
     std::map<std::string, std::string> heads;
     std::vector<std::string> read;
     std::vector<std::string> opened;
@@ -172,6 +193,63 @@ TEST_CASE("files T42: a folder of 2000 names fills over timer steps without bloc
     CHECK_FALSE(rig.view->Reading());
     CHECK(rig.view->Grid().ItemCount() == 2000);
     CHECK(rig.listings == 1);
+}
+
+TEST_CASE("files U1: a plugged volume gets a row and a detail, an unplugged one loses both",
+          "[files][ui]")
+{
+    Rig rig([](FakeFiles& files) { files.AddDir("/media/stick"); });
+    rig.Start();
+    REQUIRE(rig.view->Places().size() == 6);
+    CHECK(rig.view->PlaceList().ItemCount() == 6);
+    CHECK(rig.view->VolumeText().empty());
+    Dump(rig.driver, rig.host, "files-usb-before.png");
+    const size_t go_items = rig.view->Menus().MenuAt(2).Count();
+
+    rig.services.mounts = "stick /media/stick fat16 ro 0 0\n";
+    rig.services.free = 5 * 1024 * 1024;
+    rig.services.free_known = true;
+    rig.driver.Advance(PlacesPollMs);
+    rig.driver.Settle();
+    REQUIRE(rig.view->Places().size() == 7);
+    REQUIRE(rig.view->PlaceList().ItemCount() == 7);
+    CHECK(rig.view->PlaceList().ItemText(6) == "stick (ro)");
+    CHECK(rig.view->Menus().MenuAt(2).Count() == go_items + 1);
+
+    rig.view->GoTo("/media/stick");
+    rig.driver.Settle();
+    CHECK(rig.view->PlaceList().Selected() == 6);
+    CHECK(rig.view->VolumeText() == "fat16, read-only\n5.0 MiB free");
+    Dump(rig.driver, rig.host, "files-usb-plugged.png");
+
+    rig.view->GoTo("/home");
+    rig.driver.Settle();
+    CHECK(rig.view->VolumeText().empty());
+
+    rig.services.mounts.clear();
+    rig.driver.Advance(PlacesPollMs);
+    rig.driver.Settle();
+    CHECK(rig.view->Places().size() == 6);
+    CHECK(rig.view->PlaceList().ItemCount() == 6);
+    Dump(rig.driver, rig.host, "files-usb-unplugged.png");
+}
+
+TEST_CASE("files U1: a listing reads the places again; a changed list calls for new menus",
+          "[files][ui]")
+{
+    Rig rig;
+    int changes = 0;
+    rig.view->SetOnMenusChanged([&changes] { ++changes; });
+    rig.Start();
+    rig.driver.Advance(PlacesPollMs);
+    CHECK(changes == 0);
+    rig.services.mounts = "d /media/d ext2 rw 0 0\n";
+    rig.view->Reload();
+    rig.driver.Settle();
+    CHECK(rig.view->Places().size() == 7);
+    CHECK(changes == 1);
+    rig.view->Reload();
+    CHECK(changes == 1);
 }
 
 TEST_CASE("files T14: Enter on a text file asks the session to open it in Notes", "[files][ui]")

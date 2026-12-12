@@ -1815,6 +1815,116 @@ void CheckReplacementRules(const std::string& base, bool links, bool hard_links)
     REQUIRE(ReadWhole(path("t2").c_str()) == "S");
 }
 
+// What rename with RenameNoReplace does under base; elsewhere is a folder on another volume.
+void CheckNoReplaceRules(const std::string& base, const std::string& elsewhere, bool links,
+                         bool hard_links, bool case_blind)
+{
+    namespace Files = FeatherOS::Files;
+    namespace User = FeatherOS::User;
+    const auto path = [&](const char* name) { return base + "/" + name; };
+    const auto rename = [&](const char* from, const char* to, uint64_t flags = User::RenameNoReplace)
+    { return Files::Rename(path(from).c_str(), path(to).c_str(), FeatherOS::Testing::Root(), flags); };
+    const auto put = [&](const char* name, const std::string& bytes)
+    { WriteAndClose(path(name).c_str(), bytes); };
+    const auto kind = [&](const char* name)
+    {
+        User::FileStatus status{};
+        REQUIRE(Files::LinkStat(path(name).c_str(), &status, FeatherOS::Testing::Root()) == 0);
+        return status.mode & User::ModeTypeMask;
+    };
+    const auto missing = [&](const char* name)
+    {
+        User::FileStatus status{};
+        return Files::LinkStat(path(name).c_str(), &status, FeatherOS::Testing::Root()) ==
+               User::SyscallErrorNotFound;
+    };
+    const auto make_directory = [&](const char* name)
+    { REQUIRE(Files::MakeDirectory(path(name).c_str(), FeatherOS::Testing::Root()) == 0); };
+    REQUIRE(Files::MakeDirectory(base.c_str(), FeatherOS::Testing::Root()) == 0);
+
+    put("a", "A");
+    REQUIRE(rename("a", "free") == 0);
+    REQUIRE(ReadWhole(path("free").c_str()) == "A");
+    REQUIRE(missing("a"));
+    make_directory("d");
+    put("d/inner", "I");
+    REQUIRE(rename("d", "d-moved") == 0);
+    REQUIRE(missing("d"));
+    REQUIRE(ReadWhole(path("d-moved/inner").c_str()) == "I");
+    if (links)
+    {
+        REQUIRE(Files::SymbolicLink("free", path("ln").c_str(), FeatherOS::Testing::Root()) == 0);
+        REQUIRE(rename("ln", "ln-moved") == 0);
+        REQUIRE(missing("ln"));
+        REQUIRE(kind("ln-moved") == User::ModeSymbolicLink);
+    }
+
+    put("src", "S");
+    put("file", "F");
+    REQUIRE(rename("src", "file") == User::SyscallErrorExists);
+    REQUIRE(ReadWhole(path("src").c_str()) == "S");
+    REQUIRE(ReadWhole(path("file").c_str()) == "F");
+    make_directory("empty");
+    REQUIRE(rename("src", "empty") == User::SyscallErrorExists);
+    REQUIRE(kind("empty") == User::ModeDirectory);
+    make_directory("folder");
+    REQUIRE(rename("folder", "empty") == User::SyscallErrorExists);
+    REQUIRE(kind("folder") == User::ModeDirectory);
+    REQUIRE(kind("empty") == User::ModeDirectory);
+    REQUIRE(rename("src", "src") == User::SyscallErrorExists);
+    REQUIRE(ReadWhole(path("src").c_str()) == "S");
+    if (links)
+    {
+        REQUIRE(Files::SymbolicLink("nowhere", path("dangling").c_str(),
+                                    FeatherOS::Testing::Root()) == 0);
+        REQUIRE(rename("src", "dangling") == User::SyscallErrorExists);
+        REQUIRE(kind("dangling") == User::ModeSymbolicLink);
+        REQUIRE(ReadWhole(path("src").c_str()) == "S");
+    }
+    if (hard_links)
+    {
+        REQUIRE(Files::Link(path("src").c_str(), path("src2").c_str(),
+                            FeatherOS::Testing::Root()) == 0);
+        REQUIRE(rename("src", "src2") == User::SyscallErrorExists);
+        REQUIRE(rename("src2", "src") == User::SyscallErrorExists);
+        REQUIRE(ReadWhole(path("src").c_str()) == "S");
+        REQUIRE(ReadWhole(path("src2").c_str()) == "S");
+        REQUIRE(Files::Remove(path("src2").c_str(), FeatherOS::Testing::Root()) == 0);
+    }
+    if (case_blind)
+    {
+        put("Keep.TXT", "K");
+        REQUIRE(rename("src", "keep.txt") == User::SyscallErrorExists);
+        REQUIRE(ReadWhole(path("Keep.TXT").c_str()) == "K");
+        REQUIRE(ReadWhole(path("src").c_str()) == "S");
+    }
+
+    FeatherOS::Files::Table table{};
+    const uint64_t target =
+        Files::Open(&table, path("file").c_str(), OpenRead, FeatherOS::Testing::Root());
+    REQUIRE_FALSE(User::IsSyscallError(target));
+    REQUIRE(rename("src", "file") == User::SyscallErrorExists);
+    REQUIRE(Files::Close(&table, target) == 0);
+    REQUIRE(ReadWhole(path("file").c_str()) == "F");
+
+    REQUIRE(rename("src", "x1", 2) == User::SyscallErrorInvalidArgument);
+    REQUIRE(rename("src", "x1", User::RenameNoReplace | 4) == User::SyscallErrorInvalidArgument);
+    REQUIRE(rename("src", "file", 2) == User::SyscallErrorInvalidArgument);
+    REQUIRE(ReadWhole(path("src").c_str()) == "S");
+    REQUIRE(ReadWhole(path("file").c_str()) == "F");
+    REQUIRE(missing("x1"));
+
+    make_directory("outer");
+    make_directory("outer/in");
+    REQUIRE(rename("outer", "outer/in/deeper") == User::SyscallErrorInvalidArgument);
+    REQUIRE(kind("outer/in") == User::ModeDirectory);
+
+    REQUIRE(Files::Rename(path("src").c_str(), (elsewhere + "/x").c_str(),
+                          FeatherOS::Testing::Root(),
+                          User::RenameNoReplace) == User::SyscallErrorCrossDevice);
+    REQUIRE(ReadWhole(path("src").c_str()) == "S");
+}
+
 } // namespace
 
 TEST_CASE("DescribeVolume reports a FAT16 volume's cluster counts and nothing for /proc (T10)")
@@ -3789,18 +3899,21 @@ TEST_CASE(
     SECTION("ext4")
     {
         CheckReplacementRules("/mnt/r", true, true);
+        CheckNoReplaceRules("/mnt/n", "/tmp", true, true, false);
     }
     SECTION("ext3")
     {
         REQUIRE(FeatherOS::VFS::Unmount("/mnt") == MountResult::Done);
         REQUIRE(FeatherOS::VFS::Mount("ext3", "vda3", "/mnt") == MountResult::Done);
         CheckReplacementRules("/mnt/r", true, true);
+        CheckNoReplaceRules("/mnt/n", "/tmp", true, true, false);
     }
     SECTION("ext2")
     {
         REQUIRE(FeatherOS::VFS::Unmount("/mnt") == MountResult::Done);
         REQUIRE(FeatherOS::VFS::Mount("ext2", "vda2", "/mnt") == MountResult::Done);
         CheckReplacementRules("/mnt/r", true, true);
+        CheckNoReplaceRules("/mnt/n", "/tmp", true, true, false);
         WriteAndClose("/mnt/r/old", "old");
         WriteAndClose("/mnt/r/new", "new");
         const WriteFailureGuard guard;
@@ -3812,11 +3925,13 @@ TEST_CASE(
     SECTION("FAT16")
     {
         CheckReplacementRules("/r", false, false);
+        CheckNoReplaceRules("/n", "/tmp", false, false, true);
     }
     SECTION("tmpfs")
     {
         FeatherOS::Tmpfs::Reset();
         CheckReplacementRules("/tmp/r", true, false);
+        CheckNoReplaceRules("/tmp/n", "/mnt", true, false, false);
     }
 }
 

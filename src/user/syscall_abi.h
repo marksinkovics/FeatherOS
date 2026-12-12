@@ -56,7 +56,7 @@ enum class SyscallNumber : uint64_t
     FutexWait = 42,        // (address, expected, milliseconds) -> 0 once woken; 0 ms waits forever
     FutexWake = 43,        // (address, count) -> how many waiters it woke
     ThreadDetach = 44,     // (thread) -> 0; its slot is freed once it ends, without a join
-    Rename = 45,           // (from, to) -> 0; replaces a file at to, within one filesystem
+    Rename = 45,           // (from, to, flags) -> 0; replaces a file at to, within one filesystem
     Socket = 46,           // (family, type, protocol) -> a socket descriptor
     Bind = 47,             // (descriptor, address) -> 0
     SendTo = 48,           // (descriptor, message, flags) -> bytes sent; flags must be 0
@@ -296,6 +296,10 @@ constexpr uint64_t OpenNoFollow = 1U << 8;
 // With OpenCreate: a name that exists, whatever it is, a dangling link too, is
 // SyscallErrorExists, decided under the volume's lock.
 constexpr uint64_t OpenExclusive = 1U << 9;
+// Rename flag: any entry that answers to the target, a dangling link or an empty folder too, is
+// SyscallErrorExists, decided under the volume's lock, and nothing is replaced. Other bits are
+// SyscallErrorInvalidArgument.
+constexpr uint64_t RenameNoReplace = 1U << 0;
 // A symbolic link anywhere in the path, the last component included, fails with
 // SyscallErrorLoop, after the checks that decide whether the caller may look at it.
 constexpr uint64_t OpenNoLinks = 1U << 10;

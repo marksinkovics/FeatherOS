@@ -193,6 +193,7 @@ add_executable(featheros_unit_tests
     support/device_tree_builder.cpp
     support/font_builder.cpp
     support/outline_builder.cpp
+    user/apps/files_copy_tests.cpp
     user/apps/files_format_tests.cpp
     user/apps/files_model_tests.cpp
     user/apps/files_operations_tests.cpp
@@ -311,6 +312,7 @@ add_executable(featheros_unit_tests
     user/ui/dialog_tests.cpp
     user/ui/document_tests.cpp
     user/ui/file_dialog_tests.cpp
+    user/ui/file_list_tests.cpp
     user/ui/event_tests.cpp
     user/ui/fonts_tests.cpp
     user/ui/gallery_tests.cpp
@@ -528,6 +530,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/libcxx/src/string.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/thread.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/tree.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/files/copy.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/format.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/host_files.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/model.cpp"
@@ -781,6 +784,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/ui/document_path.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/fade.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/file_dialog.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/file_list.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/fonts.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/gallery.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/host.cpp"

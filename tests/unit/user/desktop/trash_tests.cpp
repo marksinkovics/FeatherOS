@@ -190,9 +190,7 @@ public:
             return Error::CrossDevice;
         }
         const auto target = nodes.find(place);
-        if (target != nodes.end() &&
-            (target->second->kind == NodeKind::Directory ||
-             nodes[source]->kind == NodeKind::Directory))
+        if (target != nodes.end())
         {
             return Error::Exists;
         }
@@ -839,6 +837,55 @@ TEST_CASE("a file made in the instant before the move is not overwritten where l
     CHECK(fake.Data(origin) == "RACE");
     CHECK(restored == origin + " (restored)");
     CHECK(fake.Data(restored) == "DATA");
+}
+
+TEST_CASE("a folder made in the instant before the restore's move is not replaced", "[trash]")
+{
+    FakeFiles fake;
+    fake.AddDir("/home/work");
+    const std::string origin = "/home/work/dir";
+    fake.AddDir(Items + "dir");
+    fake.AddFile(Infos + "dir.info", InfoText(origin));
+    bool made = false;
+    fake.on_rename = [&](const std::string&, const std::string& to)
+    {
+        if (!made && to == origin)
+        {
+            made = true;
+            fake.AddFile(origin, "RACE");
+        }
+    };
+    Trash trash(fake, Home);
+    std::string restored;
+    REQUIRE(trash.Restore("dir", &restored).Ok());
+    CHECK(made);
+    CHECK(fake.Data(origin) == "RACE");
+    CHECK(restored == origin + " (restored)");
+}
+
+TEST_CASE("an item name taken in the instant before the move gives the next number", "[trash]")
+{
+    FakeFiles fake;
+    fake.AddFile("/home/doc.txt", "DATA");
+    bool made = false;
+    fake.on_rename = [&](const std::string&, const std::string& to)
+    {
+        if (!made && to == Items + "doc.txt")
+        {
+            made = true;
+            fake.AddFile(Items + "doc.txt", "RACE");
+        }
+    };
+    Trash trash(fake, Home);
+    std::string name;
+    REQUIRE(trash.Put("/home/doc.txt", "2026-11-30T12:00:00", &name).Ok());
+    CHECK(made);
+    CHECK(name == "doc.txt 2");
+    CHECK(fake.Data(Items + "doc.txt") == "RACE");
+    CHECK(fake.Data(Items + "doc.txt 2") == "DATA");
+    CHECK_FALSE(fake.Has(Infos + "doc.txt.info"));
+    CHECK(fake.Has(Infos + "doc.txt 2.info"));
+    CHECK_FALSE(fake.Has("/home/doc.txt"));
 }
 
 TEST_CASE("restore makes a missing folder again, or falls back to home", "[trash]")

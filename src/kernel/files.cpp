@@ -3289,12 +3289,14 @@ uint64_t RemoveDirectory(const char* path, const Caller& caller)
     return VFS::RemoveDirectory(path) ? 0 : VFS::LastError();
 }
 
-uint64_t Rename(const char* from, const char* to, const Caller& caller)
+uint64_t Rename(const char* from, const char* to, const Caller& caller, uint64_t flags)
 {
-    if (from == nullptr || to == nullptr || caller.credentials == nullptr)
+    if (from == nullptr || to == nullptr || caller.credentials == nullptr ||
+        (flags & ~User::RenameNoReplace) != 0)
     {
         return User::SyscallErrorInvalidArgument;
     }
+    const bool no_replace = (flags & User::RenameNoReplace) != 0;
     Authorized authorized;
     const uint64_t walked = authorized.EnterPair(caller, from, Want::RemoveFrom, to, Want::Lookup);
     if (walked != 0)
@@ -3314,9 +3316,12 @@ uint64_t Rename(const char* from, const char* to, const Caller& caller)
     {
         return denied;
     }
-    if (const uint64_t denied = authorized.Also(Want::RemoveFrom, true); denied != 0)
+    if (!no_replace)
     {
-        return denied;
+        if (const uint64_t denied = authorized.Also(Want::RemoveFrom, true); denied != 0)
+        {
+            return denied;
+        }
     }
     if (!dot_name)
     {
@@ -3342,6 +3347,11 @@ uint64_t Rename(const char* from, const char* to, const Caller& caller)
     {
         return User::SyscallErrorCrossDevice;
     }
+    if (no_replace && Exists(to))
+    {
+        return User::SyscallErrorExists;
+    }
+    Pause("rename.checked");
     if (IsWithin(to, from))
     {
         return IsWithin(from, to) ? 0 : User::SyscallErrorInvalidArgument;

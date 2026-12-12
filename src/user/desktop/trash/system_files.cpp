@@ -20,6 +20,7 @@ Error FromErrno(int error)
     {
     case ENOENT:
     case ENOTDIR:
+    case ELOOP:
         return Error::NotFound;
     case EEXIST:
         return Error::Exists;
@@ -33,6 +34,20 @@ Error FromErrno(int error)
         return Error::Busy;
     case ENOTEMPTY:
         return Error::NotEmpty;
+    case EFBIG:
+        return Error::TooBig;
+    case ENOSPC:
+        return Error::NoSpace;
+    case EROFS:
+        return Error::ReadOnly;
+    case EIO:
+    case ENXIO:
+    case ENODEV:
+        return Error::Io;
+    case ENAMETOOLONG:
+    case EILSEQ:
+    case EINVAL:
+        return Error::NameRefused;
     default:
         return Error::Other;
     }
@@ -125,7 +140,11 @@ Error SystemFiles::ReadFile(const std::string& path, size_t limit, std::string* 
 }
 Error SystemFiles::Rename(const std::string& from, const std::string& to)
 {
-    return Check(rename(from.c_str(), to.c_str()));
+#if defined(FEATHEROS_HOST_TEST) && defined(__APPLE__)
+    return Check(renamex_np(from.c_str(), to.c_str(), RENAME_EXCL));
+#else
+    return Check(renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE));
+#endif
 }
 Error SystemFiles::Link(const std::string& from, const std::string& to)
 {

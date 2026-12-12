@@ -24,6 +24,7 @@ constexpr UI::Size WindowSize{600, 400};
 constexpr int32_t PlacesWidth = 150;
 constexpr const char* NotesApp = "notes";
 constexpr const char* ViewerApp = "viewer";
+constexpr uint32_t PlacesPollMs = 1000;
 
 enum class EmptyState : uint8_t
 {
@@ -40,6 +41,8 @@ public:
     virtual ~Services() = default;
     // The text of /proc/mounts, empty when it cannot be read.
     virtual std::string Mounts() = 0;
+    // The free bytes of the volume that holds the path; false when they are not known.
+    virtual bool FreeSpace(const std::string& path, uint64_t* free_bytes) = 0;
     // The first HeadBytes bytes of a file (fewer for a shorter one); false when it cannot be read.
     virtual bool ReadHead(const std::string& path, std::string* head) = 0;
     // Whether the path, with links followed, is a folder.
@@ -59,7 +62,9 @@ public:
 // the places on the left and M41's icon grid of the folder on the right. A listing never blocks
 // the window: a timer reads NamesPerStep names at a time and the grid shows what has arrived.
 // Every change goes through Operations, which names what the grid showed (D18); afterwards, on
-// Super+R and when the window gets the keyboard the folder is listed again (D22).
+// Super+R and when the window gets the keyboard the folder is listed again (D22). The places are
+// read again at each listing and once a second (PlacesPollMs), so a plugged or ejected volume
+// shows without either; that poll reads only /proc/mounts and never lists a folder.
 class View
 {
 public:
@@ -75,10 +80,14 @@ public:
     const UI::MenuBarModel& Menus() const;
     // Called each time a listing ends, with the model.
     void SetOnListed(std::function<void(const Model&)> callback);
+    // Called when the places changed and so did the menus (the Go menu lists them).
+    void SetOnMenusChanged(std::function<void()> callback);
 
     bool Reading() const;
     const std::string& Message() const;
     const std::vector<Place>& Places() const;
+    // The text under the places: the type and free space of the volume the folder is on.
+    const std::string& VolumeText() const;
     UI::IconGrid& Grid();
     UI::ListView& PlaceList();
     UI::TextField& PathField();
@@ -105,6 +114,8 @@ private:
     void Settled();
     void Refresh();
     void SelectPlace();
+    void RefreshPlaces();
+    void ShowVolume();
     void Chosen(size_t index);
     void Open(size_t index);
     void OpenWith(const std::string& app);
@@ -128,11 +139,13 @@ private:
     std::string m_home;
     std::function<void()> m_finish;
     std::function<void(const Model&)> m_on_listed;
+    std::function<void()> m_on_menus_changed;
     UI::MenuBarModel m_menus;
     std::vector<Place> m_places;
     std::string m_message;
     uint32_t m_timer = 0;
     uint32_t m_empty_timer = 0;
+    uint32_t m_places_timer = 0;
     bool m_started = false;
     // SetFocus refuses a widget the first layout has not placed yet.
     bool m_focused = false;
@@ -142,6 +155,7 @@ private:
     UI::ListView* m_list = nullptr;
     UI::TextField* m_path = nullptr;
     UI::Label* m_status = nullptr;
+    UI::Label* m_volume = nullptr;
     UI::PushButton* m_back = nullptr;
     UI::PushButton* m_forward = nullptr;
     UI::PushButton* m_empty = nullptr;

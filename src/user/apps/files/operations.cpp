@@ -1,5 +1,6 @@
 #include "user/apps/files/operations.h"
 
+#include "user/apps/files/copy.h"
 #include "user/apps/files/places.h"
 
 namespace FeatherOS::FilesApp
@@ -25,6 +26,13 @@ std::string Parent(const std::string& path)
 {
     const size_t slash = path.rfind('/');
     return slash == 0 || slash == std::string::npos ? "/" : path.substr(0, slash);
+}
+
+bool SameOrUnder(const std::string& path, std::string_view place)
+{
+    return path == place ||
+           (path.size() > place.size() && path.compare(0, place.size(), place) == 0 &&
+            path[place.size()] == '/');
 }
 
 Failure ValidName(std::string_view name)
@@ -133,6 +141,32 @@ const char* Describe(Failure failure)
         return "The place this item came from is not known";
     case Failure::Failed:
         return "That did not work";
+    case Failure::NoSpace:
+        return "There is not enough room on the disk";
+    case Failure::ReadOnly:
+        return "This disk cannot be written to";
+    case Failure::DriveGone:
+        return "The disk stopped answering";
+    case Failure::Denied:
+        return "You are not allowed to do that";
+    case Failure::IntoItself:
+        return "A folder cannot be copied into itself";
+    case Failure::TooDeep:
+        return "The folders are nested too deeply";
+    case Failure::TooLarge:
+        return "The file is too large for this disk";
+    case Failure::NameNotAllowed:
+        return "This disk cannot hold that name";
+    case Failure::NoLinksHere:
+        return "This disk cannot hold links";
+    case Failure::Special:
+        return "Only files, folders and links can be copied";
+    case Failure::OtherDisk:
+        return "Left out: it is on another volume";
+    case Failure::Cancelled:
+        return "Cancelled";
+    case Failure::Renamed:
+        return "Copied under a new name";
     }
     return "That did not work";
 }
@@ -324,6 +358,120 @@ OpResult Operations::PutBack(const Subject& subject)
         return Fail(FromResult(result));
     }
     return OpResult{Failure::None, restored};
+}
+
+Failure Operations::Copy(const std::vector<Subject>& items, const std::string& destination,
+                         DirectorySource& lists, CopyAsk ask, CopyJob* job)
+{
+    if (items.empty())
+    {
+        return Failure::NotFound;
+    }
+    if (items.size() > MaxCopyItems)
+    {
+        return Failure::TooMany;
+    }
+    CopyRequest request;
+    Failure failure = Folder(destination, &request.destination);
+    if (failure != Failure::None)
+    {
+        return failure;
+    }
+    Trash::Error error = m_files.Lstat(request.destination, &request.destination_info);
+    if (error != Trash::Error::None)
+    {
+        return error == Trash::Error::NotFound ? Failure::Changed : Failure::Failed;
+    }
+    if (request.destination_info.kind != Trash::NodeKind::Directory)
+    {
+        return Failure::Changed;
+    }
+    error = m_files.Volume(request.destination, &request.volume);
+    if (error != Trash::Error::None)
+    {
+        return error == Trash::Error::Io ? Failure::DriveGone : Failure::Failed;
+    }
+    if (request.volume.read_only)
+    {
+        return Failure::ReadOnly;
+    }
+
+    std::vector<FileInfo> chain;
+    for (const Subject& subject : items)
+    {
+        failure = ValidName(subject.name);
+        if (failure != Failure::None)
+        {
+            return failure;
+        }
+        std::string folder;
+        failure = Folder(subject.folder, &folder);
+        if (failure != Failure::None)
+        {
+            return failure;
+        }
+        CopySource source;
+        source.name = subject.name;
+        source.path = Join(folder, subject.name);
+        source.info = subject.shown;
+        if (SameOrUnder(source.path, "/proc") || SameOrUnder(source.path, "/dev"))
+        {
+            return Failure::Protected;
+        }
+        failure = Identity(subject, source.path);
+        if (failure != Failure::None)
+        {
+            return failure;
+        }
+        const Trash::Result place =
+            m_trash.CheckPlace(Join(request.destination, subject.name), false);
+        if (!place.Ok())
+        {
+            return FromResult(place);
+        }
+        if (subject.shown.kind == Trash::NodeKind::Directory)
+        {
+            if (SameOrUnder(request.destination, source.path))
+            {
+                return Failure::IntoItself;
+            }
+            if (chain.empty())
+            {
+                for (std::string prefix = request.destination;; prefix = Parent(prefix))
+                {
+                    FileInfo above;
+                    error = m_files.Lstat(prefix, &above);
+                    if (error != Trash::Error::None)
+                    {
+                        return Failure::Failed;
+                    }
+                    chain.push_back(above);
+                    if (prefix == "/")
+                    {
+                        break;
+                    }
+                }
+            }
+            for (const FileInfo& above : chain)
+            {
+                if (above.node == subject.shown.node && above.volume == subject.shown.volume)
+                {
+                    return Failure::IntoItself;
+                }
+            }
+        }
+        bool repeated = false;
+        for (const CopySource& known : request.items)
+        {
+            repeated = repeated || known.path == source.path;
+        }
+        if (!repeated)
+        {
+            request.items.push_back(std::move(source));
+        }
+    }
+    job->Start(m_files, lists, std::move(request), std::move(ask));
+    return Failure::None;
 }
 
 } // namespace FeatherOS::FilesApp

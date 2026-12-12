@@ -190,6 +190,51 @@ TEST_CASE("T4 11: a sticky directory lets only the entry's owner, its own or uid
     }
 }
 
+TEST_CASE("T3 rename-noreplace: the flag asks for the folders' rights, then reports a name that is there",
+          "[files][security][rename-noreplace]")
+{
+    const Fresh fresh;
+    const People people;
+    constexpr uint64_t NoReplace = User::RenameNoReplace;
+    MakeFile("/tmp/mine", people.owner, 0666);
+
+    SECTION("another user's file in a sticky folder is EEXIST, where plain rename is refused")
+    {
+        MakeFile("/tmp/theirs", people.other, 0666);
+        REQUIRE(Files::Rename("/tmp/mine", "/tmp/theirs", people.owner) == Sticky);
+        REQUIRE(Files::Rename("/tmp/mine", "/tmp/theirs", people.owner, NoReplace) ==
+                User::SyscallErrorExists);
+        REQUIRE(StatWith("/tmp/mine", Root()) == 0);
+        REQUIRE(StatWith("/tmp/theirs", Root()) == 0);
+    }
+
+    SECTION("a folder without write is EACCES, the name present or not")
+    {
+        MakeDirectoryAs("/tmp/shut", people.owner, 0777);
+        MakeFile("/tmp/shut/there", people.owner, 0666);
+        REQUIRE(Files::ChangeMode("/tmp/shut", 0555, 0, Root()) == 0);
+        REQUIRE(Files::Rename("/tmp/mine", "/tmp/shut/there", people.owner, NoReplace) == Denied);
+        REQUIRE(Files::Rename("/tmp/mine", "/tmp/shut/free", people.owner, NoReplace) == Denied);
+        REQUIRE(StatWith("/tmp/mine", Root()) == 0);
+    }
+
+    SECTION("a folder without search is EACCES")
+    {
+        MakeDirectoryAs("/tmp/dark", people.owner, 0777);
+        MakeFile("/tmp/dark/there", people.owner, 0666);
+        REQUIRE(Files::ChangeMode("/tmp/dark", 0666, 0, Root()) == 0);
+        REQUIRE(Files::Rename("/tmp/mine", "/tmp/dark/there", people.owner, NoReplace) == Denied);
+        REQUIRE(StatWith("/tmp/mine", Root()) == 0);
+    }
+
+    SECTION("a free name in a writable folder succeeds")
+    {
+        REQUIRE(Files::Rename("/tmp/mine", "/tmp/free", people.owner, NoReplace) == 0);
+        REQUIRE(StatWith("/tmp/free", Root()) == 0);
+        REQUIRE(StatWith("/tmp/mine", Root()) == User::SyscallErrorNotFound);
+    }
+}
+
 TEST_CASE("T4 12: a link in a sticky directory of another owner is not followed, by uid 0 too",
           "[files][security]")
 {

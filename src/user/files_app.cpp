@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -78,6 +79,17 @@ public:
         }
         close(descriptor);
         return text;
+    }
+
+    bool FreeSpace(const std::string& path, uint64_t* free_bytes) override
+    {
+        struct statvfs space;
+        if (statvfs(path.c_str(), &space) != 0 || space.f_blocks == 0)
+        {
+            return false;
+        }
+        *free_bytes = static_cast<uint64_t>(space.f_bfree) * space.f_frsize;
+        return true;
     }
 
     bool ReadHead(const std::string& path, std::string* head) override
@@ -260,6 +272,31 @@ int main(int argc, char** argv)
                 fflush(log);
             });
     }
+    const auto log_places = [&view, log]
+    {
+        if (log == nullptr)
+        {
+            return;
+        }
+        fputs("places", log);
+        for (const Files::Place& place : view.Places())
+        {
+            if (place.kind == Files::PlaceKind::Volume)
+            {
+                fprintf(log, " %s %s %s", place.path.c_str(), place.type.c_str(),
+                        place.read_only ? "ro" : "rw");
+            }
+        }
+        fputs("\n", log);
+        fflush(log);
+    };
+    view.SetOnMenusChanged(
+        [&application, &view, log_places]
+        {
+            application.SetMenus(view.Menus());
+            log_places();
+        });
+    log_places();
     application.SetMenus(view.Menus());
     const std::string& note = Session::LaunchedWith().note;
     view.Start(folder.empty() ? note : folder);

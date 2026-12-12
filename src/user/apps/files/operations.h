@@ -6,8 +6,10 @@
 
 #include <stdint.h>
 
+#include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace FeatherOS::FilesApp
 {
@@ -34,6 +36,21 @@ enum class Failure : uint8_t
     TrashBroken,
     NoOrigin,
     Failed,
+    // From here on: what a copy can say (files-copy.md).
+    NoSpace,
+    ReadOnly,
+    DriveGone,
+    Denied,
+    IntoItself,
+    TooDeep,
+    TooLarge,
+    NameNotAllowed,
+    NoLinksHere,
+    Special,
+    OtherDisk,
+    Cancelled,
+    // A note in a copy's problems only: the item was copied under a new name.
+    Renamed,
 };
 
 // A sentence for the window, never with a name in it.
@@ -57,6 +74,19 @@ struct OpResult
     bool Ok() const;
 };
 
+enum class CopyAnswer : uint8_t
+{
+    Later,
+    Continue,
+    Stop,
+};
+
+struct CopyQuestion;
+class CopyJob;
+
+// Called from CopyJob::Step for an unreadable source entry.
+using CopyAsk = std::function<CopyAnswer(const CopyQuestion&)>;
+
 class Operations
 {
 public:
@@ -68,6 +98,9 @@ public:
     OpResult MoveToTrash(const Subject& subject, std::string_view date);
     // subject is an item of the trash's files folder.
     OpResult PutBack(const Subject& subject);
+    // Checks the destination and the items, then fills job; the plan runs in the job's steps.
+    Failure Copy(const std::vector<Subject>& items, const std::string& destination,
+                 DirectorySource& lists, CopyAsk ask, CopyJob* job);
 
 private:
     // The folder with its links followed; every check and call uses this name, not the shown one.

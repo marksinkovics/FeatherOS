@@ -209,7 +209,7 @@ constexpr FeatherOS::Syscall::Handlers AllHandlers = {
     .futex_wait = RecordSeekFrom,
     .futex_wake = RecordSeek,
     .thread_detach = RecordDescriptor,
-    .rename = RecordSeek,
+    .rename = RecordSeekFrom,
     .set_clock = RecordDescriptor,
     .file_status_flags = RecordSeekFrom,
     .get_socket_option = RecordSeekFrom,
@@ -666,11 +666,12 @@ TEST_CASE("syscall signal-return is left to the architecture code")
                                          &output)
                 .action == Action::Return);
     REQUIRE(output.last_arguments[0] == 4);
-    REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::Rename, 0x7000, 0x7100), AllHandlers,
+    REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::Rename, 0x7000, 0x7100, 1), AllHandlers,
                                          &output)
                 .action == Action::Return);
     REQUIRE(output.last_arguments[0] == 0x7000);
     REQUIRE(output.last_arguments[1] == 0x7100);
+    REQUIRE(output.last_arguments[2] == 1);
 }
 
 
