@@ -8,7 +8,7 @@ namespace
 
 constexpr Option Families[] = {
     {"dusk", "Dusk"}, {"paper", "Paper"}, {"ember", "Ember"}, {"hc", "High Contrast"}};
-constexpr Option Modes[] = {{"dark", "Dark"}, {"light", "Light"}};
+constexpr Option Modes[] = {{"dark", "Dark"}, {"light", "Light"}, {"auto", "Auto"}};
 constexpr Option Accents[] = {{"default", "Default"}, {"blue", "Blue"},    {"teal", "Teal"},
                               {"green", "Green"},     {"amber", "Amber"},  {"coral", "Coral"},
                               {"pink", "Pink"},       {"violet", "Violet"}};
@@ -22,7 +22,13 @@ constexpr Row AppearanceRows[] = {
      "theme.family",
      Families,
      {}},
-    {"mode", "Mode", "Dark or light", Control::Choice, "theme.mode", Modes, {}},
+    {"mode",
+     "Mode",
+     "Dark or light; Auto is light from 07:00 to 19:00",
+     Control::Choice,
+     "theme.mode",
+     Modes,
+     {}},
     {"accent",
      "Accent colour",
      "The colour of selections and buttons",

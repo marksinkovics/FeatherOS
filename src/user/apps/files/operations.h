@@ -17,8 +17,8 @@ namespace FeatherOS::FilesApp
 constexpr std::string_view NewFolderName = "untitled folder";
 constexpr int MaxNewFolderTries = 999;
 
-// The closed list of what an operation can say. Nothing here removes a file: a trashed item is
-// removed by `trash empty` alone (I12).
+// The closed list of what an operation can say. A file is removed in DeleteNow and by `trash
+// empty`, nowhere else (I12).
 enum class Failure : uint8_t
 {
     None,
@@ -49,6 +49,8 @@ enum class Failure : uint8_t
     Special,
     OtherDisk,
     Cancelled,
+    // The nine mode bits are offered for a file or folder only.
+    NoMode,
     // A note in a copy's problems only: the item was copied under a new name.
     Renamed,
 };
@@ -98,6 +100,12 @@ public:
     OpResult MoveToTrash(const Subject& subject, std::string_view date);
     // subject is an item of the trash's files folder.
     OpResult PutBack(const Subject& subject);
+    // Removes the item for good: a file or link, or a folder with everything in it (links inside
+    // are removed, not followed; a folder that is another volume's mount point is left). The
+    // caller has asked the question.
+    OpResult DeleteNow(const Subject& subject);
+    // Sets the nine permission bits; the set-id and sticky bits stay as they are.
+    OpResult SetMode(const Subject& subject, uint32_t permissions);
     // Checks the destination and the items, then fills job; the plan runs in the job's steps.
     Failure Copy(const std::vector<Subject>& items, const std::string& destination,
                  DirectorySource& lists, CopyAsk ask, CopyJob* job);

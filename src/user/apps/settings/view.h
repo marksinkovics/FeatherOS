@@ -7,12 +7,15 @@
 #include "user/desktop/settings/panes.h"
 #include "user/ui/controls/label.h"
 #include "user/ui/controls/segmented.h"
+#include "user/ui/controls/text_field.h"
 #include "user/ui/controls/toggle.h"
+#include "user/ui/layout.h"
 #include "user/ui/menu_bar_model.h"
 #include "user/ui/window.h"
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -85,6 +88,9 @@ public:
 
 private:
     void BuildGrid();
+    std::unique_ptr<UI::Box> BuildGridBody();
+    void FillGrid();
+    void OpenFirstMatch();
     void BuildPane(const Desktop::SettingsPanes::Pane& pane);
     void BuildRow(UI::Widget& box, const Desktop::SettingsPanes::Row& row);
     void BuildMenus();
@@ -100,6 +106,10 @@ private:
     std::function<void()> m_finish;
     UI::MenuBarModel m_menus;
     std::string m_pane;
+    std::string m_query;
+    UI::TextField* m_search = nullptr;
+    UI::Box* m_grid_page = nullptr;
+    UI::Box* m_grid_body = nullptr;
     std::vector<RowView> m_rows;
     bool m_refreshing = false;
     uint32_t m_timer = 0;

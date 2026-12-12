@@ -22,6 +22,64 @@ bool Plain(std::string_view text)
                         });
 }
 
+char Lower(char letter)
+{
+    return letter >= 'A' && letter <= 'Z' ? static_cast<char>(letter - 'A' + 'a') : letter;
+}
+
+std::string Folded(std::string_view text)
+{
+    std::string folded(text);
+    std::transform(folded.begin(), folded.end(), folded.begin(), Lower);
+    return folded;
+}
+
+bool HasAllWords(const std::string& haystack, std::string_view query)
+{
+    query = query.substr(0, MaxSearchBytes);
+    size_t words = 0;
+    size_t at = 0;
+    while (words < MaxSearchWords)
+    {
+        while (at < query.size() && (query[at] == ' ' || query[at] == '\t'))
+        {
+            ++at;
+        }
+        if (at == query.size())
+        {
+            break;
+        }
+        size_t end = at;
+        while (end < query.size() && query[end] != ' ' && query[end] != '\t')
+        {
+            ++end;
+        }
+        if (haystack.find(Folded(query.substr(at, end - at))) == std::string::npos)
+        {
+            return false;
+        }
+        ++words;
+        at = end;
+    }
+    return true;
+}
+
+std::string PaneText(const Desktop::SettingsPanes::Pane& pane)
+{
+    return Folded(pane.name) + '\n' + Folded(Desktop::SettingsPanes::GroupName(pane.group));
+}
+
+std::string RowText(const Desktop::SettingsPanes::Pane& pane,
+                    const Desktop::SettingsPanes::Row& row)
+{
+    std::string text = PaneText(pane) + '\n' + Folded(row.label) + '\n' + Folded(row.hint);
+    for (const Desktop::SettingsPanes::Option& option : row.options)
+    {
+        text += '\n' + Folded(option.label);
+    }
+    return text;
+}
+
 } // namespace
 
 uint32_t Model::NextSerial()
@@ -217,6 +275,23 @@ std::string_view Model::DisabledReason(const Desktop::SettingsPanes::Row& row) c
         return Desktop::SettingsPanes::NotAvailableYet;
     }
     return {};
+}
+
+bool PaneFound(const Desktop::SettingsPanes::Pane& pane, std::string_view query)
+{
+    if (HasAllWords(PaneText(pane), query))
+    {
+        return true;
+    }
+    return std::any_of(pane.rows.begin(), pane.rows.end(),
+                       [&](const Desktop::SettingsPanes::Row& row)
+                       { return HasAllWords(RowText(pane, row), query); });
+}
+
+bool RowShown(const Desktop::SettingsPanes::Pane& pane, const Desktop::SettingsPanes::Row& row,
+              std::string_view query)
+{
+    return HasAllWords(RowText(pane, row), query);
 }
 
 } // namespace FeatherOS::SettingsApp

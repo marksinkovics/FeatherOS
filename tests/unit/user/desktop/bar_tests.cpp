@@ -276,6 +276,30 @@ void CheckOverflow(const BarModel& bar, int32_t width)
 
 } // namespace
 
+TEST_CASE("auto mode is light from 07:00 up to 19:00 by the bar's clock", "[bar][settings]")
+{
+    CHECK_FALSE(AutoModeLight(Clock("2026-12-12 06:59") + 59));
+    CHECK(AutoModeLight(Clock("2026-12-12 07:00")));
+    CHECK(AutoModeLight(Clock("2026-12-12 12:00")));
+    CHECK(AutoModeLight(Clock("2026-12-12 18:59") + 59));
+    CHECK_FALSE(AutoModeLight(Clock("2026-12-12 19:00")));
+    CHECK_FALSE(AutoModeLight(Clock("2026-12-12 00:00")));
+    CHECK_FALSE(AutoModeLight(Clock("2026-12-12 23:59") + 59));
+    CHECK_FALSE(AutoModeLight(-1));
+    CHECK_FALSE(AutoModeLight(0));
+    CHECK(AutoModeLight(7 * 3600 - 86400 * 3));
+    CHECK_FALSE(AutoModeLight(7 * 3600 - 1 - 86400 * 3));
+
+    // The bar has one format (24 hours, no key to change it), so the rule is read off the text it
+    // shows: light exactly when that text is 07:00 to 18:59, for every minute of a day.
+    const int64_t midnight = Clock("2026-12-12 00:00");
+    for (int64_t minute = 0; minute < 24 * 60; ++minute)
+    {
+        const std::string shown = ClockTime(midnight + minute * 60);
+        CHECK(AutoModeLight(midnight + minute * 60) == (shown >= "07:00" && shown < "19:00"));
+    }
+}
+
 TEST_CASE("bar clock texts", "[bar]")
 {
     CHECK(ClockText(Clock("2026-11-30 09:41")) == "Mon 30 Nov  09:41");

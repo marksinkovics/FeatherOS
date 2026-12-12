@@ -20,6 +20,9 @@ std::string ClockText(int64_t epoch_seconds);
 std::string ClockTime(int64_t epoch_seconds);
 std::string ClockDate(int64_t epoch_seconds);
 
+// Auto mode (M44 D31): light from 07:00 up to 19:00 by the clock the bar shows, dark otherwise.
+bool AutoModeLight(int64_t epoch_seconds);
+
 // "YYYY-MM-DD HH:MM" or "YYYY-MM-DDTHH:MM" (the form a test passes through a quoted command
 // line), years 1970 to 9999. False, and nothing written, for anything else.
 bool ParseClock(std::string_view text, int64_t* epoch_seconds);

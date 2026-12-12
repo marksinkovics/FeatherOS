@@ -195,6 +195,7 @@ add_executable(featheros_unit_tests
     support/outline_builder.cpp
     user/apps/files_copy_tests.cpp
     user/apps/files_format_tests.cpp
+    user/apps/files_info_tests.cpp
     user/apps/files_model_tests.cpp
     user/apps/files_operations_tests.cpp
     user/apps/files_open_tests.cpp
@@ -542,12 +543,15 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/libcxx/src/thread.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/tree.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/copy.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/files/delete_now.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/files/folder_watch.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/format.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/host_files.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/model.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/open_with.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/operations.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/places.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/files/properties.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/transfer_ui.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/calc/app.cpp"

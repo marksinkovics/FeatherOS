@@ -31,7 +31,8 @@ constexpr int64_t SettingsBusyRetryMs = 5000;
 struct Settings
 {
     uint32_t theme_family = 0; // dusk paper ember hc
-    bool theme_light = false;
+    bool theme_light = false; // the look in force; with `theme_auto` the shell sets it by the clock
+    bool theme_auto = false;
     uint32_t accent = 0; // default blue teal green amber coral pink violet
     bool motion = true;
     bool buttons_left = true;

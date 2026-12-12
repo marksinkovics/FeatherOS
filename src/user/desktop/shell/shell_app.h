@@ -136,6 +136,8 @@ private:
     void LogBar();
     void ClockDue();
     void ArmClock();
+    // Sets the look by the clock when the mode is auto; true when it moved.
+    bool SyncAutoMode();
     void SetLocked(bool locked);
     void LoadSettings();
     void SettingsChanged();

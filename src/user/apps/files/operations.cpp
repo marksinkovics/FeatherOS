@@ -2,6 +2,7 @@
 
 #include "user/apps/files/copy.h"
 #include "user/apps/files/places.h"
+#include "user/apps/files/properties.h"
 
 namespace FeatherOS::FilesApp
 {
@@ -10,6 +11,8 @@ namespace Trash = Desktop::Trash;
 
 namespace
 {
+
+constexpr size_t MaxDeleteSteps = size_t{1} << 20;
 
 std::string Join(const std::string& folder, std::string_view name)
 {
@@ -102,6 +105,21 @@ Failure FromResult(const Trash::Result& result)
     }
 }
 
+Failure FromRemoval(Trash::Error error)
+{
+    switch (error)
+    {
+    case Trash::Error::Denied:
+        return Failure::Denied;
+    case Trash::Error::ReadOnly:
+        return Failure::ReadOnly;
+    case Trash::Error::Io:
+        return Failure::DriveGone;
+    default:
+        return FromError(error);
+    }
+}
+
 OpResult Fail(Failure failure)
 {
     return OpResult{failure, {}};
@@ -163,6 +181,8 @@ const char* Describe(Failure failure)
         return "Only files, folders and links can be copied";
     case Failure::OtherDisk:
         return "Left out: it is on another volume";
+    case Failure::NoMode:
+        return "The mode of this item cannot be changed";
     case Failure::Cancelled:
         return "Cancelled";
     case Failure::Renamed:
@@ -310,6 +330,113 @@ OpResult Operations::Rename(const Subject& subject, std::string_view new_name)
         return Fail(FromError(error));
     }
     return OpResult{Failure::None, std::string(new_name)};
+}
+
+OpResult Operations::DeleteNow(const Subject& subject)
+{
+    std::string path;
+    const Failure checked = CheckSubject(subject, &path);
+    if (checked != Failure::None)
+    {
+        return Fail(checked);
+    }
+    if (subject.shown.kind != Trash::NodeKind::Directory)
+    {
+        const Trash::Error error = m_files.Unlink(path);
+        return error == Trash::Error::None ? OpResult{} : Fail(FromRemoval(error));
+    }
+    // Depth first, one entry at a time. Only what lstat calls a folder is listed, so a link is
+    // removed and never followed, and a folder on another volume (a mount) is never entered.
+    std::vector<std::string> stack{path};
+    for (size_t step = 0; step < MaxDeleteSteps; ++step)
+    {
+        const std::string folder = stack.back();
+        std::string child;
+        bool found = false;
+        Trash::Error error = m_files.ListDirectory(folder,
+                                                   [&](const std::string& name)
+                                                   {
+                                                       child = name;
+                                                       found = true;
+                                                       return false;
+                                                   });
+        if (error != Trash::Error::None)
+        {
+            return Fail(FromRemoval(error));
+        }
+        if (!found)
+        {
+            error = m_files.RemoveDirectory(folder);
+            if (error != Trash::Error::None && error != Trash::Error::NotFound)
+            {
+                return Fail(error == Trash::Error::NotEmpty ? Failure::Busy : FromRemoval(error));
+            }
+            stack.pop_back();
+            if (stack.empty())
+            {
+                return OpResult{};
+            }
+            continue;
+        }
+        if (ValidName(child) != Failure::None)
+        {
+            return Fail(Failure::Failed);
+        }
+        const std::string child_path = Join(folder, child);
+        FileInfo info;
+        error = m_files.Lstat(child_path, &info);
+        if (error == Trash::Error::NotFound)
+        {
+            continue;
+        }
+        if (error != Trash::Error::None)
+        {
+            return Fail(FromRemoval(error));
+        }
+        if (info.kind == Trash::NodeKind::Directory)
+        {
+            if (stack.size() >= Trash::MaxDepth)
+            {
+                return Fail(Failure::TooDeep);
+            }
+            if (info.volume != subject.shown.volume)
+            {
+                return Fail(Failure::Protected);
+            }
+            stack.push_back(child_path);
+            continue;
+        }
+        error = m_files.Unlink(child_path);
+        if (error != Trash::Error::None && error != Trash::Error::NotFound)
+        {
+            return Fail(FromRemoval(error));
+        }
+    }
+    return Fail(Failure::Failed);
+}
+
+OpResult Operations::SetMode(const Subject& subject, uint32_t permissions)
+{
+    if (subject.shown.kind != Trash::NodeKind::File &&
+        subject.shown.kind != Trash::NodeKind::Directory)
+    {
+        return Fail(Failure::NoMode);
+    }
+    std::string path;
+    const Failure checked = CheckSubject(subject, &path);
+    if (checked != Failure::None)
+    {
+        return Fail(checked);
+    }
+    FileInfo now;
+    const Trash::Error looked = m_files.Lstat(path, &now);
+    if (looked != Trash::Error::None)
+    {
+        return Fail(looked == Trash::Error::NotFound ? Failure::Changed : Failure::Failed);
+    }
+    const uint32_t mode = (now.mode & 07777 & ~PermissionBits) | (permissions & PermissionBits);
+    const Trash::Error error = m_files.SetMode(path, mode);
+    return error == Trash::Error::None ? OpResult{} : Fail(FromRemoval(error));
 }
 
 OpResult Operations::MoveToTrash(const Subject& subject, std::string_view date)

@@ -89,6 +89,17 @@ private:
     uint32_t m_serial = 0;
 };
 
+// Search (M44 1.6): the query's words, at most MaxSearchWords of them and the first
+// MaxSearchBytes bytes, each a part of the text in any case; an empty query finds everything. A
+// row's text is its pane's name and group, its label, its hint and its options, so "wrap" finds the
+// row and "workspaces wrap" does too.
+constexpr size_t MaxSearchBytes = 64;
+constexpr size_t MaxSearchWords = 8;
+
+bool PaneFound(const Desktop::SettingsPanes::Pane& pane, std::string_view query);
+bool RowShown(const Desktop::SettingsPanes::Pane& pane, const Desktop::SettingsPanes::Row& row,
+              std::string_view query);
+
 } // namespace FeatherOS::SettingsApp
 
 #endif

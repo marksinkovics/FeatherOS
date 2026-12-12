@@ -159,8 +159,12 @@ bool ApplyKnown(std::string_view key, std::string_view value, Settings* settings
     }
     else if (key == "theme.mode")
     {
-        ok = value == "dark" || value == "light";
-        settings->theme_light = ok ? value == "light" : settings->theme_light;
+        ok = value == "dark" || value == "light" || value == "auto";
+        if (ok)
+        {
+            settings->theme_auto = value == "auto";
+            settings->theme_light = settings->theme_auto ? settings->theme_light : value == "light";
+        }
     }
     else if (key == "theme.accent")
     {
@@ -391,7 +395,7 @@ bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
     }
     else if (key == "theme.mode")
     {
-        *value = settings.theme_light ? "light" : "dark";
+        *value = settings.theme_auto ? "auto" : settings.theme_light ? "light" : "dark";
     }
     else if (key == "theme.accent")
     {
