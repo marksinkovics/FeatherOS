@@ -1,6 +1,7 @@
 #include "user/apps/files/format.h"
 
 #include <stddef.h>
+#include <time.h>
 
 namespace FeatherOS::FilesApp
 {
@@ -48,6 +49,15 @@ std::string FormatDate(int64_t seconds)
     {
         return "-";
     }
+#ifndef FEATHEROS_HOST_TEST
+    tzset();
+    const auto when = static_cast<time_t>(seconds);
+    struct tm local;
+    if (localtime_r(&when, &local) != nullptr)
+    {
+        seconds = static_cast<int64_t>(timegm(&local));
+    }
+#endif
     const int64_t days = seconds / 86400;
     const int64_t of_day = seconds % 86400;
     // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).

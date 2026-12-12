@@ -81,14 +81,27 @@ config_file="$(mktemp)"
 marker_file="$(mktemp)"
 scale_dir="$(mktemp -d)"
 trap 'rm -rf "$config_file" "$marker_file" "$scale_dir"' EXIT
-initramfs="$BUILD_DIR/initramfs.tar"
+initramfs="$scale_dir/initramfs.tar"
+cp "$BUILD_DIR/initramfs.tar" "$initramfs"
+mkdir "$scale_dir/etc"
 if [ "$SCALE" != 100 ]; then
-    initramfs="$scale_dir/initramfs.tar"
-    cp "$BUILD_DIR/initramfs.tar" "$initramfs"
-    mkdir "$scale_dir/etc"
     printf 'scale=%s\n' "$SCALE" >"$scale_dir/etc/session"
     COPYFILE_DISABLE=1 tar -rf "$initramfs" -C "$scale_dir" etc/session
 fi
+# Commit subjects only: the stick must not carry authors or addresses.
+changes="$scale_dir/etc/changes.txt"
+if git -C "$ROOT_DIR" rev-parse --git-dir >/dev/null 2>&1; then
+    {
+        printf 'FeatherOS %s %s' "$(git -C "$ROOT_DIR" rev-parse --abbrev-ref HEAD)" \
+            "$(git -C "$ROOT_DIR" rev-parse --short HEAD)"
+        git -C "$ROOT_DIR" diff --quiet HEAD || printf ' with uncommitted changes'
+        printf '\nstick made %s\n\n' "$(date '+%Y-%m-%d %H:%M')"
+        git -C "$ROOT_DIR" log -n 100 --no-merges --date=short --format='%ad %h %s'
+    } >"$changes"
+else
+    printf 'no git history where this stick was made\n' >"$changes"
+fi
+COPYFILE_DISABLE=1 tar -rf "$initramfs" -C "$scale_dir" etc/changes.txt
 
 # One menu entry from configs/x86_64/limine.conf's: name, screen (auto: no line), kernel arguments.
 entry() {
@@ -179,6 +192,7 @@ mformat -i "$target" -F -T "$partition_sectors" -v FEATHEROS ::
 mformat -i "$log_target" -H "$log_first" -T "$log_sectors" -c 4 -v FEATHERLOG ::
 mmd -i "$log_target" ::/logs
 mcopy -i "$log_target" "$marker_file" ::/featheros-log
+mcopy -i "$log_target" "$changes" ::/changes.txt
 mmd -i "$target" ::/EFI ::/EFI/BOOT
 mcopy -i "$target" "$LIMINE_EFI" ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i "$target" "$config_file" ::/limine.conf

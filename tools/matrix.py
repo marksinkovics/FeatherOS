@@ -636,6 +636,8 @@ CASES = [
     *Both(342, "games_wickdeep", DUNGEON_TEST=ON, GAMES_DESKTOP=ON),
     *Both(344, "apps_games", APPS_TEST=ON, APPS_PART="games"),
     *Both(380, "timezone", TIMEZONE_TEST=ON),
+    # The login and lock screens' clock in Asia/Kathmandu.
+    *Both(400, "session_zone", SESSION_TEST=ON, SESSION_PART="zone"),
     # The same at 1920x1080 (M41 T23).
     *Both(170, "elements_1080p", ELEMENTS_TEST=ON, SCREEN="1920x1080"),
     # sectest's cases as user 1000 (security design T16 to T19, T21 to T23).

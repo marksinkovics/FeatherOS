@@ -34,6 +34,11 @@ ssize_t WriteToPipe(void* context, const void* bytes, size_t length)
         {
             continue;
         }
+        // The command ended without reading: its exit status and output are the answer.
+        if (count < 0 && errno == EPIPE)
+        {
+            return static_cast<ssize_t>(length);
+        }
         return count;
     }
 }

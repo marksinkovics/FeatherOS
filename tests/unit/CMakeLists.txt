@@ -348,6 +348,7 @@ add_executable(featheros_unit_tests
     scene/calculator_scene_tests.cpp
     scene/tasks_scene_tests.cpp
     scene/viewer_scene_tests.cpp
+    scene/zone_tests.cpp
     scene/capture_tests.cpp
     scene/screenshot_keys_tests.cpp
     scene/diff.cpp

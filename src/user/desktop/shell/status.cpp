@@ -8,10 +8,22 @@
 namespace FeatherOS::Desktop::Shell
 {
 
+#ifdef FEATHEROS_HOST_TEST
+namespace
+{
+int64_t (*host_zone)(int64_t) = nullptr;
+} // namespace
+
+void SetHostZone(int64_t (*zone)(int64_t epoch_seconds))
+{
+    host_zone = zone;
+}
+#endif
+
 int64_t ZoneSeconds(int64_t epoch_seconds)
 {
 #ifdef FEATHEROS_HOST_TEST
-    return epoch_seconds;
+    return host_zone != nullptr ? host_zone(epoch_seconds) : epoch_seconds;
 #else
     static int64_t checked = -1;
     if (checked < 0 || epoch_seconds < checked || epoch_seconds - checked >= 60)
