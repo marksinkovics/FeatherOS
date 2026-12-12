@@ -1,11 +1,13 @@
 #include "user/desktop/shell/dock_view.h"
 
+#include "user/desktop/shell/customize.h"
 #include "user/desktop/wire/glyphs.h"
 #include "user/graphics/nine_slice.h"
 #include "user/ui/art.h"
 #include "user/ui/event.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 namespace FeatherOS::Desktop::Shell
 {
@@ -18,6 +20,7 @@ constexpr uint16_t KeyDown = 108;
 constexpr uint16_t KeyLeft = 105;
 constexpr uint16_t KeyRight = 106;
 constexpr uint16_t KeyF10 = 68;
+constexpr uint16_t KeyDelete = 111;
 constexpr uint16_t KeyMenu = 127;
 constexpr int32_t DotLong = 12;
 constexpr int32_t DotShort = 4;
@@ -48,6 +51,10 @@ public:
 
     bool OnPointer(const UI::PointerEvent& event) override
     {
+        if (m_view.m_editing)
+        {
+            return EditPointer(event);
+        }
         if (event.button != UI::Button::Left)
         {
             return false;
@@ -73,6 +80,10 @@ public:
 
     void OnContextMenu(UI::Point point, bool) override
     {
+        if (m_view.m_editing)
+        {
+            return;
+        }
         const UI::Rectangle bounds = Bounds();
         if (m_view.m_callbacks.menu)
         {
@@ -91,7 +102,8 @@ public:
         tile.text = context.theme.text;
         const int32_t size = Px(m_view.m_model.Size());
         const int32_t rest = Px(DockLift);
-        const int32_t at = Hovered() ? rest - Px(DockHoverLift) : rest;
+        const bool editable = m_view.m_editing && item.pinned;
+        const int32_t at = Hovered() && !m_view.m_editing ? rest - Px(DockHoverLift) : rest;
         // The room for the lift is on the side away from the screen's edge.
         switch (m_view.m_model.Position())
         {
@@ -99,18 +111,114 @@ public:
             UI::DrawAppTile(canvas, {0, at, size, size}, tile, UI::TileStyle::Full, Scale());
             break;
         case DockPosition::Left:
-            UI::DrawAppTile(canvas, {Hovered() ? Px(DockHoverLift) : 0, 0, size, size}, tile,
-                            UI::TileStyle::Full, Scale());
+            UI::DrawAppTile(canvas,
+                            {Hovered() && !m_view.m_editing ? Px(DockHoverLift) : 0, 0, size, size},
+                            tile, UI::TileStyle::Full, Scale());
             break;
         case DockPosition::Right:
             UI::DrawAppTile(canvas, {at, 0, size, size}, tile, UI::TileStyle::Full, Scale());
             break;
         }
+        if (editable)
+        {
+            const UI::Rectangle icon = IconRect();
+            DrawEditOutline(canvas, icon, Px(1), context.theme.accent);
+            DrawEditCross(canvas, CrossRect(), context.theme.accent, context.theme.on_accent);
+        }
     }
 
 private:
+    // The icon inside the tile, at rest.
+    UI::Rectangle IconRect() const
+    {
+        const int32_t size = Px(m_view.m_model.Size());
+        const int32_t rest = Px(DockLift);
+        switch (m_view.m_model.Position())
+        {
+        case DockPosition::Bottom:
+            return {0, rest, size, size};
+        case DockPosition::Left:
+            return {0, 0, size, size};
+        case DockPosition::Right:
+            return {rest, 0, size, size};
+        }
+        return {0, 0, size, size};
+    }
+
+    UI::Rectangle CrossRect() const
+    {
+        const UI::Rectangle icon = IconRect();
+        const int32_t size = Px(EditDockCross);
+        return {icon.x + icon.width - size, icon.y, size, size};
+    }
+
+    bool EditPointer(const UI::PointerEvent& event)
+    {
+        if (!m_view.m_model.Items()[m_item].pinned)
+        {
+            return event.kind == UI::PointerKind::Press;
+        }
+        switch (event.kind)
+        {
+        case UI::PointerKind::Press:
+            if (event.button != UI::Button::Left)
+            {
+                return false;
+            }
+            m_down = true;
+            m_moved = false;
+            m_press = event.position;
+            return true;
+        case UI::PointerKind::Move:
+            if (m_down && !m_moved &&
+                (std::abs(event.position.x - m_press.x) > Px(EditDragSlop) ||
+                 std::abs(event.position.y - m_press.y) > Px(EditDragSlop)))
+            {
+                m_moved = true;
+            }
+            return m_down;
+        case UI::PointerKind::Release:
+        {
+            if (!m_down || event.button != UI::Button::Left)
+            {
+                return false;
+            }
+            const bool moved = m_moved;
+            m_down = false;
+            m_moved = false;
+            const UI::Rectangle cross = CrossRect();
+            if (moved)
+            {
+                const UI::Rectangle box = DockView::BoxOf(
+                    m_view.m_model.Layout(), m_view.m_model.Scale(), m_view.m_model.Position());
+                if (m_view.m_callbacks.drop)
+                {
+                    m_view.m_callbacks.drop(m_item, {Bounds().x + event.position.x - box.x,
+                                                     Bounds().y + event.position.y - box.y});
+                }
+            }
+            else if (event.position.x >= cross.x && event.position.x < cross.x + cross.width &&
+                     event.position.y >= cross.y && event.position.y < cross.y + cross.height &&
+                     m_view.m_callbacks.remove)
+            {
+                m_view.m_callbacks.remove(m_item);
+            }
+            return true;
+        }
+        case UI::PointerKind::Cancel:
+            m_down = false;
+            m_moved = false;
+            return false;
+        default:
+            return false;
+        }
+    }
+
     DockView& m_view;
     size_t m_item;
+    bool m_down = false;
+    bool m_moved = false;
+    UI::Point m_press{0, 0};
 };
 
 DockView::DockView(const DockModel& model, Callbacks callbacks)
@@ -159,6 +267,24 @@ Wire::SetLayer DockView::Placement(int32_t size, int32_t scale, DockPosition pos
         static_cast<uint32_t>(UI::ScalePx(size, scale) + UI::ScalePx(DockShadowAllowance, scale));
     placement.keyboard = Wire::KeyboardOnDemand;
     return placement;
+}
+
+void DockView::SetEditing(bool editing)
+{
+    if (m_editing == editing)
+    {
+        return;
+    }
+    m_editing = editing;
+    for (DockTile* tile : m_tiles)
+    {
+        tile->Invalidate();
+    }
+}
+
+bool DockView::Editing() const
+{
+    return m_editing;
 }
 
 void DockView::Rebuild()
@@ -307,6 +433,13 @@ bool DockView::OnKey(const UI::KeyEvent& event)
     const bool vertical = IsVertical(m_model.Position());
     switch (event.code)
     {
+    case KeyDelete:
+        if (m_editing && m_model.KeyboardItem() < m_model.Items().size() &&
+            m_model.Items()[m_model.KeyboardItem()].pinned && m_callbacks.remove)
+        {
+            m_callbacks.remove(m_model.KeyboardItem());
+        }
+        return m_editing;
     case KeyUp:
     case KeyLeft:
         if ((event.code == KeyUp) != vertical)

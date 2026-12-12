@@ -399,3 +399,67 @@ TEST_CASE("dock view: a side dock moves along the column, with Up and Down", "[d
     CHECK_FALSE(fixture.view->OnKey(Key(KeyDown)));
     CHECK(fixture.view->OnKey(Key(KeyRight)));
 }
+
+TEST_CASE("dock view: customize mode removes by the cross and reorders by a drag", "[dock]")
+{
+    Fixture fixture;
+    std::vector<std::string> heard;
+    UI::Point dropped{0, 0};
+    DockView::Callbacks callbacks;
+    callbacks.click = [&](size_t item) { heard.push_back("click " + std::to_string(item)); };
+    callbacks.remove = [&](size_t item) { heard.push_back("remove " + std::to_string(item)); };
+    callbacks.drop = [&](size_t item, UI::Point at)
+    {
+        heard.push_back("drop " + std::to_string(item));
+        dropped = at;
+    };
+    DockView view(fixture.dock, std::move(callbacks));
+    view.SetEditing(true);
+    view.Rebuild();
+    const UI::Size size = DockView::BufferSize(fixture.dock.Layout());
+    view.Arrange({0, 0, size.width, size.height});
+    const auto tile_of = [&](size_t item) -> UI::Widget*
+    {
+        for (size_t i = 0; i < view.ChildCount(); ++i)
+        {
+            if (view.ChildAt(i)->Bounds().x == view.ItemRect(item).x)
+            {
+                return view.ChildAt(i);
+            }
+        }
+        return nullptr;
+    };
+    UI::Widget* tile = tile_of(1);
+    REQUIRE(tile != nullptr);
+
+    // A plain click launches nothing; the cross, at the icon's top right, removes.
+    tile->OnPointer(Pointer(UI::PointerKind::Press, {5, 30}));
+    tile->OnPointer(Pointer(UI::PointerKind::Release, {5, 30}));
+    CHECK(heard.empty());
+    tile->OnPointer(Pointer(UI::PointerKind::Press, {40, 8}));
+    tile->OnPointer(Pointer(UI::PointerKind::Release, {40, 8}));
+    CHECK(heard == std::vector<std::string>{"remove 1"});
+
+    heard.clear();
+    tile->OnPointer(Pointer(UI::PointerKind::Press, {20, 20}));
+    tile->OnPointer(Pointer(UI::PointerKind::Move, {80, 20}));
+    tile->OnPointer(Pointer(UI::PointerKind::Release, {80, 20}));
+    CHECK(heard == std::vector<std::string>{"drop 1"});
+    const UI::Rectangle box = DockView::BoxOf(fixture.dock.Layout());
+    CHECK(dropped.x == tile->Bounds().x + 80 - box.x);
+
+    // An item that is not pinned (the running one after the separator) takes no part.
+    heard.clear();
+    UI::Widget* running = tile_of(4);
+    REQUIRE(running != nullptr);
+    running->OnPointer(Pointer(UI::PointerKind::Press, {20, 20}));
+    running->OnPointer(Pointer(UI::PointerKind::Move, {80, 20}));
+    running->OnPointer(Pointer(UI::PointerKind::Release, {80, 20}));
+    CHECK(heard.empty());
+
+    // Delete removes the focused item.
+    fixture.dock.FocusDock();
+    view.OnKey(Key(111));
+    CHECK(heard.size() == 1);
+    CHECK(heard[0].rfind("remove ", 0) == 0);
+}

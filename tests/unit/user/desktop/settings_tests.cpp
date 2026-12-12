@@ -36,6 +36,7 @@ Settings Changed()
     settings.workspaces = 7;
     settings.dock_items = {"files", "calc"};
     settings.dock_position = 2;
+    settings.bar_items = {"clock", "quill"};
     settings.dock_size = 60;
     settings.dnd = true;
     settings.notify_seconds = 10;
@@ -264,7 +265,7 @@ TEST_CASE("an empty dock list is a list, a missing one is the default", "[settin
 TEST_CASE("unknown keys and the keys that do nothing are kept in order", "[settings]")
 {
     const Settings settings = Parse(
-        "zzz=1\ndock.autohide=on\nbar.items=clock,cpu\ndesktop.icons=off\n"
+        "zzz=1\ndock.autohide=on\nbar.extra=clock,cpu\ndesktop.icons=off\n"
         "desktop.menu=on\nfavorites=a,b\nrecent=c\nfuture.thing=ok\n");
     REQUIRE(settings.others.size() == 8);
     CHECK(settings.others[0].first == "zzz");
@@ -911,4 +912,28 @@ TEST_CASE("dock.position is bottom, left or right, and is acted on", "[settings]
     Settings after = settings;
     after.dock_position = 0;
     CHECK(ChangedSettings(settings, after) == std::vector<std::string>{"dock.position=bottom"});
+}
+
+TEST_CASE("settings T20: bar.items is a list of status names, in order, and may be empty",
+          "[settings]")
+{
+    CHECK(DefaultSettings().bar_items ==
+          std::vector<std::string>{"quill", "workspaces", "notifications", "clock"});
+    std::vector<std::string> problems;
+    CHECK(Parse("bar.items=clock,quill\n", &problems).bar_items ==
+          std::vector<std::string>{"clock", "quill"});
+    CHECK(problems.empty());
+    CHECK(Parse("bar.items=\n", &problems).bar_items.empty());
+    CHECK(problems.empty());
+    const Settings empty = Parse("bar.items=\n");
+    CHECK(FormatSettings(empty).find("bar.items=\n") != std::string::npos);
+    CHECK(Parse(FormatSettings(empty)).bar_items.empty());
+
+    for (const char* bad : {"bar.items=cpu\n", "bar.items=clock,clock\n", "bar.items=clock,,quill\n",
+                            "bar.items=Clock\n"})
+    {
+        problems.clear();
+        CHECK(Parse(bad, &problems).bar_items == DefaultSettings().bar_items);
+        CHECK(problems.size() == 1);
+    }
 }

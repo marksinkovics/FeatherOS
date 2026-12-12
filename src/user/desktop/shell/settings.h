@@ -39,6 +39,8 @@ struct Settings
     uint32_t workspaces = 4;
     std::vector<std::string> dock_items;
     uint32_t dock_position = 0; // bottom left right
+    // The bar's status items, left to right: quill workspaces notifications clock.
+    std::vector<std::string> bar_items = {"quill", "workspaces", "notifications", "clock"};
     uint32_t dock_size = 44;
     bool dnd = false;
     uint32_t notify_seconds = 5;
