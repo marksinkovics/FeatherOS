@@ -82,6 +82,7 @@ Settings for the global `autopilot` skill. The plan of the milestone in progress
 - **Worker tests:** Workers run unit tests and at most one end-to-end mode, in the foreground, never polling; stage-end checks are the coordinator's.
 - **Worker docs:** workers do not update docs per task (design "As built" notes aside). At each stage end one docs worker updates the roadmap, CLAUDE.md Status and `docs/development/`/`docs/posix.md` per the `finish-step` skill. Run-log entries in a plan are at most two lines.
 - **Mutations:** at most two per risky task, none for other tasks.
+- **Cleanup:** when a lane or run ends, the coordinator stops its own leftover shells (by PID or task id, never by name) and idle subagents, and removes the worktrees and local branches it created once they are merged into `main` and clean. Never touch worktrees, branches or processes another session made. Workers never start wait loops (`while pgrep ...`, `until grep ...`); such loops can outlive them for hours.
 - **Plans:** frozen; fix only what a task finds wrong.
 - **Protected paths:** `build/`, `deps/`, `.claude/settings.local.json`.
 - **Risky tasks, also:** device register and DMA protocols (bring-up, reset, recovery), the boot order, the syscall ABI, filesystem writes.
