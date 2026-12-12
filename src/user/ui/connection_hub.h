@@ -25,6 +25,8 @@ class WindowHost;
 class AppHandler : public Desktop::ShellListener
 {
 public:
+    // After a compositor restart: what was said beyond the windows is said again.
+    virtual void OnReconnected();
     virtual void OnQuitRequested();
     virtual void OnOpenWindow();
     virtual void OnMenuChosen(uint32_t serial, uint32_t id);
@@ -108,6 +110,7 @@ private:
     void OnKeyLeave(Desktop::Window* window) override;
     void OnKey(Desktop::Window* window, uint32_t code, uint32_t kind, uint32_t modifiers,
                uint32_t time_ms) override;
+    void OnReconnected() override;
     void OnQuitRequested() override;
     void OnOpenWindow() override;
     void OnMenuChosen(uint32_t serial, uint32_t id) override;

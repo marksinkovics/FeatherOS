@@ -242,6 +242,8 @@ private:
         Kind kind = Kind::App;
         std::string app_id;
         uint32_t roles = 0;
+        // The Grant's, so a restarted compositor gets the same one again.
+        uint32_t flags = 0;
         bool granted = false;
         bool gate_waiting = false;
         uint64_t grant_end = 0;
@@ -265,6 +267,9 @@ private:
     Child* FindChild(uint64_t process);
     void Forget(uint64_t process);
     bool StartCompositor(int64_t now);
+    bool SendGrant(Child& child);
+    // The apps that outlived a compositor are named to the next one.
+    void RegrantApps();
     bool StartService(Service& service, int64_t now);
     bool SpawnGranted(const SpawnRequest& request, Kind kind, const char* app_id, uint32_t roles,
                       uint32_t flags, uint64_t* process);

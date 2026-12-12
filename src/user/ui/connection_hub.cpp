@@ -9,6 +9,7 @@
 namespace FeatherOS::UI
 {
 
+void AppHandler::OnReconnected() {}
 void AppHandler::OnQuitRequested() {}
 void AppHandler::OnOpenWindow() {}
 void AppHandler::OnMenuChosen(uint32_t, uint32_t) {}
@@ -418,6 +419,17 @@ void ConnectionHub::OnKey(Desktop::Window* window, uint32_t code, uint32_t kind,
     if (WindowHost* host = OwnerOf(window))
     {
         host->OnKey(window, code, kind, modifiers, time_ms);
+    }
+}
+
+void ConnectionHub::OnReconnected()
+{
+    // The new compositor says again what a reader wants.
+    m_access_flags = 0;
+    m_wait_sent = false;
+    if (m_handler != nullptr)
+    {
+        m_handler->OnReconnected();
     }
 }
 

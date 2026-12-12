@@ -102,6 +102,9 @@ public:
     // handler may destroy or delete its windows. A Close before that cancels it. Every call on the
     // connection and its windows fails from the moment of the failure. code and text are the
     // server's for ServerError.
+    // The compositor was restarted and the windows are on the new one; only after SetReconnect.
+    // What the program told the old one beyond its windows (menus, flags) it says again here.
+    virtual void OnReconnected() {}
     virtual void OnDisconnected(DisconnectReason reason, uint32_t code, const char* text);
 };
 
@@ -156,7 +159,15 @@ public:
 
     // Sends Hello and waits for Welcome (Output and Theme follow it at once and are dispatched).
     bool Open(const char* app_id, int timeout_ms = DefaultOpenTimeoutMs);
+    // True also while a lost compositor is being looked for.
     bool Connected() const;
+    // Survive a compositor restart (docs/design/compositor-restart.md): the end of the stream
+    // starts a bounded search for the new one, in Dispatch, instead of ending the connection.
+    void SetReconnect(bool on);
+    bool Reconnecting() const;
+    static constexpr int64_t ReconnectForMs = 30000;
+    static constexpr size_t MaxLosses = 3;
+    static constexpr int64_t LossWindowMs = 60000;
     DisconnectReason Reason() const;
     uint32_t ErrorCode() const;
     const char* ErrorText() const;
@@ -338,10 +349,31 @@ private:
     {
         Open,
         Draining, // a write found the socket closed; reading on for the server's last words
+        Lost,     // the compositor went away; Dispatch looks for the next one
         Dead,
     };
 
+    bool Lose(DisconnectReason reason);
+    void Die(DisconnectReason reason, uint32_t code, const char* text);
+    void Search(int timeout_ms);
+    void AnnounceLoss();
+    void Restore();
+    bool SendHello();
+
     State m_state = State::Open;
+    bool m_reconnect = false;
+    // Attached as the shell or as a Tasks reader: not restorable.
+    bool m_attached = false;
+    bool m_restoring = false;
+    bool m_loss_pending = false;
+    char m_app_id[Wire::AppIdLength] = {};
+    int64_t m_retry_at = 0;
+    int64_t m_retry_delay = 0;
+    int64_t m_give_up_at = 0;
+    int64_t m_losses[MaxLosses] = {};
+    size_t m_loss_count = 0;
+    uint32_t m_pointer_surface = 0;
+    uint32_t m_key_surface = 0;
     bool m_notify = false;
     bool m_read_idle = false;
     bool m_hello_sent = false;

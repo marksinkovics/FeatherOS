@@ -48,6 +48,11 @@ public:
         m_shell = listener;
     }
 
+    void OnReconnected() override
+    {
+        m_application.Reannounce();
+    }
+
     void OnQuitRequested() override
     {
         Queue(Pending::Kind::Quit, 0, 0);
@@ -299,6 +304,7 @@ Application::Application(Desktop::Connection& connection)
       m_quits_with_last_window(false), m_still(false), m_quit(false), m_disconnected(false)
 {
     m_hub.SetAppHandler(m_events.get());
+    m_connection.SetReconnect(true);
     Clipboard::SetRemote(m_events.get());
 }
 
@@ -377,6 +383,16 @@ void Application::SendFlags()
         flags |= Desktop::Wire::AppQuitsWithLastWindow;
     }
     m_connection.SetAppFlags(flags);
+}
+
+void Application::Reannounce()
+{
+    SendFlags();
+    if (m_menus.has_value())
+    {
+        const MenuBarModel menus = *m_menus;
+        SetMenus(menus);
+    }
 }
 
 bool Application::SetMenus(const MenuBarModel& menus)

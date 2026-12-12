@@ -154,7 +154,9 @@ SWITCHES = {
     ),
     "session": (
         SessionCase(),
-        "Boot session=desktop; SESSION_PART=session logs a person without a "
+        "Boot session=desktop; SESSION_PART=restart kills the compositor "
+        "under an app, also while locked. SESSION_PART=session logs a person "
+        "without a "
         "password out and in, restarts and shuts down, and lock (default) "
         "has a password on the account and checks the "
         "login and lock pictures against guirender session, a wrong and the "

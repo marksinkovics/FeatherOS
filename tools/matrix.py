@@ -667,6 +667,8 @@ CASES = [
     # The lock after idle time (M44 D29): lock.idle=1 in the settings file, a
     # key postpones it, the idle desktop locks and Enter opens it.
     *Both(390, "session_idle", SESSION_TEST=ON, SESSION_PART="idle"),
+    # Apps survive a compositor restart, the Calculator, also while locked.
+    *Both(410, "session_restart", SESSION_TEST=ON, SESSION_PART="restart"),
     Case(
         "248_x86_64_session_lock_1080p",
         "x86_64",

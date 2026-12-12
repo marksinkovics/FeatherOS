@@ -137,8 +137,9 @@ class ShellUi(Wm):
     open and ended by `desktop` after the compositor's watchdog (timed),
     stopped again and ended by Super+Shift+Alt+Esc, and the compositor killed
     by Super+F10: a new compositor, shell and bar within 10 s, and the old
-    compositor, shell and window ended. SHELL_UI_PART=robust runs those
-    rounds alone (bar only), for a part that would pass the time limit.
+    compositor, shell and window (a program without reconnect) ended.
+    SHELL_UI_PART=robust runs those rounds alone (bar only), for a part that
+    would pass the time limit.
     SHELL_UI_PART=screen (T33) is the dock part's start alone: with both
     layers mapped and the window maximized, the whole screen equals
     `guirender desktop` with `guirender shell`'s bar and dock placed on the
@@ -971,13 +972,15 @@ class ShellUi(Wm):
         self.SuperKey("f10")
         killed = time.monotonic()
         self.stage = "a new compositor"
-        while len(STARTED_COMPOSITOR.findall(self.out)) <= started:
-            yield
-        for what, pid in (
-            ("compositor", compositor),
-            ("shell", shell),
-            ("window", window),
+        gone = f"desktop: process {window} ended with".encode()
+        # The window's program does not reconnect: it ends by itself, which
+        # `desktop` does not wait for before it starts the new compositor.
+        while (
+            len(STARTED_COMPOSITOR.findall(self.out)) <= started
+            or gone not in self.out[mark:]
         ):
+            yield
+        for what, pid in (("compositor", compositor), ("shell", shell)):
             line = f"desktop: process {pid} ended with".encode()
             if line not in self.out[mark:]:
                 self.failure = f"the old {what} {pid} was left over"

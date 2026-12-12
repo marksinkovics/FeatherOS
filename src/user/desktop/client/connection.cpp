@@ -4,6 +4,7 @@
 #include "user/desktop/client/window.h"
 
 #include <algorithm>
+#include <utility>
 #include <string.h>
 
 namespace FeatherOS::Desktop
@@ -76,13 +77,16 @@ void Connection::SetTasksListener(TasksListener* listener)
 bool Connection::TasksAttach()
 {
     const bool queued = Alive() && SendBare(Wire::Opcode::TasksAttach, 0);
+    m_attached = m_attached || queued;
     Kick();
     return queued && Alive();
 }
 
 bool Connection::ShellAttach()
 {
-    return SendNow(0, Wire::ShellAttach{0});
+    const bool sent = SendNow(0, Wire::ShellAttach{0});
+    m_attached = m_attached || sent;
+    return sent;
 }
 
 bool Connection::ShellAct(uint32_t action, uint32_t window, uint32_t app, uint32_t value)
@@ -173,7 +177,17 @@ bool Connection::Alive() const
 
 bool Connection::Connected() const
 {
-    return m_state == State::Open;
+    return m_state == State::Open || m_state == State::Lost;
+}
+
+void Connection::SetReconnect(bool on)
+{
+    m_reconnect = on;
+}
+
+bool Connection::Reconnecting() const
+{
+    return m_state == State::Lost || m_restoring;
 }
 
 DisconnectReason Connection::Reason() const
@@ -620,10 +634,15 @@ void Connection::BeginDrain()
 // that is about to destroy the window.
 void Connection::Fail(DisconnectReason reason, uint32_t code, const char* text)
 {
-    if (m_state == State::Dead)
+    if (m_state == State::Dead || Lose(reason))
     {
         return;
     }
+    Die(reason, code, text);
+}
+
+void Connection::Die(DisconnectReason reason, uint32_t code, const char* text)
+{
     m_state = State::Dead;
     m_reason = reason;
     m_error_code = code;
@@ -631,6 +650,167 @@ void Connection::Fail(DisconnectReason reason, uint32_t code, const char* text)
     Wire::CopyString(m_error_text, Wire::ErrorTextLength, text);
     DropOutput();
     m_peer->Close();
+}
+
+// Like Fail, this calls no listener.
+bool Connection::Lose(DisconnectReason reason)
+{
+    if (m_state == State::Lost)
+    {
+        return reason != DisconnectReason::Closed;
+    }
+    if (!m_reconnect || m_attached || !(m_welcomed || m_restoring) ||
+        (reason != DisconnectReason::PeerClosed && reason != DisconnectReason::IoError))
+    {
+        return false;
+    }
+    for (const Window* window : m_windows)
+    {
+        if (window->Role() == Wire::RoleLayer)
+        {
+            return false;
+        }
+    }
+    const int64_t now = m_peer->NowMilliseconds();
+    // A new compositor that ends before its Welcome is still the same loss.
+    if (!m_restoring)
+    {
+        if (m_loss_count == MaxLosses && now - m_losses[0] < LossWindowMs)
+        {
+            return false;
+        }
+        if (m_loss_count == MaxLosses)
+        {
+            std::copy(m_losses + 1, m_losses + MaxLosses, m_losses);
+            --m_loss_count;
+        }
+        m_losses[m_loss_count++] = now;
+        m_give_up_at = now + ReconnectForMs;
+        m_retry_delay = 0;
+        m_loss_pending = true;
+    }
+    m_retry_at = now + m_retry_delay;
+    m_state = State::Lost;
+    m_restoring = false;
+    m_welcomed = false;
+    DropOutput();
+    m_peer->Close();
+    m_decoder = Wire::Decoder(Wire::Direction::Events);
+    return true;
+}
+
+// What the old compositor can no longer say: popups end, the pointer and the keyboard leave.
+void Connection::AnnounceLoss()
+{
+    m_loss_pending = false;
+    for (size_t index = 0; index < m_windows.size(); ++index)
+    {
+        m_windows[index]->NoteLost();
+    }
+    const uint32_t pointer = std::exchange(m_pointer_surface, 0);
+    const uint32_t keys = std::exchange(m_key_surface, 0);
+    if (Window* window = FindWindow(pointer); window != nullptr && m_listener != nullptr)
+    {
+        m_listener->OnPointerLeave(window);
+    }
+    if (Window* window = FindWindow(keys); window != nullptr && m_listener != nullptr)
+    {
+        m_listener->OnKeyLeave(window);
+    }
+    // A listener call may destroy or create windows, so each round looks again.
+    for (bool ended = true; ended && m_state == State::Lost;)
+    {
+        ended = false;
+        for (Window* window : m_windows)
+        {
+            if (window->Role() != Wire::RoleWindow && !window->Ended())
+            {
+                window->NoteEnded();
+                ended = true;
+                if (m_listener != nullptr)
+                {
+                    m_listener->OnPopupDone(window);
+                }
+                break;
+            }
+        }
+    }
+}
+
+void Connection::Search(int timeout_ms)
+{
+    if (m_loss_pending)
+    {
+        AnnounceLoss();
+    }
+    if (m_state != State::Lost)
+    {
+        return;
+    }
+    const int64_t now = m_peer->NowMilliseconds();
+    if (now >= m_give_up_at)
+    {
+        Die(DisconnectReason::PeerClosed, 0, "");
+        return;
+    }
+    // A draw in progress holds a pointer into a buffer Restore would replace.
+    const bool drawing = std::any_of(m_windows.begin(), m_windows.end(), [](const Window* window)
+                                     { return window->DrawingBuffer() != 0; });
+    if (now < m_retry_at || drawing)
+    {
+        const int64_t left = std::max<int64_t>(m_retry_at - now, drawing ? 1 : 0);
+        const int64_t wait = timeout_ms < 0 ? left : std::min<int64_t>(left, timeout_ms);
+        m_watch_ready |= m_peer->Wait(0, static_cast<int>(wait)) &
+                         (Peer::WatchReadable | Peer::WatchWritable | Peer::WatchBroken);
+        if (drawing || m_peer->NowMilliseconds() < m_retry_at)
+        {
+            return;
+        }
+    }
+    const Peer::Rejoin joined = m_peer->Reconnect();
+    m_retry_delay = std::min<int64_t>(m_retry_delay == 0 ? 50 : m_retry_delay * 2, 1000);
+    m_retry_at = m_peer->NowMilliseconds() + m_retry_delay;
+    if (joined == Peer::Rejoin::Never)
+    {
+        Die(DisconnectReason::PeerClosed, 0, "");
+    }
+    else if (joined == Peer::Rejoin::Joined)
+    {
+        m_state = State::Open;
+        m_restoring = true;
+        // Wait messages count from the connection's start.
+        m_received = 0;
+        m_queued = 0;
+        if (SendHello())
+        {
+            Kick();
+        }
+    }
+}
+
+void Connection::Restore()
+{
+    m_restoring = false;
+    m_buffers_live = 0;
+    m_mapped_bytes = 0;
+    for (size_t index = 0; index < m_windows.size(); ++index)
+    {
+        m_windows[index]->Restore();
+    }
+    Kick();
+    if (m_state == State::Open && m_listener != nullptr)
+    {
+        m_listener->OnReconnected();
+    }
+}
+
+bool Connection::SendHello()
+{
+    Wire::Hello hello = {};
+    hello.magic = Wire::Magic;
+    hello.version = Wire::Version;
+    Wire::CopyString(hello.app_id, Wire::AppIdLength, m_app_id);
+    return Send(0, hello);
 }
 
 void Connection::Deliver()
@@ -655,11 +835,8 @@ bool Connection::Open(const char* app_id, int timeout_ms)
         return false;
     }
     m_hello_sent = true;
-    Wire::Hello hello = {};
-    hello.magic = Wire::Magic;
-    hello.version = Wire::Version;
-    Wire::CopyString(hello.app_id, Wire::AppIdLength, app_id != nullptr ? app_id : "");
-    if (!Send(0, hello))
+    Wire::CopyString(m_app_id, Wire::AppIdLength, app_id != nullptr ? app_id : "");
+    if (!SendHello())
     {
         Deliver();
         return false;
@@ -705,7 +882,28 @@ uint32_t Connection::TakeWatchReady()
 
 int Connection::Dispatch(int timeout_ms)
 {
-    const int handled = DispatchOnce(timeout_ms);
+    int handled = 0;
+    if (m_state == State::Lost)
+    {
+        Search(timeout_ms);
+    }
+    else
+    {
+        handled = DispatchOnce(timeout_ms);
+        if (m_loss_pending)
+        {
+            AnnounceLoss();
+        }
+        if (m_restoring && m_welcomed && m_state == State::Open)
+        {
+            Restore();
+        }
+        else if (m_restoring && m_peer->NowMilliseconds() >= m_give_up_at)
+        {
+            m_restoring = false;
+            Die(DisconnectReason::Timeout, 0, "");
+        }
+    }
     if (m_state == State::Dead)
     {
         Deliver();
@@ -769,7 +967,7 @@ int Connection::ReadAvailable()
 {
     int handled = 0;
     size_t budget = MaxReadPerDispatch;
-    while (m_state != State::Dead && budget > 0)
+    while (m_state != State::Dead && m_state != State::Lost && budget > 0)
     {
         uint8_t bytes[ReadChunk];
         size_t count = 0;
@@ -791,12 +989,12 @@ int Connection::ReadAvailable()
         }
         budget -= std::min(budget, count);
         size_t offset = 0;
-        while (m_state != State::Dead && offset < count)
+        while (m_state != State::Dead && m_state != State::Lost && offset < count)
         {
             const size_t taken = m_decoder.Feed(bytes + offset, count - offset);
             offset += taken;
             bool progressed = taken > 0;
-            while (m_state != State::Dead)
+            while (m_state != State::Dead && m_state != State::Lost)
             {
                 Wire::Message message;
                 const Wire::DecodeStatus status = m_decoder.Next(&message);
@@ -816,7 +1014,7 @@ int Connection::ReadAvailable()
                     Fail(DisconnectReason::BadMessage, 0, "");
                 }
             }
-            if (!progressed)
+            if (!progressed && m_state != State::Lost)
             {
                 Fail(DisconnectReason::BadMessage, 0, "");
             }
@@ -1151,12 +1349,14 @@ bool Connection::HandleWindowEvent(const Wire::Message& message)
         }
         return true;
     case Opcode::PointerEnter:
+        m_pointer_surface = window->Number();
         if (listener != nullptr)
         {
             listener->OnPointerEnter(window, body.pointer_enter.x, body.pointer_enter.y);
         }
         return true;
     case Opcode::PointerLeave:
+        m_pointer_surface = 0;
         if (listener != nullptr)
         {
             listener->OnPointerLeave(window);
@@ -1189,12 +1389,14 @@ bool Connection::HandleWindowEvent(const Wire::Message& message)
         }
         return true;
     case Opcode::KeyEnter:
+        m_key_surface = window->Number();
         if (listener != nullptr)
         {
             listener->OnKeyEnter(window, body.key_enter.modifiers);
         }
         return true;
     case Opcode::KeyLeave:
+        m_key_surface = 0;
         if (listener != nullptr)
         {
             listener->OnKeyLeave(window);
