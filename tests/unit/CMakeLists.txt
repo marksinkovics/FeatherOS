@@ -199,6 +199,7 @@ add_executable(featheros_unit_tests
     user/apps/files_operations_tests.cpp
     user/apps/files_open_tests.cpp
     user/apps/files_real_tests.cpp
+    user/apps/files_transfer_ui_tests.cpp
     user/apps/files_view_tests.cpp
     user/apps/calc_view_tests.cpp
     user/apps/keypad_tests.cpp
@@ -537,6 +538,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/apps/files/open_with.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/operations.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/places.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/files/transfer_ui.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/calc/app.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/calc/keypad.cpp"
@@ -1101,6 +1103,7 @@ add_executable(guirender
     "${FEATHEROS_ROOT}/src/user/ui/art.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/card.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/clipboard.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/file_list.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/button.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/icon_grid.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/label.cpp"

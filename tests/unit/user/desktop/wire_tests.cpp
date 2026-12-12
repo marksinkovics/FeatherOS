@@ -303,7 +303,7 @@ TEST_CASE("wire.buffer size: the limits of 1.5 in 64 bits", "[wire]")
     CHECK_FALSE(ValidRole(5));
     CHECK_FALSE(ValidRole(16));
     CHECK_FALSE(ValidRole(0xFFFFFFFF));
-    CHECK(Version == 10);
+    CHECK(Version == 11);
     CHECK(static_cast<uint32_t>(ErrorCode::NotPermitted) == 8);
     CHECK(static_cast<uint32_t>(ErrorCode::TooManyClients) == 7);
     for (uint32_t side = SideBelow; side <= SideLeft; ++side)

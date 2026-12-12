@@ -505,6 +505,10 @@ CASES = [
     # from Files by a double click that uitest makes; the window's title and
     # its screenshot's pixels are checked, the screenshot read by debugfs.
     *Both(256, "apps_viewer", APPS_TEST=ON, APPS_PART="viewer"),
+    # Eject in Files under desktop (APPS_PART=files-usb, U2b): uitest
+    # right-clicks the stick's row and takes Eject; the kernel's line, the
+    # places line and the mounts line of Files' --log show the stick gone.
+    *Both(258, "apps_files_usb", APPS_TEST=ON, APPS_PART="files-usb"),
     # Settings under desktop (APPS_PART=settings, M44 C2, C4): the mode is set
     # to Light by keys (the window turns light and desktop.conf holds it, read
     # by debugfs), Super+W closes the window and Super+, opens it again.

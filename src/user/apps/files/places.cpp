@@ -23,6 +23,11 @@ bool Fixed(std::string_view path)
     return path == "/system" || path == "/bin" || path == "/tmp";
 }
 
+bool IsBus(std::string_view word)
+{
+    return word == "virtio" || word == "usb" || word == "nvme" || word == "ahci";
+}
+
 } // namespace
 
 std::string TrashFolder(std::string_view home)
@@ -77,7 +82,7 @@ std::vector<Volume> Volumes(std::string_view mounts)
         {
             volumes.push_back({std::string(point),
                                count > 2 ? std::string(words[2]) : std::string(),
-                               count > 3 && words[3].substr(0, 2) == "ro"});
+                               count > 3 && words[3].substr(0, 2) == "ro", std::string(words[0])});
         }
     }
     return volumes;
@@ -93,15 +98,63 @@ std::vector<std::string> VolumePoints(std::string_view mounts)
     return points;
 }
 
-std::vector<Place> BuildPlaces(std::string_view home, std::string_view mounts)
+std::string RemovableDiskOf(std::string_view partitions, std::string_view source)
+{
+    std::string disk;
+    size_t start = 0;
+    while (start < partitions.size())
+    {
+        size_t end = partitions.find('\n', start);
+        if (end == std::string_view::npos)
+        {
+            end = partitions.size();
+        }
+        const std::string_view line = partitions.substr(start, end - start);
+        start = end + 1;
+        std::string_view words[7];
+        size_t count = 0;
+        size_t at = 0;
+        while (count < 7 && at < line.size())
+        {
+            size_t stop = line.find(' ', at);
+            if (stop == std::string_view::npos)
+            {
+                stop = line.size();
+            }
+            if (stop > at)
+            {
+                words[count++] = line.substr(at, stop - at);
+            }
+            at = stop + 1;
+        }
+        if (count < 4)
+        {
+            continue;
+        }
+        if (IsBus(words[3]))
+        {
+            const bool ejected = count > 6 && words[6] == "ejected";
+            disk = count > 4 && words[4] == "removable" && !ejected ? std::string(words[0])
+                                                                    : std::string();
+        }
+        else if (words[0] == source)
+        {
+            return disk;
+        }
+    }
+    return {};
+}
+
+std::vector<Place> BuildPlaces(std::string_view home, std::string_view mounts,
+                               std::string_view partitions)
 {
     std::vector<Place> places;
-    places.push_back({"Home", std::string(home), PlaceKind::Home, {}, false});
-    places.push_back({"Root", "/", PlaceKind::Root, {}, false});
-    places.push_back({"System", "/system", PlaceKind::System, {}, false});
-    places.push_back({"Programs", "/bin", PlaceKind::Programs, {}, false});
-    places.push_back({"Temporary", "/tmp", PlaceKind::Temporary, {}, false});
-    places.push_back({"Trash", TrashFolder(home), PlaceKind::Trash, {}, false});
+    places.push_back({"Home", std::string(home), PlaceKind::Home, {}, false, {}, {}});
+    places.push_back({"Root", "/", PlaceKind::Root, {}, false, {}, {}});
+    places.push_back({"System", "/system", PlaceKind::System, {}, false, {}, {}});
+    places.push_back({"Programs", "/bin", PlaceKind::Programs, {}, false, {}, {}});
+    places.push_back({"Temporary", "/tmp", PlaceKind::Temporary, {}, false, {}, {}});
+    places.push_back({"Trash", TrashFolder(home), PlaceKind::Trash, {}, false, {}, {}});
     for (const Volume& volume : Volumes(mounts))
     {
         if (places.size() >= MaxPlaces)
@@ -109,7 +162,8 @@ std::vector<Place> BuildPlaces(std::string_view home, std::string_view mounts)
             break;
         }
         places.push_back({volume.point.substr(volume.point.rfind('/') + 1), volume.point,
-                          PlaceKind::Volume, volume.type, volume.read_only});
+                          PlaceKind::Volume, volume.type, volume.read_only, volume.source,
+                          RemovableDiskOf(partitions, volume.source)});
     }
     return places;
 }

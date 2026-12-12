@@ -3327,7 +3327,9 @@ bool Server::PumpClipboard(Client* client)
         send.generation = m_clipboard.Generation();
         send.offset = 0;
     }
-    const std::string& text = m_clipboard.Text();
+    const std::string& text = m_clipboard.Bytes();
+    const uint32_t kind_bits = static_cast<uint32_t>(m_clipboard.Kind())
+                               << Wire::ClipboardKindShift;
     bool queued = false;
     while (client->out.size() + Wire::MaxMessageSize <= Wire::MaxQueuedOutput / 2)
     {
@@ -3337,8 +3339,8 @@ bool Server::PumpClipboard(Client* client)
         body.length = static_cast<uint32_t>(take);
         memcpy(body.text, text.data() + send.offset, take);
         const bool last = send.offset + take == text.size();
-        body.flags =
-            (send.offset == 0 ? Wire::ClipboardFirst : 0U) | (last ? Wire::ClipboardLast : 0U);
+        body.flags = (send.offset == 0 ? Wire::ClipboardFirst : 0U) |
+                     (last ? Wire::ClipboardLast : 0U) | kind_bits;
         uint8_t message[Wire::MaxMessageSize];
         const size_t size = Wire::EncodeRelayed(0, body, message, sizeof(message));
         if (size == 0 || !Append(client, Opcode::ClipboardData, 0, message, size))

@@ -8,9 +8,12 @@
 #include "user/desktop/client/socket_peer.h"
 #include "user/desktop/session/gate.h"
 #include "user/desktop/session/session_client.h"
+#include "user/syscall_abi.h"
 #include "user/ui/application.h"
 
 #include <errno.h>
+#include <featheros/disk.h>
+#include <featheros/security.h>
 #include <fcntl.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -42,7 +45,8 @@ constexpr char Help[] =
     "Put Back returns an item and Empty Trash runs `trash empty`. Files never deletes: only\n"
     "`trash empty` does. FOLDER, or the note of the launch, is the folder to start in. One\n"
     "process is one window. --log FILE appends 'listed FOLDER COUNT' and one 'name' line for\n"
-    "each item to FILE whenever a listing ends.\n";
+    "each item to FILE whenever a listing ends, and 'mounts TEXT' (the lines of /proc/mounts\n"
+    "joined by ';') after each eject.\n";
 
 constexpr int ConnectTimeoutMs = 2000;
 constexpr size_t MountsLimit = 16384;
@@ -61,24 +65,32 @@ public:
 
     std::string Mounts() override
     {
-        const int descriptor = open("/proc/mounts", O_RDONLY);
-        if (descriptor < 0)
-        {
-            return {};
-        }
-        std::string text;
-        char buffer[512];
-        while (text.size() < MountsLimit)
-        {
-            const ssize_t count = read(descriptor, buffer, sizeof(buffer));
-            if (count <= 0)
-            {
-                break;
-            }
-            text.append(buffer, static_cast<size_t>(count));
-        }
-        close(descriptor);
-        return text;
+        return ReadProc("/proc/mounts");
+    }
+
+    std::string Partitions() override
+    {
+        return ReadProc("/proc/partitions");
+    }
+
+    bool MayEject() override
+    {
+        struct feather_credentials credentials;
+        return feather_credentials(&credentials) == 0 &&
+               (credentials.rights & FeatherOS::User::RightMount) != 0;
+    }
+
+    int Eject(const std::string& disk) override
+    {
+        return eject(disk.c_str()) == 0 ? 0 : errno;
+    }
+
+    uint64_t NowMs() override
+    {
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        return static_cast<uint64_t>(now.tv_sec) * 1000 +
+               static_cast<uint64_t>(now.tv_nsec) / 1000000;
     }
 
     bool FreeSpace(const std::string& path, uint64_t* free_bytes) override
@@ -199,6 +211,28 @@ public:
     }
 
 private:
+    static std::string ReadProc(const char* path)
+    {
+        const int descriptor = open(path, O_RDONLY);
+        if (descriptor < 0)
+        {
+            return {};
+        }
+        std::string text;
+        char buffer[512];
+        while (text.size() < MountsLimit)
+        {
+            const ssize_t count = read(descriptor, buffer, sizeof(buffer));
+            if (count <= 0)
+            {
+                break;
+            }
+            text.append(buffer, static_cast<size_t>(count));
+        }
+        close(descriptor);
+        return text;
+    }
+
     pid_t m_child = 0;
 };
 
@@ -256,7 +290,7 @@ int main(int argc, char** argv)
     Files::Model model(host, home);
     Files::Operations operations(host, home);
     SystemServices services;
-    Files::View view(*window, model, operations, services, home,
+    Files::View view(*window, model, operations, host, services, home,
                      [&application, window] { application.Close(window); });
     FILE* log = log_path != nullptr ? fopen(log_path, "a") : nullptr;
     if (log != nullptr)
@@ -296,6 +330,20 @@ int main(int argc, char** argv)
             application.SetMenus(view.Menus());
             log_places();
         });
+    if (log != nullptr)
+    {
+        view.SetOnEjected(
+            [&services, log]
+            {
+                std::string mounts = services.Mounts();
+                for (char& letter : mounts)
+                {
+                    letter = letter == '\n' ? ';' : letter;
+                }
+                fprintf(log, "mounts %s\n", mounts.c_str());
+                fflush(log);
+            });
+    }
     log_places();
     application.SetMenus(view.Menus());
     const std::string& note = Session::LaunchedWith().note;

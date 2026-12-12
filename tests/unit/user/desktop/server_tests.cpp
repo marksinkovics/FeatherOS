@@ -13,6 +13,7 @@
 #include "user/desktop/wire/messages.h"
 #include "user/desktop/wm/shortcuts.h"
 #include "user/graphics/surface.h"
+#include "user/ui/file_list.h"
 #include "user/ui/semantic.h"
 
 #include <algorithm>
@@ -13145,8 +13146,13 @@ struct ClipboardRig
         return chunk;
     }
 
+    static constexpr uint32_t FilesBits = static_cast<uint32_t>(W::ClipboardKind::Files)
+                                          << W::ClipboardKindShift;
+    W::ClipboardKind answered_kind = W::ClipboardKind::Text;
+
     // Sends `text` as chunks of `size` bytes, with serial `serial` unless 0.
-    void Set(ClientId client, std::string_view text, size_t size = W::ClipboardChunkLength)
+    void Set(ClientId client, std::string_view text, size_t size = W::ClipboardChunkLength,
+             uint32_t kind_bits = 0)
     {
         ++serial;
         size_t offset = 0;
@@ -13155,7 +13161,9 @@ struct ClipboardRig
             const size_t take = std::min(size, text.size() - offset);
             const bool last = offset + take == text.size();
             rig.Req(client, 0,
-                    Chunk(serial, (offset == 0 ? W::ClipboardFirst : 0U) | (last ? W::ClipboardLast : 0U),
+                    Chunk(serial,
+                          (offset == 0 ? W::ClipboardFirst : 0U) | (last ? W::ClipboardLast : 0U) |
+                              kind_bits,
                           text.substr(offset, take)));
             offset += take;
         } while (offset < text.size());
@@ -13191,7 +13199,9 @@ struct ClipboardRig
             {
                 text.clear();
                 first = true;
+                answered_kind = W::KindOf(chunk);
             }
+            CHECK(W::KindOf(chunk) == answered_kind);
             text.append(chunk.text, chunk.length);
             last = (chunk.flags & W::ClipboardLast) != 0;
         }
@@ -13413,6 +13423,22 @@ TEST_CASE("server T2: a chunk with a bad field ends the connection", "[server][c
     {
         chunk.flags |= 4;
     }
+    SECTION("a drag bit")
+    {
+        chunk.flags |= 0x10;
+    }
+    SECTION("an unknown kind")
+    {
+        for (const uint32_t kind : {1U, 3U, 255U})
+        {
+            ClipboardRig again;
+            W::ClipboardSet bad = chunk;
+            bad.flags |= kind << W::ClipboardKindShift;
+            again.rig.Req(A, 0, bad);
+            CHECK(!again.rig.server.HasClient(A));
+        }
+        chunk.flags |= 1U << 16;
+    }
     SECTION("a length past the chunk")
     {
         chunk.length = W::ClipboardChunkLength + 1;
@@ -13478,23 +13504,126 @@ TEST_CASE("server T2: random requests keep the clipboard a bounded valid text",
             {
                 text += Pieces[random() % 8];
             }
-            f.Set(from, text, 1 + random() % 480);
+            if (random() % 3 == 0)
+            {
+                text.clear();
+                const size_t lines = random() % 4;
+                for (size_t line = 0; line < lines; ++line)
+                {
+                    text += random() % 5 == 0 ? "1:2 bad\n" : "1:2 /x\n";
+                }
+            }
+            f.Set(from, text, 1 + random() % 480, random() % 3 == 0 ? ClipboardRig::FilesBits : 0U);
             break;
         }
         case 1:
             f.rig.Req(from, 0,
-                      ClipboardRig::Chunk(random() % 4, random() % 4, std::string(random() % 40, 'q')));
+                      ClipboardRig::Chunk(random() % 4,
+                                          random() % 4 | (random() % 2 != 0 ? ClipboardRig::FilesBits : 0U),
+                                          std::string(random() % 40, 'q')));
             break;
         default:
             if (const std::optional<std::string> text = f.Get(from, 100 + round))
             {
                 CHECK(text->size() <= W::MaxClipboardBytes);
-                CHECK(W::ValidUtf8(text->data(), text->size()));
                 CHECK(text->find('\0') == std::string::npos);
+                if (f.answered_kind == W::ClipboardKind::Files)
+                {
+                    std::vector<UI::FileListEntry> entries;
+                    CHECK(UI::DecodeFileList(*text, &entries));
+                }
+                else
+                {
+                    CHECK(W::ValidUtf8(text->data(), text->size()));
+                }
             }
             break;
         }
     }
+}
+
+TEST_CASE("server T5: a Files set is kept whole with its kind in every chunk of the answer",
+          "[server][clipboard]")
+{
+    ClipboardRig f;
+    std::string list;
+    for (int line = 0; line < 40; ++line)
+    {
+        list += "3:" + std::to_string(line + 1) + " /media/disk/folder/name" + std::to_string(line) + "\n";
+    }
+    REQUIRE(list.size() > 2 * W::ClipboardChunkLength);
+    REQUIRE(list.size() <= 3 * W::ClipboardChunkLength);
+    f.Set(A, "kept text");
+    f.Set(A, list, W::ClipboardChunkLength, ClipboardRig::FilesBits);
+    CHECK(f.Get(A) == list);
+    CHECK(f.answered_kind == W::ClipboardKind::Files);
+
+    SECTION("a text set after it brings the kind back")
+    {
+        f.Set(A, "text");
+        CHECK(f.Get(A) == "text");
+        CHECK(f.answered_kind == W::ClipboardKind::Text);
+    }
+    SECTION("a list that does not decode leaves the old list")
+    {
+        for (const std::string_view bad : {std::string_view("not a list\n"), std::string_view(""),
+                                           std::string_view("1:2 /x"),
+                                           std::string_view("1:2 /x\0y\n", 10),
+                                           std::string_view("1:2 /a/../b\n")})
+        {
+            f.Set(A, bad, W::ClipboardChunkLength, ClipboardRig::FilesBits);
+            CHECK(f.rig.server.HasClient(A));
+            CHECK(f.Get(A) == list);
+            CHECK(f.answered_kind == W::ClipboardKind::Files);
+        }
+    }
+    SECTION("a list past 16 KiB leaves the old list")
+    {
+        f.Set(A, std::string(UI::MaxFileListBytes, 'x') + "\n", W::ClipboardChunkLength,
+              ClipboardRig::FilesBits);
+        CHECK(f.Get(A) == list);
+    }
+    SECTION("a kind that changes in the middle of a set drops it")
+    {
+        f.rig.Req(A, 0, ClipboardRig::Chunk(90, W::ClipboardFirst | ClipboardRig::FilesBits, "1:2 /x"));
+        f.rig.Req(A, 0, ClipboardRig::Chunk(90, W::ClipboardLast, "\n"));
+        CHECK(f.Get(A) == list);
+        CHECK(f.rig.server.HasClient(A));
+    }
+}
+
+TEST_CASE("server T5: set and get of a file list need the keyboard and an open screen",
+          "[server][clipboard]")
+{
+    ClipboardRig f;
+    const std::string list = "1:2 /x\n";
+    f.Set(A, list, W::ClipboardChunkLength, ClipboardRig::FilesBits);
+    f.Focus(B);
+    f.Set(A, "3:4 /y\n", W::ClipboardChunkLength, ClipboardRig::FilesBits);
+    CHECK(f.Get(A) == std::nullopt);
+    CHECK(f.Get(B) == list);
+
+    REQUIRE(f.rig.server.SetSession(PhaseOf(S::SessionPhase::Locked, 0)));
+    f.Focus(B);
+    f.rig.New(B);
+    f.Set(B, "5:6 /z\n", W::ClipboardChunkLength, ClipboardRig::FilesBits);
+    CHECK(f.Get(B) == std::nullopt);
+    REQUIRE(f.rig.server.SetSession(PhaseOf(S::SessionPhase::Active, 0)));
+    f.Focus(B);
+    f.rig.New(B);
+    CHECK(f.Get(B) == list);
+}
+
+TEST_CASE("server T7: a file list copied with the keyboard reaches the one that has it",
+          "[server][clipboard]")
+{
+    ClipboardRig f;
+    const std::string list = "1:2 /media/usb/a\n9:9 /home/b\n";
+    f.Set(A, list, W::ClipboardChunkLength, ClipboardRig::FilesBits);
+    f.Focus(B);
+    CHECK(f.Get(B) == list);
+    CHECK(f.answered_kind == W::ClipboardKind::Files);
+    CHECK(f.Get(A) == std::nullopt);
 }
 
 TEST_CASE("server: the clipboard is shut while the screen is closed and does not outlive its session",

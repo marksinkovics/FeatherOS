@@ -2213,6 +2213,7 @@ public:
         }
         if (assembly.Add(chunk, NowMilliseconds()) == Wire::ClipboardAssembly::Result::Complete)
         {
+            kind = assembly.Kind();
             text = assembly.Take();
             complete = true;
         }
@@ -2227,6 +2228,7 @@ public:
     bool complete = false;
     uint32_t asked = 0;
     Wire::ClipboardAssembly assembly;
+    Wire::ClipboardKind kind = Wire::ClipboardKind::Text;
     std::string text;
 };
 
@@ -2265,7 +2267,7 @@ struct ClipboardClient
         return window.Configured() && listener.focused;
     }
 
-    bool Set(std::string_view text, uint32_t serial_override = 0)
+    bool Set(std::string_view text, uint32_t serial_override = 0, uint32_t kind_bits = 0)
     {
         ++serial;
         const uint32_t use = serial_override != 0 ? serial_override : serial;
@@ -2276,7 +2278,7 @@ struct ClipboardClient
             const size_t take = std::min<size_t>(Wire::ClipboardChunkLength, text.size() - offset);
             chunk.serial = use;
             chunk.flags = (offset == 0 ? Wire::ClipboardFirst : 0U) |
-                          (offset + take == text.size() ? Wire::ClipboardLast : 0U);
+                          (offset + take == text.size() ? Wire::ClipboardLast : 0U) | kind_bits;
             chunk.length = static_cast<uint32_t>(take);
             memcpy(chunk.text, text.data() + offset, take);
             if (!connection.ClipboardSet(chunk) || !connection.Flush(ReplyMs))
@@ -2288,8 +2290,18 @@ struct ClipboardClient
         return true;
     }
 
+    bool SendChunk(uint32_t flags, std::string_view text)
+    {
+        Wire::ClipboardSet chunk = {};
+        chunk.serial = serial;
+        chunk.flags = flags;
+        chunk.length = static_cast<uint32_t>(text.size());
+        memcpy(chunk.text, text.data(), text.size());
+        return connection.ClipboardSet(chunk) && connection.Flush(ReplyMs);
+    }
+
     // The text the compositor holds, or nothing when no answer came in a second.
-    bool Get(std::string* text)
+    bool Get(std::string* text, Wire::ClipboardKind* kind = nullptr)
     {
         ++serial;
         listener.asked = serial;
@@ -2308,6 +2320,10 @@ struct ClipboardClient
             }
         }
         *text = listener.text;
+        if (kind != nullptr)
+        {
+            *kind = listener.kind;
+        }
         return listener.complete;
     }
 };
@@ -2322,11 +2338,13 @@ int RunClipboard()
     }
     Say("window up with the keyboard");
     int bad = 0;
-    const auto expect = [&](const char* what, const std::string& wanted)
+    const auto expect = [&](const char* what, const std::string& wanted,
+                            Wire::ClipboardKind wanted_kind = Wire::ClipboardKind::Text)
     {
         std::string got;
-        const bool answered = client.Get(&got);
-        const bool same = answered && got == wanted;
+        Wire::ClipboardKind kind = Wire::ClipboardKind::Text;
+        const bool answered = client.Get(&got, &kind);
+        const bool same = answered && got == wanted && kind == wanted_kind;
         Say("%s: %s (%zu bytes)", what, same ? "ok" : "BAD", answered ? got.size() : 0);
         bad += same ? 0 : 1;
     };
@@ -2345,8 +2363,31 @@ int RunClipboard()
     client.Set(small, 7);
     client.Set("late");
     expect("wrong serial ignored", "late");
-    Say("%s", bad == 0 && !client.listener.disconnected ? "done" : "FAILED");
-    return bad == 0 && !client.listener.disconnected ? 0 : 1;
+    constexpr uint32_t FilesBits = static_cast<uint32_t>(Wire::ClipboardKind::Files)
+                                   << Wire::ClipboardKindShift;
+    const std::string list = "7:8 /tmp/a\n";
+    client.Set(list, 0, FilesBits);
+    expect("a file list roundtrip", list, Wire::ClipboardKind::Files);
+    client.Set("not a list\n", 0, FilesBits);
+    expect("a bad file list ignored", list, Wire::ClipboardKind::Files);
+    client.Set(std::string_view("7:8 /tmp/b\0\n", 12), 0, FilesBits);
+    expect("a file list with a NUL ignored", list, Wire::ClipboardKind::Files);
+    ++client.serial;
+    client.SendChunk(Wire::ClipboardFirst | FilesBits, "7:8 /tmp/");
+    client.SendChunk(Wire::ClipboardLast, "c\n");
+    expect("a kind change in a set ignored", list, Wire::ClipboardKind::Files);
+    client.Set("plain");
+    expect("text replaces a file list", "plain");
+    client.Set(small, 0, 1U << Wire::ClipboardKindShift);
+    const int64_t until = NowMilliseconds() + ReplyMs;
+    while (!client.listener.disconnected && NowMilliseconds() < until)
+    {
+        client.connection.Dispatch(100);
+    }
+    Say("kind 1 ends the connection: %s", client.listener.disconnected ? "ok" : "BAD");
+    bad += client.listener.disconnected ? 0 : 1;
+    Say("%s", bad == 0 ? "done" : "FAILED");
+    return bad == 0 ? 0 : 1;
 }
 
 } // namespace

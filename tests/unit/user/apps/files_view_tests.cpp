@@ -1,9 +1,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "files_fake.h"
+#include "user/apps/files/format.h"
 #include "user/apps/files/model.h"
 #include "user/apps/files/operations.h"
 #include "user/apps/files/view.h"
+#include "user/ui/clipboard.h"
+#include "user/ui/file_list.h"
 #include "user/ui/art.h"
 #include "user/ui/controls/icon_grid.h"
 #include "user/ui/keymap.h"
@@ -11,10 +14,14 @@
 #include "user/ui/render_support.h"
 #include "user/ui/tokens.h"
 
+#include <cerrno>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <map>
+#include <algorithm>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -28,6 +35,7 @@ namespace
 {
 
 constexpr uint16_t KeyEnter = 28;
+constexpr uint16_t KeyDown = 108;
 
 void Dump(Driver& driver, UI::OffscreenHost& host, const char* name)
 {
@@ -45,6 +53,31 @@ public:
     std::string Mounts() override
     {
         return mounts;
+    }
+
+    std::string Partitions() override
+    {
+        return partitions;
+    }
+
+    bool MayEject() override
+    {
+        return may_eject;
+    }
+
+    int Eject(const std::string& disk) override
+    {
+        ejected.push_back(disk);
+        if (on_eject)
+        {
+            on_eject();
+        }
+        return eject_result;
+    }
+
+    uint64_t NowMs() override
+    {
+        return now_ms;
     }
 
     bool FreeSpace(const std::string&, uint64_t* free_bytes) override
@@ -95,6 +128,12 @@ public:
     }
 
     std::string mounts;
+    std::string partitions;
+    bool may_eject = false;
+    int eject_result = 0;
+    std::function<void()> on_eject;
+    uint64_t now_ms = 0;
+    std::vector<std::string> ejected;
     uint64_t free = 0;
     bool free_known = false;
     std::map<std::string, std::string> heads;
@@ -126,7 +165,7 @@ public:
         }
         model = std::make_unique<Model>(files, "/home");
         operations = std::make_unique<Operations>(files, "/home");
-        view = std::make_unique<View>(window, *model, *operations, services, "/home",
+        view = std::make_unique<View>(window, *model, *operations, files, services, "/home",
                                       [this] { ++finished; });
         view->SetOnListed([this](const Model&) { ++listings; });
     }
@@ -204,7 +243,7 @@ TEST_CASE("files U1: a plugged volume gets a row and a detail, an unplugged one 
     CHECK(rig.view->PlaceList().ItemCount() == 6);
     CHECK(rig.view->VolumeText().empty());
     Dump(rig.driver, rig.host, "files-usb-before.png");
-    const size_t go_items = rig.view->Menus().MenuAt(2).Count();
+    const size_t go_items = rig.view->Menus().MenuAt(3).Count();
 
     rig.services.mounts = "stick /media/stick fat16 ro 0 0\n";
     rig.services.free = 5 * 1024 * 1024;
@@ -214,7 +253,7 @@ TEST_CASE("files U1: a plugged volume gets a row and a detail, an unplugged one 
     REQUIRE(rig.view->Places().size() == 7);
     REQUIRE(rig.view->PlaceList().ItemCount() == 7);
     CHECK(rig.view->PlaceList().ItemText(6) == "stick (ro)");
-    CHECK(rig.view->Menus().MenuAt(2).Count() == go_items + 1);
+    CHECK(rig.view->Menus().MenuAt(3).Count() == go_items + 1);
 
     rig.view->GoTo("/media/stick");
     rig.driver.Settle();
@@ -557,4 +596,863 @@ TEST_CASE("files V2: Open With on a folder starts nothing; a refusal is named", 
     REQUIRE(Choose(rig, "Open With Notes"));
     CHECK(rig.services.opened.size() == 1);
     CHECK(rig.window.DialogOpen());
+}
+
+namespace
+{
+
+constexpr char StickMounts[] = "sda1 /tmp/usb vfat rw 0 0\n";
+constexpr char StickDisks[] = "sda 4096 512 usb removable rw\nsda1 4096 512 vfat\n";
+
+void PlugStick(Rig& rig, bool may_eject)
+{
+    rig.services.mounts = StickMounts;
+    rig.services.partitions = StickDisks;
+    rig.services.may_eject = may_eject;
+}
+
+void FillStick(FakeFiles& files)
+{
+    files.AddDir("/tmp/usb/x");
+}
+
+void FillBigStick(FakeFiles& files)
+{
+    for (int index = 0; index < 2000; ++index)
+    {
+        files.AddFile("/tmp/usb/f" + std::to_string(10000 + index), "");
+    }
+}
+
+UI::Point InWindow(const UI::Widget& widget, UI::Point at)
+{
+    for (const UI::Widget* up = &widget; up != nullptr; up = up->Parent())
+    {
+        at.x += up->Bounds().x;
+        at.y += up->Bounds().y;
+    }
+    return at;
+}
+
+void RightClickRow(Rig& rig, size_t row)
+{
+    const UI::Rectangle rectangle = rig.view->PlaceList().RowRectangle(row);
+    const UI::Point at = InWindow(rig.view->PlaceList(),
+                                  {rectangle.x + rectangle.width / 2, rectangle.y + rectangle.height / 2});
+    for (const bool pressed : {true, false})
+    {
+        UI::HostEvent event = Driver::Pointer(UI::HostEventKind::PointerButton, at.x, at.y);
+        event.button = UI::Button::Right;
+        event.pressed = pressed;
+        rig.driver.Send(event);
+    }
+    rig.driver.Settle();
+}
+
+std::vector<std::string> OpenMenuTexts(Rig& rig)
+{
+    std::vector<std::string> texts;
+    const UI::Menu* menu = rig.window.OpenedMenu();
+    if (menu != nullptr)
+    {
+        for (size_t index = 0; index < menu->Model().Count(); ++index)
+        {
+            texts.push_back(menu->Model().At(index).text);
+        }
+    }
+    return texts;
+}
+
+} // namespace
+
+TEST_CASE("files E3: without the right nothing is ejected and the alert names the disk",
+          "[files][eject][ui]")
+{
+    Rig rig(FillStick);
+    PlugStick(rig, false);
+    rig.Start("/tmp/usb/x");
+    REQUIRE(rig.view->Places().size() == 7);
+    rig.view->EjectCurrent();
+    rig.driver.Run(40, 4);
+    CHECK(rig.services.ejected.empty());
+    CHECK(rig.window.DialogOpen());
+    CHECK(rig.view->AlertTitle() == "Ejecting needs the administrator");
+    CHECK(rig.view->AlertBody() == "In Terminal: sudo eject sda");
+    CHECK(rig.model->Path() == "/tmp/usb/x");
+}
+
+TEST_CASE("files E5: a listing on the disk is closed before the call; success ends at Home",
+          "[files][eject][ui]")
+{
+    Rig rig(FillBigStick);
+    PlugStick(rig, true);
+    rig.view->Start("/tmp/usb");
+    rig.driver.Settle();
+    REQUIRE(rig.view->Reading());
+    std::vector<Listing> states;
+    rig.services.on_eject = [&]
+    {
+        states.push_back(rig.model->State());
+        rig.services.mounts.clear();
+        rig.services.partitions.clear();
+    };
+    rig.view->EjectCurrent();
+    CHECK(rig.view->Message() == "Ejecting...");
+    CHECK(rig.services.ejected.empty());
+    rig.driver.Run(400, 4);
+    REQUIRE(rig.services.ejected.size() == 1);
+    CHECK(rig.services.ejected[0] == "sda");
+    REQUIRE(states.size() == 1);
+    CHECK(states[0] != Listing::Reading);
+    CHECK(rig.model->Path() == "/home");
+    CHECK(rig.view->Message() == "usb can be unplugged");
+    CHECK_FALSE(rig.window.DialogOpen());
+    CHECK(rig.view->Places().size() == 6);
+}
+
+TEST_CASE("files E6: each errno has its own result and the folder stays", "[files][eject][ui]")
+{
+    struct Case
+    {
+        int error;
+        const char* body;
+    };
+    const Case cases[] = {
+        {EBUSY, "It is in use by another program"},
+        {EINVAL, "The disk did not answer"},
+        {EPERM, "In Terminal: sudo eject sda"},
+    };
+    for (const Case& entry : cases)
+    {
+        Rig rig(FillStick);
+        PlugStick(rig, true);
+        rig.services.eject_result = entry.error;
+        rig.Start("/tmp/usb/x");
+        rig.view->EjectCurrent();
+        rig.driver.Run(40, 4);
+        REQUIRE(rig.services.ejected.size() == 1);
+        CHECK(rig.window.DialogOpen());
+        CHECK(rig.view->AlertBody() == entry.body);
+        CHECK(rig.view->AlertTitle() == (entry.error == EPERM ? "Ejecting needs the administrator"
+                                                              : "The disk was not ejected"));
+        CHECK(rig.model->Path() == "/tmp/usb/x");
+        CHECK(rig.view->Message() == "This folder is empty");
+    }
+
+    Rig busy(FillBigStick);
+    PlugStick(busy, true);
+    busy.services.eject_result = EBUSY;
+    busy.view->Start("/tmp/usb");
+    busy.driver.Settle();
+    busy.view->EjectCurrent();
+    busy.driver.Run(400, 4);
+    CHECK(busy.model->Path() == "/tmp/usb");
+    CHECK_FALSE(busy.view->Reading());
+    CHECK(busy.view->Grid().ItemCount() == 2000);
+
+    Rig gone(FillStick);
+    PlugStick(gone, true);
+    gone.services.eject_result = ENOENT;
+    gone.Start("/home");
+    gone.view->EjectVolume("/tmp/usb");
+    gone.driver.Run(40, 4);
+    CHECK_FALSE(gone.window.DialogOpen());
+    CHECK(gone.model->Path() == "/home");
+
+    Rig flush(FillStick);
+    PlugStick(flush, true);
+    flush.services.eject_result = EIO;
+    flush.services.on_eject = [&] { flush.services.mounts.clear(); };
+    flush.Start("/tmp/usb/x");
+    flush.view->EjectCurrent();
+    flush.driver.Run(40, 4);
+    CHECK(flush.window.DialogOpen());
+    CHECK(flush.view->AlertBody() ==
+          "Its last changes could not be written. Do not unplug it yet.");
+    CHECK(flush.model->Path() == "/home");
+}
+
+TEST_CASE("files E7: a volume that vanishes under the folder sends the window Home",
+          "[files][eject][ui]")
+{
+    Rig rig(FillStick);
+    PlugStick(rig, true);
+    rig.Start("/tmp/usb/x");
+    rig.driver.Advance(PlacesPollMs);
+    CHECK(rig.model->Path() == "/tmp/usb/x");
+    rig.services.mounts.clear();
+    rig.driver.Advance(PlacesPollMs);
+    rig.driver.Run(40, 4);
+    CHECK(rig.model->Path() == "/home");
+    CHECK(rig.view->Message() == "The disk was removed");
+    CHECK(rig.services.ejected.empty());
+}
+
+TEST_CASE("files E2: the volume row's menu offers Eject for a removable disk and selects nothing",
+          "[files][eject][ui]")
+{
+    Rig rig(FillStick);
+    PlugStick(rig, true);
+    rig.Start("/home");
+    const size_t before = rig.view->PlaceList().Selected();
+    RightClickRow(rig, 6);
+    REQUIRE(rig.window.MenuOpen());
+    CHECK(OpenMenuTexts(rig) == std::vector<std::string>{"Open", "Eject"});
+    CHECK(rig.view->PlaceList().Selected() == before);
+    CHECK(rig.model->Path() == "/home");
+    rig.driver.Tap(KeyDown);
+    rig.driver.Tap(KeyDown);
+    rig.driver.Tap(KeyEnter);
+    rig.driver.Run(40, 4);
+    CHECK(rig.services.ejected.size() == 1);
+
+    Rig fixed(FillStick);
+    fixed.services.mounts = StickMounts;
+    fixed.services.partitions = "vda 4096 512 virtio\nvda1 4096 512 vfat\n";
+    fixed.Start("/home");
+    RightClickRow(fixed, 6);
+    REQUIRE(fixed.window.MenuOpen());
+    CHECK(OpenMenuTexts(fixed) == std::vector<std::string>{"Open"});
+}
+
+TEST_CASE("files E2: File > Eject and Super+E follow the volume of the folder", "[files][eject][ui]")
+{
+    constexpr uint16_t KeyE = 18;
+    Rig rig(FillStick);
+    PlugStick(rig, true);
+    rig.Start("/home");
+    const auto eject_item = [&rig]() -> const UI::MenuItem&
+    {
+        const UI::MenuModel& file = rig.view->Menus().MenuAt(0);
+        for (size_t index = 0; index < file.Count(); ++index)
+        {
+            if (file.At(index).text == "Eject")
+            {
+                return file.At(index);
+            }
+        }
+        FAIL("no Eject item");
+        return file.At(0);
+    };
+    CHECK_FALSE(eject_item().enabled);
+    rig.driver.Tap(KeyE, UI::Mask(UI::Modifier::Super));
+    rig.driver.Run(40, 4);
+    CHECK(rig.services.ejected.empty());
+
+    rig.view->GoTo("/tmp/usb/x");
+    rig.driver.Run(40, 4);
+    CHECK(eject_item().enabled);
+    rig.driver.Tap(KeyE, UI::Mask(UI::Modifier::Super));
+    rig.driver.Run(40, 4);
+    CHECK(rig.services.ejected == std::vector<std::string>{"sda"});
+}
+
+namespace
+{
+
+constexpr uint16_t KeyC = 46;
+constexpr uint16_t KeyV = 47;
+constexpr uint16_t KeyA = 30;
+
+uint8_t SuperKey()
+{
+    return UI::Mask(UI::Modifier::Super);
+}
+
+uint8_t ControlKey()
+{
+    return UI::Mask(UI::Modifier::Control);
+}
+
+void FillCopyable(FakeFiles& files)
+{
+    files.AddDir("/home/sub");
+    files.AddFile("/home/a.txt", "hello");
+}
+
+std::optional<UI::ClipboardContent> Held()
+{
+    return UI::Clipboard::AskContent(nullptr, {});
+}
+
+void Drain(Rig& rig)
+{
+    rig.driver.Run(2000, 4);
+    REQUIRE_FALSE(rig.view->Copying());
+}
+
+} // namespace
+
+TEST_CASE("files T16: Super+C and Super+V copy the selected item into the folder",
+          "[files][paste][ui]")
+{
+    UI::Clipboard::Clear();
+    Rig rig(FillCopyable);
+    rig.Start();
+    REQUIRE(rig.Shown() == std::vector<std::string>{"sub", "a.txt"});
+    rig.Pick(1);
+    rig.driver.Tap(KeyC, SuperKey());
+    const auto held = Held();
+    REQUIRE(held);
+    CHECK(held->kind == FeatherOS::Desktop::Wire::ClipboardKind::Files);
+    std::vector<UI::FileListEntry> entries;
+    REQUIRE(UI::DecodeFileList(held->bytes, &entries));
+    REQUIRE(entries.size() == 1);
+    CHECK(entries[0].path == "/home/a.txt");
+    CHECK(entries[0].node == rig.files.InfoOf("/home/a.txt").node);
+    CHECK(entries[0].volume == rig.files.InfoOf("/home/a.txt").volume);
+
+    rig.view->GoTo("/home/sub");
+    rig.driver.Run(40, 4);
+    rig.driver.Tap(KeyV, SuperKey());
+    CHECK(rig.view->Copying());
+    Drain(rig);
+    CHECK(rig.files.Data("/home/sub/a.txt") == "hello");
+    CHECK(rig.files.Data("/home/a.txt") == "hello");
+    CHECK(rig.view->Message() == "Copied 1 item");
+    REQUIRE(rig.model->Selected() != nullptr);
+    CHECK(rig.model->Selected()->name == "a.txt");
+    CHECK_FALSE(rig.window.DialogOpen());
+    UI::Clipboard::Clear();
+}
+
+TEST_CASE("files T16: Ctrl+C and Ctrl+V act in the grid and the places list, not in the path field",
+          "[files][paste][ui]")
+{
+    UI::Clipboard::Clear();
+    Rig rig(FillCopyable);
+    rig.Start();
+    rig.Pick(1);
+    REQUIRE(rig.window.SetFocus(&rig.view->Grid()));
+    rig.driver.Tap(KeyC, ControlKey());
+    REQUIRE(Held());
+    CHECK(Held()->kind == FeatherOS::Desktop::Wire::ClipboardKind::Files);
+    rig.view->GoTo("/home/sub");
+    rig.driver.Run(40, 4);
+    REQUIRE(rig.window.SetFocus(&rig.view->PlaceList()));
+    rig.driver.Tap(KeyV, ControlKey());
+    CHECK(rig.view->Copying());
+    Drain(rig);
+    CHECK(rig.files.Has("/home/sub/a.txt"));
+
+    UI::Clipboard::Clear();
+    Rig typing(FillCopyable);
+    typing.Start();
+    typing.Pick(1);
+    typing.driver.Tap(KeyC, SuperKey());
+    REQUIRE(typing.window.SetFocus(&typing.view->PathField()));
+    UI::Clipboard::Set("keep");
+    typing.driver.Tap(KeyA, ControlKey());
+    typing.driver.Tap(KeyC, ControlKey());
+    typing.driver.Tap(KeyC, SuperKey());
+    typing.driver.Tap(KeyV, SuperKey());
+    typing.driver.Run(40, 4);
+    REQUIRE(Held());
+    CHECK(Held()->kind == FeatherOS::Desktop::Wire::ClipboardKind::Text);
+    CHECK(Held()->bytes == "/home");
+    CHECK_FALSE(typing.view->Copying());
+    UI::Clipboard::Clear();
+}
+
+TEST_CASE("files T8: an item that cannot be encoded leaves the clipboard unchanged",
+          "[files][paste][ui]")
+{
+    UI::Clipboard::Clear();
+    UI::Clipboard::Set("before");
+    Rig rig([](FakeFiles& files) { files.AddFile("/home/a\nb", "x"); });
+    rig.Start();
+    REQUIRE(rig.Shown().size() == 1);
+    rig.Pick(0);
+    rig.driver.Tap(KeyC, SuperKey());
+    rig.driver.Settle();
+    CHECK(rig.window.DialogOpen());
+    CHECK(rig.view->AlertBody() == Describe(Failure::BadName));
+    REQUIRE(Held());
+    CHECK(Held()->kind == FeatherOS::Desktop::Wire::ClipboardKind::Text);
+    CHECK(Held()->bytes == "before");
+    UI::Clipboard::Clear();
+}
+
+TEST_CASE("files T9: a changed node is not copied; a text clipboard starts no job",
+          "[files][paste][ui]")
+{
+    UI::Clipboard::Clear();
+    Rig rig(FillCopyable);
+    rig.Start();
+    rig.Pick(1);
+    rig.driver.Tap(KeyC, SuperKey());
+    rig.files.Swap("/home/a.txt");
+    rig.view->GoTo("/home/sub");
+    rig.driver.Run(40, 4);
+    rig.driver.Tap(KeyV, SuperKey());
+    rig.driver.Settle();
+    CHECK_FALSE(rig.view->Copying());
+    CHECK(rig.window.DialogOpen());
+    CHECK(rig.view->AlertBody() == Describe(Failure::Changed));
+    CHECK_FALSE(rig.files.Has("/home/sub/a.txt"));
+
+    UI::Clipboard::Set("just text");
+    Rig text(FillCopyable);
+    text.Start("/home/sub");
+    text.driver.Tap(KeyV, SuperKey());
+    text.driver.Settle();
+    CHECK_FALSE(text.view->Copying());
+    CHECK(text.view->Message() == "The clipboard holds no files");
+    CHECK_FALSE(text.window.DialogOpen());
+    UI::Clipboard::Clear();
+}
+
+TEST_CASE("files T9: a second paste while a job runs makes no second job", "[files][paste][ui]")
+{
+    UI::Clipboard::Clear();
+    Rig rig(
+        [](FakeFiles& files)
+        {
+            files.AddDir("/home/sub");
+            files.AddFile("/home/a.txt", std::string(1024 * 1024, 'z'));
+        });
+    rig.Start();
+    rig.Pick(1);
+    rig.driver.Tap(KeyC, SuperKey());
+    rig.view->GoTo("/home/sub");
+    rig.driver.Run(40, 4);
+    rig.driver.Tap(KeyV, SuperKey());
+    REQUIRE(rig.view->Copying());
+    rig.driver.Tap(KeyV, SuperKey());
+    rig.driver.Tap(KeyV, ControlKey());
+    Drain(rig);
+    CHECK(rig.files.Has("/home/sub/a.txt"));
+    CHECK_FALSE(rig.files.Has("/home/sub/a copy.txt"));
+    UI::Clipboard::Clear();
+}
+
+TEST_CASE("files T9: Paste is refused in the Trash and on a read-only volume",
+          "[files][paste][ui]")
+{
+    UI::Clipboard::Clear();
+    Rig rig(
+        [](FakeFiles& files)
+        {
+            FillCopyable(files);
+            files.AddDir("/home/.local/share/Trash/files");
+            files.AddDir("/tmp/usb/x");
+        });
+    rig.services.mounts = "sda1 /tmp/usb vfat ro 0 0\n";
+    rig.services.partitions = StickDisks;
+    rig.Start();
+    rig.Pick(1);
+    rig.driver.Tap(KeyC, SuperKey());
+
+    rig.view->GoTo(TrashFolder("/home"));
+    rig.driver.Run(40, 4);
+    REQUIRE(rig.model->InTrash());
+    rig.driver.Tap(KeyV, SuperKey());
+    CHECK_FALSE(rig.view->Copying());
+    rig.driver.Run(40, 4);
+    CHECK_FALSE(rig.files.Has(TrashFolder("/home") + "/a.txt"));
+
+    rig.view->GoTo("/tmp/usb/x");
+    rig.driver.Run(40, 4);
+    rig.driver.Tap(KeyV, SuperKey());
+    CHECK_FALSE(rig.view->Copying());
+    CHECK_FALSE(rig.files.Has("/tmp/usb/x/a.txt"));
+    UI::Clipboard::Clear();
+}
+
+TEST_CASE("files T10: a tick runs copy steps for about SliceMs and then yields",
+          "[files][paste][ui]")
+{
+    UI::Clipboard::Clear();
+    Rig rig(
+        [](FakeFiles& files)
+        {
+            files.AddDir("/home/sub");
+            files.AddFile("/home/a.bin", std::string(1024 * 1024, 'q'));
+        });
+    rig.files.after_call = [&rig](const std::string&, const std::string&) { ++rig.services.now_ms; };
+    rig.Start();
+    rig.Pick(1);
+    rig.driver.Tap(KeyC, SuperKey());
+    rig.view->GoTo("/home/sub");
+    rig.driver.Run(40, 4);
+    rig.driver.Tap(KeyV, SuperKey());
+    REQUIRE(rig.view->Copying());
+    size_t ticks = 0;
+    uint64_t worst = 0;
+    while (rig.view->Copying() && ticks < 2000)
+    {
+        const uint64_t before = rig.services.now_ms;
+        rig.driver.Advance(1);
+        worst = std::max(worst, rig.services.now_ms - before);
+        ++ticks;
+    }
+    CHECK_FALSE(rig.view->Copying());
+    CHECK(ticks > 4);
+    CHECK(worst <= SliceMs + 8);
+    CHECK(rig.files.Data("/home/sub/a.bin").size() == 1024 * 1024);
+    UI::Clipboard::Clear();
+}
+
+TEST_CASE("files T15: the menus are rebuilt only when their state changes", "[files][paste][ui]")
+{
+    Rig rig(FillCopyable);
+    int changes = 0;
+    rig.view->SetOnMenusChanged([&changes] { ++changes; });
+    rig.Start();
+    const auto edit_item = [&rig](const char* text) -> const UI::MenuItem&
+    {
+        const UI::MenuModel& edit = rig.view->Menus().MenuAt(1);
+        for (size_t index = 0; index < edit.Count(); ++index)
+        {
+            if (edit.At(index).text == text)
+            {
+                return edit.At(index);
+            }
+        }
+        FAIL("no such item");
+        return edit.At(0);
+    };
+    REQUIRE(rig.view->Menus().MenuAt(1).Count() == 2);
+    CHECK_FALSE(edit_item("Copy").enabled);
+    CHECK(edit_item("Paste").enabled);
+    const int base = changes;
+    REQUIRE(rig.window.SetFocus(&rig.view->Grid()));
+    rig.driver.Tap(KeyDown);
+    rig.driver.Settle();
+    REQUIRE(rig.model->Selected() != nullptr);
+    CHECK(changes == base + 1);
+    CHECK(edit_item("Copy").enabled);
+    rig.driver.Tap(KeyDown);
+    rig.driver.Settle();
+    CHECK(changes == base + 1);
+    rig.view->GoTo(TrashFolder("/home"));
+    rig.driver.Run(40, 4);
+    CHECK(changes == base + 2);
+    CHECK_FALSE(edit_item("Copy").enabled);
+    CHECK_FALSE(edit_item("Paste").enabled);
+}
+
+namespace
+{
+
+constexpr uint16_t KeyEscape = 1;
+constexpr uint16_t KeyTab = 15;
+constexpr uint16_t KeySpace = 57;
+
+void PickNamed(Rig& rig, const std::string& name)
+{
+    const std::vector<std::string> shown = rig.Shown();
+    const auto found = std::find(shown.begin(), shown.end(), name);
+    REQUIRE(found != shown.end());
+    rig.Pick(static_cast<size_t>(found - shown.begin()));
+}
+
+// Copies `name` from Home and pastes it into `target`; the job is left running.
+void StartPaste(Rig& rig, const std::string& name, const std::string& target)
+{
+    UI::Clipboard::Clear();
+    if (!rig.files.after_call)
+    {
+        rig.files.after_call = [&rig](const std::string&, const std::string&)
+        { ++rig.services.now_ms; };
+    }
+    rig.Start();
+    PickNamed(rig, name);
+    rig.driver.Tap(KeyC, SuperKey());
+    rig.view->GoTo(target);
+    rig.driver.Run(40, 4);
+    rig.driver.Tap(KeyV, SuperKey());
+    REQUIRE(rig.view->Copying());
+}
+
+void FillBig(FakeFiles& files)
+{
+    files.AddDir("/home/sub");
+    files.AddFile("/home/big.bin", std::string(1024 * 1024, 'q'));
+}
+
+void FillDenied(FakeFiles& files)
+{
+    files.AddDir("/home/sub");
+    files.AddFile("/home/d/a.txt", "aa");
+    files.AddFile("/home/d/b.txt", "bb");
+    files.AddFile("/home/d/c.txt", "cc");
+    files.denied.insert("/home/d/b.txt");
+}
+
+void PressDialog(Rig& rig, size_t index)
+{
+    rig.driver.Settle();
+    UI::DialogBox* dialog = rig.window.OpenDialog();
+    REQUIRE(dialog != nullptr);
+    for (int steps = 0; steps < 8 && rig.window.Focus() != &dialog->ButtonAt(index); ++steps)
+    {
+        rig.driver.Tap(KeyTab);
+    }
+    REQUIRE(rig.window.Focus() == &dialog->ButtonAt(index));
+    rig.driver.Tap(KeySpace);
+    rig.driver.Settle();
+}
+
+void ChooseClose(Rig& rig)
+{
+    const UI::MenuModel& file = rig.view->Menus().MenuAt(0);
+    for (size_t index = 0; index < file.Count(); ++index)
+    {
+        if (file.At(index).text == "Close")
+        {
+            file.At(index).action();
+            return;
+        }
+    }
+    FAIL("no Close item");
+}
+
+bool RunUntilDialog(Rig& rig)
+{
+    for (int ticks = 0; ticks < 2000 && !rig.window.DialogOpen(); ++ticks)
+    {
+        rig.driver.Advance(1);
+    }
+    return rig.window.DialogOpen();
+}
+
+} // namespace
+
+TEST_CASE("files T11: the progress row shows while a job runs; the bar never goes back",
+          "[files][paste][ui]")
+{
+    Rig rig(FillBig);
+    CHECK_FALSE(rig.view->CopyRow().Visible());
+    StartPaste(rig, "big.bin", "/home/sub");
+    CHECK(rig.view->CopyRow().Visible());
+    CHECK(rig.view->CopyLabel().Text() == "Preparing to copy...");
+    CHECK(rig.view->CopyBar().Indeterminate());
+
+    int32_t last = 0;
+    bool counted = false;
+    size_t ticks = 0;
+    while (rig.view->Copying() && ticks < 2000)
+    {
+        rig.driver.Advance(1);
+        ++ticks;
+        if (!rig.view->Copying())
+        {
+            break;
+        }
+        CHECK(rig.view->CopyBar().Value() >= last);
+        last = rig.view->CopyBar().Value();
+        counted = counted || rig.view->CopyLabel().Text().rfind("Copying 0 of 1 item", 0) == 0;
+    }
+    CHECK(counted);
+    CHECK(last > 0);
+    CHECK_FALSE(rig.view->Copying());
+    CHECK_FALSE(rig.view->CopyRow().Visible());
+    CHECK(rig.view->CopyLabel().Text() ==
+          "Copying 1 of 1 item, " + FormatSize(1024 * 1024) + " of " + FormatSize(1024 * 1024));
+    rig.driver.Run(40, 4);
+    CHECK(rig.view->Message() == "Copied 1 item");
+    CHECK_FALSE(rig.window.DialogOpen());
+    UI::Clipboard::Clear();
+}
+
+TEST_CASE("files T11: Cancel stops the job, hides the row and reports it", "[files][paste][ui]")
+{
+    Rig rig(FillBig);
+    StartPaste(rig, "big.bin", "/home/sub");
+    rig.driver.Advance(1);
+    rig.view->CancelCopy();
+    CHECK(rig.view->CopyLabel().Text() == "Stopping...");
+    Drain(rig);
+    CHECK_FALSE(rig.view->CopyRow().Visible());
+    CHECK(rig.view->AlertTitle() == "The copy was cancelled");
+    CHECK(rig.window.DialogOpen());
+    CHECK_FALSE(rig.files.Has("/home/sub/big.bin"));
+    CHECK(rig.files.OpenHandles() == 0);
+    UI::Clipboard::Clear();
+}
+
+TEST_CASE("files T12: an unreadable item opens one dialog and no step runs behind it",
+          "[files][paste][ui]")
+{
+    SECTION("Continue skips the file and reports it")
+    {
+        Rig rig(FillDenied);
+        StartPaste(rig, "d", "/home/sub");
+        REQUIRE(RunUntilDialog(rig));
+        REQUIRE(rig.window.OpenDialog() != nullptr);
+        CHECK(rig.window.OpenDialog()->Title() == "An item cannot be read");
+        CHECK(rig.window.DialogsWaiting() == 0);
+        const size_t calls = rig.files.calls;
+        rig.driver.Run(40, 4);
+        CHECK(rig.files.calls == calls);
+        CHECK(rig.view->Copying());
+        PressDialog(rig, 0);
+        Drain(rig);
+        CHECK(rig.files.Data("/home/sub/d/a.txt") == "aa");
+        CHECK(rig.files.Data("/home/sub/d/c.txt") == "cc");
+        CHECK_FALSE(rig.files.Has("/home/sub/d/b.txt"));
+        CHECK(rig.view->AlertTitle() == "Some items were not copied");
+        CHECK(rig.view->AlertBody() == "d: some files were not copied\nb.txt: " +
+                                           std::string(Describe(Failure::Denied)));
+    }
+    SECTION("Stop ends the job and leaves no partial file")
+    {
+        Rig rig(FillDenied);
+        StartPaste(rig, "d", "/home/sub");
+        REQUIRE(RunUntilDialog(rig));
+        PressDialog(rig, 1);
+        Drain(rig);
+        CHECK(rig.view->AlertTitle() == "The copy stopped");
+        CHECK_FALSE(rig.files.Has("/home/sub/d/c.txt"));
+        CHECK(rig.files.OpenHandles() == 0);
+    }
+    SECTION("Escape cancels the job")
+    {
+        Rig rig(FillDenied);
+        StartPaste(rig, "d", "/home/sub");
+        REQUIRE(RunUntilDialog(rig));
+        rig.driver.Tap(KeyEscape);
+        rig.driver.Settle();
+        CHECK_FALSE(rig.window.DialogOpen());
+        Drain(rig);
+        CHECK(rig.view->AlertTitle() == "The copy was cancelled");
+        CHECK(rig.files.OpenHandles() == 0);
+    }
+    UI::Clipboard::Clear();
+}
+
+TEST_CASE("files T13: a pulled source stops the copy without a question; a pulled destination "
+          "names the file left",
+          "[files][paste][ui]")
+{
+    SECTION("source")
+    {
+        Rig rig(
+            [](FakeFiles& files)
+            {
+                FillBig(files);
+                files.AddFile("/tmp/usb/big.bin", std::string(1024 * 1024, 'u'));
+                files.SetVolume("/tmp/usb/big.bin", 2);
+                files.SetVolume("/tmp/usb", 2);
+            });
+        rig.files.after_call = [&rig](const std::string& call, const std::string&)
+        {
+            ++rig.services.now_ms;
+            if (call == "read_chunk" && rig.files.pull_volume == 0)
+            {
+                rig.files.pull_volume = 2;
+                rig.files.pull_volume_at = 1;
+            }
+        };
+        UI::Clipboard::Clear();
+        rig.Start("/tmp/usb");
+        PickNamed(rig, "big.bin");
+        rig.driver.Tap(KeyC, SuperKey());
+        rig.view->GoTo("/home/sub");
+        rig.driver.Run(40, 4);
+        rig.driver.Tap(KeyV, SuperKey());
+        REQUIRE(rig.view->Copying());
+        Drain(rig);
+        CHECK(rig.view->AlertTitle() == "The copy stopped");
+        CHECK(rig.view->AlertBody().rfind(Describe(Failure::DriveGone), 0) == 0);
+        CHECK(rig.window.OpenDialog()->IsAlert());
+        CHECK(rig.files.OpenHandles() == 0);
+    }
+    SECTION("destination")
+    {
+        Rig rig(
+            [](FakeFiles& files)
+            {
+                FillBig(files);
+                files.AddDir("/tmp/usb");
+                files.SetVolume("/tmp/usb", 2);
+            });
+        rig.files.after_call = [&rig](const std::string& call, const std::string&)
+        {
+            ++rig.services.now_ms;
+            if (call == "write_chunk" && rig.files.pull_volume == 0)
+            {
+                rig.files.pull_volume = 2;
+                rig.files.pull_volume_at = 1;
+            }
+        };
+        StartPaste(rig, "big.bin", "/tmp/usb");
+        Drain(rig);
+        CHECK(rig.view->AlertTitle() == "The copy stopped");
+        CHECK(rig.view->AlertBody().find("was left partly written") != std::string::npos);
+        CHECK(rig.window.OpenDialog()->IsAlert());
+    }
+    UI::Clipboard::Clear();
+}
+
+TEST_CASE("files T14: closing during a copy asks first and ends the job before finishing",
+          "[files][paste][ui]")
+{
+    SECTION("Keep Copying lets the job go on")
+    {
+        Rig rig(FillBig);
+        StartPaste(rig, "big.bin", "/home/sub");
+        rig.driver.Advance(1);
+        ChooseClose(rig);
+        rig.driver.Settle();
+        REQUIRE(rig.window.OpenDialog() != nullptr);
+        CHECK(rig.window.OpenDialog()->Title() == "Stop copying?");
+        CHECK(rig.finished == 0);
+        PressDialog(rig, 1);
+        CHECK(rig.finished == 0);
+        Drain(rig);
+        CHECK(rig.files.Data("/home/sub/big.bin").size() == 1024 * 1024);
+        CHECK(rig.finished == 0);
+    }
+    SECTION("Stop Copying finishes only after the job ended with nothing open")
+    {
+        Rig rig(FillBig);
+        size_t open_at_finish = 99;
+        bool partial_at_finish = true;
+        StartPaste(rig, "big.bin", "/home/sub");
+        rig.driver.Advance(1);
+        REQUIRE(rig.view->Copying());
+        ChooseClose(rig);
+        rig.driver.Settle();
+        REQUIRE(rig.window.DialogOpen());
+        CHECK(rig.window.OpenDialog()->Title() == "Stop copying?");
+        PressDialog(rig, 0);
+        CHECK(rig.finished == 1);
+        open_at_finish = rig.files.OpenHandles();
+        partial_at_finish = rig.files.Has("/home/sub/big.bin");
+        CHECK(open_at_finish == 0);
+        CHECK_FALSE(partial_at_finish);
+        CHECK_FALSE(rig.view->Copying());
+    }
+    SECTION("the close button asks the same way")
+    {
+        Rig rig(FillBig);
+        StartPaste(rig, "big.bin", "/home/sub");
+        UI::HostEvent event;
+        event.kind = UI::HostEventKind::CloseRequested;
+        rig.driver.Send(event);
+        rig.driver.Settle();
+        REQUIRE(rig.window.OpenDialog() != nullptr);
+        CHECK(rig.window.OpenDialog()->Title() == "Stop copying?");
+        CHECK(rig.finished == 0);
+    }
+    SECTION("closing with no job finishes at once")
+    {
+        Rig rig(FillBig);
+        rig.Start();
+        REQUIRE(Choose(rig, "Close"));
+        CHECK(rig.finished == 1);
+    }
+    SECTION("destroying the view mid-file leaves no handle and no partial file")
+    {
+        Rig rig(FillBig);
+        StartPaste(rig, "big.bin", "/home/sub");
+        rig.driver.Advance(1);
+        REQUIRE(rig.view->Copying());
+        rig.view.reset();
+        CHECK(rig.files.OpenHandles() == 0);
+        CHECK_FALSE(rig.files.Has("/home/sub/big.bin"));
+    }
+    UI::Clipboard::Clear();
 }

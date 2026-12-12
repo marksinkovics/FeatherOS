@@ -61,6 +61,9 @@ public:
     // Reads up to `names` more names and returns the state.
     Listing Step(size_t names = NamesPerStep);
     Listing State() const;
+    // Closes the folder and ends a listing in progress; what was read stays shown. A Reload or a
+    // GoTo lists again.
+    void Stop();
     Desktop::Trash::Error Cause() const;
     // The folder has more than MaxItems names; the rest is "and more".
     bool More() const;

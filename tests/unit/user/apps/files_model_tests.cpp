@@ -243,7 +243,7 @@ TEST_CASE("places are the fixed ones and a row for each mounted volume", "[files
         "oneword\n"
         "disk2 /media/two ext4 ro 0 0\n";
     CHECK(VolumePoints(mounts) == std::vector<std::string>{"/mnt/usb", "/media/two"});
-    const std::vector<Place> places = BuildPlaces("/home/mark", mounts);
+    const std::vector<Place> places = BuildPlaces("/home/mark", mounts, "");
     REQUIRE(places.size() == 8);
     CHECK(places[0].label == "Home");
     CHECK(places[0].path == "/home/mark");
@@ -256,7 +256,7 @@ TEST_CASE("places are the fixed ones and a row for each mounted volume", "[files
     CHECK(places[6].label == "usb");
     CHECK(places[6].kind == PlaceKind::Volume);
     CHECK(places[7].path == "/media/two");
-    CHECK(BuildPlaces("/home/mark", "").size() == 6);
+    CHECK(BuildPlaces("/home/mark", "", "").size() == 6);
 }
 
 TEST_CASE("a volume row has its type and mode, the detail adds the free space", "[files]")
@@ -273,12 +273,12 @@ TEST_CASE("a volume row has its type and mode, the detail adds the free space", 
     CHECK(volumes[1].read_only);
     CHECK(volumes[2].type.empty());
 
-    const std::vector<Place> places = BuildPlaces("/home/mark", mounts);
+    const std::vector<Place> places = BuildPlaces("/home/mark", mounts, "");
     REQUIRE(places.size() == 9);
     CHECK(RowText(places[6]) == "stick");
     CHECK(RowText(places[7]) == "cd (ro)");
     CHECK(RowText(places[0]) == "Home");
-    CHECK(places[6] == BuildPlaces("/home/mark", mounts)[6]);
+    CHECK(places[6] == BuildPlaces("/home/mark", mounts, "")[6]);
     CHECK_FALSE(places[6] == places[7]);
 
     CHECK(VolumeDetail(places[6], nullptr) == "fat16");
@@ -287,10 +287,63 @@ TEST_CASE("a volume row has its type and mode, the detail adds the free space", 
     CHECK(VolumeDetail(places[8], nullptr) == "volume");
 }
 
+TEST_CASE("a volume's disk is the removable disk its source is listed under", "[files][eject]")
+{
+    const std::string partitions =
+        "vda    170000 512 virtio\n"
+        "vda1   130000 512 ext4\n"
+        "vda2   16384 512 fat16\n"
+        "sda    4096 512 usb removable rw\n"
+        "sda1   4096 512 fat16\n"
+        "sdb    4096 512 usb removable ro ejected\n"
+        "sdb1   4096 512 fat16\n"
+        "sdc    4096 512 usb\n"
+        "sdc1   4096 512 fat16\n"
+        "sdd    2048 512 usb removable ro\n"
+        "sdd1   2048 512 ext2\n";
+    CHECK(RemovableDiskOf(partitions, "sda1") == "sda");
+    CHECK(RemovableDiskOf(partitions, "sdd1") == "sdd");
+    CHECK(RemovableDiskOf(partitions, "vda2") == "");
+    CHECK(RemovableDiskOf(partitions, "sdb1") == "");
+    CHECK(RemovableDiskOf(partitions, "sdc1") == "");
+    CHECK(RemovableDiskOf(partitions, "sde1") == "");
+    CHECK(RemovableDiskOf(partitions, "") == "");
+    CHECK(RemovableDiskOf(partitions, "sda") == "");
+    CHECK(RemovableDiskOf("", "sda1") == "");
+    CHECK(RemovableDiskOf("sda1 4096 512 fat16\nsda 4096 512 usb removable rw\n", "sda1") == "");
+    CHECK(RemovableDiskOf("sda 4096 512 usb removable rw\nsda1 4096 512 fat16", "sda1") == "sda");
+
+    const std::string mounts =
+        "vda1 / ext4 rw 0 0\n"
+        "vda2 /fat fat16 rw 0 0\n"
+        "sda1 /media/../etc fat16 rw 0 0\n"
+        "sda1 /media/sda1 fat16 rw 0 0\n"
+        "sdb1 /media/sdb1 fat16 rw 0 0\n";
+    const std::vector<Place> places = BuildPlaces("/home/mark", mounts, partitions);
+    REQUIRE(places.size() == 9);
+    CHECK(places[6].path == "/fat");
+    CHECK(places[6].source == "vda2");
+    CHECK(places[6].disk.empty());
+    CHECK(places[7].path == "/media/sda1");
+    CHECK(places[7].source == "sda1");
+    CHECK(places[7].disk == "sda");
+    CHECK(places[8].disk.empty());
+    CHECK(places[0].disk.empty());
+    CHECK(places[0].source.empty());
+    CHECK_FALSE(places[7] == BuildPlaces("/home/mark", mounts, "")[7]);
+
+    const std::vector<Place> labelled =
+        BuildPlaces("/home/mark", "sda1 /media/../etc fat16 rw 0 0\nsda1 /media/sda1 fat16 rw 0 0\n",
+                    partitions);
+    REQUIRE(labelled.size() == 7);
+    CHECK(labelled[6].path == "/media/sda1");
+    CHECK(labelled[6].disk == "sda");
+}
+
 TEST_CASE("the volume of a path is the longest mount point above it", "[files]")
 {
     const std::vector<Place> places =
-        BuildPlaces("/home/mark", "a /media/a fat16 rw 0 0\nb /media/a/b ext2 rw 0 0\n");
+        BuildPlaces("/home/mark", "a /media/a fat16 rw 0 0\nb /media/a/b ext2 rw 0 0\n", "");
     REQUIRE(VolumeOf(places, "/media/a/x/y") != nullptr);
     CHECK(VolumeOf(places, "/media/a/x/y")->path == "/media/a");
     CHECK(VolumeOf(places, "/media/a/b/c")->path == "/media/a/b");
@@ -306,7 +359,7 @@ TEST_CASE("a text of thousands of mounts gives at most 32 places", "[files]")
     {
         mounts += "d /mnt/v" + std::to_string(count) + " ext2 rw 0 0\n";
     }
-    CHECK(BuildPlaces("/home/mark", mounts).size() == MaxPlaces);
+    CHECK(BuildPlaces("/home/mark", mounts, "").size() == MaxPlaces);
 }
 
 TEST_CASE("a link to a folder is listed and shown by the folder's real name", "[files]")

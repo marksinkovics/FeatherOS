@@ -19,8 +19,9 @@ constexpr uint32_t Magic = 0x4B534446; // "FDSK"
 // numbers of input injection, which has no layouts yet. 8 is M44's F1a: request 33 SetFullscreen,
 // the Configure state bit 8 and the pointer shape 14 (13 went to Precise). 9 is the Task Manager's
 // (D2c): request 34 and events 142 and 143. 10 is the viewer lane's: the notice flag
-// NoticeShowFile.
-constexpr uint32_t Version = 10;
+// NoticeShowFile. 11 is the Files app's: the clipboard kind in bits 8 to 15 of the flags of
+// ClipboardSet and ClipboardData (docs/design/files-usb-ui.md P1).
+constexpr uint32_t Version = 11;
 
 // The abstract name the compositor listens on; FEATHER_DISPLAY replaces it on both ends.
 constexpr char DefaultDisplayName[] = "feather-desktop";

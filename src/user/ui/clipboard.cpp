@@ -1,9 +1,11 @@
 #include "clipboard.h"
 
 #include "../thread_safety.h"
+#include "../text/utf8.h"
 
 #include <mutex>
 #include <utility>
+#include <vector>
 
 namespace FeatherOS::UI
 {
@@ -14,11 +16,11 @@ namespace
 struct ClipboardState
 {
     std::mutex lock;
-    std::string text GUARDED_BY(lock);
+    ClipboardContent content GUARDED_BY(lock);
     bool unsent GUARDED_BY(lock) = false;
     ClipboardRemote* remote GUARDED_BY(lock) = nullptr;
     const void* owner GUARDED_BY(lock) = nullptr;
-    std::function<void(const std::string&)> done GUARDED_BY(lock);
+    std::function<void(const ClipboardContent&)> done GUARDED_BY(lock);
 };
 
 ClipboardState& State()
@@ -27,18 +29,44 @@ ClipboardState& State()
     return state;
 }
 
-} // namespace
+std::string TextOf(const ClipboardContent& content)
+{
+    if (content.kind != Desktop::Wire::ClipboardKind::Files)
+    {
+        return content.bytes;
+    }
+    std::vector<FileListEntry> entries;
+    std::string paths;
+    if (!DecodeFileList(content.bytes, &entries))
+    {
+        return paths;
+    }
+    for (const FileListEntry& entry : entries)
+    {
+        if (!Text::IsValidUtf8(entry.path.data(), entry.path.size()))
+        {
+            continue;
+        }
+        if (!paths.empty())
+        {
+            paths += '\n';
+        }
+        paths += entry.path;
+    }
+    return paths;
+}
 
-void Clipboard::Set(std::string_view text)
+void Store(const ClipboardContent& content)
 {
     ClipboardState& state = State();
     ClipboardRemote* remote = nullptr;
     {
         std::lock_guard<std::mutex> guard(state.lock);
-        state.text.assign(text);
+        state.content = content;
         remote = state.remote;
     }
-    const bool sent = remote != nullptr && text.size() <= RemoteLimit && remote->Send(text);
+    const bool sent = remote != nullptr && content.bytes.size() <= Clipboard::RemoteLimit &&
+                      remote->Send(content.kind, content.bytes);
     {
         std::lock_guard<std::mutex> guard(state.lock);
         state.unsent = remote != nullptr && !sent;
@@ -47,6 +75,24 @@ void Clipboard::Set(std::string_view text)
     {
         remote->NotShared();
     }
+}
+
+} // namespace
+
+void Clipboard::Set(std::string_view text)
+{
+    Store({Desktop::Wire::ClipboardKind::Text, std::string(text)});
+}
+
+bool Clipboard::SetFiles(const std::vector<FileListEntry>& entries)
+{
+    std::string bytes = EncodeFileList(entries);
+    if (bytes.empty())
+    {
+        return false;
+    }
+    Store({Desktop::Wire::ClipboardKind::Files, std::move(bytes)});
+    return true;
 }
 
 void Clipboard::FocusLost()
@@ -60,26 +106,38 @@ std::string Clipboard::Get()
 {
     ClipboardState& state = State();
     std::lock_guard<std::mutex> guard(state.lock);
-    return state.text;
+    return TextOf(state.content);
 }
 
 bool Clipboard::Empty()
 {
     ClipboardState& state = State();
     std::lock_guard<std::mutex> guard(state.lock);
-    return state.text.empty();
+    return state.content.bytes.empty();
 }
 
 void Clipboard::Clear()
 {
     ClipboardState& state = State();
     std::lock_guard<std::mutex> guard(state.lock);
-    state.text.clear();
+    state.content = {};
     state.unsent = false;
 }
 
 std::optional<std::string> Clipboard::Ask(const void* owner,
                                           std::function<void(const std::string&)> done)
+{
+    const std::optional<ClipboardContent> content = AskContent(
+        owner, [done = std::move(done)](const ClipboardContent& answer) { done(TextOf(answer)); });
+    if (!content)
+    {
+        return std::nullopt;
+    }
+    return TextOf(*content);
+}
+
+std::optional<ClipboardContent>
+Clipboard::AskContent(const void* owner, std::function<void(const ClipboardContent&)> done)
 {
     ClipboardState& state = State();
     ClipboardRemote* remote = nullptr;
@@ -87,7 +145,7 @@ std::optional<std::string> Clipboard::Ask(const void* owner,
         std::lock_guard<std::mutex> guard(state.lock);
         if (state.remote == nullptr || state.unsent)
         {
-            return state.text;
+            return state.content;
         }
         remote = state.remote;
         state.owner = owner;
@@ -108,17 +166,26 @@ void Clipboard::Cancel(const void* owner)
     }
 }
 
-void Clipboard::Deliver(const std::string& text)
+void Clipboard::Deliver(Desktop::Wire::ClipboardKind kind, const std::string& bytes)
 {
     ClipboardState& state = State();
-    std::function<void(const std::string&)> done;
+    std::function<void(const ClipboardContent&)> done;
+    ClipboardContent content{kind, bytes};
+    if (kind == Desktop::Wire::ClipboardKind::Files)
+    {
+        std::vector<FileListEntry> entries;
+        if (!DecodeFileList(bytes, &entries))
+        {
+            content = {};
+        }
+    }
     {
         std::lock_guard<std::mutex> guard(state.lock);
         if (!state.done)
         {
             return;
         }
-        state.text = text;
+        state.content = content;
         state.unsent = false;
         state.owner = nullptr;
         done = std::move(state.done);
@@ -126,7 +193,7 @@ void Clipboard::Deliver(const std::string& text)
     }
     if (done)
     {
-        done(text);
+        done(content);
     }
 }
 
