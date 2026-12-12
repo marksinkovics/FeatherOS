@@ -14,7 +14,7 @@ set(FEATHEROS_PROGRAMS
     umount:umount ln:ln readlink:readlink df:df sync:sync fbtest:fbtest fbdemo:fbdemo fbbench:fbbench fontview:fontview
     uicard:uicard hwreport:hwreport lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
     compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements
-    chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest settest:settest sudo:sudo su:su service:service
+    chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest settest:settest sudo:sudo su:su service:service sysconf:sysconf
     trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app viewer:viewer taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot
 )
 # Programs that define _start themselves instead of linking the C library's, which calls main.
@@ -90,6 +90,9 @@ add_library(featheros_user_support STATIC
     apps/viewer/load.cpp
     apps/viewer/model.cpp
     apps/viewer/view.cpp
+    apps/settings/admin.cpp
+    apps/settings/admin_dialog.cpp
+    apps/settings/admin_host.cpp
     apps/settings/facts.cpp
     apps/settings/model.cpp
     apps/settings/view.cpp
@@ -287,6 +290,7 @@ add_library(featheros_user_support STATIC
     process_table.cpp
     raw_terminal.cpp
     security_names.cpp
+    sysconf_files.cpp
     tcp_client.cpp
     wintest_hostile.cpp
     wintest_layer.cpp

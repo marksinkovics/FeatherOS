@@ -207,9 +207,11 @@ add_executable(featheros_unit_tests
     user/apps/viewer_load_tests.cpp
     user/apps/viewer_model_tests.cpp
     user/apps/notes_view_tests.cpp
+    user/apps/settings_admin_tests.cpp
     user/apps/settings_facts_tests.cpp
     user/apps/settings_model_tests.cpp
     user/apps/settings_view_tests.cpp
+    user/apps/sysconf_files_tests.cpp
     user/apps/tasks_end_tests.cpp
     user/apps/tasks_model_tests.cpp
     user/apps/tasks_sampler_tests.cpp
@@ -550,6 +552,9 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/apps/viewer/load.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/viewer/model.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/viewer/view.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/settings/admin.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/settings/admin_dialog.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/settings/admin_host.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/facts.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/model.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/view.cpp"
@@ -738,6 +743,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/image/reader.cpp"
     "${FEATHEROS_ROOT}/src/user/init_config.cpp"
     "${FEATHEROS_ROOT}/src/user/init_control.cpp"
+    "${FEATHEROS_ROOT}/src/user/sysconf_files.cpp"
     "${FEATHEROS_ROOT}/src/user/security_names.cpp"
     "${FEATHEROS_ROOT}/src/user/key_decoder.cpp"
     "${FEATHEROS_ROOT}/src/user/line_editor.cpp"
