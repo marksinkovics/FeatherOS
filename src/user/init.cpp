@@ -1,5 +1,7 @@
 #include "command_line.h"
 #include "init_config.h"
+#include "init_control.h"
+#include "user/syscall_abi.h"
 #include "user/auth/account_files.h"
 #include "user/auth/first_accounts.h"
 #include "user/auth/migration_files.h"
@@ -7,10 +9,14 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <string.h>
 #include <spawn.h>
+#include <stddef.h>
 #include <stdio.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -38,10 +44,15 @@ constexpr unsigned AccountBusyMilliseconds = 2000;
 constexpr char MessageConsole[] = "/dev/tty1";
 constexpr char NullDevice[] = "/dev/null";
 constexpr mode_t ServiceMask = 022;
+constexpr char DisabledTemporaryPath[] = "/etc/init.disabled.tmp";
+constexpr int ControlBacklog = 16;
 
 const char* current_path = BuiltInConfigPath;
 char config_text[MaximumConfigSize];
 Configuration configuration;
+Table control_table{&configuration, {}, 0};
+Control control;
+int control_listener = -1;
 char passwd_text[Auth::AccountFileCapacity];
 char group_text[Auth::AccountFileCapacity];
 // Every service starts with the variables from the env lines. The entries point into the
@@ -93,6 +104,7 @@ void IgnoreLine(void* /*context*/, uint64_t line_number)
 void ReportDisabled(void* /*context*/, const Service& service)
 {
     Report("/etc/init.disabled: not starting ", service);
+    KeepDormant(&control_table, service);
 }
 
 const Reporter reporter{IgnoreLine, ReportDisabled, nullptr};
@@ -416,6 +428,134 @@ void ReportExit(const Service& service, int status)
     printf("init: %s exited with status %d\n", service.command, WEXITSTATUS(status));
 }
 
+bool ControlStart(void* /*context*/, Service* service)
+{
+    Start(service);
+    return service->running;
+}
+
+void ControlSignal(void* /*context*/, uint64_t process, bool force)
+{
+    kill(static_cast<pid_t>(process), force ? SIGKILL : SIGTERM);
+}
+
+bool ReadDisabled(void* /*context*/, char* text, uint64_t capacity, uint64_t* length)
+{
+    const int file = open(DisabledPath, O_RDONLY);
+    if (file < 0)
+    {
+        *length = 0;
+        return errno == ENOENT;
+    }
+    uint64_t used = 0;
+    bool done = false;
+    bool failed = false;
+    while (!done && !failed)
+    {
+        const ssize_t count = read(file, text + used, static_cast<size_t>(capacity - used + 1));
+        failed = count < 0;
+        done = count == 0;
+        used += failed ? 0 : static_cast<uint64_t>(count);
+        // One byte more than the capacity read means the file is larger than init reads.
+        failed = failed || used > capacity;
+    }
+    close(file);
+    *length = used;
+    return !failed;
+}
+
+bool WriteTemporary(void* /*context*/, const char* text, uint64_t length)
+{
+    const int file = open(DisabledTemporaryPath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (file < 0)
+    {
+        return false;
+    }
+    uint64_t written = 0;
+    while (written < length)
+    {
+        const ssize_t count = write(file, text + written, static_cast<size_t>(length - written));
+        if (count <= 0)
+        {
+            close(file);
+            return false;
+        }
+        written += static_cast<uint64_t>(count);
+    }
+    return close(file) == 0;
+}
+
+bool ReplaceDisabled(void* /*context*/)
+{
+    return rename(DisabledTemporaryPath, DisabledPath) == 0;
+}
+
+void DiscardTemporary(void* /*context*/)
+{
+    unlink(DisabledTemporaryPath);
+}
+
+const Host control_host{nullptr,        ControlStart,    ControlSignal,   ReadDisabled,
+                        WriteTemporary, ReplaceDisabled, DiscardTemporary};
+
+int ControlAccept(void* /*context*/, bool* root)
+{
+    const int connection =
+        accept4(control_listener, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+    if (connection < 0)
+    {
+        return -1;
+    }
+    FeatherOS::User::PeerCredentials peer{};
+    socklen_t size = sizeof(peer);
+    *root = getsockopt(connection, SOL_SOCKET, SO_PEERCRED_FEATHER, &peer, &size) == 0 &&
+            peer.user == 0 && peer.real_user == 0;
+    return connection;
+}
+
+int64_t ControlRead(void* /*context*/, int connection, uint8_t* buffer, uint64_t capacity)
+{
+    const ssize_t count = recv(connection, buffer, static_cast<size_t>(capacity), MSG_DONTWAIT);
+    if (count >= 0)
+    {
+        return count;
+    }
+    return errno == EAGAIN || errno == EWOULDBLOCK ? -1 : -2;
+}
+
+void ControlWrite(void* /*context*/, int connection, const uint8_t* reply, uint64_t length)
+{
+    send(connection, reply, static_cast<size_t>(length), MSG_DONTWAIT | MSG_NOSIGNAL);
+}
+
+void ControlClose(void* /*context*/, int connection)
+{
+    close(connection);
+}
+
+const Transport control_transport{nullptr, ControlAccept, ControlRead, ControlWrite, ControlClose};
+
+void OpenControl()
+{
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    memcpy(address.sun_path + 1, ControlName, sizeof(ControlName) - 1);
+    const auto size =
+        static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + 1 + sizeof(ControlName) - 1);
+    const int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (listener >= 0 && bind(listener, reinterpret_cast<sockaddr*>(&address), size) == 0 &&
+        listen(listener, ControlBacklog) == 0)
+    {
+        control_listener = listener;
+        return;
+    }
+    printf("init: no control socket: %s\n", strerror(errno));
+    if (listener >= 0)
+    {
+        close(listener);
+    }
+}
+
 } // namespace
 
 constexpr char Help[] = "usage: init [desktop|recovery]\n"
@@ -430,7 +570,10 @@ constexpr char Help[] = "usage: init [desktop|recovery]\n"
                         "command line has it: then init reads no configuration, makes no\n"
                         "accounts and starts only a uid 0 shell on /dev/tty1. With desktop (the\n"
                         "kernel's session=desktop) it reads /system/init.desktop.conf instead of\n"
-                        "/system/init.conf when that has a console.";
+                        "/system/init.conf when that has a console. Outside recovery it\n"
+                        "listens on the abstract socket feather-init: `service` lists the\n"
+                        "services for anyone and, for uid 0, starts, stops, restarts, enables\n"
+                        "and disables the ones that are not consoles, logins or restart=keep.";
 
 int main(int argc, char** argv)
 {
@@ -473,6 +616,11 @@ int main(int argc, char** argv)
         PrepareAccounts();
     }
 
+    if (!recovery)
+    {
+        OpenControl();
+    }
+
     // One-shot services run in order and keep the console while they do.
     for (uint32_t index = 0; index < configuration.service_count; ++index)
     {
@@ -501,6 +649,12 @@ int main(int argc, char** argv)
     for (;;)
     {
         usleep(PollMilliseconds * 1000);
+        if (control_listener >= 0)
+        {
+            Pump(&control, &control_table, control_host, control_transport,
+                 MillisecondsSinceBoot());
+        }
+        SweepStops(&control_table, MillisecondsSinceBoot(), control_host);
         for (uint32_t index = 0; index < configuration.service_count; ++index)
         {
             Service& service = configuration.services[index];
@@ -520,18 +674,20 @@ int main(int argc, char** argv)
             }
             service.running = false;
             ReportExit(service, status);
-            switch (AfterExit(&service, MillisecondsSinceBoot()))
+            switch (AfterExitOrStop(&service, MillisecondsSinceBoot()))
             {
-            case Restart::Now:
+            case Exit::Now:
                 Report("restarting ", service);
                 Start(&service);
                 break;
-            case Restart::Later:
+            case Exit::Later:
                 Report("restarted too often; waiting 10 s for ", service);
                 break;
-            case Restart::Never:
+            case Exit::Never:
                 Report("restarted too often; disabled ", service);
                 service.disabled = true;
+                break;
+            case Exit::Stopped:
                 break;
             }
         }

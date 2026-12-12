@@ -390,6 +390,22 @@ void ProgramName(const Service& service, char* name, uint64_t capacity)
     name[length] = '\0';
 }
 
+void ServiceName(const Service& service, char* name, uint64_t capacity)
+{
+    if (!HoldsOwnTerminal(service))
+    {
+        ProgramName(service, name, capacity);
+        return;
+    }
+    uint64_t length = 0;
+    while (service.terminal[length] != '\0' && length + 1 < capacity)
+    {
+        name[length] = service.terminal[length];
+        ++length;
+    }
+    name[length] = '\0';
+}
+
 void AddBuiltIn(Configuration* config, const char* text, uint64_t length, const Reporter& reporter)
 {
     uint64_t line_number = 0;

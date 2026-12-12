@@ -576,7 +576,7 @@ _image_inputs() {
         "$ARCH-elf-strip" --strip-all -o "$system_dir/${name%-"$ARCH".elf}" "$program"
         cp "$system_dir/${name%-"$ARCH".elf}" "$disk_programs_dir/bin/"
     done
-    for program in init mount umount eject sync net dhcp; do
+    for program in init mount umount eject sync net dhcp service; do
         mv "$disk_programs_dir/bin/$program" "$disk_programs_dir/sbin/$program"
     done
     # The set-user-ID programs (docs/design/security.md 5.9) exist only here, after the strip, so the

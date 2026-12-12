@@ -175,6 +175,7 @@ add_executable(featheros_unit_tests
     kernel/process/thread_stacks_tests.cpp
     kernel/process/vi_editor_tests.cpp
     kernel/process/init_config_tests.cpp
+    kernel/process/init_control_tests.cpp
     kernel/process/process_arguments_tests.cpp
     kernel/process/process_table_tests.cpp
     kernel/process/signals_tests.cpp
@@ -713,6 +714,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/graphics/tile_sheet.cpp"
     "${FEATHEROS_ROOT}/src/user/http_message.cpp"
     "${FEATHEROS_ROOT}/src/user/init_config.cpp"
+    "${FEATHEROS_ROOT}/src/user/init_control.cpp"
     "${FEATHEROS_ROOT}/src/user/security_names.cpp"
     "${FEATHEROS_ROOT}/src/user/key_decoder.cpp"
     "${FEATHEROS_ROOT}/src/user/line_editor.cpp"

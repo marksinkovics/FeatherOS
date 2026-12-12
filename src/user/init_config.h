@@ -59,6 +59,14 @@ struct Service
     // Comes from /system/init.conf, so /etc/init.disabled and a same-named /etc/init.d service can
     // remove it.
     bool built_in;
+    // Named in /etc/init.disabled: not started at boot (init_control.h).
+    bool boot_disabled;
+    // Asked to stop: SIGTERM is sent, and SIGKILL once kill_at (milliseconds since boot) passes.
+    bool stopping;
+    bool restart_after_stop;
+    uint64_t kill_at;
+    // Stopped by request: not restarted.
+    bool stopped;
 };
 
 struct Configuration
@@ -115,6 +123,10 @@ bool SetVariable(char* block, uint64_t capacity, uint64_t* used, uint64_t* count
 
 // The program a service runs: the first word of its command without its directory.
 void ProgramName(const Service& service, char* name, uint64_t capacity);
+
+// What /etc/init.disabled and the control socket call a service: its terminal if it holds one, else
+// its program name. Truncated to capacity - 1 bytes.
+void ServiceName(const Service& service, char* name, uint64_t capacity);
 
 // The one service of the recovery boot: /system comes first so a damaged /bin cannot supply the
 // shell, and nothing asks who is at the keyboard (5.12 of docs/design/security.md).
