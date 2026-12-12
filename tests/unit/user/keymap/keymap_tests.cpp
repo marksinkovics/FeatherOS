@@ -58,8 +58,9 @@ TEST_CASE("keymap: UK moves the quote, hash and pound keys", "[keymap]")
     CHECK(At(K::LayoutGb, Key102) == '\\');
     CHECK(At(K::LayoutGb, Key102, true) == '|');
     CHECK(At(K::LayoutGb, KeyGrave, true) == 0xAC);
-    CHECK(At(K::LayoutGb, KeyE, false, true) == 0xE9);
-    CHECK(At(K::LayoutGb, KeyE, true, true) == 0xC9);
+    CHECK(At(K::LayoutGb, KeyE, false, true) == 'e');
+    CHECK(At(K::LayoutGb, KeyGrave, false, true) == '|');
+    CHECK(At(K::LayoutGb, Key102, true, true) == 0xA6);
     CHECK(At(K::LayoutGb, KeyQ) == 'q');
 }
 
@@ -81,6 +82,77 @@ TEST_CASE("keymap: Hungarian swaps Y and Z, adds accented letters and a third le
     // Caps Lock leaves a digit's symbol alone.
     CHECK(At(K::LayoutHu, Key2, false, false, true) == '2');
     CHECK(At(K::LayoutHu, Key2, false, true) == (K::DeadFlag | 6));
+}
+
+namespace
+{
+
+struct Reference
+{
+    uint8_t layout;
+    uint16_t code;
+    uint32_t levels[4];
+};
+
+constexpr uint32_t D(uint32_t number)
+{
+    return K::DeadFlag | number;
+}
+constexpr uint32_t Acute = 1;
+constexpr uint32_t Grave = 2;
+constexpr uint32_t Diaeresis = 3;
+constexpr uint32_t Circumflex = 4;
+constexpr uint32_t Tilde = 5;
+constexpr uint32_t Caron = 6;
+constexpr uint32_t Breve = 7;
+constexpr uint32_t Ring = 8;
+constexpr uint32_t Ogonek = 9;
+constexpr uint32_t Dot = 10;
+constexpr uint32_t DoubleAcute = 11;
+constexpr uint32_t Cedilla = 12;
+constexpr uint8_t LayoutGb = K::LayoutGb;
+constexpr uint8_t LayoutHu = K::LayoutHu;
+
+constexpr Reference References[] = {
+#include "keymap_reference.inc"
+};
+
+} // namespace
+
+TEST_CASE("keymap: every layer of every UK and Hungarian key matches xkeyboard-config", "[keymap]")
+{
+    for (const Reference& ref : References)
+    {
+        for (unsigned level = 0; level < 4; ++level)
+        {
+            INFO("layout " << int(ref.layout) << " code " << ref.code << " level " << level);
+            CHECK(At(ref.layout, ref.code, (level & 1) != 0, level >= 2) == ref.levels[level]);
+        }
+    }
+}
+
+TEST_CASE("keymap: dead keys join the letters Unicode composes", "[keymap]")
+{
+    // Hungarian's own letters, composed from the accent and the base letter.
+    CHECK(K::Compose(Acute, 'a') == 0xE1);
+    CHECK(K::Compose(Acute, 'E') == 0xC9);
+    CHECK(K::Compose(Diaeresis, 'o') == 0xF6);
+    CHECK(K::Compose(Diaeresis, 'U') == 0xDC);
+    CHECK(K::Compose(DoubleAcute, 'o') == 0x151);
+    CHECK(K::Compose(DoubleAcute, 'U') == 0x170);
+    CHECK(K::Compose(Caron, 'c') == 0x10D);
+    CHECK(K::Compose(Cedilla, 's') == 0x15F);
+    CHECK(K::Compose(Ring, 'u') == 0x16F);
+    // The spacing forms are what the accents' own keys type on the Hungarian AltGr+Shift level.
+    CHECK(K::DeadSpacing(Caron) == At(K::LayoutHu, 3, true, true));
+    CHECK(K::DeadSpacing(Breve) == At(K::LayoutHu, 5, true, true));
+    CHECK(K::DeadSpacing(Ring) == At(K::LayoutHu, 6, true, true));
+    CHECK(K::DeadSpacing(Ogonek) == At(K::LayoutHu, 7, true, true));
+    CHECK(K::DeadSpacing(Dot) == At(K::LayoutHu, 9, true, true));
+    CHECK(K::DeadSpacing(Acute) == At(K::LayoutHu, 10, true, true));
+    CHECK(K::DeadSpacing(DoubleAcute) == At(K::LayoutHu, 11, true, true));
+    CHECK(K::DeadSpacing(Diaeresis) == At(K::LayoutHu, 12, true, true));
+    CHECK(K::DeadSpacing(Cedilla) == At(K::LayoutHu, 13, true, true));
 }
 
 TEST_CASE("keymap: names and third levels", "[keymap]")

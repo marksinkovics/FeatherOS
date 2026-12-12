@@ -16,6 +16,6 @@
 
 ## As built
 
-The tables are typed by hand from memory of the xkeyboard-config and Microsoft Hungarian layouts, and are not yet checked against CLDR; the unit tests pin the keys named in them. The generator of M45 1.11 stays open.
+The UK and Hungarian tables are checked against xkeyboard-config 2.49 (`gb` basic, `hu` 102_qwertz_comma_dead, both with `latin` underneath), every key and level; `tests/unit/user/keymap/keymap_reference.inc` holds the reference values. The latin dead keys hook, horn, macron and below dot are not implemented and read as nothing; UK AltGr+vowel gives no acute (that is `gb(extd)`). Dead-key pairs match Unicode canonical compositions.
 
 Matrix 370 to 373 (`KEYMAP_TEST`, gb and hu on both architectures) pass; the desktop path (Theme bits, `Seat` repeat, Settings pane) is checked by unit tests only. `ApplyAskedSettings` in `shell/shell_app.cpp` sends `SetLook` only when a field it lists changed, so a changed `keyboard.*` key reaches the compositor at the next shell start until that condition also compares the three keys (for example by comparing `LookOf(before)` and `LookOf(m_settings)` bytewise).
