@@ -2963,6 +2963,42 @@ TEST_CASE("session.launch: a note and documents go to the child's gate and descr
     CHECK(rig.host.Spawned(Kind::App) == before);
 }
 
+TEST_CASE("session.launch S8-3: a confined app gets its documents without their paths",
+          "[supervisor][session][descriptor]")
+{
+    SessionRig rig;
+    AppEntry entry;
+    entry.id = "boxed";
+    entry.command = "/system/boxed";
+    entry.confined = true;
+    LaunchPlan boxed;
+    uint32_t status = 0;
+    REQUIRE(PlanLaunch(entry, 2, 0, &boxed, &status));
+    LaunchExtras extras;
+    extras.documents = {"/home/a.txt", "/home/b.txt"};
+    extras.descriptors = {-1, -1};
+    const Started started = rig.supervisor.Launch(boxed, true, 5, &extras);
+    REQUIRE(started.status == static_cast<uint32_t>(LaunchStatus::Started));
+    const FakeHost::Proc* proc = rig.host.Find(started.process);
+    REQUIRE(proc != nullptr);
+    CHECK(proc->request.documents.size() == 2);
+    GateLaunch parsed;
+    REQUIRE(ParseGatePayload(proc->request.gate_payload.data(), proc->request.gate_payload.size(),
+                             &parsed));
+    CHECK(parsed.documents == std::vector<std::string>{"", ""});
+
+    LaunchExtras open_extras;
+    open_extras.documents = {"/home/a.txt"};
+    open_extras.descriptors = {-1};
+    const Started plain = rig.supervisor.Launch(MakePlan("alpha"), true, 6, &open_extras);
+    REQUIRE(plain.status == static_cast<uint32_t>(LaunchStatus::Started));
+    const FakeHost::Proc* open = rig.host.Find(plain.process);
+    REQUIRE(open != nullptr);
+    REQUIRE(ParseGatePayload(open->request.gate_payload.data(), open->request.gate_payload.size(),
+                             &parsed));
+    CHECK(parsed.documents == std::vector<std::string>{"/home/a.txt"});
+}
+
 TEST_CASE("gate payload: a note and names round-trip and a bad one is refused", "[gate]")
 {
     GateLaunch launch;
@@ -2993,6 +3029,11 @@ TEST_CASE("gate payload: a note and names round-trip and a bad one is refused", 
     fewer[0] = 1;
     CHECK(!ParseGatePayload(fewer.data(), fewer.size(), &partial));
     CHECK(ParseGatePayload("", 0, &back));
+    GateLaunch blanked;
+    blanked.documents = {""};
+    const std::string blank = EncodeGatePayload(blanked);
+    REQUIRE(ParseGatePayload(blank.data(), blank.size(), &back));
+    CHECK(back.documents == blanked.documents);
 }
 
 TEST_CASE("gate reads the payload the write end left and keeps the descriptors", "[supervisor][gate]")
@@ -3111,4 +3152,77 @@ TEST_CASE("gate whose payload counts fewer documents than its number closes only
         return PassGate(2000) == GateResult::Passed && !IsOpen(3) && IsOpen(4) && IsOpen(5) &&
                LaunchedWith().documents.empty();
     }));
+}
+
+TEST_CASE("supervisor S8-0: the compositor and the greeter start with their views", "[supervisor]")
+{
+    Rig rig(LoginConfig());
+    rig.Boot();
+    const auto* compositor = rig.host.Last(Kind::Compositor);
+    const auto* greeter = rig.host.Last(Kind::Greeter);
+    REQUIRE(compositor != nullptr);
+    REQUIRE(greeter != nullptr);
+    REQUIRE(compositor->request.view.size() == 4);
+    CHECK(compositor->request.view[1].path == "/proc");
+    CHECK(compositor->request.view[2].path == "/dev/fb0");
+    CHECK(compositor->request.view[3].path == "/dev/mouse");
+    REQUIRE(greeter->request.view.size() == 1);
+    CHECK(greeter->request.view[0].path == "/system");
+    CHECK(greeter->request.view[0].access ==
+          (FeatherOS::User::ViewRead | FeatherOS::User::ViewExecute));
+}
+
+TEST_CASE("supervisor S8-2: only a compositor that starts a tester reads /tmp", "[supervisor]")
+{
+    Config config = LoginConfig();
+    config.compositor = {"/system/compositor", "--start-role", "tester", "uitest --script /tmp/t"};
+    Rig tester(config);
+    tester.Boot();
+    const auto* started = tester.host.Last(Kind::Compositor);
+    REQUIRE(started != nullptr);
+    REQUIRE(started->request.view.size() == 5);
+    CHECK(started->request.view[4].path == "/tmp");
+    CHECK(started->request.view[4].access == FeatherOS::User::ViewRead);
+
+    Rig normal(LoginConfig());
+    normal.Boot();
+    for (const auto& grant : normal.host.Last(Kind::Compositor)->request.view)
+    {
+        CHECK(grant.path != "/tmp");
+    }
+}
+
+TEST_CASE("supervisor S8-0: an app with a view gets its folder, one without gets neither",
+          "[supervisor]")
+{
+    Rig rig(PersonConfig());
+    rig.Boot();
+    AppEntry entry;
+    entry.id = "boxed";
+    entry.command = "/system/boxed";
+    entry.view = "/etc:r";
+    entry.confined = true;
+    LaunchPlan boxed;
+    uint32_t status = 0;
+    REQUIRE(PlanLaunch(entry, 0, 0, &boxed, &status));
+
+    const Started open = rig.supervisor.Launch(MakePlan("open"), true, 5);
+    REQUIRE(open.status == static_cast<uint32_t>(LaunchStatus::Started));
+    const FakeHost::Proc* plain = rig.host.Find(open.process);
+    REQUIRE(plain != nullptr);
+    CHECK(plain->request.view.empty());
+    CHECK(plain->request.folders.empty());
+
+    const Started closed = rig.supervisor.Launch(boxed, true, 6);
+    REQUIRE(closed.status == static_cast<uint32_t>(LaunchStatus::Started));
+    const FakeHost::Proc* proc = rig.host.Find(closed.process);
+    REQUIRE(proc != nullptr);
+    REQUIRE(proc->request.view.size() == 3);
+    CHECK(proc->request.view[0].path == "/system");
+    CHECK(proc->request.view[1].path == "/home/mark/Library/boxed");
+    CHECK(proc->request.view[1].access ==
+          (FeatherOS::User::ViewRead | FeatherOS::User::ViewWrite));
+    CHECK(proc->request.view[2].path == "/etc");
+    CHECK(proc->request.folders ==
+          std::vector<std::string>{"/home/mark/Library", "/home/mark/Library/boxed"});
 }

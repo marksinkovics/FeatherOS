@@ -199,9 +199,16 @@ Document::Document(DocumentFiles& files, const std::string& name, std::string co
 {
 }
 
+Document::Document(DocumentFiles& files, const std::string& name, std::string content, Error error,
+                   bool is_new, std::shared_ptr<DocumentGrant> grant)
+    : m_files(files), m_name(name, 255), m_new(is_new), m_held(true), m_content(std::move(content)),
+      m_content_error(error), m_grant(std::move(grant))
+{
+}
+
 bool Document::ReadOnly() const
 {
-    return m_held;
+    return m_held && m_grant == nullptr;
 }
 
 const Text::Foreign& Document::Name() const
@@ -344,8 +351,27 @@ std::unique_ptr<Document> DocumentFactory::FromDescriptor(DocumentFiles& files, 
         files, std::string(base.empty() ? "Untitled" : base), std::move(content), error));
 }
 
+std::unique_ptr<Document> DocumentFactory::FromGrant(const std::string& name, std::string content,
+                                                     Document::Error error, bool is_new,
+                                                     std::shared_ptr<DocumentGrant> grant)
+{
+    return std::unique_ptr<Document>(new Document(SystemDocumentFiles(), name, std::move(content),
+                                                  error, is_new, std::move(grant)));
+}
+
 Document::Error Document::Save(std::string_view bytes)
 {
+    if (m_grant != nullptr)
+    {
+        const Error result = m_grant->Save(bytes);
+        if (result == Error::None)
+        {
+            m_new = false;
+            m_content_error = Error::None;
+            m_content.assign(bytes);
+        }
+        return result;
+    }
     if (m_held)
     {
         return Error::ReadOnly;

@@ -8,5 +8,6 @@ command=/system/elements
 keywords=controls widgets
 flags=single
 role=
-rights=all
+rights=signal,ipc
 view=
+confined=yes

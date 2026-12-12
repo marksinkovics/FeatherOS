@@ -432,7 +432,7 @@ SESSION_HANG_APP = (
     "name=Hang\nshort=Hang\ndescription=A window of a program that hangs\n"
     "icon=note\ncolor=#a83c3c\ncategory=Accessories\n"
     "command=/system/wintest --hang\n"
-    "keywords=session test\nflags=single\nrole=\nrights=all\nview=\n"
+    "keywords=session test\nflags=single\nrole=\nrights=all\nview=/etc:r\n"
 )
 
 
@@ -463,6 +463,10 @@ def session_test_files(compositor_arguments, part):
         files[f"{SESSION_APPS_DIRECTORY[1:]}/hang.app"] = (
             SESSION_HANG_APP.encode()
         )
+        # S8-3: the shipped entry, so the session runs a confined Notes.
+        files[f"{SESSION_APPS_DIRECTORY[1:]}/notes.app"] = (
+            REPOSITORY / "initramfs" / "apps" / "notes.app"
+        ).read_bytes()
     if part == "idle":
         files[f"{ACCOUNT_HOME}/.config/desktop.conf"] = b"lock.idle=1\n"
     return files

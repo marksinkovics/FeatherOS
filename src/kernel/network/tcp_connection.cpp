@@ -62,7 +62,7 @@ void BufferDrop(TcpBuffer* buffer, size_t count)
 
 // Grows the ring toward needed bytes from its start, each byte keeping its offset, and returns the
 // capacity, which stays the same when memory runs out.
-size_t BufferReserve(TcpBuffer* buffer, size_t needed)
+size_t BufferReserve(TcpBuffer* buffer, size_t needed, const Accounts::Payer& payer)
 {
     if (needed <= buffer->capacity || buffer->capacity == TcpMaximumBufferSize)
     {
@@ -74,9 +74,15 @@ size_t BufferReserve(TcpBuffer* buffer, size_t needed)
         capacity *= 2;
     }
     capacity = Smaller(capacity, TcpMaximumBufferSize);
+    const size_t growth = capacity - buffer->capacity;
+    if (!Accounts::Charge(payer, Accounts::Resource::KernelBytes, growth))
+    {
+        return buffer->capacity;
+    }
     auto* data = static_cast<uint8_t*>(Memory::Allocate(capacity));
     if (data == nullptr)
     {
+        Accounts::Uncharge(payer, Accounts::Resource::KernelBytes, growth);
         return buffer->capacity;
     }
     BufferCopy(*buffer, 0, data, buffer->capacity);
@@ -90,8 +96,9 @@ size_t BufferReserve(TcpBuffer* buffer, size_t needed)
     return capacity;
 }
 
-void BufferRelease(TcpBuffer* buffer)
+void BufferRelease(TcpBuffer* buffer, const Accounts::Payer& payer)
 {
+    Accounts::Uncharge(payer, Accounts::Resource::KernelBytes, buffer->capacity);
     if (buffer->data != nullptr)
     {
         Memory::Deallocate(buffer->data);
@@ -104,8 +111,10 @@ void BufferRelease(TcpBuffer* buffer)
 
 } // namespace
 
-void TcpConnection::Start(uint16_t local, uint16_t remote, uint32_t initial_sequence, uint16_t mss)
+void TcpConnection::Start(uint16_t local, uint16_t remote, uint32_t initial_sequence, uint16_t mss,
+                          const Accounts::Payer& new_payer)
 {
+    payer = new_payer;
     // The memory is fresh from the heap, so there are no rings to free yet.
     send_buffer.data = nullptr;
     send_buffer.capacity = 0;
@@ -163,15 +172,16 @@ void TcpConnection::Start(uint16_t local, uint16_t remote, uint32_t initial_sequ
 }
 
 void TcpConnection::Connect(uint16_t local, uint16_t remote, uint32_t initial_sequence,
-                            uint16_t mss)
+                            uint16_t mss, const Accounts::Payer& payer)
 {
-    Start(local, remote, initial_sequence, mss);
+    Start(local, remote, initial_sequence, mss, payer);
     state = TcpState::SynSent;
 }
 
-void TcpConnection::Accept(const TcpSegment& syn, uint32_t initial_sequence, uint16_t mss)
+void TcpConnection::Accept(const TcpSegment& syn, uint32_t initial_sequence, uint16_t mss,
+                           const Accounts::Payer& payer)
 {
-    Start(syn.destination_port, syn.source_port, initial_sequence, mss);
+    Start(syn.destination_port, syn.source_port, initial_sequence, mss, payer);
     state = TcpState::SynReceived;
     receive_next = syn.sequence + 1;
     advertised_edge = receive_next;
@@ -520,8 +530,9 @@ void TcpConnection::ProcessData(const TcpSegment& segment)
     // send again.
     const size_t offset = sequence - receive_next;
     size_t count = Smaller(length, ReceiveWindow() - offset);
-    const size_t room = BufferReserve(&receive_buffer, receive_buffer.length + offset + count) -
-                        receive_buffer.length;
+    const size_t room =
+        BufferReserve(&receive_buffer, receive_buffer.length + offset + count, payer) -
+        receive_buffer.length;
     count = offset < room ? Smaller(count, room - offset) : 0;
     if (count == 0)
     {
@@ -837,8 +848,8 @@ size_t TcpConnection::Write(const uint8_t* data, size_t length)
     {
         return 0;
     }
-    const size_t capacity =
-        BufferReserve(&send_buffer, send_buffer.length + Smaller(length, TcpMaximumBufferSize));
+    const size_t capacity = BufferReserve(
+        &send_buffer, send_buffer.length + Smaller(length, TcpMaximumBufferSize), payer);
     const size_t count = Smaller(length, capacity - send_buffer.length);
     BufferWrite(&send_buffer, send_buffer.length, data, count);
     send_buffer.length += count;
@@ -902,8 +913,8 @@ void TcpConnection::Drop(uint64_t failure)
 
 void TcpConnection::Release()
 {
-    BufferRelease(&send_buffer);
-    BufferRelease(&receive_buffer);
+    BufferRelease(&send_buffer, payer);
+    BufferRelease(&receive_buffer, payer);
 }
 
 void TcpConnection::Orphan(uint64_t now)

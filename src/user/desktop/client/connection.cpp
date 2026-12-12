@@ -686,6 +686,11 @@ void Connection::Watch(int descriptor, uint32_t interest)
     m_peer->Watch(descriptor, interest);
 }
 
+void Connection::WatchReaders(const int* descriptors, size_t count)
+{
+    m_peer->WatchReaders(descriptors, count);
+}
+
 bool Connection::WatchReady() const
 {
     return m_watch_ready != 0;

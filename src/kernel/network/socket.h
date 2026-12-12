@@ -3,6 +3,7 @@
 
 #include "address.h"
 #include "tcp.h"
+#include "kernel/accounts.h"
 #include "user/syscall_abi.h"
 
 #include <stddef.h>
@@ -38,7 +39,10 @@ using InterruptCheck = bool (*)();
 // Calls that take nonblocking fail with SyscallErrorWouldBlock where they would wait, unless noted.
 
 // type may include User::SocketCloseOnExec and User::SocketNonBlocking, which the caller handles.
-uint64_t Create(uint64_t family, uint64_t type, uint64_t protocol, Socket** socket);
+// payer is charged the TCP ring bytes of the socket's connection, and of one a listener of it
+// accepts.
+uint64_t Create(uint64_t family, uint64_t type, uint64_t protocol, Socket** socket,
+                const Accounts::Payer& payer = {});
 // A TCP connection with unread data is reset; otherwise it sends what is buffered and then FIN.
 void Close(Socket* socket);
 // For a socket whose last descriptor closed while a call still holds it: a call that would wait

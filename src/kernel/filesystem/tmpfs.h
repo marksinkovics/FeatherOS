@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_FILESYSTEM_TMPFS_H
 #define FEATHEROS_FILESYSTEM_TMPFS_H
 
+#include "kernel/accounts.h"
 #include "kernel/filesystem/filesystem.h"
 
 #include <stdint.h>
@@ -47,8 +48,8 @@ bool IsLinkNode(uint32_t node);
 // A node's number for stat and directory entries, never 0.
 uint64_t SerialNumber(uint32_t node);
 bool Open(Root root, const char* path, uint32_t* node);
-bool Create(Root root, const char* path, uint32_t* node,
-            const Attributes& attributes = DefaultFile);
+bool Create(Root root, const char* path, uint32_t* node, const Attributes& attributes = DefaultFile,
+            const Accounts::Payer& payer = {});
 // The root directories start as /tmp 01777 and the others 0755, all uid 0 and gid 0 again after
 // Reset.
 Attributes AttributesOf(uint32_t node);
@@ -65,7 +66,8 @@ bool Write(uint32_t node, uint64_t offset, const void* buffer, uint64_t length,
 bool Truncate(uint32_t node, uint64_t size);
 // A file or a link.
 bool Remove(Root root, const char* path);
-bool MakeDirectory(Root root, const char* path, const Attributes& attributes = DefaultDirectory);
+bool MakeDirectory(Root root, const char* path, const Attributes& attributes = DefaultDirectory,
+                   const Accounts::Payer& payer = {});
 // Only an empty directory can be removed, and never the root.
 bool RemoveDirectory(Root root, const char* path);
 // A name onto itself changes nothing. An existing to of the same kind (a directory only if empty)
@@ -81,7 +83,7 @@ uint64_t ReadDirectoryFrom(Root root, const char* path, uint64_t* cursor,
 // A new link at path that holds target, at most User::MaximumPathLength - 1 bytes; its bytes count
 // toward MaximumBytes.
 bool SymbolicLink(Root root, const char* path, const char* target, uint32_t* node,
-                  const Attributes& attributes = DefaultLink);
+                  const Attributes& attributes = DefaultLink, const Accounts::Payer& payer = {});
 // Copies as much of the target as capacity holds; *length receives its whole length.
 bool ReadLink(uint32_t node, char* buffer, uint32_t capacity, uint32_t* length);
 // As Filesystem::Driver::FindLink.

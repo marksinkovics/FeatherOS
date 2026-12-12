@@ -227,17 +227,30 @@ uint32_t SocketPeer::Wait(uint32_t interest, int timeout_ms)
     {
         return Broken;
     }
-    pollfd entries[2] = {{m_socket, 0, 0}, {m_watched, 0, 0}};
+    std::vector<pollfd> entries(2 + m_readers.size(), pollfd{-1, 0, 0});
+    entries[0] = {m_socket, 0, 0};
+    entries[1] = {m_watched, 0, 0};
+    for (size_t index = 0; index < m_readers.size(); ++index)
+    {
+        entries[2 + index] = {m_readers[index], POLLIN, 0};
+    }
     pollfd& wait = entries[0];
     wait.events = static_cast<short>(((interest & Readable) != 0 ? POLLIN : 0) |
                                      ((interest & Writable) != 0 ? POLLOUT : 0));
     entries[1].events = static_cast<short>(((m_watch_interest & Readable) != 0 ? POLLIN : 0) |
                                            ((m_watch_interest & Writable) != 0 ? POLLOUT : 0));
-    if (poll(entries, m_watched >= 0 ? 2 : 1, timeout_ms) <= 0)
+    if (poll(entries.data(), entries.size(), timeout_ms) <= 0)
     {
         return 0;
     }
     uint32_t ready = 0;
+    for (size_t index = 0; index < m_readers.size(); ++index)
+    {
+        if ((entries[2 + index].revents & (POLLIN | POLLHUP | POLLERR)) != 0)
+        {
+            ready |= WatchReadable;
+        }
+    }
     if (m_watched >= 0)
     {
         if ((entries[1].revents & (POLLIN | POLLHUP)) != 0)
@@ -266,6 +279,11 @@ uint32_t SocketPeer::Wait(uint32_t interest, int timeout_ms)
         ready |= Broken;
     }
     return ready;
+}
+
+void SocketPeer::WatchReaders(const int* descriptors, size_t count)
+{
+    m_readers.assign(descriptors, descriptors + count);
 }
 
 void SocketPeer::Watch(int descriptor, uint32_t interest)

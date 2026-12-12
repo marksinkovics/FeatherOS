@@ -53,6 +53,13 @@ public:
         (void)descriptor;
         (void)interest;
     }
+    // More descriptors Wait polls for input, for a program that serves several; any of them
+    // ready sets WatchReadable. The set replaces the last one.
+    virtual void WatchReaders(const int* descriptors, size_t count)
+    {
+        (void)descriptors;
+        (void)count;
+    }
     virtual int64_t NowMilliseconds() = 0;
     // The socket, for a program's own poll; negative once closed.
     virtual int Descriptor() const = 0;

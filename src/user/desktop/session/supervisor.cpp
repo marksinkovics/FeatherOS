@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <string_view>
 #include <utility>
 
 namespace FeatherOS::Desktop::Session
@@ -25,6 +26,12 @@ void Earliest(int64_t* best, int64_t candidate)
     }
 }
 
+std::string_view HomeOf(const SessionIdentity& identity)
+{
+    return identity.account.home[0] == '/' ? std::string_view(identity.account.home)
+                                           : std::string_view("/");
+}
+
 } // namespace
 
 Supervisor::Supervisor(Host& host, Config config)
@@ -39,6 +46,10 @@ Supervisor::Supervisor(Host& host, Config config)
     m_reader.kind = Kind::Reader;
     m_reader.role = RoleAssistive;
     m_reader.app_id = "reader";
+    m_portal.words = m_config.portal;
+    m_portal.kind = Kind::Reader;
+    m_portal.role = 0;
+    m_portal.app_id = "portal";
 }
 
 void Supervisor::Start(int64_t now)
@@ -87,7 +98,11 @@ Supervisor::Service* Supervisor::ServiceOf(uint64_t process)
     {
         return &m_shell;
     }
-    return m_reader.process == process ? &m_reader : nullptr;
+    if (m_reader.process == process)
+    {
+        return &m_reader;
+    }
+    return m_portal.process == process ? &m_portal : nullptr;
 }
 
 bool Supervisor::StartCompositor(int64_t now)
@@ -95,6 +110,7 @@ bool Supervisor::StartCompositor(int64_t now)
     SpawnRequest request;
     request.kind = Kind::Compositor;
     request.words = m_config.compositor;
+    request.view = CompositorView(StartsTester(request.words));
     if (m_config.boot_veil && !m_veil_used)
     {
         request.words.emplace_back("--boot-veil");
@@ -201,6 +217,7 @@ void Supervisor::Execute(const Commands& commands, int64_t now)
         case CommandKind::EndClients:
             m_shell.restart_at = NoTime;
             m_reader.restart_at = NoTime;
+            m_portal.restart_at = NoTime;
             if (m_phase == Phase::Running && ChannelUp())
             {
                 QueueBare(ControlOp::EndClients);
@@ -305,8 +322,10 @@ void Supervisor::CloseSession(int64_t now)
     m_identity = SessionIdentity{};
     m_shell.restart_at = NoTime;
     m_reader.restart_at = NoTime;
+    m_portal.restart_at = NoTime;
     m_shell.process = 0;
     m_reader.process = 0;
+    m_portal.process = 0;
     for (Child& child : m_children)
     {
         if (child.kind != Kind::Shell && child.kind != Kind::Reader && child.kind != Kind::App)
@@ -415,6 +434,7 @@ void Supervisor::StartSessionPrograms(int64_t now)
     }
     m_shell.restart_at = m_shell.words.empty() ? NoTime : now;
     m_reader.restart_at = m_reader.words.empty() ? NoTime : now;
+    m_portal.restart_at = m_portal.words.empty() ? NoTime : now;
     ServiceTimers(now);
     if (!m_apps_started)
     {
@@ -436,6 +456,7 @@ void Supervisor::StartGreeter(uint32_t number, int64_t now)
     uint64_t process = 0;
     SpawnRequest request;
     request.words = m_config.greeter;
+    request.view = GreeterView();
     request.detached = true;
     if (m_phase != Phase::Running || !ChannelUp() || m_config.greeter.empty() ||
         !SpawnGranted(request, Kind::Greeter, "greeter", RoleLock, 0, &process))
@@ -674,7 +695,7 @@ void Supervisor::ServiceTimers(int64_t now)
     {
         return;
     }
-    Service* services[] = {&m_shell, &m_reader};
+    Service* services[] = {&m_shell, &m_reader, &m_portal};
     for (Service* service : services)
     {
         if (!service->words.empty() && service->process == 0 && service->restart_at >= 0 &&
@@ -981,6 +1002,7 @@ void Supervisor::CompositorEnded(const char* reason, int64_t now)
     m_queue.clear();
     m_shell.restart_at = NoTime;
     m_reader.restart_at = NoTime;
+    m_portal.restart_at = NoTime;
     for (Child& child : m_children)
     {
         if (child.gate_waiting)
@@ -1049,6 +1071,7 @@ void Supervisor::SpawnFailed(int64_t now)
     m_queue.clear();
     m_shell.restart_at = NoTime;
     m_reader.restart_at = NoTime;
+    m_portal.restart_at = NoTime;
     if (m_spawn_failures > SpawnFailuresAllowed)
     {
         StartTextShell(now);
@@ -1095,6 +1118,7 @@ void Supervisor::BeginTeardown(int exit_code, EndKind kind, int64_t now)
     m_session_wanted = false;
     m_shell.restart_at = NoTime;
     m_reader.restart_at = NoTime;
+    m_portal.restart_at = NoTime;
     QueueBare(ControlOp::EndClients);
     Pump(now);
     if (m_phase == Phase::Ending)
@@ -1214,6 +1238,9 @@ int64_t Supervisor::NextDeadline() const
         Earliest(&best, m_reader.words.empty() || m_reader.process != 0 || !SessionRuns()
                             ? NoTime
                             : m_reader.restart_at);
+        Earliest(&best, m_portal.words.empty() || m_portal.process != 0 || !SessionRuns()
+                            ? NoTime
+                            : m_portal.restart_at);
     }
     if (m_phase == Phase::TextShell && m_text_exit_at >= 0)
     {
@@ -1296,7 +1323,8 @@ size_t Supervisor::LaunchLoad() const
     {
         apps += child.kind == Kind::App ? 1 : 0;
     }
-    return apps + 1 + (m_shell.words.empty() ? 0 : 1) + (m_reader.words.empty() ? 0 : 1);
+    return apps + 1 + (m_shell.words.empty() ? 0 : 1) + (m_reader.words.empty() ? 0 : 1) +
+           (m_portal.words.empty() ? 0 : 1);
 }
 
 Started Supervisor::Launch(const LaunchPlan& plan, bool by_user, int64_t now,
@@ -1323,6 +1351,16 @@ Started Supervisor::Launch(const LaunchPlan& plan, bool by_user, int64_t now,
         request.words.emplace_back(plan.Word(index));
     }
     ApplyIdentity(&request);
+    if (plan.Confined())
+    {
+        // Without a session's user there is no folder; the app runs as `desktop` does.
+        const std::string_view home = request.as_user ? HomeOf(request.identity) : "";
+        if (!AppView(plan, home, &request.view, &request.folders))
+        {
+            result.status = static_cast<uint32_t>(LaunchStatus::CannotStart);
+            return result;
+        }
+    }
     if (extras != nullptr)
     {
         if (extras->documents.size() > MaxDocuments ||
@@ -1334,6 +1372,15 @@ Started Supervisor::Launch(const LaunchPlan& plan, bool by_user, int64_t now,
         GateLaunch carried;
         carried.note = extras->note;
         carried.documents = extras->documents;
+        if (plan.Confined())
+        {
+            // A claimed path means nothing to an app that cannot reach it: the descriptor alone
+            // makes a read-only document (security S8, item 8).
+            for (std::string& name : carried.documents)
+            {
+                name.clear();
+            }
+        }
         request.gate_payload = EncodeGatePayload(carried);
         request.documents = extras->descriptors;
     }

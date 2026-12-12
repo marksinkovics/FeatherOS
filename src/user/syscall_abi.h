@@ -177,12 +177,15 @@ static_assert(sizeof(ViewEntry) == 16, "the kernel and the C library share ViewE
 
 // SpawnWith's request. The bits of flags that follow SpawnBackground, SpawnSessionLeader and
 // SpawnSetGroup (whose group is in bits 32-63) say which fields count; a field whose bit is clear
-// must be 0, as must the bits 8 to 31 of flags (SyscallErrorInvalidArgument). SpawnSetView is
-// refused until views exist, and so are view and view_count. user, group and every group are
-// below KeepId; group_count is at most MaximumGroups and the groups after it are 0; file_mask is
-// at most 0777; rights holds no bit at or above RightCount (SyscallErrorNotPermitted for one the
-// caller lacks); descriptors is at most MaximumDescriptorLimit: the child gets only the open
-// descriptors numbered below it, 0 of them for 0.
+// must be 0, as must the bits 8 to 31 of flags (SyscallErrorInvalidArgument). SpawnSetView needs
+// view, the address of view_count (1 to MaximumViewEntries) ViewEntry records whose reserved field
+// is 0 and whose access is 1 to 7; each path is absolute, resolved as the caller (its own error for
+// one the caller cannot name, ENOENT included), and the child's view must lie within the caller's
+// (SyscallErrorNotPermitted); neither field may be set without the flag. user, group and every
+// group are below KeepId; group_count is at most MaximumGroups and the groups after it are 0;
+// file_mask is at most 0777; rights holds no bit at or above RightCount (SyscallErrorNotPermitted
+// for one the caller lacks); descriptors is at most MaximumDescriptorLimit: the child gets only the
+// open descriptors numbered below it, 0 of them for 0.
 constexpr uint64_t SpawnSetIdentity = 1U << 3;
 constexpr uint64_t SpawnSetRights = 1U << 4;
 constexpr uint64_t SpawnSetView = 1U << 5;

@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_FILES_H
 #define FEATHEROS_FILES_H
 
+#include "kernel/accounts.h"
 #include "kernel/filesystem/vfs.h"
 #include "kernel/ipc/local_socket.h"
 #include "kernel/memory/memory_object.h"
@@ -42,11 +43,13 @@ namespace FeatherOS::Files
 struct OpenFile;
 
 // Who a call is for: the credentials it decides on, held by the caller for the whole call, and the
-// file mask it creates under. The kernel's own calls use KernelCaller (uid 0, no mask).
+// file mask it creates under, and the payer what it creates is charged to. The kernel's own calls
+// use KernelCaller (uid 0, no mask, nothing refused).
 struct Caller
 {
     const Security::Credentials* credentials;
     uint32_t file_mask;
+    Accounts::Payer payer = {};
 };
 extern const Caller KernelCaller;
 
@@ -142,6 +145,8 @@ private:
 bool OpenConsole(Table* table, Terminals::Terminal* console);
 // No bound: Inherit gives every descriptor.
 constexpr uint32_t InheritAll = UINT32_MAX;
+// Distinct disk files open at once, and the pool the DiskFiles account shares.
+constexpr uint32_t MaximumOpenDiskFiles = 1024;
 // Gives child every descriptor of parent below bound that is not close-on-exec, and parent's
 // limits, except Framebuffer ones. A bound of 3 keeps descriptors 0 to 2, one of 0 none. False,
 // with child empty and nothing shared, if the child's table could not be allocated.
@@ -225,9 +230,11 @@ uint64_t Write(Table* table, uint64_t descriptor, const void* buffer, uint64_t l
                Pipes::InterruptCheck interrupted = nullptr);
 // Puts a new pipe's read end and write end at the two lowest free descriptors. A full table fails
 // with SyscallErrorTooManyOpenFiles, and one that cannot grow with SyscallErrorNoMemory.
-uint64_t CreatePipe(Table* table, uint64_t flags, uint64_t* read_end, uint64_t* write_end);
+uint64_t CreatePipe(Table* table, uint64_t flags, uint64_t* read_end, uint64_t* write_end,
+                    const Accounts::Payer& payer = {});
 // Puts a new socket at the lowest free descriptor.
-uint64_t CreateSocket(Table* table, uint64_t family, uint64_t type, uint64_t protocol);
+uint64_t CreateSocket(Table* table, uint64_t family, uint64_t type, uint64_t protocol,
+                      const Accounts::Payer& payer = {});
 // Puts an open socket, such as a connection Accept returned, at the lowest free descriptor; on
 // failure the socket is closed. flags are User::SocketCloseOnExec and User::SocketNonBlocking.
 uint64_t AddSocket(Table* table, Network::Sockets::Socket* socket, uint64_t flags);
@@ -240,14 +247,14 @@ int16_t PollEvents(Table* table, uint64_t descriptor);
 uint64_t FindSocket(Table* table, uint64_t descriptor, FileHold* hold, bool* nonblocking = nullptr);
 // Puts a new unconnected local socket at the lowest free descriptor; flags are
 // User::SocketCloseOnExec and User::SocketNonBlocking.
-uint64_t CreateLocalSocket(Table* table, uint64_t flags);
+uint64_t CreateLocalSocket(Table* table, uint64_t flags, const Accounts::Payer& payer = {});
 // Puts an open local socket, such as a connection Accept returned, at the lowest free descriptor;
 // on failure it is closed, with no lock held. flags as for CreateLocalSocket.
 uint64_t AddLocalSocket(Table* table, LocalSockets::Endpoint* endpoint, uint64_t flags);
 // Puts two connected local sockets at the two lowest free descriptors, as CreatePipe does; owner
 // is the process ID each reports as its peer.
 uint64_t CreateLocalSocketPair(Table* table, uint64_t flags, uint64_t owner, uint64_t* first,
-                               uint64_t* second);
+                               uint64_t* second, const Accounts::Payer& payer = {});
 // As FindSocket, for a local socket: the endpoint stays open while the hold lasts, though another
 // thread closes the descriptor meanwhile, and a call that would wait on it then fails with
 // SyscallErrorBadDescriptor. SyscallErrorNotSocket for another kind of descriptor.

@@ -3,6 +3,7 @@
 #include "kernel/security/credentials.h"
 #include "kernel/security/derive.h"
 #include "kernel/security/signal_rule.h"
+#include "kernel/security/view.h"
 #include "kernel/terminal/terminal.h"
 #include "user/syscall_abi.h"
 
@@ -127,11 +128,13 @@ TEST_CASE("set id S3c-2: SameIds compares the three uids, the three gids and the
     REQUIRE(with_group);
     CHECK_FALSE(Security::SameIds(*first, *with_group));
 
-    // Only compared, never dereferenced.
-    static const char marker = 0;
+    const Security::ViewPath entry{"/tmp", 4, User::ViewRead};
+    const Security::View* view = Security::MakeView(&entry, 1);
+    REQUIRE(view != nullptr);
     fields = Security::FieldsOf(*first);
-    fields.view = reinterpret_cast<const Security::View*>(&marker);
+    fields.view = view;
     const Security::Snapshot confined(Security::Create(fields));
+    Security::Release(view);
     REQUIRE(confined);
     CHECK_FALSE(Security::SameIds(*first, *confined));
     CHECK(Security::SameIds(*confined, *confined));

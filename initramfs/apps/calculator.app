@@ -8,5 +8,6 @@ category=Accessories
 keywords=arithmetic calculate maths
 flags=single
 role=
-rights=all
+rights=signal,ipc
 view=
+confined=yes

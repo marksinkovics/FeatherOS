@@ -9,9 +9,9 @@
 #include <stdint.h>
 
 // The generated files mounted at /proc: "meminfo", "stat", "mounts", "usb", "kmsg", "partitions",
-// "fsstat", "diskstats", "netstat", and a directory per process holding "status" and "maps". Paths
-// are relative to the mount ("" is the root). A file's text is made when it is opened, so a reader
-// sees one consistent snapshot.
+// "fsstat", "diskstats", "netstat", "accounts", and a directory per process holding "status",
+// "maps" and "view". Paths are relative to the mount ("" is the root). A file's text is made when
+// it is opened, so a reader sees one consistent snapshot.
 namespace FeatherOS::Procfs
 {
 
@@ -28,11 +28,16 @@ constexpr size_t MaximumMountsFileSize = 20 * 1024;
 constexpr size_t MaximumFsstatFileSize = 20 * 1024;
 // "diskstats" holds a line per disk, at most 16, of a name, a sector size and two counters.
 constexpr size_t MaximumDiskstatsFileSize = 2048;
+// "accounts" holds one line for uid 0 and one for each of 32 accounts, of at most 84 bytes; its
+// size is reported as 0 like Linux's.
+constexpr size_t MaximumAccountsFileSize = 33 * 84 + 1;
 constexpr uint32_t MaximumCpus = 16;
 // "maps" lists the image, the heap, every stack slot and every region: at most 2 + 16 + 256 lines
 // of 66 bytes; its size is reported as 0 like Linux's.
 constexpr uint32_t MaximumMapEntries = 2 + User::MaximumThreads + Memory::MaximumRegions;
 constexpr size_t MaximumMapsFileSize = 20 * 1024;
+// "view" holds up to 16 lines of "rwx ", a path of at most 1023 bytes and a newline.
+constexpr size_t MaximumViewFileSize = 17 * 1024;
 
 struct ProcessStatus
 {
@@ -181,6 +186,12 @@ struct Source
     // Neither takes a lock a driver's transfer path takes (D32, I22).
     size_t (*disk_stats)(char* buffer, size_t capacity) = nullptr;
     size_t (*network_stats)(char* buffer, size_t capacity) = nullptr;
+    // Writes the process's view, NUL-terminated, into a buffer of `capacity` bytes (empty for a
+    // process without one); false when the process is gone.
+    bool (*process_view)(uint64_t process_id, char* buffer, size_t capacity) = nullptr;
+    // Writes /proc/accounts' lines, whole ones only; returns the bytes written. It takes only the
+    // accounts lock, which is innermost.
+    uint64_t (*accounts)(char* buffer, uint64_t capacity) = nullptr;
 };
 
 void SetSource(const Source& source);

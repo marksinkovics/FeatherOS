@@ -121,7 +121,8 @@ FONT_WARNING = re.compile(
 HARD_DROP_ROUNDS = 12
 HARD_DROPS_PER_ROUND = 5
 INITIALS_GUARD_SECONDS = 1.2
-SCORE_FILE = "/home/.featherfall"
+SCORE_FOLDER = "/home/Library/featherfall"
+SCORE_FILE = f"{SCORE_FOLDER}/scores"
 SCORE_LINE = re.compile(r"^ABC (\d+)\r?$", re.MULTILINE)
 EVENT_WAIT_SECONDS = 3.0
 QUIET_SECONDS = 0.5
@@ -698,6 +699,9 @@ class Graphics(ScreenCase, Case):
             raise StepFailed("the prompt did not return after fbtest --keep")
 
     def RunGame(self, session, events):
+        session.process.stdin.write(
+            f"mkdir /home/Library\nmkdir {SCORE_FOLDER}\n".encode()
+        )
         events.origin = len(events.Text())
         session.process.stdin.write(
             f"featherfall --seed {GAME_SEED}\n".encode()

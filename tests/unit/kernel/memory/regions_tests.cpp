@@ -383,3 +383,56 @@ TEST_CASE("regions: the array grows by replacing it, and detaching empties the l
     REQUIRE(list.Detach() == nullptr);
     RegionList::FreeArray(nullptr);
 }
+
+TEST_CASE("regions: TableFrames counts the distinct 2 MiB, 1 GiB and 512 GiB windows")
+{
+    RegionList list = MakeList(16);
+    std::array<MappedRegion, 8> removed{};
+    REQUIRE(list.TableFrames() == 0);
+
+    REQUIRE(list.Insert(Make(0, 1)));
+    REQUIRE(list.TableFrames() == 3);
+    // Same 2 MiB window: nothing new.
+    REQUIRE(list.Insert(Make(2, 1)));
+    REQUIRE(list.TableFrames() == 3);
+    // The next 2 MiB window, same 1 GiB window.
+    REQUIRE(list.Insert(Make(512, 1)));
+    REQUIRE(list.TableFrames() == 4);
+    // A region that spans a window boundary touches both.
+    REQUIRE(list.Insert(Make(1023, 2)));
+    REQUIRE(list.TableFrames() == 5);
+    // The next 1 GiB window.
+    REQUIRE(list.Insert(Make(512 * 512, 1)));
+    REQUIRE(list.TableFrames() == 7);
+
+    // Removals never raise the bound, a split included.
+    std::uint64_t before = list.TableFrames();
+    REQUIRE(list.Remove(Address(2), 1, removed.data(), 8) == 1);
+    REQUIRE(list.TableFrames() <= before);
+    before = list.TableFrames();
+    REQUIRE(list.Remove(Address(512 * 512), 1, removed.data(), 8) == 1);
+    REQUIRE(list.TableFrames() == before - 2);
+    Release(list);
+}
+
+TEST_CASE("regions: TableFrames for 1, 2 and 256 regions")
+{
+    for (const std::uint32_t regions : {1U, 2U, 256U})
+    {
+        RegionList list = MakeList(regions);
+        for (std::uint32_t index = 0; index < regions; ++index)
+        {
+            REQUIRE(list.Insert(Make(index * 2, 1)));
+        }
+        REQUIRE(list.TableFrames() == 3);
+        Release(list);
+    }
+    RegionList spread = MakeList(256);
+    for (std::uint32_t index = 0; index < 256; ++index)
+    {
+        REQUIRE(spread.Insert(Make(static_cast<std::uint64_t>(index) * 512, 1)));
+    }
+    // 256 windows of 2 MiB = 512 MiB: one 1 GiB window, one 512 GiB window.
+    REQUIRE(spread.TableFrames() == 256 + 1 + 1);
+    Release(spread);
+}

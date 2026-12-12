@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "kernel/accounts.h"
 #include "kernel/files.h"
 #include "kernel/ipc/local_socket.h"
 #include "kernel/ipc/local_socket_calls.h"
@@ -2197,4 +2198,183 @@ TEST_CASE("local sockets T9: Connect is free to feather- names and needs Ipc for
     const auto ipc_caller = environment.CallerWith(with_ipc, 23);
     const uint64_t third = Calls::CreateSocket(ipc_caller, User::SocketStream, 0);
     CHECK(Calls::Connect(ipc_caller, third, AddressSlot + 0x200) == 0);
+}
+
+namespace
+{
+
+namespace Accounts = FeatherOS::Accounts;
+using Accounts::Resource;
+
+constexpr Accounts::Payer Tenant{1000, false, false};
+
+// Pools small enough to reach the per-user quarter: 2 rings (one connection), 2 names, 2 files.
+struct SmallPools
+{
+    SmallPools()
+    {
+        Accounts::Reset();
+        uint64_t pools[Accounts::ResourceCount] = {};
+        pools[static_cast<size_t>(Resource::LocalConnections)] = 8;
+        pools[static_cast<size_t>(Resource::LocalNames)] = 8;
+        pools[static_cast<size_t>(Resource::InFlight)] = 8;
+        Accounts::Configure(1000, 1ULL << 40, pools);
+    }
+    ~SmallPools()
+    {
+        Accounts::Reset();
+    }
+    static uint64_t Charged(Resource resource)
+    {
+        return Accounts::Charged(Tenant.user, resource);
+    }
+};
+
+} // namespace
+
+TEST_CASE("local sockets S5: a pair charges two rings and gives them back at close",
+          "[local_socket]")
+{
+    Accounting accounting;
+    SmallPools pools;
+    Endpoint* first = nullptr;
+    Endpoint* second = nullptr;
+    REQUIRE(LS::CreatePair(7, &first, &second, Tenant) == 0);
+    CHECK(SmallPools::Charged(Resource::LocalConnections) == 2);
+    CHECK(SmallPools::Charged(Resource::KernelBytes) > 2 * LS::BufferSize);
+    // A user's quarter of the pool is one connection: the next refuses with the pool's error.
+    Endpoint* more = nullptr;
+    Endpoint* more_second = nullptr;
+    const uint64_t before = SmallPools::Charged(Resource::KernelBytes);
+    CHECK(LS::CreatePair(7, &more, &more_second, Tenant) == User::SyscallErrorNoBuffers);
+    CHECK(SmallPools::Charged(Resource::LocalConnections) == 2);
+    CHECK(SmallPools::Charged(Resource::KernelBytes) == before);
+    LS::Close(first);
+    CHECK(SmallPools::Charged(Resource::LocalConnections) == 1);
+    LS::Close(second);
+    CHECK(SmallPools::Charged(Resource::LocalConnections) == 0);
+    CHECK(SmallPools::Charged(Resource::KernelBytes) == 0);
+    // Another user is not held back by the first's account.
+    Endpoint* other_first = nullptr;
+    Endpoint* other_second = nullptr;
+    const Accounts::Payer other{1001, false, false};
+    REQUIRE(LS::CreatePair(7, &other_first, &other_second, other) == 0);
+    LS::Close(other_first);
+    LS::Close(other_second);
+    CHECK(Accounts::Charged(other.user, Resource::KernelBytes) == 0);
+}
+
+TEST_CASE("local sockets S5: a connection is charged to the connector and given back by both ends",
+          "[local_socket]")
+{
+    Accounting accounting;
+    SmallPools pools;
+    const std::string name = Abstract("charged");
+    Endpoint* listener = NewListener(name);
+    Endpoint* client = LS::Create(Tenant);
+    REQUIRE(client != nullptr);
+    CHECK(SmallPools::Charged(Resource::KernelBytes) > 0);
+    CHECK(SmallPools::Charged(Resource::LocalConnections) == 0);
+    REQUIRE(LS::Connect(client, name.data(), name.size(), Peer(9), nullptr, true, Tenant) == 0);
+    CHECK(SmallPools::Charged(Resource::LocalConnections) == 2);
+    Endpoint* server = AcceptFrom(listener);
+    CHECK(SmallPools::Charged(Resource::LocalConnections) == 2);
+    LS::Close(server);
+    CHECK(SmallPools::Charged(Resource::LocalConnections) == 1);
+    LS::Close(client);
+    CHECK(SmallPools::Charged(Resource::LocalConnections) == 0);
+    CHECK(SmallPools::Charged(Resource::KernelBytes) == 0);
+    LS::Close(listener);
+
+    // A connection that waits in a backlog until its listener closes is given back too.
+    listener = NewListener(name);
+    client = LS::Create(Tenant);
+    REQUIRE(LS::Connect(client, name.data(), name.size(), Peer(9), nullptr, true, Tenant) == 0);
+    CHECK(SmallPools::Charged(Resource::LocalConnections) == 2);
+    LS::Close(listener);
+    LS::Close(client);
+    CHECK(SmallPools::Charged(Resource::LocalConnections) == 0);
+    CHECK(SmallPools::Charged(Resource::KernelBytes) == 0);
+
+    // A refused connect leaves nothing charged.
+    listener = NewListener(name);
+    Endpoint* held = LS::Create(Tenant);
+    REQUIRE(LS::Connect(held, name.data(), name.size(), Peer(9), nullptr, true, Tenant) == 0);
+    Endpoint* refused = LS::Create(Tenant);
+    CHECK(LS::Connect(refused, name.data(), name.size(), Peer(9), nullptr, true, Tenant) ==
+          User::SyscallErrorNoBuffers);
+    CHECK(SmallPools::Charged(Resource::LocalConnections) == 2);
+    LS::Close(refused);
+    LS::Close(held);
+    LS::Close(listener);
+    CHECK(SmallPools::Charged(Resource::LocalConnections) == 0);
+    CHECK(SmallPools::Charged(Resource::KernelBytes) == 0);
+}
+
+TEST_CASE("local sockets S5: a bound name is charged and given back at close", "[local_socket]")
+{
+    Accounting accounting;
+    SmallPools pools;
+    Endpoint* endpoints[3];
+    for (Endpoint*& endpoint : endpoints)
+    {
+        endpoint = LS::Create(Tenant);
+        REQUIRE(endpoint != nullptr);
+    }
+    const std::string one = Abstract("one");
+    const std::string two = Abstract("two");
+    const std::string three = Abstract("three");
+    REQUIRE(LS::Bind(endpoints[0], one.data(), one.size(), Tenant) == 0);
+    REQUIRE(LS::Bind(endpoints[1], two.data(), two.size(), Tenant) == 0);
+    CHECK(SmallPools::Charged(Resource::LocalNames) == 2);
+    CHECK(LS::Bind(endpoints[2], three.data(), three.size(), Tenant) == User::SyscallErrorNoBuffers);
+    CHECK(SmallPools::Charged(Resource::LocalNames) == 2);
+    // The refused name was not kept: another user can take it.
+    Endpoint* other = LS::Create();
+    CHECK(LS::Bind(other, three.data(), three.size()) == 0);
+    LS::Close(other);
+    LS::Close(endpoints[0]);
+    CHECK(SmallPools::Charged(Resource::LocalNames) == 1);
+    LS::Close(endpoints[1]);
+    LS::Close(endpoints[2]);
+    CHECK(SmallPools::Charged(Resource::LocalNames) == 0);
+    CHECK(SmallPools::Charged(Resource::KernelBytes) == 0);
+}
+
+TEST_CASE("local sockets S5: queued descriptors are charged to the sender until taken or dropped",
+          "[local_socket]")
+{
+    Accounting accounting;
+    SmallPools pools;
+    LS::SetFileRelease([](void*) {});
+    Endpoint* first = nullptr;
+    Endpoint* second = nullptr;
+    REQUIRE(LS::CreatePair(7, &first, &second) == 0);
+    void* files[2] = {Fake(10), Fake(11)};
+    REQUIRE(LS::Send(first, "a", 1, files, 2, nullptr, true, Tenant) == 1);
+    CHECK(SmallPools::Charged(Resource::InFlight) == 2);
+    // The sender's quarter of 8 is 2 descriptors in flight.
+    CHECK(LS::Send(first, "b", 1, files, 1, nullptr, true, Tenant) ==
+          User::SyscallErrorTooManyReferences);
+    CHECK(SmallPools::Charged(Resource::InFlight) == 2);
+
+    void* taken[LS::MaximumFiles];
+    uint32_t count = 0;
+    char buffer[8];
+    REQUIRE(LS::Receive(second, buffer, 8, taken, &count, nullptr, true) == 1);
+    CHECK(count == 2);
+    CHECK(SmallPools::Charged(Resource::InFlight) == 0);
+
+    // Read without wanting the files: given back as they are released.
+    REQUIRE(LS::Send(first, "c", 1, files, 2, nullptr, true, Tenant) == 1);
+    CHECK(SmallPools::Charged(Resource::InFlight) == 2);
+    REQUIRE(LS::Receive(second, buffer, 8, nullptr, nullptr, nullptr, true) == 1);
+    CHECK(SmallPools::Charged(Resource::InFlight) == 0);
+
+    // Still queued when the receiver closes.
+    REQUIRE(LS::Send(first, "d", 1, files, 2, nullptr, true, Tenant) == 1);
+    CHECK(SmallPools::Charged(Resource::InFlight) == 2);
+    LS::Close(second);
+    CHECK(SmallPools::Charged(Resource::InFlight) == 0);
+    LS::Close(first);
 }

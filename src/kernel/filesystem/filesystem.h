@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_FILESYSTEM_FILESYSTEM_H
 #define FEATHEROS_FILESYSTEM_FILESYSTEM_H
 
+#include "kernel/accounts.h"
 #include "kernel/security/access.h"
 #include "kernel/sync/mutex.h"
 #include "user/syscall_abi.h"
@@ -66,13 +67,15 @@ enum class LinkKind : uint8_t
 
 // What a new file, directory or link starts with. mode is the permission bits, already cut by the
 // file mask and unused by a link; reserve says whether the call may take the blocks a volume keeps
-// for uid 0. A driver without owners ignores all of it.
+// for uid 0. A driver without owners ignores all of it. payer is who a RAM filesystem charges the
+// new node to.
 struct Creation
 {
     uint32_t mode;
     uint32_t owner;
     uint32_t group;
     bool reserve;
+    Accounts::Payer payer = {};
 };
 
 inline constexpr Creation KernelFile{0644, 0, 0, true};

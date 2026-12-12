@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_NETWORK_TCP_CONNECTION_H
 #define FEATHEROS_NETWORK_TCP_CONNECTION_H
 
+#include "kernel/accounts.h"
 #include "tcp.h"
 
 #include <stddef.h>
@@ -49,10 +50,13 @@ public:
     static constexpr size_t MaximumSegmentLength = TcpHeaderSize + TcpMaximumOptionsSize + 1460;
 
     // Starts an active open: the next segment is the SYN. local_mss is what our side receives.
+    // payer is charged the bytes of each ring as it grows, which Release gives back; a ring that
+    // cannot be charged does not grow.
     void Connect(uint16_t local_port, uint16_t remote_port, uint32_t initial_sequence,
-                 uint16_t local_mss);
+                 uint16_t local_mss, const Accounts::Payer& payer = {});
     // Starts a passive open from a SYN a listener received: the next segment is the SYN-ACK.
-    void Accept(const TcpSegment& syn, uint32_t initial_sequence, uint16_t local_mss);
+    void Accept(const TcpSegment& syn, uint32_t initial_sequence, uint16_t local_mss,
+                const Accounts::Payer& payer = {});
     void Receive(const TcpSegment& segment, uint64_t now);
     // Runs the retransmission, persist and TIME-WAIT timers; true when the state or error changed.
     bool OnTimer(uint64_t now);
@@ -95,7 +99,7 @@ public:
 
 private:
     void Start(uint16_t local_port, uint16_t remote_port, uint32_t initial_sequence,
-               uint16_t local_mss);
+               uint16_t local_mss, const Accounts::Payer& payer);
     void ReceiveSynSent(const TcpSegment& segment, uint64_t now);
     bool Acceptable(const TcpSegment& segment) const;
     bool ProcessAcknowledgment(const TcpSegment& segment, uint64_t now);
@@ -121,6 +125,7 @@ private:
 
     TcpBuffer send_buffer;
     TcpBuffer receive_buffer;
+    Accounts::Payer payer;
     uint64_t error;
     uint64_t deadline;
     uint64_t rto;

@@ -3,11 +3,14 @@
 #include "kernel/security/credentials.h"
 #include "kernel/security/derive.h"
 #include "kernel/security/spawn_request.h"
+#include "kernel/security/view.h"
 #include "user/syscall_abi.h"
 
 #include <cstdint>
 #include <cstring>
 #include <random>
+#include <string>
+#include <vector>
 
 namespace
 {
@@ -107,14 +110,33 @@ TEST_CASE("spawn request: every reserved bit and every field without its flag is
     CHECK(refused([](User::SpawnRequest& r) { r.view_count = 1; }));
     CHECK(refused([](User::SpawnRequest& r) { r.descriptors = 3; }));
     CHECK(refused([](User::SpawnRequest& r) { r.working_directory = 0x2000; }));
-    // The view waits for S4, with its flag or without.
+    // The view's flag needs both its fields: 1 to 16 entries at an address.
     CHECK(refused([](User::SpawnRequest& r) { r.flags = User::SpawnSetView; }));
     CHECK(refused(
         [](User::SpawnRequest& r)
         {
             r.flags = User::SpawnSetView;
             r.view = 0x1000;
+        }));
+    CHECK(refused(
+        [](User::SpawnRequest& r)
+        {
+            r.flags = User::SpawnSetView;
             r.view_count = 1;
+        }));
+    CHECK(refused(
+        [](User::SpawnRequest& r)
+        {
+            r.flags = User::SpawnSetView;
+            r.view = 0x1000;
+            r.view_count = User::MaximumViewEntries + 1;
+        }));
+    CHECK(refused(
+        [](User::SpawnRequest& r)
+        {
+            r.flags = User::SpawnSetView;
+            r.view = 0x1000;
+            r.view_count = 0xFFFFFFFF;
         }));
     CHECK(refused(
         [](User::SpawnRequest& r)
@@ -253,6 +275,44 @@ TEST_CASE("spawn request: the cap on children has a ceiling that Identity raises
     CHECK(Security::ChildLimitCeiling(*dropped) == 16);
 }
 
+TEST_CASE("spawn request: the view's flag with 1 to 16 entries is parsed", "[security][spawn_request]")
+{
+    for (const uint32_t count : {1U, 2U, 15U, User::MaximumViewEntries})
+    {
+        User::SpawnRequest request = Empty();
+        request.flags = User::SpawnSetView;
+        request.view = 0x1000;
+        request.view_count = count;
+        Security::SpawnWithRequest parsed;
+        REQUIRE(Parse(request, &parsed) == 0);
+        CHECK(parsed.choice.set_view);
+        CHECK(parsed.choice.view == nullptr);
+        CHECK(parsed.view == 0x1000);
+        CHECK(parsed.view_count == count);
+        CHECK_FALSE(parsed.choice.set_identity);
+        CHECK_FALSE(parsed.choice.set_rights);
+    }
+    Security::SpawnWithRequest plain;
+    REQUIRE(Parse(Empty(), &plain) == 0);
+    CHECK_FALSE(plain.choice.set_view);
+    CHECK(plain.view == 0);
+    CHECK(plain.view_count == 0);
+
+    // The view joins the other fields; an identity does not excuse a missing address.
+    User::SpawnRequest request = Empty();
+    request.flags = User::SpawnSetView | User::SpawnSetRights | User::SpawnSetDirectory;
+    request.view = 0x1000;
+    request.view_count = 3;
+    request.rights = User::RightSignal;
+    request.working_directory = 0x2000;
+    Security::SpawnWithRequest both;
+    REQUIRE(Parse(request, &both) == 0);
+    CHECK(both.choice.set_view);
+    CHECK(both.choice.set_rights);
+    request.view = 0;
+    CHECK(Parse(request) == User::SyscallErrorInvalidArgument);
+}
+
 TEST_CASE("spawn request T1: random requests through the parser and Derive stay inside the parent",
           "[security][spawn_request][derive]")
 {
@@ -263,10 +323,6 @@ TEST_CASE("spawn request T1: random requests through the parser and Derive stay 
         // Mostly requests whose fields follow their flags, with now and then a stray one.
         User::SpawnRequest request = Empty();
         request.flags = random() & 0xFF;
-        if ((request.flags & User::SpawnSetView) != 0 && (random() & 31) != 0)
-        {
-            request.flags &= ~User::SpawnSetView;
-        }
         if ((request.flags & User::SpawnSetGroup) != 0)
         {
             request.flags |= (random() % 100) << User::SpawnGroupShift;
@@ -302,8 +358,8 @@ TEST_CASE("spawn request T1: random requests through the parser and Derive stay 
         }
         if ((request.flags & User::SpawnSetView) != 0)
         {
-            request.view = 8;
-            request.view_count = 1;
+            request.view = random() % 8 == 0 ? 0 : 8;
+            request.view_count = static_cast<uint32_t>(random() % 20);
         }
 
         Security::SpawnWithRequest parsed;
@@ -312,8 +368,9 @@ TEST_CASE("spawn request T1: random requests through the parser and Derive stay 
             continue;
         }
         ++accepted;
-        // What the parse accepted is what the flags selected, and no view is in it.
-        REQUIRE((request.flags & User::SpawnSetView) == 0);
+        REQUIRE((request.view_count != 0) == ((request.flags & User::SpawnSetView) != 0));
+        REQUIRE(parsed.view_count <= User::MaximumViewEntries);
+        REQUIRE(parsed.choice.view == nullptr);
         REQUIRE(parsed.choice.group_count <= User::MaximumGroups);
         REQUIRE(parsed.descriptors <= User::MaximumDescriptorLimit);
         REQUIRE((parsed.file_mask & ~0777U) == 0);
@@ -321,7 +378,10 @@ TEST_CASE("spawn request T1: random requests through the parser and Derive stay 
 
         const uint64_t parent_rights = random() & User::RightsAll;
         const Security::Snapshot parent = ParentWith(parent_rights, random() % 2 == 0 ? 0 : 1000);
-        const Security::Derived derived = Security::Derive(*parent, parsed.choice);
+        // The syscall builds the chosen view; here the parent has none, so any view is within it.
+        Security::SpawnChoice choice = parsed.choice;
+        choice.set_view = false;
+        const Security::Derived derived = Security::Derive(*parent, choice);
         if (derived.credentials == nullptr)
         {
             continue;
@@ -342,6 +402,130 @@ TEST_CASE("spawn request T1: random requests through the parser and Derive stay 
         }
     }
     CHECK(accepted > 1000);
+}
+
+namespace
+{
+
+struct Entry
+{
+    std::string path;
+    uint32_t access;
+};
+
+// A view as plain data, to model Derive's rule without ViewAllows: every bit of every chosen entry
+// must be given by some outer entry that holds its path ('/' ends a component).
+bool Holds(const std::string& outer, const std::string& path)
+{
+    return outer == "/" || path == outer ||
+           (path.size() > outer.size() && path.compare(0, outer.size(), outer) == 0 &&
+            path[outer.size()] == '/');
+}
+
+bool ModelWithin(const std::vector<Entry>& chosen, const std::vector<Entry>* outer)
+{
+    if (outer == nullptr)
+    {
+        return true;
+    }
+    for (const Entry& entry : chosen)
+    {
+        for (uint32_t bit = 1; bit <= 4; bit <<= 1)
+        {
+            if ((entry.access & bit) == 0)
+            {
+                continue;
+            }
+            bool given = false;
+            for (const Entry& held : *outer)
+            {
+                given = given || ((held.access & bit) != 0 && Holds(held.path, entry.path));
+            }
+            if (!given)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+const Security::View* Build(const std::vector<Entry>& entries)
+{
+    std::vector<Security::ViewPath> paths;
+    for (const Entry& entry : entries)
+    {
+        paths.push_back({entry.path.c_str(), static_cast<uint32_t>(entry.path.size()),
+                         entry.access});
+    }
+    return Security::MakeView(paths.data(), static_cast<uint32_t>(paths.size()));
+}
+
+} // namespace
+
+TEST_CASE("spawn request T1: random SpawnWith chains with views stay within their spawner's (V1)",
+          "[security][spawn_request][derive][view]")
+{
+    std::mt19937_64 random(0xB1E5);
+    const char* pool[] = {"/",      "/a",   "/a/b",  "/a/b/c", "/ab",
+                          "/a/bc",  "/home", "/home/u", "/home/user", "/z"};
+    const uint64_t views = Security::LiveViewCount();
+    const uint64_t objects = Security::LiveCount();
+    uint64_t narrowed = 0;
+    uint64_t refused = 0;
+    for (unsigned round = 0; round < 100000; ++round)
+    {
+        std::vector<Entry> current;
+        Security::Snapshot holder = ParentWith(User::RightsAll);
+        bool confined = false;
+        for (unsigned generation = 0; generation < 4; ++generation)
+        {
+            Security::SpawnChoice choice;
+            std::vector<Entry> chosen;
+            const unsigned kind = static_cast<unsigned>(random() % 4);
+            if (kind != 0)
+            {
+                const unsigned count = 1 + static_cast<unsigned>(random() % 3);
+                for (unsigned index = 0; index < count; ++index)
+                {
+                    chosen.push_back({pool[random() % 10], 1 + static_cast<uint32_t>(random() % 7)});
+                }
+            }
+            const Security::View* made = chosen.empty() ? nullptr : Build(chosen);
+            choice.set_view = made != nullptr;
+            choice.view = made;
+            const bool expected = !choice.set_view || ModelWithin(chosen, confined ? &current : nullptr);
+
+            const Security::Derived derived = Security::Derive(*holder, choice);
+            Security::Release(made);
+            if (!expected)
+            {
+                REQUIRE(derived.credentials == nullptr);
+                REQUIRE(derived.error == User::SyscallErrorNotPermitted);
+                ++refused;
+                break;
+            }
+            REQUIRE(derived.credentials != nullptr);
+            Security::Snapshot child(derived.credentials);
+            if (choice.set_view)
+            {
+                REQUIRE(child->view != nullptr);
+                REQUIRE(child->view->count == chosen.size());
+                current = chosen;
+                confined = true;
+                ++narrowed;
+            }
+            else
+            {
+                REQUIRE(child->view == holder->view);
+            }
+            holder = std::move(child);
+        }
+    }
+    CHECK(narrowed > 10000);
+    CHECK(refused > 1000);
+    CHECK(Security::LiveViewCount() == views);
+    CHECK(Security::LiveCount() == objects);
 }
 
 namespace

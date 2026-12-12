@@ -113,20 +113,23 @@ func outcomeWord(_ outcome: Outcome) -> String {
     }
 }
 
-func homeFile(_ name: String) -> String {
+func homeFile(_ name: String, folderName: String) -> String {
     guard let home = getenv("HOME"), home.pointee != 0 else {
         return "/tmp/\(name)"
     }
     let directory = String(cString: home)
-    return directory == "/" ? "/\(name)" : "\(directory)/\(name)"
+    let base = directory == "/" ? "" : directory
+    // A confined app can reach only its own folder, which `desktop` makes before it starts one.
+    let folder = "\(base)/Library/wickdeep"
+    return access(folder, 0) == 0 ? "\(folder)/\(folderName)" : "\(base)/\(name)"
 }
 
 func savePath() -> String {
-    homeFile(".wickdeep-save")
+    homeFile(".wickdeep-save", folderName: "save")
 }
 
 func hallPath() -> String {
-    homeFile(".wickdeep-runs")
+    homeFile(".wickdeep-runs", folderName: "runs")
 }
 
 func readFile(path: String, limit: Int) -> [UInt8]? {

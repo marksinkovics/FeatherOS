@@ -42,6 +42,7 @@ add_executable(featheros_unit_tests
     kernel/filesystem/mount_table_tests.cpp
     kernel/filesystem/path_tests.cpp
     kernel/filesystem/symbolic_link_tests.cpp
+    kernel/filesystem/resource_charge_tests.cpp
     kernel/filesystem/pin_tests.cpp
     kernel/filesystem/pipe_tests.cpp
     kernel/filesystem/recording_driver.cpp
@@ -115,6 +116,7 @@ add_executable(featheros_unit_tests
     kernel/usb/scsi_tests.cpp
     kernel/usb/service_tests.cpp
     kernel/usb/storage_driver_tests.cpp
+    kernel/accounts_tests.cpp
     kernel/security/access_tests.cpp
     kernel/security/derive_tests.cpp
     kernel/security/files_source_tests.cpp
@@ -123,6 +125,7 @@ add_executable(featheros_unit_tests
     kernel/security/set_id_tests.cpp
     kernel/security/signal_tests.cpp
     kernel/security/spawn_request_tests.cpp
+    kernel/security/view_tests.cpp
     kernel/sync/volume_mutex_tests.cpp
     kernel/support/physical_memory.cpp
     support/network_stubs.cpp
@@ -177,6 +180,7 @@ add_executable(featheros_unit_tests
     kernel/process/init_config_tests.cpp
     kernel/process/init_control_tests.cpp
     kernel/process/process_arguments_tests.cpp
+    kernel/process/process_accounts_source_tests.cpp
     kernel/process/process_table_tests.cpp
     kernel/process/signals_tests.cpp
     kernel/splash/log_view_tests.cpp
@@ -370,6 +374,7 @@ add_executable(featheros_unit_tests
     user/shape_tests.cpp
     user/nine_slice_tests.cpp
     user/outlines_tests.cpp
+    user/portal_tests.cpp
     user/outline_renderer_tests.cpp
     user/graphics/deflate_tests.cpp
     user/graphics/png_tests.cpp
@@ -639,6 +644,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/greeter/view.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/placement.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/scene/scene.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/portal/grants.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/accounts.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/console_keeper.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/control.cpp"
@@ -885,12 +891,14 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/usb/xhci/td.cpp"
     "${FEATHEROS_ROOT}/src/kernel/usb/xhci/transfer.cpp"
     "${FEATHEROS_ROOT}/src/kernel/process_arguments.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/accounts.cpp"
     "${FEATHEROS_ROOT}/src/kernel/security/access.cpp"
     "${FEATHEROS_ROOT}/src/kernel/security/credentials.cpp"
     "${FEATHEROS_ROOT}/src/kernel/security/derive.cpp"
     "${FEATHEROS_ROOT}/src/kernel/security/rights.cpp"
     "${FEATHEROS_ROOT}/src/kernel/security/signal_rule.cpp"
     "${FEATHEROS_ROOT}/src/kernel/security/spawn_request.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/security/view.cpp"
     "${FEATHEROS_ROOT}/src/kernel/splash/log_view.cpp"
     "${FEATHEROS_ROOT}/src/kernel/splash/player.cpp"
     "${FEATHEROS_ROOT}/src/kernel/sync/volume_mutex.cpp"

@@ -40,6 +40,29 @@ uint32_t RegionList::FirstEndingAfter(uint64_t address) const
     return low;
 }
 
+uint64_t RegionList::TableFrames() const
+{
+    constexpr unsigned Shifts[] = {21, 30, 39};
+    uint64_t frames = 0;
+    for (const unsigned shift : Shifts)
+    {
+        // Regions are sorted and apart, so the windows they touch only go up.
+        uint64_t next_unseen = 0;
+        for (uint32_t index = 0; index < count; ++index)
+        {
+            const uint64_t first = regions[index].start >> shift;
+            const uint64_t last = (End(regions[index]) - 1) >> shift;
+            const uint64_t from = first > next_unseen ? first : next_unseen;
+            if (last >= from)
+            {
+                frames += last - from + 1;
+                next_unseen = last + 1;
+            }
+        }
+    }
+    return frames;
+}
+
 const MappedRegion* RegionList::Find(uint64_t address) const
 {
     const uint32_t index = FirstEndingAfter(address);

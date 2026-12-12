@@ -111,6 +111,9 @@ public:
     // must take what it can and stop watching what it cannot use. One descriptor at a time.
     void Watch(int descriptor, uint32_t interest, std::function<void(uint32_t ready)> handler);
     void SetWatchInterest(uint32_t interest);
+    // Like Watch for several descriptors that are only read; `handler` runs when one is ready
+    // and may call this again for the new set.
+    void WatchReaders(const std::vector<int>& descriptors, std::function<void()> handler);
     void Unwatch();
 
     ConnectionHub& Hub();
@@ -176,6 +179,7 @@ private:
     std::function<void()> m_open_handler;
     std::function<void(std::string_view)> m_note_handler;
     bool m_note_delivered = false;
+    void RunWatchHandler();
     std::function<void()> m_quit_handler;
     std::function<void(uint32_t)> m_watch_handler;
     int m_watched = -1;

@@ -67,6 +67,8 @@ PARTS = (
     "tasks",
     "viewer",
     "files-usb",
+    "portal",
+    "portalnotes",
     "together",
     "games",
 )
@@ -77,12 +79,16 @@ WINDOW_INSET = 20
 # program of the person that counts primes for minutes, so it is the first
 # row by CPU; the compositor's row belongs to root. The question's own End
 # Task button shares its name with the window's, so Enter takes it (the
-# dialog focuses it).
+# dialog focuses it). A row shows up with no CPU reading, and the sampler
+# reads once a second, so the first dump follows an advance past a sample:
+# without it the dump can take the rows in their first order and their cells
+# from the next reading.
 TASKS_SCRIPT_PATH = "/tmp/t"
 TASKS_BUSY = "/system/threads 1 1000000000"
 TASKS_SCRIPT = (
     "wait Table Processes --timeout 600000",
     "wait Row threads --timeout 600000",
+    "advance 1500",
     "dump",
     "do Row compositor Select",
     "advance 500",
@@ -98,7 +104,79 @@ TASKS_SCRIPT = (
     "advance 3000",
     "dump",
 )
-TASKS_LISTED, TASKS_ROOT, TASKS_ASKED, TASKS_ENDED = 3, 6, 11, 16
+TASKS_LISTED, TASKS_ROOT, TASKS_ASKED, TASKS_ENDED = 4, 7, 12, 17
+
+# T32: `portaltest`, a confined app, opens and saves through the portal's
+# dialog, which `uitest` drives. The dialog hides ~/Library, and a save name
+# with a slash starts the Name field empty. The first Write Back saves the
+# document that was opened, the second the one that was named. The dialog
+# opens below the app's window, so a click on the part of it the app does not
+# cover raises it before the keys go to it. Time is held while uitest runs, so
+# the app's 20 ms poll for the portal's answer moves only on an `advance`.
+PORTAL_SEED = f"{HOME}/open.txt"
+PORTAL_SAVED = f"{HOME}/saved.txt"
+PORTAL_SCRIPT_PATH = "/tmp/portal.script"
+PORTAL_ITEM = "open.txt  (12 B)"
+PORTAL_TEXT = "portal-saved"
+PORTAL_SCRIPT_SECONDS = 150
+PORTAL_SCRIPT = (
+    "wait Button 'Choose Open' --timeout 600000",
+    "do Button 'Choose Open' Press",
+    "wait TextField Path --timeout 60000",
+    f"do TextField Path SetText {HOME}/Library",
+    "click 600 450",
+    "click TextField Path",
+    "key Enter",
+    "wait Label 'That folder cannot be opened.' --timeout 30000",
+    "dump",
+    f"do TextField Path SetText {HOME}",
+    "key Enter",
+    f"wait ListItem '{PORTAL_ITEM}' --timeout 30000",
+    f"do ListItem '{PORTAL_ITEM}' Select",
+    "do Button Open Press",
+    "wait Label 'open: open.txt 12' --timeout 30000",
+    "dump",
+    "do Button 'Write Back' Press",
+    "wait Label 'save: open.txt done' --timeout 30000",
+    "dump",
+    "do Button 'Choose Save' Press",
+    "wait TextField Name --timeout 60000",
+    "dump",
+    "do TextField Name SetText saved.txt",
+    "do Button Save Press",
+    "advance 3000",
+    "dump --desktop",
+    "do Button 'Write Back' Press",
+    "wait Label 'save: saved.txt done' --timeout 30000",
+    "dump",
+)
+# S8-3: Notes, confined by its shipped entry, opens the same file through the
+# portal, takes new text and saves it back through the grant.
+PORTALNOTES_SCRIPT_PATH = "/tmp/portalnotes.script"
+PORTALNOTES_SCRIPT = (
+    "wait Button Open --window notes --timeout 600000",
+    "do Button Open Press --window notes",
+    "wait TextField Path --timeout 60000",
+    f"do TextField Path SetText {HOME}",
+    "key Enter",
+    f"wait ListItem '{PORTAL_ITEM}' --timeout 30000",
+    f"do ListItem '{PORTAL_ITEM}' Select",
+    "do Button Open Press --window portal",
+    "advance 1000",
+    "dump --window notes",
+    f"do TextArea Text SetText {PORTAL_TEXT} --window notes",
+    "do Button Save Press --window notes",
+    "advance 3000",
+    "dump --window notes",
+)
+(PORTALNOTES_OPENED, PORTALNOTES_SAVED) = [
+    number
+    for number, line in enumerate(PORTALNOTES_SCRIPT, 1)
+    if line.startswith("dump")
+]
+(PORTAL_REFUSED, PORTAL_OPENED, PORTAL_WRITTEN, PORTAL_NAMING, PORTAL_DONE) = [
+    number for number, line in enumerate(PORTAL_SCRIPT, 1) if line == "dump"
+]
 
 # V2: Files opens a PNG of the disk (tools/create_test_disk.py) in the Viewer
 # on a double click that `uitest` makes; the window's screenshot is read back
@@ -236,6 +314,8 @@ class Apps(GamesPart, ShellUi):
             raise RuntimeError(
                 f"APPS_PART={self.apps_part} is not terminal, files, "
                 "settings, notes, tasks, viewer, files-usb, together or games"
+                "settings, notes, tasks, portal, portalnotes, together or "
+                "games"
             )
 
     @property
@@ -246,6 +326,8 @@ class Apps(GamesPart, ShellUi):
         started = {
             "notes": "notes,calculator",
             "tasks": "tasks,busy",
+            "portal": "portaltest",
+            "portalnotes": "notes",
             "files": "files",
             "viewer": "files",
             "files-usb": "nop",
@@ -268,6 +350,15 @@ class Apps(GamesPart, ShellUi):
             compositor += (
                 f" --start-role assistive 'files --log {FILES_LOG}"
                 f" {STICK_POINT}'"
+            )
+        if self.apps_part == "portal":
+            compositor += (
+                f" --start-role tester 'uitest --script {PORTAL_SCRIPT_PATH}'"
+            )
+        if self.apps_part == "portalnotes":
+            compositor += (
+                " --start-role tester 'uitest --script "
+                f"{PORTALNOTES_SCRIPT_PATH}'"
             )
         return (
             f"desktop --user {USER} --log --apps /tmp/apps "
@@ -320,6 +411,12 @@ class Apps(GamesPart, ShellUi):
         if self.apps_part == "files-usb":
             yield from self.FilesUsbMain()
             return
+        if self.apps_part == "portal":
+            yield from self.PortalMain()
+            return
+        if self.apps_part == "portalnotes":
+            yield from self.PortalNotesMain()
+            return
         if self.apps_part != "notes":
             yield from super().Main()
             return
@@ -330,7 +427,7 @@ class Apps(GamesPart, ShellUi):
         for line in (
             "mkdir /tmp/apps",
             f"write {NOTES_FILE} seed",
-            f"chown {USER} {NOTES_FILE}",
+            f"chown 1000 {NOTES_FILE}",
             "echo name=Notes > /tmp/apps/notes.app",
             f"echo command=/system/notes {NOTES_FILE} >> /tmp/apps/notes.app",
             "echo name=Calculator > /tmp/apps/calculator.app",
@@ -939,6 +1036,128 @@ class Apps(GamesPart, ShellUi):
             lambda scene: self.Frame(scene, "Task Manager") is None,
         )
 
+    def PortalMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        for line in (
+            "mkdir /tmp/apps",
+            f"write {PORTAL_SEED} portal-seed",
+            f"chown 1000 {PORTAL_SEED}",
+            "echo name=Portal Test > /tmp/apps/portaltest.app",
+            "echo command=/system/portaltest >> /tmp/apps/portaltest.app",
+            "echo confined=yes >> /tmp/apps/portaltest.app",
+            f'echo "{PORTAL_SCRIPT[0]}" > {PORTAL_SCRIPT_PATH}',
+            *(
+                f'echo "{line}" >> {PORTAL_SCRIPT_PATH}'
+                for line in PORTAL_SCRIPT[1:]
+            ),
+        ):
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Until(
+            mark,
+            "the Portal Test window",
+            lambda scene: self.Frame(scene, "Portal Test") is not None,
+        )
+        self.stage = "the script that opens and saves through the portal"
+        self.stage_limit = PORTAL_SCRIPT_SECONDS
+        while Segment(self.out, len(PORTAL_SCRIPT))[1] is None:
+            yield
+        self.failure = self.PortalChecked()
+
+    def PortalNotesMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        for line in (
+            "mkdir /tmp/apps",
+            f"write {PORTAL_SEED} portal-seed",
+            f"chown 1000 {PORTAL_SEED}",
+            "cp /system/apps/notes.app /tmp/apps/notes.app",
+            f'echo "{PORTALNOTES_SCRIPT[0]}" > {PORTALNOTES_SCRIPT_PATH}',
+            *(
+                f'echo "{line}" >> {PORTALNOTES_SCRIPT_PATH}'
+                for line in PORTALNOTES_SCRIPT[1:]
+            ),
+        ):
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Until(
+            mark,
+            "the Notes window",
+            lambda scene: self.Frame(scene, "Notes") is not None,
+        )
+        self.stage = "the script that opens and saves Notes through the portal"
+        self.stage_limit = PORTAL_SCRIPT_SECONDS
+        while Segment(self.out, len(PORTALNOTES_SCRIPT))[1] is None:
+            yield
+        self.failure = self.PortalNotesChecked()
+
+    def PortalNotesChecked(self):
+        for number in range(1, len(PORTALNOTES_SCRIPT) + 1):
+            _text, code = Segment(self.out, number)
+            if code != 0:
+                return (
+                    f"uitest step {number} ({PORTALNOTES_SCRIPT[number - 1]})"
+                    f" exited with {code}"
+                )
+        if b"portal-seed" not in Segment(self.out, PORTALNOTES_OPENED)[0]:
+            return "Notes did not show the file the portal opened"
+        if PORTAL_TEXT.encode() not in Segment(self.out, PORTALNOTES_SAVED)[0]:
+            return "Notes did not show the text that was saved"
+        return None
+
+    def PortalChecked(self):
+        steps = {}
+        for number in range(1, len(PORTAL_SCRIPT) + 1):
+            steps[number] = Segment(self.out, number)
+        for number, (_text, code) in steps.items():
+            if code != 0:
+                return (
+                    f"uitest step {number} ({PORTAL_SCRIPT[number - 1]}) "
+                    f"exited with {code}"
+                )
+        if b"That folder cannot be opened." not in steps[PORTAL_REFUSED][0]:
+            return "the dialog did not refuse ~/Library"
+        if b"open: open.txt 12" not in steps[PORTAL_OPENED][0]:
+            return "the app did not get the file that was picked"
+        if b"save: open.txt done" not in steps[PORTAL_WRITTEN][0]:
+            return "the opened file was not saved through its grant"
+        if b"escape" in steps[PORTAL_NAMING][0]:
+            return "the save dialog took a name with a slash from the app"
+        if b"save: saved.txt done" not in steps[PORTAL_DONE][0]:
+            return "the named file was not saved through its grant"
+        return None
+
+    def PortalCheck(self, paths=(PORTAL_SEED, PORTAL_SAVED)):
+        debugfs = FindE2fsprogs("debugfs")
+        e2fsck = FindE2fsprogs("e2fsck")
+        if debugfs is None or e2fsck is None:
+            return "debugfs not found; install e2fsprogs"
+        with tempfile.TemporaryDirectory() as work:
+            volume = Path(work) / "root.img"
+            volume.write_bytes(
+                PartitionBytes(self.args.disk, ROOT_START, FAT16_START)
+            )
+            subprocess.run([e2fsck, "-fy", str(volume)], capture_output=True)
+            found = {
+                path: Debugfs(debugfs, str(volume), f"cat {path}")
+                for path in paths
+            }
+        for path, content in found.items():
+            if content != PORTAL_TEXT.encode():
+                return f"{path} holds {content!r}, not {PORTAL_TEXT!r}"
+        return None
+
     def TasksChecked(self):
         steps = {}
         for number in range(1, len(TASKS_SCRIPT) + 1):
@@ -1231,6 +1450,10 @@ class Apps(GamesPart, ShellUi):
             return self.ViewerCheck()
         if problem is None and self.apps_part == "files-usb":
             return self.FilesUsbCheck()
+        if problem is None and self.apps_part == "portal":
+            return self.PortalCheck()
+        if problem is None and self.apps_part == "portalnotes":
+            return self.PortalCheck((PORTAL_SEED,))
         if problem is not None or self.apps_part != "notes":
             return problem
         debugfs = FindE2fsprogs("debugfs")

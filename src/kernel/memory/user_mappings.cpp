@@ -1,5 +1,6 @@
 #include "kernel/memory/user_mappings.h"
 
+#include "kernel/accounts.h"
 #include "kernel/memory/heap.h"
 #include "kernel/memory/memory_object.h"
 #include "kernel/memory/page_allocator.h"
@@ -95,6 +96,12 @@ MapAttempt AttemptMapLocked(UserProgram& program, MappedRegion wanted, const uin
     {
         return MapAttempt::NoMemory;
     }
+    if (!SyncTableChargeLocked(program))
+    {
+        MappedRegion removed;
+        program.regions.Remove(start, pages, &removed, 1);
+        return MapAttempt::NoMemory;
+    }
     for (uint64_t page = 0; page < pages; ++page)
     {
         const uint64_t frame = frames != nullptr
@@ -111,6 +118,7 @@ MapAttempt AttemptMapLocked(UserProgram& program, MappedRegion wanted, const uin
         }
         MappedRegion removed;
         program.regions.Remove(start, pages, &removed, 1);
+        SyncTableChargeLocked(program);
         *touched = page > 0;
         if (*touched)
         {
@@ -182,6 +190,7 @@ uint32_t UnmapChunkLocked(UserProgram& program, uint64_t start, uint64_t pages,
     {
         return count;
     }
+    SyncTableChargeLocked(program);
     if (count != 0)
     {
         if (split_object != nullptr)
@@ -211,7 +220,7 @@ uint32_t UnmapChunkLocked(UserProgram& program, uint64_t start, uint64_t pages,
             if (pieces[index].kind == RegionKind::Anonymous)
             {
                 frames[(*frame_count)++] = frame;
-                --program.mapped_page_count;
+                UnchargePagesLocked(program, 1);
             }
         }
     }
@@ -234,21 +243,10 @@ void ReleasePieces(const MappedRegion* pieces, uint32_t count)
     }
 }
 
-// A map's charge on mapped_page_count, taken before its frames and kept on success only.
-bool ChargeLocked(UserProgram& program, uint64_t pages) REQUIRES(program.memory_lock)
-{
-    if (pages > program.page_limit || program.mapped_page_count + pages > program.page_limit)
-    {
-        return false;
-    }
-    program.mapped_page_count += static_cast<uint32_t>(pages);
-    return true;
-}
-
 void Uncharge(UserProgram& program, uint64_t pages)
 {
     Sync::SpinLockGuard guard(program.memory_lock);
-    program.mapped_page_count -= static_cast<uint32_t>(pages);
+    UnchargePagesLocked(program, pages);
 }
 
 // Frames that were never mapped, or unmapped with the shootdown done, back to the allocator.
@@ -261,6 +259,43 @@ void FreeFrames(const uint64_t* frames, uint64_t count)
 }
 
 } // namespace
+
+bool ChargePagesLocked(UserProgram& program, uint64_t pages)
+{
+    if (pages > program.page_limit || program.mapped_page_count + pages > program.page_limit ||
+        !Accounts::Charge(program.payer, Accounts::Resource::UserPages, pages))
+    {
+        return false;
+    }
+    program.mapped_page_count += static_cast<uint32_t>(pages);
+    return true;
+}
+
+void UnchargePagesLocked(UserProgram& program, uint64_t pages)
+{
+    program.mapped_page_count -= static_cast<uint32_t>(pages);
+    Accounts::Uncharge(program.payer, Accounts::Resource::UserPages, pages);
+}
+
+bool SyncTableChargeLocked(UserProgram& program)
+{
+    const uint64_t needed = program.regions.TableFrames();
+    if (needed > program.table_pages)
+    {
+        if (!Accounts::Charge(program.payer, Accounts::Resource::UserPages,
+                              needed - program.table_pages))
+        {
+            return false;
+        }
+    }
+    else if (needed < program.table_pages)
+    {
+        Accounts::Uncharge(program.payer, Accounts::Resource::UserPages,
+                           program.table_pages - needed);
+    }
+    program.table_pages = static_cast<uint32_t>(needed);
+    return true;
+}
 
 void NoteUnmappedLocked(UserProgram& program)
 {
@@ -302,7 +337,7 @@ uint64_t MapAnonymous(UserProgram& program, uint64_t pages, PageFlags protection
     }
     {
         Sync::SpinLockGuard guard(program.memory_lock);
-        if (!ChargeLocked(program, pages))
+        if (!ChargePagesLocked(program, pages))
         {
             return User::SyscallErrorNoMemory;
         }
@@ -425,6 +460,7 @@ void ReleaseMappings(UserProgram& program, uint64_t chunk_pages)
             const MappedRegion region = program.regions.At(index);
             const uint64_t chunk = region.pages < chunk_pages ? region.pages : chunk_pages;
             program.regions.Remove(RegionEnd(region) - chunk * PageSize, chunk, &piece, 1);
+            SyncTableChargeLocked(program);
             removed_region = chunk == region.pages;
             for (uint64_t page = 0; page < piece.pages; ++page)
             {
@@ -561,7 +597,7 @@ void ReleaseThreadStack(UserProgram& program, uint32_t slot)
             if (UnmapUserPage(program.address_space, page, &frames[count]))
             {
                 ++count;
-                --program.mapped_page_count;
+                UnchargePagesLocked(program, 1);
             }
         }
     }

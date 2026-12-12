@@ -89,7 +89,6 @@ constexpr uint64_t KnownFlags = User::OpenRead | User::OpenWrite | User::OpenCre
                                 User::OpenNonBlocking | User::OpenNoControllingTerminal |
                                 User::OpenNoFollow | User::OpenExclusive | User::OpenNoLinks;
 constexpr uint32_t InitialOpenDiskFiles = 64;
-constexpr uint32_t MaximumOpenDiskFiles = 1024;
 constexpr uint32_t InitialDescriptors = 32;
 // Linux's permissions for terminals, pipes and sockets.
 constexpr uint32_t TerminalMode = 0620;
@@ -109,6 +108,8 @@ struct DiskFileUse
     VFS::FileKey key;
     uint32_t readers;
     bool writer;
+    // The first opener, charged one DiskFiles for the entry's life.
+    Accounts::Payer payer;
 };
 
 // A heap array that doubles from InitialOpenDiskFiles to MaximumOpenDiskFiles; nothing holds a
@@ -199,7 +200,8 @@ uint64_t ReserveUseLocked() REQUIRES(table_lock)
     return disk_file_count == disk_file_capacity ? GrowDiskFilesLocked() : 0;
 }
 
-uint64_t AddUse(const VFS::FileKey& key, bool writable) REQUIRES(table_lock)
+uint64_t AddUse(const VFS::FileKey& key, bool writable, const Accounts::Payer& payer)
+    REQUIRES(table_lock)
 {
     DiskFileUse* use = FindUse(key);
     if (use != nullptr)
@@ -216,7 +218,11 @@ uint64_t AddUse(const VFS::FileKey& key, bool writable) REQUIRES(table_lock)
     {
         return reserved;
     }
-    disk_files[disk_file_count++] = {key, writable ? 0U : 1U, writable};
+    if (!Accounts::Charge(payer, Accounts::Resource::DiskFiles, 1))
+    {
+        return User::SyscallErrorTooManyFilesInSystem;
+    }
+    disk_files[disk_file_count++] = {key, writable ? 0U : 1U, writable, payer};
     return 0;
 }
 
@@ -237,6 +243,7 @@ void DropUse(const VFS::FileKey& key, bool writable) REQUIRES(table_lock)
     }
     if (!use->writer && use->readers == 0)
     {
+        Accounts::Uncharge(use->payer, Accounts::Resource::DiskFiles, 1);
         *use = disk_files[--disk_file_count];
     }
 }
@@ -790,8 +797,12 @@ public:
 
     // The checks that depend on what the call found, from the nodes kept by the last Enter,
     // or EnterPair; the first path's, or the second's.
-    uint64_t Also(Want want, bool second_path = false) const
+    uint64_t Also(Want want, bool second_path = false)
     {
+        if (const uint64_t refused = AlsoView(want, second_path); refused != 0)
+        {
+            return refused;
+        }
         const Chain& kept = chain[second_path ? 1 : 0];
         switch (want)
         {
@@ -841,6 +852,13 @@ public:
         return 0;
     }
 
+    // The view's verdict for want on the kept path, ahead of any mode (5.4): a name outside is
+    // ENOENT, one inside without the bits is EACCES.
+    uint64_t AlsoView(Want want, bool second_path = false)
+    {
+        return ViewError(second_path ? SecondPath() : Path(), want);
+    }
+
     // An existing regular file in a sticky directory that others can write is opened with a
     // creating open only by its owner or the directory's, uid 0 too.
     uint64_t AlsoOpenCreate() const
@@ -853,8 +871,18 @@ public:
     }
 
     // The first path's file may get a second name. A directory is left to the call's own error.
-    uint64_t AlsoLinkHard() const
+    // The new name is as writable as its folder, so the view must give the source w as well as r:
+    // nothing makes a name given r writable (V1).
+    uint64_t AlsoLinkHard()
     {
+        if (const uint64_t refused = AlsoView(Want::Read); refused != 0)
+        {
+            return refused;
+        }
+        if (const uint64_t refused = AlsoView(Want::Write); refused != 0)
+        {
+            return refused;
+        }
         const Chain& kept = chain[0];
         return !kept.present || IsDirectoryNode(kept.last) ||
                        Security::MayLinkHard(*subject, kept.last)
@@ -1082,11 +1110,43 @@ private:
         {
             return walked;
         }
-        if (!Security::ViewAllows(subject->view, walk->path, ViewBitsOf(want)))
+        if (const uint64_t refused = ViewError(walk->path, want); refused != 0)
         {
-            return User::SyscallErrorNotFound;
+            return refused;
         }
         return WalkError(CheckOuter(walk->path));
+    }
+
+    // CreateIn and RemoveFrom change the directory holding the last name, so that is the path the
+    // view is asked about: an entry itself is never created, removed or renamed.
+    uint64_t ViewError(const char* physical, Want want)
+    {
+        if (subject->view == nullptr)
+        {
+            return 0;
+        }
+        const char* judged = physical;
+        if (want == Want::CreateIn || want == Want::RemoveFrom)
+        {
+            uint32_t parent = 0;
+            for (uint32_t index = 0; physical[index] != '\0'; ++index)
+            {
+                parent = physical[index] == '/' ? index : parent;
+            }
+            char* const scratch = first->target;
+            Copy(scratch, physical, parent > 0 ? parent : 1);
+            judged = scratch;
+        }
+        switch (Security::CheckView(subject->view, judged, ViewBitsOf(want)))
+        {
+        case Security::ViewResult::Allowed:
+            return 0;
+        case Security::ViewResult::Denied:
+            return User::SyscallErrorAccessDenied;
+        case Security::ViewResult::Outside:
+            break;
+        }
+        return User::SyscallErrorNotFound;
     }
 
     // Checks search on the directories above the mount point of every mount that physical's path
@@ -1425,7 +1485,7 @@ bool ModeBits(uint64_t mode, uint32_t fallback, uint32_t* bits)
 Filesystem::Creation CreationFor(const Caller& caller, uint32_t bits)
 {
     return {bits & ~caller.file_mask, caller.credentials->user, caller.credentials->group,
-            caller.credentials->user == 0};
+            caller.credentials->user == 0, caller.payer};
 }
 
 bool MayReserve(const Caller& caller)
@@ -1532,8 +1592,8 @@ uint64_t AddPointerLocked(Table* table, uint64_t flags) REQUIRES(table_lock)
 }
 
 uint64_t OpenDeviceLocked(Table* table, uint64_t flags, uint32_t node,
-                          const Controlling& controlling, const Security::Credentials& credentials)
-    REQUIRES(table_lock)
+                          const Controlling& controlling, const Security::Credentials& credentials,
+                          const Accounts::Payer& payer) REQUIRES(table_lock)
 {
     const Devices::Device device = Devices::DeviceOf(node);
     // Every refusal comes before anything is created, so a refused open changes nothing.
@@ -1566,7 +1626,7 @@ uint64_t OpenDeviceLocked(Table* table, uint64_t flags, uint32_t node,
         break;
     case Devices::Device::PseudoTerminalMaster:
     {
-        const uint64_t created = PseudoTerminals::Create(&pair);
+        const uint64_t created = PseudoTerminals::Create(&pair, payer);
         if (created != 0)
         {
             return created;
@@ -1880,7 +1940,12 @@ uint64_t Open(Table* table, const char* path, uint64_t flags, const Caller& call
     {
         return User::SyscallErrorLoop;
     }
-    uint64_t denied = 0;
+    uint64_t denied = (flags & User::OpenRead) != 0 ? authorized.AlsoView(Want::Read) : 0;
+    denied = denied == 0 && writable ? authorized.AlsoView(Want::Write) : denied;
+    if (denied != 0)
+    {
+        return denied;
+    }
     if (authorized.LastPresent())
     {
         denied = (flags & User::OpenRead) != 0 ? authorized.Also(Want::Read) : 0;
@@ -1934,7 +1999,7 @@ uint64_t Open(Table* table, const char* path, uint64_t flags, const Caller& call
     {
         VFS::Close(&handle);
         Sync::MutexGuard guard(table_lock);
-        return OpenDeviceLocked(table, flags, node, controlling, *caller.credentials);
+        return OpenDeviceLocked(table, flags, node, controlling, *caller.credentials, caller.payer);
     }
     OpenFile* const file = NewFile(Kind::File, (flags & User::OpenRead) != 0, writable);
     if (file == nullptr)
@@ -1953,7 +2018,7 @@ uint64_t Open(Table* table, const char* path, uint64_t flags, const Caller& call
         counted = FreeSlotLocked(table, 0);
         if (!User::IsSyscallError(counted) && VFS::IsTracked(handle))
         {
-            const uint64_t added = AddUse(VFS::KeyOf(handle), writable);
+            const uint64_t added = AddUse(VFS::KeyOf(handle), writable, caller.payer);
             counted = User::IsSyscallError(added) ? added : counted;
         }
     }
@@ -2200,7 +2265,8 @@ uint64_t Write(Table* table, uint64_t descriptor, const void* buffer, uint64_t l
     return result;
 }
 
-uint64_t CreatePipe(Table* table, uint64_t flags, uint64_t* read_end, uint64_t* write_end)
+uint64_t CreatePipe(Table* table, uint64_t flags, uint64_t* read_end, uint64_t* write_end,
+                    const Accounts::Payer& payer)
 {
     if ((flags & ~(User::PipeCloseOnExec | User::PipeNonBlocking)) != 0)
     {
@@ -2216,7 +2282,7 @@ uint64_t CreatePipe(Table* table, uint64_t flags, uint64_t* read_end, uint64_t* 
     }
     OpenFile* const reading = NewFile(Kind::Pipe, true, false);
     OpenFile* const writing = NewFile(Kind::Pipe, false, true);
-    Pipes::Pipe* pipe = reading == nullptr || writing == nullptr ? nullptr : Pipes::Create();
+    Pipes::Pipe* pipe = reading == nullptr || writing == nullptr ? nullptr : Pipes::Create(payer);
     if (pipe == nullptr)
     {
         if (reading != nullptr)
@@ -2243,10 +2309,11 @@ uint64_t CreatePipe(Table* table, uint64_t flags, uint64_t* read_end, uint64_t* 
     return 0;
 }
 
-uint64_t CreateSocket(Table* table, uint64_t family, uint64_t type, uint64_t protocol)
+uint64_t CreateSocket(Table* table, uint64_t family, uint64_t type, uint64_t protocol,
+                      const Accounts::Payer& payer)
 {
     Network::Sockets::Socket* socket = nullptr;
-    const uint64_t result = Network::Sockets::Create(family, type, protocol, &socket);
+    const uint64_t result = Network::Sockets::Create(family, type, protocol, &socket, payer);
     if (User::IsSyscallError(result))
     {
         return result;
@@ -2287,10 +2354,10 @@ void RegisterFileRelease()
 
 } // namespace
 
-uint64_t CreateLocalSocket(Table* table, uint64_t flags)
+uint64_t CreateLocalSocket(Table* table, uint64_t flags, const Accounts::Payer& payer)
 {
     RegisterFileRelease();
-    LocalSockets::Endpoint* const endpoint = LocalSockets::Create();
+    LocalSockets::Endpoint* const endpoint = LocalSockets::Create(payer);
     if (endpoint == nullptr)
     {
         return User::SyscallErrorNoMemory;
@@ -2323,11 +2390,11 @@ uint64_t AddLocalSocket(Table* table, LocalSockets::Endpoint* endpoint, uint64_t
 }
 
 uint64_t CreateLocalSocketPair(Table* table, uint64_t flags, uint64_t owner, uint64_t* first,
-                               uint64_t* second)
+                               uint64_t* second, const Accounts::Payer& payer)
 {
     RegisterFileRelease();
     LocalSockets::Endpoint* endpoints[2];
-    const uint64_t created = LocalSockets::CreatePair(owner, &endpoints[0], &endpoints[1]);
+    const uint64_t created = LocalSockets::CreatePair(owner, &endpoints[0], &endpoints[1], payer);
     if (User::IsSyscallError(created))
     {
         return created;
@@ -3312,6 +3379,10 @@ uint64_t Rename(const char* from, const char* to, const Caller& caller, uint64_t
     {
         return User::SyscallErrorNotFound;
     }
+    if (const uint64_t denied = authorized.AlsoView(Want::Read); denied != 0)
+    {
+        return denied;
+    }
     if (const uint64_t denied = authorized.Also(Want::CreateIn, true); denied != 0)
     {
         return denied;
@@ -3618,6 +3689,10 @@ uint64_t ChangeMode(const char* path, uint64_t mode, uint64_t flags, const Calle
     {
         return walked;
     }
+    if (const uint64_t denied = authorized.Also(Want::Attributes); denied != 0)
+    {
+        return denied;
+    }
     path = authorized.Path();
     VFS::FileInfo info;
     if (!VFS::Stat(path, &info))
@@ -3673,6 +3748,10 @@ uint64_t ChangeOwner(const char* path, uint64_t ids, uint64_t flags, const Calle
     if (walked != 0)
     {
         return walked;
+    }
+    if (const uint64_t denied = authorized.Also(Want::Attributes); denied != 0)
+    {
+        return denied;
     }
     path = authorized.Path();
     VFS::FileInfo info;
@@ -3973,7 +4052,7 @@ uint64_t OpenProgramNode(const Caller& caller, const char* path, VFS::FileHandle
         uint64_t added = 0;
         {
             Sync::MutexGuard guard(table_lock);
-            added = AddUse(VFS::KeyOf(*handle), false);
+            added = AddUse(VFS::KeyOf(*handle), false, caller.payer);
         }
         if (User::IsSyscallError(added))
         {

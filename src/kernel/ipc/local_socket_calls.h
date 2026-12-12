@@ -28,6 +28,8 @@ struct Caller
     // The caller's credentials, one snapshot the caller of the call keeps alive across it. Bind,
     // Connect and Listen need it (null is SyscallErrorNotPermitted); the others ignore it.
     const Security::Credentials* credentials = nullptr;
+    // What the caller's new endpoints, names, rings and queued descriptors are charged to.
+    Accounts::Payer payer = {};
 };
 
 // On the kernel stack, which is 16 KiB.

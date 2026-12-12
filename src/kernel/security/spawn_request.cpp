@@ -35,13 +35,14 @@ uint64_t ParseSpawnRequest(const User::SpawnRequest& request, SpawnWithRequest* 
     const bool rights = (request.flags & User::SpawnSetRights) != 0;
     const bool descriptors = (request.flags & User::SpawnLimitDescriptors) != 0;
     const bool directory = (request.flags & User::SpawnSetDirectory) != 0;
+    const bool view = (low & User::SpawnSetView) != 0;
 
     // The group is the high half, and only a flag gives it a meaning, as for Spawn.
     bool valid = (low & ~(SpawnFlagBits | RequestFlagBits)) == 0 &&
                  ((low & User::SpawnSetGroup) != 0 || (request.flags & ~LowMask) == 0);
-    // No view before S4: neither its flag nor its fields.
-    valid =
-        valid && (low & User::SpawnSetView) == 0 && request.view == 0 && request.view_count == 0;
+    valid = valid && (view ? request.view != 0 && request.view_count >= 1 &&
+                                 request.view_count <= User::MaximumViewEntries
+                           : request.view == 0 && request.view_count == 0);
     if (identity)
     {
         valid =
@@ -80,6 +81,9 @@ uint64_t ParseSpawnRequest(const User::SpawnRequest& request, SpawnWithRequest* 
     }
     result.choice.set_rights = rights;
     result.choice.rights = request.rights;
+    result.choice.set_view = view;
+    result.view = request.view;
+    result.view_count = request.view_count;
     result.limit_descriptors = descriptors;
     result.descriptors = request.descriptors;
     result.set_directory = directory;

@@ -21,9 +21,11 @@ enum class Kind : uint8_t
     Fsstat,
     DiskStats,
     NetStat,
+    Accounts,
     ProcessDirectory,
     ProcessStatusFile,
     ProcessMapsFile,
+    ProcessViewFile,
 };
 
 constexpr char MemoryInfoName[] = "meminfo";
@@ -35,15 +37,17 @@ constexpr char PartitionsName[] = "partitions";
 constexpr char FsstatName[] = "fsstat";
 constexpr char DiskStatsName[] = "diskstats";
 constexpr char NetStatName[] = "netstat";
-constexpr const char* FixedNames[] = {MemoryInfoName, SystemStatName, MountsName,
-                                      UsbName,        KernelLogName,  PartitionsName,
-                                      FsstatName,     DiskStatsName,  NetStatName};
-constexpr Kind FixedKinds[] = {Kind::MemoryInfo, Kind::SystemStat, Kind::Mounts,
-                               Kind::UsbDevices, Kind::KernelLog,  Kind::Partitions,
-                               Kind::Fsstat,     Kind::DiskStats,  Kind::NetStat};
+constexpr char AccountsName[] = "accounts";
+constexpr const char* FixedNames[] = {MemoryInfoName, SystemStatName, MountsName, UsbName,
+                                      KernelLogName,  PartitionsName, FsstatName, DiskStatsName,
+                                      NetStatName,    AccountsName};
+constexpr Kind FixedKinds[] = {Kind::MemoryInfo, Kind::SystemStat, Kind::Mounts, Kind::UsbDevices,
+                               Kind::KernelLog,  Kind::Partitions, Kind::Fsstat, Kind::DiskStats,
+                               Kind::NetStat,    Kind::Accounts};
 constexpr uint32_t FixedCount = sizeof(FixedNames) / sizeof(FixedNames[0]);
 constexpr char StatusName[] = "status";
 constexpr char MapsName[] = "maps";
+constexpr char ViewName[] = "view";
 
 Source source = {};
 
@@ -128,6 +132,10 @@ Kind Classify(const char* path, uint64_t* process_id)
     {
         return Kind::NetStat;
     }
+    if (Equals(path, AccountsName))
+    {
+        return Kind::Accounts;
+    }
     const char* rest;
     if (!ParseProcessId(path, process_id, &rest) || !ProcessExists(*process_id))
     {
@@ -145,7 +153,11 @@ Kind Classify(const char* path, uint64_t* process_id)
     {
         return Kind::ProcessStatusFile;
     }
-    return Equals(rest + 1, MapsName) ? Kind::ProcessMapsFile : Kind::None;
+    if (Equals(rest + 1, MapsName))
+    {
+        return Kind::ProcessMapsFile;
+    }
+    return Equals(rest + 1, ViewName) ? Kind::ProcessViewFile : Kind::None;
 }
 
 const char* StateName(char state)
@@ -173,7 +185,7 @@ size_t Length(const char* text)
     return length;
 }
 
-// The root is 1 and the fixed files follow it; each process has three numbers past them.
+// The root is 1 and the fixed files follow it; each process has four numbers past them.
 constexpr uint64_t RootSerialNumber = 1;
 constexpr uint64_t FirstProcessSerialNumber = 16;
 
@@ -201,12 +213,16 @@ uint64_t SerialNumber(Kind kind, uint64_t process_id)
         return RootSerialNumber + 8;
     case Kind::NetStat:
         return RootSerialNumber + 9;
+    case Kind::Accounts:
+        return RootSerialNumber + 10;
     case Kind::ProcessDirectory:
-        return FirstProcessSerialNumber + 3 * process_id;
+        return FirstProcessSerialNumber + 4 * process_id;
     case Kind::ProcessStatusFile:
-        return FirstProcessSerialNumber + 3 * process_id + 1;
+        return FirstProcessSerialNumber + 4 * process_id + 1;
     case Kind::ProcessMapsFile:
-        return FirstProcessSerialNumber + 3 * process_id + 2;
+        return FirstProcessSerialNumber + 4 * process_id + 2;
+    case Kind::ProcessViewFile:
+        return FirstProcessSerialNumber + 4 * process_id + 3;
     case Kind::None:
         break;
     }
@@ -227,6 +243,7 @@ Attributes DescribeNode(Kind kind, uint64_t process_id)
     case Kind::ProcessDirectory:
     case Kind::ProcessStatusFile:
     case Kind::ProcessMapsFile:
+    case Kind::ProcessViewFile:
     {
         ProcessStatus status = {};
         if (source.process_status == nullptr || !source.process_status(process_id, &status))
@@ -436,6 +453,12 @@ bool FormatCredentials(const ProcessStatus& status, char* buffer, size_t capacit
                             status.confined ? 1 : 0, status.set_id ? 1 : 0);
 }
 
+bool FormatViewFile(uint64_t process_id, char* buffer, size_t capacity)
+{
+    buffer[0] = '\0';
+    return source.process_view == nullptr || source.process_view(process_id, buffer, capacity);
+}
+
 // One line per range: "<start>-<end> <rw-> <kind>", with the object's length in pages after an
 // object.
 bool FormatMaps(uint64_t process_id, char* buffer, size_t capacity)
@@ -605,6 +628,14 @@ bool Generate(const char* path, char* buffer, size_t* length)
         }
         formatted = true;
         break;
+    case Kind::Accounts:
+        buffer[0] = '\0';
+        if (source.accounts != nullptr)
+        {
+            buffer[source.accounts(buffer, MaximumAccountsFileSize - 1)] = '\0';
+        }
+        formatted = true;
+        break;
     case Kind::ProcessStatusFile:
     {
         ProcessStatus status = {};
@@ -630,6 +661,9 @@ bool Generate(const char* path, char* buffer, size_t* length)
     }
     case Kind::ProcessMapsFile:
         formatted = FormatMaps(process_id, buffer, MaximumMapsFileSize);
+        break;
+    case Kind::ProcessViewFile:
+        formatted = FormatViewFile(process_id, buffer, MaximumViewFileSize);
         break;
     default:
         return false;
@@ -661,8 +695,12 @@ size_t FileCapacity(const char* path)
         return MaximumFsstatFileSize;
     case Kind::DiskStats:
         return MaximumDiskstatsFileSize;
+    case Kind::Accounts:
+        return MaximumAccountsFileSize;
     case Kind::ProcessMapsFile:
         return MaximumMapsFileSize;
+    case Kind::ProcessViewFile:
+        return MaximumViewFileSize;
     default:
         return MaximumFileSize;
     }
@@ -741,10 +779,11 @@ bool AttributesOfNumber(uint64_t serial_number, Attributes* attributes)
     if (serial_number >= FirstProcessSerialNumber)
     {
         const uint64_t index = serial_number - FirstProcessSerialNumber;
-        process_id = index / 3;
-        kind = index % 3 == 0   ? Kind::ProcessDirectory
-               : index % 3 == 1 ? Kind::ProcessStatusFile
-                                : Kind::ProcessMapsFile;
+        process_id = index / 4;
+        kind = index % 4 == 0   ? Kind::ProcessDirectory
+               : index % 4 == 1 ? Kind::ProcessStatusFile
+               : index % 4 == 2 ? Kind::ProcessMapsFile
+                                : Kind::ProcessViewFile;
     }
     else
     {
@@ -778,12 +817,14 @@ bool ReadDirectory(const char* path, uint32_t index, Filesystem::DirectoryEntry*
     const Kind kind = Classify(path, &process_id);
     if (kind == Kind::ProcessDirectory)
     {
-        if (index > 1)
+        constexpr const char* ProcessNames[] = {StatusName, MapsName, ViewName};
+        constexpr Kind ProcessKinds[] = {Kind::ProcessStatusFile, Kind::ProcessMapsFile,
+                                         Kind::ProcessViewFile};
+        if (index >= 3)
         {
             return false;
         }
-        SetEntry(entry, index == 0 ? StatusName : MapsName,
-                 index == 0 ? Kind::ProcessStatusFile : Kind::ProcessMapsFile, process_id);
+        SetEntry(entry, ProcessNames[index], ProcessKinds[index], process_id);
         return true;
     }
     if (kind != Kind::Root)

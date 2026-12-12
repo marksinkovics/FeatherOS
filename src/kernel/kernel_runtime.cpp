@@ -1,5 +1,6 @@
 #include "kernel_runtime.h"
 
+#include "kernel/accounts.h"
 #include "kernel/arch/cpu_features.h"
 #include "kernel/arch/display.h"
 #include "kernel/arch/keyboard.h"
@@ -13,7 +14,10 @@
 #include "kernel/console.h"
 #include "kernel/display/display.h"
 #include "kernel/elf/elf_loader.h"
+#include "kernel/files.h"
 #include "kernel/filesystem/initramfs.h"
+#include "kernel/filesystem/tmpfs.h"
+#include "kernel/ipc/local_socket.h"
 #include "kernel/filesystem/drivers.h"
 #include "kernel/filesystem/vfs.h"
 #include "kernel/framebuffer/framebuffer.h"
@@ -939,10 +943,27 @@ void StartNetwork(KLogger& logger, const BootInfo& boot_info)
     }
 }
 
+// No pool charges the accounts yet, so their sizes are 0 here and their limits with them.
+void ConfigureAccounts()
+{
+    Memory::PageAllocatorStats stats = {};
+    Memory::GetPageAllocatorStats(&stats);
+    uint64_t pools[Accounts::ResourceCount] = {};
+    pools[static_cast<size_t>(Accounts::Resource::LocalConnections)] = LocalSockets::MaximumBuffers;
+    pools[static_cast<size_t>(Accounts::Resource::LocalNames)] = LocalSockets::MaximumNames;
+    pools[static_cast<size_t>(Accounts::Resource::InFlight)] = User::MaximumInFlightDescriptors;
+    pools[static_cast<size_t>(Accounts::Resource::PseudoTerminals)] = User::MaximumPseudoTerminals;
+    pools[static_cast<size_t>(Accounts::Resource::TmpBytes)] = Tmpfs::MaximumBytes;
+    pools[static_cast<size_t>(Accounts::Resource::TmpEntries)] = Tmpfs::MaximumEntries;
+    pools[static_cast<size_t>(Accounts::Resource::DiskFiles)] = Files::MaximumOpenDiskFiles;
+    Accounts::Configure(stats.total_frames, stats.total_frames * Memory::PageSize, pools);
+}
+
 } // namespace
 
 [[noreturn]] void Run(KLogger& logger, const BootInfo& boot_info)
 {
+    ConfigureAccounts();
     Process::Initialize(boot_info.hhdm_offset);
     Arch::Power::Initialize(boot_info.acpi_rsdp_physical, boot_info.platform_data);
     InitializeDisplay(logger, boot_info.framebuffer, boot_info.platform_data,

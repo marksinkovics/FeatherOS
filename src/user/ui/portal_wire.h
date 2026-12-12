@@ -1,0 +1,84 @@
+#ifndef FEATHEROS_USER_UI_PORTAL_WIRE_H
+#define FEATHEROS_USER_UI_PORTAL_WIRE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+namespace FeatherOS::UI
+{
+
+// `feather-user-portal-<uid>` (docs/design/security-S8.md 2): fixed-size records. No request
+// carries a path; the portal opens only what the user chose in its own dialog.
+constexpr size_t PortalTitleBytes = 128;
+constexpr size_t PortalExtensionBytes = 128;
+constexpr size_t PortalNameBytes = 256;
+
+// One chunk of a save; a request or answer fits in one frame too.
+constexpr size_t PortalChunkBytes = 4096;
+
+enum class PortalOp : uint32_t
+{
+    Open = 1,
+    SaveAs = 2,
+    SaveBegin = 3,
+    SaveChunk = 4,
+    SaveEnd = 5,
+    Answer = 6,
+};
+
+enum class PortalError : uint32_t
+{
+    None = 0,
+    Cancelled = 1,
+    NotPermitted = 2,
+    NotFound = 3,
+    TooLarge = 4,
+    Changed = 5,
+    Link = 6,
+    Failed = 7,
+};
+
+// Every message is a header and `length` bytes of the op's record; a SaveChunk holds raw bytes and
+// SaveEnd none. SaveBegin names the grant, and the bytes follow in chunks that add up to `bytes`.
+struct PortalFrame
+{
+    uint32_t op; // a PortalOp
+    uint32_t length;
+};
+static_assert(sizeof(PortalFrame) == 8);
+
+struct PortalOpen
+{
+    char title[PortalTitleBytes];
+    char extensions[PortalExtensionBytes];
+};
+static_assert(sizeof(PortalOpen) == 256 && offsetof(PortalOpen, title) == 0 &&
+              offsetof(PortalOpen, extensions) == 128);
+
+struct PortalSaveAs
+{
+    char title[PortalTitleBytes];
+    char extensions[PortalExtensionBytes];
+    char name[PortalNameBytes];
+};
+static_assert(sizeof(PortalSaveAs) == 512 && offsetof(PortalSaveAs, name) == 256);
+
+struct PortalSaveBegin
+{
+    uint32_t grant;
+    uint32_t bytes;
+};
+static_assert(sizeof(PortalSaveBegin) == 8);
+
+// For an Open, one descriptor comes with it.
+struct PortalAnswer
+{
+    uint32_t grant;
+    uint32_t error; // a PortalError
+    char name[PortalNameBytes];
+};
+static_assert(sizeof(PortalAnswer) == 264 && offsetof(PortalAnswer, name) == 8);
+
+} // namespace FeatherOS::UI
+
+#endif

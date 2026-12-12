@@ -8,5 +8,6 @@ category=Accessories
 keywords=text editor write
 flags=
 role=
-rights=all
+rights=signal,ipc
 view=
+confined=yes
