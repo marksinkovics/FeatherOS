@@ -147,3 +147,60 @@ TEST_CASE("settings T18: availability is the row's sentence, or a key the shell 
     model.Heard(ask.serial, std::string(row.key) + "=dusk");
     CHECK(model.DisabledReason(row).empty());
 }
+
+TEST_CASE("settings search: words match in any case, in any order, in the pane or its rows",
+          "[settings][model][search]")
+{
+    const SP::Pane& appearance = *SP::FindPane("appearance");
+    const SP::Pane& workspaces = *SP::FindPane("workspaces");
+    const SP::Pane& about = *SP::FindPane("about");
+    CHECK(PaneFound(appearance, ""));
+    CHECK(PaneFound(appearance, "   "));
+    CHECK(PaneFound(appearance, "apPEAR"));
+    CHECK(PaneFound(appearance, "personal"));
+    CHECK(PaneFound(appearance, "accent"));
+    CHECK(PaneFound(appearance, "high contrast"));
+    CHECK(PaneFound(appearance, "contrast  high"));
+    CHECK_FALSE(PaneFound(appearance, "wrap"));
+    CHECK(PaneFound(workspaces, "wrap"));
+    CHECK(PaneFound(workspaces, "workspaces wrap"));
+    CHECK_FALSE(PaneFound(workspaces, "wrap zebra"));
+    CHECK(PaneFound(about, "about"));
+    CHECK_FALSE(PaneFound(about, "wrap"));
+    CHECK(PaneFound(*SP::FindPane("datetime"), "24-hour"));
+}
+
+TEST_CASE("settings search: a row is shown when its text or its pane's name matches",
+          "[settings][model][search]")
+{
+    const SP::Pane& workspaces = *SP::FindPane("workspaces");
+    REQUIRE(workspaces.rows.size() == 3);
+    for (const SP::Row& row : workspaces.rows)
+    {
+        CHECK(RowShown(workspaces, row, ""));
+        CHECK(RowShown(workspaces, row, "workspaces"));
+    }
+    CHECK_FALSE(RowShown(workspaces, workspaces.rows[0], "wrap"));
+    CHECK(RowShown(workspaces, workspaces.rows[2], "wrap"));
+    CHECK(RowShown(workspaces, workspaces.rows[2], "workspaces wrap"));
+    CHECK(RowShown(workspaces, workspaces.rows[1], "SNAP"));
+    CHECK_FALSE(RowShown(workspaces, workspaces.rows[1], "wrap"));
+    const SP::Pane& appearance = *SP::FindPane("appearance");
+    size_t shown = 0;
+    for (const SP::Row& row : appearance.rows)
+    {
+        shown += RowShown(appearance, row, "ember") ? 1 : 0;
+    }
+    CHECK(shown == 1);
+}
+
+TEST_CASE("settings search: the query is bounded", "[settings][model][search]")
+{
+    const SP::Pane& appearance = *SP::FindPane("appearance");
+    // Only the first 64 bytes and 8 words count.
+    CHECK(PaneFound(appearance, std::string(64, ' ') + "zebra"));
+    CHECK(PaneFound(appearance, "a a a a a a a a zebra"));
+    CHECK_FALSE(PaneFound(appearance, "a a a a a a a zebra"));
+    CHECK_FALSE(PaneFound(appearance, std::string(63, ' ') + "zebra"));
+    CHECK_FALSE(PaneFound(appearance, "zebra" + std::string(200, ' ')));
+}

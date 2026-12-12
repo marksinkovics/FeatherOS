@@ -220,7 +220,7 @@ TEST_CASE("the look carries the theme, the flags and the counts", "[settings]")
 TEST_CASE("a bad value is the default and one problem", "[settings]")
 {
     const char* const bad[] = {
-        "theme.family=neon",  "theme.family=",       "theme.mode=auto",    "theme.mode=Dark",
+        "theme.family=neon",  "theme.family=",       "theme.mode=Auto",    "theme.mode=Dark",
         "theme.accent=red",   "motion=yes",          "window.buttons=up",  "wallpaper=photo",
         "workspaces.count=0", "workspaces.count=10", "workspaces.count=x", "workspaces.count=-1",
         "dock.size=31",       "dock.size=65",        "dock.size=4x",       "notify.dnd=1",
@@ -676,6 +676,40 @@ TEST_CASE("the saver gives one message for a full disk and keeps nothing pending
     CHECK(saver.Poll(11000, &message) == SettingsSaver::Result::Saved);
 }
 
+TEST_CASE("theme.mode auto is read, written and answered, and a fixed mode ends it", "[settings]")
+{
+    const Settings settings = Parse("theme.mode=auto\n");
+    CHECK(settings.theme_auto);
+    CHECK(FormatSettings(settings).find("theme.mode=auto\n") != std::string::npos);
+    CHECK(Parse(FormatSettings(settings)).theme_auto);
+
+    Settings live = DefaultSettings();
+    bool changed = false;
+    CHECK(SettingAnswer("theme.mode=auto", &live, &changed) == "theme.mode=auto");
+    CHECK(changed);
+    live.theme_light = true;
+    CHECK(SettingAnswer("theme.mode=auto", &live, &changed) == "theme.mode=auto");
+    CHECK_FALSE(changed);
+    CHECK(SettingAnswer("theme.mode", &live, &changed) == "theme.mode=auto");
+    CHECK(SettingAnswer("theme.mode=light", &live, &changed) == "theme.mode=light");
+    CHECK(changed);
+    CHECK_FALSE(live.theme_auto);
+    CHECK(live.theme_light);
+    CHECK(SettingAnswer("theme.mode=auto", &live, &changed) == "theme.mode=auto");
+    CHECK(SettingAnswer("theme.mode=dark", &live, &changed) == "theme.mode=dark");
+    CHECK_FALSE(live.theme_auto);
+    CHECK_FALSE(live.theme_light);
+
+    Settings before = DefaultSettings();
+    Settings after = before;
+    after.theme_auto = true;
+    CHECK(ChangedSettings(before, after) == std::vector<std::string>{"theme.mode=auto"});
+    // The look the clock picks is not a change the file or a client hears of.
+    Settings flipped = after;
+    flipped.theme_light = true;
+    CHECK(ChangedSettings(after, flipped).empty());
+}
+
 // M44 C1, T16: the shell's side of the relay (D23, I16).
 TEST_CASE("settings relay T16: a set changes the value and answers it as the file writes it",
           "[settings][relay]")
@@ -717,7 +751,7 @@ TEST_CASE("settings relay T16: an unknown key or a value that is not valid is re
 {
     const char* const refused[] = {
         "theme.family=neon",
-        "theme.mode=auto",
+        "theme.mode=Auto",
         "theme.accent=",
         "motion=maybe",
         "workspaces.count=0",

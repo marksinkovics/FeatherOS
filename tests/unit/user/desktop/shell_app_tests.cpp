@@ -124,3 +124,58 @@ TEST_CASE("shell app C2: the shell asks for Super+, to open Settings", "[setting
     }
     CHECK(found);
 }
+
+namespace
+{
+
+uint32_t LastTheme(const FakePeer& peer)
+{
+    for (size_t at = peer.requests.size(); at > 0; --at)
+    {
+        if (peer.requests[at - 1].opcode == W::Opcode::SetLook)
+        {
+            return peer.requests[at - 1].body.set_look.theme;
+        }
+    }
+    return 99;
+}
+
+} // namespace
+
+TEST_CASE("shell app D31: theme.mode=auto sends the light look from 07:00 by the bar's clock",
+          "[settings][shell-app]")
+{
+    const struct
+    {
+        const char* clock;
+        uint32_t theme;
+    } cases[] = {{"2026-12-12 06:59", 0}, {"2026-12-12 07:00", 1},
+                 {"2026-12-12 18:59", 1}, {"2026-12-12 19:00", 0}};
+    for (const auto& expected : cases)
+    {
+        NoHome no_home;
+        FakePeer peer;
+        Connection connection(&peer);
+        REQUIRE(connection.Open("shell"));
+        UI::Application application(connection);
+        application.SetStill(true);
+        Shell::ShellOptions options;
+        options.apps = "/nonexistent-apps";
+        options.clock = expected.clock;
+        Shell::ShellApp shell(application, connection, options);
+        REQUIRE(shell.Start());
+        CHECK(LastTheme(peer) == 0);
+
+        shell.OnAppSetting(7, Ask(1, "theme.mode=auto"));
+        CHECK(std::string(LastValue(peer)->text) == "theme.mode=auto");
+        CHECK(LastTheme(peer) == expected.theme);
+
+        shell.OnAppSetting(7, Ask(2, "theme.mode=dark"));
+        CHECK(LastTheme(peer) == 0);
+        shell.OnAppSetting(7, Ask(3, "theme.mode=light"));
+        CHECK(LastTheme(peer) == 1);
+        shell.OnAppSetting(7, Ask(4, "theme.mode=auto"));
+        CHECK(LastTheme(peer) == expected.theme);
+        CHECK(peer.violations.empty());
+    }
+}

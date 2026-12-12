@@ -974,13 +974,13 @@ class Apps(GamesPart, ShellUi):
         )
         time.sleep(2)
         yield from self.Switch("Settings")
-        # Tab focuses the first grid, Right selects its first cell and Return
-        # opens it, Appearance; there the second Tab reaches the mode, which
-        # Right moves to Light.
-        for key in ("tab", "right", "ret"):
-            self.Tap(key)
-            time.sleep(0.5)
-        time.sleep(1)
+        # Tab focuses the search field, and "appear" then Return opens the
+        # first match, Appearance; there the second Tab reaches the mode,
+        # which Right moves to Light.
+        self.Tap("tab")
+        time.sleep(0.5)
+        self.TypeLine("appear")
+        time.sleep(1.5)
         for key in ("tab", "tab", "right"):
             self.Tap(key)
             time.sleep(0.5)

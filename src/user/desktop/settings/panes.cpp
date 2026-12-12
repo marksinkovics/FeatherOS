@@ -8,7 +8,7 @@ namespace
 
 constexpr Option Families[] = {
     {"dusk", "Dusk"}, {"paper", "Paper"}, {"ember", "Ember"}, {"hc", "High Contrast"}};
-constexpr Option Modes[] = {{"dark", "Dark"}, {"light", "Light"}};
+constexpr Option Modes[] = {{"dark", "Dark"}, {"light", "Light"}, {"auto", "Auto"}};
 constexpr Option Accents[] = {{"default", "Default"}, {"blue", "Blue"},    {"teal", "Teal"},
                               {"green", "Green"},     {"amber", "Amber"},  {"coral", "Coral"},
                               {"pink", "Pink"},       {"violet", "Violet"}};
@@ -22,7 +22,13 @@ constexpr Row AppearanceRows[] = {
      "theme.family",
      Families,
      {}},
-    {"mode", "Mode", "Dark or light", Control::Choice, "theme.mode", Modes, {}},
+    {"mode",
+     "Mode",
+     "Dark or light; Auto is light from 07:00 to 19:00",
+     Control::Choice,
+     "theme.mode",
+     Modes,
+     {}},
     {"accent",
      "Accent colour",
      "The colour of selections and buttons",
@@ -215,6 +221,16 @@ constexpr Row NotifyRows[] = {
      {}},
 };
 
+constexpr Row DateTimeRows[] = {
+    {"clock24",
+     "24-hour clock",
+     "Show the time as 00:00 to 23:59",
+     Control::Switch,
+     {},
+     {},
+     NotAvailableYet},
+};
+
 constexpr std::string_view NoSound = "FeatherOS has no sound driver";
 constexpr std::string_view NoPower = "FeatherOS has no battery or sleep support";
 
@@ -238,7 +254,7 @@ constexpr Pane Table[] = {
     {"network", "Network", Group::Network, {}, NoNetworkChanges, Info::Network},
     {"sharing", "Sharing", Group::Network, {}, NotAvailableYet},
     {"users", "Users", Group::System, {}, NotAvailableYet},
-    {"datetime", "Date & Time", Group::System, {}, NoZoneChanges, Info::DateTime},
+    {"datetime", "Date & Time", Group::System, DateTimeRows, NoZoneChanges, Info::DateTime},
     {"services", "Services", Group::System, {}, NotAvailableYet},
     {"about", "About", Group::System, {}, {}, Info::About},
 };

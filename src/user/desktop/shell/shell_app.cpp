@@ -312,6 +312,7 @@ void ShellApp::LoadSettings()
     ApplyBarItems();
     m_notices.SetSeconds(m_settings.notify_seconds);
     m_notices.SetDnd(m_settings.dnd);
+    SyncAutoMode();
     m_connection.SetLook(LookOf(m_settings));
     Say("look theme %u accent %u flags %u workspaces %u dnd %s seconds %u",
         ThemeNumber(m_settings.theme_family, m_settings.theme_light), m_settings.accent,
@@ -342,6 +343,7 @@ void ShellApp::OnAppSetting(uint32_t app, const Wire::SettingSet& body)
     Say("setting %u \"%s\" -> \"%s\"", app, Plain(body.text).c_str(),
         Plain(answer.c_str()).c_str());
     m_announced = m_settings;
+    SyncAutoMode();
     if (changed)
     {
         ApplyAskedSettings(before);
@@ -921,9 +923,30 @@ bool ShellApp::OpenBar()
 void ShellApp::ClockDue()
 {
     m_clock_timer = 0;
+    if (SyncAutoMode())
+    {
+        m_connection.SetLook(LookOf(m_settings));
+    }
     m_calendar.Refresh(ClockSeconds());
     RefreshBar();
     ArmClock();
+}
+
+bool ShellApp::SyncAutoMode()
+{
+    if (!m_settings.theme_auto)
+    {
+        return false;
+    }
+    const bool light = AutoModeLight(ClockSeconds());
+    if (light == m_settings.theme_light)
+    {
+        return false;
+    }
+    m_settings.theme_light = light;
+    m_announced.theme_light = light;
+    Say("auto mode %s", light ? "light" : "dark");
+    return true;
 }
 
 void ShellApp::ArmClock()
@@ -1920,6 +1943,7 @@ void ShellApp::SetThemeFamily(uint32_t family)
 
 void ShellApp::SetThemeMode(ThemeMode mode)
 {
+    m_settings.theme_auto = false;
     m_settings.theme_light = mode == ThemeMode::Light;
     ApplyLook();
 }

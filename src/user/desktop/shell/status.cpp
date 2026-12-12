@@ -34,6 +34,8 @@ namespace
 
 constexpr int64_t SecondsPerDay = 86400;
 constexpr int64_t MillisecondsPerMinute = 60000;
+constexpr int64_t AutoLightFrom = 7 * 3600;
+constexpr int64_t AutoLightUntil = 19 * 3600;
 
 struct Civil
 {
@@ -154,6 +156,13 @@ std::string ClockDate(int64_t epoch_seconds)
     snprintf(text, sizeof(text), "%s %d %s", Weekdays[parts.weekday],
              static_cast<int>(parts.civil.day), Months[parts.civil.month - 1]);
     return text;
+}
+
+bool AutoModeLight(int64_t epoch_seconds)
+{
+    const int64_t second_of_day =
+        epoch_seconds - FloorDivide(epoch_seconds, SecondsPerDay) * SecondsPerDay;
+    return second_of_day >= AutoLightFrom && second_of_day < AutoLightUntil;
 }
 
 bool ParseClock(std::string_view text, int64_t* epoch_seconds)

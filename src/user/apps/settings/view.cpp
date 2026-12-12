@@ -3,6 +3,7 @@
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/icon_grid.h"
 #include "user/ui/controls/scroll_view.h"
+#include "user/ui/controls/text_field.h"
 #include "user/ui/layout.h"
 
 #include <algorithm>
@@ -145,11 +146,10 @@ const std::string& View::PaneId() const
     return m_pane;
 }
 
-void View::BuildGrid()
+std::unique_ptr<UI::Box> View::BuildGridBody()
 {
-    auto page = Column(Margin / 2, Margin);
-    page->SetRole(UI::Role::Window);
-    page->SetLabel("Settings");
+    auto body = Column(Margin / 2, 0);
+    bool any = false;
     for (size_t group = 0; group < SP::GroupCount; ++group)
     {
         const auto kind = static_cast<SP::Group>(group);
@@ -159,18 +159,81 @@ void View::BuildGrid()
         std::vector<std::string> ids;
         for (const SP::Pane& pane : SP::Panes())
         {
-            if (pane.group == kind)
+            if (pane.group == kind && PaneFound(pane, m_query))
             {
                 grid->AddItem(pane.name, GlyphFor(pane.id));
                 ids.emplace_back(pane.id);
             }
         }
+        if (ids.empty())
+        {
+            continue;
+        }
+        any = true;
         grid->SetOnActivated([this, ids = std::move(ids)](size_t index)
                              { ShowPane(ids[std::min(index, ids.size() - 1)]); });
-        page->Add(
+        body->Add(
             std::make_unique<UI::Label>(std::string(SP::GroupName(kind)), UI::TypeRole::Heading));
-        page->Add(std::move(grid));
+        body->Add(std::move(grid));
     }
+    if (!any)
+    {
+        auto none = std::make_unique<UI::Label>("No settings match");
+        none->SetTone(UI::Tone::Muted);
+        body->Add(std::move(none));
+    }
+    return body;
+}
+
+void View::FillGrid()
+{
+    if (m_grid_page == nullptr)
+    {
+        return;
+    }
+    if (m_grid_body != nullptr)
+    {
+        m_grid_page->Remove(*m_grid_body);
+    }
+    auto body = BuildGridBody();
+    m_grid_body = body.get();
+    m_grid_page->Add(std::move(body));
+}
+
+void View::OpenFirstMatch()
+{
+    for (const SP::Pane& pane : SP::Panes())
+    {
+        if (PaneFound(pane, m_query))
+        {
+            ShowPane(pane.id);
+            return;
+        }
+    }
+}
+
+void View::BuildGrid()
+{
+    auto page = Column(Margin / 2, Margin);
+    page->SetRole(UI::Role::Window);
+    page->SetLabel("Settings");
+    auto search = std::make_unique<UI::TextField>(m_window);
+    search->SetLabel("Search");
+    search->SetPlaceholder("Search");
+    search->SetText(m_query);
+    search->SetOnChanged(
+        [this]
+        {
+            m_query = m_search->Text();
+            FillGrid();
+        });
+    search->SetOnActivated([this] { OpenFirstMatch(); });
+    m_search = search.get();
+    page->Add(std::move(search));
+    m_grid_page = page.get();
+    auto body = BuildGridBody();
+    m_grid_body = body.get();
+    page->Add(std::move(body));
     auto scroll = std::make_unique<UI::ScrollView>();
     scroll->SetLabel("Panes");
     scroll->SetScrollAxes(false, true);
@@ -180,6 +243,9 @@ void View::BuildGrid()
 
 void View::BuildPane(const SP::Pane& pane)
 {
+    m_search = nullptr;
+    m_grid_page = nullptr;
+    m_grid_body = nullptr;
     auto page = Column(RowGap, PaneMargin);
     page->SetRole(UI::Role::Window);
     page->SetLabel(std::string(pane.name));
@@ -219,7 +285,10 @@ void View::BuildPane(const SP::Pane& pane)
     }
     for (const SP::Row& row : pane.rows)
     {
-        BuildRow(*page, row);
+        if (RowShown(pane, row, m_query))
+        {
+            BuildRow(*page, row);
+        }
     }
     auto scroll = std::make_unique<UI::ScrollView>();
     scroll->SetLabel(std::string(pane.name));

@@ -3,6 +3,7 @@
 #include "user/apps/settings/view.h"
 #include "user/ui/art.h"
 #include "user/ui/controls/icon_grid.h"
+#include "user/ui/controls/text_field.h"
 #include "user/ui/keymap.h"
 #include "user/ui/offscreen_host.h"
 #include "user/ui/render_support.h"
@@ -529,4 +530,79 @@ TEST_CASE("settings window is lower where the screen cannot hold it", "[settings
     CHECK(WindowSizeFor(800, 1000) == WindowSize);
     CHECK(WindowSizeFor(0, 2000) == WindowSize);
     CHECK(WindowSizeFor(1080, 2000) == UI::Size{640, 418});
+}
+
+TEST_CASE("settings: the Mode row offers Auto and shows it when the shell says so",
+          "[settings][ui]")
+{
+    Rig rig;
+    REQUIRE(rig.view->ShowPane("appearance"));
+    rig.AnswerAppearance();
+    const View::RowView& mode = rig.view->Rows()[1];
+    REQUIRE(mode.choice != nullptr);
+    CHECK(mode.choice->ItemCount() == 3);
+    rig.Answer("theme.mode=auto");
+    CHECK(mode.choice->Selected() == 2);
+    rig.link.sent.clear();
+    rig.window.SetFocus(mode.choice);
+    rig.driver.Tap(105);
+    rig.driver.Settle();
+    REQUIRE(rig.link.sent.size() == 1);
+    CHECK(rig.link.sent[0].text == "theme.mode=light");
+}
+
+TEST_CASE("settings: the 24-hour clock row is disabled, with its sentence", "[settings][ui]")
+{
+    Rig rig;
+    REQUIRE(rig.view->ShowPane("datetime"));
+    const std::vector<View::RowView>& rows = rig.view->Rows();
+    REQUIRE(rows.size() == 1);
+    CHECK_FALSE(rows[0].toggle->Enabled());
+    CHECK(rows[0].note->Text() == std::string(SP::NotAvailableYet));
+    CHECK(rig.link.sent.empty());
+}
+
+TEST_CASE("settings search: typing filters the grid, Enter opens the first match and its rows",
+          "[settings][ui][search]")
+{
+    Rig rig;
+    auto* field = Find<UI::TextField>(rig.window.GetRoot().Content());
+    REQUIRE(field != nullptr);
+    CHECK(field->Text().empty());
+    rig.window.SetFocus(field);
+    constexpr uint16_t KeyW = 17;
+    constexpr uint16_t KeyR = 19;
+    constexpr uint16_t KeyA = 30;
+    constexpr uint16_t KeyP = 25;
+    constexpr uint16_t KeyZ = 44;
+    for (const uint16_t key : {KeyW, KeyR, KeyA, KeyP})
+    {
+        rig.driver.Tap(key);
+    }
+    rig.driver.Settle();
+    CHECK(field->Text() == "wrap");
+    auto* grid = Find<UI::IconGrid>(rig.window.GetRoot().Content());
+    REQUIRE(grid != nullptr);
+    CHECK(grid->ItemCount() == 1);
+    CHECK(grid->ItemText(0) == "Workspaces");
+    CHECK_FALSE(HasLabel(rig.window.GetRoot().Content(), "No settings match"));
+    CHECK(HasLabel(rig.window.GetRoot().Content(), "Personal"));
+    CHECK_FALSE(HasLabel(rig.window.GetRoot().Content(), "Hardware"));
+
+    rig.driver.Tap(KeyEnter);
+    rig.driver.Settle();
+    CHECK(rig.view->PaneId() == "workspaces");
+    REQUIRE(rig.view->Rows().size() == 1);
+    CHECK(rig.view->Rows()[0].row->id == "wrap");
+
+    rig.view->ShowGrid();
+    rig.driver.Settle();
+    field = Find<UI::TextField>(rig.window.GetRoot().Content());
+    REQUIRE(field != nullptr);
+    CHECK(field->Text() == "wrap");
+    rig.window.SetFocus(field);
+    rig.driver.Tap(KeyZ);
+    rig.driver.Settle();
+    CHECK(Find<UI::IconGrid>(rig.window.GetRoot().Content()) == nullptr);
+    CHECK(HasLabel(rig.window.GetRoot().Content(), "No settings match"));
 }
