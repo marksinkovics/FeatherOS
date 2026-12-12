@@ -53,7 +53,7 @@ REGISTRY = (
 )
 STATUS = "--clock 2026-11-30T09:41 --cpu 18 --net 10.0.2.15"
 SETTINGS = "/tmp/desktop.conf"
-PARTS = ("bar", "dock", "robust", "screen")
+PARTS = ("bar", "dock", "robust", "screen", "customize")
 STARTED_COMPOSITOR = re.compile(
     rb"^desktop: started compositor (\d+)\r?$", re.MULTILINE
 )
@@ -148,8 +148,8 @@ class ShellUi(Wm):
             raise RuntimeError(
                 f"SHELL_UI_PART={self.part} is not bar, dock or robust"
             )
-        self.dock = self.part in ("dock", "screen")
-        self.robust = self.part in ("dock", "robust")
+        self.dock = self.part in ("dock", "screen", "customize")
+        self.robust = self.part == "dock" or self.part == "robust"
         self.runs = (("dusk", "left", (WINDOW + (False,),), "shell_ui"),)
 
     @property
@@ -166,6 +166,12 @@ class ShellUi(Wm):
             "watchdog and by Super+Shift+Alt+Esc, and a killed compositor "
             "were all replaced, and no window was lost to the shell"
         )
+        if self.part == "customize":
+            return text + (
+                "; Customize Panels removed the clock by its cross, moved "
+                "Quill by a drag and unpinned a dock item by its cross, "
+                "Escape left the mode, and a new shell read the lists back"
+            )
         if self.dock:
             return (
                 text
@@ -436,7 +442,9 @@ class ShellUi(Wm):
             )
             if self.failure is not None or self.part == "screen":
                 return
-        if self.dock:
+        if self.part == "customize":
+            yield from self.Customize()
+        elif self.dock:
             yield from self.Dock(mark)
             if self.failure is None:
                 yield from self.Robust(1)
@@ -539,6 +547,88 @@ class ShellUi(Wm):
         )
         yield from self.ItemWhere(mark, "win", "running")
         yield from self.Kept(removed)
+
+    def BarItemAt(self, name):
+        """The latest logged place of a bar item, as (x, y, width, height)."""
+        found = re.compile(
+            rb"^shell: bar item "
+            + name
+            + rb"\b[^\r\n]* at (\d+),(\d+) (\d+)x(\d+)",
+            re.MULTILINE,
+        ).findall(self.out)
+        return tuple(int(value) for value in found[-1]) if found else None
+
+    def Customize(self):
+        """T20 and T30 as far as A8b goes: Customize Panels from Quill; the
+        clock's cross removes it from the bar, a drag moves Quill to the
+        right, the cross of a dock item unpins it, Escape leaves; the lists
+        are written to the settings file and read back by a new shell."""
+        yield from self.OpenQuill()
+        mark = len(self.out)
+        for character in "edit plugins":
+            self.Keys(("spc" if character == " " else character,))
+            time.sleep(0.15)
+        time.sleep(1.0)
+        self.Tap("ret")
+        yield from self.Told(
+            mark, "shell: customize on", "Customize Panels ran"
+        )
+        clock = self.BarItemAt(b"clock")
+        if clock is None:
+            self.failure = "the bar logged no clock item"
+            return
+        mark = len(self.out)
+        self.Click((clock[0] + clock[2] - 5, clock[1] + 5))
+        yield from self.Told(
+            mark,
+            "shell: bar items setting quill,workspaces,notifications",
+            "the cross removed the clock",
+        )
+        yield from self.Told(
+            mark, "shell: bar item notifications", "the bar without the clock"
+        )
+        quill = self.BarItemAt(b"quill")
+        last = self.BarItemAt(b"notifications")
+        mark = len(self.out)
+        self.Hold((quill[0] + quill[2] // 2, quill[1] + quill[3] // 2 + 2))
+        self.Move((last[0] + last[2] - 2, last[1] + last[3] // 2))
+        self.Drop()
+        yield from self.Told(
+            mark,
+            "shell: bar items setting workspaces,notifications,quill",
+            "a drag moved Quill to the right",
+        )
+        yield from self.ItemWhere(0, "win", "focused")
+        rogue = yield from self.ItemWhere(0, "rogue", "none")
+        mark = len(self.out)
+        self.Click(
+            (rogue[0] + DOCK_ITEM // 2 - 7, rogue[1] - DOCK_ITEM // 2 + 7)
+        )
+        yield from self.Told(
+            mark, "shell: dock pins win", "the cross unpinned the item"
+        )
+        mark = len(self.out)
+        self.Tap("esc")
+        yield from self.Told(
+            mark, "shell: customize off", "Escape left the mode"
+        )
+        yield from self.Told(
+            mark, "shell: settings saved", "the lists were written"
+        )
+        shells = STARTED_SHELL.findall(self.out)
+        mark = len(self.out)
+        self.Click((self.width // 2, BAR_HEIGHT // 2))
+        self.stage = "a new shell that reads the settings"
+        while len(STARTED_SHELL.findall(self.out)) <= len(shells):
+            yield
+        yield from self.Told(
+            mark, "shell: settings read", "the settings file was read back"
+        )
+        yield from self.Told(
+            mark, "shell: bar item notifications", "the new shell's bar"
+        )
+        if b"shell: bar item clock" in self.out[mark:]:
+            self.failure = "the new bar has the clock that was removed"
 
     def Kept(self, removed):
         """T30 as far as A6a goes: the removed item is written to the

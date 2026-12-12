@@ -471,6 +471,12 @@ CASES = [
     # refused to an app, and a killed shell started again.
     *Both(222, "shell_ui_bar", SHELL_UI_TEST=ON, SHELL_UI_PART="bar"),
     *Both(224, "shell_ui_dock", SHELL_UI_TEST=ON, SHELL_UI_PART="dock"),
+    # Customize mode (SHELL_UI_PART=customize, M42b A8b, T20 and T30): the
+    # bar's cross and drag, the dock's cross, Escape, and the settings read
+    # back.
+    *Both(
+        360, "shell_ui_customize", SHELL_UI_TEST=ON, SHELL_UI_PART="customize"
+    ),
     # The almost-full and quit-unexpectedly notices (M45 N2, T42).
     *Both(254, "polish_states", POLISH_TEST=ON, POLISH_PART="states"),
     # The desktop at 200% against guirender (M45 Q4, T46).

@@ -212,6 +212,7 @@ add_library(featheros_user_support STATIC
     desktop/shell/bar_view.cpp
     desktop/shell/calendar.cpp
     desktop/shell/commands.cpp
+    desktop/shell/customize.cpp
     desktop/shell/disk_watch.cpp
     desktop/shell/dock_model.cpp
     desktop/shell/dock_view.cpp

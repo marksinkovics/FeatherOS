@@ -148,6 +148,27 @@ ShellApp::ShellApp(UI::Application& application, Connection& connection,
                   },
                   [this](UI::Window* window) { m_application.Close(window); },
                   [this] { Say("calendar popover closed"); }}),
+      m_edit({[this](const Wire::SetLayer& placement, UI::Size size)
+              { return m_application.OpenLayer(placement, size); },
+              [this](UI::Window* window, const Wire::SetLayer& placement, UI::Size size)
+              {
+                  UI::LayerHost* host = m_application.LayerOf(window);
+                  return host != nullptr && host->Resize(size, placement);
+              },
+              [this](UI::Window* window) { m_application.Close(window); },
+              [this] { EndCustomize(); },
+              [this](BarItemKind kind)
+              {
+                  std::vector<BarItemKind> status = m_bar.Status();
+                  status.push_back(kind);
+                  m_bar.SetStatus(status);
+                  BarItemsChanged();
+              },
+              [this](const std::string& id)
+              {
+                  m_dock.Pin(id, *this);
+                  RefreshEditBar();
+              }}),
       m_menus(m_bar, {[this](const BarRow& row) { ChooseBarRow(row); },
                       [this](bool on)
                       {
@@ -229,6 +250,7 @@ bool ShellApp::Start()
     m_toasts.SetScale(Scale());
     m_popover.SetScale(Scale());
     m_calendar.SetScale(Scale());
+    m_edit.SetScale(Scale());
     m_quill.SetScale(Scale());
     // One change, before the first layer maps (M42 1.12).
     LoadSettings();
@@ -268,6 +290,7 @@ void ShellApp::LoadSettings()
             m_notices.PostOwn(problem, now);
         }
     }
+    ApplyBarItems();
     m_notices.SetSeconds(m_settings.notify_seconds);
     m_notices.SetDnd(m_settings.dnd);
     m_connection.SetLook(LookOf(m_settings));
@@ -310,6 +333,12 @@ void ShellApp::OnAppSetting(uint32_t app, const Wire::SettingSet& body)
 
 void ShellApp::ApplyAskedSettings(const Settings& before)
 {
+    if (before.bar_items != m_settings.bar_items)
+    {
+        ApplyBarItems();
+        RefreshBar();
+        RefreshEditBar();
+    }
     if (LookOf(before).theme != LookOf(m_settings).theme || before.accent != m_settings.accent ||
         before.motion != m_settings.motion || before.buttons_left != m_settings.buttons_left ||
         before.wallpaper_ridges != m_settings.wallpaper_ridges ||
@@ -645,6 +674,25 @@ bool ShellApp::OpenBar()
             OpenOverview();
         }
     };
+    callbacks.remove = [this](size_t item)
+    {
+        if (item < m_bar.Items().size())
+        {
+            const BarItemKind kind = m_bar.Items()[item].kind;
+            std::vector<BarItemKind> status = m_bar.Status();
+            status.erase(std::remove(status.begin(), status.end(), kind), status.end());
+            m_bar.SetStatus(status);
+            BarItemsChanged();
+        }
+    };
+    callbacks.drop = [this](size_t item, int32_t x)
+    {
+        if (item < m_bar.Items().size())
+        {
+            m_bar.SetStatus(m_bar.StatusDropped(m_bar.Items()[item].kind, x));
+            BarItemsChanged();
+        }
+    };
     callbacks.press = [this]
     {
         if (m_options.die_on_press)
@@ -731,6 +779,10 @@ void ShellApp::SetLocked(bool locked)
     }
     m_locked = locked;
     Say(locked ? "locked" : "unlocked");
+    if (locked)
+    {
+        EndCustomize();
+    }
     if (!locked)
     {
         ClockDue();
@@ -846,6 +898,16 @@ bool ShellApp::OpenDock()
         }
     };
     callbacks.leave = [this] { LeaveDock(); };
+    callbacks.remove = [this](size_t item)
+    {
+        m_dock.Unpin(item, *this);
+        RefreshEditBar();
+    };
+    callbacks.drop = [this](size_t item, UI::Point at)
+    {
+        m_dock.MovePin(item, IsVertical(m_dock.Position()) ? at.y : at.x, *this);
+        RefreshEditBar();
+    };
     auto view = std::make_unique<DockView>(m_dock, std::move(callbacks));
     m_dock_view = view.get();
     m_dock_view->Rebuild();
@@ -1709,7 +1771,93 @@ void ShellApp::SetMotion(bool on)
 
 void ShellApp::CustomizePanels()
 {
-    PostOwn("Customizing the panels is not available yet");
+    if (m_editing || m_bar_view == nullptr || m_locked)
+    {
+        return;
+    }
+    m_menus.Release();
+    m_popover.Close();
+    m_calendar.Close();
+    if (m_quill_window != 0)
+    {
+        ToggleQuill();
+    }
+    m_editing = true;
+    m_bar_view->SetEditing(true);
+    if (m_dock_view != nullptr)
+    {
+        m_dock_view->SetEditing(true);
+    }
+    m_edit.Open(static_cast<int32_t>(m_connection.OutputWidth()), m_bar.Status(), EditApps());
+    Say("customize on");
+}
+
+void ShellApp::EndCustomize()
+{
+    if (!m_editing)
+    {
+        return;
+    }
+    m_editing = false;
+    m_edit.Close();
+    if (m_bar_view != nullptr)
+    {
+        m_bar_view->SetEditing(false);
+    }
+    if (m_dock_view != nullptr)
+    {
+        m_dock_view->SetEditing(false);
+    }
+    Say("customize off");
+}
+
+void ShellApp::ApplyBarItems()
+{
+    std::vector<BarItemKind> status;
+    for (const std::string& name : m_settings.bar_items)
+    {
+        if (const std::optional<BarItemKind> kind = BarStatusKind(name))
+        {
+            status.push_back(*kind);
+        }
+    }
+    m_bar.SetStatus(status);
+}
+
+void ShellApp::BarItemsChanged()
+{
+    std::string list;
+    m_settings.bar_items.clear();
+    for (const BarItemKind kind : m_bar.Status())
+    {
+        m_settings.bar_items.push_back(BarStatusName(kind));
+        list += (list.empty() ? "" : ",") + std::string(BarStatusName(kind));
+    }
+    Say("bar items setting %s", list.empty() ? "-" : list.c_str());
+    SettingsChanged();
+    RefreshBar();
+    RefreshEditBar();
+}
+
+std::vector<EditApp> ShellApp::EditApps() const
+{
+    std::vector<EditApp> apps;
+    for (const std::string& id : m_dock.Unpinned(m_registry))
+    {
+        if (const Session::AppEntry* entry = m_registry.Find(id))
+        {
+            apps.push_back({id, entry->name});
+        }
+    }
+    return apps;
+}
+
+void ShellApp::RefreshEditBar()
+{
+    if (m_editing)
+    {
+        m_edit.Refresh(m_bar.Status(), EditApps());
+    }
 }
 
 void ShellApp::ShowShortcuts()

@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include <functional>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -142,10 +143,18 @@ public:
     // The item at a point of the bar, or NoBarItem.
     size_t ItemAt(int32_t x, int32_t y) const;
 
+    // The status items shown, left to right (`bar.items`); Arrange must follow.
+    void SetStatus(const std::vector<BarItemKind>& status);
+    const std::vector<BarItemKind>& Status() const;
+    // `status` with `kind` taken out and put before the first remaining item whose middle is right
+    // of `x` (last when there is none); the bar's own order when `kind` is not shown.
+    std::vector<BarItemKind> StatusDropped(BarItemKind kind, int32_t x) const;
+
 private:
     void BuildItems();
 
     std::vector<BarItem> m_items;
+    std::vector<BarItemKind> m_status;
     std::vector<BarMenu> m_menus;
     BarMenu m_app_menu;
     BarMenu m_feather_menu;
@@ -156,6 +165,11 @@ private:
     uint32_t m_focused_app = 0;
     size_t m_left_out = 0;
 };
+
+// The names `bar.items` lists, and nullopt for a name that is none.
+const char* BarStatusName(BarItemKind kind);
+std::optional<BarItemKind> BarStatusKind(std::string_view name);
+std::vector<BarItemKind> DefaultBarStatus();
 
 constexpr size_t NoBarItem = static_cast<size_t>(-1);
 

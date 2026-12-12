@@ -40,6 +40,10 @@ public:
         std::function<void()> enter;
         std::function<void()> keyboard_menu;
         std::function<void()> leave;
+        // Customize mode: the × of a pinned item or Delete on the focused one, and a pinned item
+        // dropped with the pointer at a point of the box (from its top left corner).
+        std::function<void(size_t item)> remove;
+        std::function<void(size_t item, UI::Point at)> drop;
     };
 
     DockView(const DockModel& model, Callbacks callbacks);
@@ -55,6 +59,9 @@ public:
     static UI::Rectangle BoxOf(const DockLayout& layout, int32_t scale = 1000,
                                DockPosition position = DockPosition::Bottom);
 
+    // Customize mode: pinned items wear the outline and the ×; a click launches nothing.
+    void SetEditing(bool editing);
+    bool Editing() const;
     // Follows the model's items and layout.
     void Rebuild();
     // An item's slot in the buffer, a zero rectangle for one that is not shown.
@@ -73,6 +80,7 @@ private:
     const DockModel& m_model;
     Callbacks m_callbacks;
     std::vector<DockTile*> m_tiles;
+    bool m_editing = false;
 };
 
 // The menu of the model's rows, whose action is `choose(row)`.

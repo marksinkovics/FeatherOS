@@ -121,6 +121,31 @@ bool Items(std::string_view text, std::vector<std::string>* items)
     return true;
 }
 
+bool StatusNames(std::string_view text, std::vector<std::string>* items)
+{
+    static constexpr std::string_view Known[] = {"quill", "workspaces", "notifications", "clock"};
+    std::vector<std::string> found;
+    size_t start = 0;
+    if (text == "-")
+    {
+        text = {};
+    }
+    while (!text.empty() && start <= text.size())
+    {
+        const size_t comma = std::min(text.find(',', start), text.size());
+        const std::string name(text.substr(start, comma - start));
+        if (std::find(std::begin(Known), std::end(Known), name) == std::end(Known) ||
+            std::find(found.begin(), found.end(), name) != found.end())
+        {
+            return false;
+        }
+        found.push_back(name);
+        start = comma + 1;
+    }
+    *items = std::move(found);
+    return true;
+}
+
 // False when the key is not one the shell acts on; `bad` when it is and the value is not valid.
 bool ApplyKnown(std::string_view key, std::string_view value, Settings* settings, bool* bad)
 {
@@ -161,6 +186,10 @@ bool ApplyKnown(std::string_view key, std::string_view value, Settings* settings
     else if (key == "dock.items")
     {
         ok = Items(value, &settings->dock_items);
+    }
+    else if (key == "bar.items")
+    {
+        ok = StatusNames(value, &settings->bar_items);
     }
     else if (key == "dock.position")
     {
@@ -296,9 +325,10 @@ namespace
 {
 
 constexpr const char* KnownKeys[] = {
-    "theme.family", "theme.mode",       "theme.accent", "motion",        "window.buttons",
-    "wallpaper",    "workspaces.count", "dock.items",   "dock.position", "dock.size",
-    "notify.dnd",   "notify.seconds",   "mouse.scroll", "mouse.speed",   "screenshot.folder"};
+    "theme.family",   "theme.mode",   "theme.accent",     "motion",
+    "window.buttons", "wallpaper",    "workspaces.count", "dock.items",
+    "dock.position",  "dock.size",    "bar.items",        "notify.dnd",
+    "notify.seconds", "mouse.scroll", "mouse.speed",      "screenshot.folder"};
 
 // The value as the file writes it; false for a key the shell has no field for.
 bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
@@ -338,6 +368,14 @@ bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
         for (const std::string& id : settings.dock_items)
         {
             *value += (value->empty() ? "" : ",") + id;
+        }
+    }
+    else if (key == "bar.items")
+    {
+        value->clear();
+        for (const std::string& name : settings.bar_items)
+        {
+            *value += (value->empty() ? "" : ",") + name;
         }
     }
     else if (key == "dock.position")

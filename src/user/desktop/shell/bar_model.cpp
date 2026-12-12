@@ -175,6 +175,7 @@ int32_t BarPillsWidth(uint32_t count, int32_t scale)
 BarModel::BarModel()
 {
     m_app_menu.title = Text::Foreign("Desktop");
+    m_status = DefaultBarStatus();
     SetClock(0);
     BuildItems();
 }
@@ -267,8 +268,7 @@ void BarModel::BuildItems()
     {
         m_items.push_back({BarItemKind::Title, menu, {}, false});
     }
-    for (const BarItemKind kind : {BarItemKind::Quill, BarItemKind::Workspaces,
-                                   BarItemKind::Notifications, BarItemKind::Clock})
+    for (const BarItemKind kind : m_status)
     {
         m_items.push_back({kind, 0, {}, false});
     }
@@ -304,7 +304,10 @@ void BarModel::Arrange(int32_t width, const BarMeasure& measure, int32_t scale)
         status_width += item.rect.width;
         ++status_count;
     }
-    status_width += static_cast<int32_t>(status_count - 1) * status_gap;
+    if (status_count > 1)
+    {
+        status_width += static_cast<int32_t>(status_count - 1) * status_gap;
+    }
 
     // The status keeps its place at the right whatever the left needs: no title is drawn over it.
     int32_t x = std::max(width - px(BarPadding) - status_width, 0);
@@ -350,6 +353,81 @@ void BarModel::Arrange(int32_t width, const BarMeasure& measure, int32_t scale)
         }
         x += item_width + gap;
     }
+}
+
+void BarModel::SetStatus(const std::vector<BarItemKind>& status)
+{
+    m_status = status;
+    BuildItems();
+}
+
+const std::vector<BarItemKind>& BarModel::Status() const
+{
+    return m_status;
+}
+
+std::vector<BarItemKind> BarModel::StatusDropped(BarItemKind kind, int32_t x) const
+{
+    if (std::find(m_status.begin(), m_status.end(), kind) == m_status.end())
+    {
+        return m_status;
+    }
+    std::vector<BarItemKind> result;
+    bool placed = false;
+    for (const BarItem& item : m_items)
+    {
+        if (item.kind == kind ||
+            std::find(m_status.begin(), m_status.end(), item.kind) == m_status.end())
+        {
+            continue;
+        }
+        if (!placed && x < item.rect.x + item.rect.width / 2)
+        {
+            result.push_back(kind);
+            placed = true;
+        }
+        result.push_back(item.kind);
+    }
+    if (!placed)
+    {
+        result.push_back(kind);
+    }
+    return result;
+}
+
+const char* BarStatusName(BarItemKind kind)
+{
+    switch (kind)
+    {
+    case BarItemKind::Quill:
+        return "quill";
+    case BarItemKind::Workspaces:
+        return "workspaces";
+    case BarItemKind::Notifications:
+        return "notifications";
+    case BarItemKind::Clock:
+        return "clock";
+    default:
+        return "";
+    }
+}
+
+std::optional<BarItemKind> BarStatusKind(std::string_view name)
+{
+    for (const BarItemKind kind : DefaultBarStatus())
+    {
+        if (name == BarStatusName(kind))
+        {
+            return kind;
+        }
+    }
+    return std::nullopt;
+}
+
+std::vector<BarItemKind> DefaultBarStatus()
+{
+    return {BarItemKind::Quill, BarItemKind::Workspaces, BarItemKind::Notifications,
+            BarItemKind::Clock};
 }
 
 const std::vector<BarItem>& BarModel::Items() const

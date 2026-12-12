@@ -707,6 +707,90 @@ void DockModel::Choose(size_t index, size_t row, DockActions& actions)
     }
 }
 
+bool DockModel::Unpin(size_t item, DockActions& actions)
+{
+    if (item >= m_items.size() || !m_items[item].pinned)
+    {
+        return false;
+    }
+    const std::string id = m_items[item].id;
+    m_pinned.erase(std::remove(m_pinned.begin(), m_pinned.end(), id), m_pinned.end());
+    actions.PinsChanged(m_pinned);
+    return true;
+}
+
+bool DockModel::MovePin(size_t item, int32_t along, DockActions& actions)
+{
+    if (item >= m_items.size() || !m_items[item].pinned)
+    {
+        return false;
+    }
+    const bool column = IsVertical(m_position);
+    const std::string id = m_items[item].id;
+    std::vector<std::string> order;
+    bool placed = false;
+    for (const DockSlot& slot : m_layout.slots)
+    {
+        const DockItem& other = m_items[slot.item];
+        if (!other.pinned || other.id == id)
+        {
+            continue;
+        }
+        const int32_t middle =
+            column ? slot.rect.y + slot.rect.height / 2 : slot.rect.x + slot.rect.width / 2;
+        if (!placed && along < middle)
+        {
+            order.push_back(id);
+            placed = true;
+        }
+        order.push_back(other.id);
+    }
+    if (!placed)
+    {
+        order.push_back(id);
+    }
+    // Pins the registry does not know are not drawn; they keep their place at the end.
+    for (const std::string& pin : m_pinned)
+    {
+        if (std::find(order.begin(), order.end(), pin) == order.end())
+        {
+            order.push_back(pin);
+        }
+    }
+    if (order == m_pinned)
+    {
+        return true;
+    }
+    m_pinned = std::move(order);
+    actions.PinsChanged(m_pinned);
+    return true;
+}
+
+std::vector<std::string> DockModel::Unpinned(const Session::Registry& registry) const
+{
+    std::vector<std::string> ids;
+    for (const Session::AppEntry& entry : registry.Entries())
+    {
+        if (std::find(m_pinned.begin(), m_pinned.end(), entry.id) == m_pinned.end())
+        {
+            ids.push_back(entry.id);
+        }
+    }
+    return ids;
+}
+
+bool DockModel::Pin(std::string_view id, DockActions& actions)
+{
+    if (m_pinned.size() >= MaxPinned ||
+        std::find(m_pinned.begin(), m_pinned.end(), id) != m_pinned.end())
+    {
+        return false;
+    }
+    m_pinned.emplace_back(id);
+    actions.PinsChanged(m_pinned);
+    return true;
+}
+
 void DockModel::QuitFocused(DockActions& actions) const
 {
     if (m_focused_app != 0)
