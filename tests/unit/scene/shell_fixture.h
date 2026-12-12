@@ -39,6 +39,7 @@ public:
     {
         std::string app;
         std::string note;
+        std::vector<std::string> documents;
     };
 
     explicit FakeDesktop(Scene& scene);

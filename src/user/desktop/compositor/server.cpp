@@ -3420,7 +3420,7 @@ Server::Fault Server::OnNotify(Client* client, const Wire::Notify& notify)
     Wire::Notify kept = notify;
     if (!client->captured && !ShowFolderPermitted(HeldRoles(client)))
     {
-        kept.flags &= ~Wire::NoticeShowFolder;
+        kept.flags &= ~(Wire::NoticeShowFolder | Wire::NoticeShowFile);
     }
     if ((notify.flags & Wire::NoticeReplaces) != 0)
     {

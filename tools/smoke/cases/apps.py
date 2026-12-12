@@ -1,8 +1,10 @@
 import os
 import re
+import struct
 import subprocess
 import tempfile
 import time
+import zlib
 from pathlib import Path
 
 from create_test_disk import FAT16_START, ROOT_START
@@ -49,6 +51,7 @@ PARTS = (
     "settings",
     "notes",
     "tasks",
+    "viewer",
     "together",
     "games",
 )
@@ -82,6 +85,92 @@ TASKS_SCRIPT = (
 )
 TASKS_LISTED, TASKS_ROOT, TASKS_ASKED, TASKS_ENDED = 3, 6, 11, 16
 
+# V2: Files opens a PNG of the disk (tools/create_test_disk.py) in the Viewer
+# on a double click that `uitest` makes; the window's screenshot is read back
+# by debugfs. The picture is 64 x 48 in four quadrants and fits at 100 %.
+VIEWER_SCRIPT_PATH = "/tmp/v"
+VIEWER_SHOT = f"{HOME}/viewer.png"
+VIEWER_TITLE = "picture.png - 64 x 48"
+VIEWER_SIZE = (64, 48)
+VIEWER_COLORS = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255))
+VIEWER_SCRIPT = (
+    "wait ListItem picture.png --timeout 600000",
+    "click --double ListItem picture.png",
+    "wait Image picture.png --timeout 600000",
+    "advance 500",
+    f"screenshot --window viewer {VIEWER_SHOT}",
+    "dump --desktop",
+)
+VIEWER_SHOT_STEP, VIEWER_DESKTOP_STEP = 5, 6
+
+
+def DecodePng(data):
+    """(width, height, rows of pixel tuples) of an 8-bit RGB or RGBA PNG."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    offset = 8
+    header = b""
+    packed = b""
+    while offset < len(data):
+        (length,) = struct.unpack_from(">I", data, offset)
+        kind = data[offset + 4 : offset + 8]
+        body = data[offset + 8 : offset + 8 + length]
+        offset += length + 12
+        if kind == b"IHDR":
+            header = body
+        elif kind == b"IDAT":
+            packed += body
+    width, height, depth, colour = struct.unpack(">IIBB", header[:10])
+    if depth != 8 or colour not in (2, 6):
+        raise ValueError(f"unexpected PNG header {header!r}")
+    step = 3 if colour == 2 else 4
+    stream = zlib.decompress(packed)
+    stride = width * step
+    rows = []
+    previous = bytearray(stride)
+    for y in range(height):
+        start = y * (stride + 1)
+        kind = stream[start]
+        line = bytearray(stream[start + 1 : start + 1 + stride])
+        for x in range(stride):
+            left = line[x - step] if x >= step else 0
+            up = previous[x]
+            corner = previous[x - step] if x >= step else 0
+            if kind == 1:
+                line[x] = (line[x] + left) & 255
+            elif kind == 2:
+                line[x] = (line[x] + up) & 255
+            elif kind == 3:
+                line[x] = (line[x] + (left + up) // 2) & 255
+            elif kind == 4:
+                guess = left + up - corner
+                near = min(
+                    (abs(guess - left), left),
+                    (abs(guess - up), up),
+                    (abs(guess - corner), corner),
+                    key=lambda pair: pair[0],
+                )[1]
+                line[x] = (line[x] + near) & 255
+        rows.append([tuple(line[i : i + 3]) for i in range(0, stride, step)])
+        previous = line
+    return width, height, rows
+
+
+def Box(rows, color):
+    """(left, top, right, bottom), inclusive, of the pixels of one colour."""
+    found = [
+        (x, y)
+        for y, row in enumerate(rows)
+        for x, pixel in enumerate(row)
+        if pixel == color
+    ]
+    if not found:
+        return None
+    xs = [x for x, _ in found]
+    ys = [y for _, y in found]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
 TERM_LOGS = (f"{HOME}/term.log", f"{HOME}/term2.log")
 TERM_COLUMNS = 80
 TERM_ROWS = 24
@@ -112,7 +201,7 @@ class Apps(GamesPart, ShellUi):
         if self.apps_part not in PARTS:
             raise RuntimeError(
                 f"APPS_PART={self.apps_part} is not terminal, files, "
-                "settings, notes, tasks, together or games"
+                "settings, notes, tasks, viewer, together or games"
             )
 
     @property
@@ -124,6 +213,7 @@ class Apps(GamesPart, ShellUi):
             "notes": "notes,calculator",
             "tasks": "tasks,busy",
             "files": "files",
+            "viewer": "files",
             "settings": "settings",
             "terminal": "terminal,terminal2",
             "together": "terminal,files,settings",
@@ -134,6 +224,10 @@ class Apps(GamesPart, ShellUi):
         if self.apps_part == "tasks":
             compositor += (
                 f" --start-role tester 'uitest --script {TASKS_SCRIPT_PATH}'"
+            )
+        if self.apps_part == "viewer":
+            compositor += (
+                f" --start-role tester 'uitest --script {VIEWER_SCRIPT_PATH}'"
             )
         return (
             f"desktop --user {USER} --log --apps /tmp/apps "
@@ -179,6 +273,9 @@ class Apps(GamesPart, ShellUi):
             return
         if self.apps_part == "tasks":
             yield from self.TasksMain()
+            return
+        if self.apps_part == "viewer":
+            yield from self.ViewerMain()
             return
         if self.apps_part != "notes":
             yield from super().Main()
@@ -492,6 +589,93 @@ class Apps(GamesPart, ShellUi):
         for name in ("hello.txt", KEPT, TRASHED):
             if f"name {name}" not in lines:
                 return f"{FILES_LOG} never listed {name}: {lines!r}"
+        return None
+
+    def ViewerMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        for line in (
+            "mkdir /tmp/apps",
+            "echo name=Files > /tmp/apps/files.app",
+            f"echo command=/system/files {HOME} >> /tmp/apps/files.app",
+            "echo name=Viewer > /tmp/apps/viewer.app",
+            "echo command=/system/viewer >> /tmp/apps/viewer.app",
+            "echo rights=ipc >> /tmp/apps/viewer.app",
+            f'echo "{VIEWER_SCRIPT[0]}" > {VIEWER_SCRIPT_PATH}',
+            *(
+                f'echo "{line}" >> {VIEWER_SCRIPT_PATH}'
+                for line in VIEWER_SCRIPT[1:]
+            ),
+        ):
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Until(
+            mark,
+            f"the Viewer window titled {VIEWER_TITLE}",
+            lambda scene: self.Frame(scene, VIEWER_TITLE) is not None,
+        )
+        self.stage = "the script that takes the window's picture"
+        while Segment(self.out, len(VIEWER_SCRIPT))[1] is None:
+            yield
+        self.failure = self.ViewerChecked()
+        if self.failure is not None:
+            return
+
+    def ViewerChecked(self):
+        for number in range(1, len(VIEWER_SCRIPT) + 1):
+            text, code = Segment(self.out, number)
+            if code != 0:
+                return (
+                    f"uitest step {number} ({VIEWER_SCRIPT[number - 1]}) "
+                    f"exited with {code}: {text!r}"
+                )
+        if (
+            VIEWER_TITLE.encode()
+            not in Segment(self.out, VIEWER_DESKTOP_STEP)[0]
+        ):
+            return f"the desktop's windows do not name {VIEWER_TITLE}"
+        return None
+
+    def ViewerCheck(self):
+        debugfs = FindE2fsprogs("debugfs")
+        e2fsck = FindE2fsprogs("e2fsck")
+        if debugfs is None or e2fsck is None:
+            return "debugfs not found; install e2fsprogs"
+        with tempfile.TemporaryDirectory() as work:
+            volume = Path(work) / "root.img"
+            volume.write_bytes(
+                PartitionBytes(self.args.disk, ROOT_START, FAT16_START)
+            )
+            subprocess.run([e2fsck, "-fy", str(volume)], capture_output=True)
+            shot = Debugfs(debugfs, str(volume), f"cat {VIEWER_SHOT}")
+            clean = E2fsck(str(volume))
+        if clean is not None:
+            return clean
+        try:
+            _width, _height, rows = DecodePng(shot)
+        except (ValueError, zlib.error, struct.error) as error:
+            return f"{VIEWER_SHOT} is not a PNG ({error}): {shot[:16]!r}"
+        boxes = [Box(rows, color) for color in VIEWER_COLORS]
+        if None in boxes:
+            return f"the screenshot lacks a quadrant colour: {boxes}"
+        half = (VIEWER_SIZE[0] // 2, VIEWER_SIZE[1] // 2)
+        for box in boxes:
+            if (box[2] - box[0] + 1, box[3] - box[1] + 1) != half:
+                return f"a quadrant is not {half[0]} x {half[1]}: {boxes}"
+        red, green, blue, white = boxes
+        if (
+            green[0] != red[2] + 1
+            or green[1] != red[1]
+            or blue[0] != red[0]
+            or blue[1] != red[3] + 1
+            or white[:2] != (green[0], blue[1])
+        ):
+            return f"the quadrants are not in place: {boxes}"
         return None
 
     def TasksMain(self):
@@ -837,6 +1021,8 @@ class Apps(GamesPart, ShellUi):
             return self.SettingsCheck()
         if problem is None and self.apps_part == "files":
             return self.FilesCheck()
+        if problem is None and self.apps_part == "viewer":
+            return self.ViewerCheck()
         if problem is not None or self.apps_part != "notes":
             return problem
         debugfs = FindE2fsprogs("debugfs")

@@ -313,7 +313,7 @@ Document::Error Document::Read(std::string* bytes, size_t limit) const
 }
 
 std::unique_ptr<Document> DocumentFactory::FromDescriptor(DocumentFiles& files, int descriptor,
-                                                          std::string path)
+                                                          std::string path, size_t limit)
 {
     DocumentFiles::Handle handle = 0;
     FileStatus held;
@@ -337,7 +337,7 @@ std::unique_ptr<Document> DocumentFactory::FromDescriptor(DocumentFiles& files, 
         return FromPath(files, std::move(path), false);
     }
     std::string content;
-    const Document::Error error = ReadHandle(files, handle, DocumentReadLimit, &content);
+    const Document::Error error = ReadHandle(files, handle, limit, &content);
     files.Close(handle);
     const std::string_view base = path.size() <= DocumentClaimBytes ? BaseName(path) : "";
     return std::unique_ptr<Document>(new Document(

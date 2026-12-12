@@ -178,6 +178,9 @@ private:
     void NoteRecent(std::string_view id);
     // The note is the Shell role's: for Settings the pane to open.
     void LaunchWithNote(std::string_view id, std::string_view note);
+    void LaunchWithRequest(std::string_view id, const Session::LaunchWith& with);
+    // The viewer opens the file; Files shows its folder when it is gone or not a regular file.
+    void ShowScreenshot(const std::string& path);
     // `selection` is the note without its place: `screen`, `rect ...` or `window ...`.
     void TakeScreenshot(std::string selection);
 

@@ -14,12 +14,14 @@
 #include "user/ui/layer_host.h"
 #include "user/ui/menu.h"
 
+#include <fcntl.h>
 #include <stdarg.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -454,6 +456,9 @@ void ShellApp::ActOnNotice(uint64_t serial)
         break;
     case NoticeAction::ShowScreenshots:
         LaunchWithNote("files", answer.target);
+        break;
+    case NoticeAction::ShowScreenshot:
+        ShowScreenshot(answer.target);
         break;
     case NoticeAction::None:
         break;
@@ -1144,16 +1149,42 @@ void ShellApp::Launch(std::string_view id)
     LaunchWithNote(id, {});
 }
 
+void ShellApp::ShowScreenshot(const std::string& path)
+{
+    const int descriptor = open(path.c_str(), O_RDONLY | O_NOFOLLOW);
+    struct stat status;
+    if (descriptor >= 0 && fstat(descriptor, &status) == 0 && S_ISREG(status.st_mode))
+    {
+        Session::LaunchWith with;
+        with.documents.push_back({path, descriptor});
+        LaunchWithRequest("viewer", with);
+        close(descriptor);
+        return;
+    }
+    if (descriptor >= 0)
+    {
+        close(descriptor);
+    }
+    LaunchWithNote("files", path.substr(0, path.rfind('/')));
+}
+
 void ShellApp::LaunchWithNote(std::string_view id, std::string_view note)
 {
-    const std::string name(id);
-    Session::Answer answer;
     Session::LaunchWith with;
     with.has_note = !note.empty();
     with.note = std::string(note);
+    LaunchWithRequest(id, with);
+}
+
+void ShellApp::LaunchWithRequest(std::string_view id, const Session::LaunchWith& with)
+{
+    const std::string name(id);
+    Session::Answer answer;
+    // A viewer already open would drop the document, so a picture gets its own.
     const Session::AskError error =
-        m_options.desktop != nullptr ? m_options.desktop->Launch(name.c_str(), with, &answer)
-                                     : Session::AskLaunchWith(name.c_str(), false, with, &answer);
+        m_options.desktop != nullptr
+            ? m_options.desktop->Launch(name.c_str(), with, &answer)
+            : Session::AskLaunchWith(name.c_str(), !with.documents.empty(), with, &answer);
     Say("dock launch %s %s", Plain(name.c_str()).c_str(),
         error == Session::AskError::None ? Session::LaunchStatusText(answer.status) : "not asked");
     if (error == Session::AskError::None && answer.status == Session::LaunchStatus::Started)
@@ -1353,9 +1384,21 @@ void ShellApp::OnNotification(uint32_t app, const Wire::Notify& body)
     if ((body.flags & Wire::NoticeShowFolder) != 0)
     {
         const char* home = getenv("HOME");
-        m_notices.Post(
-            app, body, now, NoticeAction::ShowScreenshots,
-            ScreenshotShowFolder(home != nullptr ? home : "", m_settings, m_screenshot_folder));
+        const std::string folder =
+            ScreenshotShowFolder(home != nullptr ? home : "", m_settings, m_screenshot_folder);
+        const std::string file =
+            (body.flags & Wire::NoticeShowFile) != 0
+                ? ScreenshotShowFile(
+                      folder, std::string_view(body.text, strnlen(body.text, sizeof(body.text))))
+                : std::string();
+        if (file.empty())
+        {
+            m_notices.Post(app, body, now, NoticeAction::ShowScreenshots, folder);
+        }
+        else
+        {
+            m_notices.Post(app, body, now, NoticeAction::ShowScreenshot, file);
+        }
     }
     else
     {

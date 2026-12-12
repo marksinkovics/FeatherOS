@@ -168,4 +168,48 @@ std::string FolderPath(std::string_view home, Folder folder)
     return path;
 }
 
+bool IsScreenshotName(std::string_view name)
+{
+    constexpr std::string_view Shape = "Screenshot dddd-dd-dd at dd.dd.dd";
+    constexpr std::string_view Suffix = ".png";
+    if (!name.ends_with(Suffix))
+    {
+        return false;
+    }
+    name.remove_suffix(Suffix.size());
+    if (name.size() < Shape.size())
+    {
+        return false;
+    }
+    for (size_t at = 0; at < Shape.size(); ++at)
+    {
+        const bool digit = name[at] >= '0' && name[at] <= '9';
+        if (Shape[at] == 'd' ? !digit : name[at] != Shape[at])
+        {
+            return false;
+        }
+    }
+    name.remove_prefix(Shape.size());
+    if (name.empty())
+    {
+        return true;
+    }
+    // " (n)", n from 2 to MaxNameNumber, with no leading zero.
+    if (!name.starts_with(" (") || !name.ends_with(')') || name.size() < 4 || name.size() > 5)
+    {
+        return false;
+    }
+    const std::string_view digits = name.substr(2, name.size() - 3);
+    int number = 0;
+    for (const char digit : digits)
+    {
+        if (digit < '0' || digit > '9')
+        {
+            return false;
+        }
+        number = number * 10 + (digit - '0');
+    }
+    return digits.front() != '0' && number >= 2 && number <= 99;
+}
+
 } // namespace FeatherOS::Screenshot

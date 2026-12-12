@@ -137,6 +137,31 @@ TEST_CASE("notices T24: Show opens the last screenshot launch's folder, else the
     CHECK(ScreenshotShowFolder("", settings, std::nullopt).empty());
 }
 
+TEST_CASE("notices: Show of a notice's file takes the folder and a checked screenshot name",
+          "[settings][notices]")
+{
+    const std::string name = "Screenshot 2026-01-01 at 00.00.00.png";
+    const std::string folder = "/home/u/Pictures";
+    CHECK(ScreenshotShowFile(folder, "Screenshot saved\n" + name) == folder + "/" + name);
+    CHECK(ScreenshotShowFile(folder, "Saved\nScreenshot 2026-01-01 at 00.00.00 (7).png") ==
+          folder + "/Screenshot 2026-01-01 at 00.00.00 (7).png");
+    for (const char* text :
+         {"", "Screenshot saved", name.c_str(), "Screenshot saved\n", "Screenshot saved\nshot.png",
+          "Screenshot saved\n/etc/passwd", "Screenshot saved\n../../etc/passwd",
+          "Screenshot saved\n../Screenshot 2026-01-01 at 00.00.00.png",
+          "Screenshot saved\nsub/Screenshot 2026-01-01 at 00.00.00.png",
+          "Screenshot saved\n/Screenshot 2026-01-01 at 00.00.00.png",
+          "Screenshot saved\nScreenshot 2026-01-01 at 00.00.00.png\nmore",
+          "Screenshot saved\n\nScreenshot 2026-01-01 at 00.00.00.png",
+          "Screenshot saved\nScreenshot 2026-01-01 at 00.00.00.png\x1B",
+          "Screenshot saved\nScreenshot 2026-01-01 at 00.00.00.png \xE2\x80\xAE"})
+    {
+        CAPTURE(text);
+        CHECK(ScreenshotShowFile(folder, text).empty());
+    }
+    CHECK(ScreenshotShowFile("", "Screenshot saved\n" + name).empty());
+}
+
 TEST_CASE("every family, mode and accent is read and written", "[settings]")
 {
     const char* const families[] = {"dusk", "paper", "ember", "hc"};

@@ -202,6 +202,8 @@ add_executable(featheros_unit_tests
     user/apps/calc_view_tests.cpp
     user/apps/keypad_tests.cpp
     user/apps/notes_model_tests.cpp
+    user/apps/viewer_load_tests.cpp
+    user/apps/viewer_model_tests.cpp
     user/apps/notes_view_tests.cpp
     user/apps/settings_facts_tests.cpp
     user/apps/settings_model_tests.cpp
@@ -331,6 +333,7 @@ add_executable(featheros_unit_tests
     scene/bridge.cpp
     scene/calculator_scene_tests.cpp
     scene/tasks_scene_tests.cpp
+    scene/viewer_scene_tests.cpp
     scene/capture_tests.cpp
     scene/screenshot_keys_tests.cpp
     scene/diff.cpp
@@ -359,6 +362,10 @@ add_executable(featheros_unit_tests
     user/graphics/deflate_tests.cpp
     user/graphics/png_tests.cpp
     user/graphics_tests.cpp
+    user/image/bmp_decode_tests.cpp
+    user/image/hostile_tests.cpp
+    user/image/inflate_tests.cpp
+    user/image/png_decode_tests.cpp
     user/screenshot/note_tests.cpp
     user/screenshot/run_tests.cpp
     user/screenshot/saver_tests.cpp
@@ -533,6 +540,11 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/apps/calc/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/notes/model.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/notes/view.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/viewer/app.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/viewer/host_source.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/viewer/load.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/viewer/model.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/viewer/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/facts.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/model.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/view.cpp"
@@ -713,6 +725,12 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/graphics/surface.cpp"
     "${FEATHEROS_ROOT}/src/user/graphics/tile_sheet.cpp"
     "${FEATHEROS_ROOT}/src/user/http_message.cpp"
+    "${FEATHEROS_ROOT}/src/user/image/bmp_decode.cpp"
+    "${FEATHEROS_ROOT}/src/user/image/image.cpp"
+    "${FEATHEROS_ROOT}/src/user/image/inflate.cpp"
+    "${FEATHEROS_ROOT}/src/user/image/pixels.cpp"
+    "${FEATHEROS_ROOT}/src/user/image/png_decode.cpp"
+    "${FEATHEROS_ROOT}/src/user/image/reader.cpp"
     "${FEATHEROS_ROOT}/src/user/init_config.cpp"
     "${FEATHEROS_ROOT}/src/user/init_control.cpp"
     "${FEATHEROS_ROOT}/src/user/security_names.cpp"
@@ -1140,6 +1158,45 @@ add_dependencies(featheros_unit_tests png_dump)
 add_test(NAME graphics.png_oracle
     COMMAND python3 -I "${FEATHEROS_ROOT}/tools/png_check.py" "$<TARGET_FILE:png_dump>"
         "${CMAKE_CURRENT_BINARY_DIR}/png-oracle")
+
+# The image decoder against tools/image_corpus.py: Python writes the files and the expected pixels.
+add_executable(image_decode
+    tools/image_decode.cpp
+    "${FEATHEROS_ROOT}/src/kernel/framebuffer/console_font.c"
+    "${FEATHEROS_ROOT}/src/user/graphics/canvas.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/corner_mask.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/deflate.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/font.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/font_console.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/mask.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/nine_slice.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/outline_cache.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/outline_renderer.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/outlines.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/png.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/region.cpp"
+    "${FEATHEROS_ROOT}/src/user/graphics/surface.cpp"
+    "${FEATHEROS_ROOT}/src/user/image/bmp_decode.cpp"
+    "${FEATHEROS_ROOT}/src/user/image/image.cpp"
+    "${FEATHEROS_ROOT}/src/user/image/inflate.cpp"
+    "${FEATHEROS_ROOT}/src/user/image/pixels.cpp"
+    "${FEATHEROS_ROOT}/src/user/image/png_decode.cpp"
+    "${FEATHEROS_ROOT}/src/user/image/reader.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/face.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/flow.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/font_data.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/foreign.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/layout.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/lines.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/segment.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/shape.cpp"
+    "${FEATHEROS_ROOT}/src/user/text/utf8.cpp")
+target_compile_features(image_decode PRIVATE cxx_std_23)
+target_include_directories(image_decode PRIVATE "${FEATHEROS_ROOT}/src")
+add_dependencies(featheros_unit_tests image_decode)
+add_test(NAME image.oracle
+    COMMAND python3 -I "${FEATHEROS_ROOT}/tools/image_corpus.py" "$<TARGET_FILE:image_decode>"
+        "${CMAKE_CURRENT_BINARY_DIR}/image-oracle")
 
 # tools/text/repin.py, the picture pins' review and rewrite, on a fabricated run.
 add_test(NAME text.repin COMMAND python3 "${FEATHEROS_ROOT}/tools/text/test_repin.py")

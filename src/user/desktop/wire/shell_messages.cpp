@@ -182,8 +182,8 @@ bool ValidNoticeText(const char* field, size_t length)
 
 bool ValidNotify(const Notify& notify)
 {
-    return (notify.flags & ~(NoticeReplaces | NoticeShowFolder)) == 0 && ValidGlyph(notify.glyph) &&
-           ValidNoticeText(notify.text, NoticeTextLength);
+    return (notify.flags & ~(NoticeReplaces | NoticeShowFolder | NoticeShowFile)) == 0 &&
+           ValidGlyph(notify.glyph) && ValidNoticeText(notify.text, NoticeTextLength);
 }
 
 bool ValidLayer(const SetLayer& layer)

@@ -1,6 +1,6 @@
 name=Files
 short=Files
-description=Browse folders and open text files
+description=Browse folders and open files
 icon=folder
 color=#d9a441
 command=/system/files

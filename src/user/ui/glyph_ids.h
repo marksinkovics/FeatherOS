@@ -56,9 +56,10 @@ enum class GlyphId : uint8_t
     Arrow,
     Warning,
     Error,
+    Picture,
 };
 
-constexpr uint32_t GlyphCount = 47;
+constexpr uint32_t GlyphCount = 48;
 
 // The name of each glyph's drawing in the file, by GlyphId.
 // clang-format off
@@ -110,6 +111,7 @@ inline constexpr const char* GlyphDrawingNames[GlyphCount] = {
     "glyph.arrow",
     "glyph.warning",
     "glyph.error",
+    "glyph.picture",
 };
 // clang-format on
 

@@ -2,6 +2,7 @@
 #define FEATHEROS_USER_UI_APPLICATION_H
 
 #include "connection_hub.h"
+#include "document.h"
 #include "geometry.h"
 #include "layer_host.h"
 #include "menu_bar_model.h"
@@ -35,12 +36,12 @@ namespace FeatherOS::UI
 // application goes on, waiting for a new one: a program that has nothing else to wait for opts out
 // with SetQuitsWithLastWindow(true). Run ends on Quit, on the last window's close when it opted
 // out, and when the connection ends.
-class Document;
 
 // The documents the program was launched with (M44 1.1), in the order given: each made by
 // Document::FromDescriptor from the descriptor the session passed, which it closes. Takes them
-// once; later calls return none. One a document cannot be made of is left out.
-std::vector<std::unique_ptr<Document>> LaunchDocuments();
+// once; later calls return none. One a document cannot be made of is left out. `limit` is how much
+// of one that is not path-backed is kept.
+std::vector<std::unique_ptr<Document>> LaunchDocuments(size_t limit = DocumentReadLimit);
 
 class Application
 {

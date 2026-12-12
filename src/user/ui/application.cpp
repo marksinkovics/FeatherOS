@@ -15,7 +15,7 @@
 namespace FeatherOS::UI
 {
 
-std::vector<std::unique_ptr<Document>> LaunchDocuments()
+std::vector<std::unique_ptr<Document>> LaunchDocuments(size_t limit)
 {
     static bool taken = false;
     std::vector<std::unique_ptr<Document>> documents;
@@ -29,7 +29,7 @@ std::vector<std::unique_ptr<Document>> LaunchDocuments()
     {
         std::unique_ptr<Document> document = DocumentFactory::FromDescriptor(
             Desktop::Session::FirstDocumentDescriptor + static_cast<int>(index),
-            launch.documents[index]);
+            launch.documents[index], limit);
         if (document != nullptr)
         {
             documents.push_back(std::move(document));

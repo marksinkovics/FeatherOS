@@ -501,6 +501,10 @@ CASES = [
     # Move to the Trash by keys; /home, the trash's files and info and the
     # listings logged by --log read by debugfs after e2fsck.
     *Both(242, "apps_files", APPS_TEST=ON, APPS_PART="files"),
+    # Viewer under desktop (APPS_PART=viewer, V2): a PNG on the disk is opened
+    # from Files by a double click that uitest makes; the window's title and
+    # its screenshot's pixels are checked, the screenshot read by debugfs.
+    *Both(256, "apps_viewer", APPS_TEST=ON, APPS_PART="viewer"),
     # Settings under desktop (APPS_PART=settings, M44 C2, C4): the mode is set
     # to Light by keys (the window turns light and desktop.conf holds it, read
     # by debugfs), Super+W closes the window and Super+, opens it again.

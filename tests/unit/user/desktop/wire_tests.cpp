@@ -303,7 +303,7 @@ TEST_CASE("wire.buffer size: the limits of 1.5 in 64 bits", "[wire]")
     CHECK_FALSE(ValidRole(5));
     CHECK_FALSE(ValidRole(16));
     CHECK_FALSE(ValidRole(0xFFFFFFFF));
-    CHECK(Version == 9);
+    CHECK(Version == 10);
     CHECK(static_cast<uint32_t>(ErrorCode::NotPermitted) == 8);
     CHECK(static_cast<uint32_t>(ErrorCode::TooManyClients) == 7);
     for (uint32_t side = SideBelow; side <= SideLeft; ++side)
@@ -1353,6 +1353,7 @@ TEST_CASE("wire.glyphs: a stable list of their own", "[wire]")
     CHECK(GlyphByName("folder", 6) == 1);
     CHECK(GlyphByName("arrow", 5) == 45);
     CHECK(GlyphByName("error", 5) == 47);
+    CHECK(GlyphByName("picture", 7) == 48);
     CHECK(GlyphByName("fol\0er", 6) == 0);
 }
 
@@ -1546,7 +1547,13 @@ TEST_CASE("wire.notify: the title is a first line, the rest is the body", "[wire
     CHECK(ValidNotify(notify));
     notify.flags = NoticeShowFolder;
     CHECK(ValidNotify(notify));
-    notify.flags = 4;
+    notify.flags = NoticeShowFolder | NoticeShowFile;
+    CHECK(ValidNotify(notify));
+    notify.flags = NoticeReplaces | NoticeShowFolder | NoticeShowFile;
+    CHECK(ValidNotify(notify));
+    notify.flags = 8;
+    CHECK_FALSE(ValidNotify(notify));
+    notify.flags = NoticeShowFile | 8;
     CHECK_FALSE(ValidNotify(notify));
     notify.flags = 0;
     notify.glyph = GlyphCount + 1;

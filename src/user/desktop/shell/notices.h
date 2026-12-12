@@ -36,6 +36,8 @@ enum class NoticeAction : uint8_t
     OpenTrash,
     OpenFiles,
     ShowScreenshots,
+    // The target is the file's path; a folder is its parent.
+    ShowScreenshot,
 };
 
 struct Notice

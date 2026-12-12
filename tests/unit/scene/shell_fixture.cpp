@@ -53,7 +53,12 @@ const std::vector<uint32_t>& FakeDesktop::EndRequests() const
 Session::AskError FakeDesktop::Launch(const char* app_id, const Session::LaunchWith& with,
                                       Session::Answer* answer)
 {
-    m_launches.push_back({app_id, with.note});
+    Launched launched{app_id, with.note, {}};
+    for (const Session::LaunchWithDocument& document : with.documents)
+    {
+        launched.documents.push_back(document.path);
+    }
+    m_launches.push_back(std::move(launched));
     answer->status = m_status;
     const auto installed = m_installed.find(app_id);
     if (m_status == Session::LaunchStatus::Started && installed != m_installed.end())

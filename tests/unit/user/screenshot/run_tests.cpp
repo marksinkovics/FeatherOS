@@ -74,7 +74,7 @@ TEST_CASE("screenshot.run: a saved shot is told once, with the file's name and S
     REQUIRE(notices.size() == 1);
     const std::string name = "Screenshot 2026-01-01 at 00.00.00.png";
     CHECK(std::string(notices[0].text) == "Screenshot saved\n" + name);
-    CHECK(notices[0].flags == W::NoticeShowFolder);
+    CHECK(notices[0].flags == (W::NoticeShowFolder | W::NoticeShowFile));
     CHECK(W::ValidNotify(notices[0]));
     CHECK(rig.files.nodes.count("/home/u/Documents/" + name) == 1);
     CHECK(rig.peer.violations.empty());

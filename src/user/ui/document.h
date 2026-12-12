@@ -169,12 +169,14 @@ public:
     static std::unique_ptr<Document> FromPath(DocumentFiles& files, std::string path, bool is_new);
     // A document another program handed over (M44 D3, I2): `path` is its claim. Path-backed, and
     // so saved in place, only when `path` and the descriptor name one node of one volume; else
-    // the file's bytes (up to DocumentReadLimit) are read now, the descriptor is closed, and the
+    // the file's bytes (up to `limit`) are read now, the descriptor is closed, and the
     // document is read-only, named by the claim's last component. Null when the descriptor is not
     // a regular file.
-    static std::unique_ptr<Document> FromDescriptor(int descriptor, std::string path);
+    static std::unique_ptr<Document> FromDescriptor(int descriptor, std::string path,
+                                                    size_t limit = DocumentReadLimit);
     static std::unique_ptr<Document> FromDescriptor(DocumentFiles& files, int descriptor,
-                                                    std::string path);
+                                                    std::string path,
+                                                    size_t limit = DocumentReadLimit);
 };
 
 class RawPath

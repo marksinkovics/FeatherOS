@@ -44,6 +44,7 @@ const char* NoticeActionText(NoticeAction action)
     case NoticeAction::OpenFiles:
         return "Open Files";
     case NoticeAction::ShowScreenshots:
+    case NoticeAction::ShowScreenshot:
         return "Show";
     case NoticeAction::None:
         break;

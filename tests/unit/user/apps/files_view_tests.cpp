@@ -47,9 +47,10 @@ public:
         return false;
     }
 
-    bool OpenInNotes(const std::string& path) override
+    bool OpenIn(const std::string& app, const std::string& path) override
     {
         opened.push_back(path);
+        apps.push_back(app);
         return notes_ok;
     }
 
@@ -78,6 +79,7 @@ public:
     std::map<std::string, std::string> heads;
     std::vector<std::string> read;
     std::vector<std::string> opened;
+    std::vector<std::string> apps;
     bool readable = true;
     bool notes_ok = true;
     int windows = 0;
@@ -183,6 +185,7 @@ TEST_CASE("files T14: Enter on a text file asks the session to open it in Notes"
     rig.driver.Settle();
     REQUIRE(rig.services.opened.size() == 1);
     CHECK(rig.services.opened[0] == "/home/a.txt");
+    CHECK(rig.services.apps[0] == "notes");
 }
 
 TEST_CASE("files T14: a file with no app shows the sentence and starts nothing", "[files][ui]")
@@ -421,4 +424,59 @@ TEST_CASE("files: menu actions that change files do nothing behind a dialog", "[
     REQUIRE(Choose(trash, "Empty Trash"));
     CHECK_FALSE(trash.files.Has("/home/b.txt"));
     CHECK(trash.window.DialogsWaiting() == 0);
+}
+
+TEST_CASE("files V2: Open on a picture asks the session for the Viewer", "[files][ui]")
+{
+    Rig rig([](FakeFiles& files) { files.AddFile("/home/pic.png", "x"); });
+    rig.services.heads["/home/pic.png"] = std::string("\x89PNG\r\n\x1a\n", 8) + "rest";
+    rig.Start();
+    rig.Pick(0);
+    rig.view->OpenSelected();
+    rig.driver.Settle();
+    REQUIRE(rig.services.opened.size() == 1);
+    CHECK(rig.services.opened[0] == "/home/pic.png");
+    CHECK(rig.services.apps[0] == "viewer");
+    CHECK_FALSE(rig.window.DialogOpen());
+}
+
+TEST_CASE("files V2: Open With names the app whatever the file is", "[files][ui]")
+{
+    Rig rig([](FakeFiles& files) { files.AddFile("/home/a.dat", "x"); });
+    rig.Start();
+    rig.Pick(0);
+    rig.view->OpenSelected();
+    rig.driver.Settle();
+    CHECK(rig.services.opened.empty());
+    REQUIRE(rig.window.DialogOpen());
+    rig.driver.Tap(KeyEnter);
+    rig.driver.Settle();
+    REQUIRE(Choose(rig, "Open With Viewer"));
+    REQUIRE(Choose(rig, "Open With Notes"));
+    REQUIRE(rig.services.opened.size() == 2);
+    CHECK(rig.services.apps[0] == "viewer");
+    CHECK(rig.services.apps[1] == "notes");
+    CHECK(rig.services.opened[1] == "/home/a.dat");
+}
+
+TEST_CASE("files V2: Open With on a folder starts nothing; a refusal is named", "[files][ui]")
+{
+    Rig rig(
+        [](FakeFiles& files)
+        {
+            files.AddDir("/home/d");
+            files.AddFile("/home/pic.bmp", "x");
+        });
+    rig.Start();
+    rig.Pick(0);
+    REQUIRE(Choose(rig, "Open With Viewer"));
+    CHECK(rig.services.opened.empty());
+    CHECK(rig.window.DialogOpen());
+    rig.driver.Tap(KeyEnter);
+    rig.driver.Settle();
+    rig.services.notes_ok = false;
+    rig.Pick(1);
+    REQUIRE(Choose(rig, "Open With Notes"));
+    CHECK(rig.services.opened.size() == 1);
+    CHECK(rig.window.DialogOpen());
 }

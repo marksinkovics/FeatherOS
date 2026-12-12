@@ -50,6 +50,20 @@ bool PlainText(std::string_view head)
     return !units.Pending() || head.size() >= HeadBytes;
 }
 
+bool ImageHead(std::string_view name, std::string_view head)
+{
+    constexpr std::string_view PngSignature("\x89PNG\r\n\x1a\n", 8);
+    if (EndsWithAnyCase(name, ".png") && name.size() > 4)
+    {
+        return head.substr(0, PngSignature.size()) == PngSignature;
+    }
+    if (EndsWithAnyCase(name, ".bmp") && name.size() > 4)
+    {
+        return head.substr(0, 2) == "BM";
+    }
+    return false;
+}
+
 } // namespace
 
 OpenKind Classify(std::string_view name, std::string_view head)
@@ -60,6 +74,10 @@ OpenKind Classify(std::string_view name, std::string_view head)
         {
             return OpenKind::Text;
         }
+    }
+    if (ImageHead(name, head))
+    {
+        return OpenKind::Image;
     }
     if (name.find('.') == std::string_view::npos && !name.empty() && PlainText(head))
     {

@@ -81,6 +81,8 @@ constexpr uint32_t MenuChecked = 4;
 
 constexpr uint32_t NoticeReplaces = 1; // the app's notification of the same id
 constexpr uint32_t NoticeShowFolder = 2;
+// With NoticeShowFolder: the text after the first line is the saved file's base name.
+constexpr uint32_t NoticeShowFile = 4;
 
 // RegisterShortcut: the modifiers beside Super, and its flags.
 constexpr uint32_t ModShift = 1;

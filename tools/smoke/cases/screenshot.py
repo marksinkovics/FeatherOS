@@ -17,6 +17,11 @@ SHOTS = "/home/Screenshots"
 PICTURES = "/home/Pictures"
 RECT_FROM = (100, 200)
 RECT_TO = (400, 350)
+# The viewer's title is the file's name, " - " and the picture's size.
+VIEWER_TITLE = (
+    r"Screenshot \d{4}-\d\d-\d\d at \d\d\.\d\d\.\d\d(?: \(\d+\))?"
+    r"\.png - \d+ x \d+"
+)
 # From a toast's box to the middle of its "Show" button, which is under the
 # text beside the glyph: right of the left edge and above the bottom one.
 SHOW_X = 59
@@ -26,11 +31,11 @@ SETTLE_SECONDS = 4
 
 class Screenshot(ShellUi):
     """The screenshot keys in a real session (M49 T20, T23b, T24, T25):
-    Super+Shift+3 saves the screen and posts a toast whose "Show" starts
-    Files, Super+Shift+4 saves a dragged rectangle and, after Space, a
-    clicked window, and Print saves the screen. Then the folder is set to
-    Pictures in Settings' Desktop pane, and the next shot goes there. The
-    files are read from the disk with debugfs."""
+    Super+Shift+3 saves the screen and posts a toast whose "Show" opens the
+    picture in the Viewer, Super+Shift+4 saves a dragged rectangle and, after
+    Space, a clicked window, and Print saves the screen. Then the folder is
+    set to Pictures in Settings' Desktop pane, and the next shot goes there.
+    The files are read from the disk with debugfs."""
 
     def __init__(self, args):
         super().__init__(args)
@@ -40,8 +45,8 @@ class Screenshot(ShellUi):
     def passed(self):
         return (
             "Super+Shift+3, a dragged rectangle, a picked window and Print "
-            "saved their pictures, the toast's Show started Files, and after "
-            "Settings chose Pictures the next shot went there"
+            "saved their pictures, the toast's Show opened the Viewer, and "
+            "after Settings chose Pictures the next shot went there"
         )
 
     def Command(self, run):
@@ -101,15 +106,19 @@ class Screenshot(ShellUi):
         self.Move((x + SHOW_X, y + height - SHOW_Y))
         self.Click((x + SHOW_X, y + height - SHOW_Y))
         yield from self.Told(
-            mark, "shell: dock launch files started", "Show to start Files"
+            mark, "shell: dock launch viewer started", "Show to start Viewer"
         )
 
-        def Files(scene):
-            return [f for f in scene.frames if f["title"] != "Calculator"]
+        def Viewer(scene):
+            return [
+                f
+                for f in scene.frames
+                if re.fullmatch(VIEWER_TITLE, f["title"])
+            ]
 
-        scene = yield from self.Until(mark, "the Files window", Files)
-        yield from self.Wait("Files drawn")
-        self.window = Files(scene)[-1]
+        scene = yield from self.Until(mark, "the Viewer window", Viewer)
+        yield from self.Wait("the picture drawn")
+        self.window = Viewer(scene)[-1]
 
         mark = len(self.out)
         self.SuperShiftKey("4")

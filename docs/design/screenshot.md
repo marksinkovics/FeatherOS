@@ -366,6 +366,7 @@ An app's notice has no action today, and `screenshot` has exited when the user p
 - **Server:** `OnNotify` clears the flag unless the sender holds `RoleCapture`, or `RoleTester` in a test build.
 - **Shell:** `NoticeAction::ShowScreenshots`, button text "Show". `NoticeModel::Post` takes the action and its target. The target is the folder of the shell's last screenshot launch, or the setting's folder if it has made none.
 - **Press:** `LaunchWithNote("files", folder)`, as `OpenTrash`. The notice goes. The button works on the toast and in the notification list, also under Do Not Disturb.
+- **Viewer V3 (wire Version 10):** a second flag `NoticeShowFile = 4`, valid with `NoticeShowFolder`, says the text after the first line is the saved file's base name. `OnNotify` clears it exactly as `NoticeShowFolder`. The shell keeps the name only if `Screenshot::IsScreenshotName` accepts it (the saver's own pattern, so no `/`), joins it with the folder, and the notice gets `NoticeAction::ShowScreenshot` with the file's path as target. See `docs/design/viewer-V1.md` section 10.
 - A press on the toast's body sends `NotifyActivated` to a client that has left. T24 checks that this only dismisses; it is not verified today.
 
 **As built (P2d).**

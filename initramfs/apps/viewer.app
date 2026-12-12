@@ -1,0 +1,12 @@
+name=Viewer
+short=Viewer
+description=Look at pictures
+icon=picture
+color=#6a8f3c
+command=/system/viewer
+category=Accessories
+keywords=picture image photo png bmp
+flags=
+role=
+rights=ipc
+view=

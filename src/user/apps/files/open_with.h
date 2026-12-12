@@ -15,12 +15,14 @@ constexpr size_t HeadBytes = 512;
 enum class OpenKind : uint8_t
 {
     Text,
+    Image,
     None,
 };
 
 // D20: `.txt`, `.conf`, `.md` and `.log` (any case) are text; a name without a dot is text when
 // `head`, the file's first HeadBytes bytes, is UTF-8 without NUL (a sequence cut by the end of a
-// full head is allowed). Everything else has no app.
+// full head is allowed). `.png` and `.bmp` (any case) are images when `head` starts with the PNG
+// signature or "BM". Everything else has no app.
 OpenKind Classify(std::string_view name, std::string_view head);
 
 const char* NoAppSentence();

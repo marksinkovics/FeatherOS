@@ -114,7 +114,7 @@ public:
         return stat(path.c_str(), &status) == 0 && S_ISDIR(status.st_mode);
     }
 
-    bool OpenInNotes(const std::string& path) override
+    bool OpenIn(const std::string& app, const std::string& path) override
     {
         const int descriptor = open(path.c_str(), O_RDONLY | O_NOFOLLOW);
         if (descriptor < 0)
@@ -124,7 +124,7 @@ public:
         Session::LaunchWith with;
         with.documents.push_back({path, descriptor});
         Session::Answer answer;
-        const Session::AskError error = Session::AskLaunchWith("notes", true, with, &answer);
+        const Session::AskError error = Session::AskLaunchWith(app.c_str(), true, with, &answer);
         close(descriptor);
         return error == Session::AskError::None && answer.status == Session::LaunchStatus::Started;
     }

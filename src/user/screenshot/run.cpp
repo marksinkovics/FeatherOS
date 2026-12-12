@@ -67,7 +67,7 @@ void Post(Connection& connection, bool saved, const char* body)
     notify.id = NoticeId;
     const char* glyph = saved ? "monitor" : "warning";
     notify.glyph = Wire::GlyphByName(glyph, strlen(glyph));
-    notify.flags = saved ? Wire::NoticeShowFolder : 0;
+    notify.flags = saved ? Wire::NoticeShowFolder | Wire::NoticeShowFile : 0;
     snprintf(notify.text, sizeof(notify.text), "%s\n%s",
              saved ? "Screenshot saved" : "Screenshot not saved", body);
     if (!connection.Notify(notify) || !connection.Flush(FlushTimeoutMs))

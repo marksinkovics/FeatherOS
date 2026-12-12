@@ -2,6 +2,7 @@
 #include "scene/shell_fixture.h"
 
 #include "user/desktop/session/session_wire.h"
+#include "user/desktop/wire/shell_messages.h"
 #include "user/ui/gallery.h"
 #include "user/ui/window.h"
 
@@ -10,7 +11,10 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <cstring>
 #include <string>
+
+#include <unistd.h>
 
 namespace
 {
@@ -150,4 +154,127 @@ TEST_CASE("harness: the shell in the harness reads nothing of the host's", "[har
         unsetenv("HOME");
     }
     std::filesystem::remove_all(home);
+}
+
+namespace
+{
+
+class ScreenshotHome
+{
+public:
+    ScreenshotHome()
+        : m_root(std::filesystem::temp_directory_path() /
+                ("featheros-shell-shots-" + std::to_string(getpid()))),
+          m_folder(m_root / "Screenshots")
+    {
+        const char* before = std::getenv("HOME");
+        m_before = before != nullptr ? before : "";
+        m_had_home = before != nullptr;
+        std::filesystem::remove_all(m_root);
+        std::filesystem::create_directories(m_folder);
+        setenv("HOME", m_root.c_str(), 1);
+    }
+
+    ~ScreenshotHome()
+    {
+        if (m_had_home)
+        {
+            setenv("HOME", m_before.c_str(), 1);
+        }
+        else
+        {
+            unsetenv("HOME");
+        }
+        std::filesystem::remove_all(m_root);
+    }
+
+    ScreenshotHome(const ScreenshotHome&) = delete;
+    ScreenshotHome& operator=(const ScreenshotHome&) = delete;
+
+    const std::filesystem::path& Folder() const { return m_folder; }
+
+private:
+    std::filesystem::path m_root;
+    std::filesystem::path m_folder;
+    std::string m_before;
+    bool m_had_home = false;
+};
+
+const char* const ShotName = "Screenshot 2026-01-01 at 00.00.00.png";
+
+void PressShow(ShellScene& desk, const std::string& text, uint32_t flags)
+{
+    namespace W = FeatherOS::Desktop::Wire;
+    W::Notify notify = {};
+    notify.id = 1;
+    notify.flags = flags;
+    std::memcpy(notify.text, text.data(), text.size());
+    desk.shell->OnNotification(7, notify);
+    REQUIRE(desk.scene.WaitIdle());
+    // A press on a toast younger than ToastPressGuardMs does nothing.
+    desk.scene.Advance(500);
+    Click(desk, "shell/MenuItem:Notifications");
+    Click(desk, "shell/Group:Notifications/Button:Show");
+}
+
+constexpr uint32_t ShowBoth = FeatherOS::Desktop::Wire::NoticeShowFolder |
+                              FeatherOS::Desktop::Wire::NoticeShowFile;
+
+} // namespace
+
+TEST_CASE("harness: Show opens the saved screenshot in the viewer", "[harness][notices]")
+{
+    ShellScene desk(Width, Height);
+    const ScreenshotHome home;
+    const std::filesystem::path file = home.Folder() / ShotName;
+    std::ofstream(file) << "png";
+    PressShow(desk, std::string("Screenshot saved\n") + ShotName, ShowBoth);
+    REQUIRE(desk.desktop.Launches().size() == 1);
+    CHECK(desk.desktop.Launches()[0].app == "viewer");
+    CHECK(desk.desktop.Launches()[0].documents == std::vector<std::string>{file.string()});
+    CHECK(desk.desktop.Launches()[0].note.empty());
+}
+
+TEST_CASE("harness: Show falls back to the folder in Files", "[harness][notices]")
+{
+    ShellScene desk(Width, Height);
+    const ScreenshotHome home;
+    std::string text = std::string("Screenshot saved\n") + ShotName;
+    uint32_t flags = ShowBoth;
+    SECTION("the file is gone")
+    {
+    }
+    SECTION("the name is a folder")
+    {
+        std::filesystem::create_directory(home.Folder() / ShotName);
+    }
+    SECTION("the name is a link to a file")
+    {
+        std::ofstream(home.Folder() / "other") << "png";
+        std::filesystem::create_symlink(home.Folder() / "other", home.Folder() / ShotName);
+    }
+    SECTION("the name is a dangling link")
+    {
+        std::filesystem::create_symlink(home.Folder() / "nothing", home.Folder() / ShotName);
+    }
+    SECTION("the name is not a screenshot's")
+    {
+        std::ofstream(home.Folder() / "photo.png") << "png";
+        text = "Screenshot saved\nphoto.png";
+    }
+    SECTION("the name climbs out of the folder")
+    {
+        std::ofstream(home.Folder().parent_path() / ShotName) << "png";
+        text = std::string("Screenshot saved\n../") + ShotName;
+    }
+    SECTION("the flag is not set")
+    {
+        std::ofstream(home.Folder() / ShotName) << "png";
+        flags = FeatherOS::Desktop::Wire::NoticeShowFolder;
+    }
+    PressShow(desk, text, flags);
+    REQUIRE(desk.desktop.Launches().size() == 1);
+    CHECK(desk.desktop.Launches()[0].app == "files");
+    CHECK(desk.desktop.Launches()[0].note == home.Folder().string());
+    CHECK(desk.desktop.Launches()[0].documents.empty());
 }

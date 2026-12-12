@@ -22,6 +22,8 @@ namespace FeatherOS::FilesApp
 
 constexpr UI::Size WindowSize{600, 400};
 constexpr int32_t PlacesWidth = 150;
+constexpr const char* NotesApp = "notes";
+constexpr const char* ViewerApp = "viewer";
 
 enum class EmptyState : uint8_t
 {
@@ -42,8 +44,9 @@ public:
     virtual bool ReadHead(const std::string& path, std::string* head) = 0;
     // Whether the path, with links followed, is a folder.
     virtual bool IsFolder(const std::string& path) = 0;
-    // Starts Notes with the file as its document; false when the session did not start it.
-    virtual bool OpenInNotes(const std::string& path) = 0;
+    // Starts the app (NotesApp or ViewerApp) with the file as its document; false when the
+    // session did not start it.
+    virtual bool OpenIn(const std::string& app, const std::string& path) = 0;
     virtual bool NewWindow() = 0;
     // The text the trash's info file keeps for "now".
     virtual std::string TrashDate() = 0;
@@ -104,6 +107,8 @@ private:
     void SelectPlace();
     void Chosen(size_t index);
     void Open(size_t index);
+    void OpenWith(const std::string& app);
+    void Launch(const std::string& app, const std::string& path);
     void ShowHidden();
     void Alert(const char* title, const char* sentence);
     void Finished(const OpResult& result, const char* title);

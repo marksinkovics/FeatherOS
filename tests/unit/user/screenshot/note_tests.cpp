@@ -74,3 +74,38 @@ TEST_CASE("screenshot.note: to= can only name one of the four folders", "[screen
     CHECK(S::FolderPath("", S::Folder::Home).empty());
     CHECK(S::FolderPath("u", S::Folder::Pictures).empty());
 }
+
+TEST_CASE("screenshot.note: only the saver's own names are screenshot names", "[screenshot][note]")
+{
+    for (const char* good :
+         {"Screenshot 2026-01-01 at 00.00.00.png", "Screenshot 2026-12-11 at 23.59.59.png",
+          "Screenshot 2026-12-11 at 23.59.59 (2).png", "Screenshot 2026-12-11 at 23.59.59 (99).png"})
+    {
+        CAPTURE(good);
+        CHECK(S::IsScreenshotName(good));
+    }
+    for (const char* bad :
+         {"", ".png", "Screenshot.png", "shot.png", "Screenshot 2026-01-01 at 00.00.00",
+          "Screenshot 2026-01-01 at 00.00.00.PNG", "Screenshot 2026-01-01 at 00.00.00.png ",
+          " Screenshot 2026-01-01 at 00.00.00.png", "screenshot 2026-01-01 at 00.00.00.png",
+          "Screenshot 2026-01-01 at 00:00:00.png", "Screenshot 2026-1-01 at 00.00.00.png",
+          "Screenshot 2026-01-01 at 00.00.000.png", "Screenshot 2026-01-01 at 00.00.0a.png",
+          "Screenshot 2026-01-01 at 00.00.00 (1).png", "Screenshot 2026-01-01 at 00.00.00 (0).png",
+          "Screenshot 2026-01-01 at 00.00.00 (02).png", "Screenshot 2026-01-01 at 00.00.00 (100).png",
+          "Screenshot 2026-01-01 at 00.00.00 (a).png", "Screenshot 2026-01-01 at 00.00.00 ().png",
+          "Screenshot 2026-01-01 at 00.00.00 (2)).png", "Screenshot 2026-01-01 at 00.00.00(2).png",
+          "Screenshot 2026-01-01 at 00.00.00.png.png", "Screenshot 2026-01-01 at 00.00.00.png\n",
+          "/Screenshot 2026-01-01 at 00.00.00.png", "../Screenshot 2026-01-01 at 00.00.00.png",
+          "x/Screenshot 2026-01-01 at 00.00.00.png", "Screenshot 2026-01-01 at 00.00.00.png/",
+          "Screenshot 2026-01-01 at 00.00.00/../x.png", "Screenshot 2026-01-01 at 00.00.00 (2)/.png",
+          "Screenshot 2026-01-01 at 00.00.00.pn\xC3\xA9", "Screenshot \xC3\xA9" "026-01-01 at 00.00.00.png",
+          "Screenshot 2026-01-01 at 00.00.00\x1B.png", ".."})
+    {
+        CAPTURE(bad);
+        CHECK_FALSE(S::IsScreenshotName(bad));
+    }
+    const std::string with_nul("Screenshot 2026-01-01 at 00.00.00\0.png", 38);
+    CHECK_FALSE(S::IsScreenshotName(with_nul));
+    const std::string good_then_nul("Screenshot 2026-01-01 at 00.00.00.png\0", 39);
+    CHECK_FALSE(S::IsScreenshotName(good_then_nul));
+}

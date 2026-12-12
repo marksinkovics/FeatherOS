@@ -18,8 +18,9 @@ constexpr uint32_t Magic = 0x4B534446; // "FDSK"
 // (docs/design/screenshot.md): request 39 and event 146, the notice flag NoticeShowFolder, and the
 // numbers of input injection, which has no layouts yet. 8 is M44's F1a: request 33 SetFullscreen,
 // the Configure state bit 8 and the pointer shape 14 (13 went to Precise). 9 is the Task Manager's
-// (D2c): request 34 and events 142 and 143.
-constexpr uint32_t Version = 9;
+// (D2c): request 34 and events 142 and 143. 10 is the viewer lane's: the notice flag
+// NoticeShowFile.
+constexpr uint32_t Version = 10;
 
 // The abstract name the compositor listens on; FEATHER_DISPLAY replaces it on both ends.
 constexpr char DefaultDisplayName[] = "feather-desktop";

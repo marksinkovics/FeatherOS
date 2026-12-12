@@ -289,6 +289,8 @@ void View::BuildMenus()
     file->AddItem("New Window", [this] { m_services.NewWindow(); }).shortcut = "Super+N";
     file->AddItem("New Folder", [this] { NewFolder(); }).shortcut = "Super+Shift+N";
     file->AddItem("Open", [this] { OpenSelected(); }).shortcut = "Super+O";
+    file->AddItem("Open With Notes", [this] { OpenWith(NotesApp); });
+    file->AddItem("Open With Viewer", [this] { OpenWith(ViewerApp); });
     file->AddItem("Rename", [this] { RenameSelected(); }).shortcut = "F2";
     file->AddItem("Move to Trash", [this] { TrashSelected(); }).shortcut = "Delete";
     file->AddItem("Put Back", [this] { PutBackSelected(); });
@@ -589,13 +591,41 @@ void View::Open(size_t index)
         Alert("The file was not opened", "This file cannot be read");
         return;
     }
-    if (Classify(item.name, head) != OpenKind::Text)
+    switch (Classify(item.name, head))
+    {
+    case OpenKind::Text:
+        Launch(NotesApp, path);
+        break;
+    case OpenKind::Image:
+        Launch(ViewerApp, path);
+        break;
+    case OpenKind::None:
+        Alert("The file was not opened", NoAppSentence());
+        break;
+    }
+}
+
+void View::OpenWith(const std::string& app)
+{
+    const Item* item = m_model.Selected();
+    if (item == nullptr)
+    {
+        return;
+    }
+    if (item->is_folder || item->info.kind != Desktop::Trash::NodeKind::File)
     {
         Alert("The file was not opened", NoAppSentence());
+        return;
     }
-    else if (!m_services.OpenInNotes(path))
+    Launch(app, Join(m_model.Path(), item->name));
+}
+
+void View::Launch(const std::string& app, const std::string& path)
+{
+    if (!m_services.OpenIn(app, path))
     {
-        Alert("The file was not opened", "Notes could not be started");
+        Alert("The file was not opened",
+              (app == ViewerApp ? "Viewer could not be started" : "Notes could not be started"));
     }
 }
 
@@ -825,6 +855,8 @@ void View::ContextMenu(UI::Point point)
     if (item)
     {
         menu.AddItem("Open", [this] { OpenSelected(); });
+        menu.AddItem("Open With Notes", [this] { OpenWith(NotesApp); });
+        menu.AddItem("Open With Viewer", [this] { OpenWith(ViewerApp); });
         if (m_model.InTrash())
         {
             menu.AddItem("Put Back", [this] { PutBackSelected(); });

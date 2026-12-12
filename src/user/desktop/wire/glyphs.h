@@ -10,7 +10,7 @@ namespace FeatherOS::Desktop::Wire
 // A glyph on the wire (a menu item's icon, a notification's) is a number of its own, 1 to
 // GlyphCount; 0 is none. The numbers never change and are never reused: the toolkit's GlyphId
 // order may. The toolkit maps a number to its drawing by GlyphName.
-constexpr uint32_t GlyphCount = 47;
+constexpr uint32_t GlyphCount = 48;
 
 bool ValidGlyph(uint32_t glyph);
 

@@ -1053,6 +1053,25 @@ TEST_CASE("a descriptor with a foreign path is read-only and never saved", "[doc
     CHECK(files.OpenHandles() == 0);
 }
 
+TEST_CASE("a descriptor-only document keeps up to the limit it was made with",
+          "[document][descriptor]")
+{
+    FakeFiles files;
+    files.AddFile("/secret/key", std::string(5000, 'x'), 0600);
+    files.nodes["/secret/key"].id = 11;
+    files.descriptors[5] = "/secret/key";
+    auto small = DocumentFactory::FromDescriptor(files, 5, Path, 4096);
+    REQUIRE(small != nullptr);
+    std::string bytes;
+    CHECK(small->Read(&bytes) == Error::TooLarge);
+
+    files.descriptors[6] = "/secret/key";
+    auto large = DocumentFactory::FromDescriptor(files, 6, Path, 8192);
+    REQUIRE(large != nullptr);
+    CHECK(large->Read(&bytes, 8192) == Error::None);
+    CHECK(bytes.size() == 5000);
+}
+
 TEST_CASE("a descriptor and a path on two volumes, or with no node numbers, are not one file",
           "[document][descriptor]")
 {

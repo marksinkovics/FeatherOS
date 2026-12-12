@@ -37,6 +37,11 @@ bool ParseNote(std::string_view text, Note* note);
 // Empty when `home` is not an absolute path.
 std::string FolderPath(std::string_view home, Folder folder);
 
+// Exactly what the saver names a file: "Screenshot YYYY-MM-DD at HH.MM.SS.png", with " (2)" to
+// " (99)" before ".png" for a second one. The name comes from a client, so it is checked, not
+// trusted.
+bool IsScreenshotName(std::string_view name);
+
 } // namespace FeatherOS::Screenshot
 
 #endif

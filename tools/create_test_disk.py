@@ -345,6 +345,39 @@ def set_owners(
         sys.exit("create_test_disk.py: debugfs failed:\n" + "\n".join(errors))
 
 
+APPS_PICTURE = f"{ACCOUNT_HOME}/picture.png"
+APPS_PICTURE_SIZE = (64, 48)
+APPS_PICTURE_COLORS = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255))
+
+
+def apps_picture():
+    """The Viewer's smoke picture: a PNG of four quadrants, red and green
+    above, blue and white below."""
+    width, height = APPS_PICTURE_SIZE
+    rows = b""
+    for y in range(height):
+        row = b"\0"
+        for x in range(width):
+            row += bytes(
+                APPS_PICTURE_COLORS[2 * (y >= height // 2) + (x >= width // 2)]
+            )
+        rows += row
+
+    def chunk(kind, body):
+        crc = zlib.crc32(kind + body)
+        return (
+            struct.pack(">I", len(body)) + kind + body + struct.pack(">I", crc)
+        )
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
+
+
 def write_files(directory, files, links, special_modes=None):
     for name, contents in files.items():
         path = directory / name
@@ -728,6 +761,11 @@ def main():
         "the desktop shell runs",
     )
     parser.add_argument(
+        "--apps-picture",
+        action="store_true",
+        help=f"Put a small PNG at /{APPS_PICTURE} (APPS_PART=viewer)",
+    )
+    parser.add_argument(
         "--interface-scale",
         choices=("100", "200"),
         default="100",
@@ -760,6 +798,8 @@ def main():
                     args.desktop_compositor, args.session_part
                 ),
             }
+        if args.apps_picture:
+            extra = {**(extra or {}), APPS_PICTURE: apps_picture()}
         if args.interface_scale != "100":
             text = f"scale={args.interface_scale}\n"
             extra = {**(extra or {}), "etc/session": text.encode()}

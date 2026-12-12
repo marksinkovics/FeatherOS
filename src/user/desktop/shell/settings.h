@@ -81,6 +81,10 @@ Wire::SetLook LookOf(const Settings& settings);
 // setting's (I18). Empty when `home` is not an absolute path.
 std::string ScreenshotShowFolder(std::string_view home, const Settings& settings,
                                  std::optional<Screenshot::Folder> launched);
+// The saved file a NoticeShowFile notice names: `folder`, a slash and the notice's body (the text
+// after its first line), only when the body is a screenshot's base name. Empty otherwise, and for
+// an empty `folder`; the sender is not trusted, so a name with a '/' or odd bytes gives nothing.
+std::string ScreenshotShowFile(std::string_view folder, std::string_view text);
 // ThemeId's number of a family and mode.
 uint32_t ThemeNumber(uint32_t family, bool light);
 

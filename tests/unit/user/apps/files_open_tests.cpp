@@ -39,3 +39,24 @@ TEST_CASE("files T14: a sequence cut by the end of a full head is allowed", "[fi
     head += '\xc3';
     CHECK(Classify("data", head) == OpenKind::Text);
 }
+
+TEST_CASE("files V2: .png and .bmp are images when the head has the signature", "[files]")
+{
+    const std::string png("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 16);
+    for (const char* name : {"a.png", "A.PNG", "x.y.Png"})
+    {
+        CHECK(Classify(name, png) == OpenKind::Image);
+        CHECK(Classify(name, "BM") == OpenKind::None);
+        CHECK(Classify(name, png.substr(0, 7)) == OpenKind::None);
+        CHECK(Classify(name, "") == OpenKind::None);
+    }
+    for (const char* name : {"a.bmp", "A.BMP", "x.y.Bmp"})
+    {
+        CHECK(Classify(name, std::string("BM\x36\0\0", 5)) == OpenKind::Image);
+        CHECK(Classify(name, "B") == OpenKind::None);
+        CHECK(Classify(name, png) == OpenKind::None);
+    }
+    CHECK(Classify(".png", png) == OpenKind::None);
+    CHECK(Classify("a.bin", png) == OpenKind::None);
+    CHECK(Classify("pic", png) == OpenKind::None);
+}

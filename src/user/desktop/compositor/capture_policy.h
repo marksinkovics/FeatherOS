@@ -10,8 +10,8 @@ namespace FeatherOS::Desktop
 // and the Tester in a test build.
 bool CapturePermitted(uint32_t roles, bool by_user);
 
-// Whether a notice may keep NoticeShowFolder (I18): a RoleCapture holder, and the Tester in a test
-// build.
+// Whether a notice may keep NoticeShowFolder and NoticeShowFile (I18): a RoleCapture holder, and
+// the Tester in a test build.
 bool ShowFolderPermitted(uint32_t roles);
 
 // Whether CapturesPerSecond holds for a client with these roles.

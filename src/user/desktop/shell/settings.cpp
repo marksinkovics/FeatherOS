@@ -516,6 +516,24 @@ std::string ScreenshotShowFolder(std::string_view home, const Settings& settings
     return Screenshot::FolderPath(home, launched.value_or(settings.screenshot_folder));
 }
 
+std::string ScreenshotShowFile(std::string_view folder, std::string_view text)
+{
+    const size_t newline = text.find('\n');
+    if (folder.empty() || newline == std::string_view::npos)
+    {
+        return {};
+    }
+    const std::string_view name = text.substr(newline + 1);
+    if (!Screenshot::IsScreenshotName(name))
+    {
+        return {};
+    }
+    std::string path(folder);
+    path += '/';
+    path += name;
+    return path;
+}
+
 SettingsFile::SettingsFile(UI::DocumentFiles& files, std::string path)
     : m_files(files), m_path(std::move(path))
 {

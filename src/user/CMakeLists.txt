@@ -15,7 +15,7 @@ set(FEATHEROS_PROGRAMS
     uicard:uicard hwreport:hwreport lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
     compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements
     chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest settest:settest sudo:sudo su:su service:service
-    trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot
+    trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app viewer:viewer taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot
 )
 # Programs that define _start themselves instead of linking the C library's, which calls main.
 # The kernel's own tests run test_program and read the raw arguments block; hardening runs
@@ -83,6 +83,11 @@ add_library(featheros_user_support STATIC
     apps/calc/view.cpp
     apps/notes/model.cpp
     apps/notes/view.cpp
+    apps/viewer/app.cpp
+    apps/viewer/host_source.cpp
+    apps/viewer/load.cpp
+    apps/viewer/model.cpp
+    apps/viewer/view.cpp
     apps/settings/facts.cpp
     apps/settings/model.cpp
     apps/settings/view.cpp
@@ -264,6 +269,12 @@ add_library(featheros_user_support STATIC
     graphics/surface.cpp
     graphics/tile_sheet.cpp
     http_message.cpp
+    image/bmp_decode.cpp
+    image/image.cpp
+    image/inflate.cpp
+    image/pixels.cpp
+    image/png_decode.cpp
+    image/reader.cpp
     init_config.cpp
     init_control.cpp
     key_decoder.cpp
@@ -390,7 +401,13 @@ if (CMAKE_BUILD_TYPE STREQUAL "Debug")
         graphics/outline_renderer.cpp
         graphics/png.cpp
         graphics/region.cpp
-        graphics/surface.cpp)
+        graphics/surface.cpp
+        image/bmp_decode.cpp
+        image/image.cpp
+        image/inflate.cpp
+        image/pixels.cpp
+        image/png_decode.cpp
+        image/reader.cpp)
     set_source_files_properties(${FEATHEROS_DESKTOP_PAINTING_SOURCES}
         PROPERTIES COMPILE_OPTIONS "-O2")
 endif ()

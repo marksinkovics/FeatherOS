@@ -11979,15 +11979,19 @@ TEST_CASE("server T24: only a capture or tester client's notice keeps the Show f
             REQUIRE(f.rig.server.GrantRole(GrantFor(Rig::ProcessOf(A), sender.role)));
         }
         f.rig.Connect(A);
-        f.rig.Req(A, 0, MakeNotify(1, "saved", W::NoticeShowFolder));
+        const uint32_t show = W::NoticeShowFolder | W::NoticeShowFile;
+        f.rig.Req(A, 0, MakeNotify(1, "saved", show));
         REQUIRE(f.rig.server.NoticeFront() != nullptr);
-        CHECK(f.rig.server.NoticeFront()->body.flags ==
-              (sender.kept ? W::NoticeShowFolder : 0U));
+        CHECK(f.rig.server.NoticeFront()->body.flags == (sender.kept ? show : 0U));
 
-        f.rig.Req(A, 0, MakeNotify(1, "again", W::NoticeReplaces | W::NoticeShowFolder));
+        f.rig.Req(A, 0, MakeNotify(1, "again", W::NoticeReplaces | show));
         CHECK(f.rig.server.NoticeCount() == 1);
         CHECK(f.rig.server.NoticeFront()->body.flags ==
-              (W::NoticeReplaces | (sender.kept ? W::NoticeShowFolder : 0U)));
+              (W::NoticeReplaces | (sender.kept ? show : 0U)));
+
+        f.rig.Req(A, 0, MakeNotify(1, "file only", W::NoticeReplaces | W::NoticeShowFile));
+        CHECK(f.rig.server.NoticeFront()->body.flags ==
+              (W::NoticeReplaces | (sender.kept ? W::NoticeShowFile : 0U)));
 
         // The sender has left by the time the user presses its notice.
         f.rig.server.ClientGone(A);
@@ -12113,7 +12117,7 @@ TEST_CASE("server T8: a notification the wire refuses ends its client and keeps 
     W::Notify truncated = MakeNotify(1, "ab");
     truncated.text[1] = static_cast<char>(0xC3);
     bad.emplace_back("bad UTF-8", truncated);
-    bad.emplace_back("an unknown flag", MakeNotify(1, "a", 4));
+    bad.emplace_back("an unknown flag", MakeNotify(1, "a", 8));
     bad.emplace_back("an unknown glyph", MakeNotify(1, "a", 0, 0xFFFFFFFFU));
     W::Notify dirty = MakeNotify(1, "a");
     dirty.text[10] = 'z';
@@ -14995,9 +14999,9 @@ TEST_CASE("server T24: a capture client's Revoke read before its Notify keeps th
 
     // `screenshot` exits right after Notify, and the control socket is read first.
     rig.server.RevokeRole(4001);
-    rig.Req(1, 0, MakeNotify(1, "saved", W::NoticeShowFolder));
+    rig.Req(1, 0, MakeNotify(1, "saved", W::NoticeShowFolder | W::NoticeShowFile));
     REQUIRE(rig.server.NoticeFront() != nullptr);
-    CHECK(rig.server.NoticeFront()->body.flags == W::NoticeShowFolder);
+    CHECK(rig.server.NoticeFront()->body.flags == (W::NoticeShowFolder | W::NoticeShowFile));
 }
 
 TEST_CASE("server T14: only the Tester may inject", "[desktop][server][inject]")
