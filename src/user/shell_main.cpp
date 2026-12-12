@@ -20,12 +20,12 @@ namespace D = FeatherOS::Desktop;
 namespace UI = FeatherOS::UI;
 
 constexpr char Usage[] =
-    "usage: deskshell [--log] [--dock] [--apps DIR] [--pin ID,...] [--dock-size "
+    "usage: deskshell [--log] [--dock] [--icons] [--apps DIR] [--pin ID,...] [--dock-size "
     "PIXELS] [--dock-position bottom|left|right] [--settings FILE] [--die-on-press] [--test-keys] "
     "[--clock TIME] [--cpu PERCENT] "
     "[--net ADDRESS]\n";
 constexpr char Help[] =
-    "usage: deskshell [--log] [--dock] [--apps DIR] [--pin ID,...] [--dock-size PIXELS]\n"
+    "usage: deskshell [--log] [--dock] [--icons] [--apps DIR] [--pin ID,...] [--dock-size PIXELS]\n"
     "                 [--dock-position bottom|left|right] [--settings FILE] [--die-on-press] "
     "[--test-keys] [--clock TIME]\n"
     "                 [--cpu PERCENT] [--net ADDRESS]\n"
@@ -39,6 +39,8 @@ constexpr char Help[] =
     "change as 'shell: <what>' ('attached', 'bar mapped 1024x28 exclusive 28 top', 'window 3 app 2 "
     "...', 'bar item clock \"Mon 30 Nov  09:41\" at 875,2 143x24', 'dock item win at 460,706 "
     "44x44 ...').\n"
+    "--icons adds the desk's icons (Home, System, Trash) at the right and the menu of a right\n"
+    "press on the desk, as desktop.icons and desktop.menu allow.\n"
     "--die-on-press ends the shell with SIGKILL at a press on the bar (a test of the restart).\n"
     "--test-keys registers Super+F9 (stop the shell), Super+F10 (kill the compositor) and\n"
     "Super+F11 (kill the shell), for the robustness tests, and implies --die-on-press.\n"
@@ -59,6 +61,10 @@ bool ParseOptions(int argc, char** argv, D::Shell::ShellOptions* options)
         else if (strcmp(argv[i], "--dock") == 0)
         {
             options->dock = true;
+        }
+        else if (strcmp(argv[i], "--icons") == 0)
+        {
+            options->icons = true;
         }
         else if (strcmp(argv[i], "--apps") == 0 && i + 1 < argc)
         {

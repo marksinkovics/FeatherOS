@@ -216,6 +216,7 @@ add_library(featheros_user_support STATIC
     desktop/shell/dock_model.cpp
     desktop/shell/dock_view.cpp
     desktop/shell/feather_model.cpp
+    desktop/shell/icons_view.cpp
     desktop/shell/notices.cpp
     desktop/shell/popover.cpp
     desktop/shell/quill_state.cpp

@@ -267,6 +267,14 @@ public:
         }
     }
 
+    void OnBackgroundPress(const Desktop::Wire::BackgroundPress& body) override
+    {
+        if (m_shell != nullptr)
+        {
+            m_shell->OnBackgroundPress(body);
+        }
+    }
+
 private:
     void Queue(Pending::Kind kind, uint32_t first, uint32_t second)
     {

@@ -471,6 +471,9 @@ CASES = [
     # refused to an app, and a killed shell started again.
     *Both(222, "shell_ui_bar", SHELL_UI_TEST=ON, SHELL_UI_PART="bar"),
     *Both(224, "shell_ui_dock", SHELL_UI_TEST=ON, SHELL_UI_PART="dock"),
+    # The desk's icons and its root menu (SHELL_UI_PART=icons, M42b A7b, T19
+    # and T29): three icons, a right press on the bare desk, a double click.
+    *Both(350, "shell_ui_icons", SHELL_UI_TEST=ON, SHELL_UI_PART="icons"),
     # The almost-full and quit-unexpectedly notices (M45 N2, T42).
     *Both(254, "polish_states", POLISH_TEST=ON, POLISH_PART="states"),
     # The desktop at 200% against guirender (M45 Q4, T46).

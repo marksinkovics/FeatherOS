@@ -195,6 +195,14 @@ bool ApplyKnown(std::string_view key, std::string_view value, Settings* settings
     {
         ok = Screenshot::FolderNamed(value, &settings->screenshot_folder);
     }
+    else if (key == "desktop.icons")
+    {
+        ok = Switch(value, &settings->desktop_icons);
+    }
+    else if (key == "desktop.menu")
+    {
+        ok = Switch(value, &settings->desktop_menu);
+    }
     else
     {
         return false;
@@ -296,9 +304,10 @@ namespace
 {
 
 constexpr const char* KnownKeys[] = {
-    "theme.family", "theme.mode",       "theme.accent", "motion",        "window.buttons",
-    "wallpaper",    "workspaces.count", "dock.items",   "dock.position", "dock.size",
-    "notify.dnd",   "notify.seconds",   "mouse.scroll", "mouse.speed",   "screenshot.folder"};
+    "theme.family",  "theme.mode",       "theme.accent", "motion",        "window.buttons",
+    "wallpaper",     "workspaces.count", "dock.items",   "dock.position", "dock.size",
+    "notify.dnd",    "notify.seconds",   "mouse.scroll", "mouse.speed",   "screenshot.folder",
+    "desktop.icons", "desktop.menu"};
 
 // The value as the file writes it; false for a key the shell has no field for.
 bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
@@ -367,6 +376,14 @@ bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
     else if (key == "screenshot.folder")
     {
         *value = Screenshot::FolderName(settings.screenshot_folder);
+    }
+    else if (key == "desktop.icons")
+    {
+        *value = onoff(settings.desktop_icons);
+    }
+    else if (key == "desktop.menu")
+    {
+        *value = onoff(settings.desktop_menu);
     }
     else
     {

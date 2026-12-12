@@ -264,8 +264,8 @@ TEST_CASE("an empty dock list is a list, a missing one is the default", "[settin
 TEST_CASE("unknown keys and the keys that do nothing are kept in order", "[settings]")
 {
     const Settings settings = Parse(
-        "zzz=1\ndock.autohide=on\nbar.items=clock,cpu\ndesktop.icons=off\n"
-        "desktop.menu=on\nfavorites=a,b\nrecent=c\nfuture.thing=ok\n");
+        "zzz=1\ndock.autohide=on\nbar.items=clock,cpu\ndesktop.hint=off\n"
+        "bar.hint=on\nfavorites=a,b\nrecent=c\nfuture.thing=ok\n");
     REQUIRE(settings.others.size() == 8);
     CHECK(settings.others[0].first == "zzz");
     CHECK(settings.others[1] == std::make_pair(std::string("dock.autohide"), std::string("on")));

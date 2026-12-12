@@ -236,6 +236,7 @@ bool ShellApp::Start()
     {
         return false;
     }
+    OpenIcons();
     NoticesChanged();
     WatchDisk();
     return true;
@@ -318,6 +319,10 @@ void ShellApp::ApplyAskedSettings(const Settings& before)
         before.pointer_speed != m_settings.pointer_speed)
     {
         m_connection.SetLook(LookOf(m_settings));
+    }
+    if (before.desktop_icons != m_settings.desktop_icons)
+    {
+        OpenIcons();
     }
     if (before.notify_seconds != m_settings.notify_seconds)
     {
@@ -1008,6 +1013,125 @@ void ShellApp::ShowDockMenu(size_t item, UI::Point at, bool keyboard)
     Say("dock menu item %zu rows %zu", item, rows.size());
     m_dock_window->OpenMenuAt(
         MakeDockMenu(rows, [this, item](size_t row) { m_dock.Choose(item, row, *this); }), at);
+}
+
+void ShellApp::OpenIcons()
+{
+    const bool wanted = m_options.icons && m_settings.desktop_icons &&
+                        DeskIconsFit(static_cast<int32_t>(m_connection.OutputWidth()), Scale());
+    if (!wanted)
+    {
+        CloseIcons();
+        return;
+    }
+    if (m_icons_window != nullptr)
+    {
+        return;
+    }
+    DeskIconsView::Callbacks callbacks;
+    callbacks.open = [this](DeskIcon icon) { OpenDeskIcon(icon); };
+    auto view = std::make_unique<DeskIconsView>(std::move(callbacks));
+    view->SetTrashFull(m_trash == TrashContents::Full);
+    m_icons_window = m_application.OpenLayer(DeskIconsView::Placement(Scale()),
+                                             DeskIconsView::BufferSize(Scale()));
+    if (m_icons_window == nullptr)
+    {
+        Say("cannot open the desk icons");
+        return;
+    }
+    m_icons_view = view.get();
+    m_icons_window->SetTooltipsWithoutFocus(true);
+    m_icons_window->GetRoot().SetContent(std::move(view));
+    const UI::Size size = DeskIconsView::BufferSize(Scale());
+    Say("desk icons %zu box %d,%d %dx%d", DeskIconCount,
+        static_cast<int32_t>(m_connection.OutputWidth()) - UI::ScalePx(DeskIconsMargin, Scale()) -
+            size.width,
+        UI::ScalePx(DeskIconsTop, Scale()), size.width, size.height);
+}
+
+void ShellApp::CloseIcons()
+{
+    if (m_icons_window == nullptr)
+    {
+        return;
+    }
+    UI::Window* window = m_icons_window;
+    m_icons_window = nullptr;
+    m_icons_view = nullptr;
+    m_application.Close(window);
+    Say("desk icons 0");
+}
+
+void ShellApp::OnBackgroundPress(const Wire::BackgroundPress& body)
+{
+    Say("background press %d,%d button %u", body.x, body.y, body.button);
+    // BTN_RIGHT
+    if (body.button == 0x111 && m_options.icons && m_settings.desktop_menu && !m_locked)
+    {
+        ShowRootMenu({body.x, body.y});
+    }
+}
+
+void ShellApp::ShowRootMenu(UI::Point at)
+{
+    if (m_bar_window == nullptr)
+    {
+        return;
+    }
+    const std::vector<RootRow> rows = RootMenuRows(m_registry);
+    Say("root menu rows %zu", rows.size());
+    m_bar_window->OpenMenuAt(
+        MakeRootMenu(rows, [this](RootAction action) { RunRootAction(action); }), at);
+}
+
+void ShellApp::RunRootAction(RootAction action)
+{
+    switch (action)
+    {
+    case RootAction::Terminal:
+        Launch("terminal");
+        break;
+    case RootAction::Files:
+        OpenDeskIcon(DeskIcon::Home);
+        break;
+    case RootAction::Settings:
+        Launch("settings");
+        break;
+    case RootAction::Tasks:
+        Launch("tasks");
+        break;
+    case RootAction::ShowDesktop:
+        ShowDesktop();
+        break;
+    case RootAction::LogOut:
+        LogOut();
+        break;
+    }
+}
+
+void ShellApp::OpenDeskIcon(DeskIcon icon)
+{
+    Say("desk icon %s opened", DeskIconName(icon));
+    const char* home = getenv("HOME");
+    switch (icon)
+    {
+    case DeskIcon::Home:
+        if (home != nullptr && home[0] == '/')
+        {
+            LaunchWithNote("files", home);
+        }
+        else
+        {
+            Launch("files");
+        }
+        break;
+    case DeskIcon::System:
+        Launch("settings");
+        break;
+    case DeskIcon::Trash:
+        OpenTrash();
+        break;
+    }
 }
 
 void ShellApp::FocusDock()
@@ -1776,6 +1900,10 @@ void ShellApp::ReadTrash()
     Trash::SystemFiles files;
     m_trash = ReadTrashContents(files, home != nullptr ? home : "");
     m_dock.SetTrashFull(m_trash == TrashContents::Full);
+    if (m_icons_view != nullptr)
+    {
+        m_icons_view->SetTrashFull(m_trash == TrashContents::Full);
+    }
     RefreshDock();
     RefreshQuill();
 }

@@ -12475,6 +12475,28 @@ TEST_CASE("server T9: a shortcut goes to the shell once, and never dooms it", "[
     }
 }
 
+TEST_CASE("server T19: a background press goes to the shell, and only to it", "[server][shortcuts]")
+{
+    NoticeRig f;
+    f.rig.New(Shell);
+    REQUIRE(f.rig.server.SendBackgroundPress(-5, 300, 273, 4));
+    const Msgs heard = f.rig.New(Shell);
+    REQUIRE(Count(heard, W::Opcode::BackgroundPress) == 1);
+    for (const W::Message& message : heard)
+    {
+        if (message.opcode == W::Opcode::BackgroundPress)
+        {
+            CHECK(message.object == 0);
+            CHECK(message.body.background_press.x == -5);
+            CHECK(message.body.background_press.y == 300);
+            CHECK(message.body.background_press.button == 273);
+            CHECK(message.body.background_press.modifiers == 4);
+        }
+    }
+    f.rig.server.ClientGone(Shell);
+    CHECK_FALSE(f.rig.server.SendBackgroundPress(1, 1, 272, 0));
+}
+
 namespace
 {
 

@@ -13,6 +13,7 @@
 #include "user/desktop/shell/dialogs.h"
 #include "user/desktop/shell/dock_model.h"
 #include "user/desktop/shell/dock_view.h"
+#include "user/desktop/shell/icons_view.h"
 #include "user/desktop/shell/disk_watch.h"
 #include "user/desktop/shell/notices.h"
 #include "user/desktop/shell/popover.h"
@@ -55,6 +56,8 @@ struct ShellOptions
     bool log = false;
     // The dock at the bottom (M42 1.7): a layer that reserves the bottom of the work area.
     bool dock = false;
+    // The desk's icons and its right-click menu (M42 1.13), unless the settings turn them off.
+    bool icons = false;
     // The folder of .app files the dock names its items from. `pinned` and `dock_size` are the
     // defaults of `dock.items` and `dock.size`: the settings file wins.
     std::string apps = "/system/apps";
@@ -121,6 +124,7 @@ public:
     void OnNotification(uint32_t app, const Wire::Notify& body) override;
     void OnAppSetting(uint32_t app, const Wire::SettingSet& body) override;
     void OnShortcut(uint32_t id, uint32_t time_ms) override;
+    void OnBackgroundPress(const Wire::BackgroundPress& body) override;
 
 private:
     bool OpenBar();
@@ -154,6 +158,11 @@ private:
     void SetDnd(bool on);
     bool OpenDock();
     void RefreshDock();
+    void OpenIcons();
+    void CloseIcons();
+    void ShowRootMenu(UI::Point at);
+    void OpenDeskIcon(DeskIcon icon);
+    void RunRootAction(RootAction action);
     void LogDock();
     void ShowDockMenu(size_t item, UI::Point at, bool keyboard);
     void FocusDock();
@@ -260,6 +269,8 @@ private:
     UI::Size m_dock_buffer{0, 0};
     DockPosition m_dock_placed = DockPosition::Bottom;
     std::string m_dock_log;
+    UI::Window* m_icons_window = nullptr;
+    DeskIconsView* m_icons_view = nullptr;
     QuillPanel m_quill;
     CaptureOverlay m_capture;
     std::vector<Command> m_quill_commands;

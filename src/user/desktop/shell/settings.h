@@ -45,6 +45,9 @@ struct Settings
     bool scroll_natural = true;
     uint32_t pointer_speed = Wire::DefaultPointerSpeed;
     Screenshot::Folder screenshot_folder = Screenshot::Folder::Screenshots;
+    // The desk's icons and its right-click menu (M42 1.13).
+    bool desktop_icons = true;
+    bool desktop_menu = true;
 
     // Every other line, in order: the keys that do nothing yet (`dock.autohide`, `favorites`, ...)
     // and the ones a later version wrote. Written back as they were.

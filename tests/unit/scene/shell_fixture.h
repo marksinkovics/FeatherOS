@@ -71,7 +71,8 @@ private:
 struct ShellScene
 {
     ShellScene(int32_t width, int32_t height, const std::vector<std::string>& pinned = {},
-               Desktop::Shell::DockPosition position = Desktop::Shell::DockPosition::Bottom);
+               Desktop::Shell::DockPosition position = Desktop::Shell::DockPosition::Bottom,
+               bool icons = false);
 
     NoHome no_home;
     Scene scene;

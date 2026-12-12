@@ -39,6 +39,10 @@ DOCK_SEPARATOR = 5
 DOCK_MARGIN = 6
 DOCK_INSET = (18, 18, 18, 6)
 DOCK_EXCLUSIVE = DOCK_ITEM + 18
+ICONS_MARGIN = 14
+ICONS_TOP = 40
+ICONS_WIDTH = 76
+ICONS_PITCH = 84
 PINNED = ("win", "rogue")
 PINNED_COUNT = len(PINNED)
 # Two apps of the registry: a window, and one that asks for a layer, which
@@ -53,7 +57,7 @@ REGISTRY = (
 )
 STATUS = "--clock 2026-11-30T09:41 --cpu 18 --net 10.0.2.15"
 SETTINGS = "/tmp/desktop.conf"
-PARTS = ("bar", "dock", "robust", "screen")
+PARTS = ("bar", "dock", "robust", "screen", "icons")
 STARTED_COMPOSITOR = re.compile(
     rb"^desktop: started compositor (\d+)\r?$", re.MULTILINE
 )
@@ -146,7 +150,8 @@ class ShellUi(Wm):
         self.part = os.environ.get("SHELL_UI_PART", "") or "bar"
         if self.part not in PARTS:
             raise RuntimeError(
-                f"SHELL_UI_PART={self.part} is not bar, dock or robust"
+                f"SHELL_UI_PART={self.part} is not bar, dock, robust, screen "
+                "or icons"
             )
         self.dock = self.part in ("dock", "screen")
         self.robust = self.part in ("dock", "robust")
@@ -154,6 +159,12 @@ class ShellUi(Wm):
 
     @property
     def passed(self):
+        if self.part == "icons":
+            return (
+                "the desk's three icons mapped at the right, a right press on "
+                "the desk opened the root menu with its rows, Escape closed "
+                "it, and a double click on an icon opened it"
+            )
         text = (
             "desktop started the compositor, the shell and a window; the "
             "shell attached and its bar mapped and reserved the top of the "
@@ -214,6 +225,12 @@ class ShellUi(Wm):
         self.bar = ReadPpm(path, (self.width, BAR_HEIGHT))
 
     def Command(self, run):
+        if self.part == "icons":
+            return (
+                "desktop --user root --log --apps /tmp/apps --start win "
+                f'--shell "deskshell --log {STATUS} --icons --apps /tmp/apps '
+                '--die-on-press" --compositor "--log --dev"\n'
+            )
         # desktop splits a command into at most 16 words: --test-keys implies
         # --die-on-press to stay within them.
         hook = "--test-keys" if self.robust else "--die-on-press"
@@ -302,10 +319,53 @@ class ShellUi(Wm):
             and self.LayerProblem(scene) is None
         )
 
+    def IconsMain(self):
+        """T19 and T29 as far as the desk goes: the icons, the root menu by a
+        right press where no window is, and a double click."""
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Told(mark, "shell: attached", "the shell attached")
+        left = self.width - ICONS_MARGIN - ICONS_WIDTH
+        yield from self.Told(
+            mark,
+            f"shell: desk icons 3 box {left},{ICONS_TOP} {ICONS_WIDTH}x"
+            f"{3 * ICONS_PITCH}",
+            "the desk's icons mapped",
+        )
+        mark = len(self.out)
+        self.Press((self.width // 8, self.height * 3 // 4), "right")
+        yield from self.Told(
+            mark, "shell: root menu rows 8", "a right press opened the menu"
+        )
+        mark = len(self.out)
+        self.Tap("esc")
+        time.sleep(1.0)
+        trash = (
+            left + ICONS_WIDTH // 2,
+            ICONS_TOP + 2 * ICONS_PITCH + ICONS_PITCH // 2,
+        )
+        self.DoubleClick(trash)
+        yield from self.Told(
+            mark, "shell: desk icon Trash opened", "a double click opened it"
+        )
+
     def Main(self):
         self.stage = "waiting for the keyboard and the tablet"
         while b'"QEMU USB Tablet" hid' not in self.out:
             yield
+        if self.part == "icons":
+            self.theme, self.layout, self.border = (
+                "dusk",
+                "left",
+                Border("dusk"),
+            )
+            self.shell_from = 0
+            for line in REGISTRY:
+                yield from self.Shell(line)
+            yield from self.IconsMain()
+            return
         self.theme, self.layout, self.border = "dusk", "left", Border("dusk")
         self.shell_from = 0
         for line in REGISTRY:

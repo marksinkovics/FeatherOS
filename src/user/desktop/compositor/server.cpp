@@ -3615,6 +3615,17 @@ bool Server::SendShortcut(uint32_t id, uint32_t time_ms)
     return true;
 }
 
+bool Server::SendBackgroundPress(int32_t x, int32_t y, uint32_t button, uint32_t modifiers)
+{
+    Client* shell = FindClient(ShellClient());
+    if (shell == nullptr || shell->unresponsive || shell->out.size() >= Wire::MaxQueuedOutput / 2)
+    {
+        return false;
+    }
+    Queue(shell, 0, Wire::BackgroundPress{x, y, button, modifiers});
+    return true;
+}
+
 size_t Server::ShortcutCount() const
 {
     const Client* shell = FindClient(ShellClient());

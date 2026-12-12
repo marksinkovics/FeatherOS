@@ -700,7 +700,7 @@ TEST_CASE("T15: the shipped init.desktop.conf has the desktop on tty1 and a keep
         {
             CHECK(service.policy == Policy::Console);
             CHECK(std::string(service.command) ==
-                  "desktop --shell \"/system/deskshell --dock\"");
+                  "desktop --shell \"/system/deskshell --dock --icons\"");
         }
         else
         {

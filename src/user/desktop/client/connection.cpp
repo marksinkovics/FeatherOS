@@ -981,6 +981,7 @@ bool Connection::Handle(const Wire::Message& message)
     case Opcode::Notification:
     case Opcode::AppSetting:
     case Opcode::Shortcut:
+    case Opcode::BackgroundPress:
         return DeliverShellEvent(message, m_shell_listener);
     case Opcode::NotifyActivated:
         if (m_listener != nullptr)

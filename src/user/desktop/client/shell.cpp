@@ -18,6 +18,7 @@ void ShellListener::OnAppMenuState(uint32_t, const Wire::MenuState&) {}
 void ShellListener::OnNotification(uint32_t, const Wire::Notify&) {}
 void ShellListener::OnAppSetting(uint32_t, const Wire::SettingSet&) {}
 void ShellListener::OnShortcut(uint32_t, uint32_t) {}
+void ShellListener::OnBackgroundPress(const Wire::BackgroundPress&) {}
 
 bool DeliverShellEvent(const Wire::Message& message, ShellListener* listener)
 {
@@ -101,6 +102,12 @@ bool DeliverShellEvent(const Wire::Message& message, ShellListener* listener)
         if (listener != nullptr)
         {
             listener->OnShortcut(body.shortcut.id, body.shortcut.time);
+        }
+        return true;
+    case Opcode::BackgroundPress:
+        if (listener != nullptr)
+        {
+            listener->OnBackgroundPress(body.background_press);
         }
         return true;
     default:
