@@ -6,6 +6,7 @@
 #include "kernel/cpu.h"
 #include "kernel/exception.h"
 #include "kernel/halt.h"
+#include "kernel/input/keyboard.h"
 #include "kernel/kernel_runtime.h"
 #include "kernel/klogger.h"
 #include "kernel/memory/heap.h"
@@ -121,6 +122,7 @@ extern "C" void kmain()
     FeatherOS::BootOptions::SelectBoot(FeatherOS::BootOptions::ParseBoot(command_line));
     FeatherOS::BootOptions::SelectApic(FeatherOS::BootOptions::ParseApic(command_line));
     FeatherOS::BootOptions::SelectCalibrate(FeatherOS::BootOptions::ParseCalibrate(command_line));
+    FeatherOS::Input::Keyboard::SetLayout(FeatherOS::BootOptions::ParseKeymap(command_line));
     FeatherOS::BootOptions::SelectRecovery(FeatherOS::BootOptions::ParseRecovery(command_line));
     FeatherOS::BootOptions::SelectSession(FeatherOS::BootOptions::ParseSession(command_line));
 #if defined(FEATHEROS_KERNEL_TESTS)

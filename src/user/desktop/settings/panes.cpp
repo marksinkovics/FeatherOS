@@ -69,6 +69,36 @@ constexpr Row MouseRows[] = {
      {}},
 };
 
+constexpr Option KeyboardLayouts[] = {{"us", "US"}, {"gb", "UK"}, {"hu", "Hungarian"}};
+constexpr Option RepeatDelays[] = {
+    {"250", "Short"}, {"500", "Normal"}, {"800", "Long"}, {"1200", "Longest"}};
+constexpr Option RepeatRates[] = {
+    {"10", "Slow"}, {"25", "Normal"}, {"40", "Fast"}, {"60", "Fastest"}};
+
+constexpr Row KeyboardRows[] = {
+    {"layout",
+     "Layout",
+     "What the keys type; a password is typed on it too",
+     Control::Choice,
+     "keyboard.layout",
+     KeyboardLayouts,
+     {}},
+    {"delay",
+     "Delay until repeat",
+     "How long a key is held before it repeats",
+     Control::Choice,
+     "keyboard.repeat_delay",
+     RepeatDelays,
+     {}},
+    {"rate",
+     "Key repeat",
+     "How fast a held key repeats",
+     Control::Choice,
+     "keyboard.repeat_rate",
+     RepeatRates,
+     {}},
+};
+
 constexpr Option ScreenshotFolders[] = {{"screenshots", "Screenshots"},
                                         {"pictures", "Pictures"},
                                         {"documents", "Documents"},
@@ -186,7 +216,7 @@ constexpr Pane Table[] = {
     {"workspaces", "Workspaces", Group::Personal, WorkspaceRows, {}},
     {"notify", "Notifications", Group::Personal, NotifyRows, {}},
     {"display", "Display", Group::Hardware, {}, "Set when the computer starts", Info::Display},
-    {"keyboard", "Keyboard", Group::Hardware, {}, NotAvailableYet},
+    {"keyboard", "Keyboard", Group::Hardware, KeyboardRows, {}},
     {"mouse", "Mouse", Group::Hardware, MouseRows, {}},
     {"sound", "Sound", Group::Hardware, {}, NoSound},
     {"power", "Power", Group::Hardware, {}, NoPower},

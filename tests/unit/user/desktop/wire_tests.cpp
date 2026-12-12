@@ -1371,17 +1371,23 @@ TEST_CASE("wire.look: the counts SetLook is checked against are the toolkit's", 
     look.flags =
         LookReduceMotion | LookButtonsRight | LookPlainWallpaper | LookScrollTraditional;
     look.pointer_speed = MaxPointerSpeed;
+    look.flags |= (2 << LookLayoutShift) | (50 << LookRepeatDelayShift) | (30 << LookRepeatRateShift);
     CHECK(ValidSetLook(look));
     for (const auto change : std::vector<void (*)(SetLook&)>{
              [](SetLook& l) { l.theme = ThemeCount; },
              [](SetLook& l) { l.accent = AccentCount; },
-             [](SetLook& l) { l.flags = 16; },
+             [](SetLook& l) { l.flags = 1U << 28; },
              [](SetLook& l) { l.workspace_count = 0; },
              [](SetLook& l) { l.workspace_count = 10; },
              [](SetLook& l) { l.pointer_size = 0; },
              [](SetLook& l) { l.pointer_size = 129; },
              [](SetLook& l) { l.pointer_speed = MinPointerSpeed - 1; },
              [](SetLook& l) { l.pointer_speed = MaxPointerSpeed + 1; },
+             [](SetLook& l) { l.flags = 3 << LookLayoutShift; },
+             [](SetLook& l) { l.flags = 9 << LookRepeatDelayShift; },
+             [](SetLook& l) { l.flags = 201 << LookRepeatDelayShift; },
+             [](SetLook& l) { l.flags = 61 << LookRepeatRateShift; },
+             [](SetLook& l) { l.flags = 1U << 24; },
          })
     {
         SetLook bad = look;

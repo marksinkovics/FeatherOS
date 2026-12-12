@@ -1,6 +1,8 @@
 #include "keyboard.h"
 
 #include "kernel/input/input.h"
+#include "user/keymap/keymap.h"
+#include "user/text/utf8.h"
 
 namespace FeatherOS::Input
 {
@@ -91,55 +93,32 @@ size_t Copy(const char* text, char (&bytes)[Keyboard::MaximumKeyBytes])
     return length;
 }
 
+constinit uint8_t g_layout = Keymap::LayoutUs;
+
 } // namespace
 
-char Keyboard::Character(uint16_t code) const
+void Keyboard::SetLayout(uint8_t layout)
 {
-    const bool shift = m_left_shift || m_right_shift;
-    // Rows of the US layout, indexed from each row's first key code.
-    static constexpr char number_row[] = "1234567890-=";
-    static constexpr char shifted_number_row[] = "!@#$%^&*()_+";
-    static constexpr char top_row[] = "qwertyuiop[]";
-    static constexpr char shifted_top_row[] = "QWERTYUIOP{}";
-    static constexpr char home_row[] = "asdfghjkl;'`";
-    static constexpr char shifted_home_row[] = "ASDFGHJKL:\"~";
-    static constexpr char bottom_row[] = "\\zxcvbnm,./";
-    static constexpr char shifted_bottom_row[] = "|ZXCVBNM<>?";
-    char character = '\0';
-    if (code >= 2 && code <= 13)
+    g_layout = layout < Keymap::LayoutCount ? layout : Keymap::LayoutUs;
+}
+
+uint8_t Keyboard::Layout()
+{
+    return g_layout;
+}
+
+bool Keyboard::ThirdLevel() const
+{
+    return m_right_alt && Keymap::HasThirdLevel(g_layout);
+}
+
+char Keyboard::KeypadCharacterFor(uint16_t code) const
+{
+    if (code == 55 || code == 98 || (code >= 71 && code <= 83))
     {
-        character = (shift ? shifted_number_row : number_row)[code - 2];
+        return KeypadCharacter(code, Input::NumLock());
     }
-    else if (code >= 16 && code <= 27)
-    {
-        character = (shift ? shifted_top_row : top_row)[code - 16];
-    }
-    else if (code >= 30 && code <= 41)
-    {
-        character = (shift ? shifted_home_row : home_row)[code - 30];
-    }
-    else if (code >= 43 && code <= 53)
-    {
-        character = (shift ? shifted_bottom_row : bottom_row)[code - 43];
-    }
-    else if (code == 57)
-    {
-        character = ' ';
-    }
-    else if (code == 55 || code == 98 || (code >= 71 && code <= 83))
-    {
-        character = KeypadCharacter(code, Input::NumLock());
-    }
-    const bool caps_lock = Input::CapsLock();
-    if (caps_lock && character >= 'a' && character <= 'z')
-    {
-        character = static_cast<char>(character - 'a' + 'A');
-    }
-    else if (caps_lock && character >= 'A' && character <= 'Z')
-    {
-        character = static_cast<char>(character - 'A' + 'a');
-    }
-    return character;
+    return '\0';
 }
 
 KeyTransition Keyboard::Track(uint16_t code, bool pressed)
@@ -171,9 +150,13 @@ uint8_t Keyboard::Modifiers() const
     {
         modifiers |= Modifier::Control;
     }
-    if (m_left_alt || m_right_alt)
+    if (m_left_alt || (m_right_alt && !ThirdLevel()))
     {
         modifiers |= Modifier::Alt;
+    }
+    if (m_right_alt)
+    {
+        modifiers |= Modifier::AltGr;
     }
     if (m_left_meta || m_right_meta)
     {
@@ -237,7 +220,7 @@ size_t Keyboard::Press(uint16_t code, bool pressed, char (&bytes)[MaximumKeyByte
     }
     if (code >= KeyCode::F1 && code <= KeyCode::F4)
     {
-        if (m_left_alt || m_right_alt)
+        if (m_left_alt || (m_right_alt && !ThirdLevel()))
         {
             m_console_switch = code - KeyCode::F1;
         }
@@ -272,14 +255,39 @@ size_t Keyboard::Press(uint16_t code, bool pressed, char (&bytes)[MaximumKeyByte
             return Copy(sequence.bytes, bytes);
         }
     }
-    char character = Character(code);
-    if (character == '\0')
+    const bool shift = m_left_shift || m_right_shift;
+    const bool control = m_left_control || m_right_control;
+    char32_t points[2] = {};
+    size_t count = 0;
+    const char keypad = KeypadCharacterFor(code);
+    if (keypad != '\0')
+    {
+        points[0] = static_cast<unsigned char>(keypad);
+        count = 1;
+    }
+    else if (control)
+    {
+        const uint32_t entry =
+            Keymap::Lookup(g_layout, code, shift, ThirdLevel(), Input::CapsLock());
+        if (entry != 0 && entry < 0x80)
+        {
+            points[0] = entry;
+            count = 1;
+        }
+    }
+    else
+    {
+        count =
+            Keymap::Type(g_layout, &m_dead, code, shift, ThirdLevel(), Input::CapsLock(), points);
+    }
+    if (count == 0)
     {
         return 0;
     }
-    if (m_left_control || m_right_control)
+    if (control)
     {
         // Ctrl keeps the low five bits, as on a terminal: Ctrl+A is 1 and Ctrl+[ is ESC.
+        char character = static_cast<char>(points[0]);
         if (character >= 'a' && character <= 'z')
         {
             character = static_cast<char>(character - 'a' + 'A');
@@ -293,9 +301,20 @@ size_t Keyboard::Press(uint16_t code, bool pressed, char (&bytes)[MaximumKeyByte
         {
             return 0;
         }
+        bytes[0] = character;
+        return 1;
     }
-    bytes[0] = character;
-    return 1;
+    size_t length = 0;
+    for (size_t index = 0; index < count; ++index)
+    {
+        char encoded[4];
+        const size_t size = Text::EncodeUtf8(points[index], encoded);
+        for (size_t at = 0; at < size; ++at)
+        {
+            bytes[length++] = encoded[at];
+        }
+    }
+    return length;
 }
 
 bool Keyboard::TakeConsoleSwitch(uint32_t* console)

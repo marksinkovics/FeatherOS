@@ -1,5 +1,7 @@
 #include "user/desktop/wire/messages.h"
 
+#include "user/keymap/keymap.h"
+
 namespace FeatherOS::Desktop::Wire
 {
 
@@ -292,9 +294,12 @@ bool ValidSetIconRect(const SetIconRect& rect)
 
 bool ValidSetLook(const SetLook& look)
 {
-    return look.theme < ThemeCount && look.accent < AccentCount &&
-           (look.flags & ~(LookReduceMotion | LookButtonsRight | LookPlainWallpaper |
-                           LookScrollTraditional)) == 0 &&
+    const uint32_t delay = (look.flags >> LookRepeatDelayShift) & 0xFF;
+    const uint32_t rate = (look.flags >> LookRepeatRateShift) & 0xFF;
+    return look.theme < ThemeCount && look.accent < AccentCount && (look.flags >> 24) == 0 &&
+           ((look.flags & LookLayoutMask) >> LookLayoutShift) < Keymap::LayoutCount &&
+           (delay == 0 || (delay * 10 >= MinRepeatDelayMs && delay * 10 <= MaxRepeatDelayMs)) &&
+           (rate == 0 || (rate >= MinRepeatRate && rate <= MaxRepeatRate)) &&
            look.workspace_count >= 1 && look.workspace_count <= MaxWorkspaces &&
            look.pointer_size >= 1 && look.pointer_size <= static_cast<uint32_t>(MaxPointerSize) &&
            (look.pointer_speed == 0 ||

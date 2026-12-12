@@ -13,6 +13,7 @@ from smoke.cases.graphics import Graphics
 from smoke.cases.interrupt import Interrupt
 from smoke.cases.ipc import Ipc
 from smoke.cases.keyboard import Keyboard
+from smoke.cases.keymap import Keymap
 from smoke.cases.login import Login, LoginFallback
 from smoke.cases.memory import Memory
 from smoke.cases.migration import Migration
@@ -94,6 +95,11 @@ SWITCHES = {
     "input": (
         Keyboard,
         "Send serial input and expect the kernel to accept a line",
+    ),
+    "keymap": (
+        Keymap,
+        "Type on QEMU's keyboard with the kernel's keymap= and expect the "
+        "layout's characters, dead keys and third level at the shell",
     ),
     "graphics": (
         Graphics,

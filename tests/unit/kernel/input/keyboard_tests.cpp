@@ -289,7 +289,9 @@ TEST_CASE("Modifiers merge the left and right keys and follow Caps Lock's toggle
         REQUIRE(keyboard.Modifiers() == bit);
         keyboard.Press(right, true, bytes);
         keyboard.Press(left, false, bytes);
-        REQUIRE(keyboard.Modifiers() == bit);
+        // Right Alt is also AltGr, for the layouts that have a third level.
+        REQUIRE(keyboard.Modifiers() ==
+                (right == KeyCode::RightAlt ? (bit | Modifier::AltGr) : bit));
         keyboard.Press(right, false, bytes);
         REQUIRE(keyboard.Modifiers() == 0);
     }
@@ -453,4 +455,41 @@ TEST_CASE("the libc framebuffer event and constants match the kernel's")
     REQUIRE(FB_MOD_SUPER == FeatherOS::Input::Modifier::Super);
     REQUIRE(FB_MOD_SUPER == User::FramebufferModifierSuper);
     REQUIRE(FB_EVENT_CAPACITY == User::FramebufferEventCapacity);
+}
+
+TEST_CASE("a layout types its own characters as UTF-8, with Right Alt as the third level")
+{
+    namespace Modifier = FeatherOS::Input::Modifier;
+    Keyboard::SetLayout(2);
+    Keyboard keyboard;
+    CHECK(Press(keyboard, 11) == "\xC3\xB6");
+    CHECK(Press(keyboard, 21) == "z");
+    Hold(keyboard, KeyCode::RightAlt, true);
+    CHECK((keyboard.Modifiers() & Modifier::Alt) == 0);
+    CHECK((keyboard.Modifiers() & Modifier::AltGr) != 0);
+    CHECK(Press(keyboard, 47) == "@");
+    // A dead acute waits for the next key, and gives both when they do not join.
+    CHECK(Press(keyboard, 10).empty());
+    Hold(keyboard, KeyCode::RightAlt, false);
+    CHECK(Press(keyboard, 30) == "\xC3\xA1");
+    Hold(keyboard, KeyCode::RightAlt, true);
+    CHECK(Press(keyboard, 10).empty());
+    Hold(keyboard, KeyCode::RightAlt, false);
+    CHECK(Press(keyboard, 45) == "\xC2\xB4x");
+    // Alt+F2 asks for a console with the left key only.
+    uint32_t console = 0;
+    Hold(keyboard, KeyCode::RightAlt, true);
+    Hold(keyboard, 60, true);
+    CHECK_FALSE(keyboard.TakeConsoleSwitch(&console));
+    Hold(keyboard, 60, false);
+    Hold(keyboard, KeyCode::RightAlt, false);
+    Hold(keyboard, KeyCode::LeftAlt, true);
+    Hold(keyboard, 60, true);
+    CHECK(keyboard.TakeConsoleSwitch(&console));
+    CHECK(console == 1);
+    Keyboard::SetLayout(0);
+    Keyboard other;
+    Hold(other, KeyCode::RightAlt, true);
+    CHECK((other.Modifiers() & Modifier::Alt) != 0);
+    CHECK((other.Modifiers() & Modifier::AltGr) != 0);
 }

@@ -321,6 +321,7 @@ add_executable(featheros_unit_tests
     user/ui/fonts_tests.cpp
     user/ui/gallery_tests.cpp
     user/ui/hub_tests.cpp
+    user/keymap/keymap_tests.cpp
     user/ui/keymap_tests.cpp
     user/ui/layout_tests.cpp
     user/ui/list_tests.cpp
@@ -801,6 +802,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/ui/fonts.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/gallery.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/host.cpp"
+    "${FEATHEROS_ROOT}/src/user/keymap/keymap.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/keymap.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/layer_host.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/layout.cpp"
@@ -1141,6 +1143,7 @@ add_executable(guirender
     "${FEATHEROS_ROOT}/src/user/ui/fonts.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/gallery.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/host.cpp"
+    "${FEATHEROS_ROOT}/src/user/keymap/keymap.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/keymap.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/layout.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/menu.cpp"

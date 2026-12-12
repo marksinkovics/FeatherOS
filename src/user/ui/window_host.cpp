@@ -2,7 +2,9 @@
 
 #include "window_access.h"
 
+#include "keymap.h"
 #include "user/desktop/wire/messages.h"
+#include "user/keymap/keymap.h"
 
 #include <algorithm>
 #include <limits>
@@ -20,6 +22,20 @@ namespace Wire = Desktop::Wire;
 constexpr uint32_t ThemeIds = 8;
 constexpr uint32_t AccentIds = 8;
 constexpr uint8_t KnownModifiers = 0x1F;
+constexpr uint32_t KernelAltGr = 32;
+
+// Right Alt arrives as Alt and AltGr: a layout with a third level takes it as AltGr alone, any
+// other as Alt.
+uint8_t ClientModifiers(uint32_t raw)
+{
+    uint8_t modifiers = static_cast<uint8_t>(raw & KnownModifiers);
+    if ((raw & KernelAltGr) != 0 && Keymap::HasThirdLevel(KeyboardLayout()))
+    {
+        modifiers =
+            static_cast<uint8_t>((modifiers & ~Mask(Modifier::Alt)) | Mask(Modifier::AltGr));
+    }
+    return modifiers;
+}
 
 // /dev/mouse's button codes, which the compositor passes on.
 constexpr uint32_t ButtonLeft = 0x110;
@@ -361,6 +377,8 @@ bool WindowHost::CurrentTheme(ThemeId* theme, AccentId* accent, bool* reduce_mot
     *theme = static_cast<ThemeId>(m_connection.Theme());
     *accent = static_cast<AccentId>(m_connection.Accent());
     *reduce_motion = (m_connection.ThemeFlags() & Wire::ThemeFlagReduceMotion) != 0;
+    SetKeyboardLayout(static_cast<uint8_t>(
+        (m_connection.ThemeFlags() & Wire::ThemeFlagLayoutMask) >> Wire::ThemeFlagLayoutShift));
     return true;
 }
 
@@ -546,6 +564,8 @@ void WindowHost::OnTheme(uint32_t theme, uint32_t accent, uint32_t flags)
     event.theme = static_cast<ThemeId>(theme);
     event.accent = static_cast<AccentId>(accent);
     event.reduce_motion = (flags & Wire::ThemeFlagReduceMotion) != 0;
+    SetKeyboardLayout(
+        static_cast<uint8_t>((flags & Wire::ThemeFlagLayoutMask) >> Wire::ThemeFlagLayoutShift));
     Queue(event);
 }
 
@@ -602,7 +622,7 @@ void WindowHost::OnPointerButton(Desktop::Window* window, uint32_t button, bool 
     {
         return;
     }
-    m_modifiers = static_cast<uint8_t>(modifiers & KnownModifiers);
+    m_modifiers = ClientModifiers(modifiers);
     HostEvent event = PointerHostEvent(HostEventKind::PointerButton, window);
     switch (button)
     {
@@ -657,7 +677,7 @@ void WindowHost::OnKeyEnter(Desktop::Window* window, uint32_t modifiers)
 {
     if (Mine(window))
     {
-        m_modifiers = static_cast<uint8_t>(modifiers & KnownModifiers);
+        m_modifiers = ClientModifiers(modifiers);
         HostEvent event;
         event.kind = HostEventKind::KeyFocus;
         event.pressed = true;
@@ -683,7 +703,7 @@ void WindowHost::OnKey(Desktop::Window* window, uint32_t code, uint32_t kind, ui
     {
         return;
     }
-    m_modifiers = static_cast<uint8_t>(modifiers & KnownModifiers);
+    m_modifiers = ClientModifiers(modifiers);
     HostEvent event;
     event.kind = HostEventKind::Key;
     event.key.code = static_cast<uint16_t>(code);

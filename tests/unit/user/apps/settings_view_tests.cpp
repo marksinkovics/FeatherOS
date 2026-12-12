@@ -221,6 +221,34 @@ TEST_CASE("settings: the Mouse pane sends the direction and the speed", "[settin
     CHECK(rig.link.sent[0].text == "mouse.scroll=traditional");
 }
 
+TEST_CASE("settings: the Keyboard pane sends the layout and the repeat", "[settings][ui]")
+{
+    Rig rig;
+    REQUIRE(rig.view->ShowPane("keyboard"));
+    REQUIRE(rig.view->Rows().size() == 3);
+    CHECK(std::string(rig.view->Rows()[0].row->key) == "keyboard.layout");
+    CHECK(std::string(rig.view->Rows()[1].row->key) == "keyboard.repeat_delay");
+    CHECK(std::string(rig.view->Rows()[2].row->key) == "keyboard.repeat_rate");
+    for (const Outgoing& ask : rig.link.sent)
+    {
+        rig.view->Heard(ask.serial, ask.text == "keyboard.layout"
+                                        ? "keyboard.layout=us"
+                                        : ask.text == "keyboard.repeat_delay"
+                                              ? "keyboard.repeat_delay=500"
+                                              : "keyboard.repeat_rate=25");
+    }
+    rig.driver.Settle();
+    CHECK(rig.view->Rows()[0].choice->Selected() == 0);
+    CHECK(rig.view->Rows()[1].choice->Selected() == 1);
+    CHECK(rig.view->Rows()[2].choice->Selected() == 1);
+    rig.link.sent.clear();
+    rig.window.SetFocus(rig.view->Rows()[0].choice);
+    rig.driver.Tap(KeyRight);
+    rig.driver.Settle();
+    REQUIRE(rig.link.sent.size() == 1);
+    CHECK(rig.link.sent[0].text == "keyboard.layout=gb");
+}
+
 TEST_CASE("settings T17: a pane that is not in the table opens the grid", "[settings][ui]")
 {
     Rig rig;

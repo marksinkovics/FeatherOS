@@ -222,6 +222,9 @@ constexpr uint32_t KeyPress = 1;
 constexpr uint32_t KeyRepeat = 2;
 
 constexpr uint32_t ThemeFlagReduceMotion = 1;
+// Bits 4 to 7: the keyboard layout every client types with (Keymap::Layout*); 0 is US.
+constexpr uint32_t ThemeFlagLayoutShift = 4;
+constexpr uint32_t ThemeFlagLayoutMask = 0xF0;
 
 // The numbers are the protocol's own and never change; PointerId's order may.
 enum class PointerShape : uint32_t

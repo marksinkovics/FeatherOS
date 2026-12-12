@@ -3646,7 +3646,9 @@ Server::Fault Server::OnSetLook(Client* client, const Wire::SetLook& look)
     }
     m_look = look;
     const uint32_t flags =
-        (look.flags & Wire::LookReduceMotion) != 0 ? Wire::ThemeFlagReduceMotion : 0;
+        ((look.flags & Wire::LookReduceMotion) != 0 ? Wire::ThemeFlagReduceMotion : 0) |
+        (((look.flags & Wire::LookLayoutMask) >> Wire::LookLayoutShift)
+         << Wire::ThemeFlagLayoutShift);
     if (look.theme != m_theme || look.accent != m_accent || flags != m_theme_flags)
     {
         SetTheme(look.theme, look.accent, flags);

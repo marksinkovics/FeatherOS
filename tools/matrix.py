@@ -32,6 +32,7 @@ TOGGLES = (
     "CALC_TEST",
     "SHELL_TEST",
     "INPUT_TEST",
+    "KEYMAP_TEST",
     "ROOT_TEST",
     "ROOT_DISK_TEST",
     "GRAPHICS_TEST",
@@ -755,6 +756,9 @@ CASES = [
         KERNEL_CALIBRATE="hpet",
         EXPECT_CALIBRATE="hpet",
     ),
+    # M45b keyboard layouts on the consoles: typed through QEMU's keyboard.
+    *Both(370, "keymap_gb_console", KEYMAP_TEST=ON, KERNEL_KEYMAP="gb"),
+    *Both(372, "keymap_hu_console", KEYMAP_TEST=ON, KERNEL_KEYMAP="hu"),
 ]
 
 
@@ -778,6 +782,7 @@ def Environment(arch, build_type, settings=None, out_dir=None):
         "EXPECT_APIC",
         "KERNEL_CALIBRATE",
         "EXPECT_CALIBRATE",
+        "KERNEL_KEYMAP",
         "SCREEN",
         "SCREEN_GRANTED",
         "SCALE",

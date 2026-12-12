@@ -42,6 +42,9 @@ Settings Changed()
     settings.notify_seconds = 10;
     settings.scroll_natural = false;
     settings.pointer_speed = 150;
+    settings.keyboard_layout = 2;
+    settings.repeat_delay = 800;
+    settings.repeat_rate = 40;
     settings.screenshot_folder = FeatherOS::Screenshot::Folder::Home;
     settings.others = {{"dock.autohide", "on"}, {"favorites", "files,notes"}, {"future.key", "x"}};
     return settings;
@@ -66,6 +69,9 @@ TEST_CASE("the defaults are the table's", "[settings]")
     CHECK(settings.notify_seconds == 5);
     CHECK(settings.scroll_natural);
     CHECK(settings.pointer_speed == 100);
+    CHECK(settings.keyboard_layout == 0);
+    CHECK(settings.repeat_delay == 500);
+    CHECK(settings.repeat_rate == 25);
     CHECK(DefaultSettings({"a", "b"}).dock_items == std::vector<std::string>({"a", "b"}));
 }
 
@@ -87,6 +93,9 @@ TEST_CASE("every key round trips", "[settings]")
     CHECK(back.dock_size == 60);
     CHECK(back.dnd);
     CHECK(back.notify_seconds == 10);
+    CHECK(back.keyboard_layout == 2);
+    CHECK(back.repeat_delay == 800);
+    CHECK(back.repeat_rate == 40);
     CHECK(back.others == settings.others);
     CHECK(FormatSettings(back) == FormatSettings(settings));
 }
@@ -191,7 +200,7 @@ TEST_CASE("the look carries the theme, the flags and the counts", "[settings]")
     const Wire::SetLook defaults = LookOf(DefaultSettings());
     CHECK(defaults.theme == 0);
     CHECK(defaults.accent == 0);
-    CHECK(defaults.flags == 0);
+    CHECK(defaults.flags == ((50U << Wire::LookRepeatDelayShift) | (25U << Wire::LookRepeatRateShift)));
     CHECK(defaults.workspace_count == 4);
     CHECK(defaults.pointer_size == 24);
     CHECK(defaults.pointer_speed == 100);
@@ -199,7 +208,9 @@ TEST_CASE("the look carries the theme, the flags and the counts", "[settings]")
     CHECK(look.theme == 5);
     CHECK(look.accent == 5);
     CHECK(look.flags == (Wire::LookReduceMotion | Wire::LookButtonsRight |
-                         Wire::LookPlainWallpaper | Wire::LookScrollTraditional));
+                         Wire::LookPlainWallpaper | Wire::LookScrollTraditional |
+                         (2U << Wire::LookLayoutShift) | (80U << Wire::LookRepeatDelayShift) |
+                         (40U << Wire::LookRepeatRateShift)));
     CHECK(look.pointer_speed == 150);
     CHECK(look.workspace_count == 7);
     CHECK(ValidSetLook(look));
@@ -936,4 +947,29 @@ TEST_CASE("settings T20: bar.items is a list of status names, in order, and may 
         CHECK(Parse(bad, &problems).bar_items == DefaultSettings().bar_items);
         CHECK(problems.size() == 1);
     }
+}
+
+TEST_CASE("settings: the keyboard keys are checked and reach the look", "[settings]")
+{
+    std::vector<std::string> problems;
+    Settings settings = Parse(
+        "keyboard.layout=hu\nkeyboard.repeat_delay=250\nkeyboard.repeat_rate=10\n", &problems);
+    CHECK(problems.empty());
+    CHECK(settings.keyboard_layout == 2);
+    CHECK(settings.repeat_delay == 250);
+    CHECK(settings.repeat_rate == 10);
+    const FeatherOS::Desktop::Wire::SetLook look = LookOf(settings);
+    CHECK(((look.flags >> 4) & 0xF) == 2);
+    CHECK(((look.flags >> 8) & 0xFF) == 25);
+    CHECK(((look.flags >> 16) & 0xFF) == 10);
+    CHECK(FeatherOS::Desktop::Wire::ValidSetLook(look));
+    problems.clear();
+    settings = Parse(
+        "keyboard.layout=de\nkeyboard.repeat_delay=95\nkeyboard.repeat_rate=0\n"
+        "keyboard.repeat_delay=2010\n",
+        &problems);
+    CHECK(problems.size() == 3);
+    CHECK(settings.keyboard_layout == 0);
+    CHECK(settings.repeat_delay == 500);
+    CHECK(settings.repeat_rate == 25);
 }

@@ -346,6 +346,7 @@ add_library(featheros_user_support STATIC
     ui/fonts.cpp
     ui/gallery.cpp
     ui/host.cpp
+    keymap/keymap.cpp
     ui/keymap.cpp
     ui/layer_host.cpp
     ui/layout.cpp

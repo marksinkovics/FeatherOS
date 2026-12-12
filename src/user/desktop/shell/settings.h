@@ -46,6 +46,9 @@ struct Settings
     uint32_t notify_seconds = 5;
     bool scroll_natural = true;
     uint32_t pointer_speed = Wire::DefaultPointerSpeed;
+    uint32_t keyboard_layout = 0; // Keymap::Layout*
+    uint32_t repeat_delay = Wire::DefaultRepeatDelayMs;
+    uint32_t repeat_rate = Wire::DefaultRepeatRate;
     Screenshot::Folder screenshot_folder = Screenshot::Folder::Screenshots;
 
     // Every other line, in order: the keys that do nothing yet (`dock.autohide`, `favorites`, ...)

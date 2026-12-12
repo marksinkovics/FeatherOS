@@ -1,5 +1,7 @@
 #include "user/desktop/shell/settings.h"
 
+#include "user/keymap/keymap.h"
+
 #include "user/desktop/session/registry.h"
 #include "user/desktop/shell/dock_model.h"
 
@@ -45,7 +47,7 @@ bool PlainValue(std::string_view value)
 
 bool Number(std::string_view text, uint32_t low, uint32_t high, uint32_t* value)
 {
-    if (text.empty() || text.size() > 3)
+    if (text.empty() || text.size() > 4)
     {
         return false;
     }
@@ -220,6 +222,23 @@ bool ApplyKnown(std::string_view key, std::string_view value, Settings* settings
         ok = Number(value, Wire::MinPointerSpeed, Wire::MaxPointerSpeed, &number);
         settings->pointer_speed = ok ? number : settings->pointer_speed;
     }
+    else if (key == "keyboard.layout")
+    {
+        uint8_t layout = 0;
+        ok = Keymap::FindLayout(value.data(), value.size(), &layout);
+        settings->keyboard_layout = ok ? layout : settings->keyboard_layout;
+    }
+    else if (key == "keyboard.repeat_delay")
+    {
+        ok = Number(value, Wire::MinRepeatDelayMs, Wire::MaxRepeatDelayMs, &number) &&
+             number % 10 == 0;
+        settings->repeat_delay = ok ? number : settings->repeat_delay;
+    }
+    else if (key == "keyboard.repeat_rate")
+    {
+        ok = Number(value, Wire::MinRepeatRate, Wire::MaxRepeatRate, &number);
+        settings->repeat_rate = ok ? number : settings->repeat_rate;
+    }
     else if (key == "screenshot.folder")
     {
         ok = Screenshot::FolderNamed(value, &settings->screenshot_folder);
@@ -324,11 +343,25 @@ Settings ParseSettings(std::string_view bytes, const Settings& defaults,
 namespace
 {
 
-constexpr const char* KnownKeys[] = {
-    "theme.family",   "theme.mode",   "theme.accent",     "motion",
-    "window.buttons", "wallpaper",    "workspaces.count", "dock.items",
-    "dock.position",  "dock.size",    "bar.items",        "notify.dnd",
-    "notify.seconds", "mouse.scroll", "mouse.speed",      "screenshot.folder"};
+constexpr const char* KnownKeys[] = {"theme.family",
+                                     "theme.mode",
+                                     "theme.accent",
+                                     "motion",
+                                     "window.buttons",
+                                     "wallpaper",
+                                     "workspaces.count",
+                                     "dock.items",
+                                     "dock.position",
+                                     "dock.size",
+                                     "bar.items",
+                                     "notify.dnd",
+                                     "notify.seconds",
+                                     "mouse.scroll",
+                                     "mouse.speed",
+                                     "keyboard.layout",
+                                     "keyboard.repeat_delay",
+                                     "keyboard.repeat_rate",
+                                     "screenshot.folder"};
 
 // The value as the file writes it; false for a key the shell has no field for.
 bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
@@ -401,6 +434,18 @@ bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
     else if (key == "mouse.speed")
     {
         *value = std::to_string(settings.pointer_speed);
+    }
+    else if (key == "keyboard.layout")
+    {
+        *value = Keymap::LayoutName(static_cast<uint8_t>(settings.keyboard_layout));
+    }
+    else if (key == "keyboard.repeat_delay")
+    {
+        *value = std::to_string(settings.repeat_delay);
+    }
+    else if (key == "keyboard.repeat_rate")
+    {
+        *value = std::to_string(settings.repeat_rate);
     }
     else if (key == "screenshot.folder")
     {
@@ -541,7 +586,10 @@ Wire::SetLook LookOf(const Settings& settings)
     look.flags = (settings.motion ? 0U : Wire::LookReduceMotion) |
                  (settings.buttons_left ? 0U : Wire::LookButtonsRight) |
                  (settings.wallpaper_ridges ? 0U : Wire::LookPlainWallpaper) |
-                 (settings.scroll_natural ? 0U : Wire::LookScrollTraditional);
+                 (settings.scroll_natural ? 0U : Wire::LookScrollTraditional) |
+                 (settings.keyboard_layout << Wire::LookLayoutShift) |
+                 ((settings.repeat_delay / 10) << Wire::LookRepeatDelayShift) |
+                 (settings.repeat_rate << Wire::LookRepeatRateShift);
     look.workspace_count = settings.workspaces;
     look.pointer_size = SettingsPointerSize;
     look.pointer_speed = settings.pointer_speed;

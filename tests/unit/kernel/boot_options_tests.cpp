@@ -409,3 +409,15 @@ TEST_CASE("T15: recovery wins over session=desktop", "[boot_options]")
     SelectSession(ParseSession("root=vda3"));
     CHECK_FALSE(StartsDesktopSession());
 }
+
+TEST_CASE("keymap= names the console layout, the last one wins and the rest is US", "[boot options]")
+{
+    using FeatherOS::BootOptions::ParseKeymap;
+    CHECK(ParseKeymap(nullptr) == 0);
+    CHECK(ParseKeymap("") == 0);
+    CHECK(ParseKeymap("keymap=gb") == 1);
+    CHECK(ParseKeymap("root=vda1 keymap=hu test=input") == 2);
+    CHECK(ParseKeymap("keymap=hu keymap=us") == 0);
+    CHECK(ParseKeymap("keymap=hu keymap=de") == 0);
+    CHECK(ParseKeymap("keymap=hux xkeymap=gb keymap=") == 0);
+}

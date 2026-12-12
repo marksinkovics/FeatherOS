@@ -41,6 +41,7 @@ _usage() {
     printf 'KERNEL_USBHID=report puts usbhid=report on it (boot keyboards and mice through their report descriptors);\n'
     printf 'KERNEL_PS2=off puts ps2=off on it (no PS/2 or virtio keyboard); KERNEL_PS2=relative keeps a PS/2 touchpad a relative mouse.\n'
     printf 'KERNEL_APIC=x2apic puts apic=x2apic on it (x86-64: the local APIC in x2APIC mode; QEMU needs QEMU_CPU=qemu64,+x2apic or max).\n'
+    printf 'KERNEL_KEYMAP=us|gb|hu puts keymap= on it (the consoles'"'"' layout); KEYMAP_TEST=ON types keys on QEMU'"'"'s keyboard at the shell and checks the text of KERNEL_KEYMAP (default gb).\n'
     printf 'EXPECT_APIC=x2apic|ignored (tests only) is the log line a run with KERNEL_APIC=x2apic must show: the mode entered, or the request ignored on a CPU without x2APIC.\n'
     printf 'KERNEL_CALIBRATE=cpuid|hpet|pmtimer|pit puts calibrate= on it (x86-64: the one source that calibrates the timers; an absent source falls back to the usual order with a log line).\n'
     printf 'EXPECT_CALIBRATE=hpet|pmtimer|pit|unavailable|agree|noarat (tests only) are the log lines a run must show before a TIMER run ends: the source that served the LAPIC timer (the LAPIC tick needs ARAT; QEMU_CPU=qemu64,+arat), that the one asked for was absent, or that without ARAT the PIT ticks.\n'
@@ -351,6 +352,11 @@ _kernel_command_line() {
     fi
     if [ -n "${KERNEL_CALIBRATE:-}" ]; then
         words+=("calibrate=$KERNEL_CALIBRATE")
+    fi
+    if [ -n "${KERNEL_KEYMAP:-}" ]; then
+        words+=("keymap=$KERNEL_KEYMAP")
+    elif _is_on "${KEYMAP_TEST:-OFF}"; then
+        words+=("keymap=gb")
     fi
     if [ -n "$test_mode" ]; then
         words+=("test=$test_mode")
@@ -893,6 +899,9 @@ smoke_test() {
     fi
     if [[ "${INPUT_TEST:-OFF}" == ON || "${INPUT_TEST:-OFF}" == 1 ]]; then
         smoke_args+=(--expect-input)
+    fi
+    if _is_on "${KEYMAP_TEST:-OFF}"; then
+        smoke_args+=(--expect-keymap --keymap "${KERNEL_KEYMAP:-gb}")
     fi
     # GAMES_DESKTOP=ON plays the same games in a window under desktop: the apps case, part games.
     if _is_on "${GAMES_DESKTOP:-OFF}" && { _is_on "${GRAPHICS_TEST:-OFF}" || _is_on "${DUNGEON_TEST:-OFF}"; }; then
