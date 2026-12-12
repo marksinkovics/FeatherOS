@@ -174,6 +174,8 @@ private:
     void ShowDockMenu(size_t item, UI::Point at, bool keyboard);
     void FocusDock();
     void LeaveDock();
+    void FocusDesk();
+    void LeaveDesk();
     void ChooseBarRow(const BarRow& row);
     // The rows that ask first, About, Force Quit… and the rest of the Feather menu land here.
     UI::Window* OpenDialogLayer();
@@ -194,6 +196,7 @@ private:
     std::vector<EditApp> EditApps() const;
     void RefreshEditBar();
     void ReadTrash();
+    void PollTrash();
     void RunTrashEmpty();
     void TrashChildDue();
     void NoteRecent(std::string_view id);
@@ -287,6 +290,7 @@ private:
     std::string m_dock_log;
     UI::Window* m_icons_window = nullptr;
     DeskIconsView* m_icons_view = nullptr;
+    UI::LayerHost* m_icons_host = nullptr;
     QuillPanel m_quill;
     CaptureOverlay m_capture;
     std::vector<Command> m_quill_commands;

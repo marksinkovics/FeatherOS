@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -67,6 +68,10 @@ public:
     struct Callbacks
     {
         std::function<void(DeskIcon icon)> open;
+        // An icon became the selected one: the layer's keyboard is wanted.
+        std::function<void()> select;
+        // The selection is gone and the keyboard goes back.
+        std::function<void()> leave;
     };
 
     explicit DeskIconsView(Callbacks callbacks);
@@ -77,18 +82,37 @@ public:
     // An icon's slot in the buffer.
     static UI::Rectangle IconRect(DeskIcon icon, int32_t scale);
 
+    std::optional<DeskIcon> Selected() const
+    {
+        return m_selected;
+    }
+    // Drops the selection and tells the owner; nothing without one.
+    void Leave();
     void SetTrashFull(bool full);
     bool TrashFull() const
     {
         return m_trash_full;
     }
     void Arrange(const UI::Rectangle& bounds) override;
+    bool Focusable() const override
+    {
+        return true;
+    }
+    bool ShowsFocusRing() const override
+    {
+        return false;
+    }
+    bool OnKey(const UI::KeyEvent& event) override;
+    void OnFocus(bool focused) override;
 
 private:
     friend class DeskIconTile;
 
+    void Select(DeskIcon icon);
+
     Callbacks m_callbacks;
     bool m_trash_full = false;
+    std::optional<DeskIcon> m_selected;
     DeskIconTile* m_tiles[DeskIconCount] = {};
 };
 

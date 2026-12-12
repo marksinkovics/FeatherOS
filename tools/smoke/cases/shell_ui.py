@@ -47,6 +47,8 @@ PINNED = ("win", "rogue")
 PINNED_COUNT = len(PINNED)
 # Two apps of the registry: a window, and one that asks for a layer, which
 # only the shell may have.
+# Something in the trash, so that the desk's icon starts full.
+TRASHED = ("echo x > /home/desk-trash", "trash put /home/desk-trash")
 REGISTRY = (
     "mkdir /tmp/apps",
     "echo name=Win > /tmp/apps/win.app",
@@ -341,6 +343,9 @@ class ShellUi(Wm):
         if self.failure is not None:
             return
         yield from self.Told(mark, "shell: attached", "the shell attached")
+        yield from self.Told(
+            mark, "shell: desk trash full 1", "the trash icon shows as full"
+        )
         left = self.width - ICONS_MARGIN - ICONS_WIDTH
         yield from self.Told(
             mark,
@@ -364,6 +369,26 @@ class ShellUi(Wm):
         yield from self.Told(
             mark, "shell: desk icon Trash opened", "a double click opened it"
         )
+        # Long enough that the next press is no double click.
+        time.sleep(1.0)
+        mark = len(self.out)
+        self.Press(trash, "left")
+        yield from self.Told(
+            mark, "shell: desk icon Trash selected", "a click selected it"
+        )
+        mark = len(self.out)
+        self.Tap("up")
+        yield from self.Told(
+            mark, "shell: desk icon System selected", "up moved the selection"
+        )
+        mark = len(self.out)
+        self.Tap("ret")
+        yield from self.Told(
+            mark, "shell: desk icon System opened", "Enter opened the icon"
+        )
+        yield from self.Told(
+            mark, "shell: desk focus left", "the keys went back"
+        )
 
     def Main(self):
         self.stage = "waiting for the keyboard and the tablet"
@@ -376,7 +401,7 @@ class ShellUi(Wm):
                 Border("dusk"),
             )
             self.shell_from = 0
-            for line in REGISTRY:
+            for line in (*REGISTRY, *TRASHED):
                 yield from self.Shell(line)
             yield from self.IconsMain()
             return

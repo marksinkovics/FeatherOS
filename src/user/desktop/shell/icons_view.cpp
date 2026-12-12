@@ -20,6 +20,8 @@ namespace
 constexpr int32_t LabelGap = 4;
 constexpr int32_t LabelPadding = 4;
 constexpr int32_t LabelRadius = 6;
+constexpr uint16_t KeyUp = 103;
+constexpr uint16_t KeyDown = 108;
 
 UI::GlyphId GlyphOf(uint32_t wire)
 {
@@ -114,6 +116,7 @@ public:
         }
         if (event.kind == UI::PointerKind::Press)
         {
+            m_view.Select(m_icon);
             if (event.click_count >= 2 && m_view.m_callbacks.open)
             {
                 m_view.m_callbacks.open(m_icon);
@@ -145,7 +148,8 @@ public:
         tile.text = theme.text;
         const int32_t size = Px(DeskIconSize);
         const int32_t left = (bounds.width - size) / 2;
-        if (Hovered())
+        const bool selected = m_view.m_selected == m_icon;
+        if (selected || Hovered())
         {
             canvas.FillRoundedRectangle({0, 0, bounds.width, bounds.height}, Px(LabelRadius),
                                         theme.accent_soft);
@@ -159,8 +163,8 @@ public:
                                  Px(LabelGap) + size + Px(LabelGap), extent.width, extent.height};
         canvas.FillRoundedRectangle(
             {text.x - Px(LabelPadding), text.y, text.width + 2 * Px(LabelPadding), text.height},
-            Px(LabelRadius), theme.bar);
-        canvas.DrawLayout(m_label, text, theme.text);
+            Px(LabelRadius), selected ? theme.accent : theme.bar);
+        canvas.DrawLayout(m_label, text, selected ? theme.on_accent : theme.text);
     }
 
 private:
@@ -193,7 +197,7 @@ Wire::SetLayer DeskIconsView::Placement(int32_t scale)
     placement.edges = Wire::EdgeTop | Wire::EdgeRight;
     placement.margin[1] = UI::ScalePx(DeskIconsTop, scale);
     placement.margin[2] = UI::ScalePx(DeskIconsMargin, scale);
-    placement.keyboard = Wire::KeyboardNever;
+    placement.keyboard = Wire::KeyboardOnDemand;
     return placement;
 }
 
@@ -215,6 +219,82 @@ void DeskIconsView::SetTrashFull(bool full)
     {
         m_trash_full = full;
         Invalidate();
+    }
+}
+
+void DeskIconsView::Select(DeskIcon icon)
+{
+    if (m_selected != icon)
+    {
+        m_selected = icon;
+        for (DeskIconTile* tile : m_tiles)
+        {
+            tile->Invalidate();
+        }
+    }
+    if (m_callbacks.select)
+    {
+        m_callbacks.select();
+    }
+}
+
+void DeskIconsView::Leave()
+{
+    if (!m_selected.has_value())
+    {
+        return;
+    }
+    m_selected.reset();
+    for (DeskIconTile* tile : m_tiles)
+    {
+        tile->Invalidate();
+    }
+    if (m_callbacks.leave)
+    {
+        m_callbacks.leave();
+    }
+}
+
+bool DeskIconsView::OnKey(const UI::KeyEvent& event)
+{
+    if (!m_selected.has_value() || event.action == UI::KeyAction::Release)
+    {
+        return false;
+    }
+    const size_t index = static_cast<size_t>(*m_selected);
+    switch (event.code)
+    {
+    case KeyUp:
+        if (index > 0)
+        {
+            Select(static_cast<DeskIcon>(index - 1));
+        }
+        return true;
+    case KeyDown:
+        if (index + 1 < DeskIconCount)
+        {
+            Select(static_cast<DeskIcon>(index + 1));
+        }
+        return true;
+    case UI::KeyEnter:
+        if (event.action == UI::KeyAction::Press && m_callbacks.open)
+        {
+            m_callbacks.open(*m_selected);
+        }
+        return true;
+    case UI::KeyEscape:
+        Leave();
+        return true;
+    default:
+        return false;
+    }
+}
+
+void DeskIconsView::OnFocus(bool focused)
+{
+    if (!focused)
+    {
+        Leave();
     }
 }
 

@@ -3588,6 +3588,8 @@ bool Desk::CommitSwitcher()
     CloseSwitcher();
     if (window != 0)
     {
+        // Also when the chosen window already had the windows' focus.
+        m_server->ReturnShellFocus();
         GoToWindow(window);
     }
     return true;

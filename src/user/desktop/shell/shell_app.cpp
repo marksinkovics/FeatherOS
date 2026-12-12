@@ -193,6 +193,7 @@ ShellApp::ShellApp(UI::Application& application, Connection& connection,
                           if (on)
                           {
                               LeaveDock();
+                              LeaveDesk();
                           }
                           if (m_bar_host != nullptr)
                           {
@@ -1132,18 +1133,7 @@ bool ShellApp::OpenDock()
                                         }
                                     }
                                 });
-    m_dock_window->AddRepeating(TrashPollMilliseconds,
-                                [this]
-                                {
-                                    // An unchanged trash must not draw a frame (P4).
-                                    const char* home = getenv("HOME");
-                                    Trash::SystemFiles files;
-                                    if (ReadTrashContents(files, home != nullptr ? home : "") !=
-                                        m_trash)
-                                    {
-                                        ReadTrash();
-                                    }
-                                });
+    m_dock_window->AddRepeating(TrashPollMilliseconds, [this] { PollTrash(); });
     for (const auto& key :
          {std::pair{ShortcutQuitApp, uint32_t{16}}, std::pair{ShortcutHideApp, uint32_t{35}},
           std::pair{ShortcutFocusDock, uint32_t{61}}})
@@ -1279,8 +1269,23 @@ void ShellApp::OpenIcons()
     {
         return;
     }
+    PollTrash();
     DeskIconsView::Callbacks callbacks;
-    callbacks.open = [this](DeskIcon icon) { OpenDeskIcon(icon); };
+    callbacks.open = [this](DeskIcon icon)
+    {
+        // Given back first, so that the app's window gets the keyboard.
+        LeaveDesk();
+        OpenDeskIcon(icon);
+    };
+    callbacks.select = [this] { FocusDesk(); };
+    callbacks.leave = [this]
+    {
+        if (m_icons_host != nullptr)
+        {
+            m_icons_host->SetShellFocus(false);
+        }
+        Say("desk focus left");
+    };
     auto view = std::make_unique<DeskIconsView>(std::move(callbacks));
     view->SetTrashFull(m_trash == TrashContents::Full);
     m_icons_window = m_application.OpenLayer(DeskIconsView::Placement(Scale()),
@@ -1291,13 +1296,20 @@ void ShellApp::OpenIcons()
         return;
     }
     m_icons_view = view.get();
+    m_icons_host = m_application.LayerOf(m_icons_window);
     m_icons_window->SetTooltipsWithoutFocus(true);
+    // The dock polls too; without one the icon would never change.
+    m_icons_window->AddRepeating(TrashPollMilliseconds, [this] { PollTrash(); });
     m_icons_window->GetRoot().SetContent(std::move(view));
     const UI::Size size = DeskIconsView::BufferSize(Scale());
     Say("desk icons %zu box %d,%d %dx%d", DeskIconCount,
         static_cast<int32_t>(m_connection.OutputWidth()) - UI::ScalePx(DeskIconsMargin, Scale()) -
             size.width,
         UI::ScalePx(DeskIconsTop, Scale()), size.width, size.height);
+    if (m_icons_view->TrashFull())
+    {
+        Say("desk trash full 1");
+    }
 }
 
 void ShellApp::CloseIcons()
@@ -1309,8 +1321,36 @@ void ShellApp::CloseIcons()
     UI::Window* window = m_icons_window;
     m_icons_window = nullptr;
     m_icons_view = nullptr;
+    m_icons_host = nullptr;
     m_application.Close(window);
     Say("desk icons 0");
+}
+
+void ShellApp::FocusDesk()
+{
+    const std::optional<DeskIcon> selected =
+        m_icons_view != nullptr ? m_icons_view->Selected() : std::nullopt;
+    if (m_icons_host == nullptr || !selected.has_value())
+    {
+        return;
+    }
+    m_menus.Release();
+    // The root menu would keep the keys: a press on the shell's own layer does not dismiss it.
+    if (m_bar_window != nullptr && m_bar_window->MenuOpen())
+    {
+        m_bar_window->CloseMenu();
+    }
+    m_icons_host->SetShellFocus(true);
+    m_icons_window->SetFocus(m_icons_view);
+    Say("desk icon %s selected", DeskIconName(*selected));
+}
+
+void ShellApp::LeaveDesk()
+{
+    if (m_icons_view != nullptr)
+    {
+        m_icons_view->Leave();
+    }
 }
 
 void ShellApp::OnBackgroundPress(const Wire::BackgroundPress& body)
@@ -1671,7 +1711,12 @@ void ShellApp::Notify(const std::string& text)
 
 void ShellApp::OnShellState(const Wire::ShellState& body)
 {
+    const uint32_t focused = m_mirror.state.focused_window;
     m_mirror.OnShellState(body);
+    if (body.focused_window != focused)
+    {
+        LeaveDesk();
+    }
     SetLocked((body.flags & Wire::ShellLocked) != 0);
     RefreshDock();
     RefreshBar();
@@ -2251,12 +2296,24 @@ void ShellApp::ReadTrash()
     Trash::SystemFiles files;
     m_trash = ReadTrashContents(files, home != nullptr ? home : "");
     m_dock.SetTrashFull(m_trash == TrashContents::Full);
-    if (m_icons_view != nullptr)
+    if (m_icons_view != nullptr && m_icons_view->TrashFull() != (m_trash == TrashContents::Full))
     {
+        Say("desk trash full %d", m_trash == TrashContents::Full ? 1 : 0);
         m_icons_view->SetTrashFull(m_trash == TrashContents::Full);
     }
     RefreshDock();
     RefreshQuill();
+}
+
+void ShellApp::PollTrash()
+{
+    // An unchanged trash must not draw a frame (P4).
+    const char* home = getenv("HOME");
+    Trash::SystemFiles files;
+    if (ReadTrashContents(files, home != nullptr ? home : "") != m_trash)
+    {
+        ReadTrash();
+    }
 }
 
 void ShellApp::RunTrashEmpty()
