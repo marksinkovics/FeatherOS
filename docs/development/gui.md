@@ -80,6 +80,12 @@ Terminal, Files, System Settings, Notes and Calculator are ordinary toolkit prog
 - **Logs for tests:** `terminal --log FILE`, `files --log FILE` and `calculator --log FILE` append what they show; there is no accessibility node for the Terminal's grid.
 
 
+### Keyboard layouts, idle lock and time zones
+
+- **Layouts:** `src/user/keymap/` holds US, UK and Hungarian with a third level on Right Alt (the `AltGr` modifier bit 32) and 12 dead keys. The kernel word `keymap=` picks the console layout (input becomes UTF-8); a `keymap=` line in `/etc/session` picks the compositor's, and the layout travels in `Theme.flags` so the toolkit and the login screen type through it. Settings keys `keyboard.layout`, `keyboard.repeat_delay` and `keyboard.repeat_rate`; `Seat` generates key repeats from the `SetLook` delay and rate. The tables were generated from xkeyboard-config 2.49 (`tests/unit/user/keymap/keymap_reference.inc` names the source); dead hook, horn, macron and below-dot are not implemented. Design: `docs/design/keymaps.md`.
+- **Idle lock:** the compositor's `IdleLock` counts real milliseconds from the last real device input; injected input never resets it. Setting `lock.idle` is off, 1, 5, 15 or 30 minutes (default off, row "Lock when idle" in the Notifications pane); `SetLook` carries `idle_seconds` (28 bytes).
+- **Time zones:** libc reads TZif files from `/system/zoneinfo/` (419 `zone.tab` names plus UTC, built by `tools/tz/update.py`); the zone is `TZ`, else the first line of `/etc/timezone`, else UTC, and `timezone [list|NAME]` (`sudo timezone NAME`) sets it, and the bar clock, the calendar, `date` and `ls -l` show local time. Without a zone everything is UTC. The Date & Time pane shows zone, abbreviation and offset only. Design: `docs/design/time-zones.md`.
+
 ### Screen capture and PNG (M49)
 
 Design `docs/design/screenshot.md` sections 3 and 4. The `screenshot` program uses both ("Screenshots" below); `uitest screenshot` ("Guest UI tests" below) uses them in test builds.
