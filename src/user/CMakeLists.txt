@@ -14,8 +14,9 @@ set(FEATHEROS_PROGRAMS
     umount:umount ln:ln readlink:readlink df:df sync:sync fbtest:fbtest fbdemo:fbdemo fbbench:fbbench fontview:fontview
     uicard:uicard hwreport:hwreport lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
     compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements
-    chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest settest:settest sudo:sudo su:su service:service
+    chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest settest:settest sudo:sudo su:su service:service sysconf:sysconf
     trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app viewer:viewer taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot
+    timezone:timezone
 )
 # Programs that define _start themselves instead of linking the C library's, which calls main.
 # The kernel's own tests run test_program and read the raw arguments block; hardening runs
@@ -78,6 +79,7 @@ add_library(featheros_user_support STATIC
     apps/files/open_with.cpp
     apps/files/operations.cpp
     apps/files/places.cpp
+    apps/files/transfer_ui.cpp
     apps/files/view.cpp
     apps/calc/app.cpp
     apps/calc/keypad.cpp
@@ -89,6 +91,9 @@ add_library(featheros_user_support STATIC
     apps/viewer/load.cpp
     apps/viewer/model.cpp
     apps/viewer/view.cpp
+    apps/settings/admin.cpp
+    apps/settings/admin_dialog.cpp
+    apps/settings/admin_host.cpp
     apps/settings/facts.cpp
     apps/settings/model.cpp
     apps/settings/view.cpp
@@ -160,6 +165,7 @@ add_library(featheros_user_support STATIC
     desktop/compositor/start_role.cpp
     desktop/compositor/overview_view.cpp
     desktop/compositor/round.cpp
+    desktop/compositor/idle_lock.cpp
     desktop/compositor/scene_file.cpp
     desktop/compositor/seat.cpp
     desktop/compositor/server.cpp
@@ -212,11 +218,14 @@ add_library(featheros_user_support STATIC
     desktop/shell/bar_view.cpp
     desktop/shell/calendar.cpp
     desktop/shell/commands.cpp
+    desktop/shell/customize.cpp
     desktop/shell/disk_watch.cpp
     desktop/shell/dock_model.cpp
     desktop/shell/dock_view.cpp
+    desktop/shell/feather_lists.cpp
     desktop/shell/feather_model.cpp
     desktop/shell/icons_view.cpp
+    desktop/shell/feather_popover.cpp
     desktop/shell/notices.cpp
     desktop/shell/popover.cpp
     desktop/shell/quill_state.cpp
@@ -287,6 +296,7 @@ add_library(featheros_user_support STATIC
     process_table.cpp
     raw_terminal.cpp
     security_names.cpp
+    sysconf_files.cpp
     tcp_client.cpp
     wintest_hostile.cpp
     wintest_layer.cpp
@@ -339,6 +349,7 @@ add_library(featheros_user_support STATIC
     ui/fonts.cpp
     ui/gallery.cpp
     ui/host.cpp
+    keymap/keymap.cpp
     ui/keymap.cpp
     ui/layer_host.cpp
     ui/layout.cpp

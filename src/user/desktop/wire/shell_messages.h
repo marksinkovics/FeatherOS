@@ -95,10 +95,25 @@ constexpr uint32_t LookReduceMotion = 1;
 constexpr uint32_t LookButtonsRight = 2;
 constexpr uint32_t LookPlainWallpaper = 4;
 constexpr uint32_t LookScrollTraditional = 8;
+// Bits 4 to 7 of SetLook.flags: the layout (Keymap::Layout*, 0 is US). Bits 8 to 15: the key repeat
+// delay in tens of milliseconds; bits 16 to 23: its rate in keys a second. 0 in either keeps the
+// keyboard's own repeat.
+constexpr uint32_t LookLayoutShift = 4;
+constexpr uint32_t LookLayoutMask = 0xF0;
+constexpr uint32_t LookRepeatDelayShift = 8;
+constexpr uint32_t LookRepeatRateShift = 16;
+constexpr uint32_t MinRepeatDelayMs = 100;
+constexpr uint32_t DefaultRepeatDelayMs = 500;
+constexpr uint32_t MaxRepeatDelayMs = 2000;
+constexpr uint32_t MinRepeatRate = 1;
+constexpr uint32_t DefaultRepeatRate = 25;
+constexpr uint32_t MaxRepeatRate = 60;
 // Percent of the device's movement; 0 on the wire is the default.
 constexpr uint32_t MinPointerSpeed = 25;
 constexpr uint32_t DefaultPointerSpeed = 100;
 constexpr uint32_t MaxPointerSpeed = 400;
+constexpr uint32_t MinIdleSeconds = 60;
+constexpr uint32_t MaxIdleSeconds = 1800;
 
 constexpr uint32_t AppOpensWindows = 1;
 constexpr uint32_t AppQuitsWithLastWindow = 2;
@@ -290,11 +305,12 @@ struct SetLook // object 0
     uint32_t workspace_count;
     uint32_t pointer_size;
     uint32_t pointer_speed;
+    uint32_t idle_seconds; // 0 off, else MinIdleSeconds to MaxIdleSeconds
 };
-static_assert(sizeof(SetLook) == 24 && offsetof(SetLook, theme) == 0 &&
+static_assert(sizeof(SetLook) == 28 && offsetof(SetLook, theme) == 0 &&
               offsetof(SetLook, accent) == 4 && offsetof(SetLook, flags) == 8 &&
               offsetof(SetLook, workspace_count) == 12 && offsetof(SetLook, pointer_size) == 16 &&
-              offsetof(SetLook, pointer_speed) == 20);
+              offsetof(SetLook, pointer_speed) == 20 && offsetof(SetLook, idle_seconds) == 24);
 
 struct SetAppFlags // object 0
 {

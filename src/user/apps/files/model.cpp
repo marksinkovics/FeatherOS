@@ -40,6 +40,16 @@ Model::~Model()
     CloseHandle();
 }
 
+void Model::Stop()
+{
+    CloseHandle();
+    if (m_state == Listing::Reading)
+    {
+        Rebuild();
+        m_state = Listing::Idle;
+    }
+}
+
 void Model::CloseHandle()
 {
     if (m_handle != 0)

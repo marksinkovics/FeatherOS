@@ -1,5 +1,10 @@
 #include "user/desktop/compositor/clipboard.h"
 
+#include "user/ui/file_list.h"
+
+#include <utility>
+#include <vector>
+
 namespace FeatherOS::Desktop
 {
 
@@ -18,9 +23,19 @@ ClipboardStore::Outcome ClipboardStore::Set(uint32_t sender, const Wire::Clipboa
     case Wire::ClipboardAssembly::Result::Pending:
         return Outcome::Pending;
     case Wire::ClipboardAssembly::Result::Complete:
-        m_text = m_assembly.Take();
+    {
+        const Wire::ClipboardKind kind = m_assembly.Kind();
+        std::string bytes = m_assembly.Take();
+        std::vector<UI::FileListEntry> entries;
+        if (kind == Wire::ClipboardKind::Files && !UI::DecodeFileList(bytes, &entries))
+        {
+            return Outcome::Dropped;
+        }
+        m_bytes = std::move(bytes);
+        m_kind = kind;
         ++m_generation;
         return Outcome::Stored;
+    }
     case Wire::ClipboardAssembly::Result::Dropped:
         break;
     }
@@ -43,7 +58,8 @@ void ClipboardStore::Expire(int64_t now)
 void ClipboardStore::Clear()
 {
     m_assembly.Reset();
-    m_text.clear();
+    m_bytes.clear();
+    m_kind = Wire::ClipboardKind::Text;
     ++m_generation;
 }
 

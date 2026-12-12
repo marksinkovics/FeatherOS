@@ -148,6 +148,45 @@ ShellApp::ShellApp(UI::Application& application, Connection& connection,
                   },
                   [this](UI::Window* window) { m_application.Close(window); },
                   [this] { Say("calendar popover closed"); }}),
+      m_edit({[this](const Wire::SetLayer& placement, UI::Size size)
+              { return m_application.OpenLayer(placement, size); },
+              [this](UI::Window* window, const Wire::SetLayer& placement, UI::Size size)
+              {
+                  UI::LayerHost* host = m_application.LayerOf(window);
+                  return host != nullptr && host->Resize(size, placement);
+              },
+              [this](UI::Window* window) { m_application.Close(window); },
+              [this] { EndCustomize(); },
+              [this](BarItemKind kind)
+              {
+                  std::vector<BarItemKind> status = m_bar.Status();
+                  status.push_back(kind);
+                  m_bar.SetStatus(status);
+                  BarItemsChanged();
+              },
+              [this](const std::string& id)
+              {
+                  m_dock.Pin(id, *this);
+                  RefreshEditBar();
+              }}),
+      m_feather({[this](const Wire::SetLayer& placement, UI::Size size)
+                 { return m_application.OpenLayer(placement, size); }, [this](UI::Window* window)
+                 { m_application.Close(window); }, [this](size_t index) { RunFeatherSide(index); },
+                 [this](const FeatherEntry& entry)
+                 {
+                     Say("feather chose %s %s", entry.pane ? "pane" : "app",
+                         Plain(entry.id.c_str()).c_str());
+                     if (entry.pane)
+                     {
+                         LaunchWithNote("settings", entry.id);
+                     }
+                     else
+                     {
+                         Launch(entry.id);
+                     }
+                 },
+                 [this] { Say("feather popover closed"); },
+                 [this](const std::string& line) { Say("%s", Plain(line.c_str()).c_str()); }}),
       m_menus(m_bar, {[this](const BarRow& row) { ChooseBarRow(row); },
                       [this](bool on)
                       {
@@ -229,6 +268,8 @@ bool ShellApp::Start()
     m_toasts.SetScale(Scale());
     m_popover.SetScale(Scale());
     m_calendar.SetScale(Scale());
+    m_edit.SetScale(Scale());
+    m_feather.SetScale(Scale());
     m_quill.SetScale(Scale());
     // One change, before the first layer maps (M42 1.12).
     LoadSettings();
@@ -269,6 +310,7 @@ void ShellApp::LoadSettings()
             m_notices.PostOwn(problem, now);
         }
     }
+    ApplyBarItems();
     m_notices.SetSeconds(m_settings.notify_seconds);
     m_notices.SetDnd(m_settings.dnd);
     m_connection.SetLook(LookOf(m_settings));
@@ -309,14 +351,27 @@ void ShellApp::OnAppSetting(uint32_t app, const Wire::SettingSet& body)
     m_connection.SettingValue(body.serial, answer.c_str());
 }
 
+namespace
+{
+
+bool SameLook(const Wire::SetLook& a, const Wire::SetLook& b)
+{
+    return a.theme == b.theme && a.accent == b.accent && a.flags == b.flags &&
+           a.workspace_count == b.workspace_count && a.pointer_size == b.pointer_size &&
+           a.pointer_speed == b.pointer_speed && a.idle_seconds == b.idle_seconds;
+}
+
+} // namespace
+
 void ShellApp::ApplyAskedSettings(const Settings& before)
 {
-    if (LookOf(before).theme != LookOf(m_settings).theme || before.accent != m_settings.accent ||
-        before.motion != m_settings.motion || before.buttons_left != m_settings.buttons_left ||
-        before.wallpaper_ridges != m_settings.wallpaper_ridges ||
-        before.workspaces != m_settings.workspaces ||
-        before.scroll_natural != m_settings.scroll_natural ||
-        before.pointer_speed != m_settings.pointer_speed)
+    if (before.bar_items != m_settings.bar_items)
+    {
+        ApplyBarItems();
+        RefreshBar();
+        RefreshEditBar();
+    }
+    if (!SameLook(LookOf(before), LookOf(m_settings)))
     {
         m_connection.SetLook(LookOf(m_settings));
     }
@@ -541,6 +596,7 @@ void ShellApp::UnwatchDisk()
 
 void ShellApp::ToggleNotices()
 {
+    m_feather.Close();
     if (m_popover.IsOpen())
     {
         m_popover.Close();
@@ -563,8 +619,140 @@ int64_t ShellApp::ClockSeconds() const
     return m_fixed_clock >= 0 ? m_fixed_clock : SystemMilliseconds() / 1000;
 }
 
+void ShellApp::ToggleFeather()
+{
+    if (m_feather.IsOpen())
+    {
+        m_feather.Close();
+        return;
+    }
+    if (m_dialogs.Open())
+    {
+        return;
+    }
+    m_menus.Release();
+    m_popover.Close();
+    m_calendar.Close();
+    m_quill.Close();
+    int32_t left = 0;
+    for (const BarItem& item : m_bar.Items())
+    {
+        if (item.kind == BarItemKind::Feather)
+        {
+            left = item.rect.x;
+        }
+    }
+
+    // The prototype's order; each row is the registry's command, so that the dialogs and the
+    // reasons are the old menu's.
+    const auto find = [this](std::string_view command)
+    {
+        for (const BarRow& row : m_bar.FeatherMenu().rows)
+        {
+            if (row.command == command)
+            {
+                return row;
+            }
+        }
+        BarRow none;
+        none.command = command;
+        return none;
+    };
+    struct Wanted
+    {
+        std::string_view command;
+        UI::GlyphId glyph;
+    };
+    const Wanted order[] = {{"system.about", UI::GlyphId::Info},
+                            {"feather.quill", UI::GlyphId::Search},
+                            {BarCommandOpenSettings, UI::GlyphId::Sliders},
+                            {"feather.tasks", UI::GlyphId::Pulse},
+                            {BarCommandForceQuitList, UI::GlyphId::Warning},
+                            {},
+                            {"session.lock", UI::GlyphId::Lock},
+                            {"session.logout", UI::GlyphId::Logout},
+                            {},
+                            {"session.sleep", UI::GlyphId::Moon},
+                            {"session.restart", UI::GlyphId::Restart},
+                            {"session.shutdown", UI::GlyphId::Power}};
+    m_feather_rows.clear();
+    std::vector<FeatherSide> side;
+    for (const Wanted& wanted : order)
+    {
+        FeatherSide entry;
+        BarRow row;
+        if (wanted.command.empty())
+        {
+            entry.separator = true;
+        }
+        else if (wanted.command == "feather.quill")
+        {
+            row.command = wanted.command;
+            entry.label = "Quill Command Center";
+        }
+        else if (wanted.command == "feather.tasks")
+        {
+            row.command = wanted.command;
+            entry.label = "Task Manager";
+            entry.enabled = m_registry.Find("tasks") != nullptr;
+            entry.reason = std::string(FeatherNeedsSettings);
+        }
+        else
+        {
+            row = find(wanted.command);
+            entry.label = MenuText(row.label);
+            entry.enabled = row.enabled;
+            entry.reason = std::string(row.reason);
+        }
+        entry.glyph = wanted.glyph;
+        side.push_back(std::move(entry));
+        m_feather_rows.push_back(std::move(row));
+    }
+
+    FeatherSource source;
+    source.registry = &m_registry;
+    source.panes = SettingsCandidates();
+    source.favorites = ReadIdList(m_settings, "favorites", DefaultFavorites(), MaxFavorites);
+    source.recent = ReadIdList(m_settings, "recent", {}, MaxFeatherRecent);
+    source.settings_installed = m_registry.Find("settings") != nullptr;
+    m_feather.Open(std::move(source), std::move(side), "FeatherOS", left);
+    Say("feather popover %s", m_feather.IsOpen() ? "open" : "not opened");
+}
+
+void ShellApp::RunFeatherSide(size_t index)
+{
+    if (index >= m_feather_rows.size())
+    {
+        return;
+    }
+    const BarRow row = m_feather_rows[index];
+    if (row.command == "feather.quill")
+    {
+        OpenQuill();
+    }
+    else if (row.command == "feather.tasks")
+    {
+        Launch("tasks");
+    }
+    else
+    {
+        ChooseBarRow(row);
+    }
+}
+
+void ShellApp::NoteFeatherRecent(std::string_view id)
+{
+    std::vector<std::string> list = ReadIdList(m_settings, "recent", {}, MaxFeatherRecent);
+    if (PushRecent(&list, id, MaxFeatherRecent))
+    {
+        WriteIdList(&m_settings, "recent", list);
+        SettingsChanged();
+    }
+}
+
 void ShellApp::ToggleCalendar()
 {
+    m_feather.Close();
     if (m_calendar.IsOpen())
     {
         m_calendar.Close();
@@ -628,6 +816,13 @@ bool ShellApp::OpenBar()
             ToggleQuill();
             return;
         }
+        if (item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Feather)
+        {
+            m_menus.Release();
+            ToggleFeather();
+            return;
+        }
+        m_feather.Close();
         if (!bell)
         {
             m_popover.Close();
@@ -648,6 +843,25 @@ bool ShellApp::OpenBar()
         if (workspaces)
         {
             OpenOverview();
+        }
+    };
+    callbacks.remove = [this](size_t item)
+    {
+        if (item < m_bar.Items().size())
+        {
+            const BarItemKind kind = m_bar.Items()[item].kind;
+            std::vector<BarItemKind> status = m_bar.Status();
+            status.erase(std::remove(status.begin(), status.end(), kind), status.end());
+            m_bar.SetStatus(status);
+            BarItemsChanged();
+        }
+    };
+    callbacks.drop = [this](size_t item, int32_t x)
+    {
+        if (item < m_bar.Items().size())
+        {
+            m_bar.SetStatus(m_bar.StatusDropped(m_bar.Items()[item].kind, x));
+            BarItemsChanged();
         }
     };
     callbacks.press = [this]
@@ -736,6 +950,10 @@ void ShellApp::SetLocked(bool locked)
     }
     m_locked = locked;
     Say(locked ? "locked" : "unlocked");
+    if (locked)
+    {
+        EndCustomize();
+    }
     if (!locked)
     {
         ClockDue();
@@ -851,6 +1069,16 @@ bool ShellApp::OpenDock()
         }
     };
     callbacks.leave = [this] { LeaveDock(); };
+    callbacks.remove = [this](size_t item)
+    {
+        m_dock.Unpin(item, *this);
+        RefreshEditBar();
+    };
+    callbacks.drop = [this](size_t item, UI::Point at)
+    {
+        m_dock.MovePin(item, IsVertical(m_dock.Position()) ? at.y : at.x, *this);
+        RefreshEditBar();
+    };
     auto view = std::make_unique<DockView>(m_dock, std::move(callbacks));
     m_dock_view = view.get();
     m_dock_view->Rebuild();
@@ -1311,6 +1539,16 @@ void ShellApp::LaunchWithRequest(std::string_view id, const Session::LaunchWith&
             : Session::AskLaunchWith(name.c_str(), !with.documents.empty(), with, &answer);
     Say("dock launch %s %s", Plain(name.c_str()).c_str(),
         error == Session::AskError::None ? Session::LaunchStatusText(answer.status) : "not asked");
+    if (error == Session::AskError::None &&
+        (answer.status == Session::LaunchStatus::Started ||
+         answer.status == Session::LaunchStatus::AlreadyRunning))
+    {
+        const Session::AppEntry* entry = m_registry.Find(name);
+        if (entry != nullptr && (entry->flags & Session::AppHidden) == 0)
+        {
+            NoteFeatherRecent(id);
+        }
+    }
     if (error == Session::AskError::None && answer.status == Session::LaunchStatus::Started)
     {
         const Session::AppEntry* entry = m_registry.Find(name);
@@ -1549,7 +1787,7 @@ void ShellApp::OnShortcut(uint32_t id, uint32_t)
         m_menus.Focus();
         break;
     case ShortcutFeather:
-        m_menus.ToggleFeather();
+        ToggleFeather();
         break;
     case ShortcutForceQuit:
         m_menus.Release();
@@ -1658,6 +1896,7 @@ void ShellApp::OpenQuill()
     m_menus.Release();
     m_popover.Close();
     m_calendar.Close();
+    m_feather.Close();
     m_quill_window = m_mirror.state.focused_window;
     QuillSources sources = BuildQuillSources(m_mirror, m_registry, Context(),
                                              m_trash == TrashContents::Full, m_recent);
@@ -1833,12 +2072,100 @@ void ShellApp::SetMotion(bool on)
 
 void ShellApp::CustomizePanels()
 {
-    PostOwn("Customizing the panels is not available yet");
+    if (m_editing || m_bar_view == nullptr || m_locked)
+    {
+        return;
+    }
+    m_menus.Release();
+    m_popover.Close();
+    m_calendar.Close();
+    if (m_quill_window != 0)
+    {
+        ToggleQuill();
+    }
+    m_editing = true;
+    m_bar_view->SetEditing(true);
+    if (m_dock_view != nullptr)
+    {
+        m_dock_view->SetEditing(true);
+    }
+    m_edit.Open(static_cast<int32_t>(m_connection.OutputWidth()), m_bar.Status(), EditApps());
+    Say("customize on");
+}
+
+void ShellApp::EndCustomize()
+{
+    if (!m_editing)
+    {
+        return;
+    }
+    m_editing = false;
+    m_edit.Close();
+    if (m_bar_view != nullptr)
+    {
+        m_bar_view->SetEditing(false);
+    }
+    if (m_dock_view != nullptr)
+    {
+        m_dock_view->SetEditing(false);
+    }
+    Say("customize off");
+}
+
+void ShellApp::ApplyBarItems()
+{
+    std::vector<BarItemKind> status;
+    for (const std::string& name : m_settings.bar_items)
+    {
+        if (const std::optional<BarItemKind> kind = BarStatusKind(name))
+        {
+            status.push_back(*kind);
+        }
+    }
+    m_bar.SetStatus(status);
+}
+
+void ShellApp::BarItemsChanged()
+{
+    std::string list;
+    m_settings.bar_items.clear();
+    for (const BarItemKind kind : m_bar.Status())
+    {
+        m_settings.bar_items.push_back(BarStatusName(kind));
+        list += (list.empty() ? "" : ",") + std::string(BarStatusName(kind));
+    }
+    Say("bar items setting %s", list.empty() ? "-" : list.c_str());
+    SettingsChanged();
+    RefreshBar();
+    RefreshEditBar();
+}
+
+std::vector<EditApp> ShellApp::EditApps() const
+{
+    std::vector<EditApp> apps;
+    for (const std::string& id : m_dock.Unpinned(m_registry))
+    {
+        if (const Session::AppEntry* entry = m_registry.Find(id))
+        {
+            apps.push_back({id, entry->name});
+        }
+    }
+    return apps;
+}
+
+void ShellApp::RefreshEditBar()
+{
+    if (m_editing)
+    {
+        m_edit.Refresh(m_bar.Status(), EditApps());
+    }
 }
 
 void ShellApp::ShowShortcuts()
 {
-    PostOwn("The shortcut list is not available yet");
+    m_menus.Release();
+    m_feather.Close();
+    m_dialogs.Shortcuts();
 }
 
 void ShellApp::ShowAbout()

@@ -20,6 +20,8 @@ enum class Modifier : uint8_t
     Alt = 4,
     CapsLock = 8,
     Super = 16,
+    // Right Alt in a layout with a third level (then Alt is not set); the kernel's bit 32.
+    AltGr = 32,
 };
 
 constexpr uint8_t Mask(Modifier modifier)

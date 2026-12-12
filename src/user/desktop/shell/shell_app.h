@@ -10,12 +10,14 @@
 #include "user/desktop/shell/bar_model.h"
 #include "user/desktop/shell/bar_view.h"
 #include "user/desktop/shell/commands.h"
+#include "user/desktop/shell/customize.h"
 #include "user/desktop/shell/dialogs.h"
 #include "user/desktop/shell/dock_model.h"
 #include "user/desktop/shell/dock_view.h"
 #include "user/desktop/shell/icons_view.h"
 #include "user/desktop/shell/disk_watch.h"
 #include "user/desktop/shell/notices.h"
+#include "user/desktop/shell/feather_popover.h"
 #include "user/desktop/shell/popover.h"
 #include "user/desktop/shell/quill_view.h"
 #include "user/desktop/shell/settings.h"
@@ -153,6 +155,9 @@ private:
     void UnwatchDisk();
     void ToggleNotices();
     void ToggleCalendar();
+    void ToggleFeather();
+    void RunFeatherSide(size_t index);
+    void NoteFeatherRecent(std::string_view id);
     // Seconds since 1970 of the bar's clock: the fixed one, else the system's.
     int64_t ClockSeconds() const;
     void SetDnd(bool on);
@@ -181,6 +186,11 @@ private:
     CommandContext Context() const;
     uint32_t TargetWindow() const;
     void ApplyLook();
+    void ApplyBarItems();
+    void BarItemsChanged();
+    void EndCustomize();
+    std::vector<EditApp> EditApps() const;
+    void RefreshEditBar();
     void ReadTrash();
     void RunTrashEmpty();
     void TrashChildDue();
@@ -247,6 +257,10 @@ private:
     ToastLayer m_toasts;
     NoticePopover m_popover;
     ClockPopover m_calendar;
+    EditBar m_edit;
+    bool m_editing = false;
+    FeatherPopover m_feather;
+    std::vector<BarRow> m_feather_rows;
     uint32_t m_notice_timer = 0;
     QuitHistory m_quits;
     DiskWatch m_disk;

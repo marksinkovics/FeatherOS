@@ -152,6 +152,33 @@ bool ShellDialogs::About()
     return true;
 }
 
+bool ShellDialogs::Shortcuts()
+{
+    UI::Window* window = nullptr;
+    if (!Begin(window))
+    {
+        return false;
+    }
+    Say("dialog open shortcuts");
+    std::vector<UI::DialogButton> buttons;
+    buttons.push_back({"OK", UI::ButtonKind::Primary, [this] { Done(); }});
+    window->ShowAlert("Keyboard shortcuts",
+                      "Super+Space  Quill command center\n"
+                      "Super+Shift+Space  Feather menu\n"
+                      "Super+Left, Right, Up  Snap or maximize\n"
+                      "Ctrl+1 to 9  Workspace\n"
+                      "Super+M  Minimize\n"
+                      "Super+W  Close\n"
+                      "Super+Q  Quit the app\n"
+                      "Super+H  Hide the app\n"
+                      "Super+Tab  Switch window\n"
+                      "Super+O  Workspace overview\n"
+                      "Super+F2, Super+F3  Menu bar, dock\n"
+                      "Super+Alt+Esc  Force Quit",
+                      std::move(buttons), UI::AlertType::Info);
+    return true;
+}
+
 bool ShellDialogs::Confirm(uint32_t kind)
 {
     UI::Window* window = nullptr;

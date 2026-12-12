@@ -110,3 +110,27 @@ TEST_CASE("settings facts: FactValue reads the number after the key", "[settings
     CHECK_FALSE(FactValue("A:\tx\n", "A", &value));
     CHECK_FALSE(FactValue("", "A", &value));
 }
+
+TEST_CASE("settings facts: Date & Time shows the zone, its abbreviation and its offset",
+          "[settings][facts]")
+{
+    Facts facts;
+    CHECK(ValueOf(DateTimeRows(facts), "Time zone") == "Not available yet");
+
+    facts.zone_known = true;
+    CHECK(ValueOf(DateTimeRows(facts), "Time zone") == "UTC");
+
+    facts.zone = "Europe/Berlin";
+    facts.zone_abbreviation = "CEST";
+    facts.zone_offset = 7200;
+    const std::vector<InfoRow> rows = DateTimeRows(facts);
+    CHECK(ValueOf(rows, "Time zone") == "Europe/Berlin");
+    CHECK(ValueOf(rows, "Abbreviation") == "CEST");
+    CHECK(ValueOf(rows, "Offset") == "UTC+02:00");
+
+    facts.zone_offset = -(3 * 3600 + 30 * 60);
+    CHECK(ValueOf(DateTimeRows(facts), "Offset") == "UTC-03:30");
+    facts.zone_offset = 5 * 3600 + 45 * 60;
+    CHECK(ValueOf(InfoRows(FeatherOS::Desktop::SettingsPanes::Info::DateTime, facts), "Offset") ==
+          "UTC+05:45");
+}

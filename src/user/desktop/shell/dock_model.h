@@ -229,6 +229,15 @@ public:
     void Choose(size_t item, size_t row, DockActions& actions);
 
     // Super+Q and Super+H (D20): the focused app, when the shell lists it.
+    // Customize mode (M42b): the pinned item `item` is taken out of the dock, or put before the
+    // first other pinned item whose middle is past `along` (the layout's x, or y in a column).
+    // False for an item that is not pinned.
+    bool Unpin(size_t item, DockActions& actions);
+    bool MovePin(size_t item, int32_t along, DockActions& actions);
+    // The apps the registry lists that are not pinned, for the edit bar; and the pin of one.
+    std::vector<std::string> Unpinned(const Session::Registry& registry) const;
+    bool Pin(std::string_view id, DockActions& actions);
+
     void QuitFocused(DockActions& actions) const;
     void HideFocused(DockActions& actions) const;
 

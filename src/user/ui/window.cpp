@@ -1,6 +1,7 @@
 #include "window.h"
 
 #include "clipboard.h"
+#include "keymap.h"
 #include "popup_surface.h"
 #include "tooltip.h"
 
@@ -1011,20 +1012,30 @@ void Window::DispatchKey(const KeyEvent& key)
     {
         return;
     }
-    const char32_t code_point = m_text(key.code, key.modifiers);
-    if (code_point == 0)
+    // The toolkit's own source types through the layout's dead keys; any other is one point a key.
+    char32_t points[2] = {};
+    size_t count = 0;
+    if (m_text == &KeyToCodePoint)
     {
-        return;
+        count = KeyToText(key.code, key.modifiers, points);
     }
-    for (Widget* widget : KeyChain())
+    else
     {
-        if (m_quit)
+        points[0] = m_text(key.code, key.modifiers);
+        count = points[0] != 0 ? 1 : 0;
+    }
+    for (size_t index = 0; index < count; ++index)
+    {
+        for (Widget* widget : KeyChain())
         {
-            return;
-        }
-        if (m_root.Attached(*widget) && widget->OnText(code_point))
-        {
-            return;
+            if (m_quit)
+            {
+                return;
+            }
+            if (m_root.Attached(*widget) && widget->OnText(points[index]))
+            {
+                break;
+            }
         }
     }
 }

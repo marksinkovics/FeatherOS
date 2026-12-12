@@ -53,6 +53,8 @@ constexpr uint8_t Control = 2;
 constexpr uint8_t Alt = 4;
 constexpr uint8_t CapsLock = 8;
 constexpr uint8_t Super = 16;
+// Set for Right Alt, which also sets Alt unless the layout has a third level.
+constexpr uint8_t AltGr = 32;
 } // namespace Modifier
 
 enum class KeyTransition : uint8_t
@@ -71,7 +73,7 @@ enum class KeyTransition : uint8_t
 class Keyboard
 {
 public:
-    static constexpr size_t MaximumKeyBytes = 4;
+    static constexpr size_t MaximumKeyBytes = 8;
     static constexpr uint32_t TrackedKeys = 256;
 
     // Returns how many bytes the key produced: none for releases, modifiers and unmapped keys.
@@ -84,6 +86,10 @@ public:
     uint8_t Modifiers() const;
     // After a Press of Alt+F1 to Alt+F4: true once, with console 0 to 3.
     bool TakeConsoleSwitch(uint32_t* console);
+
+    // The layout the consoles type with (Keymap::LayoutUs and so on); shared by every keyboard.
+    static void SetLayout(uint8_t layout);
+    static uint8_t Layout();
 
 private:
     static constexpr uint32_t NoConsole = UINT32_MAX;
@@ -100,9 +106,12 @@ private:
     bool m_caps_lock_held = false;
     bool m_num_lock_held = false;
     uint32_t m_console_switch = NoConsole;
+    // A dead key waiting for its letter (Keymap::Type's state).
+    uint32_t m_dead = 0;
     uint64_t m_held[TrackedKeys / 64] = {};
 
-    char Character(uint16_t code) const;
+    char KeypadCharacterFor(uint16_t code) const;
+    bool ThirdLevel() const;
 };
 
 } // namespace FeatherOS::Input

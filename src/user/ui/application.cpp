@@ -77,7 +77,8 @@ public:
         if (m_assembly.Add(chunk, static_cast<int64_t>(m_application.m_hub.NowMs())) ==
             Desktop::Wire::ClipboardAssembly::Result::Complete)
         {
-            m_answer = m_assembly.Take();
+            m_answer.kind = m_assembly.Kind();
+            m_answer.bytes = m_assembly.Take();
             Queue(Pending::Kind::Clipboard, 0, 0);
         }
     }
@@ -99,11 +100,9 @@ public:
         return next;
     }
 
-    std::string TakeAnswer()
+    ClipboardContent TakeAnswer()
     {
-        std::string answer;
-        answer.swap(m_answer);
-        return answer;
+        return std::exchange(m_answer, ClipboardContent());
     }
 
     void Ask() override
@@ -128,8 +127,9 @@ public:
 
     // Chunks go only into room: the connection ends when its queue passes its bound, and a text of
     // 64 KiB is more than the queue holds.
-    bool Send(std::string_view text) override
+    bool Send(Desktop::Wire::ClipboardKind kind, std::string_view text) override
     {
+        const uint32_t kind_bits = static_cast<uint32_t>(kind) << Desktop::Wire::ClipboardKindShift;
         Desktop::Connection& connection = m_application.m_connection;
         const uint32_t serial = ++m_serial;
         size_t offset = 0;
@@ -153,7 +153,7 @@ public:
             std::copy_n(text.data() + offset, take, chunk.text);
             const bool last = offset + take == text.size();
             chunk.flags = (offset == 0 ? Desktop::Wire::ClipboardFirst : 0U) |
-                          (last ? Desktop::Wire::ClipboardLast : 0U);
+                          (last ? Desktop::Wire::ClipboardLast : 0U) | kind_bits;
             if (!connection.ClipboardSet(chunk))
             {
                 return false;
@@ -290,7 +290,7 @@ private:
     uint32_t m_serial = 0;
     uint32_t m_asked = 0;
     Desktop::Wire::ClipboardAssembly m_assembly;
-    std::string m_answer;
+    ClipboardContent m_answer;
     std::deque<std::pair<uint32_t, std::string>> m_settings;
 };
 
@@ -607,8 +607,11 @@ void Application::ProcessPending()
                 }
                 break;
             case Pending::Kind::Clipboard:
-                Clipboard::Deliver(m_events->TakeAnswer());
+            {
+                const ClipboardContent answer = m_events->TakeAnswer();
+                Clipboard::Deliver(answer.kind, answer.bytes);
                 break;
+            }
             case Pending::Kind::Setting:
             {
                 const auto [serial, text] = m_events->TakeSetting();

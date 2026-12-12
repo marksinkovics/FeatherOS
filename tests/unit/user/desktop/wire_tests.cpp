@@ -27,36 +27,113 @@ namespace
 // The requests come first, then the events. M42's and Y2's follow the window protocol's own.
 constexpr size_t RequestCount = 15 + 16 + 11 + 2 + 2 + 1 + 2 + 2;
 constexpr std::array<Opcode, 107> AllOpcodes = {
-    Opcode::Hello,         Opcode::CreateSurface, Opcode::DestroySurface, Opcode::SetTitle,
-    Opcode::SetSizeLimits, Opcode::CreateBuffer,  Opcode::DestroyBuffer,  Opcode::Attach,
-    Opcode::Damage,        Opcode::SetOpaque,     Opcode::RequestFrame,   Opcode::Commit,
-    Opcode::SetPointer,    Opcode::Pong,          Opcode::PlacePopup,
-    Opcode::MenuBegin,     Opcode::MenuItem,      Opcode::MenuEnd,        Opcode::MenuState,
-    Opcode::Notify,        Opcode::SetLayer,      Opcode::ShellFocus,     Opcode::RegisterShortcut,
-    Opcode::ShellAttach,   Opcode::ShellAction,   Opcode::SetIconRect,    Opcode::SetLook,
-    Opcode::SetAppFlags,   Opcode::AppMenuChoose, Opcode::SettingSet,     Opcode::SettingValue,
-    Opcode::AccessAttach,  Opcode::AccessQuery,   Opcode::AccessAction,   Opcode::AccessHighlight,
-    Opcode::AccessNode,    Opcode::AccessChildren, Opcode::AccessString,  Opcode::AccessRange,
-    Opcode::AccessDone,    Opcode::AccessEvent,   Opcode::AccessAnnounce,
-    Opcode::ClipboardSet,  Opcode::ClipboardGet,  Opcode::Wait,          Opcode::Advance,
-    Opcode::Capture,       Opcode::InjectKey,     Opcode::InjectPointer, Opcode::SetFullscreen,
+    Opcode::Hello,
+    Opcode::CreateSurface,
+    Opcode::DestroySurface,
+    Opcode::SetTitle,
+    Opcode::SetSizeLimits,
+    Opcode::CreateBuffer,
+    Opcode::DestroyBuffer,
+    Opcode::Attach,
+    Opcode::Damage,
+    Opcode::SetOpaque,
+    Opcode::RequestFrame,
+    Opcode::Commit,
+    Opcode::SetPointer,
+    Opcode::Pong,
+    Opcode::PlacePopup,
+    Opcode::MenuBegin,
+    Opcode::MenuItem,
+    Opcode::MenuEnd,
+    Opcode::MenuState,
+    Opcode::Notify,
+    Opcode::SetLayer,
+    Opcode::ShellFocus,
+    Opcode::RegisterShortcut,
+    Opcode::ShellAttach,
+    Opcode::ShellAction,
+    Opcode::SetIconRect,
+    Opcode::SetLook,
+    Opcode::SetAppFlags,
+    Opcode::AppMenuChoose,
+    Opcode::SettingSet,
+    Opcode::SettingValue,
+    Opcode::AccessAttach,
+    Opcode::AccessQuery,
+    Opcode::AccessAction,
+    Opcode::AccessHighlight,
+    Opcode::AccessNode,
+    Opcode::AccessChildren,
+    Opcode::AccessString,
+    Opcode::AccessRange,
+    Opcode::AccessDone,
+    Opcode::AccessEvent,
+    Opcode::AccessAnnounce,
+    Opcode::ClipboardSet,
+    Opcode::ClipboardGet,
+    Opcode::Wait,
+    Opcode::Advance,
+    Opcode::Capture,
+    Opcode::InjectKey,
+    Opcode::InjectPointer,
+    Opcode::SetFullscreen,
     Opcode::TasksAttach,
-    Opcode::Welcome,       Opcode::Output,        Opcode::Theme,          Opcode::Configure,
-    Opcode::Close,         Opcode::Release,       Opcode::Frame,          Opcode::PointerEnter,
-    Opcode::PointerLeave,  Opcode::PointerMotion, Opcode::PointerButton,  Opcode::PointerScroll,
-    Opcode::KeyEnter,      Opcode::KeyLeave,      Opcode::Key,            Opcode::Ping,
-    Opcode::Error,         Opcode::PopupDone,
-    Opcode::MenuChosen,    Opcode::LayerDone,     Opcode::QuitRequested,  Opcode::NotifyActivated,
-    Opcode::SettingChanged, Opcode::OpenWindow,   Opcode::Shortcut,       Opcode::BackgroundPress,
-    Opcode::ShellState,    Opcode::ShellWindow,   Opcode::AppMenuBegin,   Opcode::AppMenuItem,
-    Opcode::AppMenuEnd,    Opcode::AppMenuState,  Opcode::ShellApp,       Opcode::Notification,
-    Opcode::ShellWindowGone, Opcode::ShellAppGone, Opcode::ShellHint,     Opcode::AppSetting,
-    Opcode::ClipboardData, Opcode::Time,          Opcode::Advanced,       Opcode::Captured,
-    Opcode::Injected,       Opcode::TaskApp,       Opcode::TaskAppGone,
-    Opcode::AccessState,   Opcode::AccessKey,     Opcode::RelayAccessQuery,
-    Opcode::RelayAccessAction, Opcode::RelayAccessNode, Opcode::RelayAccessChildren,
-    Opcode::RelayAccessString, Opcode::RelayAccessRange, Opcode::RelayAccessDone,
-    Opcode::RelayAccessEvent, Opcode::RelayAccessAnnounce,
+    Opcode::Welcome,
+    Opcode::Output,
+    Opcode::Theme,
+    Opcode::Configure,
+    Opcode::Close,
+    Opcode::Release,
+    Opcode::Frame,
+    Opcode::PointerEnter,
+    Opcode::PointerLeave,
+    Opcode::PointerMotion,
+    Opcode::PointerButton,
+    Opcode::PointerScroll,
+    Opcode::KeyEnter,
+    Opcode::KeyLeave,
+    Opcode::Key,
+    Opcode::Ping,
+    Opcode::Error,
+    Opcode::PopupDone,
+    Opcode::MenuChosen,
+    Opcode::LayerDone,
+    Opcode::QuitRequested,
+    Opcode::NotifyActivated,
+    Opcode::SettingChanged,
+    Opcode::OpenWindow,
+    Opcode::Shortcut,
+    Opcode::BackgroundPress,
+    Opcode::ShellState,
+    Opcode::ShellWindow,
+    Opcode::AppMenuBegin,
+    Opcode::AppMenuItem,
+    Opcode::AppMenuEnd,
+    Opcode::AppMenuState,
+    Opcode::ShellApp,
+    Opcode::Notification,
+    Opcode::ShellWindowGone,
+    Opcode::ShellAppGone,
+    Opcode::ShellHint,
+    Opcode::AppSetting,
+    Opcode::ClipboardData,
+    Opcode::Time,
+    Opcode::Advanced,
+    Opcode::Captured,
+    Opcode::Injected,
+    Opcode::TaskApp,
+    Opcode::TaskAppGone,
+    Opcode::AccessState,
+    Opcode::AccessKey,
+    Opcode::RelayAccessQuery,
+    Opcode::RelayAccessAction,
+    Opcode::RelayAccessNode,
+    Opcode::RelayAccessChildren,
+    Opcode::RelayAccessString,
+    Opcode::RelayAccessRange,
+    Opcode::RelayAccessDone,
+    Opcode::RelayAccessEvent,
+    Opcode::RelayAccessAnnounce,
 };
 
 using Bytes = std::vector<uint8_t>;
@@ -68,8 +145,14 @@ Direction DirectionOf(Opcode opcode)
 
 std::string RandomText(std::mt19937& random, size_t limit)
 {
-    static const char* const Pieces[] = {"a", "Z", " ", "\xC3\xA9", "\xE2\x82\xAC", "\xF0\x9F\x98\x80",
-                                         "\xED\x9F\xBF", "\xF4\x8F\xBF\xBF"};
+    static const char* const Pieces[] = {"a",
+                                         "Z",
+                                         " ",
+                                         "\xC3\xA9",
+                                         "\xE2\x82\xAC",
+                                         "\xF0\x9F\x98\x80",
+                                         "\xED\x9F\xBF",
+                                         "\xF4\x8F\xBF\xBF"};
     std::string text;
     const size_t count = random() % (limit + 1);
     for (size_t index = 0; index < count; ++index)
@@ -303,7 +386,7 @@ TEST_CASE("wire.buffer size: the limits of 1.5 in 64 bits", "[wire]")
     CHECK_FALSE(ValidRole(5));
     CHECK_FALSE(ValidRole(16));
     CHECK_FALSE(ValidRole(0xFFFFFFFF));
-    CHECK(Version == 10);
+    CHECK(Version == 11);
     CHECK(static_cast<uint32_t>(ErrorCode::NotPermitted) == 8);
     CHECK(static_cast<uint32_t>(ErrorCode::TooManyClients) == 7);
     for (uint32_t side = SideBelow; side <= SideLeft; ++side)
@@ -319,7 +402,8 @@ TEST_CASE("wire.buffer size: the limits of 1.5 in 64 bits", "[wire]")
 
 TEST_CASE("wire.strings: zero-terminated, zeroed after, valid UTF-8", "[wire]")
 {
-    const auto valid = [](const Bytes& content) {
+    const auto valid = [](const Bytes& content)
+    {
         const auto field = Field(16, content);
         return ValidString(field.data(), field.size());
     };
@@ -601,9 +685,8 @@ TEST_CASE("wire.decoder: wrong sizes are bad, at the header", "[wire]")
                 continue;
             }
             // Only the header is fed: the size alone is enough to refuse it.
-            CHECK(DecodeOne(DirectionOf(opcode),
-                            HeaderBytes(static_cast<uint16_t>(opcode), wrong, object)) ==
-                  DecodeStatus::Bad);
+            CHECK(DecodeOne(DirectionOf(opcode), HeaderBytes(static_cast<uint16_t>(opcode), wrong,
+                                                             object)) == DecodeStatus::Bad);
         }
     }
 }
@@ -614,8 +697,8 @@ TEST_CASE("wire.decoder: sizes above 1024 are bad whatever the opcode", "[wire]"
     {
         for (Opcode opcode : AllOpcodes)
         {
-            Bytes bytes = HeaderBytes(static_cast<uint16_t>(opcode), static_cast<uint16_t>(size),
-                                      1);
+            Bytes bytes =
+                HeaderBytes(static_cast<uint16_t>(opcode), static_cast<uint16_t>(size), 1);
             bytes.resize(HeaderSize + 4, 0);
             Decoder decoder(DirectionOf(opcode));
             decoder.Feed(bytes.data(), bytes.size());
@@ -627,9 +710,9 @@ TEST_CASE("wire.decoder: sizes above 1024 are bad whatever the opcode", "[wire]"
 
 TEST_CASE("wire.decoder: unknown opcodes and the wrong direction are bad", "[wire]")
 {
-    for (uint16_t opcode : {uint16_t(0), uint16_t(29), uint16_t(30), uint16_t(45), uint16_t(100),
-                            uint16_t(139), uint16_t(148), uint16_t(167), uint16_t(200),
-                            uint16_t(0xFFFF)})
+    for (uint16_t opcode :
+         {uint16_t(0), uint16_t(29), uint16_t(30), uint16_t(45), uint16_t(100), uint16_t(139),
+          uint16_t(148), uint16_t(167), uint16_t(200), uint16_t(0xFFFF)})
     {
         CHECK(DecodeOne(Direction::Requests, HeaderBytes(opcode, 8, 1)) == DecodeStatus::Bad);
         CHECK(DecodeOne(Direction::Events, HeaderBytes(opcode, 8, 1)) == DecodeStatus::Bad);
@@ -664,7 +747,8 @@ TEST_CASE("wire.decoder: the object rule", "[wire]")
 
 TEST_CASE("wire.decoder: bad strings are bad, and bad stays bad", "[wire]")
 {
-    const auto title = [](const Bytes& content) {
+    const auto title = [](const Bytes& content)
+    {
         Bytes message = HeaderBytes(4, 136, 3);
         message.resize(136, 0);
         std::memcpy(message.data() + 8, content.data(), content.size());
@@ -731,7 +815,8 @@ TEST_CASE("wire.decoder: random buffers never break it", "[wire]")
             const size_t count = 1 + random() % 3;
             for (size_t index = 0; index < count; ++index)
             {
-                const Bytes bytes = EncodeToBytes(RandomMessage(random, AllOpcodes[random() % AllOpcodes.size()]));
+                const Bytes bytes =
+                    EncodeToBytes(RandomMessage(random, AllOpcodes[random() % AllOpcodes.size()]));
                 stream.insert(stream.end(), bytes.begin(), bytes.end());
             }
             if (kind >= 2)
@@ -964,79 +1049,79 @@ struct NumberedRow
 };
 
 constexpr NumberedRow NewRows[] = {
-        {Opcode::MenuBegin, 16, Direction::Requests, ObjectRule::None, 8},
-        {Opcode::MenuItem, 17, Direction::Requests, ObjectRule::None, 124},
-        {Opcode::MenuEnd, 18, Direction::Requests, ObjectRule::None, 4},
-        {Opcode::MenuState, 19, Direction::Requests, ObjectRule::None, 12},
-        {Opcode::Notify, 20, Direction::Requests, ObjectRule::None, 396},
-        {Opcode::SetLayer, 21, Direction::Requests, ObjectRule::Numbered, 56},
-        {Opcode::ShellFocus, 22, Direction::Requests, ObjectRule::Numbered, 4},
-        {Opcode::RegisterShortcut, 23, Direction::Requests, ObjectRule::None, 16},
-        {Opcode::ShellAttach, 24, Direction::Requests, ObjectRule::None, 4},
-        {Opcode::ShellAction, 25, Direction::Requests, ObjectRule::None, 16},
-        {Opcode::SetIconRect, 26, Direction::Requests, ObjectRule::None, 20},
-        {Opcode::SetLook, 27, Direction::Requests, ObjectRule::None, 24},
-        {Opcode::SetAppFlags, 28, Direction::Requests, ObjectRule::None, 4},
-        {Opcode::ClipboardSet, 30, Direction::Requests, ObjectRule::None, 492},
-        {Opcode::AppMenuChoose, 31, Direction::Requests, ObjectRule::None, 12},
-        {Opcode::ClipboardGet, 32, Direction::Requests, ObjectRule::None, 4},
-        {Opcode::TasksAttach, 34, Direction::Requests, ObjectRule::None, 0},
-        {Opcode::Wait, 37, Direction::Requests, ObjectRule::None, 12},
-        {Opcode::Advance, 38, Direction::Requests, ObjectRule::None, 8},
-        {Opcode::Capture, 39, Direction::Requests, ObjectRule::None, 36},
-        {Opcode::InjectKey, 40, Direction::Requests, ObjectRule::None, 12},
-        {Opcode::InjectPointer, 41, Direction::Requests, ObjectRule::None, 24},
-        {Opcode::SettingSet, 43, Direction::Requests, ObjectRule::None, 516},
-        {Opcode::SettingValue, 44, Direction::Requests, ObjectRule::None, 516},
-        {Opcode::AccessAttach, 56, Direction::Requests, ObjectRule::None, 4},
-        {Opcode::AccessQuery, 57, Direction::Requests, ObjectRule::None, 32},
-        {Opcode::AccessAction, 58, Direction::Requests, ObjectRule::None, 280},
-        {Opcode::AccessHighlight, 59, Direction::Requests, ObjectRule::None, 20},
-        {Opcode::AccessNode, 60, Direction::Requests, ObjectRule::Numbered, 360},
-        {Opcode::AccessChildren, 61, Direction::Requests, ObjectRule::Numbered, 532},
-        {Opcode::AccessString, 62, Direction::Requests, ObjectRule::Numbered, 276},
-        {Opcode::AccessRange, 63, Direction::Requests, ObjectRule::Numbered, 148},
-        {Opcode::AccessDone, 64, Direction::Requests, ObjectRule::Numbered, 8},
-        {Opcode::AccessEvent, 65, Direction::Requests, ObjectRule::Numbered, 44},
-        {Opcode::AccessAnnounce, 66, Direction::Requests, ObjectRule::Numbered, 264},
-        {Opcode::MenuChosen, 119, Direction::Events, ObjectRule::None, 8},
-        {Opcode::LayerDone, 120, Direction::Events, ObjectRule::Numbered, 0},
-        {Opcode::QuitRequested, 121, Direction::Events, ObjectRule::None, 0},
-        {Opcode::NotifyActivated, 122, Direction::Events, ObjectRule::None, 4},
-        {Opcode::SettingChanged, 123, Direction::Events, ObjectRule::None, 516},
-        {Opcode::OpenWindow, 124, Direction::Events, ObjectRule::None, 0},
-        {Opcode::Shortcut, 125, Direction::Events, ObjectRule::None, 8},
-        {Opcode::BackgroundPress, 126, Direction::Events, ObjectRule::None, 16},
-        {Opcode::ShellState, 127, Direction::Events, ObjectRule::None, 44},
-        {Opcode::ShellWindow, 128, Direction::Events, ObjectRule::Numbered, 164},
-        {Opcode::AppMenuBegin, 129, Direction::Events, ObjectRule::Numbered, 8},
-        {Opcode::AppMenuItem, 130, Direction::Events, ObjectRule::Numbered, 124},
-        {Opcode::AppMenuEnd, 131, Direction::Events, ObjectRule::Numbered, 4},
-        {Opcode::AppMenuState, 132, Direction::Events, ObjectRule::Numbered, 12},
-        {Opcode::ShellApp, 133, Direction::Events, ObjectRule::Numbered, 80},
-        {Opcode::Notification, 134, Direction::Events, ObjectRule::Numbered, 396},
-        {Opcode::ShellWindowGone, 135, Direction::Events, ObjectRule::Numbered, 0},
-        {Opcode::ShellAppGone, 136, Direction::Events, ObjectRule::Numbered, 0},
-        {Opcode::ShellHint, 137, Direction::Events, ObjectRule::None, 8},
-        {Opcode::AppSetting, 138, Direction::Events, ObjectRule::Numbered, 516},
-        {Opcode::ClipboardData, 141, Direction::Events, ObjectRule::None, 492},
-        {Opcode::TaskApp, 142, Direction::Events, ObjectRule::Numbered, 80},
-        {Opcode::TaskAppGone, 143, Direction::Events, ObjectRule::Numbered, 0},
-        {Opcode::Time, 144, Direction::Events, ObjectRule::None, 8},
-        {Opcode::Advanced, 145, Direction::Events, ObjectRule::None, 84},
-        {Opcode::Captured, 146, Direction::Events, ObjectRule::None, 28},
-        {Opcode::Injected, 147, Direction::Events, ObjectRule::None, 8},
-        {Opcode::AccessState, 156, Direction::Events, ObjectRule::None, 4},
-        {Opcode::AccessKey, 157, Direction::Events, ObjectRule::None, 12},
-        {Opcode::RelayAccessQuery, 158, Direction::Events, ObjectRule::Numbered, 32},
-        {Opcode::RelayAccessAction, 159, Direction::Events, ObjectRule::Numbered, 280},
-        {Opcode::RelayAccessNode, 160, Direction::Events, ObjectRule::None, 360},
-        {Opcode::RelayAccessChildren, 161, Direction::Events, ObjectRule::None, 532},
-        {Opcode::RelayAccessString, 162, Direction::Events, ObjectRule::None, 276},
-        {Opcode::RelayAccessRange, 163, Direction::Events, ObjectRule::None, 148},
-        {Opcode::RelayAccessDone, 164, Direction::Events, ObjectRule::None, 8},
-        {Opcode::RelayAccessEvent, 165, Direction::Events, ObjectRule::None, 44},
-        {Opcode::RelayAccessAnnounce, 166, Direction::Events, ObjectRule::None, 264},
+    {Opcode::MenuBegin, 16, Direction::Requests, ObjectRule::None, 8},
+    {Opcode::MenuItem, 17, Direction::Requests, ObjectRule::None, 124},
+    {Opcode::MenuEnd, 18, Direction::Requests, ObjectRule::None, 4},
+    {Opcode::MenuState, 19, Direction::Requests, ObjectRule::None, 12},
+    {Opcode::Notify, 20, Direction::Requests, ObjectRule::None, 396},
+    {Opcode::SetLayer, 21, Direction::Requests, ObjectRule::Numbered, 56},
+    {Opcode::ShellFocus, 22, Direction::Requests, ObjectRule::Numbered, 4},
+    {Opcode::RegisterShortcut, 23, Direction::Requests, ObjectRule::None, 16},
+    {Opcode::ShellAttach, 24, Direction::Requests, ObjectRule::None, 4},
+    {Opcode::ShellAction, 25, Direction::Requests, ObjectRule::None, 16},
+    {Opcode::SetIconRect, 26, Direction::Requests, ObjectRule::None, 20},
+    {Opcode::SetLook, 27, Direction::Requests, ObjectRule::None, 28},
+    {Opcode::SetAppFlags, 28, Direction::Requests, ObjectRule::None, 4},
+    {Opcode::ClipboardSet, 30, Direction::Requests, ObjectRule::None, 492},
+    {Opcode::AppMenuChoose, 31, Direction::Requests, ObjectRule::None, 12},
+    {Opcode::ClipboardGet, 32, Direction::Requests, ObjectRule::None, 4},
+    {Opcode::TasksAttach, 34, Direction::Requests, ObjectRule::None, 0},
+    {Opcode::Wait, 37, Direction::Requests, ObjectRule::None, 12},
+    {Opcode::Advance, 38, Direction::Requests, ObjectRule::None, 8},
+    {Opcode::Capture, 39, Direction::Requests, ObjectRule::None, 36},
+    {Opcode::InjectKey, 40, Direction::Requests, ObjectRule::None, 12},
+    {Opcode::InjectPointer, 41, Direction::Requests, ObjectRule::None, 24},
+    {Opcode::SettingSet, 43, Direction::Requests, ObjectRule::None, 516},
+    {Opcode::SettingValue, 44, Direction::Requests, ObjectRule::None, 516},
+    {Opcode::AccessAttach, 56, Direction::Requests, ObjectRule::None, 4},
+    {Opcode::AccessQuery, 57, Direction::Requests, ObjectRule::None, 32},
+    {Opcode::AccessAction, 58, Direction::Requests, ObjectRule::None, 280},
+    {Opcode::AccessHighlight, 59, Direction::Requests, ObjectRule::None, 20},
+    {Opcode::AccessNode, 60, Direction::Requests, ObjectRule::Numbered, 360},
+    {Opcode::AccessChildren, 61, Direction::Requests, ObjectRule::Numbered, 532},
+    {Opcode::AccessString, 62, Direction::Requests, ObjectRule::Numbered, 276},
+    {Opcode::AccessRange, 63, Direction::Requests, ObjectRule::Numbered, 148},
+    {Opcode::AccessDone, 64, Direction::Requests, ObjectRule::Numbered, 8},
+    {Opcode::AccessEvent, 65, Direction::Requests, ObjectRule::Numbered, 44},
+    {Opcode::AccessAnnounce, 66, Direction::Requests, ObjectRule::Numbered, 264},
+    {Opcode::MenuChosen, 119, Direction::Events, ObjectRule::None, 8},
+    {Opcode::LayerDone, 120, Direction::Events, ObjectRule::Numbered, 0},
+    {Opcode::QuitRequested, 121, Direction::Events, ObjectRule::None, 0},
+    {Opcode::NotifyActivated, 122, Direction::Events, ObjectRule::None, 4},
+    {Opcode::SettingChanged, 123, Direction::Events, ObjectRule::None, 516},
+    {Opcode::OpenWindow, 124, Direction::Events, ObjectRule::None, 0},
+    {Opcode::Shortcut, 125, Direction::Events, ObjectRule::None, 8},
+    {Opcode::BackgroundPress, 126, Direction::Events, ObjectRule::None, 16},
+    {Opcode::ShellState, 127, Direction::Events, ObjectRule::None, 44},
+    {Opcode::ShellWindow, 128, Direction::Events, ObjectRule::Numbered, 164},
+    {Opcode::AppMenuBegin, 129, Direction::Events, ObjectRule::Numbered, 8},
+    {Opcode::AppMenuItem, 130, Direction::Events, ObjectRule::Numbered, 124},
+    {Opcode::AppMenuEnd, 131, Direction::Events, ObjectRule::Numbered, 4},
+    {Opcode::AppMenuState, 132, Direction::Events, ObjectRule::Numbered, 12},
+    {Opcode::ShellApp, 133, Direction::Events, ObjectRule::Numbered, 80},
+    {Opcode::Notification, 134, Direction::Events, ObjectRule::Numbered, 396},
+    {Opcode::ShellWindowGone, 135, Direction::Events, ObjectRule::Numbered, 0},
+    {Opcode::ShellAppGone, 136, Direction::Events, ObjectRule::Numbered, 0},
+    {Opcode::ShellHint, 137, Direction::Events, ObjectRule::None, 8},
+    {Opcode::AppSetting, 138, Direction::Events, ObjectRule::Numbered, 516},
+    {Opcode::ClipboardData, 141, Direction::Events, ObjectRule::None, 492},
+    {Opcode::TaskApp, 142, Direction::Events, ObjectRule::Numbered, 80},
+    {Opcode::TaskAppGone, 143, Direction::Events, ObjectRule::Numbered, 0},
+    {Opcode::Time, 144, Direction::Events, ObjectRule::None, 8},
+    {Opcode::Advanced, 145, Direction::Events, ObjectRule::None, 84},
+    {Opcode::Captured, 146, Direction::Events, ObjectRule::None, 28},
+    {Opcode::Injected, 147, Direction::Events, ObjectRule::None, 8},
+    {Opcode::AccessState, 156, Direction::Events, ObjectRule::None, 4},
+    {Opcode::AccessKey, 157, Direction::Events, ObjectRule::None, 12},
+    {Opcode::RelayAccessQuery, 158, Direction::Events, ObjectRule::Numbered, 32},
+    {Opcode::RelayAccessAction, 159, Direction::Events, ObjectRule::Numbered, 280},
+    {Opcode::RelayAccessNode, 160, Direction::Events, ObjectRule::None, 360},
+    {Opcode::RelayAccessChildren, 161, Direction::Events, ObjectRule::None, 532},
+    {Opcode::RelayAccessString, 162, Direction::Events, ObjectRule::None, 276},
+    {Opcode::RelayAccessRange, 163, Direction::Events, ObjectRule::None, 148},
+    {Opcode::RelayAccessDone, 164, Direction::Events, ObjectRule::None, 8},
+    {Opcode::RelayAccessEvent, 165, Direction::Events, ObjectRule::None, 44},
+    {Opcode::RelayAccessAnnounce, 166, Direction::Events, ObjectRule::None, 264},
 };
 
 Bytes Zeroed(size_t size)
@@ -1077,8 +1162,8 @@ TEST_CASE("wire.numbers: every message of M42 and Y2 at its number, direction, o
     for (const NumberedRow& row : NewRows)
     {
         const bool menus = row.number <= 47 || (row.number >= 119 && row.number <= 147);
-        const bool access = (row.number >= 56 && row.number <= 66) ||
-                            (row.number >= 156 && row.number <= 166);
+        const bool access =
+            (row.number >= 56 && row.number <= 66) || (row.number >= 156 && row.number <= 166);
         CHECK((menus || access));
     }
     // Typing's numbers are untouched.
@@ -1147,9 +1232,9 @@ TEST_CASE("wire.relayed bodies: two opcodes, one layout, each in its own directi
     {
         const Layout* layout = FindLayout(static_cast<uint16_t>(opcode));
         const uint32_t object = layout->object == ObjectRule::None ? 0 : 3;
-        const Bytes header = HeaderBytes(static_cast<uint16_t>(opcode),
-                                         static_cast<uint16_t>(HeaderSize + layout->body_size),
-                                         object);
+        const Bytes header =
+            HeaderBytes(static_cast<uint16_t>(opcode),
+                        static_cast<uint16_t>(HeaderSize + layout->body_size), object);
         const Direction other =
             layout->direction == Direction::Requests ? Direction::Events : Direction::Requests;
         CHECK(DecodeOne(other, header) == DecodeStatus::Bad);
@@ -1188,14 +1273,23 @@ TEST_CASE("wire.strings of the new messages: one fixed string, terminated and ze
         uint16_t length;
     };
     const StringRow rows[] = {
-        {Opcode::MenuItem, 28, 96},          {Opcode::AppMenuItem, 28, 96},
-        {Opcode::Notify, 12, 384},           {Opcode::Notification, 12, 384},
-        {Opcode::SettingSet, 4, 512},        {Opcode::SettingValue, 4, 512},
-        {Opcode::AppSetting, 4, 512},        {Opcode::SettingChanged, 4, 512},
-        {Opcode::ShellWindow, 36, 128},      {Opcode::ShellApp, 16, 64}, {Opcode::TaskApp, 16, 64},
-        {Opcode::AccessAction, 24, 256},     {Opcode::RelayAccessAction, 24, 256},
-        {Opcode::AccessString, 20, 256},     {Opcode::RelayAccessString, 20, 256},
-        {Opcode::AccessAnnounce, 8, 256},    {Opcode::RelayAccessAnnounce, 8, 256},
+        {Opcode::MenuItem, 28, 96},
+        {Opcode::AppMenuItem, 28, 96},
+        {Opcode::Notify, 12, 384},
+        {Opcode::Notification, 12, 384},
+        {Opcode::SettingSet, 4, 512},
+        {Opcode::SettingValue, 4, 512},
+        {Opcode::AppSetting, 4, 512},
+        {Opcode::SettingChanged, 4, 512},
+        {Opcode::ShellWindow, 36, 128},
+        {Opcode::ShellApp, 16, 64},
+        {Opcode::TaskApp, 16, 64},
+        {Opcode::AccessAction, 24, 256},
+        {Opcode::RelayAccessAction, 24, 256},
+        {Opcode::AccessString, 20, 256},
+        {Opcode::RelayAccessString, 20, 256},
+        {Opcode::AccessAnnounce, 8, 256},
+        {Opcode::RelayAccessAnnounce, 8, 256},
     };
     for (const StringRow& row : rows)
     {
@@ -1241,11 +1335,11 @@ TEST_CASE("wire.encoders: the shell's bodies in little-endian bytes at their off
     CHECK(out[0] == 21);
     CHECK(out[2] == 64);
     CHECK(out[4] == 3);
-    CHECK(out[8] == 3);                                    // layer
-    CHECK(out[12] == 7);                                   // edges
-    CHECK(out[16] == 0xFF);                                // margin[0] = -1
-    CHECK(out[16 + 12] == 7);                              // margin[3]
-    CHECK(out[8 + 28] == 4);                               // inset[1]
+    CHECK(out[8] == 3);       // layer
+    CHECK(out[12] == 7);      // edges
+    CHECK(out[16] == 0xFF);   // margin[0] = -1
+    CHECK(out[16 + 12] == 7); // margin[3]
+    CHECK(out[8 + 28] == 4);  // inset[1]
     CHECK(out[8 + 40] == 28);
     CHECK(out[8 + 44] == 2);
     CHECK(out[8 + 48] == 5);
@@ -1368,20 +1462,29 @@ TEST_CASE("wire.look: the counts SetLook is checked against are the toolkit's", 
     CHECK(ValidSetLook(look));
     look.theme = ThemeCount - 1;
     look.accent = AccentCount - 1;
-    look.flags =
-        LookReduceMotion | LookButtonsRight | LookPlainWallpaper | LookScrollTraditional;
+    look.flags = LookReduceMotion | LookButtonsRight | LookPlainWallpaper | LookScrollTraditional;
     look.pointer_speed = MaxPointerSpeed;
+    look.flags |=
+        (2 << LookLayoutShift) | (50 << LookRepeatDelayShift) | (30 << LookRepeatRateShift);
     CHECK(ValidSetLook(look));
-    for (const auto change : std::vector<void (*)(SetLook&)>{
+    for (const auto change :
+         std::vector<void (*)(SetLook&)>{
              [](SetLook& l) { l.theme = ThemeCount; },
              [](SetLook& l) { l.accent = AccentCount; },
-             [](SetLook& l) { l.flags = 16; },
+             [](SetLook& l) { l.flags = 1U << 28; },
              [](SetLook& l) { l.workspace_count = 0; },
              [](SetLook& l) { l.workspace_count = 10; },
              [](SetLook& l) { l.pointer_size = 0; },
              [](SetLook& l) { l.pointer_size = 129; },
              [](SetLook& l) { l.pointer_speed = MinPointerSpeed - 1; },
              [](SetLook& l) { l.pointer_speed = MaxPointerSpeed + 1; },
+             [](SetLook& l) { l.flags = 3 << LookLayoutShift; },
+             [](SetLook& l) { l.flags = 9 << LookRepeatDelayShift; },
+             [](SetLook& l) { l.flags = 201 << LookRepeatDelayShift; },
+             [](SetLook& l) { l.flags = 61 << LookRepeatRateShift; },
+             [](SetLook& l) { l.flags = 1U << 24; },
+             [](SetLook& l) { l.idle_seconds = MinIdleSeconds - 1; },
+             [](SetLook& l) { l.idle_seconds = MaxIdleSeconds + 1; },
          })
     {
         SetLook bad = look;
@@ -1445,19 +1548,39 @@ TEST_CASE("wire.layer: each rule of SetLayer", "[wire]")
     CHECK(breaks([](SetLayer& l) { l.margin[0] = INT32_MIN; }));
     CHECK(breaks([](SetLayer& l) { l.inset[3] = -1; }));
     CHECK(breaks([](SetLayer& l) { l.inset[0] = 4097; }));
-    CHECK_FALSE(breaks([](SetLayer& l) { l.margin[2] = 4096; l.inset[0] = 4096; }));
+    CHECK_FALSE(breaks(
+        [](SetLayer& l)
+        {
+            l.margin[2] = 4096;
+            l.inset[0] = 4096;
+        }));
     CHECK(breaks([](SetLayer& l) { l.scrim = 1; }));
     // A scrim is a modal layer's: on any other layer it is refused.
-    CHECK(breaks([](SetLayer& l) { l.flags = LayerScrim; l.scrim = 0xFF000000; }));
+    CHECK(breaks(
+        [](SetLayer& l)
+        {
+            l.flags = LayerScrim;
+            l.scrim = 0xFF000000;
+        }));
     for (uint32_t layer = LayerDesktop; layer <= LayerModal; ++layer)
     {
-        CHECK(breaks([layer](SetLayer& l) { l.layer = layer; l.flags = LayerScrim; l.scrim = 1; }) ==
-              (layer != LayerModal));
+        CHECK(breaks(
+                  [layer](SetLayer& l)
+                  {
+                      l.layer = layer;
+                      l.flags = LayerScrim;
+                      l.scrim = 1;
+                  }) == (layer != LayerModal));
     }
     // The reserved zone: at most 256 pixels, on one edge or on the odd one of three.
     CHECK(breaks([](SetLayer& l) { l.exclusive = 257; }));
     CHECK_FALSE(breaks([](SetLayer& l) { l.exclusive = 256; }));
-    CHECK_FALSE(breaks([](SetLayer& l) { l.exclusive = 0; l.edges = 0; }));
+    CHECK_FALSE(breaks(
+        [](SetLayer& l)
+        {
+            l.exclusive = 0;
+            l.edges = 0;
+        }));
     CHECK_FALSE(breaks([](SetLayer& l) { l.edges = EdgeBottom; }));
     CHECK_FALSE(breaks([](SetLayer& l) { l.edges = EdgeLeft | EdgeTop | EdgeBottom; }));
     CHECK(breaks([](SetLayer& l) { l.edges = 0; }));
@@ -1588,8 +1711,8 @@ TEST_CASE("wire.requests: the small checks", "[wire]")
     CHECK_FALSE(ValidShortcut({1, 57, 0, 2}));
     for (uint32_t action = 0; action < 40; ++action)
     {
-        const bool known = (action >= 1 && action <= 12) || (action >= 20 && action <= 23) ||
-                           action == ActionLock;
+        const bool known =
+            (action >= 1 && action <= 12) || (action >= 20 && action <= 23) || action == ActionLock;
         if (action == ActionNotifyActivated)
         {
             // The value is the notification's id, whatever it is.
@@ -1787,8 +1910,18 @@ TEST_CASE("wire.access: the checks the server makes of a body", "[wire]")
         CHECK_FALSE(with([](AccessNode& one) { one.actions = AccessActionBits + 1; }));
         CHECK(with([](AccessNode& one) { one.relation = MaxAccessRelation; }));
         CHECK_FALSE(with([](AccessNode& one) { one.relation = MaxAccessRelation + 1; }));
-        CHECK(with([](AccessNode& one) { one.minimum = 5; one.maximum = 5; }));
-        CHECK_FALSE(with([](AccessNode& one) { one.minimum = 6; one.maximum = 5; }));
+        CHECK(with(
+            [](AccessNode& one)
+            {
+                one.minimum = 5;
+                one.maximum = 5;
+            }));
+        CHECK_FALSE(with(
+            [](AccessNode& one)
+            {
+                one.minimum = 6;
+                one.maximum = 5;
+            }));
     }
     node = {};
     node.caret = AccessNone;
@@ -1803,8 +1936,8 @@ TEST_CASE("wire.access: the checks the server makes of a body", "[wire]")
     node.status = 6;
     CHECK_FALSE(ValidAccessNode(node));
     // A reply that is not Ok holds nothing but its serial and status.
-    for (const uint32_t status : {AccessNoSuchNode, AccessRefused, AccessTimeout, AccessGone,
-                                  AccessBusy})
+    for (const uint32_t status :
+         {AccessNoSuchNode, AccessRefused, AccessTimeout, AccessGone, AccessBusy})
     {
         AccessNode empty = {};
         empty.serial = 77;
@@ -1988,13 +2121,24 @@ TEST_CASE("wire.clean: a name with a control character is cleaned, not refused",
         return std::string(field.data());
     };
     CHECK(cleaned("plain", false, false) == "plain");
-    CHECK(cleaned("a\x01" "b\x1F" "c\x7F" "d", true, true) == "a b c d");
+    CHECK(cleaned("a\x01"
+                  "b\x1F"
+                  "c\x7F"
+                  "d",
+                  true, true) == "a b c d");
     CHECK(cleaned("a\tb\nc", false, false) == "a b c");
     CHECK(cleaned("a\tb\nc", true, false) == "a\tb c");
     CHECK(cleaned("a\tb\nc", false, true) == "a b\nc");
-    CHECK(cleaned("a\xC2\x85" "b", true, true) == "a  b");
-    CHECK(cleaned("a\xC2\x9F" "b", true, true) == "a  b");
-    CHECK(cleaned("a\xC2\xA0" "b", true, true) == "a\xC2\xA0" "b");
+    CHECK(cleaned("a\xC2\x85"
+                  "b",
+                  true, true) == "a  b");
+    CHECK(cleaned("a\xC2\x9F"
+                  "b",
+                  true, true) == "a  b");
+    CHECK(cleaned("a\xC2\xA0"
+                  "b",
+                  true, true) == "a\xC2\xA0"
+                                 "b");
     CHECK(cleaned("caf\xC3\xA9 \xE2\x82\xAC", true, true) == "caf\xC3\xA9 \xE2\x82\xAC");
     // The cleaned text is what ValidDisplayString takes, and the same length.
     std::vector<char> field(16, 0);
@@ -2007,7 +2151,9 @@ TEST_CASE("wire.clean: a name with a control character is cleaned, not refused",
     item.menu = 2;
     item.kind = MenuKindItem;
     item.flags = MenuEnabled;
-    CopyString(item.text, MenuTextLength, "Recent\x01 \tfile\t\xC2\x85" "name\n\tx");
+    CopyString(item.text, MenuTextLength,
+               "Recent\x01 \tfile\t\xC2\x85"
+               "name\n\tx");
     CHECK_FALSE(ValidMenuItem(item));
     CleanMenuItem(&item);
     CHECK(std::string(item.text) == "Recent  \tfile   name  x");
@@ -2027,7 +2173,9 @@ TEST_CASE("wire.clean: a name with a control character is cleaned, not refused",
     CHECK(ValidMenuItem(header));
 
     Notify notify = {};
-    CopyString(notify.text, NoticeTextLength, "Saved \x01report\tdone\nIn \x7F" "full\xC2\x9B.");
+    CopyString(notify.text, NoticeTextLength,
+               "Saved \x01report\tdone\nIn \x7F"
+               "full\xC2\x9B.");
     CHECK_FALSE(ValidNotify(notify));
     CleanNotify(&notify);
     CHECK(std::string(notify.text) == "Saved  report done\nIn  full  .");
@@ -2038,9 +2186,10 @@ TEST_CASE("wire.clean: a name with a control character is cleaned, not refused",
     std::mt19937 random(14);
     for (int round = 0; round < 50000; ++round)
     {
-        static const char* const Pieces[] = {"a", "\t", "\n", "\x01", "\x1B", "\x7F", "\xC2\x80",
-                                             "\xC2\x9F", "\xC2\xA0", "\xC3\xA9", "\xE2\x82\xAC",
-                                             "\xF0\x9F\x98\x80", " "};
+        static const char* const Pieces[] = {
+            "a",        "\t",       "\n",       "\x01",     "\x1B",         "\x7F",
+            "\xC2\x80", "\xC2\x9F", "\xC2\xA0", "\xC3\xA9", "\xE2\x82\xAC", "\xF0\x9F\x98\x80",
+            " "};
         std::string text = "x";
         const size_t count = random() % 40;
         for (size_t index = 0; index < count; ++index)
@@ -2091,10 +2240,10 @@ TEST_CASE("wire.tables: every value of the design's tables is what it says", "[w
     CHECK(ModAlt == 4);
     CHECK(ShortcutInDialog == 1);
     // 1.5: actions, state flags and hints.
-    const uint32_t actions[] = {ActionActivate,     ActionMinimize,     ActionRestore,
-                                ActionClose,        ActionSnap,         ActionMoveToWorkspace,
-                                ActionSetWorkspace, ActionSetWorkspaceCount, ActionShowDesktop,
-                                ActionSwitcher,     ActionOverview,     ActionWindowMenu};
+    const uint32_t actions[] = {
+        ActionActivate,    ActionMinimize,        ActionRestore,      ActionClose,
+        ActionSnap,        ActionMoveToWorkspace, ActionSetWorkspace, ActionSetWorkspaceCount,
+        ActionShowDesktop, ActionSwitcher,        ActionOverview,     ActionWindowMenu};
     for (uint32_t index = 0; index < 12; ++index)
     {
         CHECK(actions[index] == index + 1);
@@ -2178,7 +2327,7 @@ TEST_CASE("wire.clean: what is cleaned is valid, for any bytes at all", "[wire]"
         // No "x" in front: all control, leading tabs and newlines, empty, bad UTF-8, no zero.
         std::string out(size, 0);
         static const uint8_t Pieces[] = {0x00, 0x01, '\t', '\n', 0x1B, 0x7F, 0x80, 0xC0, 0xC2,
-                                         0xE2, 0xED, 0xF0, 0xFF, ' ', 'a', 0xA0, 0x85, 0x9F};
+                                         0xE2, 0xED, 0xF0, 0xFF, ' ',  'a',  0xA0, 0x85, 0x9F};
         for (char& byte : out)
         {
             byte = random() % 3 == 0 ? static_cast<char>(random())
@@ -2208,7 +2357,8 @@ TEST_CASE("wire.clean: what is cleaned is valid, for any bytes at all", "[wire]"
         item.menu = random() % 3;
         item.kind = item.menu == 0 ? MenuKindItem : random() % 3;
         item.flags = random() % 2 != 0 ? MenuEnabled : 0;
-        item.glyph = item.menu == 0 || item.kind == MenuKindSeparator ? 0 : random() % (GlyphCount + 1);
+        item.glyph =
+            item.menu == 0 || item.kind == MenuKindSeparator ? 0 : random() % (GlyphCount + 1);
         const std::string text = bytes(random() % (MenuTextLength + 8));
         std::memcpy(item.text, text.data(), std::min<size_t>(text.size(), MenuTextLength));
         CleanMenuItem(&item);
@@ -2257,7 +2407,12 @@ TEST_CASE("wire.clean: the cases that would not be valid", "[wire]")
     CHECK(std::string(item_of(1, MenuKindSeparator, "junk", 4).text).empty());
     CHECK(ValidMenuItem(item_of(1, MenuKindSeparator, "junk", 4)));
     // Bad UTF-8 becomes a question mark, a missing zero is made.
-    CHECK(std::string(item_of(1, MenuKindItem, "a\xFF" "b\xC0\x80" "c", 6).text) == "a?b??c");
+    CHECK(std::string(item_of(1, MenuKindItem,
+                              "a\xFF"
+                              "b\xC0\x80"
+                              "c",
+                              6)
+                          .text) == "a?b??c");
     const std::string full(MenuTextLength, 'z');
     const MenuItem cut = item_of(1, MenuKindItem, full.data(), full.size());
     CHECK(std::string(cut.text) == std::string(MenuTextLength - 1, 'z'));
@@ -2343,7 +2498,8 @@ TEST_CASE("wire.access: highlight, event, action, announce and the empty reply",
     CHECK(ValidAccessHighlight(highlight));
     highlight = {1, 10, 20, 30, 40};
     CHECK(ValidAccessHighlight(highlight));
-    for (const auto change : std::vector<void (*)(AccessHighlight&)>{
+    for (const auto change :
+         std::vector<void (*)(AccessHighlight&)>{
              [](AccessHighlight& h) { h.width = -1; },
              [](AccessHighlight& h) { h.height = -1; },
              [](AccessHighlight& h) { h.width = 0; },
@@ -2407,7 +2563,9 @@ TEST_CASE("wire.access: highlight, event, action, announce and the empty reply",
     CopyString(string.text, AccessTextLength, "a\x1F");
     CHECK_FALSE(ValidAccessString(string));
     // Text may hold the bidi characters of a document: the reader draws it through Foreign.
-    CopyString(string.text, AccessTextLength, "a\xE2\x80\xAE" "b");
+    CopyString(string.text, AccessTextLength,
+               "a\xE2\x80\xAE"
+               "b");
     CHECK(ValidAccessString(string));
 
     AccessRange range = {};
@@ -2523,7 +2681,7 @@ TEST_CASE("wire.capture: Capture and Captured", "[wire]")
     capture = screen;
     capture.flags = CaptureNoShadow;
     CHECK_FALSE(ValidCapture(capture));
-    for (int32_t Capture::*field : {&Capture::x, &Capture::y, &Capture::width, &Capture::height})
+    for (int32_t Capture::* field : {&Capture::x, &Capture::y, &Capture::width, &Capture::height})
     {
         capture = screen;
         capture.*field = 1;

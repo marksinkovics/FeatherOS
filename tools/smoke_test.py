@@ -49,6 +49,12 @@ def main():
         "--cpu", help="QEMU CPU model; 'max' also requires its CPU protections"
     )
     parser.add_argument(
+        "--keymap",
+        choices=("us", "gb", "hu"),
+        default="gb",
+        help="The layout --expect-keymap types with (the kernel's keymap=)",
+    )
+    parser.add_argument(
         "--expect-apic",
         choices=tuple(APIC_MESSAGES),
         help="The kernel was given apic=x2apic: expect its log line for the "

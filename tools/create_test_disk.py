@@ -440,11 +440,13 @@ def session_test_files(compositor_arguments, part):
     """The /etc files of the session test (M43 B7): tty1's desktop with logs
     and one window that shows its first key or press, and sessiontest."""
     extra = ""
-    if part == "session":
+    if part in ("session", "idle"):
         extra = (
             f'--shell "/system/deskshell --dock '
-            f'--apps {SESSION_APPS_DIRECTORY} --pin keycolor" --start hang '
+            f'--apps {SESSION_APPS_DIRECTORY} --pin keycolor" '
         )
+        if part == "session":
+            extra += "--start hang "
     service = (
         "# build.sh SESSION_TEST: the desktop of session=desktop with logs\n"
         "console /dev/tty1 restart=keep desktop --log "
@@ -461,6 +463,8 @@ def session_test_files(compositor_arguments, part):
         files[f"{SESSION_APPS_DIRECTORY[1:]}/hang.app"] = (
             SESSION_HANG_APP.encode()
         )
+    if part == "idle":
+        files[f"{ACCOUNT_HOME}/.config/desktop.conf"] = b"lock.idle=1\n"
     return files
 
 
@@ -755,10 +759,10 @@ def main():
     )
     parser.add_argument(
         "--session-part",
-        choices=("lock", "session"),
+        choices=("lock", "session", "idle"),
         default="lock",
         help="lock: the account has a password; session: it has none and "
-        "the desktop shell runs",
+        "the desktop shell runs; idle: as session, with lock.idle=1",
     )
     parser.add_argument(
         "--apps-picture",
@@ -806,7 +810,7 @@ def main():
         accounts = None
         if args.second_root:
             accounts = disk_accounts.etc_files_with_second_root()
-        if args.session_test and args.session_part == "session":
+        if args.session_test and args.session_part in ("session", "idle"):
             accounts = disk_accounts.etc_files_without_password()
         make_root_volume(
             volume, root_sectors, args.file, args.programs, extra, accounts

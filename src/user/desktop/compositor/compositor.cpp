@@ -8,6 +8,7 @@
 #include "user/desktop/compositor/round.h"
 #include "user/desktop/compositor/scene_file.h"
 #include "user/desktop/compositor/seat.h"
+#include "user/keymap/keymap.h"
 #include "user/desktop/compositor/server.h"
 #include "user/desktop/compositor/shell_link.h"
 #include "user/desktop/compositor/stage.h"
@@ -102,6 +103,7 @@ constexpr char Help[] =
     "in\n"
     "a row whose painting and present took 20 ms or more end every running transition, which\n"
     "--stats counts.\n"
+    "--keymap us|gb|hu is the layout clients type with until the shell sets one (default us).\n"
     "--scale draws the desktop (title bars, menus, shadows, the pointer) at 1000 or 2000 "
     "thousandths\n"
     "of its design size; it is fixed for the run, and buffers and the protocol stay in screen\n"
@@ -218,6 +220,7 @@ struct Options
     bool stats = false;
     bool reduce_motion = false;
     int32_t scale = 1000;
+    uint8_t keymap = 0;
     bool boot_veil = false;
     int32_t hold_veil = FeatherOS::Desktop::Veil::NoHold;
     int64_t hold_animations = 0;
@@ -391,6 +394,15 @@ bool ParseOptions(int argc, char** argv, Options* options)
                 return false;
             }
             options->workspaces = static_cast<uint32_t>(parsed);
+            ++i;
+        }
+        else if (strcmp(key, "--keymap") == 0)
+        {
+            if (i + 1 >= argc ||
+                !FeatherOS::Keymap::FindLayout(argv[i + 1], strlen(argv[i + 1]), &options->keymap))
+            {
+                return false;
+            }
             ++i;
         }
         else if (strcmp(key, "--theme") == 0)
@@ -913,10 +925,12 @@ bool Compositor::Start()
     m_desk.SetClock(&UiMilliseconds);
     m_desk.SetOutput(m_output.Width(), m_output.Height());
     m_server.SetOutput(m_output.Width(), m_output.Height());
-    m_server.SetTheme(static_cast<uint32_t>(m_options.theme),
-                      static_cast<uint32_t>(FeatherOS::UI::AccentId::Default),
-                      m_options.reduce_motion ? FeatherOS::Desktop::Wire::ThemeFlagReduceMotion
-                                              : 0);
+    m_server.SetTheme(
+        static_cast<uint32_t>(m_options.theme),
+        static_cast<uint32_t>(FeatherOS::UI::AccentId::Default),
+        (m_options.reduce_motion ? FeatherOS::Desktop::Wire::ThemeFlagReduceMotion : 0) |
+            (static_cast<uint32_t>(m_options.keymap)
+             << FeatherOS::Desktop::Wire::ThemeFlagLayoutShift));
     return true;
 }
 

@@ -41,6 +41,7 @@ _usage() {
     printf 'KERNEL_USBHID=report puts usbhid=report on it (boot keyboards and mice through their report descriptors);\n'
     printf 'KERNEL_PS2=off puts ps2=off on it (no PS/2 or virtio keyboard); KERNEL_PS2=relative keeps a PS/2 touchpad a relative mouse.\n'
     printf 'KERNEL_APIC=x2apic puts apic=x2apic on it (x86-64: the local APIC in x2APIC mode; QEMU needs QEMU_CPU=qemu64,+x2apic or max).\n'
+    printf 'KERNEL_KEYMAP=us|gb|hu puts keymap= on it (the consoles'"'"' layout); KEYMAP_TEST=ON types keys on QEMU'"'"'s keyboard at the shell and checks the text of KERNEL_KEYMAP (default gb).\n'
     printf 'EXPECT_APIC=x2apic|ignored (tests only) is the log line a run with KERNEL_APIC=x2apic must show: the mode entered, or the request ignored on a CPU without x2APIC.\n'
     printf 'KERNEL_CALIBRATE=cpuid|hpet|pmtimer|pit puts calibrate= on it (x86-64: the one source that calibrates the timers; an absent source falls back to the usual order with a log line).\n'
     printf 'EXPECT_CALIBRATE=hpet|pmtimer|pit|unavailable|agree|noarat (tests only) are the log lines a run must show before a TIMER run ends: the source that served the LAPIC timer (the LAPIC tick needs ARAT; QEMU_CPU=qemu64,+arat), that the one asked for was absent, or that without ARAT the PIT ticks.\n'
@@ -70,10 +71,11 @@ _usage() {
     printf 'ACCESS_TEST=ON runs uitest with the Tester role against elements under the compositor and advances compositor time.\n'
     printf 'ELEMENTS_TEST=ON runs elements under the compositor and compares its window with guirender elements (needs ./build.sh unit-test first).\n'
     printf 'SCREENSHOT_TEST=ON presses the screenshot keys under desktop and reads the saved pictures from the disk.\n'
-    printf 'APPS_TEST=ON runs the apps of M44 under desktop; APPS_PART=terminal (default), files, settings, notes, viewer (a picture opened from Files), games (featherfall and wickdeep in a window) or together (Terminal, Files and Settings at once).\nGAMES_DESKTOP=ON with GRAPHICS_TEST=ON or DUNGEON_TEST=ON plays that game in a window under desktop instead of on the console.\n'
-    printf 'SHELL_UI_TEST=ON runs desktop with the shell process (deskshell) and checks its bar, its log lines and a restart; SHELL_UI_PART=bar (default) or dock adds the dock stand-in.\n'
+    printf 'APPS_TEST=ON runs the apps of M44 under desktop; APPS_PART=terminal (default), files, settings, notes, viewer (a picture opened from Files), files-usb (a stick ejected from Files), games (featherfall and wickdeep in a window) or together (Terminal, Files and Settings at once).\nGAMES_DESKTOP=ON with GRAPHICS_TEST=ON or DUNGEON_TEST=ON plays that game in a window under desktop instead of on the console.\n'
+    printf 'SHELL_UI_TEST=ON runs desktop with the shell process (deskshell) and checks its bar, its log lines and a restart; SHELL_UI_PART=bar (default) or dock adds the dock stand-in, feather the Feather popover.\n'
+    printf 'TIMEZONE_TEST=ON sets time zones with the timezone program in the shell and checks date and ls -l against the host.\n'
     printf 'POLISH_TEST=ON runs desktop with the shell and checks its notices; POLISH_PART=states (default): the almost-full disk and an app that quit; scale (with SCALE=200 SCREEN=1920x1080): the desktop, the gallery, a Terminal and the login screen against guirender.\n'
-    printf 'SESSION_TEST=ON boots the session=desktop image headless with a password on the account (the disk'"'"'s feather) and checks the login and lock screens against guirender session (build it with ./build.sh unit-test first); SESSION_PART=lock (a wrong and a right password, Super+L, keys and a click that must not reach the window under the lock, the greeter, the compositor and desktop killed while locked; the default) or session (no password and the desktop shell: log out, a hung window, log in again, restart, shut down).\n'
+    printf 'SESSION_TEST=ON boots the session=desktop image headless with a password on the account (the disk'"'"'s feather) and checks the login and lock screens against guirender session (build it with ./build.sh unit-test first); SESSION_PART=lock (a wrong and a right password, Super+L, keys and a click that must not reach the window under the lock, the greeter, the compositor and desktop killed while locked; the default) session (no password and the desktop shell: log out, a hung window, log in again, restart, shut down) or idle (the same disk with lock.idle=1: a key postpones the lock, then it locks and Enter opens).\n'
     printf 'LIMINE_TIMEOUT=N makes the ISO'"'"'s Limine wait N seconds at its menu (default 0, which hides it).\n'
     printf 'Actions: build, iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
     printf '         benchmark, debug, desktop, all, clean, fullclean, command-line (prints what iso, or with\n'
@@ -352,6 +354,11 @@ _kernel_command_line() {
     if [ -n "${KERNEL_CALIBRATE:-}" ]; then
         words+=("calibrate=$KERNEL_CALIBRATE")
     fi
+    if [ -n "${KERNEL_KEYMAP:-}" ]; then
+        words+=("keymap=$KERNEL_KEYMAP")
+    elif _is_on "${KEYMAP_TEST:-OFF}"; then
+        words+=("keymap=gb")
+    fi
     if [ -n "$test_mode" ]; then
         words+=("test=$test_mode")
     fi
@@ -565,7 +572,7 @@ _image_inputs() {
     fi
     cp -R "$SCRIPT_DIR/initramfs/etc" "$root_dir/"
     cp -R "$SCRIPT_DIR/initramfs/fonts" "$SCRIPT_DIR/initramfs/gui" "$SCRIPT_DIR/initramfs/apps" \
-        "$system_dir/"
+        "$SCRIPT_DIR/initramfs/zoneinfo" "$system_dir/"
     # Debug builds keep their debug information and symbols in build/<arch>/programs for gdb; the
     # copies the system runs leave both out, so they stay small (Embedded Swift's mangled names
     # alone take a quarter of a Swift program, and debug information three quarters of a
@@ -891,8 +898,14 @@ smoke_test() {
     if [[ "${SHELL_TEST:-OFF}" == ON || "${SHELL_TEST:-OFF}" == 1 ]]; then
         smoke_args+=(--expect-shell)
     fi
+    if _is_on "${TIMEZONE_TEST:-OFF}"; then
+        smoke_args+=(--expect-timezone)
+    fi
     if [[ "${INPUT_TEST:-OFF}" == ON || "${INPUT_TEST:-OFF}" == 1 ]]; then
         smoke_args+=(--expect-input)
+    fi
+    if _is_on "${KEYMAP_TEST:-OFF}"; then
+        smoke_args+=(--expect-keymap --keymap "${KERNEL_KEYMAP:-gb}")
     fi
     # GAMES_DESKTOP=ON plays the same games in a window under desktop: the apps case, part games.
     if _is_on "${GAMES_DESKTOP:-OFF}" && { _is_on "${GRAPHICS_TEST:-OFF}" || _is_on "${DUNGEON_TEST:-OFF}"; }; then

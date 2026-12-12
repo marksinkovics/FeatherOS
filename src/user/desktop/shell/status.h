@@ -9,7 +9,12 @@
 namespace FeatherOS::Desktop::Shell
 {
 
-// The bar's clock (M42 1.7), in UTC: the prototype's en-GB `Mon 30 Nov  09:41`.
+// The wall time of the system's zone, as seconds read as if UTC; what the clock, the lock screen
+// and the calendar's today take. The host tests keep UTC. Calls tzset at most once a minute, so
+// a changed /etc/timezone shows within the minute.
+int64_t ZoneSeconds(int64_t epoch_seconds);
+
+// The bar's clock (M42 1.7), in the system's zone: the prototype's en-GB `Mon 30 Nov  09:41`.
 std::string ClockText(int64_t epoch_seconds);
 // The lock screen's two lines (M43 1.6): `09:41` and `Monday 30 November`.
 std::string ClockTime(int64_t epoch_seconds);

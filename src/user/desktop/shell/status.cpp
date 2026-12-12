@@ -1,11 +1,33 @@
 #include "user/desktop/shell/status.h"
 
 #include <stdio.h>
+#include <time.h>
 
 #include <algorithm>
 
 namespace FeatherOS::Desktop::Shell
 {
+
+int64_t ZoneSeconds(int64_t epoch_seconds)
+{
+#ifdef FEATHEROS_HOST_TEST
+    return epoch_seconds;
+#else
+    static int64_t checked = -1;
+    if (checked < 0 || epoch_seconds < checked || epoch_seconds - checked >= 60)
+    {
+        tzset();
+        checked = epoch_seconds;
+    }
+    const auto now = static_cast<time_t>(epoch_seconds);
+    struct tm local;
+    if (epoch_seconds < 0 || localtime_r(&now, &local) == nullptr)
+    {
+        return epoch_seconds;
+    }
+    return static_cast<int64_t>(timegm(&local));
+#endif
+}
 
 namespace
 {
@@ -88,6 +110,7 @@ struct Parts
 
 Parts PartsOf(int64_t epoch_seconds)
 {
+    epoch_seconds = ZoneSeconds(epoch_seconds);
     const int64_t days = FloorDivide(epoch_seconds, SecondsPerDay);
     const int64_t second_of_day = epoch_seconds - days * SecondsPerDay;
     // 1970-01-01 was a Thursday, index 3 from Monday.

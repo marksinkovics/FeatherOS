@@ -10,6 +10,7 @@
 #include "user/desktop/session/gate.h"
 #include "user/desktop/session/launch_plan.h"
 #include "user/desktop/session/session_config.h"
+#include "user/keymap/keymap.h"
 #include "user/desktop/session/registry.h"
 #include "user/desktop/session/roles.h"
 #include "user/desktop/session/session_server.h"
@@ -1089,6 +1090,11 @@ bool BuildConfig(const Options& options, const Registry& registry, Config* confi
     if (ReadSessionScale(SessionConfigPath) == 2000)
     {
         config->compositor.insert(config->compositor.end(), {"--scale", "2000"});
+    }
+    if (const uint8_t layout = ReadSessionKeymap(SessionConfigPath); layout != 0)
+    {
+        config->compositor.insert(config->compositor.end(),
+                                  {"--keymap", FeatherOS::Keymap::LayoutName(layout)});
     }
     if (!Split(options.compositor, &config->compositor) || !Split(options.shell, &config->shell) ||
         !Split(options.reader, &config->reader) || !Split(options.greeter, &config->greeter))

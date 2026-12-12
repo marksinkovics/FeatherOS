@@ -199,6 +199,7 @@ add_executable(featheros_unit_tests
     user/apps/files_operations_tests.cpp
     user/apps/files_open_tests.cpp
     user/apps/files_real_tests.cpp
+    user/apps/files_transfer_ui_tests.cpp
     user/apps/files_view_tests.cpp
     user/apps/calc_view_tests.cpp
     user/apps/keypad_tests.cpp
@@ -206,9 +207,11 @@ add_executable(featheros_unit_tests
     user/apps/viewer_load_tests.cpp
     user/apps/viewer_model_tests.cpp
     user/apps/notes_view_tests.cpp
+    user/apps/settings_admin_tests.cpp
     user/apps/settings_facts_tests.cpp
     user/apps/settings_model_tests.cpp
     user/apps/settings_view_tests.cpp
+    user/apps/sysconf_files_tests.cpp
     user/apps/tasks_end_tests.cpp
     user/apps/tasks_model_tests.cpp
     user/apps/tasks_sampler_tests.cpp
@@ -258,6 +261,7 @@ add_executable(featheros_unit_tests
     user/desktop/dock_view_tests.cpp
     user/desktop/pacer_tests.cpp
     user/desktop/effects_tests.cpp
+    user/desktop/feather_lists_tests.cpp
     user/desktop/feather_tests.cpp
     user/desktop/icons_tests.cpp
     user/desktop/frame_menu_tests.cpp
@@ -274,6 +278,7 @@ add_executable(featheros_unit_tests
     user/desktop/veil_tests.cpp
     user/desktop/removable_tests.cpp
     user/desktop/round_time_tests.cpp
+    user/desktop/idle_lock_tests.cpp
     user/desktop/injector_tests.cpp
     user/desktop/start_role_tests.cpp
     user/desktop/seat_tests.cpp
@@ -318,6 +323,7 @@ add_executable(featheros_unit_tests
     user/ui/fonts_tests.cpp
     user/ui/gallery_tests.cpp
     user/ui/hub_tests.cpp
+    user/keymap/keymap_tests.cpp
     user/ui/keymap_tests.cpp
     user/ui/layout_tests.cpp
     user/ui/list_tests.cpp
@@ -346,6 +352,7 @@ add_executable(featheros_unit_tests
     scene/golden_tests.cpp
     scene/clock_popover_tests.cpp
     scene/desk_icons_tests.cpp
+    scene/feather_popover_tests.cpp
     scene/dock_position_tests.cpp
     scene/guest_tests.cpp
     scene/picture.cpp
@@ -406,6 +413,7 @@ add_executable(featheros_unit_tests
     libc/scanf_tests.cpp
     libc/spawn_request_tests.cpp
     libc/time_format_tests.cpp
+    libc/tz_tests.cpp
     libc/unicode_conversion_tests.cpp
     libc/wide_division_tests.cpp
     libcxx/algorithm_tests.cpp
@@ -517,6 +525,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/libc/scan.cpp"
     "${FEATHEROS_ROOT}/src/libc/spawn_request.cpp"
     "${FEATHEROS_ROOT}/src/libc/time_format.cpp"
+    "${FEATHEROS_ROOT}/src/libc/tz.cpp"
     "${FEATHEROS_ROOT}/src/libc/unicode_conversion.cpp"
     "${FEATHEROS_ROOT}/src/libc/wide_division.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/atomic_wait.cpp"
@@ -539,6 +548,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/apps/files/open_with.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/operations.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/places.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/files/transfer_ui.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/calc/app.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/calc/keypad.cpp"
@@ -550,6 +560,9 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/apps/viewer/load.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/viewer/model.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/viewer/view.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/settings/admin.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/settings/admin_dialog.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/settings/admin_host.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/facts.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/model.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/view.cpp"
@@ -603,6 +616,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/capture_policy.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/start_role.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/round.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/idle_lock.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/seat.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_access.cpp"
@@ -653,11 +667,14 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/shell/disk_watch.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/dock_model.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/dock_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/feather_lists.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/feather_model.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/icons_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/feather_popover.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/settings/panes.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/notices.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/calendar.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/customize.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/popover.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/quill_state.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/quill_view.cpp"
@@ -739,6 +756,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/image/reader.cpp"
     "${FEATHEROS_ROOT}/src/user/init_config.cpp"
     "${FEATHEROS_ROOT}/src/user/init_control.cpp"
+    "${FEATHEROS_ROOT}/src/user/sysconf_files.cpp"
     "${FEATHEROS_ROOT}/src/user/security_names.cpp"
     "${FEATHEROS_ROOT}/src/user/key_decoder.cpp"
     "${FEATHEROS_ROOT}/src/user/line_editor.cpp"
@@ -791,6 +809,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/ui/fonts.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/gallery.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/host.cpp"
+    "${FEATHEROS_ROOT}/src/user/keymap/keymap.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/keymap.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/layer_host.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/layout.cpp"
@@ -896,6 +915,7 @@ target_compile_definitions(featheros_unit_tests PRIVATE FEATHEROS_HOST_TEST FEAT
     FEATHEROS_STD_NAMESPACE=featheros_std
     FEATHEROS_FONT_DIRECTORY="${FEATHEROS_ROOT}/initramfs/fonts"
     FEATHEROS_APPS_DIRECTORY="${FEATHEROS_ROOT}/initramfs/apps"
+    FEATHEROS_ZONEINFO_DIRECTORY="${FEATHEROS_ROOT}/initramfs/zoneinfo"
     FEATHEROS_SYSCALL_ABI_HEADER="${FEATHEROS_ROOT}/src/user/syscall_abi.h"
     FEATHEROS_FILES_SOURCE="${FEATHEROS_ROOT}/src/kernel/files.cpp"
     FEATHEROS_PROCESS_SOURCE="${FEATHEROS_ROOT}/src/kernel/process.cpp"
@@ -1055,6 +1075,7 @@ add_executable(guirender
     "${FEATHEROS_ROOT}/src/user/desktop/shell/capture_overlay.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/notices.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/calendar.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/customize.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/popover.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/status.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/toast_layer.cpp"
@@ -1104,6 +1125,7 @@ add_executable(guirender
     "${FEATHEROS_ROOT}/src/user/ui/art.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/card.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/clipboard.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/file_list.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/button.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/icon_grid.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/label.cpp"
@@ -1129,6 +1151,7 @@ add_executable(guirender
     "${FEATHEROS_ROOT}/src/user/ui/fonts.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/gallery.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/host.cpp"
+    "${FEATHEROS_ROOT}/src/user/keymap/keymap.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/keymap.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/layout.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/menu.cpp"

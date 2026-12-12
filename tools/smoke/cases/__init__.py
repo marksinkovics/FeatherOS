@@ -13,6 +13,7 @@ from smoke.cases.graphics import Graphics
 from smoke.cases.interrupt import Interrupt
 from smoke.cases.ipc import Ipc
 from smoke.cases.keyboard import Keyboard
+from smoke.cases.keymap import Keymap
 from smoke.cases.login import Login, LoginFallback
 from smoke.cases.memory import Memory
 from smoke.cases.migration import Migration
@@ -43,6 +44,7 @@ from smoke.cases.splash import CaseFor as SplashCase
 from smoke.cases.storage import Storage
 from smoke.cases.storage_policy import StoragePolicy
 from smoke.cases.timer import Timer
+from smoke.cases.timezone import Timezone
 from smoke.cases.usb import Usb
 from smoke.cases.usb_hub import UsbHub
 from smoke.cases.usb_keys import UsbFallback, UsbKeys
@@ -94,6 +96,11 @@ SWITCHES = {
     "input": (
         Keyboard,
         "Send serial input and expect the kernel to accept a line",
+    ),
+    "keymap": (
+        Keymap,
+        "Type on QEMU's keyboard with the kernel's keymap= and expect the "
+        "layout's characters, dead keys and third level at the shell",
     ),
     "graphics": (
         Graphics,
@@ -275,6 +282,11 @@ SWITCHES = {
     ),
     "calc": (Calc, "Send a calculator command and expect its result"),
     "shell": (Shell, "Run shell commands and expect their output"),
+    "timezone": (
+        Timezone,
+        "Set time zones with the timezone program and expect date and ls -l "
+        "to show local time",
+    ),
 }
 
 

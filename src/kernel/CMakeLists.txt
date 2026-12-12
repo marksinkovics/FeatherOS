@@ -148,6 +148,7 @@ set(SRC
     ${SRCROOT}/../user/calendar.cpp
     ${SRCROOT}/../user/text/font_data.cpp
     ${SRCROOT}/../user/text/utf8.cpp
+    ${SRCROOT}/../user/keymap/keymap.cpp
     ${SRCROOT}/../user/vt/screen.cpp
     ${SRCROOT}/time/monotonic.cpp
     ${SRCROOT}/time/timer.cpp

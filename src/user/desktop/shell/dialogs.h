@@ -59,6 +59,7 @@ public:
 
     // False while another dialog is open or no window could be opened.
     bool About();
+    bool Shortcuts();
     bool Confirm(uint32_t kind);
     bool ConfirmEmptyTrash();
     bool ForceQuitList();

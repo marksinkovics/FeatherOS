@@ -1882,6 +1882,66 @@ void CheckFineClock()
           "CLOCK_MONOTONIC agrees with the uptime");
 }
 
+void CheckZones()
+{
+    // 2026-03-29 01:00:00 UTC is when Berlin moves to summer time.
+    constexpr time_t Spring = 1774746000;
+    char text[32];
+    struct tm calendar;
+    setenv("TZ", "Europe/Berlin", 1);
+    tzset();
+    const time_t before = Spring - 1;
+    Check(localtime_r(&before, &calendar) != nullptr && calendar.tm_hour == 1 &&
+              calendar.tm_min == 59 && calendar.tm_isdst == 0 && strcmp(tzname[0], "CET") == 0 &&
+              strcmp(tzname[1], "CEST") == 0 && timezone == -3600 && daylight == 1,
+          "localtime and tzname in Europe/Berlin");
+    Check(localtime_r(&Spring, &calendar) != nullptr && calendar.tm_hour == 3 &&
+              calendar.tm_isdst == 1 &&
+              strftime(text, sizeof(text), "%H:%M %Z %z", &calendar) == 16 &&
+              strcmp(text, "03:00 CEST +0200") == 0,
+          "summer time and strftime %Z %z");
+    struct tm gap = {};
+    gap.tm_year = 126;
+    gap.tm_mon = 2;
+    gap.tm_mday = 29;
+    gap.tm_hour = 2;
+    gap.tm_min = 30;
+    gap.tm_isdst = -1;
+    Check(mktime(&gap) == Spring + 1800 && gap.tm_hour == 3 && gap.tm_isdst == 1,
+          "mktime in the skipped hour");
+    struct tm repeated = {};
+    repeated.tm_year = 126;
+    repeated.tm_mon = 9;
+    repeated.tm_mday = 25;
+    repeated.tm_hour = 2;
+    repeated.tm_min = 30;
+    repeated.tm_isdst = 0;
+    const time_t later = mktime(&repeated);
+    repeated.tm_hour = 2;
+    repeated.tm_min = 30;
+    repeated.tm_isdst = 1;
+    Check(later - mktime(&repeated) == 3600, "mktime in the repeated hour follows tm_isdst");
+    setenv("TZ", "<+0545>-5:45", 1);
+    Check(localtime_r(&Spring, &calendar) != nullptr && calendar.tm_hour == 6 &&
+              calendar.tm_min == 45 && strftime(text, sizeof(text), "%Z %z", &calendar) == 11 &&
+              strcmp(text, "+0545 +0545") == 0,
+          "a POSIX TZ string");
+    setenv("TZ", "EST5EDT,M3.2.0,M11.1.0", 1);
+    Check(localtime_r(&Spring, &calendar) != nullptr && calendar.tm_hour == 21 &&
+              calendar.tm_mday == 28 && calendar.tm_isdst == 1,
+          "a POSIX TZ string with rules");
+    setenv("TZ", "../../etc/passwd", 1);
+    Check(localtime_r(&Spring, &calendar) != nullptr && calendar.tm_hour == 1 &&
+              strcmp(tzname[0], "UTC") == 0,
+          "a TZ naming a path falls back to UTC");
+    setenv("TZ", "Asia/Kolkata", 1);
+    Check(localtime_r(&Spring, &calendar) != nullptr && calendar.tm_hour == 6 &&
+              calendar.tm_min == 30,
+          "a zone file of the system");
+    unsetenv("TZ");
+    tzset();
+}
+
 void CheckTime()
 {
     const time_t now = time(nullptr);
@@ -1904,6 +1964,7 @@ void CheckTime()
     Check(strftime(text, sizeof(text), "%Y-%m-%d %H:%M", &normalized) == 16 &&
               strcmp(text, "2026-02-02 01:00") == 0,
           "strftime");
+    CheckZones();
     struct timespec before;
     struct timespec after;
     const struct timespec pause = {0, 30000000};

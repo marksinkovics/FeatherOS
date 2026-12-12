@@ -162,6 +162,10 @@ enum class SessionMode : uint8_t
     Desktop,
 };
 
+// keymap=us|gb|hu is the layout of the consoles (Keymap::Layout*). The last keymap= wins and any
+// other value is US.
+uint8_t ParseKeymap(const char* command_line);
+
 // session=desktop makes the kernel start `init desktop`, which runs the desktop on tty1 and
 // login on the other consoles; session=text and the word's absence start plain init. The last
 // session= wins and a value that is neither counts as absent (D15 of docs/design/M43.md).

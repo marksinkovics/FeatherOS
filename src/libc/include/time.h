@@ -7,7 +7,9 @@
 
 // The wall clock advances by timer ticks, 10 ms each; CLOCK_MONOTONIC counts nanoseconds since the
 // kernel's timer started, read from a fine counter between ticks (10 ms steps on an x86-64 CPU
-// whose TSC is not trusted). Every time is UTC: there are no time zones.
+// whose TSC is not trusted). localtime, mktime and strftime's %Z and %z follow the process's zone:
+// TZ (a file name under /system/zoneinfo/ or a POSIX string), else the name in /etc/timezone, else
+// UTC.
 #define CLOCK_REALTIME 0
 #define CLOCK_MONOTONIC 1
 
@@ -38,6 +40,11 @@ time_t time(time_t* result);
 // Dates before 1970 are not supported and fail with EOVERFLOW.
 struct tm* gmtime(const time_t* seconds);
 struct tm* gmtime_r(const time_t* seconds, struct tm* result);
+extern char* tzname[2];
+extern long timezone;
+extern int daylight;
+void tzset(void);
+
 struct tm* localtime(const time_t* seconds);
 struct tm* localtime_r(const time_t* seconds, struct tm* result);
 // Normalizes out-of-range fields, such as day 32, and fills in tm_wday and tm_yday.

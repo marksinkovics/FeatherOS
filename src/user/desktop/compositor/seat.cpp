@@ -2,6 +2,8 @@
 
 #include "libc/include/featheros/input.h"
 
+#include <algorithm>
+
 namespace FeatherOS::Desktop
 {
 
@@ -11,6 +13,28 @@ namespace
 constexpr int32_t MaxSide = 16384;
 constexpr int64_t AbsoluteRange = 32767;
 constexpr uint32_t FirstButton = BTN_LEFT;
+
+// The modifiers and the lock keys do not repeat.
+bool Repeats(uint16_t code)
+{
+    switch (code)
+    {
+    case 29:
+    case 42:
+    case 54:
+    case 56:
+    case 58:
+    case 69:
+    case 70:
+    case 97:
+    case 100:
+    case 125:
+    case 126:
+        return false;
+    default:
+        return true;
+    }
+}
 
 int32_t ClampSide(int32_t side)
 {
@@ -237,6 +261,55 @@ void Seat::SetPointerSpeed(uint32_t percent)
     m_rest_y = 0;
 }
 
+void Seat::SetKeyRepeat(uint32_t delay_ms, uint32_t rate)
+{
+    m_repeat_delay = delay_ms;
+    m_repeat_rate = rate == 0 ? 1 : rate;
+    m_repeat_code = 0;
+    m_repeat_arm = false;
+    m_repeat_next = -1;
+}
+
+int64_t Seat::NextRepeat() const
+{
+    if (m_repeat_code == 0)
+    {
+        return -1;
+    }
+    return m_repeat_arm ? 0 : m_repeat_next;
+}
+
+void Seat::Tick(int64_t now_ms)
+{
+    if (m_repeat_code == 0)
+    {
+        return;
+    }
+    bool held = false;
+    for (uint32_t index = 0; index < m_key_count; ++index)
+    {
+        held = held || (m_keys[index].code == m_repeat_code && !m_keys[index].taken);
+    }
+    if (!held || m_hidden || m_focus == 0)
+    {
+        m_repeat_code = 0;
+        return;
+    }
+    if (m_repeat_arm)
+    {
+        m_repeat_arm = false;
+        m_repeat_next = now_ms + m_repeat_delay;
+        return;
+    }
+    if (now_ms >= m_repeat_next)
+    {
+        m_host->Key(m_focus, m_repeat_code, KeyKind::Repeat, m_modifiers,
+                    static_cast<uint32_t>(now_ms));
+        const int64_t interval = 1000 / m_repeat_rate;
+        m_repeat_next = std::max(m_repeat_next + interval, now_ms + 1);
+    }
+}
+
 void Seat::ClearPending()
 {
     m_rel_x = 0;
@@ -389,6 +462,11 @@ void Seat::KeyEvent(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t ti
         }
     }
     const bool held = slot < m_key_count;
+    const bool own_repeat = m_repeat_delay != 0;
+    if (own_repeat && kind == KeyKind::Repeat)
+    {
+        return;
+    }
     if (held && m_keys[slot].taken)
     {
         m_host->TakeKey(code, kind, modifiers, time_ms);
@@ -403,7 +481,10 @@ void Seat::KeyEvent(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t ti
     case KeyKind::Press:
         if (held)
         {
-            m_host->Key(m_focus, code, KeyKind::Repeat, modifiers, time_ms);
+            if (!own_repeat)
+            {
+                m_host->Key(m_focus, code, KeyKind::Repeat, modifiers, time_ms);
+            }
         }
         else if (m_host->TakeKey(code, kind, modifiers, time_ms))
         {
@@ -416,6 +497,11 @@ void Seat::KeyEvent(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t ti
         {
             m_keys[m_key_count++] = {code, false};
             m_host->Key(m_focus, code, KeyKind::Press, modifiers, time_ms);
+            if (own_repeat && Repeats(code))
+            {
+                m_repeat_code = code;
+                m_repeat_arm = true;
+            }
         }
         break;
     case KeyKind::Repeat:
@@ -428,6 +514,10 @@ void Seat::KeyEvent(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t ti
         if (held)
         {
             m_keys[slot] = m_keys[--m_key_count];
+            if (code == m_repeat_code)
+            {
+                m_repeat_code = 0;
+            }
             m_host->Key(m_focus, code, KeyKind::Release, modifiers, time_ms);
         }
         break;

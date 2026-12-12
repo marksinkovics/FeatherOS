@@ -1,12 +1,17 @@
 #ifndef FEATHEROS_USER_APPS_FILES_VIEW_H
 #define FEATHEROS_USER_APPS_FILES_VIEW_H
 
+#include "user/apps/files/copy.h"
 #include "user/apps/files/model.h"
 #include "user/apps/files/operations.h"
 #include "user/apps/files/places.h"
+#include "user/apps/files/transfer_ui.h"
+#include "user/ui/controls/button.h"
 #include "user/ui/controls/icon_grid.h"
 #include "user/ui/controls/label.h"
 #include "user/ui/controls/list_view.h"
+#include "user/ui/controls/progress.h"
+#include "user/ui/clipboard.h"
 #include "user/ui/controls/text_field.h"
 #include "user/ui/menu_bar_model.h"
 #include "user/ui/window.h"
@@ -14,6 +19,7 @@
 #include <stdint.h>
 
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -25,6 +31,9 @@ constexpr int32_t PlacesWidth = 150;
 constexpr const char* NotesApp = "notes";
 constexpr const char* ViewerApp = "viewer";
 constexpr uint32_t PlacesPollMs = 1000;
+// One timer tick runs copy steps for this long, then returns to the event loop.
+constexpr uint64_t SliceMs = 8;
+constexpr int MaxStepsPerTick = 256;
 
 enum class EmptyState : uint8_t
 {
@@ -41,6 +50,14 @@ public:
     virtual ~Services() = default;
     // The text of /proc/mounts, empty when it cannot be read.
     virtual std::string Mounts() = 0;
+    // The text of /proc/partitions, empty when it cannot be read.
+    virtual std::string Partitions() = 0;
+    // Whether the program holds the right to eject a disk.
+    virtual bool MayEject() = 0;
+    // Ejects the disk (a name from /proc/partitions); 0 or an errno.
+    virtual int Eject(const std::string& disk) = 0;
+    // A monotonic clock in milliseconds.
+    virtual uint64_t NowMs() = 0;
     // The free bytes of the volume that holds the path; false when they are not known.
     virtual bool FreeSpace(const std::string& path, uint64_t* free_bytes) = 0;
     // The first HeadBytes bytes of a file (fewer for a shorter one); false when it cannot be read.
@@ -68,8 +85,9 @@ public:
 class View
 {
 public:
-    View(UI::Window& window, Model& model, Operations& operations, Services& services,
-         std::string home, std::function<void()> finish);
+    // `lists` is the file system the copy job plans over; the model's source.
+    View(UI::Window& window, Model& model, Operations& operations, DirectorySource& lists,
+         Services& services, std::string home, std::function<void()> finish);
     ~View();
     View(const View&) = delete;
     View& operator=(const View&) = delete;
@@ -82,9 +100,14 @@ public:
     void SetOnListed(std::function<void(const Model&)> callback);
     // Called when the places changed and so did the menus (the Go menu lists them).
     void SetOnMenusChanged(std::function<void()> callback);
+    // Called after each eject call that was made, once the places were read again.
+    void SetOnEjected(std::function<void()> callback);
 
     bool Reading() const;
     const std::string& Message() const;
+    // The title and sentence of the last alert this window raised.
+    const std::string& AlertTitle() const;
+    const std::string& AlertBody() const;
     const std::vector<Place>& Places() const;
     // The text under the places: the type and free space of the volume the folder is on.
     const std::string& VolumeText() const;
@@ -100,8 +123,35 @@ public:
     void PutBackSelected();
     void AskEmptyTrash();
     bool Emptying() const;
+    // Ejects the disk of the volume the folder is on, or of the volume row at `path`; does
+    // nothing for a volume that is not ejectable.
+    void EjectCurrent();
+    void EjectVolume(const std::string& path);
+    bool Ejecting() const;
+    // Copy puts the selected item on the clipboard; Paste copies what the clipboard holds into
+    // the folder, one job at a time.
+    void CopySelected();
+    void Paste();
+    bool Copying() const;
+    // Stops the copy under way; the row reads "Stopping..." until the job ends.
+    void CancelCopy();
+    // Closes the window. While a copy runs it asks first, and ends the job before it finishes.
+    void Close();
+    UI::Widget& CopyRow();
+    UI::Label& CopyLabel();
+    UI::ProgressBar& CopyBar();
 
 private:
+    // What an eject needs after its call, kept from the click that started it.
+    struct EjectJob
+    {
+        std::string disk;
+        std::string label;
+        std::string prior;
+        bool on_disk = false;
+        bool stopped = false;
+    };
+
     void Build();
     void BuildMenus();
     void Begin();
@@ -115,6 +165,26 @@ private:
     void Refresh();
     void SelectPlace();
     void RefreshPlaces();
+    bool PollPlaces();
+    void GoHome(const std::string& status);
+    bool EjectableHere() const;
+    void SyncMenus();
+    MenuState CurrentMenuState() const;
+    bool CanCopy() const;
+    bool CanPaste() const;
+    void Pasted(const UI::ClipboardContent& content);
+    void StartCopy(const std::vector<Subject>& subjects, const std::vector<std::string>& parents);
+    void StepCopy();
+    void FinishCopy();
+    void UpdateRow();
+    void AskQuestion();
+    void StopAndFinish();
+    bool JobTouches(const Place& place) const;
+    bool EditChord(const UI::KeyEvent& event);
+    void PlaceMenu(const Place& place, UI::Point point);
+    void RunEject(const EjectJob& job);
+    void RestoreAfterEject(const EjectJob& job);
+    void AdminAlert(const std::string& disk);
     void ShowVolume();
     void Chosen(size_t index);
     void Open(size_t index);
@@ -135,11 +205,32 @@ private:
     UI::Window& m_window;
     Model& m_model;
     Operations& m_operations;
+    DirectorySource& m_lists;
     Services& m_services;
     std::string m_home;
     std::function<void()> m_finish;
     std::function<void(const Model&)> m_on_listed;
     std::function<void()> m_on_menus_changed;
+    std::function<void()> m_on_ejected;
+    std::string m_alert_title;
+    std::string m_alert_body;
+    // Shown instead of the listing's own sentence once the listing under way ends.
+    std::string m_carry;
+    uint32_t m_eject_timer = 0;
+    // The place row a right click was on, for the one ContextMenu call it leads to.
+    size_t m_context_row = UI::ListView::None;
+    MenuState m_menu_state;
+    std::unique_ptr<CopyJob> m_job;
+    uint32_t m_copy_timer = 0;
+    bool m_paste_pending = false;
+    bool m_question_open = false;
+    bool m_close_asked = false;
+    bool m_stopping = false;
+    std::string m_job_folder;
+    // Pasted entries that changed since they were copied, for the report.
+    std::vector<std::string> m_changed;
+    // The mount points of the volumes the job reads or writes.
+    std::vector<std::string> m_job_points;
     UI::MenuBarModel m_menus;
     std::vector<Place> m_places;
     std::string m_message;
@@ -159,6 +250,10 @@ private:
     UI::PushButton* m_back = nullptr;
     UI::PushButton* m_forward = nullptr;
     UI::PushButton* m_empty = nullptr;
+    UI::Widget* m_row = nullptr;
+    UI::Label* m_row_label = nullptr;
+    UI::ProgressBar* m_row_bar = nullptr;
+    UI::PushButton* m_row_cancel = nullptr;
 };
 
 } // namespace FeatherOS::FilesApp

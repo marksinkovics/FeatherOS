@@ -57,7 +57,7 @@ REGISTRY = (
 )
 STATUS = "--clock 2026-11-30T09:41 --cpu 18 --net 10.0.2.15"
 SETTINGS = "/tmp/desktop.conf"
-PARTS = ("bar", "dock", "robust", "screen", "icons")
+PARTS = ("bar", "dock", "robust", "screen", "customize", "feather", "icons")
 STARTED_COMPOSITOR = re.compile(
     rb"^desktop: started compositor (\d+)\r?$", re.MULTILINE
 )
@@ -153,7 +153,7 @@ class ShellUi(Wm):
                 f"SHELL_UI_PART={self.part} is not bar, dock, robust, screen "
                 "or icons"
             )
-        self.dock = self.part in ("dock", "screen")
+        self.dock = self.part in ("dock", "screen", "customize", "feather")
         self.robust = self.part in ("dock", "robust")
         self.runs = (("dusk", "left", (WINDOW + (False,),), "shell_ui"),)
 
@@ -177,6 +177,18 @@ class ShellUi(Wm):
             "watchdog and by Super+Shift+Alt+Esc, and a killed compositor "
             "were all replaced, and no window was lost to the shell"
         )
+        if self.part == "customize":
+            return text + (
+                "; Customize Panels removed the clock by its cross, moved "
+                "Quill by a drag and unpinned a dock item by its cross, "
+                "Escape left the mode, and a new shell read the lists back"
+            )
+        if self.part == "feather":
+            return text + (
+                "; the Feather item opened its popover and Escape closed it, "
+                "Super+Shift+Space opened it again, and a search for an app "
+                "started it with Enter"
+            )
         if self.dock:
             return (
                 text
@@ -234,6 +246,8 @@ class ShellUi(Wm):
         # desktop splits a command into at most 16 words: --test-keys implies
         # --die-on-press to stay within them.
         hook = "--test-keys" if self.robust else "--die-on-press"
+        if self.part == "feather":
+            hook = ""
         shell = f"deskshell --log {STATUS}" + (
             f" --dock --apps /tmp/apps --pin {','.join(PINNED)}"
             f" --settings {SETTINGS} {hook}"
@@ -496,7 +510,12 @@ class ShellUi(Wm):
             )
             if self.failure is not None or self.part == "screen":
                 return
-        if self.dock:
+            if self.part == "feather":
+                yield from self.Feather()
+                return
+        if self.part == "customize":
+            yield from self.Customize()
+        elif self.dock:
             yield from self.Dock(mark)
             if self.failure is None:
                 yield from self.Robust(1)
@@ -600,6 +619,88 @@ class ShellUi(Wm):
         yield from self.ItemWhere(mark, "win", "running")
         yield from self.Kept(removed)
 
+    def BarItemAt(self, name):
+        """The latest logged place of a bar item, as (x, y, width, height)."""
+        found = re.compile(
+            rb"^shell: bar item "
+            + name
+            + rb"\b[^\r\n]* at (\d+),(\d+) (\d+)x(\d+)",
+            re.MULTILINE,
+        ).findall(self.out)
+        return tuple(int(value) for value in found[-1]) if found else None
+
+    def Customize(self):
+        """T20 and T30 as far as A8b goes: Customize Panels from Quill; the
+        clock's cross removes it from the bar, a drag moves Quill to the
+        right, the cross of a dock item unpins it, Escape leaves; the lists
+        are written to the settings file and read back by a new shell."""
+        yield from self.OpenQuill()
+        mark = len(self.out)
+        for character in "edit plugins":
+            self.Keys(("spc" if character == " " else character,))
+            time.sleep(0.15)
+        time.sleep(1.0)
+        self.Tap("ret")
+        yield from self.Told(
+            mark, "shell: customize on", "Customize Panels ran"
+        )
+        clock = self.BarItemAt(b"clock")
+        if clock is None:
+            self.failure = "the bar logged no clock item"
+            return
+        mark = len(self.out)
+        self.Click((clock[0] + clock[2] - 5, clock[1] + 5))
+        yield from self.Told(
+            mark,
+            "shell: bar items setting quill,workspaces,notifications",
+            "the cross removed the clock",
+        )
+        yield from self.Told(
+            mark, "shell: bar item notifications", "the bar without the clock"
+        )
+        quill = self.BarItemAt(b"quill")
+        last = self.BarItemAt(b"notifications")
+        mark = len(self.out)
+        self.Hold((quill[0] + quill[2] // 2, quill[1] + quill[3] // 2 + 2))
+        self.Move((last[0] + last[2] - 2, last[1] + last[3] // 2))
+        self.Drop()
+        yield from self.Told(
+            mark,
+            "shell: bar items setting workspaces,notifications,quill",
+            "a drag moved Quill to the right",
+        )
+        yield from self.ItemWhere(0, "win", "focused")
+        rogue = yield from self.ItemWhere(0, "rogue", "none")
+        mark = len(self.out)
+        self.Click(
+            (rogue[0] + DOCK_ITEM // 2 - 7, rogue[1] - DOCK_ITEM // 2 + 7)
+        )
+        yield from self.Told(
+            mark, "shell: dock pins win", "the cross unpinned the item"
+        )
+        mark = len(self.out)
+        self.Tap("esc")
+        yield from self.Told(
+            mark, "shell: customize off", "Escape left the mode"
+        )
+        yield from self.Told(
+            mark, "shell: settings saved", "the lists were written"
+        )
+        shells = STARTED_SHELL.findall(self.out)
+        mark = len(self.out)
+        self.Click((self.width // 2, BAR_HEIGHT // 2))
+        self.stage = "a new shell that reads the settings"
+        while len(STARTED_SHELL.findall(self.out)) <= len(shells):
+            yield
+        yield from self.Told(
+            mark, "shell: settings read", "the settings file was read back"
+        )
+        yield from self.Told(
+            mark, "shell: bar item notifications", "the new shell's bar"
+        )
+        if b"shell: bar item clock" in self.out[mark:]:
+            self.failure = "the new bar has the clock that was removed"
+
     def Kept(self, removed):
         """T30 as far as A6a goes: the removed item is written to the
         settings file a second later, and a shell started again (its bar is
@@ -698,6 +799,59 @@ class ShellUi(Wm):
         )
         if window and self.Frame(scene, WINDOW[0]) is None:
             self.failure = "the shell's end cost the window"
+
+    def Feather(self):
+        """T50 (M42 A4): the Feather menu's popover by a press and by keys,
+        and a search that starts an app."""
+        found = re.compile(
+            rb"^shell: bar item feather at (\d+),(\d+) (\d+)x(\d+)\r?$",
+            re.MULTILINE,
+        )
+        self.stage = "the bar's Feather item"
+        # The bar logs its items once, before the steps that came first.
+        while True:
+            matches = list(found.finditer(self.out))
+            if matches:
+                match = matches[-1]
+                break
+            yield
+        x = int(match.group(1)) + int(match.group(3)) // 2
+        y = int(match.group(2)) + int(match.group(4)) // 2
+
+        mark = len(self.out)
+        self.Click((x, y))
+        yield from self.Told(
+            mark, "shell: feather popover open", "the Feather popover opened"
+        )
+        mark = len(self.out)
+        time.sleep(SETTLE_SECONDS)
+        self.Tap("esc")
+        yield from self.Told(
+            mark, "shell: feather popover closed", "Escape closed the popover"
+        )
+
+        mark = len(self.out)
+        self.Chord((SUPER_KEY, True))
+        time.sleep(SETTLE_SECONDS)
+        self.Tap("shift", "spc")
+        self.Chord((SUPER_KEY, False))
+        yield from self.Told(
+            mark,
+            "shell: feather popover open",
+            "Super+Shift+Space opened the popover",
+        )
+        mark = len(self.out)
+        for key in ("w", "i", "n"):
+            time.sleep(SETTLE_SECONDS / 2)
+            self.Tap(key)
+        time.sleep(SETTLE_SECONDS)
+        self.Tap("ret")
+        yield from self.Told(
+            mark, "shell: feather chose app win", "Enter started the match"
+        )
+        yield from self.Told(
+            mark, "shell: feather popover closed", "the popover closed"
+        )
 
     def OpenQuill(self):
         mark = len(self.out)

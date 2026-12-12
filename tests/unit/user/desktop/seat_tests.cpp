@@ -1458,6 +1458,52 @@ TEST_CASE("control and alt count as super only when asked", "[seat]")
     }
 }
 
+TEST_CASE("the seat repeats a held key itself once a delay and a rate are set", "[seat]")
+{
+    Fixture f;
+    f.host.Add(1, 0, 0, 1024, 768);
+    f.MoveTo(10, 10);
+    f.Press(Left);
+    f.Release(Left);
+    f.host.Take();
+    f.seat.SetKeyRepeat(500, 10);
+    CHECK(f.seat.NextRepeat() == -1);
+    f.Key(KeyA, KeyKind::Press);
+    CHECK(f.host.Take() == Log{L("key", 1, KeyA, "press", 0)});
+    // The keyboard's own repeats are dropped, the first tick times the delay.
+    f.Key(KeyA, KeyKind::Repeat);
+    f.Key(KeyA, KeyKind::Press);
+    CHECK(f.host.Take().empty());
+    CHECK(f.seat.NextRepeat() == 0);
+    f.seat.Tick(1000);
+    CHECK(f.seat.NextRepeat() == 1500);
+    f.seat.Tick(1499);
+    CHECK(f.host.Take().empty());
+    f.seat.Tick(1500);
+    CHECK(f.host.Take() == Log{L("key", 1, KeyA, "repeat", 0)});
+    CHECK(f.seat.NextRepeat() == 1600);
+    f.seat.Tick(1550);
+    CHECK(f.host.Take().empty());
+    f.seat.Tick(1600);
+    CHECK(f.host.Take() == Log{L("key", 1, KeyA, "repeat", 0)});
+    f.Key(KeyA, KeyKind::Release);
+    f.host.Take();
+    CHECK(f.seat.NextRepeat() == -1);
+    f.seat.Tick(5000);
+    CHECK(f.host.Take().empty());
+    // Modifiers do not repeat, and a delay of 0 passes the keyboard's repeats through.
+    f.Key(42, KeyKind::Press);
+    f.host.Take();
+    CHECK(f.seat.NextRepeat() == -1);
+    f.Key(42, KeyKind::Release);
+    f.seat.SetKeyRepeat(0, 10);
+    f.Key(KeyA, KeyKind::Press);
+    f.host.Take();
+    f.Key(KeyA, KeyKind::Repeat);
+    CHECK(f.host.Take() == Log{L("key", 1, KeyA, "repeat", 0)});
+    f.NoViolations();
+}
+
 TEST_CASE("events carry the time of their report", "[seat]")
 {
     Fixture f;

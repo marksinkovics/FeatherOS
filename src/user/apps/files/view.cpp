@@ -2,6 +2,7 @@
 
 #include "user/apps/files/format.h"
 #include "user/apps/files/open_with.h"
+#include "user/apps/files/transfer_ui.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/scroll_view.h"
 #include "user/ui/dialog.h"
@@ -10,7 +11,10 @@
 #include "user/ui/layout.h"
 #include "user/ui/semantic.h"
 
+#include <errno.h>
+
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace FeatherOS::FilesApp
@@ -24,6 +28,9 @@ constexpr uint16_t KeyLeftBracket = 26;
 constexpr uint16_t KeyRightBracket = 27;
 constexpr uint16_t KeyBackspace = 14;
 constexpr uint16_t KeyR = 19;
+constexpr uint16_t KeyE = 18;
+constexpr uint16_t KeyC = 46;
+constexpr uint16_t KeyV = 47;
 constexpr uint16_t KeyN = 49;
 constexpr uint16_t KeyPeriod = 52;
 constexpr uint16_t KeyF2 = 60;
@@ -33,6 +40,7 @@ constexpr uint16_t KeyDelete = 111;
 constexpr uint32_t StepDelayMs = 1;
 constexpr uint32_t EmptyPollMs = 100;
 constexpr int32_t Margin = 8;
+constexpr size_t ReportLinesMax = 8;
 constexpr size_t PathDisplayBytes = 4 * UI::FileDialogNameBytes;
 
 uint8_t Super()
@@ -105,6 +113,24 @@ public:
     }
 };
 
+// The places list, whose right click reports the row under the pointer without selecting it.
+class PlaceRows final : public UI::ListView
+{
+public:
+    using UI::ListView::ListView;
+
+    std::function<void(size_t)> on_context;
+
+    void OnContextMenu(UI::Point point, bool from_keyboard) override
+    {
+        if (on_context)
+        {
+            on_context(from_keyboard ? None : RowAt(point.y));
+        }
+        UI::Widget::OnContextMenu(point, from_keyboard);
+    }
+};
+
 class ContentBox final : public UI::Box
 {
 public:
@@ -127,16 +153,28 @@ public:
     }
 };
 
+std::string Plural(size_t count, const char* one, const char* many)
+{
+    return std::to_string(count) + " " + (count == 1 ? one : many);
+}
+
+std::string ParentOf(const std::string& path)
+{
+    const size_t slash = path.rfind('/');
+    return slash == 0 || slash == std::string::npos ? "/" : path.substr(0, slash);
+}
+
 } // namespace
 
-View::View(UI::Window& window, Model& model, Operations& operations, Services& services,
-           std::string home, std::function<void()> finish)
-    : m_window(window), m_model(model), m_operations(operations), m_services(services),
-      m_home(std::move(home)), m_finish(std::move(finish))
+View::View(UI::Window& window, Model& model, Operations& operations, DirectorySource& lists,
+           Services& services, std::string home, std::function<void()> finish)
+    : m_window(window), m_model(model), m_operations(operations), m_lists(lists),
+      m_services(services), m_home(std::move(home)), m_finish(std::move(finish))
 {
-    m_places = BuildPlaces(m_home, m_services.Mounts());
+    m_places = BuildPlaces(m_home, m_services.Mounts(), m_services.Partitions());
     Build();
     BuildMenus();
+    m_window.SetCloseHandler([this] { Close(); });
     m_window.SetOnActive(
         [this](bool gained)
         {
@@ -150,6 +188,20 @@ View::View(UI::Window& window, Model& model, Operations& operations, Services& s
 View::~View()
 {
     m_window.SetOnActive({});
+    m_window.SetCloseHandler({});
+    UI::Clipboard::Cancel(this);
+    if (m_job)
+    {
+        // The job holds handles and may hold a file in progress; it ends before the view does.
+        m_job->Cancel();
+        while (m_job->Step())
+        {
+        }
+    }
+    if (m_copy_timer != 0)
+    {
+        m_window.CancelTimer(m_copy_timer);
+    }
     StopTimer();
     if (m_empty_timer != 0)
     {
@@ -158,6 +210,10 @@ View::~View()
     if (m_places_timer != 0)
     {
         m_window.CancelTimer(m_places_timer);
+    }
+    if (m_eject_timer != 0)
+    {
+        m_window.CancelTimer(m_eject_timer);
     }
 }
 
@@ -203,7 +259,8 @@ void View::Build()
 
     auto body = std::make_unique<UI::Box>(UI::Box::Direction::Row);
     body->SetSpacing(Margin);
-    auto list = std::make_unique<UI::ListView>(m_window);
+    auto list = std::make_unique<PlaceRows>(m_window);
+    list->on_context = [this](size_t row) { m_context_row = row; };
     list->SetLabel("Places");
     for (const Place& place : m_places)
     {
@@ -241,6 +298,7 @@ void View::Build()
             {
                 m_model.ClearSelection();
             }
+            SyncMenus();
         });
     grid->on_context = [this](size_t cell)
     {
@@ -252,6 +310,7 @@ void View::Build()
         {
             m_model.ClearSelection();
         }
+        SyncMenus();
     };
     grid->SetOnActivated([this](size_t index) { Open(index); });
     m_grid = grid.get();
@@ -265,6 +324,24 @@ void View::Build()
     body->SetLayout(grows);
     content->Add(std::move(body));
 
+    auto row = std::make_unique<UI::Box>(UI::Box::Direction::Row);
+    row->SetSpacing(Margin);
+    auto row_label = std::make_unique<UI::Label>("", UI::TypeRole::Body, UI::Tone::Muted);
+    row_label->SetLayout(grows);
+    m_row_label = row_label.get();
+    row->Add(std::move(row_label));
+    auto row_bar = std::make_unique<UI::ProgressBar>();
+    row_bar->SetLabel("Copy progress");
+    m_row_bar = row_bar.get();
+    row->Add(std::move(row_bar));
+    auto row_cancel = std::make_unique<UI::PushButton>("Cancel", UI::ButtonKind::Default);
+    row_cancel->SetOnActivated([this] { CancelCopy(); });
+    m_row_cancel = row_cancel.get();
+    row->Add(std::move(row_cancel));
+    row->SetVisible(false);
+    m_row = row.get();
+    content->Add(std::move(row));
+
     auto status = std::make_unique<UI::Label>("", UI::TypeRole::Body, UI::Tone::Muted);
     m_status = status.get();
     content->Add(std::move(status));
@@ -277,10 +354,17 @@ void View::Build()
         void (View::*action)();
     };
     const Shortcut shortcuts[] = {
-        {KeyO, Super(), &View::OpenSelected},         {KeyR, Super(), &View::Reload},
-        {KeyN, SuperShift(), &View::NewFolder},       {KeyBackspace, Super(), &View::TrashSelected},
-        {KeyPeriod, SuperShift(), &View::ShowHidden}, {KeyUp, Super(), &View::GoUp},
-        {KeyLeftBracket, Super(), &View::GoBack},     {KeyRightBracket, Super(), &View::GoForward},
+        {KeyO, Super(), &View::OpenSelected},
+        {KeyR, Super(), &View::Reload},
+        {KeyN, SuperShift(), &View::NewFolder},
+        {KeyE, Super(), &View::EjectCurrent},
+        {KeyC, Super(), &View::CopySelected},
+        {KeyV, Super(), &View::Paste},
+        {KeyBackspace, Super(), &View::TrashSelected},
+        {KeyPeriod, SuperShift(), &View::ShowHidden},
+        {KeyUp, Super(), &View::GoUp},
+        {KeyLeftBracket, Super(), &View::GoBack},
+        {KeyRightBracket, Super(), &View::GoForward},
     };
     for (const Shortcut& shortcut : shortcuts)
     {
@@ -309,8 +393,19 @@ void View::BuildMenus()
     file->AddItem("Move to Trash", [this] { TrashSelected(); }).shortcut = "Delete";
     file->AddItem("Put Back", [this] { PutBackSelected(); });
     file->AddItem("Empty Trash", [this] { AskEmptyTrash(); });
+    m_menu_state = CurrentMenuState();
+    UI::MenuItem& eject = file->AddItem("Eject", [this] { EjectCurrent(); });
+    eject.shortcut = "Super+E";
+    eject.enabled = m_menu_state.eject;
     file->AddSeparator();
-    file->AddItem("Close", [this] { m_finish(); }).shortcut = "Super+W";
+    file->AddItem("Close", [this] { Close(); }).shortcut = "Super+W";
+    UI::MenuModel* edit = m_menus.AddMenu("Edit");
+    UI::MenuItem& copy = edit->AddItem("Copy", [this] { CopySelected(); });
+    copy.shortcut = "Super+C";
+    copy.enabled = m_menu_state.copy;
+    UI::MenuItem& paste = edit->AddItem("Paste", [this] { Paste(); });
+    paste.shortcut = "Super+V";
+    paste.enabled = m_menu_state.paste;
     UI::MenuModel* view = m_menus.AddMenu("View");
     view->AddItem("Show Hidden Files", [this] { ShowHidden(); }).shortcut = "Super+Shift+.";
     view->AddItem("Reload", [this] { Reload(); }).shortcut = "Super+R";
@@ -334,6 +429,21 @@ const UI::MenuBarModel& View::Menus() const
 void View::SetOnMenusChanged(std::function<void()> callback)
 {
     m_on_menus_changed = std::move(callback);
+}
+
+void View::SetOnEjected(std::function<void()> callback)
+{
+    m_on_ejected = std::move(callback);
+}
+
+const std::string& View::AlertTitle() const
+{
+    return m_alert_title;
+}
+
+const std::string& View::AlertBody() const
+{
+    return m_alert_body;
 }
 
 void View::SetOnListed(std::function<void(const Model&)> callback)
@@ -387,8 +497,7 @@ void View::Start(const std::string& folder)
     m_started = true;
     if (m_places_timer == 0)
     {
-        m_places_timer =
-            m_window.AddRepeating(PlacesPollMs, [this] { RefreshPlaces(); }, m_content);
+        m_places_timer = m_window.AddRepeating(PlacesPollMs, [this] { PollPlaces(); }, m_content);
     }
     m_started_from_note = wanted && folder != m_home;
     m_model.GoTo(wanted ? folder : m_home);
@@ -538,6 +647,11 @@ void View::Settled()
     {
         m_message.clear();
     }
+    if (!m_carry.empty())
+    {
+        m_message = std::move(m_carry);
+        m_carry.clear();
+    }
     Refresh();
     if (!m_focused)
     {
@@ -557,11 +671,12 @@ void View::Refresh()
     m_forward->SetEnabled(m_model.CanForward());
     m_empty->SetVisible(m_model.InTrash());
     SelectPlace();
+    SyncMenus();
 }
 
 void View::RefreshPlaces()
 {
-    std::vector<Place> places = BuildPlaces(m_home, m_services.Mounts());
+    std::vector<Place> places = BuildPlaces(m_home, m_services.Mounts(), m_services.Partitions());
     if (places != m_places)
     {
         m_places = std::move(places);
@@ -578,6 +693,204 @@ void View::RefreshPlaces()
         SelectPlace();
     }
     ShowVolume();
+    SyncMenus();
+}
+
+bool View::PollPlaces()
+{
+    const Place* was = VolumeOf(m_places, m_model.Path());
+    const std::string point = was != nullptr ? was->path : std::string();
+    RefreshPlaces();
+    if (point.empty())
+    {
+        return false;
+    }
+    for (const Place& place : m_places)
+    {
+        if (place.kind == PlaceKind::Volume && place.path == point)
+        {
+            return false;
+        }
+    }
+    GoHome("The disk was removed");
+    return true;
+}
+
+void View::GoHome(const std::string& status)
+{
+    m_carry = status;
+    m_model.GoTo(m_home);
+    Begin();
+}
+
+bool View::EjectableHere() const
+{
+    const Place* volume = VolumeOf(m_places, m_model.Path());
+    return volume != nullptr && !volume->disk.empty();
+}
+
+MenuState View::CurrentMenuState() const
+{
+    const Place* here = VolumeOf(m_places, m_model.Path());
+    MenuInputs in;
+    in.selected = m_model.Selected() != nullptr;
+    in.in_trash = m_model.InTrash();
+    in.job_running = m_job != nullptr;
+    in.paste_pending = m_paste_pending;
+    in.dialog_open = m_window.DialogOpen();
+    in.read_only = here != nullptr && here->read_only;
+    in.ejectable = here != nullptr && !here->disk.empty();
+    in.job_touches = here != nullptr && JobTouches(*here);
+    return MenusFor(in);
+}
+
+void View::SyncMenus()
+{
+    if (!(CurrentMenuState() == m_menu_state))
+    {
+        BuildMenus();
+        if (m_on_menus_changed)
+        {
+            m_on_menus_changed();
+        }
+    }
+}
+
+void View::EjectCurrent()
+{
+    const Place* volume = VolumeOf(m_places, m_model.Path());
+    if (volume != nullptr && !volume->disk.empty())
+    {
+        EjectVolume(std::string(volume->path));
+    }
+}
+
+void View::EjectVolume(const std::string& path)
+{
+    if (m_eject_timer != 0 || m_window.DialogOpen())
+    {
+        return;
+    }
+    const Place* place = nullptr;
+    for (const Place& candidate : m_places)
+    {
+        if (candidate.kind == PlaceKind::Volume && candidate.path == path)
+        {
+            place = &candidate;
+        }
+    }
+    if (place == nullptr)
+    {
+        return;
+    }
+    switch (JudgeEject(*place, m_services.MayEject(), JobTouches(*place)))
+    {
+    case EjectVerdict::NotRemovable:
+        return;
+    case EjectVerdict::NeedsRight:
+        AdminAlert(place->disk);
+        return;
+    case EjectVerdict::CopyRunning:
+        Alert("The disk was not ejected", "In use by Files: a copy is running");
+        return;
+    case EjectVerdict::Allowed:
+        break;
+    }
+    EjectJob job;
+    job.disk = place->disk;
+    job.label = place->label;
+    job.prior = m_message;
+    const Place* here = VolumeOf(m_places, m_model.Path());
+    job.on_disk = here != nullptr && here->disk == job.disk;
+    if (job.on_disk && m_model.State() == Listing::Reading)
+    {
+        StopTimer();
+        m_model.Stop();
+        job.stopped = true;
+    }
+    m_message = "Ejecting...";
+    m_status->SetText(m_message);
+    m_eject_timer = m_window.AddTimer(
+        0,
+        [this, job]
+        {
+            m_eject_timer = 0;
+            RunEject(job);
+        },
+        m_content);
+}
+
+bool View::Ejecting() const
+{
+    return m_eject_timer != 0;
+}
+
+void View::RunEject(const EjectJob& job)
+{
+    const int result = m_services.Eject(job.disk);
+    const std::string unplug = UI::DisplayFileName(job.label) + " can be unplugged";
+    switch (result)
+    {
+    case 0:
+        if (job.on_disk)
+        {
+            GoHome(unplug);
+        }
+        else
+        {
+            m_message = unplug;
+            m_status->SetText(m_message);
+            PollPlaces();
+        }
+        break;
+    case EBUSY:
+        RestoreAfterEject(job);
+        Alert("The disk was not ejected", "It is in use by another program");
+        break;
+    case ENOENT:
+        if (!PollPlaces())
+        {
+            RestoreAfterEject(job);
+        }
+        break;
+    case EIO:
+        if (!PollPlaces())
+        {
+            RestoreAfterEject(job);
+        }
+        Alert("The disk was not ejected",
+              "Its last changes could not be written. Do not unplug it yet.");
+        break;
+    case EPERM:
+        RestoreAfterEject(job);
+        AdminAlert(job.disk);
+        break;
+    default:
+        RestoreAfterEject(job);
+        Alert("The disk was not ejected", "The disk did not answer");
+        break;
+    }
+    if (m_on_ejected)
+    {
+        m_on_ejected();
+    }
+}
+
+void View::RestoreAfterEject(const EjectJob& job)
+{
+    if (job.stopped)
+    {
+        m_model.Reload();
+        Begin();
+        return;
+    }
+    m_message = job.prior;
+    m_status->SetText(m_message);
+}
+
+void View::AdminAlert(const std::string& disk)
+{
+    Alert("Ejecting needs the administrator", ("In Terminal: sudo eject " + disk).c_str());
 }
 
 void View::ShowVolume()
@@ -618,8 +931,11 @@ void View::Chosen(size_t index)
 
 void View::Alert(const char* title, const char* sentence)
 {
+    m_alert_title = title;
+    m_alert_body = sentence;
     m_window.ShowAlert(title, sentence, {UI::DialogButton{"OK", UI::ButtonKind::Primary, {}}},
                        UI::AlertType::Error);
+    SyncMenus();
 }
 
 void View::OpenSelected()
@@ -881,8 +1197,35 @@ void View::MoveFocus()
     }
 }
 
+bool View::EditChord(const UI::KeyEvent& event)
+{
+    const uint8_t modifiers =
+        event.modifiers & (Super() | UI::Mask(UI::Modifier::Control) | UI::Mask(UI::Modifier::Alt) |
+                           UI::Mask(UI::Modifier::Shift));
+    if (event.action != UI::KeyAction::Press || modifiers != UI::Mask(UI::Modifier::Control) ||
+        Typing() || (m_window.Focus() != m_grid && m_window.Focus() != m_list))
+    {
+        return false;
+    }
+    if (event.code == KeyC)
+    {
+        CopySelected();
+        return true;
+    }
+    if (event.code == KeyV)
+    {
+        Paste();
+        return true;
+    }
+    return false;
+}
+
 bool View::Key(const UI::KeyEvent& event)
 {
+    if (EditChord(event))
+    {
+        return true;
+    }
     if (event.action == UI::KeyAction::Release ||
         (event.modifiers &
          (Super() | UI::Mask(UI::Modifier::Control) | UI::Mask(UI::Modifier::Alt))) != 0)
@@ -913,8 +1256,382 @@ bool View::Key(const UI::KeyEvent& event)
     }
 }
 
+bool View::CanCopy() const
+{
+    return CurrentMenuState().copy;
+}
+
+bool View::CanPaste() const
+{
+    return CurrentMenuState().paste;
+}
+
+void View::CopySelected()
+{
+    Subject subject;
+    UI::FileListEntry entry;
+    if (!CanCopy() || !SelectedSubject(&subject))
+    {
+        return;
+    }
+    if (!EntryOf(subject, &entry) || !UI::Clipboard::SetFiles({entry}))
+    {
+        Alert("The item was not copied", Describe(Failure::BadName));
+        return;
+    }
+    m_message = "Copied to the clipboard";
+    m_status->SetText(m_message);
+}
+
+void View::Paste()
+{
+    if (!CanPaste())
+    {
+        return;
+    }
+    m_paste_pending = true;
+    SyncMenus();
+    const std::optional<UI::ClipboardContent> content = UI::Clipboard::AskContent(
+        this, [this](const UI::ClipboardContent& answer) { Pasted(answer); });
+    if (content)
+    {
+        Pasted(*content);
+    }
+}
+
+void View::Pasted(const UI::ClipboardContent& content)
+{
+    m_paste_pending = false;
+    std::vector<UI::FileListEntry> entries;
+    if (content.kind != Desktop::Wire::ClipboardKind::Files ||
+        !UI::DecodeFileList(content.bytes, &entries))
+    {
+        m_message = "The clipboard holds no files";
+        m_status->SetText(m_message);
+        SyncMenus();
+        return;
+    }
+    std::vector<Subject> subjects;
+    std::vector<std::string> parents;
+    m_changed.clear();
+    for (const UI::FileListEntry& entry : entries)
+    {
+        const std::string folder = ParentOf(entry.path);
+        Subject subject;
+        subject.folder = folder;
+        subject.name = entry.path.substr(folder == "/" ? 1 : folder.size() + 1);
+        if (m_lists.Lstat(entry.path, &subject.shown) != Desktop::Trash::Error::None ||
+            subject.shown.volume != entry.volume || subject.shown.node != entry.node)
+        {
+            m_changed.push_back(subject.name);
+            continue;
+        }
+        parents.push_back(folder);
+        subjects.push_back(std::move(subject));
+    }
+    if (subjects.empty())
+    {
+        m_changed.clear();
+        Alert("The item was not copied", Describe(Failure::Changed));
+        return;
+    }
+    StartCopy(subjects, parents);
+}
+
+void View::StartCopy(const std::vector<Subject>& subjects, const std::vector<std::string>& parents)
+{
+    auto job = std::make_unique<CopyJob>();
+    const Failure failure = m_operations.Copy(
+        subjects, m_model.Path(), m_lists, [](const CopyQuestion&) { return CopyAnswer::Later; },
+        job.get());
+    if (failure != Failure::None)
+    {
+        m_changed.clear();
+        Alert("The item was not copied", Describe(failure));
+        return;
+    }
+    m_job = std::move(job);
+    m_job_folder = m_model.Path();
+    m_job_points.clear();
+    std::vector<std::string> folders = parents;
+    folders.push_back(m_job_folder);
+    for (const std::string& folder : folders)
+    {
+        std::string real;
+        if (m_lists.Resolve(folder, &real) != Desktop::Trash::Error::None)
+        {
+            real = folder;
+        }
+        const Place* volume = VolumeOf(m_places, real);
+        if (volume != nullptr)
+        {
+            m_job_points.push_back(volume->path);
+        }
+    }
+    m_message = "Copying...";
+    m_status->SetText(m_message);
+    m_stopping = false;
+    m_row_bar->SetValue(0);
+    m_row_bar->SetIndeterminate(true);
+    m_row_label->SetText(ProgressText(m_job->Progress()));
+    m_row->SetVisible(true);
+    m_copy_timer = m_window.AddRepeating(StepDelayMs, [this] { StepCopy(); }, m_content);
+    SyncMenus();
+}
+
+bool View::Copying() const
+{
+    return m_job != nullptr;
+}
+
+bool View::JobTouches(const Place& place) const
+{
+    if (m_job == nullptr)
+    {
+        return false;
+    }
+    for (const std::string& point : m_job_points)
+    {
+        if (point == place.path)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void View::StepCopy()
+{
+    if (m_job == nullptr || m_question_open)
+    {
+        return;
+    }
+    const uint64_t start = m_services.NowMs();
+    for (int steps = 0; steps < MaxStepsPerTick; ++steps)
+    {
+        if (!m_job->Step())
+        {
+            UpdateRow();
+            FinishCopy();
+            return;
+        }
+        if (m_job->Progress().state == CopyState::Asking)
+        {
+            AskQuestion();
+            break;
+        }
+        if (m_services.NowMs() - start >= SliceMs)
+        {
+            break;
+        }
+    }
+    UpdateRow();
+}
+
+void View::UpdateRow()
+{
+    const CopyProgress progress = m_job->Progress();
+    const std::string text = m_stopping ? "Stopping..." : ProgressText(progress);
+    if (m_row_label->Text() != text)
+    {
+        m_row_label->SetText(text);
+    }
+    const bool planning = progress.state == CopyState::Planning;
+    if (m_row_bar->Indeterminate() != planning)
+    {
+        m_row_bar->SetIndeterminate(planning);
+    }
+    // A bar that moved back would read as a restart.
+    if (!planning && ProgressMilli(progress) > m_row_bar->Value())
+    {
+        m_row_bar->SetValue(ProgressMilli(progress));
+    }
+}
+
+void View::AskQuestion()
+{
+    const CopyQuestion* question = m_job->Question();
+    if (question == nullptr || m_question_open)
+    {
+        return;
+    }
+    std::vector<std::string> names;
+    for (const ItemResult& result : m_job->Results())
+    {
+        names.push_back(result.name);
+    }
+    m_question_open = true;
+    std::vector<UI::DialogButton> buttons;
+    buttons.push_back({"Continue", UI::ButtonKind::Primary, [this]
+                       {
+                           m_question_open = false;
+                           m_job->Answer(CopyAnswer::Continue);
+                       }});
+    buttons.push_back({"Stop", UI::ButtonKind::Default, [this]
+                       {
+                           m_question_open = false;
+                           m_job->Answer(CopyAnswer::Stop);
+                       }});
+    // The toolkit cannot close a dialog from outside, so Escape is this window's Cancel here.
+    m_window.ShowDialog("An item cannot be read", QuestionBody(*question, names),
+                        std::move(buttons),
+                        [this]
+                        {
+                            m_question_open = false;
+                            CancelCopy();
+                        });
+}
+
+void View::CancelCopy()
+{
+    if (m_job == nullptr || m_stopping)
+    {
+        return;
+    }
+    m_stopping = true;
+    m_job->Cancel();
+    m_row_cancel->SetEnabled(false);
+    UpdateRow();
+}
+
+void View::Close()
+{
+    if (m_job == nullptr)
+    {
+        m_finish();
+        return;
+    }
+    if (m_close_asked)
+    {
+        return;
+    }
+    m_close_asked = true;
+    std::vector<UI::DialogButton> buttons;
+    buttons.push_back({"Stop Copying", UI::ButtonKind::Destructive, [this]
+                       {
+                           m_close_asked = false;
+                           StopAndFinish();
+                       }});
+    buttons.push_back({"Keep Copying", UI::ButtonKind::Default, [this] { m_close_asked = false; }});
+    m_window.ShowDialog("Stop copying?",
+                        "Items copied so far stay; the one in progress is removed.",
+                        std::move(buttons), [this] { m_close_asked = false; });
+}
+
+void View::StopAndFinish()
+{
+    if (m_job != nullptr)
+    {
+        m_job->Cancel();
+        while (m_job->Step())
+        {
+        }
+        m_job.reset();
+        m_job_points.clear();
+        m_changed.clear();
+        m_window.CancelTimer(m_copy_timer);
+        m_copy_timer = 0;
+    }
+    m_finish();
+}
+
+UI::Widget& View::CopyRow()
+{
+    return *m_row;
+}
+
+UI::Label& View::CopyLabel()
+{
+    return *m_row_label;
+}
+
+UI::ProgressBar& View::CopyBar()
+{
+    return *m_row_bar;
+}
+
+void View::FinishCopy()
+{
+    const CopyState state = m_job->Progress().state;
+    const std::vector<std::string> lines = ReportLines(*m_job, ReportLinesMax, m_changed);
+    const bool clean = state == CopyState::Done && lines.empty();
+    const size_t items = m_job->Results().size();
+    std::string made;
+    for (const ItemResult& result : m_job->Results())
+    {
+        if (result.whole)
+        {
+            made = result.made;
+            break;
+        }
+    }
+    const std::string folder = m_job_folder;
+    m_job.reset();
+    m_job_points.clear();
+    m_changed.clear();
+    m_window.CancelTimer(m_copy_timer);
+    m_copy_timer = 0;
+    m_stopping = false;
+    m_row->SetVisible(false);
+    m_row_cancel->SetEnabled(true);
+
+    if (folder == m_model.Path())
+    {
+        if (!made.empty())
+        {
+            m_model.Select(made);
+        }
+        m_model.Reload();
+        if (clean)
+        {
+            m_carry = "Copied " + Plural(items, "item", "items");
+        }
+        Begin();
+    }
+    else if (clean)
+    {
+        m_message = "Copied " + Plural(items, "item", "items");
+        m_status->SetText(m_message);
+    }
+    if (!clean)
+    {
+        std::string body;
+        for (const std::string& line : lines)
+        {
+            body += body.empty() ? "" : "\n";
+            body += line;
+        }
+        const char* title = state == CopyState::Stopped     ? "The copy stopped"
+                            : state == CopyState::Cancelled ? "The copy was cancelled"
+                                                            : "Some items were not copied";
+        m_alert_title = title;
+        m_alert_body = body;
+        m_window.ShowAlert(title, body, {UI::DialogButton{"OK", UI::ButtonKind::Primary, {}}},
+                           UI::AlertType::Error);
+    }
+    SyncMenus();
+}
+
+void View::PlaceMenu(const Place& place, UI::Point point)
+{
+    UI::MenuModel menu;
+    const std::string path = place.path;
+    menu.AddItem("Open", [this, path] { GoTo(path); });
+    if (!place.disk.empty())
+    {
+        menu.AddItem("Eject", [this, path] { EjectVolume(path); });
+    }
+    m_window.OpenMenuAt(std::move(menu), point);
+}
+
 void View::ContextMenu(UI::Point point)
 {
+    const size_t row = std::exchange(m_context_row, UI::ListView::None);
+    if (row < m_places.size() && m_places[row].kind == PlaceKind::Volume)
+    {
+        PlaceMenu(m_places[row], point);
+        return;
+    }
     UI::MenuModel menu;
     const bool item = m_model.Selected() != nullptr;
     if (item)
@@ -922,6 +1639,7 @@ void View::ContextMenu(UI::Point point)
         menu.AddItem("Open", [this] { OpenSelected(); });
         menu.AddItem("Open With Notes", [this] { OpenWith(NotesApp); });
         menu.AddItem("Open With Viewer", [this] { OpenWith(ViewerApp); });
+        menu.AddItem("Copy", [this] { CopySelected(); }).enabled = CurrentMenuState().copy;
         if (m_model.InTrash())
         {
             menu.AddItem("Put Back", [this] { PutBackSelected(); });
@@ -939,6 +1657,7 @@ void View::ContextMenu(UI::Point point)
     else
     {
         menu.AddItem("New Folder", [this] { NewFolder(); });
+        menu.AddItem("Paste", [this] { Paste(); }).enabled = CurrentMenuState().paste;
         menu.AddCheckItem("Show Hidden Files", m_model.ShowHidden(), [this] { ShowHidden(); });
     }
     m_window.OpenMenuAt(std::move(menu), point);

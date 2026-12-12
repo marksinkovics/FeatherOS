@@ -61,7 +61,12 @@ int64_t Round::UiAt(int64_t real)
 
 void Round::Tick(int64_t now)
 {
+    m_seat->Tick(now);
     m_server->Tick(now);
+    if (m_idle.Fire(now))
+    {
+        m_server->CloseForLock();
+    }
     m_host->ReportRoles();
     const int64_t ui = UiAt(now);
     m_desk->Tick(ui);
@@ -76,8 +81,10 @@ void Round::ApplyInput()
 {
     while (m_host->ApplyNextInput())
     {
+        m_idle.Activity(m_host->Time());
         Settle();
     }
+    // Injected reports are not activity: only a person at a device keeps the screen open.
     // Injected reports go between the devices' whole ones, and few enough not to stall a frame.
     for (uint32_t count = 0; count < Injector::PerWake && m_server->InjectionPending(); ++count)
     {
@@ -160,7 +167,9 @@ int32_t Round::Timeout(int64_t now_us) const
     };
     earlier(m_server->NextDeadline());
     earlier(m_shell_link->NextDeadline());
+    earlier(m_idle.Deadline());
     earlier(m_server->FrameWake());
+    earlier(m_seat->NextRepeat());
     // State for the shell that did not fit its queue, which has room again.
     if (m_shell_link->Waiting())
     {
@@ -371,6 +380,10 @@ void Round::Settle()
         m_stage->GetCursor().SetSize(Wm::Px(static_cast<int32_t>(look.pointer_size), m_scale));
         m_seat->SetNaturalScroll((look.flags & Wire::LookScrollTraditional) == 0);
         m_seat->SetPointerSpeed(look.pointer_speed);
+        const uint32_t delay = ((look.flags >> Wire::LookRepeatDelayShift) & 0xFF) * 10;
+        const uint32_t rate = (look.flags >> Wire::LookRepeatRateShift) & 0xFF;
+        m_seat->SetKeyRepeat(rate == 0 ? 0 : delay, rate);
+        m_idle.Configure(look.idle_seconds, m_host->Time());
     }
     // A registration the server ignored (a key of the window table, a key held twice, past 32).
     if (m_server->ShortcutsRefused() != m_shortcuts_reported)

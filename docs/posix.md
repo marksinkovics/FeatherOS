@@ -198,14 +198,15 @@ Differences:
 
 ### `time.h`
 
-There are no time zones: every time is UTC.
+One zone for the whole process: `TZ`, else the name in `/etc/timezone`, else UTC (`docs/design/time-zones.md`).
 
 - **Clocks:** `time`, `clock_gettime` with `CLOCK_REALTIME` (10 ms timer ticks, in nanoseconds) and `CLOCK_MONOTONIC` (nanoseconds since boot: the timer tick plus the CPU's fine counter, so it resolves far below the 10 ms tick, and agrees with the tick-based uptime to within 10 ms; an x86-64 CPU without an invariant TSC outside a hypervisor has tick resolution), `clock_getres`, which gives 10 ms for `CLOCK_REALTIME` and 1 ns for `CLOCK_MONOTONIC` (the unit, not a guarantee on that CPU), and `clock_settime` for `CLOCK_REALTIME`, which any process may call.
 - **Conversions:**
-  - `gmtime` and `gmtime_r`; `localtime` and `localtime_r` return the same as gmtime.
-  - `mktime` and `timegm`, which normalize out-of-range fields.
+  - `gmtime` and `gmtime_r`.
+  - `localtime` and `localtime_r`, `tzset`, `tzname`, `timezone` and `daylight`: the zone is a TZif file (version 2 or later, at most 512 transitions, 64 types and 16 KiB) of `/system/zoneinfo/` named by `TZ` or `/etc/timezone`, or a POSIX `TZ` string with `M`, `J` and day rules. `TZ` is read again on each call, `/etc/timezone` at the first use and at `tzset`. A name with a character outside `[A-Za-z0-9_+-/]`, a leading slash or over 64 bytes is not opened as a file. A broken file or name gives UTC.
+  - `mktime` and `timegm`, which normalize out-of-range fields; `mktime` reads the fields in the zone, takes the earlier instant of a repeated hour unless `tm_isdst` is 0 or 1 to choose, and the instant after a skipped hour.
   - `asctime` and `ctime`.
-  - `strftime` with every C99 conversion, in the C locale.
+  - `strftime` with every C99 conversion, in the C locale. `%Z` and `%z` give the abbreviation and offset of the zone at that time with `tm_isdst` as given; `struct tm` has no `tm_zone` or `tm_gmtoff`, so a `gmtime` result prints the process's zone, not UTC.
 - **Sleeping:** `nanosleep`, in whole milliseconds (the kernel sleeps whole timer ticks, so the library finishes the remainder against `CLOCK_MONOTONIC`; `usleep`, `poll` timeouts and `pthread_cond_timedwait` do the same); a signal cuts it short with `EINTR` and the time left in `remaining`.
 
 Differences:
@@ -495,7 +496,7 @@ These need kernel features that do not exist yet. Each one is planned in [roadma
 | C11 `threads.h`, read-write locks, barriers | Not needed by any program yet | Not scheduled |
 | `mprotect`, `mremap`, file-backed `mmap`, `MAP_FIXED`, `PROT_EXEC` | `mmap` and `munmap` cover anonymous and memory-object mappings, populated and non-executable only | [roadmap.md](roadmap.md) |
 | `locale.h`, `wchar.h`, multibyte functions but `uchar.h`'s | ASCII and the `"C"` locale only; `uchar.h` converts UTF-8 | Not scheduled |
-| Time zones | Everything is UTC | Not scheduled |
+| Time zones | One zone per process (`TZ`, `/etc/timezone`); no `tm_zone` or `tm_gmtoff`, no old alias names such as `US/Eastern`; times before 1970 fail | Per-user zones not scheduled |
 | `fchmod`, `fchown`, `getpwent`, enforcement of owners and modes, names in `chown` | The ids and rights are in the kernel (`getuid` and the `set*id` calls work); ext2, ext3 and ext4 store owners and modes and `chmod`, `chown`, `lchown` and `umask` change them, but nothing checks them yet | `docs/plans/rights.md` |
 | `select` | `poll` does the same job | Not scheduled |
 | Dynamic linking, `dlopen` | Static PIEs only | [ideas.md](ideas.md) |

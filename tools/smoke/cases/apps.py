@@ -16,7 +16,15 @@ from smoke.cases.games import GAMES_TIMEOUT_SECONDS, DesktopGames, GamesPart
 from smoke.cases.screen import PixelAt
 from smoke.cases.shell_ui import STARTED_SHELL, STATUS, ShellUi
 from smoke.cases.wm import SUPER_KEY
-from smoke.disk_checks import Debugfs, E2fsck, FindE2fsprogs, PartitionBytes
+from smoke.disk_checks import (
+    Debugfs,
+    E2fsck,
+    FindE2fsprogs,
+    FsckFat,
+    MtoolsSpec,
+    Mtype,
+    PartitionBytes,
+)
 from smoke.qemu import SendQmpCommand
 from smoke.terminal import SHELL_PROMPT
 
@@ -56,6 +64,7 @@ PARTS = (
     "notes",
     "tasks",
     "viewer",
+    "files-usb",
     "together",
     "games",
 )
@@ -106,6 +115,25 @@ VIEWER_SCRIPT = (
     "dump --desktop",
 )
 VIEWER_SHOT_STEP, VIEWER_DESKTOP_STEP = 5, 6
+
+# U2b: Files ejects the stick on Super+E, with its folder on the stick. An app
+# that `desktop` starts never holds Mount, so the compositor starts this Files
+# itself (--start-role) and it holds the compositor's rights. The kernel's
+# line, Files' places line and the /proc/mounts text it logs after the call
+# must all show the stick gone. (The role is `assistive`, the one `uitest`
+# would take, so the keys come from QEMU; the `nop` app only gives the command
+# the --start that the harness splits its echo at.)
+USB_EJECTED = b"Storage: sda: ejected, safe to unplug"
+USB_EJECT_SECONDS = 60
+# U4c, S1: a file of Home is copied to the stick with Super+C and Super+V,
+# and the stick's small file back into Home, before the eject. This Files has
+# no HOME, so its Home is "/"; ZZseed.txt sorts last there and USBFILE.TXT
+# last on the stick, so End selects them. The log cannot be read while the
+# guest runs, so each step waits a fixed time.
+USB_SEED = "/ZZseed.txt"
+USB_SEED_NAME = "ZZseed.txt"
+USB_SEED_TEXT = "usbseed"
+USB_COPY_SECONDS = 4
 
 
 def DecodePng(data):
@@ -205,7 +233,7 @@ class Apps(GamesPart, ShellUi):
         if self.apps_part not in PARTS:
             raise RuntimeError(
                 f"APPS_PART={self.apps_part} is not terminal, files, "
-                "settings, notes, tasks, viewer, together or games"
+                "settings, notes, tasks, viewer, files-usb, together or games"
             )
 
     @property
@@ -218,6 +246,7 @@ class Apps(GamesPart, ShellUi):
             "tasks": "tasks,busy",
             "files": "files",
             "viewer": "files",
+            "files-usb": "nop",
             "settings": "settings",
             "terminal": "terminal,terminal2",
             "together": "terminal,files,settings",
@@ -232,6 +261,11 @@ class Apps(GamesPart, ShellUi):
         if self.apps_part == "viewer":
             compositor += (
                 f" --start-role tester 'uitest --script {VIEWER_SCRIPT_PATH}'"
+            )
+        if self.apps_part == "files-usb":
+            compositor += (
+                f" --start-role assistive 'files --log {FILES_LOG}"
+                f" {STICK_POINT}'"
             )
         return (
             f"desktop --user {USER} --log --apps /tmp/apps "
@@ -280,6 +314,9 @@ class Apps(GamesPart, ShellUi):
             return
         if self.apps_part == "viewer":
             yield from self.ViewerMain()
+            return
+        if self.apps_part == "files-usb":
+            yield from self.FilesUsbMain()
             return
         if self.apps_part != "notes":
             yield from super().Main()
@@ -637,6 +674,113 @@ class Apps(GamesPart, ShellUi):
         for name in ("hello.txt", KEPT, TRASHED):
             if f"name {name}" not in lines:
                 return f"{FILES_LOG} never listed {name}: {lines!r}"
+        return None
+
+    def FilesUsbMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        for line in (
+            "mkdir /tmp/apps",
+            f"mkdir {STICK_POINT}",
+            f"write {USB_SEED} {USB_SEED_TEXT}",
+            "echo name=Nop > /tmp/apps/nop.app",
+            "echo command=/system/echo >> /tmp/apps/nop.app",
+        ):
+            yield from self.Shell(line)
+        yield from self.FilesStick()
+        if self.failure is not None:
+            return
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Until(
+            mark,
+            "the Files window",
+            lambda scene: self.Frame(scene, "Files") is not None,
+        )
+        time.sleep(2)
+        yield from self.Switch("Files")
+        self.stage = "copying between Home and the stick"
+        self.Tap("end")
+        time.sleep(1)
+        self.SuperKey("c")
+        time.sleep(1)
+        self.Tap("f6")
+        time.sleep(1)
+        self.Tap("home")
+        time.sleep(USB_COPY_SECONDS)
+        self.SuperKey("v")
+        time.sleep(USB_COPY_SECONDS)
+        self.Tap("f6")
+        time.sleep(1)
+        self.Tap("f6")
+        time.sleep(1)
+        self.Tap("end")
+        time.sleep(1)
+        self.SuperKey("c")
+        time.sleep(1)
+        self.Tap("f6")
+        time.sleep(1)
+        self.Tap("end")
+        time.sleep(USB_COPY_SECONDS)
+        self.SuperKey("v")
+        time.sleep(USB_COPY_SECONDS)
+        self.SuperKey("e")
+        self.stage = "the kernel's line that the stick is ejected"
+        deadline = time.monotonic() + USB_EJECT_SECONDS
+        while USB_EJECTED not in self.out[mark:]:
+            if time.monotonic() > deadline:
+                self.failure = "the kernel never said the stick was ejected"
+                return
+            yield
+        time.sleep(3)
+
+    def FilesUsbCheck(self):
+        debugfs = FindE2fsprogs("debugfs")
+        e2fsck = FindE2fsprogs("e2fsck")
+        if debugfs is None or e2fsck is None:
+            return "debugfs not found; install e2fsprogs"
+        with tempfile.TemporaryDirectory() as work:
+            volume = Path(work) / "root.img"
+            volume.write_bytes(
+                PartitionBytes(self.args.disk, ROOT_START, FAT16_START)
+            )
+            subprocess.run([e2fsck, "-fy", str(volume)], capture_output=True)
+            log = Debugfs(debugfs, str(volume), f"cat {FILES_LOG}").decode()
+            seed = Debugfs(debugfs, str(volume), f"cat {USB_SEED}")
+            back = Debugfs(
+                debugfs, str(volume), f"cat /{usb_disks.SMALL_FILE}"
+            )
+            clean = E2fsck(str(volume))
+        if clean is not None:
+            return clean
+        image = Path(self.args.disk).parent / "files-usb.img"
+        spec = MtoolsSpec(image, usb_disks.FAT16_START)
+        if not seed or Mtype(spec, USB_SEED_NAME) != seed:
+            return f"the stick's {USB_SEED_NAME} is not Home's: {seed!r}"
+        if back != usb_disks.SMALL_CONTENTS:
+            return f"Home's {usb_disks.SMALL_FILE} is wrong: {back!r}"
+        fat = FsckFat(
+            image,
+            usb_disks.FAT16_START,
+            usb_disks.FAT16_START + usb_disks.FAT16_SECTORS,
+        )
+        if fat is not None:
+            return fat
+        lines = log.split("\n")
+        places = [line for line in lines if line.startswith("places")]
+        if not any(STICK_POINT in line for line in places):
+            return f"{FILES_LOG} never showed the stick's row: {lines!r}"
+        if STICK_POINT in places[-1]:
+            return f"the last places line still has the stick: {places[-1]!r}"
+        mounts = [line for line in lines if line.startswith("mounts")]
+        if not mounts:
+            return f"{FILES_LOG} has no mounts line: {lines!r}"
+        if STICK_POINT in mounts[-1] or len(mounts[-1]) <= len("mounts "):
+            return f"the mounts line after the eject is wrong: {mounts[-1]!r}"
         return None
 
     def ViewerMain(self):
@@ -1071,6 +1215,8 @@ class Apps(GamesPart, ShellUi):
             return self.FilesCheck()
         if problem is None and self.apps_part == "viewer":
             return self.ViewerCheck()
+        if problem is None and self.apps_part == "files-usb":
+            return self.FilesUsbCheck()
         if problem is not None or self.apps_part != "notes":
             return problem
         debugfs = FindE2fsprogs("debugfs")

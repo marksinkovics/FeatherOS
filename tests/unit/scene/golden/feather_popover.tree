@@ -1,0 +1,83 @@
+Dialog "Feather menu" {Enabled,Visible}
+  Generic "" {Enabled,Visible}
+    Generic "" {Enabled,Visible}
+      Image "" {Enabled,Visible}
+      Label "FeatherOS" {Enabled,Visible}
+    MenuItem "About FeatherOS" {Enabled,Visible}
+      Image "" {Enabled,Visible}
+      Label "About FeatherOS" {Enabled,Visible}
+    MenuItem "Quill Command Center" {Enabled,Visible}
+      Image "" {Enabled,Visible}
+      Label "Quill Command Center" {Enabled,Visible}
+    MenuItem "System Settings…" {Enabled,Visible}
+      Image "" {Enabled,Visible}
+      Label "System Settings…" {Enabled,Visible}
+    MenuItem "Task Manager" {Enabled,Visible}
+      Image "" {Enabled,Visible}
+      Label "Task Manager" {Enabled,Visible}
+    MenuItem "Force Quit…" {Enabled,Visible}
+      Image "" {Enabled,Visible}
+      Label "Force Quit…" {Enabled,Visible}
+    Separator "" {Enabled,Visible}
+    MenuItem "Lock Screen" {Enabled,Visible}
+      Image "" {Enabled,Visible}
+      Label "Lock Screen" {Enabled,Visible}
+    MenuItem "Log Out…" {Enabled,Visible}
+      Image "" {Enabled,Visible}
+      Label "Log Out…" {Enabled,Visible}
+    Separator "" {Enabled,Visible}
+    MenuItem "Sleep" {Enabled,Visible}
+      Image "" {Enabled,Visible}
+      Label "Sleep" {Enabled,Visible}
+    MenuItem "Restart…" {Enabled,Visible}
+      Image "" {Enabled,Visible}
+      Label "Restart…" {Enabled,Visible}
+    MenuItem "Shut Down…" {Enabled,Visible}
+      Image "" {Enabled,Visible}
+      Label "Shut Down…" {Enabled,Visible}
+  Generic "" {Enabled,Visible}
+    TextField "Search apps and settings" {Enabled,Visible,Focusable,Focused}
+    Generic "" {Enabled,Visible}
+      Generic "" {Enabled,Visible}
+        Button "Favorites" {Enabled,Visible}
+          Label "Favorites" {Enabled,Visible}
+        Button "Recent" {Enabled,Visible}
+          Label "Recent" {Enabled,Visible}
+        Button "All" {Enabled,Visible}
+          Label "All" {Enabled,Visible}
+        Button "Accessories" {Enabled,Visible}
+          Label "Accessories" {Enabled,Visible}
+      Generic "" {Enabled,Visible}
+        Button "Games" {Enabled,Visible}
+          Label "Games" {Enabled,Visible}
+        Button "System" {Enabled,Visible}
+          Label "System" {Enabled,Visible}
+        Button "Settings" {Enabled,Visible}
+          Label "Settings" {Enabled,Visible}
+    ScrollView "Results" {Enabled,Visible}
+      Generic "" {Enabled,Visible}
+        ListItem "Files" {Enabled,Visible}
+          Generic "" {Enabled,Visible}
+          Generic "" {Enabled,Visible}
+            Label "Files" {Enabled,Visible}
+            Label "Browse folders and open files" {Enabled,Visible}
+        ListItem "Terminal" {Enabled,Visible}
+          Generic "" {Enabled,Visible}
+          Generic "" {Enabled,Visible}
+            Label "Terminal" {Enabled,Visible}
+            Label "Run the shell in a window" {Enabled,Visible}
+        ListItem "Settings" {Enabled,Visible}
+          Generic "" {Enabled,Visible}
+          Generic "" {Enabled,Visible}
+            Label "Settings" {Enabled,Visible}
+            Label "Change how the desktop looks and behaves" {Enabled,Visible}
+        ListItem "Task Manager" {Enabled,Visible}
+          Generic "" {Enabled,Visible}
+          Generic "" {Enabled,Visible}
+            Label "Task Manager" {Enabled,Visible}
+            Label "Processes and performance" {Enabled,Visible}
+        ListItem "Notes" {Enabled,Visible}
+          Generic "" {Enabled,Visible}
+          Generic "" {Enabled,Visible}
+            Label "Notes" {Enabled,Visible}
+            Label "Write and edit plain text" {Enabled,Visible}

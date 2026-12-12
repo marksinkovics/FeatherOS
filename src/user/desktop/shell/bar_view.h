@@ -39,6 +39,10 @@ public:
         std::function<void(int delta)> move;
         std::function<void()> enter;
         std::function<void()> leave;
+        // Customize mode: the × of a status item or Delete on the focused one, and a status item
+        // dropped with the pointer at `x` of the bar.
+        std::function<void(size_t item)> remove;
+        std::function<void(size_t item, int32_t x)> drop;
     };
 
     BarView(const BarModel& model, Callbacks callbacks);
@@ -56,6 +60,9 @@ public:
 
     // The item that is open (accent) or has the keyboard (raised, ringed).
     void SetTracking(BarMode mode, size_t item);
+    // Customize mode: the status items wear the outline and the ×, and no item opens a menu.
+    void SetEditing(bool editing);
+    bool Editing() const;
     // The widget of a shown item, null for another; the menu is placed under it.
     UI::Widget* TileOf(size_t item) const;
 
@@ -72,6 +79,7 @@ private:
 
     const BarModel& m_model;
     Callbacks m_callbacks;
+    bool m_editing = false;
     BarMode m_mode = BarMode::Idle;
     size_t m_tracked = NoBarItem;
     std::vector<BarTile*> m_tiles;

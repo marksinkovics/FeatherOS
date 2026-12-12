@@ -1,5 +1,7 @@
 #include "kernel/boot_options.h"
 
+#include "user/keymap/keymap.h"
+
 namespace FeatherOS::BootOptions
 {
 namespace
@@ -28,6 +30,8 @@ constexpr size_t BootOptionLength = sizeof(BootOption) - 1;
 
 constexpr char ApicOption[] = "apic=";
 constexpr size_t ApicOptionLength = sizeof(ApicOption) - 1;
+constexpr char KeymapOption[] = "keymap=";
+constexpr size_t KeymapOptionLength = sizeof(KeymapOption) - 1;
 constexpr char SessionOption[] = "session=";
 constexpr size_t SessionOptionLength = sizeof(SessionOption) - 1;
 
@@ -512,6 +516,19 @@ void SelectRecovery(bool recovery)
 bool SelectedRecovery()
 {
     return selected_recovery;
+}
+
+uint8_t ParseKeymap(const char* command_line)
+{
+    const char* value = nullptr;
+    size_t length = 0;
+    uint8_t layout = 0;
+    if (LastValue(command_line, KeymapOption, KeymapOptionLength, &value, &length) &&
+        Keymap::FindLayout(value, length, &layout))
+    {
+        return layout;
+    }
+    return Keymap::LayoutUs;
 }
 
 SessionMode ParseSession(const char* command_line)

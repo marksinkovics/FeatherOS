@@ -30,8 +30,10 @@ TOGGLES = (
     "STORAGE_TEST",
     "NETWORK_TEST",
     "CALC_TEST",
+    "TIMEZONE_TEST",
     "SHELL_TEST",
     "INPUT_TEST",
+    "KEYMAP_TEST",
     "ROOT_TEST",
     "ROOT_DISK_TEST",
     "GRAPHICS_TEST",
@@ -474,6 +476,14 @@ CASES = [
     # The desk's icons and its root menu (SHELL_UI_PART=icons, M42b A7b, T19
     # and T29): three icons, a right press on the bare desk, a double click.
     *Both(350, "shell_ui_icons", SHELL_UI_TEST=ON, SHELL_UI_PART="icons"),
+    # Customize mode (SHELL_UI_PART=customize, M42b A8b, T20 and T30): the
+    # bar's cross and drag, the dock's cross, Escape, and the settings read
+    # back.
+    *Both(
+        360, "shell_ui_customize", SHELL_UI_TEST=ON, SHELL_UI_PART="customize"
+    ),
+    # The Feather popover (SHELL_UI_PART=feather, M42 A4, T50).
+    *Both(346, "shell_ui_feather", SHELL_UI_TEST=ON, SHELL_UI_PART="feather"),
     # The almost-full and quit-unexpectedly notices (M45 N2, T42).
     *Both(254, "polish_states", POLISH_TEST=ON, POLISH_PART="states"),
     # The desktop at 200% against guirender (M45 Q4, T46).
@@ -508,6 +518,10 @@ CASES = [
     # from Files by a double click that uitest makes; the window's title and
     # its screenshot's pixels are checked, the screenshot read by debugfs.
     *Both(256, "apps_viewer", APPS_TEST=ON, APPS_PART="viewer"),
+    # Eject in Files under desktop (APPS_PART=files-usb, U2b): uitest
+    # right-clicks the stick's row and takes Eject; the kernel's line, the
+    # places line and the mounts line of Files' --log show the stick gone.
+    *Both(258, "apps_files_usb", APPS_TEST=ON, APPS_PART="files-usb"),
     # Settings under desktop (APPS_PART=settings, M44 C2, C4): the mode is set
     # to Light by keys (the window turns light and desktop.conf holds it, read
     # by debugfs), Super+W closes the window and Super+, opens it again.
@@ -620,6 +634,7 @@ CASES = [
     *Both(340, "games_featherfall", GRAPHICS_TEST=ON, GAMES_DESKTOP=ON),
     *Both(342, "games_wickdeep", DUNGEON_TEST=ON, GAMES_DESKTOP=ON),
     *Both(344, "apps_games", APPS_TEST=ON, APPS_PART="games"),
+    *Both(380, "timezone", TIMEZONE_TEST=ON),
     # The same at 1920x1080 (M41 T23).
     *Both(170, "elements_1080p", ELEMENTS_TEST=ON, SCREEN="1920x1080"),
     # sectest's cases as user 1000 (security design T16 to T19, T21 to T23).
@@ -646,6 +661,9 @@ CASES = [
     # A person's session (M43 B8, T22): no password, log out with a hung
     # window, log in again, restart, shut down and the closed journal.
     *Both(246, "session_end", SESSION_TEST=ON, SESSION_PART="session"),
+    # The lock after idle time (M44 D29): lock.idle=1 in the settings file, a
+    # key postpones it, the idle desktop locks and Enter opens it.
+    *Both(390, "session_idle", SESSION_TEST=ON, SESSION_PART="idle"),
     Case(
         "248_x86_64_session_lock_1080p",
         "x86_64",
@@ -746,6 +764,9 @@ CASES = [
         KERNEL_CALIBRATE="hpet",
         EXPECT_CALIBRATE="hpet",
     ),
+    # M45b keyboard layouts on the consoles: typed through QEMU's keyboard.
+    *Both(370, "keymap_gb_console", KEYMAP_TEST=ON, KERNEL_KEYMAP="gb"),
+    *Both(372, "keymap_hu_console", KEYMAP_TEST=ON, KERNEL_KEYMAP="hu"),
 ]
 
 
@@ -769,6 +790,7 @@ def Environment(arch, build_type, settings=None, out_dir=None):
         "EXPECT_APIC",
         "KERNEL_CALIBRATE",
         "EXPECT_CALIBRATE",
+        "KERNEL_KEYMAP",
         "SCREEN",
         "SCREEN_GRANTED",
         "SCALE",

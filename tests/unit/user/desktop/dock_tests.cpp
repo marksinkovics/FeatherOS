@@ -771,3 +771,51 @@ TEST_CASE("dock: a column too long for the screen leaves items out, bar and marg
     CHECK(dock.Layout().height <= DockAvailableVertical(480, 28));
     CHECK(dock.Layout().left_out > 0);
 }
+
+TEST_CASE("dock customize: unpin, move by a drop and pin", "[dock]")
+{
+    const Session::Registry registry = MakeRegistry({"a", "b", "c", "d"});
+    ShellMirror mirror;
+    SetState(mirror, 1, 0);
+    DockModel dock;
+    dock.SetTrash(true);
+    dock.SetPinned({"a", "b", "c"});
+    dock.SetGeometry(44, DockAvailable(1024));
+    dock.Update(mirror, registry, 0);
+    Recorder actions;
+    const auto along = [&](size_t item, bool end)
+    {
+        for (const DockSlot& slot : dock.Layout().slots)
+        {
+            if (slot.item == item)
+            {
+                return end ? slot.rect.x + slot.rect.width : slot.rect.x;
+            }
+        }
+        return 0;
+    };
+
+    CHECK(dock.Unpinned(registry) == std::vector<std::string>{"d"});
+    // Dropped past the last item, then before the first, then on the spot.
+    REQUIRE(dock.MovePin(0, along(2, true) + 5, actions));
+    CHECK(dock.Pinned() == std::vector<std::string>{"b", "c", "a"});
+    dock.Update(mirror, registry, 0);
+    REQUIRE(dock.MovePin(2, 0, actions));
+    CHECK(dock.Pinned() == std::vector<std::string>{"a", "b", "c"});
+    actions.calls.clear();
+    dock.Update(mirror, registry, 0);
+    REQUIRE(dock.MovePin(1, along(1, false), actions));
+    CHECK(actions.calls.empty());
+
+    REQUIRE(dock.Unpin(1, actions));
+    CHECK(actions.last_pinned == std::vector<std::string>{"a", "c"});
+    dock.Update(mirror, registry, 0);
+    CHECK(dock.Unpinned(registry) == std::vector<std::string>{"b", "d"});
+    CHECK(dock.Pin("d", actions));
+    CHECK(actions.last_pinned == std::vector<std::string>{"a", "c", "d"});
+    CHECK_FALSE(dock.Pin("d", actions));
+    dock.Update(mirror, registry, 0);
+    // The separator and the trash are not pinned.
+    CHECK_FALSE(dock.Unpin(dock.Items().size() - 1, actions));
+    CHECK_FALSE(dock.MovePin(99, 0, actions));
+}

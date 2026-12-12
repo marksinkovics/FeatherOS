@@ -1,11 +1,13 @@
 #include "user/desktop/shell/bar_view.h"
 
+#include "user/desktop/shell/customize.h"
 #include "user/text/layout.h"
 #include "user/ui/art.h"
 #include "user/ui/event.h"
 #include "user/ui/fonts.h"
 #include "user/ui/glyph_ids.h"
 
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <utility>
@@ -19,6 +21,13 @@ namespace
 constexpr uint16_t KeyLeft = 105;
 constexpr uint16_t KeyRight = 106;
 constexpr uint16_t KeyDown = 108;
+constexpr uint16_t KeyDelete = 111;
+
+bool IsStatus(BarItemKind kind)
+{
+    return kind == BarItemKind::Quill || kind == BarItemKind::Workspaces ||
+           kind == BarItemKind::Notifications || kind == BarItemKind::Clock;
+}
 
 Text::Style BarStyle(bool tabular, int32_t scale)
 {
@@ -71,6 +80,10 @@ public:
 
     bool OnPointer(const UI::PointerEvent& event) override
     {
+        if (m_view.m_editing)
+        {
+            return EditPointer(event);
+        }
         const bool has_menu = m_view.m_model.MenuOf(m_item) != nullptr;
         if (event.kind == UI::PointerKind::Enter)
         {
@@ -121,6 +134,11 @@ public:
         }
         const int32_t glyph = Px(BarStatusGlyph);
         const int32_t glyph_top = (item_height - glyph) / 2;
+        const bool editable = m_view.m_editing && IsStatus(item.kind);
+        if (editable && m_moved)
+        {
+            canvas.FillRoundedRectangle({0, 0, width, item_height}, radius, theme.raised);
+        }
         switch (item.kind)
         {
         case BarItemKind::Feather:
@@ -154,9 +172,79 @@ public:
             DrawPills(canvas, theme);
             break;
         }
+        if (editable)
+        {
+            DrawEditOutline(canvas, {0, 0, width, item_height}, Px(1), theme.accent);
+            DrawEditCross(canvas, CrossRect(), theme.accent, theme.on_accent);
+        }
     }
 
 private:
+    UI::Rectangle CrossRect() const
+    {
+        const int32_t size = Px(EditBarCross);
+        return {Bounds().width - size, 0, size, size};
+    }
+
+    bool EditPointer(const UI::PointerEvent& event)
+    {
+        const BarItem& item = m_view.m_model.Items()[m_item];
+        if (!IsStatus(item.kind))
+        {
+            return event.kind == UI::PointerKind::Press;
+        }
+        switch (event.kind)
+        {
+        case UI::PointerKind::Press:
+            if (event.button != UI::Button::Left)
+            {
+                return false;
+            }
+            m_down = true;
+            m_moved = false;
+            m_press = event.position;
+            return true;
+        case UI::PointerKind::Move:
+            if (m_down && std::abs(event.position.x - m_press.x) > Px(EditDragSlop) && !m_moved)
+            {
+                m_moved = true;
+                Invalidate();
+            }
+            return m_down;
+        case UI::PointerKind::Release:
+        {
+            if (!m_down || event.button != UI::Button::Left)
+            {
+                return false;
+            }
+            const bool moved = m_moved;
+            m_down = false;
+            m_moved = false;
+            Invalidate();
+            const UI::Rectangle cross = CrossRect();
+            if (moved)
+            {
+                if (m_view.m_callbacks.drop)
+                {
+                    m_view.m_callbacks.drop(m_item, Bounds().x + event.position.x);
+                }
+            }
+            else if (event.position.x >= cross.x && event.position.y < cross.y + cross.height &&
+                     m_view.m_callbacks.remove)
+            {
+                m_view.m_callbacks.remove(m_item);
+            }
+            return true;
+        }
+        case UI::PointerKind::Cancel:
+            m_down = false;
+            m_moved = false;
+            return false;
+        default:
+            return false;
+        }
+    }
+
     void DrawText(Graphics::Canvas& canvas, const Text::Foreign& text, bool tabular,
                   Graphics::Color color)
     {
@@ -193,6 +281,9 @@ private:
     BarView& m_view;
     size_t m_item;
     Text::Layout m_layout;
+    bool m_down = false;
+    bool m_moved = false;
+    UI::Point m_press{0, 0};
 };
 
 BarView::BarView(const BarModel& model, Callbacks callbacks)
@@ -355,6 +446,24 @@ UI::Widget* BarView::TileOf(size_t item) const
     return nullptr;
 }
 
+void BarView::SetEditing(bool editing)
+{
+    if (m_editing == editing)
+    {
+        return;
+    }
+    m_editing = editing;
+    for (BarTile* tile : m_tiles)
+    {
+        tile->Invalidate();
+    }
+}
+
+bool BarView::Editing() const
+{
+    return m_editing;
+}
+
 bool BarView::Focusable() const
 {
     return true;
@@ -373,6 +482,13 @@ bool BarView::OnKey(const UI::KeyEvent& event)
     }
     switch (event.code)
     {
+    case KeyDelete:
+        if (m_editing && m_tracked != NoBarItem && IsStatus(m_model.Items()[m_tracked].kind) &&
+            m_callbacks.remove)
+        {
+            m_callbacks.remove(m_tracked);
+        }
+        return m_editing;
     case KeyLeft:
     case KeyRight:
         if (m_callbacks.move)

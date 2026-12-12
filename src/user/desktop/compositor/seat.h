@@ -134,6 +134,12 @@ public:
     void SetNaturalScroll(bool natural);
     // Percent; 0 is 100.
     void SetPointerSpeed(uint32_t percent);
+    // Milliseconds before a held key repeats and repeats a second; a delay of 0 passes the
+    // keyboard's own repeats through. Else the seat sends them itself, from Tick.
+    void SetKeyRepeat(uint32_t delay_ms, uint32_t rate);
+    void Tick(int64_t now_ms);
+    // 0 while the first repeat is yet to be timed, the time of the next, or -1 for none.
+    int64_t NextRepeat() const;
 
     // One record of /dev/mouse, with the time of its report in milliseconds.
     void MouseRecord(uint16_t type, uint16_t code, int32_t value, uint32_t time_ms);
@@ -221,6 +227,12 @@ private:
     };
     HeldKey m_keys[MaxKeys] = {};
     uint32_t m_key_count = 0;
+
+    uint32_t m_repeat_delay = 0;
+    uint32_t m_repeat_rate = 25;
+    uint16_t m_repeat_code = 0;
+    bool m_repeat_arm = false;
+    int64_t m_repeat_next = -1;
 
     bool m_natural_scroll = false;
     int64_t m_speed = 100;

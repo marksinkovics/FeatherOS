@@ -39,15 +39,21 @@ struct Settings
     uint32_t workspaces = 4;
     std::vector<std::string> dock_items;
     uint32_t dock_position = 0; // bottom left right
+    // The bar's status items, left to right: quill workspaces notifications clock.
+    std::vector<std::string> bar_items = {"quill", "workspaces", "notifications", "clock"};
     uint32_t dock_size = 44;
     bool dnd = false;
     uint32_t notify_seconds = 5;
     bool scroll_natural = true;
     uint32_t pointer_speed = Wire::DefaultPointerSpeed;
+    uint32_t keyboard_layout = 0; // Keymap::Layout*
+    uint32_t repeat_delay = Wire::DefaultRepeatDelayMs;
+    uint32_t repeat_rate = Wire::DefaultRepeatRate;
     Screenshot::Folder screenshot_folder = Screenshot::Folder::Screenshots;
     // The desk's icons and its right-click menu (M42 1.13).
     bool desktop_icons = true;
     bool desktop_menu = true;
+    uint32_t lock_idle_minutes = 0; // off, 1, 5, 15, 30
 
     // Every other line, in order: the keys that do nothing yet (`dock.autohide`, `favorites`, ...)
     // and the ones a later version wrote. Written back as they were.

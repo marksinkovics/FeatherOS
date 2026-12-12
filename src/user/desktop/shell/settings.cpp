@@ -1,5 +1,7 @@
 #include "user/desktop/shell/settings.h"
 
+#include "user/keymap/keymap.h"
+
 #include "user/desktop/session/registry.h"
 #include "user/desktop/shell/dock_model.h"
 
@@ -45,7 +47,7 @@ bool PlainValue(std::string_view value)
 
 bool Number(std::string_view text, uint32_t low, uint32_t high, uint32_t* value)
 {
-    if (text.empty() || text.size() > 3)
+    if (text.empty() || text.size() > 4)
     {
         return false;
     }
@@ -121,6 +123,31 @@ bool Items(std::string_view text, std::vector<std::string>* items)
     return true;
 }
 
+bool StatusNames(std::string_view text, std::vector<std::string>* items)
+{
+    static constexpr std::string_view Known[] = {"quill", "workspaces", "notifications", "clock"};
+    std::vector<std::string> found;
+    size_t start = 0;
+    if (text == "-")
+    {
+        text = {};
+    }
+    while (!text.empty() && start <= text.size())
+    {
+        const size_t comma = std::min(text.find(',', start), text.size());
+        const std::string name(text.substr(start, comma - start));
+        if (std::find(std::begin(Known), std::end(Known), name) == std::end(Known) ||
+            std::find(found.begin(), found.end(), name) != found.end())
+        {
+            return false;
+        }
+        found.push_back(name);
+        start = comma + 1;
+    }
+    *items = std::move(found);
+    return true;
+}
+
 // False when the key is not one the shell acts on; `bad` when it is and the value is not valid.
 bool ApplyKnown(std::string_view key, std::string_view value, Settings* settings, bool* bad)
 {
@@ -162,6 +189,10 @@ bool ApplyKnown(std::string_view key, std::string_view value, Settings* settings
     {
         ok = Items(value, &settings->dock_items);
     }
+    else if (key == "bar.items")
+    {
+        ok = StatusNames(value, &settings->bar_items);
+    }
     else if (key == "dock.position")
     {
         ok = Choice(value, DockPositionNames, &settings->dock_position);
@@ -191,6 +222,23 @@ bool ApplyKnown(std::string_view key, std::string_view value, Settings* settings
         ok = Number(value, Wire::MinPointerSpeed, Wire::MaxPointerSpeed, &number);
         settings->pointer_speed = ok ? number : settings->pointer_speed;
     }
+    else if (key == "keyboard.layout")
+    {
+        uint8_t layout = 0;
+        ok = Keymap::FindLayout(value.data(), value.size(), &layout);
+        settings->keyboard_layout = ok ? layout : settings->keyboard_layout;
+    }
+    else if (key == "keyboard.repeat_delay")
+    {
+        ok = Number(value, Wire::MinRepeatDelayMs, Wire::MaxRepeatDelayMs, &number) &&
+             number % 10 == 0;
+        settings->repeat_delay = ok ? number : settings->repeat_delay;
+    }
+    else if (key == "keyboard.repeat_rate")
+    {
+        ok = Number(value, Wire::MinRepeatRate, Wire::MaxRepeatRate, &number);
+        settings->repeat_rate = ok ? number : settings->repeat_rate;
+    }
     else if (key == "screenshot.folder")
     {
         ok = Screenshot::FolderNamed(value, &settings->screenshot_folder);
@@ -202,6 +250,13 @@ bool ApplyKnown(std::string_view key, std::string_view value, Settings* settings
     else if (key == "desktop.menu")
     {
         ok = Switch(value, &settings->desktop_menu);
+    }
+    else if (key == "lock.idle")
+    {
+        ok = value == "off" || (Number(value, 1, 30, &number) &&
+                                (number == 1 || number == 5 || number == 15 || number == 30));
+        settings->lock_idle_minutes =
+            ok ? (value == "off" ? 0 : number) : settings->lock_idle_minutes;
     }
     else
     {
@@ -303,11 +358,28 @@ Settings ParseSettings(std::string_view bytes, const Settings& defaults,
 namespace
 {
 
-constexpr const char* KnownKeys[] = {
-    "theme.family",  "theme.mode",       "theme.accent", "motion",        "window.buttons",
-    "wallpaper",     "workspaces.count", "dock.items",   "dock.position", "dock.size",
-    "notify.dnd",    "notify.seconds",   "mouse.scroll", "mouse.speed",   "screenshot.folder",
-    "desktop.icons", "desktop.menu"};
+constexpr const char* KnownKeys[] = {"theme.family",
+                                     "theme.mode",
+                                     "theme.accent",
+                                     "motion",
+                                     "window.buttons",
+                                     "wallpaper",
+                                     "workspaces.count",
+                                     "dock.items",
+                                     "dock.position",
+                                     "dock.size",
+                                     "bar.items",
+                                     "notify.dnd",
+                                     "notify.seconds",
+                                     "mouse.scroll",
+                                     "mouse.speed",
+                                     "keyboard.layout",
+                                     "keyboard.repeat_delay",
+                                     "keyboard.repeat_rate",
+                                     "screenshot.folder",
+                                     "lock.idle",
+                                     "desktop.icons",
+                                     "desktop.menu"};
 
 // The value as the file writes it; false for a key the shell has no field for.
 bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
@@ -349,6 +421,14 @@ bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
             *value += (value->empty() ? "" : ",") + id;
         }
     }
+    else if (key == "bar.items")
+    {
+        value->clear();
+        for (const std::string& name : settings.bar_items)
+        {
+            *value += (value->empty() ? "" : ",") + name;
+        }
+    }
     else if (key == "dock.position")
     {
         *value = DockPositionNames[std::min<size_t>(settings.dock_position, 2)];
@@ -373,6 +453,18 @@ bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
     {
         *value = std::to_string(settings.pointer_speed);
     }
+    else if (key == "keyboard.layout")
+    {
+        *value = Keymap::LayoutName(static_cast<uint8_t>(settings.keyboard_layout));
+    }
+    else if (key == "keyboard.repeat_delay")
+    {
+        *value = std::to_string(settings.repeat_delay);
+    }
+    else if (key == "keyboard.repeat_rate")
+    {
+        *value = std::to_string(settings.repeat_rate);
+    }
     else if (key == "screenshot.folder")
     {
         *value = Screenshot::FolderName(settings.screenshot_folder);
@@ -384,6 +476,11 @@ bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
     else if (key == "desktop.menu")
     {
         *value = onoff(settings.desktop_menu);
+    }
+    else if (key == "lock.idle")
+    {
+        *value =
+            settings.lock_idle_minutes == 0 ? "off" : std::to_string(settings.lock_idle_minutes);
     }
     else
     {
@@ -520,10 +617,14 @@ Wire::SetLook LookOf(const Settings& settings)
     look.flags = (settings.motion ? 0U : Wire::LookReduceMotion) |
                  (settings.buttons_left ? 0U : Wire::LookButtonsRight) |
                  (settings.wallpaper_ridges ? 0U : Wire::LookPlainWallpaper) |
-                 (settings.scroll_natural ? 0U : Wire::LookScrollTraditional);
+                 (settings.scroll_natural ? 0U : Wire::LookScrollTraditional) |
+                 (settings.keyboard_layout << Wire::LookLayoutShift) |
+                 ((settings.repeat_delay / 10) << Wire::LookRepeatDelayShift) |
+                 (settings.repeat_rate << Wire::LookRepeatRateShift);
     look.workspace_count = settings.workspaces;
     look.pointer_size = SettingsPointerSize;
     look.pointer_speed = settings.pointer_speed;
+    look.idle_seconds = settings.lock_idle_minutes * 60;
     return look;
 }
 

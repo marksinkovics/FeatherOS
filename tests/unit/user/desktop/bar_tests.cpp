@@ -415,6 +415,8 @@ TEST_CASE("bar menus of an app without its own list are the shell's", "[bar]")
     CHECK(RowNamed(MenuNamed(bar, "Window"), "Bottom right").argument == 7);
     CHECK(Labels(MenuNamed(bar, "Help")) ==
           std::vector<std::string>{"Win Help", "Keyboard Shortcuts"});
+    CHECK(RowNamed(MenuNamed(bar, "Help"), "Keyboard Shortcuts").enabled);
+    CHECK(RowNamed(MenuNamed(bar, "Help"), "Keyboard Shortcuts").command == "help.shortcuts");
 
     // Maximized, opening windows, not answering.
     scene.Window(5, 2, 2, 1);
@@ -662,4 +664,116 @@ TEST_CASE("bar at 200%: the zone, the items and the pills are twice as large", "
         CHECK(bar.Items()[index].rect.width == 2 * plain.Items()[index].rect.width);
         CHECK(bar.Items()[index].rect.height == 2 * plain.Items()[index].rect.height);
     }
+}
+
+TEST_CASE("bar customize: the status items follow the list, and a drop reorders it", "[bar]")
+{
+    Scene scene;
+    const Session::Registry registry = MakeRegistry({});
+    BarModel bar;
+    const auto refresh = [&]
+    {
+        bar.Update(scene.mirror, registry);
+        bar.Arrange(1024, &BarView::Measure);
+    };
+    const auto shown = [&]
+    {
+        std::vector<BarItemKind> kinds;
+        for (const BarItem& item : bar.Items())
+        {
+            if (item.shown && item.kind != BarItemKind::Feather &&
+                item.kind != BarItemKind::AppName && item.kind != BarItemKind::Title)
+            {
+                kinds.push_back(item.kind);
+            }
+        }
+        return kinds;
+    };
+    refresh();
+    CHECK(shown() == DefaultBarStatus());
+
+    bar.SetStatus({BarItemKind::Clock, BarItemKind::Quill});
+    refresh();
+    CHECK(shown() == std::vector<BarItemKind>{BarItemKind::Clock, BarItemKind::Quill});
+    int32_t clock_x = 0;
+    int32_t quill_x = 0;
+    for (const BarItem& item : bar.Items())
+    {
+        clock_x = item.kind == BarItemKind::Clock ? item.rect.x : clock_x;
+        quill_x = item.kind == BarItemKind::Quill ? item.rect.x : quill_x;
+    }
+    CHECK(clock_x < quill_x);
+
+    // Dropped at the far right, at the far left, and over the item's own place.
+    CHECK(bar.StatusDropped(BarItemKind::Clock, 1023) ==
+          std::vector<BarItemKind>{BarItemKind::Quill, BarItemKind::Clock});
+    CHECK(bar.StatusDropped(BarItemKind::Quill, 0) ==
+          std::vector<BarItemKind>{BarItemKind::Quill, BarItemKind::Clock});
+    CHECK(bar.StatusDropped(BarItemKind::Clock, clock_x) == bar.Status());
+    // An item that is not shown stays out.
+    CHECK(bar.StatusDropped(BarItemKind::Workspaces, 0) == bar.Status());
+
+    bar.SetStatus({});
+    refresh();
+    CHECK(shown().empty());
+    CHECK(BarStatusKind("notifications") == BarItemKind::Notifications);
+    CHECK_FALSE(BarStatusKind("cpu").has_value());
+}
+
+TEST_CASE("bar view: customize mode removes by the cross and reorders by a drag", "[bar]")
+{
+    Scene scene;
+    const Session::Registry registry = MakeRegistry({});
+    BarModel bar;
+    bar.Update(scene.mirror, registry);
+    bar.Arrange(1024, &BarView::Measure);
+    std::vector<std::string> heard;
+    int32_t dropped_at = 0;
+    BarView::Callbacks callbacks;
+    callbacks.open = [&](size_t) { heard.push_back("open"); };
+    callbacks.remove = [&](size_t item) { heard.push_back("remove " + std::to_string(item)); };
+    callbacks.drop = [&](size_t item, int32_t x)
+    {
+        heard.push_back("drop " + std::to_string(item));
+        dropped_at = x;
+    };
+    BarView view(bar, std::move(callbacks));
+    view.Rebuild();
+    view.Arrange({0, 0, 1024, BarHeight});
+    size_t clock = 0;
+    for (size_t index = 0; index < bar.Items().size(); ++index)
+    {
+        clock = bar.Items()[index].kind == BarItemKind::Clock ? index : clock;
+    }
+    UI::Widget* tile = view.TileOf(clock);
+    REQUIRE(tile != nullptr);
+    const auto pointer = [](UI::PointerKind kind, int32_t x, int32_t y)
+    {
+        UI::PointerEvent event;
+        event.kind = kind;
+        event.position = {x, y};
+        return event;
+    };
+    const int32_t width = tile->Bounds().width;
+
+    view.SetEditing(true);
+    tile->OnPointer(pointer(UI::PointerKind::Press, 4, 12));
+    tile->OnPointer(pointer(UI::PointerKind::Release, 4, 12));
+    CHECK(heard.empty());
+    tile->OnPointer(pointer(UI::PointerKind::Press, width - 2, 2));
+    tile->OnPointer(pointer(UI::PointerKind::Release, width - 2, 2));
+    CHECK(heard == std::vector<std::string>{"remove " + std::to_string(clock)});
+
+    heard.clear();
+    tile->OnPointer(pointer(UI::PointerKind::Press, 4, 12));
+    tile->OnPointer(pointer(UI::PointerKind::Move, -60, 12));
+    tile->OnPointer(pointer(UI::PointerKind::Release, -60, 12));
+    CHECK(heard == std::vector<std::string>{"drop " + std::to_string(clock)});
+    CHECK(dropped_at == tile->Bounds().x - 60);
+
+    // Outside the mode a press opens as before.
+    heard.clear();
+    view.SetEditing(false);
+    tile->OnPointer(pointer(UI::PointerKind::Press, 4, 12));
+    CHECK(heard == std::vector<std::string>{"open"});
 }

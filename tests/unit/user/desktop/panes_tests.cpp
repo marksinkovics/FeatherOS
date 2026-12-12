@@ -59,8 +59,8 @@ TEST_CASE("settings T17: a pane has rows or one sentence, and a disabled row say
             }
         }
     }
-    CHECK(built == 7);
-    for (const char* id : {"display", "disks", "network", "about"})
+    CHECK(built == 8);
+    for (const char* id : {"display", "disks", "network", "about", "datetime"})
     {
         CHECK(SP::FindPane(id)->info != SP::Info::None);
     }
@@ -104,7 +104,8 @@ TEST_CASE("settings T18: Desktop, Dock, Menu Bar, Workspaces and Notifications u
     const std::set<std::string_view> expected = {"wallpaper",        "screenshot.folder",
                                                  "dock.position",    "dock.size",
                                                  "workspaces.count",
-                                                 "notify.dnd",       "notify.seconds"};
+                                                 "notify.dnd",       "notify.seconds",
+                                                 "lock.idle"};
     std::set<std::string_view> keys;
     for (const char* const id : {"desktop", "dockset", "menubar", "workspaces", "notify"})
     {

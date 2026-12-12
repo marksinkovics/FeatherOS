@@ -36,11 +36,15 @@ Settings Changed()
     settings.workspaces = 7;
     settings.dock_items = {"files", "calc"};
     settings.dock_position = 2;
+    settings.bar_items = {"clock", "quill"};
     settings.dock_size = 60;
     settings.dnd = true;
     settings.notify_seconds = 10;
     settings.scroll_natural = false;
     settings.pointer_speed = 150;
+    settings.keyboard_layout = 2;
+    settings.repeat_delay = 800;
+    settings.repeat_rate = 40;
     settings.screenshot_folder = FeatherOS::Screenshot::Folder::Home;
     settings.others = {{"dock.autohide", "on"}, {"favorites", "files,notes"}, {"future.key", "x"}};
     return settings;
@@ -65,6 +69,9 @@ TEST_CASE("the defaults are the table's", "[settings]")
     CHECK(settings.notify_seconds == 5);
     CHECK(settings.scroll_natural);
     CHECK(settings.pointer_speed == 100);
+    CHECK(settings.keyboard_layout == 0);
+    CHECK(settings.repeat_delay == 500);
+    CHECK(settings.repeat_rate == 25);
     CHECK(DefaultSettings({"a", "b"}).dock_items == std::vector<std::string>({"a", "b"}));
 }
 
@@ -86,6 +93,9 @@ TEST_CASE("every key round trips", "[settings]")
     CHECK(back.dock_size == 60);
     CHECK(back.dnd);
     CHECK(back.notify_seconds == 10);
+    CHECK(back.keyboard_layout == 2);
+    CHECK(back.repeat_delay == 800);
+    CHECK(back.repeat_rate == 40);
     CHECK(back.others == settings.others);
     CHECK(FormatSettings(back) == FormatSettings(settings));
 }
@@ -106,8 +116,8 @@ TEST_CASE("settings T25: the screenshot folder is one of four, and the default f
     {
         CAPTURE(name);
         std::vector<std::string> problems;
-        const Settings read = ParseSettings(std::string("screenshot.folder=") + name + "\n",
-                                            defaults, &problems);
+        const Settings read =
+            ParseSettings(std::string("screenshot.folder=") + name + "\n", defaults, &problems);
         CHECK(problems.empty());
         CHECK(read.screenshot_folder == folder);
         CHECK(read.others.empty());
@@ -119,8 +129,8 @@ TEST_CASE("settings T25: the screenshot folder is one of four, and the default f
     {
         CAPTURE(value);
         std::vector<std::string> problems;
-        const Settings read = ParseSettings(std::string("screenshot.folder=") + value + "\n",
-                                            defaults, &problems);
+        const Settings read =
+            ParseSettings(std::string("screenshot.folder=") + value + "\n", defaults, &problems);
         CHECK(read.screenshot_folder == S::Folder::Screenshots);
         CHECK(problems.size() == 1);
     }
@@ -165,15 +175,14 @@ TEST_CASE("notices: Show of a notice's file takes the folder and a checked scree
 TEST_CASE("every family, mode and accent is read and written", "[settings]")
 {
     const char* const families[] = {"dusk", "paper", "ember", "hc"};
-    const char* const accents[] = {"default", "blue", "teal",  "green",
+    const char* const accents[] = {"default", "blue",  "teal", "green",
                                    "amber",   "coral", "pink", "violet"};
     for (uint32_t family = 0; family < 4; ++family)
     {
         for (const bool light : {false, true})
         {
-            const Settings settings =
-                Parse(std::string("theme.family=") + families[family] +
-                      "\ntheme.mode=" + (light ? "light" : "dark") + "\n");
+            const Settings settings = Parse(std::string("theme.family=") + families[family] +
+                                            "\ntheme.mode=" + (light ? "light" : "dark") + "\n");
             CHECK(settings.theme_family == family);
             CHECK(settings.theme_light == light);
             CHECK(LookOf(settings).theme == family * 2 + (light ? 1U : 0U));
@@ -190,15 +199,18 @@ TEST_CASE("the look carries the theme, the flags and the counts", "[settings]")
     const Wire::SetLook defaults = LookOf(DefaultSettings());
     CHECK(defaults.theme == 0);
     CHECK(defaults.accent == 0);
-    CHECK(defaults.flags == 0);
+    CHECK(defaults.flags ==
+          ((50U << Wire::LookRepeatDelayShift) | (25U << Wire::LookRepeatRateShift)));
     CHECK(defaults.workspace_count == 4);
     CHECK(defaults.pointer_size == 24);
     CHECK(defaults.pointer_speed == 100);
     const Wire::SetLook look = LookOf(Changed());
     CHECK(look.theme == 5);
     CHECK(look.accent == 5);
-    CHECK(look.flags == (Wire::LookReduceMotion | Wire::LookButtonsRight |
-                         Wire::LookPlainWallpaper | Wire::LookScrollTraditional));
+    CHECK(look.flags ==
+          (Wire::LookReduceMotion | Wire::LookButtonsRight | Wire::LookPlainWallpaper |
+           Wire::LookScrollTraditional | (2U << Wire::LookLayoutShift) |
+           (80U << Wire::LookRepeatDelayShift) | (40U << Wire::LookRepeatRateShift)));
     CHECK(look.pointer_speed == 150);
     CHECK(look.workspace_count == 7);
     CHECK(ValidSetLook(look));
@@ -239,8 +251,8 @@ TEST_CASE("a bad value does not spoil the keys around it", "[settings]")
 TEST_CASE("a bad value is the caller's default", "[settings]")
 {
     std::vector<std::string> problems;
-    const Settings settings = ParseSettings("dock.items=A\ndock.size=1\n", DefaultSettings({"x"}),
-                                            &problems);
+    const Settings settings =
+        ParseSettings("dock.items=A\ndock.size=1\n", DefaultSettings({"x"}), &problems);
     CHECK(problems.size() == 2);
     CHECK(settings.dock_items == std::vector<std::string>({"x"}));
 }
@@ -264,7 +276,7 @@ TEST_CASE("an empty dock list is a list, a missing one is the default", "[settin
 TEST_CASE("unknown keys and the keys that do nothing are kept in order", "[settings]")
 {
     const Settings settings = Parse(
-        "zzz=1\ndock.autohide=on\nbar.items=clock,cpu\ndesktop.hint=off\n"
+        "zzz=1\ndock.autohide=on\nbar.extra=clock,cpu\ndesktop.hint=off\n"
         "bar.hint=on\nfavorites=a,b\nrecent=c\nfuture.thing=ok\n");
     REQUIRE(settings.others.size() == 8);
     CHECK(settings.others[0].first == "zzz");
@@ -293,8 +305,9 @@ TEST_CASE("blank lines, comments and a carriage return are no problem", "[settin
 
 TEST_CASE("a line that is not a key and a value is skipped with one problem", "[settings]")
 {
-    for (const char* line : {"nothing", "=value", "Upper=1", "a b=1", "key=a\x01"
-                                                                         "b"})
+    for (const char* line : {"nothing", "=value", "Upper=1", "a b=1",
+                             "key=a\x01"
+                             "b"})
     {
         INFO(line);
         std::vector<std::string> problems;
@@ -511,8 +524,9 @@ TEST_CASE("a write that fails at every call in turn leaves the old file or the n
             // The first call only asks whether the folder is there: a fault in it is not one of
             // the write.
             CHECK((error != Document::Error::None || at == 1));
-            CHECK(files.Data(Path) ==
-                  (error == Document::Error::None ? new_text : exists ? old_text : "<none>"));
+            CHECK(files.Data(Path) == (error == Document::Error::None ? new_text
+                                       : exists                       ? old_text
+                                                                      : "<none>"));
             CHECK(files.Temporaries(Folder).empty());
             CHECK(files.OpenHandles() == 0);
             files.fail_at = 0;
@@ -702,12 +716,29 @@ TEST_CASE("settings relay T16: an unknown key or a value that is not valid is re
           "[settings][relay]")
 {
     const char* const refused[] = {
-        "theme.family=neon",  "theme.mode=auto",     "theme.accent=",       "motion=maybe",
-        "workspaces.count=0", "workspaces.count=10", "workspaces.count=x",  "workspaces.count=1000",
-        "dock.size=7",        "dock.size=999",       "notify.seconds=3",    "notify.seconds=11",
-        "window.buttons=up",  "wallpaper=cats",      "wm.snap=on",          "lock.idle=5",
-        "keyboard.rate=10",   "nothing=1",           "theme.family=dusk\n", "Theme.mode=dark",
-        "=dark",              "",                    "a=\x1B",
+        "theme.family=neon",
+        "theme.mode=auto",
+        "theme.accent=",
+        "motion=maybe",
+        "workspaces.count=0",
+        "workspaces.count=10",
+        "workspaces.count=x",
+        "workspaces.count=1000",
+        "dock.size=7",
+        "dock.size=999",
+        "notify.seconds=3",
+        "notify.seconds=11",
+        "window.buttons=up",
+        "wallpaper=cats",
+        "wm.snap=on",
+        "lock.idle=7",
+        "keyboard.rate=10",
+        "nothing=1",
+        "theme.family=dusk\n",
+        "Theme.mode=dark",
+        "=dark",
+        "",
+        "a=\x1B",
     };
     for (const char* text : refused)
     {
@@ -743,8 +774,9 @@ TEST_CASE("settings relay T16: an answer that would not pass the wire is a refus
     CHECK(SettingAnswer("dock.items", &settings, &changed) == "dock.items=files");
 }
 
-TEST_CASE("settings relay T16: only a value that moved reaches the saver, a refused one never the file",
-          "[settings][relay]")
+TEST_CASE(
+    "settings relay T16: only a value that moved reaches the saver, a refused one never the file",
+    "[settings][relay]")
 {
     FakeFiles files;
     files.AddFile(Path, FormatSettings(DefaultSettings()));
@@ -754,7 +786,8 @@ TEST_CASE("settings relay T16: only a value that moved reaches the saver, a refu
     std::string message;
     bool changed = false;
 
-    for (const char* text : {"theme.family=neon", "workspaces.count=99", "nothing=1", "motion", "theme.mode=dark"})
+    for (const char* text :
+         {"theme.family=neon", "workspaces.count=99", "nothing=1", "motion", "theme.mode=dark"})
     {
         INFO(text);
         ApplySetting(text, &settings, &saver, 0, &changed);
@@ -765,7 +798,8 @@ TEST_CASE("settings relay T16: only a value that moved reaches the saver, a refu
     CHECK(files.Data(Path) == FormatSettings(DefaultSettings()));
     CHECK(files.mutations.empty());
 
-    CHECK(ApplySetting("workspaces.count=6", &settings, &saver, 0, &changed) == "workspaces.count=6");
+    CHECK(ApplySetting("workspaces.count=6", &settings, &saver, 0, &changed) ==
+          "workspaces.count=6");
     CHECK(changed);
     CHECK(saver.Pending());
     ApplySetting("theme.family=neon", &settings, &saver, 10, &changed);
@@ -782,7 +816,8 @@ TEST_CASE("settings relay T16: only a value that moved reaches the saver, a refu
     }
 }
 
-TEST_CASE("settings relay T16: the shell's own changes are the keys that differ", "[settings][relay]")
+TEST_CASE("settings relay T16: the shell's own changes are the keys that differ",
+          "[settings][relay]")
 {
     Settings before = DefaultSettings();
     Settings after = before;
@@ -799,14 +834,15 @@ TEST_CASE("settings relay T16: the shell's own changes are the keys that differ"
     CHECK(texts[3] == "notify.seconds=10");
 }
 
-TEST_CASE("settings relay T16: random texts never change a value they refuse, and the file always parses",
-          "[settings][relay][random]")
+TEST_CASE(
+    "settings relay T16: random texts never change a value they refuse, and the file always parses",
+    "[settings][relay][random]")
 {
     std::mt19937 random(44);
     const char alphabet[] = "abcdlmnorsuw.=_-0123456789\n,";
-    const char* const keys[] = {"theme.family", "theme.mode",       "theme.accent", "motion",
-                                "window.buttons", "wallpaper",      "workspaces.count",
-                                "dock.items",     "dock.size",      "notify.dnd",   "notify.seconds"};
+    const char* const keys[] = {"theme.family",   "theme.mode", "theme.accent",     "motion",
+                                "window.buttons", "wallpaper",  "workspaces.count", "dock.items",
+                                "dock.size",      "notify.dnd", "notify.seconds"};
     Settings settings = DefaultSettings();
     for (int round = 0; round < 100000; ++round)
     {
@@ -831,14 +867,16 @@ TEST_CASE("settings relay T16: random texts never change a value they refuse, an
         REQUIRE(answer.size() < Wire::SettingTextLength);
         REQUIRE(answer.find('=') != std::string::npos);
         std::vector<std::string> problems;
-        const Settings parsed = ParseSettings(FormatSettings(settings), DefaultSettings(), &problems);
+        const Settings parsed =
+            ParseSettings(FormatSettings(settings), DefaultSettings(), &problems);
         REQUIRE(problems.empty());
         REQUIRE(FormatSettings(parsed) == FormatSettings(settings));
     }
 }
 
-TEST_CASE("settings relay T16: a change of the shell's own that does not fit the wire is not announced",
-          "[settings][relay]")
+TEST_CASE(
+    "settings relay T16: a change of the shell's own that does not fit the wire is not announced",
+    "[settings][relay]")
 {
     Settings before = DefaultSettings();
     Settings after = before;
@@ -911,4 +949,75 @@ TEST_CASE("dock.position is bottom, left or right, and is acted on", "[settings]
     Settings after = settings;
     after.dock_position = 0;
     CHECK(ChangedSettings(settings, after) == std::vector<std::string>{"dock.position=bottom"});
+}
+
+TEST_CASE("settings T20: bar.items is a list of status names, in order, and may be empty",
+          "[settings]")
+{
+    CHECK(DefaultSettings().bar_items ==
+          std::vector<std::string>{"quill", "workspaces", "notifications", "clock"});
+    std::vector<std::string> problems;
+    CHECK(Parse("bar.items=clock,quill\n", &problems).bar_items ==
+          std::vector<std::string>{"clock", "quill"});
+    CHECK(problems.empty());
+    CHECK(Parse("bar.items=\n", &problems).bar_items.empty());
+    CHECK(problems.empty());
+    const Settings empty = Parse("bar.items=\n");
+    CHECK(FormatSettings(empty).find("bar.items=\n") != std::string::npos);
+    CHECK(Parse(FormatSettings(empty)).bar_items.empty());
+
+    for (const char* bad : {"bar.items=cpu\n", "bar.items=clock,clock\n",
+                            "bar.items=clock,,quill\n", "bar.items=Clock\n"})
+    {
+        problems.clear();
+        CHECK(Parse(bad, &problems).bar_items == DefaultSettings().bar_items);
+        CHECK(problems.size() == 1);
+    }
+}
+
+TEST_CASE("settings: the keyboard keys are checked and reach the look", "[settings]")
+{
+    std::vector<std::string> problems;
+    Settings settings = Parse(
+        "keyboard.layout=hu\nkeyboard.repeat_delay=250\nkeyboard.repeat_rate=10\n", &problems);
+    CHECK(problems.empty());
+    CHECK(settings.keyboard_layout == 2);
+    CHECK(settings.repeat_delay == 250);
+    CHECK(settings.repeat_rate == 10);
+    const FeatherOS::Desktop::Wire::SetLook look = LookOf(settings);
+    CHECK(((look.flags >> 4) & 0xF) == 2);
+    CHECK(((look.flags >> 8) & 0xFF) == 25);
+    CHECK(((look.flags >> 16) & 0xFF) == 10);
+    CHECK(FeatherOS::Desktop::Wire::ValidSetLook(look));
+    problems.clear();
+    settings = Parse("keyboard.layout=de\nkeyboard.repeat_delay=95\nkeyboard.repeat_rate=0\n"
+                     "keyboard.repeat_delay=2010\n",
+                     &problems);
+    CHECK(problems.size() == 3);
+    CHECK(settings.keyboard_layout == 0);
+    CHECK(settings.repeat_delay == 500);
+    CHECK(settings.repeat_rate == 25);
+}
+
+TEST_CASE("settings T19: lock.idle is off or 1, 5, 15, 30 minutes and reaches the look in seconds",
+          "[settings]")
+{
+    Settings settings = DefaultSettings();
+    CHECK(settings.lock_idle_minutes == 0);
+    CHECK(LookOf(settings).idle_seconds == 0);
+    bool changed = false;
+    CHECK(SettingAnswer("lock.idle=15", &settings, &changed) == "lock.idle=15");
+    CHECK(changed);
+    CHECK(LookOf(settings).idle_seconds == 900);
+    CHECK(ValidSetLook(LookOf(settings)));
+    for (const char* bad :
+         {"lock.idle=2", "lock.idle=0", "lock.idle=31", "lock.idle=", "lock.idle=x"})
+    {
+        changed = true;
+        CHECK(SettingAnswer(bad, &settings, &changed) == "lock.idle=");
+        CHECK_FALSE(changed);
+        CHECK(settings.lock_idle_minutes == 15);
+    }
+    CHECK(SettingAnswer("lock.idle=off", &settings, &changed) == "lock.idle=off");
+    CHECK(LookOf(settings).idle_seconds == 0);
 }

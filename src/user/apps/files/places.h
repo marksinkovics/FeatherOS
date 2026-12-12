@@ -30,11 +30,16 @@ struct Place
     // A volume's file system type and mode, from its /proc/mounts line.
     std::string type;
     bool read_only = false;
+    // The /proc/mounts source of a volume, and the removable disk it sits on (empty: not
+    // ejectable).
+    std::string source;
+    std::string disk;
 
     bool operator==(const Place& other) const
     {
         return label == other.label && path == other.path && kind == other.kind &&
-               type == other.type && read_only == other.read_only;
+               type == other.type && read_only == other.read_only && source == other.source &&
+               disk == other.disk;
     }
 };
 
@@ -43,6 +48,7 @@ struct Volume
     std::string point;
     std::string type;
     bool read_only = false;
+    std::string source;
 };
 
 constexpr size_t MaxPlaces = 32;
@@ -55,8 +61,14 @@ std::vector<std::string> VolumePoints(std::string_view mounts);
 // The same volumes with the type (third word) and the mode (fourth word starts with "ro").
 std::vector<Volume> Volumes(std::string_view mounts);
 
+// The disk of a /proc/partitions text ("<name> <KiB> <sector> <bus> [removable rw|ro] [ejected]"
+// followed by its volume lines) that lists `source` as a volume, only when the disk line says
+// removable and not ejected; otherwise "".
+std::string RemovableDiskOf(std::string_view partitions, std::string_view source);
+
 // Home, Root, System, Programs, Temporary, Trash, then a row per volume (MaxPlaces in all).
-std::vector<Place> BuildPlaces(std::string_view home, std::string_view mounts);
+std::vector<Place> BuildPlaces(std::string_view home, std::string_view mounts,
+                               std::string_view partitions);
 
 std::string TrashFolder(std::string_view home);
 
