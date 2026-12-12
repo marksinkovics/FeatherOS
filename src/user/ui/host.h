@@ -34,6 +34,9 @@ struct PopupPlacement
     Rectangle anchor;
     PopupSide side;
     Insets margin;
+    // The open popup the anchor is in (a child menu's), in its buffer's pixels; null for the
+    // window.
+    const class SurfaceHost* parent = nullptr;
 };
 
 // How the toolkit reaches a screen: the host decides when a frame may be drawn.

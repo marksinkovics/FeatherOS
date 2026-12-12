@@ -1437,3 +1437,134 @@ TEST_CASE("a tooltip at 200%: its text starts at the doubled padding", "[ui][too
     CHECK(left >= UI::ScalePx(UI::TooltipView::PaddingX, 2000));
     CHECK(top >= UI::ScalePx(UI::TooltipView::PaddingY, 2000));
 }
+
+namespace
+{
+
+// Open With > {Notes, More > {Deep}}, then Plain.
+UI::MenuModel Nested(Rig& rig)
+{
+    UI::MenuModel model;
+    UI::MenuModel& with = model.AddSubmenu("Open With");
+    with.AddItem("Notes", rig.Say("notes"));
+    with.AddSubmenu("More").AddItem("Deep", rig.Say("deep"));
+    model.AddItem("Plain", rig.Say("plain"));
+    return model;
+}
+
+void Over(Rig& rig, size_t popup, size_t row, UI::HostEventKind kind = UI::HostEventKind::PointerMove,
+          bool pressed = false)
+{
+    const UI::Menu* menu =
+        popup == 0 ? rig.window.OpenedMenu() : rig.window.OpenedSubmenus().at(popup - 1);
+    const UI::Rectangle box = menu->RowRectangle(row);
+    UI::HostEvent event = Driver::Pointer(
+        kind, rig.Popup(popup).Placement().margin.left + box.x + box.width / 2,
+        rig.Popup(popup).Placement().margin.top + box.y + box.height / 2);
+    event.surface = &rig.Popup(popup).Handle();
+    event.pressed = pressed;
+    event.button = UI::Button::Left;
+    rig.driver.Send(event);
+}
+
+constexpr UI::Size Wide{900, 600};
+
+} // namespace
+
+TEST_CASE("ui menu: Right opens a child menu, Left and Escape close one level", "[ui][menu]")
+{
+    Rig rig(WindowSize, Wide);
+    int edges = 0;
+    UI::MenuModel model = Nested(rig);
+    model.SetOnEdge([&edges](bool) { ++edges; });
+    rig.driver.Tap(KeyTab);
+    REQUIRE(rig.window.OpenMenu(std::move(model), *rig.button));
+    rig.driver.Tap(KeyRight);
+    REQUIRE(rig.PopupCount() == 2);
+    CHECK(rig.window.OpenedSubmenus().at(0)->ActiveRow() == 0);
+    CHECK(rig.window.OpenedMenu()->ActiveRow() == 0);
+    rig.driver.Tap(KeyDown);
+    rig.driver.Tap(KeyEnter);
+    REQUIRE(rig.PopupCount() == 3);
+    rig.driver.Tap(KeyLeft);
+    CHECK(rig.PopupCount() == 2);
+    CHECK(rig.window.OpenedSubmenus().at(0)->ActiveRow() == 1);
+    rig.driver.Tap(KeyEscape);
+    CHECK(rig.PopupCount() == 1);
+    CHECK(rig.window.MenuOpen());
+    CHECK(edges == 0);
+    rig.driver.Tap(KeyLeft);
+    CHECK(edges == 1);
+    rig.driver.Tap(KeyRight);
+    rig.driver.Tap(KeyRight);
+    CHECK(edges == 2);
+    rig.driver.Tap(KeyDown);
+    rig.driver.Tap(KeyRight);
+    rig.driver.Tap(KeyEnter);
+    CHECK_FALSE(rig.window.MenuOpen());
+    CHECK(rig.PopupCount() == 0);
+    CHECK(rig.log == std::vector<std::string>{"deep"});
+}
+
+TEST_CASE("ui menu: a child opens after the hover delay, beside its row", "[ui][menu]")
+{
+    Rig rig(WindowSize, Wide);
+    REQUIRE(rig.window.OpenMenu(Nested(rig), *rig.button));
+    Over(rig, 0, 0);
+    rig.driver.Run(UI::Window::SubmenuDelayMs - 10, 10);
+    CHECK(rig.PopupCount() == 1);
+    rig.driver.Run(20, 10);
+    REQUIRE(rig.PopupCount() == 2);
+    CHECK(rig.window.OpenedSubmenus().at(0)->ActiveRow() == UI::Menu::None);
+
+    const UI::Point parent = rig.ContentOrigin(0);
+    const UI::Point child = rig.ContentOrigin(1);
+    CHECK(child.x == parent.x + rig.window.OpenedMenu()->Bounds().width + 3);
+    CHECK(child.y == parent.y + rig.window.OpenedMenu()->RowRectangle(0).y - UI::Menu::Inset);
+
+    // Out of the parent and into the child: the parent's row stays lit and nothing closes.
+    rig.PopupEvent(UI::HostEventKind::PointerLeave, {0, 0});
+    CHECK(rig.window.OpenedMenu()->ActiveRow() == 0);
+    Over(rig, 1, 0, UI::HostEventKind::PointerEnter);
+    rig.driver.Run(2 * UI::Window::SubmenuDelayMs, 10);
+    CHECK(rig.PopupCount() == 2);
+
+    // Another row of the parent closes the child after the same delay.
+    Over(rig, 0, 1);
+    CHECK(rig.PopupCount() == 2);
+    rig.driver.Run(UI::Window::SubmenuDelayMs + 10, 10);
+    CHECK(rig.PopupCount() == 1);
+    CHECK(rig.log.empty());
+}
+
+TEST_CASE("ui menu: a press opens a child at once; its row's choice closes all", "[ui][menu]")
+{
+    Rig rig(WindowSize, Wide);
+    REQUIRE(rig.window.OpenMenu(Nested(rig), *rig.button));
+    Over(rig, 0, 0, UI::HostEventKind::PointerButton, true);
+    Over(rig, 0, 0, UI::HostEventKind::PointerButton, false);
+    REQUIRE(rig.PopupCount() == 2);
+    Over(rig, 1, 0, UI::HostEventKind::PointerButton, true);
+    Over(rig, 1, 0, UI::HostEventKind::PointerButton, false);
+    CHECK(rig.PopupCount() == 0);
+    CHECK(rig.log == std::vector<std::string>{"notes"});
+}
+
+TEST_CASE("ui menu: an ended child leaves its parent, an ended menu takes the chain", "[ui][menu]")
+{
+    Rig rig(WindowSize, Wide);
+    rig.driver.Tap(KeyTab);
+    REQUIRE(rig.window.OpenMenu(Nested(rig), *rig.button));
+    rig.driver.Tap(KeyRight);
+    UI::HostEvent done;
+    done.kind = UI::HostEventKind::PopupDone;
+    done.surface = &rig.Popup(1).Handle();
+    rig.driver.Send(done);
+    CHECK(rig.PopupCount() == 1);
+    rig.driver.Tap(KeyRight);
+    REQUIRE(rig.PopupCount() == 2);
+    done.surface = &rig.Popup(0).Handle();
+    rig.driver.Send(done);
+    CHECK(rig.PopupCount() == 0);
+    CHECK_FALSE(rig.window.MenuOpen());
+}

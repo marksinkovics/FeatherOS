@@ -104,11 +104,26 @@ private:
     {
         const Size output = m_owner->OutputSize();
         const Desktop::PopupPosition at =
-            Desktop::PlacePopup(m_placement.anchor, m_surface.Width(), m_surface.Height(),
+            Desktop::PlacePopup(Anchor(), m_surface.Width(), m_surface.Height(),
                                 {m_placement.margin.left, m_placement.margin.top,
                                  m_placement.margin.right, m_placement.margin.bottom},
                                 {0, 0, output.width, output.height}, m_placement.side);
         m_position = {at.x, at.y};
+    }
+
+    // PlacePopup works on the output, so a child's anchor moves by its parent's place.
+    Rectangle Anchor() const
+    {
+        Rectangle anchor = m_placement.anchor;
+        for (const Popup* popup : m_owner->m_popups)
+        {
+            if (popup != this && &popup->Handle() == m_placement.parent)
+            {
+                anchor.x += popup->m_position.x;
+                anchor.y += popup->m_position.y;
+            }
+        }
+        return anchor;
     }
 
     OffscreenHost* m_owner;

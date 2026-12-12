@@ -81,6 +81,10 @@ std::vector<Popup> OpenPopups(const Window& window)
     {
         popups.push_back(
             {menu, window.MenuAnchorId() != 0 ? window.MenuAnchorId() : ContentId(window)});
+        for (const Menu* child : window.OpenedSubmenus())
+        {
+            popups.push_back({child, popups.back().widget->Id()});
+        }
     }
     if (const Widget* tip = window.OpenedTooltip())
     {
