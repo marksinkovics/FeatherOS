@@ -554,10 +554,77 @@ void Server::EndClients()
     for (const auto& entry : m_clients)
     {
         Client* client = entry.second.get();
-        // The greeter is no part of the session being ended.
-        if (client->greeted && !client->doomed && !HoldsRole(client, Session::RoleLock))
+        // The greeter is no part of the session being ended, and the shell outlives the apps.
+        if (client->greeted && !client->doomed && !HoldsRole(client, Session::RoleLock) &&
+            !HoldsRole(client, Session::RoleShell))
         {
-            QueueBare(client, Opcode::QuitRequested, 0);
+            AskToQuit(client);
+        }
+    }
+}
+
+void Server::AskToQuit(Client* client)
+{
+    client->quit_asks = std::min(client->quit_asks + 1, MaxQuitAsks);
+    client->quit_asked_at = m_now;
+    QueueBare(client, Opcode::QuitRequested, 0);
+}
+
+Server::Fault Server::OnQuitRefuse(Client* client)
+{
+    if (client->quit_asks == 0)
+    {
+        return Failure(ErrorCode::BadMessage, "not asked to quit");
+    }
+    --client->quit_asks;
+    // Late is not a fault: a slow app that lost its connection would lose what it kept running for.
+    if (m_now - client->quit_asked_at > QuitRefuseMs || m_phase != Session::SessionPhase::Active)
+    {
+        return Fault();
+    }
+    if (!m_ending)
+    {
+        ShowRefuser(client);
+    }
+    else if (client->process != 0)
+    {
+        m_refusals.push_back(client->process);
+    }
+    return Fault();
+}
+
+void Server::TakeQuitRefusals(std::vector<uint64_t>* processes)
+{
+    processes->clear();
+    processes->swap(m_refusals);
+}
+
+void Server::EndCancelled(uint64_t process)
+{
+    m_ending = false;
+    for (const auto& entry : m_clients)
+    {
+        Client* client = entry.second.get();
+        if (client->process == process && process != 0 && !client->doomed && HasAppSurface(client))
+        {
+            ShowRefuser(client);
+            break;
+        }
+    }
+}
+
+void Server::ShowRefuser(Client* client)
+{
+    for (const auto& surf : client->surfaces)
+    {
+        if (surf->role == Wire::RoleWindow && surf->mapped && m_observer != nullptr)
+        {
+            client->asked_at = m_now;
+            Wire::ShellAction activate = {};
+            activate.action = Wire::ActionActivate;
+            activate.window = surf->id;
+            m_observer->ShellActed(activate);
+            return;
         }
     }
 }
@@ -1464,6 +1531,8 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
         return OnTasksAttach(client);
     case Opcode::ShellAction:
         return OnShellAction(client, body.shell_action);
+    case Opcode::QuitRefuse:
+        return OnQuitRefuse(client);
     case Opcode::SetIconRect:
         return OnSetIconRect(client, body.set_icon_rect);
     case Opcode::SetAppFlags:
@@ -1633,9 +1702,9 @@ Server::Fault Server::OnHello(Client* client, const Wire::Hello& hello)
     client->greeted = true;
     client->last_answer = m_now;
     SendGreeting(client);
-    if (m_ending && !HoldsRole(client, Session::RoleLock))
+    if (m_ending && !HoldsRole(client, Session::RoleLock) && !HoldsRole(client, Session::RoleShell))
     {
-        QueueBare(client, Opcode::QuitRequested, 0);
+        AskToQuit(client);
     }
     return Fault();
 }
@@ -3094,7 +3163,7 @@ Server::Fault Server::OnShellAction(Client* client, const Wire::ShellAction& act
             }
             else
             {
-                QueueBare(app, Opcode::QuitRequested, 0);
+                AskToQuit(app);
             }
         }
         return Fault();

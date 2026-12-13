@@ -9,7 +9,8 @@
 // the other direction refuses each (D13). Which requests need which role is the server's rule.
 //
 // Messages with no body: the events LayerDone, QuitRequested, OpenWindow, ShellWindowGone and
-// ShellAppGone, the request TasksAttach and the event TaskAppGone.
+// ShellAppGone, the requests TasksAttach and QuitRefuse and the event
+// TaskAppGone.
 
 #include "user/desktop/wire/glyphs.h"
 
@@ -163,6 +164,7 @@ constexpr uint32_t ActionLock = 25;
 constexpr uint32_t HintNoWindows = 1;
 constexpr uint32_t HintMovedToWorkspace = 2;
 constexpr uint32_t HintAppEndedBadly = 3;
+constexpr uint32_t HintQuitRefused = 4; // the end of the session was cancelled; value: the app
 
 struct MenuBegin // object 0
 {

@@ -343,7 +343,7 @@ void Application::SetOpensWindows(std::function<void(std::string_view)> handler)
     SendFlags();
 }
 
-void Application::SetQuitRequestedHandler(std::function<void()> handler)
+void Application::SetQuitRequestedHandler(std::function<bool()> handler)
 {
     m_quit_handler = std::move(handler);
 }
@@ -591,13 +591,13 @@ void Application::ProcessPending()
             switch (event.kind)
             {
             case Pending::Kind::Quit:
-                if (m_quit_handler)
+                if (!m_quit_handler || m_quit_handler())
                 {
-                    m_quit_handler();
+                    Quit();
                 }
                 else
                 {
-                    Quit();
+                    m_connection.QuitRefuse();
                 }
                 break;
             case Pending::Kind::Open:

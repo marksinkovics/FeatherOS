@@ -61,6 +61,9 @@ constexpr int64_t RoleGreetingMs = 10000;
 // The zones the layers of a shell reserved stay this long after its connection ended, or until a
 // new shell maps its first layer (M42 1.3, I9): windows do not move while it is restarted.
 constexpr int64_t LayerGraceMs = 5000;
+// A refusal to quit counts this long after the QuitRequested; `desktop` ends apps at the same time.
+constexpr int64_t QuitRefuseMs = 5000;
+constexpr uint32_t MaxQuitAsks = 4;
 // A window whose thumbnail is shown but which nothing else shows is sent Frame at most this often
 // (design M40 1.8, the same 100 ms as ThumbnailInterval).
 constexpr int64_t ThumbnailFrameInterval = 100;
@@ -251,6 +254,11 @@ public:
     bool CloseForLock();
     // True once per CloseForLock; the compositor sends LockAsked then.
     bool TakeLockAsked();
+    // The processes that refused to quit while the session was ending, for `desktop`.
+    void TakeQuitRefusals(std::vector<uint64_t>* processes);
+    // `desktop` cancelled the end: the apps are no longer asked, and the window of `process`
+    // comes forward with its question.
+    void EndCancelled(uint64_t process);
     // now is when the grant was written, -1 for the Server's own clock, which is the last round's.
     bool GrantRole(const Session::Grant& grant, int64_t now = -1);
     void RevokeRole(uint64_t process);
@@ -800,6 +808,9 @@ private:
         uint32_t windows_taken = 0;
         // The shell opened a window for it or activated one of its windows, -1 for never.
         int64_t asked_at = -1;
+        // QuitRequested events not yet answered by QuitRefuse, and when the last one went.
+        uint32_t quit_asks = 0;
+        int64_t quit_asked_at = 0;
         bool has_icon = false;
         Graphics::Rectangle icon = {0, 0, 0, 0};
         // The client's menus (M42 1.6): the complete list, and the one MenuBegin started.
@@ -964,6 +975,9 @@ private:
     Fault OnShellAttach(Client* client, const Wire::ShellAttach& request);
     Fault OnTasksAttach(Client* client);
     Fault OnShellAction(Client* client, const Wire::ShellAction& action);
+    Fault OnQuitRefuse(Client* client);
+    void AskToQuit(Client* client);
+    void ShowRefuser(Client* client);
     Fault OnSetIconRect(Client* client, const Wire::SetIconRect& request);
     Fault OnMenuBegin(Client* client, const Wire::MenuBegin& begin);
     Fault OnMenuItem(Client* client, const Wire::MenuItem& item);
@@ -1081,6 +1095,7 @@ private:
     bool m_has_channel = false;
     bool m_session_told = false;
     bool m_lock_asked = false;
+    std::vector<uint64_t> m_refusals;
     uint32_t m_per_process = Wire::MaxClientsPerProcess;
     std::map<ClientId, std::unique_ptr<Client>> m_clients;
     std::map<SurfaceId, Surf*> m_surfaces;

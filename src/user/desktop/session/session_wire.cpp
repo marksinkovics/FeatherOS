@@ -108,7 +108,8 @@ bool ValidDocumentName(std::string_view name)
 
 bool ValidEndSession(const EndSession& end)
 {
-    return end.kind >= EndLogOut && end.kind <= EndShutDown;
+    const uint32_t kind = end.kind & ~EndAnyway;
+    return kind >= EndLogOut && kind <= EndShutDown;
 }
 
 bool ValidResult(const Result& result)

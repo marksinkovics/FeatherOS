@@ -27,7 +27,9 @@ enum class CommandKind : uint8_t
     AbortCheck,      // `check`
     Verdict,         // `serial`, `result`, `wait_ms`, for the greeter
     EndClients,
-    Kill,     // `target`; `force`: SIGKILL, else asked to end
+    Kill, // `target`; `force`: SIGKILL, else asked to end
+    // The end of the session is off.
+    EndCancelled,
     CantLock, // the account has no password to open with: a notification
     Sync,
     Power, // `power`: EndRestart or EndShutDown
@@ -90,7 +92,9 @@ public:
     // `can_unlock` is looked at in a `--user` run only.
     Commands LockAsked(bool can_unlock);
     // EndSession from the Shell process; `kind` is session_wire.h's.
-    Commands EndAsked(uint32_t kind, int64_t now);
+    Commands EndAsked(uint32_t kind, int64_t now, bool anyway = false);
+    // An application would not quit. Nothing once the end has gone past asking.
+    Commands QuitRefused();
     // Power from the greeter.
     Commands PowerAsked(uint32_t greeter, uint32_t kind, int64_t now);
     // No program of the session but the shell is left.
@@ -154,6 +158,7 @@ private:
     std::vector<uint32_t> m_people;
 
     uint32_t m_end_kind = 0; // 0: nothing is ending
+    bool m_end_refusable = false;
     int64_t m_term_at = NoDeadline;
     int64_t m_kill_at = NoDeadline;
     uint32_t m_power = 0;
