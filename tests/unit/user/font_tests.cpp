@@ -610,7 +610,7 @@ TEST_CASE("renderings through Surface::DrawText match tools/fonts/ffnt.py", "[gr
         CHECK(checksum.str() == fields[1]);
         ++checked;
     }
-    CHECK(checked == 110);
+    CHECK(checked == 160);
 }
 
 TEST_CASE("gfxcheck's plain-loop reference equals the library's picture", "[graphics][font]")

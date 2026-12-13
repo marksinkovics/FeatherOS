@@ -319,27 +319,68 @@ constexpr Row DateTimeRows[] = {
 };
 
 constexpr Pane Table[] = {
-    {"appearance", "Appearance", Group::Personal, AppearanceRows, {}},
-    {"desktop", "Desktop", Group::Personal, DesktopRows, {}},
-    {"dockset", "Dock", Group::Personal, DockRows, {}},
-    {"menubar", "Menu Bar", Group::Personal, MenuBarRows, {}},
-    {"workspaces", "Workspaces", Group::Personal, WorkspaceRows, {}},
-    {"notify", "Notifications", Group::Personal, NotifyRows, {}},
-    {"display", "Display", Group::Hardware, {}, "Set when the computer starts", Info::Display},
-    {"keyboard", "Keyboard", Group::Hardware, KeyboardRows, {}},
-    {"mouse", "Mouse", Group::Hardware, MouseRows, {}},
-    {"sound", "Sound", Group::Hardware, {}, NoSound},
-    {"power", "Power", Group::Hardware, {}, NoPower},
-    {"disks", "Disks", Group::Hardware, {}, NoDiskChanges, Info::Disks},
-    {"network", "Network", Group::Network, NetworkRows, NoNetworkChanges, Info::Network},
-    {"sharing", "Sharing", Group::Network, SharingRows, {}},
-    {"users", "Users", Group::System, UsersRows, {}, Info::Users},
-    {"datetime", "Date & Time", Group::System, DateTimeRows, {}, Info::DateTime},
-    {"services", "Services", Group::System, {}, NoServiceChanges, Info::Services},
-    {"about", "About", Group::System, {}, {}, Info::About},
+    {"appearance",
+     "Appearance",
+     Group::Personal,
+     AppearanceRows,
+     {},
+     Info::None,
+     UI::GlyphId::Palette},
+    {"desktop", "Desktop", Group::Personal, DesktopRows, {}, Info::None, UI::GlyphId::Wall},
+    {"dockset", "Dock", Group::Personal, DockRows, {}, Info::None, UI::GlyphId::Dock},
+    {"menubar", "Menu Bar", Group::Personal, MenuBarRows, {}, Info::None, UI::GlyphId::Barx},
+    {"workspaces", "Workspaces", Group::Personal, WorkspaceRows, {}, Info::None, UI::GlyphId::Grid},
+    {"notify", "Notifications", Group::Personal, NotifyRows, {}, Info::None, UI::GlyphId::Bell},
+    {"display",
+     "Display",
+     Group::Hardware,
+     {},
+     "Set when the computer starts",
+     Info::Display,
+     UI::GlyphId::Monitor},
+    {"keyboard", "Keyboard", Group::Hardware, KeyboardRows, {}, Info::None, UI::GlyphId::Key},
+    {"mouse", "Mouse", Group::Hardware, MouseRows, {}, Info::None, UI::GlyphId::Mouse},
+    {"sound", "Sound", Group::Hardware, {}, NoSound, Info::None, UI::GlyphId::Sound},
+    {"power", "Power", Group::Hardware, {}, NoPower, Info::None, UI::GlyphId::Batt},
+    {"disks", "Disks", Group::Hardware, {}, NoDiskChanges, Info::Disks, UI::GlyphId::Disk},
+    {"network", "Network", Group::Network, NetworkRows, NoNetworkChanges, Info::Network,
+     UI::GlyphId::Net},
+    {"sharing", "Sharing", Group::Network, SharingRows, {}, Info::None, UI::GlyphId::Share},
+    {"users", "Users", Group::System, UsersRows, {}, Info::Users, UI::GlyphId::User},
+    {"datetime",
+     "Date & Time",
+     Group::System,
+     DateTimeRows,
+     {},
+     Info::DateTime,
+     UI::GlyphId::Clock},
+    {"services",
+     "Services",
+     Group::System,
+     {},
+     NoServiceChanges,
+     Info::Services,
+     UI::GlyphId::Gear},
+    {"about", "About", Group::System, {}, {}, Info::About, UI::GlyphId::Info},
 };
 
 } // namespace
+
+uint32_t TileColor(Group group)
+{
+    switch (group)
+    {
+    case Group::Personal:
+        return 0x3D78B0;
+    case Group::Hardware:
+        return 0x555D68;
+    case Group::Network:
+        return 0x3A7D5C;
+    case Group::System:
+        return 0xA86A3C;
+    }
+    return 0x555D68;
+}
 
 std::span<const Pane> Panes()
 {

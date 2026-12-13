@@ -68,6 +68,7 @@ enum class TypeRole : uint8_t
     Display,
     Clock,
     Mono,
+    Large,
 };
 
 enum class AppId : uint8_t
@@ -81,14 +82,16 @@ enum class AppId : uint8_t
     Settings,
     Tasks,
     Elements,
+    Viewer,
+    Screenshot,
 };
 
 constexpr uint32_t ThemeCount = 8;
 constexpr uint32_t FamilyCount = 4;
 constexpr uint32_t AccentCount = 8;
 constexpr uint32_t ShadowRoleCount = 8;
-constexpr uint32_t TypeRoleCount = 6;
-constexpr uint32_t AppCount = 9;
+constexpr uint32_t TypeRoleCount = 7;
+constexpr uint32_t AppCount = 11;
 
 // Design pixels: ScalePx and MetricsAt give the device pixels.
 constexpr int32_t RadiusSmall = 4;

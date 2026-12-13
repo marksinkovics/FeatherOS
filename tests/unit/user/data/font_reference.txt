@@ -123,3 +123,58 @@ sans-64	b933897b	516	72	AVATAR To LT T. Wo
 sans-64	9eba8392	860	72	ΑΤΑΛΑΝΤΗ ΓΑΛΑΤΙΑ ΘΑΥΜΑ ΔΥΟ
 sans-64	cb0d80df	692	72	АТУ ГЛАВА ТЪ ЖТ ОТ Ляо
 sans-64:tnum	2bfa607b	526	72	0123456789 11:11
+sans-bold-20	28465daa	309	28	Hamburg 0123456789 ~!@#$%^&*()
+sans-bold-20	62f151a0	281	28	Árvíztűrő tükörfúrógép ŁÓDŹ čšž
+sans-bold-20	706c7266	212	28	Ελληνικά Αλφάβητο ά ώ
+sans-bold-20	9a53fe32	152	28	Привет мир ЖЁЯ
+sans-bold-20	12aa75ed	188	28	┌─┬─┐│▀▄█░▒▓╔═╗╱╲╳
+sans-bold-20	4b17b659	249	28	←↑→↓↵ ■▲● … – — € ™ ͸ 中
+sans-bold-20	bca6413c	175	28	Bad � byte �� end
+sans-bold-20	bb9911e0	170	28	AVATAR To LT T. Wo
+sans-bold-20	5d923e57	283	28	ΑΤΑΛΑΝΤΗ ΓΑΛΑΤΙΑ ΘΑΥΜΑ ΔΥΟ
+sans-bold-20	4230bb62	227	28	АТУ ГЛАВА ТЪ ЖТ ОТ Ляо
+sans-bold-20:tnum	8f634de1	170	28	0123456789 11:11
+sans-bold-24	7c8bd155	371	32	Hamburg 0123456789 ~!@#$%^&*()
+sans-bold-24	e73b7ba3	329	32	Árvíztűrő tükörfúrógép ŁÓDŹ čšž
+sans-bold-24	3a6ad5a4	255	32	Ελληνικά Αλφάβητο ά ώ
+sans-bold-24	6212ff46	179	32	Привет мир ЖЁЯ
+sans-bold-24	85eb771d	224	32	┌─┬─┐│▀▄█░▒▓╔═╗╱╲╳
+sans-bold-24	2655ae37	299	32	←↑→↓↵ ■▲● … – — € ™ ͸ 中
+sans-bold-24	f881679d	207	32	Bad � byte �� end
+sans-bold-24	24c9038c	202	32	AVATAR To LT T. Wo
+sans-bold-24	429d15ee	340	32	ΑΤΑΛΑΝΤΗ ΓΑΛΑΤΙΑ ΘΑΥΜΑ ΔΥΟ
+sans-bold-24	a4f562dd	269	32	АТУ ГЛАВА ТЪ ЖТ ОТ Ляо
+sans-bold-24:tnum	970100a2	200	32	0123456789 11:11
+sans-bold-32	21fc7c04	486	40	Hamburg 0123456789 ~!@#$%^&*()
+sans-bold-32	6946c812	440	40	Árvíztűrő tükörfúrógép ŁÓDŹ čšž
+sans-bold-32	8eec6cf1	334	40	Ελληνικά Αλφάβητο ά ώ
+sans-bold-32	26c69573	238	40	Привет мир ЖЁЯ
+sans-bold-32	2ffea95d	296	40	┌─┬─┐│▀▄█░▒▓╔═╗╱╲╳
+sans-bold-32	92a7aca1	390	40	←↑→↓↵ ■▲● … – — € ™ ͸ 中
+sans-bold-32	6b52158a	275	40	Bad � byte �� end
+sans-bold-32	0b7a5f91	272	40	AVATAR To LT T. Wo
+sans-bold-32	db91f5a2	456	40	ΑΤΑΛΑΝΤΗ ΓΑΛΑΤΙΑ ΘΑΥΜΑ ΔΥΟ
+sans-bold-32	9d02d585	358	40	АТУ ГЛАВА ТЪ ЖТ ОТ Ляо
+sans-bold-32:tnum	52381f50	260	40	0123456789 11:11
+sans-bold-40	f6b1a2a4	610	48	Hamburg 0123456789 ~!@#$%^&*()
+sans-bold-40	c6c1176d	550	48	Árvíztűrő tükörfúrógép ŁÓDŹ čšž
+sans-bold-40	a39febcf	417	48	Ελληνικά Αλφάβητο ά ώ
+sans-bold-40	60e7df27	294	48	Привет мир ЖЁЯ
+sans-bold-40	c4bb86dd	368	48	┌─┬─┐│▀▄█░▒▓╔═╗╱╲╳
+sans-bold-40	d6071b39	491	48	←↑→↓↵ ■▲● … – — € ™ ͸ 中
+sans-bold-40	af5d98eb	339	48	Bad � byte �� end
+sans-bold-40	d20adec9	334	48	AVATAR To LT T. Wo
+sans-bold-40	30579cf6	562	48	ΑΤΑΛΑΝΤΗ ΓΑΛΑΤΙΑ ΘΑΥΜΑ ΔΥΟ
+sans-bold-40	6014c8db	444	48	АТУ ГЛАВА ТЪ ЖТ ОТ Ляо
+sans-bold-40:tnum	0a9dbf10	334	48	0123456789 11:11
+sans-bold-48	cf2fa7fc	726	56	Hamburg 0123456789 ~!@#$%^&*()
+sans-bold-48	fcf30900	658	56	Árvíztűrő tükörfúrógép ŁÓDŹ čšž
+sans-bold-48	b177ea52	496	56	Ελληνικά Αλφάβητο ά ώ
+sans-bold-48	fc8c390c	348	56	Привет мир ЖЁЯ
+sans-bold-48	87c056b5	440	56	┌─┬─┐│▀▄█░▒▓╔═╗╱╲╳
+sans-bold-48	830afd9a	583	56	←↑→↓↵ ■▲● … – — € ™ ͸ 中
+sans-bold-48	dc74466d	406	56	Bad � byte �� end
+sans-bold-48	e78e8d79	402	56	AVATAR To LT T. Wo
+sans-bold-48	3ff1b904	675	56	ΑΤΑΛΑΝΤΗ ΓΑΛΑΤΙΑ ΘΑΥΜΑ ΔΥΟ
+sans-bold-48	01d8c90f	531	56	АТУ ГЛАВА ТЪ ЖТ ОТ Ляо
+sans-bold-48:tnum	642e5da5	394	56	0123456789 11:11

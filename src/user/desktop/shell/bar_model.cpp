@@ -187,12 +187,12 @@ void BarModel::Update(const ShellMirror& mirror, const Session::Registry& regist
     m_feather_menu = BuildFeatherMenu(registry);
     m_workspace_count = std::clamp<uint32_t>(state.workspace_count, 1, BarMaxWorkspaces);
     m_workspace = std::clamp<uint32_t>(state.workspace, 1, m_workspace_count);
-    m_occupied = 0;
+    std::fill(std::begin(m_windows), std::end(m_windows), 0);
     for (const auto& [id, window] : mirror.windows)
     {
         if (window.workspace >= 1 && window.workspace <= m_workspace_count)
         {
-            m_occupied |= 1U << (window.workspace - 1);
+            ++m_windows[window.workspace - 1];
         }
     }
 
@@ -606,8 +606,26 @@ uint32_t BarModel::WorkspaceCount() const
 
 bool BarModel::Occupied(uint32_t workspace) const
 {
-    return workspace >= 1 && workspace <= m_workspace_count &&
-           (m_occupied & (1U << (workspace - 1))) != 0;
+    return workspace >= 1 && workspace <= m_workspace_count && m_windows[workspace - 1] != 0;
+}
+
+BarMenu BarModel::WorkspaceMenu() const
+{
+    std::vector<BarRow> rows;
+    for (uint32_t number = 1; number <= m_workspace_count; ++number)
+    {
+        const std::string digit = std::to_string(number);
+        const uint32_t windows = m_windows[number - 1];
+        BarRow row = Row("Workspace " + digit + " · " + std::to_string(windows) +
+                             (windows == 1 ? " window" : " windows"),
+                         "workspace.go", true, "Ctrl+" + digit, number);
+        row.check = true;
+        row.checked = number == m_workspace;
+        rows.push_back(std::move(row));
+    }
+    rows.push_back(Separator());
+    rows.push_back(Row("Workspace Settings…", BarCommandWorkspaceSettings, true));
+    return Menu("Workspaces", std::move(rows));
 }
 
 uint32_t BarModel::FocusedApp() const

@@ -3,14 +3,19 @@ FeatherOS fonts
 The .ffnt files in this folder are bitmap fonts in FeatherOS's own
 FFNT format. tools/fonts/generate.py pre-rendered them from the
 TrueType fonts below, which are licensed under the SIL Open Font
-License 1.1. They are not the original fonts and are named mono-N
-and sans-N after their family kind and line height in pixels.
+License 1.1. They are not the original fonts and are named mono-N,
+sans-N and sans-bold-N after their family kind, weight and line
+height in pixels.
 
 mono-*.ffnt: derived from JetBrains Mono Regular 2.304
   Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
   Licence: LICENSE-JetBrainsMono.txt
 
 sans-*.ffnt: derived from Inter Regular 4.0
+  Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
+  Licence: LICENSE-Inter.txt
+
+sans-bold-*.ffnt: derived from Inter Bold 4.0
   Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
   Licence: LICENSE-Inter.txt
 

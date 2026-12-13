@@ -23,9 +23,12 @@ constexpr size_t PathCapacity = 160;
 
 constexpr uint16_t SansSizes[] = {16, 20, 24, 32, 40, 48, 64};
 constexpr uint16_t MonoSizes[] = {16, 20, 24, 32};
+// Each is also a regular sans size; a bold style of another size draws regular.
+constexpr uint16_t BoldSizes[] = {20, 24, 32, 40, 48};
 constexpr size_t SansCount = sizeof(SansSizes) / sizeof(SansSizes[0]);
 constexpr size_t MonoCount = sizeof(MonoSizes) / sizeof(MonoSizes[0]);
-constexpr size_t SlotCount = SansCount + MonoCount;
+constexpr size_t BoldCount = sizeof(BoldSizes) / sizeof(BoldSizes[0]);
+constexpr size_t SlotCount = SansCount + MonoCount + BoldCount;
 
 // The nearest size of the family not above `wanted`, as an index into its list.
 size_t SizeIndex(Text::Family family, int64_t wanted)
@@ -46,14 +49,28 @@ size_t SizeIndex(Text::Family family, int64_t wanted)
 size_t SlotOf(const Text::Style& style)
 {
     const size_t index = SizeIndex(style.family, style.line_px);
-    return style.family == Text::Family::Mono ? SansCount + index : index;
+    if (style.family == Text::Family::Mono)
+    {
+        return SansCount + index;
+    }
+    for (size_t bold = 0; style.weight == Text::Weight::Bold && bold < BoldCount; ++bold)
+    {
+        if (BoldSizes[bold] == SansSizes[index])
+        {
+            return SansCount + MonoCount + bold;
+        }
+    }
+    return index;
 }
 
 const char* NameOfSlot(size_t slot, char (&buffer)[16])
 {
-    const bool mono = slot >= SansCount;
-    const uint16_t size = mono ? MonoSizes[slot - SansCount] : SansSizes[slot];
-    const char* family = mono ? "mono-" : "sans-";
+    const bool bold = slot >= SansCount + MonoCount;
+    const bool mono = !bold && slot >= SansCount;
+    const uint16_t size = bold   ? BoldSizes[slot - SansCount - MonoCount]
+                          : mono ? MonoSizes[slot - SansCount]
+                                 : SansSizes[slot];
+    const char* family = bold ? "sans-bold-" : mono ? "mono-" : "sans-";
     strcpy(buffer, family);
     char* at = buffer + strlen(buffer);
     char digits[8];
@@ -147,7 +164,11 @@ Text::Style StyleOf(TypeRole role, int32_t scale)
     const char* name = FontName(role);
     Text::Style style;
     style.family = strncmp(name, "mono", 4) == 0 ? Text::Family::Mono : Text::Family::Sans;
-    const char* dash = strchr(name, '-');
+    if (strstr(name, "-bold-") != nullptr)
+    {
+        style.weight = Text::Weight::Bold;
+    }
+    const char* dash = strrchr(name, '-');
     int64_t line = 0;
     for (const char* digit = dash != nullptr ? dash + 1 : name; *digit >= '0' && *digit <= '9';
          ++digit)
