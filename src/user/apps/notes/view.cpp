@@ -7,6 +7,7 @@
 #include "user/ui/file_dialog.h"
 #include "user/ui/layout.h"
 
+#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -27,16 +28,42 @@ constexpr int32_t Margin = 10;
 
 } // namespace
 
+namespace
+{
+
+class DropBox final : public UI::Box
+{
+public:
+    explicit DropBox(View& view) : UI::Box(Direction::Column), m_view(view) {}
+
+    uint32_t OnDragOver(const UI::DragInfo& info, UI::Point) override
+    {
+        return info.kind == Desktop::Wire::ClipboardKind::Files ? Desktop::Wire::DragCopy : 0;
+    }
+
+    bool OnDrop(const UI::DropData& data, UI::Point, uint32_t) override
+    {
+        return m_view.OpenDropped(data);
+    }
+
+private:
+    View& m_view;
+};
+
+} // namespace
+
 View::View(UI::Window& window, std::function<void()> finish)
     : m_window(window), m_finish(std::move(finish))
 {
     Build();
     BuildMenus();
+    // What a drop on the confined app may carry (drag-and-drop.md 9, G3).
+    m_window.SetDropTypes({"txt", "md", "log", "conf"});
 }
 
 void View::Build()
 {
-    auto content = std::make_unique<UI::Box>(UI::Box::Direction::Column);
+    auto content = std::make_unique<DropBox>(*this);
     content->SetRole(UI::Role::Window);
     content->SetLabel("Notes");
     content->SetSpacing(Margin);
@@ -258,6 +285,38 @@ void View::OpenFile()
                                         }
                                     });
         });
+}
+
+bool View::OpenDropped(const UI::DropData& data)
+{
+    if (m_window.DialogOpen())
+    {
+        return false;
+    }
+    std::unique_ptr<UI::Document> document;
+    if (data.granted != nullptr)
+    {
+        // No claim: held and read-only, so a save asks where (G4).
+        document = UI::DocumentFactory::FromDescriptor(dup(data.granted->Descriptor()), "");
+    }
+    else
+    {
+        for (const UI::FileListEntry& entry : data.files)
+        {
+            if (UI::FileStillThere(entry))
+            {
+                document = UI::DocumentFactory::FromPath(entry.path, false);
+                break;
+            }
+        }
+    }
+    if (document == nullptr)
+    {
+        return false;
+    }
+    auto held = std::make_shared<std::unique_ptr<UI::Document>>(std::move(document));
+    Guard([this, held] { Opened(std::move(*held)); });
+    return true;
 }
 
 void View::Opened(std::unique_ptr<UI::Document> document)

@@ -1,3 +1,4 @@
+#include "user/apps/files/host_files.h"
 #include "user/desktop/shell/shell_app.h"
 
 #include "libc/fsstat_table.h"
@@ -1570,6 +1571,7 @@ void ShellApp::OpenIcons()
         return FolderDrag(home);
     };
     callbacks.trash = [this](const UI::DropData& data) { DropOnTrash(data); };
+    callbacks.home = [this](const UI::DropData& data) { DropOnHome(data); };
     auto view = std::make_unique<DeskIconsView>(std::move(callbacks));
     view->SetTrashFull(m_trash == TrashContents::Full);
     m_icons_window = m_application.OpenLayer(DeskIconsView::Placement(Scale()),
@@ -2631,13 +2633,29 @@ void ShellApp::DropOnTrash(const UI::DropData& data)
     snprintf(date, sizeof(date), "%04d-%02d-%02dT%02d:%02d:%02d", parts.tm_year + 1900,
              parts.tm_mon + 1, parts.tm_mday, parts.tm_hour, parts.tm_min, parts.tm_sec);
     Trash::SystemFiles files;
-    const TrashDrop done = TrashDropped(files, home, data.files, date);
+    const FileDrop done = TrashDropped(files, home, data.files, date);
     Say("drop trash %zu of %zu", done.moved, data.files.size());
     if (!done.reason.empty())
     {
         PostOwn(TrashDropFailedText(Text::Foreign(done.failed).Bytes(), done.reason));
     }
     ReadTrash();
+}
+
+void ShellApp::DropOnHome(const UI::DropData& data)
+{
+    const char* home = getenv("HOME");
+    if (data.restricted || home == nullptr || home[0] != '/')
+    {
+        return;
+    }
+    FilesApp::HostFiles files;
+    const FileDrop done = MoveDropped(files, home, data.files);
+    Say("drop home %zu of %zu", done.moved, data.files.size());
+    if (!done.reason.empty())
+    {
+        PostOwn(HomeDropFailedText(Text::Foreign(done.failed).Bytes(), done.reason));
+    }
 }
 
 void ShellApp::EmptyTrash()

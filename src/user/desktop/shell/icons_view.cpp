@@ -133,7 +133,7 @@ public:
 
     uint32_t OnDragOver(const UI::DragInfo& info, UI::Point) override
     {
-        const bool takes = m_icon == DeskIcon::Trash && info.kind == Wire::ClipboardKind::Files &&
+        const bool takes = m_icon != DeskIcon::System && info.kind == Wire::ClipboardKind::Files &&
                            (info.actions & Wire::DragMove) != 0;
         SetTarget(takes);
         return takes ? Wire::DragMove : 0;
@@ -146,11 +146,13 @@ public:
 
     bool OnDrop(const UI::DropData& data, UI::Point, uint32_t) override
     {
-        if (!m_view.m_callbacks.trash)
+        const auto& drop =
+            m_icon == DeskIcon::Trash ? m_view.m_callbacks.trash : m_view.m_callbacks.home;
+        if (!drop)
         {
             return false;
         }
-        m_view.m_callbacks.trash(data);
+        drop(data);
         return true;
     }
 

@@ -7,6 +7,9 @@
 #include "user/ui/offscreen_host.h"
 #include "user/ui/render_support.h"
 
+#include <stdlib.h>
+#include <unistd.h>
+
 #include <memory>
 #include <string>
 
@@ -211,4 +214,25 @@ TEST_CASE("notes: the bar's menus are File and Edit", "[notes][ui]")
     CHECK(menus.MenuAt(0).At(0).text == "New");
     CHECK(menus.MenuAt(0).At(4).kind == UI::MenuItem::Kind::Separator);
     CHECK(menus.MenuAt(0).At(5).text == "Close");
+}
+
+TEST_CASE("notes: a granted drop opens read-only and asks before losing text", "[notes][ui][drag]")
+{
+    Rig rig;
+    rig.Type("x");
+    char path[] = "/tmp/feather-notes-drop-XXXXXX";
+    const int descriptor = mkstemp(path);
+    REQUIRE(descriptor >= 0);
+    unlink(path);
+    REQUIRE(write(descriptor, "given", 5) == 5);
+    REQUIRE(lseek(descriptor, 0, SEEK_SET) == 0);
+    UI::DropData data;
+    data.kind = FeatherOS::Desktop::Wire::ClipboardKind::Files;
+    data.granted = std::make_shared<const UI::DroppedFile>(descriptor);
+    CHECK(rig.view->OpenDropped(data));
+    REQUIRE(rig.window.DialogOpen());
+    CHECK_FALSE(rig.view->OpenDropped(data));
+    rig.Press(1); // Do not save
+    CHECK(rig.view->GetModel().Text() == "given");
+    CHECK(rig.view->GetModel().Name() == "Untitled");
 }

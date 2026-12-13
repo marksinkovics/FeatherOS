@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_USER_DESKTOP_SHELL_DROPS_H
 #define FEATHEROS_USER_DESKTOP_SHELL_DROPS_H
 
+#include "user/apps/files/file_info.h"
 #include "user/desktop/session/session_client.h"
 #include "user/desktop/trash/trash.h"
 #include "user/ui/drag.h"
@@ -32,7 +33,7 @@ DocumentDrop OpenDocuments(const std::vector<UI::FileListEntry>& entries, std::s
                            Session::LaunchWith* with, std::string* failed);
 void CloseDocuments(Session::LaunchWith& with);
 
-struct TrashDrop
+struct FileDrop
 {
     size_t moved = 0;
     // The last name and the sentence of the first entry that stayed; both empty when none did.
@@ -40,8 +41,14 @@ struct TrashDrop
     std::string reason;
 };
 
-TrashDrop TrashDropped(Trash::Files& files, std::string_view home,
-                       const std::vector<UI::FileListEntry>& entries, std::string_view date);
+FileDrop TrashDropped(Trash::Files& files, std::string_view home,
+                      const std::vector<UI::FileListEntry>& entries, std::string_view date);
+
+// Moves the entries into the home folder, within its volume only; a taken name keeps both.
+FileDrop MoveDropped(FilesApp::OperationFiles& files, std::string_view home,
+                     const std::vector<UI::FileListEntry>& entries);
+
+std::string HomeDropFailedText(std::string_view name, std::string_view reason);
 
 // A folder offered as a file drag. Copy only, so that no target may move it away.
 std::optional<UI::DragData> FolderDrag(const std::string& path);

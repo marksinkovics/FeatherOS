@@ -5,6 +5,7 @@
 
 #include "user/ui/controls/label.h"
 #include "user/ui/controls/text_area.h"
+#include "user/ui/drag.h"
 #include "user/ui/menu_bar_model.h"
 #include "user/ui/window.h"
 
@@ -32,6 +33,9 @@ public:
     void Start(std::unique_ptr<UI::Document> document);
     // The window's close handler: asks first when the text changed.
     void RequestClose();
+    // The first dropped file still there, or the one the portal granted; asks as Open does. False
+    // when nothing was taken.
+    bool OpenDropped(const UI::DropData& data);
     // The application's quit handler: false while the text changed, with the question on screen.
     bool OnQuitRequested();
     // What the bar shows; the caller gives it to the application.
