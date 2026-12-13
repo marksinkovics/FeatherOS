@@ -1429,8 +1429,7 @@ bool Supervisor::ChangeGrant(const GrantChange& change, uint32_t asker_roles, ui
         // The portal: only its check and a read-only grant, each for the very app that asked it,
         // which `desktop` launched confined and which still runs (D7).
         const Child* app = FindChild(ProcessOf(change.process_low, change.process_high));
-        const Child* portal = FindChild(asker);
-        if ((asker_roles & RolePortal) == 0 || portal == nullptr || portal->roles != RolePortal ||
+        if ((asker_roles & RolePortal) == 0 || asker == 0 || asker != m_portal.process ||
             !(kind == GrantChangeKind::FullAccessAsked ||
               (kind == GrantChangeKind::SetFullAccess && change.changes == 0)) ||
             app == nullptr || app->kind != Kind::App || !app->confined || app->app_id != app_id ||
