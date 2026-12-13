@@ -1,7 +1,10 @@
 #include "user/apps/tasks/model.h"
 
+#include "user/desktop/session/control.h"
+
 #include <algorithm>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace FeatherOS::TasksApp
 {
@@ -104,6 +107,30 @@ const char* StateWord(char state)
     }
 }
 
+namespace
+{
+
+// Any program can be named "portal", so the parent decides: the portal is the child of the
+// desktop supervisor, and an unprivileged user cannot start a child of the root `desktop`.
+void MarkFilePortal(std::vector<Row>* rows)
+{
+    std::unordered_set<uint64_t> desktops;
+    for (const Row& row : *rows)
+    {
+        if (row.user_id == 0 && row.name == "desktop")
+        {
+            desktops.insert(row.pid);
+        }
+    }
+    for (Row& row : *rows)
+    {
+        row.file_portal =
+            row.name == Desktop::Session::PortalAppId && desktops.count(row.parent) != 0;
+    }
+}
+
+} // namespace
+
 Step ComputeStep(const Sample* previous, const Sample& current, const UserNames& names)
 {
     Step step;
@@ -163,6 +190,7 @@ Step ComputeStep(const Sample* previous, const Sample& current, const UserNames&
         }
         step.rows.push_back(std::move(row));
     }
+    MarkFilePortal(&step.rows);
     return step;
 }
 

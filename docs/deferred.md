@@ -327,8 +327,8 @@ Also in `docs/ideas.md`: "Continuous integration".
 | Item | State | Source |
 |---|---|---|
 | M44 D3: a document is path-backed (saveable in place) on a dev/ino match alone, so a read-only descriptor from a lower-uid peer lets an app running as uid 0 save over the file; check the peer's write right to the path or require an O_RDWR descriptor | Open; owner decision before rights S6/S7 wiring | M44 S1 Opus review, 2026-12-06 |
-| `docs/limits.md` says a disk file is `ENFILE` at the system-wide 1024; the design has a pool of 1024 with 256 per user and `EMFILE` | To check against the code | `docs/limits.md`; `docs/design/security-S5.md` |
-| The rights docs say `desktop` makes the app data folder as the user | To check | `docs/design/security*.md` |
+| ~~`docs/limits.md` says a disk file is `ENFILE` at the system-wide 1024; the design has a pool of 1024 with 256 per user and `EMFILE`~~ | Checked: pool 1024, 256 per user (`accounts.cpp:160`), both refusals `ENFILE` (`files.cpp:198`, `:223`); docs fixed | `docs/limits.md`; `docs/design/security-S5.md` |
+| ~~The rights docs say `desktop` makes the app data folder as the user~~ | Checked, docs right: `/system/mkdir` with the user's ids and mask 077 (`desktop_main.cpp:369`, `:610`) | `docs/design/security*.md` |
 | JPEG in the Viewer (V4); the row button of Files' eject (U2c); the games' `-h` text names the old `$HOME` paths | Small leftovers | `docs/design/files-usb-ui.md` |
 | Real hardware: the USB stick, eject and confined games | The owner's run | `docs/hardware.md` |
 | Flakes: `admin T21` and `harness golden` in the unit tests (pass alone); AArch64 smokes under host load; `36_aarch64_network` timed out four times, then passed five times | Watch in the matrix | run logs of 2026-12-12 |

@@ -107,6 +107,9 @@ private:
     std::vector<std::string> m_problems;
 };
 
+// A launched app that no list of running apps names while it has no window.
+bool ListedOnlyWithWindows(const Registry& registry, std::string_view id);
+
 } // namespace FeatherOS::Desktop::Session
 
 #endif

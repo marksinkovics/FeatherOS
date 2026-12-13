@@ -194,7 +194,8 @@ std::vector<std::string> PictureNames(const std::vector<std::string>& names,
     std::vector<std::string> kept;
     for (const std::string& name : names)
     {
-        const bool picture = EndsWithAnyCase(name, ".png") || EndsWithAnyCase(name, ".bmp");
+        const bool picture = EndsWithAnyCase(name, ".png") || EndsWithAnyCase(name, ".bmp") ||
+                             EndsWithAnyCase(name, ".jpg") || EndsWithAnyCase(name, ".jpeg");
         if (name == current || (picture && name[0] != '.' && name.find('/') == std::string::npos))
         {
             kept.push_back(name);
