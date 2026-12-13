@@ -5,6 +5,7 @@
 #include "model.h"
 
 #include "user/ui/controls/label.h"
+#include "user/ui/drag.h"
 #include "user/ui/menu_bar_model.h"
 #include "user/ui/window.h"
 
@@ -46,6 +47,9 @@ public:
     void Show(const std::string& path, Loaded loaded);
     void Next();
     void Previous();
+    // Opens the first of the files that is a picture and is still the file the drag named; false
+    // when none is.
+    bool OpenDropped(const std::vector<UI::FileListEntry>& files);
     const UI::MenuBarModel& Menus() const;
 
     Model& GetModel();
@@ -57,6 +61,7 @@ private:
     void BuildMenus();
     void BuildShortcuts();
     void Step(int direction);
+    void Open(const std::string& path);
     void ZoomInStep();
     void ZoomOutStep();
     void ActualSize();
@@ -71,6 +76,7 @@ private:
     Graphics::Surface m_surface{1, 1};
     std::string m_path;
     std::string m_message;
+    bool m_drop_over = false;
     PictureWidget* m_picture = nullptr;
     UI::Widget* m_top = nullptr;
     UI::Widget* m_bottom = nullptr;

@@ -10,6 +10,7 @@
 #include "user/apps/terminal/emulator.h"
 #include "user/apps/terminal/grid_view.h"
 #include "user/apps/terminal/session.h"
+#include "user/ui/drag.h"
 #include "user/ui/menu_bar_model.h"
 #include "user/ui/window.h"
 #include "user/vt/selection.h"
@@ -42,12 +43,17 @@ public:
     bool OnCommit(std::string_view text) override;
     bool OnPointer(const UI::PointerEvent& event) override;
     void Arrange(const UI::Rectangle& bounds) override;
+    void Paint(Graphics::Canvas& canvas, const UI::PaintContext& context) override;
+    uint32_t OnDragOver(const UI::DragInfo& info, UI::Point position) override;
+    void OnDragLeave() override;
+    bool OnDrop(const UI::DropData& data, UI::Point position, uint32_t action) override;
 
 private:
     Emulator& m_emulator;
     App& m_app;
     bool m_dragging = false;
     bool m_scrolling = false;
+    bool m_drop_over = false;
 
     void ScrollTo(int32_t y);
 };
@@ -119,6 +125,10 @@ private:
     void Changed();
     void UpdateTitle();
     void PasteText(const std::string& text);
+    // A drop types text and never more than the user could have meant (R9 of
+    // docs/design/drag-and-drop.md); false when nothing was typed.
+    bool DropText(std::string_view text, bool restricted);
+    bool DropFiles(const std::vector<UI::FileListEntry>& files);
     void About();
 };
 

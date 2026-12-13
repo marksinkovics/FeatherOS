@@ -55,8 +55,8 @@ std::string Join(const std::string& folder, const std::string& name)
 class PictureWidget : public UI::Widget
 {
 public:
-    PictureWidget(Model& model, const Graphics::Surface& surface)
-        : m_model(model), m_surface(surface)
+    PictureWidget(Model& model, const Graphics::Surface& surface, const bool& drop_over)
+        : m_model(model), m_surface(surface), m_drop_over(drop_over)
     {
         SetRole(UI::Role::Image);
     }
@@ -76,6 +76,11 @@ public:
             const UI::Point origin = m_model.Origin();
             const UI::Size size = m_model.Displayed();
             canvas.DrawSurfaceScaled(m_surface, {origin.x, origin.y, size.width, size.height});
+        }
+        if (m_drop_over)
+        {
+            canvas.StrokeRoundedRectangle({0, 0, own.width, own.height}, 0, Px(3),
+                                          context.theme.accent);
         }
     }
 
@@ -128,9 +133,65 @@ public:
 private:
     Model& m_model;
     const Graphics::Surface& m_surface;
+    const bool& m_drop_over;
     bool m_dragging = false;
     UI::Point m_last{0, 0};
 };
+
+namespace
+{
+
+// The whole window takes a drop, the picture pane or the line that says why there is none.
+class DropBox final : public UI::Box
+{
+public:
+    DropBox(View& view, bool& over) : UI::Box(Direction::Column), m_view(view), m_over(over) {}
+
+    void Paint(Graphics::Canvas& canvas, const UI::PaintContext& context) override
+    {
+        UI::Box::Paint(canvas, context);
+        if (m_over)
+        {
+            canvas.StrokeRoundedRectangle({0, 0, Bounds().width, Bounds().height}, 0, Px(3),
+                                          context.theme.accent);
+        }
+    }
+
+    uint32_t OnDragOver(const UI::DragInfo& info, UI::Point) override
+    {
+        if (info.kind != Desktop::Wire::ClipboardKind::Files)
+        {
+            return 0;
+        }
+        SetOver(true);
+        return Desktop::Wire::DragCopy;
+    }
+
+    void OnDragLeave() override
+    {
+        SetOver(false);
+    }
+
+    bool OnDrop(const UI::DropData& data, UI::Point, uint32_t) override
+    {
+        return m_view.OpenDropped(data.files);
+    }
+
+private:
+    View& m_view;
+    bool& m_over;
+
+    void SetOver(bool over)
+    {
+        if (m_over != over)
+        {
+            m_over = over;
+            Invalidate();
+        }
+    }
+};
+
+} // namespace
 
 View::View(UI::Window& window, Source& source, std::function<void(const std::string&)> set_title,
            std::function<void()> finish)
@@ -146,13 +207,13 @@ View::~View() = default;
 
 void View::Build()
 {
-    auto content = std::make_unique<UI::Box>(UI::Box::Direction::Column);
+    auto content = std::make_unique<DropBox>(*this, m_drop_over);
     content->SetRole(UI::Role::Window);
     content->SetLabel("Viewer");
 
     UI::LayoutParams grows;
     grows.stretch = 1;
-    auto picture = std::make_unique<PictureWidget>(m_model, m_surface);
+    auto picture = std::make_unique<PictureWidget>(m_model, m_surface, m_drop_over);
     picture->SetLayout(grows);
     m_picture = picture.get();
     content->Add(std::move(picture));
@@ -282,7 +343,7 @@ void View::Show(const std::string& path, Loaded loaded)
         m_surface = std::move(loaded.surface);
         m_model.SetPicture(m_surface.Width(), m_surface.Height());
         m_picture->SetLabel(name);
-        m_set_title(TitleFor(name, m_surface.Width(), m_surface.Height()));
+        m_set_title(TitleFor(name, loaded.width, loaded.height));
     }
     else
     {
@@ -332,7 +393,24 @@ void View::Step(int direction)
     {
         return;
     }
-    const std::string path = Join(folder, next);
+    Open(Join(folder, next));
+}
+
+bool View::OpenDropped(const std::vector<UI::FileListEntry>& files)
+{
+    for (const UI::FileListEntry& entry : files)
+    {
+        if (!PictureNames({BaseName(entry.path)}, "").empty() && UI::FileStillThere(entry))
+        {
+            Open(entry.path);
+            return true;
+        }
+    }
+    return false;
+}
+
+void View::Open(const std::string& path)
+{
     m_surface = Graphics::Surface(1, 1);
     m_model.SetPicture(0, 0);
     Show(path, m_source.Load(path));

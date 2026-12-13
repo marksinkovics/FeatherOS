@@ -1,10 +1,19 @@
 #include "user/apps/viewer/load.h"
+#include "user/apps/viewer/view.h"
 #include "user/apps/viewer_pictures.h"
+#include "user/ui/offscreen_host.h"
+#include "user/ui/render_support.h"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <sys/stat.h>
+
+#include <filesystem>
+#include <fstream>
+
 namespace V = FeatherOS::ViewerApp;
 namespace T = FeatherOS::TestSupport;
+namespace UI = FeatherOS::UI;
 
 TEST_CASE("viewer V2: a PNG is decoded with its size", "[viewer]")
 {
@@ -56,8 +65,8 @@ TEST_CASE("viewer V2: each failure is one line and none crashes", "[viewer]")
 TEST_CASE("viewer V2: a picture past the output cap names its size", "[viewer]")
 {
     // 16384 x 16384 is within the side limit and far past the 16 MiB output cap.
-    const T::ImageBytes file = T::PngFile(T::PngHeaderData(16384, 16384, 8, 2), {},
-                                          T::StoredZlib({0}));
+    const T::ImageBytes file =
+        T::PngFile(T::PngHeaderData(16384, 16384, 8, 2), {}, T::StoredZlib({0}));
     const V::Loaded loaded = V::Interpret(std::string(file.begin(), file.end()));
     CHECK(loaded.problem == V::Problem::TooLarge);
     CHECK(V::Sentence(loaded) == "This picture is too large to show (16384 x 16384)");
@@ -70,4 +79,75 @@ TEST_CASE("viewer V2: a file past the input cap is too large without a size", "[
     const V::Loaded loaded = V::Interpret(big);
     CHECK(loaded.problem == V::Problem::TooLarge);
     CHECK(V::Sentence(loaded) == "This picture is too large to show");
+}
+
+namespace
+{
+
+class OneSource final : public V::Source
+{
+public:
+    bool List(const std::string&, std::vector<std::string>*) override
+    {
+        return false;
+    }
+
+    V::Loaded Load(const std::string&) override
+    {
+        return V::Interpret(T::QuadrantPng(8, 6));
+    }
+};
+
+UI::FileListEntry Entry(const std::filesystem::path& path)
+{
+    struct stat status = {};
+    REQUIRE(lstat(path.c_str(), &status) == 0);
+    return {static_cast<uint64_t>(status.st_dev), static_cast<uint64_t>(status.st_ino),
+            path.string()};
+}
+
+} // namespace
+
+TEST_CASE("viewer drop: the window opens the first dropped picture", "[viewer][drag]")
+{
+    const std::filesystem::path folder =
+        std::filesystem::temp_directory_path() / "featheros_viewer_drop";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directory(folder);
+    std::ofstream(folder / "notes.txt") << "x";
+    std::ofstream(folder / "cat.png") << "x";
+
+    OneSource source;
+    UITest::UseSystemFonts();
+    UI::OffscreenHost host(V::WindowSize);
+    UI::Window window(host);
+    std::string title;
+    V::View view(window, source, [&title](const std::string& text) { title = text; }, [] {});
+    UITest::Driver driver(host, window);
+    driver.Settle();
+
+    UI::DropData data;
+    data.kind = FeatherOS::Desktop::Wire::ClipboardKind::Files;
+    UI::DragInfo info;
+    info.kind = data.kind;
+    info.actions = FeatherOS::Desktop::Wire::DragCopy;
+    info.count = 1;
+    const auto drop = [&]
+    { return window.GetRoot().Drop(data, info, {20, 20}, FeatherOS::Desktop::Wire::DragCopy); };
+    data.files = {Entry(folder / "notes.txt")};
+    CHECK_FALSE(drop());
+    data.files = {Entry(folder / "cat.png")};
+    data.files[0].node += 1;
+    CHECK_FALSE(drop());
+    CHECK(view.Path().empty());
+
+    data.files = {Entry(folder / "notes.txt"), Entry(folder / "cat.png")};
+    CHECK(drop());
+    CHECK(view.Path() == (folder / "cat.png").string());
+    CHECK(title == "cat.png - 8 x 6");
+
+    info.kind = FeatherOS::Desktop::Wire::ClipboardKind::Text;
+    data.kind = info.kind;
+    CHECK_FALSE(drop());
+    std::filesystem::remove_all(folder);
 }

@@ -288,6 +288,8 @@ TEST_CASE("jpeg: a picture over the output cap decodes downscaled", "[image][jpe
         REQUIRE(out.Height() == 40 / scale);
         REQUIRE(probed.width == info.width);
         REQUIRE(probed.height == info.height);
+        REQUIRE(info.file_width == 64);
+        REQUIRE(info.file_height == 40);
         for (int y = 0; y < 40 / scale; ++y)
         {
             for (int x = 0; x < 64 / scale; ++x)
@@ -304,6 +306,134 @@ TEST_CASE("jpeg: a picture over the output cap decodes downscaled", "[image][jpe
     REQUIRE(info.width == 64);
     REQUIRE(info.height == 40);
     REQUIRE(Run(file, limits) == DecodeError::TooLarge);
+}
+
+namespace
+{
+
+void Put(Bytes& out, uint32_t value, uint32_t bytes, bool little)
+{
+    for (uint32_t i = 0; i < bytes; ++i)
+    {
+        out.push_back(static_cast<uint8_t>(value >> (8 * (little ? i : bytes - 1 - i))));
+    }
+}
+
+Bytes Exif(uint32_t orientation, bool little, uint32_t type = 3, uint32_t values = 1)
+{
+    Bytes body = {'E', 'x', 'i', 'f', 0, 0};
+    body.insert(body.end(), 2, little ? 'I' : 'M');
+    Put(body, 42, 2, little);
+    Put(body, 8, 4, little);
+    Put(body, 2, 2, little);
+    Put(body, 0x010F, 2, little); // another tag first
+    Put(body, 2, 2, little);
+    Put(body, 1, 4, little);
+    Put(body, 0, 4, little);
+    Put(body, 0x0112, 2, little);
+    Put(body, type, 2, little);
+    Put(body, values, 4, little);
+    Put(body, orientation, 2, little);
+    Put(body, 0, 2, little);
+    Put(body, 0, 4, little);
+    return body;
+}
+
+Bytes Oriented(const Bytes& file, const Bytes& exif)
+{
+    return Before(file, 0xDB, Marked(0xE1, exif));
+}
+
+} // namespace
+
+TEST_CASE("jpeg: each EXIF orientation turns the pixels", "[image][jpeg]")
+{
+    Spec spec;
+    spec.width = 24;
+    spec.height = 16;
+    const Bytes plain = Jpeg(spec);
+    Surface upright(0, 0);
+    Info info;
+    REQUIRE(Decode(plain.data(), plain.size(), Limits(), &upright, &info) == DecodeError::None);
+    for (uint32_t orientation = 1; orientation <= 8; ++orientation)
+    {
+        for (const bool little : {false, true})
+        {
+            const Bytes file = Oriented(plain, Exif(orientation, little));
+            Surface out(0, 0);
+            Info probed;
+            REQUIRE(Decode(file.data(), file.size(), Limits(), &out, &info) == DecodeError::None);
+            REQUIRE(Probe(file.data(), file.size(), Limits(), &probed) == DecodeError::None);
+            const bool turned = orientation >= 5;
+            REQUIRE(out.Width() == (turned ? 16 : 24));
+            REQUIRE(out.Height() == (turned ? 24 : 16));
+            REQUIRE(probed.width == out.Width());
+            REQUIRE(info.file_height == out.Height());
+            for (int y = 0; y < 16; ++y)
+            {
+                for (int x = 0; x < 24; ++x)
+                {
+                    // Where EXIF says the stored pixel (x, y) is seen.
+                    const int seen[8][2] = {{x, y}, {23 - x, y}, {23 - x, 15 - y}, {x, 15 - y},
+                                            {y, x}, {15 - y, x}, {15 - y, 23 - x}, {y, 23 - x}};
+                    REQUIRE(out.PixelAt(seen[orientation - 1][0], seen[orientation - 1][1]) ==
+                            upright.PixelAt(x, y));
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("jpeg: a turned picture is downscaled with its file size", "[image][jpeg]")
+{
+    Spec spec;
+    spec.width = 64;
+    spec.height = 40;
+    const Bytes file = Oriented(Jpeg(spec), Exif(6, true));
+    Limits limits;
+    limits.max_output_bytes = 32 * 20 * 4;
+    Surface out(0, 0);
+    Info info;
+    REQUIRE(Decode(file.data(), file.size(), limits, &out, &info) == DecodeError::None);
+    REQUIRE(out.Width() == 20);
+    REQUIRE(out.Height() == 32);
+    REQUIRE(info.file_width == 40);
+    REQUIRE(info.file_height == 64);
+    limits.max_output_bytes = 4;
+    REQUIRE(Probe(file.data(), file.size(), limits, &info) == DecodeError::TooLarge);
+    REQUIRE(info.width == 40);
+    REQUIRE(info.height == 64);
+}
+
+TEST_CASE("hostile jpeg: bad EXIF leaves the picture as stored", "[image][jpeg][hostile]")
+{
+    Spec spec;
+    spec.width = 24;
+    spec.height = 16;
+    const Bytes plain = Jpeg(spec);
+    const Bytes good = Exif(6, true);
+    std::vector<Bytes> bad = {Exif(0, true), Exif(9, false), Exif(6, true, 4), Exif(6, true, 3, 2),
+                              Exif(6, false, 3, 0xFFFFFFFF)};
+    // Every cut before the end of the orientation's value.
+    for (size_t length = 0; length < 6 + 8 + 2 + 12 + 10; ++length)
+    {
+        bad.emplace_back(good.begin(), good.begin() + static_cast<std::ptrdiff_t>(length));
+    }
+    bad.push_back(With(good, 6, 'X'));                // byte order
+    bad.push_back(With(good, 8, 43));                 // magic
+    bad.push_back(With(good, 10, 0xFF));              // directory past the end
+    bad.push_back(With(good, 13, 0xFF));              // directory far past the end
+    bad.push_back(With(With(good, 14, 0xFF), 28, 0)); // 255 entries, no orientation among them
+    for (const Bytes& exif : bad)
+    {
+        const Bytes file = Oriented(plain, exif);
+        Surface out(0, 0);
+        Info info;
+        CAPTURE(exif.size());
+        REQUIRE(Decode(file.data(), file.size(), Limits(), &out, &info) == DecodeError::None);
+        REQUIRE(out.Width() == 24);
+        REQUIRE(out.Height() == 16);
+    }
 }
 
 TEST_CASE("hostile jpeg: huge sizes", "[image][jpeg][hostile]")
