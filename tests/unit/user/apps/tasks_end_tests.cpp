@@ -305,6 +305,10 @@ TEST_CASE("tasks end T26: who may be ended", "[tasks]")
     const Row other = RowOf(8, 0);
     CHECK_FALSE(DecideEnd(&other, 1000).allowed);
     CHECK(DecideEnd(&other, 1000).reason.find("Owned by") == 0);
+    Row portal = RowOf(9, 1000);
+    portal.file_portal = true;
+    CHECK_FALSE(DecideEnd(&portal, 1000).allowed);
+    CHECK(DecideEnd(&portal, 1000).reason == "Apps need this service to open and save files.");
 }
 
 TEST_CASE("tasks end T26: the question comes before any signal (I23)", "[tasks]")

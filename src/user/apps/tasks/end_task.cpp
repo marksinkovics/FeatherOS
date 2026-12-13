@@ -20,6 +20,10 @@ EndDecision DecideEnd(const Row* row, uint64_t own_user)
     {
         decision.reason = "Owned by " + row->user + ".";
     }
+    else if (row->file_portal)
+    {
+        decision.reason = "Apps need this service to open and save files.";
+    }
     else
     {
         decision.allowed = true;
