@@ -273,8 +273,8 @@ PORTAL_SCRIPT = (
     "dump",
     "do TextField Name SetText saved.txt",
     "do Button Save Press",
-    "advance 3000",
-    "dump --desktop",
+    # A press before the app has the answer is refused as Busy.
+    "wait Label 'save as: saved.txt' --timeout 30000",
     "do Button 'Write Back' Press",
     "wait Label 'save: saved.txt done' --timeout 30000",
     "dump",

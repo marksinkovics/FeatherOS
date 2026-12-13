@@ -555,6 +555,8 @@ void ConnectionHub::RunQueuedActions()
     {
         const QueuedAction queued = m_actions.front();
         m_actions.pop_front();
+        // An action may arm a timer that the caller's deadline does not know of: return to it.
+        m_wake = true;
         const auto now = static_cast<int64_t>(NowMs());
         if (queued.provider)
         {
