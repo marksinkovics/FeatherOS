@@ -192,3 +192,9 @@ D0 to D3 are security relevant and need a review pass.
 - The source is told nothing of the outcome beyond `HostEvent::DragEnd`; no widget hook yet.
 - Per-item highlight in `IconGrid`, `ListView`, `TableView` and the text controls' drag are not in this step (D6, D9).
 - `dragtest` drags text within one window; the `ELEMENTS` smoke runs it (drop, then Escape).
+
+### D8 (Terminal and Viewer file drops)
+
+- Terminal types `"PATH" ` for each entry. The shell has only double quotes and no escape, so a drop with a `"` or non-text bytes in a path, or with an entry that changed, is refused whole with a toast.
+- R9 for a restricted source: any line break left after filtering refuses the drop, so bracketed `text\n` is refused too.
+- The Viewer opens the first entry with a picture's name that `FileStillThere` accepts. A confined Viewer gets no files drag until the grant step.
