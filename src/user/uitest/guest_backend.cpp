@@ -150,6 +150,11 @@ std::vector<WindowInfo> GuestBackend::WindowsOf(const std::string& app)
             AccessResult named = Retry(
                 [&]
                 { return m_reader.WholeString(0, child, W::StringName, MaxName, &window.title); });
+            // A window can close between being listed and being asked.
+            if (named == AccessResult::NoSuchNode)
+            {
+                continue;
+            }
             if (named != AccessResult::Ok)
             {
                 Fail("a window's name", named);
