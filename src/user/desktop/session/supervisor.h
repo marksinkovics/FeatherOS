@@ -5,6 +5,7 @@
 #include "user/desktop/session/console_keeper.h"
 #include "user/desktop/session/control.h"
 #include "user/desktop/session/greeter_link.h"
+#include "user/desktop/session/grant_store.h"
 #include "user/desktop/session/launch_plan.h"
 #include "user/desktop/session/session_state.h"
 
@@ -128,6 +129,13 @@ public:
     virtual void Log(const char* text) = 0;
     // Passes a checked DropGrant to the portal of `uid` (docs/design/drag-and-drop.md 9, G1).
     virtual void GrantDrop(uint32_t uid, const DropGrant& drop) = 0;
+    // docs/design/folder-grants.md D6: /etc/grants/<uid>. Load leaves *store empty and is false for
+    // a file that is missing or unreadable; Save replaces it whole, false when that failed.
+    virtual bool LoadGrants(uint32_t uid, GrantStore* store) = 0;
+    virtual bool SaveGrants(const SessionIdentity& identity, const GrantStore& store) = 0;
+    virtual bool PathExists(const std::string& path) = 0;
+    // D9: kills the process and every process whose view is the same as its own.
+    virtual void EndViewHolders(uint64_t process) = 0;
 
     virtual int64_t Milliseconds() = 0;
     // `tty1`, D10 and the hold (ConsoleKeeper); false when the kernel refused, which is logged
@@ -202,6 +210,10 @@ public:
     // The roles `desktop` started a live child with; 0 for any other process. Process IDs are never
     // reused, so a process that ended and one that is new never share an answer.
     uint32_t RolesOf(uint64_t process) const;
+    // docs/design/folder-grants.md 6: checks the asker's role, changes /etc/grants/<uid> and ends
+    // the app where it lost something. opens_files is the app's registry entry's.
+    bool ChangeGrant(const GrantChange& change, uint32_t asker_roles, uint64_t asker,
+                     bool opens_files);
     // The programs the launch limit counts: the apps, and the compositor, the shell and the reader
     // whether they run or not.
     size_t LaunchLoad() const;

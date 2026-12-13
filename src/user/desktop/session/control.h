@@ -20,22 +20,26 @@ constexpr uint32_t RoleTasks = 16; // Task Manager's list of apps (M44 D35)
 constexpr uint32_t RoleTester = 32;
 // May Capture the screen, and only by a launch the user asked for (docs/design/screenshot.md 3.2).
 constexpr uint32_t RoleCapture = 64;
+// The portal (security S8), given by `desktop` alone: it may turn on Full Disk Access read-only
+// after its own dialog, and the compositor keeps injected input off its windows (folder-grants.md
+// D7, D8).
+constexpr uint32_t RolePortal = 128;
 // The roles whose holder must also have the peer right Service (security S1b-2). Settings, Lock and
 // Tasks belong to apps and the greeter, which have none.
 #if FEATHEROS_TEST_BUILD
-constexpr uint32_t RolesNeedingService = RoleShell | RoleAssistive | RoleTester;
+constexpr uint32_t RolesNeedingService = RoleShell | RoleAssistive | RoleTester | RolePortal;
 #else
-constexpr uint32_t RolesNeedingService = RoleShell | RoleAssistive;
+constexpr uint32_t RolesNeedingService = RoleShell | RoleAssistive | RolePortal;
 #endif
 // The uid of `_greeter` (`auth/first_accounts.cpp`), the one that draws the lock; Force Quit never
 // reaches it.
 constexpr uint32_t GreeterUser = 21;
 #if FEATHEROS_TEST_BUILD
-constexpr uint32_t GrantableRoles =
-    RoleShell | RoleAssistive | RoleSettings | RoleLock | RoleTasks | RoleTester | RoleCapture;
+constexpr uint32_t GrantableRoles = RoleShell | RoleAssistive | RoleSettings | RoleLock |
+                                    RoleTasks | RoleTester | RoleCapture | RolePortal;
 #else
 constexpr uint32_t GrantableRoles =
-    RoleShell | RoleAssistive | RoleSettings | RoleLock | RoleTasks | RoleCapture;
+    RoleShell | RoleAssistive | RoleSettings | RoleLock | RoleTasks | RoleCapture | RolePortal;
 #endif
 // Grant::flags: the launch came from the shell or a click, not from a program asking. Bits 8 to
 // 15 are the session's number, 0 for the compositor's own time, the greeter and `--user` runs;

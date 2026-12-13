@@ -733,7 +733,11 @@ void EntriesChild()
     RequireError(with(at("tmp/viewtest/v", User::ViewRead)), User::SyscallErrorInvalidArgument,
                  "a relative path");
     RequireError(with(at(InDirectory, 0)), User::SyscallErrorInvalidArgument, "an access of 0");
-    RequireError(with(at(InDirectory, 8)), User::SyscallErrorInvalidArgument, "an access of 8");
+    RequireError(with(at(InDirectory, 32)), User::SyscallErrorInvalidArgument, "an access of 32");
+    RequireError(with(at(InDirectory, User::ViewHide | User::ViewRead)),
+                 User::SyscallErrorInvalidArgument, "a hide with r");
+    RequireError(with(at(InDirectory, User::ViewLift)), User::SyscallErrorInvalidArgument,
+                 "a lift alone");
     RequireError(with(at(InDirectory, User::ViewRead, 1)), User::SyscallErrorInvalidArgument,
                  "a reserved field that is not 0");
     RequireError(spawn(reinterpret_cast<uint64_t>(good), 0, true),

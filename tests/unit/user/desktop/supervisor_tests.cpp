@@ -244,6 +244,39 @@ public:
         drops.emplace_back(uid, drop);
     }
 
+    bool LoadGrants(uint32_t, GrantStore* store) override
+    {
+        store->Parse(grant_text);
+        return true;
+    }
+
+    bool SaveGrants(const SessionIdentity&, const GrantStore& store) override
+    {
+        if (!save_works)
+        {
+            return false;
+        }
+        grant_text = store.Format();
+        ++saves;
+        return true;
+    }
+
+    bool PathExists(const std::string& path) override
+    {
+        return std::find(missing.begin(), missing.end(), path) == missing.end();
+    }
+
+    void EndViewHolders(uint64_t process) override
+    {
+        view_ended.push_back(process);
+    }
+
+    std::string grant_text;
+    bool save_works = true;
+    int saves = 0;
+    std::vector<std::string> missing;
+    std::vector<uint64_t> view_ended;
+
     int64_t ReadGreeter(uint8_t* buffer, size_t capacity) override
     {
         if (greeter_inbox.empty())

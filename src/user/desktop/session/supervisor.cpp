@@ -48,7 +48,7 @@ Supervisor::Supervisor(Host& host, Config config)
     m_reader.app_id = ReaderAppId;
     m_portal.words = m_config.portal;
     m_portal.kind = Kind::Reader;
-    m_portal.role = 0;
+    m_portal.role = RolePortal;
     m_portal.app_id = PortalAppId;
 }
 
@@ -1414,6 +1414,86 @@ uint64_t Supervisor::RunningApp(const char* app_id) const
     return 0;
 }
 
+bool Supervisor::ChangeGrant(const GrantChange& change, uint32_t asker_roles, uint64_t asker,
+                             bool opens_files)
+{
+    if (m_phase != Phase::Running || !m_session_person || !m_machine.HasSession() ||
+        m_machine.Ending() || m_machine.Phase() != SessionPhase::Active)
+    {
+        return false;
+    }
+    const auto kind = static_cast<GrantChangeKind>(change.kind);
+    const std::string_view app_id(change.app_id);
+    if ((asker_roles & RoleSettings) == 0)
+    {
+        // The portal: only its check and a read-only grant, each for the very app that asked it,
+        // which `desktop` launched confined and which still runs (D7).
+        const Child* app = FindChild(ProcessOf(change.process_low, change.process_high));
+        const Child* portal = FindChild(asker);
+        if ((asker_roles & RolePortal) == 0 || portal == nullptr || portal->roles != RolePortal ||
+            !(kind == GrantChangeKind::FullAccessAsked ||
+              (kind == GrantChangeKind::SetFullAccess && change.changes == 0)) ||
+            app == nullptr || app->kind != Kind::App || !app->confined || app->app_id != app_id ||
+            app->term_sent || app->kill_sent)
+        {
+            m_host.Log("desktop: a grant change was refused");
+            return false;
+        }
+    }
+    else if (kind == GrantChangeKind::FullAccessAsked)
+    {
+        return false;
+    }
+    const std::string_view home = HomeOf(m_identity);
+    GrantStore store;
+    m_host.LoadGrants(m_machine.SessionUser(), &store);
+    if (kind == GrantChangeKind::SetFullAccess && (asker_roles & RoleSettings) == 0)
+    {
+        // The portal never lowers what the user set in Settings.
+        bool changes = false;
+        if (store.FullAccessOf(app_id, &changes))
+        {
+            return true;
+        }
+    }
+    const GrantChangeResult result =
+        store.Change(kind, app_id, change.path, change.changes != 0, opens_files, home);
+    if (!result.done)
+    {
+        return false;
+    }
+    if (kind == GrantChangeKind::FullAccessAsked)
+    {
+        return true;
+    }
+    if (!m_host.SaveGrants(m_identity, store))
+    {
+        m_host.Log("desktop: the grants could not be written");
+        return false;
+    }
+    if (result.narrows)
+    {
+        // D9: what a running instance holds goes with it.
+        std::vector<uint64_t> holders;
+        for (const Child& child : m_children)
+        {
+            if (child.kind == Kind::App && child.app_id == app_id)
+            {
+                holders.push_back(child.process);
+            }
+        }
+        for (const uint64_t process : holders)
+        {
+            if (Child* child = FindChild(process))
+            {
+                child->term_sent = child->kill_sent = true;
+                m_host.EndViewHolders(process);
+            }
+        }
+    }
+    return true;
+}
+
 uint32_t Supervisor::RolesOf(uint64_t process) const
 {
     for (const Child& child : m_children)
@@ -1465,7 +1545,34 @@ Started Supervisor::Launch(const LaunchPlan& plan, bool by_user, int64_t now,
     {
         // Without a session's user there is no folder; the app runs as `desktop` does.
         const std::string_view home = request.as_user ? HomeOf(request.identity) : "";
-        if (!AppView(plan, home, &request.view, &request.folders))
+        AppGrants grants;
+        if (request.as_user)
+        {
+            GrantStore store;
+            m_host.LoadGrants(m_machine.SessionUser(), &store);
+            for (GrantEntry& folder : store.FoldersOf(plan.AppId(), plan.OpensFiles(), home))
+            {
+                // The default Downloads is made with the app's folders; any other missing folder
+                // would fail the spawn, so it is left out (folder-grants.md 4).
+                if (folder.path == DownloadsOf(home) || m_host.PathExists(folder.path))
+                {
+                    grants.folders.push_back(std::move(folder));
+                }
+                else
+                {
+                    m_host.Log("desktop: a granted folder is missing; left out");
+                }
+            }
+            grants.full_access = store.FullAccessOf(plan.AppId(), &grants.full_changes);
+            for (const char* root : FullAccessRoots)
+            {
+                if (grants.full_access && m_host.PathExists(root))
+                {
+                    grants.full_roots.emplace_back(root);
+                }
+            }
+        }
+        if (!AppView(plan, home, grants, &request.view, &request.folders))
         {
             result.status = static_cast<uint32_t>(LaunchStatus::CannotStart);
             return result;

@@ -2,6 +2,8 @@
 #define FEATHEROS_USER_DESKTOP_SESSION_SESSION_WIRE_H
 
 #include "user/desktop/session/frame.h"
+#include "user/desktop/session/grant_store.h"
+#include "user/desktop/session/registry.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -16,6 +18,8 @@ namespace FeatherOS::Desktop::Session
 // only the name its descriptor claims (M44 D3).
 constexpr uint32_t SessionAppIdLength = 64;
 constexpr uint32_t DocumentNameLength = 256;
+constexpr uint32_t GrantAppIdLength = 32;
+constexpr uint32_t GrantPathLength = 224;
 constexpr uint32_t NoteLength = 256;
 constexpr uint32_t MaxDocuments = 8;
 constexpr size_t MaxDocumentNameBytes = DocumentNameLength - 1;
@@ -52,6 +56,7 @@ enum class SessionOp : uint16_t
     LaunchDocument = 2,
     EndSession = 3,
     LaunchNote = 4,
+    GrantChange = 5,
 
     Result = 101,
 };
@@ -91,6 +96,22 @@ struct EndSession
 };
 static_assert(sizeof(EndSession) == 4);
 
+// docs/design/folder-grants.md 6. From Settings (RoleSettings) or the portal (RolePortal).
+struct GrantChange
+{
+    static constexpr SessionOp Op = SessionOp::GrantChange;
+    uint32_t kind;        // a GrantChangeKind
+    uint32_t changes;     // 0 or 1
+    uint32_t process_low; // FullAccessAsked and the portal's SetFullAccess: the asking app
+    uint32_t process_high;
+    char app_id[GrantAppIdLength];
+    char path[GrantPathLength]; // AddFolder, RemoveFolder, SetChanges; else empty
+};
+// The largest body a session frame holds.
+static_assert(sizeof(GrantChange) == 272 && offsetof(GrantChange, app_id) == 16 &&
+              offsetof(GrantChange, path) == 48);
+static_assert(GrantPathLength == MaxGrantPathBytes + 1 && GrantAppIdLength == MaxIdLength + 1);
+
 struct Result
 {
     static constexpr SessionOp Op = SessionOp::Result;
@@ -106,6 +127,7 @@ union SessionBody
     LaunchDocument document;
     LaunchNote note;
     EndSession end;
+    GrantChange grant;
     Result result;
 };
 
@@ -144,6 +166,7 @@ bool ValidLaunchNote(const LaunchNote& note);
 // MaxDocumentNameBytes, no control character.
 bool ValidDocumentName(std::string_view name);
 bool ValidEndSession(const EndSession& end);
+bool ValidGrantChange(const GrantChange& change);
 bool ValidResult(const Result& result);
 
 // Who may send a request: Launch and its documents any peer (every process is uid 0 until S6; S7
@@ -172,6 +195,7 @@ public:
     const Launch& LaunchRequest() const;
     const LaunchNote& NoteRequest() const;
     const EndSession& EndRequest() const;
+    const GrantChange& GrantRequest() const;
 
 private:
     enum class State : uint8_t
@@ -189,6 +213,7 @@ private:
     Launch m_launch = {};
     LaunchNote m_note = {};
     EndSession m_end = {};
+    GrantChange m_grant = {};
 };
 
 // The size of the frame, or 0 when the message is not one of the direction, fails its check or

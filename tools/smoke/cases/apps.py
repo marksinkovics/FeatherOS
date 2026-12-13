@@ -75,6 +75,7 @@ PARTS = (
     "portal",
     "portalnotes",
     "portaldrop",
+    "grants",
     "together",
     "games",
 )
@@ -223,6 +224,28 @@ SETTINGS_ADMIN_SCRIPT_PATHS = ("/tmp/s", "/tmp/s2")
 # opens below the app's window, so a click on the part of it the app does not
 # cover raises it before the keys go to it. Time is held while uitest runs, so
 # the app's 20 ms poll for the portal's answer moves only on an `advance`.
+# docs/design/folder-grants.md: what a confined app gets of each path, with
+# ~/Downloads by default, ~/Projects granted rw, ~/Linked (a link into
+# ~/Library) granted r, and Full Disk Access read-only.
+GRANTS_DIR = f"{HOME}/Library/grantprobe"
+GRANTS_SECONDS = 25
+GRANTS_PROBES = (
+    ("r", f"{HOME}/Downloads/d.txt", "ok"),
+    ("w", f"{HOME}/Downloads/new.txt", "EACCES"),
+    ("r", f"{HOME}/Projects/p.txt", "ok"),
+    ("w", f"{HOME}/Projects/new.txt", "ok"),
+    ("r", f"{HOME}/Documents/x.txt", "ok"),
+    ("w", f"{HOME}/Documents/y.txt", "EACCES"),
+    ("r", f"{HOME}/Library/other/secret", "ENOENT"),
+    ("l", f"{HOME}/Library", "ENOENT"),
+    ("s", f"{HOME}/Library", "ok"),
+    ("r", f"{HOME}/Projects/link/secret", "ENOENT"),
+    ("r", f"{HOME}/Linked/secret", "ENOENT"),
+    ("r", "/tmp/shared", "ENOENT"),
+    ("r", "/etc/passwd", "ENOENT"),
+    ("r", "/etc/grants/1000", "ENOENT"),
+    ("w", f"{GRANTS_DIR}/tmp/t", "ok"),
+)
 PORTAL_SEED = f"{HOME}/open.txt"
 PORTAL_SAVED = f"{HOME}/saved.txt"
 PORTAL_SCRIPT_PATH = "/tmp/portal.script"
@@ -457,6 +480,7 @@ class Apps(GamesPart, ShellUi):
             "portal": "portaltest",
             "portalnotes": "notes",
             "portaldrop": "portaltest,dragtest",
+            "grants": "grantprobe",
             "files": "files",
             "viewer": "files",
             "viewer-jpeg": "files",
@@ -574,6 +598,9 @@ class Apps(GamesPart, ShellUi):
             return
         if self.apps_part == "portaldrop":
             yield from self.PortalDropMain()
+            return
+        if self.apps_part == "grants":
+            yield from self.GrantsMain()
             return
         if self.apps_part != "notes":
             yield from super().Main()
@@ -1639,6 +1666,74 @@ class Apps(GamesPart, ShellUi):
         while Segment(self.out, len(PORTAL_SCRIPT))[1] is None:
             yield
         self.failure = self.PortalChecked()
+
+    def GrantsMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        lines = ["mkdir /tmp/apps", "write /tmp/shared shared"]
+        for folder in (
+            "Downloads",
+            "Projects",
+            "Documents",
+            "Library",
+            "Library/other",
+            "Library/grantprobe",
+        ):
+            lines += [f"mkdir {HOME}/{folder}", f"chown 1000 {HOME}/{folder}"]
+        for path in (
+            "Downloads/d.txt",
+            "Projects/p.txt",
+            "Documents/x.txt",
+            "Library/other/secret",
+        ):
+            lines += [f"write {HOME}/{path} x", f"chown 1000 {HOME}/{path}"]
+        lines += [
+            f"ln -s {HOME}/Library/other {HOME}/Projects/link",
+            f"ln -s {HOME}/Library/other {HOME}/Linked",
+            "mkdir /etc/grants",
+            f'echo "grantprobe folder rw {HOME}/Projects" > /etc/grants/1000',
+            f'echo "grantprobe folder r {HOME}/Linked" >> /etc/grants/1000',
+            'echo "grantprobe full r" >> /etc/grants/1000',
+            f'echo "{GRANTS_PROBES[0][0]} {GRANTS_PROBES[0][1]}"'
+            f" > {GRANTS_DIR}/probes",
+            *(
+                f'echo "{op} {path}" >> {GRANTS_DIR}/probes'
+                for op, path, _ in GRANTS_PROBES[1:]
+            ),
+            f"chown 1000 {GRANTS_DIR}/probes",
+            "echo name=Grant Probe > /tmp/apps/grantprobe.app",
+            f"echo command=/system/grantprobe {GRANTS_DIR}"
+            " >> /tmp/apps/grantprobe.app",
+            "echo confined=yes >> /tmp/apps/grantprobe.app",
+            "echo flags=files >> /tmp/apps/grantprobe.app",
+        ]
+        for line in lines:
+            yield from self.Shell(line)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        self.stage = "the probe running as a confined app"
+        until = time.monotonic() + GRANTS_SECONDS
+        while time.monotonic() < until:
+            yield
+        mark = len(self.out)
+        self.Type(b"\x03")
+        while SHELL_PROMPT.search(self.out, mark) is None:
+            yield
+        self.stage = "reading the probe's result"
+        mark = len(self.out)
+        self.Type(f"cat {GRANTS_DIR}/result\n".encode())
+        while b"grantprobe done" not in self.out[mark:]:
+            yield
+        self.failure = self.GrantsChecked(self.out[mark:])
+
+    def GrantsChecked(self, text):
+        for op, path, expected in GRANTS_PROBES:
+            if f"{op} {path} {expected}".encode() not in text:
+                return f"the confined {op} of {path} did not give {expected}"
+        return None
 
     def PortalDropMain(self):
         self.stage = "waiting for the keyboard and the tablet"

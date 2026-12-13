@@ -546,6 +546,7 @@ CASES = [
     *Both(470, "apps_portaldrop", APPS_TEST=ON, APPS_PART="portaldrop"),
     # T32: the portal's dialog for a confined app (security-S8.md).
     *Both(472, "apps_portal", APPS_TEST=ON, APPS_PART="portal"),
+    *Both(500, "apps_grants", APPS_TEST=ON, APPS_PART="grants"),
     # Eject in Files under desktop (APPS_PART=files-usb, U2b): uitest
     # right-clicks the stick's row and takes Eject; the kernel's line, the
     # places line and the mounts line of Files' --log show the stick gone.

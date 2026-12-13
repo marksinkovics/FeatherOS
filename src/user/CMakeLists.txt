@@ -15,7 +15,7 @@ set(FEATHEROS_PROGRAMS
     uicard:uicard hwreport:hwreport lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
     compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements dragtest:dragtest
     chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest limittest:limittest viewtest:viewtest settest:settest sudo:sudo su:su service:service sysconf:sysconf
-    trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app viewer:viewer taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot portal:desktop/portal/portal_main portaltest:portaltest
+    trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app viewer:viewer taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot portal:desktop/portal/portal_main portaltest:portaltest grantprobe:grantprobe
     timezone:timezone
 )
 # Programs that define _start themselves instead of linking the C library's, which calls main.
@@ -203,6 +203,7 @@ add_library(featheros_user_support STATIC
     desktop/session/gate.cpp
     desktop/session/greeter_link.cpp
     desktop/session/greeter_wire.cpp
+    desktop/session/grant_store.cpp
     desktop/session/launch_plan.cpp
     desktop/session/password_feed.cpp
     desktop/session/registry.cpp

@@ -11,8 +11,6 @@ namespace FeatherOS::Security
 namespace
 {
 
-constexpr uint32_t AllViewBits = User::ViewRead | User::ViewWrite | User::ViewExecute;
-
 std::atomic<uint64_t> live_views{0};
 
 uint32_t TrimmedLength(const char* path, uint32_t length)
@@ -49,8 +47,7 @@ size_t Length(const char* text)
 bool ValidEntry(const ViewPath& entry)
 {
     return entry.path != nullptr && entry.length != 0 && entry.path[0] == '/' &&
-           entry.access != 0 && (entry.access & ~AllViewBits) == 0 &&
-           !HasNul(entry.path, entry.length);
+           User::ValidViewAccess(entry.access) && !HasNul(entry.path, entry.length);
 }
 
 // The entry is the path or a directory prefix of it; "/" holds every absolute path.
@@ -71,6 +68,65 @@ bool IsAbove(const ViewPath& entry, const char* path, size_t length)
         return false;
     }
     return length == 1 || entry.path[length] == '/';
+}
+
+bool IsHide(const ViewPath& entry)
+{
+    return entry.access == User::ViewHide;
+}
+
+bool IsLift(const ViewPath& entry)
+{
+    return (entry.access & User::ViewLift) != 0;
+}
+
+// The lift entry lies strictly inside the hide entry.
+bool LiftsHide(const ViewPath& lift, const ViewPath& hide)
+{
+    return lift.length > hide.length && Holds(hide, lift.path, lift.length);
+}
+
+enum class Hidden : uint8_t
+{
+    No,
+    Yes,
+    OnWayToLift, // hidden, but above a lift inside the hide: a walk to it may pass
+};
+
+Hidden HiddenState(const View* view, const char* path, size_t length)
+{
+    bool hidden = false;
+    bool on_way = true;
+    for (uint32_t index = 0; index < view->count; ++index)
+    {
+        const ViewPath& hide = view->entries[index];
+        if (!IsHide(hide) || !Holds(hide, path, length))
+        {
+            continue;
+        }
+        bool lifted = false;
+        bool below_lift = false;
+        for (uint32_t other = 0; other < view->count; ++other)
+        {
+            const ViewPath& lift = view->entries[other];
+            if (!IsLift(lift) || !LiftsHide(lift, hide))
+            {
+                continue;
+            }
+            lifted = lifted || Holds(lift, path, length);
+            below_lift = below_lift || IsAbove(lift, path, length);
+        }
+        if (!lifted)
+        {
+            hidden = true;
+            on_way = on_way && below_lift;
+        }
+    }
+    if (!hidden)
+    {
+        return Hidden::No;
+    }
+    return on_way ? Hidden::OnWayToLift : Hidden::Yes;
 }
 
 } // namespace
@@ -148,12 +204,25 @@ ViewResult CheckView(const View* view, const char* physical, uint32_t view_bits)
         return ViewResult::Outside;
     }
     const size_t length = Length(physical);
+    switch (HiddenState(view, physical, length))
+    {
+    case Hidden::No:
+        break;
+    case Hidden::OnWayToLift:
+        return view_bits == 0 ? ViewResult::Allowed : ViewResult::Outside;
+    case Hidden::Yes:
+        return ViewResult::Outside;
+    }
     uint32_t given = 0;
     bool inside = false;
     bool above = false;
     for (uint32_t index = 0; index < view->count; ++index)
     {
         const ViewPath& entry = view->entries[index];
+        if (IsHide(entry))
+        {
+            continue;
+        }
         if (Holds(entry, physical, length))
         {
             inside = true;
@@ -193,7 +262,37 @@ bool ViewWithin(const View* inner, const View* outer)
     for (uint32_t index = 0; index < inner->count; ++index)
     {
         const ViewPath& entry = inner->entries[index];
-        if (!ViewAllows(outer, entry.path, entry.access))
+        if (!IsHide(entry) && !ViewAllows(outer, entry.path, entry.access & User::ViewAccessBits))
+        {
+            return false;
+        }
+    }
+    // What the outer view hides stays hidden: a hide of the inner one covers it, or nothing of
+    // the inner one reaches it from above.
+    for (uint32_t index = 0; index < outer->count; ++index)
+    {
+        const ViewPath& hide = outer->entries[index];
+        if (!IsHide(hide))
+        {
+            continue;
+        }
+        bool covered = false;
+        bool reached = false;
+        bool lifted = false;
+        for (uint32_t other = 0; other < inner->count; ++other)
+        {
+            const ViewPath& entry = inner->entries[other];
+            if (IsHide(entry))
+            {
+                covered = covered || Holds(entry, hide.path, hide.length);
+            }
+            else if (Holds(entry, hide.path, hide.length))
+            {
+                reached = true;
+                lifted = lifted || IsLift(entry);
+            }
+        }
+        if (reached && (!covered || lifted))
         {
             return false;
         }
@@ -220,9 +319,19 @@ uint64_t FormatView(const View* view, char* buffer, uint64_t capacity)
     for (uint32_t index = 0; index < view->count; ++index)
     {
         const ViewPath& entry = view->entries[index];
-        *out++ = (entry.access & User::ViewRead) != 0 ? 'r' : '-';
-        *out++ = (entry.access & User::ViewWrite) != 0 ? 'w' : '-';
-        *out++ = (entry.access & User::ViewExecute) != 0 ? 'x' : '-';
+        const bool lift = IsLift(entry);
+        if (IsHide(entry))
+        {
+            *out++ = 'h';
+            *out++ = '-';
+            *out++ = '-';
+        }
+        else
+        {
+            *out++ = (entry.access & User::ViewRead) == 0 ? '-' : lift ? 'R' : 'r';
+            *out++ = (entry.access & User::ViewWrite) == 0 ? '-' : lift ? 'W' : 'w';
+            *out++ = (entry.access & User::ViewExecute) == 0 ? '-' : lift ? 'X' : 'x';
+        }
         *out++ = ' ';
         memcpy(out, entry.path, entry.length);
         out += entry.length;

@@ -307,6 +307,7 @@ add_executable(featheros_unit_tests
     user/desktop/greeter_tests.cpp
     user/desktop/session_state_tests.cpp
     user/desktop/session_tests.cpp
+    user/desktop/grant_store_tests.cpp
     user/desktop/shell_link_tests.cpp
     user/desktop/tasks_link_tests.cpp
     user/desktop/stage_tests.cpp
@@ -667,6 +668,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/session/gate.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/greeter_link.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/greeter_wire.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/grant_store.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/launch_plan.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/password_feed.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/registry.cpp"

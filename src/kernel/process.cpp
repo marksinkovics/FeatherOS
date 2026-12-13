@@ -1482,8 +1482,7 @@ uint64_t BuildSpawnView(const ProcessRecord& process, const Security::SpawnWithR
     for (uint32_t index = 0; index < count; ++index)
     {
         const uint32_t access = entries[index].access;
-        if (entries[index].reserved != 0 || access == 0 ||
-            (access & ~(User::ViewRead | User::ViewWrite | User::ViewExecute)) != 0)
+        if (entries[index].reserved != 0 || !User::ValidViewAccess(access))
         {
             return User::SyscallErrorInvalidArgument;
         }
