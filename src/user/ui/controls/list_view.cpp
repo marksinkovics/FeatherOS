@@ -104,7 +104,7 @@ size_t ListView::AddItem(std::string_view text, std::optional<GlyphId> glyph)
     {
         return None;
     }
-    m_items.push_back({std::string(text), glyph});
+    m_items.push_back({std::string(text), glyph, std::nullopt, {}});
     m_keys.Add();
     m_width_known = false;
     if (m_items.size() == 1)
@@ -126,6 +126,7 @@ void ListView::RemoveItem(size_t index)
     m_items.erase(m_items.begin() + static_cast<std::ptrdiff_t>(index));
     m_keys.Remove(index);
     m_hover = None;
+    m_armed = None;
     m_width_known = false;
     if (m_items.empty())
     {
@@ -159,12 +160,63 @@ void ListView::Clear()
     m_keys.Clear();
     m_selected = None;
     m_hover = None;
+    m_armed = None;
     m_width_known = false;
     EndSearch();
     FocusableChanged();
     Invalidate();
     InvalidateLayout();
     Notify(SemanticEvent::Children);
+}
+
+void ListView::SetTrailing(size_t index, GlyphId glyph, std::string_view label)
+{
+    if (index >= m_items.size())
+    {
+        return;
+    }
+    m_items[index].trailing = glyph;
+    m_items[index].trailing_label = label;
+    m_width_known = false;
+    Invalidate(RowRectangle(index));
+    InvalidateLayout();
+    Notify(SemanticEvent::Children);
+}
+
+void ListView::SetOnTrailing(std::function<void(size_t)> callback)
+{
+    m_on_trailing = std::move(callback);
+}
+
+Rectangle ListView::TrailingRectangle(size_t index) const
+{
+    if (index >= m_items.size() || !m_items[index].trailing)
+    {
+        return {0, 0, 0, 0};
+    }
+    const Rectangle row = RowRectangle(index);
+    const int32_t width = std::min(row.width, Px(GlyphSize) + 2 * Px(RowPaddingX));
+    return {row.x + row.width - width, row.y, width, row.height};
+}
+
+size_t ListView::TrailingUnder(Point position) const
+{
+    const size_t row = RowUnder(position);
+    if (row == None)
+    {
+        return None;
+    }
+    const Rectangle button = TrailingRectangle(row);
+    return position.x >= button.x && position.x < button.x + button.width ? row : None;
+}
+
+void ListView::PressTrailing(size_t index)
+{
+    if (index < m_items.size() && m_items[index].trailing && m_on_trailing)
+    {
+        const std::function<void(size_t)> callback = m_on_trailing;
+        callback(index);
+    }
 }
 
 size_t ListView::ItemCount() const
@@ -224,10 +276,20 @@ bool ListView::Describe(uint32_t sub, SemanticNode* node) const
         }
         return true;
     }
-    const size_t index = IndexOf(sub);
+    const size_t index = IndexOf(sub & ~TrailingBit);
     if (index == None)
     {
         return false;
+    }
+    if ((sub & TrailingBit) != 0)
+    {
+        if (!m_items[index].trailing)
+        {
+            return false;
+        }
+        DescribeItem(node, sub, {Id(), sub & ~TrailingBit}, Role::Button,
+                     m_items[index].trailing_label, TrailingRectangle(index), Mask(Action::Press));
+        return true;
     }
     DescribeItem(node, sub, {Id(), 0}, Role::ListItem, m_items[index].text, RowRectangle(index),
                  Mask(Action::Press) | Mask(Action::Select));
@@ -241,6 +303,14 @@ size_t ListView::SemanticChildren(uint32_t sub, size_t first, NodeId* out, size_
                                   size_t* total) const
 {
     std::vector<NodeId> nodes;
+    if (sub != 0 && (sub & TrailingBit) == 0)
+    {
+        const size_t index = IndexOf(sub);
+        if (index != None && m_items[index].trailing)
+        {
+            nodes.push_back({Id(), sub | TrailingBit});
+        }
+    }
     if (sub == 0 && !m_items.empty())
     {
         size_t from = 1;
@@ -270,7 +340,17 @@ size_t ListView::SemanticChildren(uint32_t sub, size_t first, NodeId* out, size_
 
 bool ListView::Perform(uint32_t sub, Action action, int32_t value, std::string_view text)
 {
-    const size_t index = sub == 0 ? None : IndexOf(sub);
+    const size_t index = sub == 0 ? None : IndexOf(sub & ~TrailingBit);
+    if (index != None && (sub & TrailingBit) != 0)
+    {
+        if (action != Action::Press || !m_items[index].trailing)
+        {
+            return false;
+        }
+        EndSearch();
+        PressTrailing(index);
+        return true;
+    }
     if (index == None)
     {
         return Widget::Perform(sub, action, value, text);
@@ -318,9 +398,10 @@ Size ListView::Measure(int32_t available_width)
         m_text_width = 0;
         for (const Item& item : m_items)
         {
-            m_text_width = std::max<int64_t>(m_text_width,
-                                             int64_t{m_cache.Width(item.text, style)} +
-                                                 (item.glyph ? Px(GlyphSize) + Px(GlyphGap) : 0));
+            m_text_width = std::max<int64_t>(
+                m_text_width, int64_t{m_cache.Width(item.text, style)} +
+                                  (item.glyph ? Px(GlyphSize) + Px(GlyphGap) : 0) +
+                                  (item.trailing ? Px(GlyphSize) + Px(GlyphGap) : 0));
         }
         m_width_known = true;
     }
@@ -427,13 +508,24 @@ bool ListView::OnPointer(const PointerEvent& event)
         SetHover(None);
         return false;
     }
+    if (event.kind == PointerKind::Release && event.button == Button::Left && m_armed != None)
+    {
+        const size_t armed = m_armed;
+        m_armed = None;
+        if (TrailingUnder(event.position) == armed)
+        {
+            PressTrailing(armed);
+        }
+        return true;
+    }
     if (event.kind != PointerKind::Press || event.button != Button::Left)
     {
         return false;
     }
     EndSearch();
     const size_t row = RowUnder(event.position);
-    if (row == None)
+    m_armed = TrailingUnder(event.position);
+    if (row == None || m_armed != None)
     {
         return true;
     }
@@ -608,7 +700,17 @@ void ListView::PaintList(Graphics::Canvas& canvas, const Theme& theme)
                           color);
                 left += Px(GlyphSize) + Px(GlyphGap);
             }
-            const int32_t width = std::max(0, row.x + row.width - Px(RowPaddingX) - left);
+            int32_t right = row.x + row.width - Px(RowPaddingX);
+            if (item.trailing)
+            {
+                right -= Px(GlyphSize);
+                DrawGlyph(canvas, *item.trailing,
+                          {right, row.y + (Px(RowHeight) - Px(GlyphSize)) / 2, Px(GlyphSize),
+                           Px(GlyphSize)},
+                          color);
+                right -= Px(GlyphGap);
+            }
+            const int32_t width = std::max(0, right - left);
             canvas.DrawLayout(m_cache.Line(item.text, style, width),
                               {left, row.y + (Px(RowHeight) - line) / 2, width, line}, color);
         }

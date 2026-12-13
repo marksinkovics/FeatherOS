@@ -188,7 +188,7 @@ D1 to D18: accept all recommendations (direct eject only with `Mount`, else an a
 
 ## As built (2026-12-12)
 
-Steps U2a, U2b, U4a, U4b and U4c are done on `feat/files-usb-ui`; U2c (the row button) is not. The wire `Version` is 11. Unit tests: 6009 pass. Smoke `APPS_TEST=ON APPS_PART=files-usb` (case `apps_files_usb`: S1 copy and paste both ways, S2 eject) passes on x86-64 and aarch64. Mutations M1 to M4 were all caught. Not run: the full matrix (one combined run later) and real hardware.
+Steps U2a, U2b, U4a, U4b and U4c are done on `feat/files-usb-ui`. U2c (the row button) is done on `feat/eject-buttons`: `ListView::SetTrailing`, a new `eject` glyph (also in the wire's glyph list and the prototype), and a tree golden `files_eject_button`. The wire `Version` is 11. Unit tests: 6009 pass. Smoke `APPS_TEST=ON APPS_PART=files-usb` (case `apps_files_usb`: S1 copy and paste both ways, S2 eject) passes on x86-64 and aarch64. Mutations M1 to M4 were all caught. Not run: the full matrix (one combined run later) and real hardware.
 
 Departures from the design:
 
