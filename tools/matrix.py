@@ -550,6 +550,10 @@ CASES = [
     # right-clicks the stick's row and takes Eject; the kernel's line, the
     # places line and the mounts line of Files' --log show the stick gone.
     *Both(258, "apps_files_usb", APPS_TEST=ON, APPS_PART="files-usb"),
+    # The file portal (S8-2, S8-3): a confined program (portal) and Notes
+    # (portalnotes) open and save through its dialog, driven by uitest.
+    *Both(472, "apps_portal", APPS_TEST=ON, APPS_PART="portal"),
+    *Both(474, "apps_portalnotes", APPS_TEST=ON, APPS_PART="portalnotes"),
     # Settings under desktop (APPS_PART=settings, M44 C2, C4): the mode is set
     # to Light by keys (the window turns light and desktop.conf holds it, read
     # by debugfs), Super+W closes the window and Super+, opens it again.

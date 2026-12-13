@@ -481,8 +481,12 @@ bool Server::GrantRole(const Session::Grant& grant, int64_t now)
     const bool granted = m_roles.Grant(grant);
     if (granted)
     {
-        m_grant_times.push_back(
-            {Session::ProcessOf(grant.process_low, grant.process_high), now >= 0 ? now : m_now});
+        const uint64_t asker = Session::ProcessOf(grant.asker_low, grant.asker_high);
+        const Surf* typing = FindById(m_focused);
+        const bool from_focused = asker != 0 && typing != nullptr &&
+                                  static_cast<uint64_t>(typing->client->process) == asker;
+        m_grant_times.push_back({Session::ProcessOf(grant.process_low, grant.process_high),
+                                 now >= 0 ? now : m_now, from_focused ? asker : 0});
         EndStaleLayers();
     }
     if (granted && (grant.roles & (Session::RoleShell | Session::RoleAssistive)) != 0)
@@ -3943,11 +3947,18 @@ bool Server::FocusOnMap(SurfaceId window, SurfaceId focused)
     {
         return true;
     }
-    if (first && m_roles.ByUser(client->process))
+    if (first)
     {
         for (const GrantTime& entry : m_grant_times)
         {
-            if (entry.process == client->process && m_now - entry.at <= FirstWindowFocusMs)
+            if (entry.process != client->process || m_now - entry.at > FirstWindowFocusMs)
+            {
+                continue;
+            }
+            const bool asker_has_it =
+                entry.focused_asker != 0 && having != nullptr &&
+                static_cast<uint64_t>(having->client->process) == entry.focused_asker;
+            if (asker_has_it || m_roles.ByUser(client->process))
             {
                 return true;
             }

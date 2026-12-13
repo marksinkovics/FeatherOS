@@ -1,6 +1,7 @@
 #include "user/admin_actions.h"
 
 #include "libc/address_text.h"
+#include "libc/tz.h"
 #include "user/auth/accounts.h"
 #include "user/desktop/session/removable.h"
 #include "user/init_control.h"
@@ -16,6 +17,7 @@ constexpr char Service[] = "/system/service";
 constexpr char Sysconf[] = "/system/sysconf";
 constexpr char Passwd[] = "/system/passwd";
 constexpr char Eject[] = "/system/eject";
+constexpr char Timezone[] = "/system/timezone";
 
 constexpr Row Rows[ActionCount] = {
     {Action::StartService, ValueKind::ServiceName, Service, "start", nullptr, false, true},
@@ -29,6 +31,7 @@ constexpr Row Rows[ActionCount] = {
     {Action::DnsAutomatic, ValueKind::None, Sysconf, "dns", "auto", true, true},
     {Action::ChangePassword, ValueKind::None, Passwd, "-S", nullptr, true, false},
     {Action::EjectDisk, ValueKind::DiskName, Eject, nullptr, nullptr, false, true},
+    {Action::ZoneSet, ValueKind::ZoneName, Timezone, nullptr, nullptr, true, true},
 };
 
 bool ServiceNameChar(char c, bool first)
@@ -59,6 +62,14 @@ bool ValidAddress(std::string_view value)
     uint8_t bytes[16];
     return value.size() < LibC::Ipv6TextCapacity &&
            LibC::ParseAddressText(value.data(), value.size(), bytes) != 0;
+}
+
+// `list` and an option are what `timezone` would take as something other than a zone.
+bool ValidZone(std::string_view value)
+{
+    return value != "list" && !value.starts_with('-') &&
+           value.find('\0') == std::string_view::npos &&
+           LibC::Tz::ValidZoneName(std::string(value).c_str());
 }
 
 std::string_view Word(std::string_view* line)
@@ -98,6 +109,8 @@ bool ValidValue(ValueKind kind, std::string_view value)
         return ValidAddress(value);
     case ValueKind::DiskName:
         return Desktop::Session::ValidDiskName(value);
+    case ValueKind::ZoneName:
+        return ValidZone(value);
     }
     return false;
 }
@@ -166,6 +179,8 @@ std::string Meaning(Action action, std::string_view value)
         return "Change your password";
     case Action::EjectDisk:
         return named ? "Eject the disk " + name : "Eject a disk";
+    case Action::ZoneSet:
+        return named ? "Set the time zone to " + name : "Set the time zone";
     }
     return {};
 }

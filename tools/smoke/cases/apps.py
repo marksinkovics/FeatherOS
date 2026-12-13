@@ -155,6 +155,9 @@ TASKS_ADMIN_STOPPED, TASKS_ADMIN_STARTED = 20, 28
 # changes it back.
 SETTINGS_ADMIN_PASSWORD_KEYS = "F E A T H E R"
 SETTINGS_ADMIN_DNS = "192.0.2.53"
+SETTINGS_ADMIN_ZONE = "Asia/Kathmandu"
+# The fixed clock of STATUS, 09:41 UTC, in that zone.
+SETTINGS_ADMIN_BAR = 'Button "Mon 30 Nov  15:26"'
 SETTINGS_ADMIN_PAGE = b"<h1>FeatherOS</h1>"
 SETTINGS_ADMIN_TIMEOUT_SECONDS = 600
 
@@ -213,8 +216,26 @@ SETTINGS_ADMIN_SCRIPTS = (
             SETTINGS_ADMIN_NEW_KEYS, SETTINGS_ADMIN_PASSWORD_KEYS
         ),
     ),
+    # Its own session, so no script outgrows the stage's limit.
+    (
+        "wait ListItem 'Date & Time' --timeout 600000",
+        "do ListItem 'Date & Time' Press",
+        "wait TextField 'Search time zones' Enabled --timeout 600000",
+        "do TextField 'Search time zones' SetText kathm",
+        "wait Button Apply Enabled --timeout 60000",
+        "advance 500",
+        "do Button Apply Press",
+        "wait Button Cancel --timeout 5000",
+        f"key {SETTINGS_ADMIN_PASSWORD_KEYS} Enter",
+        "advance 3000",
+        "wait TextField 'Search time zones' Enabled --timeout 600000",
+        # The shell's trash poll, which also reads the zone.
+        "advance 6000",
+        "advance 1000",
+        "dump",
+    ),
 )
-SETTINGS_ADMIN_SCRIPT_PATHS = ("/tmp/s", "/tmp/s2")
+SETTINGS_ADMIN_SCRIPT_PATHS = ("/tmp/s", "/tmp/s2", "/tmp/s3")
 
 # T32: `portaltest`, a confined app, opens and saves through the portal's
 # dialog, which `uitest` drives. The dialog hides ~/Library, and a save name
@@ -254,8 +275,8 @@ PORTAL_SCRIPT = (
     "dump",
     "do TextField Name SetText saved.txt",
     "do Button Save Press",
-    "advance 3000",
-    "dump --desktop",
+    # A press before the app has the answer is refused as Busy.
+    "wait Label 'save as: saved.txt' --timeout 30000",
     "do Button 'Write Back' Press",
     "wait Label 'save: saved.txt done' --timeout 30000",
     "dump",
@@ -478,6 +499,9 @@ class Apps(GamesPart, ShellUi):
                 f" --start-role tester 'uitest --script {TASKS_SCRIPT_PATH}'"
             )
         if self.apps_part == "settings-admin":
+            # The dock's poll brings a new zone to the bar.
+            if run == 2:
+                hook = " --dock"
             compositor += (
                 " --start-role tester 'uitest --script "
                 f"{SETTINGS_ADMIN_SCRIPT_PATHS[run]}'"
@@ -1273,11 +1297,13 @@ class Apps(GamesPart, ShellUi):
         if self.failure is not None:
             return
         self.stage = "the picture on the screen"
-        yield from self.Raise(title)
-        frame = self.Frame(self.SceneOf(0), title)
-        if frame is None:
-            self.failure = f"the window titled {title} is gone"
+        # No Super+Tab: a window Files asked for must be in front by itself.
+        scene = self.SceneOf(0)
+        if not self.Focused(scene, title):
+            self.failure = f"{title} is not on top with the focus"
             return
+        time.sleep(1)
+        frame = self.Frame(scene, title)
         failure = self.Dump(lambda pixels: self.ViewerPicture(pixels, frame))
         if failure is not None:
             self.failure = failure
@@ -1531,6 +1557,16 @@ class Apps(GamesPart, ShellUi):
         if self.failure is not None:
             return
         yield from self.SudoAccepts("feather", "feather2")
+        if self.failure is not None:
+            return
+        steps = yield from self.SettingsAdminSession(2)
+        if self.failure is not None:
+            return
+        self.CheckBarZone(steps[max(steps)])
+
+    def CheckBarZone(self, dump):
+        if SETTINGS_ADMIN_BAR.encode() not in dump:
+            self.failure = f"the bar's clock is not {SETTINGS_ADMIN_BAR}"
 
     def DumpSteps(self, run):
         return [
@@ -2119,11 +2155,14 @@ class Apps(GamesPart, ShellUi):
             )
             subprocess.run([e2fsck, "-fy", str(volume)], capture_output=True)
             text = Debugfs(debugfs, str(volume), "cat /etc/resolv.conf")
+            zone = Debugfs(debugfs, str(volume), "cat /etc/timezone")
         servers = [
             line
             for line in text.decode(errors="replace").split("\n")
             if line.startswith("nameserver")
         ]
+        if zone != f"{SETTINGS_ADMIN_ZONE}\n".encode():
+            return f"/etc/timezone holds {zone!r}"
         if servers != [f"nameserver {SETTINGS_ADMIN_DNS}"]:
             return f"/etc/resolv.conf has the name servers {servers!r}"
         return None

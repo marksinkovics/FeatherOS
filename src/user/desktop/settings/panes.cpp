@@ -242,7 +242,6 @@ constexpr std::string_view NoSound = "FeatherOS has no sound driver";
 constexpr std::string_view NoPower = "FeatherOS has no battery or sleep support";
 
 constexpr std::string_view NoDiskChanges = "Mounting is not available yet";
-constexpr std::string_view NoZoneChanges = "Change the zone with sudo timezone NAME in Terminal";
 constexpr std::string_view NoNetworkChanges = "A fixed address is not available yet";
 constexpr std::string_view NoServiceChanges =
     "A switch starts or stops a service and sets whether it starts with the computer. "
@@ -309,6 +308,14 @@ constexpr Row DateTimeRows[] = {
      {},
      {},
      "ntp"},
+    {"timezone",
+     "Change the time zone",
+     "Search by city or region. Needs an administrator's password.",
+     Control::Zone,
+     {},
+     {},
+     {},
+     "timezone"},
 };
 
 constexpr Pane Table[] = {
@@ -327,7 +334,7 @@ constexpr Pane Table[] = {
     {"network", "Network", Group::Network, NetworkRows, NoNetworkChanges, Info::Network},
     {"sharing", "Sharing", Group::Network, SharingRows, {}},
     {"users", "Users", Group::System, UsersRows, {}, Info::Users},
-    {"datetime", "Date & Time", Group::System, DateTimeRows, NoZoneChanges, Info::DateTime},
+    {"datetime", "Date & Time", Group::System, DateTimeRows, {}, Info::DateTime},
     {"services", "Services", Group::System, {}, NoServiceChanges, Info::Services},
     {"about", "About", Group::System, {}, {}, Info::About},
 };

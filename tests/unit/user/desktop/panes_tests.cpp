@@ -131,7 +131,7 @@ TEST_CASE("settings T17: the system panes carry the administrator's rows of the 
         std::vector<std::string_view> admin;
     } expected[] = {{"network", {"dhcp", "dns"}},
                     {"sharing", {"httpd"}},
-                    {"datetime", {"ntp"}},
+                    {"datetime", {"ntp", "timezone"}},
                     {"services", {}}};
     for (const auto& want : expected)
     {

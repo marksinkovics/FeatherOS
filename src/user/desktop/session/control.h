@@ -96,10 +96,15 @@ struct Grant
     uint32_t roles; // may be 0: every app `desktop` launches is granted, to name it (D10)
     uint32_t flags; // GrantByUser and the session's number; no other bit
     char app_id[ControlAppIdLength];
+    // The process whose request started this one, 0 for none: its window may take the focus from
+    // the asker's (M42 1.4). Never sent again after a compositor restart.
+    uint32_t asker_low;
+    uint32_t asker_high;
 };
-static_assert(sizeof(Grant) == 80 && offsetof(Grant, process_low) == 0 &&
+static_assert(sizeof(Grant) == 88 && offsetof(Grant, process_low) == 0 &&
               offsetof(Grant, process_high) == 4 && offsetof(Grant, roles) == 8 &&
-              offsetof(Grant, flags) == 12 && offsetof(Grant, app_id) == 16);
+              offsetof(Grant, flags) == 12 && offsetof(Grant, app_id) == 16 &&
+              offsetof(Grant, asker_low) == 80 && offsetof(Grant, asker_high) == 84);
 
 struct Revoke
 {

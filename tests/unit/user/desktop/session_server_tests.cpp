@@ -49,6 +49,7 @@ public:
                         const LaunchExtras& extras) override
     {
         notes.push_back(extras.note);
+        askers.push_back(extras.asker);
         documents.push_back(extras.documents);
         descriptors.push_back(extras.descriptors);
         launches.push_back(std::string(request.app_id) + (request.flags != 0 ? "+" : ""));
@@ -72,6 +73,7 @@ public:
     uint32_t launch_status = 0;
     std::vector<std::string> launches;
     std::vector<std::string> notes;
+    std::vector<uint64_t> askers;
     std::vector<std::vector<std::string>> documents;
     std::vector<std::vector<int>> descriptors;
     std::vector<uint32_t> asker;
@@ -181,6 +183,7 @@ TEST_CASE("session.server: a request sent a byte at a time, and the asker's role
     server.Received(slot, &request.back(), 1, 10);
     REQUIRE(backend.launches.size() == 1);
     CHECK(backend.asker[0] == RoleShell);
+    CHECK(backend.askers == std::vector<uint64_t>{Shell});
     CHECK(server.NextDeadline() == 10 + SessionReplyMs);
 }
 

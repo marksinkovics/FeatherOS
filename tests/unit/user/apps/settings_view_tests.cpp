@@ -151,6 +151,11 @@ public:
         return wired == Wired::Both || wired == Wired::ListerOnly ? &lister : nullptr;
     }
 
+    std::vector<std::string> ZoneNames() override
+    {
+        return zones;
+    }
+
     UI::AdminRunner* Runner() override
     {
         return wired == Wired::Both || wired == Wired::RunnerOnly ? &runner : nullptr;
@@ -159,6 +164,7 @@ public:
     std::vector<Outgoing> sent;
     int64_t now = 0;
     Facts facts;
+    std::vector<std::string> zones;
     int reads = 0;
     Wired wired = Wired::None;
     FakeLister lister;
@@ -1123,7 +1129,7 @@ TEST_CASE("settings T9: the real panes have facts, then their rows, then the sen
         const char* sentence;
     } panes[] = {{"network", 2, true, "A fixed address is not available yet"},
                  {"sharing", 2, false, ""},
-                 {"datetime", 1, true, "Change the zone with sudo timezone NAME in Terminal"}};
+                 {"datetime", 2, true, ""}};
     for (const auto& expected : panes)
     {
         AdminRig rig;
@@ -1197,7 +1203,7 @@ TEST_CASE("settings T9: Date and Time has the time sync switch for ntp", "[setti
     AdminRig rig;
     rig.link.lister.answer = {Service("ntp", Init::FlagEnabledAtBoot)};
     rig.Open("datetime");
-    REQUIRE(rig.view->Rows().size() == 1);
+    REQUIRE(rig.view->Rows().size() == 2);
     CHECK(rig.Row(0).toggle->Checked());
     CHECK(rig.Row(0).note->Text() ==
           "Asks pool.ntp.org every hour. Needs an administrator's password.");
@@ -1206,6 +1212,39 @@ TEST_CASE("settings T9: Date and Time has the time sync switch for ntp", "[setti
     rig.EnterPassword();
     CHECK(rig.link.runner.argv ==
           std::vector<std::string>{"/system/sudo", "-S", "/system/service", "off", "ntp"});
+}
+
+TEST_CASE("settings: the zone list is searched and only a listed name is asked for",
+          "[settings][admin]")
+{
+    AdminRig rig;
+    rig.link.zones = {"Europe/Berlin", "Europe/Budapest", "America/New_York"};
+    rig.Open("datetime");
+    REQUIRE(rig.view->Rows().size() == 2);
+    const View::RowView& row = rig.Row(1);
+    CHECK(row.list->ItemCount() == 0);
+    CHECK_FALSE(row.apply->Enabled());
+
+    row.entry->Perform(0, UI::Action::SetText, 0, "new york");
+    CHECK(row.list->ItemCount() == 1);
+    row.entry->Perform(0, UI::Action::SetText, 0, "europe/");
+    REQUIRE(row.list->ItemCount() == 2);
+    CHECK_FALSE(row.apply->Enabled());
+    row.entry->Perform(0, UI::Action::SetText, 0, "Europe/Nowhere");
+    CHECK(row.list->ItemCount() == 0);
+    CHECK(row.count->Text() == "No time zone matches.");
+    CHECK_FALSE(row.apply->Enabled());
+
+    row.entry->Perform(0, UI::Action::SetText, 0, "buda");
+    REQUIRE(row.apply->Enabled());
+    rig.Press(row.apply);
+    REQUIRE(rig.window.DialogOpen());
+    rig.EnterPassword();
+    CHECK(rig.link.runner.argv ==
+          std::vector<std::string>{"/system/sudo", "-S", "/system/timezone", "Europe/Budapest"});
+    rig.Finish();
+    CHECK(row.entry->Text().empty());
+    CHECK(row.list->ItemCount() == 0);
 }
 
 TEST_CASE("settings T10: the Network pane's DHCP switch and DNS field ask the right commands",

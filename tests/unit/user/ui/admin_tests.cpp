@@ -327,6 +327,8 @@ TEST_CASE("admin T2: every row's argv is exact, and only elevated rows run under
         {Admin::Action::DnsAutomatic, "", elevated({"/system/sysconf", "dns", "auto"}), true},
         {Admin::Action::ChangePassword, "", {"/system/passwd", "-S"}, true},
         {Admin::Action::EjectDisk, "sda", elevated({"/system/eject", "sda"}), false},
+        {Admin::Action::ZoneSet, "Europe/Berlin",
+         elevated({"/system/timezone", "Europe/Berlin"}), true},
     };
     static_assert(sizeof(cases) / sizeof(cases[0]) == Admin::ActionCount);
     for (const Case& entry : cases)
@@ -358,6 +360,10 @@ TEST_CASE("admin T2: every row's argv is exact, and only elevated rows run under
     for (const char* disk : {"", "-f", "/dev/sda", "sda;reboot", "../sda", "SDA"})
     {
         CHECK_FALSE(Admin::BuildCommand(Admin::Action::EjectDisk, disk, &argv));
+    }
+    for (const char* zone : {"", "list", "--help", "/etc/passwd", "../UTC", "UTC;reboot", "a b"})
+    {
+        CHECK_FALSE(Admin::BuildCommand(Admin::Action::ZoneSet, zone, &argv));
     }
 }
 

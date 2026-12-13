@@ -1,7 +1,7 @@
 #include "command_line.h"
 #include "libc/tz.h"
+#include "zone_list.h"
 
-#include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,54 +10,14 @@
 #include <time.h>
 #include <unistd.h>
 
-#include <algorithm>
-#include <string>
-#include <vector>
-
 namespace
 {
 
 constexpr char Help[] = "usage: timezone [list | NAME]\n"
                         "Prints the system's time zone, lists the names, or sets the zone\n"
                         "(written to /etc/timezone; the owner of /etc may do it, so use sudo).";
-constexpr char ZoneDirectory[] = "/system/zoneinfo";
 constexpr char ZoneFile[] = "/etc/timezone";
 constexpr char ZoneTemporary[] = "/etc/timezone.new";
-
-void Collect(const std::string& directory, const std::string& prefix,
-             std::vector<std::string>* names)
-{
-    DIR* stream = opendir(directory.c_str());
-    if (stream == nullptr)
-    {
-        return;
-    }
-    while (const dirent* entry = readdir(stream))
-    {
-        const std::string name = entry->d_name;
-        if (name == "." || name == ".." || name == "VERSION" || name == "SHA256SUMS")
-        {
-            continue;
-        }
-        std::string path = directory;
-        path += '/';
-        path += name;
-        struct stat status;
-        if (stat(path.c_str(), &status) != 0)
-        {
-            continue;
-        }
-        if (S_ISDIR(status.st_mode))
-        {
-            Collect(path, prefix + name + '/', names);
-        }
-        else
-        {
-            names->push_back(prefix + name);
-        }
-    }
-    closedir(stream);
-}
 
 int Show()
 {
@@ -93,10 +53,7 @@ int Show()
 
 int List()
 {
-    std::vector<std::string> names;
-    Collect(ZoneDirectory, "", &names);
-    std::sort(names.begin(), names.end());
-    for (const std::string& name : names)
+    for (const std::string& name : FeatherOS::User::Zones::ShippedZones())
     {
         puts(name.c_str());
     }
@@ -106,7 +63,7 @@ int List()
 int Set(const char* name)
 {
     char path[160];
-    snprintf(path, sizeof(path), "%s/%s", ZoneDirectory, name);
+    snprintf(path, sizeof(path), "%s/%s", FeatherOS::User::Zones::Directory, name);
     struct stat status;
     if (!FeatherOS::LibC::Tz::ValidZoneName(name) || stat(path, &status) != 0 ||
         !S_ISREG(status.st_mode))
