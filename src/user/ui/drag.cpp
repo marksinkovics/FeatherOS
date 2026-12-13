@@ -1,9 +1,25 @@
 #include "user/ui/drag.h"
 
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace FeatherOS::UI
 {
+
+DroppedFile::DroppedFile(int descriptor) : m_descriptor(descriptor) {}
+
+DroppedFile::~DroppedFile()
+{
+    if (m_descriptor >= 0)
+    {
+        close(m_descriptor);
+    }
+}
+
+int DroppedFile::Descriptor() const
+{
+    return m_descriptor;
+}
 
 bool FileStillThere(const FileListEntry& entry)
 {

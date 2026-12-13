@@ -1667,6 +1667,11 @@ void Compositor::ReportRoles()
     {
         SendControl(FeatherOS::Desktop::Session::ControlOp::LockAsked, nullptr, 0);
     }
+    FeatherOS::Desktop::Session::DropGrant drop;
+    while (m_server.TakeDropGrant(&drop))
+    {
+        SendControl(FeatherOS::Desktop::Session::ControlOp::DropGrant, &drop, sizeof(drop));
+    }
     std::vector<uint64_t> processes;
     m_server.TakeUngreetedRoleHolders(&processes);
     std::vector<uint64_t> stuck;

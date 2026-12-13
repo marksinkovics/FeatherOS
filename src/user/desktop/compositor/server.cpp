@@ -1550,6 +1550,8 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
         return Fault();
     case Opcode::DragAccept:
         return OnDragAccept(surf, body.drag_accept);
+    case Opcode::DragTypes:
+        return OnDragTypes(surf, body.drag_types);
     case Opcode::PlacePopup:
         return OnPlacePopup(client, surf, body.place_popup);
     case Opcode::SetLayer:

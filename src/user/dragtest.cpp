@@ -3,15 +3,18 @@
 #include "user/desktop/client/socket_peer.h"
 #include "user/graphics/canvas.h"
 #include "user/ui/application.h"
+#include "user/ui/file_list.h"
 #include "user/ui/widget.h"
 
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace
 {
@@ -20,11 +23,12 @@ namespace D = FeatherOS::Desktop;
 namespace G = FeatherOS::Graphics;
 namespace UI = FeatherOS::UI;
 
-constexpr char Usage[] = "usage: dragtest\n";
+constexpr char Usage[] = "usage: dragtest [--file PATH]\n";
 constexpr char Help[] =
-    "usage: dragtest\n"
+    "usage: dragtest [--file PATH]\n"
     "Opens a window whose left half is a drag source of the text 'dragged words' and whose\n"
-    "right half takes dropped text and files. Prints one line per event.\n";
+    "right half takes dropped text and files. Prints one line per event. With --file the whole\n"
+    "window, named \"Drag file\", is a source of the file PATH and takes nothing.\n";
 
 constexpr UI::Size WindowSize{400, 200};
 constexpr int ConnectTimeoutMs = 5000;
@@ -38,6 +42,15 @@ void Say(const std::string& line)
 class Board final : public UI::Widget
 {
 public:
+    explicit Board(std::string file) : m_file(std::move(file))
+    {
+        if (!m_file.empty())
+        {
+            SetRole(UI::Role::Group);
+            SetLabel("Drag file");
+        }
+    }
+
     void Paint(G::Canvas& canvas, const UI::PaintContext& context) override
     {
         const UI::Theme& theme = context.theme;
@@ -53,11 +66,27 @@ public:
 
     bool OnPointer(const UI::PointerEvent& event) override
     {
-        return event.kind == UI::PointerKind::Press && event.position.x < Bounds().width / 2;
+        return event.kind == UI::PointerKind::Press &&
+               (!m_file.empty() || event.position.x < Bounds().width / 2);
     }
 
     std::optional<UI::DragData> DragContent(UI::Point position) override
     {
+        if (!m_file.empty())
+        {
+            struct stat status = {};
+            if (lstat(m_file.c_str(), &status) != 0)
+            {
+                Say("cannot drag " + m_file);
+                return std::nullopt;
+            }
+            UI::DragData data;
+            data.kind = D::Wire::ClipboardKind::Files;
+            data.bytes = UI::EncodeFileList({{static_cast<uint64_t>(status.st_dev),
+                                              static_cast<uint64_t>(status.st_ino), m_file}});
+            Say("file drag started");
+            return data;
+        }
         if (position.x >= Bounds().width / 2)
         {
             return std::nullopt;
@@ -70,7 +99,7 @@ public:
 
     uint32_t OnDragOver(const UI::DragInfo&, UI::Point position) override
     {
-        if (position.x < Bounds().width / 2)
+        if (!m_file.empty() || position.x < Bounds().width / 2)
         {
             return 0;
         }
@@ -108,6 +137,7 @@ public:
     }
 
 private:
+    std::string m_file;
     bool m_over = false;
 };
 
@@ -120,7 +150,8 @@ int main(int argc, char** argv)
         fputs(Help, stdout);
         return 0;
     }
-    if (argc != 1)
+    const bool file = argc == 3 && strcmp(argv[1], "--file") == 0 && argv[2][0] == '/';
+    if (argc != 1 && !file)
     {
         fputs(Usage, stderr);
         return 1;
@@ -146,6 +177,6 @@ int main(int argc, char** argv)
         fprintf(stderr, "dragtest: cannot open a window\n");
         return 1;
     }
-    window->GetRoot().SetContent(std::make_unique<Board>());
+    window->GetRoot().SetContent(std::make_unique<Board>(file ? argv[2] : ""));
     return application.Run();
 }

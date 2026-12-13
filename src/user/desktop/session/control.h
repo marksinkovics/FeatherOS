@@ -84,6 +84,7 @@ enum class ControlOp : uint16_t
     // 104, an app that refuses to quit, is reserved and not decoded.
     Pong = 105,
     LockAsked = 106,
+    DropGrant = 107,
 };
 
 struct Grant
@@ -163,6 +164,26 @@ struct Pong
 };
 static_assert(sizeof(Pong) == 4);
 
+// A file dropped on a confined app's surface (docs/design/drag-and-drop.md 9): made only by the
+// user's release over a surface that accepted. `desktop` passes it to the portal.
+constexpr size_t DropGrantPathBytes = 240;
+struct DropGrant
+{
+    static constexpr ControlOp Op = ControlOp::DropGrant;
+    uint32_t process_low;
+    uint32_t process_high;
+    uint32_t drag;
+    uint32_t reserved; // 0
+    uint32_t volume_low;
+    uint32_t volume_high;
+    uint32_t node_low;
+    uint32_t node_high;
+    char path[DropGrantPathBytes]; // normal and absolute, NUL-terminated
+};
+static_assert(sizeof(DropGrant) == 272 && offsetof(DropGrant, drag) == 8 &&
+              offsetof(DropGrant, volume_low) == 16 && offsetof(DropGrant, path) == 32 &&
+              sizeof(DropGrant) + Wire::HeaderSize <= MaxFrameSize);
+
 union ControlBody
 {
     Grant grant;
@@ -173,6 +194,7 @@ union ControlBody
     Stuck stuck;
     Ping ping;
     Pong pong;
+    DropGrant drop;
 };
 
 struct ControlMessage
@@ -184,7 +206,7 @@ struct ControlMessage
 enum class ControlDirection : uint8_t
 {
     ToCompositor, // Grant, Revoke, EndClients, Quit, AppEnded, SetSession, Ping
-    ToDesktop,    // Ready, Stuck, ExitAsked, Pong, LockAsked
+    ToDesktop,    // Ready, Stuck, ExitAsked, Pong, LockAsked, DropGrant
 };
 
 class ControlDecoder
@@ -212,6 +234,8 @@ bool ValidAppEnded(const AppEnded& ended);
 bool ValidSetSession(const SetSession& session);
 bool ValidReady(const Ready& ready);
 bool ValidStuck(const Stuck& stuck);
+// A process and a drag, the reserved word 0, and a normal absolute path ended by its NUL.
+bool ValidDropGrant(const DropGrant& drop);
 
 size_t EncodeControl(ControlOp op, const void* body, size_t body_size, uint8_t* out,
                      size_t capacity);

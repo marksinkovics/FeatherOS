@@ -168,6 +168,8 @@ public:
     // behind it, in order. The primary button (an alert's first) has the focus; a button closes the
     // dialog and then runs its action. Escape closes a dialog (an alert ignores it) and then runs
     // `on_cancel`; the focus goes back to what had it. Opening one closes a menu.
+    // Extensions without the dot. A confined app gets a files drag only of one file of these types.
+    void SetDropTypes(const std::vector<std::string>& extensions);
     void ShowDialog(std::string title, std::string body, std::vector<DialogButton> buttons,
                     std::function<void()> on_cancel = {});
     // False for a surface that is little more than the dialog's box, where the scrim would show

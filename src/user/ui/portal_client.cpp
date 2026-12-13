@@ -380,6 +380,35 @@ std::unique_ptr<Document> Made(const PortalAnswer& answer, int descriptor, bool 
 
 } // namespace
 
+int TakeDroppedFile(uint32_t drag)
+{
+    PortalState& state = Process();
+    // An answer the dialog waits for could be taken for this one.
+    if (!UsesPortal() || state.waiting || (!state.link.Connected() && !state.link.Connect()))
+    {
+        return -1;
+    }
+    const PortalTakeDrop request = {drag};
+    if (!state.link.Send(PortalOp::TakeDrop, &request, sizeof(request)) ||
+        state.link.Receive(DropAnswerMs) != Link::Got::Answer)
+    {
+        state.link.Close();
+        return -1;
+    }
+    PortalAnswer answer = {};
+    int descriptor = -1;
+    if (!state.link.TakeAnswer(&answer, &descriptor) ||
+        static_cast<PortalError>(answer.error) != PortalError::None || answer.grant != 0)
+    {
+        if (descriptor >= 0)
+        {
+            close(descriptor);
+        }
+        return -1;
+    }
+    return descriptor;
+}
+
 bool UsesPortal()
 {
     static const bool uses = []

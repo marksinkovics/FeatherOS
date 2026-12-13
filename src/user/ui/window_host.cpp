@@ -680,6 +680,11 @@ bool WindowHost::StartDrag(const DragData& data)
     return m_hub->StartDrag(*this, data);
 }
 
+void WindowHost::SetDropTypes(const std::string& extensions)
+{
+    m_connection.DragTypes(m_window, extensions);
+}
+
 void WindowHost::AcceptDrag(uint32_t drag, uint32_t action)
 {
     m_connection.DragAccept(m_window, drag, action);

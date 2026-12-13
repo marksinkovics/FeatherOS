@@ -24,6 +24,10 @@ enum class PortalOp : uint32_t
     SaveChunk = 4,
     SaveEnd = 5,
     Answer = 6,
+    // From `desktop` only (security-S8.md 8): a file dropped on an app's surface.
+    DropGrant = 7,
+    // From an app: the file of its drop number `drag`, answered by an Answer with one descriptor.
+    TakeDrop = 8,
 };
 
 enum class PortalError : uint32_t
@@ -78,6 +82,27 @@ struct PortalAnswer
     char name[PortalNameBytes];
 };
 static_assert(sizeof(PortalAnswer) == 264 && offsetof(PortalAnswer, name) == 8);
+
+// The path fits a control frame of `desktop` (session/frame.h), NUL included.
+constexpr size_t PortalDropPathBytes = 240;
+
+struct PortalDropGrant
+{
+    uint64_t process;
+    uint64_t volume;
+    uint64_t node;
+    uint32_t drag;
+    uint32_t reserved; // 0
+    char path[PortalDropPathBytes];
+};
+static_assert(sizeof(PortalDropGrant) == 272 && offsetof(PortalDropGrant, drag) == 24 &&
+              offsetof(PortalDropGrant, path) == 32);
+
+struct PortalTakeDrop
+{
+    uint32_t drag;
+};
+static_assert(sizeof(PortalTakeDrop) == 4);
 
 } // namespace FeatherOS::UI
 

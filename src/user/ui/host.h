@@ -75,6 +75,11 @@ public:
         (void)drag;
         (void)action;
     }
+    // The file types a confined app takes in a drop (drag-and-drop.md 9, G3).
+    virtual void SetDropTypes(const std::string& extensions)
+    {
+        (void)extensions;
+    }
     virtual void SetTitle(const char* title) = 0;
     // A popup surface of `size` (the buffer's, margins included) placed beside the window's
     // anchor; its pointer events and its PopupDone name the returned host. Null when the host

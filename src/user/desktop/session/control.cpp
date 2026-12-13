@@ -2,6 +2,8 @@
 
 #include "user/desktop/session/registry.h"
 
+#include <string.h>
+
 #include <string_view>
 
 namespace FeatherOS::Desktop::Session
@@ -27,6 +29,8 @@ constexpr FrameLayout ToDesktopLayouts[] = {
     {static_cast<uint16_t>(ControlOp::ExitAsked), 0, 0, 0},
     {static_cast<uint16_t>(ControlOp::Pong), sizeof(Pong), 0, 0},
     {static_cast<uint16_t>(ControlOp::LockAsked), 0, 0, 0},
+    {static_cast<uint16_t>(ControlOp::DropGrant), sizeof(DropGrant), offsetof(DropGrant, path),
+     DropGrantPathBytes},
 };
 
 constexpr size_t LayoutCount(ControlDirection direction)
@@ -112,6 +116,24 @@ bool ValidStuck(const Stuck& stuck)
     return ValidProcess(stuck.process_low, stuck.process_high);
 }
 
+bool ValidDropGrant(const DropGrant& drop)
+{
+    const std::string_view path(drop.path, strnlen(drop.path, sizeof(drop.path)));
+    if (!ValidProcess(drop.process_low, drop.process_high) || drop.drag == 0 ||
+        drop.reserved != 0 || path.size() == sizeof(drop.path) || !NormalAbsolutePath(path))
+    {
+        return false;
+    }
+    for (const char c : path)
+    {
+        if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 ControlDecoder::ControlDecoder(ControlDirection direction)
     : m_frames(Layouts(direction), LayoutCount(direction)), m_bad(false)
 {
@@ -161,6 +183,9 @@ Wire::DecodeStatus ControlDecoder::Next(ControlMessage* message)
         break;
     case ControlOp::Stuck:
         valid = ValidStuck(message->body.stuck);
+        break;
+    case ControlOp::DropGrant:
+        valid = ValidDropGrant(message->body.drop);
         break;
     default:
         break;
@@ -217,6 +242,10 @@ size_t EncodeControl(ControlOp op, const void* body, size_t body_size, uint8_t* 
     case ControlOp::Stuck:
         valid = body_size == sizeof(Stuck) && body != nullptr &&
                 ValidStuck(*static_cast<const Stuck*>(body));
+        break;
+    case ControlOp::DropGrant:
+        valid = body_size == sizeof(DropGrant) && body != nullptr &&
+                ValidDropGrant(*static_cast<const DropGrant*>(body));
         break;
     default:
         break;

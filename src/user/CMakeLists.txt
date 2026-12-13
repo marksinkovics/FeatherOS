@@ -194,6 +194,7 @@ add_library(featheros_user_support STATIC
     desktop/session/accounts.cpp
     desktop/session/console_keeper.cpp
     desktop/session/control.cpp
+    desktop/portal/drops.cpp
     desktop/portal/grants.cpp
     desktop/portal/server.cpp
     desktop/session/control_reader.cpp

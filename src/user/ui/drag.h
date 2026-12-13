@@ -6,6 +6,7 @@
 
 #include <stdint.h>
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -31,11 +32,29 @@ struct DragInfo
     uint8_t modifiers = 0;
 };
 
+// A file the portal handed over for a drop on a confined app: read-only, no path, no name. The
+// descriptor closes with the last copy.
+class DroppedFile
+{
+public:
+    explicit DroppedFile(int descriptor);
+    ~DroppedFile();
+    DroppedFile(const DroppedFile&) = delete;
+    DroppedFile& operator=(const DroppedFile&) = delete;
+
+    int Descriptor() const;
+
+private:
+    int m_descriptor;
+};
+
 struct DropData
 {
     Desktop::Wire::ClipboardKind kind = Desktop::Wire::ClipboardKind::Text;
     std::string text;                 // Text
     std::vector<FileListEntry> files; // Files
+    // Files on a confined app: the one granted file instead of `files`.
+    std::shared_ptr<const DroppedFile> granted;
     // The source is not a trusted program.
     bool restricted = false;
 };

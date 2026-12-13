@@ -4,6 +4,7 @@
 #include "user/auth/sha256.h"
 #include "user/auth/verifier.h"
 #include "user/command_line.h"
+#include "user/desktop/portal/grants.h"
 #include "user/desktop/session/accounts.h"
 #include "user/desktop/session/autologin.h"
 #include "user/desktop/session/console_keeper.h"
@@ -19,6 +20,7 @@
 #include "user/desktop/session/supervisor.h"
 #include "user/process_table.h"
 #include "user/syscall.h"
+#include "user/ui/portal_wire.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -252,6 +254,7 @@ public:
     bool LoadIdentity(uint32_t uid,
                       FeatherOS::Desktop::Session::SessionIdentity* identity) override;
     void Log(const char* text) override;
+    void GrantDrop(uint32_t uid, const DropGrant& drop) override;
     int64_t ReadGreeter(uint8_t* buffer, size_t capacity) override;
     int64_t WriteGreeter(const uint8_t* bytes, size_t length) override;
     bool LoadPerson(Person* person, uint32_t uid) override;
@@ -1022,6 +1025,55 @@ void SystemHost::Sync()
 bool SystemHost::Power(bool restart)
 {
     return reboot(restart ? RB_AUTOBOOT : RB_POWER_OFF) == 0;
+}
+
+// One connection per drop, to the portal of the session's user only: a listener without
+// `Service`, of another uid or with a view never gets the path.
+void SystemHost::GrantDrop(uint32_t uid, const DropGrant& drop)
+{
+    namespace UI = FeatherOS::UI;
+    const int made = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (made < 0)
+    {
+        return;
+    }
+    sockaddr_un name;
+    memset(&name, 0, sizeof(name));
+    name.sun_family = AF_UNIX;
+    char text[48];
+    const int length = snprintf(text, sizeof(text), "feather-user-portal-%u", uid);
+    memcpy(name.sun_path + 1, text, static_cast<size_t>(length));
+    FeatherOS::User::PeerCredentials credentials = {};
+    socklen_t size = sizeof(credentials);
+    const int result =
+        connect(made, reinterpret_cast<sockaddr*>(&name),
+                static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + 1 + length)) == 0
+            ? getsockopt(made, SOL_SOCKET, SO_PEERCRED_FEATHER, &credentials, &size)
+            : -1;
+    if (FeatherOS::Desktop::Portal::CheckListener(result, credentials, size, uid) !=
+        FeatherOS::Desktop::Portal::PeerVerdict::Accepted)
+    {
+        close(made);
+        Log("desktop: no portal took a drop grant");
+        return;
+    }
+    UI::PortalFrame frame = {static_cast<uint32_t>(UI::PortalOp::DropGrant),
+                             sizeof(UI::PortalDropGrant)};
+    UI::PortalDropGrant grant = {};
+    grant.process = ProcessOf(drop.process_low, drop.process_high);
+    grant.volume = (static_cast<uint64_t>(drop.volume_high) << 32) | drop.volume_low;
+    grant.node = (static_cast<uint64_t>(drop.node_high) << 32) | drop.node_low;
+    grant.drag = drop.drag;
+    static_assert(sizeof(grant.path) == sizeof(drop.path));
+    memcpy(grant.path, drop.path, sizeof(grant.path));
+    char bytes[sizeof(frame) + sizeof(grant)];
+    memcpy(bytes, &frame, sizeof(frame));
+    memcpy(bytes + sizeof(frame), &grant, sizeof(grant));
+    if (send(made, bytes, sizeof(bytes), MSG_NOSIGNAL) != static_cast<ssize_t>(sizeof(bytes)))
+    {
+        Log("desktop: a drop grant did not reach the portal");
+    }
+    close(made);
 }
 
 void SystemHost::Log(const char* text)

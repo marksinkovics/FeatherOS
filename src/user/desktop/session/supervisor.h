@@ -126,6 +126,8 @@ public:
     // The identity of the account with `uid`, read afresh; false when there is none to trust.
     virtual bool LoadIdentity(uint32_t uid, SessionIdentity* identity) = 0;
     virtual void Log(const char* text) = 0;
+    // Passes a checked DropGrant to the portal of `uid` (docs/design/drag-and-drop.md 9, G1).
+    virtual void GrantDrop(uint32_t uid, const DropGrant& drop) = 0;
 
     virtual int64_t Milliseconds() = 0;
     // `tty1`, D10 and the hold (ConsoleKeeper); false when the kernel refused, which is logged
@@ -245,6 +247,8 @@ private:
         // The Grant's, so a restarted compositor gets the same one again.
         uint32_t flags = 0;
         bool granted = false;
+        // An app from a `confined=yes` entry: the only kind a drop may grant a file to.
+        bool confined = false;
         bool gate_waiting = false;
         uint64_t grant_end = 0;
         bool term_sent = false;
@@ -294,6 +298,7 @@ private:
     void ReleaseGates();
     void ReadChannel(int64_t now);
     void OnMessage(const ControlMessage& message, int64_t now);
+    void OnDropGrant(const DropGrant& drop);
     void OnChildEnded(uint64_t process, uint32_t status, int64_t now);
     void CompositorEnded(const char* reason, int64_t now);
     void ChannelLost(const char* reason, int64_t now);

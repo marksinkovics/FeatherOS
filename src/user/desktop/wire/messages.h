@@ -110,6 +110,8 @@ enum class Opcode : uint16_t
     DragStart = 45,
     DragAccept = 46,
     DragCancel = 47,
+    // Not 48: typing keeps 48 to 55.
+    DragTypes = 35,
 
     // The accessibility protocol, Y2 (ui-text-accessibility.md 2.3; design 1.15): requests 56 to
     // 66 and events 156 to 166. A reader's request and the relayed event are two opcodes with one
@@ -622,6 +624,7 @@ union Body
     DragStart drag_start;
     DragAccept drag_accept;
     DragCancel drag_cancel;
+    DragTypes drag_types;
     DragEnter drag_enter;
     DragMotion drag_motion;
     DragLeave drag_leave;

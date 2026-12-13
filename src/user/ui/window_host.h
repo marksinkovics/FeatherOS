@@ -65,6 +65,7 @@ public:
     void SetPointerShape(PointerId shape) override;
     bool StartDrag(const DragData& data) override;
     void AcceptDrag(uint32_t drag, uint32_t action) override;
+    void SetDropTypes(const std::string& extensions) override;
     void SetTitle(const char* title) override;
     std::unique_ptr<SurfaceHost> OpenPopup(const PopupPlacement& placement, Size size,
                                            PopupKind kind) override;

@@ -73,6 +73,7 @@ PARTS = (
     "files-usb",
     "portal",
     "portalnotes",
+    "portaldrop",
     "together",
     "games",
 )
@@ -258,6 +259,23 @@ PORTAL_SCRIPT = (
     "wait Label 'save: saved.txt done' --timeout 30000",
     "dump",
 )
+# G1 to G7 of docs/design/drag-and-drop.md 9: `dragtest --file` (trusted)
+# drags one .txt file onto `portaltest --drop` (confined). The app gets the
+# file from the portal, read-only and without its path; a second take of the
+# same drop and a take of a drop never made are both refused.
+PORTALDROP_SEED = f"{HOME}/drop.txt"
+# Apps write nothing to the serial line; the confined app logs in its folder.
+PORTALDROP_LOG = f"{HOME}/Library/portaltest/drop.log"
+# The drop, then two takes the portal refuses, each within 2.5 s.
+PORTALDROP_WAIT_SECONDS = 12
+PORTALDROP_LINES = (
+    b"portaltest: over: files 1",
+    b"portaltest: drop: drop-seed read-only, 0 paths",
+    b"portaltest: again: refused",
+    b"portaltest: forge: refused",
+)
+PORTALDROP_SECONDS = 60
+
 # S8-3: Notes, confined by its shipped entry, opens the same file through the
 # portal, takes new text and saves it back through the grant.
 PORTALNOTES_SCRIPT_PATH = "/tmp/portalnotes.script"
@@ -395,6 +413,7 @@ class Apps(GamesPart, ShellUi):
                 f"APPS_PART={self.apps_part} is not terminal, files, "
                 "settings, notes, tasks, tasks-admin, settings-admin, "
                 "viewer, viewer-jpeg, files-usb, portal, portalnotes, "
+                "portaldrop, "
                 "together or games"
             )
 
@@ -410,6 +429,7 @@ class Apps(GamesPart, ShellUi):
             "settings-admin": "settings",
             "portal": "portaltest",
             "portalnotes": "notes",
+            "portaldrop": "portaltest,dragtest",
             "files": "files",
             "viewer": "files",
             "viewer-jpeg": "files",
@@ -516,6 +536,9 @@ class Apps(GamesPart, ShellUi):
             return
         if self.apps_part == "portalnotes":
             yield from self.PortalNotesMain()
+            return
+        if self.apps_part == "portaldrop":
+            yield from self.PortalDropMain()
             return
         if self.apps_part != "notes":
             yield from super().Main()
@@ -1432,6 +1455,103 @@ class Apps(GamesPart, ShellUi):
             yield
         self.failure = self.PortalChecked()
 
+    def PortalDropMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        for line in (
+            "mkdir /tmp/apps",
+            f"write {PORTALDROP_SEED} drop-seed",
+            f"chown 1000 {PORTALDROP_SEED}",
+            "echo name=Portal Test > /tmp/apps/portaltest.app",
+            "echo command=/system/portaltest --drop "
+            f"{PORTALDROP_LOG} >> /tmp/apps/portaltest.app",
+            "echo confined=yes >> /tmp/apps/portaltest.app",
+            "echo name=Drag Test > /tmp/apps/dragtest.app",
+            "echo command=/system/dragtest --file "
+            f"{PORTALDROP_SEED} >> /tmp/apps/dragtest.app",
+        ):
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        scene = yield from self.Until(
+            mark,
+            "the Portal Test and Drag test windows",
+            lambda scene: (
+                self.Frame(scene, "Portal Test") is not None
+                and self.Frame(scene, "Drag test") is not None
+            ),
+        )
+        frames = scene.frames
+        # Neither window may cover the other's point, whichever is on top.
+        source = self.FreePoint(frames, "Drag test", 0)
+        target = self.FreePoint(frames, "Portal Test", 60)
+        if source is None or target is None:
+            self.failure = f"no free place to drag from or to in {frames}"
+            return
+        self.stage = "the file drag onto the confined app"
+        self.stage_limit = PORTALDROP_SECONDS
+        # The first click only brings the window forward.
+        self.Click(source)
+        time.sleep(1)
+        self.Hold(source)
+        self.Move((source[0] + 20, source[1]))
+        self.Move(((source[0] + target[0]) // 2, (source[1] + target[1]) // 2))
+        self.Move(target)
+        time.sleep(SETTLE_SECONDS)
+        self.Drop()
+        time.sleep(PORTALDROP_WAIT_SECONDS)
+
+    def FreePoint(self, frames, title, top):
+        """A point of the content of `title`'s window, `top` pixels below
+        its top at least, that no other window covers."""
+        index = next(
+            (at for at, frame in enumerate(frames) if frame["title"] == title),
+            None,
+        )
+        if index is None:
+            return None
+        frame = frames[index]
+        above = frames[:index] + frames[index + 1 :]
+        left = frame["x"] + BORDER + 10
+        right = frame["x"] + frame["w"] - BORDER - 10
+        first = frame["y"] + BORDER + TITLE_BAR + top + 10
+        last = frame["y"] + frame["h"] - BORDER - 10
+        for y in range(first, last, 10):
+            for x in range(left, right, 10):
+                if not any(
+                    other["x"] <= x < other["x"] + other["w"]
+                    and other["y"] <= y < other["y"] + other["h"]
+                    for other in above
+                ):
+                    return (x, y)
+        return None
+
+    def PortalDropCheck(self):
+        debugfs = FindE2fsprogs("debugfs")
+        e2fsck = FindE2fsprogs("e2fsck")
+        if debugfs is None or e2fsck is None:
+            return "debugfs not found; install e2fsprogs"
+        with tempfile.TemporaryDirectory() as work:
+            volume = Path(work) / "root.img"
+            volume.write_bytes(
+                PartitionBytes(self.args.disk, ROOT_START, FAT16_START)
+            )
+            subprocess.run([e2fsck, "-fy", str(volume)], capture_output=True)
+            out = Debugfs(debugfs, str(volume), f"cat {PORTALDROP_LOG}") or b""
+        for line in PORTALDROP_LINES:
+            if line not in out:
+                return f"no {line.decode()!r}"
+        for told in re.findall(rb"portaltest: [^\r\n]*", out):
+            if PORTALDROP_SEED.encode() in told or b"drop.txt" in told:
+                return "the confined app was told the path"
+        if b"granted" in out:
+            return "the portal gave a drop twice or one never made"
+        return None
+
     def PortalNotesMain(self):
         self.stage = "waiting for the keyboard and the tablet"
         while b'"QEMU USB Tablet" hid' not in self.out:
@@ -1835,6 +1955,8 @@ class Apps(GamesPart, ShellUi):
             return self.FilesUsbCheck()
         if problem is None and self.apps_part == "portal":
             return self.PortalCheck()
+        if problem is None and self.apps_part == "portaldrop":
+            return self.PortalDropCheck()
         if problem is None and self.apps_part == "portalnotes":
             return self.PortalCheck((PORTAL_SEED,))
         if problem is not None or self.apps_part != "notes":

@@ -828,6 +828,16 @@ uint8_t Window::CountClick(const HostEvent& event)
     return count;
 }
 
+void Window::SetDropTypes(const std::vector<std::string>& extensions)
+{
+    std::string joined;
+    for (const std::string& extension : extensions)
+    {
+        joined += joined.empty() ? extension : " " + extension;
+    }
+    m_host.SetDropTypes(joined);
+}
+
 bool Window::OnDragStart(const DragData& data)
 {
     m_dragging = m_host.StartDrag(data);

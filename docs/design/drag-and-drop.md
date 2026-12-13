@@ -192,3 +192,44 @@ D0 to D3 are security relevant and need a review pass.
 - The source is told nothing of the outcome beyond `HostEvent::DragEnd`; no widget hook yet.
 - Per-item highlight in `IconGrid`, `ListView`, `TableView` and the text controls' drag are not in this step (D6, D9).
 - `dragtest` drags text within one window; the `ELEMENTS` smoke runs it (drop, then Escape).
+
+## 9. Single-file grant on drop for confined apps (D3b; owner decision at the top)
+
+Reviewed as security code. Base: the owner decisions above, S8 (`docs/design/security-S8.md`, section 8 holds the portal's half). R1 is replaced for **confined** targets only; every other restricted client (unattested, set-id, another real uid) still gets nothing of a files drag. R2, R4 to R6, R8 and R9 stay.
+
+**G1. Who asks.** Only `desktop` asks the portal. The chain is compositor, then `desktop` over the inherited control channel (`ControlOp::DropGrant`, compositor to `desktop`; no app holds that socket pair), then the portal over `feather-user-portal-<uid>`. Neither the target app nor the source ever names a file to the portal: the target only asks for "my drop number N" (`PortalOp::TakeDrop`), and the source's role ends at the compositor.
+
+**G2. How a drop is authenticated.** A `DropGrant` is made in one place: the compositor's `DragDrop` host call, which the drag machine makes only on the seat's grab end (the user's release of the button the source got, R5) over the surface that accepted (R4). Esc, lock, a lost grab, a cancel by the source or a release elsewhere make none. The clipboard has no path to it: `ClipboardSet` and `ClipboardGet` never touch the drag machine. Injected pointer input needs `RoleTester` or `RoleAssistive`, both of which need `Service`, which no app holds.
+- `desktop` acts on a `DropGrant` only while the session is `Active`, only for a process it launched itself as an app from a `confined=yes` entry, and only for a normal absolute path. Anything else is logged and dropped.
+- The portal takes a `DropGrant` only on a connection whose peer is its parent process (`getppid()`, i.e. `desktop`), holds `Service` and has no view. The same op from any other peer closes that connection.
+- A grant is the record (process, drag number, volume, node, path). Process ids are 64-bit and never reused. A `TakeDrop` is matched against the asking connection's own `SO_PEERCRED_FEATHER` process, so an app cannot name another's drop. A record is used once (replay finds nothing), replaced by a newer record of the same process and number, and forgotten 5 s after it arrived. A `TakeDrop` with no record waits up to 2 s for `desktop`'s (the two travel separately), then gets `NotFound`. Drag numbers start again with a new compositor, but the portal ends with the compositor it was started for (`SetReconnect(false)`), so no record outlives the compositor that numbered it.
+
+**G3. What a confined app learns before the drop.** It declares the file types it takes with `DragTypes` (request 35, on its surface: up to 128 bytes of extensions, the grammar of `PortalOpen`). A files drag is offered to a confined surface only when it carries exactly one file whose name ends in `.<ext>` for one of the declared extensions (compared without regard to case), and its path fits a `DropGrant` (at most 239 bytes). Then the surface gets `DragEnter` (kind Files, count 1), `DragMotion`, `DragLeave` and a `DragDrop` with `DragGrantDrop` set and **no content**. So the app learns only "one file of one of my types": not which type, not the name, not the folder, and nothing at all of a drag it would not take.
+
+**G4. TOCTOU.** The portal opens the path as the user, `O_RDONLY | O_NOFOLLOW`, and compares `fstat` of the descriptor with the volume and node the source put in the list (`SameNode`, so FAT drops are refused, as in S8). Only a regular file is handed over. The descriptor is read-only and carries no save grant (grant 0) and no name: a save becomes Save As through the dialog, as for a launch document.
+
+**G5. Links.** A link at the last component is never followed (refused as `Link`). The folder's real path is resolved; a file whose resolved folder is in `<home>/Library` is refused, as the dialog never lists it.
+
+**G6. Revocation.** Nothing outlives the descriptor: no grant number, no record in the `GrantBook`, nothing in Settings. The descriptor ends when the app closes it or exits; an unclaimed record ends after 5 s.
+
+**G7. Failure cases.**
+
+| Case | Result |
+|---|---|
+| Two or more files, a type not declared, no `DragTypes`, a path over 239 bytes | Not a target; the app is told nothing |
+| Restricted but not confined (unattested, set-id, other uid) | Not a target (R1 as before) |
+| Release, then lock before `desktop` reads the `DropGrant` | `desktop` drops it; the app's `TakeDrop` ends `NotFound` |
+| Target not `desktop`'s confined app (a pid it did not launch, or unconfined) | Dropped and logged |
+| Portal not running | The app's connect fails; nothing delivered |
+| File replaced, removed, a link, a folder, on FAT, or in `Library` | `Changed`, `Link`, `NotFound` or `NotPermitted`; nothing delivered |
+| `TakeDrop` of a number never dropped on it, or a second time | `NotFound` after at most 2 s |
+| `DropGrant` from an app's connection | That connection is closed |
+
+**G8. Steps.** One worker (this one): the portal records and checks (`desktop/portal/drops.{h,cpp}`, host-tested), `ControlOp::DropGrant`, `desktop`'s checks and its portal connection, the compositor's target rule and `DragTypes`, the toolkit's `TakeDrop` and `Window::SetDropTypes`, `portaltest --drop` and `dragtest --file`, unit `[portal]` `[session]` `[drag]`, smoke `APPS_PART=portaldrop` on both architectures.
+
+### D3b (single-file grant on drop; section 9)
+
+- Built as G1 to G7: `desktop/portal/drops.{h,cpp}` (records, peer roles, `OpenDropped`), `PortalOp::DropGrant` and `TakeDrop`, `ControlOp::DropGrant` (107), `Supervisor::OnDropGrant` and `SystemHost::GrantDrop`, `Wire::DragTypes` (request 35) and `DragGrantDrop`, `Server::TakesDrop`, `UI::TakeDroppedFile`, `Window::SetDropTypes`, `DropData::granted`; `portaltest --drop`, `dragtest --file PATH`.
+- The toolkit waits for the portal's answer in the drop (at most `DropAnswerMs`, 2.5 s); a portal that never answers freezes the app's loop that long.
+- A drop while the app waits on a portal dialog delivers nothing.
+- Smoke `APPS_PART=portaldrop` (matrix 470/471; `apps_portal` 472/473 added with it): the harness drags with QMP, since `uitest drag` releases before the source's content arrives.

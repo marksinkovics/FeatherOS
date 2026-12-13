@@ -1,6 +1,9 @@
 #include "connection_hub.h"
 
 #include "window_access.h"
+#ifndef FEATHEROS_DOCUMENT_HOST_USER
+#include "portal_client.h"
+#endif
 #include "window_host.h"
 
 #include <algorithm>
@@ -506,6 +509,29 @@ void ConnectionHub::OnDragDrop(Desktop::Window* window, const Desktop::Wire::Dra
     m_drop_content.Reset();
     m_drop_host = body.drag == m_drag_over.drag ? OwnerOf(window) : nullptr;
     m_drop = body;
+    if ((body.flags & Desktop::Wire::DragGrantDrop) == 0 || m_drop_host == nullptr)
+    {
+        return;
+    }
+    // No content follows: the portal has the file, if `desktop` let it (G1).
+    std::shared_ptr<DropData> drop;
+    int descriptor = -1;
+#ifndef FEATHEROS_DOCUMENT_HOST_USER
+    if (body.kind == static_cast<uint32_t>(Desktop::Wire::ClipboardKind::Files))
+    {
+        descriptor = TakeDroppedFile(body.drag);
+    }
+#endif
+    if (descriptor >= 0)
+    {
+        drop = std::make_shared<DropData>();
+        drop->kind = Desktop::Wire::ClipboardKind::Files;
+        drop->granted = std::make_shared<const DroppedFile>(descriptor);
+    }
+    DragInfo info = m_drag_over;
+    info.modifiers = static_cast<uint8_t>(body.modifiers);
+    m_drop_host->QueueDrop(info, {body.x, body.y}, body.action, std::move(drop));
+    m_drop_host = nullptr;
 }
 
 void ConnectionHub::OnDragData(const Desktop::Wire::ClipboardSet& chunk)

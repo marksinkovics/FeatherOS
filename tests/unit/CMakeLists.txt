@@ -654,6 +654,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/greeter/view.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/placement.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/scene/scene.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/portal/drops.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/portal/grants.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/accounts.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/console_keeper.cpp"

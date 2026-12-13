@@ -21,6 +21,11 @@ bool UsesPortal();
 void ShowPortalFileDialog(Window& window, const FileDialogOptions& options, bool save,
                           std::function<void(std::unique_ptr<Document>)> done);
 
+// The file of a drop on this confined app, by the compositor's drag number; -1 when the portal has
+// none for this process (G2). Waits for the answer, at most DropAnswerMs.
+constexpr int DropAnswerMs = 2500;
+int TakeDroppedFile(uint32_t drag);
+
 } // namespace FeatherOS::UI
 
 #endif

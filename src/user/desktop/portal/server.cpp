@@ -8,6 +8,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -31,6 +32,13 @@ constexpr size_t MaxFrameBytes = sizeof(UI::PortalFrame) + UI::PortalChunkBytes;
 constexpr size_t ReadsPerPoll = 64;
 constexpr size_t AcceptsPerPoll = 4;
 constexpr uint32_t ListenRetryEvery = 25;
+
+int64_t NowMs()
+{
+    timespec now = {};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return static_cast<int64_t>(now.tv_sec) * 1000 + now.tv_nsec / 1000000;
+}
 
 std::string Field(const char* field, size_t size)
 {
@@ -385,6 +393,7 @@ void PortalServer::Poll()
     {
         Serve(*m_connections[index]);
     }
+    ServeDrops();
     for (size_t index = 0; index < m_connections.size();)
     {
         if (m_connections[index]->dead && !m_connections[index]->waiting)
@@ -413,8 +422,9 @@ void PortalServer::Accept()
         const int result =
             getsockopt(accepted, SOL_SOCKET, SO_PEERCRED_FEATHER, &credentials, &size);
         const int flags = fcntl(accepted, F_GETFL);
-        if (m_connections.size() >= MaxConnections ||
-            CheckApp(result, credentials, size, m_uid) != PeerVerdict::Accepted || flags < 0 ||
+        const PeerRole role =
+            ClassifyPeer(result, credentials, size, m_uid, static_cast<uint64_t>(getppid()));
+        if (m_connections.size() >= MaxConnections || role == PeerRole::None || flags < 0 ||
             fcntl(accepted, F_SETFL, flags | O_NONBLOCK) != 0)
         {
             close(accepted);
@@ -423,6 +433,8 @@ void PortalServer::Accept()
         auto made = std::make_unique<Connection>();
         made->descriptor = accepted;
         made->id = m_book.Open();
+        made->role = role;
+        made->process = credentials.process;
         m_connections.push_back(std::move(made));
     }
 }
@@ -498,8 +510,45 @@ bool PortalServer::Take(Connection& connection)
     }
     const PortalOp op = static_cast<PortalOp>(frame.op);
     const char* record = connection.input.data() + sizeof(frame);
+    if (!PeerMaySend(connection.role, op))
+    {
+        connection.dead = true;
+        return false;
+    }
     switch (op)
     {
+    case PortalOp::DropGrant:
+    {
+        UI::PortalDropGrant grant;
+        DropRecord made;
+        if (frame.length != sizeof(grant))
+        {
+            connection.dead = true;
+            return false;
+        }
+        memcpy(&grant, record, sizeof(grant));
+        if (!ReadDropGrant(grant, NowMs(), &made))
+        {
+            connection.dead = true;
+            return false;
+        }
+        m_drops.Add(std::move(made));
+        break;
+    }
+    case PortalOp::TakeDrop:
+    {
+        UI::PortalTakeDrop take;
+        if (frame.length != sizeof(take))
+        {
+            connection.dead = true;
+            return false;
+        }
+        memcpy(&take, record, sizeof(take));
+        connection.waiting = true;
+        connection.drop = take.drag;
+        connection.drop_until = NowMs() + DropWaitMs;
+        break;
+    }
     case PortalOp::Open:
     case PortalOp::SaveAs:
         if (frame.length !=
@@ -747,6 +796,65 @@ void PortalServer::End(Connection& connection)
     const uint32_t number = connection.grant;
     connection.data.clear();
     Answer(connection, number, error, "", -1);
+}
+
+void PortalServer::ServeDrops()
+{
+    const int64_t now = NowMs();
+    m_drops.Expire(now);
+    for (auto& connection : m_connections)
+    {
+        if (connection->drop == 0)
+        {
+            continue;
+        }
+        DropRecord record;
+        if (connection->dead)
+        {
+            connection->drop = 0;
+            connection->waiting = false;
+        }
+        else if (m_drops.Take(connection->process, connection->drop, now, &record))
+        {
+            connection->drop = 0;
+            Dropped(*connection, record);
+        }
+        else if (now >= connection->drop_until)
+        {
+            connection->drop = 0;
+            Answer(*connection, 0, PortalError::NotFound, "", -1);
+        }
+    }
+}
+
+// No dialog and no notice: the user's release was the choice, and the app learns only whether
+// the file came.
+void PortalServer::Dropped(Connection& connection, const DropRecord& record)
+{
+    int descriptor = -1;
+    UI::FileError error = UI::FileError::None;
+    switch (OpenDropped(m_pick, m_home, record, &descriptor, &error))
+    {
+    case DropVerdict::Opened:
+        // No grant and no name: the app holds a read-only file and nothing else (G4).
+        Answer(connection, 0, PortalError::None, "", descriptor);
+        m_pick.CloseDescriptor(descriptor);
+        return;
+    case DropVerdict::Link:
+        Answer(connection, 0, PortalError::Link, "", -1);
+        return;
+    case DropVerdict::Changed:
+        Answer(connection, 0, PortalError::Changed, "", -1);
+        return;
+    case DropVerdict::InLibrary:
+        Answer(connection, 0, PortalError::NotPermitted, "", -1);
+        return;
+    case DropVerdict::NotAFile:
+    case DropVerdict::Failed:
+    default:
+        Answer(connection, 0, PortalError::Failed, "", -1);
+        return;
+    }
 }
 
 void PortalServer::Answer(Connection& connection, uint32_t grant, PortalError error,
