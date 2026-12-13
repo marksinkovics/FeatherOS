@@ -163,6 +163,23 @@ TEST_CASE("dock: items are pinned, separator, running unpinned, separator, trash
     CHECK(dock.Items()[5].glyph == Wire::GlyphByName("shapes", 6));
 }
 
+TEST_CASE("dock: a session service has no item until it has a window", "[dock]")
+{
+    const Session::Registry registry = MakeRegistry({});
+    ShellMirror mirror;
+    SetState(mirror, 1, 0);
+    AddApp(mirror, 1, "portal", Launched);
+    AddApp(mirror, 2, "reader", Launched);
+    DockModel dock;
+    dock.Update(mirror, registry, 0);
+    CHECK(Find(dock, "portal") == NoItem);
+    CHECK(Find(dock, "reader") == NoItem);
+
+    AddWindow(mirror, 1, 1, 0, 1);
+    dock.Update(mirror, registry, 0);
+    CHECK(Find(dock, "portal") != NoItem);
+}
+
 TEST_CASE("dock: a program that was not launched never joins a registered item", "[dock]")
 {
     const Session::Registry registry = MakeRegistry({"calc"});
