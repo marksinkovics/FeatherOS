@@ -1999,7 +1999,7 @@ TEST_CASE("popup client: open, draw, done, destroy and open again", "[desktop][c
     CHECK(rig.peer.bad_unmaps == 0);
 }
 
-TEST_CASE("popup client: a tooltip may belong to a popup, a popup only to a window",
+TEST_CASE("popup client: a popup or tooltip may belong to a popup, nothing to a tooltip",
           "[desktop][client][popup]")
 {
     Rig rig;
@@ -2012,7 +2012,10 @@ TEST_CASE("popup client: a tooltip may belong to a popup, a popup only to a wind
     REQUIRE(popup.Open(window, TestPlacement, 20, 12, PopupKind::Popup));
     REQUIRE(DrawPopup(&popup, 0x80808080));
 
-    CHECK_FALSE(second.Open(*popup.Surface(), TestPlacement, 10, 8, PopupKind::Popup));
+    REQUIRE(second.Open(*popup.Surface(), TestPlacement, 10, 8, PopupKind::Popup));
+    CHECK(rig.peer.surfaces.at(second.Surface()->Number()).place.parent ==
+          popup.Surface()->Number());
+    second.Destroy();
     REQUIRE(tip.Open(*popup.Surface(), TestPlacement, 10, 8, PopupKind::Tooltip));
     CHECK(tip.Surface()->Role() == W::RoleTooltip);
     const auto& place = rig.peer.surfaces.at(tip.Surface()->Number()).place;

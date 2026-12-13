@@ -907,6 +907,8 @@ private:
     static Fault Failure(Wire::ErrorCode code, const char* text);
 
     static bool IsPopup(const Surf* surf);
+    const Surf* RootOf(const Surf* popup) const;
+    bool IsAncestor(const Surf* ancestor, const Surf* popup) const;
     static bool TakesKeys(const Surf* surf);
     Client* FindClient(ClientId id) const;
     Surf* FindSurf(Client& client, uint32_t number) const;

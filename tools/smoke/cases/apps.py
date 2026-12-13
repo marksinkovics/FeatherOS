@@ -28,6 +28,9 @@ from smoke.disk_checks import (
 from smoke.qemu import SendQmpCommand
 from smoke.terminal import SHELL_PROMPT
 
+POPUP_MAPPED = re.compile(
+    rb"compositor: popup \d+ mapped (-?\d+) -?\d+ (\d+) \d+"
+)
 TYPED = "smoke test"
 # The apps run as the person of a real session, not as root.
 USER = "feather"
@@ -685,6 +688,9 @@ class Apps(GamesPart, ShellUi):
         time.sleep(2)
         yield from self.Switch("Files")
         self.NewFolder(KEPT)
+        yield from self.FilesSubmenu()
+        if self.failure is not None:
+            return
         self.NewFolder(TRASHED)
         self.Tap("delete")
         time.sleep(2)
@@ -706,6 +712,38 @@ class Apps(GamesPart, ShellUi):
             "the Files window closed",
             lambda scene: self.Frame(scene, "Files") is None,
         )
+
+    def FilesSubmenu(self):
+        """Opens the selected item's context menu by key, then its "Open With"
+        child menu: a popup of a popup, beside its parent."""
+        self.stage = "the Open With child menu"
+        mark = len(self.out)
+        self.Tap("shift", "f10")
+        for count in (1, 2):
+            deadline = time.monotonic() + 30
+            while len(POPUP_MAPPED.findall(self.out[mark:])) < count:
+                if time.monotonic() > deadline:
+                    self.failure = f"popup {count} never mapped"
+                    return
+                yield
+            if count == 1:
+                time.sleep(1)
+                self.Tap("down")
+                time.sleep(1)
+                self.Tap("right")
+        menu, child = [
+            (int(x), int(w))
+            for x, w in POPUP_MAPPED.findall(self.out[mark:])[:2]
+        ]
+        # Beside the menu, on either side: their shadows may overlap.
+        if abs(child[0] - menu[0]) < min(child[1], menu[1]) // 2:
+            self.failure = f"the child menu covers its parent: {menu} {child}"
+            return
+        time.sleep(1)
+        self.Tap("esc")
+        time.sleep(1)
+        self.Tap("esc")
+        time.sleep(2)
 
     def Qmp(self, execute, arguments):
         self.command_id += 1

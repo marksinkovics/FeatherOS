@@ -62,6 +62,12 @@ PopupPosition Reference(const G::Rectangle& anchor, int32_t buffer_width, int32_
     {
         x = static_cast<__int128>(anchor.x) + aw + 3;
         y = anchor.y;
+        const __int128 flipped = static_cast<__int128>(anchor.x) - bw - 3;
+        if (x + bw > static_cast<__int128>(output.x) + (output.width < 0 ? 0 : output.width) - 6 &&
+            flipped >= static_cast<__int128>(output.x) + 6)
+        {
+            x = flipped;
+        }
     }
     else if (side == PopupSide::Left)
     {
@@ -137,8 +143,11 @@ TEST_CASE("placement right of and left of the anchor is 3 px away with the tops 
     const PopupPosition left = Place({900, 300, 52, 52}, 200, 100, margin, PopupSide::Left);
     CHECK(left.x == 900 - 180 - 3 - 10);
     CHECK(left.y == 300 - 8);
-    // No flip: with no room the box is pushed 6 px inside the output, over the anchor.
-    const PopupPosition pushed = Place({900, 300, 100, 52}, 200, 100, margin, PopupSide::Right);
+    // With no room on the right a Right popup opens on the left of the anchor; with none on
+    // either side it is pushed 6 px inside the output, over the anchor. Left never flips.
+    const PopupPosition flipped = Place({900, 300, 100, 52}, 200, 100, margin, PopupSide::Right);
+    CHECK(flipped.x == 900 - 180 - 3 - 10);
+    const PopupPosition pushed = Place({100, 300, 900, 52}, 200, 100, margin, PopupSide::Right);
     CHECK(pushed.x == 1024 - 6 - 180 - 10);
     const PopupPosition pushed_left = Place({100, 300, 52, 52}, 200, 100, margin, PopupSide::Left);
     CHECK(pushed_left.x == 6 - 10);

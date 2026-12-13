@@ -7,10 +7,8 @@ bool Popup::Open(Window& parent, const PopupPlacement& placement, uint32_t width
                  PopupKind kind)
 {
     const uint32_t role = static_cast<uint32_t>(kind);
-    // A popup belongs to a window or a layer of the shell; a tooltip also to an open popup.
     const bool parent_fits = parent.Role() == Wire::RoleWindow ||
-                             parent.Role() == Wire::RoleLayer ||
-                             (kind == PopupKind::Tooltip && parent.Role() == Wire::RolePopup);
+                             parent.Role() == Wire::RoleLayer || parent.Role() == Wire::RolePopup;
     // The server refuses a parent it has not mapped and ends the connection, so a program's slip
     // stops here: nothing was committed (or the size just changed and nothing yet of the new one).
     if (m_open || !parent.Valid() || !parent_fits || parent.m_newest == nullptr)
