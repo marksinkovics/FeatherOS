@@ -1,10 +1,8 @@
 import os
 import re
-import struct
 import subprocess
 import tempfile
 import time
-import zlib
 from pathlib import Path
 
 import create_usb_disks as usb_disks
@@ -71,6 +69,7 @@ PARTS = (
     "tasks-admin",
     "settings-admin",
     "viewer",
+    "viewer-jpeg",
     "files-usb",
     "portal",
     "portalnotes",
@@ -287,23 +286,43 @@ PORTALNOTES_SCRIPT = (
     number for number, line in enumerate(PORTAL_SCRIPT, 1) if line == "dump"
 ]
 
-# V2: Files opens a PNG of the disk (tools/create_test_disk.py) in the Viewer
-# on a double click that `uitest` makes; the window's screenshot is read back
-# by debugfs. The picture is 64 x 48 in four quadrants and fits at 100 %.
+# V2 and V4: Files opens a picture of the disk (tools/create_test_disk.py) in
+# the Viewer on a double click that `uitest` makes; the window's pixels are
+# read from QEMU's screen dump, as the tester's view lets `uitest` write no
+# screenshot. The pictures are in four quadrants and fit at 100 %.
+# The JPEG's colours are what YCbCr rounding leaves of the PNG's.
 VIEWER_SCRIPT_PATH = "/tmp/v"
-VIEWER_SHOT = f"{HOME}/viewer.png"
-VIEWER_TITLE = "picture.png - 64 x 48"
-VIEWER_SIZE = (64, 48)
-VIEWER_COLORS = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255))
-VIEWER_SCRIPT = (
-    "wait ListItem picture.png --timeout 600000",
-    "click --double ListItem picture.png",
-    "wait Image picture.png --timeout 600000",
-    "advance 500",
-    f"screenshot --window viewer {VIEWER_SHOT}",
-    "dump --desktop",
-)
-VIEWER_SHOT_STEP, VIEWER_DESKTOP_STEP = 5, 6
+VIEWER_PICTURES = {
+    "viewer": (
+        "picture.png",
+        (64, 48),
+        ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)),
+    ),
+    "viewer-jpeg": (
+        "picture.jpg",
+        (64, 64),
+        ((254, 0, 0), (0, 255, 1), (0, 0, 254), (255, 255, 255)),
+    ),
+}
+
+
+def ViewerTitle(part):
+    name, (width, height), _ = VIEWER_PICTURES[part]
+    return f"{name} - {width} x {height}"
+
+
+def ViewerScript(part):
+    name = VIEWER_PICTURES[part][0]
+    return (
+        f"wait ListItem {name} --timeout 600000",
+        f"click --double ListItem {name}",
+        f"wait Image {name} --timeout 600000",
+        "advance 500",
+        "dump --desktop",
+    )
+
+
+VIEWER_DESKTOP_STEP = 5
 
 # U2b: Files ejects the stick on Super+E, with its folder on the stick. An app
 # that `desktop` starts never holds Mount, so the compositor starts this Files
@@ -323,58 +342,6 @@ USB_SEED = "/ZZseed.txt"
 USB_SEED_NAME = "ZZseed.txt"
 USB_SEED_TEXT = "usbseed"
 USB_COPY_SECONDS = 4
-
-
-def DecodePng(data):
-    """(width, height, rows of pixel tuples) of an 8-bit RGB or RGBA PNG."""
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
-        raise ValueError("not a PNG")
-    offset = 8
-    header = b""
-    packed = b""
-    while offset < len(data):
-        (length,) = struct.unpack_from(">I", data, offset)
-        kind = data[offset + 4 : offset + 8]
-        body = data[offset + 8 : offset + 8 + length]
-        offset += length + 12
-        if kind == b"IHDR":
-            header = body
-        elif kind == b"IDAT":
-            packed += body
-    width, height, depth, colour = struct.unpack(">IIBB", header[:10])
-    if depth != 8 or colour not in (2, 6):
-        raise ValueError(f"unexpected PNG header {header!r}")
-    step = 3 if colour == 2 else 4
-    stream = zlib.decompress(packed)
-    stride = width * step
-    rows = []
-    previous = bytearray(stride)
-    for y in range(height):
-        start = y * (stride + 1)
-        kind = stream[start]
-        line = bytearray(stream[start + 1 : start + 1 + stride])
-        for x in range(stride):
-            left = line[x - step] if x >= step else 0
-            up = previous[x]
-            corner = previous[x - step] if x >= step else 0
-            if kind == 1:
-                line[x] = (line[x] + left) & 255
-            elif kind == 2:
-                line[x] = (line[x] + up) & 255
-            elif kind == 3:
-                line[x] = (line[x] + (left + up) // 2) & 255
-            elif kind == 4:
-                guess = left + up - corner
-                near = min(
-                    (abs(guess - left), left),
-                    (abs(guess - up), up),
-                    (abs(guess - corner), corner),
-                    key=lambda pair: pair[0],
-                )[1]
-                line[x] = (line[x] + near) & 255
-        rows.append([tuple(line[i : i + 3]) for i in range(0, stride, step)])
-        previous = line
-    return width, height, rows
 
 
 def Box(rows, color):
@@ -425,7 +392,8 @@ class Apps(GamesPart, ShellUi):
             raise RuntimeError(
                 f"APPS_PART={self.apps_part} is not terminal, files, "
                 "settings, notes, tasks, tasks-admin, settings-admin, "
-                "viewer, files-usb, portal, portalnotes, together or games"
+                "viewer, viewer-jpeg, files-usb, portal, portalnotes, "
+                "together or games"
             )
 
     @property
@@ -442,6 +410,7 @@ class Apps(GamesPart, ShellUi):
             "portalnotes": "notes",
             "files": "files",
             "viewer": "files",
+            "viewer-jpeg": "files",
             "files-usb": "nop",
             "settings": "settings",
             "terminal": "terminal,terminal2",
@@ -463,7 +432,7 @@ class Apps(GamesPart, ShellUi):
                 " --start-role tester 'uitest --script "
                 f"{SETTINGS_ADMIN_SCRIPT_PATHS[run]}'"
             )
-        if self.apps_part == "viewer":
+        if self.apps_part in VIEWER_PICTURES:
             compositor += (
                 f" --start-role tester 'uitest --script {VIEWER_SCRIPT_PATH}'"
             )
@@ -532,7 +501,7 @@ class Apps(GamesPart, ShellUi):
         if self.apps_part == "settings-admin":
             yield from self.SettingsAdminMain()
             return
-        if self.apps_part == "viewer":
+        if self.apps_part in VIEWER_PICTURES:
             yield from self.ViewerMain()
             return
         if self.apps_part == "files-usb":
@@ -1057,6 +1026,10 @@ class Apps(GamesPart, ShellUi):
         return None
 
     def ViewerMain(self):
+        script, title = (
+            ViewerScript(self.apps_part),
+            ViewerTitle(self.apps_part),
+        )
         self.stage = "waiting for the keyboard and the tablet"
         while b'"QEMU USB Tablet" hid' not in self.out:
             yield
@@ -1068,11 +1041,8 @@ class Apps(GamesPart, ShellUi):
             "echo name=Viewer > /tmp/apps/viewer.app",
             "echo command=/system/viewer >> /tmp/apps/viewer.app",
             "echo rights=ipc >> /tmp/apps/viewer.app",
-            f'echo "{VIEWER_SCRIPT[0]}" > {VIEWER_SCRIPT_PATH}',
-            *(
-                f'echo "{line}" >> {VIEWER_SCRIPT_PATH}'
-                for line in VIEWER_SCRIPT[1:]
-            ),
+            f'echo "{script[0]}" > {VIEWER_SCRIPT_PATH}',
+            *(f'echo "{line}" >> {VIEWER_SCRIPT_PATH}' for line in script[1:]),
         ):
             yield from self.Shell(line)
         mark = len(self.out)
@@ -1081,66 +1051,65 @@ class Apps(GamesPart, ShellUi):
             return
         yield from self.Until(
             mark,
-            f"the Viewer window titled {VIEWER_TITLE}",
-            lambda scene: self.Frame(scene, VIEWER_TITLE) is not None,
+            f"the Viewer window titled {title}",
+            lambda scene: self.Frame(scene, title) is not None,
         )
-        self.stage = "the script that takes the window's picture"
-        while Segment(self.out, len(VIEWER_SCRIPT))[1] is None:
+        self.stage = "the script that reads the desktop's windows"
+        while Segment(self.out, len(script))[1] is None:
             yield
         self.failure = self.ViewerChecked()
         if self.failure is not None:
             return
+        self.stage = "the picture on the screen"
+        yield from self.Raise(title)
+        frame = self.Frame(self.SceneOf(0), title)
+        if frame is None:
+            self.failure = f"the window titled {title} is gone"
+            return
+        failure = self.Dump(lambda pixels: self.ViewerPicture(pixels, frame))
+        if failure is not None:
+            self.failure = failure
 
     def ViewerChecked(self):
-        for number in range(1, len(VIEWER_SCRIPT) + 1):
+        script, title = (
+            ViewerScript(self.apps_part),
+            ViewerTitle(self.apps_part),
+        )
+        for number in range(1, len(script) + 1):
             text, code = Segment(self.out, number)
             if code != 0:
                 return (
-                    f"uitest step {number} ({VIEWER_SCRIPT[number - 1]}) "
+                    f"uitest step {number} ({script[number - 1]}) "
                     f"exited with {code}: {text!r}"
                 )
-        if (
-            VIEWER_TITLE.encode()
-            not in Segment(self.out, VIEWER_DESKTOP_STEP)[0]
-        ):
-            return f"the desktop's windows do not name {VIEWER_TITLE}"
+        if title.encode() not in Segment(self.out, VIEWER_DESKTOP_STEP)[0]:
+            return f"the desktop's windows do not name {title}"
         return None
 
-    def ViewerCheck(self):
-        debugfs = FindE2fsprogs("debugfs")
-        e2fsck = FindE2fsprogs("e2fsck")
-        if debugfs is None or e2fsck is None:
-            return "debugfs not found; install e2fsprogs"
-        with tempfile.TemporaryDirectory() as work:
-            volume = Path(work) / "root.img"
-            volume.write_bytes(
-                PartitionBytes(self.args.disk, ROOT_START, FAT16_START)
-            )
-            subprocess.run([e2fsck, "-fy", str(volume)], capture_output=True)
-            shot = Debugfs(debugfs, str(volume), f"cat {VIEWER_SHOT}")
-            clean = E2fsck(str(volume))
-        if clean is not None:
-            return clean
-        try:
-            _width, _height, rows = DecodePng(shot)
-        except (ValueError, zlib.error, struct.error) as error:
-            return f"{VIEWER_SHOT} is not a PNG ({error}): {shot[:16]!r}"
-        boxes = [Box(rows, color) for color in VIEWER_COLORS]
-        if None in boxes:
-            return f"the screenshot lacks a quadrant colour: {boxes}"
-        half = (VIEWER_SIZE[0] // 2, VIEWER_SIZE[1] // 2)
-        for box in boxes:
-            if (box[2] - box[0] + 1, box[3] - box[1] + 1) != half:
-                return f"a quadrant is not {half[0]} x {half[1]}: {boxes}"
-        red, green, blue, white = boxes
-        if (
-            green[0] != red[2] + 1
-            or green[1] != red[1]
-            or blue[0] != red[0]
-            or blue[1] != red[3] + 1
-            or white[:2] != (green[0], blue[1])
+    def ViewerPicture(self, pixels, frame):
+        rows = [
+            [
+                tuple(pixels[3 * (y * self.width + x) :][:3])
+                for x in range(frame["x"], frame["x"] + frame["w"])
+            ]
+            for y in range(frame["y"], frame["y"] + frame["h"])
+        ]
+        _name, size, colors = VIEWER_PICTURES[self.apps_part]
+        # White is also the title's and the pointer's, so the red quadrant
+        # places the other three.
+        half_x, half_y = size[0] // 2, size[1] // 2
+        red = Box(rows, colors[0])
+        if red is None or (red[2] - red[0] + 1, red[3] - red[1] + 1) != (
+            half_x,
+            half_y,
         ):
-            return f"the quadrants are not in place: {boxes}"
+            return f"the red quadrant is not {half_x} x {half_y}: {red}"
+        for index, color in enumerate(colors[1:], 1):
+            left = red[0] + half_x * (index % 2)
+            top = red[1] + half_y * (index // 2)
+            for row in rows[top : top + half_y]:
+                if row[left : left + half_x] != [color] * half_x:
+                    return f"quadrant {index} is not {color}"
         return None
 
     def TasksMain(self):
@@ -1858,8 +1827,6 @@ class Apps(GamesPart, ShellUi):
             return self.FilesCheck()
         if problem is None and self.apps_part == "settings-admin":
             return self.SettingsAdminCheck()
-        if problem is None and self.apps_part == "viewer":
-            return self.ViewerCheck()
         if problem is None and self.apps_part == "files-usb":
             return self.FilesUsbCheck()
         if problem is None and self.apps_part == "portal":

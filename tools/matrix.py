@@ -530,6 +530,8 @@ CASES = [
     # from Files by a double click that uitest makes; the window's title and
     # its screenshot's pixels are checked, the screenshot read by debugfs.
     *Both(256, "apps_viewer", APPS_TEST=ON, APPS_PART="viewer"),
+    # The same with a 4:2:0 baseline JPEG (viewer V4).
+    *Both(430, "apps_viewer_jpeg", APPS_TEST=ON, APPS_PART="viewer-jpeg"),
     # Eject in Files under desktop (APPS_PART=files-usb, U2b): uitest
     # right-clicks the stick's row and takes Eject; the kernel's line, the
     # places line and the mounts line of Files' --log show the stick gone.
