@@ -183,6 +183,7 @@ void SocketTransport::AcceptPending(int64_t now)
         uint32_t real_user = 0;
         bool set_id = false;
         bool attested = false;
+        bool confined = false;
 #if defined(SO_PEERCRED_FEATHER)
         User::PeerCredentials credentials = {};
         socklen_t size = sizeof(credentials);
@@ -196,6 +197,7 @@ void SocketTransport::AcceptPending(int64_t now)
             user = credentials.user;
             real_user = credentials.real_user;
             set_id = (credentials.flags & User::CredentialSetId) != 0;
+            confined = (credentials.flags & User::CredentialConfined) != 0;
             attested = true;
         }
         service = PeerHoldsService(result, credentials, size);
@@ -220,7 +222,8 @@ void SocketTransport::AcceptPending(int64_t now)
         {
             m_accept_hook->BeforeAccept(now);
         }
-        if (!m_server->Accept(id, process, now, service, user, real_user, set_id, attested))
+        if (!m_server->Accept(id, process, now, service, user, real_user, set_id, attested,
+                              confined))
         {
             // Refused: the Server has queued its Error and disconnected, which closed the socket.
             // The bytes sent stay readable by the peer after the close.

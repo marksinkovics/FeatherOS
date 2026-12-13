@@ -21,6 +21,7 @@
 - `compositor/curtain`, `veil` — what covers a closed screen; the splash's last picture and its fade.
 - `compositor/output`, `stage`, `cursor`, `clock` — `/dev/fb0`, composition, pointer sprite, frame pacing.
 - `compositor/decoration`, `effects`, `frame_menu`, `switcher_view`, `overview_view`, `thumbnails` — painted nodes.
+- `compositor/drag` (the drag state machine), `server_drag` (its wiring in the server), `drag_image` (the picture under the pointer).
 - `compositor/scene_file`, `frame_stats`, `log_budget` — `--log`/`guirender --scene` text, `--stats`, log rate limit.
 - `wm/` — pure policy: `geometry`, `manager`, `resize`, `menu`, `shortcuts`, `animation`, `switcher`, `overview`.
 - `session/` (M43 parts; `desktop`'s side, program `src/user/desktop_main.cpp`) — `session_state` (phase machine), `session_config` (`/etc/session`: the scale), `supervisor` (carries it out), `accounts` (the one person), `greeter_wire`, `greeter_link` (channel and password check), `console_keeper` (`tty1` deaf, switch hold), `session_server` (`feather-session`).

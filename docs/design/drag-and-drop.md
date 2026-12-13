@@ -174,3 +174,12 @@ D0 to D3 are security relevant and need a review pass.
 - Empty text is invalid content.
 - Additions to the design: `Seat::PressSurface` (the start check), `DragHost::DragGrab` (the machine enters Dragging only when the seat took the grab), `DragRaise` with the 700 ms timer.
 - Left to D3: calling `Over` also when the scene changes and `Release` with the surface under the pointer at that moment; mapping `GrabEnd(false)` to `Release` and `GrabEnd(true)` to `Cancel`; a release while Collecting arrives as `PointerButton`; motion at most once a frame; Esc; the second `ClipboardStore` is the one inside `Drag`.
+
+### D3 (server wiring, drag image, cursor, raise, curtain cancel)
+
+- The portal grant for drops on confined apps is not built. Until it is, R1 stands as written: a restricted client is told nothing of a files drag, so it is not raised by the hover either. Text reaches it.
+- "Restricted": no kernel credentials, confined, set-id, or a real uid other than the shell's. With no shell attached every client is restricted. The credentials are those of `accept`; a later `exec` is not seen.
+- A drag start is also refused while any popup is mapped, a view or the window menu is open, or the seat or the desk has a grab.
+- While a modal layer is mapped, only it and its popups are targets.
+- `DragStart` needs the seat the server last applied actions to; the drag image is the desk's (`compositor/drag_image.*`), in the Top layer, without input.
+- Esc is taken while a drag is collecting or going on.

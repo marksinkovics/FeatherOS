@@ -13390,3 +13390,253 @@ TEST_CASE("desk T29: every compositor key works over a covering window, and a cl
     CHECK(rig.desk.KeyboardOwner() == l.k.window);
     CHECK(rig.desk.Covering(l.k.window));
 }
+
+namespace
+{
+
+// A drag over the whole loop: the source A, a second window B, and a shell so that a program can
+// be trusted at all.
+struct DragRig
+{
+    static constexpr ClientId Source = 1;
+    static constexpr ClientId Target = 2;
+    static constexpr ClientId Shell = 3;
+    static constexpr uint32_t Files = static_cast<uint32_t>(W::ClipboardKind::Files);
+    static constexpr uint32_t TextKind = static_cast<uint32_t>(W::ClipboardKind::Text);
+
+    Rig rig;
+
+    DragRig(bool source_confined = false, bool target_confined = false)
+    {
+        Session::Grant grant = {};
+        grant.process_low = 1000 + Shell;
+        grant.roles = Session::RoleShell;
+        std::strncpy(grant.app_id, "shell", sizeof(grant.app_id) - 1);
+        REQUIRE(rig.server.GrantRole(grant));
+        Connect(Shell, false, true);
+        rig.Req(Shell, 0, W::ShellAttach{0});
+        Connect(Source, source_confined);
+        Connect(Target, target_confined);
+        rig.Window(Source, 1, 1, 160, 120);
+        rig.Window(Target, 1, 1, 260, 220);
+        Fresh();
+    }
+
+    void Connect(ClientId client, bool confined, bool service = false)
+    {
+        REQUIRE(rig.server.Accept(client, 1000 + client, rig.now, service, 1000, 1000, false, true,
+                                  confined));
+        W::Hello hello = {};
+        hello.magic = W::Magic;
+        hello.version = W::Version;
+        W::CopyString(hello.app_id, W::AppIdLength, "settings");
+        rig.Req(client, 0, hello);
+        rig.New(client);
+    }
+
+    void Fresh()
+    {
+        rig.New(Source);
+        rig.New(Target);
+    }
+
+    SurfaceId From()
+    {
+        return rig.Id(Source, 1);
+    }
+    SurfaceId To()
+    {
+        return rig.Id(Target, 1);
+    }
+
+    // A press on the source, the request and the whole content.
+    void Start(uint32_t kind, const std::string& content)
+    {
+        // The source on top where the windows overlap.
+        rig.MoveIntoContent(From(), 4, 4);
+        rig.Press();
+        rig.Req(Source, 0, W::DragStart{9, kind, W::DragCopy, Left});
+        Content(kind, content);
+    }
+
+    void Content(uint32_t kind, const std::string& content)
+    {
+        W::ClipboardSet chunk = {};
+        chunk.serial = 9;
+        chunk.flags = W::ClipboardFirst | W::ClipboardLast | W::ClipboardDrag |
+                      (kind << W::ClipboardKindShift);
+        chunk.length = static_cast<uint32_t>(content.size());
+        std::memcpy(chunk.text, content.data(), content.size());
+        rig.Req(Source, 0, chunk);
+    }
+
+    // Puts the pointer on a part of the target's content that the source does not cover.
+    void Hover()
+    {
+        const Wm::Rectangle from = rig.Frame(From());
+        for (int32_t dy = 210; dy >= 0; dy -= 10)
+        {
+            for (int32_t dx = 250; dx >= 0; dx -= 10)
+            {
+                const auto at = rig.InContent(To(), dx, dy);
+                if (at.first < from.x - 8 || at.first > from.x + from.width + 8 ||
+                    at.second < from.y - 8 || at.second > from.y + from.height + 8)
+                {
+                    rig.MoveTo(at.first, at.second);
+                    return;
+                }
+            }
+        }
+        FAIL("the target is covered");
+    }
+
+    uint32_t Drag()
+    {
+        return rig.server.CurrentDrag().Offer().drag;
+    }
+
+    void Accept(uint32_t drag)
+    {
+        rig.Req(Target, 1, W::DragAccept{drag, W::DragCopy});
+    }
+};
+
+const W::Message* Find(const Msgs& messages, W::Opcode opcode)
+{
+    for (const W::Message& message : messages)
+    {
+        if (message.opcode == opcode)
+        {
+            return &message;
+        }
+    }
+    return nullptr;
+}
+
+const std::string DroppedFiles = "1:2 /home/user/holiday.jpg\n";
+
+} // namespace
+
+TEST_CASE("a drag takes the press, tells the target and drops into the one that accepted",
+          "[desk][drag]")
+{
+    DragRig f;
+    f.Start(DragRig::Files, DroppedFiles);
+    REQUIRE(f.rig.server.CurrentDrag().State() == DragState::Dragging);
+    CHECK(f.rig.seat.IsGrabbing());
+    CHECK(f.rig.desk.DragNodeOf() != 0);
+    CHECK(f.rig.desk.Pointer() == UI::PointerId::NotAllowed);
+    CHECK(Count(f.rig.New(DragRig::Source), W::Opcode::PointerLeave) == 1);
+    f.Fresh();
+
+    f.Hover();
+    const Msgs entered = f.rig.New(DragRig::Target);
+    REQUIRE(Find(entered, W::Opcode::DragEnter) != nullptr);
+    CHECK(Find(entered, W::Opcode::DragEnter)->body.drag_enter.count == 1);
+    CHECK(Find(entered, W::Opcode::ClipboardData) == nullptr);
+    CHECK(Find(entered, W::Opcode::PointerEnter) == nullptr);
+    f.Accept(f.Drag());
+    CHECK(f.rig.desk.Pointer() == UI::PointerId::Moving);
+
+    f.rig.Release();
+    const Msgs dropped = f.rig.New(DragRig::Target);
+    REQUIRE(Find(dropped, W::Opcode::DragDrop) != nullptr);
+    CHECK(Find(dropped, W::Opcode::DragDrop)->body.drag_drop.flags == 0);
+    REQUIRE(Find(dropped, W::Opcode::ClipboardData) != nullptr);
+    const W::ClipboardSet& chunk = Find(dropped, W::Opcode::ClipboardData)->body.clipboard_set;
+    CHECK(std::string(chunk.text, chunk.length) == DroppedFiles);
+    CHECK((chunk.flags & W::ClipboardDrag) != 0);
+    const Msgs ended = f.rig.New(DragRig::Source);
+    REQUIRE(Find(ended, W::Opcode::DragEnd) != nullptr);
+    CHECK(Find(ended, W::Opcode::DragEnd)->body.drag_end.action == W::DragCopy);
+    CHECK(Find(ended, W::Opcode::PointerButton) == nullptr);
+    CHECK(!f.rig.seat.IsGrabbing());
+    CHECK(f.rig.desk.DragNodeOf() == 0);
+}
+
+TEST_CASE("a confined program starts no files drag and is told of none", "[desk][drag]")
+{
+    SECTION("as the source of files")
+    {
+        DragRig f(true, false);
+        f.Start(DragRig::Files, DroppedFiles);
+        CHECK(!f.rig.server.CurrentDrag().Active());
+        const Msgs told = f.rig.New(DragRig::Source);
+        REQUIRE(Find(told, W::Opcode::DragEnd) != nullptr);
+        CHECK(Find(told, W::Opcode::DragEnd)->body.drag_end.action == 0);
+    }
+    SECTION("as the source of text, which the target hears of")
+    {
+        DragRig f(true, false);
+        f.Start(DragRig::TextKind, "words");
+        f.Hover();
+        f.Accept(f.Drag());
+        f.Fresh();
+        f.rig.Release();
+        const Msgs dropped = f.rig.New(DragRig::Target);
+        REQUIRE(Find(dropped, W::Opcode::DragDrop) != nullptr);
+        CHECK(Find(dropped, W::Opcode::DragDrop)->body.drag_drop.flags == W::DragSourceRestricted);
+    }
+    SECTION("as the target of files, even when it guesses the drag's number")
+    {
+        DragRig f(false, true);
+        f.Start(DragRig::Files, DroppedFiles);
+        f.Fresh();
+        f.Hover();
+        f.Accept(f.Drag());
+        f.rig.Release();
+        const Msgs told = f.rig.New(DragRig::Target);
+        CHECK(Find(told, W::Opcode::DragEnter) == nullptr);
+        CHECK(Find(told, W::Opcode::DragDrop) == nullptr);
+        CHECK(Find(told, W::Opcode::ClipboardData) == nullptr);
+    }
+}
+
+TEST_CASE("a drag ends on Escape, at the lock and with its source", "[desk][drag]")
+{
+    DragRig f;
+    f.Start(DragRig::TextKind, "words");
+    f.Hover();
+    f.Accept(f.Drag());
+    f.Fresh();
+    SECTION("Escape")
+    {
+        f.rig.Key(1, KeyKind::Press);
+        f.rig.Key(1, KeyKind::Release);
+    }
+    SECTION("the lock")
+    {
+        Session::SetSession locked = {};
+        locked.phase = static_cast<uint32_t>(Session::SessionPhase::Locked);
+        locked.look = static_cast<uint32_t>(Session::SessionLook::Wallpaper);
+        REQUIRE(f.rig.server.SetSession(locked));
+        f.rig.Settle();
+    }
+    SECTION("the source's surface")
+    {
+        f.rig.Bare(DragRig::Source, W::Opcode::DestroySurface, 1);
+    }
+    CHECK(!f.rig.server.CurrentDrag().Active());
+    CHECK(!f.rig.seat.IsGrabbing());
+    CHECK(f.rig.desk.DragNodeOf() == 0);
+    const Msgs told = f.rig.New(DragRig::Target);
+    CHECK(Find(told, W::Opcode::DragLeave) != nullptr);
+    CHECK(Find(told, W::Opcode::Key) == nullptr);
+    f.rig.Release();
+    CHECK(Find(f.rig.New(DragRig::Target), W::Opcode::DragDrop) == nullptr);
+}
+
+TEST_CASE("a release before the content is whole stays a click", "[desk][drag]")
+{
+    DragRig f;
+    f.rig.MoveIntoContent(f.From(), 4, 4);
+    f.rig.Press();
+    f.rig.Req(DragRig::Source, 0,
+              W::DragStart{9, DragRig::TextKind, W::DragCopy, Left});
+    f.Fresh();
+    f.rig.Release();
+    const Msgs told = f.rig.New(DragRig::Source);
+    CHECK(Find(told, W::Opcode::PointerButton) != nullptr);
+    CHECK(Find(told, W::Opcode::DragEnd) != nullptr);
+    CHECK(!f.rig.server.CurrentDrag().Active());
+}

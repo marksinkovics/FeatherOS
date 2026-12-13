@@ -2188,7 +2188,7 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
             layout->opcode == W::Opcode::AccessString || layout->opcode == W::Opcode::AccessRange ||
             layout->opcode == W::Opcode::AccessDone || layout->opcode == W::Opcode::AccessEvent ||
             layout->opcode == W::Opcode::AccessAnnounce || layout->opcode == W::Opcode::Wait ||
-            layout->opcode == W::Opcode::SetFullscreen)
+            layout->opcode == W::Opcode::SetFullscreen || layout->opcode == W::Opcode::DragCancel)
         {
             continue;
         }
@@ -2196,7 +2196,9 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
             std::find(privileged.begin(), privileged.end(), layout->opcode) != privileged.end();
         for (const uint32_t object : {0U, 1U, 99U})
         {
-            if ((layout->object == W::ObjectRule::None) != (object == 0))
+            // A drag accept of zeros on a surface refuses a drag that is not there.
+            if ((layout->object == W::ObjectRule::None) != (object == 0) ||
+                (layout->opcode == W::Opcode::DragAccept && object == 1))
             {
                 continue;
             }
@@ -2206,11 +2208,10 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
             rig.Send(A, Raw(static_cast<uint16_t>(number),
                             static_cast<uint16_t>(8 + layout->body_size), object,
                             Bytes(layout->body_size, 0)));
-            // The drag requests have no handler yet, so they end at the surface lookup.
-            const bool drag = number >= 45 && number <= 47 && object != 1;
+            const bool stranger = layout->opcode == W::Opcode::DragAccept;
             ExpectDisconnected(rig, A,
                                needs_role ? W::ErrorCode::NotPermitted
-                               : drag     ? W::ErrorCode::BadObject
+                               : stranger ? W::ErrorCode::BadObject
                                           : W::ErrorCode::BadMessage);
             ExpectNothingLeft(rig);
         }
@@ -13522,9 +13523,9 @@ TEST_CASE("server T2: a chunk with a bad field ends the connection", "[server][c
     {
         chunk.flags |= 4;
     }
-    SECTION("a drag bit")
+    SECTION("a drag chunk with an unknown flag")
     {
-        chunk.flags |= 0x10;
+        chunk.flags |= W::ClipboardDrag | 4;
     }
     SECTION("an unknown kind")
     {

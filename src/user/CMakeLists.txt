@@ -150,6 +150,7 @@ add_library(featheros_user_support STATIC
     desktop/compositor/access_relay.cpp
     desktop/compositor/clipboard.cpp
     desktop/compositor/drag.cpp
+    desktop/compositor/drag_image.cpp
     desktop/compositor/settings_relay.cpp
     desktop/compositor/clock.cpp
     desktop/compositor/cursor.cpp
@@ -176,6 +177,7 @@ add_library(featheros_user_support STATIC
     desktop/compositor/server_time.cpp
     desktop/compositor/server_inject.cpp
     desktop/compositor/server_capture.cpp
+    desktop/compositor/server_drag.cpp
     desktop/compositor/shell_link.cpp
     desktop/compositor/tasks_link.cpp
     desktop/compositor/stage.cpp
@@ -409,6 +411,7 @@ if (CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(FEATHEROS_DESKTOP_PAINTING_SOURCES
         desktop/scene/scene.cpp
         desktop/compositor/decoration.cpp
+        desktop/compositor/drag_image.cpp
         desktop/compositor/effects.cpp
         desktop/compositor/frame_menu.cpp
         desktop/compositor/overview_view.cpp

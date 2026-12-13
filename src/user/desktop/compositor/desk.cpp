@@ -148,6 +148,10 @@ Desk::~Desk()
     {
         m_scene->Remove(m_menu_node);
     }
+    if (m_drag_node != 0)
+    {
+        m_scene->Remove(m_drag_node);
+    }
     if (m_switcher_node != 0)
     {
         m_scene->Remove(m_switcher_node);
@@ -412,6 +416,7 @@ bool Desk::Restore(SurfaceId window)
 
 void Desk::Hidden()
 {
+    m_server->CancelDrag(DragReason::Hidden);
     EndShellLayers();
     CloseMenu();
     EndSwitcher(false);
@@ -1116,6 +1121,11 @@ bool Desk::ResizeWaiting() const
 
 UI::PointerId Desk::Pointer() const
 {
+    if (m_server->CurrentDrag().State() == DragState::Dragging)
+    {
+        return m_server->CurrentDrag().Accepted() != 0 ? UI::PointerId::Moving
+                                                       : UI::PointerId::NotAllowed;
+    }
     if (m_spinner.Running(m_now))
     {
         return UI::PointerId::Working;
@@ -1139,8 +1149,8 @@ UI::PointerId Desk::Pointer() const
 
 bool Desk::PointerHidden() const
 {
-    if (m_spinner.Running(m_now) || m_grab.active || m_overview_grab.active ||
-        m_pointer_surface == 0 || !m_server->IsMapped(m_pointer_surface))
+    if (m_server->DragGrabbing() || m_spinner.Running(m_now) || m_grab.active ||
+        m_overview_grab.active || m_pointer_surface == 0 || !m_server->IsMapped(m_pointer_surface))
     {
         return false;
     }
@@ -1568,6 +1578,73 @@ void Desk::Settle(Seat* seat)
     }
     FollowSwitcher();
     FollowOverview();
+    FollowDrag(seat);
+}
+
+SurfaceId Desk::DragTargetAt(int32_t x, int32_t y)
+{
+    const SurfaceId under = SurfaceAt(x, y);
+    const SurfaceId modal = m_server->ModalLayer();
+    const bool inside = under == modal || (under != 0 && m_server->PopupOwnerOf(under) == modal);
+    return modal == 0 || inside ? under : 0;
+}
+
+void Desk::FollowDrag(Seat* seat)
+{
+    const Drag& drag = m_server->CurrentDrag();
+    if (m_server->DragGrabbing() && !drag.Active())
+    {
+        // Ended by something else than its button: the seat swallows the release.
+        seat->CancelGrab(m_time);
+    }
+    if (drag.State() != DragState::Dragging)
+    {
+        if (m_drag_node != 0)
+        {
+            m_scene->Remove(m_drag_node);
+            m_drag_node = 0;
+        }
+        return;
+    }
+    const int32_t x = seat->X();
+    const int32_t y = seat->Y();
+    m_server->DragOver(DragTargetAt(x, y), x, y, seat->Modifiers());
+    if (m_drag_node == 0 || m_drag_shown != drag.Offer().drag)
+    {
+        if (m_drag_node == 0)
+        {
+            m_drag_node = m_scene->Add(Layer::Top);
+        }
+        m_drag_shown = drag.Offer().drag;
+        m_drag_image.Set(
+            *m_scene, m_drag_node,
+            MakeDragLook(drag.Label(),
+                         drag.Offer().kind == static_cast<uint32_t>(Wire::ClipboardKind::Files),
+                         m_scale, m_theme));
+    }
+    m_drag_image.Move(*m_scene, m_drag_node, x, y);
+}
+
+NodeId Desk::DragNodeOf() const
+{
+    return m_drag_node;
+}
+
+bool Desk::DragBlocked() const
+{
+    return Grabbing() || m_menu.IsOpen() || m_switcher.IsOpen() || m_overview.IsOpen();
+}
+
+void Desk::DragRaise(SurfaceId surface)
+{
+    const SurfaceId window = surface != 0 && m_server->RoleOf(surface) == Wire::RolePopup
+                                 ? m_server->PopupOwnerOf(surface)
+                                 : surface;
+    if (m_manager.Raise(window))
+    {
+        m_dirty = true;
+        m_refresh = true;
+    }
 }
 
 void Desk::Describe(SceneFile* file) const
@@ -2397,6 +2474,10 @@ void Desk::PointerButton(SurfaceId surface, uint32_t button, bool pressed, uint3
                          uint32_t modifiers)
 {
     m_server->SendPointerButton(surface, button, pressed, time_ms, modifiers);
+    if (!pressed)
+    {
+        m_server->DragButtonReleased(button);
+    }
 }
 
 void Desk::PointerScroll(SurfaceId surface, int32_t horizontal, int32_t vertical, uint32_t time_ms)
@@ -2751,6 +2832,14 @@ void Desk::CheckGrab()
 
 void Desk::GrabMotion(int32_t x, int32_t y, uint32_t time_ms)
 {
+    if (m_server->DragGrabbing())
+    {
+        m_time = time_ms;
+        m_pointer_x = x;
+        m_pointer_y = y;
+        m_server->DragOver(DragTargetAt(x, y), x, y, m_modifiers);
+        return;
+    }
     m_time = time_ms;
     if (m_overview_grab.active)
     {
@@ -2929,6 +3018,12 @@ void Desk::SnapKey(SurfaceId window, Wm::Zone zone)
 void Desk::GrabEnd(bool cancelled, uint32_t time_ms)
 {
     m_time = time_ms;
+    if (m_server->DragGrabbing())
+    {
+        m_server->DragGrabEnded(cancelled, DragTargetAt(m_pointer_x, m_pointer_y), m_pointer_x,
+                                m_pointer_y, m_modifiers);
+        return;
+    }
     if (m_overview_grab.active)
     {
         OverviewRelease(cancelled);
@@ -3049,6 +3144,21 @@ bool Desk::TakeKey(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t tim
 {
     m_time = time_ms;
     const Wm::Shortcut shortcut = Wm::LookupShortcut(code, modifiers, m_super_held);
+    if (m_server->CurrentDrag().Active())
+    {
+        if (code == CodeEscape)
+        {
+            if (kind == KeyKind::Press)
+            {
+                m_server->CancelDrag(DragReason::Escape);
+            }
+            return true;
+        }
+        if (shortcut == Wm::Shortcut::Overview || shortcut == Wm::Shortcut::WindowMenu)
+        {
+            return true;
+        }
+    }
     if (m_server->Closed())
     {
         return TakeClosedKey(shortcut, kind);
@@ -3424,8 +3534,9 @@ void Desk::FollowMenu()
     m_refresh = true;
 }
 
-void Desk::ModifiersChanged(uint32_t, bool super_held)
+void Desk::ModifiersChanged(uint32_t modifiers, bool super_held)
 {
+    m_modifiers = modifiers;
     m_super_held = super_held;
     // The release of the key that opened the switcher commits it.
     if (!super_held && m_switcher.Held())

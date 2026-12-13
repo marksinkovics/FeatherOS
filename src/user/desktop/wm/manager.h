@@ -79,6 +79,8 @@ public:
 
     // The user asked for it: raise and focus. False unless the window is visible.
     bool Focus(WindowId window);
+    // To the top of the stack without the focus. False unless the window is visible.
+    bool Raise(WindowId window);
     // openApp() of a window that exists: its workspace, restored, raised and focused.
     bool Activate(WindowId window);
     bool Minimize(WindowId window);

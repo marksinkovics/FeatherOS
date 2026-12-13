@@ -4,6 +4,7 @@
 #include "user/desktop/compositor/injector.h"
 #include "user/desktop/compositor/access_relay.h"
 #include "user/desktop/compositor/clipboard.h"
+#include "user/desktop/compositor/drag.h"
 #include "user/desktop/compositor/effects.h"
 #include "user/desktop/compositor/pacer.h"
 #include "user/desktop/compositor/seat.h"
@@ -11,6 +12,7 @@
 #include "user/desktop/placement.h"
 #include "user/desktop/scene/scene.h"
 #include "user/desktop/session/roles.h"
+#include "user/desktop/wire/encoder.h"
 #include "user/desktop/wire/decoder.h"
 #include "user/desktop/wire/descriptor_slot.h"
 #include "user/desktop/wire/messages.h"
@@ -145,6 +147,16 @@ public:
     WindowObserver& operator=(const WindowObserver&) = delete;
     virtual ~WindowObserver() = default;
 
+    // The desk has something in hand or a view open: no drag may start.
+    virtual bool DragBlocked() const
+    {
+        return false;
+    }
+    // A drag's pointer stayed over the surface (Drag::DragRaise).
+    virtual void DragRaise(SurfaceId surface)
+    {
+        (void)surface;
+    }
     // A buffer could not be mapped for lack of memory; the observer gives back what it keeps spare
     // (the mapping is tried once more). Not called from inside the observer's own calls.
     virtual void MemoryTight() {}
@@ -201,7 +213,7 @@ public:
 //   Flush; nothing iterates over clients while one is removed.
 //
 // Surface and buffer numbers are the client's own; SurfaceId is global and never reused.
-class Server
+class Server : private DragHost
 {
 public:
     Server(Transport* transport, Scene* scene);
@@ -224,7 +236,8 @@ public:
     // `set_id` start (CredentialSetId). `credentials` is true only when the kernel gave the
     // whole set: the lock's surface is refused to a peer without it (security I21).
     bool Accept(ClientId client, int64_t process, int64_t now, bool service, uint32_t user = 0,
-                uint32_t real_user = 0, bool set_id = false, bool credentials = false);
+                uint32_t real_user = 0, bool set_id = false, bool credentials = false,
+                bool confined = false);
     // `desktop`'s word on who holds a role (M42 1.2, I1). A role is asked of the table at each
     // request, by the connection's process, and never kept in the client; Revoke takes it from the
     // process's open connections too.
@@ -409,6 +422,17 @@ public:
     // Applies what requests decided to the seat, in order: hit tests to refresh, surfaces that
     // went. It never moves the focus.
     void ApplySeatActions(Seat* seat);
+    // Drag and drop (docs/design/drag-and-drop.md section 2). The seat given to ApplySeatActions
+    // is the one a drag grabs; the policy tells the rest. `under` is the surface under the
+    // pointer at (x, y) of the output, 0 for none.
+    const Drag& CurrentDrag() const;
+    // The seat holds the grab of a drag, which may have ended meanwhile.
+    bool DragGrabbing() const;
+    void DragOver(SurfaceId under, int32_t x, int32_t y, uint32_t modifiers);
+    void DragGrabEnded(bool cancelled, SurfaceId under, int32_t x, int32_t y, uint32_t modifiers);
+    // A button the seat sent to a surface went up: it ends a drag still being collected.
+    void DragButtonReleased(uint32_t button);
+    void CancelDrag(DragReason reason);
     bool SeatActionsPending() const;
 
     // Popups and tooltips (M41 1.8.1): PopupDone for every one of the window's, or of all windows
@@ -758,6 +782,9 @@ private:
         int32_t motion_x = 0;
         int32_t motion_y = 0;
         uint32_t motion_time = 0;
+
+        bool drag_motion_pending = false;
+        Wire::DragMotion drag_motion = {};
     };
 
     struct Client
@@ -849,6 +876,17 @@ private:
             uint64_t generation = 0;
         };
         ClipboardSend clipboard_send;
+        // A DragDrop's content, in the same chunks.
+        struct DragSend
+        {
+            bool active = false;
+            uint32_t drag = 0;
+            uint32_t kind = 0;
+            size_t offset = 0;
+            std::string bytes;
+        };
+        DragSend drag_send;
+        bool confined = false;
 
         int64_t connected_at = 0;
         int64_t last_answer = 0;
@@ -925,6 +963,10 @@ private:
     bool TryFlush(Client* client);
     // False when nothing was queued, so Flush does not wait for room that will not come.
     bool PumpClipboard(Client* client);
+    bool PumpDrag(Client* client);
+    // Queues ClipboardData chunks of `text` from *offset while there is room.
+    bool PumpChunks(Client* client, uint32_t serial, uint32_t flags, const std::string& text,
+                    size_t* offset, bool* active);
 
     bool Append(Client* client, Wire::Opcode opcode, uint32_t object, const uint8_t* data,
                 size_t size);
@@ -972,6 +1014,22 @@ private:
     Fault OnAppMenuChoose(Client* client, const Wire::AppMenuChoose& choose);
     Fault OnClipboardSet(Client* client, const Wire::ClipboardSet& chunk);
     Fault OnClipboardGet(Client* client, const Wire::ClipboardGet& get);
+    Fault OnDragStart(Client* client, const Wire::DragStart& start);
+    Fault OnDragAccept(Surf* surf, const Wire::DragAccept& accept);
+    // Not a trusted program of the session's user (docs/design/drag-and-drop.md section 4).
+    bool Restricted(const Client* client) const;
+    // The surface a drag may tell of itself, null for none.
+    const Surf* DragTarget(SurfaceId under) const;
+    void FlushDragMotion(Surf* surf);
+    bool DragGrab(SurfaceId surface, uint32_t button) override;
+    void DragEnter(SurfaceId surface, const DragOffer& offer, int32_t x, int32_t y) override;
+    void DragMotion(SurfaceId surface, uint32_t drag, int32_t x, int32_t y,
+                    uint32_t modifiers) override;
+    void DragLeave(SurfaceId surface, uint32_t drag) override;
+    void DragDrop(SurfaceId surface, const DragOffer& offer, uint32_t action, int32_t x, int32_t y,
+                  uint32_t modifiers, bool source_restricted, const std::string& content) override;
+    void DragRaise(SurfaceId surface) override;
+    void DragEnd(uint32_t client, uint32_t id, uint32_t action, DragReason reason) override;
     bool OwnsKeyboard(const Client* client) const;
     Fault OnNotify(Client* client, const Wire::Notify& notify);
     Fault OnSettingSet(Client* client, const Wire::SettingSet& set);
@@ -1091,6 +1149,9 @@ private:
     SurfaceId m_last_surface = 0;
     SurfaceId m_focused = 0;
     ClipboardStore m_clipboard;
+    Drag m_drag{this};
+    Seat* m_seat = nullptr;
+    bool m_drag_grab = false;
     SurfaceId m_shell_focus = 0;
     uint64_t m_layer_orders = 0;
     uint64_t m_menu_generation = 0;
@@ -1153,6 +1214,16 @@ private:
     uint32_t m_accent = 0;
     uint32_t m_theme_flags = 0;
 };
+
+template <typename Body> void Server::Queue(Client* client, uint32_t object, const Body& body)
+{
+    uint8_t message[Wire::MaxMessageSize];
+    const size_t size = Wire::Encode(object, body, message, sizeof(message));
+    if (size != 0)
+    {
+        Append(client, Body::Op, object, message, size);
+    }
+}
 
 } // namespace FeatherOS::Desktop
 

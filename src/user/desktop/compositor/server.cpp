@@ -265,7 +265,7 @@ Server::Buffer* Server::FindBuffer(Client& client, uint32_t number) const
 // Clients
 
 bool Server::Accept(ClientId client, int64_t process, int64_t now, bool service, uint32_t user,
-                    uint32_t real_user, bool set_id, bool credentials)
+                    uint32_t real_user, bool set_id, bool credentials, bool confined)
 {
     AdvanceTo(now);
     if (client == 0 || FindClient(client) != nullptr)
@@ -318,6 +318,7 @@ bool Server::Accept(ClientId client, int64_t process, int64_t now, bool service,
     created->real_user = real_user;
     created->set_id = set_id;
     created->credentials = credentials;
+    created->confined = confined;
     m_clients[client] = std::move(created);
     return true;
 }
@@ -412,6 +413,10 @@ void Server::ApplyPhase()
     const bool closed = Closed();
     m_ring_wanted = false;
     HideRing();
+    if (closed)
+    {
+        m_drag.Cancel(DragReason::Closed);
+    }
     if (m_curtain != nullptr)
     {
         if (closed)
@@ -578,6 +583,7 @@ void Server::Teardown(Client* client)
 {
     client->tearing = true;
     ReleaseHold(client);
+    m_drag.ClientGone(client->id);
     if (client->id == m_injecting)
     {
         EndInjection();
@@ -765,16 +771,6 @@ bool Server::Append(Client* client, Opcode opcode, uint32_t object, const uint8_
     return true;
 }
 
-template <typename Body> void Server::Queue(Client* client, uint32_t object, const Body& body)
-{
-    uint8_t message[Wire::MaxMessageSize];
-    const size_t size = Wire::Encode(object, body, message, sizeof(message));
-    if (size != 0)
-    {
-        Append(client, Body::Op, object, message, size);
-    }
-}
-
 void Server::QueueBare(Client* client, Opcode opcode, uint32_t object)
 {
     uint8_t message[Wire::HeaderSize];
@@ -831,6 +827,7 @@ void Server::Flush()
         for (const auto& surf : client->surfaces)
         {
             FlushMotion(surf.get());
+            FlushDragMotion(surf.get());
         }
         // A chunk is sent only into room, so a client that reads slowly is not doomed by a big
         // text; what goes out at once makes room for the next round of this loop.
@@ -839,10 +836,11 @@ void Server::Flush()
         {
             const size_t queued_before = client->out.size();
             progressed = PumpClipboard(client);
+            progressed = PumpDrag(client) || progressed;
             TryFlush(client);
             progressed = progressed || client->out.size() < queued_before;
-        } while (progressed && client->clipboard_send.active && client->out.empty() &&
-                 !client->doomed);
+        } while (progressed && (client->clipboard_send.active || client->drag_send.active) &&
+                 client->out.empty() && !client->doomed);
         FlushConfigure(client);
         FlushClose(client);
     }
@@ -1033,6 +1031,7 @@ void Server::Tick(int64_t now)
     const int64_t watched = m_watch_due;
     AdvanceTo(now);
     m_clipboard.Expire(m_now);
+    m_drag.Tick(m_now);
     m_settings.Expire(m_now);
     ExpireAccess();
     UpdateRing();
@@ -1130,6 +1129,10 @@ int64_t Server::NextDeadline() const
 {
     int64_t next = m_grace_active ? m_grace_until : -1;
     if (const int64_t due = m_clipboard.Deadline(); due >= 0 && (next < 0 || due < next))
+    {
+        next = due;
+    }
+    if (const int64_t due = m_drag.Deadline(); due >= 0 && (next < 0 || due < next))
     {
         next = due;
     }
@@ -1487,6 +1490,11 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
         return OnClipboardSet(client, body.clipboard_set);
     case Opcode::ClipboardGet:
         return OnClipboardGet(client, body.clipboard_get);
+    case Opcode::DragStart:
+        return OnDragStart(client, body.drag_start);
+    case Opcode::DragCancel:
+        m_drag.CancelBySource(client->id, body.drag_cancel.id);
+        return Fault();
     case Opcode::Notify:
         return OnNotify(client, body.notify);
     case Opcode::SettingSet:
@@ -1540,6 +1548,8 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
     case Opcode::DestroySurface:
         DestroySurf(surf);
         return Fault();
+    case Opcode::DragAccept:
+        return OnDragAccept(surf, body.drag_accept);
     case Opcode::PlacePopup:
         return OnPlacePopup(client, surf, body.place_popup);
     case Opcode::SetLayer:
@@ -3292,6 +3302,16 @@ bool Server::OwnsKeyboard(const Client* client) const
 // ignored, not an error (I3).
 Server::Fault Server::OnClipboardSet(Client* client, const Wire::ClipboardSet& chunk)
 {
+    // A drag needs no keyboard focus: the press it names is what Start checked.
+    if ((chunk.flags & Wire::ClipboardDrag) != 0)
+    {
+        if (!Wire::ValidDragChunk(chunk))
+        {
+            return Failure(ErrorCode::BadMessage, "bad drag chunk");
+        }
+        m_drag.Content(client->id, chunk, m_now);
+        return Fault();
+    }
     if (!Wire::ValidClipboardChunk(chunk))
     {
         return Failure(ErrorCode::BadMessage, "bad clipboard chunk");
@@ -3319,7 +3339,7 @@ Server::Fault Server::OnClipboardGet(Client* client, const Wire::ClipboardGet& g
 bool Server::PumpClipboard(Client* client)
 {
     Client::ClipboardSend& send = client->clipboard_send;
-    if (!send.active || client->doomed || client->unresponsive)
+    if (!send.active)
     {
         return false;
     }
@@ -3328,32 +3348,41 @@ bool Server::PumpClipboard(Client* client)
         send.generation = m_clipboard.Generation();
         send.offset = 0;
     }
-    const std::string& text = m_clipboard.Bytes();
-    const uint32_t kind_bits = static_cast<uint32_t>(m_clipboard.Kind())
-                               << Wire::ClipboardKindShift;
+    return PumpChunks(client, send.serial,
+                      static_cast<uint32_t>(m_clipboard.Kind()) << Wire::ClipboardKindShift,
+                      m_clipboard.Bytes(), &send.offset, &send.active);
+}
+
+bool Server::PumpChunks(Client* client, uint32_t serial, uint32_t flags, const std::string& text,
+                        size_t* offset, bool* active)
+{
+    if (client->doomed || client->unresponsive)
+    {
+        return false;
+    }
     bool queued = false;
     while (client->out.size() + Wire::MaxMessageSize <= Wire::MaxQueuedOutput / 2)
     {
         Wire::ClipboardSet body = {};
-        body.serial = send.serial;
-        const size_t take = std::min<size_t>(Wire::ClipboardChunkLength, text.size() - send.offset);
+        body.serial = serial;
+        const size_t take = std::min<size_t>(Wire::ClipboardChunkLength, text.size() - *offset);
         body.length = static_cast<uint32_t>(take);
-        memcpy(body.text, text.data() + send.offset, take);
-        const bool last = send.offset + take == text.size();
-        body.flags = (send.offset == 0 ? Wire::ClipboardFirst : 0U) |
-                     (last ? Wire::ClipboardLast : 0U) | kind_bits;
+        memcpy(body.text, text.data() + *offset, take);
+        const bool last = *offset + take == text.size();
+        body.flags =
+            (*offset == 0 ? Wire::ClipboardFirst : 0U) | (last ? Wire::ClipboardLast : 0U) | flags;
         uint8_t message[Wire::MaxMessageSize];
         const size_t size = Wire::EncodeRelayed(0, body, message, sizeof(message));
         if (size == 0 || !Append(client, Opcode::ClipboardData, 0, message, size))
         {
-            send.active = false;
+            *active = false;
             return queued;
         }
         queued = true;
-        send.offset += take;
+        *offset += take;
         if (last)
         {
-            send.active = false;
+            *active = false;
             return true;
         }
     }
@@ -4092,6 +4121,10 @@ uint32_t Server::LayerFlagsOf(SurfaceId surface) const
 
 void Server::PushAction(SeatAction::Kind kind, SurfaceId surface)
 {
+    if (kind == SeatAction::Kind::Removed)
+    {
+        m_drag.SurfaceRemoved(surface);
+    }
     if (kind == SeatAction::Kind::Refresh)
     {
         if (!m_actions.empty() && m_actions.back().kind == SeatAction::Kind::Refresh)
@@ -4114,6 +4147,7 @@ void Server::PushAction(SeatAction::Kind kind, SurfaceId surface)
 
 void Server::ApplySeatActions(Seat* seat)
 {
+    m_seat = seat;
     if (m_injection_release)
     {
         m_injection_release = false;

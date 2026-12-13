@@ -213,6 +213,17 @@ bool Manager::Focus(WindowId window)
     return true;
 }
 
+bool Manager::Raise(WindowId window)
+{
+    const size_t index = Find(window);
+    if (index == NotFound || !VisibleAt(index))
+    {
+        return false;
+    }
+    RaiseAt(index);
+    return true;
+}
+
 bool Manager::Activate(WindowId window)
 {
     size_t index = Find(window);

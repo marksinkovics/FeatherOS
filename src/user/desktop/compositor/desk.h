@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_USER_DESKTOP_COMPOSITOR_DESK_H
 #define FEATHEROS_USER_DESKTOP_COMPOSITOR_DESK_H
 
+#include "user/desktop/compositor/drag_image.h"
 #include "user/desktop/compositor/decoration.h"
 #include "user/desktop/compositor/effects.h"
 #include "user/desktop/compositor/frame_menu.h"
@@ -322,6 +323,8 @@ public:
     bool TakeKey(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t time_ms) override;
     void ModifiersChanged(uint32_t modifiers, bool super_held) override;
     void InputReset() override;
+    // The drag image's node, 0 while there is none.
+    NodeId DragNodeOf() const;
 
     // WindowObserver
     void MemoryTight() override;
@@ -336,6 +339,8 @@ public:
     void ShellActed(const Wire::ShellAction& action) override;
     void ShellLooked(const Wire::SetLook& look) override;
     bool AccessWindows(std::vector<AccessWindow>* windows) const override;
+    bool DragBlocked() const override;
+    void DragRaise(SurfaceId surface) override;
 
     // The shell's look (M42 1.12) as the policy applied it: the theme, the buttons' side, the
     // workspace count and reduce motion are the desk's own; the wallpaper and the pointer's size
@@ -548,6 +553,10 @@ private:
     void ChooseMenu(const Wm::MenuChoice& choice, SurfaceId window);
     void MenuKey(uint16_t code, KeyKind kind);
     void FollowMenu();
+    // What a drag's pointer is over: nothing else than a modal layer while one is mapped.
+    SurfaceId DragTargetAt(int32_t x, int32_t y);
+    // The seat's side of a drag after a settle: its grab, what it is over and its image.
+    void FollowDrag(Seat* seat);
     // Closes the menu when its window is no longer the focused, visible one.
     void CheckMenu();
 
@@ -636,6 +645,10 @@ private:
     Wm::Menu m_menu;
     FrameMenu m_menu_view;
     NodeId m_menu_node = 0;
+    DragImage m_drag_image;
+    NodeId m_drag_node = 0;
+    uint32_t m_drag_shown = 0;
+    uint32_t m_modifiers = 0;
     SnapPreview m_preview;
     NodeId m_preview_node = 0;
     Wm::Rectangle m_menu_box{0, 0, 0, 0};
