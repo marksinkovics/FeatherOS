@@ -73,7 +73,7 @@ Proposed in the two designs, with a time but no plan yet:
 | Finer kernel timers: sleeps, `poll` and futex waits end at their time, not at the tick (M39 K2b to K2e) | After M40 (owner, 2026-11-30); the design is `docs/design/M39-K2.md` | M39 K2a and K3 measured | L | owner, 2026-11-30, session |
 | Apps survive a compositor restart: the client library reconnects, apps keep their state, the compositor takes surfaces back | They end for now; the owner wants it fixed later (2026-11-30). The protocol's shape need not change | M42; larger the more apps there are | L | owner, 2026-11-30, session; `docs/design/M42.md` question 2 |
 | Modal dialogs as separate windows | The owner: M41's in-window dialog is the one kind for now; M40 A7 lost them | M40, M41 A5 | M | `docs/design/M41.md` 8; `docs/design/M40.md` "Left out"; owner, 2026-11-29 |
-| Submenus | Left out of M41 | M41 A5d | S | `docs/design/M41.md` "Left out" |
+| ~~Submenus~~ (done 2026-12-12, on `main`) | Left out of M41 | M41 A5d | S | `docs/design/M41.md` "Left out" |
 | Constraint layout | Left out of M41; layouts are on the 4 px grid | – | M | `docs/design/M41.md` "Left out" |
 | Num Lock state: keypad digits always type digits | The owner: no Num Lock bit for now | Kernel key events | S | `docs/design/M41.md` 8; owner, 2026-11-29 |
 | Several outputs (more than one screen) | Left out of M39 | A display driver | L | `docs/design/M39.md` "Left out" |
