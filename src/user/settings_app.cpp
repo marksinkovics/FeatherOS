@@ -6,6 +6,7 @@
 #include "user/syscall_abi.h"
 #include "user/ui/application.h"
 #include "user/ui/window_host.h"
+#include "user/zone_list.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -197,6 +198,11 @@ public:
     int Eject(const std::string& disk) override
     {
         return eject(disk.c_str()) == 0 ? 0 : errno;
+    }
+
+    std::vector<std::string> ZoneNames() override
+    {
+        return FeatherOS::User::Zones::ShippedZones();
     }
 
     FeatherOS::User::Init::Lister* Services() override

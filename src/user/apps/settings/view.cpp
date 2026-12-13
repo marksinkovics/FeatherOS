@@ -5,6 +5,7 @@
 #include "user/ui/controls/scroll_view.h"
 #include "user/ui/controls/text_field.h"
 #include "user/ui/layout.h"
+#include "user/zone_list.h"
 
 #include <algorithm>
 #include <memory>
@@ -23,6 +24,7 @@ constexpr int32_t Margin = 20;
 constexpr int32_t PaneMargin = 40;
 constexpr int32_t RowGap = 14;
 constexpr int32_t MinTimerMs = 50;
+constexpr size_t ZoneMatches = 8;
 
 UI::GlyphId GlyphFor(std::string_view id)
 {
@@ -187,6 +189,7 @@ void View::BuildMenus()
 void View::ShowGrid()
 {
     m_disk_note.clear();
+    m_zone_query.clear();
     m_pane.clear();
     m_current = nullptr;
     m_pulse = nullptr;
@@ -518,6 +521,32 @@ void View::BuildAdminRow(UI::Widget& box, const SP::Row& row)
         view.toggle = toggle.get();
         cell->Add(std::move(toggle));
     }
+    else if (row.control == SP::Control::Zone)
+    {
+        cell->Add(std::make_unique<UI::Label>(std::string(row.label)));
+        auto line = std::make_unique<UI::Box>(UI::Box::Direction::Row);
+        line->SetSpacing(Margin / 2);
+        auto field = std::make_unique<UI::TextField>(m_window);
+        field->SetLabel("Search time zones");
+        field->SetPlaceholder("Search time zones");
+        field->SetText(m_zone_query);
+        UI::LayoutParams grow;
+        grow.stretch = 1;
+        field->SetLayout(grow);
+        view.entry = field.get();
+        line->Add(std::move(field));
+        auto apply = std::make_unique<UI::PushButton>("Apply");
+        view.apply = apply.get();
+        line->Add(std::move(apply));
+        cell->Add(std::move(line));
+        auto list = std::make_unique<UI::ListView>(m_window);
+        view.list = list.get();
+        cell->Add(std::move(list));
+        auto count = std::make_unique<UI::Label>("");
+        count->SetTone(UI::Tone::Muted);
+        view.count = count.get();
+        cell->Add(std::move(count));
+    }
     else if (row.control == SP::Control::Action)
     {
         auto button = std::make_unique<UI::PushButton>(std::string(row.label));
@@ -565,6 +594,22 @@ void View::BuildAdminRow(UI::Widget& box, const SP::Row& row)
     else if (view.button != nullptr)
     {
         view.button->SetOnActivated([this, index] { AskAdmin(index, true, {}); });
+    }
+    else if (view.list != nullptr)
+    {
+        view.entry->SetOnChanged(
+            [this, index]
+            {
+                m_zone_query = m_rows[index].entry->Text();
+                m_rows[index].entry->SetError({});
+                SearchZones(index);
+                Refresh();
+            });
+        view.entry->SetOnActivated([this, index] { ApplyZone(index); });
+        view.apply->SetOnActivated([this, index] { ApplyZone(index); });
+        view.list->SetOnChanged([this](size_t) { Refresh(); });
+        view.list->SetOnActivated([this, index](size_t) { ApplyZone(index); });
+        SearchZones(index);
     }
     else if (view.entry != nullptr)
     {
@@ -934,7 +979,14 @@ void View::RefreshAdmin(size_t index)
     {
         view.button->SetEnabled(enabled);
     }
-    if (view.entry != nullptr)
+    if (view.list != nullptr)
+    {
+        view.entry->SetEnabled(enabled);
+        view.list->SetEnabled(enabled);
+        view.apply->SetEnabled(enabled && (view.list->Selected() != UI::ListView::None ||
+                                           view.list->ItemCount() == 1));
+    }
+    else if (view.entry != nullptr)
     {
         if (!asked && (state.force || state.shown != show.value))
         {
@@ -1103,6 +1155,53 @@ void View::AskAdmin(size_t index, bool on, std::string_view text)
     Refresh();
 }
 
+void View::SearchZones(size_t index)
+{
+    const RowView& view = m_rows[index];
+    // Read at the first search: the pane opens without waiting for it.
+    if (m_zones.empty() && !m_zone_query.empty())
+    {
+        m_zones = m_link.ZoneNames();
+    }
+    size_t total = 0;
+    const std::vector<std::string> matches =
+        User::Zones::MatchZones(m_zones, m_zone_query, ZoneMatches, &total);
+    view.list->Clear();
+    for (const std::string& name : matches)
+    {
+        view.list->AddItem(name);
+    }
+    view.list->SetVisible(!matches.empty());
+    std::string text;
+    if (total == 0 && !m_zone_query.empty())
+    {
+        text = "No time zone matches.";
+    }
+    else if (total > matches.size())
+    {
+        text = std::to_string(total - matches.size()) + " more. Type more to narrow the list.";
+    }
+    view.count->SetVisible(!text.empty());
+    view.count->SetText(text);
+}
+
+// The selected zone, else the only match: nothing typed reaches the command line.
+void View::ApplyZone(size_t index)
+{
+    const UI::ListView& list = *m_rows[index].list;
+    size_t chosen = list.Selected();
+    if (chosen == UI::ListView::None && list.ItemCount() == 1)
+    {
+        chosen = 0;
+    }
+    if (chosen != UI::ListView::None)
+    {
+        // A copy: the ask may change the list.
+        const std::string name = list.ItemText(chosen);
+        AskAdmin(index, true, name);
+    }
+}
+
 // A Cancel does not call the dialog's `done`, so the watch timer ends the request the same way.
 void View::AdminEnded(bool succeeded)
 {
@@ -1126,6 +1225,15 @@ void View::AdminEnded(bool succeeded)
     }
     if (succeeded)
     {
+        m_zone_query.clear();
+        for (size_t index = 0; index < m_rows.size(); ++index)
+        {
+            if (m_rows[index].list != nullptr)
+            {
+                m_rows[index].entry->SetText({});
+                SearchZones(index);
+            }
+        }
         ListAgain();
     }
     else if (m_current != nullptr && ShowsServices(*m_current))

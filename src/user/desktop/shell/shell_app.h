@@ -218,6 +218,7 @@ private:
     void RefreshEditBar();
     void ReadTrash();
     void PollTrash();
+    void PollZone();
     void RunTrashEmpty();
     void TrashChildDue();
     void NoteRecent(std::string_view id);

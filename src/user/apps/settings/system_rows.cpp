@@ -220,6 +220,11 @@ RowShow RowValue(std::string_view admin, const SystemFacts& facts)
             show.reason = NotFirstPerson;
         }
     }
+    else if (admin == "timezone")
+    {
+        show.known = true;
+        probe = Admin::Action::ZoneSet;
+    }
     else if (admin == "password")
     {
         show.known = true;
@@ -276,6 +281,19 @@ RowAsk RowRequest(std::string_view admin, bool on, std::string_view text)
         else
         {
             ask.error = "Not an IPv4 or IPv6 address.";
+        }
+    }
+    else if (admin == "timezone")
+    {
+        if (Admin::ValidValue(Admin::ValueKind::ZoneName, text))
+        {
+            ask.action = Admin::Action::ZoneSet;
+            ask.value = std::string(text);
+            ask.ok = true;
+        }
+        else
+        {
+            ask.error = "Choose a zone from the list.";
         }
     }
     else if (admin == "password")

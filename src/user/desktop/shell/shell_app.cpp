@@ -1406,7 +1406,12 @@ bool ShellApp::OpenDock()
                                         }
                                     }
                                 });
-    m_dock_window->AddRepeating(TrashPollMilliseconds, [this] { PollTrash(); });
+    m_dock_window->AddRepeating(TrashPollMilliseconds,
+                                [this]
+                                {
+                                    PollTrash();
+                                    PollZone();
+                                });
     for (const auto& key :
          {std::pair{ShortcutQuitApp, uint32_t{16}}, std::pair{ShortcutHideApp, uint32_t{35}},
           std::pair{ShortcutFocusDock, uint32_t{61}}})
@@ -1570,7 +1575,12 @@ void ShellApp::OpenIcons()
     m_icons_host = m_application.LayerOf(m_icons_window);
     m_icons_window->SetTooltipsWithoutFocus(true);
     // The dock polls too; without one the icon would never change.
-    m_icons_window->AddRepeating(TrashPollMilliseconds, [this] { PollTrash(); });
+    m_icons_window->AddRepeating(TrashPollMilliseconds,
+                                 [this]
+                                 {
+                                     PollTrash();
+                                     PollZone();
+                                 });
     m_icons_window->GetRoot().SetContent(std::move(view));
     const UI::Size size = DeskIconsView::BufferSize(Scale());
     Say("desk icons %zu box %d,%d %dx%d", DeskIconCount,
@@ -2591,6 +2601,22 @@ void ShellApp::PollTrash()
     {
         ReadTrash();
     }
+}
+
+// The trash poll also looks at the zone, so a new one shows in the bar without its own wakeup.
+void ShellApp::PollZone()
+{
+    if (!ReloadZone(ClockSeconds()))
+    {
+        return;
+    }
+    Say("time zone changed");
+    if (SyncAutoMode())
+    {
+        m_connection.SetLook(LookOf(m_settings));
+    }
+    m_calendar.Refresh(ClockSeconds());
+    RefreshBar();
 }
 
 void ShellApp::RunTrashEmpty()

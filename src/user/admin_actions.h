@@ -27,9 +27,10 @@ enum class Action : uint8_t
     DnsAutomatic,
     ChangePassword,
     EjectDisk,
+    ZoneSet,
 };
 
-constexpr size_t ActionCount = 11;
+constexpr size_t ActionCount = 12;
 
 enum class ValueKind : uint8_t
 {
@@ -38,6 +39,7 @@ enum class ValueKind : uint8_t
     AccountName,
     Address,
     DiskName,
+    ZoneName,
 };
 
 struct Row

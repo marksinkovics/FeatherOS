@@ -9,6 +9,7 @@
 #include "user/init_query.h"
 #include "user/ui/admin_dialog.h"
 #include "user/ui/admin_runner.h"
+#include "user/ui/controls/list_view.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/label.h"
 #include "user/ui/controls/segmented.h"
@@ -62,6 +63,11 @@ public:
     {
         return EPERM;
     }
+    // The names the zone list offers.
+    virtual std::vector<std::string> ZoneNames()
+    {
+        return {};
+    }
     // The administrator's rows need both; without one of them they are disabled (I10).
     virtual User::Init::Lister* Services()
     {
@@ -113,6 +119,9 @@ public:
         UI::TextField* entry = nullptr;
         UI::PushButton* apply = nullptr;
         UI::Label* note = nullptr;
+        // The zone row's matches, hidden while there are none.
+        UI::ListView* list = nullptr;
+        UI::Label* count = nullptr;
     };
     const std::vector<RowView>& Rows() const;
     // The facts a read-only pane lists; empty for any other.
@@ -142,6 +151,8 @@ private:
     void RearmFacts();
     void RefreshAdmin(size_t index);
     void AskAdmin(size_t index, bool on, std::string_view text);
+    void SearchZones(size_t index);
+    void ApplyZone(size_t index);
     void AdminEnded(bool succeeded);
     void SystemFrame();
     void ReadSystem();
@@ -192,6 +203,9 @@ private:
     std::string m_service_signature;
     Pulse* m_pulse = nullptr;
     std::unique_ptr<UI::AdminDialog> m_dialog;
+    std::vector<std::string> m_zones;
+    // Kept while the pane is rebuilt for changed facts.
+    std::string m_zone_query;
     SystemFacts m_system;
     std::vector<AdminRow> m_admin_rows;
     bool m_asking = false;
