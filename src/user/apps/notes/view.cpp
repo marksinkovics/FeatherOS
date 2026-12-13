@@ -286,4 +286,18 @@ void View::RequestClose()
     Guard(m_finish);
 }
 
+bool View::OnQuitRequested()
+{
+    if (!m_model.NeedsCloseQuestion())
+    {
+        return true;
+    }
+    // A question or a file dialog already up is the answer's way.
+    if (!m_window.DialogOpen())
+    {
+        RequestClose();
+    }
+    return false;
+}
+
 } // namespace FeatherOS::NotesApp

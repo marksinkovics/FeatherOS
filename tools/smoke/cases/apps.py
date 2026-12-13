@@ -1065,11 +1065,13 @@ class Apps(GamesPart, ShellUi):
         if self.failure is not None:
             return
         self.stage = "the picture on the screen"
-        yield from self.Raise(title)
-        frame = self.Frame(self.SceneOf(0), title)
-        if frame is None:
-            self.failure = f"the window titled {title} is gone"
+        # No Super+Tab: a window Files asked for must be in front by itself.
+        scene = self.SceneOf(0)
+        if not self.Focused(scene, title):
+            self.failure = f"{title} is not on top with the focus"
             return
+        time.sleep(1)
+        frame = self.Frame(scene, title)
         failure = self.Dump(lambda pixels: self.ViewerPicture(pixels, frame))
         if failure is not None:
             self.failure = failure

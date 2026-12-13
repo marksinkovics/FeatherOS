@@ -42,6 +42,7 @@ constexpr Layout Layouts[] = {
     {Opcode::ShellAction, Request, None, sizeof(ShellAction), 0, NoString},
     {Opcode::SetIconRect, Request, None, sizeof(SetIconRect), 0, NoString},
     {Opcode::SetLook, Request, None, sizeof(SetLook), 0, NoString},
+    {Opcode::QuitRefuse, Request, None, 0, 0, NoString},
     {Opcode::SetAppFlags, Request, None, sizeof(SetAppFlags), 0, NoString},
     {Opcode::ClipboardSet, Request, None, sizeof(ClipboardSet), 0, NoString},
     {Opcode::AppMenuChoose, Request, None, sizeof(AppMenuChoose), 0, NoString},

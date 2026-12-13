@@ -54,6 +54,8 @@ public:
     // `desktop` says the app's process ended with a status that is not 0: ShellHint 3 for each of
     // its connections that the shell knows, before their ShellAppGone.
     void AppEnded(uint64_t process);
+    // ShellHint 4: the app of `process` cancelled the end of the session.
+    void QuitRefused(uint64_t process);
     // Dirty state waits and the queue has room again: the loop must not sleep.
     bool Waiting() const;
     // The end of the nearest hold of a departed app, -1 for none.

@@ -61,6 +61,7 @@ struct LaunchExtras
     std::string note;
     std::vector<std::string> documents;
     std::vector<int> descriptors;
+    uint64_t asker = 0;
 };
 
 // kind says what the program is; the Host decides the rest of how it starts: Compositor gets the
@@ -205,7 +206,8 @@ public:
     size_t LaunchLoad() const;
     Started Launch(const LaunchPlan& plan, bool by_user, int64_t now,
                    const LaunchExtras* extras = nullptr);
-    EndResult EndSession(EndKind kind, int64_t now);
+    // `anyway`: a refusal to quit does not cancel it.
+    EndResult EndSession(EndKind kind, int64_t now, bool anyway = false);
     // SIGTERM of `desktop` itself: the same as a log out, from any state.
     void RequestExit(int64_t now);
 
@@ -267,14 +269,16 @@ private:
     Child* FindChild(uint64_t process);
     void Forget(uint64_t process);
     bool StartCompositor(int64_t now);
-    bool SendGrant(Child& child);
+    bool SendGrant(Child& child, uint64_t asker = 0);
     // The apps that outlived a compositor are named to the next one.
     void RegrantApps();
     bool StartService(Service& service, int64_t now);
     bool SpawnGranted(const SpawnRequest& request, Kind kind, const char* app_id, uint32_t roles,
-                      uint32_t flags, uint64_t* process);
+                      uint32_t flags, uint64_t* process, uint64_t asker = 0);
     bool Enqueue(const uint8_t* bytes, size_t length);
     void QueueBare(ControlOp op);
+    // The process of the last QuitRefused.
+    uint64_t m_refuser = 0;
     void Execute(const Commands& commands, int64_t now);
     void StartGreeter(uint32_t number, int64_t now);
     void ShowGreeter(int64_t now);

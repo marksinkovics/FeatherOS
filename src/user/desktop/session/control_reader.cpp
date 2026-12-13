@@ -60,6 +60,10 @@ DrainResult ControlReader::Drain(ControlSource& source, ControlSink& sink, size_
                 case ControlOp::SetSession:
                     sink.OnSetSession(message.body.session);
                     break;
+                case ControlOp::EndCancelled:
+                    sink.OnEndCancelled(ProcessOf(message.body.refusal.process_low,
+                                                  message.body.refusal.process_high));
+                    break;
                 case ControlOp::Ping:
                     sink.OnPing(message.body.ping.serial);
                     break;
