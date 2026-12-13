@@ -52,6 +52,9 @@ std::string PictureDirectory();
 void ExpectPicture(const Graphics::Surface& actual, const Graphics::Surface& expected,
                    const std::string& name);
 
+// Against `golden/<name>.ppm`, which UpdateGoldensVariable rewrites.
+void ExpectGoldenPicture(const Graphics::Surface& actual, const std::string& name);
+
 bool WritePicture(const std::string& path, const Graphics::Surface& picture);
 // A binary PPM, as guirender writes it.
 std::optional<Graphics::Surface> ReadPpm(const std::string& path);

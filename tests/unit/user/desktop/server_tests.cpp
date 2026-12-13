@@ -5086,17 +5086,8 @@ TEST_CASE("popup bad requests: parents, roles, sides and what a window may not d
                   p.PlaceAt(A, 2, place);
               });
     }
-    SECTION("a popup for a popup, a tooltip for a tooltip, itself, and a window as a child")
+    SECTION("a tooltip for a tooltip, and itself")
     {
-        fails(W::ErrorCode::BadObject,
-              [](PopupRig& p)
-              {
-                  p.Popup(A, 2, 2, 40, 40);
-                  p.Create(A, 3, RolePopup);
-                  Place place;
-                  place.parent = 2;
-                  p.PlaceAt(A, 3, place);
-              });
         fails(W::ErrorCode::BadObject,
               [](PopupRig& p)
               {
@@ -5131,19 +5122,6 @@ TEST_CASE("popup bad requests: parents, roles, sides and what a window may not d
                   p.Create(A, 2, RolePopup);
                   p.rig.Bare(A, W::Opcode::DestroySurface, 1);
                   p.PlaceAt(A, 2, Place());
-              });
-    }
-    SECTION("an ended popup as the parent of a popup")
-    {
-        fails(W::ErrorCode::BadObject,
-              [](PopupRig& p)
-              {
-                  p.Popup(A, 2, 2, 40, 40);
-                  p.Click(Desk);
-                  p.Create(A, 3, RolePopup);
-                  Place place;
-                  place.parent = 2;
-                  p.PlaceAt(A, 3, place);
               });
     }
     SECTION("a popup its own client unmapped as the parent of a tooltip")
@@ -5243,6 +5221,100 @@ TEST_CASE("popup bad requests: parents, roles, sides and what a window may not d
                   p.rig.Attach(A, 2, 2);
                   p.rig.Commit(A, 2, 1);
               });
+    }
+}
+
+TEST_CASE("popup chains: a child of a popup opens, spares its ancestors and ends with them",
+          "[server][popup]")
+{
+    PopupRig p;
+    p.Windows();
+    p.FocusA();
+    p.rig.New(A);
+    Place child;
+    child.parent = 2;
+    child.side = W::SideRight;
+    p.Popup(A, 2, 2, 40, 40);
+
+    SECTION("it is placed from its parent, above it, and a sibling replaces it alone")
+    {
+        p.Popup(A, 3, 3, 40, 40, child);
+        REQUIRE(p.Mapped(A, 2));
+        REQUIRE(p.Mapped(A, 3));
+        int32_t x = 0;
+        int32_t y = 0;
+        int32_t child_x = 0;
+        int32_t child_y = 0;
+        REQUIRE(p.rig.server.SurfaceOrigin(p.Id(A, 2), &x, &y));
+        REQUIRE(p.rig.server.SurfaceOrigin(p.Id(A, 3), &child_x, &child_y));
+        CHECK(child_x == x + 10 + 50 + 3);
+        CHECK(child_y == y + 20);
+        CHECK(p.rig.server.SurfaceAt(child_x, child_y) == p.Id(A, 3));
+        CHECK(p.rig.server.PopupOwnerOf(p.Id(A, 3)) == p.Id(A, 1));
+        p.Popup(A, 4, 4, 40, 40, child);
+        CHECK(p.Mapped(A, 2));
+        CHECK(p.Ended(A, 3));
+        CHECK(p.Mapped(A, 4));
+        // A new popup of the window ends the whole chain.
+        p.Popup(A, 5, 5, 40, 40);
+        CHECK(p.Ended(A, 2));
+        CHECK(p.Ended(A, 4));
+        CHECK(p.Mapped(A, 5));
+    }
+    SECTION("a press outside ends every level, children first")
+    {
+        p.Popup(A, 3, 3, 40, 40, child);
+        p.rig.New(A);
+        p.Click(Desk);
+        const Msgs events = p.rig.New(A);
+        std::vector<uint32_t> ended;
+        for (const W::Message& message : events)
+        {
+            if (message.opcode == W::Opcode::PopupDone)
+            {
+                ended.push_back(message.object);
+            }
+        }
+        CHECK(ended == std::vector<uint32_t>{3, 2});
+        CHECK(!p.Mapped(A, 2));
+        CHECK(!p.Mapped(A, 3));
+    }
+    SECTION("destroying the parent ends the child")
+    {
+        p.Popup(A, 3, 3, 40, 40, child);
+        p.rig.Bare(A, W::Opcode::DestroySurface, 2);
+        p.Settle();
+        CHECK(p.Ended(A, 3));
+        CHECK(!p.Mapped(A, 3));
+    }
+    SECTION("an ended popup as parent ends the child at once")
+    {
+        p.Click(Desk);
+        p.rig.New(A);
+        p.Popup(A, 3, 3, 40, 40, child);
+        CHECK(p.Ended(A, 3));
+        CHECK(!p.Mapped(A, 3));
+        CHECK(Done(p.rig.New(A), 3) == 1);
+    }
+    SECTION("the depth is bounded")
+    {
+        static_assert(W::MaxPopupDepth == 4);
+        for (uint32_t number = 3; number <= 6; ++number)
+        {
+            child.parent = number - 1;
+            p.Popup(A, number, number, 40, 40, child);
+        }
+        CHECK(p.Mapped(A, 5));
+        CHECK(p.Ended(A, 6));
+        CHECK(!p.Mapped(A, 6));
+        CHECK(p.rig.server.HasClient(A));
+    }
+    SECTION("another client's popup is no parent")
+    {
+        p.Create(B, 2, RolePopup);
+        p.PlaceAt(B, 2, child);
+        ExpectDisconnected(p.rig, B, W::ErrorCode::BadObject);
+        CHECK(p.Mapped(A, 2));
     }
 }
 

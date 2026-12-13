@@ -639,26 +639,58 @@ bool Supervisor::SpawnGranted(const SpawnRequest& request, Kind kind, const char
     child.app_id = app_id;
     child.roles = roles;
     child.gate_waiting = true;
+    child.flags = flags;
     m_children.push_back(child);
-
-    Grant grant = {};
-    grant.process_low = static_cast<uint32_t>(*process);
-    grant.process_high = static_cast<uint32_t>(*process >> 32);
-    grant.roles = roles;
-    grant.flags = flags;
-    strncpy(grant.app_id, app_id, ControlAppIdLength - 1);
-    uint8_t frame[MaxFrameSize];
-    const size_t size = EncodeControl(grant, frame, sizeof(frame));
-    if (size != 0 && Enqueue(frame, size))
-    {
-        if (Child* added = FindChild(*process))
-        {
-            added->granted = true;
-            added->grant_end = m_queued_total;
-        }
-    }
+    SendGrant(m_children.back());
     Pump(m_now);
     return true;
+}
+
+bool Supervisor::SendGrant(Child& child)
+{
+    Grant grant = {};
+    grant.process_low = static_cast<uint32_t>(child.process);
+    grant.process_high = static_cast<uint32_t>(child.process >> 32);
+    grant.roles = child.roles;
+    grant.flags = child.flags;
+    strncpy(grant.app_id, child.app_id.c_str(), ControlAppIdLength - 1);
+    uint8_t frame[MaxFrameSize];
+    const size_t size = EncodeControl(grant, frame, sizeof(frame));
+    const uint64_t process = child.process;
+    if (size == 0 || !Enqueue(frame, size))
+    {
+        return false;
+    }
+    // Enqueue may have dropped the channel and with it changed the children.
+    if (Child* added = FindChild(process))
+    {
+        added->granted = true;
+        added->grant_end = m_queued_total;
+    }
+    return true;
+}
+
+void Supervisor::RegrantApps()
+{
+    std::vector<uint64_t> apps;
+    for (const Child& child : m_children)
+    {
+        if (child.kind == Kind::App && !child.term_sent && !child.granted)
+        {
+            apps.push_back(child.process);
+        }
+    }
+    for (const uint64_t process : apps)
+    {
+        if (Child* child = FindChild(process); child != nullptr && ChannelUp())
+        {
+            SendGrant(*child);
+        }
+    }
+    if (!apps.empty())
+    {
+        Pump(m_now);
+    }
 }
 
 bool Supervisor::StartService(Service& service, int64_t now)
@@ -856,6 +888,7 @@ void Supervisor::OnMessage(const ControlMessage& message, int64_t now)
         m_next_ping = now + PingIntervalMs;
         // The compositor is born closed and is told the screen before anything is granted.
         Execute(m_machine.CompositorRestarted(), now);
+        RegrantApps();
         if (m_greeter_deferred != 0)
         {
             const uint32_t number = m_greeter_deferred;
@@ -1005,6 +1038,14 @@ void Supervisor::CompositorEnded(const char* reason, int64_t now)
     m_portal.restart_at = NoTime;
     for (Child& child : m_children)
     {
+        // Apps outlive the compositor (docs/design/compositor-restart.md); one still at its gate
+        // passes it when the next compositor has its grant.
+        if (child.kind == Kind::App)
+        {
+            child.granted = false;
+            child.grant_end = UINT64_MAX;
+            continue;
+        }
         if (child.gate_waiting)
         {
             m_host.OpenGate(child.process);
@@ -1024,6 +1065,10 @@ void Supervisor::RunCleaning(int64_t now)
 {
     for (Child& child : m_children)
     {
+        if (child.kind == Kind::App && !child.term_sent)
+        {
+            continue;
+        }
         const int64_t term_at =
             child.kind == Kind::Compositor ? m_clean_at : m_clean_at + TermAfterMs;
         const int64_t kill_at =
@@ -1039,7 +1084,9 @@ void Supervisor::RunCleaning(int64_t now)
             m_host.Signal(child.process, true);
         }
     }
-    if (!m_children.empty() || m_phase != Phase::Cleaning)
+    const bool waiting = std::any_of(m_children.begin(), m_children.end(), [](const Child& child)
+                                     { return child.kind != Kind::App || child.term_sent; });
+    if (waiting || m_phase != Phase::Cleaning)
     {
         return;
     }
@@ -1091,6 +1138,16 @@ void Supervisor::StartTextShell(int64_t now)
 {
     (void)now;
     m_host.Log("desktop: the compositor ended three times in a minute; running a text shell");
+    // No compositor is coming for the apps.
+    for (Child& child : m_children)
+    {
+        if (child.gate_waiting)
+        {
+            m_host.OpenGate(child.process);
+            child.gate_waiting = false;
+        }
+    }
+    SignalApps(false);
     m_host.PrepareLogin();
     m_phase = Phase::TextShell;
     SpawnRequest request;

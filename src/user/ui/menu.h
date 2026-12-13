@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -15,6 +16,8 @@
 
 namespace FeatherOS::UI
 {
+
+class MenuModel;
 
 struct MenuItem
 {
@@ -36,6 +39,8 @@ struct MenuItem
     bool checked = false;
     bool enabled = true;
     std::function<void()> action;
+    // A row with a child menu opens it and never runs `action`.
+    std::shared_ptr<MenuModel> submenu;
 };
 
 // What a menu shows and does (design 1.8.2). The reference an Add returns is valid until the next
@@ -45,6 +50,8 @@ class MenuModel
 public:
     MenuItem& AddItem(std::string_view text, std::function<void()> action = {});
     MenuItem& AddCheckItem(std::string_view text, bool checked, std::function<void()> action = {});
+    // The child's rows; the reference stays valid as long as this model or a copy of it.
+    MenuModel& AddSubmenu(std::string_view text);
     void AddSeparator();
     void AddHeader(std::string_view text);
 
@@ -86,6 +93,7 @@ public:
     static constexpr int32_t SeparatorHeight = 9;
     static constexpr int32_t HeaderTop = 5;
     static constexpr int32_t HeaderBottom = 3;
+    static constexpr int32_t ChevronSize = 8;
     static constexpr int32_t WheelStep = 48;
     static constexpr size_t None = SIZE_MAX;
 
@@ -96,6 +104,11 @@ public:
     void SetMaximumHeight(int32_t height);
     // Called with the row's index when it is chosen.
     void SetOnChosen(std::function<void(size_t)> callback);
+    // Instead of OnChosen for a row with a child menu.
+    void SetOnSubmenu(std::function<void(size_t)> callback);
+    // The pointer moved onto another row (None between rows), or the rows scrolled under it.
+    void SetOnPointerRow(std::function<void()> callback);
+    bool HasSubmenu(size_t index) const;
 
     // The row the pointer or the keyboard is on, None for no row; only an enabled item can be.
     size_t ActiveRow() const;
@@ -148,6 +161,8 @@ private:
     MenuModel m_model;
     int32_t m_maximum_height;
     std::function<void(size_t)> m_on_chosen;
+    std::function<void(size_t)> m_on_submenu;
+    std::function<void()> m_on_pointer_row;
     std::vector<Row> m_rows;
     int32_t m_width;
     int32_t m_content_height;

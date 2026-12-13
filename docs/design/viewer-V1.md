@@ -353,3 +353,14 @@ At the end of V1, the docs pass adds `docs/limits.md` (the caps, what is unsuppo
 D1 to D7 and D9 to D11 as recommended: `src/user/image/`; BMP RLE out (Unsupported); 16 MiB file cap, file held whole; strict PNG, bytes after `IEND` ignored; 32-bit `BI_RGB` BMP opaque; 16-bit keeps the high byte; a new picture icon; the screenshot notice carries a base name under a `RoleCapture`-only flag; `rights=ipc` with next and previous reading the folder by path; 16 MiB output cap, a 3840x2160 picture shows "Too large".
 
 D8 differs: V2 adds an Open With menu to Files (offering Notes and Viewer), instead of picking the app by kind only.
+
+## 12. V4: baseline JPEG (as built)
+
+`image/jpeg_decode.{h,cpp}`, own code, untrusted input under the same rules as section 5.
+
+- **Read:** SOF0 and SOF1, 8 bits, grey or three components (YCbCr; RGB by the Adobe marker or the component names), sampling factors that divide the largest one, restart intervals, one scan with all components. Chroma is upsampled by the nearest sample. EXIF orientation is ignored.
+- **Refused:** progressive and arithmetic coding have their own errors and sentences. Lossless, hierarchical, 12 bits, CMYK, a height given by DNL and several scans are Unsupported.
+- **Cap:** a picture over 16 MiB decoded is decoded at 1/2, 1/4 or 1/8 by a shorter inverse DCT; `Info` then holds the decoded size, which the title shows. Too large at 1/8, or a side over 16384, is TooLarge.
+- **Memory (I2):** the surface, one row of units for each component (at most about 1.3 MiB, from the frame's width) and fixed tables. Coefficients are never stored.
+- **Strict (I7):** EOI is required, the pixels of a damaged file are discarded, bytes after EOI are ignored.
+- **Tests:** `jpeg_decode_tests.cpp` (hostile set, fuzz) and `image.oracle` (`tools/jpeg_encode.py`, within 2 per channel). Smoke `APPS_PART=viewer-jpeg`, matrix 430 and 431.

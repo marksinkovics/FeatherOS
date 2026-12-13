@@ -1093,6 +1093,133 @@ class SessionZone(SessionLock):
         return None
 
 
+COMPOSITOR_STARTED = re.compile(
+    rb"^desktop: started compositor \d+\r?$", re.MULTILINE
+)
+DIGITS = "1234"
+
+
+class SessionRestart(SessionLock):
+    """Apps survive a compositor restart: the Calculator with digits typed
+    is on the screen again, pixel for pixel, after the compositor is killed;
+    killed again while locked, the lock picture stays, and the right password
+    shows the same window, which took none of the keys typed under the
+    lock."""
+
+    handover = False
+    passed = (
+        "the Calculator came back with its digits after the compositor was "
+        "killed, and stayed under the lock while it was killed there"
+    )
+
+    def __init__(self, args):
+        super().__init__(args)
+        self.empty = None
+        self.typed = None
+
+    def Same(self, expected):
+        def Check(pixels):
+            if pixels != expected:
+                return "the window is not as it was"
+            return None
+
+        return Check
+
+    def Stable(self):
+        """The screen once two looks a settle time apart agree."""
+        previous = None
+        deadline = time.monotonic() + PICTURE_SECONDS
+        while time.monotonic() < deadline:
+            self.Dump(lambda _: None, 1)
+            pixels = self.ReadDump()
+            if pixels == previous:
+                return pixels
+            previous = pixels
+            time.sleep(2 * SETTLE_SECONDS)
+        return previous
+
+    def KillCompositor(self, output):
+        self.compositors = self.Count(output, COMPOSITOR_STARTED)
+        self.kills = output.count(b"sessiontest: killed compositor")
+        self.Say("kill compositor")
+        self.Wait("the compositor's death")
+
+    def Restarted(self, output):
+        if (
+            output.count(b"sessiontest: killed compositor") <= self.kills
+            or self.Count(output, COMPOSITOR_STARTED) <= self.compositors
+        ):
+            return self.Late()
+        return True
+
+    def Advance(self, output):
+        if self.step == 0:
+            if (
+                SESSIONTEST_READY not in output
+                or not READY.search(output)
+                or b"desktop: started greeter" not in output
+            ):
+                return
+            time.sleep(2 * SETTLE_SECONDS)
+            if not self.Look("the login picture", self.Is("login")):
+                return
+            self.Type(PASSWORD + "\n")
+            self.Wait("the Calculator's window")
+            self.step = 1
+        elif self.step == 1:
+            if not MAPPED.search(output):
+                self.Late()
+                return
+            time.sleep(4 * SETTLE_SECONDS)
+            self.empty = self.Stable()
+            self.Type(DIGITS)
+            time.sleep(4 * SETTLE_SECONDS)
+            self.typed = self.Stable()
+            if self.typed == self.empty:
+                self.Fail("the digits did not show")
+                return
+            self.KillCompositor(output)
+            self.step = 2
+        elif self.step == 2:
+            if not self.Restarted(output):
+                return
+            if not self.Look(
+                "the window after the restart", self.Same(self.typed), 30
+            ):
+                return
+            self.SuperKey("l")
+            self.step = 3
+        elif self.step == 3:
+            if not self.Look("the lock picture", self.Is("lock")):
+                return
+            self.KillCompositor(output)
+            self.step = 4
+        elif self.step == 4:
+            if not self.Restarted(output):
+                return
+            if not self.Look(
+                "the screen after a restart while locked", self.Is("lock"), 30
+            ):
+                return
+            # Long enough for the app to have found the new compositor.
+            time.sleep(3)
+            # Digits the Calculator would show; Escape empties the field.
+            self.Type("56")
+            time.sleep(SETTLE_SECONDS)
+            self.Tap("esc")
+            time.sleep(SETTLE_SECONDS)
+            if not self.Look("the lock picture still", self.Is("lock")):
+                return
+            self.Type(PASSWORD + "\n")
+            self.step = 5
+        elif self.step == 5:
+            if not self.Look(
+                "the window after the unlock", self.Same(self.typed), 30
+            ):
+                return
+            self.finished = True
+
+
 def SessionCase():
     part = os.environ.get("SESSION_PART") or "lock"
     return {
@@ -1101,4 +1228,5 @@ def SessionCase():
         "idle": SessionIdle,
         "autologin": SessionAutologin,
         "zone": SessionZone,
+        "restart": SessionRestart,
     }[part]

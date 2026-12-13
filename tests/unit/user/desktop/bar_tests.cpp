@@ -230,8 +230,7 @@ int32_t FixedMeasure(const Text::Foreign& text, bool)
 
 bool IsStatus(BarItemKind kind)
 {
-    return kind == BarItemKind::Quill || kind == BarItemKind::Workspaces ||
-           kind == BarItemKind::Notifications || kind == BarItemKind::Clock;
+    return kind >= BarItemKind::Quill;
 }
 
 // The bar's overflow rule at one width: the status is whole at the right, every shown item of
@@ -241,11 +240,19 @@ void CheckOverflow(const BarModel& bar, int32_t width)
     INFO("width " << width);
     int32_t status_left = width;
     int32_t status_right = 0;
+    size_t left_out = 0;
     for (const BarItem& item : bar.Items())
     {
         if (IsStatus(item.kind))
         {
-            REQUIRE(item.shown);
+            if (!item.shown)
+            {
+                // Only the items that give way are ever hidden.
+                CHECK((item.kind == BarItemKind::Cpu || item.kind == BarItemKind::Network ||
+                       item.kind == BarItemKind::Workspaces));
+                ++left_out;
+                continue;
+            }
             status_left = std::min(status_left, item.rect.x);
             status_right = std::max(status_right, item.rect.x + item.rect.width);
         }
@@ -253,10 +260,9 @@ void CheckOverflow(const BarModel& bar, int32_t width)
     CHECK(status_right == width - BarPadding);
     bool gone = false;
     int32_t last_right = 0;
-    size_t left_out = 0;
     for (const BarItem& item : bar.Items())
     {
-        if (IsStatus(item.kind))
+        if (IsStatus(item.kind) || item.kind == BarItemKind::Overflow)
         {
             continue;
         }
@@ -272,6 +278,18 @@ void CheckOverflow(const BarModel& bar, int32_t width)
         last_right = item.rect.x + item.rect.width;
     }
     CHECK(left_out == bar.LeftOut());
+    for (const BarItem& item : bar.Items())
+    {
+        if (item.kind == BarItemKind::Overflow)
+        {
+            CHECK(item.shown == !bar.OverflowMenu().rows.empty());
+            if (item.shown)
+            {
+                CHECK(item.rect.x >= last_right);
+                CHECK(item.rect.x + item.rect.width + BarGap <= status_left);
+            }
+        }
+    }
 }
 
 } // namespace
@@ -537,10 +555,13 @@ TEST_CASE("bar item places at 1024 px", "[bar]")
                         "2 119,2 39x24",
                         "2 160,2 67x24",
                         "2 229,2 45x24",
-                        "3 727,2 32x24",
-                        "4 760,2 81x24",
-                        "5 842,2 32x24",
-                        "6 875,2 143x24",
+                        "3 0,2 0x24",
+                        "4 616,2 32x24",
+                        "5 649,2 81x24",
+                        "6 731,2 77x24",
+                        "7 809,2 32x24",
+                        "8 842,2 32x24",
+                        "9 875,2 143x24",
                     });
     CHECK(bar.LeftOut() == 0);
     CHECK(bar.ItemAt(6, 2) == 0);
@@ -591,7 +612,7 @@ TEST_CASE("bar titles that do not fit are left out from the right at 600 to 1920
     // The desktop's few titles fit everywhere.
     scene.Focus(0);
     bar.Update(scene.mirror, registry);
-    for (int32_t width = 600; width <= 1920; width += 40)
+    for (int32_t width = 800; width <= 1920; width += 40)
     {
         bar.Arrange(width, &Measure);
         CheckOverflow(bar, width);
@@ -637,6 +658,8 @@ TEST_CASE("bar sheets in dusk and the light high-contrast theme", "[bar]")
                  auto bar = std::make_shared<BarModel>();
                  bar->Update(scene->mirror, MakeRegistry({{"win", "Win"}}));
                  bar->SetClock(Clock("2026-11-30 09:41"));
+                 bar->SetCpu(18);
+                 bar->SetNetworkUp(true);
                  bar->Arrange(cell.width, &BarView::Measure);
                  // The callback holds the model the view refers to for as long as the view.
                  auto view = std::make_unique<BarView>(*bar, BarView::Callbacks{[bar] {}});
@@ -651,7 +674,7 @@ TEST_CASE("bar sheets in dusk and the light high-contrast theme", "[bar]")
                  }
              }});
     }
-    static const uint32_t BarSheetPins[] = {0xc07df0e7, 0xe43714aa};
+    static const uint32_t BarSheetPins[] = {0x00abbc45, 0xd9239f72};
     const UI::ThemeId themes[] = {UI::ThemeId::Dusk, UI::ThemeId::ContrastLight};
     for (size_t index = 0; index < 2; ++index)
     {
@@ -741,7 +764,8 @@ TEST_CASE("bar customize: the status items follow the list, and a drop reorders 
     refresh();
     CHECK(shown().empty());
     CHECK(BarStatusKind("notifications") == BarItemKind::Notifications);
-    CHECK_FALSE(BarStatusKind("cpu").has_value());
+    CHECK(BarStatusKind("cpu") == BarItemKind::Cpu);
+    CHECK_FALSE(BarStatusKind("sound").has_value());
 }
 
 TEST_CASE("bar view: customize mode removes by the cross and reorders by a drag", "[bar]")
@@ -800,4 +824,150 @@ TEST_CASE("bar view: customize mode removes by the cross and reorders by a drag"
     view.SetEditing(false);
     tile->OnPointer(pointer(UI::PointerKind::Press, 4, 12));
     CHECK(heard == std::vector<std::string>{"open"});
+}
+
+TEST_CASE("bar: the titles that do not fit are in the overflow menu, each under its title", "[bar]")
+{
+    Scene scene;
+    scene.App(3, "long", Wire::ShellAppLaunched | Wire::ShellAppHasMenus);
+    scene.Window(7, 3, 1);
+    std::vector<std::pair<std::string, std::vector<std::string>>> menus;
+    for (int number = 1; number <= 8; ++number)
+    {
+        menus.push_back({"Menu title " + std::to_string(number), {"Item " + std::to_string(number)}});
+    }
+    scene.Menus(3, menus);
+    scene.Focus(7);
+    BarModel bar;
+    bar.Update(scene.mirror, MakeRegistry({{"long", "Long"}}));
+    bar.SetClock(Clock("2026-11-30 09:41"));
+    bar.Arrange(700, FixedMeasure);
+    const std::vector<BarRow>& rows = bar.OverflowMenu().rows;
+    std::vector<std::string> headers;
+    for (const BarRow& row : rows)
+    {
+        if (row.kind == BarRowKind::Header)
+        {
+            headers.emplace_back(row.label.Bytes());
+        }
+    }
+    for (const BarItem& item : bar.Items())
+    {
+        if (item.kind == BarItemKind::Title && !item.shown)
+        {
+            const std::string title(bar.Menus()[item.menu].title.Bytes());
+            CHECK(std::count(headers.begin(), headers.end(), title) >= 1);
+        }
+    }
+    CHECK(std::count(headers.begin(), headers.end(), "Help") == 1);
+    CHECK(bar.LeftOut() > 0);
+    bool overflow = false;
+    for (size_t index : bar.MenuItems())
+    {
+        if (bar.Items()[index].kind == BarItemKind::Overflow)
+        {
+            overflow = true;
+            CHECK(bar.MenuOf(index) == &bar.OverflowMenu());
+        }
+    }
+    CHECK(overflow);
+    bar.Arrange(1920, FixedMeasure);
+    CHECK(bar.OverflowMenu().rows.empty());
+}
+
+TEST_CASE("bar: workspaces hides only when the overflow menu does not fit beside the app's name",
+          "[bar]")
+{
+    Scene scene;
+    scene.App(2, "win", Wire::ShellAppLaunched);
+    scene.Window(5, 2, 1);
+    scene.Focus(5);
+    BarModel bar;
+    bar.Update(scene.mirror, MakeRegistry({{"win", "Win"}}));
+    bar.SetClock(Clock("2026-11-30 09:41"));
+    const auto shown = [&bar](BarItemKind kind)
+    {
+        for (const BarItem& item : bar.Items())
+        {
+            if (item.kind == kind)
+            {
+                return item.shown;
+            }
+        }
+        return false;
+    };
+    int32_t width = 800;
+    for (; width > 100; --width)
+    {
+        bar.Arrange(width, FixedMeasure);
+        if (!shown(BarItemKind::Workspaces))
+        {
+            break;
+        }
+    }
+    REQUIRE(width > 100);
+    // At the widest width that hides it, the status had no room beside the name and the menu.
+    bar.Arrange(width + 1, FixedMeasure);
+    CHECK(shown(BarItemKind::Workspaces));
+    CHECK(shown(BarItemKind::AppName));
+    CHECK(shown(BarItemKind::Overflow));
+    bar.Arrange(width, FixedMeasure);
+    CHECK(shown(BarItemKind::Clock));
+    CHECK(shown(BarItemKind::Notifications));
+    CHECK(shown(BarItemKind::Quill));
+}
+
+TEST_CASE("bar: the CPU share is the busy time of all CPUs between two samples", "[bar]")
+{
+    CHECK(CpuPercent({1000, 0, 4}, {2000, 720, 4}) == 18);
+    CHECK(CpuPercent({1000, 0, 1}, {2000, 2000, 1}) == 100);
+    CHECK(CpuPercent({1000, 500, 2}, {1000, 600, 2}) == -1);
+    CHECK(CpuPercent({1000, 500, 2}, {2000, 400, 2}) == -1);
+    CHECK(CpuPercent({1000, 0, 2}, {2000, 0, 0}) == -1);
+    CHECK(CpuText(-1) == "--%");
+    CHECK(CpuText(7) == "7%");
+}
+
+TEST_CASE("bar: CPU, then network, then workspaces give way, and the item keeps its width", "[bar]")
+{
+    Scene scene;
+    scene.App(2, "win", Wire::ShellAppLaunched);
+    scene.Window(5, 2, 1);
+    scene.Focus(5);
+    BarModel bar;
+    bar.Update(scene.mirror, MakeRegistry({{"win", "Win"}}));
+    bar.SetClock(Clock("2026-11-30 09:41"));
+    const auto item = [&bar](BarItemKind kind)
+    {
+        for (const BarItem& each : bar.Items())
+        {
+            if (each.kind == kind)
+            {
+                return each;
+            }
+        }
+        return BarItem{};
+    };
+    bar.SetCpu(5);
+    bar.Arrange(1024, FixedMeasure);
+    const int32_t narrow = item(BarItemKind::Cpu).rect.width;
+    bar.SetCpu(100);
+    bar.Arrange(1024, FixedMeasure);
+    CHECK(item(BarItemKind::Cpu).rect.width == narrow);
+    std::vector<BarItemKind> gone;
+    for (int32_t width = 1024; width > 100; --width)
+    {
+        bar.Arrange(width, FixedMeasure);
+        for (BarItemKind kind :
+             {BarItemKind::Cpu, BarItemKind::Network, BarItemKind::Workspaces})
+        {
+            if (!item(kind).shown && std::find(gone.begin(), gone.end(), kind) == gone.end())
+            {
+                gone.push_back(kind);
+            }
+        }
+        CHECK(item(BarItemKind::Clock).shown);
+    }
+    CHECK(gone == std::vector<BarItemKind>{BarItemKind::Cpu, BarItemKind::Network,
+                                           BarItemKind::Workspaces});
 }

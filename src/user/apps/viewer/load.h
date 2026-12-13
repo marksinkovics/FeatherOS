@@ -21,6 +21,8 @@ enum class Problem : uint8_t
     Unsupported,
     Unreadable,
     OutOfMemory,
+    Progressive,
+    Arithmetic,
 };
 
 struct Loaded

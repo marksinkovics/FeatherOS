@@ -290,6 +290,7 @@ add_library(featheros_user_support STATIC
     image/bmp_decode.cpp
     image/image.cpp
     image/inflate.cpp
+    image/jpeg_decode.cpp
     image/pixels.cpp
     image/png_decode.cpp
     image/reader.cpp
@@ -431,6 +432,7 @@ if (CMAKE_BUILD_TYPE STREQUAL "Debug")
         image/bmp_decode.cpp
         image/image.cpp
         image/inflate.cpp
+        image/jpeg_decode.cpp
         image/pixels.cpp
         image/png_decode.cpp
         image/reader.cpp)

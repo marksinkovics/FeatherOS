@@ -689,7 +689,9 @@ void Server::Shutdown()
         }
         for (const auto& surf : client->surfaces)
         {
-            if (surf->role == Wire::RoleWindow)
+            // Under `desktop` a shutdown may be a restart, which the apps outlive: it asks them to
+            // quit itself when it means that.
+            if (surf->role == Wire::RoleWindow && !m_has_channel)
             {
                 QueueBare(client, Opcode::Close, surf->number);
             }
@@ -2160,9 +2162,8 @@ Server::Fault Server::OnPlacePopup(Client* client, Surf* surf, const Wire::Place
     {
         return Failure(ErrorCode::BadObject, "no such parent");
     }
-    // A popup belongs to a window; a tooltip to a window or to the client's open popup.
-    if (parent->role == Wire::RoleTooltip ||
-        (parent->role == Wire::RolePopup && surf->role != Wire::RoleTooltip))
+    // A popup belongs to a window or layer, or to a popup of the same client (FindSurf above).
+    if (parent->role == Wire::RoleTooltip)
     {
         return Failure(ErrorCode::BadObject, "parent cannot have a popup");
     }
@@ -2176,7 +2177,13 @@ Server::Fault Server::OnPlacePopup(Client* client, Surf* surf, const Wire::Place
     { return std::clamp<int32_t>(value, 0, static_cast<int32_t>(Wire::MaxBufferSide)); };
     surf->margin = PopupMargin{margin(request.margin_left), margin(request.margin_top),
                                margin(request.margin_right), margin(request.margin_bottom)};
-    if (parent->ended)
+    size_t depth = 1;
+    for (const Surf* up = parent; up != nullptr && IsPopup(up) && depth <= Wire::MaxPopupDepth;
+         up = FindById(up->parent))
+    {
+        ++depth;
+    }
+    if (parent->ended || depth > Wire::MaxPopupDepth)
     {
         EndPopup(surf);
     }
@@ -2188,11 +2195,7 @@ Server::Fault Server::OnPlacePopup(Client* client, Surf* surf, const Wire::Place
 bool Server::OpenPopup(Surf* surf)
 {
     const Surf* parent = FindById(surf->parent);
-    const Surf* window = parent;
-    if (parent != nullptr && IsPopup(parent))
-    {
-        window = FindById(parent->parent);
-    }
+    const Surf* window = RootOf(surf);
     // A layer's popup needs no focus of the parent; the keyboard follows the popup (M42 1.4).
     const bool allowed =
         window != nullptr && (window->role == Wire::RoleLayer ? LayerParentAllowsPopup(surf, window)
@@ -2206,7 +2209,8 @@ bool Server::OpenPopup(Surf* surf)
     }
     for (const auto& other : surf->client->surfaces)
     {
-        if (other.get() != surf && other->role == surf->role && other->placed && !other->ended)
+        if (other.get() != surf && other->role == surf->role && other->placed && !other->ended &&
+            !IsAncestor(other.get(), surf))
         {
             EndPopup(other.get());
         }
@@ -2307,8 +2311,7 @@ bool Server::ApplyPopupBuffer(Surf* surf)
 // shell's Overlay.
 Layer Server::PopupSceneLayer(const Surf* popup) const
 {
-    const Surf* parent = FindById(popup->parent);
-    const Surf* root = parent != nullptr && IsPopup(parent) ? FindById(parent->parent) : parent;
+    const Surf* root = RootOf(popup);
     return root != nullptr && IsLockLayer(root) ? Layer::Lock : Layer::Overlay;
 }
 
@@ -2434,9 +2437,7 @@ void Server::EndPopups(SurfaceId window)
         {
             if (IsPopup(surf.get()) && surf->placed && !surf->ended)
             {
-                const Surf* parent = FindById(surf->parent);
-                const Surf* owner =
-                    parent != nullptr && IsPopup(parent) ? FindById(parent->parent) : parent;
+                const Surf* owner = RootOf(surf.get());
                 if (window == 0 || (owner != nullptr && owner->id == window))
                 {
                     EndPopup(surf.get());
@@ -3940,11 +3941,7 @@ void Server::EndPopupsOfOtherLayers(const Surf* keep)
             {
                 continue;
             }
-            const Surf* owner = FindById(surf->parent);
-            if (owner != nullptr && IsPopup(owner))
-            {
-                owner = FindById(owner->parent);
-            }
+            const Surf* owner = RootOf(surf.get());
             if (owner != nullptr && owner->role == Wire::RoleLayer && owner != keep)
             {
                 EndPopup(surf.get());
@@ -4582,6 +4579,36 @@ SurfaceId Server::ParentOf(SurfaceId surface) const
     return surf == nullptr ? 0 : surf->parent;
 }
 
+// The window or layer under a popup chain; null when the chain is broken.
+const Server::Surf* Server::RootOf(const Surf* popup) const
+{
+    const Surf* surf = popup;
+    // The bound stops a cycle.
+    for (size_t depth = 0; surf != nullptr && depth <= m_surfaces.size(); ++depth)
+    {
+        surf = FindById(surf->parent);
+        if (surf == nullptr || !IsPopup(surf))
+        {
+            return surf;
+        }
+    }
+    return nullptr;
+}
+
+bool Server::IsAncestor(const Surf* ancestor, const Surf* popup) const
+{
+    const Surf* surf = popup;
+    for (size_t depth = 0; surf != nullptr && depth <= m_surfaces.size(); ++depth)
+    {
+        surf = FindById(surf->parent);
+        if (surf == ancestor)
+        {
+            return surf != nullptr;
+        }
+    }
+    return false;
+}
+
 SurfaceId Server::PopupOwnerOf(SurfaceId surface) const
 {
     const Surf* surf = FindById(surface);
@@ -4589,20 +4616,8 @@ SurfaceId Server::PopupOwnerOf(SurfaceId surface) const
     {
         return 0;
     }
-    // A popup chain is as long as the popups the client opened; the bound stops a cycle.
-    for (size_t depth = 0; depth <= m_surfaces.size(); ++depth)
-    {
-        surf = FindById(surf->parent);
-        if (surf == nullptr)
-        {
-            return 0;
-        }
-        if (!IsPopup(surf))
-        {
-            return surf->id;
-        }
-    }
-    return 0;
+    const Surf* root = RootOf(surf);
+    return root != nullptr ? root->id : 0;
 }
 
 SurfaceId Server::FocusedSurface() const

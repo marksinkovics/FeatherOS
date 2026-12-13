@@ -387,6 +387,7 @@ add_executable(featheros_unit_tests
     user/image/bmp_decode_tests.cpp
     user/image/hostile_tests.cpp
     user/image/inflate_tests.cpp
+    user/image/jpeg_decode_tests.cpp
     user/image/png_decode_tests.cpp
     user/screenshot/note_tests.cpp
     user/screenshot/run_tests.cpp
@@ -770,6 +771,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/image/bmp_decode.cpp"
     "${FEATHEROS_ROOT}/src/user/image/image.cpp"
     "${FEATHEROS_ROOT}/src/user/image/inflate.cpp"
+    "${FEATHEROS_ROOT}/src/user/image/jpeg_decode.cpp"
     "${FEATHEROS_ROOT}/src/user/image/pixels.cpp"
     "${FEATHEROS_ROOT}/src/user/image/png_decode.cpp"
     "${FEATHEROS_ROOT}/src/user/image/reader.cpp"
@@ -1234,6 +1236,7 @@ add_executable(image_decode
     "${FEATHEROS_ROOT}/src/user/image/bmp_decode.cpp"
     "${FEATHEROS_ROOT}/src/user/image/image.cpp"
     "${FEATHEROS_ROOT}/src/user/image/inflate.cpp"
+    "${FEATHEROS_ROOT}/src/user/image/jpeg_decode.cpp"
     "${FEATHEROS_ROOT}/src/user/image/pixels.cpp"
     "${FEATHEROS_ROOT}/src/user/image/png_decode.cpp"
     "${FEATHEROS_ROOT}/src/user/image/reader.cpp"

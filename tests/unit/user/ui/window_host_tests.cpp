@@ -482,6 +482,7 @@ TEST_CASE("ui application: closing the window ends the program only when it opte
         if (!opted_out)
         {
             // It outlives the window and waits for another; only the compositor going ends it.
+            rig.peer.rejoin = FeatherOS::Desktop::Peer::Rejoin::Never;
             rig.peer.server_eof = true;
         }
         const int result = application.Run();
@@ -797,6 +798,7 @@ TEST_CASE("ui application: the end of the connection ends Run", "[ui][window_hos
     Rig rig(false);
     UI::Application application(*rig.connection);
     REQUIRE(application.OpenWindow("t", {50, 50}) != nullptr);
+    rig.peer.rejoin = FeatherOS::Desktop::Peer::Rejoin::Never;
     rig.peer.server_eof = true;
     CHECK(application.Run() == 1);
     CHECK(application.Disconnected());

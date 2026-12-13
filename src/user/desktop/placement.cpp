@@ -117,6 +117,12 @@ PopupPosition PlacePopup(const Graphics::Rectangle& anchor, int32_t buffer_width
     case PopupSide::Right:
         x = anchor_right + MenuGap;
         y = anchor.y;
+        // Flips to the left only when that side has room; else the clamp below applies.
+        if (x + box_width > int64_t{output.x} + output_width - clamp &&
+            int64_t{anchor.x} - box_width - MenuGap >= int64_t{output.x} + clamp)
+        {
+            x = int64_t{anchor.x} - box_width - MenuGap;
+        }
         break;
     case PopupSide::Left:
         x = int64_t{anchor.x} - box_width - MenuGap;

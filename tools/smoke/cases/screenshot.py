@@ -157,12 +157,15 @@ class Screenshot(ShellUi):
             lambda s: self.Frame(s, "Settings") is not None,
         )
         yield from self.Wait("Settings drawn")
-        # As in APPS_PART=settings: Tab to the first grid and Right to its
-        # first cell; one more Right is Desktop. There the second Tab reaches
-        # the folder, which Right moves to Pictures.
-        for key in ("tab", "right", "right", "ret"):
-            self.Tap(key)
-            time.sleep(0.5)
+        # As in APPS_PART=settings: Tab focuses the search field, and
+        # "desktop" then Return opens the Desktop pane; there the second Tab
+        # reaches the folder, which Right moves to Pictures.
+        self.Tap("tab")
+        time.sleep(0.5)
+        for letter in "desktop":
+            self.Tap(letter)
+            time.sleep(0.3)
+        self.Tap("ret")
         yield from self.Wait("the Desktop pane")
         for key in ("tab", "tab", "right"):
             self.Tap(key)

@@ -98,17 +98,21 @@ public:
         m_popup.Destroy();
     }
 
-    bool Open(const PopupPlacement& placement, Size size, PopupKind kind)
+    Desktop::Window* Surface()
+    {
+        return m_popup.Surface();
+    }
+
+    bool Open(Desktop::Window& parent, const PopupPlacement& placement, Size size, PopupKind kind)
     {
         const Desktop::PopupPlacement wire{placement.anchor,
                                            placement.side,
                                            {placement.margin.left, placement.margin.top,
                                             placement.margin.right, placement.margin.bottom}};
         m_size = size;
-        return m_popup.Open(*m_owner->m_surface, wire, static_cast<uint32_t>(size.width),
-                            static_cast<uint32_t>(size.height),
-                            kind == PopupKind::Tooltip ? Desktop::PopupKind::Tooltip
-                                                       : Desktop::PopupKind::Popup);
+        return m_popup.Open(
+            parent, wire, static_cast<uint32_t>(size.width), static_cast<uint32_t>(size.height),
+            kind == PopupKind::Tooltip ? Desktop::PopupKind::Tooltip : Desktop::PopupKind::Popup);
     }
 
     // The window host is going away: the popup's surface goes first.
@@ -343,8 +347,24 @@ std::unique_ptr<SurfaceHost> WindowHost::OpenPopup(const PopupPlacement& placeme
     {
         return nullptr;
     }
+    Desktop::Window* parent = m_surface;
+    if (placement.parent != nullptr)
+    {
+        parent = nullptr;
+        for (PopupHost* open : m_popups)
+        {
+            if (static_cast<const SurfaceHost*>(open) == placement.parent)
+            {
+                parent = open->Surface();
+            }
+        }
+    }
+    if (parent == nullptr)
+    {
+        return nullptr;
+    }
     auto popup = std::make_unique<PopupHost>(*this);
-    if (!popup->Open(placement, size, kind))
+    if (!popup->Open(*parent, placement, size, kind))
     {
         return nullptr;
     }

@@ -47,6 +47,8 @@ constexpr uint32_t ClientsKeptForRoles = 3;
 constexpr uint32_t MaxClientsPerProcess = 8;
 constexpr uint32_t MaxSurfacesPerClient = 8;
 constexpr uint32_t MaxBuffersPerClient = 16;
+// Popups and tooltips in one chain above a window or layer.
+constexpr uint32_t MaxPopupDepth = 4;
 constexpr uint32_t MaxBuffersInAll = 160;
 constexpr uint32_t MaxMappedBytesPerClient = 64U * 1024 * 1024;
 constexpr uint32_t MaxBufferSide = 4096;

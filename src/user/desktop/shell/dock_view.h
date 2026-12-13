@@ -2,6 +2,7 @@
 #define FEATHEROS_USER_DESKTOP_SHELL_DOCK_VIEW_H
 
 #include "user/desktop/shell/dock_model.h"
+#include "user/ui/animation.h"
 #include "user/desktop/wire/messages.h"
 #include "user/ui/geometry.h"
 #include "user/ui/menu.h"
@@ -21,7 +22,8 @@ namespace FeatherOS::Desktop::Shell
 constexpr int32_t DockInsetSide = 18;
 constexpr int32_t DockInsetBottom = DockMargin;
 constexpr int32_t DockHoverLift = 2;
-constexpr int32_t DockLift = 4; // a tile's room above its slot, for the lift
+constexpr int32_t DockLift = 4;        // a tile's room above its slot, for the lift
+constexpr int32_t DockRevealStrip = 4; // what a hidden dock takes the pointer on
 
 class DockTile;
 
@@ -44,6 +46,8 @@ public:
         // dropped with the pointer at a point of the box (from its top left corner).
         std::function<void(size_t item)> remove;
         std::function<void(size_t item, UI::Point at)> drop;
+        // A slide asked for by SlideTo has ended.
+        std::function<void(bool hidden)> slid;
     };
 
     DockView(const DockModel& model, Callbacks callbacks);
@@ -59,6 +63,16 @@ public:
     static UI::Rectangle BoxOf(const DockLayout& layout, int32_t scale = 1000,
                                DockPosition position = DockPosition::Bottom);
 
+    // The layer of a dock that hides by itself: it reserves nothing and takes the pointer to the
+    // screen's edge, so moving into it from the edge does not leave it; hidden, only on a strip
+    // there. The buffer does not move.
+    static Wire::SetLayer AutoHidePlacement(Wire::SetLayer placement, UI::Size buffer, bool hidden,
+                                            int32_t scale = 1000);
+
+    // Slides the box out past the edge or back, over 180 ms; at once without `animate`.
+    void SlideTo(bool hidden, bool animate = true);
+    bool SlidOut() const;
+
     // Customize mode: pinned items wear the outline and the ×; a click launches nothing.
     void SetEditing(bool editing);
     bool Editing() const;
@@ -73,14 +87,23 @@ public:
     bool ShowsFocusRing() const override;
     bool OnKey(const UI::KeyEvent& event) override;
     void OnFocus(bool focused) override;
+    bool OnAnimate(uint64_t now_ms) override;
 
 private:
     friend class DockTile;
+
+    // The box in the buffer, moved by the slide.
+    UI::Rectangle Box() const;
+    void SetSlide(int32_t progress);
 
     const DockModel& m_model;
     Callbacks m_callbacks;
     std::vector<DockTile*> m_tiles;
     bool m_editing = false;
+    UI::Animation m_slide;
+    int32_t m_progress = 0; // thousandths of the way out
+    bool m_hidden = false;
+    bool m_slide_pending = false;
 };
 
 // The menu of the model's rows, whose action is `choose(row)`.

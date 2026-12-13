@@ -1068,7 +1068,7 @@ TEST_CASE("supervisor treats a compositor that is not ready in 10 s as ended and
     CHECK(rig.host.signals_after_end == 0);
 }
 
-TEST_CASE("supervisor lets the clients of a dead compositor end, then terminates and kills them",
+TEST_CASE("supervisor lets the clients of a dead compositor end, then terminates and kills them, but not the apps",
           "[supervisor]")
 {
     Rig rig;
@@ -1083,14 +1083,14 @@ TEST_CASE("supervisor lets the clients of a dead compositor end, then terminates
     rig.At(2999);
     CHECK(!rig.host.Find(app)->term);
     rig.At(3000);
-    CHECK(rig.host.Find(app)->term);
+    CHECK(!rig.host.Find(app)->term);
     CHECK(rig.host.Find(shell)->term);
     CHECK(!rig.host.Find(app)->killed);
     CHECK(rig.host.Spawned(Kind::Compositor) == 1);
     rig.At(4999);
     CHECK(!rig.host.Find(app)->killed);
     rig.At(5000);
-    CHECK(rig.host.Find(app)->killed);
+    CHECK(!rig.host.Find(app)->killed);
     CHECK(rig.host.Find(shell)->killed);
     // Reaped by that Step; the compositor and the shell are started again only now.
     rig.At(5001);
@@ -1404,14 +1404,17 @@ TEST_CASE("supervisor reaps every child once and never signals one that has ende
     rig.At(4011);
     for (const FakeHost::Proc& proc : rig.host.procs)
     {
-        // Each one that is not the new compositor has been reaped, once (the fake checks twice).
-        if (proc.process != rig.host.Last(Kind::Compositor)->process)
+        // Each one that is not the new compositor or a living app has been reaped, once (the fake
+        // checks twice).
+        if (proc.process != rig.host.Last(Kind::Compositor)->process &&
+            (proc.request.kind != Kind::App || !proc.alive))
         {
             CHECK(proc.reaped);
         }
     }
     CHECK(rig.host.signals_after_end == 0);
-    CHECK(rig.supervisor.ChildCount() == 1);
+    // The compositor and the four apps still running.
+    CHECK(rig.supervisor.ChildCount() == 5);
 }
 
 TEST_CASE("supervisor opens the gates of processes whose grant cannot be written", "[supervisor]")
@@ -1421,11 +1424,18 @@ TEST_CASE("supervisor opens the gates of processes whose grant cannot be written
     rig.host.write_limit = 0;
     const uint64_t app = rig.supervisor.Launch(MakePlan("alpha"), true, 10).process;
     CHECK(!rig.host.Find(app)->gate_open);
-    SECTION("the compositor ends")
+    SECTION("the compositor ends: the app waits for the next one's grant")
     {
         rig.host.End(rig.host.Last(Kind::Compositor)->process, 1);
         rig.At(20);
+        CHECK_FALSE(rig.host.Find(app)->gate_open);
+        rig.host.End(rig.host.Last(Kind::Shell)->process, 0);
+        rig.At(25);
+        rig.host.write_limit = SIZE_MAX;
+        rig.host.Ready();
+        rig.At(30);
         CHECK(rig.host.Find(app)->gate_open);
+        CHECK(rig.host.gates_without_grant == 0);
     }
     SECTION("the app ends")
     {
@@ -3225,4 +3235,41 @@ TEST_CASE("supervisor S8-0: an app with a view gets its folder, one without gets
     CHECK(proc->request.view[2].path == "/etc");
     CHECK(proc->request.folders ==
           std::vector<std::string>{"/home/mark/Library", "/home/mark/Library/boxed"});
+}
+
+TEST_CASE("supervisor keeps the apps over a compositor end and names them to the next one",
+          "[supervisor]")
+{
+    Rig rig;
+    rig.Boot();
+    const uint64_t app = rig.supervisor.Launch(MakePlan("alpha"), true, 10).process;
+    const uint64_t shell = rig.host.Last(Kind::Shell)->process;
+    rig.At(20);
+    const size_t grants = rig.host.Count(ControlOp::Grant);
+
+    rig.host.End(rig.host.Last(Kind::Compositor)->process, 1);
+    rig.At(30);
+    CHECK_FALSE(rig.host.Find(app)->term);
+    rig.host.End(shell, 0);
+    rig.At(40);
+    REQUIRE(rig.host.Spawned(Kind::Compositor) == 2);
+    CHECK(rig.host.Count(ControlOp::Grant) == 0 + grants);
+
+    rig.host.Ready();
+    rig.At(50);
+    CHECK_FALSE(rig.host.Find(app)->term);
+    CHECK(rig.host.Granted(app));
+
+    SECTION("a third end gives the text shell and ends the app")
+    {
+        for (int round = 0; round < 2; ++round)
+        {
+            rig.host.End(rig.host.Last(Kind::Compositor)->process, 1);
+            rig.At(100 + round * 100);
+            rig.host.End(rig.host.Last(Kind::Shell)->process, 0);
+            rig.At(150 + round * 100);
+        }
+        CHECK(rig.supervisor.InTextShell());
+        CHECK(rig.host.Find(app)->term);
+    }
 }

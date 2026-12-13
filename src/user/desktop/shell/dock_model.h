@@ -258,6 +258,7 @@ private:
 
     std::vector<std::string> m_pinned;
     int32_t m_size = DockSizeDefault;
+    int32_t m_fit_size = DockSizeDefault; // m_size, less when the box would not fit
     int32_t m_scale = 1000;
     DockPosition m_position = DockPosition::Bottom;
     int32_t m_available = 0x7FFFFFFF;

@@ -5,6 +5,8 @@
 
 #include <string.h>
 
+#include <algorithm>
+
 #include <utility>
 
 namespace FeatherOS::Desktop
@@ -40,7 +42,7 @@ Window::~Window()
 
 bool Window::Usable() const
 {
-    return m_connection != nullptr && !m_ended && m_connection->Alive();
+    return m_connection != nullptr && !m_ended && m_known && m_connection->Alive();
 }
 
 bool Window::Finish(bool sent)
@@ -51,7 +53,8 @@ bool Window::Finish(bool sent)
 
 bool Window::Valid() const
 {
-    return Usable();
+    // A window waiting for the next compositor is still the program's.
+    return m_connection != nullptr && !m_ended && m_connection->Connected();
 }
 
 uint32_t Window::Number() const
@@ -79,6 +82,8 @@ bool Window::Create(Connection* connection, uint32_t width, uint32_t height,
     m_format = format;
     m_role = role;
     m_ended = false;
+    m_known = true;
+    m_titled = m_limited = m_pointed = m_opaque_set = m_fullscreen = false;
     m_width = width;
     m_height = height;
     m_next_width = width;
@@ -111,52 +116,58 @@ bool Window::Create(Connection* connection, uint32_t width, uint32_t height,
 
 bool Window::SetTitle(const char* title)
 {
-    if (!Usable() || m_role != Wire::RoleWindow)
+    if (m_connection == nullptr || m_role != Wire::RoleWindow)
     {
         return false;
     }
-    Wire::SetTitle request = {};
-    Wire::CopyString(request.title, Wire::TitleLength, title != nullptr ? title : "");
-    return Finish(m_connection->Send(m_number, request));
+    m_title = {};
+    Wire::CopyString(m_title.title, Wire::TitleLength, title != nullptr ? title : "");
+    m_titled = true;
+    return Usable() && Finish(m_connection->Send(m_number, m_title));
 }
 
 bool Window::SetSizeLimits(uint32_t min_width, uint32_t min_height, uint32_t max_width,
                            uint32_t max_height)
 {
-    if (!Usable() || m_role != Wire::RoleWindow)
+    if (m_connection == nullptr || m_role != Wire::RoleWindow)
     {
         return false;
     }
-    return Finish(m_connection->Send(
-        m_number, Wire::SetSizeLimits{min_width, min_height, max_width, max_height}));
+    m_size_limits = {min_width, min_height, max_width, max_height};
+    m_limited = true;
+    return Usable() && Finish(m_connection->Send(m_number, m_size_limits));
 }
 
 bool Window::SetPointer(Wire::PointerShape shape)
 {
-    if (!Usable() || !Wire::ValidPointerShape(static_cast<uint32_t>(shape)))
+    if (m_connection == nullptr || !Wire::ValidPointerShape(static_cast<uint32_t>(shape)))
     {
         return false;
     }
-    return Finish(m_connection->Send(m_number, Wire::SetPointer{static_cast<uint32_t>(shape)}));
+    m_pointer = {static_cast<uint32_t>(shape)};
+    m_pointed = true;
+    return Usable() && Finish(m_connection->Send(m_number, m_pointer));
 }
 
 bool Window::SetFullscreen(bool on)
 {
-    if (!Usable() || m_role != Wire::RoleWindow)
+    if (m_connection == nullptr || m_role != Wire::RoleWindow)
     {
         return false;
     }
-    return Finish(m_connection->Send(m_number, Wire::SetFullscreen{on ? 1U : 0U}));
+    m_fullscreen = on;
+    return Usable() && Finish(m_connection->Send(m_number, Wire::SetFullscreen{on ? 1U : 0U}));
 }
 
 bool Window::SetOpaque(const Rectangle& area)
 {
-    if (!Usable())
+    if (m_connection == nullptr)
     {
         return false;
     }
-    return Finish(
-        m_connection->Send(m_number, Wire::SetOpaque{area.x, area.y, area.width, area.height}));
+    m_opaque = {area.x, area.y, area.width, area.height};
+    m_opaque_set = true;
+    return Usable() && Finish(m_connection->Send(m_number, m_opaque));
 }
 
 bool Window::SetLayer(const Wire::SetLayer& placement)
@@ -627,7 +638,7 @@ void Window::Destroy()
     {
         return;
     }
-    const bool alive = connection->Alive();
+    const bool alive = connection->Alive() && m_known;
     if (alive)
     {
         connection->SendBare(Wire::Opcode::DestroySurface, m_number);
@@ -657,6 +668,105 @@ void Window::Destroy()
     m_connection = nullptr;
     m_number = 0;
     connection->Kick();
+}
+
+void Window::NoteLost()
+{
+    m_known = false;
+    if (m_role == Wire::RoleWindow)
+    {
+        return;
+    }
+    for (Slot& slot : m_slots)
+    {
+        if (slot.used)
+        {
+            DropSlot(&slot, false);
+        }
+    }
+    m_drawing = nullptr;
+    ReturnZombie();
+}
+
+// The new compositor gets the surface again under its number and the newest picture in a new
+// buffer, so a program that only draws what changes needs to do nothing.
+void Window::Restore()
+{
+    if (m_role != Wire::RoleWindow || m_ended)
+    {
+        return;
+    }
+    m_known = true;
+    m_configured = false;
+    m_serial = 0;
+    m_acknowledged = 0;
+    m_committed_serial = 0;
+    m_draw_serial = 0;
+    m_frame_requested = false;
+    m_zombie = false;
+    m_commits = 0;
+    for (Region& past : m_history)
+    {
+        past.Clear();
+    }
+    m_connection->Send(m_number, Wire::CreateSurface{m_role});
+    if (m_titled)
+    {
+        m_connection->Send(m_number, m_title);
+    }
+    if (m_limited)
+    {
+        m_connection->Send(m_number, m_size_limits);
+    }
+    if (m_pointed)
+    {
+        m_connection->Send(m_number, m_pointer);
+    }
+    if (m_fullscreen)
+    {
+        m_connection->Send(m_number, Wire::SetFullscreen{1U});
+    }
+    Slot picture;
+    for (Slot& slot : m_slots)
+    {
+        if (&slot == m_newest)
+        {
+            picture = slot;
+        }
+        else if (slot.used)
+        {
+            m_connection->PeerOf()->Unmap(slot.pixels, slot.bytes);
+        }
+        slot = Slot{};
+    }
+    m_newest = nullptr;
+    if (!picture.used)
+    {
+        return;
+    }
+    Slot* slot = MakeSlot();
+    if (slot == nullptr)
+    {
+        m_connection->PeerOf()->Unmap(picture.pixels, picture.bytes);
+        return;
+    }
+    // m_width may have changed only with m_newest given up, so the sizes agree.
+    memcpy(slot->pixels, picture.pixels, std::min(slot->bytes, picture.bytes));
+    m_connection->PeerOf()->Unmap(picture.pixels, picture.bytes);
+    slot->state = State::Held;
+    slot->content = ++m_commits;
+    m_history[m_commits % HistoryDepth] = Region(Whole());
+    m_newest = slot;
+    if (m_opaque_set)
+    {
+        m_connection->Send(m_number, m_opaque);
+    }
+    const Rectangle whole = Whole();
+    m_connection->Send(m_number, Wire::Attach{slot->number});
+    m_connection->Send(m_number, Wire::Damage{whole.x, whole.y, whole.width, whole.height});
+    // A frame asked of the old compositor never comes.
+    m_connection->SendBare(Wire::Opcode::RequestFrame, m_number);
+    m_connection->Send(m_number, Wire::Commit{0});
 }
 
 void Window::Detach()

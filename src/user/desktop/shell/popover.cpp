@@ -544,4 +544,137 @@ void ClockPopover::Build(int64_t epoch_seconds, bool fresh)
     m_window->SetFocus(panel_widget);
 }
 
+NetworkPopover::NetworkPopover(Hooks hooks) : m_hooks(std::move(hooks)) {}
+
+UI::Window* NetworkPopover::Surface() const
+{
+    return m_window;
+}
+
+UI::Size NetworkPopover::BufferSize() const
+{
+    return m_size;
+}
+
+void NetworkPopover::SetScale(int32_t scale)
+{
+    m_scale = scale;
+}
+
+bool NetworkPopover::IsOpen() const
+{
+    return m_window != nullptr;
+}
+
+bool NetworkPopover::Open(const NetworkState& state, int32_t output_width, int32_t anchor_right)
+{
+    if (m_window != nullptr)
+    {
+        return true;
+    }
+    m_right = std::max(output_width - anchor_right, UI::ScalePx(MinimumRight, m_scale));
+    Build(state, true);
+    return m_window != nullptr;
+}
+
+void NetworkPopover::Refresh(const NetworkState& state)
+{
+    if (m_window != nullptr)
+    {
+        Build(state, false);
+    }
+}
+
+void NetworkPopover::Close()
+{
+    UI::Window* window = m_window;
+    if (window == nullptr)
+    {
+        return;
+    }
+    m_window = nullptr;
+    if (m_hooks.close)
+    {
+        m_hooks.close(window);
+    }
+    if (m_hooks.closed)
+    {
+        m_hooks.closed();
+    }
+}
+
+void NetworkPopover::Build(const NetworkState& state, bool fresh)
+{
+    const auto px = [this](int32_t design) { return UI::ScalePx(design, m_scale); };
+    const UI::Insets design = ShadowDesignInset(m_scale);
+    const UI::Insets inset{px(design.left), px(design.top), px(design.right), px(design.bottom)};
+    auto panel = std::make_unique<Panel>(inset, [this] { Close(); }, "Network", true);
+    Panel* panel_widget = panel.get();
+    panel->SetDetachedScale(m_scale);
+    panel->SetSpacing(PopoverGap);
+    panel->SetPadding({design.left + PopoverPadding, design.top + PopoverPadding,
+                       design.right + PopoverPadding, design.bottom + PopoverPadding});
+    const auto add = [&panel](const std::string& text, UI::Tone tone)
+    { panel->Add(std::make_unique<UI::Label>(text, UI::TypeRole::Body, tone)); };
+    add("Ethernet", UI::Tone::Text);
+    add(!state.present ? "No network adapter" : (state.up ? "Connected" : "Not connected"),
+        UI::Tone::Muted);
+    const std::pair<const char*, const std::string*> rows[] = {{"Address ", &state.address},
+                                                               {"Gateway ", &state.gateway},
+                                                               {"DNS ", &state.dns},
+                                                               {"IPv6 ", &state.ipv6}};
+    for (const auto& [name, value] : rows)
+    {
+        if (!value->empty())
+        {
+            add(name + *value, UI::Tone::Muted);
+        }
+    }
+    auto settings = std::make_unique<UI::PushButton>("Network Settings\xE2\x80\xA6");
+    settings->SetOnActivated(
+        [this]
+        {
+            if (m_hooks.settings)
+            {
+                m_hooks.settings();
+            }
+        });
+    panel->Add(std::move(settings));
+
+    const int32_t width = px(NetworkPopoverWidth) + inset.left + inset.right;
+    const UI::Size size{width, panel->Measure(width).height};
+    Wire::SetLayer placement = {};
+    placement.layer = Wire::LayerPopover;
+    placement.edges = Wire::EdgeTop | Wire::EdgeRight;
+    placement.margin[1] = px(BarHeight) + px(BarGapBelow);
+    placement.margin[2] = m_right;
+    placement.inset[0] = inset.left;
+    placement.inset[1] = inset.top;
+    placement.inset[2] = inset.right;
+    placement.inset[3] = inset.bottom;
+    placement.keyboard = Wire::KeyboardWhileMapped;
+    placement.flags = Wire::LayerDismissable;
+
+    if (fresh)
+    {
+        m_size = size;
+        m_window = m_hooks.open ? m_hooks.open(placement, size) : nullptr;
+        if (m_window == nullptr)
+        {
+            return;
+        }
+        m_window->SetOnLayerDone([this] { Close(); });
+    }
+    else if (!(size == m_size) && m_hooks.resize && m_hooks.resize(m_window, placement, size))
+    {
+        m_size = size;
+    }
+    m_window->GetRoot().SetContent(std::move(panel));
+    if (!fresh)
+    {
+        m_window->Resized();
+    }
+    m_window->SetFocus(panel_widget);
+}
+
 } // namespace FeatherOS::Desktop::Shell

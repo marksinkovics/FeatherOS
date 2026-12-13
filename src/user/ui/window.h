@@ -122,6 +122,11 @@ public:
     //
     // The menu is placed 3 px below `anchor` (a widget of this window), or at `position` in the
     // window's pixels, as a context menu.
+    //
+    // A row with a child menu opens it beside the row: after SubmenuDelayMs under the pointer, at
+    // once on a press, Enter, Space or Right (the last three select its first row). Left and
+    // Escape close the deepest child; Left and Right otherwise reach the first menu's OnEdge.
+    static constexpr uint32_t SubmenuDelayMs = 200;
     bool OpenMenu(MenuModel model, Widget& anchor);
     bool OpenMenuAt(MenuModel model, Point position);
     void CloseMenu();
@@ -132,12 +137,16 @@ public:
     // Called with true when the window gets the keyboard and with false when it loses it, after
     // the focused widget heard of it.
     void SetOnActive(std::function<void(bool)> callback);
+    // The pointer came onto the window (true) or left it.
+    void SetOnPointerCrossing(std::function<void(bool)> callback);
     bool HasKeyboard() const;
     // The compositor ended this layer (a press elsewhere, a view opening): it is unmapped and only
     // to be closed.
     void SetOnLayerDone(std::function<void()> callback);
     // The open menu, for tests; null with none.
     Menu* OpenedMenu() const;
+    // The open child menus, outermost first.
+    std::vector<Menu*> OpenedSubmenus() const;
     // What a reader sees of the open popups (semantic.h): the menu's anchor, 0 for a menu opened at
     // a point, and the tooltip's view, null with none.
     uint32_t MenuAnchorId() const;
@@ -231,7 +240,19 @@ private:
     bool OpenPopupMenu(MenuModel model, const Rectangle& anchor, PopupSide side,
                        uint32_t anchor_id = 0);
     void HandleMenuKey(const KeyEvent& key);
-    void FinishMenuChoice();
+    // Level 0 is the menu, level n the n-th child.
+    Menu* MenuLevel(size_t level) const;
+    PopupSurface* MenuSurface(size_t level) const;
+    size_t MenuLevels() const;
+    std::unique_ptr<PopupSurface> MakeMenuPopup(MenuModel model, const Rectangle& anchor,
+                                                PopupSide side, const SurfaceHost* parent,
+                                                size_t level, bool first_row, Menu** view);
+    bool OpenSubmenu(size_t level, size_t row, bool first_row);
+    void CloseSubmenus(size_t keep);
+    void SubmenuPointerMoved(size_t level);
+    void SubmenuTimer(size_t level);
+    void CancelSubmenuTimer();
+    void FinishMenuChoice(bool from_keyboard);
     void PopupEnded(const SurfaceHost* surface);
     bool PaintPopups(uint64_t now_ms);
     bool PopupsPending() const;
@@ -292,12 +313,26 @@ private:
     TextInputInfo m_text_input;
 
     std::unique_ptr<PopupSurface> m_menu;
+    struct Submenu
+    {
+        std::unique_ptr<PopupSurface> popup;
+        Menu* view;
+        // The parent's row it belongs to.
+        size_t row;
+    };
+    std::vector<Submenu> m_submenus;
+    uint32_t m_submenu_timer = 0;
     std::function<void()> m_on_menu_closed;
     std::function<void(bool)> m_on_active;
+    std::function<void(bool)> m_on_crossing;
     std::function<void()> m_on_layer_done;
     Menu* m_menu_view;
     uint32_t m_menu_anchor = 0;
     size_t m_menu_choice;
+    size_t m_menu_choice_level = 0;
+    // The row of a child menu asked for by the event being dispatched, with its level.
+    size_t m_menu_expand = SIZE_MAX;
+    size_t m_menu_expand_level = 0;
     uint8_t m_menu_buttons;
     // Buttons whose press closed a menu: they and their release go no further.
     uint8_t m_swallowed;

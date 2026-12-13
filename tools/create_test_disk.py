@@ -14,6 +14,7 @@ import zlib
 from pathlib import Path
 
 import disk_accounts
+import jpeg_encode
 
 DISK_SIZE = 166 * 1024 * 1024
 SECTOR_SIZE = 512
@@ -348,7 +349,30 @@ def set_owners(
 
 APPS_PICTURE = f"{ACCOUNT_HOME}/picture.png"
 APPS_PICTURE_SIZE = (64, 48)
+APPS_JPEG = f"{ACCOUNT_HOME}/picture.jpg"
+APPS_JPEG_SIZE = (64, 64)
 APPS_PICTURE_COLORS = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255))
+
+
+def apps_jpeg():
+    """The same quadrants as a 4:2:0 baseline JPEG, on whole 16 pixel units
+    and with quantizers of 1, so that the Viewer's colours are exact."""
+    width, height = APPS_JPEG_SIZE
+    colors = [jpeg_encode.ycbcr_of(*c) for c in APPS_PICTURE_COLORS]
+
+    def plane(c):
+        return lambda x, y: colors[2 * (y >= height // 2) + (x >= width // 2)][
+            c
+        ]
+
+    data, _ = jpeg_encode.encode(
+        width,
+        height,
+        [plane(c) for c in range(3)],
+        [(2, 2), (1, 1), (1, 1)],
+        [[1] * 64],
+    )
+    return data
 
 
 def apps_picture():
@@ -450,6 +474,7 @@ def session_test_files(compositor_arguments, part):
     """The /etc files of the session test (M43 B7): tty1's desktop with logs
     and one window that shows its first key or press, and sessiontest."""
     extra = ""
+    window = "calculator" if part == "restart" else "keycolor"
     if part in ("session", "idle", "autologin"):
         extra = (
             f'--shell "/system/deskshell --dock '
@@ -462,13 +487,17 @@ def session_test_files(compositor_arguments, part):
         "console /dev/tty1 restart=keep desktop --log "
         f"--apps {SESSION_APPS_DIRECTORY} "
         f'--compositor "{compositor_arguments} --log" '
-        f"{extra}--start keycolor\n"
+        f"{extra}--start {window}\n"
     )
     files = {
         "etc/init.d/desktop": service.encode(),
         "etc/init.d/sessiontest": b"respawn /system/sessiontest\n",
         f"{SESSION_APPS_DIRECTORY[1:]}/keycolor.app": SESSION_APP.encode(),
     }
+    if part == "restart":
+        files[f"{SESSION_APPS_DIRECTORY[1:]}/calculator.app"] = (
+            REPOSITORY / "initramfs" / "apps" / "calculator.app"
+        ).read_bytes()
     if part == "session":
         files[f"{SESSION_APPS_DIRECTORY[1:]}/hang.app"] = (
             SESSION_HANG_APP.encode()
@@ -777,17 +806,18 @@ def main():
     )
     parser.add_argument(
         "--session-part",
-        choices=("lock", "session", "idle", "zone", "autologin"),
+        choices=("lock", "session", "idle", "zone", "autologin", "restart"),
         default="lock",
         help="lock: the account has a password; session: it has none and "
         "the desktop shell runs; idle: as session, with lock.idle=1; "
         "zone: as lock, with a time zone; autologin: the account has a "
-        "password, the shell runs and etc/session says autologin=feather",
+        "password, the shell runs and etc/session says autologin=feather; "
+        "restart: as lock, with the Calculator instead of the test window",
     )
     parser.add_argument(
         "--apps-picture",
         action="store_true",
-        help=f"Put a small PNG at /{APPS_PICTURE} (APPS_PART=viewer)",
+        help=f"Put /{APPS_PICTURE} and a JPEG beside it (APPS_PART=viewer*)",
     )
     parser.add_argument(
         "--interface-scale",
@@ -825,7 +855,11 @@ def main():
                 ),
             }
         if args.apps_picture:
-            extra = {**(extra or {}), APPS_PICTURE: apps_picture()}
+            extra = {
+                **(extra or {}),
+                APPS_PICTURE: apps_picture(),
+                APPS_JPEG: apps_jpeg(),
+            }
         if args.interface_scale != "100":
             text = f"scale={args.interface_scale}\n".encode()
             text += (extra or {}).get("etc/session", b"")
