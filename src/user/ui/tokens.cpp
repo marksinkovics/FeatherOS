@@ -303,11 +303,12 @@ constexpr ShadowSpec Shadows[ShadowRoleCount] = {
 
 constexpr const char* FontNames[TypeRoleCount] = {
     "sans-16",  // Body
-    "sans-20",  // Heading
-    "sans-24",  // Title
+    "sans-bold-20",  // Heading
+    "sans-bold-24",  // Title
     "sans-32",  // Display
     "sans-64",  // Clock
     "mono-16",  // Mono
+    "sans-24",  // Large
 };
 
 constexpr Graphics::Color AppColors[AppCount] = {

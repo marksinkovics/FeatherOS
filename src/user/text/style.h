@@ -12,7 +12,7 @@ enum class Family : uint8_t
     Mono,
 };
 
-// Only Regular has a font; Bold resolves to it (design D11).
+// Bold has a font only in some sans sizes; elsewhere it resolves to Regular.
 enum class Weight : uint8_t
 {
     Regular,
