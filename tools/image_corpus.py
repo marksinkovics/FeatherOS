@@ -4,9 +4,11 @@ docs/design/viewer-V1.md T1, T2 and the corpus part of T8).
 
 image_corpus.py IMAGE_DECODE DIRECTORY
 
-Writes PNG files with Python's zlib and BMP files with struct, works out the
-premultiplied ARGB pixels itself, runs the image_decode host tool over the
-directory and compares its output byte for byte. Files named sweep_* are also
+Writes PNG files with Python's zlib, BMP files with struct and JPEG files with
+jpeg_encode.py, works out the premultiplied ARGB pixels itself, runs the
+image_decode host tool over the directory and compares its output byte for byte
+(JPEG: within JPEG_TOLERANCE per channel, as the two transforms round apart).
+Files named sweep_* are also
 decoded at every proper prefix by the tool, and none may decode."""
 
 from __future__ import annotations
@@ -19,7 +21,20 @@ import sys
 import zlib
 from pathlib import Path
 
+sys.path.append(str(Path(__file__).resolve().parent))
+import jpeg_encode  # noqa: E402
+
 SIGNATURE = b"\x89PNG\r\n\x1a\n"
+JPEG_TOLERANCE = 2
+JPEG_SAMPLINGS = [
+    [(1, 1)],
+    [(1, 1), (1, 1), (1, 1)],
+    [(2, 2), (1, 1), (1, 1)],
+    [(2, 1), (1, 1), (1, 1)],
+    [(1, 2), (1, 1), (1, 1)],
+    [(4, 1), (1, 1), (1, 1)],
+    [(2, 2), (2, 1), (1, 2)],
+]
 
 FORMATS = [
     (0, 1), (0, 2), (0, 4), (0, 8), (0, 16),
@@ -601,6 +616,82 @@ def build(directory: Path) -> dict[str, bytes]:
     return expected
 
 
+def jpeg_file(
+    width: int, height: int, sampling, rng: random.Random, **options
+) -> tuple[bytes, bytes]:
+    """A file of smooth gradients with some noise, and its expected pixels."""
+    seeds = [rng.randrange(256) for _ in range(3)]
+    noise = [[rng.randrange(-20, 21) for _ in range(97)] for _ in range(3)]
+
+    def plane(c):
+        return lambda x, y: min(
+            255,
+            max(0, (seeds[c] + x * (c + 3) + y * (7 - c)) % 256 // 2 + 64
+                + noise[c][(x * 13 + y * 7) % 97]),
+        )  # fmt: skip
+
+    quant_step = options.pop("step", 2)
+    quants = [
+        [quant_step + i // 8 for i in range(64)],
+        [quant_step + i // 4 for i in range(64)],
+    ]
+    rgb = options.get("ids") == b"RGB"
+    file, parts = jpeg_encode.encode(
+        width,
+        height,
+        [plane(c) for c in range(len(sampling))],
+        sampling,
+        quants,
+        **options,
+    )
+    pixels = []
+    for y in range(height):
+        for x in range(width):
+            values = [part(x, y) for part in parts]
+            if len(values) == 1:
+                colour = values * 3
+            elif rgb:
+                colour = values
+            else:
+                colour = jpeg_encode.rgb_of(*values)
+            r, g, b = colour
+            pixels.append(0xFF000000 | r << 16 | g << 8 | b)
+    expected = struct.pack(f"<II{len(pixels)}I", width, height, *pixels)
+    return file, expected
+
+
+def build_jpeg(directory: Path, expected: dict[str, bytes]) -> list[str]:
+    rng = random.Random(20261212)
+    names = []
+
+    def add(name: str, width: int, height: int, sampling, **options) -> None:
+        file, want = jpeg_file(width, height, sampling, rng, **options)
+        (directory / f"{name}.jpg").write_bytes(file)
+        expected[name] = want
+        names.append(name)
+
+    for number, sampling in enumerate(JPEG_SAMPLINGS):
+        for width, height in ((1, 1), (8, 8), (17, 13), (33, 9), (7, 40)):
+            add(f"j{number}_{width}x{height}", width, height, sampling)
+        for restart in (1, 3):
+            add(f"j{number}_r{restart}", 70, 35, sampling, restart=restart)
+        add(f"j{number}_long", 40, 24, sampling, long_codes=True)
+    add("j_sof1", 24, 24, JPEG_SAMPLINGS[2], frame_marker=0xC1)
+    add("j_wide", 24, 24, JPEG_SAMPLINGS[1], wide_quant=True)
+    add("j_coarse", 48, 32, JPEG_SAMPLINGS[2], step=90)
+    add("j_fine", 48, 32, JPEG_SAMPLINGS[1], step=1)
+    add("j_rgb", 24, 16, JPEG_SAMPLINGS[1], ids=b"RGB", jfif=False)
+    return names
+
+
+def close_enough(got: bytes, want: bytes) -> bool:
+    return (
+        len(got) == len(want)
+        and got[:8] == want[:8]
+        and all(abs(a - b) <= JPEG_TOLERANCE for a, b in zip(got, want))
+    )
+
+
 def sweep_files(directory: Path) -> list[str]:
     """Six files whose every proper prefix the decoder must reject: PNG fixed,
     dynamic and Adam7, and BMP of 4, 24 and 32 bits."""
@@ -631,6 +722,9 @@ def sweep_files(directory: Path) -> list[str]:
                 break
         else:
             raise SystemExit(f"no {name} file with block type {kind}")
+    file, _ = jpeg_file(33, 17, JPEG_SAMPLINGS[2], random.Random(9), restart=2)
+    (directory / "sweep_jpeg.jpg").write_bytes(file)
+    names.append("sweep_jpeg")
     bmp_rng = random.Random(8)
     for name, bits, kwargs in (
         ("sweep_bmp4", 4, {"clr_used": 11}),
@@ -655,6 +749,7 @@ def main() -> int:
     shutil.rmtree(directory, ignore_errors=True)
     directory.mkdir(parents=True)
     expected = build(directory)
+    jpegs = set(build_jpeg(directory, expected))
     sweeps = sweep_files(directory)
     result = subprocess.run(
         [tool, str(directory)], capture_output=True, text=True
@@ -671,6 +766,8 @@ def main() -> int:
             failures.append(f"{name}: decoder said {error.read_text()}")
         elif not raw.exists():
             failures.append(f"{name}: no output")
+        elif name in jpegs and close_enough(raw.read_bytes(), want):
+            pass
         elif raw.read_bytes() != want:
             got = raw.read_bytes()
             first = next(

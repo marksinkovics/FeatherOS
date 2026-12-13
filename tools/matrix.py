@@ -482,6 +482,10 @@ CASES = [
     *Both(
         360, "shell_ui_customize", SHELL_UI_TEST=ON, SHELL_UI_PART="customize"
     ),
+    # A dock that hides itself (SHELL_UI_PART=autohide, M42b).
+    *Both(
+        440, "shell_ui_autohide", SHELL_UI_TEST=ON, SHELL_UI_PART="autohide"
+    ),
     # The Feather popover (SHELL_UI_PART=feather, M42 A4, T50).
     *Both(346, "shell_ui_feather", SHELL_UI_TEST=ON, SHELL_UI_PART="feather"),
     # The almost-full and quit-unexpectedly notices (M45 N2, T42).
@@ -530,6 +534,8 @@ CASES = [
     # from Files by a double click that uitest makes; the window's title and
     # its screenshot's pixels are checked, the screenshot read by debugfs.
     *Both(256, "apps_viewer", APPS_TEST=ON, APPS_PART="viewer"),
+    # The same with a 4:2:0 baseline JPEG (viewer V4).
+    *Both(430, "apps_viewer_jpeg", APPS_TEST=ON, APPS_PART="viewer-jpeg"),
     # Eject in Files under desktop (APPS_PART=files-usb, U2b): uitest
     # right-clicks the stick's row and takes Eject; the kernel's line, the
     # places line and the mounts line of Files' --log show the stick gone.

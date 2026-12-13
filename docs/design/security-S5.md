@@ -24,7 +24,7 @@ Step S5 of `docs/plans/rights.md`; `docs/design/security.md` (4.3, 4.5, 5.8, 8, 
 | `PseudoTerminals` | 16 pairs (`User::MaximumPseudoTerminals`) | 4 | as today |
 | `TmpBytes` | 4 MiB (`tmpfs.h:39`), all `/tmp` roots together | 1 MiB | `ENOSPC` |
 | `TmpEntries` | 128 (`tmpfs.h:37`) | 32 | `ENOSPC` |
-| `DiskFiles` | 1024 (`files.cpp:92`) | 256 | `EMFILE` |
+| `DiskFiles` | 1024 (`files.h:149`) | 256 | `ENFILE` |
 
 "As today" means the error the call already returns when that pool is full, so no caller learns a new one. `Processes` refused is `EAGAIN`; `UserPages` and `KernelBytes` refused are `ENOMEM`, except a TCP ring, which does not grow (the segment is dropped and resent).
 

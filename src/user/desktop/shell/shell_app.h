@@ -67,9 +67,14 @@ struct ShellOptions
     int32_t dock_size = DockSizeDefault;
     // The default of `dock.position`.
     DockPosition dock_position = DockPosition::Bottom;
+    // The default of `dock.autohide`.
+    bool dock_autohide = false;
     // The settings file (M42 1.12); empty is $HOME/.config/desktop.conf, and with no $HOME none is
     // read or written.
     std::string settings_path;
+    // The CPU and network items' sources; unset, the items show nothing known.
+    std::function<bool(CpuSample*)> read_cpu;
+    std::function<NetworkState()> read_network;
     // The status the bar shows, fixed so that a picture can be reproduced: the clock's time
     // ("YYYY-MM-DD HH:MM", UTC; empty for the system's), the CPU load in percent (-1 for the
     // system's), the network's address. The bar has no CPU or network item (M42 scope).
@@ -91,6 +96,11 @@ struct ShellOptions
 constexpr uint32_t ShortcutQuitApp = 1;
 constexpr uint32_t ShortcutHideApp = 2;
 constexpr uint32_t ShortcutFocusDock = 3;
+constexpr uint32_t DockHideDelayMs = 400;
+// M42 1.7: how often the CPU item samples, and the network item reads, closed and with its popover.
+constexpr uint32_t CpuPollMilliseconds = 1200;
+constexpr uint32_t NetworkPollMilliseconds = 60000;
+constexpr uint32_t NetworkOpenMilliseconds = 5000;
 constexpr uint32_t ShortcutFocusBar = 4;
 constexpr uint32_t ShortcutFeather = 5;
 constexpr uint32_t ShortcutForceQuit = 6;
@@ -136,6 +146,11 @@ private:
     void LogBar();
     void ClockDue();
     void ArmClock();
+    // Runs the CPU and network timers while their items are on the bar.
+    void ArmStatus();
+    void SampleCpu();
+    void ReadNetwork();
+    void ToggleNetwork();
     // Sets the look by the clock when the mode is auto; true when it moved.
     bool SyncAutoMode();
     void SetLocked(bool locked);
@@ -143,6 +158,12 @@ private:
     void SettingsChanged();
     void ApplyAskedSettings(const Settings& before);
     DockPosition DockPlace() const;
+    Wire::SetLayer DockPlacement(UI::Size buffer) const;
+    void PlaceDock();
+    void ApplyAutoHide();
+    void RevealDock();
+    void ArmDockHide();
+    void CancelDockHide();
     // The longest side of the dock's box on this screen, from the position.
     int32_t DockRoom() const;
     void ScheduleSave();
@@ -262,6 +283,12 @@ private:
     ToastLayer m_toasts;
     NoticePopover m_popover;
     ClockPopover m_calendar;
+    NetworkPopover m_network;
+    NetworkState m_network_state;
+    CpuSample m_cpu_sample;
+    uint32_t m_cpu_timer = 0;
+    uint32_t m_network_timer = 0;
+    uint32_t m_network_interval = 0;
     EditBar m_edit;
     bool m_editing = false;
     FeatherPopover m_feather;
@@ -286,6 +313,9 @@ private:
     DockView* m_dock_view = nullptr;
     std::vector<DockIconRect> m_icons;
     UI::Size m_dock_buffer{0, 0};
+    bool m_dock_inside = false;
+    bool m_dock_tucked = false; // the layer is placed as the strip at the edge
+    uint32_t m_dock_hide_timer = 0;
     DockPosition m_dock_placed = DockPosition::Bottom;
     std::string m_dock_log;
     UI::Window* m_icons_window = nullptr;

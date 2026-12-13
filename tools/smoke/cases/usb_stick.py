@@ -1,8 +1,10 @@
+import io
 import os
 import re
 import shutil
 import struct
 import subprocess
+import tarfile
 import time
 from pathlib import Path
 
@@ -95,6 +97,33 @@ def GptPartitions(image):
         )
         for index in range(2)
     ]
+
+
+# What make_usb_stick.sh appends to the built initramfs.
+STICK_FILES = {"etc/changes.txt", "etc/session"}
+
+
+def TarEntries(data):
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        return [
+            (
+                member.name,
+                member.type,
+                member.mode,
+                member.linkname,
+                archive.extractfile(member).read() if member.isfile() else b"",
+            )
+            for member in archive.getmembers()
+        ]
+
+
+def SameButForStickFiles(built, written):
+    if written is None:
+        return False
+    expected = TarEntries(built)
+    entries = TarEntries(written)
+    extra = [entry[0] for entry in entries[len(expected) :]]
+    return entries[: len(expected)] == expected and set(extra) <= STICK_FILES
 
 
 class UsbStick(Case):
@@ -220,7 +249,11 @@ class UsbStick(Case):
             ("initramfs.tar", "initramfs.tar"),
         ):
             built = (Path(self.args.build_dir) / source).read_bytes()
-            if Mtype(esp_spec, name) != built:
+            written = Mtype(esp_spec, name)
+            if name == "initramfs.tar":
+                if not SameButForStickFiles(built, written):
+                    return f"the ESP's {name} is more than the built file"
+            elif written != built:
                 return f"the ESP's {name} is not the built file"
         if PartitionBytes(self.image, esp_first, esp_end) != PartitionBytes(
             self.pristine, esp_first, esp_end

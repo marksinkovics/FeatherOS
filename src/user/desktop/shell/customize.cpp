@@ -110,6 +110,10 @@ const char* BarStatusLabel(BarItemKind kind)
         return "Notifications";
     case BarItemKind::Clock:
         return "Clock";
+    case BarItemKind::Cpu:
+        return "CPU";
+    case BarItemKind::Network:
+        return "Network";
     default:
         return "";
     }

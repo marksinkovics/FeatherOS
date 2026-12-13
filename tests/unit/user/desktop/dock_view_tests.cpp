@@ -147,6 +147,40 @@ UI::KeyEvent Key(uint16_t code, uint8_t modifiers = 0,
     return event;
 }
 
+TEST_CASE("dock view: the layer of a hiding dock reserves nothing and takes a strip when hidden",
+          "[dock]")
+{
+    const UI::Size buffer{200, 80};
+    for (DockPosition position : {DockPosition::Bottom, DockPosition::Left, DockPosition::Right})
+    {
+        const size_t edge =
+            position == DockPosition::Left ? 0 : (position == DockPosition::Right ? 2 : 3);
+        const size_t opposite = (edge + 2) % 4;
+        const Wire::SetLayer base = DockView::Placement(44, 1000, position);
+        const Wire::SetLayer shown = DockView::AutoHidePlacement(base, buffer, false);
+        CHECK(shown.exclusive == 0);
+        CHECK(shown.margin[edge] == 0);
+        CHECK(shown.inset[edge] == 0);
+        CHECK(shown.inset[opposite] == base.inset[opposite]);
+        const Wire::SetLayer hidden = DockView::AutoHidePlacement(base, buffer, true);
+        const int32_t length = position == DockPosition::Bottom ? buffer.height : buffer.width;
+        CHECK(length - hidden.inset[opposite] == DockRevealStrip);
+        CHECK(Wire::ValidLayer(hidden));
+    }
+}
+
+TEST_CASE("dock view: a slide out takes the items past the edge", "[dock]")
+{
+    Fixture fixture;
+    fixture.view->Arrange({0, 0, 300, 80});
+    const UI::Rectangle shown = fixture.view->ItemRect(0);
+    fixture.view->SlideTo(true, false);
+    CHECK(fixture.view->SlidOut());
+    CHECK(fixture.view->ItemRect(0).y == shown.y + 56 + DockMargin + 2);
+    fixture.view->SlideTo(false, false);
+    CHECK(fixture.view->ItemRect(0).y == shown.y);
+}
+
 } // namespace
 
 TEST_CASE("dock view: the buffer is the box and its insets, the layer sits at the bottom",

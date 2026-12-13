@@ -19,6 +19,32 @@ void SetHostZone(int64_t (*zone)(int64_t epoch_seconds));
 #endif
 
 // The bar's clock (M42 1.7), in the system's zone: the prototype's en-GB `Mon 30 Nov  09:41`.
+// What the network item and its popover show of the first adapter. `address` and the others are
+// empty when there is none.
+struct NetworkState
+{
+    bool present = false;
+    bool up = false;
+    std::string address;
+    std::string gateway;
+    std::string dns;
+    std::string ipv6;
+    bool operator==(const NetworkState&) const = default;
+};
+
+// /proc/stat as far as the CPU item needs it: busy time summed over the CPUs.
+struct CpuSample
+{
+    uint64_t uptime_ms = 0;
+    uint64_t busy_ms = 0;
+    uint64_t cpus = 0;
+};
+
+// The busy share of all CPUs between two samples, 0 to 100; -1 when they cannot be compared.
+int CpuPercent(const CpuSample& before, const CpuSample& now);
+// "18%", or "--%" for a negative percent.
+std::string CpuText(int percent);
+
 std::string ClockText(int64_t epoch_seconds);
 // The lock screen's two lines (M43 1.6): `09:41` and `Monday 30 November`.
 std::string ClockTime(int64_t epoch_seconds);

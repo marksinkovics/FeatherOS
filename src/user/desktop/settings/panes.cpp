@@ -155,9 +155,9 @@ constexpr Row DockRows[] = {
      "Hide automatically",
      "Show the dock at the screen's edge",
      Control::Switch,
+     "dock.autohide",
      {},
-     {},
-     NotAvailableYet},
+     {}},
 };
 
 constexpr Row MenuBarRows[] = {

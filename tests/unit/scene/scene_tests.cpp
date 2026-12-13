@@ -905,6 +905,31 @@ TEST_CASE("harness: one window animation reads as one image", "[harness][picture
               .same);
 }
 
+TEST_CASE("harness: an open submenu matches its golden picture", "[harness][picture]")
+{
+    Gallery gallery;
+    UI::MenuModel model;
+    UI::MenuModel& with = model.AddSubmenu("Open With");
+    with.AddItem("Notes", [] {});
+    with.AddSubmenu("More").AddItem("Deep", [] {});
+    model.AddItem("Plain", [] {});
+    REQUIRE(gallery.window->OpenMenuAt(std::move(model), UI::Point{40, 40}));
+    REQUIRE(gallery.scene.WaitIdle());
+    gallery.scene.Key("Down");
+    gallery.scene.Key("Right");
+    REQUIRE(gallery.scene.WaitIdle());
+    const std::vector<Scene::Popup> popups = gallery.scene.OpenPopups();
+    REQUIRE(popups.size() == 2);
+    const int32_t left = std::min(popups[0].x, popups[1].x);
+    const int32_t top = std::min(popups[0].y, popups[1].y);
+    const UI::Rectangle both{
+        left, top,
+        std::max(popups[0].x + popups[0].width, popups[1].x + popups[1].width) - left,
+        std::max(popups[0].y + popups[0].height, popups[1].y + popups[1].height) - top};
+    FeatherOS::Testing::ExpectGoldenPicture(FeatherOS::Testing::Capture(gallery.scene, both),
+                                            "submenu_open");
+}
+
 TEST_CASE("harness: a window's screenshot is its content", "[harness][picture]")
 {
     Gallery gallery;
@@ -964,6 +989,8 @@ TEST_CASE("harness: the screen with the shell's bar is guirender's picture", "[h
     FeatherOS::Desktop::Shell::ShellOptions options;
     options.apps = "/nonexistent-apps";
     options.clock = "2026-11-30 09:41";
+    options.cpu = 18;
+    options.net = "10.0.2.15";
     FeatherOS::Desktop::Shell::ShellApp shell(application, scene.ConnectionOf(application),
                                               options);
     REQUIRE(shell.Start());

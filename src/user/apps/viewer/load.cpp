@@ -21,6 +21,10 @@ Problem ProblemOf(Image::DecodeError error)
         return Problem::Unsupported;
     case Image::DecodeError::OutOfMemory:
         return Problem::OutOfMemory;
+    case Image::DecodeError::Progressive:
+        return Problem::Progressive;
+    case Image::DecodeError::Arithmetic:
+        return Problem::Arithmetic;
     default:
         return Problem::Damaged;
     }
@@ -103,6 +107,10 @@ std::string Sentence(const Loaded& loaded)
         return "This kind of picture is not supported";
     case Problem::OutOfMemory:
         return "There is not enough memory to show this picture";
+    case Problem::Progressive:
+        return "Progressive JPEG pictures are not supported";
+    case Problem::Arithmetic:
+        return "Arithmetic coded JPEG pictures are not supported";
     case Problem::Unreadable:
         break;
     }
