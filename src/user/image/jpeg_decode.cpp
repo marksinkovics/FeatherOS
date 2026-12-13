@@ -3,6 +3,9 @@
 #include "pixels.h"
 #include "reader.h"
 
+#include <stddef.h>
+#include <string.h>
+
 #include <new>
 #include <utility>
 
@@ -70,6 +73,8 @@ struct State
     uint32_t outputWidth = 0;
     uint32_t outputHeight = 0;
     bool rgb = false;
+    uint32_t orientation = 1; // EXIF tag 274, always 1 to 8
+    bool hasOrientation = false;
 };
 
 bool U16Be(Reader& reader, uint32_t* value)
@@ -250,11 +255,131 @@ uint32_t Scaled(uint32_t side, uint32_t size)
     return (side * size + BlockSide - 1) / BlockSide;
 }
 
+bool Transposed(uint32_t orientation)
+{
+    return orientation >= 5;
+}
+
+bool TiffU16(Reader& reader, bool little, uint32_t* value)
+{
+    const uint8_t* bytes = reader.Take(2);
+    if (bytes == nullptr)
+    {
+        return false;
+    }
+    *value = little ? uint32_t{bytes[0]} | uint32_t{bytes[1]} << 8
+                    : uint32_t{bytes[0]} << 8 | uint32_t{bytes[1]};
+    return true;
+}
+
+bool TiffU32(Reader& reader, bool little, uint32_t* value)
+{
+    return little ? reader.U32Le(value) : reader.U32Be(value);
+}
+
+// The orientation tag of IFD0 in an APP1 body, or 0. Anything malformed only loses the tag: the
+// picture itself does not depend on it.
+uint32_t ExifOrientation(const uint8_t* body, size_t count)
+{
+    constexpr uint8_t Exif[6] = {'E', 'x', 'i', 'f', 0, 0};
+    if (count < sizeof(Exif) + 8 || memcmp(body, Exif, sizeof(Exif)) != 0)
+    {
+        return 0;
+    }
+    const uint8_t* tiff = body + sizeof(Exif);
+    const size_t length = count - sizeof(Exif);
+    const bool little = tiff[0] == 'I' && tiff[1] == 'I';
+    if (!little && !(tiff[0] == 'M' && tiff[1] == 'M'))
+    {
+        return 0;
+    }
+    Reader header(tiff + 2, length - 2);
+    uint32_t magic = 0;
+    uint32_t offset = 0;
+    if (!TiffU16(header, little, &magic) || magic != 42 || !TiffU32(header, little, &offset) ||
+        offset >= length)
+    {
+        return 0;
+    }
+    Reader directory(tiff + offset, length - offset);
+    uint32_t entries = 0;
+    if (!TiffU16(directory, little, &entries))
+    {
+        return 0;
+    }
+    for (uint32_t i = 0; i < entries; ++i)
+    {
+        uint32_t tag = 0;
+        uint32_t type = 0;
+        uint32_t values = 0;
+        uint32_t value = 0;
+        if (!TiffU16(directory, little, &tag) || !TiffU16(directory, little, &type) ||
+            !TiffU32(directory, little, &values))
+        {
+            return 0;
+        }
+        const uint8_t* field = directory.Take(4);
+        if (field == nullptr)
+        {
+            return 0;
+        }
+        if (tag == 0x0112)
+        {
+            Reader inside(field, 4);
+            constexpr uint32_t Short = 3;
+            if (type != Short || values != 1 || !TiffU16(inside, little, &value) || value < 1 ||
+                value > 8)
+            {
+                return 0;
+            }
+            return value;
+        }
+    }
+    return 0;
+}
+
+// Where the decoded sample (x, y) lands: origin + x * across + y * down.
+struct Placement
+{
+    ptrdiff_t origin;
+    ptrdiff_t across;
+    ptrdiff_t down;
+};
+
+Placement PlacementOf(uint32_t orientation, ptrdiff_t width, ptrdiff_t height)
+{
+    switch (orientation)
+    {
+    case 2:
+        return {width - 1, -1, width};
+    case 3:
+        return {height * width - 1, -1, -width};
+    case 4:
+        return {(height - 1) * width, 1, -width};
+    case 5:
+        return {0, height, 1};
+    case 6:
+        return {height - 1, height, -1};
+    case 7:
+        return {width * height - 1, -height, -1};
+    case 8:
+        return {(width - 1) * height, -height, 1};
+    default:
+        return {0, 1, width};
+    }
+}
+
+void ReportSize(const State& state, uint32_t width, uint32_t height, Info* info)
+{
+    const bool turned = Transposed(state.orientation);
+    info->width = static_cast<int32_t>(turned ? height : width);
+    info->height = static_cast<int32_t>(turned ? width : height);
+}
+
 DecodeError ChooseSize(State& state, const Limits& limits, Info* info)
 {
     info->format = Format::Jpeg;
-    info->width = static_cast<int32_t>(state.width);
-    info->height = static_cast<int32_t>(state.height);
+    ReportSize(state, state.width, state.height, info);
     info->file_width = info->width;
     info->file_height = info->height;
     info->alpha = false;
@@ -272,8 +397,7 @@ DecodeError ChooseSize(State& state, const Limits& limits, Info* info)
             state.size = size;
             state.outputWidth = width;
             state.outputHeight = height;
-            info->width = static_cast<int32_t>(width);
-            info->height = static_cast<int32_t>(height);
+            ReportSize(state, width, height, info);
             return DecodeError::None;
         }
     }
@@ -436,6 +560,18 @@ DecodeError ReadHeaders(Reader& reader, State& state, const Limits& limits, bool
         case 0xE0:
             state.jfif = state.jfif || (length >= 7 && body[0] == 'J' && body[1] == 'F' &&
                                         body[2] == 'I' && body[3] == 'F' && body[4] == 0);
+            break;
+        case 0xE1:
+            // Only ahead of the frame header, where the format puts it: the size is reported there.
+            if (state.componentCount == 0 && !state.hasOrientation)
+            {
+                const uint32_t orientation = ExifOrientation(body, length - 2);
+                if (orientation != 0)
+                {
+                    state.orientation = orientation;
+                    state.hasOrientation = true;
+                }
+            }
             break;
         case 0xEE:
             if (length >= 14 && body[0] == 'A' && body[1] == 'd' && body[2] == 'o' &&
@@ -700,9 +836,10 @@ uint32_t Clamp8(int32_t value)
 void Convert(const State& state, uint32_t top, Graphics::Surface& surface)
 {
     const uint32_t unitHeight = state.vMax * state.size;
+    const Placement place = PlacementOf(state.orientation, state.outputWidth, state.outputHeight);
     for (uint32_t line = 0; line < unitHeight && top + line < state.outputHeight; ++line)
     {
-        uint32_t* out = surface.Pixels() + size_t{top + line} * state.outputWidth;
+        uint32_t* out = surface.Pixels() + place.origin + ptrdiff_t{top + line} * place.down;
         const uint8_t* rows[MaximumComponents] = {};
         uint32_t across[MaximumComponents] = {};
         for (uint32_t i = 0; i < state.componentCount; ++i)
@@ -735,7 +872,7 @@ void Convert(const State& state, uint32_t top, Graphics::Surface& surface)
                     blue = Clamp8(first + ((116130 * cb + 32768) >> 16));
                 }
             }
-            out[x] = 0xFF000000u | red << 16 | green << 8 | blue;
+            out[ptrdiff_t{x} * place.across] = 0xFF000000u | red << 16 | green << 8 | blue;
         }
     }
 }
