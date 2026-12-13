@@ -9,7 +9,11 @@
 #include "user/ui/render_support.h"
 #include "user/vt/screen.h"
 
+#include <sys/stat.h>
+
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -29,9 +33,7 @@ constexpr uint16_t KeyPageUp = 104;
 class FakePty final : public Pty
 {
 public:
-    explicit FakePty(Emulator& screen_) : screen(screen_)
-    {
-    }
+    explicit FakePty(Emulator& screen_) : screen(screen_) {}
 
     Io Read(char* buffer, size_t capacity, size_t* count) override
     {
@@ -140,9 +142,7 @@ bool ScreenHas(const Emulator& emulator, const std::string& wanted)
 
 struct Plain
 {
-    Plain() : emulator(24, 80), pty(emulator), session(pty, emulator)
-    {
-    }
+    Plain() : emulator(24, 80), pty(emulator), session(pty, emulator) {}
 
     Emulator emulator;
     FakePty pty;
@@ -367,8 +367,8 @@ public:
 struct AppRig
 {
     AppRig()
-        : emulator(24, 80), pty(emulator), session(pty, emulator),
-          host(GridView::SizeFor(24, 80)), window(host), driver(host, window)
+        : emulator(24, 80), pty(emulator), session(pty, emulator), host(GridView::SizeFor(24, 80)),
+          window(host), driver(host, window)
     {
         UITest::UseSystemFonts();
         window.SetTextSource(&UI::KeyToCodePoint);
@@ -546,4 +546,83 @@ TEST_CASE("terminal T10: the quiet screen is logged once", "[terminal][ui]")
     CHECK(rig.services.logged[0] == "logged text");
     rig.driver.Run(500, 50);
     CHECK(rig.services.logged.size() == 1);
+}
+
+namespace
+{
+
+bool Drop(AppRig& rig, const UI::DropData& data)
+{
+    UI::DragInfo info;
+    info.kind = data.kind;
+    info.actions = FeatherOS::Desktop::Wire::DragCopy;
+    info.count = 1;
+    UI::Root& root = rig.window.GetRoot();
+    return root.Drop(data, info, rig.Cell(1, 1), FeatherOS::Desktop::Wire::DragCopy);
+}
+
+UI::DropData Dropped(const std::string& text, bool restricted = false)
+{
+    UI::DropData data;
+    data.text = text;
+    data.restricted = restricted;
+    return data;
+}
+
+UI::FileListEntry Entry(const std::filesystem::path& path)
+{
+    struct stat status = {};
+    REQUIRE(lstat(path.c_str(), &status) == 0);
+    return {static_cast<uint64_t>(status.st_dev), static_cast<uint64_t>(status.st_ino),
+            path.string()};
+}
+
+} // namespace
+
+TEST_CASE("terminal drop: a file types its quoted path and no newline", "[terminal][drag]")
+{
+    AppRig rig;
+    const std::filesystem::path folder =
+        std::filesystem::temp_directory_path() / "featheros_terminal_drop";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directory(folder);
+    std::ofstream(folder / "a b|c") << "x";
+    std::ofstream(folder / "say \"hi\"") << "x";
+    UI::DropData data;
+    data.kind = FeatherOS::Desktop::Wire::ClipboardKind::Files;
+    data.files = {Entry(folder / "a b|c"), Entry(folder)};
+    CHECK(Drop(rig, data));
+    CHECK(rig.pty.written ==
+          "\"" + (folder / "a b|c").string() + "\" \"" + folder.string() + "\" ");
+
+    rig.pty.written.clear();
+    data.files = {Entry(folder / "say \"hi\"")};
+    CHECK_FALSE(Drop(rig, data));
+    data.files = {Entry(folder / "a b|c")};
+    data.files[0].node += 1;
+    CHECK_FALSE(Drop(rig, data));
+    CHECK(rig.pty.written.empty());
+    std::filesystem::remove_all(folder);
+}
+
+TEST_CASE("terminal drop: text is filtered as R9 says", "[terminal][drag]")
+{
+    AppRig rig;
+    CHECK(Drop(rig, Dropped("ls\x1b -l\r\n\n")));
+    CHECK(rig.pty.written == "ls -l");
+    rig.pty.written.clear();
+    CHECK(Drop(rig, Dropped("a\nb\n")));
+    CHECK(rig.pty.written == "a\rb");
+    rig.pty.written.clear();
+    CHECK_FALSE(Drop(rig, Dropped("a\nb", true)));
+    CHECK_FALSE(Drop(rig, Dropped("\n\n")));
+    CHECK(rig.pty.written.empty());
+    CHECK(Drop(rig, Dropped("one\n", true)));
+    CHECK(rig.pty.written == "one");
+
+    rig.Feed("\x1b[?2004h");
+    rig.pty.written.clear();
+    CHECK_FALSE(Drop(rig, Dropped("one\n", true)));
+    CHECK(Drop(rig, Dropped("one\n")));
+    CHECK(rig.pty.written == "\x1b[200~one\r\x1b[201~");
 }

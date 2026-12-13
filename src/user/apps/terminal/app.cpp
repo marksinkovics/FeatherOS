@@ -10,6 +10,7 @@
 #include "user/ui/dialog.h"
 #include "user/ui/glyph_ids.h"
 #include "user/vt/keys.h"
+#include "user/vt/paste.h"
 #include "user/vt/scrollback.h"
 
 namespace FeatherOS::Apps::Terminal
@@ -77,6 +78,43 @@ bool IsModifierKey(uint16_t code)
 TerminalView::TerminalView(Emulator& emulator, App& app)
     : GridView(emulator), m_emulator(emulator), m_app(app)
 {
+}
+
+void TerminalView::Paint(Graphics::Canvas& canvas, const UI::PaintContext& context)
+{
+    GridView::Paint(canvas, context);
+    if (m_drop_over)
+    {
+        canvas.StrokeRoundedRectangle({0, 0, Bounds().width, Bounds().height}, 0, Px(3),
+                                      context.theme.accent);
+    }
+}
+
+uint32_t TerminalView::OnDragOver(const UI::DragInfo&, UI::Point)
+{
+    if (m_app.Ended())
+    {
+        return 0;
+    }
+    if (!m_drop_over)
+    {
+        m_drop_over = true;
+        Invalidate();
+    }
+    return Desktop::Wire::DragCopy;
+}
+
+void TerminalView::OnDragLeave()
+{
+    m_drop_over = false;
+    Invalidate();
+}
+
+bool TerminalView::OnDrop(const UI::DropData& data, UI::Point, uint32_t)
+{
+    return data.kind == Desktop::Wire::ClipboardKind::Files
+               ? m_app.DropFiles(data.files)
+               : m_app.DropText(data.text, data.restricted);
 }
 
 bool TerminalView::OnKey(const UI::KeyEvent& event)
@@ -400,6 +438,55 @@ void App::PasteText(const std::string& text)
         m_view->ScrollToEnd();
         Changed();
     }
+}
+
+bool App::DropText(std::string_view text, bool restricted)
+{
+    // A bracketed paste runs nothing by itself; without brackets a last line break would.
+    if (!m_emulator.Screen().BracketedPaste())
+    {
+        const size_t last = text.find_last_not_of("\r\n");
+        text = text.substr(0, last == std::string_view::npos ? 0 : last + 1);
+    }
+    if (Ended() || text.empty())
+    {
+        return false;
+    }
+    if (restricted && text.find_first_of("\r\n") != std::string_view::npos)
+    {
+        m_window.ShowToast(UI::GlyphId::Term, "Drop refused",
+                           "That app may not drop several lines here");
+        return false;
+    }
+    if (!m_session.Paste(text))
+    {
+        return false;
+    }
+    m_view->ScrollToEnd();
+    Changed();
+    return true;
+}
+
+bool App::DropFiles(const std::vector<UI::FileListEntry>& files)
+{
+    std::string line;
+    for (const UI::FileListEntry& entry : files)
+    {
+        // The shell knows only double quotes and has no escape, and the paste filter would
+        // rewrite bytes that are not text into the name of another file.
+        std::vector<char> filtered(Vt::PasteCapacity(entry.path.size()));
+        const size_t length = Vt::FilterPaste(entry.path.data(), entry.path.size(), false,
+                                              filtered.data(), filtered.size());
+        if (!UI::FileStillThere(entry) || entry.path.find_first_of("\"\r\n") != std::string::npos ||
+            std::string_view(filtered.data(), length) != entry.path)
+        {
+            m_window.ShowToast(UI::GlyphId::Term, "Drop refused",
+                               "A file changed or its name cannot be typed");
+            return false;
+        }
+        line += '"' + entry.path + "\" ";
+    }
+    return DropText(line, false);
 }
 
 void App::SelectAll()
