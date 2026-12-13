@@ -12676,7 +12676,7 @@ TEST_CASE("server T9: a look the wire refuses, from a shell that attached, ends 
     const std::vector<std::pair<const char*, W::SetLook>> bad = {
         {"theme 8", Look(8)},
         {"accent 8", Look(0, 8)},
-        {"flags 2^24", Look(0, 0, 1U << 24)},
+        {"flags 2^25", Look(0, 0, 1U << 25)},
         {"layout 3", Look(0, 0, 3U << 4)},
         {"no workspaces", Look(0, 0, 0, 0)},
         {"ten workspaces", Look(0, 0, 0, 10)},

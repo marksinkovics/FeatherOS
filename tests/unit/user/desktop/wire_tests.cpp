@@ -1468,6 +1468,7 @@ TEST_CASE("wire.look: the counts SetLook is checked against are the toolkit's", 
     look.pointer_speed = MaxPointerSpeed;
     look.flags |=
         (2 << LookLayoutShift) | (50 << LookRepeatDelayShift) | (30 << LookRepeatRateShift);
+    look.flags |= LookSwapButtons;
     CHECK(ValidSetLook(look));
     for (const auto change :
          std::vector<void (*)(SetLook&)>{
@@ -1484,7 +1485,7 @@ TEST_CASE("wire.look: the counts SetLook is checked against are the toolkit's", 
              [](SetLook& l) { l.flags = 9 << LookRepeatDelayShift; },
              [](SetLook& l) { l.flags = 201 << LookRepeatDelayShift; },
              [](SetLook& l) { l.flags = 61 << LookRepeatRateShift; },
-             [](SetLook& l) { l.flags = 1U << 24; },
+             [](SetLook& l) { l.flags = 1U << 25; },
              [](SetLook& l) { l.idle_seconds = MinIdleSeconds - 1; },
              [](SetLook& l) { l.idle_seconds = MaxIdleSeconds + 1; },
          })
