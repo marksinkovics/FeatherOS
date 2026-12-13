@@ -1036,6 +1036,30 @@ class ShellUi(Wm):
         yield from self.Told(
             mark, "shell: network popover closed", "Escape closed it"
         )
+        self.stage = "the workspaces item's right-click list"
+        workspaces = self.BarItemAt(b"workspaces")
+        if workspaces is None:
+            self.failure = "the bar logged no workspaces item"
+            return
+        mark = len(self.out)
+        self.Press(
+            (
+                workspaces[0] + workspaces[2] // 2,
+                workspaces[1] + workspaces[3] // 2,
+            ),
+            "right",
+        )
+        yield from self.Told(
+            mark,
+            "shell: bar workspaces menu rows 6",
+            "a right press listed the four workspaces",
+        )
+        mark = len(self.out)
+        time.sleep(SETTLE_SECONDS)
+        self.Tap("esc")
+        yield from self.Told(
+            mark, "shell: bar menu closed", "Escape closed the list"
+        )
         found = re.compile(
             rb"^shell: bar item feather at (\d+),(\d+) (\d+)x(\d+)\r?$",
             re.MULTILINE,

@@ -26,34 +26,6 @@ constexpr int32_t RowGap = 14;
 constexpr int32_t MinTimerMs = 50;
 constexpr size_t ZoneMatches = 8;
 
-UI::GlyphId GlyphFor(std::string_view id)
-{
-    struct Entry
-    {
-        std::string_view id;
-        UI::GlyphId glyph;
-    };
-    static constexpr Entry Glyphs[] = {
-        {"appearance", UI::GlyphId::Sliders}, {"desktop", UI::GlyphId::Wall},
-        {"dockset", UI::GlyphId::Dock},       {"menubar", UI::GlyphId::Barx},
-        {"workspaces", UI::GlyphId::Grid},    {"notify", UI::GlyphId::Bell},
-        {"display", UI::GlyphId::Monitor},    {"keyboard", UI::GlyphId::Key},
-        {"mouse", UI::GlyphId::Mouse},        {"sound", UI::GlyphId::Sound},
-        {"power", UI::GlyphId::Batt},         {"disks", UI::GlyphId::Disk},
-        {"network", UI::GlyphId::Net},        {"sharing", UI::GlyphId::Wifi},
-        {"users", UI::GlyphId::User},         {"datetime", UI::GlyphId::Clock},
-        {"services", UI::GlyphId::Gear},      {"about", UI::GlyphId::Info},
-    };
-    for (const Entry& entry : Glyphs)
-    {
-        if (entry.id == id)
-        {
-            return entry.glyph;
-        }
-    }
-    return UI::GlyphId::Gear;
-}
-
 std::unique_ptr<UI::Box> Column(int32_t spacing, int32_t margin)
 {
     auto box = std::make_unique<UI::Box>(UI::Box::Direction::Column);
@@ -282,7 +254,7 @@ std::unique_ptr<UI::Box> View::BuildGridBody()
         {
             if (pane.group == kind && PaneFound(pane, m_query))
             {
-                grid->AddItem(pane.name, GlyphFor(pane.id));
+                grid->AddTileItem(pane.name, pane.glyph, SP::TileColor(pane.group));
                 ids.emplace_back(pane.id);
             }
         }

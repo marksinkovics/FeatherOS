@@ -69,8 +69,8 @@ One file per milestone, with its plan and completion record.
 - 50. Frame Pacing: Idea, design only (`docs/ideas.md`)
 - 51. Desktop Completion: In progress (`docs/plans/m51-m54.md`)
 - 52. Type And Scales: In progress (same plan)
-- 53. Sound: Design (same plan)
-- 54. Power And Wireless: Design only (same plan)
+- 53. Sound: In progress (same plan)
+- 54. Power And Network Hardware: Planned (same plan)
 
 ## Architecture Boundaries
 

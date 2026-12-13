@@ -78,7 +78,6 @@ Proposed in the two designs, with a time but no plan yet:
 | Num Lock state: keypad digits always type digits | The owner: no Num Lock bit for now | Kernel key events | S | `docs/design/M41.md` 8; owner, 2026-11-29 |
 | Several outputs (more than one screen) | Left out of M39 | A display driver | L | `docs/design/M39.md` "Left out" |
 | Quill: a persistent file index; commands registered by apps | "Decide later"; M42 walks directories without an index | M42 A5 | M | `docs/design/GUI.md` 15, Open 1 |
-| Icons for the Settings panes and the whole app family | Design work not done; panes use generic tiles | Artwork | S | `docs/design/GUI.md` 15, Open 3; `docs/design/gui/HANDOFF.md` "Backlog" |
 | The user picker and the guest account | Hidden while there is one user | Users (security design) | S | `docs/plans/gui-plan.md` D4, assumption 5 |
 | Battery and sound items in the menu bar, the Wi-Fi switch, the Sound and Power panes, Sleep | No drivers; shown disabled with the reason | ACPI, sound and Wi-Fi drivers | S each, after the drivers | `docs/plans/gui-plan.md` D16; `docs/design/GUI.md` 14 item 8 |
 | The Sharing pane's remote shell | Listed as "planned" in the pane | The remote shell idea | S | `docs/design/GUI.md` 9 |

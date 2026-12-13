@@ -192,6 +192,7 @@ private:
     void OpenDeskIcon(DeskIcon icon);
     void RunRootAction(RootAction action);
     void LogDock();
+    void ShowWorkspaceMenu(size_t item);
     void ShowDockMenu(size_t item, UI::Point at, bool keyboard);
     void FocusDock();
     void LeaveDock();

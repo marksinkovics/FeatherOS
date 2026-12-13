@@ -33,6 +33,8 @@ public:
         std::function<void()> press;
         // A press on an item that opens a menu, and the pointer reaching one.
         std::function<void(size_t item)> open;
+        // A right press on an item.
+        std::function<void(size_t item)> secondary;
         std::function<void(size_t item)> hover;
         // Keys while the bar has the keyboard (BarMode::Focused): Left and Right, Down, Enter and
         // Space, Escape.

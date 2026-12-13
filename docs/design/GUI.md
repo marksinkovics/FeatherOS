@@ -105,7 +105,7 @@ Hierarchy comes from size and color; bold (Inter Bold, `sans-bold-20` to `-48`) 
     | Category | Apps |
     |---|---|
     | System | Files `#3D78B0`, Terminal `#34465C`, Task Manager `#2F6F8F`, Trash `#4A5563` |
-    | Accessories | Notes `#B0832A`, Calculator `#9A7B4F`, UI Elements `#A86A3C` |
+    | Accessories | Notes `#B0832A`, Calculator `#9A7B4F`, UI Elements `#A86A3C`, Viewer `#6A8F3C`, Screenshot `#4B6B8A` |
     | Games | Featherfall `#6F55A8`, Wickdeep `#8F4A6E` |
     | Settings | System Settings `#555D68` |
 
@@ -113,7 +113,7 @@ Hierarchy comes from size and color; bold (Inter Bold, `sans-bold-20` to `-48`) 
   - **High contrast:** tiles become black-and-white outlines.
 - Icons, app tiles and pointers are **drawn live** from outlines, at whatever size is asked for, and cached (decided 2026-11-26; the handoff had planned pre-rendered bitmaps). The prototype uses about 20 glyph sizes between 12 and 64 px.
 - All artwork is original. No third-party logos.
-- **Open:** the Settings panes still use generic tiles; they need icons of their own.
+- **Settings panes:** app tiles with a glyph of their own each, coloured by group: Personal `#3D78B0`, Hardware `#555D68`, Network `#3A7D5C`, System `#A86A3C`. The Settings grid, Quill and the Feather menu use the same pair (`desktop/settings/panes`).
 
 ### Pointers
 
@@ -477,8 +477,7 @@ Required before a usable desktop. The plan schedules the first four as M35 and M
 **Open:**
 
 1. **Quill's name and reach.** "Quill" is a working name. Decide later whether file search needs a persistent index and whether apps can register their own commands.
-2. **Icons for the Settings panes.**
-3. **Designs still missing:** an "app quit unexpectedly" dialog, a disk-full warning, a boot-failure screen, and a first-run setup flow.
+2. **Designs still missing:** an "app quit unexpectedly" dialog, a disk-full warning, a boot-failure screen, and a first-run setup flow.
 
 ## 16. Milestones
 

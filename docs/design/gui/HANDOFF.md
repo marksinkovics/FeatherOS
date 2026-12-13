@@ -140,7 +140,6 @@ None open. Fixed in this copy of the prototype on 2026-11-25:
 - Write down the drawing operations the CPU tier needs (rounded rects, 1 px lines, one drop shadow) to keep the software renderer small.
 - Design error states: an "app quit unexpectedly" dialog, a disk-full warning, and a boot-failure screen (the feather lands, then a message and the log).
 - A first-run setup flow: choose a theme, then which side the window buttons go on, then create a user.
-- Draw real icons for the whole app family. Settings pane icons still use generic tiles.
 
 ## Suggested first message in a new chat
 > I'm attaching `HANDOFF.md`, `featheros-prototype.html` and the `cursors/` folder (pointer artwork), a design prototype for my hobby OS's desktop. Read the brief, then open the HTML. Keep everything listed under "Decisions already made", especially the boot animation. We'll pick from the backlog.
