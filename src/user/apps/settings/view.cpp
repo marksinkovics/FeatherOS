@@ -100,6 +100,21 @@ bool ListsServices(const SP::Pane* pane)
     return pane != nullptr && pane->info == SP::Info::Services;
 }
 
+std::string EjectNote(const std::string& disk, int error)
+{
+    switch (error)
+    {
+    case 0:
+        return disk + " can be unplugged";
+    case EBUSY:
+        return disk + " is in use by another program";
+    case EIO:
+        return "The last changes to " + disk + " could not be written. Do not unplug it yet.";
+    default:
+        return disk + " was not ejected";
+    }
+}
+
 } // namespace
 
 // The page's root: a frame reaches it (Widget::OnAnimate) only while the window is drawn, so what
@@ -151,7 +166,7 @@ View::View(UI::Window& window, Model& model, Link& link, std::function<void()> f
 
 View::~View()
 {
-    for (const uint32_t timer : {m_timer, m_facts_timer, m_watch_timer})
+    for (const uint32_t timer : {m_timer, m_facts_timer, m_watch_timer, m_eject_timer})
     {
         if (timer != 0)
         {
@@ -171,6 +186,7 @@ void View::BuildMenus()
 
 void View::ShowGrid()
 {
+    m_disk_note.clear();
     m_pane.clear();
     m_current = nullptr;
     m_pulse = nullptr;
@@ -371,6 +387,15 @@ void View::BuildPane(const SP::Pane& pane)
             state->SetTone(UI::Tone::Muted);
             state->SetWrapping(true);
             page->Add(std::move(state));
+            if (!info.eject.empty())
+            {
+                auto button = std::make_unique<UI::PushButton>("Eject " + info.eject);
+                button->SetEnabled(m_link.MayEject() || m_dialog != nullptr);
+                button->SetOnActivated([this, disk = info.eject] { EjectDisk(disk); });
+                auto line = std::make_unique<UI::Box>(UI::Box::Direction::Row);
+                line->Add(std::move(button));
+                page->Add(std::move(line));
+            }
             continue;
         }
         auto cell = Column(2, 0);
@@ -381,6 +406,12 @@ void View::BuildPane(const SP::Pane& pane)
         value->SetWrapping(true);
         cell->Add(std::move(value));
         page->Add(std::move(cell));
+    }
+    if (pane.info == SP::Info::Disks && !m_disk_note.empty())
+    {
+        auto note = std::make_unique<UI::Label>(m_disk_note);
+        note->SetWrapping(true);
+        page->Add(std::move(note));
     }
     const std::span<const SP::Row> rows = RowsOf(pane);
     if (ListsServices(&pane))
@@ -420,6 +451,47 @@ void View::BuildPane(const SP::Pane& pane)
     scroll->SetScrollAxes(false, true);
     scroll->SetContent(std::move(page));
     m_window.GetRoot().SetContent(std::move(scroll));
+}
+
+// The eject syscall where this program holds the right, else `sudo eject` behind the
+// administrator's dialog; there is no other path.
+void View::EjectDisk(const std::string& disk)
+{
+    if (m_link.MayEject())
+    {
+        if (m_eject_timer != 0)
+        {
+            return;
+        }
+        // Not from the button's own callback: the pane is rebuilt.
+        m_eject_timer = m_window.AddTimer(0,
+                                          [this, disk]
+                                          {
+                                              m_eject_timer = 0;
+                                              DiskEjected(EjectNote(disk, m_link.Eject(disk)));
+                                          });
+        return;
+    }
+    if (m_dialog != nullptr)
+    {
+        m_dialog->Ask(User::Admin::Action::EjectDisk, disk,
+                      [this, disk](const UI::AdminResult& result)
+                      {
+                          if (result.ok)
+                          {
+                              DiskEjected(disk + " can be unplugged");
+                          }
+                      });
+    }
+}
+
+void View::DiskEjected(const std::string& note)
+{
+    m_disk_note = note;
+    if (m_current != nullptr && m_current->info == SP::Info::Disks)
+    {
+        OpenPane(*m_current);
+    }
 }
 
 void View::BuildAdminRow(UI::Widget& box, const SP::Row& row)

@@ -22,8 +22,9 @@ std::string ValueOf(const std::vector<InfoRow>& rows, const std::string& label)
 
 } // namespace
 
-TEST_CASE("settings facts T18: a disk is a heading and its volumes show file system, size and mount",
-          "[settings][facts]")
+TEST_CASE(
+    "settings facts T18: a disk is a heading and its volumes show file system, size and mount",
+    "[settings][facts]")
 {
     Facts facts;
     facts.partitions = "vda    65536 512 virtio\n"
@@ -41,6 +42,15 @@ TEST_CASE("settings facts T18: a disk is a heading and its volumes show file sys
     CHECK(ValueOf(rows, "vda2") == "fat16, 32.0 MiB, mounted on /fat, read only");
     CHECK(ValueOf(rows, "vda3") == "unknown file system, 1.0 MiB, not mounted");
     CHECK(ValueOf(rows, "sda") == "usb, 4.0 MiB, removable, read only, ejected");
+    for (const InfoRow& row : rows)
+    {
+        CHECK(row.eject.empty());
+    }
+    facts.partitions = "sdb    4096 512 usb removable rw\nsdb1   1024 512 fat16\n";
+    const std::vector<InfoRow> stick = DiskRows(facts);
+    REQUIRE(stick.size() == 2);
+    CHECK(stick[0].eject == "sdb");
+    CHECK(stick[1].eject.empty());
 }
 
 TEST_CASE("settings facts T18: no partitions text is not available, an empty list is none",
@@ -54,8 +64,9 @@ TEST_CASE("settings facts T18: no partitions text is not available, an empty lis
     CHECK(ValueOf(DiskRows(facts), "Disks") == "None found");
 }
 
-TEST_CASE("settings facts T18: the network pane shows the state, the addresses and the name servers",
-          "[settings][facts]")
+TEST_CASE(
+    "settings facts T18: the network pane shows the state, the addresses and the name servers",
+    "[settings][facts]")
 {
     Facts facts;
     CHECK(ValueOf(NetworkRows(facts), "Ethernet") == "Not available yet");

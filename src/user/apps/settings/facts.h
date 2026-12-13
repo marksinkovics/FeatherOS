@@ -56,6 +56,8 @@ struct InfoRow
     std::string label;
     std::string value;
     bool heading = false;
+    // A removable disk's heading that can be ejected: the disk's name.
+    std::string eject = {};
 
     bool operator==(const InfoRow&) const = default;
 };

@@ -74,9 +74,9 @@ bool ServiceShape(const std::string& value)
     {
         return false;
     }
-    return std::all_of(value.begin(), value.end(),
-                       [](char c)
-                       { return isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '_' || c == '-'; });
+    return std::all_of(
+        value.begin(), value.end(), [](char c)
+        { return isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '_' || c == '-'; });
 }
 
 bool NameShape(const std::string& value)
@@ -86,12 +86,9 @@ bool NameShape(const std::string& value)
     {
         return false;
     }
-    return std::all_of(value.begin(), value.end(),
-                       [](char c)
-                       {
-                           return c == '_' || c == '-' || (c >= 'a' && c <= 'z') ||
-                                  (c >= '0' && c <= '9');
-                       });
+    return std::all_of(
+        value.begin(), value.end(), [](char c)
+        { return c == '_' || c == '-' || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); });
 }
 
 bool AddressShape(const std::string& value)
@@ -99,8 +96,9 @@ bool AddressShape(const std::string& value)
     return !value.empty() && std::all_of(value.begin(), value.end(),
                                          [](char c)
                                          {
-                                             return (c >= '0' && c <= '9') || c == '.' || c == ':' ||
-                                                    (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                                             return (c >= '0' && c <= '9') || c == '.' ||
+                                                    c == ':' || (c >= 'a' && c <= 'f') ||
+                                                    (c >= 'A' && c <= 'F');
                                          });
 }
 
@@ -151,8 +149,7 @@ public:
     std::string output;
 };
 
-template <typename T>
-T* Find(UI::Widget* widget)
+template <typename T> T* Find(UI::Widget* widget)
 {
     if (auto* found = dynamic_cast<T*>(widget))
     {
@@ -278,12 +275,13 @@ TEST_CASE("admin T21: each row builds one fixed command and a value only where t
 {
     std::vector<std::string> argv;
     REQUIRE(Admin::BuildCommand(Admin::Action::StopService, "dhcp", &argv));
-    CHECK(argv == std::vector<std::string>{"/system/sudo", "-S", "/system/service", "stop", "dhcp"});
+    CHECK(argv ==
+          std::vector<std::string>{"/system/sudo", "-S", "/system/service", "stop", "dhcp"});
     REQUIRE(Admin::BuildCommand(Admin::Action::RestartService, "httpd", &argv));
     CHECK(argv.back() == "httpd");
     REQUIRE(Admin::BuildCommand(Admin::Action::AutologinSet, "anna", &argv));
-    CHECK(argv == std::vector<std::string>{"/system/sudo", "-S", "/system/sysconf", "autologin",
-                                           "anna"});
+    CHECK(argv ==
+          std::vector<std::string>{"/system/sudo", "-S", "/system/sysconf", "autologin", "anna"});
     REQUIRE(Admin::BuildCommand(Admin::Action::AutologinOff, "", &argv));
     CHECK(argv.back() == "off");
     REQUIRE(Admin::BuildCommand(Admin::Action::DnsSet, "9.9.9.9", &argv));
@@ -295,7 +293,8 @@ TEST_CASE("admin T21: each row builds one fixed command and a value only where t
     CHECK_FALSE(Admin::BuildCommand(static_cast<Admin::Action>(99), "", &argv));
 }
 
-TEST_CASE("admin T2: every row's argv is exact, and only elevated rows run under sudo -S", "[admin]")
+TEST_CASE("admin T2: every row's argv is exact, and only elevated rows run under sudo -S",
+          "[admin]")
 {
     using Argv = std::vector<std::string>;
     struct Case
@@ -313,7 +312,8 @@ TEST_CASE("admin T2: every row's argv is exact, and only elevated rows run under
         return argv;
     };
     const Case cases[] = {
-        {Admin::Action::StartService, "dhcp", elevated({"/system/service", "start", "dhcp"}), false},
+        {Admin::Action::StartService, "dhcp", elevated({"/system/service", "start", "dhcp"}),
+         false},
         {Admin::Action::StopService, "dhcp", elevated({"/system/service", "stop", "dhcp"}), false},
         {Admin::Action::RestartService, "dhcp", elevated({"/system/service", "restart", "dhcp"}),
          false},
@@ -326,6 +326,7 @@ TEST_CASE("admin T2: every row's argv is exact, and only elevated rows run under
          true},
         {Admin::Action::DnsAutomatic, "", elevated({"/system/sysconf", "dns", "auto"}), true},
         {Admin::Action::ChangePassword, "", {"/system/passwd", "-S"}, true},
+        {Admin::Action::EjectDisk, "sda", elevated({"/system/eject", "sda"}), false},
     };
     static_assert(sizeof(cases) / sizeof(cases[0]) == Admin::ActionCount);
     for (const Case& entry : cases)
@@ -335,7 +336,8 @@ TEST_CASE("admin T2: every row's argv is exact, and only elevated rows run under
         CHECK(argv == entry.expected);
         CHECK(Admin::RowOf(entry.action).action == entry.action);
         CHECK(Admin::RowOf(entry.action).persistent == entry.persistent);
-        CHECK(Admin::RowOf(entry.action).elevated == (entry.action != Admin::Action::ChangePassword));
+        CHECK(Admin::RowOf(entry.action).elevated ==
+              (entry.action != Admin::Action::ChangePassword));
         CHECK_FALSE(Admin::Meaning(entry.action, entry.value).empty());
         if (Admin::RowOf(entry.action).value == Admin::ValueKind::None)
         {
@@ -353,6 +355,10 @@ TEST_CASE("admin T2: every row's argv is exact, and only elevated rows run under
         CHECK_FALSE(Admin::BuildCommand(Admin::Action::ServiceOff, value, &argv));
     }
     CHECK_FALSE(Admin::BuildCommand(Admin::Action::ChangePassword, "-S", &argv));
+    for (const char* disk : {"", "-f", "/dev/sda", "sda;reboot", "../sda", "SDA"})
+    {
+        CHECK_FALSE(Admin::BuildCommand(Admin::Action::EjectDisk, disk, &argv));
+    }
 }
 
 TEST_CASE("admin T21: no hostile value reaches a command line unparsed", "[admin]")
@@ -403,7 +409,8 @@ TEST_CASE("admin T21: no hostile value reaches a command line unparsed", "[admin
     {
         CHECK(Admin::BuildCommand(Admin::Action::DnsSet, value, &argv));
     }
-    CHECK_FALSE(Admin::BuildCommand(Admin::Action::StopService, std::string_view("a\0b", 3), &argv));
+    CHECK_FALSE(
+        Admin::BuildCommand(Admin::Action::StopService, std::string_view("a\0b", 3), &argv));
 }
 
 TEST_CASE("admin T21: the meaning, a root note and what a failure says", "[admin]")
@@ -413,7 +420,8 @@ TEST_CASE("admin T21: the meaning, a root note and what a failure says", "[admin
     CHECK(Admin::Meaning(Admin::Action::DnsAutomatic, "").find("DHCP") != std::string::npos);
     CHECK(Admin::Meaning(Admin::Action::ServiceOn, "httpd") ==
           "Turn on the service httpd now and at start");
-    CHECK(Admin::Meaning(Admin::Action::ServiceOff, "a b") == "Turn off a service now and at start");
+    CHECK(Admin::Meaning(Admin::Action::ServiceOff, "a b") ==
+          "Turn off a service now and at start");
     CHECK(Admin::Meaning(Admin::Action::ChangePassword, "") == "Change your password");
 
     const std::string mounts =
@@ -423,7 +431,8 @@ TEST_CASE("admin T21: the meaning, a root note and what a failure says", "[admin
     CHECK(Admin::RootKindOf("disk0 / ext2 ro,noatime 0 0\n") == Admin::RootKind::ReadOnly);
     CHECK(Admin::RootKindOf("") == Admin::RootKind::Writable);
     CHECK(Admin::AvailabilityOf(Admin::Action::DnsSet, Admin::RootKind::ReadOnly).allowed == false);
-    CHECK_FALSE(Admin::AvailabilityOf(Admin::Action::DnsSet, Admin::RootKind::ReadOnly).note.empty());
+    CHECK_FALSE(
+        Admin::AvailabilityOf(Admin::Action::DnsSet, Admin::RootKind::ReadOnly).note.empty());
     CHECK(Admin::AvailabilityOf(Admin::Action::DnsSet, Admin::RootKind::Ram).allowed);
     CHECK_FALSE(Admin::AvailabilityOf(Admin::Action::DnsSet, Admin::RootKind::Ram).note.empty());
     CHECK(Admin::AvailabilityOf(Admin::Action::StopService, Admin::RootKind::ReadOnly).allowed);
@@ -438,8 +447,9 @@ TEST_CASE("admin T21: the meaning, a root note and what a failure says", "[admin
     CHECK_FALSE(UI::AdminConclude(-1, "").ok);
 }
 
-TEST_CASE("admin T21: the dialog takes the password into the feed, wipes the field and runs the row",
-          "[admin][ui]")
+TEST_CASE(
+    "admin T21: the dialog takes the password into the feed, wipes the field and runs the row",
+    "[admin][ui]")
 {
     Rig rig;
     REQUIRE(rig.Ask(Admin::Action::StopService, "httpd"));
@@ -617,7 +627,8 @@ TEST_CASE("admin T21: destroying the dialog ends a running command and drops the
     Rig rig;
     auto extra = std::make_unique<UI::AdminDialog>(rig.window, rig.runner);
     int answers = 0;
-    REQUIRE(extra->Ask(Admin::Action::AutologinOff, {}, [&answers](const UI::AdminResult&) { ++answers; }));
+    REQUIRE(extra->Ask(Admin::Action::AutologinOff, {},
+                       [&answers](const UI::AdminResult&) { ++answers; }));
     rig.driver.Settle();
     rig.TypeAndEnter("pw");
     REQUIRE(rig.runner.started == 1);
@@ -685,7 +696,8 @@ TEST_CASE("admin T21: the real runner bounds the output, reports a status and a 
     }
 }
 
-TEST_CASE("admin T21: the real runner ends a command that does not answer in time", "[admin][runner]")
+TEST_CASE("admin T21: the real runner ends a command that does not answer in time",
+          "[admin][runner]")
 {
     UI::SystemAdminRunner runner(100);
     PasswordFeed feed;

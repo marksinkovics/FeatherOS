@@ -224,7 +224,7 @@ constexpr Row NotifyRows[] = {
 constexpr std::string_view NoSound = "FeatherOS has no sound driver";
 constexpr std::string_view NoPower = "FeatherOS has no battery or sleep support";
 
-constexpr std::string_view NoDiskChanges = "Mounting and ejecting are not available yet";
+constexpr std::string_view NoDiskChanges = "Mounting is not available yet";
 constexpr std::string_view NoZoneChanges = "Change the zone with sudo timezone NAME in Terminal";
 constexpr std::string_view NoNetworkChanges = "A fixed address is not available yet";
 constexpr std::string_view NoServiceChanges =

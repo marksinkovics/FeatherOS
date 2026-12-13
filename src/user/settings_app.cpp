@@ -3,11 +3,14 @@
 #include "user/desktop/client/connection.h"
 #include "user/desktop/client/socket_peer.h"
 #include "user/desktop/session/gate.h"
+#include "user/syscall_abi.h"
 #include "user/ui/application.h"
 #include "user/ui/window_host.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <featheros/disk.h>
+#include <featheros/security.h>
 #include <fcntl.h>
 #include <featheros.h>
 #include <netinet/in.h>
@@ -182,6 +185,18 @@ public:
         facts.architecture = "AArch64";
 #endif
         return facts;
+    }
+
+    bool MayEject() override
+    {
+        struct feather_credentials credentials;
+        return feather_credentials(&credentials) == 0 &&
+               (credentials.rights & FeatherOS::User::RightMount) != 0;
+    }
+
+    int Eject(const std::string& disk) override
+    {
+        return eject(disk.c_str()) == 0 ? 0 : errno;
     }
 
     FeatherOS::User::Init::Lister* Services() override
