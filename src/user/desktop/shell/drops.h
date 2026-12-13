@@ -28,9 +28,11 @@ enum class DocumentDrop : uint8_t
 };
 
 // Opens every entry as a document for the app `app`. Anything but Ready leaves nothing open and
-// *failed is the entry's last name. A Ready request is closed with CloseDocuments.
+// *failed is the entry's last name. A Ready request is closed with CloseDocuments. With
+// `confined_home`, the app is confined and nothing in that home's Library is opened for it.
 DocumentDrop OpenDocuments(const std::vector<UI::FileListEntry>& entries, std::string_view app,
-                           Session::LaunchWith* with, std::string* failed);
+                           Session::LaunchWith* with, std::string* failed,
+                           std::string_view confined_home = {});
 void CloseDocuments(Session::LaunchWith& with);
 
 struct FileDrop

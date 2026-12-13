@@ -545,6 +545,20 @@ bool Operations::Inside(const std::string& folder, const std::string& source, co
     }
 }
 
+// Putting such a link in the target's place would destroy what it points at.
+bool Operations::LinksTo(const std::string& link, const std::string& target)
+{
+    std::string from;
+    std::string to;
+    FileInfo source;
+    FileInfo pointed;
+    return m_files.Resolve(link, &from) == Trash::Error::None &&
+           m_files.Resolve(target, &to) == Trash::Error::None &&
+           m_files.Lstat(from, &source) == Trash::Error::None &&
+           m_files.Lstat(to, &pointed) == Trash::Error::None && source.node == pointed.node &&
+           source.volume == pointed.volume;
+}
+
 DropPlan Operations::PlanDrop(const Subject& subject, const std::string& destination, bool copy)
 {
     DropPlan plan;
@@ -616,7 +630,9 @@ DropPlan Operations::PlanDrop(const Subject& subject, const std::string& destina
     plan.replaceable =
         present_directory == directory &&
         !(plan.present.node == subject.shown.node && plan.present.volume == subject.shown.volume) &&
-        !(present_directory && SameOrUnder(path, target)) && m_trash.CheckPlace(target, true).Ok();
+        !(present_directory && SameOrUnder(path, target)) &&
+        !(subject.shown.kind == Trash::NodeKind::Link && LinksTo(path, target)) &&
+        m_trash.CheckPlace(target, true).Ok();
     return plan;
 }
 
@@ -782,6 +798,10 @@ OpResult Operations::CommitStaged(const std::string& stage, const std::string& n
     if (directory != (present.kind == Trash::NodeKind::Directory))
     {
         return Fail(Failure::KindMismatch);
+    }
+    if (staged.kind == Trash::NodeKind::Link && LinksTo(from, target))
+    {
+        return Fail(Failure::Protected);
     }
     const Trash::Result place = m_trash.CheckPlace(target, true);
     if (!place.Ok())

@@ -2602,7 +2602,11 @@ void ShellApp::DropOnDock(size_t item, const UI::DropData& data)
     const std::string app = m_dock.Items()[item].name;
     Session::LaunchWith with;
     std::string failed;
-    const DocumentDrop result = OpenDocuments(data.files, id, &with, &failed);
+    const Session::AppEntry* entry = m_registry.Find(id);
+    const char* home = getenv("HOME");
+    const std::string confined_home =
+        entry != nullptr && entry->confined && home != nullptr ? home : "";
+    const DocumentDrop result = OpenDocuments(data.files, id, &with, &failed, confined_home);
     Say("drop app %s documents %zu result %d", Plain(id.c_str()).c_str(), with.documents.size(),
         static_cast<int>(result));
     if (result == DocumentDrop::Ready)

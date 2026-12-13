@@ -544,6 +544,11 @@ bool PortalServer::Take(Connection& connection)
             return false;
         }
         memcpy(&take, record, sizeof(take));
+        if (!ValidTakeDrop(take))
+        {
+            connection.dead = true;
+            return false;
+        }
         connection.waiting = true;
         connection.drop = take.drag;
         connection.drop_until = NowMs() + DropWaitMs;

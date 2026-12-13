@@ -1671,8 +1671,10 @@ class Apps(GamesPart, ShellUi):
             ),
         )
         frames = scene.frames
-        # Neither window may cover the other's point, whichever is on top.
-        source = self.FreePoint(frames, "Drag test", 0)
+        # The click leaves Drag test on top, so the target must lie outside it.
+        # The programs map in either order: when Drag test maps last it has the
+        # focus and may lie wholly inside the other's rectangle.
+        source = self.FreePoint(frames, "Drag test", 0, on_top=True)
         target = self.FreePoint(frames, "Portal Test", 60)
         if source is None or target is None:
             self.failure = f"no free place to drag from or to in {frames}"
@@ -1690,7 +1692,7 @@ class Apps(GamesPart, ShellUi):
         self.Drop()
         time.sleep(PORTALDROP_WAIT_SECONDS)
 
-    def FreePoint(self, frames, title, top):
+    def FreePoint(self, frames, title, top, on_top=False):
         """A point of the content of `title`'s window, `top` pixels below
         its top at least, that no other window covers."""
         index = next(
@@ -1701,6 +1703,8 @@ class Apps(GamesPart, ShellUi):
             return None
         frame = frames[index]
         above = frames[:index] + frames[index + 1 :]
+        if on_top and "focused" in frame["flags"].split(","):
+            above = []
         left = frame["x"] + BORDER + 10
         right = frame["x"] + frame["w"] - BORDER - 10
         first = frame["y"] + BORDER + TITLE_BAR + top + 10

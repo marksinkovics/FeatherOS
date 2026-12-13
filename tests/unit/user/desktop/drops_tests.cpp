@@ -121,6 +121,25 @@ TEST_CASE("drops: documents open only for the app that takes their type", "[dock
     CHECK(with.documents.empty());
 }
 
+TEST_CASE("drops: nothing in the Library is opened for a confined app", "[dock][drag]")
+{
+    const Folder folder;
+    REQUIRE(mkdir((folder.path + "/Library").c_str(), 0700) == 0);
+    const UI::FileListEntry secret = folder.Write("Library/a.txt", "words");
+    REQUIRE(symlink((folder.path + "/Library").c_str(), (folder.path + "/alias").c_str()) == 0);
+    const UI::FileListEntry aliased = Folder::Entry(folder.path + "/alias/a.txt");
+    Session::LaunchWith with;
+    std::string failed;
+    for (const UI::FileListEntry& entry : {secret, aliased})
+    {
+        CHECK(OpenDocuments({entry}, "notes", &with, &failed, folder.path) ==
+              DocumentDrop::Unreadable);
+        CHECK(with.documents.empty());
+    }
+    CHECK(OpenDocuments({secret}, "notes", &with, &failed) == DocumentDrop::Ready);
+    CloseDocuments(with);
+}
+
 TEST_CASE("drops: the Trash takes what the source meant and nothing else", "[dock][drag]")
 {
     const Folder folder;

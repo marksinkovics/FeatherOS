@@ -442,23 +442,18 @@ void App::PasteText(const std::string& text)
 
 bool App::DropText(std::string_view text, bool restricted)
 {
-    // A bracketed paste runs nothing by itself; without brackets a last line break would.
-    if (!m_emulator.Screen().BracketedPaste())
-    {
-        const size_t last = text.find_last_not_of("\r\n");
-        text = text.substr(0, last == std::string_view::npos ? 0 : last + 1);
-    }
-    if (Ended() || text.empty())
+    const std::string typed = DroppedText(text, m_emulator.Screen().BracketedPaste());
+    if (Ended() || typed.empty())
     {
         return false;
     }
-    if (restricted && text.find_first_of("\r\n") != std::string_view::npos)
+    if (restricted && typed.find_first_of("\r\n") != std::string::npos)
     {
         m_window.ShowToast(UI::GlyphId::Term, "Drop refused",
                            "That app may not drop several lines here");
         return false;
     }
-    if (!m_session.Paste(text))
+    if (!m_session.Paste(typed))
     {
         return false;
     }

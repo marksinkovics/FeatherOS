@@ -62,6 +62,13 @@ Server::Fault Server::OnDragStart(Client* client, const Wire::DragStart& start)
     }
     const DragGate gate{surf != nullptr && surf->client == client ? pressed : 0, !Closed(), blocked,
                         Restricted(client)};
+    if (m_drag.State() != DragState::Collecting && m_drag.State() != DragState::Dragging)
+    {
+        for (const auto& entry : m_surfaces)
+        {
+            entry.second->drag_types = entry.second->drop_types;
+        }
+    }
     m_drag.Start(client->id, start, gate, m_now);
     return Fault();
 }
@@ -104,7 +111,7 @@ bool Server::TakesDrop(const Surf* surf) const
 {
     const UI::FileListEntry* file = SingleDragFile();
     return file != nullptr && Grantable(surf->client) &&
-           Wire::PathHasType(file->path, surf->drop_types);
+           Wire::PathHasType(file->path, surf->drag_types);
 }
 
 bool Server::TakeDropGrant(Session::DropGrant* drop)

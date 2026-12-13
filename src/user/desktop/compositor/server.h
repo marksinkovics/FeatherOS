@@ -798,6 +798,9 @@ private:
         Wire::DragMotion drag_motion = {};
         // DragTypes: what a confined client's surface takes.
         std::vector<std::string> drop_types;
+        // drop_types as the drag under way found them: changing them then would tell the app
+        // which type is being dragged.
+        std::vector<std::string> drag_types;
     };
 
     struct Client

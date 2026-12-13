@@ -154,6 +154,7 @@ private:
                         VolumeInfo* volume);
     // Whether `folder` is the folder `source` or below it.
     bool Inside(const std::string& folder, const std::string& source, const FileInfo& info);
+    bool LinksTo(const std::string& link, const std::string& target);
     OpResult Swap(const std::string& from, const std::string& destination, const std::string& name,
                   bool directory);
 

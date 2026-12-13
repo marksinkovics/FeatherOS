@@ -13762,3 +13762,14 @@ TEST_CASE("a release before the content is whole stays a click", "[desk][drag]")
     CHECK(Find(told, W::Opcode::DragEnd) != nullptr);
     CHECK(!f.rig.server.CurrentDrag().Active());
 }
+
+TEST_CASE("drag types declared during a drag do not count for it", "[desk][drag]")
+{
+    DragRig f(false, true);
+    f.rig.Req(DragRig::Target, 1, TypesOf("txt"));
+    f.Start(DragRig::Files, DroppedFiles);
+    f.rig.Req(DragRig::Target, 1, TypesOf("jpg"));
+    f.Fresh();
+    f.Hover();
+    CHECK(Find(f.rig.New(DragRig::Target), W::Opcode::DragEnter) == nullptr);
+}

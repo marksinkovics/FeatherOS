@@ -626,3 +626,13 @@ TEST_CASE("terminal drop: text is filtered as R9 says", "[terminal][drag]")
     CHECK(Drop(rig, Dropped("one\n")));
     CHECK(rig.pty.written == "\x1b[200~one\r\x1b[201~");
 }
+
+TEST_CASE("terminal session: a dropped line break cannot hide behind what the filter removes",
+          "[terminal][drag]")
+{
+    CHECK(DroppedText("cmd\n\x01", false) == "cmd");
+    CHECK(DroppedText("a\r\nb\r\n\x1b", false) == "a\rb");
+    const std::string cut(Session::PasteBytes - 1, 'x');
+    CHECK(DroppedText(cut + "\nmore", false) == cut);
+    CHECK(DroppedText("cmd\n", true) == "cmd\n");
+}

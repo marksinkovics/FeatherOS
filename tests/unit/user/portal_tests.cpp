@@ -673,3 +673,9 @@ TEST_CASE("portal never hands over a dropped file from Library", "[portal]")
     CHECK(Drop(files, Record(7, 1, 0, "/home/u/docs/a.txt")) == DropVerdict::InLibrary);
     CHECK(files.opens == 0);
 }
+
+TEST_CASE("portal: drag 0 starts no wait", "[portal][drag]")
+{
+    CHECK_FALSE(ValidTakeDrop(UI::PortalTakeDrop{0}));
+    CHECK(ValidTakeDrop(UI::PortalTakeDrop{1}));
+}

@@ -282,3 +282,22 @@ TEST_CASE("files move: a staged folder cannot replace a file", "[files][move]")
           Failure::KindMismatch);
     CHECK(files.Data("/home/b/x") == "file");
 }
+
+TEST_CASE("files move: a link never replaces the file it points at", "[files][move]")
+{
+    FakeFiles files;
+    files.AddFile("/home/b/x", "only copy");
+    files.AddLink("/home/a/x", "/home/b/x");
+    files.AddDir("/home/b/.replacing-1");
+    files.AddLink("/home/b/.replacing-1/x", "/home/b/x");
+    Operations operations(files, "/home");
+    const Subject link = Shown(files, "/home/a", "x");
+    CHECK_FALSE(operations.PlanDrop(link, "/home/b", false).replaceable);
+    CHECK_FALSE(operations.PlanDrop(link, "/home/b", true).replaceable);
+    CHECK_FALSE(
+        operations.Move(link, "/home/b", OnClash::Replace, files.InfoOf("/home/b/x")).Ok());
+    CHECK_FALSE(operations
+                    .CommitStaged("/home/b/.replacing-1", "x", "/home/b", files.InfoOf("/home/b/x"))
+                    .Ok());
+    CHECK(files.Data("/home/b/x") == "only copy");
+}
