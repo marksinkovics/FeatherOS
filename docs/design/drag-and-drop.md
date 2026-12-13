@@ -192,3 +192,10 @@ D0 to D3 are security relevant and need a review pass.
 - The source is told nothing of the outcome beyond `HostEvent::DragEnd`; no widget hook yet.
 - Per-item highlight in `IconGrid`, `ListView`, `TableView` and the text controls' drag are not in this step (D6, D9).
 - `dragtest` drags text within one window; the `ELEMENTS` smoke runs it (drop, then Escape).
+
+### D7 (dock and Trash targets, desktop icons; built on D4)
+
+- Targets: the dock's and the desk's Trash (files, move), and Notes and Viewer in the dock (files, copy; `shell/drops.cpp`). The hover says nothing about names, so both apps light up for any files drag; a type they do not take is refused at the drop with a notice.
+- Sources: the desk's Home icon, copy only. System and Trash carry nothing.
+- Not built: a drop on the desk's Home (needs D5's `Operations::Move`), and a drop on a hidden auto-hiding dock (it is not revealed by a drag).
+- `dragtest FILE...` offers files, for the `shell_ui_drag` smoke (matrix 460, 461).

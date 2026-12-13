@@ -497,3 +497,24 @@ TEST_CASE("dock view: customize mode removes by the cross and reorders by a drag
     CHECK(heard.size() == 1);
     CHECK(heard[0].rfind("remove ", 0) == 0);
 }
+
+TEST_CASE("dock view: a tile takes files only where the item would use them", "[dock][drag]")
+{
+    Fixture fixture;
+    UI::Widget* tile = fixture.TileOf(0);
+    REQUIRE(tile != nullptr);
+    UI::DragInfo info;
+    info.kind = Wire::ClipboardKind::Files;
+    info.actions = Wire::DragCopy | Wire::DragMove;
+    info.count = 1;
+    // "a" opens no documents.
+    CHECK(tile->OnDragOver(info, {1, 1}) == 0);
+
+    fixture.dock.SetTrash(true);
+    fixture.dock.Update(fixture.mirror, fixture.registry, 0);
+    fixture.Rebuild();
+    UI::Widget* trash = fixture.view->ChildAt(fixture.view->ChildCount() - 1);
+    CHECK(trash->OnDragOver(info, {1, 1}) == Wire::DragMove);
+    info.actions = Wire::DragCopy;
+    CHECK(trash->OnDragOver(info, {1, 1}) == 0);
+}

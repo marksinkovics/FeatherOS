@@ -1,0 +1,51 @@
+#ifndef FEATHEROS_USER_DESKTOP_SHELL_DROPS_H
+#define FEATHEROS_USER_DESKTOP_SHELL_DROPS_H
+
+#include "user/desktop/session/session_client.h"
+#include "user/desktop/trash/trash.h"
+#include "user/ui/drag.h"
+
+#include <stddef.h>
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// What the dock and the desk do with a drag (docs/design/drag-and-drop.md, D7).
+namespace FeatherOS::Desktop::Shell
+{
+
+enum class DocumentDrop : uint8_t
+{
+    Ready,
+    // An entry no longer names the file the source meant (R6).
+    Changed,
+    Unreadable,
+    // The app does not take a file of this type.
+    NotTaken,
+};
+
+// Opens every entry as a document for the app `app`. Anything but Ready leaves nothing open and
+// *failed is the entry's last name. A Ready request is closed with CloseDocuments.
+DocumentDrop OpenDocuments(const std::vector<UI::FileListEntry>& entries, std::string_view app,
+                           Session::LaunchWith* with, std::string* failed);
+void CloseDocuments(Session::LaunchWith& with);
+
+struct TrashDrop
+{
+    size_t moved = 0;
+    // The last name and the sentence of the first entry that stayed; both empty when none did.
+    std::string failed;
+    std::string reason;
+};
+
+TrashDrop TrashDropped(Trash::Files& files, std::string_view home,
+                       const std::vector<UI::FileListEntry>& entries, std::string_view date);
+
+// A folder offered as a file drag. Copy only, so that no target may move it away.
+std::optional<UI::DragData> FolderDrag(const std::string& path);
+
+} // namespace FeatherOS::Desktop::Shell
+
+#endif

@@ -1,0 +1,155 @@
+#include "user/desktop/shell/drops.h"
+
+#include "user/apps/files/open_with.h"
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <utility>
+
+namespace FeatherOS::Desktop::Shell
+{
+
+namespace
+{
+
+std::string LastName(const std::string& path)
+{
+    return path.substr(path.rfind('/') + 1);
+}
+
+std::string_view DocumentApp(FilesApp::OpenKind kind)
+{
+    switch (kind)
+    {
+    case FilesApp::OpenKind::Text:
+        return "notes";
+    case FilesApp::OpenKind::Image:
+        return "viewer";
+    case FilesApp::OpenKind::None:
+        break;
+    }
+    return {};
+}
+
+DocumentDrop OpenDocument(const UI::FileListEntry& entry, std::string_view app, int* opened)
+{
+    // Non-blocking: the path may have become a FIFO since the drag started.
+    const int descriptor = open(entry.path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    if (descriptor < 0)
+    {
+        return UI::FileStillThere(entry) ? DocumentDrop::Unreadable : DocumentDrop::Changed;
+    }
+    struct stat status = {};
+    DocumentDrop result = DocumentDrop::Ready;
+    if (fstat(descriptor, &status) != 0 || static_cast<uint64_t>(status.st_dev) != entry.volume ||
+        static_cast<uint64_t>(status.st_ino) != entry.node)
+    {
+        result = DocumentDrop::Changed;
+    }
+    else if (!S_ISREG(status.st_mode))
+    {
+        result = DocumentDrop::NotTaken;
+    }
+    else
+    {
+        char head[FilesApp::HeadBytes];
+        // The app gets this descriptor, so it is left at the start.
+        const ssize_t got = read(descriptor, head, sizeof(head));
+        if (got < 0 || lseek(descriptor, 0, SEEK_SET) != 0)
+        {
+            result = DocumentDrop::Unreadable;
+        }
+        else if (DocumentApp(FilesApp::Classify(LastName(entry.path),
+                                                {head, static_cast<size_t>(got)})) != app)
+        {
+            result = DocumentDrop::NotTaken;
+        }
+    }
+    if (result != DocumentDrop::Ready)
+    {
+        close(descriptor);
+        return result;
+    }
+    *opened = descriptor;
+    return result;
+}
+
+} // namespace
+
+DocumentDrop OpenDocuments(const std::vector<UI::FileListEntry>& entries, std::string_view app,
+                           Session::LaunchWith* with, std::string* failed)
+{
+    for (const UI::FileListEntry& entry : entries)
+    {
+        int descriptor = -1;
+        const DocumentDrop result = OpenDocument(entry, app, &descriptor);
+        if (result != DocumentDrop::Ready)
+        {
+            CloseDocuments(*with);
+            *failed = LastName(entry.path);
+            return result;
+        }
+        with->documents.push_back({entry.path, descriptor});
+    }
+    return DocumentDrop::Ready;
+}
+
+void CloseDocuments(Session::LaunchWith& with)
+{
+    for (const Session::LaunchWithDocument& document : with.documents)
+    {
+        close(document.descriptor);
+    }
+    with.documents.clear();
+}
+
+TrashDrop TrashDropped(Trash::Files& files, std::string_view home,
+                       const std::vector<UI::FileListEntry>& entries, std::string_view date)
+{
+    Trash::Trash trash(files, std::string(home));
+    TrashDrop done;
+    for (const UI::FileListEntry& entry : entries)
+    {
+        const char* reason = "It changed since the drag started";
+        if (UI::FileStillThere(entry))
+        {
+            std::string name;
+            const Trash::Result result = trash.Put(entry.path, date, &name);
+            if (result.Ok())
+            {
+                ++done.moved;
+                continue;
+            }
+            reason = Trash::Describe(result.status);
+        }
+        if (done.reason.empty())
+        {
+            done.failed = LastName(entry.path);
+            done.reason = reason;
+        }
+    }
+    return done;
+}
+
+std::optional<UI::DragData> FolderDrag(const std::string& path)
+{
+    struct stat status = {};
+    if (lstat(path.c_str(), &status) != 0 || !S_ISDIR(status.st_mode))
+    {
+        return std::nullopt;
+    }
+    UI::DragData data;
+    data.kind = Wire::ClipboardKind::Files;
+    data.actions = Wire::DragCopy;
+    data.bytes = UI::EncodeFileList(
+        {{static_cast<uint64_t>(status.st_dev), static_cast<uint64_t>(status.st_ino), path}});
+    if (data.bytes.empty())
+    {
+        return std::nullopt;
+    }
+    return data;
+}
+
+} // namespace FeatherOS::Desktop::Shell

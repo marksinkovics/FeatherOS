@@ -1,5 +1,7 @@
 #include "user/desktop/shell/dock_model.h"
 
+#include "user/desktop/session/session_wire.h"
+
 #include "user/desktop/wire/glyphs.h"
 #include "user/ui/tokens.h"
 
@@ -533,6 +535,21 @@ void DockModel::OpenOrNotify(const DockItem& item, DockActions& actions) const
     {
         actions.Notify(item.name + " has no window to open");
     }
+}
+
+uint32_t DockDropAction(const DockItem& item, Wire::ClipboardKind kind, uint32_t count)
+{
+    if (kind != Wire::ClipboardKind::Files || count == 0)
+    {
+        return 0;
+    }
+    if (item.kind == DockKind::Trash)
+    {
+        return Wire::DragMove;
+    }
+    const bool takes = item.kind == DockKind::App && item.launched && item.registered &&
+                       (item.id == "notes" || item.id == "viewer");
+    return takes && count <= Session::MaxDocuments ? Wire::DragCopy : 0;
 }
 
 void DockModel::Click(size_t index, DockActions& actions) const

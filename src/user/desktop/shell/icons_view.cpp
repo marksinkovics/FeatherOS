@@ -126,6 +126,34 @@ public:
         return event.kind == UI::PointerKind::Release;
     }
 
+    std::optional<UI::DragData> DragContent(UI::Point) override
+    {
+        return m_view.m_callbacks.drag ? m_view.m_callbacks.drag(m_icon) : std::nullopt;
+    }
+
+    uint32_t OnDragOver(const UI::DragInfo& info, UI::Point) override
+    {
+        const bool takes = m_icon == DeskIcon::Trash && info.kind == Wire::ClipboardKind::Files &&
+                           (info.actions & Wire::DragMove) != 0;
+        SetTarget(takes);
+        return takes ? Wire::DragMove : 0;
+    }
+
+    void OnDragLeave() override
+    {
+        SetTarget(false);
+    }
+
+    bool OnDrop(const UI::DropData& data, UI::Point, uint32_t) override
+    {
+        if (!m_view.m_callbacks.trash)
+        {
+            return false;
+        }
+        m_view.m_callbacks.trash(data);
+        return true;
+    }
+
     void Paint(Graphics::Canvas& canvas, const UI::PaintContext& context) override
     {
         const UI::Theme& theme = context.theme;
@@ -149,13 +177,18 @@ public:
         const int32_t size = Px(DeskIconSize);
         const int32_t left = (bounds.width - size) / 2;
         const bool selected = m_view.m_selected == m_icon;
-        if (selected || Hovered())
+        if (selected || Hovered() || m_target)
         {
             canvas.FillRoundedRectangle({0, 0, bounds.width, bounds.height}, Px(LabelRadius),
                                         theme.accent_soft);
         }
         UI::DrawAppTile(canvas, {left, Px(LabelGap), size, size}, tile, UI::TileStyle::Full,
                         Scale());
+        if (m_target)
+        {
+            canvas.StrokeRoundedRectangle({0, 0, bounds.width, bounds.height}, Px(LabelRadius),
+                                          Px(2), theme.accent);
+        }
         Text::Style style = UI::StyleOf(UI::TypeRole::Body, Scale());
         m_label.Set(std::string_view(DeskIconName(m_icon)), UI::FontSetOf(style), style, {});
         const auto extent = m_label.Extent();
@@ -168,8 +201,18 @@ public:
     }
 
 private:
+    void SetTarget(bool target)
+    {
+        if (target != m_target)
+        {
+            m_target = target;
+            Invalidate();
+        }
+    }
+
     DeskIconsView& m_view;
     DeskIcon m_icon;
+    bool m_target = false;
     Text::Layout m_label;
 };
 

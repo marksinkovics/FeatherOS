@@ -271,6 +271,7 @@ add_executable(featheros_unit_tests
     user/desktop/feather_lists_tests.cpp
     user/desktop/feather_tests.cpp
     user/desktop/icons_tests.cpp
+    user/desktop/drops_tests.cpp
     user/desktop/frame_menu_tests.cpp
     user/desktop/frame_stats_tests.cpp
     user/desktop/log_budget_tests.cpp
@@ -703,6 +704,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/shell/score.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/settings.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/shell_app.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/shell/drops.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/status.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/toast_layer.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/shell/trash_state.cpp"

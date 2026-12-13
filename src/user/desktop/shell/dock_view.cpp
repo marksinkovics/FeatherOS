@@ -91,6 +91,32 @@ public:
         }
     }
 
+    uint32_t OnDragOver(const UI::DragInfo& info, UI::Point) override
+    {
+        const uint32_t action = m_view.m_editing ? 0
+                                                 : DockDropAction(m_view.m_model.Items()[m_item],
+                                                                  info.kind, info.count) &
+                                                       info.actions;
+        SetTarget(action != 0);
+        return action;
+    }
+
+    void OnDragLeave() override
+    {
+        SetTarget(false);
+    }
+
+    bool OnDrop(const UI::DropData& data, UI::Point, uint32_t) override
+    {
+        if (!m_view.m_callbacks.files)
+        {
+            return false;
+        }
+        // The callback may rebuild the dock and destroy this tile.
+        m_view.m_callbacks.files(m_item, data);
+        return true;
+    }
+
     void Paint(Graphics::Canvas& canvas, const UI::PaintContext& context) override
     {
         const DockItem& item = m_view.m_model.Items()[m_item];
@@ -119,6 +145,10 @@ public:
             UI::DrawAppTile(canvas, {at, 0, size, size}, tile, UI::TileStyle::Full, Scale());
             break;
         }
+        if (m_target)
+        {
+            DrawEditOutline(canvas, IconRect(), Px(2), context.theme.accent);
+        }
         if (editable)
         {
             const UI::Rectangle icon = IconRect();
@@ -128,6 +158,15 @@ public:
     }
 
 private:
+    void SetTarget(bool target)
+    {
+        if (target != m_target)
+        {
+            m_target = target;
+            Invalidate();
+        }
+    }
+
     // The icon inside the tile, at rest.
     UI::Rectangle IconRect() const
     {
@@ -216,6 +255,7 @@ private:
 
     DockView& m_view;
     size_t m_item;
+    bool m_target = false;
     bool m_down = false;
     bool m_moved = false;
     UI::Point m_press{0, 0};

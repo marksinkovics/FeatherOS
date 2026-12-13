@@ -4,6 +4,7 @@
 #include "user/desktop/session/directory_source.h"
 #include "user/desktop/session/session_client.h"
 #include "user/desktop/shell/bar_menus.h"
+#include "user/desktop/shell/drops.h"
 #include "user/desktop/shell/feather_model.h"
 #include "user/desktop/shell/quill_state.h"
 #include "user/desktop/shell/status.h"
@@ -1350,6 +1351,7 @@ bool ShellApp::OpenDock()
         m_dock.MovePin(item, IsVertical(m_dock.Position()) ? at.y : at.x, *this);
         RefreshEditBar();
     };
+    callbacks.files = [this](size_t item, const UI::DropData& data) { DropOnDock(item, data); };
     callbacks.slid = [this](bool hidden)
     {
         if (hidden && !m_dock_tucked)
@@ -1557,6 +1559,17 @@ void ShellApp::OpenIcons()
         }
         Say("desk focus left");
     };
+    callbacks.drag = [this](DeskIcon icon) -> std::optional<UI::DragData>
+    {
+        const char* home = getenv("HOME");
+        if (icon != DeskIcon::Home || home == nullptr || home[0] != '/')
+        {
+            return std::nullopt;
+        }
+        Say("desk drag %s", DeskIconName(icon));
+        return FolderDrag(home);
+    };
+    callbacks.trash = [this](const UI::DropData& data) { DropOnTrash(data); };
     auto view = std::make_unique<DeskIconsView>(std::move(callbacks));
     view->SetTrashFull(m_trash == TrashContents::Full);
     m_icons_window = m_application.OpenLayer(DeskIconsView::Placement(Scale()),
@@ -2555,6 +2568,62 @@ void ShellApp::OpenTrash()
     }
     const std::string folder = std::string(home) + "/.trash/files";
     LaunchWithNote("files", folder);
+}
+
+void ShellApp::DropOnDock(size_t item, const UI::DropData& data)
+{
+    if (item >= m_dock.Items().size() || data.restricted)
+    {
+        return;
+    }
+    if (m_dock.Items()[item].kind == DockKind::Trash)
+    {
+        DropOnTrash(data);
+        return;
+    }
+    // Copies: a launch rebuilds the dock's items.
+    const std::string id = m_dock.Items()[item].id;
+    const std::string app = m_dock.Items()[item].name;
+    Session::LaunchWith with;
+    std::string failed;
+    const DocumentDrop result = OpenDocuments(data.files, id, &with, &failed);
+    Say("drop app %s documents %zu result %d", Plain(id.c_str()).c_str(), with.documents.size(),
+        static_cast<int>(result));
+    if (result == DocumentDrop::Ready)
+    {
+        LaunchWithRequest(id, with);
+        CloseDocuments(with);
+        return;
+    }
+    const std::string reason =
+        result == DocumentDrop::Changed ? "It changed since the drag started"
+        : result == DocumentDrop::Unreadable
+            ? "This file cannot be read"
+            : std::string(Text::Foreign(app).Bytes()) + " does not open this file";
+    PostOwn(LaunchFailedText(Text::Foreign(failed).Bytes(), reason));
+}
+
+void ShellApp::DropOnTrash(const UI::DropData& data)
+{
+    const char* home = getenv("HOME");
+    if (data.restricted || home == nullptr || home[0] != '/')
+    {
+        return;
+    }
+    const time_t now = time(nullptr);
+    struct tm parts;
+    gmtime_r(&now, &parts);
+    char date[32];
+    snprintf(date, sizeof(date), "%04d-%02d-%02dT%02d:%02d:%02d", parts.tm_year + 1900,
+             parts.tm_mon + 1, parts.tm_mday, parts.tm_hour, parts.tm_min, parts.tm_sec);
+    Trash::SystemFiles files;
+    const TrashDrop done = TrashDropped(files, home, data.files, date);
+    Say("drop trash %zu of %zu", done.moved, data.files.size());
+    if (!done.reason.empty())
+    {
+        PostOwn(TrashDropFailedText(Text::Foreign(done.failed).Bytes(), done.reason));
+    }
+    ReadTrash();
 }
 
 void ShellApp::EmptyTrash()
