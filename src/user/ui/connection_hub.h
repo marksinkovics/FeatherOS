@@ -116,6 +116,12 @@ private:
     void OnMenuChosen(uint32_t serial, uint32_t id) override;
     void OnNotifyActivated(uint32_t id) override;
     void OnClipboardData(const Desktop::Wire::ClipboardSet& chunk) override;
+    void OnDragEnter(Desktop::Window* window, const Desktop::Wire::DragEnter& body) override;
+    void OnDragMotion(Desktop::Window* window, const Desktop::Wire::DragMotion& body) override;
+    void OnDragLeave(Desktop::Window* window) override;
+    void OnDragDrop(Desktop::Window* window, const Desktop::Wire::DragDrop& body) override;
+    void OnDragData(const Desktop::Wire::ClipboardSet& chunk) override;
+    void OnDragEnd(const Desktop::Wire::DragEnd& body) override;
     void OnSettingChanged(const Desktop::Wire::SettingValue& value) override;
     void OnAccessState(uint32_t flags) override;
     bool OnAccessQuery(uint32_t surface, const Desktop::Wire::AccessQuery& query) override;
@@ -133,6 +139,7 @@ private:
     };
     static constexpr size_t MaxQueuedActions = 32;
     WindowHost* HostOfSurface(uint32_t surface) const;
+    bool StartDrag(WindowHost& host, const DragData& data);
     void RunQueuedActions();
 
     Desktop::Connection& m_connection;
@@ -143,6 +150,13 @@ private:
     AppHandler* m_handler = nullptr;
     uint64_t m_order = 0;
     bool m_ended = false;
+    // The drag this program started, the one over it, and the drop whose content is arriving.
+    WindowHost* m_drag_source = nullptr;
+    uint32_t m_drag_id = 0;
+    DragInfo m_drag_over;
+    WindowHost* m_drop_host = nullptr;
+    Desktop::Wire::DragDrop m_drop = {};
+    Desktop::Wire::ClipboardAssembly m_drop_content;
     bool m_wake = false;
     uint64_t m_wake_at = std::numeric_limits<uint64_t>::max();
     bool m_wait_sent = false;

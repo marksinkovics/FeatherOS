@@ -62,6 +62,12 @@ public:
         virtual void OnPress(const std::vector<Widget*>& chain) = 0;
         virtual void OnSettle() = 0;
         virtual void OnAnimate(Widget& widget) = 0;
+        // A held press became a drag. False when none can be started.
+        virtual bool OnDragStart(const DragData& data)
+        {
+            (void)data;
+            return false;
+        }
     };
 
     // More rectangles of damage than this become their bounding box.
@@ -133,6 +139,11 @@ public:
     bool DispatchPointer(const PointerEvent& event);
     // Ends a capture with a Cancel event for the widget.
     void CancelCapture();
+    // A drag from any program over `position`: the action the widget under it would take.
+    uint32_t DragOver(const DragInfo& info, Point position);
+    void DragLeave();
+    // False unless the widget at the position takes `action` and the data.
+    bool Drop(const DropData& data, const DragInfo& info, Point position, uint32_t action);
     Widget* Captured() const;
     // The hovered widgets, the deepest first.
     const std::vector<Widget*>& HoverChain() const;
@@ -208,6 +219,7 @@ private:
     void BeginCapture(Widget& widget);
     void EndCapture();
     void SettleCapture();
+    void StartDrag(Point position);
     void StateChanged(Widget& widget);
 
     Size m_size;
@@ -229,6 +241,9 @@ private:
     int32_t m_scale = 1000;
     std::vector<Widget*> m_hover;
     Widget* m_capture;
+    Widget* m_drop = nullptr;
+    bool m_drag_armed = false;
+    Point m_drag_from{0, 0};
     bool m_inside;
     Point m_position;
     uint8_t m_buttons;

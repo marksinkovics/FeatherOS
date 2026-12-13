@@ -63,6 +63,18 @@ public:
     virtual bool Wait(uint64_t deadline_ms, HostEvent* event) = 0;
     virtual uint64_t NowMs() = 0;
     virtual void SetPointerShape(PointerId shape) = 0;
+    // Drag and drop, for hosts on the desktop. False when the drag could not be asked for; a
+    // DragEnd event follows a true one.
+    virtual bool StartDrag(const DragData& data)
+    {
+        (void)data;
+        return false;
+    }
+    virtual void AcceptDrag(uint32_t drag, uint32_t action)
+    {
+        (void)drag;
+        (void)action;
+    }
     virtual void SetTitle(const char* title) = 0;
     // A popup surface of `size` (the buffer's, margins included) placed beside the window's
     // anchor; its pointer events and its PopupDone name the returned host. Null when the host

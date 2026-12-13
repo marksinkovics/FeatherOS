@@ -232,10 +232,12 @@ private:
     void OnPress(const std::vector<Widget*>& chain) override;
     void OnSettle() override;
     void OnAnimate(Widget& widget) override;
+    bool OnDragStart(const DragData& data) override;
 
     void Changed();
     uint64_t Now();
     void DispatchPointer(const HostEvent& event);
+    void DispatchDrag(const HostEvent& event);
     void DispatchPopupPointer(const HostEvent& event);
     bool OpenPopupMenu(MenuModel model, const Rectangle& anchor, PopupSide side,
                        uint32_t anchor_id = 0);
@@ -344,6 +346,10 @@ private:
     PopupSide m_tip_side = PopupSide::Above;
 
     uint8_t m_buttons;
+    // A drag that started here has not ended, and what was last answered to one over this window.
+    bool m_dragging = false;
+    uint32_t m_drag_answered = 0;
+    uint32_t m_drag_answer = 0;
     bool m_click_valid;
     uint64_t m_click_time;
     Point m_click_position;

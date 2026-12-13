@@ -63,6 +63,8 @@ public:
     bool Wait(uint64_t deadline_ms, HostEvent* event) override;
     uint64_t NowMs() override;
     void SetPointerShape(PointerId shape) override;
+    bool StartDrag(const DragData& data) override;
+    void AcceptDrag(uint32_t drag, uint32_t action) override;
     void SetTitle(const char* title) override;
     std::unique_ptr<SurfaceHost> OpenPopup(const PopupPlacement& placement, Size size,
                                            PopupKind kind) override;
@@ -114,6 +116,12 @@ private:
                          uint32_t modifiers);
     void OnPointerScroll(Desktop::Window* window, int32_t horizontal, int32_t vertical,
                          uint32_t time_ms);
+    // The window's drag events; a popup is told nothing.
+    void OnDragOver(Desktop::Window* window, const DragInfo& info, Point position);
+    void OnDragLeave(Desktop::Window* window);
+    void QueueDrop(const DragInfo& info, Point position, uint32_t action,
+                   std::shared_ptr<const DropData> drop);
+    void QueueDragEnd(uint32_t action);
     void OnKeyEnter(Desktop::Window* window, uint32_t modifiers);
     void OnKeyLeave(Desktop::Window* window);
     void OnKey(Desktop::Window* window, uint32_t code, uint32_t kind, uint32_t modifiers,

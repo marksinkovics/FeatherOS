@@ -79,6 +79,13 @@ public:
     // A chunk of the text asked for with ClipboardGet; already checked by
     // Wire::ValidClipboardChunk.
     virtual void OnClipboardData(const Wire::ClipboardSet& chunk);
+    virtual void OnDragEnter(Window* window, const Wire::DragEnter& body);
+    virtual void OnDragMotion(Window* window, const Wire::DragMotion& body);
+    virtual void OnDragLeave(Window* window);
+    virtual void OnDragDrop(Window* window, const Wire::DragDrop& body);
+    // A chunk of a drop's content; `serial` is the drag's number.
+    virtual void OnDragData(const Wire::ClipboardSet& chunk);
+    virtual void OnDragEnd(const Wire::DragEnd& body);
     // The shell's value of a setting (M44 1.6), only to a process with the Settings role: `serial`
     // is the one the process gave its SettingSet, 0 for a change it did not ask for. The text is
     // `key=value`, `key=` for a refusal, and has passed Wire::ValidSettingValue.
@@ -257,6 +264,10 @@ public:
     bool MenuState(uint32_t serial, uint32_t id, uint32_t flags);
     bool AppMenuChoose(uint32_t app, uint32_t serial, uint32_t id);
     bool ClipboardSet(const Wire::ClipboardSet& chunk);
+    // DragStart and the content after it, for the press of `button` that is held now.
+    bool DragStart(uint32_t id, uint32_t kind, uint32_t actions, uint32_t button,
+                   std::string_view bytes);
+    bool DragAccept(const Window& window, uint32_t drag, uint32_t action);
     bool ClipboardGet(uint32_t serial);
     // The Settings role's ask (M44 1.6): `key=value` sets, `key` asks. Sent as it is; the answer is
     // OnSettingChanged. SettingValue is the shell's answer or its own change, `serial` as the

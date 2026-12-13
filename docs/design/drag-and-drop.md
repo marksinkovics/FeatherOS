@@ -183,3 +183,12 @@ D0 to D3 are security relevant and need a review pass.
 - While a modal layer is mapped, only it and its popups are targets.
 - `DragStart` needs the seat the server last applied actions to; the drag image is the desk's (`compositor/drag_image.*`), in the Top layer, without input.
 - Esc is taken while a drag is collecting or going on.
+
+### D4 (client, toolkit, `dragtest`)
+
+- The content is assembled and checked in `UI::ConnectionHub`, not in `application.cpp`, so a program without an `Application` takes drops too. `DecodeFileList` runs again there; a bad set delivers nothing.
+- The toolkit does not filter files. A receiver checks each entry with `UI::FileStillThere` before acting on it (R6).
+- Drags start from the left button only, from the window's own widgets; popups are neither source nor target. A program has one drag of its own at a time.
+- The source is told nothing of the outcome beyond `HostEvent::DragEnd`; no widget hook yet.
+- Per-item highlight in `IconGrid`, `ListView`, `TableView` and the text controls' drag are not in this step (D6, D9).
+- `dragtest` drags text within one window; the `ELEMENTS` smoke runs it (drop, then Escape).

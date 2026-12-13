@@ -141,6 +141,14 @@ public:
 
     // True stops the event. The position of a pointer event is in this widget's coordinates.
     virtual bool OnPointer(const PointerEvent& event);
+    // Drag and drop, in the widget's coordinates. DragContent is asked once a press, after it
+    // moved 4 design pixels. OnDragOver returns the action it would take, 0 for none, and is
+    // asked again on every motion; a widget that returned one gets OnDragLeave when the drag
+    // goes elsewhere, ends, or was dropped.
+    virtual std::optional<DragData> DragContent(Point position);
+    virtual uint32_t OnDragOver(const DragInfo& info, Point position);
+    virtual void OnDragLeave();
+    virtual bool OnDrop(const DropData& data, Point position, uint32_t action);
     virtual bool OnKey(const KeyEvent& event);
     virtual bool OnText(char32_t code_point);
     // Text an input method made final, as one string; true takes it. Nothing by default.

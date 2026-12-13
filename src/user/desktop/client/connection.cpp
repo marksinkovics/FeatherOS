@@ -31,6 +31,12 @@ void Listener::OnQuitRequested() {}
 void Listener::OnOpenWindow() {}
 void Listener::OnMenuChosen(uint32_t, uint32_t) {}
 void Listener::OnClipboardData(const Wire::ClipboardSet&) {}
+void Listener::OnDragEnter(Window*, const Wire::DragEnter&) {}
+void Listener::OnDragMotion(Window*, const Wire::DragMotion&) {}
+void Listener::OnDragLeave(Window*) {}
+void Listener::OnDragDrop(Window*, const Wire::DragDrop&) {}
+void Listener::OnDragData(const Wire::ClipboardSet&) {}
+void Listener::OnDragEnd(const Wire::DragEnd&) {}
 void Listener::OnNotifyActivated(uint32_t) {}
 void Listener::OnSettingChanged(const Wire::SettingValue&) {}
 void Listener::OnAccessState(uint32_t) {}
@@ -107,6 +113,49 @@ bool Connection::SetAppFlags(uint32_t flags)
 bool Connection::ClipboardSet(const Wire::ClipboardSet& chunk)
 {
     return SendNow(0, chunk);
+}
+
+bool Connection::DragStart(uint32_t id, uint32_t kind, uint32_t actions, uint32_t button,
+                           std::string_view bytes)
+{
+    if (bytes.empty() || bytes.size() > Wire::MaxClipboardBytes ||
+        !SendNow(0, Wire::DragStart{id, kind, actions, button}))
+    {
+        return false;
+    }
+    size_t offset = 0;
+    do
+    {
+        // The content is more than the queue holds: chunks go only into room.
+        if (QueuedBytes() + Wire::MaxMessageSize > MaxQueuedBytes / 2)
+        {
+            Flush(1000);
+            if (QueuedBytes() + Wire::MaxMessageSize > MaxQueuedBytes / 2)
+            {
+                return false;
+            }
+        }
+        Wire::ClipboardSet chunk = {};
+        chunk.serial = id;
+        const size_t take = std::min<size_t>(Wire::ClipboardChunkLength, bytes.size() - offset);
+        chunk.length = static_cast<uint32_t>(take);
+        std::copy_n(bytes.data() + offset, take, chunk.text);
+        const bool last = offset + take == bytes.size();
+        chunk.flags = (offset == 0 ? Wire::ClipboardFirst : 0U) |
+                      (last ? Wire::ClipboardLast : 0U) | Wire::ClipboardDrag |
+                      (kind << Wire::ClipboardKindShift);
+        if (!ClipboardSet(chunk))
+        {
+            return false;
+        }
+        offset += take;
+    } while (offset < bytes.size());
+    return true;
+}
+
+bool Connection::DragAccept(const Window& window, uint32_t drag, uint32_t action)
+{
+    return SendNow(window.Number(), Wire::DragAccept{drag, action});
 }
 
 bool Connection::ClipboardGet(uint32_t serial)
@@ -1244,6 +1293,16 @@ bool Connection::Handle(const Wire::Message& message)
         {
             m_listener->OnClipboardData(message.body.clipboard_set);
         }
+        else if (m_listener != nullptr && Wire::ValidDragChunk(message.body.clipboard_set))
+        {
+            m_listener->OnDragData(message.body.clipboard_set);
+        }
+        return true;
+    case Opcode::DragEnd:
+        if (m_listener != nullptr)
+        {
+            m_listener->OnDragEnd(message.body.drag_end);
+        }
         return true;
     default:
         return HandleWindowEvent(message);
@@ -1379,6 +1438,30 @@ bool Connection::HandleWindowEvent(const Wire::Message& message)
             listener->OnPointerButton(window, body.pointer_button.button,
                                       body.pointer_button.pressed != 0, body.pointer_button.time,
                                       body.pointer_button.modifiers);
+        }
+        return true;
+    case Opcode::DragEnter:
+        if (listener != nullptr)
+        {
+            listener->OnDragEnter(window, body.drag_enter);
+        }
+        return true;
+    case Opcode::DragMotion:
+        if (listener != nullptr)
+        {
+            listener->OnDragMotion(window, body.drag_motion);
+        }
+        return true;
+    case Opcode::DragLeave:
+        if (listener != nullptr)
+        {
+            listener->OnDragLeave(window);
+        }
+        return true;
+    case Opcode::DragDrop:
+        if (listener != nullptr)
+        {
+            listener->OnDragDrop(window, body.drag_drop);
         }
         return true;
     case Opcode::PointerScroll:

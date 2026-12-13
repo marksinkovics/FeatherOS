@@ -828,6 +828,59 @@ uint8_t Window::CountClick(const HostEvent& event)
     return count;
 }
 
+bool Window::OnDragStart(const DragData& data)
+{
+    m_dragging = m_host.StartDrag(data);
+    return m_dragging;
+}
+
+void Window::DispatchDrag(const HostEvent& event)
+{
+    // A popup is no target.
+    if (event.surface != nullptr)
+    {
+        return;
+    }
+    switch (event.kind)
+    {
+    case HostEventKind::DragOver:
+    {
+        const uint32_t action = m_root.DragOver(event.drag, event.position);
+        if (event.drag.drag != m_drag_answered)
+        {
+            m_drag_answered = event.drag.drag;
+            m_drag_answer = 0;
+        }
+        if (action != m_drag_answer)
+        {
+            m_drag_answer = action;
+            m_host.AcceptDrag(event.drag.drag, action);
+        }
+        break;
+    }
+    case HostEventKind::DragLeave:
+        m_drag_answered = 0;
+        m_root.DragLeave();
+        break;
+    case HostEventKind::Drop:
+        m_drag_answered = 0;
+        if (event.drop != nullptr)
+        {
+            m_root.Drop(*event.drop, event.drag, event.position, event.drag_action);
+        }
+        else
+        {
+            m_root.DragLeave();
+        }
+        break;
+    case HostEventKind::DragEnd:
+        m_dragging = false;
+        break;
+    default:
+        break;
+    }
+}
+
 void Window::DispatchPointer(const HostEvent& event)
 {
     if (event.surface != nullptr)
@@ -865,6 +918,11 @@ void Window::DispatchPointer(const HostEvent& event)
         break;
     case HostEventKind::PointerLeave:
         pointer.kind = PointerKind::Leave;
+        // The compositor took the press for the drag: no release follows.
+        if (m_dragging)
+        {
+            m_buttons = 0;
+        }
         break;
     case HostEventKind::PointerMove:
         pointer.kind = PointerKind::Move;
@@ -1231,6 +1289,12 @@ void Window::Dispatch(const HostEvent& event, uint64_t now_ms)
         break;
     case HostEventKind::Commit:
         DispatchCommit(event);
+        break;
+    case HostEventKind::DragOver:
+    case HostEventKind::DragLeave:
+    case HostEventKind::Drop:
+    case HostEventKind::DragEnd:
+        DispatchDrag(event);
         break;
     }
     UpdateTextInput();

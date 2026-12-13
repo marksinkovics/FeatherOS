@@ -265,6 +265,10 @@ void Root::NoteStructureChange()
 // Called before `subtree` leaves the tree, while its ancestry is still readable.
 void Root::NoteRemoval(Widget& subtree)
 {
+    if (m_drop != nullptr && m_drop->Within(subtree))
+    {
+        m_drop = nullptr;
+    }
     std::erase_if(m_hover,
                   [&subtree](Widget* widget)
                   {
@@ -865,6 +869,84 @@ void Root::SettleCapture()
     }
 }
 
+void Root::StartDrag(Point position)
+{
+    if (!m_drag_armed || m_capture == nullptr ||
+        (m_buttons & static_cast<uint8_t>(Button::Left)) == 0)
+    {
+        return;
+    }
+    const int64_t dx = int64_t{position.x} - m_drag_from.x;
+    const int64_t dy = int64_t{position.y} - m_drag_from.y;
+    const int64_t slop = Px(4);
+    if (dx * dx + dy * dy <= slop * slop)
+    {
+        return;
+    }
+    m_drag_armed = false;
+    for (Widget* widget : ChainOf(*m_capture))
+    {
+        if (const std::optional<DragData> data = widget->DragContent(ToLocal(*widget, m_drag_from)))
+        {
+            if (m_observer != nullptr)
+            {
+                m_observer->OnDragStart(*data);
+            }
+            return;
+        }
+    }
+}
+
+uint32_t Root::DragOver(const DragInfo& info, Point position)
+{
+    Pass pass(*this);
+    Widget* target = nullptr;
+    uint32_t action = 0;
+    for (Widget* widget : HitChain(position.x, position.y))
+    {
+        if (!Attached(*widget) || !widget->Enabled())
+        {
+            continue;
+        }
+        action = widget->OnDragOver(info, ToLocal(*widget, position)) & info.actions;
+        if (action != 0)
+        {
+            target = widget;
+            break;
+        }
+    }
+    if (target != m_drop)
+    {
+        Widget* left = m_drop;
+        m_drop = target;
+        if (left != nullptr)
+        {
+            left->OnDragLeave();
+        }
+    }
+    return action;
+}
+
+void Root::DragLeave()
+{
+    Pass pass(*this);
+    Widget* left = m_drop;
+    m_drop = nullptr;
+    if (left != nullptr)
+    {
+        left->OnDragLeave();
+    }
+}
+
+bool Root::Drop(const DropData& data, const DragInfo& info, Point position, uint32_t action)
+{
+    Pass pass(*this);
+    const bool taken = DragOver(info, position) == action && m_drop != nullptr &&
+                       m_drop->OnDrop(data, ToLocal(*m_drop, position), action);
+    DragLeave();
+    return taken;
+}
+
 void Root::CancelCapture()
 {
     if (m_capture == nullptr)
@@ -957,6 +1039,10 @@ bool Root::DispatchPointer(const PointerEvent& event)
         if (m_capture != nullptr)
         {
             SetHover(ChainOf(*m_capture), event);
+            if (event.kind == PointerKind::Move)
+            {
+                StartDrag(event.position);
+            }
             Widget* captured = m_capture;
             return captured != nullptr && Deliver(*captured, event);
         }
@@ -969,6 +1055,7 @@ bool Root::DispatchPointer(const PointerEvent& event)
         m_inside = true;
         if (m_capture != nullptr)
         {
+            m_drag_armed = false;
             return Deliver(*m_capture, event);
         }
         const std::vector<Widget*> chain = HitChain(event.position.x, event.position.y);
@@ -988,6 +1075,8 @@ bool Root::DispatchPointer(const PointerEvent& event)
                 if (m_capture == nullptr && Attached(*widget))
                 {
                     BeginCapture(*widget);
+                    m_drag_armed = event.button == Button::Left;
+                    m_drag_from = event.position;
                 }
                 return true;
             }

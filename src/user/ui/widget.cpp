@@ -339,6 +339,23 @@ bool Widget::StateAffectsPaint() const
     return true;
 }
 
+std::optional<DragData> Widget::DragContent(Point)
+{
+    return std::nullopt;
+}
+
+uint32_t Widget::OnDragOver(const DragInfo&, Point)
+{
+    return 0;
+}
+
+void Widget::OnDragLeave() {}
+
+bool Widget::OnDrop(const DropData&, Point, uint32_t)
+{
+    return false;
+}
+
 bool Widget::OnPointer(const PointerEvent&)
 {
     return false;

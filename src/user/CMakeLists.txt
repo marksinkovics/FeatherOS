@@ -13,7 +13,7 @@ set(FEATHEROS_PROGRAMS
     ntp:ntp echod:echod script:script stty:stty cppbench:cppbench cxxtest:cxxtest mount:mount
     umount:umount ln:ln readlink:readlink df:df sync:sync fbtest:fbtest fbdemo:fbdemo fbbench:fbbench fontview:fontview
     uicard:uicard hwreport:hwreport lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
-    compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements
+    compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements dragtest:dragtest
     chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest limittest:limittest viewtest:viewtest settest:settest sudo:sudo su:su service:service sysconf:sysconf
     trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app viewer:viewer taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot portal:desktop/portal/portal_main portaltest:portaltest
     timezone:timezone
@@ -360,6 +360,7 @@ add_library(featheros_user_support STATIC
     ui/portal_client.cpp
     ui/fade.cpp
     ui/file_dialog.cpp
+    ui/drag.cpp
     ui/file_list.cpp
     ui/fonts.cpp
     ui/gallery.cpp

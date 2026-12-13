@@ -152,6 +152,8 @@ void ConnectionHub::Register(WindowHost* host)
 void ConnectionHub::Unregister(WindowHost* host)
 {
     std::erase(m_hosts, host);
+    m_drag_source = m_drag_source == host ? nullptr : m_drag_source;
+    m_drop_host = m_drop_host == host ? nullptr : m_drop_host;
 }
 
 WindowHost* ConnectionHub::OwnerOf(const Desktop::Window* window) const
@@ -427,9 +429,127 @@ void ConnectionHub::OnReconnected()
     // The new compositor says again what a reader wants.
     m_access_flags = 0;
     m_wait_sent = false;
+    // The old compositor took its drag with it.
+    if (m_drag_source != nullptr)
+    {
+        m_drag_source->QueueDragEnd(0);
+        m_drag_source = nullptr;
+    }
+    if (m_drop_host != nullptr)
+    {
+        m_drop_host->QueueDrop(m_drag_over, {0, 0}, 0, nullptr);
+        m_drop_host = nullptr;
+    }
     if (m_handler != nullptr)
     {
         m_handler->OnReconnected();
+    }
+}
+
+bool ConnectionHub::StartDrag(WindowHost& host, const DragData& data)
+{
+    constexpr uint32_t ButtonLeftCode = 0x110;
+    if (m_drag_source != nullptr)
+    {
+        return false;
+    }
+    if (++m_drag_id == 0)
+    {
+        ++m_drag_id;
+    }
+    if (!m_connection.DragStart(m_drag_id, static_cast<uint32_t>(data.kind), data.actions,
+                                ButtonLeftCode, data.bytes))
+    {
+        return false;
+    }
+    m_drag_source = &host;
+    return true;
+}
+
+void ConnectionHub::OnDragEnter(Desktop::Window* window, const Desktop::Wire::DragEnter& body)
+{
+    if (body.kind > static_cast<uint32_t>(Desktop::Wire::ClipboardKind::Files))
+    {
+        return;
+    }
+    m_drag_over = {body.drag, static_cast<Desktop::Wire::ClipboardKind>(body.kind), body.actions,
+                   body.count, 0};
+    if (WindowHost* host = OwnerOf(window))
+    {
+        host->OnDragOver(window, m_drag_over, {body.x, body.y});
+    }
+}
+
+void ConnectionHub::OnDragMotion(Desktop::Window* window, const Desktop::Wire::DragMotion& body)
+{
+    if (body.drag != m_drag_over.drag)
+    {
+        return;
+    }
+    m_drag_over.modifiers = static_cast<uint8_t>(body.modifiers);
+    if (WindowHost* host = OwnerOf(window))
+    {
+        host->OnDragOver(window, m_drag_over, {body.x, body.y});
+    }
+}
+
+void ConnectionHub::OnDragLeave(Desktop::Window* window)
+{
+    if (WindowHost* host = OwnerOf(window))
+    {
+        host->OnDragLeave(window);
+    }
+}
+
+void ConnectionHub::OnDragDrop(Desktop::Window* window, const Desktop::Wire::DragDrop& body)
+{
+    m_drop_content.Reset();
+    m_drop_host = body.drag == m_drag_over.drag ? OwnerOf(window) : nullptr;
+    m_drop = body;
+}
+
+void ConnectionHub::OnDragData(const Desktop::Wire::ClipboardSet& chunk)
+{
+    using Desktop::Wire::ClipboardAssembly;
+    if (m_drop_host == nullptr || chunk.serial != m_drop.drag)
+    {
+        return;
+    }
+    const ClipboardAssembly::Result result =
+        m_drop_content.Add(chunk, static_cast<int64_t>(NowMs()));
+    if (result == ClipboardAssembly::Result::Pending)
+    {
+        return;
+    }
+    // The other program's bytes are checked again here; a bad set delivers nothing.
+    std::shared_ptr<DropData> drop;
+    if (result == ClipboardAssembly::Result::Complete)
+    {
+        drop = std::make_shared<DropData>();
+        drop->kind = m_drop_content.Kind();
+        drop->restricted = (m_drop.flags & Desktop::Wire::DragSourceRestricted) != 0;
+        const std::string bytes = m_drop_content.Take();
+        if (drop->kind != Desktop::Wire::ClipboardKind::Files)
+        {
+            drop->text = bytes;
+        }
+        else if (!DecodeFileList(bytes, &drop->files))
+        {
+            drop.reset();
+        }
+    }
+    DragInfo info = m_drag_over;
+    info.modifiers = static_cast<uint8_t>(m_drop.modifiers);
+    m_drop_host->QueueDrop(info, {m_drop.x, m_drop.y}, m_drop.action, std::move(drop));
+    m_drop_host = nullptr;
+}
+
+void ConnectionHub::OnDragEnd(const Desktop::Wire::DragEnd& body)
+{
+    if (m_drag_source != nullptr && body.id == m_drag_id)
+    {
+        m_drag_source->QueueDragEnd(body.action);
+        m_drag_source = nullptr;
     }
 }
 

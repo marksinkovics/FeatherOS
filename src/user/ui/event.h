@@ -1,9 +1,11 @@
 #ifndef FEATHEROS_USER_UI_EVENT_H
 #define FEATHEROS_USER_UI_EVENT_H
 
+#include "user/ui/drag.h"
 #include "geometry.h"
 #include "tokens.h"
 
+#include <memory>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -105,6 +107,12 @@ enum class HostEventKind : uint8_t
     // An input method's uncommitted text (`text`, the offsets, `preedit_end`) and its final text.
     Preedit,
     Commit,
+    // A drag over the window (`position`, `drag`), gone from it, dropped on it (`drop`,
+    // `drag_action`), and the end of one that started here (`drag_action`, 0 for nothing done).
+    DragOver,
+    DragLeave,
+    Drop,
+    DragEnd,
 };
 
 // The longest text a Preedit or Commit event carries, a terminating NUL included.
@@ -139,6 +147,9 @@ struct HostEvent
     uint32_t segment_begin = 0;
     uint32_t segment_end = 0;
     char text[HostTextCapacity] = {};
+    DragInfo drag;
+    uint32_t drag_action = 0;
+    std::shared_ptr<const DropData> drop;
 };
 
 // What a widget is, for tests and for accessibility; a widget sets its own.

@@ -335,6 +335,7 @@ add_executable(featheros_unit_tests
     user/keymap/keymap_tests.cpp
     user/ui/keymap_tests.cpp
     user/ui/layout_tests.cpp
+    user/ui/drag_tests.cpp
     user/ui/list_tests.cpp
     user/ui/menu_tests.cpp
     user/ui/paint_tests.cpp
@@ -832,6 +833,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/ui/document_path.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/fade.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/file_dialog.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/drag.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/file_list.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/fonts.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/gallery.cpp"
@@ -1154,6 +1156,7 @@ add_executable(guirender
     "${FEATHEROS_ROOT}/src/user/ui/art.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/card.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/clipboard.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/drag.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/file_list.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/button.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/icon_grid.cpp"

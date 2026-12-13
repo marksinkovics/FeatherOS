@@ -675,6 +675,62 @@ void WindowHost::OnPointerScroll(Desktop::Window* window, int32_t horizontal, in
     }
 }
 
+bool WindowHost::StartDrag(const DragData& data)
+{
+    return m_hub->StartDrag(*this, data);
+}
+
+void WindowHost::AcceptDrag(uint32_t drag, uint32_t action)
+{
+    m_connection.DragAccept(m_window, drag, action);
+}
+
+void WindowHost::OnDragOver(Desktop::Window* window, const DragInfo& info, Point position)
+{
+    if (!Mine(window))
+    {
+        return;
+    }
+    HostEvent event;
+    event.kind = HostEventKind::DragOver;
+    event.drag = info;
+    event.drag.modifiers = ClientModifiers(info.modifiers);
+    event.position = position;
+    Queue(event);
+}
+
+void WindowHost::OnDragLeave(Desktop::Window* window)
+{
+    if (!Mine(window))
+    {
+        return;
+    }
+    HostEvent event;
+    event.kind = HostEventKind::DragLeave;
+    Queue(event);
+}
+
+void WindowHost::QueueDrop(const DragInfo& info, Point position, uint32_t action,
+                           std::shared_ptr<const DropData> drop)
+{
+    HostEvent event;
+    event.kind = HostEventKind::Drop;
+    event.drag = info;
+    event.drag.modifiers = ClientModifiers(info.modifiers);
+    event.position = position;
+    event.drag_action = action;
+    event.drop = std::move(drop);
+    Queue(event);
+}
+
+void WindowHost::QueueDragEnd(uint32_t action)
+{
+    HostEvent event;
+    event.kind = HostEventKind::DragEnd;
+    event.drag_action = action;
+    Queue(event);
+}
+
 void WindowHost::OnPopupDone(Desktop::Window* popup)
 {
     if (Mine(popup))

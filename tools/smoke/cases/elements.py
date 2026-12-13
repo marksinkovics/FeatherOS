@@ -128,6 +128,17 @@ TOAST_SHOWN = b"elements: toast shown"
 # window after it within the time that and the screendumps take.
 TOAST_SEEN_SECONDS = 3.0
 TOAST_GONE_SECONDS = 12.0
+# The sixth run drags `dragtest`'s text within its window, so over the
+# compositor's path: once into the target, once ended by Escape.
+DRAG_RUN_START = "dragtest"
+DRAG_CONTENT = (400, 200)
+DRAG_FROM = (100, 100)
+DRAG_TO = (300, 100)
+DRAG_STARTED = b"dragtest: drag started"
+DRAG_OVER = b"dragtest: over"
+DRAG_LEFT = b"dragtest: left"
+DRAG_DROPPED = b"dragtest: dropped text dragged words"
+
 # The fifth run (T24) walks the page with the Tab key and operates every
 # control with the key that works it. Each stop is the line its focus prints,
 # then what is typed there and the line that must follow ("" for none). The
@@ -188,6 +199,7 @@ WALK_BACK = 7
 # top-left: inside its strip, clear of the frame that covers the rest and of
 # the shadow's edge around it.
 BYSTANDER_PRESS = (6, 40)
+DRAG_RUN = WALK_RUN + 1
 
 
 def Crop(pixels, width, x, y, w, h):
@@ -257,7 +269,10 @@ class Elements(ScreenCase, Case):
     A fifth run (T24) walks the page with the Tab key: the focus line of each
     of the 28 stops is printed in order and the key that works the control
     (Space, Enter, an arrow, a letter) prints its line (WALK_STOPS), the
-    notification's button last."""
+    notification's button last.
+
+    A sixth run starts `dragtest` and drags with the tablet: the target is
+    entered and receives the text, and a second drag is ended by Escape."""
 
     any_screen = True
     serial_input = True
@@ -296,6 +311,7 @@ class Elements(ScreenCase, Case):
         self.walk_step = 0
         self.walk_pending = False
         self.walk_sent = False
+        self.drag_stage = 0
 
     @property
     def passed(self):
@@ -311,7 +327,8 @@ class Elements(ScreenCase, Case):
             "opened and closed by key with the focus back on its button, "
             "and a toast that came and left, were each guirender's picture; "
             "and a Tab walk of the 28 stops printed each focus line and, "
-            "for each control, the line of its key"
+            "for each control, the line of its key; and a drag dropped its "
+            "text on the target, and Escape ended another"
         )
 
     def QemuArguments(self):
@@ -481,6 +498,7 @@ class Elements(ScreenCase, Case):
         )
         runs.append(("dusk", (START,)))
         runs.append(("dusk", (START,)))
+        runs.append(("dusk", (DRAG_RUN_START,)))
         for number, (theme, starts) in enumerate(runs):
             script.append(WaitUntil(lambda: self.alone))
             script.append(Command(theme, True, True, starts).encode())
@@ -961,6 +979,66 @@ class Elements(ScreenCase, Case):
             return
         self.step = 4
 
+    def Held(self, down):
+        SendQmpCommand(
+            self.channel,
+            self.command_id + 1,
+            "input-send-event",
+            {"events": [Button("left", down)]},
+        )
+        self.command_id += 1
+        time.sleep(SETTLE_SECONDS)
+
+    def Drag(self, at):
+        """Presses on the source and moves in two steps to the target."""
+        x, y = self.window["x"], self.window["y"]
+        self.Absolute((x + DRAG_FROM[0], y + DRAG_FROM[1]))
+        time.sleep(SETTLE_SECONDS)
+        self.Held(True)
+        self.Absolute((x + DRAG_FROM[0] + 20, y + DRAG_FROM[1]))
+        time.sleep(SETTLE_SECONDS)
+        self.Absolute((x + at[0], y + at[1]))
+        time.sleep(SETTLE_SECONDS)
+
+    def AdvanceDrag(self, clean_output, ready):
+        if self.drag_stage == 0:
+            found = MAPPED.search(clean_output, ready.end())
+            if found is None or IDLE.search(clean_output, found.end()) is None:
+                return
+            number, x, y, w, h = (int(group) for group in found.groups())
+            if (w, h) != DRAG_CONTENT:
+                self.failure = f"dragtest mapped a window of {w}x{h}"
+                return
+            self.window = {"number": number, "x": x, "y": y, "w": w, "h": h}
+            self.mark = len(clean_output)
+            self.Drag(DRAG_TO)
+            self.drag_stage = 1
+        elif self.drag_stage == 1:
+            if DRAG_OVER not in clean_output[self.mark :]:
+                return
+            self.Held(False)
+            self.drag_stage = 2
+        elif self.drag_stage == 2:
+            if DRAG_DROPPED not in clean_output[self.mark :]:
+                return
+            self.mark = len(clean_output)
+            self.Drag((DRAG_TO[0], DRAG_TO[1] + 10))
+            self.drag_stage = 3
+        elif self.drag_stage == 3:
+            if DRAG_OVER not in clean_output[self.mark :]:
+                return
+            self.mark = len(clean_output)
+            self.Tap("esc")
+            self.drag_stage = 4
+        elif self.drag_stage == 4:
+            if DRAG_LEFT not in clean_output[self.mark :]:
+                return
+            self.Held(False)
+            if DRAG_DROPPED in clean_output[self.mark :]:
+                self.failure = "a drag ended by Escape dropped"
+                return
+            self.step = 4
+
     def Mapped(self, clean_output, ready):
         for found in MAPPED.finditer(clean_output, ready.end()):
             number, x, y, w, h = (int(group) for group in found.groups())
@@ -984,7 +1062,7 @@ class Elements(ScreenCase, Case):
             if NO_COMPOSITOR not in clean_output:
                 return
             self.alone = True
-        while self.run <= WALK_RUN and self.failure is None:
+        while self.run <= DRAG_RUN and self.failure is None:
             readies = list(READY.finditer(clean_output))
             if len(readies) <= self.run:
                 return
@@ -1011,6 +1089,11 @@ class Elements(ScreenCase, Case):
                 continue
             if self.run == WALK_RUN and self.step != 4:
                 self.AdvanceWalk(clean_output, ready)
+                if self.step != 4 or self.failure is not None:
+                    return
+                continue
+            if self.run == DRAG_RUN and self.step != 4:
+                self.AdvanceDrag(clean_output, ready)
                 if self.step != 4 or self.failure is not None:
                     return
                 continue
@@ -1067,7 +1150,7 @@ class Elements(ScreenCase, Case):
             self.Advance(clean_output)
         except (OSError, RuntimeError, ValueError, json.JSONDecodeError) as e:
             self.failure = f"screendump or QMP failed: {e}"
-        if self.failure is not None or self.run > WALK_RUN:
+        if self.failure is not None or self.run > DRAG_RUN:
             self.finished = True
 
     def Stop(self):
