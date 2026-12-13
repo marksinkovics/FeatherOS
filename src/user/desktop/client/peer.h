@@ -20,6 +20,13 @@ public:
         Failed,
     };
 
+    enum class Rejoin : uint8_t
+    {
+        Joined,
+        Later,
+        Never,
+    };
+
     static constexpr uint32_t Readable = 1;
     static constexpr uint32_t Writable = 2;
     static constexpr uint32_t Broken = 4;
@@ -43,7 +50,8 @@ public:
                                    size_t* count) = 0;
 
     // Waits for any of the interest bits, a negative timeout for ever. Returns the bits that are
-    // ready, 0 for a timeout or a signal.
+    // ready, 0 for a timeout or a signal. An interest of 0 waits for the watched descriptors
+    // alone, also while closed.
     virtual uint32_t Wait(uint32_t interest, int timeout_ms) = 0;
     // A second descriptor Wait polls with the socket (Readable and Writable select the interest),
     // for a program that serves something besides the compositor; none for a negative one. A peer
@@ -59,6 +67,12 @@ public:
     {
         (void)descriptors;
         (void)count;
+    }
+    // One attempt at a new connection to the server this peer lost, after Close. Never when it
+    // must not be made again (docs/design/compositor-restart.md).
+    virtual Rejoin Reconnect()
+    {
+        return Rejoin::Never;
     }
     virtual int64_t NowMilliseconds() = 0;
     // The socket, for a program's own poll; negative once closed.

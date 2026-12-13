@@ -688,6 +688,8 @@ CASES = [
     # in by itself once per boot; lock, log out and a desktop that restarts
     # ask for the password; the second boot logs in by itself again.
     *Both(403, "session_autologin", SESSION_TEST=ON, SESSION_PART="autologin"),
+    # Apps survive a compositor restart, the Calculator, also while locked.
+    *Both(410, "session_restart", SESSION_TEST=ON, SESSION_PART="restart"),
     Case(
         "248_x86_64_session_lock_1080p",
         "x86_64",

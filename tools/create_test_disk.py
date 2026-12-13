@@ -474,6 +474,7 @@ def session_test_files(compositor_arguments, part):
     """The /etc files of the session test (M43 B7): tty1's desktop with logs
     and one window that shows its first key or press, and sessiontest."""
     extra = ""
+    window = "calculator" if part == "restart" else "keycolor"
     if part in ("session", "idle", "autologin"):
         extra = (
             f'--shell "/system/deskshell --dock '
@@ -486,13 +487,17 @@ def session_test_files(compositor_arguments, part):
         "console /dev/tty1 restart=keep desktop --log "
         f"--apps {SESSION_APPS_DIRECTORY} "
         f'--compositor "{compositor_arguments} --log" '
-        f"{extra}--start keycolor\n"
+        f"{extra}--start {window}\n"
     )
     files = {
         "etc/init.d/desktop": service.encode(),
         "etc/init.d/sessiontest": b"respawn /system/sessiontest\n",
         f"{SESSION_APPS_DIRECTORY[1:]}/keycolor.app": SESSION_APP.encode(),
     }
+    if part == "restart":
+        files[f"{SESSION_APPS_DIRECTORY[1:]}/calculator.app"] = (
+            REPOSITORY / "initramfs" / "apps" / "calculator.app"
+        ).read_bytes()
     if part == "session":
         files[f"{SESSION_APPS_DIRECTORY[1:]}/hang.app"] = (
             SESSION_HANG_APP.encode()
@@ -801,12 +806,13 @@ def main():
     )
     parser.add_argument(
         "--session-part",
-        choices=("lock", "session", "idle", "zone", "autologin"),
+        choices=("lock", "session", "idle", "zone", "autologin", "restart"),
         default="lock",
         help="lock: the account has a password; session: it has none and "
         "the desktop shell runs; idle: as session, with lock.idle=1; "
         "zone: as lock, with a time zone; autologin: the account has a "
-        "password, the shell runs and etc/session says autologin=feather",
+        "password, the shell runs and etc/session says autologin=feather; "
+        "restart: as lock, with the Calculator instead of the test window",
     )
     parser.add_argument(
         "--apps-picture",

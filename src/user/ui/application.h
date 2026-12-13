@@ -170,6 +170,8 @@ private:
     void SweepClosed();
     void ProcessPending();
     void SendFlags();
+    // To a restarted compositor: the flags and the menu list.
+    void Reannounce();
 
     Desktop::Connection& m_connection;
     ConnectionHub m_hub;

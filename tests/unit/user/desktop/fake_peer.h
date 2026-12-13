@@ -92,6 +92,8 @@ public:
     int close_calls = 0;
 
     // Scripts
+    Rejoin rejoin = Rejoin::Joined;
+    int reconnects = 0;
     bool block_writes = false;
     size_t write_limit = 0; // bytes per write call, 0 for any
     size_t read_chunk = Connection::ReadChunk;
@@ -214,6 +216,28 @@ public:
             now += timeout_ms;
         }
         return ready;
+    }
+
+    // A new server: it knows nothing of the old connection.
+    Rejoin Reconnect() override
+    {
+        ++reconnects;
+        if (rejoin != Rejoin::Joined)
+        {
+            return rejoin;
+        }
+        closed_by_client = false;
+        server_eof = false;
+        incoming.clear();
+        surfaces.clear();
+        buffers.clear();
+        requests.clear();
+        out_total = 0;
+        consumed = 0;
+        configure_serial = 1;
+        m_decoder = W::Decoder(W::Direction::Requests);
+        m_slot.reset();
+        return rejoin;
     }
 
     int64_t NowMilliseconds() override { return now; }

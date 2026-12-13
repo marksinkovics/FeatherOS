@@ -15,6 +15,12 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifdef SO_PEERCRED_FEATHER
+#include <featheros/security.h>
+
+#include "user/syscall_abi.h"
+#endif
+
 #include <algorithm>
 
 #ifndef MSG_NOSIGNAL
@@ -54,6 +60,73 @@ Peer::Io Classify(ssize_t count, size_t* done)
     return errno == EPIPE || errno == ECONNRESET ? Peer::Io::Closed : Peer::Io::Failed;
 }
 
+// The user of the process that listens; false when the system cannot tell.
+bool ServerUser(int descriptor, uint32_t* user)
+{
+#if defined(SO_PEERCRED_FEATHER)
+    User::PeerCredentials credentials = {};
+    socklen_t size = sizeof(credentials);
+    if (getsockopt(descriptor, SOL_SOCKET, SO_PEERCRED_FEATHER, &credentials, &size) != 0 ||
+        size < sizeof(credentials))
+    {
+        return false;
+    }
+    *user = credentials.user;
+    return true;
+#elif defined(SO_PEERCRED)
+    struct ucred credentials = {};
+    socklen_t size = sizeof(credentials);
+    if (getsockopt(descriptor, SOL_SOCKET, SO_PEERCRED, &credentials, &size) != 0 ||
+        size < sizeof(credentials))
+    {
+        return false;
+    }
+    *user = credentials.uid;
+    return true;
+#else
+    (void)descriptor;
+    (void)user;
+    return false;
+#endif
+}
+
+// A connected, non-blocking, close-on-exec socket, or -1 with errno.
+int Dial(const char* name)
+{
+    sockaddr_un address = {};
+    const size_t length = strlen(name);
+    if (length + 1 >= sizeof(address.sun_path))
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    address.sun_family = AF_UNIX;
+    memcpy(address.sun_path + 1, name, length);
+    const auto size = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + 1 + length);
+#ifdef SOCK_CLOEXEC
+    const int descriptor = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+#else
+    const int descriptor = socket(AF_UNIX, SOCK_STREAM, 0);
+#endif
+    if (descriptor < 0)
+    {
+        return -1;
+    }
+    // Non-blocking from the start: a listener whose backlog is full makes a blocking connect
+    // wait for ever, whatever timeout_ms says, and a role must not be able to hang there.
+    const int flags = fcntl(descriptor, F_GETFL);
+    if (flags >= 0 && fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) == 0 &&
+        fcntl(descriptor, F_SETFD, FD_CLOEXEC) == 0 &&
+        connect(descriptor, reinterpret_cast<sockaddr*>(&address), size) == 0)
+    {
+        return descriptor;
+    }
+    const int reason = errno;
+    close(descriptor);
+    errno = reason;
+    return -1;
+}
+
 } // namespace
 
 SocketPeer::~SocketPeer()
@@ -68,53 +141,47 @@ bool SocketPeer::Connect(const char* name, int timeout_ms)
     // The time it waits there is not the connection's: timeout_ms starts after it.
     Session::PassGate();
     name = Wire::DisplayName(name, getenv("FEATHER_DISPLAY"), issetugid() != 0);
-    sockaddr_un address = {};
-    const size_t length = strlen(name);
-    if (length + 1 >= sizeof(address.sun_path))
-    {
-        errno = EINVAL;
-        return false;
-    }
-    address.sun_family = AF_UNIX;
-    memcpy(address.sun_path + 1, name, length);
-    const auto size = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + 1 + length);
     for (int waited = 0;; waited += ConnectRetryMs)
     {
-#ifdef SOCK_CLOEXEC
-        const int descriptor = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-#else
-        const int descriptor = socket(AF_UNIX, SOCK_STREAM, 0);
-#endif
-        if (descriptor < 0)
-        {
-            return false;
-        }
-        // Non-blocking from the start: a listener whose backlog is full makes a blocking connect
-        // wait for ever, whatever timeout_ms says, and a role must not be able to hang there.
-        const int flags = fcntl(descriptor, F_GETFL);
-        if (flags < 0 || fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) != 0 ||
-            fcntl(descriptor, F_SETFD, FD_CLOEXEC) != 0)
-        {
-            const int reason = errno;
-            close(descriptor);
-            errno = reason;
-            return false;
-        }
-        if (connect(descriptor, reinterpret_cast<sockaddr*>(&address), size) == 0)
+        const int descriptor = Dial(name);
+        if (descriptor >= 0)
         {
             Close();
             m_socket = descriptor;
+            m_name = name;
+            m_parent = static_cast<long>(getppid());
+            m_server_known = ServerUser(descriptor, &m_server_user);
             return true;
         }
-        const int reason = errno;
-        close(descriptor);
-        if (waited >= timeout_ms)
+        if (errno == EINVAL || waited >= timeout_ms)
         {
-            errno = reason;
             return false;
         }
         usleep(ConnectRetryMs * 1000);
     }
+}
+
+Peer::Rejoin SocketPeer::Reconnect()
+{
+    if (!m_server_known || static_cast<long>(getppid()) != m_parent)
+    {
+        return Rejoin::Never;
+    }
+    const int descriptor = Dial(m_name.c_str());
+    if (descriptor < 0)
+    {
+        return Rejoin::Later;
+    }
+    uint32_t user = 0;
+    if (!ServerUser(descriptor, &user) || user != m_server_user)
+    {
+        // Someone else holds the name while the compositor is away.
+        close(descriptor);
+        return Rejoin::Later;
+    }
+    Close();
+    m_socket = descriptor;
+    return Rejoin::Joined;
 }
 
 Peer::Io SocketPeer::Read(uint8_t* buffer, size_t capacity, size_t* count)
@@ -223,7 +290,7 @@ Peer::Io SocketPeer::WriteWithDescriptor(const uint8_t* bytes, size_t length, in
 
 uint32_t SocketPeer::Wait(uint32_t interest, int timeout_ms)
 {
-    if (m_socket < 0)
+    if (m_socket < 0 && interest != 0)
     {
         return Broken;
     }

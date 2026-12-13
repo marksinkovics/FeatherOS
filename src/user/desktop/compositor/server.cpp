@@ -689,7 +689,9 @@ void Server::Shutdown()
         }
         for (const auto& surf : client->surfaces)
         {
-            if (surf->role == Wire::RoleWindow)
+            // Under `desktop` a shutdown may be a restart, which the apps outlive: it asks them to
+            // quit itself when it means that.
+            if (surf->role == Wire::RoleWindow && !m_has_channel)
             {
                 QueueBare(client, Opcode::Close, surf->number);
             }

@@ -142,6 +142,9 @@ private:
     void NoteConfigure(uint32_t serial, uint32_t width, uint32_t height, uint32_t state);
     void NoteEnded();
     bool Ended() const;
+    // The compositor that knew the surface is gone, and Restore tells the next one.
+    void NoteLost();
+    void Restore();
     bool PlacePopup(const Wire::PlacePopup& request);
     bool ResizePending() const;
     uint32_t CommitSerial() const;
@@ -160,6 +163,18 @@ private:
     uint32_t m_number = 0;
     Graphics::PixelFormat m_format = Graphics::PixelFormat::Xrgb;
     uint32_t m_role = Wire::RoleWindow;
+    // False from the loss of a compositor until Restore: nothing may name the surface.
+    bool m_known = false;
+    // What the program set, for Restore.
+    Wire::SetTitle m_title = {};
+    Wire::SetSizeLimits m_size_limits = {};
+    Wire::SetPointer m_pointer = {};
+    Wire::SetOpaque m_opaque = {};
+    bool m_titled = false;
+    bool m_limited = false;
+    bool m_pointed = false;
+    bool m_opaque_set = false;
+    bool m_fullscreen = false;
     // The server sent PopupDone: nothing is sent but the destruction.
     bool m_ended = false;
     // The size of the buffers that exist, and of the next ones.

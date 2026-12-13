@@ -114,6 +114,7 @@ public:
     {
         log.push_back("key " + std::to_string(code) + " " + std::to_string(kind));
     }
+    void OnReconnected() override { log.push_back("reconnected"); }
     void OnDisconnected(DisconnectReason why, uint32_t why_code, const char* why_text) override
     {
         ++disconnects;
@@ -2929,4 +2930,169 @@ TEST_CASE("client: a Captured the protocol does not allow ends the connection",
     rig.Settle();
     CHECK_FALSE(rig.connection->Connected());
     CHECK(rig.events.reason == DisconnectReason::BadMessage);
+}
+
+namespace
+{
+
+void Lose(Rig* rig)
+{
+    rig->peer.server_eof = true;
+    rig->Settle();
+    rig->connection->Dispatch(0);
+}
+
+void Search(Rig* rig)
+{
+    for (int i = 0; i < 100 && rig->connection->Reconnecting(); ++i)
+    {
+        rig->connection->Dispatch(1000);
+    }
+    rig->Settle();
+}
+
+} // namespace
+
+TEST_CASE("client: a window and its picture move to a restarted compositor", "[desktop][client]")
+{
+    Rig rig;
+    rig.connection->SetReconnect(true);
+    Window window;
+    REQUIRE(rig.Make(&window));
+    REQUIRE(window.SetTitle("kept"));
+    REQUIRE(Draw(&window, 0xff123456, {0, 0, 4, 4}));
+    rig.Settle();
+    const uint32_t number = window.Number();
+    const std::vector<uint32_t> before = rig.peer.surfaces.at(number).picture;
+
+    Lose(&rig);
+    CHECK(rig.connection->Connected());
+    CHECK(window.Valid());
+    CHECK(window.BeginDraw(nullptr) == nullptr);
+    CHECK_FALSE(window.SetTitle("renamed"));
+    Search(&rig);
+
+    CHECK_FALSE(rig.connection->Reconnecting());
+    REQUIRE(rig.peer.surfaces.count(number) == 1);
+    CHECK(rig.peer.surfaces.at(number).picture == before);
+    CHECK(rig.peer.violations.empty());
+    CHECK(std::count(rig.events.log.begin(), rig.events.log.end(), "reconnected") == 1);
+    CHECK(rig.peer.Count(W::Opcode::Hello) == 1);
+    bool renamed = false;
+    for (const W::Message& request : rig.peer.requests)
+    {
+        renamed = renamed || (request.opcode == W::Opcode::SetTitle &&
+                              std::string(request.body.set_title.title) == "renamed");
+    }
+    CHECK(renamed);
+    CHECK(Draw(&window, 0xff000001, {0, 0, 2, 2}));
+    rig.Settle();
+    CHECK(rig.peer.violations.empty());
+    window.Destroy();
+    rig.Settle();
+    CHECK(rig.peer.mappings.empty());
+}
+
+TEST_CASE("client: popups end with the compositor and are never named to the next one",
+          "[desktop][client]")
+{
+    Rig rig;
+    rig.connection->SetReconnect(true);
+    Window window;
+    Window popup;
+    REQUIRE(rig.Make(&window));
+    REQUIRE(popup.Create(rig.connection.get(), 8, 8, G::PixelFormat::Xrgb, W::RolePopup));
+    Lose(&rig);
+    CHECK_FALSE(popup.Valid());
+    Search(&rig);
+    popup.Destroy();
+    rig.Settle();
+    CHECK(rig.peer.surfaces.size() == 1);
+    CHECK(rig.peer.violations.empty());
+}
+
+TEST_CASE("client: a popup chain ends with the compositor, in any order of destruction",
+          "[desktop][client][popup]")
+{
+    Rig rig;
+    rig.connection->SetReconnect(true);
+    Window window;
+    REQUIRE(rig.Make(&window));
+    REQUIRE(Draw(&window, 0x30303030, {0, 0, 4, 4}));
+    Popup menu;
+    REQUIRE(menu.Open(window, TestPlacement, 20, 12, PopupKind::Popup));
+    REQUIRE(DrawPopup(&menu, 0x10101010));
+    Popup submenu;
+    REQUIRE(submenu.Open(*menu.Surface(), TestPlacement, 20, 12, PopupKind::Popup));
+    REQUIRE(DrawPopup(&submenu, 0x20202020));
+    Lose(&rig);
+    CHECK(menu.Done());
+    CHECK(submenu.Done());
+    CHECK(std::count(rig.events.log.begin(), rig.events.log.end(), "popup done") == 2);
+    menu.Destroy();
+    submenu.Destroy();
+    Search(&rig);
+    CHECK(rig.peer.surfaces.size() == 1);
+    CHECK(rig.peer.violations.empty());
+}
+
+TEST_CASE("client: when a lost compositor is not looked for", "[desktop][client]")
+{
+    Rig rig;
+    Window window;
+    REQUIRE(rig.Make(&window));
+    SECTION("the program did not ask")
+    {
+        Lose(&rig);
+    }
+    SECTION("the compositor said why it ended the connection")
+    {
+        rig.connection->SetReconnect(true);
+        rig.peer.Say(0, W::Error{1, "no"});
+        Lose(&rig);
+    }
+    SECTION("the peer must not join again")
+    {
+        rig.connection->SetReconnect(true);
+        rig.peer.rejoin = Peer::Rejoin::Never;
+        Lose(&rig);
+        Search(&rig);
+    }
+    SECTION("the program attached as the shell")
+    {
+        rig.connection->SetReconnect(true);
+        REQUIRE(rig.connection->ShellAttach());
+        Lose(&rig);
+    }
+    CHECK_FALSE(rig.connection->Connected());
+    CHECK_FALSE(window.Valid());
+}
+
+TEST_CASE("client: the search for a compositor is bounded", "[desktop][client]")
+{
+    Rig rig;
+    rig.connection->SetReconnect(true);
+    SECTION("in time")
+    {
+        rig.peer.rejoin = Peer::Rejoin::Later;
+        const int64_t start = rig.peer.now;
+        Lose(&rig);
+        Search(&rig);
+        CHECK_FALSE(rig.connection->Connected());
+        CHECK(rig.peer.now - start >= Connection::ReconnectForMs);
+        CHECK(rig.peer.now - start < Connection::ReconnectForMs + 2000);
+        CHECK(rig.peer.reconnects < 40);
+        CHECK(rig.peer.hung_waits == 0);
+    }
+    SECTION("in number")
+    {
+        for (size_t loss = 0; loss < Connection::MaxLosses; ++loss)
+        {
+            Lose(&rig);
+            Search(&rig);
+            REQUIRE(rig.connection->Connected());
+        }
+        Lose(&rig);
+        CHECK_FALSE(rig.connection->Connected());
+    }
 }

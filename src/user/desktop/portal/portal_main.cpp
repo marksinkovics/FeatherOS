@@ -153,6 +153,8 @@ int main(int argc, char** argv)
         return 1;
     }
     UI::Application application(connection);
+    // `desktop` starts a new one with each compositor and waits for this one to end.
+    connection.SetReconnect(false);
     application.SetQuitsWithLastWindow(false);
 
     const char* environment = getenv("HOME");
