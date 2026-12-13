@@ -158,7 +158,9 @@ std::vector<InfoRow> DiskRows(const Facts& facts)
                     state += words[at] == "ro" ? ", read only" : ", " + std::string(words[at]);
                 }
             }
-            rows.push_back({name, state, true});
+            const bool removable = words.size() > 4 && words[4] == "removable" &&
+                                   std::find(words.begin(), words.end(), "ejected") == words.end();
+            rows.push_back({name, state, true, removable ? name : std::string()});
             continue;
         }
         std::string state =

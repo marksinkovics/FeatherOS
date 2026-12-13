@@ -56,6 +56,12 @@ public:
 
     // The new row's index, None at MaximumItems.
     size_t AddItem(std::string_view text, std::optional<GlyphId> glyph = std::nullopt);
+    // A small button at the row's right end; `label` names it to assistive tools. A press there
+    // neither selects nor activates the row.
+    void SetTrailing(size_t index, GlyphId glyph, std::string_view label);
+    void SetOnTrailing(std::function<void(size_t)> callback);
+    // Empty for a row without a trailing button.
+    Rectangle TrailingRectangle(size_t index) const;
     // Rows after it move up. A selection on it moves to the row that takes its place (the last
     // when it was the last, none when the list is empty); one after it follows its row. Never calls
     // the callbacks.
@@ -102,7 +108,15 @@ private:
     {
         std::string text;
         std::optional<GlyphId> glyph;
+        std::optional<GlyphId> trailing;
+        std::string trailing_label;
     };
+
+    // Marks the semantic sub of a row's trailing button; keys count up from 1.
+    static constexpr uint32_t TrailingBit = 0x80000000U;
+
+    size_t TrailingUnder(Point position) const;
+    void PressTrailing(size_t index);
 
     void PaintList(Graphics::Canvas& canvas, const Theme& theme);
     size_t RowUnder(Point position) const;
@@ -121,12 +135,14 @@ private:
     ItemKeys m_keys;
     size_t m_selected;
     size_t m_hover;
+    size_t m_armed = None;
     int64_t m_text_width;
     bool m_width_known;
     std::vector<char32_t> m_search;
     uint32_t m_search_timer;
     std::function<void(size_t)> m_on_changed;
     std::function<void(size_t)> m_on_activated;
+    std::function<void(size_t)> m_on_trailing;
 };
 
 } // namespace FeatherOS::UI

@@ -175,6 +175,7 @@ private:
     void Settled();
     void Refresh();
     void SelectPlace();
+    void FillPlaces(UI::ListView& list);
     void RefreshPlaces();
     bool PollPlaces();
     void GoHome(const std::string& status);

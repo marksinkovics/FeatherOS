@@ -18,6 +18,7 @@
 #include "user/ui/menu_bar_model.h"
 #include "user/ui/window.h"
 
+#include <cerrno>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -50,6 +51,16 @@ public:
     virtual Facts ReadFacts()
     {
         return {};
+    }
+    // Whether this program may eject a disk itself; without it the administrator is asked.
+    virtual bool MayEject()
+    {
+        return false;
+    }
+    // Ejects the disk (a name from /proc/partitions); 0 or an errno.
+    virtual int Eject(const std::string&)
+    {
+        return EPERM;
     }
     // The administrator's rows need both; without one of them they are disabled (I10).
     virtual User::Init::Lister* Services()
@@ -125,6 +136,8 @@ private:
     void Refresh();
     void Change(const RowView& view, std::string_view value);
     void Send(const Outgoing& ask);
+    void EjectDisk(const std::string& disk);
+    void DiskEjected(const std::string& note);
     void Rearm();
     void RearmFacts();
     void RefreshAdmin(size_t index);
@@ -153,6 +166,9 @@ private:
     uint32_t m_timer = 0;
     std::vector<InfoRow> m_info;
     uint32_t m_facts_timer = 0;
+    // How the last eject ended, shown on the Disks pane.
+    std::string m_disk_note;
+    uint32_t m_eject_timer = 0;
 
     class Pulse;
     struct AdminRow

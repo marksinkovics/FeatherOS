@@ -125,6 +125,21 @@ public:
         return now;
     }
 
+    bool MayEject() override
+    {
+        return may_eject;
+    }
+
+    int Eject(const std::string& disk) override
+    {
+        ejected.push_back(disk);
+        return eject_result;
+    }
+
+    bool may_eject = false;
+    int eject_result = 0;
+    std::vector<std::string> ejected;
+
     Facts ReadFacts() override
     {
         ++reads;
@@ -150,8 +165,7 @@ public:
     FakeRunner runner;
 };
 
-template <typename T>
-T* Find(UI::Widget* widget)
+template <typename T> T* Find(UI::Widget* widget)
 {
     if (auto* found = dynamic_cast<T*>(widget))
     {
@@ -218,7 +232,7 @@ public:
             if (ask.text.find('=') == std::string::npos)
             {
                 const std::string key = ask.text;
-                const std::string value = key == "theme.family" ? "dusk"
+                const std::string value = key == "theme.family"   ? "dusk"
                                           : key == "theme.mode"   ? "dark"
                                           : key == "theme.accent" ? "default"
                                           : key == "motion"       ? "on"
@@ -241,7 +255,8 @@ public:
             {
                 if (row.key == ask.text)
                 {
-                    const std::string value = row.options.empty() ? "on" : std::string(row.options[0].value);
+                    const std::string value =
+                        row.options.empty() ? "on" : std::string(row.options[0].value);
                     view->Heard(ask.serial, ask.text + "=" + value);
                 }
             }
@@ -332,11 +347,10 @@ TEST_CASE("settings: the Keyboard pane sends the layout and the repeat", "[setti
     CHECK(std::string(rig.view->Rows()[2].row->key) == "keyboard.repeat_rate");
     for (const Outgoing& ask : rig.link.sent)
     {
-        rig.view->Heard(ask.serial, ask.text == "keyboard.layout"
-                                        ? "keyboard.layout=us"
-                                        : ask.text == "keyboard.repeat_delay"
-                                              ? "keyboard.repeat_delay=500"
-                                              : "keyboard.repeat_rate=25");
+        rig.view->Heard(ask.serial, ask.text == "keyboard.layout" ? "keyboard.layout=us"
+                                    : ask.text == "keyboard.repeat_delay"
+                                        ? "keyboard.repeat_delay=500"
+                                        : "keyboard.repeat_rate=25");
     }
     rig.driver.Settle();
     CHECK(rig.view->Rows()[0].choice->Selected() == 0);
@@ -400,8 +414,9 @@ TEST_CASE("settings T18: Appearance asks its five keys and shows what the shell 
     CHECK(rows[0].choice->Selected() == 2);
 }
 
-TEST_CASE("settings T18: a click on a choice sends the set, a confirmation keeps it, a refusal undoes it",
-          "[settings][ui]")
+TEST_CASE(
+    "settings T18: a click on a choice sends the set, a confirmation keeps it, a refusal undoes it",
+    "[settings][ui]")
 {
     Rig rig;
     rig.view->ShowPane("appearance");
@@ -428,7 +443,8 @@ TEST_CASE("settings T18: a click on a choice sends the set, a confirmation keeps
     CHECK(mode.note->Text() == std::string(SP::FindPane("appearance")->rows[1].hint));
 }
 
-TEST_CASE("settings T18: an unanswered change says Not applied and is asked again", "[settings][ui]")
+TEST_CASE("settings T18: an unanswered change says Not applied and is asked again",
+          "[settings][ui]")
 {
     Rig rig;
     rig.view->ShowPane("appearance");
@@ -522,13 +538,11 @@ TEST_CASE("settings T18: every pane builds in two themes inside the window", "[s
             CHECK(rig.view->Rows().size() == pane.rows.size());
             for (const View::RowView& row : rig.view->Rows())
             {
-                const UI::Widget* control = row.choice != nullptr
-                                                ? static_cast<const UI::Widget*>(row.choice)
-                                            : row.toggle != nullptr
-                                                ? static_cast<const UI::Widget*>(row.toggle)
-                                            : row.entry != nullptr
-                                                ? static_cast<const UI::Widget*>(row.entry)
-                                                : static_cast<const UI::Widget*>(row.button);
+                const UI::Widget* control =
+                    row.choice != nullptr   ? static_cast<const UI::Widget*>(row.choice)
+                    : row.toggle != nullptr ? static_cast<const UI::Widget*>(row.toggle)
+                    : row.entry != nullptr  ? static_cast<const UI::Widget*>(row.entry)
+                                            : static_cast<const UI::Widget*>(row.button);
                 REQUIRE(control != nullptr);
                 CHECK(control->Bounds().width > 0);
                 CHECK(control->Bounds().width <= 560);
@@ -550,7 +564,8 @@ namespace
 Facts MachineFacts()
 {
     Facts facts;
-    facts.partitions = "vda    65536 512 virtio\nvda2   32768 512 fat16\nsda    1024 512 usb removable rw\n";
+    facts.partitions =
+        "vda    65536 512 virtio\nvda2   32768 512 fat16\nsda    1024 512 usb removable rw\n";
     facts.mounts = "vda2 /fat fat16 rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n";
     facts.meminfo = "MemTotal:\t262144 kB\nMemFree:\t131072 kB\n";
     facts.stat = "UptimeMs:\t5\nCpus:\t2\n";
@@ -713,7 +728,7 @@ constexpr SP::Row AdminRows[] = {
     {"password", "Change Password", "Your own", SP::Control::Action, {}, {}, {}, "password"},
     {"later", "Remote shell", "Planned", SP::Control::Switch, {}, {}, "Planned", {}},
 };
-constexpr SP::Pane AdminPane{"admintest", "Admin Test",    SP::Group::System,
+constexpr SP::Pane AdminPane{"admintest", "Admin Test",     SP::Group::System,
                              AdminRows,   "After the rows", SP::Info::Network};
 
 Init::Entry Service(const char* name, uint8_t flags)
@@ -823,7 +838,8 @@ TEST_CASE("settings T9: facts first, then the rows, then the sentence", "[settin
     CHECK(rig.link.sent.empty());
 }
 
-TEST_CASE("settings T9: a switch asks the dialog, shows the asked value only while it runs and then what init says",
+TEST_CASE("settings T9: a switch asks the dialog, shows the asked value only while it runs and "
+          "then what init says",
           "[settings][admin]")
 {
     AdminRig rig;
@@ -873,7 +889,8 @@ TEST_CASE("settings T9: Cancel restores the switch and starts nothing", "[settin
     CHECK(rig.Row(2).toggle->Enabled());
 }
 
-TEST_CASE("settings T9: a failed change shows Not changed and then what init says", "[settings][admin]")
+TEST_CASE("settings T9: a failed change shows Not changed and then what init says",
+          "[settings][admin]")
 {
     AdminRig rig;
     rig.Open();
@@ -893,7 +910,8 @@ TEST_CASE("settings T9: a failed change shows Not changed and then what init say
     CHECK(rig.Row(0).toggle->Enabled());
 }
 
-TEST_CASE("settings T9: a service the list lacks is disabled with its sentence, a failed list disables all",
+TEST_CASE("settings T9: a service the list lacks is disabled with its sentence, a failed list "
+          "disables all",
           "[settings][admin]")
 {
     AdminRig rig;
@@ -935,7 +953,8 @@ TEST_CASE("settings T10: a bad DNS value shows the field's error and opens no di
     CHECK(field->Error().empty());
 }
 
-TEST_CASE("settings T10: DNS asks for the value, and an empty field asks for automatic", "[settings][admin]")
+TEST_CASE("settings T10: DNS asks for the value, and an empty field asks for automatic",
+          "[settings][admin]")
 {
     AdminRig rig;
     rig.Open();
@@ -963,8 +982,9 @@ TEST_CASE("settings T10: DNS asks for the value, and an empty field asks for aut
     CHECK(rig.Row(1).entry->Text().empty());
 }
 
-TEST_CASE("settings T10: Cancel puts the field back to what the file says, typing is kept otherwise",
-          "[settings][admin]")
+TEST_CASE(
+    "settings T10: Cancel puts the field back to what the file says, typing is kept otherwise",
+    "[settings][admin]")
 {
     AdminRig rig;
     rig.Open();
@@ -1016,8 +1036,9 @@ TEST_CASE("settings T11: a RAM root keeps the rows and adds a note", "[settings]
     CHECK(rig.Row(3).note->Text() == "Your own The change is lost when the computer restarts.");
 }
 
-TEST_CASE("settings T11: without a runner or a lister every administrator's control is disabled (I10)",
-          "[settings][admin]")
+TEST_CASE(
+    "settings T11: without a runner or a lister every administrator's control is disabled (I10)",
+    "[settings][admin]")
 {
     for (const Wired wired : {Wired::None, Wired::RunnerOnly, Wired::ListerOnly})
     {
@@ -1262,7 +1283,8 @@ TEST_CASE("settings T11: a read-only root disables every persistent row of the r
     }
 }
 
-TEST_CASE("settings T11: a RAM root notes that the Network change is lost, and a standard user keeps the rows",
+TEST_CASE("settings T11: a RAM root notes that the Network change is lost, and a standard user "
+          "keeps the rows",
           "[settings][admin]")
 {
     AdminRig ram("tmpfs / tmpfs rw 0 0\n");
@@ -1311,8 +1333,9 @@ TEST_CASE("settings T11: Services lists a row per entry, and a core entry has no
     CHECK_FALSE(rig.Row(1).toggle->Enabled());
 }
 
-TEST_CASE("settings T11: Services follows the list when a name appears and says when init is silent",
-          "[settings][admin]")
+TEST_CASE(
+    "settings T11: Services follows the list when a name appears and says when init is silent",
+    "[settings][admin]")
 {
     AdminRig rig;
     rig.link.lister.answer = {Running("dhcp", Init::FlagEnabledAtBoot)};
@@ -1393,8 +1416,8 @@ TEST_CASE("settings T9: the automatic login switch asks for the person and then 
     rig.link.runner.finish = false;
     rig.Press(rig.Row(1).toggle);
     rig.EnterPassword();
-    CHECK(rig.link.runner.argv == std::vector<std::string>{"/system/sudo", "-S", "/system/sysconf",
-                                                           "autologin", "off"});
+    CHECK(rig.link.runner.argv ==
+          std::vector<std::string>{"/system/sudo", "-S", "/system/sysconf", "autologin", "off"});
     rig.link.facts.session = "autologin=off\n";
     rig.Finish();
     CHECK_FALSE(rig.Row(1).toggle->Checked());
@@ -1413,4 +1436,87 @@ TEST_CASE("settings T9: Cancel restores the automatic login switch", "[settings]
     CHECK_FALSE(rig.Row(1).toggle->Checked());
     CHECK(rig.Row(1).toggle->Enabled());
     CHECK(rig.link.runner.started == 0);
+}
+
+namespace
+{
+
+UI::PushButton* ButtonNamed(UI::Widget* widget, std::string_view text)
+{
+    if (auto* button = dynamic_cast<UI::PushButton*>(widget);
+        button != nullptr && button->Text() == text)
+    {
+        return button;
+    }
+    for (size_t index = 0; widget != nullptr && index < widget->ChildCount(); ++index)
+    {
+        if (UI::PushButton* found = ButtonNamed(widget->ChildAt(index), text))
+        {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+constexpr const char* StickPartitions = "vda    65536 512 virtio\n"
+                                        "sdb    2048 512 usb removable rw\n";
+
+} // namespace
+
+TEST_CASE("settings eject: with the right the disk is ejected directly, and only a removable one "
+          "has a button",
+          "[settings][eject][ui]")
+{
+    AdminRig rig;
+    rig.link.may_eject = true;
+    rig.link.facts.partitions = StickPartitions;
+    rig.Open("disks");
+    CHECK(ButtonNamed(rig.window.GetRoot().Content(), "Eject vda") == nullptr);
+    UI::PushButton* button = ButtonNamed(rig.window.GetRoot().Content(), "Eject sdb");
+    REQUIRE(button != nullptr);
+    rig.link.eject_result = EBUSY;
+    rig.Press(button);
+    rig.driver.Run(40, 4);
+    CHECK(rig.link.ejected == std::vector<std::string>{"sdb"});
+    CHECK(HasLabel(rig.window.GetRoot().Content(), "sdb is in use by another program"));
+    CHECK_FALSE(rig.window.DialogOpen());
+    CHECK(rig.link.runner.started == 0);
+}
+
+TEST_CASE("settings eject: without the right the administrator's dialog runs sudo eject",
+          "[settings][eject][ui]")
+{
+    AdminRig rig;
+    rig.link.facts.partitions = StickPartitions;
+    rig.Open("disks");
+    UI::PushButton* button = ButtonNamed(rig.window.GetRoot().Content(), "Eject sdb");
+    REQUIRE(button != nullptr);
+    rig.Press(button);
+    REQUIRE(rig.window.DialogOpen());
+    CHECK(rig.link.runner.started == 0);
+    rig.EnterPassword();
+    CHECK(rig.link.runner.argv ==
+          std::vector<std::string>{"/system/sudo", "-S", "/system/eject", "sdb"});
+    rig.Finish();
+    CHECK(rig.link.ejected.empty());
+    CHECK(HasLabel(rig.window.GetRoot().Content(), "sdb can be unplugged"));
+}
+
+TEST_CASE("settings eject: a disk that is no longer listed is not named to anything",
+          "[settings][eject][ui]")
+{
+    for (const bool may_eject : {true, false})
+    {
+        AdminRig rig;
+        rig.link.may_eject = may_eject;
+        rig.link.facts.partitions = StickPartitions;
+        rig.Open("disks");
+        UI::PushButton* button = ButtonNamed(rig.window.GetRoot().Content(), "Eject sdb");
+        REQUIRE(button != nullptr);
+        rig.link.facts.partitions = "vda    65536 512 virtio\n";
+        rig.Press(button);
+        CHECK_FALSE(rig.window.DialogOpen());
+        CHECK(rig.link.ejected.empty());
+        CHECK(rig.link.runner.started == 0);
+    }
 }

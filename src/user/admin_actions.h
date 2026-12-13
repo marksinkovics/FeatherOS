@@ -26,9 +26,10 @@ enum class Action : uint8_t
     DnsSet,
     DnsAutomatic,
     ChangePassword,
+    EjectDisk,
 };
 
-constexpr size_t ActionCount = 10;
+constexpr size_t ActionCount = 11;
 
 enum class ValueKind : uint8_t
 {
@@ -36,6 +37,7 @@ enum class ValueKind : uint8_t
     ServiceName,
     AccountName,
     Address,
+    DiskName,
 };
 
 struct Row
@@ -43,6 +45,7 @@ struct Row
     Action action;
     ValueKind value;
     const char* program;
+    // Null for a program that takes only the value.
     const char* verb;
     // The one fixed argument of a row without a value; null otherwise.
     const char* fixed;

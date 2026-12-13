@@ -2,6 +2,7 @@
 
 #include "libc/address_text.h"
 #include "user/auth/accounts.h"
+#include "user/desktop/session/removable.h"
 #include "user/init_control.h"
 
 namespace FeatherOS::User::Admin
@@ -14,6 +15,7 @@ constexpr char Sudo[] = "/system/sudo";
 constexpr char Service[] = "/system/service";
 constexpr char Sysconf[] = "/system/sysconf";
 constexpr char Passwd[] = "/system/passwd";
+constexpr char Eject[] = "/system/eject";
 
 constexpr Row Rows[ActionCount] = {
     {Action::StartService, ValueKind::ServiceName, Service, "start", nullptr, false, true},
@@ -26,6 +28,7 @@ constexpr Row Rows[ActionCount] = {
     {Action::DnsSet, ValueKind::Address, Sysconf, "dns", nullptr, true, true},
     {Action::DnsAutomatic, ValueKind::None, Sysconf, "dns", "auto", true, true},
     {Action::ChangePassword, ValueKind::None, Passwd, "-S", nullptr, true, false},
+    {Action::EjectDisk, ValueKind::DiskName, Eject, nullptr, nullptr, false, true},
 };
 
 bool ServiceNameChar(char c, bool first)
@@ -93,6 +96,8 @@ bool ValidValue(ValueKind kind, std::string_view value)
         return value != "off" && User::Auth::ValidName(value.data(), value.size());
     case ValueKind::Address:
         return ValidAddress(value);
+    case ValueKind::DiskName:
+        return Desktop::Session::ValidDiskName(value);
     }
     return false;
 }
@@ -114,7 +119,10 @@ bool BuildCommand(Action action, std::string_view value, std::vector<std::string
         argv->assign({Sudo, "-S"});
     }
     argv->emplace_back(row.program);
-    argv->emplace_back(row.verb);
+    if (row.verb != nullptr)
+    {
+        argv->emplace_back(row.verb);
+    }
     if (row.fixed != nullptr)
     {
         argv->emplace_back(row.fixed);
@@ -156,6 +164,8 @@ std::string Meaning(Action action, std::string_view value)
         return "Use the DNS server that DHCP gives";
     case Action::ChangePassword:
         return "Change your password";
+    case Action::EjectDisk:
+        return named ? "Eject the disk " + name : "Eject a disk";
     }
     return {};
 }

@@ -272,10 +272,15 @@ void View::Build()
     auto list = std::make_unique<PlaceRows>(m_window);
     list->on_context = [this](size_t row) { m_context_row = row; };
     list->SetLabel("Places");
-    for (const Place& place : m_places)
-    {
-        list->AddItem(UI::DisplayFileName(RowText(place)), PlaceGlyph(place.kind));
-    }
+    FillPlaces(*list);
+    list->SetOnTrailing(
+        [this](size_t index)
+        {
+            if (index < m_places.size())
+            {
+                EjectVolume(std::string(m_places[index].path));
+            }
+        });
     list->SetOnChanged([this](size_t index) { Chosen(index); });
     m_list = list.get();
     auto places = std::make_unique<UI::ScrollView>();
@@ -726,6 +731,19 @@ void View::Refresh()
     SyncMenus();
 }
 
+void View::FillPlaces(UI::ListView& list)
+{
+    for (const Place& place : m_places)
+    {
+        const size_t row =
+            list.AddItem(UI::DisplayFileName(RowText(place)), PlaceGlyph(place.kind));
+        if (place.kind == PlaceKind::Volume && !place.disk.empty())
+        {
+            list.SetTrailing(row, UI::GlyphId::Eject, "Eject " + UI::DisplayFileName(place.label));
+        }
+    }
+}
+
 void View::RefreshPlaces()
 {
     std::vector<Place> places = BuildPlaces(m_home, m_services.Mounts(), m_services.Partitions());
@@ -733,10 +751,7 @@ void View::RefreshPlaces()
     {
         m_places = std::move(places);
         m_list->Clear();
-        for (const Place& place : m_places)
-        {
-            m_list->AddItem(UI::DisplayFileName(RowText(place)), PlaceGlyph(place.kind));
-        }
+        FillPlaces(*m_list);
         BuildMenus();
         if (m_on_menus_changed)
         {

@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "files_fake.h"
+#include "scene/golden.h"
 #include "user/apps/files/format.h"
 #include "user/apps/files/model.h"
 #include "user/apps/files/operations.h"
@@ -833,6 +834,42 @@ TEST_CASE("files E2: the volume row's menu offers Eject for a removable disk and
     RightClickRow(fixed, 6);
     REQUIRE(fixed.window.MenuOpen());
     CHECK(OpenMenuTexts(fixed) == std::vector<std::string>{"Open"});
+}
+
+TEST_CASE("files E8: a removable volume's row button ejects without selecting the row",
+          "[files][eject][ui]")
+{
+    Rig rig(FillStick);
+    PlugStick(rig, true);
+    rig.Start("/home");
+    UI::ListView& places = rig.view->PlaceList();
+    const size_t before = places.Selected();
+    CHECK(places.TrailingRectangle(0).width == 0);
+    const UI::Rectangle button = places.TrailingRectangle(6);
+    REQUIRE(button.width > 0);
+    Dump(rig.driver, rig.host, "files-usb-row-button.png");
+    FeatherOS::Testing::ExpectTree(rig.window, "files_eject_button");
+
+    const auto click = [&](const UI::Rectangle& down, const UI::Rectangle& up)
+    {
+        for (const bool pressed : {true, false})
+        {
+            const UI::Rectangle& area = pressed ? down : up;
+            const UI::Point at = InWindow(places, {area.x + area.width / 2,
+                                                   area.y + area.height / 2});
+            UI::HostEvent event = Driver::Pointer(UI::HostEventKind::PointerButton, at.x, at.y);
+            event.button = UI::Button::Left;
+            event.pressed = pressed;
+            rig.driver.Send(event);
+        }
+        rig.driver.Run(40, 4);
+    };
+    click(button, places.RowRectangle(0));
+    CHECK(rig.services.ejected.empty());
+    CHECK(places.Selected() == before);
+    click(button, button);
+    CHECK(rig.services.ejected == std::vector<std::string>{"sda"});
+    CHECK(rig.model->Path() == "/home");
 }
 
 TEST_CASE("files E2: File > Eject and Super+E follow the volume of the folder", "[files][eject][ui]")
