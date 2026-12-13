@@ -20,7 +20,7 @@ Commands Machine::Start(const Startup& startup)
     m_started = true;
     m_forced = startup.forced;
     Add(&out, CommandKind::DeafConsole);
-    if (startup.forced || startup.passwordless)
+    if (startup.forced || startup.automatic)
     {
         m_session = true;
         m_user = startup.uid;

@@ -30,10 +30,11 @@ constexpr char Help[] =
     "CPU share, memory and state, sorted by a click on a column title; End Task asks, then sends\n"
     "SIGTERM, and SIGKILL after 2 seconds, to one of your own programs. Performance draws the "
     "last\n"
-    "40 seconds of each CPU, of memory, of disk and of network traffic. Services lists the state "
-    "of\n"
-    "the services. The window reads /proc once a second while it is drawn, and not at all while\n"
-    "it is hidden or covered.\n";
+    "40 seconds of each CPU, of memory, of disk and of network traffic. Services asks init for\n"
+    "its list every 5 seconds; Start, Stop and Restart ask for the administrator's password and\n"
+    "run service under sudo, and never change a service the system needs. The window reads /proc\n"
+    "once a second while it is drawn, and asks init and reads nothing while it is hidden or\n"
+    "covered.\n";
 
 constexpr int ConnectTimeoutMs = 2000;
 constexpr size_t NameCapacity = 64;

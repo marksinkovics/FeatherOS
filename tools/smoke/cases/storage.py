@@ -42,7 +42,7 @@ SERVICE_FILE = (
     b"# storage-service-marker\n"
     b"once grep storage-service-marker /etc/init.d/storage\n"
 )
-DISABLED_FILE = b"# storage test\ndhcp\n"
+DISABLED_FILE = b"# storage test\nhttpd\nntp\ndhcp\n"
 SERVICE_MARKER = "# storage-service-marker"
 DISABLED_MESSAGE = "init: /etc/init.disabled: not starting dhcp"
 SECOND_EXT4_MESSAGE = "KERN/STORAGE: two ext4 volumes mounted at once; boot "

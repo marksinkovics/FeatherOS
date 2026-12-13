@@ -212,9 +212,10 @@ add_executable(featheros_unit_tests
     user/apps/viewer_load_tests.cpp
     user/apps/viewer_model_tests.cpp
     user/apps/notes_view_tests.cpp
-    user/apps/settings_admin_tests.cpp
+    user/apps/ntp_tests.cpp
     user/apps/settings_facts_tests.cpp
     user/apps/settings_model_tests.cpp
+    user/apps/settings_system_rows_tests.cpp
     user/apps/settings_view_tests.cpp
     user/apps/sysconf_files_tests.cpp
     user/apps/tasks_end_tests.cpp
@@ -290,6 +291,7 @@ add_executable(featheros_unit_tests
     user/desktop/server_tests.cpp
     user/desktop/settings_tests.cpp
     user/desktop/session_accounts_tests.cpp
+    user/desktop/autologin_tests.cpp
     user/desktop/session_config_tests.cpp
     user/desktop/settings_relay_tests.cpp
     user/desktop/access_relay_tests.cpp
@@ -317,6 +319,7 @@ add_executable(featheros_unit_tests
     user/desktop/wm_resize_tests.cpp
     user/desktop/wm_menu_tests.cpp
     user/desktop/wm_shortcuts_tests.cpp
+    user/ui/admin_tests.cpp
     user/ui/animation_tests.cpp
     user/ui/contrast_tests.cpp
     user/ui/controls_tests.cpp
@@ -388,6 +391,8 @@ add_executable(featheros_unit_tests
     user/screenshot/run_tests.cpp
     user/screenshot/saver_tests.cpp
     user/hardware_report_tests.cpp
+    user/init_query_tests.cpp
+    user/service_tests.cpp
     user/region_tests.cpp
     user/tile_sheet_tests.cpp
     user/tokens_tests.cpp
@@ -570,11 +575,9 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/apps/viewer/load.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/viewer/model.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/viewer/view.cpp"
-    "${FEATHEROS_ROOT}/src/user/apps/settings/admin.cpp"
-    "${FEATHEROS_ROOT}/src/user/apps/settings/admin_dialog.cpp"
-    "${FEATHEROS_ROOT}/src/user/apps/settings/admin_host.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/facts.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/model.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/settings/system_rows.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/tasks/app.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/tasks/end_task.cpp"
@@ -660,6 +663,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/session/registry.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/removable.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/lock.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/autologin.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/session_config.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/roles.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/session_client.cpp"
@@ -719,6 +723,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/wm/switcher.cpp"
     "${FEATHEROS_ROOT}/src/user/dhcp_lease.cpp"
     "${FEATHEROS_ROOT}/src/user/dhcp_message.cpp"
+    "${FEATHEROS_ROOT}/src/user/admin_actions.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/account_files.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/accounts.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/attempts.cpp"
@@ -767,11 +772,13 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/image/reader.cpp"
     "${FEATHEROS_ROOT}/src/user/init_config.cpp"
     "${FEATHEROS_ROOT}/src/user/init_control.cpp"
+    "${FEATHEROS_ROOT}/src/user/init_query.cpp"
     "${FEATHEROS_ROOT}/src/user/sysconf_files.cpp"
     "${FEATHEROS_ROOT}/src/user/security_names.cpp"
     "${FEATHEROS_ROOT}/src/user/key_decoder.cpp"
     "${FEATHEROS_ROOT}/src/user/line_editor.cpp"
     "${FEATHEROS_ROOT}/src/user/ntp_message.cpp"
+    "${FEATHEROS_ROOT}/src/user/ntp_schedule.cpp"
     "${FEATHEROS_ROOT}/src/user/process_table.cpp"
     "${FEATHEROS_ROOT}/src/user/text/face.cpp"
     "${FEATHEROS_ROOT}/src/user/text/flow.cpp"
@@ -788,6 +795,8 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/vt/scrollback.cpp"
     "${FEATHEROS_ROOT}/src/user/vt/selection.cpp"
     "${FEATHEROS_ROOT}/src/user/text_tools.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/admin_dialog.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/admin_runner.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/animation.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/application.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/art.cpp"

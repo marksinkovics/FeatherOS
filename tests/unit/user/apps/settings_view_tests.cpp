@@ -4,10 +4,13 @@
 #include "user/ui/art.h"
 #include "user/ui/controls/icon_grid.h"
 #include "user/ui/controls/text_field.h"
+#include "user/ui/dialog.h"
 #include "user/ui/keymap.h"
 #include "user/ui/offscreen_host.h"
 #include "user/ui/render_support.h"
 #include "user/ui/tokens.h"
+
+#include <string.h>
 
 #include <memory>
 #include <string>
@@ -18,12 +21,95 @@ namespace UI = FeatherOS::UI;
 namespace SP = FeatherOS::Desktop::SettingsPanes;
 using namespace FeatherOS::SettingsApp;
 using UITest::Driver;
+namespace Init = FeatherOS::User::Init;
+using FeatherOS::Desktop::Session::PasswordFeed;
 
 namespace
 {
 
 constexpr uint16_t KeyEnter = 28;
 constexpr uint16_t KeyRight = 106;
+
+ssize_t Take(void* context, const void* bytes, size_t length)
+{
+    static_cast<std::string*>(context)->append(static_cast<const char*>(bytes), length);
+    return static_cast<ssize_t>(length);
+}
+
+class FakeRunner final : public UI::AdminRunner
+{
+public:
+    bool Start(const std::vector<std::string>& command, PasswordFeed& feed) override
+    {
+        ++started;
+        argv = command;
+        feed.Send(Take, &sent);
+        return true;
+    }
+
+    bool Finished(int* out_status, std::string* out_output) override
+    {
+        if (!finish)
+        {
+            return false;
+        }
+        *out_status = status;
+        *out_output = output;
+        return true;
+    }
+
+    void Cancel() override
+    {
+        ++cancelled;
+    }
+
+    std::vector<std::string> argv;
+    std::string sent;
+    int started = 0;
+    int cancelled = 0;
+    bool finish = false;
+    int status = 0;
+    std::string output;
+};
+
+class FakeLister final : public Init::Lister
+{
+public:
+    void Begin(uint64_t) override
+    {
+        ++begins;
+    }
+
+    Init::ListStatus Poll(uint64_t, std::vector<Init::Entry>* entries) override
+    {
+        ++polls;
+        if (fail)
+        {
+            return Init::ListStatus::Failed;
+        }
+        *entries = answer;
+        return Init::ListStatus::Done;
+    }
+
+    void Cancel() override
+    {
+        ++cancels;
+    }
+
+    std::vector<Init::Entry> answer;
+    bool fail = false;
+    int begins = 0;
+    int polls = 0;
+    int cancels = 0;
+};
+
+enum class Wired
+{
+    None,
+    Both,
+    RunnerOnly,
+    ListerOnly,
+};
 
 class Recorder final : public Link
 {
@@ -45,10 +131,23 @@ public:
         return facts;
     }
 
+    Init::Lister* Services() override
+    {
+        return wired == Wired::Both || wired == Wired::ListerOnly ? &lister : nullptr;
+    }
+
+    UI::AdminRunner* Runner() override
+    {
+        return wired == Wired::Both || wired == Wired::RunnerOnly ? &runner : nullptr;
+    }
+
     std::vector<Outgoing> sent;
     int64_t now = 0;
     Facts facts;
     int reads = 0;
+    Wired wired = Wired::None;
+    FakeLister lister;
+    FakeRunner runner;
 };
 
 template <typename T>
@@ -87,9 +186,10 @@ bool HasLabel(UI::Widget* widget, std::string_view text)
 class Rig
 {
 public:
-    explicit Rig(UI::ThemeId theme = UI::ThemeId::Dusk)
+    explicit Rig(UI::ThemeId theme = UI::ThemeId::Dusk, Wired wired = Wired::None)
         : host(WindowSize), window(host), driver(host, window)
     {
+        link.wired = wired;
         UITest::UseSystemFonts();
         REQUIRE(UI::LoadArt(FEATHEROS_OUTLINES_FILE) == Graphics::OutlineStatus::Ok);
         window.SetTextSource(&UI::KeyToCodePoint);
@@ -422,9 +522,14 @@ TEST_CASE("settings T18: every pane builds in two themes inside the window", "[s
             CHECK(rig.view->Rows().size() == pane.rows.size());
             for (const View::RowView& row : rig.view->Rows())
             {
-                const UI::Widget* control =
-                    row.choice != nullptr ? static_cast<const UI::Widget*>(row.choice)
-                                          : static_cast<const UI::Widget*>(row.toggle);
+                const UI::Widget* control = row.choice != nullptr
+                                                ? static_cast<const UI::Widget*>(row.choice)
+                                            : row.toggle != nullptr
+                                                ? static_cast<const UI::Widget*>(row.toggle)
+                                            : row.entry != nullptr
+                                                ? static_cast<const UI::Widget*>(row.entry)
+                                                : static_cast<const UI::Widget*>(row.button);
+                REQUIRE(control != nullptr);
                 CHECK(control->Bounds().width > 0);
                 CHECK(control->Bounds().width <= 560);
             }
@@ -472,7 +577,6 @@ TEST_CASE("settings T18: the read-only panes list the facts and send nothing", "
         const char* text;
     } panes[] = {{"display", "Resolution", "1024 x 768"},
                  {"disks", "vda2", "fat16, 32.0 MiB, mounted on /fat, read-write"},
-                 {"network", "Addresses", "10.0.2.15/24"},
                  {"about", "Processors", "2"}};
     for (const auto& expected : panes)
     {
@@ -594,4 +698,719 @@ TEST_CASE("settings search: typing filters the grid, Enter opens the first match
     rig.driver.Settle();
     CHECK(Find<UI::IconGrid>(rig.window.GetRoot().Content()) == nullptr);
     CHECK(HasLabel(rig.window.GetRoot().Content(), "No settings match"));
+}
+
+namespace
+{
+
+constexpr uint16_t KeyEscape = 1;
+constexpr uint16_t KeySpace = 57;
+
+constexpr SP::Row AdminRows[] = {
+    {"dhcp", "DHCP", "Gets an address", SP::Control::Switch, {}, {}, {}, "dhcp"},
+    {"dns", "DNS server", "From DHCP when empty", SP::Control::Entry, {}, {}, {}, "dns"},
+    {"httpd", "Web server", "Serves /srv/www", SP::Control::Switch, {}, {}, {}, "httpd"},
+    {"password", "Change Password", "Your own", SP::Control::Action, {}, {}, {}, "password"},
+    {"later", "Remote shell", "Planned", SP::Control::Switch, {}, {}, "Planned", {}},
+};
+constexpr SP::Pane AdminPane{"admintest", "Admin Test",    SP::Group::System,
+                             AdminRows,   "After the rows", SP::Info::Network};
+
+Init::Entry Service(const char* name, uint8_t flags)
+{
+    Init::Entry entry;
+    strncpy(entry.name, name, sizeof(entry.name) - 1);
+    entry.flags = flags;
+    return entry;
+}
+
+Facts SystemFactsText(const char* mounts = "/dev/sda2 / ext4 rw 0 0\n")
+{
+    Facts facts;
+    facts.mounts = mounts;
+    facts.passwd = "feather:x:1000:100:Feather Person:/home/feather:/bin/sh\n";
+    facts.group = "admin:x:100:feather\n";
+    facts.resolv_conf = "nameserver 198.51.100.1\n";
+    facts.uid = 1000;
+    return facts;
+}
+
+struct AdminRig : Rig
+{
+    explicit AdminRig(const char* mounts = "/dev/sda2 / ext4 rw 0 0\n", Wired wired = Wired::Both)
+        : Rig(UI::ThemeId::Dusk, wired)
+    {
+        link.facts = SystemFactsText(mounts);
+        link.lister.answer = {Service("dhcp", Init::FlagEnabledAtBoot), Service("httpd", 0)};
+    }
+
+    // The page's first frame reads and asks init, then the list's poll answers.
+    void Open(const char* id = nullptr)
+    {
+        if (id != nullptr)
+        {
+            REQUIRE(view->ShowPane(id));
+        }
+        else
+        {
+            view->ShowPane(AdminPane);
+        }
+        driver.Settle();
+        driver.Frame();
+        driver.Run(100, 50);
+        driver.Settle();
+    }
+
+    void Press(UI::Widget* control)
+    {
+        window.SetFocus(control);
+        driver.Tap(KeySpace);
+        driver.Settle();
+    }
+
+    const View::RowView& Row(size_t index) const
+    {
+        return view->Rows()[index];
+    }
+
+    void EnterPassword(const std::string& text = "feather")
+    {
+        driver.Type(text);
+        driver.Tap(KeyEnter);
+        driver.Run(100, 50);
+    }
+
+    // Ends the finished request: the dialog's poll sees it.
+    void Finish(int status = 0, const std::string& output = {})
+    {
+        link.runner.status = status;
+        link.runner.output = output;
+        link.runner.finish = true;
+        driver.Run(200, 50);
+    }
+};
+
+} // namespace
+
+TEST_CASE("settings T9: an administrator's row reads nothing and asks init only after a frame (I6)",
+          "[settings][admin]")
+{
+    AdminRig rig;
+    rig.view->ShowPane(AdminPane);
+    CHECK(rig.link.lister.begins == 0);
+    CHECK(rig.link.runner.started == 0);
+    CHECK(rig.Row(0).toggle->Enabled() == false);
+    rig.driver.Advance(FactsMs * 3);
+    CHECK(rig.link.lister.begins == 0);
+    rig.driver.Frame();
+    CHECK(rig.link.lister.begins == 1);
+    rig.driver.Run(100, 50);
+    CHECK(rig.Row(0).toggle->Enabled());
+    rig.view->ShowGrid();
+    const int begins = rig.link.lister.begins;
+    rig.driver.Advance(FactsMs * 3);
+    rig.driver.Frame();
+    CHECK(rig.link.lister.begins == begins);
+}
+
+TEST_CASE("settings T9: facts first, then the rows, then the sentence", "[settings][admin]")
+{
+    AdminRig rig;
+    rig.Open();
+    CHECK(rig.view->Rows().size() == 5);
+    CHECK(HasLabel(rig.window.GetRoot().Content(), "After the rows"));
+    CHECK_FALSE(rig.view->Info().empty());
+    CHECK(rig.link.sent.empty());
+}
+
+TEST_CASE("settings T9: a switch asks the dialog, shows the asked value only while it runs and then what init says",
+          "[settings][admin]")
+{
+    AdminRig rig;
+    rig.Open();
+    CHECK(rig.Row(0).toggle->Checked());
+    CHECK_FALSE(rig.Row(2).toggle->Checked());
+    CHECK(rig.Row(2).toggle->Enabled());
+
+    rig.Press(rig.Row(2).toggle);
+    REQUIRE(rig.window.DialogOpen());
+    CHECK(rig.Row(2).toggle->Checked());
+    // I3: one request at a time, every control disabled meanwhile.
+    CHECK_FALSE(rig.Row(0).toggle->Enabled());
+    CHECK_FALSE(rig.Row(2).toggle->Enabled());
+    CHECK_FALSE(rig.Row(1).apply->Enabled());
+    CHECK_FALSE(rig.Row(3).button->Enabled());
+
+    rig.EnterPassword();
+    REQUIRE(rig.link.runner.started == 1);
+    CHECK(rig.link.runner.argv ==
+          std::vector<std::string>{"/system/sudo", "-S", "/system/service", "on", "httpd"});
+    CHECK(rig.link.runner.sent == "feather\n");
+    CHECK(rig.Row(2).toggle->Checked());
+
+    rig.link.lister.answer[1].flags = Init::FlagEnabledAtBoot;
+    const int begins = rig.link.lister.begins;
+    rig.Finish();
+    CHECK(rig.link.lister.begins == begins + 1);
+    rig.driver.Run(2300, 50);
+    CHECK(rig.link.lister.begins == begins + 2);
+    CHECK(rig.Row(2).toggle->Checked());
+    CHECK(rig.Row(2).toggle->Enabled());
+}
+
+TEST_CASE("settings T9: Cancel restores the switch and starts nothing", "[settings][admin]")
+{
+    AdminRig rig;
+    rig.Open();
+    rig.Press(rig.Row(2).toggle);
+    REQUIRE(rig.window.DialogOpen());
+    CHECK(rig.Row(2).toggle->Checked());
+    rig.driver.Tap(KeyEscape);
+    rig.driver.Run(100, 50);
+    CHECK_FALSE(rig.window.DialogOpen());
+    CHECK(rig.link.runner.started == 0);
+    CHECK_FALSE(rig.Row(2).toggle->Checked());
+    CHECK(rig.Row(2).toggle->Enabled());
+}
+
+TEST_CASE("settings T9: a failed change shows Not changed and then what init says", "[settings][admin]")
+{
+    AdminRig rig;
+    rig.Open();
+    rig.Press(rig.Row(0).toggle);
+    REQUIRE(rig.window.DialogOpen());
+    CHECK_FALSE(rig.Row(0).toggle->Checked());
+    rig.EnterPassword("wrong");
+    rig.Finish(1, "sudo: wrong password\n");
+    UI::DialogBox* box = rig.window.OpenDialog();
+    REQUIRE(box != nullptr);
+    CHECK(box->Title() == "Not changed");
+    CHECK_FALSE(rig.Row(0).toggle->Checked());
+    box->ButtonAt(1).Perform(0, UI::Action::Press, 0, {});
+    rig.driver.Run(100, 50);
+    CHECK_FALSE(rig.window.DialogOpen());
+    CHECK(rig.Row(0).toggle->Checked());
+    CHECK(rig.Row(0).toggle->Enabled());
+}
+
+TEST_CASE("settings T9: a service the list lacks is disabled with its sentence, a failed list disables all",
+          "[settings][admin]")
+{
+    AdminRig rig;
+    rig.link.lister.answer = {Service("dhcp", Init::FlagEnabledAtBoot)};
+    rig.Open();
+    CHECK(rig.Row(0).toggle->Enabled());
+    CHECK_FALSE(rig.Row(2).toggle->Enabled());
+    CHECK(rig.Row(2).note->Text() == "The service httpd is not installed.");
+    rig.Press(rig.Row(2).toggle);
+    CHECK_FALSE(rig.window.DialogOpen());
+
+    AdminRig failing;
+    failing.link.lister.fail = true;
+    failing.Open();
+    CHECK_FALSE(failing.Row(0).toggle->Enabled());
+    CHECK(failing.Row(0).note->Text() == "init did not answer.");
+    CHECK(failing.Row(2).note->Text() == "init did not answer.");
+    CHECK(failing.Row(1).apply->Enabled());
+    failing.Press(failing.Row(0).toggle);
+    CHECK_FALSE(failing.window.DialogOpen());
+    CHECK(failing.link.runner.started == 0);
+}
+
+TEST_CASE("settings T10: a bad DNS value shows the field's error and opens no dialog (I1)",
+          "[settings][admin]")
+{
+    AdminRig rig;
+    rig.Open();
+    UI::TextField* field = rig.Row(1).entry;
+    CHECK(field->Text() == "198.51.100.1");
+    field->SetText("1.2.3");
+    rig.Press(rig.Row(1).apply);
+    CHECK_FALSE(rig.window.DialogOpen());
+    CHECK(field->Error() == "Not an IPv4 or IPv6 address.");
+    CHECK(rig.link.runner.started == 0);
+    CHECK(field->Text() == "1.2.3");
+    rig.window.SetFocus(field);
+    rig.driver.Type("4");
+    CHECK(field->Error().empty());
+}
+
+TEST_CASE("settings T10: DNS asks for the value, and an empty field asks for automatic", "[settings][admin]")
+{
+    AdminRig rig;
+    rig.Open();
+    rig.Row(1).entry->SetText("192.0.2.53");
+    rig.Press(rig.Row(1).apply);
+    REQUIRE(rig.window.DialogOpen());
+    CHECK_FALSE(rig.Row(1).entry->Enabled());
+    rig.EnterPassword();
+    CHECK(rig.link.runner.argv ==
+          std::vector<std::string>{"/system/sudo", "-S", "/system/sysconf", "dns", "192.0.2.53"});
+    rig.link.facts.resolv_conf = "nameserver 192.0.2.53\n";
+    rig.Finish();
+    CHECK(rig.Row(1).entry->Text() == "192.0.2.53");
+
+    rig.link.runner.finish = false;
+    rig.Row(1).entry->SetText("");
+    rig.Press(rig.Row(1).apply);
+    REQUIRE(rig.window.DialogOpen());
+    rig.EnterPassword();
+    CHECK(rig.link.runner.started == 2);
+    CHECK(rig.link.runner.argv ==
+          std::vector<std::string>{"/system/sudo", "-S", "/system/sysconf", "dns", "auto"});
+    rig.link.facts.resolv_conf.clear();
+    rig.Finish();
+    CHECK(rig.Row(1).entry->Text().empty());
+}
+
+TEST_CASE("settings T10: Cancel puts the field back to what the file says, typing is kept otherwise",
+          "[settings][admin]")
+{
+    AdminRig rig;
+    rig.Open();
+    rig.Row(1).entry->SetText("9.9.9.9");
+    rig.driver.Advance(FactsMs);
+    rig.driver.Frame();
+    CHECK(rig.Row(1).entry->Text() == "9.9.9.9");
+    rig.Press(rig.Row(1).apply);
+    REQUIRE(rig.window.DialogOpen());
+    rig.driver.Tap(KeyEscape);
+    rig.driver.Run(100, 50);
+    CHECK(rig.Row(1).entry->Text() == "198.51.100.1");
+    CHECK(rig.link.runner.started == 0);
+
+    rig.link.facts.resolv_conf = "nameserver 203.0.113.7\n";
+    rig.driver.Advance(FactsMs);
+    rig.driver.Frame();
+    CHECK(rig.Row(1).entry->Text() == "203.0.113.7");
+}
+
+TEST_CASE("settings T11: a read-only root disables the rows kept in a file and starts nothing (I9)",
+          "[settings][admin]")
+{
+    AdminRig rig("/dev/sda2 / ext4 ro 0 0\n");
+    rig.Open();
+    const char* refused = "The system disk is read only, so the change is refused.";
+    for (const size_t index : {size_t{0}, size_t{2}})
+    {
+        CHECK_FALSE(rig.Row(index).toggle->Enabled());
+        CHECK(rig.Row(index).note->Text() == refused);
+    }
+    CHECK_FALSE(rig.Row(1).apply->Enabled());
+    CHECK_FALSE(rig.Row(1).entry->Enabled());
+    CHECK(rig.Row(1).note->Text() == refused);
+    rig.Press(rig.Row(2).toggle);
+    rig.Press(rig.Row(1).apply);
+    CHECK_FALSE(rig.window.DialogOpen());
+    CHECK(rig.link.runner.started == 0);
+}
+
+TEST_CASE("settings T11: a RAM root keeps the rows and adds a note", "[settings][admin]")
+{
+    AdminRig rig("tmpfs / tmpfs rw 0 0\n");
+    rig.Open();
+    CHECK(rig.Row(0).toggle->Enabled());
+    CHECK(rig.Row(0).note->Text() ==
+          "Gets an address The change is lost when the computer restarts.");
+    // Change Password writes /etc/shadow, so it is a kept change too.
+    CHECK(rig.Row(3).note->Text() == "Your own The change is lost when the computer restarts.");
+}
+
+TEST_CASE("settings T11: without a runner or a lister every administrator's control is disabled (I10)",
+          "[settings][admin]")
+{
+    for (const Wired wired : {Wired::None, Wired::RunnerOnly, Wired::ListerOnly})
+    {
+        AdminRig rig("/dev/sda2 / ext4 rw 0 0\n", wired);
+        rig.Open();
+        for (const size_t index : {size_t{0}, size_t{2}})
+        {
+            CHECK_FALSE(rig.Row(index).toggle->Enabled());
+            rig.Press(rig.Row(index).toggle);
+        }
+        CHECK(rig.link.runner.started == 0);
+        CHECK_FALSE(rig.window.DialogOpen());
+        if (wired == Wired::RunnerOnly)
+        {
+            CHECK(rig.link.lister.begins == 0);
+        }
+        else if (wired == Wired::None)
+        {
+            CHECK(rig.link.lister.begins == 0);
+            CHECK_FALSE(rig.Row(1).apply->Enabled());
+            CHECK_FALSE(rig.Row(3).button->Enabled());
+        }
+    }
+}
+
+TEST_CASE("settings T11: the password button opens its form and a row without a control stays off",
+          "[settings][admin]")
+{
+    AdminRig rig;
+    rig.Open();
+    CHECK(rig.Row(3).button->Enabled());
+    rig.Press(rig.Row(3).button);
+    REQUIRE(rig.window.OpenDialog() != nullptr);
+    CHECK(rig.window.OpenDialog()->Title() == "Change Password");
+    rig.driver.Tap(KeyEscape);
+    rig.driver.Run(100, 50);
+    CHECK_FALSE(rig.window.DialogOpen());
+    CHECK(rig.link.runner.started == 0);
+    CHECK_FALSE(rig.Row(4).toggle->Enabled());
+    CHECK(rig.Row(4).note->Text() == "Planned");
+}
+
+TEST_CASE("settings T11: leaving the pane cancels a list in flight and drops the dialog's rows",
+          "[settings][admin]")
+{
+    AdminRig rig;
+    rig.view->ShowPane(AdminPane);
+    rig.driver.Frame();
+    CHECK(rig.link.lister.begins == 1);
+    rig.view->ShowGrid();
+    CHECK(rig.link.lister.cancels == 1);
+    const int polls = rig.link.lister.polls;
+    rig.driver.Run(300, 50);
+    CHECK(rig.link.lister.polls == polls);
+    CHECK(rig.view->Rows().empty());
+}
+
+namespace
+{
+
+constexpr const char* Refused = "The system disk is read only, so the change is refused.";
+
+Init::Entry Running(const char* name, uint8_t flags, Init::State state = Init::State::Running)
+{
+    Init::Entry entry = Service(name, flags);
+    entry.state = state;
+    return entry;
+}
+
+} // namespace
+
+TEST_CASE("settings T9: the real panes have facts, then their rows, then the sentence",
+          "[settings][admin]")
+{
+    const struct
+    {
+        const char* id;
+        size_t rows;
+        bool info;
+        const char* sentence;
+    } panes[] = {{"network", 2, true, "A fixed address is not available yet"},
+                 {"sharing", 2, false, ""},
+                 {"datetime", 1, true, "Change the zone with sudo timezone NAME in Terminal"}};
+    for (const auto& expected : panes)
+    {
+        AdminRig rig;
+        rig.Open(expected.id);
+        CHECK(rig.view->Rows().size() == expected.rows);
+        CHECK(rig.view->Info().empty() != expected.info);
+        if (*expected.sentence != 0)
+        {
+            CHECK(HasLabel(rig.window.GetRoot().Content(), expected.sentence));
+        }
+        CHECK(rig.link.sent.empty());
+    }
+}
+
+TEST_CASE("settings T9: Web server on asks service on httpd and Cancel restores the switch",
+          "[settings][admin]")
+{
+    AdminRig rig;
+    rig.Open("sharing");
+    CHECK(rig.Row(0).row->admin == "httpd");
+    CHECK_FALSE(rig.Row(0).toggle->Checked());
+    CHECK(rig.Row(0).toggle->Enabled());
+    CHECK(rig.Row(0).note->Text() ==
+          "Serves /srv/www on port 80. Needs an administrator's password.");
+
+    rig.Press(rig.Row(0).toggle);
+    REQUIRE(rig.window.DialogOpen());
+    CHECK(rig.Row(0).toggle->Checked());
+    rig.driver.Tap(KeyEscape);
+    rig.driver.Run(100, 50);
+    CHECK_FALSE(rig.Row(0).toggle->Checked());
+    CHECK(rig.link.runner.started == 0);
+
+    rig.Press(rig.Row(0).toggle);
+    rig.EnterPassword();
+    CHECK(rig.link.runner.argv ==
+          std::vector<std::string>{"/system/sudo", "-S", "/system/service", "on", "httpd"});
+    rig.link.lister.answer[1].flags = Init::FlagEnabledAtBoot;
+    rig.Finish();
+    CHECK(rig.Row(0).toggle->Checked());
+}
+
+TEST_CASE("settings T9: a list that says at boot turns the switch on, a missing entry disables it",
+          "[settings][admin]")
+{
+    AdminRig rig;
+    rig.link.lister.answer = {Service("httpd", Init::FlagEnabledAtBoot), Service("ntp", 0)};
+    rig.Open("sharing");
+    CHECK(rig.Row(0).toggle->Checked());
+    // The planned row has no control behind it.
+    CHECK_FALSE(rig.Row(1).toggle->Enabled());
+    CHECK(rig.Row(1).note->Text() == "Planned");
+
+    AdminRig missing;
+    missing.link.lister.answer = {Service("dhcp", 0)};
+    missing.Open("sharing");
+    CHECK_FALSE(missing.Row(0).toggle->Enabled());
+    CHECK(missing.Row(0).note->Text() == "The service httpd is not installed.");
+    missing.Press(missing.Row(0).toggle);
+    CHECK_FALSE(missing.window.DialogOpen());
+
+    AdminRig failed;
+    failed.link.lister.fail = true;
+    failed.Open("sharing");
+    CHECK_FALSE(failed.Row(0).toggle->Enabled());
+    CHECK(failed.Row(0).note->Text() == "init did not answer.");
+}
+
+TEST_CASE("settings T9: Date and Time has the time sync switch for ntp", "[settings][admin]")
+{
+    AdminRig rig;
+    rig.link.lister.answer = {Service("ntp", Init::FlagEnabledAtBoot)};
+    rig.Open("datetime");
+    REQUIRE(rig.view->Rows().size() == 1);
+    CHECK(rig.Row(0).toggle->Checked());
+    CHECK(rig.Row(0).note->Text() ==
+          "Asks pool.ntp.org every hour. Needs an administrator's password.");
+    rig.Press(rig.Row(0).toggle);
+    REQUIRE(rig.window.DialogOpen());
+    rig.EnterPassword();
+    CHECK(rig.link.runner.argv ==
+          std::vector<std::string>{"/system/sudo", "-S", "/system/service", "off", "ntp"});
+}
+
+TEST_CASE("settings T10: the Network pane's DHCP switch and DNS field ask the right commands",
+          "[settings][admin]")
+{
+    AdminRig rig;
+    rig.link.lister.answer = {Service("dhcp", Init::FlagEnabledAtBoot)};
+    rig.Open("network");
+    REQUIRE(rig.view->Rows().size() == 2);
+    CHECK(rig.Row(0).toggle->Checked());
+    CHECK(rig.Row(1).entry->Text() == "198.51.100.1");
+
+    rig.Row(1).entry->SetText("1.2.3");
+    rig.Press(rig.Row(1).apply);
+    CHECK_FALSE(rig.window.DialogOpen());
+    CHECK(rig.Row(1).entry->Error() == "Not an IPv4 or IPv6 address.");
+    CHECK(rig.link.runner.started == 0);
+
+    rig.Row(1).entry->SetText("192.0.2.53");
+    rig.Press(rig.Row(1).apply);
+    REQUIRE(rig.window.DialogOpen());
+    rig.EnterPassword();
+    CHECK(rig.link.runner.argv ==
+          std::vector<std::string>{"/system/sudo", "-S", "/system/sysconf", "dns", "192.0.2.53"});
+    rig.link.facts.resolv_conf = "nameserver 192.0.2.53\n";
+    rig.Finish();
+    CHECK(rig.Row(1).entry->Text() == "192.0.2.53");
+
+    rig.link.runner.finish = false;
+    rig.Row(1).entry->SetText("");
+    rig.Press(rig.Row(1).apply);
+    REQUIRE(rig.window.DialogOpen());
+    rig.EnterPassword();
+    CHECK(rig.link.runner.argv ==
+          std::vector<std::string>{"/system/sudo", "-S", "/system/sysconf", "dns", "auto"});
+    rig.link.facts.resolv_conf.clear();
+    rig.Finish();
+    rig.link.runner.finish = false;
+
+    rig.Press(rig.Row(0).toggle);
+    REQUIRE(rig.window.DialogOpen());
+    rig.EnterPassword();
+    CHECK(rig.link.runner.argv ==
+          std::vector<std::string>{"/system/sudo", "-S", "/system/service", "off", "dhcp"});
+}
+
+TEST_CASE("settings T11: a read-only root disables every persistent row of the real panes (I9)",
+          "[settings][admin]")
+{
+    for (const char* id : {"network", "sharing", "datetime"})
+    {
+        AdminRig rig("/dev/sda2 / ext4 ro 0 0\n");
+        rig.link.lister.answer = {Service("dhcp", 0), Service("httpd", 0), Service("ntp", 0)};
+        rig.Open(id);
+        for (const View::RowView& row : rig.view->Rows())
+        {
+            if (row.row->admin.empty())
+            {
+                continue;
+            }
+            // The service rows only say the disk is read only once the list names the service.
+            if (row.toggle != nullptr)
+            {
+                CHECK_FALSE(row.toggle->Enabled());
+            }
+            if (row.entry != nullptr)
+            {
+                CHECK_FALSE(row.entry->Enabled());
+                CHECK_FALSE(row.apply->Enabled());
+            }
+            CHECK(row.note->Text() == Refused);
+        }
+        rig.Press(rig.Row(0).toggle != nullptr ? static_cast<UI::Widget*>(rig.Row(0).toggle)
+                                               : static_cast<UI::Widget*>(rig.Row(0).apply));
+        CHECK_FALSE(rig.window.DialogOpen());
+        CHECK(rig.link.runner.started == 0);
+    }
+}
+
+TEST_CASE("settings T11: a RAM root notes that the Network change is lost, and a standard user keeps the rows",
+          "[settings][admin]")
+{
+    AdminRig ram("tmpfs / tmpfs rw 0 0\n");
+    ram.link.lister.answer = {Service("dhcp", 0)};
+    ram.Open("network");
+    CHECK(ram.Row(0).toggle->Enabled());
+    CHECK(ram.Row(0).note->Text().ends_with("The change is lost when the computer restarts."));
+
+    AdminRig standard;
+    standard.link.facts.passwd = "visitor:x:1001:101:Visitor::/home/visitor:/bin/sh\n";
+    standard.link.facts.group = "admin:x:100:feather\n";
+    standard.link.facts.uid = 1001;
+    standard.link.lister.answer = {Service("dhcp", 0)};
+    standard.Open("network");
+    CHECK(standard.Row(0).toggle->Enabled());
+    CHECK(standard.Row(1).apply->Enabled());
+}
+
+TEST_CASE("settings T11: Services lists a row per entry, and a core entry has no control",
+          "[settings][admin]")
+{
+    AdminRig rig;
+    rig.link.lister.answer = {Running("login", Init::FlagCore),
+                              Running("dhcp", Init::FlagEnabledAtBoot),
+                              Running("httpd", 0, Init::State::Stopped)};
+    rig.Open("services");
+    REQUIRE(rig.view->Rows().size() == 3);
+    const View::RowView& core = rig.Row(0);
+    CHECK(core.row->admin == "service:login");
+    CHECK(core.toggle == nullptr);
+    CHECK(core.button == nullptr);
+    CHECK(core.entry == nullptr);
+    CHECK(core.note->Text() == "Running. Needed by the system.");
+
+    CHECK(rig.Row(1).toggle->Checked());
+    CHECK(rig.Row(1).toggle->Enabled());
+    CHECK(rig.Row(1).note->Text() == "Running");
+    CHECK_FALSE(rig.Row(2).toggle->Checked());
+    CHECK(rig.Row(2).note->Text() == "Stopped");
+
+    rig.Press(rig.Row(2).toggle);
+    REQUIRE(rig.window.DialogOpen());
+    rig.EnterPassword();
+    CHECK(rig.link.runner.argv ==
+          std::vector<std::string>{"/system/sudo", "-S", "/system/service", "on", "httpd"});
+    CHECK_FALSE(rig.Row(1).toggle->Enabled());
+}
+
+TEST_CASE("settings T11: Services follows the list when a name appears and says when init is silent",
+          "[settings][admin]")
+{
+    AdminRig rig;
+    rig.link.lister.answer = {Running("dhcp", Init::FlagEnabledAtBoot)};
+    rig.Open("services");
+    REQUIRE(rig.view->Rows().size() == 1);
+
+    rig.link.lister.answer.push_back(Running("ntp", 0, Init::State::Disabled));
+    rig.driver.Advance(FactsMs);
+    rig.driver.Frame();
+    rig.driver.Run(300, 50);
+    REQUIRE(rig.view->Rows().size() == 2);
+    CHECK(rig.Row(1).note->Text() == "Off");
+
+    rig.link.lister.fail = true;
+    rig.driver.Advance(FactsMs);
+    rig.driver.Frame();
+    rig.driver.Run(300, 50);
+    CHECK(rig.view->Rows().empty());
+    CHECK(HasLabel(rig.window.GetRoot().Content(), "init did not answer."));
+
+    rig.view->ShowGrid();
+    CHECK(rig.view->Rows().empty());
+}
+
+TEST_CASE("settings T9: Users shows the person and three rows, and never asks init (I6)",
+          "[settings][admin]")
+{
+    AdminRig rig;
+    rig.Open("users");
+    rig.driver.Advance(FactsMs * 3);
+    rig.driver.Frame();
+    CHECK(rig.link.lister.begins == 0);
+    const std::vector<InfoRow>& info = rig.view->Info();
+    REQUIRE(info.size() == 3);
+    CHECK(info[0].value == "feather");
+    CHECK(info[1].value == "Feather Person");
+    CHECK(info[2].value == "Administrator");
+    REQUIRE(rig.view->Rows().size() == 3);
+    CHECK(rig.Row(0).button->Enabled());
+    CHECK(rig.Row(0).note->Text() == "Asks for your current password.");
+    CHECK(rig.Row(1).toggle->Enabled());
+    CHECK_FALSE(rig.Row(1).toggle->Checked());
+    CHECK_FALSE(rig.Row(2).button->Enabled());
+    CHECK(rig.Row(2).note->Text() == "Use sudo useradd in Terminal");
+}
+
+TEST_CASE("settings T9: Change Password runs passwd -S with the two lines", "[settings][admin]")
+{
+    AdminRig rig;
+    rig.Open("users");
+    rig.Press(rig.Row(0).button);
+    REQUIRE(rig.window.OpenDialog() != nullptr);
+    CHECK(rig.window.OpenDialog()->Title() == "Change Password");
+    rig.EnterPassword("feather");
+    rig.EnterPassword("feather2");
+    rig.EnterPassword("feather2");
+    REQUIRE(rig.link.runner.started == 1);
+    CHECK(rig.link.runner.argv == std::vector<std::string>{"/system/passwd", "-S"});
+    CHECK(rig.link.runner.sent == "feather\nfeather2\n");
+    CHECK_FALSE(rig.Row(0).button->Enabled());
+    rig.Finish();
+    CHECK(rig.Row(0).button->Enabled());
+    CHECK(rig.link.lister.begins == 0);
+}
+
+TEST_CASE("settings T9: the automatic login switch asks for the person and then for off",
+          "[settings][admin]")
+{
+    AdminRig rig;
+    rig.Open("users");
+    rig.Press(rig.Row(1).toggle);
+    rig.EnterPassword();
+    CHECK(rig.link.runner.argv == std::vector<std::string>{"/system/sudo", "-S", "/system/sysconf",
+                                                           "autologin", "feather"});
+    rig.link.facts.session = "autologin=feather\n";
+    rig.Finish();
+    CHECK(rig.Row(1).toggle->Checked());
+    rig.link.runner.finish = false;
+    rig.Press(rig.Row(1).toggle);
+    rig.EnterPassword();
+    CHECK(rig.link.runner.argv == std::vector<std::string>{"/system/sudo", "-S", "/system/sysconf",
+                                                           "autologin", "off"});
+    rig.link.facts.session = "autologin=off\n";
+    rig.Finish();
+    CHECK_FALSE(rig.Row(1).toggle->Checked());
+    CHECK(rig.link.lister.begins == 0);
+}
+
+TEST_CASE("settings T9: Cancel restores the automatic login switch", "[settings][admin]")
+{
+    AdminRig rig;
+    rig.Open("users");
+    rig.Press(rig.Row(1).toggle);
+    REQUIRE(rig.window.DialogOpen());
+    rig.driver.Tap(KeyEscape);
+    rig.driver.Run(200, 50);
+    CHECK_FALSE(rig.window.DialogOpen());
+    CHECK_FALSE(rig.Row(1).toggle->Checked());
+    CHECK(rig.Row(1).toggle->Enabled());
+    CHECK(rig.link.runner.started == 0);
 }

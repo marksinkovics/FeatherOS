@@ -90,8 +90,8 @@ Edit SetAutologin(std::string_view text, std::string_view value, std::string* ou
 Edit SetNameserver(std::string_view text, std::string_view address, std::string* out)
 {
     uint8_t bytes[16];
-    if (address.size() >= LibC::Ipv6TextCapacity ||
-        LibC::ParseAddressText(address.data(), address.size(), bytes) == 0)
+    if (!address.empty() && (address.size() >= LibC::Ipv6TextCapacity ||
+                             LibC::ParseAddressText(address.data(), address.size(), bytes) == 0))
     {
         return Edit::Refused;
     }
@@ -99,9 +99,13 @@ Edit SetNameserver(std::string_view text, std::string_view address, std::string*
     {
         return Edit::TooLarge;
     }
-    std::string next = "nameserver ";
-    next.append(address);
-    next.push_back('\n');
+    std::string next;
+    if (!address.empty())
+    {
+        next = "nameserver ";
+        next.append(address);
+        next.push_back('\n');
+    }
     next += Filtered(text,
                      [](std::string_view line)
                      {
@@ -168,6 +172,19 @@ Outcome Apply(Files& files, Command command, std::string_view value)
     if (command == Command::Dhcp && value != "on" && value != "off")
     {
         return Outcome::BadValue;
+    }
+    if (command == Command::Dns)
+    {
+        // Only the word "auto" asks SetNameserver to remove every line; an empty argument stays a
+        // refusal.
+        if (value.empty())
+        {
+            return Outcome::BadValue;
+        }
+        if (value == "auto")
+        {
+            value = {};
+        }
     }
     std::string text;
     switch (files.Read(path, limit, &text))

@@ -4,7 +4,9 @@
 #include "user/apps/tasks/end_task.h"
 #include "user/apps/tasks/model.h"
 #include "user/apps/tasks/sampler.h"
+#include "user/apps/tasks/services.h"
 #include "user/apps/tasks/system.h"
+#include "user/ui/admin_dialog.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/label.h"
 #include "user/ui/controls/sparkline.h"
@@ -45,7 +47,7 @@ class View
 {
 public:
     // `finish` ends the window. `source`, `names` and `system` outlive the view; with no `system`
-    // End Task stays disabled and Services is empty.
+    // End Task stays disabled and Services is empty and has no controls.
     View(UI::Window& window, Source& source, UserNames names, std::function<void()> finish,
          System* system = nullptr);
     View(const View&) = delete;
@@ -76,8 +78,12 @@ public:
     // The foot's End Task button and the sentence beside it.
     UI::PushButton& EndButton();
     const std::string& NoteText() const;
+    // What a click on a service's row does.
+    void ChooseService(const std::string& name);
+    UI::PushButton& StartButton();
+    UI::PushButton& StopButton();
     UI::PushButton& RestartButton();
-    const std::string& RestartReason() const;
+    const std::string& ServicesReason() const;
     UI::TableView& ServicesTable();
 
     struct Tile
@@ -99,7 +105,14 @@ private:
     std::unique_ptr<UI::Widget> BuildProcesses();
     std::unique_ptr<UI::Widget> BuildPerformance();
     std::unique_ptr<UI::Widget> BuildServices();
-    void RefreshServices(uint64_t now_ms);
+    void RefreshServices();
+    void PollServices();
+    void CancelServices();
+    void ShowServices(const std::vector<ServiceInfo>& services);
+    void UpdateServiceButtons();
+    void AskService(User::Admin::Action action);
+    void Relist();
+    const ServiceInfo* SelectedService() const;
     void UpdateEnd();
     void AskEnd();
     void EndConfirmed(uint64_t pid, uint64_t start_ms, const std::string& name);
@@ -130,9 +143,18 @@ private:
     size_t m_cpu_tiles = 0;
     UI::PushButton* m_end = nullptr;
     UI::Label* m_note = nullptr;
+    UI::PushButton* m_start = nullptr;
+    UI::PushButton* m_stop = nullptr;
     UI::PushButton* m_restart = nullptr;
-    UI::Label* m_restart_reason = nullptr;
+    UI::Label* m_services_reason = nullptr;
     UI::TableView* m_services = nullptr;
+    std::unique_ptr<UI::AdminDialog> m_dialog;
+    uint32_t m_list_timer = 0;
+    uint32_t m_busy_timer = 0;
+    uint32_t m_relist_timer = 0;
+    bool m_listing = false;
+    bool m_list_failed = false;
+    bool m_relist = false;
     std::string m_notice;
     std::vector<ServiceInfo> m_service_rows;
     std::optional<uint64_t> m_services_at;

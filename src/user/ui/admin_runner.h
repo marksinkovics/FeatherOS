@@ -1,5 +1,5 @@
-#ifndef FEATHEROS_USER_APPS_SETTINGS_ADMIN_H
-#define FEATHEROS_USER_APPS_SETTINGS_ADMIN_H
+#ifndef FEATHEROS_USER_UI_ADMIN_RUNNER_H
+#define FEATHEROS_USER_UI_ADMIN_RUNNER_H
 
 #include "user/desktop/session/password_feed.h"
 
@@ -10,74 +10,8 @@
 #include <string_view>
 #include <vector>
 
-namespace FeatherOS::SettingsApp
+namespace FeatherOS::UI
 {
-
-// What Settings may ask of the administrator (design M44 1.6, D27, I17): a fixed table, each row a
-// program, a verb and at most one value that its own parser accepted. No field is ever joined into
-// a command line.
-enum class AdminAction : uint8_t
-{
-    StartService,
-    StopService,
-    RestartService,
-    AutologinSet,
-    AutologinOff,
-    DnsSet,
-    DhcpOn,
-    DhcpOff,
-};
-
-constexpr size_t AdminActionCount = 8;
-
-enum class ValueKind : uint8_t
-{
-    None,
-    ServiceName,
-    AccountName,
-    Address,
-};
-
-struct AdminRow
-{
-    AdminAction action;
-    ValueKind value;
-    const char* program;
-    const char* verb;
-    // The one fixed argument of a row without a value; null otherwise.
-    const char* fixed;
-    // Whether the change is kept in a file, and so lost with a RAM root.
-    bool persistent;
-};
-
-const AdminRow& AdminRowOf(AdminAction action);
-
-bool ValidAdminValue(ValueKind kind, std::string_view value);
-
-// sudo -S, the row's program, its verb and the value (or the fixed argument). False for a value the
-// row's parser refuses, or one given to a row that takes none.
-bool BuildAdminCommand(AdminAction action, std::string_view value, std::vector<std::string>* argv);
-
-// "Stop the service dhcp": the words the dialog shows for the command.
-std::string AdminMeaning(AdminAction action, std::string_view value);
-
-enum class RootKind : uint8_t
-{
-    Writable,
-    Ram,
-    ReadOnly,
-};
-
-// From the text of /proc/mounts: the line whose mount point is "/".
-RootKind RootKindOf(std::string_view mounts);
-
-struct AdminAvailability
-{
-    bool allowed;
-    std::string_view note;
-};
-
-AdminAvailability AdminAvailabilityOf(AdminAction action, RootKind root);
 
 struct AdminResult
 {
@@ -139,6 +73,6 @@ private:
     std::string m_text;
 };
 
-} // namespace FeatherOS::SettingsApp
+} // namespace FeatherOS::UI
 
 #endif

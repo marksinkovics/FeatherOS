@@ -629,11 +629,21 @@ TEST_CASE("S6b-2: the shipped init.conf runs dhcp as _dhcp, whatever accounts th
     const auto config = Load(text, &messages);
     CHECK(messages.ignored.empty());
     const Service* dhcp = nullptr;
+    const Service* httpd = nullptr;
+    const Service* ntp = nullptr;
     for (uint32_t index = 0; index < config->service_count; ++index)
     {
         if (std::string(config->services[index].command) == "dhcp")
         {
             dhcp = &config->services[index];
+        }
+        else if (std::string(config->services[index].command) == "httpd -p 80 /srv/www")
+        {
+            httpd = &config->services[index];
+        }
+        else if (std::string(config->services[index].command) == "ntp -r 3600")
+        {
+            ntp = &config->services[index];
         }
         else
         {
@@ -646,6 +656,17 @@ TEST_CASE("S6b-2: the shipped init.conf runs dhcp as _dhcp, whatever accounts th
     CHECK(dhcp->has_rights);
     CHECK(dhcp->rights == (FeatherOS::User::RightNetAdmin | FeatherOS::User::RightNetClient |
                            FeatherOS::User::RightNetServer));
+
+    REQUIRE(httpd != nullptr);
+    CHECK(httpd->policy == Policy::Respawn);
+    CHECK(std::string(httpd->user) == "_httpd");
+    CHECK(httpd->has_rights);
+    CHECK(httpd->rights == FeatherOS::User::RightNetServer);
+    REQUIRE(ntp != nullptr);
+    CHECK(ntp->policy == Policy::Respawn);
+    CHECK(std::string(ntp->user) == "_ntp");
+    CHECK(ntp->has_rights);
+    CHECK(ntp->rights == (FeatherOS::User::RightNetClient | FeatherOS::User::RightTime));
 
     // The program is opened as the confined child: /system and /sbin hold dhcp on the two boots.
     FeatherOS::User::ViewText view;

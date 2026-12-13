@@ -149,12 +149,26 @@ TEST_CASE("sysconf T21: dns puts one nameserver first and keeps the other lines"
     CHECK(out == "nameserver 2001:db8::53\n");
     REQUIRE(SetNameserver("nameserver\tfe80::1\nnameserver\n", "9.9.9.9", &out) == Edit::Done);
     CHECK(out == "nameserver 9.9.9.9\n");
+    REQUIRE(SetNameserver("nameserver 10.0.2.3\nsearch lan\nnameserver\tfe80::1\nnameserverx y\n", "",
+                          &out) == Edit::Done);
+    CHECK(out == "search lan\nnameserverx y\n");
+}
+
+TEST_CASE("sysconf T21: dns auto removes every nameserver line, an empty word is refused",
+          "[sysconf]")
+{
+    FakeFiles files;
+    files.files[ResolverPath] = "search lan\nnameserver 1.1.1.1\n";
+    CHECK(Apply(files, Command::Dns, "auto") == Outcome::Done);
+    CHECK(files.files[ResolverPath] == "search lan\n");
+    CHECK(Apply(files, Command::Dns, "") == Outcome::BadValue);
+    CHECK(files.files[ResolverPath] == "search lan\n");
 }
 
 TEST_CASE("sysconf T21: dns refuses what is not one address and bounds the file", "[sysconf]")
 {
     std::string out = "kept";
-    for (const char* value : {"", "1.1.1.1\nnameserver 6.6.6.6", "1.1.1.1 ", "1.1", "::g", "1.1.1.1#53",
+    for (const char* value : {"1.1.1.1\nnameserver 6.6.6.6", "1.1.1.1 ", "1.1", "::g", "1.1.1.1#53",
                               "localhost", "256.1.1.1"})
     {
         CHECK(SetNameserver("", value, &out) == Edit::Refused);
@@ -201,7 +215,7 @@ TEST_CASE("sysconf T21: a hostile value never adds a line the command does not o
             CHECK(session.substr(0, 10) == "scale=200\n");
         }
         std::string resolver;
-        if (SetNameserver("options x\n", value, &resolver) == Edit::Done)
+        if (!value.empty() && SetNameserver("options x\n", value, &resolver) == Edit::Done)
         {
             ++done;
             CHECK(Lines(resolver) == 2);

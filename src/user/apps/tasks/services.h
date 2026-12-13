@@ -1,30 +1,43 @@
 #ifndef FEATHEROS_USER_APPS_TASKS_SERVICES_H
 #define FEATHEROS_USER_APPS_TASKS_SERVICES_H
 
+#include "user/init_control.h"
+
 #include <string>
-#include <vector>
 
 namespace FeatherOS::TasksApp
 {
 
+// One row of the Services tab, from one entry of `init`'s list.
 struct ServiceInfo
 {
-    // The program `init` runs, without its directory.
     std::string name;
-    // "Once", "Respawn", "Console /dev/tty1" or "Login /dev/tty1".
-    std::string kind;
-    // "Running" when a process has the program's name, "Ran at start" for a Once service that
-    // does not run now, else "Stopped".
-    std::string state;
+    User::Init::State state = User::Init::State::Stopped;
+    bool at_boot = false;
+    // `init` refuses to stop or restart it.
+    bool core = false;
+
+    bool operator==(const ServiceInfo& other) const = default;
 };
 
-// What `init` reads (design M44 1.7: state only, until `init`'s control socket exists): the
-// built-in /system/init.conf less the programs named in /etc/init.disabled, then each file of
-// /etc/init.d in the order given. `running` is the names of the processes. A file that does not
-// parse contributes nothing, as for `init`.
-std::vector<ServiceInfo> ListServices(const std::string& built_in, const std::string& disabled,
-                                      const std::vector<std::string>& files,
-                                      const std::vector<std::string>& running);
+ServiceInfo ServiceInfoOf(const User::Init::Entry& entry);
+
+// Running, Stopped, Ran at start, Failed or Off.
+const char* StateWord(const ServiceInfo& service);
+// Yes, No, or "Needed by the system" for a core service.
+const char* AtBootWord(const ServiceInfo& service);
+
+struct Buttons
+{
+    bool start = false;
+    bool stop = false;
+    bool restart = false;
+    // Why nothing is enabled; empty when something is.
+    std::string reason;
+};
+
+// `service` is the selected row, or null.
+Buttons ButtonsFor(const ServiceInfo* service);
 
 } // namespace FeatherOS::TasksApp
 

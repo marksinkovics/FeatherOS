@@ -1,4 +1,4 @@
-#include "admin.h"
+#include "user/ui/admin_runner.h"
 
 #include <algorithm>
 
@@ -11,7 +11,7 @@
 #include <time.h>
 #include <unistd.h>
 
-namespace FeatherOS::SettingsApp
+namespace FeatherOS::UI
 {
 
 namespace
@@ -196,4 +196,40 @@ void SystemAdminRunner::Close()
     m_text.clear();
 }
 
-} // namespace FeatherOS::SettingsApp
+AdminResult AdminConclude(int status, std::string_view output)
+{
+    AdminResult result;
+    if (status == 0)
+    {
+        result.ok = true;
+        return result;
+    }
+    while (!output.empty() && result.line.empty())
+    {
+        const size_t end = output.find('\n');
+        std::string_view line = output.substr(0, end);
+        output.remove_prefix(end == std::string_view::npos ? output.size() : end + 1);
+        for (const char c : line)
+        {
+            if (c >= ' ' && c <= '~' && result.line.size() < AdminLineLimit)
+            {
+                result.line.push_back(c);
+            }
+        }
+        while (!result.line.empty() && result.line.back() == ' ')
+        {
+            result.line.pop_back();
+        }
+        while (!result.line.empty() && result.line.front() == ' ')
+        {
+            result.line.erase(0, 1);
+        }
+    }
+    if (result.line.empty())
+    {
+        result.line = status < 0 ? "The command did not finish." : "The command failed.";
+    }
+    return result;
+}
+
+} // namespace FeatherOS::UI

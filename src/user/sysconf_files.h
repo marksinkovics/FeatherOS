@@ -32,7 +32,8 @@ enum class Edit : unsigned char
 
 // `autologin=NAME` or `autologin=off`, the one line of that key.
 Edit SetAutologin(std::string_view text, std::string_view value, std::string* out);
-// One `nameserver ADDRESS` line first; every other nameserver line is dropped.
+// One `nameserver ADDRESS` line first; every other nameserver line is dropped. An empty address
+// leaves none, so DHCP's answer is used.
 Edit SetNameserver(std::string_view text, std::string_view address, std::string* out);
 // Off names `dhcp` in /etc/init.disabled, on takes it out.
 Edit SetDhcp(std::string_view text, bool on, std::string* out);

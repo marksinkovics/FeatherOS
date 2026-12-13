@@ -65,6 +65,8 @@ PARTS = (
     "settings",
     "notes",
     "tasks",
+    "tasks-admin",
+    "settings-admin",
     "viewer",
     "files-usb",
     "portal",
@@ -105,6 +107,110 @@ TASKS_SCRIPT = (
     "dump",
 )
 TASKS_LISTED, TASKS_ROOT, TASKS_ASKED, TASKS_ENDED = 4, 7, 12, 17
+
+# B1: the Services tab's Stop and Start through the real administrator's
+# dialog, the password typed by keys. The uitest clock is virtual and sudo
+# runs in real time, so every wait is long.
+TASKS_ADMIN_ROW = "tasks/Table:Services/Row:{}"
+TASKS_ADMIN_SCRIPT = (
+    "wait Table Processes --timeout 600000",
+    "click Tab Services",
+    f"wait {TASKS_ADMIN_ROW.format('dhcp')} --timeout 600000",
+    f"do {TASKS_ADMIN_ROW.format('dhcp')} Select",
+    "advance 500",
+    "dump",
+    "do Button Stop Press",
+    "wait Button Cancel --timeout 5000",
+    "dump",
+    "key W R O N G Enter",
+    "wait Button 'Try Again' --timeout 600000",
+    "dump",
+    "do Button OK Press",
+    "advance 500",
+    "do Button Stop Press",
+    "wait Button Cancel --timeout 5000",
+    "key F E A T H E R Enter",
+    f"wait {TASKS_ADMIN_ROW.format('dhcp')}/Cell:Stopped --timeout 600000",
+    "advance 3000",
+    "dump",
+    f"do {TASKS_ADMIN_ROW.format('httpd')} Select",
+    "advance 500",
+    "do Button Start Press",
+    "wait Button Cancel --timeout 5000",
+    "key F E A T H E R Enter",
+    f"wait {TASKS_ADMIN_ROW.format('httpd')}/Cell:Running --timeout 600000",
+    "advance 3000",
+    "dump",
+)
+TASKS_ADMIN_RUNNING, TASKS_ADMIN_ASKED, TASKS_ADMIN_REFUSED = 6, 9, 12
+TASKS_ADMIN_STOPPED, TASKS_ADMIN_STARTED = 20, 28
+
+# D1: Settings' administrator rows through the real dialog, typed by keys, in
+# two desktop sessions with the serial console checking between them. After
+# Change Password the DNS dialog takes the new password; the second session
+# changes it back.
+SETTINGS_ADMIN_PASSWORD_KEYS = "F E A T H E R"
+SETTINGS_ADMIN_DNS = "192.0.2.53"
+SETTINGS_ADMIN_PAGE = b"<h1>FeatherOS</h1>"
+SETTINGS_ADMIN_TIMEOUT_SECONDS = 600
+
+
+def SettingsAdminChange(current, new):
+    return (
+        "wait Button 'Change Password' Enabled --timeout 600000",
+        "do Button 'Change Password' Press",
+        "wait Button Cancel --timeout 5000",
+        f"key {current} Enter {new} Enter {new} Enter",
+        "advance 3000",
+        "wait Button 'Change Password' Enabled --timeout 600000",
+        "advance 3000",
+        "dump",
+    )
+
+
+SETTINGS_ADMIN_NEW_KEYS = f"{SETTINGS_ADMIN_PASSWORD_KEYS} 2"
+SETTINGS_ADMIN_SCRIPTS = (
+    (
+        "wait ListItem Sharing --timeout 600000",
+        "do ListItem Sharing Press",
+        "wait Switch 'Web server' Enabled --timeout 600000",
+        "dump",
+        "do Switch 'Web server' Toggle",
+        "wait Button Cancel --timeout 5000",
+        f"key {SETTINGS_ADMIN_PASSWORD_KEYS} Enter",
+        "advance 3000",
+        "wait Switch 'Web server' Enabled --timeout 600000",
+        "advance 3000",
+        "dump",
+        "do Button 'All Settings' Press",
+        "wait ListItem Users --timeout 60000",
+        "do ListItem Users Press",
+        *SettingsAdminChange(
+            SETTINGS_ADMIN_PASSWORD_KEYS, SETTINGS_ADMIN_NEW_KEYS
+        ),
+        "do Button 'All Settings' Press",
+        "wait ListItem Network --timeout 60000",
+        "do ListItem Network Press",
+        "wait TextField 'DNS server' Enabled --timeout 600000",
+        f"do TextField 'DNS server' SetText {SETTINGS_ADMIN_DNS}",
+        "advance 500",
+        "do Button Apply Press",
+        "wait Button Cancel --timeout 5000",
+        f"key {SETTINGS_ADMIN_NEW_KEYS} Enter",
+        "advance 3000",
+        "wait TextField 'DNS server' Enabled --timeout 600000",
+        "advance 3000",
+        "dump",
+    ),
+    (
+        "wait ListItem Users --timeout 600000",
+        "do ListItem Users Press",
+        *SettingsAdminChange(
+            SETTINGS_ADMIN_NEW_KEYS, SETTINGS_ADMIN_PASSWORD_KEYS
+        ),
+    ),
+)
+SETTINGS_ADMIN_SCRIPT_PATHS = ("/tmp/s", "/tmp/s2")
 
 # T32: `portaltest`, a confined app, opens and saves through the portal's
 # dialog, which `uitest` drives. The dialog hides ~/Library, and a save name
@@ -310,12 +416,13 @@ class Apps(GamesPart, ShellUi):
             self.apps_part = "games"
         if self.apps_part == "games":
             self.timeout = GAMES_TIMEOUT_SECONDS
+        if self.apps_part == "settings-admin":
+            self.timeout = SETTINGS_ADMIN_TIMEOUT_SECONDS
         if self.apps_part not in PARTS:
             raise RuntimeError(
                 f"APPS_PART={self.apps_part} is not terminal, files, "
-                "settings, notes, tasks, viewer, files-usb, together or games"
-                "settings, notes, tasks, portal, portalnotes, together or "
-                "games"
+                "settings, notes, tasks, tasks-admin, settings-admin, "
+                "viewer, files-usb, portal, portalnotes, together or games"
             )
 
     @property
@@ -326,6 +433,8 @@ class Apps(GamesPart, ShellUi):
         started = {
             "notes": "notes,calculator",
             "tasks": "tasks,busy",
+            "tasks-admin": "tasks",
+            "settings-admin": "settings",
             "portal": "portaltest",
             "portalnotes": "notes",
             "files": "files",
@@ -341,6 +450,15 @@ class Apps(GamesPart, ShellUi):
         if self.apps_part == "tasks":
             compositor += (
                 f" --start-role tester 'uitest --script {TASKS_SCRIPT_PATH}'"
+            )
+        if self.apps_part == "tasks-admin":
+            compositor += (
+                f" --start-role tester 'uitest --script {TASKS_SCRIPT_PATH}'"
+            )
+        if self.apps_part == "settings-admin":
+            compositor += (
+                " --start-role tester 'uitest --script "
+                f"{SETTINGS_ADMIN_SCRIPT_PATHS[run]}'"
             )
         if self.apps_part == "viewer":
             compositor += (
@@ -404,6 +522,12 @@ class Apps(GamesPart, ShellUi):
             return
         if self.apps_part == "tasks":
             yield from self.TasksMain()
+            return
+        if self.apps_part == "tasks-admin":
+            yield from self.TasksAdminMain()
+            return
+        if self.apps_part == "settings-admin":
+            yield from self.SettingsAdminMain()
             return
         if self.apps_part == "viewer":
             yield from self.ViewerMain()
@@ -1036,6 +1160,233 @@ class Apps(GamesPart, ShellUi):
             lambda scene: self.Frame(scene, "Task Manager") is None,
         )
 
+    def TasksAdminMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        for line in (
+            "mkdir /tmp/apps",
+            "echo name=Task Manager > /tmp/apps/tasks.app",
+            "echo command=/system/taskmanager >> /tmp/apps/tasks.app",
+            "echo role=tasks >> /tmp/apps/tasks.app",
+            "echo flags=single >> /tmp/apps/tasks.app",
+            f'echo "{TASKS_ADMIN_SCRIPT[0]}" > {TASKS_SCRIPT_PATH}',
+            *(
+                f'echo "{line}" >> {TASKS_SCRIPT_PATH}'
+                for line in TASKS_ADMIN_SCRIPT[1:]
+            ),
+        ):
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Until(
+            mark,
+            "the Task Manager window",
+            lambda scene: self.Frame(scene, "Task Manager") is not None,
+        )
+        self.stage = "the script that stops and starts services"
+        while Segment(self.out, len(TASKS_ADMIN_SCRIPT))[1] is None:
+            yield
+        self.failure = self.TasksAdminChecked()
+        if self.failure is not None:
+            return
+        mark = len(self.out)
+        self.SuperKey("w")
+        yield from self.Until(
+            mark,
+            "the window closed",
+            lambda scene: self.Frame(scene, "Task Manager") is None,
+        )
+        # What init says is read over the serial line, once the desktop is
+        # gone: the console is the desktop's until then.
+        self.stage = "the shell again"
+        mark = len(self.out)
+        self.Type(b"\x03")
+        while SHELL_PROMPT.search(self.out, mark) is None:
+            yield
+        self.stage = "service list"
+        mark = len(self.out)
+        self.Type(b"service list\n")
+        while SHELL_PROMPT.search(self.out, mark) is None:
+            yield
+        listed = self.out[mark:]
+        if re.search(rb"^dhcp +stopped\b", listed, re.MULTILINE) is None:
+            self.failure = "service list does not show dhcp stopped"
+        elif re.search(rb"^httpd +running\b", listed, re.MULTILINE) is None:
+            self.failure = "service list does not show httpd running"
+
+    def TasksAdminChecked(self):
+        steps = {}
+        for number in range(1, len(TASKS_ADMIN_SCRIPT) + 1):
+            steps[number] = Segment(self.out, number)
+        for number, (_text, code) in steps.items():
+            if code != 0:
+                return (
+                    f"uitest step {number} ({TASKS_ADMIN_SCRIPT[number - 1]}) "
+                    f"exited with {code}"
+                )
+
+        def Button(text, name):
+            return re.search(rb'Button "' + name + rb'" \{([^}]*)\}', text)
+
+        running = steps[TASKS_ADMIN_RUNNING][0]
+        stop, start = Button(running, b"Stop"), Button(running, b"Start")
+        if stop is None or b"Enabled" not in stop.group(1):
+            return "Stop was not enabled for the running dhcp"
+        if start is None or b"Enabled" in start.group(1):
+            return "Start was enabled for the running dhcp"
+        if b"Stop the service dhcp" not in steps[TASKS_ADMIN_ASKED][0]:
+            return "the dialog did not say what Stop asks"
+        refused = steps[TASKS_ADMIN_REFUSED][0]
+        if b"Not changed" not in refused:
+            return "a wrong password did not show Not changed"
+        if b"sudo: wrong password" not in refused:
+            return "Not changed did not show sudo's line"
+        for number, name, word in (
+            (TASKS_ADMIN_STOPPED, b"dhcp", b"Stopped"),
+            (TASKS_ADMIN_STARTED, b"httpd", b"Running"),
+        ):
+            if (
+                re.search(
+                    rb'Row "'
+                    + name
+                    + rb'" \{[^}]*\}\s+Cell "'
+                    + name
+                    + rb'" \{[^}]*\}\s+Cell "'
+                    + word
+                    + rb'"',
+                    steps[number][0],
+                )
+                is None
+            ):
+                return f"{name.decode()} is not {word.decode()} in the list"
+        return None
+
+    def SettingsAdminMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        lines = [
+            "mkdir /tmp/apps",
+            "echo name=Settings > /tmp/apps/settings.app",
+            "echo command=/system/settings >> /tmp/apps/settings.app",
+            "echo role=settings >> /tmp/apps/settings.app",
+            "echo flags=single >> /tmp/apps/settings.app",
+        ]
+        for script, path in zip(
+            SETTINGS_ADMIN_SCRIPTS, SETTINGS_ADMIN_SCRIPT_PATHS
+        ):
+            lines.append(f'echo "{script[0]}" > {path}')
+            lines.extend(f'echo "{line}" >> {path}' for line in script[1:])
+        for line in lines:
+            yield from self.Shell(line)
+
+        steps = yield from self.SettingsAdminSession(0)
+        if self.failure is not None:
+            return
+        web = [
+            re.search(rb'Switch "Web server" \{([^}]*)\}', steps[number])
+            for number in self.DumpSteps(0)[:2]
+        ]
+        if None in web:
+            self.failure = "the Web server switch is not in the dump"
+        elif b"Checked" in web[0].group(1):
+            self.failure = "Web server was on before it was switched"
+        elif b"Checked" not in web[1].group(1):
+            self.failure = "Web server is not on after the dialog"
+        if self.failure is not None:
+            return
+        output = yield from self.Serial("fetch http://127.0.0.1/")
+        if SETTINGS_ADMIN_PAGE not in output:
+            self.failure = "fetch did not return the /srv/www index"
+            return
+        yield from self.SudoAccepts("feather2", "feather")
+        if self.failure is not None:
+            return
+
+        yield from self.SettingsAdminSession(1)
+        if self.failure is not None:
+            return
+        yield from self.SudoAccepts("feather", "feather2")
+
+    def DumpSteps(self, run):
+        return [
+            number
+            for number, line in enumerate(SETTINGS_ADMIN_SCRIPTS[run], 1)
+            if line == "dump"
+        ]
+
+    def SettingsAdminSession(self, run):
+        """Runs script `run` in its own desktop, returns what each step
+        printed, and leaves the shell at its prompt."""
+        script = SETTINGS_ADMIN_SCRIPTS[run]
+        mark = len(self.out)
+        yield from self.StartCompositor(run)
+        if self.failure is not None:
+            return {}
+        yield from self.Until(
+            mark,
+            "the Settings window",
+            lambda scene: self.Frame(scene, "Settings") is not None,
+        )
+        self.stage = f"script {run} of Settings' administrator rows"
+        steps = {}
+        for number, line in enumerate(script, 1):
+            while True:
+                text, code = Segment(self.out[mark:], number)
+                if code is not None:
+                    break
+                yield
+            if code != 0:
+                self.failure = (
+                    f"uitest step {number} ({line}) exited with {code}"
+                )
+                return steps
+            steps[number] = text
+        for number in self.DumpSteps(run):
+            if b"Not changed" in steps[number]:
+                self.failure = f"uitest step {number} shows Not changed"
+                return steps
+        closed = len(self.out)
+        self.SuperKey("w")
+        yield from self.Until(
+            closed,
+            "the Settings window closed",
+            lambda scene: self.Frame(scene, "Settings") is None,
+        )
+        self.stage = "the shell again"
+        mark = len(self.out)
+        self.Type(b"\x03")
+        while SHELL_PROMPT.search(self.out, mark) is None:
+            yield
+        self.shell_from = mark
+        return steps
+
+    def Serial(self, line):
+        """Types a line at the prompt and returns the output up to the next."""
+        self.stage = f"'{line}' on the serial console"
+        mark = len(self.out)
+        self.Type(line.encode() + b"\n")
+        while SHELL_PROMPT.search(self.out, mark) is None:
+            yield
+        self.shell_from = mark
+        return self.out[mark:]
+
+    def SudoAccepts(self, password, refused):
+        # `sudo -S` reads no ticket, so each line tests the password itself.
+        yield from self.Serial("su feather")
+        accepted = yield from self.Serial(f"echo {password} | sudo -S id")
+        rejected = yield from self.Serial(f"echo {refused} | sudo -S id")
+        yield from self.Serial("exit")
+        if b"uid=0(root)" not in accepted or b"exit status" in accepted:
+            self.failure = f"sudo did not accept the password {password}"
+        elif b"sudo: wrong password" not in rejected:
+            self.failure = f"sudo did not refuse the password {refused}"
+
     def PortalMain(self):
         self.stage = "waiting for the keyboard and the tablet"
         while b'"QEMU USB Tablet" hid' not in self.out:
@@ -1436,6 +1787,27 @@ class Apps(GamesPart, ShellUi):
             return f"{SETTINGS_FILE} does not hold theme.mode=light: {conf!r}"
         return None
 
+    def SettingsAdminCheck(self):
+        debugfs = FindE2fsprogs("debugfs")
+        e2fsck = FindE2fsprogs("e2fsck")
+        if debugfs is None or e2fsck is None:
+            return "debugfs not found; install e2fsprogs"
+        with tempfile.TemporaryDirectory() as work:
+            volume = Path(work) / "root.img"
+            volume.write_bytes(
+                PartitionBytes(self.args.disk, ROOT_START, FAT16_START)
+            )
+            subprocess.run([e2fsck, "-fy", str(volume)], capture_output=True)
+            text = Debugfs(debugfs, str(volume), "cat /etc/resolv.conf")
+        servers = [
+            line
+            for line in text.decode(errors="replace").split("\n")
+            if line.startswith("nameserver")
+        ]
+        if servers != [f"nameserver {SETTINGS_ADMIN_DNS}"]:
+            return f"/etc/resolv.conf has the name servers {servers!r}"
+        return None
+
     def Check(self, result):
         problem = super().Check(result)
         if problem is None and self.apps_part == "together":
@@ -1446,6 +1818,8 @@ class Apps(GamesPart, ShellUi):
             return self.SettingsCheck()
         if problem is None and self.apps_part == "files":
             return self.FilesCheck()
+        if problem is None and self.apps_part == "settings-admin":
+            return self.SettingsAdminCheck()
         if problem is None and self.apps_part == "viewer":
             return self.ViewerCheck()
         if problem is None and self.apps_part == "files-usb":

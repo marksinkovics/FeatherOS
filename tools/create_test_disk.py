@@ -72,6 +72,7 @@ ROOT_DIRECTORIES = ("home", "bin", "sbin", "etc")
 ACCOUNT_HOME = "home/feather"
 PROGRAM_MODE = 0o755
 REPOSITORY = Path(__file__).resolve().parent.parent
+INITRAMFS = REPOSITORY / "initramfs"
 SESSION_APPS_DIRECTORY = "/etc/desktop/apps"
 # The ext4 root's /samples, which the STORAGE kernel test and the shell part
 # ext4.py read; everything on the root belongs to user and group 0. extents.bin
@@ -407,6 +408,15 @@ def install_programs(source, programs):
             target.chmod(PROGRAM_MODE)
 
 
+def shipped_service_files():
+    """What the RAM root ships and a fresh disk copies: httpd and ntp are
+    listed in /etc/init.disabled, and /srv/www holds a page (design A3b)."""
+    return {
+        name: (INITRAMFS / name).read_bytes()
+        for name in ("etc/init.disabled", "srv/www/index.html")
+    }
+
+
 def mac_desktop_files():
     """tty1's service of init.desktop.conf with Control and Alt counting as
     Super, for a Mac host, which keeps Command for itself."""
@@ -440,7 +450,7 @@ def session_test_files(compositor_arguments, part):
     """The /etc files of the session test (M43 B7): tty1's desktop with logs
     and one window that shows its first key or press, and sessiontest."""
     extra = ""
-    if part in ("session", "idle"):
+    if part in ("session", "idle", "autologin"):
         extra = (
             f'--shell "/system/deskshell --dock '
             f'--apps {SESSION_APPS_DIRECTORY} --pin keycolor" '
@@ -471,6 +481,8 @@ def session_test_files(compositor_arguments, part):
         files["etc/timezone"] = b"Asia/Kathmandu\n"
     if part == "idle":
         files[f"{ACCOUNT_HOME}/.config/desktop.conf"] = b"lock.idle=1\n"
+    if part == "autologin":
+        files["etc/session"] = b"autologin=feather\n"
     return files
 
 
@@ -765,11 +777,12 @@ def main():
     )
     parser.add_argument(
         "--session-part",
-        choices=("lock", "session", "idle", "zone"),
+        choices=("lock", "session", "idle", "zone", "autologin"),
         default="lock",
         help="lock: the account has a password; session: it has none and "
         "the desktop shell runs; idle: as session, with lock.idle=1; "
-        "zone: as lock, with a time zone",
+        "zone: as lock, with a time zone; autologin: the account has a "
+        "password, the shell runs and etc/session says autologin=feather",
     )
     parser.add_argument(
         "--apps-picture",
@@ -799,7 +812,9 @@ def main():
 
     with tempfile.TemporaryDirectory() as work:
         volume = Path(work) / "root.img"
-        extra = mac_desktop_files() if args.mac_super_key else None
+        extra = shipped_service_files()
+        if args.mac_super_key:
+            extra = {**extra, **mac_desktop_files()}
         if args.login_service:
             extra = {**(extra or {}), "etc/init.d/login": LOGIN_SERVICE}
         if args.session_test:
@@ -812,8 +827,9 @@ def main():
         if args.apps_picture:
             extra = {**(extra or {}), APPS_PICTURE: apps_picture()}
         if args.interface_scale != "100":
-            text = f"scale={args.interface_scale}\n"
-            extra = {**(extra or {}), "etc/session": text.encode()}
+            text = f"scale={args.interface_scale}\n".encode()
+            text += (extra or {}).get("etc/session", b"")
+            extra = {**(extra or {}), "etc/session": text}
         accounts = None
         if args.second_root:
             accounts = disk_accounts.etc_files_with_second_root()

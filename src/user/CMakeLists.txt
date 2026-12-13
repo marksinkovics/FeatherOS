@@ -72,6 +72,7 @@ set(USER_LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/linker_${ARCH}.ld)
 # Helpers the programs share; each program links only the parts it uses.
 add_library(featheros_user_support STATIC
     account_names.cpp
+    admin_actions.cpp
     apps/files/copy.cpp
     apps/files/delete_now.cpp
     apps/files/folder_watch.cpp
@@ -94,11 +95,9 @@ add_library(featheros_user_support STATIC
     apps/viewer/load.cpp
     apps/viewer/model.cpp
     apps/viewer/view.cpp
-    apps/settings/admin.cpp
-    apps/settings/admin_dialog.cpp
-    apps/settings/admin_host.cpp
     apps/settings/facts.cpp
     apps/settings/model.cpp
+    apps/settings/system_rows.cpp
     apps/settings/view.cpp
     apps/tasks/app.cpp
     apps/tasks/end_task.cpp
@@ -205,6 +204,7 @@ add_library(featheros_user_support STATIC
     desktop/session/registry.cpp
     desktop/session/removable.cpp
     desktop/session/lock.cpp
+    desktop/session/autologin.cpp
     desktop/session/session_config.cpp
     desktop/session/roles.cpp
     desktop/session/session_client.cpp
@@ -293,9 +293,11 @@ add_library(featheros_user_support STATIC
     image/reader.cpp
     init_config.cpp
     init_control.cpp
+    init_query.cpp
     key_decoder.cpp
     line_editor.cpp
     ntp_message.cpp
+    ntp_schedule.cpp
     prime_count.cpp
     proc_values.cpp
     process_table.cpp
@@ -322,6 +324,8 @@ add_library(featheros_user_support STATIC
     vt/scrollback.cpp
     vt/selection.cpp
     text_tools.cpp
+    ui/admin_dialog.cpp
+    ui/admin_runner.cpp
     ui/animation.cpp
     ui/application.cpp
     ui/art.cpp
