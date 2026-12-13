@@ -56,6 +56,13 @@ TEST_CASE("files V2: .png and .bmp are images when the head has the signature", 
         CHECK(Classify(name, "B") == OpenKind::None);
         CHECK(Classify(name, png) == OpenKind::None);
     }
+    for (const char* name : {"a.jpg", "A.JPG", "x.y.Jpeg"})
+    {
+        CHECK(Classify(name, "\xff\xd8\xff\xe0") == OpenKind::Image);
+        CHECK(Classify(name, "\xff\xd8") == OpenKind::None);
+        CHECK(Classify(name, png) == OpenKind::None);
+    }
+    CHECK(Classify(".jpeg", "\xff\xd8\xff") == OpenKind::None);
     CHECK(Classify(".png", png) == OpenKind::None);
     CHECK(Classify("a.bin", png) == OpenKind::None);
     CHECK(Classify("pic", png) == OpenKind::None);

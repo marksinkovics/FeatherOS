@@ -46,6 +46,11 @@ TEST_CASE("viewer V2: each failure is one line and none crashes", "[viewer]")
     CHECK(V::Interpret(flipped).problem == V::Problem::Damaged);
 
     CHECK(V::Interpret("").problem != V::Problem::None);
+
+    const V::Loaded progressive = V::Interpret(std::string("\xff\xd8\xff\xc2\0\2", 6));
+    CHECK(V::Sentence(progressive) == "Progressive JPEG pictures are not supported");
+    const V::Loaded arithmetic = V::Interpret(std::string("\xff\xd8\xff\xc9\0\2", 6));
+    CHECK(V::Sentence(arithmetic) == "Arithmetic coded JPEG pictures are not supported");
 }
 
 TEST_CASE("viewer V2: a picture past the output cap names its size", "[viewer]")

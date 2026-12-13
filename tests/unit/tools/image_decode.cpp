@@ -54,6 +54,12 @@ const char* Name(DecodeError error)
         return "Unsupported";
     case DecodeError::OutOfMemory:
         return "OutOfMemory";
+    case DecodeError::BadData:
+        return "BadData";
+    case DecodeError::Progressive:
+        return "Progressive";
+    case DecodeError::Arithmetic:
+        return "Arithmetic";
     }
     return "?";
 }
@@ -170,7 +176,8 @@ int main(int argc, char** argv)
     std::vector<std::filesystem::path> files;
     for (const auto& entry : std::filesystem::directory_iterator(argv[1]))
     {
-        if (entry.path().extension() == ".png" || entry.path().extension() == ".bmp")
+        if (entry.path().extension() == ".png" || entry.path().extension() == ".bmp" ||
+            entry.path().extension() == ".jpg")
         {
             files.push_back(entry.path());
         }

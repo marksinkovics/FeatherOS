@@ -14,12 +14,13 @@ enum class Format : uint8_t
     Unknown,
     Png,
     Bmp,
+    Jpeg,
 };
 
 enum class DecodeError : uint8_t
 {
     None,
-    UnknownFormat, // neither the PNG signature nor "BM"
+    UnknownFormat, // not the signature of a PNG, BMP or JPEG
     Truncated,     // the bytes end inside a structure, or IEND is missing
     TooLarge,      // over a Limits field; Info holds the size when it is known
     BadHeader,     // a header field out of its range or an invalid combination
@@ -32,6 +33,9 @@ enum class DecodeError : uint8_t
     BadPalette,  // missing or wrong palette, an index past the palette's end
     Unsupported, // a valid file of a kind the library does not read
     OutOfMemory,
+    BadData,     // JPEG entropy data: a code, coefficient or restart marker that is wrong
+    Progressive, // a progressive JPEG
+    Arithmetic,  // an arithmetic coded JPEG
 };
 
 struct Limits
