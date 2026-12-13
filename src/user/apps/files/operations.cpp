@@ -674,7 +674,7 @@ OpResult Operations::Move(const Subject& subject, const std::string& destination
         }
         if (error != Trash::Error::Exists || clash != OnClash::KeepBoth)
         {
-            return Fail(FromError(error));
+            return Fail(FromRemoval(error));
         }
         name = CopyName(subject.name, number, file, Trash::MaxNameBytes);
     }

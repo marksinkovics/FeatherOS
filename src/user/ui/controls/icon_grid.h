@@ -72,6 +72,9 @@ public:
     // reveals the cell.
     size_t Selected() const;
     void SetSelected(size_t index);
+    // The cell a drag would be dropped into, outlined in `accent`; None for no cell.
+    void SetDropTarget(size_t index);
+    size_t DropTarget() const;
     // Called with the index after a click or a key changed the selection.
     void SetOnChanged(std::function<void(size_t)> callback);
     // Called with the index on Enter and on a double click.
@@ -146,6 +149,7 @@ private:
     ItemKeys m_keys;
     size_t m_selected;
     size_t m_hover;
+    size_t m_drop_target = None;
     uint64_t m_painted;
     int32_t m_columns;
     bool m_reveal_after_layout;

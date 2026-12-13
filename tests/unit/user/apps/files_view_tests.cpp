@@ -1988,3 +1988,168 @@ TEST_CASE("files R1: a folder that cannot be looked at is not listed again", "[f
     rig.driver.Run(40, 4);
     CHECK(rig.listings == listed);
 }
+
+namespace
+{
+
+void FillDrag(FakeFiles& files)
+{
+    files.AddFile("/home/a.txt", "new");
+    files.AddFile("/home/sub/a.txt", "old");
+    files.AddDir("/home/empty");
+}
+
+UI::DropData Dragged(Rig& rig, const std::string& path)
+{
+    const FileInfo info = rig.files.InfoOf(path);
+    UI::DropData data;
+    data.kind = FeatherOS::Desktop::Wire::ClipboardKind::Files;
+    data.files = {{info.volume, info.node, path}};
+    return data;
+}
+
+constexpr uint32_t Moving = FeatherOS::Desktop::Wire::DragMove;
+constexpr uint32_t Copying = FeatherOS::Desktop::Wire::DragCopy;
+
+} // namespace
+
+TEST_CASE("files drag: a drop on a folder moves, with Alt it copies", "[files][drag][ui]")
+{
+    Rig rig(FillDrag);
+    rig.Start();
+    rig.view->Drop(Dragged(rig, "/home/a.txt"), "/home/empty", false, Moving);
+    rig.driver.Run(40, 4);
+    CHECK(rig.files.Data("/home/empty/a.txt") == "new");
+    CHECK_FALSE(rig.files.Has("/home/a.txt"));
+    CHECK(rig.view->Message() == "Moved 1 item");
+
+    rig.view->Drop(Dragged(rig, "/home/empty/a.txt"), "/home", false, Copying);
+    Drain(rig);
+    CHECK(rig.files.Data("/home/a.txt") == "new");
+    CHECK(rig.files.Data("/home/empty/a.txt") == "new");
+    CHECK(rig.view->Message() == "Copied 1 item");
+}
+
+TEST_CASE("files drag: a taken name asks; each answer does only what it says",
+          "[files][drag][ui]")
+{
+    for (const size_t answer : {size_t{0}, size_t{1}, size_t{2}})
+    {
+        Rig rig(FillDrag);
+        rig.Start();
+        rig.view->Drop(Dragged(rig, "/home/a.txt"), "/home/sub", false, Moving);
+        rig.driver.Settle();
+        REQUIRE(rig.window.OpenDialog() != nullptr);
+        CHECK(rig.window.OpenDialog()->Title() == "a.txt is already there");
+        CHECK(rig.files.Data("/home/sub/a.txt") == "old");
+        PressDialog(rig, answer);
+        rig.driver.Run(40, 4);
+        INFO("answer " << answer);
+        CHECK(rig.files.Data("/home/sub/a.txt") == (answer == 1 ? "new" : "old"));
+        CHECK(rig.files.Data("/home/sub/a copy.txt") == (answer == 0 ? "new" : "<none>"));
+        CHECK(rig.files.Has("/home/a.txt") == (answer == 2));
+        CHECK_FALSE(rig.view->Dropping());
+    }
+}
+
+TEST_CASE("files drag: Escape at the question changes nothing", "[files][drag][ui]")
+{
+    Rig rig(FillDrag);
+    rig.Start();
+    rig.view->Drop(Dragged(rig, "/home/a.txt"), "/home/sub", false, Moving);
+    rig.driver.Settle();
+    rig.driver.Tap(KeyEscape);
+    rig.driver.Run(40, 4);
+    CHECK_FALSE(rig.view->Dropping());
+    CHECK(rig.files.Data("/home/sub/a.txt") == "old");
+    CHECK(rig.files.Data("/home/a.txt") == "new");
+}
+
+TEST_CASE("files drag: another volume copies, and Replace keeps the old file until then",
+          "[files][drag][ui]")
+{
+    for (const bool full : {false, true})
+    {
+        Rig rig(
+            [full](FakeFiles& files)
+            {
+                FillDrag(files);
+                files.SetVolume("/home/sub", 2);
+                files.SetVolume("/home/sub/a.txt", 2);
+                files.volumes[2].limited = full;
+                files.volumes[2].free_bytes = 0;
+            });
+        rig.Start();
+        rig.view->Drop(Dragged(rig, "/home/a.txt"), "/home/sub", false, Moving);
+        rig.driver.Settle();
+        PressDialog(rig, 1);
+        Drain(rig);
+        INFO("full " << full);
+        CHECK(rig.files.Data("/home/a.txt") == "new");
+        CHECK(rig.files.Data("/home/sub/a.txt") == (full ? "old" : "new"));
+        CHECK_FALSE(rig.files.Has("/home/sub/.replacing-1"));
+        CHECK(rig.window.DialogOpen() == full);
+    }
+}
+
+TEST_CASE("files drag: what may not take a drop", "[files][drag][ui]")
+{
+    Rig rig(FillDrag);
+    rig.Start();
+    UI::DragInfo info;
+    info.kind = FeatherOS::Desktop::Wire::ClipboardKind::Files;
+    info.actions = Moving | Copying;
+    CHECK(rig.view->Over("/home/sub", false, info) == Moving);
+    info.modifiers = UI::Mask(UI::Modifier::Alt);
+    CHECK(rig.view->Over("/home/sub", false, info) == Copying);
+    CHECK(rig.view->Over("/home/.trash", true, info) == 0);
+    info.modifiers = 0;
+    info.kind = FeatherOS::Desktop::Wire::ClipboardKind::Text;
+    CHECK(rig.view->Over("/home/sub", false, info) == 0);
+}
+
+TEST_CASE("files drag: the Trash place trashes; a changed item is left alone",
+          "[files][drag][ui]")
+{
+    Rig rig(FillDrag);
+    rig.Start();
+    rig.view->Drop(Dragged(rig, "/home/a.txt"), "/home/.trash/files", true, Moving);
+    rig.driver.Run(40, 4);
+    CHECK_FALSE(rig.files.Has("/home/a.txt"));
+    CHECK(rig.files.Has("/home/.trash/files/a.txt"));
+
+    const UI::DropData data = Dragged(rig, "/home/sub/a.txt");
+    rig.files.Swap("/home/sub/a.txt");
+    rig.view->Drop(data, "/home/empty", false, Moving);
+    rig.driver.Run(40, 4);
+    CHECK(rig.files.Has("/home/sub/a.txt"));
+    CHECK_FALSE(rig.files.Has("/home/empty/a.txt"));
+    CHECK(rig.window.DialogOpen());
+}
+
+TEST_CASE("files drag: the grid offers its item and takes a drop on a folder cell",
+          "[files][drag][ui]")
+{
+    Rig rig(FillDrag);
+    rig.Start();
+    REQUIRE(rig.Shown() == std::vector<std::string>{"empty", "sub", "a.txt"});
+    const std::optional<UI::DragData> offered = rig.view->DragOf(2);
+    REQUIRE(offered);
+    std::vector<UI::FileListEntry> entries;
+    REQUIRE(UI::DecodeFileList(offered->bytes, &entries));
+    CHECK(entries.at(0).path == "/home/a.txt");
+
+    const UI::Rectangle cell = rig.view->Grid().CellRectangle(0);
+    const UI::Point middle{cell.x + cell.width / 2, cell.y + cell.height / 2};
+    UI::DragInfo info;
+    info.kind = FeatherOS::Desktop::Wire::ClipboardKind::Files;
+    info.actions = Moving | Copying;
+    CHECK(rig.view->Grid().OnDragOver(info, middle) == Moving);
+    CHECK(rig.view->Grid().DropTarget() == 0);
+    rig.view->Grid().OnDragLeave();
+    CHECK(rig.view->Grid().DropTarget() == UI::IconGrid::None);
+    UI::DropData data = Dragged(rig, "/home/a.txt");
+    CHECK(rig.view->Grid().OnDrop(data, middle, Moving));
+    rig.driver.Run(40, 4);
+    CHECK(rig.files.Data("/home/empty/a.txt") == "new");
+}

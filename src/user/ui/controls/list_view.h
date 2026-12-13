@@ -86,6 +86,9 @@ public:
     // The row's rectangle in the list's coordinates (full width less the inset).
     Rectangle RowRectangle(size_t index) const;
     // The row under a y in the list's coordinates, None between rows' ends and below the last.
+    // The row a drag would be dropped onto, outlined in `accent`; None for no row.
+    void SetDropTarget(size_t index);
+    size_t DropTarget() const;
     size_t RowAt(int32_t y) const;
 
     Size Measure(int32_t available_width) override;
@@ -135,6 +138,7 @@ private:
     ItemKeys m_keys;
     size_t m_selected;
     size_t m_hover;
+    size_t m_drop_target = None;
     size_t m_armed = None;
     int64_t m_text_width;
     bool m_width_known;

@@ -73,6 +73,7 @@ size_t IconGrid::AddAppItem(std::string_view text, AppId app)
 
 void IconGrid::RemoveItem(size_t index)
 {
+    m_drop_target = None;
     if (index >= m_items.size())
     {
         return;
@@ -103,6 +104,7 @@ void IconGrid::RemoveItem(size_t index)
 
 void IconGrid::Clear()
 {
+    m_drop_target = None;
     if (m_items.empty())
     {
         return;
@@ -422,6 +424,21 @@ void IconGrid::SetHover(size_t index)
     }
 }
 
+void IconGrid::SetDropTarget(size_t index)
+{
+    if (index != m_drop_target)
+    {
+        InvalidateCell(m_drop_target);
+        m_drop_target = index;
+        InvalidateCell(m_drop_target);
+    }
+}
+
+size_t IconGrid::DropTarget() const
+{
+    return m_drop_target;
+}
+
 void IconGrid::Select(size_t index)
 {
     if (index == m_selected)
@@ -607,6 +624,11 @@ void IconGrid::PaintGrid(Graphics::Canvas& canvas, const Theme& theme)
             }
             PaintCell(canvas, theme, CellAtPosition(plan, index), m_items[index],
                       index == m_selected, index == m_hover);
+            if (index == m_drop_target)
+            {
+                canvas.StrokeRoundedRectangle(CellAtPosition(plan, index), Px(RadiusMedium), Px(2),
+                                              theme.accent);
+            }
         }
     }
 }

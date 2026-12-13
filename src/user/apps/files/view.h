@@ -12,6 +12,7 @@
 #include "user/ui/controls/label.h"
 #include "user/ui/controls/list_view.h"
 #include "user/ui/controls/progress.h"
+#include "user/ui/drag.h"
 #include "user/ui/clipboard.h"
 #include "user/ui/controls/text_field.h"
 #include "user/ui/menu_bar_model.h"
@@ -21,6 +22,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -148,6 +150,15 @@ public:
     void CancelCopy();
     // Closes the window. While a copy runs it asks first, and ends the job before it finishes.
     void Close();
+    // Drag and drop: `folder` is where the pointer is, `trash` the Trash's place. Over returns
+    // the action it would take, 0 for none.
+    uint32_t Over(const std::string& folder, bool trash, const UI::DragInfo& info) const;
+    void Drop(const UI::DropData& data, const std::string& folder, bool trash, uint32_t action);
+    // What a drag starting on the grid's cell offers; none in the Trash.
+    std::optional<UI::DragData> DragOf(size_t cell) const;
+    // The folder a drop on the cell goes into: the cell's own, or the one shown.
+    std::string FolderAt(size_t cell) const;
+    bool Dropping() const;
     UI::Widget& CopyRow();
     UI::Label& CopyLabel();
     UI::ProgressBar& CopyBar();
@@ -163,6 +174,30 @@ private:
         bool stopped = false;
     };
 
+    // The items of one drop, moved or copied one after another.
+    struct DropQueue
+    {
+        std::vector<Subject> items;
+        size_t next = 0;
+        std::string folder;
+        bool copy = false;
+        bool copied = false;
+        size_t done = 0;
+        std::string made;
+        std::vector<std::string> lines;
+        // The copy under way replaces `seen` with `name` from this folder; empty otherwise.
+        std::string stage;
+        std::string name;
+        FileInfo seen;
+    };
+
+    void NextDrop();
+    void AskClash(const Subject& subject, const DropPlan& plan);
+    void Transfer(OnClash clash, const FileInfo& seen, bool copy);
+    void EndDrop();
+    void CommitDrop(const CopyJob& job);
+    void DiscardDropStage();
+    void DropLine(const std::string& name, Failure failure);
     void Build();
     void BuildMenus();
     void Begin();
@@ -185,7 +220,8 @@ private:
     bool CanCopy() const;
     bool CanPaste() const;
     void Pasted(const UI::ClipboardContent& content);
-    void StartCopy(const std::vector<Subject>& subjects, const std::vector<std::string>& parents);
+    Failure StartCopy(const std::vector<Subject>& subjects, const std::vector<std::string>& parents,
+                      const std::string& destination);
     void StepCopy();
     void FinishCopy();
     void UpdateRow();
@@ -239,6 +275,7 @@ private:
     bool m_paste_pending = false;
     bool m_question_open = false;
     bool m_close_asked = false;
+    std::unique_ptr<DropQueue> m_queue;
     bool m_stopping = false;
     std::string m_job_folder;
     // Pasted entries that changed since they were copied, for the report.

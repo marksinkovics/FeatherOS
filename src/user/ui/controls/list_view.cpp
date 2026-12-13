@@ -126,6 +126,7 @@ void ListView::RemoveItem(size_t index)
     m_items.erase(m_items.begin() + static_cast<std::ptrdiff_t>(index));
     m_keys.Remove(index);
     m_hover = None;
+    m_drop_target = None;
     m_armed = None;
     m_width_known = false;
     if (m_items.empty())
@@ -160,6 +161,7 @@ void ListView::Clear()
     m_keys.Clear();
     m_selected = None;
     m_hover = None;
+    m_drop_target = None;
     m_armed = None;
     m_width_known = false;
     EndSearch();
@@ -479,6 +481,28 @@ size_t ListView::RowUnder(Point position) const
     return position.x >= first.x && position.x < first.x + first.width ? RowAt(position.y) : None;
 }
 
+void ListView::SetDropTarget(size_t index)
+{
+    if (index == m_drop_target)
+    {
+        return;
+    }
+    if (m_drop_target < m_items.size())
+    {
+        Invalidate(RowRectangle(m_drop_target));
+    }
+    m_drop_target = index;
+    if (m_drop_target < m_items.size())
+    {
+        Invalidate(RowRectangle(m_drop_target));
+    }
+}
+
+size_t ListView::DropTarget() const
+{
+    return m_drop_target;
+}
+
 void ListView::SetHover(size_t row)
 {
     if (row == m_hover)
@@ -713,6 +737,10 @@ void ListView::PaintList(Graphics::Canvas& canvas, const Theme& theme)
             const int32_t width = std::max(0, right - left);
             canvas.DrawLayout(m_cache.Line(item.text, style, width),
                               {left, row.y + (Px(RowHeight) - line) / 2, width, line}, color);
+            if (static_cast<size_t>(index) == m_drop_target)
+            {
+                canvas.StrokeRoundedRectangle(row, Px(RadiusSmall), Px(2), theme.accent);
+            }
         }
     }
     canvas.StrokeRoundedRectangle(box, Px(RadiusSmall), BorderWidth(theme), theme.line);

@@ -71,6 +71,7 @@ PARTS = (
     "viewer",
     "viewer-jpeg",
     "files-usb",
+    "files-drag",
     "portal",
     "portalnotes",
     "together",
@@ -291,6 +292,32 @@ PORTALNOTES_SCRIPT = (
 # read from QEMU's screen dump, as the tester's view lets `uitest` write no
 # screenshot. The pictures are in four quadrants and fit at 100 %.
 # The JPEG's colours are what YCbCr rounding leaves of the PNG's.
+# Files drag and drop: two windows side by side, one on DRAG_FOLDER and one on
+# DRAG_OTHER. `uitest` tiles them and reports the places; the tablet drags,
+# since `uitest` lets go before the program under the pointer can answer. A
+# drop on the Trash's place, a move into a folder, a taken name answered with
+# Replace, and a move from the other window. The disk is read back with
+# debugfs.
+DRAG_FOLDER = f"{HOME}/drag"
+DRAG_OTHER = f"{HOME}/other"
+DRAG_SCRIPT_PATH = "/tmp/d"
+DRAG_SCRIPT = (
+    "wait ListItem d.txt --timeout 600000",
+    "wait ListItem into --timeout 600000",
+    "key Super+Right",
+    "key Super+Tab",
+    "key Super+Left",
+    "advance 500",
+    # The window that has the focus after this is DRAG_OTHER's.
+    "click ListItem d.txt",
+    "advance 500",
+    "dump --desktop --bounds",
+    "dump --bounds",
+)
+DRAG_FOCUSED = re.compile(rb'Window "Files" \{[^}]*Focused[^}]*\} (-?\d+),')
+BOUNDS_LINE = re.compile(
+    rb'ListItem "([^"]+)" \{[^}]*\} (-?\d+),(-?\d+) (\d+)x(\d+)'
+)
 VIEWER_SCRIPT_PATH = "/tmp/v"
 VIEWER_PICTURES = {
     "viewer": (
@@ -394,8 +421,8 @@ class Apps(GamesPart, ShellUi):
             raise RuntimeError(
                 f"APPS_PART={self.apps_part} is not terminal, files, "
                 "settings, notes, tasks, tasks-admin, settings-admin, "
-                "viewer, viewer-jpeg, files-usb, portal, portalnotes, "
-                "together or games"
+                "viewer, viewer-jpeg, files-usb, files-drag, portal, "
+                "portalnotes, together or games"
             )
 
     @property
@@ -414,6 +441,7 @@ class Apps(GamesPart, ShellUi):
             "viewer": "files",
             "viewer-jpeg": "files",
             "files-usb": "nop",
+            "files-drag": "files,files2",
             "settings": "settings",
             "terminal": "terminal,terminal2",
             "together": "terminal,files,settings",
@@ -437,6 +465,10 @@ class Apps(GamesPart, ShellUi):
         if self.apps_part in VIEWER_PICTURES:
             compositor += (
                 f" --start-role tester 'uitest --script {VIEWER_SCRIPT_PATH}'"
+            )
+        if self.apps_part == "files-drag":
+            compositor += (
+                f" --start-role tester 'uitest --script {DRAG_SCRIPT_PATH}'"
             )
         if self.apps_part == "portal":
             compositor += (
@@ -507,6 +539,9 @@ class Apps(GamesPart, ShellUi):
             return
         if self.apps_part in VIEWER_PICTURES:
             yield from self.ViewerMain()
+            return
+        if self.apps_part == "files-drag":
+            yield from self.FilesDragMain()
             return
         if self.apps_part == "files-usb":
             yield from self.FilesUsbMain()
@@ -920,6 +955,156 @@ class Apps(GamesPart, ShellUi):
         for name in ("hello.txt", KEPT, TRASHED, DELETED):
             if f"name {name}" not in lines:
                 return f"{FILES_LOG} never listed {name}: {lines!r}"
+        return None
+
+    def FilesDragMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        lines = [
+            "mkdir /tmp/apps",
+            f"mkdir {DRAG_FOLDER}",
+            f"mkdir {DRAG_FOLDER}/into",
+            f"mkdir {DRAG_OTHER}",
+            f"echo new > {DRAG_FOLDER}/a.txt",
+            f"echo old > {DRAG_FOLDER}/into/a.txt",
+            f"echo two > {DRAG_FOLDER}/b.txt",
+            f"echo three > {DRAG_FOLDER}/c.txt",
+            f"echo four > {DRAG_OTHER}/d.txt",
+        ]
+        for path in (
+            DRAG_FOLDER,
+            f"{DRAG_FOLDER}/into",
+            f"{DRAG_FOLDER}/into/a.txt",
+            DRAG_OTHER,
+            f"{DRAG_FOLDER}/a.txt",
+            f"{DRAG_FOLDER}/b.txt",
+            f"{DRAG_FOLDER}/c.txt",
+            f"{DRAG_OTHER}/d.txt",
+        ):
+            lines.append(f"chown 1000 {path}")
+        for app, folder in (("files", DRAG_FOLDER), ("files2", DRAG_OTHER)):
+            lines.append(f"echo name={app} > /tmp/apps/{app}.app")
+            lines.append(
+                f"echo command=/system/files {folder} >> /tmp/apps/{app}.app"
+            )
+        lines.append(f'echo "{DRAG_SCRIPT[0]}" > {DRAG_SCRIPT_PATH}')
+        lines += [
+            f'echo "{line}" >> {DRAG_SCRIPT_PATH}' for line in DRAG_SCRIPT[1:]
+        ]
+        for line in lines:
+            yield from self.Shell(line)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        for number in range(1, len(DRAG_SCRIPT) + 1):
+            self.stage = f"drag script step {number}"
+            while Segment(self.out, number)[1] is None:
+                yield
+            text, code = Segment(self.out, number)
+            if code != 0:
+                self.failure = (
+                    f"uitest step {number} ({DRAG_SCRIPT[number - 1]}) "
+                    f"exited with {code}: {text!r}"
+                )
+                return
+        yield from self.Wait(3, "the time released after the script")
+        focused = DRAG_FOCUSED.search(
+            Segment(self.out, len(DRAG_SCRIPT) - 1)[0]
+        )
+        if focused is None:
+            self.failure = "no window has the focus"
+            return
+        places = self.DragPlaces(
+            Segment(self.out, len(DRAG_SCRIPT))[0], int(focused[1])
+        )
+        # Each takes the last item of its window, so the others stay put.
+        for source, target in (
+            (("folder", b"c.txt"), ("folder", b"Trash")),
+            (("folder", b"b.txt"), ("folder", b"into")),
+            (("folder", b"a.txt"), ("folder", b"into")),
+            (("other", b"d.txt"), ("folder", b"into")),
+        ):
+            if source not in places or target not in places:
+                self.failure = f"no {source} or {target} in {places}"
+                return
+            self.DragTablet(places[source], places[target])
+            yield from self.Wait(5, f"the drop of {source[1]!r}")
+            if source[1] == b"a.txt":
+                # The question: Tab goes from Keep Both to Replace.
+                self.Tap("tab")
+                time.sleep(1)
+                self.Tap("spc")
+                yield from self.Wait(5, "the Replace")
+
+    def DragPlaces(self, dump, other_left):
+        """The screen pixel at the middle of each list item of `dump`, keyed
+        by the window's folder and the name."""
+        places = {}
+        for text in dump.split(b'Window "Files"')[1:3]:
+            other = b'ListItem "d.txt"' in text
+            left = other_left if other else 512 - other_left
+            for name, x, y, width, height in BOUNDS_LINE.findall(text):
+                places[("other" if other else "folder", name)] = (
+                    left + BORDER + int(x) + int(width) // 2,
+                    28 + TITLE_BAR + int(y) + int(height) // 2,
+                )
+        return places
+
+    def DragTablet(self, start, end):
+        self.Hold(start)
+        for step in range(1, 9):
+            time.sleep(0.3)
+            self.Move(
+                tuple(a + (b - a) * step // 8 for a, b in zip(start, end))
+            )
+        time.sleep(2)
+        self.Drop()
+
+    def FilesDragCheck(self):
+        debugfs = FindE2fsprogs("debugfs")
+        e2fsck = FindE2fsprogs("e2fsck")
+        if debugfs is None or e2fsck is None:
+            return "debugfs not found; install e2fsprogs"
+        with tempfile.TemporaryDirectory() as work:
+            volume = Path(work) / "root.img"
+            volume.write_bytes(
+                PartitionBytes(self.args.disk, ROOT_START, FAT16_START)
+            )
+            subprocess.run([e2fsck, "-fy", str(volume)], capture_output=True)
+
+            def Read(command):
+                return Debugfs(debugfs, str(volume), command).decode()
+
+            listings = {
+                where: Read(f"ls -p {where}")
+                for where in (
+                    DRAG_FOLDER,
+                    f"{DRAG_FOLDER}/into",
+                    DRAG_OTHER,
+                    f"{HOME}/.trash/files",
+                )
+            }
+            replaced = Read(f"cat {DRAG_FOLDER}/into/a.txt")
+            clean = E2fsck(str(volume))
+        if clean is not None:
+            return clean
+        folder, into, other, trash = listings.values()
+        for name in ("a.txt", "b.txt", "d.txt"):
+            if f"/{name}/" not in into:
+                return f"into lacks {name}: {into!r}"
+        for name in ("a.txt", "b.txt", "c.txt"):
+            if f"/{name}/" in folder:
+                return f"{DRAG_FOLDER} still holds {name}: {folder!r}"
+        if "/d.txt/" in other:
+            return f"{DRAG_OTHER} still holds d.txt: {other!r}"
+        if "/c.txt/" not in trash:
+            return f"the trash lacks c.txt: {trash!r}"
+        if replaced != "new\n":
+            return f"into/a.txt was not replaced: {replaced!r}"
+        if "/.replac" in into or "/.replac" in folder:
+            return f"a temporary folder was left: {folder!r} {into!r}"
         return None
 
     def FilesUsbMain(self):
@@ -1831,6 +2016,8 @@ class Apps(GamesPart, ShellUi):
             return self.FilesCheck()
         if problem is None and self.apps_part == "settings-admin":
             return self.SettingsAdminCheck()
+        if problem is None and self.apps_part == "files-drag":
+            return self.FilesDragCheck()
         if problem is None and self.apps_part == "files-usb":
             return self.FilesUsbCheck()
         if problem is None and self.apps_part == "portal":

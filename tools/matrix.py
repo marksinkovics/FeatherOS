@@ -530,6 +530,9 @@ CASES = [
     # keys; /home, the trash's files and info and the listings logged by
     # --log read by debugfs after e2fsck.
     *Both(242, "apps_files", APPS_TEST=ON, APPS_PART="files"),
+    # Files drag and drop (APPS_PART=files-drag): two windows, a move, a
+    # Replace, a drop on the Trash, read back by debugfs.
+    *Both(450, "apps_files_drag", APPS_TEST=ON, APPS_PART="files-drag"),
     # Viewer under desktop (APPS_PART=viewer, V2): a PNG on the disk is opened
     # from Files by a double click that uitest makes; the window's title and
     # its screenshot's pixels are checked, the screenshot read by debugfs.

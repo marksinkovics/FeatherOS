@@ -102,7 +102,36 @@ const char* Cause(Desktop::Trash::Error error)
 class FileGrid final : public UI::IconGrid
 {
 public:
+    explicit FileGrid(View& view) : m_view(view) {}
+
     std::function<void(size_t)> on_context;
+
+    std::optional<UI::DragData> DragContent(UI::Point point) override
+    {
+        const size_t cell = CellAt(point);
+        return cell == None ? std::nullopt : m_view.DragOf(cell);
+    }
+
+    uint32_t OnDragOver(const UI::DragInfo& info, UI::Point point) override
+    {
+        const size_t cell = CellAt(point);
+        const std::string folder = m_view.FolderAt(cell);
+        const uint32_t action = m_view.Over(folder, false, info);
+        // Only a folder's cell is outlined; anywhere else drops into the folder shown.
+        SetDropTarget(action != 0 && folder != m_view.FolderAt(None) ? cell : None);
+        return action;
+    }
+
+    void OnDragLeave() override
+    {
+        SetDropTarget(None);
+    }
+
+    bool OnDrop(const UI::DropData& data, UI::Point point, uint32_t action) override
+    {
+        m_view.Drop(data, m_view.FolderAt(CellAt(point)), false, action);
+        return true;
+    }
 
     void OnContextMenu(UI::Point point, bool from_keyboard) override
     {
@@ -117,6 +146,9 @@ public:
         }
         UI::Widget::OnContextMenu(point, from_keyboard);
     }
+
+private:
+    View& m_view;
 };
 
 // The places list, whose right click reports the row under the pointer without selecting it.
@@ -126,6 +158,37 @@ public:
     using UI::ListView::ListView;
 
     std::function<void(size_t)> on_context;
+    View* view = nullptr;
+
+    uint32_t OnDragOver(const UI::DragInfo& info, UI::Point point) override
+    {
+        const size_t row = RowAt(point.y);
+        uint32_t action = 0;
+        if (view != nullptr && row < view->Places().size())
+        {
+            const Place& place = view->Places()[row];
+            action = view->Over(place.path, place.kind == PlaceKind::Trash, info);
+        }
+        SetDropTarget(action != 0 ? row : None);
+        return action;
+    }
+
+    void OnDragLeave() override
+    {
+        SetDropTarget(None);
+    }
+
+    bool OnDrop(const UI::DropData& data, UI::Point point, uint32_t action) override
+    {
+        const size_t row = RowAt(point.y);
+        if (view == nullptr || row >= view->Places().size())
+        {
+            return false;
+        }
+        const Place& place = view->Places()[row];
+        view->Drop(data, place.path, place.kind == PlaceKind::Trash, action);
+        return true;
+    }
 
     void OnContextMenu(UI::Point point, bool from_keyboard) override
     {
@@ -135,6 +198,59 @@ public:
         }
         UI::Widget::OnContextMenu(point, from_keyboard);
     }
+};
+
+// The path bar and the folder's frame take a drop into the folder shown.
+template <typename Base> class Here final : public Base
+{
+public:
+    template <typename... Args>
+    explicit Here(View& view, Args&&... args) : Base(std::forward<Args>(args)...), m_view(view)
+    {
+    }
+
+    uint32_t OnDragOver(const UI::DragInfo& info, UI::Point) override
+    {
+        const uint32_t action = m_view.Over(m_view.FolderAt(UI::IconGrid::None), false, info);
+        Mark(action != 0);
+        return action;
+    }
+
+    void OnDragLeave() override
+    {
+        Mark(false);
+    }
+
+    bool OnDrop(const UI::DropData& data, UI::Point, uint32_t action) override
+    {
+        m_view.Drop(data, m_view.FolderAt(UI::IconGrid::None), false, action);
+        return true;
+    }
+
+    void Paint(Graphics::Canvas& canvas, const UI::PaintContext& context) override
+    {
+        Base::Paint(canvas, context);
+        if (m_marked)
+        {
+            const UI::Rectangle bounds = this->Bounds();
+            canvas.StrokeRoundedRectangle({0, 0, bounds.width, bounds.height},
+                                          this->Px(UI::RadiusSmall), this->Px(2),
+                                          context.theme.accent);
+        }
+    }
+
+private:
+    void Mark(bool on)
+    {
+        if (on != m_marked)
+        {
+            m_marked = on;
+            this->Invalidate();
+        }
+    }
+
+    View& m_view;
+    bool m_marked = false;
 };
 
 class ContentBox final : public UI::Box
@@ -203,6 +319,7 @@ View::~View()
         while (m_job->Step())
         {
         }
+        DiscardDropStage();
     }
     if (m_copy_timer != 0)
     {
@@ -254,7 +371,7 @@ void View::Build()
     auto up = std::make_unique<UI::PushButton>("Up", UI::ButtonKind::Quiet);
     up->SetOnActivated([this] { GoUp(); });
     head->Add(std::move(up));
-    auto path = std::make_unique<UI::TextField>(m_window);
+    auto path = std::make_unique<Here<UI::TextField>>(*this, m_window);
     path->SetLabel("Path");
     path->SetLayout(grows);
     path->SetOnActivated([this] { Navigate(m_path->Text()); });
@@ -282,6 +399,7 @@ void View::Build()
             }
         });
     list->SetOnChanged([this](size_t index) { Chosen(index); });
+    list->view = this;
     m_list = list.get();
     auto places = std::make_unique<UI::ScrollView>();
     places->SetLabel("Places");
@@ -300,7 +418,7 @@ void View::Build()
     side->Add(std::move(volume));
     body->Add(std::move(side));
 
-    auto grid = std::make_unique<FileGrid>();
+    auto grid = std::make_unique<FileGrid>(*this);
     grid->SetLabel("Files");
     grid->SetOnChanged(
         [this](size_t index)
@@ -329,7 +447,7 @@ void View::Build()
     };
     grid->SetOnActivated([this](size_t index) { Open(index); });
     m_grid = grid.get();
-    auto scroll = std::make_unique<UI::ScrollView>();
+    auto scroll = std::make_unique<Here<UI::ScrollView>>(*this);
     scroll->SetLabel("Folder");
     scroll->SetScrollAxes(false, true);
     scroll->SetFocusable(false);
@@ -802,7 +920,7 @@ MenuState View::CurrentMenuState() const
     MenuInputs in;
     in.selected = m_model.Selected() != nullptr;
     in.in_trash = m_model.InTrash();
-    in.job_running = m_job != nullptr;
+    in.job_running = m_job != nullptr || m_queue != nullptr;
     in.paste_pending = m_paste_pending;
     in.dialog_open = m_window.DialogOpen();
     in.read_only = here != nullptr && here->read_only;
@@ -1513,23 +1631,27 @@ void View::Pasted(const UI::ClipboardContent& content)
         Alert("The item was not copied", Describe(Failure::Changed));
         return;
     }
-    StartCopy(subjects, parents);
-}
-
-void View::StartCopy(const std::vector<Subject>& subjects, const std::vector<std::string>& parents)
-{
-    auto job = std::make_unique<CopyJob>();
-    const Failure failure = m_operations.Copy(
-        subjects, m_model.Path(), m_lists, [](const CopyQuestion&) { return CopyAnswer::Later; },
-        job.get());
+    const Failure failure = StartCopy(subjects, parents, m_model.Path());
     if (failure != Failure::None)
     {
         m_changed.clear();
         Alert("The item was not copied", Describe(failure));
-        return;
+    }
+}
+
+Failure View::StartCopy(const std::vector<Subject>& subjects,
+                        const std::vector<std::string>& parents, const std::string& destination)
+{
+    auto job = std::make_unique<CopyJob>();
+    const Failure failure = m_operations.Copy(
+        subjects, destination, m_lists, [](const CopyQuestion&) { return CopyAnswer::Later; },
+        job.get());
+    if (failure != Failure::None)
+    {
+        return failure;
     }
     m_job = std::move(job);
-    m_job_folder = m_model.Path();
+    m_job_folder = destination;
     m_job_points.clear();
     std::vector<std::string> folders = parents;
     folders.push_back(m_job_folder);
@@ -1555,6 +1677,7 @@ void View::StartCopy(const std::vector<Subject>& subjects, const std::vector<std
     m_row->SetVisible(true);
     m_copy_timer = m_window.AddRepeating(StepDelayMs, [this] { StepCopy(); }, m_content);
     SyncMenus();
+    return Failure::None;
 }
 
 bool View::Copying() const
@@ -1705,6 +1828,7 @@ void View::StopAndFinish()
         {
         }
         m_job.reset();
+        DiscardDropStage();
         m_job_points.clear();
         m_changed.clear();
         m_window.CancelTimer(m_copy_timer);
@@ -1731,6 +1855,10 @@ UI::ProgressBar& View::CopyBar()
 void View::FinishCopy()
 {
     const CopyState state = m_job->Progress().state;
+    if (m_queue)
+    {
+        CommitDrop(*m_job);
+    }
     const std::vector<std::string> lines = ReportLines(*m_job, ReportLinesMax, m_changed);
     const bool clean = state == CopyState::Done && lines.empty();
     const size_t items = m_job->Results().size();
@@ -1753,6 +1881,11 @@ void View::FinishCopy()
     m_row->SetVisible(false);
     m_row_cancel->SetEnabled(true);
 
+    if (m_queue)
+    {
+        NextDrop();
+        return;
+    }
     if (folder == m_model.Path())
     {
         if (!made.empty())
@@ -1785,6 +1918,313 @@ void View::FinishCopy()
         m_alert_title = title;
         m_alert_body = body;
         m_window.ShowAlert(title, body, {UI::DialogButton{"OK", UI::ButtonKind::Primary, {}}},
+                           UI::AlertType::Error);
+    }
+    SyncMenus();
+}
+
+bool View::Dropping() const
+{
+    return m_queue != nullptr;
+}
+
+std::string View::FolderAt(size_t cell) const
+{
+    if (cell < m_model.Count() && m_model.At(cell).info.kind == Desktop::Trash::NodeKind::Directory)
+    {
+        return Join(m_model.Path(), m_model.At(cell).name);
+    }
+    return m_model.Path();
+}
+
+std::optional<UI::DragData> View::DragOf(size_t cell) const
+{
+    if (cell >= m_model.Count() || m_model.InTrash())
+    {
+        return std::nullopt;
+    }
+    Subject subject;
+    subject.folder = m_model.Path();
+    subject.name = m_model.At(cell).name;
+    subject.shown = m_model.At(cell).info;
+    UI::FileListEntry entry;
+    if (!EntryOf(subject, &entry))
+    {
+        return std::nullopt;
+    }
+    UI::DragData data;
+    data.kind = Desktop::Wire::ClipboardKind::Files;
+    data.actions = Desktop::Wire::DragCopy | Desktop::Wire::DragMove;
+    data.bytes = UI::EncodeFileList({entry});
+    return data;
+}
+
+uint32_t View::Over(const std::string& folder, bool trash, const UI::DragInfo& info) const
+{
+    if (info.kind != Desktop::Wire::ClipboardKind::Files || m_job != nullptr ||
+        m_queue != nullptr || m_window.DialogOpen() || (!trash && m_model.InTrash()))
+    {
+        return 0;
+    }
+    const Place* volume = VolumeOf(m_places, folder);
+    if (volume != nullptr && volume->read_only)
+    {
+        return 0;
+    }
+    const bool alt = (info.modifiers & UI::Mask(UI::Modifier::Alt)) != 0;
+    const uint32_t wanted = alt ? Desktop::Wire::DragCopy : Desktop::Wire::DragMove;
+    if (trash)
+    {
+        return info.actions & Desktop::Wire::DragMove & wanted;
+    }
+    return (info.actions & wanted) != 0 ? wanted : info.actions & Desktop::Wire::DragCopy;
+}
+
+void View::DropLine(const std::string& name, Failure failure)
+{
+    m_queue->lines.push_back(UI::DisplayFileName(name) + ": " + Describe(failure));
+}
+
+void View::Drop(const UI::DropData& data, const std::string& folder, bool trash, uint32_t action)
+{
+    if (data.kind != Desktop::Wire::ClipboardKind::Files || m_job != nullptr ||
+        m_queue != nullptr || m_window.DialogOpen())
+    {
+        return;
+    }
+    auto queue = std::make_unique<DropQueue>();
+    queue->folder = folder;
+    queue->copy = action == Desktop::Wire::DragCopy;
+    std::vector<std::string> changed;
+    for (const UI::FileListEntry& entry : data.files)
+    {
+        const std::string parent = ParentOf(entry.path);
+        Subject subject;
+        subject.folder = parent;
+        subject.name = entry.path.substr(parent == "/" ? 1 : parent.size() + 1);
+        if (m_lists.Lstat(entry.path, &subject.shown) != Desktop::Trash::Error::None ||
+            subject.shown.volume != entry.volume || subject.shown.node != entry.node)
+        {
+            changed.push_back(subject.name);
+            continue;
+        }
+        // A folder let go on itself.
+        if (entry.path != folder)
+        {
+            queue->items.push_back(std::move(subject));
+        }
+    }
+    m_queue = std::move(queue);
+    for (const std::string& name : changed)
+    {
+        DropLine(name, Failure::Changed);
+    }
+    if (trash)
+    {
+        for (const Subject& subject : m_queue->items)
+        {
+            const OpResult result = m_operations.MoveToTrash(subject, m_services.TrashDate());
+            if (result.Ok())
+            {
+                ++m_queue->done;
+            }
+            else
+            {
+                DropLine(subject.name, result.failure);
+            }
+        }
+        m_queue->next = m_queue->items.size();
+    }
+    NextDrop();
+}
+
+void View::NextDrop()
+{
+    while (m_queue != nullptr && m_job == nullptr)
+    {
+        if (m_queue->next >= m_queue->items.size())
+        {
+            EndDrop();
+            return;
+        }
+        const Subject& subject = m_queue->items[m_queue->next];
+        const DropPlan plan = m_operations.PlanDrop(subject, m_queue->folder, m_queue->copy);
+        if (plan.failure != Failure::None)
+        {
+            DropLine(subject.name, plan.failure);
+            ++m_queue->next;
+        }
+        else if (plan.same_folder && !plan.copy)
+        {
+            ++m_queue->next;
+        }
+        else if (plan.taken)
+        {
+            AskClash(subject, plan);
+            return;
+        }
+        else
+        {
+            Transfer(OnClash::Report, {}, plan.copy);
+        }
+    }
+}
+
+void View::AskClash(const Subject& subject, const DropPlan& plan)
+{
+    const bool copy = plan.copy;
+    const FileInfo seen = plan.present;
+    std::vector<UI::DialogButton> buttons;
+    buttons.push_back({"Keep Both", UI::ButtonKind::Primary, [this, copy]
+                       {
+                           Transfer(OnClash::KeepBoth, {}, copy);
+                           NextDrop();
+                       }});
+    std::string body = "Keep both, or skip it.";
+    if (plan.replaceable)
+    {
+        buttons.push_back({"Replace", UI::ButtonKind::Destructive, [this, copy, seen]
+                           {
+                               Transfer(OnClash::Replace, seen, copy);
+                               NextDrop();
+                           }});
+        body = seen.kind == Desktop::Trash::NodeKind::Directory
+                   ? "Replace deletes the folder that is there, with everything in it."
+                   : "Replace deletes the item that is there.";
+    }
+    buttons.push_back({"Skip", UI::ButtonKind::Default, [this]
+                       {
+                           ++m_queue->next;
+                           NextDrop();
+                       }});
+    m_window.ShowDialog(UI::DisplayFileName(subject.name) + " is already there", body,
+                        std::move(buttons),
+                        [this]
+                        {
+                            // Escape drops the rest of the items too.
+                            m_queue->next = m_queue->items.size();
+                            NextDrop();
+                        });
+}
+
+void View::Transfer(OnClash clash, const FileInfo& seen, bool copy)
+{
+    const Subject subject = m_queue->items[m_queue->next++];
+    if (!copy)
+    {
+        const OpResult result = m_operations.Move(subject, m_queue->folder, clash, seen);
+        if (result.Ok() || result.failure == Failure::LeftBehind)
+        {
+            ++m_queue->done;
+            m_queue->made = result.Ok() ? result.name : subject.name;
+        }
+        if (!result.Ok())
+        {
+            DropLine(subject.name, result.failure);
+        }
+        return;
+    }
+    std::string destination = m_queue->folder;
+    if (clash == OnClash::Replace)
+    {
+        const OpResult stage = m_operations.Stage(m_queue->folder);
+        if (!stage.Ok())
+        {
+            DropLine(subject.name, stage.failure);
+            return;
+        }
+        m_queue->stage = stage.name;
+        m_queue->name = subject.name;
+        m_queue->seen = seen;
+        destination = stage.name;
+    }
+    m_queue->copied = true;
+    const Failure failure = StartCopy({subject}, {subject.folder}, destination);
+    if (failure != Failure::None)
+    {
+        DropLine(subject.name, failure);
+        DiscardDropStage();
+    }
+}
+
+void View::DiscardDropStage()
+{
+    if (m_queue == nullptr || m_queue->stage.empty())
+    {
+        return;
+    }
+    const std::string stage = std::move(m_queue->stage);
+    m_queue->stage.clear();
+    if (!m_operations.DiscardStage(stage).Ok())
+    {
+        DropLine(stage.substr(stage.rfind('/') + 1), Failure::Failed);
+    }
+}
+
+void View::CommitDrop(const CopyJob& job)
+{
+    const std::vector<std::string> lines = ReportLines(job, ReportLinesMax);
+    m_queue->lines.insert(m_queue->lines.end(), lines.begin(), lines.end());
+    const CopyState state = job.Progress().state;
+    const bool whole = !job.Results().empty() && job.Results().front().whole;
+    if (!m_queue->stage.empty())
+    {
+        // Only a copy with nothing left out or renamed may take the old item's place.
+        if (state == CopyState::Done && whole && lines.empty() &&
+            job.Results().front().made == m_queue->name)
+        {
+            const OpResult result = m_operations.CommitStaged(m_queue->stage, m_queue->name,
+                                                              m_queue->folder, m_queue->seen);
+            if (result.Ok() || result.failure == Failure::LeftBehind)
+            {
+                ++m_queue->done;
+                m_queue->made = m_queue->name;
+                m_queue->stage.clear();
+            }
+            if (!result.Ok())
+            {
+                DropLine(m_queue->name, result.failure);
+            }
+        }
+        DiscardDropStage();
+    }
+    else if (whole)
+    {
+        ++m_queue->done;
+        m_queue->made = job.Results().front().made;
+    }
+    if (state != CopyState::Done)
+    {
+        m_queue->next = m_queue->items.size();
+    }
+}
+
+void View::EndDrop()
+{
+    const std::unique_ptr<DropQueue> queue = std::move(m_queue);
+    const std::string summary = queue->done == 0
+                                    ? std::string()
+                                    : std::string(queue->copied ? "Copied " : "Moved ") +
+                                          Plural(queue->done, "item", "items");
+    if (queue->folder == m_model.Path() && !queue->made.empty())
+    {
+        m_model.Select(queue->made);
+    }
+    m_model.Reload();
+    m_carry = summary;
+    Begin();
+    if (!queue->lines.empty())
+    {
+        std::string body;
+        for (size_t index = 0; index < queue->lines.size() && index < ReportLinesMax; ++index)
+        {
+            body += body.empty() ? "" : "\n";
+            body += queue->lines[index];
+        }
+        m_alert_title = queue->copied ? "Some items were not copied" : "Some items were not moved";
+        m_alert_body = body;
+        m_window.ShowAlert(m_alert_title, body,
+                           {UI::DialogButton{"OK", UI::ButtonKind::Primary, {}}},
                            UI::AlertType::Error);
     }
     SyncMenus();

@@ -200,3 +200,10 @@ D0 to D3 are security relevant and need a review pass.
 - A folder replaces a folder whole, not merged: the old one is renamed to `.replaced-N`, the new one takes its name, then the old one is deleted. A failed delete leaves `.replaced-N` and says so.
 - A replacing copy is made in `.replacing-N` in the destination and swapped in only when whole, with nothing left out or renamed. A crash can leave either hidden folder; nothing is lost.
 - Replace is refused for a folder and a non-folder, for an item that holds the source, for another name of the source, for protected places and mount points, and when the item is no longer the one the question named.
+
+### D6 (Files as source and target)
+
+- Source: a grid item, not in the Trash. Targets: a folder's cell, else the folder shown (grid, path bar, folder frame), and a places row; the Trash's row is the existing trash put.
+- Alt copies; otherwise the drop moves within a volume and copies across (decided at the drop). Refused at hover: read-only volume, the Trash view, a copy or drop under way, an open dialog.
+- A taken name asks Keep Both, Replace or Skip, per item; Escape drops the remaining items. A move reloads the window shown; the other window follows by its folder watch.
+- `apps_files_drag` (matrix 450) drags by the tablet: `uitest drag` lets go in the same batch, so a target in another program has not answered yet and the drag ends unaccepted.
