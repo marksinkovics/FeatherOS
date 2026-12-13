@@ -1,7 +1,7 @@
 name=Screenshot
 short=Screenshot
 description=Save a picture of the screen
-icon=monitor
+icon=camera
 color=#4b6b8a
 command=/system/screenshot
 category=Accessories

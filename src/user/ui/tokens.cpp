@@ -320,6 +320,8 @@ constexpr Graphics::Color AppColors[AppCount] = {
     0xFF555D68,  // Settings
     0xFF2F6F8F,  // Tasks
     0xFFA86A3C,  // Elements
+    0xFF6A8F3C,  // Viewer
+    0xFF4B6B8A,  // Screenshot
 };
 
 constexpr uint32_t AccentSoftDarkPercent = 30;
