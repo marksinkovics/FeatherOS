@@ -325,20 +325,22 @@ def ViewerScript(part):
 VIEWER_DESKTOP_STEP = 5
 
 # U2b: Files ejects the stick on Super+E, with its folder on the stick. An app
-# that `desktop` starts never holds Mount, so the compositor starts this Files
-# itself (--start-role) and it holds the compositor's rights. The kernel's
-# line, Files' places line and the /proc/mounts text it logs after the call
-# must all show the stick gone. (The role is `assistive`, the one `uitest`
-# would take, so the keys come from QEMU; the `nop` app only gives the command
-# the --start that the harness splits its echo at.)
+# never holds Mount, the compositor runs in a view and a person's reader has no
+# Mount either, so this case runs `desktop --user root` (not a person's
+# session) and `desktop` starts Files itself (--start-assistive), with all its
+# rights and no view. The kernel's line, Files' places line and the
+# /proc/mounts text it logs after the call must all show the stick gone. (The
+# role is `assistive`, the one `uitest` would take, so the keys come from QEMU;
+# the `nop` app only gives the command the --start that the harness splits its
+# echo at.)
 USB_EJECTED = b"Storage: sda: ejected, safe to unplug"
 USB_EJECT_SECONDS = 60
 # U4c, S1: a file of Home is copied to the stick with Super+C and Super+V,
-# and the stick's small file back into Home, before the eject. This Files has
-# no HOME, so its Home is "/"; ZZseed.txt sorts last there and USBFILE.TXT
+# and the stick's small file back into Home, before the eject. This Files gets
+# HOME=/home from the shell; ZZseed.txt sorts last there and USBFILE.TXT
 # last on the stick, so End selects them. The log cannot be read while the
 # guest runs, so each step waits a fixed time.
-USB_SEED = "/ZZseed.txt"
+USB_SEED = "/home/ZZseed.txt"
 USB_SEED_NAME = "ZZseed.txt"
 USB_SEED_TEXT = "usbseed"
 USB_COPY_SECONDS = 4
@@ -436,11 +438,6 @@ class Apps(GamesPart, ShellUi):
             compositor += (
                 f" --start-role tester 'uitest --script {VIEWER_SCRIPT_PATH}'"
             )
-        if self.apps_part == "files-usb":
-            compositor += (
-                f" --start-role assistive 'files --log {FILES_LOG}"
-                f" {STICK_POINT}'"
-            )
         if self.apps_part == "portal":
             compositor += (
                 f" --start-role tester 'uitest --script {PORTAL_SCRIPT_PATH}'"
@@ -450,9 +447,16 @@ class Apps(GamesPart, ShellUi):
                 " --start-role tester 'uitest --script "
                 f"{PORTALNOTES_SCRIPT_PATH}'"
             )
+        user = USER
+        reader = ""
+        if self.apps_part == "files-usb":
+            user = "root"
+            reader = (
+                f'--start-assistive "files --log {FILES_LOG} {STICK_POINT}" '
+            )
         return (
-            f"desktop --user {USER} --log --apps /tmp/apps "
-            f"--start {started} "
+            f"desktop --user {user} --log --apps /tmp/apps "
+            f"--start {started} {reader}"
             f'--shell "deskshell --log {STATUS} --apps /tmp/apps{hook}" '
             f'--compositor "{compositor}"\n'
         )
@@ -994,7 +998,7 @@ class Apps(GamesPart, ShellUi):
             log = Debugfs(debugfs, str(volume), f"cat {FILES_LOG}").decode()
             seed = Debugfs(debugfs, str(volume), f"cat {USB_SEED}")
             back = Debugfs(
-                debugfs, str(volume), f"cat /{usb_disks.SMALL_FILE}"
+                debugfs, str(volume), f"cat /home/{usb_disks.SMALL_FILE}"
             )
             clean = E2fsck(str(volume))
         if clean is not None:

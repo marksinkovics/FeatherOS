@@ -198,4 +198,4 @@ Departures from the design:
 - `ReportLines` has a `changed` parameter: the count of entries left out because their node changed since Copy (I8).
 - A Files clipboard `Get()` gives paths (`FileListText`), so a text paste of a Files kind inserts one path per line (P4).
 
-Limits that stay: apps started by `desktop` never hold `Mount`, so Eject works only in a session that holds it (the smoke uses the assistive role); elsewhere Files shows the E3 alert.
+Limits that stay: apps started by `desktop` never hold `Mount`, so Eject works only in a session that holds it (the smoke runs `desktop --user root` and starts Files with `--start-assistive`, since the compositor's children have been confined to its view since the views change); elsewhere Files shows the E3 alert.
