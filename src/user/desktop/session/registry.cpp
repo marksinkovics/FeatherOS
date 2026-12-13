@@ -637,4 +637,11 @@ const std::vector<std::string>& Registry::Problems() const
     return m_problems;
 }
 
+bool ListedOnlyWithWindows(const Registry& registry, std::string_view id)
+{
+    const AppEntry* known = registry.Find(id);
+    return known != nullptr ? (known->flags & AppHidden) != 0
+                            : id == PortalAppId || id == ReaderAppId;
+}
+
 } // namespace FeatherOS::Desktop::Session

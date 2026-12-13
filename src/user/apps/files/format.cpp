@@ -15,7 +15,18 @@ std::string Pad(int64_t value, size_t width)
     return text.size() >= width ? text : std::string(width - text.size(), '0') + text;
 }
 
+#ifdef FEATHEROS_HOST_TEST
+int64_t (*host_zone)(int64_t) = nullptr;
+#endif
+
 } // namespace
+
+#ifdef FEATHEROS_HOST_TEST
+void SetHostZone(int64_t (*zone)(int64_t epoch_seconds))
+{
+    host_zone = zone;
+}
+#endif
 
 std::string FormatSize(uint64_t bytes)
 {
@@ -49,7 +60,9 @@ std::string FormatDate(int64_t seconds)
     {
         return "-";
     }
-#ifndef FEATHEROS_HOST_TEST
+#ifdef FEATHEROS_HOST_TEST
+    seconds = host_zone != nullptr ? host_zone(seconds) : seconds;
+#else
     tzset();
     const auto when = static_cast<time_t>(seconds);
     struct tm local;

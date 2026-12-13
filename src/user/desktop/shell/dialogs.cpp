@@ -69,6 +69,15 @@ std::vector<ForceQuitEntry> ForceQuitEntries(const ShellMirror& mirror,
     entries.reserve(mirror.apps.size());
     for (const auto& [number, app] : mirror.apps)
     {
+        const std::string id(app.app_id, strnlen(app.app_id, sizeof(app.app_id)));
+        const bool windowless =
+            std::none_of(mirror.windows.begin(), mirror.windows.end(),
+                         [number](const auto& window) { return window.second.app == number; });
+        if ((app.flags & Wire::ShellAppLaunched) != 0 && windowless &&
+            Session::ListedOnlyWithWindows(registry, id))
+        {
+            continue;
+        }
         entries.push_back(
             {number, AppLabel(app, registry), (app.flags & Wire::ShellAppUnresponsive) != 0});
     }

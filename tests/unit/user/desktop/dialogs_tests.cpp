@@ -4,6 +4,7 @@
 
 #include "user/desktop/session/registry.h"
 #include "user/desktop/session/session_wire.h"
+#include "user/desktop/session/control.h"
 #include "user/desktop/shell/dialogs.h"
 #include "user/desktop/wire/shell_messages.h"
 #include "user/ui/art.h"
@@ -239,6 +240,22 @@ TEST_CASE("shell dialogs: the Force Quit list names the apps and marks the silen
     CHECK(entries[2].unresponsive);
     CHECK(ForceQuitRowText(entries[2]) == "zeta (Not Responding)");
     CHECK(ForceQuitRowText(entries[0]) == "Terminal");
+}
+
+TEST_CASE("shell dialogs: Force Quit lists the session's services only with a window", "[dialogs]")
+{
+    Session::Registry registry;
+    ShellMirror mirror;
+    mirror.OnShellApp(2, AppOf(Session::PortalAppId, Wire::ShellAppLaunched));
+    mirror.OnShellApp(3, AppOf(Session::ReaderAppId, Wire::ShellAppLaunched));
+    CHECK(ForceQuitEntries(mirror, registry).empty());
+
+    Wire::ShellWindow dialog = {};
+    dialog.app = 2;
+    mirror.OnShellWindow(7, dialog);
+    const std::vector<ForceQuitEntry> entries = ForceQuitEntries(mirror, registry);
+    REQUIRE(entries.size() == 1);
+    CHECK(entries[0].app == 2);
 }
 
 TEST_CASE("shell dialogs: Force Quit works only on an app that does not answer", "[dialogs]")
