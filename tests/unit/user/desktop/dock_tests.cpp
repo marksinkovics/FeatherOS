@@ -527,9 +527,10 @@ TEST_CASE("dock: items that do not fit are left out from the unpinned end", "[do
         size_t running_shown;
     };
     const Case cases[] = {
-        {32, 1024, false, 16, 10}, {44, 1024, false, 16, 4}, {64, 1024, false, 14, 0},
+        {32, 1024, false, 16, 10}, {44, 1024, false, 16, 10}, {64, 1024, false, 16, 10},
         {32, 1920, false, 16, 10}, {44, 1920, false, 16, 10}, {64, 1920, false, 16, 10},
-        {44, 1024, true, 16, 3},   {64, 1024, true, 13, 0},
+        {44, 1024, true, 16, 10},  {64, 1024, true, 16, 10},  {44, 800, false, 16, 5},
+        {64, 640, true, 15, 0},
     };
     for (const Case& test : cases)
     {
@@ -561,6 +562,9 @@ TEST_CASE("dock: items that do not fit are left out from the unpinned end", "[do
         CHECK(running == test.running_shown);
         CHECK(trash == test.trash);
         CHECK(dock.Layout().left_out == 26 - pinned - running);
+        // Nothing is left out before the items are at their smallest.
+        CHECK(dock.Size() <= test.size);
+        CHECK((dock.Layout().left_out == 0 || dock.Size() == DockSizeMin));
         CHECK(dock.Layout().width <= DockAvailable(test.screen));
         for (size_t i = 0; i < shown_running.size(); ++i)
         {
@@ -835,4 +839,27 @@ TEST_CASE("dock customize: unpin, move by a drop and pin", "[dock]")
     // The separator and the trash are not pinned.
     CHECK_FALSE(dock.Unpin(dock.Items().size() - 1, actions));
     CHECK_FALSE(dock.MovePin(99, 0, actions));
+}
+
+TEST_CASE("dock model: a box longer than the screen shrinks before anything is left out", "[dock]")
+{
+    std::vector<std::string> ids;
+    for (int i = 0; i < 16; ++i)
+    {
+        ids.push_back("app" + std::to_string(i));
+    }
+    const Session::Registry registry = MakeRegistry(ids);
+    ShellMirror mirror;
+    DockModel dock;
+    dock.SetPinned(ids);
+    dock.Update(mirror, registry, 0);
+    dock.SetGeometry(64, DockAvailable(1024));
+    CHECK(dock.Layout().left_out == 0);
+    CHECK(dock.Size() < 64);
+    CHECK(dock.Size() >= DockSizeMin);
+    CHECK(dock.Layout().width <= DockAvailable(1024));
+    CHECK(dock.Layout().width + 16 > DockAvailable(1024));
+    CHECK(dock.Layout().height == dock.Size() + 12);
+    dock.SetGeometry(64, DockAvailable(1920));
+    CHECK(dock.Size() == 64);
 }

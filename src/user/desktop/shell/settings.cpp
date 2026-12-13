@@ -125,7 +125,8 @@ bool Items(std::string_view text, std::vector<std::string>* items)
 
 bool StatusNames(std::string_view text, std::vector<std::string>* items)
 {
-    static constexpr std::string_view Known[] = {"quill", "workspaces", "notifications", "clock"};
+    static constexpr std::string_view Known[] = {"quill",   "workspaces",    "cpu",
+                                                 "network", "notifications", "clock"};
     std::vector<std::string> found;
     size_t start = 0;
     if (text == "-")
@@ -200,6 +201,10 @@ bool ApplyKnown(std::string_view key, std::string_view value, Settings* settings
     else if (key == "dock.position")
     {
         ok = Choice(value, DockPositionNames, &settings->dock_position);
+    }
+    else if (key == "dock.autohide")
+    {
+        ok = Switch(value, &settings->dock_autohide);
     }
     else if (key == "dock.size")
     {
@@ -372,6 +377,7 @@ constexpr const char* KnownKeys[] = {"theme.family",
                                      "dock.items",
                                      "dock.position",
                                      "dock.size",
+                                     "dock.autohide",
                                      "bar.items",
                                      "notify.dnd",
                                      "notify.seconds",
@@ -436,6 +442,10 @@ bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
     else if (key == "dock.position")
     {
         *value = DockPositionNames[std::min<size_t>(settings.dock_position, 2)];
+    }
+    else if (key == "dock.autohide")
+    {
+        *value = onoff(settings.dock_autohide);
     }
     else if (key == "dock.size")
     {

@@ -15,6 +15,7 @@
 //                      --system DIR --out FILE
 //   guirender shell --size WxH [--theme ID] [--accent ID] [--app ID:NAME] [--workspaces N]
 //                   [--workspace N] [--clock "YYYY-MM-DD HH:MM"]
+//                   [--cpu PERCENT] [--net ADDRESS]
 //                   [--also ID:NAME,... --pins ID,... --dock-out FILE] --system DIR --out FILE
 //
 // DIR is a folder laid out like /system (gui/outlines.fvo and fonts/ inside).
@@ -180,6 +181,8 @@ struct Options
     uint32_t workspaces = 4;
     uint32_t workspace = 1;
     std::string clock = "2026-11-30 09:41";
+    uint32_t cpu = 18;
+    std::string net = "10.0.2.15"; // empty: the link is down
     // The value of --window, of --pattern with `pattern` set, or of --image with `image` set, in
     // the order given.
     struct Window
@@ -398,6 +401,14 @@ Options ParseOptions(int argc, char** argv, int first)
         else if (std::strcmp(key, "--clock") == 0)
         {
             options.clock = value;
+        }
+        else if (std::strcmp(key, "--cpu") == 0)
+        {
+            ok = ParseNumber(value, 10, options.cpu);
+        }
+        else if (std::strcmp(key, "--net") == 0)
+        {
+            options.net = value;
         }
         else if (std::strcmp(key, "--alpha") == 0)
         {
@@ -1664,6 +1675,8 @@ int RenderShell(const Options& options)
     Shell::BarModel model;
     model.Update(mirror, registry);
     model.SetClock(clock);
+    model.SetCpu(static_cast<int>(options.cpu));
+    model.SetNetworkUp(!options.net.empty());
     // --size is the output's width in device pixels.
     const int32_t scale = static_cast<int32_t>(options.scale);
     model.Arrange(static_cast<int32_t>(options.size), Shell::BarView::MeasureAt(scale), scale);

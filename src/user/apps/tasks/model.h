@@ -56,6 +56,8 @@ struct Row
     uint64_t threads;
     // When the process started, on the kernel's clock: with the ID it says which process.
     uint64_t start_milliseconds = 0;
+    // The session's file portal, which End Task refuses.
+    bool file_portal = false;
 };
 
 // Bytes a second; a counter that went backwards (a disk removed) gives zero.

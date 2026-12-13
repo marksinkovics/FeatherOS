@@ -148,6 +148,24 @@ ShellApp::ShellApp(UI::Application& application, Connection& connection,
                   },
                   [this](UI::Window* window) { m_application.Close(window); },
                   [this] { Say("calendar popover closed"); }}),
+      m_network({[this](const Wire::SetLayer& placement, UI::Size size)
+                 { return m_application.OpenLayer(placement, size); },
+                 [this](UI::Window* window, const Wire::SetLayer& placement, UI::Size size)
+                 {
+                     UI::LayerHost* host = m_application.LayerOf(window);
+                     return host != nullptr && host->Resize(size, placement);
+                 },
+                 [this](UI::Window* window) { m_application.Close(window); },
+                 [this]
+                 {
+                     Say("network popover closed");
+                     ArmStatus();
+                 },
+                 [this]
+                 {
+                     m_network.Close();
+                     LaunchWithNote("settings", "network");
+                 }}),
       m_edit({[this](const Wire::SetLayer& placement, UI::Size size)
               { return m_application.OpenLayer(placement, size); },
               [this](UI::Window* window, const Wire::SetLayer& placement, UI::Size size)
@@ -259,6 +277,15 @@ bool ShellApp::Start()
         Say("status clock \"%s\" cpu %d net %s", m_options.clock.c_str(), m_options.cpu,
             m_options.net.c_str());
     }
+    if (m_options.cpu >= 0)
+    {
+        m_bar.SetCpu(m_options.cpu);
+    }
+    if (!m_options.net.empty())
+    {
+        m_network_state = {true, true, m_options.net, {}, {}, {}};
+        m_bar.SetNetworkUp(true);
+    }
     if (!m_options.clock.empty() && !ParseClock(m_options.clock, &m_fixed_clock))
     {
         Say("the clock \"%s\" is not YYYY-MM-DD HH:MM", m_options.clock.c_str());
@@ -269,6 +296,7 @@ bool ShellApp::Start()
     m_toasts.SetScale(Scale());
     m_popover.SetScale(Scale());
     m_calendar.SetScale(Scale());
+    m_network.SetScale(Scale());
     m_edit.SetScale(Scale());
     m_feather.SetScale(Scale());
     m_quill.SetScale(Scale());
@@ -289,6 +317,7 @@ void ShellApp::LoadSettings()
     m_settings = DefaultSettings(m_options.pinned);
     m_settings.dock_size = static_cast<uint32_t>(m_options.dock_size);
     m_settings.dock_position = static_cast<uint32_t>(m_options.dock_position);
+    m_settings.dock_autohide = m_options.dock_autohide;
     m_announced = m_settings;
     std::string path = m_options.settings_path;
     const char* home = getenv("HOME");
@@ -398,6 +427,95 @@ void ShellApp::ApplyAskedSettings(const Settings& before)
         m_dock.SetPosition(DockPlace());
         m_dock.SetGeometry(static_cast<int32_t>(m_settings.dock_size), DockRoom(), Scale());
         RefreshDock();
+    }
+    if (before.dock_autohide != m_settings.dock_autohide)
+    {
+        ApplyAutoHide();
+    }
+}
+
+Wire::SetLayer ShellApp::DockPlacement(UI::Size buffer) const
+{
+    const Wire::SetLayer placement = DockView::Placement(m_dock.Size(), Scale(), m_dock.Position());
+    return m_settings.dock_autohide
+               ? DockView::AutoHidePlacement(placement, buffer, m_dock_tucked, Scale())
+               : placement;
+}
+
+void ShellApp::PlaceDock()
+{
+    if (m_dock_host != nullptr)
+    {
+        m_dock_host->Place(DockPlacement(m_dock_buffer), true);
+    }
+}
+
+// Turning it on hides the dock at once, unless the pointer is on it.
+void ShellApp::ApplyAutoHide()
+{
+    if (m_dock_view == nullptr)
+    {
+        return;
+    }
+    CancelDockHide();
+    m_dock_tucked = false;
+    PlaceDock();
+    m_dock_view->SlideTo(false, false);
+    Say("dock autohide %s", m_settings.dock_autohide ? "on" : "off");
+    ArmDockHide();
+}
+
+void ShellApp::RevealDock()
+{
+    if (m_dock_view == nullptr || !m_settings.dock_autohide)
+    {
+        return;
+    }
+    CancelDockHide();
+    const bool was_out = m_dock_view->SlidOut();
+    if (m_dock_tucked)
+    {
+        m_dock_tucked = false;
+        PlaceDock();
+    }
+    if (was_out)
+    {
+        m_dock_view->SlideTo(false);
+    }
+}
+
+void ShellApp::ArmDockHide()
+{
+    if (m_dock_view == nullptr || !m_settings.dock_autohide || m_dock_hide_timer != 0 ||
+        m_dock_view->SlidOut())
+    {
+        return;
+    }
+    m_dock_hide_timer = m_dock_window->AddRepeating(DockHideDelayMs,
+                                                    [this]
+                                                    {
+                                                        // A menu, the keyboard and customize mode
+                                                        // hold it; look again later.
+                                                        if (m_dock_window->MenuOpen() ||
+                                                            m_dock.KeyboardFocused() || m_editing)
+                                                        {
+                                                            return;
+                                                        }
+                                                        const bool inside = m_dock_inside;
+                                                        CancelDockHide();
+                                                        if (!inside)
+                                                        {
+                                                            m_dock_view->SlideTo(true);
+                                                        }
+                                                    });
+}
+
+void ShellApp::CancelDockHide()
+{
+    if (m_dock_hide_timer != 0)
+    {
+        m_dock_window->CancelTimer(m_dock_hide_timer);
+        m_dock_hide_timer = 0;
     }
 }
 
@@ -636,6 +754,7 @@ void ShellApp::ToggleFeather()
     m_menus.Release();
     m_popover.Close();
     m_calendar.Close();
+    m_network.Close();
     m_quill.Close();
     int32_t left = 0;
     for (const BarItem& item : m_bar.Items())
@@ -756,6 +875,7 @@ void ShellApp::NoteFeatherRecent(std::string_view id)
 void ShellApp::ToggleCalendar()
 {
     m_feather.Close();
+    m_network.Close();
     if (m_calendar.IsOpen())
     {
         m_calendar.Close();
@@ -771,6 +891,113 @@ void ShellApp::ToggleCalendar()
     }
     m_calendar.Open(ClockSeconds(), static_cast<int32_t>(m_connection.OutputWidth()), right);
     Say("calendar popover %s", m_calendar.IsOpen() ? "open" : "not opened");
+}
+
+void ShellApp::ToggleNetwork()
+{
+    m_feather.Close();
+    m_calendar.Close();
+    if (m_network.IsOpen())
+    {
+        m_network.Close();
+        return;
+    }
+    int32_t right = static_cast<int32_t>(m_connection.OutputWidth());
+    for (const BarItem& item : m_bar.Items())
+    {
+        if (item.kind == BarItemKind::Network)
+        {
+            right = item.rect.x + item.rect.width;
+        }
+    }
+    ReadNetwork();
+    m_network.Open(m_network_state, static_cast<int32_t>(m_connection.OutputWidth()), right);
+    Say("network popover %s", m_network.IsOpen() ? "open" : "not opened");
+    ArmStatus();
+}
+
+void ShellApp::ArmStatus()
+{
+    if (m_bar_window == nullptr)
+    {
+        return;
+    }
+    const auto on_bar = [this](BarItemKind kind)
+    {
+        const std::vector<BarItemKind>& status = m_bar.Status();
+        return !m_locked && std::find(status.begin(), status.end(), kind) != status.end();
+    };
+    const bool cpu = m_options.cpu < 0 && m_options.read_cpu && on_bar(BarItemKind::Cpu);
+    if (cpu && m_cpu_timer == 0)
+    {
+        m_options.read_cpu(&m_cpu_sample);
+        m_cpu_timer = m_bar_window->AddRepeating(CpuPollMilliseconds, [this] { SampleCpu(); });
+    }
+    else if (!cpu && m_cpu_timer != 0)
+    {
+        m_bar_window->CancelTimer(m_cpu_timer);
+        m_cpu_timer = 0;
+        m_bar.SetCpu(-1);
+    }
+    const bool network =
+        m_options.net.empty() && m_options.read_network && on_bar(BarItemKind::Network);
+    const uint32_t interval =
+        !network ? 0 : (m_network.IsOpen() ? NetworkOpenMilliseconds : NetworkPollMilliseconds);
+    if (interval == m_network_interval)
+    {
+        return;
+    }
+    if (m_network_timer != 0)
+    {
+        m_bar_window->CancelTimer(m_network_timer);
+        m_network_timer = 0;
+    }
+    else
+    {
+        ReadNetwork();
+    }
+    m_network_interval = interval;
+    if (interval != 0)
+    {
+        m_network_timer = m_bar_window->AddRepeating(interval, [this] { ReadNetwork(); });
+    }
+}
+
+void ShellApp::SampleCpu()
+{
+    CpuSample now;
+    if (!m_options.read_cpu(&now))
+    {
+        return;
+    }
+    const int percent = CpuPercent(m_cpu_sample, now);
+    m_cpu_sample = now;
+    const std::string shown(m_bar.CpuLabel().Bytes());
+    m_bar.SetCpu(percent);
+    if (m_bar.CpuLabel().Bytes() != shown && m_bar_view != nullptr)
+    {
+        m_bar_view->Rebuild();
+    }
+}
+
+void ShellApp::ReadNetwork()
+{
+    if (!m_options.net.empty() || !m_options.read_network)
+    {
+        return;
+    }
+    const NetworkState state = m_options.read_network();
+    if (state == m_network_state)
+    {
+        return;
+    }
+    m_network_state = state;
+    m_bar.SetNetworkUp(state.up);
+    if (m_bar_view != nullptr)
+    {
+        m_bar_view->Rebuild();
+    }
+    m_network.Refresh(state);
 }
 
 void ShellApp::SetDnd(bool on)
@@ -809,6 +1036,8 @@ bool ShellApp::OpenBar()
             item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Notifications;
         const bool clock =
             item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Clock;
+        const bool network =
+            item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Network;
         const bool quill =
             item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Quill;
         const bool workspaces =
@@ -834,6 +1063,10 @@ bool ShellApp::OpenBar()
         {
             m_calendar.Close();
         }
+        if (!network)
+        {
+            m_network.Close();
+        }
         open(item);
         if (bell)
         {
@@ -842,6 +1075,10 @@ bool ShellApp::OpenBar()
         if (clock)
         {
             ToggleCalendar();
+        }
+        if (network)
+        {
+            ToggleNetwork();
         }
         if (workspaces)
         {
@@ -1013,6 +1250,7 @@ void ShellApp::RefreshBar()
     m_bar_view->Rebuild();
     m_menus.Refresh();
     LogBar();
+    ArmStatus();
 }
 
 void ShellApp::LogBar()
@@ -1042,11 +1280,20 @@ void ShellApp::LogBar()
             name = "title " + std::to_string(item.menu + 1) + " \"" +
                    Plain(std::string(m_bar.Menus()[item.menu].title.Bytes()).c_str()) + "\"";
             break;
+        case BarItemKind::Overflow:
+            name = "overflow";
+            break;
         case BarItemKind::Quill:
             name = "quill";
             break;
         case BarItemKind::Workspaces:
             name = "workspaces";
+            break;
+        case BarItemKind::Cpu:
+            name = "cpu";
+            break;
+        case BarItemKind::Network:
+            name = "network";
             break;
         case BarItemKind::Notifications:
             name = "notifications";
@@ -1103,6 +1350,15 @@ bool ShellApp::OpenDock()
         m_dock.MovePin(item, IsVertical(m_dock.Position()) ? at.y : at.x, *this);
         RefreshEditBar();
     };
+    callbacks.slid = [this](bool hidden)
+    {
+        if (hidden && !m_dock_tucked)
+        {
+            m_dock_tucked = true;
+            PlaceDock();
+        }
+        Say("dock %s", hidden ? "hidden" : "shown");
+    };
     auto view = std::make_unique<DockView>(m_dock, std::move(callbacks));
     m_dock_view = view.get();
     m_dock_view->Rebuild();
@@ -1110,8 +1366,8 @@ bool ShellApp::OpenDock()
     const UI::Size size = DockView::BufferSize(m_dock.Layout(), Scale(), m_dock.Position());
     m_dock_buffer = size;
     m_dock_placed = m_dock.Position();
-    m_dock_window = m_application.OpenLayer(
-        DockView::Placement(m_dock.Size(), Scale(), m_dock.Position()), size);
+    m_dock_tucked = m_settings.dock_autohide;
+    m_dock_window = m_application.OpenLayer(DockPlacement(size), size);
     if (m_dock_window == nullptr)
     {
         Say("cannot open the dock");
@@ -1121,6 +1377,23 @@ bool ShellApp::OpenDock()
     m_dock_window->SetTooltipsWithoutFocus(true);
     m_dock_window->SetTooltipSide(TipSide(m_dock.Position()));
     m_dock_window->GetRoot().SetContent(std::move(view));
+    if (m_dock_tucked)
+    {
+        m_dock_view->SlideTo(true, false);
+    }
+    m_dock_window->SetOnPointerCrossing(
+        [this](bool inside)
+        {
+            m_dock_inside = inside;
+            if (inside)
+            {
+                RevealDock();
+            }
+            else
+            {
+                ArmDockHide();
+            }
+        });
     m_dock_window->AddRepeating(1000,
                                 [this]
                                 {
@@ -1151,10 +1424,8 @@ bool ShellApp::OpenDock()
                 {
                     first = false;
                     static const char* const names[] = {"bottom", "left", "right"};
-                    Say("dock mapped %dx%d exclusive %d %s", m_dock_buffer.width,
-                        m_dock_buffer.height,
-                        UI::ScalePx(m_dock.Size(), Scale()) +
-                            UI::ScalePx(DockShadowAllowance, Scale()),
+                    Say("dock mapped %dx%d exclusive %u %s", m_dock_buffer.width,
+                        m_dock_buffer.height, DockPlacement(m_dock_buffer).exclusive,
                         names[static_cast<size_t>(m_dock.Position())]);
                 }
             });
@@ -1171,7 +1442,7 @@ void ShellApp::RefreshDock()
     m_dock.Update(m_mirror, m_registry, Now());
     const UI::Size size = DockView::BufferSize(m_dock.Layout(), Scale(), m_dock.Position());
     if ((!(size == m_dock_buffer) || m_dock.Position() != m_dock_placed) &&
-        m_dock_host->Resize(size, DockView::Placement(m_dock.Size(), Scale(), m_dock.Position())))
+        m_dock_host->Resize(size, DockPlacement(size)))
     {
         m_dock_buffer = size;
         m_dock_placed = m_dock.Position();
@@ -1432,6 +1703,7 @@ void ShellApp::FocusDock()
         return;
     }
     m_menus.Release();
+    RevealDock();
     m_dock_host->SetShellFocus(true);
     m_dock_window->SetFocus(m_dock_view);
     Say("dock focus item %zu", m_dock.KeyboardItem());
@@ -1446,6 +1718,7 @@ void ShellApp::LeaveDock()
     }
     m_dock.LeaveDock();
     m_dock_host->SetShellFocus(false);
+    ArmDockHide();
     Say("dock focus left");
     m_dock_view->Invalidate();
 }
@@ -1964,6 +2237,7 @@ void ShellApp::OpenQuill()
     m_menus.Release();
     m_popover.Close();
     m_calendar.Close();
+    m_network.Close();
     m_feather.Close();
     m_quill_window = m_mirror.state.focused_window;
     QuillSources sources = BuildQuillSources(m_mirror, m_registry, Context(),
@@ -2148,6 +2422,7 @@ void ShellApp::CustomizePanels()
     m_menus.Release();
     m_popover.Close();
     m_calendar.Close();
+    m_network.Close();
     if (m_quill_window != 0)
     {
         ToggleQuill();
@@ -2156,6 +2431,7 @@ void ShellApp::CustomizePanels()
     m_bar_view->SetEditing(true);
     if (m_dock_view != nullptr)
     {
+        RevealDock();
         m_dock_view->SetEditing(true);
     }
     m_edit.Open(static_cast<int32_t>(m_connection.OutputWidth()), m_bar.Status(), EditApps());
@@ -2177,6 +2453,7 @@ void ShellApp::EndCustomize()
     if (m_dock_view != nullptr)
     {
         m_dock_view->SetEditing(false);
+        ArmDockHide();
     }
     Say("customize off");
 }

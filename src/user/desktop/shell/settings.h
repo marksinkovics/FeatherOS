@@ -40,8 +40,10 @@ struct Settings
     uint32_t workspaces = 4;
     std::vector<std::string> dock_items;
     uint32_t dock_position = 0; // bottom left right
-    // The bar's status items, left to right: quill workspaces notifications clock.
-    std::vector<std::string> bar_items = {"quill", "workspaces", "notifications", "clock"};
+    bool dock_autohide = false;
+    // The bar's status items, left to right.
+    std::vector<std::string> bar_items = {"quill",   "workspaces",    "cpu",
+                                          "network", "notifications", "clock"};
     uint32_t dock_size = 44;
     bool dnd = false;
     uint32_t notify_seconds = 5;
@@ -56,7 +58,7 @@ struct Settings
     bool desktop_menu = true;
     uint32_t lock_idle_minutes = 0; // off, 1, 5, 15, 30
 
-    // Every other line, in order: the keys that do nothing yet (`dock.autohide`, `favorites`, ...)
+    // Every other line, in order: the keys that do nothing yet (`favorites`, ...)
     // and the ones a later version wrote. Written back as they were.
     std::vector<std::pair<std::string, std::string>> others;
 };

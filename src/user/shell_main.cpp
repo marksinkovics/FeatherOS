@@ -3,12 +3,17 @@
 #include "user/desktop/client/socket_peer.h"
 #include "user/desktop/shell/shell_app.h"
 #include "user/desktop/shell/status.h"
+#include "user/process_table.h"
 #include "user/ui/application.h"
 
+#include <arpa/inet.h>
 #include <errno.h>
+#include <featheros.h>
+#include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 
 #include <algorithm>
 #include <string>
@@ -21,19 +26,23 @@ namespace UI = FeatherOS::UI;
 
 constexpr char Usage[] =
     "usage: deskshell [--log] [--dock] [--icons] [--apps DIR] [--pin ID,...] [--dock-size "
-    "PIXELS] [--dock-position bottom|left|right] [--settings FILE] [--die-on-press] [--test-keys] "
+    "PIXELS] [--dock-position bottom|left|right] [--autohide] [--settings FILE] "
+    "[--die-on-press] [--test-keys] "
     "[--clock TIME] [--cpu PERCENT] "
     "[--net ADDRESS]\n";
 constexpr char Help[] =
     "usage: deskshell [--log] [--dock] [--icons] [--apps DIR] [--pin ID,...] [--dock-size PIXELS]\n"
-    "                 [--dock-position bottom|left|right] [--settings FILE] [--die-on-press] "
+    "                 [--dock-position bottom|left|right] [--autohide] [--settings FILE]\n"
+    "                 [--die-on-press] "
     "[--test-keys] [--clock TIME]\n"
     "                 [--cpu PERCENT] [--net ADDRESS]\n"
     "The desktop's shell: a client with the Shell role that `desktop --shell` starts. It attaches\n"
     "to the compositor and keeps a bar at the top of the screen; --dock adds the dock at the\n"
     "bottom, with the apps of --apps (default /system/apps), --pin ids kept in it and --dock-size\n"
     "32 to 64 (44) and --dock-position, defaults of the settings file's dock.items, dock.size and\n"
-    "dock.position (the dock is at the bottom, or at the left or right edge). The file is\n"
+    "dock.position (the dock is at the bottom, or at the left or right edge); --autohide is the\n"
+    "default of dock.autohide (the dock slides away until the pointer is at its edge). The file "
+    "is\n"
     "--settings FILE (default $HOME/.config/desktop.conf): it sets the look, the dock and Do Not\n"
     "Disturb, and the dock's Keep and Remove are written to it. --log prints one line per state\n"
     "change as 'shell: <what>' ('attached', 'bar mapped 1024x28 exclusive 28 top', 'window 3 app 2 "
@@ -45,8 +54,7 @@ constexpr char Help[] =
     "--test-keys registers Super+F9 (stop the shell), Super+F10 (kill the compositor) and\n"
     "Super+F11 (kill the shell), for the robustness tests, and implies --die-on-press.\n"
     "--clock 'YYYY-MM-DD HH:MM' (or with a T between, UTC) fixes the bar's clock, so that a\n"
-    "picture can be reproduced; the bar has no CPU or network item, so --cpu and --net are only\n"
-    "logged.\n";
+    "picture can be reproduced: --cpu and --net fix what the CPU and network items show.\n";
 
 constexpr int ConnectTimeoutMs = 5000;
 
@@ -95,6 +103,10 @@ bool ParseOptions(int argc, char** argv, D::Shell::ShellOptions* options)
             }
             options->dock_size = static_cast<int32_t>(size);
             ++i;
+        }
+        else if (strcmp(argv[i], "--autohide") == 0)
+        {
+            options->dock_autohide = true;
         }
         else if (strcmp(argv[i], "--dock-position") == 0 && i + 1 < argc)
         {
@@ -161,6 +173,58 @@ bool ParseOptions(int argc, char** argv, D::Shell::ShellOptions* options)
     return true;
 }
 
+bool ReadCpu(FeatherOS::Desktop::Shell::CpuSample* sample)
+{
+    FeatherOS::User::SystemInfo info;
+    if (!FeatherOS::User::ReadSystemInfo(&info))
+    {
+        return false;
+    }
+    *sample = {info.uptime_milliseconds, 0, info.cpus};
+    for (unsigned long long cpu = 0; cpu < info.cpus; ++cpu)
+    {
+        sample->busy_ms += info.busy_milliseconds[cpu];
+    }
+    return true;
+}
+
+std::string AddressText(int family, const void* address)
+{
+    char text[INET6_ADDRSTRLEN];
+    return inet_ntop(family, address, text, sizeof(text)) != nullptr ? text : "";
+}
+
+FeatherOS::Desktop::Shell::NetworkState ReadNetworkState()
+{
+    FeatherOS::Desktop::Shell::NetworkState state;
+    featheros_network settings;
+    if (featheros_network_settings(nullptr, &settings, 0) < 0)
+    {
+        return state;
+    }
+    state.present = true;
+    state.up = settings.link_up != 0;
+    if (settings.ipv4_address.s_addr != 0)
+    {
+        state.address = AddressText(AF_INET, &settings.ipv4_address);
+        state.gateway = AddressText(AF_INET, &settings.ipv4_gateway);
+    }
+    const in6_addr none = {};
+    if (memcmp(&settings.ipv6_global, &none, sizeof(none)) != 0)
+    {
+        state.ipv6 = AddressText(AF_INET6, &settings.ipv6_global);
+    }
+    if (settings.name_server_count != 0)
+    {
+        const sockaddr_storage& server = settings.name_servers[0];
+        state.dns =
+            server.ss_family == AF_INET6
+                ? AddressText(AF_INET6, &reinterpret_cast<const sockaddr_in6*>(&server)->sin6_addr)
+                : AddressText(AF_INET, &reinterpret_cast<const sockaddr_in*>(&server)->sin_addr);
+    }
+    return state;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -189,6 +253,8 @@ int main(int argc, char** argv)
         return 1;
     }
     UI::Application application(connection);
+    options.read_cpu = ReadCpu;
+    options.read_network = ReadNetworkState;
     D::Shell::ShellApp shell(application, connection, options);
     if (!shell.Start())
     {

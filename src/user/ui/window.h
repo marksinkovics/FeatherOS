@@ -137,6 +137,8 @@ public:
     // Called with true when the window gets the keyboard and with false when it loses it, after
     // the focused widget heard of it.
     void SetOnActive(std::function<void(bool)> callback);
+    // The pointer came onto the window (true) or left it.
+    void SetOnPointerCrossing(std::function<void(bool)> callback);
     bool HasKeyboard() const;
     // The compositor ended this layer (a press elsewhere, a view opening): it is unmapped and only
     // to be closed.
@@ -322,6 +324,7 @@ private:
     uint32_t m_submenu_timer = 0;
     std::function<void()> m_on_menu_closed;
     std::function<void(bool)> m_on_active;
+    std::function<void(bool)> m_on_crossing;
     std::function<void()> m_on_layer_done;
     Menu* m_menu_view;
     uint32_t m_menu_anchor = 0;

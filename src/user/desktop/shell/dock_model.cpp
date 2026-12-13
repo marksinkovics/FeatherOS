@@ -75,7 +75,7 @@ DockPosition DockModel::Position() const
 
 int32_t DockModel::Size() const
 {
-    return m_size;
+    return m_fit_size;
 }
 
 int32_t DockModel::Scale() const
@@ -297,7 +297,8 @@ void DockModel::Fit()
 {
     m_shown.assign(m_items.size(), true);
     const auto px = [this](int32_t design) { return UI::ScalePx(design, m_scale); };
-    const int32_t size = px(m_size);
+    m_fit_size = m_size;
+    int32_t size = px(m_fit_size);
     const int32_t edge = px(DockBorder) + px(DockPadding);
     const int32_t gap = px(DockGap);
     const int32_t separator_width = px(DockSeparatorWidth);
@@ -347,6 +348,10 @@ void DockModel::Fit()
         return count > 0 ? total + (count - 1) * gap : total;
     };
     settle();
+    while (length() > m_available && m_fit_size > DockSizeMin)
+    {
+        size = px(--m_fit_size);
+    }
     while (length() > m_available)
     {
         size_t victim = NoItem;
