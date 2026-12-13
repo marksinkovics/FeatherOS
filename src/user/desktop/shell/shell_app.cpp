@@ -289,6 +289,7 @@ void ShellApp::LoadSettings()
     m_settings = DefaultSettings(m_options.pinned);
     m_settings.dock_size = static_cast<uint32_t>(m_options.dock_size);
     m_settings.dock_position = static_cast<uint32_t>(m_options.dock_position);
+    m_settings.dock_autohide = m_options.dock_autohide;
     m_announced = m_settings;
     std::string path = m_options.settings_path;
     const char* home = getenv("HOME");
@@ -398,6 +399,95 @@ void ShellApp::ApplyAskedSettings(const Settings& before)
         m_dock.SetPosition(DockPlace());
         m_dock.SetGeometry(static_cast<int32_t>(m_settings.dock_size), DockRoom(), Scale());
         RefreshDock();
+    }
+    if (before.dock_autohide != m_settings.dock_autohide)
+    {
+        ApplyAutoHide();
+    }
+}
+
+Wire::SetLayer ShellApp::DockPlacement(UI::Size buffer) const
+{
+    const Wire::SetLayer placement = DockView::Placement(m_dock.Size(), Scale(), m_dock.Position());
+    return m_settings.dock_autohide
+               ? DockView::AutoHidePlacement(placement, buffer, m_dock_tucked, Scale())
+               : placement;
+}
+
+void ShellApp::PlaceDock()
+{
+    if (m_dock_host != nullptr)
+    {
+        m_dock_host->Place(DockPlacement(m_dock_buffer), true);
+    }
+}
+
+// Turning it on hides the dock at once, unless the pointer is on it.
+void ShellApp::ApplyAutoHide()
+{
+    if (m_dock_view == nullptr)
+    {
+        return;
+    }
+    CancelDockHide();
+    m_dock_tucked = false;
+    PlaceDock();
+    m_dock_view->SlideTo(false, false);
+    Say("dock autohide %s", m_settings.dock_autohide ? "on" : "off");
+    ArmDockHide();
+}
+
+void ShellApp::RevealDock()
+{
+    if (m_dock_view == nullptr || !m_settings.dock_autohide)
+    {
+        return;
+    }
+    CancelDockHide();
+    const bool was_out = m_dock_view->SlidOut();
+    if (m_dock_tucked)
+    {
+        m_dock_tucked = false;
+        PlaceDock();
+    }
+    if (was_out)
+    {
+        m_dock_view->SlideTo(false);
+    }
+}
+
+void ShellApp::ArmDockHide()
+{
+    if (m_dock_view == nullptr || !m_settings.dock_autohide || m_dock_hide_timer != 0 ||
+        m_dock_view->SlidOut())
+    {
+        return;
+    }
+    m_dock_hide_timer = m_dock_window->AddRepeating(DockHideDelayMs,
+                                                    [this]
+                                                    {
+                                                        // A menu, the keyboard and customize mode
+                                                        // hold it; look again later.
+                                                        if (m_dock_window->MenuOpen() ||
+                                                            m_dock.KeyboardFocused() || m_editing)
+                                                        {
+                                                            return;
+                                                        }
+                                                        const bool inside = m_dock_inside;
+                                                        CancelDockHide();
+                                                        if (!inside)
+                                                        {
+                                                            m_dock_view->SlideTo(true);
+                                                        }
+                                                    });
+}
+
+void ShellApp::CancelDockHide()
+{
+    if (m_dock_hide_timer != 0)
+    {
+        m_dock_window->CancelTimer(m_dock_hide_timer);
+        m_dock_hide_timer = 0;
     }
 }
 
@@ -1103,6 +1193,15 @@ bool ShellApp::OpenDock()
         m_dock.MovePin(item, IsVertical(m_dock.Position()) ? at.y : at.x, *this);
         RefreshEditBar();
     };
+    callbacks.slid = [this](bool hidden)
+    {
+        if (hidden && !m_dock_tucked)
+        {
+            m_dock_tucked = true;
+            PlaceDock();
+        }
+        Say("dock %s", hidden ? "hidden" : "shown");
+    };
     auto view = std::make_unique<DockView>(m_dock, std::move(callbacks));
     m_dock_view = view.get();
     m_dock_view->Rebuild();
@@ -1110,8 +1209,8 @@ bool ShellApp::OpenDock()
     const UI::Size size = DockView::BufferSize(m_dock.Layout(), Scale(), m_dock.Position());
     m_dock_buffer = size;
     m_dock_placed = m_dock.Position();
-    m_dock_window = m_application.OpenLayer(
-        DockView::Placement(m_dock.Size(), Scale(), m_dock.Position()), size);
+    m_dock_tucked = m_settings.dock_autohide;
+    m_dock_window = m_application.OpenLayer(DockPlacement(size), size);
     if (m_dock_window == nullptr)
     {
         Say("cannot open the dock");
@@ -1121,6 +1220,23 @@ bool ShellApp::OpenDock()
     m_dock_window->SetTooltipsWithoutFocus(true);
     m_dock_window->SetTooltipSide(TipSide(m_dock.Position()));
     m_dock_window->GetRoot().SetContent(std::move(view));
+    if (m_dock_tucked)
+    {
+        m_dock_view->SlideTo(true, false);
+    }
+    m_dock_window->SetOnPointerCrossing(
+        [this](bool inside)
+        {
+            m_dock_inside = inside;
+            if (inside)
+            {
+                RevealDock();
+            }
+            else
+            {
+                ArmDockHide();
+            }
+        });
     m_dock_window->AddRepeating(1000,
                                 [this]
                                 {
@@ -1151,10 +1267,8 @@ bool ShellApp::OpenDock()
                 {
                     first = false;
                     static const char* const names[] = {"bottom", "left", "right"};
-                    Say("dock mapped %dx%d exclusive %d %s", m_dock_buffer.width,
-                        m_dock_buffer.height,
-                        UI::ScalePx(m_dock.Size(), Scale()) +
-                            UI::ScalePx(DockShadowAllowance, Scale()),
+                    Say("dock mapped %dx%d exclusive %u %s", m_dock_buffer.width,
+                        m_dock_buffer.height, DockPlacement(m_dock_buffer).exclusive,
                         names[static_cast<size_t>(m_dock.Position())]);
                 }
             });
@@ -1171,7 +1285,7 @@ void ShellApp::RefreshDock()
     m_dock.Update(m_mirror, m_registry, Now());
     const UI::Size size = DockView::BufferSize(m_dock.Layout(), Scale(), m_dock.Position());
     if ((!(size == m_dock_buffer) || m_dock.Position() != m_dock_placed) &&
-        m_dock_host->Resize(size, DockView::Placement(m_dock.Size(), Scale(), m_dock.Position())))
+        m_dock_host->Resize(size, DockPlacement(size)))
     {
         m_dock_buffer = size;
         m_dock_placed = m_dock.Position();
@@ -1432,6 +1546,7 @@ void ShellApp::FocusDock()
         return;
     }
     m_menus.Release();
+    RevealDock();
     m_dock_host->SetShellFocus(true);
     m_dock_window->SetFocus(m_dock_view);
     Say("dock focus item %zu", m_dock.KeyboardItem());
@@ -1446,6 +1561,7 @@ void ShellApp::LeaveDock()
     }
     m_dock.LeaveDock();
     m_dock_host->SetShellFocus(false);
+    ArmDockHide();
     Say("dock focus left");
     m_dock_view->Invalidate();
 }
@@ -2156,6 +2272,7 @@ void ShellApp::CustomizePanels()
     m_bar_view->SetEditing(true);
     if (m_dock_view != nullptr)
     {
+        RevealDock();
         m_dock_view->SetEditing(true);
     }
     m_edit.Open(static_cast<int32_t>(m_connection.OutputWidth()), m_bar.Status(), EditApps());
@@ -2177,6 +2294,7 @@ void ShellApp::EndCustomize()
     if (m_dock_view != nullptr)
     {
         m_dock_view->SetEditing(false);
+        ArmDockHide();
     }
     Say("customize off");
 }

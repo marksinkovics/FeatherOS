@@ -1177,6 +1177,12 @@ void Window::Dispatch(const HostEvent& event, uint64_t now_ms)
     case HostEventKind::PointerButton:
     case HostEventKind::PointerScroll:
         DispatchPointer(event);
+        if (m_on_crossing && !m_quit &&
+            (event.kind == HostEventKind::PointerEnter ||
+             event.kind == HostEventKind::PointerLeave))
+        {
+            m_on_crossing(event.kind == HostEventKind::PointerEnter);
+        }
         break;
     case HostEventKind::Key:
         DispatchKey(event.key);
@@ -1254,6 +1260,11 @@ bool Window::OpenMenu(MenuModel model, Widget& anchor)
 void Window::SetOnActive(std::function<void(bool)> callback)
 {
     m_on_active = std::move(callback);
+}
+
+void Window::SetOnPointerCrossing(std::function<void(bool)> callback)
+{
+    m_on_crossing = std::move(callback);
 }
 
 bool Window::OpenMenuAt(MenuModel model, Point position)

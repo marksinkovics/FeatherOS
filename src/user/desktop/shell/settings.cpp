@@ -201,6 +201,10 @@ bool ApplyKnown(std::string_view key, std::string_view value, Settings* settings
     {
         ok = Choice(value, DockPositionNames, &settings->dock_position);
     }
+    else if (key == "dock.autohide")
+    {
+        ok = Switch(value, &settings->dock_autohide);
+    }
     else if (key == "dock.size")
     {
         ok = Number(value, static_cast<uint32_t>(DockSizeMin), static_cast<uint32_t>(DockSizeMax),
@@ -372,6 +376,7 @@ constexpr const char* KnownKeys[] = {"theme.family",
                                      "dock.items",
                                      "dock.position",
                                      "dock.size",
+                                     "dock.autohide",
                                      "bar.items",
                                      "notify.dnd",
                                      "notify.seconds",
@@ -436,6 +441,10 @@ bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
     else if (key == "dock.position")
     {
         *value = DockPositionNames[std::min<size_t>(settings.dock_position, 2)];
+    }
+    else if (key == "dock.autohide")
+    {
+        *value = onoff(settings.dock_autohide);
     }
     else if (key == "dock.size")
     {

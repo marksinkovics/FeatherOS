@@ -208,6 +208,7 @@ TEST_CASE("settings T18: Desktop, Dock, Menu Bar, Workspaces and Notifications u
 {
     const std::set<std::string_view> expected = {"wallpaper",        "screenshot.folder",
                                                  "dock.position",    "dock.size",
+                                                 "dock.autohide",
                                                  "workspaces.count",
                                                  "notify.dnd",       "notify.seconds",
                                                  "lock.idle"};

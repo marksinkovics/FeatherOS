@@ -482,6 +482,10 @@ CASES = [
     *Both(
         360, "shell_ui_customize", SHELL_UI_TEST=ON, SHELL_UI_PART="customize"
     ),
+    # A dock that hides itself (SHELL_UI_PART=autohide, M42b).
+    *Both(
+        440, "shell_ui_autohide", SHELL_UI_TEST=ON, SHELL_UI_PART="autohide"
+    ),
     # The Feather popover (SHELL_UI_PART=feather, M42 A4, T50).
     *Both(346, "shell_ui_feather", SHELL_UI_TEST=ON, SHELL_UI_PART="feather"),
     # The almost-full and quit-unexpectedly notices (M45 N2, T42).

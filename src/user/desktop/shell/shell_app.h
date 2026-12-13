@@ -67,6 +67,8 @@ struct ShellOptions
     int32_t dock_size = DockSizeDefault;
     // The default of `dock.position`.
     DockPosition dock_position = DockPosition::Bottom;
+    // The default of `dock.autohide`.
+    bool dock_autohide = false;
     // The settings file (M42 1.12); empty is $HOME/.config/desktop.conf, and with no $HOME none is
     // read or written.
     std::string settings_path;
@@ -91,6 +93,7 @@ struct ShellOptions
 constexpr uint32_t ShortcutQuitApp = 1;
 constexpr uint32_t ShortcutHideApp = 2;
 constexpr uint32_t ShortcutFocusDock = 3;
+constexpr uint32_t DockHideDelayMs = 400;
 constexpr uint32_t ShortcutFocusBar = 4;
 constexpr uint32_t ShortcutFeather = 5;
 constexpr uint32_t ShortcutForceQuit = 6;
@@ -143,6 +146,12 @@ private:
     void SettingsChanged();
     void ApplyAskedSettings(const Settings& before);
     DockPosition DockPlace() const;
+    Wire::SetLayer DockPlacement(UI::Size buffer) const;
+    void PlaceDock();
+    void ApplyAutoHide();
+    void RevealDock();
+    void ArmDockHide();
+    void CancelDockHide();
     // The longest side of the dock's box on this screen, from the position.
     int32_t DockRoom() const;
     void ScheduleSave();
@@ -286,6 +295,9 @@ private:
     DockView* m_dock_view = nullptr;
     std::vector<DockIconRect> m_icons;
     UI::Size m_dock_buffer{0, 0};
+    bool m_dock_inside = false;
+    bool m_dock_tucked = false; // the layer is placed as the strip at the edge
+    uint32_t m_dock_hide_timer = 0;
     DockPosition m_dock_placed = DockPosition::Bottom;
     std::string m_dock_log;
     UI::Window* m_icons_window = nullptr;

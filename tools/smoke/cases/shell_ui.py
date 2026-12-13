@@ -59,7 +59,16 @@ REGISTRY = (
 )
 STATUS = "--clock 2026-11-30T09:41 --cpu 18 --net 10.0.2.15"
 SETTINGS = "/tmp/desktop.conf"
-PARTS = ("bar", "dock", "robust", "screen", "customize", "feather", "icons")
+PARTS = (
+    "bar",
+    "dock",
+    "robust",
+    "screen",
+    "customize",
+    "feather",
+    "icons",
+    "autohide",
+)
 STARTED_COMPOSITOR = re.compile(
     rb"^desktop: started compositor (\d+)\r?$", re.MULTILINE
 )
@@ -155,7 +164,13 @@ class ShellUi(Wm):
                 f"SHELL_UI_PART={self.part} is not bar, dock, robust, screen "
                 "or icons"
             )
-        self.dock = self.part in ("dock", "screen", "customize", "feather")
+        self.dock = self.part in (
+            "dock",
+            "screen",
+            "customize",
+            "feather",
+            "autohide",
+        )
         self.robust = self.part in ("dock", "robust")
         self.runs = (("dusk", "left", (WINDOW + (False,),), "shell_ui"),)
 
@@ -184,6 +199,12 @@ class ShellUi(Wm):
                 "; Customize Panels removed the clock by its cross, moved "
                 "Quill by a drag and unpinned a dock item by its cross, "
                 "Escape left the mode, and a new shell read the lists back"
+            )
+        if self.part == "autohide":
+            return (
+                "a dock that hides itself reserved nothing, the pointer at "
+                "the bottom edge showed it, it stayed under the pointer and "
+                "hid again once the pointer had left"
             )
         if self.part == "feather":
             return text + (
@@ -250,6 +271,8 @@ class ShellUi(Wm):
         hook = "--test-keys" if self.robust else "--die-on-press"
         if self.part == "feather":
             hook = ""
+        if self.part == "autohide":
+            hook = "--autohide"
         shell = f"deskshell --log {STATUS}" + (
             f" --dock --apps /tmp/apps --pin {','.join(PINNED)}"
             f" --settings {SETTINGS} {hook}"
@@ -262,7 +285,8 @@ class ShellUi(Wm):
         )
 
     def Area(self):
-        bottom = DOCK_EXCLUSIVE if self.dock else 0
+        hides = self.part == "autohide"
+        bottom = DOCK_EXCLUSIVE if self.dock and not hides else 0
         return (0, BAR_HEIGHT, self.width, self.height - BAR_HEIGHT - bottom)
 
     def DockBox(self, items):
@@ -303,12 +327,14 @@ class ShellUi(Wm):
                 BAR_HEIGHT,
             )
         }
+        hides = self.part == "autohide"
+        reserved = DOCK_EXCLUSIVE if self.dock and not hides else 0
         if self.dock:
-            wanted["dock"] = (
-                self.DockBuffer(dock_items),
-                self.DockBox(dock_items),
-                DOCK_EXCLUSIVE,
-            )
+            box = self.DockBox(dock_items)
+            if hides:
+                # Hidden, it takes the pointer on a strip at the edge only.
+                box = (box[0], self.height - 4, box[2], 4)
+            wanted["dock"] = (self.DockBuffer(dock_items), box, reserved)
         kinds = sorted(layer[1] for layer in layers)
         if kinds != sorted(wanted):
             return f"the scene lists the layers {kinds}"
@@ -320,11 +346,10 @@ class ShellUi(Wm):
             ):
                 if tuple(int(n) for n in found) != rect:
                     return f"the {layer[1]}'s {what} is {found}, not {rect}"
-            if f"exclusive={exclusive}" not in layer[10].split(","):
+            flags = layer[10].split(",")
+            if exclusive and f"exclusive={exclusive}" not in flags:
                 return f"the {layer[1]} has the flags {layer[10]}"
-        reserve = (
-            f"reserve {BAR_HEIGHT},0,{DOCK_EXCLUSIVE if self.dock else 0},0"
-        )
+        reserve = f"reserve {BAR_HEIGHT},0,{reserved},0"
         if reserve not in scene.text.decode():
             return f"the scene does not say {reserve}"
         return None
@@ -427,7 +452,7 @@ class ShellUi(Wm):
             yield from self.Told(
                 mark,
                 f"shell: dock mapped {buffer[2]}x{buffer[3]} exclusive "
-                f"{DOCK_EXCLUSIVE} bottom",
+                f"{0 if self.part == 'autohide' else DOCK_EXCLUSIVE} bottom",
                 "the shell's dock mapped",
             )
         ready = READY.search(self.out, mark)
@@ -497,6 +522,9 @@ class ShellUi(Wm):
         )
         if self.failure is not None:
             return
+        if self.part == "autohide":
+            yield from self.AutoHide()
+            return
         if self.dock:
             # The refused app's end can reach the shell as a hint, whose
             # toast stays until closed; the default screen has none.
@@ -548,6 +576,35 @@ class ShellUi(Wm):
             yield from self.Robust(0)
         else:
             yield from self.Restart(maximized)
+
+    def AutoHide(self):
+        """The dock of `dock.autohide` (M42 1.7): the pointer at the edge
+        shows it, it stays while the pointer is on it, and hides after."""
+        middle = self.width // 2
+        mark = len(self.out)
+        self.Move((middle, self.height - 2))
+        yield from self.Told(
+            mark,
+            "shell: dock shown",
+            "the pointer at the edge showed the dock",
+        )
+        mark = len(self.out)
+        self.Move((middle, self.height - DOCK_MARGIN - DOCK_BOX_PAD - 4))
+        for _ in range(3):
+            time.sleep(SETTLE_SECONDS)
+            yield
+        if b"shell: dock hidden" in self.out[mark:]:
+            self.failure = "the dock hid under the pointer"
+            return
+        self.Move((middle, self.height // 2))
+        yield from self.Told(
+            mark, "shell: dock hidden", "the dock hid once the pointer left"
+        )
+        mark = len(self.out)
+        self.Move((middle, self.height - 2))
+        yield from self.Told(
+            mark, "shell: dock shown", "the hidden dock came back"
+        )
 
     def ItemWhere(self, mark, name, dot):
         """Waits for the log's line of the dock item `name` with this dot

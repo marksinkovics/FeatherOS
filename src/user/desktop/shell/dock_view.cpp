@@ -269,6 +269,95 @@ Wire::SetLayer DockView::Placement(int32_t size, int32_t scale, DockPosition pos
     return placement;
 }
 
+Wire::SetLayer DockView::AutoHidePlacement(Wire::SetLayer placement, UI::Size buffer, bool hidden,
+                                           int32_t scale)
+{
+    // Wire order: left, top, right, bottom.
+    const size_t edge = placement.edges == Wire::EdgeLeft    ? 0
+                        : placement.edges == Wire::EdgeRight ? 2
+                                                             : 3;
+    placement.exclusive = 0;
+    placement.margin[edge] = 0;
+    placement.inset[edge] = 0;
+    if (hidden)
+    {
+        const size_t opposite = (edge + 2) % 4;
+        const int32_t length = edge == 3 ? buffer.height : buffer.width;
+        placement.inset[opposite] = length - UI::ScalePx(DockRevealStrip, scale);
+    }
+    return placement;
+}
+
+void DockView::SlideTo(bool hidden, bool animate)
+{
+    m_hidden = hidden;
+    m_slide_pending = animate;
+    if (!animate)
+    {
+        m_slide.Jump(hidden ? 1000 : 0);
+        SetSlide(hidden ? 1000 : 0);
+        return;
+    }
+    Animate();
+}
+
+bool DockView::SlidOut() const
+{
+    return m_hidden;
+}
+
+bool DockView::OnAnimate(uint64_t now_ms)
+{
+    if (m_slide_pending)
+    {
+        m_slide_pending = false;
+        m_slide.Retarget(m_hidden ? 1000 : 0, 180, now_ms, ReduceMotion());
+    }
+    SetSlide(m_slide.Value(now_ms));
+    if (m_slide.Running(now_ms))
+    {
+        return true;
+    }
+    if (m_callbacks.slid)
+    {
+        m_callbacks.slid(m_hidden);
+    }
+    return false;
+}
+
+void DockView::SetSlide(int32_t progress)
+{
+    if (progress == m_progress)
+    {
+        return;
+    }
+    m_progress = progress;
+    InvalidateLayout();
+    Invalidate();
+}
+
+UI::Rectangle DockView::Box() const
+{
+    const DockPosition position = m_model.Position();
+    UI::Rectangle box = BoxOf(m_model.Layout(), m_model.Scale(), position);
+    const int32_t thickness = IsVertical(position) ? box.width : box.height;
+    const int32_t shift =
+        (thickness + UI::ScalePx(DockMargin + 2, m_model.Scale())) * m_progress / 1000;
+    switch (position)
+    {
+    case DockPosition::Bottom:
+        box.y += shift;
+        break;
+    case DockPosition::Left:
+        box.x -= shift;
+        break;
+    case DockPosition::Right:
+        box.x += shift;
+        break;
+    }
+    return box;
+}
+
 void DockView::SetEditing(bool editing)
 {
     if (m_editing == editing)
@@ -314,7 +403,7 @@ void DockView::Rebuild()
 
 UI::Rectangle DockView::ItemRect(size_t item) const
 {
-    const UI::Rectangle box = BoxOf(m_model.Layout(), m_model.Scale(), m_model.Position());
+    const UI::Rectangle box = Box();
     for (const DockSlot& slot : m_model.Layout().slots)
     {
         if (slot.item == item)
@@ -351,7 +440,11 @@ void DockView::Paint(Graphics::Canvas& canvas, const UI::PaintContext& context)
 {
     const UI::Theme& theme = context.theme;
     const DockLayout& layout = m_model.Layout();
-    const UI::Rectangle box = BoxOf(layout, m_model.Scale(), m_model.Position());
+    if (m_progress >= 1000)
+    {
+        return;
+    }
+    const UI::Rectangle box = Box();
     const UI::ShadowSpec spec = UI::ShadowSpecAt(UI::ShadowRole::Dock, Scale());
     canvas.DrawNineSlice(UI::ShadowFor(UI::ShadowRole::Dock, Scale()),
                          Graphics::ShadowBounds(box, spec.offset_y, spec.blur), theme.shadow,
