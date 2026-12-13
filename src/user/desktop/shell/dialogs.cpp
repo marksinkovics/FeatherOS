@@ -188,6 +188,11 @@ bool ShellDialogs::Shortcuts()
     return true;
 }
 
+void ShellDialogs::SetRefuser(uint32_t app)
+{
+    m_refuser = app;
+}
+
 bool ShellDialogs::Confirm(uint32_t kind)
 {
     UI::Window* window = nullptr;
@@ -207,17 +212,30 @@ bool ShellDialogs::Confirm(uint32_t kind)
                            Say("dialog cancel " + name);
                            Done();
                        }});
-    buttons.push_back({words.action, UI::ButtonKind::Destructive,
-                       [this, kind, name = std::string(words.name)]
-                       {
-                           Say("dialog confirm " + name);
-                           Done();
-                           if (m_hooks.end_session)
-                           {
-                               m_hooks.end_session(kind);
-                           }
-                       }});
-    window->ShowDialog(words.title, words.body, std::move(buttons),
+    const auto confirm = [this](uint32_t sent, const std::string& name)
+    {
+        Say("dialog confirm " + name);
+        Done();
+        if (m_hooks.end_session)
+        {
+            m_hooks.end_session(sent);
+        }
+    };
+    std::string body = words.body;
+    const auto refuser = m_mirror.apps.find(m_refuser);
+    const bool refused = refuser != m_mirror.apps.end();
+    buttons.push_back({words.action,
+                       refused ? UI::ButtonKind::Primary : UI::ButtonKind::Destructive,
+                       [confirm, kind, name = std::string(words.name)] { confirm(kind, name); }});
+    if (refused)
+    {
+        body += " " + AppLabel(refuser->second, m_registry) +
+                " has unsaved work and cancelled the last attempt.";
+        buttons.push_back({std::string(words.action) + " Anyway", UI::ButtonKind::Destructive,
+                           [confirm, kind, name = std::string(words.name)]
+                           { confirm(kind | Session::EndAnyway, name + " anyway"); }});
+    }
+    window->ShowDialog(words.title, body, std::move(buttons),
                        [this, name = std::string(words.name)]
                        {
                            Say("dialog cancel " + name);

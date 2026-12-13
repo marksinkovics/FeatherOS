@@ -122,7 +122,8 @@ public:
 // - A report of /dev/mouse is applied at its SYN_REPORT: the movement first, then the buttons in
 //   order, then the wheels.
 // - The user's preferences are applied here and nowhere else: relative movement is scaled
-//   (absolute positions are not) and natural scrolling turns both wheels round.
+//   (absolute positions are not), natural scrolling turns both wheels round, and the left and
+//   right buttons can be swapped.
 class Seat
 {
 public:
@@ -132,6 +133,8 @@ public:
     void SetOutput(int32_t width, int32_t height);
     // Off until asked: the wheels then count as the kernel gives them, up and right.
     void SetNaturalScroll(bool natural);
+    // Takes effect at the first press with no button held.
+    void SetSwapButtons(bool swapped);
     // Percent; 0 is 100.
     void SetPointerSpeed(uint32_t percent);
     // Milliseconds before a held key repeats and repeats a second; a delay of 0 passes the
@@ -235,6 +238,8 @@ private:
     int64_t m_repeat_next = -1;
 
     bool m_natural_scroll = false;
+    bool m_swap_wanted = false;
+    bool m_swapped = false;
     int64_t m_speed = 100;
     // Hundredths of a pixel not yet moved.
     int64_t m_rest_x = 0;

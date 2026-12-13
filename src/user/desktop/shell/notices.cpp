@@ -1,5 +1,7 @@
 #include "user/desktop/shell/notices.h"
 
+#include "user/desktop/session/session_wire.h"
+
 #include <algorithm>
 #include <string.h>
 #include <string>
@@ -21,6 +23,14 @@ std::string HintNoticeText(uint32_t kind, uint32_t value, std::string_view app_n
     default:
         return {};
     }
+}
+
+std::string QuitRefusedText(std::string_view app_name, uint32_t kind)
+{
+    const char* what = kind == Session::EndRestart    ? "restart"
+                       : kind == Session::EndShutDown ? "shut down"
+                                                      : "log out";
+    return std::string(app_name) + " cancelled the " + what;
 }
 
 std::string LaunchFailedText(std::string_view name, std::string_view reason)

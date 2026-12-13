@@ -364,7 +364,12 @@ TEST_CASE("hub: the compositor's requests to the application are handled between
             opened = application.OpenWindow("second", {50, 40});
             opened->AddTimer(100, [&] { opened->Quit(); });
         });
-    application.SetQuitRequestedHandler([&] { ++quits; });
+    application.SetQuitRequestedHandler(
+        [&]
+        {
+            ++quits;
+            return false;
+        });
     application.SetNotifyActivatedHandler([&](uint32_t id) { notified.push_back(id); });
     UI::Window* first = application.OpenWindow("first", {50, 40});
     REQUIRE(first != nullptr);
@@ -389,6 +394,7 @@ TEST_CASE("hub: the compositor's requests to the application are handled between
     CHECK(windows_at_request == 1);
     CHECK(opened != nullptr);
     CHECK(quits == 1);
+    CHECK(peer.Count(W::Opcode::QuitRefuse) == 1);
     CHECK(notified == std::vector<uint32_t>{7});
     CHECK(peer.violations.empty());
 }
@@ -580,6 +586,19 @@ TEST_CASE("hub: with no handler a request to quit ends the program", "[hub][appl
     peer.SayBare(W::Opcode::QuitRequested, 0);
     CHECK(application.Run() == 0);
     CHECK_FALSE(application.Disconnected());
+}
+
+TEST_CASE("hub: a quit handler that says yes ends the program", "[hub][application]")
+{
+    FakePeer peer;
+    D::Connection connection(&peer);
+    REQUIRE(connection.Open("test"));
+    UI::Application application(connection);
+    REQUIRE(application.OpenWindow("w", {50, 40}) != nullptr);
+    application.SetQuitRequestedHandler([] { return true; });
+    peer.SayBare(W::Opcode::QuitRequested, 0);
+    CHECK(application.Run() == 0);
+    CHECK(peer.Count(W::Opcode::QuitRefuse) == 0);
 }
 
 TEST_CASE("hub: two windows have their own timers and the nearest wakes the loop", "[hub][application]")

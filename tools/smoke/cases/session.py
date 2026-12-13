@@ -803,6 +803,102 @@ class SessionEnd(SessionLock):
             return E2fsck(str(volume))
 
 
+# Past the 5 s an app has and the 2 s after it.
+REFUSED_SECONDS = 9
+
+
+class SessionRefuse(SessionEnd):
+    """An app with unsaved work (docs/design/M43.md 1.7a): Notes cancels a log
+    out, the second question's "Anyway" ends it all the same, and in the next
+    session an unchanged Notes lets a plain log out through."""
+
+    reboots = False
+    passed = (
+        "an unsaved Notes cancelled a log out, Log Out Anyway logged out, and "
+        "a log out with an unchanged Notes went through"
+    )
+
+    def LogOut(self, what):
+        self.Command("log out")
+        self.asked = time.monotonic()
+        self.Next(what)
+
+    def AtGreeter(self, greeters, wanted):
+        """True once greeter `wanted` is up over no window."""
+        if greeters < wanted:
+            self.Late()
+            return False
+        if time.monotonic() - self.asked > LOG_OUT_SECONDS:
+            self.Fail("the log out was too slow")
+            return False
+        time.sleep(SHELL_SECONDS)
+        return self.Look("the screen after log out", self.NoWindow)
+
+    def Advance(self, output):
+        shells = self.Count(output, SHELL_STARTED)
+        greeters = self.Count(output, GREETER_STARTED)
+        if self.step == 0:
+            if SESSIONTEST_READY not in output or shells < 1:
+                return
+            time.sleep(SHELL_SECONDS)
+            self.Launch("Notes")
+            self.Type("unsaved")
+            time.sleep(SETTLE_SECONDS)
+            self.Command("log out")
+            time.sleep(REFUSED_SECONDS)
+            self.AskProcesses(output)
+            self.Next("the listing after the cancelled log out")
+        elif self.step == 1:
+            found = self.Processes(output)
+            if found is None:
+                self.Late()
+                return
+            names = {name for name, uid in found if uid == PERSON}
+            if greeters != 0 or not {b"deskshell", b"notes"} <= names:
+                self.Fail(
+                    f"an unsaved Notes did not cancel the log out: {found}"
+                )
+                return
+            # Log Out has the focus; Log Out Anyway is after it.
+            self.LogOut("the greeter after Log Out Anyway")
+        elif self.step == 2:
+            if self.AtGreeter(greeters, 1):
+                self.Tap("ret")
+                self.Next("the second session")
+        elif self.step == 3:
+            if shells < 2:
+                self.Late()
+                return
+            time.sleep(SHELL_SECONDS)
+            self.Launch("Notes")
+            self.LogOut("the greeter after a plain log out")
+        elif self.step == 4:
+            if self.AtGreeter(greeters, 2):
+                self.Tap("ret")
+                self.Next("the third session")
+        elif self.step == 5:
+            if shells < 3:
+                self.Late()
+                return
+            time.sleep(SHELL_SECONDS)
+            self.Command("shut down")
+            self.Next("the shutdown")
+        elif self.step == 6:
+            self.Late()
+
+    def Check(self, result):
+        if PANIC_MARKER in result.output:
+            return "the kernel panicked"
+        if self.failure is not None:
+            return self.failure
+        if self.step != 6 or not result.exited_by_itself:
+            return (
+                f"the session ended early at step {self.step}"
+                f"{result.limit_note}"
+            )
+        return None
+
+
 class SessionIdle(SessionLock):
     """M44 D29 on a disk whose account has no password and whose settings
     file says lock.idle=1: the desktop is not locked early, a key (Super+Space
@@ -1225,6 +1321,7 @@ def SessionCase():
     return {
         "lock": SessionLock,
         "session": SessionEnd,
+        "refuse": SessionRefuse,
         "idle": SessionIdle,
         "autologin": SessionAutologin,
         "zone": SessionZone,

@@ -231,6 +231,16 @@ bool ApplyKnown(std::string_view key, std::string_view value, Settings* settings
         ok = Number(value, Wire::MinPointerSpeed, Wire::MaxPointerSpeed, &number);
         settings->pointer_speed = ok ? number : settings->pointer_speed;
     }
+    else if (key == "mouse.primary")
+    {
+        ok = value == "left" || value == "right";
+        settings->swap_buttons = ok ? value == "right" : settings->swap_buttons;
+    }
+    else if (key == "mouse.size")
+    {
+        ok = Number(value, 24, 48, &number) && (number == 24 || number == 32 || number == 48);
+        settings->pointer_size = ok ? number : settings->pointer_size;
+    }
     else if (key == "keyboard.layout")
     {
         uint8_t layout = 0;
@@ -367,29 +377,14 @@ Settings ParseSettings(std::string_view bytes, const Settings& defaults,
 namespace
 {
 
-constexpr const char* KnownKeys[] = {"theme.family",
-                                     "theme.mode",
-                                     "theme.accent",
-                                     "motion",
-                                     "window.buttons",
-                                     "wallpaper",
-                                     "workspaces.count",
-                                     "dock.items",
-                                     "dock.position",
-                                     "dock.size",
-                                     "dock.autohide",
-                                     "bar.items",
-                                     "notify.dnd",
-                                     "notify.seconds",
-                                     "mouse.scroll",
-                                     "mouse.speed",
-                                     "keyboard.layout",
-                                     "keyboard.repeat_delay",
-                                     "keyboard.repeat_rate",
-                                     "screenshot.folder",
-                                     "lock.idle",
-                                     "desktop.icons",
-                                     "desktop.menu"};
+constexpr const char* KnownKeys[] = {
+    "theme.family",         "theme.mode",        "theme.accent",     "motion",
+    "window.buttons",       "wallpaper",         "workspaces.count", "dock.items",
+    "dock.position",        "dock.size",         "dock.autohide",    "bar.items",
+    "notify.dnd",           "notify.seconds",    "mouse.scroll",     "mouse.speed",
+    "mouse.primary",        "mouse.size",        "keyboard.layout",  "keyboard.repeat_delay",
+    "keyboard.repeat_rate", "screenshot.folder", "lock.idle",        "desktop.icons",
+    "desktop.menu"};
 
 // The value as the file writes it; false for a key the shell has no field for.
 bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
@@ -466,6 +461,14 @@ bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
     else if (key == "mouse.speed")
     {
         *value = std::to_string(settings.pointer_speed);
+    }
+    else if (key == "mouse.primary")
+    {
+        *value = settings.swap_buttons ? "right" : "left";
+    }
+    else if (key == "mouse.size")
+    {
+        *value = std::to_string(settings.pointer_size);
     }
     else if (key == "keyboard.layout")
     {
@@ -634,9 +637,10 @@ Wire::SetLook LookOf(const Settings& settings)
                  (settings.scroll_natural ? 0U : Wire::LookScrollTraditional) |
                  (settings.keyboard_layout << Wire::LookLayoutShift) |
                  ((settings.repeat_delay / 10) << Wire::LookRepeatDelayShift) |
-                 (settings.repeat_rate << Wire::LookRepeatRateShift);
+                 (settings.repeat_rate << Wire::LookRepeatRateShift) |
+                 (settings.swap_buttons ? Wire::LookSwapButtons : 0U);
     look.workspace_count = settings.workspaces;
-    look.pointer_size = SettingsPointerSize;
+    look.pointer_size = settings.pointer_size;
     look.pointer_speed = settings.pointer_speed;
     look.idle_seconds = settings.lock_idle_minutes * 60;
     return look;

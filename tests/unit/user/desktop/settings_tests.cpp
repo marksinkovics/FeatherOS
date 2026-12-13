@@ -42,6 +42,8 @@ Settings Changed()
     settings.notify_seconds = 10;
     settings.scroll_natural = false;
     settings.pointer_speed = 150;
+    settings.pointer_size = 48;
+    settings.swap_buttons = true;
     settings.keyboard_layout = 2;
     settings.repeat_delay = 800;
     settings.repeat_rate = 40;
@@ -69,6 +71,8 @@ TEST_CASE("the defaults are the table's", "[settings]")
     CHECK(settings.notify_seconds == 5);
     CHECK(settings.scroll_natural);
     CHECK(settings.pointer_speed == 100);
+    CHECK(settings.pointer_size == 24);
+    CHECK_FALSE(settings.swap_buttons);
     CHECK(settings.keyboard_layout == 0);
     CHECK(settings.repeat_delay == 500);
     CHECK(settings.repeat_rate == 25);
@@ -210,7 +214,8 @@ TEST_CASE("the look carries the theme, the flags and the counts", "[settings]")
     CHECK(look.flags ==
           (Wire::LookReduceMotion | Wire::LookButtonsRight | Wire::LookPlainWallpaper |
            Wire::LookScrollTraditional | (2U << Wire::LookLayoutShift) |
-           (80U << Wire::LookRepeatDelayShift) | (40U << Wire::LookRepeatRateShift)));
+           (80U << Wire::LookRepeatDelayShift) | (40U << Wire::LookRepeatRateShift) | Wire::LookSwapButtons));
+    CHECK(look.pointer_size == 48);
     CHECK(look.pointer_speed == 150);
     CHECK(look.workspace_count == 7);
     CHECK(ValidSetLook(look));
@@ -221,7 +226,7 @@ TEST_CASE("a bad value is the default and one problem", "[settings]")
 {
     const char* const bad[] = {
         "theme.family=neon",  "theme.family=",       "theme.mode=Auto",    "theme.mode=Dark",
-        "theme.accent=red",   "motion=yes",          "window.buttons=up",  "wallpaper=photo",
+        "theme.accent=red",   "motion=yes",          "mouse.primary=up",  "mouse.size=40",          "window.buttons=up",  "wallpaper=photo",
         "workspaces.count=0", "workspaces.count=10", "workspaces.count=x", "workspaces.count=-1",
         "dock.size=31",       "dock.size=65",        "dock.size=4x",       "notify.dnd=1",
         "notify.seconds=7",   "notify.seconds=11",   "notify.seconds=-5",  "dock.items=Files",

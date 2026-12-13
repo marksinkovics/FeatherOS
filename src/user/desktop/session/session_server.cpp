@@ -234,6 +234,7 @@ void SessionServer::Handle(Slot& slot, int64_t now)
     }
     const Session::Launch& request = slot.request.LaunchRequest();
     LaunchExtras extras;
+    extras.asker = slot.peer;
     if ((request.flags & LaunchHasNote) != 0)
     {
         char clean[MaxNoteBytes + 1];
@@ -392,7 +393,8 @@ SessionReply DesktopBackend::Launch(const Session::Launch& request, uint32_t ask
 
 SessionReply DesktopBackend::EndSession(uint32_t kind, int64_t now)
 {
-    switch (m_supervisor.EndSession(static_cast<EndKind>(kind), now))
+    switch (m_supervisor.EndSession(static_cast<EndKind>(kind & ~EndAnyway), now,
+                                    (kind & EndAnyway) != 0))
     {
     case EndResult::Started:
         return Reply(LaunchStatus::Started);

@@ -533,6 +533,27 @@ void ShellLink::AppEnded(uint64_t process)
     }
 }
 
+void ShellLink::QuitRefused(uint64_t process)
+{
+    if (m_shell == 0 || process == 0)
+    {
+        return;
+    }
+    for (const auto& entry : m_apps)
+    {
+        if (entry.second.present && entry.second.sent && entry.second.process == process)
+        {
+            if (m_hints.size() >= MaxHints)
+            {
+                m_hints.pop_front();
+            }
+            m_hints.push_back({Wire::HintQuitRefused, entry.first});
+            m_pending = true;
+            return;
+        }
+    }
+}
+
 bool ShellLink::Waiting() const
 {
     return m_tasks.Waiting() || (m_shell != 0 && m_pending && Room());

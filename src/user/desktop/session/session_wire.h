@@ -32,6 +32,8 @@ constexpr uint32_t LaunchHasNote = 2;
 constexpr uint32_t EndLogOut = 1;
 constexpr uint32_t EndRestart = 2;
 constexpr uint32_t EndShutDown = 3;
+// Added to a kind: applications that refuse to quit are ended all the same.
+constexpr uint32_t EndAnyway = 0x100;
 
 enum class LaunchStatus : uint32_t
 {

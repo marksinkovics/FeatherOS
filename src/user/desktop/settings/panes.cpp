@@ -64,6 +64,9 @@ constexpr Option ScrollDirections[] = {{"natural", "Natural"}, {"traditional", "
 constexpr Option PointerSpeeds[] = {
     {"50", "Slowest"}, {"75", "Slow"}, {"100", "Normal"}, {"150", "Fast"}, {"200", "Fastest"}};
 
+constexpr Option PrimaryButtons[] = {{"left", "Left"}, {"right", "Right"}};
+constexpr Option PointerSizes[] = {{"24", "Normal"}, {"32", "Large"}, {"48", "Largest"}};
+
 constexpr Row MouseRows[] = {
     {"scroll",
      "Scrolling direction",
@@ -78,6 +81,20 @@ constexpr Row MouseRows[] = {
      Control::Choice,
      "mouse.speed",
      PointerSpeeds,
+     {}},
+    {"primary",
+     "Primary button",
+     "Choose Right for the left hand",
+     Control::Choice,
+     "mouse.primary",
+     PrimaryButtons,
+     {}},
+    {"size",
+     "Pointer size",
+     "How large the pointer is drawn",
+     Control::Choice,
+     "mouse.size",
+     PointerSizes,
      {}},
 };
 

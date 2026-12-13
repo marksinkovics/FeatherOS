@@ -49,6 +49,8 @@ struct Settings
     uint32_t notify_seconds = 5;
     bool scroll_natural = true;
     uint32_t pointer_speed = Wire::DefaultPointerSpeed;
+    uint32_t pointer_size = SettingsPointerSize;
+    bool swap_buttons = false;
     uint32_t keyboard_layout = 0; // Keymap::Layout*
     uint32_t repeat_delay = Wire::DefaultRepeatDelayMs;
     uint32_t repeat_rate = Wire::DefaultRepeatRate;

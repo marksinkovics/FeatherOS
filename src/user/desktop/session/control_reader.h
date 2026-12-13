@@ -35,6 +35,10 @@ public:
     {
         (void)session;
     }
+    virtual void OnEndCancelled(uint64_t process)
+    {
+        (void)process;
+    }
     virtual void OnPing(uint32_t serial)
     {
         (void)serial;

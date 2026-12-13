@@ -133,7 +133,7 @@ Commands Machine::LockAsked(bool can_unlock)
     return out;
 }
 
-Commands Machine::EndAsked(uint32_t kind, int64_t now)
+Commands Machine::EndAsked(uint32_t kind, int64_t now, bool anyway)
 {
     Commands out;
     if (!m_started || m_phase != SessionPhase::Active || m_screen != SessionPhase::Active ||
@@ -142,6 +142,27 @@ Commands Machine::EndAsked(uint32_t kind, int64_t now)
         return out;
     }
     BeginEnd(&out, kind, now);
+    m_end_refusable = !anyway;
+    return out;
+}
+
+Commands Machine::QuitRefused()
+{
+    Commands out;
+    if (m_end_kind == 0 || !m_end_refusable || m_phase != SessionPhase::Active ||
+        m_term_at == NoDeadline)
+    {
+        return out;
+    }
+    m_end_kind = 0;
+    m_term_at = NoDeadline;
+    Add(&out, CommandKind::EndCancelled);
+    // A lock asked for while the apps were being asked left its greeter to the end.
+    if (m_screen == SessionPhase::Locked)
+    {
+        m_phase = SessionPhase::Locked;
+        NeedGreeter(&out);
+    }
     return out;
 }
 
@@ -424,6 +445,7 @@ void Machine::AbortCheck(Commands* out)
 void Machine::BeginEnd(Commands* out, uint32_t kind, int64_t now)
 {
     m_end_kind = kind;
+    m_end_refusable = false;
     m_term_at = now + EndGraceMs;
     m_kill_at = NoDeadline;
     Add(out, CommandKind::EndClients);

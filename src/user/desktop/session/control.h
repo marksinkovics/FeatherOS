@@ -77,11 +77,12 @@ enum class ControlOp : uint16_t
     AppEnded = 5,
     SetSession = 6,
     Ping = 7,
+    EndCancelled = 8,
 
     Ready = 101,
     Stuck = 102,
     ExitAsked = 103,
-    // 104, an app that refuses to quit, is reserved and not decoded.
+    QuitRefused = 104,
     Pong = 105,
     LockAsked = 106,
 };
@@ -94,10 +95,15 @@ struct Grant
     uint32_t roles; // may be 0: every app `desktop` launches is granted, to name it (D10)
     uint32_t flags; // GrantByUser and the session's number; no other bit
     char app_id[ControlAppIdLength];
+    // The process whose request started this one, 0 for none: its window may take the focus from
+    // the asker's (M42 1.4). Never sent again after a compositor restart.
+    uint32_t asker_low;
+    uint32_t asker_high;
 };
-static_assert(sizeof(Grant) == 80 && offsetof(Grant, process_low) == 0 &&
+static_assert(sizeof(Grant) == 88 && offsetof(Grant, process_low) == 0 &&
               offsetof(Grant, process_high) == 4 && offsetof(Grant, roles) == 8 &&
-              offsetof(Grant, flags) == 12 && offsetof(Grant, app_id) == 16);
+              offsetof(Grant, flags) == 12 && offsetof(Grant, app_id) == 16 &&
+              offsetof(Grant, asker_low) == 80 && offsetof(Grant, asker_high) == 84);
 
 struct Revoke
 {
@@ -116,6 +122,14 @@ struct AppEnded
     uint32_t status; // the exit status, or 128 + the signal; 1 to 255
 };
 static_assert(sizeof(AppEnded) == 12 && offsetof(AppEnded, status) == 8);
+
+// An application would not quit: QuitRefused asks, EndCancelled answers that the end is off.
+struct QuitRefusal
+{
+    uint32_t process_low;
+    uint32_t process_high;
+};
+static_assert(sizeof(QuitRefusal) == 8);
 
 struct SetSession
 {
@@ -173,6 +187,7 @@ union ControlBody
     Stuck stuck;
     Ping ping;
     Pong pong;
+    QuitRefusal refusal;
 };
 
 struct ControlMessage
@@ -183,8 +198,9 @@ struct ControlMessage
 
 enum class ControlDirection : uint8_t
 {
-    ToCompositor, // Grant, Revoke, EndClients, Quit, AppEnded, SetSession, Ping
-    ToDesktop,    // Ready, Stuck, ExitAsked, Pong, LockAsked
+    ToCompositor, // Grant, Revoke, EndClients, Quit, AppEnded, SetSession, Ping,
+                  // EndCancelled
+    ToDesktop,    // Ready, Stuck, ExitAsked, Pong, LockAsked, QuitRefused
 };
 
 class ControlDecoder
