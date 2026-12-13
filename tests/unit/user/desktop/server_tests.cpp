@@ -2206,13 +2206,17 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
             rig.Send(A, Raw(static_cast<uint16_t>(number),
                             static_cast<uint16_t>(8 + layout->body_size), object,
                             Bytes(layout->body_size, 0)));
+            // The drag requests have no handler yet, so they end at the surface lookup.
+            const bool drag = number >= 45 && number <= 47 && object != 1;
             ExpectDisconnected(rig, A,
-                               needs_role ? W::ErrorCode::NotPermitted : W::ErrorCode::BadMessage);
+                               needs_role ? W::ErrorCode::NotPermitted
+                               : drag     ? W::ErrorCode::BadObject
+                                          : W::ErrorCode::BadMessage);
             ExpectNothingLeft(rig);
         }
     }
-    // 16 to 20, 21 to 28, 30 to 32, 33, 34, 37 to 39, 43, 44 and 56 to 66.
-    CHECK(covered == 5 + 8 + 3 + 2 + 3 + 2 + 11 + 2);
+    // 16 to 20, 21 to 28, 30 to 32, 33, 34, 37 to 39, 43, 44, 45 to 47 and 56 to 66.
+    CHECK(covered == 5 + 8 + 3 + 2 + 3 + 2 + 3 + 11 + 2);
     CHECK(privileged.size() == 19);
 
     SECTION("a descriptor with a privileged request is a bad descriptor, and is closed once")

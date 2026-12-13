@@ -259,6 +259,7 @@ add_executable(featheros_unit_tests
     user/desktop/client_tests.cpp
     user/desktop/window_display_tests.cpp
     user/desktop/clipboard_tests.cpp
+    user/desktop/drag_tests.cpp
     user/desktop/clock_tests.cpp
     user/desktop/cursor_tests.cpp
     user/desktop/decoration_tests.cpp
@@ -611,6 +612,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/client/window_display.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/access_relay.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/clipboard.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/drag.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/settings_relay.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/clock.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/cursor.cpp"
@@ -704,6 +706,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/trash/trash.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/access_messages.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/clipboard_messages.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wire/drag_messages.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/time_messages.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/capture_messages.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/inject_messages.cpp"

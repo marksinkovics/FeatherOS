@@ -651,6 +651,28 @@ void Seat::CancelGrab(uint32_t time_ms)
     EndGrab(true, time_ms);
 }
 
+SurfaceId Seat::PressSurface(uint32_t button) const
+{
+    const uint32_t index = button - FirstButton;
+    return index < ButtonCount && !m_swallow && (m_sent & (1U << index)) != 0 ? m_over : 0;
+}
+
+bool Seat::TakeGrab(SurfaceId surface, uint32_t button, uint32_t time_ms)
+{
+    if (surface == 0 || PressSurface(button) != surface)
+    {
+        return false;
+    }
+    m_time = time_ms;
+    m_swallow = true;
+    m_grab = true;
+    m_grab_button = button - FirstButton;
+    m_sent = 0;
+    m_over = 0;
+    m_host->PointerLeave(surface);
+    return true;
+}
+
 void Seat::SetFocus(SurfaceId surface)
 {
     if (surface == m_focus)

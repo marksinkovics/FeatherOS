@@ -109,7 +109,8 @@ public:
 //
 // - A press keeps the pointer on its surface until every button is up; the positions it gets then
 //   may lie outside. After the last release the pointer enters what is under it.
-// - Every press the seat sent gets its release or, for keys, a KeyLeave: when the focus moves
+// - Every press the seat sent gets its release, a PointerLeave (TakeGrab) or, for keys, a
+//   KeyLeave: when the focus moves
 //   (a held key is not released to the new surface), on Hidden, on lost input, and when a
 //   surface goes. The surface that goes is told nothing.
 // - The host's Press decides what a press is (D8): delivered to the surface under the pointer,
@@ -157,6 +158,12 @@ public:
     // After the host removed the surface from its hit test. A grab or a swallowed press goes on:
     // the host ends a grab whose window went with CancelGrab.
     void SurfaceRemoved(SurfaceId surface);
+    // The surface the press of this button was sent to, while it is held; 0 for none.
+    SurfaceId PressSurface(uint32_t button) const;
+    // Turns the capture that `surface` holds into a grab by the host, for a drag: the surface gets
+    // PointerLeave and no release of any button. False, with nothing changed, unless the press of
+    // `button` was sent to it and is still held.
+    bool TakeGrab(SurfaceId surface, uint32_t button, uint32_t time_ms);
     // Ends a grab with GrabEnd(true); the buttons held go nowhere up to the last release. Nothing
     // without a grab.
     void CancelGrab(uint32_t time_ms);

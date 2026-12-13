@@ -25,8 +25,8 @@ namespace
 {
 
 // The requests come first, then the events. M42's and Y2's follow the window protocol's own.
-constexpr size_t RequestCount = 15 + 16 + 11 + 2 + 2 + 1 + 2 + 2;
-constexpr std::array<Opcode, 107> AllOpcodes = {
+constexpr size_t RequestCount = 15 + 16 + 11 + 2 + 2 + 1 + 2 + 2 + 3;
+constexpr std::array<Opcode, 115> AllOpcodes = {
     Opcode::Hello,
     Opcode::CreateSurface,
     Opcode::DestroySurface,
@@ -78,6 +78,9 @@ constexpr std::array<Opcode, 107> AllOpcodes = {
     Opcode::InjectPointer,
     Opcode::SetFullscreen,
     Opcode::TasksAttach,
+    Opcode::DragStart,
+    Opcode::DragAccept,
+    Opcode::DragCancel,
     Opcode::Welcome,
     Opcode::Output,
     Opcode::Theme,
@@ -134,6 +137,11 @@ constexpr std::array<Opcode, 107> AllOpcodes = {
     Opcode::RelayAccessDone,
     Opcode::RelayAccessEvent,
     Opcode::RelayAccessAnnounce,
+    Opcode::DragEnter,
+    Opcode::DragMotion,
+    Opcode::DragLeave,
+    Opcode::DragDrop,
+    Opcode::DragEnd,
 };
 
 using Bytes = std::vector<uint8_t>;
@@ -283,7 +291,7 @@ TEST_CASE("wire.layouts: sizes, offsets and the limits", "[wire]")
     }
     CHECK(FindLayout(0) == nullptr);
     // What M42 and typing leave free, and the numbers between the requests and the events.
-    for (uint16_t opcode : {29, 42, 45, 46, 47, 48, 55, 67, 100, 139, 140, 148, 155, 167})
+    for (uint16_t opcode : {29, 42, 48, 55, 67, 100, 139, 140, 148, 155, 172})
     {
         CHECK(FindLayout(opcode) == nullptr);
     }
@@ -386,7 +394,7 @@ TEST_CASE("wire.buffer size: the limits of 1.5 in 64 bits", "[wire]")
     CHECK_FALSE(ValidRole(5));
     CHECK_FALSE(ValidRole(16));
     CHECK_FALSE(ValidRole(0xFFFFFFFF));
-    CHECK(Version == 11);
+    CHECK(Version == 12);
     CHECK(static_cast<uint32_t>(ErrorCode::NotPermitted) == 8);
     CHECK(static_cast<uint32_t>(ErrorCode::TooManyClients) == 7);
     for (uint32_t side = SideBelow; side <= SideLeft; ++side)
@@ -1122,6 +1130,14 @@ constexpr NumberedRow NewRows[] = {
     {Opcode::RelayAccessDone, 164, Direction::Events, ObjectRule::None, 8},
     {Opcode::RelayAccessEvent, 165, Direction::Events, ObjectRule::None, 44},
     {Opcode::RelayAccessAnnounce, 166, Direction::Events, ObjectRule::None, 264},
+    {Opcode::DragStart, 45, Direction::Requests, ObjectRule::None, 16},
+    {Opcode::DragAccept, 46, Direction::Requests, ObjectRule::Numbered, 8},
+    {Opcode::DragCancel, 47, Direction::Requests, ObjectRule::None, 4},
+    {Opcode::DragEnter, 167, Direction::Events, ObjectRule::Numbered, 24},
+    {Opcode::DragMotion, 168, Direction::Events, ObjectRule::Numbered, 16},
+    {Opcode::DragLeave, 169, Direction::Events, ObjectRule::Numbered, 4},
+    {Opcode::DragDrop, 170, Direction::Events, ObjectRule::Numbered, 28},
+    {Opcode::DragEnd, 171, Direction::Events, ObjectRule::None, 8},
 };
 
 Bytes Zeroed(size_t size)
@@ -1145,7 +1161,7 @@ template <typename Body> Body Random(std::mt19937& random)
 TEST_CASE("wire.numbers: every message of M42 and Y2 at its number, direction, object and size",
           "[wire]")
 {
-    CHECK(std::size(NewRows) == 73);
+    CHECK(std::size(NewRows) == 81);
     for (const NumberedRow& row : NewRows)
     {
         INFO(row.number);
@@ -1158,13 +1174,15 @@ TEST_CASE("wire.numbers: every message of M42 and Y2 at its number, direction, o
         CHECK(layout->body_size == row.body_size);
         CHECK(std::find(AllOpcodes.begin(), AllOpcodes.end(), row.opcode) != AllOpcodes.end());
     }
-    // Requests 16 to 47 and events 119 to 147 are M42's, access takes 56 to 66 and 156 to 166.
+    // Requests 16 to 47 and events 119 to 147 are M42's, access takes 56 to 66 and 156 to 166,
+    // and drag and drop's events are 167 to 171.
     for (const NumberedRow& row : NewRows)
     {
         const bool menus = row.number <= 47 || (row.number >= 119 && row.number <= 147);
         const bool access =
             (row.number >= 56 && row.number <= 66) || (row.number >= 156 && row.number <= 166);
-        CHECK((menus || access));
+        const bool drag = row.number >= 167 && row.number <= 171;
+        CHECK((menus || access || drag));
     }
     // Typing's numbers are untouched.
     for (uint16_t number = 48; number <= 55; ++number)
@@ -2754,4 +2772,38 @@ TEST_CASE("wire.capture: Capture and Captured", "[wire]")
     captured = busy;
     captured.flags = CapturedOpaque;
     CHECK_FALSE(ValidCaptured(captured));
+}
+
+TEST_CASE("wire.drag: the fields of a start, an accept and a content chunk", "[wire]")
+{
+    CHECK(Version == 12);
+    const DragStart good{1, 0, DragCopy, 0x110};
+    CHECK(ValidDragStart(good));
+    CHECK(ValidDragStart(DragStart{1, 2, DragActions, 0x110}));
+    CHECK_FALSE(ValidDragStart(DragStart{0, 0, DragCopy, 0x110}));
+    CHECK_FALSE(ValidDragStart(DragStart{1, 1, DragCopy, 0x110}));
+    CHECK_FALSE(ValidDragStart(DragStart{1, 0x102, DragCopy, 0x110}));
+    CHECK_FALSE(ValidDragStart(DragStart{1, 0, 0, 0x110}));
+    CHECK_FALSE(ValidDragStart(DragStart{1, 0, 4 | DragCopy, 0x110}));
+    for (const uint32_t action : {0U, DragCopy, DragMove})
+    {
+        CHECK(ValidDragAccept(DragAccept{1, action}));
+    }
+    CHECK_FALSE(ValidDragAccept(DragAccept{1, DragActions}));
+    CHECK_FALSE(ValidDragAccept(DragAccept{1, 4}));
+
+    ClipboardSet chunk = {};
+    chunk.flags = ClipboardFirst | ClipboardLast;
+    CHECK(ValidClipboardChunk(chunk));
+    CHECK_FALSE(ValidDragChunk(chunk));
+    chunk.flags |= ClipboardDrag;
+    CHECK(ValidDragChunk(chunk));
+    CHECK_FALSE(ValidClipboardChunk(chunk));
+    chunk.flags |= 0x20;
+    CHECK_FALSE(ValidDragChunk(chunk));
+    chunk.flags = ClipboardDrag | (1U << ClipboardKindShift);
+    CHECK_FALSE(ValidDragChunk(chunk));
+    chunk.flags = ClipboardDrag;
+    chunk.length = ClipboardChunkLength + 1;
+    CHECK_FALSE(ValidDragChunk(chunk));
 }

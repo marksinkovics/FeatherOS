@@ -162,3 +162,15 @@ D0 to D3 are security relevant and need a review pass.
 7. Folder-clash questions (Keep Both, Replace, Skip)? Recommended: no, keep "name 2".
 
 **To verify at implementation:** that the desktop-icons layer receives pointer events the way the dock does; how a dock launch behaves when the app already runs; that the no-replace rename is reachable through `OperationFiles` (`docs/design/rename-noreplace.md`).
+
+## As built
+
+### D1 and D2 (wire and state machine; no server wiring, no UI)
+
+- `Wire::Version` 12, requests 45 to 47, events 167 to 171 as in section 1; bodies in `wire/drag_messages.h`. A chunk with flag 0x10 is valid only through `ValidDragChunk`, so until D3 the server ends a client that sends one, or a drag request, with a protocol error.
+- R1 and R7 do not apply (owner decisions). The machine treats every target alike; the portal grant is D3's. R2 is checked at `Start` from `DragGate::restricted`, which D3 must set from the transport's flags.
+- "Target gone" (section 2) is read as the surface that accepted and is under the pointer, or its client. A surface that goes while only hovered does not end the drag.
+- A source surface that goes ends the drag, not only a source client.
+- Empty text is invalid content.
+- Additions to the design: `Seat::PressSurface` (the start check), `DragHost::DragGrab` (the machine enters Dragging only when the seat took the grab), `DragRaise` with the 700 ms timer.
+- Left to D3: calling `Over` also when the scene changes and `Release` with the surface under the pointer at that moment; mapping `GrabEnd(false)` to `Release` and `GrabEnd(true)` to `Cancel`; a release while Collecting arrives as `PointerButton`; motion at most once a frame; Esc; the second `ClipboardStore` is the one inside `Drag`.

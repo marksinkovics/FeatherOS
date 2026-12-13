@@ -20,8 +20,9 @@ constexpr uint32_t Magic = 0x4B534446; // "FDSK"
 // the Configure state bit 8 and the pointer shape 14 (13 went to Precise). 9 is the Task Manager's
 // (D2c): request 34 and events 142 and 143. 10 is the viewer lane's: the notice flag
 // NoticeShowFile. 11 is the Files app's: the clipboard kind in bits 8 to 15 of the flags of
-// ClipboardSet and ClipboardData (docs/design/files-usb-ui.md P1).
-constexpr uint32_t Version = 11;
+// ClipboardSet and ClipboardData (docs/design/files-usb-ui.md P1). 12 is drag and drop: requests 45
+// to 47, events 167 to 171 and the flag ClipboardDrag (docs/design/drag-and-drop.md).
+constexpr uint32_t Version = 12;
 
 // The abstract name the compositor listens on; FEATHER_DISPLAY replaces it on both ends.
 constexpr char DefaultDisplayName[] = "feather-desktop";
@@ -104,6 +105,9 @@ enum class Opcode : uint16_t
     InjectPointer = 41,
     SettingSet = 43,
     SettingValue = 44,
+    DragStart = 45,
+    DragAccept = 46,
+    DragCancel = 47,
 
     // The accessibility protocol, Y2 (ui-text-accessibility.md 2.3; design 1.15): requests 56 to
     // 66 and events 156 to 166. A reader's request and the relayed event are two opcodes with one
@@ -178,6 +182,11 @@ enum class Opcode : uint16_t
     RelayAccessDone = 164,
     RelayAccessEvent = 165,
     RelayAccessAnnounce = 166,
+    DragEnter = 167,
+    DragMotion = 168,
+    DragLeave = 169,
+    DragDrop = 170,
+    DragEnd = 171,
 };
 
 struct Header
@@ -531,6 +540,7 @@ static_assert(sizeof(Error) == 68 && offsetof(Error, code) == 0 && offsetof(Erro
 #include "user/desktop/wire/shell_messages.h"
 #include "user/desktop/wire/access_messages.h"
 #include "user/desktop/wire/clipboard_messages.h"
+#include "user/desktop/wire/drag_messages.h"
 #include "user/desktop/wire/time_messages.h"
 #include "user/desktop/wire/capture_messages.h"
 #include "user/desktop/wire/inject_messages.h"
@@ -607,6 +617,14 @@ union Body
     SettingSet setting_set;
     ClipboardSet clipboard_set;
     ClipboardGet clipboard_get;
+    DragStart drag_start;
+    DragAccept drag_accept;
+    DragCancel drag_cancel;
+    DragEnter drag_enter;
+    DragMotion drag_motion;
+    DragLeave drag_leave;
+    DragDrop drag_drop;
+    DragEnd drag_end;
     SettingValue setting_value;
     MenuChosen menu_chosen;
     NotifyActivated notify_activated;

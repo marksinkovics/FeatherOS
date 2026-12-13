@@ -57,6 +57,9 @@ constexpr Layout Layouts[] = {
      SettingTextLength},
     {Opcode::SettingValue, Request, None, sizeof(SettingValue), offsetof(SettingValue, text),
      SettingTextLength},
+    {Opcode::DragStart, Request, None, sizeof(DragStart), 0, NoString},
+    {Opcode::DragAccept, Request, Numbered, sizeof(DragAccept), 0, NoString},
+    {Opcode::DragCancel, Request, None, sizeof(DragCancel), 0, NoString},
 
     // Replies of an app are requests of its surface; a reader's own requests have no object.
     {Opcode::AccessAttach, Request, None, sizeof(AccessAttach), 0, NoString},
@@ -142,6 +145,11 @@ constexpr Layout Layouts[] = {
     {Opcode::RelayAccessEvent, Event, None, sizeof(AccessEvent), 0, NoString},
     {Opcode::RelayAccessAnnounce, Event, None, sizeof(AccessAnnounce),
      offsetof(AccessAnnounce, text), AccessTextLength},
+    {Opcode::DragEnter, Event, Numbered, sizeof(DragEnter), 0, NoString},
+    {Opcode::DragMotion, Event, Numbered, sizeof(DragMotion), 0, NoString},
+    {Opcode::DragLeave, Event, Numbered, sizeof(DragLeave), 0, NoString},
+    {Opcode::DragDrop, Event, Numbered, sizeof(DragDrop), 0, NoString},
+    {Opcode::DragEnd, Event, None, sizeof(DragEnd), 0, NoString},
 };
 
 constexpr size_t LayoutCount = sizeof(Layouts) / sizeof(Layouts[0]);

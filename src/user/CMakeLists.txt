@@ -149,6 +149,7 @@ add_library(featheros_user_support STATIC
     desktop/client/window_display.cpp
     desktop/compositor/access_relay.cpp
     desktop/compositor/clipboard.cpp
+    desktop/compositor/drag.cpp
     desktop/compositor/settings_relay.cpp
     desktop/compositor/clock.cpp
     desktop/compositor/cursor.cpp
@@ -246,6 +247,7 @@ add_library(featheros_user_support STATIC
     desktop/trash/trash.cpp
     desktop/wire/access_messages.cpp
     desktop/wire/clipboard_messages.cpp
+    desktop/wire/drag_messages.cpp
     desktop/wire/time_messages.cpp
     desktop/wire/capture_messages.cpp
     desktop/wire/inject_messages.cpp

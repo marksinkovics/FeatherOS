@@ -16,7 +16,10 @@ constexpr uint32_t MaxClipboardBytes = 64U * 1024;
 constexpr uint32_t ClipboardFirst = 1;
 constexpr uint32_t ClipboardLast = 2;
 constexpr int64_t ClipboardSetMs = 2000;
-// Bits 8 to 15 of the flags. Bit 4 is a drag's (M45) and is refused here.
+// A chunk of a drag's content (drag_messages.h): refused as a clipboard chunk, required as a
+// drag one, so a drag never reaches the clipboard.
+constexpr uint32_t ClipboardDrag = 0x10;
+// Bits 8 to 15 of the flags.
 constexpr uint32_t ClipboardKindShift = 8;
 constexpr uint32_t ClipboardKindMask = 0xFFU << ClipboardKindShift;
 

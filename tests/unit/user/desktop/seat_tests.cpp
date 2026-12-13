@@ -78,6 +78,7 @@ public:
     std::map<SurfaceId, Held> held;
     std::vector<uint32_t> times;
     const Seat* seat = nullptr;
+    bool taking_grab = false;
 
     void Add(SurfaceId id, int32_t x, int32_t y, int32_t width, int32_t height)
     {
@@ -166,6 +167,10 @@ public:
         if (!state.entered)
         {
             Violation("leave of a surface not entered");
+        }
+        if (taking_grab)
+        {
+            state.buttons.clear();
         }
         if (!state.buttons.empty())
         {
@@ -2391,5 +2396,81 @@ TEST_CASE("the keyboard handed back and forth between two surfaces: one has it, 
     f.seat.SetFocus(1);
     CHECK(f.host.Take() == Log{L("keyleave", 1), L("keyenter", 2, 0), L("keyenter", 1, 0)});
     CHECK(f.seat.Focus() == 1);
+    f.NoViolations();
+}
+
+// What the host does around Seat::TakeGrab, as the server will.
+bool Take(Fixture& f, SurfaceId surface)
+{
+    f.host.taking_grab = true;
+    f.host.grab_active = true;
+    f.host.grab_surface = surface;
+    f.host.grab_x = f.seat.X();
+    f.host.grab_y = f.seat.Y();
+    const bool taken = f.seat.TakeGrab(surface, Left, 5);
+    f.host.taking_grab = false;
+    f.host.grab_active = taken;
+    return taken;
+}
+
+TEST_CASE("take grab: the capture becomes the host's and the surface gets no release", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(150, 150);
+    f.Press(Left);
+    f.host.Take();
+    CHECK(f.seat.PressSurface(Left) == 1);
+    CHECK(f.seat.PressSurface(Right) == 0);
+    CHECK_FALSE(f.seat.TakeGrab(2, Left, 5));
+    CHECK_FALSE(f.seat.TakeGrab(1, Right, 5));
+    CHECK_FALSE(f.seat.TakeGrab(0, Left, 5));
+    CHECK_FALSE(f.seat.TakeGrab(1, 0, 5));
+
+    REQUIRE(Take(f, 1));
+    CHECK(f.host.Take() == Log{L("leave", 1)});
+    CHECK(f.seat.IsGrabbing());
+    CHECK(f.seat.Over() == 0);
+    CHECK(f.seat.PressSurface(Left) == 0);
+    CHECK_FALSE(f.seat.TakeGrab(1, Left, 5));
+
+    f.MoveTo(170, 160);
+    f.Press(Right);
+    f.Release(Right);
+    f.Report({Rel(REL_WHEEL, 1)});
+    const Log moved = f.host.Take();
+    REQUIRE(moved.size() == 1);
+    CHECK(moved[0].find("move") == 0);
+
+    // The release ends the grab, and only then does the pointer come back.
+    f.Release(Left);
+    const Log ended = f.host.Take();
+    REQUIRE(ended.size() == 2);
+    CHECK(ended[0].find("moveend") == 0);
+    CHECK(ended[1].find("enter") == 0);
+    CHECK_FALSE(f.seat.IsGrabbing());
+    f.NoViolations();
+}
+
+TEST_CASE("take grab: refused without a delivered press, and cancelled when the console goes",
+          "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(150, 150);
+    CHECK_FALSE(f.seat.TakeGrab(1, Left, 1));
+    f.Press(Left);
+    f.Release(Left);
+    CHECK_FALSE(f.seat.TakeGrab(1, Left, 1));
+
+    f.Press(Left);
+    f.host.Take();
+    REQUIRE(Take(f, 1));
+    f.host.Take();
+    f.seat.Hidden(2);
+    const Log hidden = f.host.Take();
+    REQUIRE_FALSE(hidden.empty());
+    CHECK_FALSE(f.seat.IsGrabbing());
+    CHECK(f.seat.ButtonsDown() == 0);
     f.NoViolations();
 }
