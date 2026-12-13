@@ -21,7 +21,9 @@ Credentials are the kernel's, taken at accept by `SO_PEERCRED_FEATHER` (never th
 3. Unmount: only `/media/<disk>` whose `/proc/mounts` source is `<disk>`; then the empty directory is removed.
 4. Eject: the kernel's `eject` on the whole disk, which refuses a busy one.
 
-The calls are synchronous in `desktop`'s loop, as `EndSession`'s are; a mount takes milliseconds after the stick is enumerated.
+The calls are synchronous in `desktop`'s loop, as `EndSession`'s are; a mount takes milliseconds after the stick is enumerated, but a slow or failing stick (or an eject's flush) stalls `desktop`'s loop for as long as the kernel takes. Known and accepted for now; a worker thread would remove it.
+
+`/media` and `/media/<disk>` must also have no group or other write bit (`mode & 022`). An eject is refused while any volume of the disk is mounted anywhere but its own `/media/<volume>`, so it never takes a mount an administrator made.
 
 ## Buttons
 

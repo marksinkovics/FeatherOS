@@ -278,7 +278,32 @@ TEST_CASE("session T26: nothing is mounted over a link or a directory a user mad
     host.paths["/media"] = users;
     host.paths.erase("/media/sda1");
     CHECK(Run(host, RemovableMount, "sda1").result == RemovableResult::Failed);
+    // uid 0's, but others or the group may write it, so a user could swap the point.
+    PathFacts open = root;
+    open.mode = 01777;
+    host.paths["/media"] = open;
+    CHECK(Run(host, RemovableMount, "sda1").result == RemovableResult::Failed);
+    open.mode = 0775;
+    host.paths["/media"] = root;
+    host.paths["/media/sda1"] = open;
+    CHECK(Run(host, RemovableMount, "sda1").result == RemovableResult::Failed);
     CHECK(host.calls.empty());
+}
+
+TEST_CASE("session T26: an eject never takes a volume of the disk mounted outside /media",
+          "[session][removable][security]")
+{
+    FakeHost host;
+    host.mounts += "sda1 /media/sda1 ext4 rw\n";
+    CHECK(Run(host, RemovableEject, "sda").result == RemovableResult::Done);
+    host.calls.clear();
+    for (const char* line : {"sda2 /mnt fat16 rw\n", "sda2 /media/sda1 fat16 rw\n"})
+    {
+        FakeHost other;
+        other.mounts += line;
+        CHECK(Run(other, RemovableEject, "sda").result == RemovableResult::Refused);
+        CHECK(other.calls.empty());
+    }
 }
 
 TEST_CASE("session T26: an unmount takes only /media/<disk> mounted from that disk",

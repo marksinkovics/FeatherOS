@@ -79,6 +79,7 @@ struct PathFacts
     bool exists = false;
     bool directory = false; // by lstat: a link is not one
     uint32_t owner = 0;
+    uint32_t mode = 0; // the permission bits
 };
 
 // What the executor asks of the system; every int is 0 or an errno.

@@ -1304,6 +1304,7 @@ public:
             facts.exists = true;
             facts.directory = S_ISDIR(status.st_mode);
             facts.owner = static_cast<uint32_t>(status.st_uid);
+            facts.mode = static_cast<uint32_t>(status.st_mode & 07777);
         }
         return facts;
     }

@@ -86,7 +86,53 @@ int RootDirectory(RemovableHost& host, const char* path)
         }
         facts = host.Inspect(path);
     }
-    return facts.exists && facts.directory && facts.owner == 0 ? 0 : EPERM;
+    return facts.exists && facts.directory && facts.owner == 0 && (facts.mode & 022) == 0 ? 0
+                                                                                          : EPERM;
+}
+
+// Eject unmounts every volume of the disk: only those `desktop` mounted, so it never takes one an
+// administrator mounted elsewhere.
+bool OnlyMediaMounts(std::string_view partitions, std::string_view mounts, std::string_view disk)
+{
+    bool inside = false;
+    bool only = true;
+    std::string_view volumes[64];
+    size_t count = 0;
+    ForEachLine(partitions,
+                [&](std::string_view line)
+                {
+                    std::string_view words[MaxWords];
+                    if (SplitWords(line, words) < 4)
+                    {
+                        return;
+                    }
+                    if (IsDiskKind(words[3]))
+                    {
+                        inside = words[0] == disk;
+                    }
+                    else if (inside && count < 64)
+                    {
+                        volumes[count++] = words[0];
+                    }
+                });
+    ForEachLine(mounts,
+                [&](std::string_view line)
+                {
+                    std::string_view words[MaxWords];
+                    if (SplitWords(line, words) < 2)
+                    {
+                        return;
+                    }
+                    for (size_t index = 0; index < count; ++index)
+                    {
+                        if (words[0] == volumes[index] &&
+                            (words[1].substr(0, 7) != "/media/" || words[1].substr(7) != words[0]))
+                        {
+                            only = false;
+                        }
+                    }
+                });
+    return only;
 }
 
 RemovableOutcome Outcome(RemovableResult result, int error = 0)
@@ -218,6 +264,10 @@ RemovableOutcome ExecuteRemovable(uint32_t action, std::string_view disk, const 
     }
     if (eject)
     {
+        if (!OnlyMediaMounts(host.Partitions(), host.Mounts(), disk))
+        {
+            return Outcome(RemovableResult::Refused);
+        }
         char name[MaxDiskNameLength + 1] = {};
         memcpy(name, disk.data(), disk.size());
         return Finish(host.Eject(name));
