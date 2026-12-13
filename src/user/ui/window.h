@@ -87,6 +87,8 @@ public:
     uint32_t AddRepeating(uint32_t interval_ms, std::function<void()> callback,
                           const Widget* owner = nullptr);
     void CancelTimer(uint32_t id);
+    // The time of the call that is running, or the host's clock outside one.
+    uint64_t NowMs();
 
     // A shortcut fires on the press of `code` with exactly `modifiers` (Caps Lock aside) when no
     // widget took the key. Repeats of it are swallowed. An owner's leaving the tree removes it.

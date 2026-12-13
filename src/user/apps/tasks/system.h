@@ -1,11 +1,10 @@
 #ifndef FEATHEROS_USER_APPS_TASKS_SYSTEM_H
 #define FEATHEROS_USER_APPS_TASKS_SYSTEM_H
 
-#include "user/apps/tasks/services.h"
+#include "user/init_query.h"
+#include "user/ui/admin_runner.h"
 
 #include <stdint.h>
-
-#include <vector>
 
 namespace FeatherOS::TasksApp
 {
@@ -21,7 +20,10 @@ public:
     virtual int Signal(uint64_t pid, int signal) = 0;
     // Whether the process `pid` that started at `start_ms` is still there: a reused ID is not.
     virtual bool Running(uint64_t pid, uint64_t start_ms) = 0;
-    virtual bool ReadServices(std::vector<ServiceInfo>* services) = 0;
+    // What asks `init` for its list; null lists nothing.
+    virtual User::Init::Lister* Services() = 0;
+    // What runs the administrator's commands; null disables the Services buttons.
+    virtual UI::AdminRunner* Runner() = 0;
 
 protected:
     System() = default;
@@ -29,7 +31,7 @@ protected:
     System& operator=(const System&) = default;
 };
 
-// The real one: `kill`, /proc and the files of `init`.
+// The real one: `kill`, /proc, `init`'s control socket and `sudo`.
 System& SystemHost();
 
 } // namespace FeatherOS::TasksApp

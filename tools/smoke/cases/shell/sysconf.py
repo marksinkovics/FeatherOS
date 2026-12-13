@@ -26,7 +26,7 @@ SYSCONF_INPUT = Lines(
     b"rm /etc/session\necho sysconf done\n"
 )
 EXPECTED_SYSCONF_OUTPUT = (
-    "usage: sysconf autologin NAME|off | dns ADDRESS | dhcp on|off",
+    "usage: sysconf autologin NAME|off | dns ADDRESS|auto | dhcp on|off",
     "sysconf: root: not a person of /etc/passwd",
     "sysconf: nosuch: not a person of /etc/passwd",
     "sysconf: the value is not accepted",
@@ -49,7 +49,7 @@ def Check(result):
         ),
         (
             "cat /etc/init.disabled",
-            r"dhcp\r?\n/home> ",
+            r"httpd\r?\nntp\r?\ndhcp\r?\n/home> ",
             "dhcp off did not name dhcp once",
         ),
     ):

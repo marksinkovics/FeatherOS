@@ -2004,7 +2004,7 @@ bool FileHolds(const char* path, const char* text)
 // the end of each boot, so the marker is printed twice and dhcp is not started either time.
 constexpr char ServiceFile[] = "# storage-service-marker\n"
                                "once grep storage-service-marker /etc/init.d/storage\n";
-constexpr char DisabledFile[] = "# storage test\ndhcp\n";
+constexpr char DisabledFile[] = "# storage test\nhttpd\nntp\ndhcp\n";
 
 // /etc is the root's own directory, not the RAM copy; hosts and resolv.conf keep an edit of the
 // first boot, the administrator's service and disabled files persist, and a default deleted on the
@@ -2026,8 +2026,8 @@ void CheckEtc(uint64_t boot_count)
         }
         VFS::FileInfo info;
         if (VFS::Stat("/etc/init.conf", &info) || VFS::Stat("/etc/init.d", &info) ||
-            VFS::Stat("/etc/init.disabled", &info) || !VFS::MakeDirectory("/etc/init.d") ||
-            !CreateWith("/etc/init.d/storage", ServiceFile) ||
+            !VFS::Stat("/etc/init.disabled", &info) || !VFS::Remove("/etc/init.disabled") ||
+            !VFS::MakeDirectory("/etc/init.d") || !CreateWith("/etc/init.d/storage", ServiceFile) ||
             !CreateWith("/etc/init.disabled", DisabledFile))
         {
             Panic("The root's /etc has init files by default or took no service");

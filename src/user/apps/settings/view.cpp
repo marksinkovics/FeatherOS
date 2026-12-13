@@ -60,7 +60,72 @@ std::unique_ptr<UI::Box> Column(int32_t spacing, int32_t margin)
     return box;
 }
 
+bool HasAdminRows(const SP::Pane& pane)
+{
+    return pane.info == SP::Info::Services ||
+           std::any_of(pane.rows.begin(), pane.rows.end(),
+                       [](const SP::Row& row) { return !row.admin.empty(); });
+}
+
+bool ShowsServices(const SP::Pane& pane)
+{
+    return pane.info == SP::Info::Services ||
+           std::any_of(pane.rows.begin(), pane.rows.end(),
+                       [](const SP::Row& row) { return !ServiceOf(row.admin).empty(); });
+}
+
+constexpr uint32_t ListFollowUpMs = 2200;
+constexpr std::string_view CoreReason = "Needed by the system.";
+
+const char* StateWord(User::Init::State state)
+{
+    switch (state)
+    {
+    case User::Init::State::Running:
+        return "Running";
+    case User::Init::State::Stopped:
+        return "Stopped";
+    case User::Init::State::Finished:
+        return "Ran at start";
+    case User::Init::State::Failed:
+        return "Failed";
+    case User::Init::State::Disabled:
+        return "Off";
+    }
+    return "Stopped";
+}
+
+bool ListsServices(const SP::Pane* pane)
+{
+    return pane != nullptr && pane->info == SP::Info::Services;
+}
+
 } // namespace
+
+// The page's root: a frame reaches it (Widget::OnAnimate) only while the window is drawn, so what
+// the system rows read and ask of init waits for one (I6).
+class View::Pulse final : public UI::Box
+{
+public:
+    Pulse() : Box(Direction::Column) {}
+
+    void SetOnFrame(std::function<void()> on_frame)
+    {
+        m_on_frame = std::move(on_frame);
+    }
+
+    bool OnAnimate(uint64_t) override
+    {
+        if (m_on_frame)
+        {
+            m_on_frame();
+        }
+        return false;
+    }
+
+private:
+    std::function<void()> m_on_frame;
+};
 
 UI::Size WindowSizeFor(int32_t output_height, int32_t scale)
 {
@@ -76,20 +141,24 @@ View::View(UI::Window& window, Model& model, Link& link, std::function<void()> f
     : m_window(window), m_model(model), m_link(link), m_finish(std::move(finish))
 {
     BuildMenus();
+    if (m_link.Runner() != nullptr)
+    {
+        m_dialog = std::make_unique<UI::AdminDialog>(m_window, *m_link.Runner());
+    }
     m_window.AddShortcut(KeyW, UI::Mask(UI::Modifier::Super), [this] { m_finish(); });
     ShowGrid();
 }
 
 View::~View()
 {
-    if (m_timer != 0)
+    for (const uint32_t timer : {m_timer, m_facts_timer, m_watch_timer})
     {
-        m_window.CancelTimer(m_timer);
+        if (timer != 0)
+        {
+            m_window.CancelTimer(timer);
+        }
     }
-    if (m_facts_timer != 0)
-    {
-        m_window.CancelTimer(m_facts_timer);
-    }
+    StopList();
 }
 
 void View::BuildMenus()
@@ -103,8 +172,12 @@ void View::BuildMenus()
 void View::ShowGrid()
 {
     m_pane.clear();
+    m_current = nullptr;
+    m_pulse = nullptr;
     m_rows.clear();
+    m_admin_rows.clear();
     m_info.clear();
+    StopList();
     RearmFacts();
     BuildGrid();
 }
@@ -117,15 +190,41 @@ bool View::ShowPane(std::string_view id)
         ShowGrid();
         return false;
     }
-    m_pane = std::string(pane->id);
+    OpenPane(*pane);
+    return true;
+}
+
+void View::ShowPane(const SP::Pane& pane)
+{
+    OpenPane(pane);
+}
+
+void View::OpenPane(const SP::Pane& pane)
+{
+    m_pane = std::string(pane.id);
+    m_current = &pane;
+    m_pulse = nullptr;
     m_rows.clear();
+    m_admin_rows.clear();
     m_info.clear();
-    if (pane->info != SP::Info::None)
+    StopList();
+    m_listed = false;
+    const bool admin = HasAdminRows(pane);
+    if (pane.info != SP::Info::None || admin)
     {
-        m_info = InfoRows(pane->info, m_link.ReadFacts());
+        const Facts facts = m_link.ReadFacts();
+        if (pane.info != SP::Info::None)
+        {
+            m_info = InfoRows(pane.info, facts);
+        }
+        if (admin)
+        {
+            m_system = MakeSystemFacts(facts, false, {});
+        }
     }
-    BuildPane(*pane);
-    for (const SP::Row& row : pane->rows)
+    SyncServices(true);
+    BuildPane(pane);
+    for (const SP::Row& row : pane.rows)
     {
         Outgoing ask;
         if (row.disabled.empty() && !row.key.empty() && !m_model.HasValue(row.key) &&
@@ -138,7 +237,10 @@ bool View::ShowPane(std::string_view id)
     Refresh();
     Rearm();
     RearmFacts();
-    return true;
+    if (m_pulse != nullptr && (admin || ShowsServices(pane)))
+    {
+        m_pulse->Animate();
+    }
 }
 
 const std::string& View::PaneId() const
@@ -246,7 +348,11 @@ void View::BuildPane(const SP::Pane& pane)
     m_search = nullptr;
     m_grid_page = nullptr;
     m_grid_body = nullptr;
-    auto page = Column(RowGap, PaneMargin);
+    auto page = std::make_unique<Pulse>();
+    page->SetSpacing(RowGap);
+    page->SetPadding({PaneMargin, PaneMargin, PaneMargin, PaneMargin});
+    page->SetOnFrame([this] { SystemFrame(); });
+    m_pulse = page.get();
     page->SetRole(UI::Role::Window);
     page->SetLabel(std::string(pane.name));
     auto head = std::make_unique<UI::Box>(UI::Box::Direction::Row);
@@ -276,19 +382,38 @@ void View::BuildPane(const SP::Pane& pane)
         cell->Add(std::move(value));
         page->Add(std::move(cell));
     }
-    if (pane.rows.empty() && !pane.sentence.empty())
+    const std::span<const SP::Row> rows = RowsOf(pane);
+    if (ListsServices(&pane))
+    {
+        const std::string status = ServicesStatus();
+        if (!status.empty())
+        {
+            auto line = std::make_unique<UI::Label>(status);
+            line->SetTone(UI::Tone::Muted);
+            line->SetWrapping(true);
+            page->Add(std::move(line));
+        }
+    }
+    if (rows.empty() && !pane.sentence.empty())
     {
         auto sentence = std::make_unique<UI::Label>(std::string(pane.sentence));
         sentence->SetTone(UI::Tone::Muted);
         sentence->SetWrapping(true);
         page->Add(std::move(sentence));
     }
-    for (const SP::Row& row : pane.rows)
+    for (const SP::Row& row : rows)
     {
         if (RowShown(pane, row, m_query))
         {
             BuildRow(*page, row);
         }
+    }
+    if (!rows.empty() && !pane.sentence.empty())
+    {
+        auto sentence = std::make_unique<UI::Label>(std::string(pane.sentence));
+        sentence->SetTone(UI::Tone::Muted);
+        sentence->SetWrapping(true);
+        page->Add(std::move(sentence));
     }
     auto scroll = std::make_unique<UI::ScrollView>();
     scroll->SetLabel(std::string(pane.name));
@@ -297,8 +422,88 @@ void View::BuildPane(const SP::Pane& pane)
     m_window.GetRoot().SetContent(std::move(scroll));
 }
 
+void View::BuildAdminRow(UI::Widget& box, const SP::Row& row)
+{
+    auto cell = Column(4, 0);
+    RowView view;
+    view.row = &row;
+    UI::LayoutParams start;
+    start.align = UI::Align::Start;
+    if (!row.disabled.empty())
+    {
+        cell->Add(std::make_unique<UI::Label>(std::string(row.label)));
+    }
+    else if (row.control == SP::Control::Switch)
+    {
+        auto toggle = std::make_unique<UI::Switch>(row.label);
+        view.toggle = toggle.get();
+        cell->Add(std::move(toggle));
+    }
+    else if (row.control == SP::Control::Action)
+    {
+        auto button = std::make_unique<UI::PushButton>(std::string(row.label));
+        button->SetLayout(start);
+        view.button = button.get();
+        cell->Add(std::move(button));
+    }
+    else
+    {
+        cell->Add(std::make_unique<UI::Label>(std::string(row.label)));
+        auto line = std::make_unique<UI::Box>(UI::Box::Direction::Row);
+        line->SetSpacing(Margin / 2);
+        auto field = std::make_unique<UI::TextField>(m_window);
+        field->SetLabel(std::string(row.label));
+        UI::LayoutParams grow;
+        grow.stretch = 1;
+        field->SetLayout(grow);
+        view.entry = field.get();
+        line->Add(std::move(field));
+        auto apply = std::make_unique<UI::PushButton>("Apply");
+        view.apply = apply.get();
+        line->Add(std::move(apply));
+        cell->Add(std::move(line));
+    }
+    auto note = std::make_unique<UI::Label>(std::string(row.hint));
+    note->SetTone(UI::Tone::Muted);
+    note->SetWrapping(true);
+    view.note = note.get();
+    cell->Add(std::move(note));
+    box.Add(std::move(cell));
+    m_rows.push_back(view);
+    m_admin_rows.emplace_back();
+    const size_t index = m_rows.size() - 1;
+    if (view.toggle != nullptr)
+    {
+        view.toggle->SetOnToggled(
+            [this, index](bool on)
+            {
+                if (!m_refreshing)
+                {
+                    AskAdmin(index, on, {});
+                }
+            });
+    }
+    else if (view.button != nullptr)
+    {
+        view.button->SetOnActivated([this, index] { AskAdmin(index, true, {}); });
+    }
+    else if (view.entry != nullptr)
+    {
+        UI::TextField* field = view.entry;
+        const auto apply = [this, index, field] { AskAdmin(index, true, field->Text()); };
+        view.apply->SetOnActivated(apply);
+        field->SetOnActivated(apply);
+        field->SetOnChanged([field] { field->SetError({}); });
+    }
+}
+
 void View::BuildRow(UI::Widget& box, const SP::Row& row)
 {
+    if (!row.admin.empty())
+    {
+        BuildAdminRow(box, row);
+        return;
+    }
     auto cell = Column(4, 0);
     RowView view;
     view.row = &row;
@@ -307,6 +512,15 @@ void View::BuildRow(UI::Widget& box, const SP::Row& row)
         auto toggle = std::make_unique<UI::Switch>(row.label);
         view.toggle = toggle.get();
         cell->Add(std::move(toggle));
+    }
+    else if (row.control == SP::Control::Action)
+    {
+        auto button = std::make_unique<UI::PushButton>(std::string(row.label));
+        UI::LayoutParams start;
+        start.align = UI::Align::Start;
+        button->SetLayout(start);
+        view.button = button.get();
+        cell->Add(std::move(button));
     }
     else
     {
@@ -330,6 +544,7 @@ void View::BuildRow(UI::Widget& box, const SP::Row& row)
     cell->Add(std::move(note));
     box.Add(std::move(cell));
     m_rows.push_back(view);
+    m_admin_rows.emplace_back();
     // The pointers stay valid: m_rows holds pointers, and the Box owns the widgets until the next
     // page replaces both.
     const size_t index = m_rows.size() - 1;
@@ -344,7 +559,7 @@ void View::BuildRow(UI::Widget& box, const SP::Row& row)
                 }
             });
     }
-    else
+    else if (view.toggle != nullptr)
     {
         view.toggle->SetOnToggled(
             [this, index](bool on)
@@ -376,9 +591,15 @@ void View::Send(const Outgoing& ask)
 void View::Refresh()
 {
     m_refreshing = true;
-    for (const RowView& view : m_rows)
+    for (size_t at = 0; at < m_rows.size(); ++at)
     {
+        const RowView& view = m_rows[at];
         const SP::Row& row = *view.row;
+        if (!row.admin.empty())
+        {
+            RefreshAdmin(at);
+            continue;
+        }
         const std::string_view reason = m_model.DisabledReason(row);
         const bool enabled = reason.empty() && m_model.HasValue(row.key);
         const std::string& value = m_model.Value(row.key);
@@ -394,6 +615,10 @@ void View::Refresh()
             }
             view.choice->SetSelected(selected);
             view.choice->SetEnabled(enabled);
+        }
+        else if (view.button != nullptr)
+        {
+            view.button->SetEnabled(false);
         }
         else
         {
@@ -470,8 +695,7 @@ void View::RearmFacts()
         m_window.CancelTimer(m_facts_timer);
         m_facts_timer = 0;
     }
-    const SP::Pane* pane = SP::FindPane(m_pane);
-    if (pane == nullptr || pane->info == SP::Info::None)
+    if (m_current == nullptr || (m_current->info == SP::Info::None && !HasAdminRows(*m_current)))
     {
         return;
     }
@@ -479,17 +703,357 @@ void View::RearmFacts()
                                       [this]
                                       {
                                           m_facts_timer = 0;
-                                          const SP::Pane* shown = SP::FindPane(m_pane);
-                                          if (shown != nullptr &&
+                                          const SP::Pane* shown = m_current;
+                                          if (shown == nullptr)
+                                          {
+                                              return;
+                                          }
+                                          if (shown->info != SP::Info::None &&
                                               InfoRows(shown->info, m_link.ReadFacts()) != m_info)
                                           {
-                                              ShowPane(m_pane);
+                                              OpenPane(*shown);
+                                              return;
                                           }
-                                          else
+                                          if (m_pulse != nullptr && HasAdminRows(*shown))
                                           {
-                                              RearmFacts();
+                                              m_pulse->Animate();
+                                          }
+                                          RearmFacts();
+                                      });
+}
+
+void View::ReadSystem()
+{
+    const bool known = m_system.services_known;
+    std::vector<User::Init::Entry> services = std::move(m_system.services);
+    m_system = MakeSystemFacts(m_link.ReadFacts(), known, std::move(services));
+}
+
+void View::SystemFrame()
+{
+    if (m_current == nullptr || !HasAdminRows(*m_current))
+    {
+        return;
+    }
+    ReadSystem();
+    if (ShowsServices(*m_current) && !m_listing)
+    {
+        BeginList();
+    }
+    Refresh();
+}
+
+void View::BeginList()
+{
+    User::Init::Lister* lister = m_link.Services();
+    if (lister == nullptr)
+    {
+        return;
+    }
+    StopList();
+    lister->Begin(static_cast<uint64_t>(m_link.NowMs()));
+    m_listing = true;
+    m_list_timer = m_window.AddRepeating(UI::AdminDialog::PollMs, [this] { PollList(); });
+}
+
+void View::PollList()
+{
+    User::Init::Lister* lister = m_link.Services();
+    if (!m_listing || lister == nullptr)
+    {
+        StopList();
+        return;
+    }
+    std::vector<User::Init::Entry> entries;
+    const User::Init::ListStatus status =
+        lister->Poll(static_cast<uint64_t>(m_link.NowMs()), &entries);
+    if (status == User::Init::ListStatus::Pending)
+    {
+        return;
+    }
+    const bool done = status == User::Init::ListStatus::Done;
+    m_window.CancelTimer(m_list_timer);
+    m_list_timer = 0;
+    m_listing = false;
+    m_listed = true;
+    m_system.services_known = done;
+    m_system.services = done ? std::move(entries) : std::vector<User::Init::Entry>();
+    if (ListsServices(m_current) && SyncServices(false))
+    {
+        BuildPane(*m_current);
+        m_pulse->Animate();
+    }
+    Refresh();
+}
+
+void View::StopList()
+{
+    if (m_list_timer != 0)
+    {
+        m_window.CancelTimer(m_list_timer);
+        m_list_timer = 0;
+    }
+    if (m_again_timer != 0)
+    {
+        m_window.CancelTimer(m_again_timer);
+        m_again_timer = 0;
+    }
+    if (m_listing)
+    {
+        m_listing = false;
+        if (User::Init::Lister* lister = m_link.Services())
+        {
+            lister->Cancel();
+        }
+    }
+}
+
+// After a change init is asked at once, and again once a stopped service has had its grace.
+void View::ListAgain()
+{
+    if (m_current == nullptr || !ShowsServices(*m_current))
+    {
+        return;
+    }
+    BeginList();
+    m_again_timer = m_window.AddTimer(ListFollowUpMs,
+                                      [this]
+                                      {
+                                          m_again_timer = 0;
+                                          if (m_current != nullptr && ShowsServices(*m_current))
+                                          {
+                                              BeginList();
                                           }
                                       });
+}
+
+void View::RefreshAdmin(size_t index)
+{
+    const RowView& view = m_rows[index];
+    const SP::Row& row = *view.row;
+    AdminRow& state = m_admin_rows[index];
+    const RowShow show = RowValue(row.admin, m_system);
+    const bool asked = m_asking && m_asked.admin == row.admin;
+    const bool pending = !ServiceOf(row.admin).empty() && !m_listed && m_link.Services() != nullptr;
+    std::string reason = show.reason;
+    if (m_dialog == nullptr || (!ServiceOf(row.admin).empty() && m_link.Services() == nullptr))
+    {
+        reason = "The administrator's actions are not available here.";
+    }
+    else if (pending)
+    {
+        reason.clear();
+    }
+    const bool busy = m_dialog != nullptr && m_dialog->Busy();
+    const bool enabled = reason.empty() && !pending && !busy && show.known;
+    if (view.toggle != nullptr)
+    {
+        view.toggle->SetChecked(asked ? m_asked.on : show.value == "on");
+        view.toggle->SetEnabled(enabled);
+    }
+    if (view.button != nullptr)
+    {
+        view.button->SetEnabled(enabled);
+    }
+    if (view.entry != nullptr)
+    {
+        if (!asked && (state.force || state.shown != show.value))
+        {
+            view.entry->SetText(show.value);
+            state.shown = show.value;
+            state.force = false;
+        }
+        view.entry->SetEnabled(enabled);
+        view.apply->SetEnabled(enabled);
+    }
+    std::string text(row.hint);
+    bool core = false;
+    if (ListsServices(m_current))
+    {
+        const User::Init::Entry* entry = FindService(m_system, ServiceOf(row.admin));
+        text = entry != nullptr ? StateWord(entry->state) : "";
+        core = entry != nullptr && (entry->flags & User::Init::FlagCore) != 0;
+        if (!reason.empty() && !text.empty())
+        {
+            text += ". ";
+        }
+    }
+    if (!reason.empty())
+    {
+        text = ListsServices(m_current) ? text + reason : reason;
+    }
+    else if (!show.note.empty())
+    {
+        text += (text.empty() ? "" : " ") + show.note;
+    }
+    view.note->SetText(text);
+    view.note->SetTone(reason.empty() || core ? UI::Tone::Muted : UI::Tone::Warn);
+}
+
+std::span<const SP::Row> View::RowsOf(const SP::Pane& pane) const
+{
+    return pane.info == SP::Info::Services ? std::span<const SP::Row>(m_service_rows) : pane.rows;
+}
+
+std::string View::ServicesStatus() const
+{
+    if (m_link.Services() == nullptr)
+    {
+        return "The administrator's actions are not available here.";
+    }
+    if (!m_listed)
+    {
+        return "Reading the list of services.";
+    }
+    if (!m_system.services_known)
+    {
+        return "init did not answer.";
+    }
+    return m_service_rows.empty() ? "There are no services." : "";
+}
+
+std::string View::ServiceSignature() const
+{
+    std::string signature;
+    if (m_listed && m_system.services_known)
+    {
+        for (const User::Init::Entry& entry : m_system.services)
+        {
+            signature += std::string_view(entry.name);
+            signature += (entry.flags & User::Init::FlagCore) != 0 ? "*\n" : "\n";
+        }
+    }
+    return signature + '|' + std::to_string(m_link.Services() != nullptr) +
+           std::to_string(m_listed) + std::to_string(m_system.services_known);
+}
+
+// True when the page has to be built again: the rows change only with the names and the core flags,
+// not with a state.
+bool View::SyncServices(bool force)
+{
+    if (!ListsServices(m_current))
+    {
+        return false;
+    }
+    const std::string signature = ServiceSignature();
+    if (!force && signature == m_service_signature)
+    {
+        return false;
+    }
+    m_service_signature = signature;
+    m_rows.clear();
+    m_admin_rows.clear();
+    m_service_rows.clear();
+    m_service_text.clear();
+    if (m_listed && m_system.services_known)
+    {
+        for (const User::Init::Entry& entry : m_system.services)
+        {
+            const std::string_view name(entry.name);
+            if (!User::Admin::ValidValue(User::Admin::ValueKind::ServiceName, name))
+            {
+                continue;
+            }
+            const ServiceText& text = m_service_text.emplace_back(
+                ServiceText{"service:" + std::string(name), std::string(name)});
+            SP::Row row;
+            row.id = text.name;
+            row.label = text.name;
+            row.admin = text.admin;
+            if ((entry.flags & User::Init::FlagCore) != 0)
+            {
+                row.disabled = CoreReason;
+            }
+            m_service_rows.push_back(row);
+        }
+    }
+    return true;
+}
+
+void View::AskAdmin(size_t index, bool on, std::string_view text)
+{
+    if (m_refreshing || index >= m_rows.size() || m_dialog == nullptr || m_dialog->Busy())
+    {
+        Refresh();
+        return;
+    }
+    const RowView& view = m_rows[index];
+    const std::string_view admin = view.row->admin;
+    const RowShow show = RowValue(admin, m_system);
+    if (!show.known || !show.reason.empty() || (!ServiceOf(admin).empty() && !m_listed) ||
+        (!ServiceOf(admin).empty() && m_link.Services() == nullptr))
+    {
+        Refresh();
+        return;
+    }
+    const RowAsk ask = RowRequest(admin, on, admin == "autologin" ? m_system.person : text);
+    if (!ask.ok)
+    {
+        if (view.entry != nullptr)
+        {
+            view.entry->SetError(ask.error);
+        }
+        Refresh();
+        return;
+    }
+    if (!User::Admin::AvailabilityOf(ask.action, m_system.root).allowed)
+    {
+        Refresh();
+        return;
+    }
+    m_asked = {std::string(admin), on};
+    m_asking = true;
+    if (!m_dialog->Ask(ask.action, ask.value,
+                       [this](const UI::AdminResult& result) { AdminEnded(result.ok); }))
+    {
+        m_asking = false;
+        Refresh();
+        return;
+    }
+    if (m_watch_timer == 0)
+    {
+        m_watch_timer = m_window.AddRepeating(UI::AdminDialog::PollMs,
+                                              [this]
+                                              {
+                                                  if (!m_dialog->Busy())
+                                                  {
+                                                      AdminEnded(false);
+                                                  }
+                                              });
+    }
+    Refresh();
+}
+
+// A Cancel does not call the dialog's `done`, so the watch timer ends the request the same way.
+void View::AdminEnded(bool succeeded)
+{
+    if (m_watch_timer != 0)
+    {
+        m_window.CancelTimer(m_watch_timer);
+        m_watch_timer = 0;
+    }
+    if (!m_asking)
+    {
+        return;
+    }
+    m_asking = false;
+    for (AdminRow& row : m_admin_rows)
+    {
+        row.force = true;
+    }
+    if (m_current != nullptr && HasAdminRows(*m_current))
+    {
+        ReadSystem();
+    }
+    if (succeeded)
+    {
+        ListAgain();
+    }
+    else if (m_current != nullptr && ShowsServices(*m_current))
+    {
+        BeginList();
+    }
+    Refresh();
 }
 
 const UI::MenuBarModel& View::Menus() const

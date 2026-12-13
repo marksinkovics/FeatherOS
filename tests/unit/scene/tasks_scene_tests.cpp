@@ -80,6 +80,31 @@ public:
     uint64_t reads = 0;
 };
 
+class Lister final : public FeatherOS::User::Init::Lister
+{
+public:
+    void Begin(uint64_t) override {}
+    FeatherOS::User::Init::ListStatus Poll(uint64_t,
+                                           std::vector<FeatherOS::User::Init::Entry>* out) override
+    {
+        namespace Init = FeatherOS::User::Init;
+        const auto entry = [](const char* name, Init::State state, uint8_t flags)
+        {
+            Init::Entry made;
+            std::string(name).copy(made.name, sizeof(made.name) - 1);
+            made.state = state;
+            made.flags = flags;
+            return made;
+        };
+        *out = {entry("echo", Init::State::Finished, Init::FlagEnabledAtBoot),
+                entry("dhcp", Init::State::Running, Init::FlagEnabledAtBoot),
+                entry("shell", Init::State::Running, Init::FlagCore),
+                entry("httpd", Init::State::Disabled, 0)};
+        return Init::ListStatus::Done;
+    }
+    void Cancel() override {}
+};
+
 class FakeSystem final : public Tasks::System
 {
 public:
@@ -90,15 +115,10 @@ public:
         return 0;
     }
     bool Running(uint64_t, uint64_t) override { return false; }
-    bool ReadServices(std::vector<Tasks::ServiceInfo>* services) override
-    {
-        *services = {{"echo", "Once", "Ran at start"},
-                     {"dhcp", "Respawn", "Running"},
-                     {"shell", "Console /dev/tty1", "Running"},
-                     {"shell", "Console /dev/tty2", "Stopped"}};
-        return true;
-    }
+    FeatherOS::User::Init::Lister* Services() override { return &lister; }
+    UI::AdminRunner* Runner() override { return nullptr; }
     int signals = 0;
+    Lister lister;
 };
 
 std::string Names(uint64_t user)

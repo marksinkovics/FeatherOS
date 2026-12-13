@@ -23,6 +23,10 @@ enum class Control : uint8_t
 {
     Choice, // one of `options`, the key's value is the option's `value`
     Switch, // `on` or `off`
+    // The two below belong to administrator rows (`admin`): the program asks the administrator's
+    // dialog, not the shell, so they have no key.
+    Action, // a push button
+    Entry,  // a text field and an Apply button
 };
 
 struct Option
@@ -31,8 +35,9 @@ struct Option
     std::string_view label;
 };
 
-// A row is real (it has a key the shell answers) or disabled with its sentence (I20): a disabled
-// row has no control behind it.
+// A row is real (it has a key the shell answers), an administrator's row (`admin` names what the
+// Settings program does, and the shell's relay never sees it: it has no key), or disabled with its
+// sentence (I20): a disabled row has no control behind it.
 struct Row
 {
     std::string_view id;
@@ -42,6 +47,7 @@ struct Row
     std::string_view key;
     std::span<const Option> options;
     std::string_view disabled;
+    std::string_view admin = {};
 };
 
 // What a read-only pane shows: facts the program reads from the system, not a key.
@@ -53,10 +59,13 @@ enum class Info : uint8_t
     Network,
     About,
     DateTime,
+    Users,
+    Services,
 };
 
 // A pane with rows is built; one with `info` lists facts and then `sentence`, if any; one with
-// neither shows `sentence` alone.
+// neither shows `sentence` alone. Only a pane with administrator rows may have rows together with
+// `info` (facts first, then the rows) and `sentence` (after the rows).
 struct Pane
 {
     std::string_view id;

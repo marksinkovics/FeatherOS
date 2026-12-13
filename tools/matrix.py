@@ -510,6 +510,17 @@ CASES = [
     # Task Manager under desktop (APPS_PART=tasks, D2b): the window opens, the
     # Performance tab is selected by keys, and Super+W closes the window.
     *Both(320, "apps_tasks", APPS_TEST=ON, APPS_PART="tasks"),
+    # Task Manager's Services tab (APPS_PART=tasks-admin, admin-ui B1): Stop
+    # with a wrong password shows "Not changed", then Stop dhcp and Start
+    # httpd with the password typed into the real dialog; `service list` over
+    # serial after the desktop ends.
+    *Both(407, "apps_tasks_admin", APPS_TEST=ON, APPS_PART="tasks-admin"),
+    # Settings' administrator rows (APPS_PART=settings-admin, admin-ui D1):
+    # Web server on, Change Password and back, and a DNS server through the
+    # real dialog; `fetch` and `sudo -S` over serial, resolv.conf by debugfs.
+    *Both(
+        405, "apps_settings_admin", APPS_TEST=ON, APPS_PART="settings-admin"
+    ),
     # Files under desktop (APPS_PART=files, M44 B2): New Folder, Rename,
     # Move to the Trash and Delete Now (Shift+Delete and its question) by
     # keys; /home, the trash's files and info and the listings logged by
@@ -667,6 +678,10 @@ CASES = [
     # The lock after idle time (M44 D29): lock.idle=1 in the settings file, a
     # key postpones it, the idle desktop locks and Enter opens it.
     *Both(390, "session_idle", SESSION_TEST=ON, SESSION_PART="idle"),
+    # The start-up login (C4): autologin=feather on a password account logs
+    # in by itself once per boot; lock, log out and a desktop that restarts
+    # ask for the password; the second boot logs in by itself again.
+    *Both(403, "session_autologin", SESSION_TEST=ON, SESSION_PART="autologin"),
     Case(
         "248_x86_64_session_lock_1080p",
         "x86_64",

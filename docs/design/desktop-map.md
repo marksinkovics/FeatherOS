@@ -43,6 +43,7 @@
 - `event.h`, `keymap`, `text_input.h`, `geometry.h` — input and basic types.
 - `popup_surface`, `menu`, `tooltip`, `dialog`, `toast` — popups and overlays.
 - `controls/` — `button`, `label`, `simple` (badge, separator, glyph, app tile), `toggle`, `slider`, `sparkline` (the history graph), `segmented`, `progress`, `scroll_view`, `list_view`, `table_view`, `icon_grid`, `tabs`, `tab_view`, `text_field`, `text_area`.
+- `admin_dialog`, `admin_runner` — the administrator's password dialog, and the program runner (`AdminRunner`, `SystemAdminRunner`) it uses.
 - `semantic` — accessibility tree.
 - `clock.h` — the `Clock` seam (real, fake, `CompositorClock`); `window_access` — the window's tree as access nodes.
 - `text_buffer`, `text_cache`, `clipboard`, `fonts` — text editing and fonts.
@@ -54,7 +55,7 @@
 
 - `terminal/` — `session` (pty traffic), `app` (view, menus, keys), `emulator` (screen and scrollback), `grid_view`, `palette`.
 - `files/` — `model`, `operations`, `places`, `format`, `open_with`, `view`, `file_info.h` (system interfaces), `host_files` (the real ones).
-- `settings/` — `model`, `view`, `facts` (read-only panes).
+- `settings/` — `model`, `view`, `facts` (read-only panes). `src/user/admin_actions` (`User::Admin`) — the fixed table of administrator commands, their validation and wording.
 - `notes/` — `model` (document), `view`. `calc/` — `keypad` (machine), `view`.
 - `tasks/` — `samples` (`/proc` reads), `model` (rows, rates, rings), `sampler` (the frame-driven read, I21), `view` (Processes, Performance), `app` (window, menus).
 

@@ -104,4 +104,11 @@ int32_t ReadSessionScale(const char* path)
     return SessionScale({data, size});
 }
 
+AutologinSetting ReadSessionAutologin(const char* path)
+{
+    char data[MaxSessionConfigBytes + 1];
+    const size_t size = ReadConfig(path, data);
+    return ParseAutologin({data, size});
+}
+
 } // namespace FeatherOS::Desktop::Session

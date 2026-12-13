@@ -1,10 +1,10 @@
-#include "admin.h"
+#include "user/admin_actions.h"
 
 #include "libc/address_text.h"
 #include "user/auth/accounts.h"
 #include "user/init_control.h"
 
-namespace FeatherOS::SettingsApp
+namespace FeatherOS::User::Admin
 {
 
 namespace
@@ -13,16 +13,19 @@ namespace
 constexpr char Sudo[] = "/system/sudo";
 constexpr char Service[] = "/system/service";
 constexpr char Sysconf[] = "/system/sysconf";
+constexpr char Passwd[] = "/system/passwd";
 
-constexpr AdminRow Rows[AdminActionCount] = {
-    {AdminAction::StartService, ValueKind::ServiceName, Service, "start", nullptr, false},
-    {AdminAction::StopService, ValueKind::ServiceName, Service, "stop", nullptr, false},
-    {AdminAction::RestartService, ValueKind::ServiceName, Service, "restart", nullptr, false},
-    {AdminAction::AutologinSet, ValueKind::AccountName, Sysconf, "autologin", nullptr, true},
-    {AdminAction::AutologinOff, ValueKind::None, Sysconf, "autologin", "off", true},
-    {AdminAction::DnsSet, ValueKind::Address, Sysconf, "dns", nullptr, true},
-    {AdminAction::DhcpOn, ValueKind::None, Sysconf, "dhcp", "on", true},
-    {AdminAction::DhcpOff, ValueKind::None, Sysconf, "dhcp", "off", true},
+constexpr Row Rows[ActionCount] = {
+    {Action::StartService, ValueKind::ServiceName, Service, "start", nullptr, false, true},
+    {Action::StopService, ValueKind::ServiceName, Service, "stop", nullptr, false, true},
+    {Action::RestartService, ValueKind::ServiceName, Service, "restart", nullptr, false, true},
+    {Action::ServiceOn, ValueKind::ServiceName, Service, "on", nullptr, true, true},
+    {Action::ServiceOff, ValueKind::ServiceName, Service, "off", nullptr, true, true},
+    {Action::AutologinSet, ValueKind::AccountName, Sysconf, "autologin", nullptr, true, true},
+    {Action::AutologinOff, ValueKind::None, Sysconf, "autologin", "off", true, true},
+    {Action::DnsSet, ValueKind::Address, Sysconf, "dns", nullptr, true, true},
+    {Action::DnsAutomatic, ValueKind::None, Sysconf, "dns", "auto", true, true},
+    {Action::ChangePassword, ValueKind::None, Passwd, "-S", nullptr, true, false},
 };
 
 bool ServiceNameChar(char c, bool first)
@@ -34,7 +37,7 @@ bool ServiceNameChar(char c, bool first)
 
 bool ValidServiceName(std::string_view value)
 {
-    if (value.empty() || value.size() >= User::Init::NameSize)
+    if (value.empty() || value.size() >= Init::NameSize)
     {
         return false;
     }
@@ -73,12 +76,12 @@ std::string_view Word(std::string_view* line)
 
 } // namespace
 
-const AdminRow& AdminRowOf(AdminAction action)
+const Row& RowOf(Action action)
 {
     return Rows[static_cast<size_t>(action)];
 }
 
-bool ValidAdminValue(ValueKind kind, std::string_view value)
+bool ValidValue(ValueKind kind, std::string_view value)
 {
     switch (kind)
     {
@@ -94,46 +97,65 @@ bool ValidAdminValue(ValueKind kind, std::string_view value)
     return false;
 }
 
-bool BuildAdminCommand(AdminAction action, std::string_view value, std::vector<std::string>* argv)
+bool BuildCommand(Action action, std::string_view value, std::vector<std::string>* argv)
 {
-    if (static_cast<size_t>(action) >= AdminActionCount)
+    if (static_cast<size_t>(action) >= ActionCount)
     {
         return false;
     }
-    const AdminRow& row = AdminRowOf(action);
-    if (!ValidAdminValue(row.value, value))
+    const Row& row = RowOf(action);
+    if (!ValidValue(row.value, value))
     {
         return false;
     }
-    argv->assign({Sudo, "-S", row.program, row.verb});
-    argv->emplace_back(row.fixed != nullptr ? std::string_view(row.fixed) : value);
+    argv->clear();
+    if (row.elevated)
+    {
+        argv->assign({Sudo, "-S"});
+    }
+    argv->emplace_back(row.program);
+    argv->emplace_back(row.verb);
+    if (row.fixed != nullptr)
+    {
+        argv->emplace_back(row.fixed);
+    }
+    else if (row.value != ValueKind::None)
+    {
+        argv->emplace_back(value);
+    }
     return true;
 }
 
-std::string AdminMeaning(AdminAction action, std::string_view value)
+std::string Meaning(Action action, std::string_view value)
 {
-    const AdminRow& row = AdminRowOf(action);
-    const bool named = row.value != ValueKind::None && ValidAdminValue(row.value, value);
+    const Row& row = RowOf(action);
+    const bool named = row.value != ValueKind::None && ValidValue(row.value, value);
     const std::string name(named ? value : std::string_view());
     switch (action)
     {
-    case AdminAction::StartService:
+    case Action::StartService:
         return named ? "Start the service " + name : "Start a service";
-    case AdminAction::StopService:
+    case Action::StopService:
         return named ? "Stop the service " + name : "Stop a service";
-    case AdminAction::RestartService:
+    case Action::RestartService:
         return named ? "Restart the service " + name : "Restart a service";
-    case AdminAction::AutologinSet:
+    case Action::ServiceOn:
+        return named ? "Turn on the service " + name + " now and at start"
+                     : "Turn on a service now and at start";
+    case Action::ServiceOff:
+        return named ? "Turn off the service " + name + " now and at start"
+                     : "Turn off a service now and at start";
+    case Action::AutologinSet:
         return named ? "Log in " + name + " automatically at start"
                      : "Log in a person automatically at start";
-    case AdminAction::AutologinOff:
+    case Action::AutologinOff:
         return "Turn automatic login off";
-    case AdminAction::DnsSet:
+    case Action::DnsSet:
         return named ? "Use the DNS server " + name : "Use a DNS server";
-    case AdminAction::DhcpOn:
-        return "Ask DHCP for the network address at start";
-    case AdminAction::DhcpOff:
-        return "Stop asking DHCP for the network address at start";
+    case Action::DnsAutomatic:
+        return "Use the DNS server that DHCP gives";
+    case Action::ChangePassword:
+        return "Change your password";
     }
     return {};
 }
@@ -166,9 +188,9 @@ RootKind RootKindOf(std::string_view mounts)
     return kind;
 }
 
-AdminAvailability AdminAvailabilityOf(AdminAction action, RootKind root)
+Availability AvailabilityOf(Action action, RootKind root)
 {
-    if (!AdminRowOf(action).persistent)
+    if (!RowOf(action).persistent)
     {
         return {true, {}};
     }
@@ -184,40 +206,4 @@ AdminAvailability AdminAvailabilityOf(AdminAction action, RootKind root)
     return {false, {}};
 }
 
-AdminResult AdminConclude(int status, std::string_view output)
-{
-    AdminResult result;
-    if (status == 0)
-    {
-        result.ok = true;
-        return result;
-    }
-    while (!output.empty() && result.line.empty())
-    {
-        const size_t end = output.find('\n');
-        std::string_view line = output.substr(0, end);
-        output.remove_prefix(end == std::string_view::npos ? output.size() : end + 1);
-        for (const char c : line)
-        {
-            if (c >= ' ' && c <= '~' && result.line.size() < AdminLineLimit)
-            {
-                result.line.push_back(c);
-            }
-        }
-        while (!result.line.empty() && result.line.back() == ' ')
-        {
-            result.line.pop_back();
-        }
-        while (!result.line.empty() && result.line.front() == ' ')
-        {
-            result.line.erase(0, 1);
-        }
-    }
-    if (result.line.empty())
-    {
-        result.line = status < 0 ? "The command did not finish." : "The command failed.";
-    }
-    return result;
-}
-
-} // namespace FeatherOS::SettingsApp
+} // namespace FeatherOS::User::Admin

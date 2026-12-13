@@ -5,6 +5,7 @@
 #include "user/auth/verifier.h"
 #include "user/command_line.h"
 #include "user/desktop/session/accounts.h"
+#include "user/desktop/session/autologin.h"
 #include "user/desktop/session/console_keeper.h"
 #include "user/desktop/session/directory_source.h"
 #include "user/desktop/session/gate.h"
@@ -1199,6 +1200,31 @@ bool BuildConfig(const Options& options, const Registry& registry, Config* confi
     return true;
 }
 
+void LogAutologin(AutologinNote note, const char* name)
+{
+    switch (note)
+    {
+    case AutologinNote::None:
+        return;
+    case AutologinNote::Named:
+        printf("desktop: automatic login of %s\n", name);
+        break;
+    case AutologinNote::Locked:
+        printf("desktop: autologin=%s ignored: the account is locked\n", name);
+        break;
+    case AutologinNote::NotThePerson:
+        printf("desktop: autologin=%s ignored: not the person of this desktop\n", name);
+        break;
+    case AutologinNote::Malformed:
+        printf("desktop: autologin= ignored: malformed\n");
+        break;
+    case AutologinNote::NoAccounts:
+        printf("desktop: autologin=%s ignored: the accounts could not be read\n", name);
+        break;
+    }
+    fflush(stdout);
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -1263,8 +1289,10 @@ int main(int argc, char** argv)
         }
         host.SetGreeterAccount(account->pw_uid, account->pw_gid);
     }
+    bool first_of_boot = false;
     if (options.user.empty())
     {
+        first_of_boot = ClaimBootMarker(FeatherOS::User::Auth::AuthDirectory, "session", 0);
         EndSplashStages();
         config.boot_veil = true;
     }
@@ -1285,8 +1313,13 @@ int main(int argc, char** argv)
     }
     else
     {
-        config.startup = {person_loaded ? person.account.uid : 0,
-                          person_loaded && person.password == PersonPassword::None, false};
+        const AutologinSetting setting = ReadSessionAutologin(SessionConfigPath);
+        AutologinNote note = AutologinNote::None;
+        const StartupLogin login =
+            DecideStartup(setting, person_loaded, person, first_of_boot, &note);
+        LogAutologin(note, setting.name);
+        config.startup = {person_loaded ? person.account.uid : 0, login == StartupLogin::Automatic,
+                          false};
     }
     FeatherOS::User::Auth::SecureZero(&person, sizeof(person));
     config.own_user = getuid();

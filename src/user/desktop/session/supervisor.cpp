@@ -45,11 +45,11 @@ Supervisor::Supervisor(Host& host, Config config)
     m_reader.words = m_config.reader;
     m_reader.kind = Kind::Reader;
     m_reader.role = RoleAssistive;
-    m_reader.app_id = "reader";
+    m_reader.app_id = ReaderAppId;
     m_portal.words = m_config.portal;
     m_portal.kind = Kind::Reader;
     m_portal.role = 0;
-    m_portal.app_id = "portal";
+    m_portal.app_id = PortalAppId;
 }
 
 void Supervisor::Start(int64_t now)

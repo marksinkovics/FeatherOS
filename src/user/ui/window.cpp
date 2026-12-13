@@ -247,6 +247,11 @@ uint64_t Window::Now()
     return m_clocked ? m_clock : m_host.NowMs();
 }
 
+uint64_t Window::NowMs()
+{
+    return Now();
+}
+
 bool Window::Frame(uint64_t now_ms)
 {
     m_outstanding = false;

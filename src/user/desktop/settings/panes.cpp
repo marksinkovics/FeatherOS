@@ -226,7 +226,73 @@ constexpr std::string_view NoPower = "FeatherOS has no battery or sleep support"
 
 constexpr std::string_view NoDiskChanges = "Mounting and ejecting are not available yet";
 constexpr std::string_view NoZoneChanges = "Change the zone with sudo timezone NAME in Terminal";
-constexpr std::string_view NoNetworkChanges = "Changing the addresses is not available yet";
+constexpr std::string_view NoNetworkChanges = "A fixed address is not available yet";
+constexpr std::string_view NoServiceChanges =
+    "A switch starts or stops a service and sets whether it starts with the computer. "
+    "Needs an administrator's password.";
+
+constexpr Row NetworkRows[] = {
+    {"dhcp",
+     "DHCP",
+     "Gets the address and the gateway from the network. Needs an administrator's password.",
+     Control::Switch,
+     {},
+     {},
+     {},
+     "dhcp"},
+    {"dns",
+     "DNS server",
+     "Empty uses the server DHCP gave. Needs an administrator's password.",
+     Control::Entry,
+     {},
+     {},
+     {},
+     "dns"},
+};
+
+constexpr Row SharingRows[] = {
+    {"httpd",
+     "Web server",
+     "Serves /srv/www on port 80. Needs an administrator's password.",
+     Control::Switch,
+     {},
+     {},
+     {},
+     "httpd"},
+    {"remote", "Remote shell", "Log in from another computer", Control::Switch, {}, {}, "Planned"},
+};
+
+constexpr Row UsersRows[] = {
+    {"password",
+     "Change Password",
+     "Asks for your current password.",
+     Control::Action,
+     {},
+     {},
+     {},
+     "password"},
+    {"autologin",
+     "Automatic login",
+     "Logs you in without the login screen, from the next start. Needs an administrator's "
+     "password.",
+     Control::Switch,
+     {},
+     {},
+     {},
+     "autologin"},
+    {"adduser", "Add a user", {}, Control::Action, {}, {}, "Use sudo useradd in Terminal"},
+};
+
+constexpr Row DateTimeRows[] = {
+    {"ntp",
+     "Set automatically",
+     "Asks pool.ntp.org every hour. Needs an administrator's password.",
+     Control::Switch,
+     {},
+     {},
+     {},
+     "ntp"},
+};
 
 constexpr Pane Table[] = {
     {"appearance", "Appearance", Group::Personal, AppearanceRows, {}},
@@ -241,11 +307,11 @@ constexpr Pane Table[] = {
     {"sound", "Sound", Group::Hardware, {}, NoSound},
     {"power", "Power", Group::Hardware, {}, NoPower},
     {"disks", "Disks", Group::Hardware, {}, NoDiskChanges, Info::Disks},
-    {"network", "Network", Group::Network, {}, NoNetworkChanges, Info::Network},
-    {"sharing", "Sharing", Group::Network, {}, NotAvailableYet},
-    {"users", "Users", Group::System, {}, NotAvailableYet},
-    {"datetime", "Date & Time", Group::System, {}, NoZoneChanges, Info::DateTime},
-    {"services", "Services", Group::System, {}, NotAvailableYet},
+    {"network", "Network", Group::Network, NetworkRows, NoNetworkChanges, Info::Network},
+    {"sharing", "Sharing", Group::Network, SharingRows, {}},
+    {"users", "Users", Group::System, UsersRows, {}, Info::Users},
+    {"datetime", "Date & Time", Group::System, DateTimeRows, NoZoneChanges, Info::DateTime},
+    {"services", "Services", Group::System, {}, NoServiceChanges, Info::Services},
     {"about", "About", Group::System, {}, {}, Info::About},
 };
 

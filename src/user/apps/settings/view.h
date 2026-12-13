@@ -3,8 +3,13 @@
 
 #include "facts.h"
 #include "model.h"
+#include "system_rows.h"
 
 #include "user/desktop/settings/panes.h"
+#include "user/init_query.h"
+#include "user/ui/admin_dialog.h"
+#include "user/ui/admin_runner.h"
+#include "user/ui/controls/button.h"
 #include "user/ui/controls/label.h"
 #include "user/ui/controls/segmented.h"
 #include "user/ui/controls/text_field.h"
@@ -14,8 +19,10 @@
 #include "user/ui/window.h"
 
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -44,6 +51,15 @@ public:
     {
         return {};
     }
+    // The administrator's rows need both; without one of them they are disabled (I10).
+    virtual User::Init::Lister* Services()
+    {
+        return nullptr;
+    }
+    virtual UI::AdminRunner* Runner()
+    {
+        return nullptr;
+    }
 
 protected:
     Link() = default;
@@ -66,6 +82,8 @@ public:
     void ShowGrid();
     // False, with the grid shown, for an id that is not in the pane table.
     bool ShowPane(std::string_view id);
+    // A pane that is not in the table; it must outlive the view's use of it.
+    void ShowPane(const Desktop::SettingsPanes::Pane& pane);
     // The open pane's id, empty on the grid.
     const std::string& PaneId() const;
 
@@ -80,6 +98,9 @@ public:
         const Desktop::SettingsPanes::Row* row = nullptr;
         UI::SegmentedControl* choice = nullptr;
         UI::Switch* toggle = nullptr;
+        UI::PushButton* button = nullptr;
+        UI::TextField* entry = nullptr;
+        UI::PushButton* apply = nullptr;
         UI::Label* note = nullptr;
     };
     const std::vector<RowView>& Rows() const;
@@ -93,12 +114,28 @@ private:
     void OpenFirstMatch();
     void BuildPane(const Desktop::SettingsPanes::Pane& pane);
     void BuildRow(UI::Widget& box, const Desktop::SettingsPanes::Row& row);
+    void BuildAdminRow(UI::Widget& box, const Desktop::SettingsPanes::Row& row);
+    std::span<const Desktop::SettingsPanes::Row>
+    RowsOf(const Desktop::SettingsPanes::Pane& pane) const;
+    std::string ServicesStatus() const;
+    std::string ServiceSignature() const;
+    bool SyncServices(bool force);
+    void OpenPane(const Desktop::SettingsPanes::Pane& pane);
     void BuildMenus();
     void Refresh();
     void Change(const RowView& view, std::string_view value);
     void Send(const Outgoing& ask);
     void Rearm();
     void RearmFacts();
+    void RefreshAdmin(size_t index);
+    void AskAdmin(size_t index, bool on, std::string_view text);
+    void AdminEnded(bool succeeded);
+    void SystemFrame();
+    void ReadSystem();
+    void BeginList();
+    void PollList();
+    void StopList();
+    void ListAgain();
 
     UI::Window& m_window;
     Model& m_model;
@@ -106,6 +143,7 @@ private:
     std::function<void()> m_finish;
     UI::MenuBarModel m_menus;
     std::string m_pane;
+    const Desktop::SettingsPanes::Pane* m_current = nullptr;
     std::string m_query;
     UI::TextField* m_search = nullptr;
     UI::Box* m_grid_page = nullptr;
@@ -115,6 +153,38 @@ private:
     uint32_t m_timer = 0;
     std::vector<InfoRow> m_info;
     uint32_t m_facts_timer = 0;
+
+    class Pulse;
+    struct AdminRow
+    {
+        std::string shown;
+        bool force = true;
+    };
+    struct Asked
+    {
+        std::string admin;
+        bool on = false;
+    };
+    // The Services pane's rows come from init's list: the table lives here, its texts in the deque.
+    struct ServiceText
+    {
+        std::string admin;
+        std::string name;
+    };
+    std::deque<ServiceText> m_service_text;
+    std::vector<Desktop::SettingsPanes::Row> m_service_rows;
+    std::string m_service_signature;
+    Pulse* m_pulse = nullptr;
+    std::unique_ptr<UI::AdminDialog> m_dialog;
+    SystemFacts m_system;
+    std::vector<AdminRow> m_admin_rows;
+    bool m_asking = false;
+    Asked m_asked;
+    uint32_t m_watch_timer = 0;
+    bool m_listing = false;
+    bool m_listed = false;
+    uint32_t m_list_timer = 0;
+    uint32_t m_again_timer = 0;
 };
 
 } // namespace FeatherOS::SettingsApp

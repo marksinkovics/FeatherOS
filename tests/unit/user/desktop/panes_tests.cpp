@@ -4,8 +4,10 @@
 #include "user/desktop/shell/results.h"
 #include "user/desktop/shell/settings.h"
 
+#include <algorithm>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace SP = FeatherOS::Desktop::SettingsPanes;
 using namespace FeatherOS::Desktop::Shell;
@@ -31,41 +33,144 @@ TEST_CASE("settings T17: the table has the eighteen panes of the design in four 
     CHECK(SP::GroupName(SP::Group::System) == "System");
 }
 
-TEST_CASE("settings T17: a pane has rows or one sentence, and a disabled row says why (I20)",
+namespace
+{
+
+// A pane has rows or information or a sentence; only a pane with administrator rows may have
+// rows together with information (facts first) and a sentence (after the rows).
+bool PaneShapeOk(const SP::Pane& pane)
+{
+    const bool admin = std::any_of(pane.rows.begin(), pane.rows.end(),
+                                   [](const SP::Row& row) { return !row.admin.empty(); });
+    if (pane.rows.empty())
+    {
+        return pane.info != SP::Info::None || !pane.sentence.empty();
+    }
+    return admin || (pane.info == SP::Info::None && pane.sentence.empty());
+}
+
+bool RowShapeOk(const SP::Row& row)
+{
+    if (row.label.empty())
+    {
+        return false;
+    }
+    if (!row.disabled.empty())
+    {
+        return row.key.empty() && row.admin.empty();
+    }
+    if (!row.admin.empty())
+    {
+        return row.key.empty() && row.options.empty() && row.control != SP::Control::Choice;
+    }
+    return !row.key.empty() && (row.control == SP::Control::Switch || row.control == SP::Control::Choice) &&
+           (row.control == SP::Control::Switch) == row.options.empty();
+}
+
+} // namespace
+
+TEST_CASE("settings T17: a pane has rows or information or one sentence, and a disabled row says why (I20)",
           "[settings][panes]")
 {
     size_t built = 0;
     for (const SP::Pane& pane : SP::Panes())
     {
+        CHECK(PaneShapeOk(pane));
         if (pane.rows.empty())
         {
-            CHECK((pane.info != SP::Info::None || !pane.sentence.empty()));
             continue;
         }
-        CHECK(pane.info == SP::Info::None);
         ++built;
-        CHECK(pane.sentence.empty());
         for (const SP::Row& row : pane.rows)
         {
-            CHECK_FALSE(row.label.empty());
-            if (row.disabled.empty())
-            {
-                CHECK_FALSE(row.key.empty());
-                CHECK((row.control == SP::Control::Switch) == row.options.empty());
-            }
-            else
-            {
-                CHECK(row.key.empty());
-            }
+            CHECK(RowShapeOk(row));
         }
     }
-    CHECK(built == 8);
+    CHECK(built == 12);
     for (const char* id : {"display", "disks", "network", "about", "datetime"})
     {
         CHECK(SP::FindPane(id)->info != SP::Info::None);
     }
     CHECK(SP::FindPane("sound")->sentence == "FeatherOS has no sound driver");
     CHECK(SP::FindPane("power")->sentence == "FeatherOS has no battery or sleep support");
+}
+
+TEST_CASE("settings T17: the shape rule refuses an empty pane and a sentence beside plain rows",
+          "[settings][panes]")
+{
+    static constexpr SP::Row Plain[] = {{"a", "A", {}, SP::Control::Switch, "motion", {}, {}, {}}};
+    static constexpr SP::Row Admin[] = {{"b", "B", {}, SP::Control::Switch, {}, {}, {}, "httpd"}};
+    static constexpr SP::Row Both[] = {{"a", "A", {}, SP::Control::Switch, "motion", {}, {}, {}},
+                                       {"b", "B", {}, SP::Control::Action, {}, {}, {}, "password"}};
+    const auto pane = [](std::span<const SP::Row> rows, std::string_view sentence, SP::Info info)
+    { return SP::Pane{"x", "X", SP::Group::System, rows, sentence, info}; };
+
+    CHECK_FALSE(PaneShapeOk(pane({}, {}, SP::Info::None)));
+    CHECK(PaneShapeOk(pane({}, "Sentence", SP::Info::None)));
+    CHECK(PaneShapeOk(pane({}, {}, SP::Info::Disks)));
+    CHECK(PaneShapeOk(pane(Plain, {}, SP::Info::None)));
+    CHECK_FALSE(PaneShapeOk(pane(Plain, "Sentence", SP::Info::None)));
+    CHECK_FALSE(PaneShapeOk(pane(Plain, {}, SP::Info::Network)));
+    CHECK(PaneShapeOk(pane(Admin, "Sentence", SP::Info::Network)));
+    CHECK(PaneShapeOk(pane(Admin, {}, SP::Info::Services)));
+    CHECK(PaneShapeOk(pane(Both, "Sentence", SP::Info::Users)));
+
+    CHECK(RowShapeOk(Admin[0]));
+    CHECK_FALSE(RowShapeOk({"c", "C", {}, SP::Control::Switch, "motion", {}, {}, "httpd"}));
+    CHECK_FALSE(RowShapeOk({"c", "C", {}, SP::Control::Action, {}, {}, {}, {}}));
+    CHECK_FALSE(RowShapeOk({"c", "C", {}, SP::Control::Entry, "motion", {}, {}, {}}));
+    CHECK_FALSE(RowShapeOk({"c", "C", {}, SP::Control::Switch, {}, {}, "Planned", "httpd"}));
+}
+
+TEST_CASE("settings T17: the system panes carry the administrator's rows of the design",
+          "[settings][panes]")
+{
+    const struct
+    {
+        const char* pane;
+        std::vector<std::string_view> admin;
+    } expected[] = {{"network", {"dhcp", "dns"}},
+                    {"sharing", {"httpd"}},
+                    {"datetime", {"ntp"}},
+                    {"services", {}}};
+    for (const auto& want : expected)
+    {
+        const SP::Pane* pane = SP::FindPane(want.pane);
+        REQUIRE(pane != nullptr);
+        std::vector<std::string_view> admin;
+        for (const SP::Row& row : pane->rows)
+        {
+            if (row.admin.empty())
+            {
+                continue;
+            }
+            admin.push_back(row.admin);
+            CHECK(row.hint.ends_with("Needs an administrator's password."));
+        }
+        CHECK(admin == want.admin);
+    }
+    CHECK(SP::FindPane("network")->rows[1].control == SP::Control::Entry);
+    CHECK(SP::FindPane("services")->info == SP::Info::Services);
+    // The planned row has no control behind it.
+    const SP::Row& remote = SP::FindPane("sharing")->rows[1];
+    CHECK(remote.disabled == "Planned");
+    CHECK(remote.key.empty());
+}
+
+TEST_CASE("settings T17: Users has facts, the password, automatic login and no way to add a user",
+          "[settings][panes]")
+{
+    const SP::Pane* users = SP::FindPane("users");
+    REQUIRE(users != nullptr);
+    CHECK(users->info == SP::Info::Users);
+    REQUIRE(users->rows.size() == 3);
+    CHECK(users->rows[0].admin == "password");
+    CHECK(users->rows[0].control == SP::Control::Action);
+    CHECK(users->rows[0].hint == "Asks for your current password.");
+    CHECK(users->rows[1].admin == "autologin");
+    CHECK(users->rows[1].control == SP::Control::Switch);
+    CHECK(users->rows[1].hint.ends_with("Needs an administrator's password."));
+    CHECK(users->rows[2].disabled == "Use sudo useradd in Terminal");
 }
 
 TEST_CASE("settings T18: Appearance has the rows the shell has keys for", "[settings][panes]")

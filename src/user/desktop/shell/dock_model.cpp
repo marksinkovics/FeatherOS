@@ -1,5 +1,6 @@
 #include "user/desktop/shell/dock_model.h"
 
+#include "user/desktop/session/control.h"
 #include "user/desktop/wire/glyphs.h"
 #include "user/ui/tokens.h"
 
@@ -142,8 +143,10 @@ void DockModel::Update(const ShellMirror& mirror, const Session::Registry& regis
         }
         const std::string id = Bounded(entry.second.app_id, sizeof(entry.second.app_id));
         const Session::AppEntry* known = registry.Find(id);
-        if (known != nullptr && (known->flags & Session::AppHidden) != 0 &&
-            windows.count(entry.first) == 0)
+        const bool hidden = known != nullptr
+                                ? (known->flags & Session::AppHidden) != 0
+                                : id == Session::PortalAppId || id == Session::ReaderAppId;
+        if (hidden && windows.count(entry.first) == 0)
         {
             continue;
         }

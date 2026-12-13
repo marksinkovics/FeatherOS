@@ -11,12 +11,14 @@
 #include <fcntl.h>
 #include <featheros.h>
 #include <netinet/in.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <string>
 
 namespace
@@ -35,7 +37,10 @@ constexpr char Help[] =
 
 constexpr int ConnectTimeoutMs = 2000;
 
-std::string ReadText(const char* path)
+constexpr size_t AccountFileLimit = 32768;
+constexpr size_t SmallFileLimit = 4096;
+
+std::string ReadText(const char* path, size_t limit = SIZE_MAX)
 {
     const int descriptor = open(path, O_RDONLY);
     if (descriptor < 0)
@@ -45,9 +50,9 @@ std::string ReadText(const char* path)
     std::string text;
     char chunk[1024];
     ssize_t count = 0;
-    while ((count = read(descriptor, chunk, sizeof(chunk))) > 0)
+    while (text.size() < limit && (count = read(descriptor, chunk, sizeof(chunk))) > 0)
     {
-        text.append(chunk, static_cast<size_t>(count));
+        text.append(chunk, std::min(static_cast<size_t>(count), limit - text.size()));
     }
     close(descriptor);
     return text;
@@ -162,6 +167,11 @@ public:
         facts.meminfo = ReadText("/proc/meminfo");
         facts.stat = ReadText("/proc/stat");
         facts.network = ReadNetwork();
+        facts.resolv_conf = ReadText("/etc/resolv.conf", SmallFileLimit);
+        facts.passwd = ReadText("/etc/passwd", AccountFileLimit);
+        facts.group = ReadText("/etc/group", AccountFileLimit);
+        facts.session = ReadText("/etc/session", SmallFileLimit);
+        facts.uid = getuid();
         facts.width = m_connection.OutputWidth();
         facts.height = m_connection.OutputHeight();
         facts.scale = m_connection.OutputScale();
@@ -174,9 +184,21 @@ public:
         return facts;
     }
 
+    FeatherOS::User::Init::Lister* Services() override
+    {
+        return &m_lister;
+    }
+
+    UI::AdminRunner* Runner() override
+    {
+        return &m_runner;
+    }
+
 private:
     D::Connection& m_connection;
     UI::Application& m_application;
+    FeatherOS::User::Init::SocketLister m_lister;
+    UI::SystemAdminRunner m_runner;
 };
 
 } // namespace

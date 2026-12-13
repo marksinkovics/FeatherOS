@@ -347,6 +347,20 @@ TEST_CASE("session.state: no start-up login after a log out", "[session][state]"
     CHECK(machine.Phase() == SessionPhase::Greeting);
 }
 
+TEST_CASE("session.state: the automatic login opens a session for the start only", "[session][state]")
+{
+    Known machine;
+    CHECK(Text(machine.Start({PersonUid, true, false})) ==
+          "deaf compositor set:active:1 release start:1000:1");
+    machine.EndAsked(EndLogOut, 0);
+    machine.AppsGone();
+    CHECK(machine.Phase() == SessionPhase::Greeting);
+    // Nothing but a Right verdict opens the screen again.
+    CHECK(machine.Tick(100000).empty());
+    CHECK(Text(machine.CompositorRestarted()) == "set:greeting:0:nofade");
+    CHECK(machine.Phase() == SessionPhase::Greeting);
+}
+
 TEST_CASE("session.state: restart and shut down, from the shell and the greeter",
           "[session][state]")
 {
@@ -443,7 +457,7 @@ TEST_CASE("session.state: 100000 random orders of events", "[session][state]")
     for (int round = 0; round < 100000; ++round)
     {
         Known machine;
-        const bool passwordless = chance(20);
+        const bool automatic = chance(20);
         const bool forced = chance(10);
         // The model: whether the screen may be open, from what went in alone.
         bool may_open = false;
@@ -467,8 +481,8 @@ TEST_CASE("session.state: 100000 random orders of events", "[session][state]")
             switch (event)
             {
             case 0:
-                commands = machine.Start({PersonUid, passwordless, forced});
-                if (!started && (passwordless || forced))
+                commands = machine.Start({PersonUid, automatic, forced});
+                if (!started && (automatic || forced))
                 {
                     may_open = true;
                     session_user = PersonUid;
