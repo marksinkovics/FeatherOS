@@ -77,11 +77,12 @@ enum class ControlOp : uint16_t
     AppEnded = 5,
     SetSession = 6,
     Ping = 7,
+    EndCancelled = 8,
 
     Ready = 101,
     Stuck = 102,
     ExitAsked = 103,
-    // 104, an app that refuses to quit, is reserved and not decoded.
+    QuitRefused = 104,
     Pong = 105,
     LockAsked = 106,
 };
@@ -121,6 +122,14 @@ struct AppEnded
     uint32_t status; // the exit status, or 128 + the signal; 1 to 255
 };
 static_assert(sizeof(AppEnded) == 12 && offsetof(AppEnded, status) == 8);
+
+// An application would not quit: QuitRefused asks, EndCancelled answers that the end is off.
+struct QuitRefusal
+{
+    uint32_t process_low;
+    uint32_t process_high;
+};
+static_assert(sizeof(QuitRefusal) == 8);
 
 struct SetSession
 {
@@ -178,6 +187,7 @@ union ControlBody
     Stuck stuck;
     Ping ping;
     Pong pong;
+    QuitRefusal refusal;
 };
 
 struct ControlMessage
@@ -188,8 +198,9 @@ struct ControlMessage
 
 enum class ControlDirection : uint8_t
 {
-    ToCompositor, // Grant, Revoke, EndClients, Quit, AppEnded, SetSession, Ping
-    ToDesktop,    // Ready, Stuck, ExitAsked, Pong, LockAsked
+    ToCompositor, // Grant, Revoke, EndClients, Quit, AppEnded, SetSession, Ping,
+                  // EndCancelled
+    ToDesktop,    // Ready, Stuck, ExitAsked, Pong, LockAsked, QuitRefused
 };
 
 class ControlDecoder

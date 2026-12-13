@@ -172,6 +172,18 @@ TEST_CASE("shell dialogs: Cancel and Escape end nothing and close the layer", "[
     }
 }
 
+TEST_CASE("shell dialogs: after a refusal the question also offers to end anyway", "[dialogs]")
+{
+    Rig rig;
+    rig.mirror.apps[7] = {};
+    rig.dialogs->SetRefuser(7);
+    REQUIRE(rig.dialogs->Confirm(Session::EndShutDown));
+    rig.driver.Settle();
+    CHECK(rig.window.DialogOpen());
+    rig.driver.Tap(KeyEscape);
+    CHECK_FALSE(rig.dialogs->Open());
+}
+
 TEST_CASE("shell dialogs: confirming closes the layer, then ends the session", "[dialogs]")
 {
     for (const uint32_t kind : {Session::EndRestart, Session::EndShutDown, Session::EndLogOut})

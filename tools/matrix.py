@@ -681,6 +681,8 @@ CASES = [
     # A person's session (M43 B8, T22): no password, log out with a hung
     # window, log in again, restart, shut down and the closed journal.
     *Both(246, "session_end", SESSION_TEST=ON, SESSION_PART="session"),
+    # An app with unsaved work cancels a log out (M43 1.7a).
+    *Both(480, "session_refuse", SESSION_TEST=ON, SESSION_PART="refuse"),
     # The lock after idle time (M44 D29): lock.idle=1 in the settings file, a
     # key postpones it, the idle desktop locks and Enter opens it.
     *Both(390, "session_idle", SESSION_TEST=ON, SESSION_PART="idle"),

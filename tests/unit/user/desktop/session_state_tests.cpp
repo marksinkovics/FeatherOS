@@ -76,6 +76,9 @@ std::string Text(const Commands& commands)
             out += "verdict:" + std::to_string(command.serial) + ':' +
                    std::to_string(command.result) + ':' + std::to_string(command.wait_ms);
             break;
+        case CommandKind::EndCancelled:
+            out += "cancelled";
+            break;
         case CommandKind::EndClients:
             out += "endclients";
             break;
@@ -271,6 +274,42 @@ TEST_CASE("session.state: S7-3: five greeter deaths in 10 s while locked end the
         CHECK(die(slow, number, GreeterDeathWindowMs + 1 + number).empty());
     }
     CHECK_FALSE(slow.Ending());
+}
+
+TEST_CASE("session.state: a refusal to quit cancels an end the shell asked for", "[session][state]")
+{
+    Known machine;
+    machine.Start({0, false, true});
+    CHECK(machine.QuitRefused().empty());
+    machine.EndAsked(EndRestart, 0);
+    CHECK(Text(machine.QuitRefused()) == "cancelled");
+    CHECK_FALSE(machine.Ending());
+    CHECK(machine.NextDeadline() == -1);
+    // Once SIGTERM has gone, it is too late.
+    machine.EndAsked(EndLogOut, 0);
+    machine.Tick(5000);
+    CHECK(machine.QuitRefused().empty());
+    CHECK(machine.Ending());
+}
+
+TEST_CASE("session.state: a refusal does not cancel an end asked for anyway", "[session][state]")
+{
+    Known machine;
+    machine.Start({0, false, true});
+    machine.EndAsked(EndLogOut, 0, true);
+    CHECK(machine.QuitRefused().empty());
+    CHECK(machine.Ending());
+}
+
+TEST_CASE("session.state: an end cancelled after a lock was asked for gets the lock's greeter",
+          "[session][state]")
+{
+    Known machine;
+    machine.Start({0, false, true});
+    machine.EndAsked(EndLogOut, 0);
+    machine.LockAsked(true);
+    CHECK(Text(machine.QuitRefused()) == "cancelled greeter:1");
+    CHECK(machine.Phase() == SessionPhase::Locked);
 }
 
 TEST_CASE("session.state: `--user` names the first session only", "[session][state]")

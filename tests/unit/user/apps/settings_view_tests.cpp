@@ -318,9 +318,11 @@ TEST_CASE("settings: the Mouse pane sends the direction and the speed", "[settin
 {
     Rig rig;
     REQUIRE(rig.view->ShowPane("mouse"));
-    REQUIRE(rig.view->Rows().size() == 2);
+    REQUIRE(rig.view->Rows().size() == 4);
     CHECK(std::string(rig.view->Rows()[0].row->key) == "mouse.scroll");
     CHECK(std::string(rig.view->Rows()[1].row->key) == "mouse.speed");
+    CHECK(std::string(rig.view->Rows()[2].row->key) == "mouse.primary");
+    CHECK(std::string(rig.view->Rows()[3].row->key) == "mouse.size");
     for (const Outgoing& ask : rig.link.sent)
     {
         rig.view->Heard(ask.serial,

@@ -81,6 +81,8 @@ struct NoticePress
 // The shell's own words (M42 1.9): "No windows", "Moved to Workspace n", "<app> quit
 // unexpectedly", else empty. `value` is the workspace for kind 2; `app_name` is for kind 3.
 std::string HintNoticeText(uint32_t kind, uint32_t value, std::string_view app_name);
+// "<app> cancelled the log out", or restart or shut down, by the Session::End kind asked for.
+std::string QuitRefusedText(std::string_view app_name, uint32_t kind);
 std::string LaunchFailedText(std::string_view name, std::string_view reason);
 std::string KeepsQuittingText(std::string_view name);
 // The action's button, empty for None.

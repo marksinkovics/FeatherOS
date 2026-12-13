@@ -475,7 +475,7 @@ def session_test_files(compositor_arguments, part):
     and one window that shows its first key or press, and sessiontest."""
     extra = ""
     window = "calculator" if part == "restart" else "keycolor"
-    if part in ("session", "idle", "autologin"):
+    if part in ("session", "refuse", "idle", "autologin"):
         extra = (
             f'--shell "/system/deskshell --dock '
             f'--apps {SESSION_APPS_DIRECTORY} --pin keycolor" '
@@ -502,6 +502,7 @@ def session_test_files(compositor_arguments, part):
         files[f"{SESSION_APPS_DIRECTORY[1:]}/hang.app"] = (
             SESSION_HANG_APP.encode()
         )
+    if part in ("session", "refuse"):
         # S8-3: the shipped entry, so the session runs a confined Notes.
         files[f"{SESSION_APPS_DIRECTORY[1:]}/notes.app"] = (
             REPOSITORY / "initramfs" / "apps" / "notes.app"
@@ -806,10 +807,19 @@ def main():
     )
     parser.add_argument(
         "--session-part",
-        choices=("lock", "session", "idle", "zone", "autologin", "restart"),
+        choices=(
+            "lock",
+            "session",
+            "refuse",
+            "idle",
+            "zone",
+            "autologin",
+            "restart",
+        ),
         default="lock",
         help="lock: the account has a password; session: it has none and "
-        "the desktop shell runs; idle: as session, with lock.idle=1; "
+        "the desktop shell runs; refuse: as session; idle: as session, "
+        "with lock.idle=1; "
         "zone: as lock, with a time zone; autologin: the account has a "
         "password, the shell runs and etc/session says autologin=feather; "
         "restart: as lock, with the Calculator instead of the test window",
@@ -867,7 +877,11 @@ def main():
         accounts = None
         if args.second_root:
             accounts = disk_accounts.etc_files_with_second_root()
-        if args.session_test and args.session_part in ("session", "idle"):
+        if args.session_test and args.session_part in (
+            "session",
+            "refuse",
+            "idle",
+        ):
             accounts = disk_accounts.etc_files_without_password()
         make_root_volume(
             volume, root_sectors, args.file, args.programs, extra, accounts
