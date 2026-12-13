@@ -52,6 +52,9 @@ struct Info
     int32_t width = 0; // 0 until a header has been read
     int32_t height = 0;
     bool alpha = false; // the file can hold alpha below 255
+    // The size before any downscaling, turned as `width` and `height` are. Only JPEG sets it.
+    int32_t file_width = 0;
+    int32_t file_height = 0;
 };
 
 // Reads the header only and allocates nothing. TooLarge still fills `info`.

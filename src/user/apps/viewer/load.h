@@ -28,7 +28,8 @@ enum class Problem : uint8_t
 struct Loaded
 {
     Problem problem = Problem::None;
-    // Known for a decoded picture and for TooLarge when the header said so; else 0.
+    // The file's size, which a downscaled surface is smaller than. Known for a decoded picture and
+    // for TooLarge when the header said so; else 0.
     int32_t width = 0;
     int32_t height = 0;
     Graphics::Surface surface{1, 1};

@@ -15,9 +15,7 @@ std::unique_ptr<View> Open(UI::Application& application, Source& source, const s
     const size_t slash = path.rfind('/');
     const std::string name =
         UI::DisplayFileName(slash == std::string::npos ? path : path.substr(slash + 1));
-    const std::string title = loaded.problem == Problem::None
-                                  ? TitleFor(name, loaded.surface.Width(), loaded.surface.Height())
-                                  : TitleFor(name, loaded.width, loaded.height);
+    const std::string title = TitleFor(name, loaded.width, loaded.height);
     UI::Window* window = application.OpenWindow(title.c_str(), WindowSize);
     if (window == nullptr)
     {

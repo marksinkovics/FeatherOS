@@ -53,8 +53,8 @@ Loaded Interpret(std::string_view bytes)
     Graphics::Surface surface(1, 1);
     const Image::DecodeError error = Image::Decode(reinterpret_cast<const uint8_t*>(bytes.data()),
                                                    bytes.size(), limits, &surface, &info);
-    loaded.width = info.width;
-    loaded.height = info.height;
+    loaded.width = info.file_width > 0 ? info.file_width : info.width;
+    loaded.height = info.file_height > 0 ? info.file_height : info.height;
     loaded.problem = ProblemOf(error);
     if (loaded.problem == Problem::None)
     {

@@ -282,7 +282,7 @@ void View::Show(const std::string& path, Loaded loaded)
         m_surface = std::move(loaded.surface);
         m_model.SetPicture(m_surface.Width(), m_surface.Height());
         m_picture->SetLabel(name);
-        m_set_title(TitleFor(name, m_surface.Width(), m_surface.Height()));
+        m_set_title(TitleFor(name, loaded.width, loaded.height));
     }
     else
     {

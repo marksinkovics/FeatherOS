@@ -255,6 +255,8 @@ DecodeError ChooseSize(State& state, const Limits& limits, Info* info)
     info->format = Format::Jpeg;
     info->width = static_cast<int32_t>(state.width);
     info->height = static_cast<int32_t>(state.height);
+    info->file_width = info->width;
+    info->file_height = info->height;
     info->alpha = false;
     if (state.width > EffectiveMaximum(limits.max_width) ||
         state.height > EffectiveMaximum(limits.max_height))

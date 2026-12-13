@@ -288,6 +288,8 @@ TEST_CASE("jpeg: a picture over the output cap decodes downscaled", "[image][jpe
         REQUIRE(out.Height() == 40 / scale);
         REQUIRE(probed.width == info.width);
         REQUIRE(probed.height == info.height);
+        REQUIRE(info.file_width == 64);
+        REQUIRE(info.file_height == 40);
         for (int y = 0; y < 40 / scale; ++y)
         {
             for (int x = 0; x < 64 / scale; ++x)
