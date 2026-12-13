@@ -135,6 +135,7 @@ TEST_CASE("viewer V2: neighbours are the folder's PNG and BMP files in name orde
     CHECK(V::Neighbour(kept, "a.bmp", -1) == 2);
     CHECK(V::Neighbour(kept, "gone.png", 1) == 0);
     CHECK(V::Neighbour(kept, "gone.png", -1) == 2);
+    CHECK(V::PictureNames({"a.jpg", "b.JPEG", "c.jpx"}, "a.jpg").size() == 2);
 
     std::vector<std::string> listed = names;
     listed.push_back("odd.txt");

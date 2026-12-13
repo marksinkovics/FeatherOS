@@ -62,9 +62,9 @@ using Commands = std::vector<Command>;
 
 struct Startup
 {
-    uint32_t uid = 0;          // the person; meaningless unless one of the two below
-    bool passwordless = false; // their password field is empty
-    bool forced = false;       // `--user`
+    uint32_t uid = 0;       // the person; meaningless unless one of the two below
+    bool automatic = false; // the start-up login applies (the marker and autologin=, C4)
+    bool forced = false;    // `--user`
 };
 
 // The session's phase (M43 1.1): events in, commands out, in the order they are to be carried out.

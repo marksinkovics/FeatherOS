@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_USER_DESKTOP_SHELL_POPOVER_H
 #define FEATHEROS_USER_DESKTOP_SHELL_POPOVER_H
 
+#include "user/desktop/shell/status.h"
 #include "user/desktop/shell/notices.h"
 #include "user/desktop/wire/shell_messages.h"
 #include "user/ui/geometry.h"
@@ -112,6 +113,47 @@ private:
     int32_t m_scale = 1000;
     UI::Window* m_window = nullptr;
     Wire::SetLayer m_placement = {};
+    UI::Size m_size{0, 0};
+    int32_t m_right = 6;
+};
+
+constexpr int32_t NetworkPopoverWidth = 240;
+
+// The network item's popover (M42 1.7): the adapter's state and addresses, and the way to the
+// Network pane of Settings.
+class NetworkPopover final
+{
+public:
+    struct Hooks
+    {
+        std::function<UI::Window*(const Wire::SetLayer& placement, UI::Size size)> open;
+        std::function<bool(UI::Window* window, const Wire::SetLayer& placement, UI::Size size)>
+            resize;
+        std::function<void(UI::Window* window)> close;
+        std::function<void()> closed;
+        std::function<void()> settings;
+    };
+
+    explicit NetworkPopover(Hooks hooks);
+    NetworkPopover(const NetworkPopover&) = delete;
+    NetworkPopover& operator=(const NetworkPopover&) = delete;
+
+    void SetScale(int32_t scale);
+    // `anchor_right` as in NoticePopover::Open.
+    bool Open(const NetworkState& state, int32_t output_width, int32_t anchor_right);
+    void Close();
+    bool IsOpen() const;
+    void Refresh(const NetworkState& state);
+
+    UI::Window* Surface() const;
+    UI::Size BufferSize() const;
+
+private:
+    void Build(const NetworkState& state, bool fresh);
+
+    Hooks m_hooks;
+    int32_t m_scale = 1000;
+    UI::Window* m_window = nullptr;
     UI::Size m_size{0, 0};
     int32_t m_right = 6;
 };

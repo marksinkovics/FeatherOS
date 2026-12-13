@@ -433,6 +433,35 @@ bool MountBlockDevice(size_t requested, bool* honored)
     return usable && (mounted == root || mounts.Add("/", root));
 }
 
+namespace
+{
+
+// The page /srv/www holds on a fresh disk, so that `service on httpd` has something to serve.
+bool SeedWebRoot()
+{
+    constexpr char Page[] = "/srv/www/index.html";
+    FileInfo info;
+    Initramfs::File archive_file;
+    if (!(IsDirectory("/srv") || MakeDirectory("/srv")) ||
+        !(IsDirectory("/srv/www") || MakeDirectory("/srv/www")))
+    {
+        return false;
+    }
+    if (Stat(Page, &info) || !Initramfs::Open("srv", "www/index.html", &archive_file))
+    {
+        return true;
+    }
+    FileHandle file{};
+    uint64_t written = 0;
+    const bool done = Create(Page, &file) &&
+                      Write(&file, archive_file.data, archive_file.size, &written) &&
+                      written == archive_file.size;
+    Close(&file);
+    return done;
+}
+
+} // namespace
+
 bool MountRamRoot()
 {
     Driver* const driver = &Filesystem::Drivers::RamRoot();
@@ -452,7 +481,7 @@ bool MountRamRoot()
             }
         }
     }
-    return IsDirectory("/home") || MakeDirectory("/home");
+    return (IsDirectory("/home") || MakeDirectory("/home")) && SeedWebRoot();
 }
 
 bool LoadEtc()

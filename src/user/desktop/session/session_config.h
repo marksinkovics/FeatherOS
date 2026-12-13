@@ -1,6 +1,8 @@
 #ifndef FEATHEROS_USER_DESKTOP_SESSION_SESSION_CONFIG_H
 #define FEATHEROS_USER_DESKTOP_SESSION_SESSION_CONFIG_H
 
+#include "user/desktop/session/autologin.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -21,6 +23,9 @@ uint8_t ReadSessionKeymap(const char* path);
 
 // 1000 for a file that is missing, no regular file, not uid 0's or too long.
 int32_t ReadSessionScale(const char* path);
+
+// Absent for a file that is missing, no regular file, not uid 0's or too long.
+AutologinSetting ReadSessionAutologin(const char* path);
 
 } // namespace FeatherOS::Desktop::Session
 

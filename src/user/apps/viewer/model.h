@@ -68,8 +68,8 @@ private:
     int32_t m_origin_y = 0;
 };
 
-// The names of the pictures in a folder, for next and previous: `.png` and `.bmp` in any case,
-// hidden names left out, sorted as Files sorts (byte order). `current` is always kept.
+// The names of the pictures in a folder, for next and previous: `.png`, `.bmp`, `.jpg` and `.jpeg`
+// in any case, hidden names left out, sorted as Files sorts (byte order). `current` is always kept.
 std::vector<std::string> PictureNames(const std::vector<std::string>& names,
                                       std::string_view current);
 

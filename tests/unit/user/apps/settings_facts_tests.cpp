@@ -3,6 +3,7 @@
 #include "user/apps/settings/facts.h"
 
 using namespace FeatherOS::SettingsApp;
+namespace SP = FeatherOS::Desktop::SettingsPanes;
 
 namespace
 {
@@ -133,4 +134,26 @@ TEST_CASE("settings facts: Date & Time shows the zone, its abbreviation and its 
     facts.zone_offset = 5 * 3600 + 45 * 60;
     CHECK(ValueOf(InfoRows(FeatherOS::Desktop::SettingsPanes::Info::DateTime, facts), "Offset") ==
           "UTC+05:45");
+}
+
+TEST_CASE("settings facts: Users shows the person and the account type", "[settings][facts]")
+{
+    Facts facts;
+    facts.passwd = "feather:x:1000:100:Feather Person:/home/feather:/bin/sh\n"
+                   "anna:x:1001:1001::/home/anna:/bin/sh\n";
+    facts.group = "admin:x:100:feather\n";
+    facts.uid = 1000;
+    CHECK(UsersRows(facts) == std::vector<InfoRow>{{"Name", "feather", false},
+                                                   {"Full name", "Feather Person", false},
+                                                   {"Account type", "Administrator", false}});
+    facts.uid = 1001;
+    const std::vector<InfoRow> standard = InfoRows(SP::Info::Users, facts);
+    CHECK(standard == std::vector<InfoRow>{{"Name", "anna", false},
+                                           {"Full name", "Not set", false},
+                                           {"Account type", "Standard", false}});
+    facts.uid = 4242;
+    for (const InfoRow& row : UsersRows(facts))
+    {
+        CHECK(row.value == std::string(SP::NotAvailableYet));
+    }
 }

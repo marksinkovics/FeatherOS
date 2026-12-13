@@ -1,5 +1,7 @@
 #include "facts.h"
 
+#include "system_rows.h"
+
 #include "user/apps/files/format.h"
 
 #include <stdio.h>
@@ -275,6 +277,22 @@ std::vector<InfoRow> DateTimeRows(const Facts& facts)
     return rows;
 }
 
+std::vector<InfoRow> UsersRows(const Facts& facts)
+{
+    const SystemFacts system = MakeSystemFacts(facts, false, {});
+    const std::string unknown(Unavailable);
+    std::string full_name = unknown;
+    std::string type = unknown;
+    if (system.person_known)
+    {
+        full_name = system.full_name.empty() ? std::string("Not set") : system.full_name;
+        type = system.administrator ? "Administrator" : "Standard";
+    }
+    return {{"Name", system.person_known ? system.person : unknown, false},
+            {"Full name", full_name, false},
+            {"Account type", type, false}};
+}
+
 std::vector<InfoRow> InfoRows(SP::Info info, const Facts& facts)
 {
     switch (info)
@@ -289,6 +307,9 @@ std::vector<InfoRow> InfoRows(SP::Info info, const Facts& facts)
         return AboutRows(facts);
     case SP::Info::DateTime:
         return DateTimeRows(facts);
+    case SP::Info::Users:
+        return UsersRows(facts);
+    case SP::Info::Services:
     case SP::Info::None:
         break;
     }

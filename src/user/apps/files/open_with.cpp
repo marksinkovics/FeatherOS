@@ -61,6 +61,11 @@ bool ImageHead(std::string_view name, std::string_view head)
     {
         return head.substr(0, 2) == "BM";
     }
+    if ((EndsWithAnyCase(name, ".jpg") && name.size() > 4) ||
+        (EndsWithAnyCase(name, ".jpeg") && name.size() > 5))
+    {
+        return head.substr(0, 3) == "\xff\xd8\xff";
+    }
     return false;
 }
 

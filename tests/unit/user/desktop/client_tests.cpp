@@ -2000,7 +2000,7 @@ TEST_CASE("popup client: open, draw, done, destroy and open again", "[desktop][c
     CHECK(rig.peer.bad_unmaps == 0);
 }
 
-TEST_CASE("popup client: a tooltip may belong to a popup, a popup only to a window",
+TEST_CASE("popup client: a popup or tooltip may belong to a popup, nothing to a tooltip",
           "[desktop][client][popup]")
 {
     Rig rig;
@@ -2013,7 +2013,10 @@ TEST_CASE("popup client: a tooltip may belong to a popup, a popup only to a wind
     REQUIRE(popup.Open(window, TestPlacement, 20, 12, PopupKind::Popup));
     REQUIRE(DrawPopup(&popup, 0x80808080));
 
-    CHECK_FALSE(second.Open(*popup.Surface(), TestPlacement, 10, 8, PopupKind::Popup));
+    REQUIRE(second.Open(*popup.Surface(), TestPlacement, 10, 8, PopupKind::Popup));
+    CHECK(rig.peer.surfaces.at(second.Surface()->Number()).place.parent ==
+          popup.Surface()->Number());
+    second.Destroy();
     REQUIRE(tip.Open(*popup.Surface(), TestPlacement, 10, 8, PopupKind::Tooltip));
     CHECK(tip.Surface()->Role() == W::RoleTooltip);
     const auto& place = rig.peer.surfaces.at(tip.Surface()->Number()).place;
@@ -3004,6 +3007,31 @@ TEST_CASE("client: popups end with the compositor and are never named to the nex
     Search(&rig);
     popup.Destroy();
     rig.Settle();
+    CHECK(rig.peer.surfaces.size() == 1);
+    CHECK(rig.peer.violations.empty());
+}
+
+TEST_CASE("client: a popup chain ends with the compositor, in any order of destruction",
+          "[desktop][client][popup]")
+{
+    Rig rig;
+    rig.connection->SetReconnect(true);
+    Window window;
+    REQUIRE(rig.Make(&window));
+    REQUIRE(Draw(&window, 0x30303030, {0, 0, 4, 4}));
+    Popup menu;
+    REQUIRE(menu.Open(window, TestPlacement, 20, 12, PopupKind::Popup));
+    REQUIRE(DrawPopup(&menu, 0x10101010));
+    Popup submenu;
+    REQUIRE(submenu.Open(*menu.Surface(), TestPlacement, 20, 12, PopupKind::Popup));
+    REQUIRE(DrawPopup(&submenu, 0x20202020));
+    Lose(&rig);
+    CHECK(menu.Done());
+    CHECK(submenu.Done());
+    CHECK(std::count(rig.events.log.begin(), rig.events.log.end(), "popup done") == 2);
+    menu.Destroy();
+    submenu.Destroy();
+    Search(&rig);
     CHECK(rig.peer.surfaces.size() == 1);
     CHECK(rig.peer.violations.empty());
 }

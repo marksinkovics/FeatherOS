@@ -63,6 +63,9 @@ enum class SessionLook : uint32_t
 constexpr uint32_t SetSessionNoFade = 1;
 
 constexpr uint32_t ControlAppIdLength = 64;
+// The names of the session's services, granted like apps but with no dock item while windowless.
+constexpr char ReaderAppId[] = "reader";
+constexpr char PortalAppId[] = "portal";
 constexpr uint32_t MaxOutputSide = 16384;
 
 enum class ControlOp : uint16_t

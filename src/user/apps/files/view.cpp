@@ -1800,8 +1800,9 @@ void View::ContextMenu(UI::Point point)
     if (item)
     {
         menu.AddItem("Open", [this] { OpenSelected(); });
-        menu.AddItem("Open With Notes", [this] { OpenWith(NotesApp); });
-        menu.AddItem("Open With Viewer", [this] { OpenWith(ViewerApp); });
+        UI::MenuModel& with = menu.AddSubmenu("Open With");
+        with.AddItem("Notes", [this] { OpenWith(NotesApp); });
+        with.AddItem("Viewer", [this] { OpenWith(ViewerApp); });
         menu.AddItem("Copy", [this] { CopySelected(); }).enabled = CurrentMenuState().copy;
         if (m_model.InTrash())
         {

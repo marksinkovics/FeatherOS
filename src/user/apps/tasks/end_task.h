@@ -21,8 +21,8 @@ struct EndDecision
     std::string reason;
 };
 
-// `row` is null for no selection. Process 1 is never ended, and a process of another user is only
-// listed (the kernel would refuse it too, but the button says so first).
+// `row` is null for no selection. Process 1 and the file portal are never ended, and a process of
+// another user is only listed (the kernel would refuse it too, but the button says so first).
 EndDecision DecideEnd(const Row* row, uint64_t own_user);
 
 std::string QuestionTitle(const std::string& name);

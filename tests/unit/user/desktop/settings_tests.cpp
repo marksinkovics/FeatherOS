@@ -46,7 +46,7 @@ Settings Changed()
     settings.repeat_delay = 800;
     settings.repeat_rate = 40;
     settings.screenshot_folder = FeatherOS::Screenshot::Folder::Home;
-    settings.others = {{"dock.autohide", "on"}, {"favorites", "files,notes"}, {"future.key", "x"}};
+    settings.others = {{"dock.later", "on"}, {"favorites", "files,notes"}, {"future.key", "x"}};
     return settings;
 }
 
@@ -276,16 +276,16 @@ TEST_CASE("an empty dock list is a list, a missing one is the default", "[settin
 TEST_CASE("unknown keys and the keys that do nothing are kept in order", "[settings]")
 {
     const Settings settings = Parse(
-        "zzz=1\ndock.autohide=on\nbar.extra=clock,cpu\ndesktop.hint=off\n"
+        "zzz=1\ndock.later=on\nbar.extra=clock,cpu\ndesktop.hint=off\n"
         "bar.hint=on\nfavorites=a,b\nrecent=c\nfuture.thing=ok\n");
     REQUIRE(settings.others.size() == 8);
     CHECK(settings.others[0].first == "zzz");
-    CHECK(settings.others[1] == std::make_pair(std::string("dock.autohide"), std::string("on")));
+    CHECK(settings.others[1] == std::make_pair(std::string("dock.later"), std::string("on")));
     CHECK(settings.others[7].first == "future.thing");
     const std::string text = FormatSettings(settings);
-    CHECK(text.find("dock.autohide=on\n") != std::string::npos);
+    CHECK(text.find("dock.later=on\n") != std::string::npos);
     CHECK(text.find("future.thing=ok\n") != std::string::npos);
-    CHECK(text.find("zzz=1\n") < text.find("dock.autohide=on\n"));
+    CHECK(text.find("zzz=1\n") < text.find("dock.later=on\n"));
 }
 
 TEST_CASE("an unknown key's odd value is kept as it is", "[settings]")
@@ -989,7 +989,8 @@ TEST_CASE("settings T20: bar.items is a list of status names, in order, and may 
           "[settings]")
 {
     CHECK(DefaultSettings().bar_items ==
-          std::vector<std::string>{"quill", "workspaces", "notifications", "clock"});
+          std::vector<std::string>{"quill",   "workspaces",    "cpu",
+                                   "network", "notifications", "clock"});
     std::vector<std::string> problems;
     CHECK(Parse("bar.items=clock,quill\n", &problems).bar_items ==
           std::vector<std::string>{"clock", "quill"});
@@ -1000,7 +1001,7 @@ TEST_CASE("settings T20: bar.items is a list of status names, in order, and may 
     CHECK(FormatSettings(empty).find("bar.items=\n") != std::string::npos);
     CHECK(Parse(FormatSettings(empty)).bar_items.empty());
 
-    for (const char* bad : {"bar.items=cpu\n", "bar.items=clock,clock\n",
+    for (const char* bad : {"bar.items=sound\n", "bar.items=clock,clock\n",
                             "bar.items=clock,,quill\n", "bar.items=Clock\n"})
     {
         problems.clear();

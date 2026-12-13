@@ -1,10 +1,8 @@
 import os
 import re
-import struct
 import subprocess
 import tempfile
 import time
-import zlib
 from pathlib import Path
 
 import create_usb_disks as usb_disks
@@ -28,6 +26,9 @@ from smoke.disk_checks import (
 from smoke.qemu import SendQmpCommand
 from smoke.terminal import SHELL_PROMPT
 
+POPUP_MAPPED = re.compile(
+    rb"compositor: popup \d+ mapped (-?\d+) -?\d+ (\d+) \d+"
+)
 TYPED = "smoke test"
 # The apps run as the person of a real session, not as root.
 USER = "feather"
@@ -65,7 +66,10 @@ PARTS = (
     "settings",
     "notes",
     "tasks",
+    "tasks-admin",
+    "settings-admin",
     "viewer",
+    "viewer-jpeg",
     "files-usb",
     "portal",
     "portalnotes",
@@ -105,6 +109,110 @@ TASKS_SCRIPT = (
     "dump",
 )
 TASKS_LISTED, TASKS_ROOT, TASKS_ASKED, TASKS_ENDED = 4, 7, 12, 17
+
+# B1: the Services tab's Stop and Start through the real administrator's
+# dialog, the password typed by keys. The uitest clock is virtual and sudo
+# runs in real time, so every wait is long.
+TASKS_ADMIN_ROW = "tasks/Table:Services/Row:{}"
+TASKS_ADMIN_SCRIPT = (
+    "wait Table Processes --timeout 600000",
+    "click Tab Services",
+    f"wait {TASKS_ADMIN_ROW.format('dhcp')} --timeout 600000",
+    f"do {TASKS_ADMIN_ROW.format('dhcp')} Select",
+    "advance 500",
+    "dump",
+    "do Button Stop Press",
+    "wait Button Cancel --timeout 5000",
+    "dump",
+    "key W R O N G Enter",
+    "wait Button 'Try Again' --timeout 600000",
+    "dump",
+    "do Button OK Press",
+    "advance 500",
+    "do Button Stop Press",
+    "wait Button Cancel --timeout 5000",
+    "key F E A T H E R Enter",
+    f"wait {TASKS_ADMIN_ROW.format('dhcp')}/Cell:Stopped --timeout 600000",
+    "advance 3000",
+    "dump",
+    f"do {TASKS_ADMIN_ROW.format('httpd')} Select",
+    "advance 500",
+    "do Button Start Press",
+    "wait Button Cancel --timeout 5000",
+    "key F E A T H E R Enter",
+    f"wait {TASKS_ADMIN_ROW.format('httpd')}/Cell:Running --timeout 600000",
+    "advance 3000",
+    "dump",
+)
+TASKS_ADMIN_RUNNING, TASKS_ADMIN_ASKED, TASKS_ADMIN_REFUSED = 6, 9, 12
+TASKS_ADMIN_STOPPED, TASKS_ADMIN_STARTED = 20, 28
+
+# D1: Settings' administrator rows through the real dialog, typed by keys, in
+# two desktop sessions with the serial console checking between them. After
+# Change Password the DNS dialog takes the new password; the second session
+# changes it back.
+SETTINGS_ADMIN_PASSWORD_KEYS = "F E A T H E R"
+SETTINGS_ADMIN_DNS = "192.0.2.53"
+SETTINGS_ADMIN_PAGE = b"<h1>FeatherOS</h1>"
+SETTINGS_ADMIN_TIMEOUT_SECONDS = 600
+
+
+def SettingsAdminChange(current, new):
+    return (
+        "wait Button 'Change Password' Enabled --timeout 600000",
+        "do Button 'Change Password' Press",
+        "wait Button Cancel --timeout 5000",
+        f"key {current} Enter {new} Enter {new} Enter",
+        "advance 3000",
+        "wait Button 'Change Password' Enabled --timeout 600000",
+        "advance 3000",
+        "dump",
+    )
+
+
+SETTINGS_ADMIN_NEW_KEYS = f"{SETTINGS_ADMIN_PASSWORD_KEYS} 2"
+SETTINGS_ADMIN_SCRIPTS = (
+    (
+        "wait ListItem Sharing --timeout 600000",
+        "do ListItem Sharing Press",
+        "wait Switch 'Web server' Enabled --timeout 600000",
+        "dump",
+        "do Switch 'Web server' Toggle",
+        "wait Button Cancel --timeout 5000",
+        f"key {SETTINGS_ADMIN_PASSWORD_KEYS} Enter",
+        "advance 3000",
+        "wait Switch 'Web server' Enabled --timeout 600000",
+        "advance 3000",
+        "dump",
+        "do Button 'All Settings' Press",
+        "wait ListItem Users --timeout 60000",
+        "do ListItem Users Press",
+        *SettingsAdminChange(
+            SETTINGS_ADMIN_PASSWORD_KEYS, SETTINGS_ADMIN_NEW_KEYS
+        ),
+        "do Button 'All Settings' Press",
+        "wait ListItem Network --timeout 60000",
+        "do ListItem Network Press",
+        "wait TextField 'DNS server' Enabled --timeout 600000",
+        f"do TextField 'DNS server' SetText {SETTINGS_ADMIN_DNS}",
+        "advance 500",
+        "do Button Apply Press",
+        "wait Button Cancel --timeout 5000",
+        f"key {SETTINGS_ADMIN_NEW_KEYS} Enter",
+        "advance 3000",
+        "wait TextField 'DNS server' Enabled --timeout 600000",
+        "advance 3000",
+        "dump",
+    ),
+    (
+        "wait ListItem Users --timeout 600000",
+        "do ListItem Users Press",
+        *SettingsAdminChange(
+            SETTINGS_ADMIN_NEW_KEYS, SETTINGS_ADMIN_PASSWORD_KEYS
+        ),
+    ),
+)
+SETTINGS_ADMIN_SCRIPT_PATHS = ("/tmp/s", "/tmp/s2")
 
 # T32: `portaltest`, a confined app, opens and saves through the portal's
 # dialog, which `uitest` drives. The dialog hides ~/Library, and a save name
@@ -178,94 +286,64 @@ PORTALNOTES_SCRIPT = (
     number for number, line in enumerate(PORTAL_SCRIPT, 1) if line == "dump"
 ]
 
-# V2: Files opens a PNG of the disk (tools/create_test_disk.py) in the Viewer
-# on a double click that `uitest` makes; the window's screenshot is read back
-# by debugfs. The picture is 64 x 48 in four quadrants and fits at 100 %.
+# V2 and V4: Files opens a picture of the disk (tools/create_test_disk.py) in
+# the Viewer on a double click that `uitest` makes; the window's pixels are
+# read from QEMU's screen dump, as the tester's view lets `uitest` write no
+# screenshot. The pictures are in four quadrants and fit at 100 %.
+# The JPEG's colours are what YCbCr rounding leaves of the PNG's.
 VIEWER_SCRIPT_PATH = "/tmp/v"
-VIEWER_SHOT = f"{HOME}/viewer.png"
-VIEWER_TITLE = "picture.png - 64 x 48"
-VIEWER_SIZE = (64, 48)
-VIEWER_COLORS = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255))
-VIEWER_SCRIPT = (
-    "wait ListItem picture.png --timeout 600000",
-    "click --double ListItem picture.png",
-    "wait Image picture.png --timeout 600000",
-    "advance 500",
-    f"screenshot --window viewer {VIEWER_SHOT}",
-    "dump --desktop",
-)
-VIEWER_SHOT_STEP, VIEWER_DESKTOP_STEP = 5, 6
+VIEWER_PICTURES = {
+    "viewer": (
+        "picture.png",
+        (64, 48),
+        ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)),
+    ),
+    "viewer-jpeg": (
+        "picture.jpg",
+        (64, 64),
+        ((254, 0, 0), (0, 255, 1), (0, 0, 254), (255, 255, 255)),
+    ),
+}
+
+
+def ViewerTitle(part):
+    name, (width, height), _ = VIEWER_PICTURES[part]
+    return f"{name} - {width} x {height}"
+
+
+def ViewerScript(part):
+    name = VIEWER_PICTURES[part][0]
+    return (
+        f"wait ListItem {name} --timeout 600000",
+        f"click --double ListItem {name}",
+        f"wait Image {name} --timeout 600000",
+        "advance 500",
+        "dump --desktop",
+    )
+
+
+VIEWER_DESKTOP_STEP = 5
 
 # U2b: Files ejects the stick on Super+E, with its folder on the stick. An app
-# that `desktop` starts never holds Mount, so the compositor starts this Files
-# itself (--start-role) and it holds the compositor's rights. The kernel's
-# line, Files' places line and the /proc/mounts text it logs after the call
-# must all show the stick gone. (The role is `assistive`, the one `uitest`
-# would take, so the keys come from QEMU; the `nop` app only gives the command
-# the --start that the harness splits its echo at.)
+# never holds Mount, the compositor runs in a view and a person's reader has no
+# Mount either, so this case runs `desktop --user root` (not a person's
+# session) and `desktop` starts Files itself (--start-assistive), with all its
+# rights and no view. The kernel's line, Files' places line and the
+# /proc/mounts text it logs after the call must all show the stick gone. (The
+# role is `assistive`, the one `uitest` would take, so the keys come from QEMU;
+# the `nop` app only gives the command the --start that the harness splits its
+# echo at.)
 USB_EJECTED = b"Storage: sda: ejected, safe to unplug"
 USB_EJECT_SECONDS = 60
 # U4c, S1: a file of Home is copied to the stick with Super+C and Super+V,
-# and the stick's small file back into Home, before the eject. This Files has
-# no HOME, so its Home is "/"; ZZseed.txt sorts last there and USBFILE.TXT
+# and the stick's small file back into Home, before the eject. This Files gets
+# HOME=/home from the shell; ZZseed.txt sorts last there and USBFILE.TXT
 # last on the stick, so End selects them. The log cannot be read while the
 # guest runs, so each step waits a fixed time.
-USB_SEED = "/ZZseed.txt"
+USB_SEED = "/home/ZZseed.txt"
 USB_SEED_NAME = "ZZseed.txt"
 USB_SEED_TEXT = "usbseed"
 USB_COPY_SECONDS = 4
-
-
-def DecodePng(data):
-    """(width, height, rows of pixel tuples) of an 8-bit RGB or RGBA PNG."""
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
-        raise ValueError("not a PNG")
-    offset = 8
-    header = b""
-    packed = b""
-    while offset < len(data):
-        (length,) = struct.unpack_from(">I", data, offset)
-        kind = data[offset + 4 : offset + 8]
-        body = data[offset + 8 : offset + 8 + length]
-        offset += length + 12
-        if kind == b"IHDR":
-            header = body
-        elif kind == b"IDAT":
-            packed += body
-    width, height, depth, colour = struct.unpack(">IIBB", header[:10])
-    if depth != 8 or colour not in (2, 6):
-        raise ValueError(f"unexpected PNG header {header!r}")
-    step = 3 if colour == 2 else 4
-    stream = zlib.decompress(packed)
-    stride = width * step
-    rows = []
-    previous = bytearray(stride)
-    for y in range(height):
-        start = y * (stride + 1)
-        kind = stream[start]
-        line = bytearray(stream[start + 1 : start + 1 + stride])
-        for x in range(stride):
-            left = line[x - step] if x >= step else 0
-            up = previous[x]
-            corner = previous[x - step] if x >= step else 0
-            if kind == 1:
-                line[x] = (line[x] + left) & 255
-            elif kind == 2:
-                line[x] = (line[x] + up) & 255
-            elif kind == 3:
-                line[x] = (line[x] + (left + up) // 2) & 255
-            elif kind == 4:
-                guess = left + up - corner
-                near = min(
-                    (abs(guess - left), left),
-                    (abs(guess - up), up),
-                    (abs(guess - corner), corner),
-                    key=lambda pair: pair[0],
-                )[1]
-                line[x] = (line[x] + near) & 255
-        rows.append([tuple(line[i : i + 3]) for i in range(0, stride, step)])
-        previous = line
-    return width, height, rows
 
 
 def Box(rows, color):
@@ -310,12 +388,14 @@ class Apps(GamesPart, ShellUi):
             self.apps_part = "games"
         if self.apps_part == "games":
             self.timeout = GAMES_TIMEOUT_SECONDS
+        if self.apps_part == "settings-admin":
+            self.timeout = SETTINGS_ADMIN_TIMEOUT_SECONDS
         if self.apps_part not in PARTS:
             raise RuntimeError(
                 f"APPS_PART={self.apps_part} is not terminal, files, "
-                "settings, notes, tasks, viewer, files-usb, together or games"
-                "settings, notes, tasks, portal, portalnotes, together or "
-                "games"
+                "settings, notes, tasks, tasks-admin, settings-admin, "
+                "viewer, viewer-jpeg, files-usb, portal, portalnotes, "
+                "together or games"
             )
 
     @property
@@ -326,10 +406,13 @@ class Apps(GamesPart, ShellUi):
         started = {
             "notes": "notes,calculator",
             "tasks": "tasks,busy",
+            "tasks-admin": "tasks",
+            "settings-admin": "settings",
             "portal": "portaltest",
             "portalnotes": "notes",
             "files": "files",
             "viewer": "files",
+            "viewer-jpeg": "files",
             "files-usb": "nop",
             "settings": "settings",
             "terminal": "terminal,terminal2",
@@ -342,14 +425,18 @@ class Apps(GamesPart, ShellUi):
             compositor += (
                 f" --start-role tester 'uitest --script {TASKS_SCRIPT_PATH}'"
             )
-        if self.apps_part == "viewer":
+        if self.apps_part == "tasks-admin":
+            compositor += (
+                f" --start-role tester 'uitest --script {TASKS_SCRIPT_PATH}'"
+            )
+        if self.apps_part == "settings-admin":
+            compositor += (
+                " --start-role tester 'uitest --script "
+                f"{SETTINGS_ADMIN_SCRIPT_PATHS[run]}'"
+            )
+        if self.apps_part in VIEWER_PICTURES:
             compositor += (
                 f" --start-role tester 'uitest --script {VIEWER_SCRIPT_PATH}'"
-            )
-        if self.apps_part == "files-usb":
-            compositor += (
-                f" --start-role assistive 'files --log {FILES_LOG}"
-                f" {STICK_POINT}'"
             )
         if self.apps_part == "portal":
             compositor += (
@@ -360,9 +447,16 @@ class Apps(GamesPart, ShellUi):
                 " --start-role tester 'uitest --script "
                 f"{PORTALNOTES_SCRIPT_PATH}'"
             )
+        user = USER
+        reader = ""
+        if self.apps_part == "files-usb":
+            user = "root"
+            reader = (
+                f'--start-assistive "files --log {FILES_LOG} {STICK_POINT}" '
+            )
         return (
-            f"desktop --user {USER} --log --apps /tmp/apps "
-            f"--start {started} "
+            f"desktop --user {user} --log --apps /tmp/apps "
+            f"--start {started} {reader}"
             f'--shell "deskshell --log {STATUS} --apps /tmp/apps{hook}" '
             f'--compositor "{compositor}"\n'
         )
@@ -405,7 +499,13 @@ class Apps(GamesPart, ShellUi):
         if self.apps_part == "tasks":
             yield from self.TasksMain()
             return
-        if self.apps_part == "viewer":
+        if self.apps_part == "tasks-admin":
+            yield from self.TasksAdminMain()
+            return
+        if self.apps_part == "settings-admin":
+            yield from self.SettingsAdminMain()
+            return
+        if self.apps_part in VIEWER_PICTURES:
             yield from self.ViewerMain()
             return
         if self.apps_part == "files-usb":
@@ -685,6 +785,9 @@ class Apps(GamesPart, ShellUi):
         time.sleep(2)
         yield from self.Switch("Files")
         self.NewFolder(KEPT)
+        yield from self.FilesSubmenu()
+        if self.failure is not None:
+            return
         self.NewFolder(TRASHED)
         self.Tap("delete")
         time.sleep(2)
@@ -706,6 +809,38 @@ class Apps(GamesPart, ShellUi):
             "the Files window closed",
             lambda scene: self.Frame(scene, "Files") is None,
         )
+
+    def FilesSubmenu(self):
+        """Opens the selected item's context menu by key, then its "Open With"
+        child menu: a popup of a popup, beside its parent."""
+        self.stage = "the Open With child menu"
+        mark = len(self.out)
+        self.Tap("shift", "f10")
+        for count in (1, 2):
+            deadline = time.monotonic() + 30
+            while len(POPUP_MAPPED.findall(self.out[mark:])) < count:
+                if time.monotonic() > deadline:
+                    self.failure = f"popup {count} never mapped"
+                    return
+                yield
+            if count == 1:
+                time.sleep(1)
+                self.Tap("down")
+                time.sleep(1)
+                self.Tap("right")
+        menu, child = [
+            (int(x), int(w))
+            for x, w in POPUP_MAPPED.findall(self.out[mark:])[:2]
+        ]
+        # Beside the menu, on either side: their shadows may overlap.
+        if abs(child[0] - menu[0]) < min(child[1], menu[1]) // 2:
+            self.failure = f"the child menu covers its parent: {menu} {child}"
+            return
+        time.sleep(1)
+        self.Tap("esc")
+        time.sleep(1)
+        self.Tap("esc")
+        time.sleep(2)
 
     def Qmp(self, execute, arguments):
         self.command_id += 1
@@ -863,7 +998,7 @@ class Apps(GamesPart, ShellUi):
             log = Debugfs(debugfs, str(volume), f"cat {FILES_LOG}").decode()
             seed = Debugfs(debugfs, str(volume), f"cat {USB_SEED}")
             back = Debugfs(
-                debugfs, str(volume), f"cat /{usb_disks.SMALL_FILE}"
+                debugfs, str(volume), f"cat /home/{usb_disks.SMALL_FILE}"
             )
             clean = E2fsck(str(volume))
         if clean is not None:
@@ -895,6 +1030,10 @@ class Apps(GamesPart, ShellUi):
         return None
 
     def ViewerMain(self):
+        script, title = (
+            ViewerScript(self.apps_part),
+            ViewerTitle(self.apps_part),
+        )
         self.stage = "waiting for the keyboard and the tablet"
         while b'"QEMU USB Tablet" hid' not in self.out:
             yield
@@ -906,11 +1045,8 @@ class Apps(GamesPart, ShellUi):
             "echo name=Viewer > /tmp/apps/viewer.app",
             "echo command=/system/viewer >> /tmp/apps/viewer.app",
             "echo rights=ipc >> /tmp/apps/viewer.app",
-            f'echo "{VIEWER_SCRIPT[0]}" > {VIEWER_SCRIPT_PATH}',
-            *(
-                f'echo "{line}" >> {VIEWER_SCRIPT_PATH}'
-                for line in VIEWER_SCRIPT[1:]
-            ),
+            f'echo "{script[0]}" > {VIEWER_SCRIPT_PATH}',
+            *(f'echo "{line}" >> {VIEWER_SCRIPT_PATH}' for line in script[1:]),
         ):
             yield from self.Shell(line)
         mark = len(self.out)
@@ -919,66 +1055,65 @@ class Apps(GamesPart, ShellUi):
             return
         yield from self.Until(
             mark,
-            f"the Viewer window titled {VIEWER_TITLE}",
-            lambda scene: self.Frame(scene, VIEWER_TITLE) is not None,
+            f"the Viewer window titled {title}",
+            lambda scene: self.Frame(scene, title) is not None,
         )
-        self.stage = "the script that takes the window's picture"
-        while Segment(self.out, len(VIEWER_SCRIPT))[1] is None:
+        self.stage = "the script that reads the desktop's windows"
+        while Segment(self.out, len(script))[1] is None:
             yield
         self.failure = self.ViewerChecked()
         if self.failure is not None:
             return
+        self.stage = "the picture on the screen"
+        yield from self.Raise(title)
+        frame = self.Frame(self.SceneOf(0), title)
+        if frame is None:
+            self.failure = f"the window titled {title} is gone"
+            return
+        failure = self.Dump(lambda pixels: self.ViewerPicture(pixels, frame))
+        if failure is not None:
+            self.failure = failure
 
     def ViewerChecked(self):
-        for number in range(1, len(VIEWER_SCRIPT) + 1):
+        script, title = (
+            ViewerScript(self.apps_part),
+            ViewerTitle(self.apps_part),
+        )
+        for number in range(1, len(script) + 1):
             text, code = Segment(self.out, number)
             if code != 0:
                 return (
-                    f"uitest step {number} ({VIEWER_SCRIPT[number - 1]}) "
+                    f"uitest step {number} ({script[number - 1]}) "
                     f"exited with {code}: {text!r}"
                 )
-        if (
-            VIEWER_TITLE.encode()
-            not in Segment(self.out, VIEWER_DESKTOP_STEP)[0]
-        ):
-            return f"the desktop's windows do not name {VIEWER_TITLE}"
+        if title.encode() not in Segment(self.out, VIEWER_DESKTOP_STEP)[0]:
+            return f"the desktop's windows do not name {title}"
         return None
 
-    def ViewerCheck(self):
-        debugfs = FindE2fsprogs("debugfs")
-        e2fsck = FindE2fsprogs("e2fsck")
-        if debugfs is None or e2fsck is None:
-            return "debugfs not found; install e2fsprogs"
-        with tempfile.TemporaryDirectory() as work:
-            volume = Path(work) / "root.img"
-            volume.write_bytes(
-                PartitionBytes(self.args.disk, ROOT_START, FAT16_START)
-            )
-            subprocess.run([e2fsck, "-fy", str(volume)], capture_output=True)
-            shot = Debugfs(debugfs, str(volume), f"cat {VIEWER_SHOT}")
-            clean = E2fsck(str(volume))
-        if clean is not None:
-            return clean
-        try:
-            _width, _height, rows = DecodePng(shot)
-        except (ValueError, zlib.error, struct.error) as error:
-            return f"{VIEWER_SHOT} is not a PNG ({error}): {shot[:16]!r}"
-        boxes = [Box(rows, color) for color in VIEWER_COLORS]
-        if None in boxes:
-            return f"the screenshot lacks a quadrant colour: {boxes}"
-        half = (VIEWER_SIZE[0] // 2, VIEWER_SIZE[1] // 2)
-        for box in boxes:
-            if (box[2] - box[0] + 1, box[3] - box[1] + 1) != half:
-                return f"a quadrant is not {half[0]} x {half[1]}: {boxes}"
-        red, green, blue, white = boxes
-        if (
-            green[0] != red[2] + 1
-            or green[1] != red[1]
-            or blue[0] != red[0]
-            or blue[1] != red[3] + 1
-            or white[:2] != (green[0], blue[1])
+    def ViewerPicture(self, pixels, frame):
+        rows = [
+            [
+                tuple(pixels[3 * (y * self.width + x) :][:3])
+                for x in range(frame["x"], frame["x"] + frame["w"])
+            ]
+            for y in range(frame["y"], frame["y"] + frame["h"])
+        ]
+        _name, size, colors = VIEWER_PICTURES[self.apps_part]
+        # White is also the title's and the pointer's, so the red quadrant
+        # places the other three.
+        half_x, half_y = size[0] // 2, size[1] // 2
+        red = Box(rows, colors[0])
+        if red is None or (red[2] - red[0] + 1, red[3] - red[1] + 1) != (
+            half_x,
+            half_y,
         ):
-            return f"the quadrants are not in place: {boxes}"
+            return f"the red quadrant is not {half_x} x {half_y}: {red}"
+        for index, color in enumerate(colors[1:], 1):
+            left = red[0] + half_x * (index % 2)
+            top = red[1] + half_y * (index // 2)
+            for row in rows[top : top + half_y]:
+                if row[left : left + half_x] != [color] * half_x:
+                    return f"quadrant {index} is not {color}"
         return None
 
     def TasksMain(self):
@@ -1035,6 +1170,233 @@ class Apps(GamesPart, ShellUi):
             "the window closed",
             lambda scene: self.Frame(scene, "Task Manager") is None,
         )
+
+    def TasksAdminMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        for line in (
+            "mkdir /tmp/apps",
+            "echo name=Task Manager > /tmp/apps/tasks.app",
+            "echo command=/system/taskmanager >> /tmp/apps/tasks.app",
+            "echo role=tasks >> /tmp/apps/tasks.app",
+            "echo flags=single >> /tmp/apps/tasks.app",
+            f'echo "{TASKS_ADMIN_SCRIPT[0]}" > {TASKS_SCRIPT_PATH}',
+            *(
+                f'echo "{line}" >> {TASKS_SCRIPT_PATH}'
+                for line in TASKS_ADMIN_SCRIPT[1:]
+            ),
+        ):
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Until(
+            mark,
+            "the Task Manager window",
+            lambda scene: self.Frame(scene, "Task Manager") is not None,
+        )
+        self.stage = "the script that stops and starts services"
+        while Segment(self.out, len(TASKS_ADMIN_SCRIPT))[1] is None:
+            yield
+        self.failure = self.TasksAdminChecked()
+        if self.failure is not None:
+            return
+        mark = len(self.out)
+        self.SuperKey("w")
+        yield from self.Until(
+            mark,
+            "the window closed",
+            lambda scene: self.Frame(scene, "Task Manager") is None,
+        )
+        # What init says is read over the serial line, once the desktop is
+        # gone: the console is the desktop's until then.
+        self.stage = "the shell again"
+        mark = len(self.out)
+        self.Type(b"\x03")
+        while SHELL_PROMPT.search(self.out, mark) is None:
+            yield
+        self.stage = "service list"
+        mark = len(self.out)
+        self.Type(b"service list\n")
+        while SHELL_PROMPT.search(self.out, mark) is None:
+            yield
+        listed = self.out[mark:]
+        if re.search(rb"^dhcp +stopped\b", listed, re.MULTILINE) is None:
+            self.failure = "service list does not show dhcp stopped"
+        elif re.search(rb"^httpd +running\b", listed, re.MULTILINE) is None:
+            self.failure = "service list does not show httpd running"
+
+    def TasksAdminChecked(self):
+        steps = {}
+        for number in range(1, len(TASKS_ADMIN_SCRIPT) + 1):
+            steps[number] = Segment(self.out, number)
+        for number, (_text, code) in steps.items():
+            if code != 0:
+                return (
+                    f"uitest step {number} ({TASKS_ADMIN_SCRIPT[number - 1]}) "
+                    f"exited with {code}"
+                )
+
+        def Button(text, name):
+            return re.search(rb'Button "' + name + rb'" \{([^}]*)\}', text)
+
+        running = steps[TASKS_ADMIN_RUNNING][0]
+        stop, start = Button(running, b"Stop"), Button(running, b"Start")
+        if stop is None or b"Enabled" not in stop.group(1):
+            return "Stop was not enabled for the running dhcp"
+        if start is None or b"Enabled" in start.group(1):
+            return "Start was enabled for the running dhcp"
+        if b"Stop the service dhcp" not in steps[TASKS_ADMIN_ASKED][0]:
+            return "the dialog did not say what Stop asks"
+        refused = steps[TASKS_ADMIN_REFUSED][0]
+        if b"Not changed" not in refused:
+            return "a wrong password did not show Not changed"
+        if b"sudo: wrong password" not in refused:
+            return "Not changed did not show sudo's line"
+        for number, name, word in (
+            (TASKS_ADMIN_STOPPED, b"dhcp", b"Stopped"),
+            (TASKS_ADMIN_STARTED, b"httpd", b"Running"),
+        ):
+            if (
+                re.search(
+                    rb'Row "'
+                    + name
+                    + rb'" \{[^}]*\}\s+Cell "'
+                    + name
+                    + rb'" \{[^}]*\}\s+Cell "'
+                    + word
+                    + rb'"',
+                    steps[number][0],
+                )
+                is None
+            ):
+                return f"{name.decode()} is not {word.decode()} in the list"
+        return None
+
+    def SettingsAdminMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        lines = [
+            "mkdir /tmp/apps",
+            "echo name=Settings > /tmp/apps/settings.app",
+            "echo command=/system/settings >> /tmp/apps/settings.app",
+            "echo role=settings >> /tmp/apps/settings.app",
+            "echo flags=single >> /tmp/apps/settings.app",
+        ]
+        for script, path in zip(
+            SETTINGS_ADMIN_SCRIPTS, SETTINGS_ADMIN_SCRIPT_PATHS
+        ):
+            lines.append(f'echo "{script[0]}" > {path}')
+            lines.extend(f'echo "{line}" >> {path}' for line in script[1:])
+        for line in lines:
+            yield from self.Shell(line)
+
+        steps = yield from self.SettingsAdminSession(0)
+        if self.failure is not None:
+            return
+        web = [
+            re.search(rb'Switch "Web server" \{([^}]*)\}', steps[number])
+            for number in self.DumpSteps(0)[:2]
+        ]
+        if None in web:
+            self.failure = "the Web server switch is not in the dump"
+        elif b"Checked" in web[0].group(1):
+            self.failure = "Web server was on before it was switched"
+        elif b"Checked" not in web[1].group(1):
+            self.failure = "Web server is not on after the dialog"
+        if self.failure is not None:
+            return
+        output = yield from self.Serial("fetch http://127.0.0.1/")
+        if SETTINGS_ADMIN_PAGE not in output:
+            self.failure = "fetch did not return the /srv/www index"
+            return
+        yield from self.SudoAccepts("feather2", "feather")
+        if self.failure is not None:
+            return
+
+        yield from self.SettingsAdminSession(1)
+        if self.failure is not None:
+            return
+        yield from self.SudoAccepts("feather", "feather2")
+
+    def DumpSteps(self, run):
+        return [
+            number
+            for number, line in enumerate(SETTINGS_ADMIN_SCRIPTS[run], 1)
+            if line == "dump"
+        ]
+
+    def SettingsAdminSession(self, run):
+        """Runs script `run` in its own desktop, returns what each step
+        printed, and leaves the shell at its prompt."""
+        script = SETTINGS_ADMIN_SCRIPTS[run]
+        mark = len(self.out)
+        yield from self.StartCompositor(run)
+        if self.failure is not None:
+            return {}
+        yield from self.Until(
+            mark,
+            "the Settings window",
+            lambda scene: self.Frame(scene, "Settings") is not None,
+        )
+        self.stage = f"script {run} of Settings' administrator rows"
+        steps = {}
+        for number, line in enumerate(script, 1):
+            while True:
+                text, code = Segment(self.out[mark:], number)
+                if code is not None:
+                    break
+                yield
+            if code != 0:
+                self.failure = (
+                    f"uitest step {number} ({line}) exited with {code}"
+                )
+                return steps
+            steps[number] = text
+        for number in self.DumpSteps(run):
+            if b"Not changed" in steps[number]:
+                self.failure = f"uitest step {number} shows Not changed"
+                return steps
+        closed = len(self.out)
+        self.SuperKey("w")
+        yield from self.Until(
+            closed,
+            "the Settings window closed",
+            lambda scene: self.Frame(scene, "Settings") is None,
+        )
+        self.stage = "the shell again"
+        mark = len(self.out)
+        self.Type(b"\x03")
+        while SHELL_PROMPT.search(self.out, mark) is None:
+            yield
+        self.shell_from = mark
+        return steps
+
+    def Serial(self, line):
+        """Types a line at the prompt and returns the output up to the next."""
+        self.stage = f"'{line}' on the serial console"
+        mark = len(self.out)
+        self.Type(line.encode() + b"\n")
+        while SHELL_PROMPT.search(self.out, mark) is None:
+            yield
+        self.shell_from = mark
+        return self.out[mark:]
+
+    def SudoAccepts(self, password, refused):
+        # `sudo -S` reads no ticket, so each line tests the password itself.
+        yield from self.Serial("su feather")
+        accepted = yield from self.Serial(f"echo {password} | sudo -S id")
+        rejected = yield from self.Serial(f"echo {refused} | sudo -S id")
+        yield from self.Serial("exit")
+        if b"uid=0(root)" not in accepted or b"exit status" in accepted:
+            self.failure = f"sudo did not accept the password {password}"
+        elif b"sudo: wrong password" not in rejected:
+            self.failure = f"sudo did not refuse the password {refused}"
 
     def PortalMain(self):
         self.stage = "waiting for the keyboard and the tablet"
@@ -1436,6 +1798,27 @@ class Apps(GamesPart, ShellUi):
             return f"{SETTINGS_FILE} does not hold theme.mode=light: {conf!r}"
         return None
 
+    def SettingsAdminCheck(self):
+        debugfs = FindE2fsprogs("debugfs")
+        e2fsck = FindE2fsprogs("e2fsck")
+        if debugfs is None or e2fsck is None:
+            return "debugfs not found; install e2fsprogs"
+        with tempfile.TemporaryDirectory() as work:
+            volume = Path(work) / "root.img"
+            volume.write_bytes(
+                PartitionBytes(self.args.disk, ROOT_START, FAT16_START)
+            )
+            subprocess.run([e2fsck, "-fy", str(volume)], capture_output=True)
+            text = Debugfs(debugfs, str(volume), "cat /etc/resolv.conf")
+        servers = [
+            line
+            for line in text.decode(errors="replace").split("\n")
+            if line.startswith("nameserver")
+        ]
+        if servers != [f"nameserver {SETTINGS_ADMIN_DNS}"]:
+            return f"/etc/resolv.conf has the name servers {servers!r}"
+        return None
+
     def Check(self, result):
         problem = super().Check(result)
         if problem is None and self.apps_part == "together":
@@ -1446,8 +1829,8 @@ class Apps(GamesPart, ShellUi):
             return self.SettingsCheck()
         if problem is None and self.apps_part == "files":
             return self.FilesCheck()
-        if problem is None and self.apps_part == "viewer":
-            return self.ViewerCheck()
+        if problem is None and self.apps_part == "settings-admin":
+            return self.SettingsAdminCheck()
         if problem is None and self.apps_part == "files-usb":
             return self.FilesUsbCheck()
         if problem is None and self.apps_part == "portal":

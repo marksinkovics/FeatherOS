@@ -12,8 +12,12 @@ namespace FeatherOS::FilesApp
 // rounded, so a size is never shown larger than it is.
 std::string FormatSize(uint64_t bytes);
 
-// "YYYY-MM-DD HH:MM" in UTC; the system has no time zone. A time before 1970 is "-".
+// "YYYY-MM-DD HH:MM" in the system's zone. A time before 1970 is "-".
 std::string FormatDate(int64_t seconds);
+#ifdef FEATHEROS_HOST_TEST
+// The host's libc does not read our zone files: a test supplies the zone, nullptr is UTC.
+void SetHostZone(int64_t (*zone)(int64_t epoch_seconds));
+#endif
 
 } // namespace FeatherOS::FilesApp
 

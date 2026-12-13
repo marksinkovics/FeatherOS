@@ -105,7 +105,8 @@ std::vector<Wire::MenuItem> MenuBarModel::Export(uint32_t serial) const
                 items.push_back(make(owner, Wire::MenuKindHeader, 0, 0, 0, Flat(source.text)));
                 continue;
             }
-            uint32_t flags = source.enabled ? Wire::MenuEnabled : 0;
+            // The bar has no child menus yet: a row with one cannot be chosen.
+            uint32_t flags = source.enabled && !source.submenu ? Wire::MenuEnabled : 0;
             if (source.check)
             {
                 flags |= Wire::MenuCheck | (source.checked ? Wire::MenuChecked : 0);
@@ -158,7 +159,7 @@ bool MenuBarModel::FlagsOf(uint32_t id, uint32_t* flags) const
     {
         return false;
     }
-    *flags = (item->enabled ? Wire::MenuEnabled : 0) |
+    *flags = (item->enabled && !item->submenu ? Wire::MenuEnabled : 0) |
              (item->check ? Wire::MenuCheck | (item->checked ? Wire::MenuChecked : 0) : 0);
     return true;
 }

@@ -482,6 +482,10 @@ CASES = [
     *Both(
         360, "shell_ui_customize", SHELL_UI_TEST=ON, SHELL_UI_PART="customize"
     ),
+    # A dock that hides itself (SHELL_UI_PART=autohide, M42b).
+    *Both(
+        440, "shell_ui_autohide", SHELL_UI_TEST=ON, SHELL_UI_PART="autohide"
+    ),
     # The Feather popover (SHELL_UI_PART=feather, M42 A4, T50).
     *Both(346, "shell_ui_feather", SHELL_UI_TEST=ON, SHELL_UI_PART="feather"),
     # The almost-full and quit-unexpectedly notices (M45 N2, T42).
@@ -510,6 +514,17 @@ CASES = [
     # Task Manager under desktop (APPS_PART=tasks, D2b): the window opens, the
     # Performance tab is selected by keys, and Super+W closes the window.
     *Both(320, "apps_tasks", APPS_TEST=ON, APPS_PART="tasks"),
+    # Task Manager's Services tab (APPS_PART=tasks-admin, admin-ui B1): Stop
+    # with a wrong password shows "Not changed", then Stop dhcp and Start
+    # httpd with the password typed into the real dialog; `service list` over
+    # serial after the desktop ends.
+    *Both(407, "apps_tasks_admin", APPS_TEST=ON, APPS_PART="tasks-admin"),
+    # Settings' administrator rows (APPS_PART=settings-admin, admin-ui D1):
+    # Web server on, Change Password and back, and a DNS server through the
+    # real dialog; `fetch` and `sudo -S` over serial, resolv.conf by debugfs.
+    *Both(
+        405, "apps_settings_admin", APPS_TEST=ON, APPS_PART="settings-admin"
+    ),
     # Files under desktop (APPS_PART=files, M44 B2): New Folder, Rename,
     # Move to the Trash and Delete Now (Shift+Delete and its question) by
     # keys; /home, the trash's files and info and the listings logged by
@@ -519,6 +534,8 @@ CASES = [
     # from Files by a double click that uitest makes; the window's title and
     # its screenshot's pixels are checked, the screenshot read by debugfs.
     *Both(256, "apps_viewer", APPS_TEST=ON, APPS_PART="viewer"),
+    # The same with a 4:2:0 baseline JPEG (viewer V4).
+    *Both(430, "apps_viewer_jpeg", APPS_TEST=ON, APPS_PART="viewer-jpeg"),
     # Eject in Files under desktop (APPS_PART=files-usb, U2b): uitest
     # right-clicks the stick's row and takes Eject; the kernel's line, the
     # places line and the mounts line of Files' --log show the stick gone.
@@ -667,6 +684,10 @@ CASES = [
     # The lock after idle time (M44 D29): lock.idle=1 in the settings file, a
     # key postpones it, the idle desktop locks and Enter opens it.
     *Both(390, "session_idle", SESSION_TEST=ON, SESSION_PART="idle"),
+    # The start-up login (C4): autologin=feather on a password account logs
+    # in by itself once per boot; lock, log out and a desktop that restarts
+    # ask for the password; the second boot logs in by itself again.
+    *Both(403, "session_autologin", SESSION_TEST=ON, SESSION_PART="autologin"),
     # Apps survive a compositor restart, the Calculator, also while locked.
     *Both(410, "session_restart", SESSION_TEST=ON, SESSION_PART="restart"),
     Case(

@@ -330,3 +330,22 @@ TEST_CASE("tasks: the selection follows the process ID and ends with the process
     model.ClearSelection();
     REQUIRE_FALSE(model.SelectedIndex().has_value());
 }
+
+TEST_CASE("tasks model: the file portal is the portal under root's desktop", "[tasks]")
+{
+    const auto process = [](uint64_t pid, uint64_t parent, uint64_t user, const char* name) {
+        ProcessInfo info = Process(pid, 0, 0, user, name);
+        info.parent = parent;
+        return info;
+    };
+    Sample sample = {};
+    sample.processes = {process(5, 1, 0, "desktop"),     process(6, 5, 1000, "portal"),
+                        process(7, 5, 1000, "notes"),    process(8, 1, 1000, "portal"),
+                        process(9, 1, 1000, "desktop"),  process(10, 9, 1000, "portal")};
+    const Step step = ComputeStep(nullptr, sample, [](uint64_t) { return std::string("u"); });
+    REQUIRE(step.rows.size() == 6);
+    for (const Row& row : step.rows)
+    {
+        CHECK(row.file_portal == (row.pid == 6));
+    }
+}

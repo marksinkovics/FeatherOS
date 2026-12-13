@@ -872,6 +872,151 @@ class SessionIdle(SessionLock):
         return None
 
 
+AUTOMATIC_LOGIN = b"desktop: automatic login of feather"
+NO_SHELL_SECONDS = 10
+
+
+class SessionAutologin(SessionEnd):
+    """C4 on a disk whose account has a password and whose settings file says
+    autologin=feather: the first desktop of the boot logs in by itself and
+    starts no greeter; the lock asks for the password; after log out the
+    greeter shows and no shell starts; a desktop that restarts after a crash
+    shows the greeter and logs nobody in (I2); the second boot logs in by
+    itself again."""
+
+    def __init__(self, args):
+        super().__init__(args)
+        self.shells = 0
+        self.greeter_count = 0
+        self.began = 0.0
+
+    passed = (
+        "the first desktop logged in by itself, the lock and the login "
+        "screen asked for the password, a restarted desktop logged nobody "
+        "in and the second boot logged in by itself again"
+    )
+
+    def Advance(self, output):
+        shells = self.Count(output, SHELL_STARTED)
+        greeters = self.Count(output, GREETER_STARTED)
+        if self.step == 0:
+            if SESSIONTEST_READY not in output or shells < 1:
+                return
+            time.sleep(SHELL_SECONDS)
+            if greeters != 0:
+                self.Fail("a greeter started although autologin=feather")
+            elif AUTOMATIC_LOGIN not in output:
+                self.Fail("the log has no automatic login line")
+            elif self.Look("the first window", self.Window):
+                self.SuperKey("l")
+                self.Next("the lock")
+        elif self.step == 1:
+            if greeters < 1:
+                self.Late()
+                return
+            time.sleep(SHELL_SECONDS)
+            if not self.Look("the lock", self.NoWindow):
+                return
+            self.Type(WRONG_GUESS + "\n")
+            time.sleep(4 * SETTLE_SECONDS)
+            if not self.Look("the screen after a wrong guess", self.NoWindow):
+                return
+            self.Type(PASSWORD + "\n")
+            self.Next("the unlock")
+        elif self.step == 2:
+            time.sleep(SHELL_SECONDS)
+            if not self.Look("the window after the unlock", self.Window):
+                return
+            self.greeter_count = greeters
+            self.Command("log out")
+            self.asked = time.monotonic()
+            self.Next("the greeter after log out")
+        elif self.step == 3:
+            if greeters <= self.greeter_count:
+                self.Late()
+                return
+            if time.monotonic() - self.asked > LOG_OUT_SECONDS:
+                self.Fail("log out was too slow")
+                return
+            time.sleep(SHELL_SECONDS)
+            if not self.Look("the screen after log out", self.NoWindow):
+                return
+            self.shells = shells
+            self.began = time.monotonic()
+            time.sleep(NO_SHELL_SECONDS)
+            self.Next("the check that no shell starts")
+        elif self.step == 4:
+            if shells != self.shells:
+                self.Fail("a shell started after log out without a login")
+                return
+            self.Type(PASSWORD + "\n")
+            self.Next("the login")
+        elif self.step == 5:
+            if shells <= self.shells:
+                self.Late()
+                return
+            time.sleep(SHELL_SECONDS)
+            # --start runs the test window for the boot's first session only.
+            if not self.Look("the screen after the login", self.NoWindow):
+                return
+            self.greeter_count = greeters
+            self.desktops = self.Count(output, STARTED)
+            self.Say("kill desktop")
+            self.Next("desktop's death")
+        elif self.step == 6:
+            if (
+                b"sessiontest: killed desktop" not in output
+                or greeters <= self.greeter_count
+            ):
+                self.Late()
+                return
+            if output.count(AUTOMATIC_LOGIN) != 1:
+                self.Fail("the restarted desktop logged in by itself")
+                return
+            time.sleep(SHELL_SECONDS)
+            if not self.Look("the screen of the new desktop", self.NoWindow):
+                return
+            self.shells = shells
+            self.Type(PASSWORD + "\n")
+            self.Next("the login after the restart")
+        elif self.step == 7:
+            if shells <= self.shells:
+                self.Late()
+                return
+            time.sleep(SHELL_SECONDS)
+            # A new desktop process starts the test window again.
+            if self.Look("the window after the second login", self.Window):
+                self.Command("restart")
+                self.Next("the restart")
+        elif self.step == 8:
+            if output.count(BOOTED) < 2 or output.count(SESSIONTEST_READY) < 2:
+                self.Late()
+                return
+            second = output.rsplit(BOOTED, 1)[-1]
+            if AUTOMATIC_LOGIN not in second:
+                self.Late()
+                return
+            time.sleep(SHELL_SECONDS)
+            if GREETER_STARTED.search(second):
+                self.Fail("the second boot started a greeter")
+            elif self.Look("the window after the restart", self.Shown):
+                self.finished = True
+
+    def Check(self, result):
+        if PANIC_MARKER in result.output:
+            return "the kernel panicked"
+        if self.failure is not None:
+            return self.failure
+        if not self.finished:
+            return (
+                f"the session ended early at step {self.step}"
+                f"{result.limit_note}"
+            )
+        if WRONG_GUESS.encode() in result.captured:
+            return "the wrong password is in the session's serial log"
+        return None
+
+
 def LocalMinutes():
     """The minutes the guest's clock may show, the latest first."""
     now = datetime.datetime.now(ZoneInfo(ZONE))
@@ -1081,6 +1226,7 @@ def SessionCase():
         "lock": SessionLock,
         "session": SessionEnd,
         "idle": SessionIdle,
+        "autologin": SessionAutologin,
         "zone": SessionZone,
         "restart": SessionRestart,
     }[part]

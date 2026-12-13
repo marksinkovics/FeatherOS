@@ -2,15 +2,10 @@
 
 #include "user/process_table.h"
 
-#include <dirent.h>
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
-#include <string.h>
 #include <unistd.h>
-
-#include <algorithm>
-#include <string>
 
 namespace FeatherOS::TasksApp
 {
@@ -19,14 +14,6 @@ namespace
 {
 
 constexpr size_t FileBytes = 4096;
-constexpr size_t MaximumFiles = 16;
-
-std::string ReadText(const std::string& path)
-{
-    char text[FileBytes];
-    return User::ReadSmallFile(path.c_str(), text, sizeof(text)) ? std::string(text)
-                                                                 : std::string();
-}
 
 class Host final : public System
 {
@@ -51,42 +38,19 @@ public:
                User::ParseProcessStatus(text, &info) && info.start_milliseconds == start_ms;
     }
 
-    bool ReadServices(std::vector<ServiceInfo>* services) override
+    User::Init::Lister* Services() override
     {
-        const std::string built_in = ReadText("/system/init.conf");
-        if (built_in.empty())
-        {
-            return false;
-        }
-        std::vector<std::string> files;
-        if (DIR* directory = opendir("/etc/init.d"))
-        {
-            std::vector<std::string> names;
-            while (const dirent* entry = readdir(directory))
-            {
-                if (entry->d_name[0] != '.')
-                {
-                    names.emplace_back(entry->d_name);
-                }
-            }
-            closedir(directory);
-            std::sort(names.begin(), names.end());
-            for (size_t index = 0; index < names.size() && index < MaximumFiles; ++index)
-            {
-                files.push_back(ReadText("/etc/init.d/" + names[index]));
-            }
-        }
-        std::vector<User::ProcessInfo> processes;
-        User::ReadProcessTable(&processes);
-        std::vector<std::string> running;
-        running.reserve(processes.size());
-        for (const User::ProcessInfo& process : processes)
-        {
-            running.emplace_back(process.name);
-        }
-        *services = ListServices(built_in, ReadText("/etc/init.disabled"), files, running);
-        return true;
+        return &m_lister;
     }
+
+    UI::AdminRunner* Runner() override
+    {
+        return &m_runner;
+    }
+
+private:
+    User::Init::SocketLister m_lister;
+    UI::SystemAdminRunner m_runner;
 };
 
 } // namespace

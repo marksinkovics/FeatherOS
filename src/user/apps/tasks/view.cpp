@@ -32,7 +32,10 @@ constexpr size_t CpuColumn = 3;
 constexpr size_t MemoryColumn = 4;
 constexpr size_t StateColumn = 5;
 constexpr char NotResponding[] = "Not responding";
-constexpr char RestartNote[] = "Restart needs the administrator's actions (not built).";
+constexpr char Waiting[] = "Waiting for the administrator's answer.";
+constexpr char ListFailed[] = "init did not answer.";
+constexpr uint32_t RelistDelayMs = 2200;
+constexpr uint32_t ListPollMs = 50;
 
 std::string Decimal(uint64_t tenths)
 {
@@ -181,6 +184,13 @@ View::~View()
     {
         m_window.CancelTimer(timer);
     }
+    for (const uint32_t timer : {m_list_timer, m_busy_timer, m_relist_timer})
+    {
+        if (timer != 0)
+        {
+            m_window.CancelTimer(timer);
+        }
+    }
 }
 
 void View::Build()
@@ -200,7 +210,11 @@ void View::Build()
         {
             if (tab == ServicesTab)
             {
-                RefreshServices(m_frame_ms);
+                RefreshServices();
+            }
+            else
+            {
+                CancelServices();
             }
         });
     pulse->Add(std::move(tabs));
@@ -266,22 +280,41 @@ std::unique_ptr<UI::Widget> View::BuildServices()
     auto table = std::make_unique<UI::TableView>();
     table->SetLabel("Services");
     table->AddColumn("Name");
-    table->AddColumn("Kind");
     table->AddColumn("State");
+    table->AddColumn("At boot");
     table->SetLayout(Grows());
+    table->SetOnChanged([this](size_t) { UpdateServiceButtons(); });
     m_services = table.get();
     page->Add(std::move(table));
     auto foot = std::make_unique<UI::Box>(UI::Box::Direction::Row);
     foot->SetSpacing(Gap);
-    auto reason = std::make_unique<UI::Label>(RestartNote, UI::TypeRole::Body, UI::Tone::Muted);
+    auto reason =
+        std::make_unique<UI::Label>("Select a service.", UI::TypeRole::Body, UI::Tone::Muted);
     reason->SetLayout(Grows());
-    m_restart_reason = reason.get();
+    m_services_reason = reason.get();
     foot->Add(std::move(reason));
-    auto restart = std::make_unique<UI::PushButton>("Restart");
-    restart->SetEnabled(false);
-    m_restart = restart.get();
-    foot->Add(std::move(restart));
+    const struct
+    {
+        const char* text;
+        UI::PushButton** slot;
+        User::Admin::Action action;
+    } buttons[] = {{"Start", &m_start, User::Admin::Action::StartService},
+                   {"Stop", &m_stop, User::Admin::Action::StopService},
+                   {"Restart", &m_restart, User::Admin::Action::RestartService}};
+    for (const auto& entry : buttons)
+    {
+        auto button = std::make_unique<UI::PushButton>(entry.text);
+        button->SetEnabled(false);
+        const User::Admin::Action action = entry.action;
+        button->SetOnActivated([this, action] { AskService(action); });
+        *entry.slot = button.get();
+        foot->Add(std::move(button));
+    }
     page->Add(std::move(foot));
+    if (m_system != nullptr && m_system->Runner() != nullptr)
+    {
+        m_dialog = std::make_unique<UI::AdminDialog>(m_window, *m_system->Runner());
+    }
     return page;
 }
 
@@ -353,38 +386,178 @@ void View::Frame(uint64_t now_ms)
         Refresh();
     }
     if (m_tabs->Selected() == ServicesTab &&
-        (!m_services_at || now_ms - *m_services_at >= ServicesPeriodMs))
+        (m_relist || !m_services_at || now_ms - *m_services_at >= ServicesPeriodMs))
     {
-        RefreshServices(now_ms);
+        RefreshServices();
     }
 }
 
-void View::RefreshServices(uint64_t now_ms)
+void View::RefreshServices()
 {
-    m_services_at = now_ms;
-    std::vector<ServiceInfo> services;
-    if (m_system == nullptr || !m_system->ReadServices(&services))
+    User::Init::Lister* lister = m_system == nullptr ? nullptr : m_system->Services();
+    if (lister == nullptr || m_listing)
     {
         return;
     }
-    const bool same =
-        services.size() == m_service_rows.size() &&
-        std::equal(services.begin(), services.end(), m_service_rows.begin(),
-                   [](const ServiceInfo& a, const ServiceInfo& b)
-                   { return a.name == b.name && a.kind == b.kind && a.state == b.state; });
-    if (same)
+    m_relist = false;
+    m_services_at = m_window.NowMs();
+    m_listing = true;
+    lister->Begin(*m_services_at);
+    m_list_timer = m_window.AddRepeating(ListPollMs, [this] { PollServices(); });
+}
+
+void View::PollServices()
+{
+    std::vector<User::Init::Entry> entries;
+    const User::Init::ListStatus status = m_system->Services()->Poll(m_window.NowMs(), &entries);
+    if (status == User::Init::ListStatus::Pending)
     {
         return;
     }
+    m_window.CancelTimer(m_list_timer);
+    m_list_timer = 0;
+    m_listing = false;
+    m_list_failed = status == User::Init::ListStatus::Failed;
+    if (!m_list_failed)
+    {
+        std::vector<ServiceInfo> services;
+        services.reserve(entries.size());
+        for (const User::Init::Entry& entry : entries)
+        {
+            services.push_back(ServiceInfoOf(entry));
+        }
+        ShowServices(services);
+    }
+    UpdateServiceButtons();
+    if (m_relist)
+    {
+        m_host->RequestFrame();
+    }
+}
+
+void View::CancelServices()
+{
+    if (!m_listing)
+    {
+        return;
+    }
+    m_window.CancelTimer(m_list_timer);
+    m_list_timer = 0;
+    m_listing = false;
+    m_system->Services()->Cancel();
+}
+
+void View::ShowServices(const std::vector<ServiceInfo>& services)
+{
+    if (services == m_service_rows)
+    {
+        return;
+    }
+    const ServiceInfo* kept = SelectedService();
+    const std::string selected = kept == nullptr ? std::string() : kept->name;
     while (m_services->RowCount() > 0)
     {
         m_services->RemoveRow(m_services->RowCount() - 1);
     }
     for (const ServiceInfo& service : services)
     {
-        m_services->AddRow({service.name, service.kind, service.state});
+        m_services->AddRow({service.name, StateWord(service), AtBootWord(service)});
     }
-    m_service_rows = std::move(services);
+    m_service_rows = services;
+    for (size_t row = 0; row < services.size() && !selected.empty(); ++row)
+    {
+        if (services[row].name == selected)
+        {
+            m_services->SetSelected(row);
+        }
+    }
+}
+
+const ServiceInfo* View::SelectedService() const
+{
+    const size_t row = m_services->Selected();
+    if (row >= m_services->RowCount())
+    {
+        return nullptr;
+    }
+    const std::string& name = m_services->Cell(row, 0);
+    for (const ServiceInfo& service : m_service_rows)
+    {
+        if (service.name == name)
+        {
+            return &service;
+        }
+    }
+    return nullptr;
+}
+
+void View::UpdateServiceButtons()
+{
+    Buttons buttons = ButtonsFor(SelectedService());
+    if (m_list_failed)
+    {
+        buttons = {false, false, false, ListFailed};
+    }
+    else if (m_dialog != nullptr && m_dialog->Busy())
+    {
+        buttons = {false, false, false, Waiting};
+    }
+    else if (m_dialog == nullptr)
+    {
+        buttons.start = buttons.stop = buttons.restart = false;
+    }
+    m_start->SetEnabled(buttons.start);
+    m_stop->SetEnabled(buttons.stop);
+    m_restart->SetEnabled(buttons.restart);
+    m_services_reason->SetText(buttons.reason);
+}
+
+void View::AskService(User::Admin::Action action)
+{
+    const ServiceInfo* service = SelectedService();
+    if (m_dialog == nullptr || service == nullptr || service->core || m_list_failed)
+    {
+        return;
+    }
+    const bool asked = m_dialog->Ask(action, service->name,
+                                     [this](const UI::AdminResult& result)
+                                     {
+                                         UpdateServiceButtons();
+                                         if (result.ok)
+                                         {
+                                             Relist();
+                                         }
+                                     });
+    if (!asked)
+    {
+        return;
+    }
+    UpdateServiceButtons();
+    // Cancel and Escape end the request without an answer.
+    m_window.CancelTimer(m_busy_timer);
+    m_busy_timer = m_window.AddRepeating(ListPollMs,
+                                         [this]
+                                         {
+                                             if (!m_dialog->Busy())
+                                             {
+                                                 m_window.CancelTimer(m_busy_timer);
+                                                 m_busy_timer = 0;
+                                                 UpdateServiceButtons();
+                                             }
+                                         });
+}
+
+void View::Relist()
+{
+    m_relist = true;
+    m_host->RequestFrame();
+    m_window.CancelTimer(m_relist_timer);
+    m_relist_timer = m_window.AddTimer(RelistDelayMs,
+                                       [this]
+                                       {
+                                           m_relist = true;
+                                           m_host->RequestFrame();
+                                       });
 }
 
 const Row* View::SelectedRow() const
@@ -691,14 +864,36 @@ const std::string& View::NoteText() const
     return m_note->Text();
 }
 
+void View::ChooseService(const std::string& name)
+{
+    for (size_t row = 0; row < m_services->RowCount(); ++row)
+    {
+        if (m_services->Cell(row, 0) == name)
+        {
+            m_services->SetSelected(row);
+        }
+    }
+    UpdateServiceButtons();
+}
+
+UI::PushButton& View::StartButton()
+{
+    return *m_start;
+}
+
+UI::PushButton& View::StopButton()
+{
+    return *m_stop;
+}
+
 UI::PushButton& View::RestartButton()
 {
     return *m_restart;
 }
 
-const std::string& View::RestartReason() const
+const std::string& View::ServicesReason() const
 {
-    return m_restart_reason->Text();
+    return m_services_reason->Text();
 }
 
 UI::TableView& View::ServicesTable()

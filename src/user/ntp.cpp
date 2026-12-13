@@ -1,5 +1,6 @@
 #include "command_line.h"
 #include "ntp_message.h"
+#include "ntp_schedule.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -15,10 +16,11 @@
 
 namespace Ntp = FeatherOS::User::Ntp;
 
-constexpr char Help[] = "usage: ntp [-4 | -6] [-n] [-p port] [server]\n"
+constexpr char Help[] = "usage: ntp [-4 | -6] [-n] [-p port] [-r seconds] [server]\n"
                         "Asks an NTP server, pool.ntp.org unless named, for the time and sets\n"
-                        "the clock to it; -n only shows how far the clock is off.";
-constexpr char Usage[] = "usage: ntp [-4 | -6] [-n] [-p port] [server]";
+                        "the clock to it; -n only shows how far the clock is off. -r asks again\n"
+                        "every 30 to 86400 seconds, after a failure in 60, and never exits.";
+constexpr char Usage[] = "usage: ntp [-4 | -6] [-n] [-p port] [-r seconds] [server]";
 
 namespace
 {
@@ -34,6 +36,8 @@ struct Options
     bool query_only = false;
     const char* port = "123";
     const char* server = DefaultServer;
+    // 0: ask once.
+    unsigned long repeat_seconds = 0;
 };
 
 enum class Outcome
@@ -82,6 +86,13 @@ bool ParseOptions(int argc, char** argv, Options* options)
         else if (strcmp(argv[first], "-p") == 0 && first + 1 < argc)
         {
             options->port = argv[++first];
+        }
+        else if (strcmp(argv[first], "-r") == 0 && first + 1 < argc)
+        {
+            if (!Ntp::ParseRepeat(argv[++first], &options->repeat_seconds))
+            {
+                return false;
+            }
         }
         else
         {
@@ -228,6 +239,29 @@ Outcome QueryServer(const addrinfo& address, const Options& options)
     return outcome;
 }
 
+bool Synchronize(const Options& options)
+{
+    addrinfo hints = {};
+    hints.ai_family = options.family;
+    hints.ai_socktype = SOCK_DGRAM;
+    addrinfo* results = nullptr;
+    const int error = getaddrinfo(options.server, options.port, &hints, &results);
+    if (error != 0)
+    {
+        fprintf(stderr, "ntp: %s: %s\n", options.server, gai_strerror(error));
+        return false;
+    }
+    // A server that refuses or is unsynchronized may have peers under the same name that are not.
+    bool synchronized = false;
+    for (const addrinfo* result = results; result != nullptr && !synchronized;
+         result = result->ai_next)
+    {
+        synchronized = QueryServer(*result, options) == Outcome::Synchronized;
+    }
+    freeaddrinfo(results);
+    return synchronized;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -243,23 +277,15 @@ int main(int argc, char** argv)
         puts(Usage);
         return 2;
     }
-    addrinfo hints = {};
-    hints.ai_family = options.family;
-    hints.ai_socktype = SOCK_DGRAM;
-    addrinfo* results = nullptr;
-    const int error = getaddrinfo(options.server, options.port, &hints, &results);
-    if (error != 0)
+    if (options.repeat_seconds == 0)
     {
-        fprintf(stderr, "ntp: %s: %s\n", options.server, gai_strerror(error));
-        return 1;
+        return Synchronize(options) ? 0 : 1;
     }
-    // A server that refuses or is unsynchronized may have peers under the same name that are not.
-    bool synchronized = false;
-    for (const addrinfo* result = results; result != nullptr && !synchronized;
-         result = result->ai_next)
+    for (;;)
     {
-        synchronized = QueryServer(*result, options) == Outcome::Synchronized;
+        const bool synchronized = Synchronize(options);
+        fflush(stdout);
+        sleep(
+            static_cast<unsigned int>(Ntp::NextWaitSeconds(options.repeat_seconds, synchronized)));
     }
-    freeaddrinfo(results);
-    return synchronized ? 0 : 1;
 }

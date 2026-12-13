@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <functional>
+#include <utility>
 
 namespace FeatherOS::UI
 {
@@ -244,6 +245,11 @@ void Window::Changed()
 uint64_t Window::Now()
 {
     return m_clocked ? m_clock : m_host.NowMs();
+}
+
+uint64_t Window::NowMs()
+{
+    return Now();
 }
 
 bool Window::Frame(uint64_t now_ms)
@@ -1171,6 +1177,12 @@ void Window::Dispatch(const HostEvent& event, uint64_t now_ms)
     case HostEventKind::PointerButton:
     case HostEventKind::PointerScroll:
         DispatchPointer(event);
+        if (m_on_crossing && !m_quit &&
+            (event.kind == HostEventKind::PointerEnter ||
+             event.kind == HostEventKind::PointerLeave))
+        {
+            m_on_crossing(event.kind == HostEventKind::PointerEnter);
+        }
         break;
     case HostEventKind::Key:
         DispatchKey(event.key);
@@ -1250,6 +1262,11 @@ void Window::SetOnActive(std::function<void(bool)> callback)
     m_on_active = std::move(callback);
 }
 
+void Window::SetOnPointerCrossing(std::function<void(bool)> callback)
+{
+    m_on_crossing = std::move(callback);
+}
+
 bool Window::OpenMenuAt(MenuModel model, Point position)
 {
     if (m_quit)
@@ -1264,6 +1281,28 @@ bool Window::OpenPopupMenu(MenuModel model, const Rectangle& anchor, PopupSide s
 {
     CloseMenu();
     CancelTooltip();
+    // A menu opened from the keyboard starts on its first row, as the prototype's does.
+    Menu* view = nullptr;
+    std::unique_ptr<PopupSurface> popup =
+        MakeMenuPopup(std::move(model), anchor, side, nullptr, 0, m_keyboard_input, &view);
+    if (popup == nullptr)
+    {
+        return false;
+    }
+    m_menu = std::move(popup);
+    m_menu_view = view;
+    m_menu_anchor = anchor_id;
+    m_menu_choice = Menu::None;
+    m_menu_expand = Menu::None;
+    m_menu_buttons = 0;
+    Changed();
+    return true;
+}
+
+std::unique_ptr<PopupSurface> Window::MakeMenuPopup(MenuModel model, const Rectangle& anchor,
+                                                    PopupSide side, const SurfaceHost* parent,
+                                                    size_t level, bool first_row, Menu** view)
+{
     auto menu = std::make_unique<Menu>(std::move(model));
     menu->SetDetachedScale(m_root.Scale());
     const Size output = m_host.OutputSize();
@@ -1274,8 +1313,7 @@ bool Window::OpenPopupMenu(MenuModel model, const Rectangle& anchor, PopupSide s
     }
     const Size box = menu->Measure(Unbounded);
     menu->Arrange({0, 0, box.width, box.height});
-    // A menu opened from the keyboard starts on its first row, as the prototype's does.
-    if (m_keyboard_input)
+    if (first_row)
     {
         menu->MoveFirst();
     }
@@ -1283,29 +1321,161 @@ bool Window::OpenPopupMenu(MenuModel model, const Rectangle& anchor, PopupSide s
     const Size buffer{Saturate(int64_t{box.width} + margin.left + margin.right),
                       Saturate(int64_t{box.height} + margin.top + margin.bottom)};
     std::unique_ptr<SurfaceHost> host =
-        m_host.OpenPopup({anchor, side, margin}, buffer, PopupKind::Popup);
+        m_host.OpenPopup({anchor, side, margin, parent}, buffer, PopupKind::Popup);
     if (host == nullptr)
+    {
+        return nullptr;
+    }
+    *view = menu.get();
+    (*view)->SetOnChosen(
+        [this, level](size_t index)
+        {
+            m_menu_choice = index;
+            m_menu_choice_level = level;
+        });
+    (*view)->SetOnSubmenu(
+        [this, level](size_t index)
+        {
+            m_menu_expand = index;
+            m_menu_expand_level = level;
+        });
+    (*view)->SetOnPointerRow([this, level] { SubmenuPointerMoved(level); });
+    auto popup = std::make_unique<PopupSurface>(std::move(host), buffer, margin, ShadowRole::Menu,
+                                                std::move(menu), m_root.GetTheme(),
+                                                m_root.ReduceMotion(), m_root.Scale());
+    popup->Draw(Now());
+    popup->SetPendingListener([this] { Changed(); });
+    return popup;
+}
+
+size_t Window::MenuLevels() const
+{
+    return m_menu == nullptr ? 0 : 1 + m_submenus.size();
+}
+
+Menu* Window::MenuLevel(size_t level) const
+{
+    return level == 0 ? m_menu_view : m_submenus[level - 1].view;
+}
+
+PopupSurface* Window::MenuSurface(size_t level) const
+{
+    return level == 0 ? m_menu.get() : m_submenus[level - 1].popup.get();
+}
+
+std::vector<Menu*> Window::OpenedSubmenus() const
+{
+    std::vector<Menu*> menus;
+    menus.reserve(m_submenus.size());
+    for (const Submenu& child : m_submenus)
+    {
+        menus.push_back(child.view);
+    }
+    return menus;
+}
+
+bool Window::OpenSubmenu(size_t level, size_t row, bool first_row)
+{
+    CancelSubmenuTimer();
+    if (level >= MenuLevels() || !MenuLevel(level)->HasSubmenu(row))
     {
         return false;
     }
-    Menu* view = menu.get();
-    view->SetOnChosen([this](size_t index) { m_menu_choice = index; });
-    m_menu = std::make_unique<PopupSurface>(std::move(host), buffer, margin, ShadowRole::Menu,
-                                            std::move(menu), m_root.GetTheme(),
-                                            m_root.ReduceMotion(), m_root.Scale());
-    m_menu_view = view;
-    m_menu_anchor = anchor_id;
-    m_menu_choice = Menu::None;
-    m_menu_buttons = 0;
-    m_menu->Draw(Now());
-    m_menu->SetPendingListener([this] { Changed(); });
+    Menu* parent = MenuLevel(level);
+    parent->SetActive(row);
+    if (level < m_submenus.size() && m_submenus[level].row == row)
+    {
+        if (first_row)
+        {
+            m_submenus[level].view->MoveFirst();
+        }
+        return true;
+    }
+    CloseSubmenus(level);
+    const PopupSurface* surface = MenuSurface(level);
+    const Size box{parent->Bounds().width, parent->Bounds().height};
+    const Insets margin = PopupSurface::ShadowMargin(ShadowRole::Menu, box, m_root.Scale());
+    const Rectangle row_box = parent->RowRectangle(row);
+    // The child's first row lines up with the parent's, beside the whole box.
+    const Rectangle anchor{margin.left,
+                           margin.top + row_box.y - ScalePx(Menu::Inset, m_root.Scale()), box.width,
+                           row_box.height};
+    Menu* view = nullptr;
+    std::unique_ptr<PopupSurface> popup =
+        MakeMenuPopup(MenuModel(*parent->Model().At(row).submenu), anchor, PopupSide::Right,
+                      &surface->Handle(), level + 1, first_row, &view);
+    if (popup == nullptr)
+    {
+        return false;
+    }
+    m_submenus.push_back({std::move(popup), view, row});
     Changed();
     return true;
+}
+
+void Window::CloseSubmenus(size_t keep)
+{
+    if (m_submenus.size() <= keep)
+    {
+        return;
+    }
+    // The deepest first: a parent's end would end its children under them.
+    while (m_submenus.size() > keep)
+    {
+        m_submenus.pop_back();
+    }
+    Changed();
+}
+
+void Window::CancelSubmenuTimer()
+{
+    if (m_submenu_timer != 0)
+    {
+        m_timers.Cancel(m_submenu_timer);
+        m_submenu_timer = 0;
+    }
+}
+
+void Window::SubmenuPointerMoved(size_t level)
+{
+    // The pointer is in a child: its ancestors keep their rows and nothing pending closes it.
+    for (size_t at = 0; at < level && at < m_submenus.size(); ++at)
+    {
+        MenuLevel(at)->SetActive(m_submenus[at].row);
+    }
+    CancelSubmenuTimer();
+    const size_t row = MenuLevel(level)->ActiveRow();
+    const bool has_child = level < m_submenus.size();
+    if (row == Menu::None || (has_child && m_submenus[level].row == row) ||
+        (!has_child && !MenuLevel(level)->HasSubmenu(row)))
+    {
+        return;
+    }
+    m_submenu_timer = AddTimer(SubmenuDelayMs, [this, level] { SubmenuTimer(level); });
+}
+
+void Window::SubmenuTimer(size_t level)
+{
+    m_submenu_timer = 0;
+    if (level >= MenuLevels())
+    {
+        return;
+    }
+    const size_t row = MenuLevel(level)->ActiveRow();
+    if (row == Menu::None || (level < m_submenus.size() && m_submenus[level].row == row))
+    {
+        return;
+    }
+    CloseSubmenus(level);
+    OpenSubmenu(level, row, false);
 }
 
 void Window::CloseMenu()
 {
     const bool was_open = m_menu != nullptr;
+    CancelSubmenuTimer();
+    CloseSubmenus(0);
+    m_menu_expand = Menu::None;
     m_menu_view = nullptr;
     m_menu_anchor = 0;
     m_menu_choice = Menu::None;
@@ -1355,35 +1525,78 @@ void Window::HandleMenuKey(const KeyEvent& key)
     {
         return;
     }
+    CancelSubmenuTimer();
     const uint8_t modifiers = WithoutCapsLock(key.modifiers);
+    // Keys go to the deepest menu with a selected row: a child the pointer opened and has not
+    // entered leaves them to its parent.
+    size_t level = m_submenus.size();
+    while (level > 0 && MenuLevel(level)->ActiveRow() == Menu::None)
+    {
+        --level;
+    }
     if (key.code == KeyEscape && modifiers == 0)
     {
         if (key.action == KeyAction::Press)
         {
-            CloseMenu();
+            if (m_submenus.empty())
+            {
+                CloseMenu();
+            }
+            else
+            {
+                CloseSubmenus(m_submenus.size() - 1);
+            }
         }
         return;
     }
     if ((key.code == KeyLeft || key.code == KeyRight) && modifiers == 0)
     {
-        if (key.action == KeyAction::Press && m_menu_view->Model().OnEdge())
+        if (key.action != KeyAction::Press)
+        {
+            return;
+        }
+        const bool right = key.code == KeyRight;
+        if (!right && !m_submenus.empty())
+        {
+            CloseSubmenus(m_submenus.size() - 1);
+            return;
+        }
+        if (right && OpenSubmenu(level, MenuLevel(level)->ActiveRow(), true))
+        {
+            return;
+        }
+        if (m_menu_view->Model().OnEdge())
         {
             const std::function<void(bool)> edge = m_menu_view->Model().OnEdge();
-            edge(key.code == KeyRight);
+            edge(right);
         }
         return;
     }
-    m_menu_view->OnKey(key);
-    FinishMenuChoice();
+    Menu* target = MenuLevel(level);
+    const size_t before = target->ActiveRow();
+    target->OnKey(key);
+    if (target->ActiveRow() != before)
+    {
+        CloseSubmenus(level);
+    }
+    FinishMenuChoice(true);
 }
 
-void Window::FinishMenuChoice()
+void Window::FinishMenuChoice(bool from_keyboard)
 {
-    if (m_menu_choice == Menu::None || m_menu_view == nullptr)
+    if (m_menu_expand != Menu::None)
+    {
+        const size_t row = std::exchange(m_menu_expand, Menu::None);
+        OpenSubmenu(m_menu_expand_level, row, from_keyboard);
+        return;
+    }
+    if (m_menu_choice == Menu::None || m_menu_view == nullptr ||
+        m_menu_choice_level >= MenuLevels())
     {
         return;
     }
-    const std::function<void()> action = m_menu_view->Model().At(m_menu_choice).action;
+    const std::function<void()> action =
+        MenuLevel(m_menu_choice_level)->Model().At(m_menu_choice).action;
     CloseMenu();
     if (action && !m_quit)
     {
@@ -1394,7 +1607,12 @@ void Window::FinishMenuChoice()
 
 void Window::DispatchPopupPointer(const HostEvent& event)
 {
-    if (m_menu == nullptr || &m_menu->Handle() != event.surface)
+    size_t level = 0;
+    while (level < MenuLevels() && &MenuSurface(level)->Handle() != event.surface)
+    {
+        ++level;
+    }
+    if (level >= MenuLevels())
     {
         return;
     }
@@ -1435,12 +1653,21 @@ void Window::DispatchPopupPointer(const HostEvent& event)
         return;
     }
     pointer.buttons = m_menu_buttons;
+    if (event.kind == HostEventKind::PointerEnter)
     {
-        Root& root = m_menu->GetRoot();
+        SubmenuPointerMoved(level);
+    }
+    {
+        Root& root = MenuSurface(level)->GetRoot();
         Root::Pass pass(root);
         root.DispatchPointer(pointer);
     }
-    FinishMenuChoice();
+    // Leaving for the child, or for nowhere, keeps the row whose child is open.
+    if (event.kind == HostEventKind::PointerLeave && level < m_submenus.size())
+    {
+        MenuLevel(level)->SetActive(m_submenus[level].row);
+    }
+    FinishMenuChoice(false);
 }
 
 void Window::PopupEnded(const SurfaceHost* surface)
@@ -1448,6 +1675,15 @@ void Window::PopupEnded(const SurfaceHost* surface)
     if (surface == nullptr)
     {
         return;
+    }
+    for (size_t child = 0; child < m_submenus.size(); ++child)
+    {
+        if (&m_submenus[child].popup->Handle() == surface)
+        {
+            CloseSubmenus(child);
+            UpdateTextInput();
+            return;
+        }
     }
     if (m_menu != nullptr && &m_menu->Handle() == surface)
     {
@@ -1465,7 +1701,13 @@ void Window::PopupEnded(const SurfaceHost* surface)
 bool Window::PaintPopups(uint64_t now_ms)
 {
     bool drawn = false;
-    for (PopupSurface* popup : {m_menu.get(), m_tip.get()})
+    std::vector<PopupSurface*> popups{m_menu.get()};
+    for (const Submenu& child : m_submenus)
+    {
+        popups.push_back(child.popup.get());
+    }
+    popups.push_back(m_tip.get());
+    for (PopupSurface* popup : popups)
     {
         if (popup == nullptr)
         {
@@ -1485,12 +1727,19 @@ bool Window::PaintPopups(uint64_t now_ms)
 
 bool Window::PopupsPending() const
 {
-    return (m_menu != nullptr && m_menu->Pending()) || (m_tip != nullptr && m_tip->Pending());
+    return (m_menu != nullptr && m_menu->Pending()) || (m_tip != nullptr && m_tip->Pending()) ||
+           std::any_of(m_submenus.begin(), m_submenus.end(),
+                       [](const Submenu& child) { return child.popup->Pending(); });
 }
 
 void Window::SyncPopupTheme()
 {
-    for (PopupSurface* popup : {m_menu.get(), m_tip.get()})
+    std::vector<PopupSurface*> popups{m_menu.get(), m_tip.get()};
+    for (const Submenu& child : m_submenus)
+    {
+        popups.push_back(child.popup.get());
+    }
+    for (PopupSurface* popup : popups)
     {
         if (popup != nullptr)
         {

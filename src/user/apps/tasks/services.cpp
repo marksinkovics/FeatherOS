@@ -1,73 +1,70 @@
 #include "user/apps/tasks/services.h"
 
-#include "user/init_config.h"
-
-#include <algorithm>
-#include <memory>
+#include <string.h>
 
 namespace FeatherOS::TasksApp
 {
 
-namespace
-{
-
 namespace Init = FeatherOS::User::Init;
 
-const Init::Reporter Quiet = {[](void*, uint64_t) {}, [](void*, const Init::Service&) {}, nullptr};
-
-const char* PolicyWord(Init::Policy policy)
+ServiceInfo ServiceInfoOf(const Init::Entry& entry)
 {
-    switch (policy)
-    {
-    case Init::Policy::Once:
-        return "Once";
-    case Init::Policy::Respawn:
-        return "Respawn";
-    case Init::Policy::Console:
-        return "Console";
-    case Init::Policy::Login:
-        return "Login";
-    }
-    return "";
+    ServiceInfo info;
+    info.name = std::string(entry.name, strnlen(entry.name, Init::NameSize));
+    info.state = entry.state;
+    info.at_boot = (entry.flags & Init::FlagEnabledAtBoot) != 0;
+    info.core = (entry.flags & Init::FlagCore) != 0;
+    return info;
 }
 
-} // namespace
-
-std::vector<ServiceInfo> ListServices(const std::string& built_in, const std::string& disabled,
-                                      const std::vector<std::string>& files,
-                                      const std::vector<std::string>& running)
+const char* StateWord(const ServiceInfo& service)
 {
-    auto config = std::make_unique<Init::Configuration>();
-    Init::AddBuiltIn(config.get(), built_in.data(), built_in.size(), Quiet);
-    Init::DisableBuiltIns(config.get(), disabled.data(), disabled.size(), Quiet);
-    for (const std::string& file : files)
+    switch (service.state)
     {
-        Init::AddServiceFile(config.get(), file.data(), file.size(), Quiet);
+    case Init::State::Running:
+        return "Running";
+    case Init::State::Stopped:
+        return "Stopped";
+    case Init::State::Finished:
+        return "Ran at start";
+    case Init::State::Failed:
+        return "Failed";
+    case Init::State::Disabled:
+        return "Off";
     }
-    std::vector<ServiceInfo> services;
-    for (uint32_t index = 0; index < config->service_count; ++index)
+    return "Stopped";
+}
+
+const char* AtBootWord(const ServiceInfo& service)
+{
+    if (service.core)
     {
-        const Init::Service& service = config->services[index];
-        if (service.disabled)
-        {
-            continue;
-        }
-        char program[64];
-        Init::ProgramName(service, program, sizeof(program));
-        ServiceInfo info;
-        info.name = program;
-        info.kind = PolicyWord(service.policy);
-        if (service.terminal[0] != '\0')
-        {
-            info.kind += std::string(" ") + service.terminal;
-        }
-        const bool alive = std::find(running.begin(), running.end(), info.name) != running.end();
-        info.state = alive                                  ? "Running"
-                     : service.policy == Init::Policy::Once ? "Ran at start"
-                                                            : "Stopped";
-        services.push_back(std::move(info));
+        return "Needed by the system";
     }
-    return services;
+    return service.at_boot ? "Yes" : "No";
+}
+
+Buttons ButtonsFor(const ServiceInfo* service)
+{
+    Buttons buttons;
+    if (service == nullptr)
+    {
+        buttons.reason = "Select a service.";
+    }
+    else if (service->core)
+    {
+        buttons.reason = "Needed by the system.";
+    }
+    else if (service->state == Init::State::Running)
+    {
+        buttons.stop = true;
+        buttons.restart = true;
+    }
+    else
+    {
+        buttons.start = true;
+    }
+    return buttons;
 }
 
 } // namespace FeatherOS::TasksApp

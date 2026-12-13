@@ -1,6 +1,7 @@
 #include "image.h"
 
 #include "bmp_decode.h"
+#include "jpeg_decode.h"
 #include "png_decode.h"
 
 #include <string.h>
@@ -22,6 +23,10 @@ Format Sniff(const uint8_t* bytes, size_t count)
     {
         return Format::Png;
     }
+    if (bytes[0] == JpegSignature[0] && (count < 2 || bytes[1] == JpegSignature[1]))
+    {
+        return Format::Jpeg;
+    }
     return count >= 2 && bytes[0] == 'B' && bytes[1] == 'M' ? Format::Bmp : Format::Unknown;
 }
 
@@ -40,6 +45,10 @@ DecodeError Probe(const uint8_t* bytes, size_t count, const Limits& limits, Info
     {
         return DecodeError::TooLarge;
     }
+    if (format == Format::Jpeg)
+    {
+        return JpegProbe(bytes, count, limits, target);
+    }
     return format == Format::Png ? PngProbe(bytes, count, limits, target)
                                  : BmpProbe(bytes, count, limits, target);
 }
@@ -57,6 +66,10 @@ DecodeError Decode(const uint8_t* bytes, size_t count, const Limits& limits, Gra
     if (count > limits.max_input_bytes)
     {
         return DecodeError::TooLarge;
+    }
+    if (format == Format::Jpeg)
+    {
+        return JpegDecode(bytes, count, limits, out, target);
     }
     return format == Format::Png ? PngDecode(bytes, count, limits, out, target)
                                  : BmpDecode(bytes, count, limits, out, target);

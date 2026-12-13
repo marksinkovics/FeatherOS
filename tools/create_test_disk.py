@@ -14,6 +14,7 @@ import zlib
 from pathlib import Path
 
 import disk_accounts
+import jpeg_encode
 
 DISK_SIZE = 166 * 1024 * 1024
 SECTOR_SIZE = 512
@@ -72,6 +73,7 @@ ROOT_DIRECTORIES = ("home", "bin", "sbin", "etc")
 ACCOUNT_HOME = "home/feather"
 PROGRAM_MODE = 0o755
 REPOSITORY = Path(__file__).resolve().parent.parent
+INITRAMFS = REPOSITORY / "initramfs"
 SESSION_APPS_DIRECTORY = "/etc/desktop/apps"
 # The ext4 root's /samples, which the STORAGE kernel test and the shell part
 # ext4.py read; everything on the root belongs to user and group 0. extents.bin
@@ -347,7 +349,30 @@ def set_owners(
 
 APPS_PICTURE = f"{ACCOUNT_HOME}/picture.png"
 APPS_PICTURE_SIZE = (64, 48)
+APPS_JPEG = f"{ACCOUNT_HOME}/picture.jpg"
+APPS_JPEG_SIZE = (64, 64)
 APPS_PICTURE_COLORS = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255))
+
+
+def apps_jpeg():
+    """The same quadrants as a 4:2:0 baseline JPEG, on whole 16 pixel units
+    and with quantizers of 1, so that the Viewer's colours are exact."""
+    width, height = APPS_JPEG_SIZE
+    colors = [jpeg_encode.ycbcr_of(*c) for c in APPS_PICTURE_COLORS]
+
+    def plane(c):
+        return lambda x, y: colors[2 * (y >= height // 2) + (x >= width // 2)][
+            c
+        ]
+
+    data, _ = jpeg_encode.encode(
+        width,
+        height,
+        [plane(c) for c in range(3)],
+        [(2, 2), (1, 1), (1, 1)],
+        [[1] * 64],
+    )
+    return data
 
 
 def apps_picture():
@@ -407,6 +432,15 @@ def install_programs(source, programs):
             target.chmod(PROGRAM_MODE)
 
 
+def shipped_service_files():
+    """What the RAM root ships and a fresh disk copies: httpd and ntp are
+    listed in /etc/init.disabled, and /srv/www holds a page (design A3b)."""
+    return {
+        name: (INITRAMFS / name).read_bytes()
+        for name in ("etc/init.disabled", "srv/www/index.html")
+    }
+
+
 def mac_desktop_files():
     """tty1's service of init.desktop.conf with Control and Alt counting as
     Super, for a Mac host, which keeps Command for itself."""
@@ -441,7 +475,7 @@ def session_test_files(compositor_arguments, part):
     and one window that shows its first key or press, and sessiontest."""
     extra = ""
     window = "calculator" if part == "restart" else "keycolor"
-    if part in ("session", "idle"):
+    if part in ("session", "idle", "autologin"):
         extra = (
             f'--shell "/system/deskshell --dock '
             f'--apps {SESSION_APPS_DIRECTORY} --pin keycolor" '
@@ -476,6 +510,8 @@ def session_test_files(compositor_arguments, part):
         files["etc/timezone"] = b"Asia/Kathmandu\n"
     if part == "idle":
         files[f"{ACCOUNT_HOME}/.config/desktop.conf"] = b"lock.idle=1\n"
+    if part == "autologin":
+        files["etc/session"] = b"autologin=feather\n"
     return files
 
 
@@ -770,17 +806,18 @@ def main():
     )
     parser.add_argument(
         "--session-part",
-        choices=("lock", "session", "idle", "zone", "restart"),
+        choices=("lock", "session", "idle", "zone", "autologin", "restart"),
         default="lock",
         help="lock: the account has a password; session: it has none and "
         "the desktop shell runs; idle: as session, with lock.idle=1; "
-        "zone: as lock, with a time zone; restart: as lock, with the "
-        "Calculator instead of the test window",
+        "zone: as lock, with a time zone; autologin: the account has a "
+        "password, the shell runs and etc/session says autologin=feather; "
+        "restart: as lock, with the Calculator instead of the test window",
     )
     parser.add_argument(
         "--apps-picture",
         action="store_true",
-        help=f"Put a small PNG at /{APPS_PICTURE} (APPS_PART=viewer)",
+        help=f"Put /{APPS_PICTURE} and a JPEG beside it (APPS_PART=viewer*)",
     )
     parser.add_argument(
         "--interface-scale",
@@ -805,7 +842,9 @@ def main():
 
     with tempfile.TemporaryDirectory() as work:
         volume = Path(work) / "root.img"
-        extra = mac_desktop_files() if args.mac_super_key else None
+        extra = shipped_service_files()
+        if args.mac_super_key:
+            extra = {**extra, **mac_desktop_files()}
         if args.login_service:
             extra = {**(extra or {}), "etc/init.d/login": LOGIN_SERVICE}
         if args.session_test:
@@ -816,10 +855,15 @@ def main():
                 ),
             }
         if args.apps_picture:
-            extra = {**(extra or {}), APPS_PICTURE: apps_picture()}
+            extra = {
+                **(extra or {}),
+                APPS_PICTURE: apps_picture(),
+                APPS_JPEG: apps_jpeg(),
+            }
         if args.interface_scale != "100":
-            text = f"scale={args.interface_scale}\n"
-            extra = {**(extra or {}), "etc/session": text.encode()}
+            text = f"scale={args.interface_scale}\n".encode()
+            text += (extra or {}).get("etc/session", b"")
+            extra = {**(extra or {}), "etc/session": text}
         accounts = None
         if args.second_root:
             accounts = disk_accounts.etc_files_with_second_root()

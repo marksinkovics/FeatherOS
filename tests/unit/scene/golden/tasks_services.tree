@@ -8,24 +8,26 @@ Window "Task Manager" {Enabled,Visible}
       Generic "" {Enabled,Visible}
         Table "Services" {Enabled,Visible,Focusable}
           ColumnHeader "Name" {Enabled,Visible}
-          ColumnHeader "Kind" {Enabled,Visible}
           ColumnHeader "State" {Enabled,Visible}
+          ColumnHeader "At boot" {Enabled,Visible}
           Row "echo" {Enabled,Visible}
             Cell "echo" {Enabled,Visible}
-            Cell "Once" {Enabled,Visible}
             Cell "Ran at start" {Enabled,Visible}
+            Cell "Yes" {Enabled,Visible}
           Row "dhcp" {Enabled,Visible}
             Cell "dhcp" {Enabled,Visible}
-            Cell "Respawn" {Enabled,Visible}
             Cell "Running" {Enabled,Visible}
+            Cell "Yes" {Enabled,Visible}
           Row "shell" {Enabled,Visible}
             Cell "shell" {Enabled,Visible}
-            Cell "Console /dev/tty1" {Enabled,Visible}
             Cell "Running" {Enabled,Visible}
-          Row "shell" {Enabled,Visible}
-            Cell "shell" {Enabled,Visible}
-            Cell "Console /dev/tty2" {Enabled,Visible}
-            Cell "Stopped" {Enabled,Visible}
+            Cell "Needed by the system" {Enabled,Visible}
+          Row "httpd" {Enabled,Visible}
+            Cell "httpd" {Enabled,Visible}
+            Cell "Off" {Enabled,Visible}
+            Cell "No" {Enabled,Visible}
         Generic "" {Enabled,Visible}
-          Label "Restart needs the administrator's actions (not built)." {Enabled,Visible}
+          Label "Select a service." {Enabled,Visible}
+          Button "Start" {Visible}
+          Button "Stop" {Visible}
           Button "Restart" {Visible}

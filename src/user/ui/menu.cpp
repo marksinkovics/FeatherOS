@@ -38,6 +38,13 @@ MenuItem& MenuModel::AddCheckItem(std::string_view text, bool checked, std::func
     return item;
 }
 
+MenuModel& MenuModel::AddSubmenu(std::string_view text)
+{
+    MenuItem& item = AddItem(text);
+    item.submenu = std::make_shared<MenuModel>();
+    return *item.submenu;
+}
+
 void MenuModel::AddSeparator()
 {
     MenuItem item;
@@ -109,6 +116,22 @@ void Menu::SetOnChosen(std::function<void(size_t)> callback)
     m_on_chosen = std::move(callback);
 }
 
+void Menu::SetOnSubmenu(std::function<void(size_t)> callback)
+{
+    m_on_submenu = std::move(callback);
+}
+
+void Menu::SetOnPointerRow(std::function<void()> callback)
+{
+    m_on_pointer_row = std::move(callback);
+}
+
+bool Menu::HasSubmenu(size_t index) const
+{
+    return Selectable(index) && m_model.At(index).submenu != nullptr &&
+           m_model.At(index).submenu->Count() > 0;
+}
+
 void Menu::Layout()
 {
     const Graphics::Font& font = FontOf(TypeRole::Body, TextScale());
@@ -145,6 +168,10 @@ void Menu::Layout()
             if (!item.shortcut.empty())
             {
                 width += Px(ShortcutGap) + mono.MeasureText(item.shortcut.c_str());
+            }
+            if (item.submenu)
+            {
+                width += Px(ShortcutGap) + Px(ChevronSize);
             }
             break;
         }
@@ -329,9 +356,15 @@ void Menu::MoveLast()
 
 void Menu::Choose(size_t index)
 {
-    if (Selectable(index) && m_on_chosen)
+    if (!Selectable(index))
     {
-        const std::function<void(size_t)> callback = m_on_chosen;
+        return;
+    }
+    const std::function<void(size_t)>& target =
+        m_model.At(index).submenu ? m_on_submenu : m_on_chosen;
+    if (target)
+    {
+        const std::function<void(size_t)> callback = target;
         callback(index);
     }
 }
@@ -395,11 +428,16 @@ bool Menu::OnPointer(const PointerEvent& event)
     {
         const size_t row = RowAt(event.position);
         const size_t next = Selectable(row) ? row : None;
-        if (next != m_active)
+        const bool changed = next != m_active;
+        if (changed)
         {
             SetActive(next);
         }
         m_active_by_pointer = true;
+        if (changed && m_on_pointer_row)
+        {
+            m_on_pointer_row();
+        }
         return true;
     }
     case PointerKind::Leave:
@@ -435,6 +473,10 @@ bool Menu::OnPointer(const PointerEvent& event)
     }
     case PointerKind::Scroll:
         SetScroll(int64_t{m_scroll} + int64_t{event.scroll_y} * Px(WheelStep));
+        if (m_on_pointer_row)
+        {
+            m_on_pointer_row();
+        }
         return true;
     case PointerKind::Cancel:
         m_press = None;
@@ -493,6 +535,19 @@ void Menu::PaintRow(Graphics::Canvas& canvas, const Theme& theme, size_t index, 
             left += Px(GlyphSize) + Px(RowGap);
         }
         int32_t right = row.x + row.width - Px(RowPaddingX);
+        if (item.submenu)
+        {
+            const int32_t half = Px(ChevronSize) / 2;
+            const int32_t tip = right - Px(2);
+            const int32_t middle = row.y + row.height / 2;
+            for (int32_t step = -half; step <= half; ++step)
+            {
+                const int32_t x = tip - (step < 0 ? -step : step);
+                target.FillRectangle({x - Px(1), middle + step, Px(2), 1},
+                                     active ? theme.on_accent : theme.muted);
+            }
+            right -= Px(ChevronSize) + Px(ShortcutGap);
+        }
         if (!item.shortcut.empty())
         {
             const Graphics::Font& mono = FontOf(TypeRole::Mono, TextScale());
@@ -574,6 +629,10 @@ bool Menu::Describe(uint32_t sub, SemanticNode* node) const
     if (!item.enabled)
     {
         node->states &= ~Mask(State::Enabled);
+    }
+    if (item.submenu)
+    {
+        node->states |= Mask(State::HasPopup);
     }
     if (item.kind == MenuItem::Kind::Item)
     {

@@ -2576,7 +2576,8 @@ TEST_CASE("with no disk the root is a tmpfs with /home, and a disk's root replac
     REQUIRE(MountSource("/etc") == "etc tmpfs rw");
     REQUIRE(VFS::IsDirectory("/home"));
     REQUIRE(ListDirectory("/") ==
-            std::vector<std::string>{"system/", "etc/", "dev/", "proc/", "tmp/", "home/"});
+            std::vector<std::string>{"system/", "etc/", "dev/", "proc/", "tmp/", "home/", "srv/"});
+    REQUIRE(VFS::IsDirectory("/srv/www"));
 
     VFS::FileHandle file{};
     uint64_t written = 0;

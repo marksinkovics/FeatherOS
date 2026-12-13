@@ -33,6 +33,12 @@ struct Facts
     std::string meminfo;    // /proc/meminfo
     std::string stat;       // /proc/stat
     NetworkState network;
+    // The texts the system rows read (bounded by the program).
+    std::string resolv_conf;    // /etc/resolv.conf
+    std::string passwd;         // /etc/passwd
+    std::string group;          // /etc/group
+    std::string session;        // /etc/session
+    uint32_t uid = 0xffffffffu; // the person running the program
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t scale = 0; // thousandths
@@ -60,6 +66,7 @@ std::vector<InfoRow> DisplayRows(const Facts& facts);
 std::vector<InfoRow> NetworkRows(const Facts& facts);
 std::vector<InfoRow> AboutRows(const Facts& facts);
 std::vector<InfoRow> DateTimeRows(const Facts& facts);
+std::vector<InfoRow> UsersRows(const Facts& facts);
 std::vector<InfoRow> InfoRows(Desktop::SettingsPanes::Info info, const Facts& facts);
 
 // The number after `key:` in a /proc text, false when the key is missing.

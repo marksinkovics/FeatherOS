@@ -1,13 +1,17 @@
 #include "scene/picture.h"
 
+#include "scene/golden.h"
+
 #include "user/ui/render_support.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <sstream>
+#include <string_view>
 
 namespace FeatherOS::Testing
 {
@@ -122,6 +126,37 @@ void ExpectPicture(const Graphics::Surface& actual, const Graphics::Surface& exp
     {
         FAIL_CHECK(result.message);
     }
+}
+
+void ExpectGoldenPicture(const Graphics::Surface& actual, const std::string& name)
+{
+    const std::string path = std::string(FEATHEROS_SCENE_GOLDEN_DIRECTORY) + "/" + name + ".ppm";
+    const char* update = std::getenv(UpdateGoldensVariable);
+    if (update != nullptr && std::string_view(update) == "1")
+    {
+        std::ofstream file(path, std::ios::binary);
+        file << "P6\n" << actual.Width() << " " << actual.Height() << "\n255\n";
+        for (int32_t y = 0; y < actual.Height(); ++y)
+        {
+            for (int32_t x = 0; x < actual.Width(); ++x)
+            {
+                const uint32_t pixel = actual.PixelAt(x, y);
+                file.put(static_cast<char>(pixel >> 16));
+                file.put(static_cast<char>(pixel >> 8));
+                file.put(static_cast<char>(pixel));
+            }
+        }
+        CHECK(file.good());
+        WARN("golden written: " << path);
+        return;
+    }
+    const std::optional<Graphics::Surface> expected = ReadPpm(path);
+    if (!expected)
+    {
+        FAIL_CHECK("no golden " << path << "; set " << UpdateGoldensVariable << "=1 to write it");
+        return;
+    }
+    ExpectPicture(actual, *expected, name);
 }
 
 std::optional<Graphics::Surface> ReadPpm(const std::string& path)
