@@ -207,3 +207,10 @@ D0 to D3 are security relevant and need a review pass.
 - Alt copies; otherwise the drop moves within a volume and copies across (decided at the drop). Refused at hover: read-only volume, the Trash view, a copy or drop under way, an open dialog.
 - A taken name asks Keep Both, Replace or Skip, per item; Escape drops the remaining items. A move reloads the window shown; the other window follows by its folder watch.
 - `apps_files_drag` (matrix 450) drags by the tablet: `uitest drag` lets go in the same batch, so a target in another program has not answered yet and the drag ends unaccepted.
+
+### D7 (dock and Trash targets, desktop icons; built on D4)
+
+- Targets: the dock's and the desk's Trash (files, move), and Notes and Viewer in the dock (files, copy; `shell/drops.cpp`). The hover says nothing about names, so both apps light up for any files drag; a type they do not take is refused at the drop with a notice.
+- Sources: the desk's Home icon, copy only. System and Trash carry nothing.
+- Not built: a drop on the desk's Home (needs D5's `Operations::Move`), and a drop on a hidden auto-hiding dock (it is not revealed by a drag).
+- `dragtest FILE...` offers files, for the `shell_ui_drag` smoke (matrix 460, 461).

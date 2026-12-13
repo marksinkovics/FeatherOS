@@ -217,6 +217,8 @@ private:
     std::vector<EditApp> EditApps() const;
     void RefreshEditBar();
     void ReadTrash();
+    void DropOnDock(size_t item, const UI::DropData& data);
+    void DropOnTrash(const UI::DropData& data);
     void PollTrash();
     void RunTrashEmpty();
     void TrashChildDue();

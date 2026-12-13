@@ -3,6 +3,7 @@
 
 #include "user/desktop/client/shell.h"
 #include "user/desktop/session/registry.h"
+#include "user/desktop/wire/messages.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -120,6 +121,10 @@ enum class DockMenuKind : uint8_t
     OpenTrash,
     EmptyTrash,
 };
+
+// What the item would do with a drag of `count` files, as far as that can be told before the
+// drop: DragMove for the Trash, DragCopy for an app that opens documents, 0 for none.
+uint32_t DockDropAction(const DockItem& item, Wire::ClipboardKind kind, uint32_t count);
 
 struct DockMenuItem
 {

@@ -3,6 +3,7 @@
 
 #include "user/desktop/shell/dock_model.h"
 #include "user/ui/animation.h"
+#include "user/ui/drag.h"
 #include "user/desktop/wire/messages.h"
 #include "user/ui/geometry.h"
 #include "user/ui/menu.h"
@@ -46,6 +47,8 @@ public:
         // dropped with the pointer at a point of the box (from its top left corner).
         std::function<void(size_t item)> remove;
         std::function<void(size_t item, UI::Point at)> drop;
+        // Files were dropped on an item that takes them (DockDropAction).
+        std::function<void(size_t item, const UI::DropData& data)> files;
         // A slide asked for by SlideTo has ended.
         std::function<void(bool hidden)> slid;
     };

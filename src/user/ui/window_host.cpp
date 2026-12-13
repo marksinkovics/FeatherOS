@@ -682,7 +682,11 @@ bool WindowHost::StartDrag(const DragData& data)
 
 void WindowHost::AcceptDrag(uint32_t drag, uint32_t action)
 {
-    m_connection.DragAccept(m_window, drag, action);
+    // A layer host's surface is not m_window.
+    if (m_surface != nullptr)
+    {
+        m_connection.DragAccept(*m_surface, drag, action);
+    }
 }
 
 void WindowHost::OnDragOver(Desktop::Window* window, const DragInfo& info, Point position)

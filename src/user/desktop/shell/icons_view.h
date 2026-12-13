@@ -3,6 +3,7 @@
 
 #include "user/desktop/session/registry.h"
 #include "user/desktop/wire/messages.h"
+#include "user/ui/drag.h"
 #include "user/ui/menu.h"
 #include "user/ui/widget.h"
 
@@ -72,6 +73,10 @@ public:
         std::function<void()> select;
         // The selection is gone and the keyboard goes back.
         std::function<void()> leave;
+        // What a drag that starts on the icon carries, if anything.
+        std::function<std::optional<UI::DragData>(DeskIcon icon)> drag;
+        // Files were dropped on the Trash.
+        std::function<void(const UI::DropData& data)> trash;
     };
 
     explicit DeskIconsView(Callbacks callbacks);

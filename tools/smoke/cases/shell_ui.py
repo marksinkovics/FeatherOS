@@ -68,6 +68,17 @@ PARTS = (
     "feather",
     "icons",
     "autohide",
+    "drag",
+)
+# SHELL_UI_PART=drag: what `dragtest` offers, one file a drag.
+DRAG_FILES = ("/home/drag-a.txt", "/home/drag-b.txt", "/home/drag-c.txt")
+DRAG_REGISTRY = (
+    "mkdir /tmp/apps",
+    "cat /system/apps/notes.app > /tmp/apps/notes.app",
+    "echo name=Drag > /tmp/apps/drag.app",
+    f"echo command=/system/dragtest {' '.join(DRAG_FILES)}"
+    " >> /tmp/apps/drag.app",
+    *(f"echo words > {name}" for name in DRAG_FILES),
 )
 STARTED_COMPOSITOR = re.compile(
     rb"^desktop: started compositor (\d+)\r?$", re.MULTILINE
@@ -149,6 +160,8 @@ class ShellUi(Wm):
     compositor, shell and window (a program without reconnect) ended.
     SHELL_UI_PART=robust runs those rounds alone (bar only), for a part that
     would pass the time limit.
+    SHELL_UI_PART=drag (drag and drop D7): the desk's Home into `dragtest`,
+    its files to the dock's and the desk's Trash and to Notes in the dock.
     SHELL_UI_PART=screen (T33) is the dock part's start alone: with both
     layers mapped and the window maximized, the whole screen equals
     `guirender desktop` with `guirender shell`'s bar and dock placed on the
@@ -177,6 +190,12 @@ class ShellUi(Wm):
 
     @property
     def passed(self):
+        if self.part == "drag":
+            return (
+                "the desk's Home was dragged into a window, files were "
+                "dragged to the dock's Trash and the desk's Trash, and a file "
+                "dropped on Notes in the dock started it"
+            )
         if self.part == "icons":
             return (
                 "the desk's three icons mapped at the right, a right press on "
@@ -262,6 +281,13 @@ class ShellUi(Wm):
         self.bar = ReadPpm(path, (self.width, BAR_HEIGHT))
 
     def Command(self, run):
+        if self.part == "drag":
+            return (
+                "desktop --user root --log --apps /tmp/apps --start drag "
+                '--shell "deskshell --log --dock --icons --apps /tmp/apps '
+                f'--pin notes --settings {SETTINGS}" '
+                '--compositor "--log --dev"\n'
+            )
         if self.part == "icons":
             return (
                 "desktop --user root --log --apps /tmp/apps --start win "
@@ -417,10 +443,113 @@ class ShellUi(Wm):
             mark, "shell: desk focus left", "the keys went back"
         )
 
+    def DockPlace(self, name):
+        """The middle of the dock item `name`, where it was last logged."""
+        found = re.findall(
+            rb"^shell: dock item " + name.encode() + rb" at (\d+),(\d+) ",
+            self.out,
+            re.MULTILINE,
+        )
+        x, y = (int(value) for value in found[-1])
+        return (x + DOCK_ITEM // 2, y + DOCK_ITEM // 2)
+
+    def Titled(self, mark, title, what):
+        """Waits for `dragtest`'s window to take this title."""
+        yield from self.Until(
+            mark,
+            what,
+            lambda scene: self.Frame(scene, f"Drag test: {title}") is not None,
+        )
+
+    def DragTo(self, source, target, path=None):
+        """Presses on the source, waits for the drag to be asked for and
+        releases on the target. `path` is the file `dragtest` must offer;
+        without one the source is the desk's Home."""
+        mark = len(self.out)
+        self.Hold(source)
+        self.Move((source[0] - 24, source[1]))
+        if path is None:
+            yield from self.Told(mark, "shell: desk drag Home", "a drag")
+        else:
+            yield from self.Titled(mark, f"drag started {path}", "a drag")
+        self.Move((target[0] + 2, target[1]))
+        self.Move(target)
+        time.sleep(SETTLE_SECONDS)
+        self.Drop()
+
+    def DragMain(self):
+        """D7: the desk's icons and the dock as sources and targets."""
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Told(mark, "shell: attached", "the shell attached")
+        scene = yield from self.Until(
+            mark,
+            "the drag window in the scene",
+            lambda scene: self.Frame(scene, "Drag test") is not None,
+        )
+        for name in ("notes", "trash"):
+            yield from self.Told(
+                mark, f"shell: dock item {name} at", f"the dock's {name}"
+            )
+        # The dock moves its items when the window's app joins it.
+        yield from self.Told(
+            mark, "shell: dock item drag at", "the window's app in the dock"
+        )
+        time.sleep(1.0)
+        frame = self.Frame(scene, "Drag test")
+        middle = frame["y"] + frame["h"] // 2
+        source = (frame["x"] + frame["w"] // 4, middle)
+        board = (frame["x"] + 3 * frame["w"] // 4, middle)
+        left = self.width - ICONS_MARGIN - ICONS_WIDTH + ICONS_WIDTH // 2
+        home = (left, ICONS_TOP + ICONS_PITCH // 2)
+        trash = (left, ICONS_TOP + 2 * ICONS_PITCH + ICONS_PITCH // 2)
+
+        mark = len(self.out)
+        yield from self.DragTo(home, board)
+        yield from self.Titled(
+            mark, "dropped 1 files, 1 still there", "the window received Home"
+        )
+        for index, target in enumerate(("dock", "desk")):
+            mark = len(self.out)
+            yield from self.DragTo(
+                source,
+                self.DockPlace("trash") if target == "dock" else trash,
+                DRAG_FILES[index],
+            )
+            yield from self.Told(
+                mark,
+                "shell: drop trash 1 of 1",
+                f"the {target}'s Trash took the file",
+            )
+            time.sleep(1.0)
+        mark = len(self.out)
+        yield from self.DragTo(source, self.DockPlace("notes"), DRAG_FILES[2])
+        yield from self.Told(
+            mark,
+            "shell: drop app notes documents 1 result 0",
+            "Notes in the dock took the file",
+        )
+        yield from self.Told(
+            mark, "shell: dock launch notes started", "Notes was started"
+        )
+
     def Main(self):
         self.stage = "waiting for the keyboard and the tablet"
         while b'"QEMU USB Tablet" hid' not in self.out:
             yield
+        if self.part == "drag":
+            self.theme, self.layout, self.border = (
+                "dusk",
+                "left",
+                Border("dusk"),
+            )
+            self.shell_from = 0
+            for line in DRAG_REGISTRY:
+                yield from self.Shell(line)
+            yield from self.DragMain()
+            return
         if self.part == "icons":
             self.theme, self.layout, self.border = (
                 "dusk",

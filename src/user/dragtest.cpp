@@ -4,14 +4,19 @@
 #include "user/graphics/canvas.h"
 #include "user/ui/application.h"
 #include "user/ui/widget.h"
+#include "user/ui/window_host.h"
 
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -20,11 +25,12 @@ namespace D = FeatherOS::Desktop;
 namespace G = FeatherOS::Graphics;
 namespace UI = FeatherOS::UI;
 
-constexpr char Usage[] = "usage: dragtest\n";
+constexpr char Usage[] = "usage: dragtest [FILE...]\n";
 constexpr char Help[] =
-    "usage: dragtest\n"
+    "usage: dragtest [FILE...]\n"
     "Opens a window whose left half is a drag source of the text 'dragged words' and whose\n"
-    "right half takes dropped text and files. Prints one line per event.\n";
+    "right half takes dropped text and files. Prints one line per event.\n"
+    "With files, the source offers the first of them that still exists.\n";
 
 constexpr UI::Size WindowSize{400, 200};
 constexpr int ConnectTimeoutMs = 5000;
@@ -35,9 +41,43 @@ void Say(const std::string& line)
     fflush(stdout);
 }
 
+// Under `desktop` the output is discarded, so what a test waits for is in the title as well.
+std::function<void(const std::string&)> g_show;
+
+void Show(const std::string& line)
+{
+    Say(line);
+    if (g_show)
+    {
+        g_show("Drag test: " + line);
+    }
+}
+
+std::optional<UI::DragData> FirstFile(const std::vector<std::string>& paths)
+{
+    for (const std::string& path : paths)
+    {
+        struct stat status = {};
+        if (lstat(path.c_str(), &status) != 0)
+        {
+            continue;
+        }
+        UI::DragData data;
+        data.kind = D::Wire::ClipboardKind::Files;
+        data.actions = D::Wire::DragCopy | D::Wire::DragMove;
+        data.bytes = UI::EncodeFileList(
+            {{static_cast<uint64_t>(status.st_dev), static_cast<uint64_t>(status.st_ino), path}});
+        Show("drag started " + path);
+        return data;
+    }
+    return std::nullopt;
+}
+
 class Board final : public UI::Widget
 {
 public:
+    explicit Board(std::vector<std::string> files) : m_files(std::move(files)) {}
+
     void Paint(G::Canvas& canvas, const UI::PaintContext& context) override
     {
         const UI::Theme& theme = context.theme;
@@ -61,6 +101,10 @@ public:
         if (position.x >= Bounds().width / 2)
         {
             return std::nullopt;
+        }
+        if (!m_files.empty())
+        {
+            return FirstFile(m_files);
         }
         Say("drag started");
         UI::DragData data;
@@ -102,12 +146,13 @@ public:
         {
             there += UI::FileStillThere(entry) ? 1U : 0U;
         }
-        Say("dropped " + std::to_string(data.files.size()) + " files, " + std::to_string(there) +
-            " still there");
+        Show("dropped " + std::to_string(data.files.size()) + " files, " + std::to_string(there) +
+             " still there");
         return true;
     }
 
 private:
+    std::vector<std::string> m_files;
     bool m_over = false;
 };
 
@@ -120,10 +165,14 @@ int main(int argc, char** argv)
         fputs(Help, stdout);
         return 0;
     }
-    if (argc != 1)
+    std::vector<std::string> files(argv + 1, argv + argc);
+    for (const std::string& file : files)
     {
-        fputs(Usage, stderr);
-        return 1;
+        if (file.empty() || file[0] != '/')
+        {
+            fputs(Usage, stderr);
+            return 1;
+        }
     }
     D::SocketPeer peer;
     if (!peer.Connect(nullptr, ConnectTimeoutMs))
@@ -146,6 +195,13 @@ int main(int argc, char** argv)
         fprintf(stderr, "dragtest: cannot open a window\n");
         return 1;
     }
-    window->GetRoot().SetContent(std::make_unique<Board>());
+    g_show = [&application, window](const std::string& title)
+    {
+        if (UI::WindowHost* host = application.HostOf(window); host != nullptr)
+        {
+            host->SetTitle(title.c_str());
+        }
+    };
+    window->GetRoot().SetContent(std::make_unique<Board>(std::move(files)));
     return application.Run();
 }

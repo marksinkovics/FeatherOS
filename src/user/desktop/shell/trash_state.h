@@ -31,6 +31,7 @@ constexpr char TrashEmptyBody[] = "Everything in the Trash will be deleted. This
 std::string TrashAlreadyEmptyText();
 std::string TrashEmptiedText();
 std::string TrashEmptyFailedText();
+std::string TrashDropFailedText(std::string_view name, std::string_view reason);
 
 } // namespace FeatherOS::Desktop::Shell
 

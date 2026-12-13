@@ -487,6 +487,8 @@ CASES = [
         440, "shell_ui_autohide", SHELL_UI_TEST=ON, SHELL_UI_PART="autohide"
     ),
     # The Feather popover (SHELL_UI_PART=feather, M42 A4, T50).
+    # Drags to the dock and the desk's icons (SHELL_UI_PART=drag, D7).
+    *Both(460, "shell_ui_drag", SHELL_UI_TEST=ON, SHELL_UI_PART="drag"),
     *Both(346, "shell_ui_feather", SHELL_UI_TEST=ON, SHELL_UI_PART="feather"),
     # The almost-full and quit-unexpectedly notices (M45 N2, T42).
     *Both(254, "polish_states", POLISH_TEST=ON, POLISH_PART="states"),
