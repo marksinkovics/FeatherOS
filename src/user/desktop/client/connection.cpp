@@ -110,6 +110,13 @@ bool Connection::SetAppFlags(uint32_t flags)
     return SendNow(0, Wire::SetAppFlags{flags});
 }
 
+bool Connection::QuitRefuse()
+{
+    const bool queued = Alive() && SendBare(Wire::Opcode::QuitRefuse, 0);
+    Kick();
+    return queued && Alive();
+}
+
 bool Connection::ClipboardSet(const Wire::ClipboardSet& chunk)
 {
     return SendNow(0, chunk);

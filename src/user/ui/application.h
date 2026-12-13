@@ -85,8 +85,11 @@ public:
     // The same, handed the note: once when Run starts if the program was launched with one (the
     // gate's), and with an empty note for each later request.
     void SetOpensWindows(std::function<void(std::string_view note)> handler);
-    // The compositor asked the application to quit; it decides. Without a handler it quits.
-    void SetQuitRequestedHandler(std::function<void()> handler);
+    // The compositor asked the application to quit (Quit in the menu or the dock, or the session
+    // ending). The handler returns true to quit; on false the application tells the compositor it
+    // will not, which cancels an ending session, and shows its own question. Without a handler it
+    // quits.
+    void SetQuitRequestedHandler(std::function<bool()> handler);
     void SetNotifyActivatedHandler(std::function<void(uint32_t id)> handler);
     // Called between two events at least every `interval_ms` (a program that must look at a
     // descriptor of its own), also while no window is open.
@@ -182,7 +185,7 @@ private:
     std::function<void(std::string_view)> m_note_handler;
     bool m_note_delivered = false;
     void RunWatchHandler();
-    std::function<void()> m_quit_handler;
+    std::function<bool()> m_quit_handler;
     std::function<void(uint32_t)> m_watch_handler;
     int m_watched = -1;
     std::function<void(uint32_t)> m_notify_handler;

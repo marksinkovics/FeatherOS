@@ -9,7 +9,8 @@
 // the other direction refuses each (D13). Which requests need which role is the server's rule.
 //
 // Messages with no body: the events LayerDone, QuitRequested, OpenWindow, ShellWindowGone and
-// ShellAppGone, the request TasksAttach and the event TaskAppGone.
+// ShellAppGone, the requests TasksAttach and QuitRefuse and the event
+// TaskAppGone.
 
 #include "user/desktop/wire/glyphs.h"
 
@@ -102,6 +103,7 @@ constexpr uint32_t LookLayoutShift = 4;
 constexpr uint32_t LookLayoutMask = 0xF0;
 constexpr uint32_t LookRepeatDelayShift = 8;
 constexpr uint32_t LookRepeatRateShift = 16;
+constexpr uint32_t LookSwapButtons = 1U << 24; // the right button is the primary one
 constexpr uint32_t MinRepeatDelayMs = 100;
 constexpr uint32_t DefaultRepeatDelayMs = 500;
 constexpr uint32_t MaxRepeatDelayMs = 2000;
@@ -163,6 +165,7 @@ constexpr uint32_t ActionLock = 25;
 constexpr uint32_t HintNoWindows = 1;
 constexpr uint32_t HintMovedToWorkspace = 2;
 constexpr uint32_t HintAppEndedBadly = 3;
+constexpr uint32_t HintQuitRefused = 4; // the end of the session was cancelled; value: the app
 
 struct MenuBegin // object 0
 {
@@ -302,6 +305,7 @@ struct SetLook // object 0
     uint32_t theme;
     uint32_t accent;
     uint32_t flags; // LookReduceMotion, LookButtonsRight, LookPlainWallpaper, LookScrollTraditional
+                    // and the fields below
     uint32_t workspace_count;
     uint32_t pointer_size;
     uint32_t pointer_speed;

@@ -21,6 +21,7 @@ constexpr FrameLayout ToCompositorLayouts[] = {
     {static_cast<uint16_t>(ControlOp::AppEnded), sizeof(AppEnded), 0, 0},
     {static_cast<uint16_t>(ControlOp::SetSession), sizeof(SetSession), 0, 0},
     {static_cast<uint16_t>(ControlOp::Ping), sizeof(Ping), 0, 0},
+    {static_cast<uint16_t>(ControlOp::EndCancelled), sizeof(QuitRefusal), 0, 0},
 };
 
 constexpr FrameLayout ToDesktopLayouts[] = {
@@ -29,6 +30,7 @@ constexpr FrameLayout ToDesktopLayouts[] = {
     {static_cast<uint16_t>(ControlOp::ExitAsked), 0, 0, 0},
     {static_cast<uint16_t>(ControlOp::Pong), sizeof(Pong), 0, 0},
     {static_cast<uint16_t>(ControlOp::LockAsked), 0, 0, 0},
+    {static_cast<uint16_t>(ControlOp::QuitRefused), sizeof(QuitRefusal), 0, 0},
     {static_cast<uint16_t>(ControlOp::DropGrant), sizeof(DropGrant), offsetof(DropGrant, path),
      DropGrantPathBytes},
 };
@@ -134,6 +136,11 @@ bool ValidDropGrant(const DropGrant& drop)
     return true;
 }
 
+bool ValidRefusal(const QuitRefusal& refusal)
+{
+    return ValidProcess(refusal.process_low, refusal.process_high);
+}
+
 ControlDecoder::ControlDecoder(ControlDirection direction)
     : m_frames(Layouts(direction), LayoutCount(direction)), m_bad(false)
 {
@@ -187,6 +194,10 @@ Wire::DecodeStatus ControlDecoder::Next(ControlMessage* message)
     case ControlOp::DropGrant:
         valid = ValidDropGrant(message->body.drop);
         break;
+    case ControlOp::EndCancelled:
+    case ControlOp::QuitRefused:
+        valid = ValidRefusal(message->body.refusal);
+        break;
     default:
         break;
     }
@@ -234,6 +245,11 @@ size_t EncodeControl(ControlOp op, const void* body, size_t body_size, uint8_t* 
     case ControlOp::SetSession:
         valid = body_size == sizeof(SetSession) && body != nullptr &&
                 ValidSetSession(*static_cast<const SetSession*>(body));
+        break;
+    case ControlOp::EndCancelled:
+    case ControlOp::QuitRefused:
+        valid = body_size == sizeof(QuitRefusal) && body != nullptr &&
+                ValidRefusal(*static_cast<const QuitRefusal*>(body));
         break;
     case ControlOp::Ready:
         valid = body_size == sizeof(Ready) && body != nullptr &&

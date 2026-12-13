@@ -1806,6 +1806,7 @@ UI::Window* ShellApp::OpenDialogLayer()
 
 void ShellApp::EndSession(uint32_t kind)
 {
+    m_end_asked = kind & ~Session::EndAnyway;
     Session::Answer answer;
     const Session::AskError error = m_options.desktop != nullptr
                                         ? m_options.desktop->EndSession(kind, &answer)
@@ -2058,6 +2059,19 @@ void ShellApp::OnShellHint(uint32_t kind, uint32_t value)
         if (!m_mirror.hints.empty() && m_mirror.hints.back().app_known)
         {
             PostQuit(m_mirror.hints.back().app);
+        }
+        return;
+    }
+    if (kind == Wire::HintQuitRefused)
+    {
+        m_dialogs.SetRefuser(value);
+        const auto app = m_mirror.apps.find(value);
+        if (app != m_mirror.apps.end())
+        {
+            const std::string text =
+                QuitRefusedText(AppLabel(app->second, m_registry), m_end_asked);
+            Say("quit refused \"%s\"", Plain(text.c_str()).c_str());
+            PostOwn(text);
         }
         return;
     }

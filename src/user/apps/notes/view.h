@@ -32,6 +32,8 @@ public:
     void Start(std::unique_ptr<UI::Document> document);
     // The window's close handler: asks first when the text changed.
     void RequestClose();
+    // The application's quit handler: false while the text changed, with the question on screen.
+    bool OnQuitRequested();
     // What the bar shows; the caller gives it to the application.
     const UI::MenuBarModel& Menus() const;
 

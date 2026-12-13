@@ -297,6 +297,8 @@ private:
     std::vector<BarRow> m_feather_rows;
     uint32_t m_notice_timer = 0;
     QuitHistory m_quits;
+    // The Session::End kind asked for last, for the words of a cancelled one.
+    uint32_t m_end_asked = 0;
     DiskWatch m_disk;
     uint32_t m_disk_timer = 0;
     uint32_t m_clock_timer = 0;

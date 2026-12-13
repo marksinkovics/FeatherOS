@@ -2220,8 +2220,8 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
             ExpectNothingLeft(rig);
         }
     }
-    // 16 to 20, 21 to 28, 30 to 32, 33, 34, 35, 37 to 39, 43, 44, 45 to 47 and 56 to 66.
-    CHECK(covered == 5 + 8 + 3 + 2 + 1 + 3 + 2 + 3 + 11 + 2);
+    // 16 to 20, 21 to 32, 33, 34, 35, 37 to 39, 43, 44, 45 to 47 and 56 to 66.
+    CHECK(covered == 5 + 9 + 3 + 2 + 1 + 3 + 2 + 3 + 11 + 2);
     CHECK(privileged.size() == 19);
 
     SECTION("a descriptor with a privileged request is a bad descriptor, and is closed once")
@@ -8686,6 +8686,34 @@ TEST_CASE("server T5: EndClients asks every client that greeted to quit, windows
     CHECK(rig.server.HasClient(3));
 }
 
+TEST_CASE("server T8: QuitRefuse is taken once for each request, in time", "[server][roles]")
+{
+    Rig rig;
+    ConnectAs(rig, A, 4001);
+    ConnectAs(rig, B, 4002);
+    rig.server.EndClients();
+    std::vector<uint64_t> refused;
+    rig.Bare(A, W::Opcode::QuitRefuse, 0);
+    rig.server.TakeQuitRefusals(&refused);
+    CHECK(refused == std::vector<uint64_t>{4001});
+    CHECK(rig.server.HasClient(A));
+    // Twice.
+    rig.Bare(A, W::Opcode::QuitRefuse, 0);
+    CHECK_FALSE(rig.server.HasClient(A));
+    // Late: nothing happens, and the connection stays.
+    rig.now += QuitRefuseMs + 1;
+    rig.server.Tick(rig.now);
+    rig.Bare(B, W::Opcode::QuitRefuse, 0);
+    rig.server.TakeQuitRefusals(&refused);
+    CHECK(refused.empty());
+    CHECK(rig.server.HasClient(B));
+    // Unasked.
+    rig.server.EndCancelled(4002);
+    ConnectAs(rig, 3, 4003);
+    rig.Bare(3, W::Opcode::QuitRefuse, 0);
+    CHECK_FALSE(rig.server.HasClient(3));
+}
+
 TEST_CASE("server T5: a client that greets after EndClients is asked to quit when it does",
           "[server][roles]")
 {
@@ -12657,7 +12685,7 @@ TEST_CASE("server T9: a look the wire refuses, from a shell that attached, ends 
     const std::vector<std::pair<const char*, W::SetLook>> bad = {
         {"theme 8", Look(8)},
         {"accent 8", Look(0, 8)},
-        {"flags 2^24", Look(0, 0, 1U << 24)},
+        {"flags 2^25", Look(0, 0, 1U << 25)},
         {"layout 3", Look(0, 0, 3U << 4)},
         {"no workspaces", Look(0, 0, 0, 0)},
         {"ten workspaces", Look(0, 0, 0, 10)},

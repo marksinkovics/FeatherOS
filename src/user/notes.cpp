@@ -87,6 +87,7 @@ int main(int argc, char** argv)
     }
     Notes::View view(*window, [&application, window] { application.Close(window); });
     window->SetCloseHandler([&view] { view.RequestClose(); });
+    application.SetQuitRequestedHandler([&view] { return view.OnQuitRequested(); });
     application.SetMenus(view.Menus());
     view.Start(std::move(document));
     return application.Run();

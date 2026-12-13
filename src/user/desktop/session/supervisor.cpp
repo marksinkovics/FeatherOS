@@ -223,6 +223,24 @@ void Supervisor::Execute(const Commands& commands, int64_t now)
                 QueueBare(ControlOp::EndClients);
             }
             break;
+        case CommandKind::EndCancelled:
+        {
+            // The reader and the portal may have obeyed the request and ended.
+            m_reader.restart_at = m_reader.words.empty() || m_reader.process != 0 ? NoTime : now;
+            m_portal.restart_at = m_portal.words.empty() || m_portal.process != 0 ? NoTime : now;
+            m_shell.restart_at = m_shell.words.empty() || m_shell.process != 0 ? NoTime : now;
+            QuitRefusal refusal = {};
+            refusal.process_low = static_cast<uint32_t>(m_refuser);
+            refusal.process_high = static_cast<uint32_t>(m_refuser >> 32);
+            uint8_t frame[MaxFrameSize];
+            const size_t size = EncodeControl(ControlOp::EndCancelled, &refusal, sizeof(refusal),
+                                              frame, sizeof(frame));
+            if (size != 0 && ChannelUp())
+            {
+                Enqueue(frame, size);
+            }
+            break;
+        }
         case CommandKind::Sync:
             m_host.Sync();
             break;
@@ -922,6 +940,14 @@ void Supervisor::OnMessage(const ControlMessage& message, int64_t now)
             m_next_ping = now + PingIntervalMs;
         }
         break;
+    case ControlOp::QuitRefused:
+        if (m_phase == Phase::Running)
+        {
+            m_refuser =
+                ProcessOf(message.body.refusal.process_low, message.body.refusal.process_high);
+            Execute(m_machine.QuitRefused(), now);
+        }
+        break;
     case ControlOp::LockAsked:
         if (m_phase == Phase::Running)
         {
@@ -1212,8 +1238,17 @@ void Supervisor::RunEnding(int64_t now)
         QueueBare(ControlOp::Quit);
         Pump(now);
     }
+    // The shell is not asked to quit: it goes once nothing is left that it could tell about.
+    const bool apps_gone =
+        std::all_of(m_children.begin(), m_children.end(), [](const Child& child)
+                    { return child.kind == Kind::Compositor || child.kind == Kind::Shell; });
     for (Child& child : m_children)
     {
+        if (!child.term_sent && apps_gone && child.kind == Kind::Shell)
+        {
+            child.term_sent = true;
+            m_host.Signal(child.process, false);
+        }
         if (!child.term_sent && now >= m_end_at + EndGraceMs)
         {
             child.term_sent = true;
@@ -1474,7 +1509,7 @@ Started Supervisor::Launch(const LaunchPlan& plan, bool by_user, int64_t now,
     return result;
 }
 
-EndResult Supervisor::EndSession(EndKind kind, int64_t now)
+EndResult Supervisor::EndSession(EndKind kind, int64_t now, bool anyway)
 {
     m_now = now;
     if (m_phase != Phase::Running)
@@ -1491,7 +1526,7 @@ EndResult Supervisor::EndSession(EndKind kind, int64_t now)
         BeginTeardown(0, kind, now);
         return EndResult::Started;
     }
-    const Commands commands = m_machine.EndAsked(static_cast<uint32_t>(kind), now);
+    const Commands commands = m_machine.EndAsked(static_cast<uint32_t>(kind), now, anyway);
     if (commands.empty())
     {
         return EndResult::Busy;

@@ -255,6 +255,8 @@ public:
     bool SetIconRect(uint32_t app, int32_t x, int32_t y, int32_t width, int32_t height);
     // What an app tells of itself: Wire::AppOpensWindows, Wire::AppQuitsWithLastWindow.
     bool SetAppFlags(uint32_t flags);
+    // The answer to a QuitRequested by an application that will not quit now.
+    bool QuitRefuse();
     // An app's menu list (M42 1.6), as MenuBegin, MenuItem for each item and MenuEnd; the server
     // takes only a complete list. Each is queued without the others, so that a mode of wintest can
     // send a list that is not one. AppMenuChoose is the shell's.

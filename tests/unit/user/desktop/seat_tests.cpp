@@ -828,6 +828,29 @@ TEST_CASE("natural scrolling turns both wheels round", "[seat]")
     CHECK(f.host.log == traditional);
 }
 
+TEST_CASE("swapped buttons change over only when no button is held", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(150, 150);
+    f.Press(Left);
+    f.host.Take();
+    f.seat.SetSwapButtons(true);
+    f.Release(Left);
+    CHECK(f.host.Take() == Log{L("button", 1, Left, "up", 0)});
+    f.Press(Left);
+    f.Release(Left);
+    CHECK(f.host.Take() ==
+          Log{L("raise", 1), L("button", 1, Right, "down", 0),
+                               L("button", 1, Right, "up", 0)});
+    f.Press(Right);
+    f.seat.SetSwapButtons(false);
+    f.Release(Right);
+    CHECK(f.host.Take() ==
+          Log{L("raise", 1), L("button", 1, Left, "down", 0), L("button", 1, Left, "up", 0)});
+    f.NoViolations();
+}
+
 TEST_CASE("the pointer speed scales relative movement only and keeps the parts of a pixel", "[seat]")
 {
     Fixture f;

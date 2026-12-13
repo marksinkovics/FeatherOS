@@ -254,6 +254,11 @@ void Seat::SetNaturalScroll(bool natural)
     m_natural_scroll = natural;
 }
 
+void Seat::SetSwapButtons(bool swapped)
+{
+    m_swap_wanted = swapped;
+}
+
 void Seat::SetPointerSpeed(uint32_t percent)
 {
     m_speed = percent == 0 ? 100 : percent;
@@ -425,7 +430,17 @@ void Seat::MouseRecord(uint16_t type, uint16_t code, int32_t value, uint32_t tim
             {
                 FlushReport(time_ms);
             }
-            m_changes[m_change_count++] = {static_cast<uint8_t>(code - FirstButton), value == 1};
+            // A change while a button is down would leave its release on the other button.
+            if (m_buttons == 0 && m_change_count == 0)
+            {
+                m_swapped = m_swap_wanted;
+            }
+            auto index = static_cast<uint8_t>(code - FirstButton);
+            if (m_swapped && index <= BTN_RIGHT - FirstButton)
+            {
+                index ^= 1U;
+            }
+            m_changes[m_change_count++] = {index, value == 1};
         }
         break;
     case EV_SYN:

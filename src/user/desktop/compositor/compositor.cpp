@@ -808,6 +808,11 @@ void Compositor::DrainControl()
                 fflush(stdout);
             }
         }
+        void OnEndCancelled(uint64_t process) override
+        {
+            m_compositor->m_server.EndCancelled(process);
+            m_compositor->m_shell_link.QuitRefused(process);
+        }
         void OnEndClients() override
         {
             m_server->EndClients();
@@ -1671,6 +1676,15 @@ void Compositor::ReportRoles()
     while (m_server.TakeDropGrant(&drop))
     {
         SendControl(FeatherOS::Desktop::Session::ControlOp::DropGrant, &drop, sizeof(drop));
+    }
+    std::vector<uint64_t> refusals;
+    m_server.TakeQuitRefusals(&refusals);
+    for (const uint64_t process : refusals)
+    {
+        FeatherOS::Desktop::Session::QuitRefusal refusal = {};
+        refusal.process_low = static_cast<uint32_t>(process);
+        refusal.process_high = static_cast<uint32_t>(process >> 32);
+        SendControl(FeatherOS::Desktop::Session::ControlOp::QuitRefused, &refusal, sizeof(refusal));
     }
     std::vector<uint64_t> processes;
     m_server.TakeUngreetedRoleHolders(&processes);

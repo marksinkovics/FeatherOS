@@ -61,6 +61,8 @@ public:
     bool About();
     bool Shortcuts();
     bool Confirm(uint32_t kind);
+    // The app that cancelled an end: while it is there, Confirm also offers to end it anyway.
+    void SetRefuser(uint32_t app);
     bool ConfirmEmptyTrash();
     bool ForceQuitList();
 
@@ -81,6 +83,7 @@ private:
     UI::PushButton* m_force = nullptr;
     std::vector<ForceQuitEntry> m_entries;
     uint32_t m_pending = 0;
+    uint32_t m_refuser = 0; // 0: none
 };
 
 } // namespace FeatherOS::Desktop::Shell

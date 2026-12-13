@@ -25,8 +25,8 @@ namespace
 {
 
 // The requests come first, then the events. M42's and Y2's follow the window protocol's own.
-constexpr size_t RequestCount = 15 + 16 + 11 + 2 + 2 + 1 + 2 + 2 + 3;
-constexpr std::array<Opcode, 116> AllOpcodes = {
+constexpr size_t RequestCount = 15 + 16 + 11 + 2 + 2 + 1 + 2 + 2 + 3 + 1;
+constexpr std::array<Opcode, 117> AllOpcodes = {
     Opcode::Hello,
     Opcode::CreateSurface,
     Opcode::DestroySurface,
@@ -55,6 +55,7 @@ constexpr std::array<Opcode, 116> AllOpcodes = {
     Opcode::SetIconRect,
     Opcode::SetLook,
     Opcode::SetAppFlags,
+    Opcode::QuitRefuse,
     Opcode::AppMenuChoose,
     Opcode::SettingSet,
     Opcode::SettingValue,
@@ -292,7 +293,7 @@ TEST_CASE("wire.layouts: sizes, offsets and the limits", "[wire]")
     }
     CHECK(FindLayout(0) == nullptr);
     // What M42 and typing leave free, and the numbers between the requests and the events.
-    for (uint16_t opcode : {29, 42, 48, 55, 67, 100, 139, 140, 148, 155, 172})
+    for (uint16_t opcode : {42, 48, 55, 67, 100, 139, 140, 148, 155, 172})
     {
         CHECK(FindLayout(opcode) == nullptr);
     }
@@ -395,7 +396,7 @@ TEST_CASE("wire.buffer size: the limits of 1.5 in 64 bits", "[wire]")
     CHECK_FALSE(ValidRole(5));
     CHECK_FALSE(ValidRole(16));
     CHECK_FALSE(ValidRole(0xFFFFFFFF));
-    CHECK(Version == 12);
+    CHECK(Version == 14);
     CHECK(static_cast<uint32_t>(ErrorCode::NotPermitted) == 8);
     CHECK(static_cast<uint32_t>(ErrorCode::TooManyClients) == 7);
     for (uint32_t side = SideBelow; side <= SideLeft; ++side)
@@ -1071,6 +1072,7 @@ constexpr NumberedRow NewRows[] = {
     {Opcode::SetIconRect, 26, Direction::Requests, ObjectRule::None, 20},
     {Opcode::SetLook, 27, Direction::Requests, ObjectRule::None, 28},
     {Opcode::SetAppFlags, 28, Direction::Requests, ObjectRule::None, 4},
+    {Opcode::QuitRefuse, 29, Direction::Requests, ObjectRule::None, 0},
     {Opcode::ClipboardSet, 30, Direction::Requests, ObjectRule::None, 492},
     {Opcode::AppMenuChoose, 31, Direction::Requests, ObjectRule::None, 12},
     {Opcode::ClipboardGet, 32, Direction::Requests, ObjectRule::None, 4},
@@ -1163,7 +1165,7 @@ template <typename Body> Body Random(std::mt19937& random)
 TEST_CASE("wire.numbers: every message of M42 and Y2 at its number, direction, object and size",
           "[wire]")
 {
-    CHECK(std::size(NewRows) == 82);
+    CHECK(std::size(NewRows) == 83);
     for (const NumberedRow& row : NewRows)
     {
         INFO(row.number);
@@ -1486,6 +1488,7 @@ TEST_CASE("wire.look: the counts SetLook is checked against are the toolkit's", 
     look.pointer_speed = MaxPointerSpeed;
     look.flags |=
         (2 << LookLayoutShift) | (50 << LookRepeatDelayShift) | (30 << LookRepeatRateShift);
+    look.flags |= LookSwapButtons;
     CHECK(ValidSetLook(look));
     for (const auto change :
          std::vector<void (*)(SetLook&)>{
@@ -1502,7 +1505,7 @@ TEST_CASE("wire.look: the counts SetLook is checked against are the toolkit's", 
              [](SetLook& l) { l.flags = 9 << LookRepeatDelayShift; },
              [](SetLook& l) { l.flags = 201 << LookRepeatDelayShift; },
              [](SetLook& l) { l.flags = 61 << LookRepeatRateShift; },
-             [](SetLook& l) { l.flags = 1U << 24; },
+             [](SetLook& l) { l.flags = 1U << 25; },
              [](SetLook& l) { l.idle_seconds = MinIdleSeconds - 1; },
              [](SetLook& l) { l.idle_seconds = MaxIdleSeconds + 1; },
          })
@@ -2289,6 +2292,7 @@ TEST_CASE("wire.tables: every value of the design's tables is what it says", "[w
     CHECK(HintNoWindows == 1);
     CHECK(HintMovedToWorkspace == 2);
     CHECK(HintAppEndedBadly == 3);
+    CHECK(HintQuitRefused == 4);
     CHECK(AppOpensWindows == 1);
     CHECK(AppQuitsWithLastWindow == 2);
     // 1.6: menus.
@@ -2778,7 +2782,7 @@ TEST_CASE("wire.capture: Capture and Captured", "[wire]")
 
 TEST_CASE("wire.drag: the fields of a start, an accept and a content chunk", "[wire]")
 {
-    CHECK(Version == 12);
+    CHECK(Version == 14);
     const DragStart good{1, 0, DragCopy, 0x110};
     CHECK(ValidDragStart(good));
     CHECK(ValidDragStart(DragStart{1, 2, DragActions, 0x110}));
