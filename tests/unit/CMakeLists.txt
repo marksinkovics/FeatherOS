@@ -215,6 +215,7 @@ add_executable(featheros_unit_tests
     user/apps/notes_view_tests.cpp
     user/apps/ntp_tests.cpp
     user/apps/settings_facts_tests.cpp
+    user/zone_list_tests.cpp
     user/apps/settings_model_tests.cpp
     user/apps/settings_privacy_tests.cpp
     user/apps/settings_system_rows_tests.cpp
@@ -739,6 +740,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/dhcp_lease.cpp"
     "${FEATHEROS_ROOT}/src/user/dhcp_message.cpp"
     "${FEATHEROS_ROOT}/src/user/admin_actions.cpp"
+    "${FEATHEROS_ROOT}/src/user/zone_list.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/account_files.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/accounts.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/attempts.cpp"

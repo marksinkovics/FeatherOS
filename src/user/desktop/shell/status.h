@@ -13,6 +13,8 @@ namespace FeatherOS::Desktop::Shell
 // and the calendar's today take. Calls tzset at most once a minute, so a changed /etc/timezone
 // shows within the minute.
 int64_t ZoneSeconds(int64_t epoch_seconds);
+// Reads the zone again now; true when its offset differs from the one the last call saw.
+bool ReloadZone(int64_t epoch_seconds);
 #ifdef FEATHEROS_HOST_TEST
 // The host's libc does not read our zone files: a test supplies the zone, nullptr is UTC.
 void SetHostZone(int64_t (*zone)(int64_t epoch_seconds));

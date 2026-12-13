@@ -666,7 +666,7 @@ TEST_CASE("supervisor writes a grant before the gate of its process opens", "[su
     open.look = static_cast<uint32_t>(SessionLook::Wallpaper);
     const size_t opening = EncodeControl(open, frame, sizeof(frame));
     const auto grant = std::find(rig.host.events.begin(), rig.host.events.end(),
-                                 "write " + std::to_string(88 + opening));
+                                 "write " + std::to_string(96 + opening));
     const auto gate = std::find(rig.host.events.begin(), rig.host.events.end(), "gate 101");
     REQUIRE(grant != rig.host.events.end());
     REQUIRE(gate != rig.host.events.end());
@@ -1791,6 +1791,27 @@ TEST_CASE("session.launch: only the shell's launches are the user's", "[supervis
         CHECK(other.GrantFlags("alpha") == 0);
     }
     CHECK(rig.host.gates_without_grant == 0);
+}
+
+TEST_CASE("session.launch: the grant names the process that asked", "[supervisor][session]")
+{
+    SessionRig rig;
+    LaunchExtras extras;
+    extras.asker = 0x100000007ULL;
+    REQUIRE(rig.backend.Launch(rig.Request("alpha"), 0, 10, extras).status == 0);
+    const ControlMessage* grant = nullptr;
+    const auto sent = rig.host.Sent();
+    for (const ControlMessage& message : sent)
+    {
+        if (message.op == ControlOp::Grant &&
+            std::string(message.body.grant.app_id) == "alpha")
+        {
+            grant = &message;
+        }
+    }
+    REQUIRE(grant != nullptr);
+    CHECK(ProcessOf(grant->body.grant.asker_low, grant->body.grant.asker_high) == extras.asker);
+    CHECK(grant->body.grant.flags == 0);
 }
 
 TEST_CASE("session.launch: capture is granted as the user's only for the shell's launch",

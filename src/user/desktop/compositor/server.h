@@ -798,6 +798,9 @@ private:
         Wire::DragMotion drag_motion = {};
         // DragTypes: what a confined client's surface takes.
         std::vector<std::string> drop_types;
+        // drop_types as the drag under way found them: changing them then would tell the app
+        // which type is being dragged.
+        std::vector<std::string> drag_types;
     };
 
     struct Client
@@ -1236,6 +1239,8 @@ private:
     {
         uint64_t process;
         int64_t at;
+        // The asker, if it had the keyboard focus when the grant came.
+        uint64_t focused_asker;
     };
     std::vector<GrantTime> m_grant_times;
     uint32_t m_scale = 1000;

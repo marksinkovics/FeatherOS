@@ -1,8 +1,11 @@
 #include "user/desktop/shell/drops.h"
 
 #include "user/apps/files/open_with.h"
+#include "user/apps/files/operations.h"
+#include "user/desktop/portal/grants.h"
 
 #include <fcntl.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -33,8 +36,27 @@ std::string_view DocumentApp(FilesApp::OpenKind kind)
     return {};
 }
 
-DocumentDrop OpenDocument(const UI::FileListEntry& entry, std::string_view app, int* opened)
+// As the portal does for a grant: the path as named and with its folder resolved.
+bool InHomeLibrary(std::string_view home, const std::string& path)
 {
+    const std::string folder = path.substr(0, path.rfind('/'));
+    char* real = realpath(folder.empty() ? "/" : folder.c_str(), nullptr);
+    if (real == nullptr)
+    {
+        return true;
+    }
+    const std::string resolved = std::string(real) + "/" + LastName(path);
+    free(real);
+    return Portal::InLibrary(home, path) || Portal::InLibrary(home, resolved);
+}
+
+DocumentDrop OpenDocument(const UI::FileListEntry& entry, std::string_view app,
+                          std::string_view confined_home, int* opened)
+{
+    if (!confined_home.empty() && InHomeLibrary(confined_home, entry.path))
+    {
+        return DocumentDrop::Unreadable;
+    }
     // Non-blocking: the path may have become a FIFO since the drag started.
     const int descriptor = open(entry.path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     if (descriptor < 0)
@@ -79,12 +101,13 @@ DocumentDrop OpenDocument(const UI::FileListEntry& entry, std::string_view app, 
 } // namespace
 
 DocumentDrop OpenDocuments(const std::vector<UI::FileListEntry>& entries, std::string_view app,
-                           Session::LaunchWith* with, std::string* failed)
+                           Session::LaunchWith* with, std::string* failed,
+                           std::string_view confined_home)
 {
     for (const UI::FileListEntry& entry : entries)
     {
         int descriptor = -1;
-        const DocumentDrop result = OpenDocument(entry, app, &descriptor);
+        const DocumentDrop result = OpenDocument(entry, app, confined_home, &descriptor);
         if (result != DocumentDrop::Ready)
         {
             CloseDocuments(*with);
@@ -105,11 +128,11 @@ void CloseDocuments(Session::LaunchWith& with)
     with.documents.clear();
 }
 
-TrashDrop TrashDropped(Trash::Files& files, std::string_view home,
-                       const std::vector<UI::FileListEntry>& entries, std::string_view date)
+FileDrop TrashDropped(Trash::Files& files, std::string_view home,
+                      const std::vector<UI::FileListEntry>& entries, std::string_view date)
 {
     Trash::Trash trash(files, std::string(home));
-    TrashDrop done;
+    FileDrop done;
     for (const UI::FileListEntry& entry : entries)
     {
         const char* reason = "It changed since the drag started";
@@ -131,6 +154,44 @@ TrashDrop TrashDropped(Trash::Files& files, std::string_view home,
         }
     }
     return done;
+}
+
+FileDrop MoveDropped(FilesApp::OperationFiles& files, std::string_view home,
+                     const std::vector<UI::FileListEntry>& entries)
+{
+    FilesApp::Operations operations(files, std::string(home));
+    FileDrop done;
+    for (const UI::FileListEntry& entry : entries)
+    {
+        const char* reason = "It changed since the drag started";
+        const size_t slash = entry.path.rfind('/');
+        FilesApp::Subject subject;
+        if (slash != std::string::npos && UI::FileStillThere(entry) &&
+            files.Lstat(entry.path, &subject.shown) == Trash::Error::None)
+        {
+            subject.folder = slash == 0 ? "/" : entry.path.substr(0, slash);
+            subject.name = entry.path.substr(slash + 1);
+            const FilesApp::OpResult result =
+                operations.Move(subject, std::string(home), FilesApp::OnClash::KeepBoth);
+            if (result.Ok())
+            {
+                ++done.moved;
+                continue;
+            }
+            reason = FilesApp::Describe(result.failure);
+        }
+        if (done.reason.empty())
+        {
+            done.failed = LastName(entry.path);
+            done.reason = reason;
+        }
+    }
+    return done;
+}
+
+std::string HomeDropFailedText(std::string_view name, std::string_view reason)
+{
+    return "Could not move " + std::string(name) + " to Home\n" + std::string(reason);
 }
 
 std::optional<UI::DragData> FolderDrag(const std::string& path)

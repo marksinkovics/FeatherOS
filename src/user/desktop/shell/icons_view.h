@@ -77,6 +77,7 @@ public:
         std::function<std::optional<UI::DragData>(DeskIcon icon)> drag;
         // Files were dropped on the Trash.
         std::function<void(const UI::DropData& data)> trash;
+        std::function<void(const UI::DropData& data)> home;
     };
 
     explicit DeskIconsView(Callbacks callbacks);

@@ -219,7 +219,9 @@ private:
     void ReadTrash();
     void DropOnDock(size_t item, const UI::DropData& data);
     void DropOnTrash(const UI::DropData& data);
+    void DropOnHome(const UI::DropData& data);
     void PollTrash();
+    void PollZone();
     void RunTrashEmpty();
     void TrashChildDue();
     void NoteRecent(std::string_view id);

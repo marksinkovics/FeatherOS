@@ -23,10 +23,11 @@ enum class Control : uint8_t
 {
     Choice, // one of `options`, the key's value is the option's `value`
     Switch, // `on` or `off`
-    // The two below belong to administrator rows (`admin`): the program asks the administrator's
+    // The three below belong to administrator rows (`admin`): the program asks the administrator's
     // dialog, not the shell, so they have no key.
     Action, // a push button
     Entry,  // a text field and an Apply button
+    Zone,   // a search field, the matching zones and an Apply button
 };
 
 struct Option

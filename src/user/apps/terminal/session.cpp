@@ -149,6 +149,21 @@ void Session::TypeNote(std::string_view note)
     Type(text.data(), text.size());
 }
 
+std::string DroppedText(std::string_view text, bool bracketed)
+{
+    text = text.substr(0, Session::PasteBytes);
+    if (bracketed)
+    {
+        return std::string(text);
+    }
+    std::vector<char> filtered(Vt::PasteCapacity(text.size()));
+    const size_t length =
+        Vt::FilterPaste(text.data(), text.size(), false, filtered.data(), filtered.size());
+    std::string typed(filtered.data(), std::min(length, Session::PasteBytes));
+    typed.erase(typed.find_last_not_of('\r') + 1);
+    return typed;
+}
+
 bool Session::Paste(std::string_view text)
 {
     if (m_state != State::Running || text.empty() || m_paste_sent < m_paste.size())

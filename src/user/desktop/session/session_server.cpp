@@ -239,6 +239,7 @@ void SessionServer::Handle(Slot& slot, int64_t now)
     }
     const Session::Launch& request = slot.request.LaunchRequest();
     LaunchExtras extras;
+    extras.asker = slot.peer;
     if ((request.flags & LaunchHasNote) != 0)
     {
         char clean[MaxNoteBytes + 1];

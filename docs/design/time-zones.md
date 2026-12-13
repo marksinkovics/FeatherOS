@@ -1,6 +1,6 @@
 # Time zones (M45b F2)
 
-Part of M45's section 1.12 (`docs/design/M45.md`, D52 and D53). This note fixes what the first build does; the rest of 1.12 (searchable list in Settings, `sysconf`) waits for the pieces it needs.
+Part of M45's section 1.12 (`docs/design/M45.md`, D52 and D53). This note fixes what the first build does; of the rest of 1.12, `sysconf` is not used: the administrator's dialog runs `timezone`.
 
 ## Zone set and size
 
@@ -24,8 +24,8 @@ After the last transition, or with none, the footer's POSIX rule decides: `Mm.w.
 
 ## Desktop
 
-The bar's clock, the lock screen's clock and the calendar's "today" read `ZoneSeconds` (`desktop/shell/status.cpp`), which calls `tzset` at most once a minute. The greeter's view is `/system` only, so `desktop` adds `/etc/timezone` to it when the file exists. Auto appearance (07:00 to 19:00) and the "Changed" date of Files' properties use the zone too. Settings' Date & Time pane shows the zone, its abbreviation and its offset, and says how to change it. The searchable list through an administrator's dialog is not built: no such dialog exists yet. The host tests keep UTC unless `SetHostZone` gives them a zone.
+The bar's clock, the lock screen's clock and the calendar's "today" read `ZoneSeconds` (`desktop/shell/status.cpp`), which calls `tzset` when the minute changes. The greeter's view is `/system` only, so `desktop` adds `/etc/timezone` to it when the file exists. Auto appearance (07:00 to 19:00) and the "Changed" date of Files' properties use the zone too. Settings' Date & Time pane shows the zone, its abbreviation and its offset, and has a search field over the shipped names (at most 8 matches, a space matches `_`; `zone_list.cpp`, shared with `timezone list`). Apply asks the administrator's dialog, which runs `sudo -S timezone NAME` (`Action::ZoneSet`). The shell reads the zone again with the trash poll (5 s, only with the dock or the desk icons; else at the next minute), so the bar follows without a restart. The host tests keep UTC unless `SetHostZone` gives them a zone.
 
 ## Tests
 
-Unit: `tests/unit/libc/tz_tests.cpp` (table and footer lookups, both hemispheres, a half-hour and a 45-minute zone, local-to-UTC in a gap and an overlap, POSIX strings good and bad, damaged files, names, every shipped file), `settings_facts_tests.cpp`. Guest: `libctest` (`CheckZones`), matrix cases 380 and 381 (`TIMEZONE_TEST`: `timezone`, `date`, `ls -l` against the host's zone data). Desktop: `tests/unit/scene/zone_tests.cpp` (bar, calendar, auto appearance) matrix cases 400 and 401 (`SESSION_PART=zone`: login and lock screens) and the end of cases 380 and 381 (bar and calendar, read by `uitest`).
+Unit: `tests/unit/libc/tz_tests.cpp` (table and footer lookups, both hemispheres, a half-hour and a 45-minute zone, local-to-UTC in a gap and an overlap, POSIX strings good and bad, damaged files, names, every shipped file), `settings_facts_tests.cpp`, `zone_list_tests.cpp`, `settings_view_tests.cpp`, `admin_tests.cpp`; matrix 405 changes the zone through the dialog and reads the bar. Guest: `libctest` (`CheckZones`), matrix cases 380 and 381 (`TIMEZONE_TEST`: `timezone`, `date`, `ls -l` against the host's zone data). Desktop: `tests/unit/scene/zone_tests.cpp` (bar, calendar, auto appearance) matrix cases 400 and 401 (`SESSION_PART=zone`: login and lock screens) and the end of cases 380 and 381 (bar and calendar, read by `uitest`).

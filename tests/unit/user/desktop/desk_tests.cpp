@@ -11782,11 +11782,12 @@ void AttachShell(Rig& rig)
     REQUIRE(rig.server.ShellClient() == ShellClient);
 }
 
-void GrantApp(Rig& rig, ClientId client, const char* app, bool by_user)
+void GrantApp(Rig& rig, ClientId client, const char* app, bool by_user, ClientId asker = 0)
 {
     S::Grant grant = {};
     grant.process_low = static_cast<uint32_t>(1000 + client);
     grant.flags = by_user ? S::GrantByUser : 0;
+    grant.asker_low = asker != 0 ? static_cast<uint32_t>(1000 + asker) : 0;
     std::strncpy(grant.app_id, app, sizeof(grant.app_id) - 1);
     REQUIRE(rig.server.GrantRole(grant, rig.now));
 }
@@ -11931,6 +11932,61 @@ TEST_CASE("desk T8: the first window of an app the user started takes the focus 
         Act(rig, W::ActionActivate, rig.Id(A, 1));
         REQUIRE(FocusedWindow(rig) == rig.Id(A, 1));
         rig.Window(C, 2, 2, 100, 100);
+        CHECK(FocusedWindow(rig) == rig.Id(A, 1));
+        CHECK(Attention(rig, C));
+    }
+}
+
+TEST_CASE("desk T8: an app asked for by the focused app takes the focus, once",
+          "[desk][shell]")
+{
+    Rig rig;
+    AttachShell(rig);
+    rig.Connect(B, "other");
+    rig.Window(B, 1, 1, 200, 150);
+    rig.Connect(A, "files");
+    rig.Window(A, 1, 1, 200, 150);
+    Act(rig, W::ActionActivate, rig.Id(A, 1));
+    REQUIRE(FocusedWindow(rig) == rig.Id(A, 1));
+
+    SECTION("the asker had the focus and has it still")
+    {
+        GrantApp(rig, C, "viewer", false, A);
+        rig.Connect(C, "viewer");
+        rig.now += 1000;
+        rig.Window(C, 1, 1, 200, 150);
+        CHECK(FocusedWindow(rig) == rig.Id(C, 1));
+        CHECK_FALSE(Attention(rig, C));
+        Act(rig, W::ActionActivate, rig.Id(A, 1));
+        rig.Window(C, 2, 2, 100, 100);
+        CHECK(FocusedWindow(rig) == rig.Id(A, 1));
+        CHECK(Attention(rig, C));
+    }
+    SECTION("the asker did not have the focus when it asked")
+    {
+        Act(rig, W::ActionActivate, rig.Id(B, 1));
+        GrantApp(rig, C, "viewer", false, A);
+        Act(rig, W::ActionActivate, rig.Id(A, 1));
+        rig.Connect(C, "viewer");
+        rig.Window(C, 1, 1, 200, 150);
+        CHECK(FocusedWindow(rig) == rig.Id(A, 1));
+        CHECK(Attention(rig, C));
+    }
+    SECTION("the user has moved to another window")
+    {
+        GrantApp(rig, C, "viewer", false, A);
+        Act(rig, W::ActionActivate, rig.Id(B, 1));
+        rig.Connect(C, "viewer");
+        rig.Window(C, 1, 1, 200, 150);
+        CHECK(FocusedWindow(rig) == rig.Id(B, 1));
+        CHECK(Attention(rig, C));
+    }
+    SECTION("too late")
+    {
+        GrantApp(rig, C, "viewer", false, A);
+        rig.Connect(C, "viewer");
+        rig.now += 61000;
+        rig.Window(C, 1, 1, 200, 150);
         CHECK(FocusedWindow(rig) == rig.Id(A, 1));
         CHECK(Attention(rig, C));
     }
@@ -13761,4 +13817,15 @@ TEST_CASE("a release before the content is whole stays a click", "[desk][drag]")
     CHECK(Find(told, W::Opcode::PointerButton) != nullptr);
     CHECK(Find(told, W::Opcode::DragEnd) != nullptr);
     CHECK(!f.rig.server.CurrentDrag().Active());
+}
+
+TEST_CASE("drag types declared during a drag do not count for it", "[desk][drag]")
+{
+    DragRig f(false, true);
+    f.rig.Req(DragRig::Target, 1, TypesOf("txt"));
+    f.Start(DragRig::Files, DroppedFiles);
+    f.rig.Req(DragRig::Target, 1, TypesOf("jpg"));
+    f.Fresh();
+    f.Hover();
+    CHECK(Find(f.rig.New(DragRig::Target), W::Opcode::DragEnter) == nullptr);
 }

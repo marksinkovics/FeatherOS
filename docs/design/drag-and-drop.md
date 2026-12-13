@@ -212,7 +212,9 @@ D0 to D3 are security relevant and need a review pass.
 
 - Targets: the dock's and the desk's Trash (files, move), and Notes and Viewer in the dock (files, copy; `shell/drops.cpp`). The hover says nothing about names, so both apps light up for any files drag; a type they do not take is refused at the drop with a notice.
 - Sources: the desk's Home icon, copy only. System and Trash carry nothing.
-- Not built: a drop on the desk's Home (needs D5's `Operations::Move`), and a drop on a hidden auto-hiding dock (it is not revealed by a drag).
+- The desk's Home takes files as a move within its volume; a taken name keeps both, and another volume is refused with a notice (no copy job in the shell).
+- Confined Notes declares `txt md log conf` and opens the granted file read-only and unnamed; it asks first if its text changed. The Viewer is not confined, so its D8 drop needs no grant.
+- Not built: a drop on a hidden auto-hiding dock (it is not revealed by a drag).
 - `dragtest FILE...` offers files, for the `shell_ui_drag` smoke (matrix 460, 461).
 
 ### D8 (Terminal and Viewer file drops)

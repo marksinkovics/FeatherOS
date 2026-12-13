@@ -1,3 +1,4 @@
+#include "user/apps/files/host_files.h"
 #include "user/desktop/shell/shell_app.h"
 
 #include "libc/fsstat_table.h"
@@ -1408,7 +1409,12 @@ bool ShellApp::OpenDock()
                                         }
                                     }
                                 });
-    m_dock_window->AddRepeating(TrashPollMilliseconds, [this] { PollTrash(); });
+    m_dock_window->AddRepeating(TrashPollMilliseconds,
+                                [this]
+                                {
+                                    PollTrash();
+                                    PollZone();
+                                });
     for (const auto& key :
          {std::pair{ShortcutQuitApp, uint32_t{16}}, std::pair{ShortcutHideApp, uint32_t{35}},
           std::pair{ShortcutFocusDock, uint32_t{61}}})
@@ -1570,6 +1576,7 @@ void ShellApp::OpenIcons()
         return FolderDrag(home);
     };
     callbacks.trash = [this](const UI::DropData& data) { DropOnTrash(data); };
+    callbacks.home = [this](const UI::DropData& data) { DropOnHome(data); };
     auto view = std::make_unique<DeskIconsView>(std::move(callbacks));
     view->SetTrashFull(m_trash == TrashContents::Full);
     m_icons_window = m_application.OpenLayer(DeskIconsView::Placement(Scale()),
@@ -1583,7 +1590,12 @@ void ShellApp::OpenIcons()
     m_icons_host = m_application.LayerOf(m_icons_window);
     m_icons_window->SetTooltipsWithoutFocus(true);
     // The dock polls too; without one the icon would never change.
-    m_icons_window->AddRepeating(TrashPollMilliseconds, [this] { PollTrash(); });
+    m_icons_window->AddRepeating(TrashPollMilliseconds,
+                                 [this]
+                                 {
+                                     PollTrash();
+                                     PollZone();
+                                 });
     m_icons_window->GetRoot().SetContent(std::move(view));
     const UI::Size size = DeskIconsView::BufferSize(Scale());
     Say("desk icons %zu box %d,%d %dx%d", DeskIconCount,
@@ -2600,7 +2612,11 @@ void ShellApp::DropOnDock(size_t item, const UI::DropData& data)
     const std::string app = m_dock.Items()[item].name;
     Session::LaunchWith with;
     std::string failed;
-    const DocumentDrop result = OpenDocuments(data.files, id, &with, &failed);
+    const Session::AppEntry* entry = m_registry.Find(id);
+    const char* home = getenv("HOME");
+    const std::string confined_home =
+        entry != nullptr && entry->confined && home != nullptr ? home : "";
+    const DocumentDrop result = OpenDocuments(data.files, id, &with, &failed, confined_home);
     Say("drop app %s documents %zu result %d", Plain(id.c_str()).c_str(), with.documents.size(),
         static_cast<int>(result));
     if (result == DocumentDrop::Ready)
@@ -2631,13 +2647,29 @@ void ShellApp::DropOnTrash(const UI::DropData& data)
     snprintf(date, sizeof(date), "%04d-%02d-%02dT%02d:%02d:%02d", parts.tm_year + 1900,
              parts.tm_mon + 1, parts.tm_mday, parts.tm_hour, parts.tm_min, parts.tm_sec);
     Trash::SystemFiles files;
-    const TrashDrop done = TrashDropped(files, home, data.files, date);
+    const FileDrop done = TrashDropped(files, home, data.files, date);
     Say("drop trash %zu of %zu", done.moved, data.files.size());
     if (!done.reason.empty())
     {
         PostOwn(TrashDropFailedText(Text::Foreign(done.failed).Bytes(), done.reason));
     }
     ReadTrash();
+}
+
+void ShellApp::DropOnHome(const UI::DropData& data)
+{
+    const char* home = getenv("HOME");
+    if (data.restricted || home == nullptr || home[0] != '/')
+    {
+        return;
+    }
+    FilesApp::HostFiles files;
+    const FileDrop done = MoveDropped(files, home, data.files);
+    Say("drop home %zu of %zu", done.moved, data.files.size());
+    if (!done.reason.empty())
+    {
+        PostOwn(HomeDropFailedText(Text::Foreign(done.failed).Bytes(), done.reason));
+    }
 }
 
 void ShellApp::EmptyTrash()
@@ -2674,6 +2706,22 @@ void ShellApp::PollTrash()
     {
         ReadTrash();
     }
+}
+
+// The trash poll also looks at the zone, so a new one shows in the bar without its own wakeup.
+void ShellApp::PollZone()
+{
+    if (!ReloadZone(ClockSeconds()))
+    {
+        return;
+    }
+    Say("time zone changed");
+    if (SyncAutoMode())
+    {
+        m_connection.SetLook(LookOf(m_settings));
+    }
+    m_calendar.Refresh(ClockSeconds());
+    RefreshBar();
 }
 
 void ShellApp::RunTrashEmpty()

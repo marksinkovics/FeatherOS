@@ -136,6 +136,11 @@ bool PeerMaySend(PeerRole role, UI::PortalOp op)
     }
 }
 
+bool ValidTakeDrop(const UI::PortalTakeDrop& take)
+{
+    return take.drag != 0;
+}
+
 DropVerdict OpenDropped(PickFiles& files, std::string_view home, const DropRecord& record,
                         int* descriptor, UI::FileError* error)
 {

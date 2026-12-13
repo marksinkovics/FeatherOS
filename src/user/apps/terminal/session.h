@@ -37,6 +37,10 @@ public:
     virtual bool Poll(int* status) = 0;
 };
 
+// What a text drop types: cut to what a paste carries and filtered, and without bracketed paste
+// no line break is left at the end to run it.
+std::string DroppedText(std::string_view text, bool bracketed);
+
 // One window's traffic with its shell (design M44 1.3, invariant I8): the master is read in
 // bounded rounds and written only as far as it takes bytes, so a flood, a master that takes
 // nothing or a stopped shell never holds up the window's other work.

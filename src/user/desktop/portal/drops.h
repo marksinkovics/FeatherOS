@@ -64,6 +64,9 @@ PeerRole ClassifyPeer(int result, const User::PeerCredentials& credentials, size
 // What each peer may send; anything else closes its connection.
 bool PeerMaySend(PeerRole role, UI::PortalOp op);
 
+// Drag 0 is no drag, and marks a connection that waits for none: it must never start a wait.
+bool ValidTakeDrop(const UI::PortalTakeDrop& take);
+
 enum class DropVerdict : uint8_t
 {
     Opened,

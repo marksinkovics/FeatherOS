@@ -121,6 +121,25 @@ TEST_CASE("drops: documents open only for the app that takes their type", "[dock
     CHECK(with.documents.empty());
 }
 
+TEST_CASE("drops: nothing in the Library is opened for a confined app", "[dock][drag]")
+{
+    const Folder folder;
+    REQUIRE(mkdir((folder.path + "/Library").c_str(), 0700) == 0);
+    const UI::FileListEntry secret = folder.Write("Library/a.txt", "words");
+    REQUIRE(symlink((folder.path + "/Library").c_str(), (folder.path + "/alias").c_str()) == 0);
+    const UI::FileListEntry aliased = Folder::Entry(folder.path + "/alias/a.txt");
+    Session::LaunchWith with;
+    std::string failed;
+    for (const UI::FileListEntry& entry : {secret, aliased})
+    {
+        CHECK(OpenDocuments({entry}, "notes", &with, &failed, folder.path) ==
+              DocumentDrop::Unreadable);
+        CHECK(with.documents.empty());
+    }
+    CHECK(OpenDocuments({secret}, "notes", &with, &failed) == DocumentDrop::Ready);
+    CloseDocuments(with);
+}
+
 TEST_CASE("drops: the Trash takes what the source meant and nothing else", "[dock][drag]")
 {
     const Folder folder;
@@ -132,7 +151,7 @@ TEST_CASE("drops: the Trash takes what the source meant and nothing else", "[doc
     stale.node += 1;
     NoMounts files;
 
-    const TrashDrop done =
+    const FileDrop done =
         TrashDropped(files, home, {stale, moved}, "2026-12-13T00:00:00");
     CHECK(done.moved == 1);
     CHECK(done.failed == "kept.txt");
@@ -142,10 +161,31 @@ TEST_CASE("drops: the Trash takes what the source meant and nothing else", "[doc
     CHECK(access((home + "/.trash/files/moved.txt").c_str(), F_OK) == 0);
 
     // The home itself is above the trash.
-    const TrashDrop refused =
+    const FileDrop refused =
         TrashDropped(files, home, {Folder::Entry(home)}, "2026-12-13T00:00:00");
     CHECK(refused.moved == 0);
     CHECK_FALSE(refused.reason.empty());
+}
+
+TEST_CASE("drops: Home takes a file by moving it and keeps both of a name", "[desk][drag]")
+{
+    const Folder folder;
+    const std::string home = folder.path + "/home";
+    REQUIRE(mkdir(home.c_str(), 0700) == 0);
+    folder.Write("home/a.txt", "old");
+    const UI::FileListEntry moved = folder.Write("a.txt", "new");
+    UI::FileListEntry stale = folder.Write("b.txt", "b");
+    ++stale.node;
+
+    NoMounts files;
+    const FileDrop done = MoveDropped(files, home, {stale, moved});
+    CHECK(done.moved == 1);
+    CHECK(done.failed == "b.txt");
+    CHECK(access(stale.path.c_str(), F_OK) == 0);
+    CHECK(access(moved.path.c_str(), F_OK) != 0);
+    CHECK(std::filesystem::file_size(home + "/a.txt") == 3);
+    CHECK(std::distance(std::filesystem::directory_iterator(home),
+                        std::filesystem::directory_iterator()) == 2);
 }
 
 TEST_CASE("drops: a folder is offered for copying only", "[desk][drag]")

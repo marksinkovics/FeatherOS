@@ -36,8 +36,8 @@ SystemFacts MakeSystemFacts(const Facts& facts, bool services_known,
 
 const User::Init::Entry* FindService(const SystemFacts& facts, std::string_view name);
 
-// The row ids of the design's table: dhcp, dns, httpd, ntp, service:NAME, password, autologin.
-// The name of the service a row switches, empty for a row of another kind.
+// The row ids of the design's table: dhcp, dns, httpd, ntp, service:NAME, password, autologin,
+// timezone. The name of the service a row switches, empty for a row of another kind.
 std::string_view ServiceOf(std::string_view admin);
 
 struct RowShow

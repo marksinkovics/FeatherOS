@@ -1075,6 +1075,34 @@ TEST_CASE("access client T12: a provider's action runs at the next Wait, not ins
     REQUIRE(peer.Count(W::Opcode::AccessDone) == 1);
 }
 
+TEST_CASE("access client T12: Wait returns after an action so the caller sees new timers",
+          "[access-client]")
+{
+    FakePeer peer;
+    D::Connection connection(&peer);
+    REQUIRE(connection.Open("hub"));
+    UI::ConnectionHub hub(connection);
+    D::StaticTree tree(5);
+    D::StaticTree::Node button;
+    button.id = 1;
+    button.actions = UI::Mask(UI::Action::Press);
+    REQUIRE(tree.Add(button));
+    tree.SetActionHandler([](uint32_t, uint32_t, int32_t, std::string_view) { return true; });
+    hub.SetAccessProvider(&tree);
+    W::AccessAction action = {};
+    action.serial = 1;
+    action.widget = 1;
+    action.action = UI::Mask(UI::Action::Press);
+    peer.SayRelayed(5, action);
+    connection.Dispatch(0);
+    connection.Dispatch(0);
+    UI::WindowHost* host = nullptr;
+    UI::HostEvent event;
+    const uint64_t before = hub.NowMs();
+    CHECK_FALSE(hub.Wait(before + 1000, &host, &event));
+    CHECK(hub.NowMs() < before + 1000);
+}
+
 TEST_CASE("access client T12: an action never runs inside another", "[access-client]")
 {
     FakePeer peer;

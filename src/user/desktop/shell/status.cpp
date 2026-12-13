@@ -20,13 +20,30 @@ void SetHostZone(int64_t (*zone)(int64_t epoch_seconds))
 }
 #endif
 
+namespace
+{
+// When ZoneSeconds last called tzset.
+[[maybe_unused]] int64_t checked = -1;
+} // namespace
+
+bool ReloadZone(int64_t epoch_seconds)
+{
+    static int64_t offset = 0;
+#ifndef FEATHEROS_HOST_TEST
+    checked = -1;
+#endif
+    const int64_t now = ZoneSeconds(epoch_seconds) - epoch_seconds;
+    const bool changed = now != offset;
+    offset = now;
+    return changed;
+}
+
 int64_t ZoneSeconds(int64_t epoch_seconds)
 {
 #ifdef FEATHEROS_HOST_TEST
     return host_zone != nullptr ? host_zone(epoch_seconds) : epoch_seconds;
 #else
-    static int64_t checked = -1;
-    if (checked < 0 || epoch_seconds < checked || epoch_seconds - checked >= 60)
+    if (checked < 0 || epoch_seconds < checked || epoch_seconds / 60 != checked / 60)
     {
         tzset();
         checked = epoch_seconds;
