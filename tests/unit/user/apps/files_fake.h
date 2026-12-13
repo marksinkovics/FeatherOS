@@ -278,6 +278,35 @@ public:
         }
         return Error::None;
     }
+    Error Replace(const std::string& raw_from, const std::string& raw_to) override
+    {
+        const std::string from = Real(raw_from);
+        const std::string to = Real(raw_to);
+        const Ended ended(*this, "replace", from);
+        const Error error = Begin(from);
+        if (error != Error::None)
+        {
+            return error;
+        }
+        const auto source = nodes.find(from);
+        if (source == nodes.end())
+        {
+            return Error::NotFound;
+        }
+        const auto target = nodes.find(to);
+        if (target != nodes.end() && (target->second.kind == NodeKind::Directory ||
+                                      source->second.kind == NodeKind::Directory))
+        {
+            return Error::Other;
+        }
+        if (target != nodes.end() && target->second.node == source->second.node)
+        {
+            return Error::None;
+        }
+        nodes[to] = source->second;
+        nodes.erase(from);
+        return Error::None;
+    }
     Error Link(const std::string& raw_from, const std::string& to) override
     {
         const std::string from = Real(raw_from);

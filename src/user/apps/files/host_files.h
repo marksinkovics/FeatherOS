@@ -50,6 +50,7 @@ public:
     Desktop::Trash::Error SetMode(const std::string& path, uint32_t mode) override;
     Desktop::Trash::Error Volume(const std::string& path, VolumeInfo* info) override;
     void Sync() override;
+    Desktop::Trash::Error Replace(const std::string& from, const std::string& to) override;
 
     Desktop::Trash::Error Open(const std::string& path, int64_t* handle) override;
     Desktop::Trash::Error ReadNames(int64_t handle, size_t max,

@@ -202,6 +202,7 @@ add_executable(featheros_unit_tests
     user/apps/files_info_tests.cpp
     user/apps/files_model_tests.cpp
     user/apps/files_operations_tests.cpp
+    user/apps/files_move_tests.cpp
     user/apps/files_open_tests.cpp
     user/apps/files_real_tests.cpp
     user/apps/files_transfer_ui_tests.cpp

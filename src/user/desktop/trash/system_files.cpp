@@ -146,6 +146,10 @@ Error SystemFiles::Rename(const std::string& from, const std::string& to)
     return Check(renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE));
 #endif
 }
+Error SystemFiles::Replace(const std::string& from, const std::string& to)
+{
+    return Check(rename(from.c_str(), to.c_str()));
+}
 Error SystemFiles::Link(const std::string& from, const std::string& to)
 {
     return Check(link(from.c_str(), to.c_str()));

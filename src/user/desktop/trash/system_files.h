@@ -18,6 +18,7 @@ public:
     Error CreateFile(const std::string& path, const std::string& contents) override;
     Error ReadFile(const std::string& path, size_t limit, std::string* contents) override;
     Error Rename(const std::string& from, const std::string& to) override;
+    Error Replace(const std::string& from, const std::string& to);
     Error Link(const std::string& from, const std::string& to) override;
     Error Unlink(const std::string& path) override;
     Error RemoveDirectory(const std::string& path) override;

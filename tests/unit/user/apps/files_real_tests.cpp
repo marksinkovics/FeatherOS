@@ -474,3 +474,30 @@ TEST_CASE("a real copy cancelled in the middle of a file leaves no partial file"
     CHECK_FALSE(fs::exists(home.At("dst/big")));
     CHECK(TempHome::Read(home.At("big")) == std::string(1000000, 'q'));
 }
+
+TEST_CASE("files real: Replace swaps a file or a full folder on a real disk", "[files][move]")
+{
+    TempHome temp;
+    fs::create_directories(temp.At("a/dir"));
+    fs::create_directories(temp.At("b/dir/deep"));
+    temp.Write("a/x", "new");
+    temp.Write("b/x", "old");
+    temp.Write("a/dir/inner", "new inner");
+    temp.Write("b/dir/deep/kept", "old inner");
+    TempFiles files;
+    Operations operations(files, temp.Home());
+    for (const char* name : {"x", "dir"})
+    {
+        const Subject subject = Shown(files, temp.At("a").string(), name);
+        const Subject old = Shown(files, temp.At("b").string(), name);
+        const OpResult result =
+            operations.Move(subject, temp.At("b").string(), OnClash::Replace, old.shown);
+        INFO(name << ": " << Describe(result.failure));
+        REQUIRE(result.Ok());
+        CHECK_FALSE(fs::exists(temp.At("a") / name));
+    }
+    CHECK(TempHome::Read(temp.At("b/x")) == "new");
+    CHECK(TempHome::Read(temp.At("b/dir/inner")) == "new inner");
+    CHECK_FALSE(fs::exists(temp.At("b/dir/deep")));
+    CHECK_FALSE(fs::exists(temp.At("b/.replaced-1")));
+}

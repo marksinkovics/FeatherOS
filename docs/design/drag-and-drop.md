@@ -192,3 +192,11 @@ D0 to D3 are security relevant and need a review pass.
 - The source is told nothing of the outcome beyond `HostEvent::DragEnd`; no widget hook yet.
 - Per-item highlight in `IconGrid`, `ListView`, `TableView` and the text controls' drag are not in this step (D6, D9).
 - `dragtest` drags text within one window; the `ELEMENTS` smoke runs it (drop, then Escape).
+
+### D5 (move and replace)
+
+- `Operations` has `PlanDrop` (changes nothing), `Move` (one volume), and for a copy that replaces: `Stage`, `CommitStaged`, `DiscardStage`. A copy is the existing `CopyJob`; Keep Both names "name copy" as a paste does, not "name 2".
+- A file or link replaces a file or link in one `rename` (`OperationFiles::Replace`, the only call that can destroy data by name). On FAT16 that is not atomic (`docs/posix.md`).
+- A folder replaces a folder whole, not merged: the old one is renamed to `.replaced-N`, the new one takes its name, then the old one is deleted. A failed delete leaves `.replaced-N` and says so.
+- A replacing copy is made in `.replacing-N` in the destination and swapped in only when whole, with nothing left out or renamed. A crash can leave either hidden folder; nothing is lost.
+- Replace is refused for a folder and a non-folder, for an item that holds the source, for another name of the source, for protected places and mount points, and when the item is no longer the one the question named.

@@ -85,6 +85,9 @@ public:
     virtual Desktop::Trash::Error SetMode(const std::string& path, uint32_t mode) = 0;
     virtual Desktop::Trash::Error Volume(const std::string& path, VolumeInfo* info) = 0;
     virtual void Sync() = 0;
+    // rename(2): a file or link at `to` is replaced in the one call. The only call here that can
+    // destroy data by name.
+    virtual Desktop::Trash::Error Replace(const std::string& from, const std::string& to) = 0;
 };
 
 } // namespace FeatherOS::FilesApp

@@ -38,6 +38,9 @@ bool SameOrUnder(const std::string& path, std::string_view place)
             path[place.size()] == '/');
 }
 
+constexpr std::string_view StagePrefix = ".replacing-";
+constexpr std::string_view AsidePrefix = ".replaced-";
+
 Failure ValidName(std::string_view name)
 {
     if (name.empty() || name == "." || name == ".." ||
@@ -187,6 +190,10 @@ const char* Describe(Failure failure)
         return "Cancelled";
     case Failure::Renamed:
         return "Copied under a new name";
+    case Failure::KindMismatch:
+        return "A folder and a file cannot replace each other";
+    case Failure::LeftBehind:
+        return "Replaced, but the old folder is still there, hidden";
     }
     return "That did not work";
 }
@@ -356,6 +363,10 @@ OpResult Operations::DeleteNow(const Subject& subject)
         Trash::Error error = m_files.ListDirectory(folder,
                                                    [&](const std::string& name)
                                                    {
+                                                       if (name == "." || name == "..")
+                                                       {
+                                                           return true;
+                                                       }
                                                        child = name;
                                                        found = true;
                                                        return false;
@@ -485,6 +496,322 @@ OpResult Operations::PutBack(const Subject& subject)
         return Fail(FromResult(result));
     }
     return OpResult{Failure::None, restored};
+}
+
+Failure Operations::Destination(const std::string& destination, std::string* real, FileInfo* info,
+                                VolumeInfo* volume)
+{
+    const Failure resolved = Folder(destination, real);
+    if (resolved != Failure::None)
+    {
+        return resolved;
+    }
+    Trash::Error error = m_files.Lstat(*real, info);
+    if (error != Trash::Error::None)
+    {
+        return error == Trash::Error::NotFound ? Failure::Changed : Failure::Failed;
+    }
+    if (info->kind != Trash::NodeKind::Directory)
+    {
+        return Failure::Changed;
+    }
+    error = m_files.Volume(*real, volume);
+    if (error != Trash::Error::None)
+    {
+        return error == Trash::Error::Io ? Failure::DriveGone : Failure::Failed;
+    }
+    return volume->read_only ? Failure::ReadOnly : Failure::None;
+}
+
+bool Operations::Inside(const std::string& folder, const std::string& source, const FileInfo& info)
+{
+    if (SameOrUnder(folder, source))
+    {
+        return true;
+    }
+    // The same folder reached by another path (a second mount of its volume).
+    for (std::string prefix = folder;; prefix = Parent(prefix))
+    {
+        FileInfo above;
+        if (m_files.Lstat(prefix, &above) != Trash::Error::None ||
+            (above.node == info.node && above.volume == info.volume))
+        {
+            return true;
+        }
+        if (prefix == "/")
+        {
+            return false;
+        }
+    }
+}
+
+DropPlan Operations::PlanDrop(const Subject& subject, const std::string& destination, bool copy)
+{
+    DropPlan plan;
+    std::string real;
+    FileInfo folder;
+    VolumeInfo volume;
+    plan.failure = Destination(destination, &real, &folder, &volume);
+    if (plan.failure != Failure::None)
+    {
+        return plan;
+    }
+    plan.copy = copy || folder.volume != subject.shown.volume;
+    std::string path;
+    if (!plan.copy)
+    {
+        plan.failure = CheckSubject(subject, &path);
+    }
+    else
+    {
+        // Reading from the trash or /system is fine; only a move takes the item out.
+        std::string parent;
+        plan.failure = ValidName(subject.name);
+        if (plan.failure == Failure::None)
+        {
+            plan.failure = Folder(subject.folder, &parent);
+        }
+        if (plan.failure == Failure::None)
+        {
+            path = Join(parent, subject.name);
+            plan.failure = SameOrUnder(path, "/proc") || SameOrUnder(path, "/dev")
+                               ? Failure::Protected
+                               : Identity(subject, path);
+        }
+    }
+    if (plan.failure != Failure::None)
+    {
+        return plan;
+    }
+    const std::string target = Join(real, subject.name);
+    const Trash::Result place = m_trash.CheckPlace(target, false);
+    if (!place.Ok())
+    {
+        plan.failure = FromResult(place);
+        return plan;
+    }
+    const bool directory = subject.shown.kind == Trash::NodeKind::Directory;
+    if (directory && Inside(real, path, subject.shown))
+    {
+        plan.failure = Failure::IntoItself;
+        return plan;
+    }
+    plan.same_folder = Parent(path) == real;
+    if (plan.same_folder)
+    {
+        return plan;
+    }
+    const Trash::Error error = m_files.Lstat(target, &plan.present);
+    if (error == Trash::Error::NotFound)
+    {
+        return plan;
+    }
+    if (error != Trash::Error::None)
+    {
+        plan.failure = Failure::Failed;
+        return plan;
+    }
+    plan.taken = true;
+    const bool present_directory = plan.present.kind == Trash::NodeKind::Directory;
+    plan.replaceable =
+        present_directory == directory &&
+        !(plan.present.node == subject.shown.node && plan.present.volume == subject.shown.volume) &&
+        !(present_directory && SameOrUnder(path, target)) && m_trash.CheckPlace(target, true).Ok();
+    return plan;
+}
+
+OpResult Operations::Move(const Subject& subject, const std::string& destination, OnClash clash,
+                          const FileInfo& seen)
+{
+    const DropPlan plan = PlanDrop(subject, destination, false);
+    if (plan.failure != Failure::None)
+    {
+        return Fail(plan.failure);
+    }
+    if (plan.copy)
+    {
+        return Fail(Failure::OtherVolume);
+    }
+    if (plan.same_folder)
+    {
+        return OpResult{Failure::None, subject.name};
+    }
+    std::string path;
+    std::string real;
+    const Failure checked = CheckSubject(subject, &path);
+    if (checked != Failure::None || Folder(destination, &real) != Failure::None)
+    {
+        return Fail(Failure::Changed);
+    }
+    if (clash == OnClash::Replace && plan.taken)
+    {
+        if (plan.present.node != seen.node || plan.present.volume != seen.volume ||
+            plan.present.kind != seen.kind)
+        {
+            return Fail(Failure::Changed);
+        }
+        if (!plan.replaceable)
+        {
+            const bool mismatch = (seen.kind == Trash::NodeKind::Directory) !=
+                                  (subject.shown.kind == Trash::NodeKind::Directory);
+            return Fail(mismatch ? Failure::KindMismatch : Failure::Protected);
+        }
+        return Swap(path, real, subject.name, subject.shown.kind == Trash::NodeKind::Directory);
+    }
+    // Every rename below refuses a taken name, so a race can only fail.
+    std::string name = subject.name;
+    const bool file = subject.shown.kind != Trash::NodeKind::Directory;
+    for (int number = 1; number <= MaxCopyNumber; ++number)
+    {
+        if (name.empty())
+        {
+            break;
+        }
+        const Trash::Error error = m_files.Rename(path, Join(real, name));
+        if (error == Trash::Error::None)
+        {
+            return OpResult{Failure::None, name};
+        }
+        if (error != Trash::Error::Exists || clash != OnClash::KeepBoth)
+        {
+            return Fail(FromError(error));
+        }
+        name = CopyName(subject.name, number, file, Trash::MaxNameBytes);
+    }
+    return Fail(Failure::TooMany);
+}
+
+OpResult Operations::Swap(const std::string& from, const std::string& destination,
+                          const std::string& name, bool directory)
+{
+    const std::string target = Join(destination, name);
+    if (!directory)
+    {
+        const Trash::Error error = m_files.Replace(from, target);
+        return error == Trash::Error::None ? OpResult{Failure::None, name}
+                                           : Fail(FromRemoval(error));
+    }
+    // A folder that is not empty cannot be renamed over: the old one steps aside, and goes only
+    // once the new one has its name.
+    std::string aside;
+    Trash::Error error = Trash::Error::Exists;
+    for (int number = 1; number <= MaxCopyNumber && error == Trash::Error::Exists; ++number)
+    {
+        aside = std::string(AsidePrefix) + std::to_string(number);
+        error = m_files.Rename(target, Join(destination, aside));
+    }
+    if (error != Trash::Error::None)
+    {
+        return Fail(FromRemoval(error));
+    }
+    error = m_files.Rename(from, target);
+    if (error != Trash::Error::None)
+    {
+        if (m_files.Rename(Join(destination, aside), target) != Trash::Error::None)
+        {
+            return OpResult{Failure::LeftBehind, aside};
+        }
+        return Fail(FromRemoval(error));
+    }
+    Subject old{destination, aside, {}};
+    if (m_files.Lstat(Join(destination, aside), &old.shown) != Trash::Error::None ||
+        !DeleteNow(old).Ok())
+    {
+        return OpResult{Failure::LeftBehind, aside};
+    }
+    return OpResult{Failure::None, name};
+}
+
+OpResult Operations::Stage(const std::string& destination)
+{
+    std::string real;
+    FileInfo info;
+    VolumeInfo volume;
+    const Failure failure = Destination(destination, &real, &info, &volume);
+    if (failure != Failure::None)
+    {
+        return Fail(failure);
+    }
+    for (int number = 1; number <= MaxCopyNumber; ++number)
+    {
+        const std::string path = Join(real, std::string(StagePrefix) + std::to_string(number));
+        const Trash::Result place = m_trash.CheckPlace(path, false);
+        if (!place.Ok())
+        {
+            return Fail(FromResult(place));
+        }
+        const Trash::Error error = m_files.MakeDirectory(path);
+        if (error == Trash::Error::None)
+        {
+            return OpResult{Failure::None, path};
+        }
+        if (error != Trash::Error::Exists)
+        {
+            return Fail(FromRemoval(error));
+        }
+    }
+    return Fail(Failure::TooMany);
+}
+
+OpResult Operations::CommitStaged(const std::string& stage, const std::string& name,
+                                  const std::string& destination, const FileInfo& seen)
+{
+    std::string real;
+    FileInfo folder;
+    VolumeInfo volume;
+    const Failure failure = Destination(destination, &real, &folder, &volume);
+    if (failure != Failure::None)
+    {
+        return Fail(failure);
+    }
+    if (ValidName(name) != Failure::None)
+    {
+        return Fail(Failure::BadName);
+    }
+    const std::string from = Join(stage, name);
+    const std::string target = Join(real, name);
+    FileInfo staged;
+    FileInfo present;
+    if (m_files.Lstat(from, &staged) != Trash::Error::None ||
+        m_files.Lstat(target, &present) != Trash::Error::None || present.node != seen.node ||
+        present.volume != seen.volume || present.kind != seen.kind)
+    {
+        return Fail(Failure::Changed);
+    }
+    const bool directory = staged.kind == Trash::NodeKind::Directory;
+    if (directory != (present.kind == Trash::NodeKind::Directory))
+    {
+        return Fail(Failure::KindMismatch);
+    }
+    const Trash::Result place = m_trash.CheckPlace(target, true);
+    if (!place.Ok())
+    {
+        return Fail(FromResult(place));
+    }
+    const OpResult result = Swap(from, real, name, directory);
+    if (result.failure == Failure::None || result.failure == Failure::LeftBehind)
+    {
+        // Fails, and the folder stays, only if something else was put in it.
+        m_files.RemoveDirectory(stage);
+        m_files.Sync();
+    }
+    return result;
+}
+
+OpResult Operations::DiscardStage(const std::string& stage)
+{
+    const size_t slash = stage.rfind('/');
+    if (slash == std::string::npos ||
+        stage.compare(slash + 1, StagePrefix.size(), StagePrefix) != 0)
+    {
+        return Fail(Failure::Protected);
+    }
+    Subject subject{Parent(stage), stage.substr(slash + 1), {}};
+    if (m_files.Lstat(stage, &subject.shown) != Trash::Error::None)
+    {
+        return Fail(Failure::Changed);
+    }
+    return DeleteNow(subject);
 }
 
 Failure Operations::Copy(const std::vector<Subject>& items, const std::string& destination,

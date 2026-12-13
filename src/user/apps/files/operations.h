@@ -53,6 +53,9 @@ enum class Failure : uint8_t
     NoMode,
     // A note in a copy's problems only: the item was copied under a new name.
     Renamed,
+    KindMismatch,
+    // Replaced, but the old folder could not be removed entirely.
+    LeftBehind,
 };
 
 // A sentence for the window, never with a name in it.
@@ -74,6 +77,26 @@ struct OpResult
     std::string name;
 
     bool Ok() const;
+};
+
+// What to do about a name already taken at the destination of a drop.
+enum class OnClash : uint8_t
+{
+    Report,
+    KeepBoth,
+    Replace,
+};
+
+struct DropPlan
+{
+    Failure failure = Failure::None;
+    // Asked for, or the only way: the destination is on another volume.
+    bool copy = false;
+    bool same_folder = false;
+    // Another item holds the name; `present` is what `lstat` said of it.
+    bool taken = false;
+    bool replaceable = false;
+    FileInfo present;
 };
 
 enum class CopyAnswer : uint8_t
@@ -106,6 +129,18 @@ public:
     OpResult DeleteNow(const Subject& subject);
     // Sets the nine permission bits; the set-id and sticky bits stay as they are.
     OpResult SetMode(const Subject& subject, uint32_t permissions);
+    // Changes nothing.
+    DropPlan PlanDrop(const Subject& subject, const std::string& destination, bool copy);
+    // Within one volume. Replace needs `seen`, what the user was asked about.
+    OpResult Move(const Subject& subject, const std::string& destination, OnClash clash,
+                  const FileInfo& seen = {});
+    // A copy that replaces is made in a new folder of the destination first. The name of the
+    // result is that folder's path.
+    OpResult Stage(const std::string& destination);
+    // Puts the whole copy `stage`/`name` in place of `seen`; on failure the old item is untouched.
+    OpResult CommitStaged(const std::string& stage, const std::string& name,
+                          const std::string& destination, const FileInfo& seen);
+    OpResult DiscardStage(const std::string& stage);
     // Checks the destination and the items, then fills job; the plan runs in the job's steps.
     Failure Copy(const std::vector<Subject>& items, const std::string& destination,
                  DirectorySource& lists, CopyAsk ask, CopyJob* job);
@@ -115,6 +150,12 @@ private:
     Failure Folder(const std::string& folder, std::string* real);
     Failure CheckSubject(const Subject& subject, std::string* path);
     Failure Identity(const Subject& subject, const std::string& path);
+    Failure Destination(const std::string& destination, std::string* real, FileInfo* info,
+                        VolumeInfo* volume);
+    // Whether `folder` is the folder `source` or below it.
+    bool Inside(const std::string& folder, const std::string& source, const FileInfo& info);
+    OpResult Swap(const std::string& from, const std::string& destination, const std::string& name,
+                  bool directory);
 
     OperationFiles& m_files;
     std::string m_items;

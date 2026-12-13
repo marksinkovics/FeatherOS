@@ -170,6 +170,11 @@ Error HostFiles::Rename(const std::string& from, const std::string& to)
     return m_system.Rename(from, to);
 }
 
+Error HostFiles::Replace(const std::string& from, const std::string& to)
+{
+    return m_system.Replace(from, to);
+}
+
 Error HostFiles::Link(const std::string& from, const std::string& to)
 {
     return m_system.Link(from, to);
