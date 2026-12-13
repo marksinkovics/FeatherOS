@@ -1501,3 +1501,22 @@ TEST_CASE("settings eject: without the right the administrator's dialog runs sud
     CHECK(rig.link.ejected.empty());
     CHECK(HasLabel(rig.window.GetRoot().Content(), "sdb can be unplugged"));
 }
+
+TEST_CASE("settings eject: a disk that is no longer listed is not named to anything",
+          "[settings][eject][ui]")
+{
+    for (const bool may_eject : {true, false})
+    {
+        AdminRig rig;
+        rig.link.may_eject = may_eject;
+        rig.link.facts.partitions = StickPartitions;
+        rig.Open("disks");
+        UI::PushButton* button = ButtonNamed(rig.window.GetRoot().Content(), "Eject sdb");
+        REQUIRE(button != nullptr);
+        rig.link.facts.partitions = "vda    65536 512 virtio\n";
+        rig.Press(button);
+        CHECK_FALSE(rig.window.DialogOpen());
+        CHECK(rig.link.ejected.empty());
+        CHECK(rig.link.runner.started == 0);
+    }
+}

@@ -457,6 +457,13 @@ void View::BuildPane(const SP::Pane& pane)
 // administrator's dialog; there is no other path.
 void View::EjectDisk(const std::string& disk)
 {
+    // The pane may be a second old: only a disk the kernel lists as removable now is named.
+    const std::vector<InfoRow> listed = DiskRows(m_link.ReadFacts());
+    if (std::none_of(listed.begin(), listed.end(),
+                     [&](const InfoRow& row) { return row.eject == disk; }))
+    {
+        return;
+    }
     if (m_link.MayEject())
     {
         if (m_eject_timer != 0)
