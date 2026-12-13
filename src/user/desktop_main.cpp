@@ -14,6 +14,7 @@
 #include "user/desktop/session/session_config.h"
 #include "user/keymap/keymap.h"
 #include "user/desktop/session/registry.h"
+#include "user/desktop/session/removable.h"
 #include "user/desktop/session/roles.h"
 #include "user/desktop/session/session_server.h"
 #include "user/desktop/session/session_sockets.h"
@@ -24,6 +25,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <featheros/disk.h>
 #include <featheros/framebuffer.h>
 #include <featheros/security.h>
 #include <poll.h>
@@ -34,6 +36,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -1278,6 +1281,99 @@ void LogAutologin(AutologinNote note, const char* name)
     fflush(stdout);
 }
 
+// docs/design/removable-mount.md: desktop's side of the removable executor, as uid 0 with Mount.
+class SystemRemovableHost final : public RemovableHost
+{
+public:
+    std::string Partitions() override
+    {
+        return ReadText("/proc/partitions");
+    }
+
+    std::string Mounts() override
+    {
+        return ReadText("/proc/mounts");
+    }
+
+    PathFacts Inspect(const char* path) override
+    {
+        PathFacts facts;
+        struct stat status;
+        if (lstat(path, &status) == 0)
+        {
+            facts.exists = true;
+            facts.directory = S_ISDIR(status.st_mode);
+            facts.owner = static_cast<uint32_t>(status.st_uid);
+        }
+        return facts;
+    }
+
+    int MakeDirectory(const char* path) override
+    {
+        return mkdir(path, 0755) == 0 ? 0 : errno;
+    }
+
+    int RemoveDirectory(const char* path) override
+    {
+        return rmdir(path) == 0 ? 0 : errno;
+    }
+
+    int Mount(const MountPlan& plan) override
+    {
+        if (plan.flags != (FeatherOS::User::MountNoExecute | FeatherOS::User::MountOwner))
+        {
+            return EINVAL;
+        }
+        char owner[24];
+        snprintf(owner, sizeof(owner), "owner=%u", plan.owner);
+        const int result = mount(plan.source, plan.target, plan.type, MS_NOEXEC, owner);
+        const int error = result == 0 ? 0 : errno;
+        printf("desktop: mount %s at %s: %s\n", plan.source, plan.target,
+               error == 0 ? "done" : strerror(error));
+        fflush(stdout);
+        return error;
+    }
+
+    int Unmount(const char* target) override
+    {
+        const int error = umount(target) == 0 ? 0 : errno;
+        printf("desktop: unmount %s: %s\n", target, error == 0 ? "done" : strerror(error));
+        fflush(stdout);
+        return error;
+    }
+
+    int Eject(const char* disk) override
+    {
+        const int error = eject(disk) == 0 ? 0 : errno;
+        printf("desktop: eject %s: %s\n", disk, error == 0 ? "done" : strerror(error));
+        fflush(stdout);
+        return error;
+    }
+
+private:
+    static std::string ReadText(const char* path)
+    {
+        std::string text;
+        const int descriptor = open(path, O_RDONLY | O_CLOEXEC);
+        if (descriptor < 0)
+        {
+            return text;
+        }
+        char buffer[1024];
+        for (;;)
+        {
+            const ssize_t count = read(descriptor, buffer, sizeof(buffer));
+            if (count <= 0 || text.size() > 65536)
+            {
+                break;
+            }
+            text.append(buffer, static_cast<size_t>(count));
+        }
+        close(descriptor);
+        return text;
+    }
+};
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -1377,7 +1473,8 @@ int main(int argc, char** argv)
     FeatherOS::User::Auth::SecureZero(&person, sizeof(person));
     config.own_user = getuid();
     Supervisor supervisor(host, config);
-    DesktopBackend backend(registry, supervisor);
+    SystemRemovableHost removable;
+    DesktopBackend backend(registry, supervisor, &removable);
     SessionServer server(backend);
     SessionSockets sockets(server);
     const int64_t started = NowMilliseconds();

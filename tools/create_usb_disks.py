@@ -287,6 +287,66 @@ def BuildFourK(directory):
     return path
 
 
+HOSTILE_LABEL = "../etc"
+HOSTILE_SECTORS = 32768
+HOSTILE_START = 2048
+HOSTILE_UUID = "5e0c7a26-0000-4000-8000-000000000026"
+
+
+def BuildHostile(path, program):
+    """Security T26: an MBR stick whose one ext4 partition is labelled
+    ../etc and holds a 04755 uid 0 program, a character device node, a 0600
+    uid 0 file and links to /etc/shadow and ../../etc/shadow."""
+    with open(path, "wb") as image:
+        image.truncate((HOSTILE_START + HOSTILE_SECTORS) * SECTOR_SIZE)
+        disks.write_mbr(
+            image,
+            disks.mbr_entry(
+                disks.LINUX_PARTITION_TYPE, HOSTILE_START, HOSTILE_SECTORS
+            ),
+        )
+    mke2fs = disks.find_mke2fs()
+    with tempfile.TemporaryDirectory() as scratch:
+        source = Path(scratch) / "tree"
+        source.mkdir()
+        (source / "prog").write_bytes(program)
+        (source / "secret").write_bytes(b"root only\n")
+        volume = Path(scratch) / "ext4.img"
+        disks.run_mke2fs(
+            mke2fs,
+            ("-t", "ext4", "-b", "1024", "-I", "256"),
+            HOSTILE_LABEL,
+            HOSTILE_UUID,
+            source,
+            volume,
+            HOSTILE_SECTORS,
+            dict(os.environ),
+        )
+        commands = Path(scratch) / "commands.txt"
+        commands.write_text(
+            "sif /prog uid 0\nsif /prog gid 0\nsif /prog mode 0104755\n"
+            "sif /secret uid 0\nsif /secret gid 0\nsif /secret mode 0100600\n"
+            "mknod node c 1 3\nsif /node mode 020666\n"
+            "symlink /shadow /etc/shadow\n"
+            "symlink /up ../../etc/shadow\n"
+        )
+        result = subprocess.run(
+            [
+                disks.find_debugfs(mke2fs),
+                "-w",
+                "-f",
+                str(commands),
+                str(volume),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            sys.exit(f"create_usb_disks.py: debugfs failed:\n{result.stderr}")
+        Copy(volume, path, HOSTILE_START * SECTOR_SIZE)
+
+
 def Copy(volume, disk_path, offset):
     with open(volume, "rb") as source, open(disk_path, "r+b") as disk:
         disk.seek(offset)

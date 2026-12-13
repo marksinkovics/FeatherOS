@@ -44,6 +44,8 @@ enum class LaunchStatus : uint32_t
     CannotStart = 4,
     Refused = 5,
     NoScreen = 6,
+    // A removable disk's syscall failed; Result::process_low holds the errno.
+    Failed = 7,
 };
 
 enum class SessionOp : uint16_t
@@ -52,6 +54,7 @@ enum class SessionOp : uint16_t
     LaunchDocument = 2,
     EndSession = 3,
     LaunchNote = 4,
+    Removable = 5,
 
     Result = 101,
 };
@@ -91,6 +94,21 @@ struct EndSession
 };
 static_assert(sizeof(EndSession) == 4);
 
+constexpr uint32_t RemovableMount = 1;
+constexpr uint32_t RemovableUnmount = 2;
+constexpr uint32_t RemovableEject = 3;
+constexpr uint32_t RemovableDiskLength = 16;
+
+// Alone on its connection (docs/design/removable-mount.md). `disk` is the kernel's name: a
+// partition for mount and unmount, a whole disk for eject.
+struct Removable
+{
+    static constexpr SessionOp Op = SessionOp::Removable;
+    uint32_t action;
+    char disk[RemovableDiskLength];
+};
+static_assert(sizeof(Removable) == 20 && offsetof(Removable, disk) == 4);
+
 struct Result
 {
     static constexpr SessionOp Op = SessionOp::Result;
@@ -106,6 +124,7 @@ union SessionBody
     LaunchDocument document;
     LaunchNote note;
     EndSession end;
+    Removable removable;
     Result result;
 };
 
@@ -117,7 +136,7 @@ struct SessionMessage
 
 enum class SessionDirection : uint8_t
 {
-    Requests, // Launch, LaunchDocument, EndSession, LaunchNote
+    Requests, // Launch, LaunchDocument, EndSession, LaunchNote, Removable
     Replies,  // Result
 };
 
@@ -144,6 +163,7 @@ bool ValidLaunchNote(const LaunchNote& note);
 // MaxDocumentNameBytes, no control character.
 bool ValidDocumentName(std::string_view name);
 bool ValidEndSession(const EndSession& end);
+bool ValidRemovable(const Removable& removable);
 bool ValidResult(const Result& result);
 
 // Who may send a request: Launch and its documents any peer (every process is uid 0 until S6; S7
@@ -152,8 +172,8 @@ bool ValidResult(const Result& result);
 bool MayRequest(SessionOp op, uint32_t roles);
 
 // The shape of one request: a Launch, its note if the flags say so, and then exactly its
-// documents, numbered 0 up, or an EndSession alone. Feed it the decoded messages of one connection
-// in order.
+// documents, numbered 0 up, or an EndSession or a Removable alone. Feed it the decoded messages of
+// one connection in order.
 class SessionRequest
 {
 public:
@@ -172,6 +192,7 @@ public:
     const Launch& LaunchRequest() const;
     const LaunchNote& NoteRequest() const;
     const EndSession& EndRequest() const;
+    const Removable& RemovableRequest() const;
 
 private:
     enum class State : uint8_t
@@ -189,6 +210,7 @@ private:
     Launch m_launch = {};
     LaunchNote m_note = {};
     EndSession m_end = {};
+    Removable m_removable = {};
 };
 
 // The size of the frame, or 0 when the message is not one of the direction, fails its check or

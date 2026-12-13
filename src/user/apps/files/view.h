@@ -18,6 +18,7 @@
 #include "user/ui/menu_bar_model.h"
 #include "user/ui/window.h"
 
+#include <errno.h>
 #include <stdint.h>
 
 #include <functional>
@@ -59,6 +60,12 @@ public:
     virtual bool MayEject() = 0;
     // Ejects the disk (a name from /proc/partitions); 0 or an errno.
     virtual int Eject(const std::string& disk) = 0;
+    // Asks `desktop` to mount a removable volume at /media/<volume>; 0, EPERM for a refusal, or
+    // the failed call's errno.
+    virtual int Mount(const std::string&)
+    {
+        return EPERM;
+    }
     // A monotonic clock in milliseconds.
     virtual uint64_t NowMs() = 0;
     // The free bytes of the volume that holds the path; false when they are not known.
@@ -140,6 +147,7 @@ public:
     // nothing for a volume that is not ejectable.
     void EjectCurrent();
     void EjectVolume(const std::string& path);
+    void MountVolume(size_t index);
     bool Ejecting() const;
     // Copy puts the selected item on the clipboard; Paste copies what the clipboard holds into
     // the folder, one job at a time.

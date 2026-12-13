@@ -1,3 +1,4 @@
+#include "user/desktop/session/session_client.h"
 #include "user/apps/settings/view.h"
 #include "user/command_line.h"
 #include "user/desktop/client/connection.h"
@@ -198,6 +199,11 @@ public:
     int Eject(const std::string& disk) override
     {
         return eject(disk.c_str()) == 0 ? 0 : errno;
+    }
+
+    int Removable(uint32_t action, const std::string& name) override
+    {
+        return FeatherOS::Desktop::Session::RemovableError(action, name);
     }
 
     std::vector<std::string> ZoneNames() override

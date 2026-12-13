@@ -217,6 +217,8 @@ public:
     // A request on `feather-session` from a peer of this uid: uid 0, or the user of the session
     // that is open or locked.
     bool AdmitsUser(uint32_t uid) const;
+    // 0 without a session, which no removable disk is mounted for.
+    uint32_t SessionUser() const;
     // Launch can be tried: a session is open, the compositor runs and its channel can carry the
     // grant.
     bool AcceptsLaunch() const;
