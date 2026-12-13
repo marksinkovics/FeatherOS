@@ -541,6 +541,9 @@ CASES = [
     *Both(256, "apps_viewer", APPS_TEST=ON, APPS_PART="viewer"),
     # The same with a 4:2:0 baseline JPEG (viewer V4).
     *Both(430, "apps_viewer_jpeg", APPS_TEST=ON, APPS_PART="viewer-jpeg"),
+    # Documents opened from Files while Notes and the Viewer run go to the
+    # running process (APPS_PART=deliver, M51.2).
+    *Both(520, "apps_deliver", APPS_TEST=ON, APPS_PART="deliver"),
     # A file dropped on a confined app through the portal, read-only, no
     # path, and no second take (docs/design/drag-and-drop.md 9).
     *Both(470, "apps_portaldrop", APPS_TEST=ON, APPS_PART="portaldrop"),

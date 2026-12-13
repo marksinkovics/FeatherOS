@@ -229,6 +229,10 @@ bool ParseFlags(std::string_view value, uint32_t* flags)
                                     {
                                         result |= AppHidden;
                                     }
+                                    else if (word == "deliver")
+                                    {
+                                        result |= AppDeliver;
+                                    }
                                     else if (word == "full-screen")
                                     {
                                         result |= AppFullScreen;

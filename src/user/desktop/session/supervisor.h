@@ -127,8 +127,12 @@ public:
     // The identity of the account with `uid`, read afresh; false when there is none to trust.
     virtual bool LoadIdentity(uint32_t uid, SessionIdentity* identity) = 0;
     virtual void Log(const char* text) = 0;
-    // Passes a checked DropGrant to the portal of `uid` (docs/design/drag-and-drop.md 9, G1).
-    virtual void GrantDrop(uint32_t uid, const DropGrant& drop) = 0;
+    // Passes a checked DropGrant to the portal of `uid` (docs/design/drag-and-drop.md 9, G1); false
+    // when no portal took it.
+    virtual bool GrantDrop(uint32_t uid, const DropGrant& drop) = 0;
+    // The node of `descriptor`; false unless `path` still names it.
+    virtual bool IdentifyDocument(int descriptor, const char* path, uint64_t* volume,
+                                  uint64_t* node) = 0;
 
     virtual int64_t Milliseconds() = 0;
     // `tty1`, D10 and the hold (ConsoleKeeper); false when the kernel refused, which is logged
@@ -205,6 +209,9 @@ public:
     uint32_t RolesOf(uint64_t process) const;
     // The programs the launch limit counts: the apps, and the compositor, the shell and the reader
     // whether they run or not.
+    // Hands the documents, or else the note, to the running app (docs/design/open-running.md);
+    // false when it cannot be done, so that the app is launched as usual.
+    bool Deliver(uint64_t process, const LaunchExtras& extras, bool by_user);
     size_t LaunchLoad() const;
     Started Launch(const LaunchPlan& plan, bool by_user, int64_t now,
                    const LaunchExtras* extras = nullptr);
@@ -303,6 +310,7 @@ private:
     void ReadChannel(int64_t now);
     void OnMessage(const ControlMessage& message, int64_t now);
     void OnDropGrant(const DropGrant& drop);
+    uint32_t m_delivery_grant = 0;
     void OnChildEnded(uint64_t process, uint32_t status, int64_t now);
     void CompositorEnded(const char* reason, int64_t now);
     void ChannelLost(const char* reason, int64_t now);

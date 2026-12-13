@@ -503,8 +503,68 @@ uint32_t Server::RolesOfProcess(uint64_t process) const
     return m_roles.Of(process);
 }
 
+void Server::Deliver(const Session::Deliver& deliver, int64_t now)
+{
+    const uint64_t asker = Session::ProcessOf(deliver.asker_low, deliver.asker_high);
+    const Surf* typing = FindById(m_focused);
+    const bool from_focused =
+        asker != 0 && typing != nullptr && static_cast<uint64_t>(typing->client->process) == asker;
+    if (m_pending_documents.size() >= MaxPendingDocuments)
+    {
+        m_pending_documents.erase(m_pending_documents.begin());
+    }
+    m_pending_documents.push_back({deliver, from_focused ? asker : 0, now >= 0 ? now : m_now});
+    FlushDocuments();
+}
+
+void Server::FlushDocuments()
+{
+    for (auto entry = m_pending_documents.begin(); entry != m_pending_documents.end();)
+    {
+        if (m_now - entry->at > FirstWindowFocusMs)
+        {
+            entry = m_pending_documents.erase(entry);
+            continue;
+        }
+        const uint64_t process =
+            Session::ProcessOf(entry->deliver.process_low, entry->deliver.process_high);
+        Client* app = nullptr;
+        for (const auto& [id, client] : m_clients)
+        {
+            if (static_cast<uint64_t>(client->process) == process &&
+                (client->app_flags & Wire::AppTakesDocuments) != 0)
+            {
+                app = client.get();
+                break;
+            }
+        }
+        if (app == nullptr)
+        {
+            ++entry;
+            continue;
+        }
+        Wire::OpenDocument body = {};
+        body.grant = entry->deliver.grant;
+        static_assert(sizeof(body.text) == sizeof(entry->deliver.text));
+        memcpy(body.text, entry->deliver.text, sizeof(body.text));
+        m_grant_times.push_back({process, m_now, entry->focused_asker, true,
+                                 (entry->deliver.flags & Session::GrantByUser) != 0});
+        entry = m_pending_documents.erase(entry);
+        if (!app->unresponsive)
+        {
+            Queue(app, 0, body);
+        }
+    }
+}
+
 void Server::RevokeRole(uint64_t process)
 {
+    std::erase_if(m_pending_documents,
+                  [process](const PendingDocument& entry)
+                  {
+                      return Session::ProcessOf(entry.deliver.process_low,
+                                                entry.deliver.process_high) == process;
+                  });
     m_roles.Revoke(process);
     if (const Client* injecting = FindClient(m_injecting);
         injecting != nullptr && static_cast<uint64_t>(injecting->process) == process)
@@ -1548,6 +1608,7 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
             return Failure(ErrorCode::BadMessage, "bad app flags");
         }
         client->app_flags = body.set_app_flags.flags;
+        FlushDocuments();
         return Fault();
     case Opcode::MenuBegin:
         return OnMenuBegin(client, body.menu_begin);
@@ -3947,22 +4008,31 @@ bool Server::FocusOnMap(SurfaceId window, SurfaceId focused)
     {
         return true;
     }
-    if (first)
+    bool take = false;
+    for (auto entry = m_grant_times.begin(); entry != m_grant_times.end();)
     {
-        for (const GrantTime& entry : m_grant_times)
+        if (entry->process != client->process || m_now - entry->at > FirstWindowFocusMs ||
+            (!entry->delivery && !first))
         {
-            if (entry.process != client->process || m_now - entry.at > FirstWindowFocusMs)
-            {
-                continue;
-            }
-            const bool asker_has_it =
-                entry.focused_asker != 0 && having != nullptr &&
-                static_cast<uint64_t>(having->client->process) == entry.focused_asker;
-            if (asker_has_it || m_roles.ByUser(client->process))
-            {
-                return true;
-            }
+            ++entry;
+            continue;
         }
+        const bool asker_has_it =
+            entry->focused_asker != 0 && having != nullptr &&
+            static_cast<uint64_t>(having->client->process) == entry->focused_asker;
+        const bool by_user = entry->delivery ? entry->by_user : m_roles.ByUser(client->process);
+        take = take || asker_has_it || by_user;
+        // A delivery is good for one window.
+        if (entry->delivery)
+        {
+            entry = m_grant_times.erase(entry);
+            continue;
+        }
+        ++entry;
+    }
+    if (take)
+    {
+        return true;
     }
     if (client->asked_at >= 0 && m_now - client->asked_at <= AskedFocusMs)
     {

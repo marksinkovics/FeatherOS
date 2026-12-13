@@ -3,9 +3,12 @@
 #include "clipboard.h"
 #include "document.h"
 #include "keymap.h"
+#include "portal_client.h"
 #include "tokens.h"
 
 #include "user/desktop/session/gate.h"
+
+#include <string.h>
 
 #include <algorithm>
 #include <deque>
@@ -61,6 +64,25 @@ public:
     void OnOpenWindow() override
     {
         Queue(Pending::Kind::Open, 0, 0);
+    }
+
+    void OnOpenDocument(const Desktop::Wire::OpenDocument& document) override
+    {
+        if (!m_application.m_document_handler || m_documents.size() >= MaxWindows)
+        {
+            return;
+        }
+        m_documents.emplace_back(
+            document.grant,
+            std::string(document.text, strnlen(document.text, sizeof(document.text))));
+        Queue(Pending::Kind::Document, 0, 0);
+    }
+
+    std::pair<uint32_t, std::string> TakeDocument()
+    {
+        std::pair<uint32_t, std::string> next = std::move(m_documents.front());
+        m_documents.pop_front();
+        return next;
     }
 
     void OnMenuChosen(uint32_t serial, uint32_t id) override
@@ -297,6 +319,7 @@ private:
     Desktop::Wire::ClipboardAssembly m_assembly;
     ClipboardContent m_answer;
     std::deque<std::pair<uint32_t, std::string>> m_settings;
+    std::deque<std::pair<uint32_t, std::string>> m_documents;
 };
 
 Application::Application(Desktop::Connection& connection)
@@ -343,6 +366,41 @@ void Application::SetOpensWindows(std::function<void(std::string_view)> handler)
     SendFlags();
 }
 
+void Application::SetDocumentHandler(
+    std::function<void(std::string_view, std::unique_ptr<Document>)> handler, size_t limit)
+{
+    m_document_handler = std::move(handler);
+    m_document_limit = limit;
+    SendFlags();
+}
+
+void Application::SetWindowClosedHandler(std::function<void(Window*)> handler)
+{
+    m_closed_handler = std::move(handler);
+}
+
+void Application::Deliver(uint32_t grant, const std::string& text)
+{
+    if (grant == 0)
+    {
+        m_document_handler(text, nullptr);
+        return;
+    }
+#ifndef FEATHEROS_DOCUMENT_HOST_USER
+    const int descriptor = TakeDroppedFile(grant);
+    if (descriptor < 0)
+    {
+        return;
+    }
+    std::unique_ptr<Document> document =
+        DocumentFactory::FromDescriptor(descriptor, {}, m_document_limit);
+    if (document != nullptr)
+    {
+        m_document_handler({}, std::move(document));
+    }
+#endif
+}
+
 void Application::SetQuitRequestedHandler(std::function<bool()> handler)
 {
     m_quit_handler = std::move(handler);
@@ -381,6 +439,10 @@ void Application::SendFlags()
     if (m_quits_with_last_window)
     {
         flags |= Desktop::Wire::AppQuitsWithLastWindow;
+    }
+    if (m_document_handler)
+    {
+        flags |= Desktop::Wire::AppTakesDocuments;
     }
     m_connection.SetAppFlags(flags);
 }
@@ -572,6 +634,16 @@ bool Application::Closing(const Entry& entry) const
 void Application::SweepClosed()
 {
     const size_t before = m_entries.size();
+    if (m_closed_handler)
+    {
+        for (const std::unique_ptr<Entry>& entry : m_entries)
+        {
+            if (Closing(*entry))
+            {
+                m_closed_handler(entry->window.get());
+            }
+        }
+    }
     std::erase_if(m_entries,
                   [this](const std::unique_ptr<Entry>& entry) { return Closing(*entry); });
     if (before != 0 && m_entries.empty() && m_quits_with_last_window)
@@ -616,6 +688,12 @@ void Application::ProcessPending()
                     m_menus->Choose(event.second);
                 }
                 break;
+            case Pending::Kind::Document:
+            {
+                const auto [grant, text] = m_events->TakeDocument();
+                Deliver(grant, text);
+                break;
+            }
             case Pending::Kind::Notify:
                 if (m_notify_handler)
                 {

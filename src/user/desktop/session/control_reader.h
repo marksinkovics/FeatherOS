@@ -39,6 +39,10 @@ public:
     {
         (void)process;
     }
+    virtual void OnDeliver(const Deliver& deliver)
+    {
+        (void)deliver;
+    }
     virtual void OnPing(uint32_t serial)
     {
         (void)serial;

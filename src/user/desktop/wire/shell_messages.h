@@ -119,6 +119,8 @@ constexpr uint32_t MaxIdleSeconds = 1800;
 
 constexpr uint32_t AppOpensWindows = 1;
 constexpr uint32_t AppQuitsWithLastWindow = 2;
+// The app takes OpenDocument events.
+constexpr uint32_t AppTakesDocuments = 4;
 
 // ShellState::flags
 constexpr uint32_t ShellViewOpen = 1;

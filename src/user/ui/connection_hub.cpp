@@ -15,6 +15,7 @@ namespace FeatherOS::UI
 void AppHandler::OnReconnected() {}
 void AppHandler::OnQuitRequested() {}
 void AppHandler::OnOpenWindow() {}
+void AppHandler::OnOpenDocument(const Desktop::Wire::OpenDocument& /*document*/) {}
 void AppHandler::OnMenuChosen(uint32_t, uint32_t) {}
 void AppHandler::OnNotifyActivated(uint32_t) {}
 void AppHandler::OnClipboardData(const Desktop::Wire::ClipboardSet&) {}
@@ -592,6 +593,14 @@ void ConnectionHub::OnOpenWindow()
     if (m_handler != nullptr)
     {
         m_handler->OnOpenWindow();
+    }
+}
+
+void ConnectionHub::OnOpenDocument(const Desktop::Wire::OpenDocument& document)
+{
+    if (m_handler != nullptr)
+    {
+        m_handler->OnOpenDocument(document);
     }
 }
 

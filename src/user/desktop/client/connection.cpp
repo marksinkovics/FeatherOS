@@ -29,6 +29,7 @@ void Listener::OnKeyLeave(Window*) {}
 void Listener::OnKey(Window*, uint32_t, uint32_t, uint32_t, uint32_t) {}
 void Listener::OnQuitRequested() {}
 void Listener::OnOpenWindow() {}
+void Listener::OnOpenDocument(const Wire::OpenDocument& /*document*/) {}
 void Listener::OnMenuChosen(uint32_t, uint32_t) {}
 void Listener::OnClipboardData(const Wire::ClipboardSet&) {}
 void Listener::OnDragEnter(Window*, const Wire::DragEnter&) {}
@@ -1218,6 +1219,12 @@ bool Connection::Handle(const Wire::Message& message)
         if (m_listener != nullptr)
         {
             m_listener->OnQuitRequested();
+        }
+        return true;
+    case Opcode::OpenDocument:
+        if (m_listener != nullptr)
+        {
+            m_listener->OnOpenDocument(message.body.open_document);
         }
         return true;
     case Opcode::OpenWindow:

@@ -808,6 +808,10 @@ void Compositor::DrainControl()
                 fflush(stdout);
             }
         }
+        void OnDeliver(const S::Deliver& deliver) override
+        {
+            m_server->Deliver(deliver, NowMilliseconds());
+        }
         void OnEndCancelled(uint64_t process) override
         {
             m_compositor->m_server.EndCancelled(process);

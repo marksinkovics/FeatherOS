@@ -278,6 +278,9 @@ public:
     // now is when the grant was written, -1 for the Server's own clock, which is the last round's.
     bool GrantRole(const Session::Grant& grant, int64_t now = -1);
     void RevokeRole(uint64_t process);
+    // A document or note for a running app (docs/design/open-running.md): sent once a connection
+    // of the process says it takes them.
+    void Deliver(const Session::Deliver& deliver, int64_t now = -1);
     // The processes granted the Shell or the Assistive role that have no connection that said
     // Hello RoleGreetingMs after their grant (stopped before connecting, or waiting for room
     // in the listener's backlog), each once: `desktop` ends them as it ends one that stops
@@ -1241,8 +1244,20 @@ private:
         int64_t at;
         // The asker, if it had the keyboard focus when the grant came.
         uint64_t focused_asker;
+        // For the next window of a delivery, not the process's first; `by_user` only then.
+        bool delivery = false;
+        bool by_user = false;
     };
     std::vector<GrantTime> m_grant_times;
+    struct PendingDocument
+    {
+        Session::Deliver deliver;
+        uint64_t focused_asker;
+        int64_t at;
+    };
+    static constexpr size_t MaxPendingDocuments = 8;
+    std::vector<PendingDocument> m_pending_documents;
+    void FlushDocuments();
     uint32_t m_scale = 1000;
     int32_t m_output_width = 0;
     int32_t m_output_height = 0;

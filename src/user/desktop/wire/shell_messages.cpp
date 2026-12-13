@@ -310,7 +310,7 @@ bool ValidSetLook(const SetLook& look)
 
 bool ValidSetAppFlags(const SetAppFlags& flags)
 {
-    return (flags.flags & ~(AppOpensWindows | AppQuitsWithLastWindow)) == 0;
+    return (flags.flags & ~(AppOpensWindows | AppQuitsWithLastWindow | AppTakesDocuments)) == 0;
 }
 
 namespace

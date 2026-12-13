@@ -72,6 +72,7 @@ public:
     // The shell asks the app to quit, or to open a window (M42 1.5). The app decides.
     virtual void OnQuitRequested();
     virtual void OnOpenWindow();
+    virtual void OnOpenDocument(const Wire::OpenDocument& document);
     // The shell chose an item of the list with this serial (M42 1.6).
     virtual void OnMenuChosen(uint32_t serial, uint32_t id);
     // The user clicked the app's notification of this id (M42 1.9).

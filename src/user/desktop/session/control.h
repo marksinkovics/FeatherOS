@@ -78,6 +78,7 @@ enum class ControlOp : uint16_t
     SetSession = 6,
     Ping = 7,
     EndCancelled = 8,
+    Deliver = 9,
 
     Ready = 101,
     Stuck = 102,
@@ -198,8 +199,26 @@ static_assert(sizeof(DropGrant) == 272 && offsetof(DropGrant, drag) == 8 &&
               offsetof(DropGrant, volume_low) == 16 && offsetof(DropGrant, path) == 32 &&
               sizeof(DropGrant) + Wire::HeaderSize <= MaxFrameSize);
 
+// A document or note for a running app (docs/design/open-running.md). Exactly one of `grant`
+// (the number of a portal drop grant, for a confined app) and `text` is set.
+constexpr size_t DeliverTextBytes = 248;
+struct Deliver
+{
+    static constexpr ControlOp Op = ControlOp::Deliver;
+    uint32_t process_low;
+    uint32_t process_high;
+    uint32_t grant;
+    uint32_t flags; // GrantByUser or 0
+    uint32_t asker_low;
+    uint32_t asker_high;
+    char text[DeliverTextBytes];
+};
+static_assert(sizeof(Deliver) == 272 && offsetof(Deliver, grant) == 8 &&
+              offsetof(Deliver, text) == 24 && sizeof(Deliver) + Wire::HeaderSize <= MaxFrameSize);
+
 union ControlBody
 {
+    Deliver deliver;
     Grant grant;
     Revoke revoke;
     AppEnded ended;
@@ -221,7 +240,7 @@ struct ControlMessage
 enum class ControlDirection : uint8_t
 {
     ToCompositor, // Grant, Revoke, EndClients, Quit, AppEnded, SetSession, Ping,
-                  // EndCancelled
+                  // EndCancelled, Deliver
     ToDesktop,    // Ready, Stuck, ExitAsked, Pong, LockAsked, QuitRefused, DropGrant
 };
 
@@ -252,6 +271,7 @@ bool ValidReady(const Ready& ready);
 bool ValidStuck(const Stuck& stuck);
 // A process and a drag, the reserved word 0, and a normal absolute path ended by its NUL.
 bool ValidDropGrant(const DropGrant& drop);
+bool ValidDeliver(const Deliver& deliver);
 
 size_t EncodeControl(ControlOp op, const void* body, size_t body_size, uint8_t* out,
                      size_t capacity);

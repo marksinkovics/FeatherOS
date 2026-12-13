@@ -239,10 +239,22 @@ public:
         logs.push_back(text);
     }
 
-    void GrantDrop(uint32_t uid, const DropGrant& drop) override
+    bool GrantDrop(uint32_t uid, const DropGrant& drop) override
     {
         drops.emplace_back(uid, drop);
+        return portal_up;
     }
+
+    bool IdentifyDocument(int descriptor, const char* path, uint64_t* volume,
+                          uint64_t* node) override
+    {
+        static_cast<void>(path);
+        *volume = 7;
+        *node = static_cast<uint64_t>(descriptor);
+        return document_stale == false;
+    }
+    bool portal_up = true;
+    bool document_stale = false;
 
     int64_t ReadGreeter(uint8_t* buffer, size_t capacity) override
     {
@@ -1687,6 +1699,7 @@ struct SessionRig : Rig
         OneFolder folder;
         folder.files["alpha.app"] = "name=Alpha\ncommand=/system/alpha --flag\n";
         folder.files["beta.app"] = "name=Beta\ncommand=/system/beta\nflags=single\n";
+        folder.files["pages.app"] = "name=Pages\ncommand=/system/pages\nflags=deliver\n";
         folder.files["screen.app"] = "name=Screen\ncommand=/system/screen\nflags=full-screen\n";
         folder.files["gamma.app"] = "name=Gamma\ncommand=/system/gamma\n";
         folder.files["shot.app"] = "name=Shot\ncommand=/system/shot\nrole=capture\n";
@@ -3330,6 +3343,83 @@ LaunchPlan ConfinedPlan(const std::string& id)
 }
 
 } // namespace
+
+std::vector<Session::Deliver> Delivered(FakeHost& host)
+{
+    std::vector<Session::Deliver> found;
+    for (const ControlMessage& message : host.Sent())
+    {
+        if (message.op == ControlOp::Deliver)
+        {
+            found.push_back(message.body.deliver);
+        }
+    }
+    return found;
+}
+
+TEST_CASE("session.launch: a running app that takes documents is handed them",
+          "[supervisor][session]")
+{
+    SessionRig rig;
+    LaunchExtras extras;
+    extras.documents = {"/home/user/a.txt"};
+    extras.descriptors = {9};
+    extras.asker = 77;
+    const Session::Launch request = rig.Request("pages", LaunchNewInstance, 1);
+    const SessionReply first = rig.backend.Launch(request, 0, 10, extras);
+    REQUIRE(first.status == static_cast<uint32_t>(LaunchStatus::Started));
+    CHECK(Delivered(rig.host).empty());
+
+    const SessionReply second = rig.backend.Launch(request, 0, 20, extras);
+    CHECK(second.status == static_cast<uint32_t>(LaunchStatus::Started));
+    CHECK(second.process == first.process);
+    const auto frames = Delivered(rig.host);
+    REQUIRE(frames.size() == 1);
+    CHECK(frames[0].grant == 0);
+    CHECK(frames[0].flags == 0);
+    CHECK(ProcessOf(frames[0].asker_low, frames[0].asker_high) == 77);
+    CHECK(std::string(frames[0].text) == "/home/user/a.txt");
+    CHECK(rig.host.drops.empty());
+
+    // The path no longer names the descriptor's file: a new process, as before.
+    rig.host.document_stale = true;
+    const SessionReply stale = rig.backend.Launch(request, 0, 30, extras);
+    CHECK(stale.status == static_cast<uint32_t>(LaunchStatus::Started));
+    CHECK(stale.process != first.process);
+}
+
+TEST_CASE("supervisor hands a confined app a grant number, never a path", "[supervisor]")
+{
+    Config config = BasicConfig();
+    config.greeter = {"/system/greeter"};
+    config.can_unlock = true;
+    Rig rig(config);
+    rig.Boot();
+    const uint64_t confined = rig.supervisor.Launch(ConfinedPlan("notes"), true, 10).process;
+    REQUIRE(confined != 0);
+
+    LaunchExtras note;
+    note.note = "/home/user/a.txt";
+    CHECK_FALSE(rig.supervisor.Deliver(confined, note, true));
+    LaunchExtras extras;
+    extras.documents = {"/home/user/a.txt"};
+    extras.descriptors = {9};
+    rig.host.portal_up = false;
+    CHECK_FALSE(rig.supervisor.Deliver(confined, extras, true));
+    CHECK(Delivered(rig.host).empty());
+
+    rig.host.portal_up = true;
+    rig.host.drops.clear();
+    REQUIRE(rig.supervisor.Deliver(confined, extras, true));
+    REQUIRE(rig.host.drops.size() == 1);
+    CHECK(std::string(rig.host.drops[0].second.path) == "/home/user/a.txt");
+    const auto frames = Delivered(rig.host);
+    REQUIRE(frames.size() == 1);
+    CHECK((frames[0].grant & 0x80000000U) != 0);
+    CHECK(frames[0].grant == rig.host.drops[0].second.drag);
+    CHECK(frames[0].flags == GrantByUser);
+    CHECK(frames[0].text[0] == '\0');
+}
 
 TEST_CASE("supervisor passes a drop grant only for its own confined app", "[supervisor]")
 {

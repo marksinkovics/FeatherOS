@@ -12,6 +12,7 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace
@@ -29,7 +30,8 @@ constexpr char Help[] =
     "Open, Save, Save As and New are in the File menu and the head; closing a window with\n"
     "changes asks Save, Don't Save or Cancel. Files that are not UTF-8 without tabs and\n"
     "control characters, or whose line ends are mixed, open read-only; a file larger than\n"
-    "256 KiB or with NUL bytes is not opened. One process is one window.\n";
+    "256 KiB or with NUL bytes is not opened. A document launched while Notes runs opens in a\n"
+    "new window of it.\n";
 
 constexpr int ConnectTimeoutMs = 2000;
 
@@ -47,6 +49,19 @@ int main(int argc, char** argv)
         fputs(Usage, stderr);
         return 1;
     }
+    D::SocketPeer peer;
+    if (!peer.Connect(nullptr, ConnectTimeoutMs))
+    {
+        fprintf(stderr, "notes: cannot connect to the compositor: %s\n", strerror(errno));
+        return 1;
+    }
+    D::Connection connection(&peer);
+    if (!connection.Open("notes"))
+    {
+        fprintf(stderr, "notes: the compositor did not answer\n");
+        return 1;
+    }
+    // After Connect, which passes the gate that carries the documents.
     std::vector<std::unique_ptr<UI::Document>> launched = UI::LaunchDocuments();
     std::unique_ptr<UI::Document> document;
     if (!launched.empty())
@@ -65,30 +80,64 @@ int main(int argc, char** argv)
     }
     launched.clear();
 
-    D::SocketPeer peer;
-    if (!peer.Connect(nullptr, ConnectTimeoutMs))
-    {
-        fprintf(stderr, "notes: cannot connect to the compositor: %s\n", strerror(errno));
-        return 1;
-    }
-    D::Connection connection(&peer);
-    if (!connection.Open("notes"))
-    {
-        fprintf(stderr, "notes: the compositor did not answer\n");
-        return 1;
-    }
     UI::Application application(connection);
     application.SetQuitsWithLastWindow(true);
-    UI::Window* window = application.OpenWindow("Notes", Notes::WindowSize);
-    if (window == nullptr)
+    struct Sheet
+    {
+        UI::Window* window;
+        std::unique_ptr<Notes::View> view;
+    };
+    std::vector<Sheet> sheets;
+    const auto open = [&application, &sheets](std::unique_ptr<UI::Document> from)
+    {
+        UI::Window* window = application.OpenWindow("Notes", Notes::WindowSize);
+        if (window == nullptr)
+        {
+            return false;
+        }
+        auto made = std::make_unique<Notes::View>(*window, [&application, window]
+                                                  { application.Close(window); });
+        Notes::View* view = made.get();
+        window->SetCloseHandler([view] { view->RequestClose(); });
+        window->SetOnKeyboardGained([&application, view] { application.SetMenus(view->Menus()); });
+        application.SetMenus(view->Menus());
+        sheets.push_back({window, std::move(made)});
+        view->Start(std::move(from));
+        return true;
+    };
+    application.SetWindowClosedHandler(
+        [&application, &sheets](UI::Window* closed)
+        {
+            std::erase_if(sheets, [closed](const Sheet& sheet) { return sheet.window == closed; });
+            if (!sheets.empty())
+            {
+                application.SetMenus(sheets.back().view->Menus());
+            }
+        });
+    application.SetQuitRequestedHandler(
+        [&sheets]
+        {
+            for (const Sheet& sheet : sheets)
+            {
+                if (!sheet.view->OnQuitRequested())
+                {
+                    return false;
+                }
+            }
+            return true;
+        });
+    application.SetDocumentHandler(
+        [&open](std::string_view, std::unique_ptr<UI::Document> from)
+        {
+            if (from != nullptr)
+            {
+                open(std::move(from));
+            }
+        });
+    if (!open(std::move(document)))
     {
         fprintf(stderr, "notes: cannot open a window\n");
         return 1;
     }
-    Notes::View view(*window, [&application, window] { application.Close(window); });
-    window->SetCloseHandler([&view] { view.RequestClose(); });
-    application.SetQuitRequestedHandler([&view] { return view.OnQuitRequested(); });
-    application.SetMenus(view.Menus());
-    view.Start(std::move(document));
     return application.Run();
 }

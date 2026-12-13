@@ -137,6 +137,9 @@ public:
     // Called with true when the window gets the keyboard and with false when it loses it, after
     // the focused widget heard of it.
     void SetOnActive(std::function<void(bool)> callback);
+    // Each time the window gets the keyboard, beside SetOnActive: what the program, not the view,
+    // does then (a program with several windows shows the menus of the active one).
+    void SetOnKeyboardGained(std::function<void()> callback);
     // The pointer came onto the window (true) or left it.
     void SetOnPointerCrossing(std::function<void(bool)> callback);
     bool HasKeyboard() const;
@@ -328,6 +331,7 @@ private:
     uint32_t m_submenu_timer = 0;
     std::function<void()> m_on_menu_closed;
     std::function<void(bool)> m_on_active;
+    std::function<void()> m_on_keyboard_gained;
     std::function<void(bool)> m_on_crossing;
     std::function<void()> m_on_layer_done;
     Menu* m_menu_view;

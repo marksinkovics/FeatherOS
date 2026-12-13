@@ -85,6 +85,14 @@ public:
     // The same, handed the note: once when Run starts if the program was launched with one (the
     // gate's), and with an empty note for each later request.
     void SetOpensWindows(std::function<void(std::string_view note)> handler);
+    // A document or a note handed to the running app (docs/design/open-running.md), called with
+    // the connection quiet: `text` is a path or note and `document` null, or `document` came
+    // through the portal and `text` is empty. `limit` is as for LaunchDocuments.
+    void SetDocumentHandler(
+        std::function<void(std::string_view text, std::unique_ptr<Document> document)> handler,
+        size_t limit = DocumentReadLimit);
+    // Called for each closed window, before it is destroyed.
+    void SetWindowClosedHandler(std::function<void(Window*)> handler);
     // The compositor asked the application to quit (Quit in the menu or the dock, or the session
     // ending). The handler returns true to quit; on false the application tells the compositor it
     // will not, which cancels an ending session, and shows its own question. Without a handler it
@@ -157,6 +165,7 @@ private:
             Notify,
             Clipboard,
             Setting,
+            Document,
         };
         Kind kind;
         uint32_t first;
@@ -184,6 +193,10 @@ private:
     std::function<void()> m_open_handler;
     std::function<void(std::string_view)> m_note_handler;
     bool m_note_delivered = false;
+    std::function<void(std::string_view, std::unique_ptr<Document>)> m_document_handler;
+    size_t m_document_limit = 0;
+    std::function<void(Window*)> m_closed_handler;
+    void Deliver(uint32_t grant, const std::string& text);
     void RunWatchHandler();
     std::function<bool()> m_quit_handler;
     std::function<void(uint32_t)> m_watch_handler;

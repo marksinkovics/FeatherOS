@@ -1227,6 +1227,15 @@ void Window::KeyFocusChanged(bool gained)
     {
         m_on_active(gained);
     }
+    if (gained && m_on_keyboard_gained && !m_quit)
+    {
+        m_on_keyboard_gained();
+    }
+}
+
+void Window::SetOnKeyboardGained(std::function<void()> callback)
+{
+    m_on_keyboard_gained = std::move(callback);
 }
 
 void Window::Dispatch(const HostEvent& event, uint64_t now_ms)

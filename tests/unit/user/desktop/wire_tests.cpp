@@ -26,7 +26,7 @@ namespace
 
 // The requests come first, then the events. M42's and Y2's follow the window protocol's own.
 constexpr size_t RequestCount = 15 + 16 + 11 + 2 + 2 + 1 + 2 + 2 + 3 + 1;
-constexpr std::array<Opcode, 117> AllOpcodes = {
+constexpr std::array<Opcode, 118> AllOpcodes = {
     Opcode::Hello,
     Opcode::CreateSurface,
     Opcode::DestroySurface,
@@ -121,6 +121,7 @@ constexpr std::array<Opcode, 117> AllOpcodes = {
     Opcode::ShellAppGone,
     Opcode::ShellHint,
     Opcode::AppSetting,
+    Opcode::OpenDocument,
     Opcode::ClipboardData,
     Opcode::Time,
     Opcode::Advanced,
@@ -293,7 +294,7 @@ TEST_CASE("wire.layouts: sizes, offsets and the limits", "[wire]")
     }
     CHECK(FindLayout(0) == nullptr);
     // What M42 and typing leave free, and the numbers between the requests and the events.
-    for (uint16_t opcode : {42, 48, 55, 67, 100, 139, 140, 148, 155, 172})
+    for (uint16_t opcode : {42, 48, 55, 67, 100, 140, 148, 155, 172})
     {
         CHECK(FindLayout(opcode) == nullptr);
     }
@@ -396,7 +397,7 @@ TEST_CASE("wire.buffer size: the limits of 1.5 in 64 bits", "[wire]")
     CHECK_FALSE(ValidRole(5));
     CHECK_FALSE(ValidRole(16));
     CHECK_FALSE(ValidRole(0xFFFFFFFF));
-    CHECK(Version == 14);
+    CHECK(Version == 15);
     CHECK(static_cast<uint32_t>(ErrorCode::NotPermitted) == 8);
     CHECK(static_cast<uint32_t>(ErrorCode::TooManyClients) == 7);
     for (uint32_t side = SideBelow; side <= SideLeft; ++side)
@@ -1115,6 +1116,7 @@ constexpr NumberedRow NewRows[] = {
     {Opcode::ShellAppGone, 136, Direction::Events, ObjectRule::Numbered, 0},
     {Opcode::ShellHint, 137, Direction::Events, ObjectRule::None, 8},
     {Opcode::AppSetting, 138, Direction::Events, ObjectRule::Numbered, 516},
+    {Opcode::OpenDocument, 139, Direction::Events, ObjectRule::None, 256},
     {Opcode::ClipboardData, 141, Direction::Events, ObjectRule::None, 492},
     {Opcode::TaskApp, 142, Direction::Events, ObjectRule::Numbered, 80},
     {Opcode::TaskAppGone, 143, Direction::Events, ObjectRule::Numbered, 0},
@@ -1165,7 +1167,7 @@ template <typename Body> Body Random(std::mt19937& random)
 TEST_CASE("wire.numbers: every message of M42 and Y2 at its number, direction, object and size",
           "[wire]")
 {
-    CHECK(std::size(NewRows) == 83);
+    CHECK(std::size(NewRows) == 84);
     for (const NumberedRow& row : NewRows)
     {
         INFO(row.number);
@@ -1778,7 +1780,7 @@ TEST_CASE("wire.requests: the small checks", "[wire]")
     CHECK_FALSE(ValidSetIconRect({1, 0, 0, 1, 16385}));
     CHECK_FALSE(ValidSetIconRect({1, INT32_MIN, INT32_MAX, INT32_MAX, INT32_MIN}));
     CHECK(ValidSetAppFlags({3}));
-    CHECK_FALSE(ValidSetAppFlags({4}));
+    CHECK_FALSE(ValidSetAppFlags({8}));
     CHECK(MaxShortcuts == 32);
     CHECK(MaxIconRects == 32);
 }
@@ -2782,7 +2784,7 @@ TEST_CASE("wire.capture: Capture and Captured", "[wire]")
 
 TEST_CASE("wire.drag: the fields of a start, an accept and a content chunk", "[wire]")
 {
-    CHECK(Version == 14);
+    CHECK(Version == 15);
     const DragStart good{1, 0, DragCopy, 0x110};
     CHECK(ValidDragStart(good));
     CHECK(ValidDragStart(DragStart{1, 2, DragActions, 0x110}));

@@ -74,6 +74,7 @@ PARTS = (
     "files-drag",
     "portal",
     "portalnotes",
+    "deliver",
     "portaldrop",
     "together",
     "games",
@@ -326,6 +327,36 @@ PORTALNOTES_SCRIPT = (
     number for number, line in enumerate(PORTAL_SCRIPT, 1) if line == "dump"
 ]
 
+# M51.2: documents opened from Files while Notes and Viewer already run go to
+# the running process, which opens a second window: Notes through a portal
+# grant, the Viewer by path.
+DELIVER_SCRIPT_PATH = "/tmp/deliver.script"
+DELIVER_TEXTS = ("deliver-first", "deliver-second")
+DELIVER_PICTURE = "picture.png - 64 x 48"
+DELIVER_SCRIPT = (
+    "wait ListItem deliver-a.txt --timeout 600000",
+    "click --double ListItem deliver-a.txt",
+    "wait TextArea Text --window notes --timeout 120000",
+    "advance 1000",
+    "key Super+Tab",
+    "advance 1000",
+    "click --double ListItem deliver-b.txt",
+    "advance 5000",
+    "dump --window notes",
+    "key Super+Tab",
+    "advance 1000",
+    "click --double ListItem picture.png",
+    "wait Image picture.png --timeout 120000",
+    "advance 1000",
+    "key Super+Tab",
+    "advance 1000",
+    "click --double ListItem picture.png",
+    "advance 5000",
+    "dump --desktop",
+)
+
+DELIVER_NOTES_DUMP = DELIVER_SCRIPT.index("dump --window notes") + 1
+
 # V2 and V4: Files opens a picture of the disk (tools/create_test_disk.py) in
 # the Viewer on a double click that `uitest` makes; the window's pixels are
 # read from QEMU's screen dump, as the tester's view lets `uitest` write no
@@ -478,6 +509,7 @@ class Apps(GamesPart, ShellUi):
             "portal": "portaltest",
             "portalnotes": "notes",
             "portaldrop": "portaltest,dragtest",
+            "deliver": "files",
             "files": "files",
             "viewer": "files",
             "viewer-jpeg": "files",
@@ -522,6 +554,10 @@ class Apps(GamesPart, ShellUi):
             compositor += (
                 " --start-role tester 'uitest --script "
                 f"{PORTALNOTES_SCRIPT_PATH}'"
+            )
+        if self.apps_part == "deliver":
+            compositor += (
+                f" --start-role tester 'uitest --script {DELIVER_SCRIPT_PATH}'"
             )
         user = USER
         reader = ""
@@ -595,6 +631,9 @@ class Apps(GamesPart, ShellUi):
             return
         if self.apps_part == "portalnotes":
             yield from self.PortalNotesMain()
+            return
+        if self.apps_part == "deliver":
+            yield from self.DeliverMain()
             return
         if self.apps_part == "portaldrop":
             yield from self.PortalDropMain()
@@ -1675,6 +1714,70 @@ class Apps(GamesPart, ShellUi):
         while Segment(self.out, len(PORTAL_SCRIPT))[1] is None:
             yield
         self.failure = self.PortalChecked()
+
+    def DeliverMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        lines = ["mkdir /tmp/apps"]
+        for name, text in zip("ab", DELIVER_TEXTS):
+            path = f"{HOME}/deliver-{name}.txt"
+            lines += [f"write {path} {text}", f"chown 1000 {path}"]
+        lines += [
+            f"cp /system/apps/{app}.app /tmp/apps/{app}.app"
+            for app in ("files", "notes", "viewer")
+        ]
+        lines.append(f'echo "{DELIVER_SCRIPT[0]}" > {DELIVER_SCRIPT_PATH}')
+        lines += [
+            f'echo "{line}" >> {DELIVER_SCRIPT_PATH}'
+            for line in DELIVER_SCRIPT[1:]
+        ]
+        for line in lines:
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Until(
+            mark,
+            "the Files window",
+            lambda scene: self.Frame(scene, "Files") is not None,
+        )
+        self.stage = "the script that opens documents from Files"
+        self.stage_limit = PORTAL_SCRIPT_SECONDS
+        while Segment(self.out, len(DELIVER_SCRIPT))[1] is None:
+            yield
+        for number, step in enumerate(DELIVER_SCRIPT, 1):
+            text, code = Segment(self.out, number)
+            if code != 0:
+                self.failure = (
+                    f"uitest step {number} ({step}) exited with {code}: "
+                    f"{text!r}"
+                )
+                return
+        frames = [frame["title"] for frame in self.SceneOf(0).frames]
+        for title in ("Notes", DELIVER_PICTURE):
+            if frames.count(title) != 2:
+                self.failure = f"not two windows titled {title}: {frames}"
+                return
+        if not self.Focused(self.SceneOf(0), DELIVER_PICTURE):
+            self.failure = f"the delivered window has no focus: {frames}"
+            return
+        # One grant each: the second document started no second process.
+        for app in (b"notes", b"viewer"):
+            count = len(
+                re.findall(
+                    rb"compositor: grant process .* app " + app, self.out
+                )
+            )
+            if count != 1:
+                self.failure = f"{count} processes of {app!r} were granted"
+                return
+        opened = Segment(self.out, DELIVER_NOTES_DUMP)[0]
+        for text in DELIVER_TEXTS:
+            if text.encode() not in opened:
+                self.failure = f"no Notes window shows {text}"
 
     def PortalDropMain(self):
         self.stage = "waiting for the keyboard and the tablet"

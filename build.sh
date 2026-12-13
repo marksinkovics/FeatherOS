@@ -71,7 +71,7 @@ _usage() {
     printf 'ACCESS_TEST=ON runs uitest with the Tester role against elements under the compositor and advances compositor time.\n'
     printf 'ELEMENTS_TEST=ON runs elements under the compositor and compares its window with guirender elements (needs ./build.sh unit-test first).\n'
     printf 'SCREENSHOT_TEST=ON presses the screenshot keys under desktop and reads the saved pictures from the disk.\n'
-    printf 'APPS_TEST=ON runs the apps of M44 under desktop; APPS_PART=terminal (default), files, settings, notes, tasks, tasks-admin (Stop and Start in Services with the administrator dialog), settings-admin (Web server, Change Password and DNS in Settings), portal (a confined app opens and saves through the portal), portalnotes (Notes does), viewer and viewer-jpeg (a PNG or JPEG opened from Files), files-usb (a stick ejected from Files), games (featherfall and wickdeep in a window) or together (Terminal, Files and Settings at once).\nGAMES_DESKTOP=ON with GRAPHICS_TEST=ON or DUNGEON_TEST=ON plays that game in a window under desktop instead of on the console.\n'
+    printf 'APPS_TEST=ON runs the apps of M44 under desktop; APPS_PART=terminal (default), files, settings, notes, tasks, tasks-admin (Stop and Start in Services with the administrator dialog), settings-admin (Web server, Change Password and DNS in Settings), portal (a confined app opens and saves through the portal), portalnotes (Notes does), deliver (running apps are handed documents), viewer and viewer-jpeg (a PNG or JPEG opened from Files), files-usb (a stick ejected from Files), games (featherfall and wickdeep in a window) or together (Terminal, Files and Settings at once).\nGAMES_DESKTOP=ON with GRAPHICS_TEST=ON or DUNGEON_TEST=ON plays that game in a window under desktop instead of on the console.\n'
     printf 'SHELL_UI_TEST=ON runs desktop with the shell process (deskshell) and checks its bar, its log lines and a restart; SHELL_UI_PART=bar (default) or dock adds the dock stand-in, feather the Feather popover, drag the drags to the dock and the desktop icons.\n'
     printf 'TIMEZONE_TEST=ON sets time zones with the timezone program in the shell and checks date and ls -l against the host.\n'
     printf 'POLISH_TEST=ON runs desktop with the shell and checks its notices; POLISH_PART=states (default): the almost-full disk and an app that quit; scale (with SCALE=200 SCREEN=1920x1080): the desktop, the gallery, a Terminal and the login screen against guirender.\n'
@@ -696,7 +696,7 @@ iso() {
     if _is_on "${LOGIN_FALLBACK_TEST:-OFF}"; then
         disk_args+=(--second-root)
     fi
-    if _is_on "${APPS_TEST:-OFF}" && [[ "${APPS_PART:-}" == viewer* ]]; then
+    if _is_on "${APPS_TEST:-OFF}" && [[ "${APPS_PART:-}" == viewer* || "${APPS_PART:-}" == deliver ]]; then
         disk_args+=(--apps-picture)
     fi
     python3 "$SCRIPT_DIR/tools/create_test_disk.py" "$(_disk_image)" \

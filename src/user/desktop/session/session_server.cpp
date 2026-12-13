@@ -365,6 +365,19 @@ SessionReply DesktopBackend::Launch(const Session::Launch& request, uint32_t ask
         return Reply(LaunchStatus::Refused);
     }
     const uint64_t running = m_supervisor.RunningApp(entry->id.c_str());
+    const bool by_shell = (asker_roles & RoleShell) != 0;
+    if (running != 0 && (entry->flags & AppDeliver) != 0 &&
+        (!extras.documents.empty() || !extras.note.empty()))
+    {
+        if (!Spend(by_shell ? m_shell_launches : m_other_launches, now))
+        {
+            return Reply(LaunchStatus::TooManyPrograms);
+        }
+        if (m_supervisor.Deliver(running, extras, by_shell))
+        {
+            return Reply(LaunchStatus::Started, running);
+        }
+    }
     if (running != 0 &&
         ((entry->flags & AppSingle) != 0 || (request.flags & LaunchNewInstance) == 0))
     {
@@ -382,7 +395,6 @@ SessionReply DesktopBackend::Launch(const Session::Launch& request, uint32_t ask
     {
         return Reply(LaunchStatus::CannotStart);
     }
-    const bool by_shell = (asker_roles & RoleShell) != 0;
     if (!Spend(by_shell ? m_shell_launches : m_other_launches, now))
     {
         return Reply(LaunchStatus::TooManyPrograms);

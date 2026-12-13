@@ -254,7 +254,9 @@ public:
     bool LoadIdentity(uint32_t uid,
                       FeatherOS::Desktop::Session::SessionIdentity* identity) override;
     void Log(const char* text) override;
-    void GrantDrop(uint32_t uid, const DropGrant& drop) override;
+    bool GrantDrop(uint32_t uid, const DropGrant& drop) override;
+    bool IdentifyDocument(int descriptor, const char* path, uint64_t* volume,
+                          uint64_t* node) override;
     int64_t ReadGreeter(uint8_t* buffer, size_t capacity) override;
     int64_t WriteGreeter(const uint8_t* bytes, size_t length) override;
     bool LoadPerson(Person* person, uint32_t uid) override;
@@ -1029,13 +1031,13 @@ bool SystemHost::Power(bool restart)
 
 // One connection per drop, to the portal of the session's user only: a listener without
 // `Service`, of another uid or with a view never gets the path.
-void SystemHost::GrantDrop(uint32_t uid, const DropGrant& drop)
+bool SystemHost::GrantDrop(uint32_t uid, const DropGrant& drop)
 {
     namespace UI = FeatherOS::UI;
     const int made = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (made < 0)
     {
-        return;
+        return false;
     }
     sockaddr_un name;
     memset(&name, 0, sizeof(name));
@@ -1055,7 +1057,7 @@ void SystemHost::GrantDrop(uint32_t uid, const DropGrant& drop)
     {
         close(made);
         Log("desktop: no portal took a drop grant");
-        return;
+        return false;
     }
     UI::PortalFrame frame = {static_cast<uint32_t>(UI::PortalOp::DropGrant),
                              sizeof(UI::PortalDropGrant)};
@@ -1069,11 +1071,29 @@ void SystemHost::GrantDrop(uint32_t uid, const DropGrant& drop)
     char bytes[sizeof(frame) + sizeof(grant)];
     memcpy(bytes, &frame, sizeof(frame));
     memcpy(bytes + sizeof(frame), &grant, sizeof(grant));
-    if (send(made, bytes, sizeof(bytes), MSG_NOSIGNAL) != static_cast<ssize_t>(sizeof(bytes)))
+    const bool sent =
+        send(made, bytes, sizeof(bytes), MSG_NOSIGNAL) == static_cast<ssize_t>(sizeof(bytes));
+    if (!sent)
     {
         Log("desktop: a drop grant did not reach the portal");
     }
     close(made);
+    return sent;
+}
+
+bool SystemHost::IdentifyDocument(int descriptor, const char* path, uint64_t* volume,
+                                  uint64_t* node)
+{
+    struct stat held;
+    struct stat named;
+    if (fstat(descriptor, &held) != 0 || stat(path, &named) != 0 || held.st_dev != named.st_dev ||
+        held.st_ino != named.st_ino || !S_ISREG(held.st_mode))
+    {
+        return false;
+    }
+    *volume = static_cast<uint64_t>(held.st_dev);
+    *node = static_cast<uint64_t>(held.st_ino);
+    return true;
 }
 
 void SystemHost::Log(const char* text)

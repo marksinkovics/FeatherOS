@@ -125,6 +125,8 @@ constexpr Layout Layouts[] = {
     {Opcode::ShellHint, Event, None, sizeof(ShellHint), 0, NoString},
     {Opcode::AppSetting, Event, Numbered, sizeof(SettingSet), offsetof(SettingSet, text),
      SettingTextLength},
+    {Opcode::OpenDocument, Event, None, sizeof(OpenDocument), offsetof(OpenDocument, text),
+     OpenDocumentTextLength},
     {Opcode::ClipboardData, Event, None, sizeof(ClipboardSet), 0, NoString},
     {Opcode::TaskApp, Event, Numbered, sizeof(TaskApp), offsetof(TaskApp, app_id), AppIdLength},
     {Opcode::TaskAppGone, Event, Numbered, 0, 0, NoString},

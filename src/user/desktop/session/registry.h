@@ -49,6 +49,8 @@ constexpr uint32_t AppSingle = 1;
 constexpr uint32_t AppHidden = 2;
 // Needs the console's screen; not started under the desktop before M44 F1.
 constexpr uint32_t AppFullScreen = 4;
+// Takes a running app's documents and notes (docs/design/open-running.md).
+constexpr uint32_t AppDeliver = 8;
 
 struct AppEntry
 {

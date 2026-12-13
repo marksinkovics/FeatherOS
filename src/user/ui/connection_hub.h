@@ -29,6 +29,7 @@ public:
     virtual void OnReconnected();
     virtual void OnQuitRequested();
     virtual void OnOpenWindow();
+    virtual void OnOpenDocument(const Desktop::Wire::OpenDocument& document);
     virtual void OnMenuChosen(uint32_t serial, uint32_t id);
     virtual void OnNotifyActivated(uint32_t id);
     virtual void OnClipboardData(const Desktop::Wire::ClipboardSet& chunk);
@@ -113,6 +114,7 @@ private:
     void OnReconnected() override;
     void OnQuitRequested() override;
     void OnOpenWindow() override;
+    void OnOpenDocument(const Desktop::Wire::OpenDocument& document) override;
     void OnMenuChosen(uint32_t serial, uint32_t id) override;
     void OnNotifyActivated(uint32_t id) override;
     void OnClipboardData(const Desktop::Wire::ClipboardSet& chunk) override;

@@ -985,6 +985,97 @@ void Supervisor::OnDropGrant(const DropGrant& drop)
     m_host.GrantDrop(m_machine.SessionUser(), drop);
 }
 
+bool Supervisor::Deliver(uint64_t process, const LaunchExtras& extras, bool by_user)
+{
+    const Child* child = FindChild(process);
+    if (!AcceptsLaunch() || m_machine.Ending() || m_machine.Phase() != SessionPhase::Active ||
+        child == nullptr || child->kind != Kind::App || child->term_sent || child->kill_sent)
+    {
+        return false;
+    }
+    const bool confined = child->confined;
+    Session::Deliver frame = {};
+    frame.process_low = static_cast<uint32_t>(process);
+    frame.process_high = static_cast<uint32_t>(process >> 32);
+    frame.flags = by_user ? GrantByUser : 0;
+    frame.asker_low = static_cast<uint32_t>(extras.asker);
+    frame.asker_high = static_cast<uint32_t>(extras.asker >> 32);
+    std::vector<Session::Deliver> frames;
+    std::vector<DropGrant> grants;
+    for (size_t index = 0; index < extras.documents.size(); ++index)
+    {
+        const std::string& path = extras.documents[index];
+        uint64_t volume = 0;
+        uint64_t node = 0;
+        if (!NormalAbsolutePath(path) ||
+            path.size() >= (confined ? DropGrantPathBytes : DeliverTextBytes) ||
+            !m_host.IdentifyDocument(extras.descriptors[index], path.c_str(), &volume, &node))
+        {
+            return false;
+        }
+        if (confined)
+        {
+            // The high bit keeps these apart from the compositor's drag numbers.
+            const uint32_t number = 0x80000000U | ++m_delivery_grant;
+            DropGrant grant = {};
+            grant.process_low = frame.process_low;
+            grant.process_high = frame.process_high;
+            grant.drag = number;
+            grant.volume_low = static_cast<uint32_t>(volume);
+            grant.volume_high = static_cast<uint32_t>(volume >> 32);
+            grant.node_low = static_cast<uint32_t>(node);
+            grant.node_high = static_cast<uint32_t>(node >> 32);
+            memcpy(grant.path, path.c_str(), path.size());
+            if (!ValidDropGrant(grant))
+            {
+                return false;
+            }
+            grants.push_back(grant);
+            frame.grant = number;
+        }
+        else
+        {
+            memset(frame.text, 0, sizeof(frame.text));
+            memcpy(frame.text, path.c_str(), path.size());
+        }
+        frames.push_back(frame);
+    }
+    if (extras.documents.empty())
+    {
+        // A confined app is never told a path, and a note may be one.
+        if (confined || extras.note.empty() || extras.note.size() >= DeliverTextBytes)
+        {
+            return false;
+        }
+        memcpy(frame.text, extras.note.c_str(), extras.note.size());
+        frames.push_back(frame);
+    }
+    std::vector<uint8_t> bytes;
+    for (const Session::Deliver& one : frames)
+    {
+        uint8_t encoded[MaxFrameSize];
+        const size_t size = EncodeControl(one, encoded, sizeof(encoded));
+        if (size == 0)
+        {
+            return false;
+        }
+        bytes.insert(bytes.end(), encoded, encoded + size);
+    }
+    for (const DropGrant& grant : grants)
+    {
+        if (!m_host.GrantDrop(m_machine.SessionUser(), grant))
+        {
+            return false;
+        }
+    }
+    if (!Enqueue(bytes.data(), bytes.size()))
+    {
+        return false;
+    }
+    Pump(m_now);
+    return true;
+}
+
 void Supervisor::OnChildEnded(uint64_t process, uint32_t status, int64_t now)
 {
     Child* found = FindChild(process);
@@ -1408,7 +1499,8 @@ uint64_t Supervisor::RunningApp(const char* app_id) const
 {
     for (const Child& child : m_children)
     {
-        if (child.kind == Kind::App && child.app_id == app_id)
+        if (child.kind == Kind::App && child.app_id == app_id && !child.term_sent &&
+            !child.kill_sent)
         {
             return child.process;
         }

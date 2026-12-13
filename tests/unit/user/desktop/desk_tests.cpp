@@ -13829,3 +13829,39 @@ TEST_CASE("drag types declared during a drag do not count for it", "[desk][drag]
     f.Hover();
     CHECK(Find(f.rig.New(DragRig::Target), W::Opcode::DragEnter) == nullptr);
 }
+
+TEST_CASE("desk: a delivery waits for the app's flag, and its next window takes the focus",
+          "[desk][shell]")
+{
+    Rig rig;
+    AttachShell(rig);
+    rig.Connect(B, "other");
+    rig.Window(B, 1, 1, 200, 150);
+    rig.Connect(A, "files");
+    rig.Window(A, 1, 1, 200, 150);
+    rig.Connect(C, "viewer");
+    rig.Window(C, 1, 1, 200, 150);
+    Act(rig, W::ActionActivate, rig.Id(A, 1));
+    REQUIRE(FocusedWindow(rig) == rig.Id(A, 1));
+
+    S::Deliver deliver = {};
+    deliver.process_low = static_cast<uint32_t>(1000 + C);
+    deliver.asker_low = static_cast<uint32_t>(1000 + A);
+    std::strncpy(deliver.text, "/home/user/b.png", sizeof(deliver.text) - 1);
+    rig.New(C);
+    rig.server.Deliver(deliver, rig.now);
+    CHECK(Count(rig.New(C), W::Opcode::OpenDocument) == 0);
+
+    rig.Req(C, 0, W::SetAppFlags{W::AppTakesDocuments});
+    const auto received = rig.New(C);
+    REQUIRE(Find(received, W::Opcode::OpenDocument) != nullptr);
+    CHECK(std::string(Find(received, W::Opcode::OpenDocument)->body.open_document.text) ==
+          "/home/user/b.png");
+
+    rig.Window(C, 2, 2, 100, 100);
+    CHECK(FocusedWindow(rig) == rig.Id(C, 2));
+    // Good for one window.
+    Act(rig, W::ActionActivate, rig.Id(A, 1));
+    rig.Window(C, 3, 3, 100, 100);
+    CHECK(FocusedWindow(rig) == rig.Id(A, 1));
+}

@@ -22,6 +22,8 @@ constexpr FrameLayout ToCompositorLayouts[] = {
     {static_cast<uint16_t>(ControlOp::SetSession), sizeof(SetSession), 0, 0},
     {static_cast<uint16_t>(ControlOp::Ping), sizeof(Ping), 0, 0},
     {static_cast<uint16_t>(ControlOp::EndCancelled), sizeof(QuitRefusal), 0, 0},
+    {static_cast<uint16_t>(ControlOp::Deliver), sizeof(Deliver), offsetof(Deliver, text),
+     DeliverTextBytes},
 };
 
 constexpr FrameLayout ToDesktopLayouts[] = {
@@ -136,6 +138,25 @@ bool ValidDropGrant(const DropGrant& drop)
     return true;
 }
 
+bool ValidDeliver(const Deliver& deliver)
+{
+    const std::string_view text(deliver.text, strnlen(deliver.text, sizeof(deliver.text)));
+    if (!ValidProcess(deliver.process_low, deliver.process_high) ||
+        (deliver.flags & ~GrantByUser) != 0 || text.size() == sizeof(deliver.text) ||
+        (deliver.grant != 0) != text.empty())
+    {
+        return false;
+    }
+    for (const char c : text)
+    {
+        if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool ValidRefusal(const QuitRefusal& refusal)
 {
     return ValidProcess(refusal.process_low, refusal.process_high);
@@ -194,6 +215,9 @@ Wire::DecodeStatus ControlDecoder::Next(ControlMessage* message)
     case ControlOp::DropGrant:
         valid = ValidDropGrant(message->body.drop);
         break;
+    case ControlOp::Deliver:
+        valid = ValidDeliver(message->body.deliver);
+        break;
     case ControlOp::EndCancelled:
     case ControlOp::QuitRefused:
         valid = ValidRefusal(message->body.refusal);
@@ -245,6 +269,10 @@ size_t EncodeControl(ControlOp op, const void* body, size_t body_size, uint8_t* 
     case ControlOp::SetSession:
         valid = body_size == sizeof(SetSession) && body != nullptr &&
                 ValidSetSession(*static_cast<const SetSession*>(body));
+        break;
+    case ControlOp::Deliver:
+        valid = body_size == sizeof(Deliver) && body != nullptr &&
+                ValidDeliver(*static_cast<const Deliver*>(body));
         break;
     case ControlOp::EndCancelled:
     case ControlOp::QuitRefused:

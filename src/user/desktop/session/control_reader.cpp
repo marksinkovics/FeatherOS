@@ -64,6 +64,9 @@ DrainResult ControlReader::Drain(ControlSource& source, ControlSink& sink, size_
                     sink.OnEndCancelled(ProcessOf(message.body.refusal.process_low,
                                                   message.body.refusal.process_high));
                     break;
+                case ControlOp::Deliver:
+                    sink.OnDeliver(message.body.deliver);
+                    break;
                 case ControlOp::Ping:
                     sink.OnPing(message.body.ping.serial);
                     break;

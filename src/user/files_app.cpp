@@ -26,7 +26,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <memory>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace
 {
@@ -259,6 +262,78 @@ private:
     pid_t m_child = 0;
 };
 
+// One window: its own folder, operations and menus.
+struct Sheet
+{
+    Sheet(UI::Application& application, UI::Window& opened, const std::string& home, FILE* log)
+        : window(&opened), model(host, home), operations(host, home),
+          view(std::make_unique<Files::View>(opened, model, operations, host, services, home,
+                                             [&application, this] { application.Close(window); }))
+    {
+        if (log != nullptr)
+        {
+            view->SetOnListed(
+                [log](const Files::Model& listed)
+                {
+                    fprintf(log, "listed %s %zu\n", listed.Path().c_str(), listed.Count());
+                    for (size_t index = 0; index < listed.Count(); ++index)
+                    {
+                        fprintf(log, "name %s\n", listed.At(index).name.c_str());
+                    }
+                    fflush(log);
+                });
+            view->SetOnEjected(
+                [this, log]
+                {
+                    std::string mounts = services.Mounts();
+                    for (char& letter : mounts)
+                    {
+                        letter = letter == '\n' ? ';' : letter;
+                    }
+                    fprintf(log, "mounts %s\n", mounts.c_str());
+                    fflush(log);
+                });
+        }
+        const auto log_places = [this, log]
+        {
+            if (log == nullptr)
+            {
+                return;
+            }
+            fputs("places", log);
+            for (const Files::Place& place : view->Places())
+            {
+                if (place.kind == Files::PlaceKind::Volume)
+                {
+                    fprintf(log, " %s %s %s", place.path.c_str(), place.type.c_str(),
+                            place.read_only ? "ro" : "rw");
+                }
+            }
+            fputs("\n", log);
+            fflush(log);
+        };
+        view->SetOnMenusChanged(
+            [&application, this, log_places]
+            {
+                if (window->HasKeyboard())
+                {
+                    application.SetMenus(view->Menus());
+                }
+                log_places();
+            });
+        window->SetOnKeyboardGained([&application, this] { application.SetMenus(view->Menus()); });
+        log_places();
+        application.SetMenus(view->Menus());
+    }
+
+    UI::Window* window;
+    Files::HostFiles host;
+    SystemServices services;
+    Files::Model model;
+    Files::Operations operations;
+    std::unique_ptr<Files::View> view;
+};
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -300,77 +375,46 @@ int main(int argc, char** argv)
     }
     UI::Application application(connection);
     application.SetQuitsWithLastWindow(true);
-    UI::Window* window = application.OpenWindow("Files", Files::WindowSize);
-    if (window == nullptr)
+    const char* home_variable = getenv("HOME");
+    const std::string home =
+        home_variable != nullptr && home_variable[0] == '/' ? home_variable : "/";
+    FILE* log = log_path != nullptr ? fopen(log_path, "a") : nullptr;
+    std::vector<std::unique_ptr<Sheet>> sheets;
+    const auto open = [&application, &sheets, &home, log](const std::string& at)
+    {
+        UI::Window* window = application.OpenWindow("Files", Files::WindowSize);
+        if (window == nullptr)
+        {
+            return false;
+        }
+        sheets.push_back(std::make_unique<Sheet>(application, *window, home, log));
+        sheets.back()->view->Start(at);
+        return true;
+    };
+    application.SetWindowClosedHandler(
+        [&application, &sheets](UI::Window* closed)
+        {
+            std::erase_if(sheets, [closed](const std::unique_ptr<Sheet>& sheet)
+                          { return sheet->window == closed; });
+            if (!sheets.empty())
+            {
+                application.SetMenus(sheets.back()->view->Menus());
+            }
+        });
+    application.SetDocumentHandler(
+        [&open](std::string_view folder_path, std::unique_ptr<UI::Document>)
+        {
+            if (!folder_path.empty())
+            {
+                open(std::string(folder_path));
+            }
+        });
+    const std::string& note = Session::LaunchedWith().note;
+    if (!open(folder.empty() ? note : folder))
     {
         fprintf(stderr, "files: cannot open a window\n");
         return 1;
     }
-    const char* home_variable = getenv("HOME");
-    const std::string home =
-        home_variable != nullptr && home_variable[0] == '/' ? home_variable : "/";
-    Files::HostFiles host;
-    Files::Model model(host, home);
-    Files::Operations operations(host, home);
-    SystemServices services;
-    Files::View view(*window, model, operations, host, services, home,
-                     [&application, window] { application.Close(window); });
-    FILE* log = log_path != nullptr ? fopen(log_path, "a") : nullptr;
-    if (log != nullptr)
-    {
-        view.SetOnListed(
-            [log](const Files::Model& listed)
-            {
-                fprintf(log, "listed %s %zu\n", listed.Path().c_str(), listed.Count());
-                for (size_t index = 0; index < listed.Count(); ++index)
-                {
-                    fprintf(log, "name %s\n", listed.At(index).name.c_str());
-                }
-                fflush(log);
-            });
-    }
-    const auto log_places = [&view, log]
-    {
-        if (log == nullptr)
-        {
-            return;
-        }
-        fputs("places", log);
-        for (const Files::Place& place : view.Places())
-        {
-            if (place.kind == Files::PlaceKind::Volume)
-            {
-                fprintf(log, " %s %s %s", place.path.c_str(), place.type.c_str(),
-                        place.read_only ? "ro" : "rw");
-            }
-        }
-        fputs("\n", log);
-        fflush(log);
-    };
-    view.SetOnMenusChanged(
-        [&application, &view, log_places]
-        {
-            application.SetMenus(view.Menus());
-            log_places();
-        });
-    if (log != nullptr)
-    {
-        view.SetOnEjected(
-            [&services, log]
-            {
-                std::string mounts = services.Mounts();
-                for (char& letter : mounts)
-                {
-                    letter = letter == '\n' ? ';' : letter;
-                }
-                fprintf(log, "mounts %s\n", mounts.c_str());
-                fflush(log);
-            });
-    }
-    log_places();
-    application.SetMenus(view.Menus());
-    const std::string& note = Session::LaunchedWith().note;
-    view.Start(folder.empty() ? note : folder);
     const int status = application.Run();
     if (log != nullptr)
     {

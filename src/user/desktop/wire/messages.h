@@ -22,8 +22,9 @@ constexpr uint32_t Magic = 0x4B534446; // "FDSK"
 // NoticeShowFile. 11 is the Files app's: the clipboard kind in bits 8 to 15 of the flags of
 // ClipboardSet and ClipboardData (docs/design/files-usb-ui.md P1). 12 is drag and drop: requests 45
 // to 47, events 167 to 171 and the flag ClipboardDrag (docs/design/drag-and-drop.md).
-// 13 is QuitRefuse, request 29, and ShellHint 4. 14 is both sets together.
-constexpr uint32_t Version = 14;
+// 13 is QuitRefuse, request 29, and ShellHint 4. 14 is both sets together. 15 is event 139
+// OpenDocument and the app flag AppTakesDocuments (docs/design/open-running.md).
+constexpr uint32_t Version = 15;
 
 // The abstract name the compositor listens on; FEATHER_DISPLAY replaces it on both ends.
 constexpr char DefaultDisplayName[] = "feather-desktop";
@@ -169,6 +170,7 @@ enum class Opcode : uint16_t
     ShellAppGone = 136,
     ShellHint = 137,
     AppSetting = 138,
+    OpenDocument = 139,
     ClipboardData = 141,
     TaskApp = 142,
     TaskAppGone = 143,
@@ -579,8 +581,21 @@ struct Layout
 };
 
 // The decoded form of one message. The member that holds the body is the one named by opcode.
+// Exactly one of `grant` (a portal drop number) and `text` (a path or note) is set.
+constexpr size_t OpenDocumentTextLength = 248;
+struct OpenDocument
+{
+    static constexpr Opcode Op = Opcode::OpenDocument;
+    uint32_t grant;
+    uint32_t reserved;
+    char text[OpenDocumentTextLength];
+};
+static_assert(sizeof(OpenDocument) == 256 && offsetof(OpenDocument, grant) == 0 &&
+              offsetof(OpenDocument, reserved) == 4 && offsetof(OpenDocument, text) == 8);
+
 union Body
 {
+    OpenDocument open_document;
     Hello hello;
     CreateSurface create_surface;
     SetTitle set_title;
