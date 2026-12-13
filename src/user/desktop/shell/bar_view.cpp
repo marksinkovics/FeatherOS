@@ -25,8 +25,7 @@ constexpr uint16_t KeyDelete = 111;
 
 bool IsStatus(BarItemKind kind)
 {
-    return kind == BarItemKind::Quill || kind == BarItemKind::Workspaces ||
-           kind == BarItemKind::Notifications || kind == BarItemKind::Clock;
+    return kind >= BarItemKind::Quill;
 }
 
 Text::Style BarStyle(bool tabular, int32_t scale)
@@ -54,6 +53,10 @@ const char* NameOf(BarItemKind kind)
         return "Quill command center";
     case BarItemKind::Workspaces:
         return "Workspaces";
+    case BarItemKind::Cpu:
+        return "CPU usage";
+    case BarItemKind::Network:
+        return "Network";
     case BarItemKind::Notifications:
         return "Notifications";
     case BarItemKind::Clock:
@@ -166,6 +169,16 @@ public:
         case BarItemKind::Clock:
             DrawText(canvas, model.ClockLabel(), true, theme.text);
             break;
+        case BarItemKind::Cpu:
+            UI::DrawGlyph(canvas, UI::GlyphId::Pulse, {Px(BarItemPadding), glyph_top, glyph, glyph},
+                          theme.text);
+            DrawText(canvas, model.CpuLabel(), true, theme.text,
+                     Px(BarItemPadding) + glyph + Px(BarItemSpacing));
+            break;
+        case BarItemKind::Network:
+            UI::DrawGlyph(canvas, UI::GlyphId::Net, {Px(BarItemPadding), glyph_top, glyph, glyph},
+                          model.NetworkUp() ? theme.text : theme.muted);
+            break;
         case BarItemKind::Quill:
             UI::DrawGlyph(canvas, UI::GlyphId::Search,
                           {Px(BarItemPadding), glyph_top, glyph, glyph}, theme.text);
@@ -251,14 +264,15 @@ private:
         }
     }
 
+    // `left`: where the text starts, the item's padding by default.
     void DrawText(Graphics::Canvas& canvas, const Text::Foreign& text, bool tabular,
-                  Graphics::Color color)
+                  Graphics::Color color, int32_t left = -1)
     {
         Lay(m_layout, text, tabular, Scale());
         const auto extent = m_layout.Extent();
         canvas.DrawLayout(m_layout,
-                          {Px(BarItemPadding), (Px(BarItemHeight) - extent.height) / 2,
-                           extent.width, extent.height},
+                          {left < 0 ? Px(BarItemPadding) : left,
+                           (Px(BarItemHeight) - extent.height) / 2, extent.width, extent.height},
                           color);
     }
 
@@ -353,6 +367,14 @@ bool BarView::Rebuild()
         {
             name = m_model.ClockLabel().Bytes();
         }
+        else if (item.kind == BarItemKind::Cpu)
+        {
+            name = "CPU " + std::string(m_model.CpuLabel().Bytes());
+        }
+        else if (item.kind == BarItemKind::Network)
+        {
+            name = m_model.NetworkUp() ? "Network, connected" : "Network, not connected";
+        }
         built += std::to_string(index) + ' ' + std::to_string(item.rect.x) + ',' +
                  std::to_string(item.rect.y) + ' ' + std::to_string(item.rect.width) + 'x' +
                  std::to_string(item.rect.height) + ' ' + name + '\n';
@@ -388,7 +410,8 @@ bool BarView::Rebuild()
         }
         auto tile = std::make_unique<BarTile>(*this, index);
         tile->SetLabel(std::move(names[index]));
-        tile->SetRole(item.kind == BarItemKind::Workspaces || item.kind == BarItemKind::Clock
+        tile->SetRole(item.kind == BarItemKind::Workspaces || item.kind == BarItemKind::Clock ||
+                              item.kind == BarItemKind::Cpu || item.kind == BarItemKind::Network
                           ? UI::Role::Button
                           : UI::Role::MenuItem);
         m_tiles.push_back(tile.get());

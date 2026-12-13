@@ -20,6 +20,7 @@ namespace FeatherOS::Desktop::Shell
 constexpr int32_t BarPadding = 6;
 constexpr int32_t BarGap = 2;
 constexpr int32_t BarStatusGap = 1;
+constexpr int32_t BarItemSpacing = 5; // between a glyph and its number
 // 24 high in the 27 rows above the bottom line; the browser puts the half pixel below.
 constexpr int32_t BarItemTop = 2;
 constexpr int32_t BarItemHeight = 24;
@@ -42,6 +43,8 @@ enum class BarItemKind : uint8_t
     Overflow, // the titles that do not fit
     Quill,
     Workspaces,
+    Cpu,
+    Network,
     Notifications,
     Clock,
 };
@@ -111,7 +114,8 @@ struct BarItem
 using BarMeasure = std::function<int32_t(const Text::Foreign& text, bool tabular)>;
 
 // M42 1.7. Titles that do not fit go from the right into the "..." menu. A status item is never
-// covered; workspaces is hidden when even that menu does not fit beside the app's name.
+// covered; CPU, network and workspaces are hidden, in that order, when even that menu does not fit
+// beside the app's name.
 class BarModel final
 {
 public:
@@ -120,6 +124,9 @@ public:
     // Arrange must follow.
     void Update(const ShellMirror& mirror, const Session::Registry& registry);
     void SetClock(int64_t epoch_seconds);
+    // A negative percent is one not yet known. Arrange need not follow: the item's width is fixed.
+    void SetCpu(int percent);
+    void SetNetworkUp(bool up);
     // `width` and the rectangles are device pixels; `measure` must measure at `scale`.
     void Arrange(int32_t width, const BarMeasure& measure, int32_t scale = 1000);
 
@@ -137,6 +144,8 @@ public:
     // The shown items that open a menu, in order.
     std::vector<size_t> MenuItems() const;
     const Text::Foreign& ClockLabel() const;
+    const Text::Foreign& CpuLabel() const;
+    bool NetworkUp() const;
     uint32_t Workspace() const;
     uint32_t WorkspaceCount() const;
     bool Occupied(uint32_t workspace) const;
@@ -164,6 +173,8 @@ private:
     BarMenu m_feather_menu;
     BarMenu m_overflow_menu;
     Text::Foreign m_clock;
+    Text::Foreign m_cpu;
+    bool m_network_up = false;
     uint32_t m_workspace = 1;
     uint32_t m_workspace_count = 1;
     uint32_t m_occupied = 0; // bit n-1 for workspace n

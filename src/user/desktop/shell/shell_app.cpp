@@ -148,6 +148,24 @@ ShellApp::ShellApp(UI::Application& application, Connection& connection,
                   },
                   [this](UI::Window* window) { m_application.Close(window); },
                   [this] { Say("calendar popover closed"); }}),
+      m_network({[this](const Wire::SetLayer& placement, UI::Size size)
+                 { return m_application.OpenLayer(placement, size); },
+                 [this](UI::Window* window, const Wire::SetLayer& placement, UI::Size size)
+                 {
+                     UI::LayerHost* host = m_application.LayerOf(window);
+                     return host != nullptr && host->Resize(size, placement);
+                 },
+                 [this](UI::Window* window) { m_application.Close(window); },
+                 [this]
+                 {
+                     Say("network popover closed");
+                     ArmStatus();
+                 },
+                 [this]
+                 {
+                     m_network.Close();
+                     LaunchWithNote("settings", "network");
+                 }}),
       m_edit({[this](const Wire::SetLayer& placement, UI::Size size)
               { return m_application.OpenLayer(placement, size); },
               [this](UI::Window* window, const Wire::SetLayer& placement, UI::Size size)
@@ -259,6 +277,15 @@ bool ShellApp::Start()
         Say("status clock \"%s\" cpu %d net %s", m_options.clock.c_str(), m_options.cpu,
             m_options.net.c_str());
     }
+    if (m_options.cpu >= 0)
+    {
+        m_bar.SetCpu(m_options.cpu);
+    }
+    if (!m_options.net.empty())
+    {
+        m_network_state = {true, true, m_options.net, {}, {}, {}};
+        m_bar.SetNetworkUp(true);
+    }
     if (!m_options.clock.empty() && !ParseClock(m_options.clock, &m_fixed_clock))
     {
         Say("the clock \"%s\" is not YYYY-MM-DD HH:MM", m_options.clock.c_str());
@@ -269,6 +296,7 @@ bool ShellApp::Start()
     m_toasts.SetScale(Scale());
     m_popover.SetScale(Scale());
     m_calendar.SetScale(Scale());
+    m_network.SetScale(Scale());
     m_edit.SetScale(Scale());
     m_feather.SetScale(Scale());
     m_quill.SetScale(Scale());
@@ -726,6 +754,7 @@ void ShellApp::ToggleFeather()
     m_menus.Release();
     m_popover.Close();
     m_calendar.Close();
+    m_network.Close();
     m_quill.Close();
     int32_t left = 0;
     for (const BarItem& item : m_bar.Items())
@@ -846,6 +875,7 @@ void ShellApp::NoteFeatherRecent(std::string_view id)
 void ShellApp::ToggleCalendar()
 {
     m_feather.Close();
+    m_network.Close();
     if (m_calendar.IsOpen())
     {
         m_calendar.Close();
@@ -861,6 +891,113 @@ void ShellApp::ToggleCalendar()
     }
     m_calendar.Open(ClockSeconds(), static_cast<int32_t>(m_connection.OutputWidth()), right);
     Say("calendar popover %s", m_calendar.IsOpen() ? "open" : "not opened");
+}
+
+void ShellApp::ToggleNetwork()
+{
+    m_feather.Close();
+    m_calendar.Close();
+    if (m_network.IsOpen())
+    {
+        m_network.Close();
+        return;
+    }
+    int32_t right = static_cast<int32_t>(m_connection.OutputWidth());
+    for (const BarItem& item : m_bar.Items())
+    {
+        if (item.kind == BarItemKind::Network)
+        {
+            right = item.rect.x + item.rect.width;
+        }
+    }
+    ReadNetwork();
+    m_network.Open(m_network_state, static_cast<int32_t>(m_connection.OutputWidth()), right);
+    Say("network popover %s", m_network.IsOpen() ? "open" : "not opened");
+    ArmStatus();
+}
+
+void ShellApp::ArmStatus()
+{
+    if (m_bar_window == nullptr)
+    {
+        return;
+    }
+    const auto on_bar = [this](BarItemKind kind)
+    {
+        const std::vector<BarItemKind>& status = m_bar.Status();
+        return !m_locked && std::find(status.begin(), status.end(), kind) != status.end();
+    };
+    const bool cpu = m_options.cpu < 0 && m_options.read_cpu && on_bar(BarItemKind::Cpu);
+    if (cpu && m_cpu_timer == 0)
+    {
+        m_options.read_cpu(&m_cpu_sample);
+        m_cpu_timer = m_bar_window->AddRepeating(CpuPollMilliseconds, [this] { SampleCpu(); });
+    }
+    else if (!cpu && m_cpu_timer != 0)
+    {
+        m_bar_window->CancelTimer(m_cpu_timer);
+        m_cpu_timer = 0;
+        m_bar.SetCpu(-1);
+    }
+    const bool network =
+        m_options.net.empty() && m_options.read_network && on_bar(BarItemKind::Network);
+    const uint32_t interval =
+        !network ? 0 : (m_network.IsOpen() ? NetworkOpenMilliseconds : NetworkPollMilliseconds);
+    if (interval == m_network_interval)
+    {
+        return;
+    }
+    if (m_network_timer != 0)
+    {
+        m_bar_window->CancelTimer(m_network_timer);
+        m_network_timer = 0;
+    }
+    else
+    {
+        ReadNetwork();
+    }
+    m_network_interval = interval;
+    if (interval != 0)
+    {
+        m_network_timer = m_bar_window->AddRepeating(interval, [this] { ReadNetwork(); });
+    }
+}
+
+void ShellApp::SampleCpu()
+{
+    CpuSample now;
+    if (!m_options.read_cpu(&now))
+    {
+        return;
+    }
+    const int percent = CpuPercent(m_cpu_sample, now);
+    m_cpu_sample = now;
+    const std::string shown(m_bar.CpuLabel().Bytes());
+    m_bar.SetCpu(percent);
+    if (m_bar.CpuLabel().Bytes() != shown && m_bar_view != nullptr)
+    {
+        m_bar_view->Rebuild();
+    }
+}
+
+void ShellApp::ReadNetwork()
+{
+    if (!m_options.net.empty() || !m_options.read_network)
+    {
+        return;
+    }
+    const NetworkState state = m_options.read_network();
+    if (state == m_network_state)
+    {
+        return;
+    }
+    m_network_state = state;
+    m_bar.SetNetworkUp(state.up);
+    if (m_bar_view != nullptr)
+    {
+        m_bar_view->Rebuild();
+    }
+    m_network.Refresh(state);
 }
 
 void ShellApp::SetDnd(bool on)
@@ -899,6 +1036,8 @@ bool ShellApp::OpenBar()
             item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Notifications;
         const bool clock =
             item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Clock;
+        const bool network =
+            item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Network;
         const bool quill =
             item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Quill;
         const bool workspaces =
@@ -924,6 +1063,10 @@ bool ShellApp::OpenBar()
         {
             m_calendar.Close();
         }
+        if (!network)
+        {
+            m_network.Close();
+        }
         open(item);
         if (bell)
         {
@@ -932,6 +1075,10 @@ bool ShellApp::OpenBar()
         if (clock)
         {
             ToggleCalendar();
+        }
+        if (network)
+        {
+            ToggleNetwork();
         }
         if (workspaces)
         {
@@ -1103,6 +1250,7 @@ void ShellApp::RefreshBar()
     m_bar_view->Rebuild();
     m_menus.Refresh();
     LogBar();
+    ArmStatus();
 }
 
 void ShellApp::LogBar()
@@ -1140,6 +1288,12 @@ void ShellApp::LogBar()
             break;
         case BarItemKind::Workspaces:
             name = "workspaces";
+            break;
+        case BarItemKind::Cpu:
+            name = "cpu";
+            break;
+        case BarItemKind::Network:
+            name = "network";
             break;
         case BarItemKind::Notifications:
             name = "notifications";
@@ -2083,6 +2237,7 @@ void ShellApp::OpenQuill()
     m_menus.Release();
     m_popover.Close();
     m_calendar.Close();
+    m_network.Close();
     m_feather.Close();
     m_quill_window = m_mirror.state.focused_window;
     QuillSources sources = BuildQuillSources(m_mirror, m_registry, Context(),
@@ -2267,6 +2422,7 @@ void ShellApp::CustomizePanels()
     m_menus.Release();
     m_popover.Close();
     m_calendar.Close();
+    m_network.Close();
     if (m_quill_window != 0)
     {
         ToggleQuill();

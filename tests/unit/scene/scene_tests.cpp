@@ -964,6 +964,8 @@ TEST_CASE("harness: the screen with the shell's bar is guirender's picture", "[h
     FeatherOS::Desktop::Shell::ShellOptions options;
     options.apps = "/nonexistent-apps";
     options.clock = "2026-11-30 09:41";
+    options.cpu = 18;
+    options.net = "10.0.2.15";
     FeatherOS::Desktop::Shell::ShellApp shell(application, scene.ConnectionOf(application),
                                               options);
     REQUIRE(shell.Start());

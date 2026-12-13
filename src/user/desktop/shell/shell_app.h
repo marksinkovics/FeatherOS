@@ -72,6 +72,9 @@ struct ShellOptions
     // The settings file (M42 1.12); empty is $HOME/.config/desktop.conf, and with no $HOME none is
     // read or written.
     std::string settings_path;
+    // The CPU and network items' sources; unset, the items show nothing known.
+    std::function<bool(CpuSample*)> read_cpu;
+    std::function<NetworkState()> read_network;
     // The status the bar shows, fixed so that a picture can be reproduced: the clock's time
     // ("YYYY-MM-DD HH:MM", UTC; empty for the system's), the CPU load in percent (-1 for the
     // system's), the network's address. The bar has no CPU or network item (M42 scope).
@@ -94,6 +97,10 @@ constexpr uint32_t ShortcutQuitApp = 1;
 constexpr uint32_t ShortcutHideApp = 2;
 constexpr uint32_t ShortcutFocusDock = 3;
 constexpr uint32_t DockHideDelayMs = 400;
+// M42 1.7: how often the CPU item samples, and the network item reads, closed and with its popover.
+constexpr uint32_t CpuPollMilliseconds = 1200;
+constexpr uint32_t NetworkPollMilliseconds = 60000;
+constexpr uint32_t NetworkOpenMilliseconds = 5000;
 constexpr uint32_t ShortcutFocusBar = 4;
 constexpr uint32_t ShortcutFeather = 5;
 constexpr uint32_t ShortcutForceQuit = 6;
@@ -139,6 +146,11 @@ private:
     void LogBar();
     void ClockDue();
     void ArmClock();
+    // Runs the CPU and network timers while their items are on the bar.
+    void ArmStatus();
+    void SampleCpu();
+    void ReadNetwork();
+    void ToggleNetwork();
     // Sets the look by the clock when the mode is auto; true when it moved.
     bool SyncAutoMode();
     void SetLocked(bool locked);
@@ -271,6 +283,12 @@ private:
     ToastLayer m_toasts;
     NoticePopover m_popover;
     ClockPopover m_calendar;
+    NetworkPopover m_network;
+    NetworkState m_network_state;
+    CpuSample m_cpu_sample;
+    uint32_t m_cpu_timer = 0;
+    uint32_t m_network_timer = 0;
+    uint32_t m_network_interval = 0;
     EditBar m_edit;
     bool m_editing = false;
     FeatherPopover m_feather;

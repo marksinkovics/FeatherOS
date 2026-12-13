@@ -208,7 +208,8 @@ class ShellUi(Wm):
             )
         if self.part == "feather":
             return text + (
-                "; the Feather item opened its popover and Escape closed it, "
+                "; the network item's popover opened and closed; the Feather "
+                "item opened its popover and Escape closed it, "
                 "Super+Shift+Space opened it again, and a search for an app "
                 "started it with Enter"
             )
@@ -734,7 +735,8 @@ class ShellUi(Wm):
         self.Click((clock[0] + clock[2] - 5, clock[1] + 5))
         yield from self.Told(
             mark,
-            "shell: bar items setting quill,workspaces,notifications",
+            "shell: bar items setting quill,workspaces,cpu,"
+            "network,notifications",
             "the cross removed the clock",
         )
         yield from self.Told(
@@ -748,7 +750,8 @@ class ShellUi(Wm):
         self.Drop()
         yield from self.Told(
             mark,
-            "shell: bar items setting workspaces,notifications,quill",
+            "shell: bar items setting workspaces,cpu,"
+            "network,notifications,quill",
             "a drag moved Quill to the right",
         )
         yield from self.ItemWhere(0, "win", "focused")
@@ -884,7 +887,25 @@ class ShellUi(Wm):
 
     def Feather(self):
         """T50 (M42 A4): the Feather menu's popover by a press and by keys,
-        and a search that starts an app."""
+        and a search that starts an app. Before it, the network item's
+        popover opens and closes."""
+        self.stage = "the bar's network item"
+        while self.BarItemAt(b"network") is None:
+            yield
+        network = self.BarItemAt(b"network")
+        mark = len(self.out)
+        self.Click(
+            (network[0] + network[2] // 2, network[1] + network[3] // 2)
+        )
+        yield from self.Told(
+            mark, "shell: network popover open", "the network popover opened"
+        )
+        mark = len(self.out)
+        time.sleep(SETTLE_SECONDS)
+        self.Tap("esc")
+        yield from self.Told(
+            mark, "shell: network popover closed", "Escape closed it"
+        )
         found = re.compile(
             rb"^shell: bar item feather at (\d+),(\d+) (\d+)x(\d+)\r?$",
             re.MULTILINE,

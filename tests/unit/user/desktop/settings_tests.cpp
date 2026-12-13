@@ -989,7 +989,8 @@ TEST_CASE("settings T20: bar.items is a list of status names, in order, and may 
           "[settings]")
 {
     CHECK(DefaultSettings().bar_items ==
-          std::vector<std::string>{"quill", "workspaces", "notifications", "clock"});
+          std::vector<std::string>{"quill",   "workspaces",    "cpu",
+                                   "network", "notifications", "clock"});
     std::vector<std::string> problems;
     CHECK(Parse("bar.items=clock,quill\n", &problems).bar_items ==
           std::vector<std::string>{"clock", "quill"});
@@ -1000,7 +1001,7 @@ TEST_CASE("settings T20: bar.items is a list of status names, in order, and may 
     CHECK(FormatSettings(empty).find("bar.items=\n") != std::string::npos);
     CHECK(Parse(FormatSettings(empty)).bar_items.empty());
 
-    for (const char* bad : {"bar.items=cpu\n", "bar.items=clock,clock\n",
+    for (const char* bad : {"bar.items=sound\n", "bar.items=clock,clock\n",
                             "bar.items=clock,,quill\n", "bar.items=Clock\n"})
     {
         problems.clear();

@@ -174,6 +174,7 @@ int32_t BarPillsWidth(uint32_t count, int32_t scale)
 
 BarModel::BarModel()
 {
+    SetCpu(-1);
     m_app_menu.title = Text::Foreign("Desktop");
     m_status = DefaultBarStatus();
     SetClock(0);
@@ -260,6 +261,26 @@ void BarModel::SetClock(int64_t epoch_seconds)
     m_clock = Text::Foreign(ClockText(epoch_seconds));
 }
 
+void BarModel::SetCpu(int percent)
+{
+    m_cpu = Text::Foreign(CpuText(percent));
+}
+
+void BarModel::SetNetworkUp(bool up)
+{
+    m_network_up = up;
+}
+
+const Text::Foreign& BarModel::CpuLabel() const
+{
+    return m_cpu;
+}
+
+bool BarModel::NetworkUp() const
+{
+    return m_network_up;
+}
+
 void BarModel::BuildItems()
 {
     m_items.clear();
@@ -318,6 +339,16 @@ void BarModel::Arrange(int32_t width, const BarMeasure& measure, int32_t scale)
             item.rect.width = padded(BarPillsWidth(m_workspace_count, scale));
             item.shown = true;
             continue;
+        case BarItemKind::Cpu:
+            // As wide as at 100%, so the items left of it do not move with the number.
+            item.rect.width = padded(px(BarStatusGlyph) + px(BarItemSpacing) +
+                                     measure(Text::Foreign("100%"), true));
+            item.shown = true;
+            continue;
+        case BarItemKind::Network:
+            item.rect.width = padded(px(BarStatusGlyph));
+            item.shown = true;
+            continue;
         case BarItemKind::Clock:
             item.rect.width = padded(measure(m_clock, true));
             item.shown = true;
@@ -327,11 +358,7 @@ void BarModel::Arrange(int32_t width, const BarMeasure& measure, int32_t scale)
     }
     const int32_t least = std::min(left_width, head_width + (titles ? gap + overflow_width : 0));
 
-    const auto is_status = [](BarItemKind kind)
-    {
-        return kind == BarItemKind::Quill || kind == BarItemKind::Workspaces ||
-               kind == BarItemKind::Notifications || kind == BarItemKind::Clock;
-    };
+    const auto is_status = [](BarItemKind kind) { return kind >= BarItemKind::Quill; };
     const auto status_start = [&]
     {
         int32_t total = -status_gap;
@@ -345,7 +372,8 @@ void BarModel::Arrange(int32_t width, const BarMeasure& measure, int32_t scale)
         return std::max(width - px(BarPadding) - std::max(total, 0), 0);
     };
     // Status items that give way to the menus, the first to go first.
-    for (const BarItemKind hidden : {BarItemKind::Workspaces})
+    for (const BarItemKind hidden :
+         {BarItemKind::Cpu, BarItemKind::Network, BarItemKind::Workspaces})
     {
         if (least <= status_start() - gap)
         {
@@ -476,6 +504,10 @@ const char* BarStatusName(BarItemKind kind)
         return "quill";
     case BarItemKind::Workspaces:
         return "workspaces";
+    case BarItemKind::Cpu:
+        return "cpu";
+    case BarItemKind::Network:
+        return "network";
     case BarItemKind::Notifications:
         return "notifications";
     case BarItemKind::Clock:
@@ -499,8 +531,8 @@ std::optional<BarItemKind> BarStatusKind(std::string_view name)
 
 std::vector<BarItemKind> DefaultBarStatus()
 {
-    return {BarItemKind::Quill, BarItemKind::Workspaces, BarItemKind::Notifications,
-            BarItemKind::Clock};
+    return {BarItemKind::Quill,   BarItemKind::Workspaces,    BarItemKind::Cpu,
+            BarItemKind::Network, BarItemKind::Notifications, BarItemKind::Clock};
 }
 
 const std::vector<BarItem>& BarModel::Items() const

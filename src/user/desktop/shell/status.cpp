@@ -134,6 +134,22 @@ Parts PartsOf(int64_t epoch_seconds)
 
 } // namespace
 
+int CpuPercent(const CpuSample& before, const CpuSample& now)
+{
+    if (now.cpus == 0 || now.uptime_ms <= before.uptime_ms || now.busy_ms < before.busy_ms)
+    {
+        return -1;
+    }
+    const uint64_t capacity = (now.uptime_ms - before.uptime_ms) * now.cpus;
+    const uint64_t percent = ((now.busy_ms - before.busy_ms) * 100 + capacity / 2) / capacity;
+    return static_cast<int>(std::min<uint64_t>(percent, 100));
+}
+
+std::string CpuText(int percent)
+{
+    return percent < 0 ? std::string("--%") : std::to_string(percent) + "%";
+}
+
 std::string ClockText(int64_t epoch_seconds)
 {
     static const char* const Weekdays[] = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
