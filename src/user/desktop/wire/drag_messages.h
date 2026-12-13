@@ -4,6 +4,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <string>
+#include <string_view>
+#include <vector>
+
 // Drag and drop (docs/design/drag-and-drop.md section 1, since wire version 12). The content
 // travels in ClipboardSet and ClipboardData with ClipboardDrag set; `serial` is the source's id
 // going in and the compositor's drag number going out. Included by messages.h after
@@ -17,6 +21,20 @@ constexpr uint32_t DragMove = 2;
 constexpr uint32_t DragActions = DragCopy | DragMove;
 // DragDrop::flags: the source is not a trusted program.
 constexpr uint32_t DragSourceRestricted = 1;
+// DragDrop::flags: a confined target's drop of one file; no content follows, and the target asks
+// the portal for the file by the drag number (docs/design/drag-and-drop.md 9).
+constexpr uint32_t DragGrantDrop = 2;
+
+constexpr uint32_t DragTypesLength = 128;
+
+// The file types a surface takes, as PortalOpen's extensions: names without the dot, separated by
+// spaces or commas. Only a confined client needs it; the last one sent counts.
+struct DragTypes // object: the surface
+{
+    static constexpr Opcode Op = Opcode::DragTypes;
+    char extensions[DragTypesLength];
+};
+static_assert(sizeof(DragTypes) == 128);
 
 struct DragStart // object 0
 {
@@ -110,6 +128,14 @@ bool ValidDragStart(const DragStart& start);
 bool ValidDragAccept(const DragAccept& accept);
 // ClipboardDrag set, and everything else as ValidClipboardChunk asks.
 bool ValidDragChunk(const ClipboardSet& chunk);
+
+// The declared extensions, lower case; at most MaxDragTypes, each 1 to 15 letters or digits.
+// False for anything else, so a surface either declares a clean list or none.
+constexpr size_t MaxDragTypes = 16;
+bool ParseDragTypes(const DragTypes& types, std::vector<std::string>* extensions);
+// Whether `path`'s last component ends in `.<one of extensions>`, case aside. A name that is only
+// the extension (".txt") has none.
+bool PathHasType(std::string_view path, const std::vector<std::string>& extensions);
 
 } // namespace FeatherOS::Desktop::Wire
 

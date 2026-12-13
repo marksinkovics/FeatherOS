@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_USER_DESKTOP_PORTAL_SERVER_H
 #define FEATHEROS_USER_DESKTOP_PORTAL_SERVER_H
 
+#include "user/desktop/portal/drops.h"
 #include "user/desktop/portal/grants.h"
 #include "user/ui/document.h"
 #include "user/ui/portal_wire.h"
@@ -114,6 +115,11 @@ private:
         uint32_t bytes = 0;
         UI::PortalError error = UI::PortalError::None;
         std::string data;
+        PeerRole role = PeerRole::None;
+        uint64_t process = 0;
+        // A TakeDrop waiting for `desktop`'s record, until `drop_until`.
+        uint32_t drop = 0;
+        int64_t drop_until = 0;
     };
 
     void Accept();
@@ -125,6 +131,8 @@ private:
     void Opened(GrantBook::Connection id, const PickedFile& picked);
     void Named(GrantBook::Connection id, const PickedFile& picked);
     void Refuse(GrantBook::Connection id, UI::PortalError error, const std::string& text);
+    void ServeDrops();
+    void Dropped(Connection& connection, const DropRecord& record);
     void Answer(Connection& connection, uint32_t grant, UI::PortalError error,
                 const std::string& name, int descriptor);
     Connection* Find(GrantBook::Connection id);
@@ -138,6 +146,7 @@ private:
     int m_listener = -1;
     uint32_t m_listen_tries = 0;
     GrantBook m_book;
+    DropBook m_drops;
     std::vector<std::unique_ptr<Connection>> m_connections;
 };
 

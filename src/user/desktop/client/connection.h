@@ -268,6 +268,7 @@ public:
     bool DragStart(uint32_t id, uint32_t kind, uint32_t actions, uint32_t button,
                    std::string_view bytes);
     bool DragAccept(const Window& window, uint32_t drag, uint32_t action);
+    bool DragTypes(const Window& window, const std::string& extensions);
     bool ClipboardGet(uint32_t serial);
     // The Settings role's ask (M44 1.6): `key=value` sets, `key` asks. Sent as it is; the answer is
     // OnSettingChanged. SettingValue is the shell's answer or its own change, `serial` as the

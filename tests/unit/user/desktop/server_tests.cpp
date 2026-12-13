@@ -2196,9 +2196,12 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
             std::find(privileged.begin(), privileged.end(), layout->opcode) != privileged.end();
         for (const uint32_t object : {0U, 1U, 99U})
         {
-            // A drag accept of zeros on a surface refuses a drag that is not there.
+            // A drag accept of zeros on a surface refuses a drag that is not there, and drag types
+            // of zeros declare none.
             if ((layout->object == W::ObjectRule::None) != (object == 0) ||
-                (layout->opcode == W::Opcode::DragAccept && object == 1))
+                ((layout->opcode == W::Opcode::DragAccept ||
+                  layout->opcode == W::Opcode::DragTypes) &&
+                 object == 1))
             {
                 continue;
             }
@@ -2208,7 +2211,8 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
             rig.Send(A, Raw(static_cast<uint16_t>(number),
                             static_cast<uint16_t>(8 + layout->body_size), object,
                             Bytes(layout->body_size, 0)));
-            const bool stranger = layout->opcode == W::Opcode::DragAccept;
+            const bool stranger =
+                layout->opcode == W::Opcode::DragAccept || layout->opcode == W::Opcode::DragTypes;
             ExpectDisconnected(rig, A,
                                needs_role ? W::ErrorCode::NotPermitted
                                : stranger ? W::ErrorCode::BadObject
@@ -2216,8 +2220,8 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
             ExpectNothingLeft(rig);
         }
     }
-    // 16 to 20, 21 to 28, 30 to 32, 33, 34, 37 to 39, 43, 44, 45 to 47 and 56 to 66.
-    CHECK(covered == 5 + 8 + 3 + 2 + 3 + 2 + 3 + 11 + 2);
+    // 16 to 20, 21 to 28, 30 to 32, 33, 34, 35, 37 to 39, 43, 44, 45 to 47 and 56 to 66.
+    CHECK(covered == 5 + 8 + 3 + 2 + 1 + 3 + 2 + 3 + 11 + 2);
     CHECK(privileged.size() == 19);
 
     SECTION("a descriptor with a privileged request is a bad descriptor, and is closed once")

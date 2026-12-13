@@ -541,6 +541,11 @@ CASES = [
     *Both(256, "apps_viewer", APPS_TEST=ON, APPS_PART="viewer"),
     # The same with a 4:2:0 baseline JPEG (viewer V4).
     *Both(430, "apps_viewer_jpeg", APPS_TEST=ON, APPS_PART="viewer-jpeg"),
+    # A file dropped on a confined app through the portal, read-only, no
+    # path, and no second take (docs/design/drag-and-drop.md 9).
+    *Both(470, "apps_portaldrop", APPS_TEST=ON, APPS_PART="portaldrop"),
+    # T32: the portal's dialog for a confined app (security-S8.md).
+    *Both(472, "apps_portal", APPS_TEST=ON, APPS_PART="portal"),
     # Eject in Files under desktop (APPS_PART=files-usb, U2b): uitest
     # right-clicks the stick's row and takes Eject; the kernel's line, the
     # places line and the mounts line of Files' --log show the stick gone.

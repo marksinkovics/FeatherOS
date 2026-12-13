@@ -13592,6 +13592,128 @@ TEST_CASE("a confined program starts no files drag and is told of none", "[desk]
     }
 }
 
+namespace
+{
+
+W::DragTypes TypesOf(const char* text)
+{
+    W::DragTypes types = {};
+    std::strncpy(types.extensions, text, sizeof(types.extensions) - 1);
+    return types;
+}
+
+} // namespace
+
+TEST_CASE("a confined target of its declared type gets the drop as a grant, never the path",
+          "[desk][drag]")
+{
+    DragRig f(false, true);
+    f.rig.Req(DragRig::Target, 1, TypesOf("png, JPG"));
+    f.Start(DragRig::Files, DroppedFiles);
+    f.Fresh();
+    f.Hover();
+    const Msgs entered = f.rig.New(DragRig::Target);
+    REQUIRE(Find(entered, W::Opcode::DragEnter) != nullptr);
+    CHECK(Find(entered, W::Opcode::DragEnter)->body.drag_enter.count == 1);
+    const uint32_t drag = f.Drag();
+    f.Accept(drag);
+    Session::DropGrant grant = {};
+    CHECK_FALSE(f.rig.server.TakeDropGrant(&grant));
+    f.rig.Release();
+    const Msgs dropped = f.rig.New(DragRig::Target);
+    REQUIRE(Find(dropped, W::Opcode::DragDrop) != nullptr);
+    CHECK(Find(dropped, W::Opcode::DragDrop)->body.drag_drop.flags == W::DragGrantDrop);
+    CHECK(Find(dropped, W::Opcode::ClipboardData) == nullptr);
+    REQUIRE(f.rig.server.TakeDropGrant(&grant));
+    CHECK(Session::ProcessOf(grant.process_low, grant.process_high) == 1000 + DragRig::Target);
+    CHECK(grant.drag == drag);
+    CHECK(grant.volume_low == 1);
+    CHECK(grant.node_low == 2);
+    CHECK(std::string(grant.path) == "/home/user/holiday.jpg");
+    CHECK(Session::ValidDropGrant(grant));
+    // One release, one grant.
+    CHECK_FALSE(f.rig.server.TakeDropGrant(&grant));
+}
+
+TEST_CASE("a confined target is told nothing of a files drag it would not take", "[desk][drag]")
+{
+    std::string files = DroppedFiles;
+    const char* types = "jpg";
+    SECTION("another type")
+    {
+        types = "txt";
+    }
+    SECTION("no types declared")
+    {
+        types = "";
+    }
+    SECTION("two files")
+    {
+        files += "1:3 /home/user/other.jpg\n";
+    }
+    SECTION("a path too long for a grant")
+    {
+        files = "1:2 /home/user/" + std::string(230, 'a') + ".jpg\n";
+    }
+    DragRig f(false, true);
+    f.rig.Req(DragRig::Target, 1, TypesOf(types));
+    f.Start(DragRig::Files, files);
+    f.Fresh();
+    f.Hover();
+    f.Accept(f.Drag());
+    f.rig.Release();
+    const Msgs told = f.rig.New(DragRig::Target);
+    CHECK(Find(told, W::Opcode::DragEnter) == nullptr);
+    CHECK(Find(told, W::Opcode::DragDrop) == nullptr);
+    CHECK(Find(told, W::Opcode::ClipboardData) == nullptr);
+    Session::DropGrant grant = {};
+    CHECK_FALSE(f.rig.server.TakeDropGrant(&grant));
+}
+
+TEST_CASE("a drag that does not end in the user's release grants nothing", "[desk][drag]")
+{
+    DragRig f(false, true);
+    f.rig.Req(DragRig::Target, 1, TypesOf("jpg"));
+    f.Start(DragRig::Files, DroppedFiles);
+    f.Hover();
+    f.Accept(f.Drag());
+    SECTION("Escape")
+    {
+        f.rig.Key(1, KeyKind::Press);
+        f.rig.Key(1, KeyKind::Release);
+    }
+    SECTION("the source cancels")
+    {
+        f.rig.Bare(DragRig::Source, W::Opcode::DestroySurface, 1);
+    }
+    f.rig.Release();
+    Session::DropGrant grant = {};
+    CHECK_FALSE(f.rig.server.TakeDropGrant(&grant));
+    CHECK(Find(f.rig.New(DragRig::Target), W::Opcode::DragDrop) == nullptr);
+}
+
+TEST_CASE("drag types are a short clean list", "[drag]")
+{
+    std::vector<std::string> types;
+    REQUIRE(W::ParseDragTypes(TypesOf("txt, MD,,png"), &types));
+    CHECK(types == std::vector<std::string>{"txt", "md", "png"});
+    REQUIRE(W::ParseDragTypes(TypesOf(""), &types));
+    CHECK(types.empty());
+    CHECK_FALSE(W::ParseDragTypes(TypesOf(".txt"), &types));
+    CHECK_FALSE(W::ParseDragTypes(TypesOf("t/xt"), &types));
+    CHECK_FALSE(W::ParseDragTypes(TypesOf("abcdefghijklmnop"), &types));
+    W::DragTypes full;
+    std::memset(full.extensions, 'a', sizeof(full.extensions));
+    CHECK_FALSE(W::ParseDragTypes(full, &types));
+
+    CHECK(W::PathHasType("/home/u/a.TXT", {"txt"}));
+    CHECK_FALSE(W::PathHasType("/home/u/a.txt.jpg", {"txt"}));
+    CHECK_FALSE(W::PathHasType("/home/u/.txt", {"txt"}));
+    CHECK_FALSE(W::PathHasType("/home/u.txt/a", {"txt"}));
+    CHECK_FALSE(W::PathHasType("/home/u/a.", {"txt"}));
+    CHECK_FALSE(W::PathHasType("/home/u/a.txt", {}));
+}
+
 TEST_CASE("a drag ends on Escape, at the lock and with its source", "[desk][drag]")
 {
     DragRig f;

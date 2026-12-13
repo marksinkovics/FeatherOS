@@ -239,6 +239,11 @@ public:
         logs.push_back(text);
     }
 
+    void GrantDrop(uint32_t uid, const DropGrant& drop) override
+    {
+        drops.emplace_back(uid, drop);
+    }
+
     int64_t ReadGreeter(uint8_t* buffer, size_t capacity) override
     {
         if (greeter_inbox.empty())
@@ -521,6 +526,7 @@ public:
     size_t gates_without_grant = 0;
     std::vector<std::string> events;
     std::vector<std::string> logs;
+    std::vector<std::pair<uint32_t, DropGrant>> drops;
     ReadyBody ready_body = {1024, 768};
 };
 
@@ -3272,4 +3278,106 @@ TEST_CASE("supervisor keeps the apps over a compositor end and names them to the
         CHECK(rig.supervisor.InTextShell());
         CHECK(rig.host.Find(app)->term);
     }
+}
+
+namespace
+{
+
+DropGrant DropFor(uint64_t process, const char* path = "/home/user/a.txt")
+{
+    DropGrant drop = {};
+    drop.process_low = static_cast<uint32_t>(process);
+    drop.process_high = static_cast<uint32_t>(process >> 32);
+    drop.drag = 3;
+    drop.volume_low = 1;
+    drop.node_low = 10;
+    std::strncpy(drop.path, path, sizeof(drop.path) - 1);
+    return drop;
+}
+
+LaunchPlan ConfinedPlan(const std::string& id)
+{
+    AppEntry entry;
+    entry.id = id;
+    entry.name = "App " + id;
+    entry.command = "/system/" + id;
+    entry.confined = true;
+    LaunchPlan plan;
+    uint32_t status = 0;
+    REQUIRE(PlanLaunch(entry, 0, 0, &plan, &status));
+    return plan;
+}
+
+} // namespace
+
+TEST_CASE("supervisor passes a drop grant only for its own confined app", "[supervisor]")
+{
+    Config config = BasicConfig();
+    config.greeter = {"/system/greeter"};
+    config.can_unlock = true;
+    Rig rig(config);
+    rig.Boot();
+    const uint64_t confined = rig.supervisor.Launch(ConfinedPlan("notes"), true, 10).process;
+    const uint64_t plain = rig.supervisor.Launch(MakePlan("files"), true, 10).process;
+    REQUIRE(confined != 0);
+    REQUIRE(plain != 0);
+
+    DropGrant drop = DropFor(confined);
+    rig.host.CompositorSays(ControlOp::DropGrant, &drop, sizeof(drop));
+    rig.At(20);
+    REQUIRE(rig.host.drops.size() == 1);
+    CHECK(rig.host.drops[0].second.drag == 3);
+    CHECK(std::string(rig.host.drops[0].second.path) == "/home/user/a.txt");
+
+    // An unconfined app has no use for one, and a process desktop did not start gets none.
+    drop = DropFor(plain);
+    rig.host.CompositorSays(ControlOp::DropGrant, &drop, sizeof(drop));
+    drop = DropFor(confined + 1000);
+    rig.host.CompositorSays(ControlOp::DropGrant, &drop, sizeof(drop));
+    drop = DropFor(rig.host.Last(Kind::Shell)->process);
+    rig.host.CompositorSays(ControlOp::DropGrant, &drop, sizeof(drop));
+    rig.At(30);
+    CHECK(rig.host.drops.size() == 1);
+
+    // Nothing while the screen is locked.
+    rig.host.CompositorSays(ControlOp::LockAsked, nullptr, 0);
+    rig.At(40);
+    drop = DropFor(confined);
+    rig.host.CompositorSays(ControlOp::DropGrant, &drop, sizeof(drop));
+    rig.At(50);
+    CHECK(rig.host.drops.size() == 1);
+}
+
+TEST_CASE("control drop grants carry a normal path and a process", "[supervisor]")
+{
+    uint8_t frame[MaxFrameSize];
+    DropGrant drop = DropFor(7);
+    CHECK(ValidDropGrant(drop));
+    CHECK(EncodeControl(ControlOp::DropGrant, &drop, sizeof(drop), frame, sizeof(frame)) != 0);
+    for (const char* path : {"relative/a.txt", "/home/../etc/x", "/home/u/", "", "/a\tb"})
+    {
+        drop = DropFor(7, path);
+        CHECK_FALSE(ValidDropGrant(drop));
+    }
+    drop = DropFor(0);
+    CHECK_FALSE(ValidDropGrant(drop));
+    drop = DropFor(7);
+    drop.drag = 0;
+    CHECK_FALSE(ValidDropGrant(drop));
+    drop = DropFor(7);
+    drop.reserved = 1;
+    CHECK_FALSE(ValidDropGrant(drop));
+    drop = DropFor(7);
+    std::memset(drop.path, 'a', sizeof(drop.path));
+    drop.path[0] = '/';
+    CHECK_FALSE(ValidDropGrant(drop));
+    // Only the compositor sends one.
+    CHECK(EncodeControl(ControlOp::DropGrant, &drop, sizeof(drop), frame, sizeof(frame)) == 0);
+    ControlDecoder to_compositor(ControlDirection::ToCompositor);
+    drop = DropFor(7);
+    const size_t length =
+        EncodeControl(ControlOp::DropGrant, &drop, sizeof(drop), frame, sizeof(frame));
+    to_compositor.Feed(frame, length);
+    ControlMessage message;
+    CHECK(to_compositor.Next(&message) == FeatherOS::Desktop::Wire::DecodeStatus::Bad);
 }

@@ -158,6 +158,17 @@ bool Connection::DragAccept(const Window& window, uint32_t drag, uint32_t action
     return SendNow(window.Number(), Wire::DragAccept{drag, action});
 }
 
+bool Connection::DragTypes(const Window& window, const std::string& extensions)
+{
+    Wire::DragTypes types = {};
+    if (extensions.size() >= sizeof(types.extensions))
+    {
+        return false;
+    }
+    std::copy(extensions.begin(), extensions.end(), types.extensions);
+    return SendNow(window.Number(), types);
+}
+
 bool Connection::ClipboardGet(uint32_t serial)
 {
     return SendNow(0, Wire::ClipboardGet{serial});

@@ -11,8 +11,22 @@ namespace
 {
 
 constexpr uint32_t FilesKind = static_cast<uint32_t>(Wire::ClipboardKind::Files);
+constexpr size_t MaxDropGrants = 8;
 
+bool OneGrantableFile(const std::string& content, UI::FileListEntry* file)
+{
+    std::vector<UI::FileListEntry> entries;
+    if (!UI::DecodeFileList(content, &entries) || entries.size() != 1 ||
+        entries[0].path.size() >= Session::DropGrantPathBytes)
+    {
+        *file = {};
+        return false;
+    }
+    *file = entries[0];
+    return true;
 }
+
+} // namespace
 
 const Drag& Server::CurrentDrag() const
 {
@@ -52,6 +66,58 @@ Server::Fault Server::OnDragStart(Client* client, const Wire::DragStart& start)
     return Fault();
 }
 
+bool Server::Grantable(const Client* client) const
+{
+    const Client* shell = FindClient(ShellClient());
+    return client->credentials && client->confined && !client->set_id && client->process != 0 &&
+           shell != nullptr && client->real_user == shell->real_user;
+}
+
+Server::Fault Server::OnDragTypes(Surf* surf, const Wire::DragTypes& types)
+{
+    std::vector<std::string> extensions;
+    if (!Wire::ParseDragTypes(types, &extensions))
+    {
+        return Failure(Wire::ErrorCode::BadMessage, "bad drag types");
+    }
+    surf->drop_types = std::move(extensions);
+    return Fault();
+}
+
+const UI::FileListEntry* Server::SingleDragFile() const
+{
+    if (m_drag.State() != DragState::Dragging || m_drag.Offer().kind != FilesKind ||
+        m_drag.Offer().count != 1)
+    {
+        return nullptr;
+    }
+    if (m_single_drag != m_drag.Offer().drag)
+    {
+        m_single_drag = m_drag.Offer().drag;
+        m_single_found = OneGrantableFile(m_drag.Label(), &m_single_file);
+    }
+    return m_single_found ? &m_single_file : nullptr;
+}
+
+// G3: one file, of a type the surface declared, to a confined client of the session's user.
+bool Server::TakesDrop(const Surf* surf) const
+{
+    const UI::FileListEntry* file = SingleDragFile();
+    return file != nullptr && Grantable(surf->client) &&
+           Wire::PathHasType(file->path, surf->drop_types);
+}
+
+bool Server::TakeDropGrant(Session::DropGrant* drop)
+{
+    if (m_drop_grants.empty())
+    {
+        return false;
+    }
+    *drop = m_drop_grants.front();
+    m_drop_grants.pop_front();
+    return true;
+}
+
 Server::Fault Server::OnDragAccept(Surf* surf, const Wire::DragAccept& accept)
 {
     if (!Wire::ValidDragAccept(accept))
@@ -69,9 +135,9 @@ const Server::Surf* Server::DragTarget(SurfaceId under) const
     {
         return nullptr;
     }
-    // A confined program has no way to open a dropped file until the portal grants it (R1).
+    // R1 for every restricted client but a confined one that takes this one file (G3).
     if (m_drag.State() == DragState::Dragging && m_drag.Offer().kind == FilesKind &&
-        Restricted(surf->client))
+        Restricted(surf->client) && !TakesDrop(surf))
     {
         return nullptr;
     }
@@ -209,6 +275,37 @@ void Server::DragDrop(SurfaceId surface, const DragOffer& offer, uint32_t action
         return;
     }
     FlushDragMotion(surf);
+    if (offer.kind == FilesKind && Restricted(surf->client))
+    {
+        // The path never goes to the app: `desktop` asks the portal, and the app asks the portal
+        // for this drag number (G1, G2). The machine has left Dragging by now, so the content
+        // passed in is checked, not the drag's.
+        UI::FileListEntry one;
+        const UI::FileListEntry* file = &one;
+        if (!OneGrantableFile(content, &one) || !Grantable(surf->client) ||
+            !Wire::PathHasType(one.path, surf->drop_types) || m_drop_grants.size() >= MaxDropGrants)
+        {
+            return;
+        }
+        Session::DropGrant grant = {};
+        grant.process_low = static_cast<uint32_t>(surf->client->process);
+        grant.process_high = static_cast<uint32_t>(surf->client->process >> 32);
+        grant.drag = offer.drag;
+        grant.volume_low = static_cast<uint32_t>(file->volume);
+        grant.volume_high = static_cast<uint32_t>(file->volume >> 32);
+        grant.node_low = static_cast<uint32_t>(file->node);
+        grant.node_high = static_cast<uint32_t>(file->node >> 32);
+        std::copy(file->path.begin(), file->path.end(), grant.path);
+        if (!Session::ValidDropGrant(grant))
+        {
+            return;
+        }
+        m_drop_grants.push_back(grant);
+        Wire::DragDrop granted = {offer.drag, offer.kind,         action, x, y,
+                                  modifiers,  Wire::DragGrantDrop};
+        Queue(surf->client, surf->number, granted);
+        return;
+    }
     Wire::DragDrop body = {offer.drag,
                            offer.kind,
                            action,

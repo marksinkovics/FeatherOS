@@ -934,9 +934,27 @@ void Supervisor::OnMessage(const ControlMessage& message, int64_t now)
             BeginTeardown(0, EndKind::LogOut, now);
         }
         break;
+    case ControlOp::DropGrant:
+        OnDropGrant(message.body.drop);
+        break;
     default:
         break;
     }
+}
+
+// The compositor is trusted to have seen the user's release; `desktop` adds what only it knows:
+// the session is open and unlocked, and the target is an app it started from a confined entry.
+void Supervisor::OnDropGrant(const DropGrant& drop)
+{
+    const Child* child = FindChild(ProcessOf(drop.process_low, drop.process_high));
+    if (m_phase != Phase::Running || !m_machine.HasSession() || m_machine.Ending() ||
+        m_machine.Phase() != SessionPhase::Active || child == nullptr || child->kind != Kind::App ||
+        !child->confined || child->term_sent || child->kill_sent)
+    {
+        m_host.Log("desktop: a drop grant was refused");
+        return;
+    }
+    m_host.GrantDrop(m_machine.SessionUser(), drop);
 }
 
 void Supervisor::OnChildEnded(uint64_t process, uint32_t status, int64_t now)
@@ -1447,6 +1465,10 @@ Started Supervisor::Launch(const LaunchPlan& plan, bool by_user, int64_t now,
     {
         result.status = static_cast<uint32_t>(LaunchStatus::CannotStart);
         return result;
+    }
+    if (Child* child = FindChild(process))
+    {
+        child->confined = plan.Confined();
     }
     result.process = process;
     return result;

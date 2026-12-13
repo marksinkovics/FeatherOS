@@ -19,6 +19,7 @@
 #include "user/desktop/wm/geometry.h"
 #include "user/graphics/dirty_region.h"
 #include "user/graphics/surface.h"
+#include "user/ui/file_list.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -264,6 +265,8 @@ public:
     bool CloseForLock();
     // True once per CloseForLock; the compositor sends LockAsked then.
     bool TakeLockAsked();
+    // A file dropped on a confined app's surface, for `desktop` (drag-and-drop.md 9); oldest first.
+    bool TakeDropGrant(Session::DropGrant* drop);
     // now is when the grant was written, -1 for the Server's own clock, which is the last round's.
     bool GrantRole(const Session::Grant& grant, int64_t now = -1);
     void RevokeRole(uint64_t process);
@@ -785,6 +788,8 @@ private:
 
         bool drag_motion_pending = false;
         Wire::DragMotion drag_motion = {};
+        // DragTypes: what a confined client's surface takes.
+        std::vector<std::string> drop_types;
     };
 
     struct Client
@@ -1016,6 +1021,12 @@ private:
     Fault OnClipboardGet(Client* client, const Wire::ClipboardGet& get);
     Fault OnDragStart(Client* client, const Wire::DragStart& start);
     Fault OnDragAccept(Surf* surf, const Wire::DragAccept& accept);
+    Fault OnDragTypes(Surf* surf, const Wire::DragTypes& types);
+    // A confined client of the session's user: the only restricted one a file may be dropped on.
+    bool Grantable(const Client* client) const;
+    // The one file of the files drag going on, when it has exactly one that fits a DropGrant.
+    const UI::FileListEntry* SingleDragFile() const;
+    bool TakesDrop(const Surf* surf) const;
     // Not a trusted program of the session's user (docs/design/drag-and-drop.md section 4).
     bool Restricted(const Client* client) const;
     // The surface a drag may tell of itself, null for none.
@@ -1139,6 +1150,11 @@ private:
     bool m_has_channel = false;
     bool m_session_told = false;
     bool m_lock_asked = false;
+    std::deque<Session::DropGrant> m_drop_grants;
+    // SingleDragFile's, decoded once a drag.
+    mutable uint32_t m_single_drag = 0;
+    mutable bool m_single_found = false;
+    mutable UI::FileListEntry m_single_file;
     uint32_t m_per_process = Wire::MaxClientsPerProcess;
     std::map<ClientId, std::unique_ptr<Client>> m_clients;
     std::map<SurfaceId, Surf*> m_surfaces;

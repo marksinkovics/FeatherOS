@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "user/desktop/portal/drops.h"
 #include "user/desktop/portal/grants.h"
 #include "user/ui/portal_wire.h"
 
@@ -463,4 +464,212 @@ TEST_CASE("portal checks each app that connects", "[portal]")
           PeerVerdict::Unreadable);
     CHECK(CheckApp(0, Credentials(Uid, rights, U::CredentialConfined), Whole - 1, Uid) ==
           PeerVerdict::Unreadable);
+}
+
+namespace
+{
+
+DropRecord Record(uint64_t process, uint32_t drag, int64_t at, std::string path = "/home/u/a.txt")
+{
+    DropRecord record;
+    record.process = process;
+    record.drag = drag;
+    record.volume = 1;
+    record.node = 10;
+    record.path = std::move(path);
+    record.at = at;
+    return record;
+}
+
+UI::PortalDropGrant GrantOf(uint64_t process, uint32_t drag, const char* path)
+{
+    UI::PortalDropGrant grant = {};
+    grant.process = process;
+    grant.drag = drag;
+    grant.volume = 1;
+    grant.node = 10;
+    std::strncpy(grant.path, path, sizeof(grant.path) - 1);
+    return grant;
+}
+
+DropVerdict Drop(FakeFiles& files, const DropRecord& record, int* descriptor = nullptr)
+{
+    int fd = -1;
+    UI::FileError error = UI::FileError::None;
+    const DropVerdict verdict = OpenDropped(files, "/home/u", record, &fd, &error);
+    if (descriptor != nullptr)
+    {
+        *descriptor = fd;
+    }
+    return verdict;
+}
+
+} // namespace
+
+TEST_CASE("portal drop records are taken only by their own process and number", "[portal]")
+{
+    DropBook book;
+    DropRecord got;
+    // Forged: nothing was dropped, so a TakeDrop finds nothing.
+    CHECK_FALSE(book.Take(7, 1, 0, &got));
+    book.Add(Record(7, 1, 0));
+    CHECK_FALSE(book.Take(8, 1, 10, &got));
+    CHECK_FALSE(book.Take(7, 2, 10, &got));
+    REQUIRE(book.Take(7, 1, 10, &got));
+    CHECK(got.path == "/home/u/a.txt");
+    // Replayed: used once.
+    CHECK_FALSE(book.Take(7, 1, 20, &got));
+    CHECK(book.Count() == 0);
+}
+
+TEST_CASE("portal drop records expire and are bounded", "[portal]")
+{
+    DropBook book;
+    DropRecord got;
+    book.Add(Record(7, 1, 1000));
+    CHECK_FALSE(book.Take(7, 1, 1000 + DropRecordMs, &got));
+    book.Add(Record(7, 1, 1000));
+    CHECK_FALSE(book.Take(7, 1, 999, &got));
+
+    book.Add(Record(7, 1, 0, "/home/u/old.txt"));
+    book.Add(Record(7, 1, 0, "/home/u/new.txt"));
+    CHECK(book.Count() == 1);
+    REQUIRE(book.Take(7, 1, 0, &got));
+    CHECK(got.path == "/home/u/new.txt");
+
+    for (uint32_t drag = 1; drag <= MaxDropRecords + 1; ++drag)
+    {
+        book.Add(Record(7, drag, 0));
+    }
+    CHECK(book.Count() == MaxDropRecords);
+    CHECK_FALSE(book.Take(7, 1, 0, &got));
+    CHECK(book.Take(7, MaxDropRecords + 1, 0, &got));
+}
+
+TEST_CASE("portal reads only drop grants desktop could have sent", "[portal]")
+{
+    DropRecord record;
+    REQUIRE(ReadDropGrant(GrantOf(7, 3, "/home/u/a.txt"), 5, &record));
+    CHECK(record.process == 7);
+    CHECK(record.drag == 3);
+    CHECK(record.node == 10);
+    CHECK(record.at == 5);
+    CHECK_FALSE(ReadDropGrant(GrantOf(0, 3, "/home/u/a.txt"), 5, &record));
+    CHECK_FALSE(ReadDropGrant(GrantOf(7, 0, "/home/u/a.txt"), 5, &record));
+    UI::PortalDropGrant reserved = GrantOf(7, 3, "/home/u/a.txt");
+    reserved.reserved = 1;
+    CHECK_FALSE(ReadDropGrant(reserved, 5, &record));
+    UI::PortalDropGrant unterminated = GrantOf(7, 3, "/home/u/a.txt");
+    std::memset(unterminated.path, 'a', sizeof(unterminated.path));
+    unterminated.path[0] = '/';
+    CHECK_FALSE(ReadDropGrant(unterminated, 5, &record));
+    for (const char* path : {"home/u/a.txt", "/home/u/../a.txt", "/home/./a.txt", "/home//a.txt",
+                             "/home/u/", "/", "", "/home/u/a\nb"})
+    {
+        CHECK_FALSE(ReadDropGrant(GrantOf(7, 3, path), 5, &record));
+    }
+    UI::PortalDropGrant control = GrantOf(7, 3, "/home/u/a.txt");
+    control.path[8] = '\n';
+    CHECK_FALSE(ReadDropGrant(control, 5, &record));
+}
+
+TEST_CASE("portal takes drop grants only from its parent, desktop", "[portal]")
+{
+    constexpr uint32_t Uid = 1000;
+    constexpr uint64_t Parent = 42;
+    U::PeerCredentials desktop = Credentials(0, U::RightsAll, 0);
+    desktop.process = Parent;
+    CHECK(ClassifyPeer(0, desktop, Whole, Uid, Parent) == PeerRole::Desktop);
+    CHECK(ClassifyPeer(0, desktop, Whole, Uid, 0) == PeerRole::None);
+    CHECK(ClassifyPeer(-1, desktop, Whole, Uid, Parent) == PeerRole::None);
+    CHECK(ClassifyPeer(0, desktop, Whole - 1, Uid, Parent) == PeerRole::None);
+
+    U::PeerCredentials weak = desktop;
+    weak.rights = U::RightSignal | U::RightIpc;
+    CHECK(ClassifyPeer(0, weak, Whole, Uid, Parent) == PeerRole::None);
+    U::PeerCredentials viewed = desktop;
+    viewed.flags = U::CredentialConfined;
+    CHECK(ClassifyPeer(0, viewed, Whole, Uid, Parent) == PeerRole::None);
+    U::PeerCredentials set_id = desktop;
+    set_id.flags = U::CredentialSetId;
+    CHECK(ClassifyPeer(0, set_id, Whole, Uid, Parent) == PeerRole::None);
+
+    // Another service with every right is not desktop, and not an app either.
+    U::PeerCredentials other = desktop;
+    other.process = Parent + 1;
+    CHECK(ClassifyPeer(0, other, Whole, Uid, Parent) == PeerRole::None);
+
+    U::PeerCredentials app = Credentials(Uid, U::RightSignal | U::RightIpc, U::CredentialConfined);
+    app.process = 99;
+    CHECK(ClassifyPeer(0, app, Whole, Uid, Parent) == PeerRole::App);
+    // A confined app that is the parent is still no desktop.
+    app.process = Parent;
+    CHECK(ClassifyPeer(0, app, Whole, Uid, Parent) == PeerRole::None);
+}
+
+TEST_CASE("portal lets each peer send only its own ops", "[portal]")
+{
+    using UI::PortalOp;
+    CHECK(PeerMaySend(PeerRole::Desktop, PortalOp::DropGrant));
+    for (const PortalOp op : {PortalOp::Open, PortalOp::SaveAs, PortalOp::SaveBegin,
+                              PortalOp::SaveChunk, PortalOp::SaveEnd, PortalOp::TakeDrop,
+                              PortalOp::Answer})
+    {
+        CHECK_FALSE(PeerMaySend(PeerRole::Desktop, op));
+    }
+    CHECK(PeerMaySend(PeerRole::App, PortalOp::TakeDrop));
+    CHECK(PeerMaySend(PeerRole::App, PortalOp::Open));
+    CHECK_FALSE(PeerMaySend(PeerRole::App, PortalOp::DropGrant));
+    CHECK_FALSE(PeerMaySend(PeerRole::App, PortalOp::Answer));
+    CHECK_FALSE(PeerMaySend(PeerRole::None, PortalOp::TakeDrop));
+    CHECK_FALSE(PeerMaySend(PeerRole::None, PortalOp::DropGrant));
+}
+
+TEST_CASE("portal opens a dropped file only if it is still the node the source listed",
+          "[portal]")
+{
+    FakeFiles files;
+    files.paths["/home/u"] = Node(2, UI::FileKind::Directory);
+    files.paths["/home/u/a.txt"] = Node(10);
+    int descriptor = -1;
+    CHECK(Drop(files, Record(7, 1, 0), &descriptor) == DropVerdict::Opened);
+    CHECK(files.live.count(descriptor) == 1);
+
+    // Replaced after the drag started.
+    files.paths["/home/u/a.txt"] = Node(11);
+    CHECK(Drop(files, Record(7, 1, 0), &descriptor) == DropVerdict::Changed);
+    CHECK(descriptor == -1);
+
+    // Swapped between the check and the open: judged on the descriptor.
+    files.paths["/home/u/a.txt"] = Node(10);
+    files.swap_on_open = true;
+    files.opened = Node(12);
+    CHECK(Drop(files, Record(7, 1, 0)) == DropVerdict::Changed);
+    files.swap_on_open = false;
+
+    // A link at the last component, a folder, and a volume without nodes.
+    files.paths["/home/u/a.txt"] = Node(10, UI::FileKind::Link);
+    CHECK(Drop(files, Record(7, 1, 0)) == DropVerdict::Link);
+    files.paths["/home/u/a.txt"] = Node(10, UI::FileKind::Directory);
+    CHECK(Drop(files, Record(7, 1, 0)) == DropVerdict::NotAFile);
+    files.paths["/home/u/a.txt"] = Node(0, UI::FileKind::File, 0);
+    DropRecord fat = Record(7, 1, 0);
+    fat.volume = 0;
+    fat.node = 0;
+    CHECK(Drop(files, fat) == DropVerdict::Changed);
+}
+
+TEST_CASE("portal never hands over a dropped file from Library", "[portal]")
+{
+    FakeFiles files;
+    files.paths["/home/u/Library/app"] = Node(3, UI::FileKind::Directory);
+    files.paths["/home/u/Library/app/a.txt"] = Node(10);
+    files.paths["/home/u/library/app"] = Node(3, UI::FileKind::Directory);
+    CHECK(Drop(files, Record(7, 1, 0, "/home/u/Library/app/a.txt")) == DropVerdict::InLibrary);
+    CHECK(Drop(files, Record(7, 1, 0, "/home/u/library/app/a.txt")) == DropVerdict::InLibrary);
+    // A folder that is a link into Library.
+    files.links["/home/u/docs"] = "/home/u/Library/app";
+    files.paths["/home/u/docs/a.txt"] = Node(10);
+    CHECK(Drop(files, Record(7, 1, 0, "/home/u/docs/a.txt")) == DropVerdict::InLibrary);
+    CHECK(files.opens == 0);
 }

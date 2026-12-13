@@ -132,3 +132,27 @@ Branch `feat/rights-s4`, commits `c1761cf9`, `03411f97`, `6fad1650`, `3385ce38`.
 - **Games use `$HOME/Library/<id>` when it exists, else `$HOME`**, with no migration of old data. `featherfall` and `wickdeep` are confined with data in `~/Library/<id>`; Notes, Calculator and `elements` too. `desktop` makes the folder as the user (question 4 of S8-0).
 - **`Document::Save` refuses a file not owned by `CurrentUser`.** The Notes smoke's `chown` must use the numeric id 1000, not a name.
 - Tests: unit `[portal]`, `[session]`; smoke `APPS_PART=portal` (`portaltest`, T32) and `APPS_PART=portalnotes` (Notes saves through a grant), `APPS_PART=games`, `SECURITY`. **Not verified:** the full matrix, TSan, real hardware, the shipped games confined in a real session, the portal's link swap and kill-mid-save (unit tests only). `portal` and `portalnotes` have no `tools/matrix.py` case yet.
+
+## 8. Drops on confined apps (addition, 2026-12-13)
+
+The owner's decision in `docs/design/drag-and-drop.md` (top) lets a confined app take a dropped file; section 9 there is the whole design (G1 to G8). The portal's half:
+
+- **P6** The portal hands a confined app a dropped file only on a `DropGrant` from `desktop` for that app's process, and only once.
+- **P7** `desktop` is the peer whose process is the portal's parent, with `Service` and no view; no other peer may send `DropGrant`.
+- **P4 still holds for apps:** `TakeDrop` carries a drop number, never a path. The path comes from `desktop`, which had it from the compositor, which had it from a trusted source (R2).
+- P2 is checked against the source's volume and node; P5 needs no change, since a drop gives a descriptor and no grant.
+
+```cpp
+// ui/portal_wire.h
+enum class PortalOp : uint32_t { ..., DropGrant = 7, TakeDrop = 8 };
+struct PortalDropGrant { uint64_t process; uint64_t volume; uint64_t node; uint32_t drag;
+                         uint32_t reserved; char path[240]; };   // desktop only
+struct PortalTakeDrop  { uint32_t drag; };                      // answered by PortalAnswer
+```
+
+| Case | Result |
+|---|---|
+| `DropGrant` from a peer that is not the parent, lacks `Service` or has a view | Connection closed |
+| `TakeDrop` from a connection opened by `desktop` | Connection closed |
+| `TakeDrop` with no record for the peer's process and number | `NotFound` after 2 s |
+| A second `TakeDrop` of the same number | `NotFound` |
