@@ -954,7 +954,7 @@ const SET = [
  ['Personal',[['appearance','Appearance','wall'],['desktop','Desktop','monitor'],['dockset','Dock','dock'],['menubar','Menu Bar','barx'],['workspaces','Workspaces','grid'],['notify','Notifications','bell']]],
  ['Hardware',[['display','Display','monitor'],['keyboard','Keyboard','key'],['mouse','Mouse','mouse'],['sound','Sound','sound'],['power','Power','batt'],['disks','Disks','disk']]],
  ['Network',[['network','Network','net'],['sharing','Sharing','up']]],
- ['System',[['users','Users','user'],['datetime','Date & Time','clock'],['services','Services','gear'],['about','About','info']]]
+ ['System',[['users','Users','user'],['privacy','Privacy','lock'],['datetime','Date & Time','clock'],['services','Services','gear'],['about','About','info']]]
 ];
 const SETF = SET.flatMap(g => g[1].map(x => ({ id:x[0], name:x[1], icon:x[2], grp:g[0] })));
 const row = (l, h, c) => `<div class="row"><div>${esc(l)}${h ? `<small>${esc(h)}</small>` : ''}</div><div class="ctrl">${c}</div></div>`;
@@ -972,6 +972,7 @@ const STATIC = {
  network:()=>row('Ethernet','virtio-net · 10.0.2.15','<span class="badge" style="color:var(--ok)">Connected</span>')+row('Configure with DHCP','',sw('st-dh',1))+row('DNS server','','<input class="inp mono" id="st-dns" value="10.0.2.3" style="width:130px">')+row('Host name','','<input class="inp" id="st-hn" value="feather" style="width:130px">'),
  sharing:()=>row('Web server (httpd)','',sw('st-hs',0))+row('Remote shell','Planned',sw('st-rs',0)),
  users:()=>row('feather','Administrator','<button class="btn">Edit</button>')+row('Automatic login','Skip the sign-in screen after boot',sw('st-al',S.autoLogin))+row('Add a user','','<button class="btn">Add…</button>'),
+ privacy:()=>row('Notes','~/Downloads','<button class="btn">Remove</button>')+row('Full Disk Access','Off'),
  datetime:()=>row('Set time automatically','Uses ntp',sw('st-nw',1))+row('Time zone','',sel('st-tz',['Europe/Budapest','UTC','America/New_York']))+row('24-hour clock','',sw('st-24',1)),
  services:()=>['httpd','ntp','dhcp','getty'].map((x,i)=>row(x,'/etc/init.d/'+x,sw('st-svc'+i,i!==0))).join(''),
  about:()=>`<div style="display:flex;gap:14px;align-items:center;padding:8px 0"><span style="color:var(--accent)">${ic('feather',64)}</span><div><div class="h24">FeatherOS</div><div class="mut">Prototype values</div></div></div>`+row('Architecture','','x86-64 · AArch64')+row('Processors','','4')+row('Memory','','1 GiB')+row('Root','','ext4 on vda1')+row('Display','',`<span class="tn">${W()} × ${H()}</span>`)

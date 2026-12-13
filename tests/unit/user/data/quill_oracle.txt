@@ -57,6 +57,7 @@ score		Sharing	90
 score		Users	90
 score		Settings · System	90
 score		settings preferences System	90
+score		Privacy	90
 score		Date & Time	90
 score		Services	90
 score		About	90
@@ -189,6 +190,7 @@ score	a	Sharing	55
 score	a	Users	0
 score	a	Settings · System	0
 score	a	settings preferences System	0
+score	a	Privacy	55
 score	a	Date & Time	55
 score	a	Services	0
 score	a	About	90
@@ -321,6 +323,7 @@ score	f	Sharing	0
 score	f	Users	0
 score	f	Settings · System	0
 score	f	settings preferences System	55
+score	f	Privacy	0
 score	f	Date & Time	0
 score	f	Services	0
 score	f	About	0
@@ -453,6 +456,7 @@ score	fi	Sharing	0
 score	fi	Users	0
 score	fi	Settings · System	0
 score	fi	settings preferences System	0
+score	fi	Privacy	0
 score	fi	Date & Time	0
 score	fi	Services	0
 score	fi	About	0
@@ -585,6 +589,7 @@ score	files	Sharing	0
 score	files	Users	0
 score	files	Settings · System	0
 score	files	settings preferences System	0
+score	files	Privacy	0
 score	files	Date & Time	0
 score	files	Services	0
 score	files	About	0
@@ -717,6 +722,7 @@ score	file	Sharing	0
 score	file	Users	0
 score	file	Settings · System	0
 score	file	settings preferences System	0
+score	file	Privacy	0
 score	file	Date & Time	0
 score	file	Services	0
 score	file	About	0
@@ -849,6 +855,7 @@ score	FILES	Sharing	0
 score	FILES	Users	0
 score	FILES	Settings · System	0
 score	FILES	settings preferences System	0
+score	FILES	Privacy	0
 score	FILES	Date & Time	0
 score	FILES	Services	0
 score	FILES	About	0
@@ -981,6 +988,7 @@ score	desk	Sharing	0
 score	desk	Users	0
 score	desk	Settings · System	0
 score	desk	settings preferences System	0
+score	desk	Privacy	0
 score	desk	Date & Time	0
 score	desk	Services	0
 score	desk	About	0
@@ -1113,6 +1121,7 @@ score	show	Sharing	0
 score	show	Users	0
 score	show	Settings · System	0
 score	show	settings preferences System	0
+score	show	Privacy	0
 score	show	Date & Time	0
 score	show	Services	0
 score	show	About	0
@@ -1245,6 +1254,7 @@ score	work	Sharing	0
 score	work	Users	0
 score	work	Settings · System	0
 score	work	settings preferences System	0
+score	work	Privacy	0
 score	work	Date & Time	0
 score	work	Services	0
 score	work	About	0
@@ -1377,6 +1387,7 @@ score	work 2	Sharing	0
 score	work 2	Users	0
 score	work 2	Settings · System	0
 score	work 2	settings preferences System	0
+score	work 2	Privacy	0
 score	work 2	Date & Time	0
 score	work 2	Services	0
 score	work 2	About	0
@@ -1509,6 +1520,7 @@ score	to w	Sharing	0
 score	to w	Users	0
 score	to w	Settings · System	0
 score	to w	settings preferences System	0
+score	to w	Privacy	0
 score	to w	Date & Time	0
 score	to w	Services	0
 score	to w	About	0
@@ -1641,6 +1653,7 @@ score	abc	Sharing	0
 score	abc	Users	0
 score	abc	Settings · System	0
 score	abc	settings preferences System	0
+score	abc	Privacy	0
 score	abc	Date & Time	0
 score	abc	Services	0
 score	abc	About	0
@@ -1773,6 +1786,7 @@ score	adc	Sharing	0
 score	adc	Users	0
 score	adc	Settings · System	0
 score	adc	settings preferences System	0
+score	adc	Privacy	0
 score	adc	Date & Time	0
 score	adc	Services	0
 score	adc	About	0
@@ -1905,6 +1919,7 @@ score	acb	Sharing	0
 score	acb	Users	0
 score	acb	Settings · System	0
 score	acb	settings preferences System	0
+score	acb	Privacy	0
 score	acb	Date & Time	0
 score	acb	Services	0
 score	acb	About	0
@@ -2037,6 +2052,7 @@ score	bc	Sharing	0
 score	bc	Users	0
 score	bc	Settings · System	0
 score	bc	settings preferences System	0
+score	bc	Privacy	0
 score	bc	Date & Time	0
 score	bc	Services	0
 score	bc	About	0
@@ -2169,6 +2185,7 @@ score	ace	Sharing	0
 score	ace	Users	0
 score	ace	Settings · System	0
 score	ace	settings preferences System	0
+score	ace	Privacy	0
 score	ace	Date & Time	0
 score	ace	Services	0
 score	ace	About	0
@@ -2301,6 +2318,7 @@ score	xyz	Sharing	0
 score	xyz	Users	0
 score	xyz	Settings · System	0
 score	xyz	settings preferences System	0
+score	xyz	Privacy	0
 score	xyz	Date & Time	0
 score	xyz	Services	0
 score	xyz	About	0
@@ -2433,6 +2451,7 @@ score	calc	Sharing	0
 score	calc	Users	0
 score	calc	Settings · System	0
 score	calc	settings preferences System	0
+score	calc	Privacy	0
 score	calc	Date & Time	0
 score	calc	Services	0
 score	calc	About	0
@@ -2565,6 +2584,7 @@ score	cal	Sharing	0
 score	cal	Users	0
 score	cal	Settings · System	0
 score	cal	settings preferences System	0
+score	cal	Privacy	0
 score	cal	Date & Time	0
 score	cal	Services	0
 score	cal	About	0
@@ -2697,6 +2717,7 @@ score	clr	Sharing	0
 score	clr	Users	0
 score	clr	Settings · System	0
 score	clr	settings preferences System	0
+score	clr	Privacy	0
 score	clr	Date & Time	0
 score	clr	Services	0
 score	clr	About	0
@@ -2829,6 +2850,7 @@ score	cc	Sharing	0
 score	cc	Users	0
 score	cc	Settings · System	0
 score	cc	settings preferences System	0
+score	cc	Privacy	0
 score	cc	Date & Time	0
 score	cc	Services	0
 score	cc	About	0
@@ -2961,6 +2983,7 @@ score	tile	Sharing	0
 score	tile	Users	0
 score	tile	Settings · System	0
 score	tile	settings preferences System	0
+score	tile	Privacy	0
 score	tile	Date & Time	0
 score	tile	Services	0
 score	tile	About	0
@@ -3093,6 +3116,7 @@ score	half	Sharing	0
 score	half	Users	0
 score	half	Settings · System	0
 score	half	settings preferences System	0
+score	half	Privacy	0
 score	half	Date & Time	0
 score	half	Services	0
 score	half	About	0
@@ -3225,6 +3249,7 @@ score	colour	Sharing	0
 score	colour	Users	0
 score	colour	Settings · System	0
 score	colour	settings preferences System	0
+score	colour	Privacy	0
 score	colour	Date & Time	0
 score	colour	Services	0
 score	colour	About	0
@@ -3357,6 +3382,7 @@ score	col	Sharing	0
 score	col	Users	0
 score	col	Settings · System	0
 score	col	settings preferences System	0
+score	col	Privacy	0
 score	col	Date & Time	0
 score	col	Services	0
 score	col	About	0
@@ -3489,6 +3515,7 @@ score	thm	Sharing	0
 score	thm	Users	0
 score	thm	Settings · System	0
 score	thm	settings preferences System	0
+score	thm	Privacy	0
 score	thm	Date & Time	0
 score	thm	Services	0
 score	thm	About	0
@@ -3621,6 +3648,7 @@ score	ws2	Sharing	0
 score	ws2	Users	0
 score	ws2	Settings · System	0
 score	ws2	settings preferences System	0
+score	ws2	Privacy	0
 score	ws2	Date & Time	0
 score	ws2	Services	0
 score	ws2	About	0
@@ -3753,6 +3781,7 @@ score	é	Sharing	0
 score	é	Users	0
 score	é	Settings · System	0
 score	é	settings preferences System	0
+score	é	Privacy	0
 score	é	Date & Time	0
 score	é	Services	0
 score	é	About	0
@@ -3885,6 +3914,7 @@ score	ünï	Sharing	0
 score	ünï	Users	0
 score	ünï	Settings · System	0
 score	ünï	settings preferences System	0
+score	ünï	Privacy	0
 score	ünï	Date & Time	0
 score	ünï	Services	0
 score	ünï	About	0
@@ -4017,6 +4047,7 @@ score	ni	Sharing	0
 score	ni	Users	0
 score	ni	Settings · System	0
 score	ni	settings preferences System	0
+score	ni	Privacy	0
 score	ni	Date & Time	0
 score	ni	Services	0
 score	ni	About	0
@@ -4265,6 +4296,7 @@ setting	Disks	Settings · Hardware	settings preferences Hardware
 setting	Network	Settings · Network	settings preferences Network
 setting	Sharing	Settings · Network	settings preferences Network
 setting	Users	Settings · System	settings preferences System
+setting	Privacy	Settings · System	settings preferences System
 setting	Date & Time	Settings · System	settings preferences System
 setting	Services	Settings · System	settings preferences System
 setting	About	Settings · System	settings preferences System
@@ -4495,7 +4527,7 @@ item	cmd	0	Go to Workspace 2	Switch workspace	Run
 group	Settings
 item	set	1	Desktop	Settings · Personal	Open Setting		
 item	set	4	Workspaces	Settings · Personal	Open Setting		
-item	set	16	Services	Settings · System	Open Setting		
+item	set	17	Services	Settings · System	Open Setting		
 item	set	0	Appearance	Settings · Personal	Open Setting		
 group	Run
 item	shell	-1	es	Run in Terminal, simulated	Run in Terminal		
@@ -4545,7 +4577,7 @@ group	Run
 item	shell	-1	custom	Run in Terminal, simulated	Run in Terminal		
 query	about
 group	Top hit
-item	set	17	About	Settings · System	Open Setting		
+item	set	18	About	Settings · System	Open Setting		
 group	Commands
 item	cmd	18	About FeatherOS	System	Run		
 group	Run
@@ -4858,6 +4890,7 @@ setting	Disks	Settings · Hardware	settings preferences Hardware
 setting	Network	Settings · Network	settings preferences Network
 setting	Sharing	Settings · Network	settings preferences Network
 setting	Users	Settings · System	settings preferences System
+setting	Privacy	Settings · System	settings preferences System
 setting	Date & Time	Settings · System	settings preferences System
 setting	Services	Settings · System	settings preferences System
 setting	About	Settings · System	settings preferences System
@@ -5121,7 +5154,7 @@ item	cmd	28	Restart…	Asks first	Run
 group	Settings
 item	set	1	Desktop	Settings · Personal	Open Setting		
 item	set	4	Workspaces	Settings · Personal	Open Setting		
-item	set	16	Services	Settings · System	Open Setting		
+item	set	17	Services	Settings · System	Open Setting		
 item	set	0	Appearance	Settings · Personal	Open Setting		
 group	Run
 item	shell	-1	es	Run in Terminal, simulated	Run in Terminal		
@@ -5173,7 +5206,7 @@ group	Run
 item	shell	-1	custom	Run in Terminal, simulated	Run in Terminal		
 query	about
 group	Top hit
-item	set	17	About	Settings · System	Open Setting		
+item	set	18	About	Settings · System	Open Setting		
 group	Commands
 item	cmd	24	About FeatherOS	System	Run		
 group	Run
@@ -5506,6 +5539,7 @@ setting	Disks	Settings · Hardware	settings preferences Hardware
 setting	Network	Settings · Network	settings preferences Network
 setting	Sharing	Settings · Network	settings preferences Network
 setting	Users	Settings · System	settings preferences System
+setting	Privacy	Settings · System	settings preferences System
 setting	Date & Time	Settings · System	settings preferences System
 setting	Services	Settings · System	settings preferences System
 setting	About	Settings · System	settings preferences System
@@ -5741,7 +5775,7 @@ item	cmd	24	Restart…	Asks first	Run
 group	Settings
 item	set	1	Desktop	Settings · Personal	Open Setting		
 item	set	4	Workspaces	Settings · Personal	Open Setting		
-item	set	16	Services	Settings · System	Open Setting		
+item	set	17	Services	Settings · System	Open Setting		
 item	set	0	Appearance	Settings · Personal	Open Setting		
 group	Run
 item	shell	-1	es	Run in Terminal, simulated	Run in Terminal		
@@ -5791,7 +5825,7 @@ group	Run
 item	shell	-1	custom	Run in Terminal, simulated	Run in Terminal		
 query	about
 group	Top hit
-item	set	17	About	Settings · System	Open Setting		
+item	set	18	About	Settings · System	Open Setting		
 group	Commands
 item	cmd	20	About FeatherOS	System	Run		
 group	Run
