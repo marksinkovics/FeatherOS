@@ -15,10 +15,11 @@ using namespace FeatherOS::Desktop::Shell;
 TEST_CASE("settings T17: the table has the eighteen panes of the design in four groups",
           "[settings][panes]")
 {
-    const char* const names[] = {
-        "Appearance", "Desktop", "Dock",    "Menu Bar", "Workspaces", "Notifications",
-        "Display",    "Keyboard", "Mouse",  "Sound",    "Power",      "Disks",
-        "Network",    "Sharing", "Users",   "Date & Time", "Services", "About"};
+    const char* const names[] = {"Appearance",  "Desktop",       "Dock",    "Menu Bar",
+                                 "Workspaces",  "Notifications", "Display", "Keyboard",
+                                 "Mouse",       "Sound",         "Power",   "Disks",
+                                 "Network",     "Sharing",       "Users",   "Privacy",
+                                 "Date & Time", "Services",      "About"};
     const std::span<const SP::Pane> panes = SP::Panes();
     REQUIRE(panes.size() == std::size(names));
     std::set<std::string_view> ids;
@@ -63,13 +64,15 @@ bool RowShapeOk(const SP::Row& row)
     {
         return row.key.empty() && row.options.empty() && row.control != SP::Control::Choice;
     }
-    return !row.key.empty() && (row.control == SP::Control::Switch || row.control == SP::Control::Choice) &&
+    return !row.key.empty() &&
+           (row.control == SP::Control::Switch || row.control == SP::Control::Choice) &&
            (row.control == SP::Control::Switch) == row.options.empty();
 }
 
 } // namespace
 
-TEST_CASE("settings T17: a pane has rows or information or one sentence, and a disabled row says why (I20)",
+TEST_CASE("settings T17: a pane has rows or information or one sentence, and a disabled row says "
+          "why (I20)",
           "[settings][panes]")
 {
     size_t built = 0;
@@ -203,15 +206,13 @@ TEST_CASE("settings T17: the shell's results are the table", "[settings][panes]"
     }
 }
 
-TEST_CASE("settings T18: Desktop, Dock, Menu Bar, Workspaces and Notifications use keys the shell has",
-          "[settings][panes]")
+TEST_CASE(
+    "settings T18: Desktop, Dock, Menu Bar, Workspaces and Notifications use keys the shell has",
+    "[settings][panes]")
 {
-    const std::set<std::string_view> expected = {"wallpaper",        "screenshot.folder",
-                                                 "dock.position",    "dock.size",
-                                                 "dock.autohide",
-                                                 "workspaces.count",
-                                                 "notify.dnd",       "notify.seconds",
-                                                 "lock.idle"};
+    const std::set<std::string_view> expected = {
+        "wallpaper",        "screenshot.folder", "dock.position",  "dock.size", "dock.autohide",
+        "workspaces.count", "notify.dnd",        "notify.seconds", "lock.idle"};
     std::set<std::string_view> keys;
     for (const char* const id : {"desktop", "dockset", "menubar", "workspaces", "notify"})
     {

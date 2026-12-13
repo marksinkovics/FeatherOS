@@ -216,6 +216,7 @@ add_executable(featheros_unit_tests
     user/apps/ntp_tests.cpp
     user/apps/settings_facts_tests.cpp
     user/apps/settings_model_tests.cpp
+    user/apps/settings_privacy_tests.cpp
     user/apps/settings_system_rows_tests.cpp
     user/apps/settings_view_tests.cpp
     user/apps/sysconf_files_tests.cpp
@@ -583,6 +584,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/apps/viewer/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/facts.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/model.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/settings/privacy.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/system_rows.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/tasks/app.cpp"

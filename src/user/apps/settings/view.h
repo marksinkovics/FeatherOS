@@ -3,6 +3,7 @@
 
 #include "facts.h"
 #include "model.h"
+#include "privacy.h"
 #include "system_rows.h"
 
 #include "user/desktop/settings/panes.h"
@@ -71,6 +72,16 @@ public:
     {
         return nullptr;
     }
+    // The Privacy pane: the confined apps of the registry with /etc/grants/<uid>, and the change
+    // sent to `desktop` (true when it answered Started).
+    virtual PrivacyState ReadPrivacy()
+    {
+        return {};
+    }
+    virtual bool ChangeGrant(const Desktop::Session::GrantChange&)
+    {
+        return false;
+    }
 
 protected:
     Link() = default;
@@ -126,6 +137,9 @@ private:
     void BuildPane(const Desktop::SettingsPanes::Pane& pane);
     void BuildRow(UI::Widget& box, const Desktop::SettingsPanes::Row& row);
     void BuildAdminRow(UI::Widget& box, const Desktop::SettingsPanes::Row& row);
+    void BuildPrivacy(UI::Widget& page);
+    void BuildPrivacyApp(UI::Widget& page, const PrivacyApp& app);
+    void SendGrant(const Desktop::Session::GrantChange& change);
     std::span<const Desktop::SettingsPanes::Row>
     RowsOf(const Desktop::SettingsPanes::Pane& pane) const;
     std::string ServicesStatus() const;
@@ -169,6 +183,10 @@ private:
     // How the last eject ended, shown on the Disks pane.
     std::string m_disk_note;
     uint32_t m_eject_timer = 0;
+    PrivacyState m_privacy;
+    // How the last grant change ended, shown on the Privacy pane.
+    std::string m_grant_note;
+    uint32_t m_grant_timer = 0;
 
     class Pulse;
     struct AdminRow

@@ -97,6 +97,7 @@ add_library(featheros_user_support STATIC
     apps/viewer/view.cpp
     apps/settings/facts.cpp
     apps/settings/model.cpp
+    apps/settings/privacy.cpp
     apps/settings/system_rows.cpp
     apps/settings/view.cpp
     apps/tasks/app.cpp

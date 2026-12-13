@@ -347,6 +347,11 @@ AskError AskEndSession(uint32_t kind, Answer* answer)
     return AskAfterConnecting(SessionOp::EndSession, &request, sizeof(request), answer);
 }
 
+AskError AskGrantChange(const GrantChange& change, Answer* answer)
+{
+    return AskAfterConnecting(SessionOp::GrantChange, &change, sizeof(change), answer);
+}
+
 const char* LaunchStatusText(LaunchStatus status)
 {
     switch (status)
