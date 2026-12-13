@@ -380,6 +380,7 @@ void Round::Settle()
         m_stage->GetCursor().SetSize(Wm::Px(static_cast<int32_t>(look.pointer_size), m_scale));
         m_seat->SetNaturalScroll((look.flags & Wire::LookScrollTraditional) == 0);
         m_seat->SetPointerSpeed(look.pointer_speed);
+        m_seat->SetSwapButtons((look.flags & Wire::LookSwapButtons) != 0);
         const uint32_t delay = ((look.flags >> Wire::LookRepeatDelayShift) & 0xFF) * 10;
         const uint32_t rate = (look.flags >> Wire::LookRepeatRateShift) & 0xFF;
         m_seat->SetKeyRepeat(rate == 0 ? 0 : delay, rate);
