@@ -39,6 +39,7 @@ enum class BarItemKind : uint8_t
     Feather,
     AppName,
     Title,
+    Overflow, // the titles that do not fit
     Quill,
     Workspaces,
     Notifications,
@@ -109,8 +110,8 @@ struct BarItem
 // `tabular`: the clock's equal-width digits.
 using BarMeasure = std::function<int32_t(const Text::Foreign& text, bool tabular)>;
 
-// M42 1.7, A2a. Titles that do not fit are left out from the right; a status item is never
-// covered or left out.
+// M42 1.7. Titles that do not fit go from the right into the "..." menu. A status item is never
+// covered; workspaces is hidden when even that menu does not fit beside the app's name.
 class BarModel final
 {
 public:
@@ -128,7 +129,10 @@ public:
     const BarMenu& AppMenu() const;
     // The Feather menu, whatever has the focus.
     const BarMenu& FeatherMenu() const;
-    // The menu an item opens: the Feather menu, the app's, a title's; null for the others.
+    // The left out titles' menus, each under a header with its title.
+    const BarMenu& OverflowMenu() const;
+    // The menu an item opens: the Feather menu, the app's, a title's, the overflow's; null for
+    // the others.
     const BarMenu* MenuOf(size_t item) const;
     // The shown items that open a menu, in order.
     std::vector<size_t> MenuItems() const;
@@ -138,7 +142,7 @@ public:
     bool Occupied(uint32_t workspace) const;
     // 0 with no focused window.
     uint32_t FocusedApp() const;
-    // Items not shown, all of them titles or the app's name.
+    // Items of the bar not shown, the unused "..." not counted.
     size_t LeftOut() const;
     // The item at a point of the bar, or NoBarItem.
     size_t ItemAt(int32_t x, int32_t y) const;
@@ -158,6 +162,7 @@ private:
     std::vector<BarMenu> m_menus;
     BarMenu m_app_menu;
     BarMenu m_feather_menu;
+    BarMenu m_overflow_menu;
     Text::Foreign m_clock;
     uint32_t m_workspace = 1;
     uint32_t m_workspace_count = 1;

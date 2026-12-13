@@ -1132,6 +1132,9 @@ void ShellApp::LogBar()
             name = "title " + std::to_string(item.menu + 1) + " \"" +
                    Plain(std::string(m_bar.Menus()[item.menu].title.Bytes()).c_str()) + "\"";
             break;
+        case BarItemKind::Overflow:
+            name = "overflow";
+            break;
         case BarItemKind::Quill:
             name = "quill";
             break;

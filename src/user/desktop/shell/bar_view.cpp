@@ -48,6 +48,8 @@ const char* NameOf(BarItemKind kind)
     {
     case BarItemKind::Feather:
         return "Feather menu";
+    case BarItemKind::Overflow:
+        return "More menus";
     case BarItemKind::Quill:
         return "Quill command center";
     case BarItemKind::Workspaces:
@@ -155,6 +157,10 @@ public:
             break;
         case BarItemKind::Title:
             DrawText(canvas, model.Menus()[item.menu].title, false,
+                     open ? theme.on_accent : (lit ? theme.text : theme.muted));
+            break;
+        case BarItemKind::Overflow:
+            DrawText(canvas, model.OverflowMenu().title, false,
                      open ? theme.on_accent : (lit ? theme.text : theme.muted));
             break;
         case BarItemKind::Clock:

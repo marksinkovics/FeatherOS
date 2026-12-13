@@ -256,7 +256,7 @@ void CheckOverflow(const BarModel& bar, int32_t width)
     size_t left_out = 0;
     for (const BarItem& item : bar.Items())
     {
-        if (IsStatus(item.kind))
+        if (IsStatus(item.kind) || item.kind == BarItemKind::Overflow)
         {
             continue;
         }
@@ -272,6 +272,18 @@ void CheckOverflow(const BarModel& bar, int32_t width)
         last_right = item.rect.x + item.rect.width;
     }
     CHECK(left_out == bar.LeftOut());
+    for (const BarItem& item : bar.Items())
+    {
+        if (item.kind == BarItemKind::Overflow)
+        {
+            CHECK(item.shown == !bar.OverflowMenu().rows.empty());
+            if (item.shown)
+            {
+                CHECK(item.rect.x >= last_right);
+                CHECK(item.rect.x + item.rect.width + BarGap <= status_left);
+            }
+        }
+    }
 }
 
 } // namespace
@@ -537,10 +549,11 @@ TEST_CASE("bar item places at 1024 px", "[bar]")
                         "2 119,2 39x24",
                         "2 160,2 67x24",
                         "2 229,2 45x24",
-                        "3 727,2 32x24",
-                        "4 760,2 81x24",
-                        "5 842,2 32x24",
-                        "6 875,2 143x24",
+                        "3 0,2 0x24",
+                        "4 727,2 32x24",
+                        "5 760,2 81x24",
+                        "6 842,2 32x24",
+                        "7 875,2 143x24",
                     });
     CHECK(bar.LeftOut() == 0);
     CHECK(bar.ItemAt(6, 2) == 0);
@@ -651,7 +664,7 @@ TEST_CASE("bar sheets in dusk and the light high-contrast theme", "[bar]")
                  }
              }});
     }
-    static const uint32_t BarSheetPins[] = {0xc07df0e7, 0xe43714aa};
+    static const uint32_t BarSheetPins[] = {0xf2ac82e8, 0x0940d37c};
     const UI::ThemeId themes[] = {UI::ThemeId::Dusk, UI::ThemeId::ContrastLight};
     for (size_t index = 0; index < 2; ++index)
     {
@@ -800,4 +813,95 @@ TEST_CASE("bar view: customize mode removes by the cross and reorders by a drag"
     view.SetEditing(false);
     tile->OnPointer(pointer(UI::PointerKind::Press, 4, 12));
     CHECK(heard == std::vector<std::string>{"open"});
+}
+
+TEST_CASE("bar: the titles that do not fit are in the overflow menu, each under its title", "[bar]")
+{
+    Scene scene;
+    scene.App(3, "long", Wire::ShellAppLaunched | Wire::ShellAppHasMenus);
+    scene.Window(7, 3, 1);
+    std::vector<std::pair<std::string, std::vector<std::string>>> menus;
+    for (int number = 1; number <= 8; ++number)
+    {
+        menus.push_back({"Menu title " + std::to_string(number), {"Item " + std::to_string(number)}});
+    }
+    scene.Menus(3, menus);
+    scene.Focus(7);
+    BarModel bar;
+    bar.Update(scene.mirror, MakeRegistry({{"long", "Long"}}));
+    bar.SetClock(Clock("2026-11-30 09:41"));
+    bar.Arrange(700, FixedMeasure);
+    const std::vector<BarRow>& rows = bar.OverflowMenu().rows;
+    std::vector<std::string> headers;
+    for (const BarRow& row : rows)
+    {
+        if (row.kind == BarRowKind::Header)
+        {
+            headers.emplace_back(row.label.Bytes());
+        }
+    }
+    for (const BarItem& item : bar.Items())
+    {
+        if (item.kind == BarItemKind::Title && !item.shown)
+        {
+            const std::string title(bar.Menus()[item.menu].title.Bytes());
+            CHECK(std::count(headers.begin(), headers.end(), title) >= 1);
+        }
+    }
+    CHECK(std::count(headers.begin(), headers.end(), "Help") == 1);
+    CHECK(bar.LeftOut() > 0);
+    bool overflow = false;
+    for (size_t index : bar.MenuItems())
+    {
+        if (bar.Items()[index].kind == BarItemKind::Overflow)
+        {
+            overflow = true;
+            CHECK(bar.MenuOf(index) == &bar.OverflowMenu());
+        }
+    }
+    CHECK(overflow);
+    bar.Arrange(1920, FixedMeasure);
+    CHECK(bar.OverflowMenu().rows.empty());
+}
+
+TEST_CASE("bar: workspaces hides only when the overflow menu does not fit beside the app's name",
+          "[bar]")
+{
+    Scene scene;
+    scene.App(2, "win", Wire::ShellAppLaunched);
+    scene.Window(5, 2, 1);
+    scene.Focus(5);
+    BarModel bar;
+    bar.Update(scene.mirror, MakeRegistry({{"win", "Win"}}));
+    bar.SetClock(Clock("2026-11-30 09:41"));
+    const auto shown = [&bar](BarItemKind kind)
+    {
+        for (const BarItem& item : bar.Items())
+        {
+            if (item.kind == kind)
+            {
+                return item.shown;
+            }
+        }
+        return false;
+    };
+    int32_t width = 800;
+    for (; width > 100; --width)
+    {
+        bar.Arrange(width, FixedMeasure);
+        if (!shown(BarItemKind::Workspaces))
+        {
+            break;
+        }
+    }
+    REQUIRE(width > 100);
+    // At the widest width that hides it, the status had no room beside the name and the menu.
+    bar.Arrange(width + 1, FixedMeasure);
+    CHECK(shown(BarItemKind::Workspaces));
+    CHECK(shown(BarItemKind::AppName));
+    CHECK(shown(BarItemKind::Overflow));
+    bar.Arrange(width, FixedMeasure);
+    CHECK(shown(BarItemKind::Clock));
+    CHECK(shown(BarItemKind::Notifications));
+    CHECK(shown(BarItemKind::Quill));
 }

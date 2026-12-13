@@ -269,6 +269,7 @@ void BarModel::BuildItems()
     {
         m_items.push_back({BarItemKind::Title, menu, {}, false});
     }
+    m_items.push_back({BarItemKind::Overflow, 0, {}, false});
     for (const BarItemKind kind : m_status)
     {
         m_items.push_back({kind, 0, {}, false});
@@ -283,77 +284,148 @@ void BarModel::Arrange(int32_t width, const BarMeasure& measure, int32_t scale)
     const int32_t item_height = px(BarItemHeight);
     const int32_t status_gap = px(BarStatusGap);
     const int32_t gap = px(BarGap);
-    int32_t status_width = 0;
-    size_t status_count = 0;
+    const Text::Foreign ellipsis("\xE2\x80\xA6");
+    const int32_t overflow_width = padded(measure(ellipsis, false));
+    // The widths of the items left of the status, and of the row they make.
+    int32_t left_width = px(BarPadding) - gap;
+    int32_t head_width = px(BarPadding) - gap;
+    bool titles = false;
     for (BarItem& item : m_items)
     {
-        switch (item.kind)
-        {
-        case BarItemKind::Quill:
-        case BarItemKind::Notifications:
-            item.rect.width = padded(px(BarStatusGlyph));
-            break;
-        case BarItemKind::Workspaces:
-            item.rect.width = padded(BarPillsWidth(m_workspace_count, scale));
-            break;
-        case BarItemKind::Clock:
-            item.rect.width = padded(measure(m_clock, true));
-            break;
-        default:
-            continue;
-        }
-        status_width += item.rect.width;
-        ++status_count;
-    }
-    if (status_count > 1)
-    {
-        status_width += static_cast<int32_t>(status_count - 1) * status_gap;
-    }
-
-    // The status keeps its place at the right whatever the left needs: no title is drawn over it.
-    int32_t x = std::max(width - px(BarPadding) - status_width, 0);
-    const int32_t limit = x - gap;
-    for (BarItem& item : m_items)
-    {
-        if (item.kind == BarItemKind::Quill || item.kind == BarItemKind::Workspaces ||
-            item.kind == BarItemKind::Notifications || item.kind == BarItemKind::Clock)
-        {
-            item.rect = {x, item_top, item.rect.width, item_height};
-            item.shown = true;
-            x += item.rect.width + status_gap;
-        }
-    }
-
-    m_left_out = 0;
-    x = px(BarPadding);
-    bool full = false;
-    for (BarItem& item : m_items)
-    {
-        int32_t item_width = 0;
         switch (item.kind)
         {
         case BarItemKind::Feather:
-            item_width = 2 * px(BarFeatherPadding) + px(BarFeatherSize);
+            item.rect.width = 2 * px(BarFeatherPadding) + px(BarFeatherSize);
+            head_width += item.rect.width + gap;
             break;
         case BarItemKind::AppName:
-            item_width = padded(measure(m_app_menu.title, false));
+            item.rect.width = padded(measure(m_app_menu.title, false));
+            head_width += item.rect.width + gap;
             break;
         case BarItemKind::Title:
-            item_width = padded(measure(m_menus[item.menu].title, false));
+            item.rect.width = padded(measure(m_menus[item.menu].title, false));
+            titles = true;
             break;
-        default:
+        case BarItemKind::Overflow:
+            item.rect.width = overflow_width;
+            continue;
+        case BarItemKind::Quill:
+        case BarItemKind::Notifications:
+            item.rect.width = padded(px(BarStatusGlyph));
+            item.shown = true;
+            continue;
+        case BarItemKind::Workspaces:
+            item.rect.width = padded(BarPillsWidth(m_workspace_count, scale));
+            item.shown = true;
+            continue;
+        case BarItemKind::Clock:
+            item.rect.width = padded(measure(m_clock, true));
+            item.shown = true;
             continue;
         }
-        full = full || x + item_width > limit;
-        item.shown = !full;
-        item.rect = {full ? 0 : x, item_top, full ? 0 : item_width, item_height};
-        if (full)
+        left_width += item.rect.width + gap;
+    }
+    const int32_t least = std::min(left_width, head_width + (titles ? gap + overflow_width : 0));
+
+    const auto is_status = [](BarItemKind kind)
+    {
+        return kind == BarItemKind::Quill || kind == BarItemKind::Workspaces ||
+               kind == BarItemKind::Notifications || kind == BarItemKind::Clock;
+    };
+    const auto status_start = [&]
+    {
+        int32_t total = -status_gap;
+        for (const BarItem& item : m_items)
         {
+            if (is_status(item.kind) && item.shown)
+            {
+                total += item.rect.width + status_gap;
+            }
+        }
+        return std::max(width - px(BarPadding) - std::max(total, 0), 0);
+    };
+    // Status items that give way to the menus, the first to go first.
+    for (const BarItemKind hidden : {BarItemKind::Workspaces})
+    {
+        if (least <= status_start() - gap)
+        {
+            break;
+        }
+        for (BarItem& item : m_items)
+        {
+            if (item.kind == hidden)
+            {
+                item.shown = false;
+            }
+        }
+    }
+
+    // The status keeps its place at the right whatever the left needs: no title is drawn over it.
+    int32_t x = status_start();
+    const int32_t limit = x - gap;
+    m_left_out = 0;
+    for (BarItem& item : m_items)
+    {
+        if (!is_status(item.kind))
+        {
+            continue;
+        }
+        if (!item.shown)
+        {
+            item.rect = {0, item_top, 0, item_height};
             ++m_left_out;
             continue;
         }
-        x += item_width + gap;
+        item.rect = {x, item_top, item.rect.width, item_height};
+        x += item.rect.width + status_gap;
     }
+
+    const bool all_fit = left_width <= limit;
+    const int32_t item_limit = all_fit || !titles ? limit : limit - gap - overflow_width;
+    x = px(BarPadding);
+    bool full = false;
+    m_overflow_menu = Menu("\xE2\x80\xA6", {});
+    for (BarItem& item : m_items)
+    {
+        if (is_status(item.kind))
+        {
+            continue;
+        }
+        if (item.kind == BarItemKind::Overflow)
+        {
+            item.shown = !m_overflow_menu.rows.empty() && x + overflow_width <= limit;
+            item.rect = {item.shown ? x : 0, item_top, item.shown ? overflow_width : 0,
+                         item_height};
+            continue;
+        }
+        full = full || x + item.rect.width > item_limit;
+        item.shown = !full;
+        item.rect = {full ? 0 : x, item_top, full ? 0 : item.rect.width, item_height};
+        if (!full)
+        {
+            x += item.rect.width + gap;
+            continue;
+        }
+        ++m_left_out;
+        if (item.kind == BarItemKind::Title)
+        {
+            const BarMenu& menu = m_menus[item.menu];
+            if (!m_overflow_menu.rows.empty())
+            {
+                m_overflow_menu.rows.push_back(Separator());
+            }
+            BarRow header = Header({});
+            header.label = menu.title;
+            m_overflow_menu.rows.push_back(std::move(header));
+            m_overflow_menu.rows.insert(m_overflow_menu.rows.end(), menu.rows.begin(),
+                                        menu.rows.end());
+        }
+    }
+}
+
+const BarMenu& BarModel::OverflowMenu() const
+{
+    return m_overflow_menu;
 }
 
 void BarModel::SetStatus(const std::vector<BarItemKind>& status)
@@ -382,7 +454,7 @@ std::vector<BarItemKind> BarModel::StatusDropped(BarItemKind kind, int32_t x) co
         {
             continue;
         }
-        if (!placed && x < item.rect.x + item.rect.width / 2)
+        if (!placed && item.shown && x < item.rect.x + item.rect.width / 2)
         {
             result.push_back(kind);
             placed = true;
@@ -465,6 +537,8 @@ const BarMenu* BarModel::MenuOf(size_t item) const
         return &m_app_menu;
     case BarItemKind::Title:
         return &m_menus[m_items[item].menu];
+    case BarItemKind::Overflow:
+        return &m_overflow_menu;
     default:
         return nullptr;
     }
