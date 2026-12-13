@@ -66,6 +66,10 @@ constexpr int64_t RoleGreetingMs = 10000;
 constexpr int64_t LayerGraceMs = 5000;
 // A refusal to quit counts this long after the QuitRequested; `desktop` ends apps at the same time.
 constexpr int64_t QuitRefuseMs = 5000;
+// A guarded window takes no input this long after it maps or stops being overlapped, so that a
+// click aimed at what was there before cannot land on it.
+constexpr int64_t GuardedInputDelayMs = 1000;
+constexpr int64_t GuardWaiting = INT64_MAX;
 constexpr uint32_t MaxQuitAsks = 4;
 // A window whose thumbnail is shown but which nothing else shows is sent Frame at most this often
 // (design M40 1.8, the same 100 ms as ThumbnailInterval).
@@ -160,6 +164,13 @@ public:
     virtual void DragRaise(SurfaceId surface)
     {
         (void)surface;
+    }
+    // The window whose frame or content is topmost at the point, 0 for none.
+    virtual SurfaceId WindowAt(int32_t x, int32_t y)
+    {
+        (void)x;
+        (void)y;
+        return 0;
     }
     // A buffer could not be mapped for lack of memory; the observer gives back what it keeps spare
     // (the mapping is tried once more). Not called from inside the observer's own calls.
@@ -411,6 +422,11 @@ public:
     // waits, and the oldest one given to the seat and answered.
     bool InjectionPending() const;
     void ApplyInjection(Seat* seat);
+    // The portal's Full Disk Access dialog (docs/design/folder-grants.md D8): a guarded window
+    // takes no injected input and no accessibility action, and no input at all while something
+    // else is drawn over it or for GuardedInputDelayMs after it mapped or was last overlapped.
+    bool IsGuarded(SurfaceId surface) const;
+    bool GuardTakesInput(SurfaceId surface);
     // Whether an injection queued before the current Advance still waits. Later ones do not hold
     // it, or a queue kept full would never let it end.
     bool AdvanceAwaitsInjection() const;
@@ -771,6 +787,9 @@ private:
         PopupSide side = PopupSide::Below;
         PopupMargin margin = {0, 0, 0, 0};
         char title[Wire::TitleLength] = {};
+        bool guarded = false;
+        // Input waits until then; GuardWaiting while overlapped.
+        int64_t guard_until = 0;
         uint32_t limits[4] = {};
         uint32_t shape = static_cast<uint32_t>(Wire::PointerShape::Arrow);
         // SetFullscreen not taken by the policy yet: 0 none, 1 on, 2 off.
@@ -1039,6 +1058,15 @@ private:
     Fault OnDragStart(Client* client, const Wire::DragStart& start);
     Fault OnDragAccept(Surf* surf, const Wire::DragAccept& accept);
     Fault OnDragTypes(Surf* surf, const Wire::DragTypes& types);
+    Fault OnSetGuarded(Surf* surf);
+    // The guarded window a surface is or belongs to, null for none.
+    Surf* GuardOf(SurfaceId surface) const;
+    bool GuardOverlapped(const Surf* guard) const;
+    bool GuardBlocks(Surf* surf, bool injected);
+    bool GuardedAt(int32_t x, int32_t y) const;
+    bool InjectionReachesGuard(const Seat& seat) const;
+    bool InjectedKey(uint32_t code) const;
+    void UpdateGuards();
     // A confined client of the session's user: the only restricted one a file may be dropped on.
     bool Grantable(const Client* client) const;
     // The one file of the files drag going on, when it has exactly one that fits a DropGrant.
@@ -1216,6 +1244,10 @@ private:
     Injector m_injector;
     ClientId m_injecting = 0;
     bool m_injection_release = false;
+    // An injected report or release is being given to the seat; whether it reached a guard.
+    bool m_injecting_now = false;
+    bool m_injection_guarded = false;
+    std::vector<SurfaceId> m_guarded;
     int64_t m_ui = 0;
     ActiveAdvance m_advance;
     ClientId m_hold_owner = 0;

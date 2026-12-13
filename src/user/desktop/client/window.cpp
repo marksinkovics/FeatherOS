@@ -83,7 +83,7 @@ bool Window::Create(Connection* connection, uint32_t width, uint32_t height,
     m_role = role;
     m_ended = false;
     m_known = true;
-    m_titled = m_limited = m_pointed = m_opaque_set = m_fullscreen = false;
+    m_titled = m_limited = m_pointed = m_opaque_set = m_fullscreen = m_guarded = false;
     m_width = width;
     m_height = height;
     m_next_width = width;
@@ -157,6 +157,16 @@ bool Window::SetFullscreen(bool on)
     }
     m_fullscreen = on;
     return Usable() && Finish(m_connection->Send(m_number, Wire::SetFullscreen{on ? 1U : 0U}));
+}
+
+bool Window::SetGuarded()
+{
+    if (m_connection == nullptr || m_role != Wire::RoleWindow)
+    {
+        return false;
+    }
+    m_guarded = true;
+    return Usable() && Finish(m_connection->SendBare(Wire::Opcode::SetGuarded, m_number));
 }
 
 bool Window::SetOpaque(const Rectangle& area)
@@ -725,6 +735,10 @@ void Window::Restore()
     if (m_fullscreen)
     {
         m_connection->Send(m_number, Wire::SetFullscreen{1U});
+    }
+    if (m_guarded)
+    {
+        m_connection->SendBare(Wire::Opcode::SetGuarded, m_number);
     }
     Slot picture;
     for (Slot& slot : m_slots)

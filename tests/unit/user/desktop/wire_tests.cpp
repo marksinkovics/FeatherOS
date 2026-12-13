@@ -25,8 +25,8 @@ namespace
 {
 
 // The requests come first, then the events. M42's and Y2's follow the window protocol's own.
-constexpr size_t RequestCount = 15 + 16 + 11 + 2 + 2 + 1 + 2 + 2 + 3 + 1;
-constexpr std::array<Opcode, 117> AllOpcodes = {
+constexpr size_t RequestCount = 15 + 16 + 11 + 2 + 2 + 1 + 2 + 2 + 3 + 1 + 1;
+constexpr std::array<Opcode, 118> AllOpcodes = {
     Opcode::Hello,
     Opcode::CreateSurface,
     Opcode::DestroySurface,
@@ -83,6 +83,7 @@ constexpr std::array<Opcode, 117> AllOpcodes = {
     Opcode::DragAccept,
     Opcode::DragCancel,
     Opcode::DragTypes,
+    Opcode::SetGuarded,
     Opcode::Welcome,
     Opcode::Output,
     Opcode::Theme,
@@ -1137,6 +1138,7 @@ constexpr NumberedRow NewRows[] = {
     {Opcode::DragAccept, 46, Direction::Requests, ObjectRule::Numbered, 8},
     {Opcode::DragCancel, 47, Direction::Requests, ObjectRule::None, 4},
     {Opcode::DragTypes, 35, Direction::Requests, ObjectRule::Numbered, 128},
+    {Opcode::SetGuarded, 36, Direction::Requests, ObjectRule::Numbered, 0},
     {Opcode::DragEnter, 167, Direction::Events, ObjectRule::Numbered, 24},
     {Opcode::DragMotion, 168, Direction::Events, ObjectRule::Numbered, 16},
     {Opcode::DragLeave, 169, Direction::Events, ObjectRule::Numbered, 4},
@@ -1165,7 +1167,7 @@ template <typename Body> Body Random(std::mt19937& random)
 TEST_CASE("wire.numbers: every message of M42 and Y2 at its number, direction, object and size",
           "[wire]")
 {
-    CHECK(std::size(NewRows) == 83);
+    CHECK(std::size(NewRows) == 84);
     for (const NumberedRow& row : NewRows)
     {
         INFO(row.number);
@@ -2686,8 +2688,9 @@ TEST_CASE("wire.inject: the limits of InjectKey, InjectPointer and Injected", "[
     CHECK_FALSE(ValidInjectPointer({1, 0, 0, 0, 0, -33}));
     CHECK(ValidInjected({1, InjectDone}));
     CHECK(ValidInjected({1, InjectBusy}));
+    CHECK(ValidInjected({1, InjectRefused}));
     CHECK_FALSE(ValidInjected({1, 0}));
-    CHECK_FALSE(ValidInjected({1, InjectBusy + 1}));
+    CHECK_FALSE(ValidInjected({1, InjectRefused + 1}));
 }
 
 TEST_CASE("wire.capture: Capture and Captured", "[wire]")

@@ -61,6 +61,32 @@ bool Injector::Holding() const
     return !m_keys.empty() || m_buttons != 0;
 }
 
+bool Injector::Next(Wire::InjectKey* key, Wire::InjectPointer* pointer) const
+{
+    const Entry& entry = m_queue.front();
+    *key = entry.key;
+    *pointer = entry.pointer;
+    return entry.is_key;
+}
+
+uint32_t Injector::Skip()
+{
+    const Entry entry = m_queue.front();
+    m_queue.pop_front();
+    ++m_done;
+    return entry.is_key ? entry.key.serial : entry.pointer.serial;
+}
+
+bool Injector::HoldsKey(uint16_t code) const
+{
+    return std::find(m_keys.begin(), m_keys.end(), code) != m_keys.end();
+}
+
+uint32_t Injector::Buttons() const
+{
+    return m_buttons;
+}
+
 uint32_t Injector::Apply(Seat& seat, uint32_t time, int32_t width, int32_t height)
 {
     const Entry entry = m_queue.front();

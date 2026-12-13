@@ -2166,7 +2166,7 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
         W::Opcode::SettingValue,     W::Opcode::AccessAttach,  W::Opcode::AccessQuery,
         W::Opcode::AccessAction,     W::Opcode::AccessHighlight,  W::Opcode::Advance,
         W::Opcode::Capture,          W::Opcode::InjectKey,     W::Opcode::InjectPointer,
-        W::Opcode::TasksAttach,
+        W::Opcode::TasksAttach,      W::Opcode::SetGuarded,
     };
     size_t covered = 0;
     for (uint32_t number = 0; number < 0x10000; ++number)
@@ -2220,9 +2220,9 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
             ExpectNothingLeft(rig);
         }
     }
-    // 16 to 20, 21 to 32, 33, 34, 35, 37 to 39, 43, 44, 45 to 47 and 56 to 66.
-    CHECK(covered == 5 + 9 + 3 + 2 + 1 + 3 + 2 + 3 + 11 + 2);
-    CHECK(privileged.size() == 19);
+    // 16 to 20, 21 to 32, 33, 34, 35, 36, 37 to 39, 43, 44, 45 to 47 and 56 to 66.
+    CHECK(covered == 5 + 9 + 3 + 2 + 1 + 3 + 2 + 3 + 11 + 2 + 1);
+    CHECK(privileged.size() == 20);
 
     SECTION("a descriptor with a privileged request is a bad descriptor, and is closed once")
     {

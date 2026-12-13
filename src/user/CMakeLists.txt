@@ -176,6 +176,7 @@ add_library(featheros_user_support STATIC
     desktop/compositor/server.cpp
     desktop/compositor/server_access.cpp
     desktop/compositor/server_time.cpp
+    desktop/compositor/server_guard.cpp
     desktop/compositor/server_inject.cpp
     desktop/compositor/server_capture.cpp
     desktop/compositor/server_drag.cpp
@@ -196,6 +197,7 @@ add_library(featheros_user_support STATIC
     desktop/session/console_keeper.cpp
     desktop/session/control.cpp
     desktop/portal/drops.cpp
+    desktop/portal/full_access.cpp
     desktop/portal/grants.cpp
     desktop/portal/server.cpp
     desktop/session/control_reader.cpp

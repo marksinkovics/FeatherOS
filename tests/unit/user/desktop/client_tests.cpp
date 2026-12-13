@@ -2917,7 +2917,7 @@ TEST_CASE("client: an injection is sent and its answer reaches the listener", "[
     CHECK(app.answers[0].serial == 1);
     CHECK(app.answers[1].serial == 2);
     CHECK(rig.peer.violations.empty());
-    rig.peer.Say(0, W::Injected{5, W::InjectBusy + 1});
+    rig.peer.Say(0, W::Injected{5, W::InjectRefused + 1});
     rig.Settle();
     CHECK_FALSE(rig.connection->Connected());
 }

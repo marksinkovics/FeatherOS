@@ -230,11 +230,12 @@ Desktop::Connection& WindowHost::GetConnection()
     return m_connection;
 }
 
-bool WindowHost::Open(Size size)
+bool WindowHost::Open(Size size, bool guarded)
 {
     if (size.width <= 0 || size.height <= 0 ||
         !m_window.Create(&m_connection, static_cast<uint32_t>(size.width),
-                         static_cast<uint32_t>(size.height)))
+                         static_cast<uint32_t>(size.height)) ||
+        (guarded && !m_window.SetGuarded()))
     {
         return false;
     }

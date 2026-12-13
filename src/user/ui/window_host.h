@@ -53,7 +53,7 @@ public:
 
     // Creates the window, `size` unless the compositor's first Configure names another, and
     // reads that Configure. False when the window cannot be made or the connection ends first.
-    bool Open(Size size);
+    bool Open(Size size, bool guarded = false);
 
     Size GetSize() const override;
     Graphics::Surface* BeginFrame() override;

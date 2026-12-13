@@ -114,6 +114,9 @@ enum class Opcode : uint16_t
     DragCancel = 47,
     // Not 48: typing keeps 48 to 55.
     DragTypes = 35,
+    // From the portal only (RolePortal): the window is its Full Disk Access dialog
+    // (docs/design/folder-grants.md D8).
+    SetGuarded = 36,
 
     // The accessibility protocol, Y2 (ui-text-accessibility.md 2.3; design 1.15): requests 56 to
     // 66 and events 156 to 166. A reader's request and the relayed event are two opcodes with one
@@ -279,7 +282,7 @@ enum class ErrorCode : uint32_t
 // Requests with no struct below have an empty body: DestroySurface, DestroyBuffer, RequestFrame;
 // events: Close, Release, PointerLeave, KeyLeave, PopupDone, and M42's LayerDone, QuitRequested,
 // OpenWindow, ShellWindowGone, ShellAppGone; the requests TasksAttach and QuitRefuse and the event
-// TaskAppGone.
+// TaskAppGone; the request SetGuarded.
 
 struct Hello
 {

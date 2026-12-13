@@ -1392,6 +1392,10 @@ bool BuildConfig(const Options& options, const Registry& registry, Config* confi
     }
     config->text_shell = {TextShellProgram};
     config->portal = {PortalProgram};
+    if (!options.apps.empty() && options.apps[0] == '/')
+    {
+        config->portal.insert(config->portal.end(), {"--apps", options.apps});
+    }
     for (const std::string& id : options.starts)
     {
         const AppEntry* entry = registry.Find(id);

@@ -63,6 +63,8 @@ public:
     // typing through the US keymap; null when it cannot be made or MaxWindows are open. The caller
     // fills its root.
     Window* OpenWindow(const char* title, Size size);
+    // The portal's Full Disk Access dialog (Desktop::Window::SetGuarded).
+    Window* OpenGuardedWindow(const char* title, Size size);
     // A layer surface of the shell (M42 1.3), with the same theme and keymap; null as above, and
     // for a placement Wire::ValidLayer refuses. A premultiplied ARGB layer's root is transparent,
     // so that its shadow margins and the compositor's scrim show through.
@@ -134,6 +136,7 @@ public:
 
 private:
     class Events;
+    Window* OpenWindowAs(const char* title, Size size, bool guarded);
     struct Entry
     {
         std::unique_ptr<WindowHost> host;

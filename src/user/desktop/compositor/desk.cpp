@@ -2438,6 +2438,12 @@ SurfaceId Desk::SurfaceAt(int32_t x, int32_t y)
     return role == Wire::RoleLayer ? top : 0;
 }
 
+SurfaceId Desk::WindowAt(int32_t x, int32_t y)
+{
+    const Wm::Hit hit = m_manager.At(x, y);
+    return hit.window != 0 && Find(hit.window) != nullptr ? hit.window : 0;
+}
+
 bool Desk::SurfaceOrigin(SurfaceId surface, int32_t* x, int32_t* y)
 {
     return m_server->SurfaceOrigin(surface, x, y);
