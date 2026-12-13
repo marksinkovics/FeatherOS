@@ -1146,9 +1146,9 @@ TEST_CASE("session.control: every message round trips in its own direction", "[s
     ControlMessage message;
     {
         const Bytes frame = EncodedGrant(0x11223344, 0x55667788, RoleShell | RoleSettings, "shell");
-        REQUIRE(frame.size() == 88);
+        REQUIRE(frame.size() == 96);
         CHECK(frame[0] == 1);
-        CHECK(frame[2] == 88);
+        CHECK(frame[2] == 96);
         CHECK(frame[4] == 0);
         CHECK(frame[8] == 0x44);
         CHECK(frame[15] == 0x55);
@@ -1291,7 +1291,7 @@ TEST_CASE("session.control: what the checks refuse", "[session]")
         return failed && decoder.Feed(good.data(), good.size()) == 0 &&
                decoder.Next(&message) == Wire::DecodeStatus::Bad;
     };
-    Bytes grant(80, 0);
+    Bytes grant(88, 0);
     grant[0] = 1;                               // process
     grant[8] = RoleShell;                       // roles
     std::memcpy(grant.data() + 16, "shell", 5); // app_id

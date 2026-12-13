@@ -1144,6 +1144,8 @@ private:
     {
         uint64_t process;
         int64_t at;
+        // The asker, if it had the keyboard focus when the grant came.
+        uint64_t focused_asker;
     };
     std::vector<GrantTime> m_grant_times;
     uint32_t m_scale = 1000;

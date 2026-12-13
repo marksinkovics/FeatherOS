@@ -624,7 +624,7 @@ void Supervisor::ReleaseGates()
 }
 
 bool Supervisor::SpawnGranted(const SpawnRequest& request, Kind kind, const char* app_id,
-                              uint32_t roles, uint32_t flags, uint64_t* process)
+                              uint32_t roles, uint32_t flags, uint64_t* process, uint64_t asker)
 {
     SpawnRequest gated = request;
     gated.kind = kind;
@@ -641,18 +641,20 @@ bool Supervisor::SpawnGranted(const SpawnRequest& request, Kind kind, const char
     child.gate_waiting = true;
     child.flags = flags;
     m_children.push_back(child);
-    SendGrant(m_children.back());
+    SendGrant(m_children.back(), asker);
     Pump(m_now);
     return true;
 }
 
-bool Supervisor::SendGrant(Child& child)
+bool Supervisor::SendGrant(Child& child, uint64_t asker)
 {
     Grant grant = {};
     grant.process_low = static_cast<uint32_t>(child.process);
     grant.process_high = static_cast<uint32_t>(child.process >> 32);
     grant.roles = child.roles;
     grant.flags = child.flags;
+    grant.asker_low = static_cast<uint32_t>(asker);
+    grant.asker_high = static_cast<uint32_t>(asker >> 32);
     strncpy(grant.app_id, child.app_id.c_str(), ControlAppIdLength - 1);
     uint8_t frame[MaxFrameSize];
     const size_t size = EncodeControl(grant, frame, sizeof(frame));
@@ -1443,7 +1445,8 @@ Started Supervisor::Launch(const LaunchPlan& plan, bool by_user, int64_t now,
     }
     uint64_t process = 0;
     if (!SpawnGranted(request, Kind::App, plan.AppId(), plan.Roles(),
-                      (by_user ? GrantByUser : 0) | GrantSession(), &process))
+                      (by_user ? GrantByUser : 0) | GrantSession(), &process,
+                      extras != nullptr ? extras->asker : 0))
     {
         result.status = static_cast<uint32_t>(LaunchStatus::CannotStart);
         return result;
