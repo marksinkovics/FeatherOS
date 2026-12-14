@@ -227,7 +227,7 @@ void MakeAndRemoveDirectories(std::string_view variant)
 } // namespace
 #endif
 
-TEST_CASE("ext2 makes nested and wide directories and removes empty ones")
+TEST_CASE("ext2 makes nested and wide directories and removes empty ones", "[wall-clock]")
 {
 #ifndef FEATHERDISK_EXT_IMAGES
     SKIP("e2fsprogs is not installed");
@@ -560,7 +560,7 @@ void RenameCounts(std::string_view variant)
 } // namespace
 #endif
 
-TEST_CASE("ext2 renames files and directories as POSIX rename does")
+TEST_CASE("ext2 renames files and directories as POSIX rename does", "[wall-clock]")
 {
 #ifndef FEATHERDISK_EXT_IMAGES
     SKIP("e2fsprogs is not installed");
@@ -688,7 +688,7 @@ TEST_CASE("ext2 stores short symbolic links in the inode and long ones in a bloc
 #endif
 }
 
-TEST_CASE("ext2 hard links share an inode until its last name goes")
+TEST_CASE("ext2 hard links share an inode until its last name goes", "[wall-clock]")
 {
 #ifndef FEATHERDISK_EXT_IMAGES
     SKIP("e2fsprogs is not installed");

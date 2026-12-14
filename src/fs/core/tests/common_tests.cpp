@@ -67,7 +67,7 @@ TEST_CASE("host buffers come from the host and may be empty")
     REQUIRE(nothing.Bytes().empty());
 }
 
-TEST_CASE("the standard host's hooks work")
+TEST_CASE("the standard host's hooks work", "[wall-clock]")
 {
     FeatherDisk::Host::Lock* lock = FeatherDisk::Host::CreateLock();
     REQUIRE(lock != nullptr);

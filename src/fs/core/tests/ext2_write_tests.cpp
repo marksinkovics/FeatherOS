@@ -209,7 +209,7 @@ void CreateWriteAndRead(std::string_view variant)
 } // namespace
 #endif
 
-TEST_CASE("ext2 mounts writable and marks the volume not clean until it syncs")
+TEST_CASE("ext2 mounts writable and marks the volume not clean until it syncs", "[wall-clock]")
 {
 #ifndef FEATHERDISK_EXT_IMAGES
     SKIP("e2fsprogs is not installed");
@@ -347,7 +347,7 @@ TEST_CASE("an ext cookie keeps its place while names come and go", "[directory-c
 #endif
 }
 
-TEST_CASE("ext2 creates, writes and reads files with 1 KiB blocks")
+TEST_CASE("ext2 creates, writes and reads files with 1 KiB blocks", "[wall-clock]")
 {
 #ifndef FEATHERDISK_EXT_IMAGES
     SKIP("e2fsprogs is not installed");
@@ -356,7 +356,7 @@ TEST_CASE("ext2 creates, writes and reads files with 1 KiB blocks")
 #endif
 }
 
-TEST_CASE("ext2 creates, writes and reads files with 4 KiB blocks and large inodes")
+TEST_CASE("ext2 creates, writes and reads files with 4 KiB blocks and large inodes", "[wall-clock]")
 {
 #ifndef FEATHERDISK_EXT_IMAGES
     SKIP("e2fsprogs is not installed");
@@ -365,7 +365,7 @@ TEST_CASE("ext2 creates, writes and reads files with 4 KiB blocks and large inod
 #endif
 }
 
-TEST_CASE("ext2 creates files without the filetype feature and on revision 0")
+TEST_CASE("ext2 creates files without the filetype feature and on revision 0", "[wall-clock]")
 {
 #ifndef FEATHERDISK_EXT_IMAGES
     SKIP("e2fsprogs is not installed");
@@ -375,7 +375,8 @@ TEST_CASE("ext2 creates files without the filetype feature and on revision 0")
 #endif
 }
 
-TEST_CASE("ext4 layouts without a journal or extents take files with every checksum kept")
+TEST_CASE("ext4 layouts without a journal or extents take files with every checksum kept",
+          "[wall-clock]")
 {
 #ifndef FEATHERDISK_EXT_IMAGES
     SKIP("e2fsprogs is not installed");
@@ -390,7 +391,7 @@ TEST_CASE("ext4 layouts without a journal or extents take files with every check
 #endif
 }
 
-TEST_CASE("ext3 and ext4 with a journal take files through transactions")
+TEST_CASE("ext3 and ext4 with a journal take files through transactions", "[wall-clock]")
 {
 #ifndef FEATHERDISK_EXT_IMAGES
     SKIP("e2fsprogs is not installed");
@@ -779,7 +780,7 @@ TEST_CASE("ext2 fills the volume, then frees and reuses the space")
 #endif
 }
 
-TEST_CASE("ext2 sets modes, owners and times")
+TEST_CASE("ext2 sets modes, owners and times", "[wall-clock]")
 {
 #ifndef FEATHERDISK_EXT_IMAGES
     SKIP("e2fsprogs is not installed");

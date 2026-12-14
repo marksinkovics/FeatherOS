@@ -3,6 +3,14 @@
 
 #include "host/standard_host.h"
 
+#include <catch2/catch_test_case_info.hpp>
+#include <catch2/reporters/catch_reporter_event_listener.hpp>
+#include <catch2/reporters/catch_reporter_registrars.hpp>
+
+#include <atomic>
+#include <optional>
+#include <string>
+
 #ifdef FEATHERDISK_TEST_PAGE_CACHE
 #include <catch2/catch_test_macros.hpp>
 
@@ -76,15 +84,51 @@ bool RecordingDevice::CachesBlocks() const
     return lower.CachesBlocks();
 }
 
+namespace
+{
+
+std::atomic<int> frozen_clocks{0};
+
+class FrozenClockListener : public Catch::EventListenerBase
+{
+public:
+    using Catch::EventListenerBase::EventListenerBase;
+
+    void testCaseStarting(const Catch::TestCaseInfo& info) override
+    {
+        if (info.tagsAsString().find("[wall-clock]") == std::string::npos)
+        {
+            clock.emplace();
+        }
+    }
+
+    void testCaseEnded(const Catch::TestCaseStats& /*stats*/) override
+    {
+        clock.reset();
+    }
+
+private:
+    std::optional<FrozenClock> clock;
+};
+
+} // namespace
+
+CATCH_REGISTER_LISTENER(FrozenClockListener)
+
 FrozenClock::FrozenClock()
 {
-    // 2023-11-14 22:13:20 and 123456789 ns.
-    Host::FreezeWallClock(1700000000123456789ULL);
+    if (frozen_clocks++ == 0)
+    {
+        Host::FreezeWallClock(FrozenNanoseconds);
+    }
 }
 
 FrozenClock::~FrozenClock()
 {
-    Host::FreezeWallClock(std::nullopt);
+    if (--frozen_clocks == 0)
+    {
+        Host::FreezeWallClock(std::nullopt);
+    }
 }
 
 #ifdef FEATHERDISK_TEST_PAGE_CACHE

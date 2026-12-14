@@ -10,6 +10,7 @@
 #include "ext/superblock.h"
 #include "ext/transaction.h"
 #include "fs/ext2.h"
+#include "host/standard_host.h"
 #include "tests/crash_scenarios.h"
 #include "tests/ext2_image.h"
 #include "tests/filesystem_helpers.h"
@@ -1914,6 +1915,26 @@ TEST_CASE("a writable mount keeps the features a journal already has and checksu
             REQUIRE(CountOf(dump, "type 1 (descriptor block)") == 3);
         }
         BothReplays(*crashed, "transaction-features");
+    }
+}
+
+TEST_CASE("a transaction commits at the first step five seconds after its first change")
+{
+    for (const std::string_view image : {"ext3", "ext4"})
+    {
+        INFO(image);
+        const std::unique_ptr<MemoryDevice> device = DeviceFrom(LoadExtImage(image));
+        Mounted ext(*device);
+        WriteNewFile(*ext, "first.txt", "x");
+        Host::FreezeWallClock(FrozenNanoseconds + Ext::CommitIntervalNanoseconds - 1);
+        WriteNewFile(*ext, "second.txt", "x");
+        REQUIRE(ActivityOf(*ext).transactions == 0);
+        Host::FreezeWallClock(FrozenNanoseconds + Ext::CommitIntervalNanoseconds);
+        WriteNewFile(*ext, "third.txt", "x");
+        REQUIRE(ActivityOf(*ext).transactions == 1);
+        Host::FreezeWallClock(FrozenNanoseconds);
+        Succeeds(ext.Unmount());
+        CheckClean(*device, "transaction-timer");
     }
 }
 

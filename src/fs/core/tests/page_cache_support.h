@@ -66,7 +66,12 @@ private:
     BlockDevice& lower;
 };
 
-// Wall-clock time stands still while it lives, so that two runs write the same bytes.
+// 2023-11-14 22:13:20 and 123456789 ns.
+constexpr std::uint64_t FrozenNanoseconds = 1700000000123456789ULL;
+
+// Wall-clock time stands at FrozenNanoseconds while one lives, so that two runs write the same
+// bytes. Every test case not tagged [wall-clock] runs under one, so a 5 s commit timer never fires
+// on a slow host.
 class FrozenClock
 {
 public:
