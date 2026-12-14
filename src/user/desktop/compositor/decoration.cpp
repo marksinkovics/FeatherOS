@@ -45,6 +45,8 @@ constexpr AppName AppNames[] = {
     {"settings", UI::AppId::Settings},
     {"tasks", UI::AppId::Tasks},
     {"elements", UI::AppId::Elements},
+    {"viewer", UI::AppId::Viewer},
+    {"screenshot", UI::AppId::Screenshot},
 };
 
 int32_t Half(int32_t value)

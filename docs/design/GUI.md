@@ -84,7 +84,7 @@ Fonts are the M34 pre-rendered FFNT files: **Inter** (`sans-N`) for the interfac
 | Lock-screen clock | `sans-64` | 53 | 64 |
 | Terminal, code | `mono-16` | 13 | 16 |
 
-Only the regular weight exists, so **hierarchy comes from size and color, never bold**. Text is left-aligned, and numbers in columns are monospaced or have tabular alignment. Inter's digits are not guaranteed equal width in FFNT, so the Task Manager's numeric columns should use `mono-16` unless a tabular digit set is generated.
+Hierarchy comes from size and color; bold (Inter Bold, `sans-bold-20` to `-48`) is used only for headings and titles (the Heading and Title roles). Title bars, clocks and input fields stay regular. Text is left-aligned, and numbers in columns are monospaced or have tabular alignment. Inter's digits are not guaranteed equal width in FFNT, so the Task Manager's numeric columns should use `mono-16` unless a tabular digit set is generated.
 
 ### Spacing, shape and depth
 
@@ -105,7 +105,7 @@ Only the regular weight exists, so **hierarchy comes from size and color, never 
     | Category | Apps |
     |---|---|
     | System | Files `#3D78B0`, Terminal `#34465C`, Task Manager `#2F6F8F`, Trash `#4A5563` |
-    | Accessories | Notes `#B0832A`, Calculator `#9A7B4F`, UI Elements `#A86A3C` |
+    | Accessories | Notes `#B0832A`, Calculator `#9A7B4F`, UI Elements `#A86A3C`, Viewer `#6A8F3C`, Screenshot `#4B6B8A` |
     | Games | Featherfall `#6F55A8`, Wickdeep `#8F4A6E` |
     | Settings | System Settings `#555D68` |
 
@@ -113,7 +113,7 @@ Only the regular weight exists, so **hierarchy comes from size and color, never 
   - **High contrast:** tiles become black-and-white outlines.
 - Icons, app tiles and pointers are **drawn live** from outlines, at whatever size is asked for, and cached (decided 2026-11-26; the handoff had planned pre-rendered bitmaps). The prototype uses about 20 glyph sizes between 12 and 64 px.
 - All artwork is original. No third-party logos.
-- **Open:** the Settings panes still use generic tiles; they need icons of their own.
+- **Settings panes:** app tiles with a glyph of their own each, coloured by group: Personal `#3D78B0`, Hardware `#555D68`, Network `#3A7D5C`, System `#A86A3C`. The Settings grid, Quill and the Feather menu use the same pair (`desktop/settings/panes`).
 
 ### Pointers
 
@@ -430,7 +430,7 @@ Checked against the code on 2026-11-25. The full list is in the plan's section 1
 | `Graphics::Surface` | Opaque fill, blit, color-keyed blit, text | Back buffer, client drawing | **No alpha channel**, blending, rounded shapes, 9-slice or clip stack |
 | `Graphics::DirtyRegion` | 8 rectangles, merges touching ones, whole screen past half area | Simple programs | Too coarse for a compositor. Needs a region type with subtract |
 | `Graphics::Display` | Open, present, key events | Full-screen programs | No pointer events. One program owns the screen |
-| `Graphics::Font` and FFNT | Anti-aliased regular text in UTF-8 | All interface text | No bold, and no mono sizes for high scales. Glyphs blend over the pixel beneath, so text on alpha needs care |
+| `Graphics::Font` and FFNT | Anti-aliased regular text in UTF-8 | All interface text | Bold only in five sans sizes, and no mono sizes for high scales. Glyphs blend over the pixel beneath, so text on alpha needs care |
 | Timer | 100 Hz tick; 10 ms clock and timeouts | Frame pacing | No clock under 1 ms; no 60 Hz pacing |
 | Memory | Heap growth only; 64 MiB per process | Window buffers | **No `mmap` or shared memory** |
 | Sockets and pipes | IPv4 and IPv6 sockets, pipes | Client connections | **No Unix-domain sockets or descriptor passing** |
@@ -477,9 +477,7 @@ Required before a usable desktop. The plan schedules the first four as M35 and M
 **Open:**
 
 1. **Quill's name and reach.** "Quill" is a working name. Decide later whether file search needs a persistent index and whether apps can register their own commands.
-2. **Bold.** A second generated weight would improve hierarchy for about 1.5 MB more font data.
-3. **Icons for the Settings panes.**
-4. **Designs still missing:** an "app quit unexpectedly" dialog, a disk-full warning, a boot-failure screen, and a first-run setup flow.
+2. **Designs still missing:** an "app quit unexpectedly" dialog, a disk-full warning, a boot-failure screen, and a first-run setup flow.
 
 ## 16. Milestones
 

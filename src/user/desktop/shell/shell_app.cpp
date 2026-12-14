@@ -1,3 +1,4 @@
+#include "user/ui/scale.h"
 #include "user/apps/files/host_files.h"
 #include "user/desktop/shell/shell_app.h"
 
@@ -261,7 +262,7 @@ int64_t ShellApp::Now()
 
 int32_t ShellApp::Scale() const
 {
-    return m_connection.OutputScale() == 2000 ? 2000 : 1000;
+    return UI::SupportedScale(static_cast<int32_t>(m_connection.OutputScale()));
 }
 
 bool ShellApp::Start()
@@ -1087,6 +1088,7 @@ bool ShellApp::OpenBar()
             OpenOverview();
         }
     };
+    callbacks.secondary = [this](size_t item) { ShowWorkspaceMenu(item); };
     callbacks.remove = [this](size_t item)
     {
         if (item < m_bar.Items().size())
@@ -1535,6 +1537,28 @@ void ShellApp::ShowDockMenu(size_t item, UI::Point at, bool keyboard)
         MakeDockMenu(rows, [this, item](size_t row) { m_dock.Choose(item, row, *this); }), at);
 }
 
+void ShellApp::ShowWorkspaceMenu(size_t item)
+{
+    if (item >= m_bar.Items().size() || m_bar.Items()[item].kind != BarItemKind::Workspaces)
+    {
+        return;
+    }
+    m_menus.Release();
+    m_feather.Close();
+    m_popover.Close();
+    m_calendar.Close();
+    m_network.Close();
+    UI::Widget* anchor = m_bar_view->TileOf(item);
+    const BarMenu menu = m_bar.WorkspaceMenu();
+    if (anchor != nullptr && m_bar_window->OpenMenu(MakeBarMenu(
+                                                        menu, [this](const BarRow& row)
+                                                        { ChooseBarRow(row); }, [](bool) {}),
+                                                    *anchor))
+    {
+        Say("bar workspaces menu rows %zu", menu.rows.size());
+    }
+}
+
 void ShellApp::OpenIcons()
 {
     const bool wanted = m_options.icons && m_settings.desktop_icons &&
@@ -1793,6 +1817,14 @@ void ShellApp::ChooseBarRow(const BarRow& row)
     else if (row.command == BarCommandOpenSettings)
     {
         Launch("settings");
+    }
+    else if (row.command == BarCommandWorkspaceSettings)
+    {
+        LaunchWithNote("settings", "workspaces");
+    }
+    else if (row.command == "workspace.go")
+    {
+        GoToWorkspace(row.argument);
     }
     else
     {

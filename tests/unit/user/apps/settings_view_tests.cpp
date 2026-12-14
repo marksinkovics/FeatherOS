@@ -632,7 +632,7 @@ TEST_CASE("settings T18: the read-only panes list the facts and send nothing", "
     {
         REQUIRE(rig.view->ShowPane(expected.id));
         rig.driver.Settle();
-        CHECK(rig.view->Rows().empty());
+        CHECK(rig.view->Rows().size() == (std::string_view(expected.id) == "display" ? 1 : 0));
         CHECK_FALSE(rig.view->Info().empty());
         CHECK(HasLabel(rig.window.GetRoot().Content(), expected.label));
         CHECK(HasLabel(rig.window.GetRoot().Content(), expected.text));

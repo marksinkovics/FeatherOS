@@ -178,8 +178,8 @@ TEST_CASE("session.registry: the nine entries of the test registry", "[session]"
     CHECK(registry.Find("") == nullptr);
     CHECK(registry.Find("FILES") == nullptr);
     CHECK(registry.Find("files.app") == nullptr);
-    // The colour of a tile is the toolkit's own (tokens.cpp has the prototype's nine).
-    CHECK(FeatherOS::UI::AppCount == 9);
+    // The colour of a tile is the toolkit's own (tokens.cpp has the prototype's eleven).
+    CHECK(FeatherOS::UI::AppCount == 11);
 }
 
 TEST_CASE("session.registry: the shipped elements.app is the design's example", "[session]")
@@ -204,7 +204,8 @@ TEST_CASE("session.registry: the shipped elements.app is the design's example", 
     CHECK(text.size() <= MaxEntryBytes);
     // Every file of the folder is a valid entry of its name; the apps of security S8-3 are
     // confined with the same two rights.
-    const std::set<std::string> boxed = {"notes", "calculator", "elements", "featherfall", "wickdeep"};
+    const std::set<std::string> boxed = {"notes", "calculator", "elements", "featherfall",
+                                         "wickdeep"};
     for (const auto& item : std::filesystem::directory_iterator(FEATHEROS_APPS_DIRECTORY))
     {
         const std::string name = item.path().filename().string();
@@ -428,7 +429,8 @@ TEST_CASE("session.registry: each rule of 1.1 by a file that breaks it", "[sessi
         {"bad view", with("view=/home:rr")},
         {"bad view", with("view=/home:q")},
         {"bad view", with("view=/home/../etc:r")},
-        {"bad view", with("view=/a:r,/b:r,/c:r,/d:r,/e:r,/f:r,/g:r,/h:r,/i:r,/j:r,/k:r,/l:r,/m:r,/n:r,/o:r,/p:r,/q:r")},
+        {"bad view", with("view=/a:r,/b:r,/c:r,/d:r,/e:r,/f:r,/g:r,/h:r,/i:r,/j:r,/k:r,/l:r,/m:r,/"
+                          "n:r,/o:r,/p:r,/q:r")},
         {"bad view", with("view=/a:r,/b:r,/c:r,/d:r,/e:r,/f:r,/g:r,/h:r,/i:r,/j:r,/k:r")},
         {"bad view", with("view=/a:r,/b:r,/c:r,/d:r,/e:r,/f:r,/g:r,/h:r,/i:r,/j:r")},
         {"bad command", "name=Demo\ncommand=demo\n"},
@@ -451,14 +453,21 @@ TEST_CASE("session.registry: each rule of 1.1 by a file that breaks it", "[sessi
         {"bad name", "name=\xC2\xA0\ncommand=/x\n"},
         {"bad name", "name=\xE3\x80\x80\xE2\x80\x80\ncommand=/x\n"},
         {"bad name", "name=\xE2\x80\x8B\ncommand=/x\n"},
-        {"bad name", "name=gp\xE2\x80\xAE" "j.exe\ncommand=/x\n"},
-        {"bad name", "name=ab\xE2\x81\xA6" "cd\ncommand=/x\n"},
-        {"bad name", "name=ab\xEF\xBB\xBF" "cd\ncommand=/x\n"},
-        {"bad name", "name=ab\xD8\x9C" "cd\ncommand=/x\n"},
-        {"bad name", "name=ab\xE2\x80\xA8" "cd\ncommand=/x\n"},
+        {"bad name", "name=gp\xE2\x80\xAE"
+                     "j.exe\ncommand=/x\n"},
+        {"bad name", "name=ab\xE2\x81\xA6"
+                     "cd\ncommand=/x\n"},
+        {"bad name", "name=ab\xEF\xBB\xBF"
+                     "cd\ncommand=/x\n"},
+        {"bad name", "name=ab\xD8\x9C"
+                     "cd\ncommand=/x\n"},
+        {"bad name", "name=ab\xE2\x80\xA8"
+                     "cd\ncommand=/x\n"},
         {"bad short name", "name=Demo\nshort=\xC2\xA0\ncommand=/x\n"},
-        {"bad short name", "name=Demo\nshort=a\xE2\x80\x8F" "b\ncommand=/x\n"},
-        {"bad description", "name=Demo\ndescription=a\xE2\x80\xAB" "b\ncommand=/x\n"},
+        {"bad short name", "name=Demo\nshort=a\xE2\x80\x8F"
+                           "b\ncommand=/x\n"},
+        {"bad description", "name=Demo\ndescription=a\xE2\x80\xAB"
+                            "b\ncommand=/x\n"},
         {"stray carriage return", "name=Demo\r\r\ncommand=/x\n"},
         {"stray carriage return", "name=De\rmo\ncommand=/x\n"},
     };
@@ -474,9 +483,12 @@ TEST_CASE("session.registry: each rule of 1.1 by a file that breaks it", "[sessi
     CHECK(Parses(with("icon=arrow")));
     CHECK(Parses("name=Caf\xC3\xA9 \xE2\x82\xAC\ncommand=/x\n"));
     // The joiners and the zero-width non-joiner of other scripts are names' own.
-    CHECK(Parses("name=a\xE2\x80\x8D" "b\xE2\x80\x8C" "c\ncommand=/x\n"));
+    CHECK(Parses("name=a\xE2\x80\x8D"
+                 "b\xE2\x80\x8C"
+                 "c\ncommand=/x\n"));
     // A blank beside a letter is fine, a blank alone is not.
-    CHECK(Parses("name=\xC2\xA0" "a\ncommand=/x\n"));
+    CHECK(Parses("name=\xC2\xA0"
+                 "a\ncommand=/x\n"));
 }
 
 TEST_CASE("session.registry: the bounds of 1.1 and 1.16", "[session]")
@@ -518,7 +530,10 @@ TEST_CASE("session.registry: the bounds of 1.1 and 1.16", "[session]")
     REQUIRE(Parses(tens + "\n" + base, &cut));
     CHECK(cut.short_name.size() == 21);
     // Blanks in front of the name are not the short name's.
-    REQUIRE(Parses("name=\xC2\xA0\xC2\xA0\xE3\x80\x80" "abc\n" + base, &cut));
+    REQUIRE(Parses("name=\xC2\xA0\xC2\xA0\xE3\x80\x80"
+                   "abc\n" +
+                       base,
+                   &cut));
     CHECK(cut.short_name == "abc");
     CHECK(Wire::ValidUtf8(cut.short_name.data(), cut.short_name.size()));
     // Lines: 64, each at most 512 bytes; the file at most 4096.
@@ -760,11 +775,33 @@ TEST_CASE("session.registry: 100000 mutated files never break the parser", "[ses
     seeds.push_back(ReadHostFile(FEATHEROS_APPS_DIRECTORY "/elements.app"));
     seeds.push_back(
         "name=D\ncommand=\"/a b\" c\nrights=signal,ipc\nview=/a:rw,/b:x\nflags=single hidden\n");
-    static const char* const Pieces[] = {
-        "=",     "\n",      "#",        "\"",     ",",   " ",           "/",     "..",
-        ":",     "\x01",    "\xC2\x85", "\xFF",   "\r",  "\t",          "name=", "command=",
-        "icon=", "rights=", "view=",    "flags=", "all", "\xE2\x82\xAC",
-        "\xE2\x80\xAE", "\xC2\xA0", "\xEF\xBB\xBF", "short=", "description="};
+    static const char* const Pieces[] = {"=",
+                                         "\n",
+                                         "#",
+                                         "\"",
+                                         ",",
+                                         " ",
+                                         "/",
+                                         "..",
+                                         ":",
+                                         "\x01",
+                                         "\xC2\x85",
+                                         "\xFF",
+                                         "\r",
+                                         "\t",
+                                         "name=",
+                                         "command=",
+                                         "icon=",
+                                         "rights=",
+                                         "view=",
+                                         "flags=",
+                                         "all",
+                                         "\xE2\x82\xAC",
+                                         "\xE2\x80\xAE",
+                                         "\xC2\xA0",
+                                         "\xEF\xBB\xBF",
+                                         "short=",
+                                         "description="};
     std::mt19937 random(42);
     size_t accepted = 0;
     for (int round = 0; round < 100000; ++round)
@@ -822,7 +859,8 @@ TEST_CASE("session.registry: 100000 mutated files never break the parser", "[ses
             bool visible = false;
             for (size_t at = 0; at < shown->size();)
             {
-                const size_t used = Wire::Utf8SequenceLength(shown->data() + at, shown->size() - at);
+                const size_t used =
+                    Wire::Utf8SequenceLength(shown->data() + at, shown->size() - at);
                 REQUIRE(used != 0);
                 const uint32_t code = Wire::Utf8CodePoint(shown->data() + at, used);
                 REQUIRE_FALSE(Wire::IsDirectionOrInvisible(code));
@@ -1410,9 +1448,9 @@ TEST_CASE("session.control: SetSession and LockAsked", "[session]")
         ControlDecoder decoder(ControlDirection::ToDesktop);
         CHECK(Feed(decoder, out, &message) == Wire::DecodeStatus::Bad);
     }
-    for (const SetSession bad : {SetSession{0, 0, 1, 0}, SetSession{5, 0, 1, 0},
-                                 SetSession{1, 256, 1, 0}, SetSession{1, 0, 0, 0},
-                                 SetSession{1, 0, 3, 0}, SetSession{1, 0, 1, 2}})
+    for (const SetSession bad :
+         {SetSession{0, 0, 1, 0}, SetSession{5, 0, 1, 0}, SetSession{1, 256, 1, 0},
+          SetSession{1, 0, 0, 0}, SetSession{1, 0, 3, 0}, SetSession{1, 0, 1, 2}})
     {
         Bytes frame(MaxFrameSize);
         CHECK(EncodeControl(bad, frame.data(), frame.size()) == 0);
@@ -1517,8 +1555,8 @@ GreeterPerson PersonBody()
 TEST_CASE("session.greeter wire: every frame round trips in its own direction", "[session]")
 {
     GreeterMessage message;
-    const auto check = [&](const Bytes& frame, GreeterOp op, GreeterDirection direction,
-                           size_t size)
+    const auto check =
+        [&](const Bytes& frame, GreeterOp op, GreeterDirection direction, size_t size)
     {
         REQUIRE(frame.size() == size);
         REQUIRE(Decode(direction, frame, &message) == Wire::DecodeStatus::Ready);
@@ -1563,7 +1601,12 @@ TEST_CASE("session.greeter wire: each bad field, wrong sizes and unknown ops", "
         return GreeterFrame(value).empty();
     };
     CHECK(person([](GreeterPerson& p) { p.flags = 8; }));
-    CHECK(person([](GreeterPerson& p) { p.name[0] = 0; std::memset(p.name, 0, 32); }));
+    CHECK(person(
+        [](GreeterPerson& p)
+        {
+            p.name[0] = 0;
+            std::memset(p.name, 0, 32);
+        }));
     CHECK(person([](GreeterPerson& p) { std::memset(p.name, 'a', 32); }));
     CHECK(person([](GreeterPerson& p) { std::memset(p.full_name, 'a', 64); }));
     CHECK(person([](GreeterPerson& p) { p.name[31] = 'a'; }));
@@ -1589,14 +1632,14 @@ TEST_CASE("session.greeter wire: each bad field, wrong sizes and unknown ops", "
     log_out[0] = 1;
     CHECK(Decode(GreeterDirection::ToDesktop, RawFrame(103, 0, log_out), &message) ==
           Wire::DecodeStatus::Bad);
-    const std::map<uint16_t, size_t> sizes = {{1, 104}, {2, 16}, {3, 12},
+    const std::map<uint16_t, size_t> sizes = {{1, 104}, {2, 16},    {3, 12},
                                               {101, 0}, {102, 268}, {103, 4}};
     for (const auto direction : {GreeterDirection::ToGreeter, GreeterDirection::ToDesktop})
     {
         for (uint16_t op = 0; op < 110; ++op)
         {
-            const bool known = sizes.count(op) != 0 &&
-                               (op > 100) == (direction == GreeterDirection::ToDesktop);
+            const bool known =
+                sizes.count(op) != 0 && (op > 100) == (direction == GreeterDirection::ToDesktop);
             for (size_t size = 0; size <= MaxFrameSize - 8; size += 4)
             {
                 if (known && size == sizes.at(op))
@@ -1823,7 +1866,10 @@ TEST_CASE("session.wire: Launch, documents and EndSession", "[session]")
     CHECK(message.body.document.index == 3);
     CHECK(std::string(message.body.document.name) == "/home/report \xE2\x82\xAC.txt");
     // A name must be absolute and normal, without control characters, and at most 255 bytes.
-    for (const char* bad : {"a.txt", "/a/../b", "/a//b", "/a\x01" "b", "/a\nb", "/a\x7F", "/"})
+    for (const char* bad : {"a.txt", "/a/../b", "/a//b",
+                            "/a\x01"
+                            "b",
+                            "/a\nb", "/a\x7F", "/"})
     {
         std::memset(document.name, 0, sizeof(document.name));
         std::strcpy(document.name, bad);
@@ -1871,7 +1917,7 @@ TEST_CASE("session.wire: Launch, documents and EndSession", "[session]")
     CHECK(EncodeSession(document, out.data(), out.size()) == 0);
     CHECK(EncodeSession(EndSession{0}, out.data(), out.size()) == 0);
     CHECK(EncodeSession(EndSession{4}, out.data(), out.size()) == 0);
-    CHECK(EncodeSession(Result{7, 0, 0}, out.data(), out.size()) == 0);
+    CHECK(EncodeSession(Result{8, 0, 0}, out.data(), out.size()) == 0);
     CHECK(EncodeSession(EndSession{1}, out.data(), 11) == 0);
     CHECK(EncodeSession(SessionOp::Launch, out.data(), 12, out.data(), out.size()) == 0);
     CHECK(EncodeSession(SessionOp::Launch, nullptr, 0, out.data(), out.size()) == 0);
@@ -2179,17 +2225,21 @@ TEST_CASE("session.plan: a note is cleaned and cut", "[session]")
     CHECK(cut("caf\xC3\xA9 \xC2\xA0") == "caf\xC3\xA9 \xC2\xA0");
     // Bytes that are not UTF-8 are dropped: a stray continuation, an overlong lead, a cut
     // sequence, a surrogate, a byte that is no lead at all.
-    CHECK(cut("a\x80" "b") == "ab");
+    CHECK(cut("a\x80"
+              "b") == "ab");
     CHECK(cut(std::string("a\xC0\x80") + "b") == "ab");
     CHECK(cut(std::string("a\xC1\xBF") + "b") == "ab");
     CHECK(cut("ab\xC3") == "ab");
     CHECK(cut(std::string("a\xE2\x82") + "b") == "ab");
     CHECK(cut(std::string("a\xED\xA0\x80") + "b") == "ab");
-    CHECK(cut("a\xFF" "b\xF5" "c") == "abc");
+    CHECK(cut("a\xFF"
+              "b\xF5"
+              "c") == "abc");
     // Characters that turn text around or hide in it are dropped, a joiner stays.
     CHECK(cut(std::string("gp\xE2\x80\xAE") + "j.exe") == "gpj.exe");
     CHECK(cut(std::string("a\xE2\x81\xA6") + "b\xEF\xBB\xBF" + "c\xE2\x80\x8B" + "d") == "abcd");
-    CHECK(cut(std::string("a\xE2\x80\x8D") + "b") == "a\xE2\x80\x8D" "b");
+    CHECK(cut(std::string("a\xE2\x80\x8D") + "b") == "a\xE2\x80\x8D"
+                                                     "b");
     // A random name never overruns its buffer or leaves a control character.
     std::mt19937 random(8);
     for (int round = 0; round < 20000; ++round)
@@ -2283,8 +2333,9 @@ TEST_CASE("session S7-2: an app's rights are its entry's, at most an unconfined 
     CHECK(RightsToStart(Kind::Shell, All, 0) == All);
 }
 
-TEST_CASE("session S7-1: Force Quit refuses uid 0, _greeter and Service, and no number but the peer's",
-          "[session]")
+TEST_CASE(
+    "session S7-1: Force Quit refuses uid 0, _greeter and Service, and no number but the peer's",
+    "[session]")
 {
     CHECK_FALSE(RefusesForceQuit(false, 1000, 1000, false));
     CHECK_FALSE(RefusesForceQuit(false, 1001, 1000, false));
@@ -2324,8 +2375,7 @@ TEST_CASE("session T30: credentials the kernel did not attest never give the loc
     CHECK(JudgeLockSurface({}) == LockVerdict::Refused);
     CHECK(JudgeLockSurface({false, GreeterUser, GreeterUser, false, false}) ==
           LockVerdict::Refused);
-    CHECK(JudgeLockSurface({false, GreeterUser, GreeterUser, true, false}) ==
-          LockVerdict::Refused);
+    CHECK(JudgeLockSurface({false, GreeterUser, GreeterUser, true, false}) == LockVerdict::Refused);
 }
 
 TEST_CASE("session S7-3: the greeter starts as _greeter with no right, nothing else changes",
@@ -2386,7 +2436,8 @@ TEST_CASE("session S8-0: the greeter's and the compositor's views", "[session]")
     CHECK_FALSE(StartsTester({"compositor", "--log"}));
     CHECK_FALSE(StartsTester({"compositor", "--start-role", "shell", "x"}));
     CHECK_FALSE(StartsTester({"compositor", "--start-role"}));
-    CHECK(StartsTester({"compositor", "--log", "--start-role", "tester", "uitest --script /tmp/t"}));
+    CHECK(
+        StartsTester({"compositor", "--log", "--start-role", "tester", "uitest --script /tmp/t"}));
 }
 
 TEST_CASE("session S8-0: an app's view is /system, its own folder and its entry's", "[session]")

@@ -530,7 +530,7 @@ TEST_CASE("notice sheets in dusk and the light high-contrast theme", "[toasts][p
              }});
     }
 
-    static const uint32_t NoticeSheetPins[] = {0xff7e0752, 0x0ac9945d};
+    static const uint32_t NoticeSheetPins[] = {0x9fe19eb6, 0xcf9a543d};
     const UI::ThemeId themes[] = {UI::ThemeId::Dusk, UI::ThemeId::ContrastLight};
     for (size_t index = 0; index < 2; ++index)
     {

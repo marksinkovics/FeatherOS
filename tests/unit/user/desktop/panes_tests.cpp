@@ -62,7 +62,7 @@ bool RowShapeOk(const SP::Row& row)
     }
     if (!row.admin.empty())
     {
-        return row.key.empty() && row.options.empty() && row.control != SP::Control::Choice;
+        return row.key.empty() && (row.control == SP::Control::Choice) != row.options.empty();
     }
     return !row.key.empty() &&
            (row.control == SP::Control::Switch || row.control == SP::Control::Choice) &&
@@ -89,7 +89,7 @@ TEST_CASE("settings T17: a pane has rows or information or one sentence, and a d
             CHECK(RowShapeOk(row));
         }
     }
-    CHECK(built == 12);
+    CHECK(built == 13);
     for (const char* id : {"display", "disks", "network", "about", "datetime"})
     {
         CHECK(SP::FindPane(id)->info != SP::Info::None);
@@ -248,4 +248,20 @@ TEST_CASE(
     }
     CHECK(keys == expected);
     CHECK(SP::FindPane("menubar")->rows.size() == 3);
+}
+
+TEST_CASE("settings: every pane has its own glyph, and Quill shows it in the group's colour",
+          "[settings][panes]")
+{
+    std::set<FeatherOS::UI::GlyphId> glyphs;
+    const std::vector<Candidate> results = SettingsCandidates();
+    REQUIRE(results.size() == SP::Panes().size());
+    for (size_t index = 0; index < results.size(); ++index)
+    {
+        const SP::Pane& pane = SP::Panes()[index];
+        CHECK(glyphs.insert(pane.glyph).second);
+        CHECK(results[index].glyph == pane.glyph);
+        CHECK(results[index].has_color);
+        CHECK(results[index].color == SP::TileColor(pane.group));
+    }
 }

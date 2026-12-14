@@ -64,6 +64,12 @@ public:
     {
         return EPERM;
     }
+    // Asks `desktop` to mount, unmount (a volume's name) or eject (a disk's name), with
+    // Session::Removable* as `action`; 0, EPERM for a refusal, or the errno of the failed call.
+    virtual int Removable(uint32_t, const std::string&)
+    {
+        return EPERM;
+    }
     // The names the zone list offers.
     virtual std::vector<std::string> ZoneNames()
     {
@@ -169,6 +175,7 @@ private:
     void Send(const Outgoing& ask);
     void EjectDisk(const std::string& disk);
     void DiskEjected(const std::string& note);
+    void ChangeMount(uint32_t action, const std::string& volume);
     void Rearm();
     void RearmFacts();
     void RefreshAdmin(size_t index);

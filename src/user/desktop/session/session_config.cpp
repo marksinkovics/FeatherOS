@@ -25,7 +25,8 @@ int32_t SessionScale(std::string_view text)
         text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
         if (line.substr(0, Key.size()) == Key)
         {
-            scale = line.substr(Key.size()) == "200" ? 2000 : 1000;
+            const std::string_view value = line.substr(Key.size());
+            scale = value == "125" ? 1250 : value == "150" ? 1500 : value == "200" ? 2000 : 1000;
         }
     }
     return scale;

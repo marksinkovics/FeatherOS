@@ -22,7 +22,7 @@ from smoke.cases.shell_ui import (
 )
 
 PARTS = ("states", "scale")
-SCALE = 2000
+SCALE = int(os.environ.get("SCALE") or "200") * 10
 SCALED_BAR = BAR_HEIGHT * SCALE // 1000
 BUFFER = re.compile(r"buffer=(\d+)x(\d+)")
 # The apps the scale part pins, in the dock's order. guirender's registry has
@@ -213,9 +213,9 @@ class Polish(ShellUi):
 
 
 class PolishScale(ShellUi):
-    """The desktop at 200% (M45 Q4, T46), POLISH_PART=scale with SCALE=200 at
-    1920x1080: `desktop` reads the scale from /etc/session, and the screen is
-    compared byte for byte with guirender at --scale 2000: the empty desktop
+    """The desktop at 125, 150 or 200% (M45 Q4, T46), POLISH_PART=scale with
+    SCALE at 1920x1080: `desktop` reads the scale from /etc/session, and the
+    screen is compared byte for byte with guirender: the empty desktop
     with the bar and the dock, the gallery's and a Terminal's window opened
     from the dock (the frame down to where the dock's layer starts), and then
     the login screen of a `desktop` started with no --user, outside the
@@ -224,14 +224,14 @@ class PolishScale(ShellUi):
     def __init__(self, args):
         super().__init__(args)
         self.part, self.dock, self.robust = "scale", True, False
-        if os.environ.get("SCALE") != "200":
-            raise RuntimeError("POLISH_PART=scale needs SCALE=200")
+        if os.environ.get("SCALE") not in ("125", "150", "200"):
+            raise RuntimeError("POLISH_PART=scale needs SCALE=125, 150 or 200")
 
     @property
     def passed(self):
         return (
-            "at 200% the desktop, the gallery, a Terminal window and the "
-            "login screen matched guirender --scale 2000; the login screen's "
+            f"at {SCALE // 10}% the desktop, the gallery, a Terminal window "
+            f"and the login screen matched guirender --scale {SCALE}; its "
             "Shut Down dialog drew, repainted and closed"
         )
 
@@ -523,7 +523,7 @@ class PolishScale(ShellUi):
         yield from self.Told(
             mark,
             f"shell: bar mapped {self.width}x{SCALED_BAR}",
-            "the shell's bar mapped at 200%",
+            f"the shell's bar mapped at {SCALE // 10}%",
         )
         yield from self.CheckDesktop(mark)
         if self.failure is not None:

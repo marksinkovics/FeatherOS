@@ -61,7 +61,7 @@ _usage() {
     printf 'SPLASH=ON|OFF puts boot=splash on the kernel command line (and quiet: yes in Limine'"'"'s config when LIMINE_TIMEOUT is 0): the boot\n'
     printf 'animation plays until the text console or a program takes the screen. The default is ON for iso, run, debug and all, OFF\n'
     printf 'where a test runs (test, smoke, test-all, benchmark, or any *_TEST toggle on), so no test'"'"'s command line changes.\n'
-    printf 'SCALE=100|200 is the desktop'"'"'s interface scale (default 100), staged as /etc/session in the initramfs and on the test disk.\n'
+    printf 'SCALE=100|125|150|200 is the desktop'"'"'s interface scale (default 100), staged as /etc/session in the initramfs and on the test disk.\n'
     printf 'SESSION=desktop|text puts session=desktop on the kernel command line, so init reads /system/init.desktop.conf (the desktop on tty1,\n'
     printf 'login on tty2 to tty4). The default is desktop for iso, run, debug and all, text where a test runs (as SPLASH); text writes nothing.\n'
     printf 'SECURITY_TEST=ON runs sectest, whose checks start as user 1000 with SpawnWith (refused operations, narrowing rights, descriptor limits, process IDs), and viewtest, whose children are confined to a view (file calls, SpawnWith errors, a link race, a passed descriptor, /proc/<pid>/view).\n'
@@ -75,7 +75,7 @@ _usage() {
     printf 'SHELL_UI_TEST=ON runs desktop with the shell process (deskshell) and checks its bar, its log lines and a restart; SHELL_UI_PART=bar (default) or dock adds the dock stand-in, feather the Feather popover, drag the drags to the dock and the desktop icons.\n'
     printf 'TIMEZONE_TEST=ON sets time zones with the timezone program in the shell and checks date and ls -l against the host.\n'
     printf 'POLISH_TEST=ON runs desktop with the shell and checks its notices; POLISH_PART=states (default): the almost-full disk and an app that quit; scale (with SCALE=200 SCREEN=1920x1080): the desktop, the gallery, a Terminal and the login screen against guirender.\n'
-    printf 'SESSION_TEST=ON boots the session=desktop image headless with a password on the account (the disk'"'"'s feather) and checks the login and lock screens against guirender session (build it with ./build.sh unit-test first); SESSION_PART=lock (a wrong and a right password, Super+L, keys and a click that must not reach the window under the lock, the greeter, the compositor and desktop killed while locked; the default) session (no password and the desktop shell: log out, a hung window, log in again, restart, shut down) refuse (the same disk: an unsaved Notes cancels a log out, Log Out Anyway ends it) idle (the same disk with lock.idle=1: a key postpones the lock, then it locks and Enter opens) zone (a password and /etc/timezone: the login and lock screens show local time) autologin (the password account with autologin=feather: the start-up login, lock, log out, a desktop restart and a second boot) or restart (the compositor killed under the Calculator, also while locked: the window comes back with its digits).\n'
+    printf 'SESSION_TEST=ON boots the session=desktop image headless with a password on the account (the disk'"'"'s feather) and checks the login and lock screens against guirender session (build it with ./build.sh unit-test first); SESSION_PART=lock (a wrong and a right password, Super+L, keys and a click that must not reach the window under the lock, the greeter, the compositor and desktop killed while locked; the default) session (no password and the desktop shell: log out, a hung window, log in again, restart, shut down) refuse (the same disk: an unsaved Notes cancels a log out, Log Out Anyway ends it) idle (the same disk with lock.idle=1: a key postpones the lock, then it locks and Enter opens) zone (a password and /etc/timezone: the login and lock screens show local time) autologin (the password account with autologin=feather: the start-up login, lock, log out, a desktop restart and a second boot) restart (the compositor killed under the Calculator, also while locked: the window comes back with its digits) or mount (no password: T26, a hostile ext4 stick mounted, unmounted and ejected through desktop, and T30'"'"'s refused callers).\n'
     printf 'LIMINE_TIMEOUT=N makes the ISO'"'"'s Limine wait N seconds at its menu (default 0, which hides it).\n'
     printf 'Actions: build, iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
     printf '         benchmark, debug, desktop, all, clean, fullclean, command-line (prints what iso, or with\n'
@@ -283,14 +283,14 @@ _splash_wanted() {
     esac
 }
 
-# SCALE=100|200: the desktop's interface scale, staged as /etc/session.
+# SCALE=100|125|150|200: the desktop's interface scale, staged as /etc/session.
 _interface_scale() {
     case "${SCALE:-100}" in
-        100 | 200)
+        100 | 125 | 150 | 200)
             printf '%s' "${SCALE:-100}"
             ;;
         *)
-            _err "SCALE must be 100 or 200, not '$SCALE'."
+            _err "SCALE must be 100, 125, 150 or 200, not '$SCALE'."
             exit 1
             ;;
     esac

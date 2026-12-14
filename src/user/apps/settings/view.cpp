@@ -1,9 +1,12 @@
 #include "view.h"
 
+#include "user/desktop/session/session_wire.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/icon_grid.h"
 #include "user/ui/controls/scroll_view.h"
 #include "user/ui/controls/text_field.h"
+
+#include <cstring>
 #include "user/ui/layout.h"
 #include "user/zone_list.h"
 
@@ -25,35 +28,6 @@ constexpr int32_t PaneMargin = 40;
 constexpr int32_t RowGap = 14;
 constexpr int32_t MinTimerMs = 50;
 constexpr size_t ZoneMatches = 8;
-
-UI::GlyphId GlyphFor(std::string_view id)
-{
-    struct Entry
-    {
-        std::string_view id;
-        UI::GlyphId glyph;
-    };
-    static constexpr Entry Glyphs[] = {
-        {"appearance", UI::GlyphId::Sliders}, {"desktop", UI::GlyphId::Wall},
-        {"dockset", UI::GlyphId::Dock},       {"menubar", UI::GlyphId::Barx},
-        {"workspaces", UI::GlyphId::Grid},    {"notify", UI::GlyphId::Bell},
-        {"display", UI::GlyphId::Monitor},    {"keyboard", UI::GlyphId::Key},
-        {"mouse", UI::GlyphId::Mouse},        {"sound", UI::GlyphId::Sound},
-        {"power", UI::GlyphId::Batt},         {"disks", UI::GlyphId::Disk},
-        {"network", UI::GlyphId::Net},        {"sharing", UI::GlyphId::Wifi},
-        {"users", UI::GlyphId::User},         {"privacy", UI::GlyphId::Lock},
-        {"datetime", UI::GlyphId::Clock},     {"services", UI::GlyphId::Gear},
-        {"about", UI::GlyphId::Info},
-    };
-    for (const Entry& entry : Glyphs)
-    {
-        if (entry.id == id)
-        {
-            return entry.glyph;
-        }
-    }
-    return UI::GlyphId::Gear;
-}
 
 std::unique_ptr<UI::Box> Column(int32_t spacing, int32_t margin)
 {
@@ -101,6 +75,22 @@ const char* StateWord(User::Init::State state)
 bool ListsServices(const SP::Pane* pane)
 {
     return pane != nullptr && pane->info == SP::Info::Services;
+}
+
+std::string MountNote(bool mount, const std::string& volume, int error)
+{
+    switch (error)
+    {
+    case 0:
+        return mount ? volume + " is mounted on /media/" + volume : volume + " was unmounted";
+    case EBUSY:
+        return mount ? volume + " is already mounted" : volume + " is in use by another program";
+    case EPERM:
+        return "The desktop did not allow this";
+    default:
+        return mount ? volume + " could not be mounted: " + std::string(strerror(error))
+                     : volume + " was not unmounted";
+    }
 }
 
 std::string EjectNote(const std::string& disk, int error)
@@ -289,7 +279,7 @@ std::unique_ptr<UI::Box> View::BuildGridBody()
         {
             if (pane.group == kind && PaneFound(pane, m_query))
             {
-                grid->AddItem(pane.name, GlyphFor(pane.id));
+                grid->AddTileItem(pane.name, pane.glyph, SP::TileColor(pane.group));
                 ids.emplace_back(pane.id);
             }
         }
@@ -416,6 +406,22 @@ void View::BuildPane(const SP::Pane& pane)
         value->SetWrapping(true);
         cell->Add(std::move(value));
         page->Add(std::move(cell));
+        if (!info.mount.empty() || !info.unmount.empty())
+        {
+            const bool mount = !info.mount.empty();
+            auto button = std::make_unique<UI::PushButton>(mount ? "Mount " + info.mount
+                                                                 : "Unmount " + info.unmount);
+            button->SetOnActivated(
+                [this, mount, volume = mount ? info.mount : info.unmount]
+                {
+                    ChangeMount(mount ? Desktop::Session::RemovableMount
+                                      : Desktop::Session::RemovableUnmount,
+                                volume);
+                });
+            auto line = std::make_unique<UI::Box>(UI::Box::Direction::Row);
+            line->Add(std::move(button));
+            page->Add(std::move(line));
+        }
     }
     if (pane.info == SP::Info::Disks && !m_disk_note.empty())
     {
@@ -493,6 +499,12 @@ void View::EjectDisk(const std::string& disk)
                                           });
         return;
     }
+    // A session's person asks `desktop`; only when it refuses is the administrator asked.
+    if (m_link.Removable(Desktop::Session::RemovableEject, disk) == 0)
+    {
+        DiskEjected(EjectNote(disk, 0));
+        return;
+    }
     if (m_dialog != nullptr)
     {
         m_dialog->Ask(User::Admin::Action::EjectDisk, disk,
@@ -504,6 +516,26 @@ void View::EjectDisk(const std::string& disk)
                           }
                       });
     }
+}
+
+void View::ChangeMount(uint32_t action, const std::string& volume)
+{
+    const std::vector<InfoRow> listed = DiskRows(m_link.ReadFacts());
+    const bool mount = action == Desktop::Session::RemovableMount;
+    if (std::none_of(listed.begin(), listed.end(), [&](const InfoRow& row)
+                     { return (mount ? row.mount : row.unmount) == volume; }) ||
+        m_eject_timer != 0)
+    {
+        return;
+    }
+    // Not from the button's own callback: the pane is rebuilt.
+    m_eject_timer = m_window.AddTimer(
+        0,
+        [this, action, mount, volume]
+        {
+            m_eject_timer = 0;
+            DiskEjected(MountNote(mount, volume, m_link.Removable(action, volume)));
+        });
 }
 
 void View::DiskEjected(const std::string& note)
@@ -689,6 +721,19 @@ void View::BuildAdminRow(UI::Widget& box, const SP::Row& row)
         view.toggle = toggle.get();
         cell->Add(std::move(toggle));
     }
+    else if (row.control == SP::Control::Choice)
+    {
+        cell->Add(std::make_unique<UI::Label>(std::string(row.label)));
+        auto choice = std::make_unique<UI::SegmentedControl>();
+        choice->SetLabel(std::string(row.label));
+        for (const SP::Option& option : row.options)
+        {
+            choice->AddItem(option.label);
+        }
+        choice->SetLayout(start);
+        view.choice = choice.get();
+        cell->Add(std::move(choice));
+    }
     else if (row.control == SP::Control::Zone)
     {
         cell->Add(std::make_unique<UI::Label>(std::string(row.label)));
@@ -748,7 +793,18 @@ void View::BuildAdminRow(UI::Widget& box, const SP::Row& row)
     m_rows.push_back(view);
     m_admin_rows.emplace_back();
     const size_t index = m_rows.size() - 1;
-    if (view.toggle != nullptr)
+    if (view.choice != nullptr)
+    {
+        view.choice->SetOnChanged(
+            [this, index, &row](size_t selected)
+            {
+                if (!m_refreshing && selected < row.options.size())
+                {
+                    AskAdmin(index, true, row.options[selected].value);
+                }
+            });
+    }
+    else if (view.toggle != nullptr)
     {
         view.toggle->SetOnToggled(
             [this, index](bool on)
@@ -1146,6 +1202,19 @@ void View::RefreshAdmin(size_t index)
     if (view.button != nullptr)
     {
         view.button->SetEnabled(enabled);
+    }
+    if (view.choice != nullptr)
+    {
+        size_t selected = row.options.size();
+        for (size_t option = 0; option < row.options.size(); ++option)
+        {
+            if (row.options[option].value == show.value)
+            {
+                selected = option;
+            }
+        }
+        view.choice->SetSelected(selected);
+        view.choice->SetEnabled(enabled);
     }
     if (view.list != nullptr)
     {

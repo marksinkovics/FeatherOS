@@ -78,7 +78,6 @@ Proposed in the two designs, with a time but no plan yet:
 | Num Lock state: keypad digits always type digits | The owner: no Num Lock bit for now | Kernel key events | S | `docs/design/M41.md` 8; owner, 2026-11-29 |
 | Several outputs (more than one screen) | Left out of M39 | A display driver | L | `docs/design/M39.md` "Left out" |
 | Quill: a persistent file index; commands registered by apps | "Decide later"; M42 walks directories without an index | M42 A5 | M | `docs/design/GUI.md` 15, Open 1 |
-| Icons for the Settings panes and the whole app family | Design work not done; panes use generic tiles | Artwork | S | `docs/design/GUI.md` 15, Open 3; `docs/design/gui/HANDOFF.md` "Backlog" |
 | The user picker and the guest account | Hidden while there is one user | Users (security design) | S | `docs/plans/gui-plan.md` D4, assumption 5 |
 | Battery and sound items in the menu bar, the Wi-Fi switch, the Sound and Power panes, Sleep | No drivers; shown disabled with the reason | ACPI, sound and Wi-Fi drivers | S each, after the drivers | `docs/plans/gui-plan.md` D16; `docs/design/GUI.md` 14 item 8 |
 | The Sharing pane's remote shell | Listed as "planned" in the pane | The remote shell idea | S | `docs/design/GUI.md` 9 |
@@ -144,8 +143,8 @@ Also in `docs/ideas.md`: "A basic browser and 3D graphics", "Image viewer", "Gam
 | Devanagari and other Indic scripts, Thai, Khmer | "Not planned": needs a run-time GSUB and GPOS engine (4 000 to 6 000 lines, doc) and, for Thai, a dictionary | X8, X9 | L | same, 1.1, "Alternatives weighed" |
 | Emoji | "Not planned": the 4-bit glyph format has no colour | A colour glyph format | L | same, 1.1 |
 | Vietnamese, Latin Extended-B and Additional, polytonic Greek | A repertoire line, about +0.6 MB (doc estimate); what is left of the owner's question 1 is open | X3 | S | same, 1.1, 10 |
-| A second font weight (bold); Inter's contextual alternates | One regular weight per family; about 1.5 MB more font data for bold | FFNT generator | M | `docs/design/GUI.md` 15, Open 2; `docs/design/M34.md`; same design, 9 |
-| Styled text in editable areas: bold, italic, underline, strikethrough and size for a selection (styled runs kept through edits, mixed line heights, the controls to apply them) | Owner, 2026-12-02: postponed to a later milestone; days of work, and bold and italic need fonts first (the bold row above; italic or a synthetic oblique) | The bold row above, an editor such as Quill (M42 A5b, M44) | L | owner, 2026-12-02 |
+| Inter's contextual alternates | FFNT generator | M | `docs/design/M34.md`, 9 |
+| Styled text in editable areas: bold, italic, underline, strikethrough and size for a selection (styled runs kept through edits, mixed line heights, the controls to apply them) | Owner, 2026-12-02: postponed to a later milestone; days of work, and italic needs a font or a synthetic oblique first (bold exists in the sans heading sizes) | Italic, an editor such as Quill (M42 A5b, M44) | L | owner, 2026-12-02 |
 | Hyphenation; dictionary-order sorting per language; search that ignores accents | Deferred in the design | X2 | M | same, 9, 1.10 |
 | GPOS mark anchors (marks are placed by a rule) | With X8 or X9 | X3 | M | same, 9 |
 | FAT16 long names beyond ASCII and 63 characters | "Left for M19's FAT work" | M19 Part 1 | S | `docs/milestones/M22.md` (line 65); `CLAUDE.md` limits |

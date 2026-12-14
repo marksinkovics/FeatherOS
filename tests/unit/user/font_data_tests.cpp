@@ -1086,13 +1086,14 @@ TEST_CASE("blending is exact at both ends and per channel between", "[font]")
 
 TEST_CASE("every committed font parses and has its family's shape", "[font]")
 {
-    const std::vector<std::pair<std::string, bool>> families = {{"mono", true}, {"sans", false}};
+    const std::vector<std::pair<std::string, bool>> families = {
+        {"mono", true}, {"sans", false}, {"sans-bold", false}};
     const std::vector<int> sizes = {16, 20, 24, 32, 48, 64};
     for (const auto& [family, monospace] : families)
     {
         for (const int size : sizes)
         {
-            if (monospace && size > 32)
+            if ((monospace && size > 32) || (family == "sans-bold" && (size < 20 || size > 48)))
             {
                 continue;
             }
@@ -1312,7 +1313,7 @@ TEST_CASE("renderings match the checksums written by tools/fonts/ffnt.py", "[fon
         CHECK(checksum.str() == fields[1]);
         ++checked;
     }
-    CHECK(checked == 117);
+    CHECK(checked == 216);
 }
 
 namespace
@@ -1326,11 +1327,12 @@ constexpr char32_t Marks[] = {0x300, 0x301, 0x302, 0x303, 0x304, 0x306, 0x307,
 TEST_CASE("the 13 combining marks are in every committed font with no advance and no class",
           "[font]")
 {
-    for (const std::string family : {"mono", "sans"})
+    for (const std::string family : {"mono", "sans", "sans-bold"})
     {
         for (const int size : {16, 20, 24, 32, 48, 64})
         {
-            if (family == "mono" && size > 32)
+            if ((family == "mono" && size > 32) ||
+                (family == "sans-bold" && (size < 20 || size > 48)))
             {
                 continue;
             }
@@ -1376,9 +1378,11 @@ TEST_CASE("the 13 combining marks are in every committed font with no advance an
 TEST_CASE("the committed sans fonts have equal-width tabular digits and mono fonts none",
           "[font]")
 {
-    for (const int size : {16, 20, 24, 32, 48, 64})
+    for (const char* file : {"sans-16", "sans-20", "sans-24", "sans-30", "sans-32", "sans-36",
+                             "sans-48", "sans-64", "sans-bold-20", "sans-bold-24", "sans-bold-30",
+                             "sans-bold-32", "sans-bold-36", "sans-bold-48"})
     {
-        const std::string name = "sans-" + std::to_string(size);
+        const std::string name = file;
         INFO(name);
         const Bytes bytes = ReadFile(FontPath(name + ".ffnt"));
         FontView view;

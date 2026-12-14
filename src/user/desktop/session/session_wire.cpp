@@ -2,6 +2,7 @@
 
 #include "user/desktop/session/control.h"
 #include "user/desktop/session/registry.h"
+#include "user/desktop/session/removable.h"
 
 #include <string.h>
 
@@ -24,6 +25,8 @@ constexpr FrameLayout RequestLayouts[] = {
      NoteLength},
     {static_cast<uint16_t>(SessionOp::GrantChange), sizeof(GrantChange),
      offsetof(GrantChange, path), GrantPathLength},
+    {static_cast<uint16_t>(SessionOp::Removable), sizeof(Removable), offsetof(Removable, disk),
+     RemovableDiskLength},
 };
 
 constexpr FrameLayout ReplyLayouts[] = {
@@ -46,7 +49,7 @@ bool IsRequest(SessionOp op)
 {
     return op == SessionOp::Launch || op == SessionOp::LaunchDocument ||
            op == SessionOp::EndSession || op == SessionOp::LaunchNote ||
-           op == SessionOp::GrantChange;
+           op == SessionOp::GrantChange || op == SessionOp::Removable;
 }
 
 bool Valid(SessionOp op, const SessionBody& body)
@@ -63,6 +66,8 @@ bool Valid(SessionOp op, const SessionBody& body)
         return ValidEndSession(body.end);
     case SessionOp::GrantChange:
         return ValidGrantChange(body.grant);
+    case SessionOp::Removable:
+        return ValidRemovable(body.removable);
     case SessionOp::Result:
         return ValidResult(body.result);
     }
@@ -132,9 +137,16 @@ bool ValidEndSession(const EndSession& end)
     return kind >= EndLogOut && kind <= EndShutDown;
 }
 
+bool ValidRemovable(const Removable& removable)
+{
+    return removable.action >= RemovableMount && removable.action <= RemovableEject &&
+           ValidDiskName(
+               std::string_view(removable.disk, strnlen(removable.disk, RemovableDiskLength)));
+}
+
 bool ValidResult(const Result& result)
 {
-    return result.status <= static_cast<uint32_t>(LaunchStatus::NoScreen);
+    return result.status <= static_cast<uint32_t>(LaunchStatus::Failed);
 }
 
 bool MayRequest(SessionOp op, uint32_t roles)
@@ -149,6 +161,9 @@ bool MayRequest(SessionOp op, uint32_t roles)
         return (roles & RoleShell) != 0;
     case SessionOp::GrantChange:
         return (roles & (RoleSettings | RolePortal)) != 0;
+    // Judged by the peer's attested credentials instead (JudgeMountRequest).
+    case SessionOp::Removable:
+        return true;
     case SessionOp::Result:
         return false;
     }
@@ -226,6 +241,13 @@ SessionRequest::Step SessionRequest::Offer(const SessionMessage& message)
             m_state = State::Done;
             return Step::Complete;
         }
+        if (message.op == SessionOp::Removable)
+        {
+            m_kind = SessionOp::Removable;
+            m_removable = message.body.removable;
+            m_state = State::Done;
+            return Step::Complete;
+        }
         if (message.op != SessionOp::Launch)
         {
             return fail();
@@ -293,6 +315,11 @@ const EndSession& SessionRequest::EndRequest() const
 const GrantChange& SessionRequest::GrantRequest() const
 {
     return m_grant;
+}
+
+const Removable& SessionRequest::RemovableRequest() const
+{
+    return m_removable;
 }
 
 size_t EncodeSession(SessionOp op, const void* body, size_t body_size, uint8_t* out,

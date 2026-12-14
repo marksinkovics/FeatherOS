@@ -64,19 +64,20 @@ size_t KeyCount(std::string_view text)
 
 } // namespace
 
-Edit SetAutologin(std::string_view text, std::string_view value, std::string* out)
+namespace
 {
-    if (value != "off" && !Auth::ValidName(value.data(), value.size()))
-    {
-        return Edit::Refused;
-    }
+
+// Replaces every `key` line of /etc/session by one.
+Edit SetSessionKey(std::string_view text, std::string_view key, std::string_view value,
+                   std::string* out)
+{
     if (text.size() > SessionLimit)
     {
         return Edit::TooLarge;
     }
     std::string next =
-        Filtered(text, [](std::string_view line) { return line.substr(0, 10) != "autologin="; });
-    next.append("autologin=");
+        Filtered(text, [key](std::string_view line) { return line.substr(0, key.size()) != key; });
+    next.append(key);
     next.append(value);
     next.push_back('\n');
     if (!Fits(next, SessionLimit) || KeyCount(next) > SessionKeyLimit)
@@ -85,6 +86,26 @@ Edit SetAutologin(std::string_view text, std::string_view value, std::string* ou
     }
     *out = std::move(next);
     return Edit::Done;
+}
+
+} // namespace
+
+Edit SetAutologin(std::string_view text, std::string_view value, std::string* out)
+{
+    if (value != "off" && !Auth::ValidName(value.data(), value.size()))
+    {
+        return Edit::Refused;
+    }
+    return SetSessionKey(text, "autologin=", value, out);
+}
+
+Edit SetScale(std::string_view text, std::string_view value, std::string* out)
+{
+    if (value != "100" && value != "125" && value != "150" && value != "200")
+    {
+        return Edit::Refused;
+    }
+    return SetSessionKey(text, "scale=", value, out);
 }
 
 Edit SetNameserver(std::string_view text, std::string_view address, std::string* out)
@@ -163,12 +184,13 @@ bool ReplaceFile(Files& files, const char* path, std::string_view text)
 
 Outcome Apply(Files& files, Command command, std::string_view value)
 {
-    const char* path = command == Command::Autologin ? SessionPath
-                       : command == Command::Dns     ? ResolverPath
-                                                     : DisabledPath;
-    const size_t limit = command == Command::Autologin ? SessionLimit
-                         : command == Command::Dns     ? ResolverLimit
-                                                       : DisabledLimit;
+    const bool session = command == Command::Autologin || command == Command::Scale;
+    const char* path = session                   ? SessionPath
+                       : command == Command::Dns ? ResolverPath
+                                                 : DisabledPath;
+    const size_t limit = session                   ? SessionLimit
+                         : command == Command::Dns ? ResolverLimit
+                                                   : DisabledLimit;
     if (command == Command::Dhcp && value != "on" && value != "off")
     {
         return Outcome::BadValue;
@@ -211,6 +233,9 @@ Outcome Apply(Files& files, Command command, std::string_view value)
         break;
     case Command::Dhcp:
         edit = SetDhcp(text, value == "on", &next);
+        break;
+    case Command::Scale:
+        edit = SetScale(text, value, &next);
         break;
     }
     if (edit == Edit::Refused)

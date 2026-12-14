@@ -94,6 +94,7 @@ constexpr std::string_view BarCommandNewWindow = "app.new_window";
 constexpr std::string_view BarCommandSnap = "window.snap";
 constexpr std::string_view BarCommandOpenTerminal = "terminal.open";
 constexpr std::string_view BarCommandOpenSettings = "settings.open";
+constexpr std::string_view BarCommandWorkspaceSettings = "settings.workspaces";
 
 struct BarMenu
 {
@@ -149,6 +150,8 @@ public:
     uint32_t Workspace() const;
     uint32_t WorkspaceCount() const;
     bool Occupied(uint32_t workspace) const;
+    // The workspaces item's right-click list.
+    BarMenu WorkspaceMenu() const;
     // 0 with no focused window.
     uint32_t FocusedApp() const;
     // Items of the bar not shown, the unused "..." not counted.
@@ -177,7 +180,7 @@ private:
     bool m_network_up = false;
     uint32_t m_workspace = 1;
     uint32_t m_workspace_count = 1;
-    uint32_t m_occupied = 0; // bit n-1 for workspace n
+    uint32_t m_windows[BarMaxWorkspaces] = {};
     uint32_t m_focused_app = 0;
     size_t m_left_out = 0;
 };

@@ -6,7 +6,7 @@
 
 namespace S = FeatherOS::Desktop::Session;
 
-TEST_CASE("session config: only scale=200 asks for 200%", "[session]")
+TEST_CASE("session config: the scales are 100, 125, 150 and 200%", "[session]")
 {
     CHECK(S::SessionScale("") == 1000);
     CHECK(S::SessionScale("scale=100\n") == 1000);
@@ -16,7 +16,9 @@ TEST_CASE("session config: only scale=200 asks for 200%", "[session]")
     CHECK(S::SessionScale("scale=200\nscale=100\n") == 1000);
     CHECK(S::SessionScale("scale=2000\n") == 1000);
     CHECK(S::SessionScale("scale=200 \n") == 1000);
-    CHECK(S::SessionScale("scale=150\n") == 1000);
+    CHECK(S::SessionScale("scale=125\n") == 1250);
+    CHECK(S::SessionScale("scale=150\n") == 1500);
+    CHECK(S::SessionScale("scale=175\n") == 1000);
     CHECK(S::SessionScale(" scale=200\n") == 1000);
 }
 

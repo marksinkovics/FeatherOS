@@ -515,7 +515,7 @@ void QuillPanel::Build()
     keys.escape = [this] { Escape(); };
     auto field = std::make_unique<Field>(*m_window, std::move(keys));
     m_field = field.get();
-    field->SetBare(UI::TypeRole::Title, QuillInputHeight);
+    field->SetBare(UI::TypeRole::Large, QuillInputHeight);
     field->SetPlaceholder("Search or type a command");
     field->SetLabel("Search or type a command");
     field->SetText(m_state.Text());

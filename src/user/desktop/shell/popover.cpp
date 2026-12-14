@@ -500,7 +500,7 @@ void ClockPopover::Build(int64_t epoch_seconds, bool fresh)
     panel->SetSpacing(PopoverGap);
     panel->SetPadding({design.left + PopoverPadding, design.top + PopoverPadding,
                        design.right + PopoverPadding, design.bottom + PopoverPadding});
-    panel->Add(std::make_unique<UI::Label>(ClockTime(epoch_seconds), UI::TypeRole::Title));
+    panel->Add(std::make_unique<UI::Label>(ClockTime(epoch_seconds), UI::TypeRole::Large));
     panel->Add(
         std::make_unique<UI::Label>(ClockDate(epoch_seconds), UI::TypeRole::Body, UI::Tone::Muted));
     panel->Add(MakeMonth(MonthOf(ZoneSeconds(epoch_seconds))));

@@ -3,6 +3,7 @@
 
 #include "user/desktop/session/launch_plan.h"
 #include "user/desktop/session/registry.h"
+#include "user/desktop/session/removable.h"
 #include "user/desktop/session/session_wire.h"
 #include "user/desktop/session/supervisor.h"
 #include "user/syscall_abi.h"
@@ -27,6 +28,8 @@ struct SessionReply
 {
     uint32_t status = 0; // LaunchStatus
     uint64_t process = 0;
+    // The connection ends with no answer.
+    bool disconnect = false;
 };
 
 class SessionBackend
@@ -48,6 +51,9 @@ public:
     // docs/design/folder-grants.md 6; asker is the peer's process.
     virtual SessionReply ChangeGrant(const GrantChange& change, uint32_t asker_roles,
                                      uint64_t asker) = 0;
+    // `peer` is what the kernel attested at accept, never anything the request says.
+    virtual SessionReply Removable(const Session::Removable& request,
+                                   const RemovablePeer& peer) = 0;
 };
 
 class SessionServer
@@ -55,8 +61,10 @@ class SessionServer
 public:
     explicit SessionServer(SessionBackend& backend);
 
-    // A peer whose uid is not given is admitted to nothing that depends on it.
-    int Open(uint64_t peer_process, int64_t now, uint32_t peer_uid = User::KeepId);
+    // A peer whose uid is not given is admitted to nothing that depends on it; one without
+    // attested credentials (`removable.valid`) to no removable disk.
+    int Open(uint64_t peer_process, int64_t now, uint32_t peer_uid = User::KeepId,
+             const RemovablePeer& removable = RemovablePeer());
     void Close(int slot);
     size_t Count() const;
 
@@ -93,6 +101,7 @@ private:
         uint64_t peer = 0;
         uint32_t uid = User::KeepId;
         bool shell = false;
+        RemovablePeer removable;
         int64_t deadline = 0;
         SessionDecoder decoder{SessionDirection::Requests};
         SessionRequest request;
@@ -120,7 +129,8 @@ private:
 class DesktopBackend final : public SessionBackend
 {
 public:
-    DesktopBackend(const Registry& registry, Supervisor& supervisor);
+    DesktopBackend(const Registry& registry, Supervisor& supervisor,
+                   RemovableHost* removable = nullptr);
 
     uint32_t RolesOf(uint64_t process) override;
     bool AdmitsUser(uint32_t uid) override;
@@ -129,6 +139,7 @@ public:
     SessionReply EndSession(uint32_t kind, int64_t now) override;
     SessionReply ChangeGrant(const GrantChange& change, uint32_t asker_roles,
                              uint64_t asker) override;
+    SessionReply Removable(const Session::Removable& request, const RemovablePeer& peer) override;
 
 private:
     struct Ring
@@ -141,6 +152,7 @@ private:
 
     const Registry& m_registry;
     Supervisor& m_supervisor;
+    RemovableHost* m_removable;
     Ring m_shell_launches;
     Ring m_other_launches;
 };

@@ -63,12 +63,17 @@ size_t IconGrid::Add(Item item)
 
 size_t IconGrid::AddItem(std::string_view text, GlyphId glyph, Tone tone)
 {
-    return Add({std::string(text), glyph, std::nullopt, tone});
+    return Add({std::string(text), glyph, std::nullopt, tone, std::nullopt});
 }
 
 size_t IconGrid::AddAppItem(std::string_view text, AppId app)
 {
-    return Add({std::string(text), std::nullopt, app, Tone::Accent});
+    return Add({std::string(text), std::nullopt, app, Tone::Accent, std::nullopt});
+}
+
+size_t IconGrid::AddTileItem(std::string_view text, GlyphId glyph, uint32_t color)
+{
+    return Add({std::string(text), glyph, std::nullopt, Tone::Accent, color});
 }
 
 void IconGrid::RemoveItem(size_t index)
@@ -651,6 +656,13 @@ void IconGrid::PaintCell(Graphics::Canvas& canvas, const Theme& theme, const Rec
     if (item.app)
     {
         DrawAppTile(canvas, icon, MakeAppTile(*item.app, theme), TileStyle::Full, Scale());
+    }
+    else if (item.color && item.glyph)
+    {
+        AppTile tile = MakeAppTile(AppId::Settings, theme);
+        tile.glyph = *item.glyph;
+        tile.color = 0xFF000000U | *item.color;
+        DrawAppTile(canvas, icon, tile, TileStyle::Full, Scale());
     }
     else if (item.glyph)
     {

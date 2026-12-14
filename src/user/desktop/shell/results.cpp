@@ -292,7 +292,9 @@ std::vector<Candidate> SettingsCandidates()
         candidate.description = "Settings · " + std::string(SettingsPanes::GroupName(pane.group));
         candidate.keys =
             "settings preferences " + std::string(SettingsPanes::GroupName(pane.group));
-        candidate.glyph = UI::GlyphId::Sliders;
+        candidate.glyph = pane.glyph;
+        candidate.has_color = true;
+        candidate.color = SettingsPanes::TileColor(pane.group);
         list.push_back(std::move(candidate));
     }
     return list;

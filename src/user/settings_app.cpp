@@ -1,3 +1,5 @@
+#include "user/desktop/session/session_client.h"
+#include "user/ui/scale.h"
 #include "user/apps/settings/view.h"
 #include "user/command_line.h"
 #include "user/desktop/client/connection.h"
@@ -208,6 +210,11 @@ public:
         return eject(disk.c_str()) == 0 ? 0 : errno;
     }
 
+    int Removable(uint32_t action, const std::string& name) override
+    {
+        return FeatherOS::Desktop::Session::RemovableError(action, name);
+    }
+
     std::vector<std::string> ZoneNames() override
     {
         return FeatherOS::User::Zones::ShippedZones();
@@ -317,9 +324,9 @@ int main(int argc, char** argv)
     }
     UI::Application application(connection);
     application.SetQuitsWithLastWindow(true);
-    const UI::Size size =
-        SettingsApp::WindowSizeFor(static_cast<int32_t>(connection.OutputHeight()),
-                                   connection.OutputScale() == 2000 ? 2000 : 1000);
+    const UI::Size size = SettingsApp::WindowSizeFor(
+        static_cast<int32_t>(connection.OutputHeight()),
+        UI::SupportedScale(static_cast<int32_t>(connection.OutputScale())));
     UI::Window* window = application.OpenWindow("Settings", size);
     if (window == nullptr)
     {

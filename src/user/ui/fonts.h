@@ -16,7 +16,8 @@ namespace FeatherOS::UI
 // `scale` at or below 0 is 1000.
 Text::Style StyleOf(TypeRole role, int32_t scale = 1000);
 
-// The fonts that draw a style: its own file, read from "<directory><family>-<line_px>.ffnt" on the
+// The fonts that draw a style: its own file, read from "<directory><family>-<line_px>.ffnt",
+// "sans-bold-<line_px>.ffnt" for a bold style whose size has one (else regular), on the
 // first use of that file and kept; a file that is missing or malformed gives the console font. A
 // line_px without a file is the nearest size not above it, as StyleOf finds it. The reference
 // stays valid for the life of the program, also across SetFontDirectory. Callable from any thread.

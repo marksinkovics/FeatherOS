@@ -53,6 +53,29 @@ TEST_CASE(
     CHECK(stick[1].eject.empty());
 }
 
+TEST_CASE("settings facts M51.1: a removable volume offers Mount, or Unmount from /media only",
+          "[settings][facts][removable]")
+{
+    Facts facts;
+    facts.partitions = "vda    65536 512 virtio\nvda1   16384 512 ext4\n"
+                       "sdb    4096 512 usb removable rw\nsdb1   1024 512 fat16\n"
+                       "sdb2   1024 512 ext4\nsdb3   1024 512 ext2\nsdb4   1024 512 -\n"
+                       "sdc    4096 512 usb removable rw ejected\nsdc1   1024 512 fat16\n";
+    facts.mounts = "vda1 / ext4 rw 0 0\nsdb2 /media/sdb2 ext4 rw 0 0\nsdb3 /mnt ext2 rw 0 0\n";
+    const std::vector<InfoRow> rows = DiskRows(facts);
+    REQUIRE(rows.size() == 9);
+    CHECK(rows[1].mount.empty());
+    CHECK(rows[3].mount == "sdb1");
+    CHECK(rows[4].unmount == "sdb2");
+    CHECK(rows[4].mount.empty());
+    // Mounted elsewhere by the administrator, no file system, an ejected disk: nothing.
+    for (const size_t index : {size_t{5}, size_t{6}, size_t{8}})
+    {
+        CHECK(rows[index].mount.empty());
+        CHECK(rows[index].unmount.empty());
+    }
+}
+
 TEST_CASE("settings facts T18: no partitions text is not available, an empty list is none",
           "[settings][facts]")
 {

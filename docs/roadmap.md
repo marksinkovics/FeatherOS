@@ -67,6 +67,10 @@ One file per milestone, with its plan and completion record.
 - 48. [UI Testing](milestones/M48.md): Complete, merged into `main` 2026-12-09; host scene harness, compositor time, guest `uitest`; shell and Calculator in the harness (T8, T9) merged 2026-12-10; guest screenshots and input (S7) done in M49
 - 49. [Screenshots And Input Injection](milestones/M49.md): Complete, merged into `main` 2026-12-11; PNG writer, capture request, user screenshots, `uitest screenshot`, input injection in test builds
 - 50. Frame Pacing: Idea, design only (`docs/ideas.md`)
+- 51. Desktop Completion: In progress (`docs/plans/m51-m54.md`)
+- 52. Type And Scales: In progress (same plan)
+- 53. Sound: In progress (same plan)
+- 54. Power And Network Hardware: Planned (same plan)
 
 ## Architecture Boundaries
 

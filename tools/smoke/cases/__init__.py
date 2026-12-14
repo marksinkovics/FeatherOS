@@ -149,8 +149,8 @@ SWITCHES = {
         PolishCase(),
         "Run desktop with the shell on a full home volume and kill an app "
         "(POLISH_PART=states): the almost-full and quit notices and their "
-        "buttons; or, with SCALE=200 (POLISH_PART=scale), compare the "
-        "desktop, two windows and the login screen with guirender at 200%%",
+        "buttons; or, with SCALE=125, 150 or 200 (POLISH_PART=scale), "
+        "compare the desktop, two windows and the login screen with guirender",
     ),
     "session": (
         SessionCase(),

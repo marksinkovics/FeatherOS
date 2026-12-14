@@ -65,6 +65,7 @@ class Family:
     licence_output: str
     monospace: bool
     sizes: tuple[int, ...]
+    style: str = "Regular"
 
 
 FAMILIES = (
@@ -84,7 +85,17 @@ FAMILIES = (
         "OFL-Inter.txt",
         "LICENSE-Inter.txt",
         False,
-        (16, 20, 24, 32, 40, 48, 64),
+        (16, 20, 24, 30, 32, 36, 40, 48, 64),
+    ),
+    Family(
+        "sans-bold",
+        "Inter",
+        "Inter-Bold.ttf",
+        "OFL-Inter.txt",
+        "LICENSE-Inter.txt",
+        False,
+        (20, 24, 30, 32, 36, 40, 48),
+        "Bold",
     ),
 )
 
@@ -823,7 +834,7 @@ def notice_for(family: Family, versions: dict[str, tuple[str, str]]) -> str:
     copyright_line = licence.splitlines()[0].strip()
     version = versions[family.ttf][1]
     return (
-        f"Derived from {family.display} Regular {version}. "
+        f"Derived from {family.display} {family.style} {version}. "
         f"{copyright_line}. "
         f"SIL Open Font License 1.1, see {family.licence_output}. "
         "Pre-rendered by tools/fonts/generate.py."
@@ -837,8 +848,9 @@ def readme_text(versions: dict[str, tuple[str, str]]) -> str:
         "The .ffnt files in this folder are bitmap fonts in FeatherOS's own",
         "FFNT format. tools/fonts/generate.py pre-rendered them from the",
         "TrueType fonts below, which are licensed under the SIL Open Font",
-        "License 1.1. They are not the original fonts and are named mono-N",
-        "and sans-N after their family kind and line height in pixels.",
+        "License 1.1. They are not the original fonts and are named mono-N,",
+        "sans-N and sans-bold-N after their family kind, weight and line",
+        "height in pixels.",
         "",
     ]
     for family in FAMILIES:
@@ -850,8 +862,8 @@ def readme_text(versions: dict[str, tuple[str, str]]) -> str:
         )
         version = versions[family.ttf][1]
         lines += [
-            f"{family.name}-*.ffnt: derived from {family.display} Regular "
-            f"{version}",
+            f"{family.name}-*.ffnt: derived from {family.display} "
+            f"{family.style} {version}",
             f"  {copyright_line}",
             f"  Licence: {family.licence_output}",
             "",

@@ -192,7 +192,7 @@ int32_t DrawTypeRoles(const Context& context, int32_t y)
     {
         TypeRole role;
         const char* name;
-    } roles[TypeRoleCount] = {
+    } roles[] = {
         {TypeRole::Body, "Body"},       {TypeRole::Heading, "Heading"}, {TypeRole::Title, "Title"},
         {TypeRole::Display, "Display"}, {TypeRole::Clock, "12:48"},     {TypeRole::Mono, "Mono"},
     };

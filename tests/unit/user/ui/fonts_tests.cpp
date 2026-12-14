@@ -62,7 +62,8 @@ struct TemporaryDirectory
 };
 
 constexpr UI::TypeRole Roles[] = {UI::TypeRole::Body,  UI::TypeRole::Heading, UI::TypeRole::Title,
-                                  UI::TypeRole::Display, UI::TypeRole::Clock, UI::TypeRole::Mono};
+                                  UI::TypeRole::Display, UI::TypeRole::Clock, UI::TypeRole::Mono,
+                                  UI::TypeRole::Large};
 
 bool IsConsole(const Font& font)
 {
@@ -265,7 +266,13 @@ TEST_CASE("ui fonts: a role's style at a scale is the nearest size not above it"
         {UI::TypeRole::Mono, 1250, Text::Family::Mono, 20},
         {UI::TypeRole::Mono, 3000, Text::Family::Mono, 32},
         {UI::TypeRole::Heading, 2000, Text::Family::Sans, 40},
-        {UI::TypeRole::Heading, 1500, Text::Family::Sans, 24},
+        {UI::TypeRole::Heading, 1250, Text::Family::Sans, 24},
+        {UI::TypeRole::Heading, 1500, Text::Family::Sans, 30},
+        {UI::TypeRole::Title, 1250, Text::Family::Sans, 30},
+        {UI::TypeRole::Title, 1500, Text::Family::Sans, 36},
+        {UI::TypeRole::Large, 1500, Text::Family::Sans, 36},
+        {UI::TypeRole::Clock, 1500, Text::Family::Sans, 64},
+        {UI::TypeRole::Large, 1000, Text::Family::Sans, 24},
     };
     for (const Case& test : cases)
     {
@@ -273,7 +280,9 @@ TEST_CASE("ui fonts: a role's style at a scale is the nearest size not above it"
         INFO("role " << UI::FontName(test.role) << " at " << test.scale);
         CHECK(style.family == test.family);
         CHECK(style.line_px == test.line_px);
-        CHECK(style.weight == Text::Weight::Regular);
+        const bool bold =
+            test.role == UI::TypeRole::Heading || test.role == UI::TypeRole::Title;
+        CHECK(style.weight == (bold ? Text::Weight::Bold : Text::Weight::Regular));
         CHECK(style.language == 0);
         CHECK_FALSE(style.tabular);
     }
@@ -316,6 +325,24 @@ TEST_CASE("ui fonts: every role at 100% and 200% is design 1.9's table, Clock on
             CHECK_FALSE(&set.Primary().View() == &Font::Console()->View());
             CHECK(set.LineHeight() == style.line_px);
         }
+    }
+}
+
+TEST_CASE("ui fonts: bold has its own file where there is one, else regular", "[ui]")
+{
+    namespace Text = FeatherOS::Text;
+    const RestoreFonts restore;
+    UI::SetFontDirectory(SystemFonts.c_str());
+    for (const uint16_t size : {16, 20, 24, 32, 40, 48, 64})
+    {
+        INFO("size " << size);
+        Text::Style regular;
+        regular.line_px = size;
+        Text::Style bold = regular;
+        bold.weight = Text::Weight::Bold;
+        const Text::FontSet& set = UI::FontSetOf(bold);
+        CHECK(set.LineHeight() == size);
+        CHECK((&set != &UI::FontSetOf(regular)) == (size >= 20 && size <= 48));
     }
 }
 

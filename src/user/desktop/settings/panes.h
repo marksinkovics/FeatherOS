@@ -1,6 +1,8 @@
 #ifndef FEATHEROS_USER_DESKTOP_SETTINGS_PANES_H
 #define FEATHEROS_USER_DESKTOP_SETTINGS_PANES_H
 
+#include "user/ui/glyph_ids.h"
+
 #include <stdint.h>
 
 #include <span>
@@ -76,9 +78,12 @@ struct Pane
     std::span<const Row> rows;
     std::string_view sentence;
     Info info = Info::None;
+    UI::GlyphId glyph = UI::GlyphId::Gear;
 };
 
 std::span<const Pane> Panes();
+// 0xRRGGBB: panes are coloured by group, as apps are by category.
+uint32_t TileColor(Group group);
 const Pane* FindPane(std::string_view id);
 std::string_view GroupName(Group group);
 

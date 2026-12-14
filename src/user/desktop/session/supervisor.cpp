@@ -1720,6 +1720,11 @@ bool Supervisor::AdmitsUser(uint32_t uid) const
     return uid == 0 || (m_machine.HasSession() && uid == m_machine.SessionUser());
 }
 
+uint32_t Supervisor::SessionUser() const
+{
+    return m_machine.HasSession() ? m_machine.SessionUser() : 0;
+}
+
 bool Supervisor::CompositorRunning() const
 {
     return m_phase == Phase::Running;

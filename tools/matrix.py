@@ -501,6 +501,23 @@ CASES = [
         SCALE="200",
         SCREEN="1920x1080",
     ),
+    # The same at 125% and 150% (M52.2).
+    *Both(
+        550,
+        "polish_scale125",
+        POLISH_TEST=ON,
+        POLISH_PART="scale",
+        SCALE="125",
+        SCREEN="1920x1080",
+    ),
+    *Both(
+        552,
+        "polish_scale150",
+        POLISH_TEST=ON,
+        POLISH_PART="scale",
+        SCALE="150",
+        SCREEN="1920x1080",
+    ),
     # The default screen at 1920x1080 against guirender (M42 A10, T33).
     Case(
         "226_x86_64_shell_ui_1080p",
@@ -708,6 +725,9 @@ CASES = [
     *Both(403, "session_autologin", SESSION_TEST=ON, SESSION_PART="autologin"),
     # Apps survive a compositor restart, the Calculator, also while locked.
     *Both(410, "session_restart", SESSION_TEST=ON, SESSION_PART="restart"),
+    # Security T26 and T30's removable cases: a hostile ext4 stick mounted
+    # through desktop's request (docs/design/removable-mount.md).
+    *Both(510, "session_mount", SESSION_TEST=ON, SESSION_PART="mount"),
     Case(
         "248_x86_64_session_lock_1080p",
         "x86_64",

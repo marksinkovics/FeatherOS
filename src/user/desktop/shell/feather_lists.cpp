@@ -51,6 +51,8 @@ FeatherEntry PaneOf(const Candidate& pane, bool installed)
     row.name = pane.name;
     row.description = pane.description;
     row.glyph = pane.glyph;
+    row.has_color = pane.has_color;
+    row.color = pane.color;
     row.enabled = installed;
     if (!installed)
     {

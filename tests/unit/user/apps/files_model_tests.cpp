@@ -320,7 +320,10 @@ TEST_CASE("a volume's disk is the removable disk its source is listed under", "[
         "sda1 /media/sda1 fat16 rw 0 0\n"
         "sdb1 /media/sdb1 fat16 rw 0 0\n";
     const std::vector<Place> places = BuildPlaces("/home/mark", mounts, partitions);
-    REQUIRE(places.size() == 9);
+    // sdd1, removable and mounted nowhere, is offered last.
+    REQUIRE(places.size() == 10);
+    CHECK(places[9].mountable);
+    CHECK(places[9].source == "sdd1");
     CHECK(places[6].path == "/fat");
     CHECK(places[6].source == "vda2");
     CHECK(places[6].disk.empty());
@@ -335,7 +338,7 @@ TEST_CASE("a volume's disk is the removable disk its source is listed under", "[
     const std::vector<Place> labelled =
         BuildPlaces("/home/mark", "sda1 /media/../etc fat16 rw 0 0\nsda1 /media/sda1 fat16 rw 0 0\n",
                     partitions);
-    REQUIRE(labelled.size() == 7);
+    REQUIRE(labelled.size() == 8);
     CHECK(labelled[6].path == "/media/sda1");
     CHECK(labelled[6].disk == "sda");
 }
@@ -383,4 +386,30 @@ TEST_CASE("a link to a folder is listed and shown by the folder's real name", "[
     model.GoTo("/home/dangling");
     CHECK(model.State() == Listing::Failed);
     CHECK(model.Cause() == FeatherOS::Desktop::Trash::Error::NotFound);
+}
+
+TEST_CASE("files places M51.1: a removable volume mounted nowhere is a row that mounts it",
+          "[files][places][removable]")
+{
+    const std::string partitions = "vda    65536 512 virtio\nvda1 1024 512 ext4\n"
+                                   "sda    4096 512 usb removable rw\nsda1 1024 512 fat16\n"
+                                   "sda2 1024 512 ext4\nsda3 1024 512 -\n"
+                                   "sdb    4096 512 usb removable rw ejected\nsdb1 1024 512 fat16\n";
+    const std::vector<Place> places = BuildPlaces(
+        "/home/feather", "vda1 / ext4 rw 0 0\nsda2 /media/sda2 ext4 rw 0 0\n", partitions);
+    std::vector<const Place*> offered;
+    for (const Place& place : places)
+    {
+        if (place.mountable)
+        {
+            offered.push_back(&place);
+        }
+    }
+    REQUIRE(offered.size() == 1);
+    CHECK(offered[0]->source == "sda1");
+    CHECK(offered[0]->path == "/media/sda1");
+    CHECK(offered[0]->disk == "sda");
+    CHECK(RowText(*offered[0]) == "sda1 (not mounted)");
+    CHECK(VolumeOf(places, "/media/sda1/a") == nullptr);
+    CHECK(VolumeOf(places, "/media/sda2/a")->source == "sda2");
 }
