@@ -193,7 +193,8 @@ TEST_CASE("log ring: readers see whole lines while two writers append", "[logrin
                     start = end + 1;
                     const size_t space = line.find(' ', 3);
                     if (line.size() < 4 || line[0] != 'W' || (line[1] != '0' && line[1] != '1') ||
-                        space == std::string::npos || line.substr(space + 1) != std::string(20, 'z'))
+                        space == std::string::npos ||
+                        line.substr(space + 1) != std::string(20, 'z'))
                     {
                         ++failures;
                         return;
@@ -228,4 +229,16 @@ TEST_CASE("log ring: readers see whole lines while two writers append", "[logrin
     REQUIRE(failures.load() == 0);
     const auto lines = Lines(ring.Snapshot());
     REQUIRE_FALSE(lines.empty());
+}
+
+TEST_CASE("a panic's snapshot takes the newest lines without the lock", "[log]")
+{
+    char storage[64];
+    FeatherOS::LogRing ring(storage, sizeof(storage));
+    ring.Append("first", 5);
+    ring.Append("second", 6);
+    char buffer[10];
+    CHECK(ring.SnapshotForPanic(buffer, sizeof(buffer)) == 7);
+    CHECK(std::string(buffer) == "second\n");
+    CHECK(ring.SnapshotForPanic(buffer, 0) == 0);
 }

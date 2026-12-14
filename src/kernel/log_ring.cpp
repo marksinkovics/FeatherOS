@@ -54,6 +54,16 @@ size_t LogRing::Snapshot(char* buffer, size_t buffer_capacity)
         return 0;
     }
     Sync::SpinLockGuard guard(lock);
+    return CopyNewestLocked(buffer, buffer_capacity);
+}
+
+size_t LogRing::SnapshotForPanic(char* buffer, size_t buffer_capacity)
+{
+    return buffer_capacity == 0 ? 0 : CopyNewestLocked(buffer, buffer_capacity);
+}
+
+size_t LogRing::CopyNewestLocked(char* buffer, size_t buffer_capacity)
+{
     uint64_t start = first;
     while (next - start > buffer_capacity - 1)
     {
@@ -107,6 +117,11 @@ void Append(const char* text)
 size_t Snapshot(char* buffer, size_t buffer_capacity)
 {
     return ring.Snapshot(buffer, buffer_capacity);
+}
+
+size_t SnapshotForPanic(char* buffer, size_t buffer_capacity)
+{
+    return ring.SnapshotForPanic(buffer, buffer_capacity);
 }
 
 } // namespace KernelLog
