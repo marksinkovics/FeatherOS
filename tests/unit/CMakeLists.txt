@@ -331,6 +331,7 @@ add_executable(featheros_unit_tests
     user/ui/controls_tests.cpp
     user/ui/dialog_tests.cpp
     user/ui/document_tests.cpp
+    user/ui/error_text_tests.cpp
     user/ui/file_dialog_tests.cpp
     user/ui/file_list_tests.cpp
     user/ui/event_tests.cpp
@@ -842,6 +843,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/ui/dialog.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/directory_lister.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/document.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/error_text.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/document_path.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/fade.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/file_dialog.cpp"
@@ -1189,6 +1191,7 @@ add_executable(guirender
     "${FEATHEROS_ROOT}/src/user/ui/dialog.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/directory_lister.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/document.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/error_text.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/document_path.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/fade.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/file_dialog.cpp"

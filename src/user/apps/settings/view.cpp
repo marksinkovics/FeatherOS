@@ -1,5 +1,6 @@
 #include "view.h"
 
+#include "user/ui/error_text.h"
 #include "user/desktop/session/session_wire.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/icon_grid.h"
@@ -88,7 +89,8 @@ std::string MountNote(bool mount, const std::string& volume, int error)
     case EPERM:
         return "The desktop did not allow this";
     default:
-        return mount ? volume + " could not be mounted: " + std::string(strerror(error))
+        return mount ? volume + " could not be mounted: " +
+                           std::string(UI::DescribeError(UI::KindOfErrno(error)).sentence)
                      : volume + " was not unmounted";
     }
 }

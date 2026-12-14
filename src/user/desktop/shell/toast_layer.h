@@ -44,6 +44,8 @@ public:
         std::function<void(uint64_t serial)> press;
         // The notice's button.
         std::function<void(uint64_t serial)> act;
+        // "Details"; a toast of a notice with details has the button.
+        std::function<void(uint64_t serial)> details;
     };
 
     explicit ToastLayer(Hooks hooks);

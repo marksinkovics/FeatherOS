@@ -108,9 +108,7 @@ public:
         return User::Init::ListStatus::Done;
     }
 
-    void Cancel() override
-    {
-    }
+    void Cancel() override {}
 
     int begins = 0;
     bool fail = false;
@@ -125,7 +123,8 @@ public:
 class FakeRunner final : public UI::AdminRunner
 {
 public:
-    bool Start(const std::vector<std::string>& command, FeatherOS::Desktop::Session::PasswordFeed& feed) override
+    bool Start(const std::vector<std::string>& command,
+               FeatherOS::Desktop::Session::PasswordFeed& feed) override
     {
         ++started;
         argv = command;
@@ -140,9 +139,7 @@ public:
         return true;
     }
 
-    void Cancel() override
-    {
-    }
+    void Cancel() override {}
 
     std::vector<std::string> argv;
     std::string sent;
@@ -153,8 +150,8 @@ public:
 
 bool HasLabel(UI::Widget* widget, std::string_view text)
 {
-    if (auto* label = dynamic_cast<UI::Label*>(widget); label != nullptr &&
-        label->Text().find(text) != std::string::npos)
+    if (auto* label = dynamic_cast<UI::Label*>(widget);
+        label != nullptr && label->Text().find(text) != std::string::npos)
     {
         return true;
     }
@@ -171,7 +168,10 @@ bool HasLabel(UI::Widget* widget, std::string_view text)
 class FakeSystem final : public System
 {
 public:
-    uint64_t UserId() override { return 1000; }
+    uint64_t UserId() override
+    {
+        return 1000;
+    }
 
     int Signal(uint64_t pid, int signal) override
     {
@@ -370,11 +370,10 @@ TEST_CASE("tasks end T26: a refused signal says so and stops there", "[tasks]")
     rig.driver.Run(5000, 500);
     CHECK(rig.system.sent.size() == 1);
     CHECK(SignalFailure("busy", ESRCH) != SignalFailure("busy", EPERM));
-    CHECK(SignalFailure("busy", EIO).find("error 5") != std::string::npos);
+    CHECK(SignalFailure("busy", EIO).find("The disk stopped answering") != std::string::npos);
 }
 
-TEST_CASE("tasks end T26: init and rows of another user stay disabled, with the reason",
-          "[tasks]")
+TEST_CASE("tasks end T26: init and rows of another user stay disabled, with the reason", "[tasks]")
 {
     Rig rig;
     rig.Pick(1);
@@ -449,8 +448,8 @@ TEST_CASE("tasks services T6: the buttons for each kind of row, and never for a 
         CHECK_FALSE(idle.stop);
         CHECK_FALSE(idle.restart);
     }
-    for (const State state : {State::Running, State::Stopped, State::Finished, State::Failed,
-                              State::Disabled})
+    for (const State state :
+         {State::Running, State::Stopped, State::Finished, State::Failed, State::Disabled})
     {
         const Buttons core = buttons(state, true);
         CHECK_FALSE((core.start || core.stop || core.restart));
@@ -492,9 +491,8 @@ TEST_CASE("tasks services T6: the selection stays on its name when the list chan
     Rig rig;
     rig.ShowServices();
     rig.view->ChooseService("dhcp");
-    rig.system.lister.entries.insert(
-        rig.system.lister.entries.begin(),
-        EntryOf("aaa", FeatherOS::User::Init::State::Stopped, 0));
+    rig.system.lister.entries.insert(rig.system.lister.entries.begin(),
+                                     EntryOf("aaa", FeatherOS::User::Init::State::Stopped, 0));
     rig.Frames(View::ServicesPeriodMs + 100);
     UI::TableView& table = rig.view->ServicesTable();
     REQUIRE(table.RowCount() == 5);
@@ -536,8 +534,7 @@ TEST_CASE("tasks services T7: Stop asks, runs the exact command, then lists at o
     rig.driver.Tap(KeyEnter);
     rig.driver.Run(100, 50);
     using Argv = std::vector<std::string>;
-    CHECK(rig.system.runner.argv ==
-          Argv{"/system/sudo", "-S", "/system/service", "stop", "dhcp"});
+    CHECK(rig.system.runner.argv == Argv{"/system/sudo", "-S", "/system/service", "stop", "dhcp"});
     CHECK(rig.system.runner.sent == "feather\n");
     CHECK_FALSE(rig.window.DialogOpen());
     rig.window.Frame(rig.driver.now);

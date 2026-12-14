@@ -63,6 +63,9 @@ public:
     uint32_t CursorColumn() const;
     // Grows with every Print and PrintLn, so a reader can tell that output arrived meanwhile.
     uint64_t OutputCount() const;
+    // A line of `color` through the middle of a content row, across the screen; a redraw of the
+    // row's cells removes it.
+    void DrawRule(uint32_t row, uint32_t color);
     // The text area below the status bar.
     uint32_t ContentRows() const;
     uint32_t Columns() const;

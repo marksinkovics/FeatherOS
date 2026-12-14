@@ -1,4 +1,5 @@
 #include "document.h"
+#include "error_text.h"
 
 #include <algorithm>
 #include <utility>
@@ -434,30 +435,8 @@ Document::Error Document::Save(std::string_view bytes)
 
 const char* DescribeDocumentError(Document::Error error)
 {
-    switch (error)
-    {
-    case Document::Error::None:
-        return "Done.";
-    case Document::Error::NotFound:
-        return "The file or its folder is not there.";
-    case Document::Error::NotPermitted:
-        return "You are not allowed to do that to this file.";
-    case Document::Error::NotAFile:
-        return "This is not a file that can be replaced.";
-    case Document::Error::TooLarge:
-        return "The file is too large.";
-    case Document::Error::NoSpace:
-        return "The disk is full.";
-    case Document::Error::ReadOnly:
-        return "The disk is read-only.";
-    case Document::Error::Busy:
-        return "Another program has the file open. Try again later.";
-    case Document::Error::Damaged:
-        return "What was written does not match; the old file is unchanged.";
-    case Document::Error::Failed:
-        break;
-    }
-    return "The file could not be saved.";
+    return error == Document::Error::None ? "Done"
+                                          : DescribeError(KindOfDocumentError(error)).sentence;
 }
 
 } // namespace FeatherOS::UI

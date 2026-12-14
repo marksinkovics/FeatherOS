@@ -411,6 +411,21 @@ void Term::DrawPlainRow(uint32_t x, uint32_t y, const char* text, uint32_t lengt
     m_framebuffer->draw(x, y, width * TermConfig::CellWidth, TermConfig::CellHeight);
 }
 
+void Term::DrawRule(uint32_t row, uint32_t color)
+{
+    if (m_framebuffer == nullptr || !m_shown || m_graphics || row >= ContentRows())
+    {
+        return;
+    }
+    constexpr uint32_t Thickness = 3;
+    const uint32_t x = m_column_offset * TermConfig::CellWidth;
+    const uint32_t y = (m_row_offset + FirstContentRow + row) * TermConfig::CellHeight +
+                       (TermConfig::CellHeight - Thickness) / 2;
+    const uint32_t width = m_columns * TermConfig::CellWidth;
+    m_framebuffer->drawRectangle(x, y, width, Thickness, color);
+    m_framebuffer->draw(x, y, width, Thickness);
+}
+
 void Term::Blank()
 {
     if (m_framebuffer == nullptr)

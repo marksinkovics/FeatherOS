@@ -362,6 +362,7 @@ add_library(featheros_user_support STATIC
     ui/dialog.cpp
     ui/directory_lister.cpp
     ui/document.cpp
+    ui/error_text.cpp
     ui/document_path.cpp
     ui/portal_client.cpp
     ui/fade.cpp

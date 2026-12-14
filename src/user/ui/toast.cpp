@@ -335,6 +335,19 @@ Rectangle ToastView::DamageArea(const Rectangle& box) const
     return area;
 }
 
+void ToastView::SetSecondAction(std::string_view text, std::function<void()> callback)
+{
+    auto button = std::make_unique<PushButton>(text);
+    button->SetOnActivated(std::move(callback));
+    m_second = button.get();
+    Add(std::move(button));
+}
+
+Widget* ToastView::SecondActionButton() const
+{
+    return m_second;
+}
+
 void ToastView::Arrange(const Rectangle& bounds)
 {
     Widget::Arrange(bounds);
@@ -373,8 +386,15 @@ void ToastView::Arrange(const Rectangle& bounds)
         {box.x + box.width - inset - Px(CloseWidth), y, Px(CloseWidth), Px(CloseHeight)});
     if (m_action != nullptr)
     {
-        m_action->Arrange({left + Px(GlyphSize) + Px(Gap), y + above_action + Px(Gap),
-                           std::min(action.width, text_width), action.height});
+        const int32_t x = left + Px(GlyphSize) + Px(Gap);
+        const int32_t first = std::min(action.width, text_width);
+        m_action->Arrange({x, y + above_action + Px(Gap), first, action.height});
+        if (m_second != nullptr)
+        {
+            const int32_t room = std::max(0, text_width - first - Px(Gap));
+            m_second->Arrange({x + first + Px(Gap), y + above_action + Px(Gap),
+                               std::min(m_second->Measure(room).width, room), action.height});
+        }
     }
 }
 

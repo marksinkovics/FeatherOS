@@ -55,6 +55,9 @@ public:
     void SetAction(std::string_view text, std::function<void()> callback);
     // That button, or null.
     Widget* ActionButton() const;
+    // A second button on the first one's row. After SetAction.
+    void SetSecondAction(std::string_view text, std::function<void()> callback);
+    Widget* SecondActionButton() const;
 
     // The toast this one sits below.
     void SetAbove(const ToastView* above);
@@ -100,6 +103,7 @@ private:
     UI::Label* m_body;
     Widget* m_close;
     Widget* m_action = nullptr;
+    Widget* m_second = nullptr;
     const ToastView* m_above;
     Rectangle m_box;
     Phase m_phase;

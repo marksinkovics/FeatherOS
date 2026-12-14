@@ -113,7 +113,7 @@ UI::Insets ShadowDesignInset(int32_t scale)
 
 std::unique_ptr<UI::Widget> MakeRow(const Notice& notice, int64_t now_ms,
                                     std::function<void()> remove, std::function<void()> act,
-                                    int32_t scale)
+                                    std::function<void()> details, int32_t scale)
 {
     auto row = std::make_unique<UI::Box>(UI::Box::Direction::Row);
     row->SetSpacing(PopoverGap);
@@ -138,6 +138,12 @@ std::unique_ptr<UI::Widget> MakeRow(const Notice& notice, int64_t now_ms,
     {
         auto button = std::make_unique<UI::PushButton>(NoticeActionText(notice.action));
         button->SetOnActivated(std::move(act));
+        text->Add(std::move(button));
+    }
+    if (!notice.details.empty())
+    {
+        auto button = std::make_unique<UI::PushButton>("Details");
+        button->SetOnActivated(std::move(details));
         text->Add(std::move(button));
     }
     row->Add(std::move(text));
@@ -369,6 +375,13 @@ void NoticePopover::Build(const NoticeModel& model, int64_t now_ms, bool fresh)
                     if (m_hooks.act)
                     {
                         m_hooks.act(serial);
+                    }
+                },
+                [this, serial = notice.serial]
+                {
+                    if (m_hooks.details)
+                    {
+                        m_hooks.details(serial);
                     }
                 },
                 m_scale));
