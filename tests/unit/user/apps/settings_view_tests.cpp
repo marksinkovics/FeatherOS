@@ -12,6 +12,7 @@
 
 #include <string.h>
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -139,6 +140,32 @@ public:
     bool may_eject = false;
     int eject_result = 0;
     std::vector<std::string> ejected;
+
+    PrivacyState ReadPrivacy() override
+    {
+        ++privacy_reads;
+        return privacy;
+    }
+
+    bool ChangeGrant(const FeatherOS::Desktop::Session::GrantChange& change) override
+    {
+        grant_changes.push_back(change);
+        return grant_works;
+    }
+
+    void ConfirmGrant(const std::string& title, const std::string& /*text*/,
+                      const std::function<void(bool)>& done) override
+    {
+        confirmations.push_back(title);
+        done(confirm_answer);
+    }
+
+    PrivacyState privacy;
+    int privacy_reads = 0;
+    bool confirm_answer = true;
+    std::vector<std::string> confirmations;
+    bool grant_works = true;
+    std::vector<FeatherOS::Desktop::Session::GrantChange> grant_changes;
 
     Facts ReadFacts() override
     {
@@ -605,7 +632,7 @@ TEST_CASE("settings T18: the read-only panes list the facts and send nothing", "
     {
         REQUIRE(rig.view->ShowPane(expected.id));
         rig.driver.Settle();
-        CHECK(rig.view->Rows().empty());
+        CHECK(rig.view->Rows().size() == (std::string_view(expected.id) == "display" ? 1 : 0));
         CHECK_FALSE(rig.view->Info().empty());
         CHECK(HasLabel(rig.window.GetRoot().Content(), expected.label));
         CHECK(HasLabel(rig.window.GetRoot().Content(), expected.text));
@@ -1560,4 +1587,121 @@ TEST_CASE("settings eject: a disk that is no longer listed is not named to anyth
         CHECK(rig.link.ejected.empty());
         CHECK(rig.link.runner.started == 0);
     }
+}
+
+namespace
+{
+
+template <typename T> T* FindLabelled(UI::Widget* widget, std::string_view label)
+{
+    if (auto* found = dynamic_cast<T*>(widget); found != nullptr && found->Label() == label)
+    {
+        return found;
+    }
+    for (size_t index = 0; index < widget->ChildCount(); ++index)
+    {
+        if (T* found = FindLabelled<T>(widget->ChildAt(index), label))
+        {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+PrivacyState NotesPrivacy()
+{
+    PrivacyState state;
+    state.home = "/home/mark";
+    PrivacyApp notes;
+    notes.id = "notes";
+    notes.name = "Notes";
+    notes.folders.push_back({"/home/mark/Projects", false});
+    state.apps.push_back(notes);
+    return state;
+}
+
+} // namespace
+
+TEST_CASE("settings privacy: the pane lists each confined app and sends its changes",
+          "[settings][ui][grants]")
+{
+    namespace S = FeatherOS::Desktop::Session;
+    Rig rig;
+    rig.link.privacy = NotesPrivacy();
+    REQUIRE(rig.view->ShowPane("privacy"));
+    rig.driver.Settle();
+    UI::Widget* root = rig.window.GetRoot().Content();
+    CHECK(rig.link.privacy_reads == 1);
+    CHECK(HasLabel(root, "Notes"));
+    CHECK(HasLabel(root, "/home/mark/Projects"));
+
+    auto* changes = Find<UI::Switch>(root);
+    REQUIRE(changes != nullptr);
+    changes->Perform(0, UI::Action::Toggle, 0, {});
+    rig.driver.Run(40, 4);
+    REQUIRE(rig.link.grant_changes.size() == 1);
+    CHECK(rig.link.grant_changes[0].kind == static_cast<uint32_t>(S::GrantChangeKind::SetChanges));
+    CHECK(rig.link.grant_changes[0].changes == 1);
+    CHECK(std::string(rig.link.grant_changes[0].app_id) == "notes");
+    CHECK(std::string(rig.link.grant_changes[0].path) == "/home/mark/Projects");
+    // Allowing changes widens the grant: it was confirmed in the guarded window first.
+    CHECK(rig.link.confirmations == std::vector<std::string>{"Allow \u201cNotes\u201d more access?"});
+    // The pane is read again after the answer.
+    CHECK(rig.link.privacy_reads == 2);
+    root = rig.window.GetRoot().Content();
+    CHECK(HasLabel(root, "Saved."));
+
+    auto* remove = FindLabelled<UI::PushButton>(root, "Remove /home/mark/Projects");
+    REQUIRE(remove != nullptr);
+    rig.link.grant_works = false;
+    remove->Perform(0, UI::Action::Press, 0, {});
+    rig.driver.Run(40, 4);
+    REQUIRE(rig.link.grant_changes.size() == 2);
+    CHECK(rig.link.grant_changes[1].kind ==
+          static_cast<uint32_t>(S::GrantChangeKind::RemoveFolder));
+    // A narrowing is not confirmed.
+    CHECK(rig.link.confirmations.size() == 1);
+    root = rig.window.GetRoot().Content();
+    CHECK(HasLabel(root, "The change was refused."));
+
+    // A folder D3 refuses is not sent.
+    rig.link.grant_works = true;
+    auto* field = FindLabelled<UI::TextField>(root, "Folder for Notes");
+    REQUIRE(field != nullptr);
+    field->SetText("/home/mark/Library/other");
+    FindLabelled<UI::PushButton>(root, "Add Folder for Notes")
+        ->Perform(0, UI::Action::Press, 0, {});
+    rig.driver.Run(40, 4);
+    CHECK(rig.link.grant_changes.size() == 2);
+    root = rig.window.GetRoot().Content();
+    field = FindLabelled<UI::TextField>(root, "Folder for Notes");
+    REQUIRE(field != nullptr);
+    field->SetText("/home/mark/Music");
+    FindLabelled<UI::PushButton>(root, "Add Folder for Notes")
+        ->Perform(0, UI::Action::Press, 0, {});
+    rig.driver.Run(40, 4);
+    REQUIRE(rig.link.grant_changes.size() == 3);
+    CHECK(rig.link.grant_changes[2].kind == static_cast<uint32_t>(S::GrantChangeKind::AddFolder));
+    CHECK(std::string(rig.link.grant_changes[2].path) == "/home/mark/Music");
+    CHECK(rig.link.confirmations.size() == 2);
+
+    // Denied in the guarded window: nothing is sent.
+    rig.link.confirm_answer = false;
+    root = rig.window.GetRoot().Content();
+    field = FindLabelled<UI::TextField>(root, "Folder for Notes");
+    REQUIRE(field != nullptr);
+    field->SetText("/home/mark/Films");
+    FindLabelled<UI::PushButton>(root, "Add Folder for Notes")
+        ->Perform(0, UI::Action::Press, 0, {});
+    rig.driver.Run(40, 4);
+    CHECK(rig.link.confirmations.size() == 3);
+    CHECK(rig.link.grant_changes.size() == 3);
+    root = rig.window.GetRoot().Content();
+    CHECK(HasLabel(root, "Not changed."));
+
+    // Full Disk Access: read and write, then off (the revocation).
+    root = rig.window.GetRoot().Content();
+    auto* level = FindLabelled<UI::SegmentedControl>(root, "Full Disk Access for Notes");
+    REQUIRE(level != nullptr);
+    CHECK(level->Selected() == 0);
 }

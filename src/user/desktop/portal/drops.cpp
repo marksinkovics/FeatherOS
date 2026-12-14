@@ -135,7 +135,8 @@ bool PeerMaySend(PeerRole role, UI::PortalOp op)
     case PeerRole::App:
         return op == UI::PortalOp::Open || op == UI::PortalOp::SaveAs ||
                op == UI::PortalOp::SaveBegin || op == UI::PortalOp::SaveChunk ||
-               op == UI::PortalOp::SaveEnd || op == UI::PortalOp::TakeDrop;
+               op == UI::PortalOp::SaveEnd || op == UI::PortalOp::TakeDrop ||
+               op == UI::PortalOp::AskFullAccess;
     case PeerRole::None:
     default:
         return false;

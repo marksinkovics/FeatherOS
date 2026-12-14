@@ -584,12 +584,23 @@ Window* Application::Adopt(std::unique_ptr<WindowHost> host)
 
 Window* Application::OpenWindow(const char* title, Size size)
 {
+    return OpenWindowAs(title, size, false);
+}
+
+Window* Application::OpenGuardedWindow(const char* title, Size size)
+{
+    return OpenWindowAs(title, size, true);
+}
+
+Window* Application::OpenWindowAs(const char* title, Size size, bool guarded)
+{
     if (m_entries.size() >= MaxWindows)
     {
         return nullptr;
     }
     auto host = std::make_unique<WindowHost>(m_hub);
-    if (!host->Open({ScalePx(size.width, host->Scale()), ScalePx(size.height, host->Scale())}))
+    if (!host->Open({ScalePx(size.width, host->Scale()), ScalePx(size.height, host->Scale())},
+                    guarded))
     {
         return nullptr;
     }

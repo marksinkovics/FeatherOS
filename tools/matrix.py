@@ -501,6 +501,23 @@ CASES = [
         SCALE="200",
         SCREEN="1920x1080",
     ),
+    # The same at 125% and 150% (M52.2).
+    *Both(
+        550,
+        "polish_scale125",
+        POLISH_TEST=ON,
+        POLISH_PART="scale",
+        SCALE="125",
+        SCREEN="1920x1080",
+    ),
+    *Both(
+        552,
+        "polish_scale150",
+        POLISH_TEST=ON,
+        POLISH_PART="scale",
+        SCALE="150",
+        SCREEN="1920x1080",
+    ),
     # The default screen at 1920x1080 against guirender (M42 A10, T33).
     Case(
         "226_x86_64_shell_ui_1080p",
@@ -547,6 +564,10 @@ CASES = [
     # A file dropped on a confined app through the portal, read-only, no
     # path, and no second take (docs/design/drag-and-drop.md 9).
     *Both(470, "apps_portaldrop", APPS_TEST=ON, APPS_PART="portaldrop"),
+    *Both(500, "apps_grants", APPS_TEST=ON, APPS_PART="grants"),
+    # folder-grants.md D8: injected input and accessibility actions cannot
+    # answer the portal's Full Disk Access dialog.
+    *Both(502, "apps_fullaccess", APPS_TEST=ON, APPS_PART="fullaccess"),
     # Eject in Files under desktop (APPS_PART=files-usb, U2b): uitest
     # right-clicks the stick's row and takes Eject; the kernel's line, the
     # places line and the mounts line of Files' --log show the stick gone.

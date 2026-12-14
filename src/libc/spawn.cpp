@@ -529,8 +529,10 @@ namespace
 bool ValidViewEntry(const feather_view_entry& entry)
 {
     constexpr unsigned Bits = FEATHER_VIEW_READ | FEATHER_VIEW_WRITE | FEATHER_VIEW_EXECUTE;
-    return entry.path != nullptr && entry.path[0] == '/' && entry.access != 0 &&
-           (entry.access & ~Bits) == 0;
+    const bool hide = entry.access == FEATHER_VIEW_HIDE;
+    const bool given =
+        (entry.access & Bits) != 0 && (entry.access & ~(Bits | FEATHER_VIEW_LIFT)) == 0;
+    return entry.path != nullptr && entry.path[0] == '/' && (hide || given);
 }
 
 } // namespace

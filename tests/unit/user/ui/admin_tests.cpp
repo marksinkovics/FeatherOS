@@ -329,6 +329,7 @@ TEST_CASE("admin T2: every row's argv is exact, and only elevated rows run under
         {Admin::Action::EjectDisk, "sda", elevated({"/system/eject", "sda"}), false},
         {Admin::Action::ZoneSet, "Europe/Berlin",
          elevated({"/system/timezone", "Europe/Berlin"}), true},
+        {Admin::Action::ScaleSet, "125", elevated({"/system/sysconf", "scale", "125"}), true},
     };
     static_assert(sizeof(cases) / sizeof(cases[0]) == Admin::ActionCount);
     for (const Case& entry : cases)

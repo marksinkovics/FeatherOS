@@ -72,6 +72,9 @@ public:
     // Wire::StateFullscreen) or gives it up; honoured while the window has the focus. False for any
     // role but a window.
     bool SetFullscreen(bool on);
+    // The portal's Full Disk Access dialog (folder-grants.md D8); for any other client the
+    // compositor ends the connection. It cannot be taken back.
+    bool SetGuarded();
     // Pending until the next commit; counts only for ARGB buffers.
     bool SetOpaque(const Graphics::Rectangle& area);
     // A layer surface's placement (M42 1.3), pending until the next commit. False for any other
@@ -175,6 +178,7 @@ private:
     bool m_pointed = false;
     bool m_opaque_set = false;
     bool m_fullscreen = false;
+    bool m_guarded = false;
     // The server sent PopupDone: nothing is sent but the destruction.
     bool m_ended = false;
     // The size of the buffers that exist, and of the next ones.

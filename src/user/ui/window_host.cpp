@@ -3,6 +3,7 @@
 #include "window_access.h"
 
 #include "keymap.h"
+#include "user/ui/scale.h"
 #include "user/desktop/wire/messages.h"
 #include "user/keymap/keymap.h"
 
@@ -230,11 +231,12 @@ Desktop::Connection& WindowHost::GetConnection()
     return m_connection;
 }
 
-bool WindowHost::Open(Size size)
+bool WindowHost::Open(Size size, bool guarded)
 {
     if (size.width <= 0 || size.height <= 0 ||
         !m_window.Create(&m_connection, static_cast<uint32_t>(size.width),
-                         static_cast<uint32_t>(size.height)))
+                         static_cast<uint32_t>(size.height)) ||
+        (guarded && !m_window.SetGuarded()))
     {
         return false;
     }
@@ -380,7 +382,7 @@ Size WindowHost::OutputSize() const
 
 int32_t WindowHost::Scale() const
 {
-    return m_connection.OutputScale() == 2000 ? 2000 : 1000;
+    return UI::SupportedScale(static_cast<int32_t>(m_connection.OutputScale()));
 }
 
 Desktop::Window& WindowHost::GetWindow()

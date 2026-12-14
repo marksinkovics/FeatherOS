@@ -312,6 +312,10 @@ void Send(D::TesterInput& input, const std::vector<Body>& events, Outcome* outco
         {
             why = "the screen is hidden";
         }
+        else if (status == W::InjectRefused)
+        {
+            why = "refused on a Full Disk Access dialog";
+        }
         else if (status != W::InjectDone)
         {
             why = "another tester is injecting";

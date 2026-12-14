@@ -772,8 +772,7 @@ class SplashPanic(SplashScreen):
             row
             for reason in self.reasons
             for row in range(1, self.rows)
-            if self.TextRowDifference(pixels, row, f"KERN/PANIC: {reason}")
-            is None
+            if self.TextRowDifference(pixels, row, reason) is None
         ]
         if not found:
             return f"no row {self.reason!r} is on the screen"

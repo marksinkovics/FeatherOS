@@ -1,9 +1,12 @@
 #include "user/desktop/session/session_client.h"
+#include "user/ui/scale.h"
 #include "user/apps/settings/view.h"
 #include "user/command_line.h"
 #include "user/desktop/client/connection.h"
 #include "user/desktop/client/socket_peer.h"
+#include "user/desktop/session/directory_source.h"
 #include "user/desktop/session/gate.h"
+#include "user/desktop/session/session_client.h"
 #include "user/syscall_abi.h"
 #include "user/ui/application.h"
 #include "user/ui/window_host.h"
@@ -24,6 +27,8 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <functional>
+#include <memory>
 #include <string>
 
 namespace
@@ -33,17 +38,21 @@ namespace D = FeatherOS::Desktop;
 namespace UI = FeatherOS::UI;
 namespace SettingsApp = FeatherOS::SettingsApp;
 
-constexpr char Usage[] = "usage: settings\n";
+constexpr char Usage[] = "usage: settings [--apps DIR]\n";
 constexpr char Help[] =
-    "usage: settings\n"
+    "usage: settings [--apps DIR]\n"
     "System Settings in a window of the compositor: a grid of panes, and in each pane rows that\n"
     "change the desktop's settings at once through the shell. A launch with a note opens the pane\n"
-    "named by it. The window is 640 x 500, lower on a short screen, and keeps its size.\n";
+    "named by it. The window is 640 x 500, lower on a short screen, and keeps its size. --apps "
+    "names\n"
+    "the folder of .app files the Privacy pane lists (default /system/apps).\n";
 
 constexpr int ConnectTimeoutMs = 2000;
 
 constexpr size_t AccountFileLimit = 32768;
 constexpr size_t SmallFileLimit = 4096;
+constexpr size_t GrantFileLimit = 32768;
+constexpr UI::Size ConfirmWindow = {460, 240};
 
 std::string ReadText(const char* path, size_t limit = SIZE_MAX)
 {
@@ -149,8 +158,8 @@ void ReadZone(SettingsApp::Facts& facts)
 class Sender final : public SettingsApp::Link
 {
 public:
-    Sender(D::Connection& connection, UI::Application& application)
-        : m_connection(connection), m_application(application)
+    Sender(D::Connection& connection, UI::Application& application, std::string apps)
+        : m_connection(connection), m_application(application), m_apps(std::move(apps))
     {
     }
 
@@ -221,11 +230,65 @@ public:
         return &m_runner;
     }
 
+    SettingsApp::PrivacyState ReadPrivacy() override
+    {
+        D::Session::DirectorySource source(m_apps);
+        D::Session::Registry registry;
+        registry.Load(source);
+        const char* home = getenv("HOME");
+        SettingsApp::PrivacyState state;
+        state.home = home != nullptr ? home : "";
+        const std::string grants =
+            ReadText(("/etc/grants/" + std::to_string(getuid())).c_str(), GrantFileLimit);
+        state.apps = SettingsApp::PrivacyApps(registry, grants, state.home);
+        return state;
+    }
+
+    bool ChangeGrant(const D::Session::GrantChange& change) override
+    {
+        D::Session::Answer answer;
+        return D::Session::AskGrantChange(change, &answer) == D::Session::AskError::None &&
+               answer.status == D::Session::LaunchStatus::Started;
+    }
+
+    void ConfirmGrant(const std::string& title, const std::string& text,
+                      const std::function<void(bool)>& done) override
+    {
+        UI::Window* window =
+            m_confirming ? nullptr : m_application.OpenGuardedWindow("Privacy", ConfirmWindow);
+        if (window == nullptr)
+        {
+            done(false);
+            return;
+        }
+        m_confirming = true;
+        auto finished = std::make_shared<bool>(false);
+        auto finish = [this, window, done, finished](bool allowed)
+        {
+            if (*finished)
+            {
+                return;
+            }
+            *finished = true;
+            m_confirming = false;
+            m_application.Close(window);
+            done(allowed);
+        };
+        window->SetCloseHandler([finish] { finish(false); });
+        // Deny is the default button, so a stray Enter refuses.
+        window->ShowDialog(title, text,
+                           {{"Allow", UI::ButtonKind::Default, [finish] { finish(true); }},
+                            {"Deny", UI::ButtonKind::Primary, [finish] { finish(false); }}},
+                           [finish] { finish(false); });
+    }
+
 private:
     D::Connection& m_connection;
     UI::Application& m_application;
+    bool m_confirming = false;
     FeatherOS::User::Init::SocketLister m_lister;
     UI::SystemAdminRunner m_runner;
+    std::string m_apps;
 };
 
 } // namespace
@@ -237,7 +300,12 @@ int main(int argc, char** argv)
         fputs(Help, stdout);
         return 0;
     }
-    if (argc > 1)
+    std::string apps = "/system/apps";
+    if (argc == 3 && strcmp(argv[1], "--apps") == 0)
+    {
+        apps = argv[2];
+    }
+    else if (argc > 1)
     {
         fputs(Usage, stderr);
         return 1;
@@ -256,9 +324,9 @@ int main(int argc, char** argv)
     }
     UI::Application application(connection);
     application.SetQuitsWithLastWindow(true);
-    const UI::Size size =
-        SettingsApp::WindowSizeFor(static_cast<int32_t>(connection.OutputHeight()),
-                                   connection.OutputScale() == 2000 ? 2000 : 1000);
+    const UI::Size size = SettingsApp::WindowSizeFor(
+        static_cast<int32_t>(connection.OutputHeight()),
+        UI::SupportedScale(static_cast<int32_t>(connection.OutputScale())));
     UI::Window* window = application.OpenWindow("Settings", size);
     if (window == nullptr)
     {
@@ -272,7 +340,7 @@ int main(int argc, char** argv)
         const auto height = static_cast<uint32_t>(UI::ScalePx(size.height, host->Scale()));
         host->GetWindow().SetSizeLimits(width, height, width, height);
     }
-    Sender sender(connection, application);
+    Sender sender(connection, application, apps);
     SettingsApp::Model model;
     SettingsApp::View view(*window, model, sender,
                            [&application, window] { application.Close(window); });

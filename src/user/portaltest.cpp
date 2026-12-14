@@ -27,8 +27,8 @@ constexpr char Usage[] = "usage: portaltest [--drop LOG]\n";
 constexpr char Help[] =
     "usage: portaltest [--drop LOG]\n"
     "A confined test app (docs/design/security-S8.md, T32): its window has the buttons Open,\n"
-    "Save As (suggesting the name ../escape.txt) and Save, and a line of what the portal "
-    "answered.\n"
+    "Save As (suggesting the name ../escape.txt), Save and Ask Full Access, and a line of what "
+    "the portal answered.\n"
     "With --drop, which appends each line it shows to LOG, its window has instead a \"Drop here\" "
     "area that takes one dropped .txt file "
     "through the portal and shows its first\n"
@@ -39,6 +39,7 @@ constexpr int ConnectTimeoutMs = 2000;
 constexpr UI::Size WindowSize = {420, 260};
 constexpr int32_t Margin = 12;
 constexpr char Saved[] = "portal-saved";
+constexpr uint32_t FullAccessPollMs = 100;
 
 // What the drop area saw, and the drag number it asks the portal with again.
 struct DropState
@@ -137,6 +138,7 @@ public:
             Add(*content, "Choose Open", [this] { Open(); });
             Add(*content, "Choose Save", [this] { SaveAs(); });
             Add(*content, "Write Back", [this] { Save(); });
+            Add(*content, "Ask Full Access", [this] { AskFullAccess(); });
             m_window.GetRoot().SetContent(std::move(content));
             return;
         }
@@ -150,6 +152,31 @@ public:
         content->Add(std::make_unique<DropZone>(m_drops));
         m_window.SetDropTypes({"txt"});
         m_window.GetRoot().SetContent(std::move(content));
+    }
+
+    void PollFullAccess()
+    {
+        UI::PortalError error = UI::PortalError::None;
+        if (!UI::FullAccessAnswered(&error))
+        {
+            return;
+        }
+        const char* said = "failed";
+        switch (error)
+        {
+        case UI::PortalError::None:
+            said = "allowed";
+            break;
+        case UI::PortalError::Cancelled:
+            said = "denied";
+            break;
+        case UI::PortalError::NotPermitted:
+            said = "refused";
+            break;
+        default:
+            break;
+        }
+        Show(std::string("full access: ") + said);
     }
 
 private:
@@ -222,6 +249,12 @@ private:
              (error == UI::Document::Error::None ? "done" : UI::DescribeDocumentError(error)));
     }
 
+    // The answer comes when the dialog closes; only the person at a device may close it.
+    void AskFullAccess()
+    {
+        Show(UI::AskFullAccess("portaltest") ? "full access: asking" : "full access: refused");
+    }
+
     // A replay of the last drop, or a drop number the compositor never gave this app.
     void TakeAgain(bool forged)
     {
@@ -278,5 +311,6 @@ int main(int argc, char** argv)
         return 1;
     }
     Test test(*window, drop ? argv[2] : "");
+    application.SetTick(FullAccessPollMs, [&test] { test.PollFullAccess(); });
     return application.Run();
 }

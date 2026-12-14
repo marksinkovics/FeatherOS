@@ -2,9 +2,11 @@
 #define FEATHEROS_USER_UI_PORTAL_CLIENT_H
 
 #include "file_dialog.h"
+#include "portal_wire.h"
 
 #include <functional>
 #include <memory>
+#include <string>
 
 namespace FeatherOS::UI
 {
@@ -25,6 +27,14 @@ void ShowPortalFileDialog(Window& window, const FileDialogOptions& options, bool
 // none for this process (G2). Waits for the answer, at most DropAnswerMs.
 constexpr int DropAnswerMs = 2500;
 int TakeDroppedFile(uint32_t drag);
+
+// Full Disk Access for this confined app, `app_id` being its own (folder-grants.md D8): the
+// portal asks the user. False when it was not sent: no portal, or another request of this process
+// waits. The answer is read with FullAccessAnswered, which does not wait.
+bool AskFullAccess(const std::string& app_id);
+// True once the answer came, with it in `error`: None allowed, Cancelled denied, NotPermitted
+// refused, Failed when the link was lost.
+bool FullAccessAnswered(PortalError* error);
 
 } // namespace FeatherOS::UI
 

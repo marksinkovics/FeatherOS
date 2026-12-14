@@ -70,6 +70,8 @@ struct ProcessStatus
     uint32_t groups[User::MaximumGroups];
     uint64_t rights;
     bool confined;
+    // The process's view origin (docs/design/folder-grants.md D9); 0 when unconfined.
+    uint64_t view_origin;
     // CredentialSetId: the process began as a set-id program.
     bool set_id;
     // Who /proc/<pid> belongs to (D8): uid 0 while any id is 0 or a set-id program began the

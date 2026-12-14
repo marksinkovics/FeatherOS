@@ -90,6 +90,7 @@ struct ShellOptions
     // `disk_stats` reads no disk statistics.
     DesktopRequests* desktop = nullptr;
     std::string disk_stats = "/proc/fsstat";
+    std::string mounts = "/proc/mounts";
 };
 
 // The ids of the keys the shell registers (M42 1.4).
@@ -174,6 +175,7 @@ private:
     void ActOnNotice(uint64_t serial);
     void PostQuit(const Wire::ShellApp& app);
     void ReadDisk();
+    void ShowDetails(uint64_t serial);
     void WatchDisk();
     void UnwatchDisk();
     void ToggleNotices();
@@ -300,6 +302,8 @@ private:
     std::vector<BarRow> m_feather_rows;
     uint32_t m_notice_timer = 0;
     QuitHistory m_quits;
+    // Of the app whose quit hint comes next.
+    uint32_t m_end_status = 0;
     // The Session::End kind asked for last, for the words of a cancelled one.
     uint32_t m_end_asked = 0;
     DiskWatch m_disk;

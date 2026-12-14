@@ -229,6 +229,11 @@ void SessionServer::Handle(Slot& slot, int64_t now)
         Answer(slot, Reply(LaunchStatus::Refused), now);
         return;
     }
+    if (slot.op == SessionOp::GrantChange)
+    {
+        Answer(slot, m_backend.ChangeGrant(slot.request.GrantRequest(), roles, slot.peer), now);
+        return;
+    }
     if (slot.op == SessionOp::EndSession)
     {
         Answer(slot, m_backend.EndSession(slot.request.EndRequest().kind, now), now);
@@ -421,6 +426,21 @@ SessionReply DesktopBackend::Launch(const Session::Launch& request, uint32_t ask
     }
     const Started started = m_supervisor.Launch(plan, by_shell, now, &extras);
     return Reply(static_cast<LaunchStatus>(started.status), started.process);
+}
+
+SessionReply DesktopBackend::ChangeGrant(const GrantChange& change, uint32_t asker_roles,
+                                         uint64_t asker)
+{
+    SessionReply reply;
+    reply.status = static_cast<uint32_t>(LaunchStatus::Refused);
+    // Only an app the registry lists as confined has grants.
+    const AppEntry* entry = m_registry.Find(change.app_id);
+    if (entry != nullptr && entry->confined &&
+        m_supervisor.ChangeGrant(change, asker_roles, asker, (entry->flags & AppOpensFiles) != 0))
+    {
+        reply.status = static_cast<uint32_t>(LaunchStatus::Started);
+    }
+    return reply;
 }
 
 SessionReply DesktopBackend::EndSession(uint32_t kind, int64_t now)

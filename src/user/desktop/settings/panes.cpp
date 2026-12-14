@@ -243,6 +243,8 @@ constexpr std::string_view NoPower = "FeatherOS has no battery or sleep support"
 
 constexpr std::string_view NoDiskChanges = "Mounting is not available yet";
 constexpr std::string_view NoNetworkChanges = "A fixed address is not available yet";
+constexpr std::string_view PrivacySentence =
+    "A folder or access added applies when the app next starts. Taking one away ends the app.";
 constexpr std::string_view NoServiceChanges =
     "A switch starts or stops a service and sets whether it starts with the computer. "
     "Needs an administrator's password.";
@@ -318,6 +320,20 @@ constexpr Row DateTimeRows[] = {
      "timezone"},
 };
 
+constexpr Option InterfaceScaleOptions[] = {
+    {"100", "100%"}, {"125", "125%"}, {"150", "150%"}, {"200", "200%"}};
+
+constexpr Row DisplayScaleRows[] = {
+    {"scale",
+     "Change the interface scale",
+     "Used after a restart. Needs an administrator's password.",
+     Control::Choice,
+     {},
+     InterfaceScaleOptions,
+     {},
+     "scale"},
+};
+
 constexpr Pane Table[] = {
     {"appearance",
      "Appearance",
@@ -331,13 +347,8 @@ constexpr Pane Table[] = {
     {"menubar", "Menu Bar", Group::Personal, MenuBarRows, {}, Info::None, UI::GlyphId::Barx},
     {"workspaces", "Workspaces", Group::Personal, WorkspaceRows, {}, Info::None, UI::GlyphId::Grid},
     {"notify", "Notifications", Group::Personal, NotifyRows, {}, Info::None, UI::GlyphId::Bell},
-    {"display",
-     "Display",
-     Group::Hardware,
-     {},
-     "Set when the computer starts",
-     Info::Display,
-     UI::GlyphId::Monitor},
+    {"display", "Display", Group::Hardware, DisplayScaleRows, "Set when the computer starts",
+     Info::Display, UI::GlyphId::Monitor},
     {"keyboard", "Keyboard", Group::Hardware, KeyboardRows, {}, Info::None, UI::GlyphId::Key},
     {"mouse", "Mouse", Group::Hardware, MouseRows, {}, Info::None, UI::GlyphId::Mouse},
     {"sound", "Sound", Group::Hardware, {}, NoSound, Info::None, UI::GlyphId::Sound},
@@ -347,6 +358,7 @@ constexpr Pane Table[] = {
      UI::GlyphId::Net},
     {"sharing", "Sharing", Group::Network, SharingRows, {}, Info::None, UI::GlyphId::Share},
     {"users", "Users", Group::System, UsersRows, {}, Info::Users, UI::GlyphId::User},
+    {"privacy", "Privacy", Group::System, {}, PrivacySentence, Info::Privacy, UI::GlyphId::Lock},
     {"datetime",
      "Date & Time",
      Group::System,

@@ -432,6 +432,7 @@ TEST_CASE("session.registry: each rule of 1.1 by a file that breaks it", "[sessi
         {"bad view", with("view=/a:r,/b:r,/c:r,/d:r,/e:r,/f:r,/g:r,/h:r,/i:r,/j:r,/k:r,/l:r,/m:r,/"
                           "n:r,/o:r,/p:r,/q:r")},
         {"bad view", with("view=/a:r,/b:r,/c:r,/d:r,/e:r,/f:r,/g:r,/h:r,/i:r,/j:r,/k:r")},
+        {"bad view", with("view=/a:r,/b:r,/c:r,/d:r,/e:r,/f:r,/g:r,/h:r,/i:r,/j:r")},
         {"bad command", "name=Demo\ncommand=demo\n"},
         {"bad command", "name=Demo\ncommand=bin/demo\n"},
         {"bad command", "name=Demo\ncommand=/bin/../demo\n"},
@@ -476,7 +477,7 @@ TEST_CASE("session.registry: each rule of 1.1 by a file that breaks it", "[sessi
         CHECK(Why(text) == reason);
     }
     CHECK(Parses(with("rights=signal,net-client,ipc")));
-    CHECK(Parses(with("view=/a:r,/b:w,/c:x,/d:rwx,/e:xwr,/f:r,/g:r,/h:r,/i:r,/j:r")));
+    CHECK(Parses(with("view=/a:r,/b:w,/c:x,/d:rwx,/e:xwr,/f:r,/g:r,/h:r,/i:r")));
     CHECK(Parses("name=Demo\ncommand=/a 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15\n"));
     CHECK(Parses("name=Demo\ncommand=\"/bin/my demo\" \"a b\"\n"));
     CHECK(Parses(with("icon=arrow")));
@@ -984,7 +985,7 @@ TEST_CASE("session.roles: grants that are not valid change nothing", "[session]"
     CHECK_FALSE(table.Grant(make(5, 0, RoleShell | RoleLock, "shell")));
     CHECK_FALSE(table.Grant(make(5, 0, RoleSettings | RoleLock, "lock")));
     CHECK_FALSE(table.Grant(make(5, 0, RoleTasks | RoleLock, "tasks")));
-    CHECK_FALSE(table.Grant(make(5, 0, 128, "shell")));
+    CHECK_FALSE(table.Grant(make(5, 0, 256, "shell")));
     CHECK_FALSE(table.Grant(make(5, 0, 0x80000000, "shell")));
     CHECK_FALSE(table.Grant(make(5, 0, RoleShell, "")));
     CHECK_FALSE(table.Grant(make(5, 0, RoleShell, "Shell")));
@@ -1302,7 +1303,7 @@ TEST_CASE("session.control: what the checks refuse", "[session]")
     CHECK(EncodedGrant(0, 0, RoleShell, "shell").empty());
     CHECK_FALSE(EncodedGrant(1, 0, 0, "files").empty());
     CHECK(EncodedGrant(1, 0, RoleLock | RoleShell, "shell").empty());
-    CHECK(EncodedGrant(1, 0, 128, "shell").empty());
+    CHECK(EncodedGrant(1, 0, 256, "shell").empty());
     CHECK(EncodedGrant(1, 0, RoleShell, "").empty());
     CHECK(EncodedGrant(1, 0, RoleShell, "BAD").empty());
     CHECK(EncodedGrant(1, 0, RoleShell, "a/b").empty());
@@ -2290,7 +2291,7 @@ TEST_CASE("session S1b-2: apps start without Service, the desktop's own programs
     {
         CHECK_FALSE(SetsRightsOnStart(kind));
     }
-    CHECK(RolesNeedingService == (RoleShell | RoleAssistive | RoleTester));
+    CHECK(RolesNeedingService == (RoleShell | RoleAssistive | RoleTester | RolePortal));
     CHECK((GrantableRoles & RoleTester) != 0);
 }
 
@@ -2417,7 +2418,9 @@ std::string Text(const std::vector<ViewGrant>& view)
         text += (text.empty() ? "" : ",") + grant.path + ":" +
                 ((grant.access & U::ViewRead) != 0 ? "r" : "") +
                 ((grant.access & U::ViewWrite) != 0 ? "w" : "") +
-                ((grant.access & U::ViewExecute) != 0 ? "x" : "");
+                ((grant.access & U::ViewExecute) != 0 ? "x" : "") +
+                ((grant.access & U::ViewHide) != 0 ? "hide" : "") +
+                ((grant.access & U::ViewLift) != 0 ? "+lift" : "");
     }
     return text;
 }
@@ -2441,28 +2444,58 @@ TEST_CASE("session S8-0: an app's view is /system, its own folder and its entry'
 {
     std::vector<ViewGrant> view;
     std::vector<std::string> folders;
+    const AppGrants none;
 
     const LaunchPlan plan = ConfinedPlan("/etc:r,/tmp:rw");
     CHECK(plan.Confined());
-    REQUIRE(AppView(plan, "/home/mark", &view, &folders));
-    CHECK(Text(view) == "/system:rx,/home/mark/Library/notes:rw,/etc:r,/tmp:rw");
-    CHECK(folders == std::vector<std::string>{"/home/mark/Library", "/home/mark/Library/notes"});
+    REQUIRE(AppView(plan, "/home/mark", none, &view, &folders));
+    CHECK(Text(view) == "/system:rx,/home/mark/Library/notes:rw+lift,/home/mark/Library:hide,"
+                        "/etc:r,/tmp:rw");
+    CHECK(folders == std::vector<std::string>{"/home/mark/Library", "/home/mark/Library/notes",
+                                              "/home/mark/Library/notes/tmp"});
 
-    REQUIRE(AppView(plan, "/home/mark/", &view, &folders));
+    REQUIRE(AppView(plan, "/home/mark/", none, &view, &folders));
     CHECK(view[1].path == "/home/mark/Library/notes");
-    REQUIRE(AppView(plan, "/", &view, &folders));
+    REQUIRE(AppView(plan, "/", none, &view, &folders));
     CHECK(view[1].path == "/Library/notes");
 
     // Without a user there is no folder to make or to give.
-    REQUIRE(AppView(plan, "", &view, &folders));
+    REQUIRE(AppView(plan, "", none, &view, &folders));
     CHECK(Text(view) == "/system:rx,/etc:r,/tmp:rw");
     CHECK(folders.empty());
 
     CHECK_FALSE(ConfinedPlan("").Confined());
-    CHECK_FALSE(AppView(ConfinedPlan(""), "/home/mark", &view, &folders));
+    CHECK_FALSE(AppView(ConfinedPlan(""), "/home/mark", none, &view, &folders));
 
-    // 4 devices + /system + the folder + 10 of the entry's fill the 16.
-    const LaunchPlan full = ConfinedPlan("/a:r,/b:r,/c:r,/d:r,/e:r,/f:r,/g:r,/h:r,/i:r,/j:r");
-    REQUIRE(AppView(full, "/home/mark", &view, &folders));
+    // 4 devices + /system + the folder + the hide + 9 of the entry's fill the 16.
+    const LaunchPlan full = ConfinedPlan("/a:r,/b:r,/c:r,/d:r,/e:r,/f:r,/g:r,/h:r,/i:r");
+    REQUIRE(AppView(full, "/home/mark", none, &view, &folders));
     CHECK(view.size() + 4 == FeatherOS::User::MaximumViewEntries);
+    AppGrants one;
+    one.folders.push_back({"/home/mark/Projects", false});
+    CHECK_FALSE(AppView(full, "/home/mark", one, &view, &folders));
+}
+
+TEST_CASE("grants: folders and Full Disk Access join an app's view", "[session][grants]")
+{
+    std::vector<ViewGrant> view;
+    std::vector<std::string> folders;
+    AppGrants grants;
+    grants.folders = {{"/home/mark/Downloads", false},
+                      {"/home/mark/Projects", true},
+                      {"/home/mark/Library/other", true},
+                      {"/etc", false}};
+    grants.full_access = true;
+    grants.full_roots = {"/home", "/media"};
+    REQUIRE(AppView(ConfinedPlan("/x:r"), "/home/mark", grants, &view, &folders));
+    // A folder the rules refuse is never given, whatever the store held.
+    CHECK(Text(view) == "/system:rx,/home/mark/Library/notes:rw+lift,/home/mark/Library:hide,"
+                        "/x:r,/home/mark/Downloads:r,/home/mark/Projects:rw,/home:r,/media:r");
+    CHECK(folders.back() == "/home/mark/Downloads");
+    grants.full_changes = true;
+    REQUIRE(AppView(ConfinedPlan("/x:r"), "/home/mark", grants, &view, &folders));
+    CHECK(Text(view).find("/home:rw,/media:rw") != std::string::npos);
+    // Without a user, no grant applies.
+    REQUIRE(AppView(ConfinedPlan("/x:r"), "", grants, &view, &folders));
+    CHECK(Text(view) == "/system:rx,/x:r");
 }

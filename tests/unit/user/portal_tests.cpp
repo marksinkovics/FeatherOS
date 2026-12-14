@@ -1,13 +1,19 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "user/desktop/portal/drops.h"
+#include "user/desktop/portal/full_access.h"
 #include "user/desktop/portal/grants.h"
+#include "user/desktop/portal/server.h"
 #include "user/ui/portal_wire.h"
 
 #include <cstring>
+#include <functional>
+#include <optional>
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
+#include <vector>
 
 using namespace FeatherOS::Desktop::Portal;
 namespace U = FeatherOS::User;
@@ -628,6 +634,9 @@ TEST_CASE("portal lets each peer send only its own ops", "[portal]")
     CHECK_FALSE(PeerMaySend(PeerRole::App, PortalOp::Answer));
     CHECK_FALSE(PeerMaySend(PeerRole::None, PortalOp::TakeDrop));
     CHECK_FALSE(PeerMaySend(PeerRole::None, PortalOp::DropGrant));
+    CHECK(PeerMaySend(PeerRole::App, PortalOp::AskFullAccess));
+    CHECK_FALSE(PeerMaySend(PeerRole::Desktop, PortalOp::AskFullAccess));
+    CHECK_FALSE(PeerMaySend(PeerRole::None, PortalOp::AskFullAccess));
 }
 
 TEST_CASE("portal opens a dropped file only if it is still the node the source listed",
@@ -683,4 +692,141 @@ TEST_CASE("portal: drag 0 starts no wait", "[portal][drag]")
 {
     CHECK_FALSE(ValidTakeDrop(UI::PortalTakeDrop{0}));
     CHECK(ValidTakeDrop(UI::PortalTakeDrop{1}));
+}
+
+namespace
+{
+
+class FakeDesk final : public FullAccessDesk
+{
+public:
+    bool asked_ok = true;
+    bool grant_ok = true;
+    std::vector<std::pair<std::string, uint64_t>> asked;
+    std::vector<std::pair<std::string, uint64_t>> granted;
+
+    bool Asked(const std::string& app_id, uint64_t process) override
+    {
+        asked.emplace_back(app_id, process);
+        return asked_ok;
+    }
+    bool Grant(const std::string& app_id, uint64_t process) override
+    {
+        granted.emplace_back(app_id, process);
+        return grant_ok;
+    }
+};
+
+class FakeUi final : public PortalUi
+{
+public:
+    bool busy = false;
+    std::vector<std::string> dialogs;
+    std::function<void(bool)> pending;
+
+    bool Busy() const override
+    {
+        return busy;
+    }
+    void Pick(bool, std::string, std::vector<std::string>, std::string,
+              std::function<void(PickedFile)> done) override
+    {
+        done(PickedFile());
+    }
+    void Notice(std::string, std::function<void()> done) override
+    {
+        done();
+    }
+    void AskFullAccess(std::string app_id, std::function<void(bool)> done) override
+    {
+        dialogs.push_back(std::move(app_id));
+        pending = std::move(done);
+    }
+};
+
+UI::PortalAskFullAccess Request(const char* app_id)
+{
+    UI::PortalAskFullAccess request = {};
+    std::strncpy(request.app_id, app_id, sizeof(request.app_id) - 1);
+    return request;
+}
+
+} // namespace
+
+TEST_CASE("portal full access: the record holds a registry id", "[portal][grants]")
+{
+    CHECK(RequestedAppId(Request("notes")) == "notes");
+    CHECK(RequestedAppId(Request("org.feather-os_2")) == "org.feather-os_2");
+    CHECK(RequestedAppId(Request("")).empty());
+    CHECK(RequestedAppId(Request("Notes")).empty());
+    CHECK(RequestedAppId(Request("../x")).empty());
+    UI::PortalAskFullAccess whole;
+    std::memset(whole.app_id, 'a', sizeof(whole.app_id));
+    CHECK(RequestedAppId(whole).empty());
+}
+
+TEST_CASE("portal full access: only the user's Allow grants, and only read-only",
+          "[portal][grants]")
+{
+    FakeDesk desk;
+    FakeUi ui;
+    std::optional<UI::PortalError> answer;
+    const auto ask = [&](const std::string& app_id, uint64_t process)
+    {
+        answer.reset();
+        AskFullAccess(desk, ui, app_id, process, [&answer](UI::PortalError error) { answer = error; });
+    };
+
+    SECTION("desktop refuses: no dialog")
+    {
+        desk.asked_ok = false;
+        ask("notes", 77);
+        CHECK(answer == UI::PortalError::NotPermitted);
+        CHECK(ui.dialogs.empty());
+        REQUIRE(desk.asked.size() == 1);
+        CHECK(desk.asked[0] == std::make_pair(std::string("notes"), uint64_t{77}));
+    }
+    SECTION("another dialog is up: refused at once")
+    {
+        ui.busy = true;
+        ask("notes", 77);
+        CHECK(answer == UI::PortalError::NotPermitted);
+        CHECK(ui.dialogs.empty());
+        CHECK(desk.asked.empty());
+    }
+    SECTION("no id or no process: refused")
+    {
+        ask("", 77);
+        CHECK(answer == UI::PortalError::NotPermitted);
+        ask("notes", 0);
+        CHECK(answer == UI::PortalError::NotPermitted);
+        CHECK(ui.dialogs.empty());
+    }
+    SECTION("the dialog waits for the user")
+    {
+        ask("notes", 77);
+        REQUIRE(ui.dialogs.size() == 1);
+        CHECK(ui.dialogs[0] == "notes");
+        CHECK_FALSE(answer.has_value());
+        CHECK(desk.granted.empty());
+        SECTION("Deny grants nothing")
+        {
+            ui.pending(false);
+            CHECK(answer == UI::PortalError::Cancelled);
+            CHECK(desk.granted.empty());
+        }
+        SECTION("Allow grants for the process that asked")
+        {
+            ui.pending(true);
+            CHECK(answer == UI::PortalError::None);
+            REQUIRE(desk.granted.size() == 1);
+            CHECK(desk.granted[0] == std::make_pair(std::string("notes"), uint64_t{77}));
+        }
+        SECTION("desktop refuses the grant after Allow")
+        {
+            desk.grant_ok = false;
+            ui.pending(true);
+            CHECK(answer == UI::PortalError::Failed);
+        }
+    }
 }

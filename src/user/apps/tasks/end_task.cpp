@@ -1,3 +1,4 @@
+#include "user/ui/error_text.h"
 #include "user/apps/tasks/end_task.h"
 
 #include <errno.h>
@@ -51,7 +52,8 @@ std::string SignalFailure(const std::string& name, int error)
     case ESRCH:
         return "\"" + name + "\" had already ended.";
     default:
-        return "\"" + name + "\" could not be ended (error " + std::to_string(error) + ").";
+        return "\"" + name +
+               "\" could not be ended: " + UI::DescribeError(UI::KindOfErrno(error)).sentence;
     }
 }
 

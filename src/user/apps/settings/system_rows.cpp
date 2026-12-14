@@ -2,6 +2,7 @@
 
 #include "user/auth/accounts.h"
 #include "user/desktop/session/autologin.h"
+#include "user/desktop/session/session_config.h"
 
 #include <utility>
 
@@ -122,6 +123,7 @@ SystemFacts MakeSystemFacts(const Facts& facts, bool services_known,
     {
         system.autologin = setting.name;
     }
+    system.scale = std::to_string(Desktop::Session::SessionScale(facts.session) / 10);
     system.uid = facts.uid;
     system.first_person = FirstPersonOf(facts.passwd);
     User::Auth::PasswdEntry entry;
@@ -225,6 +227,12 @@ RowShow RowValue(std::string_view admin, const SystemFacts& facts)
         show.known = true;
         probe = Admin::Action::ZoneSet;
     }
+    else if (admin == "scale")
+    {
+        show.known = true;
+        show.value = facts.scale;
+        probe = Admin::Action::ScaleSet;
+    }
     else if (admin == "password")
     {
         show.known = true;
@@ -294,6 +302,19 @@ RowAsk RowRequest(std::string_view admin, bool on, std::string_view text)
         else
         {
             ask.error = "Choose a zone from the list.";
+        }
+    }
+    else if (admin == "scale")
+    {
+        if (Admin::ValidValue(Admin::ValueKind::Scale, text))
+        {
+            ask.action = Admin::Action::ScaleSet;
+            ask.value = std::string(text);
+            ask.ok = true;
+        }
+        else
+        {
+            ask.error = "Choose a scale from the list.";
         }
     }
     else if (admin == "password")

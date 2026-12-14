@@ -61,7 +61,7 @@ _usage() {
     printf 'SPLASH=ON|OFF puts boot=splash on the kernel command line (and quiet: yes in Limine'"'"'s config when LIMINE_TIMEOUT is 0): the boot\n'
     printf 'animation plays until the text console or a program takes the screen. The default is ON for iso, run, debug and all, OFF\n'
     printf 'where a test runs (test, smoke, test-all, benchmark, or any *_TEST toggle on), so no test'"'"'s command line changes.\n'
-    printf 'SCALE=100|200 is the desktop'"'"'s interface scale (default 100), staged as /etc/session in the initramfs and on the test disk.\n'
+    printf 'SCALE=100|125|150|200 is the desktop'"'"'s interface scale (default 100), staged as /etc/session in the initramfs and on the test disk.\n'
     printf 'SESSION=desktop|text puts session=desktop on the kernel command line, so init reads /system/init.desktop.conf (the desktop on tty1,\n'
     printf 'login on tty2 to tty4). The default is desktop for iso, run, debug and all, text where a test runs (as SPLASH); text writes nothing.\n'
     printf 'SECURITY_TEST=ON runs sectest, whose checks start as user 1000 with SpawnWith (refused operations, narrowing rights, descriptor limits, process IDs), and viewtest, whose children are confined to a view (file calls, SpawnWith errors, a link race, a passed descriptor, /proc/<pid>/view).\n'
@@ -283,14 +283,14 @@ _splash_wanted() {
     esac
 }
 
-# SCALE=100|200: the desktop's interface scale, staged as /etc/session.
+# SCALE=100|125|150|200: the desktop's interface scale, staged as /etc/session.
 _interface_scale() {
     case "${SCALE:-100}" in
-        100 | 200)
+        100 | 125 | 150 | 200)
             printf '%s' "${SCALE:-100}"
             ;;
         *)
-            _err "SCALE must be 100 or 200, not '$SCALE'."
+            _err "SCALE must be 100, 125, 150 or 200, not '$SCALE'."
             exit 1
             ;;
     esac

@@ -1,3 +1,4 @@
+#include "user/ui/scale.h"
 #include "user/command_line.h"
 #include "user/boot_picture/frame_file.h"
 #include "user/desktop/compositor/clock.h"
@@ -65,13 +66,13 @@ constexpr char BootPicturePath[] = "/system/gui/boot.ffbp";
 constexpr char Usage[] =
     "usage: compositor [--dev] [--theme id] [--buttons left|right] [--reserve t,r,b,l] "
     "[--workspaces n] [--log] [--stats] [--reduce-motion] [--hold-animations ms] "
-    "[--ctrl-alt-super] [--scale 1000|2000] [--start \"program args\"] "
+    "[--ctrl-alt-super] [--scale 1000|1250|1500|2000] [--start \"program args\"] "
     "[--session-fd n] [--start-role shell|assistive|tester \"program args\"] [--boot-veil] "
     "[--hold-veil n]\n";
 constexpr char Help[] =
     "usage: compositor [--dev] [--theme id] [--buttons left|right] [--reserve t,r,b,l]\n"
     "                  [--workspaces n] [--log] [--stats] [--reduce-motion]\n"
-    "                  [--hold-animations ms] [--ctrl-alt-super] [--scale 1000|2000]\n"
+    "                  [--hold-animations ms] [--ctrl-alt-super] [--scale 1000|1250|1500|2000]\n"
     "                  [--start \"program args\"]\n"
     "                  [--session-fd n] [--start-role shell|assistive|tester \"program args\"]\n"
     "Takes the screen of the console it runs on and shows the desktop's wallpaper, the pointer\n"
@@ -104,7 +105,8 @@ constexpr char Help[] =
     "a row whose painting and present took 20 ms or more end every running transition, which\n"
     "--stats counts.\n"
     "--keymap us|gb|hu is the layout clients type with until the shell sets one (default us).\n"
-    "--scale draws the desktop (title bars, menus, shadows, the pointer) at 1000 or 2000 "
+    "--scale draws the desktop (title bars, menus, shadows, the pointer) at 1000, 1250, 1500 or "
+    "2000 "
     "thousandths\n"
     "of its design size; it is fixed for the run, and buffers and the protocol stay in screen\n"
     "pixels. --ctrl-alt-super makes Control and Alt together count as Super. --start runs a "
@@ -239,6 +241,19 @@ struct Options
 };
 
 // "t,r,b,l", each 0 to 4096.
+bool ParseScale(const char* text, int32_t* scale)
+{
+    for (const int32_t known : FeatherOS::UI::InterfaceScales)
+    {
+        if (std::to_string(known) == text)
+        {
+            *scale = known;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool ParseReserve(const char* text, FeatherOS::Desktop::Wm::Reserved* reserve)
 {
     int32_t values[4] = {};
@@ -304,12 +319,10 @@ bool ParseOptions(int argc, char** argv, Options* options)
         }
         else if (strcmp(key, "--scale") == 0)
         {
-            if (i + 1 >= argc ||
-                (strcmp(argv[i + 1], "1000") != 0 && strcmp(argv[i + 1], "2000") != 0))
+            if (i + 1 >= argc || !ParseScale(argv[i + 1], &options->scale))
             {
                 return false;
             }
-            options->scale = argv[i + 1][0] == '2' ? 2000 : 1000;
             ++i;
         }
         else if (strcmp(key, "--ctrl-alt-super") == 0)
@@ -800,7 +813,7 @@ void Compositor::DrainControl()
         }
         void OnAppEnded(uint64_t process, uint32_t status) override
         {
-            m_compositor->m_shell_link.AppEnded(process);
+            m_compositor->m_shell_link.AppEnded(process, status);
             if (m_compositor->m_options.log)
             {
                 printf("compositor: app ended process %llu status %u\n",

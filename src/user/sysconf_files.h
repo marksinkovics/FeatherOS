@@ -30,6 +30,8 @@ enum class Edit : unsigned char
     TooLarge,
 };
 
+// `scale=100`, `125`, `150` or `200`, the one line of that key.
+Edit SetScale(std::string_view text, std::string_view value, std::string* out);
 // `autologin=NAME` or `autologin=off`, the one line of that key.
 Edit SetAutologin(std::string_view text, std::string_view value, std::string* out);
 // One `nameserver ADDRESS` line first; every other nameserver line is dropped. An empty address
@@ -71,6 +73,7 @@ enum class Command : unsigned char
     Autologin,
     Dns,
     Dhcp,
+    Scale,
 };
 
 enum class Outcome : unsigned char

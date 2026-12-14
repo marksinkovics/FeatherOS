@@ -29,6 +29,7 @@ struct SystemFacts
     std::string full_name;
     bool administrator = false;
     std::string autologin; // `autologin=` of /etc/session, empty for off or none
+    std::string scale;     // the percentage of /etc/session's `scale=`
 };
 
 SystemFacts MakeSystemFacts(const Facts& facts, bool services_known,
@@ -37,7 +38,7 @@ SystemFacts MakeSystemFacts(const Facts& facts, bool services_known,
 const User::Init::Entry* FindService(const SystemFacts& facts, std::string_view name);
 
 // The row ids of the design's table: dhcp, dns, httpd, ntp, service:NAME, password, autologin,
-// timezone. The name of the service a row switches, empty for a row of another kind.
+// timezone, scale. The name of the service a row switches, empty for a row of another kind.
 std::string_view ServiceOf(std::string_view admin);
 
 struct RowShow

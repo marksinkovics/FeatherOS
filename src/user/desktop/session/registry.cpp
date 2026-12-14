@@ -237,6 +237,10 @@ bool ParseFlags(std::string_view value, uint32_t* flags)
                                     {
                                         result |= AppFullScreen;
                                     }
+                                    else if (word == "files")
+                                    {
+                                        result |= AppOpensFiles;
+                                    }
                                     else
                                     {
                                         return false;

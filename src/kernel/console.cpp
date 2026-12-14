@@ -1202,6 +1202,71 @@ void NotifyStatusChanged()
     status_lock.UnlockIrqRestore(flags);
 }
 
+namespace
+{
+
+// The kernel has no theme, so the panic screen's colours are constants.
+constexpr uint32_t PanicRuleColor = 0xC0392B;
+constexpr uint32_t PanicNoteColor = 0x808080;
+// The header's rows, above the log.
+constexpr uint32_t PanicHeaderRows = 6;
+char panic_log[8 * 1024];
+
+// The newest log lines that fit in `rows` rows of `columns`, without a newline after the last.
+void PrintPanicLog(Term& term, uint32_t rows, uint32_t columns)
+{
+    size_t length = KernelLog::SnapshotForPanic(panic_log, sizeof(panic_log));
+    while (length > 0 && panic_log[length - 1] == '\n')
+    {
+        panic_log[--length] = '\0';
+    }
+    size_t start = length;
+    for (uint32_t used = 0; start > 0;)
+    {
+        const size_t end = start == length ? start : start - 1;
+        size_t begin = end;
+        while (begin > 0 && panic_log[begin - 1] != '\n')
+        {
+            --begin;
+        }
+        const size_t needed = end == begin ? 1 : (end - begin + columns - 1) / columns;
+        if (used + needed > rows)
+        {
+            break;
+        }
+        used += static_cast<uint32_t>(needed);
+        start = begin;
+    }
+    for (size_t index = start; index < length; ++index)
+    {
+        // A logged escape sequence must not move the cursor over the reason.
+        if (panic_log[index] != '\n' && static_cast<uint8_t>(panic_log[index]) < 0x20)
+        {
+            panic_log[index] = '?';
+        }
+    }
+    term.Print(panic_log + start);
+}
+
+// Allocates nothing and takes no lock. Term 0 is shown, in text mode and with its modes reset.
+void DrawPanicScreen(Term& term, const char* reason)
+{
+    term.Print("\x1b[?25l\x1b[H\x1b[2J\n");
+    term.PrintLn("FeatherOS stopped");
+    term.PrintLn(reason);
+    term.PrintLn("Nothing more is saved. Hold the power button to turn the computer off.");
+    term.Print("\n");
+    const uint32_t rows = term.ContentRows();
+    if (rows > PanicHeaderRows + 1 && term.Columns() != 0)
+    {
+        PrintPanicLog(term, rows - PanicHeaderRows, term.Columns());
+    }
+    term.DrawRule(0, PanicRuleColor);
+    term.DrawRule(PanicHeaderRows - 2, PanicNoteColor);
+}
+
+} // namespace
+
 void SetPanicScreen(Term* terms)
 {
     panic_terms.store(terms, std::memory_order_release);
@@ -1242,12 +1307,7 @@ void RevealForPanic(const char* reason)
     // the reason; hidden, so this draws nothing.
     terms[0].ResetModes();
     terms[0].SetShown(true);
-    if (terms[0].CursorColumn() != 0)
-    {
-        terms[0].Print("\n");
-    }
-    terms[0].Print("KERN/PANIC: ");
-    terms[0].PrintLn(reason);
+    DrawPanicScreen(terms[0], reason);
 }
 
 void PrepareSplash(Term* term, Framebuffer* framebuffer)

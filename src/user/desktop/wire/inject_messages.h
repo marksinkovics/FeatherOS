@@ -15,6 +15,8 @@ namespace FeatherOS::Desktop::Wire
 constexpr uint32_t InjectDone = 1;
 constexpr uint32_t InjectHidden = 2;
 constexpr uint32_t InjectBusy = 3;
+// Not applied: it would reach a Full Disk Access dialog (docs/design/folder-grants.md D8).
+constexpr uint32_t InjectRefused = 4;
 
 constexpr uint32_t MaxInjectQueue = 64; // per Tester connection
 constexpr int32_t MaxInjectNotches = 32;

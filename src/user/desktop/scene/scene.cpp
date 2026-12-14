@@ -682,6 +682,31 @@ bool Scene::Covered(NodeId node) const
     return index == m_nodes.size() || VisibleParts(m_output)[index].Empty();
 }
 
+bool Scene::Overlapped(NodeId node, const std::vector<NodeId>& mine) const
+{
+    const size_t index = Find(node);
+    if (index == m_nodes.size() || !Shows(m_nodes[index]))
+    {
+        return true;
+    }
+    const Region own = Footprint(m_nodes[index]);
+    for (size_t above = index + 1; above < m_nodes.size(); ++above)
+    {
+        const Node& entry = m_nodes[above];
+        if (!Shows(entry) || std::find(mine.begin(), mine.end(), entry.id) != mine.end())
+        {
+            continue;
+        }
+        Region shared = Footprint(entry);
+        shared.Intersect(own);
+        if (!shared.Empty())
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::vector<NodeId> Scene::VisibleNodes() const
 {
     if (m_visible_valid)

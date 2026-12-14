@@ -478,6 +478,12 @@ Server::Fault Server::OnAccessAction(Client* client, const Wire::AccessAction& a
         ReplyToReader(AccessRelay::Reply::Done, action.serial, Wire::AccessNoSuchNode);
         return Fault();
     }
+    // folder-grants.md D8: the Full Disk Access dialog is answered at a device only.
+    if (GuardOf(surf->id) != nullptr)
+    {
+        ReplyToReader(AccessRelay::Reply::Done, action.serial, Wire::AccessRefused);
+        return Fault();
+    }
     uint32_t serial = 0;
     if (m_access.Begin(surf->client->id, surf->id, action.serial, AccessRelay::Reply::Done, m_now,
                        &serial) != AccessRelay::Start::Ok)

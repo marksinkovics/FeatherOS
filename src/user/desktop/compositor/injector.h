@@ -33,6 +33,12 @@ public:
     uint64_t Done() const;
     // Any key or button down.
     bool Holding() const;
+    // The oldest message, which there must be: true and `key` for a key, else `pointer`.
+    bool Next(Wire::InjectKey* key, Wire::InjectPointer* pointer) const;
+    // Drops the oldest message, which there must be, unapplied, and returns its serial.
+    uint32_t Skip();
+    bool HoldsKey(uint16_t code) const;
+    uint32_t Buttons() const;
     // Applies the oldest message, which there must be, and returns its serial.
     uint32_t Apply(Seat& seat, uint32_t time, int32_t width, int32_t height);
     void DropQueue();

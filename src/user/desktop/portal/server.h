@@ -2,6 +2,7 @@
 #define FEATHEROS_USER_DESKTOP_PORTAL_SERVER_H
 
 #include "user/desktop/portal/drops.h"
+#include "user/desktop/portal/full_access.h"
 #include "user/desktop/portal/grants.h"
 #include "user/ui/document.h"
 #include "user/ui/portal_wire.h"
@@ -38,6 +39,8 @@ public:
     virtual void Pick(bool save, std::string title, std::vector<std::string> extensions,
                       std::string name, std::function<void(PickedFile)> done) = 0;
     virtual void Notice(std::string text, std::function<void()> done) = 0;
+    // The Full Disk Access dialog, in a guarded window; `done` gets true only for Allow.
+    virtual void AskFullAccess(std::string app_id, std::function<void(bool)> done) = 0;
 };
 
 // The portal's own file system for what it opens and lists, with no path of an app in it (P4).
@@ -90,8 +93,8 @@ private:
 class PortalServer
 {
 public:
-    PortalServer(PortalUi& ui, PickFiles& pick, UI::DocumentFiles& files, std::string home,
-                 uint32_t uid);
+    PortalServer(PortalUi& ui, PickFiles& pick, UI::DocumentFiles& files, FullAccessDesk& desk,
+                 std::string home, uint32_t uid);
     ~PortalServer();
     PortalServer(const PortalServer&) = delete;
     PortalServer& operator=(const PortalServer&) = delete;
@@ -131,6 +134,7 @@ private:
     void Opened(GrantBook::Connection id, const PickedFile& picked);
     void Named(GrantBook::Connection id, const PickedFile& picked);
     void Refuse(GrantBook::Connection id, UI::PortalError error, const std::string& text);
+    void AskedFullAccess(GrantBook::Connection id, UI::PortalError error);
     void ServeDrops();
     void Dropped(Connection& connection, const DropRecord& record);
     void Answer(Connection& connection, uint32_t grant, UI::PortalError error,
@@ -141,6 +145,7 @@ private:
     PortalUi& m_ui;
     PickFiles& m_pick;
     UI::DocumentFiles& m_files;
+    FullAccessDesk& m_desk;
     std::string m_home;
     uint32_t m_uid;
     int m_listener = -1;

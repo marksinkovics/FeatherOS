@@ -69,6 +69,23 @@ public:
         return reply;
     }
 
+    SessionReply ChangeGrant(const GrantChange& change, uint32_t asker_roles,
+                             uint64_t asker) override
+    {
+        grant_changes.push_back({change.app_id, asker_roles, asker});
+        SessionReply reply;
+        reply.status = 0;
+        return reply;
+    }
+
+    struct GrantAsk
+    {
+        std::string app_id;
+        uint32_t roles;
+        uint64_t asker;
+    };
+    std::vector<GrantAsk> grant_changes;
+
     SessionReply Removable(const Session::Removable& request, const RemovablePeer& peer) override
     {
         removables.push_back(std::string(request.disk) + ":" + std::to_string(request.action));
@@ -875,6 +892,38 @@ TEST_CASE("session.server: a user the session is not holds no connection", "[ses
     CHECK(server.Open(Stranger, 0, 1000) >= 0);
 }
 
+TEST_CASE("session.server: a grant change reaches the backend only from Settings or the portal",
+          "[session][grants]")
+{
+    GrantChange change = {};
+    change.kind = 1;
+    std::strcpy(change.app_id, "notes");
+    std::strcpy(change.path, "/home/mark/A");
+    Bytes bytes(MaxFrameSize);
+    bytes.resize(EncodeSession(change, bytes.data(), bytes.size()));
+    REQUIRE(!bytes.empty());
+
+    FakeBackend backend;
+    backend.roles[11] = RoleSettings;
+    backend.roles[12] = RolePortal;
+    backend.roles[13] = RoleShell;
+    SessionServer server(backend);
+    for (const uint64_t peer : {uint64_t{11}, uint64_t{12}, uint64_t{13}, Stranger})
+    {
+        const int slot = server.Open(peer, 100);
+        REQUIRE(slot >= 0);
+        server.Received(slot, bytes.data(), bytes.size(), 110);
+        Result result;
+        REQUIRE(TakeResult(server, slot, &result));
+        CHECK(result.status ==
+              (peer == 11 || peer == 12 ? 0U : static_cast<uint32_t>(LaunchStatus::Refused)));
+        server.Close(slot);
+    }
+    REQUIRE(backend.grant_changes.size() == 2);
+    CHECK(backend.grant_changes[0].roles == RoleSettings);
+    CHECK(backend.grant_changes[0].asker == 11);
+    CHECK(backend.grant_changes[1].roles == RolePortal);
+}
 
 TEST_CASE("session.server: a removable request is judged by the credentials taken at accept",
           "[session][removable][t30]")

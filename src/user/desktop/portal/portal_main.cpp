@@ -2,6 +2,9 @@
 #include "user/desktop/client/connection.h"
 #include "user/desktop/client/socket_peer.h"
 #include "user/desktop/portal/server.h"
+#include "user/desktop/session/directory_source.h"
+#include "user/desktop/session/registry.h"
+#include "user/desktop/session/session_client.h"
 #include "user/ui/application.h"
 #include "user/ui/file_dialog.h"
 
@@ -23,24 +26,70 @@ namespace D = FeatherOS::Desktop;
 namespace P = FeatherOS::Desktop::Portal;
 namespace UI = FeatherOS::UI;
 
-constexpr char Usage[] = "usage: portal\n";
+constexpr char Usage[] = "usage: portal [--apps DIR]\n";
 constexpr char Help[] =
-    "usage: portal\n"
+    "usage: portal [--apps DIR]\n"
     "The file portal of a session (docs/design/security-S8.md): started by desktop as the\n"
     "session's user, it binds feather-user-portal-<uid> and shows the Open and Save dialogs for\n"
     "the confined apps of that user, which never name a path. What the user picks is handed over\n"
-    "as a descriptor, opened without following a link; a save goes where the user chose.\n";
+    "as a descriptor, opened without following a link; a save goes where the user chose.\n"
+    "It also asks the user whether an app may have Full Disk Access (folder-grants.md D8), naming\n"
+    "the app from the .app files in DIR (default /system/apps).\n";
 
 constexpr int ConnectTimeoutMs = 2000;
 constexpr uint32_t TickMs = 20;
 constexpr UI::Size DialogWindow = {660, 560};
 constexpr UI::Size NoticeWindow = {440, 240};
+constexpr UI::Size AccessWindow = {460, 260};
+
+std::string AppName(const std::string& apps, const std::string& app_id)
+{
+    D::Session::DirectorySource source(apps);
+    D::Session::Registry registry;
+    registry.Load(source);
+    const D::Session::AppEntry* entry = registry.Find(app_id);
+    return entry != nullptr && !entry->name.empty() ? entry->name : app_id;
+}
+
+// `desktop` matches the asking process to the app and stores the grant (folder-grants.md 6).
+class SessionDesk final : public P::FullAccessDesk
+{
+public:
+    bool Asked(const std::string& app_id, uint64_t process) override
+    {
+        return Ask(D::Session::GrantChangeKind::FullAccessAsked, app_id, process);
+    }
+
+    bool Grant(const std::string& app_id, uint64_t process) override
+    {
+        return Ask(D::Session::GrantChangeKind::SetFullAccess, app_id, process);
+    }
+
+private:
+    static bool Ask(D::Session::GrantChangeKind kind, const std::string& app_id, uint64_t process)
+    {
+        D::Session::GrantChange change = {};
+        if (app_id.size() >= sizeof(change.app_id))
+        {
+            return false;
+        }
+        change.kind = static_cast<uint32_t>(kind);
+        change.changes = 0;
+        change.process_low = static_cast<uint32_t>(process);
+        change.process_high = static_cast<uint32_t>(process >> 32);
+        memcpy(change.app_id, app_id.data(), app_id.size());
+        D::Session::Answer answer;
+        return D::Session::AskGrantChange(change, &answer) == D::Session::AskError::None &&
+               answer.status == D::Session::LaunchStatus::Started;
+    }
+};
 
 class Dialogs final : public P::PortalUi
 {
 public:
-    Dialogs(UI::Application& application, P::DialogFiles& files, std::string home)
-        : m_application(application), m_files(files), m_home(std::move(home))
+    Dialogs(UI::Application& application, P::DialogFiles& files, std::string home, std::string apps)
+        : m_application(application), m_files(files), m_home(std::move(home)),
+          m_apps(std::move(apps))
     {
     }
 
@@ -119,10 +168,45 @@ public:
                           {{"OK", UI::ButtonKind::Primary, finish}});
     }
 
+    void AskFullAccess(std::string app_id, std::function<void(bool)> done) override
+    {
+        UI::Window* window = m_application.OpenGuardedWindow("Full Disk Access", AccessWindow);
+        if (window == nullptr)
+        {
+            done(false);
+            return;
+        }
+        m_busy = true;
+        auto finished = std::make_shared<bool>(false);
+        auto finish = [this, window, done = std::move(done), finished](bool allowed)
+        {
+            if (*finished)
+            {
+                return;
+            }
+            *finished = true;
+            m_busy = false;
+            m_application.Close(window);
+            done(allowed);
+        };
+        window->SetCloseHandler([finish] { finish(false); });
+        const std::string name = AppName(m_apps, app_id);
+        // Deny is the default button, so a stray Enter or a click that lands late refuses.
+        window->ShowDialog(
+            "\u201c" + name + "\u201d wants Full Disk Access",
+            "It could read every file in your home folder and on removable volumes, but not "
+            "change them, from the next time it starts. Changes can be allowed in Settings, "
+            "Privacy.",
+            {{"Allow", UI::ButtonKind::Default, [finish] { finish(true); }},
+             {"Deny", UI::ButtonKind::Primary, [finish] { finish(false); }}},
+            [finish] { finish(false); });
+    }
+
 private:
     UI::Application& m_application;
     P::DialogFiles& m_files;
     std::string m_home;
+    std::string m_apps;
     bool m_busy = false;
 };
 
@@ -135,7 +219,12 @@ int main(int argc, char** argv)
         fputs(Help, stdout);
         return 0;
     }
-    if (argc > 1)
+    std::string apps = "/system/apps";
+    if (argc == 3 && strcmp(argv[1], "--apps") == 0 && argv[2][0] == '/')
+    {
+        apps = argv[2];
+    }
+    else if (argc > 1)
     {
         fputs(Usage, stderr);
         return 1;
@@ -161,8 +250,9 @@ int main(int argc, char** argv)
     const std::string home = environment != nullptr && environment[0] == '/' ? environment : "/";
     P::DialogFiles files(UI::SystemDocumentFiles(), home);
     P::SystemPick pick;
-    Dialogs dialogs(application, files, home);
-    P::PortalServer server(dialogs, pick, UI::SystemDocumentFiles(), home,
+    Dialogs dialogs(application, files, home, apps);
+    SessionDesk desk;
+    P::PortalServer server(dialogs, pick, UI::SystemDocumentFiles(), desk, home,
                            static_cast<uint32_t>(getuid()));
     if (!server.Listen())
     {

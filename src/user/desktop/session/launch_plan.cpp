@@ -54,6 +54,11 @@ bool LaunchPlan::Confined() const
     return m_confined;
 }
 
+bool LaunchPlan::OpensFiles() const
+{
+    return m_opens_files;
+}
+
 bool LaunchPlan::Single() const
 {
     return m_single;
@@ -175,13 +180,14 @@ bool PlanLaunch(const AppEntry& entry, size_t documents, size_t running, LaunchP
     }
     made.m_confined = entry.confined;
     made.m_single = (entry.flags & AppSingle) != 0;
+    made.m_opens_files = (entry.flags & AppOpensFiles) != 0;
     *plan = made;
     *status = static_cast<uint32_t>(LaunchStatus::Started);
     return true;
 }
 
-bool AppView(const LaunchPlan& plan, std::string_view home, std::vector<ViewGrant>* view,
-             std::vector<std::string>* folders)
+bool AppView(const LaunchPlan& plan, std::string_view home, const AppGrants& grants,
+             std::vector<ViewGrant>* view, std::vector<std::string>* folders)
 {
     User::ViewText parsed;
     if (!plan.Confined() ||
@@ -192,22 +198,50 @@ bool AppView(const LaunchPlan& plan, std::string_view home, std::vector<ViewGran
     view->clear();
     folders->clear();
     view->push_back({"/system", User::ViewRead | User::ViewExecute});
-    if (!home.empty())
+    while (home.size() > 1 && home.back() == '/')
     {
-        while (home.size() > 1 && home.back() == '/')
-        {
-            home.remove_suffix(1);
-        }
+        home.remove_suffix(1);
+    }
+    const bool has_home = !home.empty();
+    if (has_home)
+    {
         const std::string library = (home == "/" ? "" : std::string(home)) + "/Library";
         const std::string folder = library + "/" + plan.AppId();
-        view->push_back({folder, User::ViewRead | User::ViewWrite});
-        *folders = {library, folder};
+        // D1: every other app's data stays hidden, whatever a grant or a link names.
+        view->push_back({folder, User::ViewRead | User::ViewWrite | User::ViewLift});
+        view->push_back({library, User::ViewHide});
+        *folders = {library, folder, folder + "/tmp"};
     }
     for (uint32_t index = 0; index < parsed.count; ++index)
     {
         view->push_back({parsed.entries[index].path, parsed.entries[index].access});
     }
-    return true;
+    if (has_home)
+    {
+        const std::string downloads = DownloadsOf(home);
+        for (const GrantEntry& granted : grants.folders)
+        {
+            if (!ValidGrantFolder(granted.path, home))
+            {
+                continue;
+            }
+            if (granted.path == downloads)
+            {
+                folders->push_back(downloads);
+            }
+            view->push_back(
+                {granted.path, User::ViewRead | (granted.changes ? User::ViewWrite : 0U)});
+        }
+        if (grants.full_access)
+        {
+            for (const std::string& root : grants.full_roots)
+            {
+                view->push_back(
+                    {root, User::ViewRead | (grants.full_changes ? User::ViewWrite : 0U)});
+            }
+        }
+    }
+    return view->size() + LibcViewDevices <= User::MaximumViewEntries;
 }
 
 } // namespace FeatherOS::Desktop::Session

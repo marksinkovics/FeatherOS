@@ -6,6 +6,7 @@
 
 #include <string.h>
 
+#include <algorithm>
 #include <string_view>
 
 namespace FeatherOS::Desktop::Session
@@ -22,6 +23,8 @@ constexpr FrameLayout RequestLayouts[] = {
     {static_cast<uint16_t>(SessionOp::EndSession), sizeof(EndSession), 0, 0},
     {static_cast<uint16_t>(SessionOp::LaunchNote), sizeof(LaunchNote), offsetof(LaunchNote, text),
      NoteLength},
+    {static_cast<uint16_t>(SessionOp::GrantChange), sizeof(GrantChange),
+     offsetof(GrantChange, path), GrantPathLength},
     {static_cast<uint16_t>(SessionOp::Removable), sizeof(Removable), offsetof(Removable, disk),
      RemovableDiskLength},
 };
@@ -45,7 +48,8 @@ constexpr size_t LayoutCount(SessionDirection direction)
 bool IsRequest(SessionOp op)
 {
     return op == SessionOp::Launch || op == SessionOp::LaunchDocument ||
-           op == SessionOp::EndSession || op == SessionOp::LaunchNote || op == SessionOp::Removable;
+           op == SessionOp::EndSession || op == SessionOp::LaunchNote ||
+           op == SessionOp::GrantChange || op == SessionOp::Removable;
 }
 
 bool Valid(SessionOp op, const SessionBody& body)
@@ -60,6 +64,8 @@ bool Valid(SessionOp op, const SessionBody& body)
         return ValidLaunchNote(body.note);
     case SessionOp::EndSession:
         return ValidEndSession(body.end);
+    case SessionOp::GrantChange:
+        return ValidGrantChange(body.grant);
     case SessionOp::Removable:
         return ValidRemovable(body.removable);
     case SessionOp::Result:
@@ -69,6 +75,20 @@ bool Valid(SessionOp op, const SessionBody& body)
 }
 
 } // namespace
+
+bool ValidGrantChange(const GrantChange& change)
+{
+    const size_t id = strnlen(change.app_id, GrantAppIdLength);
+    const size_t path = strnlen(change.path, GrantPathLength);
+    return change.kind >= 1 && change.kind <= 7 && change.changes <= 1 && id != 0 &&
+           id < GrantAppIdLength && path < GrantPathLength &&
+           std::all_of(
+               change.app_id + id, change.app_id + GrantAppIdLength,
+               [](char byte) { return byte == '\0'; }) &&
+           std::all_of(
+               change.path + path, change.path + GrantPathLength,
+               [](char byte) { return byte == '\0'; });
+}
 
 bool ValidLaunch(const Launch& launch)
 {
@@ -139,6 +159,8 @@ bool MayRequest(SessionOp op, uint32_t roles)
     case SessionOp::LaunchNote:
     case SessionOp::EndSession:
         return (roles & RoleShell) != 0;
+    case SessionOp::GrantChange:
+        return (roles & (RoleSettings | RolePortal)) != 0;
     // Judged by the peer's attested credentials instead (JudgeMountRequest).
     case SessionOp::Removable:
         return true;
@@ -205,6 +227,13 @@ SessionRequest::Step SessionRequest::Offer(const SessionMessage& message)
     switch (m_state)
     {
     case State::Start:
+        if (message.op == SessionOp::GrantChange)
+        {
+            m_kind = SessionOp::GrantChange;
+            m_grant = message.body.grant;
+            m_state = State::Done;
+            return Step::Complete;
+        }
         if (message.op == SessionOp::EndSession)
         {
             m_kind = SessionOp::EndSession;
@@ -281,6 +310,11 @@ const LaunchNote& SessionRequest::NoteRequest() const
 const EndSession& SessionRequest::EndRequest() const
 {
     return m_end;
+}
+
+const GrantChange& SessionRequest::GrantRequest() const
+{
+    return m_grant;
 }
 
 const Removable& SessionRequest::RemovableRequest() const

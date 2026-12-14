@@ -168,6 +168,8 @@ constexpr uint32_t HintNoWindows = 1;
 constexpr uint32_t HintMovedToWorkspace = 2;
 constexpr uint32_t HintAppEndedBadly = 3;
 constexpr uint32_t HintQuitRefused = 4; // the end of the session was cancelled; value: the app
+// Before HintAppEndedBadly; value: the exit status, or 128 plus the signal.
+constexpr uint32_t HintAppStatus = 5;
 
 struct MenuBegin // object 0
 {

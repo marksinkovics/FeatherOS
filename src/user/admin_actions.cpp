@@ -32,6 +32,7 @@ constexpr Row Rows[ActionCount] = {
     {Action::ChangePassword, ValueKind::None, Passwd, "-S", nullptr, true, false},
     {Action::EjectDisk, ValueKind::DiskName, Eject, nullptr, nullptr, false, true},
     {Action::ZoneSet, ValueKind::ZoneName, Timezone, nullptr, nullptr, true, true},
+    {Action::ScaleSet, ValueKind::Scale, Sysconf, "scale", nullptr, true, true},
 };
 
 bool ServiceNameChar(char c, bool first)
@@ -111,6 +112,8 @@ bool ValidValue(ValueKind kind, std::string_view value)
         return Desktop::Session::ValidDiskName(value);
     case ValueKind::ZoneName:
         return ValidZone(value);
+    case ValueKind::Scale:
+        return value == "100" || value == "125" || value == "150" || value == "200";
     }
     return false;
 }
@@ -181,6 +184,8 @@ std::string Meaning(Action action, std::string_view value)
         return named ? "Eject the disk " + name : "Eject a disk";
     case Action::ZoneSet:
         return named ? "Set the time zone to " + name : "Set the time zone";
+    case Action::ScaleSet:
+        return named ? "Set the interface scale to " + name + "%" : "Set the interface scale";
     }
     return {};
 }

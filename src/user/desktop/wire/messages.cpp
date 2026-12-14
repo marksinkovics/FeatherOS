@@ -64,6 +64,7 @@ constexpr Layout Layouts[] = {
     {Opcode::DragCancel, Request, None, sizeof(DragCancel), 0, NoString},
     {Opcode::DragTypes, Request, Numbered, sizeof(DragTypes), offsetof(DragTypes, extensions),
      DragTypesLength},
+    {Opcode::SetGuarded, Request, Numbered, 0, 0, NoString},
 
     // Replies of an app are requests of its surface; a reader's own requests have no object.
     {Opcode::AccessAttach, Request, None, sizeof(AccessAttach), 0, NoString},

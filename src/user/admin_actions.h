@@ -28,9 +28,10 @@ enum class Action : uint8_t
     ChangePassword,
     EjectDisk,
     ZoneSet,
+    ScaleSet,
 };
 
-constexpr size_t ActionCount = 12;
+constexpr size_t ActionCount = 13;
 
 enum class ValueKind : uint8_t
 {
@@ -40,6 +41,7 @@ enum class ValueKind : uint8_t
     Address,
     DiskName,
     ZoneName,
+    Scale,
 };
 
 struct Row

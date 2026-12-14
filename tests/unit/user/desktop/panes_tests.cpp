@@ -15,10 +15,11 @@ using namespace FeatherOS::Desktop::Shell;
 TEST_CASE("settings T17: the table has the eighteen panes of the design in four groups",
           "[settings][panes]")
 {
-    const char* const names[] = {"Appearance",    "Desktop",  "Dock",     "Menu Bar", "Workspaces",
-                                 "Notifications", "Display",  "Keyboard", "Mouse",    "Sound",
-                                 "Power",         "Disks",    "Network",  "Sharing",  "Users",
-                                 "Date & Time",   "Services", "About"};
+    const char* const names[] = {"Appearance",  "Desktop",       "Dock",    "Menu Bar",
+                                 "Workspaces",  "Notifications", "Display", "Keyboard",
+                                 "Mouse",       "Sound",         "Power",   "Disks",
+                                 "Network",     "Sharing",       "Users",   "Privacy",
+                                 "Date & Time", "Services",      "About"};
     const std::span<const SP::Pane> panes = SP::Panes();
     REQUIRE(panes.size() == std::size(names));
     std::set<std::string_view> ids;
@@ -61,7 +62,7 @@ bool RowShapeOk(const SP::Row& row)
     }
     if (!row.admin.empty())
     {
-        return row.key.empty() && row.options.empty() && row.control != SP::Control::Choice;
+        return row.key.empty() && (row.control == SP::Control::Choice) != row.options.empty();
     }
     return !row.key.empty() &&
            (row.control == SP::Control::Switch || row.control == SP::Control::Choice) &&
@@ -88,7 +89,7 @@ TEST_CASE("settings T17: a pane has rows or information or one sentence, and a d
             CHECK(RowShapeOk(row));
         }
     }
-    CHECK(built == 12);
+    CHECK(built == 13);
     for (const char* id : {"display", "disks", "network", "about", "datetime"})
     {
         CHECK(SP::FindPane(id)->info != SP::Info::None);

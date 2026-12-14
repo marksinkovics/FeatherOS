@@ -22,7 +22,7 @@ constexpr uint32_t Magic = 0x4B534446; // "FDSK"
 // NoticeShowFile. 11 is the Files app's: the clipboard kind in bits 8 to 15 of the flags of
 // ClipboardSet and ClipboardData (docs/design/files-usb-ui.md P1). 12 is drag and drop: requests 45
 // to 47, events 167 to 171 and the flag ClipboardDrag (docs/design/drag-and-drop.md).
-// 13 is QuitRefuse, request 29, and ShellHint 4. 14 is both sets together. 15 is request 36
+// 13 is QuitRefuse, request 29, and ShellHint 4. 14 is both sets together. 15 is request 42
 // DocumentDropped, event 139 OpenDocument and the app flag AppTakesDocuments
 // (docs/design/open-running.md).
 constexpr uint32_t Version = 15;
@@ -104,7 +104,7 @@ enum class Opcode : uint16_t
     ClipboardGet = 32,
     SetFullscreen = 33,
     TasksAttach = 34,
-    DocumentDropped = 36,
+    DocumentDropped = 42,
     Wait = 37,
     Advance = 38,
     Capture = 39,
@@ -117,6 +117,9 @@ enum class Opcode : uint16_t
     DragCancel = 47,
     // Not 48: typing keeps 48 to 55.
     DragTypes = 35,
+    // From the portal only (RolePortal): the window is its Full Disk Access dialog
+    // (docs/design/folder-grants.md D8).
+    SetGuarded = 36,
 
     // The accessibility protocol, Y2 (ui-text-accessibility.md 2.3; design 1.15): requests 56 to
     // 66 and events 156 to 166. A reader's request and the relayed event are two opcodes with one
@@ -282,8 +285,8 @@ enum class ErrorCode : uint32_t
 
 // Requests with no struct below have an empty body: DestroySurface, DestroyBuffer, RequestFrame;
 // events: Close, Release, PointerLeave, KeyLeave, PopupDone, and M42's LayerDone, QuitRequested,
-// OpenWindow, ShellWindowGone, ShellAppGone; the requests TasksAttach, QuitRefuse and
-// DocumentDropped and the event TaskAppGone.
+// OpenWindow, ShellWindowGone, ShellAppGone; the requests TasksAttach, QuitRefuse,
+// DocumentDropped and SetGuarded and the event TaskAppGone.
 
 struct Hello
 {

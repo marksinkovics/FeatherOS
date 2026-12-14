@@ -14,7 +14,9 @@
 #include "user/desktop/wire/decoder.h"
 #include "user/desktop/wire/encoder.h"
 #include "user/graphics/surface.h"
+#include "user/ui/semantic.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -714,4 +716,201 @@ TEST_CASE("injector: a queue kept full does not hold an Advance", "[desktop][inj
     }
     // The twenty before it take two wakes.
     CHECK(answered_at >= 2);
+}
+
+// docs/design/folder-grants.md D8: the portal's Full Disk Access dialog answers only a device.
+namespace
+{
+
+constexpr ClientId Portal = 91;
+constexpr ClientId Reader = 92;
+constexpr int64_t PortalProcess = 4002;
+constexpr int64_t ReaderProcess = 4003;
+
+void Grant(Rig& rig, int64_t process, uint32_t roles, const char* app_id)
+{
+    S::Grant grant = {};
+    grant.process_low = static_cast<uint32_t>(process);
+    grant.roles = roles;
+    std::strncpy(grant.app_id, app_id, sizeof(grant.app_id) - 1);
+    REQUIRE(rig.server.GrantRole(grant));
+}
+
+void Bare(Rig& rig, ClientId client, W::Opcode opcode, uint32_t object)
+{
+    uint8_t bytes[W::HeaderSize];
+    const size_t size = W::EncodeBare(opcode, object, bytes, sizeof(bytes));
+    rig.server.Receive(client, bytes, size, nullptr, 0, false, rig.host.real);
+    rig.round.Settle();
+}
+
+void MapWindow(Rig& rig, ClientId client, uint32_t number, uint32_t width, uint32_t height,
+               bool guarded)
+{
+    rig.Req(client, number, W::CreateSurface{W::RoleWindow});
+    if (guarded)
+    {
+        Bare(rig, client, W::Opcode::SetGuarded, number);
+    }
+    const int descriptor = rig.fake.Open(uint64_t{width} * height * 4);
+    rig.Req(client, number + 1, W::CreateBuffer{width, height, W::FormatXrgb}, {descriptor});
+    rig.Req(client, number, W::Attach{number + 1});
+    rig.Req(client, number, W::Commit{1});
+    rig.Wake();
+}
+
+// The rig's window, and the portal's guarded one over it, mapped `waited` ms ago.
+SurfaceId GuardedDialog(Rig& rig, int64_t waited)
+{
+    Grant(rig, PortalProcess, S::RolePortal, "portal");
+    rig.Join(Portal, PortalProcess);
+    MapWindow(rig, Portal, 1, 300, 200, true);
+    const SurfaceId dialog = rig.server.FindSurface(Portal, 1);
+    REQUIRE(rig.server.IsGuarded(dialog));
+    rig.host.real += waited;
+    rig.Wake();
+    rig.New(Portal);
+    rig.New(App);
+    rig.Answers();
+    return dialog;
+}
+
+std::pair<int32_t, int32_t> Middle(Rig& rig, SurfaceId surface)
+{
+    int32_t left = 0;
+    int32_t top = 0;
+    REQUIRE(rig.server.SurfaceOrigin(surface, &left, &top));
+    return {left + 150, top + 100};
+}
+
+size_t CountOf(const std::vector<W::Message>& messages, W::Opcode opcode)
+{
+    return static_cast<size_t>(std::count_if(messages.begin(), messages.end(),
+                                             [opcode](const W::Message& message)
+                                             { return message.opcode == opcode; }));
+}
+
+} // namespace
+
+TEST_CASE("guard D8: only the portal's role may guard a window", "[desktop][inject][guard]")
+{
+    Rig rig;
+    Bare(rig, App, W::Opcode::SetGuarded, 1);
+    CHECK_FALSE(rig.server.HasClient(App));
+
+    Rig other;
+    const SurfaceId dialog = GuardedDialog(other, 0);
+    CHECK(other.server.IsGuarded(dialog));
+    CHECK_FALSE(other.server.IsGuarded(other.server.FindSurface(App, 1)));
+}
+
+TEST_CASE("guard D8: injected clicks, keys and wheel never reach the Full Disk Access dialog",
+          "[desktop][inject][guard]")
+{
+    Rig rig;
+    const SurfaceId dialog = GuardedDialog(rig, GuardedInputDelayMs + 100);
+    REQUIRE(rig.seat.Focus() == dialog);
+    const auto [x, y] = Middle(rig, dialog);
+    rig.Req(Tester, 0, W::InjectPointer{1, x, y, 0, 0, 0});
+    rig.Req(Tester, 0, W::InjectPointer{2, x, y, 1, 0, 0});
+    rig.Req(Tester, 0, W::InjectPointer{3, x, y, 0, 0, 0});
+    rig.Req(Tester, 0, W::InjectPointer{4, x, y, 0, 3, 0});
+    rig.Req(Tester, 0, W::InjectKey{5, KEY_ENTER, 1});
+    rig.Req(Tester, 0, W::InjectKey{6, KEY_ENTER, 0});
+    rig.Req(Tester, 0, W::InjectKey{7, KEY_SPACE, 1});
+    rig.Wake();
+    const std::vector<W::Injected> answers = rig.Answers();
+    REQUIRE(answers.size() == 7);
+    for (const W::Injected& answer : answers)
+    {
+        CAPTURE(answer.serial);
+        CHECK(answer.status == W::InjectRefused);
+    }
+    const std::vector<W::Message> got = rig.New(Portal);
+    CHECK(CountOf(got, W::Opcode::PointerButton) == 0);
+    CHECK(CountOf(got, W::Opcode::PointerScroll) == 0);
+    CHECK(KeysOf(got).empty());
+
+    // The same click from the tablet is the person's.
+    Report(rig.seat, x, y, {{BTN_LEFT, true}});
+    Report(rig.seat, x, y, {{BTN_LEFT, false}});
+    rig.round.Settle();
+    CHECK(CountOf(rig.New(Portal), W::Opcode::PointerButton) == 2);
+}
+
+TEST_CASE("guard D8: the dialog takes no input for a while after it maps",
+          "[desktop][inject][guard]")
+{
+    Rig rig;
+    const SurfaceId dialog = GuardedDialog(rig, GuardedInputDelayMs / 2);
+    const auto [x, y] = Middle(rig, dialog);
+    Report(rig.seat, x, y, {{BTN_LEFT, true}});
+    Report(rig.seat, x, y, {{BTN_LEFT, false}});
+    rig.seat.KeyEvent(KEY_ENTER, KeyKind::Press, 0, 0);
+    rig.round.Settle();
+    std::vector<W::Message> got = rig.New(Portal);
+    CHECK(CountOf(got, W::Opcode::PointerButton) == 0);
+    CHECK(KeysOf(got).empty());
+    CHECK_FALSE(rig.server.GuardTakesInput(dialog));
+
+    rig.host.real += GuardedInputDelayMs / 2;
+    rig.Wake();
+    CHECK(rig.server.GuardTakesInput(dialog));
+    Report(rig.seat, x, y, {{BTN_LEFT, true}});
+    rig.round.Settle();
+    CHECK(CountOf(rig.New(Portal), W::Opcode::PointerButton) == 1);
+}
+
+TEST_CASE("guard D8: a window over the dialog holds its input and starts the wait again",
+          "[desktop][inject][guard]")
+{
+    Rig rig;
+    const SurfaceId dialog = GuardedDialog(rig, GuardedInputDelayMs + 100);
+    REQUIRE(rig.server.GuardTakesInput(dialog));
+    MapWindow(rig, App, 3, Width, Height, false);
+    CHECK_FALSE(rig.server.GuardTakesInput(dialog));
+
+    Bare(rig, App, W::Opcode::DestroySurface, 3);
+    rig.Wake();
+    CHECK_FALSE(rig.server.GuardTakesInput(dialog));
+    rig.host.real += GuardedInputDelayMs - 1;
+    rig.Wake();
+    CHECK_FALSE(rig.server.GuardTakesInput(dialog));
+    rig.host.real += 1;
+    rig.Wake();
+    CHECK(rig.server.GuardTakesInput(dialog));
+}
+
+TEST_CASE("guard D8: an accessibility action on the dialog is refused", "[desktop][inject][guard]")
+{
+    Rig rig;
+    const SurfaceId dialog = GuardedDialog(rig, GuardedInputDelayMs + 100);
+    Grant(rig, ReaderProcess, S::RoleAssistive, "reader");
+    rig.Join(Reader, ReaderProcess);
+    rig.Req(Reader, 0, W::AccessAttach{W::AccessAttachTree});
+    rig.New(Reader);
+    const auto act = [&rig](uint32_t serial, SurfaceId window)
+    {
+        W::AccessAction action = {};
+        action.serial = serial;
+        action.window = window;
+        action.widget = 5;
+        action.action = UI::Mask(UI::Action::Press);
+        rig.Req(Reader, 0, action);
+    };
+    act(31, dialog);
+    CHECK(CountOf(rig.New(Portal), W::Opcode::RelayAccessAction) == 0);
+    bool refused = false;
+    for (const W::Message& message : rig.New(Reader))
+    {
+        if (message.opcode == W::Opcode::RelayAccessDone)
+        {
+            CHECK(message.body.access_done.serial == 31);
+            refused = message.body.access_done.status == W::AccessRefused;
+        }
+    }
+    CHECK(refused);
+    // Any other window still takes it.
+    act(32, rig.server.FindSurface(App, 1));
+    CHECK(CountOf(rig.New(App), W::Opcode::RelayAccessAction) == 1);
 }

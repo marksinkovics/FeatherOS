@@ -48,6 +48,9 @@ public:
     virtual SessionReply Launch(const Session::Launch& request, uint32_t asker_roles, int64_t now,
                                 const LaunchExtras& extras) = 0;
     virtual SessionReply EndSession(uint32_t kind, int64_t now) = 0;
+    // docs/design/folder-grants.md 6; asker is the peer's process.
+    virtual SessionReply ChangeGrant(const GrantChange& change, uint32_t asker_roles,
+                                     uint64_t asker) = 0;
     // `peer` is what the kernel attested at accept, never anything the request says.
     virtual SessionReply Removable(const Session::Removable& request,
                                    const RemovablePeer& peer) = 0;
@@ -134,6 +137,8 @@ public:
     SessionReply Launch(const Session::Launch& request, uint32_t asker_roles, int64_t now,
                         const LaunchExtras& extras = LaunchExtras()) override;
     SessionReply EndSession(uint32_t kind, int64_t now) override;
+    SessionReply ChangeGrant(const GrantChange& change, uint32_t asker_roles,
+                             uint64_t asker) override;
     SessionReply Removable(const Session::Removable& request, const RemovablePeer& peer) override;
 
 private:

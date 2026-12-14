@@ -1,4 +1,6 @@
+#include "user/ui/scale.h"
 #include "user/apps/files/host_files.h"
+#include "user/ui/error_text.h"
 #include "user/desktop/shell/shell_app.h"
 
 #include "libc/fsstat_table.h"
@@ -120,7 +122,8 @@ ShellApp::ShellApp(UI::Application& application, Connection& connection,
                         break;
                     }
                 },
-                [this](uint64_t serial) { ActOnNotice(serial); }}),
+                [this](uint64_t serial) { ActOnNotice(serial); },
+                [this](uint64_t serial) { ShowDetails(serial); }}),
       m_popover({[this](const Wire::SetLayer& placement, UI::Size size)
                  { return m_application.OpenLayer(placement, size); },
                  [this](UI::Window* window, const Wire::SetLayer& placement, UI::Size size)
@@ -140,7 +143,8 @@ ShellApp::ShellApp(UI::Application& application, Connection& connection,
                      NoticesChanged();
                  },
                  [this](bool on) { SetDnd(on); }, [this] { Say("notices popover closed"); },
-                 [this](uint64_t serial) { ActOnNotice(serial); }}),
+                 [this](uint64_t serial) { ActOnNotice(serial); },
+                 [this](uint64_t serial) { ShowDetails(serial); }}),
       m_calendar({[this](const Wire::SetLayer& placement, UI::Size size)
                   { return m_application.OpenLayer(placement, size); },
                   [this](UI::Window* window, const Wire::SetLayer& placement, UI::Size size)
@@ -261,7 +265,7 @@ int64_t ShellApp::Now()
 
 int32_t ShellApp::Scale() const
 {
-    return m_connection.OutputScale() == 2000 ? 2000 : 1000;
+    return UI::SupportedScale(static_cast<int32_t>(m_connection.OutputScale()));
 }
 
 bool ShellApp::Start()
@@ -643,9 +647,23 @@ void ShellApp::ActOnNotice(uint64_t serial)
     case NoticeAction::ShowScreenshot:
         ShowScreenshot(answer.target);
         break;
+    case NoticeAction::Restart:
+        Restart();
+        break;
     case NoticeAction::None:
         break;
     }
+}
+
+void ShellApp::ShowDetails(uint64_t serial)
+{
+    if (!m_notices.Expand(serial, Now()))
+    {
+        return;
+    }
+    const Notice& card = m_notices.Notices().front();
+    Say("quit details \"%s\"", Plain(std::string(card.body.Bytes()).c_str()).c_str());
+    NoticesChanged();
 }
 
 void ShellApp::PostQuit(const Wire::ShellApp& app)
@@ -661,7 +679,19 @@ void ShellApp::PostQuit(const Wire::ShellApp& app)
     Say("quit notice \"%s\"%s", Plain(text.c_str()).c_str(),
         action == NoticeAction::Reopen ? " reopen" : "");
     m_notices.Advance(now);
-    m_notices.PostSticky(text, action, id, now);
+    const time_t seconds = static_cast<time_t>(ClockSeconds());
+    struct tm local = {};
+    char when[8] = "";
+    if (localtime_r(&seconds, &local) != nullptr)
+    {
+        strftime(when, sizeof(when), "%H:%M", &local);
+    }
+    const size_t times = id.empty() ? 1 : m_quits.Count(id);
+    const std::string details =
+        (m_end_status != 0 ? UI::EndText(m_end_status) + ". " : std::string()) + "At " + when +
+        ", " + std::to_string(times) + (times == 1 ? " time" : " times") + " in this session";
+    m_end_status = 0;
+    m_notices.PostSticky(text, action, id, now, details);
     NoticesChanged();
 }
 
@@ -681,19 +711,36 @@ void ShellApp::ReadDisk()
     {
         resolved[0] = '\0';
     }
-    const std::string sentence = m_disk.Read(text, resolved);
-    if (sentence.empty())
+    std::string mounts;
+    if (FILE* table = fopen(m_options.mounts.c_str(), "r"); table != nullptr)
+    {
+        mounts.resize(LibC::Fsstat::MaximumTextSize);
+        mounts.resize(fread(mounts.data(), 1, mounts.size(), table));
+        fclose(table);
+    }
+    const std::vector<DiskNotice> notices = m_disk.Read(text, mounts, resolved);
+    if (notices.empty())
     {
         return;
     }
     ReadTrash();
-    Say("disk notice \"%s\"", sentence.c_str());
     const int64_t now = Now();
     m_notices.Advance(now);
-    m_notices.PostSticky(sentence,
-                         m_trash == TrashContents::Full ? NoticeAction::OpenTrash
-                                                        : NoticeAction::OpenFiles,
-                         {}, now);
+    for (const DiskNotice& notice : notices)
+    {
+        Say("disk notice \"%s\"", Plain(notice.text.c_str()).c_str());
+        NoticeAction action = NoticeAction::None;
+        if (notice.restart)
+        {
+            action = NoticeAction::Restart;
+        }
+        else if (notice.text.find('\n') == std::string::npos)
+        {
+            action =
+                m_trash == TrashContents::Full ? NoticeAction::OpenTrash : NoticeAction::OpenFiles;
+        }
+        m_notices.PostSticky(notice.text, action, {}, now);
+    }
     NoticesChanged();
 }
 
@@ -2097,6 +2144,11 @@ void ShellApp::OnShellHint(uint32_t kind, uint32_t value)
 {
     m_mirror.OnShellHint(kind, value);
     Say("hint %u %u", kind, value);
+    if (kind == Wire::HintAppStatus)
+    {
+        m_end_status = value;
+        return;
+    }
     if (kind == Wire::HintAppEndedBadly)
     {
         if (!m_mirror.hints.empty() && m_mirror.hints.back().app_known)

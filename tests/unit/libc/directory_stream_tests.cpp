@@ -110,3 +110,33 @@ TEST_CASE("a count above the batch is refused", "[libc]")
     CHECK(LibC::NextDirectoryEntry(stream, "/d", Read, &entry) == User::SyscallErrorInputOutput);
     CHECK(entry == nullptr);
 }
+
+TEST_CASE("opendir fails on a folder the first batch cannot list", "[libc]")
+{
+    for (const uint64_t failure : {User::SyscallErrorNotFound, User::SyscallErrorAccessDenied})
+    {
+        folder = {.claimed = failure};
+        LibC::DirectoryStream stream{};
+        CHECK(LibC::OpenDirectoryStream(stream, "/d", Read) == failure);
+    }
+}
+
+TEST_CASE("opendir's first batch is read once and then given out", "[libc]")
+{
+    folder = {.names = 20};
+    LibC::DirectoryStream stream{};
+    REQUIRE(LibC::OpenDirectoryStream(stream, "/d", Read) == 0);
+    CHECK(folder.calls == 1);
+    uint64_t error = 1;
+    const std::vector<uint64_t> nodes = ReadAll(stream, &error);
+    CHECK(error == 0);
+    REQUIRE(nodes.size() == 20);
+    CHECK(nodes.front() == 1);
+    CHECK(nodes.back() == 20);
+
+    folder = {};
+    LibC::DirectoryStream empty{};
+    CHECK(LibC::OpenDirectoryStream(empty, "/d", Read) == 0);
+    CHECK(ReadAll(empty, &error).empty());
+    CHECK(error == 0);
+}
