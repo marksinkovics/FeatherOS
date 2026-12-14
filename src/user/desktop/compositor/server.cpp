@@ -62,7 +62,7 @@ uint32_t RoleNeeded(Opcode opcode)
     case Opcode::SetLayer:
         return Session::RoleShell | Session::RoleLock;
     case Opcode::SetGuarded:
-        return Session::RolePortal;
+        return Session::RolePortal | Session::RoleSettings;
     case Opcode::ShellFocus:
     case Opcode::RegisterShortcut:
     case Opcode::ShellAttach:

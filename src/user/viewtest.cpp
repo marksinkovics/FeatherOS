@@ -686,6 +686,44 @@ void HoldChild(int pipe_end)
     }
 }
 
+long ViewOriginOf(pid_t process)
+{
+    char path[48];
+    snprintf(path, sizeof(path), "/proc/%d/status", static_cast<int>(process));
+    char text[1024] = {};
+    const int descriptor = open(path, O_RDONLY);
+    if (descriptor < 0)
+    {
+        return -1;
+    }
+    const ssize_t length = read(descriptor, text, sizeof(text) - 1);
+    close(descriptor);
+    const char* line = length > 0 ? strstr(text, "ViewOrigin:\t") : nullptr;
+    return line != nullptr ? strtol(line + strlen("ViewOrigin:\t"), nullptr, 10) : -1;
+}
+
+// A confined child that starts a narrower grandchild, sends its pid over `report`, and holds
+// `pipe_end` as the grandchild does (docs/design/folder-grants.md D9).
+void RelayChild(int pipe_end, int report)
+{
+    const feather_view_entry entries[] = {
+        {"/system", FEATHER_VIEW_READ | FEATHER_VIEW_EXECUTE},
+        {FileEntry, FEATHER_VIEW_READ},
+    };
+    feather_view_entry view[FEATHER_VIEW_MAXIMUM];
+    Run run;
+    run.view = view;
+    run.view_count = feather_view_with_devices(entries, 2, view, FEATHER_VIEW_MAXIMUM);
+    char number[16];
+    snprintf(number, sizeof(number), "%d", pipe_end);
+    const char* const arguments[] = {"viewtest", "child", "hold", number, nullptr};
+    pid_t child = 0;
+    RequireSpawn(Start(arguments, run, &child), 0, "could not start a narrower held grandchild");
+    Require(write(report, &child, sizeof(child)) == static_cast<ssize_t>(sizeof(child)),
+            "could not report the grandchild");
+    HoldChild(pipe_end);
+}
+
 void OtherChild(const char* process)
 {
     char path[48];
@@ -950,10 +988,40 @@ void CheckProc()
     const int started = Start(other_arguments, stranger, &reader);
     const int other_status = started == 0 ? Finish(reader) : 255;
 
+    // A grandchild with a narrower view keeps the origin of the confined process an unconfined
+    // parent started.
+    int report[2];
+    Require(pipe(report) == 0, "could not make a pipe");
+    fcntl(report[0], F_SETFD, FD_CLOEXEC);
+    char report_number[16];
+    snprintf(report_number, sizeof(report_number), "%d", report[1]);
+    const char* const relay_arguments[] = {"viewtest", "child",       "relay",
+                                           number,     report_number, nullptr};
+    pid_t relay = 0;
+    RequireSpawn(Start(relay_arguments, run, &relay), 0, "could not start the relay child");
+    close(report[1]);
+    pid_t grandchild = 0;
+    const bool reported = read(report[0], &grandchild, sizeof(grandchild)) ==
+                          static_cast<ssize_t>(sizeof(grandchild));
+    close(report[0]);
+    const long child_origin = ViewOriginOf(child);
+    const long grandchild_origin = reported ? ViewOriginOf(grandchild) : -1;
+    const long own_origin = ViewOriginOf(getpid());
+
     close(gate[1]);
+    const int relay_status = Finish(relay);
     const int status = Finish(child);
     close(gate[0]);
     RemoveTree(Base);
+
+    Require(relay_status == 0 && reported, "the relay child failed");
+    if (child_origin != child || grandchild_origin != relay || own_origin != 0)
+    {
+        printf("viewtest: proc: view origins %ld (child %d), %ld (relay %d), %ld (self)\n",
+               child_origin, static_cast<int>(child), grandchild_origin, static_cast<int>(relay),
+               own_origin);
+        exit(1);
+    }
 
     if (length != static_cast<ssize_t>(sizeof(ExpectedView) - 1) || strcmp(text, ExpectedView) != 0)
     {
@@ -971,7 +1039,8 @@ void CheckProc()
     close(own);
     puts("viewtest: proc ok, /proc/<pid>/view of a live confined child listed the resolved "
          "entries and the devices, is 0400 and the user's, was refused to another user and "
-         "is empty for a process without a view");
+         "is empty for a process without a view, and a narrower grandchild kept its "
+         "parent's view origin");
 }
 
 // init confines dhcp with the view= of its line (docs/design/security-S4.md 9); the paths are what
@@ -1089,6 +1158,11 @@ int main(int argc, char** argv)
         else if (strcmp(kind, "hold") == 0 && has_argument)
         {
             HoldChild(static_cast<int>(strtol(argv[3], nullptr, 10)));
+        }
+        else if (strcmp(kind, "relay") == 0 && argc > 4)
+        {
+            RelayChild(static_cast<int>(strtol(argv[3], nullptr, 10)),
+                       static_cast<int>(strtol(argv[4], nullptr, 10)));
         }
         else if (strcmp(kind, "other") == 0 && has_argument)
         {

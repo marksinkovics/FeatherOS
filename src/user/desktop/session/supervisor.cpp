@@ -994,6 +994,16 @@ void Supervisor::OnChildEnded(uint64_t process, uint32_t status, int64_t now)
     }
     const Child child = *found;
     Forget(process);
+    if (child.confined)
+    {
+        m_view_origins.erase(std::remove_if(m_view_origins.begin(), m_view_origins.end(),
+                                            [this](const std::pair<std::string, uint64_t>& origin)
+                                            {
+                                                return FindChild(origin.second) == nullptr &&
+                                                       !m_host.HasViewHolders(origin.second);
+                                            }),
+                             m_view_origins.end());
+    }
     if (child.gate_waiting)
     {
         m_host.OpenGate(process);
@@ -1474,21 +1484,24 @@ bool Supervisor::ChangeGrant(const GrantChange& change, uint32_t asker_roles, ui
     }
     if (result.narrows)
     {
-        // D9: what a running instance holds goes with it.
-        std::vector<uint64_t> holders;
-        for (const Child& child : m_children)
+        // D9: what a running instance holds goes with it, helpers that outlived it included.
+        for (Child& child : m_children)
         {
-            if (child.kind == Kind::App && child.app_id == app_id)
+            if (child.kind == Kind::App && child.app_id == app_id && child.confined)
             {
-                holders.push_back(child.process);
+                child.term_sent = child.kill_sent = true;
             }
         }
-        for (const uint64_t process : holders)
+        for (auto origin = m_view_origins.begin(); origin != m_view_origins.end();)
         {
-            if (Child* child = FindChild(process))
+            if (origin->first == app_id)
             {
-                child->term_sent = child->kill_sent = true;
-                m_host.EndViewHolders(process);
+                m_host.EndViewHolders(origin->second);
+                origin = m_view_origins.erase(origin);
+            }
+            else
+            {
+                ++origin;
             }
         }
     }
@@ -1542,6 +1555,7 @@ Started Supervisor::Launch(const LaunchPlan& plan, bool by_user, int64_t now,
         request.words.emplace_back(plan.Word(index));
     }
     ApplyIdentity(&request);
+    std::vector<std::string> granted_paths;
     if (plan.Confined())
     {
         // Without a session's user there is no folder; the app runs as `desktop` does.
@@ -1553,10 +1567,20 @@ Started Supervisor::Launch(const LaunchPlan& plan, bool by_user, int64_t now,
             m_host.LoadGrants(m_machine.SessionUser(), &store);
             for (GrantEntry& folder : store.FoldersOf(plan.AppId(), plan.OpensFiles(), home))
             {
-                // The default Downloads is made with the app's folders; any other missing folder
-                // would fail the spawn, so it is left out (folder-grants.md 4).
-                if (folder.path == DownloadsOf(home) || m_host.PathExists(folder.path))
+                // A link the app could have put there would send the grant anywhere the user may
+                // go (folder-grants.md 5). The default Downloads is made with the app's folders;
+                // any other missing folder would fail the spawn, so it is left out (4).
+                const GrantFolder found = m_host.CheckGrantFolder(folder.path, home);
+                if (found == GrantFolder::Link)
                 {
+                    m_host.Log("desktop: a granted folder is a link or below one; left out");
+                }
+                else if (folder.path == DownloadsOf(home) || found == GrantFolder::Present)
+                {
+                    if (ValidGrantFolder(folder.path, home))
+                    {
+                        granted_paths.push_back(folder.path);
+                    }
                     grants.folders.push_back(std::move(folder));
                 }
                 else
@@ -1613,6 +1637,22 @@ Started Supervisor::Launch(const LaunchPlan& plan, bool by_user, int64_t now,
     if (Child* child = FindChild(process))
     {
         child->confined = plan.Confined();
+    }
+    if (plan.Confined())
+    {
+        m_view_origins.emplace_back(plan.AppId(), process);
+    }
+    // The app waits at its gate: a link swapped in after the check is caught before it runs.
+    if (!granted_paths.empty() && !m_host.ViewHolds(process, granted_paths))
+    {
+        m_host.Log("desktop: a granted folder was resolved through a link; the app was ended");
+        if (Child* child = FindChild(process))
+        {
+            child->term_sent = child->kill_sent = true;
+        }
+        m_host.Signal(process, true);
+        result.status = static_cast<uint32_t>(LaunchStatus::CannotStart);
+        return result;
     }
     result.process = process;
     return result;

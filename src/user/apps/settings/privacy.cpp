@@ -70,4 +70,19 @@ bool MayAddFolder(const PrivacyApp& app, std::string_view path, std::string_view
                [path](const S::GrantEntry& folder) { return folder.path == path; });
 }
 
+bool WidensGrant(const PrivacyApp& app, const S::GrantChange& change)
+{
+    switch (static_cast<S::GrantChangeKind>(change.kind))
+    {
+    case S::GrantChangeKind::AddFolder:
+        return true;
+    case S::GrantChangeKind::SetChanges:
+        return change.changes != 0;
+    case S::GrantChangeKind::SetFullAccess:
+        return !app.full_access || (change.changes != 0 && !app.full_changes);
+    default:
+        return false;
+    }
+}
+
 } // namespace FeatherOS::SettingsApp

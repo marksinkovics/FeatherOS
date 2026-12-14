@@ -12,6 +12,7 @@
 
 #include <string.h>
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -152,8 +153,17 @@ public:
         return grant_works;
     }
 
+    void ConfirmGrant(const std::string& title, const std::string& /*text*/,
+                      const std::function<void(bool)>& done) override
+    {
+        confirmations.push_back(title);
+        done(confirm_answer);
+    }
+
     PrivacyState privacy;
     int privacy_reads = 0;
+    bool confirm_answer = true;
+    std::vector<std::string> confirmations;
     bool grant_works = true;
     std::vector<FeatherOS::Desktop::Session::GrantChange> grant_changes;
 
@@ -1634,6 +1644,8 @@ TEST_CASE("settings privacy: the pane lists each confined app and sends its chan
     CHECK(rig.link.grant_changes[0].changes == 1);
     CHECK(std::string(rig.link.grant_changes[0].app_id) == "notes");
     CHECK(std::string(rig.link.grant_changes[0].path) == "/home/mark/Projects");
+    // Allowing changes widens the grant: it was confirmed in the guarded window first.
+    CHECK(rig.link.confirmations == std::vector<std::string>{"Allow \u201cNotes\u201d more access?"});
     // The pane is read again after the answer.
     CHECK(rig.link.privacy_reads == 2);
     root = rig.window.GetRoot().Content();
@@ -1647,6 +1659,8 @@ TEST_CASE("settings privacy: the pane lists each confined app and sends its chan
     REQUIRE(rig.link.grant_changes.size() == 2);
     CHECK(rig.link.grant_changes[1].kind ==
           static_cast<uint32_t>(S::GrantChangeKind::RemoveFolder));
+    // A narrowing is not confirmed.
+    CHECK(rig.link.confirmations.size() == 1);
     root = rig.window.GetRoot().Content();
     CHECK(HasLabel(root, "The change was refused."));
 
@@ -1669,6 +1683,21 @@ TEST_CASE("settings privacy: the pane lists each confined app and sends its chan
     REQUIRE(rig.link.grant_changes.size() == 3);
     CHECK(rig.link.grant_changes[2].kind == static_cast<uint32_t>(S::GrantChangeKind::AddFolder));
     CHECK(std::string(rig.link.grant_changes[2].path) == "/home/mark/Music");
+    CHECK(rig.link.confirmations.size() == 2);
+
+    // Denied in the guarded window: nothing is sent.
+    rig.link.confirm_answer = false;
+    root = rig.window.GetRoot().Content();
+    field = FindLabelled<UI::TextField>(root, "Folder for Notes");
+    REQUIRE(field != nullptr);
+    field->SetText("/home/mark/Films");
+    FindLabelled<UI::PushButton>(root, "Add Folder for Notes")
+        ->Perform(0, UI::Action::Press, 0, {});
+    rig.driver.Run(40, 4);
+    CHECK(rig.link.confirmations.size() == 3);
+    CHECK(rig.link.grant_changes.size() == 3);
+    root = rig.window.GetRoot().Content();
+    CHECK(HasLabel(root, "Not changed."));
 
     // Full Disk Access: read and write, then off (the revocation).
     root = rig.window.GetRoot().Content();

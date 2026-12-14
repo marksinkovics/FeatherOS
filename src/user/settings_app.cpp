@@ -25,6 +25,8 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <functional>
+#include <memory>
 #include <string>
 
 namespace
@@ -48,6 +50,7 @@ constexpr int ConnectTimeoutMs = 2000;
 constexpr size_t AccountFileLimit = 32768;
 constexpr size_t SmallFileLimit = 4096;
 constexpr size_t GrantFileLimit = 32768;
+constexpr UI::Size ConfirmWindow = {460, 240};
 
 std::string ReadText(const char* path, size_t limit = SIZE_MAX)
 {
@@ -241,9 +244,41 @@ public:
                answer.status == D::Session::LaunchStatus::Started;
     }
 
+    void ConfirmGrant(const std::string& title, const std::string& text,
+                      const std::function<void(bool)>& done) override
+    {
+        UI::Window* window =
+            m_confirming ? nullptr : m_application.OpenGuardedWindow("Privacy", ConfirmWindow);
+        if (window == nullptr)
+        {
+            done(false);
+            return;
+        }
+        m_confirming = true;
+        auto finished = std::make_shared<bool>(false);
+        auto finish = [this, window, done, finished](bool allowed)
+        {
+            if (*finished)
+            {
+                return;
+            }
+            *finished = true;
+            m_confirming = false;
+            m_application.Close(window);
+            done(allowed);
+        };
+        window->SetCloseHandler([finish] { finish(false); });
+        // Deny is the default button, so a stray Enter refuses.
+        window->ShowDialog(title, text,
+                           {{"Allow", UI::ButtonKind::Default, [finish] { finish(true); }},
+                            {"Deny", UI::ButtonKind::Primary, [finish] { finish(false); }}},
+                           [finish] { finish(false); });
+    }
+
 private:
     D::Connection& m_connection;
     UI::Application& m_application;
+    bool m_confirming = false;
     FeatherOS::User::Init::SocketLister m_lister;
     UI::SystemAdminRunner m_runner;
     std::string m_apps;

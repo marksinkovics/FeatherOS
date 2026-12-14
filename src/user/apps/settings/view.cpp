@@ -551,8 +551,11 @@ void View::BuildPrivacyApp(UI::Widget& page, const PrivacyApp& app)
         auto changes = std::make_unique<UI::Switch>("Allow changes");
         changes->SetChecked(folder.changes);
         changes->SetOnToggled(
-            [this, id = app.id, folder = folder.path](bool on)
-            { SendGrant(MakeGrantChange(S::GrantChangeKind::SetChanges, id, folder, on)); });
+            [this, app, folder = folder.path](bool on)
+            {
+                RequestGrant(app,
+                             MakeGrantChange(S::GrantChangeKind::SetChanges, app.id, folder, on));
+            });
         line->Add(std::move(changes));
         auto remove = std::make_unique<UI::PushButton>("Remove");
         remove->SetLabel("Remove " + folder.path);
@@ -584,7 +587,7 @@ void View::BuildPrivacyApp(UI::Widget& page, const PrivacyApp& app)
                 SendGrant({});
                 return;
             }
-            SendGrant(MakeGrantChange(S::GrantChangeKind::AddFolder, app.id, path));
+            RequestGrant(app, MakeGrantChange(S::GrantChangeKind::AddFolder, app.id, path));
         });
     add_line->Add(std::move(add));
     page.Add(std::move(add_line));
@@ -597,14 +600,52 @@ void View::BuildPrivacyApp(UI::Widget& page, const PrivacyApp& app)
     level->AddItem("Read and write");
     level->SetSelected(static_cast<size_t>(FullLevelOf(app)));
     level->SetOnChanged(
-        [this, id = app.id](size_t index)
+        [this, app](size_t index)
         {
             if (index <= static_cast<size_t>(FullLevel::ReadWrite))
             {
-                SendGrant(FullLevelChange(id, static_cast<FullLevel>(index)));
+                RequestGrant(app, FullLevelChange(app.id, static_cast<FullLevel>(index)));
             }
         });
     page.Add(std::move(level));
+}
+
+void View::RequestGrant(const PrivacyApp& app, const Desktop::Session::GrantChange& change)
+{
+    namespace S = Desktop::Session;
+    if (!WidensGrant(app, change))
+    {
+        SendGrant(change);
+        return;
+    }
+    const std::string name = "\u201c" + app.name + "\u201d";
+    std::string text;
+    switch (static_cast<S::GrantChangeKind>(change.kind))
+    {
+    case S::GrantChangeKind::AddFolder:
+        text = "It could read " + std::string(change.path) + " from the next time it starts.";
+        break;
+    case S::GrantChangeKind::SetChanges:
+        text = "It could change and delete files in " + std::string(change.path) +
+               " from the next time it starts.";
+        break;
+    default:
+        text = change.changes != 0 ? "It could read, change and delete every file in your home "
+                                     "folder and on removable volumes from the next time it "
+                                     "starts."
+                                   : "It could read every file in your home folder and on "
+                                     "removable volumes from the next time it starts.";
+        break;
+    }
+    m_link.ConfirmGrant("Allow " + name + " more access?", text,
+                        [this, change](bool allowed)
+                        {
+                            if (!allowed)
+                            {
+                                m_grant_note = "Not changed.";
+                            }
+                            SendGrant(allowed ? change : S::GrantChange{});
+                        });
 }
 
 void View::SendGrant(const Desktop::Session::GrantChange& change)

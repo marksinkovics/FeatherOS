@@ -46,6 +46,9 @@ Desktop::Session::GrantChange MakeGrantChange(Desktop::Session::GrantChangeKind 
 Desktop::Session::GrantChange FullLevelChange(std::string_view app_id, FullLevel level);
 // A folder the user typed: what Settings refuses before asking `desktop` (D3, the seventh grant).
 bool MayAddFolder(const PrivacyApp& app, std::string_view path, std::string_view home);
+// Whether the change gives the app more than it holds: those are confirmed in a guarded window
+// first, which injected input and accessibility actions cannot answer (folder-grants.md D8).
+bool WidensGrant(const PrivacyApp& app, const Desktop::Session::GrantChange& change);
 
 } // namespace FeatherOS::SettingsApp
 

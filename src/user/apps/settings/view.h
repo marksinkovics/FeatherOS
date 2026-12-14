@@ -88,6 +88,13 @@ public:
     {
         return false;
     }
+    // A widening asks the user in a guarded window first (folder-grants.md D8); `done` gets
+    // whether they allowed it, at once or later.
+    virtual void ConfirmGrant(const std::string& /*title*/, const std::string& /*text*/,
+                              const std::function<void(bool)>& done)
+    {
+        done(false);
+    }
 
 protected:
     Link() = default;
@@ -149,6 +156,7 @@ private:
     void BuildPrivacy(UI::Widget& page);
     void BuildPrivacyApp(UI::Widget& page, const PrivacyApp& app);
     void SendGrant(const Desktop::Session::GrantChange& change);
+    void RequestGrant(const PrivacyApp& app, const Desktop::Session::GrantChange& change);
     std::span<const Desktop::SettingsPanes::Row>
     RowsOf(const Desktop::SettingsPanes::Pane& pane) const;
     std::string ServicesStatus() const;

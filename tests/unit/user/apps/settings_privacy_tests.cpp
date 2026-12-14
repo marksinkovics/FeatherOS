@@ -89,3 +89,22 @@ TEST_CASE("settings privacy: the changes Settings sends", "[settings][grants]")
     CHECK(add.process_low == 0);
     CHECK(add.process_high == 0);
 }
+
+TEST_CASE("settings privacy: which changes widen a grant", "[settings][grants]")
+{
+    PrivacyApp app;
+    app.id = "notes";
+    CHECK(WidensGrant(app, MakeGrantChange(S::GrantChangeKind::AddFolder, "notes", "/home/m/A")));
+    CHECK(WidensGrant(app, MakeGrantChange(S::GrantChangeKind::SetChanges, "notes", "/a", true)));
+    CHECK_FALSE(
+        WidensGrant(app, MakeGrantChange(S::GrantChangeKind::SetChanges, "notes", "/a", false)));
+    CHECK_FALSE(WidensGrant(app, MakeGrantChange(S::GrantChangeKind::RemoveFolder, "notes", "/a")));
+    CHECK_FALSE(WidensGrant(app, FullLevelChange("notes", FullLevel::Off)));
+    CHECK(WidensGrant(app, FullLevelChange("notes", FullLevel::Read)));
+    app.full_access = true;
+    CHECK_FALSE(WidensGrant(app, FullLevelChange("notes", FullLevel::Read)));
+    CHECK(WidensGrant(app, FullLevelChange("notes", FullLevel::ReadWrite)));
+    app.full_changes = true;
+    CHECK_FALSE(WidensGrant(app, FullLevelChange("notes", FullLevel::Read)));
+    CHECK_FALSE(WidensGrant(app, FullLevelChange("notes", FullLevel::ReadWrite)));
+}

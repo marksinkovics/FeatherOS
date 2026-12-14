@@ -13,6 +13,8 @@
 #include <stdint.h>
 
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace FeatherOS::Desktop::Session
@@ -90,6 +92,15 @@ struct SpawnRequest
     std::vector<std::string> folders;
 };
 
+// What lstat finds at a granted folder (docs/design/folder-grants.md 5): Link when the folder or a
+// component between the home (or /media) and it is a link.
+enum class GrantFolder : uint8_t
+{
+    Missing,
+    Present,
+    Link,
+};
+
 enum class NameStatus : uint8_t
 {
     Bound,
@@ -135,8 +146,15 @@ public:
     virtual bool LoadGrants(uint32_t uid, GrantStore* store) = 0;
     virtual bool SaveGrants(const SessionIdentity& identity, const GrantStore& store) = 0;
     virtual bool PathExists(const std::string& path) = 0;
-    // D9: kills the process and every process whose view is the same as its own.
-    virtual void EndViewHolders(uint64_t process) = 0;
+    virtual GrantFolder CheckGrantFolder(const std::string& path, std::string_view home) = 0;
+    // Whether /proc/<process>/view has an entry for each of `paths` as given: the kernel resolved
+    // none of them through a link that appeared after CheckGrantFolder.
+    virtual bool ViewHolds(uint64_t process, const std::vector<std::string>& paths) = 0;
+    // D9: a confined app's view origin is the pid desktop spawned it as; every descendant keeps it,
+    // narrowed views included. End kills them all, again until a scan finds none; Has is whether
+    // any is left.
+    virtual void EndViewHolders(uint64_t origin) = 0;
+    virtual bool HasViewHolders(uint64_t origin) = 0;
 
     virtual int64_t Milliseconds() = 0;
     // `tty1`, D10 and the hold (ConsoleKeeper); false when the kernel refused, which is logged
@@ -339,6 +357,9 @@ private:
     int64_t m_next_name = 0;
 
     std::vector<Child> m_children;
+    // Confined launches (app id, view origin) whose processes may still run, the launched one
+    // ended or not (D9).
+    std::vector<std::pair<std::string, uint64_t>> m_view_origins;
     uint64_t m_compositor = 0;
     int64_t m_ready_by = -1;
     bool m_apps_started = false;
