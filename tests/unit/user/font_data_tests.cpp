@@ -1313,7 +1313,7 @@ TEST_CASE("renderings match the checksums written by tools/fonts/ffnt.py", "[fon
         CHECK(checksum.str() == fields[1]);
         ++checked;
     }
-    CHECK(checked == 172);
+    CHECK(checked == 216);
 }
 
 namespace
@@ -1378,8 +1378,9 @@ TEST_CASE("the 13 combining marks are in every committed font with no advance an
 TEST_CASE("the committed sans fonts have equal-width tabular digits and mono fonts none",
           "[font]")
 {
-    for (const char* file : {"sans-16", "sans-20", "sans-24", "sans-32", "sans-48", "sans-64",
-                             "sans-bold-20", "sans-bold-24", "sans-bold-32", "sans-bold-48"})
+    for (const char* file : {"sans-16", "sans-20", "sans-24", "sans-30", "sans-32", "sans-36",
+                             "sans-48", "sans-64", "sans-bold-20", "sans-bold-24", "sans-bold-30",
+                             "sans-bold-32", "sans-bold-36", "sans-bold-48"})
     {
         const std::string name = file;
         INFO(name);

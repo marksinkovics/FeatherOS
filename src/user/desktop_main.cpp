@@ -1220,9 +1220,9 @@ bool BuildConfig(const Options& options, const Registry& registry, Config* confi
 {
     config->watchdog = options.watchdog;
     config->compositor = {CompositorProgram, "--session-fd", std::to_string(ControlDescriptor)};
-    if (ReadSessionScale(SessionConfigPath) == 2000)
+    if (const int32_t scale = ReadSessionScale(SessionConfigPath); scale != 1000)
     {
-        config->compositor.insert(config->compositor.end(), {"--scale", "2000"});
+        config->compositor.insert(config->compositor.end(), {"--scale", std::to_string(scale)});
     }
     if (const uint8_t layout = ReadSessionKeymap(SessionConfigPath); layout != 0)
     {

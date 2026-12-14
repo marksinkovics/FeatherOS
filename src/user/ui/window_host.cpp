@@ -3,6 +3,7 @@
 #include "window_access.h"
 
 #include "keymap.h"
+#include "user/ui/scale.h"
 #include "user/desktop/wire/messages.h"
 #include "user/keymap/keymap.h"
 
@@ -380,7 +381,7 @@ Size WindowHost::OutputSize() const
 
 int32_t WindowHost::Scale() const
 {
-    return m_connection.OutputScale() == 2000 ? 2000 : 1000;
+    return UI::SupportedScale(static_cast<int32_t>(m_connection.OutputScale()));
 }
 
 Desktop::Window& WindowHost::GetWindow()

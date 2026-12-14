@@ -277,3 +277,14 @@ TEST_CASE("sysconf T21: a failure at any step leaves the file as it was and no t
     CHECK(large.files["/etc/session"].size() == SessionLimit + 1);
     CHECK(large.writes.empty());
 }
+
+TEST_CASE("sysconf: scale replaces only its own line", "[sysconf]")
+{
+    FakeFiles files;
+    files.files[SessionPath] = "autologin=anna\nscale=200\n";
+    CHECK(Apply(files, Command::Scale, "125") == Outcome::Done);
+    CHECK(files.files[SessionPath] == "autologin=anna\nscale=125\n");
+    CHECK(Apply(files, Command::Scale, "175") == Outcome::BadValue);
+    CHECK(Apply(files, Command::Scale, "") == Outcome::BadValue);
+    CHECK(files.files[SessionPath] == "autologin=anna\nscale=125\n");
+}

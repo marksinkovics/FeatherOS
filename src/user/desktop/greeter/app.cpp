@@ -1,3 +1,4 @@
+#include "user/ui/scale.h"
 #include "user/desktop/greeter/app.h"
 
 #include "user/desktop/session/session_wire.h"
@@ -63,7 +64,7 @@ bool GreeterApp::Start()
 
 int32_t GreeterApp::Scale() const
 {
-    return m_connection.OutputScale() == 2000 ? 2000 : 1000;
+    return UI::SupportedScale(static_cast<int32_t>(m_connection.OutputScale()));
 }
 
 int32_t GreeterApp::OutputWidth() const

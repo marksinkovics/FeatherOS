@@ -493,6 +493,19 @@ void View::BuildAdminRow(UI::Widget& box, const SP::Row& row)
         view.toggle = toggle.get();
         cell->Add(std::move(toggle));
     }
+    else if (row.control == SP::Control::Choice)
+    {
+        cell->Add(std::make_unique<UI::Label>(std::string(row.label)));
+        auto choice = std::make_unique<UI::SegmentedControl>();
+        choice->SetLabel(std::string(row.label));
+        for (const SP::Option& option : row.options)
+        {
+            choice->AddItem(option.label);
+        }
+        choice->SetLayout(start);
+        view.choice = choice.get();
+        cell->Add(std::move(choice));
+    }
     else if (row.control == SP::Control::Zone)
     {
         cell->Add(std::make_unique<UI::Label>(std::string(row.label)));
@@ -552,7 +565,18 @@ void View::BuildAdminRow(UI::Widget& box, const SP::Row& row)
     m_rows.push_back(view);
     m_admin_rows.emplace_back();
     const size_t index = m_rows.size() - 1;
-    if (view.toggle != nullptr)
+    if (view.choice != nullptr)
+    {
+        view.choice->SetOnChanged(
+            [this, index, &row](size_t selected)
+            {
+                if (!m_refreshing && selected < row.options.size())
+                {
+                    AskAdmin(index, true, row.options[selected].value);
+                }
+            });
+    }
+    else if (view.toggle != nullptr)
     {
         view.toggle->SetOnToggled(
             [this, index](bool on)
@@ -950,6 +974,19 @@ void View::RefreshAdmin(size_t index)
     if (view.button != nullptr)
     {
         view.button->SetEnabled(enabled);
+    }
+    if (view.choice != nullptr)
+    {
+        size_t selected = row.options.size();
+        for (size_t option = 0; option < row.options.size(); ++option)
+        {
+            if (row.options[option].value == show.value)
+            {
+                selected = option;
+            }
+        }
+        view.choice->SetSelected(selected);
+        view.choice->SetEnabled(enabled);
     }
     if (view.list != nullptr)
     {

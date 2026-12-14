@@ -266,7 +266,12 @@ TEST_CASE("ui fonts: a role's style at a scale is the nearest size not above it"
         {UI::TypeRole::Mono, 1250, Text::Family::Mono, 20},
         {UI::TypeRole::Mono, 3000, Text::Family::Mono, 32},
         {UI::TypeRole::Heading, 2000, Text::Family::Sans, 40},
-        {UI::TypeRole::Heading, 1500, Text::Family::Sans, 24},
+        {UI::TypeRole::Heading, 1250, Text::Family::Sans, 24},
+        {UI::TypeRole::Heading, 1500, Text::Family::Sans, 30},
+        {UI::TypeRole::Title, 1250, Text::Family::Sans, 30},
+        {UI::TypeRole::Title, 1500, Text::Family::Sans, 36},
+        {UI::TypeRole::Large, 1500, Text::Family::Sans, 36},
+        {UI::TypeRole::Clock, 1500, Text::Family::Sans, 64},
         {UI::TypeRole::Large, 1000, Text::Family::Sans, 24},
     };
     for (const Case& test : cases)

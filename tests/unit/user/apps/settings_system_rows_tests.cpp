@@ -194,6 +194,11 @@ TEST_CASE("settings system rows: each row asks for one fixed action", "[settings
     CHECK(ask.action == Admin::Action::DnsAutomatic);
     CHECK(ask.value.empty());
 
+    ask = RowRequest("scale", true, "150");
+    CHECK(ask.action == Admin::Action::ScaleSet);
+    CHECK(ask.value == "150");
+    CHECK_FALSE(RowRequest("scale", true, "175").ok);
+
     ask = RowRequest("password", true, {});
     CHECK(ask.ok);
     CHECK(ask.action == Admin::Action::ChangePassword);

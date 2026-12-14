@@ -85,7 +85,7 @@ FAMILIES = (
         "OFL-Inter.txt",
         "LICENSE-Inter.txt",
         False,
-        (16, 20, 24, 32, 40, 48, 64),
+        (16, 20, 24, 30, 32, 36, 40, 48, 64),
     ),
     Family(
         "sans-bold",
@@ -94,7 +94,7 @@ FAMILIES = (
         "OFL-Inter.txt",
         "LICENSE-Inter.txt",
         False,
-        (20, 24, 32, 40, 48),
+        (20, 24, 30, 32, 36, 40, 48),
         "Bold",
     ),
 )

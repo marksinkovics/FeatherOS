@@ -13,7 +13,8 @@ namespace FeatherOS::Desktop::Session
 
 constexpr size_t MaxSessionConfigBytes = 1024;
 
-// The interface scale of /etc/session in thousandths: 2000 for "scale=200", else 1000.
+// The interface scale of /etc/session in thousandths: 1250, 1500 or 2000 for "scale=125",
+// "scale=150" or "scale=200", else 1000.
 int32_t SessionScale(std::string_view text);
 
 // The layout of a `keymap=` line (the last one counts): Keymap::LayoutUs for none or an unknown

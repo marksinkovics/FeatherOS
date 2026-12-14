@@ -61,7 +61,7 @@ bool RowShapeOk(const SP::Row& row)
     }
     if (!row.admin.empty())
     {
-        return row.key.empty() && row.options.empty() && row.control != SP::Control::Choice;
+        return row.key.empty() && (row.control == SP::Control::Choice) != row.options.empty();
     }
     return !row.key.empty() &&
            (row.control == SP::Control::Switch || row.control == SP::Control::Choice) &&
@@ -88,7 +88,7 @@ TEST_CASE("settings T17: a pane has rows or information or one sentence, and a d
             CHECK(RowShapeOk(row));
         }
     }
-    CHECK(built == 12);
+    CHECK(built == 13);
     for (const char* id : {"display", "disks", "network", "about", "datetime"})
     {
         CHECK(SP::FindPane(id)->info != SP::Info::None);

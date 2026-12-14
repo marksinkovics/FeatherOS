@@ -16,14 +16,16 @@ using namespace FeatherOS::User::Sysconf;
 namespace
 {
 
-constexpr char Usage[] = "usage: sysconf autologin NAME|off | dns ADDRESS|auto | dhcp on|off";
+constexpr char Usage[] = "usage: sysconf autologin NAME|off | dns ADDRESS|auto | dhcp on|off | "
+                         "scale 100|125|150|200";
 constexpr char Help[] =
-    "usage: sysconf autologin NAME|off | dns ADDRESS|auto | dhcp on|off\n"
+    "usage: sysconf autologin NAME|off | dns ADDRESS|auto | dhcp on|off | scale 100|125|150|200\n"
     "Changes one system file, for Settings and for the administrator: autologin sets\n"
     "autologin= in /etc/session (NAME is a person of /etc/passwd), dns makes ADDRESS the\n"
     "only nameserver of /etc/resolv.conf (auto removes every nameserver line, so DHCP's\n"
     "answer is used), dhcp off names dhcp in /etc/init.disabled and\n"
-    "dhcp on takes it out. Needs uid 0 (sudo sysconf ...). Each file is replaced whole,\n"
+    "dhcp on takes it out, scale sets scale= in /etc/session (read when the desktop starts).\n"
+    "Needs uid 0 (sudo sysconf ...). Each file is replaced whole,\n"
     "keeping the lines the command does not own.";
 
 char passwd_text[Auth::AccountFileCapacity];
@@ -135,8 +137,10 @@ int main(int argc, char** argv)
         const char* word;
         Command command;
     };
-    const Word words[] = {
-        {"autologin", Command::Autologin}, {"dns", Command::Dns}, {"dhcp", Command::Dhcp}};
+    const Word words[] = {{"autologin", Command::Autologin},
+                          {"dns", Command::Dns},
+                          {"dhcp", Command::Dhcp},
+                          {"scale", Command::Scale}};
     const Word* chosen = nullptr;
     for (const Word& candidate : words)
     {
