@@ -58,6 +58,9 @@ struct InfoRow
     bool heading = false;
     // A removable disk's heading that can be ejected: the disk's name.
     std::string eject = {};
+    // A volume of such a disk that `desktop` can mount, or unmount from /media/<name>: its name.
+    std::string mount = {};
+    std::string unmount = {};
 
     bool operator==(const InfoRow&) const = default;
 };

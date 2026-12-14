@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace FeatherOS::Desktop::Session
@@ -61,6 +62,11 @@ AskError AskLaunch(const char* app_id, bool new_instance, Answer* answer);
 AskError AskLaunchWith(const char* app_id, bool new_instance, const LaunchWith& with,
                        Answer* answer);
 AskError AskEndSession(uint32_t kind, Answer* answer);
+// A RemovableMount, RemovableUnmount or RemovableEject of `disk`; for Failed, the errno is
+// answer->process.
+AskError AskRemovable(uint32_t action, std::string_view disk, Answer* answer);
+// AskRemovable as 0, EPERM for a refusal, ECONNREFUSED for no answer, or the failed call's errno.
+int RemovableError(uint32_t action, std::string_view disk);
 
 const char* LaunchStatusText(LaunchStatus status);
 

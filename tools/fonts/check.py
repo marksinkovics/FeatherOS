@@ -27,7 +27,9 @@ LICENCES = {
 EXPECTED = {
     "mono": (True, (16, 20, 24, 32)),
     "sans": (False, (16, 20, 24, 32, 40, 48, 64)),
+    "sans-bold": (False, (20, 24, 32, 40, 48)),
 }
+TRUETYPE = {"sans": "Inter-Regular.ttf", "sans-bold": "Inter-Bold.ttf"}
 RESERVED_NAMES = ("jetbrains", "inter")
 MARKS = (
     *range(0x300, 0x305),
@@ -78,11 +80,13 @@ def check_heights(name: str, font: ffnt.Font) -> list[str]:
     return problems
 
 
-def check_substitutions(name: str, font: ffnt.Font) -> list[str]:
+def check_substitutions(
+    name: str, truetype: str, font: ffnt.Font
+) -> list[str]:
     if font.monospace:
         return []
     problems = []
-    sfnt = opentype.load((SOURCES / "Inter-Regular.ttf").read_bytes())
+    sfnt = opentype.load((SOURCES / truetype).read_bytes())
     forms = opentype.substitutions(sfnt)
     encoded = font.encoded
     expected = set()
@@ -131,7 +135,9 @@ def pixels_of(units: int, em64: int, units_per_em: int) -> int:
     return int(math.copysign(magnitude, exact)) if magnitude else 0
 
 
-def check_kerning(name: str, size: int, font: ffnt.Font) -> list[str]:
+def check_kerning(
+    name: str, truetype: str, size: int, font: ffnt.Font
+) -> list[str]:
     if font.monospace:
         return []
     kerning = font.kerning
@@ -144,7 +150,7 @@ def check_kerning(name: str, size: int, font: ffnt.Font) -> list[str]:
         problems.append(f"{name} has a kerning row or column 0 that is not 0")
     if any(abs(v) * 2 > font.line_height for v in kerning.values):
         problems.append(f"{name} has kerning beyond line/2")
-    sfnt = opentype.load((SOURCES / "Inter-Regular.ttf").read_bytes())
+    sfnt = opentype.load((SOURCES / truetype).read_bytes())
     forms = opentype.substitutions(sfnt)
     em64 = int(round(size * 5 / 6 * 64))
     encoded = font.encoded
@@ -271,8 +277,9 @@ def check() -> list[str]:
                 problems.append(f"{name} has no tnum substitutions")
             problems += check_marks(name, font)
             problems += check_heights(name, font)
-            problems += check_substitutions(name, font)
-            problems += check_kerning(name, size, font)
+            truetype = TRUETYPE.get(family, "")
+            problems += check_substitutions(name, truetype, font)
+            problems += check_kerning(name, truetype, size, font)
             if font.kerning is None and any(
                 g.first_class or g.second_class for g in font.glyphs
             ):
@@ -282,7 +289,7 @@ def check() -> list[str]:
     extra = [
         p.name
         for p in FONTS.glob("*.ffnt")
-        if not re.fullmatch(r"(mono|sans)-\d+\.ffnt", p.name)
+        if not re.fullmatch(r"(mono|sans|sans-bold)-\d+\.ffnt", p.name)
     ]
     if extra:
         problems.append(f"unexpected font files {extra}")

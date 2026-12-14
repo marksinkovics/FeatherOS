@@ -253,8 +253,9 @@ void DrawFeather(Graphics::Canvas& canvas, const Graphics::Rectangle& destinatio
 AppTile MakeAppTile(AppId app, const Theme& theme)
 {
     static constexpr GlyphId Glyphs[AppCount] = {
-        GlyphId::Folder, GlyphId::Term,    GlyphId::Note,  GlyphId::Calc,   GlyphId::Blocks,
-        GlyphId::Lamp,   GlyphId::Sliders, GlyphId::Pulse, GlyphId::Shapes,
+        GlyphId::Folder, GlyphId::Term,    GlyphId::Note,    GlyphId::Calc,
+        GlyphId::Blocks, GlyphId::Lamp,    GlyphId::Sliders, GlyphId::Pulse,
+        GlyphId::Shapes, GlyphId::Picture, GlyphId::Camera,
     };
     const uint32_t index = static_cast<uint32_t>(app);
     AppTile tile;

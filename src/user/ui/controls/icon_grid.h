@@ -61,6 +61,8 @@ public:
     // The new cell's index, None at MaximumItems.
     size_t AddItem(std::string_view text, GlyphId glyph, Tone tone = Tone::Accent);
     size_t AddAppItem(std::string_view text, AppId app);
+    // An app-style tile of `glyph` in `color` (0xRRGGBB).
+    size_t AddTileItem(std::string_view text, GlyphId glyph, uint32_t color);
     // Cells after it move up. A selection on it moves to the cell that takes its place (the last
     // when it was the last, none when the grid is empty); one after it follows its cell. Never
     // calls the callbacks.
@@ -123,6 +125,7 @@ private:
         std::optional<GlyphId> glyph;
         std::optional<AppId> app;
         Tone tone;
+        std::optional<uint32_t> color;
     };
 
     struct Plan

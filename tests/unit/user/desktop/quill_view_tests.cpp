@@ -432,7 +432,7 @@ TEST_CASE("quill sheets in dusk and the light high-contrast theme", "[quill view
                          }});
     }
 
-    static const uint32_t QuillSheetPins[] = {0x3f358448, 0x66a1a2b3};
+    static const uint32_t QuillSheetPins[] = {0x8d95e228, 0x5908f28b};
     const UI::ThemeId themes[] = {UI::ThemeId::Dusk, UI::ThemeId::ContrastLight};
     for (size_t index = 0; index < 2; ++index)
     {

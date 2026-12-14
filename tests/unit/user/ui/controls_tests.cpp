@@ -79,8 +79,7 @@ public:
         window.GetRoot().SetContent(std::move(column));
     }
 
-    template <typename T>
-    T& Add(std::unique_ptr<T> widget, bool natural = true)
+    template <typename T> T& Add(std::unique_ptr<T> widget, bool natural = true)
     {
         T& reference = *widget;
         if (natural)
@@ -141,7 +140,8 @@ int32_t Brightened(int32_t channel)
 uint32_t BrightenedColor(uint32_t color)
 {
     return static_cast<uint32_t>(Brightened(Channel(color, 16)) << 16 |
-                                 Brightened(Channel(color, 8)) << 8 | Brightened(Channel(color, 0)));
+                                 Brightened(Channel(color, 8)) << 8 |
+                                 Brightened(Channel(color, 0)));
 }
 
 void ExpectNear(uint32_t actual, uint32_t expected, int32_t tolerance)
@@ -395,8 +395,8 @@ TEST_CASE("ui button disabled is sunken, line and muted at 45% in every kind", "
             rig.driver.Settle();
             const Rectangle bounds = button.Bounds();
             const uint32_t surface = Rgb(rig.theme.surface);
-            ExpectNear(rig.Pixel(bounds.x + 5, bounds.y + 13), Faded45(Rgb(rig.theme.sunken), surface),
-                       2);
+            ExpectNear(rig.Pixel(bounds.x + 5, bounds.y + 13),
+                       Faded45(Rgb(rig.theme.sunken), surface), 2);
             ExpectNear(rig.Pixel(bounds.x + bounds.width / 2, bounds.y),
                        Faded45(Rgb(rig.theme.line), surface), 2);
             if (rig.Border() == 2)
@@ -471,8 +471,7 @@ struct Pressable
 
 UI::HostEvent RightButton(bool pressed, UI::Point point)
 {
-    UI::HostEvent event =
-        Driver::Pointer(UI::HostEventKind::PointerButton, point.x, point.y);
+    UI::HostEvent event = Driver::Pointer(UI::HostEventKind::PointerButton, point.x, point.y);
     event.button = UI::Button::Right;
     event.pressed = pressed;
     return event;
@@ -722,13 +721,15 @@ TEST_CASE("ui button follows hover, kind, text and theme", "[ui]")
 
     button.SetText("A longer label");
     rig.driver.Settle();
-    CHECK(button.Bounds().width == UI::FontOf(UI::TypeRole::Body).MeasureText("A longer label") + 26);
+    CHECK(button.Bounds().width ==
+          UI::FontOf(UI::TypeRole::Body).MeasureText("A longer label") + 26);
     CHECK(button.Label() == "A longer label");
 
     rig.window.SetTheme(UI::BaseTheme(UI::ThemeId::Airy));
     rig.driver.Settle();
     const Rectangle bounds = button.Bounds();
-    CHECK(rig.Pixel(bounds.x + bounds.width / 2, bounds.y) == Rgb(UI::BaseTheme(UI::ThemeId::Airy).bad));
+    CHECK(rig.Pixel(bounds.x + bounds.width / 2, bounds.y) ==
+          Rgb(UI::BaseTheme(UI::ThemeId::Airy).bad));
 }
 
 TEST_CASE("ui button text is cut with an ellipsis inside the padding", "[ui]")
@@ -767,9 +768,10 @@ TEST_CASE("ui button glyph sits 6 px before the text, in the text's colour", "[u
         canvas.FillRoundedRectangle({0, 0, bounds.width, 26}, 4, rig.theme.accent);
         UI::DrawGlyph(canvas, UI::GlyphId::Plus, {13, 7, 12, 12}, rig.theme.on_accent);
         const Graphics::Font& font = UI::FontOf(UI::TypeRole::Body);
-        canvas.DrawTextEllipsis(font, {13 + 12 + 6, (26 - font.LineHeight()) / 2,
-                                       bounds.width - 26 - 18, font.LineHeight()},
-                                "Add", rig.theme.on_accent);
+        canvas.DrawTextEllipsis(
+            font,
+            {13 + 12 + 6, (26 - font.LineHeight()) / 2, bounds.width - 26 - 18, font.LineHeight()},
+            "Add", rig.theme.on_accent);
         canvas.StrokeRoundedRectangle({0, 0, bounds.width, 26}, 4, rig.Border(), rig.theme.accent);
         for (int32_t y = 0; y < 26; ++y)
         {
@@ -864,7 +866,8 @@ TEST_CASE("ui fade equals DrawSurfaceFaded of the picture on a layer", "[ui]")
         canvas.Translate(origin_x, origin_y);
         UI::PaintFaded(canvas, extent, opacity,
                        [](Graphics::Canvas& scratch) { PaintSample(scratch); });
-        const Graphics::Surface expected = FadedReference(clip, origin_x, origin_y, extent, opacity);
+        const Graphics::Surface expected =
+            FadedReference(clip, origin_x, origin_y, extent, opacity);
         REQUIRE(actual.Checksum() == expected.Checksum());
     }
 }
@@ -874,8 +877,7 @@ TEST_CASE("ui fade of an opaque layer paints straight, with no scratch", "[ui]")
     Graphics::Surface surface = Background();
     Graphics::Canvas canvas(surface);
     const Graphics::Canvas* seen = nullptr;
-    UI::PaintFaded(canvas, {0, 0, 10, 10}, 255,
-                   [&](Graphics::Canvas& target) { seen = &target; });
+    UI::PaintFaded(canvas, {0, 0, 10, 10}, 255, [&](Graphics::Canvas& target) { seen = &target; });
     CHECK(seen == &canvas);
     seen = nullptr;
     UI::PaintFaded(canvas, {0, 0, 10, 10}, 115, [&](Graphics::Canvas& target) { seen = &target; });
@@ -952,8 +954,8 @@ TEST_CASE("ui controls painted by damage equal a repaint, disabled ones included
         {
             const int32_t x = static_cast<int32_t>(random() % 300) - 10;
             const int32_t y = static_cast<int32_t>(random() % 200) - 10;
-            content.Invalidate({x, y, static_cast<int32_t>(random() % 80),
-                                static_cast<int32_t>(random() % 60)});
+            content.Invalidate(
+                {x, y, static_cast<int32_t>(random() % 80), static_cast<int32_t>(random() % 60)});
         }
         rig.driver.Settle();
         REQUIRE(rig.driver.Pixels() == full);
@@ -962,8 +964,8 @@ TEST_CASE("ui controls painted by damage equal a repaint, disabled ones included
 
 TEST_CASE("ui badge is 18 high, padded 6, with a 1 px border and the text in its tone", "[ui]")
 {
-    const UI::Tone tones[] = {UI::Tone::Text, UI::Tone::Muted, UI::Tone::Ok, UI::Tone::Warn,
-                              UI::Tone::Bad, UI::Tone::Info, UI::Tone::Accent};
+    const UI::Tone tones[] = {UI::Tone::Text, UI::Tone::Muted, UI::Tone::Ok,    UI::Tone::Warn,
+                              UI::Tone::Bad,  UI::Tone::Info,  UI::Tone::Accent};
     for (uint32_t index = 0; index < UI::ThemeCount; ++index)
     {
         for (const UI::Tone tone : tones)
@@ -992,8 +994,8 @@ TEST_CASE("ui badge is 18 high, padded 6, with a 1 px border and the text in its
 TEST_CASE("ui badge cuts its text with an ellipsis and stays inside its bounds", "[ui]")
 {
     Rig rig({120, 60});
-    UI::Badge& badge = rig.Add(
-        std::make_unique<UI::Badge>("A status text that is much too long"), false);
+    UI::Badge& badge =
+        rig.Add(std::make_unique<UI::Badge>("A status text that is much too long"), false);
     const Rectangle bounds = badge.Bounds();
     CHECK(bounds.width == 96);
     for (int32_t y = 0; y < 60; ++y)
@@ -1154,7 +1156,8 @@ TEST_CASE("ui views have no size of their own beyond the one asked", "[ui]")
     UI::GlyphView glyph(UI::GlyphId::Gear, -5);
     CHECK(glyph.Measure(UI::Unbounded) == UI::Size{0, 0});
     glyph.SetPreferredSize(1 << 30);
-    CHECK(glyph.Measure(UI::Unbounded) == UI::Size{Graphics::MaximumDimension, Graphics::MaximumDimension});
+    CHECK(glyph.Measure(UI::Unbounded) ==
+          UI::Size{Graphics::MaximumDimension, Graphics::MaximumDimension});
     UI::AppTileView tile(UI::AppId::Files);
     CHECK(tile.Measure(5) == UI::Size{40, 40});
 }
@@ -1164,11 +1167,16 @@ namespace
 
 // The sheets' pins, in the order of UI::ThemeId: Dusk, Airy, Ink, Paper, Ember, Terracotta,
 // ContrastDark, ContrastLight.
-constexpr uint32_t ButtonPins[UI::ThemeCount] = {0xa42ce555, 0x0a5b20ce, 0x7504f2da, 0xb6e2e5d3, 0x3f8876e5, 0x0d21a265, 0x8ac66203, 0xac528857};
-constexpr uint32_t BadgePins[UI::ThemeCount] = {0x675baec4, 0xd6a8a3d7, 0xc6b772b1, 0x39c33802, 0x08eb252b, 0x13bd55f9, 0xeb12192e, 0x7c1e4abc};
-constexpr uint32_t SeparatorPins[UI::ThemeCount] = {0x1dac6e25, 0x8bc738e5, 0x95aa2685, 0x3076e0fd, 0x119ed4a5, 0x8e68955d, 0x0f7140c5, 0xa70a02c5};
-constexpr uint32_t GlyphViewPins[UI::ThemeCount] = {0x50287a61, 0x3796b66d, 0xaea04f07, 0x8d916787, 0x8b78fb84, 0x46d17918, 0x1982f602, 0xc67ab45a};
-constexpr uint32_t AppTilePins[UI::ThemeCount] = {0xbf1fa5ad, 0xad7a08ba, 0xb843a0b7, 0x40d2d9c6, 0x620fd2df, 0xec27effd, 0x9b0793e2, 0x6c2a48a2};
+constexpr uint32_t ButtonPins[UI::ThemeCount] = {0xa42ce555, 0x0a5b20ce, 0x7504f2da, 0xb6e2e5d3,
+                                                 0x3f8876e5, 0x0d21a265, 0x8ac66203, 0xac528857};
+constexpr uint32_t BadgePins[UI::ThemeCount] = {0x675baec4, 0xd6a8a3d7, 0xc6b772b1, 0x39c33802,
+                                                0x08eb252b, 0x13bd55f9, 0xeb12192e, 0x7c1e4abc};
+constexpr uint32_t SeparatorPins[UI::ThemeCount] = {0x1dac6e25, 0x8bc738e5, 0x95aa2685, 0x3076e0fd,
+                                                    0x119ed4a5, 0x8e68955d, 0x0f7140c5, 0xa70a02c5};
+constexpr uint32_t GlyphViewPins[UI::ThemeCount] = {0x50287a61, 0x3796b66d, 0xaea04f07, 0x8d916787,
+                                                    0x8b78fb84, 0x46d17918, 0x1982f602, 0xc67ab45a};
+constexpr uint32_t AppTilePins[UI::ThemeCount] = {0x0f2386e8, 0xa8c8f030, 0x544c1a52, 0x53edfaca,
+                                                  0x99b80aaf, 0xf733c930, 0x304524f3, 0xc597490b};
 
 enum class ButtonState
 {
@@ -1183,8 +1191,7 @@ UITest::SheetCell ButtonCell(const std::string& name, UI::Size size,
                              std::function<void(UI::PushButton&)> setup, ButtonState state,
                              bool natural = true)
 {
-    return {name, size,
-            [setup = std::move(setup), state, natural](Driver& driver)
+    return {name, size, [setup = std::move(setup), state, natural](Driver& driver)
             {
                 LoadTestArt();
                 auto column = std::make_unique<UI::Box>(UI::Box::Direction::Column);
@@ -1245,47 +1252,49 @@ std::vector<UITest::SheetCell> ButtonCells()
         cells.push_back(ButtonCell(base + " focus", size, set, ButtonState::Focus));
         cells.push_back(ButtonCell(base + " disabled", size, set, ButtonState::Disabled));
     }
-    cells.push_back(ButtonCell("glyph and text", {130, 50},
-                               [](UI::PushButton& button)
-                               {
-                                   button.SetText("Add item");
-                                   button.SetGlyph(UI::GlyphId::Plus);
-                               },
-                               ButtonState::Normal));
-    cells.push_back(ButtonCell("glyph only quiet hover", size,
-                               [](UI::PushButton& button)
-                               {
-                                   button.SetKind(UI::ButtonKind::Quiet);
-                                   button.SetGlyph(UI::GlyphId::Gear);
-                               },
-                               ButtonState::Hover));
-    cells.push_back(ButtonCell("primary glyph disabled", {130, 50},
-                               [](UI::PushButton& button)
-                               {
-                                   button.SetText("Install");
-                                   button.SetKind(UI::ButtonKind::Primary);
-                                   button.SetGlyph(UI::GlyphId::Plus);
-                               },
-                               ButtonState::Disabled));
-    cells.push_back(ButtonCell("destructive focus hover", size,
-                               [](UI::PushButton& button)
-                               {
-                                   button.SetText("Delete");
-                                   button.SetKind(UI::ButtonKind::Destructive);
-                               },
-                               ButtonState::Focus));
-    cells.push_back(ButtonCell("long text cut", {110, 50},
-                               [](UI::PushButton& button)
-                               { button.SetText("A very long button name"); },
-                               ButtonState::Normal, false));
+    cells.push_back(ButtonCell(
+        "glyph and text", {130, 50},
+        [](UI::PushButton& button)
+        {
+            button.SetText("Add item");
+            button.SetGlyph(UI::GlyphId::Plus);
+        },
+        ButtonState::Normal));
+    cells.push_back(ButtonCell(
+        "glyph only quiet hover", size,
+        [](UI::PushButton& button)
+        {
+            button.SetKind(UI::ButtonKind::Quiet);
+            button.SetGlyph(UI::GlyphId::Gear);
+        },
+        ButtonState::Hover));
+    cells.push_back(ButtonCell(
+        "primary glyph disabled", {130, 50},
+        [](UI::PushButton& button)
+        {
+            button.SetText("Install");
+            button.SetKind(UI::ButtonKind::Primary);
+            button.SetGlyph(UI::GlyphId::Plus);
+        },
+        ButtonState::Disabled));
+    cells.push_back(ButtonCell(
+        "destructive focus hover", size,
+        [](UI::PushButton& button)
+        {
+            button.SetText("Delete");
+            button.SetKind(UI::ButtonKind::Destructive);
+        },
+        ButtonState::Focus));
+    cells.push_back(ButtonCell(
+        "long text cut", {110, 50}, [](UI::PushButton& button)
+        { button.SetText("A very long button name"); }, ButtonState::Normal, false));
     return cells;
 }
 
 UITest::SheetCell WidgetCell(const std::string& name, UI::Size size,
                              std::function<void(UI::Box&)> setup)
 {
-    return {name, size,
-            [setup = std::move(setup)](Driver& driver)
+    return {name, size, [setup = std::move(setup)](Driver& driver)
             {
                 LoadTestArt();
                 auto column = std::make_unique<UI::Box>(UI::Box::Direction::Column);
@@ -1296,8 +1305,7 @@ UITest::SheetCell WidgetCell(const std::string& name, UI::Size size,
             }};
 }
 
-template <typename T>
-void AddStart(UI::Box& box, std::unique_ptr<T> widget, bool enabled = true)
+template <typename T> void AddStart(UI::Box& box, std::unique_ptr<T> widget, bool enabled = true)
 {
     widget->SetLayout(Start());
     widget->SetEnabled(enabled);
@@ -1318,15 +1326,12 @@ std::vector<UITest::SheetCell> BadgeCells()
                        AddStart(box, std::make_unique<UI::Badge>("Info", UI::Tone::Info));
                        AddStart(box, std::make_unique<UI::Badge>("Accent", UI::Tone::Accent));
                    }),
-        WidgetCell("ellipsis", {110, 42},
-                   [](UI::Box& box)
-                   {
-                       box.Add(std::make_unique<UI::Badge>("A status that is too long",
-                                                           UI::Tone::Ok));
-                   }),
-        WidgetCell("disabled", {110, 42},
-                   [](UI::Box& box)
-                   { AddStart(box, std::make_unique<UI::Badge>("Connected", UI::Tone::Ok), false); }),
+        WidgetCell(
+            "ellipsis", {110, 42}, [](UI::Box& box)
+            { box.Add(std::make_unique<UI::Badge>("A status that is too long", UI::Tone::Ok)); }),
+        WidgetCell(
+            "disabled", {110, 42}, [](UI::Box& box)
+            { AddStart(box, std::make_unique<UI::Badge>("Connected", UI::Tone::Ok), false); }),
         WidgetCell("empty", {70, 42},
                    [](UI::Box& box) { AddStart(box, std::make_unique<UI::Badge>("")); }),
     };
@@ -1344,7 +1349,8 @@ std::vector<UITest::SheetCell> SeparatorCells()
                        separator->SetEnabled(false);
                        box.Add(std::move(separator));
                    }),
-        {"vertical", {40, 60},
+        {"vertical",
+         {40, 60},
          [](Driver& driver)
          {
              auto row = std::make_unique<UI::Box>(UI::Box::Direction::Row);
@@ -1363,9 +1369,9 @@ std::vector<UITest::SheetCell> GlyphViewCells()
                    {
                        auto row = std::make_unique<UI::Box>(UI::Box::Direction::Row);
                        row->SetSpacing(8);
-                       const UI::Tone tones[] = {UI::Tone::Text, UI::Tone::Muted,
-                                                 UI::Tone::Accent, UI::Tone::Ok, UI::Tone::Warn,
-                                                 UI::Tone::Bad, UI::Tone::Info};
+                       const UI::Tone tones[] = {UI::Tone::Text, UI::Tone::Muted, UI::Tone::Accent,
+                                                 UI::Tone::Ok,   UI::Tone::Warn,  UI::Tone::Bad,
+                                                 UI::Tone::Info};
                        for (const UI::Tone tone : tones)
                        {
                            row->Add(std::make_unique<UI::GlyphView>(UI::GlyphId::Check, 24, tone));
@@ -1386,8 +1392,9 @@ std::vector<UITest::SheetCell> GlyphViewCells()
         WidgetCell("disabled", {70, 70},
                    [](UI::Box& box)
                    {
-                       AddStart(box, std::make_unique<UI::GlyphView>(UI::GlyphId::Folder, 32,
-                                                                     UI::Tone::Accent),
+                       AddStart(box,
+                                std::make_unique<UI::GlyphView>(UI::GlyphId::Folder, 32,
+                                                                UI::Tone::Accent),
                                 false);
                    }),
     };
@@ -1396,25 +1403,25 @@ std::vector<UITest::SheetCell> GlyphViewCells()
 std::vector<UITest::SheetCell> AppTileCells()
 {
     return {
-        WidgetCell("every app", {420, 160},
-                   [](UI::Box& box)
-                   {
-                       auto row = std::make_unique<UI::Box>(UI::Box::Direction::Row);
-                       row->SetSpacing(6);
-                       for (uint32_t app = 0; app < 5; ++app)
-                       {
-                           row->Add(std::make_unique<UI::AppTileView>(static_cast<UI::AppId>(app), 64));
-                       }
-                       box.Add(std::move(row));
-                       auto second = std::make_unique<UI::Box>(UI::Box::Direction::Row);
-                       second->SetSpacing(6);
-                       for (uint32_t app = 5; app < UI::AppCount; ++app)
-                       {
-                           second->Add(
-                               std::make_unique<UI::AppTileView>(static_cast<UI::AppId>(app), 64));
-                       }
-                       box.Add(std::move(second));
-                   }),
+        WidgetCell(
+            "every app", {480, 160},
+            [](UI::Box& box)
+            {
+                auto row = std::make_unique<UI::Box>(UI::Box::Direction::Row);
+                row->SetSpacing(6);
+                for (uint32_t app = 0; app < 5; ++app)
+                {
+                    row->Add(std::make_unique<UI::AppTileView>(static_cast<UI::AppId>(app), 64));
+                }
+                box.Add(std::move(row));
+                auto second = std::make_unique<UI::Box>(UI::Box::Direction::Row);
+                second->SetSpacing(6);
+                for (uint32_t app = 5; app < UI::AppCount; ++app)
+                {
+                    second->Add(std::make_unique<UI::AppTileView>(static_cast<UI::AppId>(app), 64));
+                }
+                box.Add(std::move(second));
+            }),
         WidgetCell("styles", {200, 70},
                    [](UI::Box& box)
                    {
@@ -1428,12 +1435,9 @@ std::vector<UITest::SheetCell> AppTileCells()
                                                                   UI::TileStyle::Plain));
                        box.Add(std::move(row));
                    }),
-        WidgetCell("disabled", {70, 70},
-                   [](UI::Box& box)
-                   {
-                       AddStart(box, std::make_unique<UI::AppTileView>(UI::AppId::Terminal, 40),
-                                false);
-                   }),
+        WidgetCell(
+            "disabled", {70, 70}, [](UI::Box& box)
+            { AddStart(box, std::make_unique<UI::AppTileView>(UI::AppId::Terminal, 40), false); }),
     };
 }
 
@@ -1511,14 +1515,13 @@ int32_t IndicatorTop(const UI::Widget& widget, int32_t height)
     return (widget.Bounds().height - height) / 2;
 }
 
-const UI::ThemeId AllThemes[] = {UI::ThemeId::Dusk,        UI::ThemeId::Airy,
-                                 UI::ThemeId::Ink,         UI::ThemeId::Paper,
-                                 UI::ThemeId::Ember,       UI::ThemeId::Terracotta,
+const UI::ThemeId AllThemes[] = {UI::ThemeId::Dusk,         UI::ThemeId::Airy,
+                                 UI::ThemeId::Ink,          UI::ThemeId::Paper,
+                                 UI::ThemeId::Ember,        UI::ThemeId::Terracotta,
                                  UI::ThemeId::ContrastDark, UI::ThemeId::ContrastLight};
 
 // A window with a column holding one control, its callback counts and the clock.
-template <typename T>
-struct One
+template <typename T> struct One
 {
     explicit One(std::unique_ptr<T> widget, UI::Size size = {220, 70},
                  UI::ThemeId theme = UI::ThemeId::Dusk)
@@ -1642,8 +1645,7 @@ TEST_CASE("ui toggle look: the switch's track and knob at both ends", "[ui]")
         CHECK(PixelOf(rig, off, 28, top + 9) == Rgb(contrast ? theme.surface : theme.line));
         CHECK(PixelOf(rig, off, 2 + 7, top + 9) == Rgb(theme.text));
         CHECK(PixelOf(rig, off, 2 + 3, top + 9) == Rgb(theme.text));
-        CHECK(PixelOf(rig, off, 2 + 14 + 3, top + 9) ==
-              Rgb(contrast ? theme.surface : theme.line));
+        CHECK(PixelOf(rig, off, 2 + 14 + 3, top + 9) == Rgb(contrast ? theme.surface : theme.line));
         CHECK(PixelOf(rig, off, 0, top) == Rgb(theme.surface));
         CHECK(PixelOf(rig, on, 16, top) == Rgb(theme.accent));
         CHECK(PixelOf(rig, on, 3, top + 9) == Rgb(theme.accent));
@@ -1804,9 +1806,8 @@ TEST_CASE("ui toggle disabled takes no click, no key and no focus, and is faded 
     // The unchecked box's border at 45% over the surface.
     ExpectNear(PixelOf(rig, box, 8, IndicatorTop(box, 16)),
                Faded45(Rgb(rig.theme.accent), Rgb(rig.theme.surface)), 2);
-    for (UI::Widget* widget :
-         {static_cast<UI::Widget*>(&box), static_cast<UI::Widget*>(&toggle),
-          static_cast<UI::Widget*>(&radio)})
+    for (UI::Widget* widget : {static_cast<UI::Widget*>(&box), static_cast<UI::Widget*>(&toggle),
+                               static_cast<UI::Widget*>(&radio)})
     {
         CHECK_FALSE(rig.window.SetFocus(widget, UI::FocusSource::Keyboard));
         const UI::Point center = CenterOf(*widget);
@@ -2137,12 +2138,12 @@ Graphics::Surface ReferenceSwitch(const UI::Theme& theme, int32_t milli, bool on
     Graphics::Canvas canvas(surface);
     if (theme.family == UI::Family::HighContrast)
     {
-        canvas.FillRoundedRectangle(
-            {0, 0, 32, 18}, 9,
-            MixColors(Rgb(theme.surface), Rgb(theme.accent), milli) | 0xFF000000U);
-        canvas.StrokeRoundedRectangle(
-            {0, 0, 32, 18}, 9, UI::ContrastBorderWidth,
-            MixColors(Rgb(theme.text), Rgb(theme.accent), milli) | 0xFF000000U);
+        canvas.FillRoundedRectangle({0, 0, 32, 18}, 9,
+                                    MixColors(Rgb(theme.surface), Rgb(theme.accent), milli) |
+                                        0xFF000000U);
+        canvas.StrokeRoundedRectangle({0, 0, 32, 18}, 9, UI::ContrastBorderWidth,
+                                      MixColors(Rgb(theme.text), Rgb(theme.accent), milli) |
+                                          0xFF000000U);
     }
     else
     {
@@ -2150,8 +2151,7 @@ Graphics::Surface ReferenceSwitch(const UI::Theme& theme, int32_t milli, bool on
             {0, 0, 32, 18}, 9, MixColors(Rgb(theme.line), Rgb(theme.accent), milli) | 0xFF000000U);
     }
     const int32_t left = 2 + (14 * milli + 500) / 1000;
-    canvas.FillRoundedRectangle({left, 2, 14, 14}, 7,
-                                on ? theme.on_accent : theme.text);
+    canvas.FillRoundedRectangle({left, 2, 14, 14}, 7, on ? theme.on_accent : theme.text);
     return surface;
 }
 
@@ -2161,7 +2161,8 @@ int32_t Eased(int32_t time_milli)
 }
 
 // How many pixels of the switch differ from the reference, a colour or so of rounding aside.
-int32_t SwitchDifference(const Rig& rig, const UI::Switch& toggle, const Graphics::Surface& reference)
+int32_t SwitchDifference(const Rig& rig, const UI::Switch& toggle,
+                         const Graphics::Surface& reference)
 {
     const UI::Point origin = Origin(toggle);
     const int32_t top = IndicatorTop(toggle, 18);
@@ -2215,8 +2216,7 @@ TEST_CASE("ui switch: the knob and the track move over 120 ms along the easing",
         rig.driver.Frame();
         rig.driver.now += 60;
         rig.driver.Frame();
-        CHECK(SwitchDifference(rig, toggle,
-                               ReferenceSwitch(theme, 1000 - Eased(500), false)) == 0);
+        CHECK(SwitchDifference(rig, toggle, ReferenceSwitch(theme, 1000 - Eased(500), false)) == 0);
         rig.driver.now += 200;
         rig.driver.Frame();
         CHECK(SwitchDifference(rig, toggle, ReferenceSwitch(theme, 0, false)) == 0);
@@ -2437,7 +2437,8 @@ TEST_CASE("ui segmented control look: border, dividers, selected item in every t
         // The dividers.
         CHECK(PixelOf(test.rig, control, test.Edge(1), height / 2) == Rgb(theme.line));
         CHECK(PixelOf(test.rig, control, test.Edge(2), height / 2) == Rgb(theme.line));
-        // The rounded outer corners of the selected item are not accent; its inner ones are straight.
+        // The rounded outer corners of the selected item are not accent; its inner ones are
+        // straight.
         CHECK(PixelOf(test.rig, control, test.Edge(1) + 2, border) == Rgb(theme.accent));
 
         const auto has = [&](size_t item, uint32_t color)
@@ -2455,8 +2456,8 @@ TEST_CASE("ui segmented control look: border, dividers, selected item in every t
             return false;
         };
         CHECK(has(0, Rgb(theme.text)));
-        const bool distinct = Rgb(theme.on_accent) != Rgb(theme.text) &&
-                              Rgb(theme.on_accent) != Rgb(theme.sunken);
+        const bool distinct =
+            Rgb(theme.on_accent) != Rgb(theme.text) && Rgb(theme.on_accent) != Rgb(theme.sunken);
         if (distinct)
         {
             CHECK_FALSE(has(0, Rgb(theme.on_accent)));
@@ -2604,10 +2605,8 @@ TEST_CASE("ui segmented control: width beyond the natural one is shared among th
     test.rig.driver.Settle();
     const UI::Point origin = Origin(*test.segments);
     // The right border is at the far edge and the selected last item reaches it.
-    CHECK(test.rig.Pixel(origin.x + bounds.width - 1, origin.y + 13) ==
-          Rgb(test.rig.theme.line));
-    CHECK(test.rig.Pixel(origin.x + bounds.width - 3, origin.y + 13) ==
-          Rgb(test.rig.theme.accent));
+    CHECK(test.rig.Pixel(origin.x + bounds.width - 1, origin.y + 13) == Rgb(test.rig.theme.line));
+    CHECK(test.rig.Pixel(origin.x + bounds.width - 3, origin.y + 13) == Rgb(test.rig.theme.accent));
     // A click near the right end hits the last item, one near the left the first.
     test.rig.driver.Click(origin.x + 6, origin.y + 13);
     CHECK(test.segments->Selected() == 0);
@@ -2631,7 +2630,8 @@ TEST_CASE("ui segmented control damage: a change repaints the control", "[ui]")
         CHECK(painted.y >= bounds.y);
         CHECK(painted.x + painted.width <= bounds.x + bounds.width);
         CHECK(painted.y + painted.height <= bounds.y + bounds.height);
-        CHECK_FALSE(test.rig.host.Frames()[index].Contains(below.Bounds().x + 3, below.Bounds().y + 3));
+        CHECK_FALSE(
+            test.rig.host.Frames()[index].Contains(below.Bounds().x + 3, below.Bounds().y + 3));
     }
 }
 
@@ -2819,9 +2819,16 @@ TEST_CASE("ui slider: range, step and value clamp and snap; SetValue never calls
     slider.SetOnChanged([&](int32_t) { ++calls; });
     slider.SetRange(0, 10);
     slider.SetStep(4);
-    for (const auto& [asked, wanted] : std::vector<std::pair<int32_t, int32_t>>{
-             {5, 4}, {6, 8}, {10, 10}, {9, 8}, {-5, 0}, {99, 10}, {2, 4}, {1, 0}, {INT32_MAX, 10},
-             {INT32_MIN, 0}})
+    for (const auto& [asked, wanted] : std::vector<std::pair<int32_t, int32_t>>{{5, 4},
+                                                                                {6, 8},
+                                                                                {10, 10},
+                                                                                {9, 8},
+                                                                                {-5, 0},
+                                                                                {99, 10},
+                                                                                {2, 4},
+                                                                                {1, 0},
+                                                                                {INT32_MAX, 10},
+                                                                                {INT32_MIN, 0}})
     {
         slider.SetValue(asked);
         CHECK(slider.Value() == wanted);
@@ -2871,7 +2878,7 @@ TEST_CASE("ui slider: the extreme int32 range is exact at both ends and in the m
     // A press at a pixel gives a value at the same fraction of the range, to a pixel's width.
     const auto press = [&](int32_t x)
     {
-                UI::PointerEvent event;
+        UI::PointerEvent event;
         event.kind = UI::PointerKind::Press;
         event.position = {x, 8};
         event.button = UI::Button::Left;
@@ -3046,7 +3053,8 @@ TEST_CASE("ui slider damage: a change repaints the slider only", "[ui]")
         CHECK(painted.y >= bounds.y);
         CHECK(painted.x + painted.width <= bounds.x + bounds.width);
         CHECK(painted.y + painted.height <= bounds.y + bounds.height);
-        CHECK_FALSE(test.rig.host.Frames()[index].Contains(below.Bounds().x + 3, below.Bounds().y + 3));
+        CHECK_FALSE(
+            test.rig.host.Frames()[index].Contains(below.Bounds().x + 3, below.Bounds().y + 3));
     }
 }
 
@@ -3305,7 +3313,8 @@ TEST_CASE("ui progress disabled is faded to 45% and damage stays in the bar", "[
         CHECK(painted.y >= bounds.y);
         CHECK(painted.x + painted.width <= bounds.x + bounds.width);
         CHECK(painted.y + painted.height <= bounds.y + bounds.height);
-        CHECK_FALSE(test.rig.host.Frames()[index].Contains(below.Bounds().x + 3, below.Bounds().y + 3));
+        CHECK_FALSE(
+            test.rig.host.Frames()[index].Contains(below.Bounds().x + 3, below.Bounds().y + 3));
     }
     // Pointer and keys pass through it.
     test.rig.driver.Click(test.rig.Center(*test.bar).x, test.rig.Center(*test.bar).y);
@@ -3415,12 +3424,18 @@ namespace
 {
 
 // The sheets' pins, in the order of UI::ThemeId, like the earlier ones.
-constexpr uint32_t CheckBoxPins[UI::ThemeCount] = {0xd1eabcd7, 0xc9342268, 0xd57b03e3, 0x4190b1e5, 0x2a757cd1, 0xd4d05fa4, 0x1048ec30, 0x377d6215};
-constexpr uint32_t RadioPins[UI::ThemeCount] = {0xf14f7d0c, 0x88a5603f, 0x0a525d12, 0xfbff8f83, 0x4be10dc6, 0x57e2f4a6, 0xca708df4, 0xc70de6e4};
-constexpr uint32_t SwitchPins[UI::ThemeCount] = {0x2dbb6fca, 0x1f835cff, 0xc85a2ff0, 0xd09d5916, 0xd253baf3, 0x2f6d23c4, 0x2831414c, 0xd1e38b80};
-constexpr uint32_t SegmentedPins[UI::ThemeCount] = {0x319f0b49, 0x69599b4d, 0xb6897233, 0x94a979f7, 0x370ec990, 0xdab415b1, 0x0b6ef3e2, 0x93a49f37};
-constexpr uint32_t SliderPins[UI::ThemeCount] = {0x40a6d831, 0x445cef11, 0x3d61c3c9, 0xf46f4dc1, 0xeba41331, 0xedc08ba5, 0xfc90e305, 0x67f92a3d};
-constexpr uint32_t ProgressPins[UI::ThemeCount] = {0x7aad7cb9, 0xe89b2105, 0xd6b2716d, 0xc383782d, 0x06fe3eb1, 0x58b2e70d, 0x543600f1, 0x9ffbf18d};
+constexpr uint32_t CheckBoxPins[UI::ThemeCount] = {0xd1eabcd7, 0xc9342268, 0xd57b03e3, 0x4190b1e5,
+                                                   0x2a757cd1, 0xd4d05fa4, 0x1048ec30, 0x377d6215};
+constexpr uint32_t RadioPins[UI::ThemeCount] = {0xf14f7d0c, 0x88a5603f, 0x0a525d12, 0xfbff8f83,
+                                                0x4be10dc6, 0x57e2f4a6, 0xca708df4, 0xc70de6e4};
+constexpr uint32_t SwitchPins[UI::ThemeCount] = {0x2dbb6fca, 0x1f835cff, 0xc85a2ff0, 0xd09d5916,
+                                                 0xd253baf3, 0x2f6d23c4, 0x2831414c, 0xd1e38b80};
+constexpr uint32_t SegmentedPins[UI::ThemeCount] = {0x319f0b49, 0x69599b4d, 0xb6897233, 0x94a979f7,
+                                                    0x370ec990, 0xdab415b1, 0x0b6ef3e2, 0x93a49f37};
+constexpr uint32_t SliderPins[UI::ThemeCount] = {0x40a6d831, 0x445cef11, 0x3d61c3c9, 0xf46f4dc1,
+                                                 0xeba41331, 0xedc08ba5, 0xfc90e305, 0x67f92a3d};
+constexpr uint32_t ProgressPins[UI::ThemeCount] = {0x7aad7cb9, 0xe89b2105, 0xd6b2716d, 0xc383782d,
+                                                   0x06fe3eb1, 0x58b2e70d, 0x543600f1, 0x9ffbf18d};
 
 // A cell with one control in the column's corner; `state` puts it into the state to be pictured,
 // after the layout, and may move the clock.
@@ -3429,8 +3444,7 @@ UITest::SheetCell ControlCell(const std::string& name, UI::Size size,
                               std::function<std::unique_ptr<T>()> make,
                               std::function<void(Driver&, T&)> state = {}, bool natural = true)
 {
-    return {name, size,
-            [make = std::move(make), state = std::move(state), natural](Driver& driver)
+    return {name, size, [make = std::move(make), state = std::move(state), natural](Driver& driver)
             {
                 LoadTestArt();
                 auto column = std::make_unique<UI::Box>(UI::Box::Direction::Column);
@@ -3466,23 +3480,25 @@ std::vector<UITest::SheetCell> CheckBoxCells()
     return {
         ControlCell<UI::CheckBox>("unchecked", size, make("Remember me")),
         ControlCell<UI::CheckBox>("checked", size, make("Remember me"), checked),
-        ControlCell<UI::CheckBox>("unchecked focus", size, make("Remember me"),
-                                  State([](Driver& driver, UI::CheckBox& box)
-                                        { FocusIt(driver, box); })),
+        ControlCell<UI::CheckBox>(
+            "unchecked focus", size, make("Remember me"),
+            State([](Driver& driver, UI::CheckBox& box) { FocusIt(driver, box); })),
         ControlCell<UI::CheckBox>("checked focus", size, make("Remember me"),
-                                  State([](Driver& driver, UI::CheckBox& box)
-                                        {
-                                            box.SetChecked(true);
-                                            FocusIt(driver, box);
-                                        })),
+                                  State(
+                                      [](Driver& driver, UI::CheckBox& box)
+                                      {
+                                          box.SetChecked(true);
+                                          FocusIt(driver, box);
+                                      })),
         ControlCell<UI::CheckBox>("unchecked disabled", size, make("Remember me"),
                                   State([](Driver&, UI::CheckBox& box) { box.SetEnabled(false); })),
         ControlCell<UI::CheckBox>("checked disabled", size, make("Remember me"),
-                                  State([](Driver&, UI::CheckBox& box)
-                                        {
-                                            box.SetChecked(true);
-                                            box.SetEnabled(false);
-                                        })),
+                                  State(
+                                      [](Driver&, UI::CheckBox& box)
+                                      {
+                                          box.SetChecked(true);
+                                          box.SetEnabled(false);
+                                      })),
         ControlCell<UI::CheckBox>("no label unchecked", {44, 44}, make("")),
         ControlCell<UI::CheckBox>("no label checked", {44, 44}, make(""), checked),
         ControlCell<UI::CheckBox>("label cut", {100, 44}, make("Remember me on this computer"),
@@ -3496,8 +3512,7 @@ std::vector<UITest::SheetCell> RadioCells()
     std::vector<UITest::SheetCell> cells;
     const auto add = [&](const std::string& name, size_t selected, int focus, bool enabled)
     {
-        cells.push_back({name, size,
-                         [=](Driver& driver)
+        cells.push_back({name, size, [=](Driver& driver)
                          {
                              LoadTestArt();
                              auto column = std::make_unique<UI::Box>(UI::Box::Direction::Column);
@@ -3536,13 +3551,15 @@ std::vector<UITest::SheetCell> RadioCells()
     };
     using State = std::function<void(Driver&, UI::RadioButton&)>;
     const auto make = [] { return std::make_unique<UI::RadioButton>("Remember me"); };
-    cells.push_back(ControlCell<UI::RadioButton>("alone off", {170, 44}, make, State(single(false, true))));
-    cells.push_back(ControlCell<UI::RadioButton>("alone on", {170, 44}, make, State(single(true, true))));
+    cells.push_back(
+        ControlCell<UI::RadioButton>("alone off", {170, 44}, make, State(single(false, true))));
+    cells.push_back(
+        ControlCell<UI::RadioButton>("alone on", {170, 44}, make, State(single(true, true))));
     cells.push_back(ControlCell<UI::RadioButton>("alone on disabled", {170, 44}, make,
                                                  State(single(true, false))));
-    cells.push_back(ControlCell<UI::RadioButton>("no label", {44, 44},
-                                                 [] { return std::make_unique<UI::RadioButton>(); },
-                                                 State(single(true, true))));
+    cells.push_back(ControlCell<UI::RadioButton>(
+        "no label", {44, 44}, [] { return std::make_unique<UI::RadioButton>(); },
+        State(single(true, true))));
     return cells;
 }
 
@@ -3585,35 +3602,37 @@ std::vector<UITest::SheetCell> SwitchCells()
     cells.push_back(ControlCell<UI::Switch>("to on after 40 ms", size, make, moving(40, -1, 0)));
     cells.push_back(ControlCell<UI::Switch>("to on after 60 ms", size, make, moving(60, -1, 0)));
     cells.push_back(ControlCell<UI::Switch>("to on after 90 ms", size, make, moving(90, -1, 0)));
-    cells.push_back(ControlCell<UI::Switch>("on, back 30 ms after 60", size, make,
-                                            moving(60, 1, 30)));
+    cells.push_back(
+        ControlCell<UI::Switch>("on, back 30 ms after 60", size, make, moving(60, 1, 30)));
     cells.push_back(ControlCell<UI::Switch>(
-        "off focus", size, make, State([](Driver& driver, UI::Switch& toggle) { FocusIt(driver, toggle); })));
+        "off focus", size, make,
+        State([](Driver& driver, UI::Switch& toggle) { FocusIt(driver, toggle); })));
+    cells.push_back(ControlCell<UI::Switch>("on focus", size, make,
+                                            State(
+                                                [turn_on](Driver& driver, UI::Switch& toggle)
+                                                {
+                                                    turn_on(driver, toggle);
+                                                    FocusIt(driver, toggle);
+                                                })));
     cells.push_back(ControlCell<UI::Switch>(
-        "on focus", size, make,
-        State([turn_on](Driver& driver, UI::Switch& toggle)
-              {
-                  turn_on(driver, toggle);
-                  FocusIt(driver, toggle);
-              })));
-    cells.push_back(ControlCell<UI::Switch>(
-        "off disabled", size, make, State([](Driver&, UI::Switch& toggle) { toggle.SetEnabled(false); })));
-    cells.push_back(ControlCell<UI::Switch>(
-        "on disabled", size, make,
-        State([turn_on](Driver& driver, UI::Switch& toggle)
-              {
-                  turn_on(driver, toggle);
-                  toggle.SetEnabled(false);
-              })));
+        "off disabled", size, make,
+        State([](Driver&, UI::Switch& toggle) { toggle.SetEnabled(false); })));
+    cells.push_back(ControlCell<UI::Switch>("on disabled", size, make,
+                                            State(
+                                                [turn_on](Driver& driver, UI::Switch& toggle)
+                                                {
+                                                    turn_on(driver, toggle);
+                                                    toggle.SetEnabled(false);
+                                                })));
     cells.push_back(ControlCell<UI::Switch>(
         "no label on", {58, 44}, [] { return std::make_unique<UI::Switch>(); }, State(turn_on)));
-    cells.push_back(ControlCell<UI::Switch>(
-        "reduced motion on", size, make,
-        State([](Driver& driver, UI::Switch& toggle)
-              {
-                  driver.window.SetReduceMotion(true);
-                  toggle.SetChecked(true);
-              })));
+    cells.push_back(ControlCell<UI::Switch>("reduced motion on", size, make,
+                                            State(
+                                                [](Driver& driver, UI::Switch& toggle)
+                                                {
+                                                    driver.window.SetReduceMotion(true);
+                                                    toggle.SetChecked(true);
+                                                })));
     return cells;
 }
 
@@ -3644,23 +3663,32 @@ std::vector<UITest::SheetCell> SegmentedCells()
             });
     };
     std::vector<UITest::SheetCell> cells;
-    cells.push_back(ControlCell<UI::SegmentedControl>("first selected", size, make, select(0, false, true)));
-    cells.push_back(ControlCell<UI::SegmentedControl>("second selected", size, make, select(1, false, true)));
-    cells.push_back(ControlCell<UI::SegmentedControl>("last selected", size, make, select(2, false, true)));
-    cells.push_back(ControlCell<UI::SegmentedControl>("none selected", size, make, select(3, false, true)));
-    cells.push_back(ControlCell<UI::SegmentedControl>("second focus", size, make, select(1, true, true)));
-    cells.push_back(ControlCell<UI::SegmentedControl>("none focus", size, make, select(3, true, true)));
-    cells.push_back(ControlCell<UI::SegmentedControl>("second disabled", size, make, select(1, false, false)));
+    cells.push_back(
+        ControlCell<UI::SegmentedControl>("first selected", size, make, select(0, false, true)));
+    cells.push_back(
+        ControlCell<UI::SegmentedControl>("second selected", size, make, select(1, false, true)));
+    cells.push_back(
+        ControlCell<UI::SegmentedControl>("last selected", size, make, select(2, false, true)));
+    cells.push_back(
+        ControlCell<UI::SegmentedControl>("none selected", size, make, select(3, false, true)));
+    cells.push_back(
+        ControlCell<UI::SegmentedControl>("second focus", size, make, select(1, true, true)));
+    cells.push_back(
+        ControlCell<UI::SegmentedControl>("none focus", size, make, select(3, true, true)));
+    cells.push_back(
+        ControlCell<UI::SegmentedControl>("second disabled", size, make, select(1, false, false)));
     cells.push_back(ControlCell<UI::SegmentedControl>("wide, second", {300, 50}, make,
                                                       select(1, false, true), false));
-    cells.push_back(ControlCell<UI::SegmentedControl>("two items", {140, 50},
-                                                      [] {
-                                                          auto control = std::make_unique<UI::SegmentedControl>();
-                                                          control->AddItem("On");
-                                                          control->AddItem("Off");
-                                                          return control;
-                                                      },
-                                                      select(0, false, true)));
+    cells.push_back(ControlCell<UI::SegmentedControl>(
+        "two items", {140, 50},
+        []
+        {
+            auto control = std::make_unique<UI::SegmentedControl>();
+            control->AddItem("On");
+            control->AddItem("Off");
+            return control;
+        },
+        select(0, false, true)));
     return cells;
 }
 
@@ -3688,17 +3716,19 @@ std::vector<UITest::SheetCell> SliderCells()
     cells.push_back(ControlCell<UI::Slider>("62", size, make, value(62, false, true), false));
     cells.push_back(ControlCell<UI::Slider>("100", size, make, value(100, false, true), false));
     cells.push_back(ControlCell<UI::Slider>("62 focus", size, make, value(62, true, true), false));
-    cells.push_back(ControlCell<UI::Slider>("62 disabled", size, make, value(62, false, false), false));
-    cells.push_back(ControlCell<UI::Slider>(
-        "dock size 48 of 32 to 64", size, make,
-        State([](Driver&, UI::Slider& slider)
-              {
-                  slider.SetRange(32, 64);
-                  slider.SetStep(4);
-                  slider.SetValue(48);
-              }),
-        false));
-    cells.push_back(ControlCell<UI::Slider>("narrow 50", {70, 44}, make, value(50, false, true), false));
+    cells.push_back(
+        ControlCell<UI::Slider>("62 disabled", size, make, value(62, false, false), false));
+    cells.push_back(ControlCell<UI::Slider>("dock size 48 of 32 to 64", size, make,
+                                            State(
+                                                [](Driver&, UI::Slider& slider)
+                                                {
+                                                    slider.SetRange(32, 64);
+                                                    slider.SetStep(4);
+                                                    slider.SetValue(48);
+                                                }),
+                                            false));
+    cells.push_back(
+        ControlCell<UI::Slider>("narrow 50", {70, 44}, make, value(50, false, true), false));
     return cells;
 }
 
@@ -3732,16 +3762,26 @@ std::vector<UITest::SheetCell> ProgressCells()
     cells.push_back(ControlCell<UI::ProgressBar>("0", size, make, value(0, true), false));
     cells.push_back(ControlCell<UI::ProgressBar>("1 percent", size, make, value(10, true), false));
     cells.push_back(ControlCell<UI::ProgressBar>("2 percent", size, make, value(20, true), false));
-    cells.push_back(ControlCell<UI::ProgressBar>("48 percent", size, make, value(480, true), false));
-    cells.push_back(ControlCell<UI::ProgressBar>("99 percent", size, make, value(990, true), false));
-    cells.push_back(ControlCell<UI::ProgressBar>("100 percent", size, make, value(1000, true), false));
-    cells.push_back(ControlCell<UI::ProgressBar>("48 disabled", size, make, value(480, false), false));
-    cells.push_back(ControlCell<UI::ProgressBar>("busy at 0", size, make, busy(0, false, true), false));
-    cells.push_back(ControlCell<UI::ProgressBar>("busy at 130", size, make, busy(130, false, true), false));
-    cells.push_back(ControlCell<UI::ProgressBar>("busy at 650", size, make, busy(650, false, true), false));
-    cells.push_back(ControlCell<UI::ProgressBar>("busy at 1170", size, make, busy(1170, false, true), false));
-    cells.push_back(ControlCell<UI::ProgressBar>("busy still", size, make, busy(300, true, true), false));
-    cells.push_back(ControlCell<UI::ProgressBar>("busy disabled", size, make, busy(650, false, false), false));
+    cells.push_back(
+        ControlCell<UI::ProgressBar>("48 percent", size, make, value(480, true), false));
+    cells.push_back(
+        ControlCell<UI::ProgressBar>("99 percent", size, make, value(990, true), false));
+    cells.push_back(
+        ControlCell<UI::ProgressBar>("100 percent", size, make, value(1000, true), false));
+    cells.push_back(
+        ControlCell<UI::ProgressBar>("48 disabled", size, make, value(480, false), false));
+    cells.push_back(
+        ControlCell<UI::ProgressBar>("busy at 0", size, make, busy(0, false, true), false));
+    cells.push_back(
+        ControlCell<UI::ProgressBar>("busy at 130", size, make, busy(130, false, true), false));
+    cells.push_back(
+        ControlCell<UI::ProgressBar>("busy at 650", size, make, busy(650, false, true), false));
+    cells.push_back(
+        ControlCell<UI::ProgressBar>("busy at 1170", size, make, busy(1170, false, true), false));
+    cells.push_back(
+        ControlCell<UI::ProgressBar>("busy still", size, make, busy(300, true, true), false));
+    cells.push_back(
+        ControlCell<UI::ProgressBar>("busy disabled", size, make, busy(650, false, false), false));
     return cells;
 }
 

@@ -98,6 +98,12 @@ public:
             }
             return false;
         }
+        if (event.kind == UI::PointerKind::Press && event.button == UI::Button::Right &&
+            m_view.m_callbacks.secondary)
+        {
+            m_view.m_callbacks.secondary(m_item);
+            return true;
+        }
         if (event.kind != UI::PointerKind::Press || event.button != UI::Button::Left)
         {
             return false;

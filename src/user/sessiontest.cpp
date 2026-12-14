@@ -4,9 +4,11 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -18,7 +20,7 @@ constexpr char Help[] =
     "prints\n"
     "'sessiontest: ...' lines: 'ps' lists the processes, 'kill NAME' ends every process of that\n"
     "name with SIGKILL, 'cat PATH' prints a file, 'unread' prints the bytes of lines that were no\n"
-    "command, and 'echo TEXT' prints TEXT.";
+    "command, 'echo TEXT' prints TEXT, and 'mounttest' runs /system/mounttest.";
 
 namespace
 {
@@ -115,6 +117,20 @@ void PrintFile(const char* path)
     printf("\nsessiontest: cat %s end\n", path);
 }
 
+// Security T26 (SESSION_PART=mount): the test runs as this service's uid 0.
+void RunMountTest()
+{
+    pid_t child = 0;
+    char program[] = "/system/mounttest";
+    char* const arguments[] = {program, nullptr};
+    int status = 0;
+    if (posix_spawn(&child, program, nullptr, nullptr, arguments, nullptr) != 0 ||
+        waitpid(child, &status, 0) != child)
+    {
+        printf("mounttest: FAIL could not run\n");
+    }
+}
+
 void Run(char* line)
 {
     const char* argument = "";
@@ -134,6 +150,10 @@ void Run(char* line)
     else if (strcmp(line, "cat") == 0 && *argument != '\0')
     {
         PrintFile(argument);
+    }
+    else if (strcmp(line, "mounttest") == 0)
+    {
+        RunMountTest();
     }
     else if (strcmp(line, "unread") == 0)
     {

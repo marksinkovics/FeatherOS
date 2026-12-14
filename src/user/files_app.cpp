@@ -1,3 +1,4 @@
+#include "user/desktop/session/session_client.h"
 #include "user/apps/files/host_files.h"
 #include "user/apps/files/model.h"
 #include "user/apps/files/open_with.h"
@@ -80,15 +81,30 @@ public:
         return ReadProc("/proc/partitions");
     }
 
+    // Without Mount, a session's person with Power asks `desktop` (docs/design/removable-mount.md).
     bool MayEject() override
     {
         struct feather_credentials credentials;
         return feather_credentials(&credentials) == 0 &&
-               (credentials.rights & FeatherOS::User::RightMount) != 0;
+               (credentials.rights & (FeatherOS::User::RightMount | FeatherOS::User::RightPower)) !=
+                   0;
+    }
+
+    int Mount(const std::string& volume) override
+    {
+        return FeatherOS::Desktop::Session::RemovableError(
+            FeatherOS::Desktop::Session::RemovableMount, volume);
     }
 
     int Eject(const std::string& disk) override
     {
+        struct feather_credentials credentials;
+        if (feather_credentials(&credentials) == 0 &&
+            (credentials.rights & FeatherOS::User::RightMount) == 0)
+        {
+            return FeatherOS::Desktop::Session::RemovableError(
+                FeatherOS::Desktop::Session::RemovableEject, disk);
+        }
         return eject(disk.c_str()) == 0 ? 0 : errno;
     }
 

@@ -165,11 +165,54 @@ std::vector<Place> BuildPlaces(std::string_view home, std::string_view mounts,
                           PlaceKind::Volume, volume.type, volume.read_only, volume.source,
                           RemovableDiskOf(partitions, volume.source)});
     }
+    std::string disk;
+    for (std::string_view rest = partitions; !rest.empty();)
+    {
+        const size_t end = rest.find('\n');
+        const std::string_view line = rest.substr(0, end);
+        rest = end == std::string_view::npos ? std::string_view() : rest.substr(end + 1);
+        std::string_view words[7];
+        size_t count = 0;
+        for (size_t at = 0; at < line.size() && count < 7;)
+        {
+            size_t stop = line.find(' ', at);
+            stop = stop == std::string_view::npos ? line.size() : stop;
+            if (stop > at)
+            {
+                words[count++] = line.substr(at, stop - at);
+            }
+            at = stop + 1;
+        }
+        if (count < 4)
+        {
+            continue;
+        }
+        if (IsBus(words[3]))
+        {
+            const bool ejected = count > 6 && words[6] == "ejected";
+            disk = count > 4 && words[4] == "removable" && !ejected ? std::string(words[0])
+                                                                    : std::string();
+            continue;
+        }
+        const bool mounted = std::any_of(places.begin(), places.end(), [&](const Place& place)
+                                         { return place.source == words[0]; });
+        if (disk.empty() || words[3] == "-" || mounted || places.size() >= MaxPlaces)
+        {
+            continue;
+        }
+        const std::string name(words[0]);
+        places.push_back({name, "/media/" + name, PlaceKind::Volume, std::string(words[3]), false,
+                          name, disk, true});
+    }
     return places;
 }
 
 std::string RowText(const Place& place)
 {
+    if (place.mountable)
+    {
+        return place.label + " (not mounted)";
+    }
     return place.kind == PlaceKind::Volume && place.read_only ? place.label + " (ro)" : place.label;
 }
 
@@ -178,7 +221,7 @@ const Place* VolumeOf(const std::vector<Place>& places, std::string_view path)
     const Place* best = nullptr;
     for (const Place& place : places)
     {
-        if (place.kind == PlaceKind::Volume && Under(path, place.path) &&
+        if (place.kind == PlaceKind::Volume && !place.mountable && Under(path, place.path) &&
             (best == nullptr || place.path.size() > best->path.size()))
         {
             best = &place;

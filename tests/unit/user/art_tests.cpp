@@ -47,8 +47,7 @@ TEST_CASE("the file holds every GlyphId, the feather and the wallpaper", "[art]"
     UseRealFile();
     const Graphics::Outlines& art = UI::Art();
     REQUIRE(art.Valid());
-    CHECK(art.Count() ==
-          static_cast<int32_t>(UI::GlyphCount + UI::PointerDrawingCount) + 2);
+    CHECK(art.Count() == static_cast<int32_t>(UI::GlyphCount + UI::PointerDrawingCount) + 2);
     for (uint32_t glyph = 0; glyph < UI::GlyphCount; ++glyph)
     {
         INFO(UI::GlyphDrawingNames[glyph]);
@@ -76,7 +75,7 @@ TEST_CASE("GlyphId names its drawing", "[art]")
                       "glyph.close") == 0);
     CHECK(std::strcmp(UI::GlyphDrawingNames[static_cast<uint32_t>(GlyphId::Folder)],
                       "glyph.folder") == 0);
-    CHECK(std::strcmp(UI::GlyphDrawingNames[UI::GlyphCount - 1], "glyph.eject") == 0);
+    CHECK(std::strcmp(UI::GlyphDrawingNames[UI::GlyphCount - 1], "glyph.camera") == 0);
 }
 
 TEST_CASE("the close glyph at 16 px is symmetric about both diagonals", "[art]")
@@ -195,8 +194,8 @@ TEST_CASE("a missing outlines file draws an empty box", "[art]")
     {
         for (int32_t x = 0; x < 12; ++x)
         {
-            const bool border = x >= 2 && x < 10 && y >= 2 && y < 10 &&
-                                (x == 2 || x == 9 || y == 2 || y == 9);
+            const bool border =
+                x >= 2 && x < 10 && y >= 2 && y < 10 && (x == 2 || x == 9 || y == 2 || y == 9);
             INFO(x << "," << y);
             CHECK(surface.PixelAt(x, y) == (border ? WhitePixel : BlackPixel));
         }

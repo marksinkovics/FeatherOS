@@ -172,7 +172,8 @@ struct Scene
     }
 
     // The app's own list: `menus` titles, each with the rows given.
-    void Menus(uint32_t app, const std::vector<std::pair<std::string, std::vector<std::string>>>& menus)
+    void Menus(uint32_t app,
+               const std::vector<std::pair<std::string, std::vector<std::string>>>& menus)
     {
         ShellMirror::Menu list;
         list.serial = 1;
@@ -335,9 +336,9 @@ TEST_CASE("bar clock texts", "[bar]")
     CHECK(ClockDate(Clock("2026-01-04 12:05")) == "Sunday 4 January");
 
     int64_t seconds = 7;
-    for (const char* bad : {"09:41", "2026-11-30 9:41", "2026-02-29 10:00", "2026-13-01 00:00",
-                            "2026-04-31 00:00", "2026-11-30 24:00", "1969-12-31 23:59",
-                            "2026/11/30 09:41", "2026-11-30 09:41 "})
+    for (const char* bad :
+         {"09:41", "2026-11-30 9:41", "2026-02-29 10:00", "2026-13-01 00:00", "2026-04-31 00:00",
+          "2026-11-30 24:00", "1969-12-31 23:59", "2026/11/30 09:41", "2026-11-30 09:41 "})
     {
         INFO(bad);
         CHECK_FALSE(ParseClock(bad, &seconds));
@@ -543,8 +544,7 @@ TEST_CASE("bar item places at 1024 px", "[bar]")
     {
         places.push_back(std::to_string(static_cast<int>(item.kind)) + " " +
                          std::to_string(item.rect.x) + "," + std::to_string(item.rect.y) + " " +
-                         std::to_string(item.rect.width) + "x" +
-                         std::to_string(item.rect.height));
+                         std::to_string(item.rect.width) + "x" + std::to_string(item.rect.height));
     }
     // The prototype's numbers: feather 6+17+6 at the padding, gap 2; text items padded 8 and 8;
     // status gap 1 ending 6 before the edge; the pills 4 x 14 and 3 x 3.
@@ -684,9 +684,8 @@ TEST_CASE("bar sheets in dusk and the light high-contrast theme", "[bar]")
         const char* dump = std::getenv("FEATHEROS_UI_DUMP");
         if (dump != nullptr && dump[0] != '\0')
         {
-            UITest::WritePng(std::filesystem::path(dump) /
-                                 ("bar-" + std::to_string(index) + ".png"),
-                             picture);
+            UITest::WritePng(
+                std::filesystem::path(dump) / ("bar-" + std::to_string(index) + ".png"), picture);
         }
         CHECK(picture.Checksum() == BarSheetPins[index]);
     }
@@ -834,7 +833,8 @@ TEST_CASE("bar: the titles that do not fit are in the overflow menu, each under 
     std::vector<std::pair<std::string, std::vector<std::string>>> menus;
     for (int number = 1; number <= 8; ++number)
     {
-        menus.push_back({"Menu title " + std::to_string(number), {"Item " + std::to_string(number)}});
+        menus.push_back(
+            {"Menu title " + std::to_string(number), {"Item " + std::to_string(number)}});
     }
     scene.Menus(3, menus);
     scene.Focus(7);
@@ -958,8 +958,7 @@ TEST_CASE("bar: CPU, then network, then workspaces give way, and the item keeps 
     for (int32_t width = 1024; width > 100; --width)
     {
         bar.Arrange(width, FixedMeasure);
-        for (BarItemKind kind :
-             {BarItemKind::Cpu, BarItemKind::Network, BarItemKind::Workspaces})
+        for (BarItemKind kind : {BarItemKind::Cpu, BarItemKind::Network, BarItemKind::Workspaces})
         {
             if (!item(kind).shown && std::find(gone.begin(), gone.end(), kind) == gone.end())
             {
@@ -970,4 +969,26 @@ TEST_CASE("bar: CPU, then network, then workspaces give way, and the item keeps 
     }
     CHECK(gone == std::vector<BarItemKind>{BarItemKind::Cpu, BarItemKind::Network,
                                            BarItemKind::Workspaces});
+}
+
+TEST_CASE("bar: the workspaces list counts the windows of each", "[bar]")
+{
+    Scene scene;
+    scene.mirror.state.workspace = 2;
+    scene.mirror.state.workspace_count = 3;
+    scene.App(2, "a", 0);
+    scene.Window(4, 2, 2);
+    scene.Window(5, 2, 2);
+    scene.Window(6, 2, 3);
+    BarModel bar;
+    bar.Update(scene.mirror, MakeRegistry({}));
+    const BarMenu menu = bar.WorkspaceMenu();
+    CHECK(Labels(menu) ==
+          std::vector<std::string>{"Workspace 1 · 0 windows", "Workspace 2 · 2 windows",
+                                   "Workspace 3 · 1 window", "-", "Workspace Settings…"});
+    CHECK(menu.rows[1].checked);
+    CHECK_FALSE(menu.rows[0].checked);
+    CHECK(menu.rows[2].command == "workspace.go");
+    CHECK(menu.rows[2].argument == 3);
+    CHECK(menu.rows.back().command == BarCommandWorkspaceSettings);
 }
