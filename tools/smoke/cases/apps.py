@@ -75,6 +75,8 @@ PARTS = (
     "portal",
     "portalnotes",
     "portaldrop",
+    "grants",
+    "fullaccess",
     "together",
     "games",
 )
@@ -237,6 +239,30 @@ SETTINGS_ADMIN_SCRIPTS = (
 )
 SETTINGS_ADMIN_SCRIPT_PATHS = ("/tmp/s", "/tmp/s2", "/tmp/s3")
 
+# folder-grants.md D8: `portaltest` asks the portal for Full Disk Access. The
+# dialog names the app; uitest can read it but neither its accessibility
+# action nor its injected click or key reaches it, so the dialog stays and
+# /etc/grants/1000 never names portaltest.
+FULLACCESS_SCRIPT_PATH = "/tmp/fullaccess.script"
+FULLACCESS_SCRIPT = (
+    "wait Button 'Ask Full Access' --timeout 600000",
+    "click Button 'Ask Full Access'",
+    "wait Button Allow --window portal --timeout 60000",
+    "dump --window portal",
+    "do Button Allow Press --window portal",
+    "click Button Allow --window portal",
+    "key Enter",
+    "wait Button Allow --window portal --timeout 5000",
+)
+(
+    FULLACCESS_DUMP,
+    FULLACCESS_ACTION,
+    FULLACCESS_CLICK,
+    FULLACCESS_KEY,
+    FULLACCESS_STAYS,
+) = range(4, 9)
+FULLACCESS_SECONDS = 150
+
 # T32: `portaltest`, a confined app, opens and saves through the portal's
 # dialog, which `uitest` drives. The dialog hides ~/Library, and a save name
 # with a slash starts the Name field empty. The first Write Back saves the
@@ -244,6 +270,28 @@ SETTINGS_ADMIN_SCRIPT_PATHS = ("/tmp/s", "/tmp/s2", "/tmp/s3")
 # opens below the app's window, so a click on the part of it the app does not
 # cover raises it before the keys go to it. Time is held while uitest runs, so
 # the app's 20 ms poll for the portal's answer moves only on an `advance`.
+# docs/design/folder-grants.md: what a confined app gets of each path, with
+# ~/Downloads by default, ~/Projects granted rw, ~/Linked (a link into
+# ~/Library) granted r, and Full Disk Access read-only.
+GRANTS_DIR = f"{HOME}/Library/grantprobe"
+GRANTS_SECONDS = 25
+GRANTS_PROBES = (
+    ("r", f"{HOME}/Downloads/d.txt", "ok"),
+    ("w", f"{HOME}/Downloads/new.txt", "EACCES"),
+    ("r", f"{HOME}/Projects/p.txt", "ok"),
+    ("w", f"{HOME}/Projects/new.txt", "ok"),
+    ("r", f"{HOME}/Documents/x.txt", "ok"),
+    ("w", f"{HOME}/Documents/y.txt", "EACCES"),
+    ("r", f"{HOME}/Library/other/secret", "ENOENT"),
+    ("l", f"{HOME}/Library", "ENOENT"),
+    ("s", f"{HOME}/Library", "ok"),
+    ("r", f"{HOME}/Projects/link/secret", "ENOENT"),
+    ("r", f"{HOME}/Linked/secret", "ENOENT"),
+    ("r", "/tmp/shared", "ENOENT"),
+    ("r", "/etc/passwd", "ENOENT"),
+    ("r", "/etc/grants/1000", "ENOENT"),
+    ("w", f"{GRANTS_DIR}/tmp/t", "ok"),
+)
 PORTAL_SEED = f"{HOME}/open.txt"
 PORTAL_SAVED = f"{HOME}/saved.txt"
 PORTAL_SCRIPT_PATH = "/tmp/portal.script"
@@ -478,6 +526,8 @@ class Apps(GamesPart, ShellUi):
             "portal": "portaltest",
             "portalnotes": "notes",
             "portaldrop": "portaltest,dragtest",
+            "grants": "grantprobe",
+            "fullaccess": "portaltest",
             "files": "files",
             "viewer": "files",
             "viewer-jpeg": "files",
@@ -522,6 +572,11 @@ class Apps(GamesPart, ShellUi):
             compositor += (
                 " --start-role tester 'uitest --script "
                 f"{PORTALNOTES_SCRIPT_PATH}'"
+            )
+        if self.apps_part == "fullaccess":
+            compositor += (
+                " --start-role tester 'uitest --script "
+                f"{FULLACCESS_SCRIPT_PATH}'"
             )
         user = USER
         reader = ""
@@ -598,6 +653,12 @@ class Apps(GamesPart, ShellUi):
             return
         if self.apps_part == "portaldrop":
             yield from self.PortalDropMain()
+            return
+        if self.apps_part == "grants":
+            yield from self.GrantsMain()
+            return
+        if self.apps_part == "fullaccess":
+            yield from self.FullAccessMain()
             return
         if self.apps_part != "notes":
             yield from super().Main()
@@ -1681,6 +1742,147 @@ class Apps(GamesPart, ShellUi):
             yield
         self.failure = self.PortalChecked()
 
+    def FullAccessMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        for line in (
+            "mkdir /tmp/apps",
+            "echo name=Portal Test > /tmp/apps/portaltest.app",
+            "echo command=/system/portaltest >> /tmp/apps/portaltest.app",
+            "echo confined=yes >> /tmp/apps/portaltest.app",
+            f'echo "{FULLACCESS_SCRIPT[0]}" > {FULLACCESS_SCRIPT_PATH}',
+            *(
+                f'echo "{line}" >> {FULLACCESS_SCRIPT_PATH}'
+                for line in FULLACCESS_SCRIPT[1:]
+            ),
+        ):
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Until(
+            mark,
+            "the Portal Test window",
+            lambda scene: self.Frame(scene, "Portal Test") is not None,
+        )
+        self.stage = (
+            "the script that tries to answer the Full Disk Access dialog"
+        )
+        self.stage_limit = FULLACCESS_SECONDS
+        while Segment(self.out, len(FULLACCESS_SCRIPT))[1] is None:
+            yield
+        self.failure = self.FullAccessChecked()
+
+    def FullAccessChecked(self):
+        steps = {
+            number: Segment(self.out, number)
+            for number in range(1, len(FULLACCESS_SCRIPT) + 1)
+        }
+        refused = (FULLACCESS_ACTION, FULLACCESS_CLICK, FULLACCESS_KEY)
+        for number, (_text, code) in steps.items():
+            if (code != 0) != (number in refused):
+                return (
+                    f"uitest step {number} ({FULLACCESS_SCRIPT[number - 1]}) "
+                    f"exited with {code}"
+                )
+        if b"wants Full Disk Access" not in steps[FULLACCESS_DUMP][0]:
+            return "the portal showed no Full Disk Access dialog"
+        if b"Portal Test" not in steps[FULLACCESS_DUMP][0]:
+            return "the dialog did not name the app from its entry"
+        if b"refused" not in steps[FULLACCESS_ACTION][0]:
+            return "the accessibility action was not refused"
+        for number in (FULLACCESS_CLICK, FULLACCESS_KEY):
+            if b"Full Disk Access dialog" not in steps[number][0]:
+                return f"step {number}'s injected input was not refused"
+        return None
+
+    def FullAccessCheck(self):
+        debugfs = FindE2fsprogs("debugfs")
+        e2fsck = FindE2fsprogs("e2fsck")
+        if debugfs is None or e2fsck is None:
+            return "debugfs not found; install e2fsprogs"
+        with tempfile.TemporaryDirectory() as work:
+            volume = Path(work) / "root.img"
+            volume.write_bytes(
+                PartitionBytes(self.args.disk, ROOT_START, FAT16_START)
+            )
+            subprocess.run([e2fsck, "-fy", str(volume)], capture_output=True)
+            grants = Debugfs(debugfs, str(volume), "cat /etc/grants/1000")
+        if b"portaltest" in grants:
+            return f"/etc/grants/1000 names portaltest: {grants!r}"
+        return None
+
+    def GrantsMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        lines = ["mkdir /tmp/apps", "write /tmp/shared shared"]
+        for folder in (
+            "Downloads",
+            "Projects",
+            "Documents",
+            "Library",
+            "Library/other",
+            "Library/grantprobe",
+        ):
+            lines += [f"mkdir {HOME}/{folder}", f"chown 1000 {HOME}/{folder}"]
+        for path in (
+            "Downloads/d.txt",
+            "Projects/p.txt",
+            "Documents/x.txt",
+            "Library/other/secret",
+        ):
+            lines += [f"write {HOME}/{path} x", f"chown 1000 {HOME}/{path}"]
+        lines += [
+            f"ln -s {HOME}/Library/other {HOME}/Projects/link",
+            f"ln -s {HOME}/Library/other {HOME}/Linked",
+            "mkdir /etc/grants",
+            f'echo "grantprobe folder rw {HOME}/Projects" > /etc/grants/1000',
+            f'echo "grantprobe folder r {HOME}/Linked" >> /etc/grants/1000',
+            'echo "grantprobe full r" >> /etc/grants/1000',
+            f'echo "{GRANTS_PROBES[0][0]} {GRANTS_PROBES[0][1]}"'
+            f" > {GRANTS_DIR}/probes",
+            *(
+                f'echo "{op} {path}" >> {GRANTS_DIR}/probes'
+                for op, path, _ in GRANTS_PROBES[1:]
+            ),
+            f"chown 1000 {GRANTS_DIR}/probes",
+            "echo name=Grant Probe > /tmp/apps/grantprobe.app",
+            f"echo command=/system/grantprobe {GRANTS_DIR}"
+            " >> /tmp/apps/grantprobe.app",
+            "echo confined=yes >> /tmp/apps/grantprobe.app",
+            "echo flags=files >> /tmp/apps/grantprobe.app",
+        ]
+        for line in lines:
+            yield from self.Shell(line)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        self.stage = "the probe running as a confined app"
+        until = time.monotonic() + GRANTS_SECONDS
+        while time.monotonic() < until:
+            yield
+        mark = len(self.out)
+        self.Type(b"\x03")
+        while SHELL_PROMPT.search(self.out, mark) is None:
+            yield
+        self.stage = "reading the probe's result"
+        mark = len(self.out)
+        self.Type(f"cat {GRANTS_DIR}/result\n".encode())
+        while b"grantprobe done" not in self.out[mark:]:
+            yield
+        self.failure = self.GrantsChecked(self.out[mark:])
+
+    def GrantsChecked(self, text):
+        for op, path, expected in GRANTS_PROBES:
+            if f"{op} {path} {expected}".encode() not in text:
+                return f"the confined {op} of {path} did not give {expected}"
+        return None
+
     def PortalDropMain(self):
         self.stage = "waiting for the keyboard and the tablet"
         while b'"QEMU USB Tablet" hid' not in self.out:
@@ -2194,6 +2396,8 @@ class Apps(GamesPart, ShellUi):
             return self.PortalDropCheck()
         if problem is None and self.apps_part == "portalnotes":
             return self.PortalCheck((PORTAL_SEED,))
+        if problem is None and self.apps_part == "fullaccess":
+            return self.FullAccessCheck()
         if problem is not None or self.apps_part != "notes":
             return problem
         debugfs = FindE2fsprogs("debugfs")

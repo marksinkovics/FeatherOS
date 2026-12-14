@@ -47,6 +47,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <dirent.h>
+
 #include <algorithm>
 #include <string>
 #include <string_view>
@@ -258,6 +260,13 @@ public:
                       FeatherOS::Desktop::Session::SessionIdentity* identity) override;
     void Log(const char* text) override;
     void GrantDrop(uint32_t uid, const DropGrant& drop) override;
+    bool LoadGrants(uint32_t uid, GrantStore* store) override;
+    bool SaveGrants(const SessionIdentity& identity, const GrantStore& store) override;
+    bool PathExists(const std::string& path) override;
+    void EndViewHolders(uint64_t origin) override;
+    bool HasViewHolders(uint64_t origin) override;
+    GrantFolder CheckGrantFolder(const std::string& path, std::string_view home) override;
+    bool ViewHolds(uint64_t process, const std::vector<std::string>& paths) override;
     int64_t ReadGreeter(uint8_t* buffer, size_t capacity) override;
     int64_t WriteGreeter(const uint8_t* bytes, size_t length) override;
     bool LoadPerson(Person* person, uint32_t uid) override;
@@ -1079,6 +1088,260 @@ void SystemHost::GrantDrop(uint32_t uid, const DropGrant& drop)
     close(made);
 }
 
+namespace
+{
+
+constexpr size_t MaxGrantFileBytes = 16384;
+constexpr size_t MaxViewText = 4096;
+constexpr size_t MaxStatusText = 1024;
+// About 10 s of passes 1 ms apart.
+constexpr int MaxEndPasses = 10000;
+
+std::string GrantFileOf(uint32_t uid)
+{
+    return std::string(GrantDirectory) + "/" + std::to_string(uid);
+}
+
+// The entry paths of /proc/<pid>/view; empty for none, an unconfined process or one that ended.
+std::vector<std::string> ViewPathsOf(uint64_t process)
+{
+    const std::string path = "/proc/" + std::to_string(process) + "/view";
+    const int descriptor = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (descriptor < 0)
+    {
+        return {};
+    }
+    std::string text;
+    char chunk[512];
+    ssize_t got = 0;
+    while (text.size() < MaxViewText && (got = read(descriptor, chunk, sizeof(chunk))) > 0)
+    {
+        text.append(chunk, static_cast<size_t>(got));
+    }
+    close(descriptor);
+    std::vector<std::string> paths;
+    size_t start = 0;
+    while (start < text.size())
+    {
+        size_t end = text.find('\n', start);
+        if (end == std::string::npos)
+        {
+            end = text.size();
+        }
+        // "rwx <path>"
+        if (end > start + 4)
+        {
+            paths.emplace_back(text, start + 4, end - start - 4);
+        }
+        start = end + 1;
+    }
+    return paths;
+}
+
+// The ViewOrigin of a live process's /proc/<pid>/status; 0 for an unconfined process, one that
+// ended or a zombie, which can start nothing.
+uint64_t LiveViewOriginOf(long process)
+{
+    const std::string path = "/proc/" + std::to_string(process) + "/status";
+    const int descriptor = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (descriptor < 0)
+    {
+        return 0;
+    }
+    char text[MaxStatusText] = {};
+    size_t used = 0;
+    ssize_t got = 0;
+    while (used < sizeof(text) - 1 &&
+           (got = read(descriptor, text + used, sizeof(text) - 1 - used)) > 0)
+    {
+        used += static_cast<size_t>(got);
+    }
+    close(descriptor);
+    const char* state = strstr(text, "\nState:\t");
+    const char* origin = strstr(text, "\nViewOrigin:\t");
+    if (state == nullptr || origin == nullptr || state[sizeof("\nState:\t") - 1] == 'Z')
+    {
+        return 0;
+    }
+    return strtoull(origin + sizeof("\nViewOrigin:\t") - 1, nullptr, 10);
+}
+
+// Whether a live process with this view origin was seen; with `kill`, each one is sent SIGKILL.
+bool ScanViewOrigin(uint64_t origin, bool kill_them)
+{
+    DIR* directory = opendir("/proc");
+    if (directory == nullptr)
+    {
+        return false;
+    }
+    const long self = getpid();
+    bool found = false;
+    while (const dirent* entry = readdir(directory))
+    {
+        char* end = nullptr;
+        const long pid = strtol(entry->d_name, &end, 10);
+        if (end == entry->d_name || *end != '\0' || pid <= 1 || pid == self ||
+            LiveViewOriginOf(pid) != origin)
+        {
+            continue;
+        }
+        found = true;
+        if (kill_them)
+        {
+            kill(static_cast<pid_t>(pid), SIGKILL);
+        }
+    }
+    closedir(directory);
+    return found;
+}
+
+} // namespace
+
+bool SystemHost::LoadGrants(uint32_t uid, GrantStore* store)
+{
+    store->Parse({});
+    const int descriptor = open(GrantFileOf(uid).c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (descriptor < 0)
+    {
+        return false;
+    }
+    struct stat status = {};
+    std::string text;
+    if (fstat(descriptor, &status) == 0 && S_ISREG(status.st_mode) && status.st_uid == 0)
+    {
+        char chunk[1024];
+        ssize_t got = 0;
+        while (text.size() < MaxGrantFileBytes &&
+               (got = read(descriptor, chunk, sizeof(chunk))) > 0)
+        {
+            text.append(chunk, static_cast<size_t>(got));
+        }
+    }
+    close(descriptor);
+    if (store->Parse(text) != 0)
+    {
+        Log("desktop: a malformed grant line was skipped");
+    }
+    return true;
+}
+
+bool SystemHost::SaveGrants(const SessionIdentity& identity, const GrantStore& store)
+{
+    mkdir(GrantDirectory, 0755);
+    struct stat folder = {};
+    // Only a real directory of root's that nobody else may write: a rename into it cannot be sent
+    // elsewhere.
+    if (lstat(GrantDirectory, &folder) != 0 || !S_ISDIR(folder.st_mode) || folder.st_uid != 0 ||
+        (folder.st_mode & 022) != 0)
+    {
+        return false;
+    }
+    const std::string target = GrantFileOf(identity.account.uid);
+    const std::string temporary = target + ".new";
+    unlink(temporary.c_str());
+    const int descriptor =
+        open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (descriptor < 0)
+    {
+        return false;
+    }
+    const std::string text = store.Format();
+    size_t written = 0;
+    while (written < text.size())
+    {
+        const ssize_t put = write(descriptor, text.data() + written, text.size() - written);
+        if (put <= 0)
+        {
+            break;
+        }
+        written += static_cast<size_t>(put);
+    }
+    close(descriptor);
+    if (written != text.size() || lchown(temporary.c_str(), 0, identity.account.gid) != 0 ||
+        chmod(temporary.c_str(), 0640) != 0 || rename(temporary.c_str(), target.c_str()) != 0)
+    {
+        unlink(temporary.c_str());
+        return false;
+    }
+    sync();
+    return true;
+}
+
+bool SystemHost::PathExists(const std::string& path)
+{
+    struct stat status = {};
+    return stat(path.c_str(), &status) == 0;
+}
+
+void SystemHost::EndViewHolders(uint64_t origin)
+{
+    if (origin == 0)
+    {
+        return;
+    }
+    // A holder may start another while /proc is read, so it is read again until a pass finds
+    // none alive. A killed process can start nothing once it has died, so this ends.
+    for (int pass = 0; ScanViewOrigin(origin, true); ++pass)
+    {
+        if (pass == MaxEndPasses)
+        {
+            Log("desktop: processes of a revoked view are still alive");
+            return;
+        }
+        usleep(1000);
+    }
+}
+
+GrantFolder SystemHost::CheckGrantFolder(const std::string& path, std::string_view home)
+{
+    std::string base(home);
+    if (base.empty() || path.compare(0, base.size() + 1, base + "/") != 0)
+    {
+        base = "/media";
+    }
+    if (path.compare(0, base.size() + 1, base + "/") != 0)
+    {
+        return GrantFolder::Link;
+    }
+    size_t end = base.size();
+    while (end < path.size())
+    {
+        end = path.find('/', end + 1);
+        if (end == std::string::npos)
+        {
+            end = path.size();
+        }
+        struct stat status = {};
+        if (lstat(path.substr(0, end).c_str(), &status) != 0)
+        {
+            return GrantFolder::Missing;
+        }
+        if (S_ISLNK(status.st_mode))
+        {
+            return GrantFolder::Link;
+        }
+    }
+    return GrantFolder::Present;
+}
+
+bool SystemHost::ViewHolds(uint64_t process, const std::vector<std::string>& paths)
+{
+    const std::vector<std::string> held = ViewPathsOf(process);
+    for (const std::string& path : paths)
+    {
+        if (std::find(held.begin(), held.end(), path) == held.end())
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool SystemHost::HasViewHolders(uint64_t origin)
+{
+    return origin != 0 && ScanViewOrigin(origin, false);
+}
+
 void SystemHost::Log(const char* text)
 {
     printf("%s\n", text);
@@ -1240,6 +1503,10 @@ bool BuildConfig(const Options& options, const Registry& registry, Config* confi
     }
     config->text_shell = {TextShellProgram};
     config->portal = {PortalProgram};
+    if (!options.apps.empty() && options.apps[0] == '/')
+    {
+        config->portal.insert(config->portal.end(), {"--apps", options.apps});
+    }
     for (const std::string& id : options.starts)
     {
         const AppEntry* entry = registry.Find(id);

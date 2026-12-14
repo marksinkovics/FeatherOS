@@ -243,6 +243,8 @@ constexpr std::string_view NoPower = "FeatherOS has no battery or sleep support"
 
 constexpr std::string_view NoDiskChanges = "Mounting is not available yet";
 constexpr std::string_view NoNetworkChanges = "A fixed address is not available yet";
+constexpr std::string_view PrivacySentence =
+    "A folder or access added applies when the app next starts. Taking one away ends the app.";
 constexpr std::string_view NoServiceChanges =
     "A switch starts or stops a service and sets whether it starts with the computer. "
     "Needs an administrator's password.";
@@ -356,6 +358,7 @@ constexpr Pane Table[] = {
      UI::GlyphId::Net},
     {"sharing", "Sharing", Group::Network, SharingRows, {}, Info::None, UI::GlyphId::Share},
     {"users", "Users", Group::System, UsersRows, {}, Info::Users, UI::GlyphId::User},
+    {"privacy", "Privacy", Group::System, {}, PrivacySentence, Info::Privacy, UI::GlyphId::Lock},
     {"datetime",
      "Date & Time",
      Group::System,

@@ -244,6 +244,74 @@ public:
         drops.emplace_back(uid, drop);
     }
 
+    bool LoadGrants(uint32_t, GrantStore* store) override
+    {
+        store->Parse(grant_text);
+        return true;
+    }
+
+    bool SaveGrants(const SessionIdentity&, const GrantStore& store) override
+    {
+        if (!save_works)
+        {
+            return false;
+        }
+        grant_text = store.Format();
+        ++saves;
+        return true;
+    }
+
+    bool PathExists(const std::string& path) override
+    {
+        return std::find(missing.begin(), missing.end(), path) == missing.end();
+    }
+
+    GrantFolder CheckGrantFolder(const std::string& path, std::string_view /*home*/) override
+    {
+        if (std::find(linked.begin(), linked.end(), path) != linked.end())
+        {
+            return GrantFolder::Link;
+        }
+        return PathExists(path) ? GrantFolder::Present : GrantFolder::Missing;
+    }
+
+    bool ViewHolds(uint64_t /*process*/, const std::vector<std::string>& paths) override
+    {
+        view_checked.insert(view_checked.end(), paths.begin(), paths.end());
+        for (const std::string& path : paths)
+        {
+            if (std::find(swapped.begin(), swapped.end(), path) != swapped.end())
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void EndViewHolders(uint64_t origin) override
+    {
+        view_ended.push_back(origin);
+        live_origins.erase(std::remove(live_origins.begin(), live_origins.end(), origin),
+                           live_origins.end());
+    }
+
+    bool HasViewHolders(uint64_t origin) override
+    {
+        return std::find(live_origins.begin(), live_origins.end(), origin) != live_origins.end();
+    }
+
+    std::string grant_text;
+    bool save_works = true;
+    int saves = 0;
+    std::vector<std::string> missing;
+    std::vector<uint64_t> view_ended;
+    // Granted folders that are links, and ones a link replaced between the check and the spawn.
+    std::vector<std::string> linked;
+    std::vector<std::string> swapped;
+    std::vector<std::string> view_checked;
+    // View origins with a process still alive besides the one desktop launched.
+    std::vector<uint64_t> live_origins;
+
     int64_t ReadGreeter(uint8_t* buffer, size_t capacity) override
     {
         if (greeter_inbox.empty())
@@ -3254,14 +3322,17 @@ TEST_CASE("supervisor S8-0: an app with a view gets its folder, one without gets
     REQUIRE(closed.status == static_cast<uint32_t>(LaunchStatus::Started));
     const FakeHost::Proc* proc = rig.host.Find(closed.process);
     REQUIRE(proc != nullptr);
-    REQUIRE(proc->request.view.size() == 3);
+    REQUIRE(proc->request.view.size() == 4);
     CHECK(proc->request.view[0].path == "/system");
     CHECK(proc->request.view[1].path == "/home/mark/Library/boxed");
-    CHECK(proc->request.view[1].access ==
-          (FeatherOS::User::ViewRead | FeatherOS::User::ViewWrite));
-    CHECK(proc->request.view[2].path == "/etc");
+    CHECK(proc->request.view[1].access == (FeatherOS::User::ViewRead | FeatherOS::User::ViewWrite |
+                                           FeatherOS::User::ViewLift));
+    CHECK(proc->request.view[2].path == "/home/mark/Library");
+    CHECK(proc->request.view[2].access == FeatherOS::User::ViewHide);
+    CHECK(proc->request.view[3].path == "/etc");
     CHECK(proc->request.folders ==
-          std::vector<std::string>{"/home/mark/Library", "/home/mark/Library/boxed"});
+          std::vector<std::string>{"/home/mark/Library", "/home/mark/Library/boxed",
+                                   "/home/mark/Library/boxed/tmp"});
 }
 
 TEST_CASE("supervisor keeps the apps over a compositor end and names them to the next one",
@@ -3401,4 +3472,258 @@ TEST_CASE("control drop grants carry a normal path and a process", "[supervisor]
     to_compositor.Feed(frame, length);
     ControlMessage message;
     CHECK(to_compositor.Next(&message) == FeatherOS::Desktop::Wire::DecodeStatus::Bad);
+}
+
+namespace
+{
+
+GrantChange Change(GrantChangeKind kind, const char* app_id, const char* path = "",
+                   uint64_t process = 0, uint32_t changes = 0)
+{
+    GrantChange change = {};
+    change.kind = static_cast<uint32_t>(kind);
+    change.changes = changes;
+    change.process_low = static_cast<uint32_t>(process);
+    change.process_high = static_cast<uint32_t>(process >> 32);
+    std::strncpy(change.app_id, app_id, sizeof(change.app_id) - 1);
+    std::strncpy(change.path, path, sizeof(change.path) - 1);
+    return change;
+}
+
+uint64_t PortalOf(Rig& rig)
+{
+    for (const auto& proc : rig.host.procs)
+    {
+        if (proc.alive && !proc.request.words.empty() && proc.request.words[0] == "/system/portal")
+        {
+            return proc.process;
+        }
+    }
+    return 0;
+}
+
+} // namespace
+
+TEST_CASE("supervisor: only Settings changes folder grants, and a narrowing ends the app",
+          "[supervisor][grants]")
+{
+    Rig rig(PersonConfig());
+    rig.Boot();
+    const uint64_t settings =
+        rig.supervisor.Launch(MakePlan("settings", false, RoleSettings), true, 5).process;
+    const uint64_t notes = rig.supervisor.Launch(ConfinedPlan("notes"), true, 6).process;
+    REQUIRE(settings != 0);
+    REQUIRE(notes != 0);
+    const uint32_t roles = rig.supervisor.RolesOf(settings);
+    REQUIRE((roles & RoleSettings) != 0);
+
+    // No role, or a path D3 refuses: nothing is stored.
+    CHECK_FALSE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::AddFolder, "notes", "/home/mark/Projects"), 0, notes, false));
+    CHECK_FALSE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::AddFolder, "notes", "/home/mark/Library/other"), roles, settings,
+        false));
+    CHECK_FALSE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::FullAccessAsked, "notes", "", notes), roles, settings, false));
+    CHECK(rig.host.saves == 0);
+
+    // Widening is stored and applies at the next launch: the app keeps running.
+    REQUIRE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::AddFolder, "notes", "/home/mark/Projects"), roles, settings,
+        false));
+    CHECK(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::SetChanges, "notes", "/home/mark/Projects", 0, 1), roles,
+        settings, false));
+    CHECK(rig.host.saves == 2);
+    CHECK(rig.host.view_ended.empty());
+    GrantStore store;
+    store = {};
+    store.Parse(rig.host.grant_text);
+    const std::vector<GrantEntry> folders = store.FoldersOf("notes", false, "/home/mark");
+    REQUIRE(folders.size() == 1);
+    CHECK(folders[0].path == "/home/mark/Projects");
+
+    // A write that fails changes nothing and ends nothing.
+    rig.host.save_works = false;
+    CHECK_FALSE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::RemoveFolder, "notes", "/home/mark/Projects"), roles, settings,
+        false));
+    CHECK(rig.host.view_ended.empty());
+    rig.host.save_works = true;
+
+    // Narrowing (switch off, then remove) ends every running instance, and only it.
+    const uint64_t other = rig.supervisor.Launch(ConfinedPlan("viewer"), true, 7).process;
+    REQUIRE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::SetChanges, "notes", "/home/mark/Projects", 0, 0), roles,
+        settings, false));
+    CHECK(rig.host.view_ended == std::vector<uint64_t>{notes});
+    REQUIRE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::RemoveFolder, "notes", "/home/mark/Projects"), roles, settings,
+        false));
+    store = {};
+    store.Parse(rig.host.grant_text);
+    CHECK(store.FoldersOf("notes", false, "/home/mark").empty());
+    CHECK(std::find(rig.host.view_ended.begin(), rig.host.view_ended.end(), other) ==
+          rig.host.view_ended.end());
+    CHECK(std::find(rig.host.view_ended.begin(), rig.host.view_ended.end(), settings) ==
+          rig.host.view_ended.end());
+}
+
+TEST_CASE("supervisor: Full Disk Access from Settings, and read-only from the portal for the "
+          "app that asked",
+          "[supervisor][grants]")
+{
+    Config config = PersonConfig();
+    config.portal = {"/system/portal"};
+    Rig rig(config);
+    rig.Boot();
+    rig.At(10);
+    const uint64_t portal = PortalOf(rig);
+    REQUIRE(portal != 0);
+    const uint32_t portal_roles = rig.supervisor.RolesOf(portal);
+    CHECK(portal_roles == RolePortal);
+    const uint64_t notes = rig.supervisor.Launch(ConfinedPlan("notes"), true, 11).process;
+    const uint64_t plain = rig.supervisor.Launch(MakePlan("files"), true, 12).process;
+    REQUIRE(notes != 0);
+
+    // The check names the asking process; another id, an unconfined app or another asker fail.
+    CHECK(rig.supervisor.ChangeGrant(Change(GrantChangeKind::FullAccessAsked, "notes", "", notes),
+                                     portal_roles, portal, false));
+    CHECK_FALSE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::FullAccessAsked, "viewer", "", notes), portal_roles, portal,
+        false));
+    CHECK_FALSE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::FullAccessAsked, "files", "", plain), portal_roles, portal, false));
+    CHECK_FALSE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::FullAccessAsked, "notes", "", notes), RolePortal, notes, false));
+    CHECK(rig.host.saves == 0);
+
+    // The portal may not ask for changes, nor change folders.
+    CHECK_FALSE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::SetFullAccess, "notes", "", notes, 1), portal_roles, portal,
+        false));
+    CHECK_FALSE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::AddFolder, "notes", "/home/mark/Projects", notes), portal_roles,
+        portal, false));
+    CHECK_FALSE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::ClearFullAccess, "notes", "", notes), portal_roles, portal,
+        false));
+    REQUIRE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::SetFullAccess, "notes", "", notes, 0), portal_roles, portal,
+        false));
+    GrantStore store;
+    store = {};
+    store.Parse(rig.host.grant_text);
+    bool changes = true;
+    CHECK(store.FullAccessOf("notes", &changes));
+    CHECK_FALSE(changes);
+    CHECK(rig.host.view_ended.empty());
+    // Asked again once granted: no second dialog.
+    CHECK_FALSE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::FullAccessAsked, "notes", "", notes), portal_roles, portal,
+        false));
+
+    // Settings raises it, then revokes it, which ends the app.
+    const uint64_t settings =
+        rig.supervisor.Launch(MakePlan("settings", false, RoleSettings), true, 13).process;
+    const uint32_t roles = rig.supervisor.RolesOf(settings);
+    REQUIRE(rig.supervisor.ChangeGrant(Change(GrantChangeKind::SetFullAccess, "notes", "", 0, 1),
+                                       roles, settings, false));
+    // The portal never lowers what Settings set.
+    REQUIRE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::SetFullAccess, "notes", "", notes, 0), portal_roles, portal,
+        false));
+    store = {};
+    store.Parse(rig.host.grant_text);
+    CHECK(store.FullAccessOf("notes", &changes));
+    CHECK(changes);
+    CHECK(rig.host.view_ended.empty());
+    REQUIRE(rig.supervisor.ChangeGrant(Change(GrantChangeKind::ClearFullAccess, "notes"), roles,
+                                       settings, false));
+    CHECK(rig.host.view_ended == std::vector<uint64_t>{notes});
+    store = {};
+    store.Parse(rig.host.grant_text);
+    CHECK_FALSE(store.FullAccessOf("notes", &changes));
+
+    // An ended app is never asked for again.
+    CHECK_FALSE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::FullAccessAsked, "notes", "", notes), portal_roles, portal,
+        false));
+}
+
+TEST_CASE("supervisor: a narrowing ends the helpers of an instance that already ended",
+          "[supervisor][grants]")
+{
+    Rig rig(PersonConfig());
+    rig.Boot();
+    const uint64_t settings =
+        rig.supervisor.Launch(MakePlan("settings", false, RoleSettings), true, 5).process;
+    const uint32_t roles = rig.supervisor.RolesOf(settings);
+    REQUIRE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::AddFolder, "notes", "/home/mark/Projects"), roles, settings,
+        false));
+    const uint64_t first = rig.supervisor.Launch(ConfinedPlan("notes"), true, 6).process;
+    const uint64_t second = rig.supervisor.Launch(ConfinedPlan("notes"), true, 7).process;
+    REQUIRE(first != 0);
+    REQUIRE(second != 0);
+    // The first left a helper behind; the second left nothing.
+    rig.host.live_origins.push_back(first);
+    rig.host.End(first, 0);
+    rig.host.End(second, 0);
+    rig.At(10);
+
+    REQUIRE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::RemoveFolder, "notes", "/home/mark/Projects"), roles, settings,
+        false));
+    CHECK(rig.host.view_ended == std::vector<uint64_t>{first});
+
+    // Once ended, an origin is not ended again.
+    REQUIRE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::AddFolder, "notes", "/home/mark/Projects"), roles, settings,
+        false));
+    REQUIRE(rig.supervisor.ChangeGrant(
+        Change(GrantChangeKind::RemoveFolder, "notes", "/home/mark/Projects"), roles, settings,
+        false));
+    CHECK(rig.host.view_ended == std::vector<uint64_t>{first});
+}
+
+TEST_CASE("supervisor: a granted folder reached through a link is not granted",
+          "[supervisor][grants]")
+{
+    Rig rig(PersonConfig());
+    rig.Boot();
+    const uint64_t settings =
+        rig.supervisor.Launch(MakePlan("settings", false, RoleSettings), true, 5).process;
+    const uint32_t roles = rig.supervisor.RolesOf(settings);
+    for (const char* path : {"/home/mark/Projects", "/home/mark/Projects/sub", "/home/mark/Music"})
+    {
+        REQUIRE(rig.supervisor.ChangeGrant(Change(GrantChangeKind::AddFolder, "notes", path),
+                                           roles, settings, false));
+    }
+    rig.host.linked = {"/home/mark/Projects/sub"};
+    const uint64_t notes = rig.supervisor.Launch(ConfinedPlan("notes"), true, 6).process;
+    REQUIRE(notes != 0);
+    const FakeHost::Proc* proc = rig.host.Find(notes);
+    REQUIRE(proc != nullptr);
+    std::vector<std::string> paths;
+    for (const ViewGrant& entry : proc->request.view)
+    {
+        paths.push_back(entry.path);
+    }
+    CHECK(std::find(paths.begin(), paths.end(), "/home/mark/Projects/sub") == paths.end());
+    CHECK(std::find(paths.begin(), paths.end(), "/home/mark/Projects") != paths.end());
+    CHECK(std::find(rig.host.logs.begin(), rig.host.logs.end(),
+                    "desktop: a granted folder is a link or below one; left out") !=
+          rig.host.logs.end());
+    CHECK(rig.host.view_checked ==
+          std::vector<std::string>{"/home/mark/Projects", "/home/mark/Music"});
+
+    // A link swapped in after the check: the kernel's resolution differs, the app never runs.
+    rig.host.linked.clear();
+    rig.host.swapped = {"/home/mark/Music"};
+    const Started swapped = rig.supervisor.Launch(ConfinedPlan("notes"), true, 7);
+    CHECK(swapped.status == static_cast<uint32_t>(LaunchStatus::CannotStart));
+    const FakeHost::Proc* last = rig.host.Last(Kind::App);
+    REQUIRE(last != nullptr);
+    CHECK(last->killed);
 }

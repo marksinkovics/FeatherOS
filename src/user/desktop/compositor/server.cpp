@@ -61,6 +61,8 @@ uint32_t RoleNeeded(Opcode opcode)
     {
     case Opcode::SetLayer:
         return Session::RoleShell | Session::RoleLock;
+    case Opcode::SetGuarded:
+        return Session::RolePortal | Session::RoleSettings;
     case Opcode::ShellFocus:
     case Opcode::RegisterShortcut:
     case Opcode::ShellAttach:
@@ -1105,6 +1107,7 @@ void Server::Tick(int64_t now)
     m_drag.Tick(m_now);
     m_settings.Expire(m_now);
     ExpireAccess();
+    UpdateGuards();
     UpdateRing();
     const bool late = watched >= 0 && m_now - watched > LoopLateAfter;
     if (m_grace_active && m_now >= m_grace_until)
@@ -1625,6 +1628,8 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
         return OnDragAccept(surf, body.drag_accept);
     case Opcode::DragTypes:
         return OnDragTypes(surf, body.drag_types);
+    case Opcode::SetGuarded:
+        return OnSetGuarded(surf);
     case Opcode::PlacePopup:
         return OnPlacePopup(client, surf, body.place_popup);
     case Opcode::SetLayer:
@@ -2065,6 +2070,10 @@ void Server::ApplyCommit(Surf* surf, uint32_t serial)
 void Server::MapWindow(Surf* surf)
 {
     surf->mapped = true;
+    if (surf->guarded)
+    {
+        surf->guard_until = m_now + GuardedInputDelayMs;
+    }
     PushAction(SeatAction::Kind::Refresh, 0);
 }
 
@@ -3938,7 +3947,8 @@ bool Server::FocusOnMap(SurfaceId window, SurfaceId focused)
     }
     Client* client = surf->client;
     const bool first = client->windows_taken++ == 0;
-    if (ShellClient() == 0 || focused == 0)
+    // The Full Disk Access dialog shows above what asked for it (folder-grants.md D8).
+    if (ShellClient() == 0 || focused == 0 || surf->guarded)
     {
         return true;
     }
@@ -4233,7 +4243,9 @@ void Server::ApplySeatActions(Seat* seat)
     if (m_injection_release)
     {
         m_injection_release = false;
+        m_injecting_now = true;
         m_injector.Release(*seat, static_cast<uint32_t>(m_ui));
+        m_injecting_now = false;
     }
     while (!m_actions.empty())
     {
@@ -4439,7 +4451,8 @@ void Server::SendPointerButton(SurfaceId surface, uint32_t button, bool pressed,
                                uint32_t modifiers)
 {
     Surf* surf = FindById(surface);
-    if (surf == nullptr || !surf->mapped || surf->role == Wire::RoleTooltip)
+    if (surf == nullptr || !surf->mapped || surf->role == Wire::RoleTooltip ||
+        GuardBlocks(surf, InjectedKey(0)))
     {
         return;
     }
@@ -4460,7 +4473,8 @@ void Server::SendPointerScroll(SurfaceId surface, int32_t horizontal, int32_t ve
                                uint32_t time_ms)
 {
     Surf* surf = FindById(surface);
-    if (surf == nullptr || !surf->mapped || surf->role == Wire::RoleTooltip)
+    if (surf == nullptr || !surf->mapped || surf->role == Wire::RoleTooltip ||
+        GuardBlocks(surf, InjectedKey(0)))
     {
         return;
     }
@@ -4511,7 +4525,8 @@ void Server::SendKey(SurfaceId surface, uint32_t code, KeyKind kind, uint32_t mo
 {
     EndTooltips();
     Surf* surf = FindById(surface);
-    if (surf == nullptr || !surf->mapped || !TakesKeys(surf))
+    if (surf == nullptr || !surf->mapped || !TakesKeys(surf) ||
+        GuardBlocks(surf, InjectedKey(code)))
     {
         return;
     }

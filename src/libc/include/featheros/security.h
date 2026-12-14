@@ -72,6 +72,9 @@ struct feather_view_entry
 #define FEATHER_VIEW_READ 0x1
 #define FEATHER_VIEW_WRITE 0x2
 #define FEATHER_VIEW_EXECUTE 0x4
+// Only `desktop` makes these (docs/design/folder-grants.md 3): HIDE alone, LIFT with r, w or x.
+#define FEATHER_VIEW_HIDE 0x8
+#define FEATHER_VIEW_LIFT 0x10
 #define FEATHER_VIEW_MAXIMUM 16
 
 __BEGIN_DECLS

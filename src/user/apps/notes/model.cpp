@@ -293,13 +293,11 @@ const char* Model::Describe(const Opening& opening)
     switch (opening.error)
     {
     case UI::Document::Error::NotFound:
-        return "The file is not there.";
     case UI::Document::Error::NotPermitted:
-        return "You are not allowed to read this file.";
     case UI::Document::Error::NotAFile:
-        return "This is not a file.";
+        return UI::DescribeDocumentError(opening.error);
     default:
-        return "The file could not be read.";
+        return "The file could not be read";
     }
 }
 

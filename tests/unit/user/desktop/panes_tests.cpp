@@ -15,10 +15,11 @@ using namespace FeatherOS::Desktop::Shell;
 TEST_CASE("settings T17: the table has the eighteen panes of the design in four groups",
           "[settings][panes]")
 {
-    const char* const names[] = {"Appearance",    "Desktop",  "Dock",     "Menu Bar", "Workspaces",
-                                 "Notifications", "Display",  "Keyboard", "Mouse",    "Sound",
-                                 "Power",         "Disks",    "Network",  "Sharing",  "Users",
-                                 "Date & Time",   "Services", "About"};
+    const char* const names[] = {"Appearance",  "Desktop",       "Dock",    "Menu Bar",
+                                 "Workspaces",  "Notifications", "Display", "Keyboard",
+                                 "Mouse",       "Sound",         "Power",   "Disks",
+                                 "Network",     "Sharing",       "Users",   "Privacy",
+                                 "Date & Time", "Services",      "About"};
     const std::span<const SP::Pane> panes = SP::Panes();
     REQUIRE(panes.size() == std::size(names));
     std::set<std::string_view> ids;

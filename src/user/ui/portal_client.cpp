@@ -281,6 +281,8 @@ struct PortalState
     Link link;
     bool waiting = false;
     std::weak_ptr<void> alive;
+    // A Full Disk Access request whose answer has not been read.
+    bool asking = false;
 };
 
 PortalState& Process()
@@ -297,7 +299,7 @@ public:
     Document::Error Save(std::string_view bytes) override
     {
         PortalState& state = Process();
-        if (state.waiting && !state.alive.expired())
+        if (state.asking || (state.waiting && !state.alive.expired()))
         {
             return Document::Error::Busy;
         }
@@ -384,7 +386,8 @@ int TakeDroppedFile(uint32_t drag)
 {
     PortalState& state = Process();
     // An answer the dialog waits for could be taken for this one.
-    if (!UsesPortal() || state.waiting || (!state.link.Connected() && !state.link.Connect()))
+    if (!UsesPortal() || state.waiting || state.asking ||
+        (!state.link.Connected() && !state.link.Connect()))
     {
         return -1;
     }
@@ -409,6 +412,54 @@ int TakeDroppedFile(uint32_t drag)
     return descriptor;
 }
 
+bool AskFullAccess(const std::string& app_id)
+{
+    PortalState& state = Process();
+    PortalAskFullAccess request = {};
+    if (app_id.empty() || app_id.size() >= sizeof(request.app_id) || !UsesPortal() ||
+        state.waiting || state.asking || (!state.link.Connected() && !state.link.Connect()))
+    {
+        return false;
+    }
+    memcpy(request.app_id, app_id.data(), app_id.size());
+    if (!state.link.Send(PortalOp::AskFullAccess, &request, sizeof(request)))
+    {
+        state.link.Close();
+        return false;
+    }
+    state.asking = true;
+    return true;
+}
+
+bool FullAccessAnswered(PortalError* error)
+{
+    PortalState& state = Process();
+    if (!state.asking)
+    {
+        return false;
+    }
+    const Link::Got got = state.link.Receive(0);
+    if (got == Link::Got::Waiting)
+    {
+        return false;
+    }
+    state.asking = false;
+    PortalAnswer answer = {};
+    int descriptor = -1;
+    const bool taken = got == Link::Got::Answer && state.link.TakeAnswer(&answer, &descriptor);
+    if (descriptor >= 0)
+    {
+        close(descriptor);
+    }
+    if (!taken)
+    {
+        state.link.Close();
+    }
+    *error =
+        taken && answer.grant == 0 ? static_cast<PortalError>(answer.error) : PortalError::Failed;
+    return true;
+}
+
 bool UsesPortal()
 {
     static const bool uses = []
@@ -423,6 +474,11 @@ void ShowPortalFileDialog(Window& window, const FileDialogOptions& options, bool
                           std::function<void(std::unique_ptr<Document>)> done)
 {
     PortalState& state = Process();
+    if (state.asking)
+    {
+        done(nullptr);
+        return;
+    }
     if (state.waiting)
     {
         if (!state.alive.expired())

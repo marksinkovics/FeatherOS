@@ -561,6 +561,10 @@ CASES = [
     # A file dropped on a confined app through the portal, read-only, no
     # path, and no second take (docs/design/drag-and-drop.md 9).
     *Both(470, "apps_portaldrop", APPS_TEST=ON, APPS_PART="portaldrop"),
+    *Both(500, "apps_grants", APPS_TEST=ON, APPS_PART="grants"),
+    # folder-grants.md D8: injected input and accessibility actions cannot
+    # answer the portal's Full Disk Access dialog.
+    *Both(502, "apps_fullaccess", APPS_TEST=ON, APPS_PART="fullaccess"),
     # Eject in Files under desktop (APPS_PART=files-usb, U2b): uitest
     # right-clicks the stick's row and takes Eject; the kernel's line, the
     # places line and the mounts line of Files' --log show the stick gone.

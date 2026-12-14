@@ -20,6 +20,8 @@ namespace
 // buffer less its inset, 36 px from the output's top and 8 from its right.
 constexpr int32_t BoxTop = 36;
 constexpr int32_t BodyLines = 2;
+constexpr int32_t StickyBodyLines = 4;
+constexpr const char* DetailsText = "Details";
 int32_t TextWidth(int32_t scale)
 {
     const auto px = [scale](int32_t design) { return UI::ScalePx(design, scale); };
@@ -186,12 +188,15 @@ void ToastLayer::Sync(const NoticeModel& model)
         }
         const UI::GlyphId glyph = NoticeGlyph(notice->glyph);
         const std::string title(notice->title.Bytes());
-        const std::string body =
-            ClampLines(std::string(notice->body.Bytes()), TextWidth(m_scale), BodyLines, m_scale);
+        const std::string body = ClampLines(std::string(notice->body.Bytes()), TextWidth(m_scale),
+                                            notice->sticky ? StickyBodyLines : BodyLines, m_scale);
         Entry entry;
         entry.serial = toast.serial;
         const char* action = NoticeActionText(notice->action);
-        entry.height = BoxHeight(glyph, title, body, action, m_scale);
+        const bool details = !notice->details.empty();
+        // "Keeps quitting" has no action of its own: Details is then the only button.
+        const bool alone = details && *action == '\0';
+        entry.height = BoxHeight(glyph, title, body, alone ? DetailsText : action, m_scale);
         m_entries.push_back(entry);
         const uint64_t serial = toast.serial;
         if (m_window == nullptr)
@@ -237,6 +242,24 @@ void ToastLayer::Sync(const NoticeModel& model)
                                    m_hooks.act(serial);
                                }
                            });
+        }
+        if (details)
+        {
+            auto show = [this, serial]
+            {
+                if (m_hooks.details)
+                {
+                    m_hooks.details(serial);
+                }
+            };
+            if (alone)
+            {
+                raw->SetAction(DetailsText, show);
+            }
+            else
+            {
+                raw->SetSecondAction(DetailsText, show);
+            }
         }
         m_entries.back().view = raw;
         m_window->AddLayer(std::move(view), {});

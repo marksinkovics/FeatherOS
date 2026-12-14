@@ -217,6 +217,7 @@ add_executable(featheros_unit_tests
     user/apps/settings_facts_tests.cpp
     user/zone_list_tests.cpp
     user/apps/settings_model_tests.cpp
+    user/apps/settings_privacy_tests.cpp
     user/apps/settings_system_rows_tests.cpp
     user/apps/settings_view_tests.cpp
     user/apps/sysconf_files_tests.cpp
@@ -308,6 +309,7 @@ add_executable(featheros_unit_tests
     user/desktop/greeter_tests.cpp
     user/desktop/session_state_tests.cpp
     user/desktop/session_tests.cpp
+    user/desktop/grant_store_tests.cpp
     user/desktop/shell_link_tests.cpp
     user/desktop/tasks_link_tests.cpp
     user/desktop/stage_tests.cpp
@@ -329,6 +331,7 @@ add_executable(featheros_unit_tests
     user/ui/controls_tests.cpp
     user/ui/dialog_tests.cpp
     user/ui/document_tests.cpp
+    user/ui/error_text_tests.cpp
     user/ui/file_dialog_tests.cpp
     user/ui/file_list_tests.cpp
     user/ui/event_tests.cpp
@@ -583,6 +586,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/apps/viewer/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/facts.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/model.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/settings/privacy.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/system_rows.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/settings/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/tasks/app.cpp"
@@ -642,6 +646,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_access.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_time.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_guard.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_inject.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_capture.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_drag.cpp"
@@ -658,6 +663,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/placement.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/scene/scene.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/portal/drops.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/portal/full_access.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/portal/grants.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/accounts.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/console_keeper.cpp"
@@ -668,6 +674,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/session/gate.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/greeter_link.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/greeter_wire.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/session/grant_store.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/launch_plan.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/password_feed.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/session/registry.cpp"
@@ -836,6 +843,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/ui/dialog.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/directory_lister.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/document.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/error_text.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/document_path.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/fade.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/file_dialog.cpp"
@@ -1183,6 +1191,7 @@ add_executable(guirender
     "${FEATHEROS_ROOT}/src/user/ui/dialog.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/directory_lister.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/document.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/error_text.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/document_path.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/fade.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/file_dialog.cpp"

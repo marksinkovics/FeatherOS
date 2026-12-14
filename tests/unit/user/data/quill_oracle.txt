@@ -34,6 +34,10 @@ score		Task Manager	90
 score		Processes and performance	90
 score		UI Elements	90
 score		Component gallery for this design	90
+score		Viewer	90
+score		Look at pictures	90
+score		Screenshot	90
+score		Save a picture of the screen	90
 score		Appearance	90
 score		Settings · Personal	90
 score		settings preferences Personal	90
@@ -57,6 +61,7 @@ score		Sharing	90
 score		Users	90
 score		Settings · System	90
 score		settings preferences System	90
+score		Privacy	90
 score		Date & Time	90
 score		Services	90
 score		About	90
@@ -166,6 +171,10 @@ score	a	Task Manager	55
 score	a	Processes and performance	75
 score	a	UI Elements	0
 score	a	Component gallery for this design	55
+score	a	Viewer	0
+score	a	Look at pictures	75
+score	a	Screenshot	0
+score	a	Save a picture of the screen	75
 score	a	Appearance	90
 score	a	Settings · Personal	55
 score	a	settings preferences Personal	55
@@ -189,6 +198,7 @@ score	a	Sharing	55
 score	a	Users	0
 score	a	Settings · System	0
 score	a	settings preferences System	0
+score	a	Privacy	55
 score	a	Date & Time	55
 score	a	Services	0
 score	a	About	90
@@ -298,6 +308,10 @@ score	f	Task Manager	0
 score	f	Processes and performance	55
 score	f	UI Elements	0
 score	f	Component gallery for this design	75
+score	f	Viewer	0
+score	f	Look at pictures	0
+score	f	Screenshot	0
+score	f	Save a picture of the screen	55
 score	f	Appearance	0
 score	f	Settings · Personal	0
 score	f	settings preferences Personal	55
@@ -321,6 +335,7 @@ score	f	Sharing	0
 score	f	Users	0
 score	f	Settings · System	0
 score	f	settings preferences System	55
+score	f	Privacy	0
 score	f	Date & Time	0
 score	f	Services	0
 score	f	About	0
@@ -430,6 +445,10 @@ score	fi	Task Manager	0
 score	fi	Processes and performance	0
 score	fi	UI Elements	0
 score	fi	Component gallery for this design	0
+score	fi	Viewer	0
+score	fi	Look at pictures	0
+score	fi	Screenshot	0
+score	fi	Save a picture of the screen	0
 score	fi	Appearance	0
 score	fi	Settings · Personal	0
 score	fi	settings preferences Personal	0
@@ -453,6 +472,7 @@ score	fi	Sharing	0
 score	fi	Users	0
 score	fi	Settings · System	0
 score	fi	settings preferences System	0
+score	fi	Privacy	0
 score	fi	Date & Time	0
 score	fi	Services	0
 score	fi	About	0
@@ -562,6 +582,10 @@ score	files	Task Manager	0
 score	files	Processes and performance	0
 score	files	UI Elements	0
 score	files	Component gallery for this design	0
+score	files	Viewer	0
+score	files	Look at pictures	0
+score	files	Screenshot	0
+score	files	Save a picture of the screen	0
 score	files	Appearance	0
 score	files	Settings · Personal	0
 score	files	settings preferences Personal	0
@@ -585,6 +609,7 @@ score	files	Sharing	0
 score	files	Users	0
 score	files	Settings · System	0
 score	files	settings preferences System	0
+score	files	Privacy	0
 score	files	Date & Time	0
 score	files	Services	0
 score	files	About	0
@@ -694,6 +719,10 @@ score	file	Task Manager	0
 score	file	Processes and performance	0
 score	file	UI Elements	0
 score	file	Component gallery for this design	0
+score	file	Viewer	0
+score	file	Look at pictures	0
+score	file	Screenshot	0
+score	file	Save a picture of the screen	0
 score	file	Appearance	0
 score	file	Settings · Personal	0
 score	file	settings preferences Personal	0
@@ -717,6 +746,7 @@ score	file	Sharing	0
 score	file	Users	0
 score	file	Settings · System	0
 score	file	settings preferences System	0
+score	file	Privacy	0
 score	file	Date & Time	0
 score	file	Services	0
 score	file	About	0
@@ -826,6 +856,10 @@ score	FILES	Task Manager	0
 score	FILES	Processes and performance	0
 score	FILES	UI Elements	0
 score	FILES	Component gallery for this design	0
+score	FILES	Viewer	0
+score	FILES	Look at pictures	0
+score	FILES	Screenshot	0
+score	FILES	Save a picture of the screen	0
 score	FILES	Appearance	0
 score	FILES	Settings · Personal	0
 score	FILES	settings preferences Personal	0
@@ -849,6 +883,7 @@ score	FILES	Sharing	0
 score	FILES	Users	0
 score	FILES	Settings · System	0
 score	FILES	settings preferences System	0
+score	FILES	Privacy	0
 score	FILES	Date & Time	0
 score	FILES	Services	0
 score	FILES	About	0
@@ -958,6 +993,10 @@ score	desk	Task Manager	0
 score	desk	Processes and performance	0
 score	desk	UI Elements	0
 score	desk	Component gallery for this design	0
+score	desk	Viewer	0
+score	desk	Look at pictures	0
+score	desk	Screenshot	0
+score	desk	Save a picture of the screen	0
 score	desk	Appearance	0
 score	desk	Settings · Personal	0
 score	desk	settings preferences Personal	0
@@ -981,6 +1020,7 @@ score	desk	Sharing	0
 score	desk	Users	0
 score	desk	Settings · System	0
 score	desk	settings preferences System	0
+score	desk	Privacy	0
 score	desk	Date & Time	0
 score	desk	Services	0
 score	desk	About	0
@@ -1090,6 +1130,10 @@ score	show	Task Manager	0
 score	show	Processes and performance	0
 score	show	UI Elements	0
 score	show	Component gallery for this design	0
+score	show	Viewer	0
+score	show	Look at pictures	0
+score	show	Screenshot	0
+score	show	Save a picture of the screen	0
 score	show	Appearance	0
 score	show	Settings · Personal	0
 score	show	settings preferences Personal	0
@@ -1113,6 +1157,7 @@ score	show	Sharing	0
 score	show	Users	0
 score	show	Settings · System	0
 score	show	settings preferences System	0
+score	show	Privacy	0
 score	show	Date & Time	0
 score	show	Services	0
 score	show	About	0
@@ -1222,6 +1267,10 @@ score	work	Task Manager	0
 score	work	Processes and performance	0
 score	work	UI Elements	0
 score	work	Component gallery for this design	0
+score	work	Viewer	0
+score	work	Look at pictures	0
+score	work	Screenshot	0
+score	work	Save a picture of the screen	0
 score	work	Appearance	0
 score	work	Settings · Personal	0
 score	work	settings preferences Personal	0
@@ -1245,6 +1294,7 @@ score	work	Sharing	0
 score	work	Users	0
 score	work	Settings · System	0
 score	work	settings preferences System	0
+score	work	Privacy	0
 score	work	Date & Time	0
 score	work	Services	0
 score	work	About	0
@@ -1354,6 +1404,10 @@ score	work 2	Task Manager	0
 score	work 2	Processes and performance	0
 score	work 2	UI Elements	0
 score	work 2	Component gallery for this design	0
+score	work 2	Viewer	0
+score	work 2	Look at pictures	0
+score	work 2	Screenshot	0
+score	work 2	Save a picture of the screen	0
 score	work 2	Appearance	0
 score	work 2	Settings · Personal	0
 score	work 2	settings preferences Personal	0
@@ -1377,6 +1431,7 @@ score	work 2	Sharing	0
 score	work 2	Users	0
 score	work 2	Settings · System	0
 score	work 2	settings preferences System	0
+score	work 2	Privacy	0
 score	work 2	Date & Time	0
 score	work 2	Services	0
 score	work 2	About	0
@@ -1486,6 +1541,10 @@ score	to w	Task Manager	0
 score	to w	Processes and performance	0
 score	to w	UI Elements	0
 score	to w	Component gallery for this design	0
+score	to w	Viewer	0
+score	to w	Look at pictures	0
+score	to w	Screenshot	0
+score	to w	Save a picture of the screen	0
 score	to w	Appearance	0
 score	to w	Settings · Personal	0
 score	to w	settings preferences Personal	0
@@ -1509,6 +1568,7 @@ score	to w	Sharing	0
 score	to w	Users	0
 score	to w	Settings · System	0
 score	to w	settings preferences System	0
+score	to w	Privacy	0
 score	to w	Date & Time	0
 score	to w	Services	0
 score	to w	About	0
@@ -1618,6 +1678,10 @@ score	abc	Task Manager	0
 score	abc	Processes and performance	0
 score	abc	UI Elements	0
 score	abc	Component gallery for this design	0
+score	abc	Viewer	0
+score	abc	Look at pictures	0
+score	abc	Screenshot	0
+score	abc	Save a picture of the screen	0
 score	abc	Appearance	0
 score	abc	Settings · Personal	0
 score	abc	settings preferences Personal	0
@@ -1641,6 +1705,7 @@ score	abc	Sharing	0
 score	abc	Users	0
 score	abc	Settings · System	0
 score	abc	settings preferences System	0
+score	abc	Privacy	0
 score	abc	Date & Time	0
 score	abc	Services	0
 score	abc	About	0
@@ -1750,6 +1815,10 @@ score	adc	Task Manager	0
 score	adc	Processes and performance	0
 score	adc	UI Elements	0
 score	adc	Component gallery for this design	0
+score	adc	Viewer	0
+score	adc	Look at pictures	0
+score	adc	Screenshot	0
+score	adc	Save a picture of the screen	0
 score	adc	Appearance	0
 score	adc	Settings · Personal	0
 score	adc	settings preferences Personal	0
@@ -1773,6 +1842,7 @@ score	adc	Sharing	0
 score	adc	Users	0
 score	adc	Settings · System	0
 score	adc	settings preferences System	0
+score	adc	Privacy	0
 score	adc	Date & Time	0
 score	adc	Services	0
 score	adc	About	0
@@ -1882,6 +1952,10 @@ score	acb	Task Manager	0
 score	acb	Processes and performance	0
 score	acb	UI Elements	0
 score	acb	Component gallery for this design	0
+score	acb	Viewer	0
+score	acb	Look at pictures	0
+score	acb	Screenshot	0
+score	acb	Save a picture of the screen	0
 score	acb	Appearance	0
 score	acb	Settings · Personal	0
 score	acb	settings preferences Personal	0
@@ -1905,6 +1979,7 @@ score	acb	Sharing	0
 score	acb	Users	0
 score	acb	Settings · System	0
 score	acb	settings preferences System	0
+score	acb	Privacy	0
 score	acb	Date & Time	0
 score	acb	Services	0
 score	acb	About	0
@@ -2014,6 +2089,10 @@ score	bc	Task Manager	0
 score	bc	Processes and performance	0
 score	bc	UI Elements	0
 score	bc	Component gallery for this design	0
+score	bc	Viewer	0
+score	bc	Look at pictures	0
+score	bc	Screenshot	0
+score	bc	Save a picture of the screen	0
 score	bc	Appearance	0
 score	bc	Settings · Personal	0
 score	bc	settings preferences Personal	0
@@ -2037,6 +2116,7 @@ score	bc	Sharing	0
 score	bc	Users	0
 score	bc	Settings · System	0
 score	bc	settings preferences System	0
+score	bc	Privacy	0
 score	bc	Date & Time	0
 score	bc	Services	0
 score	bc	About	0
@@ -2146,6 +2226,10 @@ score	ace	Task Manager	0
 score	ace	Processes and performance	20
 score	ace	UI Elements	0
 score	ace	Component gallery for this design	0
+score	ace	Viewer	0
+score	ace	Look at pictures	0
+score	ace	Screenshot	0
+score	ace	Save a picture of the screen	0
 score	ace	Appearance	20
 score	ace	Settings · Personal	0
 score	ace	settings preferences Personal	0
@@ -2169,6 +2253,7 @@ score	ace	Sharing	0
 score	ace	Users	0
 score	ace	Settings · System	0
 score	ace	settings preferences System	0
+score	ace	Privacy	0
 score	ace	Date & Time	0
 score	ace	Services	0
 score	ace	About	0
@@ -2278,6 +2363,10 @@ score	xyz	Task Manager	0
 score	xyz	Processes and performance	0
 score	xyz	UI Elements	0
 score	xyz	Component gallery for this design	0
+score	xyz	Viewer	0
+score	xyz	Look at pictures	0
+score	xyz	Screenshot	0
+score	xyz	Save a picture of the screen	0
 score	xyz	Appearance	0
 score	xyz	Settings · Personal	0
 score	xyz	settings preferences Personal	0
@@ -2301,6 +2390,7 @@ score	xyz	Sharing	0
 score	xyz	Users	0
 score	xyz	Settings · System	0
 score	xyz	settings preferences System	0
+score	xyz	Privacy	0
 score	xyz	Date & Time	0
 score	xyz	Services	0
 score	xyz	About	0
@@ -2410,6 +2500,10 @@ score	calc	Task Manager	0
 score	calc	Processes and performance	0
 score	calc	UI Elements	0
 score	calc	Component gallery for this design	0
+score	calc	Viewer	0
+score	calc	Look at pictures	0
+score	calc	Screenshot	0
+score	calc	Save a picture of the screen	0
 score	calc	Appearance	0
 score	calc	Settings · Personal	0
 score	calc	settings preferences Personal	0
@@ -2433,6 +2527,7 @@ score	calc	Sharing	0
 score	calc	Users	0
 score	calc	Settings · System	0
 score	calc	settings preferences System	0
+score	calc	Privacy	0
 score	calc	Date & Time	0
 score	calc	Services	0
 score	calc	About	0
@@ -2542,6 +2637,10 @@ score	cal	Task Manager	0
 score	cal	Processes and performance	0
 score	cal	UI Elements	0
 score	cal	Component gallery for this design	0
+score	cal	Viewer	0
+score	cal	Look at pictures	0
+score	cal	Screenshot	0
+score	cal	Save a picture of the screen	0
 score	cal	Appearance	0
 score	cal	Settings · Personal	0
 score	cal	settings preferences Personal	0
@@ -2565,6 +2664,7 @@ score	cal	Sharing	0
 score	cal	Users	0
 score	cal	Settings · System	0
 score	cal	settings preferences System	0
+score	cal	Privacy	0
 score	cal	Date & Time	0
 score	cal	Services	0
 score	cal	About	0
@@ -2674,6 +2774,10 @@ score	clr	Task Manager	0
 score	clr	Processes and performance	0
 score	clr	UI Elements	0
 score	clr	Component gallery for this design	0
+score	clr	Viewer	0
+score	clr	Look at pictures	0
+score	clr	Screenshot	0
+score	clr	Save a picture of the screen	0
 score	clr	Appearance	0
 score	clr	Settings · Personal	0
 score	clr	settings preferences Personal	0
@@ -2697,6 +2801,7 @@ score	clr	Sharing	0
 score	clr	Users	0
 score	clr	Settings · System	0
 score	clr	settings preferences System	0
+score	clr	Privacy	0
 score	clr	Date & Time	0
 score	clr	Services	0
 score	clr	About	0
@@ -2806,6 +2911,10 @@ score	cc	Task Manager	0
 score	cc	Processes and performance	0
 score	cc	UI Elements	0
 score	cc	Component gallery for this design	0
+score	cc	Viewer	0
+score	cc	Look at pictures	0
+score	cc	Screenshot	0
+score	cc	Save a picture of the screen	0
 score	cc	Appearance	0
 score	cc	Settings · Personal	0
 score	cc	settings preferences Personal	0
@@ -2829,6 +2938,7 @@ score	cc	Sharing	0
 score	cc	Users	0
 score	cc	Settings · System	0
 score	cc	settings preferences System	0
+score	cc	Privacy	0
 score	cc	Date & Time	0
 score	cc	Services	0
 score	cc	About	0
@@ -2938,6 +3048,10 @@ score	tile	Task Manager	0
 score	tile	Processes and performance	0
 score	tile	UI Elements	0
 score	tile	Component gallery for this design	0
+score	tile	Viewer	0
+score	tile	Look at pictures	0
+score	tile	Screenshot	0
+score	tile	Save a picture of the screen	0
 score	tile	Appearance	0
 score	tile	Settings · Personal	0
 score	tile	settings preferences Personal	0
@@ -2961,6 +3075,7 @@ score	tile	Sharing	0
 score	tile	Users	0
 score	tile	Settings · System	0
 score	tile	settings preferences System	0
+score	tile	Privacy	0
 score	tile	Date & Time	0
 score	tile	Services	0
 score	tile	About	0
@@ -3070,6 +3185,10 @@ score	half	Task Manager	0
 score	half	Processes and performance	0
 score	half	UI Elements	0
 score	half	Component gallery for this design	0
+score	half	Viewer	0
+score	half	Look at pictures	0
+score	half	Screenshot	0
+score	half	Save a picture of the screen	0
 score	half	Appearance	0
 score	half	Settings · Personal	0
 score	half	settings preferences Personal	0
@@ -3093,6 +3212,7 @@ score	half	Sharing	0
 score	half	Users	0
 score	half	Settings · System	0
 score	half	settings preferences System	0
+score	half	Privacy	0
 score	half	Date & Time	0
 score	half	Services	0
 score	half	About	0
@@ -3202,6 +3322,10 @@ score	colour	Task Manager	0
 score	colour	Processes and performance	0
 score	colour	UI Elements	0
 score	colour	Component gallery for this design	0
+score	colour	Viewer	0
+score	colour	Look at pictures	0
+score	colour	Screenshot	0
+score	colour	Save a picture of the screen	0
 score	colour	Appearance	0
 score	colour	Settings · Personal	0
 score	colour	settings preferences Personal	0
@@ -3225,6 +3349,7 @@ score	colour	Sharing	0
 score	colour	Users	0
 score	colour	Settings · System	0
 score	colour	settings preferences System	0
+score	colour	Privacy	0
 score	colour	Date & Time	0
 score	colour	Services	0
 score	colour	About	0
@@ -3334,6 +3459,10 @@ score	col	Task Manager	0
 score	col	Processes and performance	0
 score	col	UI Elements	0
 score	col	Component gallery for this design	0
+score	col	Viewer	0
+score	col	Look at pictures	0
+score	col	Screenshot	0
+score	col	Save a picture of the screen	0
 score	col	Appearance	0
 score	col	Settings · Personal	0
 score	col	settings preferences Personal	0
@@ -3357,6 +3486,7 @@ score	col	Sharing	0
 score	col	Users	0
 score	col	Settings · System	0
 score	col	settings preferences System	0
+score	col	Privacy	0
 score	col	Date & Time	0
 score	col	Services	0
 score	col	About	0
@@ -3466,6 +3596,10 @@ score	thm	Task Manager	0
 score	thm	Processes and performance	0
 score	thm	UI Elements	0
 score	thm	Component gallery for this design	0
+score	thm	Viewer	0
+score	thm	Look at pictures	0
+score	thm	Screenshot	0
+score	thm	Save a picture of the screen	0
 score	thm	Appearance	0
 score	thm	Settings · Personal	0
 score	thm	settings preferences Personal	0
@@ -3489,6 +3623,7 @@ score	thm	Sharing	0
 score	thm	Users	0
 score	thm	Settings · System	0
 score	thm	settings preferences System	0
+score	thm	Privacy	0
 score	thm	Date & Time	0
 score	thm	Services	0
 score	thm	About	0
@@ -3598,6 +3733,10 @@ score	ws2	Task Manager	0
 score	ws2	Processes and performance	0
 score	ws2	UI Elements	0
 score	ws2	Component gallery for this design	0
+score	ws2	Viewer	0
+score	ws2	Look at pictures	0
+score	ws2	Screenshot	0
+score	ws2	Save a picture of the screen	0
 score	ws2	Appearance	0
 score	ws2	Settings · Personal	0
 score	ws2	settings preferences Personal	0
@@ -3621,6 +3760,7 @@ score	ws2	Sharing	0
 score	ws2	Users	0
 score	ws2	Settings · System	0
 score	ws2	settings preferences System	0
+score	ws2	Privacy	0
 score	ws2	Date & Time	0
 score	ws2	Services	0
 score	ws2	About	0
@@ -3730,6 +3870,10 @@ score	é	Task Manager	0
 score	é	Processes and performance	0
 score	é	UI Elements	0
 score	é	Component gallery for this design	0
+score	é	Viewer	0
+score	é	Look at pictures	0
+score	é	Screenshot	0
+score	é	Save a picture of the screen	0
 score	é	Appearance	0
 score	é	Settings · Personal	0
 score	é	settings preferences Personal	0
@@ -3753,6 +3897,7 @@ score	é	Sharing	0
 score	é	Users	0
 score	é	Settings · System	0
 score	é	settings preferences System	0
+score	é	Privacy	0
 score	é	Date & Time	0
 score	é	Services	0
 score	é	About	0
@@ -3862,6 +4007,10 @@ score	ünï	Task Manager	0
 score	ünï	Processes and performance	0
 score	ünï	UI Elements	0
 score	ünï	Component gallery for this design	0
+score	ünï	Viewer	0
+score	ünï	Look at pictures	0
+score	ünï	Screenshot	0
+score	ünï	Save a picture of the screen	0
 score	ünï	Appearance	0
 score	ünï	Settings · Personal	0
 score	ünï	settings preferences Personal	0
@@ -3885,6 +4034,7 @@ score	ünï	Sharing	0
 score	ünï	Users	0
 score	ünï	Settings · System	0
 score	ünï	settings preferences System	0
+score	ünï	Privacy	0
 score	ünï	Date & Time	0
 score	ünï	Services	0
 score	ünï	About	0
@@ -3994,6 +4144,10 @@ score	ni	Task Manager	0
 score	ni	Processes and performance	0
 score	ni	UI Elements	0
 score	ni	Component gallery for this design	0
+score	ni	Viewer	0
+score	ni	Look at pictures	0
+score	ni	Screenshot	0
+score	ni	Save a picture of the screen	0
 score	ni	Appearance	0
 score	ni	Settings · Personal	0
 score	ni	settings preferences Personal	0
@@ -4017,6 +4171,7 @@ score	ni	Sharing	0
 score	ni	Users	0
 score	ni	Settings · System	0
 score	ni	settings preferences System	0
+score	ni	Privacy	0
 score	ni	Date & Time	0
 score	ni	Services	0
 score	ni	About	0
@@ -4250,6 +4405,8 @@ app	wickdeep	Wickdeep	Turn-based dungeon crawl	Games
 app	settings	System Settings	Configure this computer	Settings
 app	tasks	Task Manager	Processes and performance	System
 app	elements	UI Elements	Component gallery for this design	Accessories
+app	viewer	Viewer	Look at pictures	Accessories
+app	screenshot	Screenshot	Save a picture of the screen	Accessories
 setting	Appearance	Settings · Personal	settings preferences Personal
 setting	Desktop	Settings · Personal	settings preferences Personal
 setting	Dock	Settings · Personal	settings preferences Personal
@@ -4265,6 +4422,7 @@ setting	Disks	Settings · Hardware	settings preferences Hardware
 setting	Network	Settings · Network	settings preferences Network
 setting	Sharing	Settings · Network	settings preferences Network
 setting	Users	Settings · System	settings preferences System
+setting	Privacy	Settings · System	settings preferences System
 setting	Date & Time	Settings · System	settings preferences System
 setting	Services	Settings · System	settings preferences System
 setting	About	Settings · System	settings preferences System
@@ -4495,7 +4653,7 @@ item	cmd	0	Go to Workspace 2	Switch workspace	Run
 group	Settings
 item	set	1	Desktop	Settings · Personal	Open Setting		
 item	set	4	Workspaces	Settings · Personal	Open Setting		
-item	set	16	Services	Settings · System	Open Setting		
+item	set	17	Services	Settings · System	Open Setting		
 item	set	0	Appearance	Settings · Personal	Open Setting		
 group	Run
 item	shell	-1	es	Run in Terminal, simulated	Run in Terminal		
@@ -4545,7 +4703,7 @@ group	Run
 item	shell	-1	custom	Run in Terminal, simulated	Run in Terminal		
 query	about
 group	Top hit
-item	set	17	About	Settings · System	Open Setting		
+item	set	18	About	Settings · System	Open Setting		
 group	Commands
 item	cmd	18	About FeatherOS	System	Run		
 group	Run
@@ -4843,6 +5001,8 @@ app	wickdeep	Wickdeep	Turn-based dungeon crawl	Games
 app	settings	System Settings	Configure this computer	Settings
 app	tasks	Task Manager	Processes and performance	System
 app	elements	UI Elements	Component gallery for this design	Accessories
+app	viewer	Viewer	Look at pictures	Accessories
+app	screenshot	Screenshot	Save a picture of the screen	Accessories
 setting	Appearance	Settings · Personal	settings preferences Personal
 setting	Desktop	Settings · Personal	settings preferences Personal
 setting	Dock	Settings · Personal	settings preferences Personal
@@ -4858,6 +5018,7 @@ setting	Disks	Settings · Hardware	settings preferences Hardware
 setting	Network	Settings · Network	settings preferences Network
 setting	Sharing	Settings · Network	settings preferences Network
 setting	Users	Settings · System	settings preferences System
+setting	Privacy	Settings · System	settings preferences System
 setting	Date & Time	Settings · System	settings preferences System
 setting	Services	Settings · System	settings preferences System
 setting	About	Settings · System	settings preferences System
@@ -5112,7 +5273,7 @@ group	Apps
 item	app	0	Featherfall	Falling-block puzzle	Open		
 item	app	1	Wickdeep	Turn-based dungeon crawl	Open		
 item	app	4	UI Elements	Component gallery for this design	Open		
-item	app	3	Task Manager	Processes and performance	Open		
+item	app	5	Viewer	Look at pictures	Open		
 group	Commands
 item	cmd	2	Restore Window	Files	Run		
 item	cmd	9	Show Desktop	Minimize this workspace	Run		
@@ -5121,7 +5282,7 @@ item	cmd	28	Restart…	Asks first	Run
 group	Settings
 item	set	1	Desktop	Settings · Personal	Open Setting		
 item	set	4	Workspaces	Settings · Personal	Open Setting		
-item	set	16	Services	Settings · System	Open Setting		
+item	set	17	Services	Settings · System	Open Setting		
 item	set	0	Appearance	Settings · Personal	Open Setting		
 group	Run
 item	shell	-1	es	Run in Terminal, simulated	Run in Terminal		
@@ -5173,7 +5334,7 @@ group	Run
 item	shell	-1	custom	Run in Terminal, simulated	Run in Terminal		
 query	about
 group	Top hit
-item	set	17	About	Settings · System	Open Setting		
+item	set	18	About	Settings · System	Open Setting		
 group	Commands
 item	cmd	24	About FeatherOS	System	Run		
 group	Run
@@ -5491,6 +5652,8 @@ app	featherfall	Featherfall	Falling-block puzzle	Games
 app	wickdeep	Wickdeep	Turn-based dungeon crawl	Games
 app	tasks	Task Manager	Processes and performance	System
 app	elements	UI Elements	Component gallery for this design	Accessories
+app	viewer	Viewer	Look at pictures	Accessories
+app	screenshot	Screenshot	Save a picture of the screen	Accessories
 setting	Appearance	Settings · Personal	settings preferences Personal
 setting	Desktop	Settings · Personal	settings preferences Personal
 setting	Dock	Settings · Personal	settings preferences Personal
@@ -5506,6 +5669,7 @@ setting	Disks	Settings · Hardware	settings preferences Hardware
 setting	Network	Settings · Network	settings preferences Network
 setting	Sharing	Settings · Network	settings preferences Network
 setting	Users	Settings · System	settings preferences System
+setting	Privacy	Settings · System	settings preferences System
 setting	Date & Time	Settings · System	settings preferences System
 setting	Services	Settings · System	settings preferences System
 setting	About	Settings · System	settings preferences System
@@ -5741,7 +5905,7 @@ item	cmd	24	Restart…	Asks first	Run
 group	Settings
 item	set	1	Desktop	Settings · Personal	Open Setting		
 item	set	4	Workspaces	Settings · Personal	Open Setting		
-item	set	16	Services	Settings · System	Open Setting		
+item	set	17	Services	Settings · System	Open Setting		
 item	set	0	Appearance	Settings · Personal	Open Setting		
 group	Run
 item	shell	-1	es	Run in Terminal, simulated	Run in Terminal		
@@ -5791,7 +5955,7 @@ group	Run
 item	shell	-1	custom	Run in Terminal, simulated	Run in Terminal		
 query	about
 group	Top hit
-item	set	17	About	Settings · System	Open Setting		
+item	set	18	About	Settings · System	Open Setting		
 group	Commands
 item	cmd	20	About FeatherOS	System	Run		
 group	Run

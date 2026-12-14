@@ -147,6 +147,17 @@ constexpr uint32_t CredentialSetId = 1U << 2;
 constexpr uint32_t ViewRead = 1U << 0;
 constexpr uint32_t ViewWrite = 1U << 1;
 constexpr uint32_t ViewExecute = 1U << 2;
+// docs/design/folder-grants.md 3: a hide entry (this bit alone) makes what it holds Outside, except
+// what a lift entry (rwx plus this bit) strictly inside it holds.
+constexpr uint32_t ViewHide = 1U << 3;
+constexpr uint32_t ViewLift = 1U << 4;
+constexpr uint32_t ViewAccessBits = ViewRead | ViewWrite | ViewExecute;
+
+constexpr bool ValidViewAccess(uint32_t access)
+{
+    return access == ViewHide ||
+           ((access & ViewAccessBits) != 0 && (access & ~(ViewAccessBits | ViewLift)) == 0);
+}
 
 // What Credentials stores: the effective ids, the real and the saved ones, and the rights that
 // checks see.

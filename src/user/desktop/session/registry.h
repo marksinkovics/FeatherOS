@@ -30,9 +30,10 @@ constexpr size_t MaxKeywordsBytes = 95;
 constexpr size_t MaxCommandBytes = 255;
 constexpr size_t MaxCommandWords = 16;
 constexpr size_t MaxViewBytes = 255;
-// An entry's `view=` adds to libc's four devices, `/system` and the app's own folder, which
-// leave room for 10 of the 16 entries a view may have (S4 1.10).
-constexpr size_t MaxViewEntries = User::MaximumViewEntries - 4 - 2;
+// An entry's `view=` adds to libc's four devices, `/system`, the app's own folder and the hide of
+// `~/Library`, which leave room for 9 of the 16 entries a view may have (S4 1.10, folder-grants.md
+// 4); grants take from the same room.
+constexpr size_t MaxViewEntries = User::MaximumViewEntries - 4 - 3;
 
 constexpr uint32_t DefaultColor = 0x555D68;
 
@@ -49,6 +50,8 @@ constexpr uint32_t AppSingle = 1;
 constexpr uint32_t AppHidden = 2;
 // Needs the console's screen; not started under the desktop before M44 F1.
 constexpr uint32_t AppFullScreen = 4;
+// It opens files: a confined one holds ~/Downloads read-only by default (folder-grants.md D4).
+constexpr uint32_t AppOpensFiles = 8;
 
 struct AppEntry
 {

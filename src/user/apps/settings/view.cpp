@@ -1,5 +1,6 @@
 #include "view.h"
 
+#include "user/ui/error_text.h"
 #include "user/desktop/session/session_wire.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/icon_grid.h"
@@ -88,7 +89,8 @@ std::string MountNote(bool mount, const std::string& volume, int error)
     case EPERM:
         return "The desktop did not allow this";
     default:
-        return mount ? volume + " could not be mounted: " + std::string(strerror(error))
+        return mount ? volume + " could not be mounted: " +
+                           std::string(UI::DescribeError(UI::KindOfErrno(error)).sentence)
                      : volume + " was not unmounted";
     }
 }
@@ -159,7 +161,8 @@ View::View(UI::Window& window, Model& model, Link& link, std::function<void()> f
 
 View::~View()
 {
-    for (const uint32_t timer : {m_timer, m_facts_timer, m_watch_timer, m_eject_timer})
+    for (const uint32_t timer :
+         {m_timer, m_facts_timer, m_watch_timer, m_eject_timer, m_grant_timer})
     {
         if (timer != 0)
         {
@@ -180,6 +183,7 @@ void View::BuildMenus()
 void View::ShowGrid()
 {
     m_disk_note.clear();
+    m_grant_note.clear();
     m_zone_query.clear();
     m_pane.clear();
     m_current = nullptr;
@@ -226,6 +230,10 @@ void View::OpenPane(const SP::Pane& pane)
         if (pane.info != SP::Info::None)
         {
             m_info = InfoRows(pane.info, facts);
+        }
+        if (pane.info == SP::Info::Privacy)
+        {
+            m_privacy = m_link.ReadPrivacy();
         }
         if (admin)
         {
@@ -423,6 +431,10 @@ void View::BuildPane(const SP::Pane& pane)
         note->SetWrapping(true);
         page->Add(std::move(note));
     }
+    if (pane.info == SP::Info::Privacy)
+    {
+        BuildPrivacy(*page);
+    }
     const std::span<const SP::Row> rows = RowsOf(pane);
     if (ListsServices(&pane))
     {
@@ -535,6 +547,163 @@ void View::DiskEjected(const std::string& note)
     {
         OpenPane(*m_current);
     }
+}
+
+void View::BuildPrivacy(UI::Widget& page)
+{
+    if (!m_grant_note.empty())
+    {
+        auto note = std::make_unique<UI::Label>(m_grant_note);
+        note->SetWrapping(true);
+        page.Add(std::move(note));
+    }
+    if (m_privacy.apps.empty())
+    {
+        auto none = std::make_unique<UI::Label>("No app runs confined.");
+        none->SetTone(UI::Tone::Muted);
+        page.Add(std::move(none));
+    }
+    for (const PrivacyApp& app : m_privacy.apps)
+    {
+        BuildPrivacyApp(page, app);
+    }
+}
+
+void View::BuildPrivacyApp(UI::Widget& page, const PrivacyApp& app)
+{
+    namespace S = Desktop::Session;
+    page.Add(std::make_unique<UI::Label>(app.name, UI::TypeRole::Heading));
+    for (const S::GrantEntry& folder : app.folders)
+    {
+        auto line = std::make_unique<UI::Box>(UI::Box::Direction::Row);
+        line->SetSpacing(Margin / 2);
+        auto path = std::make_unique<UI::Label>(folder.path);
+        UI::LayoutParams grow;
+        grow.stretch = 1;
+        path->SetLayout(grow);
+        line->Add(std::move(path));
+        auto changes = std::make_unique<UI::Switch>("Allow changes");
+        changes->SetChecked(folder.changes);
+        changes->SetOnToggled(
+            [this, app, folder = folder.path](bool on)
+            {
+                RequestGrant(app,
+                             MakeGrantChange(S::GrantChangeKind::SetChanges, app.id, folder, on));
+            });
+        line->Add(std::move(changes));
+        auto remove = std::make_unique<UI::PushButton>("Remove");
+        remove->SetLabel("Remove " + folder.path);
+        remove->SetOnActivated(
+            [this, id = app.id, folder = folder.path]
+            { SendGrant(MakeGrantChange(S::GrantChangeKind::RemoveFolder, id, folder)); });
+        line->Add(std::move(remove));
+        page.Add(std::move(line));
+    }
+    auto add_line = std::make_unique<UI::Box>(UI::Box::Direction::Row);
+    add_line->SetSpacing(Margin / 2);
+    auto field = std::make_unique<UI::TextField>(m_window);
+    field->SetLabel("Folder for " + app.name);
+    UI::LayoutParams grow;
+    grow.stretch = 1;
+    field->SetLayout(grow);
+    UI::TextField* const typed = field.get();
+    add_line->Add(std::move(field));
+    auto add = std::make_unique<UI::PushButton>("Add Folder");
+    add->SetLabel("Add Folder for " + app.name);
+    add->SetOnActivated(
+        [this, app, typed]
+        {
+            const std::string path(typed->Text());
+            if (!MayAddFolder(app, path, m_privacy.home))
+            {
+                m_grant_note = "That folder cannot be granted: it must be inside your home or "
+                               "/media, not Library, and an app holds at most 6.";
+                SendGrant({});
+                return;
+            }
+            RequestGrant(app, MakeGrantChange(S::GrantChangeKind::AddFolder, app.id, path));
+        });
+    add_line->Add(std::move(add));
+    page.Add(std::move(add_line));
+
+    page.Add(std::make_unique<UI::Label>("Full Disk Access"));
+    auto level = std::make_unique<UI::SegmentedControl>();
+    level->SetLabel("Full Disk Access for " + app.name);
+    level->AddItem("Off");
+    level->AddItem("Read only");
+    level->AddItem("Read and write");
+    level->SetSelected(static_cast<size_t>(FullLevelOf(app)));
+    level->SetOnChanged(
+        [this, app](size_t index)
+        {
+            if (index <= static_cast<size_t>(FullLevel::ReadWrite))
+            {
+                RequestGrant(app, FullLevelChange(app.id, static_cast<FullLevel>(index)));
+            }
+        });
+    page.Add(std::move(level));
+}
+
+void View::RequestGrant(const PrivacyApp& app, const Desktop::Session::GrantChange& change)
+{
+    namespace S = Desktop::Session;
+    if (!WidensGrant(app, change))
+    {
+        SendGrant(change);
+        return;
+    }
+    const std::string name = "\u201c" + app.name + "\u201d";
+    std::string text;
+    switch (static_cast<S::GrantChangeKind>(change.kind))
+    {
+    case S::GrantChangeKind::AddFolder:
+        text = "It could read " + std::string(change.path) + " from the next time it starts.";
+        break;
+    case S::GrantChangeKind::SetChanges:
+        text = "It could change and delete files in " + std::string(change.path) +
+               " from the next time it starts.";
+        break;
+    default:
+        text = change.changes != 0 ? "It could read, change and delete every file in your home "
+                                     "folder and on removable volumes from the next time it "
+                                     "starts."
+                                   : "It could read every file in your home folder and on "
+                                     "removable volumes from the next time it starts.";
+        break;
+    }
+    m_link.ConfirmGrant("Allow " + name + " more access?", text,
+                        [this, change](bool allowed)
+                        {
+                            if (!allowed)
+                            {
+                                m_grant_note = "Not changed.";
+                            }
+                            SendGrant(allowed ? change : S::GrantChange{});
+                        });
+}
+
+void View::SendGrant(const Desktop::Session::GrantChange& change)
+{
+    if (m_grant_timer != 0)
+    {
+        return;
+    }
+    // Not from the control's own callback: the pane is rebuilt. A change with no kind only
+    // shows the note.
+    m_grant_timer = m_window.AddTimer(
+        0,
+        [this, change]
+        {
+            m_grant_timer = 0;
+            if (change.kind != 0)
+            {
+                m_grant_note = m_link.ChangeGrant(change) ? "Saved." : "The change was refused.";
+            }
+            if (m_current != nullptr && m_current->info == SP::Info::Privacy)
+            {
+                OpenPane(*m_current);
+            }
+        });
 }
 
 void View::BuildAdminRow(UI::Widget& box, const SP::Row& row)

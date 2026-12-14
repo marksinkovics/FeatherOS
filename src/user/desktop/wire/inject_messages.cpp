@@ -30,7 +30,7 @@ bool ValidInjectPointer(const InjectPointer& pointer)
 
 bool ValidInjected(const Injected& injected)
 {
-    return injected.status >= InjectDone && injected.status <= InjectBusy;
+    return injected.status >= InjectDone && injected.status <= InjectRefused;
 }
 
 } // namespace FeatherOS::Desktop::Wire

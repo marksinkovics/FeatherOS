@@ -95,8 +95,9 @@ ShellScene::ShellScene(int32_t width, int32_t height, const std::vector<std::str
     options.net = "10.0.2.15";
     options.desktop = &desktop;
     options.disk_stats.clear();
-    shell = std::make_unique<Desktop::Shell::ShellApp>(*program, scene.ConnectionOf(*program),
-                                                       options);
+    options.mounts.clear();
+    shell =
+        std::make_unique<Desktop::Shell::ShellApp>(*program, scene.ConnectionOf(*program), options);
     REQUIRE(shell->Start());
     REQUIRE(scene.WaitIdle());
 }

@@ -64,6 +64,7 @@ enum class Info : uint8_t
     DateTime,
     Users,
     Services,
+    Privacy, // the confined apps' folders and Full Disk Access (folder-grants.md step 4)
 };
 
 // A pane with rows is built; one with `info` lists facts and then `sentence`, if any; one with

@@ -19,6 +19,8 @@ public:
     void Append(const char* text, size_t length);
     // Copies the newest whole lines that fit with a terminating NUL; returns the text's length.
     size_t Snapshot(char* buffer, size_t buffer_capacity);
+    // Snapshot without the lock, for a panic: the holder may be a CPU that was stopped.
+    size_t SnapshotForPanic(char* buffer, size_t buffer_capacity) NO_THREAD_SAFETY_ANALYSIS;
 
 private:
     char* const storage;
@@ -28,6 +30,7 @@ private:
     uint64_t next GUARDED_BY(lock) = 0;
 
     void DropOldestLineLocked() REQUIRES(lock);
+    size_t CopyNewestLocked(char* buffer, size_t buffer_capacity) REQUIRES(lock);
     char At(uint64_t position) const REQUIRES(lock);
 };
 
@@ -38,6 +41,7 @@ constexpr size_t Capacity = 64 * 1024;
 
 void Append(const char* text);
 size_t Snapshot(char* buffer, size_t buffer_capacity);
+size_t SnapshotForPanic(char* buffer, size_t buffer_capacity);
 
 } // namespace KernelLog
 

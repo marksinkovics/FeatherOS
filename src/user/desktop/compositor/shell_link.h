@@ -53,7 +53,7 @@ public:
     void Flush(int64_t now);
     // `desktop` says the app's process ended with a status that is not 0: ShellHint 3 for each of
     // its connections that the shell knows, before their ShellAppGone.
-    void AppEnded(uint64_t process);
+    void AppEnded(uint64_t process, uint32_t status = 0);
     // ShellHint 4: the app of `process` cancelled the end of the session.
     void QuitRefused(uint64_t process);
     // Dirty state waits and the queue has room again: the loop must not sleep.

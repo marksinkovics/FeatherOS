@@ -140,6 +140,10 @@ struct ProcessRecord
     // Constructed by LinkLocked, so a record other processes can see always has credentials. Its
     // threads share it; a syscall works from one Snapshot of it.
     Security::Slot credentials GUARDED_BY(process_lock);
+    // Confined only: the id of the first process whose view an unconfined parent chose. Every
+    // descendant keeps it, narrowed views included, so a revocation finds them all
+    // (docs/design/folder-grants.md D9). 0 for an unconfined process.
+    ProcessId view_origin GUARDED_BY(process_lock);
     uint32_t file_mask GUARDED_BY(process_lock);
     UserProgram program;
     ThreadRecord threads[User::MaximumThreads - 1];
@@ -1482,8 +1486,7 @@ uint64_t BuildSpawnView(const ProcessRecord& process, const Security::SpawnWithR
     for (uint32_t index = 0; index < count; ++index)
     {
         const uint32_t access = entries[index].access;
-        if (entries[index].reserved != 0 || access == 0 ||
-            (access & ~(User::ViewRead | User::ViewWrite | User::ViewExecute)) != 0)
+        if (entries[index].reserved != 0 || !User::ValidViewAccess(access))
         {
             return User::SyscallErrorInvalidArgument;
         }
@@ -4800,6 +4803,7 @@ bool DescribeProcess(uint64_t process_id, Procfs::ProcessStatus* status)
     {
         Procfs::SetCredentials(status, *credentials);
     }
+    status->view_origin = process->view_origin;
     return true;
 }
 
@@ -5327,6 +5331,15 @@ SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId p
                 const char* working_directory = home_exists ? HomeDirectory : "/";
                 const ProcessId requested_group =
                     (flags & User::SpawnSetGroup) != 0 ? flags >> User::SpawnGroupShift : 0;
+                // A confined child takes its parent's view origin, so a parent that is gone
+                // cannot give it a fresh one.
+                const bool confined_parent =
+                    parent_credentials && parent_credentials->view != nullptr;
+                if (confined_parent && parent_record == nullptr)
+                {
+                    Memory::Deallocate(process);
+                    return SpawnStatus::NoResources;
+                }
                 if (requested_group != 0 && (parent_record == nullptr ||
                                              !GroupJoinableLocked(*parent_record, requested_group)))
                 {
@@ -5403,6 +5416,9 @@ SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId p
                 {
                     process->file_mask = DefaultFileMask;
                 }
+                process->view_origin = linked_credentials->view == nullptr ? 0
+                                       : confined_parent ? parent_record->view_origin
+                                                         : id;
                 set_id_flags = linked_credentials->flags;
                 LinkLocked(process, linked_credentials);
                 inherited_from = parent_record;

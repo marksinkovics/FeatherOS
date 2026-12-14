@@ -151,10 +151,8 @@ TEST_CASE("a replacing notice that is alone is a new one", "[notices]")
 
 TEST_CASE("the seconds setting gives 5, 10 or no end", "[notices]")
 {
-    for (const auto& [seconds, expected] : {std::pair<uint32_t, int64_t>{5, 5100},
-                                           {10, 10100},
-                                           {0, -1},
-                                           {7, 5100}})
+    for (const auto& [seconds, expected] :
+         {std::pair<uint32_t, int64_t>{5, 5100}, {10, 10100}, {0, -1}, {7, 5100}})
     {
         NoticeModel model;
         model.SetSeconds(seconds);
@@ -397,4 +395,21 @@ TEST_CASE("notices T24: the flag alone gives a notice no button", "[notices]")
     model.Post(7, Make(1, "Mine", Wire::NoticeShowFolder), 0);
     REQUIRE(model.Notices().size() == 1);
     CHECK(model.Notices()[0].action == NoticeAction::None);
+}
+
+TEST_CASE("Details turns a quit notice into its card, which keeps Reopen", "[shell][notices]")
+{
+    FeatherOS::Desktop::Shell::NoticeModel model;
+    model.PostSticky("Win quit unexpectedly", FeatherOS::Desktop::Shell::NoticeAction::Reopen,
+                     "win", 0, "It was killed. At 12:00, 1 time in this session");
+    const uint64_t serial = model.Notices().front().serial;
+    CHECK_FALSE(model.Expand(serial, 100));
+    REQUIRE(model.Expand(serial, 1000));
+    REQUIRE(model.Notices().size() == 1);
+    const FeatherOS::Desktop::Shell::Notice& card = model.Notices().front();
+    CHECK(std::string(card.body.Bytes()) == "It was killed. At 12:00, 1 time in this session");
+    CHECK(card.details.empty());
+    CHECK(card.action == FeatherOS::Desktop::Shell::NoticeAction::Reopen);
+    CHECK(model.Toasts().size() == 1);
+    CHECK_FALSE(model.Expand(card.serial, 5000));
 }

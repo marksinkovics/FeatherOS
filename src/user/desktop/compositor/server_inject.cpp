@@ -91,10 +91,26 @@ void Server::ApplyInjection(Seat* seat)
         return;
     }
     const ClientId owner = m_injecting;
-    const uint32_t status = seat->IsHidden() ? Wire::InjectHidden : Wire::InjectDone;
-    const Graphics::Rectangle output = OutputBounds();
-    const uint32_t serial =
-        m_injector.Apply(*seat, static_cast<uint32_t>(m_ui), output.width, output.height);
+    uint32_t status = seat->IsHidden() ? Wire::InjectHidden : Wire::InjectDone;
+    uint32_t serial = 0;
+    if (InjectionReachesGuard(*seat))
+    {
+        serial = m_injector.Skip();
+        status = Wire::InjectRefused;
+    }
+    else
+    {
+        // The check above looks ahead; delivery drops whatever still reaches a guard.
+        const Graphics::Rectangle output = OutputBounds();
+        m_injecting_now = true;
+        m_injection_guarded = false;
+        serial = m_injector.Apply(*seat, static_cast<uint32_t>(m_ui), output.width, output.height);
+        m_injecting_now = false;
+        if (m_injection_guarded)
+        {
+            status = Wire::InjectRefused;
+        }
+    }
     if (Client* client = FindClient(owner); client != nullptr)
     {
         SendInjected(client, serial, status);

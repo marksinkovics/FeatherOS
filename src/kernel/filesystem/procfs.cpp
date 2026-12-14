@@ -447,10 +447,10 @@ bool FormatCredentials(const ProcessStatus& status, char* buffer, size_t capacit
     HexText(status.rights, rights);
     return String::FormatTo(buffer, capacity,
                             "Uid:\t{}\t{}\t{}\nGid:\t{}\t{}\t{}\nGroups:\t{}\nRights:\t0x{}\n"
-                            "Confined:\t{}\nSetId:\t{}\n",
+                            "Confined:\t{}\nSetId:\t{}\nViewOrigin:\t{}\n",
                             status.real_user, status.user, status.saved_user, status.real_group,
                             status.effective_group, status.saved_group, groups, rights,
-                            status.confined ? 1 : 0, status.set_id ? 1 : 0);
+                            status.confined ? 1 : 0, status.set_id ? 1 : 0, status.view_origin);
 }
 
 bool FormatViewFile(uint64_t process_id, char* buffer, size_t capacity)

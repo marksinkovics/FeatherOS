@@ -344,8 +344,12 @@ TEST_CASE("view 7: MakeView refuses what is not a view, FormatView fits or write
     CHECK_FALSE(refused(std::vector<Security::ViewPath>(16, good)));
     CHECK_FALSE(refused({good}));
     CHECK(refused({{"/a", 2, 0}}));
-    CHECK(refused({{"/a", 2, 8}}));
-    CHECK(refused({{"/a", 2, R | 8}}));
+    CHECK(refused({{"/a", 2, 32}}));
+    CHECK(refused({{"/a", 2, R | User::ViewHide}}));
+    CHECK(refused({{"/a", 2, User::ViewLift}}));
+    CHECK(refused({{"/a", 2, User::ViewHide | User::ViewLift}}));
+    CHECK_FALSE(refused({{"/a", 2, User::ViewHide}}));
+    CHECK_FALSE(refused({{"/a", 2, R | User::ViewLift}}));
     CHECK(refused({{"a", 1, R}}));
     CHECK(refused({{"", 0, R}}));
     CHECK(refused({{"/a", 0, R}}));
@@ -417,4 +421,69 @@ TEST_CASE("view 8: credentials hold the view's count and give it back once",
     Security::Release(second.credentials);
     CHECK(Security::LiveViewCount() == views);
     CHECK(Security::LiveCount() == objects);
+}
+
+TEST_CASE("view 9: a hide makes what it holds outside but for a lift strictly inside it",
+          "[security][view]")
+{
+    constexpr uint32_t H = User::ViewHide;
+    constexpr uint32_t L = User::ViewLift;
+    const Owned view({{"/system", R | X},
+                      {"/home/u/Library/app", R | W | L},
+                      {"/home/u/Library", H},
+                      {"/home", R}});
+    CHECK(Check(view, "/home/u/doc", R) == ViewResult::Allowed);
+    CHECK(Check(view, "/home", 0) == ViewResult::Allowed);
+    CHECK(Check(view, "/home/u/Library", 0) == ViewResult::Allowed);
+    CHECK(Check(view, "/home/u/Library", R) == ViewResult::Outside);
+    CHECK(Check(view, "/home/u/Library/other", 0) == ViewResult::Outside);
+    CHECK(Check(view, "/home/u/Library/other/f", R) == ViewResult::Outside);
+    CHECK(Check(view, "/home/u/Library/application", 0) == ViewResult::Outside);
+    CHECK(Check(view, "/home/u/Library/app", W) == ViewResult::Allowed);
+    CHECK(Check(view, "/home/u/Library/app/f", R | W) == ViewResult::Allowed);
+    CHECK(Check(view, "/home/u/doc", W) == ViewResult::Denied);
+
+    // Only a lift lifts, and only one strictly inside the hide.
+    const Owned plain({{"/home/u/Library", H}, {"/home/u/Library/other", R}});
+    CHECK(Check(plain, "/home/u/Library/other/f", R) == ViewResult::Outside);
+    CHECK(Check(plain, "/home/u/Library/other", 0) == ViewResult::Outside);
+    const Owned beside({{"/a", H}, {"/b", R | W | L}, {"/", R}});
+    CHECK(Check(beside, "/a/x", R) == ViewResult::Outside);
+    CHECK(Check(beside, "/a", 0) == ViewResult::Outside);
+    CHECK(Check(beside, "/b/x", W) == ViewResult::Allowed);
+    CHECK(Check(beside, "/c", R) == ViewResult::Allowed);
+    const Owned same({{"/a", H}, {"/a", R | L}});
+    CHECK(Check(same, "/a/x", R) == ViewResult::Outside);
+    const Owned nested({{"/a", H}, {"/a/b", H}, {"/a/b/c", R | L}});
+    CHECK(Check(nested, "/a/b/c/d", R) == ViewResult::Allowed);
+    CHECK(Check(nested, "/a/b", 0) == ViewResult::Allowed);
+    CHECK(Check(nested, "/a/x", 0) == ViewResult::Outside);
+}
+
+TEST_CASE("view 10: a child keeps every hide of its parent", "[security][view]")
+{
+    constexpr uint32_t H = User::ViewHide;
+    constexpr uint32_t L = User::ViewLift;
+    const Owned outer({{"/home", R}, {"/home/u/Library", H}, {"/home/u/Library/app", R | W | L}});
+    CHECK(Security::ViewWithin(outer.Get(), outer.Get()));
+    CHECK_FALSE(Security::ViewWithin(Owned({{"/home", R}}).Get(), outer.Get()));
+    CHECK(Security::ViewWithin(Owned({{"/home/u/doc", R}}).Get(), outer.Get()));
+    CHECK(Security::ViewWithin(Owned({{"/home/u/Library/app", R}}).Get(), outer.Get()));
+    CHECK_FALSE(Security::ViewWithin(Owned({{"/home/u/Library/other", R}}).Get(), outer.Get()));
+    CHECK(Security::ViewWithin(Owned({{"/home", R}, {"/home/u", H}}).Get(), outer.Get()));
+    CHECK_FALSE(
+        Security::ViewWithin(Owned({{"/home", R}, {"/home/u", H}, {"/home/u/Library/x", R | L}}).Get(),
+                             outer.Get()));
+    CHECK_FALSE(Security::ViewWithin(
+        Owned({{"/home", R}, {"/home/u/Library", H}, {"/home/u", R | L}}).Get(), outer.Get()));
+    CHECK_FALSE(Security::ViewWithin(Owned({{"/home", R}, {"/home/u/Library/app", R | W | L},
+                                            {"/home/u/Library", H}, {"/etc", R}})
+                                         .Get(),
+                                     outer.Get()));
+
+    const Owned shown({{"/home/u/Library", H}, {"/home/u/Library/app", R | W | L}});
+    const std::string expected = "h-- /home/u/Library\nRW- /home/u/Library/app\n";
+    char buffer[96] = {};
+    CHECK(Security::FormatView(shown.Get(), buffer, sizeof(buffer)) == expected.size());
+    CHECK(std::string(buffer, expected.size()) == expected);
 }

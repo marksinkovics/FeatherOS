@@ -48,6 +48,13 @@ DIR* opendir(const char* path)
         free(directory);
         return nullptr;
     }
+    const uint64_t opened = FeatherOS::LibC::OpenDirectoryStream(
+        directory->stream, directory->path, FeatherOS::User::ReadDirectoryEntries);
+    if (FeatherOS::LibC::Check<int>(opened) != 0)
+    {
+        free(directory);
+        return nullptr;
+    }
     return directory;
 }
 

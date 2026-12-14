@@ -62,6 +62,8 @@ AskError AskLaunch(const char* app_id, bool new_instance, Answer* answer);
 AskError AskLaunchWith(const char* app_id, bool new_instance, const LaunchWith& with,
                        Answer* answer);
 AskError AskEndSession(uint32_t kind, Answer* answer);
+// docs/design/folder-grants.md 6: only Settings and the portal are answered Started.
+AskError AskGrantChange(const GrantChange& change, Answer* answer);
 // A RemovableMount, RemovableUnmount or RemovableEject of `disk`; for Failed, the errno is
 // answer->process.
 AskError AskRemovable(uint32_t action, std::string_view disk, Answer* answer);

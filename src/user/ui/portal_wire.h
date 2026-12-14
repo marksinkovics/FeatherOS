@@ -28,6 +28,10 @@ enum class PortalOp : uint32_t
     DropGrant = 7,
     // From an app: the file of its drop number `drag`, answered by an Answer with one descriptor.
     TakeDrop = 8,
+    // From an app: Full Disk Access for itself (docs/design/folder-grants.md D8). The Answer has
+    // no grant: None when the user allowed it (read-only, from the next launch), Cancelled when
+    // they did not, NotPermitted when `desktop` refused or another dialog was up.
+    AskFullAccess = 9,
 };
 
 enum class PortalError : uint32_t
@@ -103,6 +107,15 @@ struct PortalTakeDrop
     uint32_t drag;
 };
 static_assert(sizeof(PortalTakeDrop) == 4);
+
+// An app id of the registry, NUL-terminated (Desktop::Session::MaxIdLength).
+constexpr size_t PortalAppIdBytes = 32;
+
+struct PortalAskFullAccess
+{
+    char app_id[PortalAppIdBytes];
+};
+static_assert(sizeof(PortalAskFullAccess) == 32);
 
 } // namespace FeatherOS::UI
 

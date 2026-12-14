@@ -75,7 +75,8 @@ EXPECTED_OUTPUT = (
     "descriptor was EBADF",
     "viewtest: proc ok, /proc/<pid>/view of a live confined child listed the "
     "resolved entries and the devices, is 0400 and the user's, was refused to "
-    "another user and is empty for a process without a view",
+    "another user and is empty for a process without a view, and a narrower "
+    "grandchild kept its parent's view origin",
     "viewtest: dhcp view: r-x /system, r-x /sbin, r-- /etc, r-- /dev/random, "
     "rw- /dev/null, r-- /dev/zero, r-- /dev/random, rw- /dev/tty",
     "viewtest: dhcp ok, init gave dhcp a view of /system and /sbin (r-x), "

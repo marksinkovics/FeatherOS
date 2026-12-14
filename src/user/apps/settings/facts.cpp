@@ -326,6 +326,7 @@ std::vector<InfoRow> InfoRows(SP::Info info, const Facts& facts)
     case SP::Info::Users:
         return UsersRows(facts);
     case SP::Info::Services:
+    case SP::Info::Privacy:
     case SP::Info::None:
         break;
     }

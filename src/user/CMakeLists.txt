@@ -15,7 +15,7 @@ set(FEATHEROS_PROGRAMS
     uicard:uicard hwreport:hwreport lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
     compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements dragtest:dragtest
     chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest mounttest:mounttest limittest:limittest viewtest:viewtest settest:settest sudo:sudo su:su service:service sysconf:sysconf
-    trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app viewer:viewer taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot portal:desktop/portal/portal_main portaltest:portaltest
+    trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app viewer:viewer taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot portal:desktop/portal/portal_main portaltest:portaltest grantprobe:grantprobe
     timezone:timezone
 )
 # Programs that define _start themselves instead of linking the C library's, which calls main.
@@ -97,6 +97,7 @@ add_library(featheros_user_support STATIC
     apps/viewer/view.cpp
     apps/settings/facts.cpp
     apps/settings/model.cpp
+    apps/settings/privacy.cpp
     apps/settings/system_rows.cpp
     apps/settings/view.cpp
     apps/tasks/app.cpp
@@ -175,6 +176,7 @@ add_library(featheros_user_support STATIC
     desktop/compositor/server.cpp
     desktop/compositor/server_access.cpp
     desktop/compositor/server_time.cpp
+    desktop/compositor/server_guard.cpp
     desktop/compositor/server_inject.cpp
     desktop/compositor/server_capture.cpp
     desktop/compositor/server_drag.cpp
@@ -195,6 +197,7 @@ add_library(featheros_user_support STATIC
     desktop/session/console_keeper.cpp
     desktop/session/control.cpp
     desktop/portal/drops.cpp
+    desktop/portal/full_access.cpp
     desktop/portal/grants.cpp
     desktop/portal/server.cpp
     desktop/session/control_reader.cpp
@@ -203,6 +206,7 @@ add_library(featheros_user_support STATIC
     desktop/session/gate.cpp
     desktop/session/greeter_link.cpp
     desktop/session/greeter_wire.cpp
+    desktop/session/grant_store.cpp
     desktop/session/launch_plan.cpp
     desktop/session/password_feed.cpp
     desktop/session/registry.cpp
@@ -358,6 +362,7 @@ add_library(featheros_user_support STATIC
     ui/dialog.cpp
     ui/directory_lister.cpp
     ui/document.cpp
+    ui/error_text.cpp
     ui/document_path.cpp
     ui/portal_client.cpp
     ui/fade.cpp

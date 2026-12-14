@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_USER_DESKTOP_SESSION_LAUNCH_PLAN_H
 #define FEATHEROS_USER_DESKTOP_SESSION_LAUNCH_PLAN_H
 
+#include "user/desktop/session/grant_store.h"
 #include "user/desktop/session/registry.h"
 #include "user/desktop/session/session_wire.h"
 
@@ -18,6 +19,8 @@ namespace FeatherOS::Desktop::Session
 // raises its cap to at start (security 5.10, S7-2). It counts the compositor, the shell, the
 // readers and the apps against it, so a launch is refused when `running` has reached it.
 constexpr size_t MaxChildren = User::MaximumChildLimit;
+// /dev/null, /dev/zero, /dev/random and /dev/tty, which libc adds to every view it builds.
+constexpr size_t LibcViewDevices = 4;
 
 // What an unconfined app (Terminal, Files, Settings, Task Manager) holds (security 5.10, Q7): the
 // session's own rights less `Seat` and `Service`, which only the desktop's parts hold, and the
@@ -66,6 +69,8 @@ public:
     bool Confined() const;
     // The app runs once: `desktop` answers AlreadyRunning, with the process, when it does.
     bool Single() const;
+    // Its entry says `flags=files` (folder-grants.md D4).
+    bool OpensFiles() const;
 
 private:
     friend bool PlanLaunch(const AppEntry&, size_t, size_t, LaunchPlan*, uint32_t*);
@@ -79,6 +84,7 @@ private:
     char m_view[MaxViewBytes + 1] = {};
     bool m_confined = false;
     bool m_single = false;
+    bool m_opens_files = false;
 };
 
 // documents is how many the request brings; running is how many children `desktop` has now.
@@ -90,11 +96,23 @@ private:
 bool PlanLaunch(const AppEntry& entry, size_t documents, size_t running, LaunchPlan* plan,
                 uint32_t* status);
 
-// The view of a confined app: `/system:rx`, its folder `<home>/Library/<id>:rw` (only with a
-// home) and the entry's. folders are what `desktop` makes as the user first, in order. False for a
-// plan without a view, and for one whose view does not parse.
-bool AppView(const LaunchPlan& plan, std::string_view home, std::vector<ViewGrant>* view,
-             std::vector<std::string>* folders);
+// What the user granted the app (docs/design/folder-grants.md), only folders that exist now.
+struct AppGrants
+{
+    std::vector<GrantEntry> folders;
+    bool full_access = false;
+    bool full_changes = false;
+    // Those of FullAccessRoots that exist.
+    std::vector<std::string> full_roots;
+};
+
+// The view of a confined app (folder-grants.md 4): `/system:rx`, its folder
+// `<home>/Library/<id>:rw` lifting a hide of `<home>/Library`, the entry's, the folders granted and
+// Full Disk Access's roots (only with a home). folders are what `desktop` makes as the user first,
+// in order. False for a plan without a view, one whose view does not parse, and one that would pass
+// the 16 entries with libc's four devices.
+bool AppView(const LaunchPlan& plan, std::string_view home, const AppGrants& grants,
+             std::vector<ViewGrant>* view, std::vector<std::string>* folders);
 
 } // namespace FeatherOS::Desktop::Session
 

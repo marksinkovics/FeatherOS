@@ -341,6 +341,7 @@ public:
     bool AccessWindows(std::vector<AccessWindow>* windows) const override;
     bool DragBlocked() const override;
     void DragRaise(SurfaceId surface) override;
+    SurfaceId WindowAt(int32_t x, int32_t y) override;
 
     // The shell's look (M42 1.12) as the policy applied it: the theme, the buttons' side, the
     // workspace count and reduce motion are the desk's own; the wallpaper and the pointer's size

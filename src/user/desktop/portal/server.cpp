@@ -313,8 +313,8 @@ uint32_t DialogFiles::CurrentUser()
 }
 
 PortalServer::PortalServer(PortalUi& ui, PickFiles& pick, UI::DocumentFiles& files,
-                           std::string home, uint32_t uid)
-    : m_ui(ui), m_pick(pick), m_files(files), m_home(std::move(home)), m_uid(uid)
+                           FullAccessDesk& desk, std::string home, uint32_t uid)
+    : m_ui(ui), m_pick(pick), m_files(files), m_desk(desk), m_home(std::move(home)), m_uid(uid)
 {
 }
 
@@ -554,6 +554,27 @@ bool PortalServer::Take(Connection& connection)
         connection.drop_until = NowMs() + DropWaitMs;
         break;
     }
+    case PortalOp::AskFullAccess:
+    {
+        UI::PortalAskFullAccess request;
+        if (frame.length != sizeof(request))
+        {
+            connection.dead = true;
+            return false;
+        }
+        memcpy(&request, record, sizeof(request));
+        const std::string app_id = RequestedAppId(request);
+        if (app_id.empty())
+        {
+            connection.dead = true;
+            return false;
+        }
+        connection.waiting = true;
+        const GrantBook::Connection id = connection.id;
+        AskFullAccess(m_desk, m_ui, app_id, connection.process,
+                      [this, id](PortalError error) { AskedFullAccess(id, error); });
+        break;
+    }
     case PortalOp::Open:
     case PortalOp::SaveAs:
         if (frame.length !=
@@ -642,6 +663,21 @@ void PortalServer::Refuse(GrantBook::Connection id, PortalError error, const std
                         Answer(*connection, 0, error, "", -1);
                     }
                 });
+}
+
+void PortalServer::AskedFullAccess(GrantBook::Connection id, PortalError error)
+{
+    Connection* connection = Find(id);
+    if (connection == nullptr)
+    {
+        return;
+    }
+    if (connection->dead)
+    {
+        connection->waiting = false;
+        return;
+    }
+    Answer(*connection, 0, error, "", -1);
 }
 
 void PortalServer::Opened(GrantBook::Connection id, const PickedFile& picked)

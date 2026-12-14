@@ -139,6 +139,10 @@ public:
     // output, fully transparent or entirely under opaque parts above. A painter and a rounded
     // corner count as drawing wherever they might.
     bool Covered(NodeId node) const;
+    // True when some node drawn above `node`, other than those in `mine`, may draw over any of
+    // it, however transparent: what the user sees of `node` may not be all its own. A hidden or
+    // unknown `node` counts as overlapped.
+    bool Overlapped(NodeId node, const std::vector<NodeId>& mine) const;
     // The nodes Covered says no for, sorted by number, from one pass over the scene however many
     // there are: asking Covered for each of n nodes costs n passes. The answer is kept until a call
     // changes a node, so asking again between two such calls costs no pass (a source that changed
