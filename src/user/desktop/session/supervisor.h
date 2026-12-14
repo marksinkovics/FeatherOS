@@ -62,6 +62,7 @@ struct LaunchExtras
     std::vector<std::string> documents;
     std::vector<int> descriptors;
     uint64_t asker = 0;
+    bool asker_confined = false;
 };
 
 // kind says what the program is; the Host decides the rest of how it starts: Compositor gets the

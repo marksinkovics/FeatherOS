@@ -2221,7 +2221,7 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
         }
     }
     // 16 to 20, 21 to 32, 33, 34, 35, 37 to 39, 43, 44, 45 to 47 and 56 to 66.
-    CHECK(covered == 5 + 9 + 3 + 2 + 1 + 3 + 2 + 3 + 11 + 2);
+    CHECK(covered == 5 + 9 + 3 + 2 + 1 + 3 + 2 + 3 + 11 + 2 + 1);
     CHECK(privileged.size() == 19);
 
     SECTION("a descriptor with a privileged request is a bad descriptor, and is closed once")

@@ -24,7 +24,7 @@ SessionReply Reply(LaunchStatus status, uint64_t process = 0)
 
 SessionServer::SessionServer(SessionBackend& backend) : m_backend(backend) {}
 
-int SessionServer::Open(uint64_t peer_process, int64_t now, uint32_t peer_uid)
+int SessionServer::Open(uint64_t peer_process, int64_t now, uint32_t peer_uid, bool confined)
 {
     if (peer_process == 0)
     {
@@ -61,6 +61,7 @@ int SessionServer::Open(uint64_t peer_process, int64_t now, uint32_t peer_uid)
     slot.state = State::Reading;
     slot.peer = peer_process;
     slot.uid = peer_uid;
+    slot.confined = confined;
     slot.shell = shell;
     slot.deadline = now + SessionRequestMs;
     return free_slot;
@@ -235,6 +236,7 @@ void SessionServer::Handle(Slot& slot, int64_t now)
     const Session::Launch& request = slot.request.LaunchRequest();
     LaunchExtras extras;
     extras.asker = slot.peer;
+    extras.asker_confined = slot.confined;
     if ((request.flags & LaunchHasNote) != 0)
     {
         char clean[MaxNoteBytes + 1];
@@ -366,13 +368,16 @@ SessionReply DesktopBackend::Launch(const Session::Launch& request, uint32_t ask
     }
     const uint64_t running = m_supervisor.RunningApp(entry->id.c_str());
     const bool by_shell = (asker_roles & RoleShell) != 0;
-    if (running != 0 && (entry->flags & AppDeliver) != 0 &&
+    // A delivery that falls back to a launch is one launch.
+    bool spent = false;
+    if (running != 0 && (entry->flags & AppDeliver) != 0 && !extras.asker_confined &&
         (!extras.documents.empty() || !extras.note.empty()))
     {
         if (!Spend(by_shell ? m_shell_launches : m_other_launches, now))
         {
             return Reply(LaunchStatus::TooManyPrograms);
         }
+        spent = true;
         if (m_supervisor.Deliver(running, extras, by_shell))
         {
             return Reply(LaunchStatus::Started, running);
@@ -395,7 +400,7 @@ SessionReply DesktopBackend::Launch(const Session::Launch& request, uint32_t ask
     {
         return Reply(LaunchStatus::CannotStart);
     }
-    if (!Spend(by_shell ? m_shell_launches : m_other_launches, now))
+    if (!spent && !Spend(by_shell ? m_shell_launches : m_other_launches, now))
     {
         return Reply(LaunchStatus::TooManyPrograms);
     }

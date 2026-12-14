@@ -7,6 +7,12 @@
 #include <sys/uio.h>
 #include <unistd.h>
 
+#ifdef SO_PEERCRED_FEATHER
+#include "user/syscall_abi.h"
+
+#include <featheros/security.h>
+#endif
+
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
 #endif
@@ -114,8 +120,17 @@ void SessionSockets::AcceptSome(int listener, int64_t now)
             flags >= 0 && fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) == 0 &&
             getsockopt(descriptor, SOL_SOCKET, SO_PEERCRED, &credentials, &size) == 0 &&
             credentials.pid > 0;
+        bool confined = false;
+#ifdef SO_PEERCRED_FEATHER
+        User::PeerCredentials peer = {};
+        socklen_t peer_size = sizeof(peer);
+        // Fails closed: an asker that cannot be told apart counts as confined.
+        confined =
+            getsockopt(descriptor, SOL_SOCKET, SO_PEERCRED_FEATHER, &peer, &peer_size) != 0 ||
+            peer_size < sizeof(peer) || (peer.flags & User::CredentialConfined) != 0;
+#endif
         const int slot = ready ? m_server.Open(static_cast<uint64_t>(credentials.pid), now,
-                                               static_cast<uint32_t>(credentials.uid))
+                                               static_cast<uint32_t>(credentials.uid), confined)
                                : -1;
         if (slot < 0)
         {

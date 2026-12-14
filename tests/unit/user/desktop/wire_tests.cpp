@@ -25,8 +25,8 @@ namespace
 {
 
 // The requests come first, then the events. M42's and Y2's follow the window protocol's own.
-constexpr size_t RequestCount = 15 + 16 + 11 + 2 + 2 + 1 + 2 + 2 + 3 + 1;
-constexpr std::array<Opcode, 118> AllOpcodes = {
+constexpr size_t RequestCount = 15 + 16 + 11 + 2 + 2 + 1 + 2 + 2 + 3 + 1 + 1;
+constexpr std::array<Opcode, 119> AllOpcodes = {
     Opcode::Hello,
     Opcode::CreateSurface,
     Opcode::DestroySurface,
@@ -79,6 +79,7 @@ constexpr std::array<Opcode, 118> AllOpcodes = {
     Opcode::InjectPointer,
     Opcode::SetFullscreen,
     Opcode::TasksAttach,
+    Opcode::DocumentDropped,
     Opcode::DragStart,
     Opcode::DragAccept,
     Opcode::DragCancel,
@@ -1203,8 +1204,8 @@ TEST_CASE("wire.numbers: every message of M42 and Y2 at its number, direction, o
         layouts += FindLayout(static_cast<uint16_t>(number)) != nullptr ? 1 : 0;
     }
     CHECK(layouts == AllOpcodes.size());
-    // 33 of M39, M44's SetFullscreen, and the rows above.
-    CHECK(AllOpcodes.size() == 33 + 1 + std::size(NewRows));
+    // 33 of M39, M44's SetFullscreen, DocumentDropped and the rows above.
+    CHECK(AllOpcodes.size() == 33 + 2 + std::size(NewRows));
 }
 
 TEST_CASE("wire.relayed bodies: two opcodes, one layout, each in its own direction", "[wire]")

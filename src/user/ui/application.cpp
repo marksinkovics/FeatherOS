@@ -70,6 +70,7 @@ public:
     {
         if (!m_application.m_document_handler || m_documents.size() >= MaxWindows)
         {
+            m_application.m_connection.DocumentDropped();
             return;
         }
         m_documents.emplace_back(
@@ -691,7 +692,12 @@ void Application::ProcessPending()
             case Pending::Kind::Document:
             {
                 const auto [grant, text] = m_events->TakeDocument();
+                const size_t before = m_entries.size();
                 Deliver(grant, text);
+                if (m_entries.size() == before)
+                {
+                    m_connection.DocumentDropped();
+                }
                 break;
             }
             case Pending::Kind::Notify:

@@ -3381,11 +3381,32 @@ TEST_CASE("session.launch: a running app that takes documents is handed them",
     CHECK(std::string(frames[0].text) == "/home/user/a.txt");
     CHECK(rig.host.drops.empty());
 
+    // A confined asker is answered as if nothing took documents, stale path or not.
+    LaunchExtras confined = extras;
+    confined.asker_confined = true;
+    CHECK(rig.backend.Launch(request, 0, 25, confined).process != first.process);
+    CHECK(Delivered(rig.host).size() == 1);
+
     // The path no longer names the descriptor's file: a new process, as before.
     rig.host.document_stale = true;
     const SessionReply stale = rig.backend.Launch(request, 0, 30, extras);
     CHECK(stale.status == static_cast<uint32_t>(LaunchStatus::Started));
     CHECK(stale.process != first.process);
+}
+
+TEST_CASE("session.launch: a delivery that falls back costs one launch", "[supervisor][session]")
+{
+    SessionRig rig;
+    LaunchExtras extras;
+    extras.documents = {"/home/user/a.txt"};
+    extras.descriptors = {9};
+    rig.host.document_stale = true;
+    const Session::Launch request = rig.Request("pages", LaunchNewInstance, 1);
+    for (size_t index = 0; index < LaunchesPerWindow; ++index)
+    {
+        CHECK(rig.backend.Launch(request, 0, 10, extras).status ==
+              static_cast<uint32_t>(LaunchStatus::Started));
+    }
 }
 
 TEST_CASE("supervisor hands a confined app a grant number, never a path", "[supervisor]")

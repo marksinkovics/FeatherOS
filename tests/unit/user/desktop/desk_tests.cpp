@@ -13865,3 +13865,38 @@ TEST_CASE("desk: a delivery waits for the app's flag, and its next window takes 
     rig.Window(C, 3, 3, 100, 100);
     CHECK(FocusedWindow(rig) == rig.Id(A, 1));
 }
+
+TEST_CASE("desk: a delivery is used up by one window or by the app dropping it", "[desk][shell]")
+{
+    Rig rig;
+    AttachShell(rig);
+    rig.Connect(A, "files");
+    rig.Window(A, 1, 1, 200, 150);
+    rig.Connect(C, "viewer");
+    rig.Window(C, 1, 1, 200, 150);
+    rig.Req(C, 0, W::SetAppFlags{W::AppTakesDocuments});
+    S::Deliver deliver = {};
+    deliver.process_low = static_cast<uint32_t>(1000 + C);
+    deliver.flags = S::GrantByUser;
+    std::strncpy(deliver.text, "/home/user/b.png", sizeof(deliver.text) - 1);
+
+    SECTION("dropped")
+    {
+        Act(rig, W::ActionActivate, rig.Id(A, 1));
+        rig.server.Deliver(deliver, rig.now);
+        rig.Bare(C, W::Opcode::DocumentDropped, 0);
+        rig.Window(C, 2, 2, 100, 100);
+        CHECK(FocusedWindow(rig) == rig.Id(A, 1));
+    }
+    SECTION("used while the app had the focus")
+    {
+        Act(rig, W::ActionActivate, rig.Id(C, 1));
+        rig.server.Deliver(deliver, rig.now);
+        rig.Window(C, 2, 2, 100, 100);
+        Act(rig, W::ActionActivate, rig.Id(A, 1));
+        // Past the time the activation above lets a window of the app take the focus.
+        rig.now += 11000;
+        rig.Window(C, 3, 3, 100, 100);
+        CHECK(FocusedWindow(rig) == rig.Id(A, 1));
+    }
+}

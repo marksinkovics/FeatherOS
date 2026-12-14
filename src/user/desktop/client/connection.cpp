@@ -111,6 +111,13 @@ bool Connection::SetAppFlags(uint32_t flags)
     return SendNow(0, Wire::SetAppFlags{flags});
 }
 
+bool Connection::DocumentDropped()
+{
+    const bool queued = Alive() && SendBare(Wire::Opcode::DocumentDropped, 0);
+    Kick();
+    return queued && Alive();
+}
+
 bool Connection::QuitRefuse()
 {
     const bool queued = Alive() && SendBare(Wire::Opcode::QuitRefuse, 0);

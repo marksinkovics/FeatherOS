@@ -85,6 +85,9 @@ static_assert(sizeof(PortalAnswer) == 264 && offsetof(PortalAnswer, name) == 8);
 
 // The path fits a control frame of `desktop` (session/frame.h), NUL included.
 constexpr size_t PortalDropPathBytes = 240;
+// Set in the number of a grant for a delivery to a running app (docs/design/open-running.md), which
+// never meets a compositor drag number.
+constexpr uint32_t PortalDeliveryGrant = 0x80000000U;
 
 struct PortalDropGrant
 {

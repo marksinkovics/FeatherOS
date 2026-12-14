@@ -53,7 +53,8 @@ public:
     explicit SessionServer(SessionBackend& backend);
 
     // A peer whose uid is not given is admitted to nothing that depends on it.
-    int Open(uint64_t peer_process, int64_t now, uint32_t peer_uid = User::KeepId);
+    int Open(uint64_t peer_process, int64_t now, uint32_t peer_uid = User::KeepId,
+             bool confined = false);
     void Close(int slot);
     size_t Count() const;
 
@@ -89,6 +90,7 @@ private:
         State state = State::Free;
         uint64_t peer = 0;
         uint32_t uid = User::KeepId;
+        bool confined = false;
         bool shell = false;
         int64_t deadline = 0;
         SessionDecoder decoder{SessionDirection::Requests};

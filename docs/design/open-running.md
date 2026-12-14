@@ -30,6 +30,14 @@ Builds the `docs/deferred.md` M44 row "a note or document for a running app". Re
   `AppTakesDocuments`. The compositor holds at most 8 deliveries for a process that has not sent the
   flag yet, for 60 s.
 
+## Review fixes
+
+A confined asker (kernel peer credentials) is never delivered for: it is answered as a launch, so a
+reply says nothing about a path. A delivery's portal record lives 65 s, past the compositor's 60 s.
+Each mapped window uses up one delivery, and request 36 `DocumentDropped` gives one up when the app
+opens no window. Known: an unconfined app opens a delivered path by name after `desktop` checked it
+against the asker's descriptor; passing the descriptor would need one on the control channel.
+
 ## Focus
 
 A delivery lets the app's next window take the keyboard under the rule of a first window (4bde1fa8):

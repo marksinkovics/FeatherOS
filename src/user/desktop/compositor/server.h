@@ -1029,6 +1029,7 @@ private:
     Fault OnTasksAttach(Client* client);
     Fault OnShellAction(Client* client, const Wire::ShellAction& action);
     Fault OnQuitRefuse(Client* client);
+    Fault OnDocumentDropped(Client* client);
     void AskToQuit(Client* client);
     void ShowRefuser(Client* client);
     Fault OnSetIconRect(Client* client, const Wire::SetIconRect& request);

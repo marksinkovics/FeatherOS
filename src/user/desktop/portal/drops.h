@@ -16,6 +16,8 @@ namespace FeatherOS::Desktop::Portal
 
 // Files dropped on confined apps (docs/design/drag-and-drop.md 9, security-S8.md 8).
 constexpr int64_t DropRecordMs = 5000;
+// Longer than the compositor holds a delivery for an app that is still starting (60 s).
+constexpr int64_t DeliveryRecordMs = 65000;
 constexpr int64_t DropWaitMs = 2000;
 constexpr size_t MaxDropRecords = 16;
 

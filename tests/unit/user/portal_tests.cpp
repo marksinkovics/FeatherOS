@@ -537,6 +537,11 @@ TEST_CASE("portal drop records expire and are bounded", "[portal]")
     REQUIRE(book.Take(7, 1, 0, &got));
     CHECK(got.path == "/home/u/new.txt");
 
+    // A delivery's record waits for an app that is still starting.
+    constexpr uint32_t Delivery = UI::PortalDeliveryGrant | 1;
+    book.Add({7, Delivery, 2, 3, "/home/user/a.txt", 1000});
+    CHECK(book.Take(7, Delivery, 1000 + DeliveryRecordMs - 1, &got));
+
     for (uint32_t drag = 1; drag <= MaxDropRecords + 1; ++drag)
     {
         book.Add(Record(7, drag, 0));

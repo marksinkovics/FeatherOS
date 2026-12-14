@@ -49,6 +49,7 @@ constexpr Layout Layouts[] = {
     {Opcode::ClipboardGet, Request, None, sizeof(ClipboardGet), 0, NoString},
     {Opcode::SetFullscreen, Request, Numbered, sizeof(SetFullscreen), 0, NoString},
     {Opcode::TasksAttach, Request, None, 0, 0, NoString},
+    {Opcode::DocumentDropped, Request, None, 0, 0, NoString},
     {Opcode::Wait, Request, None, sizeof(Wait), 0, NoString},
     {Opcode::Advance, Request, None, sizeof(Advance), 0, NoString},
     {Opcode::Capture, Request, None, sizeof(Capture), 0, NoString},

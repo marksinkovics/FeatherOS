@@ -93,8 +93,14 @@ bool DropBook::Take(uint64_t process, uint32_t drag, int64_t now, DropRecord* re
 
 void DropBook::Expire(int64_t now)
 {
-    std::erase_if(m_records, [now](const DropRecord& entry)
-                  { return now - entry.at >= DropRecordMs || now < entry.at; });
+    std::erase_if(m_records,
+                  [now](const DropRecord& entry)
+                  {
+                      const int64_t life = (entry.drag & UI::PortalDeliveryGrant) != 0
+                                               ? DeliveryRecordMs
+                                               : DropRecordMs;
+                      return now - entry.at >= life || now < entry.at;
+                  });
 }
 
 size_t DropBook::Count() const

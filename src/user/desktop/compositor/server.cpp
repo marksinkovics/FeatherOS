@@ -550,10 +550,8 @@ void Server::FlushDocuments()
         m_grant_times.push_back({process, m_now, entry->focused_asker, true,
                                  (entry->deliver.flags & Session::GrantByUser) != 0});
         entry = m_pending_documents.erase(entry);
-        if (!app->unresponsive)
-        {
-            Queue(app, 0, body);
-        }
+        // Also to an app that has stopped answering: its launcher was told it has it.
+        Queue(app, 0, body);
     }
 }
 
@@ -637,6 +635,22 @@ void Server::AskToQuit(Client* client)
     client->quit_asks = std::min(client->quit_asks + 1, MaxQuitAsks);
     client->quit_asked_at = m_now;
     QueueBare(client, Opcode::QuitRequested, 0);
+}
+
+Server::Fault Server::OnDocumentDropped(Client* client)
+{
+    if ((client->app_flags & Wire::AppTakesDocuments) == 0)
+    {
+        return Failure(ErrorCode::BadMessage, "takes no documents");
+    }
+    const auto entry =
+        std::find_if(m_grant_times.begin(), m_grant_times.end(), [client](const GrantTime& one)
+                     { return one.delivery && one.process == client->process; });
+    if (entry != m_grant_times.end())
+    {
+        m_grant_times.erase(entry);
+    }
+    return Fault();
 }
 
 Server::Fault Server::OnQuitRefuse(Client* client)
@@ -1600,6 +1614,8 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
         return OnShellAction(client, body.shell_action);
     case Opcode::QuitRefuse:
         return OnQuitRefuse(client);
+    case Opcode::DocumentDropped:
+        return OnDocumentDropped(client);
     case Opcode::SetIconRect:
         return OnSetIconRect(client, body.set_icon_rect);
     case Opcode::SetAppFlags:
@@ -3999,36 +4015,39 @@ bool Server::FocusOnMap(SurfaceId window, SurfaceId focused)
     }
     Client* client = surf->client;
     const bool first = client->windows_taken++ == 0;
+    const Surf* having = focused != 0 ? FindById(focused) : nullptr;
+    const auto allows = [having](const GrantTime& entry, bool by_user)
+    {
+        return by_user || (entry.focused_asker != 0 && having != nullptr &&
+                           static_cast<uint64_t>(having->client->process) == entry.focused_asker);
+    };
+    const auto current = [this, client](const GrantTime& entry)
+    { return entry.process == client->process && m_now - entry.at <= FirstWindowFocusMs; };
+    bool take = false;
+    // Each window a process maps uses up one delivery, whoever has the focus.
+    const auto delivery =
+        std::find_if(m_grant_times.begin(), m_grant_times.end(), [&current](const GrantTime& entry)
+                     { return entry.delivery && current(entry); });
+    if (delivery != m_grant_times.end())
+    {
+        take = allows(*delivery, delivery->by_user);
+        m_grant_times.erase(delivery);
+    }
     if (ShellClient() == 0 || focused == 0)
     {
         return true;
     }
-    const Surf* having = FindById(focused);
     if (having != nullptr && having->client == client)
     {
         return true;
     }
-    bool take = false;
-    for (auto entry = m_grant_times.begin(); entry != m_grant_times.end();)
+    if (first)
     {
-        if (entry->process != client->process || m_now - entry->at > FirstWindowFocusMs ||
-            (!entry->delivery && !first))
+        for (const GrantTime& entry : m_grant_times)
         {
-            ++entry;
-            continue;
+            take = take || (!entry.delivery && current(entry) &&
+                            allows(entry, m_roles.ByUser(client->process)));
         }
-        const bool asker_has_it =
-            entry->focused_asker != 0 && having != nullptr &&
-            static_cast<uint64_t>(having->client->process) == entry->focused_asker;
-        const bool by_user = entry->delivery ? entry->by_user : m_roles.ByUser(client->process);
-        take = take || asker_has_it || by_user;
-        // A delivery is good for one window.
-        if (entry->delivery)
-        {
-            entry = m_grant_times.erase(entry);
-            continue;
-        }
-        ++entry;
     }
     if (take)
     {

@@ -258,6 +258,8 @@ public:
     bool SetAppFlags(uint32_t flags);
     // The answer to a QuitRequested by an application that will not quit now.
     bool QuitRefuse();
+    // No window was opened for an OpenDocument: the focus it was good for is given up.
+    bool DocumentDropped();
     // An app's menu list (M42 1.6), as MenuBegin, MenuItem for each item and MenuEnd; the server
     // takes only a complete list. Each is queued without the others, so that a mode of wintest can
     // send a list that is not one. AppMenuChoose is the shell's.

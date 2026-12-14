@@ -2,6 +2,7 @@
 
 #include "user/desktop/session/gate.h"
 #include "user/desktop/session/session_wire.h"
+#include "user/ui/portal_wire.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -988,8 +989,10 @@ void Supervisor::OnDropGrant(const DropGrant& drop)
 bool Supervisor::Deliver(uint64_t process, const LaunchExtras& extras, bool by_user)
 {
     const Child* child = FindChild(process);
-    if (!AcceptsLaunch() || m_machine.Ending() || m_machine.Phase() != SessionPhase::Active ||
-        child == nullptr || child->kind != Kind::App || child->term_sent || child->kill_sent)
+    // A confined asker could probe paths by whether they are delivered.
+    if (extras.asker_confined || !AcceptsLaunch() || m_machine.Ending() ||
+        m_machine.Phase() != SessionPhase::Active || child == nullptr || child->kind != Kind::App ||
+        child->term_sent || child->kill_sent)
     {
         return false;
     }
@@ -1015,8 +1018,7 @@ bool Supervisor::Deliver(uint64_t process, const LaunchExtras& extras, bool by_u
         }
         if (confined)
         {
-            // The high bit keeps these apart from the compositor's drag numbers.
-            const uint32_t number = 0x80000000U | ++m_delivery_grant;
+            const uint32_t number = UI::PortalDeliveryGrant | ++m_delivery_grant;
             DropGrant grant = {};
             grant.process_low = frame.process_low;
             grant.process_high = frame.process_high;
