@@ -501,6 +501,23 @@ CASES = [
         SCALE="200",
         SCREEN="1920x1080",
     ),
+    # The same at 125% and 150% (M52.2).
+    *Both(
+        550,
+        "polish_scale125",
+        POLISH_TEST=ON,
+        POLISH_PART="scale",
+        SCALE="125",
+        SCREEN="1920x1080",
+    ),
+    *Both(
+        552,
+        "polish_scale150",
+        POLISH_TEST=ON,
+        POLISH_PART="scale",
+        SCALE="150",
+        SCREEN="1920x1080",
+    ),
     # The default screen at 1920x1080 against guirender (M42 A10, T33).
     Case(
         "226_x86_64_shell_ui_1080p",

@@ -833,9 +833,9 @@ def main():
     )
     parser.add_argument(
         "--interface-scale",
-        choices=("100", "200"),
+        choices=("100", "125", "150", "200"),
         default="100",
-        help="200: the desktop's scale in /etc/session",
+        help="above 100: the desktop's scale in /etc/session",
     )
     args = parser.parse_args()
 

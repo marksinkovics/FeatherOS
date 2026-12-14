@@ -318,6 +318,20 @@ constexpr Row DateTimeRows[] = {
      "timezone"},
 };
 
+constexpr Option InterfaceScaleOptions[] = {
+    {"100", "100%"}, {"125", "125%"}, {"150", "150%"}, {"200", "200%"}};
+
+constexpr Row DisplayScaleRows[] = {
+    {"scale",
+     "Change the interface scale",
+     "Used after a restart. Needs an administrator's password.",
+     Control::Choice,
+     {},
+     InterfaceScaleOptions,
+     {},
+     "scale"},
+};
+
 constexpr Pane Table[] = {
     {"appearance",
      "Appearance",
@@ -331,13 +345,8 @@ constexpr Pane Table[] = {
     {"menubar", "Menu Bar", Group::Personal, MenuBarRows, {}, Info::None, UI::GlyphId::Barx},
     {"workspaces", "Workspaces", Group::Personal, WorkspaceRows, {}, Info::None, UI::GlyphId::Grid},
     {"notify", "Notifications", Group::Personal, NotifyRows, {}, Info::None, UI::GlyphId::Bell},
-    {"display",
-     "Display",
-     Group::Hardware,
-     {},
-     "Set when the computer starts",
-     Info::Display,
-     UI::GlyphId::Monitor},
+    {"display", "Display", Group::Hardware, DisplayScaleRows, "Set when the computer starts",
+     Info::Display, UI::GlyphId::Monitor},
     {"keyboard", "Keyboard", Group::Hardware, KeyboardRows, {}, Info::None, UI::GlyphId::Key},
     {"mouse", "Mouse", Group::Hardware, MouseRows, {}, Info::None, UI::GlyphId::Mouse},
     {"sound", "Sound", Group::Hardware, {}, NoSound, Info::None, UI::GlyphId::Sound},

@@ -21,10 +21,10 @@ using Graphics::Font;
 constexpr size_t DirectoryCapacity = 128;
 constexpr size_t PathCapacity = 160;
 
-constexpr uint16_t SansSizes[] = {16, 20, 24, 32, 40, 48, 64};
+constexpr uint16_t SansSizes[] = {16, 20, 24, 30, 32, 36, 40, 48, 64};
 constexpr uint16_t MonoSizes[] = {16, 20, 24, 32};
 // Each is also a regular sans size; a bold style of another size draws regular.
-constexpr uint16_t BoldSizes[] = {20, 24, 32, 40, 48};
+constexpr uint16_t BoldSizes[] = {20, 24, 30, 32, 36, 40, 48};
 constexpr size_t SansCount = sizeof(SansSizes) / sizeof(SansSizes[0]);
 constexpr size_t MonoCount = sizeof(MonoSizes) / sizeof(MonoSizes[0]);
 constexpr size_t BoldCount = sizeof(BoldSizes) / sizeof(BoldSizes[0]);

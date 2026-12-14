@@ -12,7 +12,7 @@
 # LIMINE_TIMEOUT=N (default 5) sets Limine's menu delay; KERNEL_CMDLINE adds kernel arguments to
 # every entry. SCREEN=WxH|auto (default 1920x1080) is the desktop entry's screen; auto leaves it to
 # Limine. LIMINE_DEFAULT_ENTRY=1|2 (default 1) is the entry the menu starts with.
-# SCALE=100|200 (default 100): 200 adds /etc/session to the initramfs for the desktop at 200%.
+# SCALE=100|125|150|200 (default 100): a value above 100 adds /etc/session to the initramfs.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -51,8 +51,8 @@ case "$LOG_MIB" in
     "" | *[!0-9]*) die "LOG_MIB must be a number of MiB, not '$LOG_MIB'" ;;
 esac
 case "$SCALE" in
-    100 | 200) ;;
-    *) die "SCALE must be 100 or 200, not '$SCALE'" ;;
+    100 | 125 | 150 | 200) ;;
+    *) die "SCALE must be 100, 125, 150 or 200, not '$SCALE'" ;;
 esac
 # FAT16 with 4 sectors per cluster needs 4085 to 65524 clusters: 16 MiB to 127 MiB.
 if [ "$LOG_MIB" -lt 16 ] || [ "$LOG_MIB" -gt 127 ]; then

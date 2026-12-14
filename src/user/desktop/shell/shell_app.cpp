@@ -1,3 +1,4 @@
+#include "user/ui/scale.h"
 #include "user/apps/files/host_files.h"
 #include "user/ui/error_text.h"
 #include "user/desktop/shell/shell_app.h"
@@ -264,7 +265,7 @@ int64_t ShellApp::Now()
 
 int32_t ShellApp::Scale() const
 {
-    return m_connection.OutputScale() == 2000 ? 2000 : 1000;
+    return UI::SupportedScale(static_cast<int32_t>(m_connection.OutputScale()));
 }
 
 bool ShellApp::Start()
