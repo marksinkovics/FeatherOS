@@ -618,12 +618,13 @@ PROCESS_ID = re.compile(
 NOTES_ID = re.compile(
     rb"^sessiontest: process (\d+) notes uid 1000\r?$", re.MULTILINE
 )
-NOTES_VIEW = re.compile(
-    r"r-x /system\r?\nrw- /home/[^\n]+/Library/notes\r?\nrw- /dev/null\r?\n"
+# ~/Library is hidden from a confined app but for its own folder, "RW-".
+LIBRARY_VIEW = (
+    r"r-x /system\r?\nRW- /home/[^\n]+/Library/{}\r?\n"
+    r"h-- /home/[^\n]+/Library\r?\n"
 )
-CONFINED_VIEW = re.compile(
-    r"r-x /system\r?\nrw- /home/[^\n]+/Library/hang\r?\nr-- /etc\r?\n"
-)
+NOTES_VIEW = re.compile(LIBRARY_VIEW.format("notes") + r"rw- /dev/null\r?\n")
+CONFINED_VIEW = re.compile(LIBRARY_VIEW.format("hang") + r"r-- /etc\r?\n")
 PERSON = b"1000"
 BOOTED = b"Limine transferred control to the kernel"
 # 5 s of grace, 2 s to SIGKILL, and room for emulation.
