@@ -997,7 +997,8 @@ class Apps(GamesPart, ShellUi):
         if f"path={HOME}/{TRASHED}" not in info:
             return f"the info file does not name the origin: {info!r}"
         lines = log.split("\n")
-        if f"places {STICK_POINT} fat16 rw" not in lines:
+        # The stick's ext2 volume is not mounted and has a row of its own.
+        if f"places {STICK_POINT} fat16 rw /media/sda2 ext2 rw" not in lines:
             return f"{FILES_LOG} never listed the stick's row: {lines!r}"
         for name in ("hello.txt", KEPT, TRASHED, DELETED):
             if f"name {name}" not in lines:
@@ -1202,7 +1203,11 @@ class Apps(GamesPart, ShellUi):
         time.sleep(1)
         self.Tap("f6")
         time.sleep(1)
+        # The last row is the stick's unmounted ext2 volume; its mounted one
+        # is above it.
         self.Tap("end")
+        time.sleep(1)
+        self.Tap("up")
         time.sleep(USB_COPY_SECONDS)
         self.SuperKey("v")
         time.sleep(USB_COPY_SECONDS)

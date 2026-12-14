@@ -159,6 +159,19 @@ public:
 
     std::function<void(size_t)> on_context;
     View* view = nullptr;
+    // A row that is not mounted mounts on a click or an activation, never because the keyboard
+    // moved the selection onto it. `tried` keeps a double click from asking twice.
+    bool pointing = false;
+    bool tried = false;
+
+    bool OnPointer(const UI::PointerEvent& event) override
+    {
+        pointing = true;
+        const bool handled = UI::ListView::OnPointer(event);
+        pointing = false;
+        tried = false;
+        return handled;
+    }
 
     uint32_t OnDragOver(const UI::DragInfo& info, UI::Point point) override
     {
@@ -402,7 +415,28 @@ void View::Build()
                 EjectVolume(std::string(m_places[index].path));
             }
         });
-    list->SetOnChanged([this](size_t index) { Chosen(index); });
+    PlaceRows* rows = list.get();
+    list->SetOnChanged(
+        [this, rows](size_t index)
+        {
+            if (index >= m_places.size() || !m_places[index].mountable)
+            {
+                Chosen(index);
+            }
+            else if (rows->pointing)
+            {
+                rows->tried = true;
+                MountVolume(index);
+            }
+        });
+    list->SetOnActivated(
+        [this, rows](size_t index)
+        {
+            if (index < m_places.size() && m_places[index].mountable && !rows->tried)
+            {
+                MountVolume(index);
+            }
+        });
     list->view = this;
     m_list = list.get();
     auto places = std::make_unique<UI::ScrollView>();
@@ -1116,11 +1150,7 @@ void View::SelectPlace()
 
 void View::Chosen(size_t index)
 {
-    if (index < m_places.size() && m_places[index].mountable)
-    {
-        MountVolume(index);
-    }
-    else if (index < m_places.size())
+    if (index < m_places.size())
     {
         GoTo(m_places[index].path);
     }

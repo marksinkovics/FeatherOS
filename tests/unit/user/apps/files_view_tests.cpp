@@ -40,6 +40,7 @@ namespace
 {
 
 constexpr uint16_t KeyEnter = 28;
+constexpr uint16_t KeyEnd = 107;
 constexpr uint16_t KeyDown = 108;
 
 void Dump(Driver& driver, UI::OffscreenHost& host, const char* name)
@@ -78,6 +79,12 @@ public:
             on_eject();
         }
         return eject_result;
+    }
+
+    int Mount(const std::string& volume) override
+    {
+        mounted.push_back(volume);
+        return EBUSY;
     }
 
     uint64_t NowMs() override
@@ -149,6 +156,7 @@ public:
 
     std::string mounts;
     std::string partitions;
+    std::vector<std::string> mounted;
     bool may_eject = false;
     int eject_result = 0;
     std::function<void()> on_eject;
@@ -870,6 +878,21 @@ TEST_CASE("files E8: a removable volume's row button ejects without selecting th
     click(button, button);
     CHECK(rig.services.ejected == std::vector<std::string>{"sda"});
     CHECK(rig.model->Path() == "/home");
+}
+
+TEST_CASE("files: the keyboard moving onto an unmounted row does not mount it", "[files][ui]")
+{
+    Rig rig(FillStick);
+    rig.services.partitions = StickDisks;
+    rig.Start("/home");
+    UI::ListView& places = rig.view->PlaceList();
+    REQUIRE(places.RowRectangle(6).width > 0);
+    REQUIRE(rig.window.SetFocus(&places));
+    rig.driver.Tap(KeyEnd);
+    CHECK(places.Selected() == 6);
+    CHECK(rig.services.mounted.empty());
+    rig.driver.Tap(KeyEnter);
+    CHECK(rig.services.mounted == std::vector<std::string>{"sda1"});
 }
 
 TEST_CASE("files E2: File > Eject and Super+E follow the volume of the folder", "[files][eject][ui]")
