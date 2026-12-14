@@ -8,6 +8,7 @@ import threading
 import time
 from pathlib import Path
 
+import create_usb_disks as usb_disks
 from create_test_disk import FAT16_START, ROOT_START
 from zoneinfo import ZoneInfo
 
@@ -1316,6 +1317,73 @@ class SessionRestart(SessionLock):
             self.finished = True
 
 
+MOUNTTEST_PASSED = b"mounttest: passed"
+MOUNTTEST_FAILED = re.compile(rb"^mounttest: FAIL .*$", re.MULTILINE)
+MOUNTTEST_SECONDS = 120
+
+
+class SessionMount(SessionEnd):
+    """Security T26 and T30's removable cases (docs/design/removable-mount.md):
+    an ext4 stick labelled ../etc, plugged at boot, is mounted through
+    desktop by a uid 1000 child with Power at /media/sda1 with every node the
+    person's, no program run, no device and no link followed; no Power,
+    another uid and a set-id start are refused; unmount, mount and eject
+    work. mounttest runs it from the serial shell as uid 0."""
+
+    reboots = False
+    shuts_down = False
+    passed = (
+        "the ../etc stick mounted at /media/sda1 through desktop with no "
+        "program, device or link of it honoured, refused callers were "
+        "refused, and unmount, mount and eject worked"
+    )
+
+    def QemuArguments(self):
+        image = Path(self.args.disk).parent / "hostile-usb.img"
+        program = Path(self.args.disk).parent / "initramfs" / "system" / "echo"
+        usb_disks.BuildHostile(
+            image,
+            program.read_bytes() if program.exists() else b"\x7fELF hostile",
+        )
+        return [
+            *super().QemuArguments(),
+            "-drive",
+            f"if=none,id=hostile,format=raw,file={image}",
+            "-device",
+            "usb-storage,bus=xhci.0,drive=hostile,removable=on",
+        ]
+
+    def Advance(self, output):
+        if self.step == 0:
+            if SESSIONTEST_READY not in output:
+                return
+            time.sleep(SHELL_SECONDS)
+            self.Say("mounttest")
+            self.step = 1
+            self.Wait("mounttest's result")
+            self.deadline += MOUNTTEST_SECONDS
+        elif self.step == 1:
+            failed = MOUNTTEST_FAILED.search(output)
+            if failed is not None:
+                self.Fail(failed.group(0).decode(errors="replace").strip())
+            elif MOUNTTEST_PASSED in output:
+                self.finished = True
+            else:
+                self.Late()
+
+    def Check(self, result):
+        if PANIC_MARKER in result.output:
+            return "the kernel panicked"
+        if self.failure is not None:
+            return self.failure
+        if not self.finished:
+            return (
+                f"the session ended early at step {self.step}"
+                f"{result.limit_note}"
+            )
+        return None
+
+
 def SessionCase():
     part = os.environ.get("SESSION_PART") or "lock"
     return {
@@ -1326,4 +1394,5 @@ def SessionCase():
         "autologin": SessionAutologin,
         "zone": SessionZone,
         "restart": SessionRestart,
+        "mount": SessionMount,
     }[part]

@@ -139,6 +139,7 @@ std::vector<InfoRow> DiskRows(const Facts& facts)
 {
     std::vector<InfoRow> rows;
     const std::vector<Mount> mounts = ParseMounts(facts.mounts);
+    bool removable_disk = false;
     for (const std::string_view line : Lines(facts.partitions))
     {
         const auto words = Words(line);
@@ -160,6 +161,7 @@ std::vector<InfoRow> DiskRows(const Facts& facts)
             }
             const bool removable = words.size() > 4 && words[4] == "removable" &&
                                    std::find(words.begin(), words.end(), "ejected") == words.end();
+            removable_disk = removable;
             rows.push_back({name, state, true, removable ? name : std::string()});
             continue;
         }
@@ -171,7 +173,19 @@ std::vector<InfoRow> DiskRows(const Facts& facts)
         state += found == mounts.end() ? "not mounted"
                                        : "mounted on " + std::string(found->point) +
                                              (found->read_only ? ", read only" : ", read-write");
-        rows.push_back({name, state, false});
+        InfoRow row{name, state, false};
+        if (removable_disk && words[3] != "-")
+        {
+            if (found == mounts.end())
+            {
+                row.mount = name;
+            }
+            else if (found->point == "/media/" + name)
+            {
+                row.unmount = name;
+            }
+        }
+        rows.push_back(row);
     }
     if (rows.empty())
     {

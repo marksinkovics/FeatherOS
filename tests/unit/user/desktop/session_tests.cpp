@@ -1916,7 +1916,7 @@ TEST_CASE("session.wire: Launch, documents and EndSession", "[session]")
     CHECK(EncodeSession(document, out.data(), out.size()) == 0);
     CHECK(EncodeSession(EndSession{0}, out.data(), out.size()) == 0);
     CHECK(EncodeSession(EndSession{4}, out.data(), out.size()) == 0);
-    CHECK(EncodeSession(Result{7, 0, 0}, out.data(), out.size()) == 0);
+    CHECK(EncodeSession(Result{8, 0, 0}, out.data(), out.size()) == 0);
     CHECK(EncodeSession(EndSession{1}, out.data(), 11) == 0);
     CHECK(EncodeSession(SessionOp::Launch, out.data(), 12, out.data(), out.size()) == 0);
     CHECK(EncodeSession(SessionOp::Launch, nullptr, 0, out.data(), out.size()) == 0);

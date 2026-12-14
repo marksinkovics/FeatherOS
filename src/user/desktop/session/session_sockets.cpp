@@ -1,5 +1,7 @@
 #include "user/desktop/session/session_sockets.h"
 
+#include "user/syscall_abi.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
@@ -114,8 +116,20 @@ void SessionSockets::AcceptSome(int listener, int64_t now)
             flags >= 0 && fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) == 0 &&
             getsockopt(descriptor, SOL_SOCKET, SO_PEERCRED, &credentials, &size) == 0 &&
             credentials.pid > 0;
+        User::PeerCredentials attested = {};
+        socklen_t attested_size = sizeof(attested);
+        RemovablePeer removable;
+        removable.valid = ready &&
+                          getsockopt(descriptor, SOL_SOCKET, SO_PEERCRED_FEATHER, &attested,
+                                     &attested_size) == 0 &&
+                          attested_size == sizeof(attested) &&
+                          attested.process == static_cast<uint64_t>(credentials.pid);
+        removable.real_user = attested.real_user;
+        removable.rights = attested.rights;
+        removable.set_id = (attested.flags & User::CredentialSetId) != 0;
+        removable.view = (attested.flags & User::CredentialConfined) != 0;
         const int slot = ready ? m_server.Open(static_cast<uint64_t>(credentials.pid), now,
-                                               static_cast<uint32_t>(credentials.uid))
+                                               static_cast<uint32_t>(credentials.uid), removable)
                                : -1;
         if (slot < 0)
         {

@@ -1,9 +1,11 @@
 #include <catch2/catch_test_macros.hpp>
 #include "user/desktop/session/password_feed.h"
 #include "user/desktop/session/removable.h"
+#include "user/desktop/session/session_wire.h"
 #include "user/syscall_abi.h"
 
 #include <cstring>
+#include <map>
 #include <new>
 #include <string>
 #include <vector>
@@ -130,6 +132,208 @@ TEST_CASE("session T26: who may ask: Power, the session's user, no view, no set-
     peer = Shell();
     peer.rights = 0;
     CHECK_FALSE(PlanMount({"sda1", "ext4", ""}, peer, Person, &plan));
+}
+
+namespace
+{
+
+constexpr char Listing[] = "vda    65536 512 virtio\n"
+                           "vda1 32768 512 ext4\n"
+                           "sda    65536 512 usb removable rw\n"
+                           "sda1 32768 512 ext4\n"
+                           "sda2 16384 512 fat16\n"
+                           "sda3 1024 512 -\n"
+                           "sdb    65536 512 usb removable rw ejected\n"
+                           "sdb1 32768 512 fat16\n";
+
+class FakeHost final : public RemovableHost
+{
+public:
+    std::string Partitions() override
+    {
+        return partitions;
+    }
+
+    std::string Mounts() override
+    {
+        return mounts;
+    }
+
+    PathFacts Inspect(const char* path) override
+    {
+        const auto found = paths.find(path);
+        return found == paths.end() ? PathFacts() : found->second;
+    }
+
+    int MakeDirectory(const char* path) override
+    {
+        calls.push_back(std::string("mkdir ") + path);
+        PathFacts facts;
+        facts.exists = true;
+        facts.directory = true;
+        paths.emplace(path, facts);
+        return 0;
+    }
+
+    int RemoveDirectory(const char* path) override
+    {
+        calls.push_back(std::string("rmdir ") + path);
+        paths.erase(path);
+        return 0;
+    }
+
+    int Mount(const MountPlan& plan) override
+    {
+        calls.push_back(std::string("mount ") + plan.source + " " + plan.target + " " + plan.type);
+        last = plan;
+        return mount_error;
+    }
+
+    int Unmount(const char* target) override
+    {
+        calls.push_back(std::string("umount ") + target);
+        return 0;
+    }
+
+    int Eject(const char* disk) override
+    {
+        calls.push_back(std::string("eject ") + disk);
+        return 0;
+    }
+
+    std::string partitions = Listing;
+    std::string mounts = "vda1 / ext4 rw\n";
+    std::map<std::string, PathFacts> paths;
+    std::vector<std::string> calls;
+    MountPlan last;
+    int mount_error = 0;
+};
+
+RemovableOutcome Run(FakeHost& host, uint32_t action, std::string_view disk,
+                     const RemovablePeer& peer = Shell())
+{
+    return ExecuteRemovable(action, disk, peer, Person, host);
+}
+
+} // namespace
+
+TEST_CASE("session T26: a removable partition mounts at /media/<disk> with the kernel's type",
+          "[session][removable][security]")
+{
+    FakeHost host;
+    const RemovableOutcome outcome = Run(host, RemovableMount, "sda2");
+    CHECK(outcome.result == RemovableResult::Done);
+    CHECK(host.calls == std::vector<std::string>{"mkdir /media", "mkdir /media/sda2",
+                                                 "mount sda2 /media/sda2 fat16"});
+    CHECK(host.last.owner == Person);
+    CHECK((host.last.flags & User::MountNoExecute) != 0);
+    CHECK((host.last.flags & User::MountSetuid) == 0);
+
+    host.calls.clear();
+    host.mounts += "sda2 /media/sda2 fat16 rw\n";
+    CHECK(Run(host, RemovableMount, "sda2").result == RemovableResult::Failed);
+    CHECK(Run(host, RemovableUnmount, "sda2").result == RemovableResult::Done);
+    CHECK(host.calls == std::vector<std::string>{"umount /media/sda2", "rmdir /media/sda2"});
+}
+
+TEST_CASE("session T26: only a listed partition of a removable, present disk",
+          "[session][removable][security]")
+{
+    FakeHost host;
+    // A fixed disk, an ejected one, an unknown name, no filesystem, a whole disk for a mount and a
+    // partition for an eject, and names that are paths.
+    for (const char* name : {"vda1", "sdb1", "sdc1", "sda3", "sda", "../etc", "", "media"})
+    {
+        CHECK(Run(host, RemovableMount, name).result == RemovableResult::Refused);
+    }
+    for (const char* name : {"vda", "sdb", "sda1"})
+    {
+        CHECK(Run(host, RemovableEject, name).result == RemovableResult::Refused);
+    }
+    CHECK(host.calls.empty());
+    CHECK(Run(host, RemovableEject, "sda").result == RemovableResult::Done);
+    CHECK(host.calls == std::vector<std::string>{"eject sda"});
+
+    const RemovableListing listing = FindRemovable(Listing, "sda1", false);
+    CHECK(listing.found);
+    CHECK(std::string(listing.type) == "ext4");
+}
+
+TEST_CASE("session T26: nothing is mounted over a link or a directory a user made",
+          "[session][removable][security]")
+{
+    FakeHost host;
+    PathFacts root;
+    root.exists = true;
+    root.directory = true;
+    host.paths["/media"] = root;
+    PathFacts link;
+    link.exists = true;
+    host.paths["/media/sda1"] = link;
+    CHECK(Run(host, RemovableMount, "sda1").result == RemovableResult::Failed);
+    PathFacts users = root;
+    users.owner = Person;
+    host.paths["/media/sda1"] = users;
+    CHECK(Run(host, RemovableMount, "sda1").result == RemovableResult::Failed);
+    host.paths["/media"] = users;
+    host.paths.erase("/media/sda1");
+    CHECK(Run(host, RemovableMount, "sda1").result == RemovableResult::Failed);
+    // uid 0's, but others or the group may write it, so a user could swap the point.
+    PathFacts open = root;
+    open.mode = 01777;
+    host.paths["/media"] = open;
+    CHECK(Run(host, RemovableMount, "sda1").result == RemovableResult::Failed);
+    open.mode = 0775;
+    host.paths["/media"] = root;
+    host.paths["/media/sda1"] = open;
+    CHECK(Run(host, RemovableMount, "sda1").result == RemovableResult::Failed);
+    CHECK(host.calls.empty());
+}
+
+TEST_CASE("session T26: an eject never takes a volume of the disk mounted outside /media",
+          "[session][removable][security]")
+{
+    FakeHost host;
+    host.mounts += "sda1 /media/sda1 ext4 rw\n";
+    CHECK(Run(host, RemovableEject, "sda").result == RemovableResult::Done);
+    host.calls.clear();
+    for (const char* line : {"sda2 /mnt fat16 rw\n", "sda2 /media/sda1 fat16 rw\n"})
+    {
+        FakeHost other;
+        other.mounts += line;
+        CHECK(Run(other, RemovableEject, "sda").result == RemovableResult::Refused);
+        CHECK(other.calls.empty());
+    }
+}
+
+TEST_CASE("session T26: an unmount takes only /media/<disk> mounted from that disk",
+          "[session][removable][security]")
+{
+    FakeHost host;
+    host.mounts += "sda1 /mnt ext4 rw\nsda2 /media/sda1 fat16 rw\n";
+    CHECK(Run(host, RemovableUnmount, "sda1").result == RemovableResult::Refused);
+    CHECK(Run(host, RemovableUnmount, "sda2").result == RemovableResult::Refused);
+    CHECK(Run(host, RemovableUnmount, "vda1").result == RemovableResult::Refused);
+    CHECK(host.calls.empty());
+}
+
+TEST_CASE("session T30: the executor refuses callers before it reads anything",
+          "[session][removable][security][t30]")
+{
+    FakeHost host;
+    RemovablePeer peer = Shell();
+    peer.rights = User::RightSignal;
+    CHECK(Run(host, RemovableMount, "sda1", peer).result == RemovableResult::Refused);
+    peer = Shell();
+    peer.real_user = 1001;
+    CHECK(Run(host, RemovableEject, "sda", peer).result == RemovableResult::Refused);
+    peer = Shell();
+    peer.set_id = true;
+    CHECK(Run(host, RemovableMount, "sda1", peer).result == RemovableResult::Disconnect);
+    peer = Shell();
+    peer.view = true;
+    CHECK(Run(host, RemovableUnmount, "sda1", peer).result == RemovableResult::Refused);
+    CHECK(host.calls.empty());
 }
 
 namespace

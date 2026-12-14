@@ -1,9 +1,12 @@
 #include "view.h"
 
+#include "user/desktop/session/session_wire.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/icon_grid.h"
 #include "user/ui/controls/scroll_view.h"
 #include "user/ui/controls/text_field.h"
+
+#include <cstring>
 #include "user/ui/layout.h"
 #include "user/zone_list.h"
 
@@ -72,6 +75,22 @@ const char* StateWord(User::Init::State state)
 bool ListsServices(const SP::Pane* pane)
 {
     return pane != nullptr && pane->info == SP::Info::Services;
+}
+
+std::string MountNote(bool mount, const std::string& volume, int error)
+{
+    switch (error)
+    {
+    case 0:
+        return mount ? volume + " is mounted on /media/" + volume : volume + " was unmounted";
+    case EBUSY:
+        return mount ? volume + " is already mounted" : volume + " is in use by another program";
+    case EPERM:
+        return "The desktop did not allow this";
+    default:
+        return mount ? volume + " could not be mounted: " + std::string(strerror(error))
+                     : volume + " was not unmounted";
+    }
 }
 
 std::string EjectNote(const std::string& disk, int error)
@@ -381,6 +400,22 @@ void View::BuildPane(const SP::Pane& pane)
         value->SetWrapping(true);
         cell->Add(std::move(value));
         page->Add(std::move(cell));
+        if (!info.mount.empty() || !info.unmount.empty())
+        {
+            const bool mount = !info.mount.empty();
+            auto button = std::make_unique<UI::PushButton>(mount ? "Mount " + info.mount
+                                                                 : "Unmount " + info.unmount);
+            button->SetOnActivated(
+                [this, mount, volume = mount ? info.mount : info.unmount]
+                {
+                    ChangeMount(mount ? Desktop::Session::RemovableMount
+                                      : Desktop::Session::RemovableUnmount,
+                                volume);
+                });
+            auto line = std::make_unique<UI::Box>(UI::Box::Direction::Row);
+            line->Add(std::move(button));
+            page->Add(std::move(line));
+        }
     }
     if (pane.info == SP::Info::Disks && !m_disk_note.empty())
     {
@@ -454,6 +489,12 @@ void View::EjectDisk(const std::string& disk)
                                           });
         return;
     }
+    // A session's person asks `desktop`; only when it refuses is the administrator asked.
+    if (m_link.Removable(Desktop::Session::RemovableEject, disk) == 0)
+    {
+        DiskEjected(EjectNote(disk, 0));
+        return;
+    }
     if (m_dialog != nullptr)
     {
         m_dialog->Ask(User::Admin::Action::EjectDisk, disk,
@@ -465,6 +506,26 @@ void View::EjectDisk(const std::string& disk)
                           }
                       });
     }
+}
+
+void View::ChangeMount(uint32_t action, const std::string& volume)
+{
+    const std::vector<InfoRow> listed = DiskRows(m_link.ReadFacts());
+    const bool mount = action == Desktop::Session::RemovableMount;
+    if (std::none_of(listed.begin(), listed.end(), [&](const InfoRow& row)
+                     { return (mount ? row.mount : row.unmount) == volume; }) ||
+        m_eject_timer != 0)
+    {
+        return;
+    }
+    // Not from the button's own callback: the pane is rebuilt.
+    m_eject_timer = m_window.AddTimer(
+        0,
+        [this, action, mount, volume]
+        {
+            m_eject_timer = 0;
+            DiskEjected(MountNote(mount, volume, m_link.Removable(action, volume)));
+        });
 }
 
 void View::DiskEjected(const std::string& note)

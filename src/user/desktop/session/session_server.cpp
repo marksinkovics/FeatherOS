@@ -24,7 +24,8 @@ SessionReply Reply(LaunchStatus status, uint64_t process = 0)
 
 SessionServer::SessionServer(SessionBackend& backend) : m_backend(backend) {}
 
-int SessionServer::Open(uint64_t peer_process, int64_t now, uint32_t peer_uid)
+int SessionServer::Open(uint64_t peer_process, int64_t now, uint32_t peer_uid,
+                        const RemovablePeer& removable)
 {
     if (peer_process == 0)
     {
@@ -62,6 +63,7 @@ int SessionServer::Open(uint64_t peer_process, int64_t now, uint32_t peer_uid)
     slot.peer = peer_process;
     slot.uid = peer_uid;
     slot.shell = shell;
+    slot.removable = removable;
     slot.deadline = now + SessionRequestMs;
     return free_slot;
 }
@@ -232,6 +234,18 @@ void SessionServer::Handle(Slot& slot, int64_t now)
         Answer(slot, m_backend.EndSession(slot.request.EndRequest().kind, now), now);
         return;
     }
+    if (slot.op == SessionOp::Removable)
+    {
+        const SessionReply reply =
+            m_backend.Removable(slot.request.RemovableRequest(), slot.removable);
+        if (reply.disconnect)
+        {
+            End(slot);
+            return;
+        }
+        Answer(slot, reply, now);
+        return;
+    }
     const Session::Launch& request = slot.request.LaunchRequest();
     LaunchExtras extras;
     extras.asker = slot.peer;
@@ -325,8 +339,9 @@ int64_t SessionServer::NextDeadline() const
     return best;
 }
 
-DesktopBackend::DesktopBackend(const Registry& registry, Supervisor& supervisor)
-    : m_registry(registry), m_supervisor(supervisor)
+DesktopBackend::DesktopBackend(const Registry& registry, Supervisor& supervisor,
+                               RemovableHost* removable)
+    : m_registry(registry), m_supervisor(supervisor), m_removable(removable)
 {
 }
 
@@ -404,6 +419,34 @@ SessionReply DesktopBackend::EndSession(uint32_t kind, int64_t now)
         break;
     }
     return Reply(LaunchStatus::CannotStart);
+}
+
+SessionReply DesktopBackend::Removable(const Session::Removable& request, const RemovablePeer& peer)
+{
+    if (m_removable == nullptr)
+    {
+        return Reply(LaunchStatus::Refused);
+    }
+    const uint32_t session_user = m_supervisor.SessionUser();
+    const RemovableOutcome outcome = ExecuteRemovable(
+        request.action, std::string_view(request.disk, strnlen(request.disk, RemovableDiskLength)),
+        peer, session_user, *m_removable);
+    switch (outcome.result)
+    {
+    case RemovableResult::Done:
+        return Reply(LaunchStatus::Started);
+    case RemovableResult::Failed:
+        return Reply(LaunchStatus::Failed, static_cast<uint32_t>(outcome.error));
+    case RemovableResult::Disconnect:
+    {
+        SessionReply reply = Reply(LaunchStatus::Refused);
+        reply.disconnect = true;
+        return reply;
+    }
+    case RemovableResult::Refused:
+        break;
+    }
+    return Reply(LaunchStatus::Refused);
 }
 
 } // namespace FeatherOS::Desktop::Session

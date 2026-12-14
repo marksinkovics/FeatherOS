@@ -69,6 +69,19 @@ public:
         return reply;
     }
 
+    SessionReply Removable(const Session::Removable& request, const RemovablePeer& peer) override
+    {
+        removables.push_back(std::string(request.disk) + ":" + std::to_string(request.action));
+        peers.push_back(peer);
+        SessionReply reply;
+        reply.status = static_cast<uint32_t>(LaunchStatus::Failed);
+        reply.process = 16;
+        reply.disconnect = peer.set_id;
+        return reply;
+    }
+
+    std::vector<std::string> removables;
+    std::vector<RemovablePeer> peers;
     std::map<uint64_t, uint32_t> roles;
     uint32_t launch_status = 0;
     std::vector<std::string> launches;
@@ -100,6 +113,16 @@ Bytes EndBytes(uint32_t kind)
     Bytes out(MaxFrameSize);
     out.resize(EncodeSession(request, out.data(), out.size()));
     REQUIRE(!out.empty());
+    return out;
+}
+
+Bytes RemovableBytes(uint32_t action, const char* disk)
+{
+    Session::Removable request = {};
+    request.action = action;
+    std::strncpy(request.disk, disk, RemovableDiskLength);
+    Bytes out(MaxFrameSize);
+    out.resize(EncodeSession(request, out.data(), out.size()));
     return out;
 }
 
@@ -852,3 +875,61 @@ TEST_CASE("session.server: a user the session is not holds no connection", "[ses
     CHECK(server.Open(Stranger, 0, 1000) >= 0);
 }
 
+
+TEST_CASE("session.server: a removable request is judged by the credentials taken at accept",
+          "[session][removable][t30]")
+{
+    FakeBackend backend;
+    SessionServer server(backend);
+    RemovablePeer peer;
+    peer.valid = true;
+    peer.real_user = 1000;
+    peer.rights = FeatherOS::User::RightPower;
+    const int slot = server.Open(Stranger, 0, 1000, peer);
+    REQUIRE(slot >= 0);
+    const Bytes request = RemovableBytes(RemovableMount, "sda1");
+    REQUIRE(!request.empty());
+    server.Received(slot, request.data(), request.size(), 0);
+    REQUIRE(backend.removables == std::vector<std::string>{"sda1:1"});
+    CHECK(backend.peers[0].valid);
+    CHECK(backend.peers[0].real_user == 1000);
+    CHECK(backend.peers[0].rights == FeatherOS::User::RightPower);
+    Result result;
+    REQUIRE(TakeResult(server, slot, &result));
+    CHECK(result.status == static_cast<uint32_t>(LaunchStatus::Failed));
+    CHECK(result.process_low == 16);
+    server.Close(slot);
+
+    // A set-id start loses the connection with no answer.
+    peer.set_id = true;
+    const int second = server.Open(Stranger, 0, 1000, peer);
+    server.Received(second, request.data(), request.size(), 0);
+    CHECK(server.Finished(second));
+    CHECK(!server.WantsWrite(second));
+    server.Close(second);
+
+    // Without credentials given at Open the backend sees an unattested peer.
+    const int third = server.Open(Stranger, 0, 1000);
+    server.Received(third, request.data(), request.size(), 0);
+    CHECK_FALSE(backend.peers.back().valid);
+}
+
+TEST_CASE("session.server: a removable request with a path or a bad action is not one",
+          "[session][removable]")
+{
+    CHECK(RemovableBytes(RemovableMount, "../etc").empty());
+    CHECK(RemovableBytes(RemovableMount, "/media/sda1").empty());
+    CHECK(RemovableBytes(0, "sda1").empty());
+    CHECK(RemovableBytes(RemovableEject + 1, "sda1").empty());
+    FakeBackend backend;
+    SessionServer server(backend);
+    const int slot = server.Open(Stranger, 0);
+    Bytes request = RemovableBytes(RemovableUnmount, "sda1");
+    // Forged on the wire: the disk becomes a path.
+    const size_t at = request.size() - RemovableDiskLength;
+    std::memcpy(request.data() + at, "../etc", 7);
+    server.Received(slot, request.data(), request.size(), 0);
+    CHECK(backend.removables.empty());
+    CHECK(server.Finished(slot));
+    CHECK(!server.WantsWrite(slot));
+}

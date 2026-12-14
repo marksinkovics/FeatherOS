@@ -34,12 +34,15 @@ struct Place
     // ejectable).
     std::string source;
     std::string disk;
+    // A volume of a removable disk that is not mounted: its row asks `desktop` to mount it at
+    // `path` (/media/<source>).
+    bool mountable = false;
 
     bool operator==(const Place& other) const
     {
         return label == other.label && path == other.path && kind == other.kind &&
                type == other.type && read_only == other.read_only && source == other.source &&
-               disk == other.disk;
+               disk == other.disk && mountable == other.mountable;
     }
 };
 
@@ -66,7 +69,8 @@ std::vector<Volume> Volumes(std::string_view mounts);
 // removable and not ejected; otherwise "".
 std::string RemovableDiskOf(std::string_view partitions, std::string_view source);
 
-// Home, Root, System, Programs, Temporary, Trash, then a row per volume (MaxPlaces in all).
+// Home, Root, System, Programs, Temporary, Trash, then a row per volume, then one per volume of a
+// removable disk that is mounted nowhere (MaxPlaces in all).
 std::vector<Place> BuildPlaces(std::string_view home, std::string_view mounts,
                                std::string_view partitions);
 

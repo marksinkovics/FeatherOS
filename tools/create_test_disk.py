@@ -815,6 +815,7 @@ def main():
             "zone",
             "autologin",
             "restart",
+            "mount",
         ),
         default="lock",
         help="lock: the account has a password; session: it has none and "
@@ -822,7 +823,8 @@ def main():
         "with lock.idle=1; "
         "zone: as lock, with a time zone; autologin: the account has a "
         "password, the shell runs and etc/session says autologin=feather; "
-        "restart: as lock, with the Calculator instead of the test window",
+        "restart: as lock, with the Calculator instead of the test window; "
+        "mount: as session without the shell, for mounttest",
     )
     parser.add_argument(
         "--apps-picture",
@@ -881,6 +883,7 @@ def main():
             "session",
             "refuse",
             "idle",
+            "mount",
         ):
             accounts = disk_accounts.etc_files_without_password()
         make_root_volume(

@@ -721,6 +721,9 @@ CASES = [
     *Both(403, "session_autologin", SESSION_TEST=ON, SESSION_PART="autologin"),
     # Apps survive a compositor restart, the Calculator, also while locked.
     *Both(410, "session_restart", SESSION_TEST=ON, SESSION_PART="restart"),
+    # Security T26 and T30's removable cases: a hostile ext4 stick mounted
+    # through desktop's request (docs/design/removable-mount.md).
+    *Both(510, "session_mount", SESSION_TEST=ON, SESSION_PART="mount"),
     Case(
         "248_x86_64_session_lock_1080p",
         "x86_64",

@@ -347,6 +347,40 @@ AskError AskEndSession(uint32_t kind, Answer* answer)
     return AskAfterConnecting(SessionOp::EndSession, &request, sizeof(request), answer);
 }
 
+AskError AskRemovable(uint32_t action, std::string_view disk, Answer* answer)
+{
+    Removable request = {};
+    request.action = action;
+    if (disk.size() >= RemovableDiskLength)
+    {
+        return AskError::Failed;
+    }
+    memcpy(request.disk, disk.data(), disk.size());
+    if (!ValidRemovable(request))
+    {
+        return AskError::Failed;
+    }
+    return AskAfterConnecting(SessionOp::Removable, &request, sizeof(request), answer);
+}
+
+int RemovableError(uint32_t action, std::string_view disk)
+{
+    Answer answer;
+    if (AskRemovable(action, disk, &answer) != AskError::None)
+    {
+        return ECONNREFUSED;
+    }
+    switch (answer.status)
+    {
+    case LaunchStatus::Started:
+        return 0;
+    case LaunchStatus::Failed:
+        return answer.process != 0 ? static_cast<int>(answer.process) : EIO;
+    default:
+        return EPERM;
+    }
+}
+
 const char* LaunchStatusText(LaunchStatus status)
 {
     switch (status)
@@ -365,6 +399,8 @@ const char* LaunchStatusText(LaunchStatus status)
         return "refused";
     case LaunchStatus::NoScreen:
         return "needs the screen";
+    case LaunchStatus::Failed:
+        return "failed";
     }
     return "unknown status";
 }

@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string>
 #include <string_view>
 
 namespace FeatherOS::Desktop::Session
@@ -63,6 +64,60 @@ bool PlanMount(const RemovableVolume& volume, const RemovablePeer& peer, uint32_
 
 // The same name check for what is mounted and ejected: only a point `PlanMount` would make.
 bool IsMediaMountPoint(std::string_view path);
+
+// docs/design/removable-mount.md. What /proc/partitions says of a name: only a partition (or, for
+// `whole`, the disk itself) of a disk listed as removable and not ejected counts.
+struct RemovableListing
+{
+    bool found = false;
+    char type[MaxDiskNameLength + 1] = {}; // the kernel's filesystem name, empty for a whole disk
+};
+RemovableListing FindRemovable(std::string_view partitions, std::string_view name, bool whole);
+
+struct PathFacts
+{
+    bool exists = false;
+    bool directory = false; // by lstat: a link is not one
+    uint32_t owner = 0;
+    uint32_t mode = 0; // the permission bits
+};
+
+// What the executor asks of the system; every int is 0 or an errno.
+class RemovableHost
+{
+public:
+    RemovableHost() = default;
+    RemovableHost(const RemovableHost&) = delete;
+    RemovableHost& operator=(const RemovableHost&) = delete;
+    virtual ~RemovableHost() = default;
+
+    virtual std::string Partitions() = 0;
+    virtual std::string Mounts() = 0;
+    virtual PathFacts Inspect(const char* path) = 0;
+    virtual int MakeDirectory(const char* path) = 0;
+    virtual int RemoveDirectory(const char* path) = 0;
+    virtual int Mount(const MountPlan& plan) = 0;
+    virtual int Unmount(const char* target) = 0;
+    virtual int Eject(const char* disk) = 0;
+};
+
+enum class RemovableResult : uint8_t
+{
+    Done,
+    Refused,
+    Failed,
+    Disconnect,
+};
+
+struct RemovableOutcome
+{
+    RemovableResult result = RemovableResult::Refused;
+    int error = 0; // for Failed
+};
+
+// `action` is a RemovableMount, RemovableUnmount or RemovableEject (session_wire.h).
+RemovableOutcome ExecuteRemovable(uint32_t action, std::string_view disk, const RemovablePeer& peer,
+                                  uint32_t session_user, RemovableHost& host);
 
 } // namespace FeatherOS::Desktop::Session
 

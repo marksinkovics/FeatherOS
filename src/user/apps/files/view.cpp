@@ -393,7 +393,11 @@ void View::Build()
     list->SetOnTrailing(
         [this](size_t index)
         {
-            if (index < m_places.size())
+            if (index < m_places.size() && m_places[index].mountable)
+            {
+                MountVolume(index);
+            }
+            else if (index < m_places.size())
             {
                 EjectVolume(std::string(m_places[index].path));
             }
@@ -855,7 +859,11 @@ void View::FillPlaces(UI::ListView& list)
     {
         const size_t row =
             list.AddItem(UI::DisplayFileName(RowText(place)), PlaceGlyph(place.kind));
-        if (place.kind == PlaceKind::Volume && !place.disk.empty())
+        if (place.mountable)
+        {
+            list.SetTrailing(row, UI::GlyphId::Plus, "Mount " + UI::DisplayFileName(place.label));
+        }
+        else if (place.kind == PlaceKind::Volume && !place.disk.empty())
         {
             list.SetTrailing(row, UI::GlyphId::Eject, "Eject " + UI::DisplayFileName(place.label));
         }
@@ -1108,10 +1116,34 @@ void View::SelectPlace()
 
 void View::Chosen(size_t index)
 {
-    if (index < m_places.size())
+    if (index < m_places.size() && m_places[index].mountable)
+    {
+        MountVolume(index);
+    }
+    else if (index < m_places.size())
     {
         GoTo(m_places[index].path);
     }
+}
+
+void View::MountVolume(size_t index)
+{
+    if (m_window.DialogOpen())
+    {
+        return;
+    }
+    const std::string volume = m_places[index].source;
+    const std::string path = m_places[index].path;
+    const int error = m_services.Mount(volume);
+    if (error == 0)
+    {
+        PollPlaces();
+        GoTo(path);
+        return;
+    }
+    Alert("The disk was not mounted", error == EPERM   ? "The desktop did not allow it"
+                                      : error == EBUSY ? "It is already mounted"
+                                                       : "It could not be read");
 }
 
 void View::Alert(const char* title, const char* sentence)
