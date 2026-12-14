@@ -711,13 +711,14 @@ void ShellApp::ReadDisk()
     {
         resolved[0] = '\0';
     }
-    std::string mounts;
+    std::string mounts(LibC::Fsstat::MaximumTextSize, '\0');
+    size_t mounts_size = 0;
     if (FILE* table = fopen(m_options.mounts.c_str(), "r"); table != nullptr)
     {
-        mounts.resize(LibC::Fsstat::MaximumTextSize);
-        mounts.resize(fread(mounts.data(), 1, mounts.size(), table));
+        mounts_size = fread(mounts.data(), 1, mounts.size(), table);
         fclose(table);
     }
+    mounts.resize(mounts_size);
     const std::vector<DiskNotice> notices = m_disk.Read(text, mounts, resolved);
     if (notices.empty())
     {
