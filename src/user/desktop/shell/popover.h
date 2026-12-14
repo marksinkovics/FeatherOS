@@ -40,6 +40,7 @@ public:
         std::function<void()> closed;
         // A row's button.
         std::function<void(uint64_t serial)> act;
+        std::function<void(uint64_t serial)> details;
     };
 
     explicit NoticePopover(Hooks hooks);

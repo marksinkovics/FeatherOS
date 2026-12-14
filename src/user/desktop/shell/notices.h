@@ -38,6 +38,7 @@ enum class NoticeAction : uint8_t
     ShowScreenshots,
     // The target is the file's path; a folder is its parent.
     ShowScreenshot,
+    Restart,
 };
 
 struct Notice
@@ -52,7 +53,8 @@ struct Notice
     // Its toast stays until answered, whatever the setting for how long toasts stay.
     bool sticky = false;
     NoticeAction action = NoticeAction::None;
-    std::string target; // the app id the notice is about, or the folder Show opens
+    std::string target;  // the app id the notice is about, or the folder Show opens
+    std::string details; // what the Details button puts into the body; empty for no button
 };
 
 struct NoticeAnswer
@@ -94,8 +96,12 @@ public:
     // True when this end is at least the QuitLimit-th of the app within QuitWindowMs.
     bool Ended(std::string_view app_id, int64_t now_ms);
 
+    // The app's ends in the watch's life.
+    size_t Count(std::string_view app_id) const;
+
 private:
     std::vector<std::pair<std::string, int64_t>> m_ends;
+    std::vector<std::string> m_all;
 };
 // The list's time: "now", "5 min ago", "2 h ago", "3 d ago".
 std::string NoticeAge(int64_t age_ms);
@@ -116,10 +122,13 @@ public:
               NoticeAction action = NoticeAction::None, std::string_view target = {});
     // The shell's own: the same text twice shows once, as the newest.
     bool PostOwn(std::string_view text, int64_t now_ms);
-    // The shell's own, sticky. It takes the place of an earlier one with the same text or about
-    // the same target.
+    // The shell's own, sticky, the first line of `text` the title. It takes the place of an earlier
+    // one with the same text or about the same target.
     bool PostSticky(std::string_view text, NoticeAction action, std::string_view target,
-                    int64_t now_ms);
+                    int64_t now_ms, std::string_view details = {});
+    // Turns the notice into its details card: the same notice as the newest, its body the
+    // details. False without details, and for a toast younger than ToastPressGuardMs.
+    bool Expand(uint64_t serial, int64_t now_ms);
     // The notice's action was used: it is answered and goes. None for a notice without one, and
     // for a toast younger than ToastPressGuardMs.
     NoticeAnswer Act(uint64_t serial, int64_t now_ms);
@@ -143,6 +152,7 @@ public:
 private:
     void Add(Notice notice, int64_t now_ms, bool* toasted);
     void Drop(uint64_t serial);
+    bool Guarded(uint64_t serial, int64_t now_ms) const;
     template <typename Match> void DropWhere(Match match);
 
     std::vector<Notice> m_notices;

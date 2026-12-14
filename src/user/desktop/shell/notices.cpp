@@ -56,6 +56,8 @@ const char* NoticeActionText(NoticeAction action)
     case NoticeAction::ShowScreenshots:
     case NoticeAction::ShowScreenshot:
         return "Show";
+    case NoticeAction::Restart:
+        return "Restart";
     case NoticeAction::None:
         break;
     }
@@ -69,10 +71,16 @@ bool QuitHistory::Ended(std::string_view app_id, int64_t now_ms)
                                 { return now_ms - end.second > QuitWindowMs; }),
                  m_ends.end());
     m_ends.emplace_back(std::string(app_id), now_ms);
+    m_all.emplace_back(app_id);
     const auto count = std::count_if(m_ends.begin(), m_ends.end(),
                                      [app_id](const std::pair<std::string, int64_t>& end)
                                      { return end.first == app_id; });
     return static_cast<size_t>(count) >= QuitLimit;
+}
+
+size_t QuitHistory::Count(std::string_view app_id) const
+{
+    return static_cast<size_t>(std::count(m_all.begin(), m_all.end(), app_id));
 }
 
 std::string NoticeAge(int64_t age_ms)
@@ -212,10 +220,16 @@ bool NoticeModel::PostOwn(std::string_view text, int64_t now_ms)
 }
 
 bool NoticeModel::PostSticky(std::string_view text, NoticeAction action, std::string_view target,
-                             int64_t now_ms)
+                             int64_t now_ms, std::string_view details)
 {
     Notice notice;
-    notice.title = Text::Foreign(text, NoticeTitleBytes);
+    const size_t newline = text.find('\n');
+    notice.title = Text::Foreign(text.substr(0, newline), NoticeTitleBytes);
+    if (newline != std::string_view::npos)
+    {
+        notice.body = Text::Foreign(text.substr(newline + 1));
+    }
+    notice.details = std::string(details);
     notice.sticky = true;
     notice.action = action;
     notice.target = std::string(target);
@@ -237,16 +251,36 @@ NoticeAnswer NoticeModel::Act(uint64_t serial, int64_t now_ms)
     {
         return {};
     }
-    for (const Toast& toast : m_toasts)
+    if (Guarded(serial, now_ms))
     {
-        if (toast.serial == serial && now_ms - toast.shown_ms < ToastPressGuardMs)
-        {
-            return {};
-        }
+        return {};
     }
     const NoticeAnswer answer{notice->action, notice->target};
     Drop(serial);
     return answer;
+}
+
+bool NoticeModel::Guarded(uint64_t serial, int64_t now_ms) const
+{
+    return std::any_of(
+        m_toasts.begin(), m_toasts.end(), [&](const Toast& toast)
+        { return toast.serial == serial && now_ms - toast.shown_ms < ToastPressGuardMs; });
+}
+
+bool NoticeModel::Expand(uint64_t serial, int64_t now_ms)
+{
+    const Notice* notice = Find(serial);
+    if (notice == nullptr || notice->details.empty() || Guarded(serial, now_ms))
+    {
+        return false;
+    }
+    Notice card = *notice;
+    card.body = Text::Foreign(card.details);
+    card.details.clear();
+    Drop(serial);
+    bool toasted = false;
+    Add(std::move(card), now_ms, &toasted);
+    return true;
 }
 
 bool NoticeModel::Advance(int64_t now_ms)

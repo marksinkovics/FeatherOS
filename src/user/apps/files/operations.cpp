@@ -1,5 +1,7 @@
 #include "user/apps/files/operations.h"
 
+#include "user/ui/error_text.h"
+
 #include "user/apps/files/copy.h"
 #include "user/apps/files/places.h"
 #include "user/apps/files/properties.h"
@@ -139,19 +141,19 @@ const char* Describe(Failure failure)
     case Failure::BadName:
         return "That name cannot be used";
     case Failure::NameTooLong:
-        return "That name is too long";
+        return UI::DescribeError(UI::ErrorKind::NameTooLong).sentence;
     case Failure::Exists:
         return "An item with that name already exists";
     case Failure::Changed:
         return "The folder has changed. Look again";
     case Failure::NotFound:
-        return "That item is gone";
+        return UI::DescribeError(UI::ErrorKind::NotFound).sentence;
     case Failure::Protected:
         return "This place cannot be changed from here";
     case Failure::OtherVolume:
         return "This file cannot be moved to the Trash from here";
     case Failure::Busy:
-        return "The item is in use";
+        return UI::DescribeError(UI::ErrorKind::Busy).sentence;
     case Failure::NotSupported:
         return "This disk cannot do that";
     case Failure::TooMany:
@@ -161,15 +163,15 @@ const char* Describe(Failure failure)
     case Failure::NoOrigin:
         return "The place this item came from is not known";
     case Failure::Failed:
-        return "That did not work";
+        return UI::DescribeError(UI::ErrorKind::Failed).sentence;
     case Failure::NoSpace:
-        return "There is not enough room on the disk";
+        return UI::DescribeError(UI::ErrorKind::NoSpace).sentence;
     case Failure::ReadOnly:
-        return "This disk cannot be written to";
+        return UI::DescribeError(UI::ErrorKind::ReadOnly).sentence;
     case Failure::DriveGone:
-        return "The disk stopped answering";
+        return UI::DescribeError(UI::ErrorKind::InputOutput).sentence;
     case Failure::Denied:
-        return "You are not allowed to do that";
+        return UI::DescribeError(UI::ErrorKind::NotPermitted).sentence;
     case Failure::IntoItself:
         return "A folder cannot be copied into itself";
     case Failure::TooDeep:
@@ -195,7 +197,7 @@ const char* Describe(Failure failure)
     case Failure::LeftBehind:
         return "Replaced, but the old folder is still there, hidden";
     }
-    return "That did not work";
+    return UI::DescribeError(UI::ErrorKind::Failed).sentence;
 }
 
 bool OpResult::Ok() const

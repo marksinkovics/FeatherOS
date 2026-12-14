@@ -800,7 +800,7 @@ void Compositor::DrainControl()
         }
         void OnAppEnded(uint64_t process, uint32_t status) override
         {
-            m_compositor->m_shell_link.AppEnded(process);
+            m_compositor->m_shell_link.AppEnded(process, status);
             if (m_compositor->m_options.log)
             {
                 printf("compositor: app ended process %llu status %u\n",

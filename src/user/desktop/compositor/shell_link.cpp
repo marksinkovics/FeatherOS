@@ -513,7 +513,7 @@ bool ShellLink::SendMenuStates(const Server::MenuInfo& info)
     return true;
 }
 
-void ShellLink::AppEnded(uint64_t process)
+void ShellLink::AppEnded(uint64_t process, uint32_t status)
 {
     if (m_server->TakeForceQuit(process) || m_shell == 0 || process == 0)
     {
@@ -526,6 +526,10 @@ void ShellLink::AppEnded(uint64_t process)
             if (m_hints.size() >= MaxHints)
             {
                 m_hints.pop_front();
+            }
+            if (status != 0)
+            {
+                m_hints.push_back({Wire::HintAppStatus, status});
             }
             m_hints.push_back({Wire::HintAppEndedBadly, entry.first});
             m_pending = true;
