@@ -35,4 +35,4 @@ Unit: wire validation, the server's judge and disconnect, the executor's refusal
 
 ## As built (M51.1)
 
-As designed. Files shows an unmounted volume as "<name> (not mounted)" with a Plus button (clicking the row mounts it too); Settings' Eject asks `desktop` before the administrator's dialog. The smoke (`sessiontest`'s `mounttest` command, matrix 510/511) passes on both arches, but its set-id case does not start set-id: the root volume does not honour the copy's `04755`, so mounttest prints a note and the set-id disconnect is covered by unit tests only. FAT16 sticks are covered by unit tests only.
+As designed. Files shows an unmounted volume as "<name> (not mounted)" with a Plus button (clicking the row, or Enter on it, mounts it too; moving the keyboard selection onto it does not); Settings' Eject asks `desktop` before the administrator's dialog. The smoke (`sessiontest`'s `mounttest` command, matrix 510/511) passes on both arches, but its set-id case does not start set-id: the root volume does not honour the copy's `04755`, so mounttest prints a note and the set-id disconnect is covered by unit tests only. FAT16 sticks are covered by unit tests only.
