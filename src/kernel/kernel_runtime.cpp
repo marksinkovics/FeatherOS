@@ -28,6 +28,7 @@
 #include "kernel/klogger.h"
 #include "kernel/memory/device_memory.h"
 #include "kernel/memory/page_allocator.h"
+#include "kernel/network/device.h"
 #include "kernel/network/interface.h"
 #include "kernel/network/neighbor_discovery.h"
 #include "kernel/panic.h"
@@ -751,7 +752,7 @@ void StartNetwork(KLogger& logger, const BootInfo& boot_info)
     char mac[Network::FormattedMacLength];
     Network::FormatMac(Network::LocalMac(), mac);
     char message[64];
-    if (!String::FormatTo(message, sizeof(message), "Network: virtio-net {}",
+    if (!String::FormatTo(message, sizeof(message), "Network: {} {}", Network::Device::Name(),
                           static_cast<const char*>(mac)))
     {
         Panic("Network summary formatting failed");

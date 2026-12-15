@@ -40,6 +40,15 @@ def DiskArguments(args, case):
     return drive + device
 
 
+def NicDevice(args):
+    # An empty romfile skips the network boot ROM.
+    if getattr(args, "nic", "virtio") == "e1000e":
+        return f"e1000e,netdev={NETDEV},romfile="
+    if args.arch == "aarch64":
+        return f"virtio-net-device,netdev={NETDEV}"
+    return f"virtio-net-pci,netdev={NETDEV},disable-legacy=off,romfile="
+
+
 def Command(qemu, args, case):
     command = [qemu]
     if args.arch == "aarch64":
@@ -84,10 +93,7 @@ def Command(qemu, args, case):
             "-netdev",
             f"user,id={NETDEV}{case.NetdevOptions()}",
             "-device",
-            f"virtio-net-device,netdev={NETDEV}"
-            if args.arch == "aarch64"
-            # An empty romfile skips the network boot ROM.
-            else f"virtio-net-pci,netdev={NETDEV},disable-legacy=off,romfile=",
+            NicDevice(args),
         ]
     )
     command.extend(case.QemuArguments())

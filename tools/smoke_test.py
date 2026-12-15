@@ -38,6 +38,12 @@ def main():
         "or 4096-byte blocks) or an AHCI disk",
     )
     parser.add_argument(
+        "--nic",
+        choices=("virtio", "e1000e"),
+        default="virtio",
+        help="The network card: virtio-net or Intel e1000e (82574L)",
+    )
+    parser.add_argument(
         "--build-dir", required=True, help="The build's folder, build/<arch>"
     )
     parser.add_argument(

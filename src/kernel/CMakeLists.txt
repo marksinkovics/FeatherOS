@@ -196,6 +196,9 @@ set(SRC
     ${SRCROOT}/network/arp.cpp
     ${SRCROOT}/network/checksum.cpp
     ${SRCROOT}/network/device.cpp
+    ${SRCROOT}/network/e1000e/controller.cpp
+    ${SRCROOT}/network/e1000e/nic.cpp
+    ${SRCROOT}/network/e1000e/rings.cpp
     ${SRCROOT}/network/ethernet.cpp
     ${SRCROOT}/network/icmp.cpp
     ${SRCROOT}/network/icmpv6.cpp
@@ -211,6 +214,7 @@ set(SRC
     ${SRCROOT}/network/tcp.cpp
     ${SRCROOT}/network/tcp_connection.cpp
     ${SRCROOT}/network/udp.cpp
+    ${SRCROOT}/network/virtio_nic.cpp
     ${SRCROOT}/virtio/virtqueue.cpp
     ${SRCROOT}/filesystem/devices.cpp
     ${SRCROOT}/filesystem/procfs.cpp

@@ -1,9 +1,11 @@
 import socket
 import threading
+import time
 
 from smoke.hosts.loopback import BindLoopbackPair
 
 HTTP_LINE_COUNT = 10000
+STREAM_PIECE = 4096
 HTTP_LINES = "".join(f"line {number}\n" for number in range(HTTP_LINE_COUNT))
 
 
@@ -46,12 +48,24 @@ class HttpServer:
                         if ": " in line
                     )
                     self.hosts[family].append(headers.get("Host"))
+                    if target == "/stream":
+                        self.Stream(connection)
+                        continue
                     connection.sendall(self.Respond(target))
                     connection.shutdown(socket.SHUT_WR)
                     while connection.recv(4096):
                         pass
                 except (OSError, ValueError):
                     pass
+
+    def Stream(self, connection):
+        """A body without a length, a piece each 100 ms for 6 s: the close of
+        a client behind slirp may not reach the host, and the next request
+        waits for this one."""
+        connection.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+        for _ in range(60):
+            connection.sendall(b"x" * STREAM_PIECE)
+            time.sleep(0.1)
 
     def Respond(self, target):
         path, _, query = target.partition("?")

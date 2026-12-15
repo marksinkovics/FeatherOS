@@ -6,6 +6,7 @@ from smoke.boot import (
     EXPECTED_ARCHITECTURE,
     INIT_MESSAGE,
     NETWORK_DHCP_MESSAGE,
+    NETWORK_E1000E_MESSAGE,
     NETWORK_IPV6_MESSAGE,
     NETWORK_MESSAGE,
     PANIC_MARKER,
@@ -50,7 +51,10 @@ class NormalBoot(BootToShell):
             return "production timer did not start"
         if SMP_MESSAGE not in output:
             return f"kernel did not start all {QEMU_CPU_COUNT} CPUs"
-        if NETWORK_MESSAGE not in output:
+        if getattr(self.args, "nic", "virtio") == "e1000e":
+            if NETWORK_E1000E_MESSAGE not in output:
+                return "the e1000e device did not come up"
+        elif NETWORK_MESSAGE not in output:
             return "the virtio-net device did not come up"
         if NETWORK_IPV6_MESSAGE not in output:
             return "IPv6 autoconfiguration did not finish"

@@ -332,11 +332,19 @@ bool SetView(posix_spawnattr_t* attributes, const char* text, ViewText* parsed,
         return false;
     }
     feather_view_entry given[MaximumServiceViewEntries];
+    uint32_t used = 0;
     for (uint32_t index = 0; index < parsed->count; ++index)
     {
-        given[index] = {parsed->entries[index].path, parsed->entries[index].access};
+        // The RAM root of a boot without a disk has no /sbin; the kernel refuses a view naming a
+        // missing path, so such an entry is left out rather than the service left unstarted.
+        struct stat status;
+        if (stat(parsed->entries[index].path, &status) != 0 && errno == ENOENT)
+        {
+            continue;
+        }
+        given[used++] = {parsed->entries[index].path, parsed->entries[index].access};
     }
-    const int count = feather_view_with_devices(given, static_cast<int>(parsed->count), entries,
+    const int count = feather_view_with_devices(given, static_cast<int>(used), entries,
                                                 static_cast<int>(MaximumViewEntries));
     return count > 0 && posix_spawnattr_setview_np(attributes, entries, count) == 0;
 }
@@ -430,7 +438,7 @@ void Start(Service* service)
         // why again.
         if (error != ESHUTDOWN)
         {
-            Report("cannot start ", *service);
+            printf("init: cannot start %s: %s\n", service->command, strerror(error));
         }
         if (service->keep && error != ESHUTDOWN)
         {

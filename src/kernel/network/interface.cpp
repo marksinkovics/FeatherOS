@@ -323,7 +323,7 @@ size_t FormatInterfaceStats(char* buffer, size_t capacity)
     {
         ++length;
     }
-    return length;
+    return length + Device::FormatStats(buffer + length, capacity - length);
 }
 
 bool SendFrame(const MacAddress& destination, uint16_t type, const uint8_t* payload, size_t length)

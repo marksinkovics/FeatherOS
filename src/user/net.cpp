@@ -63,11 +63,47 @@ void PrintNameServer(const sockaddr_storage& server)
     }
 }
 
+int ReportError()
+{
+    // The kernel answers ENETUNREACH only when no network device came up at boot.
+    if (errno == ENETUNREACH)
+    {
+        puts("net: no network device; dmesg shows why");
+    }
+    else
+    {
+        printf("net: %s\n", strerror(errno));
+    }
+    return 1;
+}
+
+// A driver that reports its carrier in /proc/netstat (e1000e) says whether a cable link is up.
+bool NoCarrier()
+{
+    FILE* file = fopen("/proc/netstat", "r");
+    if (file == nullptr)
+    {
+        return false;
+    }
+    char text[1024];
+    const size_t length = fread(text, 1, sizeof(text) - 1, file);
+    fclose(file);
+    text[length] = '\0';
+    return strstr(text, " carrier=0 ") != nullptr;
+}
+
 void Show(const featheros_network& settings)
 {
     printf("mac %02x:%02x:%02x:%02x:%02x:%02x\n", settings.mac[0], settings.mac[1], settings.mac[2],
            settings.mac[3], settings.mac[4], settings.mac[5]);
-    puts(settings.link_up != 0 ? "link up" : "link down");
+    if (settings.link_up == 0)
+    {
+        puts("link down");
+    }
+    else
+    {
+        puts(NoCarrier() ? "link up, no carrier (the NIC sees no cable link)" : "link up");
+    }
     char address[INET6_ADDRSTRLEN];
     char gateway[INET6_ADDRSTRLEN];
     if (settings.ipv4_address.s_addr == 0)
@@ -150,8 +186,7 @@ int SetNameServers(int count, char** servers)
     }
     if (featheros_network_settings(&settings, nullptr, FEATHEROS_NETWORK_NAME_SERVERS) < 0)
     {
-        printf("net: %s\n", strerror(errno));
-        return 1;
+        return ReportError();
     }
     return 0;
 }
@@ -163,8 +198,7 @@ int SetIpv4(int count, char** words)
     {
         if (featheros_network_settings(&settings, nullptr, FEATHEROS_NETWORK_IPV4) < 0)
         {
-            printf("net: %s\n", strerror(errno));
-            return 1;
+            return ReportError();
         }
         return 0;
     }
@@ -189,8 +223,7 @@ int SetIpv4(int count, char** words)
     }
     if (featheros_network_settings(&settings, nullptr, FEATHEROS_NETWORK_IPV4) < 0)
     {
-        printf("net: %s\n", strerror(errno));
-        return 1;
+        return ReportError();
     }
     return 0;
 }
@@ -201,8 +234,7 @@ int SetLink(bool up)
     settings.link_up = up ? 1 : 0;
     if (featheros_network_settings(&settings, nullptr, FEATHEROS_NETWORK_LINK) < 0)
     {
-        printf("net: %s\n", strerror(errno));
-        return 1;
+        return ReportError();
     }
     return 0;
 }
@@ -236,8 +268,7 @@ int main(int argc, char** argv)
     featheros_network settings;
     if (featheros_network_settings(nullptr, &settings, 0) < 0)
     {
-        printf("net: %s\n", strerror(errno));
-        return 1;
+        return ReportError();
     }
     Show(settings);
     return 0;

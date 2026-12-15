@@ -966,7 +966,7 @@ int main(int argc, char** argv)
                  "[--seed N], "
                  "wickdeep [--seed N], "
                  "vi [file], script [-c command] [file], stty, ping [-6] [-c count] <host>, "
-                 "host [-4|-6] <name>, net, dhcp, "
+                 "host [-4|-6] <name>, net, dhcp, speedtest [-4|-6] [-t s] <url>, "
                  "top [-n "
                  "count], cd [dir], pwd, ulimit -n|-Hn [limit], "
                  "jobs, "

@@ -1,8 +1,13 @@
 import re
 
-from smoke.boot import PANIC_MARKER, RESCUE_INIT_MESSAGE, SHELL_BANNER
+from smoke.boot import (
+    DHCP_LEASED_MESSAGE,
+    PANIC_MARKER,
+    RESCUE_INIT_MESSAGE,
+    SHELL_BANNER,
+)
 from smoke.cases.base import INPUT_TIMEOUT_SECONDS, Case
-from smoke.script import Lines
+from smoke.script import Lines, WaitFor
 
 NO_DISK_MESSAGE = "KERN/I: Storage: no disk; running from the initramfs"
 ROOT_MESSAGE = "KERN/I: VFS: / is tmpfs root, read-write"
@@ -37,21 +42,23 @@ SHUTDOWN_MESSAGES = (
 class NoDisk(Case):
     """QEMU without a virtio-blk device: the kernel logs that it has no disk,
     mounts a tmpfs root holding /home beside the initramfs's /system and the
-    RAM copy of /etc, and starts /system/init and a shell, which echoes,
-    writes and reads a file under /home, lists the mounts, syncs and shuts the
-    machine down."""
+    RAM copy of /etc, and starts /system/init, the DHCP client and a shell,
+    which echoes, writes and reads a file under /home, lists the mounts, syncs
+    and shuts the machine down."""
 
     timeout = INPUT_TIMEOUT_SECONDS
     serial_input = True
     shuts_down = True
     has_disk = False
     passed = (
-        "no disk: a tmpfs root with /home, /system/init and a shell that "
+        "no disk: a tmpfs root with /home, /system/init, a DHCP lease and a "
+        "shell that "
         "echoed, wrote and read a file, synced and powered off"
     )
 
     def Script(self, session):
-        return Lines(
+        # dhcp's view= names /sbin, which the RAM root does not have.
+        return [WaitFor(DHCP_LEASED_MESSAGE.decode())] + Lines(
             b"pwd\n"
             b"echo nodisk ok\n"
             b"write /home/nodisk.txt written without a disk\n"
@@ -80,6 +87,7 @@ class NoDisk(Case):
             (ETC_MESSAGE, "/etc was not the initramfs's RAM copy"),
             (RESCUE_INIT_MESSAGE, "the kernel did not start /system/init"),
             (SHELL_BANNER, "the shell did not start"),
+            (DHCP_LEASED_MESSAGE.decode(), "the DHCP client got no lease"),
         ):
             if message not in output:
                 return f"{failure}{result.limit_note}"

@@ -1,3 +1,5 @@
+import os
+
 from smoke.cases.access import Access
 from smoke.cases.ahci import Ahci
 from smoke.cases.apps import Apps
@@ -39,6 +41,7 @@ from smoke.cases.session import SessionCase
 from smoke.cases.shell import Shell
 from smoke.cases.shell_ui import ShellUi
 from smoke.cases.smp import Smp
+from smoke.cases.speedtest import Speedtest
 from smoke.cases.splash import PARTS as SPLASH_PARTS
 from smoke.cases.splash import CaseFor as SplashCase
 from smoke.cases.storage import Storage
@@ -55,6 +58,14 @@ from smoke.cases.usb_storage_large import UsbStorageLarge
 from smoke.cases.usb_tablet import UsbTablet
 from smoke.cases.user_preemption import UserPreemption
 from smoke.cases.wm import Wm
+
+
+def NetworkCase(args):
+    part = os.environ.get("NETWORK_PART", "")
+    if part not in ("", "speedtest"):
+        raise ValueError(f"NETWORK_PART={part} is not speedtest")
+    return Speedtest(args) if part else Network(args)
+
 
 # Each --expect-<name> switch: its case and help text.
 SWITCHES = {
@@ -86,8 +97,10 @@ SWITCHES = {
     "scheduler": (Scheduler, "Expect cooperative task switching to pass"),
     "smp": (Smp, "Expect tasks to run concurrently on several CPUs"),
     "network": (
-        Network,
-        "Expect the network device to resolve the gateway with ARP",
+        NetworkCase,
+        "Expect the network device to resolve the gateway with ARP; with "
+        "NETWORK_PART=speedtest, run speedtest against the harness's HTTP "
+        "server",
     ),
     "user-preemption": (
         UserPreemption,

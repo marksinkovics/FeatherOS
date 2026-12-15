@@ -9,7 +9,10 @@
 namespace FeatherOS::Network::Device
 {
 
+// Takes virtio-net first, then an Intel e1000e-family NIC.
 bool Initialize(const void* platform_data, uint64_t hhdm_offset);
+// The driver's name for the boot log.
+const char* Name();
 // Resets the device, which then takes and sends no frames until Restart.
 void Stop();
 // Starts a stopped device again with empty queues.
@@ -19,6 +22,8 @@ MacAddress Address();
 bool Transmit(const uint8_t* frame, size_t length);
 // Blocks until a frame arrives, which is never while stopped. Only one task may receive.
 size_t Receive(uint8_t (&frame)[MaximumFrameSize]);
+// Driver diagnostics lines for /proc/netstat; 0 and an empty string when the driver has none.
+size_t FormatStats(char* buffer, size_t capacity);
 
 } // namespace FeatherOS::Network::Device
 

@@ -210,11 +210,15 @@ Outcome Exchange(const Client& client, const uint8_t* message, size_t length, ui
 uint64_t Acquire(const Client& client, Dhcp::Reply* ack)
 {
     unsigned attempt = 0;
+    const uint64_t started = Now();
     for (;;)
     {
-        if (attempt == QuietAttempts)
+        // Each later attempt is logged with its time, so a boot log shows when the server was
+        // still silent.
+        if (attempt >= QuietAttempts)
         {
-            puts("dhcp: no answer from a DHCP server; still trying");
+            printf("dhcp: no answer from a DHCP server after %lu s; still trying\n",
+                   static_cast<unsigned long>((Now() - started) / 1000));
         }
         const uint64_t timeout = Dhcp::DiscoverTimeout(attempt);
         ++attempt;
@@ -424,7 +428,14 @@ int main(int argc, char** argv)
     featheros_network current;
     if (featheros_network_settings(nullptr, &current, 0) < 0)
     {
-        printf("dhcp: %s\n", strerror(errno));
+        if (errno == ENETUNREACH)
+        {
+            puts("dhcp: no network device; dmesg shows why");
+        }
+        else
+        {
+            printf("dhcp: %s\n", strerror(errno));
+        }
         return 1;
     }
     Client client = {};

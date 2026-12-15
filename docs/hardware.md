@@ -108,6 +108,13 @@ Firmware-enabled x2APIC and a gated 8254 PIT, listed here until M45, are handled
 
 **Power-off restarted the machine** (ThinkPad T480, 20L6S6WQ00): Shut Down printed every shutdown line, the machine went silent and powered on again a second later. Likely a pending or enabled wake event. Before entering S5 the kernel now disables every GPE and PM1 enable (setting `PCIEXP_WAKE_DIS`), clears their status bits, and turns off the xHCI ports' wake bits and the controller's PCI PME; confirmed on this machine on 2026-12-08. The power button still turns it on.
 
+## 6a. Wired network (e1000e)
+
+`src/kernel/network/e1000e/` drives Intel e1000e-family NICs (82574 and the I217/I218/I219 PHY-on-chipset parts); virtio-net is taken first when both are present. On an I219 whose firmware is not valid (FWSM bit 15 clear) the driver wakes the PHY from SMBus mode, leaves ULP in the host's order and resets the PHY before autonegotiation (unverified against Intel documentation). The boot log has one `Network: e1000e PHY_CTRL=... phy_resets=...` reset line and `hardware link up, <n> Mb/s` lines with PHY checkpoints after the link comes up. `speedtest` with `tools/speedtest_server.sh` on the host measures throughput.
+
+- ThinkPad T480, I219-LM (`8086:15d7`): links at 1000 Mb/s full duplex, confirmed on 2026-12-14 (225 Mb/s measured with `speedtest`). DHCP got no lease at boot on the text entry: the stick has no disk, the RAM root has no `/sbin`, and the kernel refused the dhcp service's `view=` naming it (`init: cannot start dhcp`). init now leaves missing view paths out; the `nodisk` smoke checks the lease.
+- QEMU `NIC=e1000e` (82574): the `NETWORK_TEST` smoke passes on x86-64 and aarch64 (2026-12-15). Earlier aarch64 runs timed out only while the host was loaded; no driver cause was found.
+
 ## 7. The boot splash (M38, manual)
 
 The stick's desktop entry boots with `boot=splash`; the text entry and every test stay verbose. To remove the splash, press `e` at Limine's menu and delete the word. It was measured only in QEMU (`docs/design/M38.md` section 8); on hardware check:

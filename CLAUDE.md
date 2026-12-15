@@ -14,6 +14,7 @@ One short line per item; summaries in `docs/status.md`, full records in `docs/mi
 - **UI testing (M48, merged into `main` 2026-12-09):** plan `docs/plans/ui-testing.md`, record `docs/milestones/M48.md`; host harness (paths, input, goldens, pictures, compositor time), guest `uitest` with `ACCESS_TEST`; manual: "Host UI tests" in `docs/development/gui.md`. T8 and T9 (shell and Calculator in the harness) merged into `main` 2026-12-10 (matrix 250/250).
 - **M49 screenshots and input injection:** merged into `main` 2026-12-11 (`docs/milestones/M49.md`; matrix 245/252 on b064ebfb; the 7 failures (three 300 s timeouts, three pixel mismatches, one slow screenshot stage) passed when re-run alone, `108_x86_64_compositor_1080p` on the second try; host load average was about 74). M50 frame pacing is an idea, design only.
 - **Night run on `feat/taskmanager`** (plan `docs/plans/taskmanager.md`, summary `docs/handover.md`; awaiting the owner's merge into `main`): Task Manager, clock calendar, `dock.position`, games in windows; M44 Parts D and F built. Matrix result in the handover.
+- **Wired Ethernet (e1000e, `feat/e1000e`):** 82574 and I217-I219; the T480 I219-LM links at 1000 Mb/s (2026-12-14); NETWORK smoke passes with `NIC=e1000e` on both arches (`docs/hardware.md` 6a).
 - **Known hard limits:** `docs/limits.md`. Read it before changing a size, a limit or a filesystem, storage, network or process behaviour.
 
 ## Branches

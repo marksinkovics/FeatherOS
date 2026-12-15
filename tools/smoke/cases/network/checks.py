@@ -1,6 +1,7 @@
 import re
 import socket
 
+from smoke.boot import NETWORK_E1000E_MESSAGE
 from smoke.cases.network.expected import (
     EXPECTED_ARP,
     EXPECTED_LINK_DOWN_OUTPUT,
@@ -128,6 +129,11 @@ def CheckTransfers(case, result):
 
 def CheckNetwork(case, result):
     output = result.output
+    if (
+        getattr(case.args, "nic", "virtio") == "e1000e"
+        and NETWORK_E1000E_MESSAGE not in output
+    ):
+        return "the e1000e device did not come up"
     if EXPECTED_ARP not in output:
         return "ARP did not resolve the gateway"
     if EXPECTED_NETWORK not in output:

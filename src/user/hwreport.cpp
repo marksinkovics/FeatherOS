@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <featheros/disk.h>
+#include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <string.h>
@@ -21,10 +22,11 @@ constexpr char Usage[] = "usage: hwreport [--save]";
 constexpr char Help[] =
     "usage: hwreport [--save]\n"
     "Prints what this machine is to the kernel: the screen, the local APIC, the timer's\n"
-    "calibration, the USB devices, the disks, 'fbbench --quick' (which paints the screen for a\n"
-    "moment) and the kernel log. --save, for uid 0, writes it to logs/report-N.txt on the log\n"
-    "partition of a FeatherOS USB stick, then ejects the stick, or only unmounts the\n"
-    "partition when the stick does not report itself removable.";
+    "calibration, the USB devices, the disks, the network ('net' and /proc/netstat; with an\n"
+    "Intel e1000e NIC also 'dhcp' for at most 10 s and /proc/netstat again), 'fbbench --quick'\n"
+    "(which paints the screen for a moment) and the kernel log. --save, for uid 0, writes it\n"
+    "to logs/report-N.txt on the log partition of a FeatherOS USB stick, then ejects the\n"
+    "stick, or only unmounts the partition when the stick does not report itself removable.";
 
 // tools/make_usb_stick.sh puts this file on the log partition; no other volume is written.
 constexpr char Marker[] = "featheros-log";
@@ -32,9 +34,13 @@ constexpr unsigned MaximumReports = 999;
 constexpr size_t LogCapacity = 64 * 1024;
 constexpr size_t PartitionsCapacity = 8 * 1024;
 constexpr size_t PathSize = 96;
+constexpr size_t NetStatCapacity = 2 * 1024;
+// Long enough for a few DHCP discovers, an offer and the request.
+constexpr unsigned DhcpSeconds = 10;
 
 char kernel_log[LogCapacity + 1];
 char partitions[PartitionsCapacity + 1];
+char netstat[NetStatCapacity + 1];
 
 struct Output
 {
@@ -96,7 +102,8 @@ int ReadText(const char* path, char* buffer, size_t capacity)
     return error;
 }
 
-void Run(Output& output, const char* title, char* const* arguments)
+// Runs the program for at most limit_seconds (0: until it exits), then stops it with SIGTERM.
+void Run(Output& output, const char* title, char* const* arguments, unsigned limit_seconds = 0)
 {
     output.Line("== ", title);
     posix_spawn_file_actions_t actions;
@@ -121,6 +128,22 @@ void Run(Output& output, const char* title, char* const* arguments)
         return;
     }
     int status = 0;
+    if (limit_seconds > 0)
+    {
+        for (unsigned waited = 0; waited < limit_seconds; ++waited)
+        {
+            if (waitpid(child, &status, WNOHANG) == child)
+            {
+                output.Line(WIFEXITED(status) && WEXITSTATUS(status) == 0 ? "exited" : "failed");
+                return;
+            }
+            sleep(1);
+        }
+        kill(child, SIGTERM);
+        waitpid(child, &status, 0);
+        output.Line("stopped after the time limit");
+        return;
+    }
     if (waitpid(child, &status, 0) != child || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
     {
         output.Line("failed");
@@ -141,6 +164,17 @@ void HardwareLines(Output& output)
         }
         line += end != nullptr ? length + 1 : length;
     }
+}
+
+void ShowNetStat(Output& output, const char* title)
+{
+    output.Line(title);
+    const int error = ReadText("/proc/netstat", netstat, NetStatCapacity);
+    if (error != 0)
+    {
+        output.Line(strerror(error));
+    }
+    output.Text(netstat);
 }
 
 void WriteReport(Output& output)
@@ -172,6 +206,20 @@ void WriteReport(Output& output)
         output.Line(strerror(partitions_error));
     }
     output.Text(partitions);
+
+    char net[] = "/system/net";
+    char* net_arguments[] = {net, nullptr};
+    Run(output, "net", net_arguments);
+    ShowNetStat(output, "== /proc/netstat");
+    // The e1000e lines tell whether frames left and arrived; a DHCP attempt makes traffic.
+    if (strstr(netstat, "e1000e:") != nullptr)
+    {
+        char dhcp[] = "/system/dhcp";
+        char* dhcp_arguments[] = {dhcp, nullptr};
+        Run(output, "dhcp (stopped after 10 s)", dhcp_arguments, DhcpSeconds);
+        ShowNetStat(output, "== /proc/netstat after dhcp");
+        ReadText("/proc/kmsg", kernel_log, LogCapacity);
+    }
 
     char fbbench[] = "/system/fbbench";
     char quick[] = "--quick";

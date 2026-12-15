@@ -85,6 +85,7 @@ SMP_MESSAGE = f"KERN/I: SMP: {QEMU_CPU_COUNT} CPUs online with IPIs and timers"
 # it answers neighbor solicitations for fec0::2 as 52:56 and the address's
 # last 32 bits.
 NETWORK_MESSAGE = "KERN/I: Network: virtio-net 52:54:00:12:34:56"
+NETWORK_E1000E_MESSAGE = "KERN/I: Network: e1000e 52:54:00:12:34:56"
 # init's DHCP client leases slirp's only address.
 NETWORK_DHCP_MESSAGE = "KERN/I: Network: IPv4 10.0.2.15/24 via 10.0.2.2"
 DHCP_LEASED_MESSAGE = b"dhcp: leased "

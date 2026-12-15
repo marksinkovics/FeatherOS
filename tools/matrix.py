@@ -161,6 +161,7 @@ CASES = [
     *Both(31, "shutdown", POWER_TEST="shutdown"),
     *Both(33, "reboot", POWER_TEST="reboot"),
     *Both(35, "network", NETWORK_TEST=ON),
+    *Both(540, "network_e1000e", NETWORK_TEST=ON, NIC="e1000e"),
     # Optimization can expose what -O0 hides, such as a missing volatile.
     *Both(37, "shell_release", SHELL_TEST=ON, build_type="Release"),
     *Both(39, "ext3_root", ROOT_TEST=ON, KERNEL_ROOT="vda3"),
@@ -568,6 +569,9 @@ CASES = [
     # folder-grants.md D8: injected input and accessibility actions cannot
     # answer the portal's Full Disk Access dialog.
     *Both(502, "apps_fullaccess", APPS_TEST=ON, APPS_PART="fullaccess"),
+    # speedtest against the harness's HTTP server, over both versions, with a
+    # body that never ends stopped by -t.
+    *Both(570, "speedtest", NETWORK_TEST=ON, NETWORK_PART="speedtest"),
     # Eject in Files under desktop (APPS_PART=files-usb, U2b): uitest
     # right-clicks the stick's row and takes Eject; the kernel's line, the
     # places line and the mounts line of Files' --log show the stick gone.
@@ -848,6 +852,7 @@ def Environment(arch, build_type, settings=None, out_dir=None):
         "OUT_DIR",
         "KERNEL_ROOT",
         "DISK_BUS",
+        "NIC",
         "KERNEL_USB",
         "KERNEL_RECOVERY",
         "KERNEL_USBHID",
