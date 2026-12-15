@@ -73,6 +73,14 @@ uint32_t ReportedMode(const TarHeader& header)
     {
         bits = 0;
     }
+#ifdef FEATHEROS_PROBE
+    // The probe's secret (system/probe.conf) is packed 0600; only the owner, root, may read it.
+    constexpr uint64_t OtherReadBit = 04;
+    if ((bits & OtherReadBit) == 0)
+    {
+        return 0400U;
+    }
+#endif
     const uint32_t mode = (bits & OwnerExecuteBit) != 0 ? 0555U : 0444U;
     return mode | (static_cast<uint32_t>(bits) & SetIdBits);
 }

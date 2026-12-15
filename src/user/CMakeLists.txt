@@ -18,6 +18,9 @@ set(FEATHEROS_PROGRAMS
     trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app viewer:viewer taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot portal:desktop/portal/portal_main portaltest:portaltest grantprobe:grantprobe
     timezone:timezone
 )
+if (FEATHEROS_PROBE)
+    list(APPEND FEATHEROS_PROGRAMS probe:probe nicdbg:nicdbg)
+endif ()
 # Programs that define _start themselves instead of linking the C library's, which calls main.
 # The kernel's own tests run test_program and read the raw arguments block; hardening runs
 # entryregs to see the registers a new program and thread start with.
@@ -408,6 +411,9 @@ add_library(featheros_user_support STATIC
     ${SRCROOT}/kernel/framebuffer/console_font.c
     zone_list.cpp
 )
+if (FEATHEROS_PROBE)
+    target_sources(featheros_user_support PRIVATE probe_protocol.cpp)
+endif ()
 set(FEATHEROS_USER_C_FLAGS ${FEATHEROS_USER_FLAGS})
 list(REMOVE_ITEM FEATHEROS_USER_C_FLAGS -fno-rtti)
 target_compile_options(featheros_user_support PRIVATE

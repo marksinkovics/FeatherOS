@@ -63,6 +63,7 @@ add_executable(featheros_unit_tests
     kernel/network/arp_tests.cpp
     kernel/network/checksum_tests.cpp
     kernel/network/e1000e_tests.cpp
+    kernel/network/e1000e_debug_tests.cpp
     kernel/network/ethernet_tests.cpp
     kernel/network/icmp_tests.cpp
     kernel/network/icmpv6_tests.cpp
@@ -134,6 +135,7 @@ add_executable(featheros_unit_tests
     support/scheduler_stubs.cpp
     support/terminal_device.cpp
     support/legacy_term.cpp
+    user/probe_protocol_tests.cpp
     user/vt/vt_bounds_tests.cpp
     user/vt/vt_differential_tests.cpp
     user/vt/vt_fixture_tests.cpp
@@ -514,6 +516,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/network/arp.cpp"
     "${FEATHEROS_ROOT}/src/kernel/network/checksum.cpp"
     "${FEATHEROS_ROOT}/src/kernel/network/e1000e/controller.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/network/e1000e/debug_request.cpp"
     "${FEATHEROS_ROOT}/src/kernel/network/e1000e/rings.cpp"
     "${FEATHEROS_ROOT}/src/kernel/network/ethernet.cpp"
     "${FEATHEROS_ROOT}/src/kernel/network/icmp.cpp"
@@ -760,6 +763,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/auth/migration.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/new_user.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/sha256.cpp"
+    "${FEATHEROS_ROOT}/src/user/probe_protocol.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/shadow.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/shadow_file.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/ticket.cpp"

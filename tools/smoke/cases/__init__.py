@@ -29,6 +29,7 @@ from smoke.cases.pci import Pci
 from smoke.cases.pixels import Pixels
 from smoke.cases.polish import PolishCase
 from smoke.cases.power import Power
+from smoke.cases.probe import Probe
 from smoke.cases.recovery import Recovery
 from smoke.cases.root import RootOption
 from smoke.cases.root_disk import RootDisk
@@ -62,8 +63,10 @@ from smoke.cases.wm import Wm
 
 def NetworkCase(args):
     part = os.environ.get("NETWORK_PART", "")
-    if part not in ("", "speedtest"):
-        raise ValueError(f"NETWORK_PART={part} is not speedtest")
+    if part not in ("", "speedtest", "probe"):
+        raise ValueError(f"NETWORK_PART={part} is not speedtest or probe")
+    if part == "probe":
+        return Probe(args)
     return Speedtest(args) if part else Network(args)
 
 

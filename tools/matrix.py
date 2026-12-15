@@ -572,6 +572,17 @@ CASES = [
     # speedtest against the harness's HTTP server, over both versions, with a
     # body that never ends stopped by -t.
     *Both(570, "speedtest", NETWORK_TEST=ON, NETWORK_PART="speedtest"),
+    # The remote probe (a PROBE_BUILD=ON image) on an e1000e: init starts it,
+    # it reaches the harness's probe server through slirp and runs nicdbg,
+    # signed both ways.
+    *Both(
+        572,
+        "network_probe",
+        NETWORK_TEST=ON,
+        NETWORK_PART="probe",
+        NIC="e1000e",
+        build_type="Probe",
+    ),
     # Eject in Files under desktop (APPS_PART=files-usb, U2b): uitest
     # right-clicks the stick's row and takes Eject; the kernel's line, the
     # places line and the mounts line of Files' --log show the stick gone.
@@ -881,7 +892,13 @@ def Environment(arch, build_type, settings=None, out_dir=None):
         environment.pop(key, None)
     environment.update(settings or {})
     environment["ARCH"] = arch
-    environment["BUILD_TYPE"] = build_type
+    # "Probe" is a Debug build with the remote probe, in its own folder.
+    environment["BUILD_TYPE"] = (
+        "Debug" if build_type == "Probe" else build_type
+    )
+    environment["PROBE_BUILD"] = "ON" if build_type == "Probe" else "OFF"
+    environment.pop("PROBE_ADDRESS", None)
+    environment.pop("PROBE_SECRET_FILE", None)
     environment["KERNEL_TESTS"] = "ON"
     if out_dir is not None:
         environment["OUT_DIR"] = out_dir

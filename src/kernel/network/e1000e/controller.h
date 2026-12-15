@@ -209,6 +209,16 @@ public:
     bool ReadPhy(uint16_t phy_register, uint16_t* value);
     uint32_t PhyId() const;
     uint32_t ReadRegister(uint32_t offset);
+#ifdef FEATHEROS_PROBE
+    // For /proc/nicdbg, which bounds the offsets.
+    void WriteRegister(uint32_t offset, uint32_t value);
+    uint32_t ReadConfig(uint16_t offset);
+    // One PHY access at address phy (0: the page 0 address), with the page selected first and page
+    // 0 selected after when page is not 0, under the MDIO ownership and retry the driver uses.
+    // *mdi_control receives MDIC as the last cycle left it.
+    bool DebugPhy(bool write, uint16_t phy, uint16_t page, uint16_t phy_register, uint16_t* value,
+                  uint32_t* mdi_control);
+#endif
     // The caller serializes this with itself.
     const Counters& AccumulateCounters();
     // I219 without PHY access (unverified): pins the MAC to the speed and duplex STATUS reports

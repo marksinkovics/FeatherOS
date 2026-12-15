@@ -14,6 +14,10 @@ std::atomic<uint64_t> rx_packets{0};
 std::atomic<uint64_t> tx_bytes{0};
 std::atomic<uint64_t> tx_packets{0};
 std::atomic<uint64_t> rx_dropped{0};
+std::atomic<uint64_t> drop_link_down{0};
+std::atomic<uint64_t> drop_malformed{0};
+std::atomic<uint64_t> drop_multicast{0};
+std::atomic<uint64_t> drop_other_unicast{0};
 
 } // namespace
 
@@ -67,6 +71,14 @@ InterfaceCounters ReadInterfaceCounters()
             rx_dropped.load(std::memory_order_relaxed)};
 }
 
+DropReasons ReadDropReasons()
+{
+    return {drop_link_down.load(std::memory_order_relaxed),
+            drop_malformed.load(std::memory_order_relaxed),
+            drop_multicast.load(std::memory_order_relaxed),
+            drop_other_unicast.load(std::memory_order_relaxed)};
+}
+
 bool AcceptFrame(const uint8_t* frame, size_t length, const MacAddress& local, bool link_up,
                  EthernetFrame* parsed)
 {
@@ -82,6 +94,13 @@ bool AcceptFrame(const uint8_t* frame, size_t length, const MacAddress& local, b
     else
     {
         rx_dropped.fetch_add(1, std::memory_order_relaxed);
+        std::atomic<uint64_t>& reason =
+            !link_up ? drop_link_down
+            : frame == nullptr || length < EthernetHeaderSize || length > MaximumFrameSize
+                ? drop_malformed
+            : (frame[0] & 1) != 0 ? drop_multicast
+                                  : drop_other_unicast;
+        reason.fetch_add(1, std::memory_order_relaxed);
     }
     return accepted;
 }

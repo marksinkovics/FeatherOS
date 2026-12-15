@@ -13,11 +13,19 @@
 # every entry. SCREEN=WxH|auto (default 1920x1080) is the desktop entry's screen; auto leaves it to
 # Limine. LIMINE_DEFAULT_ENTRY=1|2 (default 1) is the entry the menu starts with.
 # SCALE=100|125|150|200 (default 100): a value above 100 adds /etc/session to the initramfs.
+# PROBE=<ip>:<port> needs a PROBE_BUILD=ON build (build/x86_64-probe, the default then) and adds
+# /system/probe.conf with that address and a new secret, also written to build/probe/secret for
+# tools/probe_server.py. The probe runs what that server sends as administrator: reformat the stick
+# afterwards (docs/development/build.md, "Remote probe").
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
-BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/build/x86_64}"
+if [ -n "${PROBE:-}" ]; then
+    BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/build/x86_64-probe}"
+else
+    BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/build/x86_64}"
+fi
 IMAGE="${1:-$BUILD_DIR/featheros-usb.img}"
 TIMEOUT="${LIMINE_TIMEOUT:-5}"
 CMDLINE="${KERNEL_CMDLINE:-}"
@@ -102,6 +110,21 @@ else
     printf 'no git history where this stick was made\n' >"$changes"
 fi
 COPYFILE_DISABLE=1 tar -rf "$initramfs" -C "$scale_dir" etc/changes.txt
+if [ -n "${PROBE:-}" ]; then
+    [[ "$PROBE" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+$ ]] || die "PROBE must be <ipv4>:<port>, not '$PROBE'"
+    grep -q '^FEATHEROS_PROBE:BOOL=ON$' "$BUILD_DIR/CMakeCache.txt" ||
+        die "PROBE needs a PROBE_BUILD=ON build; $BUILD_DIR has no remote probe"
+    mkdir "$scale_dir/system"
+    python3 "$SCRIPT_DIR/probe_config.py" secret "$ROOT_DIR/build/probe/secret"
+    python3 "$SCRIPT_DIR/probe_config.py" conf "$scale_dir/system/probe.conf" "$PROBE" \
+        "$ROOT_DIR/build/probe/secret"
+    if tar --version 2>/dev/null | grep -q bsdtar; then
+        owner=(--uid 0 --gid 0)
+    else
+        owner=(--owner=0 --group=0)
+    fi
+    COPYFILE_DISABLE=1 tar -rf "$initramfs" "${owner[@]}" -C "$scale_dir" system/probe.conf
+fi
 
 # One menu entry from configs/x86_64/limine.conf's: name, screen (auto: no line), kernel arguments.
 entry() {

@@ -1080,6 +1080,43 @@ uint32_t Controller::ReadRegister(uint32_t offset)
     return hardware_.Read32(offset);
 }
 
+#ifdef FEATHEROS_PROBE
+void Controller::WriteRegister(uint32_t offset, uint32_t value)
+{
+    hardware_.Write32(offset, value);
+}
+
+uint32_t Controller::ReadConfig(uint16_t offset)
+{
+    return hardware_.ReadConfig32(offset);
+}
+
+bool Controller::DebugPhy(bool write, uint16_t phy, uint16_t page, uint16_t phy_register,
+                          uint16_t* value, uint32_t* mdi_control)
+{
+    const uint16_t address = phy == 0 ? phy_address_ : phy;
+    if (!AcquireMdio())
+    {
+        *mdi_control = hardware_.Read32(MdiControl);
+        return false;
+    }
+    bool done = page == 0 || PhyAccess(MdiOpWrite, address, PhyPageSelect,
+                                       static_cast<uint16_t>(page << PhyPageShift), nullptr, true);
+    if (done)
+    {
+        done = PhyAccess(write ? MdiOpWrite : MdiOpRead, address, phy_register, write ? *value : 0,
+                         write ? nullptr : value, true);
+    }
+    *mdi_control = mdi_result_;
+    if (page != 0)
+    {
+        PhyAccess(MdiOpWrite, address, PhyPageSelect, 0, nullptr, false);
+    }
+    ReleaseMdio();
+    return done;
+}
+#endif
+
 const Counters& Controller::AccumulateCounters()
 {
     counters_.good_transmitted += hardware_.Read32(GoodPacketsTransmitted);

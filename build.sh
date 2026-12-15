@@ -75,6 +75,10 @@ _usage() {
     printf 'SHELL_UI_TEST=ON runs desktop with the shell process (deskshell) and checks its bar, its log lines and a restart; SHELL_UI_PART=bar (default) or dock adds the dock stand-in, feather the Feather popover, drag the drags to the dock and the desktop icons.\n'
     printf 'TIMEZONE_TEST=ON sets time zones with the timezone program in the shell and checks date and ls -l against the host.\n'
     printf 'NETWORK_TEST=ON NETWORK_PART=speedtest runs speedtest against the harness'\''s HTTP server instead of the network session.\n'
+    printf 'PROBE_BUILD=ON builds the remote probe (probe, nicdbg, /proc/nicdbg; docs/development/build.md, "Remote probe") in build/<arch>-probe.\n'
+    printf 'It runs what a remote Mac sends as administrator: never ship such an image. PROBE_ADDRESS=<ipv4>:<port> puts that server and a new secret\n'
+    printf '(build/probe/secret) into its ISO; tools/make_usb_stick.sh PROBE=<ipv4>:<port> does the same for a stick.\n'
+    printf 'NETWORK_TEST=ON NETWORK_PART=probe NIC=e1000e PROBE_BUILD=ON: the started probe runs a command for the harness'\''s probe server.\n'
     printf 'POLISH_TEST=ON runs desktop with the shell and checks its notices; POLISH_PART=states (default): the almost-full disk and an app that quit; scale (with SCALE=200 SCREEN=1920x1080): the desktop, the gallery, a Terminal and the login screen against guirender.\n'
     printf 'SESSION_TEST=ON boots the session=desktop image headless with a password on the account (the disk'"'"'s feather) and checks the login and lock screens against guirender session (build it with ./build.sh unit-test first); SESSION_PART=lock (a wrong and a right password, Super+L, keys and a click that must not reach the window under the lock, the greeter, the compositor and desktop killed while locked; the default) session (no password and the desktop shell: log out, a hung window, log in again, restart, shut down) refuse (the same disk: an unsaved Notes cancels a log out, Log Out Anyway ends it) idle (the same disk with lock.idle=1: a key postpones the lock, then it locks and Enter opens) zone (a password and /etc/timezone: the login and lock screens show local time) autologin (the password account with autologin=feather: the start-up login, lock, log out, a desktop restart and a second boot) restart (the compositor killed under the Calculator, also while locked: the window comes back with its digits) or mount (no password: T26, a hostile ext4 stick mounted, unmounted and ejected through desktop, and T30'"'"'s refused callers).\n'
     printf 'LIMINE_TIMEOUT=N makes the ISO'"'"'s Limine wait N seconds at its menu (default 0, which hides it).\n'
@@ -114,11 +118,15 @@ _require_tools() {
 }
 
 _build_dir() {
+    local suffix=""
     if [ "$BUILD_TYPE" = Release ]; then
-        printf '%s/build/%s-release\n' "$SCRIPT_DIR" "$ARCH"
-    else
-        printf '%s/build/%s\n' "$SCRIPT_DIR" "$ARCH"
+        suffix=-release
     fi
+    # A probe build never shares a folder with an image that may leave the machine.
+    if _is_on "${PROBE_BUILD:-OFF}"; then
+        suffix="$suffix-probe"
+    fi
+    printf '%s/build/%s%s\n' "$SCRIPT_DIR" "$ARCH" "$suffix"
 }
 
 # Where an image and what runs it go, so runs of one build can happen side by side.
@@ -533,9 +541,14 @@ build() {
     if _is_on "${KERNEL_TESTS:-OFF}" || [ -n "$test_mode" ]; then
         kernel_tests=ON
     fi
-    _print "Build $ARCH ($BUILD_TYPE, kernel test hooks $kernel_tests)"
+    local probe=OFF
+    if _is_on "${PROBE_BUILD:-OFF}"; then
+        probe=ON
+    fi
+    _print "Build $ARCH ($BUILD_TYPE, kernel test hooks $kernel_tests, remote probe $probe)"
     cmake --fresh "$SCRIPT_DIR" -G Ninja -DARCH="$ARCH" -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
-        -DFEATHEROS_SWIFTC="$swiftc" -DFEATHEROS_KERNEL_TESTS="$kernel_tests"
+        -DFEATHEROS_SWIFTC="$swiftc" -DFEATHEROS_KERNEL_TESTS="$kernel_tests" \
+        -DFEATHEROS_PROBE="$probe"
 
     time cmake --build . --parallel
     _image_inputs
@@ -567,6 +580,11 @@ _image_inputs() {
         "$SCRIPT_DIR/initramfs/init.desktop.conf" \
         "$SCRIPT_DIR/initramfs/sample.json" "$SCRIPT_DIR/initramfs/http-request.txt" \
         "$SCRIPT_DIR/initramfs/http-response.txt" "$system_dir/"
+    # The probe idles until an image's /system/probe.conf names a server; the initramfs's etc/
+    # subfolders never reach /etc, so it is a built-in service.
+    if _is_on "${PROBE_BUILD:-OFF}"; then
+        printf 'respawn probe\n' | tee -a "$system_dir/init.conf" >>"$system_dir/init.desktop.conf"
+    fi
     # LOGIN_FALLBACK_TEST: init must find no /system/init.conf and start its own fallback.
     if _is_on "${LOGIN_FALLBACK_TEST:-OFF}"; then
         rm "$system_dir/init.conf"
@@ -604,6 +622,10 @@ _image_inputs() {
     export COPYFILE_DISABLE=1
     (cd "$root_dir" && tar -cf "$initramfs_path" -- system etc srv)
     python3 "$SCRIPT_DIR/tools/check_set_id.py" --archive "$initramfs_path"
+    if ! _is_on "${PROBE_BUILD:-OFF}"; then
+        python3 "$SCRIPT_DIR/tools/probe_config.py" check-absent "$initramfs_path" \
+            "$build_dir/kernel.elf" || exit 1
+    fi
     make -B -C "$SCRIPT_DIR/deps/limine" limine
 
     if [ "$ARCH" = "aarch64" ]; then
@@ -738,7 +760,22 @@ iso() {
     # archive stays as built.
     local scale
     scale=$(_interface_scale)
-    if _is_on "${LOGIN_FALLBACK_TEST:-OFF}" || [ "$scale" != 100 ]; then
+    local probe_secret="${PROBE_SECRET_FILE:-$SCRIPT_DIR/build/probe/secret}"
+    if _is_on "${NETWORK_TEST:-OFF}" && [ "${NETWORK_PART:-}" = probe ]; then
+        # The harness's probe server listens on this port; slirp's 10.0.2.2 is the host.
+        PROBE_PORT=$(python3 "$SCRIPT_DIR/tools/probe_config.py" port)
+        PROBE_ADDRESS="10.0.2.2:$PROBE_PORT"
+        probe_secret="$out_dir/probe/secret"
+        export PROBE_PORT PROBE_SECRET_FILE="$probe_secret"
+    fi
+    if [ -n "${PROBE_ADDRESS:-}" ]; then
+        if ! grep -q '^FEATHEROS_PROBE:BOOL=ON$' "$build_dir/CMakeCache.txt"; then
+            _err "PROBE_ADDRESS needs a PROBE_BUILD=ON build; $build_dir has no remote probe."
+            exit 1
+        fi
+        python3 "$SCRIPT_DIR/tools/probe_config.py" secret "$probe_secret"
+    fi
+    if _is_on "${LOGIN_FALLBACK_TEST:-OFF}" || [ "$scale" != 100 ] || [ -n "${PROBE_ADDRESS:-}" ]; then
         local repack_dir="$out_dir/initramfs-repack"
         rm -rf "$repack_dir"
         mkdir -p "$repack_dir"
@@ -748,6 +785,10 @@ iso() {
         fi
         if [ "$scale" != 100 ]; then
             printf 'scale=%s\n' "$scale" >"$repack_dir/etc/session"
+        fi
+        if [ -n "${PROBE_ADDRESS:-}" ]; then
+            python3 "$SCRIPT_DIR/tools/probe_config.py" conf "$repack_dir/system/probe.conf" \
+                "$PROBE_ADDRESS" "$probe_secret"
         fi
         export COPYFILE_DISABLE=1
         (cd "$repack_dir" && tar -cf "$iso_root/initramfs.tar" -- system etc srv)

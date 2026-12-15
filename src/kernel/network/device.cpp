@@ -111,4 +111,11 @@ size_t FormatStats(char* buffer, size_t capacity)
     return backend == Backend::E1000e ? E1000eNic::FormatStats(buffer, capacity) : 0;
 }
 
+#ifdef FEATHEROS_PROBE
+size_t Debug(const char* request, size_t request_length, char* reply, size_t capacity)
+{
+    return E1000eNic::Debug(request, request_length, reply, capacity);
+}
+#endif
+
 } // namespace FeatherOS::Network::Device

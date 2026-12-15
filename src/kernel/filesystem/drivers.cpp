@@ -367,6 +367,33 @@ public:
         return CopyFromMemory(node, size, offset, buffer, length, bytes_read);
     }
 
+#ifdef FEATHEROS_PROBE
+    bool IsRequestFile(const char* path) override
+    {
+        return Procfs::IsRequestFile(path);
+    }
+
+    bool IsRequestNode(const Node& node) override
+    {
+        return Procfs::IsRequestNumber(node.payload);
+    }
+
+    // The whole write is the request, whatever the offset; the reply replaces the text.
+    bool Write(Node* node, uint64_t* size, uint64_t /*offset*/, const void* buffer, uint64_t length,
+               uint64_t* bytes_written, bool /*reserve*/) override
+    {
+        if (!Procfs::IsRequestNumber(node->payload) || node->id == 0)
+        {
+            return false;
+        }
+        auto* text = reinterpret_cast<char*>(static_cast<uintptr_t>(node->id));
+        *size = Procfs::RunRequest(static_cast<const char*>(buffer), length, text,
+                                   Procfs::MaximumRequestFileSize);
+        *bytes_written = length;
+        return true;
+    }
+#endif
+
     void Close(const Node& node) override
     {
         if (node.id != 0)

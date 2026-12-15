@@ -28,6 +28,12 @@ add_executable(${KERNEL_BINARY})
 if (FEATHEROS_KERNEL_TESTS)
     target_compile_definitions(${KERNEL_BINARY} PRIVATE FEATHEROS_KERNEL_TESTS)
 endif ()
+# The remote probe (docs/development/build.md, "Remote probe"): it runs what a Mac sends as
+# administrator, so it is never in a default image.
+option(FEATHEROS_PROBE "Build the remote probe, nicdbg and /proc/nicdbg" OFF)
+if (FEATHEROS_PROBE)
+    add_compile_definitions(FEATHEROS_PROBE=1)
+endif ()
 
 set(SRCROOT ${PROJECT_SOURCE_DIR})
 

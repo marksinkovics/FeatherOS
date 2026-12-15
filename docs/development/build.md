@@ -78,6 +78,17 @@ Limine's menu is hidden by default (`timeout: 0` in `configs/<arch>/limine.conf`
 
 The stick's `limine.conf` has two entries: `FeatherOS` (`session=desktop boot=splash`, at `SCREEN=WxH|auto`, 1920x1080 by default) and `FeatherOS (text console)` at 1024x768. The desktop entry runs on the RAM root, so nothing it changes is kept. `SCALE=100|200` stages `/etc/session` in the stick's initramfs.
 
+## Remote probe
+
+**Warning: it runs what the Mac sends as administrator; anyone holding the stick can read the secret; reformat the stick afterwards; never ship an ON image.**
+
+The remote probe lets a Mac run shell commands on a test machine, for driver work on hardware without a serial port. It exists only in a `PROBE_BUILD=ON` build (CMake `FEATHEROS_PROBE`, OFF by default), which goes to `build/<arch>-probe` (`-release-probe` for Release). Only that build has `probe`, `nicdbg` and the kernel's `/proc/nicdbg` (e1000e registers, PHY and counters, the one write `/proc` accepts), the boot-log warning `remote probe active`, the `REMOTE PROBE` prefix on the desktop bar's clock and `respawn probe` in both `/system/init*.conf`. Every OFF build checks its `initramfs.tar` and `kernel.elf` for `probe_server`, `nicdbg` and `probe.conf` (`tools/probe_config.py check-absent`) and fails if one is there.
+
+- **Connection.** `probe` connects out only, to the address in `/system/probe.conf` (`address=<ipv4>:<port>`, `secret=<64 hex>`, mode 0600, readable by root only), retrying every 1 to 10 s until the network is up and after every drop; it listens on no port. An image without the file idles. Commands and results carry an HMAC-SHA256 under the secret over a nonce the probe picks per connection and a sequence number, so a wrong signature or a replayed command ends the connection (`src/user/probe_protocol.cpp`).
+- **Stick.** `PROBE_BUILD=ON ./build.sh --arch x86_64 build`, then `PROBE=<mac-ip>:<port> bash tools/make_usb_stick.sh`: it refuses a build without the probe, writes a new secret to `build/probe/secret` (gitignored) for each stick, and fixes that address in the stick's `/system/probe.conf`. `PROBE_ADDRESS=<ipv4>:<port>` does the same for an ISO.
+- **Mac.** `python3 tools/probe_server.py --listen <ip>:<port>` waits for the probe with `build/probe/secret`; `python3 tools/probe.py <command>` runs one through it.
+- **Test.** `PROBE_BUILD=ON NETWORK_TEST=ON NETWORK_PART=probe NIC=e1000e ./build.sh --arch <arch> test`: `build.sh` picks a free port and a secret in the output folder, the harness serves them on 127.0.0.1 and the probe init started runs `nicdbg stats` (matrix cases 572 and 573, build `Probe`). Unit tests: `[probe]` and the e1000e debug requests.
+
 ## Interface Scale
 
 `SCALE=100|200 ./build.sh ...` (default 100) stages `/etc/session` with `scale=` in the ISO's initramfs and on the test disk. `desktop` reads it (`session/session_config`: a regular file of uid 0, at most 1 KiB, the last `scale=` line, only `200` gives 200%) and starts the compositor with `--scale 2000`, so the login screen and every session have that one scale and nothing changes it while the system runs. Settings shows it read only. Use 200% with a large screen, e.g. `SCALE=200 SCREEN=1920x1080`.

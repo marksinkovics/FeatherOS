@@ -22,6 +22,7 @@ enum class Kind : uint8_t
     DiskStats,
     NetStat,
     Accounts,
+    NicDebug,
     ProcessDirectory,
     ProcessStatusFile,
     ProcessMapsFile,
@@ -38,6 +39,9 @@ constexpr char FsstatName[] = "fsstat";
 constexpr char DiskStatsName[] = "diskstats";
 constexpr char NetStatName[] = "netstat";
 constexpr char AccountsName[] = "accounts";
+#ifdef FEATHEROS_PROBE
+constexpr char NicDebugName[] = "nicdbg";
+#endif
 constexpr const char* FixedNames[] = {MemoryInfoName, SystemStatName, MountsName, UsbName,
                                       KernelLogName,  PartitionsName, FsstatName, DiskStatsName,
                                       NetStatName,    AccountsName};
@@ -50,6 +54,9 @@ constexpr char MapsName[] = "maps";
 constexpr char ViewName[] = "view";
 
 Source source = {};
+#ifdef FEATHEROS_PROBE
+RequestHandler request_handler = nullptr;
+#endif
 
 bool Equals(const char* left, const char* right)
 {
@@ -136,6 +143,12 @@ Kind Classify(const char* path, uint64_t* process_id)
     {
         return Kind::Accounts;
     }
+#ifdef FEATHEROS_PROBE
+    if (Equals(path, NicDebugName))
+    {
+        return Kind::NicDebug;
+    }
+#endif
     const char* rest;
     if (!ParseProcessId(path, process_id, &rest) || !ProcessExists(*process_id))
     {
@@ -215,6 +228,8 @@ uint64_t SerialNumber(Kind kind, uint64_t process_id)
         return RootSerialNumber + 9;
     case Kind::Accounts:
         return RootSerialNumber + 10;
+    case Kind::NicDebug:
+        return RootSerialNumber + 11;
     case Kind::ProcessDirectory:
         return FirstProcessSerialNumber + 4 * process_id;
     case Kind::ProcessStatusFile:
@@ -240,6 +255,8 @@ Attributes DescribeNode(Kind kind, uint64_t process_id)
         return {0440, 0, AdministratorGroup};
     case Kind::Root:
         return {0555, 0, 0};
+    case Kind::NicDebug:
+        return {0600, 0, 0};
     case Kind::ProcessDirectory:
     case Kind::ProcessStatusFile:
     case Kind::ProcessMapsFile:
@@ -659,6 +676,10 @@ bool Generate(const char* path, char* buffer, size_t* length)
         }
         break;
     }
+    case Kind::NicDebug:
+        buffer[0] = '\0';
+        formatted = true;
+        break;
     case Kind::ProcessMapsFile:
         formatted = FormatMaps(process_id, buffer, MaximumMapsFileSize);
         break;
@@ -697,6 +718,8 @@ size_t FileCapacity(const char* path)
         return MaximumDiskstatsFileSize;
     case Kind::Accounts:
         return MaximumAccountsFileSize;
+    case Kind::NicDebug:
+        return MaximumRequestFileSize;
     case Kind::ProcessMapsFile:
         return MaximumMapsFileSize;
     case Kind::ProcessViewFile:
@@ -704,6 +727,57 @@ size_t FileCapacity(const char* path)
     default:
         return MaximumFileSize;
     }
+}
+
+bool IsRequestFile(const char* path)
+{
+#ifdef FEATHEROS_PROBE
+    uint64_t process_id = 0;
+    return path != nullptr && Classify(path, &process_id) == Kind::NicDebug;
+#else
+    (void)path;
+    return false;
+#endif
+}
+
+bool IsRequestNumber(uint64_t serial_number)
+{
+#ifdef FEATHEROS_PROBE
+    return serial_number == SerialNumber(Kind::NicDebug, 0);
+#else
+    (void)serial_number;
+    return false;
+#endif
+}
+
+void SetRequestHandler(RequestHandler handler)
+{
+#ifdef FEATHEROS_PROBE
+    request_handler = handler;
+#else
+    (void)handler;
+#endif
+}
+
+size_t RunRequest(const char* request, size_t request_length, char* reply, size_t capacity)
+{
+    if (capacity == 0)
+    {
+        return 0;
+    }
+    reply[0] = '\0';
+#ifdef FEATHEROS_PROBE
+    if (request_handler == nullptr)
+    {
+        return 0;
+    }
+    const size_t length = request_handler(request, request_length, reply, capacity);
+    return length < capacity ? length : 0;
+#else
+    (void)request;
+    (void)request_length;
+    return 0;
+#endif
 }
 
 bool ReadsVolumes(const char* path)
@@ -797,6 +871,10 @@ bool AttributesOfNumber(uint64_t serial_number, Attributes* attributes)
         if (serial_number == RootSerialNumber)
         {
             kind = Kind::Root;
+        }
+        if (IsRequestNumber(serial_number))
+        {
+            kind = Kind::NicDebug;
         }
     }
     if (kind == Kind::None)

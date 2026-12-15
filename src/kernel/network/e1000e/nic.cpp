@@ -5,6 +5,9 @@
 #include "kernel/klogger.h"
 #include "kernel/memory/dma.h"
 #include "kernel/network/e1000e/controller.h"
+#ifdef FEATHEROS_PROBE
+#include "kernel/network/e1000e/debug_request.h"
+#endif
 #include "kernel/network/e1000e/registers.h"
 #include "kernel/network/e1000e/rings.h"
 #include "kernel/pci/msi.h"
@@ -74,6 +77,18 @@ std::atomic<uint64_t> frames_sent = 0;
 std::atomic<uint64_t> frames_refused = 0;
 std::atomic<uint64_t> frames_received = 0;
 std::atomic<bool> restart_count_reset = false;
+// What /proc/nicdbg shows of interrupt delivery: calls of the handler, those that found no cause,
+// each ICR bit seen, and how the receive task's waits ended.
+std::atomic<uint64_t> interrupt_calls = 0;
+std::atomic<uint64_t> interrupt_empty = 0;
+std::atomic<uint64_t> cause_counts[32] = {};
+std::atomic<bool> interrupt_pending = false;
+std::atomic<uint64_t> wakes_by_interrupt = 0;
+std::atomic<uint64_t> wakes_by_timeout = 0;
+std::atomic<uint64_t> frames_after_interrupt = 0;
+std::atomic<uint64_t> frames_after_timeout = 0;
+// The receive task's own: whether its last wait ended by an interrupt.
+bool woken_by_interrupt = false;
 constexpr uint32_t LinkUnknown = UINT32_MAX;
 constexpr uint32_t LinkBits =
     E1000e::StatusLinkUp | E1000e::StatusFullDuplex | E1000e::StatusSpeedMask;
@@ -85,6 +100,8 @@ uint32_t autonegotiation_restarts = 0;
 std::atomic<uint64_t> started_ms = 0;
 uint32_t next_checkpoint = 0;
 bool first_link_seen = false;
+// Set by a reinit so the next link up starts the checkpoints again.
+std::atomic<bool> checkpoints_rearmed = false;
 // I219 (unverified): a link still down this long gets autonegotiation restarted, a few times.
 constexpr uint64_t LinkRetryMs = 10000;
 constexpr uint32_t MaximumAutonegotiationRestarts = 6;
@@ -105,10 +122,21 @@ bool Visit(const Pci::Function& function, void* context)
 
 void OnInterrupt(void*)
 {
-    if (controller == nullptr || controller->TakeCauses() == 0)
+    interrupt_calls.fetch_add(1, std::memory_order_relaxed);
+    const uint32_t causes = controller == nullptr ? 0 : controller->TakeCauses();
+    if (causes == 0)
     {
+        interrupt_empty.fetch_add(1, std::memory_order_relaxed);
         return;
     }
+    for (uint32_t bit = 0; bit < 32; ++bit)
+    {
+        if ((causes & (1U << bit)) != 0)
+        {
+            cause_counts[bit].fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    interrupt_pending.store(true, std::memory_order_relaxed);
     Sync::SpinLockGuard guard(receive_lock);
     Scheduler::WakeAll(receive_waiters);
 }
@@ -525,7 +553,7 @@ void WatchLink()
     if (up && started_ms.load(std::memory_order_relaxed) != 0)
     {
         LogLinkDetails("up", status);
-        if (!first_link_seen)
+        if (!first_link_seen || checkpoints_rearmed.exchange(false, std::memory_order_relaxed))
         {
             first_link_seen = true;
             started_ms.store(now, std::memory_order_relaxed);
@@ -740,6 +768,9 @@ size_t Receive(uint8_t (&frame)[MaximumFrameSize])
                 (static_cast<uint64_t>(Time::TicksPerSecond()) * wait_ms + 999) / 1000;
             Scheduler::WaitOn(receive_waiters, receive_lock,
                               Time::TickCount() + (ticks == 0 ? 1 : ticks));
+            woken_by_interrupt = interrupt_pending.exchange(false, std::memory_order_relaxed);
+            (woken_by_interrupt ? wakes_by_interrupt : wakes_by_timeout)
+                .fetch_add(1, std::memory_order_relaxed);
             continue;
         }
         size_t frame_length = 0;
@@ -757,6 +788,8 @@ size_t Receive(uint8_t (&frame)[MaximumFrameSize])
         if (frame_length > 0)
         {
             frames_received.fetch_add(1, std::memory_order_relaxed);
+            (woken_by_interrupt ? frames_after_interrupt : frames_after_timeout)
+                .fetch_add(1, std::memory_order_relaxed);
             return frame_length;
         }
     }
@@ -821,5 +854,158 @@ size_t FormatStats(char* buffer, size_t capacity)
     }
     return length;
 }
+
+#ifdef FEATHEROS_PROBE
+namespace
+{
+
+// The whole bring-up again at run time; the rings start even after a failed step, so the MAC
+// still sets the link up and the PHY autonegotiates with what it has.
+void Reinit(String::FormatBuffer& output)
+{
+    Sync::MutexGuard reset_guard(reset_mutex);
+    {
+        Sync::SpinLockGuard receive_guard(receive_lock);
+        Sync::SpinLockGuard transmit_guard(transmit_lock);
+        QuiesceLocked();
+    }
+    const bool reset = controller->Reset();
+    LogReset(reset ? "reinit" : "reinit failed");
+    {
+        Sync::SpinLockGuard receive_guard(receive_lock);
+        Sync::SpinLockGuard transmit_guard(transmit_lock);
+        StartLocked();
+    }
+    recover.store(false, std::memory_order_relaxed);
+    checkpoints_rearmed.store(true, std::memory_order_relaxed);
+    const E1000e::ResetReport& report = controller->LastReset();
+    output.Append(reset ? "ok" : "failed");
+    CountField(output, "phy_found", report.phy_found ? 1 : 0);
+    CountField(output, "host_ulp", report.host_ulp_exit ? 1 : 0);
+    CountField(output, "phy_resets", report.phy_resets);
+    HexField(output, "PHY_ID", controller->PhyId());
+    HexField(output, "OEM", report.phy_oem_bits);
+    HexField(output, "OEM_after", report.phy_oem_bits_after);
+    HexField(output, "ANAR", report.phy_advertisement);
+    HexField(output, "GBCR", report.phy_gigabit_control);
+    output.Append("\nstages:");
+    for (uint32_t index = 0; index < report.stage_count; ++index)
+    {
+        output.Append(" ");
+        output.Append(E1000e::PhyStageName(report.stages[index].stage));
+        output.Append("=");
+        HexField(output, "ID", report.stages[index].snapshot.identifier1);
+    }
+    output.Append("\n");
+}
+
+} // namespace
+
+size_t Debug(const char* request_text, size_t request_length, char* reply, size_t capacity)
+{
+    if (capacity == 0)
+    {
+        return 0;
+    }
+    reply[0] = '\0';
+    String::FormatBuffer output(reply, capacity);
+    E1000e::DebugRequest request;
+    if (controller == nullptr)
+    {
+        output.Append("error: no e1000e\n");
+    }
+    else if (!E1000e::ParseDebugRequest(request_text, request_length, &request))
+    {
+        output.Append("error: usage: stats | mac <offset> [value] | phy <page> <reg> [value] | "
+                      "phyat <addr> <page> <reg> [value] | cfg <offset> | reinit\n");
+    }
+    else if (request.operation == E1000e::DebugOperation::Stats)
+    {
+        output.Append("interrupts=");
+        output.Append(InterruptName());
+        CountField(output, "irq_calls", interrupt_calls.load(std::memory_order_relaxed));
+        CountField(output, "irq_empty", interrupt_empty.load(std::memory_order_relaxed));
+        CountField(output, "wake_irq", wakes_by_interrupt.load(std::memory_order_relaxed));
+        CountField(output, "wake_timeout", wakes_by_timeout.load(std::memory_order_relaxed));
+        CountField(output, "rx_after_irq", frames_after_interrupt.load(std::memory_order_relaxed));
+        CountField(output, "rx_after_timeout",
+                   frames_after_timeout.load(std::memory_order_relaxed));
+        output.Append("\nicr_bits:");
+        for (uint32_t bit = 0; bit < 32; ++bit)
+        {
+            const uint64_t count = cause_counts[bit].load(std::memory_order_relaxed);
+            if (count != 0)
+            {
+                output.Append(" ");
+                output.Append(static_cast<unsigned long long>(bit));
+                output.Append("=");
+                output.Append(static_cast<unsigned long long>(count));
+            }
+        }
+        const DropReasons drops = ReadDropReasons();
+        output.Append("\nrx_drop:");
+        CountField(output, "link_down", drops.link_down);
+        CountField(output, "malformed", drops.malformed);
+        CountField(output, "multicast", drops.multicast);
+        CountField(output, "other_unicast", drops.other_unicast);
+        HexField(output, "IMS", controller->ReadRegister(E1000e::InterruptMaskSet));
+        output.Append("\n");
+        size_t used = 0;
+        while (output.Good() && used < capacity && reply[used] != '\0')
+        {
+            ++used;
+        }
+        if (output.Good() && used < capacity)
+        {
+            FormatStats(reply + used, capacity - used);
+        }
+    }
+    else if (request.operation == E1000e::DebugOperation::Reinit)
+    {
+        Reinit(output);
+    }
+    else if (request.operation == E1000e::DebugOperation::ReadConfig)
+    {
+        HexField(output, "cfg", controller->ReadConfig(static_cast<uint16_t>(request.offset)));
+        output.Append("\n");
+    }
+    else
+    {
+        Sync::MutexGuard reset_guard(reset_mutex);
+        if (request.operation == E1000e::DebugOperation::WriteMac)
+        {
+            controller->WriteRegister(request.offset, request.value);
+        }
+        if (request.operation == E1000e::DebugOperation::ReadMac ||
+            request.operation == E1000e::DebugOperation::WriteMac)
+        {
+            HexField(output, "mac", controller->ReadRegister(request.offset));
+            output.Append("\n");
+        }
+        else
+        {
+            const bool write = request.operation == E1000e::DebugOperation::WritePhy;
+            auto value = static_cast<uint16_t>(request.value);
+            uint32_t mdi_control = 0;
+            const bool done = controller->DebugPhy(write, request.phy_address, request.page,
+                                                   request.phy_register, &value, &mdi_control);
+            output.Append(done ? "ok" : "failed");
+            if (!write)
+            {
+                HexField(output, "phy", value);
+            }
+            HexField(output, "MDIC", mdi_control);
+            output.Append("\n");
+        }
+    }
+    size_t length = 0;
+    while (length < capacity && reply[length] != '\0')
+    {
+        ++length;
+    }
+    return length;
+}
+
+#endif
 
 } // namespace FeatherOS::Network::E1000eNic

@@ -187,6 +187,16 @@ uint64_t Driver::ReadDirectoryFrom(const char* path, uint64_t* cursor, Directory
     return 0;
 }
 
+bool Driver::IsRequestFile(const char* /*path*/)
+{
+    return false;
+}
+
+bool Driver::IsRequestNode(const Node& /*node*/)
+{
+    return false;
+}
+
 bool Driver::IsReadOnly(const char* /*path*/)
 {
     return properties.read_only;

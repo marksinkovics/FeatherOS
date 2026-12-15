@@ -19,6 +19,9 @@
 #include "kernel/memory/page_allocator.h"
 #include "kernel/memory/user_copy.h"
 #include "kernel/memory/user_mappings.h"
+#ifdef FEATHEROS_PROBE
+#include "kernel/network/device.h"
+#endif
 #include "kernel/network/interface.h"
 #include "kernel/network/settings.h"
 #include "kernel/panic.h"
@@ -4971,6 +4974,9 @@ void Initialize(uint64_t offset)
                        Storage::FormatPartitions, DescribeMaps, ProcessFrom, VFS::DescribeVolume,
                        Storage::FormatDiskStats, Network::FormatInterfaceStats, DescribeView,
                        Accounts::Format});
+#ifdef FEATHEROS_PROBE
+    Procfs::SetRequestHandler(Network::Device::Debug);
+#endif
     Terminals::SetProcessHooks({InterruptGroup, CallerInterrupted, SignalGroup, HangUpSession});
     Memory::SetObjectOwnerHooks({ChargeObjectPages, UnchargeObjectPages});
     hhdm_offset = offset;

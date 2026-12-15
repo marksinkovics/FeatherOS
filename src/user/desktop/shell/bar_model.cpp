@@ -258,7 +258,12 @@ void BarModel::Update(const ShellMirror& mirror, const Session::Registry& regist
 
 void BarModel::SetClock(int64_t epoch_seconds)
 {
+#ifdef FEATHEROS_PROBE
+    // A probe image runs what a remote Mac sends as administrator; the bar must always say so.
+    m_clock = Text::Foreign("REMOTE PROBE  " + ClockText(epoch_seconds));
+#else
     m_clock = Text::Foreign(ClockText(epoch_seconds));
+#endif
 }
 
 void BarModel::SetCpu(int percent)

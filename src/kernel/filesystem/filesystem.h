@@ -221,6 +221,10 @@ public:
     virtual uint64_t ReadDirectoryFrom(const char* path, uint64_t* cursor, DirectoryEntry* entries,
                                        uint32_t capacity, uint32_t* count);
     virtual bool IsReadOnly(const char* path);
+    // A file that takes writes even though the mount is read-only: a request whose reply is read
+    // back from the same handle (/proc/nicdbg).
+    virtual bool IsRequestFile(const char* path);
+    virtual bool IsRequestNode(const Node& node);
     // Whether the filesystem can hold this kind of link at all, written or not.
     virtual bool SupportsLinks(LinkKind kind);
     // For the VFS path walk: the end of the first component of path that is a symbolic link,

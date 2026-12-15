@@ -31,6 +31,8 @@ constexpr size_t MaximumDiskstatsFileSize = 2048;
 // "accounts" holds one line for uid 0 and one for each of 32 accounts, of at most 84 bytes; its
 // size is reported as 0 like Linux's.
 constexpr size_t MaximumAccountsFileSize = 33 * 84 + 1;
+// "nicdbg" holds the reply to the last request written to the handle (E1000eNic::Debug).
+constexpr size_t MaximumRequestFileSize = 3072;
 constexpr uint32_t MaximumCpus = 16;
 // "maps" lists the image, the heap, every stack slot and every region: at most 2 + 16 + 256 lines
 // of 66 bytes; its size is reported as 0 like Linux's.
@@ -196,6 +198,11 @@ struct Source
     uint64_t (*accounts)(char* buffer, uint64_t capacity) = nullptr;
 };
 
+// Runs a request written to /proc/nicdbg and writes the NUL-terminated reply; returns its length.
+// It sleeps. Only a FEATHEROS_PROBE kernel has the file; elsewhere this is ignored.
+using RequestHandler = size_t (*)(const char* request, size_t request_length, char* reply,
+                                  size_t capacity);
+
 void SetSource(const Source& source);
 // The buffer size Generate needs for path.
 size_t FileCapacity(const char* path);
@@ -217,6 +224,13 @@ void ReadRootFrom(uint64_t* cursor, Filesystem::DirectoryEntry* entries, uint32_
 // for a path that does not exist or a number that names nothing.
 bool AttributesOf(const char* path, Attributes* attributes);
 bool AttributesOfNumber(uint64_t serial_number, Attributes* attributes);
+void SetRequestHandler(RequestHandler handler);
+// The one file that takes writes on the read-only mount, by path or by Find's number; it is not
+// listed, and its mode (0600, uid 0) is what keeps others out.
+bool IsRequestFile(const char* path);
+bool IsRequestNumber(uint64_t serial_number);
+// Runs a request written to it; the reply replaces the handle's text. Returns the reply's length.
+size_t RunRequest(const char* request, size_t request_length, char* reply, size_t capacity);
 
 } // namespace FeatherOS::Procfs
 

@@ -975,6 +975,9 @@ void ConfigureAccounts()
     LogPciDevices(logger, boot_info);
     MountAndVerifyDisk(logger, boot_info);
     LogBootSummary(logger, boot_info.memory_summary);
+#ifdef FEATHEROS_PROBE
+    logger.Warning("remote probe active: this image runs commands a remote Mac sends");
+#endif
     RunConsole(logger, boot_info);
 }
 

@@ -46,6 +46,17 @@ struct InterfaceCounters
 };
 
 InterfaceCounters ReadInterfaceCounters();
+
+// Why AcceptFrame refused frames; multicast is a group address other than broadcast and IPv6's.
+struct DropReasons
+{
+    uint64_t link_down;
+    uint64_t malformed;
+    uint64_t multicast;
+    uint64_t other_unicast;
+};
+
+DropReasons ReadDropReasons();
 // Parses a received frame and keeps it when the link is up and it is for local, the broadcast
 // address or an IPv6 multicast group (RFC 2464). The one place receive counts: an accepted frame
 // adds to rx_packets and rx_bytes, any other to rx_dropped.
