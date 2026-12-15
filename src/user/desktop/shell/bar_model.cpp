@@ -260,10 +260,15 @@ void BarModel::SetClock(int64_t epoch_seconds)
 {
 #ifdef FEATHEROS_PROBE
     // A probe image runs what a remote Mac sends as administrator; the bar must always say so.
-    m_clock = Text::Foreign("REMOTE PROBE  " + ClockText(epoch_seconds));
+    m_clock = Text::Foreign("REMOTE PROBE  " + ClockText(epoch_seconds, m_twelve_hour));
 #else
-    m_clock = Text::Foreign(ClockText(epoch_seconds));
+    m_clock = Text::Foreign(ClockText(epoch_seconds, m_twelve_hour));
 #endif
+}
+
+void BarModel::SetTwelveHour(bool twelve_hour)
+{
+    m_twelve_hour = twelve_hour;
 }
 
 void BarModel::SetCpu(int percent)

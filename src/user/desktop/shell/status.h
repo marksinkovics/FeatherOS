@@ -47,9 +47,10 @@ int CpuPercent(const CpuSample& before, const CpuSample& now);
 // "18%", or "--%" for a negative percent.
 std::string CpuText(int percent);
 
-std::string ClockText(int64_t epoch_seconds);
+// `twelve_hour` shows 9:41 AM instead of 09:41 (`clock.24h=off`).
+std::string ClockText(int64_t epoch_seconds, bool twelve_hour = false);
 // The lock screen's two lines (M43 1.6): `09:41` and `Monday 30 November`.
-std::string ClockTime(int64_t epoch_seconds);
+std::string ClockTime(int64_t epoch_seconds, bool twelve_hour = false);
 std::string ClockDate(int64_t epoch_seconds);
 
 // Auto mode (M44 D31): light from 07:00 up to 19:00 by the clock the bar shows, dark otherwise.

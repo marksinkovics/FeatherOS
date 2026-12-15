@@ -277,6 +277,18 @@ bool ApplyKnown(std::string_view key, std::string_view value, Settings* settings
         settings->lock_idle_minutes =
             ok ? (value == "off" ? 0 : number) : settings->lock_idle_minutes;
     }
+    else if (key == "wm.snap")
+    {
+        ok = Switch(value, &settings->snap_windows);
+    }
+    else if (key == "workspaces.wrap")
+    {
+        ok = Switch(value, &settings->wrap_workspaces);
+    }
+    else if (key == "clock.24h")
+    {
+        ok = Switch(value, &settings->clock_24h);
+    }
     else
     {
         return false;
@@ -384,7 +396,7 @@ constexpr const char* KnownKeys[] = {
     "notify.dnd",           "notify.seconds",    "mouse.scroll",     "mouse.speed",
     "mouse.primary",        "mouse.size",        "keyboard.layout",  "keyboard.repeat_delay",
     "keyboard.repeat_rate", "screenshot.folder", "lock.idle",        "desktop.icons",
-    "desktop.menu"};
+    "desktop.menu",         "wm.snap",           "workspaces.wrap",  "clock.24h"};
 
 // The value as the file writes it; false for a key the shell has no field for.
 bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
@@ -493,6 +505,18 @@ bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
     else if (key == "desktop.menu")
     {
         *value = onoff(settings.desktop_menu);
+    }
+    else if (key == "wm.snap")
+    {
+        *value = onoff(settings.snap_windows);
+    }
+    else if (key == "workspaces.wrap")
+    {
+        *value = onoff(settings.wrap_workspaces);
+    }
+    else if (key == "clock.24h")
+    {
+        *value = onoff(settings.clock_24h);
     }
     else if (key == "lock.idle")
     {
@@ -638,7 +662,9 @@ Wire::SetLook LookOf(const Settings& settings)
                  (settings.keyboard_layout << Wire::LookLayoutShift) |
                  ((settings.repeat_delay / 10) << Wire::LookRepeatDelayShift) |
                  (settings.repeat_rate << Wire::LookRepeatRateShift) |
-                 (settings.swap_buttons ? Wire::LookSwapButtons : 0U);
+                 (settings.swap_buttons ? Wire::LookSwapButtons : 0U) |
+                 (settings.snap_windows ? 0U : Wire::LookNoSnapping) |
+                 (settings.wrap_workspaces ? Wire::LookWrapWorkspaces : 0U);
     look.workspace_count = settings.workspaces;
     look.pointer_size = settings.pointer_size;
     look.pointer_speed = settings.pointer_speed;

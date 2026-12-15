@@ -319,6 +319,16 @@ TEST_CASE("auto mode is light from 07:00 up to 19:00 by the bar's clock", "[bar]
     }
 }
 
+TEST_CASE("bar clock texts in 12 hours", "[bar]")
+{
+    CHECK(ClockText(Clock("2026-11-30 09:41"), true) == "Mon 30 Nov  9:41 AM");
+    CHECK(ClockText(Clock("2026-11-30 00:05"), true) == "Mon 30 Nov  12:05 AM");
+    CHECK(ClockText(Clock("2026-11-30 12:00"), true) == "Mon 30 Nov  12:00 PM");
+    CHECK(ClockText(Clock("2026-11-30 23:59"), true) == "Mon 30 Nov  11:59 PM");
+    CHECK(ClockTime(Clock("2026-11-30 13:07"), true) == "1:07 PM");
+    CHECK(ClockTime(Clock("2026-11-30 13:07"), false) == "13:07");
+}
+
 TEST_CASE("bar clock texts", "[bar]")
 {
     CHECK(ClockText(Clock("2026-11-30 09:41")) == "Mon 30 Nov  09:41");

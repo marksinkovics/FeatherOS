@@ -595,6 +595,10 @@ CASES = [
     # to Light by keys (the window turns light and desktop.conf holds it, read
     # by debugfs), Super+W closes the window and Super+, opens it again.
     *Both(240, "apps_settings", APPS_TEST=ON, APPS_PART="settings"),
+    # Settings' search, snapping, wrap, 24-hour and Auto rows
+    # (APPS_PART=settings-more): each reached by search and changed by keys;
+    # wm.snap, workspaces.wrap, clock.24h and theme.mode in desktop.conf.
+    *Both(412, "apps_settings_more", APPS_TEST=ON, APPS_PART="settings-more"),
     # Terminal under desktop (APPS_PART=terminal, M44 A4): echo, vi, top, a
     # 1 MiB cat with a key typed, and a word copied by double click in one
     # window and pasted in the other; the screens logged by --log, read by

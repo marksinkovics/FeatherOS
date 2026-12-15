@@ -472,6 +472,21 @@ void Desk::StartOpens()
     FadeWindows(windows, timeline);
 }
 
+bool Desk::StepWorkspace(int32_t direction)
+{
+    const int64_t count = m_manager.WorkspaceCount();
+    int64_t next = int64_t{m_manager.Workspace()} + direction;
+    if (next < 1 || next > count)
+    {
+        if ((m_look.flags & Wire::LookWrapWorkspaces) == 0)
+        {
+            return false;
+        }
+        next = next < 1 ? count : 1;
+    }
+    return SetWorkspace(static_cast<uint32_t>(next));
+}
+
 bool Desk::SetWorkspace(uint32_t workspace)
 {
     const uint32_t from = m_manager.Workspace();
@@ -2786,7 +2801,9 @@ void Desk::DragTitle(int32_t x, int32_t y)
     }
     m_grab.rectangle = Wm::MovedFrame(m_grab.rectangle, m_grab.offset_x, m_grab.offset_y, x, y,
                                       m_manager.GetArea());
-    m_grab.zone = Wm::DetectZone(x, y, m_manager.GetArea(), m_scale);
+    m_grab.zone = (m_look.flags & Wire::LookNoSnapping) != 0
+                      ? Wm::Zone::None
+                      : Wm::DetectZone(x, y, m_manager.GetArea(), m_scale);
     m_dirty = true;
 }
 
@@ -3256,7 +3273,8 @@ bool Desk::TakeKey(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t tim
     // Tab, Grave, O, F5 and the digits open or change a view: what a press on the shell's popovers
     // and Quill would end by itself ends first, and then the key acts.
     if (shortcut == Wm::Shortcut::Overview || shortcut == Wm::Shortcut::Switcher ||
-        shortcut == Wm::Shortcut::WindowMenu || shortcut == Wm::Shortcut::SwitchWorkspace)
+        shortcut == Wm::Shortcut::WindowMenu || shortcut == Wm::Shortcut::SwitchWorkspace ||
+        shortcut == Wm::Shortcut::WorkspaceBack || shortcut == Wm::Shortcut::WorkspaceForward)
     {
         EndShellLayers();
     }
@@ -3271,6 +3289,7 @@ bool Desk::TakeKey(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t tim
     }
     // The open overview takes the table's keys but the digits, O, Tab and Grave.
     if (m_overview.IsOpen() && shortcut != Wm::Shortcut::SwitchWorkspace &&
+        shortcut != Wm::Shortcut::WorkspaceBack && shortcut != Wm::Shortcut::WorkspaceForward &&
         shortcut != Wm::Shortcut::Switcher)
     {
         return true;
@@ -3278,6 +3297,11 @@ bool Desk::TakeKey(uint16_t code, KeyKind kind, uint32_t modifiers, uint32_t tim
     if (shortcut == Wm::Shortcut::SwitchWorkspace)
     {
         SetWorkspace(Wm::WorkspaceOfKey(code));
+        return true;
+    }
+    if (shortcut == Wm::Shortcut::WorkspaceBack || shortcut == Wm::Shortcut::WorkspaceForward)
+    {
+        StepWorkspace(shortcut == Wm::Shortcut::WorkspaceForward ? 1 : -1);
         return true;
     }
     if (shortcut == Wm::Shortcut::Switcher)

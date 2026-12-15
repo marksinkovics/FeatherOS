@@ -139,6 +139,23 @@ struct Parts
     int64_t minute;
 };
 
+std::string HourMinute(const Parts& parts, bool twelve_hour)
+{
+    char text[16];
+    if (!twelve_hour)
+    {
+        snprintf(text, sizeof(text), "%02d:%02d", static_cast<int>(parts.hour),
+                 static_cast<int>(parts.minute));
+    }
+    else
+    {
+        const int hour = static_cast<int>(parts.hour % 12 == 0 ? 12 : parts.hour % 12);
+        snprintf(text, sizeof(text), "%d:%02d %s", hour, static_cast<int>(parts.minute),
+                 parts.hour < 12 ? "AM" : "PM");
+    }
+    return text;
+}
+
 Parts PartsOf(int64_t epoch_seconds)
 {
     epoch_seconds = ZoneSeconds(epoch_seconds);
@@ -167,26 +184,21 @@ std::string CpuText(int percent)
     return percent < 0 ? std::string("--%") : std::to_string(percent) + "%";
 }
 
-std::string ClockText(int64_t epoch_seconds)
+std::string ClockText(int64_t epoch_seconds, bool twelve_hour)
 {
     static const char* const Weekdays[] = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
     static const char* const Months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                          "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
     const Parts parts = PartsOf(epoch_seconds);
     char text[32];
-    snprintf(text, sizeof(text), "%s %d %s  %02d:%02d", Weekdays[parts.weekday],
-             static_cast<int>(parts.civil.day), Months[parts.civil.month - 1],
-             static_cast<int>(parts.hour), static_cast<int>(parts.minute));
-    return text;
+    snprintf(text, sizeof(text), "%s %d %s  ", Weekdays[parts.weekday],
+             static_cast<int>(parts.civil.day), Months[parts.civil.month - 1]);
+    return text + HourMinute(parts, twelve_hour);
 }
 
-std::string ClockTime(int64_t epoch_seconds)
+std::string ClockTime(int64_t epoch_seconds, bool twelve_hour)
 {
-    const Parts parts = PartsOf(epoch_seconds);
-    char text[8];
-    snprintf(text, sizeof(text), "%02d:%02d", static_cast<int>(parts.hour),
-             static_cast<int>(parts.minute));
-    return text;
+    return HourMinute(PartsOf(epoch_seconds), twelve_hour);
 }
 
 std::string ClockDate(int64_t epoch_seconds)

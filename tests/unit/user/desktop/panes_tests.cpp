@@ -212,7 +212,8 @@ TEST_CASE(
 {
     const std::set<std::string_view> expected = {
         "wallpaper",        "screenshot.folder", "dock.position",  "dock.size", "dock.autohide",
-        "workspaces.count", "notify.dnd",        "notify.seconds", "lock.idle"};
+        "workspaces.count", "wm.snap",    "workspaces.wrap", "clock.24h",
+        "notify.dnd",        "notify.seconds", "lock.idle"};
     std::set<std::string_view> keys;
     for (const char* const id : {"desktop", "dockset", "menubar", "workspaces", "notify"})
     {
@@ -247,7 +248,7 @@ TEST_CASE(
         }
     }
     CHECK(keys == expected);
-    CHECK(SP::FindPane("menubar")->rows.size() == 3);
+    CHECK(SP::FindPane("menubar")->rows.size() == 4);
 }
 
 TEST_CASE("settings: every pane has its own glyph, and Quill shows it in the group's colour",

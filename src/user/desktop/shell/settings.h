@@ -59,6 +59,9 @@ struct Settings
     bool desktop_icons = true;
     bool desktop_menu = true;
     uint32_t lock_idle_minutes = 0; // off, 1, 5, 15, 30
+    bool snap_windows = true;       // wm.snap: a title drag to an edge snaps; the keys always do
+    bool wrap_workspaces = false;
+    bool clock_24h = true;
 
     // Every other line, in order: the keys that do nothing yet (`favorites`, ...)
     // and the ones a later version wrote. Written back as they were.

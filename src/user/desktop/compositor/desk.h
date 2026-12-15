@@ -215,6 +215,8 @@ public:
     // The view goes to workspace `workspace` (Control+1 to 9, the overview); popups end. False for
     // the current one or a number beyond the count.
     bool SetWorkspace(uint32_t workspace);
+    // One desk back (-1) or on (1); false when it stays.
+    bool StepWorkspace(int32_t direction);
     // The window goes to a workspace (a title drag, the menu, the overview's drag); popups
     // end, and the focus moves on when it was the window's.
     bool MoveToWorkspace(SurfaceId window, uint32_t workspace);

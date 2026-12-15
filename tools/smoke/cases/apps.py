@@ -64,6 +64,7 @@ PARTS = (
     "terminal",
     "files",
     "settings",
+    "settings-more",
     "notes",
     "tasks",
     "tasks-admin",
@@ -514,6 +515,21 @@ TERM_SCROLLBAR = 12
 TERM_PROMPT = len("/tmp> ")
 TERM_FLOOD_STEPS = 14
 TERM_FLOOD_SECONDS = 80
+# Settings' rows without a shell key before (M44 D31): the search words, then
+# the keys that change the row (a switch pane has the way back and the row,
+# and one Tab reaches the row); the lines the shell must have written.
+SETTINGS_MORE_ROWS = (
+    ("snap", ("tab", "spc")),
+    ("wrap", ("tab", "spc")),
+    ("24-hour", ("tab", "spc")),
+    ("appear", ("tab", "tab", "right", "right")),
+)
+SETTINGS_MORE_LINES = (
+    "wm.snap=off",
+    "workspaces.wrap=on",
+    "clock.24h=off",
+    "theme.mode=auto",
+)
 KEY_NAMES = {" ": "spc", "/": "slash", ".": "dot", "-": "minus"}
 
 
@@ -538,7 +554,8 @@ class Apps(GamesPart, ShellUi):
         if self.apps_part not in PARTS:
             raise RuntimeError(
                 f"APPS_PART={self.apps_part} is not terminal, files, "
-                "settings, notes, tasks, tasks-admin, settings-admin, "
+                "settings, settings-more, notes, tasks, tasks-admin, "
+                "settings-admin, "
                 "viewer, viewer-jpeg, files-usb, files-drag, portal, "
                 "portalnotes, portaldrop, "
                 "together or games"
@@ -566,6 +583,7 @@ class Apps(GamesPart, ShellUi):
             "files-usb": "nop",
             "files-drag": "files,files2",
             "settings": "settings",
+            "settings-more": "settings",
             "terminal": "terminal,terminal2",
             "together": "terminal,files,settings",
             "games": self.GamesStarted(),
@@ -659,6 +677,9 @@ class Apps(GamesPart, ShellUi):
             return
         if self.apps_part == "settings":
             yield from self.SettingsMain()
+            return
+        if self.apps_part == "settings-more":
+            yield from self.SettingsMoreMain()
             return
         if self.apps_part == "files":
             yield from self.FilesMain()
@@ -2258,6 +2279,78 @@ class Apps(GamesPart, ShellUi):
         )
         time.sleep(SETTLE_SECONDS)
 
+    def SettingsMoreMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        for line in (
+            "mkdir /tmp/apps",
+            "echo name=Settings > /tmp/apps/settings.app",
+            "echo command=/system/settings >> /tmp/apps/settings.app",
+            "echo role=settings >> /tmp/apps/settings.app",
+            "echo flags=single >> /tmp/apps/settings.app",
+        ):
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Until(
+            mark,
+            "the Settings window",
+            lambda scene: self.Frame(scene, "Settings") is not None,
+        )
+        time.sleep(2)
+        yield from self.Switch("Settings")
+        # Each row is reached by search: the pane opens with only the rows
+        # that match, so the first Tab is the way back and the second the row.
+        for index, (query, keys) in enumerate(SETTINGS_MORE_ROWS):
+            if index > 0:
+                mark = len(self.out)
+                self.SuperKey("comma")
+                yield from self.Until(
+                    mark,
+                    "Super+, opened Settings",
+                    lambda scene: self.Frame(scene, "Settings") is not None,
+                )
+                time.sleep(2)
+                yield from self.Switch("Settings")
+            self.Tap("tab")
+            time.sleep(0.5)
+            self.TypeLine(query)
+            time.sleep(1.5)
+            for key in keys:
+                self.Tap(key)
+                time.sleep(0.5)
+            yield from self.Wait(SETTLE_SECONDS, f"{query} applied")
+            if index < len(SETTINGS_MORE_ROWS) - 1:
+                mark = len(self.out)
+                self.SuperKey("w")
+                yield from self.Until(
+                    mark,
+                    "the Settings window closed",
+                    lambda scene: self.Frame(scene, "Settings") is None,
+                )
+
+    def SettingsMoreCheck(self):
+        debugfs = FindE2fsprogs("debugfs")
+        e2fsck = FindE2fsprogs("e2fsck")
+        if debugfs is None or e2fsck is None:
+            return "debugfs not found; install e2fsprogs"
+        with tempfile.TemporaryDirectory() as work:
+            volume = Path(work) / "root.img"
+            volume.write_bytes(
+                PartitionBytes(self.args.disk, ROOT_START, FAT16_START)
+            )
+            subprocess.run([e2fsck, "-fy", str(volume)], capture_output=True)
+            conf = Debugfs(debugfs, str(volume), SETTINGS_FILE).decode()
+        lines = conf.split("\n")
+        for line in SETTINGS_MORE_LINES:
+            if line not in lines:
+                return f"{SETTINGS_FILE} does not hold {line}: {conf!r}"
+        return None
+
     def TogetherMain(self):
         self.stage = "waiting for the keyboard and the tablet"
         while b'"QEMU USB Tablet" hid' not in self.out:
@@ -2485,6 +2578,8 @@ class Apps(GamesPart, ShellUi):
             return self.TerminalCheck()
         if problem is None and self.apps_part == "settings":
             return self.SettingsCheck()
+        if problem is None and self.apps_part == "settings-more":
+            return self.SettingsMoreCheck()
         if problem is None and self.apps_part == "files":
             return self.FilesCheck()
         if problem is None and self.apps_part == "settings-admin":

@@ -96,6 +96,7 @@ public:
 
     // Before Open.
     void SetScale(int32_t scale);
+    void SetTwelveHour(bool twelve_hour);
     // `anchor_right` as in NoticePopover::Open.
     bool Open(int64_t epoch_seconds, int32_t output_width, int32_t anchor_right);
     void Close();
@@ -112,6 +113,7 @@ private:
 
     Hooks m_hooks;
     int32_t m_scale = 1000;
+    bool m_twelve_hour = false;
     UI::Window* m_window = nullptr;
     Wire::SetLayer m_placement = {};
     UI::Size m_size{0, 0};

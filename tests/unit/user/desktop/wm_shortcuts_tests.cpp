@@ -137,6 +137,11 @@ TEST_CASE("the arrows with Super snap, maximize, restore or minimize, and only p
         // client's.
         for (const uint32_t extra : {Shift, Control, Alt, Control | Shift})
         {
+            // Control with Left or Right steps the desks.
+            if (extra == Control && (key == KeyLeft || key == KeyRight))
+            {
+                continue;
+            }
             CHECK(Wm::LookupShortcut(key, Super | extra, true) == Shortcut::None);
         }
         CHECK(Wm::LookupShortcut(key, 0, false) == Shortcut::None);
@@ -231,6 +236,17 @@ TEST_CASE("Super+Shift+Alt+Esc is the compositor's own key, and only that chord"
     CHECK(Wm::LookupShortcut(KeyA, Super | Shift | Alt, true) == Shortcut::None);
     // With Control and Alt standing for Super the chord needs the real Super: Alt is spent.
     CHECK(Wm::LookupShortcut(KeyEsc, Control | Alt | Shift, true) == Shortcut::None);
+}
+
+TEST_CASE("Control and Super with Left or Right step the desks", "[wm][shortcuts]")
+{
+    CHECK(Wm::LookupShortcut(KeyLeft, Super | Control, true) == Shortcut::WorkspaceBack);
+    CHECK(Wm::LookupShortcut(KeyRight, Super | Control, true) == Shortcut::WorkspaceForward);
+    CHECK(Wm::LookupShortcut(KeyLeft, Super, true) == Shortcut::SnapLeft);
+    CHECK(Wm::LookupShortcut(KeyLeft, Control, false) == Shortcut::None);
+    CHECK(Wm::LookupShortcut(KeyRight, Super | Control | Shift, true) == Shortcut::None);
+    CHECK_FALSE(Wm::ActsOnWindow(Shortcut::WorkspaceBack));
+    CHECK_FALSE(Wm::ActsOnWindow(Shortcut::WorkspaceForward));
 }
 
 TEST_CASE("the shortcuts that act on a window are the ones a layer's keyboard takes", "[wm][shortcuts]")

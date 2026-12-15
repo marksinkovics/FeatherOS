@@ -349,6 +349,8 @@ void ShellApp::LoadSettings()
     ApplyBarItems();
     m_notices.SetSeconds(m_settings.notify_seconds);
     m_notices.SetDnd(m_settings.dnd);
+    m_bar.SetTwelveHour(!m_settings.clock_24h);
+    m_calendar.SetTwelveHour(!m_settings.clock_24h);
     SyncAutoMode();
     m_connection.SetLook(LookOf(m_settings));
     Say("look theme %u accent %u flags %u workspaces %u dnd %s seconds %u",
@@ -437,6 +439,13 @@ void ShellApp::ApplyAskedSettings(const Settings& before)
     if (before.dock_autohide != m_settings.dock_autohide)
     {
         ApplyAutoHide();
+    }
+    if (before.clock_24h != m_settings.clock_24h)
+    {
+        m_bar.SetTwelveHour(!m_settings.clock_24h);
+        m_calendar.SetTwelveHour(!m_settings.clock_24h);
+        RefreshBar();
+        m_calendar.Refresh(ClockSeconds());
     }
 }
 

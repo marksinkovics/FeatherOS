@@ -13900,3 +13900,32 @@ TEST_CASE("desk: a delivery is used up by one window or by the app dropping it",
         CHECK(FocusedWindow(rig) == rig.Id(A, 1));
     }
 }
+
+TEST_CASE("Control and Super with an arrow step the desks and wrap only when the look says so",
+          "[desk][workspace]")
+{
+    Rig rig;
+    Wire::SetLook look = {};
+    look.workspace_count = 3;
+    look.pointer_size = 32;
+    rig.desk.ShellLooked(look);
+    rig.Patience();
+    REQUIRE(rig.desk.SetWorkspace(3));
+    const auto step = [&rig](uint16_t code) {
+        rig.SuperDown();
+        rig.Tap(code, ModSuper | ModControl);
+        rig.SuperUp();
+        rig.Patience();
+    };
+    step(KeyRight);
+    CHECK(rig.desk.GetManager().Workspace() == 3);
+    look.flags = Wire::LookWrapWorkspaces;
+    rig.desk.ShellLooked(look);
+    rig.Patience();
+    step(KeyRight);
+    CHECK(rig.desk.GetManager().Workspace() == 1);
+    step(KeyLeft);
+    CHECK(rig.desk.GetManager().Workspace() == 3);
+    step(KeyLeft);
+    CHECK(rig.desk.GetManager().Workspace() == 2);
+}

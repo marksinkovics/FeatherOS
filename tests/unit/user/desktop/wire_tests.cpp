@@ -1510,7 +1510,7 @@ TEST_CASE("wire.look: the counts SetLook is checked against are the toolkit's", 
              [](SetLook& l) { l.flags = 9 << LookRepeatDelayShift; },
              [](SetLook& l) { l.flags = 201 << LookRepeatDelayShift; },
              [](SetLook& l) { l.flags = 61 << LookRepeatRateShift; },
-             [](SetLook& l) { l.flags = 1U << 25; },
+             [](SetLook& l) { l.flags = 1U << 27; },
              [](SetLook& l) { l.idle_seconds = MinIdleSeconds - 1; },
              [](SetLook& l) { l.idle_seconds = MaxIdleSeconds + 1; },
          })

@@ -198,6 +198,35 @@ TEST_CASE("every family, mode and accent is read and written", "[settings]")
     }
 }
 
+TEST_CASE("snapping, wrapping and the 24-hour clock are keys, and snapping and wrapping a look",
+          "[settings]")
+{
+    Settings settings = DefaultSettings();
+    bool changed = false;
+    CHECK(SettingAnswer("wm.snap", &settings, &changed) == "wm.snap=on");
+    CHECK(SettingAnswer("workspaces.wrap", &settings, &changed) == "workspaces.wrap=off");
+    CHECK(SettingAnswer("clock.24h", &settings, &changed) == "clock.24h=on");
+    CHECK((LookOf(settings).flags & (Wire::LookNoSnapping | Wire::LookWrapWorkspaces)) == 0);
+    CHECK(SettingAnswer("wm.snap=off", &settings, &changed) == "wm.snap=off");
+    CHECK(changed);
+    CHECK(SettingAnswer("workspaces.wrap=on", &settings, &changed) == "workspaces.wrap=on");
+    CHECK(SettingAnswer("clock.24h=off", &settings, &changed) == "clock.24h=off");
+    CHECK(SettingAnswer("clock.24h=maybe", &settings, &changed) == "clock.24h=");
+    const Wire::SetLook look = LookOf(settings);
+    CHECK((look.flags & Wire::LookNoSnapping) != 0);
+    CHECK((look.flags & Wire::LookWrapWorkspaces) != 0);
+    CHECK(ValidSetLook(look));
+    Wire::SetLook bad = look;
+    bad.flags |= 1U << 27;
+    CHECK_FALSE(ValidSetLook(bad));
+
+    const Settings read = Parse("wm.snap=off\nworkspaces.wrap=on\nclock.24h=off\n");
+    CHECK_FALSE(read.snap_windows);
+    CHECK(read.wrap_workspaces);
+    CHECK_FALSE(read.clock_24h);
+    CHECK(Parse(FormatSettings(read) + "\n").clock_24h == read.clock_24h);
+}
+
 TEST_CASE("the look carries the theme, the flags and the counts", "[settings]")
 {
     const Wire::SetLook defaults = LookOf(DefaultSettings());
@@ -747,7 +776,7 @@ TEST_CASE("settings relay T16: a key without a value is a question and changes n
     CHECK(SettingAnswer("theme.accent", &settings, &changed) == "theme.accent=coral");
     CHECK(SettingAnswer("theme.mode", &settings, &changed) == "theme.mode=light");
     CHECK(SettingAnswer("workspaces.count", &settings, &changed) == "workspaces.count=7");
-    CHECK(SettingAnswer("wm.snap", &settings, &changed) == "wm.snap=");
+    CHECK(SettingAnswer("wm.tile", &settings, &changed) == "wm.tile=");
     CHECK(FormatSettings(settings) == FormatSettings(before));
 }
 
@@ -769,7 +798,7 @@ TEST_CASE("settings relay T16: an unknown key or a value that is not valid is re
         "notify.seconds=11",
         "window.buttons=up",
         "wallpaper=cats",
-        "wm.snap=on",
+        "wm.tile=on",
         "lock.idle=7",
         "keyboard.rate=10",
         "nothing=1",

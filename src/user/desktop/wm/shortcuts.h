@@ -33,6 +33,10 @@ enum class Shortcut : uint8_t
     // Control with 1 to 9, without Super: the workspace of WorkspaceOfKey. A title drag takes its
     // window along.
     SwitchWorkspace,
+    // Control+Super with Left or Right: the previous or next desk; past either end it stops, or
+    // goes round when the look says wrap.
+    WorkspaceBack,
+    WorkspaceForward,
     // Tab and Grave, with Shift going back: the switcher opens, or steps.
     Switcher,
     // O: the overview opens, or closes.

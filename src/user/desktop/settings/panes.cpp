@@ -193,6 +193,13 @@ constexpr Row MenuBarRows[] = {
      {},
      NotAvailableYet},
     {"clock", "Clock", "Show the time", Control::Switch, {}, {}, NotAvailableYet},
+    {"clock24",
+     "24-hour clock",
+     "Show 13:00 rather than 1:00 PM",
+     Control::Switch,
+     "clock.24h",
+     {},
+     {}},
 };
 
 constexpr Row WorkspaceRows[] = {
@@ -203,14 +210,14 @@ constexpr Row WorkspaceRows[] = {
      "workspaces.count",
      WorkspaceCounts,
      {}},
-    {"snap", "Snap windows", "Fit a window to an edge", Control::Switch, {}, {}, NotAvailableYet},
+    {"snap", "Snap windows", "Fit a window dragged to an edge", Control::Switch, "wm.snap", {}, {}},
     {"wrap",
      "Wrap around",
      "Go from the last desk to the first",
      Control::Switch,
+     "workspaces.wrap",
      {},
-     {},
-     NotAvailableYet},
+     {}},
 };
 
 constexpr Row NotifyRows[] = {

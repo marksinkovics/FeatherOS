@@ -125,6 +125,8 @@ public:
     // Arrange must follow.
     void Update(const ShellMirror& mirror, const Session::Registry& registry);
     void SetClock(int64_t epoch_seconds);
+    // Takes effect at the next SetClock.
+    void SetTwelveHour(bool twelve_hour);
     // A negative percent is one not yet known. Arrange need not follow: the item's width is fixed.
     void SetCpu(int percent);
     void SetNetworkUp(bool up);
@@ -176,6 +178,7 @@ private:
     BarMenu m_feather_menu;
     BarMenu m_overflow_menu;
     Text::Foreign m_clock;
+    bool m_twelve_hour = false;
     Text::Foreign m_cpu;
     bool m_network_up = false;
     uint32_t m_workspace = 1;

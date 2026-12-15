@@ -85,6 +85,10 @@ Shortcut LookupShortcut(uint16_t code, uint32_t modifiers, bool super_held)
     {
         return Shortcut::Lock;
     }
+    if (rest == KeyModControl && (code == KeyLeft || code == KeyRight))
+    {
+        return code == KeyLeft ? Shortcut::WorkspaceBack : Shortcut::WorkspaceForward;
+    }
     const bool plain = rest == 0;
     const bool shifted = rest == KeyModShift;
     if (!plain && !shifted)
