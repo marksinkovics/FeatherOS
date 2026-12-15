@@ -23,7 +23,7 @@ What was read, and what was not, is at the end.
 |---|---|---|
 | Native toolchain: assembler, linker, C compiler, C++ subset; self-hosting as a stretch. Open decision: port TCC first (owner did not want to decide, 2026-10-27, session) | M17 | `docs/milestones/M17.md` |
 | Shell scripts (a POSIX `sh` subset) and a Python subset | M18 | `docs/milestones/M18.md` |
-| FAT32, exFAT, NTFS, APFS drivers, read then write; partitions mounted under `/media/<label>` | M19 Part 1 | `docs/milestones/M19.md` |
+| FAT32 and exFAT read-only and `/media/<label>` mounts (done 2026-12-15, `main`); NTFS, APFS, write support left | M19 Part 1 | `docs/milestones/M19.md` |
 | The laptop run: boot an x86-64 UEFI laptop from the stick and record the log (manual) | M19 Part 2 step 5b, and M45 item 8 | `docs/hardware.md` "Runs"; `docs/plans/gui-plan.md` M45 |
 | Split the shell smoke case into parallel sessions; start Debug cases while Release builds | M28 Part 3 (maybe) | `docs/milestones/M28.md` |
 | FeatherFS, a journaling filesystem of our own; the Feather Disk repository split | M31 (deferred after M29; design deferred again, owner, 2026-11-29) | `docs/milestones/M31.md` |
@@ -79,7 +79,7 @@ Proposed in the two designs, with a time but no plan yet:
 | Several outputs (more than one screen) | Left out of M39 | A display driver | L | `docs/design/M39.md` "Left out" |
 | Quill: a persistent file index; commands registered by apps | "Decide later"; M42 walks directories without an index | M42 A5 | M | `docs/design/GUI.md` 15, Open 1 |
 | The user picker and the guest account | Hidden while there is one user | Users (security design) | S | `docs/plans/gui-plan.md` D4, assumption 5 |
-| Battery and sound items in the menu bar, the Wi-Fi switch, the Sound and Power panes, Sleep | No drivers; shown disabled with the reason | ACPI, sound and Wi-Fi drivers | S each, after the drivers | `docs/plans/gui-plan.md` D16; `docs/design/GUI.md` 14 item 8 |
+| Battery item in the menu bar, the Wi-Fi switch, the Power pane, Sleep (sound item and Sound pane done 2026-12-15 on virtio-sound; HDA for the T480 not started) | No drivers; shown disabled with the reason | ACPI, sound and Wi-Fi drivers | S each, after the drivers | `docs/plans/gui-plan.md` D16; `docs/design/GUI.md` 14 item 8 |
 | The Sharing pane's remote shell | Listed as "planned" in the pane | The remote shell idea | S | `docs/design/GUI.md` 9 |
 | A saved document keeps the old file's mode, is flushed by itself (`fsync`) and checks its owner by a real uid | M42 A9a: libc has no `chmod`, `fchmod`, `fsync` or uid yet | rights S2a-4, S6 | S | `docs/plans/m42.md` run log |
 | A boot menu; the keyboard usable earlier in the boot; reduce motion at boot; a pointer during the boot picture | Left out of M38 | M38 | S each | `docs/design/M38.md` "Left out"; `docs/plans/gui-plan.md` assumption 14 |
@@ -100,7 +100,7 @@ Proposed in the two designs, with a time but no plan yet:
 | ~~M44: key repeat and pointer behaviour settings (delay, rate, swapped buttons, pointer size), the Keyboard pane~~ Done: key repeat and the Keyboard pane 2026-12-12; swapped buttons and pointer size in the Mouse pane 2026-12-13 | Owner, 2026-12-02: budget. The kernel's repeat stays | M44 Settings | M | `docs/design/M44.md` Scope, 1.6, D26 |
 | M44: a note or document for a running app (`ShellOpen`, `OpenNote`, `OpenDocument`); Files and Notes as one process with many windows that stays without one | Owner, 2026-12-02: budget. A launch is a new process; a running Settings is raised as it is | M44 S1 | S | `docs/design/M44.md` Scope, D2, D6 |
 | M44 Files: Info with the mode's switches, Delete Now (also for files on another volume), Quill's file results, the refresh every 2 s | Owner, 2026-12-02: budget. Files never unlinks; `chmod` and `rm` in Terminal | M44 Files | M | `docs/design/M44.md` Scope, D19, D21, D22 |
-| M44 Settings: search, Auto mode (`theme.mode=auto`), the snapping, wrap and 24-hour rows where the shell has no key | Owner, 2026-12-02: budget. Rows without a key are disabled | M44 Settings | S | `docs/design/M44.md` Scope, D31 |
+| ~~M44 Settings: search, Auto mode (`theme.mode=auto`), the snapping, wrap and 24-hour rows where the shell has no key~~ (done 2026-12-15, `main`) | Owner, 2026-12-02: budget. Rows without a key are disabled | M44 Settings | S | `docs/design/M44.md` Scope, D31 |
 | M44 Terminal: the grid's access node | Owner, 2026-12-02: budget | M44 Terminal, Y1 | S | `docs/design/M44.md` Scope, 1.3 |
 | M45b: drag and drop between apps, files in the clipboard, text drags | Owner, 2026-12-02: budget; designed, no tasks | M44 | L | `docs/plans/m45.md` M45b; `docs/design/M45.md` 1.2, 1.3 |
 | M45b: Files' Copy, Move and Duplicate with progress and conflicts | Owner, 2026-12-02: budget; designed, no tasks. `cp` and `mv` in Terminal | M44 Files, `/proc/fsstat` | M | `docs/plans/m45.md` M45b; `docs/design/M45.md` 1.4 |

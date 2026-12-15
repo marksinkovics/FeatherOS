@@ -35,7 +35,7 @@ One file per milestone, with its plan and completion record.
 - 16. [Physical Storage Drivers](milestones/M16.md): Complete
 - 17. [Native Toolchain](milestones/M17.md): Planned
 - 18. [Scripting Languages](milestones/M18.md): Planned
-- 19. [Removable Drives And Foreign Filesystems](milestones/M19.md): Part 2 complete, Part 1 planned
+- 19. [Removable Drives And Foreign Filesystems](milestones/M19.md): Part 2 complete, Part 1 read-only FAT32 and exFAT done (NTFS, writes planned)
 - 20. [C++23 And Sanitizers](milestones/M20.md): Complete
 - 21. [Embedded Swift For User Programs](milestones/M21.md): Complete
 - 22. [Mount Table, FAT And ext2/ext3/ext4](milestones/M22.md): Complete
