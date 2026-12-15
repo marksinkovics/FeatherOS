@@ -14,7 +14,8 @@ using namespace FeatherOS::User;
 
 const char* const Names[] = {"identity",   "elevate",    "signal",     "mount",
                              "net-admin",  "net-client", "net-server", "time",
-                             "power",      "seat",       "service",    "ipc"};
+                             "power",      "seat",       "service",    "ipc",
+                             "sound"};
 
 bool Rights(const std::string& text, uint64_t* rights)
 {

@@ -447,7 +447,8 @@ TEST_CASE("T13: every right has a name, in the order of its bit")
 {
     const char* const names[] = {"identity",   "elevate",    "signal", "mount",
                                  "net-admin",  "net-client", "net-server", "time",
-                                 "power",      "seat",       "service",    "ipc"};
+                                 "power",      "seat",       "service",    "ipc",
+                                 "sound"};
     for (uint64_t bit = 0; bit < FeatherOS::User::RightCount; ++bit)
     {
         INFO(names[bit]);

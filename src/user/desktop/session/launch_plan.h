@@ -27,7 +27,7 @@ constexpr size_t LibcViewDevices = 4;
 // identity and administrative ones (`Identity`, `Mount`, `NetAdmin`, `Time`) that `desktop` keeps.
 constexpr uint64_t UnconfinedAppRights = User::RightSignal | User::RightNetClient |
                                          User::RightNetServer | User::RightIpc | User::RightPower |
-                                         User::RightElevate;
+                                         User::RightElevate | User::RightSound;
 
 // What an app starts with: what its entry asks (all, when it says nothing), at most an
 // unconfined app's, and without `Elevate` when the entry is confined (`confined=yes`, or a

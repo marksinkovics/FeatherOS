@@ -245,7 +245,6 @@ constexpr Row NotifyRows[] = {
      {}},
 };
 
-constexpr std::string_view NoSound = "FeatherOS has no sound driver";
 constexpr std::string_view NoPower = "FeatherOS has no battery or sleep support";
 
 constexpr std::string_view NoDiskChanges = "Mounting is not available yet";
@@ -255,6 +254,13 @@ constexpr std::string_view PrivacySentence =
 constexpr std::string_view NoServiceChanges =
     "A switch starts or stops a service and sets whether it starts with the computer. "
     "Needs an administrator's password.";
+
+// "testsound" is the Settings program's own: it plays a tone and needs no administrator.
+constexpr Row SoundRows[] = {
+    {"volume", "Volume", "The loudness of everything", Control::Slider, "sound.volume", {}, {}},
+    {"muted", "Mute", "No sound until turned off", Control::Switch, "sound.muted", {}, {}},
+    {"test", "Test sound", "Plays a short tone", Control::Action, {}, {}, {}, "testsound"},
+};
 
 constexpr Row NetworkRows[] = {
     {"dhcp",
@@ -358,7 +364,7 @@ constexpr Pane Table[] = {
      Info::Display, UI::GlyphId::Monitor},
     {"keyboard", "Keyboard", Group::Hardware, KeyboardRows, {}, Info::None, UI::GlyphId::Key},
     {"mouse", "Mouse", Group::Hardware, MouseRows, {}, Info::None, UI::GlyphId::Mouse},
-    {"sound", "Sound", Group::Hardware, {}, NoSound, Info::None, UI::GlyphId::Sound},
+    {"sound", "Sound", Group::Hardware, SoundRows, {}, Info::Sound, UI::GlyphId::Sound},
     {"power", "Power", Group::Hardware, {}, NoPower, Info::None, UI::GlyphId::Batt},
     {"disks", "Disks", Group::Hardware, {}, NoDiskChanges, Info::Disks, UI::GlyphId::Disk},
     {"network", "Network", Group::Network, NetworkRows, NoNetworkChanges, Info::Network,

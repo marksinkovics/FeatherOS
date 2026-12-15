@@ -4455,6 +4455,18 @@ uint64_t DeviceControlSyscall(void* context, uint64_t descriptor, uint64_t reque
                               uint64_t argument)
 {
     auto* process = static_cast<ProcessRecord*>(context);
+    if ((request & ~0xFFULL) == (User::AudioGetInfo & ~0xFFULL))
+    {
+        User::AudioInfo info = {};
+        const uint64_t result = Files::AudioControl(&process->files, descriptor, request, argument,
+                                                    &info, CallerInterrupted);
+        if (request != User::AudioGetInfo || User::IsSyscallError(result))
+        {
+            return result;
+        }
+        return CopyToUser(*process, argument, &info, sizeof(info)) ? 0
+                                                                   : User::SyscallErrorBadAddress;
+    }
     FramebufferHold hold;
     const uint64_t held = Files::HoldFramebuffer(&process->files, descriptor, &hold.owner);
     if (held != 0)

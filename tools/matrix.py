@@ -595,6 +595,8 @@ CASES = [
     # to Light by keys (the window turns light and desktop.conf holds it, read
     # by debugfs), Super+W closes the window and Super+, opens it again.
     *Both(240, "apps_settings", APPS_TEST=ON, APPS_PART="settings"),
+    # Sound for the person's own desktop programs (APPS_PART=sound).
+    *Both(241, "apps_sound", APPS_TEST=ON, APPS_PART="sound"),
     # Settings' search, snapping, wrap, 24-hour and Auto rows
     # (APPS_PART=settings-more): each reached by search and changed by keys;
     # wm.snap, workspaces.wrap, clock.24h and theme.mode in desktop.conf.
@@ -853,6 +855,8 @@ CASES = [
     # M45b keyboard layouts on the consoles: typed through QEMU's keyboard.
     *Both(370, "keymap_gb_console", KEYMAP_TEST=ON, KERNEL_KEYMAP="gb"),
     *Both(372, "keymap_hu_console", KEYMAP_TEST=ON, KERNEL_KEYMAP="hu"),
+    # M53 virtio-sound: beep tones checked in the wav file QEMU writes.
+    *Both(530, "sound", SOUND_TEST=ON),
 ]
 
 

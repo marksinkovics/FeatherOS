@@ -15,6 +15,7 @@
 #include "user/ui/controls/label.h"
 #include "user/ui/controls/segmented.h"
 #include "user/ui/controls/text_field.h"
+#include "user/ui/controls/slider.h"
 #include "user/ui/controls/toggle.h"
 #include "user/ui/layout.h"
 #include "user/ui/menu_bar_model.h"
@@ -64,6 +65,8 @@ public:
     {
         return EPERM;
     }
+    // Plays the Sound pane's tone.
+    virtual void TestSound() {}
     // Asks `desktop` to mount, unmount (a volume's name) or eject (a disk's name), with
     // Session::Removable* as `action`; 0, EPERM for a refusal, or the errno of the failed call.
     virtual int Removable(uint32_t, const std::string&)
@@ -139,6 +142,7 @@ public:
         const Desktop::SettingsPanes::Row* row = nullptr;
         UI::SegmentedControl* choice = nullptr;
         UI::Switch* toggle = nullptr;
+        UI::Slider* slider = nullptr;
         UI::PushButton* button = nullptr;
         UI::TextField* entry = nullptr;
         UI::PushButton* apply = nullptr;
@@ -240,6 +244,7 @@ private:
     // Kept while the pane is rebuilt for changed facts.
     std::string m_zone_query;
     SystemFacts m_system;
+    Desktop::SoundState m_sound;
     std::vector<AdminRow> m_admin_rows;
     bool m_asking = false;
     Asked m_asked;

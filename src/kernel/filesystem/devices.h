@@ -36,6 +36,8 @@ enum class Device : uint8_t
     Framebuffer,
     // "mouse": Files opens a pointer-event cursor, which reads whole User::InputEvent records.
     Mouse,
+    // "audio": Files opens a playback stream of its own kind (Audio::Streams).
+    Audio,
 };
 
 // What /dev reports (docs/design/security.md 4.7): the permission bits and the owner. Nothing

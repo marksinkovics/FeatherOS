@@ -112,7 +112,7 @@ enum class SyscallNumber : uint64_t
 constexpr SyscallNumber LastSyscallNumber = SyscallNumber::ReadDirectoryEntries;
 
 // Rights (docs/design/security.md 3): a 64-bit mask of which kernel services a process may use,
-// 12 bits used, in the order of the design's table.
+// 13 bits used, in the order of the design's table.
 constexpr uint64_t RightIdentity = 1ULL << 0;
 constexpr uint64_t RightElevate = 1ULL << 1;
 constexpr uint64_t RightSignal = 1ULL << 2;
@@ -125,7 +125,8 @@ constexpr uint64_t RightPower = 1ULL << 8;
 constexpr uint64_t RightSeat = 1ULL << 9;
 constexpr uint64_t RightService = 1ULL << 10;
 constexpr uint64_t RightIpc = 1ULL << 11;
-constexpr uint64_t RightCount = 12;
+constexpr uint64_t RightSound = 1ULL << 12;
+constexpr uint64_t RightCount = 13;
 constexpr uint64_t RightsAll = (1ULL << RightCount) - 1;
 
 constexpr uint32_t MaximumGroups = 4;
@@ -446,6 +447,29 @@ static_assert(sizeof(MemoryMapRequest) == 32 && offsetof(MemoryMapRequest, lengt
                   offsetof(MemoryMapRequest, reserved) == 20 &&
                   offsetof(MemoryMapRequest, offset) == 24,
               "the kernel and the C library share MemoryMapRequest");
+// DeviceControl on /dev/audio, where each open file is one playback stream of 48 kHz stereo
+// signed 16-bit little-endian frames, written whole with write. GetInfo's argument is an
+// AudioInfo; SetStreamVolume's and SetMaster's are a volume from 0 to AudioMaximumVolume, plus
+// AudioMuted for the master; GetMaster returns the same form; Drain (argument 0) waits until the
+// stream has played out.
+constexpr uint64_t AudioGetInfo = 0x4100;
+constexpr uint64_t AudioSetStreamVolume = 0x4101;
+constexpr uint64_t AudioGetMaster = 0x4102;
+constexpr uint64_t AudioSetMaster = 0x4103;
+constexpr uint64_t AudioDrain = 0x4104;
+constexpr uint64_t AudioMaximumVolume = 100;
+constexpr uint64_t AudioMuted = 0x100;
+struct AudioInfo
+{
+    uint32_t sample_rate;
+    uint32_t channels;
+    uint32_t period_frames;
+    uint32_t stream_volume;
+    uint32_t master_volume;
+    uint32_t muted;
+    uint32_t underruns;
+    uint32_t total_underruns;
+};
 // DeviceControl on /dev/fb0, the framebuffer of the caller's virtual console. GetInfo (argument:
 // a FramebufferInfo) works at any time; Acquire (argument 0) makes the open file the console's
 // owner, which then draws only through Present until Release or the last close of the file;

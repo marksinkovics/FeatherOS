@@ -309,6 +309,11 @@ std::vector<InfoRow> UsersRows(const Facts& facts)
             {"Account type", type, false}};
 }
 
+std::vector<InfoRow> SoundRows(const Facts& facts)
+{
+    return {{"Output device", facts.sound.present ? "Sound card" : facts.sound.reason}};
+}
+
 std::vector<InfoRow> InfoRows(SP::Info info, const Facts& facts)
 {
     switch (info)
@@ -319,6 +324,8 @@ std::vector<InfoRow> InfoRows(SP::Info info, const Facts& facts)
         return DiskRows(facts);
     case SP::Info::Network:
         return NetworkRows(facts);
+    case SP::Info::Sound:
+        return SoundRows(facts);
     case SP::Info::About:
         return AboutRows(facts);
     case SP::Info::DateTime:

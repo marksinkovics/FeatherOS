@@ -42,6 +42,7 @@ from smoke.cases.session import SessionCase
 from smoke.cases.shell import Shell
 from smoke.cases.shell_ui import ShellUi
 from smoke.cases.smp import Smp
+from smoke.cases.sound import Sound
 from smoke.cases.speedtest import Speedtest
 from smoke.cases.splash import PARTS as SPLASH_PARTS
 from smoke.cases.splash import CaseFor as SplashCase
@@ -299,6 +300,10 @@ SWITCHES = {
         "login, with no uid 0 shell",
     ),
     "calc": (Calc, "Send a calculator command and expect its result"),
+    "sound": (
+        Sound,
+        "Play tones through virtio-sound and check the wav file QEMU wrote",
+    ),
     "shell": (Shell, "Run shell commands and expect their output"),
     "timezone": (
         Timezone,

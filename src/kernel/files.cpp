@@ -1,5 +1,6 @@
 #include "files.h"
 
+#include "kernel/audio/streams.h"
 #include "kernel/filesystem/devices.h"
 #include "kernel/input/pointer.h"
 #include "kernel/memory/heap.h"
@@ -79,6 +80,8 @@ struct OpenFile
     // A console file's hang-up generation (Terminals::Exempt for any other); set before the file
     // is published and never changed.
     uint64_t generation;
+    // An Audio file's mixer stream, set before the file is published.
+    int32_t audio_stream;
 };
 
 namespace
@@ -122,9 +125,9 @@ FramebufferRelease framebuffer_release GUARDED_BY(table_lock) = nullptr;
 // descriptor count of its file.
 uint32_t pinned_files GUARDED_BY(table_lock) = 0;
 // Every process's console descriptors share this one, which is never freed.
-OpenFile console = {{},   nullptr,         1,       1,       Kind::Terminal,   true,
-                    true, false,           false,   nullptr, nullptr,          nullptr,
-                    {},   ConsoleIdentity, nullptr, nullptr, Terminals::Exempt};
+OpenFile console = {{},   nullptr,         1,       1,       Kind::Terminal,    true,
+                    true, false,           false,   nullptr, nullptr,           nullptr,
+                    {},   ConsoleIdentity, nullptr, nullptr, Terminals::Exempt, -1};
 
 std::atomic<uint64_t> next_identity = ConsoleIdentity + 1;
 
@@ -338,6 +341,12 @@ OpenFile* DropReferenceLocked(OpenFile* file) REQUIRES(table_lock)
     }
     if (file->kind == Kind::PointerEvents)
     {
+        Memory::Deallocate(file);
+        return nullptr;
+    }
+    if (file->kind == Kind::Audio)
+    {
+        Audio::Streams::Close(file->audio_stream);
         Memory::Deallocate(file);
         return nullptr;
     }
@@ -1543,6 +1552,7 @@ OpenFile* NewFile(Kind kind, bool readable, bool writable) NO_THREAD_SAFETY_ANAL
             .object = nullptr,
             .local = nullptr,
             .generation = Terminals::Exempt,
+            .audio_stream = -1,
         };
     }
     return file;
@@ -1591,6 +1601,34 @@ uint64_t AddPointerLocked(Table* table, uint64_t flags) REQUIRES(table_lock)
     return descriptor;
 }
 
+uint64_t AddAudioLocked(Table* table, uint64_t flags) REQUIRES(table_lock)
+{
+    if ((flags & User::OpenWrite) == 0)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    const uint64_t descriptor = FreeSlotLocked(table, 0);
+    if (User::IsSyscallError(descriptor))
+    {
+        return descriptor;
+    }
+    OpenFile* const file = NewFile(Kind::Audio, false, true);
+    if (file == nullptr)
+    {
+        return User::SyscallErrorNoMemory;
+    }
+    const uint64_t stream = Audio::Streams::Open();
+    if (User::IsSyscallError(stream))
+    {
+        Memory::Deallocate(file);
+        return stream;
+    }
+    file->nonblocking = (flags & User::OpenNonBlocking) != 0;
+    file->audio_stream = static_cast<int32_t>(stream);
+    table->slots[descriptor] = {file, (flags & User::OpenCloseOnExec) != 0};
+    return descriptor;
+}
+
 uint64_t OpenDeviceLocked(Table* table, uint64_t flags, uint32_t node,
                           const Controlling& controlling, const Security::Credentials& credentials,
                           const Accounts::Payer& payer) REQUIRES(table_lock)
@@ -1608,9 +1646,18 @@ uint64_t OpenDeviceLocked(Table* table, uint64_t flags, uint32_t node,
     {
         return User::SyscallErrorAccessDenied;
     }
+    if (device == Devices::Device::Audio && !Security::Has(credentials, User::RightSound) &&
+        credentials.user != 0)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
     if (device == Devices::Device::Mouse)
     {
         return AddPointerLocked(table, flags);
+    }
+    if (device == Devices::Device::Audio)
+    {
+        return AddAudioLocked(table, flags);
     }
     PseudoTerminals::Pair* pair = nullptr;
     Terminals::Terminal* terminal = controlling.terminal;
@@ -1743,7 +1790,8 @@ bool IsSpecialDevice(const VFS::FileHandle& handle)
     return device == Devices::Device::ControllingTerminal ||
            device == Devices::Device::PseudoTerminalMaster ||
            device == Devices::Device::PseudoTerminalSlave || device == Devices::Device::Console ||
-           device == Devices::Device::Framebuffer || device == Devices::Device::Mouse;
+           device == Devices::Device::Framebuffer || device == Devices::Device::Mouse ||
+           device == Devices::Device::Audio;
 }
 
 } // namespace
@@ -2097,6 +2145,21 @@ uint64_t HoldMaster(Table* table, uint64_t descriptor, bool write, FileHold* hol
     return 0;
 }
 
+uint64_t HoldAudio(Table* table, uint64_t descriptor, FileHold* hold, int32_t* stream,
+                   bool* nonblocking)
+{
+    Sync::MutexGuard guard(table_lock);
+    Slot* slot = FindSlot(table, descriptor);
+    if (slot == nullptr || slot->file->kind != Kind::Audio)
+    {
+        return User::SyscallErrorBadDescriptor;
+    }
+    *stream = slot->file->audio_stream;
+    *nonblocking = slot->file->nonblocking;
+    HoldAccess::Take(hold, slot->file);
+    return 0;
+}
+
 // The file stays pinned while the reader waits for events.
 uint64_t ReadPointer(Table* table, uint64_t descriptor, void* buffer, uint64_t length,
                      Pipes::InterruptCheck interrupted)
@@ -2124,7 +2187,7 @@ uint64_t Read(Table* table, uint64_t descriptor, void* buffer, uint64_t length,
               Pipes::InterruptCheck interrupted)
 {
     const Kind kind = KindOf(table, descriptor);
-    if (kind == Kind::Framebuffer || kind == Kind::Memory)
+    if (kind == Kind::Framebuffer || kind == Kind::Memory || kind == Kind::Audio)
     {
         return User::SyscallErrorInvalidArgument;
     }
@@ -2196,6 +2259,17 @@ uint64_t Write(Table* table, uint64_t descriptor, const void* buffer, uint64_t l
     if (kind == Kind::Framebuffer || kind == Kind::Memory)
     {
         return User::SyscallErrorInvalidArgument;
+    }
+    if (kind == Kind::Audio)
+    {
+        bool nonblocking = false;
+        int32_t stream = -1;
+        FileHold hold;
+        if (HoldAudio(table, descriptor, &hold, &stream, &nonblocking) != 0)
+        {
+            return User::SyscallErrorBadDescriptor;
+        }
+        return Audio::Streams::Write(stream, buffer, length, interrupted, nonblocking);
     }
     if (kind == Kind::LocalSocket)
     {
@@ -2530,6 +2604,8 @@ int16_t PollEvents(Table* table, uint64_t descriptor)
         return PseudoTerminals::PollMaster(file->pair);
     case Kind::Framebuffer:
         return 0;
+    case Kind::Audio:
+        return Audio::Streams::PollEvents(file->audio_stream);
     case Kind::PointerEvents:
         return static_cast<int16_t>(Input::Pointer::PollEvents(file->pointer) |
                                     (file->writable ? User::PollWritable : 0));
@@ -2538,6 +2614,19 @@ int16_t PollEvents(Table* table, uint64_t descriptor)
         return static_cast<int16_t>((file->readable ? User::PollReadable : 0) |
                                     (file->writable ? User::PollWritable : 0));
     }
+}
+
+uint64_t AudioControl(Table* table, uint64_t descriptor, uint64_t request, uint64_t argument,
+                      User::AudioInfo* info, Pipes::InterruptCheck interrupted)
+{
+    bool nonblocking = false;
+    int32_t stream = -1;
+    FileHold hold;
+    if (HoldAudio(table, descriptor, &hold, &stream, &nonblocking) != 0)
+    {
+        return User::SyscallErrorBadDescriptor;
+    }
+    return Audio::Streams::Control(stream, request, argument, info, interrupted);
 }
 
 void SetFramebufferRelease(FramebufferRelease release)
@@ -3867,6 +3956,7 @@ uint64_t StatDescriptor(Table* table, uint64_t descriptor, User::FileStatus* sta
                                       User::FileType::Device, 0, false);
             return 0;
         case Kind::PointerEvents:
+        case Kind::Audio:
             *status = UnmountedStatus(file->identity, User::ModeCharacterDevice | PointerMode,
                                       User::FileType::Device, 0, false);
             return 0;

@@ -5,7 +5,7 @@ set(CMAKE_EXE_LINKER_FLAGS "")
 # Each entry is <program name>:<source file>. The build places <name>-<arch>.elf in
 # build/<arch>/programs, and every program there goes into the initramfs.
 set(FEATHEROS_PROGRAMS
-    init:init shell:shell calc:calc echo:echo upper:upper date:date fanout:fanout
+    init:init shell:shell calc:calc beep:beep play:play echo:echo upper:upper date:date fanout:fanout
     memtest:memtest shmtest:shmtest unixtest:unixtest sleep:sleep hardening:hardening aslr:aslr uptime:uptime primes:primes
     filetest:filetest ls:ls cat:cat write:write rm:rm mkdir:mkdir rmdir:rmdir env:env
     fptest:fptest libctest:libctest kill:kill ps:ps top:top keys:keys clear:clear vi:vi threads:threads cp:cp mv:mv touch:touch head:head tail:tail wc:wc
@@ -225,6 +225,7 @@ add_library(featheros_user_support STATIC
     desktop/session/session_wire.cpp
     desktop/session/supervisor.cpp
     desktop/settings/panes.cpp
+    desktop/sound_device.cpp
     desktop/shell/bar_controller.cpp
     desktop/shell/bar_menus.cpp
     desktop/shell/bar_model.cpp

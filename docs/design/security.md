@@ -99,7 +99,7 @@ Every process is equal. Each row was read in the code; paths are under `src/` un
 | Fact | Question | Form | Checked against |
 |---|---|---|---|
 | **Identity** | Whose is it? | uid and gid, each real, effective and saved, up to 4 more groups | Owners and modes of stored files (the effective ones) |
-| **Rights** | Which kernel services may this program use? | A 64-bit mask, 12 bits used | The operation asked for |
+| **Rights** | Which kernel services may this program use? | A 64-bit mask, 13 bits used | The operation asked for |
 | **View** | Which part of the tree can this program name? | Up to 16 path prefixes, each read, write, execute; none means everything | The physical path of every path operation |
 
 A request passes only if all three allow it. From the four alternatives: users and modes as Unix has them; rights are `pledge` and the view is `unveil`, but a parent can also set them for a child, which makes the sandbox; and descriptors are capabilities where it costs nothing, because the kernel already passes them: a portal opens a file and hands it over.
@@ -136,6 +136,7 @@ A request passes only if all three allow it. From the four alternatives: users a
 | `Seat` | Opening `/dev/fb0` and `/dev/mouse` | The compositor, console sessions |
 | `Service` | Binding `feather-` names (D11); the compositor's privileged roles; asking `desktop` to launch | The compositor, the desktop shell, the portal, `desktop` |
 | `Ipc` | Binding or connecting to other abstract names, so a confined app cannot talk to another app's socket | Unconfined programs |
+| `Sound` | Opening `/dev/audio` (uid 0 needs no right) | Console and desktop sessions, unconfined apps, the desktop shell |
 
 **How it meets the machine.**
 
@@ -307,7 +308,7 @@ New code is `src/kernel/security/` (namespace `FeatherOS::Security`: credentials
 |---|---|---|
 | A path, in every `Files::` call | `Files::Authorized::Enter` (5.3) | View, search on every directory, the mode on the last node, sticky and link rules |
 | A program file | The same, with `Want::Execute` | Also the mount's `noexec` |
-| A device under `/dev` | `Files::OpenDeviceLocked` | `Seat`, uid 0 for `ttyN`, the pair's owner |
+| A device under `/dev` | `Files::OpenDeviceLocked` | `Seat`, `Sound` or uid 0 for `audio`, uid 0 for `ttyN`, the pair's owner |
 | A terminal descriptor | `Terminal::AccessGroup`, `Files::FindTerminal`, `AcquireTerminal` | The session, the generation, readable (5.5) |
 | A syscall that is gated whatever its arguments | `Syscall::Dispatch`, from a table with one entry per syscall number | `Power`, `Time`, `Mount` |
 | A process ID or group | `MaySignalLocked` in `KillSyscall` | 5.6 |

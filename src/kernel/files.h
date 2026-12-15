@@ -89,6 +89,9 @@ enum class Kind : uint8_t
     Memory,
     // A local (AF_UNIX) stream socket: Read and Write are Receive and Send.
     LocalSocket,
+    // "/dev/audio": one playback stream; writes queue frames, DeviceControl takes the Audio
+    // requests, and the last close lets the stream play out.
+    Audio,
 };
 
 struct Slot
@@ -203,7 +206,8 @@ struct TerminalUse
 // blocks a volume keeps for it.
 // A device is opened by the rules of docs/design/security-S3a-2.md 2: SyscallErrorAccessDenied for
 // a console the caller's effective uid is not 0 for, or another user's pty slave, and
-// SyscallErrorNotPermitted for fb0 and mouse without RightSeat. A console file is stamped with the
+// SyscallErrorNotPermitted for fb0 and mouse without RightSeat, and for audio without RightSound
+// by an effective uid other than 0. A console file is stamped with the
 // console's generation, except one opened without OpenRead by a real uid of 0.
 uint64_t Open(Table* table, const char* path, uint64_t flags, const Caller& caller,
               const Controlling& controlling = {}, uint64_t mode = 0);
@@ -228,6 +232,9 @@ uint64_t Read(Table* table, uint64_t descriptor, void* buffer, uint64_t length,
               Pipes::InterruptCheck interrupted = nullptr);
 uint64_t Write(Table* table, uint64_t descriptor, const void* buffer, uint64_t length,
                Pipes::InterruptCheck interrupted = nullptr);
+// A User::Audio* request on an Audio file; GetInfo fills info.
+uint64_t AudioControl(Table* table, uint64_t descriptor, uint64_t request, uint64_t argument,
+                      User::AudioInfo* info, Pipes::InterruptCheck interrupted = nullptr);
 // Puts a new pipe's read end and write end at the two lowest free descriptors. A full table fails
 // with SyscallErrorTooManyOpenFiles, and one that cannot grow with SyscallErrorNoMemory.
 uint64_t CreatePipe(Table* table, uint64_t flags, uint64_t* read_end, uint64_t* write_end,

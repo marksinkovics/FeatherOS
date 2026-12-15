@@ -949,7 +949,7 @@ int main(int argc, char** argv)
                  "libctest, cxxtest, ls, cat <file>, write [-a] "
                  "<file> <text>, "
                  "rm <file>, cp <source> <target>, mv <source> <target>, touch <file>, head, tail, "
-                 "wc, grep <text>, sort, "
+                 "wc, grep <text>, sort, beep, play, "
                  "mkdir <dir>, rmdir <dir>, ln [-s] <target> <link>, readlink [-f] <path>, "
                  "chmod <mode> <file>, chown <uid>[:<gid>] <file>, id, whoami, passwd [-S] [user], "
                  "useradd [-u uid] [-c name] <name>, sudo [-u user] [-S] <command>, su [user], "

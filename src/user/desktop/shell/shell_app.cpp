@@ -172,6 +172,15 @@ ShellApp::ShellApp(UI::Application& application, Connection& connection,
                      m_network.Close();
                      LaunchWithNote("settings", "network");
                  }}),
+      m_volume({[this](const Wire::SetLayer& placement, UI::Size size)
+                { return m_application.OpenLayer(placement, size); }, [this](UI::Window* window)
+                { m_application.Close(window); }, [this] { Say("sound popover closed"); },
+                [this]
+                {
+                    m_volume.Close();
+                    LaunchWithNote("settings", "sound");
+                },
+                [this](uint32_t volume, bool muted) { ChangeSound(volume, muted); }}),
       m_edit({[this](const Wire::SetLayer& placement, UI::Size size)
               { return m_application.OpenLayer(placement, size); },
               [this](UI::Window* window, const Wire::SetLayer& placement, UI::Size size)
@@ -303,6 +312,7 @@ bool ShellApp::Start()
     m_popover.SetScale(Scale());
     m_calendar.SetScale(Scale());
     m_network.SetScale(Scale());
+    m_volume.SetScale(Scale());
     m_edit.SetScale(Scale());
     m_feather.SetScale(Scale());
     m_quill.SetScale(Scale());
@@ -349,6 +359,7 @@ void ShellApp::LoadSettings()
     ApplyBarItems();
     m_notices.SetSeconds(m_settings.notify_seconds);
     m_notices.SetDnd(m_settings.dnd);
+    ApplySound();
     m_bar.SetTwelveHour(!m_settings.clock_24h);
     m_calendar.SetTwelveHour(!m_settings.clock_24h);
     SyncAutoMode();
@@ -439,6 +450,11 @@ void ShellApp::ApplyAskedSettings(const Settings& before)
     if (before.dock_autohide != m_settings.dock_autohide)
     {
         ApplyAutoHide();
+    }
+    if (before.sound_volume != m_settings.sound_volume ||
+        before.sound_muted != m_settings.sound_muted)
+    {
+        ApplySound();
     }
     if (before.clock_24h != m_settings.clock_24h)
     {
@@ -814,6 +830,7 @@ void ShellApp::ToggleFeather()
     m_popover.Close();
     m_calendar.Close();
     m_network.Close();
+    m_volume.Close();
     m_quill.Close();
     int32_t left = 0;
     for (const BarItem& item : m_bar.Items())
@@ -935,6 +952,7 @@ void ShellApp::ToggleCalendar()
 {
     m_feather.Close();
     m_network.Close();
+    m_volume.Close();
     if (m_calendar.IsOpen())
     {
         m_calendar.Close();
@@ -1059,6 +1077,61 @@ void ShellApp::ReadNetwork()
     m_network.Refresh(state);
 }
 
+void ShellApp::ApplySound()
+{
+    if (m_options.write_sound &&
+        m_options.write_sound(m_settings.sound_volume, m_settings.sound_muted))
+    {
+        Say("sound volume %u muted %s", m_settings.sound_volume,
+            m_settings.sound_muted ? "on" : "off");
+    }
+    ReadSound();
+}
+
+void ShellApp::ReadSound()
+{
+    const SoundState state = m_options.read_sound ? m_options.read_sound() : SoundState{};
+    if (state == m_bar.Sound())
+    {
+        return;
+    }
+    m_bar.SetSound(state);
+    if (m_bar_view != nullptr)
+    {
+        m_bar_view->Rebuild();
+    }
+}
+
+void ShellApp::ChangeSound(uint32_t volume, bool muted)
+{
+    m_settings.sound_volume = volume;
+    m_settings.sound_muted = muted;
+    ApplySound();
+    SettingsChanged();
+}
+
+void ShellApp::ToggleVolume()
+{
+    m_feather.Close();
+    m_calendar.Close();
+    if (m_volume.IsOpen())
+    {
+        m_volume.Close();
+        return;
+    }
+    int32_t right = static_cast<int32_t>(m_connection.OutputWidth());
+    for (const BarItem& item : m_bar.Items())
+    {
+        if (item.kind == BarItemKind::Volume)
+        {
+            right = item.rect.x + item.rect.width;
+        }
+    }
+    ReadSound();
+    m_volume.Open(m_bar.Sound(), static_cast<int32_t>(m_connection.OutputWidth()), right);
+    Say("sound popover %s", m_volume.IsOpen() ? "open" : "not opened");
+}
+
 void ShellApp::SetDnd(bool on)
 {
     m_settings.dnd = on;
@@ -1097,6 +1170,8 @@ bool ShellApp::OpenBar()
             item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Clock;
         const bool network =
             item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Network;
+        const bool sound =
+            item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Volume;
         const bool quill =
             item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Quill;
         const bool workspaces =
@@ -1126,7 +1201,15 @@ bool ShellApp::OpenBar()
         {
             m_network.Close();
         }
+        if (!sound)
+        {
+            m_volume.Close();
+        }
         open(item);
+        if (sound)
+        {
+            ToggleVolume();
+        }
         if (bell)
         {
             ToggleNotices();
@@ -1354,6 +1437,9 @@ void ShellApp::LogBar()
             break;
         case BarItemKind::Network:
             name = "network";
+            break;
+        case BarItemKind::Volume:
+            name = "sound";
             break;
         case BarItemKind::Notifications:
             name = "notifications";
@@ -1604,6 +1690,7 @@ void ShellApp::ShowWorkspaceMenu(size_t item)
     m_popover.Close();
     m_calendar.Close();
     m_network.Close();
+    m_volume.Close();
     UI::Widget* anchor = m_bar_view->TileOf(item);
     const BarMenu menu = m_bar.WorkspaceMenu();
     if (anchor != nullptr && m_bar_window->OpenMenu(MakeBarMenu(
@@ -2370,6 +2457,7 @@ void ShellApp::OpenQuill()
     m_popover.Close();
     m_calendar.Close();
     m_network.Close();
+    m_volume.Close();
     m_feather.Close();
     m_quill_window = m_mirror.state.focused_window;
     QuillSources sources = BuildQuillSources(m_mirror, m_registry, Context(),
@@ -2555,6 +2643,7 @@ void ShellApp::CustomizePanels()
     m_popover.Close();
     m_calendar.Close();
     m_network.Close();
+    m_volume.Close();
     if (m_quill_window != 0)
     {
         ToggleQuill();

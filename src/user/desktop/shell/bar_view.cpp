@@ -57,6 +57,8 @@ const char* NameOf(BarItemKind kind)
         return "CPU usage";
     case BarItemKind::Network:
         return "Network";
+    case BarItemKind::Volume:
+        return "Sound";
     case BarItemKind::Notifications:
         return "Notifications";
     case BarItemKind::Clock:
@@ -184,6 +186,10 @@ public:
         case BarItemKind::Network:
             UI::DrawGlyph(canvas, UI::GlyphId::Net, {Px(BarItemPadding), glyph_top, glyph, glyph},
                           model.NetworkUp() ? theme.text : theme.muted);
+            break;
+        case BarItemKind::Volume:
+            UI::DrawGlyph(canvas, UI::GlyphId::Sound, {Px(BarItemPadding), glyph_top, glyph, glyph},
+                          model.Sound().present && !model.Sound().muted ? theme.text : theme.muted);
             break;
         case BarItemKind::Quill:
             UI::DrawGlyph(canvas, UI::GlyphId::Search,
@@ -381,6 +387,13 @@ bool BarView::Rebuild()
         {
             name = m_model.NetworkUp() ? "Network, connected" : "Network, not connected";
         }
+        else if (item.kind == BarItemKind::Volume)
+        {
+            const SoundState& sound = m_model.Sound();
+            name = !sound.present ? "Sound, " + sound.reason
+                   : sound.muted  ? "Sound, muted"
+                                  : "Sound, " + std::to_string(sound.volume) + "%";
+        }
         built += std::to_string(index) + ' ' + std::to_string(item.rect.x) + ',' +
                  std::to_string(item.rect.y) + ' ' + std::to_string(item.rect.width) + 'x' +
                  std::to_string(item.rect.height) + ' ' + name + '\n';
@@ -417,7 +430,8 @@ bool BarView::Rebuild()
         auto tile = std::make_unique<BarTile>(*this, index);
         tile->SetLabel(std::move(names[index]));
         tile->SetRole(item.kind == BarItemKind::Workspaces || item.kind == BarItemKind::Clock ||
-                              item.kind == BarItemKind::Cpu || item.kind == BarItemKind::Network
+                              item.kind == BarItemKind::Cpu || item.kind == BarItemKind::Network ||
+                              item.kind == BarItemKind::Volume
                           ? UI::Role::Button
                           : UI::Role::MenuItem);
         m_tiles.push_back(tile.get());

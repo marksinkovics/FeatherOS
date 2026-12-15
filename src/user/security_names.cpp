@@ -9,8 +9,8 @@ namespace
 
 // In bit order.
 constexpr const char* RightNames[] = {
-    "identity",   "elevate", "signal", "mount", "net-admin", "net-client",
-    "net-server", "time",    "power",  "seat",  "service",   "ipc",
+    "identity", "elevate", "signal", "mount",   "net-admin", "net-client", "net-server",
+    "time",     "power",   "seat",   "service", "ipc",       "sound",
 };
 static_assert(sizeof(RightNames) / sizeof(RightNames[0]) == RightCount);
 

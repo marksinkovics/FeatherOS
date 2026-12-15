@@ -117,6 +117,11 @@ set(SRC
     ${SRCROOT}/ipc/local_socket_calls.cpp
     ${SRCROOT}/futex.cpp
     ${SRCROOT}/pipe.cpp
+    ${SRCROOT}/audio/audio.cpp
+    ${SRCROOT}/audio/engine.cpp
+    ${SRCROOT}/audio/mixer.cpp
+    ${SRCROOT}/audio/streams.cpp
+    ${SRCROOT}/audio/virtio_sound.cpp
     ${SRCROOT}/poll.cpp
     ${SRCROOT}/signals.cpp
     ${SRCROOT}/power.cpp
@@ -214,6 +219,7 @@ set(SRC
     ${SRCROOT}/network/tcp.cpp
     ${SRCROOT}/network/tcp_connection.cpp
     ${SRCROOT}/network/udp.cpp
+    ${SRCROOT}/virtio/pci_transport.cpp
     ${SRCROOT}/network/virtio_nic.cpp
     ${SRCROOT}/virtio/virtqueue.cpp
     ${SRCROOT}/filesystem/devices.cpp

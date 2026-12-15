@@ -291,6 +291,16 @@ bool BarModel::NetworkUp() const
     return m_network_up;
 }
 
+void BarModel::SetSound(const SoundState& state)
+{
+    m_sound = state;
+}
+
+const SoundState& BarModel::Sound() const
+{
+    return m_sound;
+}
+
 void BarModel::BuildItems()
 {
     m_items.clear();
@@ -356,6 +366,7 @@ void BarModel::Arrange(int32_t width, const BarMeasure& measure, int32_t scale)
             item.shown = true;
             continue;
         case BarItemKind::Network:
+        case BarItemKind::Volume:
             item.rect.width = padded(px(BarStatusGlyph));
             item.shown = true;
             continue;
@@ -383,7 +394,7 @@ void BarModel::Arrange(int32_t width, const BarMeasure& measure, int32_t scale)
     };
     // Status items that give way to the menus, the first to go first.
     for (const BarItemKind hidden :
-         {BarItemKind::Cpu, BarItemKind::Network, BarItemKind::Workspaces})
+         {BarItemKind::Cpu, BarItemKind::Network, BarItemKind::Volume, BarItemKind::Workspaces})
     {
         if (least <= status_start() - gap)
         {
@@ -518,6 +529,8 @@ const char* BarStatusName(BarItemKind kind)
         return "cpu";
     case BarItemKind::Network:
         return "network";
+    case BarItemKind::Volume:
+        return "volume";
     case BarItemKind::Notifications:
         return "notifications";
     case BarItemKind::Clock:
@@ -541,8 +554,9 @@ std::optional<BarItemKind> BarStatusKind(std::string_view name)
 
 std::vector<BarItemKind> DefaultBarStatus()
 {
-    return {BarItemKind::Quill,   BarItemKind::Workspaces,    BarItemKind::Cpu,
-            BarItemKind::Network, BarItemKind::Notifications, BarItemKind::Clock};
+    return {BarItemKind::Quill,   BarItemKind::Workspaces, BarItemKind::Cpu,
+            BarItemKind::Network, BarItemKind::Volume,     BarItemKind::Notifications,
+            BarItemKind::Clock};
 }
 
 const std::vector<BarItem>& BarModel::Items() const

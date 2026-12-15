@@ -34,6 +34,7 @@
 #include "kernel/panic.h"
 #include "kernel/pci/pci.h"
 #include "kernel/usb/usb.h"
+#include "kernel/audio/audio.h"
 #include "kernel/process.h"
 #include "kernel/process_arguments.h"
 #include "kernel/scheduler.h"
@@ -823,6 +824,8 @@ void StartNetwork(KLogger& logger, const BootInfo& boot_info)
 #endif
     BootStep("Boot: USB");
     Usb::Initialize(boot_info.platform_data);
+    BootStep("Boot: audio");
+    Audio::Initialize(boot_info.platform_data);
 #if defined(FEATHEROS_KERNEL_TESTS)
     if (KernelTest::Selected(KernelTest::Mode::UsbStorage))
     {

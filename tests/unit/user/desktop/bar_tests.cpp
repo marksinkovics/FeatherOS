@@ -566,12 +566,13 @@ TEST_CASE("bar item places at 1024 px", "[bar]")
                         "2 160,2 67x24",
                         "2 229,2 45x24",
                         "3 0,2 0x24",
-                        "4 616,2 32x24",
-                        "5 649,2 81x24",
-                        "6 731,2 77x24",
-                        "7 809,2 32x24",
-                        "8 842,2 32x24",
-                        "9 875,2 143x24",
+                        "4 583,2 32x24",
+                        "5 616,2 81x24",
+                        "6 698,2 77x24",
+                        "7 776,2 32x24",
+                        "8 809,2 32x24",
+                        "9 842,2 32x24",
+                        "10 875,2 143x24",
                     });
     CHECK(bar.LeftOut() == 0);
     CHECK(bar.ItemAt(6, 2) == 0);
@@ -684,7 +685,7 @@ TEST_CASE("bar sheets in dusk and the light high-contrast theme", "[bar]")
                  }
              }});
     }
-    static const uint32_t BarSheetPins[] = {0x00abbc45, 0xd9239f72};
+    static const uint32_t BarSheetPins[] = {0x538e251d, 0x731cd6e2};
     const UI::ThemeId themes[] = {UI::ThemeId::Dusk, UI::ThemeId::ContrastLight};
     for (size_t index = 0; index < 2; ++index)
     {

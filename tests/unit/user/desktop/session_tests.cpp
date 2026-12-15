@@ -2301,7 +2301,8 @@ TEST_CASE("session S7-2: an app's rights are its entry's, at most an unconfined 
     namespace U = FeatherOS::User;
     constexpr uint64_t All = U::RightsAll;
     CHECK(UnconfinedAppRights == (U::RightSignal | U::RightNetClient | U::RightNetServer |
-                                  U::RightIpc | U::RightPower | U::RightElevate));
+                                  U::RightIpc | U::RightPower | U::RightElevate |
+                                  U::RightSound));
     CHECK((UnconfinedAppRights & (U::RightService | U::RightSeat | U::RightIdentity |
                                   U::RightMount | U::RightNetAdmin | U::RightTime)) == 0);
 
@@ -2315,7 +2316,9 @@ TEST_CASE("session S7-2: an app's rights are its entry's, at most an unconfined 
     entry.rights = All;
     entry.view = "/system:rx";
     entry.confined = true;
-    CHECK(AppRights(entry) == (UnconfinedAppRights & ~U::RightElevate));
+    CHECK(AppRights(entry) == (UnconfinedAppRights & ~(U::RightElevate | U::RightSound)));
+    entry.rights = U::RightIpc | U::RightSound;
+    CHECK(AppRights(entry) == U::RightIpc);
 
     entry = AppEntry();
     entry.id = "terminal";
@@ -2331,6 +2334,8 @@ TEST_CASE("session S7-2: an app's rights are its entry's, at most an unconfined 
           (U::RightSignal | U::RightPower));
     CHECK(RightsToStart(Kind::App, All, All) == (All & ~U::RightService));
     CHECK(RightsToStart(Kind::Shell, All, 0) == All);
+    CHECK((RightsToStart(Kind::Shell, All, 0, true) & U::RightSound) != 0);
+    CHECK((RightsToStart(Kind::Reader, All, 0, true) & U::RightSound) == 0);
 }
 
 TEST_CASE(

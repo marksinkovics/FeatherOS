@@ -42,9 +42,12 @@ struct Settings
     uint32_t dock_position = 0; // bottom left right
     bool dock_autohide = false;
     // The bar's status items, left to right.
-    std::vector<std::string> bar_items = {"quill",   "workspaces",    "cpu",
-                                          "network", "notifications", "clock"};
+    std::vector<std::string> bar_items = {"quill",  "workspaces",    "cpu",  "network",
+                                          "volume", "notifications", "clock"};
     uint32_t dock_size = 44;
+    // The sound card's master, set again at every login.
+    uint32_t sound_volume = 100;
+    bool sound_muted = false;
     bool dnd = false;
     uint32_t notify_seconds = 5;
     bool scroll_natural = true;

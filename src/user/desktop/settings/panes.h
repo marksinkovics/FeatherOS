@@ -25,6 +25,7 @@ enum class Control : uint8_t
 {
     Choice, // one of `options`, the key's value is the option's `value`
     Switch, // `on` or `off`
+    Slider, // the key's value is a number from 0 to 100
     // The three below belong to administrator rows (`admin`): the program asks the administrator's
     // dialog, not the shell, so they have no key.
     Action, // a push button
@@ -64,6 +65,7 @@ enum class Info : uint8_t
     DateTime,
     Users,
     Services,
+    Sound,
     Privacy, // the confined apps' folders and Full Disk Access (folder-grants.md step 4)
 };
 

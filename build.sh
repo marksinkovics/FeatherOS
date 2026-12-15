@@ -29,6 +29,7 @@ _usage() {
     printf '(Swift -Onone) in build/<arch>. OUT_DIR puts the ISO, disk image and logs elsewhere than the build folder.\n'
     printf 'KERNEL_TESTS=ON builds the kernel test hooks (test, smoke, test-all and any *_TEST kernel toggle turn it on).\n'
     printf 'KERNEL_ROOT=vdaN puts root=vdaN on the kernel command line, naming the root partition (FAT16, ext2, ext3 or ext4);\n'
+    printf 'SOUND_TEST=ON plays beep tones through virtio-sound (-audiodev wav) and checks their frequency and amplitude in the wav file.\n'
     printf 'ROOT_TEST=ON boots with it (vda3 by default) and checks the root.\n'
     printf 'KERNEL_ROOT also takes sdaN (AHCI) and nvme0n1pN (NVMe), a disk the run must attach with DISK_BUS=nvme|nvme4k|ahci\n'
     printf '(smoke tests: the test disk on an NVMe namespace, one of 4096-byte blocks holding its own root, or an AHCI disk;\n'
@@ -71,7 +72,7 @@ _usage() {
     printf 'ACCESS_TEST=ON runs uitest with the Tester role against elements under the compositor and advances compositor time.\n'
     printf 'ELEMENTS_TEST=ON runs elements under the compositor and compares its window with guirender elements (needs ./build.sh unit-test first).\n'
     printf 'SCREENSHOT_TEST=ON presses the screenshot keys under desktop and reads the saved pictures from the disk.\n'
-    printf 'APPS_TEST=ON runs the apps of M44 under desktop; APPS_PART=terminal (default), files, settings, settings-more (search, snap, wrap, 24-hour and Auto rows), notes, tasks, tasks-admin (Stop and Start in Services with the administrator dialog), settings-admin (Web server, Change Password and DNS in Settings), portal (a confined app opens and saves through the portal), portalnotes (Notes does), deliver (running apps are handed documents), viewer and viewer-jpeg (a PNG or JPEG opened from Files), files-usb (a stick ejected from Files), games (featherfall and wickdeep in a window) or together (Terminal, Files and Settings at once).\nGAMES_DESKTOP=ON with GRAPHICS_TEST=ON or DUNGEON_TEST=ON plays that game in a window under desktop instead of on the console.\n'
+    printf 'APPS_TEST=ON runs the apps of M44 under desktop; APPS_PART=terminal (default), files, settings, settings-more (search, snap, wrap, 24-hour and Auto rows), notes, tasks, tasks-admin (Stop and Start in Services with the administrator dialog), settings-admin (Web server, Change Password and DNS in Settings), portal (a confined app opens and saves through the portal), portalnotes (Notes does), deliver (running apps are handed documents), viewer and viewer-jpeg (a PNG or JPEG opened from Files), files-usb (a stick ejected from Files), games (featherfall and wickdeep in a window), sound (Settings and Terminal play tones without root) or together (Terminal, Files and Settings at once).\nGAMES_DESKTOP=ON with GRAPHICS_TEST=ON or DUNGEON_TEST=ON plays that game in a window under desktop instead of on the console.\n'
     printf 'SHELL_UI_TEST=ON runs desktop with the shell process (deskshell) and checks its bar, its log lines and a restart; SHELL_UI_PART=bar (default) or dock adds the dock stand-in, feather the Feather popover, drag the drags to the dock and the desktop icons.\n'
     printf 'TIMEZONE_TEST=ON sets time zones with the timezone program in the shell and checks date and ls -l against the host.\n'
     printf 'NETWORK_TEST=ON NETWORK_PART=speedtest runs speedtest against the harness'\''s HTTP server instead of the network session.\n'
@@ -937,6 +938,9 @@ smoke_test() {
     fi
     if [[ "${CALC_TEST:-OFF}" == ON || "${CALC_TEST:-OFF}" == 1 ]]; then
         smoke_args+=(--expect-calc)
+    fi
+    if [[ "${SOUND_TEST:-OFF}" == ON || "${SOUND_TEST:-OFF}" == 1 ]]; then
+        smoke_args+=(--expect-sound)
     fi
     if [[ "${SHELL_TEST:-OFF}" == ON || "${SHELL_TEST:-OFF}" == 1 ]]; then
         smoke_args+=(--expect-shell)

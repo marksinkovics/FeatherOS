@@ -577,6 +577,7 @@ TEST_CASE("settings T18: every pane builds in two themes inside the window", "[s
                     row.choice != nullptr   ? static_cast<const UI::Widget*>(row.choice)
                     : row.toggle != nullptr ? static_cast<const UI::Widget*>(row.toggle)
                     : row.entry != nullptr  ? static_cast<const UI::Widget*>(row.entry)
+                    : row.slider != nullptr ? static_cast<const UI::Widget*>(row.slider)
                                             : static_cast<const UI::Widget*>(row.button);
                 REQUIRE(control != nullptr);
                 CHECK(control->Bounds().width > 0);
@@ -584,6 +585,19 @@ TEST_CASE("settings T18: every pane builds in two themes inside the window", "[s
             }
         }
     }
+}
+
+TEST_CASE("settings: the Sound pane works with a device", "[settings][ui]")
+{
+    Rig rig;
+    rig.link.facts.sound = {true, 100, false, {}};
+    REQUIRE(rig.view->ShowPane("sound"));
+    rig.driver.Settle();
+    rig.AnswerAppearance();
+    rig.driver.Settle();
+    REQUIRE(rig.view->Rows().size() == 3);
+    CHECK(rig.view->Rows()[0].slider->Enabled());
+    CHECK(rig.view->Rows()[2].button->Enabled());
 }
 
 TEST_CASE("settings: Super+W and File Close end the window", "[settings][ui]")

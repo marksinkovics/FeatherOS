@@ -114,6 +114,8 @@ const char* BarStatusLabel(BarItemKind kind)
         return "CPU";
     case BarItemKind::Network:
         return "Network";
+    case BarItemKind::Volume:
+        return "Sound";
     default:
         return "";
     }

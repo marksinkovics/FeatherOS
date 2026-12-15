@@ -2,6 +2,7 @@
 
 #include "kernel/arch/interrupts.h"
 #include "kernel/arch/power.h"
+#include "kernel/audio/audio.h"
 #include "kernel/console.h"
 #include "kernel/files.h"
 #include "kernel/panic.h"
@@ -36,6 +37,7 @@ void Shutdown(Action action, uint64_t caller_process)
                                                : "KERN/W: Shutdown: disk flush failed");
     }
     Storage::ShutdownControllers(action);
+    Audio::Shutdown();
     if (action == Action::PowerOff)
     {
         Usb::DisableWake();

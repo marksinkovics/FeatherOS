@@ -132,8 +132,9 @@ size_t CleanNote(std::string_view name, char* out)
 
 uint64_t AppRights(const AppEntry& entry)
 {
-    const uint64_t cap =
-        entry.confined ? UnconfinedAppRights & ~User::RightElevate : UnconfinedAppRights;
+    const uint64_t cap = entry.confined
+                             ? UnconfinedAppRights & ~(User::RightElevate | User::RightSound)
+                             : UnconfinedAppRights;
     return entry.rights & cap;
 }
 

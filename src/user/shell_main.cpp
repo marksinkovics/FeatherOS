@@ -3,6 +3,7 @@
 #include "user/desktop/client/socket_peer.h"
 #include "user/desktop/shell/shell_app.h"
 #include "user/desktop/shell/status.h"
+#include "user/desktop/sound_device.h"
 #include "user/process_table.h"
 #include "user/ui/application.h"
 
@@ -255,6 +256,8 @@ int main(int argc, char** argv)
     UI::Application application(connection);
     options.read_cpu = ReadCpu;
     options.read_network = ReadNetworkState;
+    options.read_sound = FeatherOS::Desktop::ReadSoundDevice;
+    options.write_sound = FeatherOS::Desktop::WriteSoundDevice;
     D::Shell::ShellApp shell(application, connection, options);
     if (!shell.Start())
     {

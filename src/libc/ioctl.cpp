@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <featheros.h>
+#include <featheros/audio.h>
 #include <featheros/framebuffer.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -45,8 +46,25 @@ static_assert(FB_GET_INFO == FeatherOS::User::FramebufferGetInfo &&
               FB_PRESENT == FeatherOS::User::FramebufferPresent &&
               FB_RELEASE == FeatherOS::User::FramebufferRelease);
 
+static_assert(sizeof(audio_info) == sizeof(FeatherOS::User::AudioInfo) &&
+              offsetof(audio_info, total_underruns) ==
+                  offsetof(FeatherOS::User::AudioInfo, total_underruns));
+static_assert(AUDIO_GET_INFO == FeatherOS::User::AudioGetInfo &&
+              AUDIO_SET_STREAM_VOLUME == FeatherOS::User::AudioSetStreamVolume &&
+              AUDIO_GET_MASTER == FeatherOS::User::AudioGetMaster &&
+              AUDIO_SET_MASTER == FeatherOS::User::AudioSetMaster &&
+              AUDIO_DRAIN == FeatherOS::User::AudioDrain &&
+              AUDIO_MAX_VOLUME == FeatherOS::User::AudioMaximumVolume &&
+              AUDIO_MUTED == FeatherOS::User::AudioMuted);
+
 namespace
 {
+constexpr unsigned long AudioRequestClass = 0x41;
+
+bool IsAudioRequest(unsigned long request)
+{
+    return (request >> 8) == AudioRequestClass;
+}
 
 constexpr unsigned long DeviceRequestClass = 0x46;
 
@@ -57,7 +75,8 @@ bool IsFramebufferRequest(unsigned long request)
 
 bool TakesArgument(unsigned long request)
 {
-    return request == FB_GET_INFO || request == FB_PRESENT || request == FB_ACQUIRE;
+    return request == FB_GET_INFO || request == FB_PRESENT || request == FB_ACQUIRE ||
+           IsAudioRequest(request);
 }
 
 } // namespace
@@ -68,6 +87,11 @@ int featheros_ioctl(int descriptor, unsigned long request, void* argument)
     {
         errno = EBADF;
         return -1;
+    }
+    if (IsAudioRequest(request))
+    {
+        return Check<int>(FeatherOS::User::DeviceControl(static_cast<uint64_t>(descriptor), request,
+                                                         reinterpret_cast<uint64_t>(argument)));
     }
     if (IsFramebufferRequest(request))
     {

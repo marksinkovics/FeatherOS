@@ -48,7 +48,9 @@ add_executable(featheros_unit_tests
     kernel/filesystem/recording_driver.cpp
     kernel/filesystem/recording_driver_tests.cpp
     kernel/filesystem/virtual_files_tests.cpp
+    kernel/audio/audio_tests.cpp
     kernel/elf/elf_loader_tests.cpp
+    kernel/virtio/virtqueue_tests.cpp
     kernel/framebuffer/framebuffer_tests.cpp
     kernel/framebuffer/graphics_mode_tests.cpp
     kernel/input/input_tests.cpp
@@ -954,6 +956,10 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/ipc/local_socket_calls.cpp"
     "${FEATHEROS_ROOT}/src/kernel/futex.cpp"
     "${FEATHEROS_ROOT}/src/kernel/pipe.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/audio/engine.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/audio/mixer.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/audio/streams.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/virtio/virtqueue.cpp"
     "${FEATHEROS_ROOT}/src/kernel/poll.cpp"
     "${FEATHEROS_ROOT}/src/kernel/signals.cpp"
     "${FEATHEROS_ROOT}/src/kernel/terminal/pseudo_terminal.cpp"

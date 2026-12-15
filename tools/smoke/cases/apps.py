@@ -13,6 +13,8 @@ from smoke.cases.compositor import BORDER, TITLE_BAR
 from smoke.cases.games import GAMES_TIMEOUT_SECONDS, DesktopGames, GamesPart
 from smoke.cases.screen import PixelAt
 from smoke.cases.shell_ui import STARTED_SHELL, STATUS, ShellUi
+from smoke.cases.sound import AMPLITUDE, MINIMUM_WINDOWS, Amplitude, ReadWav
+from smoke.cases.sound import WINDOW as WAV_WINDOW
 from smoke.cases.wm import SUPER_KEY
 from smoke.disk_checks import (
     Debugfs,
@@ -79,6 +81,7 @@ PARTS = (
     "portaldrop",
     "grants",
     "fullaccess",
+    "sound",
     "together",
     "games",
 )
@@ -93,6 +96,16 @@ WINDOW_INSET = 20
 # reads once a second, so the first dump follows an advance past a sample:
 # without it the dump can take the rows in their first order and their cells
 # from the next reading.
+SOUND_SCRIPT_PATH = "/tmp/sound.script"
+SOUND_SCRIPT = (
+    "wait ListItem Sound --timeout 600000",
+    "do ListItem Sound Press",
+    "wait Slider Volume Enabled --timeout 600000",
+    "do Button 'Test sound' Press",
+    "advance 3000",
+)
+# Settings' test tone and the one typed into Terminal.
+SOUND_TONES = (660, 880)
 TASKS_SCRIPT_PATH = "/tmp/t"
 TASKS_BUSY = "/system/threads 1 1000000000"
 TASKS_SCRIPT = (
@@ -558,7 +571,7 @@ class Apps(GamesPart, ShellUi):
                 "settings-admin, "
                 "viewer, viewer-jpeg, files-usb, files-drag, portal, "
                 "portalnotes, portaldrop, "
-                "together or games"
+                "sound, together or games"
             )
 
     @property
@@ -583,6 +596,7 @@ class Apps(GamesPart, ShellUi):
             "files-usb": "nop",
             "files-drag": "files,files2",
             "settings": "settings",
+            "sound": "settings,terminal",
             "settings-more": "settings",
             "terminal": "terminal,terminal2",
             "together": "terminal,files,settings",
@@ -613,6 +627,10 @@ class Apps(GamesPart, ShellUi):
         if self.apps_part == "files-drag":
             compositor += (
                 f" --start-role tester 'uitest --script {DRAG_SCRIPT_PATH}'"
+            )
+        if self.apps_part == "sound":
+            compositor += (
+                f" --start-role tester 'uitest --script {SOUND_SCRIPT_PATH}'"
             )
         if self.apps_part == "portal":
             compositor += (
@@ -665,7 +683,80 @@ class Apps(GamesPart, ShellUi):
         while SHELL_PROMPT.search(self.out, mark) is None:
             yield
 
+    def WavPath(self):
+        return os.path.join(self.args.build_dir, "apps-sound.wav")
+
+    def QemuArguments(self):
+        arguments = super().QemuArguments()
+        if self.apps_part != "sound":
+            return arguments
+        return [
+            *arguments,
+            "-audiodev",
+            f"wav,id=sound0,path={self.WavPath()},out.frequency=48000"
+            ",out.channels=2,out.format=s16",
+            "-device",
+            "virtio-sound-pci,audiodev=sound0,streams=1",
+        ]
+
+    def SoundMain(self):
+        """Neither program is root or holds Seat: the Sound pane's slider and
+        test tone and a `beep` typed into Terminal work for `feather`."""
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        for line in (
+            "mkdir /tmp/apps",
+            "echo name=Settings > /tmp/apps/settings.app",
+            "echo command=/system/settings >> /tmp/apps/settings.app",
+            "echo role=settings >> /tmp/apps/settings.app",
+            "echo name=Terminal > /tmp/apps/terminal.app",
+            "echo command=/system/terminal >> /tmp/apps/terminal.app",
+            f'echo "{SOUND_SCRIPT[0]}" > {SOUND_SCRIPT_PATH}',
+            *(
+                f'echo "{line}" >> {SOUND_SCRIPT_PATH}'
+                for line in SOUND_SCRIPT[1:]
+            ),
+        ):
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        for number, line in enumerate(SOUND_SCRIPT, 1):
+            self.stage = f"the Sound pane's script, step {number}"
+            while (code := Segment(self.out[mark:], number)[1]) is None:
+                yield
+            if code != 0:
+                self.failure = (
+                    f"uitest step {number} ({line}) exited with {code}"
+                )
+                return
+        yield from self.Raise("Terminal")
+        self.TypeLine(f"beep -f {SOUND_TONES[1]} -d 1000")
+        yield from self.Wait(6, "the beep typed into Terminal")
+
+    def SoundCheck(self):
+        if not os.path.exists(self.WavPath()):
+            return "QEMU wrote no wav file"
+        left = ReadWav(self.WavPath())
+        if left is None:
+            return "the wav file is not 48 kHz stereo 16-bit"
+        for tone in SOUND_TONES:
+            heard = sum(
+                Amplitude(left[start : start + WAV_WINDOW], tone)
+                > AMPLITUDE / 8
+                for start in range(0, len(left) - WAV_WINDOW, WAV_WINDOW)
+            )
+            if heard < MINIMUM_WINDOWS:
+                return f"the {tone} Hz tone is not in the wav file"
+        return None
+
     def PartMain(self):
+        if self.apps_part == "sound":
+            yield from self.SoundMain()
+            return
         if self.apps_part == "together":
             yield from self.TogetherMain()
             return
@@ -2572,6 +2663,8 @@ class Apps(GamesPart, ShellUi):
 
     def Check(self, result):
         problem = super().Check(result)
+        if problem is None and self.apps_part == "sound":
+            return self.SoundCheck()
         if problem is None and self.apps_part == "together":
             return self.TogetherCheck()
         if problem is None and self.apps_part == "terminal":

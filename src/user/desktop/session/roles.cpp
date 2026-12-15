@@ -140,8 +140,8 @@ uint64_t RightsToStart(Kind kind, uint64_t own, uint64_t asked, bool person)
         switch (kind)
         {
         case Kind::Shell:
-            return own &
-                   (User::RightSignal | User::RightIpc | User::RightPower | User::RightService);
+            return own & (User::RightSignal | User::RightIpc | User::RightPower |
+                          User::RightService | User::RightSound);
         case Kind::Reader:
             return own & (User::RightIpc | User::RightService);
         case Kind::App:

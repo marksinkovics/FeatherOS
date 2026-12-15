@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_USER_DESKTOP_SHELL_BAR_MODEL_H
 #define FEATHEROS_USER_DESKTOP_SHELL_BAR_MODEL_H
 
+#include "user/desktop/sound_device.h"
 #include "user/desktop/client/shell.h"
 #include "user/desktop/session/registry.h"
 #include "user/text/foreign.h"
@@ -45,6 +46,7 @@ enum class BarItemKind : uint8_t
     Workspaces,
     Cpu,
     Network,
+    Volume,
     Notifications,
     Clock,
 };
@@ -115,8 +117,8 @@ struct BarItem
 using BarMeasure = std::function<int32_t(const Text::Foreign& text, bool tabular)>;
 
 // M42 1.7. Titles that do not fit go from the right into the "..." menu. A status item is never
-// covered; CPU, network and workspaces are hidden, in that order, when even that menu does not fit
-// beside the app's name.
+// covered; CPU, network, volume and workspaces are hidden, in that order, when even that menu does
+// not fit beside the app's name.
 class BarModel final
 {
 public:
@@ -130,6 +132,7 @@ public:
     // A negative percent is one not yet known. Arrange need not follow: the item's width is fixed.
     void SetCpu(int percent);
     void SetNetworkUp(bool up);
+    void SetSound(const SoundState& state);
     // `width` and the rectangles are device pixels; `measure` must measure at `scale`.
     void Arrange(int32_t width, const BarMeasure& measure, int32_t scale = 1000);
 
@@ -149,6 +152,7 @@ public:
     const Text::Foreign& ClockLabel() const;
     const Text::Foreign& CpuLabel() const;
     bool NetworkUp() const;
+    const SoundState& Sound() const;
     uint32_t Workspace() const;
     uint32_t WorkspaceCount() const;
     bool Occupied(uint32_t workspace) const;
@@ -181,6 +185,7 @@ private:
     bool m_twelve_hour = false;
     Text::Foreign m_cpu;
     bool m_network_up = false;
+    SoundState m_sound;
     uint32_t m_workspace = 1;
     uint32_t m_workspace_count = 1;
     uint32_t m_windows[BarMaxWorkspaces] = {};

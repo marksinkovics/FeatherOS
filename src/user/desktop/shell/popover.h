@@ -3,6 +3,7 @@
 
 #include "user/desktop/shell/status.h"
 #include "user/desktop/shell/notices.h"
+#include "user/desktop/sound_device.h"
 #include "user/desktop/wire/shell_messages.h"
 #include "user/ui/geometry.h"
 #include "user/ui/window.h"
@@ -157,6 +158,46 @@ private:
     Hooks m_hooks;
     int32_t m_scale = 1000;
     UI::Window* m_window = nullptr;
+    UI::Size m_size{0, 0};
+    int32_t m_right = 6;
+};
+
+constexpr int32_t VolumePopoverWidth = 240;
+
+// The sound item's popover: the master's slider and mute, or why there is no sound, and the way to
+// the Sound pane of Settings.
+class VolumePopover final
+{
+public:
+    struct Hooks
+    {
+        std::function<UI::Window*(const Wire::SetLayer& placement, UI::Size size)> open;
+        std::function<void(UI::Window* window)> close;
+        std::function<void()> closed;
+        std::function<void()> settings;
+        std::function<void(uint32_t volume, bool muted)> change;
+    };
+
+    explicit VolumePopover(Hooks hooks);
+    VolumePopover(const VolumePopover&) = delete;
+    VolumePopover& operator=(const VolumePopover&) = delete;
+
+    void SetScale(int32_t scale);
+    // `anchor_right` as in NoticePopover::Open.
+    bool Open(const SoundState& state, int32_t output_width, int32_t anchor_right);
+    void Close();
+    bool IsOpen() const;
+
+    UI::Window* Surface() const;
+    UI::Size BufferSize() const;
+
+private:
+    void Build(const SoundState& state);
+
+    Hooks m_hooks;
+    int32_t m_scale = 1000;
+    UI::Window* m_window = nullptr;
+    SoundState m_state;
     UI::Size m_size{0, 0};
     int32_t m_right = 6;
 };

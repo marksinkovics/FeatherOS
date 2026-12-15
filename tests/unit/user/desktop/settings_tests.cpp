@@ -1024,7 +1024,7 @@ TEST_CASE("settings T20: bar.items is a list of status names, in order, and may 
 {
     CHECK(DefaultSettings().bar_items ==
           std::vector<std::string>{"quill",   "workspaces",    "cpu",
-                                   "network", "notifications", "clock"});
+                                   "network", "volume", "notifications", "clock"});
     std::vector<std::string> problems;
     CHECK(Parse("bar.items=clock,quill\n", &problems).bar_items ==
           std::vector<std::string>{"clock", "quill"});
@@ -1089,4 +1089,22 @@ TEST_CASE("settings T19: lock.idle is off or 1, 5, 15, 30 minutes and reaches th
     }
     CHECK(SettingAnswer("lock.idle=off", &settings, &changed) == "lock.idle=off");
     CHECK(LookOf(settings).idle_seconds == 0);
+}
+
+TEST_CASE("settings: the sound volume and mute are read, bounded and written back", "[settings]")
+{
+    std::vector<std::string> problems;
+    const Settings read =
+        ParseSettings("sound.volume=35\nsound.muted=on\n", DefaultSettings(), &problems);
+    CHECK(problems.empty());
+    CHECK(read.sound_volume == 35);
+    CHECK(read.sound_muted);
+    CHECK(FormatSettings(read).find("sound.volume=35\nsound.muted=on\n") != std::string::npos);
+
+    Settings settings;
+    bool changed = false;
+    CHECK(SettingAnswer("sound.volume=101", &settings, &changed) == "sound.volume=");
+    CHECK_FALSE(changed);
+    CHECK(SettingAnswer("sound.volume=0", &settings, &changed) == "sound.volume=0");
+    CHECK(changed);
 }

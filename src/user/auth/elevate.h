@@ -16,7 +16,7 @@ namespace FeatherOS::User::Auth
 // The rights of a console session (docs/design/security.md 5.10).
 constexpr uint64_t SessionRights = User::RightSignal | User::RightNetClient | User::RightNetServer |
                                    User::RightIpc | User::RightPower | User::RightSeat |
-                                   User::RightElevate;
+                                   User::RightElevate | User::RightSound;
 
 constexpr char CommandPath[] = "/bin:/sbin:/system";
 constexpr char DefaultShell[] = "shell";

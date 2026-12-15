@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_USER_APPS_SETTINGS_FACTS_H
 #define FEATHEROS_USER_APPS_SETTINGS_FACTS_H
 
+#include "user/desktop/sound_device.h"
 #include "user/desktop/settings/panes.h"
 
 #include <stdint.h>
@@ -33,6 +34,7 @@ struct Facts
     std::string meminfo;    // /proc/meminfo
     std::string stat;       // /proc/stat
     NetworkState network;
+    Desktop::SoundState sound;
     // The texts the system rows read (bounded by the program).
     std::string resolv_conf;    // /etc/resolv.conf
     std::string passwd;         // /etc/passwd
@@ -69,6 +71,7 @@ struct InfoRow
 std::vector<InfoRow> DiskRows(const Facts& facts);
 std::vector<InfoRow> DisplayRows(const Facts& facts);
 std::vector<InfoRow> NetworkRows(const Facts& facts);
+std::vector<InfoRow> SoundRows(const Facts& facts);
 std::vector<InfoRow> AboutRows(const Facts& facts);
 std::vector<InfoRow> DateTimeRows(const Facts& facts);
 std::vector<InfoRow> UsersRows(const Facts& facts);

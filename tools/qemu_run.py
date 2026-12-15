@@ -118,6 +118,16 @@ def main():
             "romfile=",
         ]
     )
+    # Sound through the Mac's speakers; other hosts get no audio device.
+    if sys.platform == "darwin":
+        command.extend(
+            [
+                "-audiodev",
+                "coreaudio,id=sound0",
+                "-device",
+                "virtio-sound-pci,audiodev=sound0,streams=1",
+            ]
+        )
     if args.zoom:
         # Cocoa is QEMU's display on macOS; GTK is the usual one elsewhere.
         display = "cocoa" if sys.platform == "darwin" else "gtk"

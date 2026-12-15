@@ -12,6 +12,7 @@
 #include "user/zone_list.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <memory>
 #include <utility>
 
@@ -22,6 +23,8 @@ namespace SP = Desktop::SettingsPanes;
 
 namespace
 {
+
+constexpr std::string_view TestSoundAction = "testsound";
 
 constexpr uint16_t KeyW = 17;
 constexpr int32_t Margin = 20;
@@ -227,6 +230,7 @@ void View::OpenPane(const SP::Pane& pane)
     if (pane.info != SP::Info::None || admin)
     {
         const Facts facts = m_link.ReadFacts();
+        m_sound = facts.sound;
         if (pane.info != SP::Info::None)
         {
             m_info = InfoRows(pane.info, facts);
@@ -872,6 +876,19 @@ void View::BuildRow(UI::Widget& box, const SP::Row& row)
         view.button = button.get();
         cell->Add(std::move(button));
     }
+    else if (row.control == SP::Control::Slider)
+    {
+        cell->Add(std::make_unique<UI::Label>(std::string(row.label)));
+        auto slider = std::make_unique<UI::Slider>();
+        slider->SetLabel(std::string(row.label));
+        slider->SetRange(0, 100);
+        slider->SetStep(5);
+        UI::LayoutParams start;
+        start.align = UI::Align::Start;
+        slider->SetLayout(start);
+        view.slider = slider.get();
+        cell->Add(std::move(slider));
+    }
     else
     {
         cell->Add(std::make_unique<UI::Label>(std::string(row.label)));
@@ -906,6 +923,17 @@ void View::BuildRow(UI::Widget& box, const SP::Row& row)
                 if (!m_refreshing && selected < row.options.size())
                 {
                     Change(m_rows[index], row.options[selected].value);
+                }
+            });
+    }
+    else if (view.slider != nullptr)
+    {
+        view.slider->SetOnChanged(
+            [this, index](int32_t value)
+            {
+                if (!m_refreshing)
+                {
+                    Change(m_rows[index], std::to_string(value));
                 }
             });
     }
@@ -950,7 +978,11 @@ void View::Refresh()
             RefreshAdmin(at);
             continue;
         }
-        const std::string_view reason = m_model.DisabledReason(row);
+        std::string_view reason = m_model.DisabledReason(row);
+        if (m_current != nullptr && m_current->info == SP::Info::Sound && !m_sound.present)
+        {
+            reason = m_sound.reason;
+        }
         const bool enabled = reason.empty() && m_model.HasValue(row.key);
         const std::string& value = m_model.Value(row.key);
         if (view.choice != nullptr)
@@ -969,6 +1001,16 @@ void View::Refresh()
         else if (view.button != nullptr)
         {
             view.button->SetEnabled(false);
+        }
+        else if (view.slider != nullptr)
+        {
+            // While an answer is due the thumb stays where the person put it.
+            if (m_model.HasValue(row.key) && m_model.StateOf(row.key) != RowState::Pending)
+            {
+                view.slider->SetValue(
+                    static_cast<int32_t>(std::strtol(value.c_str(), nullptr, 10)));
+            }
+            view.slider->SetEnabled(enabled);
         }
         else
         {
@@ -1182,6 +1224,13 @@ void View::RefreshAdmin(size_t index)
     const RowView& view = m_rows[index];
     const SP::Row& row = *view.row;
     AdminRow& state = m_admin_rows[index];
+    if (row.admin == TestSoundAction)
+    {
+        view.button->SetEnabled(m_sound.present);
+        view.note->SetText(m_sound.present ? std::string(row.hint) : m_sound.reason);
+        view.note->SetTone(m_sound.present ? UI::Tone::Muted : UI::Tone::Warn);
+        return;
+    }
     const RowShow show = RowValue(row.admin, m_system);
     const bool asked = m_asking && m_asked.admin == row.admin;
     const bool pending = !ServiceOf(row.admin).empty() && !m_listed && m_link.Services() != nullptr;
@@ -1342,6 +1391,11 @@ bool View::SyncServices(bool force)
 
 void View::AskAdmin(size_t index, bool on, std::string_view text)
 {
+    if (index < m_rows.size() && m_rows[index].row->admin == TestSoundAction)
+    {
+        m_link.TestSound();
+        return;
+    }
     if (m_refreshing || index >= m_rows.size() || m_dialog == nullptr || m_dialog->Busy())
     {
         Refresh();

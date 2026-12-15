@@ -125,8 +125,8 @@ bool Items(std::string_view text, std::vector<std::string>* items)
 
 bool StatusNames(std::string_view text, std::vector<std::string>* items)
 {
-    static constexpr std::string_view Known[] = {"quill",   "workspaces",    "cpu",
-                                                 "network", "notifications", "clock"};
+    static constexpr std::string_view Known[] = {"quill",  "workspaces",    "cpu",  "network",
+                                                 "volume", "notifications", "clock"};
     std::vector<std::string> found;
     size_t start = 0;
     if (text == "-")
@@ -193,6 +193,15 @@ bool ApplyKnown(std::string_view key, std::string_view value, Settings* settings
     else if (key == "dock.items")
     {
         ok = Items(value, &settings->dock_items);
+    }
+    else if (key == "sound.volume")
+    {
+        ok = Number(value, 0, 100, &number);
+        settings->sound_volume = ok ? number : settings->sound_volume;
+    }
+    else if (key == "sound.muted")
+    {
+        ok = Switch(value, &settings->sound_muted);
     }
     else if (key == "bar.items")
     {
@@ -396,7 +405,8 @@ constexpr const char* KnownKeys[] = {
     "notify.dnd",           "notify.seconds",    "mouse.scroll",     "mouse.speed",
     "mouse.primary",        "mouse.size",        "keyboard.layout",  "keyboard.repeat_delay",
     "keyboard.repeat_rate", "screenshot.folder", "lock.idle",        "desktop.icons",
-    "desktop.menu",         "wm.snap",           "workspaces.wrap",  "clock.24h"};
+    "desktop.menu",         "sound.volume",      "sound.muted",      "wm.snap",
+    "workspaces.wrap",      "clock.24h"};
 
 // The value as the file writes it; false for a key the shell has no field for.
 bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
@@ -497,6 +507,14 @@ bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
     else if (key == "screenshot.folder")
     {
         *value = Screenshot::FolderName(settings.screenshot_folder);
+    }
+    else if (key == "sound.volume")
+    {
+        *value = std::to_string(settings.sound_volume);
+    }
+    else if (key == "sound.muted")
+    {
+        *value = onoff(settings.sound_muted);
     }
     else if (key == "desktop.icons")
     {

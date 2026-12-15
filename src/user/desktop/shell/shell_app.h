@@ -75,6 +75,9 @@ struct ShellOptions
     // The CPU and network items' sources; unset, the items show nothing known.
     std::function<bool(CpuSample*)> read_cpu;
     std::function<NetworkState()> read_network;
+    // The sound card's master; unset, there is none.
+    std::function<SoundState()> read_sound;
+    std::function<bool(uint32_t volume, bool muted)> write_sound;
     // The status the bar shows, fixed so that a picture can be reproduced: the clock's time
     // ("YYYY-MM-DD HH:MM", UTC; empty for the system's), the CPU load in percent (-1 for the
     // system's), the network's address. The bar has no CPU or network item (M42 scope).
@@ -152,6 +155,10 @@ private:
     void SampleCpu();
     void ReadNetwork();
     void ToggleNetwork();
+    void ApplySound();
+    void ReadSound();
+    void ToggleVolume();
+    void ChangeSound(uint32_t volume, bool muted);
     // Sets the look by the clock when the mode is auto; true when it moved.
     bool SyncAutoMode();
     void SetLocked(bool locked);
@@ -291,6 +298,7 @@ private:
     NoticePopover m_popover;
     ClockPopover m_calendar;
     NetworkPopover m_network;
+    VolumePopover m_volume;
     NetworkState m_network_state;
     CpuSample m_cpu_sample;
     uint32_t m_cpu_timer = 0;

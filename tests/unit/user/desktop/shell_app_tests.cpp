@@ -8,6 +8,8 @@
 
 #include <cstdlib>
 #include <string>
+#include <utility>
+#include <vector>
 
 using namespace FeatherOS;
 using namespace FeatherOS::Desktop;
@@ -178,4 +180,32 @@ TEST_CASE("shell app D31: theme.mode=auto sends the light look from 07:00 by the
         CHECK(LastTheme(peer) == expected.theme);
         CHECK(peer.violations.empty());
     }
+}
+
+TEST_CASE("shell app: the sound setting is applied at start and on a Settings client's set",
+          "[settings][audio][shell-app]")
+{
+    NoHome no_home;
+    FakePeer peer;
+    Connection connection(&peer);
+    REQUIRE(connection.Open("shell"));
+    UI::Application application(connection);
+    application.SetStill(true);
+    std::vector<std::pair<uint32_t, bool>> writes;
+    Shell::ShellOptions options;
+    options.apps = "/nonexistent-apps";
+    options.write_sound = [&writes](uint32_t volume, bool muted)
+    {
+        writes.emplace_back(volume, muted);
+        return true;
+    };
+    Shell::ShellApp shell(application, connection, options);
+    REQUIRE(shell.Start());
+    CHECK(writes == std::vector<std::pair<uint32_t, bool>>{{100, false}});
+
+    shell.OnAppSetting(7, Ask(1, "sound.volume=40"));
+    shell.OnAppSetting(7, Ask(2, "sound.muted=on"));
+    shell.OnAppSetting(7, Ask(3, "motion=off"));
+    CHECK(writes ==
+          std::vector<std::pair<uint32_t, bool>>{{100, false}, {40, false}, {40, true}});
 }

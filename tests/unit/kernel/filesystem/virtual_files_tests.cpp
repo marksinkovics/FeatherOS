@@ -650,7 +650,7 @@ TEST_CASE("/dev devices read, take writes, and cannot be created or removed")
     FeatherOS::Files::Table table{};
     FeatherOS::Files::OpenConsole(&table, nullptr);
     REQUIRE(List("/dev") ==
-            std::vector<std::string>{"null", "zero", "random", "tty", "ptmx", "mouse", "pts/"});
+            std::vector<std::string>{"null", "zero", "random", "tty", "ptmx", "mouse", "audio", "pts/"});
     const uint64_t null_device =
         FeatherOS::Files::Open(&table, "/dev/null", OpenRead | OpenWrite | OpenTruncate, Root());
     REQUIRE_FALSE(FeatherOS::User::IsSyscallError(null_device));
@@ -739,7 +739,7 @@ TEST_CASE("/dev/ttyN opens a virtual console's terminal")
     FeatherOS::Terminals::Terminal* const consoles[] = {&first, &second};
     FeatherOS::Devices::SetConsoles(consoles, 2);
     REQUIRE(List("/dev") == std::vector<std::string>{"null", "zero", "random", "tty", "ptmx",
-                                                     "mouse", "tty1", "tty2", "pts/"});
+                                                     "mouse", "audio", "tty1", "tty2", "pts/"});
     FeatherOS::Files::Table table{};
     const uint64_t opened = FeatherOS::Files::Open(&table, "/dev/tty2", OpenRead | OpenWrite, Root());
     REQUIRE(opened == 0);
@@ -757,7 +757,7 @@ TEST_CASE("/dev/ttyN opens a virtual console's terminal")
     FeatherOS::Files::CloseAll(&table);
     FeatherOS::Devices::SetConsoles(nullptr, 0);
     REQUIRE(List("/dev") ==
-            std::vector<std::string>{"null", "zero", "random", "tty", "ptmx", "mouse", "pts/"});
+            std::vector<std::string>{"null", "zero", "random", "tty", "ptmx", "mouse", "audio", "pts/"});
 }
 
 TEST_CASE("/dev/mouse reads whole pointer events from its own cursor and discards writes")
@@ -861,7 +861,7 @@ TEST_CASE("/dev/fb0 exists only with a framebuffer, and is listed before the con
         FeatherOS::Devices::SetConsoles(consoles, 2);
         const FramebufferDevice framebuffer;
         REQUIRE(List("/dev") == std::vector<std::string>{"null", "zero", "random", "tty", "ptmx",
-                                                         "mouse", "fb0", "tty1", "tty2", "pts/"});
+                                                         "mouse", "audio", "fb0", "tty1", "tty2", "pts/"});
         const uint64_t opened = FeatherOS::Files::Open(&table, "/dev/fb0", OpenRead, Root());
         REQUIRE_FALSE(FeatherOS::User::IsSyscallError(opened));
         REQUIRE(FeatherOS::Files::KindOf(&table, opened) == FeatherOS::Files::Kind::Framebuffer);
@@ -874,7 +874,7 @@ TEST_CASE("/dev/fb0 exists only with a framebuffer, and is listed before the con
         FeatherOS::Devices::SetConsoles(nullptr, 0);
     }
     REQUIRE(List("/dev") ==
-            std::vector<std::string>{"null", "zero", "random", "tty", "ptmx", "mouse", "pts/"});
+            std::vector<std::string>{"null", "zero", "random", "tty", "ptmx", "mouse", "audio", "pts/"});
     REQUIRE(FeatherOS::Files::Open(&table, "/dev/fb0", OpenRead, Root()) ==
             FeatherOS::User::SyscallErrorNotFound);
 }
@@ -1938,6 +1938,34 @@ void HangUpConsole(FeatherOS::Terminals::Terminal* terminal)
 }
 
 } // namespace
+
+TEST_CASE("/dev/audio opens for the Sound right or uid 0 alone", "[terminal][devices][audio]")
+{
+    namespace Files = FeatherOS::Files;
+    namespace User = FeatherOS::User;
+    constexpr uint64_t WithoutSound = User::RightsAll & ~User::RightSound;
+    // The host has no sound device: an allowed open gets as far as ENODEV.
+    const Identity person(1000, 1000, User::RightsAll, User::RightSound);
+    const Identity root(0, 0, WithoutSound, WithoutSound);
+    const Identity other(2000, 2000, User::RightsAll, WithoutSound);
+    const Identity seat_only(1000, 1000, User::RightsAll, User::RightSeat);
+
+    Files::Table table{};
+    const uint64_t before = Files::CountOpen(&table);
+    for (const Identity* who : {&other, &seat_only})
+    {
+        CHECK(Files::Open(&table, "/dev/audio", OpenWrite, who->Caller(), {}) ==
+              User::SyscallErrorNotPermitted);
+    }
+    for (const Identity* who : {&person, &root})
+    {
+        const uint64_t opened = Files::Open(&table, "/dev/audio", OpenWrite, who->Caller(), {});
+        CHECK(opened != User::SyscallErrorNotPermitted);
+        CHECK(opened != User::SyscallErrorAccessDenied);
+    }
+    CHECK(Files::CountOpen(&table) >= before);
+    Files::CloseAll(&table);
+}
 
 TEST_CASE("T9b: devices open by the design's table, and a refusal changes nothing",
           "[terminal][devices]")

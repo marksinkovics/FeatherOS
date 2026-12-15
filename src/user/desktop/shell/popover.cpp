@@ -5,6 +5,8 @@
 #include "user/desktop/shell/status.h"
 #include "user/desktop/shell/toast_layer.h"
 #include "user/graphics/nine_slice.h"
+#include "user/ui/controls/slider.h"
+#include "user/ui/controls/toggle.h"
 #include "user/ui/art.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/label.h"
@@ -693,6 +695,142 @@ void NetworkPopover::Build(const NetworkState& state, bool fresh)
     {
         m_window->Resized();
     }
+    m_window->SetFocus(panel_widget);
+}
+
+VolumePopover::VolumePopover(Hooks hooks) : m_hooks(std::move(hooks)) {}
+
+UI::Window* VolumePopover::Surface() const
+{
+    return m_window;
+}
+
+UI::Size VolumePopover::BufferSize() const
+{
+    return m_size;
+}
+
+void VolumePopover::SetScale(int32_t scale)
+{
+    m_scale = scale;
+}
+
+bool VolumePopover::IsOpen() const
+{
+    return m_window != nullptr;
+}
+
+bool VolumePopover::Open(const SoundState& state, int32_t output_width, int32_t anchor_right)
+{
+    if (m_window != nullptr)
+    {
+        return true;
+    }
+    m_right = std::max(output_width - anchor_right, UI::ScalePx(MinimumRight, m_scale));
+    Build(state);
+    return m_window != nullptr;
+}
+
+void VolumePopover::Close()
+{
+    UI::Window* window = m_window;
+    if (window == nullptr)
+    {
+        return;
+    }
+    m_window = nullptr;
+    if (m_hooks.close)
+    {
+        m_hooks.close(window);
+    }
+    if (m_hooks.closed)
+    {
+        m_hooks.closed();
+    }
+}
+
+void VolumePopover::Build(const SoundState& state)
+{
+    const auto px = [this](int32_t design) { return UI::ScalePx(design, m_scale); };
+    const UI::Insets design = ShadowDesignInset(m_scale);
+    const UI::Insets inset{px(design.left), px(design.top), px(design.right), px(design.bottom)};
+    auto panel = std::make_unique<Panel>(inset, [this] { Close(); }, "Sound", true);
+    Panel* panel_widget = panel.get();
+    panel->SetDetachedScale(m_scale);
+    panel->SetSpacing(PopoverGap);
+    panel->SetPadding({design.left + PopoverPadding, design.top + PopoverPadding,
+                       design.right + PopoverPadding, design.bottom + PopoverPadding});
+    m_state = state;
+    if (state.present)
+    {
+        auto slider = std::make_unique<UI::Slider>();
+        slider->SetLabel("Volume");
+        slider->SetRange(0, 100);
+        slider->SetStep(5);
+        slider->SetValue(static_cast<int32_t>(state.volume));
+        slider->SetOnChanged(
+            [this](int32_t value)
+            {
+                m_state.volume = static_cast<uint32_t>(value);
+                if (m_hooks.change)
+                {
+                    m_hooks.change(m_state.volume, m_state.muted);
+                }
+            });
+        panel->Add(std::move(slider));
+        auto mute = std::make_unique<UI::Switch>("Mute");
+        mute->SetChecked(state.muted);
+        mute->SetOnToggled(
+            [this](bool on)
+            {
+                m_state.muted = on;
+                if (m_hooks.change)
+                {
+                    m_hooks.change(m_state.volume, m_state.muted);
+                }
+            });
+        panel->Add(std::move(mute));
+    }
+    else
+    {
+        auto reason =
+            std::make_unique<UI::Label>(state.reason, UI::TypeRole::Body, UI::Tone::Muted);
+        reason->SetWrapping(true);
+        panel->Add(std::move(reason));
+    }
+    auto settings = std::make_unique<UI::PushButton>("Sound Settings\xE2\x80\xA6");
+    settings->SetOnActivated(
+        [this]
+        {
+            if (m_hooks.settings)
+            {
+                m_hooks.settings();
+            }
+        });
+    panel->Add(std::move(settings));
+
+    const int32_t width = px(VolumePopoverWidth) + inset.left + inset.right;
+    const UI::Size size{width, panel->Measure(width).height};
+    Wire::SetLayer placement = {};
+    placement.layer = Wire::LayerPopover;
+    placement.edges = Wire::EdgeTop | Wire::EdgeRight;
+    placement.margin[1] = px(BarHeight) + px(BarGapBelow);
+    placement.margin[2] = m_right;
+    placement.inset[0] = inset.left;
+    placement.inset[1] = inset.top;
+    placement.inset[2] = inset.right;
+    placement.inset[3] = inset.bottom;
+    placement.keyboard = Wire::KeyboardWhileMapped;
+    placement.flags = Wire::LayerDismissable;
+
+    m_size = size;
+    m_window = m_hooks.open ? m_hooks.open(placement, size) : nullptr;
+    if (m_window == nullptr)
+    {
+        return;
+    }
+    m_window->SetOnLayerDone([this] { Close(); });
+    m_window->GetRoot().SetContent(std::move(panel));
     m_window->SetFocus(panel_widget);
 }
 

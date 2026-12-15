@@ -2,6 +2,7 @@
 #include "user/ui/scale.h"
 #include "user/apps/settings/view.h"
 #include "user/command_line.h"
+#include "user/desktop/sound_device.h"
 #include "user/desktop/client/connection.h"
 #include "user/desktop/client/socket_peer.h"
 #include "user/desktop/session/directory_source.h"
@@ -19,10 +20,12 @@
 #include <fcntl.h>
 #include <featheros.h>
 #include <netinet/in.h>
+#include <spawn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -190,12 +193,33 @@ public:
         facts.height = m_connection.OutputHeight();
         facts.scale = m_connection.OutputScale();
         ReadZone(facts);
+        facts.sound = D::ReadSoundDevice();
 #if defined(__x86_64__)
         facts.architecture = "x86-64";
 #elif defined(__aarch64__)
         facts.architecture = "AArch64";
 #endif
         return facts;
+    }
+
+    void TestSound() override
+    {
+        int status = 0;
+        if (m_beep > 0 && waitpid(m_beep, &status, WNOHANG) == 0)
+        {
+            return;
+        }
+        char program[] = "beep";
+        char frequency_flag[] = "-f";
+        char frequency[] = "660";
+        char duration_flag[] = "-d";
+        char duration[] = "400";
+        char* arguments[] = {program, frequency_flag, frequency, duration_flag, duration, nullptr};
+        char* environment[] = {nullptr};
+        if (posix_spawn(&m_beep, "/system/beep", nullptr, nullptr, arguments, environment) != 0)
+        {
+            m_beep = 0;
+        }
     }
 
     bool MayEject() override
@@ -283,6 +307,7 @@ public:
     }
 
 private:
+    pid_t m_beep = 0;
     D::Connection& m_connection;
     UI::Application& m_application;
     bool m_confirming = false;

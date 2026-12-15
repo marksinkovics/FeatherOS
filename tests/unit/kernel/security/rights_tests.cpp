@@ -107,12 +107,12 @@ HeaderNumbers NumbersInHeader()
 
 } // namespace
 
-TEST_CASE("rights T6: the bits are the design's twelve, in its order", "[security][rights]")
+TEST_CASE("rights T6: the bits are the design's thirteen, in its order", "[security][rights]")
 {
     const std::vector<uint64_t> in_order = {
         User::RightIdentity, User::RightElevate, User::RightSignal,    User::RightMount,
         User::RightNetAdmin, User::RightNetClient, User::RightNetServer, User::RightTime,
-        User::RightPower,    User::RightSeat,    User::RightService,   User::RightIpc};
+        User::RightPower,    User::RightSeat,    User::RightService,   User::RightIpc,     User::RightSound};
     uint64_t all = 0;
     for (size_t index = 0; index < in_order.size(); ++index)
     {
