@@ -40,7 +40,9 @@ add_library(featherdisk_core STATIC
     ext/superblock.cpp
     ext/transaction.cpp
     ext/write.cpp
+    fat/exfat.cpp
     fat/fat16.cpp
+    fat/fat32.cpp
     fat/names.cpp
     filesystem.cpp
     partition/partition.cpp
@@ -91,6 +93,7 @@ if (FEATHERDISK_SH AND FEATHERDISK_MFORMAT AND FEATHERDISK_MMD AND FEATHERDISK_M
     AND FEATHERDISK_MTYPE AND FEATHERDISK_MDIR)
     set(featherdisk_fat16_image "${CMAKE_CURRENT_BINARY_DIR}/fat16-mtools.img")
     set(featherdisk_mbr_image "${CMAKE_CURRENT_BINARY_DIR}/fat16-mbr-mtools.img")
+    set(featherdisk_fat32_image "${CMAKE_CURRENT_BINARY_DIR}/fat32-mtools.img")
     add_custom_command(
         OUTPUT "${featherdisk_fat16_image}"
         COMMAND "${FEATHERDISK_SH}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/make_fat16_image.sh"
@@ -107,8 +110,17 @@ if (FEATHERDISK_SH AND FEATHERDISK_MFORMAT AND FEATHERDISK_MMD AND FEATHERDISK_M
         COMMENT "Making an MBR disk with a FAT16 partition with mtools"
         VERBATIM
     )
+    add_custom_command(
+        OUTPUT "${featherdisk_fat32_image}"
+        COMMAND "${FEATHERDISK_SH}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/make_fat32_image.sh"
+            "${featherdisk_fat32_image}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/make_fat32_image.sh"
+        COMMENT "Making a FAT32 image with mtools"
+        VERBATIM
+    )
     add_custom_target(featherdisk_test_images ALL
-        DEPENDS "${featherdisk_fat16_image}" "${featherdisk_mbr_image}")
+        DEPENDS "${featherdisk_fat16_image}" "${featherdisk_mbr_image}"
+            "${featherdisk_fat32_image}")
 else ()
     message(STATUS "mtools not found, so the FAT16 image tests are skipped")
 endif ()
@@ -177,6 +189,8 @@ set(featherdisk_helper_tests
     tests/crash_helpers.cpp
     tests/crash_scenarios.cpp
     tests/ext2_image.cpp
+    tests/exfat_image.cpp
+    tests/fat32_image.cpp
     tests/fat_image.cpp
     tests/filesystem_helpers.cpp
     tests/memory_device.cpp
@@ -207,6 +221,9 @@ add_executable(featherdisk_core_tests
     tests/ext_set_id_tests.cpp
     tests/ext_transaction_crash_tests.cpp
     tests/ext_transaction_tests.cpp
+    tests/fat32_mtools_tests.cpp
+    tests/exfat_tests.cpp
+    tests/fat32_tests.cpp
     tests/fat_directory_tests.cpp
     tests/ext_repro_tests.cpp
     tests/fat_mtools_tests.cpp
@@ -251,6 +268,7 @@ foreach (featherdisk_target featherdisk_core_tests featherdisk_core_tests_page_c
         add_dependencies(${featherdisk_target} featherdisk_test_images)
         target_compile_definitions(${featherdisk_target} PRIVATE
             FEATHERDISK_MTOOLS_IMAGE="${featherdisk_fat16_image}"
+            FEATHERDISK_FAT32_MTOOLS_IMAGE="${featherdisk_fat32_image}"
             FEATHERDISK_MTYPE="${FEATHERDISK_MTYPE}"
             FEATHERDISK_MDIR="${FEATHERDISK_MDIR}"
             FEATHERDISK_TEST_OUTPUT="${CMAKE_CURRENT_BINARY_DIR}"

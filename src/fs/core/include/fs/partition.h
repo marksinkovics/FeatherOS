@@ -34,9 +34,10 @@ Scheme Identify(BlockDevice& device);
 
 // Partitions that may hold a filesystem: the used entries of a GUID partition table, whatever
 // their type, when the MBR is protective (numbered by entry; no extended partitions are read),
-// otherwise the MBR's FAT16 (0x04, 0x06, 0x0E) and Linux (0x83) entries. Callers probe each for the
-// filesystem they want. A GPT whose header or entry array fails its CRC32 check yields none
-// rather than falling back to the MBR.
+// otherwise the MBR's FAT16 (0x04, 0x06, 0x0E), FAT32 (0x0B, 0x0C), exFAT or NTFS (0x07) and Linux
+// (0x83) entries.
+// Callers probe each for the filesystem they want. A GPT whose header or entry array fails its
+// CRC32 check yields none rather than falling back to the MBR.
 //
 // The MBR's first extended entry (0x05, 0x0F, 0x85) is a container that is never listed; its
 // chain of extended boot records is walked after the primaries, which come in slot order. In each

@@ -1,6 +1,7 @@
 #include "user/apps/files/places.h"
 
 #include "user/apps/files/format.h"
+#include "user/desktop/session/removable.h"
 #include "user/desktop/trash/trash.h"
 
 #include <algorithm>
@@ -70,7 +71,8 @@ std::vector<Volume> Volumes(std::string_view mounts)
         {
             continue;
         }
-        const std::string_view point = words[1];
+        const std::string decoded = Desktop::Session::UnescapeWord(words[1]);
+        const std::string_view point = decoded;
         if (point == "/" || !Desktop::Trash::NormalAbsolutePath(point) || Under(point, "/proc") ||
             Under(point, "/dev") || Fixed(point))
         {
@@ -201,8 +203,11 @@ std::vector<Place> BuildPlaces(std::string_view home, std::string_view mounts,
             continue;
         }
         const std::string name(words[0]);
-        places.push_back({name, "/media/" + name, PlaceKind::Volume, std::string(words[3]), false,
-                          name, disk, true});
+        const std::string label = count > 4 ? Desktop::Session::UnescapeWord(words[4]) : name;
+        // Where it lands unless that name is taken; the view looks the mount up afterwards.
+        places.push_back({label.empty() ? name : label,
+                          "/media/" + Desktop::Session::MediaName(label, name), PlaceKind::Volume,
+                          std::string(words[3]), false, name, disk, true});
     }
     return places;
 }

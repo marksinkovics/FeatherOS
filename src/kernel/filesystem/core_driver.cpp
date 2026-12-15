@@ -169,10 +169,11 @@ bool CoreDriver::Ejecting() const
 }
 
 void CoreDriver::SetIdentity(const FeatherDisk::BlockDevice* disk,
-                             const FeatherDisk::Partition::Range& partition, const char* type_name)
+                             const FeatherDisk::Partition::Range& partition, const char* type_name,
+                             const FeatherDisk::VolumeLabel& label)
 {
     Sync::SpinLockGuard guard(identity_lock);
-    identity = {disk, partition, type_name};
+    identity = {disk, partition, type_name, label};
 }
 
 uint64_t CoreDriver::LastError()
@@ -255,7 +256,7 @@ bool CoreDriver::OpenPartition(std::span<const CoreKind> kinds, Storage::Disk& d
             options = kind.options;
             name = kind.name;
             last_error = User::SyscallErrorFailed;
-            SetIdentity(&disk, partition, kind.name);
+            SetIdentity(&disk, partition, kind.name, candidate.Label(cached));
             return true;
         }
     }
@@ -322,7 +323,7 @@ bool CoreDriver::Summarize(const FeatherDisk::BlockDevice& disk, Summary* summar
         return false;
     }
     *summary = {identity.range.first_sector, identity.range.sector_count, identity.range.number,
-                identity.type_name};
+                identity.type_name, identity.label};
     return true;
 }
 

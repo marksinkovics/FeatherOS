@@ -1,5 +1,7 @@
 #include "user/apps/files/host_files.h"
 
+#include "user/desktop/session/removable.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -93,6 +95,8 @@ VolumeKind KindOfType(const std::string& type)
 {
     return type == "ext2" || type == "ext3" || type == "ext4" ? VolumeKind::Ext
            : type == "fat16"                                  ? VolumeKind::Fat16
+           : type == "fat32"                                  ? VolumeKind::Fat32
+           : type == "exfat"                                  ? VolumeKind::ExFat
            : type == "tmpfs"                                  ? VolumeKind::Temporary
                                                               : VolumeKind::Other;
 }
@@ -118,7 +122,8 @@ VolumeKind KindOf(const std::string& real)
         {
             continue;
         }
-        const std::string mount(point + 1, static_cast<size_t>(type - point - 1));
+        const std::string mount = Desktop::Session::UnescapeWord(
+            std::string_view(point + 1, static_cast<size_t>(type - point - 1)));
         const bool holds = real == mount || mount == "/" ||
                            (real.size() > mount.size() &&
                             real.compare(0, mount.size(), mount) == 0 && real[mount.size()] == '/');

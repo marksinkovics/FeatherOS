@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <stdint.h>
+#include <string_view>
 
 namespace FeatherOS::Filesystem
 {
@@ -608,6 +609,8 @@ private:
 
 constexpr CoreKind Kinds[] = {
     {FeatherDisk::Fat::Fat16Type, "fat16", {}},
+    {FeatherDisk::Fat::Fat32Type, "fat32", {}},
+    {FeatherDisk::Fat::ExFatType, "exfat", {}},
     {FeatherDisk::Ext::Ext2Type, "ext2", {.periodic_sync = true}},
     {FeatherDisk::Ext::Ext3Type, "ext3", {.periodic_sync = true, .close_on_detach = true}},
     {FeatherDisk::Ext::Ext4Type, "ext4", {.periodic_sync = true, .close_on_detach = true}},
@@ -822,6 +825,34 @@ void OnDiskRemoved(Storage::Disk& disk)
     }
 }
 
+// A space, control byte or backslash is written as a backslash and three octal digits, so the
+// label stays one word.
+void EscapeLabel(std::string_view label, char* out, size_t capacity)
+{
+    size_t used = 0;
+    for (const char character : label)
+    {
+        const auto byte = static_cast<uint8_t>(character);
+        const bool escaped = byte <= ' ' || byte == 0x7F || byte == '\\';
+        if (used + (escaped ? 4U : 1U) >= capacity)
+        {
+            break;
+        }
+        if (escaped)
+        {
+            out[used++] = '\\';
+            out[used++] = static_cast<char>('0' + (byte >> 6));
+            out[used++] = static_cast<char>('0' + ((byte >> 3) & 7));
+            out[used++] = static_cast<char>('0' + (byte & 7));
+        }
+        else
+        {
+            out[used++] = character;
+        }
+    }
+    out[used] = '\0';
+}
+
 size_t FormatVolumes(Storage::Disk& disk, char* out, size_t capacity)
 {
     size_t length = 0;
@@ -833,11 +864,17 @@ size_t FormatVolumes(Storage::Disk& disk, char* out, size_t capacity)
             continue;
         }
         char name[Drivers::MaximumSourceLength];
-        char line[96];
+        char label[(FeatherDisk::MaximumLabelLength * 4) + 2] = "";
+        if (summary.label.length != 0)
+        {
+            label[0] = ' ';
+            EscapeLabel(summary.label.View(), label + 1, sizeof(label) - 1);
+        }
+        char line[96 + sizeof(label)];
         if (!NameVolume(disk.Name(), static_cast<uint32_t>(summary.number), name, sizeof(name)) ||
-            !String::FormatTo(line, sizeof(line), "{} {} {} {}\n", name,
+            !String::FormatTo(line, sizeof(line), "{} {} {} {}{}\n", name,
                               summary.sector_count * disk.SectorSize() / 1024, disk.SectorSize(),
-                              summary.type != nullptr ? summary.type : "-"))
+                              summary.type != nullptr ? summary.type : "-", label))
         {
             continue;
         }

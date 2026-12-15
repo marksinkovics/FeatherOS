@@ -16,6 +16,7 @@
 
 #include <errno.h>
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -1163,12 +1164,16 @@ void View::MountVolume(size_t index)
         return;
     }
     const std::string volume = m_places[index].source;
-    const std::string path = m_places[index].path;
     const int error = m_services.Mount(volume);
     if (error == 0)
     {
         PollPlaces();
-        GoTo(path);
+        const auto mounted = std::find_if(m_places.begin(), m_places.end(), [&](const Place& place)
+                                          { return place.source == volume && !place.mountable; });
+        if (mounted != m_places.end())
+        {
+            GoTo(mounted->path);
+        }
         return;
     }
     Alert("The disk was not mounted", error == EPERM   ? "The desktop did not allow it"

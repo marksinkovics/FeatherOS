@@ -7,7 +7,9 @@ FAT[1]'s clean-shutdown bit cleared, as a drive pulled out while mounted.
 
 BuildLarge makes usb-large.img, a sparse 3 TiB GPT drive whose FAT16 partition
 starts at 2.5 TiB (past what READ(10) can address), and BuildFourK makes
-usb-4k.img, a GPT drive in 4096-byte sectors."""
+usb-4k.img, a GPT drive in 4096-byte sectors. BuildFat32 makes an MBR drive
+with one FAT32 partition (type 0x0C) for the read-only FAT32 driver, and
+BuildExFat one with an exFAT partition (type 0x07) for the exFAT driver."""
 
 import argparse
 import os
@@ -345,6 +347,332 @@ def BuildHostile(path, program):
         if result.returncode != 0:
             sys.exit(f"create_usb_disks.py: debugfs failed:\n{result.stderr}")
         Copy(volume, path, HOSTILE_START * SECTOR_SIZE)
+
+
+FAT32_IMAGE = "usb-fat32.img"
+FAT32_PARTITION_TYPE = 0x0C
+FAT32_START = 2048
+FAT32_SECTORS = 69632
+FAT32_IMAGE_SECTORS = FAT32_START + FAT32_SECTORS
+FAT32_LABEL = "FAT32 STICK"
+FAT32_LONG_NAME = "A long FAT32 name.txt"
+FAT32_LONG_CONTENTS = b"long name on FAT32\n"
+# Twelve levels, each a long name.
+FAT32_DEEP_DIRECTORIES = tuple(f"Level {level} folder" for level in range(12))
+FAT32_DEEP_FILE = "deep.txt"
+FAT32_DEEP_CONTENTS = b"twelve levels down\n"
+FAT32_BIG_FILE = "big.txt"
+FAT32_BIG_LINES = 6000
+
+
+def Fat32BigContents():
+    return b"".join(
+        f"line {line:05d} of a file over many clusters\n".encode()
+        for line in range(FAT32_BIG_LINES)
+    )
+
+
+def BuildFat32(path):
+    """One-sector clusters, so the big file spans hundreds of them."""
+    with open(path, "wb") as image:
+        image.truncate(FAT32_IMAGE_SECTORS * SECTOR_SIZE)
+        disks.write_mbr(
+            image,
+            disks.mbr_entry(FAT32_PARTITION_TYPE, FAT32_START, FAT32_SECTORS),
+        )
+    spec = f"{path}@@{FAT32_START * SECTOR_SIZE}"
+    subprocess.run(
+        [
+            "mformat",
+            "-F",
+            "-i",
+            spec,
+            "-H",
+            str(FAT32_START),
+            "-T",
+            str(FAT32_SECTORS),
+            "-c",
+            "1",
+            "-v",
+            FAT32_LABEL,
+            "::",
+        ],
+        check=True,
+    )
+    with tempfile.TemporaryDirectory() as scratch:
+        Mcopy(spec, FAT32_LONG_CONTENTS, FAT32_LONG_NAME, scratch)
+        Mcopy(spec, Fat32BigContents(), FAT32_BIG_FILE, scratch)
+        directory = ""
+        for name in FAT32_DEEP_DIRECTORIES:
+            directory += f"/{name}"
+            subprocess.run(["mmd", "-i", spec, f"::{directory}"], check=True)
+        source = Path(scratch) / FAT32_DEEP_FILE
+        source.write_bytes(FAT32_DEEP_CONTENTS)
+        subprocess.run(
+            [
+                "mcopy",
+                "-i",
+                spec,
+                str(source),
+                f"::{directory}/{FAT32_DEEP_FILE}",
+            ],
+            check=True,
+        )
+
+
+EXFAT_IMAGE = "usb-exfat.img"
+EXFAT_PARTITION_TYPE = 0x07
+EXFAT_START = 2048
+EXFAT_SECTORS = 65536
+EXFAT_IMAGE_SECTORS = EXFAT_START + EXFAT_SECTORS
+EXFAT_LABEL = "EXFAT STICK"
+EXFAT_LONG_NAME = "A long exFAT name.txt"
+EXFAT_LONG_CONTENTS = b"long name on exFAT\n"
+EXFAT_UNICODE_NAME = "Été à la plage.txt"
+EXFAT_UNICODE_CONTENTS = b"summer on exFAT\n"
+EXFAT_DEEP_DIRECTORIES = tuple(f"Level {level} folder" for level in range(8))
+EXFAT_DEEP_FILE = "deep.txt"
+EXFAT_DEEP_CONTENTS = b"eight levels down\n"
+EXFAT_BIG_FILE = "big.txt"
+EXFAT_BIG_LINES = 4000
+EXFAT_CONTIGUOUS_FILE = "contiguous.txt"
+EXFAT_CONTIGUOUS_CONTENTS = b"no FAT chain\n" * 200
+EXFAT_FAT_OFFSET = 24
+EXFAT_END_OF_CHAIN = 0xFFFFFFFF
+
+
+def ExFatBigContents():
+    return b"".join(
+        f"line {line:05d} of an exFAT file\n".encode()
+        for line in range(EXFAT_BIG_LINES)
+    )
+
+
+def ExFatUpcase(unit):
+    if (
+        ord("a") <= unit <= ord("z")
+        or (0xE0 <= unit <= 0xFE and unit != 0xF7)
+        or (0x3B1 <= unit <= 0x3C9 and unit != 0x3C2)
+        or 0x430 <= unit <= 0x44F
+    ):
+        return unit - 0x20
+    if unit == 0xFF:
+        return 0x178
+    if 0x450 <= unit <= 0x45F:
+        return unit - 0x50
+    return unit
+
+
+def ExFatUpcaseTable():
+    """Compressed: an identity run is 0xFFFF and its length."""
+    units = []
+    unit = 0
+    while unit < 0x460:
+        end = unit
+        while end < 0x460 and ExFatUpcase(end) == end:
+            end += 1
+        if end - unit > 2:
+            units += [0xFFFF, end - unit]
+            unit = end
+        else:
+            units.append(ExFatUpcase(unit))
+            unit += 1
+    return struct.pack(f"<{len(units)}H", *units)
+
+
+def RotateAdd(total, byte, bits):
+    high = 1 << (bits - 1)
+    return ((high if total & 1 else 0) + (total >> 1) + byte) & (
+        (1 << bits) - 1
+    )
+
+
+class ExFatVolume:
+    """One-sector clusters, so the big file spans hundreds of them; built
+    byte by byte, since no exFAT formatter is needed on the host."""
+
+    def __init__(self, sectors):
+        self.sectors = sectors
+        count = sectors - EXFAT_FAT_OFFSET
+        self.fat_length = -(-(count + 2) * 4 // SECTOR_SIZE)
+        self.heap = EXFAT_FAT_OFFSET + self.fat_length
+        self.cluster_count = sectors - self.heap
+        self.data = bytearray(sectors * SECTOR_SIZE)
+        self.fat = {0: 0xFFFFFFF8, 1: EXFAT_END_OF_CHAIN}
+        self.next_free = 2
+
+    def Allocate(self, size, chained=True, fragmented=False):
+        clusters = []
+        for _ in range(max(1, -(-size // SECTOR_SIZE))):
+            clusters.append(self.next_free)
+            self.next_free += 2 if fragmented else 1
+        if self.next_free > self.cluster_count + 2:
+            sys.exit("create_usb_disks.py: the exFAT volume is full")
+        if chained:
+            for index, cluster in enumerate(clusters):
+                following = clusters[index + 1 : index + 2]
+                self.fat[cluster] = (
+                    following[0] if following else EXFAT_END_OF_CHAIN
+                )
+        return clusters
+
+    def Write(self, clusters, contents):
+        for index, cluster in enumerate(clusters):
+            chunk = contents[index * SECTOR_SIZE : (index + 1) * SECTOR_SIZE]
+            at = (self.heap + cluster - 2) * SECTOR_SIZE
+            self.data[at : at + len(chunk)] = chunk
+
+    def Store(self, contents, chained=True, fragmented=False):
+        clusters = self.Allocate(len(contents), chained, fragmented)
+        self.Write(clusters, contents)
+        return clusters
+
+    @staticmethod
+    def EntrySet(name, attributes, first, length, contiguous):
+        units = name.encode("utf-16-le")
+        count = len(units) // 2
+        names = -(-count // 15)
+        file = bytearray(32)
+        file[0] = 0x85
+        file[1] = names + 1
+        struct.pack_into("<H", file, 4, attributes)
+        stamp = (2024 - 1980) << 25 | 3 << 21 | 5 << 16 | 6 << 11 | 7 << 5 | 4
+        struct.pack_into("<III", file, 8, stamp, stamp, stamp)
+        file[22:25] = b"\x84\x84\x84"
+        name_hash = 0
+        for unit in struct.unpack(f"<{count}H", units):
+            upper = ExFatUpcase(unit)
+            name_hash = RotateAdd(name_hash, upper & 0xFF, 16)
+            name_hash = RotateAdd(name_hash, upper >> 8, 16)
+        stream = bytearray(32)
+        stream[0] = 0xC0
+        stream[1] = 0x03 if contiguous else 0x01
+        stream[3] = count
+        struct.pack_into("<H", stream, 4, name_hash)
+        struct.pack_into("<Q", stream, 8, length)
+        struct.pack_into("<IQ", stream, 20, first, length)
+        entries = [file, stream]
+        for index in range(names):
+            entry = bytearray(32)
+            entry[0] = 0xC1
+            chunk = units[index * 30 : (index + 1) * 30]
+            entry[2 : 2 + len(chunk)] = chunk
+            entries.append(entry)
+        checksum = 0
+        for number, entry in enumerate(entries):
+            for index, byte in enumerate(entry):
+                if number != 0 or index not in (2, 3):
+                    checksum = RotateAdd(checksum, byte, 16)
+        struct.pack_into("<H", file, 2, checksum)
+        return b"".join(entries)
+
+    def File(self, name, contents, contiguous=False, fragmented=False):
+        if not contents:
+            return self.EntrySet(name, 0x20, 0, 0, False)
+        clusters = self.Store(contents, not contiguous, fragmented)
+        return self.EntrySet(
+            name, 0x20, clusters[0], len(contents), contiguous
+        )
+
+    def Directory(self, name, entries):
+        clusters = self.Store(entries)
+        length = len(clusters) * SECTOR_SIZE
+        return self.EntrySet(name, 0x10, clusters[0], length, False)
+
+    def Finish(self, label, root_entries):
+        bitmap_bytes = -(-self.cluster_count // 8)
+        bitmap = self.Allocate(bitmap_bytes)
+        upcase = ExFatUpcaseTable()
+        upcase_sum = 0
+        for byte in upcase:
+            upcase_sum = RotateAdd(upcase_sum, byte, 32)
+        upcase_clusters = self.Store(upcase)
+        units = label.encode("utf-16-le")
+        special = bytearray(96)
+        special[0] = 0x83
+        special[1] = len(units) // 2
+        special[2 : 2 + len(units)] = units
+        special[32] = 0x81
+        struct.pack_into("<IQ", special, 52, bitmap[0], bitmap_bytes)
+        special[64] = 0x82
+        struct.pack_into("<I", special, 68, upcase_sum)
+        struct.pack_into("<IQ", special, 84, upcase_clusters[0], len(upcase))
+        root = self.Store(bytes(special) + root_entries + bytes(32))
+
+        used = bytearray(bitmap_bytes)
+        for cluster in range(2, self.next_free):
+            used[(cluster - 2) // 8] |= 1 << ((cluster - 2) % 8)
+        self.Write(bitmap, used)
+        fat = EXFAT_FAT_OFFSET * SECTOR_SIZE
+        for cluster, value in self.fat.items():
+            struct.pack_into("<I", self.data, fat + cluster * 4, value)
+        self.WriteBoot(root[0])
+        return self.data
+
+    def WriteBoot(self, root_cluster):
+        boot = bytearray(12 * SECTOR_SIZE)
+        boot[0:11] = b"\xeb\x76\x90EXFAT   "
+        struct.pack_into(
+            "<QQIIIIIIHHBBBB",
+            boot,
+            64,
+            0,
+            self.sectors,
+            EXFAT_FAT_OFFSET,
+            self.fat_length,
+            self.heap,
+            self.cluster_count,
+            root_cluster,
+            0x45584641,
+            0x0100,
+            0,
+            9,
+            0,
+            1,
+            0x80,
+        )
+        boot[510:512] = b"\x55\xaa"
+        for sector in range(1, 9):
+            struct.pack_into(
+                "<I", boot, (sector + 1) * SECTOR_SIZE - 4, 0xAA550000
+            )
+        checksum = 0
+        for index in range(11 * SECTOR_SIZE):
+            if index not in (106, 107, 112):
+                checksum = RotateAdd(checksum, boot[index], 32)
+        boot[11 * SECTOR_SIZE :] = struct.pack("<I", checksum) * (
+            SECTOR_SIZE // 4
+        )
+        self.data[0 : len(boot)] = boot
+        self.data[len(boot) : 2 * len(boot)] = boot
+
+
+def BuildExFat(path):
+    """An MBR drive with one exFAT partition (type 0x07): a long and a
+    Unicode name, a fragmented file over hundreds of clusters, one without a
+    FAT chain and a file eight folders down."""
+    volume = ExFatVolume(EXFAT_SECTORS)
+    entries = volume.File(EXFAT_DEEP_FILE, EXFAT_DEEP_CONTENTS) + bytes(32)
+    for name in reversed(EXFAT_DEEP_DIRECTORIES):
+        entries = volume.Directory(name, entries + bytes(32))
+    root = (
+        volume.File(EXFAT_LONG_NAME, EXFAT_LONG_CONTENTS)
+        + volume.File(EXFAT_UNICODE_NAME, EXFAT_UNICODE_CONTENTS)
+        + volume.File(EXFAT_BIG_FILE, ExFatBigContents(), fragmented=True)
+        + volume.File(
+            EXFAT_CONTIGUOUS_FILE, EXFAT_CONTIGUOUS_CONTENTS, contiguous=True
+        )
+        + entries
+    )
+    data = volume.Finish(EXFAT_LABEL, root)
+    with open(path, "wb") as image:
+        image.truncate(EXFAT_IMAGE_SECTORS * SECTOR_SIZE)
+        disks.write_mbr(
+            image,
+            disks.mbr_entry(EXFAT_PARTITION_TYPE, EXFAT_START, EXFAT_SECTORS),
+        )
+        image.seek(EXFAT_START * SECTOR_SIZE)
+        image.write(data)
 
 
 def Copy(volume, disk_path, offset):

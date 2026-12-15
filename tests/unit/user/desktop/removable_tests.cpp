@@ -30,17 +30,19 @@ RemovablePeer Shell()
 MountPlan Plan(std::string_view disk, std::string_view type, std::string_view label)
 {
     MountPlan plan;
-    REQUIRE(PlanMount({disk, type, label}, Shell(), Person, &plan));
+    REQUIRE(PlanMount({disk, type, label}, Shell(), Person, "", &plan));
     return plan;
 }
 
 } // namespace
 
-TEST_CASE("session T26: the mount point is /media and the kernel's disk name, never the label",
+TEST_CASE("session T26: a label that is a path, hidden or too long mounts at the disk name",
           "[session][removable][security]")
 {
-    for (const char* label : {"../etc", "/etc", "..", ".", "a/../../etc", "sda2", "", "etc\n",
-                              "/media/../etc", "x y", "\xff\xfe"})
+    for (const char* label :
+         {"../etc", "/etc", "..", ".", "a/../../etc", "", "etc\n", "/media/../etc", ".hidden",
+          "tab\there", "del\x7f", "123456789012345678901234567890123", "\xff\xfe", "a\xc3",
+          "\xc0\xaf", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xe0\x80\xaf"})
     {
         const MountPlan plan = Plan("sda1", "ext4", label);
         CHECK(std::string(plan.target) == "/media/sda1");
@@ -50,6 +52,48 @@ TEST_CASE("session T26: the mount point is /media and the kernel's disk name, ne
     CHECK(std::string(Plan("nvme0n1p2", "ext2", "").target) == "/media/nvme0n1p2");
 }
 
+TEST_CASE("session M19: a plain label names the mount point; a taken one gets -2, -3",
+          "[session][removable][security]")
+{
+    CHECK(std::string(Plan("sda1", "fat32", "x y").target) == "/media/x y");
+    CHECK(std::string(Plan("sda1", "fat32", "sda2").target) == "/media/sda2");
+    CHECK(std::string(Plan("sda1", "fat32", "\xf0\x9f\x92\xbe").target) ==
+          "/media/\xf0\x9f\x92\xbe");
+    CHECK(std::string(Plan("sda1", "fat32", "\xc3\xa9t\xc3\xa9").target) ==
+          "/media/\xc3\xa9t\xc3\xa9");
+    CHECK(std::string(Plan("sda1", "fat32", "12345678901234567890123456789012").target) ==
+          "/media/12345678901234567890123456789012");
+
+    MountPlan plan;
+    REQUIRE(PlanMount({"sda1", "fat32", "STICK"}, Shell(), Person,
+                      "vda1 / ext4 rw\nsdb1 /media/STICK fat32 rw\n", &plan));
+    CHECK(std::string(plan.target) == "/media/STICK-2");
+    REQUIRE(PlanMount({"sda1", "fat32", "MY STICK"}, Shell(), Person,
+                      "sdb1 /media/MY\\040STICK fat32 rw\nsdc1 /media/MY\\040STICK-2 fat32 rw\n",
+                      &plan));
+    CHECK(std::string(plan.target) == "/media/MY STICK-3");
+    REQUIRE(PlanMount({"sda1", "fat32", "../etc"}, Shell(), Person, "sdb1 /media/sda1 ext4 rw\n",
+                      &plan));
+    CHECK(std::string(plan.target) == "/media/sda1-2");
+}
+
+TEST_CASE("session M19: mounts are found by source, their points decoded", "[session][removable]")
+{
+    CHECK(UnescapeWord("MY\\040STICK") == "MY STICK");
+    CHECK(UnescapeWord("a\\134b\\011") == "a\\b\t");
+    CHECK(UnescapeWord("x\\9y\\04") == "x\\9y\\04");
+    constexpr char mounts[] = "vda1 / ext4 rw\n"
+                              "sda1 /mnt ext4 rw\n"
+                              "sda1 /media/MY\\040STICK fat32 rw\n"
+                              "sda2 /media/sda2 fat16 rw\n";
+    CHECK(MediaPointOf(mounts, "sda1") == "/media/MY STICK");
+    CHECK(MediaPointOf(mounts, "sda2") == "/media/sda2");
+    CHECK(MediaPointOf(mounts, "sda") == "");
+    CHECK(MediaPointOf(mounts, "vda1") == "");
+    CHECK(MediaName("x y", "sda1") == "x y");
+    CHECK(MediaName("../etc", "sda1") == "sda1");
+}
+
 TEST_CASE("session T26: a disk name that is a path is refused", "[session][removable][security]")
 {
     MountPlan plan;
@@ -57,16 +101,17 @@ TEST_CASE("session T26: a disk name that is a path is refused", "[session][remov
                              "sda1\n", "sda1.", "a/b", "this_name_is_far_too_long"})
     {
         CHECK_FALSE(ValidDiskName(name));
-        CHECK_FALSE(PlanMount({name, "ext4", "label"}, Shell(), Person, &plan));
+        CHECK_FALSE(PlanMount({name, "ext4", "label"}, Shell(), Person, "", &plan));
     }
     for (const char* name : {"sda1", "vdb", "nvme0n1p1", "sdc12"})
     {
         CHECK(ValidDiskName(name));
     }
-    CHECK_FALSE(PlanMount({"sda1", "ext4/..", "x"}, Shell(), Person, &plan));
+    CHECK_FALSE(PlanMount({"sda1", "ext4/..", "x"}, Shell(), Person, "", &plan));
     CHECK(IsMediaMountPoint("/media/sda1"));
+    CHECK(IsMediaMountPoint("/media/MY STICK-2"));
     for (const char* path : {"/media", "/media/", "/media/..", "/media/../etc", "/media/sda1/x",
-                             "/etc", "/mediax/sda1", "media/sda1"})
+                             "/etc", "/mediax/sda1", "media/sda1", "/media/.x", "/media/a\nb"})
     {
         CHECK_FALSE(IsMediaMountPoint(path));
     }
@@ -131,7 +176,7 @@ TEST_CASE("session T26: who may ask: Power, the session's user, no view, no set-
     MountPlan plan;
     peer = Shell();
     peer.rights = 0;
-    CHECK_FALSE(PlanMount({"sda1", "ext4", ""}, peer, Person, &plan));
+    CHECK_FALSE(PlanMount({"sda1", "ext4", ""}, peer, Person, "", &plan));
 }
 
 namespace
@@ -236,6 +281,22 @@ TEST_CASE("session T26: a removable partition mounts at /media/<disk> with the k
     CHECK(host.calls == std::vector<std::string>{"umount /media/sda2", "rmdir /media/sda2"});
 }
 
+TEST_CASE("session M19: the executor mounts at the escaped label and suffixes a taken one",
+          "[session][removable]")
+{
+    FakeHost host;
+    host.partitions = "sda    65536 512 usb removable rw\n"
+                      "sda1 32768 512 fat32 MY\\040STICK\n";
+    host.mounts += "sdb1 /media/MY\\040STICK fat32 rw\n";
+    CHECK(Run(host, RemovableMount, "sda1").result == RemovableResult::Done);
+    CHECK(host.calls == std::vector<std::string>{"mkdir /media", "mkdir /media/MY STICK-2",
+                                                 "mount sda1 /media/MY STICK-2 fat32"});
+    host.calls.clear();
+    host.mounts += "sda1 /media/MY\\040STICK-2 fat32 rw\n";
+    CHECK(Run(host, RemovableMount, "sda1").result != RemovableResult::Done);
+    CHECK(host.calls.empty());
+}
+
 TEST_CASE("session T26: only a listed partition of a removable, present disk",
           "[session][removable][security]")
 {
@@ -297,7 +358,7 @@ TEST_CASE("session T26: an eject never takes a volume of the disk mounted outsid
     host.mounts += "sda1 /media/sda1 ext4 rw\n";
     CHECK(Run(host, RemovableEject, "sda").result == RemovableResult::Done);
     host.calls.clear();
-    for (const char* line : {"sda2 /mnt fat16 rw\n", "sda2 /media/sda1 fat16 rw\n"})
+    for (const char* line : {"sda2 /mnt fat16 rw\n", "sda2 /etc fat16 rw\n"})
     {
         FakeHost other;
         other.mounts += line;
@@ -306,15 +367,17 @@ TEST_CASE("session T26: an eject never takes a volume of the disk mounted outsid
     }
 }
 
-TEST_CASE("session T26: an unmount takes only /media/<disk> mounted from that disk",
+TEST_CASE("session T26: an unmount takes only a /media mount of that disk",
           "[session][removable][security]")
 {
     FakeHost host;
-    host.mounts += "sda1 /mnt ext4 rw\nsda2 /media/sda1 fat16 rw\n";
+    host.mounts += "sda1 /mnt ext4 rw\nsda2 /media/MY\\040STICK fat16 rw\n";
     CHECK(Run(host, RemovableUnmount, "sda1").result == RemovableResult::Refused);
-    CHECK(Run(host, RemovableUnmount, "sda2").result == RemovableResult::Refused);
     CHECK(Run(host, RemovableUnmount, "vda1").result == RemovableResult::Refused);
     CHECK(host.calls.empty());
+    CHECK(Run(host, RemovableUnmount, "sda2").result == RemovableResult::Done);
+    CHECK(host.calls ==
+          std::vector<std::string>{"umount /media/MY STICK", "rmdir /media/MY STICK"});
 }
 
 TEST_CASE("session T30: the executor refuses callers before it reads anything",
@@ -410,8 +473,9 @@ TEST_CASE("session Q12: a password with a newline or a NUL, or too long, is refu
     CHECK(feed.Lines() == 2);
 }
 
-TEST_CASE("session Q12: an empty line is sent for an account with no password, but not as the new one",
-          "[session][password]")
+TEST_CASE(
+    "session Q12: an empty line is sent for an account with no password, but not as the new one",
+    "[session][password]")
 {
     PasswordFeed sudo;
     REQUIRE(sudo.Add(""));
@@ -444,7 +508,6 @@ TEST_CASE("session Q12: a failed or empty write still forgets", "[session][passw
     pipe.fail_after = 2;
     CHECK_FALSE(feed.Send(Take, &pipe));
     CHECK(Zero(feed));
-
 }
 
 TEST_CASE("session Q12: the destructor forgets what was never sent", "[session][password]")

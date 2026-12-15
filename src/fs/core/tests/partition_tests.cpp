@@ -41,7 +41,7 @@ constexpr std::uint8_t Fat16Small = 0x04;
 constexpr std::uint8_t Fat16 = 0x06;
 constexpr std::uint8_t Fat16Lba = 0x0E;
 constexpr std::uint8_t Linux = 0x83;
-constexpr std::uint8_t Ntfs = 0x07;
+constexpr std::uint8_t FreeBsd = 0xA5;
 constexpr std::uint8_t Extended = 0x05;
 constexpr std::uint8_t ExtendedLba = 0x0F;
 constexpr std::uint8_t ExtendedLinux = 0x85;
@@ -205,7 +205,7 @@ bool operator==(const Range& left, const Range& right)
 TEST_CASE("the MBR's FAT16 and Linux entries are found in table order and other types skipped")
 {
     MemoryDevice device(512, 4096);
-    SetMbrEntry(device, 0, Ntfs, 10, 50);
+    SetMbrEntry(device, 0, FreeBsd, 10, 50);
     SetMbrEntry(device, 1, Fat16Lba, 200, 100);
     SetMbrEntry(device, 2, Linux, 2048, 1000);
     SetMbrEntry(device, 3, Fat16, 100, 50);
@@ -491,7 +491,7 @@ TEST_CASE("a logical that is not valid is skipped and the next one is still foun
         {"past the disk", {Linux, 40000, 10}, "6:{6100,300}"},
         {"empty", {Linux, 10, 0}, "5:{6100,300}"},
         {"at its own record", {Linux, 0, 10}, "6:{6100,300}"},
-        {"another type", {Ntfs, 10, 10}, "6:{6100,300}"},
+        {"another type", {FreeBsd, 10, 10}, "6:{6100,300}"},
         {"an extended type", {Extended, 10, 10}, "5:{6100,300}"},
     };
     for (const Case& test : cases)
@@ -564,10 +564,10 @@ TEST_CASE("numbers leave gaps for empty slots and stop at the caller's capacity"
     REQUIRE(ListedOn(gap) == "1:{100,100} 3:{300,100} 5:{1010,100}");
 
     MemoryDevice unsupported(512, 30000);
-    SetMbrEntry(unsupported, 0, Ntfs, 100, 100);
+    SetMbrEntry(unsupported, 0, FreeBsd, 100, 100);
     SetMbrEntry(unsupported, 1, Linux, 300, 100);
     SetMbrEntry(unsupported, 2, Extended, 1000, 20000);
-    WriteEbr(unsupported, 1000, {Ntfs, 10, 100}, {Extended, 5000, 100});
+    WriteEbr(unsupported, 1000, {FreeBsd, 10, 100}, {Extended, 5000, 100});
     WriteEbr(unsupported, 6000, {Linux, 10, 100});
     REQUIRE(ListedOn(unsupported) == "2:{300,100} 6:{6010,100}");
 

@@ -67,6 +67,7 @@ public:
         uint64_t sector_count;
         size_t number;
         const char* type;
+        FeatherDisk::VolumeLabel label;
     };
     // The volume held on disk; false for any other; not under the volume lock.
     bool Summarize(const FeatherDisk::BlockDevice& disk, Summary* summary) const;
@@ -149,7 +150,7 @@ private:
     FileInfo Reported(const FeatherDisk::Attributes& attributes) const;
     FeatherDisk::NewNode NewNode(const Creation& creation, bool directory) const;
     void SetIdentity(const FeatherDisk::BlockDevice* disk, const FeatherDisk::Partition::Range& r,
-                     const char* type_name);
+                     const char* type_name, const FeatherDisk::VolumeLabel& label = {});
     bool DetachCore();
     bool CoreReadOnly(MountMode mode) const;
     // False, logging why, for a write-protected disk and for a FAT16 volume of a removable disk
@@ -187,6 +188,8 @@ private:
         const FeatherDisk::BlockDevice* disk = nullptr;
         FeatherDisk::Partition::Range range = {};
         const char* type_name = nullptr;
+        // Read once at open, on the storage worker.
+        FeatherDisk::VolumeLabel label = {};
     };
     mutable Sync::SpinLock identity_lock;
     Identity identity GUARDED_BY(identity_lock);

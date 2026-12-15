@@ -413,3 +413,35 @@ TEST_CASE("files places M51.1: a removable volume mounted nowhere is a row that 
     CHECK(VolumeOf(places, "/media/sda1/a") == nullptr);
     CHECK(VolumeOf(places, "/media/sda2/a")->source == "sda2");
 }
+
+TEST_CASE("files places M19: a labelled volume shows its label and its decoded mount point",
+          "[files][places][removable]")
+{
+    const std::string partitions = "sda    4096 512 usb removable rw\n"
+                                   "sda1 1024 512 fat32 MY\\040STICK\n"
+                                   "sda2 1024 512 fat32 ../etc\n"
+                                   "sdb    4096 512 usb removable rw\n"
+                                   "sdb1 1024 512 fat32 DATA\n";
+    const std::vector<Place> places = BuildPlaces(
+        "/home/feather", "vda1 / ext4 rw 0 0\nsdb1 /media/DATA\\040-2 fat32 rw 0 0\n", partitions);
+    std::vector<const Place*> offered;
+    const Place* mounted = nullptr;
+    for (const Place& place : places)
+    {
+        if (place.mountable)
+        {
+            offered.push_back(&place);
+        }
+        else if (place.source == "sdb1")
+        {
+            mounted = &place;
+        }
+    }
+    REQUIRE(offered.size() == 2);
+    CHECK(offered[0]->path == "/media/MY STICK");
+    CHECK(RowText(*offered[0]) == "MY STICK (not mounted)");
+    CHECK(offered[1]->path == "/media/sda2");
+    REQUIRE(mounted != nullptr);
+    CHECK(mounted->path == "/media/DATA -2");
+    CHECK(mounted->disk == "sdb");
+}

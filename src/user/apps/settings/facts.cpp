@@ -3,6 +3,7 @@
 #include "system_rows.h"
 
 #include "user/apps/files/format.h"
+#include "user/desktop/session/removable.h"
 
 #include <stdio.h>
 
@@ -84,7 +85,7 @@ bool IsKind(std::string_view word)
 struct Mount
 {
     std::string_view source;
-    std::string_view point;
+    std::string point;
     std::string_view type;
     bool read_only = false;
 };
@@ -97,7 +98,8 @@ std::vector<Mount> ParseMounts(const std::string& text)
         const auto words = Words(line);
         if (words.size() >= 4)
         {
-            mounts.push_back({words[0], words[1], words[2], words[3].substr(0, 2) == "ro"});
+            mounts.push_back({words[0], Desktop::Session::UnescapeWord(words[1]), words[2],
+                              words[3].substr(0, 2) == "ro"});
         }
     }
     return mounts;
@@ -171,7 +173,7 @@ std::vector<InfoRow> DiskRows(const Facts& facts)
         const auto found = std::find_if(mounts.begin(), mounts.end(),
                                         [&](const Mount& mount) { return mount.source == name; });
         state += found == mounts.end() ? "not mounted"
-                                       : "mounted on " + std::string(found->point) +
+                                       : "mounted on " + found->point +
                                              (found->read_only ? ", read only" : ", read-write");
         InfoRow row{name, state, false};
         if (removable_disk && words[3] != "-")
@@ -180,7 +182,7 @@ std::vector<InfoRow> DiskRows(const Facts& facts)
             {
                 row.mount = name;
             }
-            else if (found->point == "/media/" + name)
+            else if (Desktop::Session::IsMediaMountPoint(found->point))
             {
                 row.unmount = name;
             }

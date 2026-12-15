@@ -4,6 +4,16 @@
 namespace FeatherDisk
 {
 
+std::string_view VolumeLabel::View() const
+{
+    return {text.data(), length < text.size() ? length : text.size()};
+}
+
+VolumeLabel FilesystemType::Label(BlockDevice& /*volume*/)
+{
+    return {};
+}
+
 Status Filesystem::SetAttributes(NodeId /*node*/, const AttributeChanges& /*changes*/)
 {
     return std::unexpected(Error::Unsupported);

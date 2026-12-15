@@ -19,6 +19,10 @@ constexpr std::uint8_t ProtectiveMbrType = 0xEE;
 constexpr std::uint8_t Fat16SmallType = 0x04;
 constexpr std::uint8_t Fat16Type = 0x06;
 constexpr std::uint8_t Fat16LbaType = 0x0E;
+constexpr std::uint8_t Fat32Type = 0x0B;
+constexpr std::uint8_t Fat32LbaType = 0x0C;
+// Shared by exFAT and NTFS.
+constexpr std::uint8_t ExFatType = 0x07;
 constexpr std::uint8_t LinuxType = 0x83;
 constexpr std::uint32_t FirstLogicalNumber = 5;
 constexpr std::uint32_t MaximumEbrReads = 64;
@@ -35,7 +39,8 @@ bool IsExtendedType(std::uint8_t type)
 
 bool IsFilesystemType(std::uint8_t type)
 {
-    return type == Fat16SmallType || type == Fat16Type || type == Fat16LbaType || type == LinuxType;
+    return type == Fat16SmallType || type == Fat16Type || type == Fat16LbaType ||
+           type == Fat32Type || type == Fat32LbaType || type == ExFatType || type == LinuxType;
 }
 
 std::uint32_t Load32(const std::uint8_t* bytes)

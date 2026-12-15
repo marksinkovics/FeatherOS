@@ -597,6 +597,17 @@ TEST_CASE("links are copied as links and never followed", "[files][copy]")
         CHECK(job.Results()[0].failure == Failure::NoLinksHere);
         CHECK(job.Results()[0].made.empty());
     }
+    SECTION("a link as the item itself onto FAT32 or exFAT")
+    {
+        for (const VolumeKind kind : {VolumeKind::Fat32, VolumeKind::ExFat})
+        {
+            MakeUsb(files, kind);
+            CopyJob job;
+            Run(files, {"/home/src/t/abs"}, "/mnt/usb", job);
+            CHECK(job.Results()[0].failure == Failure::NoLinksHere);
+            CHECK(job.Results()[0].made.empty());
+        }
+    }
 }
 
 TEST_CASE("a special file is skipped and a swapped file is Changed", "[files][copy]")

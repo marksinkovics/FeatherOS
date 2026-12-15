@@ -1,6 +1,7 @@
 #include "view.h"
 
 #include "user/ui/error_text.h"
+#include "user/desktop/session/removable.h"
 #include "user/desktop/session/session_wire.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/icon_grid.h"
@@ -81,12 +82,16 @@ bool ListsServices(const SP::Pane* pane)
     return pane != nullptr && pane->info == SP::Info::Services;
 }
 
-std::string MountNote(bool mount, const std::string& volume, int error)
+std::string MountNote(bool mount, const std::string& volume, int error, const std::string& point)
 {
     switch (error)
     {
     case 0:
-        return mount ? volume + " is mounted on /media/" + volume : volume + " was unmounted";
+        if (mount && !point.empty())
+        {
+            return volume + " is mounted on " + point;
+        }
+        return mount ? volume + " is mounted" : volume + " was unmounted";
     case EBUSY:
         return mount ? volume + " is already mounted" : volume + " is in use by another program";
     case EPERM:
@@ -535,13 +540,18 @@ void View::ChangeMount(uint32_t action, const std::string& volume)
         return;
     }
     // Not from the button's own callback: the pane is rebuilt.
-    m_eject_timer = m_window.AddTimer(
-        0,
-        [this, action, mount, volume]
-        {
-            m_eject_timer = 0;
-            DiskEjected(MountNote(mount, volume, m_link.Removable(action, volume)));
-        });
+    m_eject_timer = m_window.AddTimer(0,
+                                      [this, action, mount, volume]
+                                      {
+                                          m_eject_timer = 0;
+                                          const int error = m_link.Removable(action, volume);
+                                          const std::string point =
+                                              mount && error == 0
+                                                  ? Desktop::Session::MediaPointOf(
+                                                        m_link.ReadFacts().mounts, volume)
+                                                  : std::string();
+                                          DiskEjected(MountNote(mount, volume, error, point));
+                                      });
 }
 
 void View::DiskEjected(const std::string& note)

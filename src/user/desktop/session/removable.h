@@ -10,10 +10,13 @@ namespace FeatherOS::Desktop::Session
 {
 
 // Security 5.10, I11, T26: what `desktop` asks of the kernel for a removable volume. A volume's
-// label is text of an untrusted disk, so it is a value to show and never an input of any path.
+// label is text of an untrusted disk: it names the mount point only after MediaName cleaned it.
 constexpr char MediaRoot[] = "/media";
 constexpr size_t MaxDiskNameLength = 15;
-constexpr size_t MaxMountPointLength = sizeof(MediaRoot) + MaxDiskNameLength + 1;
+constexpr size_t MaxLabelLength = 32;
+// A label and a suffix such as "-12".
+constexpr size_t MaxMediaNameLength = MaxLabelLength + 3;
+constexpr size_t MaxMountPointLength = sizeof(MediaRoot) + MaxMediaNameLength + 1;
 
 struct RemovablePeer
 {
@@ -29,7 +32,7 @@ struct RemovableVolume
 {
     std::string_view disk;  // the kernel's name, "sda1"
     std::string_view type;  // the kernel's filesystem name, "ext4", "fat16"
-    std::string_view label; // shown to the user, never used
+    std::string_view label; // the kernel's, decoded; cleaned by MediaName
 };
 
 struct MountPlan
@@ -58,12 +61,23 @@ bool ValidDiskName(std::string_view name);
 // Power, the session's real uid (never 0, nor the "nobody" number), no view and no set-id start.
 MountVerdict JudgeMountRequest(const RemovablePeer& peer, uint32_t session_user);
 
-// Only the disk's name and type decide the plan; the owner is the asking session's user.
-bool PlanMount(const RemovableVolume& volume, const RemovablePeer& peer, uint32_t session_user,
-               MountPlan* plan);
+// The label, or the disk's name for a label that is empty, longer than MaxLabelLength, holds a
+// `/` or a control byte, or starts with `.`.
+std::string MediaName(std::string_view label, std::string_view disk);
 
-// The same name check for what is mounted and ejected: only a point `PlanMount` would make.
+// The target is /media/<MediaName>, with "-2", "-3", ... while /proc/mounts has that point taken;
+// the owner is the asking session's user. False with no name free.
+bool PlanMount(const RemovableVolume& volume, const RemovablePeer& peer, uint32_t session_user,
+               std::string_view mounts, MountPlan* plan);
+
+// A point `PlanMount` could make: one component under /media of what MediaName allows.
 bool IsMediaMountPoint(std::string_view path);
+
+// A /proc/mounts or /proc/partitions word with its `\ooo` escapes decoded.
+std::string UnescapeWord(std::string_view word);
+
+// The decoded point under /media where /proc/mounts has source mounted; empty if none.
+std::string MediaPointOf(std::string_view mounts, std::string_view source);
 
 // docs/design/removable-mount.md. What /proc/partitions says of a name: only a partition (or, for
 // `whole`, the disk itself) of a disk listed as removable and not ejected counts.
@@ -71,6 +85,7 @@ struct RemovableListing
 {
     bool found = false;
     char type[MaxDiskNameLength + 1] = {}; // the kernel's filesystem name, empty for a whole disk
+    std::string label;                     // decoded, empty without one
 };
 RemovableListing FindRemovable(std::string_view partitions, std::string_view name, bool whole);
 

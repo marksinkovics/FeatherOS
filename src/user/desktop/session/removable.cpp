@@ -7,6 +7,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <utility>
 
 namespace FeatherOS::Desktop::Session
 {
@@ -56,22 +57,72 @@ bool IsDiskKind(std::string_view word)
     return word == "virtio" || word == "usb" || word == "nvme" || word == "ahci";
 }
 
-// Whether /proc/mounts has `target` mounted, and from which source.
-bool MountedAt(std::string_view mounts, std::string_view target, std::string_view* source)
+bool PointTaken(std::string_view mounts, std::string_view target)
 {
     bool found = false;
     ForEachLine(mounts,
                 [&](std::string_view line)
                 {
                     std::string_view words[MaxWords];
-                    if (SplitWords(line, words) >= 2 && words[1] == target)
-                    {
-                        found = true;
-                        *source = words[0];
-                    }
+                    found =
+                        found || (SplitWords(line, words) >= 2 && UnescapeWord(words[1]) == target);
                 });
     return found;
 }
+
+// No `/`, control byte or leading `.`, so the name is one harmless path component.
+bool ValidUtf8(std::string_view text)
+{
+    for (size_t at = 0; at < text.size();)
+    {
+        const auto lead = static_cast<unsigned char>(text[at]);
+        const size_t length = lead < 0x80             ? 1
+                              : (lead & 0xE0) == 0xC0 ? 2
+                              : (lead & 0xF0) == 0xE0 ? 3
+                              : (lead & 0xF8) == 0xF0 ? 4
+                                                      : 0;
+        if (length == 0 || at + length > text.size())
+        {
+            return false;
+        }
+        uint32_t code = length == 1 ? lead : lead & (0x7FU >> length);
+        for (size_t index = 1; index < length; ++index)
+        {
+            const auto next = static_cast<unsigned char>(text[at + index]);
+            if ((next & 0xC0) != 0x80)
+            {
+                return false;
+            }
+            code = (code << 6) | (next & 0x3FU);
+        }
+        constexpr uint32_t Smallest[] = {0, 0, 0x80, 0x800, 0x10000};
+        if (code < Smallest[length] || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF))
+        {
+            return false;
+        }
+        at += length;
+    }
+    return true;
+}
+
+bool PlainName(std::string_view name, size_t limit)
+{
+    if (name.empty() || name.size() > limit || name[0] == '.')
+    {
+        return false;
+    }
+    for (const char c : name)
+    {
+        const auto byte = static_cast<unsigned char>(c);
+        if (c == '/' || byte < 0x20 || byte == 0x7F)
+        {
+            return false;
+        }
+    }
+    return ValidUtf8(name);
+}
+
+constexpr unsigned MaxSuffix = 99;
 
 // A real directory of uid 0, made if missing: nothing a user made or linked is mounted over.
 int RootDirectory(RemovableHost& host, const char* path)
@@ -126,7 +177,7 @@ bool OnlyMediaMounts(std::string_view partitions, std::string_view mounts, std::
                     for (size_t index = 0; index < count; ++index)
                     {
                         if (words[0] == volumes[index] &&
-                            (words[1].substr(0, 7) != "/media/" || words[1].substr(7) != words[0]))
+                            !IsMediaMountPoint(UnescapeWord(words[1])))
                         {
                             only = false;
                         }
@@ -181,8 +232,13 @@ MountVerdict JudgeMountRequest(const RemovablePeer& peer, uint32_t session_user)
     return user && power && !peer.view ? MountVerdict::Allowed : MountVerdict::Refused;
 }
 
+std::string MediaName(std::string_view label, std::string_view disk)
+{
+    return std::string(PlainName(label, MaxLabelLength) ? label : disk);
+}
+
 bool PlanMount(const RemovableVolume& volume, const RemovablePeer& peer, uint32_t session_user,
-               MountPlan* plan)
+               std::string_view mounts, MountPlan* plan)
 {
     if (JudgeMountRequest(peer, session_user) != MountVerdict::Allowed ||
         !ValidDiskName(volume.disk) || !ValidDiskName(volume.type))
@@ -192,8 +248,27 @@ bool PlanMount(const RemovableVolume& volume, const RemovablePeer& peer, uint32_
     *plan = MountPlan{};
     memcpy(plan->source, volume.disk.data(), volume.disk.size());
     memcpy(plan->type, volume.type.data(), volume.type.size());
-    snprintf(plan->target, sizeof(plan->target), "%s/%.*s", MediaRoot,
-             static_cast<int>(volume.disk.size()), volume.disk.data());
+    const std::string name = MediaName(volume.label, volume.disk);
+    for (unsigned suffix = 1;; ++suffix)
+    {
+        if (suffix > MaxSuffix)
+        {
+            return false;
+        }
+        if (suffix == 1)
+        {
+            snprintf(plan->target, sizeof(plan->target), "%s/%s", MediaRoot, name.c_str());
+        }
+        else
+        {
+            snprintf(plan->target, sizeof(plan->target), "%s/%s-%u", MediaRoot, name.c_str(),
+                     suffix);
+        }
+        if (!PointTaken(mounts, plan->target))
+        {
+            break;
+        }
+    }
     plan->flags = User::MountNoExecute | User::MountOwner;
     plan->owner = session_user;
     return true;
@@ -203,7 +278,47 @@ bool IsMediaMountPoint(std::string_view path)
 {
     constexpr std::string_view Prefix = "/media/";
     return path.size() > Prefix.size() && path.substr(0, Prefix.size()) == Prefix &&
-           ValidDiskName(path.substr(Prefix.size()));
+           PlainName(path.substr(Prefix.size()), MaxMediaNameLength);
+}
+
+std::string UnescapeWord(std::string_view word)
+{
+    std::string text;
+    for (size_t at = 0; at < word.size(); ++at)
+    {
+        const auto octal = [&](size_t index, char top)
+        { return index < word.size() && word[index] >= '0' && word[index] <= top; };
+        if (word[at] == '\\' && octal(at + 1, '3') && octal(at + 2, '7') && octal(at + 3, '7'))
+        {
+            text += static_cast<char>(((word[at + 1] - '0') << 6) | ((word[at + 2] - '0') << 3) |
+                                      (word[at + 3] - '0'));
+            at += 3;
+        }
+        else
+        {
+            text += word[at];
+        }
+    }
+    return text;
+}
+
+std::string MediaPointOf(std::string_view mounts, std::string_view source)
+{
+    std::string point;
+    ForEachLine(mounts,
+                [&](std::string_view line)
+                {
+                    std::string_view words[MaxWords];
+                    if (point.empty() && SplitWords(line, words) >= 2 && words[0] == source)
+                    {
+                        std::string candidate = UnescapeWord(words[1]);
+                        if (IsMediaMountPoint(candidate))
+                        {
+                            point = std::move(candidate);
+                        }
+                    }
+                });
+    return point;
 }
 
 RemovableListing FindRemovable(std::string_view partitions, std::string_view name, bool whole)
@@ -239,6 +354,10 @@ RemovableListing FindRemovable(std::string_view partitions, std::string_view nam
                     }
                     listing.found = true;
                     memcpy(listing.type, words[3].data(), words[3].size());
+                    if (count > 4)
+                    {
+                        listing.label = UnescapeWord(words[4]);
+                    }
                 });
     return listing;
 }
@@ -272,24 +391,18 @@ RemovableOutcome ExecuteRemovable(uint32_t action, std::string_view disk, const 
         memcpy(name, disk.data(), disk.size());
         return Finish(host.Eject(name));
     }
-    MountPlan plan;
-    if (!PlanMount({disk, listing.type, {}}, peer, session_user, &plan))
-    {
-        return Outcome(RemovableResult::Refused);
-    }
     const std::string mounts = host.Mounts();
-    std::string_view source;
-    const bool mounted = MountedAt(mounts, plan.target, &source);
+    const std::string point = MediaPointOf(mounts, disk);
     if (action == RemovableUnmount)
     {
-        if (!mounted || source != disk)
+        if (point.empty())
         {
             return Outcome(RemovableResult::Refused);
         }
-        const int error = host.Unmount(plan.target);
+        const int error = host.Unmount(point.c_str());
         if (error == 0)
         {
-            host.RemoveDirectory(plan.target);
+            host.RemoveDirectory(point.c_str());
         }
         return Finish(error);
     }
@@ -297,9 +410,14 @@ RemovableOutcome ExecuteRemovable(uint32_t action, std::string_view disk, const 
     {
         return Outcome(RemovableResult::Refused);
     }
-    if (mounted)
+    if (!point.empty())
     {
         return Finish(EBUSY);
+    }
+    MountPlan plan;
+    if (!PlanMount({disk, listing.type, listing.label}, peer, session_user, mounts, &plan))
+    {
+        return Outcome(RemovableResult::Refused);
     }
     int error = RootDirectory(host, MediaRoot);
     if (error == 0)

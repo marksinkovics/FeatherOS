@@ -1043,6 +1043,12 @@ smoke_test() {
     if _is_on "${USB_STORAGE_LARGE_TEST:-OFF}"; then
         smoke_args+=(--expect-usb-storage-large)
     fi
+    if _is_on "${FAT32_TEST:-OFF}"; then
+        smoke_args+=(--expect-fat32)
+    fi
+    if _is_on "${EXFAT_TEST:-OFF}"; then
+        smoke_args+=(--expect-exfat)
+    fi
     if _is_on "${NVME_TEST:-OFF}"; then
         smoke_args+=(--expect-nvme)
     fi

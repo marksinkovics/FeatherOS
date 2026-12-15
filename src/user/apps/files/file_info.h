@@ -47,6 +47,8 @@ enum class VolumeKind : uint8_t
 {
     Ext,
     Fat16,
+    Fat32,
+    ExFat,
     Temporary,
     Other,
 };

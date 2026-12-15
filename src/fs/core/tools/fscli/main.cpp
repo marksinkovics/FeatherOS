@@ -72,7 +72,7 @@ and group 0. ext3 and ext4 volumes are written through their internal journal, w
 empties before it exits. A volume that cannot be written (errors, a journal on another device or of a
 version or with features not handled, an orphan list that cannot be trusted, say) mounts read-only,
 and the commands that write then fail. FAT16 holds no links.
-Filesystems: fat16, ext2, ext3, ext4.
+Filesystems: fat16, fat32 (read only), ext2, ext3, ext4.
 
 exit status: 0 on success, 1 when an operation fails, 2 for a usage error
 )";

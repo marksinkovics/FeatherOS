@@ -10,6 +10,8 @@ from smoke.cases.compositor_stats import CompositorStats
 from smoke.cases.dungeon import Dungeon
 from smoke.cases.elements import Elements
 from smoke.cases.exception import CpuException
+from smoke.cases.exfat import ExFat
+from smoke.cases.fat32 import Fat32
 from smoke.cases.fonts import Fonts
 from smoke.cases.graphics import Graphics
 from smoke.cases.interrupt import Interrupt
@@ -246,6 +248,17 @@ SWITCHES = {
         UsbStorageLarge,
         "Mount a sparse 3 TiB USB drive, a 4096-byte-sector drive and a "
         "drive behind a hub, write them and check their images on the host",
+    ),
+    "fat32": (
+        Fat32,
+        "Mount a FAT32 USB drive read-only, read long names, deep folders "
+        "and long chains, and expect writes refused and the image unchanged",
+    ),
+    "exfat": (
+        ExFat,
+        "Mount an exFAT USB drive read-only, read long names, deep folders, "
+        "long and chainless files, and expect writes refused and the image "
+        "unchanged",
     ),
     "nvme": (
         Nvme,

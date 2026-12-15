@@ -497,7 +497,7 @@ void CopyJob::Classify(const std::string& relative, uint32_t depth, const FileIn
         SkipInPlan(item, relative, Failure::Special);
         return;
     case NodeKind::Link:
-        if (kind == VolumeKind::Fat16)
+        if (kind == VolumeKind::Fat16 || kind == VolumeKind::Fat32 || kind == VolumeKind::ExFat)
         {
             SkipInPlan(item, relative, Failure::NoLinksHere);
         }
@@ -515,7 +515,8 @@ void CopyJob::Classify(const std::string& relative, uint32_t depth, const FileIn
         {
             SkipInPlan(item, relative, Failure::NameNotAllowed);
         }
-        else if (kind == VolumeKind::Fat16 && info.size >= Fat16Limit)
+        else if ((kind == VolumeKind::Fat16 || kind == VolumeKind::Fat32) &&
+                 info.size >= Fat16Limit)
         {
             SkipInPlan(item, relative, Failure::TooLarge);
         }

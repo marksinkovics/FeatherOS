@@ -114,6 +114,17 @@ struct VolumeStatistics
     std::uint64_t free_nodes;
 };
 
+// UTF-8 as far as the filesystem says; a byte the driver cannot translate reads as '_'.
+constexpr std::size_t MaximumLabelLength = 64;
+
+struct VolumeLabel
+{
+    std::array<char, MaximumLabelLength> text;
+    std::uint32_t length;
+
+    std::string_view View() const;
+};
+
 struct MountOptions
 {
     bool read_only;
@@ -219,6 +230,9 @@ public:
     // Frees the filesystem without any device I/O, for a volume whose device is gone: what was not
     // written is lost.
     virtual void Discard(Filesystem& filesystem) = 0;
+    // Reads only and is safe beside a mount of the same volume. Default: empty, as for a volume
+    // without a label.
+    virtual VolumeLabel Label(BlockDevice& volume);
 
 protected:
     ~FilesystemType() = default;
