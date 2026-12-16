@@ -47,6 +47,18 @@ TEST_CASE("only FAT16 partitions of writable USB disks may take a report",
     CHECK(Report::FindLogCandidates("sda 1 512 usb removable rw\nsda2 1 512 fat16", found, 0) == 0);
 }
 
+TEST_CASE("a labelled partition before the log partition is not taken for a disk",
+          "[hardware report]")
+{
+    Report::Candidate found[Report::MaximumCandidates];
+    const char* text =
+        "sda 179200 512 usb removable rw\nsda1 144384 512 fat32 FEATHEROS\nsda2 32768 512 fat16\n";
+    REQUIRE(Report::FindLogCandidates(text, found, Report::MaximumCandidates) == 1);
+    CHECK(std::string(found[0].disk) == "sda");
+    CHECK(std::string(found[0].partition) == "sda2");
+    CHECK(found[0].removable);
+}
+
 TEST_CASE("the saved line says ejected only for a disk it can eject", "[hardware report]")
 {
     char line[160];

@@ -204,7 +204,7 @@ class UsbStick(Case):
             if re.search(pattern, output, re.MULTILINE) is None:
                 return f"/proc/partitions lacks a line matching {pattern}"
         for text in (
-            "Storage: sda1: no supported filesystem",
+            "Storage: sda1: fat32",
             "Storage: sda2: fat16",
             "Storage: no disk",
         ):

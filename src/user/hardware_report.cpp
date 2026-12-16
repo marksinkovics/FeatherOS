@@ -95,7 +95,9 @@ size_t FindLogCandidates(const char* partitions, Candidate* out, size_t capacity
         const size_t found = Split(line, length, words);
         // A disk's line: name, KiB, sector size, kind, then its state. A writable disk that is
         // not removable has no state, so only its kind tells it from a partition's line.
-        if (found >= 4 && words[0].length < MaximumDiskName && (found >= 5 || Is(words[3], "usb")))
+        const bool partition_line = found >= 4 && disk[0] != '\0' && IsPartitionOf(words[0], disk);
+        if (!partition_line && found >= 4 && words[0].length < MaximumDiskName &&
+            (found >= 5 || Is(words[3], "usb")))
         {
             disk[0] = '\0';
             removable = found == 6 && Is(words[4], "removable") && Is(words[5], "rw");
@@ -105,7 +107,7 @@ size_t FindLogCandidates(const char* partitions, Candidate* out, size_t capacity
                 disk[words[0].length] = '\0';
             }
         }
-        else if (found == 4 && Is(words[3], "fat16") && IsPartitionOf(words[0], disk))
+        else if (found == 4 && Is(words[3], "fat16") && partition_line)
         {
             Candidate& candidate = out[count++];
             candidate = {};
