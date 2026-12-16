@@ -216,6 +216,7 @@ bool StartPeriodicTimer(uint32_t frequency_hz, TimerInterruptHandler handler)
     pit_running = false;
     LocalApic::ResetTimerRate();
     InitializeInterruptController();
+    UnmaskKeptIrqs();
     const bool lapic_tick = StartLapicTick(frequency_hz);
     TimerSources::LogTick(lapic_tick, pit_running, IrqMasked(0));
     BootStep("Boot: waiting for the first tick");

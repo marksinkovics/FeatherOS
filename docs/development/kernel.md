@@ -77,3 +77,9 @@ Names resolve in the C library (`getaddrinfo` and `getnameinfo`, see [posix.md](
 ## Wall Clock
 
 The kernel reads UTC wall-clock time from the platform real-time clock with one-second resolution: the CMOS RTC on x86-64 (`src/kernel/arch/x86_64/rtc.cpp`, BCD or binary and 12- or 24-hour formats, century register `0x32`, with reads serialized by a lock because the index/data port pair is shared by all CPUs) and the PL031 at its fixed QEMU `virt` address on AArch64 (`src/kernel/arch/aarch64/rtc.cpp`). QEMU initializes both from the host clock in UTC. Startup logs the time as `Wall clock: YYYY-MM-DD HH:MM:SS UTC`. Once the timer runs, the kernel's wall clock (`src/kernel/time/wall_clock.cpp`) reads the RTC once and advances by timer ticks in nanoseconds, so it has 10 ms resolution; programs read it with the `ReadClock` syscall and set it with `SetClock`, which `ntp` uses. A set time lasts until the next boot: the RTC itself is never written. `src/user/calendar.h` converts between UNIX seconds and UTC dates for both the kernel and user programs; there is no time-zone support.
+
+## Battery (x86-64)
+
+`/proc/battery` (mode 0444) reads a ThinkPad's battery from the embedded controller; the register map is `docs/design/t480-ec.md`. Only a machine whose ECDT names ports 0x66 and 0x62 is read; elsewhere the boot log says `EC: not used` and the file reads `absent`. At boot one line per battery logs the raw values (`EC: BAT0 remaining N full N design N mV N mA N status 0x.. mode 0x.... AC 1`, or `EC: BAT0 absent`). The only EC write is the bank select (command 0x81, address 0x81); every wait is bounded to 50 ms and a failed read leaves the battery `unknown`. A read of the file queries the EC at most once per 2 s.
+
+Text: `ac 0|1`, then per battery `battery N present 0|1 state charging|discharging|full|unknown percent N remaining_mwh N full_mwh N rate_mw N voltage_mv N`. `POWER_TEST=battery` (matrix case 854) checks the `absent` read under QEMU.

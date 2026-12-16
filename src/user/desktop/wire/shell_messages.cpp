@@ -296,7 +296,7 @@ bool ValidSetLook(const SetLook& look)
 {
     const uint32_t delay = (look.flags >> LookRepeatDelayShift) & 0xFF;
     const uint32_t rate = (look.flags >> LookRepeatRateShift) & 0xFF;
-    return look.theme < ThemeCount && look.accent < AccentCount && (look.flags >> 27) == 0 &&
+    return look.theme < ThemeCount && look.accent < AccentCount && (look.flags >> 29) == 0 &&
            ((look.flags & LookLayoutMask) >> LookLayoutShift) < Keymap::LayoutCount &&
            (delay == 0 || (delay * 10 >= MinRepeatDelayMs && delay * 10 <= MaxRepeatDelayMs)) &&
            (rate == 0 || (rate >= MinRepeatRate && rate <= MaxRepeatRate)) &&

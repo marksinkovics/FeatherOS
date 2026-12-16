@@ -130,6 +130,7 @@ def main():
             {"POWER_TEST": "reboot"},
             {"POWER_TEST": "shutdown"},
             {"POWER_TEST": "race"},
+            {"POWER_TEST": "button"},
             {"PIXELS_TEST": matrix.ON},
             {"SHELL_TEST": "1"},
             {"ROOT_TEST": matrix.ON, "KERNEL_ROOT": "vda6"},

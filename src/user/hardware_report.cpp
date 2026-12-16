@@ -149,6 +149,18 @@ bool IsHardwareLine(const char* line, size_t length)
     return false;
 }
 
+bool NameListed(const char* const* names, size_t count, const char* wanted)
+{
+    for (size_t index = 0; index < count; ++index)
+    {
+        if (names[index] != nullptr && strcmp(names[index], wanted) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 const char* ApicSummary(const char* log)
 {
     if (strstr(log, "x2APIC mode kept from the firmware") != nullptr)
@@ -173,6 +185,54 @@ const char* FramebufferSummary(const char* log)
         return "not remapped: a CPU did not keep the PAT entry";
     }
     return strstr(log, FirstLine) != nullptr ? "the bootloader's mapping" : Unknown;
+}
+
+size_t SplitTables(const unsigned char* data, size_t size, TableFile* out, size_t capacity)
+{
+    constexpr size_t HeaderSize = 36;
+    size_t count = 0;
+    size_t offset = 0;
+    while (count < capacity && size - offset >= HeaderSize)
+    {
+        const unsigned char* header = data + offset;
+        const size_t length = header[4] | (header[5] << 8) | (header[6] << 16) |
+                              (static_cast<size_t>(header[7]) << 24);
+        if (length < HeaderSize || length > size - offset)
+        {
+            break;
+        }
+        char stem[5];
+        for (size_t index = 0; index < 4; ++index)
+        {
+            const unsigned char byte = header[index];
+            const bool alphanumeric = (byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'z');
+            const bool upper = byte >= 'A' && byte <= 'Z';
+            stem[index] = upper ? static_cast<char>(byte - 'A' + 'a')
+                                : (alphanumeric ? static_cast<char>(byte) : '_');
+        }
+        stem[4] = '\0';
+        unsigned repeat = 1;
+        for (size_t earlier = 0; earlier < count; ++earlier)
+        {
+            if (strncmp(out[earlier].name, stem, 4) == 0)
+            {
+                ++repeat;
+            }
+        }
+        TableFile& file = out[count++];
+        file.offset = offset;
+        file.length = length;
+        if (repeat == 1)
+        {
+            snprintf(file.name, sizeof(file.name), "%s.dat", stem);
+        }
+        else
+        {
+            snprintf(file.name, sizeof(file.name), "%s%u.dat", stem, repeat);
+        }
+        offset += length;
+    }
+    return count;
 }
 
 } // namespace FeatherOS::User::HardwareReport

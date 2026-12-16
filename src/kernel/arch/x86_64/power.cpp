@@ -2,8 +2,12 @@
 
 #include "acpi.h"
 #include "acpi_wake.h"
+#include "interrupts.h"
 #include "keyboard.h"
 #include "timer.h"
+
+#include "kernel/klogger.h"
+#include "kernel/string/format.h"
 
 #include <stddef.h>
 
@@ -32,6 +36,13 @@ constexpr uint8_t ResetControlStart = 1U << 2;
 constexpr uint8_t AmlNameOp = 0x08;
 constexpr uint8_t AmlPackageOp = 0x12;
 constexpr uint8_t AmlBytePrefix = 0x0A;
+constexpr uint32_t FadtSciInterruptOffset = 46;
+// The 8259's edge/level control registers; the SCI is level-triggered, active low.
+constexpr uint16_t EdgeLevelControl = 0x4D0;
+constexpr uint32_t AcpiEnableAttempts = 1000000;
+// SCIs that name no event; past this the fixed events are turned off so a stuck line cannot
+// storm the CPU.
+constexpr uint32_t MaximumStraySci = 1000;
 
 uint32_t pm1a_control = 0;
 uint32_t pm1b_control = 0;
@@ -44,6 +55,9 @@ bool reset_register = false;
 uint64_t reset_port = 0;
 uint8_t reset_value = 0;
 X86_64::Acpi::WakeBlocks wake_blocks = {};
+uint64_t power_button_presses = 0;
+uint32_t stray_sci = 0;
+constinit KLogger logger;
 
 void WritePort8(uint16_t port, uint8_t value)
 {
@@ -135,7 +149,99 @@ public:
     {
         WritePort16(port, value);
     }
+
+    uint16_t Read16(uint16_t port) override
+    {
+        return ReadPort16(port);
+    }
 };
+
+bool AcpiModeEnabled()
+{
+    return (ReadPort16(static_cast<uint16_t>(pm1a_control)) & SciEnabled) != 0;
+}
+
+// Firmware that starts in legacy mode hands the fixed events over once ACPI_ENABLE is written to
+// SMI_CMD; SCI_EN then reads back as set.
+bool EnableAcpiMode()
+{
+    if (pm1a_control == 0 || pm1a_control > UINT16_MAX)
+    {
+        return false;
+    }
+    if (AcpiModeEnabled())
+    {
+        return true;
+    }
+    if (smi_command == 0 || smi_command > UINT16_MAX || acpi_enable_value == 0)
+    {
+        return false;
+    }
+    WritePort8(static_cast<uint16_t>(smi_command), acpi_enable_value);
+    for (uint32_t attempt = 0; attempt < AcpiEnableAttempts && !AcpiModeEnabled(); ++attempt)
+    {
+        asm volatile("pause");
+    }
+    return AcpiModeEnabled();
+}
+
+void OnSystemControlInterrupt()
+{
+    HardwarePorts ports;
+    if (X86_64::Acpi::TakePowerButton(wake_blocks, ports))
+    {
+        __atomic_add_fetch(&power_button_presses, 1, __ATOMIC_RELAXED);
+        // The log's locks disable interrupts while held, so logging here cannot deadlock.
+        logger.Info("ACPI: power button pressed");
+        stray_sci = 0;
+        return;
+    }
+    if (++stray_sci == MaximumStraySci)
+    {
+        X86_64::Acpi::QuietWakeEvents(wake_blocks, ports);
+    }
+}
+
+// Logged after the framebuffer console starts, so the boot log keeps its first lines.
+const char* button_state = nullptr;
+uint32_t button_irq = 0;
+
+void LogPowerButton(const char* state, uint32_t irq)
+{
+    button_state = state;
+    button_irq = irq;
+}
+
+void StartPowerButton(const uint8_t* fadt, uint32_t fadt_length)
+{
+    const uint32_t irq = fadt_length >= FadtSciInterruptOffset + 2
+                             ? static_cast<uint32_t>(fadt[FadtSciInterruptOffset] |
+                                                     (fadt[FadtSciInterruptOffset + 1] << 8))
+                             : UINT32_MAX;
+    if (X86_64::Acpi::PowerButtonIsControlMethod(fadt, fadt_length))
+    {
+        LogPowerButton("needs AML, not used", irq);
+        return;
+    }
+    // The 8259 has 16 lines; IRQs 0, 1, 2, 8 and 13 cannot be level-triggered.
+    if (irq >= 16 || irq <= 2 || irq == 8 || irq == 13 || wake_blocks.pm1a.bytes < 2)
+    {
+        LogPowerButton("not routable", irq);
+        return;
+    }
+    if (!EnableAcpiMode())
+    {
+        LogPowerButton("off: ACPI mode not enabled", irq);
+        return;
+    }
+    const auto elcr = static_cast<uint16_t>(EdgeLevelControl + irq / 8);
+    WritePort8(elcr, static_cast<uint8_t>(ReadPort8(elcr) | (1U << (irq % 8))));
+    HardwarePorts ports;
+    X86_64::Acpi::EnablePowerButtonOnly(wake_blocks, ports);
+    X86_64::RegisterInterruptHandler(static_cast<uint8_t>(irq), OnSystemControlInterrupt);
+    X86_64::KeepIrqUnmasked(static_cast<uint8_t>(irq));
+    LogPowerButton("on", irq);
+}
 
 void WriteSleepControl(uint32_t port, uint16_t sleep_type)
 {
@@ -146,6 +252,17 @@ void WriteSleepControl(uint32_t port, uint16_t sleep_type)
 }
 
 } // namespace
+
+void LogPowerButtonState()
+{
+    char message[96];
+    if (button_state != nullptr &&
+        String::FormatTo(message, sizeof(message), "ACPI: power button {} (SCI IRQ {})",
+                         button_state, button_irq))
+    {
+        logger.Info(message);
+    }
+}
 
 void Initialize(uint64_t acpi_rsdp_physical, const void*)
 {
@@ -175,6 +292,18 @@ void Initialize(uint64_t acpi_rsdp_physical, const void*)
     const uint8_t* dsdt = MapTable(dsdt_physical, "DSDT");
     can_power_off =
         pm1a_control != 0 && dsdt != nullptr && FindSoftOffSleepTypes(dsdt, Read32(dsdt + 4));
+    X86_64::Acpi::RecordTables(acpi_rsdp_physical);
+    StartPowerButton(fadt, fadt_length);
+}
+
+uint64_t FirmwareTables(uint8_t* buffer, uint64_t capacity)
+{
+    return X86_64::Acpi::CopyRecordedTables(buffer, capacity);
+}
+
+uint64_t PowerButtonPresses()
+{
+    return __atomic_load_n(&power_button_presses, __ATOMIC_RELAXED);
 }
 
 void PowerOff()
@@ -184,15 +313,7 @@ void PowerOff()
         return;
     }
     X86_64::QuiesceKeyboard();
-    const auto control_port = static_cast<uint16_t>(pm1a_control);
-    if ((ReadPort16(control_port) & SciEnabled) == 0 && smi_command != 0 && acpi_enable_value != 0)
-    {
-        WritePort8(static_cast<uint16_t>(smi_command), acpi_enable_value);
-        for (uint32_t attempt = 0;
-             attempt < 1000000 && (ReadPort16(control_port) & SciEnabled) == 0; ++attempt)
-        {
-        }
-    }
+    EnableAcpiMode();
     // A pending or enabled wake event would turn the machine on again at once.
     HardwarePorts ports;
     X86_64::Acpi::QuietWakeEvents(wake_blocks, ports);

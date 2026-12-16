@@ -106,6 +106,10 @@ constexpr uint32_t LookRepeatRateShift = 16;
 constexpr uint32_t LookSwapButtons = 1U << 24;    // the right button is the primary one
 constexpr uint32_t LookNoSnapping = 1U << 25;     // a title drag to an edge does not snap
 constexpr uint32_t LookWrapWorkspaces = 1U << 26; // stepping past the last desk goes to the first
+// Bits 27 and 28: the screen goes black after this many 5-minute steps without input (0 never).
+constexpr uint32_t LookScreenOffShift = 27;
+constexpr uint32_t LookScreenOffMask = 3;
+constexpr uint32_t ScreenOffStepSeconds = 300;
 constexpr uint32_t MinRepeatDelayMs = 100;
 constexpr uint32_t DefaultRepeatDelayMs = 500;
 constexpr uint32_t MaxRepeatDelayMs = 2000;

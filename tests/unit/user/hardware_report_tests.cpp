@@ -97,3 +97,65 @@ TEST_CASE("the report's APIC and framebuffer lines come from the log", "[hardwar
     CHECK(std::string(Report::FramebufferSummary("Framebuffer: PAT write-combining window")) ==
           "mapped write-combining through the PAT");
 }
+
+namespace
+{
+
+void AddTable(std::string& data, const char* signature, unsigned length)
+{
+    std::string table(length, '\0');
+    table.replace(0, 4, signature, 4);
+    table[4] = static_cast<char>(length & 0xFF);
+    table[5] = static_cast<char>((length >> 8) & 0xFF);
+    data += table;
+}
+
+} // namespace
+
+TEST_CASE("the ACPI tables become one file each", "[hardware report]")
+{
+    std::string data;
+    AddTable(data, "XSDT", 52);
+    AddTable(data, "FACP", 276);
+    AddTable(data, "SSDT", 40);
+    AddTable(data, "SSDT", 36);
+    AddTable(data, "T?1a", 36);
+    Report::TableFile files[Report::MaximumTableFiles];
+    const auto* bytes = reinterpret_cast<const unsigned char*>(data.data());
+    REQUIRE(Report::SplitTables(bytes, data.size(), files, Report::MaximumTableFiles) == 5);
+    CHECK(std::string(files[0].name) == "xsdt.dat");
+    CHECK(std::string(files[1].name) == "facp.dat");
+    CHECK(files[1].offset == 52);
+    CHECK(files[1].length == 276);
+    CHECK(std::string(files[2].name) == "ssdt.dat");
+    CHECK(std::string(files[3].name) == "ssdt2.dat");
+    CHECK(std::string(files[4].name) == "t_1a.dat");
+    CHECK(Report::SplitTables(bytes, data.size(), files, 2) == 2);
+}
+
+TEST_CASE("a broken ACPI table ends the split", "[hardware report]")
+{
+    std::string data;
+    AddTable(data, "FACP", 40);
+    AddTable(data, "SSDT", 20);
+    AddTable(data, "DSDT", 40);
+    Report::TableFile files[Report::MaximumTableFiles];
+    const auto* bytes = reinterpret_cast<const unsigned char*>(data.data());
+    CHECK(Report::SplitTables(bytes, data.size(), files, Report::MaximumTableFiles) == 1);
+    CHECK(Report::SplitTables(bytes, 39, files, Report::MaximumTableFiles) == 0);
+
+    std::string tail;
+    AddTable(tail, "DSDT", 400);
+    tail.resize(100);
+    CHECK(Report::SplitTables(reinterpret_cast<const unsigned char*>(tail.data()), tail.size(),
+                              files, Report::MaximumTableFiles) == 0);
+}
+
+TEST_CASE("a running dhcp client is found by name", "[hardware report]")
+{
+    const char* names[] = {"init", "dhcp", nullptr};
+    CHECK(Report::NameListed(names, 3, "dhcp"));
+    CHECK_FALSE(Report::NameListed(names, 3, "dhc"));
+    CHECK_FALSE(Report::NameListed(names, 1, "dhcp"));
+    CHECK_FALSE(Report::NameListed(names, 0, "dhcp"));
+}

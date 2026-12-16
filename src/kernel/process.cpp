@@ -1,6 +1,7 @@
 #include "process.h"
 
 #include "kernel/arch/cpu_features.h"
+#include "kernel/arch/power.h"
 #include "kernel/arch/thread_pointer.h"
 #include "kernel/config.h"
 #include "kernel/console.h"
@@ -4985,7 +4986,8 @@ void Initialize(uint64_t offset)
                        VFS::DescribeMount, Usb::FormatDevices, KernelLog::Snapshot,
                        Storage::FormatPartitions, DescribeMaps, ProcessFrom, VFS::DescribeVolume,
                        Storage::FormatDiskStats, Network::FormatInterfaceStats, DescribeView,
-                       Accounts::Format});
+                       Accounts::Format, Power::FormatEvents, Arch::Power::FirmwareTables,
+                       Arch::Power::FormatBattery});
 #ifdef FEATHEROS_PROBE
     Procfs::SetRequestHandler(Network::Device::Debug);
 #endif

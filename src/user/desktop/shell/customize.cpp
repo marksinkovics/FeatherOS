@@ -112,6 +112,8 @@ const char* BarStatusLabel(BarItemKind kind)
         return "Clock";
     case BarItemKind::Cpu:
         return "CPU";
+    case BarItemKind::Battery:
+        return "Battery";
     case BarItemKind::Network:
         return "Network";
     case BarItemKind::Volume:
@@ -200,7 +202,7 @@ void EditBar::Build(const std::vector<BarItemKind>& status, const std::vector<Ed
     };
     UI::Flow* bar_row = row("Menu bar");
     size_t bar_added = 0;
-    for (const BarItemKind kind : DefaultBarStatus())
+    for (const BarItemKind kind : AllBarStatus())
     {
         if (std::find(status.begin(), status.end(), kind) != status.end())
         {

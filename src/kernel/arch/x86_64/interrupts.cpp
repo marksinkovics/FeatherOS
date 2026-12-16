@@ -99,6 +99,29 @@ void UnmaskIrq(uint8_t irq)
     }
 }
 
+namespace
+{
+// Lines that survive the timer's PIC reset, which runs after early drivers have unmasked them.
+uint16_t kept_irqs = 0;
+} // namespace
+
+void KeepIrqUnmasked(uint8_t irq)
+{
+    UnmaskIrq(irq);
+    kept_irqs = static_cast<uint16_t>(kept_irqs | (1U << irq));
+}
+
+void UnmaskKeptIrqs()
+{
+    for (uint8_t irq = 0; irq < 16; ++irq)
+    {
+        if ((kept_irqs & (1U << irq)) != 0)
+        {
+            UnmaskIrq(irq);
+        }
+    }
+}
+
 bool IrqMasked(uint8_t irq)
 {
     if (irq >= 8)

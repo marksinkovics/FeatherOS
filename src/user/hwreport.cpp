@@ -1,8 +1,11 @@
 #include "command_line.h"
 #include "hardware_report.h"
+#include "process_table.h"
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <featheros.h>
 #include <featheros/disk.h>
 #include <signal.h>
 #include <spawn.h>
@@ -26,13 +29,15 @@ constexpr char Help[] =
     "Intel e1000e NIC also 'dhcp' for at most 10 s and /proc/netstat again), 'fbbench --quick'\n"
     "(which paints the screen for a moment) and the kernel log. --save, for uid 0, writes it\n"
     "to logs/report-N.txt on the log partition of a FeatherOS USB stick, then ejects the\n"
-    "stick, or only unmounts the partition when the stick does not report itself removable.";
+    "stick, or only unmounts the partition when the stick does not report itself removable.\n"
+    "On x86-64 --save also copies the firmware's ACPI tables to logs/acpi-N/, one file each.";
 
 // tools/make_usb_stick.sh puts this file on the log partition; no other volume is written.
 constexpr char Marker[] = "featheros-log";
 constexpr unsigned MaximumReports = 999;
 constexpr size_t LogCapacity = 64 * 1024;
 constexpr size_t PartitionsCapacity = 8 * 1024;
+constexpr size_t TablesCapacity = 1024 * 1024;
 constexpr size_t PathSize = 96;
 constexpr size_t NetStatCapacity = 2 * 1024;
 // Long enough for a few DHCP discovers, an offer and the request.
@@ -177,6 +182,31 @@ void ShowNetStat(Output& output, const char* title)
     output.Text(netstat);
 }
 
+bool DhcpClientRunning()
+{
+    static FeatherOS::User::ProcessInfo table[FeatherOS::User::MaximumListedProcesses];
+    const char* names[FeatherOS::User::MaximumListedProcesses];
+    const size_t count =
+        FeatherOS::User::ReadProcessTable(table, FeatherOS::User::MaximumListedProcesses);
+    for (size_t index = 0; index < count; ++index)
+    {
+        names[index] = table[index].name;
+    }
+    return Report::NameListed(names, count, "dhcp");
+}
+
+void SkipDhcp(Output& output)
+{
+    output.Line("== dhcp (skipped)");
+    featheros_network settings = {};
+    char address[INET_ADDRSTRLEN] = "none";
+    if (featheros_network_settings(nullptr, &settings, 0) == 0 && settings.ipv4_address.s_addr != 0)
+    {
+        inet_ntop(AF_INET, &settings.ipv4_address, address, sizeof(address));
+    }
+    output.Line("the boot dhcp client already configured the network; address ", address);
+}
+
 void WriteReport(Output& output)
 {
     const int log_error = ReadText("/proc/kmsg", kernel_log, LogCapacity);
@@ -214,10 +244,17 @@ void WriteReport(Output& output)
     // The e1000e lines tell whether frames left and arrived; a DHCP attempt makes traffic.
     if (strstr(netstat, "e1000e:") != nullptr)
     {
-        char dhcp[] = "/system/dhcp";
-        char* dhcp_arguments[] = {dhcp, nullptr};
-        Run(output, "dhcp (stopped after 10 s)", dhcp_arguments, DhcpSeconds);
-        ShowNetStat(output, "== /proc/netstat after dhcp");
+        if (DhcpClientRunning())
+        {
+            SkipDhcp(output);
+        }
+        else
+        {
+            char dhcp[] = "/system/dhcp";
+            char* dhcp_arguments[] = {dhcp, nullptr};
+            Run(output, "dhcp (stopped after 10 s)", dhcp_arguments, DhcpSeconds);
+            ShowNetStat(output, "== /proc/netstat after dhcp");
+        }
         ReadText("/proc/kmsg", kernel_log, LogCapacity);
     }
 
@@ -231,8 +268,8 @@ void WriteReport(Output& output)
     output.Line("== end");
 }
 
-// -1 with the reason printed. The new file's name is left in name.
-int CreateReport(const char* directory, char* name, size_t capacity)
+// -1 with the reason printed. The new file's name is left in name, its number in number_out.
+int CreateReport(const char* directory, char* name, size_t capacity, unsigned* number_out)
 {
     char path[PathSize];
     snprintf(path, sizeof(path), "%s/logs", directory);
@@ -248,6 +285,7 @@ int CreateReport(const char* directory, char* name, size_t capacity)
         const int descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
         if (descriptor >= 0)
         {
+            *number_out = number;
             return descriptor;
         }
         if (errno != EEXIST)
@@ -315,6 +353,70 @@ int MountLogPartition(const char* directory, Report::Candidate* chosen)
     return 1;
 }
 
+bool WriteAll(int descriptor, const unsigned char* data, size_t length)
+{
+    while (length > 0)
+    {
+        const ssize_t written = write(descriptor, data, length);
+        if (written <= 0)
+        {
+            return false;
+        }
+        data += written;
+        length -= static_cast<size_t>(written);
+    }
+    return true;
+}
+
+// False with the reason printed. Firmware without ACPI tables (AArch64) saves nothing.
+bool SaveTables(const char* directory, unsigned number)
+{
+    static unsigned char tables[TablesCapacity];
+    const int source = open("/proc/acpi", O_RDONLY);
+    if (source < 0)
+    {
+        return true;
+    }
+    size_t size = 0;
+    for (;;)
+    {
+        const ssize_t count = read(source, tables + size, sizeof(tables) - size);
+        if (count <= 0)
+        {
+            break;
+        }
+        size += static_cast<size_t>(count);
+    }
+    close(source);
+    Report::TableFile files[Report::MaximumTableFiles];
+    const size_t count = Report::SplitTables(tables, size, files, Report::MaximumTableFiles);
+    if (count == 0)
+    {
+        return true;
+    }
+    char path[PathSize];
+    snprintf(path, sizeof(path), "%s/logs/acpi-%u", directory, number);
+    if (mkdir(path, 0755) != 0 && errno != EEXIST)
+    {
+        fprintf(stderr, "hwreport: logs/acpi-%u: %s\n", number, strerror(errno));
+        return false;
+    }
+    for (size_t index = 0; index < count; ++index)
+    {
+        snprintf(path, sizeof(path), "%s/logs/acpi-%u/%s", directory, number, files[index].name);
+        const int descriptor = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        const bool written = descriptor >= 0 && WriteAll(descriptor, tables + files[index].offset,
+                                                         files[index].length);
+        if (descriptor < 0 || close(descriptor) != 0 || !written)
+        {
+            fprintf(stderr, "hwreport: logs/acpi-%u/%s: %s\n", number, files[index].name,
+                    strerror(errno));
+            return false;
+        }
+    }
+    return true;
+}
+
 int Save()
 {
     if (geteuid() != 0)
@@ -336,7 +438,8 @@ int Save()
         return 1;
     }
     char name[32];
-    const int descriptor = CreateReport(directory, name, sizeof(name));
+    unsigned number = 0;
+    const int descriptor = CreateReport(directory, name, sizeof(name), &number);
     Output output{descriptor, 0};
     if (descriptor >= 0)
     {
@@ -351,6 +454,10 @@ int Save()
         }
     }
     int result = descriptor >= 0 && output.error == 0 ? 0 : 1;
+    if (result == 0 && !SaveTables(directory, number))
+    {
+        result = 1;
+    }
     // Unmounting a FAT16 volume flushes the drive, so a disk that cannot be ejected needs no more.
     if (!chosen.removable)
     {

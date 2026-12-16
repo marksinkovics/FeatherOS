@@ -9,9 +9,9 @@
 #include <stdint.h>
 
 // The generated files mounted at /proc: "meminfo", "stat", "mounts", "usb", "kmsg", "partitions",
-// "fsstat", "diskstats", "netstat", "accounts", and a directory per process holding "status",
-// "maps" and "view". Paths are relative to the mount ("" is the root). A file's text is made when
-// it is opened, so a reader sees one consistent snapshot.
+// "fsstat", "diskstats", "netstat", "accounts", "power", "acpi", "battery", and a directory per
+// process holding "status", "maps" and "view". Paths are relative to the mount ("" is the root). A
+// file's text is made when it is opened, so a reader sees one consistent snapshot.
 namespace FeatherOS::Procfs
 {
 
@@ -31,6 +31,9 @@ constexpr size_t MaximumDiskstatsFileSize = 2048;
 // "accounts" holds one line for uid 0 and one for each of 32 accounts, of at most 84 bytes; its
 // size is reported as 0 like Linux's.
 constexpr size_t MaximumAccountsFileSize = 33 * 84 + 1;
+// "acpi" is the firmware's tables, raw, one after another, for uid 0; whole tables up to this
+// size. Its size is reported as 0.
+constexpr size_t MaximumFirmwareTablesFileSize = 1024 * 1024;
 // "nicdbg" holds the reply to the last request written to the handle (E1000eNic::Debug).
 constexpr size_t MaximumRequestFileSize = 3072;
 constexpr uint32_t MaximumCpus = 16;
@@ -196,6 +199,13 @@ struct Source
     // Writes /proc/accounts' lines, whole ones only; returns the bytes written. It takes only the
     // accounts lock, which is innermost.
     uint64_t (*accounts)(char* buffer, uint64_t capacity) = nullptr;
+    // Writes /proc/power's text; returns its length.
+    size_t (*power_events)(char* buffer, size_t capacity) = nullptr;
+    // Copies the firmware's tables; returns the bytes written, or for a null buffer the length
+    // they need.
+    uint64_t (*firmware_tables)(uint8_t* buffer, uint64_t capacity) = nullptr;
+    // Writes /proc/battery's text; returns its length.
+    size_t (*battery)(char* buffer, size_t capacity) = nullptr;
 };
 
 // Runs a request written to /proc/nicdbg and writes the NUL-terminated reply; returns its length.

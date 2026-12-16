@@ -4,6 +4,7 @@
 #include <time.h>
 
 #include <algorithm>
+#include <vector>
 
 namespace FeatherOS::Desktop::Shell
 {
@@ -182,6 +183,212 @@ int CpuPercent(const CpuSample& before, const CpuSample& now)
 std::string CpuText(int percent)
 {
     return percent < 0 ? std::string("--%") : std::to_string(percent) + "%";
+}
+
+namespace
+{
+
+bool WordNumber(std::string_view word, uint64_t* value)
+{
+    if (word.empty() || word.size() > 12)
+    {
+        return false;
+    }
+    uint64_t number = 0;
+    for (const char letter : word)
+    {
+        if (letter < '0' || letter > '9')
+        {
+            return false;
+        }
+        number = number * 10 + static_cast<uint64_t>(letter - '0');
+    }
+    *value = number;
+    return true;
+}
+
+std::vector<std::string_view> Words(std::string_view line)
+{
+    std::vector<std::string_view> words;
+    size_t start = 0;
+    while (start < line.size())
+    {
+        const size_t space = std::min(line.find(' ', start), line.size());
+        if (space > start)
+        {
+            words.push_back(line.substr(start, space - start));
+        }
+        start = space + 1;
+    }
+    return words;
+}
+
+} // namespace
+
+BatteryState ParseBattery(std::string_view text)
+{
+    BatteryState state;
+    uint64_t remaining = 0;
+    uint64_t full = 0;
+    uint64_t percent_sum = 0;
+    uint64_t counted = 0;
+    size_t start = 0;
+    while (start < text.size())
+    {
+        const size_t end = std::min(text.find('\n', start), text.size());
+        const std::vector<std::string_view> words = Words(text.substr(start, end - start));
+        start = end + 1;
+        if (words.size() >= 2 && words[0] == "ac")
+        {
+            state.ac = words[1] == "1";
+            continue;
+        }
+        if (words.empty() || words[0] != "battery")
+        {
+            continue;
+        }
+        bool present = false;
+        std::string_view mode;
+        uint64_t percent = 0;
+        uint64_t now = 0;
+        uint64_t capacity = 0;
+        bool has_percent = false;
+        for (size_t index = 1; index + 1 < words.size(); ++index)
+        {
+            uint64_t number = 0;
+            if (words[index] == "present")
+            {
+                present = words[index + 1] == "1";
+            }
+            else if (words[index] == "state")
+            {
+                mode = words[index + 1];
+            }
+            else if (words[index] == "percent" && WordNumber(words[index + 1], &number))
+            {
+                percent = std::min<uint64_t>(number, 100);
+                has_percent = true;
+            }
+            else if (words[index] == "remaining_mwh" && WordNumber(words[index + 1], &number))
+            {
+                now = number;
+            }
+            else if (words[index] == "full_mwh" && WordNumber(words[index + 1], &number))
+            {
+                capacity = number;
+            }
+        }
+        if (!present)
+        {
+            continue;
+        }
+        state.present = true;
+        remaining += now;
+        full += capacity;
+        if (has_percent)
+        {
+            percent_sum += percent;
+            ++counted;
+        }
+        if (mode == "discharging")
+        {
+            state.discharging = true;
+        }
+        else if (mode == "charging")
+        {
+            state.charging = true;
+        }
+    }
+    if (!state.present)
+    {
+        return BatteryState{};
+    }
+    state.charging = state.charging && !state.discharging;
+    if (full > 0)
+    {
+        state.percent =
+            static_cast<int>(std::min<uint64_t>((remaining * 100 + full / 2) / full, 100));
+    }
+    else if (counted > 0)
+    {
+        state.percent = static_cast<int>((percent_sum + counted / 2) / counted);
+    }
+    return state;
+}
+
+bool ParseBatteryFixed(std::string_view text, BatteryState* state)
+{
+    const size_t colon = text.find(':');
+    uint64_t percent = 0;
+    if (!WordNumber(text.substr(0, colon), &percent) || percent > 100)
+    {
+        return false;
+    }
+    BatteryState fixed;
+    fixed.present = true;
+    fixed.percent = static_cast<int>(percent);
+    if (colon != std::string_view::npos)
+    {
+        const std::string_view mode = text.substr(colon + 1);
+        if (mode == "charging")
+        {
+            fixed.charging = true;
+            fixed.ac = true;
+        }
+        else if (mode == "full")
+        {
+            fixed.ac = true;
+        }
+        else if (mode == "discharging")
+        {
+            fixed.discharging = true;
+        }
+        else
+        {
+            return false;
+        }
+    }
+    *state = fixed;
+    return true;
+}
+
+std::string BatteryText(const BatteryState& state)
+{
+    return state.percent < 0 ? std::string("--%") : std::to_string(state.percent) + "%";
+}
+
+bool BatteryLow(const BatteryState& state)
+{
+    return state.present && state.percent >= 0 && state.percent <= 15 && state.discharging;
+}
+
+BatteryCue BatteryCueOf(const BatteryState& state)
+{
+    if (!state.present)
+    {
+        return BatteryCue::None;
+    }
+    return state.charging ? BatteryCue::Charging
+           : state.ac     ? BatteryCue::PluggedIn
+                          : BatteryCue::None;
+}
+
+std::string BatteryName(const BatteryState& state)
+{
+    std::string name = "Battery " + BatteryText(state);
+    if (state.charging)
+    {
+        name += ", charging";
+    }
+    else if (state.ac)
+    {
+        name += ", plugged in";
+    }
+    else
+    {
+        name += ", on battery";
+    }
+    return name;
 }
 
 std::string ClockText(int64_t epoch_seconds, bool twelve_hour)

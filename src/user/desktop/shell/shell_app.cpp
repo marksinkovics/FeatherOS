@@ -13,6 +13,7 @@
 #include "user/desktop/shell/status.h"
 #include "user/desktop/trash/system_files.h"
 #include "user/desktop/wire/shell_messages.h"
+#include "user/power_button.h"
 #include "user/process_table.h"
 #include "user/text/foreign.h"
 #include "user/ui/layer_host.h"
@@ -296,6 +297,14 @@ bool ShellApp::Start()
     {
         m_bar.SetCpu(m_options.cpu);
     }
+    if (m_options.battery)
+    {
+        m_bar.SetBattery(*m_options.battery);
+    }
+    else
+    {
+        ReadBattery();
+    }
     if (!m_options.net.empty())
     {
         m_network_state = {true, true, m_options.net, {}, {}, {}};
@@ -389,7 +398,12 @@ void ShellApp::OnAppSetting(uint32_t app, const Wire::SettingSet& body)
 {
     const Settings before = m_settings;
     bool changed = false;
-    const std::string answer = ApplySetting(body.text, &m_settings, m_saver.get(), Now(), &changed);
+    // The battery switch is there only with a battery.
+    const bool no_battery =
+        !m_bar.Battery().present && std::string_view(body.text).substr(0, 11) == "bar.battery";
+    const std::string answer =
+        no_battery ? std::string("bar.battery=")
+                   : ApplySetting(body.text, &m_settings, m_saver.get(), Now(), &changed);
     Say("setting %u \"%s\" -> \"%s\"", app, Plain(body.text).c_str(),
         Plain(answer.c_str()).c_str());
     m_announced = m_settings;
@@ -1016,6 +1030,19 @@ void ShellApp::ArmStatus()
         m_cpu_timer = 0;
         m_bar.SetCpu(-1);
     }
+    const bool battery =
+        !m_options.battery && m_options.read_battery && on_bar(BarItemKind::Battery);
+    if (battery && m_battery_timer == 0)
+    {
+        m_battery_timer =
+            m_bar_window->AddRepeating(BatteryPollMilliseconds, [this] { ReadBattery(); });
+        ReadBattery();
+    }
+    else if (!battery && m_battery_timer != 0)
+    {
+        m_bar_window->CancelTimer(m_battery_timer);
+        m_battery_timer = 0;
+    }
     const bool network =
         m_options.net.empty() && m_options.read_network && on_bar(BarItemKind::Network);
     const uint32_t interval =
@@ -1052,6 +1079,30 @@ void ShellApp::SampleCpu()
     const std::string shown(m_bar.CpuLabel().Bytes());
     m_bar.SetCpu(percent);
     if (m_bar.CpuLabel().Bytes() != shown && m_bar_view != nullptr)
+    {
+        m_bar_view->Rebuild();
+    }
+}
+
+void ShellApp::ReadBattery()
+{
+    if (m_options.battery || !m_options.read_battery)
+    {
+        return;
+    }
+    const BatteryState state = m_options.read_battery();
+    if (state == m_bar.Battery())
+    {
+        return;
+    }
+    const bool appeared = state.present != m_bar.Battery().present ||
+                          BatteryCueOf(state) != BatteryCueOf(m_bar.Battery());
+    m_bar.SetBattery(state);
+    if (appeared && m_bar_view != nullptr)
+    {
+        RefreshBar();
+    }
+    else if (m_bar_view != nullptr)
     {
         m_bar_view->Rebuild();
     }
@@ -1302,6 +1353,7 @@ bool ShellApp::OpenBar()
         });
     RefreshBar();
     ArmClock();
+    ArmPower();
     return true;
 }
 
@@ -1345,6 +1397,41 @@ void ShellApp::ArmClock()
     }
 }
 
+// The session only reaches here with a button that reports presses; init asks nothing of a
+// desktop, so the press opens the same confirmation as the menu item.
+void ShellApp::ArmPower()
+{
+    if (m_bar_window == nullptr || m_power_timer != 0 || m_locked)
+    {
+        return;
+    }
+    if (m_power_presses == 0 && !User::ReadPowerButton(&m_power_presses))
+    {
+        return;
+    }
+    m_power_timer = m_bar_window->AddTimer(1000, [this] { PowerDue(); });
+}
+
+void ShellApp::PowerDue()
+{
+    m_power_timer = 0;
+    unsigned long presses = 0;
+    if (User::ReadPowerButton(&presses) && presses > m_power_presses)
+    {
+        m_power_presses = presses;
+        Say("power button");
+        if (m_settings.power_button == PowerButton::Ask)
+        {
+            ShutDown();
+        }
+        else if (m_settings.power_button == PowerButton::ShutDown)
+        {
+            EndSession(Session::EndShutDown);
+        }
+    }
+    ArmPower();
+}
+
 // D16: nothing behind the lock wakes the machine.
 void ShellApp::SetLocked(bool locked)
 {
@@ -1363,6 +1450,8 @@ void ShellApp::SetLocked(bool locked)
         ClockDue();
         NoticesDue();
         WatchDisk();
+        User::ReadPowerButton(&m_power_presses);
+        ArmPower();
         return;
     }
     m_capture.Close();
@@ -1376,6 +1465,11 @@ void ShellApp::SetLocked(bool locked)
     {
         m_bar_window->CancelTimer(m_notice_timer);
         m_notice_timer = 0;
+    }
+    if (m_power_timer != 0)
+    {
+        m_bar_window->CancelTimer(m_power_timer);
+        m_power_timer = 0;
     }
 }
 
@@ -1434,6 +1528,9 @@ void ShellApp::LogBar()
             break;
         case BarItemKind::Cpu:
             name = "cpu";
+            break;
+        case BarItemKind::Battery:
+            name = "battery";
             break;
         case BarItemKind::Network:
             name = "network";

@@ -61,9 +61,11 @@ enum class GlyphId : uint8_t
     Palette,
     Share,
     Camera,
+    Bolt,
+    Plug,
 };
 
-constexpr uint32_t GlyphCount = 52;
+constexpr uint32_t GlyphCount = 54;
 
 // The name of each glyph's drawing in the file, by GlyphId.
 // clang-format off
@@ -120,6 +122,8 @@ inline constexpr const char* GlyphDrawingNames[GlyphCount] = {
     "glyph.palette",
     "glyph.share",
     "glyph.camera",
+    "glyph.bolt",
+    "glyph.plug",
 };
 // clang-format on
 

@@ -70,7 +70,7 @@ One file per milestone, with its plan and completion record.
 - 51. Desktop Completion: In progress (`docs/plans/m51-m54.md`)
 - 52. Type And Scales: In progress (same plan)
 - 53. Sound: In progress (same plan)
-- 54. Power And Network Hardware: Planned (same plan)
+- 54. Power And Network Hardware: In progress (same plan); M54.1 slices 0-1 (ACPI tables, power button, T480 battery) on `main` 2026-12-16
 
 ## Architecture Boundaries
 

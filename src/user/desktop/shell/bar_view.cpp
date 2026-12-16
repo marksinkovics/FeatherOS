@@ -55,6 +55,8 @@ const char* NameOf(BarItemKind kind)
         return "Workspaces";
     case BarItemKind::Cpu:
         return "CPU usage";
+    case BarItemKind::Battery:
+        return "Battery";
     case BarItemKind::Network:
         return "Network";
     case BarItemKind::Volume:
@@ -183,6 +185,26 @@ public:
             DrawText(canvas, model.CpuLabel(), true, theme.text,
                      Px(BarItemPadding) + glyph + Px(BarItemSpacing));
             break;
+        case BarItemKind::Battery:
+        {
+            const BatteryState& battery = model.Battery();
+            const Graphics::Color color = BatteryLow(battery)              ? theme.warn
+                                          : battery.charging || battery.ac ? theme.accent
+                                                                           : theme.text;
+            UI::DrawGlyph(canvas, UI::GlyphId::Batt, {Px(BarItemPadding), glyph_top, glyph, glyph},
+                          color);
+            const int32_t cue_left = Px(BarItemPadding) + glyph + Px(BarItemSpacing);
+            const BatteryCue cue = BatteryCueOf(battery);
+            if (cue != BatteryCue::None)
+            {
+                UI::DrawGlyph(canvas,
+                              cue == BatteryCue::Charging ? UI::GlyphId::Bolt : UI::GlyphId::Plug,
+                              {cue_left, glyph_top, glyph, glyph}, color);
+            }
+            DrawText(canvas, model.BatteryLabel(), true, color,
+                     cue == BatteryCue::None ? cue_left : cue_left + glyph + Px(BarItemSpacing));
+            break;
+        }
         case BarItemKind::Network:
             UI::DrawGlyph(canvas, UI::GlyphId::Net, {Px(BarItemPadding), glyph_top, glyph, glyph},
                           model.NetworkUp() ? theme.text : theme.muted);
@@ -383,6 +405,10 @@ bool BarView::Rebuild()
         {
             name = "CPU " + std::string(m_model.CpuLabel().Bytes());
         }
+        else if (item.kind == BarItemKind::Battery)
+        {
+            name = BatteryName(m_model.Battery());
+        }
         else if (item.kind == BarItemKind::Network)
         {
             name = m_model.NetworkUp() ? "Network, connected" : "Network, not connected";
@@ -430,8 +456,8 @@ bool BarView::Rebuild()
         auto tile = std::make_unique<BarTile>(*this, index);
         tile->SetLabel(std::move(names[index]));
         tile->SetRole(item.kind == BarItemKind::Workspaces || item.kind == BarItemKind::Clock ||
-                              item.kind == BarItemKind::Cpu || item.kind == BarItemKind::Network ||
-                              item.kind == BarItemKind::Volume
+                              item.kind == BarItemKind::Cpu || item.kind == BarItemKind::Battery ||
+                              item.kind == BarItemKind::Network || item.kind == BarItemKind::Volume
                           ? UI::Role::Button
                           : UI::Role::MenuItem);
         m_tiles.push_back(tile.get());

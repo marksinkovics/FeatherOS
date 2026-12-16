@@ -536,12 +536,16 @@ SETTINGS_MORE_ROWS = (
     ("wrap", ("tab", "spc")),
     ("24-hour", ("tab", "spc")),
     ("appear", ("tab", "tab", "right", "right")),
+    ("power button", ("tab", "right", "right")),
+    ("turn off the screen", ("tab", "right", "right")),
 )
 SETTINGS_MORE_LINES = (
     "wm.snap=off",
     "workspaces.wrap=on",
     "clock.24h=off",
     "theme.mode=auto",
+    "power.button=nothing",
+    "power.screen_off=10",
 )
 KEY_NAMES = {" ": "spc", "/": "slash", ".": "dot", "-": "minus"}
 

@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <string_view>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -1045,7 +1046,7 @@ TEST_CASE("/proc lists processes and generates their status and meminfo")
     REQUIRE(List("/proc") ==
             std::vector<std::string>{"meminfo", "stat", "mounts", "usb", "kmsg", "partitions",
                                                      "fsstat", "diskstats", "netstat", "accounts",
-                                                     "1/", "4/", "12/"});
+                                                     "power", "acpi", "battery", "1/", "4/", "12/"});
     REQUIRE(List("/proc/4") == std::vector<std::string>{"status", "maps", "view"});
     REQUIRE(ReadAll("/proc/12/status") ==
             "Name:\tshell\nState:\tR (running)\nPid:\t12\nPPid:\t1\nPgid:\t4\nPages:\t37\n"
@@ -1450,6 +1451,42 @@ std::string FsstatLine(const std::string& text, const std::string& point)
 
 } // namespace
 
+namespace
+{
+
+size_t FakePowerEvents(char* buffer, size_t capacity)
+{
+    return static_cast<size_t>(std::snprintf(buffer, capacity, "button 3\n"));
+}
+
+uint64_t FakeFirmwareTables(uint8_t* buffer, uint64_t capacity)
+{
+    constexpr uint8_t Tables[] = {'F', 'A', 'C', 'P', 0, 1, 0, 'x'};
+    if (buffer != nullptr && capacity >= sizeof(Tables))
+    {
+        std::memcpy(buffer, Tables, sizeof(Tables));
+        return sizeof(Tables);
+    }
+    return buffer == nullptr ? sizeof(Tables) : 0;
+}
+
+} // namespace
+
+TEST_CASE("/proc/power counts presses and /proc/acpi copies the tables (M54.1)")
+{
+    FeatherOS::Procfs::Source source = {FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
+                                        FakeSystemStatus, FakeMountAt};
+    source.power_events = FakePowerEvents;
+    source.firmware_tables = FakeFirmwareTables;
+    FeatherOS::Procfs::SetSource(source);
+    REQUIRE(ReadAll("/proc/power") == "button 3\n");
+    REQUIRE(ReadAll("/proc/acpi") == std::string("FACP\0\1\0x", 8));
+
+    UseFakeProcesses();
+    REQUIRE(ReadAll("/proc/power").empty());
+    REQUIRE(ReadAll("/proc/acpi").empty());
+}
+
 TEST_CASE("/proc/fsstat has a line per mount with its counts (D22, T10)")
 {
     FeatherOS::Procfs::Source source = {FakeProcessAt, FakeProcessStatus, FakeMemoryStatus,
@@ -1760,11 +1797,12 @@ TEST_CASE("/proc reports its owners and modes (D8, T10)")
     UseFakeProcesses();
     ExpectNode("/proc", User::ModeDirectory | 0555, 0, 0);
     for (const char* name : {"meminfo", "stat", "mounts", "usb", "partitions", "fsstat", "diskstats",
-                             "netstat", "accounts"})
+                             "netstat", "accounts", "power"})
     {
         ExpectNode((std::string("/proc/") + name).c_str(), User::ModeRegular | 0444, 0, 0);
     }
     ExpectNode("/proc/kmsg", User::ModeRegular | 0440, 0, 100);
+    ExpectNode("/proc/acpi", User::ModeRegular | 0400, 0, 0);
     ExpectNode("/proc/1", User::ModeDirectory | 0555, 0, 0);
     ExpectNode("/proc/1/maps", User::ModeRegular | 0400, 0, 0);
     ExpectNode("/proc/4", User::ModeDirectory | 0555, 1000, 100);
@@ -2440,7 +2478,7 @@ TEST_CASE("a process that exits during a walk of /proc makes it skip no other",
         }
     }
     REQUIRE(seen == std::vector<std::string>{"meminfo", "stat", "mounts", "usb", "kmsg",
-                                             "partitions", "fsstat", "diskstats", "netstat", "accounts", "1",
+                                             "partitions", "fsstat", "diskstats", "netstat", "accounts", "power", "acpi", "battery", "1",
                                              "4", "12", "20"});
     UseFakeProcesses();
 }

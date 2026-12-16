@@ -1,5 +1,6 @@
 #include "acpi.h"
 
+#include "acpi_tables.h"
 #include "calibration.h"
 
 #include "kernel/memory/device_memory.h"
@@ -22,80 +23,51 @@ bool pm_timer_wide = false;
 bool boot_architecture_known = false;
 uint16_t boot_architecture = 0;
 
-bool SumsToZero(const uint8_t* bytes, uint32_t length)
+class DeviceTableMemory final : public TableMemory
 {
-    uint8_t sum = 0;
-    for (uint32_t index = 0; index < length; ++index)
+public:
+    const uint8_t* Map(uint64_t physical, uint32_t length) override
     {
-        sum = static_cast<uint8_t>(sum + bytes[index]);
+        return reinterpret_cast<const uint8_t*>(Memory::MapDevice(physical, length));
     }
-    return sum == 0;
-}
+};
+
+TableList listed_tables = {};
 
 } // namespace
 
 uint32_t Read32(const uint8_t* bytes)
 {
-    return static_cast<uint32_t>(bytes[0]) | (static_cast<uint32_t>(bytes[1]) << 8) |
-           (static_cast<uint32_t>(bytes[2]) << 16) | (static_cast<uint32_t>(bytes[3]) << 24);
+    return ReadLittle32(bytes);
 }
 
 uint64_t Read64(const uint8_t* bytes)
 {
-    return static_cast<uint64_t>(Read32(bytes)) | (static_cast<uint64_t>(Read32(bytes + 4)) << 32);
+    return ReadLittle64(bytes);
 }
 
 // The firmware's tables are outside the HHDM, so each is mapped through the device window.
 const uint8_t* MapTable(uint64_t physical_address, const char* signature)
 {
-    const auto* header =
-        reinterpret_cast<const uint8_t*>(Memory::MapDevice(physical_address, SdtHeaderSize));
-    if (header == nullptr)
-    {
-        return nullptr;
-    }
-    for (uint32_t index = 0; index < 4; ++index)
-    {
-        if (header[index] != static_cast<uint8_t>(signature[index]))
-        {
-            return nullptr;
-        }
-    }
-    const uint32_t length = Read32(header + 4);
-    const auto* table =
-        reinterpret_cast<const uint8_t*>(Memory::MapDevice(physical_address, length));
-    return length >= SdtHeaderSize && table != nullptr && SumsToZero(table, length) ? table
-                                                                                    : nullptr;
+    DeviceTableMemory memory;
+    return CheckedTable(memory, physical_address, signature).bytes;
 }
 
 const uint8_t* FindTable(uint64_t rsdp_physical, const char* signature)
 {
-    const auto* rsdp = reinterpret_cast<const uint8_t*>(Memory::MapDevice(rsdp_physical, 36));
-    constexpr char RsdpSignature[] = "RSD PTR ";
-    for (uint32_t index = 0; rsdp != nullptr && index < 8; ++index)
-    {
-        if (rsdp[index] != static_cast<uint8_t>(RsdpSignature[index]))
-        {
-            return nullptr;
-        }
-    }
-    if (rsdp == nullptr || !SumsToZero(rsdp, 20))
+    DeviceTableMemory memory;
+    const Table root = RootTable(memory, rsdp_physical);
+    if (root.bytes == nullptr)
     {
         return nullptr;
     }
-    // Revision 2 added the XSDT, whose entries are 64-bit.
-    const bool extended = rsdp[15] >= 2 && Read64(rsdp + 24) != 0 && SumsToZero(rsdp, 36);
-    const uint8_t* root =
-        extended ? MapTable(Read64(rsdp + 24), "XSDT") : MapTable(Read32(rsdp + 16), "RSDT");
-    if (root == nullptr)
-    {
-        return nullptr;
-    }
+    const bool extended = root.bytes[0] == 'X';
     const uint32_t entry_size = extended ? 8 : 4;
-    const uint32_t entry_count = (Read32(root + 4) - SdtHeaderSize) / entry_size;
+    const uint32_t entry_count = (root.length - TableHeaderSize) / entry_size;
     for (uint32_t index = 0; index < entry_count; ++index)
     {
-        const uint8_t* entry = root + SdtHeaderSize + static_cast<size_t>(index) * entry_size;
+        const uint8_t* entry =
+            root.bytes + TableHeaderSize + static_cast<size_t>(index) * entry_size;
         const uint8_t* table = MapTable(extended ? Read64(entry) : Read32(entry), signature);
         if (table != nullptr)
         {
@@ -103,6 +75,17 @@ const uint8_t* FindTable(uint64_t rsdp_physical, const char* signature)
         }
     }
     return nullptr;
+}
+
+void RecordTables(uint64_t rsdp_physical)
+{
+    DeviceTableMemory memory;
+    ListTables(memory, rsdp_physical, &listed_tables);
+}
+
+uint64_t CopyRecordedTables(uint8_t* buffer, uint64_t capacity)
+{
+    return CopyTables(listed_tables, buffer, capacity);
 }
 
 void RecordFadt(const uint8_t* fadt)

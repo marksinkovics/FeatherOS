@@ -659,6 +659,8 @@ private:
     std::vector<input_event> m_mouse_records;
     size_t m_next_output = 0;
     size_t m_next_mouse = 0;
+    // The mouse records of the report that woke a blank screen are dropped up to its SYN_REPORT.
+    bool m_drop_report = false;
     // The frame being measured.
     int64_t m_start_us = 0;
     int64_t m_painted_us = 0;
@@ -1295,13 +1297,24 @@ bool Compositor::ApplyNextInput()
         has_output &&
         (!has_mouse || !FeatherOS::Desktop::TimeBefore(MouseTime(m_mouse_records[m_next_mouse]),
                                                        m_output_events[m_next_output].time_ms));
+    const bool wakes = m_round.Blanked();
     if (output_first)
     {
-        ApplyOutputEvent(m_output_events[m_next_output++]);
+        const Event& event = m_output_events[m_next_output++];
+        if (!wakes)
+        {
+            ApplyOutputEvent(event);
+        }
     }
     else
     {
-        ApplyMouse(m_mouse_records[m_next_mouse++]);
+        const input_event& record = m_mouse_records[m_next_mouse++];
+        m_drop_report =
+            (m_drop_report || wakes) && !(record.type == EV_SYN && record.code == SYN_REPORT);
+        if (!wakes && !m_drop_report)
+        {
+            ApplyMouse(record);
+        }
     }
     return true;
 }

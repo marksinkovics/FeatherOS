@@ -159,4 +159,31 @@ void Reset()
     Call(PsciSystemReset);
 }
 
+uint64_t FirmwareTables(uint8_t* /*buffer*/, uint64_t /*capacity*/)
+{
+    return 0;
+}
+
+uint64_t PowerButtonPresses()
+{
+    return 0;
+}
+
+void LogPowerButtonState() {}
+
+void ProbeBattery(uint64_t) {}
+
+size_t FormatBattery(char* buffer, size_t capacity)
+{
+    constexpr char Text[] = "absent\n";
+    size_t length = 0;
+    while (Text[length] != '\0' && length + 1 < capacity)
+    {
+        buffer[length] = Text[length];
+        ++length;
+    }
+    buffer[length] = '\0';
+    return length;
+}
+
 } // namespace FeatherOS::Arch::Power

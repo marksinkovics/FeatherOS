@@ -67,6 +67,10 @@ void Round::Tick(int64_t now)
     {
         m_server->CloseForLock();
     }
+    if (m_screen_off.Fire(now))
+    {
+        m_stage->SetBlank(true);
+    }
     m_host->ReportRoles();
     const int64_t ui = UiAt(now);
     m_desk->Tick(ui);
@@ -82,6 +86,8 @@ void Round::ApplyInput()
     while (m_host->ApplyNextInput())
     {
         m_idle.Activity(m_host->Time());
+        m_screen_off.Activity(m_host->Time());
+        m_stage->SetBlank(false);
         Settle();
     }
     // Injected reports are not activity: only a person at a device keeps the screen open.
@@ -168,6 +174,7 @@ int32_t Round::Timeout(int64_t now_us) const
     earlier(m_server->NextDeadline());
     earlier(m_shell_link->NextDeadline());
     earlier(m_idle.Deadline());
+    earlier(m_screen_off.Deadline());
     earlier(m_server->FrameWake());
     earlier(m_seat->NextRepeat());
     // State for the shell that did not fit its queue, which has room again.
@@ -385,6 +392,14 @@ void Round::Settle()
         const uint32_t rate = (look.flags >> Wire::LookRepeatRateShift) & 0xFF;
         m_seat->SetKeyRepeat(rate == 0 ? 0 : delay, rate);
         m_idle.Configure(look.idle_seconds, m_host->Time());
+        const uint32_t screen_off =
+            ((look.flags >> Wire::LookScreenOffShift) & Wire::LookScreenOffMask) *
+            Wire::ScreenOffStepSeconds;
+        m_screen_off.Configure(screen_off, m_host->Time());
+        if (screen_off == 0)
+        {
+            m_stage->SetBlank(false);
+        }
     }
     // A registration the server ignored (a key of the window table, a key held twice, past 32).
     if (m_server->ShortcutsRefused() != m_shortcuts_reported)
@@ -392,6 +407,11 @@ void Round::Settle()
         m_shortcuts_reported = m_server->ShortcutsRefused();
         m_host->ShortcutsIgnored(m_shortcuts_reported);
     }
+}
+
+bool Round::Blanked() const
+{
+    return m_stage->Blank();
 }
 
 Veil& Round::BootVeil()
@@ -435,7 +455,7 @@ void Round::Feed(int64_t ui)
         }
     }
     Cursor& cursor = m_stage->GetCursor();
-    cursor.SetVisible(m_seat->PointerSeen() && !m_desk->PointerHidden());
+    cursor.SetVisible(m_seat->PointerSeen() && !m_desk->PointerHidden() && !m_stage->Blank());
     cursor.SetPosition(m_seat->X(), m_seat->Y());
     cursor.SetShape(m_desk->Pointer());
     cursor.SetFrame(m_desk->PointerFrame());

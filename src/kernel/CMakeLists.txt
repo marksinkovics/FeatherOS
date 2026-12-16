@@ -20,6 +20,7 @@ if (ARCH STREQUAL "x86_64")
         ${SRCROOT}/arch/x86_64/floating_point.cpp
         ${SRCROOT}/arch/x86_64/thread_pointer.cpp
         ${SRCROOT}/arch/x86_64/acpi.cpp
+        ${SRCROOT}/arch/x86_64/acpi_tables.cpp
         ${SRCROOT}/arch/x86_64/i8042.cpp
         ${SRCROOT}/arch/x86_64/synaptics.cpp
         ${SRCROOT}/arch/x86_64/keyboard.cpp
@@ -30,6 +31,8 @@ if (ARCH STREQUAL "x86_64")
         ${SRCROOT}/arch/x86_64/rtc.cpp
         ${SRCROOT}/arch/x86_64/acpi_wake.cpp
         ${SRCROOT}/arch/x86_64/power.cpp
+        ${SRCROOT}/arch/x86_64/battery.cpp
+        ${SRCROOT}/arch/x86_64/embedded_controller.cpp
         ${SRCROOT}/arch/x86_64/display.cpp
     )
     set(SCHEDULER_CONTEXT_SRC ${SRCROOT}/arch/x86_64/context_switch.asm)

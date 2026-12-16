@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <vector>
 
 namespace
@@ -33,6 +34,13 @@ public:
         writes.push_back({port, value, 2});
     }
 
+    uint16_t Read16(uint16_t port) override
+    {
+        const auto found = status.find(port);
+        return found == status.end() ? 0 : found->second;
+    }
+
+    std::map<uint16_t, uint16_t> status;
     std::vector<PortWrite> writes;
 };
 
@@ -117,6 +125,44 @@ TEST_CASE("acpi wake: no blocks, no port writes", "[x86][acpi]")
     RecordingPorts ports;
     Acpi::QuietWakeEvents({}, ports);
     REQUIRE(ports.writes.empty());
+}
+
+TEST_CASE("acpi wake: the power button is the one event left enabled", "[x86][acpi]")
+{
+    const Acpi::WakeBlocks blocks = {Acpi::SplitEventBlock(0x1800, 4), {}, {}, {}};
+    RecordingPorts ports;
+    Acpi::EnablePowerButtonOnly(blocks, ports);
+    REQUIRE(ports.writes == std::vector<PortWrite>{{0x1802, 0x4000, 2},
+                                                   {0x1800, 0xC731, 2},
+                                                   {0x1802, 0x4100, 2}});
+}
+
+TEST_CASE("acpi wake: a press is taken once and only its status bits are cleared", "[x86][acpi]")
+{
+    const Acpi::WakeBlocks blocks = {Acpi::SplitEventBlock(0x1800, 4), {}, {}, {}};
+    RecordingPorts ports;
+    ports.status[0x1800] = 0x8100 | 0x0002;
+    REQUIRE(Acpi::TakePowerButton(blocks, ports));
+    REQUIRE(ports.writes == std::vector<PortWrite>{{0x1800, 0x8100, 2}});
+
+    ports.writes.clear();
+    ports.status[0x1800] = 0x0001;
+    REQUIRE_FALSE(Acpi::TakePowerButton(blocks, ports));
+    REQUIRE(ports.writes == std::vector<PortWrite>{{0x1800, 0x0001, 2}});
+
+    ports.writes.clear();
+    ports.status[0x1800] = 0;
+    REQUIRE_FALSE(Acpi::TakePowerButton(blocks, ports));
+    REQUIRE(ports.writes.empty());
+}
+
+TEST_CASE("acpi wake: a control-method power button is reported", "[x86][acpi]")
+{
+    std::array<uint8_t, 116> fadt{};
+    REQUIRE_FALSE(Acpi::PowerButtonIsControlMethod(fadt.data(), fadt.size()));
+    PutWord(fadt, 112, 1U << 4);
+    REQUIRE(Acpi::PowerButtonIsControlMethod(fadt.data(), fadt.size()));
+    REQUIRE_FALSE(Acpi::PowerButtonIsControlMethod(fadt.data(), 112));
 }
 
 } // namespace

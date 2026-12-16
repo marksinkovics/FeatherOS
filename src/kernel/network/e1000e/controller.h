@@ -48,6 +48,9 @@ struct MdioFailure
 {
     uint32_t mdi_control = 0;
     bool recovered = false;
+    // Every occurrence fell inside the SMBus-forced window, where the PHY is unreachable on
+    // purpose.
+    bool expected = false;
 };
 
 constexpr uint32_t MaximumMdioFailures = 12;
@@ -271,6 +274,7 @@ private:
     uint32_t mdi_result_ = 0;
     uint16_t phy_address_ = 0;
     bool mdio_lost_ = false;
+    bool phy_unreachable_window_ = false;
     bool high_page_timed_out_ = false;
     uint32_t saved_address_low_ = 0;
     uint32_t saved_address_high_ = 0;

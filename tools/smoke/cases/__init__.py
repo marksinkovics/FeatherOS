@@ -333,9 +333,10 @@ def AddArguments(parser):
         )
     parser.add_argument(
         "--expect-power",
-        choices=("shutdown", "reboot", "race"),
-        help="Run the shell's shutdown or reboot, or shutdownrace, and "
-        "expect QEMU to exit or boot again",
+        choices=("shutdown", "reboot", "race", "button", "battery"),
+        help="Run the shell's shutdown or reboot, or shutdownrace, or press "
+        "the ACPI power button through QMP (x86-64), or read /proc/battery "
+        "then shut down, and expect QEMU to exit or boot again",
     )
     parser.add_argument(
         "--expect-splash",

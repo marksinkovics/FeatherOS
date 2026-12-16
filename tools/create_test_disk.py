@@ -475,7 +475,7 @@ def session_test_files(compositor_arguments, part):
     and one window that shows its first key or press, and sessiontest."""
     extra = ""
     window = "calculator" if part == "restart" else "keycolor"
-    if part in ("session", "refuse", "idle", "autologin"):
+    if part in ("session", "refuse", "idle", "autologin", "power"):
         extra = (
             f'--shell "/system/deskshell --dock '
             f'--apps {SESSION_APPS_DIRECTORY} --pin keycolor" '
@@ -812,6 +812,7 @@ def main():
             "session",
             "refuse",
             "idle",
+            "power",
             "zone",
             "autologin",
             "restart",
@@ -883,6 +884,7 @@ def main():
             "session",
             "refuse",
             "idle",
+            "power",
             "mount",
         ):
             accounts = disk_accounts.etc_files_without_password()

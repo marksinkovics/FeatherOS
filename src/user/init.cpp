@@ -1,6 +1,7 @@
 #include "command_line.h"
 #include "init_config.h"
 #include "init_control.h"
+#include "user/power_button.h"
 #include "user/syscall_abi.h"
 #include "user/auth/account_files.h"
 #include "user/auth/first_accounts.h"
@@ -10,10 +11,12 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <stdlib.h>
 #include <string.h>
 #include <spawn.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <sys/reboot.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -349,6 +352,13 @@ bool SetView(posix_spawnattr_t* attributes, const char* text, ViewText* parsed,
     return count > 0 && posix_spawnattr_setview_np(attributes, entries, count) == 0;
 }
 
+// 0 when /proc/power cannot be read.
+unsigned long PowerButtonPresses()
+{
+    unsigned long presses = 0;
+    return ReadPowerButton(&presses) ? presses : 0;
+}
+
 uint64_t MillisecondsSinceBoot()
 {
     timespec now{};
@@ -682,9 +692,16 @@ int main(int argc, char** argv)
         }
     }
 
+    // The desktop is to ask before shutting down; until it does, only a text session acts.
+    const unsigned long presses_at_start = desktop ? 0 : PowerButtonPresses();
     for (;;)
     {
         usleep(PollMilliseconds * 1000);
+        if (!desktop && PowerButtonPresses() > presses_at_start)
+        {
+            puts("init: power button pressed; shutting down");
+            reboot(RB_POWER_OFF);
+        }
         if (control_listener >= 0)
         {
             Pump(&control, &control_table, control_host, control_transport,

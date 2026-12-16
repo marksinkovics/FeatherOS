@@ -511,7 +511,7 @@ TEST_CASE("settings T18: the personal panes ask their keys and disable a row wit
     {
         const char* id;
         size_t asked;
-    } panes[] = {{"desktop", 2}, {"dockset", 3}, {"menubar", 1}, {"workspaces", 3}, {"notify", 3}};
+    } panes[] = {{"desktop", 2}, {"dockset", 3}, {"menubar", 5}, {"workspaces", 3}, {"notify", 3}};
     for (const auto& expected : panes)
     {
         Rig rig;

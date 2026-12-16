@@ -1003,3 +1003,169 @@ TEST_CASE("bar: the workspaces list counts the windows of each", "[bar]")
     CHECK(menu.rows[2].argument == 3);
     CHECK(menu.rows.back().command == BarCommandWorkspaceSettings);
 }
+
+TEST_CASE("bar: /proc/battery parses to a percent, charging and discharging", "[bar][battery]")
+{
+    CHECK_FALSE(ParseBattery("absent\n").present);
+    CHECK_FALSE(ParseBattery("").present);
+    CHECK_FALSE(ParseBattery("ac 1\nbattery 0 present 0 state unknown percent 0\n").present);
+
+    const BatteryState discharging = ParseBattery(
+        "ac 0\nbattery 0 present 1 state discharging percent 87 remaining_mwh 40000 full_mwh "
+        "46000 rate_mw 9000 voltage_mv 11500\n");
+    CHECK(discharging.present);
+    CHECK(discharging.percent == 87);
+    CHECK(discharging.discharging);
+    CHECK_FALSE(discharging.charging);
+    CHECK_FALSE(discharging.ac);
+    CHECK(BatteryText(discharging) == "87%");
+    CHECK(BatteryName(discharging) == "Battery 87%, on battery");
+
+    const BatteryState charging =
+        ParseBattery("ac 1\nbattery 0 present 1 state charging percent 50 remaining_mwh 0 "
+                     "full_mwh 0 rate_mw 0 voltage_mv 0\n");
+    CHECK(charging.charging);
+    CHECK(charging.ac);
+    CHECK(charging.percent == 50);
+    CHECK(BatteryName(charging) == "Battery 50%, charging");
+    CHECK(BatteryCueOf(charging) == BatteryCue::Charging);
+    CHECK(BatteryCueOf(discharging) == BatteryCue::None);
+    BatteryState held = charging;
+    held.charging = false;
+    CHECK(BatteryCueOf(held) == BatteryCue::PluggedIn);
+    CHECK(BatteryName(held) == "Battery 50%, plugged in");
+    CHECK(BatteryCueOf(BatteryState{}) == BatteryCue::None);
+    BatteryState idle = discharging;
+    idle.discharging = false;
+    CHECK(BatteryName(idle) == "Battery 87%, on battery");
+
+    // Two batteries add up by energy, and one that discharges makes the pair discharge.
+    const BatteryState both = ParseBattery(
+        "ac 0\nbattery 0 present 1 state discharging percent 10 remaining_mwh 1000 full_mwh "
+        "10000\nbattery 1 present 1 state charging percent 100 remaining_mwh 9000 full_mwh "
+        "10000\n");
+    CHECK(both.percent == 50);
+    CHECK(both.discharging);
+    CHECK_FALSE(both.charging);
+
+    const BatteryState unknown =
+        ParseBattery("ac 1\nbattery 0 present 1 state unknown percent junk\n");
+    CHECK(unknown.present);
+    CHECK(unknown.percent == -1);
+    CHECK(BatteryText(unknown) == "--%");
+}
+
+TEST_CASE("bar: the battery is low at 15% and under, on the battery only", "[bar][battery]")
+{
+    BatteryState state;
+    state.present = true;
+    state.discharging = true;
+    state.percent = 15;
+    CHECK(BatteryLow(state));
+    state.percent = 16;
+    CHECK_FALSE(BatteryLow(state));
+    state.percent = 5;
+    state.discharging = false;
+    CHECK_FALSE(BatteryLow(state));
+    state.discharging = true;
+    state.percent = -1;
+    CHECK_FALSE(BatteryLow(state));
+}
+
+TEST_CASE("bar: --battery fixes a battery", "[bar][battery]")
+{
+    BatteryState state;
+    REQUIRE(ParseBatteryFixed("87", &state));
+    CHECK(state.present);
+    CHECK(state.percent == 87);
+    CHECK_FALSE(state.charging);
+    REQUIRE(ParseBatteryFixed("12:discharging", &state));
+    CHECK(BatteryLow(state));
+    REQUIRE(ParseBatteryFixed("40:charging", &state));
+    CHECK(state.charging);
+    CHECK(state.ac);
+    REQUIRE(ParseBatteryFixed("100:full", &state));
+    CHECK(state.ac);
+    CHECK_FALSE(state.charging);
+    for (const char* bad : {"", "101", "x", "5:flat", ":full", "-1"})
+    {
+        CHECK_FALSE(ParseBatteryFixed(bad, &state));
+    }
+}
+
+TEST_CASE("bar: the battery item is hidden without a battery and has room for the cue only with one", "[bar][battery]")
+{
+    Scene scene;
+    BarModel bar;
+    bar.Update(scene.mirror, MakeRegistry({}));
+    bar.SetClock(Clock("2026-11-30 09:41"));
+    CHECK(BarStatusKind("battery") == BarItemKind::Battery);
+    CHECK(std::string(BarStatusName(BarItemKind::Battery)) == "battery");
+    std::vector<BarItemKind> status = bar.Status();
+    CHECK(std::find(status.begin(), status.end(), BarItemKind::Battery) == status.end());
+    status.insert(std::find(status.begin(), status.end(), BarItemKind::Network),
+                  BarItemKind::Battery);
+    bar.SetStatus(status);
+    const auto item = [&bar]
+    {
+        for (const BarItem& each : bar.Items())
+        {
+            if (each.kind == BarItemKind::Battery)
+            {
+                return each;
+            }
+        }
+        return BarItem{};
+    };
+    bar.Arrange(1024, FixedMeasure);
+    CHECK_FALSE(item().shown);
+
+    BatteryState state;
+    state.present = true;
+    state.percent = 5;
+    bar.SetBattery(state);
+    bar.Arrange(1024, FixedMeasure);
+    REQUIRE(item().shown);
+    const int32_t width = item().rect.width;
+    state.percent = 100;
+    bar.SetBattery(state);
+    bar.Arrange(1024, FixedMeasure);
+    CHECK(item().rect.width == width);
+    state.ac = true;
+    state.charging = true;
+    bar.SetBattery(state);
+    bar.Arrange(1024, FixedMeasure);
+    CHECK(item().rect.width > width);
+    CHECK(bar.BatteryLabel().Bytes() == "100%");
+    state.ac = false;
+    state.charging = false;
+    bar.SetBattery(state);
+    bar.Arrange(1024, FixedMeasure);
+    CHECK(item().rect.width == width);
+    for (const BarItem& each : bar.Items())
+    {
+        if (each.kind == BarItemKind::Cpu)
+        {
+            CHECK(each.rect.width == width);
+            CHECK(each.rect.x < item().rect.x);
+        }
+    }
+
+    // It gives way after the CPU item and before the network item.
+    std::vector<BarItemKind> gone;
+    for (int32_t narrow = 1024; narrow > 100; --narrow)
+    {
+        bar.Arrange(narrow, FixedMeasure);
+        for (const BarItem& each : bar.Items())
+        {
+            if ((each.kind == BarItemKind::Cpu || each.kind == BarItemKind::Battery ||
+                 each.kind == BarItemKind::Network) &&
+                !each.shown && std::find(gone.begin(), gone.end(), each.kind) == gone.end())
+            {
+                gone.push_back(each.kind);
+            }
+        }
+    }
+    CHECK(gone == std::vector<BarItemKind>{BarItemKind::Cpu, BarItemKind::Battery,
+                                           BarItemKind::Network});
+}

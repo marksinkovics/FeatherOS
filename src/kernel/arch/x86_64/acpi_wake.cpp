@@ -10,6 +10,9 @@ constexpr uint16_t Pm1EnableNone = 1U << 14;
 // TMR, BM, GBL, PWRBTN, SLPBTN, RTC, PCIEXP_WAKE and WAK, all write-1-to-clear.
 constexpr uint16_t Pm1StatusAll = 0xC731;
 constexpr uint8_t GpeStatusAll = 0xFF;
+constexpr uint16_t Pm1PowerButton = 1U << 8;
+constexpr uint32_t FadtFlagsOffset = 112;
+constexpr uint32_t PowerButtonControlMethod = 1U << 4;
 
 uint32_t FadtWord(const uint8_t* fadt, uint32_t offset)
 {
@@ -70,6 +73,40 @@ void QuietWakeEvents(const WakeBlocks& blocks, WakePorts& ports)
     WriteGpe(ports, blocks.gpe1.status, blocks.gpe1.bytes, GpeStatusAll);
     WritePm1(ports, blocks.pm1a.status, blocks.pm1a.bytes, Pm1StatusAll);
     WritePm1(ports, blocks.pm1b.status, blocks.pm1b.bytes, Pm1StatusAll);
+}
+
+void EnablePowerButtonOnly(const WakeBlocks& blocks, WakePorts& ports)
+{
+    QuietWakeEvents(blocks, ports);
+    const auto enable = static_cast<uint16_t>(Pm1EnableNone | Pm1PowerButton);
+    WritePm1(ports, blocks.pm1a.enable, blocks.pm1a.bytes, enable);
+    WritePm1(ports, blocks.pm1b.enable, blocks.pm1b.bytes, enable);
+}
+
+bool TakePowerButton(const WakeBlocks& blocks, WakePorts& ports)
+{
+    bool pressed = false;
+    const EventBlock* pm1[] = {&blocks.pm1a, &blocks.pm1b};
+    for (const EventBlock* block : pm1)
+    {
+        if (block->bytes < 2)
+        {
+            continue;
+        }
+        const auto status = static_cast<uint16_t>(ports.Read16(block->status) & Pm1StatusAll);
+        if (status != 0)
+        {
+            ports.Write16(block->status, status);
+        }
+        pressed = pressed || (status & Pm1PowerButton) != 0;
+    }
+    return pressed;
+}
+
+bool PowerButtonIsControlMethod(const uint8_t* fadt, uint32_t fadt_length)
+{
+    return fadt_length >= FadtFlagsOffset + 4 &&
+           (FadtWord(fadt, FadtFlagsOffset) & PowerButtonControlMethod) != 0;
 }
 
 } // namespace FeatherOS::Arch::X86_64::Acpi

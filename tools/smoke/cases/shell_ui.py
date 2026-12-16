@@ -69,6 +69,7 @@ PARTS = (
     "icons",
     "autohide",
     "drag",
+    "battery",
 )
 # SHELL_UI_PART=drag: what `dragtest` offers, one file a drag.
 DRAG_FILES = ("/home/drag-a.txt", "/home/drag-b.txt", "/home/drag-c.txt")
@@ -204,6 +205,12 @@ class ShellUi(Wm):
                 "dragged to the dock's Trash and the desk's Trash, and a file "
                 "dropped on Notes in the dock started it"
             )
+        if self.part == "battery":
+            return (
+                "a bar that lists the battery shows the item with a fixed "
+                "battery, between CPU and network, wider than CPU "
+                "by the cue room"
+            )
         if self.part == "icons":
             return (
                 "the desk's three icons mapped at the right, a right press on "
@@ -295,6 +302,12 @@ class ShellUi(Wm):
                 '--shell "deskshell --log --dock --icons --apps /tmp/apps '
                 f'--pin notes --settings {SETTINGS}" '
                 '--compositor "--log --dev"\n'
+            )
+        if self.part == "battery":
+            return (
+                "desktop --user root --log --apps /tmp/apps --start win "
+                f'--shell "deskshell --log {STATUS} --battery 87:charging '
+                f'--settings {SETTINGS}" --compositor "--log --dev"\n'
             )
         if self.part == "icons":
             return (
@@ -395,6 +408,30 @@ class ShellUi(Wm):
             self.Frame(scene, WINDOW[0]) is not None
             and self.LayerProblem(scene) is None
         )
+
+    def BatteryMain(self):
+        """The battery item of a bar that lists it, wider than CPU by the cue's
+        room and left of the network item, with the fixed 87% (--battery)."""
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Told(mark, "shell: attached", "the shell attached")
+        yield from self.Told(
+            mark, "shell: bar item battery at ", "the bar listed the battery"
+        )
+        yield from self.Told(
+            mark, "shell: bar item notifications at ", "the whole bar"
+        )
+        battery = self.BarItemAt(b"battery")
+        cpu = self.BarItemAt(b"cpu")
+        network = self.BarItemAt(b"network")
+        if battery is None or cpu is None or network is None:
+            self.failure = "the bar logged no battery, CPU or network item"
+        elif battery[2] <= cpu[2] or battery[1] != cpu[1]:
+            self.failure = f"the battery item is {battery}, the CPU item {cpu}"
+        elif not cpu[0] < battery[0] < network[0]:
+            self.failure = "the battery item is not between CPU and network"
 
     def IconsMain(self):
         """T19 and T29 as far as the desk goes: the icons, the root menu by a
@@ -557,6 +594,21 @@ class ShellUi(Wm):
             for line in DRAG_REGISTRY:
                 yield from self.Shell(line)
             yield from self.DragMain()
+            return
+        if self.part == "battery":
+            self.theme, self.layout, self.border = (
+                "dusk",
+                "left",
+                Border("dusk"),
+            )
+            self.shell_from = 0
+            for line in (
+                *REGISTRY,
+                f"echo bar.items=quill,workspaces,cpu,battery,network,volume,"
+                f"notifications,clock > {SETTINGS}",
+            ):
+                yield from self.Shell(line)
+            yield from self.BatteryMain()
             return
         if self.part == "icons":
             self.theme, self.layout, self.border = (

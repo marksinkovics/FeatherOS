@@ -115,6 +115,14 @@ Firmware-enabled x2APIC and a gated 8254 PIT, listed here until M45, are handled
 - ThinkPad T480, I219-LM (`8086:15d7`): links at 1000 Mb/s full duplex, confirmed on 2026-12-14 (225 Mb/s measured with `speedtest`). DHCP got no lease at boot on the text entry: the stick has no disk, the RAM root has no `/sbin`, and the kernel refused the dhcp service's `view=` naming it (`init: cannot start dhcp`). init now leaves missing view paths out; the `nodisk` smoke checks the lease.
 - QEMU `NIC=e1000e` (82574): the `NETWORK_TEST` smoke passes on x86-64 and aarch64 (2026-12-15). Earlier aarch64 runs timed out only while the host was loaded; no driver cause was found.
 
+## 6b. ACPI, battery and the power button (ThinkPad T480)
+
+`hwreport --save` writes the ACPI tables to `logs/acpi-N/*.dat` (read with `iasl`, `docs/development/build.md`). The kernel enables only the PM1 power button (no AML, no GPEs); `/proc/power`, `/proc/battery`, `docs/development/kernel.md` "Battery (x86-64)", `docs/design/t480-ec.md`.
+
+Confirmed on 2026-12-15/16: 35 tables dumped; a 1 s press shuts the text session down; the battery reader gave BAT1 2007 of 2405 design, on AC; the battery bar item and its cues work; the `hwreport` and e1000e fixes work (stick log).
+
+Not confirmed: discharging and charging with real numbers, `power.screen_off` blanking and waking, EC events (the reader polls), the desktop button press on hardware.
+
 ## 7. The boot splash (M38, manual)
 
 The stick's desktop entry boots with `boot=splash`; the text entry and every test stay verbose. To remove the splash, press `e` at Limine's menu and delete the word. It was measured only in QEMU (`docs/design/M38.md` section 8); on hardware check:

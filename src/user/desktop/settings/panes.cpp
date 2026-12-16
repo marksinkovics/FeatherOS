@@ -60,6 +60,13 @@ constexpr Option LockTimes[] = {{"off", "Never"},
                                 {"15", "After 15 minutes"},
                                 {"30", "After 30 minutes"}};
 
+constexpr Option PowerButtonActions[] = {
+    {"ask", "Ask"}, {"shutdown", "Shut down"}, {"nothing", "Do nothing"}};
+constexpr Option ScreenOffTimes[] = {{"off", "Never"},
+                                     {"5", "After 5 minutes"},
+                                     {"10", "After 10 minutes"},
+                                     {"15", "After 15 minutes"}};
+
 constexpr Option ScrollDirections[] = {{"natural", "Natural"}, {"traditional", "Traditional"}};
 constexpr Option PointerSpeeds[] = {
     {"50", "Slowest"}, {"75", "Slow"}, {"100", "Normal"}, {"150", "Fast"}, {"200", "Fastest"}};
@@ -200,6 +207,28 @@ constexpr Row MenuBarRows[] = {
      "clock.24h",
      {},
      {}},
+    {"bar_battery",
+     "Battery",
+     "Show the charge in the menu bar",
+     Control::Switch,
+     "bar.battery",
+     {},
+     {}},
+    {"bar_sound", "Sound", "Show the volume in the menu bar", Control::Switch, "bar.sound", {}, {}},
+    {"bar_cpu",
+     "CPU",
+     "Show the processor load in the menu bar",
+     Control::Switch,
+     "bar.cpu",
+     {},
+     {}},
+    {"bar_network",
+     "Network",
+     "Show the network in the menu bar",
+     Control::Switch,
+     "bar.network",
+     {},
+     {}},
 };
 
 constexpr Row WorkspaceRows[] = {
@@ -242,6 +271,23 @@ constexpr Row NotifyRows[] = {
      Control::Choice,
      "lock.idle",
      LockTimes,
+     {}},
+};
+
+constexpr Row PowerRows[] = {
+    {"button",
+     "When the power button is pressed",
+     "What the desktop does",
+     Control::Choice,
+     "power.button",
+     PowerButtonActions,
+     {}},
+    {"screenoff",
+     "Turn off the screen when idle",
+     "After no key, press or movement",
+     Control::Choice,
+     "power.screen_off",
+     ScreenOffTimes,
      {}},
 };
 
@@ -365,7 +411,7 @@ constexpr Pane Table[] = {
     {"keyboard", "Keyboard", Group::Hardware, KeyboardRows, {}, Info::None, UI::GlyphId::Key},
     {"mouse", "Mouse", Group::Hardware, MouseRows, {}, Info::None, UI::GlyphId::Mouse},
     {"sound", "Sound", Group::Hardware, SoundRows, {}, Info::Sound, UI::GlyphId::Sound},
-    {"power", "Power", Group::Hardware, {}, NoPower, Info::None, UI::GlyphId::Batt},
+    {"power", "Power", Group::Hardware, PowerRows, NoPower, Info::None, UI::GlyphId::Batt},
     {"disks", "Disks", Group::Hardware, {}, NoDiskChanges, Info::Disks, UI::GlyphId::Disk},
     {"network", "Network", Group::Network, NetworkRows, NoNetworkChanges, Info::Network,
      UI::GlyphId::Net},

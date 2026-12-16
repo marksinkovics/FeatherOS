@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <string>
+#include <string_view>
 
 namespace
 {
@@ -30,13 +31,13 @@ constexpr char Usage[] =
     "PIXELS] [--dock-position bottom|left|right] [--autohide] [--settings FILE] "
     "[--die-on-press] [--test-keys] "
     "[--clock TIME] [--cpu PERCENT] "
-    "[--net ADDRESS]\n";
+    "[--net ADDRESS] [--battery PERCENT[:charging|discharging|full]]\n";
 constexpr char Help[] =
     "usage: deskshell [--log] [--dock] [--icons] [--apps DIR] [--pin ID,...] [--dock-size PIXELS]\n"
     "                 [--dock-position bottom|left|right] [--autohide] [--settings FILE]\n"
     "                 [--die-on-press] "
     "[--test-keys] [--clock TIME]\n"
-    "                 [--cpu PERCENT] [--net ADDRESS]\n"
+    "                 [--cpu PERCENT] [--net ADDRESS] [--battery PERCENT[:STATE]]\n"
     "The desktop's shell: a client with the Shell role that `desktop --shell` starts. It attaches\n"
     "to the compositor and keeps a bar at the top of the screen; --dock adds the dock at the\n"
     "bottom, with the apps of --apps (default /system/apps), --pin ids kept in it and --dock-size\n"
@@ -55,7 +56,8 @@ constexpr char Help[] =
     "--test-keys registers Super+F9 (stop the shell), Super+F10 (kill the compositor) and\n"
     "Super+F11 (kill the shell), for the robustness tests, and implies --die-on-press.\n"
     "--clock 'YYYY-MM-DD HH:MM' (or with a T between, UTC) fixes the bar's clock, so that a\n"
-    "picture can be reproduced: --cpu and --net fix what the CPU and network items show.\n";
+    "picture can be reproduced: --cpu, --net and --battery fix what the CPU, network and battery "
+    "items show.\n";
 
 constexpr int ConnectTimeoutMs = 5000;
 
@@ -155,6 +157,15 @@ bool ParseOptions(int argc, char** argv, D::Shell::ShellOptions* options)
         {
             options->net = argv[++i];
         }
+        else if (strcmp(argv[i], "--battery") == 0 && i + 1 < argc)
+        {
+            D::Shell::BatteryState state;
+            if (!D::Shell::ParseBatteryFixed(argv[++i], &state))
+            {
+                return false;
+            }
+            options->battery = state;
+        }
         else if (strcmp(argv[i], "--cpu") == 0 && i + 1 < argc)
         {
             char* end = nullptr;
@@ -187,6 +198,19 @@ bool ReadCpu(FeatherOS::Desktop::Shell::CpuSample* sample)
         sample->busy_ms += info.busy_milliseconds[cpu];
     }
     return true;
+}
+
+FeatherOS::Desktop::Shell::BatteryState ReadBattery()
+{
+    char text[1024];
+    FILE* file = fopen("/proc/battery", "r");
+    if (file == nullptr)
+    {
+        return {};
+    }
+    const size_t length = fread(text, 1, sizeof(text) - 1, file);
+    fclose(file);
+    return FeatherOS::Desktop::Shell::ParseBattery(std::string_view(text, length));
 }
 
 std::string AddressText(int family, const void* address)
@@ -256,6 +280,7 @@ int main(int argc, char** argv)
     UI::Application application(connection);
     options.read_cpu = ReadCpu;
     options.read_network = ReadNetworkState;
+    options.read_battery = ReadBattery;
     options.read_sound = FeatherOS::Desktop::ReadSoundDevice;
     options.write_sound = FeatherOS::Desktop::WriteSoundDevice;
     D::Shell::ShellApp shell(application, connection, options);

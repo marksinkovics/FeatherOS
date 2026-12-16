@@ -47,7 +47,7 @@ bool PaneShapeOk(const SP::Pane& pane)
     {
         return pane.info != SP::Info::None || !pane.sentence.empty();
     }
-    return admin || (pane.info == SP::Info::None && pane.sentence.empty());
+    return admin || pane.info == SP::Info::None;
 }
 
 bool RowShapeOk(const SP::Row& row)
@@ -90,7 +90,7 @@ TEST_CASE("settings T17: a pane has rows or information or one sentence, and a d
             CHECK(RowShapeOk(row));
         }
     }
-    CHECK(built == 14);
+    CHECK(built == 15);
     for (const char* id : {"display", "disks", "network", "about", "datetime"})
     {
         CHECK(SP::FindPane(id)->info != SP::Info::None);
@@ -99,7 +99,7 @@ TEST_CASE("settings T17: a pane has rows or information or one sentence, and a d
     CHECK(SP::FindPane("power")->sentence == "FeatherOS has no battery or sleep support");
 }
 
-TEST_CASE("settings T17: the shape rule refuses an empty pane and a sentence beside plain rows",
+TEST_CASE("settings T17: the shape rule refuses an empty pane and information beside plain rows",
           "[settings][panes]")
 {
     static constexpr SP::Row Plain[] = {{"a", "A", {}, SP::Control::Switch, "motion", {}, {}, {}}};
@@ -113,7 +113,7 @@ TEST_CASE("settings T17: the shape rule refuses an empty pane and a sentence bes
     CHECK(PaneShapeOk(pane({}, "Sentence", SP::Info::None)));
     CHECK(PaneShapeOk(pane({}, {}, SP::Info::Disks)));
     CHECK(PaneShapeOk(pane(Plain, {}, SP::Info::None)));
-    CHECK_FALSE(PaneShapeOk(pane(Plain, "Sentence", SP::Info::None)));
+    CHECK(PaneShapeOk(pane(Plain, "Sentence", SP::Info::None)));
     CHECK_FALSE(PaneShapeOk(pane(Plain, {}, SP::Info::Network)));
     CHECK(PaneShapeOk(pane(Admin, "Sentence", SP::Info::Network)));
     CHECK(PaneShapeOk(pane(Admin, {}, SP::Info::Services)));
@@ -214,7 +214,8 @@ TEST_CASE(
     const std::set<std::string_view> expected = {
         "wallpaper",        "screenshot.folder", "dock.position",  "dock.size", "dock.autohide",
         "workspaces.count", "wm.snap",    "workspaces.wrap", "clock.24h",
-        "notify.dnd",        "notify.seconds", "lock.idle"};
+        "notify.dnd",        "notify.seconds", "lock.idle",       "bar.battery",   "bar.sound",
+        "bar.cpu",          "bar.network"};
     std::set<std::string_view> keys;
     for (const char* const id : {"desktop", "dockset", "menubar", "workspaces", "notify"})
     {
@@ -249,7 +250,7 @@ TEST_CASE(
         }
     }
     CHECK(keys == expected);
-    CHECK(SP::FindPane("menubar")->rows.size() == 4);
+    CHECK(SP::FindPane("menubar")->rows.size() == 8);
 }
 
 TEST_CASE("settings: every pane has its own glyph, and Quill shows it in the group's colour",

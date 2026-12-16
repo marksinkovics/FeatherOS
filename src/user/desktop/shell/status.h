@@ -47,6 +47,35 @@ int CpuPercent(const CpuSample& before, const CpuSample& now);
 // "18%", or "--%" for a negative percent.
 std::string CpuText(int percent);
 
+// /proc/battery as far as the battery item needs it, all batteries together.
+struct BatteryState
+{
+    bool present = false;
+    int percent = -1; // 0 to 100, -1 when not known
+    bool ac = false;
+    bool charging = false;
+    bool discharging = false;
+    bool operator==(const BatteryState&) const = default;
+};
+
+// "absent", an empty text or one with no present battery give `present` false.
+BatteryState ParseBattery(std::string_view text);
+// A fixed state for a picture: "87", "87:charging", "87:discharging", "87:full".
+bool ParseBatteryFixed(std::string_view text, BatteryState* state);
+// "87%", or "--%" when the percent is not known.
+std::string BatteryText(const BatteryState& state);
+// At most 15% and on the battery.
+bool BatteryLow(const BatteryState& state);
+enum class BatteryCue
+{
+    None,
+    Charging,
+    PluggedIn,
+};
+BatteryCue BatteryCueOf(const BatteryState& state);
+// How the item reads for an assistive technology: "Battery 87%, charging".
+std::string BatteryName(const BatteryState& state);
+
 // `twelve_hour` shows 9:41 AM instead of 09:41 (`clock.24h=off`).
 std::string ClockText(int64_t epoch_seconds, bool twelve_hour = false);
 // The lock screen's two lines (M43 1.6): `09:41` and `Monday 30 November`.

@@ -8,12 +8,27 @@
 #include "kernel/panic.h"
 #include "kernel/process.h"
 #include "kernel/smp.h"
+#include "kernel/string/format.h"
 #include "kernel/storage/controllers.h"
 #include "kernel/storage/disk.h"
 #include "kernel/usb/usb.h"
 
 namespace FeatherOS::Power
 {
+size_t FormatEvents(char* buffer, size_t capacity)
+{
+    const uint64_t presses = Arch::Power::PowerButtonPresses();
+    if (!String::FormatTo(buffer, capacity, "button {}\n", presses))
+    {
+        buffer[0] = '\0';
+    }
+    size_t length = 0;
+    while (buffer[length] != '\0')
+    {
+        ++length;
+    }
+    return length;
+}
 
 void Shutdown(Action action, uint64_t caller_process)
 {

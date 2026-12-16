@@ -1,10 +1,12 @@
+import os
+import re
 import tempfile
 from pathlib import Path
 
 from create_test_disk import EXT2_END, EXT2_START, FAT16_START, ROOT_START
 
 from smoke.boot import PANIC_MARKER, SHELL_BANNER
-from smoke.cases.base import SHELL_TIMEOUT_SECONDS, Case
+from smoke.cases.base import SHELL_TIMEOUT_SECONDS, Case, SkipCase
 from smoke.disk_checks import (
     Debugfs,
     E2fsck,
@@ -14,6 +16,7 @@ from smoke.disk_checks import (
     PartitionBytes,
     ReplayOnCopy,
 )
+from smoke.qemu import OpenQmpChannel, SendQmpCommand
 from smoke.script import Lines
 
 POWER_MESSAGES = {
@@ -23,6 +26,20 @@ POWER_MESSAGES = {
         "KERN/I: Powering off",
     ),
     "race": (
+        "KERN/I: Shutdown: stopping processes",
+        "KERN/I: Shutdown: disk flushed",
+        "KERN/I: Powering off",
+    ),
+    "button": (
+        "KERN/I: ACPI: power button on",
+        "KERN/I: ACPI: power button pressed",
+        "init: power button pressed; shutting down",
+        "KERN/I: Shutdown: stopping processes",
+        "KERN/I: Shutdown: disk flushed",
+        "KERN/I: Powering off",
+    ),
+    "battery": (
+        "KERN/I: EC: not used",
         "KERN/I: Shutdown: stopping processes",
         "KERN/I: Shutdown: disk flushed",
         "KERN/I: Powering off",
@@ -58,7 +75,45 @@ class Power(Case):
         super().__init__(args)
         self.kind = args.expect_power
         self.reboots = self.kind == "reboot"
-        self.shuts_down = self.kind in ("shutdown", "race")
+        self.shuts_down = self.kind in (
+            "shutdown",
+            "race",
+            "button",
+            "battery",
+        )
+        self.directory = None
+        self.pressed = False
+        if self.kind == "button":
+            self.directory = tempfile.TemporaryDirectory(prefix="fp-")
+
+    def Start(self):
+        if self.kind == "button" and self.args.arch != "x86_64":
+            raise SkipCase("the ACPI power button is x86-64 only")
+        super().Start()
+
+    def QmpSocket(self):
+        if self.directory is None:
+            return None
+        return os.path.join(self.directory.name, "qmp.sock")
+
+    # Both writes have echoed and the shell has gone quiet, so they are done.
+    def OnIdle(self, session, clean_output):
+        if self.directory is None or self.pressed:
+            return
+        if clean_output.count(b"before button") < 2:
+            return
+        self.pressed = True
+        connection, channel = OpenQmpChannel(self.QmpSocket())
+        try:
+            SendQmpCommand(channel, 2, "system_powerdown")
+        finally:
+            channel.close()
+            connection.close()
+
+    def Stop(self):
+        if self.directory is not None:
+            self.directory.cleanup()
+            self.directory = None
 
     def Script(self, session):
         return Lines(
@@ -71,6 +126,10 @@ class Power(Case):
     def Command(self):
         if self.kind == "race":
             return "shutdownrace poweroff\n"
+        if self.kind == "button":
+            return ""
+        if self.kind == "battery":
+            return "cat /proc/battery\nshutdown\n"
         return f"{self.kind}\n"
 
     # A shutdown ends when QEMU exits; a reboot when the shell is back.
@@ -92,6 +151,10 @@ class Power(Case):
             return f"power output is missing {missing}{result.limit_note}"
         if NOT_STOPPED in output:
             return "the shutdown left processes running"
+        if self.kind == "battery" and not re.search(
+            r"^absent\r?$", output, re.MULTILINE
+        ):
+            return "/proc/battery did not read absent"
         if self.kind == "race" and REFUSED not in output:
             return "no process start was refused during the shutdown"
         if self.shuts_down and not result.exited_by_itself:

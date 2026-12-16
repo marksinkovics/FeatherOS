@@ -4,6 +4,7 @@
 #include "i8042.h"
 #include "interrupts.h"
 #include "kernel/arch/keyboard.h"
+#include "kernel/arch/power.h"
 #include "kernel/boot_options.h"
 #include "kernel/input/input.h"
 #include "kernel/input/keyboard.h"
@@ -149,6 +150,7 @@ void LogFadtFlag()
     {
         logger.Info("ACPI: FADT 8042 flag clear");
     }
+    Power::LogPowerButtonState();
 }
 
 void LogSetup(const I8042::Setup& setup)

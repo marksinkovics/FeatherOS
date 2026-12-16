@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 
 #include "user/desktop/shell/settings.h"
@@ -217,7 +218,7 @@ TEST_CASE("snapping, wrapping and the 24-hour clock are keys, and snapping and w
     CHECK((look.flags & Wire::LookWrapWorkspaces) != 0);
     CHECK(ValidSetLook(look));
     Wire::SetLook bad = look;
-    bad.flags |= 1U << 27;
+    bad.flags |= 1U << 29;
     CHECK_FALSE(ValidSetLook(bad));
 
     const Settings read = Parse("wm.snap=off\nworkspaces.wrap=on\nclock.24h=off\n");
@@ -1091,6 +1092,34 @@ TEST_CASE("settings T19: lock.idle is off or 1, 5, 15, 30 minutes and reaches th
     CHECK(LookOf(settings).idle_seconds == 0);
 }
 
+TEST_CASE("settings: power.button and power.screen_off are read, bounded and reach the look",
+          "[settings]")
+{
+    Settings settings = DefaultSettings();
+    CHECK(settings.power_button == PowerButton::Ask);
+    CHECK(settings.screen_off_minutes == 0);
+    CHECK(((LookOf(settings).flags >> FeatherOS::Desktop::Wire::LookScreenOffShift) & 3) == 0);
+    bool changed = false;
+    CHECK(SettingAnswer("power.button=shutdown", &settings, &changed) == "power.button=shutdown");
+    CHECK(settings.power_button == PowerButton::ShutDown);
+    CHECK(SettingAnswer("power.button=nothing", &settings, &changed) == "power.button=nothing");
+    CHECK(settings.power_button == PowerButton::Nothing);
+    CHECK(SettingAnswer("power.screen_off=10", &settings, &changed) == "power.screen_off=10");
+    CHECK(((LookOf(settings).flags >> FeatherOS::Desktop::Wire::LookScreenOffShift) & 3) == 2);
+    CHECK(ValidSetLook(LookOf(settings)));
+    for (const char* bad : {"power.button=", "power.button=x", "power.screen_off=7",
+                            "power.screen_off=0", "power.screen_off=20", "power.screen_off="})
+    {
+        changed = true;
+        CHECK(SettingAnswer(bad, &settings, &changed) == std::string(bad).substr(0, std::string(bad).find('=') + 1));
+        CHECK_FALSE(changed);
+    }
+    CHECK(settings.power_button == PowerButton::Nothing);
+    CHECK(settings.screen_off_minutes == 10);
+    CHECK(SettingAnswer("power.screen_off=off", &settings, &changed) == "power.screen_off=off");
+    CHECK(settings.screen_off_minutes == 0);
+}
+
 TEST_CASE("settings: the sound volume and mute are read, bounded and written back", "[settings]")
 {
     std::vector<std::string> problems;
@@ -1107,4 +1136,56 @@ TEST_CASE("settings: the sound volume and mute are read, bounded and written bac
     CHECK_FALSE(changed);
     CHECK(SettingAnswer("sound.volume=0", &settings, &changed) == "sound.volume=0");
     CHECK(changed);
+}
+
+TEST_CASE("settings: the Menu Bar switches turn status items on and off in bar.items",
+          "[settings]")
+{
+    Settings settings = DefaultSettings();
+    bool changed = false;
+    CHECK(SettingAnswer("bar.battery", &settings, &changed) == "bar.battery=off");
+    CHECK(SettingAnswer("bar.cpu", &settings, &changed) == "bar.cpu=on");
+    CHECK(SettingAnswer("bar.sound", &settings, &changed) == "bar.sound=on");
+
+    CHECK(SettingAnswer("bar.battery=on", &settings, &changed) == "bar.battery=on");
+    CHECK(changed);
+    CHECK(settings.bar_items == std::vector<std::string>{"quill", "workspaces", "cpu", "battery",
+                                                         "network", "volume", "notifications",
+                                                         "clock"});
+    CHECK(SettingAnswer("bar.battery=on", &settings, &changed) == "bar.battery=on");
+    CHECK_FALSE(changed);
+
+    CHECK(SettingAnswer("bar.sound=off", &settings, &changed) == "bar.sound=off");
+    CHECK(SettingAnswer("bar.cpu=off", &settings, &changed) == "bar.cpu=off");
+    CHECK(SettingAnswer("bar.network=off", &settings, &changed) == "bar.network=off");
+    CHECK(settings.bar_items == std::vector<std::string>{"quill", "workspaces", "battery",
+                                                         "notifications", "clock"});
+    // A new item goes before the first listed item that follows it, else last.
+    CHECK(SettingAnswer("bar.network=on", &settings, &changed) == "bar.network=on");
+    CHECK(SettingAnswer("bar.sound=on", &settings, &changed) == "bar.sound=on");
+    CHECK(settings.bar_items == std::vector<std::string>{"quill", "workspaces", "battery",
+                                                         "network", "volume", "notifications",
+                                                         "clock"});
+    settings.bar_items = {"clock"};
+    CHECK(SettingAnswer("bar.cpu=on", &settings, &changed) == "bar.cpu=on");
+    CHECK(settings.bar_items == std::vector<std::string>{"cpu", "clock"});
+    settings.bar_items.clear();
+    CHECK(SettingAnswer("bar.cpu=on", &settings, &changed) == "bar.cpu=on");
+    CHECK(settings.bar_items == std::vector<std::string>{"cpu"});
+
+    CHECK(SettingAnswer("bar.cpu=maybe", &settings, &changed) == "bar.cpu=");
+    CHECK(SettingAnswer("bar.clock=off", &settings, &changed) == "bar.clock=");
+
+    // The switches are not written to the file: bar.items carries them.
+    CHECK(FormatSettings(settings).find("bar.cpu") == std::string::npos);
+    CHECK(Parse("bar.items=battery,clock\n").bar_items ==
+          std::vector<std::string>{"battery", "clock"});
+
+    Settings before = DefaultSettings();
+    Settings after = before;
+    SetBarItem(&after, "cpu", false);
+    const std::vector<std::string> told = ChangedSettings(before, after);
+    CHECK(std::find(told.begin(), told.end(), "bar.cpu=off") != told.end());
+    CHECK(std::find(told.begin(), told.end(),
+                    "bar.items=quill,workspaces,network,volume,notifications,clock") != told.end());
 }

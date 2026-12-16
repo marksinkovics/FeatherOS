@@ -246,13 +246,19 @@ bool Controller::PhyAccess(uint32_t operation, uint16_t phy, uint16_t phy_regist
     bool seen = false;
     for (uint32_t index = 0; index < kept; ++index)
     {
-        seen = seen || report_.mdio_failures[index].mdi_control == failed;
+        if (report_.mdio_failures[index].mdi_control == failed)
+        {
+            seen = true;
+            report_.mdio_failures[index].expected =
+                report_.mdio_failures[index].expected && phy_unreachable_window_;
+        }
     }
     if (!seen && kept < MaximumMdioFailures)
     {
         failure = &report_.mdio_failures[kept];
         failure->mdi_control = failed;
         failure->recovered = false;
+        failure->expected = phy_unreachable_window_;
         ++report_.mdio_failure_count;
     }
     if (!retry || ((failed & MdiReady) == 0 && !RecoverMdio()))
@@ -640,6 +646,7 @@ bool Controller::WakePhy()
     hardware_.Write32(FutureExtendedNvm3,
                       (hardware_.Read32(FutureExtendedNvm3) & ~PhyConfigCounterMask) |
                           PhyConfigCounter50Ms);
+    phy_unreachable_window_ = true;
     hardware_.Write32(ControlExtended,
                       hardware_.Read32(ControlExtended) | ControlExtendedForceSmbus);
     environment_.Sleep(PhyPowerCycleMs);
@@ -676,6 +683,7 @@ bool Controller::WakePhy()
                       hardware_.Read32(ControlExtended) & ~ControlExtendedForceSmbus);
     environment_.Sleep(SmbusExitSettleMs);
     RecordStage(PhyStage::SmbusReleased);
+    phy_unreachable_window_ = false;
     report_.phy_found = ProbePhyFor(PhyWakeProbeMs);
     if (report_.phy_found && report_.phy_smbus_address == PhyHighPagesAddress && AcquireMdio())
     {

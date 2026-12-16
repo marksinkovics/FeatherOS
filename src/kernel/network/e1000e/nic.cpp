@@ -281,6 +281,19 @@ const char* StepName(const E1000e::ResetReport& report)
 // From the receive task and Initialize, which never overlap.
 uint32_t logged_mdio_failures = 0;
 
+void Emit(bool warn, const char* line)
+{
+    if (warn)
+    {
+        logger.Warning(line);
+    }
+    else
+    {
+        logger.Info(line);
+    }
+}
+
+// A failure inside the deliberate SMBus-forced window is expected, unless no PHY was found.
 void LogMdioFailures(const E1000e::ResetReport& report)
 {
     if (report.mdio_failure_count < logged_mdio_failures)
@@ -302,12 +315,12 @@ void LogMdioFailures(const E1000e::ResetReport& report)
                              !fields.ready ? "ready never set" : "error bit",
                              failure.recovered ? "; retry worked" : "; retry failed"))
         {
-            logger.Warning(line);
+            Emit(!failure.expected || !report.phy_found, line);
         }
     }
 }
 
-void LogSnapshot(const char* stage, const E1000e::PhySnapshot& snapshot)
+void LogSnapshot(bool warn, const char* stage, const E1000e::PhySnapshot& snapshot)
 {
     char line[128];
     if (String::FormatTo(line, sizeof(line),
@@ -318,12 +331,12 @@ void LogSnapshot(const char* stage, const E1000e::PhySnapshot& snapshot)
                          static_cast<const char*>(Hex(snapshot.status).text),
                          static_cast<const char*>(Hex(snapshot.mdi_control).text)))
     {
-        logger.Warning(line);
+        Emit(warn, line);
     }
 }
 
 // The address itself stays out of the log; only whether the filter holds a valid one.
-void LogReset(const char* outcome)
+void LogReset(const char* outcome, bool warn)
 {
     const E1000e::ResetReport& report = controller->LastReset();
     char control[9];
@@ -339,7 +352,7 @@ void LogReset(const char* outcome)
     char line[200];
     if (String::FormatTo(line, sizeof(line), "Network: e1000e {}: {}", outcome, StepName(report)))
     {
-        logger.Warning(line);
+        Emit(warn, line);
     }
     if (String::FormatTo(
             line, sizeof(line),
@@ -352,7 +365,7 @@ void LogReset(const char* outcome)
             report.phy_power_cycled ? 1 : 0, report.address_valid_before ? 1 : 0,
             report.address_valid_after ? 1 : 0, report.address_restored ? " (restored)" : ""))
     {
-        logger.Warning(line);
+        Emit(warn, line);
     }
     char phy[400];
     if (String::FormatTo(
@@ -374,7 +387,7 @@ void LogReset(const char* outcome)
             static_cast<const char*>(Hex(report.phy_smbus_control).text),
             static_cast<const char*>(Hex(report.phy_smbus_after).text), report.phy_smbus_address))
     {
-        logger.Warning(phy);
+        Emit(warn, phy);
     }
     const auto scan = [&report](uint32_t address, uint32_t phy_register)
     { return Hex(report.phy_scan[address][phy_register]); };
@@ -384,11 +397,11 @@ void LogReset(const char* outcome)
                          static_cast<const char*>(Hex(report.phy_oem_bits).text),
                          static_cast<const char*>(Hex(report.phy_oem_bits_after).text)))
     {
-        logger.Warning(line);
+        Emit(warn, line);
     }
     for (uint32_t index = 0; index < report.stage_count; ++index)
     {
-        LogSnapshot(E1000e::PhyStageName(report.stages[index].stage),
+        LogSnapshot(warn, E1000e::PhyStageName(report.stages[index].stage),
                     report.stages[index].snapshot);
     }
     if (report.phy_scanned &&
@@ -402,7 +415,7 @@ void LogReset(const char* outcome)
             static_cast<const char*>(scan(1, 2).text), static_cast<const char*>(scan(1, 3).text),
             report.phy_address))
     {
-        logger.Warning(line);
+        Emit(warn, line);
     }
     LogMdioFailures(report);
 }
@@ -618,26 +631,26 @@ bool Initialize(const void* platform_data, uint64_t)
     uint8_t address[6];
     if (!controller->Reset())
     {
-        LogReset("reset failed");
+        LogReset("reset failed", true);
         controller->Reset();
         controller = nullptr;
         return false;
     }
     if (!controller->ReadMacAddress(address))
     {
-        LogReset("no valid MAC address after reset");
+        LogReset("no valid MAC address after reset", true);
         controller->Reset();
         controller = nullptr;
         return false;
     }
     if (!controller->LastReset().phy_found)
     {
-        LogReset("continuing without PHY access");
+        LogReset("continuing without PHY access", true);
     }
     else if (controller->LastReset().address_restored || found.model == Model::I219)
     {
         // Unverified hardware: the registers stay in the log even when everything worked.
-        LogReset("registers after the reset");
+        LogReset("registers after the reset", false);
     }
     for (uint32_t index = 0; index < 6; ++index)
     {
@@ -870,7 +883,7 @@ void Reinit(String::FormatBuffer& output)
         QuiesceLocked();
     }
     const bool reset = controller->Reset();
-    LogReset(reset ? "reinit" : "reinit failed");
+    LogReset(reset ? "reinit" : "reinit failed", !reset);
     {
         Sync::SpinLockGuard receive_guard(receive_lock);
         Sync::SpinLockGuard transmit_guard(transmit_lock);

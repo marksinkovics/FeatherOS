@@ -91,6 +91,8 @@ public:
     // Whether Pace would step or answer the Tester's Advance now; the loop does not sleep then.
     bool CanPace() const;
 
+    // The screen is black after idle time and the next input only wakes it.
+    bool Blanked() const;
     Veil& BootVeil();
     const Veil& BootVeil() const;
     FrameClock& Clock();
@@ -123,6 +125,7 @@ private:
     bool m_veil_reported = false;
     FrameClock m_clock;
     IdleLock m_idle;
+    IdleLock m_screen_off;
     uint64_t m_frames = 0;
     uint64_t m_shortcuts_reported = 0;
     int m_present_failures = 0;

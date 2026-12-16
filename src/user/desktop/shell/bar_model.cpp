@@ -175,6 +175,7 @@ int32_t BarPillsWidth(uint32_t count, int32_t scale)
 BarModel::BarModel()
 {
     SetCpu(-1);
+    SetBattery({});
     m_app_menu.title = Text::Foreign("Desktop");
     m_status = DefaultBarStatus();
     SetClock(0);
@@ -276,6 +277,22 @@ void BarModel::SetCpu(int percent)
     m_cpu = Text::Foreign(CpuText(percent));
 }
 
+void BarModel::SetBattery(const BatteryState& state)
+{
+    m_battery = state;
+    m_battery_label = Text::Foreign(BatteryText(state));
+}
+
+const BatteryState& BarModel::Battery() const
+{
+    return m_battery;
+}
+
+const Text::Foreign& BarModel::BatteryLabel() const
+{
+    return m_battery_label;
+}
+
 void BarModel::SetNetworkUp(bool up)
 {
     m_network_up = up;
@@ -365,6 +382,13 @@ void BarModel::Arrange(int32_t width, const BarMeasure& measure, int32_t scale)
                                      measure(Text::Foreign("100%"), true));
             item.shown = true;
             continue;
+        case BarItemKind::Battery:
+            // The cue's room is there only while there is a cue; the charge is as wide as at 100%.
+            item.rect.width = padded((BatteryCueOf(m_battery) == BatteryCue::None ? 1 : 2) *
+                                         (px(BarStatusGlyph) + px(BarItemSpacing)) +
+                                     measure(Text::Foreign("100%"), true));
+            item.shown = m_battery.present;
+            continue;
         case BarItemKind::Network:
         case BarItemKind::Volume:
             item.rect.width = padded(px(BarStatusGlyph));
@@ -393,8 +417,8 @@ void BarModel::Arrange(int32_t width, const BarMeasure& measure, int32_t scale)
         return std::max(width - px(BarPadding) - std::max(total, 0), 0);
     };
     // Status items that give way to the menus, the first to go first.
-    for (const BarItemKind hidden :
-         {BarItemKind::Cpu, BarItemKind::Network, BarItemKind::Volume, BarItemKind::Workspaces})
+    for (const BarItemKind hidden : {BarItemKind::Cpu, BarItemKind::Battery, BarItemKind::Network,
+                                     BarItemKind::Volume, BarItemKind::Workspaces})
     {
         if (least <= status_start() - gap)
         {
@@ -527,6 +551,8 @@ const char* BarStatusName(BarItemKind kind)
         return "workspaces";
     case BarItemKind::Cpu:
         return "cpu";
+    case BarItemKind::Battery:
+        return "battery";
     case BarItemKind::Network:
         return "network";
     case BarItemKind::Volume:
@@ -542,7 +568,7 @@ const char* BarStatusName(BarItemKind kind)
 
 std::optional<BarItemKind> BarStatusKind(std::string_view name)
 {
-    for (const BarItemKind kind : DefaultBarStatus())
+    for (const BarItemKind kind : AllBarStatus())
     {
         if (name == BarStatusName(kind))
         {
@@ -557,6 +583,13 @@ std::vector<BarItemKind> DefaultBarStatus()
     return {BarItemKind::Quill,   BarItemKind::Workspaces, BarItemKind::Cpu,
             BarItemKind::Network, BarItemKind::Volume,     BarItemKind::Notifications,
             BarItemKind::Clock};
+}
+
+std::vector<BarItemKind> AllBarStatus()
+{
+    return {BarItemKind::Quill,         BarItemKind::Workspaces, BarItemKind::Cpu,
+            BarItemKind::Battery,       BarItemKind::Network,    BarItemKind::Volume,
+            BarItemKind::Notifications, BarItemKind::Clock};
 }
 
 const std::vector<BarItem>& BarModel::Items() const

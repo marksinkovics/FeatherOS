@@ -123,10 +123,32 @@ bool Items(std::string_view text, std::vector<std::string>* items)
     return true;
 }
 
+// The order a status item is placed in when a setting turns it on.
+constexpr std::string_view StatusOrder[] = {"quill",   "workspaces", "cpu",           "battery",
+                                            "network", "volume",     "notifications", "clock"};
+
+// The switches of the Menu Bar pane: a key that is on while its name is in `bar.items`.
+struct BarSwitch
+{
+    std::string_view key;
+    std::string_view name;
+};
+
+constexpr BarSwitch BarSwitches[] = {{"bar.battery", "battery"},
+                                     {"bar.sound", "volume"},
+                                     {"bar.cpu", "cpu"},
+                                     {"bar.network", "network"}};
+
+const BarSwitch* FindBarSwitch(std::string_view key)
+{
+    const BarSwitch* found = std::find_if(std::begin(BarSwitches), std::end(BarSwitches),
+                                          [key](const BarSwitch& item) { return item.key == key; });
+    return found == std::end(BarSwitches) ? nullptr : found;
+}
+
 bool StatusNames(std::string_view text, std::vector<std::string>* items)
 {
-    static constexpr std::string_view Known[] = {"quill",  "workspaces",    "cpu",  "network",
-                                                 "volume", "notifications", "clock"};
+    const auto& Known = StatusOrder;
     std::vector<std::string> found;
     size_t start = 0;
     if (text == "-")
@@ -207,6 +229,15 @@ bool ApplyKnown(std::string_view key, std::string_view value, Settings* settings
     {
         ok = StatusNames(value, &settings->bar_items);
     }
+    else if (const BarSwitch* item = FindBarSwitch(key))
+    {
+        bool on = false;
+        ok = Switch(value, &on);
+        if (ok)
+        {
+            SetBarItem(settings, item->name, on);
+        }
+    }
     else if (key == "dock.position")
     {
         ok = Choice(value, DockPositionNames, &settings->dock_position);
@@ -285,6 +316,21 @@ bool ApplyKnown(std::string_view key, std::string_view value, Settings* settings
                                 (number == 1 || number == 5 || number == 15 || number == 30));
         settings->lock_idle_minutes =
             ok ? (value == "off" ? 0 : number) : settings->lock_idle_minutes;
+    }
+    else if (key == "power.button")
+    {
+        ok = value == "ask" || value == "shutdown" || value == "nothing";
+        settings->power_button = !ok                  ? settings->power_button
+                                 : value == "ask"     ? PowerButton::Ask
+                                 : value == "nothing" ? PowerButton::Nothing
+                                                      : PowerButton::ShutDown;
+    }
+    else if (key == "power.screen_off")
+    {
+        ok = value == "off" ||
+             (Number(value, 5, 15, &number) && (number == 5 || number == 10 || number == 15));
+        settings->screen_off_minutes =
+            ok ? (value == "off" ? 0 : number) : settings->screen_off_minutes;
     }
     else if (key == "wm.snap")
     {
@@ -406,7 +452,7 @@ constexpr const char* KnownKeys[] = {
     "mouse.primary",        "mouse.size",        "keyboard.layout",  "keyboard.repeat_delay",
     "keyboard.repeat_rate", "screenshot.folder", "lock.idle",        "desktop.icons",
     "desktop.menu",         "sound.volume",      "sound.muted",      "wm.snap",
-    "workspaces.wrap",      "clock.24h"};
+    "workspaces.wrap",      "clock.24h",         "power.button",     "power.screen_off"};
 
 // The value as the file writes it; false for a key the shell has no field for.
 bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
@@ -455,6 +501,11 @@ bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
         {
             *value += (value->empty() ? "" : ",") + name;
         }
+    }
+    else if (const BarSwitch* item = FindBarSwitch(key))
+    {
+        *value = onoff(std::find(settings.bar_items.begin(), settings.bar_items.end(),
+                                 item->name) != settings.bar_items.end());
     }
     else if (key == "dock.position")
     {
@@ -535,6 +586,17 @@ bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
     else if (key == "clock.24h")
     {
         *value = onoff(settings.clock_24h);
+    }
+    else if (key == "power.button")
+    {
+        *value = settings.power_button == PowerButton::Ask       ? "ask"
+                 : settings.power_button == PowerButton::Nothing ? "nothing"
+                                                                 : "shutdown";
+    }
+    else if (key == "power.screen_off")
+    {
+        *value =
+            settings.screen_off_minutes == 0 ? "off" : std::to_string(settings.screen_off_minutes);
     }
     else if (key == "lock.idle")
     {
@@ -630,10 +692,45 @@ std::string SettingAnswer(std::string_view text, Settings* settings, bool* chang
     return AnswerText(std::string(key), value);
 }
 
+void SetBarItem(Settings* settings, std::string_view name, bool on)
+{
+    std::vector<std::string>& items = settings->bar_items;
+    const auto at = std::find(items.begin(), items.end(), name);
+    if (!on)
+    {
+        if (at != items.end())
+        {
+            items.erase(at);
+        }
+        return;
+    }
+    if (at != items.end())
+    {
+        return;
+    }
+    const auto order = std::find(std::begin(StatusOrder), std::end(StatusOrder), name);
+    if (order == std::end(StatusOrder))
+    {
+        return;
+    }
+    // Before the first listed item that follows it in the order, else last.
+    auto place = items.end();
+    for (auto later = order + 1; later != std::end(StatusOrder) && place == items.end(); ++later)
+    {
+        place = std::find(items.begin(), items.end(), *later);
+    }
+    items.insert(place, std::string(name));
+}
+
 std::vector<std::string> ChangedSettings(const Settings& before, const Settings& after)
 {
     std::vector<std::string> texts;
-    for (const char* key : KnownKeys)
+    std::vector<std::string_view> keys(std::begin(KnownKeys), std::end(KnownKeys));
+    for (const BarSwitch& item : BarSwitches)
+    {
+        keys.push_back(item.key);
+    }
+    for (const std::string_view key : keys)
     {
         std::string was;
         std::string now;
@@ -682,7 +779,8 @@ Wire::SetLook LookOf(const Settings& settings)
                  (settings.repeat_rate << Wire::LookRepeatRateShift) |
                  (settings.swap_buttons ? Wire::LookSwapButtons : 0U) |
                  (settings.snap_windows ? 0U : Wire::LookNoSnapping) |
-                 (settings.wrap_workspaces ? Wire::LookWrapWorkspaces : 0U);
+                 (settings.wrap_workspaces ? Wire::LookWrapWorkspaces : 0U) |
+                 ((settings.screen_off_minutes / 5) << Wire::LookScreenOffShift);
     look.workspace_count = settings.workspaces;
     look.pointer_size = settings.pointer_size;
     look.pointer_speed = settings.pointer_speed;

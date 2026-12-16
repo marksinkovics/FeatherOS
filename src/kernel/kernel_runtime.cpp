@@ -970,6 +970,7 @@ void ConfigureAccounts()
     ConfigureAccounts();
     Process::Initialize(boot_info.hhdm_offset);
     Arch::Power::Initialize(boot_info.acpi_rsdp_physical, boot_info.platform_data);
+    Arch::Power::ProbeBattery(boot_info.acpi_rsdp_physical);
     InitializeDisplay(logger, boot_info.framebuffer, boot_info.platform_data,
                       boot_info.hhdm_offset);
     MountInitramfs(logger, boot_info);

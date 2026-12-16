@@ -120,6 +120,7 @@ TEST_CASE("accounts S5-4: Initialize gives /proc/accounts its lines from Account
           "[accounts][process]")
 {
     const std::string initialize = Body(ProcessSource(), "\nvoid Initialize(uint64_t offset)");
-    CHECK(Find(initialize, "Network::FormatInterfaceStats, DescribeView, Accounts::Format}") !=
+    CHECK(Find(initialize, "Network::FormatInterfaceStats, DescribeView, Accounts::Format, "
+                           "Power::FormatEvents, Arch::Power::FirmwareTables,") !=
           std::string::npos);
 }

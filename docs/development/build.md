@@ -56,6 +56,13 @@ brew install xorriso qemu mtools e2fsprogs
 
 Homebrew installs `e2fsprogs` keg-only, outside `PATH`; the core's CMake looks for `mke2fs` and `debugfs` in `/opt/homebrew/opt/e2fsprogs/sbin` and `/usr/local/opt/e2fsprogs/sbin` first, then on `PATH`. The core's tests use them for its ext2 images and skip those tests without them. `tools/create_test_disk.py` needs `mke2fs` for every QEMU run, since the test disk has ext2, ext3 and ext4 partitions; it looks in the same Homebrew directories, then on `PATH`, `/usr/sbin` and `/sbin`, and stops with an install hint when it finds none.
 
+Reading a laptop's ACPI tables (the `logs/acpi-N/*.dat` files `hwreport --save` writes; design in `docs/design/M53-M54.md`) needs Intel's ACPICA tools, which are not part of the build:
+
+```sh
+brew install acpica
+iasl -e ssdt*.dat -d dsdt.dat   # disassemble the DSDT; -e resolves its references into the SSDTs
+```
+
 Install Ninja and CMake 3.20 or newer as well; kernel and unit-test CMake builds use the Ninja generator. GNU Make is still used to build Limine. Every target, the kernel, libc, the programs and the host tests, is C++ built as `gnu++23`.
 
 - sudo apt-get install -y xorriso

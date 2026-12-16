@@ -12,7 +12,7 @@ constexpr const char* Names[GlyphCount] = {
     "logout",  "info",  "close",   "min",   "max",     "restore", "back",   "monitor",   "key",
     "mouse",   "disk",  "user",    "clock", "net",     "dock",    "barx",   "wall",      "grid",
     "gear",    "up",    "home",    "trash", "file",    "plus",    "check",  "trashfull", "arrow",
-    "warning", "error", "picture", "eject", "palette", "share",   "camera",
+    "warning", "error", "picture", "eject", "palette", "share",   "camera", "bolt",      "plug",
 };
 
 } // namespace

@@ -13,7 +13,7 @@ from create_test_disk import FAT16_START, ROOT_START
 from zoneinfo import ZoneInfo
 
 from smoke.boot import PANIC_MARKER
-from smoke.cases.base import Case
+from smoke.cases.base import Case, SkipCase
 from smoke.cases.compositor import GUIRENDER, SYSTEM
 from smoke.cases.screen import ScreenCase
 from smoke.cases.usb_keys import Button
@@ -970,6 +970,86 @@ class SessionIdle(SessionLock):
         return None
 
 
+POWER_SECONDS = 20
+POWER_CHANGED_PIXELS = 20000
+
+
+class SessionPower(SessionLock):
+    """ACPI power button through QMP on a desktop with the shell: the press
+    draws the Shut Down confirmation over the screen, and a second press
+    while it is open changes nothing. The shell's output is not on the
+    console under desktop, so the dialog is seen in the picture."""
+
+    handover = False
+    passed = (
+        "the power button drew the Shut Down dialog, and a second press left "
+        "the screen as it was"
+    )
+
+    def __init__(self, args):
+        super().__init__(args)
+        self.before = None
+        self.dialog = None
+
+    def Start(self):
+        if self.args.arch != "x86_64":
+            raise SkipCase("the ACPI power button is x86-64 only")
+        super().Start()
+
+    def Press(self):
+        self.command_id += 1
+        SendQmpCommand(self.channel, self.command_id, "system_powerdown")
+
+    def Moved(self, pixels):
+        own = self.Different(pixels, self.before)
+        if own < POWER_CHANGED_PIXELS:
+            return f"only {own} pixels changed"
+        return None
+
+    def Same(self, pixels):
+        own = self.Different(pixels, self.dialog)
+        if own > POWER_CHANGED_PIXELS // 20:
+            return f"{own} pixels changed"
+        return None
+
+    def Advance(self, output):
+        if self.step == 0:
+            if (
+                SESSIONTEST_READY not in output
+                or self.Count(output, SHELL_STARTED) < 1
+            ):
+                return
+            time.sleep(SHELL_SECONDS)
+            if self.Look("the window", self.Window):
+                self.before = self.ReadDump()
+                self.Press()
+                self.step = 1
+        elif self.step == 1:
+            if self.Look("the Shut Down dialog", self.Moved, POWER_SECONDS):
+                time.sleep(SHELL_SECONDS)
+                self.Dump(lambda pixels: None)
+                self.dialog = self.ReadDump()
+                self.Press()
+                self.step = 2
+                self.Wait("the second press")
+        elif self.step == 2:
+            time.sleep(2 * SHELL_SECONDS)
+            if self.Look("the screen after a second press", self.Same):
+                self.finished = True
+
+    def Check(self, result):
+        if PANIC_MARKER in result.output:
+            return "the kernel panicked"
+        if self.failure is not None:
+            return self.failure
+        if not self.finished:
+            return (
+                f"the session ended early at step {self.step}"
+                f"{result.limit_note}"
+            )
+        return None
+
+
 AUTOMATIC_LOGIN = b"desktop: automatic login of feather"
 NO_SHELL_SECONDS = 10
 
@@ -1392,6 +1472,7 @@ def SessionCase():
         "session": SessionEnd,
         "refuse": SessionRefuse,
         "idle": SessionIdle,
+        "power": SessionPower,
         "autologin": SessionAutologin,
         "zone": SessionZone,
         "restart": SessionRestart,

@@ -75,6 +75,7 @@ struct ShellOptions
     // The CPU and network items' sources; unset, the items show nothing known.
     std::function<bool(CpuSample*)> read_cpu;
     std::function<NetworkState()> read_network;
+    std::function<BatteryState()> read_battery;
     // The sound card's master; unset, there is none.
     std::function<SoundState()> read_sound;
     std::function<bool(uint32_t volume, bool muted)> write_sound;
@@ -84,6 +85,8 @@ struct ShellOptions
     std::string clock;
     int cpu = -1;
     std::string net;
+    // A fixed battery for a picture (`--battery`), read through ParseBatteryFixed.
+    std::optional<BatteryState> battery;
     // A test hook: a press on the bar ends the shell as a crash does.
     bool die_on_press = false;
     // A test hook: Super+F9 stops the shell (a hang), Super+F10 kills the compositor, Super+F11
@@ -104,6 +107,7 @@ constexpr uint32_t DockHideDelayMs = 400;
 // M42 1.7: how often the CPU item samples, and the network item reads, closed and with its popover.
 constexpr uint32_t CpuPollMilliseconds = 1200;
 constexpr uint32_t NetworkPollMilliseconds = 60000;
+constexpr uint32_t BatteryPollMilliseconds = 3000;
 constexpr uint32_t NetworkOpenMilliseconds = 5000;
 constexpr uint32_t ShortcutFocusBar = 4;
 constexpr uint32_t ShortcutFeather = 5;
@@ -150,9 +154,12 @@ private:
     void LogBar();
     void ClockDue();
     void ArmClock();
+    void ArmPower();
+    void PowerDue();
     // Runs the CPU and network timers while their items are on the bar.
     void ArmStatus();
     void SampleCpu();
+    void ReadBattery();
     void ReadNetwork();
     void ToggleNetwork();
     void ApplySound();
@@ -302,6 +309,7 @@ private:
     NetworkState m_network_state;
     CpuSample m_cpu_sample;
     uint32_t m_cpu_timer = 0;
+    uint32_t m_battery_timer = 0;
     uint32_t m_network_timer = 0;
     uint32_t m_network_interval = 0;
     EditBar m_edit;
@@ -317,6 +325,8 @@ private:
     DiskWatch m_disk;
     uint32_t m_disk_timer = 0;
     uint32_t m_clock_timer = 0;
+    uint32_t m_power_timer = 0;
+    unsigned long m_power_presses = 0;
     bool m_locked = false;
     UI::Window* m_bar_window = nullptr;
     BarModel m_bar;

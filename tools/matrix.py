@@ -491,6 +491,9 @@ CASES = [
     *Both(
         440, "shell_ui_autohide", SHELL_UI_TEST=ON, SHELL_UI_PART="autohide"
     ),
+    # The battery item (SHELL_UI_PART=battery): listed in bar.items, with a
+    # fixed value.
+    *Both(441, "shell_ui_battery", SHELL_UI_TEST=ON, SHELL_UI_PART="battery"),
     # The Feather popover (SHELL_UI_PART=feather, M42 A4, T50).
     # Drags to the dock and the desk's icons (SHELL_UI_PART=drag, D7).
     *Both(460, "shell_ui_drag", SHELL_UI_TEST=ON, SHELL_UI_PART="drag"),
@@ -861,6 +864,17 @@ CASES = [
     *Both(372, "keymap_hu_console", KEYMAP_TEST=ON, KERNEL_KEYMAP="hu"),
     # M53 virtio-sound: beep tones checked in the wav file QEMU writes.
     *Both(530, "sound", SOUND_TEST=ON),
+    # M54.1: QMP system_powerdown presses the ACPI power button (x86-64 only).
+    Case("850_x86_64_power_button", "x86_64", POWER_TEST="button"),
+    # M54.1: QEMU has no ECDT embedded controller; /proc/battery reads absent.
+    Case("854_x86_64_battery_absent", "x86_64", POWER_TEST="battery"),
+    # The same press on the desktop opens the shell's Shut Down dialog.
+    Case(
+        "852_x86_64_power_button_desktop",
+        "x86_64",
+        SESSION_TEST=ON,
+        SESSION_PART="power",
+    ),
 ]
 
 

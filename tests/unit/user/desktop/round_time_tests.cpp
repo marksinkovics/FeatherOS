@@ -795,3 +795,35 @@ TEST_CASE("round T19: idle lock closes the desk once, input and a new period mov
     other.Wake();
     CHECK_FALSE(other.server.Closed());
 }
+
+TEST_CASE("round T19: the screen goes black after its period, input wakes it, the lock may come first",
+          "[round][idle]")
+{
+    TimeRig rig;
+    rig.server.SetSessionChannel(true);
+    REQUIRE(rig.server.SetSession(S::SetSession{2, 1, 1, 0}));
+    const uint32_t five = 1U << W::LookScreenOffShift;
+    rig.desk.ShellLooked(W::SetLook{0, 0, five, 1, 32, 0, 60});
+    rig.round.Settle();
+    CHECK_FALSE(rig.round.Blanked());
+    rig.host.real += 61 * 1000;
+    rig.Wake();
+    CHECK(rig.server.Closed());
+    CHECK_FALSE(rig.round.Blanked());
+    rig.host.real += 250 * 1000;
+    rig.Wake();
+    CHECK(rig.round.Blanked());
+    rig.host.inputs = 1;
+    rig.round.ApplyInput();
+    CHECK_FALSE(rig.round.Blanked());
+    rig.host.real += 200 * 1000;
+    rig.Wake();
+    CHECK_FALSE(rig.round.Blanked());
+    rig.host.real += 101 * 1000;
+    rig.Wake();
+    CHECK(rig.round.Blanked());
+    // Never again: the screen comes back at once.
+    rig.desk.ShellLooked(W::SetLook{0, 0, 0, 1, 32, 0, 60});
+    rig.round.Settle();
+    CHECK_FALSE(rig.round.Blanked());
+}

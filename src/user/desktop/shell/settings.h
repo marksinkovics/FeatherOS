@@ -28,6 +28,14 @@ constexpr uint32_t SettingsPointerSize = 24;
 constexpr int64_t SettingsWriteDelayMs = 1000;
 constexpr int64_t SettingsBusyRetryMs = 5000;
 
+// What the power button does on the desktop.
+enum class PowerButton : uint8_t
+{
+    Ask,
+    ShutDown,
+    Nothing,
+};
+
 struct Settings
 {
     uint32_t theme_family = 0; // dusk paper ember hc
@@ -65,6 +73,8 @@ struct Settings
     bool snap_windows = true;       // wm.snap: a title drag to an edge snaps; the keys always do
     bool wrap_workspaces = false;
     bool clock_24h = true;
+    PowerButton power_button = PowerButton::Ask; // power.button
+    uint32_t screen_off_minutes = 0;             // power.screen_off: off, 5, 10, 15
 
     // Every other line, in order: the keys that do nothing yet (`favorites`, ...)
     // and the ones a later version wrote. Written back as they were.
@@ -91,6 +101,10 @@ std::string FormatSettings(const Settings& settings);
 // never reads as that refusal (only `dock.items` can be empty). `changed` is whether a value moved;
 // the caller applies it and hands `settings` to the saver only then (I16).
 std::string SettingAnswer(std::string_view text, Settings* settings, bool* changed);
+
+// Turns a status item of `bar.items` on or off: the same list customize mode edits, a new item
+// placed in the order of the items' names.
+void SetBarItem(Settings* settings, std::string_view name, bool on);
 
 // The `key=value` of each known key whose value differs, for the shell's own changes (the bar's
 // Do Not Disturb, the dock's pins): the Settings clients are told as for their own asks.

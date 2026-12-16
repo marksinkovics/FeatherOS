@@ -137,6 +137,7 @@ add_executable(featheros_unit_tests
     support/scheduler_stubs.cpp
     support/terminal_device.cpp
     support/legacy_term.cpp
+    user/power_button_tests.cpp
     user/probe_protocol_tests.cpp
     user/vt/vt_bounds_tests.cpp
     user/vt/vt_differential_tests.cpp
@@ -162,7 +163,9 @@ add_executable(featheros_unit_tests
     kernel/klogger/log_ring_tests.cpp
     kernel/memory/dma_tests.cpp
     kernel/memory/paging_tests.cpp
+    kernel/arch/acpi_tables_tests.cpp
     kernel/arch/acpi_wake_tests.cpp
+    kernel/arch/embedded_controller_tests.cpp
     kernel/arch/local_apic_tests.cpp
     kernel/arch/timer_calibration_tests.cpp
     kernel/memory/kernel_stack_tests.cpp
@@ -765,6 +768,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/auth/migration.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/new_user.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/sha256.cpp"
+    "${FEATHEROS_ROOT}/src/user/power_button.cpp"
     "${FEATHEROS_ROOT}/src/user/probe_protocol.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/shadow.cpp"
     "${FEATHEROS_ROOT}/src/user/auth/shadow_file.cpp"
@@ -896,7 +900,9 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/display/display.cpp"
     "${FEATHEROS_ROOT}/src/kernel/display/ramfb.cpp"
     "${FEATHEROS_ROOT}/src/kernel/firmware/fw_cfg.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/arch/x86_64/acpi_tables.cpp"
     "${FEATHEROS_ROOT}/src/kernel/arch/x86_64/acpi_wake.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/arch/x86_64/embedded_controller.cpp"
     "${FEATHEROS_ROOT}/src/kernel/arch/x86_64/calibration.cpp"
     "${FEATHEROS_ROOT}/src/kernel/arch/x86_64/i8042.cpp"
     "${FEATHEROS_ROOT}/src/kernel/arch/x86_64/synaptics.cpp"

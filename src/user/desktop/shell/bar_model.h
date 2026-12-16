@@ -4,6 +4,7 @@
 #include "user/desktop/sound_device.h"
 #include "user/desktop/client/shell.h"
 #include "user/desktop/session/registry.h"
+#include "user/desktop/shell/status.h"
 #include "user/text/foreign.h"
 
 #include <stddef.h>
@@ -49,6 +50,7 @@ enum class BarItemKind : uint8_t
     Volume,
     Notifications,
     Clock,
+    Battery, // last so that the numbers of the others stay
 };
 
 struct BarRect
@@ -117,8 +119,8 @@ struct BarItem
 using BarMeasure = std::function<int32_t(const Text::Foreign& text, bool tabular)>;
 
 // M42 1.7. Titles that do not fit go from the right into the "..." menu. A status item is never
-// covered; CPU, network, volume and workspaces are hidden, in that order, when even that menu does
-// not fit beside the app's name.
+// covered; CPU, battery, network, volume and workspaces are hidden, in that order, when even that
+// menu does not fit beside the app's name.
 class BarModel final
 {
 public:
@@ -131,6 +133,9 @@ public:
     void SetTwelveHour(bool twelve_hour);
     // A negative percent is one not yet known. Arrange need not follow: the item's width is fixed.
     void SetCpu(int percent);
+    // The battery item is shown only with a battery present. Arrange must follow a change of
+    // `present`.
+    void SetBattery(const BatteryState& state);
     void SetNetworkUp(bool up);
     void SetSound(const SoundState& state);
     // `width` and the rectangles are device pixels; `measure` must measure at `scale`.
@@ -151,6 +156,8 @@ public:
     std::vector<size_t> MenuItems() const;
     const Text::Foreign& ClockLabel() const;
     const Text::Foreign& CpuLabel() const;
+    const BatteryState& Battery() const;
+    const Text::Foreign& BatteryLabel() const;
     bool NetworkUp() const;
     const SoundState& Sound() const;
     uint32_t Workspace() const;
@@ -184,6 +191,8 @@ private:
     Text::Foreign m_clock;
     bool m_twelve_hour = false;
     Text::Foreign m_cpu;
+    BatteryState m_battery;
+    Text::Foreign m_battery_label;
     bool m_network_up = false;
     SoundState m_sound;
     uint32_t m_workspace = 1;
@@ -197,6 +206,8 @@ private:
 const char* BarStatusName(BarItemKind kind);
 std::optional<BarItemKind> BarStatusKind(std::string_view name);
 std::vector<BarItemKind> DefaultBarStatus();
+// Every item `bar.items` may list, in the order a newly turned on item is placed.
+std::vector<BarItemKind> AllBarStatus();
 
 constexpr size_t NoBarItem = static_cast<size_t>(-1);
 

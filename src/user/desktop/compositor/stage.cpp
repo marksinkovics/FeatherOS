@@ -84,6 +84,20 @@ void Stage::DrawWallpaper()
     m_wallpaper_current = true;
 }
 
+void Stage::SetBlank(bool blank)
+{
+    if (blank != m_blank)
+    {
+        m_blank = blank;
+        m_scene.SetOutput(m_width, m_height);
+    }
+}
+
+bool Stage::Blank() const
+{
+    return m_blank;
+}
+
 Graphics::Region Stage::Compose(Graphics::Surface* target)
 {
     if (!m_wallpaper_current)
@@ -94,6 +108,10 @@ Graphics::Region Stage::Compose(Graphics::Surface* target)
     changed.Add(m_cursor.Restore(target));
     changed.Add(m_scene.Paint(target));
     changed.Add(m_cursor.Draw(target));
+    if (m_blank && !changed.Empty())
+    {
+        Graphics::Canvas(*target).FillRectangle(changed.Bounds(), Graphics::Rgb(0, 0, 0));
+    }
     return changed;
 }
 

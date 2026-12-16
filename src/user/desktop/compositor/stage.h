@@ -32,6 +32,10 @@ public:
     // The desk's colour alone, with no feather (the shell's `wallpaper=plain`, M42 1.12).
     void SetPlainWallpaper(bool plain);
 
+    // The screen shows black and no pointer until it is unblanked; the scene keeps its state.
+    void SetBlank(bool blank);
+    bool Blank() const;
+
     Scene& GetScene();
     Cursor& GetCursor();
     // Built with the scene, shown only while the session is not open; it borrows the wallpaper.
@@ -58,6 +62,7 @@ private:
     UI::ThemeId m_theme = UI::ThemeId::Dusk;
     UI::AccentId m_accent = UI::AccentId::Default;
     bool m_plain = false;
+    bool m_blank = false;
     bool m_wallpaper_current = false;
 };
 

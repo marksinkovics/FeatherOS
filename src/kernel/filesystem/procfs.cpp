@@ -22,6 +22,9 @@ enum class Kind : uint8_t
     DiskStats,
     NetStat,
     Accounts,
+    PowerEvents,
+    FirmwareTables,
+    Battery,
     NicDebug,
     ProcessDirectory,
     ProcessStatusFile,
@@ -39,15 +42,20 @@ constexpr char FsstatName[] = "fsstat";
 constexpr char DiskStatsName[] = "diskstats";
 constexpr char NetStatName[] = "netstat";
 constexpr char AccountsName[] = "accounts";
+constexpr char PowerName[] = "power";
+constexpr char FirmwareTablesName[] = "acpi";
+constexpr char BatteryName[] = "battery";
+constexpr const char* FixedNames[] = {
+    MemoryInfoName, SystemStatName,     MountsName,    UsbName,     KernelLogName,
+    PartitionsName, FsstatName,         DiskStatsName, NetStatName, AccountsName,
+    PowerName,      FirmwareTablesName, BatteryName};
+constexpr Kind FixedKinds[] = {
+    Kind::MemoryInfo,  Kind::SystemStat,     Kind::Mounts,    Kind::UsbDevices, Kind::KernelLog,
+    Kind::Partitions,  Kind::Fsstat,         Kind::DiskStats, Kind::NetStat,    Kind::Accounts,
+    Kind::PowerEvents, Kind::FirmwareTables, Kind::Battery};
 #ifdef FEATHEROS_PROBE
 constexpr char NicDebugName[] = "nicdbg";
 #endif
-constexpr const char* FixedNames[] = {MemoryInfoName, SystemStatName, MountsName, UsbName,
-                                      KernelLogName,  PartitionsName, FsstatName, DiskStatsName,
-                                      NetStatName,    AccountsName};
-constexpr Kind FixedKinds[] = {Kind::MemoryInfo, Kind::SystemStat, Kind::Mounts, Kind::UsbDevices,
-                               Kind::KernelLog,  Kind::Partitions, Kind::Fsstat, Kind::DiskStats,
-                               Kind::NetStat,    Kind::Accounts};
 constexpr uint32_t FixedCount = sizeof(FixedNames) / sizeof(FixedNames[0]);
 constexpr char StatusName[] = "status";
 constexpr char MapsName[] = "maps";
@@ -143,6 +151,18 @@ Kind Classify(const char* path, uint64_t* process_id)
     {
         return Kind::Accounts;
     }
+    if (Equals(path, PowerName))
+    {
+        return Kind::PowerEvents;
+    }
+    if (Equals(path, FirmwareTablesName))
+    {
+        return Kind::FirmwareTables;
+    }
+    if (Equals(path, BatteryName))
+    {
+        return Kind::Battery;
+    }
 #ifdef FEATHEROS_PROBE
     if (Equals(path, NicDebugName))
     {
@@ -228,6 +248,12 @@ uint64_t SerialNumber(Kind kind, uint64_t process_id)
         return RootSerialNumber + 9;
     case Kind::Accounts:
         return RootSerialNumber + 10;
+    case Kind::PowerEvents:
+        return RootSerialNumber + 12;
+    case Kind::FirmwareTables:
+        return RootSerialNumber + 13;
+    case Kind::Battery:
+        return RootSerialNumber + 14;
     case Kind::NicDebug:
         return RootSerialNumber + 11;
     case Kind::ProcessDirectory:
@@ -253,6 +279,8 @@ Attributes DescribeNode(Kind kind, uint64_t process_id)
     {
     case Kind::KernelLog:
         return {0440, 0, AdministratorGroup};
+    case Kind::FirmwareTables:
+        return {0400, 0, 0};
     case Kind::Root:
         return {0555, 0, 0};
     case Kind::NicDebug:
@@ -653,6 +681,29 @@ bool Generate(const char* path, char* buffer, size_t* length)
         }
         formatted = true;
         break;
+    case Kind::PowerEvents:
+        buffer[0] = '\0';
+        if (source.power_events != nullptr)
+        {
+            source.power_events(buffer, MaximumFileSize);
+        }
+        formatted = true;
+        break;
+    case Kind::Battery:
+        buffer[0] = '\0';
+        if (source.battery != nullptr)
+        {
+            source.battery(buffer, MaximumFileSize);
+        }
+        formatted = true;
+        break;
+    case Kind::FirmwareTables:
+        // Binary: the length is the copy's, not up to a NUL.
+        *length =
+            source.firmware_tables == nullptr
+                ? 0
+                : source.firmware_tables(reinterpret_cast<uint8_t*>(buffer), FileCapacity(path));
+        return true;
     case Kind::ProcessStatusFile:
     {
         ProcessStatus status = {};
@@ -718,6 +769,14 @@ size_t FileCapacity(const char* path)
         return MaximumDiskstatsFileSize;
     case Kind::Accounts:
         return MaximumAccountsFileSize;
+    case Kind::FirmwareTables:
+    {
+        const uint64_t needed =
+            source.firmware_tables == nullptr ? 0 : source.firmware_tables(nullptr, 0);
+        return needed == 0                              ? 1
+               : needed < MaximumFirmwareTablesFileSize ? static_cast<size_t>(needed)
+                                                        : MaximumFirmwareTablesFileSize;
+    }
     case Kind::NicDebug:
         return MaximumRequestFileSize;
     case Kind::ProcessMapsFile:
