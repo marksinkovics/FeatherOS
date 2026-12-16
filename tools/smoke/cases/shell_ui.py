@@ -95,8 +95,16 @@ STUCK_END_SECONDS = (9.0, 18.0)
 KEY_END_SECONDS = 6.0
 DESKTOP_BACK_SECONDS = 10.0
 # Bits of syscall_abi.h: elevate 1, signal 2, net-client 5, net-server 6,
-# power 8, ipc 11.
-APP_RIGHTS = (1 << 1) | (1 << 2) | (1 << 5) | (1 << 6) | (1 << 8) | (1 << 11)
+# power 8, ipc 11, sound 12.
+APP_RIGHTS = (
+    (1 << 1)
+    | (1 << 2)
+    | (1 << 5)
+    | (1 << 6)
+    | (1 << 8)
+    | (1 << 11)
+    | (1 << 12)
+)
 STARTED_SHELL = re.compile(rb"^desktop: started shell (\d+)\r?$", re.MULTILINE)
 
 
