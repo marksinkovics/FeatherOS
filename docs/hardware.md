@@ -121,7 +121,9 @@ Firmware-enabled x2APIC and a gated 8254 PIT, listed here until M45, are handled
 
 Confirmed on 2026-12-15/16: 35 tables dumped; a 1 s press shuts the text session down; the battery reader gave BAT1 2007 of 2405 design, on AC; the battery bar item and its cues work; the `hwreport` and e1000e fixes work (stick log).
 
-Not confirmed: discharging and charging with real numbers, `power.screen_off` blanking and waking, EC events (the reader polls), the desktop button press on hardware.
+Confirmed by the owner on 2026-12-16: plugging and unplugging the charger updates the bar item's cue (bolt, plug, none) and its percentage; with `power.screen_off` at 5 minutes the screen turns off after 5 minutes; the physical power button asks what to do, or follows `power.button` as set in Settings.
+
+Not confirmed: wake from the blank screen, the 10 and 15 minute settings, EC events (the reader polls), the percentage over a full discharge, discharge rate.
 
 ## 7. The boot splash (M38, manual)
 
