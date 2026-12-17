@@ -65,9 +65,14 @@ public:
     void SetOnEdge(std::function<void(bool right)> callback);
     const std::function<void(bool right)>& OnEdge() const;
 
+    // The menu is at least this many device pixels wide instead of its usual minimum; 0 keeps it.
+    void SetMinimumWidth(int32_t pixels);
+    int32_t MinimumWidth() const;
+
 private:
     std::vector<MenuItem> m_items;
     std::function<void(bool)> m_on_edge;
+    int32_t m_minimum_width = 0;
 };
 
 // The box of a menu: `raised`, a 1 px `line` border, radius 6, padding 4, at least 190 wide, and

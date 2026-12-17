@@ -103,6 +103,10 @@ public:
     // Cut to 1 to MaximumWorkspaces; windows beyond the new count go to the last workspace, and so
     // does the view.
     void SetWorkspaceCount(uint32_t count);
+    // Its windows go to the one before it (the next, for the first), the later ones are numbered
+    // down by one, and the view stays on the same windows. False for a number that is not one of
+    // the workspaces, and for the last workspace left.
+    bool RemoveWorkspace(uint32_t workspace);
 
     // While the client has not drawn a size the window shows the old one: the pointer finds the
     // frame that is on the screen. Null (and a window that goes) ends it. Nothing but At looks.

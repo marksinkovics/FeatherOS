@@ -1,6 +1,7 @@
 #ifndef FEATHEROS_USER_UI_CONTROLS_TABLE_VIEW_H
 #define FEATHEROS_USER_UI_CONTROLS_TABLE_VIEW_H
 
+#include "../glyph_ids.h"
 #include "../text_cache.h"
 #include "../widget.h"
 #include "scroll_view.h"
@@ -9,6 +10,7 @@
 #include <stdint.h>
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -49,6 +51,14 @@ namespace FeatherOS::UI
 // titles, then the rows that show and the selected one, each row with its cells (the first 255
 // columns); the sub of a column header is its index plus 1, of a row its key shifted by 8 bits and
 // of a cell the row's with the index plus 1 added.
+//
+// With multiple selection (off by default) Super+click toggles a row, Shift+click and Shift with a
+// move key select the shown rows from the anchor (the last row clicked alone or toggled), a drag
+// from below the last row selects the rows the band touches (adding with Shift, toggling with
+// Super), Super+A selects every row and Escape and a click below the rows clear. A press on one of
+// several selected rows keeps them, for a drag, and selects it alone on a release that did not
+// move; a double click then activates with the selection restored. Selected() is the lead row,
+// selected whenever any is; on_changed also reports a selection that became empty, with None.
 //
 // The callbacks run last in the handler that caused them and may remove the table.
 class TableView : public Widget
@@ -92,12 +102,32 @@ public:
     // callbacks; reveals the row.
     size_t Selected() const;
     void SetSelected(size_t row);
+    void SetMultipleSelection(bool on);
+    bool IsSelected(size_t row) const;
+    size_t SelectedCount() const;
+    // In row order.
+    std::vector<size_t> SelectedRows() const;
+    // Never calls the callbacks. Rows past the last are skipped; a lead that is not selected
+    // becomes the first selected. Only the lead without multiple selection.
+    void SetSelectedRows(const std::vector<size_t>& rows, size_t lead = None);
+    // The drag's band in the rows' coordinates (below the header, scrolled); empty when none.
+    Rectangle Band() const;
     // Called with the row after a click or a key changed the selection.
     void SetOnChanged(std::function<void(size_t)> callback);
     // Called with the row on Enter and on a double click.
     void SetOnActivated(std::function<void(size_t)> callback);
     // Called with the column and the direction after a click on a title sorted.
     void SetOnSorted(std::function<void(size_t, bool)> callback);
+
+    // A glyph before the first column's text of a row, in `accent` (`muted` when muted, with the
+    // row's text muted too). Cleared by Clear and RemoveRow with the row.
+    void SetRowIcon(size_t row, GlyphId glyph, bool muted);
+    // The row outlined as a drop target, None for none.
+    void SetDropRow(size_t row);
+    // When kept, rows stay in the order they were added whatever the sort: a click on a title,
+    // Space and SortBy only change the arrow and call the callback, for a caller that sorts its
+    // rows.
+    void SetOrderKept(bool kept);
 
     // None when the rows are in the order they were added.
     size_t SortColumn() const;
@@ -161,6 +191,8 @@ private:
     struct Row
     {
         std::vector<std::string> cells;
+        std::optional<GlyphId> glyph;
+        bool muted = false;
     };
 
     void MarkDirty();
@@ -172,6 +204,13 @@ private:
     void InvalidatePosition(size_t position);
     void Select(size_t row);
     void Choose(size_t row);
+    bool PressMultiple(const PointerEvent& event, size_t position);
+    void MoveBand(Point point);
+    void EndBand();
+    // The rows shown from one position to the other.
+    std::vector<bool> Range(size_t from, size_t to) const;
+    void ChooseMarks(std::vector<bool> marks, size_t lead);
+    bool ApplyMarks(std::vector<bool> marks, size_t lead);
     void Activate(size_t row);
     void SetHover(size_t position);
     void HeaderPress(int32_t x);
@@ -181,6 +220,7 @@ private:
     size_t CurrentHeaderColumn();
     void MoveHeaderColumn(bool forward);
     void ClearHeaderColumn();
+    int32_t IconSide() const;
     void DrawCellText(Graphics::Canvas& canvas, const Text::Style& style, const Rectangle& area,
                       const std::string& text, bool right, Graphics::Color color);
     void PaintHeader(Graphics::Canvas& canvas, const Theme& theme);
@@ -196,6 +236,21 @@ private:
     size_t m_sort_column;
     bool m_ascending;
     int32_t m_visible_rows;
+    size_t m_drop_row = None;
+    bool m_order_kept = false;
+    bool m_multiple = false;
+    // By row, parallel to m_rows; only read with multiple selection.
+    std::vector<bool> m_marks;
+    size_t m_mark_count = 0;
+    size_t m_anchor = None;
+    size_t m_pending = None;
+    Point m_press{0, 0};
+    std::vector<bool> m_collapsed_from;
+    size_t m_collapsed_row = None;
+    bool m_banding = false;
+    uint8_t m_band_modifiers = 0;
+    Rectangle m_band{0, 0, 0, 0};
+    std::vector<bool> m_band_base;
 
     mutable bool m_order_valid;
     mutable std::vector<size_t> m_order;

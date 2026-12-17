@@ -211,6 +211,7 @@ private:
     std::function<void(uint32_t, std::string_view)> m_setting_handler;
     std::optional<MenuBarModel> m_menus;
     uint32_t m_menu_serial = 0;
+    std::vector<Desktop::Wire::MenuItem> m_sent_menu;
     bool m_quits_with_last_window;
     bool m_still;
     bool m_quit;

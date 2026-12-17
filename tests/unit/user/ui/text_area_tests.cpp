@@ -1519,3 +1519,183 @@ TEST_CASE("ui text area in a scroll view: the frame stays on the viewport while 
     expect_frame(line);
     rig.ExpectCleanPaint();
 }
+
+namespace
+{
+
+bool HasColorInRows(const Rig& rig, int32_t x0, int32_t x1, int32_t y0, int32_t y1, uint32_t color)
+{
+    for (int32_t y = y0; y < y1; ++y)
+    {
+        for (int32_t x = x0; x < x1; ++x)
+        {
+            if (rig.Pixel(x, y) == color)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+TEST_CASE("ui text area line numbers fill a gutter, one number per hard line", "[ui]")
+{
+    Rig rig(240, 0);
+    rig.area->SetTypeRole(UI::TypeRole::Mono);
+    rig.Fill("one\ntwo " + std::string(80, 'w') + "\nthree");
+    const int32_t plain_width = rig.area->WrapWidth();
+    CHECK(rig.area->GutterWidth() == 0);
+
+    rig.area->SetLineNumbers(true);
+    rig.driver.Settle();
+    const int32_t gutter = rig.area->GutterWidth();
+    REQUIRE(gutter > 0);
+    CHECK(rig.area->WrapWidth() == plain_width - gutter);
+    REQUIRE(rig.area->LineCount() >= 4);
+
+    const uint32_t muted = Rgb(rig.theme.muted);
+    const UI::Point origin = rig.At(0, 0);
+    const auto numbered = [&](size_t line)
+    {
+        const int32_t top = origin.y + InsetY + static_cast<int32_t>(line) * LineHeight;
+        return HasColorInRows(rig, origin.x + 2, origin.x + InsetX + gutter - 2, top,
+                              top + LineHeight, muted);
+    };
+    CHECK(numbered(0));
+    CHECK(numbered(1));
+    CHECK_FALSE(numbered(2));
+    CHECK(numbered(rig.area->LineCount() - 1));
+
+    rig.ExpectCleanPaint();
+    rig.area->SetLineNumbers(false);
+    rig.driver.Settle();
+    CHECK(rig.area->GutterWidth() == 0);
+    CHECK(rig.area->WrapWidth() == plain_width);
+}
+
+TEST_CASE("ui text area gutter grows with the line count and hit-testing follows the text",
+          "[ui]")
+{
+    Rig rig(240, 0);
+    rig.area->SetLineNumbers(true);
+    rig.Fill("a\nb");
+    const int32_t narrow = rig.area->GutterWidth();
+    std::string many;
+    for (int index = 0; index < 120; ++index)
+    {
+        many += "x\n";
+    }
+    rig.Fill(many);
+    CHECK(rig.area->GutterWidth() > narrow);
+
+    rig.Fill("abc\ndef");
+    const int32_t gutter = rig.area->GutterWidth();
+    const UI::Point second = rig.At(InsetX + gutter + 1, InsetY + LineHeight + LineHeight / 2);
+    rig.driver.Click(second.x, second.y);
+    rig.driver.Settle();
+    CHECK(rig.area->Buffer().Caret() == 4);
+    CHECK(rig.area->CaretRectangle().x >= InsetX + gutter);
+}
+
+TEST_CASE("ui text area without wrapping scrolls sideways and keeps the caret visible", "[ui]")
+{
+    Rig rig(200, 120);
+    rig.view->SetScrollAxes(true, true);
+    rig.area->SetPreferredWidth(100);
+    const std::string line(120, 'm');
+    rig.Fill(line + "\nshort");
+    const int32_t wrapped_lines = static_cast<int32_t>(rig.area->LineCount());
+    CHECK(wrapped_lines > 2);
+
+    rig.area->SetWrapping(false);
+    rig.driver.Settle();
+    CHECK(rig.area->LineCount() == 2);
+    CHECK(rig.area->WrapWidth() == FeatherOS::Text::Unbounded);
+    CHECK(rig.view->HorizontalBarShown());
+    CHECK(rig.area->Bounds().width > rig.view->ViewportSize().width);
+
+    rig.Focus();
+    rig.area->SetCaret(line.size());
+    rig.driver.Settle();
+    CHECK(rig.view->OffsetX() > 0);
+    const UI::Rectangle caret = rig.area->CaretRectangle();
+    CHECK(caret.x - rig.view->OffsetX() < rig.view->ViewportSize().width);
+    CHECK(caret.x - rig.view->OffsetX() >= 0);
+
+    const UI::Point end_of_short =
+        rig.At(rig.area->CaretRectangle().x, InsetY + LineHeight + LineHeight / 2);
+    rig.driver.Click(end_of_short.x, end_of_short.y);
+    rig.driver.Settle();
+    CHECK(rig.area->Buffer().Caret() == rig.area->Text().size());
+    rig.ExpectCleanPaint();
+
+    rig.area->SetWrapping(true);
+    rig.driver.Settle();
+    CHECK(rig.area->LineCount() == static_cast<size_t>(wrapped_lines));
+    CHECK(rig.area->WrapWidth() > 0);
+    CHECK_FALSE(rig.view->HorizontalBarShown());
+}
+
+TEST_CASE("ui text area without wrapping edits patch the index and widen the extent", "[ui]")
+{
+    Rig rig(200, 120);
+    rig.view->SetScrollAxes(true, true);
+    rig.area->SetWrapping(false);
+    rig.Fill("a\nb");
+    CHECK_FALSE(rig.view->HorizontalBarShown());
+    rig.Focus();
+    rig.area->SetCaret(1);
+    rig.driver.Type(std::string(100, 'w'));
+    rig.driver.Settle();
+    CHECK(rig.area->LineCount() == 2);
+    CHECK(rig.view->HorizontalBarShown());
+    CHECK(rig.area->Text().substr(0, 3) == "aww");
+}
+
+TEST_CASE("ui text area styler colours spans of the visible lines only", "[ui]")
+{
+    Rig rig(240, 0);
+    std::vector<std::pair<size_t, size_t>> asked;
+    rig.area->SetStyler(
+        [&asked](const std::string&, size_t begin, size_t end,
+                 std::vector<UI::TextArea::StyleSpan>& spans)
+        {
+            asked.emplace_back(begin, end);
+            spans.push_back({begin, begin + 3, UI::Tone::Bad});
+        });
+    rig.Fill("Hello\nworld");
+    const uint32_t bad = Rgb(rig.theme.bad);
+    const UI::Point origin = rig.At(0, 0);
+    const auto colored = [&](size_t line, int32_t x0, int32_t x1)
+    {
+        const int32_t top = origin.y + InsetY + static_cast<int32_t>(line) * LineHeight;
+        return HasColorInRows(rig, origin.x + x0, origin.x + x1, top, top + LineHeight, bad);
+    };
+    const int32_t three = WidthOfText("Hel");
+    CHECK(colored(0, InsetX, InsetX + three));
+    CHECK_FALSE(colored(0, InsetX + WidthOfText("Hell"), InsetX + WidthOfText("Hello")));
+    CHECK(colored(1, InsetX, InsetX + WidthOfText("wor")));
+    CHECK(asked.size() >= 2);
+
+    rig.area->SetStyler({});
+    rig.driver.Settle();
+    CHECK_FALSE(colored(0, InsetX, InsetX + three));
+}
+
+TEST_CASE("ui text area styler is not asked for lines outside the viewport", "[ui]")
+{
+    Rig rig(200, 100);
+    size_t calls = 0;
+    rig.area->SetStyler([&calls](const std::string&, size_t, size_t,
+                                 std::vector<UI::TextArea::StyleSpan>&) { ++calls; });
+    std::string lines;
+    for (int index = 0; index < 2000; ++index)
+    {
+        lines += "line " + std::to_string(index) + "\n";
+    }
+    rig.Fill(lines);
+    CHECK(calls > 0);
+    CHECK(calls < 40);
+}

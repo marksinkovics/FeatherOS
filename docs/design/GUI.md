@@ -295,7 +295,7 @@ The outline flight is the key CPU-tier idea: it reads like a minimize animation 
 
 ### System Settings
 
-Opens on a searchable **category grid**, then a pane with a back button:
+Opens on a searchable **category grid**, then a pane pushed on a navigation stack (centered title, back button naming the previous screen, slide; `Esc`, `Super+[`, the mouse back button and Go > Back pop):
 
 - **Personal:** Appearance, Desktop, Dock, Menu Bar, Workspaces, Notifications
 - **Hardware:** Display, Keyboard, Mouse, Sound, Power, Disks
@@ -334,7 +334,7 @@ Per-process CPU time, pages and state, and per-CPU busy time, already exist in `
 
 ### Other apps
 
-- **Files:** places (Home, Root, System, Programs, Temporary, Trash), a path bar, an icon view, a context menu, and the Trash (section 5).
+- **Files:** places (Home, Root, System, Programs, Temporary, Trash), a path bar, a list view (the default) or an icon view, a context menu, and the Trash (section 5).
 - **Terminal:** a shell on a pseudo-terminal, in `mono-16`. Copy is `Ctrl+Shift+C`.
 - **Notes:** a plain-text editor. **Calculator:** a keypad calculator.
 - **UI Elements:** the component gallery for this design.

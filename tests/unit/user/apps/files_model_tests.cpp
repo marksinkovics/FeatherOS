@@ -4,6 +4,9 @@
 #include "user/apps/files/model.h"
 #include "user/apps/files/places.h"
 
+#include <string>
+#include <vector>
+
 using namespace FeatherOS::FilesApp;
 using namespace FeatherOS::FilesApp::Testing;
 
@@ -30,7 +33,7 @@ std::vector<std::string> Names(const Model& model)
 
 } // namespace
 
-TEST_CASE("folders come first, then names by bytes", "[files]")
+TEST_CASE("folders come first, then names with case folded", "[files]")
 {
     FakeFiles files;
     files.AddFile("/home/b.txt", "");
@@ -43,9 +46,67 @@ TEST_CASE("folders come first, then names by bytes", "[files]")
     ReadAll(model);
     CHECK(model.State() == Listing::Done);
     CHECK(Names(model) ==
-          std::vector<std::string>{"alpha", "zeta", "B.txt", "a.txt", "b.txt"});
+          std::vector<std::string>{"alpha", "zeta", "a.txt", "B.txt", "b.txt"});
     CHECK(model.At(0).is_folder);
     CHECK_FALSE(model.At(2).is_folder);
+}
+
+namespace
+{
+
+void FillSorted(FakeFiles& files)
+{
+    files.AddDir("/home/zeta");
+    files.AddDir("/home/Alpha");
+    files.AddFile("/home/big", std::string(300, 'x'));
+    files.AddFile("/home/Mid", std::string(20, 'x'));
+    files.AddFile("/home/tiny", "x");
+    files.AddFile("/home/same", "x");
+    files.nodes["/home/big"].modified = 100;
+    files.nodes["/home/Mid"].modified = 300;
+    files.nodes["/home/tiny"].modified = 200;
+    files.nodes["/home/same"].modified = 200;
+}
+
+} // namespace
+
+TEST_CASE("files F3: the sort key and direction order files, folders stay first", "[files]")
+{
+    FakeFiles files;
+    FillSorted(files);
+    Model model(files, "/home");
+    model.GoTo("/home");
+    ReadAll(model);
+    using Names3 = std::vector<std::string>;
+    CHECK(Names(model) == Names3{"Alpha", "zeta", "big", "Mid", "same", "tiny"});
+
+    model.SetSort(SortKey::Name, true);
+    CHECK(Names(model) == Names3{"zeta", "Alpha", "tiny", "same", "Mid", "big"});
+
+    model.SetSort(SortKey::Size, false);
+    CHECK(Names(model) == Names3{"Alpha", "zeta", "same", "tiny", "Mid", "big"});
+    model.SetSort(SortKey::Size, true);
+    CHECK(Names(model) == Names3{"Alpha", "zeta", "big", "Mid", "same", "tiny"});
+
+    model.SetSort(SortKey::Modified, false);
+    CHECK(Names(model) == Names3{"Alpha", "zeta", "big", "same", "tiny", "Mid"});
+    model.SetSort(SortKey::Modified, true);
+    CHECK(Names(model) == Names3{"Alpha", "zeta", "Mid", "same", "tiny", "big"});
+    CHECK(model.Sort() == SortKey::Modified);
+    CHECK(model.SortDescending());
+}
+
+TEST_CASE("files F3: the selection is a name and survives a sort", "[files]")
+{
+    FakeFiles files;
+    FillSorted(files);
+    Model model(files, "/home");
+    model.GoTo("/home");
+    ReadAll(model);
+    model.Select("Mid");
+    CHECK(model.SelectedIndex() == 3);
+    model.SetSort(SortKey::Size, false);
+    CHECK(model.SelectedIndex() == 4);
 }
 
 TEST_CASE("hidden names are off until asked for", "[files]")
@@ -444,4 +505,31 @@ TEST_CASE("files places M19: a labelled volume shows its label and its decoded m
     REQUIRE(mounted != nullptr);
     CHECK(mounted->path == "/media/DATA -2");
     CHECK(mounted->disk == "sdb");
+}
+
+TEST_CASE("several names are selected; a listing keeps them and a visit clears them", "[files]")
+{
+    FakeFiles files;
+    files.AddFile("/home/a", "");
+    files.AddFile("/home/b", "");
+    files.AddFile("/home/c", "");
+    Model model(files, "/home");
+    model.GoTo("/home");
+    ReadAll(model);
+    model.SelectNames({"c", "a"}, "c");
+    CHECK(model.SelectedCount() == 2);
+    CHECK(model.SelectedIndices() == std::vector<size_t>{0, 2});
+    REQUIRE(model.Selected() != nullptr);
+    CHECK(model.Selected()->name == "c");
+    files.AddFile("/home/0", "");
+    model.Reload();
+    ReadAll(model);
+    CHECK(model.SelectedIndices() == std::vector<size_t>{1, 3});
+    model.SelectNames({"a", "b"}, "x");
+    CHECK(model.Selected()->name == "a");
+    model.Select("b");
+    CHECK(model.SelectedCount() == 1);
+    model.SelectNames({"a", "b"}, "a");
+    model.GoTo("/");
+    CHECK(model.SelectedCount() == 0);
 }

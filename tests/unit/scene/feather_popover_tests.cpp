@@ -10,6 +10,7 @@
 namespace
 {
 
+namespace UI = FeatherOS::UI;
 using FeatherOS::Testing::ExpectNoElement;
 using FeatherOS::Testing::ShellScene;
 
@@ -175,6 +176,67 @@ TEST_CASE("harness: the Feather popover in a picture", "[harness][feather][pictu
     std::filesystem::remove(path);
     REQUIRE(FeatherOS::Testing::Screenshot(desk.scene, path));
     CHECK(std::filesystem::exists(path));
+}
+
+TEST_CASE("harness: hover moves between a bar menu and the Feather popover both ways",
+          "[harness][feather]")
+{
+    ShellScene desk(Width, Height);
+    Click(desk, "shell/MenuItem:Help");
+    REQUIRE(desk.scene.Exists("shell/Menu/MenuItem:Keyboard Shortcuts"));
+
+    desk.scene.Hover(desk.scene.Find(FeatherItem));
+    REQUIRE(desk.scene.WaitIdle());
+    CHECK(desk.scene.Exists(Popover));
+    ExpectNoElement(desk.scene, "shell/Menu");
+
+    desk.scene.Hover(desk.scene.Find("shell/MenuItem:Help"));
+    REQUIRE(desk.scene.WaitIdle());
+    CHECK(desk.scene.Exists("shell/Menu/MenuItem:Keyboard Shortcuts"));
+    ExpectNoElement(desk.scene, Popover);
+
+    desk.scene.Hover(desk.scene.Find(FeatherItem));
+    REQUIRE(desk.scene.WaitIdle());
+    REQUIRE(desk.scene.Exists(Popover));
+    Click(desk, FeatherItem);
+    ExpectNoElement(desk.scene, Popover);
+    ExpectNoElement(desk.scene, "shell/Menu");
+}
+
+TEST_CASE("harness: from the Feather popover hover opens the titles to its right",
+          "[harness][feather]")
+{
+    ShellScene desk(Width, Height);
+    Click(desk, FeatherItem);
+    REQUIRE(desk.scene.Exists(Popover));
+    desk.scene.Hover(desk.scene.Find("shell/MenuItem:Help"));
+    REQUIRE(desk.scene.WaitIdle());
+    CHECK(desk.scene.Exists("shell/Menu/MenuItem:Keyboard Shortcuts"));
+    ExpectNoElement(desk.scene, Popover);
+    Key(desk, "Escape");
+    ExpectNoElement(desk.scene, "shell/Menu");
+
+    // Escape in the popover ends the tracking: hover alone opens nothing.
+    Click(desk, FeatherItem);
+    Key(desk, "Escape");
+    ExpectNoElement(desk.scene, Popover);
+    desk.scene.Hover(desk.scene.Find("shell/MenuItem:Help"));
+    REQUIRE(desk.scene.WaitIdle());
+    ExpectNoElement(desk.scene, "shell/Menu");
+}
+
+TEST_CASE("harness: a side row of the Feather popover lights under the pointer",
+          "[harness][feather]")
+{
+    ShellScene desk(Width, Height);
+    Click(desk, FeatherItem);
+    const UI::Rectangle row = desk.scene.ScreenOf(desk.scene.Find(In("MenuItem:Lock Screen")));
+    const int32_t x = row.x + row.width - 3;
+    const int32_t y = row.y + row.height / 2;
+    const uint32_t before = desk.scene.ComposeAfresh().PixelAt(x, y);
+    desk.scene.Hover(desk.scene.Find(In("MenuItem:Lock Screen")));
+    REQUIRE(desk.scene.WaitIdle());
+    CHECK(desk.scene.ComposeAfresh().PixelAt(x, y) != before);
 }
 
 TEST_CASE("harness: Help lists the shortcuts in a sheet that OK closes", "[harness][feather]")

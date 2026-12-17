@@ -371,6 +371,7 @@ int main(int argc, char** argv)
                            [&application, window] { application.Close(window); });
     application.SetSettingChangedHandler([&view](uint32_t serial, std::string_view text)
                                          { view.Heard(serial, text); });
+    view.SetOnMenusChanged([&application, &view] { application.SetMenus(view.Menus()); });
     application.SetMenus(view.Menus());
     const std::string& note = D::Session::LaunchedWith().note;
     if (!note.empty())

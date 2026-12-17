@@ -9967,6 +9967,69 @@ TEST_CASE("Tab, the current workspace and Add keep what the keyboard acts on in 
     CHECK(ColumnInView(rig, 4));
 }
 
+namespace
+{
+
+Point RemovePoint(Rig& rig, uint32_t workspace)
+{
+    const Wm::OverviewPlan& plan = rig.desk.GetOverview().Plan();
+    for (const Wm::OverviewColumn& column : plan.columns)
+    {
+        if (column.workspace == workspace)
+        {
+            const Wm::Rectangle close = Wm::OverviewClosePlace(column.mini);
+            return {close.x + close.width / 2, plan.panel.y + close.y + close.height / 2};
+        }
+    }
+    FAIL("no such column");
+    return {0, 0};
+}
+
+} // namespace
+
+TEST_CASE("the x of a mini removes its workspace; its windows go to the one before", "[desk][overview]")
+{
+    Rig rig;
+    const std::vector<SurfaceId> windows = OverviewWithThree(rig);
+    REQUIRE(rig.desk.MoveToWorkspace(windows[0], 3));
+    REQUIRE(rig.desk.MoveToWorkspace(windows[1], 4));
+    rig.Settle();
+    REQUIRE(rig.desk.GetManager().WorkspaceCount() == 4);
+    const Point at = RemovePoint(rig, 3);
+    rig.MoveTo(at.first, at.second);
+    CHECK(rig.desk.GetOverview().Hover() == Wm::OverviewTarget({Wm::OverviewKind::Remove, 3}));
+    Click(rig, at);
+    CHECK(rig.desk.OverviewOpen());
+    CHECK(rig.desk.GetManager().WorkspaceCount() == 3);
+    Wm::WindowInfo info;
+    REQUIRE(rig.desk.GetManager().Info(windows[0], &info));
+    CHECK(info.workspace == 2);
+    REQUIRE(rig.desk.GetManager().Info(windows[1], &info));
+    CHECK(info.workspace == 3);
+    CHECK(rig.desk.GetOverview().Config().workspaces == 3);
+    CHECK(rig.close_requests.empty());
+}
+
+TEST_CASE("Delete on a mini removes its workspace; the last one stays", "[desk][overview]")
+{
+    Rig rig;
+    OverviewWithThree(rig);
+    rig.desk.SetWorkspaceCount(2);
+    rig.Settle();
+    rig.Tap(KeyTab, 0);
+    REQUIRE(rig.desk.GetOverview().Focus() == Wm::OverviewTarget({Wm::OverviewKind::Space, 1}));
+    rig.Tap(KeyDelete, 0);
+    CHECK(rig.desk.GetManager().WorkspaceCount() == 1);
+    CHECK(rig.desk.GetManager().Workspace() == 1);
+    rig.Tap(KeyDelete, 0);
+    CHECK(rig.desk.GetManager().WorkspaceCount() == 1);
+    CHECK(rig.desk.OverviewOpen());
+    // With one workspace there is no x to hit.
+    const Point at = RemovePoint(rig, 1);
+    CHECK(rig.desk.GetOverview().TargetAt(at.first, at.second - rig.desk.GetOverview().Plan().panel.y)
+              .kind != Wm::OverviewKind::Remove);
+}
+
 TEST_CASE("after Add the strip shows the new mini and Add, by the pointer and by the keyboard",
           "[desk][overview]")
 {
@@ -12106,6 +12169,11 @@ TEST_CASE("desk T9: the shell's actions on a window that is there, gone or not a
         CHECK(rig.desk.GetManager().Workspace() == 2);
         Act(rig, W::ActionSetWorkspaceCount, 0, 0, 6);
         CHECK(rig.desk.GetManager().WorkspaceCount() == 6);
+        Act(rig, W::ActionRemoveWorkspace, 0, 0, 2);
+        CHECK(rig.desk.GetManager().WorkspaceCount() == 5);
+        CHECK(rig.desk.GetManager().Workspace() == 1);
+        REQUIRE(rig.desk.GetManager().Info(other, &info));
+        CHECK(info.workspace == 1);
     }
     SECTION("Show Desktop and Hide App minimize, and nothing flies for a hidden app")
     {

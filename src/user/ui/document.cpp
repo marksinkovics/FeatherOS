@@ -344,12 +344,36 @@ std::unique_ptr<Document> DocumentFactory::FromDescriptor(DocumentFiles& files, 
         files.Close(handle);
         return FromPath(files, std::move(path), false);
     }
+    const std::string_view base = path.size() <= DocumentClaimBytes ? BaseName(path) : "";
+    return FromHandle(files, handle, std::string(base), limit);
+}
+
+std::unique_ptr<Document> DocumentFactory::FromHeld(DocumentFiles& files, int descriptor,
+                                                    const std::string& name, size_t limit)
+{
+    DocumentFiles::Handle handle = 0;
+    FileStatus held;
+    if (files.Adopt(descriptor, &handle, &held) != FileError::None)
+    {
+        return nullptr;
+    }
+    if (held.kind != FileKind::File)
+    {
+        files.Close(handle);
+        return nullptr;
+    }
+    return FromHandle(files, handle, name, limit);
+}
+
+std::unique_ptr<Document> DocumentFactory::FromHandle(DocumentFiles& files,
+                                                      DocumentFiles::Handle handle,
+                                                      const std::string& name, size_t limit)
+{
     std::string content;
     const Document::Error error = ReadHandle(files, handle, limit, &content);
     files.Close(handle);
-    const std::string_view base = path.size() <= DocumentClaimBytes ? BaseName(path) : "";
     return std::unique_ptr<Document>(new Document(
-        files, std::string(base.empty() ? "Untitled" : base), std::move(content), error));
+        files, name.empty() ? std::string("Untitled") : name, std::move(content), error));
 }
 
 std::unique_ptr<Document> DocumentFactory::FromGrant(const std::string& name, std::string content,

@@ -31,6 +31,7 @@ Window "UI Elements" {Enabled,Visible}
         Button "Day" {Enabled,Visible,Selected}
         Button "Week" {Enabled,Visible}
         Button "Month" {Enabled,Visible}
+      Button "Sort order" ="Name" {Enabled,Visible,Focusable,HasPopup}
     Group "Sliders and progress" {Enabled,Visible}
       Heading "Sliders and progress" {Enabled,Visible}
       Separator "" {Enabled,Visible}
@@ -174,3 +175,21 @@ Window "UI Elements" {Enabled,Visible}
       Image "Sample history" {Enabled,Visible}
       Image "Short history" {Enabled,Visible}
       Label "The last 40 values" {Enabled,Visible}
+    Group "Navigation stack" {Enabled,Visible}
+      Heading "Navigation stack" {Enabled,Visible}
+      Separator "" {Enabled,Visible}
+      Pane "Sample stack" {Enabled,Visible}
+        Heading "Sample stack" {Enabled,Visible}
+        Generic "" {Enabled,Visible}
+          Button "Open details" {Enabled,Visible,Focusable}
+    Group "Toolbar and bottom bar" {Enabled,Visible}
+      Heading "Toolbar and bottom bar" {Enabled,Visible}
+      Separator "" {Enabled,Visible}
+      Group "Sample toolbar" {Enabled,Visible}
+        Button "Back" {Enabled,Visible,Focusable}
+        Button "Forward" {Enabled,Visible,Focusable}
+        Button "Up" {Enabled,Visible,Focusable}
+        TextField "Sample path" {Enabled,Visible,Focusable}
+      Group "Sample bottom bar" {Enabled,Visible}
+        Label "12 items" {Enabled,Visible}
+        Slider "Sample icon size" =62 {Enabled,Visible,Focusable}

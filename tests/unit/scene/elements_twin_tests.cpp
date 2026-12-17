@@ -49,8 +49,8 @@ constexpr int32_t MenuMarginTop = 25;
 constexpr int32_t MenuMarginBottom = 41;
 constexpr int32_t MenuGap = 3;
 constexpr int32_t MenuClamp = 6;
-constexpr int32_t TabsToMenu = 19;
-constexpr int32_t TabsToDialog = 21;
+constexpr int32_t TabsToMenu = 20;
+constexpr int32_t TabsToDialog = 22;
 // A press on the page's padding, which no control takes, gives the window the keyboard.
 constexpr int32_t PageX = 4;
 constexpr int32_t PageY = 4;
@@ -359,6 +359,7 @@ const std::vector<Stop>& WalkStops()
         {"Switch Wi-Fi", {{"Space", "toggled Wi-Fi off"}}},
         {"Switch Do Not Disturb", {{"Space", "toggled Do Not Disturb on"}}},
         {"SegmentedControl Range", {{"Right", "selected Week"}}},
+        {"Button Sort order", {{"Down", ""}, {"Down", ""}, {"Enter", "chose Date modified"}}},
         {"Slider Sample slider", {{"Right", "changed Slider 63"}}},
         {"TabList Sample tabs", {{"Right", "selected tab Sharing"}}},
         {"SegmentedControl Tab position", {{"Right", "tab position 1"}}},

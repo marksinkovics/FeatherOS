@@ -877,8 +877,8 @@ void PortalServer::Dropped(Connection& connection, const DropRecord& record)
     switch (OpenDropped(m_pick, m_home, record, &descriptor, &error))
     {
     case DropVerdict::Opened:
-        // No grant and no name: the app holds a read-only file and nothing else (G4).
-        Answer(connection, 0, PortalError::None, "", descriptor);
+        // No grant: the app holds a read-only file and its name, nothing else (G4).
+        Answer(connection, 0, PortalError::None, DropName(record), descriptor);
         m_pick.CloseDescriptor(descriptor);
         return;
     case DropVerdict::Link:

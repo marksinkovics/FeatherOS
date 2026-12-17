@@ -713,6 +713,25 @@ TEST_CASE("a press raises and focuses its surface and a press keeps the pointer 
     f.NoViolations();
 }
 
+TEST_CASE("the side buttons of a mouse reach the surface under the pointer like the others", "[seat]")
+{
+    Fixture f;
+    TwoSurfaces(f);
+    f.MoveTo(150, 150);
+    f.host.Take();
+
+    f.Press(BTN_SIDE);
+    CHECK(f.host.Take() ==
+          Log{L("raise", 1), L("keyenter", 1, 0), L("button", 1, BTN_SIDE, "down", 0)});
+    f.Press(BTN_BACK);
+    CHECK(f.host.Take() == Log{L("button", 1, BTN_BACK, "down", 0)});
+    f.Release(BTN_SIDE);
+    CHECK(f.host.Take() == Log{L("button", 1, BTN_SIDE, "up", 0)});
+    f.Release(BTN_BACK);
+    CHECK(f.host.Take() == Log{L("button", 1, BTN_BACK, "up", 0)});
+    f.NoViolations();
+}
+
 TEST_CASE("a release over another surface gives that surface the pointer afterwards", "[seat]")
 {
     Fixture f;

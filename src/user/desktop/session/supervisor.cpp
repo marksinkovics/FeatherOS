@@ -1710,11 +1710,17 @@ Started Supervisor::Launch(const LaunchPlan& plan, bool by_user, int64_t now,
         carried.documents = extras->documents;
         if (plan.Confined())
         {
-            // A claimed path means nothing to an app that cannot reach it: the descriptor alone
-            // makes a read-only document (security S8, item 8).
+            // A claimed path means nothing to an app that cannot reach it: the descriptor makes a
+            // read-only document and the last component only titles it (security S8, item 8). A
+            // blank name would show as "Untitled".
             for (std::string& name : carried.documents)
             {
-                name.clear();
+                name = name.substr(name.rfind('/') + 1);
+                name.insert(name.begin(), '/');
+                if (!ValidDocumentName(name))
+                {
+                    name.clear();
+                }
             }
         }
         request.gate_payload = EncodeGatePayload(carried);

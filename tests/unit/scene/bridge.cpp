@@ -114,6 +114,16 @@ BridgePeer::BridgePeer(Bridge& bridge, Desktop::ClientId client, const int64_t& 
 {
 }
 
+void Bridge::SetPumpOnWrite(bool on)
+{
+    m_pump_on_write = on;
+}
+
+bool Bridge::PumpOnWrite() const
+{
+    return m_pump_on_write;
+}
+
 Desktop::Peer::Io BridgePeer::Read(uint8_t* buffer, size_t capacity, size_t* count)
 {
     Bridge::Link& link = m_bridge.LinkOf(m_client);
@@ -160,6 +170,10 @@ Desktop::Peer::Io BridgePeer::WriteWithDescriptor(const uint8_t* bytes, size_t l
     }
     link.to_server.push_back(std::move(chunk));
     *count = length;
+    if (m_bridge.PumpOnWrite())
+    {
+        m_pump();
+    }
     return Io::Done;
 }
 

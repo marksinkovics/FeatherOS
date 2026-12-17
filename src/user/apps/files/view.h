@@ -6,12 +6,17 @@
 #include "user/apps/files/model.h"
 #include "user/apps/files/operations.h"
 #include "user/apps/files/places.h"
+#include "user/apps/files/preferences.h"
 #include "user/apps/files/transfer_ui.h"
+#include "user/ui/controls/bottombar.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/icon_grid.h"
 #include "user/ui/controls/label.h"
 #include "user/ui/controls/list_view.h"
 #include "user/ui/controls/progress.h"
+#include "user/ui/controls/slider.h"
+#include "user/ui/controls/table_view.h"
+#include "user/ui/controls/toolbar.h"
 #include "user/ui/drag.h"
 #include "user/ui/clipboard.h"
 #include "user/ui/controls/text_field.h"
@@ -77,7 +82,8 @@ public:
     // Starts the app (NotesApp or ViewerApp) with the file as its document; false when the
     // session did not start it.
     virtual bool OpenIn(const std::string& app, const std::string& path) = 0;
-    virtual bool NewWindow() = 0;
+    // Opens another Files window showing `folder`; false when none could be made.
+    virtual bool NewWindow(const std::string& folder) = 0;
     // The text the trash's info file keeps for "now".
     virtual std::string TrashDate() = 0;
     // Starts `trash empty`; false when it could not be started.
@@ -128,11 +134,29 @@ public:
     // The text under the places: the type and free space of the volume the folder is on.
     const std::string& VolumeText() const;
     UI::IconGrid& Grid();
+    UI::TableView& Table();
+    // The widget that shows the listing: the table in the list view, else the grid.
+    UI::Widget& ListingWidget();
+    void SetListView(bool list);
+    void SetSort(SortKey key, bool descending);
     UI::ListView& PlaceList();
     UI::TextField& PathField();
+    UI::Toolbar& Bar();
+    UI::Bottombar& StatusBar();
+    UI::Slider& IconSlider();
+    // The breadcrumb's row: its buttons and the separators between them.
+    UI::Widget& Breadcrumb();
+    const std::string& CountText() const;
+    const std::string& FreeText() const;
+    const Preferences& Prefs() const;
+    // Shows `preferences` and calls `save(key, value)` for each change the View menu makes. Call it
+    // before Start.
+    void SetPreferences(const Preferences& preferences,
+                        std::function<void(const std::string& key, const std::string& value)> save);
 
     void GoTo(const std::string& path);
     void OpenSelected();
+    void SelectAll();
     void NewFolder();
     void RenameSelected();
     void TrashSelected();
@@ -209,6 +233,19 @@ private:
     void Build();
     void BuildMenus();
     void Begin();
+    void ApplyPreferences();
+    void Toggle(bool Preferences::* part, const char* key);
+    void ShowIcons();
+    void ShowList();
+    void Save(const char* key, const char* value);
+    // Reads the selection from the grid or the table that shows.
+    void Picked();
+    void FillTable();
+    void FillGrid();
+    void SetIconStep(size_t step);
+    void UpdateStatus();
+    void UpdateFree();
+    void UpdateCrumbs();
     void GoBack();
     void GoForward();
     void GoUp();
@@ -249,12 +286,16 @@ private:
     void ShowHidden();
     void Alert(const char* title, const char* sentence);
     void Finished(const OpResult& result, const char* title);
+    // Only with exactly one item selected.
     bool SelectedSubject(Subject* subject) const;
+    std::vector<Subject> SelectedSubjects() const;
+    bool ListEntries(const std::vector<Subject>& subjects,
+                     std::vector<UI::FileListEntry>* entries) const;
     void ContextMenu(UI::Point point);
     bool Key(const UI::KeyEvent& event);
     void StartEmpty();
     void PollEmpty();
-    void AskDelete(const Subject& subject, bool trash_failed);
+    void AskDelete(const std::vector<Subject>& subjects, bool trash_failed);
     void CheckFolder();
     void Navigate(const std::string& typed);
     void MoveFocus();
@@ -304,6 +345,8 @@ private:
     bool m_started_from_note = false;
     UI::Widget* m_content = nullptr;
     UI::IconGrid* m_grid = nullptr;
+    UI::TableView* m_table = nullptr;
+    UI::Widget* m_icons = nullptr;
     UI::ListView* m_list = nullptr;
     UI::TextField* m_path = nullptr;
     UI::Label* m_status = nullptr;
@@ -311,6 +354,17 @@ private:
     UI::PushButton* m_back = nullptr;
     UI::PushButton* m_forward = nullptr;
     UI::PushButton* m_empty = nullptr;
+    UI::Toolbar* m_toolbar = nullptr;
+    UI::Bottombar* m_bottombar = nullptr;
+    UI::Label* m_count = nullptr;
+    UI::Label* m_free = nullptr;
+    UI::Widget* m_crumbs = nullptr;
+    UI::Slider* m_size = nullptr;
+    std::string m_crumb_path;
+    Preferences m_prefs;
+    std::function<void(const std::string&, const std::string&)> m_save;
+    // False in the list view, which has no icons to scale.
+    bool m_icon_view = true;
     UI::Widget* m_row = nullptr;
     UI::Label* m_row_label = nullptr;
     UI::ProgressBar* m_row_bar = nullptr;

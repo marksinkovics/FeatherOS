@@ -3,6 +3,7 @@
 #include "user/apps/files/model.h"
 #include "user/apps/files/open_with.h"
 #include "user/apps/files/operations.h"
+#include "user/apps/files/preferences.h"
 #include "user/apps/files/view.h"
 #include "user/account_names.h"
 #include "user/command_line.h"
@@ -27,6 +28,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -51,8 +53,9 @@ constexpr char Help[] =
     "Super+Shift+N makes a folder, Super+R lists the folder again; the folder is also listed\n"
     "again every 2 seconds when its change time moved. In the Trash, Put Back returns an item\n"
     "and Empty Trash runs `trash empty`. Files deletes only after its question and through\n"
-    "`trash empty`. FOLDER, or the note of the launch, is the folder to start in. One\n"
-    "process is one window. --log FILE appends 'listed FOLDER COUNT' and one 'name' line for\n"
+    "`trash empty`. FOLDER, or the note of the launch, is the folder to start in. New Window\n"
+    "and Open in New Window make a window of the same process, up to 8; the process ends with\n"
+    "its last window. --log FILE appends 'listed FOLDER COUNT' and one 'name' line for\n"
     "each item to FILE whenever a listing ends, and 'mounts TEXT' (the lines of /proc/mounts\n"
     "joined by ';') after each eject.\n";
 
@@ -176,8 +179,19 @@ public:
         return error == Session::AskError::None && answer.status == Session::LaunchStatus::Started;
     }
 
-    bool NewWindow() override
+    void SetOpensWindow(std::function<bool(const std::string&)> opener)
     {
+        m_opens_window = std::move(opener);
+    }
+
+    // A window of this process; past the window limit the launcher is asked, which activates
+    // the running Files.
+    bool NewWindow(const std::string& folder) override
+    {
+        if (m_opens_window && m_opens_window(folder))
+        {
+            return true;
+        }
         Session::Answer answer;
         return Session::AskLaunch("files", true, &answer) == Session::AskError::None &&
                answer.status == Session::LaunchStatus::Started;
@@ -276,16 +290,70 @@ private:
     }
 
     pid_t m_child = 0;
+    std::function<bool(const std::string&)> m_opens_window;
 };
+
+std::string PreferencesFolder(const std::string& home)
+{
+    return (home == "/" ? std::string() : home) + "/Library/files";
+}
+
+std::string ReadPreferencesFile(const std::string& home)
+{
+    FILE* file = fopen((PreferencesFolder(home) + "/preferences").c_str(), "r");
+    if (file == nullptr)
+    {
+        return {};
+    }
+    std::string text(Files::PreferencesLimit + 1, '\0');
+    const size_t got = fread(text.data(), 1, text.size(), file);
+    fclose(file);
+    if (got > Files::PreferencesLimit)
+    {
+        return {};
+    }
+    text.resize(got);
+    return text;
+}
+
+// The file is replaced by a rename, so a window that dies mid-write leaves the old one whole.
+void WritePreference(const std::string& home, const std::string& key, const std::string& value)
+{
+    const std::string text = Files::WithSetting(ReadPreferencesFile(home), key, value);
+    if (text.empty())
+    {
+        return;
+    }
+    const std::string folder = PreferencesFolder(home);
+    mkdir(folder.substr(0, folder.rfind('/')).c_str(), 0700);
+    mkdir(folder.c_str(), 0700);
+    const std::string temporary = folder + "/preferences.tmp";
+    FILE* file = fopen(temporary.c_str(), "w");
+    if (file == nullptr)
+    {
+        return;
+    }
+    const bool wrote = fwrite(text.data(), 1, text.size(), file) == text.size();
+    const bool closed = fclose(file) == 0;
+    if (!wrote || !closed || rename(temporary.c_str(), (folder + "/preferences").c_str()) != 0)
+    {
+        remove(temporary.c_str());
+    }
+}
 
 // One window: its own folder, operations and menus.
 struct Sheet
 {
-    Sheet(UI::Application& application, UI::Window& opened, const std::string& home, FILE* log)
+    Sheet(UI::Application& application, UI::Window& opened, const std::string& home, FILE* log,
+          std::function<bool(const std::string&)> opens)
         : window(&opened), model(host, home), operations(host, home),
           view(std::make_unique<Files::View>(opened, model, operations, host, services, home,
                                              [&application, this] { application.Close(window); }))
     {
+        services.SetOpensWindow(std::move(opens));
+        view->SetPreferences(Files::ParsePreferences(ReadPreferencesFile(home)),
+                             [home](const std::string& key, const std::string& value)
+                             { WritePreference(home, key, value); });
         if (log != nullptr)
         {
             view->SetOnListed(
@@ -396,14 +464,15 @@ int main(int argc, char** argv)
         home_variable != nullptr && home_variable[0] == '/' ? home_variable : "/";
     FILE* log = log_path != nullptr ? fopen(log_path, "a") : nullptr;
     std::vector<std::unique_ptr<Sheet>> sheets;
-    const auto open = [&application, &sheets, &home, log](const std::string& at)
+    std::function<bool(const std::string&)> open;
+    open = [&application, &sheets, &home, log, &open](const std::string& at)
     {
         UI::Window* window = application.OpenWindow("Files", Files::WindowSize);
         if (window == nullptr)
         {
             return false;
         }
-        sheets.push_back(std::make_unique<Sheet>(application, *window, home, log));
+        sheets.push_back(std::make_unique<Sheet>(application, *window, home, log, open));
         sheets.back()->view->Start(at);
         return true;
     };

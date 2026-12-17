@@ -2,9 +2,12 @@
 
 #include "art.h"
 #include "controls/button.h"
+#include "controls/combo_box.h"
 #include "controls/icon_grid.h"
 #include "controls/label.h"
 #include "controls/list_view.h"
+#include "controls/bottombar.h"
+#include "controls/navigation_stack.h"
 #include "controls/progress.h"
 #include "controls/scroll_view.h"
 #include "controls/segmented.h"
@@ -17,6 +20,7 @@
 #include "controls/text_area.h"
 #include "controls/text_field.h"
 #include "controls/toggle.h"
+#include "controls/toolbar.h"
 #include "file_dialog.h"
 #include "fonts.h"
 #include "layout.h"
@@ -51,6 +55,7 @@ constexpr int32_t TileMinimumWidth = 66;
 constexpr int32_t TileGap = 4;
 constexpr int32_t PointerImage = 24;
 constexpr int32_t TablePaneWidth = 300;
+constexpr int32_t DropDownMinimumWidth = 160;
 constexpr int32_t TableRows = 6;
 constexpr int32_t GridPaneHeight = 190;
 constexpr int32_t AreaPaneHeight = 110;
@@ -378,7 +383,7 @@ std::unique_ptr<Section> ChecksSection(Window& window, const Log& log)
     return section;
 }
 
-std::unique_ptr<Section> SwitchesSection(const Log& log)
+std::unique_ptr<Section> SwitchesSection(Window& window, const Log& log)
 {
     auto section = std::make_unique<Section>("Switches and segments");
     section->Add(MakeSwitch("Wi-Fi", true, log));
@@ -395,6 +400,18 @@ std::unique_ptr<Section> SwitchesSection(const Log& log)
                            { Say(log, "selected " + control->ItemText(index)); });
     segments->SetLayout(StartAligned());
     section->Add(std::move(segments));
+    auto order = std::make_unique<ComboBox>(window);
+    order->SetLabel("Sort order");
+    for (const char* name : {"Name", "Date modified", "Size", "Kind"})
+    {
+        order->AddItem(name);
+    }
+    order->SetSelected(0);
+    order->SetMinimumWidth(DropDownMinimumWidth);
+    ComboBox* drop = order.get();
+    order->SetOnChanged([drop, log](size_t index) { Say(log, "chose " + drop->ItemText(index)); });
+    order->SetLayout(StartAligned());
+    section->Add(std::move(order));
     return section;
 }
 
@@ -474,6 +491,55 @@ std::unique_ptr<Section> TabViewSection(const Log& log)
         });
     section->Add(std::move(position));
     section->Add(std::move(view));
+    return section;
+}
+
+std::unique_ptr<Section> NavigationSection(Window& window, const Log& log)
+{
+    auto section = std::make_unique<Section>("Navigation stack");
+    auto stack = std::make_unique<NavigationStack>(window);
+    NavigationStack* shown = stack.get();
+    auto home = std::make_unique<Box>(Box::Direction::Column);
+    home->SetPadding({PageMargin, PageMargin, PageMargin, PageMargin});
+    auto open = std::make_unique<PushButton>("Open details");
+    open->SetLayout(StartAligned());
+    open->SetOnActivated(
+        [shown]
+        {
+            auto text = std::make_unique<Label>("The back button, Escape and Super+[ return.",
+                                                TypeRole::Body, Tone::Muted);
+            text->SetWrapping(true);
+            shown->Push("Details", std::move(text));
+        });
+    home->Add(std::move(open));
+    stack->SetRoot("Sample stack", std::move(home));
+    stack->SetOnChanged([shown, log](size_t) { Say(log, "navigated to " + shown->TopTitle()); });
+    section->Add(std::move(stack));
+    return section;
+}
+
+std::unique_ptr<Section> BarsSection(Window& window, const Log& log)
+{
+    auto section = std::make_unique<Section>("Toolbar and bottom bar");
+    auto toolbar = std::make_unique<Toolbar>();
+    toolbar->SetLabel("Sample toolbar");
+    for (const char* text : {"Back", "Forward", "Up"})
+    {
+        toolbar->AddLeading(MakeButton(text, ButtonKind::Default, log));
+    }
+    toolbar->SetMiddle(MakeField(window, "Sample path", log));
+    section->Add(std::move(toolbar));
+    auto bottom = std::make_unique<Bottombar>();
+    bottom->SetLabel("Sample bottom bar");
+    bottom->SetMiddle(std::make_unique<Label>("12 items", TypeRole::Body, Tone::Muted));
+    auto size = std::make_unique<Slider>();
+    size->SetRange(0, SliderMaximum);
+    size->SetValue(SliderStart);
+    size->SetLabel("Sample icon size");
+    size->SetOnChanged([log](int32_t value)
+                       { Say(log, "changed Slider " + std::to_string(value)); });
+    bottom->AddTrailing(std::move(size));
+    section->Add(std::move(bottom));
     return section;
 }
 
@@ -819,7 +885,7 @@ void BuildGallery(Window& window, const GalleryOptions& options)
     page->Add(ButtonsSection(log));
     page->Add(FieldsSection(window, log));
     page->Add(ChecksSection(window, log));
-    page->Add(SwitchesSection(log));
+    page->Add(SwitchesSection(window, log));
     page->Add(SlidersSection(log));
     page->Add(TabsSection(log));
     page->Add(TabViewSection(log));
@@ -831,6 +897,8 @@ void BuildGallery(Window& window, const GalleryOptions& options)
     page->Add(TypeSection());
     page->Add(DataSection(window, log));
     page->Add(SparklineSection());
+    page->Add(NavigationSection(window, log));
+    page->Add(BarsSection(window, log));
 
     auto scroll = std::make_unique<ScrollView>();
     scroll->SetLabel("Gallery");

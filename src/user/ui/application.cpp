@@ -388,13 +388,14 @@ void Application::Deliver(uint32_t grant, const std::string& text)
         return;
     }
 #ifndef FEATHEROS_DOCUMENT_HOST_USER
-    const int descriptor = TakeDroppedFile(grant);
+    std::string name;
+    const int descriptor = TakeDroppedFile(grant, &name);
     if (descriptor < 0)
     {
         return;
     }
     std::unique_ptr<Document> document =
-        DocumentFactory::FromDescriptor(descriptor, {}, m_document_limit);
+        DocumentFactory::FromHeld(descriptor, name, m_document_limit);
     if (document != nullptr)
     {
         m_document_handler({}, std::move(document));
@@ -448,11 +449,38 @@ void Application::SendFlags()
     m_connection.SetAppFlags(flags);
 }
 
+namespace
+{
+
+bool SameMenuList(const std::vector<Desktop::Wire::MenuItem>& a,
+                  const std::vector<Desktop::Wire::MenuItem>& b)
+{
+    if (a.empty() || a.size() != b.size())
+    {
+        return false;
+    }
+    for (size_t at = 0; at < a.size(); ++at)
+    {
+        const Desktop::Wire::MenuItem& left = a[at];
+        const Desktop::Wire::MenuItem& right = b[at];
+        if (left.index != right.index || left.menu != right.menu || left.kind != right.kind ||
+            left.flags != right.flags || left.id != right.id || left.glyph != right.glyph ||
+            strncmp(left.text, right.text, Desktop::Wire::MenuTextLength) != 0)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
 void Application::Reannounce()
 {
     SendFlags();
     if (m_menus.has_value())
     {
+        m_sent_menu.clear();
         const MenuBarModel menus = *m_menus;
         SetMenus(menus);
     }
@@ -461,9 +489,17 @@ void Application::Reannounce()
 bool Application::SetMenus(const MenuBarModel& menus)
 {
     namespace Wire = Desktop::Wire;
-    const uint32_t serial = ++m_menu_serial;
+    const uint32_t serial = m_menu_serial + 1;
     const std::vector<Wire::MenuItem> items = menus.Export(serial);
     m_menus = menus;
+    // A choice names the serial the shell holds; sending an identical list again (a window
+    // regaining the keyboard) would make a choice made meanwhile stale.
+    if (SameMenuList(items, m_sent_menu))
+    {
+        return true;
+    }
+    m_menu_serial = serial;
+    m_sent_menu = items;
     bool sent = m_connection.MenuBegin(serial, static_cast<uint32_t>(items.size()));
     for (const Wire::MenuItem& item : items)
     {

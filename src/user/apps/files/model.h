@@ -19,6 +19,13 @@ constexpr size_t NamesPerStep = 256;
 constexpr size_t MaxNamesRead = 2 * MaxItems;
 constexpr size_t MaxHistory = 64;
 
+enum class SortKey : uint8_t
+{
+    Name,
+    Size,
+    Modified,
+};
+
 struct Item
 {
     // The bytes the file system gave; operations use these, never `display`.
@@ -71,17 +78,28 @@ public:
     const std::string& Path() const;
     bool InTrash() const;
 
-    // Folders first, then by bytes; hidden names are left out unless ShowHidden.
+    // Folders first, then by the key (names with ASCII case folded, then by bytes; a folder has no
+    // size, and folders and equal keys fall back to the name ascending); hidden names are left out
+    // unless ShowHidden.
     size_t Count() const;
     const Item& At(size_t index) const;
     bool ShowHidden() const;
     void SetShowHidden(bool show);
+    SortKey Sort() const;
+    bool SortDescending() const;
+    void SetSort(SortKey key, bool descending);
 
-    // The selection is a name, so that it survives a listing; -1 is none.
+    // The selection is names, so that it survives a listing; -1 is none. Selected is the lead
+    // name, one of the selected names.
     void Select(const std::string& name);
+    // The lead is the first name when it is not one of them.
+    void SelectNames(std::vector<std::string> names, const std::string& lead);
     void ClearSelection();
     const Item* Selected() const;
     int64_t SelectedIndex() const;
+    // The shown items that are selected, in order.
+    std::vector<size_t> SelectedIndices() const;
+    size_t SelectedCount() const;
 
 private:
     void Start();
@@ -90,6 +108,8 @@ private:
     void Visit(const std::string& path, bool remember);
 
     DirectorySource& m_source;
+    SortKey m_sort = SortKey::Name;
+    bool m_descending = false;
     std::string m_home;
     std::string m_trash;
     std::string m_path;
@@ -105,6 +125,8 @@ private:
     std::vector<size_t> m_visible;
     std::string m_selected;
     bool m_has_selection = false;
+    // Sorted, without the lead.
+    std::vector<std::string> m_others;
 };
 
 } // namespace FeatherOS::FilesApp

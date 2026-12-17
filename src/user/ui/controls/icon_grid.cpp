@@ -7,6 +7,7 @@
 #include "../layout.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace FeatherOS::UI
 {
@@ -21,6 +22,8 @@ constexpr uint16_t KeyRight = 106;
 constexpr uint16_t KeyEnd = 107;
 constexpr uint16_t KeyDown = 108;
 constexpr uint16_t KeyKeypadEnter = 96;
+constexpr uint16_t KeyA = 30;
+constexpr uint32_t BandAlpha = 0x33;
 
 std::string_view TrimSpaces(std::string_view text)
 {
@@ -50,6 +53,8 @@ size_t IconGrid::Add(Item item)
         return None;
     }
     m_items.push_back(std::move(item));
+    m_marks.push_back(false);
+    m_word_stale = true;
     m_keys.Add();
     if (m_items.size() == 1)
     {
@@ -84,8 +89,24 @@ void IconGrid::RemoveItem(size_t index)
         return;
     }
     m_items.erase(m_items.begin() + static_cast<std::ptrdiff_t>(index));
+    if (m_marks[index])
+    {
+        --m_mark_count;
+    }
+    m_marks.erase(m_marks.begin() + static_cast<std::ptrdiff_t>(index));
+    m_word_stale = true;
     m_keys.Remove(index);
     m_hover = None;
+    m_pending = None;
+    m_collapsed_cell = None;
+    if (m_anchor == index)
+    {
+        m_anchor = None;
+    }
+    else if (m_anchor != None && m_anchor > index)
+    {
+        --m_anchor;
+    }
     if (m_items.empty())
     {
         m_selected = None;
@@ -97,6 +118,19 @@ void IconGrid::RemoveItem(size_t index)
     else if (m_selected != None && m_selected == index)
     {
         m_selected = std::min(index, m_items.size() - 1);
+    }
+    if (m_multiple && m_selected != None && !m_marks[m_selected])
+    {
+        if (m_mark_count > 0)
+        {
+            m_selected = static_cast<size_t>(std::find(m_marks.begin(), m_marks.end(), true) -
+                                             m_marks.begin());
+        }
+        else
+        {
+            m_marks[m_selected] = true;
+            m_mark_count = 1;
+        }
     }
     if (m_items.empty())
     {
@@ -115,6 +149,12 @@ void IconGrid::Clear()
         return;
     }
     m_items.clear();
+    m_marks.clear();
+    m_mark_count = 0;
+    m_anchor = None;
+    m_pending = None;
+    m_collapsed_cell = None;
+    m_word_stale = true;
     m_keys.Clear();
     m_selected = None;
     m_hover = None;
@@ -145,6 +185,128 @@ void IconGrid::SetSelected(size_t index)
     Select(index < m_items.size() ? index : None);
 }
 
+void IconGrid::SetMultipleSelection(bool on)
+{
+    m_multiple = on;
+    std::vector<bool> marks(m_items.size(), false);
+    if (m_selected != None)
+    {
+        marks[m_selected] = true;
+    }
+    ApplyMarks(std::move(marks), m_selected);
+}
+
+bool IconGrid::IsSelected(size_t index) const
+{
+    return m_multiple ? index < m_marks.size() && m_marks[index]
+                      : index == m_selected && index != None;
+}
+
+size_t IconGrid::SelectedCount() const
+{
+    return m_multiple ? m_mark_count : (m_selected != None ? 1 : 0);
+}
+
+std::vector<size_t> IconGrid::SelectedItems() const
+{
+    std::vector<size_t> items;
+    for (size_t index = 0; index < m_items.size(); ++index)
+    {
+        if (IsSelected(index))
+        {
+            items.push_back(index);
+        }
+    }
+    return items;
+}
+
+void IconGrid::SetSelectedItems(const std::vector<size_t>& items, size_t lead)
+{
+    if (!m_multiple)
+    {
+        SetSelected(lead);
+        return;
+    }
+    std::vector<bool> marks(m_items.size(), false);
+    for (const size_t index : items)
+    {
+        if (index < marks.size())
+        {
+            marks[index] = true;
+        }
+    }
+    m_anchor = lead < marks.size() && marks[lead] ? lead : None;
+    ApplyMarks(std::move(marks), lead);
+    if (m_selected != None)
+    {
+        Reveal(CellRectangle(m_selected));
+    }
+}
+
+Rectangle IconGrid::Band() const
+{
+    return m_banding ? m_band : Rectangle{0, 0, 0, 0};
+}
+
+std::vector<bool> IconGrid::Range(size_t from, size_t to) const
+{
+    std::vector<bool> marks(m_items.size(), false);
+    for (size_t index = std::min(from, to); index <= std::max(from, to) && index < marks.size();
+         ++index)
+    {
+        marks[index] = true;
+    }
+    return marks;
+}
+
+bool IconGrid::ApplyMarks(std::vector<bool> marks, size_t lead)
+{
+    size_t count = 0;
+    bool changed = false;
+    for (size_t index = 0; index < marks.size(); ++index)
+    {
+        count += marks[index] ? 1 : 0;
+        if (marks[index] != m_marks[index])
+        {
+            InvalidateCell(index);
+            changed = true;
+        }
+    }
+    if (count == 0)
+    {
+        lead = None;
+    }
+    else if (lead >= marks.size() || !marks[lead])
+    {
+        lead = static_cast<size_t>(std::find(marks.begin(), marks.end(), true) - marks.begin());
+    }
+    m_marks = std::move(marks);
+    m_mark_count = count;
+    if (lead != m_selected)
+    {
+        m_selected = lead;
+        changed = true;
+    }
+    if (changed)
+    {
+        if (m_selected != None)
+        {
+            Reveal(CellRectangle(m_selected));
+        }
+        Notify(SemanticEvent::Selection);
+    }
+    return changed;
+}
+
+void IconGrid::ChooseMarks(std::vector<bool> marks, size_t lead)
+{
+    if (ApplyMarks(std::move(marks), lead) && m_on_changed)
+    {
+        const std::function<void(size_t)> callback = m_on_changed;
+        callback(m_selected);
+    }
+}
+
 void IconGrid::SetOnChanged(std::function<void(size_t)> callback)
 {
     m_on_changed = std::move(callback);
@@ -165,18 +327,77 @@ uint64_t IconGrid::PaintedCells() const
     return m_painted;
 }
 
-int32_t IconGrid::CellHeight(int32_t text_scale, int32_t scale)
+int32_t IconGrid::CellHeight(int32_t text_scale, int32_t scale, int32_t icon_size)
 {
-    return Saturate(2 * int64_t{ScalePx(CellPaddingY, scale)} + ScalePx(IconSize, scale) +
+    return Saturate(2 * int64_t{ScalePx(CellPaddingY, scale)} + ScalePx(icon_size, scale) +
                     ScalePx(LabelGap, scale) +
                     int64_t{LabelLines} *
                         FontSetOf(StyleOf(TypeRole::Body, text_scale)).LineHeight());
 }
 
+void IconGrid::SetIconSize(int32_t design_px)
+{
+    design_px = std::clamp(design_px, 16, MaximumIconSize);
+    if (design_px != m_icon_size)
+    {
+        m_icon_size = design_px;
+        m_word_stale = true;
+        InvalidateLayout();
+        Invalidate();
+    }
+}
+
+int32_t IconGrid::IconSizeDesign() const
+{
+    return m_icon_size;
+}
+
+void IconGrid::SetWholeWords(bool on)
+{
+    if (on != m_whole_words)
+    {
+        m_whole_words = on;
+        m_word_stale = true;
+        InvalidateLayout();
+    }
+}
+
+int32_t IconGrid::MinimumCell() const
+{
+    const int32_t floor = Px(std::max(MinimumCellWidth, m_icon_size + 2 * IconPadding));
+    if (!m_whole_words)
+    {
+        return floor;
+    }
+    if (m_word_stale || m_word_text_scale != TextScale() || m_word_scale != Scale())
+    {
+        const Text::Style style = TextStyle(TypeRole::Body);
+        int32_t widest = 0;
+        for (const Item& item : m_items)
+        {
+            std::string_view rest = item.text;
+            while (!rest.empty())
+            {
+                const size_t end = std::min(rest.find(' '), rest.size());
+                if (end > 0)
+                {
+                    widest = std::max(widest, m_cache.Width(rest.substr(0, end), style));
+                }
+                rest.remove_prefix(std::min(end + 1, rest.size()));
+            }
+        }
+        m_word_width = widest;
+        m_word_text_scale = TextScale();
+        m_word_scale = Scale();
+        m_word_stale = false;
+    }
+    return std::max(floor, Saturate(int64_t{m_word_width} + 2 * int64_t{Px(CellPaddingX)}));
+}
+
 IconGrid::Plan IconGrid::PlanFor(int32_t width) const
 {
     const int32_t inner = std::max(0, Saturate(int64_t{width} - int64_t{2} * Px(Padding)));
-    const int32_t columns = GridLayout::ColumnCount(inner, Px(MinimumCellWidth), Px(Gap));
+    const int32_t columns = GridLayout::ColumnCount(inner, MinimumCell(), Px(Gap));
     const int64_t shared = std::max<int64_t>(0, int64_t{inner} - int64_t{Px(Gap)} * (columns - 1));
     return {columns, shared / columns, shared % columns};
 }
@@ -214,7 +435,7 @@ bool IconGrid::Describe(uint32_t sub, SemanticNode* node) const
     }
     DescribeItem(node, sub, {Id(), 0}, Role::ListItem, m_items[index].text, CellRectangle(index),
                  Mask(Action::Press) | Mask(Action::Select));
-    node->states |= index == m_selected ? Mask(State::Selected) : 0;
+    node->states |= IsSelected(index) ? Mask(State::Selected) : 0;
     node->set_size = static_cast<uint32_t>(m_items.size());
     node->set_index = static_cast<uint32_t>(index + 1);
     return true;
@@ -231,7 +452,7 @@ size_t IconGrid::SemanticChildren(uint32_t sub, size_t first, NodeId* out, size_
         Rectangle visible;
         if (VisiblePart(*this, {0, 0, Bounds().width, Bounds().height}, &visible))
         {
-            const int64_t pitch = int64_t{CellHeight(TextScale(), Scale())} + Px(Gap);
+            const int64_t pitch = int64_t{CellHeight(TextScale(), Scale(), m_icon_size)} + Px(Gap);
             const int64_t columns = PlanFor(Bounds().width).columns;
             const int64_t top = std::max<int64_t>(0, (int64_t{visible.y} - Px(Padding)) / pitch);
             const int64_t bottom = std::max<int64_t>(
@@ -290,8 +511,9 @@ Rectangle IconGrid::CellAtPosition(const Plan& plan, size_t index) const
         Px(Padding) + column * plan.base + std::min(column, plan.remainder) + column * Px(Gap);
     const int64_t width = plan.base + (column < plan.remainder ? 1 : 0);
     return {Saturate(x),
-            Saturate(Px(Padding) + row * (int64_t{CellHeight(TextScale(), Scale())} + Px(Gap))),
-            Saturate(width), CellHeight(TextScale(), Scale())};
+            Saturate(Px(Padding) +
+                     row * (int64_t{CellHeight(TextScale(), Scale(), m_icon_size)} + Px(Gap))),
+            Saturate(width), CellHeight(TextScale(), Scale(), m_icon_size)};
 }
 
 Rectangle IconGrid::CellRectangle(size_t index) const
@@ -311,8 +533,8 @@ size_t IconGrid::CellAt(Point point) const
     {
         return None;
     }
-    const int64_t pitch = int64_t{CellHeight(TextScale(), Scale())} + Px(Gap);
-    if (y % pitch >= CellHeight(TextScale(), Scale()))
+    const int64_t pitch = int64_t{CellHeight(TextScale(), Scale(), m_icon_size)} + Px(Gap);
+    if (y % pitch >= CellHeight(TextScale(), Scale(), m_icon_size))
     {
         return None;
     }
@@ -363,10 +585,11 @@ void IconGrid::SplitLabel(std::string_view text, int32_t width, std::string* fir
 Size IconGrid::Measure(int32_t available_width)
 {
     const int32_t width =
-        available_width != Unbounded ? available_width : 2 * Px(Padding) + Px(MinimumCellWidth);
+        available_width != Unbounded ? available_width : 2 * Px(Padding) + MinimumCell();
     const int64_t columns = PlanFor(width).columns;
     const int64_t rows = (static_cast<int64_t>(m_items.size()) + columns - 1) / columns;
-    const int64_t height = 2 * int64_t{Px(Padding)} + rows * CellHeight(TextScale(), Scale()) +
+    const int64_t height = 2 * int64_t{Px(Padding)} +
+                           rows * CellHeight(TextScale(), Scale(), m_icon_size) +
                            std::max<int64_t>(0, rows - 1) * Px(Gap);
     return {width, Saturate(height)};
 }
@@ -446,6 +669,17 @@ size_t IconGrid::DropTarget() const
 
 void IconGrid::Select(size_t index)
 {
+    if (m_multiple)
+    {
+        m_anchor = index;
+        ApplyMarks(index == None ? std::vector<bool>(m_items.size(), false) : Range(index, index),
+                   index);
+        if (index != None)
+        {
+            Reveal(CellRectangle(index));
+        }
+        return;
+    }
     if (index == m_selected)
     {
         if (index != None)
@@ -467,7 +701,7 @@ void IconGrid::Select(size_t index)
 
 void IconGrid::Choose(size_t index)
 {
-    if (index >= m_items.size() || index == m_selected)
+    if (index >= m_items.size() || (index == m_selected && SelectedCount() == 1))
     {
         return;
     }
@@ -495,9 +729,36 @@ bool IconGrid::OnPointer(const PointerEvent& event)
     case PointerKind::Enter:
     case PointerKind::Move:
         SetHover(CellAt(event.position));
+        if (m_pending != None)
+        {
+            const int64_t dx = int64_t{event.position.x} - m_press.x;
+            const int64_t dy = int64_t{event.position.y} - m_press.y;
+            if (dx * dx + dy * dy > int64_t{Px(4)} * Px(4))
+            {
+                m_pending = None;
+            }
+        }
+        if (m_banding)
+        {
+            MoveBand(event.position);
+        }
         return false;
     case PointerKind::Leave:
         SetHover(None);
+        return false;
+    case PointerKind::Release:
+        EndBand();
+        if (const size_t pending = std::exchange(m_pending, None); pending != None)
+        {
+            m_collapsed_from = m_marks;
+            m_collapsed_cell = pending;
+            m_anchor = pending;
+            ChooseMarks(Range(pending, pending), pending);
+        }
+        return false;
+    case PointerKind::Cancel:
+        EndBand();
+        m_pending = None;
         return false;
     case PointerKind::Press:
     {
@@ -506,6 +767,10 @@ bool IconGrid::OnPointer(const PointerEvent& event)
             return false;
         }
         const size_t cell = CellAt(event.position);
+        if (m_multiple && !m_activate_on_click)
+        {
+            return PressMultiple(event, cell);
+        }
         if (cell == None)
         {
             return true;
@@ -529,8 +794,131 @@ bool IconGrid::OnPointer(const PointerEvent& event)
     }
 }
 
+bool IconGrid::PressMultiple(const PointerEvent& event, size_t cell)
+{
+    EndBand();
+    m_pending = None;
+    m_press = event.position;
+    const size_t collapsed = std::exchange(m_collapsed_cell, None);
+    const bool toggle = (event.modifiers & (Mask(Modifier::Super) | Mask(Modifier::Control))) != 0;
+    const bool shift = (event.modifiers & Mask(Modifier::Shift)) != 0;
+    if (cell == None)
+    {
+        if (!toggle && !shift)
+        {
+            m_anchor = None;
+            ChooseMarks(std::vector<bool>(m_items.size(), false), None);
+        }
+        m_banding = true;
+        m_band_modifiers = toggle ? Mask(Modifier::Super) : (shift ? Mask(Modifier::Shift) : 0);
+        m_band_base = m_marks;
+        m_band = {event.position.x, event.position.y, 0, 0};
+        return true;
+    }
+    if (toggle)
+    {
+        std::vector<bool> marks = m_marks;
+        marks[cell] = !marks[cell];
+        m_anchor = cell;
+        const size_t lead = marks[cell] ? cell : m_selected;
+        ChooseMarks(std::move(marks), lead);
+        return true;
+    }
+    if (shift)
+    {
+        if (m_anchor == None)
+        {
+            m_anchor = m_selected != None ? m_selected : cell;
+        }
+        ChooseMarks(Range(m_anchor, cell), cell);
+        return true;
+    }
+    if (event.click_count == 2 && collapsed == cell && m_collapsed_from.size() == m_items.size())
+    {
+        ChooseMarks(std::move(m_collapsed_from), cell);
+        Activate(cell);
+        return true;
+    }
+    if (m_marks[cell] && m_mark_count > 1)
+    {
+        m_pending = cell;
+        if (event.click_count == 2)
+        {
+            m_pending = None;
+            Activate(cell);
+        }
+        return true;
+    }
+    Choose(cell);
+    if (event.click_count == 2 && m_selected == cell)
+    {
+        Activate(cell);
+    }
+    return true;
+}
+
+void IconGrid::MoveBand(Point point)
+{
+    const int32_t left = std::min(point.x, m_press.x);
+    const int32_t top = std::min(point.y, m_press.y);
+    const Rectangle band{left, top, std::max(point.x, m_press.x) - left,
+                         std::max(point.y, m_press.y) - top};
+    Invalidate(m_band);
+    m_band = band;
+    Invalidate(m_band);
+    std::vector<bool> marks =
+        m_band_modifiers != 0 ? m_band_base : std::vector<bool>(m_items.size(), false);
+    size_t touched = None;
+    for (size_t index = 0; index < m_items.size(); ++index)
+    {
+        const Rectangle cell = CellRectangle(index);
+        if (cell.x < band.x + band.width && band.x < cell.x + cell.width &&
+            cell.y < band.y + band.height && band.y < cell.y + cell.height)
+        {
+            marks[index] = m_band_modifiers == Mask(Modifier::Super) ? !m_band_base[index] : true;
+            touched = index;
+        }
+    }
+    const size_t lead = m_selected != None && marks[m_selected] ? m_selected : touched;
+    m_anchor = lead;
+    ChooseMarks(std::move(marks), lead);
+}
+
+void IconGrid::EndBand()
+{
+    if (m_banding)
+    {
+        m_banding = false;
+        m_band_base.clear();
+        Invalidate(m_band);
+    }
+}
+
 bool IconGrid::OnKey(const KeyEvent& event)
 {
+    if (m_multiple && !m_items.empty())
+    {
+        const uint8_t held = event.modifiers & (Mask(Modifier::Control) | Mask(Modifier::Alt) |
+                                                Mask(Modifier::Super) | Mask(Modifier::Shift));
+        if (event.code == KeyA && held == Mask(Modifier::Super))
+        {
+            if (event.action == KeyAction::Press)
+            {
+                m_anchor = m_selected != None ? m_selected : 0;
+                ChooseMarks(std::vector<bool>(m_items.size(), true), m_anchor);
+            }
+            return true;
+        }
+        if (event.code == KeyEscape && held == 0 && m_mark_count > 0)
+        {
+            if (event.action == KeyAction::Press)
+            {
+                m_anchor = None;
+                ChooseMarks(std::vector<bool>(m_items.size(), false), None);
+            }
+            return true;
+        }
+    }
     const uint8_t blockers = Mask(Modifier::Control) | Mask(Modifier::Alt) | Mask(Modifier::Super);
     if (m_items.empty() || (event.modifiers & blockers) != 0)
     {
@@ -585,10 +973,20 @@ bool IconGrid::OnKey(const KeyEvent& event)
     default:
         return false;
     }
-    if (event.action != KeyAction::Release)
+    if (event.action == KeyAction::Release)
     {
-        Choose(target);
+        return true;
     }
+    if (m_multiple && (event.modifiers & Mask(Modifier::Shift)) != 0)
+    {
+        if (m_anchor == None)
+        {
+            m_anchor = m_selected != None ? m_selected : target;
+        }
+        ChooseMarks(Range(m_anchor, target), target);
+        return true;
+    }
+    Choose(target);
     return true;
 }
 
@@ -614,7 +1012,7 @@ void IconGrid::PaintGrid(Graphics::Canvas& canvas, const Theme& theme)
     const int64_t clip_top = int64_t{clip.y} - canvas.OriginY();
     const int64_t clip_bottom = clip_top + clip.height;
     const Plan plan = PlanFor(Bounds().width);
-    const int64_t pitch = int64_t{CellHeight(TextScale(), Scale())} + Px(Gap);
+    const int64_t pitch = int64_t{CellHeight(TextScale(), Scale(), m_icon_size)} + Px(Gap);
     const int64_t rows = (static_cast<int64_t>(m_items.size()) + plan.columns - 1) / plan.columns;
     const int64_t first_row = std::clamp<int64_t>((clip_top - Px(Padding)) / pitch, 0, rows);
     const int64_t last_row = std::min<int64_t>(rows - 1, (clip_bottom - 1 - Px(Padding)) / pitch);
@@ -627,14 +1025,19 @@ void IconGrid::PaintGrid(Graphics::Canvas& canvas, const Theme& theme)
             {
                 break;
             }
-            PaintCell(canvas, theme, CellAtPosition(plan, index), m_items[index],
-                      index == m_selected, index == m_hover);
+            PaintCell(canvas, theme, CellAtPosition(plan, index), m_items[index], IsSelected(index),
+                      index == m_hover);
             if (index == m_drop_target)
             {
                 canvas.StrokeRoundedRectangle(CellAtPosition(plan, index), Px(RadiusMedium), Px(2),
                                               theme.accent);
             }
         }
+    }
+    if (m_banding && m_band.width > 0 && m_band.height > 0)
+    {
+        canvas.FillRectangle(m_band, Graphics::WithAlpha(theme.accent, BandAlpha));
+        canvas.StrokeRoundedRectangle(m_band, 0, Px(1), theme.accent);
     }
 }
 
@@ -651,8 +1054,8 @@ void IconGrid::PaintCell(Graphics::Canvas& canvas, const Theme& theme, const Rec
     {
         canvas.FillRoundedRectangle(cell, Px(RadiusMedium), theme.raised);
     }
-    const Rectangle icon{cell.x + (cell.width - Px(IconSize)) / 2, cell.y + Px(CellPaddingY),
-                         Px(IconSize), Px(IconSize)};
+    const Rectangle icon{cell.x + (cell.width - Px(m_icon_size)) / 2, cell.y + Px(CellPaddingY),
+                         Px(m_icon_size), Px(m_icon_size)};
     if (item.app)
     {
         DrawAppTile(canvas, icon, MakeAppTile(*item.app, theme), TileStyle::Full, Scale());
@@ -681,7 +1084,7 @@ void IconGrid::PaintCell(Graphics::Canvas& canvas, const Theme& theme, const Rec
             continue;
         }
         const Rectangle area{cell.x + Px(CellPaddingX),
-                             icon.y + Px(IconSize) + Px(LabelGap) + index * line, label_width,
+                             icon.y + Px(m_icon_size) + Px(LabelGap) + index * line, label_width,
                              line};
         const Text::Layout& whole = m_cache.Lay(text, style);
         const int32_t width = whole.Extent().width;

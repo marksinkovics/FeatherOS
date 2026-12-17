@@ -125,6 +125,8 @@ char TargetLetter(Wm::OverviewKind kind)
         return 'w';
     case Wm::OverviewKind::Close:
         return 'x';
+    case Wm::OverviewKind::Remove:
+        return 'r';
     case Wm::OverviewKind::None:
         break;
     }
@@ -167,6 +169,9 @@ bool ParseTarget(const std::string& text, bool allow_close, Wm::OverviewTarget* 
         break;
     case 'x':
         kind = allow_close ? Wm::OverviewKind::Close : Wm::OverviewKind::None;
+        break;
+    case 'r':
+        kind = allow_close && number <= 9 ? Wm::OverviewKind::Remove : Wm::OverviewKind::None;
         break;
     default:
         break;
@@ -910,6 +915,8 @@ bool ParseSceneFile(const std::string& text, SceneFile* file, std::string* error
                        overview.windows.end();
             case Wm::OverviewKind::Space:
                 return target.id <= overview.workspaces;
+            case Wm::OverviewKind::Remove:
+                return overview.workspaces > 1 && target.id <= overview.workspaces;
             case Wm::OverviewKind::Add:
                 return overview.workspaces < 9;
             case Wm::OverviewKind::None:

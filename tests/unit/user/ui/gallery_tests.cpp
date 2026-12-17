@@ -120,6 +120,7 @@ const std::vector<Stop>& Stops()
         {UI::Role::Switch, "Wi-Fi", {KeySpace}, "toggled Wi-Fi off"},
         {UI::Role::Switch, "Do Not Disturb", {KeySpace}, "toggled Do Not Disturb on"},
         {UI::Role::SegmentedControl, "Range", {KeyRight}, "selected Week"},
+        {UI::Role::Button, "Sort order", {KeyDown, KeyDown, KeyEnter}, "chose Date modified"},
         {UI::Role::Slider, "Sample slider", {KeyRight}, "changed Slider 63"},
         {UI::Role::TabList, "Sample tabs", {KeyRight}, "selected tab Sharing"},
         {UI::Role::SegmentedControl, "Tab position", {KeyRight}, "tab position 1"},
@@ -137,6 +138,12 @@ const std::vector<Stop>& Stops()
         {UI::Role::Table, "Sample table", {KeyDown}, "selected wickdeep"},
         {UI::Role::IconGrid, "Sample icons", {KeyRight}, "selected Files"},
         {UI::Role::TextArea, "Sample text", {}, ""},
+        {UI::Role::Button, "Open details", {}, ""},
+        {UI::Role::Button, "Back", {KeySpace}, "activated Back"},
+        {UI::Role::Button, "Forward", {KeySpace}, "activated Forward"},
+        {UI::Role::Button, "Up", {KeySpace}, "activated Up"},
+        {UI::Role::TextField, "Sample path", {KeyEnter}, "entered Sample path"},
+        {UI::Role::Slider, "Sample icon size", {KeyRight}, "changed Slider 63"},
     };
     return stops;
 }
@@ -167,9 +174,15 @@ TEST_CASE("ui gallery: the window has a role and a name, and its sections come i
     CHECK(content->Label() == "UI Elements");
 
     std::vector<std::string> sections;
+    size_t depth = 0;
     for (const UI::WalkedNode& entry : UI::WalkTree(gallery.window))
     {
-        if (entry.node.role == UI::Role::Group)
+        if (entry.node.role != UI::Role::Group)
+        {
+            continue;
+        }
+        depth = depth == 0 ? entry.depth : depth;
+        if (entry.depth == depth)
         {
             sections.emplace_back(entry.node.name);
         }
@@ -188,7 +201,9 @@ TEST_CASE("ui gallery: the window has a role and a name, and its sections come i
                                                "Scroll bars",
                                                "Type: Inter and JetBrains Mono, regular only",
                                                "Table, icons and text area",
-                                               "History graphs"};
+                                               "History graphs",
+                                               "Navigation stack",
+                                               "Toolbar and bottom bar"};
     CHECK(sections == expected);
 }
 
@@ -289,6 +304,12 @@ TEST_CASE("ui gallery: each control is operated by key and says what it did (T24
         }
     }
     // The radio's key moved the focus on with the selection, and the text area takes typing.
+    for (int back = 0; back < 6; ++back)
+    {
+        gallery.driver.Tap(KeyTab, Shift);
+    }
+    REQUIRE(gallery.window.Focus() != nullptr);
+    CHECK(gallery.window.Focus()->Label() == "Sample text");
     gallery.driver.Type("x");
     CHECK(gallery.lines.back() == "edited Sample text");
     // The notification button last: a toast is a layer with a close button that Tab reaches.
@@ -316,10 +337,15 @@ TEST_CASE("ui gallery: the scroll bar sample scrolls both ways and a focused con
     CHECK(sample->HorizontalBarShown());
     CHECK(sample->VerticalBarShown());
     CHECK(sample->ViewportSize().height + UI::ScrollView::Gutter == 114);
-    // Tab to the text area, the last stop: the page scrolls to show it.
+    // Tab back from the last stop to the text area: the page scrolls to show it.
     auto* page = static_cast<UI::ScrollView*>(gallery.Find(UI::Role::ScrollView, "Gallery"));
     REQUIRE(page != nullptr);
     CHECK(page->OffsetY() == 0);
+    for (int back = 0; back < 6; ++back)
+    {
+        gallery.driver.Tap(KeyTab, Shift);
+    }
+    CHECK(gallery.window.Focus()->Label() == "Open details");
     gallery.driver.Tap(KeyTab, Shift);
     CHECK(gallery.window.Focus()->Label() == "Sample text");
     CHECK(page->OffsetY() > 0);
@@ -443,8 +469,8 @@ TEST_CASE("ui gallery: a text field has no menu of its own yet, so the page's op
 namespace
 {
 
-constexpr uint32_t GalleryPins[UI::ThemeCount] = {0x3b31c48c, 0x69e720ee, 0x60553677, 0x951a39c3,
-                                                  0x163059ae, 0x2beb81e4, 0xc983fddb, 0x3db44131};
+constexpr uint32_t GalleryPins[UI::ThemeCount] = {0x0a3163e1, 0x0a3815a1, 0x074f48df, 0x98b4745f,
+                                                  0xe31c904f, 0x3f08a77e, 0x65e3ad29, 0x63d0c9fd};
 
 } // namespace
 
@@ -476,7 +502,7 @@ namespace
 {
 
 constexpr uint32_t GalleryPins200[UI::ThemeCount] = {
-    0x678b316e, 0x36295fab, 0xcb2d1ff0, 0x189505d1, 0x3ca5f2c7, 0x701e6e8c, 0x3844a0fa, 0x976e7f90};
+    0x167aa89f, 0x54c86b73, 0x1800f4b5, 0x0610e9c2, 0xf26ee7ee, 0x3ea3ca53, 0x1d581286, 0x66770f68};
 
 } // namespace
 

@@ -13,6 +13,9 @@
 #include "user/ui/controls/list_view.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/label.h"
+#include "user/ui/controls/navigation_stack.h"
+#include "user/ui/controls/scroll_view.h"
+#include "user/ui/controls/combo_box.h"
 #include "user/ui/controls/segmented.h"
 #include "user/ui/controls/text_field.h"
 #include "user/ui/controls/slider.h"
@@ -35,6 +38,8 @@ namespace FeatherOS::SettingsApp
 {
 
 constexpr UI::Size WindowSize{640, 500};
+constexpr size_t GoMenu = 1;
+constexpr size_t BackRow = 1;
 // The bar, a title bar and the default dock's zone, in design pixels.
 constexpr int32_t WindowReservedHeight = 122;
 // WindowSize, lower where the output cannot hold it between the bar and the dock (200% of 1080
@@ -111,9 +116,9 @@ protected:
     Link& operator=(const Link&) = default;
 };
 
-// The window (design M44 1.6): the grid of the four groups, and a pane with "All Settings" and its
-// rows. Rows are at most 560 wide. Changes go out at once; a row shows the shell's value, so a
-// refused or unanswered change leaves the old one.
+// The window (design M44 1.6): a navigation stack whose root is the grid of the four groups and
+// whose pushed screen is a pane with its rows. Rows are at most 560 wide. Changes go out at once; a
+// row shows the shell's value, so a refused or unanswered change leaves the old one.
 class View
 {
 public:
@@ -136,11 +141,15 @@ public:
     void Tick();
 
     const UI::MenuBarModel& Menus() const;
+    // Called when a row of the menus changes, so the application sends them again.
+    void SetOnMenusChanged(std::function<void()> callback);
 
     struct RowView
     {
         const Desktop::SettingsPanes::Row* row = nullptr;
+        // A choice is one of these: segments for a few short options, else a drop-down.
         UI::SegmentedControl* choice = nullptr;
+        UI::ComboBox* dropdown = nullptr;
         UI::Switch* toggle = nullptr;
         UI::Slider* slider = nullptr;
         UI::PushButton* button = nullptr;
@@ -156,13 +165,15 @@ public:
     const std::vector<InfoRow>& Info() const;
 
 private:
-    void BuildGrid();
+    void BuildRoot();
+    void LeavePane();
     std::unique_ptr<UI::Box> BuildGridBody();
     void FillGrid();
     void OpenFirstMatch();
-    void BuildPane(const Desktop::SettingsPanes::Pane& pane);
+    void BuildPane(const Desktop::SettingsPanes::Pane& pane, bool animate = false);
     void BuildRow(UI::Widget& box, const Desktop::SettingsPanes::Row& row);
     void BuildAdminRow(UI::Widget& box, const Desktop::SettingsPanes::Row& row);
+    void AddChoice(UI::Box& cell, RowView& view, const Desktop::SettingsPanes::Row& row);
     void BuildPrivacy(UI::Widget& page);
     void BuildPrivacyApp(UI::Widget& page, const PrivacyApp& app);
     void SendGrant(const Desktop::Session::GrantChange& change);
@@ -172,11 +183,13 @@ private:
     std::string ServicesStatus() const;
     std::string ServiceSignature() const;
     bool SyncServices(bool force);
-    void OpenPane(const Desktop::SettingsPanes::Pane& pane);
+    void OpenPane(const Desktop::SettingsPanes::Pane& pane, bool animate);
     void BuildMenus();
     void Refresh();
     void Change(const RowView& view, std::string_view value);
     void Send(const Outgoing& ask);
+    // `again` also asks the rows whose last ask was not answered with a value.
+    void AskPane(const Desktop::SettingsPanes::Pane& pane, bool again);
     void EjectDisk(const std::string& disk);
     void DiskEjected(const std::string& note);
     void ChangeMount(uint32_t action, const std::string& volume);
@@ -199,12 +212,16 @@ private:
     Link& m_link;
     std::function<void()> m_finish;
     UI::MenuBarModel m_menus;
+    std::function<void()> m_on_menus_changed;
     std::string m_pane;
     const Desktop::SettingsPanes::Pane* m_current = nullptr;
     std::string m_query;
     UI::TextField* m_search = nullptr;
     UI::Box* m_grid_page = nullptr;
     UI::Box* m_grid_body = nullptr;
+    UI::NavigationStack* m_stack = nullptr;
+    // The pushed screen of the open pane; a rebuild swaps its content instead of pushing again.
+    UI::ScrollView* m_pane_scroll = nullptr;
     std::vector<RowView> m_rows;
     bool m_refreshing = false;
     uint32_t m_timer = 0;

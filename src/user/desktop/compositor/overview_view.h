@@ -53,6 +53,9 @@ struct OverviewMiniLook
     bool hover = false;
     bool focused = false;
     bool drop = false;
+    // The × shows while the pointer or the keyboard is on a mini and another workspace is left.
+    bool remove = false;
+    bool remove_hover = false;
     std::string name;
     std::vector<OverviewMiniWindow> windows;
 };

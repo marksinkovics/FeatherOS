@@ -159,7 +159,8 @@ class Screenshot(ShellUi):
         yield from self.Wait("Settings drawn")
         # As in APPS_PART=settings: Tab focuses the search field, and
         # "desktop" then Return opens the Desktop pane; there the second Tab
-        # reaches the folder, which Right moves to Pictures.
+        # reaches the folder's drop-down: Down opens it, Down and Return choose
+        # Pictures.
         self.Tap("tab")
         time.sleep(0.5)
         for letter in "desktop":
@@ -167,7 +168,7 @@ class Screenshot(ShellUi):
             time.sleep(0.3)
         self.Tap("ret")
         yield from self.Wait("the Desktop pane")
-        for key in ("tab", "tab", "right"):
+        for key in ("tab", "tab", "down", "down", "ret"):
             self.Tap(key)
             time.sleep(0.5)
         yield from self.Wait("the setting applied")

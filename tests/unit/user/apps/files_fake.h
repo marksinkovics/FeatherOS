@@ -28,6 +28,7 @@ struct FakeNode
     uint32_t owner = 0;
     uint32_t group = 0;
     int64_t changed = 0;
+    int64_t modified = 0;
 };
 
 struct FakeVolume
@@ -807,6 +808,7 @@ private:
         info.owner = node.owner;
         info.group = node.group;
         info.changed = node.changed;
+        info.modified = node.modified;
         return info;
     }
     int64_t NewHandle(const std::string& path, const FakeNode& node, bool write)

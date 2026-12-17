@@ -44,7 +44,7 @@ constexpr uint16_t KeyEnter = 28;
 constexpr uint16_t KeyM = 50;
 constexpr uint16_t KeyDown = 108;
 // The page's Tab stops up to the menu button (tools/smoke/cases/elements.py).
-constexpr int TabsToMenu = 19;
+constexpr int TabsToMenu = 20;
 
 struct Gallery
 {

@@ -49,6 +49,10 @@ public:
     Memory Find(int descriptor) const;
     Link& LinkOf(Desktop::ClientId client);
     std::map<Desktop::ClientId, Link>& Links();
+    // The compositor runs after every write of a client, as when it is scheduled between two
+    // messages of a slow client.
+    void SetPumpOnWrite(bool on);
+    bool PumpOnWrite() const;
     // All the bytes ever mapped for the server.
     uint64_t Mapped() const;
 
@@ -68,6 +72,7 @@ private:
     std::multimap<const uint32_t*, Memory> m_mappings;
     std::map<Desktop::ClientId, Link> m_links;
     int m_next_descriptor = 100;
+    bool m_pump_on_write = false;
     uint64_t m_mapped = 0;
 };
 

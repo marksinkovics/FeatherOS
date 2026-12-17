@@ -580,6 +580,33 @@ TEST_CASE("the x is a round 22 px button at the item's top-right padding corner,
     CHECK(Tuple(close) == Tuple(Wm::Rectangle{100 + 300 - 2 - 22 + 6, 200 + 2 - 6, 22, 22}));
 }
 
+TEST_CASE("a mini has a round x at its top-right corner while more than one workspace is left",
+          "[overview]")
+{
+    const Overview overview = Placed(Config({1024, 768}), 3);
+    const Wm::OverviewColumn& column = overview.Plan().columns[1];
+    const Wm::Rectangle close = Wm::OverviewClosePlace(column.mini);
+    const Wm::OverviewTarget remove{Wm::OverviewKind::Remove, column.workspace};
+    CHECK(overview.TargetAt(close.x + close.width / 2, close.y + close.height / 2) == remove);
+    // The square's corner is outside the circle.
+    CHECK(overview.TargetAt(close.x, close.y) != remove);
+    Overview other = Placed(Config({1024, 768}), 3);
+    other.SetHover({Wm::OverviewKind::Remove, 5});
+    CHECK(other.Hover().kind == Wm::OverviewKind::None);
+    other.SetHover(remove);
+    CHECK(other.Hover() == remove);
+    other.SetFocus(remove);
+    CHECK(other.Focus().kind == Wm::OverviewKind::None);
+
+    const Overview single = Placed(Config({1024, 768}, 28, 1), 3);
+    const Wm::Rectangle only = Wm::OverviewClosePlace(single.Plan().columns[0].mini);
+    CHECK(single.TargetAt(only.x + only.width / 2, only.y + only.height / 2).kind !=
+          Wm::OverviewKind::Remove);
+    Overview alone = Placed(Config({1024, 768}, 28, 1), 3);
+    alone.SetHover({Wm::OverviewKind::Remove, 1});
+    CHECK(alone.Hover().kind == Wm::OverviewKind::None);
+}
+
 TEST_CASE("targets: a mini, Add, an x (round), an item, and nothing in the gaps, the hint and "
           "outside the main area",
           "[overview]")
@@ -1242,6 +1269,32 @@ TEST_CASE("a hovered or focused item has the accent's border and the x; the x un
     CHECK(!rig.Apply());
 }
 
+TEST_CASE("a hovered or keyboard-focused mini shows the x while more than one workspace is left",
+          "[overview]")
+{
+    ViewRig rig;
+    rig.Show(3);
+    const Wm::Rectangle two = rig.overview.Plan().columns[1].mini;
+    const Wm::Rectangle close = Wm::OverviewClosePlace(two);
+    const auto inside = [&](const Graphics::Surface& picture)
+    { return rig.At(picture, close.x + 3, close.y + close.height / 2); };
+    const uint32_t bare = inside(rig.Picture());
+    CHECK(bare != (rig.theme.raised & 0xFFFFFF));
+    rig.overview.SetHover({Wm::OverviewKind::Space, 2});
+    REQUIRE(rig.Apply());
+    CHECK(inside(rig.Picture()) == (rig.theme.raised & 0xFFFFFF));
+    rig.overview.SetHover({Wm::OverviewKind::Remove, 2});
+    REQUIRE(rig.Apply());
+    CHECK(inside(rig.Picture()) == (rig.theme.accent_soft & 0xFFFFFF));
+    rig.overview.SetHover({});
+    rig.overview.SetFocus({Wm::OverviewKind::Space, 2});
+    REQUIRE(rig.Apply());
+    CHECK(inside(rig.Picture()) == (rig.theme.raised & 0xFFFFFF));
+    rig.overview.SetFocus({});
+    REQUIRE(rig.Apply());
+    CHECK(inside(rig.Picture()) == bare);
+}
+
 TEST_CASE("a hovered mini has the muted border, the keyboard's and a drop's the accent's, and a "
           "drop is filled soft",
           "[overview]")
@@ -1251,9 +1304,10 @@ TEST_CASE("a hovered mini has the muted border, the keyboard's and a drop's the 
     const Wm::OverviewPlan& plan = rig.overview.Plan();
     const Wm::Rectangle two = plan.columns[1].mini;
     const Wm::Rectangle three = plan.columns[2].mini;
-    // Clear of the dragged thumbnail, which the drop test centres on the mini's corner.
+    // Clear of the dragged thumbnail, which the drop test centres on the mini's corner, and of the
+    // x of a mini that is hovered or has the keyboard.
     const auto top = [&](const Graphics::Surface& picture, const Wm::Rectangle& mini)
-    { return rig.At(picture, mini.x + 140, mini.y); };
+    { return rig.At(picture, mini.x + 100, mini.y); };
     CHECK(top(rig.Picture(), two) == (rig.theme.line & 0xFFFFFF));
     rig.overview.SetHover({Wm::OverviewKind::Space, 2});
     REQUIRE(rig.Apply());

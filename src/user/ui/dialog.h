@@ -41,8 +41,9 @@ struct DialogButton
     std::function<void()> action;
 };
 
-// A widget between a dialog's title and its buttons, and the box it wants: the box is as wide
-// and as high as the window allows up to `size`. `focus` (inside `widget`) takes the focus when
+// A widget between a dialog's title and its buttons, and the box it wants: `size` is the whole
+// box, not the widget, and the box is higher when the widget measures more. The window's size
+// less the margins bounds both. `focus` (inside `widget`) takes the focus when
 // the dialog opens, else the default button does.
 class DialogBox;
 

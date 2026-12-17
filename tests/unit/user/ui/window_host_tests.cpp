@@ -354,9 +354,18 @@ TEST_CASE("ui window host: pointer, key and close events", "[ui][window_host]")
     event = rig.Next();
     CHECK(event.button == UI::Button::Left);
     CHECK_FALSE(event.pressed);
-    // A button the toolkit has no name for is dropped, its release too.
+    // The side button is the toolkit's back button, as BTN_BACK is.
     rig.peer.Say(surface, W::PointerButton{0x113, 1, 103, 0});
-    rig.peer.Say(surface, W::PointerButton{0x113, 0, 104, 0});
+    event = rig.Next();
+    CHECK(event.button == UI::Button::Back);
+    CHECK(event.pressed);
+    rig.peer.Say(surface, W::PointerButton{0x116, 0, 104, 0});
+    event = rig.Next();
+    CHECK(event.button == UI::Button::Back);
+    CHECK_FALSE(event.pressed);
+    // A button the toolkit has no name for is dropped, its release too.
+    rig.peer.Say(surface, W::PointerButton{0x117, 1, 103, 0});
+    rig.peer.Say(surface, W::PointerButton{0x117, 0, 104, 0});
     CHECK(rig.Idle());
 
     // Notches count up on the wire and down in the toolkit.

@@ -49,6 +49,17 @@ KEPT = "keep"
 TRASHED = "gone"
 # Deleted with Shift+Delete and its question: in neither folder nor trash.
 DELETED = "doomed"
+# Files opens in the list view; cases that click or wait for icons pin the
+# icon view through the person's Files preferences.
+FILES_PREFERENCES = f"{HOME}/Library/files"
+ICON_VIEW_SETUP = (
+    f"mkdir {HOME}/Library",
+    f"mkdir {FILES_PREFERENCES}",
+    f"write {FILES_PREFERENCES}/preferences files.view=icons",
+    f"chown 1000 {HOME}/Library",
+    f"chown 1000 {FILES_PREFERENCES}",
+    f"chown 1000 {FILES_PREFERENCES}/preferences",
+)
 
 # Calculator keys by pointer: the window's content is 250 x 340 under a
 # border and a title bar; the display is about 40 px under the 12 px margin and
@@ -67,6 +78,7 @@ PARTS = (
     "files",
     "settings",
     "settings-more",
+    "settings-nav",
     "notes",
     "tasks",
     "tasks-admin",
@@ -78,6 +90,8 @@ PARTS = (
     "portal",
     "portalnotes",
     "deliver",
+    "filesnew",
+    "fileslist",
     "portaldrop",
     "grants",
     "fullaccess",
@@ -179,6 +193,18 @@ SETTINGS_ADMIN_PAGE = b"<h1>FeatherOS</h1>"
 SETTINGS_ADMIN_TIMEOUT_SECONDS = 600
 
 
+def SettingsOpen(query, pane, first=False):
+    """Opens a pane through the root's search: the grid shows only what is
+    in view, and the System group lies below it."""
+    timeout = 600000 if first else 60000
+    return (
+        f"wait TextField Search --timeout {timeout}",
+        f"do TextField Search SetText {query}",
+        f"wait ListItem {pane} --timeout 60000",
+        f"do ListItem {pane} Press",
+    )
+
+
 def SettingsAdminChange(current, new):
     return (
         "wait Button 'Change Password' Enabled --timeout 600000",
@@ -206,15 +232,13 @@ SETTINGS_ADMIN_SCRIPTS = (
         "wait Switch 'Web server' Enabled --timeout 600000",
         "advance 3000",
         "dump",
-        "do Button 'All Settings' Press",
-        "wait ListItem Users --timeout 60000",
-        "do ListItem Users Press",
+        "do Button 'Back to Settings' Press",
+        *SettingsOpen("Users", "Users"),
         *SettingsAdminChange(
             SETTINGS_ADMIN_PASSWORD_KEYS, SETTINGS_ADMIN_NEW_KEYS
         ),
-        "do Button 'All Settings' Press",
-        "wait ListItem Network --timeout 60000",
-        "do ListItem Network Press",
+        "do Button 'Back to Settings' Press",
+        *SettingsOpen("Network", "Network"),
         "wait TextField 'DNS server' Enabled --timeout 600000",
         f"do TextField 'DNS server' SetText {SETTINGS_ADMIN_DNS}",
         "advance 500",
@@ -227,16 +251,14 @@ SETTINGS_ADMIN_SCRIPTS = (
         "dump",
     ),
     (
-        "wait ListItem Users --timeout 600000",
-        "do ListItem Users Press",
+        *SettingsOpen("Users", "Users", first=True),
         *SettingsAdminChange(
             SETTINGS_ADMIN_NEW_KEYS, SETTINGS_ADMIN_PASSWORD_KEYS
         ),
     ),
     # Its own session, so no script outgrows the stage's limit.
     (
-        "wait ListItem 'Date & Time' --timeout 600000",
-        "do ListItem 'Date & Time' Press",
+        *SettingsOpen("Date", "'Date & Time'", first=True),
         "wait TextField 'Search time zones' Enabled --timeout 600000",
         "do TextField 'Search time zones' SetText kathm",
         "wait Button Apply Enabled --timeout 60000",
@@ -368,6 +390,10 @@ PORTALNOTES_SCRIPT = (
     "wait Button Open --window notes --timeout 600000",
     "do Button Open Press --window notes",
     "wait TextField Path --timeout 60000",
+    # The dialog opens unfocused below Notes (security-S8.md): a click on its
+    # uncovered corner raises it before Enter, which would go to Notes.
+    "click 690 620",
+    "click TextField Path --window portal",
     f"do TextField Path SetText {HOME}",
     "key Enter",
     f"wait ListItem '{PORTAL_ITEM}' --timeout 30000",
@@ -400,6 +426,7 @@ DELIVER_SCRIPT = (
     "click --double ListItem deliver-a.txt",
     "wait TextArea Text --window notes --timeout 120000",
     "advance 1000",
+    "dump --window notes",
     "key Super+Tab",
     "advance 1000",
     "click --double ListItem deliver-b.txt",
@@ -417,7 +444,87 @@ DELIVER_SCRIPT = (
     "dump --desktop",
 )
 
-DELIVER_NOTES_DUMP = DELIVER_SCRIPT.index("dump --window notes") + 1
+DELIVER_DUMPS = [
+    number
+    for number, step in enumerate(DELIVER_SCRIPT, 1)
+    if step == "dump --window notes"
+]
+DELIVER_FRESH_DUMP, DELIVER_NOTES_DUMP = DELIVER_DUMPS
+
+# File > New Window opens a second Files window of the same process, not a
+# second process and not only an activation of the first.
+FILESNEW_SCRIPT_PATH = "/tmp/filesnew.script"
+# Files is not told its view here: a Row is only in the list view, which Files
+# must start in.
+FILESNEW_SCRIPT = (
+    "wait Row filesnew.txt --timeout 600000",
+    "key Super+N",
+    "advance 5000",
+    "dump --desktop",
+)
+
+# View > as List through the bar's menu from the pinned icon view, then a sort
+# by Size from the list's column header: the bar shows no submenus, so View >
+# Sort By is disabled there. The bar item is clicked and its rows are chosen
+# by key (a popup's rows report bounds in the popup's own pixels, so a click on
+# them misses, and they take no Press action). The table shows the files by
+# name, then by size; the names sort the other way round from the sizes.
+FILESLIST_SCRIPT_PATH = "/tmp/fileslist.script"
+FILESLIST_FILES = (("a-big.txt", "x" * 64), ("b-small.txt", "x"))
+FILESLIST_SCRIPT = (
+    "wait ListItem b-small.txt --timeout 600000",
+    "click MenuItem View --window shell --timeout 10000",
+    "wait MenuItem 'as List' --window shell --timeout 10000",
+    "key Down Down Enter",
+    "wait Table Files --window files --timeout 10000",
+    "advance 1000",
+    "dump --window files",
+    "click ColumnHeader Size --window files --timeout 10000",
+    "advance 1000",
+    "dump --window files",
+)
+FILESLIST_DUMPS = [
+    number
+    for number, step in enumerate(FILESLIST_SCRIPT, 1)
+    if step.startswith("dump")
+]
+
+# Settings' navigation stack: a pane pushed from the root, popped by its back
+# button, by Go > Back in the bar and by Escape.
+SETTINGSNAV_SCRIPT_PATH = "/tmp/settingsnav.script"
+SETTINGSNAV_BACK = "Back to Settings"
+SETTINGSNAV_SCRIPT = (
+    "wait ListItem Appearance --timeout 600000",
+    "do ListItem Appearance Press",
+    f"wait Button '{SETTINGSNAV_BACK}' --timeout 10000",
+    "advance 1000",
+    "dump --window settings",
+    f"do Button '{SETTINGSNAV_BACK}' Press",
+    "wait ListItem Display --timeout 10000",
+    "advance 1000",
+    "dump --window settings",
+    "do ListItem Display Press",
+    f"wait Button '{SETTINGSNAV_BACK}' --timeout 10000",
+    "advance 1000",
+    "click MenuItem Go --window shell --timeout 10000",
+    "wait MenuItem Back --window shell --timeout 10000",
+    "key Down Enter",
+    "wait ListItem Sound --timeout 10000",
+    "advance 1000",
+    "dump --window settings",
+    "do ListItem Sound Press",
+    f"wait Button '{SETTINGSNAV_BACK}' --timeout 10000",
+    "advance 1000",
+    "key Escape",
+    "wait ListItem Sound --timeout 10000",
+    "advance 1000",
+    "dump --window settings",
+)
+SETTINGSNAV_DUMPS = [
+    number
+    for number, step in enumerate(SETTINGSNAV_SCRIPT, 1)
+    if step.startswith("dump")
+]
 
 # V2 and V4: Files opens a picture of the disk (tools/create_test_disk.py) in
 # the Viewer on a double click that `uitest` makes; the window's pixels are
@@ -537,7 +644,9 @@ SETTINGS_MORE_ROWS = (
     ("24-hour", ("tab", "spc")),
     ("appear", ("tab", "tab", "right", "right")),
     ("power button", ("tab", "right", "right")),
-    ("turn off the screen", ("tab", "right", "right")),
+    # Four choices with long names make a drop-down: Down opens it on the
+    # current one.
+    ("turn off the screen", ("tab", "down", "down", "down", "ret")),
 )
 SETTINGS_MORE_LINES = (
     "wm.snap=off",
@@ -571,10 +680,10 @@ class Apps(GamesPart, ShellUi):
         if self.apps_part not in PARTS:
             raise RuntimeError(
                 f"APPS_PART={self.apps_part} is not terminal, files, "
-                "settings, settings-more, notes, tasks, tasks-admin, "
-                "settings-admin, "
+                "settings, settings-more, settings-nav, notes, tasks, "
+                "tasks-admin, settings-admin, "
                 "viewer, viewer-jpeg, files-usb, files-drag, portal, "
-                "portalnotes, portaldrop, "
+                "portalnotes, filesnew, fileslist, portaldrop, "
                 "sound, together or games"
             )
 
@@ -592,6 +701,8 @@ class Apps(GamesPart, ShellUi):
             "portalnotes": "notes",
             "portaldrop": "portaltest,dragtest",
             "deliver": "files",
+            "filesnew": "files",
+            "fileslist": "files",
             "grants": "grantprobe",
             "fullaccess": "portaltest",
             "files": "files",
@@ -602,6 +713,7 @@ class Apps(GamesPart, ShellUi):
             "settings": "settings",
             "sound": "settings,terminal",
             "settings-more": "settings",
+            "settings-nav": "settings",
             "terminal": "terminal,terminal2",
             "together": "terminal,files,settings",
             "games": self.GamesStarted(),
@@ -649,6 +761,15 @@ class Apps(GamesPart, ShellUi):
             compositor += (
                 f" --start-role tester 'uitest --script {DELIVER_SCRIPT_PATH}'"
             )
+        if self.apps_part == "filesnew":
+            script = FILESNEW_SCRIPT_PATH
+            compositor += f" --start-role tester 'uitest --script {script}'"
+        if self.apps_part == "settings-nav":
+            script = SETTINGSNAV_SCRIPT_PATH
+            compositor += f" --start-role tester 'uitest --script {script}'"
+        if self.apps_part == "fileslist":
+            script = FILESLIST_SCRIPT_PATH
+            compositor += f" --start-role tester 'uitest --script {script}'"
         if self.apps_part == "fullaccess":
             compositor += (
                 " --start-role tester 'uitest --script "
@@ -805,6 +926,15 @@ class Apps(GamesPart, ShellUi):
             return
         if self.apps_part == "deliver":
             yield from self.DeliverMain()
+            return
+        if self.apps_part == "filesnew":
+            yield from self.FilesNewMain()
+            return
+        if self.apps_part == "fileslist":
+            yield from self.FilesListMain()
+            return
+        if self.apps_part == "settings-nav":
+            yield from self.SettingsNavMain()
             return
         if self.apps_part == "portaldrop":
             yield from self.PortalDropMain()
@@ -1125,6 +1255,8 @@ class Apps(GamesPart, ShellUi):
                 time.sleep(1)
                 self.Tap("down")
                 time.sleep(1)
+                self.Tap("down")
+                time.sleep(1)
                 self.Tap("right")
         menu, child = [
             (int(x), int(w))
@@ -1228,6 +1360,7 @@ class Apps(GamesPart, ShellUi):
         self.shell_from = 0
         lines = [
             "mkdir /tmp/apps",
+            *ICON_VIEW_SETUP,
             f"mkdir {DRAG_FOLDER}",
             f"mkdir {DRAG_FOLDER}/into",
             f"mkdir {DRAG_OTHER}",
@@ -1493,6 +1626,7 @@ class Apps(GamesPart, ShellUi):
         self.shell_from = 0
         for line in (
             "mkdir /tmp/apps",
+            *ICON_VIEW_SETUP,
             "echo name=Files > /tmp/apps/files.app",
             f"echo command=/system/files {HOME} >> /tmp/apps/files.app",
             "echo name=Viewer > /tmp/apps/viewer.app",
@@ -1902,7 +2036,7 @@ class Apps(GamesPart, ShellUi):
         while b'"QEMU USB Tablet" hid' not in self.out:
             yield
         self.shell_from = 0
-        lines = ["mkdir /tmp/apps"]
+        lines = ["mkdir /tmp/apps", *ICON_VIEW_SETUP]
         for name, text in zip("ab", DELIVER_TEXTS):
             path = f"{HOME}/deliver-{name}.txt"
             lines += [f"write {path} {text}", f"chown 1000 {path}"]
@@ -1956,10 +2090,184 @@ class Apps(GamesPart, ShellUi):
             if count != 1:
                 self.failure = f"{count} processes of {app!r} were granted"
                 return
+        # A launched document is titled with its name, not "Untitled", at a
+        # fresh start and in a running Notes.
+        fresh = Segment(self.out, DELIVER_FRESH_DUMP)[0]
+        if b"deliver-a.txt" not in fresh:
+            self.failure = f"the launched Notes window has no name: {fresh!r}"
+            return
         opened = Segment(self.out, DELIVER_NOTES_DUMP)[0]
         for text in DELIVER_TEXTS:
             if text.encode() not in opened:
                 self.failure = f"no Notes window shows {text}"
+        for name in (b"deliver-a.txt", b"deliver-b.txt"):
+            if name not in opened:
+                self.failure = f"no Notes window is named {name!r}"
+
+    def FilesNewMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        path = f"{HOME}/filesnew.txt"
+        lines = [
+            "mkdir /tmp/apps",
+            f"write {path} x",
+            f"chown 1000 {path}",
+            "cp /system/apps/files.app /tmp/apps/files.app",
+            f'echo "{FILESNEW_SCRIPT[0]}" > {FILESNEW_SCRIPT_PATH}',
+        ]
+        lines += [
+            f'echo "{line}" >> {FILESNEW_SCRIPT_PATH}'
+            for line in FILESNEW_SCRIPT[1:]
+        ]
+        for line in lines:
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Until(
+            mark,
+            "the Files window",
+            lambda scene: self.Frame(scene, "Files") is not None,
+        )
+        self.stage = "the script that opens a second Files window"
+        self.stage_limit = PORTAL_SCRIPT_SECONDS
+        while Segment(self.out, len(FILESNEW_SCRIPT))[1] is None:
+            yield
+        for number, step in enumerate(FILESNEW_SCRIPT, 1):
+            text, code = Segment(self.out, number)
+            if code != 0:
+                self.failure = (
+                    f"uitest step {number} ({step}) exited with {code}: "
+                    f"{text!r}"
+                )
+                return
+        frames = [frame["title"] for frame in self.SceneOf(0).frames]
+        if frames.count("Files") != 2:
+            self.failure = f"not two windows titled Files: {frames}"
+            return
+        count = len(
+            re.findall(rb"compositor: grant process .* app files", self.out)
+        )
+        if count != 1:
+            self.failure = f"{count} processes of Files were granted"
+
+    def ScriptStopped(self, script):
+        """A script's last step has exited, or an earlier one failed (the
+        script goes on after a failure, and a wait then never ends while the
+        compositor's time stands still)."""
+        for number in range(1, len(script) + 1):
+            code = Segment(self.out, number)[1]
+            if code is None:
+                return False
+            if code != 0:
+                return True
+        return True
+
+    def FilesListMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        lines = ["mkdir /tmp/apps", *ICON_VIEW_SETUP]
+        for name, text in FILESLIST_FILES:
+            path = f"{HOME}/{name}"
+            lines += [f"write {path} {text}", f"chown 1000 {path}"]
+        lines.append("cp /system/apps/files.app /tmp/apps/files.app")
+        lines.append(f'echo "{FILESLIST_SCRIPT[0]}" > {FILESLIST_SCRIPT_PATH}')
+        lines += [
+            f'echo "{line}" >> {FILESLIST_SCRIPT_PATH}'
+            for line in FILESLIST_SCRIPT[1:]
+        ]
+        for line in lines:
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Until(
+            mark,
+            "the Files window",
+            lambda scene: self.Frame(scene, "Files") is not None,
+        )
+        self.stage = "the script that shows Files as a list sorted by size"
+        self.stage_limit = PORTAL_SCRIPT_SECONDS
+        while not self.ScriptStopped(FILESLIST_SCRIPT):
+            yield
+        for number, step in enumerate(FILESLIST_SCRIPT, 1):
+            text, code = Segment(self.out, number)
+            if code != 0:
+                self.failure = (
+                    f"uitest step {number} ({step}) exited with {code}: "
+                    f"{text!r}"
+                )
+                return
+        big, small = (name.encode() for name, _ in FILESLIST_FILES)
+        for number, first, second, order in zip(
+            FILESLIST_DUMPS, (big, small), (small, big), ("name", "size")
+        ):
+            dump = Segment(self.out, number)[0]
+            if b'Table "Files"' not in dump:
+                self.failure = f"Files shows no list: {dump!r}"
+                return
+            at = (dump.find(first), dump.find(second))
+            if -1 in at or at[0] > at[1]:
+                self.failure = f"the list is not sorted by {order}: {dump!r}"
+                return
+
+    def SettingsNavMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        lines = [
+            "mkdir /tmp/apps",
+            "echo name=Settings > /tmp/apps/settings.app",
+            "echo command=/system/settings >> /tmp/apps/settings.app",
+            "echo role=settings >> /tmp/apps/settings.app",
+            "echo flags=single >> /tmp/apps/settings.app",
+            f'echo "{SETTINGSNAV_SCRIPT[0]}" > {SETTINGSNAV_SCRIPT_PATH}',
+        ]
+        lines += [
+            f'echo "{line}" >> {SETTINGSNAV_SCRIPT_PATH}'
+            for line in SETTINGSNAV_SCRIPT[1:]
+        ]
+        for line in lines:
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Until(
+            mark,
+            "the Settings window",
+            lambda scene: self.Frame(scene, "Settings") is not None,
+        )
+        self.stage = "the script that pushes and pops Settings panes"
+        self.stage_limit = PORTAL_SCRIPT_SECONDS
+        while not self.ScriptStopped(SETTINGSNAV_SCRIPT):
+            yield
+        for number, step in enumerate(SETTINGSNAV_SCRIPT, 1):
+            text, code = Segment(self.out, number)
+            if code != 0:
+                self.failure = (
+                    f"uitest step {number} ({step}) exited with {code}: "
+                    f"{text!r}"
+                )
+                return
+        back = f'Button "{SETTINGSNAV_BACK}"'.encode()
+        pushed, *popped = (
+            Segment(self.out, number)[0] for number in SETTINGSNAV_DUMPS
+        )
+        if back not in pushed or b'ListItem "Display"' in pushed:
+            self.failure = f"Appearance was not pushed: {pushed!r}"
+            return
+        for how, dump in zip(("its button", "Go > Back", "Escape"), popped):
+            if back in dump or b'ListItem "Appearance"' not in dump:
+                self.failure = f"{how} did not pop the pane: {dump!r}"
+                return
 
     def FullAccessMain(self):
         self.stage = "waiting for the keyboard and the tablet"

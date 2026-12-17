@@ -26,6 +26,10 @@ public:
         // The bar needs the layer's keyboard (ShellFocus) while an item has it, and gives it back.
         std::function<void(bool on)> keyboard;
         std::function<void(const std::string& line)> say;
+        // The Feather item opens the shell's popover rather than a menu; false when it did not
+        // open. Without these hooks it opens the model's menu.
+        std::function<bool()> open_feather;
+        std::function<void()> close_feather;
     };
 
     BarController(const BarModel& model, Hooks hooks);
@@ -46,12 +50,16 @@ public:
     void Release();
     // After the model was arranged again.
     void Refresh();
+    // The Feather popover went by itself: a choice, Escape or a press elsewhere.
+    void FeatherClosed();
 
 private:
     void Track(bool changed, bool by_key = false);
     void Apply();
     void OpenMenu(size_t item);
     void MenuClosed();
+    bool OpensPopover(size_t item) const;
+    void CloseFeather();
 
     BarTracking m_tracking;
     const BarModel& m_model;
@@ -62,6 +70,7 @@ private:
     bool m_replacing = false;
     bool m_by_key = false;
     bool m_keyboard = false;
+    bool m_feather_open = false;
 };
 
 } // namespace FeatherOS::Desktop::Shell

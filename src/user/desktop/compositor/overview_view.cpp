@@ -67,6 +67,22 @@ void DrawCentredText(Canvas& canvas, const Rectangle& rectangle, const std::stri
     canvas.DrawText(body, rectangle.x + (rectangle.width - width) / 2, y, text.c_str(), color);
 }
 
+void PaintClose(Canvas& canvas, const OverviewLook& look, const Rectangle& frame, bool hover)
+{
+    const UI::Theme& theme = look.theme;
+    const Rectangle place = Wm::OverviewClosePlace(frame, look.scale);
+    const int32_t line = Wm::Px(1, look.scale);
+    canvas.FillRoundedRectangle(place, place.width / 2, theme.line);
+    canvas.FillRoundedRectangle(
+        {place.x + line, place.y + line, place.width - 2 * line, place.height - 2 * line},
+        place.width / 2 - line, hover ? theme.accent_soft : theme.raised);
+    const int32_t glyph = Wm::Px(12, look.scale);
+    UI::DrawGlyph(
+        canvas, UI::GlyphId::Close,
+        {place.x + (place.width - glyph) / 2, place.y + (place.height - glyph) / 2, glyph, glyph},
+        theme.text);
+}
+
 void PaintMini(Canvas& canvas, const OverviewLook& look, const OverviewMiniLook& mini)
 {
     const UI::Theme& theme = look.theme;
@@ -112,6 +128,10 @@ void PaintMini(Canvas& canvas, const OverviewLook& look, const OverviewMiniLook&
                                   accent ? theme.accent : (mini.hover ? theme.muted : theme.line));
     DrawCentredText(canvas, mini.column.label, mini.name, mini.current ? theme.text : theme.muted,
                     scale);
+    if (mini.remove)
+    {
+        PaintClose(canvas, look, box, mini.remove_hover);
+    }
 }
 
 void PaintItem(Canvas& canvas, const OverviewLook& look, const OverviewItemLook& item)
@@ -137,22 +157,6 @@ void PaintItem(Canvas& canvas, const OverviewLook& look, const OverviewItemLook&
     PaintThumbnail(canvas, look.thumbnails, item.window, item.minimized, area, item.tile, theme,
                    look.scale);
     PaintAppLabel(canvas, item.place.label, item.tile, item.name, theme.text, look.scale);
-}
-
-void PaintClose(Canvas& canvas, const OverviewLook& look, const OverviewItemLook& item)
-{
-    const UI::Theme& theme = look.theme;
-    const Rectangle place = Wm::OverviewClosePlace(item.place.ring, look.scale);
-    const int32_t line = Wm::Px(1, look.scale);
-    canvas.FillRoundedRectangle(place, place.width / 2, theme.line);
-    canvas.FillRoundedRectangle(
-        {place.x + line, place.y + line, place.width - 2 * line, place.height - 2 * line},
-        place.width / 2 - line, item.close_hover ? theme.accent_soft : theme.raised);
-    const int32_t glyph = Wm::Px(12, look.scale);
-    UI::DrawGlyph(
-        canvas, UI::GlyphId::Close,
-        {place.x + (place.width - glyph) / 2, place.y + (place.height - glyph) / 2, glyph, glyph},
-        theme.text);
 }
 
 // The thumbnail of the dragged window at 60 percent, drawn whole into a surface of its own so that
@@ -212,7 +216,8 @@ bool OverviewLook::SameAs(const OverviewLook& other) const
         const OverviewMiniLook& a = minis[index];
         const OverviewMiniLook& b = other.minis[index];
         if (a.column.workspace != b.column.workspace || a.current != b.current ||
-            a.hover != b.hover || a.focused != b.focused || a.drop != b.drop || a.name != b.name ||
+            a.hover != b.hover || a.focused != b.focused || a.drop != b.drop ||
+            a.remove != b.remove || a.remove_hover != b.remove_hover || a.name != b.name ||
             !Same(a.column.mini, b.column.mini) || !Same(a.column.label, b.column.label) ||
             a.windows.size() != b.windows.size())
         {
@@ -305,8 +310,12 @@ OverviewLook MakeOverviewLook(const Wm::Overview& overview,
         const Wm::OverviewKind kind =
             column.workspace == 0 ? Wm::OverviewKind::Add : Wm::OverviewKind::Space;
         const Wm::OverviewTarget self{kind, column.workspace};
-        mini.hover = overview.Hover() == self;
+        const Wm::OverviewTarget remove{Wm::OverviewKind::Remove, column.workspace};
+        mini.remove_hover = overview.Hover() == remove;
+        mini.hover = overview.Hover() == self || mini.remove_hover;
         mini.focused = overview.Focus() == self;
+        mini.remove = column.workspace != 0 && overview.Config().workspaces > 1 &&
+                      (mini.hover || mini.focused);
         mini.drop = column.workspace != 0 && overview.DropWorkspace() == column.workspace;
         mini.name = column.workspace == 0 ? "Add" : "Workspace " + std::to_string(column.workspace);
         if (column.workspace != 0 && column.workspace <= spaces.size())
@@ -410,7 +419,7 @@ void OverviewPainter::Paint(Canvas& canvas) const
         PaintItem(canvas, look, item);
         if (item.active && !item.dragged)
         {
-            PaintClose(canvas, look, item);
+            PaintClose(canvas, look, item.place.ring, item.close_hover);
         }
     }
     if (!look.empty.empty())

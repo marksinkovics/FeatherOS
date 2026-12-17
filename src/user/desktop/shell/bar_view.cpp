@@ -201,8 +201,12 @@ public:
                               cue == BatteryCue::Charging ? UI::GlyphId::Bolt : UI::GlyphId::Plug,
                               {cue_left, glyph_top, glyph, glyph}, color);
             }
-            DrawText(canvas, model.BatteryLabel(), true, color,
-                     cue == BatteryCue::None ? cue_left : cue_left + glyph + Px(BarItemSpacing));
+            if (model.BatteryPercent())
+            {
+                DrawText(canvas, model.BatteryLabel(), true, color,
+                         cue == BatteryCue::None ? cue_left
+                                                 : cue_left + glyph + Px(BarItemSpacing));
+            }
             break;
         }
         case BarItemKind::Network:

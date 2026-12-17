@@ -246,6 +246,19 @@ void Desk::SetWorkspaceCount(uint32_t count)
     m_refresh = true;
 }
 
+bool Desk::RemoveWorkspace(uint32_t workspace)
+{
+    if (!m_manager.RemoveWorkspace(workspace))
+    {
+        return false;
+    }
+    m_switch_pending = false;
+    m_server->EndPopups(0);
+    m_dirty = true;
+    m_refresh = true;
+    return true;
+}
+
 void Desk::SetOutput(int32_t width, int32_t height)
 {
     EndAnimations();
@@ -2061,6 +2074,9 @@ void Desk::DoShellAction(const Event& event)
         break;
     case Wire::ActionSetWorkspaceCount:
         SetWorkspaceCount(event.value);
+        break;
+    case Wire::ActionRemoveWorkspace:
+        RemoveWorkspace(event.value);
         break;
     case Wire::ActionShowDesktop:
         m_manager.ShowDesktop();
@@ -4206,6 +4222,7 @@ void Desk::OverviewRelease(bool cancelled)
     case Wm::OverviewKind::Space:
     case Wm::OverviewKind::Add:
     case Wm::OverviewKind::Close:
+    case Wm::OverviewKind::Remove:
         if (at == grab.target)
         {
             ActivateOverview(grab.target);
@@ -4266,6 +4283,9 @@ void Desk::ActivateOverview(const Wm::OverviewTarget& target)
     case Wm::OverviewKind::Close:
         CloseWindow(target.id);
         break;
+    case Wm::OverviewKind::Remove:
+        RemoveWorkspace(target.id);
+        break;
     case Wm::OverviewKind::None:
         break;
     }
@@ -4324,6 +4344,10 @@ bool Desk::OverviewKey(uint16_t code, KeyKind kind, uint32_t modifiers)
     if (code == CodeEnter || code == CodeKeypadEnter || code == CodeSpace)
     {
         ActivateOverview(focus);
+    }
+    else if (code == CodeDelete && focus.kind == Wm::OverviewKind::Space)
+    {
+        RemoveWorkspace(focus.id);
     }
     else if (code == CodeDelete && focus.kind == Wm::OverviewKind::Window)
     {

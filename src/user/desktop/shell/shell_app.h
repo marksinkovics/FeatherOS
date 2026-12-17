@@ -194,7 +194,7 @@ private:
     void UnwatchDisk();
     void ToggleNotices();
     void ToggleCalendar();
-    void ToggleFeather();
+    bool OpenFeather();
     void RunFeatherSide(size_t index);
     void NoteFeatherRecent(std::string_view id);
     // Seconds since 1970 of the bar's clock: the fixed one, else the system's.
@@ -266,6 +266,7 @@ private:
     void CloseFocused() override;
     void MoveFocusedToWorkspace(uint32_t workspace) override;
     void GoToWorkspace(uint32_t workspace) override;
+    void RemoveWorkspace(uint32_t workspace);
     void ShowDesktop() override;
     void SetThemeFamily(uint32_t family) override;
     void SetThemeMode(ThemeMode mode) override;

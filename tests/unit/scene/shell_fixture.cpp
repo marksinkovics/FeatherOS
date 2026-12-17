@@ -78,8 +78,8 @@ Session::AskError FakeDesktop::EndSession(uint32_t kind, Session::Answer* answer
 
 ShellScene::ShellScene(int32_t width, int32_t height, const std::vector<std::string>& pinned,
                        Desktop::Shell::DockPosition position, bool icons,
-                       const std::string& settings)
-    : scene(width, height), desktop(scene)
+                       const std::string& settings, int32_t scale)
+    : scene(width, height, scale), desktop(scene)
 {
     program = &scene.LaunchShell("shell");
     program->SetStill(true);

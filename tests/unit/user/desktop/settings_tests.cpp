@@ -228,6 +228,32 @@ TEST_CASE("snapping, wrapping and the 24-hour clock are keys, and snapping and w
     CHECK(Parse(FormatSettings(read) + "\n").clock_24h == read.clock_24h);
 }
 
+TEST_CASE("settings: bar.battery_percent is an on/off key, on by default, and round-trips",
+          "[settings]")
+{
+    Settings settings = DefaultSettings();
+    bool changed = false;
+    CHECK(settings.battery_percent);
+    CHECK(SettingAnswer("bar.battery_percent", &settings, &changed) == "bar.battery_percent=on");
+    CHECK(SettingAnswer("bar.battery_percent=off", &settings, &changed) ==
+          "bar.battery_percent=off");
+    CHECK(changed);
+    CHECK_FALSE(settings.battery_percent);
+    CHECK(SettingAnswer("bar.battery_percent=maybe", &settings, &changed) ==
+          "bar.battery_percent=");
+    CHECK(SettingAnswer("bar.battery_percent=off", &settings, &changed) ==
+          "bar.battery_percent=off");
+    CHECK_FALSE(changed);
+    // The Menu Bar switch for the item itself is a different key and leaves bar.items alone.
+    CHECK(settings.bar_items == DefaultSettings().bar_items);
+
+    const Settings read = Parse("bar.battery_percent=off\n");
+    CHECK_FALSE(read.battery_percent);
+    const Settings again = Parse(FormatSettings(read) + "\n");
+    CHECK_FALSE(again.battery_percent);
+    CHECK(Parse("").battery_percent);
+}
+
 TEST_CASE("the look carries the theme, the flags and the counts", "[settings]")
 {
     const Wire::SetLook defaults = LookOf(DefaultSettings());
@@ -241,10 +267,10 @@ TEST_CASE("the look carries the theme, the flags and the counts", "[settings]")
     const Wire::SetLook look = LookOf(Changed());
     CHECK(look.theme == 5);
     CHECK(look.accent == 5);
-    CHECK(look.flags ==
-          (Wire::LookReduceMotion | Wire::LookButtonsRight | Wire::LookPlainWallpaper |
-           Wire::LookScrollTraditional | (2U << Wire::LookLayoutShift) |
-           (80U << Wire::LookRepeatDelayShift) | (40U << Wire::LookRepeatRateShift) | Wire::LookSwapButtons));
+    CHECK(look.flags == (Wire::LookReduceMotion | Wire::LookButtonsRight |
+                         Wire::LookPlainWallpaper | Wire::LookScrollTraditional |
+                         (2U << Wire::LookLayoutShift) | (80U << Wire::LookRepeatDelayShift) |
+                         (40U << Wire::LookRepeatRateShift) | Wire::LookSwapButtons));
     CHECK(look.pointer_size == 48);
     CHECK(look.pointer_speed == 150);
     CHECK(look.workspace_count == 7);
@@ -256,11 +282,12 @@ TEST_CASE("a bad value is the default and one problem", "[settings]")
 {
     const char* const bad[] = {
         "theme.family=neon",  "theme.family=",       "theme.mode=Auto",    "theme.mode=Dark",
-        "theme.accent=red",   "motion=yes",          "mouse.primary=up",  "mouse.size=40",          "window.buttons=up",  "wallpaper=photo",
-        "workspaces.count=0", "workspaces.count=10", "workspaces.count=x", "workspaces.count=-1",
-        "dock.size=31",       "dock.size=65",        "dock.size=4x",       "notify.dnd=1",
-        "notify.seconds=7",   "notify.seconds=11",   "notify.seconds=-5",  "dock.items=Files",
-        "dock.items=a,,b",    "dock.items=a,a",      "dock.items=a,",      "dock.items=.hidden",
+        "theme.accent=red",   "motion=yes",          "mouse.primary=up",   "mouse.size=40",
+        "window.buttons=up",  "wallpaper=photo",     "workspaces.count=0", "workspaces.count=10",
+        "workspaces.count=x", "workspaces.count=-1", "dock.size=31",       "dock.size=65",
+        "dock.size=4x",       "notify.dnd=1",        "notify.seconds=7",   "notify.seconds=11",
+        "notify.seconds=-5",  "dock.items=Files",    "dock.items=a,,b",    "dock.items=a,a",
+        "dock.items=a,",      "dock.items=.hidden",
     };
     for (const char* line : bad)
     {
@@ -310,9 +337,8 @@ TEST_CASE("an empty dock list is a list, a missing one is the default", "[settin
 
 TEST_CASE("unknown keys and the keys that do nothing are kept in order", "[settings]")
 {
-    const Settings settings = Parse(
-        "zzz=1\ndock.later=on\nbar.extra=clock,cpu\ndesktop.hint=off\n"
-        "bar.hint=on\nfavorites=a,b\nrecent=c\nfuture.thing=ok\n");
+    const Settings settings = Parse("zzz=1\ndock.later=on\nbar.extra=clock,cpu\ndesktop.hint=off\n"
+                                    "bar.hint=on\nfavorites=a,b\nrecent=c\nfuture.thing=ok\n");
     REQUIRE(settings.others.size() == 8);
     CHECK(settings.others[0].first == "zzz");
     CHECK(settings.others[1] == std::make_pair(std::string("dock.later"), std::string("on")));
@@ -1024,8 +1050,8 @@ TEST_CASE("settings T20: bar.items is a list of status names, in order, and may 
           "[settings]")
 {
     CHECK(DefaultSettings().bar_items ==
-          std::vector<std::string>{"quill",   "workspaces",    "cpu",
-                                   "network", "volume", "notifications", "clock"});
+          std::vector<std::string>{"quill", "workspaces", "cpu", "battery", "network", "volume",
+                                   "notifications", "clock"});
     std::vector<std::string> problems;
     CHECK(Parse("bar.items=clock,quill\n", &problems).bar_items ==
           std::vector<std::string>{"clock", "quill"});
@@ -1111,7 +1137,8 @@ TEST_CASE("settings: power.button and power.screen_off are read, bounded and rea
                             "power.screen_off=0", "power.screen_off=20", "power.screen_off="})
     {
         changed = true;
-        CHECK(SettingAnswer(bad, &settings, &changed) == std::string(bad).substr(0, std::string(bad).find('=') + 1));
+        CHECK(SettingAnswer(bad, &settings, &changed) ==
+              std::string(bad).substr(0, std::string(bad).find('=') + 1));
         CHECK_FALSE(changed);
     }
     CHECK(settings.power_button == PowerButton::Nothing);
@@ -1138,15 +1165,16 @@ TEST_CASE("settings: the sound volume and mute are read, bounded and written bac
     CHECK(changed);
 }
 
-TEST_CASE("settings: the Menu Bar switches turn status items on and off in bar.items",
-          "[settings]")
+TEST_CASE("settings: the Menu Bar switches turn status items on and off in bar.items", "[settings]")
 {
     Settings settings = DefaultSettings();
     bool changed = false;
-    CHECK(SettingAnswer("bar.battery", &settings, &changed) == "bar.battery=off");
+    CHECK(SettingAnswer("bar.battery", &settings, &changed) == "bar.battery=on");
     CHECK(SettingAnswer("bar.cpu", &settings, &changed) == "bar.cpu=on");
     CHECK(SettingAnswer("bar.sound", &settings, &changed) == "bar.sound=on");
 
+    CHECK(SettingAnswer("bar.battery=off", &settings, &changed) == "bar.battery=off");
+    CHECK(changed);
     CHECK(SettingAnswer("bar.battery=on", &settings, &changed) == "bar.battery=on");
     CHECK(changed);
     CHECK(settings.bar_items == std::vector<std::string>{"quill", "workspaces", "cpu", "battery",
@@ -1158,8 +1186,8 @@ TEST_CASE("settings: the Menu Bar switches turn status items on and off in bar.i
     CHECK(SettingAnswer("bar.sound=off", &settings, &changed) == "bar.sound=off");
     CHECK(SettingAnswer("bar.cpu=off", &settings, &changed) == "bar.cpu=off");
     CHECK(SettingAnswer("bar.network=off", &settings, &changed) == "bar.network=off");
-    CHECK(settings.bar_items == std::vector<std::string>{"quill", "workspaces", "battery",
-                                                         "notifications", "clock"});
+    CHECK(settings.bar_items ==
+          std::vector<std::string>{"quill", "workspaces", "battery", "notifications", "clock"});
     // A new item goes before the first listed item that follows it, else last.
     CHECK(SettingAnswer("bar.network=on", &settings, &changed) == "bar.network=on");
     CHECK(SettingAnswer("bar.sound=on", &settings, &changed) == "bar.sound=on");
@@ -1174,7 +1202,25 @@ TEST_CASE("settings: the Menu Bar switches turn status items on and off in bar.i
     CHECK(settings.bar_items == std::vector<std::string>{"cpu"});
 
     CHECK(SettingAnswer("bar.cpu=maybe", &settings, &changed) == "bar.cpu=");
-    CHECK(SettingAnswer("bar.clock=off", &settings, &changed) == "bar.clock=");
+
+    for (const char* name : {"workspaces", "notifications", "clock"})
+    {
+        const std::string key = std::string("bar.") + name;
+        Settings shown = DefaultSettings();
+        CHECK(SettingAnswer(key, &shown, &changed) == key + "=on");
+        CHECK(SettingAnswer(key + "=off", &shown, &changed) == key + "=off");
+        CHECK(changed);
+        CHECK(Parse(FormatSettings(shown)).bar_items == shown.bar_items);
+        CHECK(std::find(shown.bar_items.begin(), shown.bar_items.end(), name) ==
+              shown.bar_items.end());
+        CHECK(SettingAnswer(key + "=on", &shown, &changed) == key + "=on");
+        CHECK(shown.bar_items == DefaultSettings().bar_items);
+    }
+
+    // A saved list without the battery stays without it.
+    CHECK(SettingAnswer("bar.battery",
+                        &(settings = Parse("bar.items=quill,clock\n")), &changed) ==
+          "bar.battery=off");
 
     // The switches are not written to the file: bar.items carries them.
     CHECK(FormatSettings(settings).find("bar.cpu") == std::string::npos);
@@ -1187,5 +1233,5 @@ TEST_CASE("settings: the Menu Bar switches turn status items on and off in bar.i
     const std::vector<std::string> told = ChangedSettings(before, after);
     CHECK(std::find(told.begin(), told.end(), "bar.cpu=off") != told.end());
     CHECK(std::find(told.begin(), told.end(),
-                    "bar.items=quill,workspaces,network,volume,notifications,clock") != told.end());
+                    "bar.items=quill,workspaces,battery,network,volume,notifications,clock") != told.end());
 }

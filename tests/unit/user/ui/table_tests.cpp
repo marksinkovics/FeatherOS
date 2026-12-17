@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <numeric>
@@ -489,6 +490,71 @@ TEST_CASE("ui table sorts stably in both directions and numbers as numbers", "[u
     rig.table->SortBy(0, false);
     CHECK(rig.table->Cell(rig.table->RowAtPosition(0), 0) == "j");
     CHECK(rig.table->PositionOf(0) == 9);
+}
+
+TEST_CASE("ui table with the order kept only shows the arrow and reports the click", "[ui]")
+{
+    Rig rig;
+    rig.table->AddColumn("Group");
+    rig.table->AddColumn("Value");
+    for (const Row& row : std::vector<Row>{{"c", "1"}, {"a", "3"}, {"b", "2"}})
+    {
+        rig.table->AddRow(row);
+    }
+    rig.table->SetOrderKept(true);
+    rig.driver.Settle();
+    size_t reported = None;
+    bool ascending = false;
+    rig.table->SetOnSorted(
+        [&](size_t column, bool up)
+        {
+            reported = column;
+            ascending = up;
+        });
+    rig.table->SortBy(1, true);
+    CHECK(rig.table->PositionOf(0) == 0);
+    CHECK(rig.table->PositionOf(1) == 1);
+    CHECK(rig.table->SortColumn() == 1);
+    const Rectangle title = rig.table->HeaderRectangle(0);
+    rig.driver.Click(Origin + title.x + 4, Origin + title.y + 4);
+    CHECK(reported == 0);
+    CHECK(ascending);
+    CHECK(rig.table->PositionOf(0) == 0);
+    CHECK(rig.table->PositionOf(1) == 1);
+    CHECK(rig.table->SortColumn() == 0);
+}
+
+TEST_CASE("ui table row icons draw before the first column's text and a muted row is dimmer",
+          "[ui]")
+{
+    LoadTestArt();
+    Rig rig;
+    rig.table->AddColumn("Name");
+    rig.table->AddRow({"folder"});
+    rig.table->AddRow({"plain"});
+    rig.driver.Settle();
+    const auto strip = [&](int32_t row)
+    {
+        std::vector<uint32_t> pixels;
+        for (int32_t x = 0; x < 40; ++x)
+        {
+            pixels.push_back(Rgb(rig.Pixel(Origin + x, Origin + HeaderHeight + row * RowHeight + 11)));
+        }
+        return pixels;
+    };
+    const std::vector<uint32_t> bare = strip(0);
+    rig.table->SetRowIcon(0, UI::GlyphId::Folder, false);
+    rig.driver.Settle();
+    const std::vector<uint32_t> iconed = strip(0);
+    CHECK(iconed != bare);
+    rig.table->SetRowIcon(0, UI::GlyphId::Folder, true);
+    rig.driver.Settle();
+    CHECK(strip(0) != iconed);
+    rig.table->SetRowIcon(9, UI::GlyphId::File, false);
+    rig.table->SetDropRow(1);
+    rig.driver.Settle();
+    rig.table->SetDropRow(UI::TableView::None);
+    CHECK(rig.table->RowCount() == 2);
 }
 
 TEST_CASE("ui table sorting matches a model over random rows and both directions", "[ui]")
@@ -1110,6 +1176,27 @@ TEST_CASE("ui icon grid columns: at least 76 wide, 3 apart, the odd pixels to th
     }
 }
 
+TEST_CASE("ui icon grid icon size: the cell grows with the icon, the minimum width follows",
+          "[ui]")
+{
+    GridRig rig(600, 700);
+    rig.Fill(10);
+    const Rectangle base = rig.grid->CellRectangle(0);
+    CHECK(rig.grid->IconSizeDesign() == UI::IconGrid::IconSize);
+    rig.grid->SetIconSize(64);
+    rig.driver.Settle();
+    const Rectangle larger = rig.grid->CellRectangle(0);
+    CHECK(rig.grid->IconSizeDesign() == 64);
+    CHECK(larger.height == base.height + 32);
+    CHECK(rig.grid->Columns() <= 600 / 88);
+    CHECK(larger.width >= 64 + 2 * UI::IconGrid::IconPadding);
+    CHECK(rig.grid->CellAt({larger.x + 2, larger.y + larger.height - 2}) == 0);
+    rig.grid->SetIconSize(5);
+    CHECK(rig.grid->IconSizeDesign() == 16);
+    rig.grid->SetIconSize(100000);
+    CHECK(rig.grid->IconSizeDesign() == UI::IconGrid::MaximumIconSize);
+}
+
 TEST_CASE("ui icon grid hit testing: cells only, not the gaps, the border or past the last cell",
           "[ui]")
 {
@@ -1256,6 +1343,28 @@ TEST_CASE("ui icon grid labels: centred, broken at a space or anywhere, two line
                         canvas.DrawTextEllipsis(body, {two.x + 2, text_y + 16, two.width - 4, 16},
                                                 second.c_str(), rig.theme.text);
                     }));
+}
+
+TEST_CASE("ui icon grid: whole words widen the cells instead of breaking a word", "[ui]")
+{
+    GridRig rig(290, 300);
+    rig.grid->AddItem("Notifications", UI::GlyphId::Folder);
+    rig.grid->AddItem("a b", UI::GlyphId::Folder);
+    rig.driver.Settle();
+    const int32_t narrow = rig.grid->CellRectangle(0).width;
+    std::string first;
+    std::string second;
+    UI::IconGrid::SplitLabel("Notifications", narrow - 4, &first, &second);
+    REQUIRE_FALSE(second.empty());
+    rig.grid->SetWholeWords(true);
+    rig.driver.Settle();
+    const int32_t wide = rig.grid->CellRectangle(0).width;
+    CHECK(wide > narrow);
+    UI::IconGrid::SplitLabel("Notifications", wide - 4, &first, &second);
+    CHECK(second.empty());
+    UI::IconGrid::SplitLabel("Notifications", rig.grid->CellRectangle(1).width - 4, &first,
+                             &second);
+    CHECK(second.empty());
 }
 
 TEST_CASE("ui icon grid keys: two dimensions, the edges and a shorter last row", "[ui]")
@@ -1777,4 +1886,199 @@ constexpr uint32_t GridPins[UI::ThemeCount] = {0x246b545c, 0xc8cd5843, 0x9160c7c
 TEST_CASE("ui icon grid sheets, in every theme", "[ui]")
 {
     UITest::CheckSheets("icon-grid", GridPins, GridCells(), 2);
+}
+
+namespace
+{
+
+constexpr uint16_t KeyEscape = 1;
+constexpr uint16_t KeyA = 30;
+constexpr uint8_t Shift = UI::Mask(UI::Modifier::Shift);
+constexpr uint8_t Super = UI::Mask(UI::Modifier::Super);
+
+void ClickCellWith(GridRig& rig, size_t index, uint8_t modifiers)
+{
+    const Rectangle cell = rig.Cell(index);
+    rig.driver.Advance(500);
+    rig.driver.Click(cell.x + cell.width / 2, cell.y + 20, modifiers);
+    rig.driver.Settle();
+}
+
+bool Overlap(const Rectangle& a, const Rectangle& b)
+{
+    return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height &&
+           b.y < a.y + a.height;
+}
+
+} // namespace
+
+TEST_CASE("ui icon grid: without multiple selection a modifier click still selects one", "[ui]")
+{
+    GridRig rig;
+    rig.Fill(7);
+    rig.ClickCell(1);
+    ClickCellWith(rig, 3, Super);
+    ClickCellWith(rig, 5, Shift);
+    CHECK(rig.grid->Selected() == 5);
+    CHECK(rig.grid->SelectedCount() == 1);
+    CHECK(rig.grid->SelectedItems() == std::vector<size_t>{5});
+    rig.driver.Tap(KeyA, Super);
+    CHECK(rig.grid->SelectedCount() == 1);
+}
+
+TEST_CASE("ui icon grid: Super toggles, Shift selects a range, Super+A all, Escape clears",
+          "[ui]")
+{
+    GridRig rig;
+    rig.Fill(7);
+    rig.grid->SetMultipleSelection(true);
+    std::vector<size_t> changes;
+    std::vector<size_t> activated;
+    rig.grid->SetOnChanged([&](size_t index) { changes.push_back(index); });
+    rig.grid->SetOnActivated([&](size_t index) { activated.push_back(index); });
+    rig.ClickCell(1);
+    ClickCellWith(rig, 4, Shift);
+    CHECK(rig.grid->SelectedItems() == std::vector<size_t>{1, 2, 3, 4});
+    CHECK(rig.grid->Selected() == 4);
+    ClickCellWith(rig, 2, Super);
+    CHECK(rig.grid->SelectedItems() == std::vector<size_t>{1, 3, 4});
+    CHECK(rig.grid->IsSelected(3));
+    CHECK_FALSE(rig.grid->IsSelected(2));
+    ClickCellWith(rig, 6, Control);
+    CHECK(rig.grid->SelectedItems() == std::vector<size_t>{1, 3, 4, 6});
+    CHECK(rig.grid->Selected() == 6);
+    CHECK(changes.size() == 4);
+
+    // A plain click on one of several keeps them until the release, so they can be dragged.
+    const Rectangle three = rig.Cell(3);
+    rig.driver.Advance(500);
+    rig.driver.Press(three.x + three.width / 2, three.y + 20);
+    CHECK(rig.grid->SelectedCount() == 4);
+    rig.driver.Release(three.x + three.width / 2, three.y + 20);
+    rig.driver.Settle();
+    CHECK(rig.grid->SelectedItems() == std::vector<size_t>{3});
+    CHECK(rig.grid->Selected() == 3);
+
+    rig.driver.Tap(KeyRight, Shift);
+    CHECK(rig.grid->SelectedItems() == std::vector<size_t>{3, 4});
+    rig.driver.Tap(KeyA, Super);
+    CHECK(rig.grid->SelectedCount() == 7);
+    rig.driver.Tap(KeyEscape);
+    CHECK(rig.grid->SelectedCount() == 0);
+    CHECK(rig.grid->Selected() == UI::IconGrid::None);
+    CHECK(changes.back() == UI::IconGrid::None);
+    CHECK(activated.empty());
+
+    // The program sets several without a callback.
+    const size_t before = changes.size();
+    rig.grid->SetSelectedItems({0, 5}, 5);
+    CHECK(rig.grid->SelectedItems() == std::vector<size_t>{0, 5});
+    CHECK(rig.grid->Selected() == 5);
+    CHECK(changes.size() == before);
+}
+
+TEST_CASE("ui icon grid: a drag from empty space selects the cells under the band", "[ui]")
+{
+    GridRig rig;
+    rig.Fill(7);
+    rig.grid->SetMultipleSelection(true);
+    rig.ClickCell(0);
+    const Rectangle first = rig.Cell(0);
+    const Rectangle last = rig.Cell(4);
+    const UI::Point from{first.x + first.width + 1, first.y + 4};
+    const UI::Point to{last.x + last.width / 2, last.y + last.height / 2};
+    rig.driver.Advance(500);
+    rig.driver.Press(from.x, from.y);
+    CHECK(rig.grid->SelectedCount() == 0);
+    rig.driver.Move((from.x + to.x) / 2, (from.y + to.y) / 2);
+    rig.driver.Move(to.x, to.y);
+    const Rectangle band{std::min(from.x, to.x), std::min(from.y, to.y),
+                         std::abs(to.x - from.x), std::abs(to.y - from.y)};
+    std::vector<size_t> expected;
+    for (size_t index = 0; index < 7; ++index)
+    {
+        if (Overlap(band, rig.Cell(index)))
+        {
+            expected.push_back(index);
+        }
+    }
+    REQUIRE(expected.size() >= 2);
+    CHECK(rig.grid->SelectedItems() == expected);
+    CHECK(rig.grid->Band().width > 0);
+    rig.driver.Release(to.x, to.y);
+    rig.driver.Settle();
+    CHECK(rig.grid->SelectedItems() == expected);
+    CHECK(rig.grid->Band().width == 0);
+
+    // Super keeps what was selected and toggles what the band covers.
+    rig.grid->SetSelectedItems({6}, 6);
+    rig.driver.Advance(500);
+    rig.driver.Press(from.x, from.y, Super);
+    rig.driver.Move(to.x, to.y, Super);
+    rig.driver.Release(to.x, to.y);
+    expected.push_back(6);
+    std::sort(expected.begin(), expected.end());
+    CHECK(rig.grid->SelectedItems() == expected);
+}
+
+TEST_CASE("ui table: Super toggles rows, Shift selects a range, a band below the rows", "[ui]")
+{
+    Rig rig(UI::ThemeId::Dusk, {320, 320}, 9);
+    rig.Fill();
+    rig.table->SetMultipleSelection(true);
+    std::vector<size_t> changes;
+    rig.table->SetOnChanged([&](size_t row) { changes.push_back(row); });
+    rig.ClickRow(1);
+    rig.ClickRow(3, 20, Shift);
+    CHECK(rig.table->SelectedRows() == std::vector<size_t>{1, 2, 3});
+    rig.ClickRow(2, 20, Super);
+    rig.ClickRow(5, 20, Control);
+    CHECK(rig.table->SelectedRows() == std::vector<size_t>{1, 3, 5});
+    CHECK(rig.table->Selected() == 5);
+    CHECK(rig.table->SelectedCount() == 3);
+    rig.driver.Tap(KeyUp, Shift);
+    CHECK(rig.table->SelectedRows() == std::vector<size_t>{4, 5});
+    rig.driver.Tap(KeyA, Super);
+    CHECK(rig.table->SelectedCount() == 6);
+    rig.driver.Tap(KeyEscape);
+    CHECK(rig.table->SelectedCount() == 0);
+    CHECK(changes.back() == None);
+
+    // The shown order counts: after a sort by PID a range follows the rows on screen.
+    rig.ClickHeader(1);
+    rig.ClickRow(0);
+    rig.ClickRow(2, 20, Shift);
+    std::vector<size_t> shown;
+    for (size_t position = 0; position < 3; ++position)
+    {
+        shown.push_back(rig.table->RowAtPosition(position));
+    }
+    std::sort(shown.begin(), shown.end());
+    CHECK(rig.table->SelectedRows() == shown);
+
+    const Rectangle bottom = rig.RowRect(5);
+    const Rectangle middle = rig.RowRect(3);
+    const int32_t below = bottom.y + bottom.height + 10;
+    rig.driver.Advance(500);
+    rig.driver.Press(bottom.x + 40, below);
+    CHECK(rig.table->SelectedCount() == 0);
+    rig.driver.Move(bottom.x + 60, middle.y + middle.height / 2);
+    rig.driver.Release(bottom.x + 60, middle.y + middle.height / 2);
+    shown.clear();
+    for (size_t position = 3; position < 6; ++position)
+    {
+        shown.push_back(rig.table->RowAtPosition(position));
+    }
+    std::sort(shown.begin(), shown.end());
+    CHECK(rig.table->SelectedRows() == shown);
+}
+
+TEST_CASE("ui table: without multiple selection a Shift click selects one row", "[ui]")
+{
+    Rig rig;
+    rig.Fill();
+    rig.ClickRow(1);
+    rig.ClickRow(3, 20, Shift);
+    CHECK(rig.table->SelectedRows() == std::vector<size_t>{3});
+    CHECK(rig.table->SelectedCount() == 1);
 }

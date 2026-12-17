@@ -204,8 +204,7 @@ TEST_CASE("hub: a Configure comes first for its surface and is answered once", "
     CHECK(rig.peer.violations.empty());
 }
 
-TEST_CASE("hub: a theme change reaches every host and the end of the connection each once",
-          "[hub]")
+TEST_CASE("hub: a theme change reaches every host and the end of the connection each once", "[hub]")
 {
     Rig rig;
     UI::WindowHost a(rig.hub);
@@ -404,7 +403,10 @@ TEST_CASE("hub: the clock is the connection's until one is set", "[hub][clock]")
     class Fixed final : public UI::Clock
     {
     public:
-        uint64_t NowMs() override { return 424242; }
+        uint64_t NowMs() override
+        {
+            return 424242;
+        }
     };
 
     Rig rig;
@@ -473,7 +475,10 @@ TEST_CASE("hub: the compositor's clock is picked only when Time came before Welc
     class Fixed final : public UI::Clock
     {
     public:
-        uint64_t NowMs() override { return 9; }
+        uint64_t NowMs() override
+        {
+            return 9;
+        }
     };
     Fixed fixed;
     timed.hub.SetClock(&fixed);
@@ -495,7 +500,11 @@ TEST_CASE("hub: with the compositor's clock Wait blocks without a timeout unless
     TimedRig rig;
     UI::WindowHost* host = nullptr;
     UI::HostEvent event;
-    rig.peer.on_wait = [&] { rig.hub.Wake(); rig.peer.spurious_ready = true; };
+    rig.peer.on_wait = [&]
+    {
+        rig.hub.Wake();
+        rig.peer.spurious_ready = true;
+    };
 
     CHECK_FALSE(rig.hub.Wait(None, &host, &event));
     REQUIRE(rig.peer.wait_timeouts.size() == 1);
@@ -601,7 +610,8 @@ TEST_CASE("hub: a quit handler that says yes ends the program", "[hub][applicati
     CHECK(peer.Count(W::Opcode::QuitRefuse) == 0);
 }
 
-TEST_CASE("hub: two windows have their own timers and the nearest wakes the loop", "[hub][application]")
+TEST_CASE("hub: two windows have their own timers and the nearest wakes the loop",
+          "[hub][application]")
 {
     UITest::UseSystemFonts();
     FakePeer peer;
@@ -617,8 +627,18 @@ TEST_CASE("hub: two windows have their own timers and the nearest wakes the loop
     std::string order;
     a->AddTimer(200, [&] { order += 'a'; });
     b->AddTimer(100, [&] { order += 'b'; });
-    a->AddTimer(300, [&, a] { order += 'A'; a->Quit(); });
-    b->AddTimer(400, [&, b] { order += 'B'; b->Quit(); });
+    a->AddTimer(300,
+                [&, a]
+                {
+                    order += 'A';
+                    a->Quit();
+                });
+    b->AddTimer(400,
+                [&, b]
+                {
+                    order += 'B';
+                    b->Quit();
+                });
     CHECK(application.Run() == 0);
     CHECK(order == "baAB");
     CHECK(application.WindowCount() == 0);
@@ -705,8 +725,7 @@ TEST_CASE("hub: an ARGB layer shows nothing where nothing is painted, an opaque 
     REQUIRE(panel != nullptr);
     REQUIRE(bar != nullptr);
 
-    FeatherOS::Graphics::Surface clear(64, 28,
-                                       FeatherOS::Graphics::PixelFormat::PremultipliedArgb);
+    FeatherOS::Graphics::Surface clear(64, 28, FeatherOS::Graphics::PixelFormat::PremultipliedArgb);
     FeatherOS::Graphics::Surface opaque(64, 28, FeatherOS::Graphics::PixelFormat::Xrgb);
     REQUIRE(clear.Valid());
     REQUIRE(opaque.Valid());
@@ -847,6 +866,34 @@ TEST_CASE("hub: a choice runs the action of the current list only", "[hub][menus
     CHECK(application.Run() == 0);
     CHECK(ran == "zoom ");
     CHECK(peer.violations.empty());
+}
+
+TEST_CASE("hub: the same list sent again keeps its serial, so a choice meanwhile still runs",
+          "[hub][menus]")
+{
+    FakePeer peer;
+    D::Connection connection(&peer);
+    REQUIRE(connection.Open("test"));
+    UI::Application application(connection);
+    REQUIRE(application.OpenWindow("w", {40, 30}) != nullptr);
+    std::string ran;
+    const auto make = [&ran](const char* tag)
+    {
+        UI::MenuBarModel model;
+        model.AddMenu("View")->AddCheckItem("as List", false, [&ran, tag] { ran += tag; });
+        return model;
+    };
+    REQUIRE(application.SetMenus(make("a")));
+    REQUIRE(application.SetMenus(make("b")));
+    CHECK(application.MenuSerial() == 1);
+    CHECK(peer.Count(W::Opcode::MenuBegin) == 1);
+
+    peer.Say(0, W::MenuChosen{1, 1});
+    UI::Window* window = application.GetWindow();
+    window->AddTimer(100, [window] { window->Quit(); });
+    application.SetQuitsWithLastWindow(true);
+    CHECK(application.Run() == 0);
+    CHECK(ran == "b");
 }
 
 TEST_CASE("hub: a disabled row and a row without an action choose nothing", "[hub][menus]")
@@ -998,14 +1045,14 @@ TEST_CASE("hub: the clipboard goes out in chunks and an answer reaches the one w
     UI::Clipboard::Set(big);
     auto [sent, sent_count] = chunks(before);
     CHECK(sent == big);
-    CHECK(sent_count == (W::MaxClipboardBytes + W::ClipboardChunkLength - 1) /
-                            W::ClipboardChunkLength);
+    CHECK(sent_count ==
+          (W::MaxClipboardBytes + W::ClipboardChunkLength - 1) / W::ClipboardChunkLength);
     CHECK(peer.violations.empty());
 
     const size_t gets = peer.Count(W::Opcode::ClipboardGet);
     std::vector<std::string> pasted;
-    CHECK(!UI::Clipboard::Ask(&application, [&](const std::string& text)
-                              { pasted.push_back(text); }));
+    CHECK(!UI::Clipboard::Ask(&application,
+                              [&](const std::string& text) { pasted.push_back(text); }));
     REQUIRE(peer.Count(W::Opcode::ClipboardGet) == gets + 1);
     uint32_t asked = 0;
     for (const W::Message& message : peer.requests)

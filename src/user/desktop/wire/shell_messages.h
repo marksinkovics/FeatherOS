@@ -145,7 +145,7 @@ constexpr uint32_t ShellAppHasMenus = 16;
 constexpr uint32_t ShellAppAttention = 32;
 
 // ShellAction::action (1.5); `value` is a Wm::Zone (0 to 7, 0 restores) for Snap and a workspace
-// from 1 for the three that name one.
+// from 1 for the four that name one.
 constexpr uint32_t MaxSnapZone = 7;
 constexpr uint32_t ActionActivate = 1;
 constexpr uint32_t ActionMinimize = 2;
@@ -168,6 +168,8 @@ constexpr uint32_t ActionHideApp = 23;
 constexpr uint32_t ActionNotifyActivated = 24;
 // Lock the screen, as Super+L does (M43 D5).
 constexpr uint32_t ActionLock = 25;
+// Remove workspace `value`: its windows go to the one before it (the next, for the first).
+constexpr uint32_t ActionRemoveWorkspace = 26;
 
 // ShellHint::kind
 constexpr uint32_t HintNoWindows = 1;

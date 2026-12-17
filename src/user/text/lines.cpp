@@ -300,6 +300,39 @@ void Lines::DrawLine(Graphics::Canvas& canvas, size_t line, Point origin,
     canvas.DrawClusters(Fonts(), clusters, count, origin.x, origin.y, color);
 }
 
+void Lines::DrawLineRuns(Graphics::Canvas& canvas, size_t line, Point origin, Graphics::Color color,
+                         const ColorRun* runs, size_t run_count) const
+{
+    size_t count = 0;
+    const Cluster* clusters = LineClusters(line, &count);
+    const FontSet& fonts = Fonts();
+    size_t run = 0;
+    const auto color_of = [&](size_t index, size_t* cursor)
+    {
+        while (*cursor < run_count && runs[*cursor].end <= clusters[index].offset)
+        {
+            ++*cursor;
+        }
+        return *cursor < run_count && runs[*cursor].begin <= clusters[index].offset
+                   ? runs[*cursor].color
+                   : color;
+    };
+    int32_t x = origin.x;
+    size_t index = 0;
+    while (index < count)
+    {
+        const Graphics::Color piece = color_of(index, &run);
+        size_t stop = index + 1;
+        size_t probe = run;
+        while (stop < count && color_of(stop, &probe) == piece)
+        {
+            ++stop;
+        }
+        x = canvas.DrawClusters(fonts, clusters + index, stop - index, x, origin.y, piece);
+        index = stop;
+    }
+}
+
 void Lines::Draw(Graphics::Canvas& canvas, Point origin, Graphics::Color color) const
 {
     const Rectangle clip = canvas.Clip();

@@ -382,7 +382,7 @@ std::unique_ptr<Document> Made(const PortalAnswer& answer, int descriptor, bool 
 
 } // namespace
 
-int TakeDroppedFile(uint32_t drag)
+int TakeDroppedFile(uint32_t drag, std::string* name)
 {
     PortalState& state = Process();
     // An answer the dialog waits for could be taken for this one.
@@ -408,6 +408,10 @@ int TakeDroppedFile(uint32_t drag)
             close(descriptor);
         }
         return -1;
+    }
+    if (name != nullptr)
+    {
+        *name = answer.name;
     }
     return descriptor;
 }

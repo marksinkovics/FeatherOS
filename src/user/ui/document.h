@@ -190,10 +190,21 @@ public:
     static std::unique_ptr<Document> FromDescriptor(DocumentFiles& files, int descriptor,
                                                     std::string path,
                                                     size_t limit = DocumentReadLimit);
+    // A descriptor with a name the sender gave and no path: always read now and read-only. Null
+    // when the descriptor is not a regular file.
+    static std::unique_ptr<Document> FromHeld(DocumentFiles& files, int descriptor,
+                                              const std::string& name,
+                                              size_t limit = DocumentReadLimit);
+    static std::unique_ptr<Document> FromHeld(int descriptor, const std::string& name,
+                                              size_t limit = DocumentReadLimit);
     // The bytes the portal's descriptor held (empty for a new file), saved through `grant`.
     static std::unique_ptr<Document> FromGrant(const std::string& name, std::string content,
                                                Document::Error error, bool is_new,
                                                std::shared_ptr<DocumentGrant> grant);
+
+private:
+    static std::unique_ptr<Document> FromHandle(DocumentFiles& files, DocumentFiles::Handle handle,
+                                                const std::string& name, size_t limit);
 };
 
 class RawPath

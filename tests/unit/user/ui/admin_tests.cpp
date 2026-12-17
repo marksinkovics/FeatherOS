@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "user/admin_actions.h"
 #include "user/ui/admin_dialog.h"
@@ -181,10 +182,21 @@ bool HasLabel(UI::Widget* widget, std::string_view text)
     return false;
 }
 
+// The window reads the scale when it is made.
+class ScaledHost final : public UI::OffscreenHost
+{
+public:
+    explicit ScaledHost(int32_t scale) : UI::OffscreenHost({640 * scale / 1000, 500 * scale / 1000})
+    {
+        SetScale(scale);
+    }
+};
+
 class Rig
 {
 public:
-    Rig() : host(UI::Size{640, 500}), window(host), driver(host, window), dialog(window, runner)
+    explicit Rig(int32_t scale = 1000)
+        : host(scale), window(host), driver(host, window), dialog(window, runner)
     {
         UITest::UseSystemFonts();
         REQUIRE(UI::LoadArt(FEATHEROS_OUTLINES_FILE) == Graphics::OutlineStatus::Ok);
@@ -259,7 +271,7 @@ public:
         driver.Run(100, 50);
     }
 
-    UI::OffscreenHost host;
+    ScaledHost host;
     UI::Window window;
     Driver driver;
     FakeRunner runner;
@@ -721,6 +733,36 @@ TEST_CASE("admin T21: the real runner ends a command that does not answer in tim
     CHECK(done);
     CHECK(status == -1);
     CHECK(output.empty());
+}
+
+TEST_CASE("admin: the dialog is tall enough for all of its content at either scale", "[admin][ui]")
+{
+    const int32_t scale = GENERATE(1000, 2000);
+    CAPTURE(scale);
+    Rig rig(scale);
+    const bool form = GENERATE(false, true);
+    CAPTURE(form);
+    REQUIRE(rig.Ask(form ? Admin::Action::ChangePassword : Admin::Action::ScaleSet,
+                    form ? "" : "150"));
+    const auto whole = [&rig, scale]
+    {
+        const std::vector<UI::TextField*> fields = rig.Fields();
+        REQUIRE(!fields.empty());
+        const UI::Widget* content = fields.front()->Parent();
+        for (size_t index = 0; index < content->ChildCount(); ++index)
+        {
+            UI::Widget* child = content->ChildAt(index);
+            const UI::Rectangle bounds = child->Bounds();
+            CHECK(bounds.height >= child->Measure(bounds.width).height);
+            CHECK(bounds.y + bounds.height <= content->Bounds().height);
+        }
+        CHECK(fields.front()->Bounds().height >= UI::ControlHeight * scale / 1000);
+    };
+    whole();
+    // An error under the field makes it taller; the box grows with it.
+    rig.Fields().front()->SetError("The password is too long.");
+    rig.driver.Settle();
+    whole();
 }
 
 TEST_CASE("admin T3: (a) Change Password is a form of three protected fields", "[admin][ui]")

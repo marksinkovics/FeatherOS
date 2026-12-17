@@ -10,6 +10,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -30,8 +31,8 @@ constexpr char Help[] =
     "Open, Save, Save As and New are in the File menu and the head; closing a window with\n"
     "changes asks Save, Don't Save or Cancel. Files that are not UTF-8 without tabs and\n"
     "control characters, or whose line ends are mixed, open read-only; a file larger than\n"
-    "256 KiB or with NUL bytes is not opened. A document launched while Notes runs opens in a\n"
-    "new window of it.\n";
+    "256 KiB or with NUL bytes is not opened. New, and a document opened or launched while a\n"
+    "window holds a text, use a window of their own; an empty one takes the document.\n";
 
 constexpr int ConnectTimeoutMs = 2000;
 
@@ -88,7 +89,9 @@ int main(int argc, char** argv)
         std::unique_ptr<Notes::View> view;
     };
     std::vector<Sheet> sheets;
-    const auto open = [&application, &sheets](std::unique_ptr<UI::Document> from)
+    // Takes `from` only when a window was made.
+    std::function<bool(std::unique_ptr<UI::Document>&)> open;
+    open = [&application, &sheets, &open](std::unique_ptr<UI::Document>& from)
     {
         UI::Window* window = application.OpenWindow("Notes", Notes::WindowSize);
         if (window == nullptr)
@@ -100,6 +103,9 @@ int main(int argc, char** argv)
         Notes::View* view = made.get();
         window->SetCloseHandler([view] { view->RequestClose(); });
         window->SetOnKeyboardGained([&application, view] { application.SetMenus(view->Menus()); });
+        view->SetOnMenusChanged([&application, view] { application.SetMenus(view->Menus()); });
+        view->SetOpensWindow([&open](std::unique_ptr<UI::Document>& document)
+                             { return open(document); });
         application.SetMenus(view->Menus());
         sheets.push_back({window, std::move(made)});
         view->Start(std::move(from));
@@ -127,14 +133,25 @@ int main(int argc, char** argv)
             return true;
         });
     application.SetDocumentHandler(
-        [&open](std::string_view, std::unique_ptr<UI::Document> from)
+        [&open, &sheets](std::string_view, std::unique_ptr<UI::Document> from)
         {
-            if (from != nullptr)
+            if (from == nullptr)
             {
-                open(std::move(from));
+                return;
             }
+            // An empty window that is the only thing open takes it; the count then stays and
+            // the application gives the delivery up.
+            for (const Sheet& sheet : sheets)
+            {
+                if (sheet.view->Pristine())
+                {
+                    sheet.view->Adopt(std::move(from));
+                    return;
+                }
+            }
+            open(from);
         });
-    if (!open(std::move(document)))
+    if (!open(document))
     {
         fprintf(stderr, "notes: cannot open a window\n");
         return 1;

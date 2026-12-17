@@ -528,6 +528,15 @@ TEST_CASE("portal drop records are taken only by their own process and number", 
     CHECK(book.Count() == 0);
 }
 
+TEST_CASE("portal names a dropped file by its last component", "[portal]")
+{
+    DropRecord record;
+    record.path = "/home/u/docs/changes.txt";
+    CHECK(DropName(record) == "changes.txt");
+    record.path = "/a";
+    CHECK(DropName(record) == "a");
+}
+
 TEST_CASE("portal drop records expire and are bounded", "[portal]")
 {
     DropBook book;

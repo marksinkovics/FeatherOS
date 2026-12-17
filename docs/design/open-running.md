@@ -17,7 +17,7 @@ Builds the `docs/deferred.md` M44 row "a note or document for a running app". Re
   asker's descriptor.
 - **Confined targets** (Notes) never get a path or text. `desktop` records a portal grant (S8, the
   drop grant of drag-and-drop.md 9) under a number of its own (high bit set, so it never meets a
-  compositor drag number) and the app takes a read-only descriptor with `TakeDrop`. A note cannot be
+  compositor drag number) and the app takes a read-only descriptor with `TakeDrop`; the portal's answer carries the file's last component, which titles the document (`DocumentFactory::FromHeld`). A note cannot be
   delivered to a confined app.
 - **Fallback.** Anything that cannot be delivered (path of 240 bytes or more for a confined app, no
   portal, a stale path, a process that is ending) is launched as before.
@@ -48,6 +48,8 @@ the launch was the user's (shell), or the asker had the focus at the delivery an
 An app holds at most 8 windows (`Application::MaxWindows`); a delivery past that is dropped by the
 app. `desktop` picks the oldest running process of the app. Settings (a pane note) and Terminal are
 not changed.
+
+Files' New Window and Open in New Window open a window of the same process (`Session::NewWindow`), not a new one; at the 8-window cap Files asks the launcher, which activates the running Files.
 
 ## As built
 

@@ -143,6 +143,12 @@ bool PeerMaySend(PeerRole role, UI::PortalOp op)
     }
 }
 
+std::string DropName(const DropRecord& record)
+{
+    const size_t slash = record.path.rfind('/');
+    return slash == std::string::npos ? record.path : record.path.substr(slash + 1);
+}
+
 bool ValidTakeDrop(const UI::PortalTakeDrop& take)
 {
     return take.drag != 0;

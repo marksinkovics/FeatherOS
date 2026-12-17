@@ -83,7 +83,30 @@ void BarController::Apply()
     }
     const BarMode mode = m_tracking.Mode();
     const size_t item = m_tracking.Item();
-    if (mode == BarMode::Open)
+    const bool feather = mode == BarMode::Open && OpensPopover(item);
+    if (m_feather_open && !feather)
+    {
+        CloseFeather();
+    }
+    if (feather)
+    {
+        if (m_window->MenuOpen())
+        {
+            m_replacing = true;
+            m_window->CloseMenu();
+            m_replacing = false;
+        }
+        if (!m_feather_open)
+        {
+            m_feather_open = m_hooks.open_feather();
+            m_menu_item = m_feather_open ? item : NoBarItem;
+            if (!m_feather_open)
+            {
+                m_tracking.MenuClosed();
+            }
+        }
+    }
+    else if (mode == BarMode::Open)
     {
         if (!m_window->MenuOpen() || m_menu_item != item)
         {
@@ -119,6 +142,35 @@ void BarController::Apply()
                                                 (mode == BarMode::Focused ? "focused" : "open") +
                                                 " item " + std::to_string(item));
     }
+}
+
+bool BarController::OpensPopover(size_t item) const
+{
+    return m_hooks.open_feather && item < m_model.Items().size() &&
+           m_model.Items()[item].kind == BarItemKind::Feather;
+}
+
+void BarController::CloseFeather()
+{
+    m_feather_open = false;
+    m_menu_item = NoBarItem;
+    if (m_hooks.close_feather)
+    {
+        m_replacing = true;
+        m_hooks.close_feather();
+        m_replacing = false;
+    }
+}
+
+void BarController::FeatherClosed()
+{
+    if (m_replacing || !m_feather_open)
+    {
+        return;
+    }
+    m_feather_open = false;
+    m_menu_item = NoBarItem;
+    Track(m_tracking.MenuClosed());
 }
 
 void BarController::OpenMenu(size_t item)

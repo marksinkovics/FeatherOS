@@ -5010,8 +5010,11 @@ TEST_CASE("popup maps in the overlay at the placed position, above every window"
     CHECK(!p.rig.server.PopupEnded(popup));
     // B covers that corner of A, and the popup is above both.
     CHECK(p.rig.server.SurfaceAt(100, 120) == popup);
-    CHECK(p.rig.server.SurfaceAt(x + 99, y + 59) == popup);
-    CHECK(p.rig.server.SurfaceAt(x + 100, y + 60) != popup);
+    CHECK(p.rig.server.SurfaceAt(x + 95, y + 51) == popup);
+    CHECK(p.rig.server.SurfaceAt(x + 96, y + 51) != popup);
+    CHECK(p.rig.server.SurfaceAt(x + 95, y + 52) != popup);
+    CHECK(p.rig.server.SurfaceAt(x + 3, y + 4) != popup);
+    CHECK(p.rig.server.SurfaceAt(x + 4, y + 3) != popup);
     // A popup is no window: not on top of the stack, not given a Configure, not focused.
     CHECK(p.rig.policy.Top() == p.Id(B, 1));
     CHECK(p.seat.Focus() == p.Id(A, 1));

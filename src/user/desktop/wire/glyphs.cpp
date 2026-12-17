@@ -7,12 +7,13 @@ namespace
 {
 
 constexpr const char* Names[GlyphCount] = {
-    "folder",  "term",  "sliders", "pulse", "note",    "calc",    "blocks", "lamp",      "shapes",
-    "search",  "wifi",  "sound",   "batt",  "bell",    "power",   "lock",   "moon",      "restart",
-    "logout",  "info",  "close",   "min",   "max",     "restore", "back",   "monitor",   "key",
-    "mouse",   "disk",  "user",    "clock", "net",     "dock",    "barx",   "wall",      "grid",
-    "gear",    "up",    "home",    "trash", "file",    "plus",    "check",  "trashfull", "arrow",
-    "warning", "error", "picture", "eject", "palette", "share",   "camera", "bolt",      "plug",
+    "folder", "term",    "sliders", "pulse",     "note",  "calc",    "blocks",  "lamp",
+    "shapes", "search",  "wifi",    "sound",     "batt",  "bell",    "power",   "lock",
+    "moon",   "restart", "logout",  "info",      "close", "min",     "max",     "restore",
+    "back",   "monitor", "key",     "mouse",     "disk",  "user",    "clock",   "net",
+    "dock",   "barx",    "wall",    "grid",      "gear",  "up",      "home",    "trash",
+    "file",   "plus",    "check",   "trashfull", "arrow", "warning", "error",   "picture",
+    "eject",  "palette", "share",   "camera",    "bolt",  "plug",    "forward",
 };
 
 } // namespace

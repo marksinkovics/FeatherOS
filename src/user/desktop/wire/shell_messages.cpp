@@ -263,6 +263,7 @@ bool ValidShellAction(const ShellAction& action)
     case ActionMoveToWorkspace:
     case ActionSetWorkspace:
     case ActionSetWorkspaceCount:
+    case ActionRemoveWorkspace:
         return action.value >= 1 && action.value <= MaxWorkspaces;
     case ActionActivate:
     case ActionMinimize:

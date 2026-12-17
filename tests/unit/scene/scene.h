@@ -161,6 +161,8 @@ public:
     // when the compositor does not complete it.
     // True when something worked.
     bool Advance(int64_t milliseconds);
+    // The compositor runs between the messages of a program, not only after them.
+    void InterleaveWrites(bool on);
     // One round of the compositor and the programs, no time on: what a client's wait stands for.
     void Service();
     // One wake of the compositor, 20 ms of compositor time on; the programs do not run.
@@ -188,6 +190,8 @@ public:
 
     // Through the seat, as /dev/mouse's tablet reports it.
     void MovePointer(int32_t x, int32_t y);
+    // One button change with the Linux code, alone in its report.
+    void Press(uint16_t button, bool down);
     void Click(int32_t x, int32_t y);
     void RightClick(int32_t x, int32_t y);
     // The press at `from`, eight moves, the release at `to`.
@@ -263,7 +267,6 @@ private:
     bool Move(int64_t milliseconds);
     bool WaitAnswer();
     UI::Point CentreOf(const Element& element);
-    void Press(uint16_t button, bool down);
     bool Pending() const;
     std::string TreesOf(const std::string& app) const;
 

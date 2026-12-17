@@ -64,6 +64,9 @@ bool TextArea::ReplaceText(std::string_view text)
     {
         return false;
     }
+    RefreshGutter();
+    m_number_visual = 0;
+    m_number_logical = 0;
     m_wraps[0].valid = false;
     m_wraps[1].valid = false;
     m_upstream = false;
@@ -176,6 +179,111 @@ void TextArea::SetOnChanged(std::function<void()> callback)
     m_on_changed = std::move(callback);
 }
 
+void TextArea::SetStyler(Styler styler)
+{
+    m_styler = std::move(styler);
+    Invalidate();
+}
+
+bool TextArea::LineNumbers() const
+{
+    return m_line_numbers;
+}
+
+void TextArea::SetLineNumbers(bool shown)
+{
+    if (m_line_numbers == shown)
+    {
+        return;
+    }
+    m_line_numbers = shown;
+    RefreshGutter();
+    m_number_visual = 0;
+    m_number_logical = 0;
+    m_upstream = false;
+    m_reveal_after_layout = true;
+    Invalidate();
+    InvalidateLayout();
+}
+
+bool TextArea::Wrapping() const
+{
+    return m_wrapping;
+}
+
+void TextArea::SetWrapping(bool wrapping)
+{
+    if (m_wrapping == wrapping)
+    {
+        return;
+    }
+    m_wrapping = wrapping;
+    m_upstream = false;
+    m_goal_x = -1;
+    m_number_visual = 0;
+    m_number_logical = 0;
+    m_reveal_after_layout = true;
+    Invalidate();
+    InvalidateLayout();
+}
+
+int32_t TextArea::GutterWidth() const
+{
+    if (m_gutter_digits == 0)
+    {
+        return 0;
+    }
+    return Saturate(int64_t{m_gutter_digits} * m_digits.Width("0", TextStyle(m_role)) +
+                    Px(GutterGap));
+}
+
+bool TextArea::RefreshGutter()
+{
+    int32_t digits = 0;
+    if (m_line_numbers)
+    {
+        const std::string& text = m_buffer.DisplayString();
+        size_t lines = static_cast<size_t>(std::count(text.begin(), text.end(), '\n')) + 1;
+        digits = MinimumGutterDigits;
+        for (; lines >= 100; lines /= 10)
+        {
+            ++digits;
+        }
+    }
+    const bool changed = digits != m_gutter_digits;
+    m_gutter_digits = digits;
+    return changed;
+}
+
+size_t TextArea::LogicalLine(size_t visual) const
+{
+    EnsureLayout();
+    const Text::Flow& flow = CurrentWrap().flow;
+    visual = std::min(visual, flow.LineCount());
+    size_t line = std::min(m_number_visual, flow.LineCount());
+    size_t number = m_number_logical;
+    for (; line < visual; ++line)
+    {
+        number += flow.LineEndsHard(line) ? 1 : 0;
+    }
+    for (; line > visual; --line)
+    {
+        number -= flow.LineEndsHard(line - 1) ? 1 : 0;
+    }
+    m_number_visual = line;
+    m_number_logical = number;
+    return number;
+}
+
+void TextArea::WidenFor(Wrap& wrap, size_t first, size_t last) const
+{
+    last = std::min(last, wrap.flow.LineCount() - 1);
+    for (size_t line = first; line <= last; ++line)
+    {
+        wrap.widest = std::max(wrap.widest, wrap.flow.LineWidth(line, false));
+    }
+}
+
 const std::vector<size_t>& TextArea::LineStarts() const
 {
     EnsureLayout();
@@ -228,9 +336,19 @@ int32_t TextArea::LineHeight() const
     return FontSetOf(TextStyle(m_role)).LineHeight();
 }
 
-int32_t TextArea::TextInsetX() const
+int32_t TextArea::BaseInsetX() const
 {
     return Px(BorderInset) + Px(PaddingX);
+}
+
+int32_t TextArea::TextInsetX() const
+{
+    return Saturate(int64_t{BaseInsetX()} + GutterWidth());
+}
+
+int32_t TextArea::ColumnWidth(int32_t widget_width) const
+{
+    return std::max(0, Saturate(int64_t{widget_width} - TextInsetX() - BaseInsetX()));
 }
 
 int32_t TextArea::TextInsetY() const
@@ -240,7 +358,7 @@ int32_t TextArea::TextInsetY() const
 
 int32_t TextArea::WrapWidthFor(int32_t widget_width) const
 {
-    return std::max(0, Saturate(int64_t{widget_width} - 2 * int64_t{TextInsetX()}));
+    return m_wrapping ? ColumnWidth(widget_width) : Text::Unbounded;
 }
 
 int32_t TextArea::NaturalHeight() const
@@ -299,6 +417,13 @@ void TextArea::BuildWrap(Wrap& wrap) const
     const Text::Style style = TextStyle(m_role);
     wrap.flow.SetText(m_buffer.DisplayString(), FontSetOf(style), style, wrap.width);
     wrap.valid = true;
+    wrap.widest = 0;
+    if (wrap.width == Text::Unbounded)
+    {
+        WidenFor(wrap, 0, wrap.flow.LineCount() - 1);
+    }
+    m_number_visual = 0;
+    m_number_logical = 0;
 }
 
 size_t TextArea::LineContentEnd(size_t line) const
@@ -406,6 +531,11 @@ void TextArea::RevealCaret()
     {
         area.height += TextInsetY();
     }
+    if (m_gutter_digits != 0)
+    {
+        area.x = std::max(0, area.x - TextInsetX());
+        area.width += TextInsetX();
+    }
     Reveal(area);
 }
 
@@ -501,6 +631,9 @@ void TextArea::DragTo(Point root_point)
 void TextArea::TextEdited()
 {
     m_upstream = false;
+    m_number_visual = 0;
+    m_number_logical = 0;
+    const bool gutter_changed = RefreshGutter();
     if (!CurrentWrap().valid)
     {
         Invalidate();
@@ -510,6 +643,7 @@ void TextArea::TextEdited()
     size_t first = 0;
     size_t last = 0;
     bool count_changed = false;
+    const int32_t widest_before = CurrentWrap().widest;
     const TextBuffer::Edit& edit = m_buffer.LastEdit();
     for (size_t index = 0; index < 2; ++index)
     {
@@ -523,6 +657,10 @@ void TextArea::TextEdited()
         const bool wrap_changed = m_wraps[index].flow.Apply(
             m_buffer.DisplayString(), {edit.begin, edit.removed, edit.inserted}, &wrap_first,
             &wrap_last);
+        if (m_wraps[index].width == Text::Unbounded)
+        {
+            WidenFor(m_wraps[index], wrap_first, wrap_last);
+        }
         if (index == m_current)
         {
             first = wrap_first;
@@ -541,10 +679,12 @@ void TextArea::TextEdited()
         InvalidateLines(first, last);
     }
     const int32_t height = NaturalHeight();
-    if (height != m_natural_height)
+    if (height != m_natural_height || gutter_changed ||
+        (!m_wrapping && CurrentWrap().widest != widest_before))
     {
         m_natural_height = height;
         m_reveal_after_layout = true;
+        Invalidate();
         InvalidateLayout();
     }
 }
@@ -607,7 +747,17 @@ bool TextArea::MoveVertically(bool down, bool extend)
 
 Size TextArea::Measure(int32_t available_width)
 {
-    const int32_t width = available_width != Unbounded ? available_width : Px(m_preferred_width);
+    int32_t width = available_width;
+    if (width == Unbounded)
+    {
+        width = Px(m_preferred_width);
+        if (!m_wrapping)
+        {
+            Wrap& wrap = WrapAt(Text::Unbounded);
+            BuildWrap(wrap);
+            width = Saturate(int64_t{wrap.widest} + TextInsetX() + BaseInsetX() + Px(1));
+        }
+    }
     return {width, HeightFor(width)};
 }
 
@@ -621,6 +771,8 @@ void TextArea::Arrange(const Rectangle& bounds)
     if (resized)
     {
         m_upstream = false;
+        m_number_visual = 0;
+        m_number_logical = 0;
     }
     EnsureLayout();
     m_natural_height = NaturalHeight();
@@ -947,6 +1099,9 @@ void TextArea::NoteComposing()
 
 void TextArea::PreeditChanged()
 {
+    RefreshGutter();
+    m_number_visual = 0;
+    m_number_logical = 0;
     m_wraps[0].valid = false;
     m_wraps[1].valid = false;
     m_upstream = false;
@@ -1105,6 +1260,35 @@ void TextArea::Paint(Graphics::Canvas& canvas, const PaintContext& context)
                [&](Graphics::Canvas& scratch) { PaintArea(scratch, context.theme); });
 }
 
+void TextArea::PaintGutter(Graphics::Canvas& canvas, const Theme& theme, int64_t first,
+                           int64_t last)
+{
+    const Text::Style style = TextStyle(m_role);
+    const Text::Flow& flow = CurrentWrap().flow;
+    const int32_t height = FontSetOf(style).LineHeight();
+    const ScrollView* holder = Holder();
+    const int32_t left = holder != nullptr ? holder->ViewportRectangle().x : 0;
+    const int32_t edge = TextInsetX() - Px(GutterGap) / 2;
+    const int32_t digits_right = TextInsetX() - Px(GutterGap);
+    const Rectangle clip = canvas.Clip();
+    const int64_t clip_top = int64_t{clip.y} - canvas.OriginY();
+    canvas.FillRectangle({left, Saturate(clip_top), edge, clip.height}, theme.sunken);
+    canvas.FillRectangle({left + edge, Saturate(clip_top), Px(1), clip.height}, theme.line);
+    for (int64_t index = first; index <= last; ++index)
+    {
+        const size_t line = static_cast<size_t>(index);
+        if (line > 0 && !flow.LineEndsHard(line - 1))
+        {
+            continue;
+        }
+        const std::string number = std::to_string(LogicalLine(line) + 1);
+        const int32_t width = m_notes.Width(number, style);
+        const int32_t top = Saturate(int64_t{TextInsetY()} + index * height);
+        canvas.DrawLayout(m_notes.Line(number, style, width),
+                          {left + digits_right - width, top, width, height}, theme.muted);
+    }
+}
+
 void TextArea::PaintArea(Graphics::Canvas& canvas, const Theme& theme)
 {
     EnsureLayout();
@@ -1131,9 +1315,13 @@ void TextArea::PaintArea(Graphics::Canvas& canvas, const Theme& theme)
         {
             if (!m_placeholder.empty())
             {
-                const int32_t width = CurrentWrap().width;
+                const int32_t width = ColumnWidth(bounds.width);
                 canvas.DrawLayout(m_notes.Line(m_placeholder, style, width),
                                   {left, TextInsetY(), width, height}, theme.muted);
+            }
+            if (m_gutter_digits != 0)
+            {
+                PaintGutter(canvas, theme, 0, 0);
             }
         }
         else
@@ -1176,10 +1364,28 @@ void TextArea::PaintArea(Graphics::Canvas& canvas, const Theme& theme)
                         }
                     }
                 }
-                if (end > start)
+                if (end <= start)
+                {
+                    continue;
+                }
+                if (!m_styler)
                 {
                     flow.DrawLine(canvas, line, {left, top}, theme.text);
+                    continue;
                 }
+                m_spans.clear();
+                m_styler(text, start, end, m_spans);
+                m_runs.clear();
+                for (const StyleSpan& span : m_spans)
+                {
+                    m_runs.push_back({span.begin, span.end, ToneColor(theme, span.tone)});
+                }
+                flow.DrawLineRuns(canvas, line, {left, top}, theme.text, m_runs.data(),
+                                  m_runs.size());
+            }
+            if (m_gutter_digits != 0)
+            {
+                PaintGutter(canvas, theme, first, last);
             }
         }
         if (focused && (m_caret_lit || ReduceMotion()) && !m_buffer.HasSelection())

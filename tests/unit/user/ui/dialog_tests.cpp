@@ -956,8 +956,8 @@ TEST_CASE("ui gallery: the dialog, alert and toast buttons, by key, with their l
     driver.KeyFocus(true);
     driver.Settle();
 
-    // The 21st Tab stop of the page (the 19th is the menu button, the 20th the tip button).
-    for (int tab = 0; tab < 21; ++tab)
+    // The 22nd Tab stop of the page (the 20th is the menu button, the 21st the tip button).
+    for (int tab = 0; tab < 22; ++tab)
     {
         driver.Tap(KeyTab);
     }

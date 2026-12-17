@@ -37,6 +37,9 @@ bool DropPathValid(std::string_view path);
 // without its NUL or not normal.
 bool ReadDropGrant(const UI::PortalDropGrant& grant, int64_t now, DropRecord* record);
 
+// The last component of the record's path, which names the file to the app that takes it.
+std::string DropName(const DropRecord& record);
+
 // The records from `desktop`. Each is taken once, by its own process, within DropRecordMs.
 class DropBook
 {

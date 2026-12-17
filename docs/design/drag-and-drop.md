@@ -82,7 +82,7 @@ New `compositor/drag.{h,cpp}`, a pure state machine: Idle, Collecting, Dragging,
 - The target decides move or copy at drop time from the volume numbers, so the drag image shows no copy or move badge.
 - Move is a new `Operations::Move`: identity check with `lstat`, then a no-replace rename. A name clash gives "name 2". A drop on its own folder does nothing. A folder into itself or a protected item is refused.
 - There is no cross-volume move, so there is no new delete path.
-- Open reuses `Session::LaunchWith`. A confined app gets a read-only descriptor and no name (S8 item 8). Accepted types reuse `open_with` `Classify`.
+- Open reuses `Session::LaunchWith`. A confined app gets a read-only descriptor and the file's last component as its name, never the path (S8 item 8, 2026-12-16). Accepted types reuse `open_with` `Classify`.
 - Text between windows is copy only, so a dying target cannot lose the source's text.
 
 ## 4. Security rules
@@ -236,7 +236,7 @@ Reviewed as security code. Base: the owner decisions above, S8 (`docs/design/sec
 
 **G3. What a confined app learns before the drop.** It declares the file types it takes with `DragTypes` (request 35, on its surface: up to 128 bytes of extensions, the grammar of `PortalOpen`). A files drag is offered to a confined surface only when it carries exactly one file whose name ends in `.<ext>` for one of the declared extensions (compared without regard to case), and its path fits a `DropGrant` (at most 239 bytes). Then the surface gets `DragEnter` (kind Files, count 1), `DragMotion`, `DragLeave` and a `DragDrop` with `DragGrantDrop` set and **no content**. So the app learns only "one file of one of my types": not which type, not the name, not the folder, and nothing at all of a drag it would not take.
 
-**G4. TOCTOU.** The portal opens the path as the user, `O_RDONLY | O_NOFOLLOW`, and compares `fstat` of the descriptor with the volume and node the source put in the list (`SameNode`, so FAT drops are refused, as in S8). Only a regular file is handed over. The descriptor is read-only and carries no save grant (grant 0) and no name: a save becomes Save As through the dialog, as for a launch document.
+**G4. TOCTOU.** The portal opens the path as the user, `O_RDONLY | O_NOFOLLOW`, and compares `fstat` of the descriptor with the volume and node the source put in the list (`SameNode`, so FAT drops are refused, as in S8). Only a regular file is handed over. The descriptor is read-only and carries no save grant (grant 0) and no path; the answer gives the base name only (owner, 2026-12-16), so the app can title the document: a save becomes Save As through the dialog, as for a launch document.
 
 **G5. Links.** A link at the last component is never followed (refused as `Link`). The folder's real path is resolved; a file whose resolved folder is in `<home>/Library` is refused, as the dialog never lists it.
 

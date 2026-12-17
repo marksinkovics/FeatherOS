@@ -246,6 +246,11 @@ void CheckOverflow(const BarModel& bar, int32_t width)
     {
         if (IsStatus(item.kind))
         {
+            if (item.kind == BarItemKind::Battery && !bar.Battery().present)
+            {
+                CHECK_FALSE(item.shown);
+                continue;
+            }
             if (!item.shown)
             {
                 // Only the items that give way are ever hidden.
@@ -569,6 +574,7 @@ TEST_CASE("bar item places at 1024 px", "[bar]")
                         "4 583,2 32x24",
                         "5 616,2 81x24",
                         "6 698,2 77x24",
+                        "11 0,2 0x24",
                         "7 776,2 32x24",
                         "8 809,2 32x24",
                         "9 842,2 32x24",
@@ -746,6 +752,16 @@ TEST_CASE("bar customize: the status items follow the list, and a drop reorders 
         }
         return kinds;
     };
+    refresh();
+    // No battery: its item is neither shown nor counted as left out.
+    std::vector<BarItemKind> without_battery = DefaultBarStatus();
+    without_battery.erase(
+        std::find(without_battery.begin(), without_battery.end(), BarItemKind::Battery));
+    CHECK(shown() == without_battery);
+    CHECK(bar.LeftOut() == 0);
+    BatteryState battery;
+    battery.present = true;
+    bar.SetBattery(battery);
     refresh();
     CHECK(shown() == DefaultBarStatus());
 
@@ -996,12 +1012,28 @@ TEST_CASE("bar: the workspaces list counts the windows of each", "[bar]")
     const BarMenu menu = bar.WorkspaceMenu();
     CHECK(Labels(menu) ==
           std::vector<std::string>{"Workspace 1 · 0 windows", "Workspace 2 · 2 windows",
-                                   "Workspace 3 · 1 window", "-", "Workspace Settings…"});
+                                   "Workspace 3 · 1 window", "-", "Remove Workspace 2", "Workspace Settings…"});
     CHECK(menu.rows[1].checked);
     CHECK_FALSE(menu.rows[0].checked);
     CHECK(menu.rows[2].command == "workspace.go");
     CHECK(menu.rows[2].argument == 3);
     CHECK(menu.rows.back().command == BarCommandWorkspaceSettings);
+    CHECK(menu.rows[4].command == "workspace.remove");
+    CHECK(menu.rows[4].argument == 2);
+    CHECK(menu.rows[4].enabled);
+}
+
+TEST_CASE("bar: the last workspace cannot be removed from the list", "[bar]")
+{
+    Scene scene;
+    scene.mirror.state.workspace = 1;
+    scene.mirror.state.workspace_count = 1;
+    BarModel bar;
+    bar.Update(scene.mirror, MakeRegistry({}));
+    const BarMenu menu = bar.WorkspaceMenu();
+    REQUIRE(menu.rows.size() == 4);
+    CHECK(menu.rows[2].command == "workspace.remove");
+    CHECK_FALSE(menu.rows[2].enabled);
 }
 
 TEST_CASE("bar: /proc/battery parses to a percent, charging and discharging", "[bar][battery]")
@@ -1093,7 +1125,9 @@ TEST_CASE("bar: --battery fixes a battery", "[bar][battery]")
     }
 }
 
-TEST_CASE("bar: the battery item is hidden without a battery and has room for the cue only with one", "[bar][battery]")
+TEST_CASE(
+    "bar: the battery item is hidden without a battery and has room for the cue only with one",
+    "[bar][battery]")
 {
     Scene scene;
     BarModel bar;
@@ -1102,10 +1136,7 @@ TEST_CASE("bar: the battery item is hidden without a battery and has room for th
     CHECK(BarStatusKind("battery") == BarItemKind::Battery);
     CHECK(std::string(BarStatusName(BarItemKind::Battery)) == "battery");
     std::vector<BarItemKind> status = bar.Status();
-    CHECK(std::find(status.begin(), status.end(), BarItemKind::Battery) == status.end());
-    status.insert(std::find(status.begin(), status.end(), BarItemKind::Network),
-                  BarItemKind::Battery);
-    bar.SetStatus(status);
+    CHECK(std::find(status.begin(), status.end(), BarItemKind::Battery) != status.end());
     const auto item = [&bar]
     {
         for (const BarItem& each : bar.Items())
@@ -1166,6 +1197,48 @@ TEST_CASE("bar: the battery item is hidden without a battery and has room for th
             }
         }
     }
-    CHECK(gone == std::vector<BarItemKind>{BarItemKind::Cpu, BarItemKind::Battery,
-                                           BarItemKind::Network});
+    CHECK(gone ==
+          std::vector<BarItemKind>{BarItemKind::Cpu, BarItemKind::Battery, BarItemKind::Network});
+}
+
+TEST_CASE("bar: the battery item is narrower without the percentage and grows back",
+          "[bar][battery]")
+{
+    Scene scene;
+    BarModel bar;
+    bar.Update(scene.mirror, MakeRegistry({}));
+    bar.SetClock(Clock("2026-11-30 09:41"));
+    CHECK(bar.BatteryPercent());
+    BatteryState state;
+    state.present = true;
+    state.percent = 80;
+    bar.SetBattery(state);
+    const auto width = [&bar]
+    {
+        bar.Arrange(1024, FixedMeasure);
+        for (const BarItem& each : bar.Items())
+        {
+            if (each.kind == BarItemKind::Battery)
+            {
+                REQUIRE(each.shown);
+                return each.rect.width;
+            }
+        }
+        return int32_t{0};
+    };
+    const int32_t with_text = width();
+    bar.SetBatteryPercent(false);
+    CHECK_FALSE(bar.BatteryPercent());
+    const int32_t without = width();
+    CHECK(without < with_text);
+    CHECK(without > 0);
+    state.ac = true;
+    state.charging = true;
+    bar.SetBattery(state);
+    CHECK(width() > without);
+    bar.SetBatteryPercent(true);
+    state.ac = false;
+    state.charging = false;
+    bar.SetBattery(state);
+    CHECK(width() == with_text);
 }

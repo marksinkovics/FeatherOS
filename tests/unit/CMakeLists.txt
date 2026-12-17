@@ -213,11 +213,13 @@ add_executable(featheros_unit_tests
     user/apps/files_operations_tests.cpp
     user/apps/files_move_tests.cpp
     user/apps/files_open_tests.cpp
+    user/apps/files_preferences_tests.cpp
     user/apps/files_real_tests.cpp
     user/apps/files_transfer_ui_tests.cpp
     user/apps/files_view_tests.cpp
     user/apps/calc_view_tests.cpp
     user/apps/keypad_tests.cpp
+    user/apps/notes_markdown_tests.cpp
     user/apps/notes_model_tests.cpp
     user/apps/viewer_load_tests.cpp
     user/apps/viewer_model_tests.cpp
@@ -352,7 +354,10 @@ add_executable(featheros_unit_tests
     user/ui/layout_tests.cpp
     user/ui/drag_tests.cpp
     user/ui/list_tests.cpp
+    user/ui/combo_box_tests.cpp
     user/ui/menu_tests.cpp
+    user/ui/navigation_stack_tests.cpp
+    user/ui/bar_tests.cpp
     user/ui/paint_tests.cpp
     user/ui/scroll_tests.cpp
     user/ui/semantic_tests.cpp
@@ -365,6 +370,7 @@ add_executable(featheros_unit_tests
     user/ui/text_field_tests.cpp
     user/ui/window_host_tests.cpp
     scene/bridge.cpp
+    scene/bar_switch_tests.cpp
     scene/calculator_scene_tests.cpp
     scene/tasks_scene_tests.cpp
     scene/viewer_scene_tests.cpp
@@ -583,12 +589,14 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/apps/files/open_with.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/operations.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/places.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/files/preferences.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/properties.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/transfer_ui.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/files/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/calc/app.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/calc/keypad.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/calc/view.cpp"
+    "${FEATHEROS_ROOT}/src/user/apps/notes/markdown.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/notes/model.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/notes/view.cpp"
     "${FEATHEROS_ROOT}/src/user/apps/viewer/app.cpp"
@@ -839,10 +847,14 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/ui/card.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/clipboard.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/connection_hub.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/bar.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/bottombar.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/button.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/combo_box.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/icon_grid.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/label.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/list_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/navigation_stack.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/progress.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/scroll_view.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/segmented.cpp"
@@ -855,6 +867,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/ui/controls/text_area.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/text_field.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/toggle.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/toolbar.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/dialog.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/directory_lister.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/document.cpp"
@@ -1193,10 +1206,14 @@ add_executable(guirender
     "${FEATHEROS_ROOT}/src/user/ui/clipboard.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/drag.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/file_list.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/bar.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/bottombar.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/button.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/combo_box.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/icon_grid.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/label.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/list_view.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/navigation_stack.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/progress.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/scroll_view.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/segmented.cpp"
@@ -1209,6 +1226,7 @@ add_executable(guirender
     "${FEATHEROS_ROOT}/src/user/ui/controls/text_area.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/text_field.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/controls/toggle.cpp"
+    "${FEATHEROS_ROOT}/src/user/ui/controls/toolbar.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/dialog.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/directory_lister.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/document.cpp"

@@ -91,6 +91,16 @@ const std::function<void(bool)>& MenuModel::OnEdge() const
     return m_on_edge;
 }
 
+void MenuModel::SetMinimumWidth(int32_t pixels)
+{
+    m_minimum_width = std::max(pixels, 0);
+}
+
+int32_t MenuModel::MinimumWidth() const
+{
+    return m_minimum_width;
+}
+
 Menu::Menu(MenuModel model)
     : m_model(std::move(model)), m_maximum_height(0), m_width(MinimumWidth),
       m_content_height(2 * Inset), m_scroll(0), m_active(None), m_active_by_pointer(false),
@@ -179,7 +189,8 @@ void Menu::Layout()
         top += height;
         widest = std::max(widest, width);
     }
-    m_width = Saturate(std::max<int64_t>(Px(MinimumWidth), 2 * int64_t{Px(Inset)} + widest));
+    const int32_t minimum = m_model.MinimumWidth() > 0 ? m_model.MinimumWidth() : Px(MinimumWidth);
+    m_width = Saturate(std::max<int64_t>(minimum, 2 * int64_t{Px(Inset)} + widest));
     m_content_height = Saturate(top + 2 * int64_t{Px(Inset)});
     m_scroll = std::clamp(m_scroll, 0, MaximumScroll());
 }

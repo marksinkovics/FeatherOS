@@ -22,7 +22,7 @@ Step S8 of `docs/plans/rights.md`; `docs/design/security.md` (1.11, 5.10, D3, D1
 
 **7. The portal does not list `~/Library`.** Apps' private folders are reached by the apps themselves through their views. The dialog shows `~/Library` neither in its places nor in a listing, so a confined app cannot plant a link there for the user to pick. Links elsewhere are listed and followed only when the user opens a folder, never at the last component (item 4).
 
-**8. Launch documents.** M44 D3 hands an app a descriptor and its absolute path. A confined app gets the descriptor alone: `desktop` sends an empty `name`, and `FromDescriptor` makes a read-only document (Save becomes Save As through the portal). Question 2 asks whether the portal should grant the file instead.
+**8. Launch documents.** M44 D3 hands an app a descriptor and its absolute path. A confined app gets the descriptor alone: `desktop` sends "/" plus the last component only (owner, 2026-12-16: an empty name made Notes show "Untitled"), and `FromDescriptor` makes a read-only document (Save becomes Save As through the portal). Question 2 asks whether the portal should grant the file instead.
 
 **9. The first confined apps** (question 3 of `security.md`, recommended there): Notes, Calculator, `featherfall`, `wickdeep` and `elements`. Their `.app` files get `rights=` at most `signal ipc` and a `view=` that `desktop` widens with `/system:rx` and `~/Library/<id>:rw` (S4, section 1, item 9):
 

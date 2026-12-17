@@ -86,12 +86,14 @@ add_library(featheros_user_support STATIC
     apps/files/open_with.cpp
     apps/files/operations.cpp
     apps/files/places.cpp
+    apps/files/preferences.cpp
     apps/files/properties.cpp
     apps/files/transfer_ui.cpp
     apps/files/view.cpp
     apps/calc/app.cpp
     apps/calc/keypad.cpp
     apps/calc/view.cpp
+    apps/notes/markdown.cpp
     apps/notes/model.cpp
     apps/notes/view.cpp
     apps/viewer/app.cpp
@@ -350,10 +352,14 @@ add_library(featheros_user_support STATIC
     ui/card.cpp
     ui/clipboard.cpp
     ui/connection_hub.cpp
+    ui/controls/bar.cpp
+    ui/controls/bottombar.cpp
     ui/controls/button.cpp
+    ui/controls/combo_box.cpp
     ui/controls/icon_grid.cpp
     ui/controls/label.cpp
     ui/controls/list_view.cpp
+    ui/controls/navigation_stack.cpp
     ui/controls/progress.cpp
     ui/controls/scroll_view.cpp
     ui/controls/segmented.cpp
@@ -366,6 +372,7 @@ add_library(featheros_user_support STATIC
     ui/controls/text_area.cpp
     ui/controls/text_field.cpp
     ui/controls/toggle.cpp
+    ui/controls/toolbar.cpp
     ui/dialog.cpp
     ui/directory_lister.cpp
     ui/document.cpp

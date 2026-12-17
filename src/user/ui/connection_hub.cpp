@@ -517,17 +517,18 @@ void ConnectionHub::OnDragDrop(Desktop::Window* window, const Desktop::Wire::Dra
     // No content follows: the portal has the file, if `desktop` let it (G1).
     std::shared_ptr<DropData> drop;
     int descriptor = -1;
+    std::string granted_name;
 #ifndef FEATHEROS_DOCUMENT_HOST_USER
     if (body.kind == static_cast<uint32_t>(Desktop::Wire::ClipboardKind::Files))
     {
-        descriptor = TakeDroppedFile(body.drag);
+        descriptor = TakeDroppedFile(body.drag, &granted_name);
     }
 #endif
     if (descriptor >= 0)
     {
         drop = std::make_shared<DropData>();
         drop->kind = Desktop::Wire::ClipboardKind::Files;
-        drop->granted = std::make_shared<const DroppedFile>(descriptor);
+        drop->granted = std::make_shared<const DroppedFile>(descriptor, granted_name);
     }
     DragInfo info = m_drag_over;
     info.modifiers = static_cast<uint8_t>(body.modifiers);

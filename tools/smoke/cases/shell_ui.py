@@ -926,7 +926,7 @@ class ShellUi(Wm):
         yield from self.Told(
             mark,
             "shell: bar items setting quill,workspaces,cpu,"
-            "network,volume,notifications",
+            "battery,network,volume,notifications",
             "the cross removed the clock",
         )
         yield from self.Told(
@@ -941,7 +941,7 @@ class ShellUi(Wm):
         yield from self.Told(
             mark,
             "shell: bar items setting workspaces,cpu,"
-            "network,volume,notifications,quill",
+            "battery,network,volume,notifications,quill",
             "a drag moved Quill to the right",
         )
         yield from self.ItemWhere(0, "win", "focused")

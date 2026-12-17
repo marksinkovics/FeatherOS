@@ -376,6 +376,35 @@ void Manager::SetWorkspaceCount(uint32_t count)
     Settle();
 }
 
+bool Manager::RemoveWorkspace(uint32_t workspace)
+{
+    if (m_workspace_count <= 1 || workspace < 1 || workspace > m_workspace_count)
+    {
+        return false;
+    }
+    const uint32_t neighbour = workspace > 1 ? workspace - 1 : 1;
+    const auto renumber = [&](uint32_t number)
+    {
+        if (number == workspace)
+        {
+            return neighbour;
+        }
+        return number > workspace ? number - 1 : number;
+    };
+    for (Window& window : m_windows)
+    {
+        window.workspace = renumber(window.workspace);
+    }
+    --m_workspace_count;
+    if (m_workspace == workspace)
+    {
+        m_focus = 0;
+    }
+    m_workspace = renumber(m_workspace);
+    Settle();
+    return true;
+}
+
 bool Manager::Contains(WindowId window) const
 {
     return Find(window) != NotFound;

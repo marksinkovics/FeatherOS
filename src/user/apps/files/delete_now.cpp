@@ -1,5 +1,7 @@
 #include "user/apps/files/delete_now.h"
 
+#include <string>
+
 namespace FeatherOS::FilesApp
 {
 
@@ -50,6 +52,20 @@ DeleteQuestion QuestionFor(std::string_view shown_name, Desktop::Trash::NodeKind
     question.body += shown_name;
     question.body += folder ? "\" and everything in it is deleted for good. This cannot be undone."
                             : "\" is deleted for good. This cannot be undone.";
+    return question;
+}
+
+DeleteQuestion QuestionForMany(size_t count, bool trash_failed)
+{
+    DeleteQuestion question;
+    question.title = "Delete immediately?";
+    if (trash_failed)
+    {
+        question.body = "These items cannot be moved to the Trash from here. ";
+    }
+    question.body += "The ";
+    question.body += std::to_string(count);
+    question.body += " selected items are deleted for good. This cannot be undone.";
     return question;
 }
 

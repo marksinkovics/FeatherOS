@@ -1362,12 +1362,14 @@ bool Window::OpenMenuAt(MenuModel model, Point position)
 bool Window::OpenPopupMenu(MenuModel model, const Rectangle& anchor, PopupSide side,
                            uint32_t anchor_id)
 {
-    CloseMenu();
-    CancelTooltip();
+    // The new popup is placed before the old one goes: with none open the compositor gives the
+    // keyboard back to the focused window for a moment, and the loss would close the new menu.
     // A menu opened from the keyboard starts on its first row, as the prototype's does.
     Menu* view = nullptr;
     std::unique_ptr<PopupSurface> popup =
         MakeMenuPopup(std::move(model), anchor, side, nullptr, 0, m_keyboard_input, &view);
+    CloseMenu();
+    CancelTooltip();
     if (popup == nullptr)
     {
         return false;

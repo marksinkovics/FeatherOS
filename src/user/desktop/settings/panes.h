@@ -89,6 +89,12 @@ uint32_t TileColor(Group group);
 const Pane* FindPane(std::string_view id);
 std::string_view GroupName(Group group);
 
+// A choice with more than MaximumSegments options, or an option longer than MaximumSegmentChars,
+// is a drop-down; fewer and shorter ones are segments side by side.
+constexpr size_t MaximumSegments = 3;
+constexpr size_t MaximumSegmentChars = 12;
+bool UsesDropdown(const Row& row);
+
 constexpr size_t GroupCount = 4;
 constexpr std::string_view NotAvailableYet = "Not available yet";
 

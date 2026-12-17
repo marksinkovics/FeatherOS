@@ -242,8 +242,10 @@ void DialogBox::Arrange(const Rectangle& bounds)
     if (m_content != nullptr)
     {
         const int64_t fixed = height + Px(Gap);
-        const int64_t wanted = std::min<int64_t>(Px(m_content_box.height),
-                                                 std::max(0, bounds.height - 2 * Px(EdgeMargin)));
+        const int64_t natural = fixed + m_content->Measure(content).height;
+        const int64_t wanted =
+            std::min<int64_t>(std::max<int64_t>(Px(m_content_box.height), natural),
+                              std::max(0, bounds.height - 2 * Px(EdgeMargin)));
         height = std::max(fixed, wanted);
         content_height = Saturate(height - fixed);
     }

@@ -219,7 +219,11 @@ ShellApp::ShellApp(UI::Application& application, Connection& connection,
                          Launch(entry.id);
                      }
                  },
-                 [this] { Say("feather popover closed"); },
+                 [this]
+                 {
+                     Say("feather popover closed");
+                     m_menus.FeatherClosed();
+                 },
                  [this](const std::string& line) { Say("%s", Plain(line.c_str()).c_str()); }}),
       m_menus(m_bar, {[this](const BarRow& row) { ChooseBarRow(row); },
                       [this](bool on)
@@ -234,7 +238,8 @@ ShellApp::ShellApp(UI::Application& application, Connection& connection,
                               m_bar_host->SetShellFocus(on);
                           }
                       },
-                      [this](const std::string& line) { Say("%s", line.c_str()); }}),
+                      [this](const std::string& line) { Say("%s", line.c_str()); },
+                      [this] { return OpenFeather(); }, [this] { m_feather.Close(); }}),
       m_dialogs(m_mirror, m_registry,
                 {[this] { return OpenDialogLayer(); }, [this](UI::Window* window)
                  { m_application.Close(window); }, [this](uint32_t kind) { EndSession(kind); },
@@ -370,6 +375,7 @@ void ShellApp::LoadSettings()
     m_notices.SetDnd(m_settings.dnd);
     ApplySound();
     m_bar.SetTwelveHour(!m_settings.clock_24h);
+    m_bar.SetBatteryPercent(m_settings.battery_percent);
     m_calendar.SetTwelveHour(!m_settings.clock_24h);
     SyncAutoMode();
     m_connection.SetLook(LookOf(m_settings));
@@ -399,10 +405,10 @@ void ShellApp::OnAppSetting(uint32_t app, const Wire::SettingSet& body)
     const Settings before = m_settings;
     bool changed = false;
     // The battery switch is there only with a battery.
-    const bool no_battery =
-        !m_bar.Battery().present && std::string_view(body.text).substr(0, 11) == "bar.battery";
+    const std::string_view text = body.text;
+    const bool no_battery = !m_bar.Battery().present && text.substr(0, 11) == "bar.battery";
     const std::string answer =
-        no_battery ? std::string("bar.battery=")
+        no_battery ? std::string(text.substr(0, text.find('='))) + "="
                    : ApplySetting(body.text, &m_settings, m_saver.get(), Now(), &changed);
     Say("setting %u \"%s\" -> \"%s\"", app, Plain(body.text).c_str(),
         Plain(answer.c_str()).c_str());
@@ -476,6 +482,11 @@ void ShellApp::ApplyAskedSettings(const Settings& before)
         m_calendar.SetTwelveHour(!m_settings.clock_24h);
         RefreshBar();
         m_calendar.Refresh(ClockSeconds());
+    }
+    if (before.battery_percent != m_settings.battery_percent)
+    {
+        m_bar.SetBatteryPercent(m_settings.battery_percent);
+        RefreshBar();
     }
 }
 
@@ -829,18 +840,16 @@ int64_t ShellApp::ClockSeconds() const
     return m_fixed_clock >= 0 ? m_fixed_clock : SystemMilliseconds() / 1000;
 }
 
-void ShellApp::ToggleFeather()
+bool ShellApp::OpenFeather()
 {
     if (m_feather.IsOpen())
     {
-        m_feather.Close();
-        return;
+        return true;
     }
     if (m_dialogs.Open())
     {
-        return;
+        return false;
     }
-    m_menus.Release();
     m_popover.Close();
     m_calendar.Close();
     m_network.Close();
@@ -929,6 +938,7 @@ void ShellApp::ToggleFeather()
     source.settings_installed = m_registry.Find("settings") != nullptr;
     m_feather.Open(std::move(source), std::move(side), "FeatherOS", left);
     Say("feather popover %s", m_feather.IsOpen() ? "open" : "not opened");
+    return m_feather.IsOpen();
 }
 
 void ShellApp::RunFeatherSide(size_t index)
@@ -1235,8 +1245,7 @@ bool ShellApp::OpenBar()
         }
         if (item < m_bar.Items().size() && m_bar.Items()[item].kind == BarItemKind::Feather)
         {
-            m_menus.Release();
-            ToggleFeather();
+            open(item);
             return;
         }
         m_feather.Close();
@@ -2066,6 +2075,10 @@ void ShellApp::ChooseBarRow(const BarRow& row)
     {
         GoToWorkspace(row.argument);
     }
+    else if (row.command == "workspace.remove")
+    {
+        RemoveWorkspace(row.argument);
+    }
     else
     {
         RunBarCommand(row);
@@ -2444,7 +2457,7 @@ void ShellApp::OnShortcut(uint32_t id, uint32_t)
         m_menus.Focus();
         break;
     case ShortcutFeather:
-        ToggleFeather();
+        m_menus.ToggleFeather();
         break;
     case ShortcutForceQuit:
         m_menus.Release();
@@ -2683,6 +2696,19 @@ void ShellApp::CloseFocused()
 void ShellApp::MoveFocusedToWorkspace(uint32_t workspace)
 {
     m_connection.ShellAct(Wire::ActionMoveToWorkspace, TargetWindow(), 0, workspace);
+}
+
+void ShellApp::RemoveWorkspace(uint32_t workspace)
+{
+    const uint32_t count = m_bar.WorkspaceCount();
+    if (count <= 1 || workspace < 1 || workspace > count)
+    {
+        return;
+    }
+    m_connection.ShellAct(Wire::ActionRemoveWorkspace, 0, 0, workspace);
+    m_settings.workspaces = count - 1;
+    Say("workspace %u removed", workspace);
+    SettingsChanged();
 }
 
 void ShellApp::GoToWorkspace(uint32_t workspace)

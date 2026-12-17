@@ -27,6 +27,9 @@ namespace FeatherOS::FilesApp
 namespace
 {
 
+constexpr uint16_t Key1 = 2;
+constexpr uint16_t Key2 = 3;
+constexpr uint16_t KeyA = 30;
 constexpr uint16_t KeyO = 24;
 constexpr uint16_t KeyLeftBracket = 26;
 constexpr uint16_t KeyRightBracket = 27;
@@ -48,6 +51,8 @@ constexpr int32_t InfoWidth = 360;
 constexpr int32_t InfoHeight = 250;
 constexpr int32_t Margin = 8;
 constexpr size_t ReportLinesMax = 8;
+// Path buttons the bottom bar shows: the ones at the end, behind a button for the rest.
+constexpr size_t MaxCrumbs = 3;
 constexpr size_t PathDisplayBytes = 4 * UI::FileDialogNameBytes;
 
 uint8_t Super()
@@ -139,7 +144,10 @@ public:
         if (!from_keyboard)
         {
             const size_t cell = CellAt(point);
-            SetSelected(cell);
+            if (!IsSelected(cell))
+            {
+                SetSelected(cell);
+            }
             if (on_context)
             {
                 on_context(cell);
@@ -149,6 +157,65 @@ public:
     }
 
 private:
+    View& m_view;
+};
+
+class FileTable final : public UI::TableView
+{
+public:
+    explicit FileTable(View& view) : m_view(view) {}
+
+    std::function<void(size_t)> on_context;
+
+    std::optional<UI::DragData> DragContent(UI::Point point) override
+    {
+        return m_view.DragOf(RowAt(point));
+    }
+
+    uint32_t OnDragOver(const UI::DragInfo& info, UI::Point point) override
+    {
+        const size_t row = RowAt(point);
+        const std::string folder = m_view.FolderAt(row);
+        const uint32_t action = m_view.Over(folder, false, info);
+        SetDropRow(action != 0 && folder != m_view.FolderAt(None) ? row : None);
+        return action;
+    }
+
+    void OnDragLeave() override
+    {
+        SetDropRow(None);
+    }
+
+    bool OnDrop(const UI::DropData& data, UI::Point point, uint32_t action) override
+    {
+        m_view.Drop(data, m_view.FolderAt(RowAt(point)), false, action);
+        return true;
+    }
+
+    void OnContextMenu(UI::Point point, bool from_keyboard) override
+    {
+        if (!from_keyboard)
+        {
+            const size_t row = RowAt(point);
+            if (!IsSelected(row))
+            {
+                SetSelected(row);
+            }
+            if (on_context)
+            {
+                on_context(row);
+            }
+        }
+        UI::Widget::OnContextMenu(point, from_keyboard);
+    }
+
+private:
+    size_t RowAt(UI::Point point) const
+    {
+        const size_t position = PositionAtY(point.y);
+        return position == None ? None : RowAtPosition(position);
+    }
+
     View& m_view;
 };
 
@@ -289,6 +356,16 @@ public:
     }
 };
 
+UI::GlyphId GlyphOf(const Item& item)
+{
+    if (item.is_folder)
+    {
+        return UI::GlyphId::Folder;
+    }
+    return item.info.kind == Desktop::Trash::NodeKind::Link ? UI::GlyphId::Arrow
+                                                            : UI::GlyphId::File;
+}
+
 std::string Plural(size_t count, const char* one, const char* many)
 {
     return std::to_string(count) + " " + (count == 1 ? one : many);
@@ -363,8 +440,6 @@ void View::Build()
     auto content = std::make_unique<ContentBox>();
     content->SetRole(UI::Role::Window);
     content->SetLabel("Files");
-    content->SetSpacing(Margin);
-    content->SetPadding({Margin, Margin, Margin, Margin});
     content->on_context = [this](UI::Point point) { ContextMenu(point); };
     content->on_key = [this](const UI::KeyEvent& event) { return Key(event); };
     m_content = content.get();
@@ -372,31 +447,40 @@ void View::Build()
     UI::LayoutParams grows;
     grows.stretch = 1;
 
-    auto head = std::make_unique<UI::Box>(UI::Box::Direction::Row);
-    head->SetSpacing(Margin);
-    auto back = std::make_unique<UI::PushButton>("Back", UI::ButtonKind::Quiet);
+    auto toolbar = std::make_unique<UI::Toolbar>();
+    toolbar->SetLabel("Navigation");
+    auto back = std::make_unique<UI::PushButton>(std::string_view{}, UI::ButtonKind::Quiet);
+    back->SetGlyph(UI::GlyphId::Back);
+    back->SetLabel("Back");
     back->SetOnActivated([this] { GoBack(); });
     m_back = back.get();
-    head->Add(std::move(back));
-    auto forward = std::make_unique<UI::PushButton>("Forward", UI::ButtonKind::Quiet);
+    toolbar->AddLeading(std::move(back));
+    auto forward = std::make_unique<UI::PushButton>(std::string_view{}, UI::ButtonKind::Quiet);
+    forward->SetGlyph(UI::GlyphId::Forward);
+    forward->SetLabel("Forward");
     forward->SetOnActivated([this] { GoForward(); });
     m_forward = forward.get();
-    head->Add(std::move(forward));
+    toolbar->AddLeading(std::move(forward));
     auto up = std::make_unique<UI::PushButton>("Up", UI::ButtonKind::Quiet);
     up->SetOnActivated([this] { GoUp(); });
-    head->Add(std::move(up));
+    toolbar->AddLeading(std::move(up));
     auto path = std::make_unique<Here<UI::TextField>>(*this, m_window);
     path->SetLabel("Path");
-    path->SetLayout(grows);
     path->SetOnActivated([this] { Navigate(m_path->Text()); });
     m_path = path.get();
-    head->Add(std::move(path));
+    toolbar->SetMiddle(std::move(path));
     auto empty = std::make_unique<UI::PushButton>("Empty Trash", UI::ButtonKind::Destructive);
     empty->SetOnActivated([this] { AskEmptyTrash(); });
     empty->SetVisible(false);
     m_empty = empty.get();
-    head->Add(std::move(empty));
-    content->Add(std::move(head));
+    toolbar->AddTrailing(std::move(empty));
+    m_toolbar = toolbar.get();
+    content->Add(std::move(toolbar));
+
+    auto inner = std::make_unique<UI::Box>(UI::Box::Direction::Column);
+    inner->SetSpacing(Margin);
+    inner->SetPadding({Margin, Margin, Margin, Margin});
+    inner->SetLayout(grows);
 
     auto body = std::make_unique<UI::Box>(UI::Box::Direction::Row);
     body->SetSpacing(Margin);
@@ -459,32 +543,10 @@ void View::Build()
 
     auto grid = std::make_unique<FileGrid>(*this);
     grid->SetLabel("Files");
-    grid->SetOnChanged(
-        [this](size_t index)
-        {
-            if (index < m_model.Count())
-            {
-                m_model.Select(m_model.At(index).name);
-            }
-            else
-            {
-                m_model.ClearSelection();
-            }
-            SyncMenus();
-        });
-    grid->on_context = [this](size_t cell)
-    {
-        if (cell < m_model.Count())
-        {
-            m_model.Select(m_model.At(cell).name);
-        }
-        else
-        {
-            m_model.ClearSelection();
-        }
-        SyncMenus();
-    };
-    grid->SetOnActivated([this](size_t index) { Open(index); });
+    grid->SetMultipleSelection(true);
+    grid->SetOnChanged([this](size_t) { Picked(); });
+    grid->on_context = [this](size_t) { Picked(); };
+    grid->SetOnActivated([this](size_t) { OpenSelected(); });
     m_grid = grid.get();
     auto scroll = std::make_unique<Here<UI::ScrollView>>(*this);
     scroll->SetLabel("Folder");
@@ -492,9 +554,32 @@ void View::Build()
     scroll->SetFocusable(false);
     scroll->SetContent(std::move(grid));
     scroll->SetLayout(grows);
+    m_icons = scroll.get();
     body->Add(std::move(scroll));
+    auto table = std::make_unique<FileTable>(*this);
+    table->SetLabel("Files");
+    table->AddColumn("Name");
+    table->AddColumn("Size");
+    table->AddColumn("Date Modified");
+    table->SetOrderKept(true);
+    table->SetLayout(grows);
+    table->SetVisible(false);
+    table->SetMultipleSelection(true);
+    table->SetOnChanged([this](size_t) { Picked(); });
+    table->on_context = [this](size_t) { Picked(); };
+    table->SetOnActivated([this](size_t) { OpenSelected(); });
+    table->SetOnSorted(
+        [this](size_t column, bool ascending)
+        {
+            SetSort(column == 1   ? SortKey::Size
+                    : column == 2 ? SortKey::Modified
+                                  : SortKey::Name,
+                    !ascending);
+        });
+    m_table = table.get();
+    body->Add(std::move(table));
     body->SetLayout(grows);
-    content->Add(std::move(body));
+    inner->Add(std::move(body));
 
     auto row = std::make_unique<UI::Box>(UI::Box::Direction::Row);
     row->SetSpacing(Margin);
@@ -512,11 +597,35 @@ void View::Build()
     row->Add(std::move(row_cancel));
     row->SetVisible(false);
     m_row = row.get();
-    content->Add(std::move(row));
+    inner->Add(std::move(row));
 
     auto status = std::make_unique<UI::Label>("", UI::TypeRole::Body, UI::Tone::Muted);
     m_status = status.get();
-    content->Add(std::move(status));
+    inner->Add(std::move(status));
+    content->Add(std::move(inner));
+
+    auto bottom = std::make_unique<UI::Bottombar>();
+    bottom->SetLabel("Status bar");
+    auto count = std::make_unique<UI::Label>("", UI::TypeRole::Body, UI::Tone::Muted);
+    m_count = count.get();
+    bottom->AddLeading(std::move(count));
+    auto crumbs = std::make_unique<UI::Box>(UI::Box::Direction::Row);
+    crumbs->SetLabel("Folder path");
+    crumbs->SetSpacing(2);
+    m_crumbs = crumbs.get();
+    bottom->SetMiddle(std::move(crumbs));
+    auto free = std::make_unique<UI::Label>("", UI::TypeRole::Body, UI::Tone::Muted);
+    m_free = free.get();
+    bottom->AddTrailing(std::move(free));
+    auto size = std::make_unique<UI::Slider>();
+    size->SetRange(0, static_cast<int32_t>(IconSizeCount) - 1);
+    size->SetLabel("Icon size");
+    size->SetOnChanged([this](int32_t step) { SetIconStep(static_cast<size_t>(step)); });
+    m_size = size.get();
+    bottom->AddTrailing(std::move(size));
+    m_bottombar = bottom.get();
+    content->Add(std::move(bottom));
+    ApplyPreferences();
     m_window.GetRoot().SetContent(std::move(content));
 
     struct Shortcut
@@ -527,6 +636,7 @@ void View::Build()
     };
     const Shortcut shortcuts[] = {
         {KeyO, Super(), &View::OpenSelected},
+        {KeyA, Super(), &View::SelectAll},
         {KeyR, Super(), &View::Reload},
         {KeyN, SuperShift(), &View::NewFolder},
         {KeyE, Super(), &View::EjectCurrent},
@@ -537,6 +647,8 @@ void View::Build()
         {KeyI, Super(), &View::ShowInfo},
         {KeyPeriod, SuperShift(), &View::ShowHidden},
         {KeyUp, Super(), &View::GoUp},
+        {Key1, Super(), &View::ShowIcons},
+        {Key2, Super(), &View::ShowList},
         {KeyLeftBracket, Super(), &View::GoBack},
         {KeyRightBracket, Super(), &View::GoForward},
     };
@@ -551,14 +663,15 @@ void View::Build()
                                  }
                              });
     }
-    m_window.AddShortcut(KeyN, Super(), [this] { m_services.NewWindow(); });
+    m_window.AddShortcut(KeyN, Super(), [this] { m_services.NewWindow(m_model.Path()); });
 }
 
 void View::BuildMenus()
 {
     m_menus = UI::MenuBarModel();
     UI::MenuModel* file = m_menus.AddMenu("File");
-    file->AddItem("New Window", [this] { m_services.NewWindow(); }).shortcut = "Super+N";
+    file->AddItem("New Window", [this] { m_services.NewWindow(m_model.Path()); }).shortcut =
+        "Super+N";
     file->AddItem("New Folder", [this] { NewFolder(); }).shortcut = "Super+Shift+N";
     file->AddItem("Open", [this] { OpenSelected(); }).shortcut = "Super+O";
     file->AddItem("Open With Notes", [this] { OpenWith(NotesApp); });
@@ -582,9 +695,39 @@ void View::BuildMenus()
     UI::MenuItem& paste = edit->AddItem("Paste", [this] { Paste(); });
     paste.shortcut = "Super+V";
     paste.enabled = m_menu_state.paste;
+    edit->AddItem("Select All", [this] { SelectAll(); }).shortcut = "Super+A";
     UI::MenuModel* view = m_menus.AddMenu("View");
+    view->AddCheckItem("as Icons", !m_prefs.list, [this] { ShowIcons(); }).shortcut = "Super+1";
+    view->AddCheckItem("as List", m_prefs.list, [this] { ShowList(); }).shortcut = "Super+2";
+    view->AddSeparator();
+    UI::MenuModel& sort = view->AddSubmenu("Sort By");
+    sort.AddCheckItem("Name", m_prefs.sort == SortKey::Name,
+                      [this] { SetSort(SortKey::Name, m_prefs.sort_descending); });
+    sort.AddCheckItem("Size", m_prefs.sort == SortKey::Size,
+                      [this] { SetSort(SortKey::Size, m_prefs.sort_descending); });
+    sort.AddCheckItem("Date Modified", m_prefs.sort == SortKey::Modified,
+                      [this] { SetSort(SortKey::Modified, m_prefs.sort_descending); });
+    sort.AddSeparator();
+    sort.AddCheckItem("Ascending", !m_prefs.sort_descending,
+                      [this] { SetSort(m_prefs.sort, false); });
+    sort.AddCheckItem("Descending", m_prefs.sort_descending,
+                      [this] { SetSort(m_prefs.sort, true); });
+    view->AddSeparator();
     view->AddItem("Show Hidden Files", [this] { ShowHidden(); }).shortcut = "Super+Shift+.";
     view->AddItem("Reload", [this] { Reload(); }).shortcut = "Super+R";
+    view->AddSeparator();
+    view->AddCheckItem("Show Toolbar", m_prefs.toolbar,
+                       [this] { Toggle(&Preferences::toolbar, "files.toolbar"); });
+    view->AddCheckItem("Show Bottom Bar", m_prefs.statusbar,
+                       [this] { Toggle(&Preferences::statusbar, "files.statusbar"); });
+    view->AddCheckItem("Item Count", m_prefs.show_count,
+                       [this] { Toggle(&Preferences::show_count, "files.show_count"); });
+    view->AddCheckItem("Free Space", m_prefs.show_free,
+                       [this] { Toggle(&Preferences::show_free, "files.show_free"); });
+    view->AddCheckItem("Path", m_prefs.show_path,
+                       [this] { Toggle(&Preferences::show_path, "files.show_path"); });
+    view->AddCheckItem("Icon Size", m_prefs.show_size,
+                       [this] { Toggle(&Preferences::show_size, "files.show_size"); });
     UI::MenuModel* go = m_menus.AddMenu("Go");
     go->AddItem("Back", [this] { GoBack(); }).shortcut = "Super+[";
     go->AddItem("Forward", [this] { GoForward(); }).shortcut = "Super+]";
@@ -652,6 +795,16 @@ UI::IconGrid& View::Grid()
     return *m_grid;
 }
 
+UI::TableView& View::Table()
+{
+    return *m_table;
+}
+
+UI::Widget& View::ListingWidget()
+{
+    return m_prefs.list ? static_cast<UI::Widget&>(*m_table) : static_cast<UI::Widget&>(*m_grid);
+}
+
 UI::ListView& View::PlaceList()
 {
     return *m_list;
@@ -660,6 +813,229 @@ UI::ListView& View::PlaceList()
 UI::TextField& View::PathField()
 {
     return *m_path;
+}
+
+UI::Toolbar& View::Bar()
+{
+    return *m_toolbar;
+}
+
+UI::Bottombar& View::StatusBar()
+{
+    return *m_bottombar;
+}
+
+UI::Slider& View::IconSlider()
+{
+    return *m_size;
+}
+
+UI::Widget& View::Breadcrumb()
+{
+    return *m_crumbs;
+}
+
+const std::string& View::CountText() const
+{
+    return m_count->Text();
+}
+
+const std::string& View::FreeText() const
+{
+    return m_free->Text();
+}
+
+const Preferences& View::Prefs() const
+{
+    return m_prefs;
+}
+
+void View::SetPreferences(
+    const Preferences& preferences,
+    std::function<void(const std::string& key, const std::string& value)> save)
+{
+    m_prefs = preferences;
+    m_save = std::move(save);
+    ApplyPreferences();
+    BuildMenus();
+    Refill();
+}
+
+void View::Save(const char* key, const char* value)
+{
+    if (m_save)
+    {
+        m_save(key, value);
+    }
+}
+
+void View::ShowIcons()
+{
+    SetListView(false);
+}
+
+void View::ShowList()
+{
+    SetListView(true);
+}
+
+void View::SetListView(bool list)
+{
+    if (m_prefs.list == list)
+    {
+        return;
+    }
+    const bool focused = m_window.Focus() == &ListingWidget();
+    m_prefs.list = list;
+    Save("files.view", list ? "list" : "icons");
+    ApplyPreferences();
+    Refill();
+    BuildMenus();
+    if (focused)
+    {
+        m_window.SetFocus(&ListingWidget());
+    }
+    if (m_on_menus_changed)
+    {
+        m_on_menus_changed();
+    }
+}
+
+void View::SetSort(SortKey key, bool descending)
+{
+    m_prefs.sort = key;
+    m_prefs.sort_descending = descending;
+    Save("files.sort", key == SortKey::Name ? "name" : key == SortKey::Size ? "size" : "modified");
+    Save("files.sort_desc", descending ? "on" : "off");
+    ApplyPreferences();
+    Refill();
+    BuildMenus();
+    if (m_on_menus_changed)
+    {
+        m_on_menus_changed();
+    }
+}
+
+void View::Toggle(bool Preferences::* part, const char* key)
+{
+    m_prefs.*part = !(m_prefs.*part);
+    if (m_save)
+    {
+        m_save(key, m_prefs.*part ? "on" : "off");
+    }
+    ApplyPreferences();
+    BuildMenus();
+    if (m_on_menus_changed)
+    {
+        m_on_menus_changed();
+    }
+}
+
+void View::SetIconStep(size_t step)
+{
+    m_prefs.icon_size = std::min(step, IconSizeCount - 1);
+    if (m_save)
+    {
+        m_save("files.icon_size", std::to_string(IconSizes[m_prefs.icon_size]));
+    }
+    ApplyPreferences();
+}
+
+void View::ApplyPreferences()
+{
+    m_toolbar->SetVisible(m_prefs.toolbar);
+    m_icon_view = !m_prefs.list;
+    const bool size = m_prefs.show_size && m_icon_view;
+    m_bottombar->SetVisible(m_prefs.statusbar &&
+                            (m_prefs.show_count || m_prefs.show_free || m_prefs.show_path || size));
+    m_bottombar->SetChildVisible(*m_count, m_prefs.show_count);
+    m_bottombar->SetChildVisible(*m_free, m_prefs.show_free && !m_free->Text().empty());
+    m_bottombar->SetChildVisible(*m_crumbs, m_prefs.show_path);
+    m_bottombar->SetChildVisible(*m_size, size);
+    m_size->SetValue(static_cast<int32_t>(m_prefs.icon_size));
+    m_grid->SetIconSize(IconSizes[m_prefs.icon_size]);
+    m_icons->SetVisible(!m_prefs.list);
+    m_table->SetVisible(m_prefs.list);
+    m_model.SetSort(m_prefs.sort, m_prefs.sort_descending);
+    m_table->SortBy(m_prefs.sort == SortKey::Size       ? 1
+                    : m_prefs.sort == SortKey::Modified ? 2
+                                                        : 0,
+                    !m_prefs.sort_descending);
+}
+
+void View::UpdateStatus()
+{
+    m_count->SetText(FormatCount(m_model.Count(), m_model.SelectedCount()));
+}
+
+void View::UpdateFree()
+{
+    const Place* volume = VolumeOf(m_places, m_model.Path());
+    uint64_t free_bytes = 0;
+    const bool known =
+        m_services.FreeSpace(volume != nullptr ? volume->path : m_model.Path(), &free_bytes);
+    m_free->SetText(known ? FormatSize(free_bytes) + " free" : std::string());
+    m_bottombar->SetChildVisible(*m_free, m_prefs.show_free && known);
+}
+
+void View::UpdateCrumbs()
+{
+    const std::string& path = m_model.Path();
+    if (path == m_crumb_path && m_crumbs->ChildCount() > 0)
+    {
+        return;
+    }
+    m_crumb_path = path;
+    while (m_crumbs->ChildCount() > 0)
+    {
+        m_crumbs->Remove(*m_crumbs->ChildAt(0));
+    }
+    struct Crumb
+    {
+        std::string label;
+        std::string target;
+    };
+    std::vector<Crumb> all{{"/", "/"}};
+    for (size_t at = 1; at < path.size();)
+    {
+        size_t end = path.find('/', at);
+        end = end == std::string::npos ? path.size() : end;
+        if (end > at)
+        {
+            all.push_back({path.substr(at, end - at), path.substr(0, end)});
+        }
+        at = end + 1;
+    }
+    std::vector<Crumb> shown;
+    const bool elided = all.size() > MaxCrumbs;
+    if (elided)
+    {
+        shown.push_back({"...", all[all.size() - MaxCrumbs].target});
+        shown.insert(shown.end(), all.end() - (MaxCrumbs - 1), all.end());
+    }
+    else
+    {
+        shown = all;
+    }
+    for (size_t index = 0; index < shown.size(); ++index)
+    {
+        if (index > 0)
+        {
+            auto separator = std::make_unique<UI::Label>(">", UI::TypeRole::Body, UI::Tone::Muted);
+            UI::LayoutParams centred;
+            centred.align = UI::Align::Center;
+            separator->SetLayout(centred);
+            m_crumbs->Add(std::move(separator));
+        }
+        auto button = std::make_unique<UI::PushButton>(UI::DisplayFileName(shown[index].label),
+                                                       UI::ButtonKind::Quiet);
+        if (index == 0 && elided)
+        {
+            button->SetLabel("Parent folders");
+        }
+        button->SetOnActivated([this, target = shown[index].target] { GoTo(target); });
+        m_crumbs->Add(std::move(button));
+    }
 }
 
 bool View::Emptying() const
@@ -683,7 +1059,7 @@ void View::Start(const std::string& folder)
     m_started_from_note = wanted && folder != m_home;
     m_model.GoTo(wanted ? folder : m_home);
     Begin();
-    m_window.SetFocus(m_grid);
+    m_window.SetFocus(&ListingWidget());
 }
 
 void View::GoBack()
@@ -813,25 +1189,88 @@ void View::Step()
 void View::Refill()
 {
     m_grid->Clear();
+    m_table->Clear();
+    if (m_prefs.list)
+    {
+        FillTable();
+    }
+    else
+    {
+        FillGrid();
+    }
+    UpdateStatus();
+}
+
+void View::Picked()
+{
+    const std::vector<size_t> items =
+        m_prefs.list ? m_table->SelectedRows() : m_grid->SelectedItems();
+    const size_t lead = m_prefs.list ? m_table->Selected() : m_grid->Selected();
+    std::vector<std::string> names;
+    for (const size_t index : items)
+    {
+        if (index < m_model.Count())
+        {
+            names.push_back(m_model.At(index).name);
+        }
+    }
+    m_model.SelectNames(std::move(names), lead < m_model.Count() ? m_model.At(lead).name : "");
+    SyncMenus();
+}
+
+void View::SelectAll()
+{
+    if (m_window.DialogOpen() || Typing() || m_model.Count() == 0)
+    {
+        return;
+    }
+    std::vector<size_t> all(m_model.Count());
+    for (size_t index = 0; index < all.size(); ++index)
+    {
+        all[index] = index;
+    }
+    const int64_t lead = m_model.SelectedIndex();
+    const size_t first = lead >= 0 ? static_cast<size_t>(lead) : 0;
+    if (m_prefs.list)
+    {
+        m_table->SetSelectedRows(all, first);
+    }
+    else
+    {
+        m_grid->SetSelectedItems(all, first);
+    }
+    Picked();
+}
+
+void View::FillGrid()
+{
     for (size_t index = 0; index < m_model.Count(); ++index)
     {
         const Item& item = m_model.At(index);
-        UI::GlyphId glyph = UI::GlyphId::File;
-        if (item.is_folder)
-        {
-            glyph = UI::GlyphId::Folder;
-        }
-        else if (item.info.kind == Desktop::Trash::NodeKind::Link)
-        {
-            glyph = UI::GlyphId::Arrow;
-        }
-        m_grid->AddItem(UI::DisplayFileName(item.name), glyph,
+        m_grid->AddItem(UI::DisplayFileName(item.name), GlyphOf(item),
                         item.hidden ? UI::IconGrid::Tone::Muted : UI::IconGrid::Tone::Accent);
     }
     const int64_t selected = m_model.SelectedIndex();
     if (selected >= 0)
     {
-        m_grid->SetSelected(static_cast<size_t>(selected));
+        m_grid->SetSelectedItems(m_model.SelectedIndices(), static_cast<size_t>(selected));
+    }
+}
+
+void View::FillTable()
+{
+    for (size_t index = 0; index < m_model.Count(); ++index)
+    {
+        const Item& item = m_model.At(index);
+        const size_t row = m_table->AddRow(
+            {UI::DisplayFileName(item.name), item.is_folder ? "--" : FormatSize(item.info.size),
+             item.info.modified == 0 ? "--" : FormatDate(item.info.modified)});
+        m_table->SetRowIcon(row, GlyphOf(item), item.hidden);
+    }
+    const int64_t selected = m_model.SelectedIndex();
+    if (selected >= 0)
+    {
+        m_table->SetSelectedRows(m_model.SelectedIndices(), static_cast<size_t>(selected));
     }
 }
 
@@ -869,7 +1308,7 @@ void View::Settled()
     Refresh();
     if (!m_focused)
     {
-        m_focused = m_window.SetFocus(m_grid);
+        m_focused = m_window.SetFocus(&ListingWidget());
     }
     if (m_on_listed)
     {
@@ -883,8 +1322,10 @@ void View::Refresh()
     m_path->SetText(UI::DisplayFileName(m_model.Path(), PathDisplayBytes));
     m_back->SetEnabled(m_model.CanBack());
     m_forward->SetEnabled(m_model.CanForward());
-    m_empty->SetVisible(m_model.InTrash());
+    m_toolbar->SetChildVisible(*m_empty, m_model.InTrash());
     SelectPlace();
+    UpdateFree();
+    UpdateCrumbs();
     SyncMenus();
 }
 
@@ -961,7 +1402,7 @@ MenuState View::CurrentMenuState() const
 {
     const Place* here = VolumeOf(m_places, m_model.Path());
     MenuInputs in;
-    in.selected = m_model.Selected() != nullptr;
+    in.selected = m_model.SelectedCount() > 0;
     in.in_trash = m_model.InTrash();
     in.job_running = m_job != nullptr || m_queue != nullptr;
     in.paste_pending = m_paste_pending;
@@ -974,6 +1415,7 @@ MenuState View::CurrentMenuState() const
 
 void View::SyncMenus()
 {
+    UpdateStatus();
     if (!(CurrentMenuState() == m_menu_state))
     {
         BuildMenus();
@@ -1192,10 +1634,40 @@ void View::Alert(const char* title, const char* sentence)
 
 void View::OpenSelected()
 {
-    const int64_t selected = m_model.SelectedIndex();
-    if (selected >= 0)
+    const std::vector<size_t> indices = m_model.SelectedIndices();
+    if (indices.size() == 1)
     {
-        Open(static_cast<size_t>(selected));
+        Open(indices.front());
+        return;
+    }
+    // Several: folders open in windows of their own, so the folder shown stays.
+    std::vector<std::string> folders;
+    std::vector<size_t> files;
+    for (const size_t index : indices)
+    {
+        const Item& item = m_model.At(index);
+        const std::string path = Join(m_model.Path(), item.name);
+        if (item.is_folder ||
+            (item.info.kind == Desktop::Trash::NodeKind::Link && m_services.IsFolder(path)))
+        {
+            folders.push_back(path);
+        }
+        else
+        {
+            files.push_back(index);
+        }
+    }
+    for (const std::string& folder : folders)
+    {
+        m_services.NewWindow(folder);
+    }
+    for (const size_t index : files)
+    {
+        if (m_window.DialogOpen())
+        {
+            return;
+        }
+        Open(index);
     }
 }
 
@@ -1240,17 +1712,20 @@ void View::Open(size_t index)
 
 void View::OpenWith(const std::string& app)
 {
-    const Item* item = m_model.Selected();
-    if (item == nullptr)
+    const std::vector<size_t> indices = m_model.SelectedIndices();
+    for (const size_t index : indices)
     {
-        return;
+        const Item& item = m_model.At(index);
+        if (item.is_folder || item.info.kind != Desktop::Trash::NodeKind::File)
+        {
+            Alert("The file was not opened", NoAppSentence());
+            return;
+        }
     }
-    if (item->is_folder || item->info.kind != Desktop::Trash::NodeKind::File)
+    for (const size_t index : indices)
     {
-        Alert("The file was not opened", NoAppSentence());
-        return;
+        Launch(app, Join(m_model.Path(), m_model.At(index).name));
     }
-    Launch(app, Join(m_model.Path(), item->name));
 }
 
 void View::Launch(const std::string& app, const std::string& path)
@@ -1262,10 +1737,39 @@ void View::Launch(const std::string& app, const std::string& path)
     }
 }
 
+std::vector<Subject> View::SelectedSubjects() const
+{
+    std::vector<Subject> subjects;
+    for (const size_t index : m_model.SelectedIndices())
+    {
+        Subject subject;
+        subject.folder = m_model.Path();
+        subject.name = m_model.At(index).name;
+        subject.shown = m_model.At(index).info;
+        subjects.push_back(std::move(subject));
+    }
+    return subjects;
+}
+
+bool View::ListEntries(const std::vector<Subject>& subjects,
+                       std::vector<UI::FileListEntry>* entries) const
+{
+    for (const Subject& subject : subjects)
+    {
+        UI::FileListEntry entry;
+        if (!EntryOf(subject, &entry))
+        {
+            return false;
+        }
+        entries->push_back(std::move(entry));
+    }
+    return !entries->empty();
+}
+
 bool View::SelectedSubject(Subject* subject) const
 {
     const Item* item = m_model.Selected();
-    if (item == nullptr)
+    if (item == nullptr || m_model.SelectedCount() != 1)
     {
         return false;
     }
@@ -1287,7 +1791,7 @@ void View::Finished(const OpResult& result, const char* title)
     }
     m_model.Reload();
     Begin();
-    m_window.SetFocus(m_grid);
+    m_window.SetFocus(&ListingWidget());
 }
 
 void View::NewFolder()
@@ -1303,31 +1807,51 @@ void View::NewFolder()
 
 void View::TrashSelected()
 {
-    Subject subject;
-    if (m_window.DialogOpen() || m_model.InTrash() || !SelectedSubject(&subject))
+    const std::vector<Subject> subjects = SelectedSubjects();
+    if (m_window.DialogOpen() || m_model.InTrash() || subjects.empty())
     {
         return;
     }
-    const OpResult result = m_operations.MoveToTrash(subject, m_services.TrashDate());
-    if (result.failure == Failure::OtherVolume)
+    // The first failure is reported; items on a volume without a Trash are asked about at once.
+    OpResult result;
+    std::vector<Subject> elsewhere;
+    for (const Subject& subject : subjects)
     {
-        AskDelete(subject, true);
+        const OpResult one = m_operations.MoveToTrash(subject, m_services.TrashDate());
+        if (one.failure == Failure::OtherVolume)
+        {
+            elsewhere.push_back(subject);
+        }
+        else if (result.Ok())
+        {
+            result = one;
+        }
+    }
+    if (!elsewhere.empty() && result.Ok())
+    {
+        if (elsewhere.size() < subjects.size())
+        {
+            m_model.Reload();
+            Begin();
+        }
+        AskDelete(elsewhere, true);
         return;
     }
-    Finished(result, "The item was not moved to the Trash");
+    Finished(result, subjects.size() == 1 ? "The item was not moved to the Trash"
+                                          : "The items were not moved to the Trash");
 }
 
 void View::DeleteSelected()
 {
-    Subject subject;
-    if (m_window.DialogOpen() || !SelectedSubject(&subject))
+    const std::vector<Subject> subjects = SelectedSubjects();
+    if (m_window.DialogOpen() || subjects.empty())
     {
         return;
     }
-    AskDelete(subject, false);
+    AskDelete(subjects, false);
 }
 
-void View::AskDelete(const Subject& subject, bool trash_failed)
+void View::AskDelete(const std::vector<Subject>& subjects, bool trash_failed)
 {
     const Place* here = VolumeOf(m_places, m_model.Path());
     DeleteInputs in;
@@ -1340,13 +1864,27 @@ void View::AskDelete(const Subject& subject, bool trash_failed)
         Alert("The item was not deleted", DescribeVerdict(verdict));
         return;
     }
-    const DeleteQuestion question =
-        QuestionFor(UI::DisplayFileName(subject.name), subject.shown.kind, trash_failed);
+    const DeleteQuestion question = subjects.size() == 1
+                                        ? QuestionFor(UI::DisplayFileName(subjects.front().name),
+                                                      subjects.front().shown.kind, trash_failed)
+                                        : QuestionForMany(subjects.size(), trash_failed);
     // Cancel comes first: it holds the focus when the dialog opens, so Enter never deletes.
     std::vector<UI::DialogButton> buttons;
     buttons.push_back({"Cancel", UI::ButtonKind::Default, {}});
-    buttons.push_back({"Delete", UI::ButtonKind::Destructive, [this, subject]
-                       { Finished(m_operations.DeleteNow(subject), "The item was not deleted"); }});
+    buttons.push_back({"Delete", UI::ButtonKind::Destructive, [this, subjects]
+                       {
+                           OpResult result;
+                           for (const Subject& subject : subjects)
+                           {
+                               const OpResult one = m_operations.DeleteNow(subject);
+                               if (result.Ok() && !one.Ok())
+                               {
+                                   result = one;
+                               }
+                           }
+                           Finished(result, subjects.size() == 1 ? "The item was not deleted"
+                                                                 : "The items were not deleted");
+                       }});
     m_window.ShowDialog(question.title, question.body, std::move(buttons), {});
 }
 
@@ -1418,12 +1956,22 @@ void View::ShowInfo()
 
 void View::PutBackSelected()
 {
-    Subject subject;
-    if (m_window.DialogOpen() || !m_model.InTrash() || !SelectedSubject(&subject))
+    const std::vector<Subject> subjects = SelectedSubjects();
+    if (m_window.DialogOpen() || !m_model.InTrash() || subjects.empty())
     {
         return;
     }
-    Finished(m_operations.PutBack(subject), "The item was not put back");
+    OpResult result;
+    for (const Subject& subject : subjects)
+    {
+        const OpResult one = m_operations.PutBack(subject);
+        if (result.Ok())
+        {
+            result = one;
+        }
+    }
+    Finished(result,
+             subjects.size() == 1 ? "The item was not put back" : "The items were not put back");
 }
 
 void View::RenameSelected()
@@ -1535,7 +2083,7 @@ bool View::Typing() const
 
 void View::MoveFocus()
 {
-    UI::Widget* order[] = {m_list, m_path, m_grid};
+    UI::Widget* order[] = {m_list, m_path, &ListingWidget()};
     size_t at = 0;
     for (size_t index = 0; index < 3; ++index)
     {
@@ -1559,7 +2107,7 @@ bool View::EditChord(const UI::KeyEvent& event)
         event.modifiers & (Super() | UI::Mask(UI::Modifier::Control) | UI::Mask(UI::Modifier::Alt) |
                            UI::Mask(UI::Modifier::Shift));
     if (event.action != UI::KeyAction::Press || modifiers != UI::Mask(UI::Modifier::Control) ||
-        Typing() || (m_window.Focus() != m_grid && m_window.Focus() != m_list))
+        Typing() || (m_window.Focus() != &ListingWidget() && m_window.Focus() != m_list))
     {
         return false;
     }
@@ -1631,15 +2179,16 @@ bool View::CanPaste() const
 
 void View::CopySelected()
 {
-    Subject subject;
-    UI::FileListEntry entry;
-    if (!CanCopy() || !SelectedSubject(&subject))
+    const std::vector<Subject> subjects = SelectedSubjects();
+    std::vector<UI::FileListEntry> entries;
+    if (!CanCopy() || subjects.empty())
     {
         return;
     }
-    if (!EntryOf(subject, &entry) || !UI::Clipboard::SetFiles({entry}))
+    if (!ListEntries(subjects, &entries) || !UI::Clipboard::SetFiles(entries))
     {
-        Alert("The item was not copied", Describe(Failure::BadName));
+        Alert(subjects.size() == 1 ? "The item was not copied" : "The items were not copied",
+              Describe(Failure::BadName));
         return;
     }
     m_message = "Copied to the clipboard";
@@ -2010,19 +2559,27 @@ std::optional<UI::DragData> View::DragOf(size_t cell) const
     {
         return std::nullopt;
     }
-    Subject subject;
-    subject.folder = m_model.Path();
-    subject.name = m_model.At(cell).name;
-    subject.shown = m_model.At(cell).info;
-    UI::FileListEntry entry;
-    if (!EntryOf(subject, &entry))
+    std::vector<Subject> subjects = SelectedSubjects();
+    const bool in_selection =
+        std::any_of(subjects.begin(), subjects.end(),
+                    [&](const Subject& subject) { return subject.name == m_model.At(cell).name; });
+    if (!in_selection)
+    {
+        Subject subject;
+        subject.folder = m_model.Path();
+        subject.name = m_model.At(cell).name;
+        subject.shown = m_model.At(cell).info;
+        subjects = {subject};
+    }
+    std::vector<UI::FileListEntry> entries;
+    if (!ListEntries(subjects, &entries))
     {
         return std::nullopt;
     }
     UI::DragData data;
     data.kind = Desktop::Wire::ClipboardKind::Files;
     data.actions = Desktop::Wire::DragCopy | Desktop::Wire::DragMove;
-    data.bytes = UI::EncodeFileList({entry});
+    data.bytes = UI::EncodeFileList(entries);
     return data;
 }
 
@@ -2319,9 +2876,32 @@ void View::ContextMenu(UI::Point point)
     }
     UI::MenuModel menu;
     const bool item = m_model.Selected() != nullptr;
-    if (item)
+    const bool several = m_model.SelectedCount() > 1;
+    if (several)
     {
         menu.AddItem("Open", [this] { OpenSelected(); });
+        menu.AddItem("Copy", [this] { CopySelected(); }).enabled = CurrentMenuState().copy;
+        if (m_model.InTrash())
+        {
+            menu.AddItem("Put Back", [this] { PutBackSelected(); });
+        }
+        else
+        {
+            menu.AddItem("Move to Trash", [this] { TrashSelected(); });
+            menu.AddItem("Delete Now", [this] { DeleteSelected(); });
+        }
+    }
+    else if (item)
+    {
+        menu.AddItem("Open", [this] { OpenSelected(); });
+        const Item* chosen = m_model.Selected();
+        const std::string chosen_path = Join(m_model.Path(), chosen->name);
+        if (chosen->is_folder || (chosen->info.kind == Desktop::Trash::NodeKind::Link &&
+                                  m_services.IsFolder(chosen_path)))
+        {
+            menu.AddItem("Open in New Window",
+                         [this, chosen_path] { m_services.NewWindow(chosen_path); });
+        }
         UI::MenuModel& with = menu.AddSubmenu("Open With");
         with.AddItem("Notes", [this] { OpenWith(NotesApp); });
         with.AddItem("Viewer", [this] { OpenWith(ViewerApp); });

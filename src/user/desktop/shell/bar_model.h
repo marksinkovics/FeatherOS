@@ -131,6 +131,9 @@ public:
     void SetClock(int64_t epoch_seconds);
     // Takes effect at the next SetClock.
     void SetTwelveHour(bool twelve_hour);
+    // Arrange must follow: the battery item is narrower without the text.
+    void SetBatteryPercent(bool shown);
+    bool BatteryPercent() const;
     // A negative percent is one not yet known. Arrange need not follow: the item's width is fixed.
     void SetCpu(int percent);
     // The battery item is shown only with a battery present. Arrange must follow a change of
@@ -190,6 +193,7 @@ private:
     BarMenu m_overflow_menu;
     Text::Foreign m_clock;
     bool m_twelve_hour = false;
+    bool m_battery_percent = true;
     Text::Foreign m_cpu;
     BatteryState m_battery;
     Text::Foreign m_battery_label;

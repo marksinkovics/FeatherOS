@@ -139,6 +139,9 @@ enum class OverviewKind : uint8_t
     Window,
     // The × of an item, which hover and the pointer know of, the keyboard does not.
     Close,
+    // The × of a workspace's mini (more than one workspace left); `id` is its number. The
+    // keyboard removes the focused mini with Delete.
+    Remove,
 };
 
 struct OverviewTarget

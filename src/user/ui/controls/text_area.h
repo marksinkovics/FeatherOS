@@ -5,6 +5,7 @@
 #include "../text_buffer.h"
 #include "../text_cache.h"
 #include "../widget.h"
+#include "label.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -36,6 +37,17 @@ class Window;
 // start that is the old index's shifted by the edit, so a key press costs the lines it changes
 // (LayoutWork counts the glyphs measured). A new width or a SetText builds it again.
 //
+// Word wrap can be switched off (SetWrapping): lines then end only at newlines, the widget is as
+// wide as the longest line, and a ScrollView around it scrolls sideways. The widest line is
+// measured when the text is set and then only grows with edits, so deleting the longest line
+// leaves the extent until the text is set again.
+//
+// Line numbers (SetLineNumbers) fill a gutter at the left, one number for each hard line and none
+// for the lines a wrap adds. In a ScrollView the gutter stays at the left edge of the viewport.
+//
+// A styler (SetStyler) colours spans of a line while it is painted, with the text and the
+// offsets of the visual line; it runs for the lines on screen only.
+//
 // Keys: arrows (Up and Down keep the column), Home and End to the visual line's start and end,
 // Control with Home and End to the text's, Control with Left and Right by word, Backspace, Delete,
 // Control+A, X, C, V, and Enter, which inserts a newline. Tab and Page Up and Down are not taken:
@@ -57,6 +69,18 @@ public:
     static constexpr uint32_t AutoScrollMs = 50;
     static constexpr int32_t DefaultWidth = 240;
     static constexpr int32_t DefaultRows = 4;
+    static constexpr int32_t GutterGap = 8;
+    static constexpr int32_t MinimumGutterDigits = 2;
+
+    // Byte offsets into the display text; spans are sorted and do not overlap.
+    struct StyleSpan
+    {
+        size_t begin;
+        size_t end;
+        Tone tone;
+    };
+    using Styler = std::function<void(const std::string& text, size_t begin, size_t end,
+                                      std::vector<StyleSpan>& spans)>;
 
     explicit TextArea(Window& window);
     ~TextArea() override;
@@ -80,6 +104,13 @@ public:
     void SetPreferredWidth(int32_t width);
 
     void SetOnChanged(std::function<void()> callback);
+    void SetStyler(Styler styler);
+    bool LineNumbers() const;
+    void SetLineNumbers(bool shown);
+    bool Wrapping() const;
+    void SetWrapping(bool wrapping);
+    // The gutter's width beyond the text's left inset; 0 without line numbers.
+    int32_t GutterWidth() const;
 
     // The visual lines at the current width: the offset each starts at (the first is 0). A line
     // ends where the next starts; a hard line's newline belongs to it. A text that ends with a
@@ -139,10 +170,17 @@ private:
     {
         int32_t width = -1;
         bool valid = false;
+        // Only measured at Text::Unbounded.
+        int32_t widest = 0;
         Text::Flow flow;
     };
 
+    int32_t BaseInsetX() const;
     int32_t TextInsetX() const;
+    int32_t ColumnWidth(int32_t widget_width) const;
+    bool RefreshGutter();
+    size_t LogicalLine(size_t visual) const;
+    void WidenFor(Wrap& wrap, size_t first, size_t last) const;
     int32_t TextInsetY() const;
     int32_t WrapWidthFor(int32_t widget_width) const;
     int32_t NaturalHeight() const;
@@ -184,6 +222,7 @@ private:
     void NoteComposing();
     void TextEdited();
     bool MoveVertically(bool down, bool extend);
+    void PaintGutter(Graphics::Canvas& canvas, const Theme& theme, int64_t first, int64_t last);
     void PaintArea(Graphics::Canvas& canvas, const Theme& theme);
 
     Window& m_window;
@@ -195,6 +234,15 @@ private:
     int32_t m_rows;
     int32_t m_preferred_width;
     std::function<void()> m_on_changed;
+    Styler m_styler;
+    std::vector<StyleSpan> m_spans;
+    std::vector<Text::ColorRun> m_runs;
+    bool m_wrapping = true;
+    bool m_line_numbers = false;
+    int32_t m_gutter_digits = 0;
+    mutable TextCache m_digits;
+    mutable size_t m_number_visual = 0;
+    mutable size_t m_number_logical = 0;
 
     // The index of line starts is derived from the text, the role and the width, so it is built
     // from const queries. Two widths are kept, since a ScrollView measures its content at the width

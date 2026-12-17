@@ -242,6 +242,11 @@ public:
         }
     }
 
+    void SetLit(bool lit)
+    {
+        m_lit = lit;
+    }
+
     UI::Size Measure(int32_t available_width) override
     {
         UI::Size size = UI::Box::Measure(available_width);
@@ -251,7 +256,7 @@ public:
 
     void Paint(Graphics::Canvas& canvas, const UI::PaintContext& context) override
     {
-        if (m_selected)
+        if (m_selected || (m_lit && Hovered()))
         {
             canvas.FillRoundedRectangle({0, 0, Bounds().width, Bounds().height},
                                         Px(UI::RadiusMedium), context.theme.accent_soft);
@@ -295,6 +300,7 @@ public:
 private:
     int32_t m_height;
     bool m_selected = false;
+    bool m_lit = true;
     std::function<void()> m_hover;
     std::function<void()> m_click;
 };
@@ -455,6 +461,7 @@ void FeatherPopover::Build()
                                           });
         row->SetRole(UI::Role::MenuItem);
         row->SetLabel(entry.label);
+        row->SetLit(entry.enabled);
         row->SetSpacing(RowGap);
         row->SetPadding({RowPadding, 0, RowPadding, 0});
         const UI::Tone tone = entry.enabled ? UI::Tone::Text : UI::Tone::Muted;

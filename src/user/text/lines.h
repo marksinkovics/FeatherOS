@@ -70,6 +70,14 @@ enum class Unit : uint8_t
     Paragraph,
 };
 
+// Offsets [begin, end) of the text drawn in `color` instead of the line's own.
+struct ColorRun
+{
+    size_t begin;
+    size_t end;
+    Graphics::Color color;
+};
+
 // Text laid out in lines that tile it: line n holds [LineBegin(n), LineStop(n)), a newline that
 // ends it included. The queries here read the clusters the lines draw from, so measuring, hit
 // testing, the caret and drawing cannot disagree. A Layout holds one text's clusters, a Flow
@@ -119,6 +127,10 @@ public:
 
     // Draws one line with its top-left at `origin`.
     void DrawLine(Graphics::Canvas& canvas, size_t line, Point origin, Graphics::Color color) const;
+    // As DrawLine, with the clusters inside a run in the run's color; `runs` is sorted and does not
+    // overlap.
+    void DrawLineRuns(Graphics::Canvas& canvas, size_t line, Point origin, Graphics::Color color,
+                      const ColorRun* runs, size_t run_count) const;
     // Draws every line below `origin`, those outside the canvas's clip left out.
     void Draw(Graphics::Canvas& canvas, Point origin, Graphics::Color color) const;
 

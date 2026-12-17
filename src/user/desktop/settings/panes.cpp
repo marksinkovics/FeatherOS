@@ -189,17 +189,17 @@ constexpr Row MenuBarRows[] = {
      "Workspaces",
      "Show the workspace pills",
      Control::Switch,
+     "bar.workspaces",
      {},
-     {},
-     NotAvailableYet},
+     {}},
     {"notices",
      "Notifications",
      "Show the notification bell",
      Control::Switch,
+     "bar.notifications",
      {},
-     {},
-     NotAvailableYet},
-    {"clock", "Clock", "Show the time", Control::Switch, {}, {}, NotAvailableYet},
+     {}},
+    {"clock", "Clock", "Show the time", Control::Switch, "bar.clock", {}, {}},
     {"clock24",
      "24-hour clock",
      "Show 13:00 rather than 1:00 PM",
@@ -212,6 +212,13 @@ constexpr Row MenuBarRows[] = {
      "Show the charge in the menu bar",
      Control::Switch,
      "bar.battery",
+     {},
+     {}},
+    {"bar_battery_percent",
+     "Battery percentage",
+     "Show the percentage beside the battery icon",
+     Control::Switch,
+     "bar.battery_percent",
      {},
      {}},
     {"bar_sound", "Sound", "Show the volume in the menu bar", Control::Switch, "bar.sound", {}, {}},
@@ -468,6 +475,22 @@ const Pane* FindPane(std::string_view id)
         }
     }
     return nullptr;
+}
+
+bool UsesDropdown(const Row& row)
+{
+    if (row.options.size() > MaximumSegments)
+    {
+        return true;
+    }
+    for (const Option& option : row.options)
+    {
+        if (option.label.size() > MaximumSegmentChars)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 std::string_view GroupName(Group group)

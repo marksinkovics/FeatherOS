@@ -5,6 +5,7 @@
 #include "user/desktop/session/session_wire.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/icon_grid.h"
+#include "user/ui/controls/navigation_stack.h"
 #include "user/ui/controls/scroll_view.h"
 #include "user/ui/controls/text_field.h"
 
@@ -33,6 +34,7 @@ constexpr int32_t PaneMargin = 40;
 constexpr int32_t RowGap = 14;
 constexpr int32_t MinTimerMs = 50;
 constexpr size_t ZoneMatches = 8;
+constexpr int32_t DropdownWidth = 200;
 
 std::unique_ptr<UI::Box> Column(int32_t spacing, int32_t margin)
 {
@@ -40,6 +42,32 @@ std::unique_ptr<UI::Box> Column(int32_t spacing, int32_t margin)
     box->SetSpacing(spacing);
     box->SetPadding({margin, margin, margin, margin});
     return box;
+}
+
+void OnChoice(const View::RowView& view, std::function<void(size_t)> callback)
+{
+    if (view.dropdown != nullptr)
+    {
+        view.dropdown->SetOnChanged(std::move(callback));
+    }
+    else if (view.choice != nullptr)
+    {
+        view.choice->SetOnChanged(std::move(callback));
+    }
+}
+
+void ShowChoice(const View::RowView& view, size_t selected, bool enabled)
+{
+    if (view.dropdown != nullptr)
+    {
+        view.dropdown->SetSelected(selected);
+        view.dropdown->SetEnabled(enabled);
+    }
+    else if (view.choice != nullptr)
+    {
+        view.choice->SetSelected(selected);
+        view.choice->SetEnabled(enabled);
+    }
 }
 
 bool HasAdminRows(const SP::Pane& pane)
@@ -164,7 +192,12 @@ View::View(UI::Window& window, Model& model, Link& link, std::function<void()> f
         m_dialog = std::make_unique<UI::AdminDialog>(m_window, *m_link.Runner());
     }
     m_window.AddShortcut(KeyW, UI::Mask(UI::Modifier::Super), [this] { m_finish(); });
-    ShowGrid();
+    BuildRoot();
+}
+
+void View::SetOnMenusChanged(std::function<void()> callback)
+{
+    m_on_menus_changed = std::move(callback);
 }
 
 View::~View()
@@ -185,10 +218,16 @@ void View::BuildMenus()
     UI::MenuModel* file = m_menus.AddMenu("File");
     file->AddItem("Close", [this] { m_finish(); }).shortcut = "Super+W";
     UI::MenuModel* go = m_menus.AddMenu("Go");
-    go->AddItem("All Settings", [this] { ShowGrid(); });
+    go->AddItem("All Settings", [this] { m_stack->PopToRoot(); });
 }
 
 void View::ShowGrid()
+{
+    m_stack->PopToRoot(false);
+    LeavePane();
+}
+
+void View::LeavePane()
 {
     m_disk_note.clear();
     m_grant_note.clear();
@@ -196,12 +235,12 @@ void View::ShowGrid()
     m_pane.clear();
     m_current = nullptr;
     m_pulse = nullptr;
+    m_pane_scroll = nullptr;
     m_rows.clear();
     m_admin_rows.clear();
     m_info.clear();
     StopList();
     RearmFacts();
-    BuildGrid();
 }
 
 bool View::ShowPane(std::string_view id)
@@ -212,16 +251,18 @@ bool View::ShowPane(std::string_view id)
         ShowGrid();
         return false;
     }
-    OpenPane(*pane);
+    ShowPane(*pane);
     return true;
 }
 
 void View::ShowPane(const SP::Pane& pane)
 {
-    OpenPane(pane);
+    m_stack->PopToRoot(false);
+    LeavePane();
+    OpenPane(pane, false);
 }
 
-void View::OpenPane(const SP::Pane& pane)
+void View::OpenPane(const SP::Pane& pane, bool animate)
 {
     m_pane = std::string(pane.id);
     m_current = &pane;
@@ -250,18 +291,18 @@ void View::OpenPane(const SP::Pane& pane)
         }
     }
     SyncServices(true);
-    BuildPane(pane);
-    for (const SP::Row& row : pane.rows)
-    {
-        Outgoing ask;
-        if (row.disabled.empty() && !row.key.empty() && !m_model.HasValue(row.key) &&
-            m_model.StateOf(row.key) != RowState::Pending &&
-            m_model.Ask(row.key, m_link.NowMs(), &ask))
-        {
-            Send(ask);
-        }
-    }
+    const bool pushing = m_pane_scroll == nullptr;
+    BuildPane(pane, animate);
+    AskPane(pane, true);
     Refresh();
+    // The first row is disabled until its value is answered, which moves the focus off the pane,
+    // where Escape would not go back.
+    const UI::Widget* focus = m_window.Focus();
+    if (pushing && m_pane_scroll != nullptr &&
+        (focus == nullptr || !focus->Active() || !focus->Within(*m_pane_scroll)))
+    {
+        m_window.SetFocus(&m_stack->BackButton());
+    }
     Rearm();
     RearmFacts();
     if (m_pulse != nullptr && (admin || ShowsServices(pane)))
@@ -285,6 +326,7 @@ std::unique_ptr<UI::Box> View::BuildGridBody()
         auto grid = std::make_unique<UI::IconGrid>();
         grid->SetLabel(std::string(SP::GroupName(kind)));
         grid->SetActivateOnClick(true);
+        grid->SetWholeWords(true);
         std::vector<std::string> ids;
         for (const SP::Pane& pane : SP::Panes())
         {
@@ -299,8 +341,15 @@ std::unique_ptr<UI::Box> View::BuildGridBody()
             continue;
         }
         any = true;
-        grid->SetOnActivated([this, ids = std::move(ids)](size_t index)
-                             { ShowPane(ids[std::min(index, ids.size() - 1)]); });
+        grid->SetOnActivated(
+            [this, ids = std::move(ids)](size_t index)
+            {
+                const SP::Pane* pane = SP::FindPane(ids[std::min(index, ids.size() - 1)]);
+                if (pane != nullptr)
+                {
+                    OpenPane(*pane, true);
+                }
+            });
         body->Add(
             std::make_unique<UI::Label>(std::string(SP::GroupName(kind)), UI::TypeRole::Heading));
         body->Add(std::move(grid));
@@ -335,17 +384,19 @@ void View::OpenFirstMatch()
     {
         if (PaneFound(pane, m_query))
         {
-            ShowPane(pane.id);
+            OpenPane(pane, true);
             return;
         }
     }
 }
 
-void View::BuildGrid()
+void View::BuildRoot()
 {
     auto page = Column(Margin / 2, Margin);
     page->SetRole(UI::Role::Window);
     page->SetLabel("Settings");
+    m_grid_page = page.get();
+
     auto search = std::make_unique<UI::TextField>(m_window);
     search->SetLabel("Search");
     search->SetPlaceholder("Search");
@@ -359,7 +410,7 @@ void View::BuildGrid()
     search->SetOnActivated([this] { OpenFirstMatch(); });
     m_search = search.get();
     page->Add(std::move(search));
-    m_grid_page = page.get();
+
     auto body = BuildGridBody();
     m_grid_body = body.get();
     page->Add(std::move(body));
@@ -367,14 +418,33 @@ void View::BuildGrid()
     scroll->SetLabel("Panes");
     scroll->SetScrollAxes(false, true);
     scroll->SetContent(std::move(page));
-    m_window.GetRoot().SetContent(std::move(scroll));
+
+    auto stack = std::make_unique<UI::NavigationStack>(m_window);
+    m_stack = stack.get();
+    stack->SetRoot("Settings", std::move(scroll));
+    stack->AddBackMenuItem(m_menus.MenuAt(GoMenu));
+    stack->SetOnChanged(
+        [this](size_t depth)
+        {
+            if (depth == 1)
+            {
+                LeavePane();
+            }
+            m_menus.MenuAt(GoMenu).At(BackRow).enabled = depth > 1;
+            if (m_on_menus_changed)
+            {
+                m_on_menus_changed();
+            }
+        });
+    stack->SetLayout({.stretch = 1});
+
+    auto root = Column(0, 0);
+    root->Add(std::move(stack));
+    m_window.GetRoot().SetContent(std::move(root));
 }
 
-void View::BuildPane(const SP::Pane& pane)
+void View::BuildPane(const SP::Pane& pane, bool animate)
 {
-    m_search = nullptr;
-    m_grid_page = nullptr;
-    m_grid_body = nullptr;
     auto page = std::make_unique<Pulse>();
     page->SetSpacing(RowGap);
     page->SetPadding({PaneMargin, PaneMargin, PaneMargin, PaneMargin});
@@ -382,13 +452,6 @@ void View::BuildPane(const SP::Pane& pane)
     m_pulse = page.get();
     page->SetRole(UI::Role::Window);
     page->SetLabel(std::string(pane.name));
-    auto head = std::make_unique<UI::Box>(UI::Box::Direction::Row);
-    head->SetSpacing(Margin);
-    auto back = std::make_unique<UI::PushButton>("All Settings");
-    back->SetOnActivated([this] { ShowGrid(); });
-    head->Add(std::move(back));
-    head->Add(std::make_unique<UI::Label>(std::string(pane.name), UI::TypeRole::Title));
-    page->Add(std::move(head));
     for (const InfoRow& info : m_info)
     {
         if (info.heading)
@@ -477,11 +540,17 @@ void View::BuildPane(const SP::Pane& pane)
         sentence->SetWrapping(true);
         page->Add(std::move(sentence));
     }
+    if (m_pane_scroll != nullptr)
+    {
+        m_pane_scroll->SetContent(std::move(page));
+        return;
+    }
     auto scroll = std::make_unique<UI::ScrollView>();
     scroll->SetLabel(std::string(pane.name));
     scroll->SetScrollAxes(false, true);
     scroll->SetContent(std::move(page));
-    m_window.GetRoot().SetContent(std::move(scroll));
+    m_pane_scroll = scroll.get();
+    m_stack->Push(pane.name, std::move(scroll), animate);
 }
 
 // The eject syscall where this program holds the right, else `sudo eject` behind the
@@ -559,7 +628,7 @@ void View::DiskEjected(const std::string& note)
     m_disk_note = note;
     if (m_current != nullptr && m_current->info == SP::Info::Disks)
     {
-        OpenPane(*m_current);
+        OpenPane(*m_current, false);
     }
 }
 
@@ -715,9 +784,38 @@ void View::SendGrant(const Desktop::Session::GrantChange& change)
             }
             if (m_current != nullptr && m_current->info == SP::Info::Privacy)
             {
-                OpenPane(*m_current);
+                OpenPane(*m_current, false);
             }
         });
+}
+
+void View::AddChoice(UI::Box& cell, RowView& view, const SP::Row& row)
+{
+    UI::LayoutParams start;
+    start.align = UI::Align::Start;
+    if (SP::UsesDropdown(row))
+    {
+        auto dropdown = std::make_unique<UI::ComboBox>(m_window);
+        dropdown->SetLabel(std::string(row.label));
+        for (const SP::Option& option : row.options)
+        {
+            dropdown->AddItem(option.label);
+        }
+        dropdown->SetMinimumWidth(DropdownWidth);
+        dropdown->SetLayout(start);
+        view.dropdown = dropdown.get();
+        cell.Add(std::move(dropdown));
+        return;
+    }
+    auto choice = std::make_unique<UI::SegmentedControl>();
+    choice->SetLabel(std::string(row.label));
+    for (const SP::Option& option : row.options)
+    {
+        choice->AddItem(option.label);
+    }
+    choice->SetLayout(start);
+    view.choice = choice.get();
+    cell.Add(std::move(choice));
 }
 
 void View::BuildAdminRow(UI::Widget& box, const SP::Row& row)
@@ -740,15 +838,7 @@ void View::BuildAdminRow(UI::Widget& box, const SP::Row& row)
     else if (row.control == SP::Control::Choice)
     {
         cell->Add(std::make_unique<UI::Label>(std::string(row.label)));
-        auto choice = std::make_unique<UI::SegmentedControl>();
-        choice->SetLabel(std::string(row.label));
-        for (const SP::Option& option : row.options)
-        {
-            choice->AddItem(option.label);
-        }
-        choice->SetLayout(start);
-        view.choice = choice.get();
-        cell->Add(std::move(choice));
+        AddChoice(*cell, view, row);
     }
     else if (row.control == SP::Control::Zone)
     {
@@ -809,16 +899,16 @@ void View::BuildAdminRow(UI::Widget& box, const SP::Row& row)
     m_rows.push_back(view);
     m_admin_rows.emplace_back();
     const size_t index = m_rows.size() - 1;
-    if (view.choice != nullptr)
+    if (view.choice != nullptr || view.dropdown != nullptr)
     {
-        view.choice->SetOnChanged(
-            [this, index, &row](size_t selected)
-            {
-                if (!m_refreshing && selected < row.options.size())
-                {
-                    AskAdmin(index, true, row.options[selected].value);
-                }
-            });
+        OnChoice(view,
+                 [this, index, &row](size_t selected)
+                 {
+                     if (!m_refreshing && selected < row.options.size())
+                     {
+                         AskAdmin(index, true, row.options[selected].value);
+                     }
+                 });
     }
     else if (view.toggle != nullptr)
     {
@@ -902,17 +992,7 @@ void View::BuildRow(UI::Widget& box, const SP::Row& row)
     else
     {
         cell->Add(std::make_unique<UI::Label>(std::string(row.label)));
-        auto choice = std::make_unique<UI::SegmentedControl>();
-        choice->SetLabel(std::string(row.label));
-        for (const SP::Option& option : row.options)
-        {
-            choice->AddItem(option.label);
-        }
-        UI::LayoutParams start;
-        start.align = UI::Align::Start;
-        choice->SetLayout(start);
-        view.choice = choice.get();
-        cell->Add(std::move(choice));
+        AddChoice(*cell, view, row);
     }
     auto note = std::make_unique<UI::Label>(std::string(row.hint));
     note->SetTone(UI::Tone::Muted);
@@ -925,16 +1005,16 @@ void View::BuildRow(UI::Widget& box, const SP::Row& row)
     // The pointers stay valid: m_rows holds pointers, and the Box owns the widgets until the next
     // page replaces both.
     const size_t index = m_rows.size() - 1;
-    if (view.choice != nullptr)
+    if (view.choice != nullptr || view.dropdown != nullptr)
     {
-        view.choice->SetOnChanged(
-            [this, index, &row](size_t selected)
-            {
-                if (!m_refreshing && selected < row.options.size())
-                {
-                    Change(m_rows[index], row.options[selected].value);
-                }
-            });
+        OnChoice(view,
+                 [this, index, &row](size_t selected)
+                 {
+                     if (!m_refreshing && selected < row.options.size())
+                     {
+                         Change(m_rows[index], row.options[selected].value);
+                     }
+                 });
     }
     else if (view.slider != nullptr)
     {
@@ -995,7 +1075,7 @@ void View::Refresh()
         }
         const bool enabled = reason.empty() && m_model.HasValue(row.key);
         const std::string& value = m_model.Value(row.key);
-        if (view.choice != nullptr)
+        if (view.choice != nullptr || view.dropdown != nullptr)
         {
             size_t selected = row.options.size();
             for (size_t index = 0; index < row.options.size(); ++index)
@@ -1005,8 +1085,7 @@ void View::Refresh()
                     selected = index;
                 }
             }
-            view.choice->SetSelected(selected);
-            view.choice->SetEnabled(enabled);
+            ShowChoice(view, selected, enabled);
         }
         else if (view.button != nullptr)
         {
@@ -1053,8 +1132,31 @@ void View::Refresh()
 void View::Heard(uint32_t serial, std::string_view text)
 {
     m_model.Heard(serial, text);
+    // A pane with more keys than may wait at once: the answer made room for the next.
+    if (const SP::Pane* pane = SP::FindPane(m_pane))
+    {
+        AskPane(*pane, false);
+    }
     Refresh();
     Rearm();
+}
+
+void View::AskPane(const SP::Pane& pane, bool again)
+{
+    for (const SP::Row& row : pane.rows)
+    {
+        if (!row.disabled.empty() || row.key.empty() || m_model.HasValue(row.key))
+        {
+            continue;
+        }
+        const RowState state = m_model.StateOf(row.key);
+        Outgoing ask;
+        if (state != RowState::Pending && (again || state == RowState::Idle) &&
+            m_model.Ask(row.key, m_link.NowMs(), &ask))
+        {
+            Send(ask);
+        }
+    }
 }
 
 void View::Tick()
@@ -1113,7 +1215,7 @@ void View::RearmFacts()
                                           if (shown->info != SP::Info::None &&
                                               InfoRows(shown->info, m_link.ReadFacts()) != m_info)
                                           {
-                                              OpenPane(*shown);
+                                              OpenPane(*shown, false);
                                               return;
                                           }
                                           if (m_pulse != nullptr && HasAdminRows(*shown))
@@ -1264,7 +1366,7 @@ void View::RefreshAdmin(size_t index)
     {
         view.button->SetEnabled(enabled);
     }
-    if (view.choice != nullptr)
+    if (view.choice != nullptr || view.dropdown != nullptr)
     {
         size_t selected = row.options.size();
         for (size_t option = 0; option < row.options.size(); ++option)
@@ -1274,8 +1376,7 @@ void View::RefreshAdmin(size_t index)
                 selected = option;
             }
         }
-        view.choice->SetSelected(selected);
-        view.choice->SetEnabled(enabled);
+        ShowChoice(view, selected, enabled);
     }
     if (view.list != nullptr)
     {

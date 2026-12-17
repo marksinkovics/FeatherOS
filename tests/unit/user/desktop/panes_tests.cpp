@@ -212,10 +212,12 @@ TEST_CASE(
     "[settings][panes]")
 {
     const std::set<std::string_view> expected = {
-        "wallpaper",        "screenshot.folder", "dock.position",  "dock.size", "dock.autohide",
-        "workspaces.count", "wm.snap",    "workspaces.wrap", "clock.24h",
-        "notify.dnd",        "notify.seconds", "lock.idle",       "bar.battery",   "bar.sound",
-        "bar.cpu",          "bar.network"};
+        "wallpaper",     "screenshot.folder",   "dock.position",  "dock.size",
+        "dock.autohide", "workspaces.count",    "wm.snap",        "workspaces.wrap",
+        "clock.24h",     "notify.dnd",          "notify.seconds", "lock.idle",
+        "bar.battery",   "bar.battery_percent", "bar.sound",      "bar.cpu",
+        "bar.network",   "bar.workspaces",      "bar.notifications",
+        "bar.clock"};
     std::set<std::string_view> keys;
     for (const char* const id : {"desktop", "dockset", "menubar", "workspaces", "notify"})
     {
@@ -250,7 +252,7 @@ TEST_CASE(
         }
     }
     CHECK(keys == expected);
-    CHECK(SP::FindPane("menubar")->rows.size() == 8);
+    CHECK(SP::FindPane("menubar")->rows.size() == 9);
 }
 
 TEST_CASE("settings: every pane has its own glyph, and Quill shows it in the group's colour",
@@ -267,4 +269,36 @@ TEST_CASE("settings: every pane has its own glyph, and Quill shows it in the gro
         CHECK(results[index].has_color);
         CHECK(results[index].color == SP::TileColor(pane.group));
     }
+}
+
+TEST_CASE("settings: a choice with more than three options or a long label is a drop-down",
+          "[settings][panes]")
+{
+    std::set<std::string_view> dropdowns;
+    for (const SP::Pane& pane : SP::Panes())
+    {
+        for (const SP::Row& row : pane.rows)
+        {
+            if (row.control != SP::Control::Choice)
+            {
+                CHECK_FALSE(SP::UsesDropdown(row));
+                continue;
+            }
+            bool long_label = false;
+            for (const SP::Option& option : row.options)
+            {
+                long_label = long_label || option.label.size() > SP::MaximumSegmentChars;
+            }
+            CHECK(SP::UsesDropdown(row) == (row.options.size() > SP::MaximumSegments || long_label));
+            if (SP::UsesDropdown(row) && !row.key.empty())
+            {
+                dropdowns.insert(row.key);
+            }
+        }
+    }
+    const std::set<std::string_view> expected = {
+        "theme.family",         "theme.accent",    "mouse.speed",         "keyboard.repeat_delay",
+        "keyboard.repeat_rate", "screenshot.folder", "dock.size",         "workspaces.count",
+        "lock.idle",            "power.screen_off"};
+    CHECK(dropdowns == expected);
 }

@@ -50,8 +50,8 @@ struct Settings
     uint32_t dock_position = 0; // bottom left right
     bool dock_autohide = false;
     // The bar's status items, left to right.
-    std::vector<std::string> bar_items = {"quill",  "workspaces",    "cpu",  "network",
-                                          "volume", "notifications", "clock"};
+    std::vector<std::string> bar_items = {"quill",   "workspaces", "cpu",           "battery",
+                                          "network", "volume",     "notifications", "clock"};
     uint32_t dock_size = 44;
     // The sound card's master, set again at every login.
     uint32_t sound_volume = 100;
@@ -73,6 +73,7 @@ struct Settings
     bool snap_windows = true;       // wm.snap: a title drag to an edge snaps; the keys always do
     bool wrap_workspaces = false;
     bool clock_24h = true;
+    bool battery_percent = true; // bar.battery_percent: the charge as text beside the icon
     PowerButton power_button = PowerButton::Ask; // power.button
     uint32_t screen_off_minutes = 0;             // power.screen_off: off, 5, 10, 15
 

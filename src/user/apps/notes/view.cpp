@@ -25,6 +25,7 @@ constexpr uint16_t KeyC = 46;
 constexpr uint16_t KeyV = 47;
 constexpr uint16_t KeyX = 45;
 constexpr int32_t Margin = 10;
+constexpr size_t ViewMenu = 2;
 
 } // namespace
 
@@ -100,6 +101,7 @@ void View::Build()
     area->SetLabel("Text");
     area->SetTypeRole(UI::TypeRole::Mono);
     area->SetOnChanged([this] { Edited(); });
+    area->SetLineNumbers(true);
     m_area = area.get();
     scroll->SetContent(std::move(area));
     content->Add(std::move(scroll));
@@ -111,14 +113,14 @@ void View::Build()
         m_window.AddShortcut(KeyS, command | UI::Mask(UI::Modifier::Shift),
                              [this] { ChooseName([] {}); });
         m_window.AddShortcut(KeyO, command, [this] { OpenFile(); });
-        m_window.AddShortcut(KeyN, command, [this] { Guard([this] { Fresh(); }); });
+        m_window.AddShortcut(KeyN, command, [this] { NewDocument(); });
     }
 }
 
 void View::BuildMenus()
 {
     UI::MenuModel* file = m_menus.AddMenu("File");
-    file->AddItem("New", [this] { Guard([this] { Fresh(); }); }).shortcut = "Super+N";
+    file->AddItem("New", [this] { NewDocument(); }).shortcut = "Super+N";
     file->AddItem("Open...", [this] { OpenFile(); }).shortcut = "Super+O";
     file->AddItem("Save", [this] { SaveNow([] {}); }).shortcut = "Super+S";
     file->AddItem("Save As...", [this] { ChooseName([] {}); }).shortcut = "Super+Shift+S";
@@ -130,6 +132,51 @@ void View::BuildMenus()
     edit->AddItem("Paste", [this] { EditKey(KeyV); }).shortcut = "Ctrl+V";
     edit->AddSeparator();
     edit->AddItem("Select All", [this] { EditKey(KeyA); }).shortcut = "Ctrl+A";
+    UI::MenuModel* view = m_menus.AddMenu("View");
+    view->AddCheckItem("Line Numbers", true, [this] { SetLineNumbers(!m_area->LineNumbers()); });
+    view->AddCheckItem("Word Wrap", true, [this] { SetWordWrap(!m_area->Wrapping()); });
+}
+
+void View::SetLineNumbers(bool shown)
+{
+    m_area->SetLineNumbers(shown);
+    m_menus.MenuAt(ViewMenu).At(0).checked = shown;
+    MenusChanged();
+}
+
+void View::SetWordWrap(bool wrap)
+{
+    m_area->SetWrapping(wrap);
+    m_menus.MenuAt(ViewMenu).At(1).checked = wrap;
+    MenusChanged();
+}
+
+void View::SetOpensWindow(std::function<bool(std::unique_ptr<UI::Document>&)> opener)
+{
+    m_open_window = std::move(opener);
+}
+
+bool View::Pristine() const
+{
+    return !m_model.HasDocument() && !m_model.Changed();
+}
+
+void View::Adopt(std::unique_ptr<UI::Document> document)
+{
+    Place(std::move(document));
+}
+
+void View::SetOnMenusChanged(std::function<void()> callback)
+{
+    m_on_menus_changed = std::move(callback);
+}
+
+void View::MenusChanged()
+{
+    if (m_on_menus_changed)
+    {
+        m_on_menus_changed();
+    }
 }
 
 void View::EditKey(uint16_t code)
@@ -177,6 +224,17 @@ void View::Refresh()
     }
     m_name->SetText(label);
     m_area->SetReadOnly(m_model.ReadOnly());
+    m_markdown.Reset();
+    const bool markdown = IsMarkdownName(m_model.Name());
+    if (markdown != m_highlighting)
+    {
+        m_highlighting = markdown;
+        m_area->SetStyler(markdown ? UI::TextArea::Styler(
+                                         [this](const std::string& text, size_t begin, size_t end,
+                                                std::vector<UI::TextArea::StyleSpan>& spans)
+                                         { m_markdown.Style(text, begin, end, spans); })
+                                   : UI::TextArea::Styler());
+    }
     const char* reason = Model::DescribeReason(m_model.Reason());
     m_reason->SetText(reason);
     m_reason->SetVisible(m_model.ReadOnly());
@@ -269,22 +327,46 @@ void View::ChooseName(const std::function<void()>& proceed)
                             });
 }
 
+void View::NewDocument()
+{
+    if (m_open_window)
+    {
+        std::unique_ptr<UI::Document> none;
+        if (m_open_window(none))
+        {
+            return;
+        }
+    }
+    if (!Pristine())
+    {
+        Guard([this] { Fresh(); });
+    }
+}
+
+// A window that holds something keeps it: the document goes to a window of its own, and only
+// where none can be made does it replace the text, after the question.
+void View::Place(std::unique_ptr<UI::Document> document)
+{
+    if (!Pristine() && m_open_window && m_open_window(document))
+    {
+        return;
+    }
+    auto held = std::make_shared<std::unique_ptr<UI::Document>>(std::move(document));
+    Guard([this, held] { Opened(std::move(*held)); });
+}
+
 void View::OpenFile()
 {
-    Guard(
-        [this]
-        {
-            UI::FileDialogOptions options;
-            options.title = "Open";
-            m_window.ShowOpenDialog(options,
-                                    [this](std::unique_ptr<UI::Document> document)
-                                    {
-                                        if (document != nullptr)
-                                        {
-                                            Opened(std::move(document));
-                                        }
-                                    });
-        });
+    UI::FileDialogOptions options;
+    options.title = "Open";
+    m_window.ShowOpenDialog(options,
+                            [this](std::unique_ptr<UI::Document> document)
+                            {
+                                if (document != nullptr)
+                                {
+                                    Place(std::move(document));
+                                }
+                            });
 }
 
 bool View::OpenDropped(const UI::DropData& data)
@@ -297,7 +379,8 @@ bool View::OpenDropped(const UI::DropData& data)
     if (data.granted != nullptr)
     {
         // No claim: held and read-only, so a save asks where (G4).
-        document = UI::DocumentFactory::FromDescriptor(dup(data.granted->Descriptor()), "");
+        document =
+            UI::DocumentFactory::FromHeld(dup(data.granted->Descriptor()), data.granted->Name());
     }
     else
     {
@@ -314,8 +397,7 @@ bool View::OpenDropped(const UI::DropData& data)
     {
         return false;
     }
-    auto held = std::make_shared<std::unique_ptr<UI::Document>>(std::move(document));
-    Guard([this, held] { Opened(std::move(*held)); });
+    Place(std::move(document));
     return true;
 }
 

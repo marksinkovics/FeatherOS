@@ -273,6 +273,12 @@ std::unique_ptr<Document> DocumentFactory::FromDescriptor(int descriptor, std::s
     return FromDescriptor(SystemDocumentFiles(), descriptor, std::move(path), limit);
 }
 
+std::unique_ptr<Document> DocumentFactory::FromHeld(int descriptor, const std::string& name,
+                                                    size_t limit)
+{
+    return FromHeld(SystemDocumentFiles(), descriptor, name, limit);
+}
+
 bool RawPath::Of(const Document& document, std::string* path)
 {
     *path = document.m_path;

@@ -3,10 +3,15 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <utility>
+
 namespace FeatherOS::UI
 {
 
-DroppedFile::DroppedFile(int descriptor) : m_descriptor(descriptor) {}
+DroppedFile::DroppedFile(int descriptor, std::string name)
+    : m_descriptor(descriptor), m_name(std::move(name))
+{
+}
 
 DroppedFile::~DroppedFile()
 {
@@ -19,6 +24,11 @@ DroppedFile::~DroppedFile()
 int DroppedFile::Descriptor() const
 {
     return m_descriptor;
+}
+
+const std::string& DroppedFile::Name() const
+{
+    return m_name;
 }
 
 bool FileStillThere(const FileListEntry& entry)

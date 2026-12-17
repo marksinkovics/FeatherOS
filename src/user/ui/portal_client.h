@@ -24,9 +24,10 @@ void ShowPortalFileDialog(Window& window, const FileDialogOptions& options, bool
                           std::function<void(std::unique_ptr<Document>)> done);
 
 // The file of a drop on this confined app, by the compositor's drag number; -1 when the portal has
-// none for this process (G2). Waits for the answer, at most DropAnswerMs.
+// none for this process (G2); `name` gets the file's last component. Waits for the answer, at most
+// DropAnswerMs.
 constexpr int DropAnswerMs = 2500;
-int TakeDroppedFile(uint32_t drag);
+int TakeDroppedFile(uint32_t drag, std::string* name = nullptr);
 
 // Full Disk Access for this confined app, `app_id` being its own (folder-grants.md D8): the
 // portal asks the user. False when it was not sent: no portal, or another request of this process

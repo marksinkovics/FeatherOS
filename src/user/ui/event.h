@@ -37,6 +37,8 @@ enum class Button : uint8_t
     Left = 1,
     Right = 2,
     Middle = 4,
+    // The mouse's side button: BTN_SIDE or BTN_BACK on the wire.
+    Back = 8,
 };
 
 enum class PointerKind : uint8_t

@@ -1,10 +1,12 @@
 #include "table_view.h"
 
+#include "../art.h"
 #include "../fade.h"
 #include "../fonts.h"
 
 #include <algorithm>
 #include <numeric>
+#include <utility>
 
 namespace FeatherOS::UI
 {
@@ -21,6 +23,8 @@ constexpr uint16_t KeyEnd = 107;
 constexpr uint16_t KeyDown = 108;
 constexpr uint16_t KeyPageDown = 109;
 constexpr uint16_t KeyKeypadEnter = 96;
+constexpr uint16_t KeyA = 30;
+constexpr uint32_t BandAlpha = 0x33;
 
 constexpr const char* ArrowUp = "\xE2\x86\x91";
 constexpr const char* ArrowDown = "\xE2\x86\x93";
@@ -227,7 +231,8 @@ size_t TableView::AddRow(std::vector<std::string> cells)
     {
         return None;
     }
-    m_rows.push_back({std::move(cells)});
+    m_rows.push_back({std::move(cells), std::nullopt, false});
+    m_marks.push_back(false);
     m_keys.Add();
     MarkDirty();
     if (m_rows.size() == 1)
@@ -250,6 +255,21 @@ void TableView::RemoveRow(size_t row)
     EnsureOrder();
     const size_t position = m_selected != None ? m_position[m_selected] : None;
     m_rows.erase(m_rows.begin() + static_cast<std::ptrdiff_t>(row));
+    if (m_marks[row])
+    {
+        --m_mark_count;
+    }
+    m_marks.erase(m_marks.begin() + static_cast<std::ptrdiff_t>(row));
+    m_pending = None;
+    m_collapsed_row = None;
+    if (m_anchor == row)
+    {
+        m_anchor = None;
+    }
+    else if (m_anchor != None && m_anchor > row)
+    {
+        --m_anchor;
+    }
     m_keys.Remove(row);
     const bool lost = m_selected == row;
     if (m_selected != None && m_selected > row)
@@ -267,6 +287,19 @@ void TableView::RemoveRow(size_t row)
         EnsureOrder();
         m_selected = m_order[std::min(position, m_rows.size() - 1)];
     }
+    if (m_multiple && m_selected != None && !m_marks[m_selected])
+    {
+        if (m_mark_count > 0)
+        {
+            m_selected = static_cast<size_t>(std::find(m_marks.begin(), m_marks.end(), true) -
+                                             m_marks.begin());
+        }
+        else
+        {
+            m_marks[m_selected] = true;
+            m_mark_count = 1;
+        }
+    }
     Invalidate({0, 0, Bounds().width, HeaderHeight(TextScale(), Scale())});
     m_body->Invalidate();
     m_body->InvalidateLayout();
@@ -280,6 +313,11 @@ void TableView::Clear()
         return;
     }
     m_rows.clear();
+    m_marks.clear();
+    m_mark_count = 0;
+    m_anchor = None;
+    m_pending = None;
+    m_collapsed_row = None;
     m_keys.Clear();
     m_selected = None;
     MarkDirty();
@@ -335,6 +373,39 @@ void TableView::SetCell(size_t row, size_t column, std::string_view text)
     }
 }
 
+void TableView::SetRowIcon(size_t row, GlyphId glyph, bool muted)
+{
+    if (row >= m_rows.size())
+    {
+        return;
+    }
+    m_rows[row].glyph = glyph;
+    m_rows[row].muted = muted;
+    MarkDirty();
+    m_body->Invalidate();
+}
+
+void TableView::SetDropRow(size_t row)
+{
+    if (row != m_drop_row)
+    {
+        m_drop_row = row;
+        m_body->Invalidate();
+    }
+}
+
+void TableView::SetOrderKept(bool kept)
+{
+    m_order_kept = kept;
+    MarkDirty();
+    m_body->Invalidate();
+}
+
+int32_t TableView::IconSide() const
+{
+    return FontSetOf(TextStyle(TypeRole::Body)).LineHeight();
+}
+
 size_t TableView::Selected() const
 {
     return m_selected;
@@ -343,6 +414,134 @@ size_t TableView::Selected() const
 void TableView::SetSelected(size_t row)
 {
     Select(row < m_rows.size() ? row : None);
+}
+
+void TableView::SetMultipleSelection(bool on)
+{
+    m_multiple = on;
+    std::vector<bool> marks(m_rows.size(), false);
+    if (m_selected != None)
+    {
+        marks[m_selected] = true;
+    }
+    ApplyMarks(std::move(marks), m_selected);
+}
+
+bool TableView::IsSelected(size_t row) const
+{
+    return m_multiple ? row < m_marks.size() && m_marks[row] : row == m_selected && row != None;
+}
+
+size_t TableView::SelectedCount() const
+{
+    return m_multiple ? m_mark_count : (m_selected != None ? 1 : 0);
+}
+
+std::vector<size_t> TableView::SelectedRows() const
+{
+    std::vector<size_t> rows;
+    for (size_t row = 0; row < m_rows.size(); ++row)
+    {
+        if (IsSelected(row))
+        {
+            rows.push_back(row);
+        }
+    }
+    return rows;
+}
+
+void TableView::SetSelectedRows(const std::vector<size_t>& rows, size_t lead)
+{
+    if (!m_multiple)
+    {
+        SetSelected(lead);
+        return;
+    }
+    std::vector<bool> marks(m_rows.size(), false);
+    for (const size_t row : rows)
+    {
+        if (row < marks.size())
+        {
+            marks[row] = true;
+        }
+    }
+    m_anchor = lead < marks.size() && marks[lead] ? lead : None;
+    ApplyMarks(std::move(marks), lead);
+    if (m_selected != None)
+    {
+        m_body->Reveal(BodyRow(m_position[m_selected], m_body->Bounds().width));
+    }
+}
+
+Rectangle TableView::Band() const
+{
+    return m_banding ? m_band : Rectangle{0, 0, 0, 0};
+}
+
+std::vector<bool> TableView::Range(size_t from, size_t to) const
+{
+    EnsureOrder();
+    std::vector<bool> marks(m_rows.size(), false);
+    if (from >= m_rows.size() || to >= m_rows.size())
+    {
+        return marks;
+    }
+    const size_t first = std::min(m_position[from], m_position[to]);
+    const size_t last = std::max(m_position[from], m_position[to]);
+    for (size_t position = first; position <= last; ++position)
+    {
+        marks[m_order[position]] = true;
+    }
+    return marks;
+}
+
+bool TableView::ApplyMarks(std::vector<bool> marks, size_t lead)
+{
+    EnsureOrder();
+    size_t count = 0;
+    bool changed = false;
+    for (size_t row = 0; row < marks.size(); ++row)
+    {
+        count += marks[row] ? 1 : 0;
+        if (marks[row] != m_marks[row])
+        {
+            InvalidatePosition(m_position[row]);
+            changed = true;
+        }
+    }
+    if (count == 0)
+    {
+        lead = None;
+    }
+    else if (lead >= marks.size() || !marks[lead])
+    {
+        lead = static_cast<size_t>(std::find(marks.begin(), marks.end(), true) - marks.begin());
+    }
+    m_marks = std::move(marks);
+    m_mark_count = count;
+    if (lead != m_selected)
+    {
+        m_selected = lead;
+        changed = true;
+    }
+    if (changed)
+    {
+        if (m_selected != None)
+        {
+            m_body->Reveal(BodyRow(m_position[m_selected], m_body->Bounds().width));
+        }
+        Notify(SemanticEvent::Selection);
+    }
+    return changed;
+}
+
+void TableView::ChooseMarks(std::vector<bool> marks, size_t lead)
+{
+    if (ApplyMarks(std::move(marks), lead) && m_on_changed)
+    {
+        const std::function<void(size_t)> callback = m_on_changed;
+        callback(m_selected);
+    }
 }
 
 void TableView::SetOnChanged(std::function<void(size_t)> callback)
@@ -379,7 +578,12 @@ void TableView::SortBy(size_t column, bool ascending)
     MarkDirty();
     Invalidate({0, 0, Bounds().width, HeaderHeight(TextScale(), Scale())});
     m_body->Invalidate();
-    if (m_selected != None)
+    if (m_selected != None && m_multiple)
+    {
+        EnsureOrder();
+        m_body->Reveal(BodyRow(m_position[m_selected], m_body->Bounds().width));
+    }
+    else if (m_selected != None)
     {
         Select(m_selected);
     }
@@ -461,7 +665,7 @@ void TableView::EnsureOrder() const
     const size_t count = m_rows.size();
     m_order.resize(count);
     std::iota(m_order.begin(), m_order.end(), size_t{0});
-    if (m_sort_column < m_columns.size())
+    if (m_sort_column < m_columns.size() && !m_order_kept)
     {
         const size_t column = m_sort_column;
         const bool ascending = m_ascending;
@@ -512,7 +716,8 @@ void TableView::EnsureWidths() const
         {
             if (column < row.cells.size())
             {
-                widest = std::max<int64_t>(widest, m_cache.Width(row.cells[column], style));
+                const int64_t icon = column == 0 && row.glyph ? IconSide() + Px(CellPaddingX) : 0;
+                widest = std::max<int64_t>(widest, m_cache.Width(row.cells[column], style) + icon);
             }
         }
         m_natural[column] = widest + int64_t{2} * Px(CellPaddingX);
@@ -653,7 +858,7 @@ bool TableView::Describe(uint32_t sub, SemanticNode* node) const
     {
         DescribeItem(node, sub, {Id(), 0}, Role::Row, Cell(row, 0), line,
                      Mask(Action::Press) | Mask(Action::Select));
-        node->states |= row == m_selected ? Mask(State::Selected) : 0;
+        node->states |= IsSelected(row) ? Mask(State::Selected) : 0;
         node->set_size = static_cast<uint32_t>(m_rows.size());
         node->set_index = static_cast<uint32_t>(position + 1);
     }
@@ -823,6 +1028,16 @@ void TableView::SetHover(size_t position)
 
 void TableView::Select(size_t row)
 {
+    if (m_multiple)
+    {
+        m_anchor = row;
+        ApplyMarks(row == None ? std::vector<bool>(m_rows.size(), false) : Range(row, row), row);
+        if (row != None)
+        {
+            m_body->Reveal(BodyRow(m_position[row], m_body->Bounds().width));
+        }
+        return;
+    }
     EnsureOrder();
     const size_t old = m_selected;
     m_selected = row;
@@ -847,7 +1062,7 @@ void TableView::Select(size_t row)
 
 void TableView::Choose(size_t row)
 {
-    if (row >= m_rows.size() || row == m_selected)
+    if (row >= m_rows.size() || (row == m_selected && SelectedCount() == 1))
     {
         return;
     }
@@ -906,9 +1121,36 @@ bool TableView::BodyPointer(const PointerEvent& event)
     case PointerKind::Enter:
     case PointerKind::Move:
         SetHover(position);
+        if (m_pending != None)
+        {
+            const int64_t dx = int64_t{event.position.x} - m_press.x;
+            const int64_t dy = int64_t{event.position.y} - m_press.y;
+            if (dx * dx + dy * dy > int64_t{Px(4)} * Px(4))
+            {
+                m_pending = None;
+            }
+        }
+        if (m_banding)
+        {
+            MoveBand(event.position);
+        }
         return false;
     case PointerKind::Leave:
         SetHover(None);
+        return false;
+    case PointerKind::Release:
+        EndBand();
+        if (const size_t pending = std::exchange(m_pending, None); pending != None)
+        {
+            m_collapsed_from = m_marks;
+            m_collapsed_row = pending;
+            m_anchor = pending;
+            ChooseMarks(Range(pending, pending), pending);
+        }
+        return false;
+    case PointerKind::Cancel:
+        EndBand();
+        m_pending = None;
         return false;
     case PointerKind::Press:
     {
@@ -917,6 +1159,10 @@ bool TableView::BodyPointer(const PointerEvent& event)
             return false;
         }
         ClearHeaderColumn();
+        if (m_multiple)
+        {
+            return PressMultiple(event, position);
+        }
         if (position == None)
         {
             return true;
@@ -931,6 +1177,108 @@ bool TableView::BodyPointer(const PointerEvent& event)
     }
     default:
         return false;
+    }
+}
+
+bool TableView::PressMultiple(const PointerEvent& event, size_t position)
+{
+    EndBand();
+    m_pending = None;
+    m_press = event.position;
+    const size_t collapsed = std::exchange(m_collapsed_row, None);
+    const bool toggle = (event.modifiers & (Mask(Modifier::Super) | Mask(Modifier::Control))) != 0;
+    const bool shift = (event.modifiers & Mask(Modifier::Shift)) != 0;
+    if (position == None)
+    {
+        if (!toggle && !shift)
+        {
+            m_anchor = None;
+            ChooseMarks(std::vector<bool>(m_rows.size(), false), None);
+        }
+        m_banding = true;
+        m_band_modifiers = toggle ? Mask(Modifier::Super) : (shift ? Mask(Modifier::Shift) : 0);
+        m_band_base = m_marks;
+        m_band = {event.position.x, event.position.y, 0, 0};
+        return true;
+    }
+    const size_t row = RowAtPosition(position);
+    if (toggle)
+    {
+        std::vector<bool> marks = m_marks;
+        marks[row] = !marks[row];
+        m_anchor = row;
+        const size_t lead = marks[row] ? row : m_selected;
+        ChooseMarks(std::move(marks), lead);
+        return true;
+    }
+    if (shift)
+    {
+        if (m_anchor == None)
+        {
+            m_anchor = m_selected != None ? m_selected : row;
+        }
+        ChooseMarks(Range(m_anchor, row), row);
+        return true;
+    }
+    if (event.click_count == 2 && collapsed == row && m_collapsed_from.size() == m_rows.size())
+    {
+        ChooseMarks(std::move(m_collapsed_from), row);
+        Activate(row);
+        return true;
+    }
+    if (m_marks[row] && m_mark_count > 1)
+    {
+        m_pending = row;
+        if (event.click_count == 2)
+        {
+            m_pending = None;
+            Activate(row);
+        }
+        return true;
+    }
+    Choose(row);
+    if (event.click_count == 2 && m_selected == row)
+    {
+        Activate(row);
+    }
+    return true;
+}
+
+void TableView::MoveBand(Point point)
+{
+    const int32_t left = std::min(point.x, m_press.x);
+    const int32_t top = std::min(point.y, m_press.y);
+    const Rectangle band{left, top, std::max(point.x, m_press.x) - left,
+                         std::max(point.y, m_press.y) - top};
+    m_body->Invalidate(m_band);
+    m_band = band;
+    m_body->Invalidate(m_band);
+    std::vector<bool> marks =
+        m_band_modifiers != 0 ? m_band_base : std::vector<bool>(m_rows.size(), false);
+    const int64_t height = RowHeight(TextScale(), Scale());
+    const int64_t count = static_cast<int64_t>(m_rows.size());
+    const int64_t first = std::clamp<int64_t>(int64_t{band.y} / height, 0, count);
+    const int64_t last = std::min<int64_t>(count - 1, (int64_t{band.y} + band.height) / height);
+    size_t touched = None;
+    EnsureOrder();
+    for (int64_t position = first; position <= last && band.y + band.height >= 0; ++position)
+    {
+        const size_t row = m_order[static_cast<size_t>(position)];
+        marks[row] = m_band_modifiers == Mask(Modifier::Super) ? !m_band_base[row] : true;
+        touched = row;
+    }
+    const size_t lead = m_selected != None && marks[m_selected] ? m_selected : touched;
+    m_anchor = lead;
+    ChooseMarks(std::move(marks), lead);
+}
+
+void TableView::EndBand()
+{
+    if (m_banding)
+    {
+        m_banding = false;
+        m_band_base.clear();
+        m_body->Invalidate(m_band);
     }
 }
 
@@ -961,6 +1309,29 @@ bool TableView::OnPointer(const PointerEvent& event)
 
 bool TableView::OnKey(const KeyEvent& event)
 {
+    if (m_multiple && !m_rows.empty())
+    {
+        const uint8_t held = event.modifiers & (Mask(Modifier::Control) | Mask(Modifier::Alt) |
+                                                Mask(Modifier::Super) | Mask(Modifier::Shift));
+        if (event.code == KeyA && held == Mask(Modifier::Super))
+        {
+            if (event.action == KeyAction::Press)
+            {
+                m_anchor = m_selected != None ? m_selected : RowAtPosition(0);
+                ChooseMarks(std::vector<bool>(m_rows.size(), true), m_anchor);
+            }
+            return true;
+        }
+        if (event.code == KeyEscape && held == 0 && m_mark_count > 0)
+        {
+            if (event.action == KeyAction::Press)
+            {
+                m_anchor = None;
+                ChooseMarks(std::vector<bool>(m_rows.size(), false), None);
+            }
+            return true;
+        }
+    }
     const uint8_t blockers = Mask(Modifier::Control) | Mask(Modifier::Alt) | Mask(Modifier::Super);
     if (m_rows.empty() || (event.modifiers & blockers) != 0)
     {
@@ -1018,10 +1389,21 @@ bool TableView::OnKey(const KeyEvent& event)
     default:
         return false;
     }
-    if (event.action != KeyAction::Release)
+    if (event.action == KeyAction::Release)
     {
-        Choose(RowAtPosition(target));
+        return true;
     }
+    const size_t row = RowAtPosition(target);
+    if (m_multiple && (event.modifiers & Mask(Modifier::Shift)) != 0)
+    {
+        if (m_anchor == None)
+        {
+            m_anchor = m_selected != None ? m_selected : row;
+        }
+        ChooseMarks(Range(m_anchor, row), row);
+        return true;
+    }
+    Choose(row);
     return true;
 }
 
@@ -1140,7 +1522,7 @@ void TableView::PaintRows(Graphics::Canvas& canvas, const Theme& theme, int32_t 
         ++m_painted;
         const size_t row = m_order[static_cast<size_t>(position)];
         const Rectangle area = BodyRow(static_cast<size_t>(position), width);
-        const bool selected = row == m_selected;
+        const bool selected = IsSelected(row);
         if (selected)
         {
             canvas.FillRectangle(area, theme.accent);
@@ -1149,17 +1531,37 @@ void TableView::PaintRows(Graphics::Canvas& canvas, const Theme& theme, int32_t 
         {
             canvas.FillRectangle(area, theme.raised);
         }
-        const Graphics::Color color = selected ? theme.on_accent : theme.text;
+        const Graphics::Color color =
+            selected ? theme.on_accent : (m_rows[row].muted ? theme.muted : theme.text);
         int64_t left = 0;
         for (size_t column = 0; column < widths.size(); ++column)
         {
             const Text::Style& font = m_columns[column].kind == ColumnKind::Number ? mono : body;
-            DrawCellText(canvas, font,
-                         {Saturate(left + Px(CellPaddingX)), area.y,
-                          std::max(0, widths[column] - 2 * Px(CellPaddingX)), area.height},
+            int64_t text_left = left + Px(CellPaddingX);
+            int32_t text_width = std::max(0, widths[column] - 2 * Px(CellPaddingX));
+            if (const std::optional<GlyphId> glyph = m_rows[row].glyph; column == 0 && glyph)
+            {
+                const int32_t side = IconSide();
+                DrawGlyph(canvas, *glyph,
+                          {Saturate(text_left), area.y + (area.height - side) / 2, side, side},
+                          selected ? theme.on_accent
+                                   : (m_rows[row].muted ? theme.muted : theme.accent));
+                text_left += side + Px(CellPaddingX);
+                text_width = std::max(0, text_width - side - Px(CellPaddingX));
+            }
+            DrawCellText(canvas, font, {Saturate(text_left), area.y, text_width, area.height},
                          Cell(row, column), column > 0, color);
             left += widths[column];
         }
+        if (row == m_drop_row)
+        {
+            canvas.StrokeRoundedRectangle(area, Px(RadiusSmall), Px(2), theme.accent);
+        }
+    }
+    if (m_banding && m_band.width > 0 && m_band.height > 0)
+    {
+        canvas.FillRectangle(m_band, Graphics::WithAlpha(theme.accent, BandAlpha));
+        canvas.StrokeRoundedRectangle(m_band, 0, Px(1), theme.accent);
     }
 }
 

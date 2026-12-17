@@ -72,6 +72,7 @@ void Fill(const struct stat& status, FileInfo* info)
     info->volume = static_cast<uint64_t>(status.st_dev);
     info->size = static_cast<uint64_t>(status.st_size);
     info->changed = static_cast<int64_t>(status.st_ctime);
+    info->modified = static_cast<int64_t>(status.st_mtime);
     info->mode = static_cast<uint32_t>(status.st_mode & 07777);
     info->owner = static_cast<uint32_t>(status.st_uid);
     info->group = static_cast<uint32_t>(status.st_gid);

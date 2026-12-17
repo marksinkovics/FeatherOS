@@ -561,6 +561,11 @@ bool Scene::Advance(int64_t milliseconds)
     return Move(milliseconds);
 }
 
+void Scene::InterleaveWrites(bool on)
+{
+    m_bridge.SetPumpOnWrite(on);
+}
+
 void Scene::Service()
 {
     RunRound();

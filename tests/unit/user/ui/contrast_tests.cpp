@@ -3,10 +3,12 @@
 #include "render_support.h"
 #include "user/graphics/surface.h"
 #include "user/ui/art.h"
+#include "user/ui/controls/bottombar.h"
 #include "user/ui/controls/button.h"
 #include "user/ui/controls/label.h"
 #include "user/ui/controls/icon_grid.h"
 #include "user/ui/controls/list_view.h"
+#include "user/ui/controls/navigation_stack.h"
 #include "user/ui/controls/progress.h"
 #include "user/ui/controls/scroll_view.h"
 #include "user/ui/controls/segmented.h"
@@ -199,6 +201,17 @@ Rectangle Indicator(const UI::Widget& widget, int32_t width, int32_t height, int
     return {bounds.x + left, bounds.y + (bounds.height - height) / 2, width, height};
 }
 
+Rectangle Absolute(const UI::Widget& widget)
+{
+    Rectangle area = widget.Bounds();
+    for (const UI::Widget* parent = widget.Parent(); parent != nullptr; parent = parent->Parent())
+    {
+        area.x += parent->Bounds().x;
+        area.y += parent->Bounds().y;
+    }
+    return area;
+}
+
 enum class Pointer
 {
     Rest,
@@ -368,6 +381,35 @@ TEST_CASE("ui high contrast: no control draws its text or mark on its own colour
             }
             rig.Expect("tabs", {"labels", {bounds.x, bounds.y, bounds.width, bounds.height - 4},
                                 Floor::Text});
+        }
+
+        for (const bool hover : {false, true})
+        {
+            Rig rig(id, {320, 200});
+            UI::NavigationStack& stack =
+                rig.Add(std::make_unique<UI::NavigationStack>(rig.window));
+            stack.SetRoot("Settings", std::make_unique<UI::Label>("Root"));
+            stack.Push("Network", std::make_unique<UI::Label>("Network"));
+            rig.driver.Settle();
+            const Rectangle back = Absolute(stack.BackButton());
+            if (hover)
+            {
+                rig.driver.Enter(back.x + back.width / 2, back.y + back.height / 2);
+                rig.driver.Move(back.x + back.width / 2, back.y + back.height / 2);
+                rig.driver.Settle();
+            }
+            const std::string name = hover ? "navigation bar, back hovered" : "navigation bar";
+            rig.Expect(name, {"back label", Inset(back, 3), Floor::Text});
+            rig.Expect(name, {"title", Absolute(stack.TitleLabel()), Floor::Text});
+        }
+
+        {
+            Rig rig(id, {320, 200});
+            auto bar = std::make_unique<UI::Bottombar>();
+            UI::Widget& label = bar->SetMiddle(
+                std::make_unique<UI::Label>("3 of 12 selected", UI::TypeRole::Body, UI::Tone::Muted));
+            rig.Add(std::move(bar));
+            rig.Expect("bottom bar", {"status text", Absolute(label), Floor::Text});
         }
 
         for (const size_t selected : {size_t{0}, size_t{2}})

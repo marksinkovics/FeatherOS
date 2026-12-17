@@ -3081,7 +3081,7 @@ TEST_CASE("session.launch: a note and documents go to the child's gate and descr
     CHECK(rig.host.Spawned(Kind::App) == before);
 }
 
-TEST_CASE("session.launch S8-3: a confined app gets its documents without their paths",
+TEST_CASE("session.launch S8-3: a confined app gets its documents with their last component only",
           "[supervisor][session][descriptor]")
 {
     SessionRig rig;
@@ -3093,7 +3093,7 @@ TEST_CASE("session.launch S8-3: a confined app gets its documents without their 
     uint32_t status = 0;
     REQUIRE(PlanLaunch(entry, 2, 0, &boxed, &status));
     LaunchExtras extras;
-    extras.documents = {"/home/a.txt", "/home/b.txt"};
+    extras.documents = {"/home/deep/a.txt", "/home/b.txt"};
     extras.descriptors = {-1, -1};
     const Started started = rig.supervisor.Launch(boxed, true, 5, &extras);
     REQUIRE(started.status == static_cast<uint32_t>(LaunchStatus::Started));
@@ -3103,7 +3103,7 @@ TEST_CASE("session.launch S8-3: a confined app gets its documents without their 
     GateLaunch parsed;
     REQUIRE(ParseGatePayload(proc->request.gate_payload.data(), proc->request.gate_payload.size(),
                              &parsed));
-    CHECK(parsed.documents == std::vector<std::string>{"", ""});
+    CHECK(parsed.documents == std::vector<std::string>{"/a.txt", "/b.txt"});
 
     LaunchExtras open_extras;
     open_extras.documents = {"/home/a.txt"};

@@ -1092,6 +1092,37 @@ TEST_CASE("a descriptor and a path on two volumes, or with no node numbers, are 
     }
 }
 
+TEST_CASE("a held descriptor keeps the name it came with and is never saved", "[document][descriptor]")
+{
+    FakeFiles files;
+    files.AddFile("/other/x", "bytes", 0644);
+    files.descriptors[5] = "/other/x";
+    files.descriptors[6] = "/other/x";
+    auto named = DocumentFactory::FromHeld(files, 5, "changes.txt");
+    REQUIRE(named != nullptr);
+    CHECK(named->Name().Bytes() == "changes.txt");
+    CHECK(named->ReadOnly());
+    std::string bytes;
+    CHECK(named->Read(&bytes) == Error::None);
+    CHECK(bytes == "bytes");
+    auto unnamed = DocumentFactory::FromHeld(files, 6, "");
+    REQUIRE(unnamed != nullptr);
+    CHECK(unnamed->Name().Bytes() == "Untitled");
+    CHECK(files.OpenHandles() == 0);
+}
+
+TEST_CASE("a launch document of a confined app keeps the name its claim ends in",
+          "[document][descriptor]")
+{
+    FakeFiles files;
+    files.AddFile("/home/u/changes.txt", "bytes", 0644);
+    files.descriptors[5] = "/home/u/changes.txt";
+    auto document = DocumentFactory::FromDescriptor(files, 5, "/changes.txt");
+    REQUIRE(document != nullptr);
+    CHECK(document->Name().Bytes() == "changes.txt");
+    CHECK(document->ReadOnly());
+}
+
 TEST_CASE("a descriptor that is no regular file makes no document and is closed",
           "[document][descriptor]")
 {

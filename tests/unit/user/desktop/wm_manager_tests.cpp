@@ -455,6 +455,66 @@ TEST_CASE("a smaller workspace count moves the windows and the view to the last 
     CheckInvariants(manager);
 }
 
+TEST_CASE("removing a workspace moves its windows to the one before and numbers the rest down",
+          "[wm]")
+{
+    Wm::Manager manager = MakeManager();
+    for (WindowId id = 1; id <= 4; ++id)
+    {
+        REQUIRE(manager.Open(id, {300, 200}));
+        REQUIRE(manager.MoveToWorkspace(id, id));
+    }
+    CHECK(manager.SetWorkspace(4));
+    CHECK(manager.RemoveWorkspace(2));
+    CHECK(manager.WorkspaceCount() == 3);
+    CHECK(manager.Workspace() == 3);
+    CHECK(InfoOf(manager, 1).workspace == 1);
+    CHECK(InfoOf(manager, 2).workspace == 1);
+    CHECK(InfoOf(manager, 3).workspace == 2);
+    CHECK(InfoOf(manager, 4).workspace == 3);
+    CHECK(manager.Focused() == 4);
+    CheckInvariants(manager);
+
+    // The view on the removed one goes to the one before.
+    CHECK(manager.SetWorkspace(2));
+    CHECK(manager.RemoveWorkspace(2));
+    CHECK(manager.WorkspaceCount() == 2);
+    CHECK(manager.Workspace() == 1);
+    CHECK(InfoOf(manager, 3).workspace == 1);
+    CHECK(InfoOf(manager, 4).workspace == 2);
+    CHECK(manager.Focused() != 0);
+    CheckInvariants(manager);
+}
+
+TEST_CASE("removing the first workspace gives its windows to the next; the last one stays", "[wm]")
+{
+    Wm::Manager manager = MakeManager();
+    manager.SetWorkspaceCount(3);
+    for (WindowId id = 1; id <= 3; ++id)
+    {
+        REQUIRE(manager.Open(id, {300, 200}));
+        REQUIRE(manager.MoveToWorkspace(id, id));
+    }
+    CHECK(manager.RemoveWorkspace(1));
+    CHECK(manager.Workspace() == 1);
+    CHECK(InfoOf(manager, 1).workspace == 1);
+    CHECK(InfoOf(manager, 2).workspace == 1);
+    CHECK(InfoOf(manager, 3).workspace == 2);
+    CHECK_FALSE(manager.RemoveWorkspace(0));
+    CHECK_FALSE(manager.RemoveWorkspace(3));
+    CHECK(manager.WorkspaceCount() == 2);
+    CHECK(manager.RemoveWorkspace(2));
+    CHECK(manager.WorkspaceCount() == 1);
+    CHECK(manager.Workspace() == 1);
+    CHECK_FALSE(manager.RemoveWorkspace(1));
+    CHECK(manager.WorkspaceCount() == 1);
+    for (WindowId id = 1; id <= 3; ++id)
+    {
+        CHECK(InfoOf(manager, id).workspace == 1);
+    }
+    CheckInvariants(manager);
+}
+
 TEST_CASE("a window moved to another workspace gives up the focus; one moved here may take it",
           "[wm]")
 {

@@ -80,8 +80,8 @@ POINTER_ENTERED = b"wintest b: pointer enter"
 # The Tab stops of the page before the menu button and the dialog button
 # (ui gallery's Stops(), which a unit test walks); the run waits for the focus
 # line of the stop it wants, so a count that drifted fails there.
-TABS_TO_MENU = 19
-TABS_TO_DIALOG = 21
+TABS_TO_MENU = 20
+TABS_TO_DIALOG = 22
 FOCUS_MENU = b"elements: focus Button Open menu"
 FOCUS_DIALOG = b"elements: focus Button Show dialog"
 # The keys the run types, as Linux codes, which guirender --keys takes.
@@ -163,6 +163,10 @@ WALK_STOPS = (
     ("Switch Wi-Fi", (("spc", "toggled Wi-Fi off"),)),
     ("Switch Do Not Disturb", (("spc", "toggled Do Not Disturb on"),)),
     ("SegmentedControl Range", (("right", "selected Week"),)),
+    (
+        "Button Sort order",
+        (("down", ""), ("down", ""), ("ret", "chose Date modified")),
+    ),
     ("Slider Sample slider", (("right", "changed Slider 63"),)),
     ("TabList Sample tabs", (("right", "selected tab Sharing"),)),
     ("SegmentedControl Tab position", (("right", "tab position 1"),)),

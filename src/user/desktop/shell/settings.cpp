@@ -137,7 +137,10 @@ struct BarSwitch
 constexpr BarSwitch BarSwitches[] = {{"bar.battery", "battery"},
                                      {"bar.sound", "volume"},
                                      {"bar.cpu", "cpu"},
-                                     {"bar.network", "network"}};
+                                     {"bar.network", "network"},
+                                     {"bar.workspaces", "workspaces"},
+                                     {"bar.notifications", "notifications"},
+                                     {"bar.clock", "clock"}};
 
 const BarSwitch* FindBarSwitch(std::string_view key)
 {
@@ -344,6 +347,10 @@ bool ApplyKnown(std::string_view key, std::string_view value, Settings* settings
     {
         ok = Switch(value, &settings->clock_24h);
     }
+    else if (key == "bar.battery_percent")
+    {
+        ok = Switch(value, &settings->battery_percent);
+    }
     else
     {
         return false;
@@ -452,7 +459,8 @@ constexpr const char* KnownKeys[] = {
     "mouse.primary",        "mouse.size",        "keyboard.layout",  "keyboard.repeat_delay",
     "keyboard.repeat_rate", "screenshot.folder", "lock.idle",        "desktop.icons",
     "desktop.menu",         "sound.volume",      "sound.muted",      "wm.snap",
-    "workspaces.wrap",      "clock.24h",         "power.button",     "power.screen_off"};
+    "workspaces.wrap",      "clock.24h",         "power.button",     "power.screen_off",
+    "bar.battery_percent"};
 
 // The value as the file writes it; false for a key the shell has no field for.
 bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
@@ -586,6 +594,10 @@ bool ValueOf(const Settings& settings, std::string_view key, std::string* value)
     else if (key == "clock.24h")
     {
         *value = onoff(settings.clock_24h);
+    }
+    else if (key == "bar.battery_percent")
+    {
+        *value = onoff(settings.battery_percent);
     }
     else if (key == "power.button")
     {

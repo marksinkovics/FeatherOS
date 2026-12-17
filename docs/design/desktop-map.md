@@ -43,7 +43,7 @@
 - `window`, `root`, `widget`, `layout` — focus and frames; tree, layers, damage; widget base; containers.
 - `event.h`, `keymap`, `text_input.h`, `geometry.h` — input and basic types.
 - `popup_surface`, `menu`, `tooltip`, `dialog`, `toast` — popups and overlays.
-- `controls/` — `button`, `label`, `simple` (badge, separator, glyph, app tile), `toggle`, `slider`, `sparkline` (the history graph), `segmented`, `progress`, `scroll_view`, `list_view`, `table_view`, `icon_grid`, `tabs`, `tab_view`, `text_field`, `text_area`.
+- `controls/` — `button`, `label`, `simple` (badge, separator, glyph, app tile), `toggle`, `slider`, `sparkline` (the history graph), `segmented`, `combo_box` (drop-down over the window menu), `navigation_stack` (screens pushed under a bar with a back button; Settings' panes), `progress`, `scroll_view`, `list_view`, `table_view`, `icon_grid`, `bar`, `toolbar`, `bottombar` (`bar.{h,cpp}`, `toolbar.{h,cpp}`, `bottombar.{h,cpp}`: Files' top and bottom bars), `tabs`, `tab_view`, `text_field`, `text_area`.
 - `admin_dialog`, `admin_runner` — the administrator's password dialog, and the program runner (`AdminRunner`, `SystemAdminRunner`) it uses.
 - `semantic` — accessibility tree.
 - `clock.h` — the `Clock` seam (real, fake, `CompositorClock`); `window_access` — the window's tree as access nodes.
@@ -56,7 +56,7 @@
 ## `src/user/apps/` (M44; programs are `src/user/{terminal_app,files_app,settings_app,calculator_app,notes,tasks_app}.cpp`; `tasks_app.cpp` builds `/system/taskmanager`)
 
 - `terminal/` — `session` (pty traffic), `app` (view, menus, keys), `emulator` (screen and scrollback), `grid_view`, `palette`.
-- `files/` — `model`, `operations`, `places`, `format`, `open_with`, `view`, `file_info.h` (system interfaces), `host_files` (the real ones).
+- `files/` — `model`, `operations`, `places`, `format`, `open_with`, `view`, `preferences.{h,cpp}` (Files' own settings file), `file_info.h` (system interfaces), `host_files` (the real ones).
 - `settings/` — `model`, `view`, `facts` (read-only panes). `src/user/admin_actions` (`User::Admin`) — the fixed table of administrator commands, their validation and wording.
 - `notes/` — `model` (document), `view`. `calc/` — `keypad` (machine), `view`.
 - `tasks/` — `samples` (`/proc` reads), `model` (rows, rates, rings), `sampler` (the frame-driven read, I21), `view` (Processes, Performance), `app` (window, menus).

@@ -41,6 +41,7 @@ struct DeleteQuestion
 // trash_failed: the item could not be moved to the Trash, so this is the only way to remove it.
 DeleteQuestion QuestionFor(std::string_view shown_name, Desktop::Trash::NodeKind kind,
                            bool trash_failed);
+DeleteQuestion QuestionForMany(size_t count, bool trash_failed);
 
 } // namespace FeatherOS::FilesApp
 

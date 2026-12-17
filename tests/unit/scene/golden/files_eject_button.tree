@@ -1,21 +1,29 @@
 Window "Files" {Enabled,Visible}
-  Generic "" {Enabled,Visible}
+  Group "Navigation" {Enabled,Visible}
     Button "Back" {Visible}
     Button "Forward" {Visible}
     Button "Up" {Enabled,Visible,Focusable}
     TextField "Path" ="/home" {Enabled,Visible,Focusable}
   Generic "" {Enabled,Visible}
     Generic "" {Enabled,Visible}
-      ScrollView "Places" {Enabled,Visible}
-        List "Places" ="Home" {Enabled,Visible,Focusable}
-          ListItem "Home" {Enabled,Visible,Selected}
-          ListItem "Root" {Enabled,Visible}
-          ListItem "System" {Enabled,Visible}
-          ListItem "Programs" {Enabled,Visible}
-          ListItem "Temporary" {Enabled,Visible}
-          ListItem "Trash" {Enabled,Visible}
-          ListItem "usb" {Enabled,Visible}
-            Button "Eject usb" {Enabled,Visible}
-    ScrollView "Folder" {Enabled,Visible}
-      IconGrid "Files" {Enabled,Visible}
-  Label "This folder is empty" {Enabled,Visible}
+      Generic "" {Enabled,Visible}
+        ScrollView "Places" {Enabled,Visible}
+          List "Places" ="Home" {Enabled,Visible,Focusable}
+            ListItem "Home" {Enabled,Visible,Selected}
+            ListItem "Root" {Enabled,Visible}
+            ListItem "System" {Enabled,Visible}
+            ListItem "Programs" {Enabled,Visible}
+            ListItem "Temporary" {Enabled,Visible}
+            ListItem "Trash" {Enabled,Visible}
+            ListItem "usb" {Enabled,Visible}
+              Button "Eject usb" {Enabled,Visible}
+      ScrollView "Folder" {Enabled,Visible}
+        IconGrid "Files" {Enabled,Visible}
+    Label "This folder is empty" {Enabled,Visible}
+  Group "Status bar" {Enabled,Visible}
+    Label "0 items" {Enabled,Visible}
+    Generic "Folder path" {Enabled,Visible}
+      Button "/" {Enabled,Visible,Focusable}
+      Label ">" {Enabled,Visible}
+      Button "home" {Enabled,Visible,Focusable}
+    Slider "Icon size" =0 {Enabled,Visible,Focusable}

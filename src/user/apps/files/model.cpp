@@ -104,6 +104,7 @@ void Model::Visit(const std::string& path, bool remember)
     m_path = path;
     m_has_selection = false;
     m_selected.clear();
+    m_others.clear();
     Start();
 }
 
@@ -117,9 +118,11 @@ void Model::Reload()
     // The selection stays: the name is looked for again in the new listing.
     const bool had = m_has_selection;
     const std::string name = m_selected;
+    std::vector<std::string> others = std::move(m_others);
     Start();
     m_has_selection = had;
     m_selected = name;
+    m_others = std::move(others);
 }
 
 bool Model::Back()
@@ -229,18 +232,59 @@ Listing Model::Step(size_t names)
     return m_state;
 }
 
+namespace
+{
+
+int CompareNames(const std::string& left, const std::string& right)
+{
+    const size_t common = std::min(left.size(), right.size());
+    for (size_t index = 0; index < common; ++index)
+    {
+        auto fold = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; };
+        const unsigned char a = static_cast<unsigned char>(fold(left[index]));
+        const unsigned char b = static_cast<unsigned char>(fold(right[index]));
+        if (a != b)
+        {
+            return a < b ? -1 : 1;
+        }
+    }
+    if (left.size() != right.size())
+    {
+        return left.size() < right.size() ? -1 : 1;
+    }
+    return left == right ? 0 : (left < right ? -1 : 1);
+}
+
+} // namespace
+
 void Model::Rebuild()
 {
     std::vector<Item> sorted = std::move(m_all);
-    std::sort(sorted.begin(), sorted.end(),
-              [](const Item& left, const Item& right)
-              {
-                  if (left.is_folder != right.is_folder)
-                  {
-                      return left.is_folder;
-                  }
-                  return left.name < right.name;
-              });
+    const SortKey key = m_sort;
+    const bool descending = m_descending;
+    std::stable_sort(sorted.begin(), sorted.end(),
+                     [key, descending](const Item& left, const Item& right)
+                     {
+                         if (left.is_folder != right.is_folder)
+                         {
+                             return left.is_folder;
+                         }
+                         if (!left.is_folder && key != SortKey::Name)
+                         {
+                             const int64_t a = key == SortKey::Size
+                                                   ? static_cast<int64_t>(left.info.size)
+                                                   : left.info.modified;
+                             const int64_t b = key == SortKey::Size
+                                                   ? static_cast<int64_t>(right.info.size)
+                                                   : right.info.modified;
+                             if (a != b)
+                             {
+                                 return descending ? a > b : a < b;
+                             }
+                         }
+                         const int order = CompareNames(left.name, right.name);
+                         return key == SortKey::Name && descending ? order > 0 : order < 0;
+                     });
     m_all = std::move(sorted);
     m_visible.clear();
     for (size_t index = 0; index < m_all.size(); ++index)
@@ -292,6 +336,23 @@ bool Model::ShowHidden() const
     return m_show_hidden;
 }
 
+SortKey Model::Sort() const
+{
+    return m_sort;
+}
+
+bool Model::SortDescending() const
+{
+    return m_descending;
+}
+
+void Model::SetSort(SortKey key, bool descending)
+{
+    m_sort = key;
+    m_descending = descending;
+    Rebuild();
+}
+
 void Model::SetShowHidden(bool show)
 {
     m_show_hidden = show;
@@ -301,13 +362,57 @@ void Model::SetShowHidden(bool show)
 void Model::Select(const std::string& name)
 {
     m_selected = name;
+    m_others.clear();
+    m_has_selection = true;
+}
+
+void Model::SelectNames(std::vector<std::string> names, const std::string& lead)
+{
+    if (names.empty())
+    {
+        ClearSelection();
+        return;
+    }
+    auto at = std::find(names.begin(), names.end(), lead);
+    if (at == names.end())
+    {
+        at = names.begin();
+    }
+    m_selected = *at;
+    names.erase(at);
+    std::sort(names.begin(), names.end());
+    m_others = std::move(names);
     m_has_selection = true;
 }
 
 void Model::ClearSelection()
 {
     m_selected.clear();
+    m_others.clear();
     m_has_selection = false;
+}
+
+std::vector<size_t> Model::SelectedIndices() const
+{
+    std::vector<size_t> indices;
+    if (!m_has_selection)
+    {
+        return indices;
+    }
+    for (size_t index = 0; index < m_visible.size(); ++index)
+    {
+        const std::string& name = m_all[m_visible[index]].name;
+        if (name == m_selected || std::binary_search(m_others.begin(), m_others.end(), name))
+        {
+            indices.push_back(index);
+        }
+    }
+    return indices;
+}
+
+size_t Model::SelectedCount() const
+{
+    return SelectedIndices().size();
 }
 
 int64_t Model::SelectedIndex() const

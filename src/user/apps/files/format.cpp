@@ -54,6 +54,15 @@ std::string FormatSize(uint64_t bytes)
     return std::to_string(whole) + "." + std::to_string(remainder * 10 / 1024) + " " + Units[unit];
 }
 
+std::string FormatCount(size_t total, size_t selected)
+{
+    if (selected > 0)
+    {
+        return std::to_string(selected) + " of " + std::to_string(total) + " selected";
+    }
+    return std::to_string(total) + (total == 1 ? " item" : " items");
+}
+
 std::string FormatDate(int64_t seconds)
 {
     if (seconds < 0)

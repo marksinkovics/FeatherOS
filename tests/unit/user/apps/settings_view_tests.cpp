@@ -1,8 +1,10 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "user/apps/settings/view.h"
+#include "user/desktop/wire/shell_messages.h"
 #include "user/ui/art.h"
 #include "user/ui/controls/icon_grid.h"
+#include "user/ui/controls/navigation_stack.h"
 #include "user/ui/controls/text_field.h"
 #include "user/ui/dialog.h"
 #include "user/ui/keymap.h"
@@ -28,8 +30,20 @@ using FeatherOS::Desktop::Session::PasswordFeed;
 namespace
 {
 
+constexpr uint16_t KeyEscape = 1;
 constexpr uint16_t KeyEnter = 28;
 constexpr uint16_t KeyRight = 106;
+constexpr uint16_t KeyDown = 108;
+
+UI::Widget* ControlOf(const FeatherOS::SettingsApp::View::RowView& row)
+{
+    if (row.dropdown != nullptr)
+    {
+        return row.dropdown;
+    }
+    return row.choice != nullptr ? static_cast<UI::Widget*>(row.choice)
+                                 : static_cast<UI::Widget*>(row.toggle);
+}
 
 ssize_t Take(void* context, const void* bytes, size_t length)
 {
@@ -278,8 +292,10 @@ public:
 
     void AnswerKeys(const SP::Pane& pane)
     {
-        for (const Outgoing& ask : std::vector<Outgoing>(link.sent))
+        // By index: an answer can send the next ask.
+        for (size_t index = 0; index < link.sent.size(); ++index)
         {
+            const Outgoing ask = link.sent[index];
             if (ask.text.find('=') != std::string::npos)
             {
                 continue;
@@ -308,11 +324,15 @@ public:
 
 } // namespace
 
-TEST_CASE("settings T17: the grid opens a pane by its cell, and All Settings comes back",
-          "[settings][ui]")
+TEST_CASE("settings T17: the grid opens a pane by its cell, and Back comes back", "[settings][ui]")
 {
     Rig rig;
     CHECK(rig.view->PaneId().empty());
+    auto* stack = Find<UI::NavigationStack>(rig.window.GetRoot().Content());
+    REQUIRE(stack != nullptr);
+    CHECK(stack->Depth() == 1);
+    CHECK(stack->TopTitle() == "Settings");
+    CHECK_FALSE(stack->BackButton().Visible());
     auto* grid = Find<UI::IconGrid>(rig.window.GetRoot().Content());
     REQUIRE(grid != nullptr);
     CHECK(grid->ItemCount() == 6);
@@ -322,11 +342,179 @@ TEST_CASE("settings T17: the grid opens a pane by its cell, and All Settings com
     rig.driver.Tap(KeyEnter);
     rig.driver.Settle();
     CHECK(rig.view->PaneId() == "appearance");
-    CHECK(Find<UI::IconGrid>(rig.window.GetRoot().Content()) == nullptr);
-    rig.view->ShowGrid();
+    CHECK(stack->Depth() == 2);
+    CHECK(stack->TopTitle() == "Appearance");
+    CHECK(stack->BackButton().Visible());
+    CHECK(stack->BackButton().Text() == "Settings");
+    CHECK(Find<UI::IconGrid>(stack->TopScreen()) == nullptr);
+    rig.driver.Tap(KeyEscape);
     rig.driver.Settle();
     CHECK(rig.view->PaneId().empty());
-    CHECK(Find<UI::IconGrid>(rig.window.GetRoot().Content()) != nullptr);
+    CHECK(stack->Depth() == 1);
+    CHECK(grid->Visible());
+    CHECK(rig.view->Rows().empty());
+}
+
+TEST_CASE("settings: a pane has no All Settings button or title row of its own", "[settings][ui]")
+{
+    Rig rig;
+    REQUIRE(rig.view->ShowPane("mouse"));
+    UI::Widget* page = Find<UI::NavigationStack>(rig.window.GetRoot().Content())->TopScreen();
+    REQUIRE(page != nullptr);
+    CHECK_FALSE(HasLabel(page, "All Settings"));
+    CHECK_FALSE(HasLabel(page, "Mouse"));
+}
+
+TEST_CASE("settings: ShowPane and ShowGrid jump, a grid cell slides", "[settings][ui]")
+{
+    Rig rig;
+    rig.window.SetReduceMotion(false);
+    auto* stack = Find<UI::NavigationStack>(rig.window.GetRoot().Content());
+    REQUIRE(stack != nullptr);
+    REQUIRE(rig.view->ShowPane("mouse"));
+    CHECK(stack->Depth() == 2);
+    CHECK_FALSE(stack->Sliding());
+    rig.view->ShowGrid();
+    CHECK(stack->Depth() == 1);
+    CHECK_FALSE(stack->Sliding());
+    CHECK(rig.view->PaneId().empty());
+
+    auto* grid = Find<UI::IconGrid>(rig.window.GetRoot().Content());
+    grid->SetSelected(0);
+    rig.window.SetFocus(grid);
+    rig.driver.Tap(KeyEnter);
+    CHECK(stack->Depth() == 2);
+    CHECK(stack->Sliding());
+    for (int frame = 0; frame < 30 && stack->Sliding(); ++frame)
+    {
+        rig.driver.Advance(20);
+        rig.driver.Frame();
+    }
+    CHECK_FALSE(stack->Sliding());
+    CHECK(rig.view->PaneId() == "appearance");
+}
+
+TEST_CASE("settings: a second pane replaces the first instead of stacking", "[settings][ui]")
+{
+    Rig rig;
+    auto* stack = Find<UI::NavigationStack>(rig.window.GetRoot().Content());
+    REQUIRE(rig.view->ShowPane("mouse"));
+    REQUIRE(rig.view->ShowPane("keyboard"));
+    CHECK(stack->Depth() == 2);
+    CHECK(stack->TopTitle() == "Keyboard");
+    CHECK(rig.view->PaneId() == "keyboard");
+    CHECK_FALSE(rig.view->ShowPane("no-such-pane"));
+    CHECK(stack->Depth() == 1);
+}
+
+TEST_CASE("settings: the All Settings menu item pops to the grid", "[settings][ui]")
+{
+    Rig rig;
+    auto* stack = Find<UI::NavigationStack>(rig.window.GetRoot().Content());
+    REQUIRE(rig.view->ShowPane("mouse"));
+    const UI::MenuBarModel& menus = rig.view->Menus();
+    REQUIRE(menus.Title(1) == "Go");
+    CHECK(menus.Choose(menus.IdOf(1, 0)));
+    rig.driver.Settle();
+    CHECK(stack->Depth() == 1);
+    CHECK(rig.view->PaneId().empty());
+}
+
+TEST_CASE("settings: the Back menu item follows the depth, pops and sends the menus again",
+          "[settings][ui]")
+{
+    Rig rig;
+    int resent = 0;
+    rig.view->SetOnMenusChanged([&resent] { ++resent; });
+    auto* stack = Find<UI::NavigationStack>(rig.window.GetRoot().Content());
+    const UI::MenuBarModel& menus = rig.view->Menus();
+    REQUIRE(menus.Title(1) == "Go");
+    const uint32_t back = menus.IdOf(1, 1);
+    REQUIRE(back != 0);
+    const auto enabled = [&]
+    {
+        uint32_t flags = 0;
+        return menus.FlagsOf(back, &flags) && (flags & FeatherOS::Desktop::Wire::MenuEnabled) != 0;
+    };
+    CHECK(menus.MenuAt(1).At(1).text == "Back");
+    CHECK(menus.MenuAt(1).At(1).shortcut == "Super+[");
+    CHECK_FALSE(enabled());
+    CHECK_FALSE(menus.Choose(back));
+
+    REQUIRE(rig.view->ShowPane("mouse"));
+    rig.driver.Settle();
+    CHECK(stack->Depth() == 2);
+    CHECK(enabled());
+    CHECK(resent == 1);
+
+    CHECK(menus.Choose(back));
+    rig.driver.Settle();
+    CHECK(stack->Depth() == 1);
+    CHECK_FALSE(enabled());
+    CHECK(resent == 2);
+}
+
+TEST_CASE("settings: the search field is part of the root page and Enter pushes the match",
+          "[settings][ui]")
+{
+    Rig rig;
+    auto* stack = Find<UI::NavigationStack>(rig.window.GetRoot().Content());
+    REQUIRE(stack != nullptr);
+    auto* search = Find<UI::TextField>(stack->TopScreen());
+    REQUIRE(search != nullptr);
+    CHECK(Find<UI::TextField>(rig.window.GetRoot().Content()) == search);
+    rig.window.SetFocus(search);
+    rig.driver.Type("keyboard");
+    rig.driver.Settle();
+    CHECK(stack->Depth() == 1);
+    CHECK(rig.window.Focus() == search);
+    auto* grid = Find<UI::IconGrid>(rig.window.GetRoot().Content());
+    REQUIRE(grid != nullptr);
+    CHECK(grid->ItemCount() == 1);
+    rig.driver.Tap(KeyEnter);
+    rig.driver.Settle();
+    CHECK(stack->Depth() == 2);
+    CHECK(rig.view->PaneId() == "keyboard");
+    CHECK(Find<UI::TextField>(stack->TopScreen()) == nullptr);
+    CHECK(search->Text() == "keyboard");
+
+    CHECK(stack->Pop(false));
+    rig.driver.Settle();
+    CHECK(rig.window.Focus() == search);
+}
+
+TEST_CASE("settings: the search field scrolls with the grid and is absent in panes",
+          "[settings][ui]")
+{
+    Rig rig;
+    auto* stack = Find<UI::NavigationStack>(rig.window.GetRoot().Content());
+    auto* search = Find<UI::TextField>(rig.window.GetRoot().Content());
+    auto* grid = Find<UI::IconGrid>(rig.window.GetRoot().Content());
+    REQUIRE(search != nullptr);
+    REQUIRE(grid != nullptr);
+    CHECK(search->Bounds().y < grid->Bounds().y);
+    rig.driver.Tap(UI::KeyTab);
+    CHECK(rig.window.Focus() == search);
+    REQUIRE(rig.view->ShowPane("mouse"));
+    rig.driver.Settle();
+    CHECK(Find<UI::TextField>(stack->TopScreen()) == nullptr);
+}
+
+TEST_CASE("settings: no title in the grid breaks a word onto a second line", "[settings][ui]")
+{
+    Rig rig;
+    auto* grid = Find<UI::IconGrid>(rig.window.GetRoot().Content());
+    REQUIRE(grid != nullptr);
+    for (size_t index = 0; index < grid->ItemCount(); ++index)
+    {
+        const Graphics::Rectangle cell = grid->CellRectangle(index);
+        std::string first;
+        std::string second;
+        UI::IconGrid::SplitLabel(grid->ItemText(index), cell.width - 2 * UI::IconGrid::CellPaddingX,
+                                 &first, &second);
+        INFO(grid->ItemText(index) << " in " << cell.width << " px");
+        CHECK(second.empty());
+    }
 }
 
 TEST_CASE("settings: one click on a cell opens its pane", "[settings][ui]")
@@ -363,7 +551,7 @@ TEST_CASE("settings: the Mouse pane sends the direction and the speed", "[settin
     }
     rig.driver.Settle();
     CHECK(rig.view->Rows()[0].choice->Selected() == 0);
-    CHECK(rig.view->Rows()[1].choice->Selected() == 2);
+    CHECK(rig.view->Rows()[1].dropdown->Selected() == 2);
     rig.link.sent.clear();
     rig.window.SetFocus(rig.view->Rows()[0].choice);
     rig.driver.Tap(KeyRight);
@@ -389,14 +577,25 @@ TEST_CASE("settings: the Keyboard pane sends the layout and the repeat", "[setti
     }
     rig.driver.Settle();
     CHECK(rig.view->Rows()[0].choice->Selected() == 0);
-    CHECK(rig.view->Rows()[1].choice->Selected() == 1);
-    CHECK(rig.view->Rows()[2].choice->Selected() == 1);
+    CHECK(rig.view->Rows()[1].dropdown->Selected() == 1);
+    CHECK(rig.view->Rows()[2].dropdown->Selected() == 1);
+    CHECK(rig.view->Rows()[0].dropdown == nullptr);
     rig.link.sent.clear();
     rig.window.SetFocus(rig.view->Rows()[0].choice);
     rig.driver.Tap(KeyRight);
     rig.driver.Settle();
     REQUIRE(rig.link.sent.size() == 1);
     CHECK(rig.link.sent[0].text == "keyboard.layout=gb");
+    rig.link.sent.clear();
+    rig.window.SetFocus(rig.view->Rows()[1].dropdown);
+    rig.driver.Tap(KeyDown);
+    REQUIRE(rig.window.MenuOpen());
+    rig.driver.Tap(KeyDown);
+    rig.driver.Tap(KeyEnter);
+    rig.driver.Settle();
+    CHECK_FALSE(rig.window.MenuOpen());
+    REQUIRE(rig.link.sent.size() == 1);
+    CHECK(rig.link.sent[0].text == "keyboard.repeat_delay=800");
 }
 
 TEST_CASE("settings T17: a pane that is not in the table opens the grid", "[settings][ui]")
@@ -434,19 +633,17 @@ TEST_CASE("settings T18: Appearance asks its five keys and shows what the shell 
     REQUIRE(rig.link.sent.size() == 5);
     for (const View::RowView& row : rig.view->Rows())
     {
-        UI::Widget* control = row.choice != nullptr ? static_cast<UI::Widget*>(row.choice)
-                                                    : static_cast<UI::Widget*>(row.toggle);
-        CHECK_FALSE(control->Enabled());
+        CHECK_FALSE(ControlOf(row)->Enabled());
     }
     rig.AnswerAppearance();
     const std::vector<View::RowView>& rows = rig.view->Rows();
     REQUIRE(rows.size() == 5);
-    CHECK(rows[0].choice->Enabled());
-    CHECK(rows[0].choice->Selected() == 0);
+    CHECK(rows[0].dropdown->Enabled());
+    CHECK(rows[0].dropdown->Selected() == 0);
     CHECK(rows[1].choice->Selected() == 0);
     CHECK(rows[3].toggle->Enabled());
     rig.Answer("theme.family=ember");
-    CHECK(rows[0].choice->Selected() == 2);
+    CHECK(rows[0].dropdown->Selected() == 2);
 }
 
 TEST_CASE(
@@ -511,23 +708,22 @@ TEST_CASE("settings T18: the personal panes ask their keys and disable a row wit
     {
         const char* id;
         size_t asked;
-    } panes[] = {{"desktop", 2}, {"dockset", 3}, {"menubar", 5}, {"workspaces", 3}, {"notify", 3}};
+    } panes[] = {{"desktop", 2}, {"dockset", 3}, {"menubar", 9}, {"workspaces", 3}, {"notify", 3}};
     for (const auto& expected : panes)
     {
         Rig rig;
         const SP::Pane* pane = SP::FindPane(expected.id);
         REQUIRE(pane != nullptr);
         REQUIRE(rig.view->ShowPane(expected.id));
-        CHECK(rig.link.sent.size() == expected.asked);
+        CHECK(rig.link.sent.size() == std::min<size_t>(expected.asked, 8));
         rig.AnswerKeys(*pane);
+        CHECK(rig.link.sent.size() == expected.asked);
         const std::vector<View::RowView>& rows = rig.view->Rows();
         REQUIRE(rows.size() == pane->rows.size());
         for (size_t index = 0; index < rows.size(); ++index)
         {
             const View::RowView& row = rows[index];
-            const UI::Widget* control = row.choice != nullptr
-                                            ? static_cast<const UI::Widget*>(row.choice)
-                                            : static_cast<const UI::Widget*>(row.toggle);
+            const UI::Widget* control = ControlOf(row);
             if (pane->rows[index].key.empty())
             {
                 CHECK_FALSE(control->Enabled());
@@ -549,15 +745,17 @@ TEST_CASE("settings T18: a click on Dock size sends dock.size and a refusal undo
     rig.AnswerKeys(*SP::FindPane("dockset"));
     rig.link.sent.clear();
     const View::RowView size = rig.view->Rows()[1];
-    CHECK(size.choice->Selected() == 0);
-    rig.window.SetFocus(size.choice);
-    rig.driver.Tap(KeyRight);
+    CHECK(size.dropdown->Selected() == 0);
+    rig.window.SetFocus(size.dropdown);
+    rig.driver.Tap(KeyDown);
+    rig.driver.Tap(KeyDown);
+    rig.driver.Tap(KeyEnter);
     rig.driver.Settle();
     REQUIRE(rig.link.sent.size() == 1);
     CHECK(rig.link.sent[0].text == "dock.size=44");
     rig.view->Heard(rig.link.sent[0].serial, "dock.size=");
     rig.driver.Settle();
-    CHECK(size.choice->Selected() == 0);
+    CHECK(size.dropdown->Selected() == 0);
     CHECK(size.note->Text() == "Not changed");
 }
 
@@ -574,7 +772,8 @@ TEST_CASE("settings T18: every pane builds in two themes inside the window", "[s
             for (const View::RowView& row : rig.view->Rows())
             {
                 const UI::Widget* control =
-                    row.choice != nullptr   ? static_cast<const UI::Widget*>(row.choice)
+                    row.dropdown != nullptr ? static_cast<const UI::Widget*>(row.dropdown)
+                    : row.choice != nullptr ? static_cast<const UI::Widget*>(row.choice)
                     : row.toggle != nullptr ? static_cast<const UI::Widget*>(row.toggle)
                     : row.entry != nullptr  ? static_cast<const UI::Widget*>(row.entry)
                     : row.slider != nullptr ? static_cast<const UI::Widget*>(row.slider)
@@ -767,7 +966,6 @@ TEST_CASE("settings search: typing filters the grid, Enter opens the first match
 namespace
 {
 
-constexpr uint16_t KeyEscape = 1;
 constexpr uint16_t KeySpace = 57;
 
 constexpr SP::Row AdminRows[] = {
@@ -829,6 +1027,20 @@ struct AdminRig : Rig
     {
         window.SetFocus(control);
         driver.Tap(KeySpace);
+        driver.Settle();
+    }
+
+    // A disabled control takes no focus, and Space would then act on the one that has it.
+    void Click(const UI::Widget* control)
+    {
+        int32_t x = control->Bounds().width / 2;
+        int32_t y = control->Bounds().height / 2;
+        for (const UI::Widget* widget = control; widget != nullptr; widget = widget->Parent())
+        {
+            x += widget->Bounds().x;
+            y += widget->Bounds().y;
+        }
+        driver.Click(x, y);
         driver.Settle();
     }
 
@@ -1068,8 +1280,8 @@ TEST_CASE("settings T11: a read-only root disables the rows kept in a file and s
     CHECK_FALSE(rig.Row(1).apply->Enabled());
     CHECK_FALSE(rig.Row(1).entry->Enabled());
     CHECK(rig.Row(1).note->Text() == refused);
-    rig.Press(rig.Row(2).toggle);
-    rig.Press(rig.Row(1).apply);
+    rig.Click(rig.Row(2).toggle);
+    rig.Click(rig.Row(1).apply);
     CHECK_FALSE(rig.window.DialogOpen());
     CHECK(rig.link.runner.started == 0);
 }
@@ -1096,7 +1308,7 @@ TEST_CASE(
         for (const size_t index : {size_t{0}, size_t{2}})
         {
             CHECK_FALSE(rig.Row(index).toggle->Enabled());
-            rig.Press(rig.Row(index).toggle);
+            rig.Click(rig.Row(index).toggle);
         }
         CHECK(rig.link.runner.started == 0);
         CHECK_FALSE(rig.window.DialogOpen());
@@ -1659,7 +1871,8 @@ TEST_CASE("settings privacy: the pane lists each confined app and sends its chan
     CHECK(std::string(rig.link.grant_changes[0].app_id) == "notes");
     CHECK(std::string(rig.link.grant_changes[0].path) == "/home/mark/Projects");
     // Allowing changes widens the grant: it was confirmed in the guarded window first.
-    CHECK(rig.link.confirmations == std::vector<std::string>{"Allow \u201cNotes\u201d more access?"});
+    CHECK(rig.link.confirmations ==
+          std::vector<std::string>{"Allow \u201cNotes\u201d more access?"});
     // The pane is read again after the answer.
     CHECK(rig.link.privacy_reads == 2);
     root = rig.window.GetRoot().Content();
@@ -1718,4 +1931,21 @@ TEST_CASE("settings privacy: the pane lists each confined app and sends its chan
     auto* level = FindLabelled<UI::SegmentedControl>(root, "Full Disk Access for Notes");
     REQUIRE(level != nullptr);
     CHECK(level->Selected() == 0);
+}
+
+TEST_CASE("settings: a pane that rebuilds itself keeps one screen", "[settings][admin]")
+{
+    AdminRig rig;
+    rig.Open();
+    auto* stack = Find<UI::NavigationStack>(rig.window.GetRoot().Content());
+    REQUIRE(stack != nullptr);
+    CHECK(stack->Depth() == 2);
+    CHECK(rig.view->Rows().size() >= 4);
+    rig.link.lister.answer = {Service("dhcp", Init::FlagEnabledAtBoot), Service("httpd", 0),
+                              Service("sshd", 0)};
+    rig.driver.Advance(FactsMs);
+    rig.driver.Run(500, 50);
+    rig.driver.Settle();
+    CHECK(stack->Depth() == 2);
+    CHECK(rig.view->PaneId() == AdminPane.id);
 }

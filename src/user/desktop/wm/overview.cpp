@@ -367,6 +367,23 @@ int Overview::ColumnAt(int32_t x, int32_t y) const
 OverviewTarget Overview::TargetAt(int32_t x, int32_t y) const
 {
     const int32_t scale = m_config.scale;
+    if (m_config.workspaces > 1)
+    {
+        for (const OverviewColumn& column : m_plan.columns)
+        {
+            const Rectangle place = OverviewClosePlace(column.mini, scale);
+            const int64_t dx =
+                2 * (static_cast<int64_t>(x) - place.x) + 1 - Px(OverviewCloseSize, scale);
+            const int64_t dy =
+                2 * (static_cast<int64_t>(y) - place.y) + 1 - Px(OverviewCloseSize, scale);
+            if (column.workspace != 0 && Inside(place, x, y) &&
+                dx * dx + dy * dy <= static_cast<int64_t>(Px(OverviewCloseSize, scale)) *
+                                         Px(OverviewCloseSize, scale))
+            {
+                return {OverviewKind::Remove, column.workspace};
+            }
+        }
+    }
     const int column = ColumnAt(x, y);
     if (column >= 0)
     {
@@ -407,6 +424,9 @@ bool Overview::Valid(const OverviewTarget& target) const
         return target.id >= 1 && target.id <= std::clamp<uint32_t>(m_config.workspaces, 1, 9);
     case OverviewKind::Add:
         return m_config.workspaces < 9;
+    case OverviewKind::Remove:
+        return m_config.workspaces > 1 && target.id >= 1 &&
+               target.id <= std::clamp<uint32_t>(m_config.workspaces, 1, 9);
     case OverviewKind::Window:
     case OverviewKind::Close:
         return Contains(target.id);
@@ -461,7 +481,10 @@ const OverviewTarget& Overview::Focus() const
 
 void Overview::SetFocus(const OverviewTarget& target)
 {
-    m_focus = target.kind != OverviewKind::Close && Valid(target) ? target : OverviewTarget();
+    m_focus =
+        target.kind != OverviewKind::Close && target.kind != OverviewKind::Remove && Valid(target)
+            ? target
+            : OverviewTarget();
 }
 
 std::vector<OverviewTarget> Overview::FocusOrder() const

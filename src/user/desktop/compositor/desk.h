@@ -82,6 +82,7 @@ public:
     // and the result is cut to leave the minimum work area (Wm::ClampReserved).
     void SetReserved(const Wm::Reserved& reserved);
     void SetWorkspaceCount(uint32_t count);
+    bool RemoveWorkspace(uint32_t workspace);
     // The output changed (also the first size): floating windows are fitted, a grab is cancelled,
     // popups end.
     void SetOutput(int32_t width, int32_t height);

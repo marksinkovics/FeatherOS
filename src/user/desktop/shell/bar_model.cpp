@@ -272,6 +272,16 @@ void BarModel::SetTwelveHour(bool twelve_hour)
     m_twelve_hour = twelve_hour;
 }
 
+void BarModel::SetBatteryPercent(bool shown)
+{
+    m_battery_percent = shown;
+}
+
+bool BarModel::BatteryPercent() const
+{
+    return m_battery_percent;
+}
+
 void BarModel::SetCpu(int percent)
 {
     m_cpu = Text::Foreign(CpuText(percent));
@@ -384,9 +394,10 @@ void BarModel::Arrange(int32_t width, const BarMeasure& measure, int32_t scale)
             continue;
         case BarItemKind::Battery:
             // The cue's room is there only while there is a cue; the charge is as wide as at 100%.
-            item.rect.width = padded((BatteryCueOf(m_battery) == BatteryCue::None ? 1 : 2) *
-                                         (px(BarStatusGlyph) + px(BarItemSpacing)) +
-                                     measure(Text::Foreign("100%"), true));
+            item.rect.width = padded(
+                (BatteryCueOf(m_battery) == BatteryCue::None ? 1 : 2) *
+                    (px(BarStatusGlyph) + px(BarItemSpacing)) +
+                (m_battery_percent ? measure(Text::Foreign("100%"), true) : -px(BarItemSpacing)));
             item.shown = m_battery.present;
             continue;
         case BarItemKind::Network:
@@ -446,7 +457,8 @@ void BarModel::Arrange(int32_t width, const BarMeasure& measure, int32_t scale)
         if (!item.shown)
         {
             item.rect = {0, item_top, 0, item_height};
-            ++m_left_out;
+            // A machine without a battery has no item to leave out.
+            m_left_out += item.kind != BarItemKind::Battery || m_battery.present ? 1 : 0;
             continue;
         }
         item.rect = {x, item_top, item.rect.width, item_height};
@@ -580,9 +592,9 @@ std::optional<BarItemKind> BarStatusKind(std::string_view name)
 
 std::vector<BarItemKind> DefaultBarStatus()
 {
-    return {BarItemKind::Quill,   BarItemKind::Workspaces, BarItemKind::Cpu,
-            BarItemKind::Network, BarItemKind::Volume,     BarItemKind::Notifications,
-            BarItemKind::Clock};
+    return {BarItemKind::Quill,         BarItemKind::Workspaces, BarItemKind::Cpu,
+            BarItemKind::Battery,       BarItemKind::Network,    BarItemKind::Volume,
+            BarItemKind::Notifications, BarItemKind::Clock};
 }
 
 std::vector<BarItemKind> AllBarStatus()
@@ -681,6 +693,8 @@ BarMenu BarModel::WorkspaceMenu() const
         rows.push_back(std::move(row));
     }
     rows.push_back(Separator());
+    rows.push_back(Row("Remove Workspace " + std::to_string(m_workspace), "workspace.remove",
+                       m_workspace_count > 1, {}, m_workspace));
     rows.push_back(Row("Workspace Settings…", BarCommandWorkspaceSettings, true));
     return Menu("Workspaces", std::move(rows));
 }

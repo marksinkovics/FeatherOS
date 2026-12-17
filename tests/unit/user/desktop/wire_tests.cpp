@@ -1740,7 +1740,8 @@ TEST_CASE("wire.requests: the small checks", "[wire]")
     for (uint32_t action = 0; action < 40; ++action)
     {
         const bool known =
-            (action >= 1 && action <= 12) || (action >= 20 && action <= 23) || action == ActionLock;
+            (action >= 1 && action <= 12) || (action >= 20 && action <= 23) || action == ActionLock ||
+            action == ActionRemoveWorkspace;
         if (action == ActionNotifyActivated)
         {
             // The value is the notification's id, whatever it is.
@@ -1750,7 +1751,8 @@ TEST_CASE("wire.requests: the small checks", "[wire]")
             }
             continue;
         }
-        const bool workspace = action >= ActionMoveToWorkspace && action <= ActionSetWorkspaceCount;
+        const bool workspace = (action >= ActionMoveToWorkspace && action <= ActionSetWorkspaceCount) ||
+                               action == ActionRemoveWorkspace;
         // The value an action takes: a workspace from 1, a zone for Snap, else 0.
         const uint32_t value = workspace ? 3 : 0;
         CHECK(ValidShellAction({action, 1, 1, value}) == known);
@@ -1768,7 +1770,8 @@ TEST_CASE("wire.requests: the small checks", "[wire]")
         CHECK(ValidShellAction({ActionSnap, 1, 0, zone}) == (zone <= MaxSnapZone));
     }
     for (const uint32_t action :
-         {ActionMoveToWorkspace, ActionSetWorkspace, ActionSetWorkspaceCount})
+         {ActionMoveToWorkspace, ActionSetWorkspace, ActionSetWorkspaceCount,
+          ActionRemoveWorkspace})
     {
         CHECK_FALSE(ValidShellAction({action, 1, 0, 0}));
         CHECK(ValidShellAction({action, 1, 0, 1}));
@@ -2282,6 +2285,7 @@ TEST_CASE("wire.tables: every value of the design's tables is what it says", "[w
     CHECK(ActionHideApp == 23);
     CHECK(ActionNotifyActivated == 24);
     CHECK(ActionLock == 25);
+    CHECK(ActionRemoveWorkspace == 26);
     CHECK(LayerLock == 7);
     CHECK(ShellViewOpen == 1);
     CHECK(ShellLocked == 2);

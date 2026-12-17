@@ -32,20 +32,22 @@ struct DragInfo
     uint8_t modifiers = 0;
 };
 
-// A file the portal handed over for a drop on a confined app: read-only, no path, no name. The
-// descriptor closes with the last copy.
+// A file the portal handed over for a drop on a confined app: read-only, no path, only the last
+// component as a name. The descriptor closes with the last copy.
 class DroppedFile
 {
 public:
-    explicit DroppedFile(int descriptor);
+    explicit DroppedFile(int descriptor, std::string name = {});
     ~DroppedFile();
     DroppedFile(const DroppedFile&) = delete;
     DroppedFile& operator=(const DroppedFile&) = delete;
 
     int Descriptor() const;
+    const std::string& Name() const;
 
 private:
     int m_descriptor;
+    std::string m_name;
 };
 
 struct DropData

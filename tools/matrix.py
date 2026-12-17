@@ -557,6 +557,14 @@ CASES = [
     # keys; /home, the trash's files and info and the listings logged by
     # --log read by debugfs after e2fsck.
     *Both(242, "apps_files", APPS_TEST=ON, APPS_PART="files"),
+    # Files New Window opens a window of the same process (APPS_PART=filesnew).
+    *Both(453, "apps_filesnew", APPS_TEST=ON, APPS_PART="filesnew"),
+    # Files View > as List and Sort By > Size from the bar's menus
+    # (APPS_PART=fileslist).
+    *Both(458, "apps_fileslist", APPS_TEST=ON, APPS_PART="fileslist"),
+    # Settings panes pushed and popped by the back button, Go > Back and
+    # Escape (APPS_PART=settings-nav, nav-controller N5).
+    *Both(462, "apps_settings_nav", APPS_TEST=ON, APPS_PART="settings-nav"),
     # Files drag and drop (APPS_PART=files-drag): two windows, a move, a
     # Replace, a drop on the Trash, read back by debugfs.
     *Both(450, "apps_files_drag", APPS_TEST=ON, APPS_PART="files-drag"),

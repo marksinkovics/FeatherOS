@@ -11,9 +11,12 @@
 #include "user/ui/clipboard.h"
 #include "user/ui/file_list.h"
 #include "user/ui/art.h"
+#include "user/ui/controls/bottombar.h"
 #include "user/ui/controls/icon_grid.h"
+#include "user/ui/controls/table_view.h"
 #include "user/ui/controls/label.h"
 #include "user/ui/controls/toggle.h"
+#include "user/ui/controls/toolbar.h"
 #include "user/ui/keymap.h"
 #include "user/ui/offscreen_host.h"
 #include "user/ui/render_support.h"
@@ -39,6 +42,7 @@ using UITest::Driver;
 namespace
 {
 
+constexpr uint16_t KeyN = 49;
 constexpr uint16_t KeyEnter = 28;
 constexpr uint16_t KeyEnd = 107;
 constexpr uint16_t KeyDown = 108;
@@ -117,9 +121,10 @@ public:
         return notes_ok;
     }
 
-    bool NewWindow() override
+    bool NewWindow(const std::string& folder) override
     {
         ++windows;
+        window_folders.push_back(folder);
         return true;
     }
 
@@ -171,6 +176,7 @@ public:
     bool readable = true;
     bool notes_ok = true;
     int windows = 0;
+    std::vector<std::string> window_folders;
     int empties = 0;
     uint32_t user = 1000;
     EmptyState state = EmptyState::Running;
@@ -197,6 +203,14 @@ public:
         view = std::make_unique<View>(window, *model, *operations, files, services, "/home",
                                       [this] { ++finished; });
         view->SetOnListed([this](const Model&) { ++listings; });
+        view->SetPreferences(IconView(), {});
+    }
+
+    static Preferences IconView()
+    {
+        Preferences preferences;
+        preferences.list = false;
+        return preferences;
     }
 
     ~Rig()
@@ -666,8 +680,8 @@ UI::Point InWindow(const UI::Widget& widget, UI::Point at)
 void RightClickRow(Rig& rig, size_t row)
 {
     const UI::Rectangle rectangle = rig.view->PlaceList().RowRectangle(row);
-    const UI::Point at = InWindow(rig.view->PlaceList(),
-                                  {rectangle.x + rectangle.width / 2, rectangle.y + rectangle.height / 2});
+    const UI::Point at = InWindow(rig.view->PlaceList(), {rectangle.x + rectangle.width / 2,
+                                                          rectangle.y + rectangle.height / 2});
     for (const bool pressed : {true, false})
     {
         UI::HostEvent event = Driver::Pointer(UI::HostEventKind::PointerButton, at.x, at.y);
@@ -863,8 +877,8 @@ TEST_CASE("files E8: a removable volume's row button ejects without selecting th
         for (const bool pressed : {true, false})
         {
             const UI::Rectangle& area = pressed ? down : up;
-            const UI::Point at = InWindow(places, {area.x + area.width / 2,
-                                                   area.y + area.height / 2});
+            const UI::Point at =
+                InWindow(places, {area.x + area.width / 2, area.y + area.height / 2});
             UI::HostEvent event = Driver::Pointer(UI::HostEventKind::PointerButton, at.x, at.y);
             event.button = UI::Button::Left;
             event.pressed = pressed;
@@ -895,7 +909,8 @@ TEST_CASE("files: the keyboard moving onto an unmounted row does not mount it", 
     CHECK(rig.services.mounted == std::vector<std::string>{"sda1"});
 }
 
-TEST_CASE("files E2: File > Eject and Super+E follow the volume of the folder", "[files][eject][ui]")
+TEST_CASE("files E2: File > Eject and Super+E follow the volume of the folder",
+          "[files][eject][ui]")
 {
     constexpr uint16_t KeyE = 18;
     Rig rig(FillStick);
@@ -1106,8 +1121,7 @@ TEST_CASE("files T9: a second paste while a job runs makes no second job", "[fil
     UI::Clipboard::Clear();
 }
 
-TEST_CASE("files T9: Paste is refused in the Trash and on a read-only volume",
-          "[files][paste][ui]")
+TEST_CASE("files T9: Paste is refused in the Trash and on a read-only volume", "[files][paste][ui]")
 {
     UI::Clipboard::Clear();
     Rig rig(
@@ -1149,7 +1163,8 @@ TEST_CASE("files T10: a tick runs copy steps for about SliceMs and then yields",
             files.AddDir("/home/sub");
             files.AddFile("/home/a.bin", std::string(1024 * 1024, 'q'));
         });
-    rig.files.after_call = [&rig](const std::string&, const std::string&) { ++rig.services.now_ms; };
+    rig.files.after_call = [&rig](const std::string&, const std::string&)
+    { ++rig.services.now_ms; };
     rig.Start();
     rig.Pick(1);
     rig.driver.Tap(KeyC, SuperKey());
@@ -1192,7 +1207,7 @@ TEST_CASE("files T15: the menus are rebuilt only when their state changes", "[fi
         FAIL("no such item");
         return edit.At(0);
     };
-    REQUIRE(rig.view->Menus().MenuAt(1).Count() == 2);
+    REQUIRE(rig.view->Menus().MenuAt(1).Count() == 3);
     CHECK_FALSE(edit_item("Copy").enabled);
     CHECK(edit_item("Paste").enabled);
     const int base = changes;
@@ -1373,8 +1388,8 @@ TEST_CASE("files T12: an unreadable item opens one dialog and no step runs behin
         CHECK(rig.files.Data("/home/sub/d/c.txt") == "cc");
         CHECK_FALSE(rig.files.Has("/home/sub/d/b.txt"));
         CHECK(rig.view->AlertTitle() == "Some items were not copied");
-        CHECK(rig.view->AlertBody() == "d: some files were not copied\nb.txt: " +
-                                           std::string(Describe(Failure::Denied)));
+        CHECK(rig.view->AlertBody() ==
+              "d: some files were not copied\nb.txt: " + std::string(Describe(Failure::Denied)));
     }
     SECTION("Stop ends the job and leaves no partial file")
     {
@@ -1930,8 +1945,9 @@ TEST_CASE("files I3: Info is in the File menu and the item's menu, and not behin
     rig.driver.Run(40, 4);
 }
 
-TEST_CASE("files R1: the folder is listed again every 2 s when its change time moved, with one stat",
-          "[files][refresh][ui]")
+TEST_CASE(
+    "files R1: the folder is listed again every 2 s when its change time moved, with one stat",
+    "[files][refresh][ui]")
 {
     Rig rig([](FakeFiles& files) { files.nodes["/home"].changed = 100; });
     rig.Start();
@@ -2053,8 +2069,7 @@ TEST_CASE("files drag: a drop on a folder moves, with Alt it copies", "[files][d
     CHECK(rig.view->Message() == "Copied 1 item");
 }
 
-TEST_CASE("files drag: a taken name asks; each answer does only what it says",
-          "[files][drag][ui]")
+TEST_CASE("files drag: a taken name asks; each answer does only what it says", "[files][drag][ui]")
 {
     for (const size_t answer : {size_t{0}, size_t{1}, size_t{2}})
     {
@@ -2131,8 +2146,7 @@ TEST_CASE("files drag: what may not take a drop", "[files][drag][ui]")
     CHECK(rig.view->Over("/home/sub", false, info) == 0);
 }
 
-TEST_CASE("files drag: the Trash place trashes; a changed item is left alone",
-          "[files][drag][ui]")
+TEST_CASE("files drag: the Trash place trashes; a changed item is left alone", "[files][drag][ui]")
 {
     Rig rig(FillDrag);
     rig.Start();
@@ -2175,4 +2189,824 @@ TEST_CASE("files drag: the grid offers its item and takes a drop on a folder cel
     CHECK(rig.view->Grid().OnDrop(data, middle, Moving));
     rig.driver.Run(40, 4);
     CHECK(rig.files.Data("/home/empty/a.txt") == "new");
+}
+
+namespace
+{
+
+constexpr uint16_t KeyRight = 106;
+
+struct Saved
+{
+    std::vector<std::pair<std::string, std::string>> changes;
+};
+
+void Remember(Rig& rig, Saved& saved, const Preferences& preferences = Rig::IconView())
+{
+    rig.view->SetPreferences(preferences, [&saved](const std::string& key, const std::string& value)
+                             { saved.changes.emplace_back(key, value); });
+}
+
+const UI::MenuItem* ViewItem(Rig& rig, const char* text)
+{
+    const UI::MenuModel& menu = rig.view->Menus().MenuAt(2);
+    for (size_t index = 0; index < menu.Count(); ++index)
+    {
+        if (menu.At(index).text == text)
+        {
+            return &menu.At(index);
+        }
+    }
+    return nullptr;
+}
+
+std::vector<std::string> Crumbs(Rig& rig)
+{
+    std::vector<std::string> texts;
+    UI::Widget& row = rig.view->Breadcrumb();
+    for (size_t index = 0; index < row.ChildCount(); ++index)
+    {
+        if (auto* button = dynamic_cast<UI::PushButton*>(row.ChildAt(index)))
+        {
+            texts.push_back(button->Text());
+        }
+    }
+    return texts;
+}
+
+void ClickWidget(Rig& rig, const UI::Widget& widget)
+{
+    const UI::Point at = InWindow(widget, {widget.Bounds().width / 2, widget.Bounds().height / 2});
+    for (const bool pressed : {true, false})
+    {
+        UI::HostEvent event = Driver::Pointer(UI::HostEventKind::PointerButton, at.x, at.y);
+        event.button = UI::Button::Left;
+        event.pressed = pressed;
+        rig.driver.Send(event);
+    }
+    rig.driver.Run(40, 4);
+}
+
+void FillTwo(FakeFiles& files)
+{
+    files.AddFile("/home/a.txt", "a");
+    files.AddFile("/home/b.txt", "b");
+}
+
+} // namespace
+
+TEST_CASE("files F2: Back, Forward, Up and the path field sit in the toolbar, the field fills it",
+          "[files][ui]")
+{
+    Rig rig;
+    rig.Start();
+    UI::Toolbar& bar = rig.view->Bar();
+    CHECK(bar.Middle() == &rig.view->PathField());
+    CHECK(bar.Visible());
+    const UI::Point origin = InWindow(rig.view->PathField(), {0, 0});
+    CHECK(origin.x > 100);
+    CHECK(origin.x + rig.view->PathField().Bounds().width >=
+          bar.Bounds().width - 2 * UI::ControlBar::Padding - 2);
+    CHECK(rig.view->PathField().Text() == "/home");
+}
+
+TEST_CASE("files F2: the bottom bar counts the items and the selection", "[files][ui]")
+{
+    Rig rig(FillTwo);
+    rig.Start();
+    CHECK(rig.view->CountText() == "2 items");
+    rig.window.SetFocus(&rig.view->Grid());
+    rig.driver.Tap(KeyRight);
+    CHECK(rig.view->CountText() == "1 of 2 selected");
+}
+
+TEST_CASE("files F2: the bottom bar shows the free space of the folder's volume", "[files][ui]")
+{
+    Rig rig;
+    rig.services.free = 5 * 1024 * 1024;
+    rig.services.free_known = true;
+    rig.Start();
+    CHECK(rig.view->FreeText() == "5.0 MiB free");
+    rig.services.free_known = false;
+    rig.view->Reload();
+    rig.driver.Settle();
+    CHECK(rig.view->FreeText().empty());
+}
+
+TEST_CASE("files F2: the breadcrumb names the path and a click on a segment goes there",
+          "[files][ui]")
+{
+    Rig rig(
+        [](FakeFiles& files)
+        {
+            files.AddDir("/home/one");
+            files.AddDir("/home/one/two");
+        });
+    rig.Start("/home/one/two");
+    CHECK(Crumbs(rig) == std::vector<std::string>{"...", "one", "two"});
+    CHECK(rig.view->Breadcrumb().ChildCount() == 5);
+    rig.driver.Settle();
+    ClickWidget(rig, *rig.view->Breadcrumb().ChildAt(2));
+    CHECK(rig.model->Path() == "/home/one");
+    CHECK(rig.view->PathField().Text() == "/home/one");
+    CHECK(Crumbs(rig) == std::vector<std::string>{"/", "home", "one"});
+
+    rig.driver.Settle();
+    ClickWidget(rig, *rig.view->Breadcrumb().ChildAt(0));
+    CHECK(rig.model->Path() == "/");
+    CHECK(Crumbs(rig) == std::vector<std::string>{"/"});
+    ClickWidget(rig, *rig.view->Breadcrumb().ChildAt(0));
+    CHECK(rig.model->Path() == "/");
+}
+
+TEST_CASE("files F2: the breadcrumb separator is centred on the buttons' height", "[files][ui]")
+{
+    Rig rig;
+    rig.Start("/home");
+    const UI::Widget& separator = *rig.view->Breadcrumb().ChildAt(1);
+    const UI::Widget& button = *rig.view->Breadcrumb().ChildAt(0);
+    REQUIRE(separator.Bounds().height < button.Bounds().height);
+    const int32_t above = separator.Bounds().y - button.Bounds().y;
+    const int32_t below = (button.Bounds().y + button.Bounds().height) -
+                          (separator.Bounds().y + separator.Bounds().height);
+    CHECK(std::abs(above - below) <= 1);
+}
+
+TEST_CASE("files F2: Back and Forward are icon buttons that keep their names", "[files][ui]")
+{
+    Rig rig;
+    rig.Start();
+    UI::Toolbar& bar = rig.view->Bar();
+    const auto* back = dynamic_cast<const UI::PushButton*>(bar.ChildAt(0)->ChildAt(0));
+    const auto* forward = dynamic_cast<const UI::PushButton*>(bar.ChildAt(0)->ChildAt(1));
+    REQUIRE(back != nullptr);
+    REQUIRE(forward != nullptr);
+    CHECK(back->Text().empty());
+    CHECK(back->Glyph() == UI::GlyphId::Back);
+    CHECK(back->Label() == "Back");
+    CHECK(forward->Text().empty());
+    CHECK(forward->Glyph() == UI::GlyphId::Forward);
+    CHECK(forward->Label() == "Forward");
+}
+
+TEST_CASE("files F2: the slider scales the grid cells and saves the size", "[files][ui]")
+{
+    Rig rig(FillTwo);
+    Saved saved;
+    Remember(rig, saved);
+    rig.Start();
+    UI::IconGrid& grid = rig.view->Grid();
+    CHECK(grid.IconSizeDesign() == 32);
+    const int32_t small = grid.CellRectangle(0).height;
+    rig.window.SetFocus(&rig.view->IconSlider());
+    rig.driver.Tap(KeyRight);
+    rig.driver.Tap(KeyRight);
+    CHECK(grid.IconSizeDesign() == 64);
+    CHECK(grid.CellRectangle(0).height > small);
+    CHECK(rig.view->Prefs().icon_size == 2);
+    REQUIRE(saved.changes.size() == 2);
+    CHECK(saved.changes.back() ==
+          std::make_pair(std::string("files.icon_size"), std::string("64")));
+}
+
+TEST_CASE("files F2: saved preferences are shown at start", "[files][ui]")
+{
+    Rig rig(FillTwo);
+    Saved saved;
+    Preferences preferences = Rig::IconView();
+    preferences.toolbar = false;
+    preferences.show_free = false;
+    preferences.icon_size = 3;
+    Remember(rig, saved, preferences);
+    rig.Start();
+    CHECK_FALSE(rig.view->Bar().Visible());
+    CHECK(rig.view->StatusBar().Visible());
+    CHECK(rig.view->Grid().IconSizeDesign() == 96);
+    CHECK(rig.view->IconSlider().Value() == 3);
+    CHECK(saved.changes.empty());
+    REQUIRE(ViewItem(rig, "Show Toolbar") != nullptr);
+    CHECK_FALSE(ViewItem(rig, "Show Toolbar")->checked);
+    CHECK(ViewItem(rig, "Show Bottom Bar")->checked);
+    CHECK_FALSE(ViewItem(rig, "Free Space")->checked);
+}
+
+TEST_CASE("files F2: the View menu shows and hides the bars and saves each choice", "[files][ui]")
+{
+    Rig rig(FillTwo);
+    Saved saved;
+    Remember(rig, saved);
+    int rebuilt = 0;
+    rig.view->SetOnMenusChanged([&rebuilt] { ++rebuilt; });
+    rig.Start();
+    const UI::MenuModel& menu = rig.view->Menus().MenuAt(2);
+    REQUIRE(menu.HasChecks());
+    for (const char* name :
+         {"Show Toolbar", "Show Bottom Bar", "Item Count", "Free Space", "Path", "Icon Size"})
+    {
+        REQUIRE(ViewItem(rig, name) != nullptr);
+        CHECK(ViewItem(rig, name)->checked);
+    }
+    CHECK(ViewItem(rig, "Show Hidden Files") != nullptr);
+
+    ViewItem(rig, "Show Toolbar")->action();
+    CHECK_FALSE(rig.view->Bar().Visible());
+    CHECK_FALSE(ViewItem(rig, "Show Toolbar")->checked);
+    CHECK(rebuilt == 1);
+    ViewItem(rig, "Show Toolbar")->action();
+    CHECK(rig.view->Bar().Visible());
+
+    ViewItem(rig, "Show Bottom Bar")->action();
+    CHECK_FALSE(rig.view->StatusBar().Visible());
+    ViewItem(rig, "Show Bottom Bar")->action();
+    CHECK(rig.view->StatusBar().Visible());
+
+    ViewItem(rig, "Item Count")->action();
+    ViewItem(rig, "Free Space")->action();
+    ViewItem(rig, "Path")->action();
+    CHECK(rig.view->StatusBar().Visible());
+    ViewItem(rig, "Icon Size")->action();
+    CHECK_FALSE(rig.view->StatusBar().Visible());
+    CHECK_FALSE(rig.view->Prefs().show_size);
+
+    const std::vector<std::pair<std::string, std::string>> expected{
+        {"files.toolbar", "off"},   {"files.toolbar", "on"},     {"files.statusbar", "off"},
+        {"files.statusbar", "on"},  {"files.show_count", "off"}, {"files.show_free", "off"},
+        {"files.show_path", "off"}, {"files.show_size", "off"}};
+    CHECK(saved.changes == expected);
+}
+
+TEST_CASE("files F2: the bars in a dark and a light theme", "[files][ui]")
+{
+    for (const UI::ThemeId id : {UI::ThemeId::Dusk, UI::ThemeId::Paper})
+    {
+        Rig rig(
+            [](FakeFiles& files)
+            {
+                files.AddDir("/home/docs");
+                files.AddFile("/home/a.txt", "a");
+                files.AddFile("/home/b.txt", "b");
+            });
+        rig.window.SetTheme(UI::BaseTheme(id));
+        rig.services.free = 5 * 1024 * 1024;
+        rig.services.free_known = true;
+        rig.Start();
+        rig.Pick(1);
+        Dump(rig.driver, rig.host,
+             id == UI::ThemeId::Dusk ? "files-bars-dark.png" : "files-bars-light.png");
+        CHECK(rig.view->StatusBar().Visible());
+    }
+}
+
+namespace
+{
+
+void RightClickCell(Rig& rig, size_t cell)
+{
+    const UI::Rectangle rectangle = rig.view->Grid().CellRectangle(cell);
+    const UI::Point at = InWindow(
+        rig.view->Grid(), {rectangle.x + rectangle.width / 2, rectangle.y + rectangle.height / 2});
+    for (const bool pressed : {true, false})
+    {
+        UI::HostEvent event = Driver::Pointer(UI::HostEventKind::PointerButton, at.x, at.y);
+        event.button = UI::Button::Right;
+        event.pressed = pressed;
+        rig.driver.Send(event);
+    }
+    rig.driver.Settle();
+}
+
+} // namespace
+
+TEST_CASE("files: New Window, by menu and by Super+N, asks for a window on the folder shown",
+          "[files][ui]")
+{
+    Rig rig([](FakeFiles& files) { files.AddDir("/home/sub"); });
+    rig.Start();
+    REQUIRE(Choose(rig, "New Window"));
+    REQUIRE(rig.services.window_folders.size() == 1);
+    CHECK(rig.services.window_folders[0] == "/home");
+
+    rig.view->GoTo("/home/sub");
+    rig.driver.Settle();
+    rig.driver.Tap(KeyN, UI::Mask(UI::Modifier::Super));
+    rig.driver.Run(40, 4);
+    REQUIRE(rig.services.window_folders.size() == 2);
+    CHECK(rig.services.window_folders[1] == "/home/sub");
+}
+
+TEST_CASE("files: a folder's menu offers Open in New Window; a file's does not", "[files][ui]")
+{
+    Rig rig(
+        [](FakeFiles& files)
+        {
+            files.AddDir("/home/sub");
+            files.AddFile("/home/a.txt", "x");
+        });
+    rig.Start();
+    REQUIRE(rig.Shown().size() == 2);
+    const size_t folder = rig.Shown()[0] == "sub" ? 0 : 1;
+
+    RightClickCell(rig, 1 - folder);
+    REQUIRE(rig.window.MenuOpen());
+    const std::vector<std::string> file_menu = OpenMenuTexts(rig);
+    CHECK(std::find(file_menu.begin(), file_menu.end(), "Open in New Window") == file_menu.end());
+    rig.driver.Tap(KeyEscape);
+    rig.driver.Settle();
+
+    RightClickCell(rig, folder);
+    REQUIRE(rig.window.MenuOpen());
+    const std::vector<std::string> folder_menu = OpenMenuTexts(rig);
+    const auto at = std::find(folder_menu.begin(), folder_menu.end(), "Open in New Window");
+    REQUIRE(at != folder_menu.end());
+    const UI::Menu* menu = rig.window.OpenedMenu();
+    menu->Model().At(static_cast<size_t>(at - folder_menu.begin())).action();
+    rig.driver.Settle();
+    REQUIRE(rig.services.window_folders.size() == 1);
+    CHECK(rig.services.window_folders[0] == "/home/sub");
+    CHECK(rig.model->Path() == "/home");
+}
+
+namespace
+{
+
+constexpr uint16_t Key1 = 2;
+constexpr uint16_t Key2 = 3;
+
+void FillListing(FakeFiles& files)
+{
+    files.AddDir("/home/docs");
+    files.AddFile("/home/big.txt", std::string(3000, 'x'));
+    files.AddFile("/home/mid.txt", std::string(30, 'x'));
+    files.AddFile("/home/tiny.txt", "x");
+    files.nodes["/home/big.txt"].modified = 1'000'000'000;
+    files.nodes["/home/mid.txt"].modified = 1'700'000'000;
+    files.nodes["/home/tiny.txt"].modified = 1'500'000'000;
+}
+
+bool Showing(const UI::Widget& widget)
+{
+    for (const UI::Widget* up = &widget; up != nullptr; up = up->Parent())
+    {
+        if (!up->Visible())
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+const UI::MenuItem* Find(const UI::MenuModel& menu, const char* text)
+{
+    for (size_t index = 0; index < menu.Count(); ++index)
+    {
+        if (menu.At(index).text == text)
+        {
+            return &menu.At(index);
+        }
+    }
+    return nullptr;
+}
+
+void ChooseSort(Rig& rig, const char* text)
+{
+    const UI::MenuItem* sort = Find(rig.view->Menus().MenuAt(2), "Sort By");
+    REQUIRE(sort != nullptr);
+    REQUIRE(sort->submenu != nullptr);
+    const UI::MenuItem* item = Find(*sort->submenu, text);
+    REQUIRE(item != nullptr);
+    item->action();
+    rig.driver.Settle();
+}
+
+std::vector<std::string> TableNames(Rig& rig)
+{
+    std::vector<std::string> names;
+    UI::TableView& table = rig.view->Table();
+    for (size_t row = 0; row < table.RowCount(); ++row)
+    {
+        names.push_back(table.Cell(row, 0));
+    }
+    return names;
+}
+
+void ClickHeader(Rig& rig, size_t column)
+{
+    UI::TableView& table = rig.view->Table();
+    const UI::Rectangle title = table.HeaderRectangle(column);
+    const UI::Point at = InWindow(table, {title.x + title.width / 2, title.y + title.height / 2});
+    rig.driver.Click(at.x, at.y);
+    rig.driver.Settle();
+}
+
+UI::Point RowPoint(Rig& rig, size_t row)
+{
+    UI::TableView& table = rig.view->Table();
+    const UI::Rectangle rectangle = table.RowRectangle(table.PositionOf(row));
+    return InWindow(table, {rectangle.x + rectangle.width / 2, rectangle.y + rectangle.height / 2});
+}
+
+} // namespace
+
+TEST_CASE("files F3: the list view shows name, size and date over the model", "[files][ui]")
+{
+    Rig rig(FillListing);
+    Saved saved;
+    Remember(rig, saved);
+    rig.Start();
+    REQUIRE(Find(rig.view->Menus().MenuAt(2), "as Icons") != nullptr);
+    CHECK(Find(rig.view->Menus().MenuAt(2), "as Icons")->checked);
+    CHECK(Showing(rig.view->Grid()));
+    CHECK_FALSE(Showing(rig.view->Table()));
+
+    Find(rig.view->Menus().MenuAt(2), "as List")->action();
+    rig.driver.Settle();
+    CHECK_FALSE(Showing(rig.view->Grid()));
+    CHECK(Showing(rig.view->Table()));
+    CHECK(rig.view->Menus().MenuAt(2).At(1).checked);
+    CHECK_FALSE(rig.view->Menus().MenuAt(2).At(0).checked);
+    CHECK(TableNames(rig) == std::vector<std::string>{"docs", "big.txt", "mid.txt", "tiny.txt"});
+    UI::TableView& table = rig.view->Table();
+    CHECK(table.ColumnCount() == 3);
+    CHECK(table.ColumnTitle(1) == "Size");
+    CHECK(table.Cell(0, 1) == "--");
+    CHECK(table.Cell(3, 1) == FormatSize(1));
+    CHECK(table.Cell(1, 2) == FormatDate(1'000'000'000));
+    CHECK(table.Cell(0, 2) == "--");
+    CHECK(saved.changes.back() == std::make_pair(std::string("files.view"), std::string("list")));
+}
+
+TEST_CASE("files F3: switching the view keeps the selection and the focus", "[files][ui]")
+{
+    Rig rig(FillListing);
+    rig.Start();
+    rig.Pick(2);
+    REQUIRE(rig.model->Selected() != nullptr);
+    CHECK(rig.model->Selected()->name == "mid.txt");
+
+    rig.driver.Tap(Key2, UI::Mask(UI::Modifier::Super));
+    rig.driver.Settle();
+    CHECK(Showing(rig.view->Table()));
+    CHECK(rig.view->Table().Selected() == 2);
+    CHECK(rig.model->Selected()->name == "mid.txt");
+    CHECK(rig.window.Focus() == &rig.view->Table());
+
+    rig.driver.Tap(KeyDown);
+    CHECK(rig.model->Selected()->name == "tiny.txt");
+
+    rig.driver.Tap(Key1, UI::Mask(UI::Modifier::Super));
+    rig.driver.Settle();
+    CHECK(Showing(rig.view->Grid()));
+    CHECK_FALSE(Showing(rig.view->Table()));
+    CHECK(rig.view->Grid().Selected() == 3);
+    CHECK(rig.window.Focus() == &rig.view->Grid());
+    CHECK(rig.view->Table().RowCount() == 0);
+}
+
+TEST_CASE("files F3: View > as List and as Icons switch the view like the shortcuts", "[files][ui]")
+{
+    Rig rig(FillListing);
+    rig.Start();
+    const auto choose = [&rig](const char* text)
+    {
+        const UI::MenuBarModel& bar = rig.view->Menus();
+        const UI::MenuModel& view = bar.MenuAt(2);
+        for (size_t row = 0; row < view.Count(); ++row)
+        {
+            if (view.At(row).text == text)
+            {
+                REQUIRE(bar.Choose(bar.IdOf(2, row)));
+                rig.driver.Settle();
+                return;
+            }
+        }
+        FAIL("no such item");
+    };
+    UI::HostEvent lost;
+    lost.kind = UI::HostEventKind::KeyFocus;
+    lost.pressed = false;
+    rig.driver.Send(lost);
+    REQUIRE(Showing(rig.view->Grid()));
+    choose("as List");
+    CHECK(Showing(rig.view->Table()));
+    CHECK_FALSE(Showing(rig.view->Grid()));
+    CHECK(Find(rig.view->Menus().MenuAt(2), "as List")->checked);
+    choose("as Icons");
+    CHECK(Showing(rig.view->Grid()));
+    CHECK_FALSE(Showing(rig.view->Table()));
+    CHECK(Find(rig.view->Menus().MenuAt(2), "as Icons")->checked);
+}
+
+TEST_CASE("files F3: the id the bar sends for a View row chooses that row", "[files][ui]")
+{
+    Rig rig(FillListing);
+    rig.Start();
+    const UI::MenuBarModel& bar = rig.view->Menus();
+    uint32_t list_id = 0;
+    for (const FeatherOS::Desktop::Wire::MenuItem& item : bar.Export(1))
+    {
+        if (item.menu != 0 && std::string(item.text).rfind("as List", 0) == 0)
+        {
+            list_id = item.id;
+        }
+    }
+    REQUIRE(list_id != 0);
+    CHECK(bar.Choose(list_id));
+    rig.driver.Settle();
+    CHECK(Showing(rig.view->Table()));
+}
+
+TEST_CASE("files F3: a header click sorts, a second click reverses, and both views follow",
+          "[files][ui]")
+{
+    Rig rig(FillListing);
+    Saved saved;
+    Remember(rig, saved);
+    rig.Start();
+    rig.view->SetListView(true);
+    rig.driver.Settle();
+
+    ClickHeader(rig, 1);
+    CHECK(TableNames(rig) == std::vector<std::string>{"docs", "tiny.txt", "mid.txt", "big.txt"});
+    CHECK(rig.view->Table().SortColumn() == 1);
+    CHECK(rig.view->Table().SortAscending());
+    CHECK(rig.model->Sort() == SortKey::Size);
+    CHECK_FALSE(rig.model->SortDescending());
+
+    ClickHeader(rig, 1);
+    CHECK(TableNames(rig) == std::vector<std::string>{"docs", "big.txt", "mid.txt", "tiny.txt"});
+    CHECK_FALSE(rig.view->Table().SortAscending());
+
+    ClickHeader(rig, 2);
+    CHECK(TableNames(rig) == std::vector<std::string>{"docs", "big.txt", "tiny.txt", "mid.txt"});
+    ClickHeader(rig, 2);
+    CHECK(TableNames(rig) == std::vector<std::string>{"docs", "mid.txt", "tiny.txt", "big.txt"});
+
+    ClickHeader(rig, 0);
+    CHECK(TableNames(rig) == std::vector<std::string>{"docs", "big.txt", "mid.txt", "tiny.txt"});
+    ClickHeader(rig, 0);
+    CHECK(TableNames(rig) == std::vector<std::string>{"docs", "tiny.txt", "mid.txt", "big.txt"});
+
+    rig.view->SetListView(false);
+    rig.driver.Settle();
+    CHECK(rig.Shown() == std::vector<std::string>{"docs", "tiny.txt", "mid.txt", "big.txt"});
+    CHECK(saved.changes.back() == std::make_pair(std::string("files.view"), std::string("icons")));
+}
+
+TEST_CASE("files F3: the sort survives a header click with a selection", "[files][ui]")
+{
+    Rig rig(FillListing);
+    rig.Start();
+    rig.view->SetListView(true);
+    rig.driver.Settle();
+    rig.view->Table().SetSelected(2);
+    rig.model->Select("mid.txt");
+    ClickHeader(rig, 1);
+    CHECK(rig.view->Table().Selected() == 2);
+    CHECK(rig.view->Table().Cell(2, 0) == "mid.txt");
+    ClickHeader(rig, 1);
+    CHECK(rig.view->Table().Selected() == 2);
+}
+
+TEST_CASE("files F3: Sort By in the View menu sorts, checks and saves", "[files][ui]")
+{
+    Rig rig(FillListing);
+    Saved saved;
+    Remember(rig, saved);
+    rig.Start();
+    ChooseSort(rig, "Size");
+    CHECK(rig.Shown() == std::vector<std::string>{"docs", "tiny.txt", "mid.txt", "big.txt"});
+    ChooseSort(rig, "Descending");
+    CHECK(rig.Shown() == std::vector<std::string>{"docs", "big.txt", "mid.txt", "tiny.txt"});
+    ChooseSort(rig, "Date Modified");
+    CHECK(rig.Shown() == std::vector<std::string>{"docs", "mid.txt", "tiny.txt", "big.txt"});
+    const UI::MenuItem* sort = Find(rig.view->Menus().MenuAt(2), "Sort By");
+    CHECK(Find(*sort->submenu, "Date Modified")->checked);
+    CHECK_FALSE(Find(*sort->submenu, "Size")->checked);
+    CHECK(Find(*sort->submenu, "Descending")->checked);
+    CHECK_FALSE(Find(*sort->submenu, "Ascending")->checked);
+    CHECK(Find(*sort->submenu, "Date Added") == nullptr);
+
+    rig.view->SetListView(true);
+    rig.driver.Settle();
+    CHECK(rig.view->Table().SortColumn() == 2);
+    CHECK_FALSE(rig.view->Table().SortAscending());
+    CHECK(TableNames(rig) == std::vector<std::string>{"docs", "mid.txt", "tiny.txt", "big.txt"});
+
+    const std::vector<std::pair<std::string, std::string>> tail(saved.changes.end() - 4,
+                                                                saved.changes.end());
+    const std::vector<std::pair<std::string, std::string>> expected = {{"files.sort_desc", "on"},
+                                                                       {"files.sort", "modified"},
+                                                                       {"files.sort_desc", "on"},
+                                                                       {"files.view", "list"}};
+    CHECK(tail == expected);
+}
+
+TEST_CASE("files F3: saved view and sort are shown at start", "[files][ui]")
+{
+    Rig rig(FillListing);
+    Preferences preferences;
+    preferences.list = true;
+    preferences.sort = SortKey::Size;
+    preferences.sort_descending = true;
+    rig.view->SetPreferences(preferences, {});
+    rig.Start();
+    CHECK(Showing(rig.view->Table()));
+    CHECK_FALSE(Showing(rig.view->Grid()));
+    CHECK(TableNames(rig) == std::vector<std::string>{"docs", "big.txt", "mid.txt", "tiny.txt"});
+    CHECK(rig.view->Table().SortColumn() == 1);
+    CHECK_FALSE(rig.view->Table().SortAscending());
+    CHECK(rig.window.Focus() == &rig.view->Table());
+    CHECK_FALSE(rig.view->IconSlider().Visible());
+}
+
+TEST_CASE("files F3: Enter and a double click open a row; a click selects it", "[files][ui]")
+{
+    Rig rig(FillListing);
+    rig.Start();
+    rig.view->SetListView(true);
+    rig.driver.Settle();
+    const UI::Point at = RowPoint(rig, 1);
+    rig.driver.Click(at.x, at.y);
+    CHECK(rig.model->Selected()->name == "big.txt");
+    CHECK(rig.view->Table().Selected() == 1);
+
+    rig.view->Table().SetSelected(0);
+    rig.model->Select("docs");
+    rig.driver.Tap(KeyEnter);
+    rig.driver.Run(40, 4);
+    CHECK(rig.model->Path() == "/home/docs");
+
+    rig.view->GoTo("/home");
+    rig.driver.Run(40, 4);
+    CHECK(rig.model->Path() == "/home");
+    const UI::Point folder = RowPoint(rig, 0);
+    rig.driver.Click(folder.x, folder.y);
+    rig.driver.Click(folder.x, folder.y);
+    rig.driver.Run(40, 4);
+    CHECK(rig.model->Path() == "/home/docs");
+}
+
+TEST_CASE("files F3: a right click on a row selects it and opens the same menu", "[files][ui]")
+{
+    Rig rig(FillListing);
+    rig.Start();
+    rig.view->SetListView(true);
+    rig.driver.Settle();
+    const UI::Point at = RowPoint(rig, 2);
+    for (const bool pressed : {true, false})
+    {
+        UI::HostEvent event = Driver::Pointer(UI::HostEventKind::PointerButton, at.x, at.y);
+        event.button = UI::Button::Right;
+        event.pressed = pressed;
+        rig.driver.Send(event);
+    }
+    rig.driver.Settle();
+    REQUIRE(rig.window.MenuOpen());
+    CHECK(rig.model->Selected()->name == "mid.txt");
+    CHECK(rig.view->Table().Selected() == 2);
+    const std::vector<std::string> texts = OpenMenuTexts(rig);
+    CHECK(std::find(texts.begin(), texts.end(), "Open") != texts.end());
+    CHECK(std::find(texts.begin(), texts.end(), "Rename") != texts.end());
+    CHECK(std::find(texts.begin(), texts.end(), "Move to Trash") != texts.end());
+}
+
+TEST_CASE("files F3: a row drags its file and a folder row takes a drop", "[files][ui]")
+{
+    Rig rig(FillListing);
+    rig.Start();
+    rig.view->SetListView(true);
+    rig.driver.Settle();
+    UI::TableView& table = rig.view->Table();
+    const UI::Rectangle title = table.HeaderRectangle(0);
+    CHECK_FALSE(table.DragContent({title.x + 2, title.y + 2}).has_value());
+    const UI::Rectangle row = table.RowRectangle(table.PositionOf(1));
+    const std::optional<UI::DragData> data = table.DragContent({row.x + 4, row.y + 4});
+    REQUIRE(data.has_value());
+    CHECK(data->kind == FeatherOS::Desktop::Wire::ClipboardKind::Files);
+
+    UI::DragInfo info;
+    info.kind = FeatherOS::Desktop::Wire::ClipboardKind::Files;
+    info.actions = FeatherOS::Desktop::Wire::DragCopy | FeatherOS::Desktop::Wire::DragMove;
+    const UI::Rectangle folder = table.RowRectangle(table.PositionOf(0));
+    const UI::Point onto = {folder.x + 4, folder.y + 4};
+    CHECK(table.OnDragOver(info, onto) == FeatherOS::Desktop::Wire::DragMove);
+    CHECK(table.OnDrop(Dragged(rig, "/home/big.txt"), onto, FeatherOS::Desktop::Wire::DragMove));
+    table.OnDragLeave();
+    rig.driver.Run(80, 4);
+    CHECK(rig.files.Has("/home/docs/big.txt"));
+    CHECK_FALSE(rig.files.Has("/home/big.txt"));
+}
+
+TEST_CASE("files F3: the list in a dark and a light theme", "[files][ui]")
+{
+    for (const UI::ThemeId id : {UI::ThemeId::Dusk, UI::ThemeId::Paper})
+    {
+        Rig rig(FillListing);
+        rig.window.SetTheme(UI::BaseTheme(id));
+        rig.services.free = 5 * 1024 * 1024;
+        rig.services.free_known = true;
+        Preferences preferences;
+        preferences.list = true;
+        preferences.sort = SortKey::Size;
+        rig.view->SetPreferences(preferences, {});
+        rig.Start();
+        rig.view->Table().SetSelected(2);
+        rig.model->Select("mid.txt");
+        Dump(rig.driver, rig.host,
+             id == UI::ThemeId::Dusk ? "files-list-dark.png" : "files-list-light.png");
+        CHECK(Showing(rig.view->Table()));
+    }
+}
+
+namespace
+{
+
+void ClickItem(Rig& rig, size_t index, uint8_t modifiers = 0)
+{
+    UI::IconGrid& grid = rig.view->Grid();
+    const UI::Rectangle cell = grid.CellRectangle(index);
+    const UI::Point at = InWindow(grid, {cell.x + cell.width / 2, cell.y + 20});
+    rig.driver.Advance(500);
+    rig.driver.Click(at.x, at.y, modifiers);
+    rig.driver.Settle();
+}
+
+void FillFour(FakeFiles& files)
+{
+    files.AddDir("/home/sub");
+    files.AddFile("/home/a.txt", "a");
+    files.AddFile("/home/b.txt", "b");
+    files.AddFile("/home/c.txt", "c");
+}
+
+} // namespace
+
+TEST_CASE("files: Super and Shift clicks select several; the count, Copy and the Trash take all",
+          "[files][select][ui]")
+{
+    UI::Clipboard::Clear();
+    Rig rig(FillFour);
+    rig.Start();
+    REQUIRE(rig.Shown() == std::vector<std::string>{"sub", "a.txt", "b.txt", "c.txt"});
+    ClickItem(rig, 1);
+    CHECK(rig.view->CountText() == "1 of 4 selected");
+    ClickItem(rig, 3, SuperKey());
+    CHECK(rig.view->CountText() == "2 of 4 selected");
+    CHECK(rig.model->SelectedCount() == 2);
+
+    rig.driver.Tap(KeyC, SuperKey());
+    const auto held = Held();
+    REQUIRE(held);
+    std::vector<UI::FileListEntry> entries;
+    REQUIRE(UI::DecodeFileList(held->bytes, &entries));
+    REQUIRE(entries.size() == 2);
+    CHECK(entries[0].path == "/home/a.txt");
+    CHECK(entries[1].path == "/home/c.txt");
+
+    // The list view shows the same selection.
+    rig.view->SetListView(true);
+    rig.driver.Settle();
+    CHECK(rig.view->Table().SelectedCount() == 2);
+    rig.view->SetListView(false);
+    rig.driver.Settle();
+    CHECK(rig.view->Grid().SelectedItems() == std::vector<size_t>{1, 3});
+
+    rig.view->TrashSelected();
+    rig.driver.Run(40, 4);
+    CHECK(rig.Shown() == std::vector<std::string>{"sub", "b.txt"});
+    CHECK_FALSE(rig.files.Has("/home/a.txt"));
+    CHECK_FALSE(rig.files.Has("/home/c.txt"));
+    UI::Clipboard::Clear();
+}
+
+TEST_CASE("files: Shift click, Super+A and Escape in the list view", "[files][select][ui]")
+{
+    Rig rig(FillFour);
+    rig.Start();
+    rig.view->SetListView(true);
+    rig.driver.Settle();
+    const UI::Point first = RowPoint(rig, 0);
+    const UI::Point third = RowPoint(rig, 2);
+    rig.driver.Advance(500);
+    rig.driver.Click(first.x, first.y);
+    rig.driver.Advance(500);
+    rig.driver.Click(third.x, third.y, UI::Mask(UI::Modifier::Shift));
+    rig.driver.Settle();
+    CHECK(rig.view->CountText() == "3 of 4 selected");
+    rig.driver.Tap(KeyA, SuperKey());
+    CHECK(rig.view->CountText() == "4 of 4 selected");
+    rig.driver.Tap(KeyEscape);
+    CHECK(rig.view->CountText() == "4 items");
+    CHECK(rig.model->Selected() == nullptr);
+
+    rig.view->SelectAll();
+    rig.view->DeleteSelected();
+    rig.driver.Settle();
+    REQUIRE(rig.window.DialogOpen());
+    Confirm(rig, 1);
+    CHECK_FALSE(rig.files.Has("/home/sub"));
+    CHECK_FALSE(rig.files.Has("/home/a.txt"));
+    CHECK_FALSE(rig.files.Has("/home/b.txt"));
+    CHECK_FALSE(rig.files.Has("/home/c.txt"));
+    CHECK(rig.view->CountText() == "0 items");
 }

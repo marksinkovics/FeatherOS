@@ -42,6 +42,8 @@ uint8_t ClientModifiers(uint32_t raw)
 constexpr uint32_t ButtonLeft = 0x110;
 constexpr uint32_t ButtonRight = 0x111;
 constexpr uint32_t ButtonMiddle = 0x112;
+constexpr uint32_t ButtonSide = 0x113;
+constexpr uint32_t ButtonBack = 0x116;
 
 Wire::PointerShape ShapeOf(PointerId shape)
 {
@@ -656,6 +658,10 @@ void WindowHost::OnPointerButton(Desktop::Window* window, uint32_t button, bool 
         break;
     case ButtonMiddle:
         event.button = Button::Middle;
+        break;
+    case ButtonSide:
+    case ButtonBack:
+        event.button = Button::Back;
         break;
     default:
         return;

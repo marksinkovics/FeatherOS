@@ -214,6 +214,20 @@ TEST_CASE("a document held without a path is read-only and never written", "[not
     CHECK(files.Data("/secret/key") == "the bytes");
 }
 
+TEST_CASE("a file delivered by descriptor and name shows its name and is read-only", "[notes]")
+{
+    FakeFiles files;
+    files.AddFile("/home/u/changes.txt", "delivered", 0644);
+    files.descriptors[5] = "/home/u/changes.txt";
+    Model model;
+    const Opening opening = model.Open(DocumentFactory::FromHeld(files, 5, "changes.txt"));
+    CHECK(opening.result == Opening::Result::ReadOnly);
+    CHECK(model.Text() == "delivered");
+    CHECK(model.Name() == "changes.txt");
+    CHECK(model.Save().step == SaveOutcome::Step::NeedsName);
+    CHECK(files.OpenHandles() == 0);
+}
+
 TEST_CASE("an unreadable file is refused with a sentence", "[notes]")
 {
     FakeFiles files;

@@ -2410,6 +2410,15 @@ void Server::PositionPopup(Surf* surf, const Buffer& buffer)
     surf->x = ClampPosition(at.x);
     surf->y = ClampPosition(at.y);
     m_scene->SetPosition(surf->node, surf->x, surf->y);
+    // The shadow margin is drawn and takes no input: it can lie over the parent's menu bar.
+    const int64_t left = std::max(surf->margin.left, 0);
+    const int64_t top = std::max(surf->margin.top, 0);
+    const int64_t right = std::max(surf->margin.right, 0);
+    const int64_t bottom = std::max(surf->margin.bottom, 0);
+    m_scene->SetInputRect(surf->node,
+                          {narrow(left), narrow(top),
+                           narrow(std::max<int64_t>(0, int64_t{buffer.width} - left - right)),
+                           narrow(std::max<int64_t>(0, int64_t{buffer.height} - top - bottom))});
 }
 
 // The buffer part of a popup's commit. Opening needs the parent's focus; a buffer of 0 unmaps

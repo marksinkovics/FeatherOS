@@ -20,6 +20,7 @@ struct FileInfo
     uint64_t volume = 0;
     uint64_t size = 0;
     int64_t changed = 0;
+    int64_t modified = 0;
     uint32_t mode = 0;
     uint32_t owner = 0;
     uint32_t group = 0;
