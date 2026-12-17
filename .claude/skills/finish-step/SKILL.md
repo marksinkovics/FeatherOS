@@ -28,7 +28,7 @@ The user clears the conversation between steps, so these docs are the handover. 
 
 ## 4. `CLAUDE.md` Status, `docs/status.md`, `docs/limits.md`
 
-- `CLAUDE.md` Status stays at a few short lines: milestone numbers on `main`, on `feat/gui`, in progress, planned. Never add detail there.
+- `CLAUDE.md` Status stays at a few short lines: milestone numbers on `main`, in progress, open, planned. Never add detail there.
 - Per-milestone summaries go in `docs/status.md` (a finished milestone is one bullet; the one in progress gets one bullet with its branch, finished parts and `Next:`).
 - A changed limit goes in `docs/limits.md`. Update `CLAUDE.md`'s Branches section when a branch is cut or merged.
 
