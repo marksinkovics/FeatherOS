@@ -2,7 +2,7 @@
 
 ## 1. Introduction
 
-Written 2026-11-29. One list of everything that was decided "not now": features left out of a milestone, optional steps that were skipped, limits that were chosen, and follow-ups from run logs. It is for planning future milestones.
+Written 2026-11-29. One list of everything that was decided "not now": features left out of a milestone, optional steps that were skipped, limits that were chosen, and follow-ups from run logs. It is for planning future milestones. Last audited 2026-12-18.
 
 - **`docs/roadmap.md`** stays the place for planned milestones. Section 2 below only points at them.
 - **`docs/ideas.md`** stays the place for unscheduled directions, described in detail. This file does not copy its entries. Each area below ends with a line "Also in `docs/ideas.md`" that names them.
@@ -23,27 +23,27 @@ What was read, and what was not, is at the end.
 |---|---|---|
 | Native toolchain: assembler, linker, C compiler, C++ subset; self-hosting as a stretch. Open decision: port TCC first (owner did not want to decide, 2026-10-27, session) | M17 | `docs/milestones/M17.md` |
 | Shell scripts (a POSIX `sh` subset) and a Python subset | M18 | `docs/milestones/M18.md` |
-| FAT32 and exFAT read-only and `/media/<label>` mounts (done 2026-12-15, `main`); NTFS, APFS, write support left | M19 Part 1 | `docs/milestones/M19.md` |
-| The laptop run: boot an x86-64 UEFI laptop from the stick and record the log (manual) | M19 Part 2 step 5b, and M45 item 8 | `docs/hardware.md` "Runs"; `docs/plans/gui-plan.md` M45 |
+| FAT32 and exFAT read-only and `/media/<label>` mounts (done 2026-12-15); NTFS, APFS and write support open | M19 Part 1 | `docs/milestones/M19.md` |
+| The laptop run: boot an x86-64 UEFI laptop from the stick and record the log (manual) (T480 runs since 2026-12-08; the rest of L2 open) | M19 Part 2 step 5b, and M45 item 8 | `docs/hardware.md` "Runs"; `docs/plans/gui-plan.md` M45 |
 | Split the shell smoke case into parallel sessions; start Debug cases while Release builds | M28 Part 3 (maybe) | `docs/milestones/M28.md` |
 | FeatherFS, a journaling filesystem of our own; the Feather Disk repository split | M31 (deferred after M29; design deferred again, owner, 2026-11-29) | `docs/milestones/M31.md` |
-| `FB_MAP` and `FB_FLUSH` (the compositor maps the kernel's back buffer) | M36 Part D, conditional on M39 D1 | `docs/plans/gui-plan.md` D9, M36 D1 |
-| Decorations, move, resize, snapping, animations, workspaces, shortcuts, switcher, overview; Force Quit in the window menu | M40 | `docs/plans/m40.md` |
-| Menu bar, dock, Feather menu, Quill, notifications, desktop icons, trash, customize mode, the settings file, the app registry, layer surfaces, privileged roles, Quit and Force Quit in the dock | M42 | `docs/plans/gui-plan.md` M42 |
-| Shortcuts `Super+Q`, `Super+H`, `Super+,`, `Super+F2`, `Super+Alt+Esc`, `Ctrl+Super+Q`; `Super+Space`, `Super+Shift+Space`, `Super+L` | M42 to M44 | `docs/design/GUI.md` "Keyboard"; `docs/design/M40.md` 9 |
-| Password, `passwd`, `login` on the text consoles, greeter, lock, the `desktop` session, log out, restart and shut-down screens, the desktop as default on `tty1` | M43 | `docs/plans/gui-plan.md` M43 |
-| The crossfade from the splash, bar and dock motion; "Shutting down" with the feather | M43 A5, A4 | `docs/design/M38.md` "Left out" |
-| Terminal (shared VT core), Files, System Settings, Task Manager (with disk and network counters in `/proc`), Notes, Calculator, the games in windows | M44 | `docs/plans/gui-plan.md` M44 |
-| A key-repeat setting in the kernel; a control channel in `init` | M44 C2 | `docs/milestones/M44.md` |
-| Drag and drop between apps (Files onto the trash), the system clipboard | M45 item 1 | `docs/plans/gui-plan.md` M45, assumption 10; `docs/design/M41.md` "Left out" |
-| Motion audit, reduce motion | M45 item 2 | `docs/plans/gui-plan.md` M45 |
-| Error states (app quit unexpectedly, disk full, boot failure), the first-run flow, a designed panic screen. They need designs first | M45 item 3 | `docs/plans/gui-plan.md` M45; `docs/design/M38.md` 1.8 |
-| Accessibility pass: high contrast per control, keyboard-only paths, role and label on every widget | M45 item 4 | `docs/plans/gui-plan.md` M45 |
-| Interface scale 125% to 400%, `mono-48` and `mono-64`, a scale in the protocol, a larger feather on large screens | M45 item 5 | `docs/plans/gui-plan.md` M45; `docs/design/M38.md` 9 |
+| `FB_MAP` and `FB_FLUSH` (the compositor maps the kernel's back buffer) (not built: M39 D1 said no) | M36 Part D, conditional on M39 D1 | `docs/plans/gui-plan.md` D9, M36 D1 |
+| ~~Window management: decorations, snapping, workspaces, switcher, overview, Force Quit~~ (done M40) | M40 | `docs/plans/m40.md` |
+| ~~Desktop shell: bar, dock, Feather menu, Quill, notifications, settings file, app registry~~ (done M42) | M42 | `docs/plans/gui-plan.md` M42 |
+| Shortcuts `Super+Q`, `Super+H`, `Super+,`, `Super+F2`, `Super+Alt+Esc`, `Ctrl+Super+Q`; `Super+Space`, `Super+Shift+Space`, `Super+L` (shortcut table not re-checked in this audit) | M42 to M44 | `docs/design/GUI.md` "Keyboard"; `docs/design/M40.md` 9 |
+| ~~`passwd`, `login`, greeter, lock, desktop session~~ (done M43) | M43 | `docs/plans/gui-plan.md` M43 |
+| The crossfade from the splash, bar and dock motion; "Shutting down" with the feather (crossfade done in M43; shell entrance and ending feather open, see section 3) | M43 A5, A4 | `docs/design/M38.md` "Left out" |
+| ~~Core apps, Task Manager and games in windows~~ (done 2026-12-10) | M44 | `docs/plans/gui-plan.md` M44 |
+| ~~A key-repeat setting; service control~~ (done 2026-12-12) | M44 C2 | `docs/milestones/M44.md` |
+| ~~Drag and drop between apps and the clipboard~~ (done 2026-12-13) | M45 item 1 | `docs/plans/gui-plan.md` M45, assumption 10; `docs/design/M41.md` "Left out" |
+| Motion audit, reduce motion (reduce motion exists; audit open) | M45 item 2 | `docs/plans/gui-plan.md` M45 |
+| Error states (app quit unexpectedly, disk full, boot failure), the first-run flow, a designed panic screen. They need designs first (done 2026-12-13 except a failed boot and the first-run flow) | M45 item 3 | `docs/plans/gui-plan.md` M45; `docs/design/M38.md` 1.8 |
+| Accessibility pass: high contrast per control, keyboard-only paths, role and label on every widget (open) | M45 item 4 | `docs/plans/gui-plan.md` M45 |
+| Interface scale 125% to 400%, `mono-48` and `mono-64`, a scale in the protocol, a larger feather on large screens (100%, 125%, 150%, 200% done 2026-12-13; 300%, 400% and the larger faces open) | M45 item 5 | `docs/plans/gui-plan.md` M45; `docs/design/M38.md` 9 |
 | Choosing a resolution that Limine sets at the next boot (needs a writable boot configuration; the EFI partition is FAT32) | M45, candidate | `docs/plans/gui-plan.md` M45 item 5; `docs/plans/gui-status.md` "Decisions still open" |
-| More keyboard layouts (UK, Hungarian), time zones | M45 item 6 | `docs/plans/gui-plan.md` M45, assumption 12 |
+| ~~Keyboard layouts (UK, Hungarian), time zones~~ (done 2026-12-12) | M45 item 6 | `docs/plans/gui-plan.md` M45, assumption 12 |
 | Compact mode below 720 px, a check at 800x600 | M45 item 7 | `docs/plans/gui-plan.md` M45 |
-| virtio-gpu 2D driver, `FB_SET_MODE`, the mode list, following the QEMU window, run-time resolution change | M46 Part A, conditional on M39 D1; the owner decides run-time resolution after D1 (2026-11-29) | `docs/plans/gui-plan.md` M46; `docs/plans/gui-status.md` Queue |
+| virtio-gpu 2D driver, `FB_SET_MODE`, the mode list, following the QEMU window, run-time resolution change (not built: M39 D1 said no, owner 2026-11-30) | M46 Part A, conditional on M39 D1; the owner decides run-time resolution after D1 (2026-11-29) | `docs/plans/gui-plan.md` M46; `docs/plans/gui-status.md` Queue |
 | Hardware cursor, page flips, blur, scaled transitions, dock magnification | M46 Part B | `docs/plans/gui-plan.md` M46 |
 | `featherfall` and `wickdeep` laid out for any size, more detailed drawing; layouts for small windows | M47 (deferred until the desktop is done, 2026-11-28) | `docs/milestones/M47.md` |
 
@@ -51,16 +51,16 @@ Proposed in the two designs, with a time but no plan yet:
 
 | Feature | Proposed for | Source |
 |---|---|---|
-| X1 one text shaper and layout under all controls; Y1 widget descriptions, `DumpTree` | Own lane after M41 A5b, merged before A6a (owner, 2026-11-29) | `docs/design/ui-text-accessibility.md` 8 |
-| X2 Unicode tables, clusters, words, line breaks; X3 FFNT 2 with kerning, marks, tabular digits; X4 console cells | Before M44 (X3 before M42 A2) | same, 8 |
-| X7a sealed memory objects (the next free syscall number at its merge; 83 to 86 are the rights lane); X7b the East Asian font file, its generator and reader; X7c `fontd` and the fallback in the toolkit and the Terminal | After X2 to X4; before M44's tests of Files and the Terminal | same, 1.4.1, 8 |
+| ~~X1 one text shaper and layout; Y1 widget descriptions, `DumpTree`~~ (done M41) | Own lane after M41 A5b, merged before A6a (owner, 2026-11-29) | `docs/design/ui-text-accessibility.md` 8 |
+| X2 Unicode tables, clusters, words, line breaks; X3 FFNT 2 with kerning, marks, tabular digits; X4 console cells (X3 done 2026-12; X2 and X4 open) | Before M44 (X3 before M42 A2) | same, 8 |
+| X7a sealed memory objects (the next free syscall number at its merge; 83 to 86 are the rights lane); X7b the East Asian font file, its generator and reader; X7c `fontd` and the fallback in the toolkit and the Terminal (open) | After X2 to X4; before M44's tests of Files and the Terminal | same, 1.4.1, 8 |
 | X5 `vi` by units | Any time after X4 | same, 8 |
-| Y2 the accessibility protocol, `uitest`, `ACCESS_TEST` | With M42 A1 | same, 8 |
+| Y2 the accessibility protocol, `uitest`, `ACCESS_TEST` (open) | With M42 A1 | same, 8 |
 | Y3 sticky and slow keys | After M40 A1d | same, 2.8 |
 | Y4 zoom; Y5 the narrator; X6 sizes for 125% to 400% from outlines | M45 | same, 8 |
 | Y6 the Accessibility pane | M44 C2 or M45 | same, 8 |
-| Security S1 to S6: credentials, owners and modes, enforcement, setuid programs, accounts, `login`, `sudo`, `su`, `passwd` | S1 to S3 and S6 before M43 (owner, 2026-11-30); S5 before M44, S4 after it | `docs/design/security.md` 7.1, 7.4 |
-| Security S7 the desktop's wiring; S8 the portal and confined apps | Before M43 A3; before M44 E1 | same, 7.4 |
+| ~~Security S1 to S6: users, rights, accounts, `login`, `sudo`, views, per-user limits~~ (done 2026-12-12) | S1 to S3 and S6 before M43 (owner, 2026-11-30); S5 before M44, S4 after it | `docs/design/security.md` 7.1, 7.4 |
+| ~~Security S7 desktop wiring; S8 portal and confined apps~~ (done 2026-12-13) | Before M43 A3; before M44 E1 | same, 7.4 |
 
 ## 3. Postponed with no milestone
 
@@ -79,40 +79,40 @@ Proposed in the two designs, with a time but no plan yet:
 | Several outputs (more than one screen) | Left out of M39 | A display driver | L | `docs/design/M39.md` "Left out" |
 | Quill: a persistent file index; commands registered by apps | "Decide later"; M42 walks directories without an index | M42 A5 | M | `docs/design/GUI.md` 15, Open 1 |
 | The user picker and the guest account | Hidden while there is one user | Users (security design) | S | `docs/plans/gui-plan.md` D4, assumption 5 |
-| Battery item in the menu bar, the Wi-Fi switch, the Power pane, Sleep (sound item and Sound pane done 2026-12-15 on virtio-sound; HDA for the T480 not started) | No drivers; shown disabled with the reason | ACPI, sound and Wi-Fi drivers | S each, after the drivers | `docs/plans/gui-plan.md` D16; `docs/design/GUI.md` 14 item 8 |
+| ~~Battery item and Power pane; sound item and pane~~ (done 2026-12-16) | Open: Wi-Fi switch, Sleep, HDA for the T480; Battery shown by default since 2026-12-17 (a saved `bar.items` keeps it hidden) | Sleep and Wi-Fi drivers | S each | `docs/plans/gui-plan.md` D16; `docs/design/GUI.md` 14 item 8 |
 | The Sharing pane's remote shell | Listed as "planned" in the pane | The remote shell idea | S | `docs/design/GUI.md` 9 |
-| A saved document keeps the old file's mode, is flushed by itself (`fsync`) and checks its owner by a real uid | M42 A9a: libc has no `chmod`, `fchmod`, `fsync` or uid yet | rights S2a-4, S6 | S | `docs/plans/m42.md` run log |
+| A saved document keeps the old file's mode, is flushed by itself (`fsync`) and checks its owner by a real uid | libc has `chmod` and `getuid` now; still no `fchmod` or `fsync` | – | S | `docs/plans/m42.md` run log |
 | A boot menu; the keyboard usable earlier in the boot; reduce motion at boot; a pointer during the boot picture | Left out of M38 | M38 | S each | `docs/design/M38.md` "Left out"; `docs/plans/gui-plan.md` assumption 14 |
 | Gradients and image files in the pixel library | Left out of M37; the wallpaper is flat colour | – | M | `docs/design/M37.md` "Left out" |
 | A full-screen toolkit host on `/dev/fb0` | Dropped from M41's first draft: nothing needs it | – | S | `docs/design/M41.md` "Left out" |
 | A shared limit of 160 buffers for all clients; 32 clients; 64 MiB mapped per client | Chosen limits of M39 | – | S | `docs/design/M39.md` 1.5; `feat/compositor-server` `docs/plans/m39.md` B3a |
 | M43: `user=` in `/etc/session` and more than one person on the login screen | Owner, 2026-12-02: plans cut for the usage budget. `autologin=` and the once-per-boot marker are built (C4, `docs/design/admin-ui-autologin.md`) | M43 | S | `docs/design/M43.md` Scope, D13, 1.7 |
-| M43: an app may refuse to quit and cancel a log out, restart or shut down (`QuitRefuse`, `OnQuitRequested`, the notification) | Owner, 2026-12-02: budget. M42's rule stays (asked, then ended after 5 s); unsaved work is lost at a confirmed end | M43, M44 Notes | S | `docs/design/M43.md` Scope, D18 |
+| ~~M43: an app may refuse to quit and cancel a log out, restart or shut down~~ (done 2026-12-13) | `Machine::QuitRefused`; Notes uses it | – | – | `docs/design/M43.md` Scope, D18 |
 | M43: user chips and more than one person on the login screen | Owner, 2026-12-02: budget. The lowest uid from 1000 is the person | M43 | S | `docs/design/M43.md` Scope, 1.6, question 10 |
 | M43: the greeter's restart delays (1, 2, 4, 8, 10 s), the shell's entrance (bar slide, dock fade), the ending screen with the feather | Owner, 2026-12-02: budget. Restarted after 1 s; no entrance; a dark screen with one line | M43 | S | `docs/design/M43.md` Scope, D12, D16, 1.8 |
 | M43: measurements P1 and P3 to P9, the `robust` rounds in QEMU (20 kills, leak check over 20 lock rounds, hostile floods), the Release and second 1920x1080 cases, a `console` part of its own | Owner, 2026-12-02: budget. Only the unlock latency is measured; the three kills that show I11, I13 and I14 stay | M43 | S | `docs/design/M43.md` Scope, 6, 9 |
 | ~~M44: Task Manager, with `/proc/diskstats`, `/proc/netstat`, the network counters, `Sparkline`, End Task and the `Tasks` role~~ (done 2026-12-10, `feat/taskmanager`; Services was read only until Stop, Start and Restart of 2026-12-12) | Owner, 2026-12-02: budget. `top` and `ps` in Terminal | M44 | L | `docs/design/M44.md` Scope, 1.7 |
 | ~~M44: the games in windows (`SetFullscreen`, `DisplayBackend`, the registry entries)~~ (done 2026-12-10, `feat/taskmanager`) | Owner, 2026-12-02: budget. They run on a text console | M44, M40 | M | `docs/design/M44.md` Scope, 1.8, D39, D40 |
 | ~~M44: the administrator's actions from Settings: `init`'s control socket and `service`, `sysconf`, the password dialog and `sudo -S`; the Services, Sharing, Users (password, automatic login), Date & Time and Network DHCP and DNS rows, and Task Manager's service buttons~~ (done 2026-12-12, `docs/design/admin-ui.md`) | Owner, 2026-12-02: budget | M44; sec S6c, Q12 | L | `docs/design/M44.md` Scope, 1.6, D27, D28 |
-| M44: Mount and Unmount in Settings' Disks pane (Eject is built: the `eject` call with `Mount`, else `sudo eject` behind the password dialog) | Wait for sec S7-4's request | M44; sec S7-4 | S | `docs/design/M44.md` 1.6 |
-| Sec S7-4: `desktop` mounting and ejecting removable disks: the mount `SessionOp`, its executor over `PlanMount` (`session/removable.h`), `mkdir /media/<disk>`, and T26's smoke (a stick labelled `../etc` made with `debugfs`: a `04755` uid 0 program, a device node, a `0600` uid 0 file, links to `/etc/shadow`) with T30's refused cases | Pure plan and judge built in S7-4; no wire op, no caller, no stick image. M44's Mount and Unmount wait for it | M43 session; M44 Disks | M | `docs/design/security.md` T26, T30, As built (S7-4) |
+| ~~M44: Mount and Unmount in Settings' Disks pane and Files~~ (done 2026-12-13) | `docs/design/removable-mount.md` | – | – | `docs/design/M44.md` 1.6 |
+| ~~Sec S7-4: `desktop` mounts and ejects removable disks~~ (done 2026-12-13) | T26 and T30 smoke (matrix 510/511); its set-id case is covered by unit tests only | – | – | `docs/design/security.md` T26, T30, As built (S7-4) |
 | ~~M44: the lock after idle time~~ (done 2026-12-12, on `main`; `lock.idle`, `docs/design/` idle note) | Owner, 2026-12-02: budget | M43, `SetBehavior` | S | `docs/design/M44.md` Scope, D29 |
 | ~~M44: key repeat and pointer behaviour settings (delay, rate, swapped buttons, pointer size), the Keyboard pane~~ Done: key repeat and the Keyboard pane 2026-12-12; swapped buttons and pointer size in the Mouse pane 2026-12-13 | Owner, 2026-12-02: budget. The kernel's repeat stays | M44 Settings | M | `docs/design/M44.md` Scope, 1.6, D26 |
-| M44: a note or document for a running app (`ShellOpen`, `OpenNote`, `OpenDocument`); Files and Notes as one process with many windows that stays without one | Owner, 2026-12-02: budget. A launch is a new process; a running Settings is raised as it is | M44 S1 | S | `docs/design/M44.md` Scope, D2, D6 |
-| M44 Files: Info with the mode's switches, Delete Now (also for files on another volume), Quill's file results, the refresh every 2 s | Owner, 2026-12-02: budget. Files never unlinks; `chmod` and `rm` in Terminal | M44 Files | M | `docs/design/M44.md` Scope, D19, D21, D22 |
+| ~~M44: a note or document delivered to a running app~~ (done 2026-12-13) | `docs/design/open-running.md`: Notes, Viewer and Files | – | – | `docs/design/M44.md` Scope, D2, D6 |
+| M44 Files: Quill's file results, the refresh every 2 s (Info with the mode's switches and Delete Now are built) | Owner, 2026-12-02: budget | M44 Files | M | `docs/design/M44.md` Scope, D19, D21, D22 |
 | ~~M44 Settings: search, Auto mode (`theme.mode=auto`), the snapping, wrap and 24-hour rows where the shell has no key~~ (done 2026-12-15, `main`) | Owner, 2026-12-02: budget. Rows without a key are disabled | M44 Settings | S | `docs/design/M44.md` Scope, D31 |
 | M44 Terminal: the grid's access node | Owner, 2026-12-02: budget | M44 Terminal, Y1 | S | `docs/design/M44.md` Scope, 1.3 |
-| M45b: drag and drop between apps, files in the clipboard, text drags | Owner, 2026-12-02: budget; designed, no tasks | M44 | L | `docs/plans/m45.md` M45b; `docs/design/M45.md` 1.2, 1.3 |
-| M45b: Files' Copy, Move and Duplicate with progress and conflicts | Owner, 2026-12-02: budget; designed, no tasks. `cp` and `mv` in Terminal | M44 Files, `/proc/fsstat` | M | `docs/plans/m45.md` M45b; `docs/design/M45.md` 1.4 |
+| ~~M45b: drag and drop between apps, files in the clipboard, text drags~~ (done 2026-12-13) | `docs/design/drag-and-drop.md`, `files-usb-ui.md` | – | – | `docs/plans/m45.md` M45b; `docs/design/M45.md` 1.2, 1.3 |
+| M45b: Files' Duplicate (copy with progress and conflicts, and move by drag, done 2026-12-12/13) | Owner, 2026-12-02: budget | M44 Files, `/proc/fsstat` | S | `docs/plans/m45.md` M45b; `docs/design/M45.md` 1.4 |
 | M45b: the motion audit: the motion table, the cancel and budget rules, reduce motion on every row | Owner, 2026-12-02: budget; designed, no tasks | M40, M44 | M | `docs/plans/m45.md` M45b; `docs/design/M45.md` 1.5 |
 | M45b: the first run (`welcome`) | Owner, 2026-12-02: budget; designed, no tasks; its pictures are not drawn | M44 | M | `docs/plans/m45.md` M45b; `docs/design/M45.md` 1.7 |
-| M45b: the other error states: one table of sentences (`UI::ErrorText`), the read-only and RAM-root disk notices, the Details card, the designed panic screen, a boot that fails (table, disk notices, Details card and panic screen done 2026-12-13 in M51.4; a boot that fails is left: `Splash::Fail`, the text fallback's words) | Owner, 2026-12-02: budget; designed, no tasks | M45 N2 | M | `docs/plans/m45.md` M45b; `docs/design/M45.md` 1.6 |
+| M45b: a boot that fails (`Splash::Fail`, the text fallback's words); the other error states done 2026-12-13 | Owner, 2026-12-02: budget | M45 N2 | S | `docs/plans/m45.md` M45b; `docs/design/M45.md` 1.6 |
 | M45b: the accessibility audit (contrast in eight themes, high contrast per control, Move and Size by keys, keyboard-only scripts and trees) and Y3 sticky and slow keys, Y4 zoom, Y6 the Accessibility pane, the narrator | Owner, 2026-12-02: budget; designed, no tasks | M44; Y1, Y2 | L | `docs/plans/m45.md` M45b; `docs/design/M45.md` 1.8 |
-| M45b: keyboard layouts (UK, Hungarian, dead keys, `keymap=`) (UK and Hungarian layouts, dead keys, `keymap=` done 2026-12-12 and checked against xkeyboard-config 2.49; no `/etc/keymap`, multi-layout list or `Ctrl+Space`; dead hook, horn, macron and below-dot not implemented) | Owner, 2026-12-02: budget; designed, no tasks. US only; a password is typed on the US layout | M40, M44 | L | `docs/plans/m45.md` M45b; `docs/design/M45.md` 1.11 |
-| M45b: time zones (TZif in libc, the zone files, the Date & Time row) (TZif zones, `timezone` command and local time in the clock done 2026-12-12; searchable zone list in Settings done 2026-12-13; `%Z` on `gmtime` results prints the local zone) | Owner, 2026-12-02: budget; designed, no tasks. Everything is UTC | – | M | `docs/plans/m45.md` M45b; `docs/design/M45.md` 1.12 |
+| M45b: `/etc/keymap`, a multi-layout list, `Ctrl+Space`, dead hook, horn, macron, below-dot (UK, Hungarian, dead keys, `keymap=` done 2026-12-12) | Owner, 2026-12-02: budget | M40, M44 | M | `docs/plans/m45.md` M45b; `docs/design/M45.md` 1.11 |
+| ~~M45b: time zones~~ (done 2026-12-13) | TZif zones, `timezone`, searchable list in Settings. `%Z` on `gmtime` results prints the local zone | – | – | `docs/plans/m45.md` M45b; `docs/design/M45.md` 1.12 |
 | M45b: compact mode and small screens (the fit rule, the size class, 640x480 and 800x600) | Owner, 2026-12-02: budget; designed, no tasks. The desktop is tested at 1024x768 and 1920x1080 | M40, M44 | M | `docs/plans/m45.md` M45b; `docs/design/M45.md` 1.13 |
 | M45b: a resolution for the next boot (`/proc/display`, `boot_config`, a FAT16 EFI partition on the stick) | Owner, 2026-12-02: budget; designed, no tasks. `SCREEN=` when the stick is made | The laptop run | M | `docs/plans/m45.md` M45b; `docs/design/M45.md` 1.10 |
-| M45b: the scales 125%, 150%, 300% and 400%, outline faces above 64 px (the Clock role at 200% draws `sans-64`), five more font files, the scale chosen in Settings and per person, a boot picture at twice the size | Owner, 2026-12-02: budget; designed, no tasks. 100% and 200%, set in `/etc/session` | M45 Q1 to Q4 | L | `docs/plans/m45.md` M45b; `docs/design/M45.md` 1.9 |
+| M45b: the scales 300% and 400%, outline faces above 64 px, more font files, a per-person scale, a boot picture at twice the size (125%, 150% and the scale in Settings done 2026-12-13) | Owner, 2026-12-02: budget | M45 Q1 to Q4 | M | `docs/plans/m45.md` M45b; `docs/design/M45.md` 1.9 |
 | M45b: `compositor --self-drag` for frame times on the laptop, M45's robustness and Release cases, its measurements and the two re-decisions of `m39-decisions.md` (D45) | Owner, 2026-12-02: budget | M45 | S | `docs/plans/m45.md` M45b; `docs/design/M45.md` D45, D60, 9 |
 | M42b: Y2 in the server (A1g): the access relay for one reader, window 0 with the shell's layers, the highlight ring, the `Assistive` role's grant, `ShellState` flag 4 and the bar's "Assistive" item | Owner, 2026-12-02: plans cut for the usage budget. Requests 56 to 66 answer `NotPermitted`; the numbers stay reserved | M42 A1e1, Y1; M43's closed phase | M | `docs/plans/m42.md` M42b; `docs/design/M42.md` Scope, 1.15, D21; `docs/design/ui-text-accessibility.md` 2.3 |
 | M42b: Y2 in the clients (A1h): `AccessProvider`, `StaticTree`, `WindowHost`'s provider, `uitest`, the mode `ACCESS_TEST` | Owner, 2026-12-02: plans cut for the usage budget. QEMU cases act by QMP keys and wait on `shell --log`; M44's apps log instead (`--log`, QMP keys; owner, 2026-12-03) | The row above | M | `docs/plans/m42.md` M42b; `docs/design/M42.md` Scope, 1.15; `ui-text-accessibility.md` 2.4, 2.10 |
@@ -120,11 +120,11 @@ Proposed in the two designs, with a time but no plan yet:
 | ~~M42b: the Feather menu as the prototype's popover (side column, search, chips, `openFeather`'s lists, `favorites`, `recent`); the shell's shortcuts sheet~~ (done 2026-12-12, on `main`; the account name in the side column is still the fixed text "FeatherOS") | Owner, 2026-12-02: plans cut for the usage budget. A plain menu with About, Settings, Force Quit, Restart, Shut Down and Log Out; apps start from the dock and Quill | M42 A2b+A4 | M | `docs/plans/m42.md` M42b; `docs/design/M42.md` Scope, 1.7 |
 | ~~M42b: the CPU and network items of the menu bar with the network's popover~~ (done 2026-12-12, `feat/dock-bar`) | Owner, 2026-12-02: plans cut for the usage budget. The bar has Quill, workspaces, notifications and the clock; `top` and `net` on a console | M42 A2a | S | `docs/plans/m42.md` M42b; `docs/design/M42.md` Scope, 1.7 |
 | ~~M42b: the clock's popover with the calendar~~ (done 2026-12-10, `feat/shell-extras`) | Owner, 2026-12-02: plans cut for the usage budget. The clock is a label | M42 A6+A8a (the popover) | S | `docs/plans/m42.md` M42b; `docs/design/M42.md` Scope, 1.7, T13 |
-| The workspaces tile's right-click list | `GUI.md` has it; M42 opens the overview on a press only | M42 (the popover) | S | `docs/design/GUI.md`; `src/user/desktop/shell/bar_view.cpp` |
+| ~~The workspaces tile's right-click list~~ (done 2026-12-13) | M51.3 | – | – | `docs/design/GUI.md`; `src/user/desktop/shell/bar_view.cpp` |
 | ~~M42b: the menu bar's overflow: the `…` menu for titles that do not fit, and status items hiding in order~~ (done 2026-12-12, `feat/dock-bar`) | Owner, 2026-12-02: plans cut for the usage budget. Titles that do not fit are left out from the right; the four status items always stay | M42 A2a | S | `docs/plans/m42.md` M42b; `docs/design/M42.md` Scope, 1.7 |
 | ~~M42b: the dock at the left and at the right (`dock.position`)~~ (done 2026-12-10, `feat/shell-extras`) | Owner, 2026-12-02: plans cut for the usage budget. Bottom only; the key is kept in the file and does nothing | M42 A3 | S | `docs/plans/m42.md` M42b; `docs/design/M42.md` Scope, 1.7, T14, T25 |
 | ~~M42b: the dock's auto-hide (`dock.autohide`) and its shrinking when it is longer than the screen~~ (done 2026-12-12, `feat/dock-bar`) | Owner, 2026-12-02: plans cut for the usage budget. Always shown; items that do not fit are left out from the unpinned end | M42 A3 | S | `docs/plans/m42.md` M42b; `docs/design/M42.md` Scope, 1.7 |
-| M42b: desktop icons (Home, System, Trash), the root menu of the desk, `BackgroundPress` (`desktop.icons`, `desktop.menu`) (icons, root menu and `BackgroundPress` done 2026-12-12; Enter to open, arrow selection and the Trash-full smoke added 2026-12-12) | Owner, 2026-12-02: plans cut for the usage budget. Nothing could open them before M44's Files; the trash is the dock's item. M44 B2's launch note comes from the dock and `launch --note` | M42 A5b+A7b; M44 Files | S | `docs/plans/m42.md` M42b; `docs/design/M42.md` Scope, 1.13 |
+| ~~M42b: desktop icons, the root menu, `BackgroundPress`~~ (done 2026-12-12) | `deskshell --icons` | – | – | `docs/plans/m42.md` M42b; `docs/design/M42.md` Scope, 1.13 |
 | M42b: the shell's robustness rounds in QEMU (20 kills with a popover, dialog and menu open, a shell that covers the screen, `desktop` killed five times, `wintest`'s hostile modes against a running desktop) as a part `robust`; the Release `bar` case, the 1920x1080 case on AArch64, the sheets in eight themes; the measurements P1 to P3 and P5 to P7; the settings file's mutation check; the full matrix after A1h and A7b | Owner, 2026-12-02: plans cut for the usage budget. One round (the shell killed, hung and ended by its key, the compositor killed), one 1920x1080 case on x86-64, P4 by hand. Built in A10: the round in the `dock` part (and `SHELL_UI_PART=robust`, no matrix case), the whole-screen compare in the `dock` part and case 226; P4 still owed to the coordinator | M42 | S | `docs/plans/m42.md` M42b; `docs/design/M42.md` Scope, 6, 7, 9 |
 
 Also in `docs/ideas.md`: "A basic browser and 3D graphics", "Image viewer", "Games".
@@ -144,7 +144,7 @@ Also in `docs/ideas.md`: "A basic browser and 3D graphics", "Image viewer", "Gam
 | Emoji | "Not planned": the 4-bit glyph format has no colour | A colour glyph format | L | same, 1.1 |
 | Vietnamese, Latin Extended-B and Additional, polytonic Greek | A repertoire line, about +0.6 MB (doc estimate); what is left of the owner's question 1 is open | X3 | S | same, 1.1, 10 |
 | Inter's contextual alternates | FFNT generator | M | `docs/design/M34.md`, 9 |
-| Styled text in editable areas: bold, italic, underline, strikethrough and size for a selection (styled runs kept through edits, mixed line heights, the controls to apply them) | Owner, 2026-12-02: postponed to a later milestone; days of work, and italic needs a font or a synthetic oblique first (bold exists in the sans heading sizes) | Italic, an editor such as Quill (M42 A5b, M44) | L | owner, 2026-12-02 |
+| Styled text in editable areas: bold, italic, underline, strikethrough and size for a selection (styled runs kept through edits, mixed line heights, the controls to apply them) | Owner, 2026-12-02: postponed to a later milestone; days of work, and italic needs a font or a synthetic oblique first (a bold sans weight exists since 2026-12-13) | An italic face, an editor such as Quill | L | owner, 2026-12-02 |
 | Hyphenation; dictionary-order sorting per language; search that ignores accents | Deferred in the design | X2 | M | same, 9, 1.10 |
 | GPOS mark anchors (marks are placed by a rule) | With X8 or X9 | X3 | M | same, 9 |
 | FAT16 long names beyond ASCII and 63 characters | "Left for M19's FAT work" | M19 Part 1 | S | `docs/milestones/M22.md` (line 65); `CLAUDE.md` limits |
@@ -156,7 +156,7 @@ Also in `docs/ideas.md`: "A console font that scales with the screen".
 
 | Feature | Why postponed | Depends on | Size | Source |
 |---|---|---|---|---|
-| Speech output | No sound driver and no synthesizer; the narrator writes instead | A sound driver | L | `docs/design/ui-text-accessibility.md` 2.9, 9 |
+| Speech output | No synthesizer; the narrator is not built | A synthesizer (virtio-sound exists, HDA does not) | L | `docs/design/ui-text-accessibility.md` 2.9, 9 |
 | A USB HID braille display | Deferred; QEMU's needs a host daemon, so no matrix test | Y5 | M | same, 2.9, 9 |
 | Bounce keys, mouse keys, colour filters | Deferred | Y3 | S each | same, 9 |
 | A reader, sticky keys and slow keys for the text consoles | Deferred; accepted limit | Y3, Y5 | M | same, 9, 11 |
@@ -169,7 +169,7 @@ Also in `docs/ideas.md`: "A console font that scales with the screen".
 | Feature | Why postponed | Depends on | Size | Source |
 |---|---|---|---|---|
 | S1: the read-only security review of the whole code, and S2, fixing its confirmed findings | Postponed by the owner on 2026-11-26 after 2 of 17 reviewers | – | L | `docs/plans/review-fixes.md` S1, S2 |
-| Users, file permissions, per-process rights and views | A design exists; questions 2 (setuid), 6 and the dialog half of 3 are answered, 9 and the rest of 3 are open; `docs/posix.md` still says "Not scheduled" | Owner's answers | L (doc: before M43 one L, eight M and one S) | `docs/design/security.md`; `docs/ideas.md` "Security" |
+| ~~Users, file permissions, per-process rights and views~~ (done 2026-12-12) | Rights lane S1 to S8 | – | – | `docs/design/security.md`; `docs/ideas.md` "Security" |
 | Disk encryption | Left out of the design; answers the attacker with the disk in hand | Security S6; a block layer | L | `docs/design/security.md` 7.5 |
 | Signed packages | Left out; needs a signature scheme, a key store, a package format | Security S6; packaging idea | L | same, 7.5 |
 | Access control lists, file capabilities, user namespaces, disk quotas, auditing, remote login | Left out of the design | Security S1 to S6 | M each | same, "Left out", 8 |
@@ -194,7 +194,7 @@ Also in `docs/ideas.md`: "A console font that scales with the screen".
 | 4K screens | Waits until the 64 MiB per-process limit is raised: a maximized 4K window is about 60 MiB | The page limit | M | `docs/plans/gui-plan.md` D3, D8; `docs/design/GUI.md` 12 "Memory" |
 | EDID; a different resolution for the USB stick image | Left out of M35 | – | S | `docs/design/M35.md` "Left out" |
 | `ramfb` on x86-64; real AArch64 boards; returning the firmware's framebuffer memory | Left out of M35 Part D | – | S to M | `docs/design/M35-D.md` "Left out" |
-| ACPI for battery, sleep, the lid and the power button | Prerequisite named, no milestone | ACPI AML | L | `docs/design/GUI.md` 14 item 8 |
+| ~~ACPI power button and battery (T480 only, no AML)~~ (done 2026-12-16) | Open: AML, lid, sleep | ACPI AML | L | `docs/design/GUI.md` 14 item 8 |
 | A 60 Hz frame grid (a 1000 Hz tick, or a vblank signal) | 50 Hz from the 100 Hz tick; judged at M39 D1 and on hardware | M39 D1, M46 B | M | `docs/plans/gui-plan.md` D9; `docs/design/GUI.md` 14 |
 
 Also in `docs/ideas.md`: "Software rasterizer", "virtio-gpu with 3D", "Shaders", "A virtio-gpu driver for AArch64 screens above 1024x768" (now M46 Part A), "Sound".
@@ -205,7 +205,7 @@ Also in `docs/ideas.md`: "Software rasterizer", "virtio-gpu with 3D", "Shaders",
 |---|---|---|---|---|
 | The Feather Disk app (Mac first, Windows later) | Follows the M31 split; no milestone of its own | M31 | L | `docs/milestones/M31.md`, 22 |
 | btrfs and XFS, maybe, from documentation only | Mentioned once as later filesystems | M19 Part 1 | L | owner, 2026-11-14, session |
-| Mounting a USB drive at `/media/<label>` when it is plugged in | The owner: by hand with `mount` for now | M19 Part 2 (done) | S | `docs/milestones/M19.md`; `docs/design/M19-P2.md` 0 |
+| Mounting a USB drive when it is plugged in | By hand: `mount`, or the Mount button in Files and Settings (2026-12-13); the point is `/media/<label>` | M19 Part 2 (done) | S | `docs/milestones/M19.md`; `docs/design/M19-P2.md` 0 |
 | UAS, streams, several LUNs, the root on a USB drive | Left out of M19 Part 2 | – | M | `docs/design/M19-P2.md` (line 17), 8 |
 | NCQ, several I/O queues, SGLs, zero-copy DMA, TRIM, controller hot-plug, ATAPI, SD and eMMC | Left out of M16; one command in flight | – | M each | `docs/design/M16.md` "Left out"; `docs/milestones/M16.md` |
 | NVMe and AHCI on real hardware (writes need `storage=rw`) | M16 was tested in QEMU only | The laptop run | S | `docs/milestones/M16.md`; `CLAUDE.md` limits |
@@ -258,7 +258,7 @@ Also in `docs/ideas.md`: "Scalability" (per-CPU run queues, swapping), "A `cron`
 | `SA_SIGINFO`, `sigaltstack`, `sigpending`, `alarm`, `timer_create`, real-time signals | "Not scheduled": handlers get only the number, no timers send signals | – | M | `docs/posix.md` "Left out on purpose", `signal.h` |
 | `threads.h`, read-write locks, barriers, spinlocks, `pthread_cancel`, `pthread_kill`, `pthread_sigmask` | "Not scheduled": no program needs them | – | M | `docs/posix.md` `pthread.h` |
 | `system` and `popen` | There is no `/bin/sh -c` | M18 Part 1 | S | `docs/posix.md` `stdlib.h`, `stdio.h` |
-| `chmod`, `chown`, `getuid` and the user functions | No users | Security S1, S2 | with security | `docs/posix.md` `unistd.h` |
+| ~~`chmod`, `chown`, `getuid` and the user functions~~ (done 2026-12-12) | Rights lane. Open: `fchmod`, `fchown` | – | – | `docs/posix.md` `unistd.h` |
 | `fsync`, `fdatasync`, `ftruncate` on files, file locks, the remaining `*at` functions, `brk` | Not provided | – | S each | `docs/posix.md` `unistd.h` |
 | `mkstemp`, `tmpfile`, `tmpnam`, `freopen`, `scandir`, `seekdir`, `telldir`, `fdopendir`, `putenv`, `arc4random` | Not provided | – | S | `docs/posix.md` |
 | `readv` and `writev`; more `getsockopt` options; terminal speeds, `tcflush`, `tcdrain` | Missing | – | S | `docs/posix.md` |
@@ -276,7 +276,7 @@ Also in `docs/ideas.md`: "`ppoll` and `pselect`" (with `select` and `sigsuspend`
 | I2C-HID keyboards and touchpads | Out of scope of M14: needs ACPI AML, an I2C and a GPIO driver. A laptop needs a USB mouse until then | ACPI AML | L | `docs/design/M14.md` 1; `docs/plans/gui-plan.md` 4 "Real hardware" |
 | EHCI, OHCI and UHCI controllers | Logged as unsupported | – | L | `docs/milestones/M14.md`; `docs/hardware.md` 4 |
 | PS/2 mice; PS/2 keyboard LEDs | Left out of M35 and M14 | – | S | `docs/design/M35.md` "Left out"; `docs/design/M14.md` (line 236) |
-| The laptop blockers: firmware-enabled x2APIC, a gated 8254 PIT | "Known blockers this milestone does not fix" | The laptop run | M | `docs/hardware.md` 6 |
+| ~~The laptop blockers: firmware-enabled x2APIC, a gated 8254 PIT~~ (done 2026-12) | M45 K2; tested in QEMU only | – | – | `docs/hardware.md` 6 |
 | The xHCI Debug Capability as a serial console | "A possible later serial console" | – | M | `docs/hardware.md` 5 |
 | GICv3 and ITS; non-coherent DMA (Raspberry Pi) | Out of scope of M14 | The Raspberry Pi idea | M | `docs/design/M14.md` (lines 81, 595) |
 | `EVIOC*` ioctls on `/dev/mouse`; wheel events from a boot-protocol mouse | Left out | – | S | `docs/posix.md` `featheros/input.h` |
@@ -291,6 +291,8 @@ Also in `docs/ideas.md`: "Real hardware" (Raspberry Pi, a real PC), "RISC-V port
 | The canvas headers in the `FeatherGraphics` Swift module | Left out of M37; M47's `featherfall` needs them | – | S | `docs/design/M37.md` "Left out"; `docs/milestones/M47.md` |
 | The window client library from Swift | "Usable from Swift through interop later" | M39 C1 | S | `docs/design/M39.md` 4 (line 201) |
 | Full-Swift programs importing Embedded modules; smaller full-Swift binaries (2.4 to 3.1 MB) | Chosen limits of M27 | – | M | `CLAUDE.md` limits |
+
+| On-device development: Clang and lld, then Swift, on FeatherOS; a GPU track; spikes L0 (LLVM, Swift) | Proposal of 2026-12-17, nothing decided; needs the owner's decision D1 on outside code (LLVM, Swift frontend) and a C++ library fork (extend `src/libcxx` or take libc++) | 64 MiB process limit, file-backed `mmap`, `mprotect`; M17 | L | `docs/plans/on-device-dev.md`; `docs/plans/spike-l0-llvm.md`; `docs/plans/spike-l0-swift.md`; `docs/ideas.md` |
 
 Also in `docs/ideas.md`: "Other Languages", "Executable Formats" (PE, Mach-O, Linux compatibility; the owner deferred Mach-O on 2026-10-27 and it is not to be suggested again unasked), "Claude on FeatherOS".
 
@@ -312,13 +314,13 @@ Also in `docs/ideas.md`: "Continuous integration".
 
 | Item | Why open | Depends on | Size | Source |
 |---|---|---|---|---|
-| `docs/design/ui-text-accessibility.md`: questions 2 to 6, 8 and 9, the rest of 1 (further scripts), 7's Y2 half and the new 10 to 12 (the font's bitmaps, the kernel change with the font service, committing the generated font) are unanswered | Uncommitted; revised on 2026-11-30 for the owner's answers (East Asian text, typing, font memory, the lane of X1 and Y1) | Owner's answers | S | owner, 2026-11-29; same design, 10 |
-| `docs/design/security.md`: the open owner questions (1, 3's rest, 4, 5, 7 to 12) | Uncommitted | Owner's answers | M | `docs/design/security.md` "Questions for the owner" |
+| `docs/design/ui-text-accessibility.md`: questions 2 to 6, 8 and 9, the rest of 1 (further scripts), 7's Y2 half and the new 10 to 12 (the font's bitmaps, the kernel change with the font service, committing the generated font) are unanswered | Committed; revised on 2026-11-30 for the owner's answers (East Asian text, typing, font memory, the lane of X1 and Y1) | Owner's answers | S | owner, 2026-11-29; same design, 10 |
+| `docs/design/security.md`: the open owner questions (1, 3's rest, 4, 5, 7 to 12) | Committed and built (S1 to S8); which questions are still unanswered was not re-checked | Owner's answers | M | `docs/design/security.md` "Questions for the owner" |
 | The pre-check's 25 findings applied to `M38.md`, `M40.md`, `M41.md` | Report written, not applied | – | S | owner, 2026-11-29, session |
-| Designs and plans for M42, M43, M44 | Written one milestone ahead; M42's has the go-ahead | M40 A1d | M each | `docs/plans/gui-status.md` Queue |
-| `docs/plans/m39-decisions.md` | Written after D1 | M39 D1 | S | `docs/plans/gui-status.md` Queue |
-| `docs/handover.md` | Stale: its next steps moved to the plan, and it says to delete it then | – | S | `docs/handover.md` |
-| `docs/posix.md` "Left out on purpose": stale rows (`fork` "M11, if adopted"; dynamic linking "ideas.md"; users "Not scheduled") | Not updated | – | S | `docs/posix.md` |
+| ~~Designs and plans for M42, M43, M44~~ (done) | Built | – | – | `docs/plans/gui-status.md` Queue |
+| ~~`docs/plans/m39-decisions.md`~~ (done) | Written | – | – | `docs/plans/gui-status.md` Queue |
+| `docs/handover.md` | Stale: it describes the 2026-12-10 night run, whose branch is on `main` | – | S | `docs/handover.md` |
+| `docs/posix.md` "Left out on purpose": stale rows (`fork` "M11, if adopted"; dynamic linking "ideas.md") | Not updated | – | S | `docs/posix.md` |
 | `docs/milestones/M28.md`: heading not marked complete while Part 3 is "maybe" | Owner's call | – | S | `CLAUDE.md` Status |
 
 ## 4. Known defects and follow-ups that are not features
@@ -328,7 +330,7 @@ Also in `docs/ideas.md`: "Continuous integration".
 | M44 D3: a document is path-backed (saveable in place) on a dev/ino match alone, so a read-only descriptor from a lower-uid peer lets an app running as uid 0 save over the file; check the peer's write right to the path or require an O_RDWR descriptor | Open; owner decision before rights S6/S7 wiring | M44 S1 Opus review, 2026-12-06 |
 | ~~`docs/limits.md` says a disk file is `ENFILE` at the system-wide 1024; the design has a pool of 1024 with 256 per user and `EMFILE`~~ | Checked: pool 1024, 256 per user (`accounts.cpp:160`), both refusals `ENFILE` (`files.cpp:198`, `:223`); docs fixed | `docs/limits.md`; `docs/design/security-S5.md` |
 | ~~The rights docs say `desktop` makes the app data folder as the user~~ | Checked, docs right: `/system/mkdir` with the user's ids and mask 077 (`desktop_main.cpp:369`, `:610`) | `docs/design/security*.md` |
-| JPEG in the Viewer (V4); the row button of Files' eject (U2c); the games' `-h` text names the old `$HOME` paths | Small leftovers | `docs/design/files-usb-ui.md` |
+| The row button of Files' eject (U2c); the games' `-h` text names the old `$HOME` paths (JPEG in the Viewer done 2026-12-12) | Small leftovers | `docs/design/files-usb-ui.md` |
 | Real hardware: the USB stick, eject and confined games | The owner's run | `docs/hardware.md` |
 | Flakes: `admin T21` and `harness golden` in the unit tests (pass alone); AArch64 smokes under host load; `36_aarch64_network` timed out four times, then passed five times | Watch in the matrix | run logs of 2026-12-12 |
 | The client library acknowledges the newest `Configure` with every commit, so a resize can be resolved by an old buffer | Confirmed; to fix with M40 A2b and M41 A5c | pre-check C1; owner, 2026-11-29, session |
@@ -351,6 +353,8 @@ Also in `docs/ideas.md`: "Continuous integration".
 | The unit-test binary run as one process fails 63 `filesystem_tests` that pass under ctest; an ASan use-after-free in an initramfs link test was seen once | Carried, test isolation | `docs/plans/review-fixes.md` run log A3, C1; `docs/plans/m41.md` run log |
 | Flakes: `77_aarch64_nvme_namespaces` failed once; `NETWORK` hit the 300 s limit under host load | Logged, not chased | `docs/plans/review-fixes.md` D4; `docs/plans/m36.md` C2 |
 | AArch64 kernel jumped to a user address once (2026-11-08); likely fixed by review task A3, not seen since | Open in `docs/ideas.md` "Known Bugs" | `docs/ideas.md` |
+| App submenus cannot be reached from the menu bar (`MenuBarModel::Export` disables submenu parents, so Files View > Sort By is greyed); `uitest` popup menu rows report zero height and refuse `Press`; Left and Right do not leave the Feather popover; Files has no Cut | Open; found with the 2026-12-17 merge (Files list view, `NavigationStack`) | `docs/status.md`; `docs/plans/files-views.md`, `docs/plans/nav-controller.md` |
+| Night matrix after the 2026-12-17 merge: 31 FAIL lines in the log, among them 346/347 shell_ui_feather, 255 polish_states, 553 polish_scale150, 320 apps_tasks, 405 to 408 admin cases, 242/243 apps_files, 471 portaldrop, 571 aarch64_speedtest | Open; read `build/night-matrix.log` and `build/matrix/<case>/`; earlier nights' failures were stale expectations and load timeouts | `build/night-matrix.log` |
 | A compositor process (shell, reader, lock) may hold up to 8 connections, as any other process; a per-process cap for role holders is open | Open decision, default: keep 8 (`MaxClientsPerProcess`); M43 B4 review | `docs/plans/m43.md` B4 |
 
 ## 5. Deliberate non-goals
@@ -383,15 +387,15 @@ So they are not proposed again. Each is "never" or "not by us" in its source, no
 
 | # | Candidate | Would take | Needs first |
 |---|---|---|---|
-| A | Users and permissions | `docs/design/security.md` S0 to S8; `chmod`, `chown`, `getuid`; the user picker and guest account; S1, the security review, at least over the syscall handlers | The owner's answers still open (1, 4, 5, 8, 9, 11, 12 each before its step). S1 to S3 and S6 come before M43 (owner, 2026-11-30) |
-| B | Text foundation | X1 to X5; Vietnamese and the rest of Latin; a bold weight | X1 and Y1 before M41 A6a; the rest before M44 |
+| A | Users and permissions (done 2026-12-12; S1, the code review, open) | `docs/design/security.md` S0 to S8; `chmod`, `chown`, `getuid`; the user picker and guest account; S1, the security review, at least over the syscall handlers | – |
+| B | Text foundation (X1, X3, Y1 and the bold weight done; X2, X4, X5 open) | X1 to X5; Vietnamese and the rest of Latin; a bold weight | X1 and Y1 before M41 A6a; the rest before M44 |
 | C | East Asian text | X7a to X7c (sealed memory objects, the font file, the font service), further regional forms and the language setting (X7d), then Korean, Chinese and Japanese input (X10 to X12) | B's X2 to X4; the owner's answers 10 to 12; input after M45 |
-| D | Accessibility | Y2 to Y6, then braille, bounce and mouse keys, colour filters, the console reader | Y1; M42 A1 for Y2; M45 for the rest; speech waits for G |
+| D | Accessibility (open) | Y2 to Y6, then braille, bounce and mouse keys, colour filters, the console reader | Y1; M42 A1 for Y2; M45 for the rest; speech waits for G |
 | E | Right-to-left and complex scripts | X8 Hebrew, X9 Arabic, mark anchors, interface mirroring; Indic and Thai only if the engine is accepted | B, after M45 |
-| F | Display drivers | M46 Part A, the display driver interface, EDID, an Intel display-only driver, run-time resolution on hardware, 4K with a higher memory limit, several outputs | M39 D1; the laptop run |
-| G | Laptop hardware | The laptop run, x2APIC and PIT blockers, I2C-HID, ACPI battery, sleep and lid, sound, Wi-Fi, NVMe and AHCI on hardware, the battery and sound items | M45 item 8; ACPI AML is the long pole |
+| F | Display drivers (open) | M46 Part A, the display driver interface, EDID, an Intel display-only driver, run-time resolution on hardware, 4K with a higher memory limit, several outputs | M39 D1; the laptop run |
+| G | Laptop hardware (partly done: T480 runs, x2APIC and PIT, power button, battery, e1000e, virtio-sound; I2C-HID, AML, sleep, lid, HDA, Wi-Fi open) | The laptop run, x2APIC and PIT blockers, I2C-HID, ACPI battery, sleep and lid, sound, Wi-Fi, NVMe and AHCI on hardware, the battery and sound items | M45 item 8; ACPI AML is the long pole |
 | H | Scheduler and memory | Per-CPU run queues, `malloc` on `mmap`, the page limit, `mprotect` and file-backed `mmap`, copy-on-write and `fork`, swapping, the `KLogger` lock, the performance audit | M39 D1's numbers |
-| I | Storage after M19 Part 1 | M31 FeatherFS and the split, the Feather Disk app, auto-mount, UAS, NCQ and queues, write-back, open-unlinked files, file timestamps | M19 Part 1 for the FAT rows; M31's design |
+| I | Storage after M19 Part 1 (M19 Part 1 read-only FAT32 and exFAT done; the rest open) | M31 FeatherFS and the split, the Feather Disk app, auto-mount, UAS, NCQ and queues, write-back, open-unlinked files, file timestamps | M19 Part 1 for the FAT rows; M31's design |
 | J | Network security and services | The firewall, TLS 1.3, the HTTP client, the remote shell, SACK, the resolver gaps | A for per-program rules; `docs/ideas.md` for TLS |
 
 Order of dependencies: A before M43 if its answer is yes, and before J's firewall. B before C, D and E, and before M44. F and G both start from the laptop run. H after M39 D1. I after M19 Part 1. The POSIX gaps and the documentation rows are small and can ride with whichever candidate touches the same code.
@@ -415,9 +419,9 @@ Order of dependencies: A before M43 if its answer is yes, and before J's firewal
 | Item | What was found | Check |
 |---|---|---|
 | A test race: Ctrl+C can arrive before the second process of `sleep 100 \| sleep 100` starts (`38_aarch64_shell_release`) | The owner chose "commit, then fix race" | owner, 2026-11-22, session. No fix commit was found by message search; the matrix has since passed many times |
-| I/O APIC routing for x86-64 device interrupts | Listed as follow-on work of M8 | `docs/milestones/M8.md` (line 13). No I/O APIC code was found under `src/kernel/arch/x86_64`; devices use MSI and the PIC. Whether it is still wanted is the owner's call |
+| I/O APIC routing for x86-64 device interrupts | Listed as follow-on work of M8 (2026-12-16: the ACPI SCI is routed through the 8259) | `docs/milestones/M8.md` (line 13). No I/O APIC code was found under `src/kernel/arch/x86_64`; devices use MSI and the PIC. Whether it is still wanted is the owner's call |
 | SD and eMMC for ARM boards | An early roadmap line | history: `main` 85d4b42; also `docs/design/M16.md` "Left out" |
-| The laptop blocker "no 1024x768 GOP mode" | Listed in the checklist | `docs/hardware.md` 6. M35 takes any size from the bootloader, so it may no longer apply |
+| The laptop blocker "no 1024x768 GOP mode" | Listed in the checklist | `docs/hardware.md` 6 now says "no mode of the wanted size", which the kernel survives by keeping the firmware's mode |
 | An overlay mount or a configuration partition for `/etc` | Alternatives in an old roadmap text | history: `main` 5878148. Superseded by M29; listed only so it is not rediscovered |
 
 ## What was read
