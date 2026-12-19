@@ -319,7 +319,7 @@ Also in `docs/ideas.md`: "Continuous integration".
 | The pre-check's 25 findings applied to `M38.md`, `M40.md`, `M41.md` | Report written, not applied | – | S | owner, 2026-11-29, session |
 | ~~Designs and plans for M42, M43, M44~~ (done) | Built | – | – | `docs/plans/gui-status.md` Queue |
 | ~~`docs/plans/m39-decisions.md`~~ (done) | Written | – | – | `docs/plans/gui-status.md` Queue |
-| `docs/handover.md` | Stale: it describes the 2026-12-10 night run, whose branch is on `main` | – | S | `docs/handover.md` |
+| ~~`docs/handover.md`~~ (done) | Refreshed 2026-12-18 for the on-device preparation | – | – | `docs/handover.md` |
 | `docs/posix.md` "Left out on purpose": stale rows (`fork` "M11, if adopted"; dynamic linking "ideas.md") | Not updated | – | S | `docs/posix.md` |
 | `docs/milestones/M28.md`: heading not marked complete while Part 3 is "maybe" | Owner's call | – | S | `CLAUDE.md` Status |
 

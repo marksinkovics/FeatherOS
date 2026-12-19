@@ -60,17 +60,17 @@ One file per milestone, with its plan and completion record.
 - 41. [Toolkit And UI Elements](milestones/M41.md): Complete
 - 42. [Desktop Shell](milestones/M42.md): Complete; P4 (idle CPU) is met
 - 43. [Session: Login, Lock, Power](milestones/M43.md): Complete; reduced scope, open items in its file
-- 44. [Core Apps](milestones/M44.md): Complete; reduced scope; the Task Manager and the games in windows were added on `feat/taskmanager` (night run, 2026-12-10; awaiting the owner's merge). The administrator's actions in Task Manager and Settings (`docs/design/admin-ui.md`) were merged into `main` on 2026-12-12.
-- 45. [Polish, Scaling And Real Hardware](milestones/M45.md): In progress; reduced scope, built except the rest of the owner's laptop run; M45b postponed except keyboard layouts and time zones, merged 2026-12-12
+- 44. [Core Apps](milestones/M44.md): Complete; reduced scope; the Task Manager, the games in windows and the administrator's actions (`docs/design/admin-ui.md`) are on `main`
+- 45. [Polish, Scaling And Real Hardware](milestones/M45.md): In progress; reduced scope, built except the rest of the owner's laptop run; M45b postponed, apart from the parts since built (keyboard layouts, time zones, drag and drop, 125% and 150%)
 - 46. [GPU Tier](milestones/M46.md): Planned, Not Started
 - 47. [Games That Fill The Screen](milestones/M47.md): Deferred
 - 48. [UI Testing](milestones/M48.md): Complete, merged into `main` 2026-12-09; host scene harness, compositor time, guest `uitest`; shell and Calculator in the harness (T8, T9) merged 2026-12-10; guest screenshots and input (S7) done in M49
 - 49. [Screenshots And Input Injection](milestones/M49.md): Complete, merged into `main` 2026-12-11; PNG writer, capture request, user screenshots, `uitest screenshot`, input injection in test builds
 - 50. Frame Pacing: Idea, design only (`docs/ideas.md`)
-- 51. Desktop Completion: In progress (`docs/plans/m51-m54.md`)
-- 52. Type And Scales: In progress (same plan)
-- 53. Sound: In progress (same plan)
-- 54. Power And Network Hardware: In progress (same plan); M54.1 slices 0-1 (ACPI tables, power button, T480 battery) on `main` 2026-12-16
+- 51. Desktop Completion: Complete, on `main` 2026-12-13 (`docs/plans/m51-m54.md`)
+- 52. Type And Scales: Complete, on `main` 2026-12-13 (same plan)
+- 53. Sound: In progress (same plan); virtio-sound, `beep`, `play` and the Sound pane on `main` 2026-12-15; Intel HDA open
+- 54. Power And Network Hardware: In progress (same plan); ACPI tables, power button, T480 battery reader and Intel I219 Ethernet on `main`; AML, S3 and Wi-Fi open
 
 ## Architecture Boundaries
 
