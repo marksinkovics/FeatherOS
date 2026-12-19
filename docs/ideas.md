@@ -9,6 +9,7 @@ These are directions that are not scheduled yet. The planned milestones are in [
   - a disk and ISO image tool, in place of mtools and xorriso
   - a version-control tool
   - a way to install a newly built kernel and reboot into it
+  - first steps, towards building GUI apps on the OS: [plans/on-device-dev.md](plans/on-device-dev.md) (proposal)
 - **Claude on FeatherOS:** a `claude` chat program that calls the Claude API over HTTPS. Later, an agent that reads files and runs shell tools on the OS. Needs M10, TLS, an HTTP client and a JSON parser.
 - **A basic browser and 3D graphics** (see the sections below). The windowed GUI is planned: M35 to M46 in the roadmap.
 
