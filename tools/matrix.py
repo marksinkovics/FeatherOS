@@ -563,7 +563,7 @@ CASES = [
     ),
     # The battery item (SHELL_UI_PART=battery): listed in bar.items, with a
     # fixed value.
-    *Both(441, "shell_ui_battery", SHELL_UI_TEST=ON, SHELL_UI_PART="battery"),
+    *Both(890, "shell_ui_battery", SHELL_UI_TEST=ON, SHELL_UI_PART="battery"),
     # The Feather popover (SHELL_UI_PART=feather, M42 A4, T50).
     # Drags to the dock and the desk's icons (SHELL_UI_PART=drag, D7).
     *Both(460, "shell_ui_drag", SHELL_UI_TEST=ON, SHELL_UI_PART="drag"),
@@ -626,7 +626,7 @@ CASES = [
     # Move to the Trash and Delete Now (Shift+Delete and its question) by
     # keys; /home, the trash's files and info and the listings logged by
     # --log read by debugfs after e2fsck.
-    *Both(242, "apps_files", APPS_TEST=ON, APPS_PART="files"),
+    *Both(888, "apps_files", APPS_TEST=ON, APPS_PART="files"),
     # Files New Window opens a window of the same process (APPS_PART=filesnew).
     *Both(453, "apps_filesnew", APPS_TEST=ON, APPS_PART="filesnew"),
     # Files View > as List and Sort By > Size from the bar's menus
@@ -714,7 +714,7 @@ CASES = [
     # by debugfs), Super+W closes the window and Super+, opens it again.
     *Both(240, "apps_settings", APPS_TEST=ON, APPS_PART="settings"),
     # Sound for the person's own desktop programs (APPS_PART=sound).
-    *Both(241, "apps_sound", APPS_TEST=ON, APPS_PART="sound"),
+    *Both(886, "apps_sound", APPS_TEST=ON, APPS_PART="sound"),
     # Settings' search, snapping, wrap, 24-hour and Auto rows
     # (APPS_PART=settings-more): each reached by search and changed by keys;
     # wm.snap, workspaces.wrap, clock.24h and theme.mode in desktop.conf.
@@ -833,15 +833,15 @@ CASES = [
     # The same at 1920x1080 (M41 T23).
     *Both(170, "elements_1080p", ELEMENTS_TEST=ON, SCREEN="1920x1080"),
     # sectest's cases as user 1000 (security design T16 to T19, T21 to T23).
-    *Both(220, "security", SECURITY_TEST=ON),
+    *Both(881, "security", SECURITY_TEST=ON),
     Case(
-        "222_x86_64_security_release",
+        "883_x86_64_security_release",
         "x86_64",
         build_type="Release",
         SECURITY_TEST=ON,
     ),
     # An old disk tightened at its first boot (security design T27).
-    *Both(224, "migration", MIGRATION_TEST=ON),
+    *Both(884, "migration", MIGRATION_TEST=ON),
     # The recovery word: a uid 0 shell on tty1 and no services.
     *Both(228, "recovery", RECOVERY_TEST=ON),
     # login on tty1 of a root with a password (security design T25, T29).
