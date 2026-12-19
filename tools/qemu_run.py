@@ -45,6 +45,12 @@ def main():
         "pointing tablet, as the compositor's tests do (the desktop's "
         "pointer is the tablet; x86-64 loses its PS/2 keyboard and mouse)",
     )
+    parser.add_argument(
+        "--display-device",
+        choices=("default", "virtio-gpu"),
+        default="default",
+        help="virtio-gpu replaces VGA (x86-64) or ramfb (AArch64)",
+    )
     parser.add_argument("iso", help="Path to the bootable ISO")
     args = parser.parse_args()
 
@@ -58,6 +64,7 @@ def main():
         return 1
 
     command = [qemu]
+    virtio_gpu = args.display_device == "virtio-gpu"
     if args.arch == "aarch64":
         if not args.firmware:
             print("ERROR: --firmware is required for AArch64", file=sys.stderr)
@@ -77,7 +84,7 @@ def main():
                 "-bios",
                 args.firmware,
                 "-device",
-                "ramfb",
+                "virtio-gpu-pci" if virtio_gpu else "ramfb",
                 "-device",
                 "virtio-keyboard-device",
             ]
@@ -86,6 +93,8 @@ def main():
         command.extend(
             ["-m", "2G", "-smp", str(QEMU_CPU_COUNT), "-boot", "order=d"]
         )
+        if virtio_gpu:
+            command.extend(["-vga", "none", "-device", "virtio-gpu-pci"])
         if args.usb_input:
             command.extend(["-machine", "pc,i8042=off"])
     if args.usb_input:

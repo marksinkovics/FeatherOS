@@ -26,6 +26,7 @@ using Graphics::Display;
 using Graphics::DirtyRegion;
 using Graphics::Event;
 using Graphics::EventKind;
+using Graphics::Modes;
 using Graphics::Status;
 using Graphics::Surface;
 
@@ -593,6 +594,11 @@ struct Kernel
     bool present_fails = false;
     uint32_t console = 2;
     uint32_t dropped = 0;
+    uint32_t width = ScreenWidth;
+    uint32_t height = ScreenHeight;
+    bool changeable = true;
+    uint32_t modes_asked = 0;
+    fb_mode mode_set = {};
     std::vector<uint8_t> queued;
     int read_error = 0;
     long read_length = -2;
@@ -640,7 +646,7 @@ int FakeControl(int descriptor, unsigned long request, void* argument)
             return -1;
         }
         auto* info = static_cast<fb_info*>(argument);
-        *info = {ScreenWidth, ScreenHeight, Fake.console, Fake.dropped};
+        *info = {Fake.width, Fake.height, Fake.console, Fake.dropped};
         return 0;
     }
     case FB_ACQUIRE:
@@ -667,6 +673,25 @@ int FakeControl(int descriptor, unsigned long request, void* argument)
     }
     case FB_RELEASE:
         ++Fake.released;
+        return 0;
+    case FB_GET_MODES:
+    {
+        auto* modes = static_cast<fb_modes*>(argument);
+        *modes = {};
+        modes->count = 2;
+        modes->changeable = Fake.changeable ? 1 : 0;
+        modes->modes[0] = {1920, 1080};
+        modes->modes[1] = {640, 480};
+        ++Fake.modes_asked;
+        return 0;
+    }
+    case FB_SET_MODE:
+        Fake.mode_set = *static_cast<const fb_mode*>(argument);
+        if (!Fake.changeable)
+        {
+            errno = EINVAL;
+            return -1;
+        }
         return 0;
     default:
         errno = ENOTTY;
@@ -728,6 +753,54 @@ void Queue(uint8_t kind, uint16_t code, uint8_t modifiers, uint32_t time_ms)
 }
 
 } // namespace
+
+TEST_CASE("a Resized event brings the display's surface to the new size", "[graphics]")
+{
+    Fake = Kernel{};
+    Display display(&FakeSystem);
+    REQUIRE(display.Open() == Status::Ok);
+    CHECK(display.Width() == ScreenWidth);
+    Fake.width = 100;
+    Fake.height = 30;
+    Queue(FB_EVENT_RESIZED, 0, 0, 5);
+    Event event = {};
+    REQUIRE(display.WaitEvent(0, &event) == Status::Ok);
+    CHECK(event.kind == EventKind::Resized);
+    CHECK(display.Width() == 100);
+    CHECK(display.Height() == 30);
+    CHECK(display.Screen()->Width() == 100);
+    CHECK(display.Present() == Status::Ok);
+    REQUIRE(Fake.presents.size() == 1);
+    CHECK(Fake.presents[0].width == 100);
+    CHECK(Fake.presents[0].height == 30);
+
+    Fake.info_fails = true;
+    Queue(FB_EVENT_RESIZED, 0, 0, 6);
+    CHECK(display.WaitEvent(0, &event) == Status::InfoFailed);
+    CHECK(display.Width() == 100);
+}
+
+TEST_CASE("a display lists its modes and asks for one", "[graphics]")
+{
+    Fake = Kernel{};
+    Display display(&FakeSystem);
+    Modes modes = {};
+    CHECK(display.ListModes(&modes) == Status::NotOpen);
+    REQUIRE(display.Open() == Status::Ok);
+    REQUIRE(display.ListModes(&modes) == Status::Ok);
+    CHECK(modes.count == 2);
+    CHECK(modes.changeable);
+    CHECK(modes.modes[0].width == 1920);
+    CHECK(modes.modes[1].height == 480);
+    CHECK(display.SetMode(640, 480) == Status::Ok);
+    CHECK(Fake.mode_set.width == 640);
+    Fake.changeable = false;
+    CHECK(display.SetMode(1, 1) == Status::ModeFailed);
+    CHECK(display.Error() == EINVAL);
+    Modes single = {};
+    REQUIRE(display.ListModes(&single) == Status::Ok);
+    CHECK_FALSE(single.changeable);
+}
 
 TEST_CASE("a display opens and acquires the framebuffer", "[graphics]")
 {

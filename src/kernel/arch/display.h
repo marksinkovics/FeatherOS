@@ -3,8 +3,9 @@
 
 #include "kernel/display/backend.h"
 
-// The screen backend this machine offers: QEMU's ramfb through fw_cfg on AArch64, none on x86-64,
-// whose firmware takes the mode the bootloader asks for.
+// The screen backend this machine offers: a virtio-gpu on either architecture, else QEMU's ramfb
+// through fw_cfg on AArch64; none otherwise on x86-64, whose firmware takes the mode the
+// bootloader asks for.
 namespace FeatherOS::Arch::Display
 {
 

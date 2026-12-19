@@ -82,6 +82,9 @@ constexpr Layout Layouts[] = {
     {Opcode::AccessEvent, Request, Numbered, sizeof(AccessEvent), 0, NoString},
     {Opcode::AccessAnnounce, Request, Numbered, sizeof(AccessAnnounce),
      offsetof(AccessAnnounce, text), AccessTextLength},
+    {Opcode::ModesGet, Request, None, 0, 0, NoString},
+    {Opcode::ModeSet, Request, None, sizeof(ModeSet), 0, NoString},
+    {Opcode::ModeAnswer, Request, None, sizeof(ModeAnswer), 0, NoString},
 
     {Opcode::Welcome, Event, None, sizeof(Welcome), 0, NoString},
     {Opcode::Output, Event, None, sizeof(Output), 0, NoString},
@@ -157,6 +160,8 @@ constexpr Layout Layouts[] = {
     {Opcode::DragLeave, Event, Numbered, sizeof(DragLeave), 0, NoString},
     {Opcode::DragDrop, Event, Numbered, sizeof(DragDrop), 0, NoString},
     {Opcode::DragEnd, Event, None, sizeof(DragEnd), 0, NoString},
+    {Opcode::Modes, Event, None, sizeof(Modes), 0, NoString},
+    {Opcode::ModeResult, Event, None, sizeof(ModeResult), 0, NoString},
 };
 
 constexpr size_t LayoutCount = sizeof(Layouts) / sizeof(Layouts[0]);

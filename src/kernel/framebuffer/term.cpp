@@ -65,8 +65,22 @@ void Term::Init(Framebuffer* framebuffer)
             Text::FontView::Parse(ConsoleFontData, ConsoleFontSize, &console_font);
     }
     m_framebuffer = framebuffer;
-    m_rows = framebuffer == nullptr ? 0 : framebuffer->GetHeight() / TermConfig::CellHeight;
-    m_columns = framebuffer == nullptr ? 0 : framebuffer->GetWidth() / TermConfig::CellWidth;
+    FitGrid();
+    RebuildPalettes();
+
+    for (Vt::Cell& cell : m_status)
+    {
+        cell = Vt::BlankCell;
+    }
+    m_vt = Vt::Screen(&m_main_cells[0][0], &m_alternate_cells[0][0], TermConfig::Column,
+                      Vt::Features::Console, nullptr);
+    m_vt.Resize(ContentRows(), m_columns);
+}
+
+void Term::FitGrid()
+{
+    m_rows = m_framebuffer == nullptr ? 0 : m_framebuffer->GetHeight() / TermConfig::CellHeight;
+    m_columns = m_framebuffer == nullptr ? 0 : m_framebuffer->GetWidth() / TermConfig::CellWidth;
     m_redraw_all = true;
     m_cursor_visible = false;
     m_cursor_drawn = false;
@@ -82,15 +96,23 @@ void Term::Init(Framebuffer* framebuffer)
     m_column_offset = m_columns > 2 * TermConfig::Padding ? TermConfig::Padding : 0;
     m_rows -= 2 * m_row_offset;
     m_columns -= 2 * m_column_offset;
-    RebuildPalettes();
+}
 
+void Term::Resize()
+{
+    const bool cursor_visible = m_cursor_visible;
+    FitGrid();
+    RebuildPalettes();
+    m_cursor_visible = cursor_visible;
     for (Vt::Cell& cell : m_status)
     {
         cell = Vt::BlankCell;
     }
-    m_vt = Vt::Screen(&m_main_cells[0][0], &m_alternate_cells[0][0], TermConfig::Column,
-                      Vt::Features::Console, nullptr);
     m_vt.Resize(ContentRows(), m_columns);
+    if (m_shown && !m_graphics)
+    {
+        Refresh();
+    }
 }
 
 void Term::RebuildPalettes()

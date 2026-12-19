@@ -3,6 +3,7 @@
 #include "libc/include/featheros/input.h"
 #include "fake_transport.h"
 #include "user/desktop/compositor/curtain.h"
+#include "user/desktop/compositor/mode_control.h"
 #include "user/desktop/compositor/seat.h"
 #include "user/desktop/compositor/server.h"
 #include "user/desktop/scene/scene.h"
@@ -2166,7 +2167,8 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
         W::Opcode::SettingValue,     W::Opcode::AccessAttach,  W::Opcode::AccessQuery,
         W::Opcode::AccessAction,     W::Opcode::AccessHighlight,  W::Opcode::Advance,
         W::Opcode::Capture,          W::Opcode::InjectKey,     W::Opcode::InjectPointer,
-        W::Opcode::TasksAttach,      W::Opcode::SetGuarded,
+        W::Opcode::TasksAttach,      W::Opcode::SetGuarded,       W::Opcode::ModesGet,
+        W::Opcode::ModeSet,          W::Opcode::ModeAnswer,
     };
     size_t covered = 0;
     for (uint32_t number = 0; number < 0x10000; ++number)
@@ -2220,9 +2222,9 @@ TEST_CASE("server: every request of M42 and Y2 is NotPermitted or BadMessage", "
             ExpectNothingLeft(rig);
         }
     }
-    // 16 to 20, 21 to 32, 33, 34, 35, 36, 37 to 39, 42, 43, 44, 45 to 47 and 56 to 66.
-    CHECK(covered == 5 + 9 + 3 + 2 + 1 + 3 + 2 + 3 + 11 + 2 + 1 + 1);
-    CHECK(privileged.size() == 20);
+    // 16 to 20, 21 to 32, 33, 34, 35, 36, 37 to 39, 42, 43, 44, 45 to 47 and 56 to 66, 67 to 69.
+    CHECK(covered == 5 + 9 + 3 + 2 + 1 + 3 + 2 + 3 + 11 + 2 + 1 + 1 + 3);
+    CHECK(privileged.size() == 23);
 
     SECTION("a descriptor with a privileged request is a bad descriptor, and is closed once")
     {
@@ -8462,6 +8464,90 @@ TEST_CASE("server T5: a role is the grant of the connection's process and nothin
                 CHECK(fresh.server.SettingsPending() == ((roles & needed) != 0 && is_ask ? 1U : 0U));
             }
         }
+    }
+    SECTION("the display's modes are the Settings role's, and a trial is undone at its time")
+    {
+        class Display final : public FeatherOS::Desktop::ModeControl
+        {
+        public:
+            size_t Modes(W::ModeEntry* out, size_t capacity) override
+            {
+                out[0] = {1024, 768};
+                out[1] = {800, 600};
+                return capacity < 2 ? capacity : 2;
+            }
+            bool Changeable() override
+            {
+                return true;
+            }
+            W::ModeEntry Current() override
+            {
+                return m_current;
+            }
+            bool Apply(uint32_t width, uint32_t height) override
+            {
+                m_current = {width, height};
+                return true;
+            }
+            W::ModeEntry m_current = {1024, 768};
+        };
+        Display display;
+        for (const int64_t process : {4001, 4003})
+        {
+            Rig rig;
+            REQUIRE(rig.server.GrantRole(GrantFor(4001, S::RoleShell)));
+            REQUIRE(rig.server.GrantRole(GrantFor(4003, S::RoleSettings)));
+            rig.server.SetModeControl(&display);
+            ConnectAs(rig, A, process);
+            rig.Send(A, Make(0, W::ModeSet{800, 600}));
+            CHECK(EndedWith(rig, A) == (process == 4003 ? 0 : NotPermitted));
+        }
+        Rig rig;
+        REQUIRE(rig.server.GrantRole(GrantFor(4003, S::RoleSettings)));
+        rig.server.SetModeControl(&display);
+        display.m_current = {1024, 768};
+        ConnectAs(rig, A, 4003);
+        rig.New(A);
+        const auto status = [&]
+        {
+            for (const W::Message& message : rig.New(A))
+            {
+                if (message.opcode == W::Opcode::ModeResult)
+                {
+                    return message.body.mode_result.status;
+                }
+            }
+            return uint32_t{0};
+        };
+        rig.server.Tick(1000);
+        rig.Send(A, Make(0, W::ModeSet{1, 1}));
+        CHECK(status() == W::ModeRefused);
+        rig.Send(A, Make(0, W::ModeSet{800, 600}));
+        CHECK(status() == W::ModeTrial);
+        CHECK(display.m_current.width == 800);
+        CHECK(rig.server.NextDeadline() >= 0);
+        rig.server.Tick(1000 + W::ModeConfirmMs - 1);
+        CHECK(status() == 0);
+        rig.server.Tick(1000 + W::ModeConfirmMs);
+        CHECK(status() == W::ModeReverted);
+        CHECK(display.m_current.width == 1024);
+        rig.Send(A, Make(0, W::ModeSet{800, 600}));
+        CHECK(status() == W::ModeTrial);
+        rig.Send(A, Make(0, W::ModeAnswer{1}));
+        CHECK(status() == W::ModeKept);
+        rig.Send(A, Raw(static_cast<uint16_t>(W::Opcode::ModesGet), 8, 0, Bytes{}));
+        bool listed = false;
+        for (const W::Message& message : rig.New(A))
+        {
+            if (message.opcode == W::Opcode::Modes)
+            {
+                listed = true;
+                CHECK(message.body.modes.count == 2);
+                CHECK(message.body.modes.width == 800);
+                CHECK((message.body.modes.flags & W::ModesChangeable) != 0);
+            }
+        }
+        CHECK(listed);
     }
     SECTION("requests 56 to 59 are the reader's, 60 to 66 need no role")
     {

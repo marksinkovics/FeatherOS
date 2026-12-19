@@ -38,6 +38,9 @@ class Term
 {
 public:
     void Init(Framebuffer* framebuffer);
+    // Fits the grid to the framebuffer's new size, keeping the text that still fits, and repaints
+    // if shown. The status bar is blank until SetStatus.
+    void Resize();
 
     void Print(const char* str);
     void PrintLn(const char* str);
@@ -129,6 +132,7 @@ private:
 
     void Write(const char* str);
     void RebuildPalettes();
+    void FitGrid();
     void DrawMissingBox(uint32_t x, uint32_t y, uint32_t color);
     const Vt::Cell* RowCells(uint32_t row) const;
     void Blank();

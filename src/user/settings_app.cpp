@@ -306,7 +306,62 @@ public:
                            [finish] { finish(false); });
     }
 
+    bool RequestModes() override
+    {
+        return m_connection.ModesGet();
+    }
+
+    bool SetMode(uint32_t width, uint32_t height) override
+    {
+        return m_connection.ModeSet(width, height);
+    }
+
+    bool AnswerMode(bool keep) override
+    {
+        return m_connection.ModeAnswer(keep);
+    }
+
+    void ConfirmMode(const std::string& text, const std::function<void(bool)>& done) override
+    {
+        EndConfirmMode();
+        UI::Window* window = m_application.OpenGuardedWindow("Display", ConfirmWindow);
+        if (window == nullptr)
+        {
+            done(false);
+            return;
+        }
+        m_mode_window = window;
+        window->SetCloseHandler([this, done] { Answered(done, false); });
+        window->ShowDialog(
+            "Keep this resolution?", text,
+            {{"Keep", UI::ButtonKind::Default, [this, done] { Answered(done, true); }},
+             {"Revert", UI::ButtonKind::Primary, [this, done] { Answered(done, false); }}},
+            [this, done] { Answered(done, false); });
+    }
+
+    void EndConfirmMode() override
+    {
+        if (m_mode_window != nullptr)
+        {
+            UI::Window* window = m_mode_window;
+            m_mode_window = nullptr;
+            window->SetCloseHandler({});
+            m_application.Close(window);
+        }
+    }
+
 private:
+    void Answered(const std::function<void(bool)>& done, bool keep)
+    {
+        if (m_mode_window == nullptr)
+        {
+            return;
+        }
+        EndConfirmMode();
+        done(keep);
+    }
+
+    UI::Window* m_mode_window = nullptr;
     pid_t m_beep = 0;
     D::Connection& m_connection;
     UI::Application& m_application;
@@ -371,6 +426,9 @@ int main(int argc, char** argv)
                            [&application, window] { application.Close(window); });
     application.SetSettingChangedHandler([&view](uint32_t serial, std::string_view text)
                                          { view.Heard(serial, text); });
+    application.SetModeHandlers([&view](const D::Wire::Modes& modes) { view.HeardModes(modes); },
+                                [&view](const D::Wire::ModeResult& result)
+                                { view.HeardModeResult(result); });
     view.SetOnMenusChanged([&application, &view] { application.SetMenus(view.Menus()); });
     application.SetMenus(view.Menus());
     const std::string& note = D::Session::LaunchedWith().note;

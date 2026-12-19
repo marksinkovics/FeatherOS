@@ -8,6 +8,7 @@
 #include "user/desktop/compositor/effects.h"
 #include "user/desktop/compositor/pacer.h"
 #include "user/desktop/compositor/seat.h"
+#include "user/desktop/compositor/mode_switch.h"
 #include "user/desktop/compositor/settings_relay.h"
 #include "user/desktop/placement.h"
 #include "user/desktop/scene/scene.h"
@@ -441,6 +442,9 @@ public:
     Graphics::Rectangle OutputBounds() const;
 
     void SetObserver(WindowObserver* observer);
+    // The display's modes for the Settings role's resolution menu; null, or one that cannot
+    // change, refuses every change. Must outlive the server.
+    void SetModeControl(ModeControl* control);
 
     // The output and theme as sent in Welcome, and to every client when they change (D14).
     void SetOutput(int32_t width, int32_t height);
@@ -1093,6 +1097,10 @@ private:
     bool OwnsKeyboard(const Client* client) const;
     Fault OnNotify(Client* client, const Wire::Notify& notify);
     Fault OnSettingSet(Client* client, const Wire::SettingSet& set);
+    Fault OnModesGet(Client* client);
+    Fault OnModeSet(Client* client, const Wire::ModeSet& set);
+    Fault OnModeAnswer(Client* client, const Wire::ModeAnswer& answer);
+    void SendModeResult(const ModeSwitch::Outcome& outcome);
     Fault OnSettingValue(const Wire::SettingValue& value);
     Fault OnRegisterShortcut(Client* client, const Wire::RegisterShortcut& request);
     Fault OnSetLook(Client* client, const Wire::SetLook& look);
@@ -1223,6 +1231,7 @@ private:
     uint64_t m_menu_generation = 0;
     std::deque<Notice> m_notices;
     SettingsRelay m_settings;
+    ModeSwitch m_modes;
     AccessRelay m_access;
     ClientId m_reader = 0;
     uint32_t m_reader_flags = 0;

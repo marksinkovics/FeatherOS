@@ -2,6 +2,7 @@
 
 #include "kernel/arch/aarch64/device_tree.h"
 #include "kernel/display/ramfb.h"
+#include "kernel/display/virtio_gpu_pci.h"
 #include "kernel/firmware/fw_cfg.h"
 #include "kernel/memory/device_memory.h"
 
@@ -68,6 +69,11 @@ FeatherOS::Display::Backend* FindBackend(const void* platform_data,
         return nullptr;
     }
     searched = true;
+
+    if (FeatherOS::Display::Backend* gpu = FeatherOS::Display::FindVirtioGpu(platform_data, frames))
+    {
+        return gpu;
+    }
 
     AArch64::DeviceTree::Range range;
     if (!AArch64::DeviceTree::FindRange(platform_data, FwCfgCompatible, &range) ||

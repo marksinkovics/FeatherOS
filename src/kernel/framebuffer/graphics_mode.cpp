@@ -80,6 +80,18 @@ uint32_t EventQueue::Pop(User::FramebufferEvent* events, uint32_t capacity)
     return taken;
 }
 
+bool EventQueue::Contains(uint8_t kind) const
+{
+    for (uint32_t index = 0; index < m_size; ++index)
+    {
+        if (m_events[(m_head + index) % User::FramebufferEventCapacity].kind == kind)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 uint32_t EventQueue::Size() const
 {
     return m_size;
@@ -262,6 +274,21 @@ void Owners::Show(uint32_t console, uint32_t time_ms)
     slot.queue.Push(StateEvent(User::FramebufferEventShown, time_ms),
                     User::FramebufferEventCapacity);
     slot.shown = true;
+}
+
+void Owners::Resized(uint32_t console, uint32_t time_ms)
+{
+    if (console >= Console::Count || m_slots[console].owner == nullptr)
+    {
+        return;
+    }
+    Slot& slot = m_slots[console];
+    if (slot.queue.Contains(User::FramebufferEventResized))
+    {
+        return;
+    }
+    slot.queue.Push(StateEvent(User::FramebufferEventResized, time_ms),
+                    User::FramebufferEventCapacity);
 }
 
 uint64_t Owners::TakeEvents(const void* owner, User::FramebufferEvent* events, uint32_t capacity)

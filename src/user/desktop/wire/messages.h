@@ -24,8 +24,9 @@ constexpr uint32_t Magic = 0x4B534446; // "FDSK"
 // to 47, events 167 to 171 and the flag ClipboardDrag (docs/design/drag-and-drop.md).
 // 13 is QuitRefuse, request 29, and ShellHint 4. 14 is both sets together. 15 is request 42
 // DocumentDropped, event 139 OpenDocument and the app flag AppTakesDocuments
-// (docs/design/open-running.md).
-constexpr uint32_t Version = 15;
+// (docs/design/open-running.md). 16 is the display modes: requests 67 to 69, events 172 and 173
+// (docs/plans/a4-resolution-menu.md).
+constexpr uint32_t Version = 16;
 
 // The abstract name the compositor listens on; FEATHER_DISPLAY replaces it on both ends.
 constexpr char DefaultDisplayName[] = "feather-desktop";
@@ -136,6 +137,11 @@ enum class Opcode : uint16_t
     AccessEvent = 65,
     AccessAnnounce = 66,
 
+    // The display's resolution, from the Settings role (docs/plans/a4-resolution-menu.md).
+    ModesGet = 67,
+    ModeSet = 68,
+    ModeAnswer = 69,
+
     Welcome = 101,
     Output = 102,
     Theme = 103,
@@ -200,6 +206,8 @@ enum class Opcode : uint16_t
     DragLeave = 169,
     DragDrop = 170,
     DragEnd = 171,
+    Modes = 172,
+    ModeResult = 173,
 };
 
 struct Header
@@ -558,6 +566,7 @@ static_assert(sizeof(Error) == 68 && offsetof(Error, code) == 0 && offsetof(Erro
 #include "user/desktop/wire/time_messages.h"
 #include "user/desktop/wire/capture_messages.h"
 #include "user/desktop/wire/inject_messages.h"
+#include "user/desktop/wire/display_messages.h"
 
 namespace FeatherOS::Desktop::Wire
 {
@@ -685,6 +694,10 @@ union Body
     InjectKey inject_key;
     InjectPointer inject_pointer;
     Injected injected;
+    ModeSet mode_set;
+    ModeAnswer mode_answer;
+    Modes modes;
+    ModeResult mode_result;
 };
 
 struct Message

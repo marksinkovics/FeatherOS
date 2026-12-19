@@ -540,6 +540,29 @@ static_assert(sizeof(FramebufferPresentRequest) == 32 &&
                   offsetof(FramebufferPresentRequest, height) == 24 &&
                   offsetof(FramebufferPresentRequest, flags) == 28,
               "the kernel and the C library share FramebufferPresentRequest");
+// Display modes. GetModes (argument: a FramebufferModes) works at any time; SetMode (argument: a
+// FramebufferMode) only for the console's owner, and changes the size of every console's screen.
+// The owner then reads a Resized event (code 0): GetInfo gives the new size, and the pixels it
+// presented before are gone.
+constexpr uint64_t FramebufferGetModes = 0x4604;
+constexpr uint64_t FramebufferSetMode = 0x4605;
+constexpr uint8_t FramebufferEventResized = 5;
+constexpr uint32_t MaximumFramebufferModes = 16;
+struct FramebufferMode
+{
+    uint32_t width;
+    uint32_t height;
+};
+// changeable is 0 when the display keeps its size; modes then lists the current size only.
+struct FramebufferModes
+{
+    uint32_t count;
+    uint32_t changeable;
+    FramebufferMode modes[MaximumFramebufferModes];
+};
+static_assert(sizeof(FramebufferMode) == 8 && sizeof(FramebufferModes) == 8 + 8 * 16 &&
+                  offsetof(FramebufferModes, modes) == 8,
+              "the kernel and the C library share FramebufferModes");
 // Duplicate flags: replace exactly the target descriptor, as dup2 does, rather than taking the
 // lowest free one at or above it; and mark the new descriptor close-on-exec.
 constexpr uint64_t DuplicateExact = 1U << 0;

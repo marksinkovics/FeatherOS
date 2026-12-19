@@ -109,6 +109,10 @@ public:
     // Dispatch, in order; at most 64 wait.
     void
     SetSettingChangedHandler(std::function<void(uint32_t serial, std::string_view text)> handler);
+    // The display's modes and the end of a trial of one, only heard by a process with the Settings
+    // role. Called outside Dispatch, in order; at most 16 wait.
+    void SetModeHandlers(std::function<void(const Desktop::Wire::Modes&)> modes,
+                         std::function<void(const Desktop::Wire::ModeResult&)> result);
     // The shell's lists and keys; only a process with the Shell role that attached is sent any.
     void SetShellListener(Desktop::ShellListener* listener);
 
@@ -169,6 +173,7 @@ private:
             Clipboard,
             Setting,
             Document,
+            Display,
         };
         Kind kind;
         uint32_t first;
@@ -209,6 +214,8 @@ private:
     uint32_t m_tick_interval = 0;
     uint64_t m_tick_due = 0;
     std::function<void(uint32_t, std::string_view)> m_setting_handler;
+    std::function<void(const Desktop::Wire::Modes&)> m_modes_handler;
+    std::function<void(const Desktop::Wire::ModeResult&)> m_mode_result_handler;
     std::optional<MenuBarModel> m_menus;
     uint32_t m_menu_serial = 0;
     std::vector<Desktop::Wire::MenuItem> m_sent_menu;

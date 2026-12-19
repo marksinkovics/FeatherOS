@@ -121,6 +121,38 @@ public:
         Queue(Pending::Kind::Setting, 0, 0);
     }
 
+    void OnModes(const Desktop::Wire::Modes& modes) override
+    {
+        if (m_application.m_modes_handler && m_display.size() < MaxQueuedDisplay)
+        {
+            m_display.push_back({true, modes, {}});
+            Queue(Pending::Kind::Display, 0, 0);
+        }
+    }
+
+    void OnModeResult(const Desktop::Wire::ModeResult& result) override
+    {
+        if (m_application.m_mode_result_handler && m_display.size() < MaxQueuedDisplay)
+        {
+            m_display.push_back({false, {}, result});
+            Queue(Pending::Kind::Display, 0, 0);
+        }
+    }
+
+    struct DisplayNote
+    {
+        bool list;
+        Desktop::Wire::Modes modes;
+        Desktop::Wire::ModeResult result;
+    };
+
+    DisplayNote TakeDisplay()
+    {
+        DisplayNote next = m_display.front();
+        m_display.pop_front();
+        return next;
+    }
+
     std::pair<uint32_t, std::string> TakeSetting()
     {
         std::pair<uint32_t, std::string> next = std::move(m_settings.front());
@@ -312,6 +344,7 @@ private:
 
     static constexpr int ClipboardRoomMs = 250;
     static constexpr size_t MaxQueuedSettings = 64;
+    static constexpr size_t MaxQueuedDisplay = 16;
 
     Application& m_application;
     Desktop::ShellListener* m_shell = nullptr;
@@ -320,6 +353,7 @@ private:
     Desktop::Wire::ClipboardAssembly m_assembly;
     ClipboardContent m_answer;
     std::deque<std::pair<uint32_t, std::string>> m_settings;
+    std::deque<DisplayNote> m_display;
     std::deque<std::pair<uint32_t, std::string>> m_documents;
 };
 
@@ -424,6 +458,13 @@ void Application::SetSettingChangedHandler(
     std::function<void(uint32_t serial, std::string_view text)> handler)
 {
     m_setting_handler = std::move(handler);
+}
+
+void Application::SetModeHandlers(std::function<void(const Desktop::Wire::Modes&)> modes,
+                                  std::function<void(const Desktop::Wire::ModeResult&)> result)
+{
+    m_modes_handler = std::move(modes);
+    m_mode_result_handler = std::move(result);
 }
 
 void Application::SetShellListener(Desktop::ShellListener* listener)
@@ -765,6 +806,19 @@ void Application::ProcessPending()
                 if (m_setting_handler)
                 {
                     m_setting_handler(serial, text);
+                }
+                break;
+            }
+            case Pending::Kind::Display:
+            {
+                const Events::DisplayNote note = m_events->TakeDisplay();
+                if (note.list && m_modes_handler)
+                {
+                    m_modes_handler(note.modes);
+                }
+                else if (!note.list && m_mode_result_handler)
+                {
+                    m_mode_result_handler(note.result);
                 }
                 break;
             }

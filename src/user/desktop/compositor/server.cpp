@@ -73,6 +73,9 @@ uint32_t RoleNeeded(Opcode opcode)
     case Opcode::SettingValue:
         return Session::RoleShell;
     case Opcode::SettingSet:
+    case Opcode::ModesGet:
+    case Opcode::ModeSet:
+    case Opcode::ModeAnswer:
         return Session::RoleSettings;
     case Opcode::TasksAttach:
         return Session::RoleTasks;
@@ -736,6 +739,7 @@ void Server::Teardown(Client* client)
         EndInjection();
     }
     m_settings.DropClient(client->id);
+    m_modes.DropClient(client->id);
     if (client->id == m_reader)
     {
         DropReader();
@@ -1180,6 +1184,7 @@ void Server::Tick(int64_t now)
     m_clipboard.Expire(m_now);
     m_drag.Tick(m_now);
     m_settings.Expire(m_now);
+    SendModeResult(m_modes.Expire(m_now));
     ExpireAccess();
     UpdateGuards();
     UpdateRing();
@@ -1285,6 +1290,10 @@ int64_t Server::NextDeadline() const
         next = due;
     }
     if (const int64_t due = m_settings.Deadline(); due >= 0 && (next < 0 || due < next))
+    {
+        next = due;
+    }
+    if (const int64_t due = m_modes.Deadline(); due >= 0 && (next < 0 || due < next))
     {
         next = due;
     }
@@ -1652,6 +1661,12 @@ Server::Fault Server::Handle(Client* client, const Wire::Message& message)
         return OnNotify(client, body.notify);
     case Opcode::SettingSet:
         return OnSettingSet(client, body.setting_set);
+    case Opcode::ModesGet:
+        return OnModesGet(client);
+    case Opcode::ModeSet:
+        return OnModeSet(client, body.mode_set);
+    case Opcode::ModeAnswer:
+        return OnModeAnswer(client, body.mode_answer);
     case Opcode::SettingValue:
         return OnSettingValue(body.setting_value);
     case Opcode::RegisterShortcut:

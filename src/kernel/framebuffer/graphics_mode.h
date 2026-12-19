@@ -30,8 +30,8 @@ struct Clipped
 uint64_t Clip(const User::FramebufferPresentRequest& request, uint32_t screen_width,
               uint32_t screen_height, Clipped* clipped);
 
-// Two slots stay free for Shown and Hidden, which key events never take.
-constexpr uint32_t KeyEventLimit = User::FramebufferEventCapacity - 2;
+// Three slots stay free for Shown, Hidden and Resized, which key events never take.
+constexpr uint32_t KeyEventLimit = User::FramebufferEventCapacity - 3;
 
 static_assert(Input::Modifier::Shift == User::FramebufferModifierShift &&
                   Input::Modifier::Control == User::FramebufferModifierControl &&
@@ -48,6 +48,7 @@ public:
     bool Push(const User::FramebufferEvent& event, uint32_t limit);
     uint32_t Pop(User::FramebufferEvent* events, uint32_t capacity);
     uint32_t Size() const;
+    bool Contains(uint8_t kind) const;
     uint32_t Dropped() const;
     void Clear();
 
@@ -87,6 +88,9 @@ public:
     // or if already hidden.
     void Hide(uint32_t console, uint8_t modifiers, uint32_t time_ms);
     void Show(uint32_t console, uint32_t time_ms);
+    // Queues Resized for the console's owner, unless one is queued already. Nothing without an
+    // owner.
+    void Resized(uint32_t console, uint32_t time_ms);
     // Up to capacity events, oldest first; SyscallErrorInvalidArgument if owner holds no console.
     uint64_t TakeEvents(const void* owner, User::FramebufferEvent* events, uint32_t capacity);
     uint32_t PendingEvents(const void* owner) const;

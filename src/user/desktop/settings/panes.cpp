@@ -398,6 +398,14 @@ constexpr Row DisplayScaleRows[] = {
      InterfaceScaleOptions,
      {},
      "scale"},
+    {"resolution",
+     "Resolution",
+     "Applies at once; goes back after 15 seconds unless you keep it.",
+     Control::Mode,
+     {},
+     {},
+     {},
+     "resolution"},
 };
 
 constexpr Pane Table[] = {

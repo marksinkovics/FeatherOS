@@ -48,10 +48,12 @@ _usage() {
     printf 'EXPECT_CALIBRATE=hpet|pmtimer|pit|unavailable|agree|noarat (tests only) are the log lines a run must show before a TIMER run ends: the source that served the LAPIC timer (the LAPIC tick needs ARAT; QEMU_CPU=qemu64,+arat), that the one asked for was absent, or that without ARAT the PIT ticks.\n'
     printf 'KERNEL_STORAGE=ro|rw puts storage=ro or storage=rw on it (NVMe and AHCI disks read-only, or writable on real hardware too).\n'
     printf 'SCREEN=WxH sets the ISO'"'"'s Limine resolution (default 1024x768; each side 320 to 16384); the console and /dev/fb0 take the size the firmware grants.\n'
+    printf 'DISPLAY_DEVICE=virtio-gpu (tests and the desktop run) gives QEMU a virtio-gpu PCI device instead of VGA (x86-64) or ramfb (AArch64).\n'
     printf 'SCREEN_SIZE_TEST=ON boots at 1920x1080 on both architectures unless SCREEN is set.\n'
+    printf 'SCREEN_RESIZE_TEST=ON boots at 1920x1080 (or SCREEN), has fbtest change the display to 1024x768 and checks the console after it (needs DISPLAY_DEVICE=virtio-gpu).\n'
     printf 'SCREEN_GRANTED=WxH (tests only) is the size the guest is expected to have when SCREEN is refused.\n'
     printf 'COMPOSITOR_TEST=ON runs the compositor with a USB tablet and compares the screen with guirender desktop (needs ./build.sh unit-test first); COMPOSITOR_SCALE=2000 starts it with --scale 2000 and renders guirender with the same scale.\n'
-    printf 'WM_TEST=ON runs the compositor'"'"'s window management (decorated windows, the window menu, Force Quit) and compares the screen with guirender desktop; WM_PART=frames (decorated windows and the window menu), forcequit (Force Quit of a hung client) or resize (the handles and the size requests) or zones (the snap zones, their preview, the Super arrows and the window menu rows) or motion (every transition held at 60 ms and at 200 ms, ended by Ctrl+Alt+End) or spaces (workspaces: the digit keys, the window menu Move to rows and the switch held at 60 ms) or switcher (Super+Tab: minimized windows brought back, the keys, a click, Escape, Hidden, a window that ends, a window that draws all the time) or overview (Super+O: the grid of three and of four windows, the fade held, hover, Tab, a drag to a workspace, Add, the x and clicks, Escape, Hidden, the switcher and a digit) or layers (a stand-in for the shell with a bar and a dock: their zones, boxes and the grace after its end) or shell (a stand-in for the shell that asks for what it must not get, and Force Quit of an app that answers and of one that hangs), or robust (50 clients killed mid-resize, the hostile modes under a drag, the switcher, the overview and held transitions, Alt+F2 in each; not part of the default run), the first ten when unset (needs ./build.sh unit-test first).\n'
+    printf 'WM_TEST=ON runs the compositor'"'"'s window management (decorated windows, the window menu, Force Quit) and compares the screen with guirender desktop; WM_PART=frames (decorated windows and the window menu), forcequit (Force Quit of a hung client) or resize (the handles and the size requests) or zones (the snap zones, their preview, the Super arrows and the window menu rows) or motion (every transition held at 60 ms and at 200 ms, ended by Ctrl+Alt+End) or spaces (workspaces: the digit keys, the window menu Move to rows and the switch held at 60 ms) or switcher (Super+Tab: minimized windows brought back, the keys, a click, Escape, Hidden, a window that ends, a window that draws all the time) or overview (Super+O: the grid of three and of four windows, the fade held, hover, Tab, a drag to a workspace, Add, the x and clicks, Escape, Hidden, the switcher and a digit) or layers (a stand-in for the shell with a bar and a dock: their zones, boxes and the grace after its end) or shell (a stand-in for the shell that asks for what it must not get, and Force Quit of an app that answers and of one that hangs), or robust (50 clients killed mid-resize, the hostile modes under a drag, the switcher, the overview and held transitions, Alt+F2 in each; not part of the default run) or mode (a window snapped to the left half follows the work area when the display changes mode and back, needs DISPLAY_DEVICE=virtio-gpu; not part of the default run), the first ten when unset (needs ./build.sh unit-test first).\n'
     printf 'COMPOSITOR_STATS_TEST=ON drags a window 200 steps with compositor --stats, checks the picture and prints the timing lines; COMPOSITOR_STATS_ACTIVITY=drag|resize|transition|switcher|overview picks what the stretch holds (resize: 200 steps of a handle, transition: workspace switches, switcher and overview: 200 pointer steps over eight windows); BUILD_TYPE and SCREEN choose the build (needs ./build.sh unit-test first).\n'
     printf 'COMPOSITOR_HOSTILE_TEST=ON runs the compositor against misbehaving clients (wintest --crash, --flood, ...) and checks its picture and resources (needs ./build.sh unit-test first).\n'
     printf 'SPLASH_TEST=ON boots the splash with the kernel hook SPLASH_PART names (frames, the default: the boot holds each of\n'
@@ -214,7 +216,7 @@ _kernel_test_mode() {
 # firmware does not list through the kernel's own ramfb mode set.
 _screen_size() {
     local default=1024x768
-    if _is_on "${SCREEN_SIZE_TEST:-OFF}"; then
+    if _is_on "${SCREEN_SIZE_TEST:-OFF}" || _is_on "${SCREEN_RESIZE_TEST:-OFF}"; then
         default=1920x1080
     fi
     local screen="${SCREEN:-$default}"
@@ -865,6 +867,9 @@ run() {
         if _session_wanted; then
             run_args+=(--usb-input)
         fi
+        if [[ "${DISPLAY_DEVICE:-default}" == virtio-gpu ]]; then
+            run_args+=(--display-device virtio-gpu)
+        fi
         python3 "$SCRIPT_DIR/tools/qemu_run.py" \
             --arch aarch64 \
             --firmware "$firmware" \
@@ -885,6 +890,9 @@ run() {
         fi
         if _session_wanted; then
             run_args+=(--usb-input)
+        fi
+        if [[ "${DISPLAY_DEVICE:-default}" == virtio-gpu ]]; then
+            run_args+=(--display-device virtio-gpu)
         fi
         python3 "$SCRIPT_DIR/tools/qemu_run.py" \
             --arch x86_64 \
@@ -967,6 +975,9 @@ smoke_test() {
     fi
     if _is_on "${SCREEN_SIZE_TEST:-OFF}"; then
         smoke_args+=(--expect-screen-size)
+    fi
+    if _is_on "${SCREEN_RESIZE_TEST:-OFF}"; then
+        smoke_args+=(--expect-screen-resize)
     fi
     if _is_on "${FONTS_TEST:-OFF}"; then
         smoke_args+=(--expect-fonts)
@@ -1111,6 +1122,15 @@ smoke_test() {
             ;;
         *)
             _err "NIC must be virtio or e1000e, not '$NIC'."
+            exit 1
+            ;;
+    esac
+    case "${DISPLAY_DEVICE:-default}" in
+        default | virtio-gpu)
+            smoke_args+=(--display-device "${DISPLAY_DEVICE:-default}")
+            ;;
+        *)
+            _err "DISPLAY_DEVICE must be default or virtio-gpu, not '$DISPLAY_DEVICE'."
             exit 1
             ;;
     esac

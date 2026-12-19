@@ -3,6 +3,7 @@
 #include "kernel/arch/fine_counter.h"
 #include "kernel/arch/serial.h"
 #include "kernel/cpu.h"
+#include "kernel/display/backend.h"
 #include "kernel/files.h"
 #include "kernel/filesystem/devices.h"
 #include "kernel/filesystem/initramfs.h"
@@ -61,6 +62,9 @@ constexpr char SplashFileName[] = "gui/boot.ffbp";
 std::atomic<bool> splash_up = false;
 // Console 0's screen, which screens[0] only gets in Initialize.
 Term* splash_term GUARDED_BY(display_lock) = nullptr;
+// A host window resizes after our own SetMode; following that would bounce the mode.
+constexpr uint64_t FollowQuietMs = 3000;
+uint64_t follow_quiet_until_ms GUARDED_BY(display_lock) = 0;
 Framebuffer* splash_framebuffer GUARDED_BY(display_lock) = nullptr;
 constinit Splash::Player splash_player GUARDED_BY(display_lock);
 // Not on the stack: the tick runs on a 16 KiB one.
@@ -819,6 +823,7 @@ uint64_t StatusTaskMain(void*)
     for (;;)
     {
         SplashHousekeeping();
+        FollowDisplayHost();
         if (Time::TickCount() >= next_sample_tick)
         {
             const CpuSample current = TakeCpuSample();
@@ -1046,6 +1051,136 @@ void DisplaySize(uint32_t* width, uint32_t* height)
 {
     *width = display_framebuffer == nullptr ? 0 : display_framebuffer->GetWidth();
     *height = display_framebuffer == nullptr ? 0 : display_framebuffer->GetHeight();
+}
+
+namespace
+{
+
+// The back buffer and the backend's pixels are one size at a time, so the consoles, the owners and
+// the framebuffer change together under display_lock.
+uint64_t ApplyModeLocked(Display::Size size) REQUIRES(display_lock)
+{
+    Display::Backend* backend =
+        display_framebuffer == nullptr ? nullptr : display_framebuffer->backend();
+    if (backend == nullptr || !backend->CanChangeMode())
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    if (splash_up.load(std::memory_order_relaxed))
+    {
+        return User::SyscallErrorBusy;
+    }
+    const uint64_t bytes = backend->BackBufferBytes(size);
+    if (bytes == 0 || bytes > display_framebuffer->capacity())
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    Display::Screen screen{};
+    if (backend->SetMode(size, &screen) != Display::Refusal::None)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    if (!display_framebuffer->resize(screen))
+    {
+        Panic("Display mode does not fit the back buffer");
+    }
+    const uint32_t now = EventTime();
+    for (uint32_t console = 0; console < Count; ++console)
+    {
+        if (screens[console].term != nullptr)
+        {
+            screens[console].term->Resize();
+        }
+        owners.Resized(console, now);
+        Scheduler::WakeAll(event_waiters[console]);
+    }
+    return 0;
+}
+
+void AnnounceModeChange()
+{
+    for (uint32_t console = 0; console < Count; ++console)
+    {
+        const Term* term = screens[console].term;
+        if (term != nullptr && term->ContentRows() != 0)
+        {
+            console_terminals[console].SetSize(term->ContentRows(), term->Columns());
+        }
+    }
+    Poll::Notify();
+    NotifyStatusChanged();
+}
+
+} // namespace
+
+void DisplayModes(User::FramebufferModes* modes)
+{
+    *modes = {};
+    Sync::SpinLockGuard guard(display_lock);
+    const Display::Backend* backend =
+        display_framebuffer == nullptr ? nullptr : display_framebuffer->backend();
+    if (backend != nullptr && backend->CanChangeMode())
+    {
+        modes->changeable = 1;
+        for (uint32_t index = 0;
+             index < backend->ModeCount() && modes->count < User::MaximumFramebufferModes; ++index)
+        {
+            Display::Size size{};
+            if (backend->ModeAt(index, &size))
+            {
+                modes->modes[modes->count++] = {size.width, size.height};
+            }
+        }
+        return;
+    }
+    if (display_framebuffer != nullptr)
+    {
+        modes->count = 1;
+        modes->modes[0] = {display_framebuffer->GetWidth(), display_framebuffer->GetHeight()};
+    }
+}
+
+uint64_t SetDisplayMode(const void* owner, uint32_t width, uint32_t height)
+{
+    {
+        Sync::SpinLockGuard guard(display_lock);
+        if (owners.ConsoleOf(owner) == Count)
+        {
+            return User::SyscallErrorInvalidArgument;
+        }
+        const uint64_t result = ApplyModeLocked({width, height});
+        if (result != 0)
+        {
+            return result;
+        }
+        follow_quiet_until_ms = Time::UptimeMilliseconds() + FollowQuietMs;
+    }
+    AnnounceModeChange();
+    return 0;
+}
+
+void FollowDisplayHost()
+{
+    if (display_framebuffer == nullptr || Panicked() || splash_up.load(std::memory_order_relaxed))
+    {
+        return;
+    }
+    {
+        Sync::SpinLockGuard guard(display_lock);
+        Display::Backend* backend = display_framebuffer->backend();
+        Display::Size size{};
+        if (backend != nullptr && Time::UptimeMilliseconds() < follow_quiet_until_ms)
+        {
+            backend->AcceptHostSize();
+            return;
+        }
+        if (backend == nullptr || !backend->CanChangeMode() || !backend->PollPreferredMode(&size) ||
+            ApplyModeLocked(size) != 0)
+        {
+            return;
+        }
+    }
+    AnnounceModeChange();
 }
 
 uint64_t AcquireDisplay(uint32_t console, const void* owner, uint64_t flags)
@@ -1308,6 +1443,10 @@ void RevealForPanic(const char* reason)
     terms[0].ResetModes();
     terms[0].SetShown(true);
     DrawPanicScreen(terms[0], reason);
+    if (display_framebuffer != nullptr)
+    {
+        display_framebuffer->flush();
+    }
 }
 
 void PrepareSplash(Term* term, Framebuffer* framebuffer)

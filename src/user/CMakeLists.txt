@@ -182,6 +182,8 @@ add_library(featheros_user_support STATIC
     desktop/compositor/server.cpp
     desktop/compositor/server_access.cpp
     desktop/compositor/server_time.cpp
+    desktop/compositor/server_display.cpp
+    desktop/compositor/mode_switch.cpp
     desktop/compositor/server_guard.cpp
     desktop/compositor/server_inject.cpp
     desktop/compositor/server_capture.cpp
@@ -264,6 +266,7 @@ add_library(featheros_user_support STATIC
     desktop/wire/clipboard_messages.cpp
     desktop/wire/drag_messages.cpp
     desktop/wire/time_messages.cpp
+    desktop/wire/display_messages.cpp
     desktop/wire/capture_messages.cpp
     desktop/wire/inject_messages.cpp
     desktop/wire/decoder.cpp

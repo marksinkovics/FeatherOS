@@ -91,6 +91,10 @@ public:
     // is the one the process gave its SettingSet, 0 for a change it did not ask for. The text is
     // `key=value`, `key=` for a refusal, and has passed Wire::ValidSettingValue.
     virtual void OnSettingChanged(const Wire::SettingValue& value);
+    // The display's modes and the end of a trial of one (docs/plans/a4-resolution-menu.md), only
+    // to a process with the Settings role; both have passed their Valid function.
+    virtual void OnModes(const Wire::Modes& modes);
+    virtual void OnModeResult(const Wire::ModeResult& result);
     // A reader attached or left: Wire::AccessQueriesMayCome, Wire::AccessSendFocusEvents, 0 for
     // none.
     virtual void OnAccessState(uint32_t flags);
@@ -280,6 +284,10 @@ public:
     // AppSetting brought it (0 for a change of its own).
     bool SettingSet(uint32_t serial, const char* text);
     bool SettingValue(uint32_t serial, const char* text);
+    // The Settings role's resolution requests; the answers are OnModes and OnModeResult.
+    bool ModesGet();
+    bool ModeSet(uint32_t width, uint32_t height);
+    bool ModeAnswer(bool keep);
     // A notification (M42 1.9, any client): `text` is the title, a newline and the body. Sent as it
     // is; the toolkit's Notify cleans what a program passes. More than a burst of 8 and then 4 a
     // second are dropped by the compositor, silently.

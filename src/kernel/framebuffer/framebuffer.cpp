@@ -85,20 +85,65 @@ bool Framebuffer::init(const FeatherOS::Display::Screen& screen, uint8_t* back_b
     {
         return false;
     }
+    m_backbuffer = back_buffer;
+    m_backbuffer_capacity = capacity;
+    m_backend = nullptr;
+    Apply(screen);
+    return true;
+}
 
+bool Framebuffer::resize(const FeatherOS::Display::Screen& screen)
+{
+    const size_t required = RequiredBytes(screen);
+    if (required == 0 || m_backbuffer == nullptr || required > m_backbuffer_capacity)
+    {
+        return false;
+    }
+    Apply(screen);
+    m_presenter.Attach(m_backend);
+    return true;
+}
+
+void Framebuffer::Apply(const FeatherOS::Display::Screen& screen)
+{
     m_addr = screen.pixels;
     m_width = screen.width;
     m_height = screen.height;
     m_pitch = screen.pitch;
     m_format = screen.format;
-    m_backbuffer = back_buffer;
-    m_backbuffer_capacity = capacity;
     m_backbuffer_len = m_height * m_pitch;
+    m_presenter.Attach(nullptr);
     for (uint32_t byte = 0; byte < m_backbuffer_len; ++byte)
     {
         m_backbuffer[byte] = 0;
     }
-    return true;
+}
+
+size_t Framebuffer::capacity() const
+{
+    return m_backbuffer_capacity;
+}
+
+FeatherOS::Display::Backend* Framebuffer::backend() const
+{
+    return m_backend;
+}
+
+void Framebuffer::attachBackend(FeatherOS::Display::Backend* backend, uint64_t (*clock)())
+{
+    m_clock = clock;
+    m_backend = backend;
+    m_presenter.Attach(backend);
+}
+
+void Framebuffer::flush()
+{
+    m_presenter.Flush();
+}
+
+void Framebuffer::present(uint32_t x, uint32_t y, uint32_t width, uint32_t height)
+{
+    m_presenter.Submit({x, y, width, height}, m_clock != nullptr ? m_clock() : 0);
 }
 
 void Framebuffer::clear(uint32_t color)
@@ -142,6 +187,7 @@ void Framebuffer::draw(uint32_t y, uint32_t height)
     const size_t offset = static_cast<size_t>(m_pitch) * y;
     FeatherOS::String::CopyForward(m_addr + offset, m_backbuffer + offset,
                                    static_cast<size_t>(m_pitch) * height);
+    present(0, y, m_width, height);
 }
 
 void Framebuffer::draw(uint32_t x, uint32_t y, uint32_t width, uint32_t height)
@@ -165,6 +211,7 @@ void Framebuffer::draw(uint32_t x, uint32_t y, uint32_t width, uint32_t height)
     {
         FeatherOS::String::CopyForward(m_addr + offset, m_backbuffer + offset, bytes);
     }
+    present(x, y, width, height);
 }
 
 uint32_t Framebuffer::packColor(uint32_t color) const

@@ -51,6 +51,7 @@ def NicDevice(args):
 
 def Command(qemu, args, case):
     command = [qemu]
+    virtio_gpu = getattr(args, "display_device", "default") == "virtio-gpu"
     if args.arch == "aarch64":
         command.extend(
             [
@@ -66,16 +67,21 @@ def Command(qemu, args, case):
                 "virtio-mmio.force-legacy=false",
                 "-bios",
                 args.firmware,
-                "-device",
-                "ramfb",
             ]
         )
+        if virtio_gpu:
+            command.extend(["-device", "virtio-gpu-pci"])
+        else:
+            command.extend(["-device", "ramfb"])
         if case.virtio_keyboard:
             command.extend(["-device", "virtio-keyboard-device"])
     else:
         command.extend(
             ["-m", "2G", "-smp", str(QEMU_CPU_COUNT), "-boot", "order=d"]
         )
+        if virtio_gpu:
+            # No VGA, so the kernel's backend gives the screen.
+            command.extend(["-vga", "none", "-device", "virtio-gpu-pci"])
         if args.cpu:
             command.extend(["-cpu", args.cpu])
         if args.firmware:

@@ -20,6 +20,8 @@ void AppHandler::OnMenuChosen(uint32_t, uint32_t) {}
 void AppHandler::OnNotifyActivated(uint32_t) {}
 void AppHandler::OnClipboardData(const Desktop::Wire::ClipboardSet&) {}
 void AppHandler::OnSettingChanged(const Desktop::Wire::SettingValue&) {}
+void AppHandler::OnModes(const Desktop::Wire::Modes&) {}
+void AppHandler::OnModeResult(const Desktop::Wire::ModeResult&) {}
 
 PeerClock::PeerClock(Desktop::Connection& connection) : m_connection(connection) {}
 
@@ -626,6 +628,22 @@ void ConnectionHub::OnSettingChanged(const Desktop::Wire::SettingValue& value)
     if (m_handler != nullptr)
     {
         m_handler->OnSettingChanged(value);
+    }
+}
+
+void ConnectionHub::OnModes(const Desktop::Wire::Modes& modes)
+{
+    if (m_handler != nullptr)
+    {
+        m_handler->OnModes(modes);
+    }
+}
+
+void ConnectionHub::OnModeResult(const Desktop::Wire::ModeResult& result)
+{
+    if (m_handler != nullptr)
+    {
+        m_handler->OnModeResult(result);
     }
 }
 

@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "kernel/config.h"
+#include "kernel/display/presenter.h"
 #include "kernel/display/screen.h"
 #include "user/text/font_data.h"
 
@@ -22,6 +23,19 @@ public:
     // must the screen's pixels. Fails for a mode RequiredBytes gives 0 for, or one whose
     // pitch * height exceeds capacity.
     bool init(const FeatherOS::Display::Screen& screen, uint8_t* back_buffer, size_t capacity);
+    // Makes every copy to the screen's pixels followed by a Present of its rectangle on backend,
+    // which must outlive the framebuffer. clock gives the time in milliseconds; it is only called
+    // for a backend with a frame period. Null backend: copies only.
+    // Shows another size on the same back buffer, which is cleared; the pixels of screen must
+    // outlive the framebuffer. False, with nothing changed, when the mode does not fit init's
+    // capacity. The backend stays attached.
+    bool resize(const FeatherOS::Display::Screen& screen);
+    size_t capacity() const;
+    FeatherOS::Display::Backend* backend() const;
+    void attachBackend(FeatherOS::Display::Backend* backend, uint64_t (*clock)());
+    // Presents what a frame period still holds back, whatever the time. Takes no lock and
+    // allocates nothing, so panic may call it.
+    void flush();
     // pitch * height, or 0 for a mode init refuses whatever the capacity.
     static size_t RequiredBytes(const FeatherOS::Display::Screen& screen);
     void clear(uint32_t color = FeatherOS::Color::Black);
@@ -52,6 +66,8 @@ public:
     uint32_t packColor(uint32_t color) const;
 
 private:
+    void present(uint32_t x, uint32_t y, uint32_t width, uint32_t height);
+    void Apply(const FeatherOS::Display::Screen& screen);
     void writePixel(uint8_t* destination, uint32_t pixel) const;
     void fillSpan(uint8_t* destination, uint32_t count, uint32_t pixel) const;
 
@@ -63,6 +79,9 @@ private:
     uint8_t* m_backbuffer;
     size_t m_backbuffer_capacity;
     uint32_t m_backbuffer_len;
+    FeatherOS::Display::Presenter m_presenter;
+    uint64_t (*m_clock)() = nullptr;
+    FeatherOS::Display::Backend* m_backend = nullptr;
 };
 
 #endif

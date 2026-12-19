@@ -44,7 +44,14 @@ static_assert(FB_EVENT_RELEASE == FeatherOS::User::FramebufferEventRelease &&
 static_assert(FB_GET_INFO == FeatherOS::User::FramebufferGetInfo &&
               FB_ACQUIRE == FeatherOS::User::FramebufferAcquire &&
               FB_PRESENT == FeatherOS::User::FramebufferPresent &&
-              FB_RELEASE == FeatherOS::User::FramebufferRelease);
+              FB_RELEASE == FeatherOS::User::FramebufferRelease &&
+              FB_GET_MODES == FeatherOS::User::FramebufferGetModes &&
+              FB_SET_MODE == FeatherOS::User::FramebufferSetMode &&
+              FB_EVENT_RESIZED == FeatherOS::User::FramebufferEventResized &&
+              FB_MAX_MODES == FeatherOS::User::MaximumFramebufferModes);
+static_assert(sizeof(fb_mode) == sizeof(FeatherOS::User::FramebufferMode) &&
+              sizeof(fb_modes) == sizeof(FeatherOS::User::FramebufferModes) &&
+              offsetof(fb_modes, modes) == offsetof(FeatherOS::User::FramebufferModes, modes));
 
 static_assert(sizeof(audio_info) == sizeof(FeatherOS::User::AudioInfo) &&
               offsetof(audio_info, total_underruns) ==
@@ -76,7 +83,7 @@ bool IsFramebufferRequest(unsigned long request)
 bool TakesArgument(unsigned long request)
 {
     return request == FB_GET_INFO || request == FB_PRESENT || request == FB_ACQUIRE ||
-           IsAudioRequest(request);
+           request == FB_GET_MODES || request == FB_SET_MODE || IsAudioRequest(request);
 }
 
 } // namespace

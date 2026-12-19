@@ -44,6 +44,12 @@ def main():
         help="The network card: virtio-net or Intel e1000e (82574L)",
     )
     parser.add_argument(
+        "--display-device",
+        choices=("default", "virtio-gpu"),
+        default="default",
+        help="The display: VGA (x86-64) or ramfb (AArch64), or virtio-gpu",
+    )
+    parser.add_argument(
         "--build-dir", required=True, help="The build's folder, build/<arch>"
     )
     parser.add_argument(

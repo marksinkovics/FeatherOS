@@ -24,6 +24,7 @@ using FeatherOS::User::FramebufferEventHidden;
 using FeatherOS::User::FramebufferEventPress;
 using FeatherOS::User::FramebufferEventRelease;
 using FeatherOS::User::FramebufferEventRepeat;
+using FeatherOS::User::FramebufferEventResized;
 using FeatherOS::User::FramebufferEventShown;
 using FeatherOS::User::FramebufferPresentRequest;
 using FeatherOS::User::SyscallErrorBusy;
@@ -258,12 +259,13 @@ TEST_CASE("EventQueue refuses and counts what does not fit, key events earlier t
     {
         REQUIRE(queue.Push(Event(1, 1), KeyEventLimit));
     }
-    REQUIRE(KeyEventLimit == 62);
+    REQUIRE(KeyEventLimit == 61);
     REQUIRE_FALSE(queue.Push(Event(2, 1), KeyEventLimit));
     REQUIRE_FALSE(queue.Push(Event(2, 1), KeyEventLimit));
     REQUIRE(queue.Dropped() == 2);
     REQUIRE(queue.Push(Event(0, FramebufferEventHidden), 64));
     REQUIRE(queue.Push(Event(0, FramebufferEventShown), 64));
+    REQUIRE(queue.Push(Event(0, FramebufferEventResized), 64));
     REQUIRE_FALSE(queue.Push(Event(0, FramebufferEventHidden), 64));
     REQUIRE(queue.Size() == 64);
     REQUIRE(queue.Dropped() == 3);
@@ -272,8 +274,9 @@ TEST_CASE("EventQueue refuses and counts what does not fit, key events earlier t
     REQUIRE(queue.Pop(taken, 1) == 1);
     REQUIRE(taken[0].code == 1);
     REQUIRE(queue.Pop(taken, 100) == 63);
-    REQUIRE(taken[61].kind == FramebufferEventHidden);
-    REQUIRE(taken[62].kind == FramebufferEventShown);
+    REQUIRE(taken[60].kind == FramebufferEventHidden);
+    REQUIRE(taken[61].kind == FramebufferEventShown);
+    REQUIRE(taken[62].kind == FramebufferEventResized);
     REQUIRE(queue.Size() == 0);
     REQUIRE(queue.Pop(taken, 100) == 0);
     REQUIRE(queue.Dropped() == 3);
@@ -417,8 +420,8 @@ TEST_CASE("Release discards the queue and the count, and a non-owner's TakeEvent
     {
         REQUIRE(owners.DeliverKey(3, Key(30, KeyTransition::Press), index));
     }
-    REQUIRE(owners.PendingEvents(&owner) == 62);
-    REQUIRE(owners.DroppedEvents(&owner) == 9);
+    REQUIRE(owners.PendingEvents(&owner) == 61);
+    REQUIRE(owners.DroppedEvents(&owner) == 10);
     REQUIRE(owners.TakeEvents(&stranger, events, 4) == SyscallErrorInvalidArgument);
     REQUIRE(owners.PendingEvents(&stranger) == 0);
     REQUIRE(owners.DroppedEvents(&stranger) == 0);
@@ -456,7 +459,7 @@ TEST_CASE("four consoles queue their events independently")
     REQUIRE(owners.DeliverKey(3, Key(31, KeyTransition::Release), 3) == false);
 }
 
-TEST_CASE("an owner that never reads gets 62 key events, then drops are counted")
+TEST_CASE("an owner that never reads gets 61 key events, then drops are counted")
 {
     Owners owners;
     int owner;
@@ -468,19 +471,21 @@ TEST_CASE("an owner that never reads gets 62 key events, then drops are counted"
         REQUIRE(owners.DeliverKey(0, Key(30, KeyTransition::Release), index));
     }
     // Refused presses are counted; the releases of keys never announced are not.
-    REQUIRE(owners.PendingEvents(&owner) == 62);
-    REQUIRE(owners.DroppedEvents(&owner) == 9);
+    REQUIRE(owners.PendingEvents(&owner) == 61);
+    REQUIRE(owners.DroppedEvents(&owner) == 19);
+    // The 61st event is the press of the last pair, so its release, and every later press and
+    // repeat, is refused and counted.
     owners.Hide(0, 0, 100);
-    REQUIRE(owners.PendingEvents(&owner) == 63);
-    REQUIRE(owners.DroppedEvents(&owner) == 9);
+    REQUIRE(owners.PendingEvents(&owner) == 62);
+    REQUIRE(owners.DroppedEvents(&owner) == 20);
     owners.Show(0, 101);
-    REQUIRE(owners.PendingEvents(&owner) == 64);
+    REQUIRE(owners.PendingEvents(&owner) == 63);
     owners.Hide(0, 0, 102);
-    REQUIRE(owners.DroppedEvents(&owner) == 10);
+    REQUIRE(owners.PendingEvents(&owner) == 64);
 
     const std::vector<FramebufferEvent> events = Drain(owners, &owner);
     REQUIRE(events.size() == 64);
-    for (uint32_t index = 0; index < 62; ++index)
+    for (uint32_t index = 0; index < 61; ++index)
     {
         REQUIRE(events[index].kind ==
                 (index % 2 == 0 ? FramebufferEventPress : FramebufferEventRelease));
@@ -494,11 +499,11 @@ TEST_CASE("a release the queue refused is owed and queued once there is room")
     REQUIRE(owners.Acquire(0, &owner, true, 0) == 0);
     Drain(owners, &owner);
     REQUIRE(owners.DeliverKey(0, Key(30, KeyTransition::Press), 0));
-    for (uint16_t code = 100; code < 161; ++code)
+    for (uint16_t code = 100; code < 160; ++code)
     {
         REQUIRE(owners.DeliverKey(0, Key(code, KeyTransition::Press), 0));
     }
-    REQUIRE(owners.PendingEvents(&owner) == 62);
+    REQUIRE(owners.PendingEvents(&owner) == 61);
     REQUIRE(owners.DeliverKey(0, Key(30, KeyTransition::Release), 1));
     REQUIRE(owners.DroppedEvents(&owner) == 1);
     FramebufferEvent events[1];
@@ -717,4 +722,22 @@ TEST_CASE("an owner that acquires hidden sees Hidden, no key, then one Shown and
     REQUIRE(owners.DeliverKey(0, Key(30, KeyTransition::Press), 9));
     REQUIRE(Shapes(Drain(owners, &owner)) ==
             std::vector<Shape>{{0, FramebufferEventShown}, {30, FramebufferEventPress}});
+}
+
+TEST_CASE("Owners queue one Resized per owner and none without one")
+{
+    Owners owners;
+    owners.Resized(0, 5);
+    int owner = 0;
+    REQUIRE(owners.Acquire(0, &owner, true, 1) == 0);
+    FramebufferEvent taken[8];
+    REQUIRE(owners.TakeEvents(&owner, taken, 8) == 1);
+    owners.Resized(0, 6);
+    owners.Resized(0, 7);
+    REQUIRE(owners.PendingEvents(&owner) == 1);
+    REQUIRE(owners.TakeEvents(&owner, taken, 8) == 1);
+    REQUIRE(taken[0].kind == FramebufferEventResized);
+    REQUIRE(taken[0].time_ms == 6);
+    owners.Resized(0, 8);
+    REQUIRE(owners.PendingEvents(&owner) == 1);
 }

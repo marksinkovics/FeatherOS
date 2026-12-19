@@ -108,7 +108,12 @@ set(SRC
     ${SRCROOT}/usb/xhci/td.cpp
     ${SRCROOT}/usb/xhci/transfer.cpp
     ${SRCROOT}/console.cpp
+    ${SRCROOT}/display/backend.cpp
     ${SRCROOT}/display/display.cpp
+    ${SRCROOT}/display/presenter.cpp
+    ${SRCROOT}/display/virtio_gpu.cpp
+    ${SRCROOT}/display/virtio_gpu_pci.cpp
+    ${SRCROOT}/display/virtio_gpu_protocol.cpp
     ${SRCROOT}/display/ramfb.cpp
     ${SRCROOT}/firmware/fw_cfg.cpp
     ${SRCROOT}/writeback.cpp

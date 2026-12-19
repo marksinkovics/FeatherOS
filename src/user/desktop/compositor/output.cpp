@@ -87,6 +87,21 @@ void Output::SetShown(bool shown)
     m_unpresented.Clear();
 }
 
+void Output::Resized()
+{
+    m_unpresented.Clear();
+}
+
+Status Output::ListModes(Graphics::Modes* modes)
+{
+    return m_display.ListModes(modes);
+}
+
+Status Output::SetMode(int32_t width, int32_t height)
+{
+    return m_display.SetMode(width, height);
+}
+
 Status Output::Present(const Graphics::Region& region)
 {
     m_unpresented.Add(region);

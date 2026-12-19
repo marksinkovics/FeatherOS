@@ -31,6 +31,9 @@ enum class Control : uint8_t
     Action, // a push button
     Entry,  // a text field and an Apply button
     Zone,   // a search field, the matching zones and an Apply button
+    // The display's resolution: a drop-down of the compositor's modes and an Apply button. The
+    // compositor applies it, so the row has no key and its `admin` only marks it as the program's.
+    Mode,
 };
 
 struct Option

@@ -152,6 +152,8 @@ add_executable(featheros_unit_tests
     kernel/ipc/local_socket_tests.cpp
     kernel/boot_options_tests.cpp
     kernel/display/display_tests.cpp
+    kernel/display/presenter_tests.cpp
+    kernel/display/virtio_gpu_tests.cpp
     kernel/display/ramfb_tests.cpp
     kernel/firmware/fake_fw_cfg.cpp
     kernel/firmware/fw_cfg_tests.cpp
@@ -305,6 +307,7 @@ add_executable(featheros_unit_tests
     user/desktop/start_role_tests.cpp
     user/desktop/seat_tests.cpp
     user/desktop/server_tests.cpp
+    user/desktop/mode_switch_tests.cpp
     user/desktop/settings_tests.cpp
     user/desktop/session_accounts_tests.cpp
     user/desktop/autologin_tests.cpp
@@ -666,6 +669,8 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_access.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_time.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_display.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/compositor/mode_switch.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_guard.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_inject.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/compositor/server_capture.cpp"
@@ -744,6 +749,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/desktop/wire/clipboard_messages.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/drag_messages.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/time_messages.cpp"
+    "${FEATHEROS_ROOT}/src/user/desktop/wire/display_messages.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/capture_messages.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/inject_messages.cpp"
     "${FEATHEROS_ROOT}/src/user/desktop/wire/decoder.cpp"
@@ -910,7 +916,11 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/wickdeep/art.cpp"
     "${FEATHEROS_ROOT}/src/kernel/arch/aarch64/device_tree.cpp"
     "${FEATHEROS_ROOT}/src/kernel/arch/aarch64/pci_device_tree.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/display/backend.cpp"
     "${FEATHEROS_ROOT}/src/kernel/display/display.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/display/presenter.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/display/virtio_gpu.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/display/virtio_gpu_protocol.cpp"
     "${FEATHEROS_ROOT}/src/kernel/display/ramfb.cpp"
     "${FEATHEROS_ROOT}/src/kernel/firmware/fw_cfg.cpp"
     "${FEATHEROS_ROOT}/src/kernel/arch/x86_64/acpi_tables.cpp"

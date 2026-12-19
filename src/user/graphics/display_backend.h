@@ -28,6 +28,11 @@ public:
     virtual Status Present(const Surface& screen, const Rectangle* areas, size_t count) = 0;
     virtual Status WaitEvent(int32_t timeout_ms, Event* event) = 0;
     virtual Status DroppedEvents(uint32_t* count) = 0;
+    // The screen's current size, after a Resized event. A backend that never emits one keeps the
+    // default.
+    virtual Status Query(int32_t* width, int32_t* height);
+    virtual Status ListModes(Modes* modes);
+    virtual Status SetMode(int32_t width, int32_t height);
     virtual int Descriptor() const = 0;
     // The errno of the last failure.
     virtual int Error() const = 0;

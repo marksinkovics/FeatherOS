@@ -233,6 +233,10 @@ void InitializeDisplay(KLogger& logger, limine_framebuffer* framebuffer_response
         logger.Warning("Framebuffer mode not supported; using serial console only");
         return;
     }
+    if (setup.outcome == Display::Outcome::Backend)
+    {
+        framebuffer.attachBackend(backend, Time::UptimeMilliseconds);
+    }
     // The splash keeps console 0 shown from Init on without drawing it: SetShown(true) would
     // paint the text console or blank the screen.
     const bool splash = BootOptions::SelectedBoot() == BootOptions::BootMode::Splash;

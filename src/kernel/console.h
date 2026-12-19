@@ -49,6 +49,17 @@ void NotifyStatusChanged();
 uint32_t IndexOf(const Terminals::Terminal* terminal);
 // 0 by 0 without a framebuffer.
 void DisplaySize(uint32_t* width, uint32_t* height);
+// The sizes the display takes, from its backend; just the current size, not changeable, when it
+// has none to offer.
+void DisplayModes(User::FramebufferModes* modes);
+// Changes the display's size on behalf of the owner of a console: every console's grid follows
+// and gets a window-size signal, and every owner gets a Resized event. SyscallErrorInvalidArgument
+// for a caller that owns none or a size the display refuses, SyscallErrorBusy while the splash
+// plays.
+uint64_t SetDisplayMode(const void* owner, uint32_t width, uint32_t height);
+// Follows the host window: one question to the display backend, which may change the size as
+// SetDisplayMode does. Called about once a second by the status task.
+void FollowDisplayHost();
 // Graphics mode (/dev/fb0): owner, any token, takes console's screen, on which no text or status
 // bar is drawn until ReleaseDisplay. SyscallErrorBusy if the console or the owner is already
 // taken, except that the owner of the console may acquire it again; SyscallErrorInvalidArgument

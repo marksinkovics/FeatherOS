@@ -7,6 +7,7 @@
 #include "system_rows.h"
 
 #include "user/desktop/settings/panes.h"
+#include "user/desktop/wire/messages.h"
 #include "user/init_query.h"
 #include "user/ui/admin_dialog.h"
 #include "user/ui/admin_runner.h"
@@ -104,6 +105,27 @@ public:
     }
     // A widening asks the user in a guarded window first (folder-grants.md D8); `done` gets
     // whether they allowed it, at once or later.
+    // The Display pane's resolution: asks the compositor for the modes (answered to HeardModes),
+    // applies one for a trial, answers the trial. False when the request could not be sent.
+    virtual bool RequestModes()
+    {
+        return false;
+    }
+    virtual bool SetMode(uint32_t /*width*/, uint32_t /*height*/)
+    {
+        return false;
+    }
+    virtual bool AnswerMode(bool /*keep*/)
+    {
+        return false;
+    }
+    // Asks whether to keep a mode in a window of its own; `done` gets the answer, false when the
+    // window is closed. EndConfirmMode closes it without an answer.
+    virtual void ConfirmMode(const std::string& /*text*/, const std::function<void(bool)>& done)
+    {
+        done(false);
+    }
+    virtual void EndConfirmMode() {}
     virtual void ConfirmGrant(const std::string& /*title*/, const std::string& /*text*/,
                               const std::function<void(bool)>& done)
     {
@@ -137,6 +159,8 @@ public:
     const std::string& PaneId() const;
 
     void Heard(uint32_t serial, std::string_view text);
+    void HeardModes(const Desktop::Wire::Modes& modes);
+    void HeardModeResult(const Desktop::Wire::ModeResult& result);
     // Fires on the timer, and may be called at any time: expires and repeats asks, redraws rows.
     void Tick();
 
@@ -196,6 +220,10 @@ private:
     void Rearm();
     void RearmFacts();
     void RefreshAdmin(size_t index);
+    void BuildModeRow(UI::Widget& box, const Desktop::SettingsPanes::Row& row);
+    void RefreshMode(size_t index);
+    void ApplyMode(size_t index);
+    void ShowModes();
     void AskAdmin(size_t index, bool on, std::string_view text);
     void SearchZones(size_t index);
     void ApplyZone(size_t index);
@@ -270,6 +298,17 @@ private:
     bool m_listed = false;
     uint32_t m_list_timer = 0;
     uint32_t m_again_timer = 0;
+    struct ModeState
+    {
+        bool known = false;
+        bool changeable = false;
+        bool trial = false;
+        uint32_t width = 0;
+        uint32_t height = 0;
+        std::vector<Desktop::Wire::ModeEntry> modes;
+        std::string note;
+    };
+    ModeState m_mode;
 };
 
 } // namespace FeatherOS::SettingsApp

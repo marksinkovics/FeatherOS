@@ -33,6 +33,7 @@ enum class Status : int32_t
     PresentFailed,
     ReadFailed,
     OutOfMemory,
+    ModeFailed,
 };
 
 enum class EventKind : uint8_t
@@ -42,7 +43,23 @@ enum class EventKind : uint8_t
     Repeat = 2,
     Shown = 3,
     Hidden = 4,
+    Resized = 5,
     Unknown = 255,
+};
+
+constexpr uint32_t MaximumModes = 16;
+
+struct Mode
+{
+    int32_t width;
+    int32_t height;
+};
+
+struct Modes
+{
+    uint32_t count;
+    bool changeable;
+    Mode modes[MaximumModes];
 };
 
 struct Event
@@ -100,13 +117,21 @@ public:
     // returns it; a console that is not shown presents without error and without effect.
     Status Present(const Region& region);
 
+    // A Resized event is delivered after Width, Height and Screen already have the new size; the
+    // new surface is blank and wholly damaged, and the screen shows nothing until the next
+    // present. The caller redraws.
     Status WaitEvent(int32_t timeout_ms, Event* event);
+    // The sizes the display takes, best first; changeable is false when there is only the one.
+    Status ListModes(Modes* modes);
+    // Only the owner can; the size changes when the Resized event arrives.
+    Status SetMode(int32_t width, int32_t height);
     Status DroppedEvents(uint32_t* count);
 
 private:
     static constexpr size_t MaxPresentRectangles = 16;
 
     Status Note(Status status);
+    Status Follow();
     bool OnConsole() const;
 
     const System* m_system;

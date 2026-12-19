@@ -25,8 +25,8 @@ namespace
 {
 
 // The requests come first, then the events. M42's and Y2's follow the window protocol's own.
-constexpr size_t RequestCount = 15 + 16 + 11 + 2 + 2 + 1 + 2 + 2 + 3 + 1 + 1 + 1;
-constexpr std::array<Opcode, 120> AllOpcodes = {
+constexpr size_t RequestCount = 15 + 16 + 11 + 2 + 2 + 1 + 2 + 2 + 3 + 1 + 1 + 1 + 3;
+constexpr std::array<Opcode, 125> AllOpcodes = {
     Opcode::Hello,
     Opcode::CreateSurface,
     Opcode::DestroySurface,
@@ -85,6 +85,9 @@ constexpr std::array<Opcode, 120> AllOpcodes = {
     Opcode::DragCancel,
     Opcode::DragTypes,
     Opcode::SetGuarded,
+    Opcode::ModesGet,
+    Opcode::ModeSet,
+    Opcode::ModeAnswer,
     Opcode::Welcome,
     Opcode::Output,
     Opcode::Theme,
@@ -147,6 +150,8 @@ constexpr std::array<Opcode, 120> AllOpcodes = {
     Opcode::DragLeave,
     Opcode::DragDrop,
     Opcode::DragEnd,
+    Opcode::Modes,
+    Opcode::ModeResult,
 };
 
 using Bytes = std::vector<uint8_t>;
@@ -296,7 +301,7 @@ TEST_CASE("wire.layouts: sizes, offsets and the limits", "[wire]")
     }
     CHECK(FindLayout(0) == nullptr);
     // What M42 and typing leave free, and the numbers between the requests and the events.
-    for (uint16_t opcode : {48, 55, 67, 100, 140, 148, 155, 172})
+    for (uint16_t opcode : {48, 55, 70, 100, 140, 148, 155, 174})
     {
         CHECK(FindLayout(opcode) == nullptr);
     }
@@ -399,7 +404,7 @@ TEST_CASE("wire.buffer size: the limits of 1.5 in 64 bits", "[wire]")
     CHECK_FALSE(ValidRole(5));
     CHECK_FALSE(ValidRole(16));
     CHECK_FALSE(ValidRole(0xFFFFFFFF));
-    CHECK(Version == 15);
+    CHECK(Version == 16);
     CHECK(static_cast<uint32_t>(ErrorCode::NotPermitted) == 8);
     CHECK(static_cast<uint32_t>(ErrorCode::TooManyClients) == 7);
     for (uint32_t side = SideBelow; side <= SideLeft; ++side)
@@ -1147,6 +1152,11 @@ constexpr NumberedRow NewRows[] = {
     {Opcode::DragLeave, 169, Direction::Events, ObjectRule::Numbered, 4},
     {Opcode::DragDrop, 170, Direction::Events, ObjectRule::Numbered, 28},
     {Opcode::DragEnd, 171, Direction::Events, ObjectRule::None, 8},
+    {Opcode::ModesGet, 67, Direction::Requests, ObjectRule::None, 0},
+    {Opcode::ModeSet, 68, Direction::Requests, ObjectRule::None, 8},
+    {Opcode::ModeAnswer, 69, Direction::Requests, ObjectRule::None, 4},
+    {Opcode::Modes, 172, Direction::Events, ObjectRule::None, 144},
+    {Opcode::ModeResult, 173, Direction::Events, ObjectRule::None, 16},
 };
 
 Bytes Zeroed(size_t size)
@@ -1170,7 +1180,7 @@ template <typename Body> Body Random(std::mt19937& random)
 TEST_CASE("wire.numbers: every message of M42 and Y2 at its number, direction, object and size",
           "[wire]")
 {
-    CHECK(std::size(NewRows) == 85);
+    CHECK(std::size(NewRows) == 90);
     for (const NumberedRow& row : NewRows)
     {
         INFO(row.number);
@@ -1191,7 +1201,8 @@ TEST_CASE("wire.numbers: every message of M42 and Y2 at its number, direction, o
         const bool access =
             (row.number >= 56 && row.number <= 66) || (row.number >= 156 && row.number <= 166);
         const bool drag = row.number >= 167 && row.number <= 171;
-        CHECK((menus || access || drag));
+        const bool display = (row.number >= 67 && row.number <= 69) || row.number >= 172;
+        CHECK((menus || access || drag || display));
     }
     // Typing's numbers are untouched.
     for (uint16_t number = 48; number <= 55; ++number)
@@ -2792,7 +2803,7 @@ TEST_CASE("wire.capture: Capture and Captured", "[wire]")
 
 TEST_CASE("wire.drag: the fields of a start, an accept and a content chunk", "[wire]")
 {
-    CHECK(Version == 15);
+    CHECK(Version == 16);
     const DragStart good{1, 0, DragCopy, 0x110};
     CHECK(ValidDragStart(good));
     CHECK(ValidDragStart(DragStart{1, 2, DragActions, 0x110}));
@@ -2822,4 +2833,43 @@ TEST_CASE("wire.drag: the fields of a start, an accept and a content chunk", "[w
     chunk.flags = ClipboardDrag;
     chunk.length = ClipboardChunkLength + 1;
     CHECK_FALSE(ValidDragChunk(chunk));
+}
+
+TEST_CASE("wire.display: the limits of the mode messages", "[wire]")
+{
+    CHECK(ValidModeSet({1280, 720}));
+    CHECK(ValidModeSet({1, MaxModeSide}));
+    CHECK_FALSE(ValidModeSet({0, 720}));
+    CHECK_FALSE(ValidModeSet({1280, 0}));
+    CHECK_FALSE(ValidModeSet({MaxModeSide + 1, 720}));
+    CHECK(ValidModeAnswer({0}));
+    CHECK(ValidModeAnswer({1}));
+    CHECK_FALSE(ValidModeAnswer({2}));
+    Modes modes = {};
+    modes.width = 1280;
+    modes.height = 720;
+    modes.count = 2;
+    modes.modes[0] = {1920, 1080};
+    modes.modes[1] = {1280, 720};
+    CHECK(ValidModes(modes));
+    modes.flags = ModesChangeable | ModesTrial;
+    CHECK(ValidModes(modes));
+    modes.flags = 4;
+    CHECK_FALSE(ValidModes(modes));
+    modes.flags = 0;
+    modes.count = MaxModes + 1;
+    CHECK_FALSE(ValidModes(modes));
+    modes.count = 2;
+    modes.modes[1].height = 0;
+    CHECK_FALSE(ValidModes(modes));
+    modes.modes[1].height = 720;
+    modes.width = 0;
+    CHECK(ValidModes(modes));
+    modes.width = MaxModeSide + 1;
+    CHECK_FALSE(ValidModes(modes));
+    CHECK(ValidModeResult({ModeTrial, 1280, 720, 15000}));
+    CHECK(ValidModeResult({ModeBusy, 1280, 720, 0}));
+    CHECK_FALSE(ValidModeResult({0, 1280, 720, 0}));
+    CHECK_FALSE(ValidModeResult({ModeBusy + 1, 1280, 720, 0}));
+    CHECK_FALSE(ValidModeResult({ModeTrial, 1280, 720, 15001}));
 }

@@ -36,7 +36,8 @@ constexpr uint32_t PresentColor = 0x336699;
 constexpr uint32_t EarlyColor = 0x00FF00;
 constexpr unsigned HandoverPauseMicroseconds = 200000;
 constexpr char Help[] =
-    "usage: fbtest [--raw | --keep | --present | --handover [--exit-early | --no-keep]]\n"
+    "usage: fbtest [--raw | --keep | --present | --resize WxH [MS] | --handover [--exit-early | "
+    "--no-keep]]\n"
     "Checks /dev/fb0 on the console it runs on: acquiring and releasing, the\n"
     "errors, reading events, and release on close, exit, kill and in the\n"
     "background. The screen is blank while it runs.\n"
@@ -47,6 +48,10 @@ constexpr char Help[] =
     "--present acquires the screen and presents all of it every 20 ms from four threads, until "
     "killed,\n"
     "        which a panic screen test uses to see that nothing else draws after it.\n"
+    "--resize WxH [MS] waits MS milliseconds, then acquires, changes the display's size, checks "
+    "the Resized event, the mode list\n"
+    "        and that a non-owner is refused, releases and reports the console's window size\n"
+    "        and the SIGWINCH count.\n"
     "--handover acquires with raw keys and keep-screen, prints each event, presents a square\n"
     "        at the first FB_EVENT_HIDDEN (the boot splash must ignore it), and at\n"
     "        FB_EVENT_SHOWN reads a line, presents another square, reads a line, prints the\n"
@@ -571,6 +576,106 @@ int RunKeep()
     return 0;
 }
 
+volatile sig_atomic_t window_changes = 0;
+
+void OnWindowChange(int)
+{
+    window_changes = window_changes + 1;
+}
+
+bool WaitForResized(int descriptor)
+{
+    for (int attempt = 0; attempt < 50; ++attempt)
+    {
+        pollfd waiting = {descriptor, POLLIN, 0};
+        if (poll(&waiting, 1, 100) <= 0)
+        {
+            continue;
+        }
+        fb_event events[8];
+        const ssize_t length = read(descriptor, events, sizeof(events));
+        for (ssize_t index = 0; index < length / static_cast<ssize_t>(sizeof(fb_event)); ++index)
+        {
+            if (events[index].kind == FB_EVENT_RESIZED)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+int RunResize(const char* size, unsigned long delay_milliseconds)
+{
+    char* end = nullptr;
+    const unsigned long parsed_width = strtoul(size, &end, 10);
+    if (end == size || *end != 'x')
+    {
+        puts("fbtest: resize wants WIDTHxHEIGHT");
+        return 1;
+    }
+    const char* second = end + 1;
+    const unsigned long parsed_height = strtoul(second, &end, 10);
+    if (end == second || *end != '\0' || parsed_width > 16384 || parsed_height > 16384)
+    {
+        puts("fbtest: resize wants WIDTHxHEIGHT");
+        return 1;
+    }
+    // A delayed resize runs as a background job; owning the display counts as a terminal change.
+    signal(SIGTTOU, SIG_IGN);
+    usleep(static_cast<unsigned>(delay_milliseconds * 1000));
+    const auto width = static_cast<uint32_t>(parsed_width);
+    const auto height = static_cast<uint32_t>(parsed_height);
+    struct sigaction action = {};
+    action.sa_handler = OnWindowChange;
+    sigaction(SIGWINCH, &action, nullptr);
+    const int descriptor = OpenFramebuffer();
+    Check(descriptor >= 0, "resize open");
+    fb_modes modes = {};
+    Check(ioctl(descriptor, FB_GET_MODES, &modes) == 0, "get modes");
+    printf("fbtest: modes %u changeable %u first %ux%u\n", modes.count, modes.changeable,
+           modes.modes[0].width, modes.modes[0].height);
+    Check(modes.count >= 1, "mode list has the current size");
+    if (modes.changeable == 0)
+    {
+        puts("fbtest: resize unavailable");
+        close(descriptor);
+        return 2;
+    }
+    const int other = OpenFramebuffer();
+    Check(other >= 0, "second open");
+    const fb_mode wanted = {width, height};
+    CheckFails(ioctl(other, FB_SET_MODE, &wanted), EINVAL, "set mode without owning");
+    close(other);
+    Check(ioctl(descriptor, FB_ACQUIRE, 0UL) == 0, "resize acquire");
+    const fb_mode refused = {8, 8};
+    CheckFails(ioctl(descriptor, FB_SET_MODE, &refused), EINVAL, "set mode refuses 8x8");
+    Check(ioctl(descriptor, FB_SET_MODE, &wanted) == 0, "set mode");
+    Check(WaitForResized(descriptor), "resized event");
+    fb_info info = {};
+    Check(ioctl(descriptor, FB_GET_INFO, &info) == 0, "info after resize");
+    Check(info.width == width && info.height == height, "info is the new size");
+    static uint32_t row[16384];
+    for (uint32_t index = 0; index < width; ++index)
+    {
+        row[index] = index * 0x010101 / 4;
+    }
+    for (uint32_t y = 0; y < height; ++y)
+    {
+        Check(Present(descriptor, row, width, 0, static_cast<int32_t>(y), width, 1) == 0,
+              "present after resize");
+    }
+    Check(ioctl(descriptor, FB_RELEASE) == 0, "resize release");
+    close(descriptor);
+    usleep(300000);
+    winsize window = {};
+    Check(tcgetwinsize(STDIN_FILENO, &window) == 0, "window size");
+    printf("fbtest: window %ux%u winch %d\n", window.ws_col, window.ws_row,
+           static_cast<int>(window_changes));
+    printf("fbtest: resized %ux%u\n", width, height);
+    return 0;
+}
+
 constexpr int PresentThreads = 4;
 constexpr unsigned PresentPauseMicroseconds = 20000;
 int present_descriptor = -1;
@@ -749,6 +854,10 @@ int main(int argc, char** argv)
     {
         return RunPresent();
     }
+    if ((argc == 3 || argc == 4) && strcmp(argv[1], "--resize") == 0)
+    {
+        return RunResize(argv[2], argc == 4 ? strtoul(argv[3], nullptr, 10) : 0);
+    }
     if (argc >= 2 && strcmp(argv[1], "--handover") == 0)
     {
         const bool early = argc == 3 && strcmp(argv[2], "--exit-early") == 0;
@@ -764,7 +873,9 @@ int main(int argc, char** argv)
     }
     if (argc != 1)
     {
-        puts("usage: fbtest [--raw | --keep | --present | --handover [--exit-early | --no-keep]]");
+        puts("usage: fbtest [--raw | --keep | --present | --resize WxH [MS] | --handover "
+             "[--exit-early "
+             "| --no-keep]]");
         return 1;
     }
     const int descriptor = OpenFramebuffer();

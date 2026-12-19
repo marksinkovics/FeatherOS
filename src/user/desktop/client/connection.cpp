@@ -40,6 +40,8 @@ void Listener::OnDragData(const Wire::ClipboardSet&) {}
 void Listener::OnDragEnd(const Wire::DragEnd&) {}
 void Listener::OnNotifyActivated(uint32_t) {}
 void Listener::OnSettingChanged(const Wire::SettingValue&) {}
+void Listener::OnModes(const Wire::Modes&) {}
+void Listener::OnModeResult(const Wire::ModeResult&) {}
 void Listener::OnAccessState(uint32_t) {}
 void Listener::OnAdvanced(const Wire::Advanced&) {}
 void Listener::OnCaptured(const Wire::Captured&) {}
@@ -233,6 +235,23 @@ bool Connection::SettingValue(uint32_t serial, const char* text)
     body.serial = serial;
     Wire::CopyString(body.text, Wire::SettingTextLength, text);
     return SendNow(0, body);
+}
+
+bool Connection::ModesGet()
+{
+    const bool queued = Alive() && SendBare(Opcode::ModesGet, 0);
+    Kick();
+    return queued && Alive();
+}
+
+bool Connection::ModeSet(uint32_t width, uint32_t height)
+{
+    return SendNow(0, Wire::ModeSet{width, height});
+}
+
+bool Connection::ModeAnswer(bool keep)
+{
+    return SendNow(0, Wire::ModeAnswer{keep ? 1U : 0U});
 }
 
 bool Connection::RegisterShortcut(uint32_t id, uint32_t code, uint32_t modifiers, uint32_t flags)
@@ -1283,6 +1302,26 @@ bool Connection::Handle(const Wire::Message& message)
         if (m_listener != nullptr && Wire::ValidSettingValue(message.body.setting_value))
         {
             m_listener->OnSettingChanged(message.body.setting_value);
+        }
+        return true;
+    case Opcode::Modes:
+        if (!Wire::ValidModes(message.body.modes))
+        {
+            return false;
+        }
+        if (m_listener != nullptr)
+        {
+            m_listener->OnModes(message.body.modes);
+        }
+        return true;
+    case Opcode::ModeResult:
+        if (!Wire::ValidModeResult(message.body.mode_result))
+        {
+            return false;
+        }
+        if (m_listener != nullptr)
+        {
+            m_listener->OnModeResult(message.body.mode_result);
         }
         return true;
     case Opcode::AccessState:

@@ -28,6 +28,7 @@ SWITCH_SECONDS = 5.0
 SUPER_KEY = "meta_l"
 # What the policy puts aside for a shell's bar and dock (design D15).
 RESERVE = (28, 0, 62, 0)
+MODE_SIZE = (1024, 768)
 RESERVE_OPTION = ",".join(str(side) for side in RESERVE)
 # The two windows of the first runs: title, content size, ARGB. The sizes tell
 # them apart in the compositor's log.
@@ -215,6 +216,7 @@ ALL_RUNS = (
     ("dusk", "left", (NOTICER,), "shell"),
     ("dusk", "left", ROBUST, "robust"),
     ("dusk", "left", ROBUST_HELD, "robust"),
+    ("dusk", "left", (ZONER,), "mode"),
 )
 # The robustness part runs only when asked for: with the others it would take
 # the case past its limit.
@@ -242,6 +244,7 @@ PARTS = (
     "layers",
     "shell",
     "robust",
+    "mode",
 )
 # What the compositor holds the transitions at, in ms (design 1.6): 60 ms is
 # the Working pointer's drawing 0, 200 ms its drawing 2.
@@ -680,7 +683,7 @@ class Wm(Compositor):
             raise RuntimeError(
                 f"WM_PART={self.part} is not frames, forcequit, resize, "
                 "zones, motion, spaces, switcher, overview, layers, "
-                "shell or robust"
+                "shell, robust or mode"
             )
         self.runs = tuple(
             run
@@ -709,6 +712,13 @@ class Wm(Compositor):
 
     @property
     def passed(self):
+        if self.part == "mode":
+            return (
+                "a window snapped to the left half stayed in the left half of "
+                "the work area when the display changed to "
+                f"{MODE_SIZE[0]}x{MODE_SIZE[1]} and back, and the wallpaper, "
+                "the window and the screen were guirender's at each size"
+            )
         if self.part == "robust":
             return (
                 f"{self.kills} clients killed mid-resize left the mapped "
@@ -858,6 +868,13 @@ class Wm(Compositor):
                     + (" --argb" if argb else "")
                     + OPTIONS.get(title, "")
                 )
+        if kind == "mode":
+            return (
+                "compositor --log --dev --set-mode "
+                f"{MODE_SIZE[0]}x{MODE_SIZE[1]} --reserve {RESERVE_OPTION}"
+                f' --start "wintest --title {windows[0][0]}'
+                f' --size {windows[0][1]}x{windows[0][2]}"\n'
+            )
         if kind == "shell":
             return SHELL_COMMAND if windows == (LONE,) else NOTICE_COMMAND
         if kind == "layers":
@@ -1116,6 +1133,8 @@ class Wm(Compositor):
                 yield from self.RunResize(ready, windows)
             elif kind == "zones":
                 yield from self.RunZones(ready, windows)
+            elif kind == "mode":
+                yield from self.RunMode(ready, windows)
             elif kind == "motion":
                 yield from self.RunMotion(ready, windows)
             elif kind == "layers":
@@ -2235,6 +2254,49 @@ class Wm(Compositor):
             mark, what, self.Where(title, zone, rect)
         )
         return scene
+
+    def RunMode(self, ready, windows):
+        """M46 A3: a window snapped to the left half follows the work area
+        when the display changes mode (Ctrl+Alt+PageDown, the compositor's
+        --set-mode) and again when it goes back; the wallpaper, the window and
+        the screen are guirender's at each size."""
+        found = yield from self.Windows(ready, windows)
+        if self.failure is not None or found is None:
+            return
+        title = windows[0][0]
+        start = (self.width, self.height)
+        scene = self.SceneOf(ready.end())
+        yield from self.ZoneStep(
+            title,
+            scene,
+            "left",
+            "left",
+            ZoneRect("left", Area(*start)),
+            f"{title} snapped to the left half",
+        )
+        self.Look("snapped before the mode change", self.last_pointer)
+        if self.failure is not None:
+            return
+        for key, size in (("pgdn", MODE_SIZE), ("pgup", start)):
+            mark = len(self.out)
+            self.stage = f"waiting for the display to change to {size}"
+            self.Tap("ctrl", "alt", key)
+            line = f"compositor: resized {size[0]}x{size[1]}".encode()
+            while self.out.find(line, mark) < 0:
+                yield
+            self.width, self.height = size
+            scene = yield from self.Until(
+                mark,
+                f"{title} in the left half of {size[0]}x{size[1]}",
+                self.Where(
+                    title, "left", ZoneRect("left", Area(size[0], size[1]))
+                ),
+            )
+            while IDLE.search(self.out, mark) is None:
+                yield
+            self.Look(f"at {size[0]}x{size[1]}", self.last_pointer)
+            if self.failure is not None:
+                return
 
     def RunZones(self, ready, windows):
         """Design 1.3 and 1.6, tests T11 and T12: a title dragged into each of

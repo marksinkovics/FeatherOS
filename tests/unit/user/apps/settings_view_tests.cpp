@@ -174,6 +174,43 @@ public:
         done(confirm_answer);
     }
 
+    bool RequestModes() override
+    {
+        ++mode_requests;
+        return true;
+    }
+
+    bool SetMode(uint32_t width, uint32_t height) override
+    {
+        mode_sets.push_back({width, height});
+        return true;
+    }
+
+    bool AnswerMode(bool keep) override
+    {
+        mode_answers.push_back(keep);
+        return true;
+    }
+
+    void ConfirmMode(const std::string& text, const std::function<void(bool)>& done) override
+    {
+        mode_prompt = text;
+        mode_done = done;
+    }
+
+    void EndConfirmMode() override
+    {
+        ++mode_ends;
+        mode_done = nullptr;
+    }
+
+    int mode_requests = 0;
+    std::vector<FeatherOS::Desktop::Wire::ModeEntry> mode_sets;
+    std::vector<bool> mode_answers;
+    std::string mode_prompt;
+    std::function<void(bool)> mode_done;
+    int mode_ends = 0;
+
     PrivacyState privacy;
     int privacy_reads = 0;
     bool confirm_answer = true;
@@ -845,7 +882,7 @@ TEST_CASE("settings T18: the read-only panes list the facts and send nothing", "
     {
         REQUIRE(rig.view->ShowPane(expected.id));
         rig.driver.Settle();
-        CHECK(rig.view->Rows().size() == (std::string_view(expected.id) == "display" ? 1 : 0));
+        CHECK(rig.view->Rows().size() == (std::string_view(expected.id) == "display" ? 2 : 0));
         CHECK_FALSE(rig.view->Info().empty());
         CHECK(HasLabel(rig.window.GetRoot().Content(), expected.label));
         CHECK(HasLabel(rig.window.GetRoot().Content(), expected.text));
@@ -1948,4 +1985,132 @@ TEST_CASE("settings: a pane that rebuilds itself keeps one screen", "[settings][
     rig.driver.Settle();
     CHECK(stack->Depth() == 2);
     CHECK(rig.view->PaneId() == AdminPane.id);
+}
+
+namespace
+{
+
+FeatherOS::Desktop::Wire::Modes ModeList(bool changeable, size_t count)
+{
+    FeatherOS::Desktop::Wire::Modes modes = {};
+    const FeatherOS::Desktop::Wire::ModeEntry all[] = {{1280, 800}, {1024, 768}, {800, 600}};
+    modes.width = 1280;
+    modes.height = 800;
+    modes.flags = changeable ? FeatherOS::Desktop::Wire::ModesChangeable : 0;
+    modes.count = static_cast<uint32_t>(count);
+    for (size_t at = 0; at < count; ++at)
+    {
+        modes.modes[at] = all[at];
+    }
+    return modes;
+}
+
+const View::RowView& ModeRow(const Rig& rig)
+{
+    for (const View::RowView& row : rig.view->Rows())
+    {
+        if (row.row->control == SP::Control::Mode)
+        {
+            return row;
+        }
+    }
+    FAIL("no resolution row");
+    return rig.view->Rows().front();
+}
+
+} // namespace
+
+TEST_CASE("settings A4: the resolution row waits for the list, then is disabled with one mode",
+          "[settings][ui][display]")
+{
+    namespace W = FeatherOS::Desktop::Wire;
+    Rig rig;
+    rig.link.facts = MachineFacts();
+    rig.view->ShowPane("display");
+    rig.driver.Settle();
+    CHECK(rig.link.mode_requests == 1);
+    CHECK_FALSE(ModeRow(rig).dropdown->Enabled());
+    CHECK(HasLabel(rig.window.GetRoot().Content(), "Reading the display's modes."));
+
+    rig.view->HeardModes(ModeList(false, 1));
+    rig.driver.Settle();
+    CHECK_FALSE(ModeRow(rig).dropdown->Enabled());
+    CHECK_FALSE(ModeRow(rig).apply->Enabled());
+    CHECK(HasLabel(rig.window.GetRoot().Content(), "This display has one resolution."));
+    CHECK(rig.link.mode_requests == 1);
+    CHECK(rig.link.mode_sets.empty());
+}
+
+TEST_CASE("settings A4: a mode is applied for a trial, then kept or reverted", "[settings][ui][display]")
+{
+    namespace W = FeatherOS::Desktop::Wire;
+    Rig rig;
+    rig.link.facts = MachineFacts();
+    rig.view->ShowPane("display");
+    rig.view->HeardModes(ModeList(true, 3));
+    rig.driver.Settle();
+    REQUIRE(ModeRow(rig).dropdown->Enabled());
+    CHECK(ModeRow(rig).dropdown->ItemCount() == 3);
+    CHECK(ModeRow(rig).dropdown->Selected() == 0);
+    CHECK_FALSE(ModeRow(rig).apply->Enabled());
+
+    ModeRow(rig).dropdown->SetSelected(1);
+    rig.view->Tick();
+    REQUIRE(ModeRow(rig).apply->Enabled());
+    rig.window.SetFocus(ModeRow(rig).apply);
+    rig.driver.Tap(KeySpace);
+    rig.driver.Settle();
+    REQUIRE(rig.link.mode_sets.size() == 1);
+    CHECK(rig.link.mode_sets[0].width == 1024);
+
+    rig.view->HeardModeResult({W::ModeTrial, 1024, 768, 15000});
+    rig.driver.Settle();
+    CHECK(rig.link.mode_prompt == "Keep 1024 x 768? It goes back in 15 seconds.");
+    CHECK_FALSE(ModeRow(rig).dropdown->Enabled());
+    REQUIRE(static_cast<bool>(rig.link.mode_done));
+
+    SECTION("Keep")
+    {
+        rig.link.mode_done(true);
+        REQUIRE(rig.link.mode_answers.size() == 1);
+        CHECK(rig.link.mode_answers[0]);
+        rig.view->HeardModeResult({W::ModeKept, 1024, 768, 0});
+        rig.driver.Settle();
+        CHECK(rig.link.mode_ends == 1);
+        CHECK(ModeRow(rig).dropdown->Enabled());
+        CHECK(ModeRow(rig).dropdown->Selected() == 1);
+        CHECK(HasLabel(rig.window.GetRoot().Content(), "Using 1024 x 768."));
+    }
+    SECTION("Revert, or no answer: the compositor puts the old mode back")
+    {
+        rig.link.mode_done(false);
+        CHECK_FALSE(rig.link.mode_answers[0]);
+        rig.view->HeardModeResult({W::ModeReverted, 1280, 800, 0});
+        rig.driver.Settle();
+        CHECK(ModeRow(rig).dropdown->Selected() == 0);
+        CHECK(HasLabel(rig.window.GetRoot().Content(), "Went back to 1280 x 800."));
+        CHECK(rig.link.mode_ends == 1);
+    }
+    SECTION("the compositor's timeout closes the question")
+    {
+        rig.view->HeardModeResult({W::ModeReverted, 1280, 800, 0});
+        CHECK(rig.link.mode_ends == 1);
+        CHECK(ModeRow(rig).dropdown->Enabled());
+    }
+}
+
+TEST_CASE("settings A4: a refused or failed change says so", "[settings][ui][display]")
+{
+    namespace W = FeatherOS::Desktop::Wire;
+    Rig rig;
+    rig.link.facts = MachineFacts();
+    rig.view->ShowPane("display");
+    rig.view->HeardModes(ModeList(true, 3));
+    rig.view->HeardModeResult({W::ModeRefused, 1280, 800, 0});
+    rig.driver.Settle();
+    CHECK(HasLabel(rig.window.GetRoot().Content(), "This display cannot use that resolution."));
+    CHECK(ModeRow(rig).dropdown->Enabled());
+    rig.view->HeardModeResult({W::ModeFailed, 1280, 800, 0});
+    rig.driver.Settle();
+    CHECK(HasLabel(rig.window.GetRoot().Content(), "The display did not change."));
 }

@@ -54,10 +54,14 @@ bool AllocateBackBuffer(FrameSource& frames, uint64_t bytes, Memory::Dma::Buffer
 
 Refusal TryBackend(Backend& backend, Size wanted, FrameSource& frames, Setup* setup)
 {
-    const uint64_t bytes = backend.BackBufferBytes(wanted);
+    uint64_t bytes = backend.BackBufferBytes(wanted);
     if (bytes == 0)
     {
         return Refusal::Size;
+    }
+    if (backend.MaxBackBufferBytes() > bytes)
+    {
+        bytes = backend.MaxBackBufferBytes();
     }
     Memory::Dma::Buffer buffer;
     if (!AllocateBackBuffer(frames, bytes, &buffer, setup))

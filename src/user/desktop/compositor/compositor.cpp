@@ -5,6 +5,7 @@
 #include "user/desktop/compositor/desk.h"
 #include "user/desktop/compositor/frame_stats.h"
 #include "user/desktop/compositor/log_budget.h"
+#include "user/desktop/compositor/mode_control.h"
 #include "user/desktop/compositor/output.h"
 #include "user/desktop/compositor/round.h"
 #include "user/desktop/compositor/scene_file.h"
@@ -109,7 +110,10 @@ constexpr char Help[] =
     "2000 "
     "thousandths\n"
     "of its design size; it is fixed for the run, and buffers and the protocol stay in screen\n"
-    "pixels. --ctrl-alt-super makes Control and Alt together count as Super. --start runs a "
+    "pixels. --set-mode WxH (with --dev only) makes Ctrl+Alt+PageDown ask the display for that\n"
+    "mode and Ctrl+Alt+PageUp for the size the run started at; --log prints 'compositor: resized\n"
+    "WxH' when the screen has changed size. --ctrl-alt-super makes Control and Alt together count "
+    "as Super. --start runs a "
     "program once\n"
     "the compositor is ready; repeat it for several. --log prints 'compositor: ready WxH' once\n"
     "the screen is taken, 'compositor: window N mapped X Y W H' (its content rectangle) and\n"
@@ -226,6 +230,8 @@ struct Options
     bool boot_veil = false;
     int32_t hold_veil = FeatherOS::Desktop::Veil::NoHold;
     int64_t hold_animations = 0;
+    int32_t mode_width = 0;
+    int32_t mode_height = 0;
     FeatherOS::UI::ThemeId theme = FeatherOS::UI::ThemeId::Dusk;
     FeatherOS::Desktop::Wm::ButtonLayout buttons = FeatherOS::Desktop::Wm::ButtonLayout::Left;
     FeatherOS::Desktop::Wm::Reserved reserve;
@@ -323,6 +329,20 @@ bool ParseOptions(int argc, char** argv, Options* options)
             {
                 return false;
             }
+            ++i;
+        }
+        else if (strcmp(key, "--set-mode") == 0)
+        {
+            char* end = nullptr;
+            const long width = i + 1 < argc ? strtol(argv[i + 1], &end, 10) : 0;
+            char* rest = nullptr;
+            const long height = (end != nullptr && *end == 'x') ? strtol(end + 1, &rest, 10) : 0;
+            if (i + 1 >= argc || width < 1 || height < 1 || rest == nullptr || *rest != '\0')
+            {
+                return false;
+            }
+            options->mode_width = static_cast<int32_t>(width);
+            options->mode_height = static_cast<int32_t>(height);
             ++i;
         }
         else if (strcmp(key, "--ctrl-alt-super") == 0)
@@ -517,6 +537,49 @@ Resources MeasureResources()
     return resources;
 }
 
+class OutputModes final : public FeatherOS::Desktop::ModeControl
+{
+public:
+    explicit OutputModes(Output* output) : m_output(output) {}
+
+    size_t Modes(FeatherOS::Desktop::Wire::ModeEntry* out, size_t capacity) override
+    {
+        FeatherOS::Graphics::Modes modes = {};
+        if (m_output->ListModes(&modes) != Status::Ok)
+        {
+            return 0;
+        }
+        size_t count = 0;
+        for (uint32_t index = 0; index < modes.count && count < capacity; ++index)
+        {
+            out[count++] = {static_cast<uint32_t>(modes.modes[index].width),
+                            static_cast<uint32_t>(modes.modes[index].height)};
+        }
+        return count;
+    }
+
+    bool Changeable() override
+    {
+        FeatherOS::Graphics::Modes modes = {};
+        return m_output->ListModes(&modes) == Status::Ok && modes.changeable;
+    }
+
+    FeatherOS::Desktop::Wire::ModeEntry Current() override
+    {
+        return {static_cast<uint32_t>(m_output->Width()),
+                static_cast<uint32_t>(m_output->Height())};
+    }
+
+    bool Apply(uint32_t width, uint32_t height) override
+    {
+        return m_output->SetMode(static_cast<int32_t>(width), static_cast<int32_t>(height)) ==
+               Status::Ok;
+    }
+
+private:
+    Output* m_output;
+};
+
 class Compositor final : private DeskLog, private FeatherOS::Desktop::RoundHost
 {
 public:
@@ -526,6 +589,7 @@ public:
           m_round(this, &m_stage, &m_server, &m_desk, &m_shell_link, &m_seat, options.scale)
     {
         m_server.SetCurtain(&m_stage.GetCurtain());
+        m_server.SetModeControl(&m_modes);
         m_transport.BindServer(&m_server);
         m_transport.SetAcceptHook(&m_accept_hook);
         m_transport.SetLog(options.log);
@@ -612,6 +676,8 @@ private:
     // The order is the order of construction: the server works on the stage's scene and through
     // the transport, the desk over the server and the scene, and the seat calls into the desk.
     Options m_options;
+    int32_t m_start_width = 0;
+    int32_t m_start_height = 0;
     Stage m_stage;
     SocketTransport m_transport;
     Server m_server;
@@ -619,6 +685,7 @@ private:
     FeatherOS::Desktop::ShellLink m_shell_link{&m_server, &m_desk};
     Seat m_seat;
     Output m_output;
+    OutputModes m_modes{&m_output};
     FeatherOS::Desktop::Round m_round;
     int m_mouse = -1;
     int m_control = -1;
@@ -1170,6 +1237,21 @@ void Compositor::ApplyOutputEvent(const Event& event)
         // What was damaged meanwhile stays damaged; the screen has to come back whole.
         m_stage.SetOutput(m_output.Width(), m_output.Height());
         break;
+    case EventKind::Resized:
+        // The kernel blanked the screen: everything is damaged and drawn again at the new size. The
+        // work area, the snapped windows and the floating ones follow through the desk, which keeps
+        // every window reachable.
+        m_output.Resized();
+        if (m_options.log)
+        {
+            printf("compositor: resized %dx%d\n", m_output.Width(), m_output.Height());
+            fflush(stdout);
+        }
+        m_stage.SetOutput(m_output.Width(), m_output.Height());
+        m_seat.SetOutput(m_output.Width(), m_output.Height());
+        m_desk.SetOutput(m_output.Width(), m_output.Height());
+        m_server.SetOutput(m_output.Width(), m_output.Height());
+        break;
     case EventKind::Hidden:
         m_round.BootVeil().ScreenHidden(m_output.Width(), m_output.Height());
         m_output.SetShown(false);
@@ -1201,6 +1283,20 @@ void Compositor::ApplyOutputEvent(const Event& event)
                 {
                     m_quit = true;
                 }
+            }
+            break;
+        }
+        if (m_options.dev && m_options.mode_width != 0 && event.kind == EventKind::Press &&
+            (event.code == KEY_PAGEDOWN || event.code == KEY_PAGEUP) &&
+            (event.modifiers & ControlAlt) == ControlAlt)
+        {
+            if (event.code == KEY_PAGEDOWN)
+            {
+                m_output.SetMode(m_options.mode_width, m_options.mode_height);
+            }
+            else
+            {
+                m_output.SetMode(m_start_width, m_start_height);
             }
             break;
         }
@@ -1736,6 +1832,8 @@ int Compositor::Run()
     {
         return 1;
     }
+    m_start_width = m_output.Width();
+    m_start_height = m_output.Height();
     if (m_options.log)
     {
         printf("compositor: ready %dx%d\n", m_output.Width(), m_output.Height());

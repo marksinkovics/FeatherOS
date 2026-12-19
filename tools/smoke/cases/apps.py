@@ -8,7 +8,7 @@ from pathlib import Path
 import create_usb_disks as usb_disks
 from create_test_disk import FAT16_START, ROOT_START
 
-from smoke.cases.access import Segment
+from smoke.cases.access import Segment, Step
 from smoke.cases.compositor import BORDER, TITLE_BAR
 from smoke.cases.games import GAMES_TIMEOUT_SECONDS, DesktopGames, GamesPart
 from smoke.cases.screen import PixelAt
@@ -79,6 +79,9 @@ PARTS = (
     "settings",
     "settings-more",
     "settings-nav",
+    "settings-display",
+    "settings-mode-keep",
+    "settings-mode-revert",
     "notes",
     "tasks",
     "tasks-admin",
@@ -526,6 +529,61 @@ SETTINGSNAV_DUMPS = [
     if step.startswith("dump")
 ]
 
+# A4: the Display pane's resolution row. The firmware framebuffer (ramfb) has
+# one mode, so the drop-down and Apply are disabled with a note.
+SETTINGSDISPLAY_SCRIPT_PATH = "/tmp/settingsdisplay.script"
+SETTINGSDISPLAY_SCRIPT = (
+    "wait ListItem Display --timeout 600000",
+    "do ListItem Display Press",
+    "wait Button Apply --timeout 10000",
+    "advance 1000",
+    "dump --window settings",
+)
+SETTINGSMODE_SCRIPT_PATH = "/tmp/settingsmode.script"
+SETTINGSMODE_START = (
+    "wait ListItem Display --timeout 600000",
+    "do ListItem Display Press",
+    "wait Button Apply --timeout 10000",
+    "advance 1000",
+    "do Button Resolution Press",
+    "advance 500",
+    "wait MenuItem '1024 x 768' --window settings --timeout 10000",
+    "key Down Enter",
+    "advance 500",
+    "wait Button Apply Enabled --window settings --timeout 10000",
+    "do Button Apply Press --window settings",
+    "advance 1000",
+    "wait Button Keep --timeout 10000",
+)
+# Keep: the trial shows 1024x768 and Keep makes it stay. Revert: nobody
+# answers, and 16 s of the compositor's clock (the trial lasts 15) bring the
+# previous mode back.
+SETTINGSMODE_SCRIPTS = {
+    "settings-mode-keep": SETTINGSMODE_START
+    + (
+        "wait Label 'Using 1024 x 768.' --window settings --timeout 600000",
+        "advance 1000",
+        "dump --window settings",
+    ),
+    "settings-mode-revert": SETTINGSMODE_START
+    + (
+        "advance 16000",
+        "advance 500",
+        "wait Label 'Went back to 1280 x 720.' --window settings "
+        "--timeout 10000",
+        "advance 1000",
+        "dump --window settings",
+    ),
+}
+SETTINGSMODE_KEEP_KEYS = (("shift", "tab"), ("ret",))
+# The sizes the compositor logs as Resized, in order; the last is the end mode.
+SETTINGSMODE_RESIZED = {
+    "settings-mode-keep": ((1024, 768),),
+    "settings-mode-revert": ((1024, 768), (1280, 720)),
+}
+SETTINGSDISPLAY_NOTE = b"This display has one resolution."
+SETTINGSDISPLAY_APPLY = re.compile(rb'Button "Apply" \{([^}]*)\}')
+
 # V2 and V4: Files opens a picture of the disk (tools/create_test_disk.py) in
 # the Viewer on a double click that `uitest` makes; the window's pixels are
 # read from QEMU's screen dump, as the tester's view lets `uitest` write no
@@ -680,7 +738,8 @@ class Apps(GamesPart, ShellUi):
         if self.apps_part not in PARTS:
             raise RuntimeError(
                 f"APPS_PART={self.apps_part} is not terminal, files, "
-                "settings, settings-more, settings-nav, notes, tasks, "
+                "settings, settings-more, settings-nav, settings-display, "
+                "notes, tasks, "
                 "tasks-admin, settings-admin, "
                 "viewer, viewer-jpeg, files-usb, files-drag, portal, "
                 "portalnotes, filesnew, fileslist, portaldrop, "
@@ -714,6 +773,9 @@ class Apps(GamesPart, ShellUi):
             "sound": "settings,terminal",
             "settings-more": "settings",
             "settings-nav": "settings",
+            "settings-display": "settings",
+            "settings-mode-keep": "settings",
+            "settings-mode-revert": "settings",
             "terminal": "terminal,terminal2",
             "together": "terminal,files,settings",
             "games": self.GamesStarted(),
@@ -766,6 +828,12 @@ class Apps(GamesPart, ShellUi):
             compositor += f" --start-role tester 'uitest --script {script}'"
         if self.apps_part == "settings-nav":
             script = SETTINGSNAV_SCRIPT_PATH
+            compositor += f" --start-role tester 'uitest --script {script}'"
+        if self.apps_part == "settings-display":
+            script = SETTINGSDISPLAY_SCRIPT_PATH
+            compositor += f" --start-role tester 'uitest --script {script}'"
+        if self.apps_part.startswith("settings-mode"):
+            script = SETTINGSMODE_SCRIPT_PATH
             compositor += f" --start-role tester 'uitest --script {script}'"
         if self.apps_part == "fileslist":
             script = FILESLIST_SCRIPT_PATH
@@ -935,6 +1003,12 @@ class Apps(GamesPart, ShellUi):
             return
         if self.apps_part == "settings-nav":
             yield from self.SettingsNavMain()
+            return
+        if self.apps_part == "settings-display":
+            yield from self.SettingsDisplayMain()
+            return
+        if self.apps_part.startswith("settings-mode"):
+            yield from self.SettingsModeMain()
             return
         if self.apps_part == "portaldrop":
             yield from self.PortalDropMain()
@@ -2154,7 +2228,7 @@ class Apps(GamesPart, ShellUi):
         if count != 1:
             self.failure = f"{count} processes of Files were granted"
 
-    def ScriptStopped(self, script):
+    def ScriptStopped(self, script, tolerated=()):
         """A script's last step has exited, or an earlier one failed (the
         script goes on after a failure, and a wait then never ends while the
         compositor's time stands still)."""
@@ -2162,7 +2236,7 @@ class Apps(GamesPart, ShellUi):
             code = Segment(self.out, number)[1]
             if code is None:
                 return False
-            if code != 0:
+            if code != 0 and number not in tolerated:
                 return True
         return True
 
@@ -2268,6 +2342,150 @@ class Apps(GamesPart, ShellUi):
             if back in dump or b'ListItem "Appearance"' not in dump:
                 self.failure = f"{how} did not pop the pane: {dump!r}"
                 return
+
+    def SettingsDisplayMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        lines = [
+            "mkdir /tmp/apps",
+            "echo name=Settings > /tmp/apps/settings.app",
+            "echo command=/system/settings >> /tmp/apps/settings.app",
+            "echo role=settings >> /tmp/apps/settings.app",
+            "echo flags=single >> /tmp/apps/settings.app",
+            f'echo "{SETTINGSDISPLAY_SCRIPT[0]}" '
+            f"> {SETTINGSDISPLAY_SCRIPT_PATH}",
+        ]
+        lines += [
+            f'echo "{line}" >> {SETTINGSDISPLAY_SCRIPT_PATH}'
+            for line in SETTINGSDISPLAY_SCRIPT[1:]
+        ]
+        for line in lines:
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Until(
+            mark,
+            "the Settings window",
+            lambda scene: self.Frame(scene, "Settings") is not None,
+        )
+        self.stage = "the script that opens the Display pane"
+        self.stage_limit = PORTAL_SCRIPT_SECONDS
+        while not self.ScriptStopped(SETTINGSDISPLAY_SCRIPT):
+            yield
+        for number, step in enumerate(SETTINGSDISPLAY_SCRIPT, 1):
+            text, code = Segment(self.out, number)
+            if code != 0:
+                self.failure = (
+                    f"uitest step {number} ({step}) exited with {code}: "
+                    f"{text!r}"
+                )
+                return
+        dump = Segment(self.out, len(SETTINGSDISPLAY_SCRIPT))[0]
+        apply = SETTINGSDISPLAY_APPLY.search(dump)
+        if apply is None:
+            self.failure = f"the dump has no Apply button: {dump!r}"
+            return
+        if getattr(self.args, "display_device", "default") == "virtio-gpu":
+            if SETTINGSDISPLAY_NOTE in dump:
+                self.failure = (
+                    "the resolution row is disabled on a display that "
+                    f"changes size: {dump!r}"
+                )
+            return
+        enabled = b"Enabled" in apply.group(1)
+        if enabled or SETTINGSDISPLAY_NOTE not in dump:
+            self.failure = (
+                "the resolution row is not disabled with its note on a "
+                f"one-mode display: {apply.group(0)!r}"
+            )
+
+    def SettingsModeMain(self):
+        self.stage = "waiting for the keyboard and the tablet"
+        while b'"QEMU USB Tablet" hid' not in self.out:
+            yield
+        self.shell_from = 0
+        script = SETTINGSMODE_SCRIPTS[self.apps_part]
+        lines = [
+            "mkdir /tmp/apps",
+            "echo name=Settings > /tmp/apps/settings.app",
+            "echo command=/system/settings >> /tmp/apps/settings.app",
+            "echo role=settings >> /tmp/apps/settings.app",
+            "echo flags=single >> /tmp/apps/settings.app",
+            f'echo "{script[0]}" > {SETTINGSMODE_SCRIPT_PATH}',
+        ]
+        lines += [
+            f'echo "{line}" >> {SETTINGSMODE_SCRIPT_PATH}'
+            for line in script[1:]
+        ]
+        for line in lines:
+            yield from self.Shell(line)
+        mark = len(self.out)
+        yield from self.StartCompositor(0)
+        if self.failure is not None:
+            return
+        yield from self.Until(
+            mark,
+            "the Settings window",
+            lambda scene: self.Frame(scene, "Settings") is not None,
+        )
+        self.stage = "the script that drives the resolution row"
+        self.stage_limit = PORTAL_SCRIPT_SECONDS
+        keyed = self.apps_part != "settings-mode-keep"
+        waiting = 1 + next(
+            index
+            for index, line in enumerate(script)
+            if line.startswith("wait Label")
+        )
+        while not self.ScriptStopped(script, (waiting,)):
+            # The dialog is the guarded Display window, which refuses
+            # uitest's input: the answer is typed on the keyboard while the
+            # script waits for the pane's note.
+            if not keyed and Step(waiting).search(self.out) is not None:
+                yield from self.Wait(0.5, "the Keep dialog on the screen")
+                for key in SETTINGSMODE_KEEP_KEYS:
+                    self.Tap(*key)
+                    yield from self.Wait(0.2, "the next key")
+                keyed = True
+            yield
+        for number, step in enumerate(script, 1):
+            text, code = Segment(self.out, number)
+            # The note wait can end while the dialog is closing, with the
+            # tree changing under uitest's printout (exit 2); the dump and
+            # the compositor's log are the checks.
+            if code != 0 and number != waiting:
+                self.failure = (
+                    f"uitest step {number} ({step}) exited with {code}: "
+                    f"{text!r}"
+                )
+                return
+        self.failure = self.SettingsModeChecked(mark, script)
+
+    def SettingsModeChecked(self, mark, script):
+        """The kernel's mode, seen as the compositor's Resized events in its
+        log and as the size of QEMU's screendump, is the one the run ends
+        in, and the pane says so."""
+        sizes = tuple(
+            (int(width), int(height))
+            for width, height in re.findall(
+                rb"compositor: resized (\d+)x(\d+)", self.out[mark:]
+            )
+        )
+        wanted = SETTINGSMODE_RESIZED[self.apps_part]
+        if sizes != wanted:
+            return f"the compositor resized to {sizes}, expected {wanted}"
+        dump = Segment(self.out, len(script))[0]
+        final = wanted[-1]
+        if f"{final[0]} x {final[1]}".encode() not in dump:
+            return f"the pane does not show {final}: {dump!r}"
+        self.width, self.height = final
+        try:
+            return self.Dump(lambda pixels: None)
+        except (OSError, RuntimeError, ValueError) as e:
+            return f"the screen is not {final[0]}x{final[1]}: {e}"
 
     def FullAccessMain(self):
         self.stage = "waiting for the keyboard and the tablet"

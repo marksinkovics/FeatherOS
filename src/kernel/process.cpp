@@ -4358,6 +4358,23 @@ uint64_t AcquireFramebuffer(const ProcessRecord& process, const void* owner, uin
     return Console::AcquireDisplay(console, owner, argument);
 }
 
+uint64_t ReportFramebufferModes(const ProcessRecord& process, uint64_t argument)
+{
+    User::FramebufferModes modes;
+    Console::DisplayModes(&modes);
+    return CopyToUser(process, argument, &modes, sizeof(modes)) ? 0 : User::SyscallErrorBadAddress;
+}
+
+uint64_t SetFramebufferMode(const ProcessRecord& process, const void* owner, uint64_t argument)
+{
+    User::FramebufferMode mode;
+    if (!CopyFromUser(process, argument, &mode, sizeof(mode)))
+    {
+        return User::SyscallErrorBadAddress;
+    }
+    return Console::SetDisplayMode(owner, mode.width, mode.height);
+}
+
 struct RowSource
 {
     const ProcessRecord* process;
@@ -4482,6 +4499,10 @@ uint64_t DeviceControlSyscall(void* context, uint64_t descriptor, uint64_t reque
         return AcquireFramebuffer(*process, hold.owner, argument);
     case User::FramebufferPresent:
         return PresentFramebuffer(*process, hold.owner, argument);
+    case User::FramebufferGetModes:
+        return ReportFramebufferModes(*process, argument);
+    case User::FramebufferSetMode:
+        return SetFramebufferMode(*process, hold.owner, argument);
     case User::FramebufferRelease:
         return argument != 0 ? User::SyscallErrorInvalidArgument
                              : Console::ReleaseDisplay(hold.owner);

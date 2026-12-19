@@ -21,6 +21,12 @@
 //                row at stride pixels, to the screen at x, y, clipped to it; EINVAL for flags
 //                other than 0, a stride below the width, a dimension above 16384, or when this
 //                file does not own the screen; EFAULT for unreadable pixels.
+//   FB_GET_MODES (struct fb_modes*) works at any time: the sizes the display takes, best first, and
+//                whether it can change at all.
+//   FB_SET_MODE  (const struct fb_mode*) changes the display's size for every console, owner only
+//                (EINVAL otherwise or for a size the display refuses, EBUSY during the boot
+//                splash). The owner then reads FB_EVENT_RESIZED; FB_GET_INFO gives the new size
+//                and the screen is blank until the next present.
 //   FB_RELEASE   (no argument) gives the screen back, and the console repaints whole.
 // The last close of the file, and the process's exit, release it too.
 //
@@ -53,20 +59,24 @@
 // repainted instead. A program that waits when the boot fails (init exited) or when Esc is pressed
 // on a screen too low for the log gets FB_EVENT_SHOWN too, with the same picture. Alt+F2 to Alt+F4
 // end the splash and leave it hidden; Alt+F1 then shows it once, on a blank screen.
-// The queue holds 64 events, two of them kept for FB_EVENT_SHOWN and FB_EVENT_HIDDEN. Events that
-// do not fit are dropped, never overwritten, and counted in fb_info.dropped_events since the
-// acquire: when it grows, treat every key as released. time_ms is CLOCK_MONOTONIC in
-// milliseconds modulo 2^32.
+// The queue holds 64 events, three of them kept for FB_EVENT_SHOWN, FB_EVENT_HIDDEN and
+// FB_EVENT_RESIZED. Events that do not fit are dropped, never overwritten, and counted in
+// fb_info.dropped_events since the acquire: when it grows, treat every key as released. time_ms is
+// CLOCK_MONOTONIC in milliseconds modulo 2^32.
 #define FB_GET_INFO 0x4600UL
 #define FB_ACQUIRE 0x4601UL
 #define FB_PRESENT 0x4602UL
 #define FB_RELEASE 0x4603UL
+#define FB_GET_MODES 0x4604UL
+#define FB_SET_MODE 0x4605UL
+#define FB_MAX_MODES 16
 
 #define FB_EVENT_RELEASE 0
 #define FB_EVENT_PRESS 1
 #define FB_EVENT_REPEAT 2
 #define FB_EVENT_SHOWN 3
 #define FB_EVENT_HIDDEN 4
+#define FB_EVENT_RESIZED 5
 #define FB_MOD_SHIFT 1
 #define FB_MOD_CONTROL 2
 #define FB_MOD_ALT 4
@@ -186,6 +196,19 @@ struct fb_info
     uint32_t height;
     uint32_t console;
     uint32_t dropped_events;
+};
+
+struct fb_mode
+{
+    uint32_t width;
+    uint32_t height;
+};
+
+struct fb_modes
+{
+    uint32_t count;
+    uint32_t changeable;
+    struct fb_mode modes[FB_MAX_MODES];
 };
 
 struct fb_event

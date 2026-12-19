@@ -112,6 +112,11 @@ public:
         return static_cast<uint64_t>(size.width) * size.height * 4;
     }
 
+    uint64_t MaxBackBufferBytes() const override
+    {
+        return max_bytes;
+    }
+
     Refusal SetMode(Size size, Screen* screen) override
     {
         log_.events.push_back("set_mode");
@@ -127,6 +132,7 @@ public:
     }
 
     bool refuse_size = false;
+    uint64_t max_bytes = 0;
     Refusal refusal = Refusal::None;
     mutable uint32_t bytes_calls = 0;
     uint32_t set_mode_calls = 0;
@@ -257,6 +263,18 @@ TEST_CASE("T6 display: the backend's screen needs its back buffer before SetMode
     CHECK(rig.log.events == std::vector<std::string>{"bytes", "allocate", "set_mode"});
     CHECK(rig.log.IndexOf("allocate") < rig.log.IndexOf("set_mode"));
     CHECK(rig.frames.sizes == std::vector<uint64_t>{1920ULL * 1080 * 4});
+}
+
+TEST_CASE("T6 display: the back buffer is sized for the backend's largest mode", "[display]")
+{
+    Rig rig;
+    rig.backend.max_bytes = 1920ULL * 1080 * 4;
+    const Screen firmware = Firmware(800, 600);
+    const Setup setup = Open(&firmware, {1024, 768}, &rig.backend, rig.frames);
+
+    CHECK(setup.outcome == Outcome::Backend);
+    CHECK(setup.screen.width == 1024);
+    CHECK(setup.capacity == Pages(1920ULL * 1080 * 4));
 }
 
 TEST_CASE("T6 display: a size the backend would refuse falls back without a SetMode", "[display]")

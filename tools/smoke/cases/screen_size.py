@@ -1,5 +1,6 @@
 import functools
 import json
+import os
 import re
 import time
 
@@ -12,8 +13,10 @@ from smoke.cases.screen import (
     Hex,
     ParseScreen,
     PixelAt,
+    ReadPpm,
     ScreenCase,
 )
+from smoke.qemu import SendQmpCommand
 from smoke.script import Lines, WaitFor, WaitUntil
 from smoke.terminal import SHELL_PROMPT
 
@@ -24,6 +27,7 @@ PRESENTED = b"fbdemo: presented"
 DONE = b"fbdemo: done"
 READY_OUTPUT = re.compile(rb"^ready\r?$", re.MULTILINE)
 MODE_SET_LINE = "KERN/I: Display: mode set through ramfb"
+GPU_MODE_SET_LINE = "KERN/I: Display: mode set through virtio-gpu"
 # The ramfb firmware lists these; beyond them the kernel sets a mode.
 FIRMWARE_LISTED = ((640, 480), (800, 600), (1024, 768))
 DISPLAY_LINE = re.compile(r"KERN/I: Display: (\d+)x(\d+), console (\d+)x(\d+)")
@@ -99,7 +103,10 @@ class ScreenSize(ScreenCase, Case):
             self.requested = ParseScreen(args.screen_requested)
         self.reference = Reference()
         self.columns, self.rows = GridSize(self.width, self.height)
+        self.boot_size = (self.width, self.height)
+        self.boot_grid = (self.columns, self.rows)
         self.state = 0
+        self.resized = False
         self.checked = False
         self.finished = False
         self.prompt = ""
@@ -290,6 +297,12 @@ class ScreenSize(ScreenCase, Case):
             return None
         if "KERN/W: Display:" in output:
             return "the kernel warned about the display"
+        if getattr(self.args, "display_device", "default") == "virtio-gpu":
+            if GPU_MODE_SET_LINE not in output:
+                return f"the kernel did not log {GPU_MODE_SET_LINE!r}"
+            if MODE_SET_LINE in output:
+                return "the kernel set the mode through ramfb as well"
+            return None
         if self.args.arch != "aarch64":
             if MODE_SET_LINE in output:
                 return "x86-64 logged a ramfb mode set"
@@ -311,20 +324,23 @@ class ScreenSize(ScreenCase, Case):
         if display is None:
             return f"the kernel logged no Display line{result.limit_note}"
         size = tuple(int(group) for group in display.groups())
-        if size[:2] != (self.width, self.height):
+        if size[:2] != self.boot_size:
             return (
                 f"the display is {size[0]}x{size[1]}, not the requested "
-                f"{self.width}x{self.height}"
+                f"{self.boot_size[0]}x{self.boot_size[1]}"
             )
-        if size[2:] != (self.columns, self.rows):
+        if size[2:] != self.boot_grid:
             return (
                 f"the console is {size[2]}x{size[3]}, expected "
-                f"{self.columns}x{self.rows}"
+                f"{self.boot_grid[0]}x{self.boot_grid[1]}"
             )
         if self.failure is not None:
             return self.failure
         tty = TTY_LINE.search(result.output)
-        if tty is None or tuple(map(int, tty.groups())) != size[:2]:
+        if tty is None or tuple(map(int, tty.groups())) != (
+            self.width,
+            self.height,
+        ):
             return (
                 f"fbdemo did not print 'tty1 {self.width}x{self.height}'"
                 f"{result.limit_note}"
@@ -332,3 +348,220 @@ class ScreenSize(ScreenCase, Case):
         if not self.finished:
             return f"the session ended early{result.limit_note}"
         return None
+
+
+RESIZE_TARGET = (1024, 768)
+RESIZE_COMMAND = "fbtest --resize 1024x768\n"
+# SCREEN_RESIZE_TOP=1: top runs in the background across the mode change.
+TOP_COMMAND = "top -n 8 -d 1000 > /dev/null &\n"
+RESIZED_OUTPUT = re.compile(rb"fbtest: resized (\d+)x(\d+)")
+WINDOW_OUTPUT = re.compile(rb"fbtest: window (\d+)x(\d+) winch (\d+)")
+MODES_OUTPUT = re.compile(rb"fbtest: modes (\d+) changeable (\d+)")
+
+
+class ScreenResize(ScreenSize):
+    """Boots at the SCREEN size, has fbtest change the display to 1024x768
+    through FB_SET_MODE, and checks, against the screendump at the new size,
+    that the console grid, the status bar and the prompt were rebuilt for it,
+    that the shell's window size and SIGWINCH followed, and that fbdemo
+    covers the new screen."""
+
+    @property
+    def passed(self):
+        return (
+            f"the display went from {self.boot_size[0]}x{self.boot_size[1]} "
+            f"to {RESIZE_TARGET[0]}x{RESIZE_TARGET[1]}, the console, its "
+            "status bar and the prompt were rebuilt for it, the window size "
+            "and SIGWINCH followed and fbdemo's pattern covered the new "
+            "screen"
+        )
+
+    def Script(self, session):
+        return [
+            WaitFor(NETWORK_DHCP_MESSAGE),
+            *Lines(READY_COMMAND.encode()),
+            WaitUntil(lambda: self.checked),
+            *(
+                Lines(TOP_COMMAND.encode())
+                if os.environ.get("SCREEN_RESIZE_TOP") == "1"
+                else []
+            ),
+            *Lines(RESIZE_COMMAND.encode()),
+        ]
+
+    def OnOutput(self, session, clean_output):
+        if self.finished:
+            return
+        if self.state == 0 or self.resized:
+            super().OnOutput(session, clean_output)
+            return
+        if not self.checked:
+            return
+        done = RESIZED_OUTPUT.search(clean_output)
+        if done is None:
+            return
+        prompt = SHELL_PROMPT.search(clean_output, done.end())
+        window = WINDOW_OUTPUT.search(clean_output)
+        if prompt is None or window is None:
+            return
+        self.resized = True
+        self.width, self.height = RESIZE_TARGET
+        self.columns, self.rows = GridSize(self.width, self.height)
+        columns, rows, changes = (int(group) for group in window.groups())
+        if (columns, rows) not in (
+            (self.columns, self.rows),
+            (self.columns, self.rows - 1),
+        ):
+            self.failure = (
+                f"the window size is {columns}x{rows}, expected the "
+                f"{self.columns}x{self.rows} grid"
+            )
+        elif changes < 1:
+            self.failure = "the shell's foreground group got no SIGWINCH"
+        if self.failure is None:
+            time.sleep(SETTLE_SECONDS)
+            self.Screen(
+                "after the resize",
+                self.ExpectPrompt("fbtest: resized 1024x768"),
+            )
+        if self.failure is not None:
+            self.finished = True
+            return
+        session.process.stdin.write(DEMO_COMMAND.encode())
+        session.process.stdin.flush()
+
+    def Check(self, result):
+        failure = super().Check(result)
+        if failure is not None:
+            return failure
+        modes = MODES_OUTPUT.search(result.output.encode())
+        if (
+            modes is None
+            or int(modes.group(2)) != 1
+            or int(modes.group(1)) < 2
+        ):
+            return "fbtest listed no changeable modes"
+        return None
+
+
+# SCREEN_RESIZE_TOP=live: top runs on the console's alternate screen across
+# the mode change and must redraw its table at the new size. fbtest waits
+# until top has drawn, then changes the mode with its output discarded.
+LIVE_TOP_DELAY_MS = 4000
+LIVE_RESIZE_DELAY_MS = 5500
+LIVE_RESIZE_COMMAND = (
+    f"fbtest --resize 1024x768 {LIVE_RESIZE_DELAY_MS} "
+    "> /dev/null < /dev/null &\n"
+)
+LIVE_TOP_COMMAND = f"top -d {LIVE_TOP_DELAY_MS}\n"
+LIVE_TOP_HEADER = "  PID S  %CPU CPU     TIME NAME"
+LIVE_TOP_TITLE = "top: up "
+# The next tick of top is LIVE_TOP_DELAY_MS after the one before the mode
+# change; a table that is back sooner was redrawn by SIGWINCH.
+LIVE_REDRAW_SECONDS = 1.8
+LIVE_RESIZE_WAIT_SECONDS = 25
+LIVE_POLL_SECONDS = 0.1
+
+
+class ScreenResizeTop(ScreenResize):
+    """Boots, starts top on the console and has fbtest change the display to
+    1024x768 in the middle of top's interval. The screendump at the new size
+    must show top's table drawn for it within the interval: the title and
+    column header at their rows, black padding all round and nothing from the
+    old size."""
+
+    @property
+    def passed(self):
+        return (
+            "top's table was redrawn for the new 1024x768 grid before its "
+            "next tick, with the title and column header at their rows and "
+            "the padding black"
+        )
+
+    def Script(self, session):
+        return [
+            WaitFor(NETWORK_DHCP_MESSAGE),
+            *Lines(READY_COMMAND.encode()),
+            WaitUntil(lambda: self.checked),
+            *Lines(LIVE_RESIZE_COMMAND.encode()),
+            *Lines(LIVE_TOP_COMMAND.encode()),
+        ]
+
+    def OnOutput(self, session, clean_output):
+        if self.finished or self.state == 0:
+            super(ScreenResize, self).OnOutput(session, clean_output)
+
+    def AtNewSize(self):
+        self.command_id += 1
+        SendQmpCommand(
+            self.channel,
+            self.command_id,
+            "screendump",
+            {"filename": self.dump_path},
+        )
+        try:
+            ReadPpm(self.dump_path, RESIZE_TARGET)
+        except (OSError, RuntimeError, ValueError):
+            return False
+        return True
+
+    def ExpectTop(self, pixels):
+        failure = self.ExpectPadding(pixels)
+        if failure is not None:
+            return failure
+        if self.FindRow(pixels, LIVE_TOP_HEADER, first=0) is None:
+            return f"top's header {LIVE_TOP_HEADER!r} is on no row"
+        title = next(
+            (
+                row
+                for row in range(self.rows)
+                if all(
+                    self.CellIs(pixels, column, row, character)
+                    for column, character in enumerate(LIVE_TOP_TITLE)
+                )
+            ),
+            None,
+        )
+        if title is None:
+            return f"top's title {LIVE_TOP_TITLE!r} starts no row"
+        if self.FindRow(pixels, LIVE_TOP_HEADER, first=0) != title + 1:
+            return "top's column header is not under its title"
+        return None
+
+    def OnIdle(self, session, clean_output):
+        if self.finished or not self.checked or self.resized:
+            return
+        if LIVE_TOP_COMMAND.strip().encode() not in clean_output:
+            return
+        deadline = time.monotonic() + LIVE_RESIZE_WAIT_SECONDS
+        try:
+            while not self.AtNewSize():
+                if time.monotonic() >= deadline:
+                    self.failure = "the display never changed to 1024x768"
+                    self.finished = True
+                    return
+                time.sleep(LIVE_POLL_SECONDS)
+            self.resized = True
+            self.width, self.height = RESIZE_TARGET
+            self.columns, self.rows = GridSize(self.width, self.height)
+            self.Step(
+                "top after the resize", self.ExpectTop, LIVE_REDRAW_SECONDS
+            )
+        except (OSError, RuntimeError, ValueError, json.JSONDecodeError) as e:
+            self.failure = f"top after the resize: screendump failed: {e}"
+        self.finished = True
+
+    def Check(self, result):
+        if PANIC_MARKER in result.output:
+            return "the kernel panicked"
+        if self.failure is not None:
+            return self.failure
+        if not self.finished:
+            return f"the session ended early{result.limit_note}"
+        return None
+
+
+def ScreenResizeCase(args):
+    if os.environ.get("SCREEN_RESIZE_TOP") == "live":
+        return ScreenResizeTop(args)
+    return ScreenResize(args)

@@ -37,7 +37,7 @@ from smoke.cases.root import RootOption
 from smoke.cases.root_disk import RootDisk
 from smoke.cases.scheduler import Scheduler
 from smoke.cases.screen import DEFAULT_SCREEN, ScreenCase
-from smoke.cases.screen_size import ScreenSize
+from smoke.cases.screen_size import ScreenResizeCase, ScreenSize
 from smoke.cases.screenshot import Screenshot
 from smoke.cases.security import Security
 from smoke.cases.session import SessionCase
@@ -139,6 +139,11 @@ SWITCHES = {
         ScreenSize,
         "Boot at the SCREEN size and check the console, fbdemo's pattern and "
         "the status bar against QEMU's screendump",
+    ),
+    "screen-resize": (
+        ScreenResizeCase,
+        "Boot at the SCREEN size, change the display to 1024x768 with "
+        "FB_SET_MODE and check the console against QEMU's screendump",
     ),
     "compositor": (
         Compositor,

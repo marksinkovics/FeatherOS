@@ -58,6 +58,8 @@ EventKind DecodeKind(uint8_t kind)
         return EventKind::Shown;
     case FB_EVENT_HIDDEN:
         return EventKind::Hidden;
+    case FB_EVENT_RESIZED:
+        return EventKind::Resized;
     default:
         return EventKind::Unknown;
     }
@@ -190,6 +192,45 @@ public:
         return Status::Ok;
     }
 
+    Status Query(int32_t* width, int32_t* height) override
+    {
+        fb_info info = {};
+        if (m_system->Control(m_descriptor, FB_GET_INFO, &info) != 0)
+        {
+            return Fail(Status::InfoFailed);
+        }
+        *width = static_cast<int32_t>(info.width);
+        *height = static_cast<int32_t>(info.height);
+        return Status::Ok;
+    }
+
+    Status ListModes(Modes* modes) override
+    {
+        fb_modes raw = {};
+        if (m_system->Control(m_descriptor, FB_GET_MODES, &raw) != 0)
+        {
+            return Fail(Status::ModeFailed);
+        }
+        modes->count = raw.count < MaximumModes ? raw.count : MaximumModes;
+        modes->changeable = raw.changeable != 0;
+        for (uint32_t index = 0; index < modes->count; ++index)
+        {
+            modes->modes[index] = {static_cast<int32_t>(raw.modes[index].width),
+                                   static_cast<int32_t>(raw.modes[index].height)};
+        }
+        return Status::Ok;
+    }
+
+    Status SetMode(int32_t width, int32_t height) override
+    {
+        const fb_mode request = {static_cast<uint32_t>(width), static_cast<uint32_t>(height)};
+        if (m_system->Control(m_descriptor, FB_SET_MODE, const_cast<fb_mode*>(&request)) != 0)
+        {
+            return Fail(Status::ModeFailed);
+        }
+        return Status::Ok;
+    }
+
     Status DroppedEvents(uint32_t* count) override
     {
         fb_info info = {};
@@ -236,6 +277,24 @@ private:
 };
 
 } // namespace
+
+Status DisplayBackend::Query(int32_t*, int32_t*)
+{
+    return Status::InfoFailed;
+}
+
+Status DisplayBackend::ListModes(Modes* modes)
+{
+    modes->count = 0;
+    modes->changeable = false;
+    return Status::Ok;
+}
+
+Status DisplayBackend::SetMode(int32_t, int32_t)
+{
+    errno = EINVAL;
+    return Status::ModeFailed;
+}
 
 void SetWindowBackendFactory(WindowBackendFactory factory)
 {
@@ -455,7 +514,51 @@ Status Display::WaitEvent(int32_t timeout_ms, Event* event)
     {
         return Status::NotOpen;
     }
-    return Note(m_backend->WaitEvent(timeout_ms, event));
+    const Status status = Note(m_backend->WaitEvent(timeout_ms, event));
+    if (status == Status::Ok && event != nullptr && event->kind == EventKind::Resized)
+    {
+        return Follow();
+    }
+    return status;
+}
+
+Status Display::Follow()
+{
+    int32_t width = 0;
+    int32_t height = 0;
+    const Status queried = Note(m_backend->Query(&width, &height));
+    if (queried != Status::Ok)
+    {
+        return queried;
+    }
+    Surface screen(width, height);
+    if (!screen.Valid())
+    {
+        m_error = ENOMEM;
+        return Status::OutOfMemory;
+    }
+    m_screen = static_cast<Surface&&>(screen);
+    m_dirty = DirtyRegion(m_screen.Width(), m_screen.Height());
+    m_dirty.AddAll();
+    return Status::Ok;
+}
+
+Status Display::ListModes(Modes* modes)
+{
+    if (!IsOpen())
+    {
+        return Status::NotOpen;
+    }
+    return Note(m_backend->ListModes(modes));
+}
+
+Status Display::SetMode(int32_t width, int32_t height)
+{
+    if (!IsOpen())
+    {
+        return Status::NotOpen;
+    }
+    return Note(m_backend->SetMode(width, height));
 }
 
 Status Display::DroppedEvents(uint32_t* count)

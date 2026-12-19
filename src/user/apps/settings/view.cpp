@@ -820,6 +820,11 @@ void View::AddChoice(UI::Box& cell, RowView& view, const SP::Row& row)
 
 void View::BuildAdminRow(UI::Widget& box, const SP::Row& row)
 {
+    if (row.control == SP::Control::Mode)
+    {
+        BuildModeRow(box, row);
+        return;
+    }
     auto cell = Column(4, 0);
     RowView view;
     view.row = &row;
@@ -949,6 +954,181 @@ void View::BuildAdminRow(UI::Widget& box, const SP::Row& row)
         field->SetOnActivated(apply);
         field->SetOnChanged([field] { field->SetError({}); });
     }
+}
+
+namespace
+{
+
+std::string SizeText(uint32_t width, uint32_t height)
+{
+    return std::to_string(width) + " x " + std::to_string(height);
+}
+
+} // namespace
+
+void View::BuildModeRow(UI::Widget& box, const SP::Row& row)
+{
+    auto cell = Column(4, 0);
+    RowView view;
+    view.row = &row;
+    cell->Add(std::make_unique<UI::Label>(std::string(row.label)));
+    auto line = std::make_unique<UI::Box>(UI::Box::Direction::Row);
+    line->SetSpacing(Margin / 2);
+    auto dropdown = std::make_unique<UI::ComboBox>(m_window);
+    dropdown->SetLabel(std::string(row.label));
+    dropdown->SetMinimumWidth(DropdownWidth);
+    size_t selected = m_mode.modes.size();
+    for (size_t at = 0; at < m_mode.modes.size(); ++at)
+    {
+        dropdown->AddItem(SizeText(m_mode.modes[at].width, m_mode.modes[at].height));
+        if (m_mode.modes[at].width == m_mode.width && m_mode.modes[at].height == m_mode.height)
+        {
+            selected = at;
+        }
+    }
+    if (selected == m_mode.modes.size() && m_mode.known)
+    {
+        dropdown->AddItem(SizeText(m_mode.width, m_mode.height));
+    }
+    dropdown->SetSelected(selected);
+    view.dropdown = dropdown.get();
+    line->Add(std::move(dropdown));
+    auto apply = std::make_unique<UI::PushButton>("Apply");
+    view.apply = apply.get();
+    line->Add(std::move(apply));
+    cell->Add(std::move(line));
+    auto note = std::make_unique<UI::Label>(std::string(row.hint));
+    note->SetTone(UI::Tone::Muted);
+    note->SetWrapping(true);
+    view.note = note.get();
+    cell->Add(std::move(note));
+    box.Add(std::move(cell));
+    m_rows.push_back(view);
+    m_admin_rows.emplace_back();
+    const size_t index = m_rows.size() - 1;
+    view.apply->SetOnActivated([this, index] { ApplyMode(index); });
+    view.dropdown->SetOnChanged([this](size_t) { Refresh(); });
+    if (!m_mode.known)
+    {
+        m_link.RequestModes();
+    }
+}
+
+void View::RefreshMode(size_t index)
+{
+    const RowView& view = m_rows[index];
+    const bool usable = m_mode.known && m_mode.changeable && m_mode.modes.size() > 1;
+    const size_t chosen = view.dropdown->Selected();
+    const bool differs =
+        chosen < m_mode.modes.size() && (m_mode.modes[chosen].width != m_mode.width ||
+                                         m_mode.modes[chosen].height != m_mode.height);
+    view.dropdown->SetEnabled(usable && !m_mode.trial);
+    view.apply->SetEnabled(usable && !m_mode.trial && differs);
+    std::string text(view.row->hint);
+    if (!m_mode.known)
+    {
+        text = "Reading the display's modes.";
+    }
+    else if (!usable)
+    {
+        text = "This display has one resolution.";
+    }
+    else if (m_mode.trial)
+    {
+        text = "Waiting for your answer.";
+    }
+    else if (!m_mode.note.empty())
+    {
+        text = m_mode.note;
+    }
+    view.note->SetText(text);
+    view.note->SetTone(UI::Tone::Muted);
+}
+
+void View::ApplyMode(size_t index)
+{
+    const size_t chosen = m_rows[index].dropdown->Selected();
+    if (m_mode.trial || chosen >= m_mode.modes.size())
+    {
+        return;
+    }
+    m_mode.note.clear();
+    if (!m_link.SetMode(m_mode.modes[chosen].width, m_mode.modes[chosen].height))
+    {
+        m_mode.note = "The compositor did not take the request.";
+    }
+    Refresh();
+}
+
+void View::HeardModes(const Desktop::Wire::Modes& modes)
+{
+    m_mode.known = true;
+    m_mode.changeable = (modes.flags & Desktop::Wire::ModesChangeable) != 0;
+    m_mode.trial = (modes.flags & Desktop::Wire::ModesTrial) != 0;
+    m_mode.width = modes.width;
+    m_mode.height = modes.height;
+    m_mode.modes.assign(modes.modes, modes.modes + std::min<uint32_t>(modes.count, 16));
+    ShowModes();
+}
+
+void View::ShowModes()
+{
+    if (m_current != nullptr &&
+        std::any_of(m_current->rows.begin(), m_current->rows.end(),
+                    [](const SP::Row& row) { return row.control == SP::Control::Mode; }))
+    {
+        OpenPane(*m_current, false);
+    }
+}
+
+void View::HeardModeResult(const Desktop::Wire::ModeResult& result)
+{
+    namespace W = Desktop::Wire;
+    const std::string size = SizeText(result.width, result.height);
+    switch (result.status)
+    {
+    case W::ModeTrial:
+        m_mode.trial = true;
+        m_mode.width = result.width;
+        m_mode.height = result.height;
+        ShowModes();
+        m_link.ConfirmMode("Keep " + size + "? It goes back in " +
+                               std::to_string(result.timeout_ms / 1000) + " seconds.",
+                           [this](bool keep)
+                           {
+                               if (m_mode.trial)
+                               {
+                                   m_link.AnswerMode(keep);
+                               }
+                           });
+        return;
+    case W::ModeKept:
+        m_link.EndConfirmMode();
+        m_mode.trial = false;
+        m_mode.width = result.width;
+        m_mode.height = result.height;
+        m_mode.note = "Using " + size + ".";
+        break;
+    case W::ModeReverted:
+        m_link.EndConfirmMode();
+        m_mode.trial = false;
+        m_mode.width = result.width;
+        m_mode.height = result.height;
+        m_mode.note = "Went back to " + size + ".";
+        break;
+    case W::ModeRefused:
+        m_mode.note = "This display cannot use that resolution.";
+        break;
+    case W::ModeBusy:
+        m_mode.note = "Another change is waiting for an answer.";
+        break;
+    default:
+        m_link.EndConfirmMode();
+        m_mode.trial = false;
+        m_mode.note = "The display did not change.";
+        break;
+    }
+    ShowModes();
 }
 
 void View::BuildRow(UI::Widget& box, const SP::Row& row)
@@ -1335,6 +1515,11 @@ void View::RefreshAdmin(size_t index)
 {
     const RowView& view = m_rows[index];
     const SP::Row& row = *view.row;
+    if (row.control == SP::Control::Mode)
+    {
+        RefreshMode(index);
+        return;
+    }
     AdminRow& state = m_admin_rows[index];
     if (row.admin == TestSoundAction)
     {

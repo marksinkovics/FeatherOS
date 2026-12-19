@@ -49,6 +49,12 @@ public:
     // failed present left behind are forgotten: the caller damages the whole output on Shown.
     void SetShown(bool shown);
 
+    // Applied from a Resized event: the pixels an earlier failed present left are of another size.
+    void Resized();
+    Graphics::Status ListModes(Graphics::Modes* modes);
+    // The compositor owns the screen, so it alone changes the mode; the Resized event follows.
+    Graphics::Status SetMode(int32_t width, int32_t height);
+
     // Presents the region, together with whatever an earlier present failed to. On failure the
     // region is kept for the next call, so no damage is lost.
     Graphics::Status Present(const Graphics::Region& region);

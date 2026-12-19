@@ -34,6 +34,8 @@ public:
     virtual void OnNotifyActivated(uint32_t id);
     virtual void OnClipboardData(const Desktop::Wire::ClipboardSet& chunk);
     virtual void OnSettingChanged(const Desktop::Wire::SettingValue& value);
+    virtual void OnModes(const Desktop::Wire::Modes& modes);
+    virtual void OnModeResult(const Desktop::Wire::ModeResult& result);
 };
 
 // The listener of one Connection, shared by the WindowHosts on it (M42 1.10). Each surface's events
@@ -125,6 +127,8 @@ private:
     void OnDragData(const Desktop::Wire::ClipboardSet& chunk) override;
     void OnDragEnd(const Desktop::Wire::DragEnd& body) override;
     void OnSettingChanged(const Desktop::Wire::SettingValue& value) override;
+    void OnModes(const Desktop::Wire::Modes& modes) override;
+    void OnModeResult(const Desktop::Wire::ModeResult& result) override;
     void OnAccessState(uint32_t flags) override;
     bool OnAccessQuery(uint32_t surface, const Desktop::Wire::AccessQuery& query) override;
     bool OnAccessAction(uint32_t surface, const Desktop::Wire::AccessAction& action) override;
