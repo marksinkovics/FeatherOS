@@ -7,7 +7,7 @@
 - **Done, on branch `feat/on-device-prep`** (worktree `../FeatherOS-ondevice`, cut from `main` at e4738e24, four commits, not merged): R1 (per-spawn page limit up to 1 GiB, needs the Identity right, `posix_spawnattr_setpagelimit_np`), 8 MiB stack region per thread, 16 KiB environment and command line with 128 arguments, libc stubs (`wait4`, `getrusage`, `gethostname`, `fcntl` locks, `sigaltstack`, `SA_SIGINFO`, `<dlfcn.h>`, `mprotect` as `ENOSYS`, `RLIMIT_*`, `<endian.h>`, popcount), and the smoke case `HEADROOM_TEST` (matrix 226, 227; number 226 is also `226_x86_64_shell_ui_1080p`, renumber before merging). The commit messages are in `git log` there.
 - **Verified:** lint, 6769 unit tests, SECURITY and HEADROOM on both architectures. **Not verified:** the full matrix, SHELL (x86-64 SHELL `dmesg` failed on `main` since 16145bf2 because `FIRST_LINES` lacked the `EC: not used` line; `tools/smoke/cases/shell/dmesg.py` now has the lines per architecture, uncommitted on `main`, not yet run), the Release build, large page limits as a non-root user (capped at half of physical frames). Commits 1 to 3 were not built alone.
 - **Next:** run the matrix on that branch (the owner postponed it on 2026-12-18), then merge it. After that: a writable system disk for the tools (R3), then spike L1 (lld on the device). R2 only if L1 shows read-into-heap is too slow or too big. R4 and R5 follow L1.
-- **Separate lane:** G0 and G1 (display backend interface, virtio-gpu 2D) in their own worktree, branch `feat/gpu-display`.
+- **Separate lane:** G0 and G1 (display backend interface, virtio-gpu 2D) are done and squash-merged into `main` on 2026-12-18 (850399ca), with the run-time modes of M46 Part A: `FB_GET_MODES`/`FB_SET_MODE`, the `Resized` event, console and compositor following a mode change, and the Settings resolution menu (wire Version 16). Cases 860-880 (`docs/plans/g0-g1.md`); the security, migration, apps_sound, apps_files and shell_ui_battery cases moved to 881-891. Not run: the full matrix on `main`, SHELL, real hardware. It touches `syscall_abi.h`, `process.cpp`, `ioctl.cpp` and `tests/unit/`, which this lane also edits. G2 and later are not started.
 - **Open owner decisions:** D4, D5. Still unchecked: Intel Gen9 command submission without the GuC blob, virgl in QEMU on the Mac, Swift memory on the device.
 - **Uncommitted on `main`:** this file, the two spike notes, and the refreshed `docs/roadmap.md`, `docs/deferred.md`, `docs/plans/m51-m54.md`, `docs/ideas.md`. The handover is `docs/handover.md`; the `dmesg.py` fix and a stale Task Manager line in `docs/status.md` are in the same tree.
 
@@ -91,8 +91,8 @@ The repository's Python scripts need porting or rewriting before D5. Depends: D5
 
 | Step | Content | Size |
 |---|---|---|
-| G0 | The display backend interface that `ramfb`, virtio-gpu and a real GPU fit, and frame pacing (M46 Part A, M50) | M |
-| G1 | virtio-gpu 2D with run-time modes (M46 Part A) | M |
+| G0 | The display backend interface that `ramfb`, virtio-gpu and a real GPU fit, and frame pacing (M46 Part A, M50). **Done**, in `main` | M |
+| G1 | virtio-gpu 2D with run-time modes (M46 Part A). **Done**, in `main`, with a Settings resolution menu | M |
 | G2 | Native display engine for the T480: mode setting, vblank, page flips, backlight. Hardware-only loop. Also needed by S3 sleep | L |
 | G3 | A GPU memory manager and command submission, with a separate address space per client so one cannot read another's memory; virtio-gpu 3D for QEMU, Intel Gen9 on the laptop | L |
 | G4 | The compositor draws windows on the GPU, with the CPU path as fallback | L |
