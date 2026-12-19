@@ -808,6 +808,33 @@ TEST_CASE("hub: a menu export numbers its rows, flags them and cleans the text",
     }
 }
 
+TEST_CASE("hub: a submenu row exports as a header with its rows and each can be chosen",
+          "[hub][menus]")
+{
+    UI::MenuBarModel model;
+    UI::MenuModel* view = model.AddMenu("View");
+    std::string ran;
+    UI::MenuModel& sort = view->AddSubmenu("Sort By");
+    sort.AddItem("Name", [&ran] { ran += "name;"; });
+    sort.AddItem("Size", [&ran] { ran += "size;"; });
+    view->AddItem("Refresh", [&ran] { ran += "refresh;"; });
+
+    const std::vector<W::MenuItem> items = model.Export(1);
+    REQUIRE(items.size() == 5);
+    CHECK(items[1].kind == W::MenuKindHeader);
+    CHECK(std::string(items[1].text) == "Sort By");
+    CHECK(items[2].id == 1);
+    CHECK(items[2].flags == W::MenuEnabled);
+    CHECK(std::string(items[2].text) == "  Name");
+    CHECK(items[3].id == 2);
+    CHECK(items[4].id == 3);
+    CHECK(model.Choose(2));
+    CHECK(model.Choose(3));
+    CHECK(ran == "size;refresh;");
+    CHECK(model.IdOf(0, 0) == 0);
+    CHECK(model.IdOf(0, 1) == 3);
+}
+
 TEST_CASE("hub: a menu export stops at twelve menus and 256 rows with every row valid",
           "[hub][menus]")
 {

@@ -224,7 +224,8 @@ ShellApp::ShellApp(UI::Application& application, Connection& connection,
                      Say("feather popover closed");
                      m_menus.FeatherClosed();
                  },
-                 [this](const std::string& line) { Say("%s", Plain(line.c_str()).c_str()); }}),
+                 [this](const std::string& line) { Say("%s", Plain(line.c_str()).c_str()); },
+                 [this](bool right) { m_menus.Edge(right); }}),
       m_menus(m_bar, {[this](const BarRow& row) { ChooseBarRow(row); },
                       [this](bool on)
                       {

@@ -111,6 +111,8 @@ public:
     void SetOnChosen(std::function<void(size_t)> callback);
     // Instead of OnChosen for a row with a child menu.
     void SetOnSubmenu(std::function<void(size_t)> callback);
+    // After a Press action chose a row: the owner finishes the choice outside the access call.
+    void SetOnPressed(std::function<void()> callback);
     // The pointer moved onto another row (None between rows), or the rows scrolled under it.
     void SetOnPointerRow(std::function<void()> callback);
     bool HasSubmenu(size_t index) const;
@@ -167,6 +169,7 @@ private:
     int32_t m_maximum_height;
     std::function<void(size_t)> m_on_chosen;
     std::function<void(size_t)> m_on_submenu;
+    std::function<void()> m_on_pressed;
     std::function<void()> m_on_pointer_row;
     std::vector<Row> m_rows;
     int32_t m_width;

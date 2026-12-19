@@ -39,6 +39,7 @@ constexpr uint16_t KeyE = 18;
 constexpr uint16_t KeyI = 23;
 constexpr uint16_t KeyC = 46;
 constexpr uint16_t KeyV = 47;
+constexpr uint16_t KeyX = 45;
 constexpr uint16_t KeyN = 49;
 constexpr uint16_t KeyPeriod = 52;
 constexpr uint16_t KeyF2 = 60;
@@ -641,6 +642,7 @@ void View::Build()
         {KeyN, SuperShift(), &View::NewFolder},
         {KeyE, Super(), &View::EjectCurrent},
         {KeyC, Super(), &View::CopySelected},
+        {KeyX, Super(), &View::CutSelected},
         {KeyV, Super(), &View::Paste},
         {KeyBackspace, Super(), &View::TrashSelected},
         {KeyBackspace, SuperShift(), &View::DeleteSelected},
@@ -692,6 +694,9 @@ void View::BuildMenus()
     UI::MenuItem& copy = edit->AddItem("Copy", [this] { CopySelected(); });
     copy.shortcut = "Super+C";
     copy.enabled = m_menu_state.copy;
+    UI::MenuItem& cut = edit->AddItem("Cut", [this] { CutSelected(); });
+    cut.shortcut = "Super+X";
+    cut.enabled = m_menu_state.cut;
     UI::MenuItem& paste = edit->AddItem("Paste", [this] { Paste(); });
     paste.shortcut = "Super+V";
     paste.enabled = m_menu_state.paste;
@@ -2116,6 +2121,11 @@ bool View::EditChord(const UI::KeyEvent& event)
         CopySelected();
         return true;
     }
+    if (event.code == KeyX)
+    {
+        CutSelected();
+        return true;
+    }
     if (event.code == KeyV)
     {
         Paste();
@@ -2177,11 +2187,26 @@ bool View::CanPaste() const
     return CurrentMenuState().paste;
 }
 
+bool View::CanCut() const
+{
+    return CurrentMenuState().cut;
+}
+
 void View::CopySelected()
+{
+    PutOnClipboard(false);
+}
+
+void View::CutSelected()
+{
+    PutOnClipboard(true);
+}
+
+void View::PutOnClipboard(bool cut)
 {
     const std::vector<Subject> subjects = SelectedSubjects();
     std::vector<UI::FileListEntry> entries;
-    if (!CanCopy() || subjects.empty())
+    if (!(cut ? CanCut() : CanCopy()) || subjects.empty())
     {
         return;
     }
@@ -2191,7 +2216,8 @@ void View::CopySelected()
               Describe(Failure::BadName));
         return;
     }
-    m_message = "Copied to the clipboard";
+    m_cut = cut ? std::move(entries) : std::vector<UI::FileListEntry>{};
+    m_message = cut ? "Cut to the clipboard" : "Copied to the clipboard";
     m_status->SetText(m_message);
 }
 
@@ -2221,6 +2247,18 @@ void View::Pasted(const UI::ClipboardContent& content)
         m_message = "The clipboard holds no files";
         m_status->SetText(m_message);
         SyncMenus();
+        return;
+    }
+    const auto same = [](const UI::FileListEntry& a, const UI::FileListEntry& b)
+    { return a.volume == b.volume && a.node == b.node && a.path == b.path; };
+    if (!m_cut.empty() &&
+        std::equal(m_cut.begin(), m_cut.end(), entries.begin(), entries.end(), same))
+    {
+        UI::DropData data;
+        data.kind = Desktop::Wire::ClipboardKind::Files;
+        data.files = std::move(entries);
+        m_cut.clear();
+        Drop(data, m_model.Path(), false, Desktop::Wire::DragMove);
         return;
     }
     std::vector<Subject> subjects;
@@ -2880,6 +2918,7 @@ void View::ContextMenu(UI::Point point)
     if (several)
     {
         menu.AddItem("Open", [this] { OpenSelected(); });
+        menu.AddItem("Cut", [this] { CutSelected(); }).enabled = CurrentMenuState().cut;
         menu.AddItem("Copy", [this] { CopySelected(); }).enabled = CurrentMenuState().copy;
         if (m_model.InTrash())
         {
@@ -2905,6 +2944,7 @@ void View::ContextMenu(UI::Point point)
         UI::MenuModel& with = menu.AddSubmenu("Open With");
         with.AddItem("Notes", [this] { OpenWith(NotesApp); });
         with.AddItem("Viewer", [this] { OpenWith(ViewerApp); });
+        menu.AddItem("Cut", [this] { CutSelected(); }).enabled = CurrentMenuState().cut;
         menu.AddItem("Copy", [this] { CopySelected(); }).enabled = CurrentMenuState().copy;
         if (m_model.InTrash())
         {

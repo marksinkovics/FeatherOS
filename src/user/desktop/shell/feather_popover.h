@@ -44,6 +44,8 @@ public:
         std::function<void(const FeatherEntry& entry)> run;
         std::function<void()> closed;
         std::function<void(const std::string& line)> say;
+        // Left or Right at the search field's end: the neighbouring menu of the bar.
+        std::function<void(bool right)> edge;
     };
 
     explicit FeatherPopover(Hooks hooks);

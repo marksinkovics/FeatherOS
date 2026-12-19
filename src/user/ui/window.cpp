@@ -1424,6 +1424,7 @@ std::unique_ptr<PopupSurface> Window::MakeMenuPopup(MenuModel model, const Recta
             m_menu_expand = index;
             m_menu_expand_level = level;
         });
+    (*view)->SetOnPressed([this] { AddTimer(0, [this] { FinishMenuChoice(false); }); });
     (*view)->SetOnPointerRow([this, level] { SubmenuPointerMoved(level); });
     auto popup = std::make_unique<PopupSurface>(std::move(host), buffer, margin, ShadowRole::Menu,
                                                 std::move(menu), m_root.GetTheme(),

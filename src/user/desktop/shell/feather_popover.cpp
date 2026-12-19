@@ -23,6 +23,8 @@ namespace
 constexpr uint16_t KeypadEnter = 96;
 constexpr uint16_t KeyUp = 103;
 constexpr uint16_t KeyDown = 108;
+constexpr uint16_t KeyLeft = 105;
+constexpr uint16_t KeyRight = 106;
 constexpr int32_t BarGapBelow = 3;
 constexpr int32_t MinimumLeft = 6;
 constexpr int32_t SidePadding = 8;
@@ -179,6 +181,7 @@ public:
         std::function<void(int delta)> move;
         std::function<void()> choose;
         std::function<void()> escape;
+        std::function<void(bool right)> edge;
     };
 
     Field(UI::Window& window, Keys keys) : UI::TextField(window), m_keys(std::move(keys)) {}
@@ -206,6 +209,25 @@ public:
                     m_keys.move(event.code == KeyDown ? 1 : -1);
                 }
                 return true;
+            case KeyLeft:
+            case KeyRight:
+            {
+                // Inside the text the arrows move the caret; at its end they leave.
+                const bool right = event.code == KeyRight;
+                const UI::TextBuffer& text = Buffer();
+                const bool at_edge =
+                    !text.HasSelection() &&
+                    (right ? text.Caret() == text.Text().size() : text.Caret() == 0);
+                if (!at_edge || !m_keys.edge)
+                {
+                    break;
+                }
+                if (event.action == UI::KeyAction::Press)
+                {
+                    m_keys.edge(right);
+                }
+                return true;
+            }
             case UI::KeyEscape:
                 if (event.action == UI::KeyAction::Press && m_keys.escape)
                 {
@@ -483,6 +505,13 @@ void FeatherPopover::Build()
     keys.move = [this](int delta) { Move(delta); };
     keys.choose = [this] { Choose(); };
     keys.escape = [this] { Close(); };
+    keys.edge = [this](bool right)
+    {
+        if (m_hooks.edge)
+        {
+            m_hooks.edge(right);
+        }
+    };
     auto field = std::make_unique<Field>(*m_window, std::move(keys));
     m_field = field.get();
     field->SetPlaceholder("Search apps and settings");

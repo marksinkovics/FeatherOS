@@ -1471,6 +1471,26 @@ constexpr UI::Size Wide{900, 600};
 
 } // namespace
 
+TEST_CASE("ui menu: an enabled row takes Press as an action and runs like a choice",
+          "[ui][menu]")
+{
+    Rig rig(WindowSize, Wide);
+    REQUIRE(rig.window.OpenMenu(rig.Sample(), *rig.button));
+    UI::Menu* menu = rig.window.OpenedMenu();
+    UI::SemanticNode node;
+    REQUIRE(menu->Describe(2, &node));
+    CHECK((node.actions & UI::Mask(UI::Action::Press)) != 0);
+    CHECK(node.bounds.height > 0);
+    REQUIRE(menu->Describe(3, &node));
+    CHECK((node.actions & UI::Mask(UI::Action::Press)) == 0);
+    REQUIRE(menu->Describe(1, &node));
+    CHECK((node.actions & UI::Mask(UI::Action::Press)) == 0);
+    CHECK(menu->Perform(2, UI::Action::Press, 0, ""));
+    rig.driver.Run(20, 10);
+    REQUIRE(rig.log.size() == 1);
+    CHECK(rig.log[0] == "alpha");
+}
+
 TEST_CASE("ui menu: Right opens a child menu, Left and Escape close one level", "[ui][menu]")
 {
     Rig rig(WindowSize, Wide);

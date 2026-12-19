@@ -42,6 +42,7 @@ MenuState MenusFor(const MenuInputs& in)
 {
     MenuState state;
     state.copy = in.selected && !in.in_trash && !in.dialog_open;
+    state.cut = state.copy && !in.read_only;
     state.paste =
         !in.in_trash && !in.read_only && !in.job_running && !in.paste_pending && !in.dialog_open;
     state.eject = in.ejectable && !in.job_touches;

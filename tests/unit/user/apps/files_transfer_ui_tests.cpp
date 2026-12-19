@@ -71,6 +71,7 @@ TEST_CASE("files T15: the menu state follows its inputs", "[files][paste][eject]
         in.job_touches = (bits & 128U) != 0;
         const MenuState state = MenusFor(in);
         CHECK(state.copy == (in.selected && !in.in_trash && !in.dialog_open));
+        CHECK(state.cut == (state.copy && !in.read_only));
         CHECK(state.paste == (!in.in_trash && !in.read_only && !in.job_running &&
                               !in.paste_pending && !in.dialog_open));
         CHECK(state.eject == (in.ejectable && !in.job_touches));

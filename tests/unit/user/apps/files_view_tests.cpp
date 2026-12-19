@@ -43,6 +43,7 @@ namespace
 {
 
 constexpr uint16_t KeyN = 49;
+constexpr uint16_t KeyX = 45;
 constexpr uint16_t KeyEnter = 28;
 constexpr uint16_t KeyEnd = 107;
 constexpr uint16_t KeyDown = 108;
@@ -1207,7 +1208,8 @@ TEST_CASE("files T15: the menus are rebuilt only when their state changes", "[fi
         FAIL("no such item");
         return edit.At(0);
     };
-    REQUIRE(rig.view->Menus().MenuAt(1).Count() == 3);
+    REQUIRE(rig.view->Menus().MenuAt(1).Count() == 4);
+    CHECK_FALSE(edit_item("Cut").enabled);
     CHECK_FALSE(edit_item("Copy").enabled);
     CHECK(edit_item("Paste").enabled);
     const int base = changes;
@@ -2067,6 +2069,35 @@ TEST_CASE("files drag: a drop on a folder moves, with Alt it copies", "[files][d
     CHECK(rig.files.Data("/home/a.txt") == "new");
     CHECK(rig.files.Data("/home/empty/a.txt") == "new");
     CHECK(rig.view->Message() == "Copied 1 item");
+}
+
+TEST_CASE("files: Cut then Paste moves the item, and a Copy in between makes Paste copy",
+          "[files][cut][ui]")
+{
+    Rig rig(FillDrag);
+    UI::Clipboard::Clear();
+    rig.Start();
+    PickNamed(rig, "a.txt");
+    rig.driver.Tap(KeyX, SuperKey());
+    CHECK(rig.view->Message() == "Cut to the clipboard");
+    rig.view->GoTo("/home/empty");
+    rig.driver.Run(40, 4);
+    rig.driver.Tap(KeyV, SuperKey());
+    Drain(rig);
+    CHECK(rig.files.Data("/home/empty/a.txt") == "new");
+    CHECK_FALSE(rig.files.Has("/home/a.txt"));
+
+    rig.view->GoTo("/home/empty");
+    rig.driver.Run(40, 4);
+    PickNamed(rig, "a.txt");
+    rig.driver.Tap(KeyX, SuperKey());
+    rig.driver.Tap(KeyC, SuperKey());
+    rig.view->GoTo("/home");
+    rig.driver.Run(40, 4);
+    rig.driver.Tap(KeyV, SuperKey());
+    Drain(rig);
+    CHECK(rig.files.Has("/home/a.txt"));
+    CHECK(rig.files.Has("/home/empty/a.txt"));
 }
 
 TEST_CASE("files drag: a taken name asks; each answer does only what it says", "[files][drag][ui]")

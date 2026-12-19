@@ -46,12 +46,14 @@ struct MenuInputs
 struct MenuState
 {
     bool copy = false;
+    bool cut = false;
     bool paste = false;
     bool eject = false;
 
     bool operator==(const MenuState& other) const
     {
-        return copy == other.copy && paste == other.paste && eject == other.eject;
+        return copy == other.copy && cut == other.cut && paste == other.paste &&
+               eject == other.eject;
     }
 };
 

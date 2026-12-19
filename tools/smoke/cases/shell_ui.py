@@ -245,6 +245,7 @@ class ShellUi(Wm):
             return text + (
                 "; the network item's popover opened and closed; the Feather "
                 "item opened its popover and Escape closed it, "
+                "Right left it for the next menu, "
                 "Super+Shift+Space opened it again, and a search for an app "
                 "started it with Enter"
             )
@@ -1111,7 +1112,7 @@ class ShellUi(Wm):
         )
         yield from self.Told(
             mark,
-            "shell: bar workspaces menu rows 6",
+            "shell: bar workspaces menu rows 7",
             "a right press listed the four workspaces",
         )
         mark = len(self.out)
@@ -1145,6 +1146,26 @@ class ShellUi(Wm):
         self.Tap("esc")
         yield from self.Told(
             mark, "shell: feather popover closed", "Escape closed the popover"
+        )
+
+        mark = len(self.out)
+        self.Click((x, y))
+        yield from self.Told(
+            mark, "shell: feather popover open", "the Feather popover opened"
+        )
+        mark = len(self.out)
+        time.sleep(SETTLE_SECONDS)
+        self.Tap("right")
+        yield from self.Told(
+            mark,
+            "shell: feather popover closed",
+            "Right left the popover for the next menu",
+        )
+        mark = len(self.out)
+        time.sleep(SETTLE_SECONDS)
+        self.Tap("esc")
+        yield from self.Told(
+            mark, "shell: bar menu closed", "Escape closed that menu"
         )
 
         mark = len(self.out)

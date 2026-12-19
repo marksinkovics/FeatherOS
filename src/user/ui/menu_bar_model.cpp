@@ -24,6 +24,36 @@ std::string Flat(std::string_view text)
     return result;
 }
 
+struct FlatRow
+{
+    const MenuItem* source;
+    MenuItem::Kind kind;
+    size_t depth;
+};
+
+// The wire has no child menus: a row with one becomes a header and its rows follow, indented.
+void Flatten(const MenuModel& model, size_t depth, std::vector<FlatRow>* out)
+{
+    for (size_t row = 0; row < model.Count() && depth < 4; ++row)
+    {
+        const MenuItem& source = model.At(row);
+        if (source.kind == MenuItem::Kind::Item && source.submenu)
+        {
+            out->push_back({&source, MenuItem::Kind::Header, depth});
+            Flatten(*source.submenu, depth + 1, out);
+            continue;
+        }
+        out->push_back({&source, source.kind, depth});
+    }
+}
+
+std::vector<FlatRow> FlatRows(const MenuModel& model)
+{
+    std::vector<FlatRow> rows;
+    Flatten(model, 0, &rows);
+    return rows;
+}
+
 } // namespace
 
 uint32_t WireGlyph(const MenuItem& item)
@@ -91,27 +121,29 @@ std::vector<Wire::MenuItem> MenuBarModel::Export(uint32_t serial) const
         };
         items.push_back(
             make(0, Wire::MenuKindItem, Wire::MenuEnabled, 0, 0, Flat(m_menus[menu].title)));
-        for (size_t row = 0; row < model.Count() && items.size() < MaxItems; ++row)
+        const std::vector<FlatRow> rows = FlatRows(model);
+        for (size_t row = 0; row < rows.size() && items.size() < MaxItems; ++row)
         {
-            const MenuItem& source = model.At(row);
+            const MenuItem& source = *rows[row].source;
             const auto owner = static_cast<uint32_t>(menu + 1);
-            if (source.kind == MenuItem::Kind::Separator)
+            const std::string indent(rows[row].depth * 2, ' ');
+            if (rows[row].kind == MenuItem::Kind::Separator)
             {
                 items.push_back(make(owner, Wire::MenuKindSeparator, 0, 0, 0, ""));
                 continue;
             }
-            if (source.kind == MenuItem::Kind::Header)
+            if (rows[row].kind == MenuItem::Kind::Header)
             {
-                items.push_back(make(owner, Wire::MenuKindHeader, 0, 0, 0, Flat(source.text)));
+                items.push_back(
+                    make(owner, Wire::MenuKindHeader, 0, 0, 0, indent + Flat(source.text)));
                 continue;
             }
-            // The bar has no child menus yet: a row with one cannot be chosen.
-            uint32_t flags = source.enabled && !source.submenu ? Wire::MenuEnabled : 0;
+            uint32_t flags = source.enabled ? Wire::MenuEnabled : 0;
             if (source.check)
             {
                 flags |= Wire::MenuCheck | (source.checked ? Wire::MenuChecked : 0);
             }
-            std::string text = Flat(source.text);
+            std::string text = indent + Flat(source.text);
             if (!source.shortcut.empty())
             {
                 text += '\t' + Flat(source.shortcut);
@@ -127,12 +159,11 @@ const MenuItem* MenuBarModel::Find(uint32_t id) const
     uint32_t number = 0;
     for (const Menu& menu : m_menus)
     {
-        for (size_t row = 0; row < menu.model.Count(); ++row)
+        for (const FlatRow& row : FlatRows(menu.model))
         {
-            const MenuItem& item = menu.model.At(row);
-            if (item.kind == MenuItem::Kind::Item && ++number == id)
+            if (row.kind == MenuItem::Kind::Item && ++number == id)
             {
-                return &item;
+                return row.source;
             }
         }
     }
@@ -159,7 +190,7 @@ bool MenuBarModel::FlagsOf(uint32_t id, uint32_t* flags) const
     {
         return false;
     }
-    *flags = (item->enabled && !item->submenu ? Wire::MenuEnabled : 0) |
+    *flags = (item->enabled ? Wire::MenuEnabled : 0) |
              (item->check ? Wire::MenuCheck | (item->checked ? Wire::MenuChecked : 0) : 0);
     return true;
 }
@@ -170,15 +201,16 @@ uint32_t MenuBarModel::IdOf(size_t menu, size_t row) const
     for (size_t at = 0; at < m_menus.size(); ++at)
     {
         const MenuModel& model = m_menus[at].model;
-        for (size_t index = 0; index < model.Count(); ++index)
+        const MenuItem* wanted = at == menu && row < model.Count() ? &model.At(row) : nullptr;
+        for (const FlatRow& flat : FlatRows(model))
         {
-            if (model.At(index).kind == MenuItem::Kind::Item)
+            if (flat.kind == MenuItem::Kind::Item)
             {
                 ++id;
             }
-            if (at == menu && index == row)
+            if (flat.source == wanted)
             {
-                return model.At(index).kind == MenuItem::Kind::Item ? id : 0;
+                return flat.kind == MenuItem::Kind::Item ? id : 0;
             }
         }
     }

@@ -195,6 +195,11 @@ void Menu::Layout()
     m_scroll = std::clamp(m_scroll, 0, MaximumScroll());
 }
 
+void Menu::SetOnPressed(std::function<void()> callback)
+{
+    m_on_pressed = std::move(callback);
+}
+
 Size Menu::Measure(int32_t)
 {
     Layout();
@@ -633,7 +638,8 @@ bool Menu::Describe(uint32_t sub, SemanticNode* node) const
     case MenuItem::Kind::Item:
         break;
     }
-    DescribeItem(node, sub, {Id(), 0}, role, item.text, RowRectangle(index), 0);
+    DescribeItem(node, sub, {Id(), 0}, role, item.text, RowRectangle(index),
+                 Selectable(index) ? Mask(Action::Press) : 0);
     node->shortcut = item.shortcut;
     node->set_size = static_cast<uint32_t>(m_model.Count());
     node->set_index = sub;
@@ -669,6 +675,16 @@ size_t Menu::SemanticChildren(uint32_t sub, size_t first, NodeId* out, size_t ca
 
 bool Menu::Perform(uint32_t sub, Action action, int32_t value, std::string_view text)
 {
+    if (sub != 0 && sub <= m_model.Count() && action == Action::Press && Active() &&
+        Selectable(sub - 1))
+    {
+        Choose(sub - 1);
+        if (m_on_pressed)
+        {
+            m_on_pressed();
+        }
+        return true;
+    }
     if (sub == 0 || sub > m_model.Count() || action != Action::Reveal)
     {
         return Widget::Perform(sub, action, value, text);

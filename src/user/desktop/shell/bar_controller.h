@@ -52,6 +52,8 @@ public:
     void Refresh();
     // The Feather popover went by itself: a choice, Escape or a press elsewhere.
     void FeatherClosed();
+    // Left or Right of the open Feather popover: the neighbouring menu.
+    void Edge(bool right);
 
 private:
     void Track(bool changed, bool by_key = false);

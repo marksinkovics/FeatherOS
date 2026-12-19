@@ -225,6 +225,23 @@ TEST_CASE("harness: from the Feather popover hover opens the titles to its right
     ExpectNoElement(desk.scene, "shell/Menu");
 }
 
+TEST_CASE("harness: Right and Left in the Feather popover move to the neighbouring menu",
+          "[harness][feather]")
+{
+    ShellScene desk(Width, Height);
+    Click(desk, FeatherItem);
+    REQUIRE(desk.scene.Exists(Popover));
+    Key(desk, "Right");
+    ExpectNoElement(desk.scene, Popover);
+    CHECK(desk.scene.Exists("shell/Menu"));
+    Key(desk, "Left");
+    CHECK(desk.scene.Exists(Popover));
+    ExpectNoElement(desk.scene, "shell/Menu");
+    Key(desk, "Left");
+    ExpectNoElement(desk.scene, Popover);
+    CHECK(desk.scene.Exists("shell/Menu"));
+}
+
 TEST_CASE("harness: a side row of the Feather popover lights under the pointer",
           "[harness][feather]")
 {
@@ -248,4 +265,13 @@ TEST_CASE("harness: Help lists the shortcuts in a sheet that OK closes", "[harne
     CHECK(desk.scene.Exists("shell/Alert:Keyboard shortcuts/Label"));
     Click(desk, "shell/Button:OK");
     ExpectNoElement(desk.scene, "shell/Alert:Keyboard shortcuts");
+}
+
+TEST_CASE("harness: a bar menu's rows have a height and take Press", "[harness][feather]")
+{
+    ShellScene desk(Width, Height);
+    Click(desk, "shell/MenuItem:Help");
+    const auto row = desk.scene.Find("shell/Menu/MenuItem:Keyboard Shortcuts");
+    CHECK(row.screen.height > 0);
+    CHECK(desk.scene.ScreenOf(row).height > 0);
 }

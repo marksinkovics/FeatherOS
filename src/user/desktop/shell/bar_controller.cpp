@@ -173,6 +173,11 @@ void BarController::FeatherClosed()
     Track(m_tracking.MenuClosed());
 }
 
+void BarController::Edge(bool right)
+{
+    Track(m_tracking.Edge(right), true);
+}
+
 void BarController::OpenMenu(size_t item)
 {
     const BarMenu* menu = m_model.MenuOf(item);

@@ -176,6 +176,8 @@ public:
     // Copy puts the selected item on the clipboard; Paste copies what the clipboard holds into
     // the folder, one job at a time.
     void CopySelected();
+    // Cut is a copy whose Paste moves the items; any other Copy or Cut forgets it.
+    void CutSelected();
     void Paste();
     bool Copying() const;
     // Stops the copy under way; the row reads "Stopping..." until the job ends.
@@ -264,6 +266,8 @@ private:
     MenuState CurrentMenuState() const;
     bool CanCopy() const;
     bool CanPaste() const;
+    bool CanCut() const;
+    void PutOnClipboard(bool cut);
     void Pasted(const UI::ClipboardContent& content);
     Failure StartCopy(const std::vector<Subject>& subjects, const std::vector<std::string>& parents,
                       const std::string& destination);
@@ -322,6 +326,7 @@ private:
     std::unique_ptr<CopyJob> m_job;
     uint32_t m_copy_timer = 0;
     bool m_paste_pending = false;
+    std::vector<UI::FileListEntry> m_cut;
     bool m_question_open = false;
     bool m_close_asked = false;
     std::unique_ptr<DropQueue> m_queue;

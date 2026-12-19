@@ -466,12 +466,12 @@ FILESNEW_SCRIPT = (
     "dump --desktop",
 )
 
-# View > as List through the bar's menu from the pinned icon view, then a sort
-# by Size from the list's column header: the bar shows no submenus, so View >
-# Sort By is disabled there. The bar item is clicked and its rows are chosen
-# by key (a popup's rows report bounds in the popup's own pixels, so a click on
-# them misses, and they take no Press action). The table shows the files by
-# name, then by size; the names sort the other way round from the sizes.
+# View > as List through the bar's menu from the pinned icon view, a sort by
+# Size from the list's column header, then View > Sort By > Name from the bar
+# (a submenu's rows follow its header in the bar's menu). The bar item is
+# clicked and its rows are chosen by key. The table shows the files by name,
+# then by size, then by name again; the names sort the other way round from
+# the sizes.
 FILESLIST_SCRIPT_PATH = "/tmp/fileslist.script"
 FILESLIST_FILES = (("a-big.txt", "x" * 64), ("b-small.txt", "x"))
 FILESLIST_SCRIPT = (
@@ -483,6 +483,11 @@ FILESLIST_SCRIPT = (
     "advance 1000",
     "dump --window files",
     "click ColumnHeader Size --window files --timeout 10000",
+    "advance 1000",
+    "dump --window files",
+    "click MenuItem View --window shell --timeout 10000",
+    "wait MenuItem 'Show Hidden Files' --window shell --timeout 10000",
+    "key Down Down Down Enter",
     "advance 1000",
     "dump --window files",
 )
@@ -2280,7 +2285,10 @@ class Apps(GamesPart, ShellUi):
                 return
         big, small = (name.encode() for name, _ in FILESLIST_FILES)
         for number, first, second, order in zip(
-            FILESLIST_DUMPS, (big, small), (small, big), ("name", "size")
+            FILESLIST_DUMPS,
+            (big, small, big),
+            (small, big, small),
+            ("name", "size", "name by Sort By"),
         ):
             dump = Segment(self.out, number)[0]
             if b'Table "Files"' not in dump:
