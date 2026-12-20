@@ -1211,13 +1211,14 @@ unit_test() {
     local unit_build_dir="$SCRIPT_DIR/build/unit-tests-ninja"
     [ "$sanitize" = ON ] && unit_build_dir="$SCRIPT_DIR/build/unit-tests-asan"
     local cmake_args=(-DFEATHEROS_SANITIZERS="$sanitize")
-    # Apple clang 17's AddressSanitizer runtime deadlocks before main on macOS 26, so sanitized
-    # builds use Homebrew LLVM, which quality.sh already needs for clang-tidy.
-    if [ "$sanitize" = ON ] && [ "$(uname -s)" = Darwin ]; then
+    # Apple clang 17's AddressSanitizer runtime deadlocks before main on macOS 26, and its <atomic>
+    # redefines macros the libcxx tests also define, so macOS builds use Homebrew LLVM, which
+    # quality.sh already needs for clang-tidy.
+    if [ "$(uname -s)" = Darwin ]; then
         local llvm_bin
         llvm_bin="$(brew --prefix llvm 2>/dev/null)/bin"
         if [ ! -x "$llvm_bin/clang++" ]; then
-            _err "Sanitized unit tests need Homebrew LLVM (brew install llvm), or set SANITIZE=OFF."
+            _err "The unit tests need Homebrew LLVM (brew install llvm)."
             exit 1
         fi
         cmake_args+=(-DCMAKE_C_COMPILER="$llvm_bin/clang" -DCMAKE_CXX_COMPILER="$llvm_bin/clang++")
