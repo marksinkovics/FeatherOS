@@ -51,7 +51,7 @@ Get the code lint-clean **before** running any QEMU smoke test or `test-all`. Al
 
 1. Edit the code.
 2. Build **both** architectures with the test hooks (`KERNEL_TESTS=ON ./build.sh --arch x86_64 build`, the same for `aarch64`), or `kernel_test.cpp` goes unlinted. clang-tidy reads `build/<arch>/compile_commands.json` and only checks architectures that have been built, so a build that skips one architecture leaves that architecture's `arch/` code unlinted.
-3. Run `bash tools/quality.sh --fix`, then fix every remaining diagnostic by hand. Repeat until `bash tools/quality.sh check` passes. The pre-commit hook runs this same check.
+3. Run `bash tools/quality.sh --fix`, then fix every remaining diagnostic by hand. Repeat until `bash tools/quality.sh check` passes. The pre-commit hook runs the fast stages only; clang-tidy is manual-stage. `./build.sh unit-test` is unsanitized (`SANITIZE=ON` for ASan+UBSan, in `build/unit-tests-asan`). `tools/weekly.sh` runs clang-tidy, the ASan+UBSan unit tests and the TSan tests once a week (logs in `build/weekly/`); run it before merging to `main` too.
 4. Run `./build.sh unit-test`, then the relevant `./build.sh --arch <arch> test` modes. Run `./build.sh test-all` only when the cadence below asks for it.
 5. If a test failure forces a code change, write the fix to be lint-clean and run `quality.sh check` before re-running the test.
 

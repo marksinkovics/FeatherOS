@@ -2,8 +2,9 @@ minimum_pre_commit_version: "3.0.0"
 
 # Each check is its own hook, so a commit shows which one runs, fails or takes the time, and
 # skips the ones whose files it does not touch. `verbose` makes pre-commit print each hook's
-# duration. clang-tidy gets the staged files and checks the sources they affect, headers
-# included; the other checks are fast and cover the whole tree.
+# duration. The clang-tidy hooks are manual-stage only (too slow per commit; run weekly with
+# `bash tools/quality.sh check`, or `pre-commit run --hook-stage manual --all-files`); the other
+# checks are fast and cover the whole tree.
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
@@ -26,6 +27,7 @@ repos:
         name: clang-tidy x86_64
         entry: bash tools/quality.sh check clang-tidy-x86_64 --
         language: system
+        stages: [manual]
         require_serial: true
         files: ^(src/.*\.(c|cpp|h|hpp)|src/libcxx/include/.*|\.clang-tidy|.*CMakeLists\.txt|.*\.cmake)$
         verbose: true
@@ -33,6 +35,7 @@ repos:
         name: clang-tidy aarch64
         entry: bash tools/quality.sh check clang-tidy-aarch64 --
         language: system
+        stages: [manual]
         require_serial: true
         files: ^(src/.*\.(c|cpp|h|hpp)|src/libcxx/include/.*|\.clang-tidy|.*CMakeLists\.txt|.*\.cmake)$
         verbose: true

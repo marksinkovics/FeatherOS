@@ -1207,8 +1207,9 @@ benchmark() {
 unit_test() {
     _require_tools cmake git ninja
 
+    local sanitize="${SANITIZE:-OFF}"
     local unit_build_dir="$SCRIPT_DIR/build/unit-tests-ninja"
-    local sanitize="${SANITIZE:-ON}"
+    [ "$sanitize" = ON ] && unit_build_dir="$SCRIPT_DIR/build/unit-tests-asan"
     local cmake_args=(-DFEATHEROS_SANITIZERS="$sanitize")
     # Apple clang 17's AddressSanitizer runtime deadlocks before main on macOS 26, so sanitized
     # builds use Homebrew LLVM, which quality.sh already needs for clang-tidy.
