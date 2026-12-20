@@ -687,7 +687,7 @@ int main(int argc, char** argv)
     }
     if (argc == 2 && strcmp(argv[1], "overflow") == 0)
     {
-        FillStack(1000);
+        FillStack(5 * FeatherOS::User::StackRegionPages);
         puts("memtest: stack overflow was not caught");
         return 1;
     }

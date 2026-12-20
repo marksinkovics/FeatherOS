@@ -22,7 +22,7 @@ using namespace FeatherOS::User;
 namespace
 {
 
-constexpr size_t MaximumWords = 16;
+constexpr size_t MaximumWords = MaximumArgumentCount;
 
 constexpr size_t MaximumRedirects = 4;
 constexpr size_t MaximumStages = 4;

@@ -1680,6 +1680,71 @@ TEST_CASE("user mappings K1: a stack slot stays taken until after the shootdown"
     space.RequireNoLeak();
 }
 
+TEST_CASE("user mappings K1: a full stack is freed in batches, each after its own shootdown",
+          "[user_mappings][thread_stacks]")
+{
+    constexpr std::uint64_t Usable = Process::UserStackRegionPages - 1;
+    constexpr std::uint64_t Batch = 64;
+    Space space;
+    space.program->layout.stack_top = TestStackTop;
+    space.program->stack_slots = 1;
+    space.table.check_order = true;
+    MapStackPages(space, 15, Usable);
+    const std::uint64_t free_mapped = Memory::FreeFrameCount();
+    std::uint64_t freed_at_last_shootdown = 0;
+    bool each_batch_full = true;
+    space.table.shootdown_hook = [&]
+    {
+        const std::uint64_t freed = Memory::FreeFrameCount() - free_mapped;
+        const std::uint64_t unmapped = Usable - space.table.pages.size();
+        each_batch_full = each_batch_full && unmapped - freed == std::min(Batch, Usable - freed);
+        freed_at_last_shootdown = freed;
+    };
+    Memory::ReleaseThreadStack(*space.program, 15);
+    space.table.shootdown_hook = nullptr;
+
+    REQUIRE(Usable == 2047);
+    REQUIRE(each_batch_full);
+    REQUIRE(freed_at_last_shootdown == Usable - (Usable % Batch));
+    REQUIRE(space.table.shootdowns == (Usable + Batch - 1) / Batch);
+    REQUIRE(space.table.freed_before_shootdown == 0);
+    REQUIRE(space.table.shootdown_under_lock == 0);
+    REQUIRE(space.table.pages.empty());
+    REQUIRE(space.Charged() == 0);
+    REQUIRE(Memory::FreeFrameCount() == free_mapped + Usable);
+    REQUIRE_FALSE(SlotTaken(space, 15));
+    space.RequireNoLeak();
+}
+
+TEST_CASE("process layout: all 16 default stack slots sit above the image room and below the "
+          "arguments page",
+          "[user_mappings][thread_stacks]")
+{
+    namespace Stacks = FeatherOS::ThreadStacks;
+    const std::uint64_t bottom =
+        Stacks::Bottom(Process::UserStackTop, Process::UserStackRegionPages,
+                       FeatherOS::User::MaximumThreads);
+    REQUIRE(Process::UserStackRegionPages * PageSize == 8ULL << 20);
+    REQUIRE(bottom < Process::UserStackTop);
+    REQUIRE(bottom >= Process::DefaultImageBase + Process::DefaultImageRoom);
+    REQUIRE(Process::ArgumentsAddress >= Process::UserStackTop + PageSize);
+    REQUIRE_FALSE(Stacks::Overlaps(Process::UserStackTop, Process::UserStackRegionPages,
+                                   FeatherOS::User::MaximumThreads, PageSize,
+                                   Process::DefaultImageBase, Process::DefaultImageRoom));
+    REQUIRE_FALSE(Stacks::Overlaps(Process::UserStackTop, Process::UserStackRegionPages,
+                                   FeatherOS::User::MaximumThreads, PageSize,
+                                   Process::ArgumentsAddress, Process::ArgumentsPages * PageSize));
+    // The highest random stack top still leaves the guard and arguments pages in the window.
+    const std::uint64_t highest_top =
+        Process::RandomStackWindowBase +
+        (Process::RandomStackWindowPages - 2 - Process::ArgumentsPages) * PageSize;
+    REQUIRE(highest_top + (1 + Process::ArgumentsPages) * PageSize <=
+            Process::RandomStackWindowBase + Process::RandomStackWindowPages * PageSize);
+    REQUIRE(Stacks::Bottom(Process::RandomStackWindowBase + Process::UserStackPages * PageSize,
+                           Process::UserStackRegionPages, FeatherOS::User::MaximumThreads) ==
+            Process::RandomStackWindowBase);
+}
+
 TEST_CASE("user mappings K1: a slot that never grew a page is freed without a shootdown",
           "[user_mappings][thread_stacks]")
 {

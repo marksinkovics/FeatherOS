@@ -259,7 +259,7 @@ private:
     // Readers waiting with TerminalWakeOnOutput.
     uint32_t output_watchers GUARDED_BY(lock) = 0;
     // The rest of a canonical line that a read did not take, with its '\n'.
-    char line[User::MaximumCommandLineLength] GUARDED_BY(lock) = {};
+    char line[User::MaximumConsoleLineLength] GUARDED_BY(lock) = {};
     uint32_t line_length GUARDED_BY(lock) = 0;
     uint32_t line_offset GUARDED_BY(lock) = 0;
 

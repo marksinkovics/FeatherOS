@@ -32,6 +32,8 @@ char* strdup(const char* text);
 char* strndup(const char* text, size_t maximum);
 
 char* strerror(int error);
+// The XSI form: ERANGE when the text does not fit in size bytes with its terminator.
+int strerror_r(int error, char* buffer, size_t size);
 // glibc's descriptions, such as "Terminated" for SIGTERM.
 char* strsignal(int signal);
 

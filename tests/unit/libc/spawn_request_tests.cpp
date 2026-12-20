@@ -3,6 +3,7 @@
 #include "libc/spawn_request.h"
 
 #include <initializer_list>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -70,20 +71,33 @@ TEST_CASE("spawn requests reject paths and arguments the kernel cannot run")
     std::string line;
     REQUIRE(Build("", {"x"}, &line) == SpawnRequestResult::NotFound);
     REQUIRE(Build("/tmp/\"x\"", {"x"}, &line) == SpawnRequestResult::Invalid);
-    // The command line holds a path of nearly PATH_MAX characters as an argument, but no more.
-    const std::string long_path = "/" + std::string(FeatherOS::User::MaximumPathLength - 7, 'p');
-    REQUIRE(Build("cat", {"cat", long_path.c_str()}, &line) == SpawnRequestResult::Done);
-    REQUIRE(line == "cat " + long_path);
-    REQUIRE(Build((long_path + std::string(5, 'q')).c_str(), {"x"}, &line) ==
-            SpawnRequestResult::Done);
-    REQUIRE(Build((long_path + std::string(6, 'q')).c_str(), {"x"}, &line) ==
+    // The command line holds 16383 characters and 128 words, the command name included.
+    const uint64_t most = FeatherOS::User::MaximumCommandLineLength - 1;
+    REQUIRE(most == 16383);
+    const std::string long_argument(most - 4, 'p');
+    REQUIRE(Build("cat", {"cat", long_argument.c_str()}, &line) == SpawnRequestResult::Done);
+    REQUIRE(line == "cat " + long_argument);
+    REQUIRE(Build("cat", {"cat", (long_argument + "x").c_str()}, &line) ==
             SpawnRequestResult::TooBig);
+    const std::string long_path = "/" + std::string(most - 1, 'p');
+    REQUIRE(Build(long_path.c_str(), {"x"}, &line) == SpawnRequestResult::Done);
+    REQUIRE(Build((long_path + "q").c_str(), {"x"}, &line) == SpawnRequestResult::TooBig);
     REQUIRE(Build("echo", {"echo", "say \"hi\""}, &line) == SpawnRequestResult::Invalid);
-    REQUIRE(Build("echo", {"echo", (long_path + "x").c_str()}, &line) ==
+    std::vector<std::string> words(FeatherOS::User::MaximumArgumentCount, "w");
+    std::vector<char*> argv;
+    for (std::string& word : words)
+    {
+        argv.push_back(word.data());
+    }
+    argv.push_back(nullptr);
+    char text[FeatherOS::User::MaximumCommandLineLength];
+    REQUIRE(FeatherOS::LibC::BuildCommandLine("echo", argv.data(), text) ==
+            SpawnRequestResult::Done);
+    REQUIRE(std::string(text).size() == 2 * FeatherOS::User::MaximumArgumentCount - 1 + 3);
+    argv.back() = words[0].data();
+    argv.push_back(nullptr);
+    REQUIRE(FeatherOS::LibC::BuildCommandLine("echo", argv.data(), text) ==
             SpawnRequestResult::TooBig);
-    REQUIRE(Build("echo", {"echo", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11",
-                           "12", "13", "14", "15", "16"},
-                  &line) == SpawnRequestResult::TooBig);
 }
 
 TEST_CASE("spawn environments pack NAME=value strings into one block")
@@ -103,6 +117,48 @@ TEST_CASE("spawn environments pack NAME=value strings into one block")
     std::string large = "BIG=" + std::string(FeatherOS::User::MaximumEnvironmentSize, 'x');
     char* too_big[] = {large.data(), nullptr};
     REQUIRE(FeatherOS::LibC::BuildEnvironmentBlock(too_big, block) == SpawnRequestResult::TooBig);
+}
+
+TEST_CASE("spawn environments fill the whole block with the most variables")
+{
+    constexpr uint64_t Variables = FeatherOS::User::MaximumEnvironmentVariables;
+    constexpr uint64_t Bytes = FeatherOS::User::MaximumEnvironmentSize;
+    const auto entries = [](uint64_t count, uint64_t bytes) {
+        std::vector<std::string> text;
+        uint64_t used = 0;
+        const uint64_t each = (bytes - 1) / count;
+        for (uint64_t index = 0; index < count; ++index)
+        {
+            const uint64_t length = index + 1 < count ? each : bytes - 1 - used;
+            std::string entry = "V" + std::to_string(index) + "=";
+            entry.resize(length - 1, 'x');
+            text.push_back(entry);
+            used += length;
+        }
+        return text;
+    };
+    struct Block
+    {
+        char data[Bytes];
+    };
+    const auto build = [](std::vector<std::string>& text, Block* block) {
+        std::vector<char*> variables;
+        for (std::string& entry : text)
+        {
+            variables.push_back(entry.data());
+        }
+        variables.push_back(nullptr);
+        return FeatherOS::LibC::BuildEnvironmentBlock(variables.data(), block->data);
+    };
+    auto block = std::make_unique<Block>();
+    std::vector<std::string> full = entries(Variables, Bytes);
+    REQUIRE(build(full, block.get()) == SpawnRequestResult::Done);
+    REQUIRE(block->data[Bytes - 1] == '\0');
+    REQUIRE(block->data[Bytes - 2] == '\0');
+    std::vector<std::string> one_byte_over = entries(Variables, Bytes + 1);
+    REQUIRE(build(one_byte_over, block.get()) == SpawnRequestResult::TooBig);
+    std::vector<std::string> one_too_many = entries(Variables + 1, Bytes);
+    REQUIRE(build(one_too_many, block.get()) == SpawnRequestResult::TooBig);
 }
 
 TEST_CASE("PATH searches join each directory to the file")

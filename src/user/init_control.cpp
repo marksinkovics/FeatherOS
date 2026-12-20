@@ -239,7 +239,8 @@ State StateOf(const Service& service)
     {
         return State::Failed;
     }
-    return service.policy == Policy::Once ? State::Finished : State::Stopped;
+    return service.policy == Policy::Once || service.policy == Policy::Later ? State::Finished
+                                                                             : State::Stopped;
 }
 
 bool KeepDormant(Table* table, const Service& service)
@@ -426,7 +427,7 @@ Exit AfterExitOrStop(Service* service, uint64_t now)
         service->stopped = true;
         return Exit::Stopped;
     }
-    if (service->policy == Policy::Once)
+    if (service->policy == Policy::Once || service->policy == Policy::Later)
     {
         return Exit::Stopped;
     }

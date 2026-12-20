@@ -14,6 +14,7 @@ from smoke.cases.exfat import ExFat
 from smoke.cases.fat32 import Fat32
 from smoke.cases.fonts import Fonts
 from smoke.cases.graphics import Graphics
+from smoke.cases.headroom import Headroom
 from smoke.cases.interrupt import Interrupt
 from smoke.cases.ipc import Ipc
 from smoke.cases.keyboard import Keyboard
@@ -52,6 +53,7 @@ from smoke.cases.storage import Storage
 from smoke.cases.storage_policy import StoragePolicy
 from smoke.cases.timer import Timer
 from smoke.cases.timezone import Timezone
+from smoke.cases.toolchain import Toolchain
 from smoke.cases.usb import Usb
 from smoke.cases.usb_hub import UsbHub
 from smoke.cases.usb_keys import UsbFallback, UsbKeys
@@ -98,6 +100,17 @@ SWITCHES = {
         "Run sectest, which starts its checks as user 1000 with SpawnWith: "
         "refused operations, narrowing rights, descriptor limits and process "
         "IDs",
+    ),
+    "headroom": (
+        Headroom,
+        "Run sectest headroom as uid 0: a 4 MiB deep stack, 512 MiB and 1 GiB "
+        "page limits, an 8 KiB environment and a 16 KiB command line",
+    ),
+    "toolchain": (
+        Toolchain,
+        "Mount the ext4 partition of a second NVMe disk (FEATHERTOOLS) at "
+        "/opt, run a program from /opt/bin, write to /opt/work and read it "
+        "back after a remount",
     ),
     "timer": (Timer, "Expect the architecture-specific periodic timer test"),
     "scheduler": (Scheduler, "Expect cooperative task switching to pass"),

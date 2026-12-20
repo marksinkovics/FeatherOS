@@ -21,6 +21,16 @@ __BEGIN_DECLS
 
 #define MFD_CLOEXEC 1U
 
+#define MADV_NORMAL 0
+#define MADV_RANDOM 1
+#define MADV_SEQUENTIAL 2
+#define MADV_WILLNEED 3
+#define MADV_DONTNEED 4
+
+#define MS_ASYNC 1
+#define MS_INVALIDATE 2
+#define MS_SYNC 4
+
 // Flags must be exactly MAP_PRIVATE | MAP_ANONYMOUS (descriptor -1, offset 0) or exactly MAP_SHARED
 // with the descriptor of a sized memory object, and protection PROT_READ or PROT_READ | PROT_WRITE,
 // else EINVAL (no PROT_NONE, PROT_EXEC or MAP_FIXED). A shared mapping starts at offset, a
@@ -43,6 +53,11 @@ int munmap(void* address, size_t length);
 // called ftruncate, until the object is destroyed, which happens when its last descriptor is closed
 // and its last mapping, in any process, is gone.
 int memfd_create(const char* name, unsigned int flags);
+// Protections cannot change after mmap, pages are not given back early and no mapping is backed
+// by a file: all three fail with ENOSYS.
+int mprotect(void* address, size_t length, int protection);
+int madvise(void* address, size_t length, int advice);
+int msync(void* address, size_t length, int flags);
 
 __END_DECLS
 

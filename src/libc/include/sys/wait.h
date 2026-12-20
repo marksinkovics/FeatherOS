@@ -26,6 +26,9 @@ __BEGIN_DECLS
 // -n for one in group n, by polling every 10 ms; a positive pid names one child.
 pid_t waitpid(pid_t pid, int* status, int options);
 pid_t wait(int* status);
+struct rusage;
+// waitpid, with usage zeroed when it is not null.
+pid_t wait4(pid_t pid, int* status, int options, struct rusage* usage);
 
 __END_DECLS
 

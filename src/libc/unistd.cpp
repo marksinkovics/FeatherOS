@@ -282,10 +282,46 @@ int featheros_fcntl(int descriptor, int command, intptr_t value)
     }
 }
 
+namespace
+{
+
+// Only one process uses a file at a time in practice, so record locks are always granted and
+// never conflict; the descriptor and the request are still checked.
+int RecordLock(int descriptor, int command, struct flock* lock)
+{
+    if (featheros_fcntl(descriptor, F_GETFD, 0) < 0)
+    {
+        return -1;
+    }
+    if (lock == nullptr)
+    {
+        errno = EFAULT;
+        return -1;
+    }
+    if (lock->l_type != F_RDLCK && lock->l_type != F_WRLCK && lock->l_type != F_UNLCK)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    if (command == F_GETLK)
+    {
+        lock->l_type = F_UNLCK;
+    }
+    return 0;
+}
+
+} // namespace
+
 int fcntl(int descriptor, int command, ...)
 {
     va_list arguments;
     va_start(arguments, command);
+    if (command == F_GETLK || command == F_SETLK || command == F_SETLKW)
+    {
+        auto* lock = va_arg(arguments, struct flock*);
+        va_end(arguments);
+        return RecordLock(descriptor, command, lock);
+    }
     const int argument = command == F_GETFD || command == F_GETFL ? 0 : va_arg(arguments, int);
     va_end(arguments);
     return featheros_fcntl(descriptor, command, argument);
@@ -549,6 +585,14 @@ long sysconf(int name)
     if (name == _SC_PAGESIZE)
     {
         return 4096;
+    }
+    if (name == _SC_ARG_MAX)
+    {
+        return ARG_MAX;
+    }
+    if (name == _SC_GETPW_R_SIZE_MAX)
+    {
+        return 1024;
     }
     if (name != _SC_NPROCESSORS_CONF && name != _SC_NPROCESSORS_ONLN)
     {

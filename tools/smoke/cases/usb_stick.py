@@ -147,6 +147,7 @@ class UsbStick(Case):
         "unchanged ESP"
     )
     entry = "2"
+    build_environment = {}
 
     def __init__(self, args):
         super().__init__(args)
@@ -167,6 +168,7 @@ class UsbStick(Case):
                 str(self.pristine),
             ],
             env={
+                **self.build_environment,
                 "PATH": os.environ["PATH"],
                 "BUILD_DIR": str(self.args.build_dir),
                 "LIMINE_TIMEOUT": "1",
@@ -409,9 +411,54 @@ class UsbStickDesktop(ScreenCase, UsbStick):
         return None
 
 
+TOOLS_VERSION = "stick-tools-v1"
+TOOLS_NOTE = "stick-note"
+TOOLS_INPUT = f"""sleep 2
+cat /opt/VERSION
+write /opt/work/note.txt {TOOLS_NOTE}
+umount /opt
+mount -t ext4 LABEL=FEATHERTOOLS /opt
+cat /opt/work/note.txt
+"""
+
+
+class UsbStickTools(UsbStick):
+    """The image with TOOLS_MIB set: its third partition, the toolchain
+    volume, is mounted at /opt by init's waiting `later` line, written to,
+    unmounted and mounted again."""
+
+    build_environment = {"TOOLS_MIB": "64", "TOOLS_VERSION": TOOLS_VERSION}
+    passed = (
+        "booted from the stick, mounted its tools partition and wrote to it"
+    )
+
+    def Script(self, session):
+        return [WaitFor("Storage: sda3: ext4"), *Lines(TOOLS_INPUT.encode())]
+
+    def Markers(self):
+        return (PANIC_MARKER.encode(), f"\n{TOOLS_NOTE}\r".encode())
+
+    def Check(self, result):
+        output = result.output
+        if PANIC_MARKER in output:
+            return f"the kernel panicked{result.limit_note}"
+        for pattern in (rf"^{TOOLS_VERSION}\r?$", rf"^{TOOLS_NOTE}\r?$"):
+            if re.search(pattern, output, re.MULTILINE) is None:
+                return f"the session lacks {pattern}{result.limit_note}"
+        self.image.unlink(missing_ok=True)
+        self.pristine.unlink(missing_ok=True)
+        return None
+
+
 def UsbStickPart(args):
     part = os.environ.get("USB_STICK_PART") or "text"
-    parts = {"text": UsbStick, "desktop": UsbStickDesktop}
+    parts = {
+        "text": UsbStick,
+        "desktop": UsbStickDesktop,
+        "tools": UsbStickTools,
+    }
     if part not in parts:
-        raise ValueError(f"USB_STICK_PART must be text or desktop, not {part}")
+        raise ValueError(
+            f"USB_STICK_PART must be text, desktop or tools, not {part}"
+        )
     return parts[part](args)

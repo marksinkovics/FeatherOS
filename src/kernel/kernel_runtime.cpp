@@ -27,6 +27,7 @@
 #include "kernel/arch/power.h"
 #include "kernel/klogger.h"
 #include "kernel/memory/device_memory.h"
+#include "kernel/memory/heap.h"
 #include "kernel/memory/page_allocator.h"
 #include "kernel/network/device.h"
 #include "kernel/network/interface.h"
@@ -388,8 +389,14 @@ void LoadTestExecutable(KLogger& logger, const BootInfo& boot_info)
 #else
     constexpr bool user_preemption_test = false;
 #endif
-    User::ProgramArguments console_arguments;
-    User::ProgramArguments isolation_arguments;
+    const Memory::HeapObject<User::ProgramArguments> console_block;
+    const Memory::HeapObject<User::ProgramArguments> isolation_block;
+    if (!console_block || !isolation_block)
+    {
+        Panic("Could not allocate ELF test program arguments");
+    }
+    User::ProgramArguments& console_arguments = *console_block;
+    User::ProgramArguments& isolation_arguments = *isolation_block;
     if (!Process::BuildProgramArguments("", Process::ArgumentsAddress, &console_arguments) ||
         !Process::BuildProgramArguments("", Process::ArgumentsAddress, &isolation_arguments))
     {

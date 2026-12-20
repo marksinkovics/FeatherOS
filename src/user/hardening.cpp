@@ -506,15 +506,16 @@ constexpr size_t StackBufferSize = 16384;
 }
 
 // Walks down the stack a page at a time with one-byte reads: each page of the stack maps, and the
-// walk ends in EFAULT at the stack's guard page, within the 63 pages the stack may have.
+// walk ends in EFAULT at the stack's guard page, within the pages the stack may have.
 bool StackLimitHolds()
 {
+    constexpr int Usable = static_cast<int>(FeatherOS::User::StackRegionPages) - 1;
     const int zero = open("/dev/zero", O_RDONLY);
     volatile char marker = 0;
     auto page = reinterpret_cast<uintptr_t>(&marker) & ~static_cast<uintptr_t>(4095);
     int pages = 0;
     bool stopped = false;
-    while (zero >= 0 && !stopped && pages <= 64)
+    while (zero >= 0 && !stopped && pages <= Usable + 1)
     {
         stopped = read(zero, reinterpret_cast<void*>(page), 1) != 1;
         pages += stopped ? 0 : 1;
@@ -522,7 +523,7 @@ bool StackLimitHolds()
     }
     const bool refused = stopped && errno == EFAULT;
     close(zero);
-    return refused && pages >= 32 && pages <= 63;
+    return refused && pages >= Usable / 2 && pages <= Usable;
 }
 
 void* UntouchedStackBuffersInThread(void*)

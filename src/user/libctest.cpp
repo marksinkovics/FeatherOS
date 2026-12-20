@@ -1,9 +1,12 @@
 #include "syscall.h"
 
 #include <arpa/inet.h>
+#undef NDEBUG // the CheckAssert child needs a live assert in Release builds too
 #include <assert.h>
 #include <ctype.h>
+#include <dlfcn.h>
 #include <dirent.h>
+#include <endian.h>
 #include <errno.h>
 #include <featheros.h>
 #include <featheros/security.h>
@@ -27,6 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sysexits.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/reboot.h>
@@ -34,6 +38,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
@@ -636,7 +641,7 @@ void CheckEnvironment()
     Check(setenv("BAD=NAME", "x", 1) == -1 && errno == EINVAL, "setenv with '=' in the name");
     errno = 0;
     Check(setenv("", "x", 1) == -1 && errno == EINVAL, "setenv with an empty name");
-    static char large[1100];
+    static char large[FeatherOS::User::MaximumEnvironmentSize + 64];
     memset(large, 'x', sizeof(large) - 1);
     errno = 0;
     Check(setenv("LARGE", large, 1) == -1 && errno == ENOMEM, "setenv past the size limit");
@@ -4591,7 +4596,7 @@ void CheckDescriptorLimits()
               limits.rlim_max == 1024,
           "a refused setrlimit changes nothing");
     errno = 0;
-    Check(getrlimit(99, &limits) == -1 && errno == EINVAL && getrlimit(3, &limits) == -1 &&
+    Check(getrlimit(99, &limits) == -1 && errno == EINVAL && getrlimit(8, &limits) == -1 &&
               errno == EINVAL && setrlimit(99, &limits) == -1 && errno == EINVAL,
           "another resource");
     errno = 0;
@@ -5232,6 +5237,109 @@ void CheckAssert()
     assert(passed_checks > 0);
 }
 
+int siginfo_signal = 0;
+
+void SignalInformationHandler(int signal, siginfo_t* information, void* /*context*/)
+{
+    siginfo_signal = information != nullptr && information->si_signo == signal ? signal : -1;
+}
+
+// The calls a ported toolchain makes that FeatherOS answers with fixed values or ENOSYS.
+void CheckToolchainStubs()
+{
+    char host[HOST_NAME_MAX + 1];
+    Check(gethostname(host, sizeof(host)) == 0 && strcmp(host, "featheros") == 0, "gethostname");
+    Check(gethostname(host, 9) == -1 && errno == ENAMETOOLONG, "gethostname short buffer");
+    Check(sethostname("x", 1) == -1 && errno == ENOSYS, "sethostname");
+    utsname name = {};
+    Check(uname(&name) == 0 && strcmp(name.sysname, "FeatherOS") == 0 &&
+              strcmp(name.nodename, "featheros") == 0,
+          "uname");
+
+    rlimit limits = {};
+    Check(getrlimit(RLIMIT_STACK, &limits) == 0 && limits.rlim_cur == 8 * 1024 * 1024 - 4096 &&
+              limits.rlim_max == limits.rlim_cur,
+          "RLIMIT_STACK");
+    Check(getrlimit(RLIMIT_AS, &limits) == 0 && limits.rlim_cur == RLIM_INFINITY, "RLIMIT_AS");
+    Check(setrlimit(RLIMIT_STACK, &limits) == -1 && errno == EPERM, "setrlimit RLIMIT_STACK");
+    Check(getrlimit(RLIMIT_NOFILE, &limits) == 0 && limits.rlim_cur > 0, "RLIMIT_NOFILE");
+    rusage usage = {};
+    usage.ru_maxrss = 1;
+    Check(getrusage(RUSAGE_SELF, &usage) == 0 && usage.ru_maxrss == 0, "getrusage");
+    Check(getrusage(5, &usage) == -1 && errno == EINVAL, "getrusage who");
+    timeval now = {};
+    Check(gettimeofday(&now, nullptr) == 0 && now.tv_sec > 0 && now.tv_usec < 1000000,
+          "gettimeofday");
+    Check(sysconf(_SC_ARG_MAX) == ARG_MAX && ARG_MAX == 16384, "sysconf _SC_ARG_MAX");
+
+    const int descriptor = open("/tmp/libctest-lock", O_RDWR | O_CREAT | O_TRUNC, 0600);
+    struct flock lock = {};
+    lock.l_type = F_WRLCK;
+    lock.l_whence = SEEK_SET;
+    Check(descriptor >= 0 && fcntl(descriptor, F_SETLK, &lock) == 0, "F_SETLK");
+    Check(fcntl(descriptor, F_GETLK, &lock) == 0 && lock.l_type == F_UNLCK, "F_GETLK");
+    lock.l_type = 9;
+    Check(fcntl(descriptor, F_SETLKW, &lock) == -1 && errno == EINVAL, "F_SETLKW bad type");
+    close(descriptor);
+    unlink("/tmp/libctest-lock");
+    lock.l_type = F_RDLCK;
+    Check(fcntl(descriptor, F_SETLK, &lock) == -1 && errno == EBADF, "F_SETLK closed");
+
+    void* page = mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    Check(page != MAP_FAILED && mprotect(page, 4096, PROT_READ) == -1 && errno == ENOSYS,
+          "mprotect");
+    munmap(page, 4096);
+    Check(dlopen("libx.so", RTLD_NOW) == nullptr && dlerror() != nullptr, "dlopen");
+    Check(fork() == -1 && errno == ENOSYS, "fork");
+
+    void* aligned = aligned_alloc(64, 128);
+    Check(aligned != nullptr && reinterpret_cast<uintptr_t>(aligned) % 64 == 0, "aligned_alloc");
+    free(aligned);
+    char message[64];
+    Check(strerror_r(ENOENT, message, sizeof(message)) == 0 && message[0] != 0 &&
+              strerror_r(ENOENT, message, 2) == ERANGE,
+          "strerror_r");
+    passwd entry = {};
+    passwd* found = nullptr;
+    char buffer[1024];
+    Check(getpwuid_r(0, &entry, buffer, sizeof(buffer), &found) == 0 && found == &entry &&
+              strcmp(entry.pw_name, "root") == 0,
+          "getpwuid_r");
+    Check(getpwnam_r("nobody-here", &entry, buffer, sizeof(buffer), &found) == 0 &&
+              found == nullptr,
+          "getpwnam_r unknown");
+    Check(htole32(0x01020304U) == 0x01020304U && htobe16(0x0102) == 0x0201 &&
+              be64toh(htobe64(0x0102030405060708ULL)) == 0x0102030405060708ULL,
+          "endian.h");
+    volatile uint64_t bits = 0xF0F0F0F0F0F0F0F1ULL;
+    Check(__builtin_popcountll(bits) == 33 && EX_USAGE == 64, "popcount");
+
+    stack_t alternate = {};
+    alternate.ss_sp = buffer;
+    alternate.ss_size = 16;
+    Check(sigaltstack(&alternate, nullptr) == -1 && errno == ENOMEM, "sigaltstack small");
+    stack_t previous = {};
+    Check(sigaltstack(nullptr, &previous) == 0 && (previous.ss_flags & SS_DISABLE) != 0,
+          "sigaltstack query");
+
+    struct sigaction action = {};
+    action.sa_sigaction = SignalInformationHandler;
+    action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    struct sigaction old_action = {};
+    Check(sigaction(SIGUSR1, &action, &old_action) == 0 && old_action.sa_handler == SIG_DFL,
+          "sigaction SA_SIGINFO");
+    Check(raise(SIGUSR1) == 0 && siginfo_signal == SIGUSR1, "SA_SIGINFO delivery");
+    struct sigaction reset = {};
+    reset.sa_handler = SIG_DFL;
+    Check(sigaction(SIGUSR1, &reset, &old_action) == 0 && (old_action.sa_flags & SA_SIGINFO) != 0 &&
+              old_action.sa_sigaction == SignalInformationHandler,
+          "sigaction SA_SIGINFO query");
+    Check(SIGSYS == 31 && SIGXCPU == 24 && SIGPROF == 27, "signal numbers");
+
+    int status = 0;
+    Check(wait4(-1, &status, WNOHANG, &usage) == -1 && errno == ECHILD, "wait4");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -5301,6 +5409,13 @@ int main(int argc, char** argv)
                        (raw.c_lflag & ICANON) == 0
                    ? 0
                    : 1;
+    }
+    if (argc == 2 && strcmp(argv[1], "stubs") == 0)
+    {
+        CheckToolchainStubs();
+        printf("libctest: stubs ok, %llu checks of the toolchain stubs passed\n",
+               static_cast<unsigned long long>(passed_checks));
+        return 0;
     }
     // The child CheckAssert starts: a failed assert prints its message and aborts.
     if (argc == 2 && strcmp(argv[1], "assert") == 0)

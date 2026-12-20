@@ -71,6 +71,7 @@ Superblock DecodeSuperblock(std::span<const std::uint8_t, SuperblockSize> bytes)
         .wanted_extra_size = 0,
         .descriptor_size = GroupDescriptorSize,
         .uuid = {},
+        .volume_name = {},
         .checksum_type = 0,
         .stored_checksum_seed = 0,
         .backup_groups = {},
@@ -111,6 +112,10 @@ Superblock DecodeSuperblock(std::span<const std::uint8_t, SuperblockSize> bytes)
         for (std::size_t index = 0; index < superblock.uuid.size(); ++index)
         {
             superblock.uuid[index] = raw[104 + index];
+        }
+        for (std::size_t index = 0; index < superblock.volume_name.size(); ++index)
+        {
+            superblock.volume_name[index] = static_cast<char>(raw[120 + index]);
         }
         superblock.checksum_type = raw[373];
         superblock.stored_checksum_seed = Load32(raw + 624);

@@ -21,12 +21,12 @@ namespace FeatherOS::Process
 using ProcessId = uint64_t;
 
 #if defined(ARCH_x86_64)
-constexpr uint64_t UserStackAddress = 0x800000;
+constexpr uint64_t UserStackAddress = 0x10000000;
 constexpr uint64_t UserAddressLimit = 0x0000800000000000;
 constexpr uint64_t RandomStackWindowBase = 0x0000700000000000;
 constexpr uint64_t DefaultImageBase = 0x400000;
 #elif defined(ARCH_aarch64)
-constexpr uint64_t UserStackAddress = 0x0000400000800000;
+constexpr uint64_t UserStackAddress = 0x0000400010000000;
 // The page-table code treats addresses with bit 47 set as kernel-half, as on x86-64.
 constexpr uint64_t UserAddressLimit = 0x0000800000000000;
 constexpr uint64_t RandomStackWindowBase = 0x0000600000000000;
@@ -37,10 +37,20 @@ constexpr uint64_t DefaultImageBase = 0x0000400000000000;
 static_assert(Signals::HandlerAddressLimit == UserAddressLimit);
 constexpr uint64_t UserStackTop = UserStackAddress + 4096;
 // The stack grows down on demand through this region; its lowest page always stays unmapped.
-constexpr uint64_t UserStackRegionPages = 64;
-// Every program sees its read-only ProgramArguments block here, one guard page above its stack.
+constexpr uint64_t UserStackRegionPages = User::StackRegionPages;
+constexpr uint64_t UserStackPages = UserStackRegionPages * User::MaximumThreads;
+// The default layout keeps this much room for the image and heap below every thread's stack.
+constexpr uint64_t DefaultImageRoom = 64ULL << 20;
+static_assert(UserStackTop - UserStackPages * Memory::PageSize >=
+              DefaultImageBase + DefaultImageRoom);
+// Every program sees its read-only ProgramArguments block here, one guard page above its stack,
+// in ArgumentsPages pages.
 constexpr uint64_t ArgumentsAddress = UserStackAddress + 2 * 4096;
 constexpr uint64_t RandomStackWindowPages = 1ULL << 28;
+static_assert(RandomStackWindowBase + RandomStackWindowPages * Memory::PageSize <=
+              UserAddressLimit);
+constexpr uint64_t ArgumentsPages = User::ProgramArgumentsPages;
+static_assert(UserStackPages + 1 + ArgumentsPages < RandomStackWindowPages);
 constexpr uint64_t RandomHeapOffsetPages = 1ULL << 16;
 // Position-independent images load at a random page in this window, far below the stack window.
 constexpr uint64_t RandomImageWindowBase = 0x0000100000000000;

@@ -57,8 +57,8 @@ std::string GateValue(int descriptor, long desktop);
 // What the kernel takes of a program's environment (`MaximumEnvironmentSize`,
 // `MaximumEnvironmentVariables`, as the C library checks them): each variable is NAME=value and
 // the block ends with one more byte.
-constexpr size_t MaxEnvironmentBytes = 1024;
-constexpr size_t MaxEnvironmentVariables = 32;
+constexpr size_t MaxEnvironmentBytes = 16384;
+constexpr size_t MaxEnvironmentVariables = 128;
 bool EnvironmentFits(const std::vector<std::string>& variables);
 // Drops variables from the end, never the first, until the rest fits; returns how many went.
 // False when the first alone does not fit.

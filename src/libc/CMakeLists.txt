@@ -7,6 +7,7 @@ add_library(featheros_c STATIC
     message_control.cpp
     arc4random.cpp
     ctype.cpp
+    bit_count.cpp
     compiler_runtime.cpp
     copy_bytes.cpp
     cxx_runtime.cpp
@@ -68,6 +69,8 @@ add_library(featheros_c STATIC
     unistd.cpp
     user_ids.cpp
     wide_division.cpp
+    dlfcn.cpp
+    posix_stubs.cpp
     arch/${ARCH}/setjmp.cpp
     arch/${ARCH}/signal_return.cpp
 )

@@ -22,6 +22,8 @@ TOGGLES = (
     "MEMORY_TEST",
     "IPC_TEST",
     "SECURITY_TEST",
+    "HEADROOM_TEST",
+    "TOOLCHAIN_TEST",
     "MIGRATION_TEST",
     "TIMER_TEST",
     "SCHEDULER_TEST",
@@ -190,6 +192,13 @@ CASES = [
     *Both(422, "exfat", EXFAT_TEST=ON),
     # The make_usb_stick.sh image booted from a USB drive; skipped like 63.
     Case("72_x86_64_usb_stick_uefi", "x86_64", USB_STICK_TEST=ON, X86_UEFI=ON),
+    Case(
+        "601_x86_64_usb_stick_tools_uefi",
+        "x86_64",
+        USB_STICK_TEST=ON,
+        X86_UEFI=ON,
+        USB_STICK_PART="tools",
+    ),
     Case(
         "311_x86_64_usb_stick_desktop_uefi",
         "x86_64",
@@ -840,6 +849,11 @@ CASES = [
         build_type="Release",
         SECURITY_TEST=ON,
     ),
+    # A deep main stack, large page limits, an 8 KiB environment and a 16 KiB
+    # command line, as uid 0.
+    *Both(234, "headroom", HEADROOM_TEST=ON),
+    # A second ext4 disk (FEATHERTOOLS) mounted at /opt (R3 plan).
+    *Both(602, "toolchain", TOOLCHAIN_TEST=ON),
     # An old disk tightened at its first boot (security design T27).
     *Both(884, "migration", MIGRATION_TEST=ON),
     # The recovery word: a uid 0 shell on tty1 and no services.

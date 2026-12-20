@@ -2,6 +2,8 @@
 # Builds a GPT disk image with a FAT32 EFI system partition holding Limine, the kernel and the
 # initramfs from build/x86_64/, and after it a FAT16 partition "FeatherOS log" (LOG_MIB MiB,
 # default 32, with a logs/ directory) to save dmesg to, for a USB stick in an x86-64 UEFI machine.
+# TOOLS_MIB=N (default 0: none; 16 or more, 2048 for the toolchain) adds a third partition, an ext4
+# volume labelled FEATHERTOOLS that init mounts at /opt (tools/create_toolchain_disk.py).
 #
 # Limine's menu has "FeatherOS" (the splash and the desktop), "FeatherOS (text console)" (consoles
 # at 1024x768, the fallback) and the text console once for each timer setting to try when the boot
@@ -30,6 +32,7 @@ IMAGE="${1:-$BUILD_DIR/featheros-usb.img}"
 TIMEOUT="${LIMINE_TIMEOUT:-5}"
 CMDLINE="${KERNEL_CMDLINE:-}"
 LOG_MIB="${LOG_MIB:-32}"
+TOOLS_MIB="${TOOLS_MIB:-0}"
 SCREEN_SIZE="${SCREEN:-1920x1080}"
 DEFAULT_ENTRY="${LIMINE_DEFAULT_ENTRY:-1}"
 SCALE="${SCALE:-100}"
@@ -54,6 +57,12 @@ if [ "$SCREEN_SIZE" != auto ]; then
         [ "${BASH_REMATCH[1]}" -gt 2560 ] || [ "${BASH_REMATCH[2]}" -gt 1600 ]; then
         die "SCREEN must be auto or WIDTHxHEIGHT up to 2560x1600, not '$SCREEN_SIZE'"
     fi
+fi
+case "$TOOLS_MIB" in
+    "" | *[!0-9]*) die "TOOLS_MIB must be a number of MiB, not '$TOOLS_MIB'" ;;
+esac
+if [ "$TOOLS_MIB" -ne 0 ] && [ "$TOOLS_MIB" -lt 16 ]; then
+    die "TOOLS_MIB must be 0 or at least 16"
 fi
 case "$LOG_MIB" in
     "" | *[!0-9]*) die "LOG_MIB must be a number of MiB, not '$LOG_MIB'" ;;
@@ -83,7 +92,10 @@ fi
 partition_sectors=$((partition_mib * 2048))
 log_sectors=$((LOG_MIB * 2048))
 log_first=$((2048 + partition_sectors))
-total_sectors=$(((partition_mib + LOG_MIB + 2) * 2048))
+tools_sectors=$((TOOLS_MIB * 2048))
+tools_first=$((log_first + log_sectors))
+total_mib=$((partition_mib + LOG_MIB + TOOLS_MIB + 2))
+total_sectors=$((total_mib * 2048))
 
 config_file="$(mktemp)"
 marker_file="$(mktemp)"
@@ -149,24 +161,26 @@ printf 'The log partition of a FeatherOS stick; hwreport --save writes only wher
 
 mkdir -p "$(dirname "$IMAGE")"
 rm -f "$IMAGE"
-dd if=/dev/zero of="$IMAGE" bs=1048576 count=0 seek=$((partition_mib + LOG_MIB + 2)) 2>/dev/null
+dd if=/dev/zero of="$IMAGE" bs=1048576 count=0 seek="$total_mib" 2>/dev/null
 
-python3 - "$IMAGE" "$total_sectors" "$partition_sectors" "$log_sectors" <<'PY'
+python3 - "$IMAGE" "$total_sectors" "$partition_sectors" "$log_sectors" "$tools_sectors" <<'PY'
 import struct
 import sys
 import uuid
 import zlib
 
-path, total, partition, log = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+path, total, partition, log, tools = sys.argv[1], *map(int, sys.argv[2:6])
 first = 2048
 last = first + partition - 1
 log_first = last + 1
 log_last = log_first + log - 1
+tools_first = log_last + 1
 entries_count, entry_size = 128, 128
 entry_sectors = entries_count * entry_size // 512
 disk_guid = uuid.uuid4()
 esp_type = uuid.UUID("c12a7328-f81f-11d2-ba4b-00a0c93ec93b")
 data_type = uuid.UUID("ebd0a0a2-b9e5-4433-87c0-68b6b72699c7")
+linux_type = uuid.UUID("0fc63daf-8483-4772-8e79-3d69d8477de4")
 
 
 def make_entry(kind, name, start, end):
@@ -181,6 +195,10 @@ def make_entry(kind, name, start, end):
 used = make_entry(esp_type, "FeatherOS", first, last) + make_entry(
     data_type, "FeatherOS log", log_first, log_last
 )
+if tools:
+    used += make_entry(
+        linux_type, "FeatherOS tools", tools_first, tools_first + tools - 1
+    )
 entries = used + bytes(entries_count * entry_size - len(used))
 entries_crc = zlib.crc32(entries)
 
@@ -213,6 +231,12 @@ target="$IMAGE@@1M"
 log_target="$IMAGE@@$((log_first * 512))"
 mformat -i "$target" -F -T "$partition_sectors" -v FEATHEROS ::
 mformat -i "$log_target" -H "$log_first" -T "$log_sectors" -c 4 -v FEATHERLOG ::
+if [ "$TOOLS_MIB" -ne 0 ]; then
+    tools_volume="$scale_dir/tools.img"
+    python3 "$SCRIPT_DIR/create_toolchain_disk.py" "$tools_volume" --size-mib "$TOOLS_MIB" \
+        --volume-only --version "${TOOLS_VERSION:-toolchain-disk-v1}"
+    dd if="$tools_volume" of="$IMAGE" bs=512 seek="$tools_first" conv=notrunc 2>/dev/null
+fi
 mmd -i "$log_target" ::/logs
 mcopy -i "$log_target" "$marker_file" ::/featheros-log
 mcopy -i "$log_target" "$changes" ::/changes.txt
@@ -226,5 +250,5 @@ mdir -i "$target" :: >/dev/null || die "the ESP is not readable"
 mdir -i "$target" ::/EFI/BOOT >/dev/null || die "the ESP lacks EFI/BOOT"
 mdir -i "$log_target" ::/logs >/dev/null || die "the log partition lacks logs/"
 
-printf 'Wrote %s (%d MiB, Limine timeout %s s).\n' "$IMAGE" "$((partition_mib + LOG_MIB + 2))" "$TIMEOUT"
+printf 'Wrote %s (%d MiB, Limine timeout %s s).\n' "$IMAGE" "$total_mib" "$TIMEOUT"
 printf 'To write it to a stick see docs/hardware-test.md: dd to the wrong disk destroys it.\n'

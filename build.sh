@@ -34,7 +34,7 @@ _usage() {
     printf 'KERNEL_ROOT also takes sdaN (AHCI) and nvme0n1pN (NVMe), a disk the run must attach with DISK_BUS=nvme|nvme4k|ahci\n'
     printf '(smoke tests: the test disk on an NVMe namespace, one of 4096-byte blocks holding its own root, or an AHCI disk;\n'
     printf 'virtio, the default, is virtio-blk); ROOT_DISK_TEST=ON boots with them and checks the root the kernel chose.\n'
-    printf 'USB_STICK_TEST=ON X86_UEFI=ON boots the make_usb_stick.sh image from a USB drive and saves dmesg and a hwreport to its log partition;\nUSB_STICK_PART=text (the text console entry, the default) or desktop (the desktop entry, then hwreport --save from a login on tty2).\n'
+    printf 'USB_STICK_TEST=ON X86_UEFI=ON boots the make_usb_stick.sh image from a USB drive and saves dmesg and a hwreport to its log partition;\nUSB_STICK_PART=text (the text console entry, the default) or desktop (the desktop entry, then hwreport --save from a login on tty2) or tools (a stick with the TOOLS_MIB toolchain partition mounted at /opt).\n'
     printf 'NODISK_TEST=ON boots with no virtio-blk device and checks the RAM root.\n'
     printf 'KERNEL_RECOVERY=ON puts the word recovery on the kernel command line (a uid 0 shell on tty1 and no services);\n'
     printf 'RECOVERY_TEST=ON boots with it and checks that.\n'
@@ -68,6 +68,8 @@ _usage() {
     printf 'SESSION=desktop|text puts session=desktop on the kernel command line, so init reads /system/init.desktop.conf (the desktop on tty1,\n'
     printf 'login on tty2 to tty4). The default is desktop for iso, run, debug and all, text where a test runs (as SPLASH); text writes nothing.\n'
     printf 'SECURITY_TEST=ON runs sectest, whose checks start as user 1000 with SpawnWith (refused operations, narrowing rights, descriptor limits, process IDs), and viewtest, whose children are confined to a view (file calls, SpawnWith errors, a link race, a passed descriptor, /proc/<pid>/view).\n'
+    printf 'HEADROOM_TEST=ON runs sectest headroom as uid 0: 4 MiB of recursion on the main stack, 512 MiB of heap under a page limit that needs Identity, a heap just under the 1 GiB ceiling given back, an 8 KiB environment and a 16 KiB command line.\n'
+    printf 'TOOLCHAIN_TEST=ON attaches a second ext4 disk labelled FEATHERTOOLS (tools/create_toolchain_disk.py), mounts it at /opt, runs a program from /opt/bin and writes to /opt/work.\n'
     printf 'LOGIN_TEST=ON boots the ext4 root of the test disk with login on tty1 (init.d/login on the disk): wrong passwords refused, the right one gives a user shell, exit gives a new prompt.\n'
     printf 'LOGIN_FALLBACK_TEST=ON leaves /system/init.conf out of the initramfs: init must start /system/login on tty1 and no uid 0 shell.\n'
     printf 'MIGRATION_TEST=ON boots twice on a root from before owners and modes were enforced: init lists what it would change and applies it after a key.\n'
@@ -1011,6 +1013,12 @@ smoke_test() {
     fi
     if _is_on "${SECURITY_TEST:-OFF}"; then
         smoke_args+=(--expect-security)
+    fi
+    if _is_on "${HEADROOM_TEST:-OFF}"; then
+        smoke_args+=(--expect-headroom)
+    fi
+    if _is_on "${TOOLCHAIN_TEST:-OFF}"; then
+        smoke_args+=(--expect-toolchain)
     fi
     if _is_on "${SHELL_UI_TEST:-OFF}"; then
         smoke_args+=(--expect-shell-ui)

@@ -8,6 +8,7 @@
 #include "kernel/storage/disk.h"
 
 #include <span>
+#include <string_view>
 #include <stddef.h>
 
 // The built-in filesystems as drivers, one instance per mount; the disk's are one per partition.
@@ -50,6 +51,8 @@ void SetDiskEjecting(Storage::Disk& disk, bool ejecting);
 bool SourceOnEjectedDisk(const char* source);
 // What mount calls the driver's volume, "vda1" or "sda2"; null for a driver with none.
 const char* SourceOf(const Driver* driver);
+// The source of the first open volume whose label is exactly label, or null.
+const char* SourceWithLabel(std::string_view label);
 // After the VFS removed driver's mount: a dead volume's slot is freed.
 void Unmounted(Driver* driver);
 // The boot disk's partitions that may hold a filesystem, in Partition::Find's order, at most

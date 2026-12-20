@@ -72,11 +72,11 @@ TEST_CASE("double quotes group words and are dropped")
 TEST_CASE("the shell refuses more words than the kernel accepts")
 {
     std::string line = "echo";
-    for (int index = 1; index < 16; ++index)
+    for (size_t index = 1; index < FeatherOS::User::MaximumArgumentCount; ++index)
     {
         line += " w";
     }
-    REQUIRE(Split(line).size() == 16);
+    REQUIRE(Split(line).size() == FeatherOS::User::MaximumArgumentCount);
     Split(line + " w", SplitResult::TooManyWords);
 }
 

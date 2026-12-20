@@ -197,7 +197,10 @@ static_assert(sizeof(ViewEntry) == 16, "the kernel and the C library share ViewE
 // group are below KeepId; group_count is at most MaximumGroups and the groups after it are 0;
 // file_mask is at most 0777; rights holds no bit at or above RightCount (SyscallErrorNotPermitted
 // for one the caller lacks); descriptors is at most MaximumDescriptorLimit: the child gets only the
-// open descriptors numbered below it, 0 of them for 0.
+// open descriptors numbered below it, 0 of them for 0. page_limit needs no flag: 0 gives the
+// child DefaultPageLimit pages; up to that anyone may ask, above it only a caller with
+// RightIdentity (SyscallErrorNotPermitted), and above MaximumPageLimit nobody
+// (SyscallErrorInvalidArgument). The limit is the child's alone, never inherited. reserved is 0.
 constexpr uint64_t SpawnSetIdentity = 1U << 3;
 constexpr uint64_t SpawnSetRights = 1U << 4;
 constexpr uint64_t SpawnSetView = 1U << 5;
@@ -217,8 +220,10 @@ struct SpawnRequest
     uint32_t view_count;
     uint32_t descriptors;
     uint64_t working_directory;
+    uint32_t page_limit;
+    uint32_t reserved;
 };
-static_assert(sizeof(SpawnRequest) == 72, "the kernel and the C library share SpawnRequest");
+static_assert(sizeof(SpawnRequest) == 80, "the kernel and the C library share SpawnRequest");
 
 // The user and group a SocketPair end reports: the pair proves nothing about who holds the other
 // end.
@@ -274,12 +279,15 @@ constexpr uint64_t SeekFromEnd = 2;
 
 // Spawn's environment is "NAME=value" strings, each with its terminator, then an empty string.
 // A null pointer gives the child an empty environment.
-constexpr uint64_t MaximumEnvironmentSize = 1024;
+constexpr uint64_t MaximumEnvironmentSize = 16384;
 // Threads per process, the main thread included. A new thread starts at entry with its first
 // argument pointing to {first, second} at the top of its own stack; past the limit ThreadCreate
 // fails with SyscallErrorWouldBlock.
 constexpr uint64_t MaximumThreads = 16;
-constexpr uint64_t MaximumEnvironmentVariables = 32;
+// Each thread's stack region, in pages; the lowest page is an unmapped guard, and the rest grow on
+// demand.
+constexpr uint64_t StackRegionPages = 2048;
+constexpr uint64_t MaximumEnvironmentVariables = 128;
 
 // Paths are absolute ("/home/notes.txt") or relative to the process's working directory, which
 // starts as its parent's ("/home" for the shell). "/" is the disk; "/system" is the read-only
@@ -388,6 +396,10 @@ constexpr uint64_t ResourceOpenFiles = 7;
 constexpr uint64_t ResourceChildren = 6;
 constexpr uint64_t DefaultChildLimit = 16;
 constexpr uint64_t MaximumChildLimit = 128;
+// Pages a process may have mapped (image, heap, stack, mappings) and, separately, sized in memory
+// objects; SpawnRequest::page_limit chooses another for one child.
+constexpr uint64_t DefaultPageLimit = 16384;
+constexpr uint64_t MaximumPageLimit = 262144;
 struct ResourceLimits
 {
     uint64_t current;

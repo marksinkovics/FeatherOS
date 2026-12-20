@@ -25,6 +25,11 @@ __BEGIN_DECLS
 // malformed line is passed over.
 struct passwd* getpwnam(const char* name);
 struct passwd* getpwuid(uid_t uid);
+// The strings go into buffer: ERANGE when they do not fit. *result is null and 0 is returned for
+// an unknown name or user.
+int getpwnam_r(const char* name, struct passwd* entry, char* buffer, size_t size,
+               struct passwd** result);
+int getpwuid_r(uid_t uid, struct passwd* entry, char* buffer, size_t size, struct passwd** result);
 
 __END_DECLS
 

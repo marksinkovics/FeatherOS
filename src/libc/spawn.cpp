@@ -1,9 +1,11 @@
 #include "libc/spawn_request.h"
 #include "libc/syscall_result.h"
+#include "user/process.h"
 #include "user/syscall.h"
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <spawn.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -11,6 +13,9 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+static_assert(ARG_MAX == FeatherOS::User::MaximumCommandLineLength,
+              "ARG_MAX is the spawn command line limit");
 
 namespace
 {
@@ -28,6 +33,7 @@ constexpr unsigned SelectedRights = 2;
 constexpr unsigned SelectedDirectory = 4;
 constexpr unsigned SelectedDescriptors = 8;
 constexpr unsigned SelectedView = 16;
+constexpr unsigned SelectedPageLimit = 32;
 
 enum FileActionKind
 {
@@ -279,6 +285,10 @@ void BuildRequest(const posix_spawnattr_t& attributes, uint64_t flags,
         request->view = reinterpret_cast<uint64_t>(view);
         request->view_count = attributes.view_count;
     }
+    if ((attributes.selected & SelectedPageLimit) != 0)
+    {
+        request->page_limit = attributes.page_limit;
+    }
     if ((attributes.selected & SelectedDirectory) != 0)
     {
         request->flags |= FeatherOS::User::SpawnSetDirectory;
@@ -520,6 +530,17 @@ int posix_spawnattr_setdescriptors_np(posix_spawnattr_t* attributes, int count)
     }
     attributes->selected |= SelectedDescriptors;
     attributes->descriptors = static_cast<unsigned>(count);
+    return 0;
+}
+
+int posix_spawnattr_setpagelimit_np(posix_spawnattr_t* attributes, size_t pages)
+{
+    if (pages > FeatherOS::User::MaximumPageLimit)
+    {
+        return EINVAL;
+    }
+    attributes->selected |= SelectedPageLimit;
+    attributes->page_limit = static_cast<unsigned>(pages);
     return 0;
 }
 

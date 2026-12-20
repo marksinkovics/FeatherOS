@@ -455,6 +455,7 @@ add_executable(featheros_unit_tests
     libc/tz_tests.cpp
     libc/unicode_conversion_tests.cpp
     libc/wide_division_tests.cpp
+    libc/bit_count_tests.cpp
     libcxx/algorithm_tests.cpp
     libcxx/array_span_tests.cpp
     libcxx/atomic_tests.cpp
@@ -570,6 +571,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/libc/tz.cpp"
     "${FEATHEROS_ROOT}/src/libc/unicode_conversion.cpp"
     "${FEATHEROS_ROOT}/src/libc/wide_division.cpp"
+    "${FEATHEROS_ROOT}/src/libc/bit_count.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/atomic_wait.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/charconv.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/chrono.cpp"

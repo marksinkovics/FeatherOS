@@ -11,7 +11,7 @@ public struct JSONParseError: Error, CustomStringConvertible {
 
 // RFC 8259 over bytes. The input may hold several values separated by whitespace, as jq reads.
 public struct JSONParser {
-    // Each level of nesting is a recursive call on a user stack of 252 KiB.
+    // Each level of nesting is a recursive call on a user stack of 8 MiB.
     static let maximumDepth = 256
 
     private let bytes: [UInt8]

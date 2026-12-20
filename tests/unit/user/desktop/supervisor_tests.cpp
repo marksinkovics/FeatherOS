@@ -2426,35 +2426,35 @@ TEST_CASE("environment of a program with a gate: the variables that fit, the gat
         }
         return variables;
     };
-    SECTION("32 variables fit, 33 do not")
+    SECTION("128 variables fit, 129 do not")
     {
-        CHECK(EnvironmentFits(make(32, 4)));
-        CHECK(!EnvironmentFits(make(33, 4)));
-        std::vector<std::string> variables = make(33, 4);
+        CHECK(EnvironmentFits(make(128, 4)));
+        CHECK(!EnvironmentFits(make(129, 4)));
+        std::vector<std::string> variables = make(129, 4);
         size_t dropped = 0;
         CHECK(FitEnvironment(&variables, &dropped));
         CHECK(dropped == 1);
-        CHECK(variables.size() == 32);
-        CHECK(variables.front() == make(33, 4).front());
+        CHECK(variables.size() == 128);
+        CHECK(variables.front() == make(129, 4).front());
     }
-    SECTION("1 KiB is the bound: each variable needs its length and 2 bytes more")
+    SECTION("16 KiB is the bound: each variable needs its length and 2 bytes more")
     {
-        // 7 variables of 144 bytes use 7 * 145 = 1015 of the 1024.
-        std::vector<std::string> variables = make(7, 144);
+        // 112 variables of 144 bytes use 112 * 145 = 16240 of the 16384.
+        std::vector<std::string> variables = make(112, 144);
         variables.push_back("A=");
         CHECK(EnvironmentFits(variables));
-        variables.back() = "A=xxxxx"; // 7 bytes: 1015 + 7 + 2 is exactly 1024
+        variables.back() = "A=" + std::string(140, 'x'); // 16240 + 142 + 2 is exactly 16384
         CHECK(EnvironmentFits(variables));
-        variables.back() = "A=xxxxxx"; // one more
+        variables.back() += "x"; // one more
         CHECK(!EnvironmentFits(variables));
         size_t dropped = 0;
         CHECK(FitEnvironment(&variables, &dropped));
         CHECK(dropped == 1);
-        CHECK(variables.size() == 7);
+        CHECK(variables.size() == 112);
     }
     SECTION("the first one stays, and when it alone does not fit nothing does")
     {
-        std::vector<std::string> variables = {std::string(1100, 'x'), "A=b"};
+        std::vector<std::string> variables = {std::string(17000, 'x'), "A=b"};
         size_t dropped = 0;
         CHECK(!FitEnvironment(&variables, &dropped));
         CHECK(variables.size() == 1);
@@ -2463,8 +2463,8 @@ TEST_CASE("environment of a program with a gate: the variables that fit, the gat
     SECTION("the real limits, as the C library's block builder has them")
     {
         // A copy of the rule, so that a change of `MaximumEnvironmentSize` shows here.
-        CHECK(MaxEnvironmentBytes == 1024);
-        CHECK(MaxEnvironmentVariables == 32);
+        CHECK(MaxEnvironmentBytes == 16384);
+        CHECK(MaxEnvironmentVariables == 128);
     }
 }
 

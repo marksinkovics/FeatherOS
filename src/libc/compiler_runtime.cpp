@@ -1,3 +1,4 @@
+#include "libc/bit_count.h"
 #include "libc/wide_division.h"
 
 #include <stdint.h>
@@ -87,4 +88,14 @@ extern "C" __int128 __modti3(__int128 dividend, __int128 divisor)
     Divide(Magnitude(dividend), Magnitude(divisor), &remainder);
     const unsigned __int128 magnitude = Join(remainder);
     return static_cast<__int128>(dividend < 0 ? 0 - magnitude : magnitude);
+}
+
+extern "C" int __popcountdi2(int64_t value)
+{
+    return FeatherOS::LibC::PopCount64(static_cast<uint64_t>(value));
+}
+
+extern "C" int __popcountsi2(int32_t value)
+{
+    return FeatherOS::LibC::PopCount64(static_cast<uint32_t>(value));
 }

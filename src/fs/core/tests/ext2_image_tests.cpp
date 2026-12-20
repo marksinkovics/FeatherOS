@@ -324,6 +324,22 @@ void CheckImage(std::string_view image, Expected expected)
     CheckVolume(*ext, expected);
 }
 
+TEST_CASE("an ext volume's label is its superblock's volume name")
+{
+#ifndef FEATHERDISK_EXT_IMAGES
+    SKIP("e2fsprogs is not installed");
+#else
+    std::vector<std::uint8_t> bytes = LoadExtImage("ext4");
+    const std::unique_ptr<MemoryDevice> plain = DeviceFrom(bytes);
+    REQUIRE(Ext4Type().Label(*plain).View().empty());
+    std::memcpy(bytes.data() + 1024 + 120, "FEATHERTOOLS", 13);
+    const std::unique_ptr<MemoryDevice> named = DeviceFrom(bytes);
+    REQUIRE(Ext4Type().Label(*named).View() == "FEATHERTOOLS");
+    MemoryDevice blank(512, 64);
+    REQUIRE(Ext4Type().Label(blank).View().empty());
+#endif
+}
+
 // Mounts with every metadata block the walk reaches read, bounded so that a damaged directory
 // that leads back to its parent still ends.
 void Exercise(Filesystem& filesystem, NodeId directory, int depth, int& budget)

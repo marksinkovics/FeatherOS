@@ -12,7 +12,7 @@ namespace FeatherOS::User
 
 // A command line without its terminator, and a prompt that shows a working directory, such as
 // "/home> ".
-constexpr size_t MaximumEditedLineLength = MaximumCommandLineLength - 1;
+constexpr size_t MaximumEditedLineLength = MaximumConsoleLineLength - 1;
 constexpr size_t MaximumPromptLength = MaximumPathLength + 2;
 constexpr size_t MaximumHistoryLines = 32;
 

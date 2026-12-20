@@ -17,7 +17,27 @@ namespace
 static_assert(static_cast<uint64_t>(FeatherOS::User::SyscallNumber::SignalReturn) == 34,
               "signal_return.cpp uses the SignalReturn syscall number");
 
-constexpr int KnownFlags = SA_RESTART | SA_NODEFER | SA_RESETHAND;
+// SA_ONSTACK is accepted but handlers always run on the thread's own stack.
+constexpr int KnownFlags = SA_RESTART | SA_NODEFER | SA_RESETHAND | SA_SIGINFO | SA_ONSTACK;
+
+// The kernel calls handlers with the signal number only, so SA_SIGINFO handlers sit behind one
+// trampoline that rebuilds a siginfo_t holding what the kernel tells: the number.
+void (*siginfo_handlers[NSIG])(int, siginfo_t*, void*) = {};
+
+stack_t alternate_stack = {nullptr, SS_DISABLE, 0};
+
+void SignalInformationTrampoline(int signal)
+{
+    siginfo_t information = {};
+    information.si_signo = signal;
+    information.si_code = SI_USER;
+    siginfo_handlers[signal](signal, &information, nullptr);
+}
+
+bool RealHandler(uint64_t handler)
+{
+    return handler > FeatherOS::User::SignalIgnore;
+}
 
 bool ValidSignal(int signal)
 {
@@ -26,24 +46,35 @@ bool ValidSignal(int signal)
 
 FeatherOS::User::SignalAction ToKernel(const struct sigaction& action)
 {
-    const auto handler = reinterpret_cast<uint64_t>(action.sa_handler);
+    const bool information = (action.sa_flags & SA_SIGINFO) != 0 &&
+                             RealHandler(reinterpret_cast<uint64_t>(action.sa_sigaction));
+    const auto handler = information ? reinterpret_cast<uint64_t>(&SignalInformationTrampoline)
+                                     : reinterpret_cast<uint64_t>(action.sa_handler);
     uint64_t flags = 0;
     flags |= (action.sa_flags & SA_RESETHAND) != 0 ? FeatherOS::User::SignalResetHandler : 0;
     flags |= (action.sa_flags & SA_NODEFER) != 0 ? FeatherOS::User::SignalNoDefer : 0;
     return {handler, action.sa_mask, flags,
-            handler > FeatherOS::User::SignalIgnore
-                ? reinterpret_cast<uint64_t>(&__featheros_signal_return)
-                : 0};
+            RealHandler(handler) ? reinterpret_cast<uint64_t>(&__featheros_signal_return) : 0};
 }
 
-struct sigaction FromKernel(const FeatherOS::User::SignalAction& action)
+struct sigaction FromKernel(int signal, const FeatherOS::User::SignalAction& action)
 {
     struct sigaction result = {};
-    result.sa_handler = reinterpret_cast<sighandler_t>(action.handler);
+    const bool information =
+        action.handler == reinterpret_cast<uint64_t>(&SignalInformationTrampoline);
+    if (information)
+    {
+        result.sa_sigaction = siginfo_handlers[signal];
+    }
+    else
+    {
+        result.sa_handler = reinterpret_cast<sighandler_t>(action.handler);
+    }
     result.sa_mask = action.mask;
     result.sa_flags = static_cast<int>(
         ((action.flags & FeatherOS::User::SignalResetHandler) != 0 ? SA_RESETHAND : 0U) |
-        ((action.flags & FeatherOS::User::SignalNoDefer) != 0 ? SA_NODEFER : 0U));
+        ((action.flags & FeatherOS::User::SignalNoDefer) != 0 ? SA_NODEFER : 0U) |
+        (information ? static_cast<unsigned>(SA_SIGINFO) : 0U));
     result.sa_restorer = reinterpret_cast<void (*)()>(action.restorer);
     return result;
 }
@@ -63,15 +94,53 @@ int sigaction(int signal, const struct sigaction* action, struct sigaction* old_
     {
         requested = ToKernel(*action);
     }
+    void (*previous_information)(int, siginfo_t*, void*) = siginfo_handlers[signal];
+    if (action != nullptr &&
+        requested.handler == reinterpret_cast<uint64_t>(&SignalInformationTrampoline))
+    {
+        // Stored before the kernel can deliver through the trampoline.
+        siginfo_handlers[signal] = action->sa_sigaction;
+    }
     const int result = Check<int>(FeatherOS::User::Syscall(
         FeatherOS::User::SyscallNumber::SignalAction, static_cast<uint64_t>(signal),
         action != nullptr ? reinterpret_cast<uint64_t>(&requested) : 0,
         reinterpret_cast<uint64_t>(&previous)));
     if (result == 0 && old_action != nullptr)
     {
-        *old_action = FromKernel(previous);
+        *old_action = FromKernel(signal, previous);
+        if (previous.handler == reinterpret_cast<uint64_t>(&SignalInformationTrampoline))
+        {
+            old_action->sa_sigaction = previous_information;
+        }
     }
     return result;
+}
+
+int sigaltstack(const stack_t* stack, stack_t* old_stack)
+{
+    if (stack != nullptr)
+    {
+        if ((stack->ss_flags & ~SS_DISABLE) != 0)
+        {
+            errno = EINVAL;
+            return -1;
+        }
+        if ((stack->ss_flags & SS_DISABLE) == 0 && stack->ss_size < MINSIGSTKSZ)
+        {
+            errno = ENOMEM;
+            return -1;
+        }
+    }
+    if (old_stack != nullptr)
+    {
+        *old_stack = alternate_stack;
+    }
+    if (stack != nullptr)
+    {
+        alternate_stack =
+            (stack->ss_flags & SS_DISABLE) != 0 ? stack_t{nullptr, SS_DISABLE, 0} : *stack;
+    }
+    return 0;
 }
 
 sighandler_t signal(int signal, sighandler_t handler)

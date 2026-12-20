@@ -46,7 +46,9 @@ TEST_CASE("spawn request: the number and the size are the ABI's", "[security][sp
 {
     CHECK(static_cast<uint64_t>(User::SyscallNumber::SpawnWith) == 87);
     CHECK(User::LastSyscallNumber == User::SyscallNumber::ReadDirectoryEntries);
-    CHECK(sizeof(User::SpawnRequest) == 72);
+    CHECK(sizeof(User::SpawnRequest) == 80);
+    CHECK(User::DefaultPageLimit == 16384);
+    CHECK(User::MaximumPageLimit == 262144);
     CHECK(User::ResourceChildren == 6);
     CHECK(User::DefaultChildLimit == 16);
     CHECK(User::MaximumChildLimit == 128);
@@ -273,6 +275,43 @@ TEST_CASE("spawn request: the cap on children has a ceiling that Identity raises
     // Restrict takes the ceiling back with the right.
     const Security::Snapshot dropped(Security::Restrict(*identity, User::RightSignal).credentials);
     CHECK(Security::ChildLimitCeiling(*dropped) == 16);
+}
+
+TEST_CASE("spawn request: a page limit needs no flag, has a ceiling and is bounded by Identity",
+          "[security][spawn_request]")
+{
+    Security::SpawnWithRequest parsed;
+    User::SpawnRequest request = Empty();
+    REQUIRE(Parse(request, &parsed) == 0);
+    CHECK(parsed.page_limit == 0);
+    request.page_limit = User::DefaultPageLimit;
+    REQUIRE(Parse(request, &parsed) == 0);
+    CHECK(parsed.page_limit == User::DefaultPageLimit);
+    request.page_limit = User::MaximumPageLimit;
+    REQUIRE(Parse(request, &parsed) == 0);
+    CHECK(parsed.page_limit == User::MaximumPageLimit);
+    request.page_limit = User::MaximumPageLimit + 1;
+    CHECK(Parse(request, &parsed) == User::SyscallErrorInvalidArgument);
+    CHECK(parsed.page_limit == User::MaximumPageLimit);
+    request.page_limit = 0;
+    request.reserved = 1;
+    CHECK(Parse(request) == User::SyscallErrorInvalidArgument);
+
+    const Security::Snapshot plain = ParentWith(User::RightSignal);
+    const Security::Snapshot identity = ParentWith(User::RightIdentity);
+    CHECK(Security::CheckPageLimit(*plain, 0) == 0);
+    CHECK(Security::CheckPageLimit(*plain, 1) == 0);
+    CHECK(Security::CheckPageLimit(*plain, User::DefaultPageLimit) == 0);
+    CHECK(Security::CheckPageLimit(*plain, User::DefaultPageLimit + 1) ==
+          User::SyscallErrorNotPermitted);
+    CHECK(Security::CheckPageLimit(*plain, User::MaximumPageLimit) ==
+          User::SyscallErrorNotPermitted);
+    CHECK(Security::CheckPageLimit(*identity, User::DefaultPageLimit + 1) == 0);
+    CHECK(Security::CheckPageLimit(*identity, User::MaximumPageLimit) == 0);
+    CHECK(Security::CheckPageLimit(Security::Kernel, User::MaximumPageLimit) == 0);
+    const Security::Snapshot dropped(Security::Restrict(*identity, User::RightSignal).credentials);
+    CHECK(Security::CheckPageLimit(*dropped, User::DefaultPageLimit + 1) ==
+          User::SyscallErrorNotPermitted);
 }
 
 TEST_CASE("spawn request: the view's flag with 1 to 16 entries is parsed", "[security][spawn_request]")

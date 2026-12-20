@@ -320,7 +320,7 @@ class Nvme(Case):
         for source, kind, _, sectors in naming.volumes:
             kibibytes = sectors * SECTOR_SIZE // 1024
             pattern = re.compile(
-                rf"^{source} +{kibibytes} {SECTOR_SIZE} {kind}\r?$",
+                rf"^{source} +{kibibytes} {SECTOR_SIZE} {kind}(?: \S+)?\r?$",
                 re.MULTILINE,
             )
             if pattern.search(output) is None:

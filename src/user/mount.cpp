@@ -3,19 +3,25 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
 #include <unistd.h>
 
-constexpr char Usage[] = "usage: mount [-r] [-o <options>] [-t <type> <source> <target>]\n"
-                         "       mount -o remount,ro|remount,rw <target>";
+constexpr char Usage[] =
+    "usage: mount [-r] [-s] [-w <seconds>] [-o <options>] [-t <type> <source> <target>]\n"
+    "       mount -o remount,ro|remount,rw <target>";
 constexpr char Help[] =
-    "usage: mount [-r] [-o <options>] [-t <type> <source> <target>]\n"
+    "usage: mount [-r] [-s] [-w <seconds>] [-o <options>] [-t <type> <source> <target>]\n"
     "       mount -o remount,ro|remount,rw <target>\n"
     "Without arguments, lists the mounts from /proc/mounts. With -t, mounts\n"
     "the filesystem of that type named source at target, such as\n"
     "mount -t tmpfs tmp /tmp, read-write unless -r or -o ro asks for\n"
-    "read-only. -o takes a comma list of ro, rw, remount, noexec, suid and\n"
+    "read-only. source may be LABEL=<volume label>. -s: a source that does not\n"
+    "exist is skipped without a message and exit status 0. -w: wait up to that\n"
+    "many seconds for the source to appear first (a USB stick does so late). -o takes a comma list "
+    "of ro, rw, "
+    "remount, noexec, suid and\n"
     "owner=<uid> (the last of ro and rw wins). noexec: programs do not run from\n"
     "the mount. suid: setuid bits count, ext volumes only. owner=<uid>: every\n"
     "node belongs to that user and stored owners and modes count for nothing.\n"
@@ -26,6 +32,8 @@ struct Options
 {
     unsigned long flags = 0;
     bool remount = false;
+    bool skip_missing = false;
+    unsigned wait_seconds = 0;
     bool mode_given = false;
     char owner[24] = "";
     bool owned = false;
@@ -123,6 +131,16 @@ int main(int argc, char** argv)
             options.mode_given = true;
             first += 1;
         }
+        else if (strcmp(argv[first], "-s") == 0)
+        {
+            options.skip_missing = true;
+            first += 1;
+        }
+        else if (strcmp(argv[first], "-w") == 0 && first + 1 < argc)
+        {
+            options.wait_seconds = static_cast<unsigned>(strtoul(argv[first + 1], nullptr, 10));
+            first += 2;
+        }
         else if (strcmp(argv[first], "-o") == 0 && first + 1 < argc &&
                  ParseOptions(argv[first + 1], &options))
         {
@@ -157,7 +175,20 @@ int main(int argc, char** argv)
     const char* type = argv[first + 1];
     const char* source = argv[first + 2];
     const char* target = argv[first + 3];
-    if (mount(source, target, type, options.flags, options.owned ? options.owner : nullptr) == 0)
+    for (unsigned waited = 0;; ++waited)
+    {
+        if (mount(source, target, type, options.flags, options.owned ? options.owner : nullptr) ==
+            0)
+        {
+            return 0;
+        }
+        if (errno != ENOENT || waited >= options.wait_seconds * 2)
+        {
+            break;
+        }
+        usleep(500000);
+    }
+    if (errno == ENOENT && options.skip_missing)
     {
         return 0;
     }

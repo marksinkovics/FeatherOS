@@ -33,7 +33,7 @@ The stick's menu:
 | `KERNEL_CMDLINE` | none | words added to every entry |
 | `LOG_MIB` | 32 | the log partition, 16 to 127 MiB |
 
-Both entries run from a RAM root: nothing is kept across a reboot.
+Both entries run from a RAM root: nothing is kept across a reboot. `TOOLS_MIB=2048 bash tools/make_usb_stick.sh` adds a third, ext4 partition labelled `FEATHERTOOLS` for the on-device toolchain (not checked on hardware); init mounts it at `/opt` once the stick appears (`dmesg` shows `Storage: sda3: ext4`).
 
 Rehearse the stick in QEMU first (Homebrew's edk2 firmware shown):
 

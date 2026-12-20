@@ -72,8 +72,8 @@ bool SameService(const Service& left, const Service& right)
     {
         return Equal(left.terminal, right.terminal);
     }
-    char left_name[MaximumCommandLineLength];
-    char right_name[MaximumCommandLineLength];
+    char left_name[MaximumConsoleLineLength];
+    char right_name[MaximumConsoleLineLength];
     ProgramName(left, left_name, sizeof(left_name));
     ProgramName(right, right_name, sizeof(right_name));
     return Equal(left_name, right_name);
@@ -107,7 +107,7 @@ bool Disables(const Service& service, const char* name)
     {
         return HoldsOwnTerminal(service) && Equal(service.terminal, name);
     }
-    char program[MaximumCommandLineLength];
+    char program[MaximumConsoleLineLength];
     ProgramName(service, program, sizeof(program));
     return Equal(program, name);
 }
@@ -143,7 +143,7 @@ bool ParseOption(const char* key, uint64_t key_length, const char* value, uint64
     }
     if (Matches(key, key_length, "restart"))
     {
-        if (service->keep || service->policy == Policy::Once ||
+        if (service->keep || service->policy == Policy::Once || service->policy == Policy::Later ||
             !Matches(value, value_length, "keep"))
         {
             return false;
@@ -247,6 +247,10 @@ LineKind ParseLine(const char* line, uint64_t length, Service* service)
     {
         service->policy = Policy::Once;
     }
+    else if (Matches(word, word_length, "later"))
+    {
+        service->policy = Policy::Later;
+    }
     else if (Matches(word, word_length, "respawn"))
     {
         service->policy = Policy::Respawn;
@@ -289,7 +293,7 @@ LineKind ParseLine(const char* line, uint64_t length, Service* service)
         return LineKind::Invalid;
     }
     const uint64_t command_length = length - command_start;
-    if (command_length == 0 || command_length >= MaximumCommandLineLength)
+    if (command_length == 0 || command_length >= MaximumConsoleLineLength)
     {
         return LineKind::Invalid;
     }
@@ -468,11 +472,11 @@ uint32_t DisableBuiltIns(Configuration* config, const char* text, uint64_t lengt
         {
             --last;
         }
-        if (first == last || text[first] == '#' || last - first >= MaximumCommandLineLength)
+        if (first == last || text[first] == '#' || last - first >= MaximumConsoleLineLength)
         {
             continue;
         }
-        char name[MaximumCommandLineLength];
+        char name[MaximumConsoleLineLength];
         for (uint64_t index = first; index < last; ++index)
         {
             name[index - first] = text[index];
@@ -645,6 +649,7 @@ Placement PlacementOf(const Service& service)
         }
         return {Grouping::BackgroundGroup, Stdio::Inherit, false};
     case Policy::Once:
+    case Policy::Later:
         break;
     }
     return {Grouping::Inherit, Stdio::Inherit, has_user};

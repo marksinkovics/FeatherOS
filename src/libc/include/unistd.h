@@ -24,6 +24,8 @@
 #define _SC_PAGE_SIZE _SC_PAGESIZE
 #define _SC_NPROCESSORS_CONF 83
 #define _SC_NPROCESSORS_ONLN 84
+#define _SC_ARG_MAX 0
+#define _SC_GETPW_R_SIZE_MAX 70
 
 // access modes, the kernel's AccessRead, AccessWrite and AccessExecute.
 #define F_OK 0
@@ -141,6 +143,17 @@ __attribute__((__noreturn__)) void _exit(int status);
 int pause(void);
 // The CPU counts come from /proc/stat; other names fail with EINVAL.
 long sysconf(int name);
+// "featheros"; ENAMETOOLONG when it does not fit with its terminator. The name cannot be changed:
+// sethostname fails with ENOSYS.
+int gethostname(char* name, size_t size);
+int sethostname(const char* name, size_t size);
+// Programs start only through posix_spawn: these fail with ENOSYS.
+pid_t fork(void);
+int execve(const char* path, char* const arguments[], char* const environment[]);
+int execv(const char* path, char* const arguments[]);
+int execvp(const char* file, char* const arguments[]);
+// No timer delivers SIGALRM: alarm schedules nothing and returns 0.
+unsigned int alarm(unsigned int seconds);
 
 __END_DECLS
 

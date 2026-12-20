@@ -20,6 +20,8 @@ enum class Policy : uint8_t
 {
     // Runs to completion before the next line starts.
     Once,
+    // Runs once in the background, started after every Once line has finished; not restarted.
+    Later,
     // Runs in the background and restarts when it exits.
     Respawn,
     // Holds its terminal as a session leader and restarts when it exits; one per terminal.
@@ -41,7 +43,7 @@ constexpr uint64_t RestartWindowMilliseconds = 10000;
 struct Service
 {
     Policy policy;
-    char command[MaximumCommandLineLength];
+    char command[MaximumConsoleLineLength];
     // A console or login service's terminal, such as /dev/tty1; empty for the others.
     char terminal[MaximumTerminalPathLength];
     // user=; empty for uid 0. Looked up when the service starts.

@@ -1,4 +1,5 @@
 #include "command_line.h"
+#include "process.h"
 #include "syscall.h"
 
 #include <arpa/inet.h>
@@ -460,6 +461,400 @@ void CheckT19()
          "below the limit");
 }
 
+constexpr uint64_t RaisedPages = 65536;
+constexpr size_t LargeHeap = 80U << 20;
+
+uint64_t StatusPageLimit()
+{
+    FILE* file = fopen("/proc/self/status", "r");
+    Require(file != nullptr, "open /proc/self/status");
+    char line[96];
+    uint64_t limit = 0;
+    constexpr char Key[] = "PageLimit:\t";
+    while (fgets(line, sizeof(line), file) != nullptr)
+    {
+        if (strncmp(line, Key, sizeof(Key) - 1) == 0)
+        {
+            limit = strtoull(line + sizeof(Key) - 1, nullptr, 10);
+        }
+    }
+    fclose(file);
+    return limit;
+}
+
+// More than the default page limit holds, so it fits only under a raised one.
+[[noreturn]] void PageLimitChild(uint64_t expected, bool spawn_plain)
+{
+    Require(StatusPageLimit() == expected, "/proc/self/status shows another page limit");
+    void* large = malloc(LargeHeap);
+    Require((large != nullptr) == (expected > User::DefaultPageLimit),
+            "80 MiB of heap did not follow the page limit");
+    free(large);
+    if (spawn_plain)
+    {
+        char line[64];
+        snprintf(line, sizeof(line), "sectest child pagelimit %llu 0",
+                 static_cast<unsigned long long>(User::DefaultPageLimit));
+        const uint64_t child = User::Spawn(line);
+        Require(!User::IsSyscallError(child), "could not start a plain child");
+        Require(WaitFor(child) == 0, "a plain child inherited the raised page limit");
+    }
+    exit(0);
+}
+
+uint64_t SpawnNopWithPages(uint64_t pages)
+{
+    User::SpawnRequest request = {};
+    request.page_limit = static_cast<uint32_t>(pages);
+    const uint64_t child = User::SpawnWith("sectest child nop", &request);
+    return User::IsSyscallError(child) ? child : WaitFor(child);
+}
+
+// As user 1000 without Identity.
+[[noreturn]] void PageUserChild()
+{
+    Require(SpawnNopWithPages(0) == 0, "a page limit of 0 was refused");
+    Require(SpawnNopWithPages(User::DefaultPageLimit) == 0, "the default page limit was refused");
+    RequireError(SpawnNopWithPages(User::DefaultPageLimit + 1), User::SyscallErrorNotPermitted,
+                 "a raised page limit without Identity");
+    RequireError(SpawnNopWithPages(User::MaximumPageLimit + 1), User::SyscallErrorInvalidArgument,
+                 "a page limit above the ceiling");
+    posix_spawnattr_t attributes;
+    posix_spawnattr_init(&attributes);
+    Require(posix_spawnattr_setpagelimit_np(&attributes, User::MaximumPageLimit + 1) == EINVAL,
+            "posix_spawnattr_setpagelimit_np took a limit above the ceiling");
+    Require(posix_spawnattr_setpagelimit_np(&attributes, RaisedPages) == 0,
+            "posix_spawnattr_setpagelimit_np");
+    char program[] = "sectest";
+    char child_word[] = "child";
+    char nop[] = "nop";
+    char* arguments[] = {program, child_word, nop, nullptr};
+    pid_t child = 0;
+    Require(posix_spawn(&child, "sectest", nullptr, &attributes, arguments, environ) == EPERM,
+            "posix_spawn with a raised page limit without Identity was not EPERM");
+    posix_spawnattr_destroy(&attributes);
+    exit(0);
+}
+
+[[noreturn]] void EnvironmentChild(long count, long bytes)
+{
+    long seen = 0;
+    long size = 1;
+    for (char** entry = environ; *entry != nullptr; ++entry)
+    {
+        char name[8];
+        snprintf(name, sizeof(name), "E%03ld=", seen);
+        const size_t length = strlen(*entry);
+        Require(strncmp(*entry, name, 5) == 0 && strspn(*entry + 5, "x") == length - 5,
+                "a variable arrived changed");
+        seen += 1;
+        size += static_cast<long>(length) + 1;
+    }
+    Require(seen == count && size == bytes, "the environment arrived changed");
+    exit(0);
+}
+
+char large_environment[User::MaximumEnvironmentSize + 64];
+
+// count variables "Ennn=xx...", the last one shortened so the block is exactly bytes long.
+size_t FillEnvironment(int count, size_t bytes)
+{
+    const size_t each = (bytes - 1) / static_cast<size_t>(count);
+    size_t used = 0;
+    for (int index = 0; index < count; ++index)
+    {
+        const size_t length = index + 1 < count ? each : bytes - 1 - used;
+        snprintf(large_environment + used, 6, "E%03d=", index);
+        memset(large_environment + used + 5, 'x', length - 6);
+        large_environment[used + length - 1] = '\0';
+        used += length;
+    }
+    large_environment[used] = '\0';
+    return used + 1;
+}
+
+void CheckEnvironmentLimits()
+{
+    constexpr int Variables = User::MaximumEnvironmentVariables;
+    constexpr size_t Bytes = User::MaximumEnvironmentSize;
+    Require(FillEnvironment(Variables, Bytes) == Bytes, "the full environment block");
+    char line[64];
+    snprintf(line, sizeof(line), "sectest child environment %d %zu", Variables, Bytes);
+    uint64_t child = User::Spawn(line, 0, large_environment);
+    Require(!User::IsSyscallError(child), "a full environment was refused");
+    Require(WaitFor(child) == 0, "a full environment arrived changed");
+
+    char* variables[Variables + 2];
+    size_t offset = 0;
+    for (int index = 0; index < Variables; ++index)
+    {
+        variables[index] = large_environment + offset;
+        offset += strlen(large_environment + offset) + 1;
+    }
+    variables[Variables] = nullptr;
+    char program[] = "sectest";
+    char child_word[] = "child";
+    char kind[] = "environment";
+    char count_text[16];
+    char bytes_text[16];
+    snprintf(count_text, sizeof(count_text), "%d", Variables);
+    snprintf(bytes_text, sizeof(bytes_text), "%zu", Bytes);
+    char* arguments[] = {program, child_word, kind, count_text, bytes_text, nullptr};
+    pid_t spawned = 0;
+    Require(posix_spawn(&spawned, "sectest", nullptr, nullptr, arguments, variables) == 0,
+            "posix_spawn with a full environment");
+    int status = 0;
+    Require(waitpid(spawned, &status, 0) == spawned && WIFEXITED(status) &&
+                WEXITSTATUS(status) == 0,
+            "a full environment through posix_spawn arrived changed");
+
+    char extra[] = "Z=1";
+    variables[Variables] = extra;
+    variables[Variables + 1] = nullptr;
+    Require(posix_spawn(&spawned, "sectest", nullptr, nullptr, arguments, variables) == E2BIG,
+            "posix_spawn with one variable too many was not E2BIG");
+
+    FillEnvironment(Variables + 1, Bytes / 2);
+    RequireError(User::Spawn("sectest child nop", 0, large_environment),
+                 User::SyscallErrorInvalidArgument, "an environment with too many variables");
+    FillEnvironment(Variables, Bytes + 1);
+    RequireError(User::Spawn("sectest child nop", 0, large_environment),
+                 User::SyscallErrorInvalidArgument, "an environment one byte too long");
+}
+
+[[noreturn]] void ArgumentsChild(int argc, char** argv)
+{
+    long length = -1;
+    for (int index = 0; index < argc; ++index)
+    {
+        length += static_cast<long>(strlen(argv[index])) + 1;
+    }
+    Require(argc == strtol(argv[3], nullptr, 10) && length == strtol(argv[4], nullptr, 10),
+            "the arguments arrived changed");
+    exit(0);
+}
+
+char argument_text[User::MaximumCommandLineLength + 2];
+
+// "sectest child arguments 128 16383" and filler words, so the line is exactly the longest the
+// kernel takes, in the most words it takes.
+void CheckArgumentLimits()
+{
+    constexpr size_t Count = User::MaximumArgumentCount;
+    constexpr size_t Length = User::MaximumCommandLineLength - 1;
+    int used = snprintf(argument_text, sizeof(argument_text), "sectest child arguments %zu %zu",
+                        Count, Length);
+    char* words[Count + 2];
+    constexpr size_t Fixed = 5;
+    const size_t each = (Length - static_cast<size_t>(used)) / (Count - Fixed);
+    size_t at = static_cast<size_t>(used);
+    for (size_t index = Fixed; index < Count; ++index)
+    {
+        const size_t size = index + 1 < Count ? each : Length - at;
+        argument_text[at] = ' ';
+        memset(argument_text + at + 1, 'a', size - 1);
+        at += size;
+    }
+    argument_text[at] = '\0';
+    Require(at == Length, "the longest command line");
+    const uint64_t child = User::Spawn(argument_text, 0, nullptr);
+    Require(!User::IsSyscallError(child), "a 16 KiB command line of 128 words was refused");
+    Require(WaitFor(child) == 0, "a 16 KiB command line arrived changed");
+
+    char* cursor = argument_text;
+    for (size_t index = 0; index < Count; ++index)
+    {
+        words[index] = cursor;
+        if (index + 1 < Count)
+        {
+            cursor = strchr(cursor, ' ');
+            *cursor++ = '\0';
+        }
+    }
+    words[Count] = nullptr;
+    pid_t spawned = 0;
+    Require(posix_spawn(&spawned, "sectest", nullptr, nullptr, words, environ) == 0,
+            "posix_spawn with 128 arguments");
+    int status = 0;
+    Require(waitpid(spawned, &status, 0) == spawned && WIFEXITED(status) &&
+                WEXITSTATUS(status) == 0,
+            "128 arguments through posix_spawn arrived changed");
+    char extra[] = "z";
+    words[Count] = extra;
+    words[Count + 1] = nullptr;
+    Require(posix_spawn(&spawned, "sectest", nullptr, nullptr, words, environ) == E2BIG,
+            "posix_spawn with 129 arguments was not E2BIG");
+
+    memset(argument_text, 'a', Length + 1);
+    memcpy(argument_text, "sectest child nop ", 18);
+    argument_text[Length + 1] = '\0';
+    RequireError(User::Spawn(argument_text, 0, nullptr), User::SyscallErrorInvalidArgument,
+                 "a command line one character too long");
+    used = snprintf(argument_text, sizeof(argument_text), "sectest child nop");
+    for (size_t index = 3; index <= Count; ++index)
+    {
+        used +=
+            snprintf(argument_text + used, sizeof(argument_text) - static_cast<size_t>(used), " a");
+    }
+    RequireError(User::Spawn(argument_text, 0, nullptr), User::SyscallErrorInvalidArgument,
+                 "a command line of 129 words");
+}
+
+void CheckPages()
+{
+    command = "pages";
+    RunAsUser("sectest child pageuser", User::RightsAll & ~Dropped,
+              "a user's spawns with page limits");
+
+    char line[64];
+    snprintf(line, sizeof(line), "sectest child pagelimit %llu 1",
+             static_cast<unsigned long long>(User::MaximumPageLimit));
+    User::SpawnRequest request = {};
+    request.page_limit = User::MaximumPageLimit;
+    uint64_t child = User::SpawnWith(line, &request);
+    Require(!User::IsSyscallError(child), "a raised page limit with Identity was refused");
+    Require(WaitFor(child) == 0, "the child with the highest page limit");
+
+    posix_spawnattr_t attributes;
+    posix_spawnattr_init(&attributes);
+    Require(posix_spawnattr_setpagelimit_np(&attributes, RaisedPages) == 0,
+            "posix_spawnattr_setpagelimit_np");
+    char program[] = "sectest";
+    char child_word[] = "child";
+    char kind[] = "pagelimit";
+    char pages[16];
+    char plain[] = "0";
+    snprintf(pages, sizeof(pages), "%llu", static_cast<unsigned long long>(RaisedPages));
+    char* arguments[] = {program, child_word, kind, pages, plain, nullptr};
+    pid_t spawned = 0;
+    Require(posix_spawn(&spawned, "sectest", nullptr, &attributes, arguments, environ) == 0,
+            "posix_spawn with a raised page limit");
+    posix_spawnattr_destroy(&attributes);
+    int status = 0;
+    Require(waitpid(spawned, &status, 0) == spawned && WIFEXITED(status) &&
+                WEXITSTATUS(status) == 0,
+            "the child of posix_spawnattr_setpagelimit_np");
+
+    snprintf(line, sizeof(line), "sectest child pagelimit %llu 0",
+             static_cast<unsigned long long>(User::DefaultPageLimit));
+    child = User::Spawn(line);
+    Require(!User::IsSyscallError(child), "a plain child");
+    Require(WaitFor(child) == 0, "a plain child has another page limit");
+
+    CheckEnvironmentLimits();
+    CheckArgumentLimits();
+    puts("sectest: pages ok, a page limit above the default needs Identity, has a ceiling and is "
+         "not inherited, and a full environment of 128 variables in 16 KiB and a command line of "
+         "128 words in 16 KiB arrive whole");
+}
+
+constexpr size_t DeepStackBytes = 4U << 20;
+constexpr size_t StackFrameBytes = 4096;
+constexpr size_t HalfGibibyte = 512U << 20;
+// Room above the heap for the image, the touched stack, the arguments and the page tables.
+constexpr uint64_t HeadroomPages = 4096;
+constexpr uint64_t HalfGibibytePages = HalfGibibyte / 4096 + HeadroomPages;
+constexpr size_t NearCeilingHeap = (User::MaximumPageLimit - HeadroomPages) * 4096;
+constexpr int HeadroomVariables = 64;
+constexpr size_t HeadroomEnvironment = 8192;
+
+// Each frame keeps its buffer live across the call, so the depth cannot fold into a loop.
+size_t Recurse(size_t depth)
+{
+    volatile char frame[StackFrameBytes];
+    frame[0] = static_cast<char>(depth);
+    frame[StackFrameBytes - 1] = static_cast<char>(depth);
+    const size_t below = depth == 0 ? 0 : Recurse(depth - 1);
+    return below + (frame[0] == frame[StackFrameBytes - 1] ? 1 : 0);
+}
+
+[[noreturn]] void LargeHeapChild(bool near_ceiling)
+{
+    if (near_ceiling)
+    {
+        // Giving it back makes the kernel list every frame at once, about 2 MiB of kernel heap.
+        void* start = sbrk(static_cast<intptr_t>(NearCeilingHeap));
+        Require(start != reinterpret_cast<void*>(-1), "sbrk just under the highest page limit");
+        static_cast<volatile char*>(start)[NearCeilingHeap - 1] = 1;
+        Require(sbrk(-static_cast<intptr_t>(NearCeilingHeap)) != reinterpret_cast<void*>(-1),
+                "giving back a heap just under the highest page limit");
+        exit(0);
+    }
+    auto* large = static_cast<volatile char*>(malloc(HalfGibibyte));
+    Require(large != nullptr, "512 MiB of heap under a raised page limit");
+    large[0] = 1;
+    large[HalfGibibyte - 1] = 1;
+    free(const_cast<char*>(large));
+    exit(0);
+}
+
+int SpawnLargeHeap(uint64_t pages)
+{
+    posix_spawnattr_t attributes;
+    posix_spawnattr_init(&attributes);
+    Require(posix_spawnattr_setpagelimit_np(&attributes, pages) == 0,
+            "posix_spawnattr_setpagelimit_np");
+    char program[] = "sectest";
+    char child_word[] = "child";
+    char kind[] = "largeheap";
+    char ceiling[] = "0";
+    char* arguments[] = {program, child_word, kind, ceiling, nullptr};
+    pid_t spawned = 0;
+    const int result = posix_spawn(&spawned, "sectest", nullptr, &attributes, arguments, environ);
+    posix_spawnattr_destroy(&attributes);
+    if (result != 0)
+    {
+        return result;
+    }
+    int status = 0;
+    Require(waitpid(spawned, &status, 0) == spawned && WIFEXITED(status) &&
+                WEXITSTATUS(status) == 0,
+            "the child with 512 MiB of heap");
+    return 0;
+}
+
+// uid 0 still, but without Identity.
+[[noreturn]] void LargeHeapRefusedChild()
+{
+    Require(SpawnLargeHeap(HalfGibibytePages) == EPERM,
+            "a 512 MiB page limit without Identity was not EPERM");
+    exit(0);
+}
+
+void CheckHeadroom()
+{
+    command = "headroom";
+    Require(Recurse(DeepStackBytes / StackFrameBytes) != 0, "the deep recursion");
+
+    Require(SpawnLargeHeap(HalfGibibytePages) == 0, "a 512 MiB page limit with Identity");
+    User::SpawnRequest request = {};
+    request.flags = User::SpawnSetRights;
+    request.rights = User::RightsAll & ~User::RightIdentity;
+    uint64_t child = User::SpawnWith("sectest child largerefused", &request);
+    Require(!User::IsSyscallError(child), "could not start a child without Identity");
+    Require(WaitFor(child) == 0, "the child without Identity");
+
+    request = {};
+    request.page_limit = User::MaximumPageLimit;
+    child = User::SpawnWith("sectest child largeheap 1", &request);
+    Require(!User::IsSyscallError(child), "the highest page limit was refused");
+    Require(WaitFor(child) == 0, "the child just under the highest page limit");
+
+    Require(FillEnvironment(HeadroomVariables, HeadroomEnvironment) == HeadroomEnvironment,
+            "the 8 KiB environment block");
+    char line[64];
+    snprintf(line, sizeof(line), "sectest child environment %d %zu", HeadroomVariables,
+             HeadroomEnvironment);
+    child = User::Spawn(line, 0, large_environment);
+    Require(!User::IsSyscallError(child), "an 8 KiB environment was refused");
+    Require(WaitFor(child) == 0, "an 8 KiB environment arrived changed");
+
+    CheckArgumentLimits();
+    puts("sectest: headroom ok, 4 MiB of recursion on the main stack, 512 MiB of heap under a "
+         "page limit that needs Identity, a heap just under the 1 GiB ceiling given back, an 8 KiB "
+         "environment and a 16 KiB command line of 128 words arrived whole");
+}
+
 constexpr char HomeFile[] = "/home/feather/sectest-file";
 constexpr char HomeLink[] = "/home/feather/sectest-link";
 constexpr char RaceName[] = "/tmp/sectest-x";
@@ -826,7 +1221,7 @@ constexpr char ClosedDirectory[] = "/tmp/settest-closed";
 constexpr char OpenDirectory[] = "/tmp";
 constexpr char SettestSecond[] = "/tmp/settest.out.1";
 constexpr char SettestThird[] = "/tmp/settest.out.2";
-constexpr int CallerVariables = 32;
+constexpr int CallerVariables = User::MaximumEnvironmentVariables;
 constexpr int CallerDescriptors = 64;
 constexpr int CallerDescriptor = 9;
 constexpr int CallerLimit = 3;
@@ -1107,7 +1502,7 @@ void CheckAsCaller(const char* where, uint64_t rights)
     Wanted(where, text, "setid", "0");
     if (FieldNumber(text, "env", 1) != CallerVariables)
     {
-        FieldIs(where, text, "env", "the caller's 32 variables");
+        FieldIs(where, text, "env", "the caller's full environment");
     }
     Wanted(where, text, "fds", "0000000001000000,0");
     if (FieldNumber(text, "signals", 0) < 20 || FieldNumber(text, "signals", 1) < 20)
@@ -1319,7 +1714,8 @@ void CheckList()
          "generations, T19 SpawnLimitDescriptors, T20 setuid programs, T20b the three set-id "
          "programs, T21 the /tmp link swap, T22 "
          "hard links, T23 "
-         "process IDs (views, descriptors passed across views, a link swapped during a walk and a "
+         "process IDs, pages SpawnWith's page limit and a full environment (views, descriptors "
+         "passed across views, a link swapped during a walk and a "
          "set-id program run by a confined caller are in viewtest)");
     puts("sectest: not covered /proc/1/maps, the image after shutdown (T16), a directory renamed "
          "during a walk (viewtest swaps a link, not a directory), Force "
@@ -1329,11 +1725,13 @@ void CheckList()
 }
 
 constexpr char Help[] =
-    "usage: sectest t16|t17|t18|t19|t20|t20b|t21|t22|t23|list\n"
+    "usage: sectest t16|t17|t18|t19|t20|t20b|t21|t22|t23|pages|headroom|list\n"
     "Runs checks of the security design as user 1000, started with SpawnWith: t16 file rules,\n"
     "t21 a uid 0 open raced against a user's link swap in /tmp, t22 hard links, t17 the calls a\n"
     "right guards are refused without it, t18 three generations of narrower rights, t19 the\n"
-    "descriptors a limited child gets, t23 a thousand spawns with rising process IDs; list names\n"
+    "descriptors a limited child gets, t23 a thousand spawns with rising process IDs, pages the\n"
+    "page limit SpawnWith asks for and the largest environment, headroom a deep stack, a large\n"
+    "heap and long environments and command lines as uid 0; list names\n"
     "what is covered. Other arguments are the children these start.";
 
 } // namespace
@@ -1352,6 +1750,10 @@ int main(int argc, char** argv)
         if (strcmp(kind, "nop") == 0)
         {
             return 0;
+        }
+        if (strcmp(kind, "arguments") == 0 && argc >= 5)
+        {
+            ArgumentsChild(argc, argv);
         }
         if (strcmp(kind, "ops") == 0 && argc == 4)
         {
@@ -1386,6 +1788,26 @@ int main(int argc, char** argv)
         {
             TestUserSpawns();
         }
+        if (strcmp(kind, "pagelimit") == 0 && argc == 5)
+        {
+            PageLimitChild(strtoull(argv[3], nullptr, 10), strcmp(argv[4], "1") == 0);
+        }
+        if (strcmp(kind, "pageuser") == 0)
+        {
+            PageUserChild();
+        }
+        if (strcmp(kind, "largeheap") == 0 && argc == 4)
+        {
+            LargeHeapChild(strcmp(argv[3], "1") == 0);
+        }
+        if (strcmp(kind, "largerefused") == 0)
+        {
+            LargeHeapRefusedChild();
+        }
+        if (strcmp(kind, "environment") == 0 && argc == 5)
+        {
+            EnvironmentChild(strtol(argv[3], nullptr, 10), strtol(argv[4], nullptr, 10));
+        }
         if (strcmp(kind, "files") == 0)
         {
             FilesChild();
@@ -1409,7 +1831,7 @@ int main(int argc, char** argv)
         {
             SetIdCaller(argv[3], argv[4]);
         }
-        puts("usage: sectest t16|t17|t18|t19|t20|t20b|t21|t22|t23|list");
+        puts("usage: sectest t16|t17|t18|t19|t20|t20b|t21|t22|t23|pages|headroom|list");
         return 1;
     }
     if (argc == 2 && strcmp(argv[1], "t16") == 0)
@@ -1457,11 +1879,21 @@ int main(int argc, char** argv)
         CheckT23();
         return 0;
     }
+    if (argc == 2 && strcmp(argv[1], "pages") == 0)
+    {
+        CheckPages();
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "headroom") == 0)
+    {
+        CheckHeadroom();
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "list") == 0)
     {
         CheckList();
         return 0;
     }
-    puts("usage: sectest t16|t17|t18|t19|t20|t20b|t21|t22|t23|list");
+    puts("usage: sectest t16|t17|t18|t19|t20|t20b|t21|t22|t23|pages|headroom|list");
     return 1;
 }

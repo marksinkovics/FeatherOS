@@ -384,7 +384,7 @@ short SpawnFlags(Grouping grouping)
 
 void Start(Service* service)
 {
-    char command[MaximumCommandLineLength];
+    char command[MaximumConsoleLineLength];
     memcpy(command, service->command, sizeof(command));
     char* words[MaximumArgumentCount + 1];
     size_t count = 0;

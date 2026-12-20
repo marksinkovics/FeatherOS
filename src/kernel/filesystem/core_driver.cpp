@@ -327,6 +327,12 @@ bool CoreDriver::Summarize(const FeatherDisk::BlockDevice& disk, Summary* summar
     return true;
 }
 
+bool CoreDriver::HasLabel(std::string_view label) const
+{
+    Sync::SpinLockGuard guard(identity_lock);
+    return identity.disk != nullptr && !label.empty() && identity.label.View() == label;
+}
+
 void CoreDriver::InvalidateCache()
 {
     cached.Invalidate();

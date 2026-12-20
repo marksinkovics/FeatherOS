@@ -65,8 +65,9 @@ namespace FeatherOS::Process
 namespace
 {
 
-// Covers every user page: ELF segments, the heap, the stacks, and the arguments block.
-constexpr uint32_t DefaultProcessPageLimit = 16384;
+// User::DefaultPageLimit covers every user page: ELF segments, the heap, the stacks, and the
+// arguments block.
+static_assert(User::MaximumPageLimit <= UINT32_MAX);
 // File bytes pass through a kernel buffer of this size on their way to a program's pages.
 constexpr uint64_t ProgramLoadBufferSize = 64 * 1024;
 constexpr size_t MaximumCommandNameLength = 32;
@@ -475,7 +476,8 @@ bool ImageOverlapsReserved(const ELF::Image& image, const UserLayout& layout)
             (segment.virtual_address + load_bias < MapWindowBase + MapWindowSize &&
              segment.virtual_address + load_bias + segment.memory_size > MapWindowBase) ||
             ThreadStacks::Overlaps(layout.stack_top, UserStackRegionPages, User::MaximumThreads,
-                                   layout.arguments_address + Memory::PageSize - layout.stack_top,
+                                   layout.arguments_address + ArgumentsPages * Memory::PageSize -
+                                       layout.stack_top,
                                    segment.virtual_address + load_bias, segment.memory_size))
         {
             return true;
@@ -536,23 +538,28 @@ bool MapProgramPages(const ELF::Image& image, const ELF::Source& source,
         return false;
     }
 
-    uint64_t arguments_physical_address;
-    if (!AllocateLoaderPage(program, &arguments_physical_address))
-    {
-        return false;
-    }
-    volatile uint8_t* arguments_page = PhysicalBytes(arguments_physical_address);
     const auto* argument_bytes = reinterpret_cast<const uint8_t*>(&arguments);
-    for (size_t index = 0; index < sizeof(arguments); ++index)
+    for (uint64_t page = 0; page < ArgumentsPages; ++page)
     {
-        arguments_page[index] = argument_bytes[index];
-    }
-    if (!Memory::MapPage(program->address_space, program->layout.arguments_address,
-                         arguments_physical_address,
-                         Memory::PageFlags::Read | Memory::PageFlags::User))
-    {
-        Memory::FreePageFrame(arguments_physical_address);
-        return false;
+        uint64_t arguments_physical_address;
+        if (!AllocateLoaderPage(program, &arguments_physical_address))
+        {
+            return false;
+        }
+        volatile uint8_t* arguments_page = PhysicalBytes(arguments_physical_address);
+        const size_t start = page * Memory::PageSize;
+        for (size_t index = start; index < sizeof(arguments) && index < start + Memory::PageSize;
+             ++index)
+        {
+            arguments_page[index - start] = argument_bytes[index];
+        }
+        if (!Memory::MapPage(program->address_space, program->layout.arguments_address + start,
+                             arguments_physical_address,
+                             Memory::PageFlags::Read | Memory::PageFlags::User))
+        {
+            Memory::FreePageFrame(arguments_physical_address);
+            return false;
+        }
     }
 
     program->entry_point = image.entry_point + load_bias;
@@ -1331,7 +1338,7 @@ uint64_t SetGroupIdsSyscall(void* context, uint64_t real, uint64_t effective, ui
 struct ReadLineText
 {
     char prompt[MaximumPromptLength];
-    char line[User::MaximumCommandLineLength];
+    char line[User::MaximumConsoleLineLength];
 };
 
 uint64_t ReadLineSyscall(void* context, uint64_t buffer, uint64_t capacity, uint64_t prompt)
@@ -4990,10 +4997,9 @@ UserLayout RandomUserLayout()
 {
     // Keep every thread's stack region inside the window and leave room for the guard and
     // arguments pages above the stack top.
-    constexpr uint64_t StackPages = UserStackRegionPages * User::MaximumThreads;
-    constexpr uint64_t SlotCount = RandomStackWindowPages - StackPages - 2;
+    constexpr uint64_t SlotCount = RandomStackWindowPages - UserStackPages - 1 - ArgumentsPages;
     const uint64_t stack_top =
-        RandomStackWindowBase + (StackPages + Random::Next() % SlotCount) * Memory::PageSize;
+        RandomStackWindowBase + (UserStackPages + Random::Next() % SlotCount) * Memory::PageSize;
     const uint64_t image_base =
         RandomImageWindowBase + (Random::Next() % RandomImageWindowPages) * Memory::PageSize;
     const uint64_t heap_offset = Random::Next() % RandomHeapOffsetPages;
@@ -5031,7 +5037,7 @@ void InitializeUserProgram(UserProgram* program) NO_THREAD_SAFETY_ANALYSIS
     program->mapped_page_count = 0;
     program->object_pages = 0;
     program->table_pages = 0;
-    program->page_limit = DefaultProcessPageLimit;
+    program->page_limit = User::DefaultPageLimit;
     program->stack_slots = 1;
     program->tls_template = 0;
     program->tls_file_size = 0;
@@ -5160,6 +5166,16 @@ SpawnStatus DeriveChild(const Security::Snapshot& parent_credentials, ProcessId 
     if (!parent_credentials)
     {
         return SpawnStatus::NoResources;
+    }
+    if (options != nullptr)
+    {
+        const uint64_t allowed =
+            Security::CheckPageLimit(*parent_credentials, options->request.page_limit);
+        if (allowed != 0)
+        {
+            options->error = allowed;
+            return SpawnStatus::Refused;
+        }
     }
     const Security::Derived derived = Security::DeriveForChild(
         *parent_credentials, options != nullptr ? &options->request.choice : nullptr);
@@ -5558,6 +5574,10 @@ SpawnStatus Spawn(const char* command_line, const char* environment, ProcessId p
     arguments.process_id = id;
     arguments.flags = ProgramFlags(set_id_flags);
     InitializeUserProgram(&process->program);
+    if (options != nullptr && options->request.page_limit != 0)
+    {
+        process->program.page_limit = options->request.page_limit;
+    }
     process->program.layout = layout;
     process->program.execution_context.syscall_handlers = &ProcessSyscallHandlers;
     process->program.execution_context.syscall_context = process;

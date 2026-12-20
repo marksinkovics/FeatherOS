@@ -404,7 +404,7 @@ class UsbStorage(Case):
                 return f"/proc/partitions lacks the disk line of {letter}"
         for source, kind, kibibytes in VOLUME_LINES:
             pattern = re.compile(
-                rf"^{source} +{kibibytes} {SECTOR_SIZE} {kind}\r?$",
+                rf"^{source} +{kibibytes} {SECTOR_SIZE} {kind}(?: \S+)?\r?$",
                 re.MULTILINE,
             )
             if pattern.search(output) is None:

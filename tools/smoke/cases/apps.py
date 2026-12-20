@@ -1425,7 +1425,10 @@ class Apps(GamesPart, ShellUi):
             return f"the info file does not name the origin: {info!r}"
         lines = log.split("\n")
         # The stick's ext2 volume is not mounted and has a row of its own.
-        if f"places {STICK_POINT} fat16 rw /media/sda2 ext2 rw" not in lines:
+        if (
+            f"places {STICK_POINT} fat16 rw /media/FEATHEREXT2 ext2 rw"
+            not in lines
+        ):
             return f"{FILES_LOG} never listed the stick's row: {lines!r}"
         for name in ("hello.txt", KEPT, TRASHED, DELETED):
             if f"name {name}" not in lines:

@@ -231,7 +231,7 @@ class RootDisk(Case):
                 patterns.append(
                     re.compile(
                         rf"^{self.Name(number)} +{(end - start) // 2} "
-                        rf"{SECTOR_SIZE} {kind}\r?$",
+                        rf"{SECTOR_SIZE} {kind}(?: \S+)?\r?$",
                         re.MULTILINE,
                     )
                 )

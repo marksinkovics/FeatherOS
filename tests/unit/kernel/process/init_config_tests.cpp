@@ -36,6 +36,9 @@ TEST_CASE("init reads a policy and a command from each service line")
     REQUIRE(service.policy == Policy::Once);
     REQUIRE(std::string(service.terminal).empty());
     REQUIRE(std::string(service.command) == "echo hello   world");
+    REQUIRE(Parse("later mount -s -w 9 x y", &service) == LineKind::Service);
+    REQUIRE(service.policy == Policy::Later);
+    REQUIRE(Parse("later restart=keep x", &service) == LineKind::Invalid);
     REQUIRE(Parse("respawn sleep 100", &service) == LineKind::Service);
     REQUIRE(service.policy == Policy::Respawn);
     REQUIRE_FALSE(service.running);
@@ -50,7 +53,7 @@ TEST_CASE("init skips blank and comment lines and rejects malformed ones")
     REQUIRE(Parse("forever shell", &service) == LineKind::Invalid);
     REQUIRE(Parse("once", &service) == LineKind::Invalid);
     REQUIRE(Parse("onceshell", &service) == LineKind::Invalid);
-    REQUIRE(Parse("once " + std::string(FeatherOS::User::MaximumCommandLineLength, 'x'),
+    REQUIRE(Parse("once " + std::string(FeatherOS::User::MaximumConsoleLineLength, 'x'),
                   &service) == LineKind::Invalid);
 }
 
@@ -143,14 +146,11 @@ struct Messages
 
 Reporter ReporterFor(Messages* messages)
 {
-    return Reporter{
-        [](void* context, uint64_t line) {
-            static_cast<Messages*>(context)->ignored.push_back(line);
-        },
-        [](void* context, const Service& service) {
-            static_cast<Messages*>(context)->disabled.emplace_back(service.command);
-        },
-        messages};
+    return Reporter{[](void* context, uint64_t line)
+                    { static_cast<Messages*>(context)->ignored.push_back(line); },
+                    [](void* context, const Service& service)
+                    { static_cast<Messages*>(context)->disabled.emplace_back(service.command); },
+                    messages};
 }
 
 constexpr char BuiltIns[] = "env PATH=/bin:/system\n"
@@ -251,8 +251,8 @@ TEST_CASE("init removes the built-in services named in /etc/init.disabled")
     REQUIRE(config->services[1].terminal == std::string("/dev/tty1"));
 
     const std::string program = "shell";
-    REQUIRE(DisableBuiltIns(config.get(), program.data(), program.size(),
-                            ReporterFor(&messages)) == 1);
+    REQUIRE(DisableBuiltIns(config.get(), program.data(), program.size(), ReporterFor(&messages)) ==
+            1);
     REQUIRE(Commands(*config) == Strings{"echo starting"});
 }
 
@@ -272,14 +272,12 @@ TEST_CASE("an /etc/init.d service replaces the built-in one that runs the same p
     const auto config = Load(BuiltIns, &messages);
     REQUIRE(Add(config.get(), "respawn /sbin/dhcp -v\nconsole /dev/tty2 vi\n", &messages) ==
             FileResult::Merged);
-    REQUIRE(Commands(*config) ==
-            Strings{"echo starting", "shell", "/sbin/dhcp -v", "vi"});
+    REQUIRE(Commands(*config) == Strings{"echo starting", "shell", "/sbin/dhcp -v", "vi"});
     REQUIRE(config->services[3].terminal == std::string("/dev/tty2"));
 
     // Another /etc/init.d file's service of the same program stays.
     REQUIRE(Add(config.get(), "respawn dhcp\n", &messages) == FileResult::Merged);
-    REQUIRE(Commands(*config) ==
-            Strings{"echo starting", "shell", "/sbin/dhcp -v", "vi", "dhcp"});
+    REQUIRE(Commands(*config) == Strings{"echo starting", "shell", "/sbin/dhcp -v", "vi", "dhcp"});
 }
 
 TEST_CASE("a console on a terminal another /etc/init.d file holds skips the file")
@@ -324,8 +322,8 @@ TEST_CASE("a file that does not parse is skipped whole and the rest is kept")
     REQUIRE(Add(config.get(), "once uname\n", &messages) == FileResult::Merged);
     REQUIRE(config->service_count == 5);
 
-    REQUIRE(Add(config.get(), std::string("\xff\x00 not a service\nrespawn\n", 25),
-                &messages) == FileResult::Invalid);
+    REQUIRE(Add(config.get(), std::string("\xff\x00 not a service\nrespawn\n", 25), &messages) ==
+            FileResult::Invalid);
     REQUIRE(Add(config.get(), "console /dev/tty5 shell\nconsole /dev/tty5 vi\n", &messages) ==
             FileResult::Invalid);
     REQUIRE(config->service_count == 5);
@@ -348,10 +346,24 @@ TEST_CASE("an /etc/init.d file that does not fit is skipped and changes nothing"
     REQUIRE(Add(config.get(), many + "respawn dhcp\n", &messages) == FileResult::Merged);
     REQUIRE(config->service_count == FeatherOS::User::Init::MaximumServices);
 
-    const auto crowded = Load("env BIG=" + std::string(700, 'b') + "\nonce echo a\n", &messages);
+    // A line holds less than MaximumConsoleLineLength, so the block fills with many variables.
+    const auto lines = [](const char* name, uint64_t count)
+    {
+        std::string text;
+        for (uint64_t index = 0; index < count; ++index)
+        {
+            text += "env " + std::string(name) + std::to_string(index) + "=" +
+                    std::string(900, 'v') + "\n";
+        }
+        return text;
+    };
+    constexpr uint64_t PerLine = 906;
+    const uint64_t big = FeatherOS::User::MaximumEnvironmentSize * 2 / 3 / PerLine;
+    const uint64_t small = FeatherOS::User::MaximumEnvironmentSize / 2 / PerLine;
+    const auto crowded = Load(lines("BIG", big) + "once echo a\n", &messages);
     const auto before = Variables(*crowded);
-    REQUIRE(Add(crowded.get(), "once echo z\nenv SMALL=" + std::string(400, 's') + "\n",
-                &messages) == FileResult::NoRoom);
+    REQUIRE(Add(crowded.get(), "once echo z\n" + lines("SMALL", small), &messages) ==
+            FileResult::NoRoom);
     REQUIRE(Variables(*crowded) == before);
     REQUIRE(crowded->service_count == 1);
 }
@@ -445,10 +457,9 @@ TEST_CASE("T13: key=value words before the command are options")
 
 TEST_CASE("T13: every right has a name, in the order of its bit")
 {
-    const char* const names[] = {"identity",   "elevate",    "signal", "mount",
-                                 "net-admin",  "net-client", "net-server", "time",
-                                 "power",      "seat",       "service",    "ipc",
-                                 "sound"};
+    const char* const names[] = {"identity",   "elevate",    "signal", "mount", "net-admin",
+                                 "net-client", "net-server", "time",   "power", "seat",
+                                 "service",    "ipc",        "sound"};
     for (uint64_t bit = 0; bit < FeatherOS::User::RightCount; ++bit)
     {
         INFO(names[bit]);
@@ -585,7 +596,8 @@ TEST_CASE("T13: the session, group and descriptors a service starts with")
     Check("console /dev/tty1 shell", Grouping::Session, Stdio::Terminal, false);
 }
 
-TEST_CASE("T29: the fallback is one keep login on tty1 by a path under /system, never a shell", "[init]")
+TEST_CASE("T29: the fallback is one keep login on tty1 by a path under /system, never a shell",
+          "[init]")
 {
     Messages messages;
     const auto config = Load(FeatherOS::User::Init::FallbackConfig, &messages);
@@ -620,7 +632,8 @@ TEST_CASE("T29: the recovery configuration is one uid 0 shell on tty1 with /syst
     CHECK(messages.ignored.empty());
 }
 
-TEST_CASE("S6b-2: the shipped init.conf runs dhcp as _dhcp, whatever accounts the root has", "[init]")
+TEST_CASE("S6b-2: the shipped init.conf runs dhcp as _dhcp, whatever accounts the root has",
+          "[init]")
 {
     std::ifstream file(FEATHEROS_INIT_CONF);
     REQUIRE(file.is_open());
@@ -686,8 +699,8 @@ TEST_CASE("S6b-2: the shipped init.conf runs dhcp as _dhcp, whatever accounts th
     // init does not start the service as uid 0 then.
     const std::string passwd = "root:x:0:0:root:/:\n";
     FeatherOS::User::Auth::PasswdEntry entry;
-    CHECK_FALSE(FeatherOS::User::Auth::FindPasswdByName(passwd.data(), passwd.size(), dhcp->user,
-                                                       &entry));
+    CHECK_FALSE(
+        FeatherOS::User::Auth::FindPasswdByName(passwd.data(), passwd.size(), dhcp->user, &entry));
     CHECK_FALSE(FeatherOS::User::Auth::FindPasswdByName("", 0, dhcp->user, &entry));
 }
 
@@ -732,7 +745,8 @@ TEST_CASE("S4-5: view= is kept as text, with at most 12 entries so libc's four d
         INFO(line);
         REQUIRE(Parse(line, &service) == LineKind::Invalid);
     }
-    const std::string too_long = "respawn view=/" + std::string(MaximumViewTextLength, 'a') + ":r dhcp";
+    const std::string too_long =
+        "respawn view=/" + std::string(MaximumViewTextLength, 'a') + ":r dhcp";
     REQUIRE(Parse(too_long, &service) == LineKind::Invalid);
 }
 
@@ -797,7 +811,8 @@ TEST_CASE("T15: the shipped init.desktop.conf has the desktop on tty1 and a keep
             CHECK(std::string(service.command) == "login");
         }
     }
-    CHECK(terminals == std::vector<std::string>{"/dev/tty1", "/dev/tty2", "/dev/tty3", "/dev/tty4"});
+    CHECK(terminals ==
+          std::vector<std::string>{"/dev/tty1", "/dev/tty2", "/dev/tty3", "/dev/tty4"});
 }
 
 TEST_CASE("T15: a desktop file with no console is not used, and init.conf then has one", "[init]")

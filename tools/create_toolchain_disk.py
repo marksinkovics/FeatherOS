@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Builds the toolchain disk (docs/plans/r3-writable-system-disk.md): a GPT
+with one ext4 partition labelled FEATHERTOOLS that FeatherOS mounts at /opt."""
+
+import argparse
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+import create_test_disk
+
+LABEL = "FEATHERTOOLS"
+SECTOR_SIZE = create_test_disk.SECTOR_SIZE
+FIRST_SECTOR = 2048
+PARTITION_GUID = create_test_disk.uuid.UUID(
+    "6F2D7E52-3C8E-4D4B-9A51-7A0E5B1C2D0C"
+)
+VOLUME_UUID = "6f2d7e52-3c8e-4d4b-9a51-7a0e5b1c2d0b"
+DIRECTORIES = ("bin", "lib", "sysroot", "work", "work/tmp")
+WRITABLE_DIRECTORIES = ("work", "work/tmp")
+DIRECTORY_MODE = 0o040755
+WRITABLE_DIRECTORY_MODE = 0o041777
+FILE_MODE = 0o100644
+PROGRAM_MODE = 0o100755
+BLOCK_SIZE = 4096
+MINIMUM_MIB = 16
+
+
+def parse_arguments():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image", type=Path)
+    parser.add_argument("--size-mib", type=int, default=1024)
+    parser.add_argument(
+        "--staging",
+        type=Path,
+        help="a tree copied into the volume (bin, lib, sysroot)",
+    )
+    parser.add_argument(
+        "--program",
+        type=Path,
+        action="append",
+        default=[],
+        help="a file copied to /bin, mode 0755 (for tests)",
+    )
+    parser.add_argument(
+        "--volume-only",
+        action="store_true",
+        help="write only the ext4 volume, for a partition made elsewhere",
+    )
+    parser.add_argument("--version", default="test")
+    arguments = parser.parse_args()
+    if arguments.size_mib < MINIMUM_MIB:
+        sys.exit(f"create_toolchain_disk.py: at least {MINIMUM_MIB} MiB")
+    return arguments
+
+
+def build_tree(source, arguments):
+    for directory in DIRECTORIES:
+        (source / directory).mkdir(parents=True, exist_ok=True)
+    if arguments.staging is not None:
+        shutil.copytree(arguments.staging, source, dirs_exist_ok=True)
+    for program in arguments.program:
+        target = source / "bin" / program.name
+        shutil.copyfile(program, target)
+        target.chmod(0o755)
+    (source / "VERSION").write_text(arguments.version + "\n")
+    for path in [source, *source.rglob("*")]:
+        os.utime(
+            path,
+            (create_test_disk.EXT2_TIME, create_test_disk.EXT2_TIME),
+            follow_symlinks=False,
+        )
+
+
+def tree_modes(source):
+    """Full i_mode values for every entry: -d copies the host's owners and
+    modes."""
+    modes = {}
+    for path in sorted(source.rglob("*")):
+        name = path.relative_to(source).as_posix()
+        if path.is_symlink():
+            modes[name] = 0o120777
+        elif path.is_dir():
+            writable = name in WRITABLE_DIRECTORIES
+            modes[name] = (
+                WRITABLE_DIRECTORY_MODE if writable else DIRECTORY_MODE
+            )
+        elif os.access(path, os.X_OK):
+            modes[name] = PROGRAM_MODE
+        else:
+            modes[name] = FILE_MODE
+    return modes
+
+
+def main():
+    arguments = parse_arguments()
+    environment = dict(
+        os.environ, E2FSPROGS_FAKE_TIME=str(create_test_disk.EXT2_TIME)
+    )
+    mke2fs = create_test_disk.find_mke2fs()
+    image = arguments.image
+    disk_sectors = arguments.size_mib * 1024 * 1024 // SECTOR_SIZE
+    volume_sectors = (
+        disk_sectors
+        if arguments.volume_only
+        else disk_sectors - 2 * FIRST_SECTOR
+    )
+    with tempfile.TemporaryDirectory() as work:
+        source = Path(work) / "tree"
+        source.mkdir()
+        volume = Path(work) / "volume.img"
+        build_tree(source, arguments)
+        modes = tree_modes(source)
+        create_test_disk.run_mke2fs(
+            mke2fs,
+            ("-t", "ext4", "-b", str(BLOCK_SIZE), "-I", "256"),
+            LABEL,
+            VOLUME_UUID,
+            source,
+            volume,
+            volume_sectors,
+            environment,
+            size_suffix="k",
+        )
+        links = {name for name, mode in modes.items() if mode == 0o120777}
+        create_test_disk.set_owners(
+            create_test_disk.find_debugfs(mke2fs),
+            volume,
+            modes,
+            links,
+            lambda name: (0, 0),
+            environment,
+            modes,
+        )
+        image.unlink(missing_ok=True)
+        if arguments.volume_only:
+            shutil.copyfile(volume, image)
+            return
+        with image.open("wb") as disk_file:
+            disk_file.truncate(disk_sectors * SECTOR_SIZE)
+        create_test_disk.copy_volume(volume, image, FIRST_SECTOR)
+    with image.open("r+b") as disk_file:
+        create_test_disk.write_gpt(
+            disk_file,
+            (
+                (
+                    create_test_disk.LINUX_FILESYSTEM_TYPE,
+                    PARTITION_GUID,
+                    FIRST_SECTOR,
+                    FIRST_SECTOR + volume_sectors - 1,
+                    LABEL,
+                ),
+            ),
+            disk_sectors=disk_sectors,
+        )
+
+
+if __name__ == "__main__":
+    main()

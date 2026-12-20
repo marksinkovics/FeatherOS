@@ -588,23 +588,30 @@ void ReleaseThreadStack(UserProgram& program, uint32_t slot)
     const uint64_t top =
         ThreadStacks::Top(program.layout.stack_top, Process::UserStackRegionPages, slot);
     const uint64_t bottom = top - (Process::UserStackRegionPages - 1) * PageSize;
-    uint64_t frames[Process::UserStackRegionPages];
-    uint64_t count = 0;
+    // A full stack's frame list would fill the kernel stack, so frames are freed in batches, each
+    // only after its own shootdown.
+    constexpr uint64_t BatchPages = 64;
+    uint64_t page = bottom;
+    while (page < top)
     {
-        Sync::SpinLockGuard guard(program.memory_lock);
-        for (uint64_t page = bottom; page < top; page += PageSize)
+        uint64_t frames[BatchPages];
+        uint64_t count = 0;
         {
-            if (UnmapUserPage(program.address_space, page, &frames[count]))
+            Sync::SpinLockGuard guard(program.memory_lock);
+            for (; page < top && count < BatchPages; page += PageSize)
             {
-                ++count;
-                UnchargePagesLocked(program, 1);
+                if (UnmapUserPage(program.address_space, page, &frames[count]))
+                {
+                    ++count;
+                    UnchargePagesLocked(program, 1);
+                }
             }
         }
-    }
-    if (count != 0)
-    {
-        ShootDownUserMappings(program.address_space);
-        FreeFrames(frames, count);
+        if (count != 0)
+        {
+            ShootDownUserMappings(program.address_space);
+            FreeFrames(frames, count);
+        }
     }
     Sync::SpinLockGuard guard(program.memory_lock);
     program.stack_slots &= ~(1U << slot);

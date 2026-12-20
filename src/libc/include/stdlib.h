@@ -2,6 +2,7 @@
 #define FEATHEROS_LIBC_STDLIB_H
 
 #include <stddef.h>
+#include <stdint.h>
 #include <sys/cdefs.h>
 
 #define EXIT_SUCCESS 0
@@ -45,6 +46,9 @@ int posix_memalign(void** result, size_t alignment, size_t size);
 // Fills buffer from /dev/random, as random as the kernel's source: hardware randomness mixed in
 // when the CPU has it, otherwise not cryptographic. Aborts if the device cannot be read.
 void arc4random_buf(void* buffer, size_t size);
+uint32_t arc4random(void);
+// alignment must be a power of two (EINVAL otherwise).
+void* aligned_alloc(size_t alignment, size_t size);
 
 int abs(int value);
 long labs(long value);

@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstring>
+#include <memory>
 #include <string>
 
 namespace
@@ -49,7 +50,6 @@ TEST_CASE("program arguments accept an empty command line")
 
 TEST_CASE("program arguments fill storage with a maximum-length line")
 {
-    // 63 characters: 32 one-letter arguments would exceed the count, so use long words.
     const std::string line(FeatherOS::User::MaximumCommandLineLength - 1, 'x');
     FeatherOS::User::ProgramArguments arguments;
     REQUIRE(FeatherOS::Process::BuildProgramArguments(line.c_str(), UserAddress, &arguments));
@@ -63,11 +63,38 @@ TEST_CASE("program arguments reject oversized lines and argument counts")
     const std::string long_line(FeatherOS::User::MaximumCommandLineLength, 'x');
     REQUIRE_FALSE(
         FeatherOS::Process::BuildProgramArguments(long_line.c_str(), UserAddress, &arguments));
-    REQUIRE_FALSE(FeatherOS::Process::BuildProgramArguments("a b c d e f g h i j k l m n o p q",
-                                                            UserAddress, &arguments));
-    REQUIRE(FeatherOS::Process::BuildProgramArguments("a b c d e f g h i j k l m n o p",
-                                                      UserAddress, &arguments));
+    const auto words = [](uint64_t count)
+    {
+        std::string text = "a";
+        for (uint64_t index = 1; index < count; ++index)
+        {
+            text += " a";
+        }
+        return text;
+    };
+    REQUIRE(FeatherOS::User::MaximumArgumentCount == 128);
+    REQUIRE_FALSE(
+        FeatherOS::Process::BuildProgramArguments(words(129).c_str(), UserAddress, &arguments));
+    REQUIRE(FeatherOS::Process::BuildProgramArguments(words(128).c_str(), UserAddress, &arguments));
     REQUIRE(arguments.argument_count == FeatherOS::User::MaximumArgumentCount);
+}
+
+TEST_CASE("program arguments take a 16 KiB line of 128 long arguments")
+{
+    REQUIRE(FeatherOS::User::MaximumCommandLineLength == 16384);
+    // 128 words of 127 characters with 127 separators: 16383 characters, the most that fit.
+    std::string line;
+    for (uint64_t index = 0; index < FeatherOS::User::MaximumArgumentCount; ++index)
+    {
+        line += (index == 0 ? "" : " ") + std::string(127, static_cast<char>('a' + index % 26));
+    }
+    REQUIRE(line.size() == FeatherOS::User::MaximumCommandLineLength - 1);
+    FeatherOS::User::ProgramArguments arguments;
+    REQUIRE(FeatherOS::Process::BuildProgramArguments(line.c_str(), UserAddress, &arguments));
+    REQUIRE(arguments.argument_count == 128);
+    REQUIRE(ArgumentAt(arguments, 127) == std::string(127, static_cast<char>('a' + 127 % 26)));
+    REQUIRE_FALSE(
+        FeatherOS::Process::BuildProgramArguments((line + "x").c_str(), UserAddress, &arguments));
 }
 
 TEST_CASE("program arguments group quoted words and drop the quotes")
@@ -125,4 +152,37 @@ TEST_CASE("spawn environments reject malformed or oversized blocks")
     large.push_back('\0');
     large.push_back('\0');
     REQUIRE_FALSE(FeatherOS::Process::CopyEnvironment(large.data(), large.size(), &arguments));
+}
+
+TEST_CASE("spawn environments take the full block of the most variables")
+{
+    constexpr uint64_t Variables = FeatherOS::User::MaximumEnvironmentVariables;
+    constexpr uint64_t Bytes = FeatherOS::User::MaximumEnvironmentSize;
+    const auto block = [](uint64_t count, uint64_t bytes) {
+        std::string text;
+        const uint64_t each = (bytes - 1) / count;
+        for (uint64_t index = 0; index < count; ++index)
+        {
+            const uint64_t length = index + 1 < count ? each : bytes - 1 - text.size();
+            std::string entry = "V" + std::to_string(index) + "=";
+            entry.resize(length - 1, 'x');
+            text += entry;
+            text.push_back('\0');
+        }
+        text.push_back('\0');
+        return text;
+    };
+    auto arguments = std::make_unique<FeatherOS::User::ProgramArguments>();
+    const std::string full = block(Variables, Bytes);
+    REQUIRE(full.size() == Bytes);
+    REQUIRE(FeatherOS::Process::CopyEnvironment(full.data(), full.size(), arguments.get()));
+    REQUIRE(arguments->environment_count == Variables);
+    REQUIRE(std::memcmp(arguments->environment, full.data(), Bytes) == 0);
+
+    const std::string one_byte_over = block(Variables, Bytes + 1);
+    REQUIRE_FALSE(FeatherOS::Process::CopyEnvironment(one_byte_over.data(), one_byte_over.size(),
+                                                      arguments.get()));
+    const std::string one_too_many = block(Variables + 1, Bytes);
+    REQUIRE_FALSE(FeatherOS::Process::CopyEnvironment(one_too_many.data(), one_too_many.size(),
+                                                      arguments.get()));
 }

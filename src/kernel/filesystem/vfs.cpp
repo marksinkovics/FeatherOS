@@ -748,6 +748,15 @@ MountResult Mount(const char* type, const char* source, const char* point,
         return MountResult::Invalid;
     }
     source = StripDevicePrefix(source);
+    constexpr std::string_view LabelPrefix = "LABEL=";
+    if (std::string_view(source).starts_with(LabelPrefix))
+    {
+        source = Filesystem::Drivers::SourceWithLabel(source + LabelPrefix.size());
+        if (source == nullptr)
+        {
+            return MountResult::NotFound;
+        }
+    }
     Driver* driver = nullptr;
     MountResult first;
     {

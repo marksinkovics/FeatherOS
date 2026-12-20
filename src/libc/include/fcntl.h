@@ -27,14 +27,31 @@
 #define O_NOFOLLOW 0400000
 
 // fcntl commands, as on Linux. F_SETFL changes O_APPEND and O_NONBLOCK, except on terminals,
-// and ignores other flags. Record locks are not supported.
+// and ignores other flags. Record locks are not kept: F_SETLK and F_SETLKW succeed on an open
+// descriptor without locking anything, and F_GETLK reports F_UNLCK.
 #define F_DUPFD 0
 #define F_GETFD 1
 #define F_SETFD 2
 #define F_GETFL 3
 #define F_SETFL 4
+#define F_GETLK 5
+#define F_SETLK 6
+#define F_SETLKW 7
 #define F_DUPFD_CLOEXEC 1030
 #define FD_CLOEXEC 1
+
+#define F_RDLCK 0
+#define F_WRLCK 1
+#define F_UNLCK 2
+
+struct flock
+{
+    short l_type;
+    short l_whence;
+    off_t l_start;
+    off_t l_len;
+    pid_t l_pid;
+};
 
 // openat's directory for paths relative to the working directory.
 #define AT_FDCWD (-100)

@@ -19,14 +19,17 @@ COMMANDS = (
     "t21",
     "t22",
     "t23",
+    "pages",
 )
 VIEW_COMMANDS = ("entries", "t18", "t19", "t20", "t21", "proc", "dhcp")
 INPUT = (
     b"limittest t24\n"
+    + b"libctest stubs\n"
     + b"".join(b"sectest " + name.encode() + b"\n" for name in COMMANDS)
     + b"".join(b"viewtest " + name.encode() + b"\n" for name in VIEW_COMMANDS)
 )
 EXPECTED_OUTPUT = (
+    "libctest: stubs ok, 32 checks of the toolchain stubs passed",
     "limittest: t24 ok, user 1000 was refused its 128th process (sudos "
     "waiting among them), 65th socket pair, 33rd name, 5th pseudo-terminal, "
     "33rd /tmp entry, bytes past a quarter of /tmp, 257th object region and "
@@ -56,6 +59,9 @@ EXPECTED_OUTPUT = (
     "link its own file",
     "sectest: t23 ok, 1000 spawns gave rising process IDs and a kill of each "
     "exited ID was ESRCH",
+    "sectest: pages ok, a page limit above the default needs Identity, has a "
+    "ceiling and is not inherited, and a full environment of 128 variables in "
+    "16 KiB and a command line of 128 words in 16 KiB arrive whole",
     "viewtest: entries ok, SpawnWith with a view gave EFAULT for a bad view "
     "or path address, ENOENT, EACCES and ENAMETOOLONG for an entry the "
     "caller cannot name, EINVAL for the malformed ones, and started a child "
@@ -103,7 +109,9 @@ class Security(Case):
             failures = [
                 line.strip()
                 for line in result.output.splitlines()
-                if line.startswith(("sectest: ", "viewtest: ", "limittest: "))
+                if line.startswith(
+                    ("sectest: ", "viewtest: ", "limittest: ", "libctest: ")
+                )
                 and not line.startswith(
                     ("sectest: covered", "sectest: not covered")
                 )

@@ -149,6 +149,8 @@ struct Superblock
     std::uint16_t wanted_extra_size;
     std::uint32_t descriptor_size;
     std::array<std::uint8_t, 16> uuid;
+    // s_volume_name, padded with zeros.
+    std::array<char, 16> volume_name;
     std::uint8_t checksum_type;
     // s_checksum_seed, which counts only with metadata_csum_seed.
     std::uint32_t stored_checksum_seed;

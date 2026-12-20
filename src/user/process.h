@@ -8,10 +8,14 @@
 namespace FeatherOS::User
 {
 
-// The whole command line, program path included, with its terminator: a full path fits as an
-// argument.
-constexpr uint64_t MaximumCommandLineLength = MaximumPathLength;
-constexpr uint64_t MaximumArgumentCount = 16;
+// The whole command line Spawn takes, program path included, with its terminator; compilers and
+// build tools pass long ones.
+constexpr uint64_t MaximumCommandLineLength = 16384;
+constexpr uint64_t MaximumArgumentCount = 128;
+static_assert(MaximumCommandLineLength > MaximumPathLength, "a full path fits as an argument");
+// A line typed at a terminal or written in a configuration file, with its terminator.
+constexpr uint64_t MaximumConsoleLineLength = MaximumPathLength;
+static_assert(MaximumConsoleLineLength <= MaximumCommandLineLength);
 
 // ProgramArguments::flags. The process, or the program it descends from by plain Spawn, started
 // through a set-id program (User::CredentialSetId).
@@ -36,8 +40,9 @@ struct ProgramArguments
     char environment[MaximumEnvironmentSize];
 };
 
-// The kernel maps the block as a single page.
-static_assert(sizeof(ProgramArguments) <= 4096, "ProgramArguments must fit in one page");
+// The kernel maps the block as this many contiguous pages.
+constexpr uint64_t ProgramArgumentsPages = (sizeof(ProgramArguments) + 4095) / 4096;
+static_assert(ProgramArgumentsPages == 13, "a change of size moves the user layout");
 
 } // namespace FeatherOS::User
 

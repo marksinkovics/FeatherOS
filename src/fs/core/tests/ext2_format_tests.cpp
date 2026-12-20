@@ -74,6 +74,19 @@ constexpr std::uint64_t VolumeBytes = 8192 * 1024;
 
 } // namespace
 
+TEST_CASE("the superblock's volume name decodes up to its first zero byte")
+{
+    auto bytes = SuperblockBytes();
+    StoreLittleEndian<std::uint32_t>(bytes.data() + 76, 1);
+    std::memcpy(bytes.data() + 120, "FEATHERTOOLS", 12);
+    const Superblock named = Decode(bytes);
+    REQUIRE(std::string_view(named.volume_name.data()) == "FEATHERTOOLS");
+    std::memcpy(bytes.data() + 120, "ABCDEFGHIJKLMNOP", 16);
+    const Superblock full = Decode(bytes);
+    REQUIRE(std::string_view(full.volume_name.data(), full.volume_name.size()) ==
+            "ABCDEFGHIJKLMNOP");
+}
+
 TEST_CASE("ext2 directory entries decode with and without the filetype feature")
 {
     const std::vector<std::uint8_t> block = SmallDirectory();

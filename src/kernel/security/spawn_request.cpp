@@ -59,6 +59,7 @@ uint64_t ParseSpawnRequest(const User::SpawnRequest& request, SpawnWithRequest* 
     valid = valid && (descriptors ? request.descriptors <= User::MaximumDescriptorLimit
                                   : request.descriptors == 0);
     valid = valid && (directory ? request.working_directory != 0 : request.working_directory == 0);
+    valid = valid && request.page_limit <= User::MaximumPageLimit && request.reserved == 0;
     if (!valid)
     {
         return User::SyscallErrorInvalidArgument;
@@ -88,8 +89,16 @@ uint64_t ParseSpawnRequest(const User::SpawnRequest& request, SpawnWithRequest* 
     result.descriptors = request.descriptors;
     result.set_directory = directory;
     result.directory = request.working_directory;
+    result.page_limit = request.page_limit;
     *parsed = result;
     return 0;
+}
+
+uint64_t CheckPageLimit(const Credentials& credentials, uint64_t page_limit)
+{
+    return page_limit <= User::DefaultPageLimit || Has(credentials, User::RightIdentity)
+               ? 0
+               : User::SyscallErrorNotPermitted;
 }
 
 uint64_t ChildLimitCeiling(const Credentials& credentials)

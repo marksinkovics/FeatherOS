@@ -124,6 +124,7 @@ public:
 
     std::string_view Name() const override;
     bool Probe(BlockDevice& volume) override;
+    VolumeLabel Label(BlockDevice& volume) override;
     Result<Filesystem*> Mount(BlockDevice& volume, MountOptions options) override;
     Status Unmount(Filesystem& filesystem) override;
     void Discard(Filesystem& filesystem) override;
@@ -965,6 +966,25 @@ bool ExtFilesystemType::Probe(BlockDevice& volume)
 {
     const Result<Superblock> superblock = ReadSuperblock(volume);
     return superblock && LooksLikeExt(*superblock) && Variant(*superblock) == variant;
+}
+
+VolumeLabel ExtFilesystemType::Label(BlockDevice& volume)
+{
+    VolumeLabel label{};
+    const Result<Superblock> superblock = ReadSuperblock(volume);
+    if (!superblock)
+    {
+        return label;
+    }
+    for (const char character : superblock->volume_name)
+    {
+        if (character == '\0')
+        {
+            break;
+        }
+        label.text[label.length++] = static_cast<unsigned char>(character) < 0x80 ? character : '_';
+    }
+    return label;
 }
 
 // The superblock, if this driver can mount the volume.

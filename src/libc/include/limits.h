@@ -17,6 +17,10 @@
 // The kernel's limits, as POSIX names them. PATH_MAX counts the terminator; NAME_MAX does not.
 #define PIPE_BUF 512
 #define PATH_MAX 1024
+// The longest command line posix_spawn passes, with its terminator; at most 128 words.
+#define ARG_MAX 16384
+#define _POSIX_ARG_MAX 4096
+#define HOST_NAME_MAX 64
 #define NAME_MAX 255
 
 // The C library's limits for pthread_key_create.

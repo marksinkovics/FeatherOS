@@ -943,6 +943,18 @@ const char* SourceOf(const Driver* driver)
     return source[0] != '\0' ? source : nullptr;
 }
 
+const char* SourceWithLabel(std::string_view label)
+{
+    for (CoreDriver& volume : volume_drivers)
+    {
+        if (volume.HasLabel(label))
+        {
+            return SourceOf(&volume);
+        }
+    }
+    return nullptr;
+}
+
 void AttachStorage()
 {
     Storage::SetRemovalHandler(OnDiskRemoved);

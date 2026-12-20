@@ -30,13 +30,20 @@ struct SpawnWithRequest
     // MaximumViewEntries. choice.view stays null: the syscall builds the view from the entries.
     uint64_t view = 0;
     uint32_t view_count = 0;
+    // 0 for the default, else at most User::MaximumPageLimit.
+    uint32_t page_limit = 0;
 };
 
 // 0, or SyscallErrorInvalidArgument for a bit or field that is reserved, unused without its flag,
 // out of range or too large, or for the view's flag without 1 to MaximumViewEntries entries at a
-// non-null address (and either field without the flag). `parsed` is untouched on failure. The
+// non-null address (and either field without the flag), for a page_limit above MaximumPageLimit
+// or a reserved field that is not 0. `parsed` is untouched on failure. The
 // rights asked for are not compared with the caller's: Derive does.
 uint64_t ParseSpawnRequest(const User::SpawnRequest& request, SpawnWithRequest* parsed);
+
+// 0 if the caller may give a child page_limit pages (0 is the default), else
+// SyscallErrorNotPermitted: more than the default needs Identity.
+uint64_t CheckPageLimit(const Credentials& credentials, uint64_t page_limit);
 
 // The most children (alive or not yet waited for) the caller may allow itself: 128 with Identity,
 // else the default of 16.
