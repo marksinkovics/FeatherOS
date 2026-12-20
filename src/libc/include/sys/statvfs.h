@@ -26,8 +26,10 @@ struct statvfs
 // Reads /proc/fsstat for the mount that holds the resolved path, so ENOENT and the other
 // realpath errors apply; EIO if the file cannot be read or lists no mount for it. A mount with no
 // space counts (/system, /dev, /proc) reports zero blocks and nodes. f_bavail equals f_bfree,
-// f_fsid is 0 and f_namemax is 255; ST_RDONLY is the only f_flag. fstatvfs is not provided.
+// f_fsid is 0 and f_namemax is 255; ST_RDONLY is the only f_flag.
 int statvfs(const char* path, struct statvfs* buffer);
+// Not supported: a descriptor has no path. EBADF for a bad descriptor, else ENOSYS.
+int fstatvfs(int descriptor, struct statvfs* buffer);
 
 __END_DECLS
 

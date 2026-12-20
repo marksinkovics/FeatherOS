@@ -3,6 +3,10 @@
 
 #undef assert
 
+#if !defined(__cplusplus) && !defined(static_assert)
+#define static_assert _Static_assert
+#endif
+
 #ifdef NDEBUG
 #define assert(expression) ((void)0)
 #else

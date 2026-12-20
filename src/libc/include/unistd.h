@@ -18,6 +18,10 @@
 #define SEEK_END 2
 #endif
 
+// CLOCK_REALTIME and CLOCK_MONOTONIC work with clock_gettime, and clock_getres.
+#define _POSIX_TIMERS 200809L
+#define _POSIX_MONOTONIC_CLOCK 200809L
+
 // sysconf names, with Linux's values.
 #define _SC_OPEN_MAX 4
 #define _SC_PAGESIZE 30
@@ -78,6 +82,8 @@ int linkat(int from_directory, const char* from, int to_directory, const char* t
 // names a group it is in; a change of owner clears the set-id bits.
 int chown(const char* path, uid_t user, gid_t group);
 int lchown(const char* path, uid_t user, gid_t group);
+// Not supported: the kernel changes an owner by path only. EBADF for a bad descriptor, else ENOSYS.
+int fchown(int descriptor, uid_t user, gid_t group);
 int chdir(const char* path);
 char* getcwd(char* buffer, size_t size);
 int access(const char* path, int mode);

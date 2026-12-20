@@ -124,6 +124,8 @@ sighandler_t signal(int signal, sighandler_t handler);
 int kill(pid_t pid, int signal);
 int raise(int signal);
 int sigprocmask(int how, const sigset_t* set, sigset_t* old_set);
+// Returns the error number instead of setting errno. The mask is the calling thread's.
+int pthread_sigmask(int how, const sigset_t* set, sigset_t* old_set);
 int sigemptyset(sigset_t* set);
 int sigfillset(sigset_t* set);
 int sigaddset(sigset_t* set, int signal);

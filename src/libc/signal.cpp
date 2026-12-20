@@ -175,6 +175,15 @@ int raise(int signal)
     return kill(getpid(), signal);
 }
 
+int pthread_sigmask(int how, const sigset_t* set, sigset_t* old_set)
+{
+    if (sigprocmask(how, set, old_set) != 0)
+    {
+        return errno;
+    }
+    return 0;
+}
+
 int sigprocmask(int how, const sigset_t* set, sigset_t* old_set)
 {
     if (how != SIG_BLOCK && how != SIG_UNBLOCK && how != SIG_SETMASK)

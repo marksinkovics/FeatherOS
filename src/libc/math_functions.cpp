@@ -782,6 +782,80 @@ double Tanh(double value)
     return CopySign(1.0 - 2.0 / (e + 1.0), value);
 }
 
+double Log1p(double value)
+{
+    if (IsNaN(value) || value < -1 || value == -1 || IsInfinite(value))
+    {
+        return Log(value + 1);
+    }
+    const double u = 1.0 + value;
+    if (u == 1.0)
+    {
+        return value;
+    }
+    // Kahan: u - 1 recovers the rounding error of 1 + value, which the quotient puts back.
+    return Log(u) * (value / (u - 1.0));
+}
+
+double Logb(double value)
+{
+    if (IsNaN(value))
+    {
+        return value;
+    }
+    if (IsInfinite(value))
+    {
+        return Infinity;
+    }
+    if (value == 0)
+    {
+        return -Infinity;
+    }
+    int exponent;
+    SplitExponent(value, &exponent);
+    return exponent - 1;
+}
+
+double Erf(double value)
+{
+    if (IsNaN(value))
+    {
+        return value;
+    }
+    const double x = Abs(value);
+    if (x >= 6)
+    {
+        return CopySign(1.0, value);
+    }
+    // erf(x) = 2/sqrt(pi) * e^(-x^2) * sum of x^(2n+1) 2^n / (2n+1)!!; every term is positive, so
+    // nothing cancels. x^2 is split exactly so that e^(-x^2) keeps its relative accuracy.
+    const double square = x * x;
+    const double square_low = FusedMultiplyAdd(x, x, -square);
+    if (x >= 1.0)
+    {
+        // erfc(x) = e^(-x^2)/sqrt(pi) / (x + (1/2)/(x + 1/(x + (3/2)/(x + ...)))), where the series
+        // would accumulate rounding errors over its many terms.
+        double fraction = x;
+        for (int k = 400; k >= 1; k--)
+        {
+            fraction = x + 0.5 * k / fraction;
+        }
+        const double complement =
+            0x1.20dd750429b6dp-1 * Exp(-square) * (1.0 - square_low) / fraction;
+        return CopySign(1.0 - complement, value);
+    }
+    double term = x;
+    double sum = x;
+    for (int n = 1; n < 200 && term > sum * 0x1p-60; n++)
+    {
+        term *= 2 * square / (2 * n + 1);
+        sum += term;
+    }
+    const double scale = 0x1.20dd750429b6dp+0;
+    const double result = scale * Exp(-square) * (1.0 - square_low) * sum;
+    return CopySign(result > 1.0 ? 1.0 : result, value);
+}
+
 double Hypot(double x, double y)
 {
     if (IsInfinite(x) || IsInfinite(y))

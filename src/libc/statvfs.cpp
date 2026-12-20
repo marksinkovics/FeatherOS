@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
 
@@ -41,6 +42,17 @@ bool ReadFsstat(char* text, size_t capacity, size_t* length)
 }
 
 } // namespace
+
+int fstatvfs(int descriptor, struct statvfs*)
+{
+    struct stat status;
+    if (fstat(descriptor, &status) != 0)
+    {
+        return -1;
+    }
+    errno = ENOSYS;
+    return -1;
+}
 
 int statvfs(const char* path, struct statvfs* buffer)
 {

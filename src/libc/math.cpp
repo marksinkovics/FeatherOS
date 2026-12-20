@@ -222,6 +222,30 @@ double log10(double x)
     return AnyNaN(x) ? x : DomainChecked(Math::Log10(x));
 }
 
+// log1p(-1) is a pole error (ERANGE); below -1, a domain error.
+double log1p(double x)
+{
+    if (x == -1)
+    {
+        errno = ERANGE;
+    }
+    return AnyNaN(x) ? x : DomainChecked(Math::Log1p(x));
+}
+
+double logb(double x)
+{
+    if (x == 0)
+    {
+        errno = ERANGE;
+    }
+    return Math::Logb(x);
+}
+
+double erf(double x)
+{
+    return Math::Erf(x);
+}
+
 double pow(double x, double y)
 {
     const double result = Math::Pow(x, y);
@@ -390,6 +414,21 @@ float logf(float x)
 float log2f(float x)
 {
     return static_cast<float>(::log2(static_cast<double>(x)));
+}
+
+float log1pf(float x)
+{
+    return static_cast<float>(::log1p(static_cast<double>(x)));
+}
+
+float logbf(float x)
+{
+    return static_cast<float>(::logb(static_cast<double>(x)));
+}
+
+float erff(float x)
+{
+    return static_cast<float>(::erf(static_cast<double>(x)));
 }
 
 float log10f(float x)

@@ -75,6 +75,8 @@ int mkdir(const char* path, mode_t mode);
 // the caller is not in; EBUSY for a set-ID bit added to a file open for writing; EPERM on FAT16 and
 // the virtual filesystems, EROFS on a read-only one.
 int chmod(const char* path, mode_t mode);
+// Not supported: the kernel changes a mode by path only. EBADF for a bad descriptor, else ENOSYS.
+int fchmod(int descriptor, mode_t mode);
 // Sets the file mask (mask & 0777) that open, creat and mkdir clear from the modes they are given,
 // and returns the previous one. It starts at 022 and a spawned program inherits it.
 mode_t umask(mode_t mask);

@@ -165,6 +165,27 @@ TEST_CASE("exp, exp2, and the logarithms stay within 2 ulps")
     REQUIRE(Math::Log(0.0) == -std::numeric_limits<double>::infinity());
 }
 
+TEST_CASE("log1p, logb and erf match the host")
+{
+    RequireWithin(3, -0.99, 1e5, Math::Log1p, [](double x) { return std::log1p(x); });
+    RequireWithin(3, -1e-3, 1e-3, Math::Log1p, [](double x) { return std::log1p(x); });
+    RequireWithin(3, 1e-300, 1e-8, Math::Log1p, [](double x) { return std::log1p(x); });
+    RequireWithin(6, -6, 6, Math::Erf, [](double x) { return std::erf(x); });
+    RequireWithin(6, -1e-3, 1e-3, Math::Erf, [](double x) { return std::erf(x); });
+    REQUIRE(Math::Log1p(-1) == -std::numeric_limits<double>::infinity());
+    REQUIRE(std::isnan(Math::Log1p(-2)));
+    REQUIRE(Math::Erf(7) == 1.0);
+    REQUIRE(Math::Erf(-7) == -1.0);
+    REQUIRE(Math::Erf(0.0) == 0.0);
+    for (double x : {1.0, 0.75, 1024.0, 3e-310, 5e-324, -8.5, 1e300})
+    {
+        REQUIRE(Math::Logb(x) == std::logb(x));
+    }
+    REQUIRE(Math::Logb(0.0) == -std::numeric_limits<double>::infinity());
+    REQUIRE(Math::Logb(-std::numeric_limits<double>::infinity()) ==
+            std::numeric_limits<double>::infinity());
+}
+
 TEST_CASE("pow stays within 2 ulps, even for large results")
 {
     Sweep bases(1e-3, 1e3);

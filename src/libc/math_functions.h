@@ -118,6 +118,9 @@ double Sinh(double value);
 double Cosh(double value);
 double Tanh(double value);
 double Hypot(double x, double y);
+double Log1p(double value);
+double Logb(double value);
+double Erf(double value);
 
 // x * y + z rounded once, from the exact product and sum in 128-bit integers.
 double FusedMultiplyAdd(double x, double y, double z);
