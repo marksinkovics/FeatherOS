@@ -1,0 +1,191 @@
+diff --git a/lld/Common/ErrorHandler.cpp b/lld/Common/ErrorHandler.cpp
+index e511b7745..90b0678e1 100644
+--- a/lld/Common/ErrorHandler.cpp
++++ b/lld/Common/ErrorHandler.cpp
+@@ -169,6 +169,7 @@ std::string ErrorHandler::getLocation(const Twine &msg) {
+   if (!vsDiagnostics)
+     return std::string(logName);
+ 
++#if !defined(__featheros__)
+   static std::regex regexes[] = {
+       std::regex(
+           R"(^undefined (?:\S+ )?symbol:.*\n)"
+@@ -199,6 +200,7 @@ std::string ErrorHandler::getLocation(const Twine &msg) {
+     return m.str(1) + "(" + m.str(2) + ")";
+   }
+ 
++#endif
+   return std::string(logName);
+ }
+ 
+@@ -253,6 +255,7 @@ void ErrorHandler::warn(const Twine &msg) {
+ void ErrorHandler::error(const Twine &msg) {
+   // If Visual Studio-style error message mode is enabled,
+   // this particular error is printed out as two errors.
++#if !defined(__featheros__)
+   if (vsDiagnostics) {
+     static std::regex re(R"(^(duplicate symbol: .*))"
+                          R"((\n>>> defined at \S+:\d+.*\n>>>.*))"
+@@ -267,6 +270,7 @@ void ErrorHandler::error(const Twine &msg) {
+     }
+   }
+ 
++#endif
+   bool exit = false;
+   {
+     std::lock_guard<std::mutex> lock(mu);
+diff --git a/llvm/cmake/modules/HandleLLVMOptions.cmake b/llvm/cmake/modules/HandleLLVMOptions.cmake
+index 3a76bae3e..c6669f9c0 100644
+--- a/llvm/cmake/modules/HandleLLVMOptions.cmake
++++ b/llvm/cmake/modules/HandleLLVMOptions.cmake
+@@ -229,7 +229,7 @@ if(WIN32 OR CYGWIN)
+     set(LLVM_ON_WIN32 1)
+     set(LLVM_ON_UNIX 0)
+   endif()
+-elseif(FUCHSIA OR UNIX)
++elseif(FUCHSIA OR UNIX OR FEATHEROS)
+   set(LLVM_ON_WIN32 0)
+   set(LLVM_ON_UNIX 1)
+   if(APPLE OR ${CMAKE_SYSTEM_NAME} MATCHES "AIX")
+diff --git a/llvm/cmake/modules/llvm-driver-template.cpp.in b/llvm/cmake/modules/llvm-driver-template.cpp.in
+index 1470ef1f0..1f2fec647 100644
+--- a/llvm/cmake/modules/llvm-driver-template.cpp.in
++++ b/llvm/cmake/modules/llvm-driver-template.cpp.in
+@@ -12,7 +12,7 @@
+ 
+ int @TOOL_NAME@_main(int argc, char **, const llvm::ToolContext &);
+ 
+-int main(int argc, char **argv) {
++extern "C" int main(int argc, char **argv) {
+   llvm::InitLLVM X(argc, argv);
+   return @TOOL_NAME@_main(argc, argv, {argv[0], nullptr, false});
+ }
+diff --git a/llvm/include/llvm/Support/ConvertUTF.h b/llvm/include/llvm/Support/ConvertUTF.h
+index 3b038d956..b967042bf 100644
+--- a/llvm/include/llvm/Support/ConvertUTF.h
++++ b/llvm/include/llvm/Support/ConvertUTF.h
+@@ -236,6 +236,7 @@ class StringRef;
+ LLVM_ABI bool ConvertUTF8toWide(unsigned WideCharWidth, llvm::StringRef Source,
+                                 char *&ResultPtr, const UTF8 *&ErrorPtr);
+ 
++#if !defined(__featheros__)
+ /**
+ * Converts a UTF-8 StringRef to a std::wstring.
+ * \return true on success.
+@@ -254,6 +255,8 @@ LLVM_ABI bool ConvertUTF8toWide(const char *Source, std::wstring &Result);
+  */
+ LLVM_ABI bool convertWideToUTF8(std::wstring_view Source, std::string &Result);
+ 
++#endif
++
+ /**
+  * Convert an Unicode code point to UTF8 sequence.
+  *
+diff --git a/llvm/lib/Support/ConvertUTFWrapper.cpp b/llvm/lib/Support/ConvertUTFWrapper.cpp
+index f55572dae..ef2e35359 100644
+--- a/llvm/lib/Support/ConvertUTFWrapper.cpp
++++ b/llvm/lib/Support/ConvertUTFWrapper.cpp
+@@ -234,6 +234,7 @@ bool convertUTF8ToUTF16String(StringRef SrcUTF8,
+   return true;
+ }
+ 
++#if !defined(__featheros__)
+ static_assert(sizeof(wchar_t) == 1 || sizeof(wchar_t) == 2 ||
+                   sizeof(wchar_t) == 4,
+               "Expected wchar_t to be 1, 2, or 4 bytes");
+@@ -303,6 +304,8 @@ bool convertWideToUTF8(std::wstring_view Source, std::string &Result) {
+   }
+ }
+ 
++#endif
++
+ bool IsSingleCodeUnitUTF8Codepoint(unsigned V) { return V <= 0x7F; }
+ 
+ bool IsSingleCodeUnitUTF16Codepoint(unsigned V) {
+diff --git a/llvm/lib/Support/Signals.cpp b/llvm/lib/Support/Signals.cpp
+index f8a14a45d..5430abf7f 100644
+--- a/llvm/lib/Support/Signals.cpp
++++ b/llvm/lib/Support/Signals.cpp
+@@ -350,8 +350,12 @@ static bool printMarkupStackTrace(StringRef Argv0, void **StackTrace, int Depth,
+ 
+ // Include the platform-specific parts of this class.
+ #ifdef LLVM_ON_UNIX
++#if defined(__featheros__)
++#include "Unix/SignalsFeather.inc"
++#else
+ #include "Unix/Signals.inc"
+ #endif
++#endif
+ #ifdef _WIN32
+ #include "Windows/Signals.inc"
+ #endif
+diff --git a/llvm/lib/Support/Unix/Path.inc b/llvm/lib/Support/Unix/Path.inc
+index 195658cb2..a2dca24d1 100644
+--- a/llvm/lib/Support/Unix/Path.inc
++++ b/llvm/lib/Support/Unix/Path.inc
+@@ -334,7 +334,7 @@ std::string getMainExecutable(const char *argv0, void *MainAddr) {
+   if (realpath(DLInfo.dli_fname, link_path))
+     return link_path;
+ #else
+-#error GetMainExecutable is not implemented on this host yet.
++  (void)argv0; (void)MainAddr; return "";
+ #endif
+   return "";
+ }
+@@ -560,6 +560,9 @@ static bool is_local_impl(struct STATVFS &Vfs) {
+   // The file system can have an arbitrary structure on z/OS; must go with the
+   // conservative answer.
+   return false;
++#elif defined(__featheros__)
++  (void)Vfs;
++  return true;
+ #else
+   return !!(STATVFS_F_FLAG(Vfs) & MNT_LOCAL);
+ #endif
+diff --git a/llvm/lib/Support/Unix/SignalsFeather.inc b/llvm/lib/Support/Unix/SignalsFeather.inc
+new file mode 100644
+index 000000000..6691bf85a
+--- /dev/null
++++ b/llvm/lib/Support/Unix/SignalsFeather.inc
+@@ -0,0 +1,23 @@
++// FeatherOS spike: no signal-based crash handling.
++#include "Unix.h"
++#include "llvm/Support/ExitCodes.h"
++#include "llvm/Support/Signals.h"
++#include <atomic>
++#include <cstdlib>
++using namespace llvm;
++static std::atomic<void (*)()> FOSOneShot = nullptr;
++void llvm::sys::unregisterHandlers() {}
++void llvm::sys::CleanupOnSignal(uintptr_t) {}
++void llvm::sys::RunInterruptHandlers() {}
++void llvm::sys::SetInterruptFunction(void (*)()) {}
++void llvm::sys::SetInfoSignalFunction(void (*)()) {}
++void llvm::sys::SetOneShotPipeSignalFunction(void (*H)()) { FOSOneShot = H; }
++void llvm::sys::DefaultOneShotPipeSignalHandler() { exit(EX_IOERR); }
++bool llvm::sys::RemoveFileOnSignal(StringRef, std::string *) { return false; }
++void llvm::sys::DontRemoveFileOnSignal(StringRef) {}
++void llvm::sys::AddSignalHandler(sys::SignalHandlerCallback, void *) {}
++void llvm::sys::PrintStackTrace(raw_ostream &, int) {}
++void llvm::sys::DisableSystemDialogsOnCrash() {}
++void llvm::sys::PrintStackTraceOnErrorSignal(StringRef, bool) {}
++static bool findModulesAndOffsets(void **, int, const char **, intptr_t *, const char *, StringSaver &) { return false; }
++static bool printMarkupContext(raw_ostream &, const char *) { return false; }
+diff --git a/llvm/lib/Support/raw_os_ostream.cpp b/llvm/lib/Support/raw_os_ostream.cpp
+index 81f0d7396..e3111c417 100644
+--- a/llvm/lib/Support/raw_os_ostream.cpp
++++ b/llvm/lib/Support/raw_os_ostream.cpp
+@@ -10,6 +10,7 @@
+ //
+ //===----------------------------------------------------------------------===//
+ 
++#if !defined(__featheros__)
+ #include "llvm/Support/raw_os_ostream.h"
+ #include <ostream>
+ using namespace llvm;
+@@ -27,3 +28,5 @@ void raw_os_ostream::write_impl(const char *Ptr, size_t Size) {
+ }
+ 
+ uint64_t raw_os_ostream::current_pos() const { return OS.tellp(); }
++
++#endif

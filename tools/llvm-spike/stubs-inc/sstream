@@ -1,0 +1,57 @@
+#pragma once
+// Spike shim: the smallest <sstream>/<iomanip> that the LLVM files on lld's path use. Not a conforming library.
+#include <iosfwd>
+#include <string>
+#include <string_view>
+#include <stdio.h>
+#include <stdint.h>
+namespace std {
+struct _FmtFlags { int base = 10; int width = 0; char fill = ' '; int precision = 6; bool fixed = false; };
+struct _SetW { int n; };
+struct _SetFill { char c; };
+struct _SetPrec { int n; };
+struct _Hex {}; struct _Dec {}; struct _Fixed {}; struct _Oct {};
+inline _SetW setw(int n) { return {n}; }
+inline _SetFill setfill(char c) { return {c}; }
+inline _SetPrec setprecision(int n) { return {n}; }
+inline _Hex hex(_Hex = {}) { return {}; }
+inline _Dec dec(_Dec = {}) { return {}; }
+inline _Fixed fixed(_Fixed = {}) { return {}; }
+template <> class basic_ostringstream<char, char_traits<char>, allocator<char>> {
+  string s_;
+  _FmtFlags f_;
+  void pad(const string& t) {
+    if ((int)t.size() < f_.width) s_.append(f_.width - t.size(), f_.fill);
+    s_ += t;
+    f_.width = 0;
+  }
+  template <typename T> void num(T v, const char* dec_fmt, const char* hex_fmt) {
+    char b[64];
+    snprintf(b, sizeof b, f_.base == 16 ? hex_fmt : dec_fmt, v);
+    pad(b);
+  }
+public:
+  string str() const { return s_; }
+  void str(const string& n) { s_ = n; }
+  basic_ostringstream& operator<<(const char* v) { pad(v ? v : "(null)"); return *this; }
+  basic_ostringstream& operator<<(const string& v) { pad(v); return *this; }
+  basic_ostringstream& operator<<(string_view v) { pad(string(v)); return *this; }
+  basic_ostringstream& operator<<(char v) { pad(string(1, v)); return *this; }
+  basic_ostringstream& operator<<(bool v) { pad(v ? "1" : "0"); return *this; }
+  basic_ostringstream& operator<<(int v) { num(v, "%d", "%x"); return *this; }
+  basic_ostringstream& operator<<(unsigned v) { num(v, "%u", "%x"); return *this; }
+  basic_ostringstream& operator<<(long v) { num(v, "%ld", "%lx"); return *this; }
+  basic_ostringstream& operator<<(unsigned long v) { num(v, "%lu", "%lx"); return *this; }
+  basic_ostringstream& operator<<(long long v) { num(v, "%lld", "%llx"); return *this; }
+  basic_ostringstream& operator<<(unsigned long long v) { num(v, "%llu", "%llx"); return *this; }
+  basic_ostringstream& operator<<(double v) { char b[64]; snprintf(b, sizeof b, f_.fixed ? "%.*f" : "%.*g", f_.precision, v); pad(b); return *this; }
+  basic_ostringstream& operator<<(const void* v) { char b[32]; snprintf(b, sizeof b, "%p", v); pad(b); return *this; }
+  basic_ostringstream& operator<<(_SetW m) { f_.width = m.n; return *this; }
+  basic_ostringstream& operator<<(_SetFill m) { f_.fill = m.c; return *this; }
+  basic_ostringstream& operator<<(_SetPrec m) { f_.precision = m.n; return *this; }
+  basic_ostringstream& operator<<(_Hex) { f_.base = 16; return *this; }
+  basic_ostringstream& operator<<(_Dec) { f_.base = 10; return *this; }
+  basic_ostringstream& operator<<(_Fixed) { f_.fixed = true; return *this; }
+};
+template <> class basic_stringstream<char, char_traits<char>, allocator<char>> : public basic_ostringstream<char, char_traits<char>, allocator<char>> { public: basic_stringstream() {} basic_stringstream(const string&) {} };
+}

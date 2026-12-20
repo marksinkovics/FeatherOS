@@ -1,0 +1,379 @@
+diff --git a/src/libc/include/stdlib.h b/src/libc/include/stdlib.h
+index aa00e39c..99890802 100644
+--- a/src/libc/include/stdlib.h
++++ b/src/libc/include/stdlib.h
+@@ -41,6 +41,7 @@ void* realloc(void* pointer, size_t size);
+ void free(void* pointer);
+ // alignment is a power of two and a multiple of sizeof(void*). Returns 0, EINVAL or ENOMEM.
+ int posix_memalign(void** result, size_t alignment, size_t size);
++void* aligned_alloc(size_t alignment, size_t size);
+ 
+ // Fills buffer from /dev/random, as random as the kernel's source: hardware randomness mixed in
+ // when the CPU has it, otherwise not cryptographic. Aborts if the device cannot be read.
+diff --git a/src/libc/include/string.h b/src/libc/include/string.h
+index 24ea409b..e5f0df72 100644
+--- a/src/libc/include/string.h
++++ b/src/libc/include/string.h
+@@ -32,6 +32,7 @@ char* strdup(const char* text);
+ char* strndup(const char* text, size_t maximum);
+ 
+ char* strerror(int error);
++int strerror_r(int error, char* buffer, size_t size);
+ // glibc's descriptions, such as "Terminated" for SIGTERM.
+ char* strsignal(int signal);
+ 
+diff --git a/src/libc/include/sys/time.h b/src/libc/include/sys/time.h
+index 3db96fcd..072af60d 100644
+--- a/src/libc/include/sys/time.h
++++ b/src/libc/include/sys/time.h
+@@ -1,6 +1,7 @@
+ #ifndef FEATHEROS_LIBC_SYS_TIME_H
+ #define FEATHEROS_LIBC_SYS_TIME_H
+ 
++#include <sys/cdefs.h>
+ #include <sys/types.h>
+ 
+ struct timeval
+@@ -9,4 +10,8 @@ struct timeval
+     suseconds_t tv_usec;
+ };
+ 
++__BEGIN_DECLS
++int gettimeofday(struct timeval* result, void* zone);
++__END_DECLS
++
+ #endif
+diff --git a/src/libc/include/unistd.h b/src/libc/include/unistd.h
+index f6aa57b9..828534e9 100644
+--- a/src/libc/include/unistd.h
++++ b/src/libc/include/unistd.h
+@@ -6,6 +6,8 @@
+ #include <sys/cdefs.h>
+ #include <sys/types.h>
+ 
++#define _POSIX_TIMERS 200809L
++
+ // All three are the console: reading returns one line at a time, and only the foreground
+ // program may read.
+ #define STDIN_FILENO 0
+diff --git a/src/libc/malloc.cpp b/src/libc/malloc.cpp
+index 9720403a..4b6f7351 100644
+--- a/src/libc/malloc.cpp
++++ b/src/libc/malloc.cpp
+@@ -184,3 +184,13 @@ size_t malloc_usable_size(void* pointer)
+     }
+     return size;
+ }
++
++void* aligned_alloc(size_t alignment, size_t size)
++{
++    void* result = nullptr;
++    if (posix_memalign(&result, alignment < sizeof(void*) ? sizeof(void*) : alignment, size) != 0)
++    {
++        return nullptr;
++    }
++    return result;
++}
+diff --git a/src/libc/netdb.cpp b/src/libc/netdb.cpp
+index 38fa56f9..5dbd8998 100644
+--- a/src/libc/netdb.cpp
++++ b/src/libc/netdb.cpp
+@@ -1,3 +1,5 @@
++#include <sys/time.h>
++#include <time.h>
+ #include "libc/address_text.h"
+ #include "libc/dns_message.h"
+ #include "libc/hosts_file.h"
+@@ -10,7 +12,7 @@
+ #include <string.h>
+ #include <strings.h>
+ #include <sys/stat.h>
+-#include <sys/time.h>
++
+ #include <time.h>
+ #include <unistd.h>
+ 
+@@ -899,3 +901,13 @@ const char* gai_strerror(int error)
+         return "Unknown error";
+     }
+ }
++
++
++int gettimeofday(struct timeval* result, void*)
++{
++    struct timespec now;
++    clock_gettime(CLOCK_REALTIME, &now);
++    result->tv_sec = now.tv_sec;
++    result->tv_usec = now.tv_nsec / 1000;
++    return 0;
++}
+diff --git a/src/libc/string.cpp b/src/libc/string.cpp
+index 28cdec83..ab4eb908 100644
+--- a/src/libc/string.cpp
++++ b/src/libc/string.cpp
+@@ -554,3 +554,15 @@ char* strerror(int error)
+     // The standard's return type is not const, but callers must not modify the message.
+     return const_cast<char*>(message);
+ }
++
++int strerror_r(int error, char* buffer, size_t size)
++{
++    const char* message = strerror(error);
++    size_t length = 0;
++    while (message[length] != 0) { ++length; }
++    if (size == 0) { return ERANGE; }
++    const size_t copy = length < size - 1 ? length : size - 1;
++    for (size_t i = 0; i < copy; ++i) { buffer[i] = message[i]; }
++    buffer[copy] = 0;
++    return copy < length ? ERANGE : 0;
++}
+diff --git a/src/user/l1test.cpp b/src/user/l1test.cpp
+new file mode 100644
+index 00000000..c6faf2ee
+--- /dev/null
++++ b/src/user/l1test.cpp
+@@ -0,0 +1,173 @@
++#include <algorithm>
++#include <atomic>
++#include <condition_variable>
++#include <forward_list>
++#include <functional>
++#include <future>
++#include <list>
++#include <map>
++#include <memory>
++#include <mutex>
++#include <random>
++#include <string>
++#include <system_error>
++#include <thread>
++#include <unordered_map>
++#include <vector>
++
++#include <stdio.h>
++
++static int checks = 0;
++static int failures = 0;
++#define CHECK(x)                                                    \
++    do                                                              \
++    {                                                               \
++        ++checks;                                                   \
++        if (!(x))                                                   \
++        {                                                           \
++            ++failures;                                             \
++            printf("l1test: FAIL line %d: %s\n", __LINE__, #x);     \
++        }                                                           \
++    } while (0)
++
++static int Square(int v) { return v * v; }
++struct Counter
++{
++    Counter() { ++constructed; }
++    static int constructed;
++};
++int Counter::constructed = 0;
++static Counter& LocalStatic()
++{
++    static Counter c;
++    return c;
++}
++static int Add3(int a, int b, int c) { return a + b + c; }
++
++extern "C" int main(int, char**);
++int main(int, char**)
++{
++    printf("l1test: start\n");
++    {
++        std::vector<int> v{5, 3, 9, 1, 7};
++        v.push_back(2);
++        std::sort(v.begin(), v.end());
++        CHECK(v.front() == 1 && v.back() == 9 && v.size() == 6);
++        std::sort(v.begin(), v.end(), std::greater<int>());
++        CHECK(v.front() == 9);
++    }
++    {
++        std::map<std::string, int> m;
++        m["one"] = 1; m["two"] = 2; m["three"] = 3;
++        CHECK(m.size() == 3 && m.begin()->first == "one" && m["two"] == 2);
++        std::list<int> l{3, 1, 2};
++        l.sort();
++        l.push_front(0);
++        CHECK(l.front() == 0 && l.back() == 3);
++        std::forward_list<int> f{1, 2, 3};
++        f.reverse();
++        CHECK(f.front() == 3);
++        std::unordered_map<int, std::string> u;
++        for (int i = 0; i < 100; ++i) u[i] = std::to_string(i * 7);
++        CHECK(u.size() == 100 && u[13] == "91");
++        std::string s = "hello";
++        s += " world";
++        CHECK(s.size() == 11 && s.find("wor") == 6 && s.substr(0, 5) == "hello");
++    }
++    {
++        std::function<int(int)> fn = Square;
++        CHECK(fn(7) == 49);
++        int k = 10;
++        std::function<int(int)> cl = [k](int x) { return x + k; };
++        CHECK(cl(5) == 15);
++        auto b = std::bind(Add3, 1, std::placeholders::_1, 3);
++        CHECK(b(2) == 6);
++        std::unique_ptr<int> up = std::make_unique<int>(4);
++        std::shared_ptr<int> sp = std::make_shared<int>(8);
++        CHECK(*up + *sp == 12);
++    }
++    {
++        std::mt19937 g(42);
++        std::mt19937_64 g64(42);
++        CHECK(g() == 1608637542u);
++        CHECK(g64() == 13930160852258120406ull);
++        std::uniform_int_distribution<int> d(1, 6);
++        bool inrange = true;
++        for (int i = 0; i < 1000; ++i) { int r = d(g); inrange = inrange && r >= 1 && r <= 6; }
++        CHECK(inrange);
++        std::vector<int> v{1, 2, 3, 4, 5};
++        std::shuffle(v.begin(), v.end(), g);
++        std::sort(v.begin(), v.end());
++        CHECK(v[0] == 1 && v[4] == 5);
++    }
++    {
++        std::error_code ec = std::make_error_code(std::errc::no_such_file_or_directory);
++        CHECK(ec.value() == 2);
++        CHECK(ec.category() == std::generic_category());
++        std::string msg = ec.message();
++        printf("l1test: error message: %s\n", msg.c_str());
++        CHECK(!msg.empty());
++        std::system_error se(ec, "ctx");
++        CHECK(se.code() == ec);
++    }
++    {
++        std::atomic<int> a{0};
++        std::atomic<long> big{0};
++        std::mutex mu;
++        int guarded = 0;
++        std::vector<std::thread> threads;
++        for (int t = 0; t < 4; ++t)
++            threads.emplace_back([&] {
++                for (int i = 0; i < 1000; ++i)
++                {
++                    a.fetch_add(1);
++                    big += 2;
++                    std::lock_guard<std::mutex> lk(mu);
++                    ++guarded;
++                }
++            });
++        for (auto& th : threads) th.join();
++        CHECK(a.load() == 4000 && big.load() == 8000 && guarded == 4000);
++        std::condition_variable cv;
++        bool ready = false;
++        std::thread waiter([&] {
++            std::unique_lock<std::mutex> lk(mu);
++            cv.wait(lk, [&] { return ready; });
++            guarded = -1;
++        });
++        {
++            std::lock_guard<std::mutex> lk(mu);
++            ready = true;
++        }
++        cv.notify_all();
++        waiter.join();
++        CHECK(guarded == -1);
++        std::promise<int> p;
++        std::future<int> fut = p.get_future();
++        std::thread prod([&p] { p.set_value(77); });
++        CHECK(fut.get() == 77);
++        prod.join();
++        std::future<int> as = std::async(std::launch::async, [] { return 5; });
++        CHECK(as.get() == 5);
++        std::once_flag of;
++        int once = 0;
++        std::call_once(of, [&] { ++once; });
++        std::call_once(of, [&] { ++once; });
++        CHECK(once == 1);
++    }
++    {
++        LocalStatic();
++        LocalStatic();
++        CHECK(Counter::constructed == 1);
++        int* p = new int[1000];
++        p[999] = 3;
++        CHECK(p[999] == 3);
++        delete[] p;
++        struct alignas(64) Aligned { char c[64]; };
++        Aligned* ap = new Aligned;
++        CHECK((reinterpret_cast<unsigned long>(ap) & 63) == 0);
++        delete ap;
++    }
++    printf("l1test: %d checks passed, %d failed\n", checks, failures);
++    return failures == 0 ? 0 : 1;
++}
+diff --git a/tools/smoke/cases/shell/__init__.py b/tools/smoke/cases/shell/__init__.py
+index c3182b12..907df913 100644
+--- a/tools/smoke/cases/shell/__init__.py
++++ b/tools/smoke/cases/shell/__init__.py
+@@ -18,6 +18,7 @@ from smoke.cases.shell import (
+     files,
+     framebuffer,
+     interrupt,
++    l1,
+     job_control,
+     jobs,
+     keys,
+@@ -53,44 +54,7 @@ COUNTERS = object()
+ # earlier ones made. interrupt's last line must stay last, since its output
+ # ends the session.
+ PARTS = (
+-    swift.PART,
+-    swift_concurrency.PART,
+-    swift_cxx.PART,
+-    swift_full.PART,
+-    programs.PART,
+-    framebuffer.PART,
+-    dmesg.PART,
+-    files.PART,
+-    mounts.PART,
+-    df.PART,
+-    remount.PART,
+-    ext2.PART,
+-    ext4.PART,
+-    root_programs.PART,
+-    links.PART,
+-    permissions.PART,
+-    accounts.PART,
+-    elevate.PART,
+-    trash.PART,
+-    ping.PART,
+-    COUNTERS,
+-    services.PART,
+-    sysconf.PART,
+-    text_tools.PART,
+-    pipes.PART,
+-    jobs.PART,
+-    restart.PART,
+-    limits.PART,
+-    workers.PART,
+-    cppbench.PART,
+-    sleeptest.PART,
+-    calculator.PART,
+-    editing.PART,
+-    vi.PART,
+-    top.PART,
+-    keys.PART,
+-    script_command.PART,
+-    job_control.PART,
++    l1.PART,
+     interrupt.PART,
+ )
+ # The shell exits with one of these when it cannot read a command.
+diff --git a/tools/smoke/cases/shell/l1.py b/tools/smoke/cases/shell/l1.py
+new file mode 100644
+index 00000000..e9d3bc2d
+--- /dev/null
++++ b/tools/smoke/cases/shell/l1.py
+@@ -0,0 +1,7 @@
++from smoke.cases.shell.part import Part
++from smoke.script import Lines
++
++PART = Part(
++    Lines(b"l1lld -flavor gnu --version\n"),
++    ("LLD",),
++)
