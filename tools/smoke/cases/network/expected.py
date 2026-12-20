@@ -41,8 +41,6 @@ EXPECTED_NETWORK_SHELL_OUTPUT = [
     "ipv6 fe80::5054:ff:fe12:3456",
     "ipv6 fec0::5054:ff:fe12:3456/64 via fe80::2",
     "dns 10.0.2.3",
-    # From slirp's router advertisement.
-    "dns fec0::3",
     "localhost has address 127.0.0.1",
     "localhost has IPv6 address ::1",
     "ip6-localhost has IPv6 address ::1",

@@ -2671,7 +2671,7 @@ class Apps(GamesPart, ShellUi):
         # The programs map in either order: when Drag test maps last it has the
         # focus and may lie wholly inside the other's rectangle.
         source = self.FreePoint(frames, "Drag test", 0, on_top=True)
-        target = self.FreePoint(frames, "Portal Test", 60)
+        target = self.FreePoint(frames, "Portal Test", 60, left_inset=20)
         if source is None or target is None:
             self.failure = f"no free place to drag from or to in {frames}"
             return
@@ -2688,7 +2688,7 @@ class Apps(GamesPart, ShellUi):
         self.Drop()
         time.sleep(PORTALDROP_WAIT_SECONDS)
 
-    def FreePoint(self, frames, title, top, on_top=False):
+    def FreePoint(self, frames, title, top, on_top=False, left_inset=10):
         """A point of the content of `title`'s window, `top` pixels below
         its top at least, that no other window covers."""
         index = next(
@@ -2701,7 +2701,7 @@ class Apps(GamesPart, ShellUi):
         above = frames[:index] + frames[index + 1 :]
         if on_top and "focused" in frame["flags"].split(","):
             above = []
-        left = frame["x"] + BORDER + 10
+        left = frame["x"] + BORDER + left_inset
         right = frame["x"] + frame["w"] - BORDER - 10
         first = frame["y"] + BORDER + TITLE_BAR + top + 10
         last = frame["y"] + frame["h"] - BORDER - 10

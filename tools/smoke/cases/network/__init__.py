@@ -132,9 +132,11 @@ class Network(Case):
             waits.get(line, line) for line in lines
         ]
 
-    # The last command's last line.
+    # The output of the last command, after the echo of its own line. Slirp
+    # sends an IPv6 DNS server only when the host has one, so `dns fec0::3`
+    # cannot be expected.
     def Markers(self):
-        return (b"dns fec0::3", PANIC_MARKER.encode())
+        return (b"\nnetwork-script-finished", PANIC_MARKER.encode())
 
     def OnOutput(self, session, clean_output):
         if f"nc -l {FORWARDED_GUEST_PORT}".encode() in clean_output:

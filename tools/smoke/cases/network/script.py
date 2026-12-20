@@ -124,6 +124,7 @@ NETWORK_SHELL_INPUT = (
     "echo back up | nc 10.0.2.2 {echo_port}\n"
     "echo six back | nc -6 fec0::2 {echo_port}\n"
     "net\n"
+    "echo network-script-finished\n"
 )
 # json, written in Swift, reads what fetch prints; skipped like the other Swift
 # programs.

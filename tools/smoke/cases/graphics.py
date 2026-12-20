@@ -126,9 +126,9 @@ SCORE_FILE = f"{SCORE_FOLDER}/scores"
 SCORE_LINE = re.compile(r"^ABC (\d+)\r?$", re.MULTILINE)
 EVENT_WAIT_SECONDS = 3.0
 QUIET_SECONDS = 0.5
-# Key events a console queues before dropping: the queue's 64 less the two
-# slots kept for Shown and Hidden.
-KEY_EVENT_LIMIT = 62
+# Key events a console queues before dropping: the queue's 64 less the three
+# slots kept for Shown, Hidden and Resized.
+KEY_EVENT_LIMIT = 61
 OVERFLOW_PAIRS = 100
 TOKEN = re.compile(
     r"^fbdemo: (?:event (\w+) (\d+) (\d+)|(presented|paused|resumed|"
@@ -573,7 +573,9 @@ class Graphics(ScreenCase, Case):
             self.Chord(("a", True), ("a", False))
         events.Expect("pause", "resumed", seconds=15)
         queued = events.Collect()
-        wanted = ["press 30 0", "release 30 0"] * (KEY_EVENT_LIMIT // 2)
+        wanted = ["press 30 0", "release 30 0"] * (KEY_EVENT_LIMIT // 2) + [
+            "press 30 0"
+        ] * (KEY_EVENT_LIMIT % 2)
         if queued != wanted:
             raise StepFailed(
                 f"overflow: {len(queued)} events, expected "
