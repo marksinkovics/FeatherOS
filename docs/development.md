@@ -13,6 +13,7 @@ Split by area. Find a section by name below.
 | Interface Scale | [development/build.md](development/build.md) |
 | Desktop Session | [development/build.md](development/build.md) |
 | Architecture Builds | [development/build.md](development/build.md) |
+| Host SDK | [development/build.md](development/build.md) |
 | AArch64 Target | [development/build.md](development/build.md) |
 | Source Layout | [development/build.md](development/build.md) |
 | Smoke Test | [development/testing.md](development/testing.md) |

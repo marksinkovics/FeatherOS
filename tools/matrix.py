@@ -24,6 +24,8 @@ TOGGLES = (
     "SECURITY_TEST",
     "HEADROOM_TEST",
     "TOOLCHAIN_TEST",
+    "SDK_TEST",
+    "APP_TEST",
     "LLVM_LIBCXX_TEST",
     "LLD_TEST",
     "LLVM_AR_MC_TEST",
@@ -860,6 +862,8 @@ CASES = [
     *Both(602, "toolchain", TOOLCHAIN_TEST=ON),
     # l1test against LLVM libc++ (tools/llvm/).
     *Both(604, "llvm_libcxx", LLVM_LIBCXX_TEST=ON),
+    # A C and a C++ program built outside the tree against the SDK (H2).
+    *Both(620, "sdk", SDK_TEST=ON),
     # ld.lld, llvm-ar and llvm-mc by name from /opt/bin (on the PATH).
     *Both(606, "llvmtools", LLVMTOOLS_TEST=ON),
     # ld.lld on that disk links host-built objects; the result runs.
@@ -1099,6 +1103,7 @@ def Build(arch, build_type):
 
 
 LLVM_TOOL_ACTIONS = (
+    ("SDK_TEST", "sdk"),
     ("LLD_TEST", "lld"),
     ("LLVM_AR_MC_TEST", "llvm-tools"),
     ("LLVMTOOLS_TEST", "lld"),

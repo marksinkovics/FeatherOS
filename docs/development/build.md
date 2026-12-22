@@ -144,6 +144,18 @@ Optimization brought two fixes:
 - **Programs:** `tools/llvm/build_program.sh` compiles with `-nostdinc++` and libc++'s headers ahead of `src/libc/include`, and links `crt0`, the program, libc++, libc++abi, `libfeatheros_c.a` and the builtins with ld.lld, because the GCC targets cannot read LLVM's headers.
 - **Not wired yet:** `llvm.patch` also holds the edits lld needs (`stubs-inc/`, `featheros_compat.cpp`, `cfg-lld.sh`, `ldwrap.py`); `docs/plans/spike-l1-libs.md` records that spike.
 
+## Host SDK
+
+`./build.sh --arch <arch> sdk` (H2, `docs/plans/on-device-dev.md`) builds the tree and assembles `build/<arch>/sdk/` with `tools/sdk/make_sdk.py`:
+
+- `include/c`, `include/c++`: the C and C++ library headers (`-isystem`); `include/user/...`: the desktop toolkit's headers (`ui`, `graphics`, `image`, `text`, `desktop/client`, `desktop/wire`, `command_line.h`) and what they include, found by following the quoted includes, so `#include "user/ui/application.h"` works with `-I include`.
+- `lib/`: `libfeatheros_c.a`, `libfeatheros_cxx.a`, `libfeatheros_user.a` (the toolkit and shared program code), `crt0.o`, `linker.ld`.
+- `cmake/featheros-toolchain.cmake`: with `-DCMAKE_TOOLCHAIN_FILE=...` a plain `add_executable(name main.cpp)` builds `name.elf` with the system's flags (no `-Werror`) and links crt0 and the libraries in the right order. The `<arch>-elf-gcc` cross compiler must be on `PATH`.
+
+The libraries are built with the build type of `build/<arch>` (Debug by default). `tests/sdk/hello` is an out-of-tree C and C++ project; `SDK_TEST=ON` (matrix case 620) builds it against the SDK alone and runs it from the FEATHERTOOLS disk.
+
+`tools/feather` (H3) wraps this: `feather new NAME [--template c|cpp|gui]` writes a project (`CMakeLists.txt`, `main.c|cpp`, `feather.conf`; templates in `tools/sdk/templates/`, the GUI one is a window with a label and a button), `feather build [--arch A]`, `feather run [args]` (QEMU through `./build.sh --arch A smoke` with `APP_TEST=ON`: `FEATHER_APP_PROGRAMS`, `FEATHER_APP_COMMANDS`, `FEATHER_APP_EXPECT`) and `feather test` (run, then match the `expect=` regexes of `feather.conf`). `FEATHEROS_SDK=<dir>` with an `<arch>/` folder per architecture replaces `build/<arch>/sdk`. A GUI project is built, not run: the console session has no desktop. `run` and `test` need a prior `./build.sh --arch A build` for the kernel image.
+
 ## AArch64 Target
 
 The cross-toolchain builder installs under `~/.local` by default and does not need `sudo`. It adds `~/.local/bin` to `PATH` when building. Build the AArch64 cross-compiler, then select that target for each build action:

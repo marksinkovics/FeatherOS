@@ -2,6 +2,7 @@ import os
 
 from smoke.cases.access import Access
 from smoke.cases.ahci import Ahci
+from smoke.cases.app import App, Sdk
 from smoke.cases.apps import Apps
 from smoke.cases.calc import Calc
 from smoke.cases.compositor import Compositor
@@ -125,6 +126,16 @@ SWITCHES = {
         LlvmArMc,
         "Run llvm-ar (./build.sh llvm-tools) to create, list and extract an "
         "archive, and llvm-mc to assemble an object, from the toolchain disk",
+    ),
+    "sdk": (
+        Sdk,
+        "Build tests/sdk/hello against build/<arch>/sdk alone (./build.sh "
+        "sdk) and run its C and C++ programs from the toolchain disk",
+    ),
+    "app": (
+        App,
+        "Run the executables of FEATHER_APP_PROGRAMS from the toolchain disk "
+        "(tools/feather run)",
     ),
     "toolchain": (
         Toolchain,
