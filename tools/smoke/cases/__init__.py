@@ -5,6 +5,7 @@ from smoke.cases.ahci import Ahci
 from smoke.cases.app import App, Sdk
 from smoke.cases.apps import Apps
 from smoke.cases.calc import Calc
+from smoke.cases.clang import Clang
 from smoke.cases.compositor import Compositor
 from smoke.cases.compositor_hostile import CompositorHostile
 from smoke.cases.compositor_stats import CompositorStats
@@ -122,6 +123,11 @@ SWITCHES = {
         Lld,
         "Run ld.lld (./build.sh lld) from the FEATHERTOOLS disk under a "
         "1 GiB page limit: --version and --help",
+    ),
+    "clang": (
+        Clang,
+        "Run clang (./build.sh clang) from the FEATHERTOOLS disk under a "
+        "1 GiB page limit: --version",
     ),
     "llvm-ar-mc": (
         LlvmArMc,

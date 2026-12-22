@@ -43,6 +43,8 @@ double floor(double x);
 double ceil(double x);
 double trunc(double x);
 double round(double x);
+long lround(double x);
+long long llround(double x);
 double rint(double x);
 double nearbyint(double x);
 double fmod(double x, double y);

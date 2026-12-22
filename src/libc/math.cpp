@@ -95,6 +95,16 @@ double round(double x)
     return Math::Round(x);
 }
 
+long lround(double x)
+{
+    return static_cast<long>(Math::Round(x));
+}
+
+long long llround(double x)
+{
+    return static_cast<long long>(Math::Round(x));
+}
+
 // Always to nearest, ties to even: there is no fesetround.
 double rint(double x)
 {

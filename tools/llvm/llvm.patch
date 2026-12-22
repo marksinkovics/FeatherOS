@@ -313,3 +313,240 @@ index 6103139ea..99a362380 100644
  
    return errorCodeToError(RenameEC);
  }
+diff --git a/clang/lib/Lex/PPMacroExpansion.cpp b/clang/lib/Lex/PPMacroExpansion.cpp
+index a066a9fb3..00e105cd9 100644
+--- a/clang/lib/Lex/PPMacroExpansion.cpp
++++ b/clang/lib/Lex/PPMacroExpansion.cpp
+@@ -1734,25 +1734,29 @@ void Preprocessor::ExpandBuiltinMacro(Token &Tok) {
+     // MSVC, ICC, GCC, VisualAge C++ extension.  The generated string should be
+     // of the form "Ddd Mmm dd hh::mm::ss yyyy", which is returned by asctime.
+     std::string Result;
+-    std::stringstream TmpStream;
+-    TmpStream.imbue(std::locale("C"));
+-    if (getPreprocessorOpts().SourceDateEpoch) {
+-      time_t TT = *getPreprocessorOpts().SourceDateEpoch;
+-      std::tm *TM = std::gmtime(&TT);
+-      TmpStream << std::put_time(TM, "%a %b %e %T %Y");
+-    } else {
+-      // Get the file that we are lexing out of.  If we're currently lexing from
+-      // a macro, dig into the include stack.
+-      const FileEntry *CurFile = nullptr;
+-      if (PreprocessorLexer *TheLexer = getCurrentFileLexer())
+-        CurFile = SourceMgr.getFileEntryForID(TheLexer->getFileID());
+-      if (CurFile) {
+-        time_t TT = CurFile->getModificationTime();
+-        struct tm *TM = localtime(&TT);
+-        TmpStream << std::put_time(TM, "%a %b %e %T %Y");
++    {
++      time_t TT = 0;
++      bool Have = false;
++      std::tm TmBuf;
++      std::tm *TM = nullptr;
++      if (getPreprocessorOpts().SourceDateEpoch) {
++        TT = *getPreprocessorOpts().SourceDateEpoch;
++        TM = gmtime_r(&TT, &TmBuf);
++        Have = TM != nullptr;
++      } else {
++        const FileEntry *CurFile = nullptr;
++        if (PreprocessorLexer *TheLexer = getCurrentFileLexer())
++          CurFile = SourceMgr.getFileEntryForID(TheLexer->getFileID());
++        if (CurFile) {
++          TT = CurFile->getModificationTime();
++          TM = localtime_r(&TT, &TmBuf);
++          Have = TM != nullptr;
++        }
+       }
++      char Buf[64];
++      if (Have && strftime(Buf, sizeof(Buf), "%a %b %e %T %Y", TM))
++        Result = Buf;
+     }
+-    Result = TmpStream.str();
+     if (Result.empty())
+       Result = "??? ??? ?? ??:??:?? ????";
+     OS << '"' << Result << '"';
+diff --git a/clang/include/clang/Analysis/Analyses/ThreadSafetyCommon.h b/clang/include/clang/Analysis/Analyses/ThreadSafetyCommon.h
+index ffdfde8b7..f38b36c53 100644
+--- a/clang/include/clang/Analysis/Analyses/ThreadSafetyCommon.h
++++ b/clang/include/clang/Analysis/Analyses/ThreadSafetyCommon.h
+@@ -36,7 +36,7 @@
+ #include "llvm/ADT/SmallVector.h"
+ #include "llvm/Support/Casting.h"
+ #include <functional>
+-#include <sstream>
++#include "llvm/Support/raw_ostream.h"
+ #include <string>
+ #include <utility>
+ #include <vector>
+@@ -91,9 +91,10 @@ inline bool partiallyMatches(const til::SExpr *E1, const til::SExpr *E2) {
+ }
+ 
+ inline std::string toString(const til::SExpr *E) {
+-  std::stringstream ss;
++  std::string Result;
++  llvm::raw_string_ostream ss(Result);
+   til::StdPrinter::print(E, ss);
+-  return ss.str();
++  return Result;
+ }
+ 
+ }  // namespace sx
+diff --git a/clang/include/clang/Analysis/Analyses/ThreadSafetyTraverse.h b/clang/include/clang/Analysis/Analyses/ThreadSafetyTraverse.h
+index acab8bcdc..c8eb2f706 100644
+--- a/clang/include/clang/Analysis/Analyses/ThreadSafetyTraverse.h
++++ b/clang/include/clang/Analysis/Analyses/ThreadSafetyTraverse.h
+@@ -23,7 +23,7 @@
+ #include "llvm/ADT/StringRef.h"
+ #include "llvm/Support/Casting.h"
+ #include <cstdint>
+-#include <ostream>
++#include "llvm/Support/raw_ostream.h"
+ 
+ namespace clang {
+ namespace threadSafety {
+@@ -919,7 +919,7 @@ protected:
+   }
+ };
+ 
+-class StdPrinter : public PrettyPrinter<StdPrinter, std::ostream> {};
++class StdPrinter : public PrettyPrinter<StdPrinter, llvm::raw_ostream> {};
+ 
+ } // namespace til
+ } // namespace threadSafety
+diff --git a/clang/include/clang/Analysis/Analyses/ThreadSafetyUtil.h b/clang/include/clang/Analysis/Analyses/ThreadSafetyUtil.h
+index ac7b24cdb..60a9754f8 100644
+--- a/clang/include/clang/Analysis/Analyses/ThreadSafetyUtil.h
++++ b/clang/include/clang/Analysis/Analyses/ThreadSafetyUtil.h
+@@ -22,7 +22,6 @@
+ #include <cstddef>
+ #include <cstring>
+ #include <iterator>
+-#include <ostream>
+ #include <string>
+ #include <vector>
+ 
+@@ -351,9 +350,6 @@ private:
+   VectorData *Data = nullptr;
+ };
+ 
+-inline std::ostream& operator<<(std::ostream& ss, const StringRef str) {
+-  return ss.write(str.data(), str.size());
+-}
+ 
+ } // namespace threadSafety
+ } // namespace clang
+diff --git a/clang/lib/Driver/ToolChains/HLSL.cpp b/clang/lib/Driver/ToolChains/HLSL.cpp
+index 38f4643ab..f8ec1f255 100644
+--- a/clang/lib/Driver/ToolChains/HLSL.cpp
++++ b/clang/lib/Driver/ToolChains/HLSL.cpp
+@@ -190,8 +190,14 @@ std::string getSpirvExtArg(ArrayRef<std::string> SpvExtensionArgs) {
+ }
+ 
+ bool isValidSPIRVExtensionName(const std::string &str) {
+-  std::regex pattern("KHR|SPV_[a-zA-Z0-9_]+");
+-  return std::regex_match(str, pattern);
++  if (str == "KHR")
++    return true;
++  if (str.size() <= 4 || str.compare(0, 4, "SPV_") != 0)
++    return false;
++  for (char C : str.substr(4))
++    if (!isalnum(static_cast<unsigned char>(C)) && C != '_')
++      return false;
++  return true;
+ }
+ 
+ // SPIRV extension names are of the form `SPV_[a-zA-Z0-9_]+`. We want to
+diff --git a/clang/lib/Frontend/CompilerInvocation.cpp b/clang/lib/Frontend/CompilerInvocation.cpp
+index 436422a1c..8ef4960ef 100644
+--- a/clang/lib/Frontend/CompilerInvocation.cpp
++++ b/clang/lib/Frontend/CompilerInvocation.cpp
+@@ -5050,13 +5050,12 @@ bool CompilerInvocation::ParseLangArgs(LangOptions &Opts, ArgList &Args,
+   }
+ 
+   if (const Arg *A = Args.getLastArg(OPT_frandomize_layout_seed_file_EQ)) {
+-    std::ifstream SeedFile(A->getValue(0));
+-
+-    if (!SeedFile.is_open())
++    auto Seed = llvm::MemoryBuffer::getFile(A->getValue(0));
++    if (!Seed)
+       Diags.Report(diag::err_drv_cannot_open_randomize_layout_seed_file)
+           << A->getValue(0);
+-
+-    std::getline(SeedFile, Opts.RandstructSeed);
++    else
++      Opts.RandstructSeed = (*Seed)->getBuffer().split('\n').first.str();
+   }
+ 
+   if (const Arg *A = Args.getLastArg(OPT_frandomize_layout_seed_EQ))
+diff --git a/clang/lib/Frontend/LayoutOverrideSource.cpp b/clang/lib/Frontend/LayoutOverrideSource.cpp
+index a1866ec09..84f8be3ae 100644
+--- a/clang/lib/Frontend/LayoutOverrideSource.cpp
++++ b/clang/lib/Frontend/LayoutOverrideSource.cpp
+@@ -40,6 +40,9 @@ static bool parseUnsigned(StringRef &S, unsigned long long &ULL) {
+ }
+ 
+ LayoutOverrideSource::LayoutOverrideSource(StringRef Filename) {
++#if defined(__featheros__)
++  (void)Filename;
++#else
+   std::ifstream Input(Filename.str().c_str());
+   if (!Input.is_open())
+     return;
+@@ -186,6 +189,7 @@ LayoutOverrideSource::LayoutOverrideSource(StringRef Filename) {
+   // Flush the last type/layout, if there is one.
+   if (!CurrentType.empty())
+     Layouts[CurrentType] = CurrentLayout;
++#endif
+ }
+ 
+ bool
+diff --git a/clang/tools/driver/CMakeLists.txt b/clang/tools/driver/CMakeLists.txt
+index 16e6d36d6..f03db9b38 100644
+--- a/clang/tools/driver/CMakeLists.txt
++++ b/clang/tools/driver/CMakeLists.txt
+@@ -46,8 +46,8 @@ add_clang_tool(clang
+   cc1_main.cpp
+   cc1as_main.cpp
+   cc1gen_reproducer_main.cpp
+-  cc1depscanProtocol.cpp
+-  cc1depscan_main.cpp
++  cc1depscan_stub.cpp
++  PARTIAL_SOURCES_INTENDED
+ 
+   DEPENDS
+   intrinsics_gen
+diff --git a/clang/tools/driver/cc1depscan_stub.cpp b/clang/tools/driver/cc1depscan_stub.cpp
+new file mode 100644
+index 000000000..5e52ee2ca
+--- /dev/null
++++ b/clang/tools/driver/cc1depscan_stub.cpp
+@@ -0,0 +1,5 @@
++// The CAS dependency-scanning daemon needs sockets and flock, which FeatherOS does not have.
++#include "llvm/ADT/ArrayRef.h"
++
++extern int cc1depscand_main(llvm::ArrayRef<const char *>, const char *, void *) { return 1; }
++extern int cc1depscan_main(llvm::ArrayRef<const char *>, const char *, void *) { return 1; }
+diff --git a/llvm/lib/TextAPI/BinaryReader/DylibReader.cpp b/llvm/lib/TextAPI/BinaryReader/DylibReader.cpp
+index cda07e81f..657fc1a14 100644
+--- a/llvm/lib/TextAPI/BinaryReader/DylibReader.cpp
++++ b/llvm/lib/TextAPI/BinaryReader/DylibReader.cpp
+@@ -191,14 +191,15 @@ static Error readMachOHeader(MachOObjectFile *Obj, RecordsSlice &Slice) {
+     }
+     case MachO::LC_UUID: {
+       auto UUIDLC = Obj->getUuidCommand(LCI);
+-      std::stringstream Stream;
++      std::string Text;
+       for (unsigned I = 0; I < 16; ++I) {
+         if (I == 4 || I == 6 || I == 8 || I == 10)
+-          Stream << '-';
+-        Stream << std::setfill('0') << std::setw(2) << std::uppercase
+-               << std::hex << static_cast<int>(UUIDLC.uuid[I]);
++          Text += '-';
++        char Byte[3];
++        snprintf(Byte, sizeof(Byte), "%02X", static_cast<unsigned>(UUIDLC.uuid[I]));
++        Text += Byte;
+       }
+-      BA.UUID = Slice.copyString(Stream.str());
++      BA.UUID = Slice.copyString(Text);
+       break;
+     }
+     case MachO::LC_RPATH: {

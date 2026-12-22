@@ -29,6 +29,7 @@ TOGGLES = (
     "LLVM_LIBCXX_TEST",
     "LLD_TEST",
     "LLVM_AR_MC_TEST",
+    "CLANG_TEST",
     "LLVMTOOLS_TEST",
     "NINJA_TEST",
     "MIGRATION_TEST",
@@ -873,6 +874,8 @@ CASES = [
     *Both(610, "llvm_ar_mc", LLVM_AR_MC_TEST=ON),
     # ninja runs an exported build.ninja on the toolchain disk (D2).
     *Both(640, "ninja", NINJA_TEST=ON),
+    # clang from that disk (L2).
+    *Both(612, "clang", CLANG_TEST=ON),
     # An old disk tightened at its first boot (security design T27).
     *Both(884, "migration", MIGRATION_TEST=ON),
     # The recovery word: a uid 0 shell on tty1 and no services.
@@ -1109,6 +1112,7 @@ LLVM_TOOL_ACTIONS = (
     ("SDK_TEST", "sdk"),
     ("LLD_TEST", "lld"),
     ("LLVM_AR_MC_TEST", "llvm-tools"),
+    ("CLANG_TEST", "clang"),
     ("LLVMTOOLS_TEST", "lld"),
     ("LLVMTOOLS_TEST", "llvm-tools"),
     ("NINJA_TEST", "ninja"),
