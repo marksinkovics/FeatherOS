@@ -6,11 +6,11 @@ Hobby kernel for **x86-64 and AArch64**, booted by Limine, freestanding C/C++ + 
 
 One short line per item; summaries in `docs/status.md`, full records in `docs/milestones/`.
 
-- **On `main`:** M1–M16, M19 Part 2, M19 Part 1 (read-only FAT32/exFAT), M20–M30 (M28 Part 3 optional), M32–M45, M48, M49, M51, M52, M54.1 slices 0-1, the rights lane, Task Manager, games in windows. Details: `docs/status.md`, `docs/milestones/`.
+- **On `main`:** M1–M16, M19 Part 2, M19 Part 1 (read-only FAT32/exFAT), M20–M30 (M28 Part 3 optional), M32–M45, M48, M49, M51, M52, M54.1 slices 0-1, the rights lane, Task Manager, games in windows, the on-device toolchain prep (per-spawn page limits, ext labels, libc gaps for libc++ and lld). Details: `docs/status.md`, `docs/milestones/`.
 - **Open:** the owner's M45 laptop run (`docs/hardware.md`); no T480 check of the 2026-12-17 tree; clang-tidy not run on compositor restart survival and eject.
 - **Planned:** M19 Part 1 rest (NTFS, writes), M31, GUI M46 (`docs/plans/gui-plan.md`); M45b and M47 deferred; M50 is an idea.
-- **Next:** read `build/night-matrix.log` (matrix of 2026-12-18 on `main`); fix failures on a new branch off `main`. `apps_fileslist` is flaky on aarch64 (View menu once not open within 10 s).
-- **Known gaps:** matrix numbers 220, 224, 240, 241, 242 each used by two cases; the unit-test binary aborts in a filesystem test in one process (passes per case under ctest).
+- **Next:** L1, `ld.lld`, `llvm-ar`, `llvm-mc` on the device (`docs/plans/l1-lld.md`): lanes on `feat/llvm-deps` (L1a-c), `feat/l1-fileio` (L1d), `feat/l1-tooldisk` (L1g), unmerged. Flaky matrix cases with proposed harness fixes: `105_aarch64_usb_tablet`, `apps_fileslist` (aarch64).
+- **Known gaps:** the unit-test binary aborts in a filesystem test in one process (passes per case under ctest). `tools/weekly.sh` (clang-tidy, ASan+UBSan, TSan) has not run since the 2026-12-20 merges.
 - **Known hard limits:** `docs/limits.md`. Read it before changing a size, a limit or a filesystem, storage, network or process behaviour.
 
 ## Branches

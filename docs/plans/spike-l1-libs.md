@@ -1,6 +1,8 @@
 <!-- spike result 2026-12-19; scratch files were under the session scratchpad and may be gone -->
 # Spike L1: ld.lld on FeatherOS libc + LLVM libc++
 
+Status 2026-12-20: the libc gaps are on `main`; the runtime build is lane B on `feat/llvm-deps` (`tools/llvm/`); the `ld.lld` run is in `docs/plans/l1-lld.md`.
+
 Measurement only. Nothing committed. Worktree `/Users/marksinkovics/workspace/workspace_os/FeatherOS/.claude/worktrees/agent-a0fcef99ace0d1af9`, scratch `/private/tmp/claude-501/s/497483322110/scratchpad/spike-l1`.
 
 ## Bottom line
