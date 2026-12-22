@@ -449,7 +449,7 @@ Sockets are descriptors: `read`, `write`, `close`, `dup`, `fstat` (`S_IFSOCK`), 
 
 ### `poll.h`
 
-`poll` with Linux's `struct pollfd` and `POLLIN`, `POLLOUT`, `POLLERR`, `POLLHUP` and `POLLNVAL`, for at most as many descriptors as the soft `RLIMIT_NOFILE` limit (more fail with `EINVAL`, as on Linux); a negative timeout waits until one is ready, and a signal ends the wait with `EINTR`. Files are always ready; pipes, sockets and the console report as described in [development.md](development.md). Console input counts as soon as a key is waiting, so a canonical read may still wait for the end of the line. `select`, `ppoll` and `epoll` are not provided.
+`poll` with Linux's `struct pollfd` and `POLLIN`, `POLLOUT`, `POLLERR`, `POLLHUP` and `POLLNVAL`, for at most as many descriptors as the soft `RLIMIT_NOFILE` limit (more fail with `EINVAL`, as on Linux); a negative timeout waits until one is ready, and a signal ends the wait with `EINTR`. Files are always ready; pipes, sockets and the console report as described in [development.md](development.md). Console input counts as soon as a key is waiting, so a canonical read may still wait for the end of the line. `POLLPRI` is accepted and never reported. `ppoll(fds, n, timespec, sigmask)` sets the mask, polls and puts the old mask back; it is not atomic, so a signal between those steps is seen only by the next call. `select` and `epoll` are not provided.
 
 ### `netdb.h`
 

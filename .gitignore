@@ -18,3 +18,5 @@ __pycache__
 tools/fonts/.venv
 deps/llvm
 deps/llvm.patch.applied
+deps/ninja
+deps/ninja.patch.applied

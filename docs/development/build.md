@@ -156,6 +156,10 @@ The libraries are built with the build type of `build/<arch>` (Debug by default)
 
 `tools/feather` (H3) wraps this: `feather new NAME [--template c|cpp|gui]` writes a project (`CMakeLists.txt`, `main.c|cpp`, `feather.conf`; templates in `tools/sdk/templates/`, the GUI one is a window with a label and a button), `feather build [--arch A]`, `feather run [args]` (QEMU through `./build.sh --arch A smoke` with `APP_TEST=ON`: `FEATHER_APP_PROGRAMS`, `FEATHER_APP_COMMANDS`, `FEATHER_APP_EXPECT`) and `feather test` (run, then match the `expect=` regexes of `feather.conf`). `FEATHEROS_SDK=<dir>` with an `<arch>/` folder per architecture replaces `build/<arch>/sdk`. A GUI project is built, not run: the console session has no desktop. `run` and `test` need a prior `./build.sh --arch A build` for the kernel image.
 
+## Ninja on the device
+
+`./build.sh --arch <arch> ninja` (D2, `docs/plans/d2-ninja.md`) builds the `sdk` action, fetches Ninja's pinned release tag (`NINJA_TAG` in `build.sh`) shallow into `deps/ninja`, applies `tools/ninja/ninja.patch` (applied again from a clean tree when it changes; `deps/ninja.patch.applied` is the stamp) and runs `tools/ninja/build_ninja.sh`, which compiles Ninja's POSIX sources with `<arch>-elf-g++` against the SDK and writes a stripped `build/<arch>/ninja` (about 0.5 MiB). It is on no image by default; `NINJA_TEST=ON` puts it on the FEATHERTOOLS disk (`/opt/bin`, on the `PATH`). Ninja runs each command as `/system/shell -c` and needs `ppoll` (`POLLPRI`, `ppoll` are in the C library); the patch drops what FeatherOS lacks (`sigpending`, `posix_spawnattr_setsigmask`, `sys/select.h`, `getloadavg`, `truncate`) and `src/getopt.c` supplies `getopt`.
+
 ## AArch64 Target
 
 The cross-toolchain builder installs under `~/.local` by default and does not need `sudo`. It adds `~/.local/bin` to `PATH` when building. Build the AArch64 cross-compiler, then select that target for each build action:

@@ -10,6 +10,7 @@ BUILD_TYPE="${BUILD_TYPE:-Debug}"
 LIMINE_TAG="v8.7.0-binary"
 # The Swift runtimes are built from the sources of the Swift release the pinned toolchain came
 # from (src/user/swift_concurrency, src/user/swift_runtime).
+NINJA_TAG="v1.12.1"
 SWIFT_SOURCE_TAG="swift-$(cat "$SCRIPT_DIR/.swift-version")-RELEASE"
 PATH="$HOME/.local/bin:$PATH"
 export PATH
@@ -74,6 +75,7 @@ _usage() {
     printf 'LLD_TEST=ON runs ld.lld (built by the lld action, tools/llvm/build_lld.sh) from a FEATHERTOOLS disk under a 1 GiB page limit: --version, --help, and a link of two host-built objects on the device (--mmap-output-file) that is then run.\n'
     printf 'LLVM_AR_MC_TEST=ON runs llvm-ar (archive create, list, extract) and llvm-mc (assemble to an ELF object) from a FEATHERTOOLS disk under a 1 GiB page limit (built by the llvm-tools action, tools/llvm/build_tools.sh).\n'
     printf 'SDK_TEST=ON builds tests/sdk/hello (C and C++) against build/<arch>/sdk alone (the sdk action) and runs it from the FEATHERTOOLS disk; APP_TEST=ON runs the ELF files of FEATHER_APP_PROGRAMS (a : list) the same way, typing FEATHER_APP_COMMANDS and matching the lines of FEATHER_APP_EXPECT (tools/feather run).\n'
+    printf 'NINJA_TEST=ON puts ninja (built by the ninja action, tools/ninja/) on the FEATHERTOOLS disk and runs it: --version, an exported build.ninja whose rules run cp and cat, a second run with nothing to do, and -t clean.\n'
     printf 'LLVM_LIBCXX_TEST=ON runs l1test, a program built against LLVM'"'"'s libc++ and libc++abi (tools/llvm/) instead of src/libcxx: containers, threads, futures, atomics and random engines.\n'
     printf 'LOGIN_TEST=ON boots the ext4 root of the test disk with login on tty1 (init.d/login on the disk): wrong passwords refused, the right one gives a user shell, exit gives a new prompt.\n'
     printf 'LOGIN_FALLBACK_TEST=ON leaves /system/init.conf out of the initramfs: init must start /system/login on tty1 and no uid 0 shell.\n'
@@ -92,7 +94,7 @@ _usage() {
     printf 'POLISH_TEST=ON runs desktop with the shell and checks its notices; POLISH_PART=states (default): the almost-full disk and an app that quit; scale (with SCALE=200 SCREEN=1920x1080): the desktop, the gallery, a Terminal and the login screen against guirender.\n'
     printf 'SESSION_TEST=ON boots the session=desktop image headless with a password on the account (the disk'"'"'s feather) and checks the login and lock screens against guirender session (build it with ./build.sh unit-test first); SESSION_PART=lock (a wrong and a right password, Super+L, keys and a click that must not reach the window under the lock, the greeter, the compositor and desktop killed while locked; the default) session (no password and the desktop shell: log out, a hung window, log in again, restart, shut down) refuse (the same disk: an unsaved Notes cancels a log out, Log Out Anyway ends it) idle (the same disk with lock.idle=1: a key postpones the lock, then it locks and Enter opens) power (the same disk: the ACPI power button, pressed through QMP, opens the shell'"'"'s Shut Down dialog once, x86-64 only) zone (a password and /etc/timezone: the login and lock screens show local time) autologin (the password account with autologin=feather: the start-up login, lock, log out, a desktop restart and a second boot) restart (the compositor killed under the Calculator, also while locked: the window comes back with its digits) or mount (no password: T26, a hostile ext4 stick mounted, unmounted and ejected through desktop, and T30'"'"'s refused callers).\n'
     printf 'LIMINE_TIMEOUT=N makes the ISO'"'"'s Limine wait N seconds at its menu (default 0, which hides it).\n'
-    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc), sdk (build/<arch>/sdk), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
+    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc), ninja (build/<arch>/ninja), sdk (build/<arch>/sdk), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
     printf '         benchmark, debug, desktop, all, clean, fullclean, command-line (prints what iso, or with\n'
     printf '         command-line-smoke what smoke, would put on the kernel command line and in limine.conf)\n'
 }
@@ -582,6 +584,36 @@ llvm_tools() {
     build
     llvm_runtime
     "$SCRIPT_DIR/tools/llvm/build_tools.sh" "$ARCH" "$(dirname "$swiftc")" "$(_build_dir)"
+}
+
+# Ninja, from the pinned release tag in deps/ninja; tools/ninja/ninja.patch is applied again from a
+# clean tree whenever it changes.
+_fetch_ninja_sources() {
+    local src="$SCRIPT_DIR/deps/ninja"
+    local patch="$SCRIPT_DIR/tools/ninja/ninja.patch"
+    local applied="$SCRIPT_DIR/deps/ninja.patch.applied"
+    if [ ! -d "$src/.git" ]; then
+        _print "Fetching Ninja ($NINJA_TAG)"
+        rm -f "$applied"
+        git clone --quiet --branch="$NINJA_TAG" --depth=1 \
+            https://github.com/ninja-build/ninja.git "$src"
+    fi
+    if ! cmp -s "$patch" "$applied"; then
+        _print "Patching Ninja"
+        git -C "$src" checkout --quiet -- .
+        git -C "$src" clean -fdq
+        git -C "$src" apply "$patch"
+        cp "$patch" "$applied"
+    fi
+}
+
+# Ninja for ARCH in build/<arch>/ninja (stripped; on no image by default), built against the SDK.
+ninja_port() {
+    _require_arch
+    _require_tools git
+    sdk
+    _fetch_ninja_sources
+    "$SCRIPT_DIR/tools/ninja/build_ninja.sh" "$ARCH" "$(_build_dir)"
 }
 
 build() {
@@ -1123,6 +1155,9 @@ smoke_test() {
     if _is_on "${LLVMTOOLS_TEST:-OFF}"; then
         smoke_args+=(--expect-llvmtools)
     fi
+    if _is_on "${NINJA_TEST:-OFF}"; then
+        smoke_args+=(--expect-ninja)
+    fi
     if _is_on "${SHELL_UI_TEST:-OFF}"; then
         smoke_args+=(--expect-shell-ui)
     fi
@@ -1439,6 +1474,9 @@ for action in "${ACTIONS[@]}"; do
             ;;
         llvm-tools)
             llvm_tools
+            ;;
+        ninja)
+            ninja_port
             ;;
         iso)
             iso

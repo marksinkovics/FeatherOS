@@ -4675,6 +4675,22 @@ void CheckPollLimit()
         entry = {pipe_ends[0], POLLIN, 0};
     }
     Check(poll(entries, 65, 0) == 65 && poll(entries, 256, 0) == 256, "poll past 64 entries");
+    {
+        const timespec none = {0, 0};
+        sigset_t blocked;
+        sigemptyset(&blocked);
+        sigaddset(&blocked, SIGUSR1);
+        sigset_t before;
+        sigprocmask(SIG_BLOCK, nullptr, &before);
+        Check(ppoll(entries, 3, &none, &blocked) == 3 && ppoll(entries, 3, nullptr, nullptr) == 3,
+              "ppoll with a ready pipe");
+        sigset_t after;
+        sigprocmask(SIG_BLOCK, nullptr, &after);
+        Check(before == after, "ppoll puts the signal mask back");
+        pollfd quiet = {pipe_ends[1], POLLIN, 0};
+        const timespec brief = {0, 20000000};
+        Check(ppoll(&quiet, 1, &brief, &blocked) == 0, "ppoll times out");
+    }
     errno = 0;
     Check(poll(entries, 257, 0) == -1 && errno == EINVAL, "poll above the soft limit");
     rlimit limits = {16, 1024};

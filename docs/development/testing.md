@@ -23,6 +23,8 @@ UI tests (host `Scene` and guest `uitest`) run on compositor time, not the wall 
 
 `LLVMTOOLS_TEST=ON` (`tools/smoke/cases/llvmtools.py`, matrix cases 606 and 607): the binaries from `build/<arch>/` (`./build.sh --arch <arch> lld` and `llvm-tools`, run by the matrix; `LLVM_TOOLS_DIR=<dir>` holding `<arch>/ld.lld` etc. overrides) go on the FEATHERTOOLS disk and each runs with `--version` by name (`/opt/bin` is on the shell's `PATH`). Without them the case prints `SKIP:` and the matrix `skip`. Long runs need `withpages 262144 <tool> ...` (see `docs/development/storage.md`). `tools/check_toolchain_disk.py` (ctest `tools.toolchain_disk`) checks the disk builder with dummy tools.
 
+`NINJA_TEST=ON` (`tools/smoke/cases/ninja.py`, matrix cases 640 and 641): `build/<arch>/ninja` (`./build.sh --arch <arch> ninja`, run by the matrix) goes on the FEATHERTOOLS disk with a `build.ninja` in `/opt/work`; the case runs `ninja --version`, a build whose rules run `cp` and `cat`, a second run that prints `ninja: no work to do.` and `ninja -t clean`. It skips when `ninja` is absent.
+
 `KEYMAP_TEST=ON` boots with `keymap=<name>` (`KERNEL_KEYMAP=gb|hu`) and types keys on the console, checking the decoded text and the dead-key compositions (matrix 370 to 373); `TIMEZONE_TEST=ON` sets a zone and checks `date`, `ls -l` and the `libctest` time cases (380, 381). `SHELL_UI_PART=customize`, `feather` and `icons` add the customize mode, the Feather popover and the desktop icons to `SHELL_UI_TEST` (346/347, 360/361, 350/351), and `drag` the drags to the dock and the desktop icons (460/461); `SESSION_PART=idle` checks that the session locks itself a minute after the last key and that injected input does not postpone it (390/391).
 
 ## Unit Tests

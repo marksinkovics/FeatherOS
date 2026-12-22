@@ -1275,13 +1275,18 @@ Status Ext2Filesystem::TruncateFile(NodeId file, std::uint64_t size)
     {
         return std::unexpected(Error::FileTooLarge);
     }
-    if (size == inode.size)
-    {
-        return {};
-    }
     if (const Status begun = BeginChange(scratch); !begun)
     {
         return begun;
+    }
+    if (size == inode.size)
+    {
+        // As on Linux, truncating to the same size (open with O_TRUNC on an empty file) still
+        // updates the times; Ninja's lock file mtime relies on it.
+        const Timestamp now = Now();
+        inode.modify_time = now;
+        inode.change_time = now;
+        return StoreInode(file, inode, false, scratch);
     }
     if (size < inode.size && extent_mapped)
     {

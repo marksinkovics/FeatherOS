@@ -528,6 +528,16 @@ TEST_CASE("ext2 truncates across indirect boundaries and grows files with holes"
         REQUIRE(ReadAll(*ext2, file) ==
                 text.substr(0, 3000) + std::string(1024 * 1024 - 3000, '\0'));
         Succeeds(ext2->Truncate(file, 1024 * 1024));
+        {
+            AttributeChanges old_time{};
+            old_time.modify_time = Timestamp{.seconds = 1600000000, .nanoseconds = 0};
+            Succeeds(ext2->SetAttributes(file, old_time));
+            Succeeds(ext2->Truncate(file, 1024 * 1024));
+            const Attributes touched = Value(ext2->GetAttributes(file));
+            REQUIRE(touched.size == 1024 * 1024);
+            REQUIRE(touched.modify_time.seconds > 1600000000);
+            REQUIRE(touched.change_time.seconds == touched.modify_time.seconds);
+        }
         REQUIRE(ErrorOf(ext2->Truncate(Value(Walk(*ext2, "a")), 0)) == Error::IsDirectory);
         REQUIRE(ext2->Truncate(Value(Walk(*ext2, "pipe")), 0).error() == Error::InvalidArgument);
         REQUIRE(ext2->Truncate(file, std::uint64_t{1} << 50).error() == Error::FileTooLarge);

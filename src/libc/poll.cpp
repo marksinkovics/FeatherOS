@@ -1,7 +1,9 @@
 #include "libc/syscall_result.h"
 #include "user/syscall.h"
 
+#include <errno.h>
 #include <poll.h>
+#include <signal.h>
 
 static_assert(sizeof(pollfd) == sizeof(FeatherOS::User::PollDescriptor));
 static_assert(POLLIN == FeatherOS::User::PollReadable && POLLOUT == FeatherOS::User::PollWritable &&
@@ -36,4 +38,34 @@ int poll(struct pollfd* descriptors, nfds_t count, int timeout)
         milliseconds =
             (requested - (now - start) + NanosecondsPerMillisecond - 1) / NanosecondsPerMillisecond;
     }
+}
+
+int ppoll(struct pollfd* descriptors, nfds_t count, const struct timespec* timeout,
+          const sigset_t* mask)
+{
+    int milliseconds = -1;
+    if (timeout != nullptr)
+    {
+        if (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000)
+        {
+            errno = EINVAL;
+            return -1;
+        }
+        const long long total =
+            static_cast<long long>(timeout->tv_sec) * 1000 + (timeout->tv_nsec + 999999) / 1000000;
+        milliseconds = total > 0x7fffffff ? 0x7fffffff : static_cast<int>(total);
+    }
+    sigset_t previous = 0;
+    if (mask != nullptr && sigprocmask(SIG_SETMASK, mask, &previous) != 0)
+    {
+        return -1;
+    }
+    const int result = poll(descriptors, count, milliseconds);
+    if (mask != nullptr)
+    {
+        const int saved = errno;
+        sigprocmask(SIG_SETMASK, &previous, nullptr);
+        errno = saved;
+    }
+    return result;
 }

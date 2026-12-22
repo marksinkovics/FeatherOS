@@ -28,6 +28,7 @@ from smoke.cases.login import Login, LoginFallback
 from smoke.cases.memory import Memory
 from smoke.cases.migration import Migration
 from smoke.cases.network import Network
+from smoke.cases.ninja import Ninja
 from smoke.cases.no_disk import NoDisk
 from smoke.cases.normal_boot import NormalBoot
 from smoke.cases.nvme import Nvme
@@ -147,6 +148,12 @@ SWITCHES = {
         LlvmTools,
         "Run ld.lld, llvm-ar and llvm-mc --version from the toolchain disk "
         "by name (built into build/<arch>/; LLVM_TOOLS_DIR/<arch>/ overrides)",
+    ),
+    "ninja": (
+        Ninja,
+        "Run ninja (./build.sh ninja) from the toolchain disk: --version, an "
+        "exported build.ninja that runs cp and cat, and a second run with "
+        "nothing to do",
     ),
     "timer": (Timer, "Expect the architecture-specific periodic timer test"),
     "scheduler": (Scheduler, "Expect cooperative task switching to pass"),
