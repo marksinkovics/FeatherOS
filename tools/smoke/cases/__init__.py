@@ -2,7 +2,7 @@ import os
 
 from smoke.cases.access import Access
 from smoke.cases.ahci import Ahci
-from smoke.cases.app import App, Sdk
+from smoke.cases.app import App, Sdk, SdkGui
 from smoke.cases.apps import Apps
 from smoke.cases.calc import Calc
 from smoke.cases.clang import Clang
@@ -138,6 +138,11 @@ SWITCHES = {
         Sdk,
         "Build tests/sdk/hello against build/<arch>/sdk alone (./build.sh "
         "sdk) and run its C and C++ programs from the toolchain disk",
+    ),
+    "sdk-gui": (
+        SdkGui,
+        "Build the GUI template against the SDK alone, start it under the "
+        "compositor and press its button with uitest",
     ),
     "app": (
         App,

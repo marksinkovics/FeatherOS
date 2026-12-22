@@ -12,6 +12,16 @@ from smoke.script import Lines
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DONE = "app-case-done"
+GUI_SCRIPT_PATH = "/tmp/feather-gui"
+# A window program (feather's gui template): `uitest` waits for its button,
+# dumps the tree, presses the button and dumps again.
+GUI_SCRIPT = (
+    "wait Button Click --timeout 600000",
+    "dump",
+    "do Button Click Press",
+    "advance 300",
+    "dump",
+)
 
 
 class App(Case):
@@ -19,7 +29,10 @@ class App(Case):
 
     FEATHER_APP_PROGRAMS is a ':' list of ELF files, FEATHER_APP_COMMANDS the
     lines to type (default: each program's name), and FEATHER_APP_EXPECT lines
-    of regular expressions the session must match (tools/feather)."""
+    of regular expressions the session must match (tools/feather).
+    FEATHER_APP_GUI=<program> instead starts that program under the
+    compositor with `uitest --script` (test builds only) and the session
+    must match the expressions in the dumps."""
 
     timeout = SHELL_TIMEOUT_SECONDS
     serial_input = True
@@ -46,6 +59,9 @@ class App(Case):
         text = os.environ.get("FEATHER_APP_EXPECT", "")
         return [re.compile(line, re.MULTILINE) for line in text.splitlines()]
 
+    def Gui(self):
+        return os.environ.get("FEATHER_APP_GUI", "")
+
     def Start(self):
         programs = self.Programs()
         if not programs:
@@ -58,6 +74,7 @@ class App(Case):
                 raise SkipCase(f"{program} does not exist")
             target = bin_directory / program.name.removesuffix(".elf")
             shutil.copyfile(program, target)
+            target.chmod(0o755)
         toolchain_disk.BuildDisk(
             self.image, "app-disk-v1", staging=self.staging, size_mib=64
         )
@@ -72,16 +89,46 @@ class App(Case):
         return toolchain_disk.QemuArguments(self.image)
 
     def Script(self, session):
+        if self.Gui():
+            lines = ["sleep 3"] + [
+                f'echo "{line}" {">>" if number else ">"} {GUI_SCRIPT_PATH}'
+                for number, line in enumerate(GUI_SCRIPT)
+            ]
+            lines.append(
+                f"compositor --log --dev --start /opt/bin/{self.Gui()} "
+                f'--start-role tester "uitest --script {GUI_SCRIPT_PATH}"'
+            )
+            return Lines(("\n".join(lines) + "\n").encode())
         commands = ["sleep 2", *self.Commands(), f"echo {DONE}"]
         return Lines(("\n".join(commands) + "\n").encode())
 
     def Markers(self):
+        if self.Gui():
+            return (PANIC_MARKER.encode(),)
         return (f"\n{DONE}\r".encode(), PANIC_MARKER.encode())
+
+    def Finished(self, clean_output):
+        if not self.Gui():
+            return False
+        last = rf"^uitest: \[{len(GUI_SCRIPT)}\] exit".encode()
+        return re.search(last, clean_output, re.MULTILINE) is not None
 
     def Check(self, result):
         if PANIC_MARKER in result.output:
             return f"the kernel panicked{result.limit_note}"
         text = result.output
+        if self.Gui():
+            last = rf"^uitest: \[{len(GUI_SCRIPT)}\] exit 0"
+            missing = [
+                pattern.pattern
+                for pattern in self.Expected()
+                if pattern.search(text) is None
+            ]
+            if re.search(last, text, re.MULTILINE) is None:
+                missing.append("the uitest script's end")
+            if missing:
+                return f"the session lacks {missing}{result.limit_note}"
+            return None
         missing = [
             pattern.pattern
             for pattern in self.Expected()
@@ -120,7 +167,9 @@ class Sdk(App):
                 f"{sdk} is missing: run ./build.sh --arch <arch> sdk"
             )
         self.built = Path(tempfile.mkdtemp(prefix="feather-sdk-"))
-        source = REPO_ROOT / "tests" / "sdk" / "hello"
+        source = getattr(self, "source", None) or (
+            REPO_ROOT / "tests" / "sdk" / "hello"
+        )
         subprocess.run(
             [
                 "cmake",
@@ -147,4 +196,45 @@ class Sdk(App):
         super().Stop()
         shutil.rmtree(
             getattr(self, "built", "/nonexistent"), ignore_errors=True
+        )
+
+
+class SdkGui(Sdk):
+    """Builds the GUI template against build/<arch>/sdk alone, starts it under
+    the compositor and lets uitest press its button."""
+
+    passed = "a window program built against the SDK ran under the desktop"
+    name = "sdk_gui"
+
+    def Gui(self):
+        return self.name
+
+    def Programs(self):
+        return [self.built / self.name]
+
+    def Expected(self):
+        return [
+            re.compile(r'Window "sdk_gui"'),
+            re.compile(r'Label "Clicked 0 times"'),
+            re.compile(r'Label "Clicked 1 times"'),
+        ]
+
+    def Start(self):
+        templates = REPO_ROOT / "tools" / "sdk" / "templates"
+        self.project = Path(tempfile.mkdtemp(prefix="feather-sdk-gui-"))
+        for source, target in (
+            (templates / "gui" / "main.cpp", "main.cpp"),
+            (templates / "CMakeLists.txt.in", "CMakeLists.txt"),
+        ):
+            text = source.read_text()
+            (self.project / target).write_text(
+                text.replace("@NAME@", self.name).replace("@MAIN@", "main.cpp")
+            )
+        self.source = self.project
+        super().Start()
+
+    def Stop(self):
+        super().Stop()
+        shutil.rmtree(
+            getattr(self, "project", "/nonexistent"), ignore_errors=True
         )

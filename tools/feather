@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """feather: new, build, run and test programs for FeatherOS outside its source tree.
 
-  feather new NAME [--template c|cpp|gui]   a project folder NAME with a CMakeLists.txt
+  feather new NAME [--template c|cpp|gui] [--arch ARCH]
+                                            a project folder NAME with a CMakeLists.txt
   feather build [--arch ARCH] [--release]   cmake against the SDK (./build.sh --arch ARCH sdk)
   feather run   [--arch ARCH] [ARGS...]     build, then run it in QEMU from the toolchain disk
   feather test  [--arch ARCH]               build, run, and match the expect= lines of feather.conf
 
 The SDK is FEATHEROS_SDK/ARCH when that is set, else build/ARCH/sdk of the checkout this script
 lives in. run and test need that checkout's build too (./build.sh --arch ARCH build). A gui
-project is only built: it needs the desktop, which the console session of run does not have."""
+project runs under the compositor with uitest (a test build, as run makes it): feather.conf
+expect= lines are matched against uitest's tree dumps."""
 
 import argparse
 import os
@@ -46,15 +48,29 @@ def substitute(text, name, main):
     return text.replace("@NAME@", name).replace("@MAIN@", main)
 
 
+def sdk_version(arch):
+    sdk = sdk_directory(arch)
+    version = sdk / "VERSION"
+    if (
+        not (sdk / "cmake" / "featheros-toolchain.cmake").is_file()
+        or not version.is_file()
+    ):
+        fail(f"no SDK for {arch} at {sdk}; run ./build.sh --arch {arch} sdk")
+    return version.read_text().strip()
+
+
 def command_new(arguments):
     name = arguments.name
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", name):
-        fail("a project name is letters, digits, - and _, starting with a letter")
+        fail(
+            "a project name is letters, digits, - and _, starting with a letter"
+        )
     project = Path(name)
     if project.exists():
         fail(f"{project} exists")
     template = arguments.template
     main = SOURCE[template]
+    version = sdk_version(arguments.arch)
     project.mkdir()
     (project / main).write_text(
         substitute((TEMPLATES / template / main).read_text(), name, main)
@@ -62,8 +78,13 @@ def command_new(arguments):
     (project / "CMakeLists.txt").write_text(
         substitute((TEMPLATES / "CMakeLists.txt.in").read_text(), name, main)
     )
-    lines = [f"name={name}", f"template={template}"]
-    if template != "gui":
+    lines = [f"name={name}", f"template={template}", f"sdk={version}"]
+    if template == "gui":
+        lines += [
+            'expect=Label "Clicked 0 times"',
+            'expect=Label "Clicked 1 times"',
+        ]
+    else:
         lines.append(f"expect=^hello from {name}")
     (project / CONFIG).write_text("\n".join(lines) + "\n")
     (project / ".gitignore").write_text("build/\n")
@@ -84,8 +105,17 @@ def command_build(arguments, project=Path(".")):
     out = project / "build" / arguments.arch
     kind = "Release" if arguments.release else "Debug"
     subprocess.run(
-        ["cmake", "-S", str(project), "-B", str(out), "-G", "Ninja",
-         f"-DCMAKE_TOOLCHAIN_FILE={toolchain}", f"-DCMAKE_BUILD_TYPE={kind}"],
+        [
+            "cmake",
+            "-S",
+            str(project),
+            "-B",
+            str(out),
+            "-G",
+            "Ninja",
+            f"-DCMAKE_TOOLCHAIN_FILE={toolchain}",
+            f"-DCMAKE_BUILD_TYPE={kind}",
+        ],
         check=True,
     )
     subprocess.run(["cmake", "--build", str(out)], check=True)
@@ -94,38 +124,55 @@ def command_build(arguments, project=Path(".")):
 
 def command_run(arguments, matching=False):
     config = read_config(Path("."))
-    if config.get("template") == "gui":
-        fail("a gui project needs the desktop: it builds, but run and test do not start it")
     elf = command_build(arguments)
     name = config["name"]
+    gui = config.get("template") == "gui"
     command = " ".join([name, *arguments.arguments])
     environment = dict(
         os.environ,
         APP_TEST="ON",
         FEATHER_APP_PROGRAMS=str(elf.resolve()),
         FEATHER_APP_COMMANDS=command,
+        FEATHER_APP_GUI=name if config.get("template") == "gui" else "",
         FEATHER_APP_EXPECT="\n".join(config["expect"]) if matching else "",
     )
+    if gui:
+        # The compositor grants uitest its roles in a test build only.
+        built = subprocess.run(
+            [
+                "bash",
+                str(ROOT / "build.sh"),
+                "--arch",
+                arguments.arch,
+                "build",
+            ],
+            env=dict(environment, KERNEL_TESTS="ON"),
+        ).returncode
+        if built != 0:
+            return built
     status = subprocess.run(
         ["bash", str(ROOT / "build.sh"), "--arch", arguments.arch, "smoke"],
         env=environment,
     ).returncode
     smoke_output = ROOT / "build" / arguments.arch / "smoke-output.txt"
-    if status == 0 and smoke_output.is_file() and not matching:
+    if status == 0 and smoke_output.is_file() and not matching and not gui:
         text = smoke_output.read_text(errors="replace")
         start = text.rfind(f"> {command}")
         end = text.find("> echo app-case-done", start)
         if start >= 0 and end > start:
-            print(text[start:text.rfind(chr(10), start, end)])
+            print(text[start : text.rfind(chr(10), start, end)])
     return status
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawTextHelpFormatter
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     new = commands.add_parser("new")
     new.add_argument("name")
     new.add_argument("--template", choices=sorted(SOURCE), default="cpp")
+    new.add_argument("--arch", choices=ARCHITECTURES, default="x86_64")
     for name in ("build", "run", "test"):
         sub = commands.add_parser(name)
         sub.add_argument("--arch", choices=ARCHITECTURES, default="x86_64")
@@ -144,11 +191,6 @@ def main():
         sys.exit(command_run(arguments))
     else:
         arguments.arguments = []
-        config = read_config(Path("."))
-        if config.get("template") == "gui":
-            command_build(arguments)
-            print("gui project: built, not run")
-            return
         sys.exit(command_run(arguments, matching=True))
 
 

@@ -25,6 +25,7 @@ TOGGLES = (
     "HEADROOM_TEST",
     "TOOLCHAIN_TEST",
     "SDK_TEST",
+    "SDK_GUI_TEST",
     "APP_TEST",
     "LLVM_LIBCXX_TEST",
     "LLD_TEST",
@@ -866,6 +867,8 @@ CASES = [
     *Both(604, "llvm_libcxx", LLVM_LIBCXX_TEST=ON),
     # A C and a C++ program built outside the tree against the SDK (H2).
     *Both(620, "sdk", SDK_TEST=ON),
+    # The GUI template run under the desktop with uitest (H3).
+    *Both(622, "sdk_gui", SDK_GUI_TEST=ON),
     # ld.lld, llvm-ar and llvm-mc by name from /opt/bin (on the PATH).
     *Both(606, "llvmtools", LLVMTOOLS_TEST=ON),
     # ld.lld on that disk links host-built objects; the result runs.
@@ -1110,6 +1113,7 @@ def Build(arch, build_type):
 
 LLVM_TOOL_ACTIONS = (
     ("SDK_TEST", "sdk"),
+    ("SDK_GUI_TEST", "sdk"),
     ("LLD_TEST", "lld"),
     ("LLVM_AR_MC_TEST", "llvm-tools"),
     ("CLANG_TEST", "clang"),

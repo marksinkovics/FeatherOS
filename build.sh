@@ -1155,6 +1155,9 @@ smoke_test() {
     if _is_on "${SDK_TEST:-OFF}"; then
         smoke_args+=(--expect-sdk)
     fi
+    if _is_on "${SDK_GUI_TEST:-OFF}"; then
+        smoke_args+=(--expect-sdk-gui)
+    fi
     if _is_on "${APP_TEST:-OFF}"; then
         smoke_args+=(--expect-app)
     fi
@@ -1508,7 +1511,7 @@ for action in "${ACTIONS[@]}"; do
         test)
             KERNEL_TESTS=ON
             build
-            if _is_on "${SDK_TEST:-OFF}"; then
+            if _is_on "${SDK_TEST:-OFF}" || _is_on "${SDK_GUI_TEST:-OFF}"; then
                 sdk
             fi
             if _is_on "${LLD_TEST:-OFF}"; then

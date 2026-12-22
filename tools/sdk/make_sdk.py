@@ -10,6 +10,7 @@ linker script) and cmake/featheros-toolchain.cmake."""
 import argparse
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -108,7 +109,15 @@ def main():
         "@ARCH_FLAGS@", ARCH_FLAGS[arguments.arch]
     ).replace("@ARCH@", arguments.arch)
     (out / "cmake" / "featheros-toolchain.cmake").write_text(toolchain)
-    (out / "VERSION").write_text(f"featheros-sdk {arguments.arch}\n")
+    revision = subprocess.run(
+        ["git", "describe", "--always", "--dirty"],
+        cwd=Path(__file__).parent,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    (out / "VERSION").write_text(
+        f"featheros-sdk {arguments.arch} {revision or 'unknown'}\n"
+    )
     print(f"SDK for {arguments.arch}: {out} ({len(headers)} toolkit headers)")
 
 
