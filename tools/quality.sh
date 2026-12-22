@@ -222,6 +222,15 @@ affected_tidy_sources() {
     ' <(printf '%s' "$changed") <(printf '%s\n' "$deps") <(tidy_sources "$arch" | tr '\0' '\n')
 }
 
+# clang has no -fno-shrink-wrap (GCC builds the kernel with it) and rejects it as a driver error,
+# so clang-tidy reads a copy of the compilation database without it.
+tidy_db() {
+    local dir="$REPO_ROOT/build/$1/tidy-db"
+    mkdir -p "$dir"
+    sed 's/ -fno-shrink-wrap//g' "$REPO_ROOT/build/$1/compile_commands.json" >"$dir/compile_commands.json"
+    printf '%s' "$dir"
+}
+
 # With files, checks only the sources they affect and says how many on descriptor 3, which
 # check_stages keeps on its standard output.
 check_clang_tidy() {
@@ -229,7 +238,7 @@ check_clang_tidy() {
     shift
     local selected count total status=0
     if (($# == 0)); then
-        tidy_sources "$arch" | xargs -0 -n 4 -P "$(job_count)" clang-tidy -p "$REPO_ROOT/build/$arch"
+        tidy_sources "$arch" | xargs -0 -n 4 -P "$(job_count)" clang-tidy -p "$(tidy_db "$arch")"
         return
     fi
     selected="$(mktemp)"
@@ -239,7 +248,7 @@ check_clang_tidy() {
     printf 'clang-tidy %s: %s of %s sources affected\n' "$arch" "$count" "$total" >&3
     if ((count > 0)); then
         tr '\n' '\0' <"$selected" \
-            | xargs -0 -n 4 -P "$(job_count)" clang-tidy -p "$REPO_ROOT/build/$arch" \
+            | xargs -0 -n 4 -P "$(job_count)" clang-tidy -p "$(tidy_db "$arch")" \
             || status=$?
     fi
     rm -f "$selected"
@@ -250,7 +259,7 @@ check_clang_tidy() {
 # run-clang-tidy avoids that, but it also applies the fixes clang-tidy only suggests in notes,
 # such as casts for bugprone-implicit-widening-of-multiplication-result.
 fix_clang_tidy() {
-    tidy_sources "$1" | xargs -0 clang-tidy --fix -p "$REPO_ROOT/build/$1"
+    tidy_sources "$1" | xargs -0 clang-tidy --fix -p "$(tidy_db "$1")"
 }
 
 is_built() {
