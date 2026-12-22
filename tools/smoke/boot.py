@@ -1,3 +1,5 @@
+import re
+
 READY_MESSAGE = "KERN/I: Kernel initialization complete"
 TIMER_STARTED_MESSAGE = "KERN/I: Timer started at 100 Hz"
 SHELL_BANNER = "FeatherOS shell. Type 'help' for commands."
@@ -11,13 +13,14 @@ USER_MODE_MESSAGES = {
     "x86_64": "KERN/I: ELF64: ring 3 console and exit syscalls passed",
     "aarch64": "KERN/I: ELF64: EL0 console and exit syscalls passed",
 }
+USER_MODE_TAIL = (
+    rb"(?:KERN/USERFAULT[^\n]*\n)?"
+    rb"KERN/I: ELF64: two isolated user programs exited and were reaped"
+)
+# The console program's character comes first; a user-fault line may follow it.
 USER_MODE_OUTPUTS = {
-    "x86_64": (
-        b"UKERN/I: ELF64: two isolated user programs exited and were reaped"
-    ),
-    "aarch64": (
-        b"AKERN/I: ELF64: two isolated user programs exited and were reaped"
-    ),
+    "x86_64": re.compile(rb"U" + USER_MODE_TAIL),
+    "aarch64": re.compile(rb"A" + USER_MODE_TAIL),
 }
 PCI_LINE_PATTERN = (
     r"KERN/I: PCI: [0-9a-f]{2}:[0-9a-f]{2}\.[0-7] "

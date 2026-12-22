@@ -35,7 +35,7 @@ class NormalBoot(BootToShell):
             return "kernel panicked during startup"
         if USER_MODE_MESSAGES[arch] not in output:
             return f"{arch} user-mode test did not complete"
-        if USER_MODE_OUTPUTS[arch] not in result.captured:
+        if USER_MODE_OUTPUTS[arch].search(result.captured) is None:
             return "user-mode console syscall output was not observed"
         if READY_MESSAGE not in output:
             diagnostics = [
