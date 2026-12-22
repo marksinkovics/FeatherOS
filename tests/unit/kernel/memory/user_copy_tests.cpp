@@ -323,7 +323,9 @@ TEST_CASE("user copy T6: copies never see a page while it is being rebuilt",
     std::array<uint8_t, 2048> data;
     std::array<uint8_t, 2048> source;
     source.fill(Pattern);
-    for (int round = 0; round < 20000; ++round)
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    for (int round = 0; round < 20000 || (good == 0 && std::chrono::steady_clock::now() < deadline);
+         ++round)
     {
         if (UserCopy::CopyIn(space.Target(), Base + 100, data.data(), data.size()))
         {
