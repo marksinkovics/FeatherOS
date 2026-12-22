@@ -1340,6 +1340,10 @@ add_test(NAME image.oracle
 # tools/text/repin.py, the picture pins' review and rewrite, on a fabricated run.
 add_test(NAME text.repin COMMAND python3 "${FEATHEROS_ROOT}/tools/text/test_repin.py")
 
+# tools/demangle_backtrace.py, the host-side demangler of KERN/BACKTRACE lines.
+add_test(NAME tools.demangle_backtrace
+    COMMAND python3 "${FEATHEROS_ROOT}/tools/test_demangle_backtrace.py")
+
 # The committed fonts: their checksums and files, and byte-identical regeneration, which needs
 # freetype-py (tools/fonts/requirements.txt) and is skipped without it.
 add_test(NAME fonts.files COMMAND python3 "${FEATHEROS_ROOT}/tools/fonts/check.py")

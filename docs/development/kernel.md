@@ -87,3 +87,10 @@ Text: `ac 0|1`, then per battery `battery N present 0|1 state charging|dischargi
 ## Backtraces
 
 A panic or a fatal CPU exception prints `KERN/BACKTRACE #n <address> <mangled name>+<offset>` lines and `KERN/BACKTRACE end`. The kernel is built with frame pointers; the names come from a table that `tools/embed_symbols.py` writes into the linked `kernel.elf` (no second link). Details, limits and the user-crash options: `docs/plans/d8-backtraces.md`. Smoke cases: the `panic` and `exception` test modes.
+
+Reading a trace:
+
+- Names are mangled. `python3 tools/demangle_backtrace.py build/<arch>/smoke-output.txt` (or a serial dump on stdin) demangles the `KERN/BACKTRACE` lines with `c++filt`/`llvm-cxxfilt`, or with a minimal built-in fallback (qualified name, no parameter types). Test: `tools/test_demangle_backtrace.py`.
+- A function that faults before its prologue has no frame on the chain, so its caller would be missing; the kernel is built with `-fno-shrink-wrap` to keep the frame on every path (found in Release, where the `exception` case lost `BacktraceTestOuter` on x86-64).
+- Optimised builds (`BUILD_TYPE=Release`) keep frame pointers, but inlining and tail calls remove frames: an inlined callee has no line of its own (its code is attributed to the caller), and a function that ends in a tail call is replaced by its callee, so the caller of the caller can appear in its place. Read a Release trace as "the functions on the way", not as the exact call chain.
+- The table slot is 768 KiB (`SymbolTableCapacity`); `embed_symbols.py` fails the build when the table does not fit.

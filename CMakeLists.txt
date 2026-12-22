@@ -44,8 +44,9 @@ add_subdirectory(${SRCROOT}/src)
 
 target_link_libraries(${KERNEL_BINARY} PRIVATE limine)
 
-# Backtraces walk frame pointers; the symbol table is filled into the linked image in place.
-target_compile_options(${KERNEL_BINARY} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:-fno-omit-frame-pointer>")
+# Backtraces walk frame pointers; -fno-shrink-wrap keeps a function's frame set up on every path
+# (at -O2 a fault before the prologue would drop the faulting function's caller); the symbol table is filled into the linked image in place.
+target_compile_options(${KERNEL_BINARY} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:-fno-omit-frame-pointer;-fno-shrink-wrap>")
 add_custom_command(TARGET ${KERNEL_BINARY} POST_BUILD
     COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_symbols.py $<TARGET_FILE:${KERNEL_BINARY}>
     VERBATIM)
