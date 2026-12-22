@@ -2,6 +2,7 @@ import json
 import os
 import re
 import tempfile
+import time
 
 from smoke.boot import DHCP_LEASED_MESSAGE, PANIC_MARKER
 from smoke.cases.base import INPUT_TIMEOUT_SECONDS
@@ -103,6 +104,10 @@ def MouseSteps():
     return steps
 
 
+# Steps whose typed line is retried when it produced nothing: the first, the
+# one that starts mousetest and the last (a failed run once lost its line).
+RETRY_SECONDS = 6
+MAX_RETRIES = 3
 DONE = "USB KEYS DONE"
 CONTROLLER_LINE = re.compile(
     r"KERN/I: USB: xHCI 1b36:000d at [0-9a-f]{2}:[0-9a-f]{2}\.[0-7], "
@@ -153,7 +158,8 @@ class UsbKeys(NormalBoot):
         self.steps = self.Steps()
         self.step = 0
         self.position = None
-        self.redrawn = False
+        self.sent_at = None
+        self.retries = 0
         self.error = None
 
     def Steps(self):
@@ -179,6 +185,7 @@ class UsbKeys(NormalBoot):
         return (DONE.encode(), PANIC_MARKER.encode())
 
     def SendAction(self, action):
+        self.sent_at = time.monotonic()
         if isinstance(action, MouseEvents):
             SendQmpCommand(
                 self.channel,
@@ -198,6 +205,35 @@ class UsbKeys(NormalBoot):
         except (OSError, RuntimeError, json.JSONDecodeError) as error:
             self.error = str(error)
             self.step = len(self.steps)
+
+    def OnIdle(self, session, clean_output):
+        if self.channel is None or self.step >= len(self.steps):
+            return
+        try:
+            self.Retry(clean_output)
+        except (OSError, RuntimeError, json.JSONDecodeError) as error:
+            self.error = str(error)
+            self.step = len(self.steps)
+
+    def Retry(self, clean_output):
+        # The kernel logs hid-keyboard before the keyboard's interrupt
+        # transfers are submitted, so the first keys can be lost.
+        if self.position is None:
+            if SHELL_PROMPT.search(clean_output):
+                self.SendAction(("ret",))
+            return
+        if (
+            self.step not in (0, len(KEY_STEPS), len(self.steps) - 1)
+            or self.retries >= MAX_RETRIES
+        ):
+            return
+        if time.monotonic() - self.sent_at < RETRY_SECONDS:
+            return
+        action = self.steps[self.step][0]
+        if isinstance(action, MouseEvents):
+            return
+        self.retries += 1
+        self.SendAction(("ctrl-c", *action))
 
     def Advance(self, clean_output):
         if self.step >= len(self.steps):
@@ -219,9 +255,8 @@ class UsbKeys(NormalBoot):
             if SHELL_PROMPT.search(clean_output, lease):
                 self.position = len(clean_output)
                 self.SendAction(self.steps[0][0])
-            elif not self.redrawn and SHELL_PROMPT.search(clean_output):
+            elif self.sent_at is None and SHELL_PROMPT.search(clean_output):
                 self.SendAction(("ret",))
-                self.redrawn = True
             return
         if (
             self.steps[self.step][1].search(clean_output, self.position)
@@ -229,6 +264,7 @@ class UsbKeys(NormalBoot):
         ):
             return
         self.step += 1
+        self.retries = 0
         self.position = len(clean_output)
         if self.step < len(self.steps):
             self.SendAction(self.steps[self.step][0])
@@ -276,9 +312,15 @@ class UsbKeys(NormalBoot):
             if warning in output:
                 return f"the log reports a USB failure: {warning}"
         if self.step < len(self.steps):
+            where = (
+                "no shell prompt after the DHCP lease"
+                if self.position is None
+                else f"keys sent, {self.retries} retries"
+            )
             return (
                 f"step {self.step + 1} of {len(self.steps)} never produced "
-                f"its line{result.limit_note}"
+                f"its line ({where}){result.limit_note}; output tail: "
+                f"{output[-300:]!r}"
             )
         return None
 

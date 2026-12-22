@@ -476,6 +476,7 @@ FILESLIST_SCRIPT_PATH = "/tmp/fileslist.script"
 FILESLIST_FILES = (("a-big.txt", "x" * 64), ("b-small.txt", "x"))
 FILESLIST_SCRIPT = (
     "wait ListItem b-small.txt --timeout 600000",
+    "advance 1000",
     "click MenuItem View --window shell --timeout 10000",
     "wait MenuItem 'as List' --window shell --timeout 10000",
     "key Down Down Enter",
