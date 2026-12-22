@@ -135,7 +135,7 @@ SWITCHES = {
     "llvmtools": (
         LlvmTools,
         "Run ld.lld, llvm-ar and llvm-mc --version from the toolchain disk "
-        "(skipped without LLVM_TOOLS_DIR/<arch>/ binaries)",
+        "by name (built into build/<arch>/; LLVM_TOOLS_DIR/<arch>/ overrides)",
     ),
     "timer": (Timer, "Expect the architecture-specific periodic timer test"),
     "scheduler": (Scheduler, "Expect cooperative task switching to pass"),

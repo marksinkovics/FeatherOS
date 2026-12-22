@@ -860,7 +860,7 @@ CASES = [
     *Both(602, "toolchain", TOOLCHAIN_TEST=ON),
     # l1test against LLVM libc++ (tools/llvm/).
     *Both(604, "llvm_libcxx", LLVM_LIBCXX_TEST=ON),
-    # The on-device LLVM tools on that disk; skips without LLVM_TOOLS_DIR.
+    # ld.lld, llvm-ar and llvm-mc by name from /opt/bin (on the PATH).
     *Both(606, "llvmtools", LLVMTOOLS_TEST=ON),
     # ld.lld on that disk links host-built objects; the result runs.
     *Both(608, "lld", LLD_TEST=ON),
@@ -1098,7 +1098,12 @@ def Build(arch, build_type):
     return True
 
 
-LLVM_TOOL_ACTIONS = (("LLD_TEST", "lld"), ("LLVM_AR_MC_TEST", "llvm-tools"))
+LLVM_TOOL_ACTIONS = (
+    ("LLD_TEST", "lld"),
+    ("LLVM_AR_MC_TEST", "llvm-tools"),
+    ("LLVMTOOLS_TEST", "lld"),
+    ("LLVMTOOLS_TEST", "llvm-tools"),
+)
 
 
 def BuildLlvmTools(cases):

@@ -1,14 +1,12 @@
 import re
-import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
 from smoke.boot import PANIC_MARKER
+from smoke.cases import toolchain_disk
 from smoke.cases.base import SHELL_TIMEOUT_SECONDS, Case
 from smoke.script import Lines
 
-TOOLS = Path(__file__).resolve().parents[2]
 VERSION = "llvm-ar-mc-disk-v1"
 PAGES = 262144
 DONE = "arasm-done"
@@ -52,35 +50,19 @@ class LlvmArMc(Case):
             (work / "a.txt").write_text(FIRST + "\n")
             (work / "b.txt").write_text(SECOND + "\n")
             (work / "t.s").write_text(ASSEMBLY[self.args.arch][1])
-            subprocess.run(
-                [
-                    sys.executable,
-                    str(TOOLS / "create_toolchain_disk.py"),
-                    str(self.image),
-                    "--size-mib",
-                    "160",
-                    "--staging",
-                    staging,
-                    "--program",
-                    str(build / "llvm-ar"),
-                    "--program",
-                    str(build / "llvm-mc"),
-                    "--version",
-                    VERSION,
-                ],
-                check=True,
+            toolchain_disk.BuildDisk(
+                self.image,
+                VERSION,
+                programs=[build / "llvm-ar", build / "llvm-mc"],
+                staging=staging,
+                size_mib=160,
             )
 
     def Stop(self):
         self.image.unlink(missing_ok=True)
 
     def QemuArguments(self):
-        return [
-            "-drive",
-            f"if=none,id=toolchain_disk,file={self.image},format=raw",
-            "-device",
-            "nvme,serial=feather-tools,drive=toolchain_disk",
-        ]
+        return toolchain_disk.QemuArguments(self.image)
 
     def Script(self, session):
         triple = ASSEMBLY[self.args.arch][0]

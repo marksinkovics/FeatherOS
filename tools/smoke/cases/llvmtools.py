@@ -1,26 +1,26 @@
 import os
 import re
-import subprocess
-import sys
 from pathlib import Path
 
 import create_toolchain_disk
 
 from smoke.boot import PANIC_MARKER
+from smoke.cases import toolchain_disk
 from smoke.cases.base import SHELL_TIMEOUT_SECONDS, Case, SkipCase
 from smoke.script import Lines
 
-TOOLS = Path(__file__).resolve().parents[2]
 VERSION = "llvmtools-disk-v1"
 SCRIPT = (
     "sleep 2\n"
-    "/opt/bin/ld.lld --version\n"
-    "/opt/bin/llvm-ar --version\n"
-    "/opt/bin/llvm-mc --version\n"
+    "ld.lld --version\n"
+    "llvm-ar --version\n"
+    "llvm-mc --version\n"
     "cat /opt/VERSION\n"
 )
 EXPECTED = (
-    re.compile(r"\bLLD \d+"),
+    re.compile(
+        r"^LLD 21\.\d+\.\d+ .*compatible with GNU linkers", re.MULTILINE
+    ),
     re.compile(rf"^{VERSION}\r?$", re.MULTILINE),
 )
 
@@ -35,40 +35,29 @@ class LlvmTools(Case):
         self.image = Path(args.disk).parent / "llvmtools.img"
 
     def Start(self):
-        root = os.environ.get("LLVM_TOOLS_DIR")
-        if not root:
-            raise SkipCase("LLVM_TOOLS_DIR is not set")
-        directory = Path(root) / self.args.arch
+        override = os.environ.get("LLVM_TOOLS_DIR")
+        directory = (
+            Path(override) / self.args.arch
+            if override
+            else Path(self.args.build_dir)
+        )
         missing = [
             name
             for name in create_toolchain_disk.LLVM_TOOLS
             if not (directory / name).is_file()
         ]
         if missing:
-            raise SkipCase(f"{directory} lacks {', '.join(missing)}")
-        subprocess.run(
-            [
-                sys.executable,
-                str(TOOLS / "create_toolchain_disk.py"),
-                str(self.image),
-                "--tools-dir",
-                str(directory),
-                "--version",
-                VERSION,
-            ],
-            check=True,
-        )
+            raise SkipCase(
+                f"{directory} lacks {', '.join(missing)}: "
+                "run ./build.sh --arch <arch> lld and llvm-tools"
+            )
+        toolchain_disk.BuildDisk(self.image, VERSION, tools_dir=directory)
 
     def Stop(self):
         self.image.unlink(missing_ok=True)
 
     def QemuArguments(self):
-        return [
-            "-drive",
-            f"if=none,id=toolchain_disk,file={self.image},format=raw",
-            "-device",
-            "nvme,serial=feather-tools,drive=toolchain_disk",
-        ]
+        return toolchain_disk.QemuArguments(self.image)
 
     def Script(self, session):
         return Lines(SCRIPT.encode())
@@ -85,7 +74,14 @@ class LlvmTools(Case):
             for pattern in EXPECTED
             if pattern.search(text) is None
         ]
-        if len(re.findall(r"LLVM version \d+", text)) < 2:
+        if (
+            len(
+                re.findall(
+                    r"^  LLVM version 21\.\d+\.\d+\r?$", text, re.MULTILINE
+                )
+            )
+            < 2
+        ):
             missing.append("LLVM version (twice: llvm-ar and llvm-mc)")
         if missing:
             return f"the session lacks {missing}{result.limit_note}"

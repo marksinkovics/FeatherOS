@@ -626,7 +626,7 @@ void CheckEnvironment()
     // init.conf sets these, and the shell passes them on.
     const char* home = getenv("HOME");
     Check(home != nullptr && strcmp(home, "/home") == 0, "inherited HOME");
-    Check(EnvironHas("PATH=/bin:/sbin:/system"), "inherited PATH in environ");
+    Check(EnvironHas("PATH=/bin:/sbin:/system:/opt/bin"), "inherited PATH in environ");
     Check(getenv("NOT_SET") == nullptr, "missing variable");
 
     Check(setenv("FEATHER", "os", 0) == 0 && strcmp(getenv("FEATHER"), "os") == 0, "setenv");
@@ -646,7 +646,7 @@ void CheckEnvironment()
     errno = 0;
     Check(setenv("LARGE", large, 1) == -1 && errno == ENOMEM, "setenv past the size limit");
     Check(unsetenv("FEATHER") == 0 && getenv("FEATHER") == nullptr &&
-              EnvironHas("PATH=/bin:/sbin:/system"),
+              EnvironHas("PATH=/bin:/sbin:/system:/opt/bin"),
           "unsetenv");
     Check(unsetenv("FEATHER") == 0, "unsetenv a missing variable");
 }

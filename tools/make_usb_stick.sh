@@ -4,7 +4,8 @@
 # default 32, with a logs/ directory) to save dmesg to, for a USB stick in an x86-64 UEFI machine.
 # TOOLS_MIB=N (default 0: none; 16 or more, 2048 for the toolchain) adds a third partition, an ext4
 # volume labelled FEATHERTOOLS that init mounts at /opt (tools/create_toolchain_disk.py);
-# LLVM_TOOLS_DIR=dir copies the LLVM tools from dir/x86_64/ into it (none by default).
+# LLVM_TOOLS_DIR=dir copies the LLVM tools from dir/x86_64/ into it (by default those
+# in build/x86_64/ from the lld and llvm-tools actions, if built; LLVM_TOOLS_DIR=none copies none).
 #
 # Limine's menu has "FeatherOS" (the splash and the desktop), "FeatherOS (text console)" (consoles
 # at 1024x768, the fallback) and the text console once for each timer setting to try when the boot
@@ -237,6 +238,8 @@ if [ "$TOOLS_MIB" -ne 0 ]; then
     tools_args=()
     if [ -n "${LLVM_TOOLS_DIR:-}" ] && [ -d "$LLVM_TOOLS_DIR/x86_64" ]; then
         tools_args=(--tools-dir "$LLVM_TOOLS_DIR/x86_64")
+    elif [ -z "${LLVM_TOOLS_DIR:-}" ] && [ -f "$SCRIPT_DIR/../build/x86_64/ld.lld" ]; then
+        tools_args=(--tools-dir "$SCRIPT_DIR/../build/x86_64")
     fi
     python3 "$SCRIPT_DIR/create_toolchain_disk.py" "$tools_volume" --size-mib "$TOOLS_MIB" \
         ${tools_args[@]+"${tools_args[@]}"} --volume-only --version "${TOOLS_VERSION:-toolchain-disk-v1}"

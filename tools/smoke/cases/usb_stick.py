@@ -427,7 +427,11 @@ class UsbStickTools(UsbStick):
     volume, is mounted at /opt by init's waiting `later` line, written to,
     unmounted and mounted again."""
 
-    build_environment = {"TOOLS_MIB": "64", "TOOLS_VERSION": TOOLS_VERSION}
+    build_environment = {
+        "TOOLS_MIB": "64",
+        "TOOLS_VERSION": TOOLS_VERSION,
+        "LLVM_TOOLS_DIR": "none",
+    }
     passed = (
         "booted from the stick, mounted its tools partition and wrote to it"
     )
