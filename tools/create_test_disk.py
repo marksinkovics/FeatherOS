@@ -16,27 +16,28 @@ from pathlib import Path
 import disk_accounts
 import jpeg_encode
 
-DISK_SIZE = 166 * 1024 * 1024
+DISK_SIZE = 230 * 1024 * 1024
 SECTOR_SIZE = 512
 DISK_SECTORS = DISK_SIZE // SECTOR_SIZE
-# Each volume ends where the next starts: the root's ext4 (127 MiB, which holds
-# every program of a Debug build, about 75 MB), FAT16 (16 MiB) from 128 MiB and
-# ext3 (4 MiB) from 144 MiB. An MBR holds four entries, so the fourth is an
-# extended container (14 MiB from 148 MiB) of two logical partitions, as
-# Linux's fdisk lays them out: each logical starts 1 MiB (2048 sectors) after
-# its EBR, the data ext4 (4 MiB) and ext2 (8 MiB). GPT holds the same volumes
-# at the same sectors and numbers, with entry 4 empty. The last 4 MiB stay free
-# in both layouts, clear of GPT's backup table.
+# Each volume ends where the next starts: the root's ext4 (191 MiB, which
+# holds every program of a Debug build, about 75 MB, with room to grow), FAT16
+# (16 MiB) from 192 MiB and ext3 (4 MiB) from 208 MiB. An MBR holds four
+# entries, so the fourth is an extended container (14 MiB from 212 MiB) of two
+# logical partitions, as Linux's fdisk lays them out: each logical starts 1
+# MiB (2048 sectors) after its EBR, the data ext4 (4 MiB) and ext2 (8 MiB).
+# GPT holds the same volumes at the same sectors and numbers, with entry 4
+# empty. The last 4 MiB stay free in both layouts, clear of GPT's backup
+# table.
 ROOT_START = 2048
-FAT16_START = 262144
-EXT3_START = 294912
-EXT3_END = 303104
-CONTAINER_START = 303104
-CONTAINER_END = 331776
+FAT16_START = 393216
+EXT3_START = 425984
+EXT3_END = 434176
+CONTAINER_START = 434176
+CONTAINER_END = 462848
 LOGICAL_GAP = 2048
 EBR1_SECTOR = CONTAINER_START
 DATA_START = EBR1_SECTOR + LOGICAL_GAP
-DATA_END = 313344
+DATA_END = 444416
 EBR2_SECTOR = DATA_END
 EXT2_START = EBR2_SECTOR + LOGICAL_GAP
 EXT2_END = CONTAINER_END
