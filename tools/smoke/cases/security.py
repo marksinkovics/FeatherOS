@@ -29,7 +29,7 @@ INPUT = (
     + b"".join(b"viewtest " + name.encode() + b"\n" for name in VIEW_COMMANDS)
 )
 EXPECTED_OUTPUT = (
-    "libctest: stubs ok, 45 checks of the toolchain stubs passed",
+    "libctest: stubs ok, 62 checks of the toolchain stubs passed",
     "limittest: t24 ok, user 1000 was refused its 128th process (sudos "
     "waiting among them), 65th socket pair, 33rd name, 5th pseudo-terminal, "
     "33rd /tmp entry, bytes past a quarter of /tmp, 257th object region and "

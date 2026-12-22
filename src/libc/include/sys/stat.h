@@ -77,6 +77,9 @@ int mkdir(const char* path, mode_t mode);
 int chmod(const char* path, mode_t mode);
 // Not supported: the kernel changes a mode by path only. EBADF for a bad descriptor, else ENOSYS.
 int fchmod(int descriptor, mode_t mode);
+// chmod from the working directory (AT_FDCWD) or by an absolute path; AT_SYMLINK_NOFOLLOW gives
+// ENOTSUP.
+int fchmodat(int directory, const char* path, mode_t mode, int flags);
 // Sets the file mask (mask & 0777) that open, creat and mkdir clear from the modes they are given,
 // and returns the previous one. It starts at 022 and a spawned program inherits it.
 mode_t umask(mode_t mask);

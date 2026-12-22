@@ -439,6 +439,8 @@ add_executable(featheros_unit_tests
     libc/dns_message_tests.cpp
     libc/environment_table_tests.cpp
     libc/file_mode_tests.cpp
+    libc/vector_io_tests.cpp
+    libc/locale_data_tests.cpp
     libc/float_parse_tests.cpp
     libc/fsstat_table_tests.cpp
     libc/heap_allocator_tests.cpp
@@ -554,6 +556,8 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/libc/dns_message.cpp"
     "${FEATHEROS_ROOT}/src/libc/environment_table.cpp"
     "${FEATHEROS_ROOT}/src/libc/file_mode.cpp"
+    "${FEATHEROS_ROOT}/src/libc/vector_io.cpp"
+    "${FEATHEROS_ROOT}/src/libc/locale_data.cpp"
     "${FEATHEROS_ROOT}/src/libc/temporary_name.cpp"
     "${FEATHEROS_ROOT}/src/libc/alloc_limits.cpp"
     "${FEATHEROS_ROOT}/src/libc/fsstat_table.cpp"

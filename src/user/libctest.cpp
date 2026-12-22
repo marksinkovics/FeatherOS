@@ -13,6 +13,8 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <inttypes.h>
+#include <langinfo.h>
+#include <locale.h>
 #include <limits.h>
 #include <malloc.h>
 #include <math.h>
@@ -37,6 +39,7 @@
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <sys/time.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
@@ -5358,6 +5361,61 @@ void CheckToolchainStubs()
 
 // What a linker does with its files: temp file next to the output, a large write, rename over the
 // output, path chmod, and a file mapping that must fail so readers fall back to read.
+void CheckVectorsAndLocale()
+{
+    constexpr char Path[] = "/home/vectors.bin";
+    unlink(Path);
+    const int descriptor = open(Path, O_RDWR | O_CREAT | O_TRUNC, 0644);
+    char first[] = "hello ";
+    char second[] = "vector ";
+    char third[] = "world";
+    iovec out[4] = {{first, 6}, {nullptr, 0}, {second, 7}, {third, 5}};
+    Check(descriptor >= 0 && writev(descriptor, out, 4) == 18, "writev");
+    char head[7] = {};
+    char tail[12] = {};
+    iovec in[2] = {{head, 6}, {tail, 12}};
+    Check(lseek(descriptor, 0, SEEK_SET) == 0 && readv(descriptor, in, 2) == 18 &&
+              memcmp(head, "hello ", 6) == 0 && memcmp(tail, "vector world", 12) == 0,
+          "readv");
+    Check(readv(descriptor, in, 2) == 0, "readv at end");
+    Check(readv(descriptor, in, 0) == -1 && errno == EINVAL, "readv count");
+    Check(lseek(descriptor, 3, SEEK_SET) == 3, "seek before pread");
+    char word[7] = {};
+    Check(pread(descriptor, word, 6, 6) == 6 && memcmp(word, "vector", 6) == 0 &&
+              lseek(descriptor, 0, SEEK_CUR) == 3,
+          "pread keeps the offset");
+    Check(pwrite(descriptor, "WORLD", 5, 13) == 5 && lseek(descriptor, 0, SEEK_CUR) == 3,
+          "pwrite keeps the offset");
+    char end[6] = {};
+    iovec one[1] = {{end, 5}};
+    Check(preadv(descriptor, one, 1, 13) == 5 && memcmp(end, "WORLD", 5) == 0, "preadv");
+    Check(pwritev(descriptor, out, 1, 18) == 6 && pread(descriptor, end, 5, 18) == 5 &&
+              memcmp(end, "hello", 5) == 0,
+          "pwritev");
+    Check(pread(descriptor, word, 1, -1) == -1 && errno == EINVAL, "pread negative offset");
+    int channel[2];
+    Check(pipe(channel) == 0 && pread(channel[0], word, 1, 0) == -1 && errno == ESPIPE,
+          "pread on a pipe");
+    close(channel[0]);
+    close(channel[1]);
+    Check(fchmodat(AT_FDCWD, Path, 0600, 0) == 0, "fchmodat");
+    struct stat status = {};
+    Check(stat(Path, &status) == 0 && (status.st_mode & 0777) == 0600, "fchmodat mode");
+    Check(fchmodat(AT_FDCWD, Path, 0600, AT_SYMLINK_NOFOLLOW) == -1 && errno == ENOTSUP,
+          "fchmodat nofollow");
+    close(descriptor);
+    unlink(Path);
+
+    Check(strcmp(setlocale(LC_ALL, nullptr), "C") == 0 && strcmp(setlocale(LC_ALL, ""), "C") == 0 &&
+              setlocale(LC_CTYPE, "de_DE") == nullptr,
+          "setlocale");
+    const lconv* conventions = localeconv();
+    Check(strcmp(conventions->decimal_point, ".") == 0 && conventions->frac_digits == CHAR_MAX,
+          "localeconv");
+    Check(strcmp(nl_langinfo(CODESET), "UTF-8") == 0 && strcmp(nl_langinfo(MON_2), "February") == 0,
+          "nl_langinfo");
+}
+
 void CheckToolchainFiles()
 {
     constexpr char Folder[] = "/home/toolfiles";
@@ -5509,6 +5567,7 @@ int main(int argc, char** argv)
     {
         CheckToolchainStubs();
         CheckToolchainFiles();
+        CheckVectorsAndLocale();
         printf("libctest: stubs ok, %llu checks of the toolchain stubs passed\n",
                static_cast<unsigned long long>(passed_checks));
         return 0;

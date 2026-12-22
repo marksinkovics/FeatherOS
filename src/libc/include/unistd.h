@@ -55,6 +55,10 @@ int dup(int descriptor);
 int dup2(int descriptor, int target);
 // Offsets past the end of the file fail with EINVAL.
 off_t lseek(int descriptor, off_t offset, int whence);
+// Seek, transfer and seek back: not atomic against other users of the same open file; ESPIPE on a
+// pipe or terminal.
+ssize_t pread(int descriptor, void* buffer, size_t count, off_t offset);
+ssize_t pwrite(int descriptor, const void* buffer, size_t count, off_t offset);
 // Only for a memory object (memfd_create), whose size can be set once: length is rounded up to
 // pages, 0 leaves it empty, and a second call with another size is EINVAL. EFBIG above 256 MiB,
 // ENOMEM past the process's page limit or the system's share for such objects. Any other

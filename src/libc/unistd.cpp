@@ -1,5 +1,6 @@
 #include "libc/file_mode.h"
 #include "libc/syscall_result.h"
+#include "libc/vector_io.h"
 #include "user/syscall.h"
 
 #include <errno.h>
@@ -15,6 +16,7 @@
 #include <sys/reboot.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -148,6 +150,79 @@ ssize_t write(int descriptor, const void* buffer, size_t count)
 {
     return Check<ssize_t>(
         FeatherOS::User::WriteFile(static_cast<uint64_t>(descriptor), buffer, count));
+}
+
+namespace
+{
+
+struct Transfer
+{
+    int descriptor;
+    bool writing;
+};
+
+ssize_t TransferOnce(void* context, void* buffer, size_t count)
+{
+    const auto* transfer = static_cast<const Transfer*>(context);
+    return transfer->writing ? write(transfer->descriptor, buffer, count)
+                             : read(transfer->descriptor, buffer, count);
+}
+
+ssize_t TransferAt(int descriptor, bool writing, const struct iovec* vector, int count,
+                   off_t offset)
+{
+    if (offset < 0)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    const off_t saved = lseek(descriptor, 0, SEEK_CUR);
+    if (saved < 0 || lseek(descriptor, offset, SEEK_SET) < 0)
+    {
+        return -1;
+    }
+    Transfer transfer = {descriptor, writing};
+    const ssize_t result = FeatherOS::LibC::TransferVector(vector, count, TransferOnce, &transfer);
+    const int saved_errno = errno;
+    lseek(descriptor, saved, SEEK_SET);
+    errno = saved_errno;
+    return result;
+}
+
+} // namespace
+
+ssize_t readv(int descriptor, const struct iovec* vector, int count)
+{
+    Transfer transfer = {descriptor, false};
+    return FeatherOS::LibC::TransferVector(vector, count, TransferOnce, &transfer);
+}
+
+ssize_t writev(int descriptor, const struct iovec* vector, int count)
+{
+    Transfer transfer = {descriptor, true};
+    return FeatherOS::LibC::TransferVector(vector, count, TransferOnce, &transfer);
+}
+
+ssize_t preadv(int descriptor, const struct iovec* vector, int count, off_t offset)
+{
+    return TransferAt(descriptor, false, vector, count, offset);
+}
+
+ssize_t pwritev(int descriptor, const struct iovec* vector, int count, off_t offset)
+{
+    return TransferAt(descriptor, true, vector, count, offset);
+}
+
+ssize_t pread(int descriptor, void* buffer, size_t count, off_t offset)
+{
+    struct iovec vector = {buffer, count};
+    return TransferAt(descriptor, false, &vector, 1, offset);
+}
+
+ssize_t pwrite(int descriptor, const void* buffer, size_t count, off_t offset)
+{
+    struct iovec vector = {const_cast<void*>(buffer), count};
+    return TransferAt(descriptor, true, &vector, 1, offset);
 }
 
 int close(int descriptor)
@@ -437,6 +512,25 @@ char* realpath(const char* path, char* resolved)
         return nullptr;
     }
     return buffer;
+}
+
+int fchmodat(int directory, const char* path, mode_t mode, int flags)
+{
+    if ((flags & ~AT_SYMLINK_NOFOLLOW) != 0)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!FromWorkingDirectory(directory, path))
+    {
+        return -1;
+    }
+    if ((flags & AT_SYMLINK_NOFOLLOW) != 0)
+    {
+        errno = ENOTSUP;
+        return -1;
+    }
+    return chmod(path, mode);
 }
 
 void sync()

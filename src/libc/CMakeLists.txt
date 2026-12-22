@@ -26,6 +26,9 @@ add_library(featheros_c STATIC
     big_integer.cpp
     environment_table.cpp
     file_mode.cpp
+    vector_io.cpp
+    locale.cpp
+    locale_data.cpp
     fsstat_table.cpp
     statvfs.cpp
     float_bits.cpp
