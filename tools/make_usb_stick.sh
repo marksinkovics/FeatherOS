@@ -6,6 +6,8 @@
 # volume labelled FEATHERTOOLS that init mounts at /opt (tools/create_toolchain_disk.py);
 # LLVM_TOOLS_DIR=dir copies the LLVM tools from dir/x86_64/ into it (by default those
 # in build/x86_64/ from the lld and llvm-tools actions, if built; LLVM_TOOLS_DIR=none copies none).
+# The SDK (build/x86_64/sdk: headers in /opt/include, libraries and crt0.o in /opt/lib) and clang's
+# freestanding headers (/opt/lib/clang/21/include) are copied in too when present.
 #
 # Limine's menu has "FeatherOS" (the splash and the desktop), "FeatherOS (text console)" (consoles
 # at 1024x768, the fallback) and the text console once for each timer setting to try when the boot
@@ -241,6 +243,8 @@ if [ "$TOOLS_MIB" -ne 0 ]; then
     elif [ -z "${LLVM_TOOLS_DIR:-}" ] && [ -f "$SCRIPT_DIR/../build/x86_64/ld.lld" ]; then
         tools_args=(--tools-dir "$SCRIPT_DIR/../build/x86_64")
     fi
+    [ -d "$SCRIPT_DIR/../build/x86_64/sdk/include/c" ] && tools_args+=(--sdk-dir "$SCRIPT_DIR/../build/x86_64/sdk")
+    [ -d "$SCRIPT_DIR/../deps/llvm/clang/lib/Headers" ] && tools_args+=(--clang-headers "$SCRIPT_DIR/../deps/llvm/clang/lib/Headers")
     python3 "$SCRIPT_DIR/create_toolchain_disk.py" "$tools_volume" --size-mib "$TOOLS_MIB" \
         ${tools_args[@]+"${tools_args[@]}"} --volume-only --version "${TOOLS_VERSION:-toolchain-disk-v1}"
     dd if="$tools_volume" of="$IMAGE" bs=512 seek="$tools_first" conv=notrunc 2>/dev/null

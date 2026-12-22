@@ -54,6 +54,35 @@ def main():
         assert "unrelated" not in out, out
         assert "100755" in out, out
 
+        sdk = work / "sdk"
+        (sdk / "include/c/sys").mkdir(parents=True)
+        (sdk / "include/c/stdio.h").write_text("/* stdio */\n")
+        (sdk / "include/c/sys/types.h").write_text("/* types */\n")
+        (sdk / "lib").mkdir()
+        for name in create_toolchain_disk.SDK_LIBRARIES:
+            (sdk / "lib" / name).write_bytes(b"x")
+        headers = work / "Headers"
+        headers.mkdir()
+        for name in ("stddef.h", "__stddef_size_t.h", "immintrin.h"):
+            (headers / name).write_text("/* h */\n")
+        withsdk = work / "sdk.img"
+        result = build(
+            withsdk,
+            "--size-mib",
+            "32",
+            "--sdk-dir",
+            str(sdk),
+            "--clang-headers",
+            str(headers),
+        )
+        assert result.returncode == 0, result.stderr
+        assert "stdio.h" in listing(withsdk, "/include"), "stdio.h"
+        assert "types.h" in listing(withsdk, "/include/sys"), "types.h"
+        assert "crt0.o" in listing(withsdk, "/lib"), "crt0.o"
+        out = listing(withsdk, "/lib/clang/21/include")
+        assert "stddef.h" in out and "__stddef_size_t.h" in out, out
+        assert "immintrin.h" not in out, out
+
         empty = work / "empty.img"
         assert build(empty, "--size-mib", "32").returncode == 0
         out = listing(empty, "/bin")

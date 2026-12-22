@@ -550,3 +550,19 @@ index cda07e81f..657fc1a14 100644
        break;
      }
      case MachO::LC_RPATH: {
+diff --git a/clang/tools/driver/driver.cpp b/clang/tools/driver/driver.cpp
+index f58747700..5a716f14e 100644
+--- a/clang/tools/driver/driver.cpp
++++ b/clang/tools/driver/driver.cpp
+@@ -67,6 +67,11 @@ using namespace clang::driver;
+ using namespace llvm::opt;
+ 
+ std::string GetExecutablePath(const char *Argv0, bool CanonicalPrefixes) {
++#if defined(__featheros__)
++  // No /proc/self/exe: locate the binary through argv[0] and PATH, so the
++  // resource directory and clang.cfg are found beside it.
++  CanonicalPrefixes = false;
++#endif
+   if (!CanonicalPrefixes) {
+     SmallString<128> ExecutablePath(Argv0);
+     // Do a PATH lookup if Argv0 isn't a valid path.

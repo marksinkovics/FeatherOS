@@ -27,7 +27,27 @@ PROGRAM_MODE = 0o100755
 BLOCK_SIZE = 4096
 MINIMUM_MIB = 16
 DEFAULT_MIB = 1024
-LLVM_TOOLS = ("ld.lld", "llvm-ar", "llvm-mc")
+LLVM_TOOLS = ("ld.lld", "llvm-ar", "llvm-mc", "clang")
+SDK_LIBRARIES = ("libfeatheros_c.a", "crt0.o", "linker.ld")
+CLANG_VERSION = "21"
+# The freestanding headers a C program needs; the rest of clang's Headers
+# directory is intrinsics for the host's CPU (megabytes).
+RESOURCE_HEADERS = (
+    "__stdarg_*.h",
+    "__stddef_*.h",
+    "float.h",
+    "inttypes.h",
+    "iso646.h",
+    "limits.h",
+    "stdalign.h",
+    "stdarg.h",
+    "stdatomic.h",
+    "stdbool.h",
+    "stddef.h",
+    "stdint.h",
+    "stdnoreturn.h",
+    "varargs.h",
+)
 TOOLS_MARGIN_MIB = 16
 
 
@@ -59,6 +79,20 @@ def parse_arguments():
         "copied to /bin, mode 0755",
     )
     parser.add_argument(
+        "--sdk-dir",
+        type=Path,
+        default=None,
+        help="an SDK folder (make_sdk.py): include/c goes to /include, the "
+        "libraries, crt0.o and linker.ld to /lib",
+    )
+    parser.add_argument(
+        "--clang-headers",
+        type=Path,
+        default=None,
+        help="clang's lib/Headers directory: the freestanding headers go to "
+        f"/lib/clang/{CLANG_VERSION}/include (clang's resource directory)",
+    )
+    parser.add_argument(
         "--volume-only",
         action="store_true",
         help="write only the ext4 volume, for a partition made elsewhere",
@@ -66,7 +100,8 @@ def parse_arguments():
     parser.add_argument("--version", default="test")
     arguments = parser.parse_args()
     arguments.tools = find_tools(arguments.tools_dir)
-    needed = needed_mib(arguments.tools)
+    arguments.extra = find_extra(arguments)
+    needed = needed_mib(arguments.tools, arguments.extra)
     if arguments.size_mib is None:
         arguments.size_mib = max(DEFAULT_MIB, needed)
     elif arguments.size_mib < max(MINIMUM_MIB, needed):
@@ -88,12 +123,42 @@ def find_tools(directory):
     ]
 
 
-def needed_mib(tools):
-    """Each tool once, plus ext4 overhead and a margin."""
+def find_extra(arguments):
+    """(source, path under the volume) of the SDK and the clang headers."""
+    extra = []
+    sdk = arguments.sdk_dir
+    if sdk is not None:
+        include = Path(sdk) / "include" / "c"
+        if not include.is_dir():
+            sys.exit(f"create_toolchain_disk.py: {include} is not a directory")
+        for path in sorted(include.rglob("*")):
+            if path.is_file():
+                extra.append(
+                    (path, Path("include") / path.relative_to(include))
+                )
+        for name in SDK_LIBRARIES:
+            path = Path(sdk) / "lib" / name
+            if path.is_file():
+                extra.append((path, Path("lib") / name))
+    headers = arguments.clang_headers
+    if headers is not None:
+        if not Path(headers).is_dir():
+            sys.exit(f"create_toolchain_disk.py: {headers} is not a directory")
+        target = Path("lib/clang") / CLANG_VERSION / "include"
+        for pattern in RESOURCE_HEADERS:
+            for path in sorted(Path(headers).glob(pattern)):
+                extra.append((path, target / path.name))
+    return extra
+
+
+def needed_mib(tools, extra=()):
+    """Each file once, plus ext4 overhead (and a block per small file) and a
+    margin."""
     total = sum(tool.stat().st_size for tool in tools)
-    return (
-        -(-total * 5 // 4 // (1024 * 1024)) + TOOLS_MARGIN_MIB if tools else 0
-    )
+    total += sum(max(path.stat().st_size, BLOCK_SIZE) for path, _ in extra)
+    if not tools and not extra:
+        return 0
+    return -(-total * 5 // 4 // (1024 * 1024)) + TOOLS_MARGIN_MIB
 
 
 def build_tree(source, arguments):
@@ -105,6 +170,11 @@ def build_tree(source, arguments):
         target = source / "bin" / program.name
         shutil.copyfile(program, target)
         target.chmod(0o755)
+    for path, name in arguments.extra:
+        target = source / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+        target.chmod(0o644)
     (source / "VERSION").write_text(arguments.version + "\n")
     for path in [source, *source.rglob("*")]:
         os.utime(

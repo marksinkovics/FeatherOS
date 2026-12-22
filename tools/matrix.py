@@ -31,6 +31,7 @@ TOGGLES = (
     "LLD_TEST",
     "LLVM_AR_MC_TEST",
     "CLANG_TEST",
+    "CLANG_LINK_TEST",
     "LLVMTOOLS_TEST",
     "NINJA_TEST",
     "MIGRATION_TEST",
@@ -879,6 +880,8 @@ CASES = [
     *Both(640, "ninja", NINJA_TEST=ON),
     # clang from that disk (L2).
     *Both(612, "clang", CLANG_TEST=ON),
+    # clang compiles C against the disk's headers, ld.lld links, it runs.
+    *Both(614, "clang_link", CLANG_LINK_TEST=ON),
     # An old disk tightened at its first boot (security design T27).
     *Both(884, "migration", MIGRATION_TEST=ON),
     # The recovery word: a uid 0 shell on tty1 and no services.
@@ -1117,6 +1120,9 @@ LLVM_TOOL_ACTIONS = (
     ("LLD_TEST", "lld"),
     ("LLVM_AR_MC_TEST", "llvm-tools"),
     ("CLANG_TEST", "clang"),
+    ("CLANG_LINK_TEST", "sdk"),
+    ("CLANG_LINK_TEST", "clang"),
+    ("CLANG_LINK_TEST", "lld"),
     ("LLVMTOOLS_TEST", "lld"),
     ("LLVMTOOLS_TEST", "llvm-tools"),
     ("NINJA_TEST", "ninja"),
