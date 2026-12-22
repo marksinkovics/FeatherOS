@@ -150,6 +150,7 @@ add_executable(featheros_unit_tests
     kernel/input/keyboard_tests.cpp
     kernel/input/pointer_tests.cpp
     kernel/ipc/local_socket_tests.cpp
+    kernel/backtrace_tests.cpp
     kernel/boot_options_tests.cpp
     kernel/display/display_tests.cpp
     kernel/display/presenter_tests.cpp
@@ -997,6 +998,8 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/kernel/virtio/virtqueue.cpp"
     "${FEATHEROS_ROOT}/src/kernel/poll.cpp"
     "${FEATHEROS_ROOT}/src/kernel/signals.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/frame_walk.cpp"
+    "${FEATHEROS_ROOT}/src/kernel/symbol_table.cpp"
     "${FEATHEROS_ROOT}/src/kernel/terminal/pseudo_terminal.cpp"
     "${FEATHEROS_ROOT}/src/kernel/terminal/switch_hold.cpp"
     "${FEATHEROS_ROOT}/src/kernel/terminal/terminal.cpp"

@@ -2,6 +2,7 @@
 
 #include "kernel/arch/interrupts.h"
 #include "kernel/arch/serial.h"
+#include "kernel/backtrace.h"
 #include "kernel/console.h"
 
 #include <new>
@@ -18,6 +19,7 @@ __attribute__((noreturn)) void Panic(const char* reason)
     Serial::Write("KERN/PANIC: ");
     Serial::Write(reason == nullptr ? "Unknown reason" : reason);
     Serial::Write("\n");
+    Backtrace::PrintCurrent();
     Console::RevealForPanic(reason == nullptr ? "Unknown reason" : reason);
     HaltCpu();
 }

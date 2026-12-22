@@ -21,6 +21,9 @@ struct ExceptionReport
     uint64_t error_code;
     uint64_t syndrome;
     uint64_t fault_address;
+    uint64_t frame_pointer;
+    // The return address register on AArch64; 0 on x86-64.
+    uint64_t link_register;
 };
 
 void InitializeExceptions();

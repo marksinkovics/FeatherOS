@@ -1,6 +1,7 @@
 #include "exception.h"
 
 #include "kernel/arch/serial.h"
+#include "kernel/backtrace.h"
 #include "kernel/panic.h"
 #if defined(ARCH_x86_64)
 #include "kernel/arch/x86_64/exceptions.h"
@@ -98,6 +99,7 @@ bool TryRecoverTestException(ExceptionReport* report)
     Serial::Write("KERN/EXCEPTION: ");
     Serial::Write(report.name == nullptr ? "Unknown exception" : report.name);
     Serial::Write("\n");
+    Backtrace::PrintFault(report.instruction_pointer, report.link_register, report.frame_pointer);
     Panic("Unhandled CPU exception");
 }
 

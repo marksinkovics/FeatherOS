@@ -66,7 +66,11 @@ else ()
 endif ()
 
 set(SRC
+    ${SRCROOT}/backtrace.cpp
     ${SRCROOT}/exception.cpp
+    ${SRCROOT}/frame_walk.cpp
+    ${SRCROOT}/symbol_blob.cpp
+    ${SRCROOT}/symbol_table.cpp
     ${SRCROOT}/halt.cpp
     ${SRCROOT}/klogger.cpp
     ${SRCROOT}/log_ring.cpp

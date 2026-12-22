@@ -25,6 +25,7 @@ EXPECTED_LIMITS_OUTPUT = (
     "memtest: memory objects ok,",
     # memtest overflow ends at the stack guard page with ExitStatusFault.
     "shell: program terminated by a CPU exception",
+    "KERN/USERFAULT pc 0x",
     "sleep: slept 1.1 s",
     "hardening: 94 checks passed",
     "FROM THE DISK",

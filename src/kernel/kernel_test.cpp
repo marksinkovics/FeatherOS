@@ -3802,6 +3802,26 @@ void TriggerException()
 #endif
 }
 
+// The smoke test looks for these two names in the backtrace.
+[[gnu::noinline]] void BacktraceTestInner(bool fault)
+{
+    if (fault)
+    {
+        TriggerException();
+    }
+    else
+    {
+        Panic("Intentional panic test");
+    }
+    asm volatile("");
+}
+
+[[gnu::noinline]] void BacktraceTestOuter(bool fault)
+{
+    BacktraceTestInner(fault);
+    asm volatile("");
+}
+
 void RunInterruptTest(const void* platform_data)
 {
     (void)platform_data;
@@ -3861,9 +3881,10 @@ void Run(const void* platform_data)
         RunMemoryTests();
         break;
     case Mode::Panic:
-        Panic("Intentional panic test");
+        BacktraceTestOuter(false);
+        break;
     case Mode::Exception:
-        TriggerException();
+        BacktraceTestOuter(true);
         break;
     case Mode::Interrupt:
         RunInterruptTest(platform_data);

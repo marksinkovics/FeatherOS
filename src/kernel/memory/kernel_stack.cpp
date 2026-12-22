@@ -125,4 +125,21 @@ void FreeKernelStack(uint8_t* stack)
     free_stacks = free_stack;
 }
 
+bool KernelStackBounds(uint64_t address, uint64_t* low, uint64_t* high)
+{
+    if (address < StackRegionBase || address >= StackRegionBase + MaximumStackSlots * StackSlotSize)
+    {
+        return false;
+    }
+    const uint64_t slot_base =
+        StackRegionBase + (address - StackRegionBase) / StackSlotSize * StackSlotSize;
+    if (address < slot_base + PageSize)
+    {
+        return false;
+    }
+    *low = slot_base + PageSize;
+    *high = slot_base + StackSlotSize;
+    return true;
+}
+
 } // namespace FeatherOS::Memory

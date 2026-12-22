@@ -37,7 +37,8 @@ EXPECTED_SWIFT_FULL_OUTPUT = (
     "fullhello: 2 distinct words, sum 5050",
     "fullhello: buffer capacity at least 10 true",
     "fullhello/fullhello.swift:33: "
-    "Fatal error: fullhello: failed on purpose\r\n"
+    "Fatal error: fullhello: failed on purpose\r\n",
+    "KERN/USERFAULT pc 0x",
     "shell: program terminated by a CPU exception",
     "reflect: cast square of 4.0\r\n"
     "reflect: cast Circle of 3.0, 0 sides\r\n"

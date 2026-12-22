@@ -5,6 +5,7 @@
 
 #include "kernel/arch/floating_point.h"
 #include "kernel/arch/serial.h"
+#include "kernel/backtrace.h"
 #include "kernel/exception.h"
 #if defined(FEATHEROS_KERNEL_TESTS)
 #include "kernel/kernel_test_mode.h"
@@ -569,10 +570,12 @@ extern "C" void FeatherOS_x86_64_ExceptionDispatch(ExceptionContext* context)
     {
         // A CPU exception in user mode terminates the program instead of the kernel.
         bool kernel_mapping_isolated = false;
+        uint64_t fault_address_for_log = 0;
         if (context->vector == 14)
         {
             uint64_t fault_address;
             asm volatile("mov %%cr2, %0" : "=r"(fault_address));
+            fault_address_for_log = fault_address;
             const bool not_present = (context->error_code & 1) == 0;
             if (not_present && FeatherOS::Process::HandleUserPageFault(user_context, fault_address))
             {
@@ -582,6 +585,9 @@ extern "C" void FeatherOS_x86_64_ExceptionDispatch(ExceptionContext* context)
                                       (context->error_code & 4) != 0 &&
                                       fault_address >= 0xFFFF800000000000;
         }
+        FeatherOS::Backtrace::PrintUserFault(user_context, context->instruction_pointer,
+                                             context->user_stack_pointer, context->rbp, 0,
+                                             fault_address_for_log);
         user_context->exit_status = kernel_mapping_isolated
                                         ? FeatherOS::User::ExitStatusKernelAccessFault
                                         : FeatherOS::User::ExitStatusFault;
@@ -597,6 +603,8 @@ extern "C" void FeatherOS_x86_64_ExceptionDispatch(ExceptionContext* context)
     report.error_code = context->error_code;
     report.syndrome = 0;
     report.fault_address = 0;
+    report.frame_pointer = context->rbp;
+    report.link_register = 0;
     if (context->vector == 14)
     {
         asm volatile("mov %%cr2, %0" : "=r"(report.fault_address));

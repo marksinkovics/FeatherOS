@@ -8,3 +8,14 @@ class CpuException(KernelTest):
     }
     failure = "expected CPU exception was not reported"
     passed = "expected CPU exception was reported over serial"
+
+    def Markers(self):
+        return (b"KERN/BACKTRACE end",)
+
+    def Check(self, result):
+        failure = super().Check(result)
+        if failure:
+            return failure
+        if "BacktraceTestOuter" not in result.output:
+            return "the exception backtrace does not name BacktraceTestOuter"
+        return None

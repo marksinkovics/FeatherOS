@@ -2,6 +2,7 @@
 
 #include "kernel/arch/floating_point.h"
 #include "kernel/arch/serial.h"
+#include "kernel/backtrace.h"
 #include "kernel/exception.h"
 #include "kernel/process.h"
 #include "kernel/panic.h"
@@ -359,6 +360,8 @@ extern "C" void FeatherOS_AArch64_ExceptionDispatch(ExceptionContext* context)
         const bool permission_fault = fault_status >= 0x0D && fault_status <= 0x0F;
         const bool kernel_mapping_isolated =
             exception_class == 0x24 && permission_fault && context->far >= 0xFFFF800000000000;
+        FeatherOS::Backtrace::PrintUserFault(user_context, context->elr, 0, context->registers[29],
+                                             context->registers[30], context->far);
         user_context->exit_status = kernel_mapping_isolated
                                         ? FeatherOS::User::ExitStatusKernelAccessFault
                                         : FeatherOS::User::ExitStatusFault;
@@ -377,6 +380,8 @@ extern "C" void FeatherOS_AArch64_ExceptionDispatch(ExceptionContext* context)
     report.error_code = 0;
     report.syndrome = context->esr;
     report.fault_address = context->far;
+    report.frame_pointer = context->registers[29];
+    report.link_register = context->registers[30];
 #if defined(FEATHEROS_KERNEL_TESTS)
     if (FeatherOS::TryRecoverTestException(&report))
     {
