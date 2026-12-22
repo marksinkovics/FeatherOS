@@ -1,3 +1,4 @@
+#include "alloc_limits.h"
 #include "exit_handlers.h"
 #include "lock.h"
 #include "syscall_result.h"
@@ -205,6 +206,11 @@ int pthread_attr_getdetachstate(const pthread_attr_t* attributes, int* state)
 {
     *state = attributes->detach_state;
     return 0;
+}
+
+int pthread_attr_setstacksize(pthread_attr_t*, size_t size)
+{
+    return FeatherOS::LibC::IsAcceptableStackSize(size) ? 0 : EINVAL;
 }
 
 int pthread_mutex_init(pthread_mutex_t* mutex, const pthread_mutexattr_t* attributes)

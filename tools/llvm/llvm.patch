@@ -189,3 +189,127 @@ index 81f0d7396..e3111c417 100644
  uint64_t raw_os_ostream::current_pos() const { return OS.tellp(); }
 +
 +#endif
+diff --git a/lld/CMakeLists.txt b/lld/CMakeLists.txt
+index 80e2520..054db28 100644
+--- a/lld/CMakeLists.txt
++++ b/lld/CMakeLists.txt
+@@ -200,11 +200,7 @@ if (LLVM_INCLUDE_TESTS)
+ endif()
+ 
+ add_subdirectory(docs)
+-add_subdirectory(COFF)
+ add_subdirectory(ELF)
+-add_subdirectory(MachO)
+-add_subdirectory(MinGW)
+-add_subdirectory(wasm)
+ 
+ add_custom_target(lld-headers)
+ set_target_properties(lld-headers PROPERTIES FOLDER "Misc")
+diff --git a/lld/tools/lld/CMakeLists.txt b/lld/tools/lld/CMakeLists.txt
+index 8498a91..3550ea8 100644
+--- a/lld/tools/lld/CMakeLists.txt
++++ b/lld/tools/lld/CMakeLists.txt
+@@ -27,11 +27,7 @@ endfunction()
+ lld_target_link_libraries(lld
+   PRIVATE
+   lldCommon
+-  lldCOFF
+   lldELF
+-  lldMachO
+-  lldMinGW
+-  lldWasm
+   )
+ 
+ if(NOT LLD_SYMLINKS_TO_CREATE)
+diff --git a/lld/tools/lld/lld.cpp b/lld/tools/lld/lld.cpp
+index d6800fa..bc27f5a 100644
+--- a/lld/tools/lld/lld.cpp
++++ b/lld/tools/lld/lld.cpp
+@@ -66,11 +66,7 @@ static unsigned inTestVerbosity() {
+   return v;
+ }
+ 
+-LLD_HAS_DRIVER(coff)
+ LLD_HAS_DRIVER(elf)
+-LLD_HAS_DRIVER(mingw)
+-LLD_HAS_DRIVER(macho)
+-LLD_HAS_DRIVER(wasm)
+ 
+ int lld_main(int argc, char **argv, const llvm::ToolContext &) {
+   sys::Process::UseANSIEscapeCodes(true);
+@@ -87,7 +83,7 @@ int lld_main(int argc, char **argv, const llvm::ToolContext &) {
+   // exception handling and no memory cleanup on exit.
+   if (!inTestVerbosity()) {
+     int r =
+-        lld::unsafeLldMain(args, llvm::outs(), llvm::errs(), LLD_ALL_DRIVERS,
++        lld::unsafeLldMain(args, llvm::outs(), llvm::errs(), {{lld::Gnu, &lld::elf::link}},
+                            /*exitEarly=*/true);
+     return r;
+   }
+@@ -100,7 +96,7 @@ int lld_main(int argc, char **argv, const llvm::ToolContext &) {
+     inTestOutputDisabled = (i != 1);
+ 
+     // Execute one iteration.
+-    auto r = lldMain(args, llvm::outs(), llvm::errs(), LLD_ALL_DRIVERS);
++    auto r = lldMain(args, llvm::outs(), llvm::errs(), {{lld::Gnu, &lld::elf::link}});
+     if (!r.canRunAgain)
+       exitLld(r.retCode); // Exit now, can't re-execute again.
+ 
+diff --git a/lld/Common/Filesystem.cpp b/lld/Common/Filesystem.cpp
+index c2d364419..8b8da0948 100644
+--- a/lld/Common/Filesystem.cpp
++++ b/lld/Common/Filesystem.cpp
+@@ -128,7 +128,9 @@ std::error_code lld::tryCreateFile(StringRef path) {
+     return std::error_code();
+   if (path == "-")
+     return std::error_code();
+-  return errorToErrorCode(FileOutputBuffer::create(path, 1).takeError());
++  // FeatherOS cannot grow a file with ftruncate, so the on-disk probe would always fail.
++  return errorToErrorCode(
++      FileOutputBuffer::create(path, 1, FileOutputBuffer::F_mmap).takeError());
+ }
+ 
+ // Creates an empty file to and returns a raw_fd_ostream to write to it.
+diff --git a/llvm/tools/llvm-mc/llvm-mc.cpp b/llvm/tools/llvm-mc/llvm-mc.cpp
+index 2d1dbe2f4..2389e999c 100644
+--- a/llvm/tools/llvm-mc/llvm-mc.cpp
++++ b/llvm/tools/llvm-mc/llvm-mc.cpp
+@@ -386,7 +386,7 @@ static int AssembleInput(const char *ProgName, const Target *TheTarget,
+   return Res;
+ }
+ 
+-int main(int argc, char **argv) {
++extern "C" int main(int argc, char **argv) {
+   InitLLVM X(argc, argv);
+ 
+   // Initialize targets and assembly printers/parsers.
+diff --git a/llvm/lib/Support/Path.cpp b/llvm/lib/Support/Path.cpp
+index 6103139ea..99a362380 100644
+--- a/llvm/lib/Support/Path.cpp
++++ b/llvm/lib/Support/Path.cpp
+@@ -1284,6 +1284,10 @@ Error TempFile::keep(const Twine &Name) {
+       remove(TmpName);
+   }
+ #else
++  // FeatherOS refuses to rename an open file.
++  bool Closed = close(FD) != -1;
++  std::error_code CloseEC = errnoAsErrorCode();
++  FD = -1;
+   std::error_code RenameEC = fs::rename(TmpName, Name);
+   if (RenameEC) {
+     // If we can't rename, try to copy to work around cross-device link issues.
+@@ -1298,9 +1302,14 @@ Error TempFile::keep(const Twine &Name) {
+   if (!RenameEC)
+     TmpName = "";
+ 
++#ifdef _WIN32
+   if (close(FD) == -1)
+     return errorCodeToError(errnoAsErrorCode());
+   FD = -1;
++#else
++  if (!Closed)
++    return errorCodeToError(CloseEC);
++#endif
+ 
+   return errorCodeToError(RenameEC);
+ }

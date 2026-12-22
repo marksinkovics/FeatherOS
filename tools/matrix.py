@@ -24,6 +24,10 @@ TOGGLES = (
     "SECURITY_TEST",
     "HEADROOM_TEST",
     "TOOLCHAIN_TEST",
+    "LLVM_LIBCXX_TEST",
+    "LLD_TEST",
+    "LLVM_AR_MC_TEST",
+    "LLVMTOOLS_TEST",
     "MIGRATION_TEST",
     "TIMER_TEST",
     "SCHEDULER_TEST",
@@ -854,6 +858,14 @@ CASES = [
     *Both(234, "headroom", HEADROOM_TEST=ON),
     # A second ext4 disk (FEATHERTOOLS) mounted at /opt (R3 plan).
     *Both(602, "toolchain", TOOLCHAIN_TEST=ON),
+    # l1test against LLVM libc++ (tools/llvm/).
+    *Both(604, "llvm_libcxx", LLVM_LIBCXX_TEST=ON),
+    # The on-device LLVM tools on that disk; skips without LLVM_TOOLS_DIR.
+    *Both(606, "llvmtools", LLVMTOOLS_TEST=ON),
+    # ld.lld on that disk links host-built objects; the result runs.
+    *Both(608, "lld", LLD_TEST=ON),
+    # llvm-ar round trip and llvm-mc assembling an object, on that disk.
+    *Both(610, "llvm_ar_mc", LLVM_AR_MC_TEST=ON),
     # An old disk tightened at its first boot (security design T27).
     *Both(884, "migration", MIGRATION_TEST=ON),
     # The recovery word: a uid 0 shell on tty1 and no services.
@@ -1086,6 +1098,32 @@ def Build(arch, build_type):
     return True
 
 
+LLVM_TOOL_ACTIONS = (("LLD_TEST", "lld"), ("LLVM_AR_MC_TEST", "llvm-tools"))
+
+
+def BuildLlvmTools(cases):
+    wanted = sorted(
+        {
+            (case.arch, action)
+            for case in cases
+            for toggle, action in LLVM_TOOL_ACTIONS
+            if (case.settings or {}).get(toggle) == "ON"
+        }
+    )
+    for arch, action in wanted:
+        log_path = os.path.join(MATRIX_DIR, f"build-{arch}-{action}.log")
+        status = RunLogged(
+            ["bash", BUILD_SCRIPT, "--arch", arch, action],
+            Environment(arch, "Debug"),
+            log_path,
+        )
+        if status != 0:
+            print(f"FAIL  {action} {arch} (log: {log_path})")
+            return False
+        print(f"ok    {action} {arch}", flush=True)
+    return True
+
+
 def FailureLines(log_path):
     with open(log_path, encoding="utf-8", errors="replace") as log:
         lines = log.read().splitlines()
@@ -1099,7 +1137,10 @@ def FailureLines(log_path):
 
 def Skipped(log_path):
     with open(log_path, encoding="utf-8", errors="replace") as log:
-        return any("SKIP:" in line for line in log)
+        for line in log:
+            if "SKIP:" in line:
+                return line.strip()
+    return None
 
 
 def RunCase(case, print_lock):
@@ -1115,9 +1156,9 @@ def RunCase(case, print_lock):
     )
     seconds = time.monotonic() - started
     with print_lock:
-        if status == 0 and Skipped(log_path):
+        if status == 0 and (skipped := Skipped(log_path)):
             print(
-                f"skip  {case.name}: no UEFI firmware (see its log)",
+                f"skip  {case.name}: {skipped.removeprefix('SKIP:').strip()}",
                 flush=True,
             )
         elif status == 0:
@@ -1211,6 +1252,8 @@ def main():
     if not args.no_build:
         builds = sorted({(case.arch, case.build_type) for case in cases})
         if not all(Build(arch, build_type) for arch, build_type in builds):
+            return 1
+        if not BuildLlvmTools(cases):
             return 1
     print_lock = threading.Lock()
     ordered = sorted(cases, key=lambda case: -case.Weight())

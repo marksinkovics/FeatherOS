@@ -14,7 +14,7 @@ set(FEATHEROS_PROGRAMS
     umount:umount ln:ln readlink:readlink df:df sync:sync fbtest:fbtest fbdemo:fbdemo fbbench:fbbench fontview:fontview
     uicard:uicard hwreport:hwreport lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
     compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements dragtest:dragtest
-    chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest mounttest:mounttest limittest:limittest viewtest:viewtest settest:settest sudo:sudo su:su service:service sysconf:sysconf
+    chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest mounttest:mounttest limittest:limittest viewtest:viewtest settest:settest sudo:sudo su:su service:service sysconf:sysconf withpages:withpages
     trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app viewer:viewer taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot portal:desktop/portal/portal_main portaltest:portaltest grantprobe:grantprobe
     timezone:timezone
 )
@@ -679,6 +679,49 @@ endforeach ()
 foreach (entry ${FEATHEROS_START_PROGRAMS})
     featheros_add_program(${entry})
 endforeach ()
+
+# Programs built against LLVM's libc++ (tools/llvm/build_runtime.sh) instead of src/libcxx, so
+# they need a Swift toolchain's clang and the sources build.sh fetches into deps/llvm.
+set(FEATHEROS_LLVM_PROGRAMS
+    l1test:l1test
+)
+set(FEATHEROS_LLVM_RUNTIME_DIR ${CMAKE_BINARY_DIR}/llvm-runtime)
+if (FEATHEROS_SWIFTC AND EXISTS ${PROJECT_SOURCE_DIR}/deps/llvm/runtimes)
+    get_filename_component(llvm_toolchain_bin ${FEATHEROS_SWIFTC} DIRECTORY)
+    set(llvm_tools ${PROJECT_SOURCE_DIR}/tools/llvm)
+    file(GLOB_RECURSE llvm_libc_headers CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/src/libc/include/*.h)
+    set(llvm_archives ${FEATHEROS_LLVM_RUNTIME_DIR}/libc++.a
+        ${FEATHEROS_LLVM_RUNTIME_DIR}/libc++abi.a
+        ${FEATHEROS_LLVM_RUNTIME_DIR}/libclang_rt.builtins.a)
+    add_custom_command(OUTPUT ${llvm_archives}
+        COMMAND ${llvm_tools}/build_runtime.sh ${ARCH} ${llvm_toolchain_bin}
+            ${FEATHEROS_LLVM_RUNTIME_DIR}
+        DEPENDS ${llvm_tools}/build_runtime.sh ${llvm_tools}/common.sh ${llvm_tools}/llvm.patch
+            ${llvm_libc_headers}
+        COMMENT "LLVM libc++, libc++abi and compiler-rt builtins"
+        VERBATIM)
+    add_custom_target(featheros_llvm_runtime DEPENDS ${llvm_archives})
+    # clang and ld.lld build these: LLVM's headers need clang, and the featheros_* targets are
+    # GCC's. build_program.sh adds libc++'s include directory ahead of the C library's.
+    foreach (entry ${FEATHEROS_LLVM_PROGRAMS})
+        string(REPLACE ":" ";" parts ${entry})
+        list(GET parts 0 name)
+        list(GET parts 1 source)
+        set(elf ${CMAKE_BINARY_DIR}/programs/${name}-${ARCH}.elf)
+        add_custom_command(OUTPUT ${elf}
+            COMMAND ${llvm_tools}/build_program.sh ${ARCH} ${llvm_toolchain_bin}
+                ${FEATHEROS_LLVM_RUNTIME_DIR} ${CMAKE_BUILD_TYPE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/${source}.cpp ${elf}
+                ${USER_LINKER_SCRIPT} $<TARGET_OBJECTS:featheros_crt0> $<TARGET_FILE:featheros_c>
+            DEPENDS ${llvm_tools}/build_program.sh ${llvm_tools}/common.sh
+                ${CMAKE_CURRENT_SOURCE_DIR}/${source}.cpp ${llvm_archives} ${USER_LINKER_SCRIPT}
+                featheros_crt0 featheros_c
+            DEPFILE ${elf}.d
+            COMMENT "Building ${name} against LLVM libc++"
+            VERBATIM)
+        add_custom_target(user_${name} ALL DEPENDS ${elf})
+    endforeach ()
+endif ()
 
 set(FEATHEROS_SWIFTC "" CACHE FILEPATH "swiftc from a swift.org toolchain, for Swift programs")
 set(FEATHEROS_SWIFT_SOURCE ${PROJECT_SOURCE_DIR}/deps/swift CACHE PATH

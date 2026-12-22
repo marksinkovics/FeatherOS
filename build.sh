@@ -69,7 +69,11 @@ _usage() {
     printf 'login on tty2 to tty4). The default is desktop for iso, run, debug and all, text where a test runs (as SPLASH); text writes nothing.\n'
     printf 'SECURITY_TEST=ON runs sectest, whose checks start as user 1000 with SpawnWith (refused operations, narrowing rights, descriptor limits, process IDs), and viewtest, whose children are confined to a view (file calls, SpawnWith errors, a link race, a passed descriptor, /proc/<pid>/view).\n'
     printf 'HEADROOM_TEST=ON runs sectest headroom as uid 0: 4 MiB of recursion on the main stack, 512 MiB of heap under a page limit that needs Identity, a heap just under the 1 GiB ceiling given back, an 8 KiB environment and a 16 KiB command line.\n'
+    printf 'LLVMTOOLS_TEST=ON with LLVM_TOOLS_DIR=<dir> (holding <arch>/ld.lld, llvm-ar, llvm-mc) puts those tools on the FEATHERTOOLS disk and runs each with --version from /opt/bin; it skips without them.\n'
     printf 'TOOLCHAIN_TEST=ON attaches a second ext4 disk labelled FEATHERTOOLS (tools/create_toolchain_disk.py), mounts it at /opt, runs a program from /opt/bin and writes to /opt/work.\n'
+    printf 'LLD_TEST=ON runs ld.lld (built by the lld action, tools/llvm/build_lld.sh) from a FEATHERTOOLS disk under a 1 GiB page limit: --version, --help, and a link of two host-built objects on the device (--mmap-output-file) that is then run.\n'
+    printf 'LLVM_AR_MC_TEST=ON runs llvm-ar (archive create, list, extract) and llvm-mc (assemble to an ELF object) from a FEATHERTOOLS disk under a 1 GiB page limit (built by the llvm-tools action, tools/llvm/build_tools.sh).\n'
+    printf 'LLVM_LIBCXX_TEST=ON runs l1test, a program built against LLVM'"'"'s libc++ and libc++abi (tools/llvm/) instead of src/libcxx: containers, threads, futures, atomics and random engines.\n'
     printf 'LOGIN_TEST=ON boots the ext4 root of the test disk with login on tty1 (init.d/login on the disk): wrong passwords refused, the right one gives a user shell, exit gives a new prompt.\n'
     printf 'LOGIN_FALLBACK_TEST=ON leaves /system/init.conf out of the initramfs: init must start /system/login on tty1 and no uid 0 shell.\n'
     printf 'MIGRATION_TEST=ON boots twice on a root from before owners and modes were enforced: init lists what it would change and applies it after a key.\n'
@@ -87,7 +91,7 @@ _usage() {
     printf 'POLISH_TEST=ON runs desktop with the shell and checks its notices; POLISH_PART=states (default): the almost-full disk and an app that quit; scale (with SCALE=200 SCREEN=1920x1080): the desktop, the gallery, a Terminal and the login screen against guirender.\n'
     printf 'SESSION_TEST=ON boots the session=desktop image headless with a password on the account (the disk'"'"'s feather) and checks the login and lock screens against guirender session (build it with ./build.sh unit-test first); SESSION_PART=lock (a wrong and a right password, Super+L, keys and a click that must not reach the window under the lock, the greeter, the compositor and desktop killed while locked; the default) session (no password and the desktop shell: log out, a hung window, log in again, restart, shut down) refuse (the same disk: an unsaved Notes cancels a log out, Log Out Anyway ends it) idle (the same disk with lock.idle=1: a key postpones the lock, then it locks and Enter opens) power (the same disk: the ACPI power button, pressed through QMP, opens the shell'"'"'s Shut Down dialog once, x86-64 only) zone (a password and /etc/timezone: the login and lock screens show local time) autologin (the password account with autologin=feather: the start-up login, lock, log out, a desktop restart and a second boot) restart (the compositor killed under the Calculator, also while locked: the window comes back with its digits) or mount (no password: T26, a hostile ext4 stick mounted, unmounted and ejected through desktop, and T30'"'"'s refused callers).\n'
     printf 'LIMINE_TIMEOUT=N makes the ISO'"'"'s Limine wait N seconds at its menu (default 0, which hides it).\n'
-    printf 'Actions: build, iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
+    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
     printf '         benchmark, debug, desktop, all, clean, fullclean, command-line (prints what iso, or with\n'
     printf '         command-line-smoke what smoke, would put on the kernel command line and in limine.conf)\n'
 }
@@ -500,6 +504,77 @@ _fetch_swift_runtime_sources() {
     fi
 }
 
+# LLVM's libc++, libc++abi and compiler-rt builtins (and, in later steps, lld), from the tag of the
+# Swift release the pinned toolchain came from. tools/llvm/llvm.patch is applied again from a clean
+# tree whenever it changes.
+_fetch_llvm_sources() {
+    local llvm="$SCRIPT_DIR/deps/llvm"
+    local patch="$SCRIPT_DIR/tools/llvm/llvm.patch"
+    local applied="$SCRIPT_DIR/deps/llvm.patch.applied"
+    if [ ! -d "$llvm/.git" ]; then
+        _print "Fetching the LLVM sources ($SWIFT_SOURCE_TAG)"
+        rm -f "$applied"
+        git clone --branch="$SWIFT_SOURCE_TAG" --depth=1 --filter=blob:none --no-checkout \
+            https://github.com/swiftlang/llvm-project.git "$llvm"
+    fi
+    # Set every time, so a clone made with an older list gets what is added to it.
+    git -C "$llvm" sparse-checkout set --no-cone /cmake/ /third-party/ /llvm/ /lld/ /libcxx/ \
+        /libcxxabi/ /runtimes/ /compiler-rt/ /libunwind/ /libc/
+    git -C "$llvm" checkout --quiet
+    if ! cmp -s "$patch" "$applied"; then
+        _print "Patching the LLVM sources"
+        git -C "$llvm" checkout --quiet -- .
+        git -C "$llvm" clean -fdq
+        git -C "$llvm" apply "$patch"
+        cp "$patch" "$applied"
+    fi
+}
+
+# The LLVM runtime archives for ARCH, in build/<arch>/llvm-runtime (CMake runs the same script
+# when a program that links them is built).
+llvm_runtime() {
+    _require_arch
+    _require_tools git cmake ninja
+    local swiftc
+    if ! swiftc=$(_swift_compiler); then
+        _err "The LLVM runtime needs a Swift toolchain's clang (swiftly or SWIFTC)."
+        exit 1
+    fi
+    _fetch_llvm_sources
+    "$SCRIPT_DIR/tools/llvm/build_runtime.sh" "$ARCH" "$(dirname "$swiftc")" \
+        "$(_build_dir)/llvm-runtime"
+}
+
+# An ELF-only ld.lld for ARCH in build/<arch>/ld.lld, built from deps/llvm against our libc and the
+# LLVM runtime (a stripped binary; it is on no image by default).
+lld() {
+    _require_arch
+    _require_tools git cmake ninja
+    local swiftc
+    if ! swiftc=$(_swift_compiler); then
+        _err "ld.lld needs a Swift toolchain's clang (swiftly or SWIFTC)."
+        exit 1
+    fi
+    build
+    llvm_runtime
+    "$SCRIPT_DIR/tools/llvm/build_lld.sh" "$ARCH" "$(dirname "$swiftc")" "$(_build_dir)"
+    "$SCRIPT_DIR/tools/llvm/build_linktest.sh" "$ARCH" "$(dirname "$swiftc")" "$(_build_dir)"
+}
+
+# llvm-ar and llvm-mc for ARCH in build/<arch>/ (stripped, ELF only, no lld; on no image by default).
+llvm_tools() {
+    _require_arch
+    _require_tools git cmake ninja
+    local swiftc
+    if ! swiftc=$(_swift_compiler); then
+        _err "llvm-ar and llvm-mc need a Swift toolchain's clang (swiftly or SWIFTC)."
+        exit 1
+    fi
+    build
+    llvm_runtime
+    "$SCRIPT_DIR/tools/llvm/build_tools.sh" "$ARCH" "$(dirname "$swiftc")" "$(_build_dir)"
+}
+
 build() {
     _require_arch
     _require_tools git make cmake ninja
@@ -534,6 +609,7 @@ build() {
         _print "No Swift toolchain (swiftly or SWIFTC), so the Swift programs are skipped"
     else
         _fetch_swift_runtime_sources
+        _fetch_llvm_sources
     fi
 
     local build_dir
@@ -1020,6 +1096,18 @@ smoke_test() {
     if _is_on "${TOOLCHAIN_TEST:-OFF}"; then
         smoke_args+=(--expect-toolchain)
     fi
+    if _is_on "${LLVM_LIBCXX_TEST:-OFF}"; then
+        smoke_args+=(--expect-llvm-libcxx)
+    fi
+    if _is_on "${LLD_TEST:-OFF}"; then
+        smoke_args+=(--expect-lld)
+    fi
+    if _is_on "${LLVM_AR_MC_TEST:-OFF}"; then
+        smoke_args+=(--expect-llvm-ar-mc)
+    fi
+    if _is_on "${LLVMTOOLS_TEST:-OFF}"; then
+        smoke_args+=(--expect-llvmtools)
+    fi
     if _is_on "${SHELL_UI_TEST:-OFF}"; then
         smoke_args+=(--expect-shell-ui)
     fi
@@ -1325,6 +1413,15 @@ for action in "${ACTIONS[@]}"; do
         build)
             build
             ;;
+        llvm-runtime)
+            llvm_runtime
+            ;;
+        lld)
+            lld
+            ;;
+        llvm-tools)
+            llvm_tools
+            ;;
         iso)
             iso
             ;;
@@ -1334,6 +1431,12 @@ for action in "${ACTIONS[@]}"; do
         test)
             KERNEL_TESTS=ON
             build
+            if _is_on "${LLD_TEST:-OFF}"; then
+                lld
+            fi
+            if _is_on "${LLVM_AR_MC_TEST:-OFF}"; then
+                llvm_tools
+            fi
             iso
             smoke_test
             ;;

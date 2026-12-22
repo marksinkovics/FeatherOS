@@ -54,3 +54,31 @@
 - Matrix: `l1test` (B1), `ld.lld --version`, link pair, `llvm-ar` round trip, `llvm-mc` assemble-and-run, all both architectures, on the toolchain disk (`TOOLCHAIN_TEST`-style second NVMe disk).
 - Unit: host tests for each libc addition.
 - Cadence per CLAUDE.md: affected cases while working, full matrix at the end of B1 and at the end of L1.
+
+## Run notes
+
+- L1a-c (2026-12-22): ELF-only `ld.lld` builds for both architectures (`./build.sh --arch <arch> lld`, `LLD_TEST=ON` case `lld`): stripped 55,850,264 B x86-64, 51,513,864 B aarch64 (the LTO code generators stay linked, so only 2.6 MB less than the full lld); no unresolved symbols after `dladdr` and `pthread_attr_setstacksize` went into libc. `--version` and `--help` pass in QEMU on both under `withpages 262144`.
+- First-run finding: `operator new(size, align_val_t(4))` called `posix_memalign`, which refuses alignments below 8, so LLVM's `allocate_buffer` reported "out of memory"; libc now clamps. Not added to the matrix (left for L1g).
+- L1f (2026-12-22): `./build.sh --arch <arch> llvm-tools` (`tools/llvm/build_tools.sh`) builds stripped `llvm-ar` and `llvm-mc` (X86 and AArch64, no lld): 11,519,920 / 13,649,432 B x86-64, 11,189,640 / 13,250,784 B aarch64; no unresolved symbols. Case `llvm_ar_mc` (610/611, `LLVM_AR_MC_TEST=ON`): `rcs`, `t`, `x` round trip and `llvm-mc -filetype=obj` pass on both.
+- L1f findings: `llvm-mc`'s `main` needed `extern "C"` (`-ffreestanding` mangles it); `TempFile::keep` renamed an open file, which the kernel refuses with EBUSY, so `llvm.patch` closes it first (needed by any LLVM tool that writes through a temp file). Not run: linking the assembled object (L1d's lane).
+
+## L1d audit
+
+lld 21 (ELF) file calls against libc and kernel, 2026-12-20. Source read: spike LLVM tree `FileOutputBuffer.cpp`, `MemoryBuffer.cpp`, `Unix/Path.inc`, lld `Writer.cpp`.
+
+| Call | State | Effect on lld |
+|---|---|---|
+| `open` O_CREAT/O_EXCL/O_TRUNC, `read`, `write`, `lseek`, `close` | work (libctest) | LLVM temp names use `createUniqueFile` (O_EXCL), not `mkstemp` |
+| `stat`, `fstat`, `lstat`, `realpath`, `chmod`, `unlink`, `rename` | work; rename over an existing file works, an open file gives EBUSY | none |
+| `mkstemp`, `mkdtemp`, `fsync`, `fdatasync` | were missing; added (`temporary_file.cpp`, `unistd.cpp`) | not used by lld; ports need them |
+| `mmap` of a file | EINVAL (MAP_PRIVATE) or ENODEV (MAP_SHARED) | inputs: `MemoryBuffer` falls back to read, so costs one heap copy of each input |
+| `ftruncate` on a file | EINVAL (kernel truncates memory objects only); `O_TRUNC` works; shrink-only exists in `VFS::Truncate`, grow does not (`CoreDriver::Truncate` refuses `new_size > size`) | BLOCKS the default output path: `createOnDiskBuffer` does temp file, `ftruncate` to the full size, `mmap`, and only a failed `mmap` falls back; a failed `ftruncate` is a hard error |
+| `lseek` past the end | EINVAL (`VFS::Seek`); no sparse files | not used by the in-memory output path |
+| `fchmod` | ENOSYS | only `setPermissions(FD)`; the output mode comes from `open(..., 0777)` and `chmod(path)` works |
+| `pread`, `pwrite` | absent | LLVM guards `pread` with `HAVE_PREAD`; the `lseek` + `read` branch is used |
+| `fcntl` F_SETLK, `madvise`, `msync`, `mprotect` | stubs | harmless |
+| 10-60 MB writes | 8 MiB write and read-back on the writable `/home` ext volume passes (libctest `stubs`); 60 MB, ext4 toolchain disk and FAT not run | the toolchain disk is ext4 (`/opt`), not FAT |
+
+Decision: no kernel change. lld must run with `--mmap-output-file` (flag `F_mmap` selects the in-memory buffer: anonymous `mmap`, then `open(CD_CreateAlways, 0777)` and one write at commit, no temp file, no `ftruncate`). L1c/L1g launch lines and any wrapper pass it; patching the default in `lld/ELF/Driver.cpp` is the alternative. Optional later: file `ftruncate` grow in `CoreDriver` (R2/L1e), a QEMU case needed.
+- L1d/L1e (2026-12-22): on-device link of `crt0.o`, two host-built objects and `libfeatheros_c.a` with `--mmap-output-file` runs and prints the right sum on both architectures (matrix 608/609, `LLD_TEST=ON`, `@/opt/lib/link.rsp`). One patch was needed: `tryCreateFile` probed the output with an on-disk buffer (`ftruncate` EINVAL) before any `--mmap-output-file` took effect; `llvm.patch` passes `F_mmap` there. The shell drops characters from a long typed line, hence the response file.
+- Measured (x86-64 TCG, QEMU shared with other jobs): the link needs between 15000 and 16384 pages (about 60-64 MiB, the 14,300-page image included); `--version` runs at 14500. Wall time 5-8 s for the link, 0.3-3.5 s for `--version` (cold or warm). 262144 pages is ample for objects this small; the larger link (`libctest` objects) is not measured, so R2 stays open.

@@ -442,6 +442,8 @@ add_executable(featheros_unit_tests
     libc/fsstat_table_tests.cpp
     libc/heap_allocator_tests.cpp
     libc/heap_sort_tests.cpp
+    libc/temporary_name_tests.cpp
+    libc/alloc_limits_tests.cpp
     libc/hosts_file_tests.cpp
     libc/identity_tests.cpp
     libc/integer_parse_tests.cpp
@@ -551,6 +553,8 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/libc/dns_message.cpp"
     "${FEATHEROS_ROOT}/src/libc/environment_table.cpp"
     "${FEATHEROS_ROOT}/src/libc/file_mode.cpp"
+    "${FEATHEROS_ROOT}/src/libc/temporary_name.cpp"
+    "${FEATHEROS_ROOT}/src/libc/alloc_limits.cpp"
     "${FEATHEROS_ROOT}/src/libc/fsstat_table.cpp"
     "${FEATHEROS_ROOT}/src/libc/copy_bytes.cpp"
     "${FEATHEROS_ROOT}/src/libc/directory_stream.cpp"
@@ -1286,6 +1290,9 @@ add_dependencies(featheros_unit_tests png_dump)
 add_test(NAME graphics.png_oracle
     COMMAND python3 -I "${FEATHEROS_ROOT}/tools/png_check.py" "$<TARGET_FILE:png_dump>"
         "${CMAKE_CURRENT_BINARY_DIR}/png-oracle")
+
+add_test(NAME tools.toolchain_disk
+    COMMAND python3 "${FEATHEROS_ROOT}/tools/check_toolchain_disk.py")
 
 # The image decoder against tools/image_corpus.py: Python writes the files and the expected pixels.
 add_executable(image_decode

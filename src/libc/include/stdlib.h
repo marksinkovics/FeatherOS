@@ -78,6 +78,14 @@ void* bsearch(const void* key, const void* base, size_t count, size_t size,
 // resolved, in resolved (PATH_MAX bytes) or, when that is null, in a buffer from malloc.
 char* realpath(const char* path, char* resolved);
 
+// Replace the six trailing 'X' of path with letters and digits so that the name is new, then
+// create it: mkstemp a regular file (O_RDWR | O_CREAT | O_EXCL, mode 0600) and return its
+// descriptor, mkdtemp a directory (mode 0700) and return path. A path that does not end in
+// "XXXXXX" is EINVAL; any other failure leaves path as it was given. Up to 100 names are tried
+// before EEXIST.
+int mkstemp(char* path);
+char* mkdtemp(char* path);
+
 char* getenv(const char* name);
 int setenv(const char* name, const char* value, int overwrite);
 int unsetenv(const char* name);

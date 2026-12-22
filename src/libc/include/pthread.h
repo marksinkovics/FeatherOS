@@ -3,6 +3,7 @@
 
 #include <sys/cdefs.h>
 
+#include <stddef.h>
 #include <time.h>
 
 typedef unsigned long pthread_t;
@@ -78,6 +79,8 @@ int pthread_attr_init(pthread_attr_t* attributes);
 int pthread_attr_destroy(pthread_attr_t* attributes);
 int pthread_attr_setdetachstate(pthread_attr_t* attributes, int state);
 int pthread_attr_getdetachstate(const pthread_attr_t* attributes, int* state);
+// The kernel picks the stack size: the value is checked and ignored.
+int pthread_attr_setstacksize(pthread_attr_t* attributes, size_t size);
 
 int pthread_mutex_init(pthread_mutex_t* mutex, const pthread_mutexattr_t* attributes);
 int pthread_mutex_destroy(pthread_mutex_t* mutex);

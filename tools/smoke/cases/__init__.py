@@ -19,6 +19,10 @@ from smoke.cases.interrupt import Interrupt
 from smoke.cases.ipc import Ipc
 from smoke.cases.keyboard import Keyboard
 from smoke.cases.keymap import Keymap
+from smoke.cases.lld import Lld
+from smoke.cases.llvm_ar_mc import LlvmArMc
+from smoke.cases.llvm_libcxx import LlvmLibcxx
+from smoke.cases.llvmtools import LlvmTools
 from smoke.cases.login import Login, LoginFallback
 from smoke.cases.memory import Memory
 from smoke.cases.migration import Migration
@@ -106,11 +110,32 @@ SWITCHES = {
         "Run sectest headroom as uid 0: a 4 MiB deep stack, 512 MiB and 1 GiB "
         "page limits, an 8 KiB environment and a 16 KiB command line",
     ),
+    "llvm-libcxx": (
+        LlvmLibcxx,
+        "Run l1test, a program built against LLVM's libc++, libc++abi and "
+        "compiler-rt builtins instead of src/libcxx: containers, threads, "
+        "futures, atomics and random engines",
+    ),
+    "lld": (
+        Lld,
+        "Run ld.lld (./build.sh lld) from the FEATHERTOOLS disk under a "
+        "1 GiB page limit: --version and --help",
+    ),
+    "llvm-ar-mc": (
+        LlvmArMc,
+        "Run llvm-ar (./build.sh llvm-tools) to create, list and extract an "
+        "archive, and llvm-mc to assemble an object, from the toolchain disk",
+    ),
     "toolchain": (
         Toolchain,
         "Mount the ext4 partition of a second NVMe disk (FEATHERTOOLS) at "
         "/opt, run a program from /opt/bin, write to /opt/work and read it "
         "back after a remount",
+    ),
+    "llvmtools": (
+        LlvmTools,
+        "Run ld.lld, llvm-ar and llvm-mc --version from the toolchain disk "
+        "(skipped without LLVM_TOOLS_DIR/<arch>/ binaries)",
     ),
     "timer": (Timer, "Expect the architecture-specific periodic timer test"),
     "scheduler": (Scheduler, "Expect cooperative task switching to pass"),

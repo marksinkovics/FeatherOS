@@ -12,7 +12,7 @@ repos:
       - id: trailing-whitespace
         # Upstream licence texts stay byte-exact (their SHA-256 is pinned), and so does the Quill
         # oracle, whose empty last fields are tabs.
-        exclude: ^(tools/llvm-spike/.*\.patch$|tools/fonts/sources/|initramfs/fonts/|tests/unit/user/data/quill_oracle\.txt$)
+        exclude: ^(tools/llvm/.*\.patch$|tools/fonts/sources/|initramfs/fonts/|tests/unit/user/data/quill_oracle\.txt$)
 
   - repo: local
     hooks:

@@ -34,6 +34,9 @@ add_library(featheros_c STATIC
     format.cpp
     heap_allocator.cpp
     heap_sort.cpp
+    temporary_file.cpp
+    temporary_name.cpp
+    alloc_limits.cpp
     identity.cpp
     math_functions.cpp
     scan.cpp

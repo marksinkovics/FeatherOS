@@ -135,6 +135,15 @@ Optimization brought two fixes:
 - GCC turns the loops inside `memset` and `memcpy` into calls to themselves. `src/kernel/string/memory_functions.cpp` and `src/libc/string.cpp` turn that off with `#pragma GCC optimize("no-tree-loop-distribute-patterns")`. It is a pragma rather than a flag, because clang-tidy reads the compile commands and does not know the flag.
 - AArch64 shifts `unsigned __int128` values right through libgcc's `__lshrti3`, which the C library provides in `src/libc/compiler_runtime.cpp`.
 
+## LLVM's C++ runtime
+
+`tools/llvm/` builds LLVM's libc++, libc++abi and compiler-rt builtins for user space, next to (not instead of) `src/libcxx`. Programs in `FEATHEROS_LLVM_PROGRAMS` (`src/user/CMakeLists.txt`; today `l1test`, matrix 604 and 605 `llvm_libcxx`, `LLVM_LIBCXX_TEST=ON`) link them. They need the pinned Swift toolchain's clang and ld.lld, so they are skipped when `build.sh` finds no Swift toolchain, like the Swift programs.
+
+- **Sources:** `build.sh` clones `swiftlang/llvm-project` at the `swift-<.swift-version>-RELEASE` tag, shallow and sparse, into `deps/llvm` (git-ignored), and applies `tools/llvm/llvm.patch` the way it applies `swift.patch`: `deps/llvm.patch.applied` holds the copy last applied, and a different patch is applied again from a clean tree.
+- **Runtime:** `./build.sh --arch <arch> llvm-runtime` (CMake runs the same script before a program that links it) calls `tools/llvm/build_runtime.sh`, which writes `libc++.a`, `libc++abi.a` and `libclang_rt.builtins.a` to `build/<arch>/llvm-runtime/`. libc++abi lacks `cxa_guard`, `cxa_virtual` and `stdlib_new_delete`, which `src/libc` provides. CMake configures again only when a stamp of the patch, the scripts and `clang --version` changes; ninja then rebuilds what a libc header change touches, and a second run takes about a second. Localization, wide characters, exceptions, RTTI (except libc++abi's `private_typeinfo`), the filesystem library and the unwinder are off.
+- **Programs:** `tools/llvm/build_program.sh` compiles with `-nostdinc++` and libc++'s headers ahead of `src/libc/include`, and links `crt0`, the program, libc++, libc++abi, `libfeatheros_c.a` and the builtins with ld.lld, because the GCC targets cannot read LLVM's headers.
+- **Not wired yet:** `llvm.patch` also holds the edits lld needs (`stubs-inc/`, `featheros_compat.cpp`, `cfg-lld.sh`, `ldwrap.py`); `docs/plans/spike-l1-libs.md` records that spike.
+
 ## AArch64 Target
 
 The cross-toolchain builder installs under `~/.local` by default and does not need `sudo`. It adds `~/.local/bin` to `PATH` when building. Build the AArch64 cross-compiler, then select that target for each build action:

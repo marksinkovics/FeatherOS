@@ -21,3 +21,8 @@ char* dlerror()
     static char message[] = "dynamic loading is not supported";
     return message;
 }
+
+int dladdr(const void* /*address*/, Dl_info* /*info*/)
+{
+    return 0;
+}

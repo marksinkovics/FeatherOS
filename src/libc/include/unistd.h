@@ -64,6 +64,9 @@ int ftruncate(int descriptor, off_t length);
 int unlink(const char* path);
 int rmdir(const char* path);
 void sync(void);
+// Both flush every filesystem, as sync does, after checking that descriptor is open (EBADF).
+int fsync(int descriptor);
+int fdatasync(int descriptor);
 // The target of a symbolic link, cut to size bytes without a terminator; EINVAL for anything else.
 ssize_t readlink(const char* path, char* buffer, size_t size);
 // target is stored as given and need not exist. EPERM where the filesystem cannot hold links

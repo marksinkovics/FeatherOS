@@ -5340,6 +5340,85 @@ void CheckToolchainStubs()
     Check(wait4(-1, &status, WNOHANG, &usage) == -1 && errno == ECHILD, "wait4");
 }
 
+// What a linker does with its files: temp file next to the output, a large write, rename over the
+// output, path chmod, and a file mapping that must fail so readers fall back to read.
+void CheckToolchainFiles()
+{
+    constexpr char Folder[] = "/home/toolfiles";
+    constexpr size_t Chunk = 65536;
+    constexpr size_t Chunks = 128;
+    rmdir(Folder);
+    Check(mkdir(Folder, 0755) == 0, "toolfiles mkdir");
+
+    char name[64];
+    snprintf(name, sizeof(name), "%s/a.outXXXXXX", Folder);
+    char fixed[] = "/home/toolfiles/noXX";
+    Check(mkstemp(fixed) == -1 && errno == EINVAL && strcmp(fixed, "/home/toolfiles/noXX") == 0,
+          "mkstemp bad template");
+    const int descriptor = mkstemp(name);
+    struct stat status = {};
+    Check(descriptor >= 0 && strcmp(name + strlen(name) - 6, "XXXXXX") != 0 &&
+              fstat(descriptor, &status) == 0 && S_ISREG(status.st_mode) && status.st_size == 0 &&
+              (status.st_mode & 0777) == 0600,
+          "mkstemp creates an empty 0600 file");
+    Check(open(name, O_RDWR | O_CREAT | O_EXCL, 0600) == -1 && errno == EEXIST, "O_EXCL on it");
+
+    auto* block = static_cast<unsigned char*>(malloc(Chunk));
+    bool written = block != nullptr;
+    for (size_t chunk = 0; written && chunk < Chunks; ++chunk)
+    {
+        for (size_t index = 0; index < Chunk; ++index)
+        {
+            block[index] = static_cast<unsigned char>(chunk * 7 + index);
+        }
+        written = write(descriptor, block, Chunk) == static_cast<ssize_t>(Chunk);
+    }
+    Check(written && fstat(descriptor, &status) == 0 &&
+              status.st_size == static_cast<off_t>(Chunk * Chunks) && fsync(descriptor) == 0 &&
+              fsync(-1) == -1 && errno == EBADF,
+          "write 8 MiB, fstat and fsync");
+    bool verified =
+        block != nullptr && lseek(descriptor, 0, SEEK_END) == static_cast<off_t>(Chunk * Chunks);
+    const size_t checked[] = {0, 77, Chunks - 1};
+    for (const size_t chunk : checked)
+    {
+        const auto position = static_cast<off_t>(chunk * Chunk);
+        verified = verified && lseek(descriptor, position, SEEK_SET) == position &&
+                   read(descriptor, block, Chunk) == static_cast<ssize_t>(Chunk);
+        for (size_t index = 0; verified && index < Chunk; index += 4093)
+        {
+            verified = block[index] == static_cast<unsigned char>(chunk * 7 + index);
+        }
+    }
+    Check(verified, "lseek and read back inside the large file");
+
+    void* mapped = mmap(nullptr, Chunk, PROT_READ, MAP_PRIVATE, descriptor, 0);
+    Check(mapped == MAP_FAILED, "mmap of a file fails, so readers fall back to read");
+    free(block);
+    Check(close(descriptor) == 0, "close the large file");
+
+    char output[64];
+    snprintf(output, sizeof(output), "%s/a.out", Folder);
+    Check(rename(name, output) == 0 && stat(name, &status) == -1 && errno == ENOENT &&
+              stat(output, &status) == 0 && status.st_size == static_cast<off_t>(Chunk * Chunks),
+          "rename the temp file to the output");
+    const int again = open(output, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    Check(again >= 0 && fstat(again, &status) == 0 && status.st_size == 0 &&
+              write(again, "done", 4) == 4 && close(again) == 0 && chmod(output, 0755) == 0 &&
+              stat(output, &status) == 0 && status.st_size == 4 && (status.st_mode & 0100) != 0,
+          "truncate by open, rewrite and chmod the output");
+    char resolved[PATH_MAX];
+    Check(realpath(output, resolved) != nullptr && strcmp(resolved, output) == 0, "realpath");
+
+    char folder[] = "/home/toolfiles/dirXXXXXX";
+    Check(mkdtemp(folder) == folder && stat(folder, &status) == 0 && S_ISDIR(status.st_mode) &&
+              rmdir(folder) == 0,
+          "mkdtemp");
+    Check(unlink(output) == 0 && stat(output, &status) == -1 && errno == ENOENT &&
+              rmdir(Folder) == 0,
+          "unlink the output and remove the folder");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -5413,6 +5492,7 @@ int main(int argc, char** argv)
     if (argc == 2 && strcmp(argv[1], "stubs") == 0)
     {
         CheckToolchainStubs();
+        CheckToolchainFiles();
         printf("libctest: stubs ok, %llu checks of the toolchain stubs passed\n",
                static_cast<unsigned long long>(passed_checks));
         return 0;

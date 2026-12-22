@@ -444,6 +444,22 @@ void sync()
     Check<int>(FeatherOS::User::SyncFilesystems());
 }
 
+int fsync(int descriptor)
+{
+    struct stat status;
+    if (fstat(descriptor, &status) != 0)
+    {
+        return -1;
+    }
+    sync();
+    return 0;
+}
+
+int fdatasync(int descriptor)
+{
+    return fsync(descriptor);
+}
+
 int rmdir(const char* path)
 {
     return Check<int>(FeatherOS::User::RemoveDirectory(path));

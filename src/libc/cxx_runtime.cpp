@@ -1,3 +1,4 @@
+#include "libc/alloc_limits.h"
 #include "libc/exit_handlers.h"
 #include "libc/lock.h"
 
@@ -38,6 +39,15 @@ uint8_t* GuardDone(int64_t* guard)
 int* GuardState(int64_t* guard)
 {
     return reinterpret_cast<int*>(guard) + 1;
+}
+
+void* AlignedAllocation(size_t size, std::align_val_t alignment)
+{
+    void* pointer = nullptr;
+    const size_t bytes =
+        FeatherOS::LibC::AlignedAllocationAlignment(static_cast<size_t>(alignment));
+    posix_memalign(&pointer, bytes, size == 0 ? 1 : size);
+    return pointer;
 }
 
 } // namespace
@@ -180,8 +190,7 @@ void operator delete[](void* pointer, size_t) noexcept
 // The forms for types aligned beyond what malloc guarantees, which the containers call.
 void* operator new(size_t size, std::align_val_t alignment)
 {
-    void* pointer = nullptr;
-    posix_memalign(&pointer, static_cast<size_t>(alignment), size == 0 ? 1 : size);
+    void* pointer = AlignedAllocation(size, alignment);
     return CheckAllocation(pointer);
 }
 
@@ -192,8 +201,7 @@ void* operator new[](size_t size, std::align_val_t alignment)
 
 void* operator new(size_t size, std::align_val_t alignment, const std::nothrow_t&) noexcept
 {
-    void* pointer = nullptr;
-    posix_memalign(&pointer, static_cast<size_t>(alignment), size == 0 ? 1 : size);
+    void* pointer = AlignedAllocation(size, alignment);
     return pointer;
 }
 

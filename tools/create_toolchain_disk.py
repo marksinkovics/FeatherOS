@@ -26,12 +26,19 @@ FILE_MODE = 0o100644
 PROGRAM_MODE = 0o100755
 BLOCK_SIZE = 4096
 MINIMUM_MIB = 16
+DEFAULT_MIB = 1024
+LLVM_TOOLS = ("ld.lld", "llvm-ar", "llvm-mc")
+TOOLS_MARGIN_MIB = 16
 
 
 def parse_arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
-    parser.add_argument("--size-mib", type=int, default=1024)
+    parser.add_argument(
+        "--size-mib",
+        type=int,
+        help=f"default {DEFAULT_MIB}, or more when --tools-dir needs it",
+    )
     parser.add_argument(
         "--staging",
         type=Path,
@@ -45,15 +52,48 @@ def parse_arguments():
         help="a file copied to /bin, mode 0755 (for tests)",
     )
     parser.add_argument(
+        "--tools-dir",
+        type=Path,
+        default=None,
+        help="a directory with ld.lld, llvm-ar and llvm-mc (any subset) "
+        "copied to /bin, mode 0755",
+    )
+    parser.add_argument(
         "--volume-only",
         action="store_true",
         help="write only the ext4 volume, for a partition made elsewhere",
     )
     parser.add_argument("--version", default="test")
     arguments = parser.parse_args()
-    if arguments.size_mib < MINIMUM_MIB:
-        sys.exit(f"create_toolchain_disk.py: at least {MINIMUM_MIB} MiB")
+    arguments.tools = find_tools(arguments.tools_dir)
+    needed = needed_mib(arguments.tools)
+    if arguments.size_mib is None:
+        arguments.size_mib = max(DEFAULT_MIB, needed)
+    elif arguments.size_mib < max(MINIMUM_MIB, needed):
+        sys.exit(
+            f"create_toolchain_disk.py: --size-mib {arguments.size_mib} is "
+            f"too small, at least {max(MINIMUM_MIB, needed)} MiB"
+        )
     return arguments
+
+
+def find_tools(directory):
+    if directory is None:
+        return []
+    directory = Path(directory)
+    if not directory.is_dir():
+        sys.exit(f"create_toolchain_disk.py: {directory} is not a directory")
+    return [
+        directory / name for name in LLVM_TOOLS if (directory / name).is_file()
+    ]
+
+
+def needed_mib(tools):
+    """Each tool once, plus ext4 overhead and a margin."""
+    total = sum(tool.stat().st_size for tool in tools)
+    return (
+        -(-total * 5 // 4 // (1024 * 1024)) + TOOLS_MARGIN_MIB if tools else 0
+    )
 
 
 def build_tree(source, arguments):
@@ -61,7 +101,7 @@ def build_tree(source, arguments):
         (source / directory).mkdir(parents=True, exist_ok=True)
     if arguments.staging is not None:
         shutil.copytree(arguments.staging, source, dirs_exist_ok=True)
-    for program in arguments.program:
+    for program in [*arguments.tools, *arguments.program]:
         target = source / "bin" / program.name
         shutil.copyfile(program, target)
         target.chmod(0o755)
