@@ -6,11 +6,11 @@ Hobby kernel for **x86-64 and AArch64**, booted by Limine, freestanding C/C++ + 
 
 One short line per item; summaries in `docs/status.md`, full records in `docs/milestones/`.
 
-- **On `main`:** M1–M16, M19 Part 2, M19 Part 1 (read-only FAT32/exFAT), M20–M30 (M28 Part 3 optional), M32–M45, M48, M49, M51, M52, M54.1 slices 0-1, the rights lane, Task Manager, games in windows, the on-device toolchain prep (per-spawn page limits, ext labels, libc gaps for libc++ and lld). Details: `docs/status.md`, `docs/milestones/`.
+- **On `main`:** M1–M16, M19 Part 2, M19 Part 1 (read-only FAT32/exFAT), M20–M30 (M28 Part 3 optional), M32–M45, M48, M49, M51, M52, M54.1 slices 0-1, the rights lane, Task Manager, games in windows, the on-device toolchain prep (per-spawn page limits, ext labels, libc gaps), L1: LLVM libc++ runtime, `ld.lld`, `llvm-ar`, `llvm-mc` built for user space (`./build.sh --arch <arch> llvm-runtime|lld|llvm-tools`, `tools/llvm/`) and run in QEMU. Details: `docs/status.md`, `docs/milestones/`.
 - **Open:** the owner's M45 laptop run (`docs/hardware.md`); no T480 check of the 2026-12-17 tree; clang-tidy not run on compositor restart survival and eject.
 - **Planned:** M19 Part 1 rest (NTFS, writes), M31, GUI M46 (`docs/plans/gui-plan.md`); M45b and M47 deferred; M50 is an idea.
-- **Next:** L1, `ld.lld`, `llvm-ar`, `llvm-mc` on the device (`docs/plans/l1-lld.md`): lanes on `feat/llvm-deps` (L1a-c), `feat/l1-fileio` (L1d), `feat/l1-tooldisk` (L1g), unmerged. Flaky matrix cases with proposed harness fixes: `105_aarch64_usb_tablet`, `apps_fileslist` (aarch64).
-- **Known gaps:** the unit-test binary aborts in a filesystem test in one process (passes per case under ctest). `tools/weekly.sh` (clang-tidy, ASan+UBSan, TSan) has not run since the 2026-12-20 merges.
+- **Next:** L1 rest (`docs/plans/l1-lld.md`): L1e on a larger link (the `libctest` objects; the small link needs about 64 MiB) and the R2 decision (file-backed `mmap`), real tools on the FEATHERTOOLS disk (`LLVM_TOOLS_DIR`, matrix 606/607 skip until set), `--version` patterns of `llvmtools` unchecked; L3 (C/C++ on the device) and L4 (Swift frontend) are out of scope of L1.
+- **Known gaps:** the unit-test binary aborts in a filesystem test in one process (passes per case under ctest). `tools/weekly.sh` ran clean on `main` 2026-12-22.
 - **Known hard limits:** `docs/limits.md`. Read it before changing a size, a limit or a filesystem, storage, network or process behaviour.
 
 ## Branches
