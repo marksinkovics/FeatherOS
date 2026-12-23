@@ -919,8 +919,8 @@ CASES = [
     # swift-frontend compiles an Embedded Swift file, ld.lld links it and
     # it runs (L4 1-2).
     *Both(712, "swift_emb", SWIFT_EMBEDDED_TEST=ON),
-    *Both(713, "swift_emb_big", SWIFT_EMBEDDED_BIG_TEST=ON),
-    *Both(714, "swift_full", SWIFT_FULL_TEST=ON),
+    *Both(714, "swift_emb_big", SWIFT_EMBEDDED_BIG_TEST=ON),
+    *Both(716, "swift_full", SWIFT_FULL_TEST=ON),
     # An old disk tightened at its first boot (security design T27).
     *Both(884, "migration", MIGRATION_TEST=ON),
     # The recovery word: a uid 0 shell on tty1 and no services.

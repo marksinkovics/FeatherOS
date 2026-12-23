@@ -1,6 +1,6 @@
 # L4 stages 1 and 2: Embedded Swift compiled, linked and run on the device
 
-Matrix 712 `swift_emb` (hello), 713 `swift_emb_big` (130-line file), 714 `swift_full` (full Swift hello, experiment). Both architectures. Smoke cases `swiftemb`, `swiftembbig`, `swiftfull` in `tools/smoke/cases/swiftemb.py`; toggles `SWIFT_EMBEDDED_TEST`, `SWIFT_EMBEDDED_BIG_TEST`, `SWIFT_FULL_TEST`.
+Matrix 712/713 `swift_emb` (hello), 714/715 `swift_emb_big` (130-line file), 716/717 `swift_full` (full Swift hello, experiment). Both architectures. Smoke cases `swiftemb`, `swiftembbig`, `swiftfull` in `tools/smoke/cases/swiftemb.py`; toggles `SWIFT_EMBEDDED_TEST`, `SWIFT_EMBEDDED_BIG_TEST`, `SWIFT_FULL_TEST`.
 
 ## Invocation (response file, first token `-frontend`; the frontend expands `@file` itself)
 
