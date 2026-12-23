@@ -73,6 +73,8 @@ _usage() {
     printf 'HEADROOM_TEST=ON runs sectest headroom as uid 0: 4 MiB of recursion on the main stack, 512 MiB of heap under a page limit that needs Identity, a heap just under the 1 GiB ceiling given back, an 8 KiB environment and a 16 KiB command line.\n'
     printf 'SWIFT_EMBEDDED_TEST=ON compiles an Embedded Swift file on the device with swift-frontend, links it with ld.lld and runs it (needs the lld and swift-frontend actions).\n'
     printf 'SWIFT_FULL_TEST=ON the same with a full (not Embedded) Swift hello file.\n'
+    printf 'SWIFT_FULL_BIG_TEST=ON compiles a 150-line full-Swift program (SWIFT_FULL_BIG_OPT=O for -O) and compares its output with a host run.\n'
+    printf 'SWIFT_FULL_PROBE_TEST=ON compiles three full-Swift probe programs (actors and task groups, regex literals, property wrappers and result builders) with -O.\n'
     printf 'SWIFT_EMBEDDED_BIG_TEST=ON the same with a 130-line file (protocols, generics, arrays).\n'
     printf 'SWIFT_FRONTEND_TEST=ON runs swift-frontend -version (built by the swift-frontend action) from a FEATHERTOOLS disk under a 512 MiB page limit.\n'
     printf 'SWIFT_PLUGIN_TEST=ON runs the swift-syntax macro plugin (built by the swift-syntax action, SWIFT_SYNTAX_OPT=Onone|O) from a FEATHERTOOLS disk: canned handshake and #stringify messages go in on stdin, the expanded source comes back.\n'
@@ -1340,6 +1342,12 @@ smoke_test() {
     if _is_on "${SWIFT_FULL_TEST:-OFF}"; then
         smoke_args+=(--expect-swiftfull)
     fi
+    if _is_on "${SWIFT_FULL_BIG_TEST:-OFF}"; then
+        smoke_args+=(--expect-swiftfullbig)
+    fi
+    if _is_on "${SWIFT_FULL_PROBE_TEST:-OFF}"; then
+        smoke_args+=(--expect-swiftfullprobe)
+    fi
     if _is_on "${NINJA_TEST:-OFF}"; then
         smoke_args+=(--expect-ninja)
     fi
@@ -1708,7 +1716,9 @@ for action in "${ACTIONS[@]}"; do
             fi
             if _is_on "${LLD_TEST:-OFF}" || _is_on "${SWIFT_EMBEDDED_TEST:-OFF}" \
                 || _is_on "${SWIFT_EMBEDDED_BIG_TEST:-OFF}" \
-                || _is_on "${SWIFT_FULL_TEST:-OFF}"; then
+                || _is_on "${SWIFT_FULL_TEST:-OFF}" \
+                || _is_on "${SWIFT_FULL_BIG_TEST:-OFF}" \
+                || _is_on "${SWIFT_FULL_PROBE_TEST:-OFF}"; then
                 lld
             fi
             if _is_on "${SWIFT_PLUGIN_TEST:-OFF}"; then
@@ -1716,7 +1726,9 @@ for action in "${ACTIONS[@]}"; do
             fi
             if _is_on "${SWIFT_FRONTEND_TEST:-OFF}" || _is_on "${SWIFT_EMBEDDED_TEST:-OFF}" \
                 || _is_on "${SWIFT_EMBEDDED_BIG_TEST:-OFF}" \
-                || _is_on "${SWIFT_FULL_TEST:-OFF}"; then
+                || _is_on "${SWIFT_FULL_TEST:-OFF}" \
+                || _is_on "${SWIFT_FULL_BIG_TEST:-OFF}" \
+                || _is_on "${SWIFT_FULL_PROBE_TEST:-OFF}"; then
                 clang
                 swift_frontend
             fi

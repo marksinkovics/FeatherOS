@@ -122,6 +122,9 @@ class SwiftEmbedded(Case):
     def Source(self):
         return SOURCE
 
+    def Stage(self, work, lib, triple):
+        pass
+
     def Start(self):
         build_dir = Path(self.args.build_dir)
         tools = [build_dir / "swift-frontend", build_dir / "ld.lld"]
@@ -142,6 +145,7 @@ class SwiftEmbedded(Case):
         lib = self.staging / "lib"
         lib.mkdir()
         (lib / "link.rsp").write_text(self.link_response)
+        self.Stage(work, lib, triple)
         toolchain_disk.BuildDisk(
             self.image,
             VERSION,
@@ -235,10 +239,96 @@ class SwiftFull(SwiftEmbedded):
     compile_response = FULL_COMPILE_RESPONSE_FILE
     link_response = FULL_LINK_RESPONSE_FILE
     full = True
-    compile_pages = {"x86_64": 41000, "aarch64": 131072}
-    link_pages = {"x86_64": 52500, "aarch64": 131072}
+    compile_pages = {"x86_64": 41000, "aarch64": 42000}
+    link_pages = {"x86_64": 52500, "aarch64": 68300}
     image_name = "swift-full.img"
     passed = "swift-frontend compiled a full-Swift file, ld.lld linked it"
 
     def Source(self):
         return FULL_SOURCE
+
+
+class SwiftFullBig(SwiftFull):
+    """150-line full-Swift program; SWIFT_FULL_BIG_OPT=O compiles with -O."""
+
+    expected = "swift-full-big-ok"
+    also_expected = tuple(
+        (Path(__file__).parent / "swiftfull_big.expected")
+        .read_text()
+        .splitlines()
+    )
+    compile_response = FULL_COMPILE_RESPONSE_FILE.replace(
+        "-Onone",
+        "-O" if os.environ.get("SWIFT_FULL_BIG_OPT") == "O" else "-Onone",
+    ).replace("-module-name hello", "-module-name big")
+    compile_pages = {"x86_64": 48300, "aarch64": 46250}
+    link_pages = {"x86_64": 52500, "aarch64": 68300}
+    image_name = "swift-full-big.img"
+    timeout = 900
+    passed = (
+        "swift-frontend compiled a full-Swift program (String, Array, "
+        "Dictionary, Set, generics, protocols, enums, closures, errors, lazy "
+        "sequences), ld.lld linked it and its output matched the host run"
+    )
+
+    def Source(self):
+        return (Path(__file__).parent / "swiftfull_big.swift").read_text()
+
+
+PROBES = ("p2", "p3", "p4", "p5", "p6", "p8")
+if os.environ.get("SWIFT_FULL_PROBE_ALL"):
+    PROBES = ("p1", "p7") + PROBES
+
+
+class SwiftFullProbe(SwiftFull):
+    """Concurrency, regex, and property wrapper/result builder programs."""
+
+    timeout = 1500
+    image_name = "swift-full-probe.img"
+    passed = (
+        "swift-frontend compiled three full-Swift probe programs (actors and "
+        "task groups; regex literals and builders; property wrappers, result "
+        "builders, key paths, Mirror), ld.lld linked them and they ran"
+    )
+
+    def Stage(self, work, lib, triple):
+        directory = Path(__file__).parent / "swiftprobe"
+        for name in PROBES:
+            (work / f"{name}.swift").write_text(
+                (directory / f"{name}.swift").read_text()
+            )
+            response = (
+                FULL_COMPILE_RESPONSE_FILE.replace("hello", name)
+                .replace("-Onone", "-O")
+                .format(triple=triple)
+                + "\n"
+            )
+            (work / f"{name}.rsp").write_text(response)
+            (lib / f"{name}.rsp").write_text(
+                FULL_LINK_RESPONSE_FILE.replace("hello", name)
+            )
+
+    def Script(self, session):
+        lines = ["sleep 2", "uptime"]
+        for name in PROBES:
+            lines += [
+                f"echo probe {name}",
+                "withpages 131072 /opt/bin/swift-frontend "
+                f"@/opt/work/{name}.rsp",
+                "uptime",
+                f"withpages 131072 /opt/bin/ld.lld @/opt/lib/{name}.rsp",
+                "uptime",
+                f"/opt/work/{name}",
+            ]
+        lines.append(f"echo {DONE}")
+        return Lines(("\n".join(lines) + "\n").encode())
+
+    def Check(self, result):
+        if PANIC_MARKER in result.output:
+            return f"the kernel panicked{result.limit_note}"
+        for name in PROBES:
+            if f"{name}-ok" not in result.output.replace(
+                f"echo {name}-ok", ""
+            ):
+                return f"probe {name} did not run{result.limit_note}"
+        return None

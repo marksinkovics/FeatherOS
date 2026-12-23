@@ -7,7 +7,6 @@
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <time.h>
 
 namespace swift {
 int mainEntry(int argc, const char** argv);
@@ -17,14 +16,6 @@ int mainEntry(int argc, const char** argv);
 extern "C" int main(int argc, char** argv)
 {
     return swift::mainEntry(argc, const_cast<const char**>(argv));
-}
-
-// [libc-gap] clock(): docs/plans/l4-libc-gaps.md; used by swift-parse-test timing only.
-extern "C" clock_t clock(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return static_cast<clock_t>(ts.tv_sec) * 1000000 + ts.tv_nsec / 1000;
 }
 
 // [no-swift-syntax] Called only from ASTGen's Swift code, which this build leaves out.

@@ -64,7 +64,13 @@ from smoke.cases.splash import PARTS as SPLASH_PARTS
 from smoke.cases.splash import CaseFor as SplashCase
 from smoke.cases.storage import Storage
 from smoke.cases.storage_policy import StoragePolicy
-from smoke.cases.swiftemb import SwiftEmbedded, SwiftEmbeddedBig, SwiftFull
+from smoke.cases.swiftemb import (
+    SwiftEmbedded,
+    SwiftEmbeddedBig,
+    SwiftFull,
+    SwiftFullBig,
+    SwiftFullProbe,
+)
 from smoke.cases.swiftfrontend import SwiftFrontend
 from smoke.cases.swiftplugin import SwiftPlugin
 from smoke.cases.timer import Timer
@@ -227,6 +233,16 @@ SWITCHES = {
         SwiftFull,
         "swift-frontend compiles a full-Swift (not Embedded) hello file on "
         "the toolchain disk, ld.lld links it, it runs (experiment)",
+    ),
+    "swiftfullbig": (
+        SwiftFullBig,
+        "swift-frontend compiles a 150-line full-Swift program on the "
+        "toolchain disk, ld.lld links it, its output matches the host run",
+    ),
+    "swiftfullprobe": (
+        SwiftFullProbe,
+        "swift-frontend compiles three full-Swift probe programs (actors, "
+        "regex, wrappers/builders/key paths), ld.lld links them, they run",
     ),
     "swiftfrontend": (
         SwiftFrontend,

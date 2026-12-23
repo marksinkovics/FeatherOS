@@ -1,0 +1,20 @@
+rect with area 12
+SQUARE 5
+total area 37.0
+tokens 5 true [big.Token.number(12), big.Token.plus, big.Token.word("ab"), big.Token.times, big.Token.number(7)]
+bad character -
+caught empty
+fox 2
+the 3
+[3, 4] 5 [1, 2]
+9 zebra -1
+b 1
+failed empty
+3
+[0, 1, 1, 2, 3, 5, 8, 13, 21, 34]
+[4, 16, 36, 64]
+swift-on-the-device ["SWIFT", "ON", "THE", "DEVICE"] ["on", "the", "swift", "device"]
+sum 5050 zip ["1swift", "2on", "3the", "4device"]
+SOrehtaeF ,olleH 16 true hello, featheros
+[0, 1, 2] [1, 4, 7]
+43 nil ff swift-full-big-ok

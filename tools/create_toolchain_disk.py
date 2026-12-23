@@ -62,6 +62,7 @@ SWIFT_FULL_MODULES = (
     "_Concurrency",
     "_RegexParser",
     "_StringProcessing",
+    "RegexBuilder",
 )
 SWIFT_FULL_LINK_INPUTS = (
     "Swift.o",
