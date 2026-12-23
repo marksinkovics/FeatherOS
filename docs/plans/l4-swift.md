@@ -90,13 +90,13 @@ Order by value: 0a decides everything. Stages 1 and 2 give "Embedded Swift on th
 
 0a, time-boxed to 3 days: configure and compile the Swift C++ libraries (not the link) against LLVM libc++ and our libc, and count errors by group. It covers the largest unknowns at once: the build system's OS handling, what Swift's C++ needs from the C++ library, and what extra fetch size the sources cost. Run 0b (the Swift-in-Swift part) in parallel the same week; it needs only the host toolchain. Skip any run on the device until a binary exists.
 
-## 5. Questions for the owner
+## 5. Owner decisions (2026-12-22)
 
-1. Is "no macros, no swift-syntax" acceptable on the device (no `@Observable`, `#Preview`, `Testing`)? It removes about 50 MB and the plugin-process problem.
-2. Does `src/libcxx` stay out of it (LLVM libc++ for the compiler, as for clang)? The Swift compiler's C++ is larger than clang's and `src/libcxx` gaps would block stage 0.
-3. Fetch cost: the `swiftlang/swift` repo adds an unmeasured amount (a shallow sparse clone, as `deps/llvm` is, but with the compiler directories); `cmark` a few MB. Acceptable in `deps/`?
-4. Memory ceiling: 65,536 pages for Embedded and 131,072 for full Swift while measuring, or a single 262,144 default, as `docs/plans/l3-clangxx.md` set for clang?
-5. Which architecture first: x86-64 alone for stage 1, or both from the start (as L1 to L3 did, at twice the build time)?
+1. Macros are needed: swift-syntax stays in, so the device gets `@Observable`, `#Preview` and `Testing`. Macros run as separate plugin executables (`-load-plugin-executable`, spawned with `posix_spawn`), not by `dlopen`; the plugin servers are built with our existing full-Swift support. This adds a stage after 3 and about 50 MB to the toolchain disk.
+2. The compiler is built against LLVM's libc++, as clang is; `src/libcxx` stays out of it.
+3. The compiler sources and `cmark` are fetched into `deps/` as a pinned shallow sparse clone, patched with a file in `tools/`.
+4. Both architectures from the start, as L1 to L3 did.
+5. Memory ceiling: not asked; assume 131,072 pages while measuring, then fix it from the numbers.
 
 ## Not measured
 
