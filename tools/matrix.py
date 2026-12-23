@@ -33,6 +33,7 @@ TOGGLES = (
     "CLANG_TEST",
     "CLANG_LINK_TEST",
     "CLANG_BIG_TEST",
+    "CLANGXX_TEST",
     "LLVMTOOLS_TEST",
     "NINJA_TEST",
     "MIGRATION_TEST",
@@ -893,6 +894,8 @@ CASES = [
     *Both(614, "clang_link", CLANG_LINK_TEST=ON),
     # clang compiles 2000 functions, ld.lld links, it runs (95 s on AArch64).
     *Both(650, "clang_big", CLANG_BIG_TEST=ON),
+    # clang compiles C++ against our libcxx, ld.lld links it, it runs (L3).
+    *Both(616, "clangxx", CLANGXX_TEST=ON),
     # An old disk tightened at its first boot (security design T27).
     *Both(884, "migration", MIGRATION_TEST=ON),
     # The recovery word: a uid 0 shell on tty1 and no services.
@@ -1137,6 +1140,9 @@ LLVM_TOOL_ACTIONS = (
     ("CLANG_BIG_TEST", "sdk"),
     ("CLANG_BIG_TEST", "clang"),
     ("CLANG_BIG_TEST", "lld"),
+    ("CLANGXX_TEST", "sdk"),
+    ("CLANGXX_TEST", "clang"),
+    ("CLANGXX_TEST", "lld"),
     ("LLVMTOOLS_TEST", "lld"),
     ("LLVMTOOLS_TEST", "llvm-tools"),
     ("NINJA_TEST", "ninja"),

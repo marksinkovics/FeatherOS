@@ -28,7 +28,12 @@ BLOCK_SIZE = 4096
 MINIMUM_MIB = 16
 DEFAULT_MIB = 1024
 LLVM_TOOLS = ("ld.lld", "llvm-ar", "llvm-mc", "clang")
-SDK_LIBRARIES = ("libfeatheros_c.a", "crt0.o", "linker.ld")
+SDK_LIBRARIES = (
+    "libfeatheros_c.a",
+    "libfeatheros_cxx.a",
+    "crt0.o",
+    "linker.ld",
+)
 CLANG_VERSION = "21"
 # The freestanding headers a C program needs; the rest of clang's Headers
 # directory is intrinsics for the host's CPU (megabytes).
@@ -82,8 +87,9 @@ def parse_arguments():
         "--sdk-dir",
         type=Path,
         default=None,
-        help="an SDK folder (make_sdk.py): include/c goes to /include, the "
-        "libraries, crt0.o and linker.ld to /lib",
+        help="an SDK folder (make_sdk.py): include/c goes to /include, "
+        "include/c++ to /include/c++, the libraries, crt0.o and linker.ld "
+        "to /lib",
     )
     parser.add_argument(
         "--clang-headers",
@@ -135,6 +141,12 @@ def find_extra(arguments):
             if path.is_file():
                 extra.append(
                     (path, Path("include") / path.relative_to(include))
+                )
+        cxx = Path(sdk) / "include" / "c++"
+        for path in sorted(cxx.rglob("*")) if cxx.is_dir() else ():
+            if path.is_file():
+                extra.append(
+                    (path, Path("include/c++") / path.relative_to(cxx))
                 )
         for name in SDK_LIBRARIES:
             path = Path(sdk) / "lib" / name

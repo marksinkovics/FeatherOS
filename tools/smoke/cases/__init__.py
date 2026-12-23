@@ -7,6 +7,7 @@ from smoke.cases.apps import Apps
 from smoke.cases.calc import Calc
 from smoke.cases.clang import Clang
 from smoke.cases.clang_link import ClangBig, ClangLink
+from smoke.cases.clangxx import Clangxx
 from smoke.cases.compositor import Compositor
 from smoke.cases.compositor_hostile import CompositorHostile
 from smoke.cases.compositor_stats import CompositorStats
@@ -139,6 +140,11 @@ SWITCHES = {
         ClangBig,
         "Compile a 2000-function C file with clang on the FEATHERTOOLS "
         "disk, link it with ld.lld and run it",
+    ),
+    "clangxx": (
+        Clangxx,
+        "Compile a C++ file with clang on the FEATHERTOOLS disk against our "
+        "libcxx, link it with ld.lld and run it",
     ),
     "llvm-ar-mc": (
         LlvmArMc,
