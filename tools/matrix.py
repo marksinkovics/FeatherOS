@@ -47,6 +47,7 @@ TOGGLES = (
     "NINJA_TEST",
     "ZLIB_TEST",
     "SH_TEST",
+    "ONDEVICE_BUILD_TEST",
     "MIGRATION_TEST",
     "TIMER_TEST",
     "SCHEDULER_TEST",
@@ -908,6 +909,8 @@ CASES = [
     # zlib as libz.a: checksums, compress, gzip, a 1 MiB deflate (D4).
     *Both(740, "zlib", ZLIB_TEST=ON),
     *Both(730, "sh", SH_TEST=ON),
+    # ninja builds a C++ project on the device (D5 plan).
+    *Both(720, "ondevice_build", ONDEVICE_BUILD_TEST=ON),
     # clang from that disk (L2).
     *Both(612, "clang", CLANG_TEST=ON),
     # clang compiles C against the disk's headers, ld.lld links, it runs.
@@ -1197,6 +1200,11 @@ LLVM_TOOL_ACTIONS = (
     ("SWIFT_FULL_TEST", "swift-frontend"),
     ("NINJA_TEST", "ninja"),
     ("ZLIB_TEST", "zlib"),
+    ("ONDEVICE_BUILD_TEST", "sdk"),
+    ("ONDEVICE_BUILD_TEST", "clang"),
+    ("ONDEVICE_BUILD_TEST", "lld"),
+    ("ONDEVICE_BUILD_TEST", "llvm-tools"),
+    ("ONDEVICE_BUILD_TEST", "ninja"),
 )
 
 

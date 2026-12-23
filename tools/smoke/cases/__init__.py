@@ -38,6 +38,7 @@ from smoke.cases.no_disk import NoDisk
 from smoke.cases.normal_boot import NormalBoot
 from smoke.cases.nvme import Nvme
 from smoke.cases.nvme_namespaces import NvmeNamespaces
+from smoke.cases.ondevice_build import OndeviceBuild
 from smoke.cases.panic import Panic
 from smoke.cases.pci import Pci
 from smoke.cases.pixels import Pixels
@@ -248,6 +249,11 @@ SWITCHES = {
         "Run ztest (./build.sh zlib) from the toolchain disk: checksum "
         "vectors, compress and uncompress, a gzip header round trip, gzopen "
         "files and a 1 MiB deflate",
+    ),
+    "ondevice-build": (
+        OndeviceBuild,
+        "Build a multi-file C++ project on the device with ninja, clang++, "
+        "llvm-ar and ld.lld, run it, edit a header and rebuild",
     ),
     "timer": (Timer, "Expect the architecture-specific periodic timer test"),
     "scheduler": (Scheduler, "Expect cooperative task switching to pass"),
