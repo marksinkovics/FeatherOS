@@ -11,6 +11,7 @@ LIMINE_TAG="v8.7.0-binary"
 # The Swift runtimes are built from the sources of the Swift release the pinned toolchain came
 # from (src/user/swift_concurrency, src/user/swift_runtime).
 NINJA_TAG="v1.12.1"
+ZLIB_TAG="v1.3.1"
 SWIFT_SOURCE_TAG="swift-$(cat "$SCRIPT_DIR/.swift-version")-RELEASE"
 PATH="$HOME/.local/bin:$PATH"
 export PATH
@@ -82,6 +83,7 @@ _usage() {
     printf 'CXX_EH_DEVICE_TEST=ON compiles the same test on the device with clang++ -fexceptions -frtti, links it with ld.lld and libfeatheros_eh.a, and runs it.\n'
     printf 'CXX_EH_TEST=ON builds tests/sdk/eh with -fexceptions -frtti against the SDK (libfeatheros_eh.a, needs a Swift toolchain'"'"'s clang) and runs it.\n'
     printf 'SDK_TEST=ON builds tests/sdk/hello (C and C++) against build/<arch>/sdk alone (the sdk action) and runs it from the FEATHERTOOLS disk; APP_TEST=ON runs the ELF files of FEATHER_APP_PROGRAMS (a : list) the same way, typing FEATHER_APP_COMMANDS and matching the lines of FEATHER_APP_EXPECT (tools/feather run).\n'
+    printf 'ZLIB_TEST=ON puts ztest (built by the zlib action, tools/zlib/) on the FEATHERTOOLS disk and runs it: checksum vectors, compress and uncompress, a gzip header round trip, gzopen files and a 1 MiB deflate.\n'
     printf 'NINJA_TEST=ON puts ninja (built by the ninja action, tools/ninja/) on the FEATHERTOOLS disk and runs it: --version, an exported build.ninja whose rules run cp and cat, a second run with nothing to do, and -t clean.\n'
     printf 'CLANG_BIG_TEST=ON is CLANG_LINK_TEST with a generated 2000-function C file.\n'
     printf 'CLANG_LINK_TEST=ON puts clang, ld.lld, the SDK (headers, libfeatheros_c.a, crt0.o) and clang'"'"'s freestanding headers on the FEATHERTOOLS disk, compiles a C file that includes <stdio.h> and <stdint.h> under a 1 GiB page limit, links it with ld.lld and runs it.\n'
@@ -106,7 +108,7 @@ _usage() {
     printf 'POLISH_TEST=ON runs desktop with the shell and checks its notices; POLISH_PART=states (default): the almost-full disk and an app that quit; scale (with SCALE=200 SCREEN=1920x1080): the desktop, the gallery, a Terminal and the login screen against guirender.\n'
     printf 'SESSION_TEST=ON boots the session=desktop image headless with a password on the account (the disk'"'"'s feather) and checks the login and lock screens against guirender session (build it with ./build.sh unit-test first); SESSION_PART=lock (a wrong and a right password, Super+L, keys and a click that must not reach the window under the lock, the greeter, the compositor and desktop killed while locked; the default) session (no password and the desktop shell: log out, a hung window, log in again, restart, shut down) refuse (the same disk: an unsaved Notes cancels a log out, Log Out Anyway ends it) idle (the same disk with lock.idle=1: a key postpones the lock, then it locks and Enter opens) power (the same disk: the ACPI power button, pressed through QMP, opens the shell'"'"'s Shut Down dialog once, x86-64 only) zone (a password and /etc/timezone: the login and lock screens show local time) autologin (the password account with autologin=feather: the start-up login, lock, log out, a desktop restart and a second boot) restart (the compositor killed under the Calculator, also while locked: the window comes back with its digits) or mount (no password: T26, a hostile ext4 stick mounted, unmounted and ejected through desktop, and T30'"'"'s refused callers).\n'
     printf 'LIMINE_TIMEOUT=N makes the ISO'"'"'s Limine wait N seconds at its menu (default 0, which hides it).\n'
-    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc), swift-syntax (the macro-plugin stack and the macroplugin program, SWIFT_SYNTAX_OPT=Onone|O), swift-in-swift (SwiftCompilerSources objects in build/<arch>/swift-compiler/), swift-frontend (the Swift compiler in build/<arch>/swift-frontend), swift-compiler-fetch (Swift compiler sources into deps/swift-compiler), ninja (build/<arch>/ninja), clang (C-only clang in build/<arch>/), sdk (build/<arch>/sdk), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
+    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc), swift-syntax (the macro-plugin stack and the macroplugin program, SWIFT_SYNTAX_OPT=Onone|O), swift-in-swift (SwiftCompilerSources objects in build/<arch>/swift-compiler/), swift-frontend (the Swift compiler in build/<arch>/swift-frontend), swift-compiler-fetch (Swift compiler sources into deps/swift-compiler), ninja (build/<arch>/ninja), zlib (libz.a into build/<arch>/zlib and the SDK, build/<arch>/ztest), clang (C-only clang in build/<arch>/), sdk (build/<arch>/sdk), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
     printf '         benchmark, debug, desktop, all, clean, fullclean, command-line (prints what iso, or with\n'
     printf '         command-line-smoke what smoke, would put on the kernel command line and in limine.conf)\n'
 }
@@ -725,6 +727,22 @@ ninja_port() {
     "$SCRIPT_DIR/tools/ninja/build_ninja.sh" "$ARCH" "$(_build_dir)"
 }
 
+# zlib, from the pinned release tag in deps/zlib (unpatched), as libz.a in build/<arch>/zlib/; the SDK
+# is regenerated so that it carries libz.a, zlib.h and zconf.h, and ztest is built against it.
+zlib_port() {
+    _require_arch
+    _require_tools git
+    local src="$SCRIPT_DIR/deps/zlib"
+    if [ ! -d "$src/.git" ]; then
+        _print "Fetching zlib ($ZLIB_TAG)"
+        git clone --quiet --branch="$ZLIB_TAG" --depth=1 https://github.com/madler/zlib.git "$src"
+    fi
+    sdk
+    "$SCRIPT_DIR/tools/zlib/build_zlib.sh" "$ARCH" "$(_build_dir)" lib
+    (cd "$(_build_dir)" && cmake --build . --target featheros_sdk)
+    "$SCRIPT_DIR/tools/zlib/build_zlib.sh" "$ARCH" "$(_build_dir)" test
+}
+
 # A C-only clang for ARCH in build/<arch>/clang (stripped; on no image by default).
 clang() {
     _require_arch
@@ -1323,6 +1341,9 @@ smoke_test() {
     if _is_on "${NINJA_TEST:-OFF}"; then
         smoke_args+=(--expect-ninja)
     fi
+    if _is_on "${ZLIB_TEST:-OFF}"; then
+        smoke_args+=(--expect-zlib)
+    fi
     if _is_on "${SHELL_UI_TEST:-OFF}"; then
         smoke_args+=(--expect-shell-ui)
     fi
@@ -1655,6 +1676,9 @@ for action in "${ACTIONS[@]}"; do
         ninja)
             ninja_port
             ;;
+        zlib)
+            zlib_port
+            ;;
         clang)
             clang
             ;;
@@ -1670,6 +1694,9 @@ for action in "${ACTIONS[@]}"; do
             if _is_on "${SDK_TEST:-OFF}" || _is_on "${SDK_GUI_TEST:-OFF}" \
                 || _is_on "${CXX_EH_TEST:-OFF}"; then
                 sdk
+            fi
+            if _is_on "${ZLIB_TEST:-OFF}"; then
+                zlib_port
             fi
             if _is_on "${LLD_TEST:-OFF}" || _is_on "${SWIFT_EMBEDDED_TEST:-OFF}" \
                 || _is_on "${SWIFT_EMBEDDED_BIG_TEST:-OFF}" \

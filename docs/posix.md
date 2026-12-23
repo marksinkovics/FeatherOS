@@ -4,6 +4,8 @@ FeatherOS has its own C library, written from scratch under `src/libc/` and link
 
 The headers are plain C, and C++ sees the same functions with C linkage. The implementation is freestanding C++ in `FeatherOS::LibC`. It uses only the compiler's own `stdint.h`, `stddef.h`, `stdarg.h`, `stdbool.h` and `float.h`, plus a `limits.h` that adds `LLONG_MAX` and similar to the compiler's.
 
+zlib 1.3.1 is not part of the C library: the `zlib` action (`docs/development/build.md`) builds it as `libz.a` from the pinned upstream source and puts `zlib.h`, `zconf.h` and `libz.a` in the SDK and on the toolchain disk (`-lz`).
+
 ## Writing a program
 
 ```cpp

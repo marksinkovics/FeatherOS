@@ -32,6 +32,7 @@ SDK_LIBRARIES = (
     "libfeatheros_c.a",
     "libfeatheros_cxx.a",
     "libfeatheros_eh.a",
+    "libz.a",
     "crt0.o",
     "linker.ld",
 )

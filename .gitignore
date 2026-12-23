@@ -24,3 +24,5 @@ deps/swift-compiler
 deps/swift-compiler.patch.applied
 deps/swift-syntax
 deps/swift-cmark
+deps/zlib
+deps/git

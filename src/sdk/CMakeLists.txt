@@ -8,6 +8,7 @@ add_custom_target(featheros_sdk
         --library $<TARGET_FILE:featheros_c> --library $<TARGET_FILE:featheros_cxx>
         --library $<TARGET_FILE:featheros_user_support>
         --eh-library ${CMAKE_BINARY_DIR}/llvm-runtime/libfeatheros_eh.a
+        --zlib-dir ${CMAKE_BINARY_DIR}/zlib
     DEPENDS featheros_c featheros_cxx featheros_user_support featheros_crt0
     COMMENT "FeatherOS SDK in ${FEATHEROS_SDK_DIR}"
     VERBATIM)

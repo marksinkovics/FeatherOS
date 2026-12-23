@@ -80,6 +80,11 @@ def main():
         type=Path,
         help="libfeatheros_eh.a (tools/llvm/build_eh.sh), copied if it exists",
     )
+    parser.add_argument(
+        "--zlib-dir",
+        type=Path,
+        help="libz.a, zlib.h and zconf.h (tools/zlib), copied if they exist",
+    )
     arguments = parser.parse_args()
 
     src = arguments.source_root.resolve()
@@ -111,6 +116,11 @@ def main():
         shutil.copyfile(
             arguments.eh_library, out / "lib" / "libfeatheros_eh.a"
         )
+    zlib = arguments.zlib_dir
+    if zlib is not None and (zlib / "libz.a").is_file():
+        shutil.copyfile(zlib / "libz.a", out / "lib" / "libz.a")
+        for header in ("zlib.h", "zconf.h"):
+            shutil.copyfile(zlib / header, out / "include" / "c" / header)
     shutil.copyfile(arguments.crt0, out / "lib" / "crt0.o")
     shutil.copyfile(arguments.linker_script, out / "lib" / "linker.ld")
 

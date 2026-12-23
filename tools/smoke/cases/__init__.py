@@ -78,6 +78,7 @@ from smoke.cases.usb_storage_large import UsbStorageLarge
 from smoke.cases.usb_tablet import UsbTablet
 from smoke.cases.user_preemption import UserPreemption
 from smoke.cases.wm import Wm
+from smoke.cases.zlib import Zlib
 
 
 def NetworkCase(args):
@@ -235,6 +236,12 @@ SWITCHES = {
         "Run ninja (./build.sh ninja) from the toolchain disk: --version, an "
         "exported build.ninja that runs cp and cat, and a second run with "
         "nothing to do",
+    ),
+    "zlib": (
+        Zlib,
+        "Run ztest (./build.sh zlib) from the toolchain disk: checksum "
+        "vectors, compress and uncompress, a gzip header round trip, gzopen "
+        "files and a 1 MiB deflate",
     ),
     "timer": (Timer, "Expect the architecture-specific periodic timer test"),
     "scheduler": (Scheduler, "Expect cooperative task switching to pass"),

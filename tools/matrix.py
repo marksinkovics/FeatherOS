@@ -45,6 +45,7 @@ TOGGLES = (
     "SWIFT_EMBEDDED_BIG_TEST",
     "SWIFT_FULL_TEST",
     "NINJA_TEST",
+    "ZLIB_TEST",
     "MIGRATION_TEST",
     "TIMER_TEST",
     "SCHEDULER_TEST",
@@ -901,6 +902,8 @@ CASES = [
     *Both(610, "llvm_ar_mc", LLVM_AR_MC_TEST=ON),
     # ninja runs an exported build.ninja on the toolchain disk (D2).
     *Both(640, "ninja", NINJA_TEST=ON),
+    # zlib as libz.a: checksums, compress, gzip, a 1 MiB deflate (D4).
+    *Both(740, "zlib", ZLIB_TEST=ON),
     # clang from that disk (L2).
     *Both(612, "clang", CLANG_TEST=ON),
     # clang compiles C against the disk's headers, ld.lld links, it runs.
@@ -1189,6 +1192,7 @@ LLVM_TOOL_ACTIONS = (
     ("SWIFT_FULL_TEST", "lld"),
     ("SWIFT_FULL_TEST", "swift-frontend"),
     ("NINJA_TEST", "ninja"),
+    ("ZLIB_TEST", "zlib"),
 )
 
 
