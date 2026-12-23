@@ -61,6 +61,7 @@ from smoke.cases.splash import PARTS as SPLASH_PARTS
 from smoke.cases.splash import CaseFor as SplashCase
 from smoke.cases.storage import Storage
 from smoke.cases.storage_policy import StoragePolicy
+from smoke.cases.swiftfrontend import SwiftFrontend
 from smoke.cases.swiftplugin import SwiftPlugin
 from smoke.cases.timer import Timer
 from smoke.cases.timezone import Timezone
@@ -195,6 +196,11 @@ SWITCHES = {
         "Run the swift-syntax macro plugin (./build.sh swift-syntax) from the "
         "FEATHERTOOLS disk: canned handshake and macro expansion messages on "
         "stdin, the replies in a file",
+    ),
+    "swiftfrontend": (
+        SwiftFrontend,
+        "Run swift-frontend (./build.sh swift-frontend) from the FEATHERTOOLS "
+        "disk under a 512 MiB page limit: -version",
     ),
     "ninja": (
         Ninja,

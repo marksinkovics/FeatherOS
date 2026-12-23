@@ -38,6 +38,7 @@ TOGGLES = (
     "CLANGXX_REAL_TEST",
     "LLVMTOOLS_TEST",
     "SWIFT_PLUGIN_TEST",
+    "SWIFT_FRONTEND_TEST",
     "NINJA_TEST",
     "MIGRATION_TEST",
     "TIMER_TEST",
@@ -904,6 +905,8 @@ CASES = [
     *Both(680, "clangxx_real", CLANGXX_REAL_TEST=ON),
     # The swift-syntax macro plugin answers the plugin protocol (L4).
     *Both(690, "swift_plugin", SWIFT_PLUGIN_TEST=ON),
+    # swift-frontend starts from the toolchain disk (L4 0c).
+    *Both(710, "swift_frontend", SWIFT_FRONTEND_TEST=ON),
     # An old disk tightened at its first boot (security design T27).
     *Both(884, "migration", MIGRATION_TEST=ON),
     # The recovery word: a uid 0 shell on tty1 and no services.
@@ -1160,6 +1163,7 @@ LLVM_TOOL_ACTIONS = (
     ("LLVMTOOLS_TEST", "lld"),
     ("LLVMTOOLS_TEST", "llvm-tools"),
     ("SWIFT_PLUGIN_TEST", "swift-syntax"),
+    ("SWIFT_FRONTEND_TEST", "swift-frontend"),
     ("NINJA_TEST", "ninja"),
 )
 

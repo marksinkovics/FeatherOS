@@ -70,6 +70,7 @@ _usage() {
     printf 'login on tty2 to tty4). The default is desktop for iso, run, debug and all, text where a test runs (as SPLASH); text writes nothing.\n'
     printf 'SECURITY_TEST=ON runs sectest, whose checks start as user 1000 with SpawnWith (refused operations, narrowing rights, descriptor limits, process IDs), and viewtest, whose children are confined to a view (file calls, SpawnWith errors, a link race, a passed descriptor, /proc/<pid>/view).\n'
     printf 'HEADROOM_TEST=ON runs sectest headroom as uid 0: 4 MiB of recursion on the main stack, 512 MiB of heap under a page limit that needs Identity, a heap just under the 1 GiB ceiling given back, an 8 KiB environment and a 16 KiB command line.\n'
+    printf 'SWIFT_FRONTEND_TEST=ON runs swift-frontend -version (built by the swift-frontend action) from a FEATHERTOOLS disk under a 512 MiB page limit.\n'
     printf 'SWIFT_PLUGIN_TEST=ON runs the swift-syntax macro plugin (built by the swift-syntax action, SWIFT_SYNTAX_OPT=Onone|O) from a FEATHERTOOLS disk: canned handshake and #stringify messages go in on stdin, the expanded source comes back.\n'
     printf 'LLVMTOOLS_TEST=ON puts ld.lld, llvm-ar and llvm-mc (from build/<arch>/, built by the lld and llvm-tools actions; LLVM_TOOLS_DIR=<dir> with <arch>/ overrides) on the FEATHERTOOLS disk and runs each with --version by name (/opt/bin is on the PATH); it skips when they are absent.\n'
     printf 'TOOLCHAIN_TEST=ON attaches a second ext4 disk labelled FEATHERTOOLS (tools/create_toolchain_disk.py), mounts it at /opt, runs a program from /opt/bin and writes to /opt/work.\n'
@@ -100,7 +101,7 @@ _usage() {
     printf 'POLISH_TEST=ON runs desktop with the shell and checks its notices; POLISH_PART=states (default): the almost-full disk and an app that quit; scale (with SCALE=200 SCREEN=1920x1080): the desktop, the gallery, a Terminal and the login screen against guirender.\n'
     printf 'SESSION_TEST=ON boots the session=desktop image headless with a password on the account (the disk'"'"'s feather) and checks the login and lock screens against guirender session (build it with ./build.sh unit-test first); SESSION_PART=lock (a wrong and a right password, Super+L, keys and a click that must not reach the window under the lock, the greeter, the compositor and desktop killed while locked; the default) session (no password and the desktop shell: log out, a hung window, log in again, restart, shut down) refuse (the same disk: an unsaved Notes cancels a log out, Log Out Anyway ends it) idle (the same disk with lock.idle=1: a key postpones the lock, then it locks and Enter opens) power (the same disk: the ACPI power button, pressed through QMP, opens the shell'"'"'s Shut Down dialog once, x86-64 only) zone (a password and /etc/timezone: the login and lock screens show local time) autologin (the password account with autologin=feather: the start-up login, lock, log out, a desktop restart and a second boot) restart (the compositor killed under the Calculator, also while locked: the window comes back with its digits) or mount (no password: T26, a hostile ext4 stick mounted, unmounted and ejected through desktop, and T30'"'"'s refused callers).\n'
     printf 'LIMINE_TIMEOUT=N makes the ISO'"'"'s Limine wait N seconds at its menu (default 0, which hides it).\n'
-    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc), swift-syntax (the macro-plugin stack and the macroplugin program, SWIFT_SYNTAX_OPT=Onone|O), swift-in-swift (SwiftCompilerSources objects in build/<arch>/swift-compiler/), swift-compiler-fetch (Swift compiler sources into deps/swift-compiler), ninja (build/<arch>/ninja), clang (C-only clang in build/<arch>/), sdk (build/<arch>/sdk), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
+    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc), swift-syntax (the macro-plugin stack and the macroplugin program, SWIFT_SYNTAX_OPT=Onone|O), swift-in-swift (SwiftCompilerSources objects in build/<arch>/swift-compiler/), swift-frontend (the Swift compiler in build/<arch>/swift-frontend), swift-compiler-fetch (Swift compiler sources into deps/swift-compiler), ninja (build/<arch>/ninja), clang (C-only clang in build/<arch>/), sdk (build/<arch>/sdk), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
     printf '         benchmark, debug, desktop, all, clean, fullclean, command-line (prints what iso, or with\n'
     printf '         command-line-smoke what smoke, would put on the kernel command line and in limine.conf)\n'
 }
@@ -636,6 +637,23 @@ swift_in_swift() {
         exit 1
     fi
     "$SCRIPT_DIR/tools/swift/build_swift_in_swift.sh" "$ARCH" "$swiftc" "$(_build_dir)"
+}
+
+# swift-frontend for ARCH in build/<arch>/ (stripped; swift-frontend.unstripped beside it): the compiler's C++
+# libraries and cmark (-Os, SWIFT_CXX_OPT), SwiftCompilerSources at -O (SWIFT_OPT), linked with the clang
+# libraries and the full-Swift runtime. On no image by default.
+swift_frontend() {
+    _require_arch
+    local swiftc
+    if ! swiftc=$(_swift_compiler); then
+        _err "swift-frontend needs a Swift toolchain (swiftly or SWIFTC)."
+        exit 1
+    fi
+    _require_tools git cmake ninja
+    _fetch_swift_compiler_sources
+    SWIFT_OPT="${SWIFT_OPT:--O}" swift_in_swift
+    "$SCRIPT_DIR/tools/swift/build_swift_cxx.sh" "$ARCH" "$(dirname "$swiftc")" "$(_build_dir)"
+    "$SCRIPT_DIR/tools/swift/link_swift_frontend.sh" "$ARCH" "$(dirname "$swiftc")" "$(_build_dir)"
 }
 
 # swift-syntax's macro-plugin stack for ARCH in build/<arch>/swift-syntax/<opt>/ (SWIFT_SYNTAX_OPT=Onone
@@ -1265,6 +1283,9 @@ smoke_test() {
     if _is_on "${SWIFT_PLUGIN_TEST:-OFF}"; then
         smoke_args+=(--expect-swiftplugin)
     fi
+    if _is_on "${SWIFT_FRONTEND_TEST:-OFF}"; then
+        smoke_args+=(--expect-swiftfrontend)
+    fi
     if _is_on "${NINJA_TEST:-OFF}"; then
         smoke_args+=(--expect-ninja)
     fi
@@ -1591,6 +1612,9 @@ for action in "${ACTIONS[@]}"; do
         swift-in-swift)
             swift_in_swift
             ;;
+        swift-frontend)
+            swift_frontend
+            ;;
         swift-syntax)
             swift_syntax
             ;;
@@ -1617,6 +1641,10 @@ for action in "${ACTIONS[@]}"; do
             fi
             if _is_on "${SWIFT_PLUGIN_TEST:-OFF}"; then
                 swift_syntax
+            fi
+            if _is_on "${SWIFT_FRONTEND_TEST:-OFF}"; then
+                clang
+                swift_frontend
             fi
             if _is_on "${LLVM_AR_MC_TEST:-OFF}"; then
                 llvm_tools
