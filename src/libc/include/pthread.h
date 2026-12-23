@@ -56,6 +56,19 @@ typedef struct
     clockid_t clock;
 } pthread_condattr_t;
 
+// Reader-preferring: see pthread_rwlock_rdlock.
+typedef struct
+{
+    pthread_mutex_t mutex;
+    pthread_cond_t condition;
+    int readers;
+    int writer;
+} pthread_rwlock_t;
+
+#define PTHREAD_RWLOCK_INITIALIZER {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0}
+
+typedef int pthread_rwlockattr_t;
+
 typedef int pthread_once_t;
 
 typedef unsigned int pthread_key_t;
@@ -105,6 +118,17 @@ int pthread_condattr_init(pthread_condattr_t* attributes);
 int pthread_condattr_destroy(pthread_condattr_t* attributes);
 int pthread_condattr_setclock(pthread_condattr_t* attributes, clockid_t clock);
 int pthread_condattr_getclock(const pthread_condattr_t* attributes, clockid_t* clock);
+
+// Any number of readers or one writer. A waiting writer does not stop new readers, so a thread
+// may read-lock twice, and writers can starve under steady readers. Unlock by a thread that holds
+// nothing is EPERM; there is no owner check beyond that. The attribute argument is ignored.
+int pthread_rwlock_init(pthread_rwlock_t* lock, const pthread_rwlockattr_t* attributes);
+int pthread_rwlock_destroy(pthread_rwlock_t* lock);
+int pthread_rwlock_rdlock(pthread_rwlock_t* lock);
+int pthread_rwlock_tryrdlock(pthread_rwlock_t* lock);
+int pthread_rwlock_wrlock(pthread_rwlock_t* lock);
+int pthread_rwlock_trywrlock(pthread_rwlock_t* lock);
+int pthread_rwlock_unlock(pthread_rwlock_t* lock);
 
 int pthread_once(pthread_once_t* once, void (*routine)(void));
 

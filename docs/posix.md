@@ -186,7 +186,7 @@ Also provided:
 
 `fma` and `fmaf` round `x * y + z` once. They work on the exact product in 128-bit integers, so they need no fused multiply-add instruction. `fmaf` rounds straight to `float`, since going through `double` would round twice.
 
-On x86-64, the `long double` (x87 80-bit) functions `fabsl copysignl floorl ceill truncl roundl rintl nearbyintl fmodl remainderl sqrtl fmal expl exp2l logl log2l log10l sinl cosl` are provided too (`src/libc/arch/x86_64/long_double.cpp`), the ones full Swift's `Float80` calls. Most use x87 instructions: `frndint` under a changed rounding mode, `fprem`/`fprem1`, `fsqrt`, `f2xm1` with `fscale`, and `fyl2x`. `fmal` adds the exact 128-bit product to the addend in 256-bit integers. `sinl` and `cosl` reduce by a three-part π/2 and sum Taylor series, since QEMU computes `fsin` and `fcos` only in double precision. All but the exponentials, logarithms, `sinl` and `cosl` are exact; those are within a few units in the last place.
+On x86-64, the `long double` (x87 80-bit) functions `fabsl copysignl floorl ceill truncl roundl rintl nearbyintl fmodl remainderl sqrtl fmal expl exp2l logl log2l log10l sinl cosl` are provided too (`src/libc/arch/x86_64/long_double.cpp`), the ones full Swift's `Float80` calls. Most use x87 instructions: `frndint` under a changed rounding mode, `fprem`/`fprem1`, `fsqrt`, `f2xm1` with `fscale`, and `fyl2x`. `fmal` adds the exact 128-bit product to the addend in 256-bit integers. `sinl` and `cosl` reduce by a three-part π/2 and sum Taylor series, since QEMU computes `fsin` and `fcos` only in double precision. `fminl` and `fmaxl` are exact. `atanl atan2l asinl acosl tanl sinhl coshl tanhl log1pl powl hypotl` convert to `double`, call the `double` function and convert back: 15 digits, not 19, and a result beyond `double`'s range overflows or underflows (they exist for libc++'s `<complex>` and for code that needs the name, not the precision). All but the exponentials, logarithms, `sinl` and `cosl` of the others are exact; those are within a few units in the last place.
 
 Errors set `errno` (`math_errhandling` is `MATH_ERRNO`):
 - `EDOM` outside a function's domain
@@ -215,7 +215,8 @@ One zone for the whole process: `TZ`, else the name in `/etc/timezone`, else UTC
 
 Differences:
 - Dates before 1970 fail with `EOVERFLOW`.
-- `clock`, `difftime`, `timer_create` and `CLOCK_PROCESS_CPUTIME_ID` are not provided.
+- `clock` and `clock_t` (`CLOCKS_PER_SEC` is 1000000): no per-process CPU time exists, so `clock` returns `CLOCK_MONOTONIC` microseconds since its first call in the process (the first call returns 0), counting time asleep or waiting. A program that uses it as a deadline or a timer works; one that measures CPU use reads wall time. `(clock_t)-1` if the clock fails.
+- `difftime`, `timer_create` and `CLOCK_PROCESS_CPUTIME_ID` are not provided.
 
 ### `unistd.h`, `fcntl.h`, `sys/stat.h`, `sys/types.h`
 
@@ -340,6 +341,7 @@ A `pid` of -1 waits for any child `posix_spawn` started, 0 for one in the caller
 - **Joining:** `pthread_join` refuses the caller itself (`EDEADLK`), the main thread, unknown or already joined threads (`ESRCH`) and detached ones (`EINVAL`). `pthread_detach`, or `PTHREAD_CREATE_DETACHED` in `pthread_attr_setdetachstate`, frees a thread's slot once it ends.
 - **Mutexes:** `pthread_mutex_init`, `lock`, `trylock`, `unlock` and `destroy`, with `PTHREAD_MUTEX_INITIALIZER` and the `NORMAL`, `ERRORCHECK` and `RECURSIVE` types through `pthread_mutexattr_settype`. A contended mutex sleeps in the kernel (`FutexWait`); an uncontended lock and unlock make no syscall. `ERRORCHECK` returns `EDEADLK` for a relock by its owner and `EPERM` for an unlock by another thread; `RECURSIVE` counts its owner's locks. There is no `pthread_mutex_timedlock`, robust or priority-inheritance mutexes.
 - **Condition variables:** `pthread_cond_wait`, `timedwait`, `signal` and `broadcast`, with `PTHREAD_COND_INITIALIZER` and `pthread_condattr_setclock`. Wakeups may be spurious, as POSIX allows, so wait in a loop. The deadline is on `CLOCK_REALTIME` unless the attributes chose `CLOCK_MONOTONIC`.
+- **Read-write locks:** `pthread_rwlock_init`, `destroy`, `rdlock`, `tryrdlock`, `wrlock`, `trywrlock` and `unlock`, with `PTHREAD_RWLOCK_INITIALIZER` (the attributes argument is ignored). Reader-preferring: a waiting writer does not stop new readers, so a thread may read-lock a lock it already holds, and writers can starve under a steady stream of readers. Waiters sleep on a condition variable (`broadcast` on release). `unlock` of a free lock is `EPERM`; there is no owner check for a lock held by another thread. `destroy` of a held lock is `EBUSY`. There are no timed variants or `pthread_rwlockattr_*`.
 - **`pthread_once`:** the first caller runs the routine while later ones sleep until it returns.
 - **Keys:** `pthread_key_create`, `pthread_key_delete`, `pthread_getspecific` and `pthread_setspecific`.
   - There are at most `PTHREAD_KEYS_MAX` (128) keys at a time; past that, `pthread_key_create` fails with `EAGAIN`.

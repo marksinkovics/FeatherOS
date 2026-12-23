@@ -14,6 +14,8 @@
 #define CLOCK_MONOTONIC 1
 
 typedef int clockid_t;
+typedef long clock_t;
+#define CLOCKS_PER_SEC 1000000L
 
 struct tm
 {
@@ -37,6 +39,9 @@ struct timespec
 __BEGIN_DECLS
 
 time_t time(time_t* result);
+// No per-process CPU time exists: this is CLOCK_MONOTONIC microseconds since the first call, so it
+// counts time asleep too and the first call returns 0.
+clock_t clock(void);
 // Dates before 1970 are not supported and fail with EOVERFLOW.
 struct tm* gmtime(const time_t* seconds);
 struct tm* gmtime_r(const time_t* seconds, struct tm* result);

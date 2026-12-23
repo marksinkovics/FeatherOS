@@ -625,3 +625,76 @@ long double cosl(long double x)
 {
     return Trigonometric(x, true);
 }
+
+long double atanl(long double x)
+{
+    return atan(static_cast<double>(x));
+}
+
+long double asinl(long double x)
+{
+    return asin(static_cast<double>(x));
+}
+
+long double acosl(long double x)
+{
+    return acos(static_cast<double>(x));
+}
+
+long double tanl(long double x)
+{
+    return tan(static_cast<double>(x));
+}
+
+long double sinhl(long double x)
+{
+    return sinh(static_cast<double>(x));
+}
+
+long double coshl(long double x)
+{
+    return cosh(static_cast<double>(x));
+}
+
+long double tanhl(long double x)
+{
+    return tanh(static_cast<double>(x));
+}
+
+long double log1pl(long double x)
+{
+    return log1p(static_cast<double>(x));
+}
+
+long double atan2l(long double y, long double x)
+{
+    return atan2(static_cast<double>(y), static_cast<double>(x));
+}
+
+long double powl(long double y, long double x)
+{
+    return pow(static_cast<double>(y), static_cast<double>(x));
+}
+
+long double hypotl(long double y, long double x)
+{
+    return hypot(static_cast<double>(y), static_cast<double>(x));
+}
+
+long double fminl(long double x, long double y)
+{
+    if (x != x)
+    {
+        return y;
+    }
+    return y < x ? y : x;
+}
+
+long double fmaxl(long double x, long double y)
+{
+    if (x != x)
+    {
+        return y;
+    }
+    return y > x ? y : x;
+}

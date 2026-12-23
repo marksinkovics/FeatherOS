@@ -4057,6 +4057,52 @@ int RunChild(const char* mode)
     return status;
 }
 
+pthread_rwlock_t shared_rwlock = PTHREAD_RWLOCK_INITIALIZER;
+int rwlock_value = 0;
+
+void* WriteUnderRwlock(void*)
+{
+    for (int round = 0; round < 2000; ++round)
+    {
+        pthread_rwlock_wrlock(&shared_rwlock);
+        rwlock_value = rwlock_value + 1;
+        pthread_rwlock_unlock(&shared_rwlock);
+    }
+    return nullptr;
+}
+
+void CheckClockAndRwlock()
+{
+    const clock_t first = clock();
+    usleep(20000);
+    const clock_t second = clock();
+    Check(first >= 0 && second - first >= 15000 && second - first < 5000000 &&
+              CLOCKS_PER_SEC == 1000000,
+          "clock counts microseconds");
+    pthread_rwlock_t lock;
+    Check(pthread_rwlock_init(&lock, nullptr) == 0 && pthread_rwlock_rdlock(&lock) == 0 &&
+              pthread_rwlock_tryrdlock(&lock) == 0 && pthread_rwlock_trywrlock(&lock) == EBUSY &&
+              pthread_rwlock_unlock(&lock) == 0 && pthread_rwlock_unlock(&lock) == 0 &&
+              pthread_rwlock_unlock(&lock) == EPERM && pthread_rwlock_wrlock(&lock) == 0 &&
+              pthread_rwlock_tryrdlock(&lock) == EBUSY && pthread_rwlock_destroy(&lock) == EBUSY &&
+              pthread_rwlock_unlock(&lock) == 0 && pthread_rwlock_destroy(&lock) == 0,
+          "pthread_rwlock single thread");
+    pthread_t threads[3] = {};
+    bool fine = true;
+    for (pthread_t& thread : threads)
+    {
+        fine = pthread_create(&thread, nullptr, WriteUnderRwlock, nullptr) == 0 && fine;
+    }
+    for (pthread_t thread : threads)
+    {
+        fine = pthread_join(thread, nullptr) == 0 && fine;
+    }
+    pthread_rwlock_rdlock(&shared_rwlock);
+    fine = rwlock_value == 6000 && fine;
+    pthread_rwlock_unlock(&shared_rwlock);
+    Check(fine, "pthread_rwlock writers do not lose updates");
+}
+
 void CheckThreads()
 {
     SumTask tasks[4];
@@ -5154,6 +5200,11 @@ void CheckLongDouble()
     Check(isinf(logl(0.0L)) && errno == ERANGE, "logl of zero");
     errno = 0;
     Check(isinf(expl(20000.0L)) && errno == ERANGE, "expl overflow");
+    Check(NearLong(atan2l(1.0L, 1.0L), Pi / 4, 1e-14L) && NearLong(atanl(1.0L), Pi / 4, 1e-14L) &&
+              NearLong(powl(2.0L, 0.5L), 1.41421356237309505L, 1e-14L) &&
+              NearLong(hypotl(3.0L, 4.0L), 5.0L, 1e-14L) && NearLong(tanhl(0.0L), 0.0L, 1e-14L) &&
+              fmaxl(1.0L, 2.0L) == 2.0L && fminl(1.0L, 2.0L) == 1.0L && fminl(NAN, 3.0L) == 3.0L,
+          "long double wrappers of double functions, fminl, fmaxl");
 }
 #endif
 
@@ -5652,6 +5703,7 @@ int main(int argc, char** argv)
     CheckTerminalSettings();
     CheckPseudoTerminals();
     CheckThreads();
+    CheckClockAndRwlock();
     CheckThreadLocalStorage();
     CheckSynchronization();
     CheckThreadKeys();

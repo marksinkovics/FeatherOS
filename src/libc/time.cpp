@@ -1,3 +1,4 @@
+#include "libc/clock_ticks.h"
 #include "libc/lock.h"
 #include "libc/syscall_result.h"
 #include "libc/time_format.h"
@@ -18,6 +19,8 @@ namespace
 
 constexpr int64_t SecondsPerDay = 86400;
 constexpr uint64_t NanosecondsPerSecond = 1000000000;
+// The first clock() call, in CLOCK_MONOTONIC nanoseconds; 0 until then.
+uint64_t clock_base = 0;
 // Both clocks advance by the kernel's 100 Hz timer ticks.
 constexpr long ClockResolutionNanoseconds = 10000000;
 
@@ -477,4 +480,20 @@ int nanosleep(const struct timespec* duration, struct timespec* remaining)
         *remaining = {0, 0};
     }
     return 0;
+}
+
+clock_t clock(void)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+    {
+        return static_cast<clock_t>(-1);
+    }
+    const uint64_t nanoseconds = static_cast<uint64_t>(now.tv_sec) * NanosecondsPerSecond +
+                                 static_cast<uint64_t>(now.tv_nsec);
+    uint64_t base = 0;
+    __atomic_compare_exchange_n(&clock_base, &base, nanoseconds + 1, false, __ATOMIC_RELAXED,
+                                __ATOMIC_RELAXED);
+    return static_cast<clock_t>(FeatherOS::LibC::ElapsedMicroseconds(
+        nanoseconds, __atomic_load_n(&clock_base, __ATOMIC_RELAXED) - 1));
 }

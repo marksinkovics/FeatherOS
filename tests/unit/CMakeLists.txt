@@ -445,6 +445,8 @@ add_executable(featheros_unit_tests
     libc/fsstat_table_tests.cpp
     libc/heap_allocator_tests.cpp
     libc/heap_sort_tests.cpp
+    libc/rwlock_state_tests.cpp
+    libc/clock_ticks_tests.cpp
     libc/temporary_name_tests.cpp
     libc/alloc_limits_tests.cpp
     libc/hosts_file_tests.cpp
@@ -569,6 +571,8 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/libc/format.cpp"
     "${FEATHEROS_ROOT}/src/libc/heap_allocator.cpp"
     "${FEATHEROS_ROOT}/src/libc/heap_sort.cpp"
+    "${FEATHEROS_ROOT}/src/libc/rwlock_state.cpp"
+    "${FEATHEROS_ROOT}/src/libc/clock_ticks.cpp"
     "${FEATHEROS_ROOT}/src/libc/hosts_file.cpp"
     "${FEATHEROS_ROOT}/src/libc/identity.cpp"
     "${FEATHEROS_ROOT}/src/libc/math_functions.cpp"

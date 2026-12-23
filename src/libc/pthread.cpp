@@ -1,6 +1,7 @@
 #include "alloc_limits.h"
 #include "exit_handlers.h"
 #include "lock.h"
+#include "rwlock_state.h"
 #include "syscall_result.h"
 #include "user/syscall.h"
 
@@ -408,4 +409,69 @@ int pthread_once(pthread_once_t* once, void (*routine)(void))
         state = __atomic_load_n(once, __ATOMIC_ACQUIRE);
     }
     return 0;
+}
+
+int pthread_rwlock_init(pthread_rwlock_t* lock, const pthread_rwlockattr_t*)
+{
+    pthread_mutex_init(&lock->mutex, nullptr);
+    pthread_cond_init(&lock->condition, nullptr);
+    lock->readers = 0;
+    lock->writer = 0;
+    return 0;
+}
+
+int pthread_rwlock_destroy(pthread_rwlock_t* lock)
+{
+    return lock->readers != 0 || lock->writer != 0 ? EBUSY : 0;
+}
+
+int pthread_rwlock_rdlock(pthread_rwlock_t* lock)
+{
+    pthread_mutex_lock(&lock->mutex);
+    while (!FeatherOS::LibC::TryAcquireRead(lock->readers, lock->writer))
+    {
+        pthread_cond_wait(&lock->condition, &lock->mutex);
+    }
+    pthread_mutex_unlock(&lock->mutex);
+    return 0;
+}
+
+int pthread_rwlock_tryrdlock(pthread_rwlock_t* lock)
+{
+    pthread_mutex_lock(&lock->mutex);
+    const bool taken = FeatherOS::LibC::TryAcquireRead(lock->readers, lock->writer);
+    pthread_mutex_unlock(&lock->mutex);
+    return taken ? 0 : EBUSY;
+}
+
+int pthread_rwlock_wrlock(pthread_rwlock_t* lock)
+{
+    pthread_mutex_lock(&lock->mutex);
+    while (!FeatherOS::LibC::TryAcquireWrite(lock->readers, lock->writer))
+    {
+        pthread_cond_wait(&lock->condition, &lock->mutex);
+    }
+    pthread_mutex_unlock(&lock->mutex);
+    return 0;
+}
+
+int pthread_rwlock_trywrlock(pthread_rwlock_t* lock)
+{
+    pthread_mutex_lock(&lock->mutex);
+    const bool taken = FeatherOS::LibC::TryAcquireWrite(lock->readers, lock->writer);
+    pthread_mutex_unlock(&lock->mutex);
+    return taken ? 0 : EBUSY;
+}
+
+int pthread_rwlock_unlock(pthread_rwlock_t* lock)
+{
+    pthread_mutex_lock(&lock->mutex);
+    bool wake = false;
+    const bool released = FeatherOS::LibC::Release(lock->readers, lock->writer, wake);
+    if (released && wake)
+    {
+        pthread_cond_broadcast(&lock->condition);
+    }
+    pthread_mutex_unlock(&lock->mutex);
+    return released ? 0 : EPERM;
 }

@@ -137,6 +137,21 @@ long double log2l(long double x);
 long double log10l(long double x);
 long double sinl(long double x);
 long double cosl(long double x);
+long double fminl(long double x, long double y);
+long double fmaxl(long double x, long double y);
+// Computed in double: about 15 digits, the range of double, not the 64-bit mantissa. An argument
+// or result beyond double's range overflows to infinity or underflows to zero.
+long double atanl(long double x);
+long double atan2l(long double y, long double x);
+long double asinl(long double x);
+long double acosl(long double x);
+long double tanl(long double x);
+long double sinhl(long double x);
+long double coshl(long double x);
+long double tanhl(long double x);
+long double log1pl(long double x);
+long double powl(long double x, long double y);
+long double hypotl(long double x, long double y);
 #endif
 
 __END_DECLS
