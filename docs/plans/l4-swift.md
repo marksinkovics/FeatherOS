@@ -84,7 +84,7 @@ State after L1 to L3 and R4, from `docs/posix.md` and the symbol check below. Th
 | 4 | GUI app through C++ interop: `-cxx-interoperability-mode=default`, our libcxx headers on the disk, the toolkit headers (`src/user/ui`), `CxxStdlib`/`Cxx` modules; first the `cxxinterop` program, then the calculator | L | Clang importer depth: libc++ module maps, long compile times, memory in the hundreds of MB; `-O0` only at first |
 | Later | `swift-syntax` and macros (needs `dlopen` or a plugin process), `swift-driver`, parallel jobs (D2) | not planned | |
 
-**0a result (2026-12-22):** 958 of 972 files in 35 Swift C++ library directories compile (`-fsyntax-only`, both architectures, LLVM libc++), 27 libraries clean; swift-syntax macro stack cross-compiles with the host `swiftc`. Recommendation: go. `docs/plans/l4-swift-0a.md`.
+**0a result (2026-12-22):** 958 of 972 files in 35 Swift C++ library directories compile (`-fsyntax-only`, both architectures, LLVM libc++), 27 libraries clean; swift-syntax macro stack cross-compiles with the host `swiftc`. Recommendation: go. `docs/plans/l4-swift-0a.md`. **Follow-up (same day):** all 969 files (3 excluded) compile on both architectures, also to objects (`-O0`: 820 MB x86-64, 888 MB aarch64); fixes and gaps in `docs/plans/l4-swift-cxx.md`, libc list in `docs/plans/l4-libc-gaps.md`.
 
 **0b result (2026-12-22):** SwiftCompilerSources (Basic, AST, SIL, Optimizer; 165 files) builds for both architectures with the host `swiftc` 6.4.2 through a script (`./build.sh --arch <arch> swift-in-swift`, `tools/swift/build_swift_in_swift.sh`), no source change: 12.8 MB `-Onone`, 8.6-10.2 MB `-O`; not Embedded; regex parser stays off in the C++ part. `docs/plans/l4-swift-0b.md`.
 

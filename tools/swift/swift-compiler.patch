@@ -13,3 +13,325 @@ index 9a96e25..ca90a15 100644
    void combine(llvm::StringRef arg) {
      return combine_range(arg.begin(), arg.end());
    }
+diff --git a/include/swift/Driver/PluginPaths.h b/include/swift/Driver/PluginPaths.h
+index e3a599b..95864d2 100644
+--- a/include/swift/Driver/PluginPaths.h
++++ b/include/swift/Driver/PluginPaths.h
+@@ -35,7 +35,7 @@ void appendPluginsPath(StringRef ToolchainRoot,
+ 
+ /// Given a toolchain root, append the local plugin search directory path.
+ /// Only meaningful on Apple/Unix platforms.
+-#if defined(__APPLE__) || defined(__unix__)
++#if defined(__APPLE__) || defined(__unix__) || defined(__featheros__)
+ void appendLocalPluginsPath(StringRef ToolchainRoot,
+                             llvm::SmallVectorImpl<char> &LocalPluginsPath);
+ #endif
+diff --git a/lib/Basic/Fingerprint.cpp b/lib/Basic/Fingerprint.cpp
+index da3d925..4c614aa 100644
+--- a/lib/Basic/Fingerprint.cpp
++++ b/lib/Basic/Fingerprint.cpp
+@@ -34,14 +34,9 @@ std::optional<Fingerprint> Fingerprint::fromString(llvm::StringRef value) {
+   assert(value.size() == Fingerprint::DIGEST_LENGTH &&
+          "Only supports 32-byte hash values!");
+   auto fp = Fingerprint::ZERO();
+-  {
+-    std::istringstream s(value.drop_back(Fingerprint::DIGEST_LENGTH/2).str());
+-    s >> std::hex >> fp.core.first;
+-  }
+-  {
+-    std::istringstream s(value.drop_front(Fingerprint::DIGEST_LENGTH/2).str());
+-    s >> std::hex >> fp.core.second;
+-  }
++  // Not istringstream: libc++ is built without localization on FeatherOS.
++  value.drop_back(Fingerprint::DIGEST_LENGTH/2).getAsInteger(16, fp.core.first);
++  value.drop_front(Fingerprint::DIGEST_LENGTH/2).getAsInteger(16, fp.core.second);
+   // If the input string is not valid hex, the conversion above can fail.
+   if (value != fp.getRawValue())
+     return std::nullopt;
+diff --git a/lib/Driver/ToolChains.cpp b/lib/Driver/ToolChains.cpp
+index 3364493..ef741e5 100644
+--- a/lib/Driver/ToolChains.cpp
++++ b/lib/Driver/ToolChains.cpp
+@@ -1573,7 +1573,7 @@ void swift::driver::appendInProcPluginServerPath(
+   llvm::sys::path::append(InProcPluginServerPath, "bin", "SwiftInProcPluginServer.dll");
+ #elif defined(__APPLE__)
+   llvm::sys::path::append(InProcPluginServerPath, "lib", "swift", "host", "libSwiftInProcPluginServer.dylib");
+-#elif defined(__unix__)
++#elif defined(__unix__) || defined(__featheros__)
+   llvm::sys::path::append(InProcPluginServerPath, "lib", "swift", "host", "libSwiftInProcPluginServer.so");
+ #else
+ #error Unknown compiler host
+@@ -1585,14 +1585,14 @@ void swift::driver::appendPluginsPath(
+   PluginsPath.append(PluginPathRoot.begin(), PluginPathRoot.end());
+ #if defined(_WIN32)
+   llvm::sys::path::append(PluginsPath, "bin");
+-#elif defined(__APPLE__) || defined(__unix__)
++#elif defined(__APPLE__) || defined(__unix__) || defined(__featheros__)
+   llvm::sys::path::append(PluginsPath, "lib", "swift", "host", "plugins");
+ #else
+ #error Unknown compiler host
+ #endif
+ }
+ 
+-#if defined(__APPLE__) || defined(__unix__)
++#if defined(__APPLE__) || defined(__unix__) || defined(__featheros__)
+ void swift::driver::appendLocalPluginsPath(
+     StringRef PluginPathRoot, llvm::SmallVectorImpl<char> &LocalPluginsPath) {
+   SmallString<261> localPluginPathRoot = PluginPathRoot;
+@@ -1620,7 +1620,7 @@ void ToolChain::addPluginArguments(const ArgList &Args,
+   Arguments.push_back(Args.MakeArgString(defaultPluginPath));
+ 
+   // Local plugin path.
+-#if defined(__APPLE__) || defined(__unix__)
++#if defined(__APPLE__) || defined(__unix__) || defined(__featheros__)
+   SmallString<261> localPluginPath;
+   appendLocalPluginsPath(pluginPathRoot, localPluginPath);
+   Arguments.push_back("-plugin-path");
+diff --git a/lib/DriverTool/swift_dependency_tool_main.cpp b/lib/DriverTool/swift_dependency_tool_main.cpp
+index 71c4587..f17f5ab 100644
+--- a/lib/DriverTool/swift_dependency_tool_main.cpp
++++ b/lib/DriverTool/swift_dependency_tool_main.cpp
+@@ -32,7 +32,7 @@ using namespace fine_grained_dependencies;
+ 
+ // This introduces a redefinition wherever std::is_same_t<size_t, uint64_t>
+ // holds.
+-#if !(defined(__linux__) || defined(_WIN64) || defined(__FreeBSD__))
++#if !(defined(__linux__) || defined(__featheros__) || defined(_WIN64) || defined(__FreeBSD__))
+ LLVM_YAML_DECLARE_SCALAR_TRAITS(size_t, QuotingType::None)
+ #endif
+ LLVM_YAML_DECLARE_ENUM_TRAITS(swift::fine_grained_dependencies::NodeKind)
+@@ -92,7 +92,7 @@ namespace llvm {
+ namespace yaml {
+ // This introduces a redefinition wherever std::is_same_t<size_t, uint64_t>
+ // holds.
+-#if !(defined(__linux__) || defined(_WIN64) || defined(__FreeBSD__))
++#if !(defined(__linux__) || defined(__featheros__) || defined(_WIN64) || defined(__FreeBSD__))
+ void ScalarTraits<size_t>::output(const size_t &Val, void *, raw_ostream &out) {
+   out << Val;
+ }
+diff --git a/lib/DriverTool/swift_synthesize_interface_main.cpp b/lib/DriverTool/swift_synthesize_interface_main.cpp
+index c57f61f..7f277a7 100644
+--- a/lib/DriverTool/swift_synthesize_interface_main.cpp
++++ b/lib/DriverTool/swift_synthesize_interface_main.cpp
+@@ -152,7 +152,7 @@ int swift_synthesize_interface_main(ArrayRef<const char *> Args,
+   SearchPathOpts.PluginSearchOpts.emplace_back(
+       PluginSearchOption::PluginPath{std::string(defaultPluginPath)});
+ 
+-#if defined(__APPLE__) || defined(__unix__)
++#if defined(__APPLE__) || defined(__unix__) || defined(__featheros__)
+   SmallString<261> localPluginPath;
+   driver::appendLocalPluginsPath(toolchainRoot, localPluginPath);
+   SearchPathOpts.PluginSearchOpts.emplace_back(
+diff --git a/lib/Frontend/DiagnosticHelper.cpp b/lib/Frontend/DiagnosticHelper.cpp
+index c4370f7..7dee9f3 100644
+--- a/lib/Frontend/DiagnosticHelper.cpp
++++ b/lib/Frontend/DiagnosticHelper.cpp
+@@ -437,14 +437,13 @@ void DiagnosticHelper::Implementation::endMessage(int retCode) {
+ 
+       // Join all diagnostics produced for this file into a single output.
+       auto PrimaryDiags = FileSpecificDiagnostics.lookup(Input.getFileName());
+-      const char *const Delim = "";
+-      std::ostringstream JoinedDiags;
+-      std::copy(PrimaryDiags.begin(), PrimaryDiags.end(),
+-                std::ostream_iterator<std::string>(JoinedDiags, Delim));
++      std::string JoinedDiags;
++      for (const auto &D : PrimaryDiags)
++        JoinedDiags += D;
+ 
+       emitFinishedMessage(errOS,
+                           mapFrontendInvocationToAction(invocation),
+-                          JoinedDiags.str(), retCode, pid - idx, procInfo);
++                          JoinedDiags, retCode, pid - idx, procInfo);
+       return false;
+     });
+   } else {
+@@ -455,12 +454,11 @@ void DiagnosticHelper::Implementation::endMessage(int retCode) {
+                             FileDiagnostics.getValue().begin(),
+                             FileDiagnostics.getValue().end());
+     }
+-    const char *const Delim = "";
+-    std::ostringstream JoinedDiags;
+-    std::copy(AllDiagnostics.begin(), AllDiagnostics.end(),
+-              std::ostream_iterator<std::string>(JoinedDiags, Delim));
++    std::string JoinedDiags;
++    for (const auto &D : AllDiagnostics)
++      JoinedDiags += D;
+     emitFinishedMessage(errOS, mapFrontendInvocationToAction(invocation),
+-                        JoinedDiags.str(), retCode, OSPid, procInfo);
++                        JoinedDiags, retCode, OSPid, procInfo);
+   }
+ 
+   diagInProcess = false;
+diff --git a/lib/IDE/SyntaxModel.cpp b/lib/IDE/SyntaxModel.cpp
+index 5863e46..e604521 100644
+--- a/lib/IDE/SyntaxModel.cpp
++++ b/lib/IDE/SyntaxModel.cpp
+@@ -33,7 +33,9 @@
+ #include "llvm/ADT/StringSwitch.h"
+ #include "llvm/Support/MemoryBuffer.h"
+ #include <vector>
++#ifndef __featheros__
+ #include <regex>
++#endif
+ 
+ using namespace swift;
+ using namespace ide;
+@@ -349,7 +351,9 @@ class ModelASTWalker : public ASTWalker {
+   ASTContext &Ctx;
+   std::vector<StructureElement> SubStructureStack;
+   SourceLoc LastLoc;
++#ifndef __featheros__
+   static const std::regex &getURLRegex(StringRef Protocol);
++#endif
+ 
+   std::optional<SyntaxNode> parseFieldNode(StringRef Text, StringRef OrigText,
+                                            SourceLoc OrigLoc);
+@@ -399,8 +403,10 @@ public:
+   bool shouldWalkIntoGenericParams() override { return true; }
+ 
+ private:
++#ifndef __featheros__
+   static bool findUrlStartingLoc(StringRef Text, unsigned &Start,
+                                  std::regex& Regex);
++#endif
+   bool handleAttrs(const ParsedDeclAttributes &Attrs);
+   bool handleAttrs(ArrayRef<TypeOrCustomAttr> Attrs);
+ 
+@@ -442,6 +448,7 @@ private:
+   }
+ };
+ 
++#ifndef __featheros__
+ const std::regex &ModelASTWalker::getURLRegex(StringRef Pro) {
+   static const std::regex Regexes[3] =  {
+     std::regex{ RegexStrURL, std::regex::ECMAScript | std::regex::nosubs },
+@@ -464,6 +471,7 @@ const std::regex &ModelASTWalker::getURLRegex(StringRef Pro) {
+   else
+     return Regexes[2];
+ }
++#endif
+ 
+ SyntaxStructureKind syntaxStructureKindFromNominalTypeDecl(NominalTypeDecl *N) {
+   if (isa<ClassDecl>(N))
+@@ -1442,6 +1450,7 @@ bool ModelASTWalker::processComment(CharSourceRange Range) {
+   return searchForURL(AfterMarker);  
+ }
+ 
++#ifndef __featheros__
+ bool ModelASTWalker::findUrlStartingLoc(StringRef Text,
+                                         unsigned &Start,
+                                         std::regex &Regex) {
+@@ -1478,6 +1487,7 @@ bool ModelASTWalker::findUrlStartingLoc(StringRef Text,
+   }
+   return false;
+ }
++#endif
+ 
+ static CharSourceRange sanitizeUnpairedParenthesis(CharSourceRange Range) {
+   auto Text = Range.str();
+@@ -1503,6 +1513,9 @@ static CharSourceRange sanitizeUnpairedParenthesis(CharSourceRange Range) {
+ }
+ 
+ bool ModelASTWalker::searchForURL(CharSourceRange Range) {
++#ifdef __featheros__
++  return true;
++#else
+   StringRef OrigText = SM.extractText(Range, BufferID);
+   SourceLoc OrigLoc = Range.getStart();
+ 
+@@ -1531,6 +1544,7 @@ bool ModelASTWalker::searchForURL(CharSourceRange Range) {
+     }
+   }
+   return true;
++#endif
+ }
+ 
+ namespace {
+@@ -1678,6 +1692,8 @@ bool ModelASTWalker::findFieldsInDocCommentBlock(SyntaxNode Node) {
+                                    Line.size()));
+   }
+ 
++#ifndef __featheros__
+   std::match_results<StringRef::iterator> Matches;
++#endif
+   return true;
+ }
+diff --git a/lib/SILOptimizer/PassManager/PassManager.cpp b/lib/SILOptimizer/PassManager/PassManager.cpp
+index bf42054..e76c14f 100644
+--- a/lib/SILOptimizer/PassManager/PassManager.cpp
++++ b/lib/SILOptimizer/PassManager/PassManager.cpp
+@@ -39,7 +39,8 @@
+ #include "llvm/Support/Debug.h"
+ #include "llvm/Support/GraphWriter.h"
+ #include "llvm/Support/ManagedStatic.h"
+-#include <fstream>
++#include "llvm/Support/LineIterator.h"
++#include "llvm/Support/MemoryBuffer.h"
+ 
+ #ifndef SWIFT_ENABLE_SWIFT_IN_SWIFT
+ #error "Building the compiler without Swift sources is not supported anymore"
+@@ -417,14 +418,14 @@ SILPassManager::SILPassManager(SILModule *M, bool isMandatory,
+     parsePassesToRunCount(SILNumOptPassesToRun);
+   } else if (!SILPassCountConfigFile.empty()) {
+     StringRef moduleName = M->getSwiftModule()->getName().str();
+-    std::fstream fs(SILPassCountConfigFile);
+-    if (!fs) {
++    // Not fstream: libc++ is built without localization on FeatherOS.
++    auto buf = llvm::MemoryBuffer::getFile(SILPassCountConfigFile);
++    if (!buf) {
+       llvm::errs() << "cannot open pass count config file\n";
+       exit(1);
+     }
+-    std::string line;
+-    while (std::getline(fs, line)) {
+-      auto pair = StringRef(line).split(":");
++    for (llvm::line_iterator li(**buf, false, 0); !li.is_at_eof(); ++li) {
++      auto pair = li->split(":");
+       StringRef modName = pair.first;
+       StringRef countsStr = pair.second;
+       if (modName == moduleName) {
+@@ -432,7 +433,6 @@ SILPassManager::SILPassManager(SILModule *M, bool isMandatory,
+         break;
+       }
+     }
+-    fs.close();
+   }
+ 
+   if (!SILBreakBeforePassCount.empty()) {
+diff --git a/lib/SILOptimizer/Utils/InstOptUtils.cpp b/lib/SILOptimizer/Utils/InstOptUtils.cpp
+index d5fc443..d0c1d21 100644
+--- a/lib/SILOptimizer/Utils/InstOptUtils.cpp
++++ b/lib/SILOptimizer/Utils/InstOptUtils.cpp
+@@ -46,7 +46,8 @@
+ #include "llvm/IR/Intrinsics.h"
+ #include "llvm/Support/CommandLine.h"
+ #include "llvm/Support/Compiler.h"
+-#include <fstream>
++#include "llvm/Support/LineIterator.h"
++#include "llvm/Support/MemoryBuffer.h"
+ #include <optional>
+ 
+ using namespace swift;
+@@ -2638,17 +2639,15 @@ bool swift::shouldRemoveCondFail(StringRef withMessage, StringRef functionName)
+   if (CondFailConfigFile.empty())
+     return false;
+ 
+-  std::fstream fs(CondFailConfigFile);
+-  if (!fs) {
++  // Not fstream: libc++ is built without localization on FeatherOS.
++  auto buf = llvm::MemoryBuffer::getFile(CondFailConfigFile);
++  if (!buf) {
+     llvm::errs() << "cannot cond_fail disablement config file\n";
+     exit(1);
+   }
+   if (CondFailsToRemove.empty()) {
+-    std::string line;
+-    while (std::getline(fs, line)) {
+-      CondFailsToRemove.insert(line);
+-    }
+-    fs.close();
++    for (llvm::line_iterator li(**buf, false, 0); !li.is_at_eof(); ++li)
++      CondFailsToRemove.insert(li->str());
+   }
+   // Check whether the cond_fail's containing function was listed in the config
+   // file.
