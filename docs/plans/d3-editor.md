@@ -1,0 +1,86 @@
+# D3 — code editor and project builds on the device
+
+Status: design, not started. Goal: edit, build and run a C, C++ or Swift project on FeatherOS without leaving the desktop. Builds on the D2 (`ninja`), D5 (on-device builds) and L2-L4 (clang, ld.lld, swift-frontend) results in `docs/plans/on-device-dev.md`.
+
+## Starting point
+
+- GUI toolkit: `TextArea` (`src/user/ui/controls/text_area.cpp`, 1410 lines), `TextField`, `ScrollView`, file dialog, the `notes` app (`src/user/notes.cpp`) and the console `vi` (`src/user/vi_editor.cpp`). Whether `TextArea` can carry a code view (monospace grid, line numbers, large files, per-run colours) is the first thing to audit (E0).
+- Builds: `ninja` runs a hand-written `build.ninja` on the device (matrix 720-725). `tools/feather` and the SDK's CMake toolchain file work on the host only. CMake itself is not on the device.
+- Speed: a 40-line C++ compile takes 20-60 s under QEMU (`docs/limits.md`), so every design choice that adds compiler runs (CMake configure checks, an editor that compiles on every keystroke) costs minutes.
+
+## The editor: `code`
+
+One GUI app, `src/user/code.cpp` plus shared parts in `featheros_user_support`. A project is a directory; no project files of its own.
+
+- **Document model** (host-testable, unit tests): piece table over the file bytes, line index, undo/redo tree, UTF-8 aware columns, CRLF/LF detection, tab/space settings per language, big-file mode (read-only plain view over 4 MiB).
+- **Highlighting**: a line-oriented lexer per language with a small carried state per line (block comment, raw string, heredoc). Languages: C, C++, Swift, CMake, Make, Ninja, shell, Python, Markdown, JSON, TOML/INI, diff. Lexers are plain `.cpp` tables, no regex engine, so highlighting a screenful is microseconds even at `-O0`.
+- **Views**: tabs, a project tree (reuses the directory lister), split pane (two views of one document), find/replace in file and in project (plain text and a minimal regex), go to line, a bottom panel for build output and a terminal tab (the existing terminal widget).
+- **Editing**: macOS-like shortcuts (Super as Command, per `macos-like-gui`), bracket matching, auto-indent from the language, comment toggle, multi-cursor deferred.
+- **Diagnostics**: the build panel parses `file:line:col: error:` lines from clang and swift-frontend and from `ld.lld`; click jumps, the gutter marks lines. After a successful build the panel shows the exit status and the page and time numbers `withpages` prints.
+- **Run**: a "Run" action spawns the built program in the terminal tab.
+- **Session**: open tabs, cursor and scroll saved per project under `~/.config/code/`.
+
+## Builds: one interface, four backends
+
+The editor never knows build systems; it talks to a `Builder` that is chosen from what is in the project directory:
+
+| Found in the project | Backend | Command | Status |
+|---|---|---|---|
+| `build.ninja` | ninja | `ninja -C <dir>` | works today |
+| `Makefile` | make | `make -C <dir>` | needs the make port (B1) |
+| `CMakeLists.txt` | cmake | `cmake -S . -B build -G Ninja`, then ninja | needs the CMake port (B2) |
+| `feather.build` (new) | feather | generates `build.ninja`, then ninja | B0, small |
+
+`feather.build` is a short declarative file (targets, sources, flags, libraries, language) that a ~800-line on-device generator turns into `build.ninja` with the right `withpages` prefixes, include paths, `-fexceptions`, SDK libraries and link line. It is the fast path for new programs written on the device and for the editor's "New project" templates (console C, console C++, toolkit window app, Swift app). It mirrors what `tools/feather` already does on the host. It is not a CMake replacement and stays small on purpose.
+
+## Can we port CMake?
+
+Yes, with real costs. Findings from its source layout (not yet tried):
+
+- **Build for FeatherOS by cross-compiling from the host** with a host `cmake` and the SDK's CMake toolchain file: this is also the best test of that file. CMake bundles its dependencies (libuv, libarchive, zlib, bzip2, liblzma, zstd, expat, jsoncpp, librhash, cppdap, curl); curl needs sockets but we have them; build with OpenSSL off.
+- **Blockers, in order:**
+  1. CMake needs C++ exceptions and RTTI and C++17 (`<filesystem>`, `<optional>`, `<variant>`). Our libcxx plus `libfeatheros_eh.a` covers exceptions; `<filesystem>` is one of the audit gaps of the C++ gaps lane (`feat/cxx-gaps`). The LLVM libc++ used for `lld` is built without exceptions, so it cannot be used unless rebuilt.
+  2. libuv starts child processes with `fork`. FeatherOS has no `fork`; a `uv_spawn` branch on `posix_spawn` is needed, as the git patch did for `start_command` (`tools/git/git.patch`). libuv also needs `poll` or `epoll`, pipes with `O_CLOEXEC` and `getifaddrs`; most exist, the rest are stubs.
+  3. `cmake -E`, `ctest` and `cpack` are the same binary: size 15-25 MB stripped, 30+ MB of `Modules/` and `Templates/` on the disk (`/opt/share/cmake`).
+  4. A platform file `Modules/Platform/FeatherOS.cmake` and a compiler-id detection for our clang so `CMAKE_SYSTEM_NAME` works without `Generic`.
+- **The user-visible cost is configure time.** A fresh configure runs about 6-10 `try_compile` steps (compiler id, ABI, features, `check_*` calls), each a full compile and link: at 20-60 s each that is 3-8 minutes before the first build. Mitigations: a toolchain file that presets `CMAKE_C_COMPILER_WORKS`, `CMAKE_CXX_COMPILER_WORKS`, `CMAKE_C_ABI_COMPILED` and the detection variables (CMake supports this), a cached `CMakeFiles/<version>/` seeded on the disk image, and the compile speed from the performance lane (`feat/ondevice-perf`). Realistic goal: under 60 s for a small project after the presets.
+- **Memory**: configure + generate of a project with a few hundred targets needs maybe 100-200 MiB; the 262,144-page cap (1 GiB) is enough; untested.
+- **Size**: M if the cross build compiles after the libcxx gaps and the libuv patch (about 2-3 days), L if `<filesystem>` has to be written first.
+
+Verdict: port it, but after the editor and after `make`, because the editor works with ninja and `feather.build` on day one and CMake changes nothing for it except which button runs.
+
+## Make
+
+GNU make 4.4 is about 1 MB of C, builds with the SDK C compiler, and already has a `posix_spawn` path (`USE_POSIX_SPAWN`); it needs `/bin/sh` (done: `sh`) and `wait`/job slots. Estimate S-M (a day). It unlocks most third-party sources that ship a Makefile and bootstraps things CMake does not (the `feather` bootstrap, Lua, QuickJS in L5). Do it before CMake.
+
+## Language intelligence
+
+- **Now**: syntax colours and bracket matching, no semantic features.
+- **E4, cheap**: "check on save" runs `clang -fsyntax-only` (or `swift-frontend -typecheck`) on the current file with the project's flags (from `compile_commands.json` if CMake or ninja produced one, `ninja -t compdb` already exists) and shows diagnostics in the gutter. A 40-line file takes 15-30 s: acceptable on save, not per keystroke.
+- **Later**: `clangd` from the LLVM build. It needs clang's tooling libraries (about 150 MB binary), roughly 300-500 MB of resident memory for a small project, and the page cap raised; revisit after the performance lane and real-hardware memory numbers. A symbol index of our own (ctags-style, written in the editor) is a smaller step toward "go to definition".
+
+## Stages and numbers
+
+| Stage | Content | Size | Matrix |
+|---|---|---|---|
+| E0 | Audit `TextArea` and the toolkit for a code view; decide reuse or a new `CodeView` | S | no |
+| E1 | Document model, lexers, `CodeView`, tabs, find/replace, `code` app, host unit tests and a UI-test scene (`tests/unit/scene`) | L | 800/801 |
+| E2 | Build panel: `Builder` interface, ninja and `feather.build` backends, diagnostics parser, templates, Run | M | 802/803 |
+| B1 | GNU make for FeatherOS (SDK C build, `posix_spawn`), toolchain disk, matrix | S-M | 804/805 |
+| E3 | `feather.build` generator hardened, "New project" templates | S | with E2 |
+| B2 | CMake cross-built, libuv `posix_spawn` patch, Platform file, presets, a CMake hello project built on the device | M-L | 806/807 |
+| E4 | Check on save, compile database use, go to definition via an own index | M | 808/809 |
+
+Order: E0 and B1 in parallel now; E1; E2 and B2 in parallel; E4 last. The numbers 800-809 are reserved here.
+
+## Decisions for the owner
+
+1. Name and form: `code` as a new app next to `notes`, the console `vi` stays. Recommended: yes.
+2. `feather.build` as our own minimal project format, with CMake imported later as a second path. Recommended: yes; the alternative is to wait for CMake before the editor builds anything beyond a hand-written `build.ninja`.
+3. `clangd` later, not in this milestone. Recommended: yes.
+
+## Risks
+
+- `TextArea` may not scale to a code view; a new control is the larger E1 (L becomes XL).
+- Slow compiles make the build panel feel dead; progress lines and a visible elapsed timer are part of E2, not polish.
+- CMake configure time can stay above 60 s on QEMU even with presets; measure on the T480 before judging.
