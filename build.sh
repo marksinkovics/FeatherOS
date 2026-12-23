@@ -98,7 +98,7 @@ _usage() {
     printf 'POLISH_TEST=ON runs desktop with the shell and checks its notices; POLISH_PART=states (default): the almost-full disk and an app that quit; scale (with SCALE=200 SCREEN=1920x1080): the desktop, the gallery, a Terminal and the login screen against guirender.\n'
     printf 'SESSION_TEST=ON boots the session=desktop image headless with a password on the account (the disk'"'"'s feather) and checks the login and lock screens against guirender session (build it with ./build.sh unit-test first); SESSION_PART=lock (a wrong and a right password, Super+L, keys and a click that must not reach the window under the lock, the greeter, the compositor and desktop killed while locked; the default) session (no password and the desktop shell: log out, a hung window, log in again, restart, shut down) refuse (the same disk: an unsaved Notes cancels a log out, Log Out Anyway ends it) idle (the same disk with lock.idle=1: a key postpones the lock, then it locks and Enter opens) power (the same disk: the ACPI power button, pressed through QMP, opens the shell'"'"'s Shut Down dialog once, x86-64 only) zone (a password and /etc/timezone: the login and lock screens show local time) autologin (the password account with autologin=feather: the start-up login, lock, log out, a desktop restart and a second boot) restart (the compositor killed under the Calculator, also while locked: the window comes back with its digits) or mount (no password: T26, a hostile ext4 stick mounted, unmounted and ejected through desktop, and T30'"'"'s refused callers).\n'
     printf 'LIMINE_TIMEOUT=N makes the ISO'"'"'s Limine wait N seconds at its menu (default 0, which hides it).\n'
-    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc), ninja (build/<arch>/ninja), clang (C-only clang in build/<arch>/), sdk (build/<arch>/sdk), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
+    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc), swift-compiler-fetch (Swift compiler sources into deps/swift-compiler), ninja (build/<arch>/ninja), clang (C-only clang in build/<arch>/), sdk (build/<arch>/sdk), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
     printf '         benchmark, debug, desktop, all, clean, fullclean, command-line (prints what iso, or with\n'
     printf '         command-line-smoke what smoke, would put on the kernel command line and in limine.conf)\n'
 }
@@ -508,6 +508,34 @@ _fetch_swift_runtime_sources() {
         git -C "$string_processing" sparse-checkout set --no-cone /Sources/_CUnicode/ \
             /Sources/_RegexParser/ /Sources/_StringProcessing/ /Sources/RegexBuilder/
         git -C "$string_processing" checkout --quiet
+    fi
+}
+
+# The Swift compiler's own sources (L4, spike 0a), a second sparse clone of the same tag next to the
+# runtime clone. tools/swift/swift-compiler.patch is applied again from a clean tree when it changes.
+_fetch_swift_compiler_sources() {
+    local swift="$SCRIPT_DIR/deps/swift-compiler"
+    local patch="$SCRIPT_DIR/tools/swift/swift-compiler.patch"
+    local applied="$SCRIPT_DIR/deps/swift-compiler.patch.applied"
+    if [ ! -d "$swift/.git" ]; then
+        _print "Fetching the Swift compiler sources ($SWIFT_SOURCE_TAG)"
+        rm -f "$applied"
+        git clone --branch="$SWIFT_SOURCE_TAG" --depth=1 --filter=blob:none --no-checkout \
+            https://github.com/swiftlang/swift.git "$swift"
+    fi
+    git -C "$swift" sparse-checkout set --no-cone /include/ /lib/ /tools/ /stdlib/include/ \
+        /stdlib/public/SwiftShims/ /stdlib/public/runtime/ /SwiftCompilerSources/ /cmake/ /utils/ /bindings/ /CMakeLists.txt
+    git -C "$swift" checkout --quiet
+    if [ -f "$patch" ] && ! cmp -s "$patch" "$applied"; then
+        _print "Patching the Swift compiler sources"
+        git -C "$swift" checkout --quiet -- .
+        git -C "$swift" apply "$patch"
+        cp "$patch" "$applied"
+    fi
+    if [ ! -d "$SCRIPT_DIR/deps/swift-cmark/.git" ]; then
+        _print "Fetching swift-cmark ($SWIFT_SOURCE_TAG)"
+        git clone --branch="$SWIFT_SOURCE_TAG" --depth=1 \
+            https://github.com/swiftlang/swift-cmark.git "$SCRIPT_DIR/deps/swift-cmark"
     fi
 }
 
@@ -1495,6 +1523,9 @@ for action in "${ACTIONS[@]}"; do
             ;;
         build)
             build
+            ;;
+        swift-compiler-fetch)
+            _fetch_swift_compiler_sources
             ;;
         llvm-runtime)
             llvm_runtime

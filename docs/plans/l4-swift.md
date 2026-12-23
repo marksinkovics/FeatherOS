@@ -84,6 +84,8 @@ State after L1 to L3 and R4, from `docs/posix.md` and the symbol check below. Th
 | 4 | GUI app through C++ interop: `-cxx-interoperability-mode=default`, our libcxx headers on the disk, the toolkit headers (`src/user/ui`), `CxxStdlib`/`Cxx` modules; first the `cxxinterop` program, then the calculator | L | Clang importer depth: libc++ module maps, long compile times, memory in the hundreds of MB; `-O0` only at first |
 | Later | `swift-syntax` and macros (needs `dlopen` or a plugin process), `swift-driver`, parallel jobs (D2) | not planned | |
 
+**0a result (2026-12-22):** 958 of 972 files in 35 Swift C++ library directories compile (`-fsyntax-only`, both architectures, LLVM libc++), 27 libraries clean; swift-syntax macro stack cross-compiles with the host `swiftc`. Recommendation: go. `docs/plans/l4-swift-0a.md`.
+
 Order by value: 0a decides everything. Stages 1 and 2 give "Embedded Swift on the device" and should be the first milestone. Do not start stage 3 before the Embedded run is in the matrix.
 
 ### First spike

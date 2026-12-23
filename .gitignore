@@ -20,3 +20,7 @@ deps/llvm
 deps/llvm.patch.applied
 deps/ninja
 deps/ninja.patch.applied
+deps/swift-compiler
+deps/swift-compiler.patch.applied
+deps/swift-syntax
+deps/swift-cmark

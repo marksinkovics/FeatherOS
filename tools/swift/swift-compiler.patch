@@ -1,0 +1,15 @@
+diff --git a/include/swift/Basic/StableHasher.h b/include/swift/Basic/StableHasher.h
+index 9a96e25..ca90a15 100644
+--- a/include/swift/Basic/StableHasher.h
++++ b/include/swift/Basic/StableHasher.h
+@@ -177,10 +177,6 @@ public:
+     return combine_range(arg.begin(), arg.end());
+   }
+ 
+-  void combine(const std::basic_string<wchar_t> &arg) {
+-    return combine_range(arg.begin(), arg.end());
+-  }
+-
+   void combine(llvm::StringRef arg) {
+     return combine_range(arg.begin(), arg.end());
+   }
