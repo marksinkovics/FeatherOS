@@ -32,6 +32,7 @@ TOGGLES = (
     "LLVM_AR_MC_TEST",
     "CLANG_TEST",
     "CLANG_LINK_TEST",
+    "CLANG_BIG_TEST",
     "LLVMTOOLS_TEST",
     "NINJA_TEST",
     "MIGRATION_TEST",
@@ -208,6 +209,14 @@ CASES = [
         USB_STICK_TEST=ON,
         X86_UEFI=ON,
         USB_STICK_PART="tools",
+    ),
+    # The stick carries clang, ld.lld, the SDK and headers: compile, link, run.
+    Case(
+        "652_x86_64_usb_stick_clang_uefi",
+        "x86_64",
+        USB_STICK_TEST=ON,
+        X86_UEFI=ON,
+        USB_STICK_PART="clang",
     ),
     Case(
         "311_x86_64_usb_stick_desktop_uefi",
@@ -882,6 +891,8 @@ CASES = [
     *Both(612, "clang", CLANG_TEST=ON),
     # clang compiles C against the disk's headers, ld.lld links, it runs.
     *Both(614, "clang_link", CLANG_LINK_TEST=ON),
+    # clang compiles 2000 functions, ld.lld links, it runs (95 s on AArch64).
+    *Both(650, "clang_big", CLANG_BIG_TEST=ON),
     # An old disk tightened at its first boot (security design T27).
     *Both(884, "migration", MIGRATION_TEST=ON),
     # The recovery word: a uid 0 shell on tty1 and no services.
@@ -1123,6 +1134,9 @@ LLVM_TOOL_ACTIONS = (
     ("CLANG_LINK_TEST", "sdk"),
     ("CLANG_LINK_TEST", "clang"),
     ("CLANG_LINK_TEST", "lld"),
+    ("CLANG_BIG_TEST", "sdk"),
+    ("CLANG_BIG_TEST", "clang"),
+    ("CLANG_BIG_TEST", "lld"),
     ("LLVMTOOLS_TEST", "lld"),
     ("LLVMTOOLS_TEST", "llvm-tools"),
     ("NINJA_TEST", "ninja"),
@@ -1136,6 +1150,12 @@ def BuildLlvmTools(cases):
             for case in cases
             for toggle, action in LLVM_TOOL_ACTIONS
             if (case.settings or {}).get(toggle) == "ON"
+        }
+        | {
+            (case.arch, action)
+            for case in cases
+            for action in ("sdk", "clang", "lld")
+            if (case.settings or {}).get("USB_STICK_PART") == "clang"
         }
     )
     for arch, action in wanted:

@@ -11,7 +11,12 @@ from pathlib import Path
 from create_usb_disks import SECTOR_SIZE
 
 from smoke.boot import PANIC_MARKER
-from smoke.cases.base import INPUT_TIMEOUT_SECONDS, Case, SkipCase
+from smoke.cases.base import (
+    INPUT_TIMEOUT_SECONDS,
+    SHELL_TIMEOUT_SECONDS,
+    Case,
+    SkipCase,
+)
 from smoke.cases.screen import ScreenCase
 from smoke.disk_checks import (
     FatCopiesAgree,
@@ -454,15 +459,81 @@ class UsbStickTools(UsbStick):
         return None
 
 
+CLANG_NOTE = "stick-clang-sum 42"
+# The shell strips quotes, so the string is spelled as character codes.
+CLANG_CHARS = ", ".join(str(code) for code in CLANG_NOTE.encode())
+CLANG_COMPILE_ARGUMENTS = (
+    "-c -O0 -ffreestanding -fpie -fno-stack-protector "
+    "--target=x86_64-unknown-none-elf -mno-red-zone -isystem /opt/include "
+    "-include stdio.h /opt/work/hello.c -o /opt/work/hello.o"
+)
+CLANG_LINK_ARGUMENTS = (
+    "--mmap-output-file -pie --no-dynamic-linker -z text "
+    "-T /opt/lib/linker.ld -e _start --build-id=none -z max-page-size=0x1000 "
+    "--no-dependent-libraries -o /opt/work/hello /opt/lib/crt0.o "
+    "/opt/work/hello.o /opt/lib/libfeatheros_c.a"
+)
+CLANG_INPUT = "\n".join(
+    [
+        "sleep 2",
+        "withpages 262144 /opt/bin/clang --version",
+        "write /opt/work/hello.c int main(void) { char m[] = { "
+        f"{CLANG_CHARS}, 0 }}; puts(m); return 0; }}",
+        f"write /opt/work/c.rsp {CLANG_COMPILE_ARGUMENTS}",
+        f"write /opt/work/link.rsp {CLANG_LINK_ARGUMENTS}",
+        "withpages 262144 /opt/bin/clang @/opt/work/c.rsp",
+        "withpages 262144 /opt/bin/ld.lld @/opt/work/link.rsp",
+        "/opt/work/hello",
+        "",
+    ]
+)
+
+
+class UsbStickClang(UsbStick):
+    """The stick with the whole toolchain (clang, ld.lld, the SDK and the
+    headers from make_usb_stick.sh) on its third partition: clang --version,
+    then a C program compiled, linked and run from the stick."""
+
+    timeout = SHELL_TIMEOUT_SECONDS
+    build_environment = {
+        "TOOLS_MIB": "512",
+        "TOOLS_VERSION": "stick-clang-v1",
+        "LLVM_TOOLS_DIR": str(ROOT_DIRECTORY / "build"),
+    }
+    passed = (
+        "booted from the stick, then compiled, linked and ran a C program "
+        "with clang and ld.lld from its tools partition"
+    )
+
+    def Script(self, session):
+        return [WaitFor("Storage: sda3: ext4"), *Lines(CLANG_INPUT.encode())]
+
+    def Markers(self):
+        return (PANIC_MARKER.encode(), f"\n{CLANG_NOTE}\r".encode())
+
+    def Check(self, result):
+        output = result.output
+        if PANIC_MARKER in output:
+            return f"the kernel panicked{result.limit_note}"
+        if re.search(r"clang version \d+", output) is None:
+            return f"the session lacks the clang version{result.limit_note}"
+        if re.search(rf"^{CLANG_NOTE}\r?$", output, re.MULTILINE) is None:
+            return f"the program printed no '{CLANG_NOTE}'{result.limit_note}"
+        self.image.unlink(missing_ok=True)
+        self.pristine.unlink(missing_ok=True)
+        return None
+
+
 def UsbStickPart(args):
     part = os.environ.get("USB_STICK_PART") or "text"
     parts = {
         "text": UsbStick,
         "desktop": UsbStickDesktop,
         "tools": UsbStickTools,
+        "clang": UsbStickClang,
     }
     if part not in parts:
         raise ValueError(
-            f"USB_STICK_PART must be text, desktop or tools, not {part}"
+            f"USB_STICK_PART must be text, desktop, tools or clang, not {part}"
         )
     return parts[part](args)

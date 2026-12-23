@@ -76,6 +76,7 @@ _usage() {
     printf 'LLVM_AR_MC_TEST=ON runs llvm-ar (archive create, list, extract) and llvm-mc (assemble to an ELF object) from a FEATHERTOOLS disk under a 1 GiB page limit (built by the llvm-tools action, tools/llvm/build_tools.sh).\n'
     printf 'SDK_TEST=ON builds tests/sdk/hello (C and C++) against build/<arch>/sdk alone (the sdk action) and runs it from the FEATHERTOOLS disk; APP_TEST=ON runs the ELF files of FEATHER_APP_PROGRAMS (a : list) the same way, typing FEATHER_APP_COMMANDS and matching the lines of FEATHER_APP_EXPECT (tools/feather run).\n'
     printf 'NINJA_TEST=ON puts ninja (built by the ninja action, tools/ninja/) on the FEATHERTOOLS disk and runs it: --version, an exported build.ninja whose rules run cp and cat, a second run with nothing to do, and -t clean.\n'
+    printf 'CLANG_BIG_TEST=ON is CLANG_LINK_TEST with a generated 2000-function C file.\n'
     printf 'CLANG_LINK_TEST=ON puts clang, ld.lld, the SDK (headers, libfeatheros_c.a, crt0.o) and clang'"'"'s freestanding headers on the FEATHERTOOLS disk, compiles a C file that includes <stdio.h> and <stdint.h> under a 1 GiB page limit, links it with ld.lld and runs it.\n'
     printf 'CLANG_TEST=ON runs clang (built by the clang action, tools/llvm/build_clang.sh) from a FEATHERTOOLS disk under a 1 GiB page limit: --version.\n'
     printf 'LLVM_LIBCXX_TEST=ON runs l1test, a program built against LLVM'"'"'s libc++ and libc++abi (tools/llvm/) instead of src/libcxx: containers, threads, futures, atomics and random engines.\n'
@@ -1177,6 +1178,9 @@ smoke_test() {
     if _is_on "${CLANG_LINK_TEST:-OFF}"; then
         smoke_args+=(--expect-clang-link)
     fi
+    if _is_on "${CLANG_BIG_TEST:-OFF}"; then
+        smoke_args+=(--expect-clang-big)
+    fi
     if _is_on "${LLVMTOOLS_TEST:-OFF}"; then
         smoke_args+=(--expect-llvmtools)
     fi
@@ -1524,10 +1528,10 @@ for action in "${ACTIONS[@]}"; do
             if _is_on "${LLVM_AR_MC_TEST:-OFF}"; then
                 llvm_tools
             fi
-            if _is_on "${CLANG_TEST:-OFF}" || _is_on "${CLANG_LINK_TEST:-OFF}"; then
+            if _is_on "${CLANG_TEST:-OFF}" || _is_on "${CLANG_LINK_TEST:-OFF}" || _is_on "${CLANG_BIG_TEST:-OFF}"; then
                 clang
             fi
-            if _is_on "${CLANG_LINK_TEST:-OFF}"; then
+            if _is_on "${CLANG_LINK_TEST:-OFF}" || _is_on "${CLANG_BIG_TEST:-OFF}"; then
                 sdk
                 lld
             fi
