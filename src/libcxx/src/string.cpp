@@ -22,6 +22,16 @@ template class basic_string<char>;
 namespace
 {
 
+[[noreturn]] void ConversionError(const char* name, bool range)
+{
+#if FEATHEROS_STD_IS_STD
+    __detail::ThrowStringConversion(name, range);
+#else
+    (void)range;
+    __detail::LibraryAbort(name);
+#endif
+}
+
 // The strto* functions skip spaces and take a sign, as sto* must; errno tells overflow.
 template <class Result, class Parse>
 Result ParseNumber(const string& text, size_t* end, const char* name, Parse parse)
@@ -33,11 +43,11 @@ Result ParseNumber(const string& text, size_t* end, const char* name, Parse pars
     const auto value = parse(start, &stop);
     if (stop == start)
     {
-        __detail::LibraryAbort(name);
+        ConversionError(name, false);
     }
     if (errno == ERANGE)
     {
-        __detail::LibraryAbort(name);
+        ConversionError(name, true);
     }
     errno = saved;
     if (end != nullptr)
@@ -78,7 +88,7 @@ int stoi(const string& text, size_t* end, int base)
                                          { return strtol(start, stop, base); });
     if (value < -2147483647L - 1 || value > 2147483647L)
     {
-        __detail::LibraryAbort("stoi: not a number or out of range");
+        ConversionError("stoi: not a number or out of range", true);
     }
     return static_cast<int>(value);
 }

@@ -1,0 +1,735 @@
+// -*- C++ -*-
+#ifndef FEATHEROS_LIBCXX_FUTURE
+#define FEATHEROS_LIBCXX_FUTURE
+
+#include "__featheros_config"
+#include "chrono"
+#include "condition_variable"
+#include "exception"
+#include "functional"
+#include "memory"
+#include "mutex"
+#include "optional"
+#include "stdexcept"
+#include "system_error"
+#include "thread"
+#include "tuple"
+#include "type_traits"
+#include "utility"
+
+// On our thread, mutex and condition_variable. async with launch::async starts a thread, and a
+// process has at most 16; when the thread cannot be created the program ends, as thread does.
+// The default policy is launch::async. A future from async blocks in its destructor until the
+// task is done. There are no allocator constructors, no set_value_at_thread_exit and no
+// make_ready_at_thread_exit. Errors throw future_error, which needs -fexceptions and
+// libfeatheros_eh.a, and end the program without them.
+
+namespace FEATHEROS_STD_NAMESPACE
+{
+
+#if !FEATHEROS_STD_IS_STD
+class exception_ptr
+{
+public:
+    exception_ptr() = default;
+    exception_ptr(nullptr_t) noexcept {}
+    explicit operator bool() const noexcept
+    {
+        return false;
+    }
+    friend bool operator==(const exception_ptr&, nullptr_t) noexcept
+    {
+        return true;
+    }
+};
+inline exception_ptr current_exception() noexcept
+{
+    return {};
+}
+[[noreturn]] inline void rethrow_exception(exception_ptr)
+{
+    __detail::LibraryAbort("rethrow_exception");
+}
+#endif
+
+enum class future_errc
+{
+    broken_promise = 1,
+    future_already_retrieved,
+    promise_already_satisfied,
+    no_state
+};
+
+template <> struct is_error_code_enum<future_errc> : true_type
+{
+};
+
+const error_category& future_category() noexcept;
+
+inline error_code make_error_code(future_errc value) noexcept
+{
+    return error_code(static_cast<int>(value), future_category());
+}
+inline error_condition make_error_condition(future_errc value) noexcept
+{
+    return error_condition(static_cast<int>(value), future_category());
+}
+
+class future_error : public logic_error
+{
+public:
+    explicit future_error(error_code code) : logic_error(code.message()), code_(code) {}
+    const error_code& code() const noexcept
+    {
+        return code_;
+    }
+
+private:
+    error_code code_;
+};
+
+namespace __detail
+{
+#if defined(__cpp_exceptions) && FEATHEROS_STD_IS_STD
+[[noreturn]] void ThrowFutureError(int code);
+#else
+[[noreturn]] inline void ThrowFutureError(int) noexcept
+{
+    LibraryAbort("future_error");
+}
+#endif
+[[noreturn]] inline void FutureFail(future_errc code)
+{
+    ThrowFutureError(static_cast<int>(code));
+}
+} // namespace __detail
+
+enum class launch : unsigned char
+{
+    async = 1,
+    deferred = 2
+};
+
+constexpr launch operator&(launch left, launch right) noexcept
+{
+    return static_cast<launch>(static_cast<unsigned>(left) & static_cast<unsigned>(right));
+}
+constexpr launch operator|(launch left, launch right) noexcept
+{
+    return static_cast<launch>(static_cast<unsigned>(left) | static_cast<unsigned>(right));
+}
+
+enum class future_status
+{
+    ready,
+    timeout,
+    deferred
+};
+
+template <class R> class future;
+template <class R> class shared_future;
+template <class R> class promise;
+template <class Signature> class packaged_task;
+
+namespace __detail
+{
+
+template <class R> struct FutureResult
+{
+    using Value = R;
+    using Peeked = const R&;
+    optional<R> value;
+    template <class... Args> void Emplace(Args&&... args)
+    {
+        value.emplace(_FSTD::forward<Args>(args)...);
+    }
+    R Take()
+    {
+        return _FSTD::move(*value);
+    }
+    const R& Peek() const
+    {
+        return *value;
+    }
+};
+
+template <class R> struct FutureResult<R&>
+{
+    using Value = R&;
+    using Peeked = R&;
+    R* pointer = nullptr;
+    void Emplace(R& target)
+    {
+        pointer = &target;
+    }
+    R& Take()
+    {
+        return *pointer;
+    }
+    R& Peek() const
+    {
+        return *pointer;
+    }
+};
+
+template <> struct FutureResult<void>
+{
+    using Value = void;
+    using Peeked = void;
+    void Emplace() {}
+    void Take() {}
+    void Peek() const {}
+};
+
+class FutureStateBase
+{
+public:
+    FutureStateBase() = default;
+    FutureStateBase(const FutureStateBase&) = delete;
+    FutureStateBase& operator=(const FutureStateBase&) = delete;
+    virtual ~FutureStateBase() = default;
+
+    void Retrieve()
+    {
+        lock_guard<mutex> guard(mutex_);
+        if (retrieved_)
+        {
+            FutureFail(future_errc::future_already_retrieved);
+        }
+        retrieved_ = true;
+    }
+    bool Ready() const
+    {
+        lock_guard<mutex> guard(mutex_);
+        return ready_;
+    }
+    void Wait()
+    {
+        unique_lock<mutex> lock(mutex_);
+        if (deferred_ && !started_)
+        {
+            started_ = true;
+            lock.unlock();
+            RunDeferred();
+            lock.lock();
+        }
+        ready_cv_.wait(lock, [this] { return ready_; });
+    }
+    template <class Rep, class Period>
+    future_status WaitFor(const chrono::duration<Rep, Period>& timeout)
+    {
+        unique_lock<mutex> lock(mutex_);
+        if (deferred_ && !started_)
+        {
+            return future_status::deferred;
+        }
+        return ready_cv_.wait_for(lock, timeout, [this] { return ready_; })
+                   ? future_status::ready
+                   : future_status::timeout;
+    }
+    template <class Clock, class Duration>
+    future_status WaitUntil(const chrono::time_point<Clock, Duration>& deadline)
+    {
+        unique_lock<mutex> lock(mutex_);
+        if (deferred_ && !started_)
+        {
+            return future_status::deferred;
+        }
+        return ready_cv_.wait_until(lock, deadline, [this] { return ready_; })
+                   ? future_status::ready
+                   : future_status::timeout;
+    }
+    void SetException(exception_ptr error)
+    {
+        lock_guard<mutex> guard(mutex_);
+        if (ready_)
+        {
+            FutureFail(future_errc::promise_already_satisfied);
+        }
+        error_ = _FSTD::move(error);
+        ready_ = true;
+        ready_cv_.notify_all();
+    }
+    void BreakIfPending()
+    {
+        lock_guard<mutex> guard(mutex_);
+        if (!ready_)
+        {
+            broken_ = true;
+            ready_ = true;
+            ready_cv_.notify_all();
+        }
+    }
+    void ThrowIfFailed()
+    {
+        if (error_ != nullptr)
+        {
+            rethrow_exception(error_);
+        }
+        if (broken_)
+        {
+            FutureFail(future_errc::broken_promise);
+        }
+    }
+    void MarkDeferred()
+    {
+        deferred_ = true;
+    }
+
+protected:
+    virtual void RunDeferred() {}
+
+    mutable mutex mutex_;
+    condition_variable ready_cv_;
+    bool ready_ = false;
+    bool retrieved_ = false;
+    bool broken_ = false;
+    bool deferred_ = false;
+    bool started_ = false;
+    exception_ptr error_;
+};
+
+template <class R> class FutureState : public FutureStateBase
+{
+public:
+    template <class... Args> void SetValue(Args&&... args)
+    {
+        lock_guard<mutex> guard(mutex_);
+        if (ready_)
+        {
+            FutureFail(future_errc::promise_already_satisfied);
+        }
+        result_.Emplace(_FSTD::forward<Args>(args)...);
+        ready_ = true;
+        ready_cv_.notify_all();
+    }
+    typename FutureResult<R>::Value Take()
+    {
+        ThrowIfFailed();
+        return result_.Take();
+    }
+    typename FutureResult<R>::Peeked Peek()
+    {
+        ThrowIfFailed();
+        return result_.Peek();
+    }
+
+private:
+    FutureResult<R> result_;
+};
+
+template <class R, class Callable> void Fulfil(FutureState<R>& state, Callable& call)
+{
+#if defined(__cpp_exceptions)
+    try
+    {
+        if constexpr (is_void_v<R>)
+        {
+            call();
+            state.SetValue();
+        }
+        else
+        {
+            state.SetValue(call());
+        }
+    }
+    catch (...)
+    {
+        state.SetException(current_exception());
+    }
+#else
+    if constexpr (is_void_v<R>)
+    {
+        call();
+        state.SetValue();
+    }
+    else
+    {
+        state.SetValue(call());
+    }
+#endif
+}
+
+template <class R> class TaskHolder
+{
+public:
+    virtual ~TaskHolder() = default;
+    virtual R Call() = 0;
+};
+
+template <class R, class F> class TaskHolderOf final : public TaskHolder<R>
+{
+public:
+    explicit TaskHolderOf(F&& function) : function_(_FSTD::move(function)) {}
+    R Call() override
+    {
+        return function_();
+    }
+
+private:
+    F function_;
+};
+
+template <class R> struct HolderCall
+{
+    TaskHolder<R>* holder;
+    R operator()() const
+    {
+        return holder->Call();
+    }
+};
+
+template <class R> class AsyncState final : public FutureState<R>
+{
+public:
+    template <class F> void Start(launch policy, F&& function)
+    {
+        task_ = make_unique<TaskHolderOf<R, F>>(_FSTD::forward<F>(function));
+        if ((policy & launch::async) != launch{})
+        {
+            worker_ = thread([this] { Execute(); });
+        }
+        else
+        {
+            this->MarkDeferred();
+        }
+    }
+    ~AsyncState() override
+    {
+        if (worker_.joinable())
+        {
+            worker_.join();
+        }
+    }
+
+private:
+    void RunDeferred() override
+    {
+        Execute();
+    }
+    void Execute()
+    {
+        HolderCall<R> call{task_.get()};
+        Fulfil<R>(*this, call);
+    }
+    unique_ptr<TaskHolder<R>> task_;
+    thread worker_;
+};
+
+template <class R> class PromiseCommon
+{
+public:
+    PromiseCommon() : state_(make_shared<FutureState<R>>()) {}
+    PromiseCommon(const PromiseCommon&) = delete;
+    PromiseCommon(PromiseCommon&& other) noexcept = default;
+    PromiseCommon& operator=(const PromiseCommon&) = delete;
+    PromiseCommon& operator=(PromiseCommon&& other) noexcept
+    {
+        if (this != &other)
+        {
+            Abandon();
+            state_ = _FSTD::move(other.state_);
+        }
+        return *this;
+    }
+    ~PromiseCommon()
+    {
+        Abandon();
+    }
+    future<R> get_future()
+    {
+        if (state_ == nullptr)
+        {
+            FutureFail(future_errc::no_state);
+        }
+        state_->Retrieve();
+        return future<R>(state_);
+    }
+    void set_exception([[maybe_unused]] exception_ptr error)
+    {
+        Checked().SetException(_FSTD::move(error));
+    }
+    void swap(PromiseCommon& other) noexcept
+    {
+        state_.swap(other.state_);
+    }
+
+protected:
+    FutureState<R>& Checked()
+    {
+        if (state_ == nullptr)
+        {
+            FutureFail(future_errc::no_state);
+        }
+        return *state_;
+    }
+
+private:
+    void Abandon()
+    {
+        if (state_ != nullptr)
+        {
+            state_->BreakIfPending();
+        }
+    }
+    shared_ptr<FutureState<R>> state_;
+};
+
+template <class R> class FutureBase
+{
+public:
+    bool valid() const noexcept
+    {
+        return state_ != nullptr;
+    }
+    void wait() const
+    {
+        Checked().Wait();
+    }
+    template <class Rep, class Period>
+    future_status wait_for(const chrono::duration<Rep, Period>& timeout) const
+    {
+        return Checked().WaitFor(timeout);
+    }
+    template <class Clock, class Duration>
+    future_status wait_until(const chrono::time_point<Clock, Duration>& deadline) const
+    {
+        return Checked().WaitUntil(deadline);
+    }
+
+    shared_ptr<FutureState<R>> Detach() noexcept
+    {
+        return _FSTD::move(state_);
+    }
+
+protected:
+    FutureBase() noexcept = default;
+    explicit FutureBase(shared_ptr<FutureState<R>> state) noexcept : state_(_FSTD::move(state)) {}
+    FutureState<R>& Checked() const
+    {
+        if (state_ == nullptr)
+        {
+            FutureFail(future_errc::no_state);
+        }
+        return *state_;
+    }
+    shared_ptr<FutureState<R>> state_;
+};
+
+} // namespace __detail
+
+template <class R> class promise : public __detail::PromiseCommon<R>
+{
+public:
+    void set_value(const R& value)
+    {
+        this->Checked().SetValue(value);
+    }
+    void set_value(R&& value)
+    {
+        this->Checked().SetValue(_FSTD::move(value));
+    }
+};
+
+template <class R> class promise<R&> : public __detail::PromiseCommon<R&>
+{
+public:
+    void set_value(R& value)
+    {
+        this->Checked().SetValue(value);
+    }
+};
+
+template <> class promise<void> : public __detail::PromiseCommon<void>
+{
+public:
+    void set_value()
+    {
+        Checked().SetValue();
+    }
+};
+
+template <class R> void swap(promise<R>& left, promise<R>& right) noexcept
+{
+    left.swap(right);
+}
+
+template <class R> class future : public __detail::FutureBase<R>
+{
+public:
+    future() noexcept = default;
+    future(const future&) = delete;
+    future(future&&) noexcept = default;
+    future& operator=(const future&) = delete;
+    future& operator=(future&&) noexcept = default;
+    typename __detail::FutureResult<R>::Value get()
+    {
+        auto state = _FSTD::move(this->state_);
+        if (state == nullptr)
+        {
+            __detail::FutureFail(future_errc::no_state);
+        }
+        state->Wait();
+        return state->Take();
+    }
+    shared_future<R> share() noexcept;
+    explicit future(shared_ptr<__detail::FutureState<R>> state) noexcept
+        : __detail::FutureBase<R>(_FSTD::move(state))
+    {
+    }
+};
+
+template <class R> class shared_future : public __detail::FutureBase<R>
+{
+public:
+    shared_future() noexcept = default;
+    shared_future(const shared_future&) noexcept = default;
+    shared_future(shared_future&&) noexcept = default;
+    shared_future(future<R>&& other) noexcept : __detail::FutureBase<R>(other.Detach()) {}
+    shared_future& operator=(const shared_future&) noexcept = default;
+    shared_future& operator=(shared_future&&) noexcept = default;
+    typename __detail::FutureResult<R>::Peeked get() const
+    {
+        auto& state = this->Checked();
+        state.Wait();
+        return state.Peek();
+    }
+};
+
+template <class R> shared_future<R> future<R>::share() noexcept
+{
+    return shared_future<R>(_FSTD::move(*this));
+}
+
+template <class R, class... Args> class packaged_task<R(Args...)>
+{
+public:
+    packaged_task() noexcept = default;
+    template <class F>
+        requires(!is_same_v<remove_cvref_t<F>, packaged_task>)
+    explicit packaged_task(F&& function)
+        : task_(make_unique<Holder<decay_t<F>>>(_FSTD::forward<F>(function))),
+          state_(make_shared<__detail::FutureState<R>>())
+    {
+    }
+    packaged_task(const packaged_task&) = delete;
+    packaged_task(packaged_task&&) noexcept = default;
+    packaged_task& operator=(const packaged_task&) = delete;
+    packaged_task& operator=(packaged_task&& other) noexcept
+    {
+        if (this != &other)
+        {
+            Abandon();
+            task_ = _FSTD::move(other.task_);
+            state_ = _FSTD::move(other.state_);
+        }
+        return *this;
+    }
+    ~packaged_task()
+    {
+        Abandon();
+    }
+    bool valid() const noexcept
+    {
+        return state_ != nullptr;
+    }
+    void swap(packaged_task& other) noexcept
+    {
+        task_.swap(other.task_);
+        state_.swap(other.state_);
+    }
+    future<R> get_future()
+    {
+        if (state_ == nullptr)
+        {
+            __detail::FutureFail(future_errc::no_state);
+        }
+        state_->Retrieve();
+        return future<R>(state_);
+    }
+    void operator()(Args... arguments)
+    {
+        if (state_ == nullptr)
+        {
+            __detail::FutureFail(future_errc::no_state);
+        }
+        if (state_->Ready())
+        {
+            __detail::FutureFail(future_errc::promise_already_satisfied);
+        }
+        auto call = [&]() -> R { return task_->Call(_FSTD::forward<Args>(arguments)...); };
+        __detail::Fulfil<R>(*state_, call);
+    }
+    void reset()
+    {
+        if (task_ == nullptr)
+        {
+            __detail::FutureFail(future_errc::no_state);
+        }
+        Abandon();
+        state_ = make_shared<__detail::FutureState<R>>();
+    }
+
+private:
+    struct Base
+    {
+        virtual ~Base() = default;
+        virtual R Call(Args&&... arguments) = 0;
+    };
+    template <class F> struct Holder final : Base
+    {
+        explicit Holder(F&& function) : function_(_FSTD::move(function)) {}
+        explicit Holder(const F& function) : function_(function) {}
+        R Call(Args&&... arguments) override
+        {
+            return _FSTD::invoke(function_, _FSTD::forward<Args>(arguments)...);
+        }
+        F function_;
+    };
+    void Abandon()
+    {
+        if (state_ != nullptr)
+        {
+            state_->BreakIfPending();
+        }
+    }
+    unique_ptr<Base> task_;
+    shared_ptr<__detail::FutureState<R>> state_;
+};
+
+template <class R, class... Args>
+void swap(packaged_task<R(Args...)>& left, packaged_task<R(Args...)>& right) noexcept
+{
+    left.swap(right);
+}
+
+template <class F, class... Args>
+[[nodiscard]] future<invoke_result_t<decay_t<F>, decay_t<Args>...>>
+async(launch policy, F&& function, Args&&... arguments)
+{
+    using R = invoke_result_t<decay_t<F>, decay_t<Args>...>;
+    auto state = make_shared<__detail::AsyncState<R>>();
+    state->Start(
+        policy,
+        [function = decay_t<F>(_FSTD::forward<F>(function)),
+         bound = tuple<decay_t<Args>...>(_FSTD::forward<Args>(arguments)...)]() mutable -> R
+        {
+            return _FSTD::apply(
+                [&](auto&... values) -> R
+                { return _FSTD::invoke(_FSTD::move(function), _FSTD::move(values)...); }, bound);
+        });
+    state->Retrieve();
+    return future<R>(shared_ptr<__detail::FutureState<R>>(_FSTD::move(state)));
+}
+
+template <class F, class... Args>
+[[nodiscard]] future<invoke_result_t<decay_t<F>, decay_t<Args>...>> async(F&& function,
+                                                                          Args&&... arguments)
+{
+    return _FSTD::async(launch::async | launch::deferred, _FSTD::forward<F>(function),
+                        _FSTD::forward<Args>(arguments)...);
+}
+
+} // namespace FEATHEROS_STD_NAMESPACE
+
+#endif

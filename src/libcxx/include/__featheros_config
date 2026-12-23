@@ -35,6 +35,10 @@ namespace __detail
 // What the standard says throws: at(), a size past max_size(), an empty optional's value(), a
 // wrong variant alternative, an empty function, an expired weak_ptr. With -fexceptions these are
 // defined in libfeatheros_eh.a (a weak abort in libc stands in without it); without, they abort.
+#if FEATHEROS_STD_IS_STD
+// sto* live in the library, which is built without exceptions; invalid_argument or out_of_range.
+[[noreturn]] void ThrowStringConversion(const char* message, bool outOfRange);
+#endif
 #if defined(__cpp_exceptions) && FEATHEROS_STD_IS_STD
 [[noreturn]] void ThrowOutOfRange(const char* message);
 [[noreturn]] void ThrowLengthError(const char* message);

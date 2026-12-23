@@ -495,6 +495,9 @@ add_executable(featheros_unit_tests
     libcxx/string_tests.cpp
     libcxx/string_view_tests.cpp
     libcxx/thread_tests.cpp
+    libcxx/regex_tests.cpp
+    libcxx/filesystem_tests.cpp
+    libcxx/future_tests.cpp
     libcxx/tuple_tests.cpp
     libcxx/type_traits_tests.cpp
     libcxx/unordered_tests.cpp
@@ -602,6 +605,9 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/libcxx/src/chrono_format.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/condition_variable.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/exception.cpp"
+    "${FEATHEROS_ROOT}/src/libcxx/src/filesystem.cpp"
+    "${FEATHEROS_ROOT}/src/libcxx/src/regex.cpp"
+    "${FEATHEROS_ROOT}/src/libcxx/src/system_error.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/eh/type_name.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/format.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/mutex.cpp"
@@ -1066,6 +1072,9 @@ set_source_files_properties(libcxx/algorithm_tests.cpp libcxx/array_span_tests.c
     "${FEATHEROS_ROOT}/src/libcxx/src/condition_variable.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/mutex.cpp" "${FEATHEROS_ROOT}/src/libcxx/src/stop_token.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/thread.cpp" libcxx/thread_tests.cpp
+    "${FEATHEROS_ROOT}/src/libcxx/src/filesystem.cpp" "${FEATHEROS_ROOT}/src/libcxx/src/regex.cpp"
+    "${FEATHEROS_ROOT}/src/libcxx/src/system_error.cpp" libcxx/regex_tests.cpp
+    libcxx/filesystem_tests.cpp libcxx/future_tests.cpp
     "${FEATHEROS_ROOT}/src/libcxx/src/atomic_wait.cpp" libcxx/wait_tests.cpp
     "${FEATHEROS_ROOT}/src/libcxx/src/format.cpp" "${FEATHEROS_ROOT}/src/libcxx/src/print.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/chrono_format.cpp" libcxx/chrono_format_tests.cpp

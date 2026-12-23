@@ -20,10 +20,10 @@ TEST_MAIN("sstream_float")
     o << std::hex << 255 << ' ' << std::oct << 8 << ' ' << std::dec << 10;
     CHECK(o.str() == "ff 10 10");
     o.str("");
-    o << std::left << std::setw(5) << "ab" << '|';
+    o << std::setfill(' ') << std::left << std::setw(5) << "ab" << '|';
     CHECK(o.str() == "ab   |");
     o.str("");
-    o << 1.5f << ' ' << 100.0 << ' ' << 1e10 << ' ' << 0.1;
+    o << std::defaultfloat << std::setprecision(6) << 1.5f << ' ' << 100.0 << ' ' << 1e10 << ' ' << 0.1;
     CHECK(o.str() == "1.5 100 1e+10 0.1");
     o.str("");
     o << std::showpos << 5 << std::noshowpos << ' ' << std::boolalpha << true;

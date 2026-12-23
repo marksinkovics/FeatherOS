@@ -1,0 +1,244 @@
+// -*- C++ -*-
+#ifndef FEATHEROS_LIBCXX_SYSTEM_ERROR
+#define FEATHEROS_LIBCXX_SYSTEM_ERROR
+
+#include "__errc"
+#include "__featheros_config"
+#include "compare"
+#include "stdexcept"
+#include "string"
+#include "type_traits"
+
+// The generic and system categories only (both carry errno values, as the C library's <errno.h>
+// has them). There is no iostream or future category.
+
+namespace FEATHEROS_STD_NAMESPACE
+{
+
+class error_code;
+class error_condition;
+
+class error_category
+{
+public:
+    constexpr error_category() noexcept = default;
+    error_category(const error_category&) = delete;
+    error_category& operator=(const error_category&) = delete;
+    virtual ~error_category();
+    virtual const char* name() const noexcept = 0;
+    virtual string message(int value) const = 0;
+    virtual error_condition default_error_condition(int value) const noexcept;
+    virtual bool equivalent(int value, const error_condition& condition) const noexcept;
+    virtual bool equivalent(const error_code& code, int value) const noexcept;
+
+    bool operator==(const error_category& other) const noexcept
+    {
+        return this == &other;
+    }
+    strong_ordering operator<=>(const error_category& other) const noexcept
+    {
+        return __builtin_bit_cast(size_t, this) <=> __builtin_bit_cast(size_t, &other);
+    }
+};
+
+const error_category& generic_category() noexcept;
+const error_category& system_category() noexcept;
+
+template <class T> struct is_error_code_enum : false_type
+{
+};
+template <class T> struct is_error_condition_enum : false_type
+{
+};
+template <> struct is_error_condition_enum<errc> : true_type
+{
+};
+template <class T> inline constexpr bool is_error_code_enum_v = is_error_code_enum<T>::value;
+template <class T>
+inline constexpr bool is_error_condition_enum_v = is_error_condition_enum<T>::value;
+
+class error_condition
+{
+public:
+    error_condition() noexcept : value_(0), category_(&generic_category()) {}
+    error_condition(int value, const error_category& category) noexcept
+        : value_(value), category_(&category)
+    {
+    }
+    template <class E>
+        requires is_error_condition_enum_v<E>
+    error_condition(E value) noexcept : error_condition(make_error_condition(value))
+    {
+    }
+    void assign(int value, const error_category& category) noexcept
+    {
+        value_ = value;
+        category_ = &category;
+    }
+    void clear() noexcept
+    {
+        value_ = 0;
+        category_ = &generic_category();
+    }
+    int value() const noexcept
+    {
+        return value_;
+    }
+    const error_category& category() const noexcept
+    {
+        return *category_;
+    }
+    string message() const
+    {
+        return category_->message(value_);
+    }
+    explicit operator bool() const noexcept
+    {
+        return value_ != 0;
+    }
+
+private:
+    int value_;
+    const error_category* category_;
+};
+
+inline error_condition make_error_condition(errc value) noexcept
+{
+    return error_condition(static_cast<int>(value), generic_category());
+}
+
+class error_code
+{
+public:
+    error_code() noexcept : value_(0), category_(&system_category()) {}
+    error_code(int value, const error_category& category) noexcept
+        : value_(value), category_(&category)
+    {
+    }
+    template <class E>
+        requires is_error_code_enum_v<E>
+    error_code(E value) noexcept : error_code(make_error_code(value))
+    {
+    }
+    void assign(int value, const error_category& category) noexcept
+    {
+        value_ = value;
+        category_ = &category;
+    }
+    void clear() noexcept
+    {
+        value_ = 0;
+        category_ = &system_category();
+    }
+    int value() const noexcept
+    {
+        return value_;
+    }
+    const error_category& category() const noexcept
+    {
+        return *category_;
+    }
+    error_condition default_error_condition() const noexcept
+    {
+        return category_->default_error_condition(value_);
+    }
+    string message() const
+    {
+        return category_->message(value_);
+    }
+    explicit operator bool() const noexcept
+    {
+        return value_ != 0;
+    }
+
+private:
+    int value_;
+    const error_category* category_;
+};
+
+inline error_code make_error_code(errc value) noexcept
+{
+    return error_code(static_cast<int>(value), generic_category());
+}
+
+inline bool operator==(const error_code& left, const error_code& right) noexcept
+{
+    return left.category() == right.category() && left.value() == right.value();
+}
+inline bool operator==(const error_code& code, const error_condition& condition) noexcept
+{
+    return code.category().equivalent(code.value(), condition) ||
+           condition.category().equivalent(code, condition.value());
+}
+inline bool operator==(const error_condition& left, const error_condition& right) noexcept
+{
+    return left.category() == right.category() && left.value() == right.value();
+}
+inline strong_ordering operator<=>(const error_code& left, const error_code& right) noexcept
+{
+    if (auto order = left.category() <=> right.category(); order != 0)
+    {
+        return order;
+    }
+    return left.value() <=> right.value();
+}
+inline strong_ordering operator<=>(const error_condition& left,
+                                   const error_condition& right) noexcept
+{
+    if (auto order = left.category() <=> right.category(); order != 0)
+    {
+        return order;
+    }
+    return left.value() <=> right.value();
+}
+
+class system_error : public runtime_error
+{
+public:
+    system_error(error_code code, const string& what) : runtime_error(Join(what, code)), code_(code)
+    {
+    }
+    system_error(error_code code, const char* what) : system_error(code, string(what)) {}
+    explicit system_error(error_code code) : runtime_error(code.message()), code_(code) {}
+    system_error(int value, const error_category& category, const string& what)
+        : system_error(error_code(value, category), what)
+    {
+    }
+    system_error(int value, const error_category& category, const char* what)
+        : system_error(error_code(value, category), string(what))
+    {
+    }
+    system_error(int value, const error_category& category)
+        : system_error(error_code(value, category))
+    {
+    }
+    const error_code& code() const noexcept
+    {
+        return code_;
+    }
+
+private:
+    static string Join(const string& what, const error_code& code)
+    {
+        string text = what;
+        if (!text.empty())
+        {
+            text += ": ";
+        }
+        text += code.message();
+        return text;
+    }
+    error_code code_;
+};
+
+template <> struct hash<error_code>
+{
+    size_t operator()(const error_code& code) const noexcept
+    {
+        return static_cast<size_t>(code.value());
+    }
+};
+
+} // namespace FEATHEROS_STD_NAMESPACE
+
+#endif

@@ -15,17 +15,20 @@ add_library(featheros_cxx STATIC
     chrono_format.cpp
     condition_variable.cpp
     exception.cpp
+    filesystem.cpp
+    regex.cpp
     format.cpp
     iostream.cpp
     mutex.cpp
     print.cpp
     stop_token.cpp
     string.cpp
+    system_error.cpp
     thread.cpp
     tree.cpp
 )
-target_compile_options(featheros_cxx PRIVATE ${FEATHEROS_USER_FLAGS})
+target_compile_options(featheros_cxx PRIVATE ${FEATHEROS_USER_FLAGS} -fasynchronous-unwind-tables)
 # The stream classes are polymorphic: their typeinfo must exist for programs built with -frtti.
-set_source_files_properties(iostream.cpp PROPERTIES COMPILE_OPTIONS -frtti)
+set_source_files_properties(iostream.cpp system_error.cpp PROPERTIES COMPILE_OPTIONS -frtti)
 target_include_directories(featheros_cxx PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(featheros_cxx PUBLIC featheros_c)

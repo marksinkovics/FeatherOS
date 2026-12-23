@@ -29,8 +29,13 @@ PROGRAMS = (
     "random_basic",
     "exceptions_std",
     "format_basic",
+    "filesystem_basic",
+    "path_ops",
+    "regex_basic",
+    "future_async",
 )
-PAGES = {"x86_64": 49152, "aarch64": 49152}
+PAGES = {"x86_64": 31700, "aarch64": 31700}
+LINK_PAGES = {"x86_64": 18560, "aarch64": 18560}
 
 
 def Responses(name, level):
@@ -54,7 +59,7 @@ class CxxCorpus(ClangxxBase):
     pages_variable = "CXX_CORPUS_PAGES"
     link_pages_variable = "CXX_CORPUS_LINK_PAGES"
     default_pages = PAGES
-    default_link_pages = PAGES
+    default_link_pages = LINK_PAGES
     # Fourteen compiles of 20-60 s and links of 10-20 s each under QEMU.
     timeout = 1800
     passed = (

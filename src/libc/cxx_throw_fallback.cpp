@@ -8,6 +8,10 @@ namespace std::__detail
 // -fexceptions and linked without it still ends cleanly.
 namespace std::__detail
 {
+[[gnu::weak]] void ThrowStringConversion(const char* message, bool)
+{
+    LibraryAbort(message);
+}
 [[gnu::weak]] void ThrowOutOfRange(const char* message)
 {
     LibraryAbort(message);
@@ -36,9 +40,25 @@ namespace std::__detail
 {
     LibraryAbort("allocator::allocate: the size overflows");
 }
+[[gnu::weak]] void ThrowRegexError(int)
+{
+    LibraryAbort("regex_error");
+}
+[[gnu::weak]] void ThrowFutureError(int)
+{
+    LibraryAbort("future_error");
+}
 [[gnu::weak]] void ThrowBadAnyCast()
 {
     LibraryAbort("bad_any_cast");
 }
 } // namespace std::__detail
+
+namespace std::filesystem::__detail
+{
+[[gnu::weak]] void ThrowFilesystemError(const char* what, const char*, const char*, int)
+{
+    std::__detail::LibraryAbort(what);
+}
+} // namespace std::filesystem::__detail
 // NOLINTEND(bugprone-std-namespace-modification)

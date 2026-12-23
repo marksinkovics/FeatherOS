@@ -1,0 +1,1043 @@
+// -*- C++ -*-
+#ifndef FEATHEROS_LIBCXX_REGEX
+#define FEATHEROS_LIBCXX_REGEX
+
+#include "__featheros_config"
+#include "cstring"
+#include "iterator"
+#include "memory"
+#include "stdexcept"
+#include "string"
+#include "type_traits"
+#include "utility"
+#include "vector"
+
+// ECMAScript syntax only, for char text, matched by a backtracking machine in regex.cpp. Matching
+// reads the text as contiguous bytes, so the iterators must be contiguous (string, vector<char>,
+// pointers). Left out: other grammars, wide characters, locales, named back-reference groups,
+// look-behind, and basic_regex over other character types. Case folding is ASCII only. A match that
+// takes more than 20 million steps stops and reports no match for regex_match and regex_search.
+// Errors throw regex_error, which needs -fexceptions and libfeatheros_eh.a, and end the program
+// without them.
+
+namespace FEATHEROS_STD_NAMESPACE
+{
+
+namespace regex_constants
+{
+enum syntax_option_type : unsigned
+{
+    icase = 1,
+    nosubs = 2,
+    optimize = 4,
+    collate = 8,
+    ECMAScript = 16,
+    basic = 32,
+    extended = 64,
+    awk = 128,
+    grep = 256,
+    egrep = 512,
+    multiline = 1024
+};
+
+enum match_flag_type : unsigned
+{
+    match_default = 0,
+    match_not_bol = 1,
+    match_not_eol = 2,
+    match_not_bow = 4,
+    match_not_eow = 8,
+    match_any = 16,
+    match_not_null = 32,
+    match_continuous = 64,
+    match_prev_avail = 128,
+    format_default = 0,
+    format_sed = 256,
+    format_no_copy = 512,
+    format_first_only = 1024
+};
+
+enum error_type : int
+{
+    error_collate = 1,
+    error_ctype,
+    error_escape,
+    error_backref,
+    error_brack,
+    error_paren,
+    error_brace,
+    error_badbrace,
+    error_range,
+    error_space,
+    error_badrepeat,
+    error_complexity,
+    error_stack
+};
+
+constexpr syntax_option_type operator|(syntax_option_type l, syntax_option_type r) noexcept
+{
+    return static_cast<syntax_option_type>(static_cast<unsigned>(l) | static_cast<unsigned>(r));
+}
+constexpr syntax_option_type operator&(syntax_option_type l, syntax_option_type r) noexcept
+{
+    return static_cast<syntax_option_type>(static_cast<unsigned>(l) & static_cast<unsigned>(r));
+}
+constexpr match_flag_type operator|(match_flag_type l, match_flag_type r) noexcept
+{
+    return static_cast<match_flag_type>(static_cast<unsigned>(l) | static_cast<unsigned>(r));
+}
+constexpr match_flag_type operator&(match_flag_type l, match_flag_type r) noexcept
+{
+    return static_cast<match_flag_type>(static_cast<unsigned>(l) & static_cast<unsigned>(r));
+}
+constexpr match_flag_type operator~(match_flag_type f) noexcept
+{
+    return static_cast<match_flag_type>(~static_cast<unsigned>(f));
+}
+constexpr match_flag_type& operator|=(match_flag_type& l, match_flag_type r) noexcept
+{
+    return l = l | r;
+}
+constexpr match_flag_type& operator&=(match_flag_type& l, match_flag_type r) noexcept
+{
+    return l = l & r;
+}
+} // namespace regex_constants
+
+using regex_constants::match_flag_type;
+using regex_constants::syntax_option_type;
+
+class regex_error : public runtime_error
+{
+public:
+    explicit regex_error(regex_constants::error_type code)
+        : runtime_error(Message(code)), code_(code)
+    {
+    }
+    regex_constants::error_type code() const noexcept
+    {
+        return code_;
+    }
+
+private:
+    static const char* Message(regex_constants::error_type code) noexcept
+    {
+        switch (code)
+        {
+        case regex_constants::error_collate:
+            return "regex: invalid collating element";
+        case regex_constants::error_ctype:
+            return "regex: invalid character class";
+        case regex_constants::error_escape:
+            return "regex: invalid escape";
+        case regex_constants::error_backref:
+            return "regex: invalid back reference";
+        case regex_constants::error_brack:
+            return "regex: unbalanced bracket";
+        case regex_constants::error_paren:
+            return "regex: unbalanced parenthesis";
+        case regex_constants::error_brace:
+        case regex_constants::error_badbrace:
+            return "regex: invalid brace";
+        case regex_constants::error_range:
+            return "regex: invalid range";
+        case regex_constants::error_space:
+            return "regex: out of memory";
+        case regex_constants::error_badrepeat:
+            return "regex: nothing to repeat";
+        case regex_constants::error_complexity:
+            return "regex: too complex";
+        default:
+            return "regex: error";
+        }
+    }
+    regex_constants::error_type code_;
+};
+
+struct RegexProgram;
+
+namespace __detail
+{
+#if defined(__cpp_exceptions) && FEATHEROS_STD_IS_STD
+[[noreturn]] void ThrowRegexError(int code);
+#else
+[[noreturn]] inline void ThrowRegexError(int) noexcept
+{
+    LibraryAbort("regex_error");
+}
+#endif
+
+int RegexCompile(const char* pattern, size_t length, unsigned flags,
+                 shared_ptr<RegexProgram>& program, size_t& marks);
+int RegexExec(const RegexProgram& program, const char* base, const char* end, const char* from,
+              unsigned flags, bool full, const char** captures);
+} // namespace __detail
+
+template <class CharT> class basic_regex;
+
+template <> class basic_regex<char>
+{
+public:
+    using value_type = char;
+    using flag_type = syntax_option_type;
+    static constexpr flag_type icase = regex_constants::icase;
+    static constexpr flag_type nosubs = regex_constants::nosubs;
+    static constexpr flag_type optimize = regex_constants::optimize;
+    static constexpr flag_type collate = regex_constants::collate;
+    static constexpr flag_type ECMAScript = regex_constants::ECMAScript;
+    static constexpr flag_type multiline = regex_constants::multiline;
+
+    basic_regex() = default;
+    explicit basic_regex(const char* pattern, flag_type flags = regex_constants::ECMAScript)
+    {
+        Assign(pattern, strlen(pattern), flags);
+    }
+    basic_regex(const char* pattern, size_t length, flag_type flags = regex_constants::ECMAScript)
+    {
+        Assign(pattern, length, flags);
+    }
+    template <class Traits, class Alloc>
+    explicit basic_regex(const basic_string<char, Traits, Alloc>& pattern,
+                         flag_type flags = regex_constants::ECMAScript)
+    {
+        Assign(pattern.data(), pattern.size(), flags);
+    }
+    template <class It>
+        requires(!is_convertible_v<It, const char*> && !is_convertible_v<It, flag_type> &&
+                 !is_integral_v<It>)
+    basic_regex(It first, It last, flag_type flags = regex_constants::ECMAScript)
+    {
+        const string text(first, last);
+        Assign(text.data(), text.size(), flags);
+    }
+
+    basic_regex& assign(const char* pattern, flag_type flags = regex_constants::ECMAScript)
+    {
+        Assign(pattern, strlen(pattern), flags);
+        return *this;
+    }
+    template <class Traits, class Alloc>
+    basic_regex& assign(const basic_string<char, Traits, Alloc>& pattern,
+                        flag_type flags = regex_constants::ECMAScript)
+    {
+        Assign(pattern.data(), pattern.size(), flags);
+        return *this;
+    }
+    basic_regex& operator=(const char* pattern)
+    {
+        return assign(pattern);
+    }
+    template <class Traits, class Alloc>
+    basic_regex& operator=(const basic_string<char, Traits, Alloc>& pattern)
+    {
+        return assign(pattern);
+    }
+
+    size_t mark_count() const noexcept
+    {
+        return marks_;
+    }
+    flag_type flags() const noexcept
+    {
+        return flags_;
+    }
+    void swap(basic_regex& other) noexcept
+    {
+        program_.swap(other.program_);
+        const size_t marks = marks_;
+        marks_ = other.marks_;
+        other.marks_ = marks;
+        const flag_type flags = flags_;
+        flags_ = other.flags_;
+        other.flags_ = flags;
+    }
+
+    const RegexProgram* Program() const noexcept
+    {
+        return program_.get();
+    }
+
+private:
+    void Assign(const char* pattern, size_t length, flag_type flags)
+    {
+        shared_ptr<RegexProgram> program;
+        size_t marks = 0;
+        const int code =
+            __detail::RegexCompile(pattern, length, static_cast<unsigned>(flags), program, marks);
+        if (code != 0)
+        {
+            __detail::ThrowRegexError(code - 1);
+        }
+        program_ = static_cast<shared_ptr<RegexProgram>&&>(program);
+        marks_ = marks;
+        flags_ = flags;
+    }
+
+    shared_ptr<RegexProgram> program_;
+    size_t marks_ = 0;
+    flag_type flags_ = regex_constants::ECMAScript;
+};
+
+using regex = basic_regex<char>;
+
+template <class It> class sub_match : public pair<It, It>
+{
+public:
+    using value_type = char;
+    using difference_type = ptrdiff_t;
+    using iterator = It;
+    using string_type = string;
+
+    bool matched = false;
+
+    constexpr sub_match() : pair<It, It>() {}
+
+    difference_type length() const
+    {
+        return matched ? this->second - this->first : 0;
+    }
+    string_type str() const
+    {
+        return matched ? string_type(this->first, this->second) : string_type();
+    }
+    operator string_type() const // NOLINT(google-explicit-constructor)
+    {
+        return str();
+    }
+    int compare(const sub_match& other) const
+    {
+        return str().compare(other.str());
+    }
+    int compare(const string_type& other) const
+    {
+        return str().compare(other);
+    }
+    int compare(const char* other) const
+    {
+        return str().compare(other);
+    }
+};
+
+template <class It> bool operator==(const sub_match<It>& l, const sub_match<It>& r)
+{
+    return l.compare(r) == 0;
+}
+template <class It> bool operator!=(const sub_match<It>& l, const sub_match<It>& r)
+{
+    return l.compare(r) != 0;
+}
+template <class It> bool operator<(const sub_match<It>& l, const sub_match<It>& r)
+{
+    return l.compare(r) < 0;
+}
+template <class It> bool operator==(const sub_match<It>& l, const string& r)
+{
+    return l.compare(r) == 0;
+}
+template <class It> bool operator==(const string& l, const sub_match<It>& r)
+{
+    return r.compare(l) == 0;
+}
+template <class It> bool operator!=(const sub_match<It>& l, const string& r)
+{
+    return l.compare(r) != 0;
+}
+template <class It> bool operator!=(const string& l, const sub_match<It>& r)
+{
+    return r.compare(l) != 0;
+}
+template <class It> bool operator==(const sub_match<It>& l, const char* r)
+{
+    return l.compare(r) == 0;
+}
+template <class It> bool operator==(const char* l, const sub_match<It>& r)
+{
+    return r.compare(l) == 0;
+}
+template <class It> bool operator!=(const sub_match<It>& l, const char* r)
+{
+    return l.compare(r) != 0;
+}
+template <class It> bool operator!=(const char* l, const sub_match<It>& r)
+{
+    return r.compare(l) != 0;
+}
+
+template <class Stream, class It>
+    requires requires(Stream& s, const string& text) { s << text; }
+Stream& operator<<(Stream& stream, const sub_match<It>& match)
+{
+    return stream << match.str();
+}
+
+template <class It> class match_results
+{
+public:
+    using value_type = sub_match<It>;
+    using const_reference = const value_type&;
+    using reference = const_reference;
+    using const_iterator = typename vector<value_type>::const_iterator;
+    using iterator = const_iterator;
+    using difference_type = ptrdiff_t;
+    using size_type = size_t;
+    using string_type = string;
+
+    match_results() = default;
+
+    bool ready() const noexcept
+    {
+        return ready_;
+    }
+    bool empty() const noexcept
+    {
+        return parts_.empty();
+    }
+    size_type size() const noexcept
+    {
+        return parts_.empty() ? 0 : parts_.size() - 1;
+    }
+    size_type max_size() const noexcept
+    {
+        return parts_.max_size();
+    }
+    difference_type length(size_type n = 0) const
+    {
+        return (*this)[n].length();
+    }
+    difference_type position(size_type n = 0) const
+    {
+        return distance(base_, (*this)[n].first);
+    }
+    string_type str(size_type n = 0) const
+    {
+        return (*this)[n].str();
+    }
+    const_reference operator[](size_type n) const
+    {
+        return n < parts_.size() ? parts_[n] : unmatched_;
+    }
+    const_reference prefix() const
+    {
+        return prefix_;
+    }
+    const_reference suffix() const
+    {
+        return suffix_;
+    }
+    const_iterator begin() const
+    {
+        return parts_.begin();
+    }
+    const_iterator end() const
+    {
+        return parts_.end();
+    }
+    const_iterator cbegin() const
+    {
+        return parts_.begin();
+    }
+    const_iterator cend() const
+    {
+        return parts_.end();
+    }
+
+    template <class Out>
+    Out format(Out out, const char* first, const char* last,
+               match_flag_type = regex_constants::format_default) const
+    {
+        for (const char* p = first; p != last; p++)
+        {
+            if (*p != '$' || p + 1 == last)
+            {
+                *out++ = *p;
+                continue;
+            }
+            const char next = p[1];
+            if (next == '$')
+            {
+                *out++ = '$';
+                p++;
+            }
+            else if (next == '&')
+            {
+                Copy(out, (*this)[0]);
+                p++;
+            }
+            else if (next == '`')
+            {
+                Copy(out, prefix_);
+                p++;
+            }
+            else if (next == '\'')
+            {
+                Copy(out, suffix_);
+                p++;
+            }
+            else if (next >= '0' && next <= '9')
+            {
+                size_t index = static_cast<size_t>(next - '0');
+                p++;
+                if (p + 1 != last && p[1] >= '0' && p[1] <= '9' &&
+                    index * 10 + static_cast<size_t>(p[1] - '0') < parts_.size())
+                {
+                    index = index * 10 + static_cast<size_t>(p[1] - '0');
+                    p++;
+                }
+                if (index == 0)
+                {
+                    *out++ = '$';
+                    *out++ = '0';
+                }
+                else
+                {
+                    Copy(out, (*this)[index]);
+                }
+            }
+            else
+            {
+                *out++ = '$';
+            }
+        }
+        return out;
+    }
+    template <class Out>
+    Out format(Out out, const string_type& fmt,
+               match_flag_type flags = regex_constants::format_default) const
+    {
+        return format(out, fmt.data(), fmt.data() + fmt.size(), flags);
+    }
+    string_type format(const string_type& fmt,
+                       match_flag_type flags = regex_constants::format_default) const
+    {
+        string_type result;
+        format(back_inserter(result), fmt.data(), fmt.data() + fmt.size(), flags);
+        return result;
+    }
+    string_type format(const char* fmt,
+                       match_flag_type flags = regex_constants::format_default) const
+    {
+        string_type result;
+        format(back_inserter(result), fmt, fmt + strlen(fmt), flags);
+        return result;
+    }
+
+    void Fill(It base, It first, It last, const char* const* slots, const char* origin,
+              size_t marks)
+    {
+        ready_ = true;
+        base_ = base;
+        parts_.assign(marks + 1, value_type());
+        for (size_t i = 0; i <= marks; i++)
+        {
+            if (slots[2 * i] != nullptr && slots[2 * i + 1] != nullptr)
+            {
+                parts_[i].first = base + (slots[2 * i] - origin);
+                parts_[i].second = base + (slots[2 * i + 1] - origin);
+                parts_[i].matched = true;
+            }
+            else
+            {
+                parts_[i].first = parts_[i].second = last;
+            }
+        }
+        prefix_.first = first;
+        prefix_.second = parts_[0].first;
+        prefix_.matched = prefix_.first != prefix_.second;
+        suffix_.first = parts_[0].second;
+        suffix_.second = last;
+        suffix_.matched = suffix_.first != suffix_.second;
+    }
+    void Clear(It last)
+    {
+        ready_ = true;
+        parts_.clear();
+        unmatched_.first = unmatched_.second = last;
+    }
+
+private:
+    template <class Out> static void Copy(Out& out, const value_type& part)
+    {
+        for (It it = part.first; it != part.second; ++it)
+        {
+            *out++ = *it;
+        }
+    }
+
+    vector<value_type> parts_;
+    value_type prefix_;
+    value_type suffix_;
+    value_type unmatched_;
+    It base_ = It();
+    bool ready_ = false;
+};
+
+using cmatch = match_results<const char*>;
+using smatch = match_results<string::const_iterator>;
+using csub_match = sub_match<const char*>;
+using ssub_match = sub_match<string::const_iterator>;
+
+namespace __detail
+{
+template <class It> const char* RegexData(It first, It last)
+{
+    return first == last ? "" : addressof(*first);
+}
+
+template <class It>
+bool RegexRun(It first, It last, match_results<It>* results, const regex& re, It from,
+              match_flag_type flags, bool full)
+{
+    const RegexProgram* program = re.Program();
+    if (program == nullptr)
+    {
+        if (results != nullptr)
+        {
+            results->Clear(last);
+        }
+        return false;
+    }
+    const char* origin = RegexData(first, last);
+    const size_t length = static_cast<size_t>(distance(first, last));
+    const size_t marks = re.mark_count();
+    vector<const char*> slots(2 * (marks + 1), nullptr);
+    const int status = RegexExec(*program, origin, origin + length, origin + distance(first, from),
+                                 static_cast<unsigned>(flags), full, slots.data());
+    if (status != 1)
+    {
+        if (results != nullptr)
+        {
+            results->Clear(last);
+        }
+        return false;
+    }
+    if (results != nullptr)
+    {
+        results->Fill(first, from, last, slots.data(), origin, marks);
+    }
+    return true;
+}
+} // namespace __detail
+
+template <class It>
+bool regex_match(It first, It last, match_results<It>& m, const regex& re,
+                 match_flag_type flags = regex_constants::match_default)
+{
+    return __detail::RegexRun(first, last, &m, re, first, flags, true);
+}
+template <class It>
+bool regex_match(It first, It last, const regex& re,
+                 match_flag_type flags = regex_constants::match_default)
+{
+    return __detail::RegexRun<It>(first, last, nullptr, re, first, flags, true);
+}
+inline bool regex_match(const char* text, cmatch& m, const regex& re,
+                        match_flag_type flags = regex_constants::match_default)
+{
+    return regex_match(text, text + strlen(text), m, re, flags);
+}
+inline bool regex_match(const char* text, const regex& re,
+                        match_flag_type flags = regex_constants::match_default)
+{
+    return regex_match(text, text + strlen(text), re, flags);
+}
+inline bool regex_match(const string& text, smatch& m, const regex& re,
+                        match_flag_type flags = regex_constants::match_default)
+{
+    return regex_match(text.begin(), text.end(), m, re, flags);
+}
+inline bool regex_match(const string& text, const regex& re,
+                        match_flag_type flags = regex_constants::match_default)
+{
+    return regex_match(text.begin(), text.end(), re, flags);
+}
+bool regex_match(const string&&, smatch&, const regex&,
+                 match_flag_type = regex_constants::match_default) = delete;
+
+template <class It>
+bool regex_search(It first, It last, match_results<It>& m, const regex& re,
+                  match_flag_type flags = regex_constants::match_default)
+{
+    return __detail::RegexRun(first, last, &m, re, first, flags, false);
+}
+template <class It>
+bool regex_search(It first, It last, const regex& re,
+                  match_flag_type flags = regex_constants::match_default)
+{
+    return __detail::RegexRun<It>(first, last, nullptr, re, first, flags, false);
+}
+inline bool regex_search(const char* text, cmatch& m, const regex& re,
+                         match_flag_type flags = regex_constants::match_default)
+{
+    return regex_search(text, text + strlen(text), m, re, flags);
+}
+inline bool regex_search(const char* text, const regex& re,
+                         match_flag_type flags = regex_constants::match_default)
+{
+    return regex_search(text, text + strlen(text), re, flags);
+}
+inline bool regex_search(const string& text, smatch& m, const regex& re,
+                         match_flag_type flags = regex_constants::match_default)
+{
+    return regex_search(text.begin(), text.end(), m, re, flags);
+}
+inline bool regex_search(const string& text, const regex& re,
+                         match_flag_type flags = regex_constants::match_default)
+{
+    return regex_search(text.begin(), text.end(), re, flags);
+}
+bool regex_search(const string&&, smatch&, const regex&,
+                  match_flag_type = regex_constants::match_default) = delete;
+
+template <class It> class regex_iterator
+{
+public:
+    using iterator_category = forward_iterator_tag;
+    using value_type = match_results<It>;
+    using difference_type = ptrdiff_t;
+    using pointer = const value_type*;
+    using reference = const value_type&;
+
+    regex_iterator() = default;
+    regex_iterator(It first, It last, const regex& re,
+                   match_flag_type flags = regex_constants::match_default)
+        : first_(first), last_(last), re_(&re), flags_(flags), from_(first)
+    {
+        Advance(false);
+    }
+    regex_iterator(It, It, const regex&&,
+                   match_flag_type = regex_constants::match_default) = delete;
+
+    bool operator==(const regex_iterator& other) const
+    {
+        if (re_ == nullptr || other.re_ == nullptr)
+        {
+            return re_ == other.re_;
+        }
+        return first_ == other.first_ && last_ == other.last_ && re_ == other.re_ &&
+               flags_ == other.flags_ && from_ == other.from_ &&
+               (result_.empty() ? other.result_.empty()
+                                : !other.result_.empty() && result_[0] == other.result_[0]);
+    }
+    bool operator!=(const regex_iterator& other) const
+    {
+        return !(*this == other);
+    }
+    reference operator*() const
+    {
+        return result_;
+    }
+    pointer operator->() const
+    {
+        return &result_;
+    }
+    regex_iterator& operator++()
+    {
+        Advance(true);
+        return *this;
+    }
+    regex_iterator operator++(int)
+    {
+        regex_iterator saved = *this;
+        Advance(true);
+        return saved;
+    }
+
+private:
+    void Advance(bool after)
+    {
+        match_flag_type flags = flags_;
+        It from = from_;
+        if (after)
+        {
+            if (result_[0].second == result_[0].first)
+            {
+                if (from_ == last_)
+                {
+                    *this = regex_iterator();
+                    return;
+                }
+                if (RunFrom(from_, flags | regex_constants::match_not_null |
+                                       regex_constants::match_continuous))
+                {
+                    return;
+                }
+                from = from_;
+                ++from;
+                from_ = from;
+            }
+            flags |= regex_constants::match_prev_avail;
+        }
+        if (!RunFrom(from, flags))
+        {
+            *this = regex_iterator();
+        }
+    }
+    bool RunFrom(It from, match_flag_type flags)
+    {
+        match_results<It> next;
+        if (!__detail::RegexRun(first_, last_, &next, *re_, from, flags, false))
+        {
+            return false;
+        }
+        result_ = static_cast<match_results<It>&&>(next);
+        from_ = result_[0].second;
+        return true;
+    }
+
+    It first_ = It();
+    It last_ = It();
+    const regex* re_ = nullptr;
+    match_flag_type flags_ = regex_constants::match_default;
+    It from_ = It();
+    match_results<It> result_;
+};
+
+using cregex_iterator = regex_iterator<const char*>;
+using sregex_iterator = regex_iterator<string::const_iterator>;
+
+template <class It> class regex_token_iterator
+{
+public:
+    using iterator_category = forward_iterator_tag;
+    using value_type = sub_match<It>;
+    using difference_type = ptrdiff_t;
+    using pointer = const value_type*;
+    using reference = const value_type&;
+
+    regex_token_iterator() = default;
+    regex_token_iterator(It first, It last, const regex& re, int submatch = 0,
+                         match_flag_type flags = regex_constants::match_default)
+        : regex_token_iterator(first, last, re, vector<int>{submatch}, flags)
+    {
+    }
+    regex_token_iterator(It first, It last, const regex& re, const vector<int>& submatches,
+                         match_flag_type flags = regex_constants::match_default)
+        : position_(first, last, re, flags), end_(), subs_(submatches), last_(last)
+    {
+        if (subs_.empty())
+        {
+            subs_.push_back(-1);
+        }
+        if (position_ != end_)
+        {
+            Settle();
+        }
+        else
+        {
+            for (int sub : subs_)
+            {
+                if (sub == -1)
+                {
+                    suffixOnly_ = true;
+                    suffix_.first = first;
+                    suffix_.second = last;
+                    suffix_.matched = true;
+                    current_ = &suffix_;
+                    break;
+                }
+            }
+        }
+    }
+    regex_token_iterator(It first, It last, const regex& re, initializer_list<int> submatches,
+                         match_flag_type flags = regex_constants::match_default)
+        : regex_token_iterator(first, last, re, vector<int>(submatches), flags)
+    {
+    }
+
+    bool operator==(const regex_token_iterator& other) const
+    {
+        if (Done() || other.Done())
+        {
+            return Done() == other.Done();
+        }
+        return position_ == other.position_ && subs_ == other.subs_ && index_ == other.index_ &&
+               suffixOnly_ == other.suffixOnly_;
+    }
+    bool operator!=(const regex_token_iterator& other) const
+    {
+        return !(*this == other);
+    }
+    reference operator*() const
+    {
+        return *current_;
+    }
+    pointer operator->() const
+    {
+        return current_;
+    }
+    regex_token_iterator& operator++()
+    {
+        Next();
+        return *this;
+    }
+    regex_token_iterator operator++(int)
+    {
+        regex_token_iterator saved = *this;
+        Next();
+        return saved;
+    }
+
+private:
+    bool Done() const
+    {
+        return current_ == nullptr;
+    }
+    void Settle()
+    {
+        const int sub = subs_[index_];
+        if (sub == -1)
+        {
+            current_ = &(*position_).prefix();
+            prefixCopy_ = *current_;
+            current_ = &prefixCopy_;
+        }
+        else
+        {
+            current_ = &(*position_)[static_cast<size_t>(sub)];
+            currentCopy_ = *current_;
+            current_ = &currentCopy_;
+        }
+    }
+    void Next()
+    {
+        if (suffixOnly_)
+        {
+            current_ = nullptr;
+            return;
+        }
+        if (position_ == end_)
+        {
+            current_ = nullptr;
+            return;
+        }
+        if (index_ + 1 < subs_.size())
+        {
+            index_++;
+            Settle();
+            return;
+        }
+        index_ = 0;
+        const bool hadSuffix = false;
+        (void)hadSuffix;
+        regex_iterator<It> before = position_;
+        ++position_;
+        if (position_ != end_)
+        {
+            Settle();
+            return;
+        }
+        for (int sub : subs_)
+        {
+            if (sub == -1)
+            {
+                suffix_ = (*before).suffix();
+                if (suffix_.length() != 0)
+                {
+                    suffixOnly_ = true;
+                    current_ = &suffix_;
+                    return;
+                }
+            }
+        }
+        current_ = nullptr;
+    }
+
+    regex_iterator<It> position_;
+    regex_iterator<It> end_;
+    vector<int> subs_;
+    size_t index_ = 0;
+    It last_ = It();
+    value_type suffix_;
+    value_type prefixCopy_;
+    value_type currentCopy_;
+    const value_type* current_ = nullptr;
+    bool suffixOnly_ = false;
+};
+
+using cregex_token_iterator = regex_token_iterator<const char*>;
+using sregex_token_iterator = regex_token_iterator<string::const_iterator>;
+
+template <class Out, class It>
+Out regex_replace(Out out, It first, It last, const regex& re, const char* fmt,
+                  match_flag_type flags = regex_constants::match_default)
+{
+    const size_t fmtLength = strlen(fmt);
+    regex_iterator<It> it(first, last, re, flags);
+    const regex_iterator<It> end;
+    It tail = first;
+    bool any = false;
+    for (; it != end; ++it)
+    {
+        any = true;
+        if ((flags & regex_constants::format_no_copy) == 0)
+        {
+            for (It p = (*it).prefix().first; p != (*it).prefix().second; ++p)
+            {
+                *out++ = *p;
+            }
+        }
+        out = (*it).format(out, fmt, fmt + fmtLength, flags);
+        tail = (*it)[0].second;
+        if ((flags & regex_constants::format_first_only) != 0)
+        {
+            break;
+        }
+    }
+    if (!any)
+    {
+        if ((flags & regex_constants::format_no_copy) == 0)
+        {
+            for (It p = first; p != last; ++p)
+            {
+                *out++ = *p;
+            }
+        }
+        return out;
+    }
+    if ((flags & regex_constants::format_no_copy) == 0)
+    {
+        for (It p = tail; p != last; ++p)
+        {
+            *out++ = *p;
+        }
+    }
+    return out;
+}
+template <class Out, class It>
+Out regex_replace(Out out, It first, It last, const regex& re, const string& fmt,
+                  match_flag_type flags = regex_constants::match_default)
+{
+    return regex_replace(out, first, last, re, fmt.c_str(), flags);
+}
+inline string regex_replace(const string& text, const regex& re, const string& fmt,
+                            match_flag_type flags = regex_constants::match_default)
+{
+    string result;
+    regex_replace(back_inserter(result), text.begin(), text.end(), re, fmt.c_str(), flags);
+    return result;
+}
+inline string regex_replace(const string& text, const regex& re, const char* fmt,
+                            match_flag_type flags = regex_constants::match_default)
+{
+    string result;
+    regex_replace(back_inserter(result), text.begin(), text.end(), re, fmt, flags);
+    return result;
+}
+inline string regex_replace(const char* text, const regex& re, const string& fmt,
+                            match_flag_type flags = regex_constants::match_default)
+{
+    string result;
+    regex_replace(back_inserter(result), text, text + strlen(text), re, fmt.c_str(), flags);
+    return result;
+}
+inline string regex_replace(const char* text, const regex& re, const char* fmt,
+                            match_flag_type flags = regex_constants::match_default)
+{
+    string result;
+    regex_replace(back_inserter(result), text, text + strlen(text), re, fmt, flags);
+    return result;
+}
+
+} // namespace FEATHEROS_STD_NAMESPACE
+
+#endif

@@ -13,7 +13,9 @@ TEST_MAIN("regex_basic")
     CHECK(std::regex_replace("a-b-c", std::regex("-"), "+") == "a+b+c");
     int n = 0;
     std::string t = "1 22 333";
-    for (auto it = std::sregex_iterator(t.begin(), t.end(), std::regex("[0-9]+")); it != std::sregex_iterator(); ++it)
+    const std::regex digits("[0-9]+");
+    for (auto it = std::sregex_iterator(t.begin(), t.end(), digits); it != std::sregex_iterator();
+         ++it)
         n++;
     CHECK(n == 3);
 }

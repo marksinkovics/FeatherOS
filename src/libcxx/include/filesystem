@@ -1,0 +1,1034 @@
+// -*- C++ -*-
+#ifndef FEATHEROS_LIBCXX_FILESYSTEM
+#define FEATHEROS_LIBCXX_FILESYSTEM
+
+#include "__featheros_config"
+#include "__hash_base"
+#include "chrono"
+#include "compare"
+#include "cstdint"
+#include "iterator"
+#include "memory"
+#include "string"
+#include "string_view"
+#include "system_error"
+#include "type_traits"
+#include "utility"
+
+// POSIX paths only, over the C library's stat, opendir, mkdir and unlink. Names are bytes: there is
+// no wchar_t or char8_t path, and no root name ("//host" is the root directory). file_time_type is
+// the system clock, and the filesystems store whole seconds. Every function has the
+// std::error_code overload, which never throws; the others throw filesystem_error, which needs
+// -fexceptions and libfeatheros_eh.a, and end the program without them. There are no space() and
+// no copy_symlink(); permissions() takes the mode bits only. A directory iterator lists in the
+// filesystem's order, without "." and "..".
+
+namespace FEATHEROS_STD_NAMESPACE
+{
+namespace filesystem
+{
+
+class path;
+class directory_entry;
+
+namespace __detail
+{
+#if defined(__cpp_exceptions) && FEATHEROS_STD_IS_STD
+[[noreturn]] void ThrowFilesystemError(const char* what, const char* path1, const char* path2,
+                                       int error);
+#else
+[[noreturn]] inline void ThrowFilesystemError(const char* what, const char*, const char*,
+                                              int) noexcept
+{
+    FEATHEROS_STD_NAMESPACE::__detail::LibraryAbort(what);
+}
+#endif
+struct DirectoryStream;
+struct RecursiveStream;
+} // namespace __detail
+
+enum class file_type : signed char
+{
+    none,
+    not_found,
+    regular,
+    directory,
+    symlink,
+    block,
+    character,
+    fifo,
+    socket,
+    unknown
+};
+
+enum class perms : unsigned
+{
+    none = 0,
+    owner_read = 0400,
+    owner_write = 0200,
+    owner_exec = 0100,
+    owner_all = 0700,
+    group_read = 040,
+    group_write = 020,
+    group_exec = 010,
+    group_all = 070,
+    others_read = 04,
+    others_write = 02,
+    others_exec = 01,
+    others_all = 07,
+    all = 0777,
+    set_uid = 04000,
+    set_gid = 02000,
+    sticky_bit = 01000,
+    mask = 07777,
+    unknown = 0xFFFF
+};
+
+enum class perm_options : unsigned char
+{
+    replace = 1,
+    add = 2,
+    remove = 4,
+    nofollow = 8
+};
+
+enum class copy_options : unsigned short
+{
+    none = 0,
+    skip_existing = 1,
+    overwrite_existing = 2,
+    update_existing = 4,
+    recursive = 8,
+    copy_symlinks = 16,
+    skip_symlinks = 32,
+    directories_only = 64,
+    create_symlinks = 128,
+    create_hard_links = 256
+};
+
+enum class directory_options : unsigned char
+{
+    none = 0,
+    follow_directory_symlink = 1,
+    skip_permission_denied = 2
+};
+
+#define FEATHEROS_FS_BITMASK(Type)                                                                 \
+    constexpr Type operator&(Type left, Type right) noexcept                                       \
+    {                                                                                              \
+        return static_cast<Type>(static_cast<underlying_type_t<Type>>(left) &                      \
+                                 static_cast<underlying_type_t<Type>>(right));                     \
+    }                                                                                              \
+    constexpr Type operator|(Type left, Type right) noexcept                                       \
+    {                                                                                              \
+        return static_cast<Type>(static_cast<underlying_type_t<Type>>(left) |                      \
+                                 static_cast<underlying_type_t<Type>>(right));                     \
+    }                                                                                              \
+    constexpr Type operator^(Type left, Type right) noexcept                                       \
+    {                                                                                              \
+        return static_cast<Type>(static_cast<underlying_type_t<Type>>(left) ^                      \
+                                 static_cast<underlying_type_t<Type>>(right));                     \
+    }                                                                                              \
+    constexpr Type operator~(Type value) noexcept                                                  \
+    {                                                                                              \
+        return static_cast<Type>(~static_cast<underlying_type_t<Type>>(value));                    \
+    }                                                                                              \
+    constexpr Type& operator&=(Type& left, Type right) noexcept                                    \
+    {                                                                                              \
+        return left = left & right;                                                                \
+    }                                                                                              \
+    constexpr Type& operator|=(Type& left, Type right) noexcept                                    \
+    {                                                                                              \
+        return left = left | right;                                                                \
+    }                                                                                              \
+    constexpr Type& operator^=(Type& left, Type right) noexcept                                    \
+    {                                                                                              \
+        return left = left ^ right;                                                                \
+    }
+
+FEATHEROS_FS_BITMASK(perms)
+FEATHEROS_FS_BITMASK(perm_options)
+FEATHEROS_FS_BITMASK(copy_options)
+FEATHEROS_FS_BITMASK(directory_options)
+#undef FEATHEROS_FS_BITMASK
+
+using file_time_type = chrono::system_clock::time_point;
+
+class file_status
+{
+public:
+    file_status() noexcept : file_status(file_type::none) {}
+    explicit file_status(file_type type, perms permissions = perms::unknown) noexcept
+        : type_(type), permissions_(permissions)
+    {
+    }
+    file_type type() const noexcept
+    {
+        return type_;
+    }
+    perms permissions() const noexcept
+    {
+        return permissions_;
+    }
+    void type(file_type type) noexcept
+    {
+        type_ = type;
+    }
+    void permissions(perms permissions) noexcept
+    {
+        permissions_ = permissions;
+    }
+
+private:
+    file_type type_;
+    perms permissions_;
+};
+
+class path
+{
+public:
+    using value_type = char;
+    using string_type = string;
+    static constexpr value_type preferred_separator = '/';
+    enum format
+    {
+        native_format,
+        generic_format,
+        auto_format
+    };
+
+    class iterator;
+    using const_iterator = iterator;
+
+    path() noexcept = default;
+    path(const path&) = default;
+    path(path&&) noexcept = default;
+    path(string_type&& source, format = auto_format) : text_(move(source)) {}
+    template <class Source>
+        requires(is_convertible_v<const Source&, string_view> &&
+                 !is_same_v<remove_cvref_t<Source>, path> &&
+                 !is_same_v<remove_cvref_t<Source>, string_type>)
+    path(const Source& source, format = auto_format) : text_(string_view(source))
+    {
+    }
+    path(const string_type& source, format = auto_format) : text_(source) {}
+    template <class InputIt>
+    path(InputIt first, InputIt last, format = auto_format) : text_(first, last)
+    {
+    }
+    ~path() = default;
+
+    path& operator=(const path&) = default;
+    path& operator=(path&&) noexcept = default;
+    path& operator=(string_type&& source)
+    {
+        text_ = move(source);
+        return *this;
+    }
+    template <class Source>
+        requires(is_convertible_v<const Source&, string_view> &&
+                 !is_same_v<remove_cvref_t<Source>, path>)
+    path& operator=(const Source& source)
+    {
+        text_ = string_type(string_view(source));
+        return *this;
+    }
+    template <class Source> path& assign(const Source& source)
+    {
+        return *this = source;
+    }
+
+    path& operator/=(const path& other);
+    template <class Source>
+        requires(is_convertible_v<const Source&, string_view> &&
+                 !is_same_v<remove_cvref_t<Source>, path>)
+    path& operator/=(const Source& source)
+    {
+        return *this /= path(source);
+    }
+    template <class Source> path& append(const Source& source)
+    {
+        return *this /= path(source);
+    }
+
+    path& operator+=(const path& other)
+    {
+        text_ += other.text_;
+        return *this;
+    }
+    path& operator+=(const string_type& other)
+    {
+        text_ += other;
+        return *this;
+    }
+    path& operator+=(string_view other)
+    {
+        text_ += other;
+        return *this;
+    }
+    path& operator+=(const value_type* other)
+    {
+        text_ += other;
+        return *this;
+    }
+    path& operator+=(value_type other)
+    {
+        text_ += other;
+        return *this;
+    }
+    template <class Source> path& concat(const Source& source)
+    {
+        return *this += source;
+    }
+
+    void clear() noexcept
+    {
+        text_.clear();
+    }
+    path& make_preferred()
+    {
+        return *this;
+    }
+    path& remove_filename();
+    path& replace_filename(const path& replacement);
+    path& replace_extension(const path& replacement = path());
+    void swap(path& other) noexcept
+    {
+        text_.swap(other.text_);
+    }
+
+    const value_type* c_str() const noexcept
+    {
+        return text_.c_str();
+    }
+    const string_type& native() const noexcept
+    {
+        return text_;
+    }
+    operator string_type() const
+    {
+        return text_;
+    }
+    string_type string() const
+    {
+        return text_;
+    }
+    string_type generic_string() const
+    {
+        return text_;
+    }
+
+    int compare(const path& other) const noexcept;
+    int compare(string_view other) const
+    {
+        return compare(path(other));
+    }
+    int compare(const value_type* other) const
+    {
+        return compare(path(other));
+    }
+
+    path root_name() const
+    {
+        return path();
+    }
+    path root_directory() const;
+    path root_path() const
+    {
+        return root_directory();
+    }
+    path relative_path() const;
+    path parent_path() const;
+    path filename() const;
+    path stem() const;
+    path extension() const;
+
+    [[nodiscard]] bool empty() const noexcept
+    {
+        return text_.empty();
+    }
+    bool has_root_name() const
+    {
+        return false;
+    }
+    bool has_root_directory() const
+    {
+        return !text_.empty() && text_[0] == '/';
+    }
+    bool has_root_path() const
+    {
+        return has_root_directory();
+    }
+    bool has_relative_path() const
+    {
+        return !relative_path().empty();
+    }
+    bool has_parent_path() const
+    {
+        return !parent_path().empty();
+    }
+    bool has_filename() const
+    {
+        return !filename().empty();
+    }
+    bool has_stem() const
+    {
+        return !stem().empty();
+    }
+    bool has_extension() const
+    {
+        return !extension().empty();
+    }
+    bool is_absolute() const
+    {
+        return has_root_directory();
+    }
+    bool is_relative() const
+    {
+        return !is_absolute();
+    }
+
+    path lexically_normal() const;
+    path lexically_relative(const path& base) const;
+    path lexically_proximate(const path& base) const
+    {
+        path result = lexically_relative(base);
+        return result.empty() ? *this : result;
+    }
+
+    iterator begin() const;
+    iterator end() const;
+
+    friend bool operator==(const path& left, const path& right) noexcept
+    {
+        return left.compare(right) == 0;
+    }
+    friend strong_ordering operator<=>(const path& left, const path& right) noexcept
+    {
+        return left.compare(right) <=> 0;
+    }
+    friend path operator/(const path& left, const path& right)
+    {
+        path result(left);
+        result /= right;
+        return result;
+    }
+    friend void swap(path& left, path& right) noexcept
+    {
+        left.swap(right);
+    }
+    friend size_t hash_value(const path& value) noexcept;
+
+private:
+    friend class iterator;
+    string_type text_;
+};
+
+class path::iterator
+{
+public:
+    using iterator_category = bidirectional_iterator_tag;
+    using value_type = path;
+    using difference_type = ptrdiff_t;
+    using pointer = const path*;
+    using reference = const path&;
+
+    iterator() = default;
+    reference operator*() const
+    {
+        return element_;
+    }
+    pointer operator->() const
+    {
+        return &element_;
+    }
+    iterator& operator++()
+    {
+        ++index_;
+        Load();
+        return *this;
+    }
+    iterator operator++(int)
+    {
+        iterator before = *this;
+        ++*this;
+        return before;
+    }
+    iterator& operator--()
+    {
+        --index_;
+        Load();
+        return *this;
+    }
+    iterator operator--(int)
+    {
+        iterator before = *this;
+        --*this;
+        return before;
+    }
+    friend bool operator==(const iterator& left, const iterator& right) noexcept
+    {
+        return left.owner_ == right.owner_ && left.index_ == right.index_;
+    }
+
+private:
+    friend class path;
+    iterator(const path* owner, size_t index) : owner_(owner), index_(index)
+    {
+        Load();
+    }
+    void Load();
+    const path* owner_ = nullptr;
+    size_t index_ = 0;
+    path element_;
+};
+
+size_t hash_value(const path& value) noexcept;
+
+template <class Stream>
+    requires requires(Stream& stream, const string& text) { stream << text; }
+Stream& operator<<(Stream& stream, const path& value)
+{
+    stream << '"';
+    for (char c : value.native())
+    {
+        if (c == '"' || c == '\\')
+        {
+            stream << '\\';
+        }
+        stream << c;
+    }
+    stream << '"';
+    return stream;
+}
+
+class filesystem_error : public system_error
+{
+public:
+    filesystem_error(const string& what, error_code code) : system_error(code, what) {}
+    filesystem_error(const string& what, const path& path1, error_code code)
+        : system_error(code, what), path1_(path1)
+    {
+    }
+    filesystem_error(const string& what, const path& path1, const path& path2, error_code code)
+        : system_error(code, what), path1_(path1), path2_(path2)
+    {
+    }
+    const path& path1() const noexcept
+    {
+        return path1_;
+    }
+    const path& path2() const noexcept
+    {
+        return path2_;
+    }
+
+private:
+    path path1_;
+    path path2_;
+};
+
+// The functions with an error_code. A missing file is not an error for status, exists, remove,
+// remove_all and the is_ functions.
+file_status status(const path& target, error_code& code) noexcept;
+file_status symlink_status(const path& target, error_code& code) noexcept;
+path absolute(const path& target, error_code& code);
+path canonical(const path& target, error_code& code);
+path weakly_canonical(const path& target, error_code& code);
+bool copy_file(const path& from, const path& to, copy_options options, error_code& code);
+void copy(const path& from, const path& to, copy_options options, error_code& code);
+bool create_directory(const path& target, error_code& code) noexcept;
+bool create_directories(const path& target, error_code& code);
+void create_symlink(const path& to, const path& link, error_code& code) noexcept;
+void create_hard_link(const path& to, const path& link, error_code& code) noexcept;
+inline void create_directory_symlink(const path& to, const path& link, error_code& code) noexcept
+{
+    create_symlink(to, link, code);
+}
+path current_path(error_code& code);
+void current_path(const path& target, error_code& code) noexcept;
+bool equivalent(const path& first, const path& second, error_code& code) noexcept;
+uintmax_t file_size(const path& target, error_code& code) noexcept;
+uintmax_t hard_link_count(const path& target, error_code& code) noexcept;
+file_time_type last_write_time(const path& target, error_code& code) noexcept;
+void last_write_time(const path& target, file_time_type time, error_code& code) noexcept;
+void permissions(const path& target, perms prms, perm_options options, error_code& code) noexcept;
+path read_symlink(const path& target, error_code& code);
+bool remove(const path& target, error_code& code) noexcept;
+uintmax_t remove_all(const path& target, error_code& code);
+void rename(const path& from, const path& to, error_code& code) noexcept;
+void resize_file(const path& target, uintmax_t size, error_code& code) noexcept;
+path temp_directory_path(error_code& code);
+
+inline bool status_known(file_status status) noexcept
+{
+    return status.type() != file_type::none;
+}
+inline bool exists(file_status status) noexcept
+{
+    return status_known(status) && status.type() != file_type::not_found;
+}
+inline bool is_regular_file(file_status status) noexcept
+{
+    return status.type() == file_type::regular;
+}
+inline bool is_directory(file_status status) noexcept
+{
+    return status.type() == file_type::directory;
+}
+inline bool is_symlink(file_status status) noexcept
+{
+    return status.type() == file_type::symlink;
+}
+inline bool is_block_file(file_status status) noexcept
+{
+    return status.type() == file_type::block;
+}
+inline bool is_character_file(file_status status) noexcept
+{
+    return status.type() == file_type::character;
+}
+inline bool is_fifo(file_status status) noexcept
+{
+    return status.type() == file_type::fifo;
+}
+inline bool is_socket(file_status status) noexcept
+{
+    return status.type() == file_type::socket;
+}
+inline bool is_other(file_status status) noexcept
+{
+    return exists(status) && !is_regular_file(status) && !is_directory(status) &&
+           !is_symlink(status);
+}
+
+inline bool exists(const path& target, error_code& code) noexcept
+{
+    return exists(status(target, code));
+}
+inline bool is_regular_file(const path& target, error_code& code) noexcept
+{
+    return is_regular_file(status(target, code));
+}
+inline bool is_directory(const path& target, error_code& code) noexcept
+{
+    return is_directory(status(target, code));
+}
+inline bool is_symlink(const path& target, error_code& code) noexcept
+{
+    return is_symlink(symlink_status(target, code));
+}
+inline bool is_block_file(const path& target, error_code& code) noexcept
+{
+    return is_block_file(status(target, code));
+}
+inline bool is_character_file(const path& target, error_code& code) noexcept
+{
+    return is_character_file(status(target, code));
+}
+inline bool is_fifo(const path& target, error_code& code) noexcept
+{
+    return is_fifo(status(target, code));
+}
+inline bool is_socket(const path& target, error_code& code) noexcept
+{
+    return is_socket(status(target, code));
+}
+inline bool is_other(const path& target, error_code& code) noexcept
+{
+    return is_other(status(target, code));
+}
+bool is_empty(const path& target, error_code& code);
+
+inline path relative(const path& target, const path& base, error_code& code)
+{
+    path result = weakly_canonical(target, code).lexically_relative(weakly_canonical(base, code));
+    return code ? path() : result;
+}
+inline path proximate(const path& target, const path& base, error_code& code)
+{
+    path result = relative(target, base, code);
+    return result.empty() && !code ? target : result;
+}
+
+namespace __detail
+{
+inline void Check(const error_code& code, const char* what, const path& path1,
+                  const path& path2 = path())
+{
+    if (code)
+    {
+        ThrowFilesystemError(what, path1.c_str(), path2.c_str(), code.value());
+    }
+}
+} // namespace __detail
+
+#define FEATHEROS_FS_THROWING(Result, name, params, args, what, path1, path2)                      \
+    inline Result name params                                                                      \
+    {                                                                                              \
+        error_code code;                                                                           \
+        Result result = name args;                                                                 \
+        __detail::Check(code, "filesystem::" what, path1, path2);                                  \
+        return result;                                                                             \
+    }
+#define FEATHEROS_FS_THROWING_VOID(name, params, args, what, path1, path2)                         \
+    inline void name params                                                                        \
+    {                                                                                              \
+        error_code code;                                                                           \
+        name args;                                                                                 \
+        __detail::Check(code, "filesystem::" what, path1, path2);                                  \
+    }
+
+FEATHEROS_FS_THROWING(file_status, status, (const path& p), (p, code), "status", p, path())
+FEATHEROS_FS_THROWING(file_status, symlink_status, (const path& p), (p, code), "symlink_status", p,
+                      path())
+FEATHEROS_FS_THROWING(path, absolute, (const path& p), (p, code), "absolute", p, path())
+FEATHEROS_FS_THROWING(path, canonical, (const path& p), (p, code), "canonical", p, path())
+FEATHEROS_FS_THROWING(path, weakly_canonical, (const path& p), (p, code), "weakly_canonical", p,
+                      path())
+FEATHEROS_FS_THROWING(bool, copy_file, (const path& a, const path& b, copy_options o),
+                      (a, b, o, code), "copy_file", a, b)
+FEATHEROS_FS_THROWING_VOID(copy, (const path& a, const path& b, copy_options o), (a, b, o, code),
+                           "copy", a, b)
+FEATHEROS_FS_THROWING(bool, create_directory, (const path& p), (p, code), "create_directory", p,
+                      path())
+FEATHEROS_FS_THROWING(bool, create_directories, (const path& p), (p, code), "create_directories", p,
+                      path())
+FEATHEROS_FS_THROWING_VOID(create_symlink, (const path& a, const path& b), (a, b, code),
+                           "create_symlink", a, b)
+FEATHEROS_FS_THROWING_VOID(create_directory_symlink, (const path& a, const path& b), (a, b, code),
+                           "create_directory_symlink", a, b)
+FEATHEROS_FS_THROWING_VOID(create_hard_link, (const path& a, const path& b), (a, b, code),
+                           "create_hard_link", a, b)
+FEATHEROS_FS_THROWING(path, current_path, (), (code), "current_path", path(), path())
+FEATHEROS_FS_THROWING_VOID(current_path, (const path& p), (p, code), "current_path", p, path())
+FEATHEROS_FS_THROWING(bool, equivalent, (const path& a, const path& b), (a, b, code), "equivalent",
+                      a, b)
+FEATHEROS_FS_THROWING(bool, exists, (const path& p), (p, code), "exists", p, path())
+FEATHEROS_FS_THROWING(uintmax_t, file_size, (const path& p), (p, code), "file_size", p, path())
+FEATHEROS_FS_THROWING(uintmax_t, hard_link_count, (const path& p), (p, code), "hard_link_count", p,
+                      path())
+FEATHEROS_FS_THROWING(bool, is_regular_file, (const path& p), (p, code), "is_regular_file", p,
+                      path())
+FEATHEROS_FS_THROWING(bool, is_directory, (const path& p), (p, code), "is_directory", p, path())
+FEATHEROS_FS_THROWING(bool, is_symlink, (const path& p), (p, code), "is_symlink", p, path())
+FEATHEROS_FS_THROWING(bool, is_block_file, (const path& p), (p, code), "is_block_file", p, path())
+FEATHEROS_FS_THROWING(bool, is_character_file, (const path& p), (p, code), "is_character_file", p,
+                      path())
+FEATHEROS_FS_THROWING(bool, is_fifo, (const path& p), (p, code), "is_fifo", p, path())
+FEATHEROS_FS_THROWING(bool, is_socket, (const path& p), (p, code), "is_socket", p, path())
+FEATHEROS_FS_THROWING(bool, is_other, (const path& p), (p, code), "is_other", p, path())
+FEATHEROS_FS_THROWING(bool, is_empty, (const path& p), (p, code), "is_empty", p, path())
+FEATHEROS_FS_THROWING(file_time_type, last_write_time, (const path& p), (p, code),
+                      "last_write_time", p, path())
+FEATHEROS_FS_THROWING_VOID(last_write_time, (const path& p, file_time_type t), (p, t, code),
+                           "last_write_time", p, path())
+FEATHEROS_FS_THROWING_VOID(permissions, (const path& p, perms m, perm_options o), (p, m, o, code),
+                           "permissions", p, path())
+FEATHEROS_FS_THROWING(path, read_symlink, (const path& p), (p, code), "read_symlink", p, path())
+FEATHEROS_FS_THROWING(bool, remove, (const path& p), (p, code), "remove", p, path())
+FEATHEROS_FS_THROWING(uintmax_t, remove_all, (const path& p), (p, code), "remove_all", p, path())
+FEATHEROS_FS_THROWING_VOID(rename, (const path& a, const path& b), (a, b, code), "rename", a, b)
+FEATHEROS_FS_THROWING_VOID(resize_file, (const path& p, uintmax_t n), (p, n, code), "resize_file",
+                           p, path())
+FEATHEROS_FS_THROWING(path, temp_directory_path, (), (code), "temp_directory_path", path(), path())
+FEATHEROS_FS_THROWING(path, relative, (const path& p, const path& b), (p, b, code), "relative", p,
+                      b)
+FEATHEROS_FS_THROWING(path, proximate, (const path& p, const path& b), (p, b, code), "proximate", p,
+                      b)
+#undef FEATHEROS_FS_THROWING
+#undef FEATHEROS_FS_THROWING_VOID
+
+inline bool copy_file(const path& from, const path& to)
+{
+    return copy_file(from, to, copy_options::none);
+}
+inline bool copy_file(const path& from, const path& to, error_code& code)
+{
+    return copy_file(from, to, copy_options::none, code);
+}
+inline void copy(const path& from, const path& to)
+{
+    copy(from, to, copy_options::none);
+}
+inline void copy(const path& from, const path& to, error_code& code)
+{
+    copy(from, to, copy_options::none, code);
+}
+inline void permissions(const path& target, perms prms, error_code& code) noexcept
+{
+    permissions(target, prms, perm_options::replace, code);
+}
+inline void permissions(const path& target, perms prms)
+{
+    permissions(target, prms, perm_options::replace);
+}
+
+class directory_entry
+{
+public:
+    directory_entry() noexcept = default;
+    directory_entry(const directory_entry&) = default;
+    directory_entry(directory_entry&&) noexcept = default;
+    explicit directory_entry(const filesystem::path& target) : path_(target) {}
+    directory_entry(const filesystem::path& target, error_code&) : path_(target) {}
+    directory_entry& operator=(const directory_entry&) = default;
+    directory_entry& operator=(directory_entry&&) noexcept = default;
+
+    void assign(const filesystem::path& target)
+    {
+        path_ = target;
+    }
+    void replace_filename(const filesystem::path& name)
+    {
+        path_.replace_filename(name);
+    }
+    void refresh() {}
+    const filesystem::path& path() const noexcept
+    {
+        return path_;
+    }
+    operator const filesystem::path&() const noexcept
+    {
+        return path_;
+    }
+    bool exists() const
+    {
+        return filesystem::exists(path_);
+    }
+    bool is_block_file() const
+    {
+        return filesystem::is_block_file(path_);
+    }
+    bool is_character_file() const
+    {
+        return filesystem::is_character_file(path_);
+    }
+    bool is_directory() const
+    {
+        return filesystem::is_directory(path_);
+    }
+    bool is_fifo() const
+    {
+        return filesystem::is_fifo(path_);
+    }
+    bool is_other() const
+    {
+        return filesystem::is_other(path_);
+    }
+    bool is_regular_file() const
+    {
+        return filesystem::is_regular_file(path_);
+    }
+    bool is_socket() const
+    {
+        return filesystem::is_socket(path_);
+    }
+    bool is_symlink() const
+    {
+        return filesystem::is_symlink(path_);
+    }
+    uintmax_t file_size() const
+    {
+        return filesystem::file_size(path_);
+    }
+    uintmax_t hard_link_count() const
+    {
+        return filesystem::hard_link_count(path_);
+    }
+    file_time_type last_write_time() const
+    {
+        return filesystem::last_write_time(path_);
+    }
+    file_status status() const
+    {
+        return filesystem::status(path_);
+    }
+    file_status symlink_status() const
+    {
+        return filesystem::symlink_status(path_);
+    }
+    friend bool operator==(const directory_entry& left, const directory_entry& right) noexcept
+    {
+        return left.path_ == right.path_;
+    }
+    friend strong_ordering operator<=>(const directory_entry& left,
+                                       const directory_entry& right) noexcept
+    {
+        return left.path_ <=> right.path_;
+    }
+
+private:
+    filesystem::path path_;
+};
+
+class directory_iterator
+{
+public:
+    using iterator_category = input_iterator_tag;
+    using value_type = directory_entry;
+    using difference_type = ptrdiff_t;
+    using pointer = const directory_entry*;
+    using reference = const directory_entry&;
+
+    directory_iterator() noexcept = default;
+    explicit directory_iterator(const path& target,
+                                directory_options options = directory_options::none)
+    {
+        error_code code;
+        Open(target, options, code);
+        __detail::Check(code, "filesystem::directory_iterator::directory_iterator", target);
+    }
+    directory_iterator(const path& target, error_code& code)
+    {
+        Open(target, directory_options::none, code);
+    }
+    directory_iterator(const path& target, directory_options options, error_code& code)
+    {
+        Open(target, options, code);
+    }
+
+    const directory_entry& operator*() const;
+    const directory_entry* operator->() const
+    {
+        return &**this;
+    }
+    directory_iterator& operator++()
+    {
+        error_code code;
+        increment(code);
+        __detail::Check(code, "filesystem::directory_iterator::operator++", **this);
+        return *this;
+    }
+    directory_iterator& increment(error_code& code);
+    struct Proxy
+    {
+        directory_entry entry;
+        const directory_entry& operator*() const
+        {
+            return entry;
+        }
+    };
+    Proxy operator++(int)
+    {
+        Proxy before{**this};
+        ++*this;
+        return before;
+    }
+    friend bool operator==(const directory_iterator& left, const directory_iterator& right) noexcept
+    {
+        return left.stream_ == right.stream_;
+    }
+
+private:
+    void Open(const path& target, directory_options options, error_code& code);
+    shared_ptr<__detail::DirectoryStream> stream_;
+};
+
+inline directory_iterator begin(directory_iterator iterator) noexcept
+{
+    return iterator;
+}
+inline directory_iterator end(const directory_iterator&) noexcept
+{
+    return directory_iterator();
+}
+
+class recursive_directory_iterator
+{
+public:
+    using iterator_category = input_iterator_tag;
+    using value_type = directory_entry;
+    using difference_type = ptrdiff_t;
+    using pointer = const directory_entry*;
+    using reference = const directory_entry&;
+
+    recursive_directory_iterator() noexcept = default;
+    explicit recursive_directory_iterator(const path& target,
+                                          directory_options options = directory_options::none)
+    {
+        error_code code;
+        Open(target, options, code);
+        __detail::Check(
+            code, "filesystem::recursive_directory_iterator::recursive_directory_iterator", target);
+    }
+    recursive_directory_iterator(const path& target, error_code& code)
+    {
+        Open(target, directory_options::none, code);
+    }
+    recursive_directory_iterator(const path& target, directory_options options, error_code& code)
+    {
+        Open(target, options, code);
+    }
+
+    const directory_entry& operator*() const;
+    const directory_entry* operator->() const
+    {
+        return &**this;
+    }
+    directory_options options() const;
+    int depth() const;
+    bool recursion_pending() const;
+    void disable_recursion_pending();
+    void pop(error_code& code);
+    void pop()
+    {
+        error_code code;
+        pop(code);
+        __detail::Check(code, "filesystem::recursive_directory_iterator::pop", path());
+    }
+    recursive_directory_iterator& increment(error_code& code);
+    recursive_directory_iterator& operator++()
+    {
+        error_code code;
+        increment(code);
+        __detail::Check(code, "filesystem::recursive_directory_iterator::operator++", path());
+        return *this;
+    }
+    struct Proxy
+    {
+        directory_entry entry;
+        const directory_entry& operator*() const
+        {
+            return entry;
+        }
+    };
+    Proxy operator++(int)
+    {
+        Proxy before{**this};
+        ++*this;
+        return before;
+    }
+    friend bool operator==(const recursive_directory_iterator& left,
+                           const recursive_directory_iterator& right) noexcept
+    {
+        return left.stream_ == right.stream_;
+    }
+
+private:
+    void Open(const path& target, directory_options options, error_code& code);
+    shared_ptr<__detail::RecursiveStream> stream_;
+};
+
+inline recursive_directory_iterator begin(recursive_directory_iterator iterator) noexcept
+{
+    return iterator;
+}
+inline recursive_directory_iterator end(const recursive_directory_iterator&) noexcept
+{
+    return recursive_directory_iterator();
+}
+
+} // namespace filesystem
+
+template <> struct hash<filesystem::path>
+{
+    size_t operator()(const filesystem::path& value) const noexcept
+    {
+        return filesystem::hash_value(value);
+    }
+};
+
+} // namespace FEATHEROS_STD_NAMESPACE
+
+#endif

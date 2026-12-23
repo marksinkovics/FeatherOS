@@ -1,7 +1,9 @@
 #include "check.h"
+#include <exception>
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <typeinfo>
 #include <vector>
 
@@ -35,4 +37,13 @@ TEST_MAIN("exceptions_std")
     try { std::vector<int> v; v.resize(v.max_size() + 1); CHECK(false); } catch (const std::length_error &) { CHECK(true); }
     try { (void)std::stoi("zz"); CHECK(false); } catch (const std::invalid_argument &) { CHECK(true); }
     try { (void)std::stoi("99999999999999"); CHECK(false); } catch (const std::out_of_range &) { CHECK(true); }
+    volatile size_t huge_size = static_cast<size_t>(-1) / 2;
+    try { char *huge = new char[huge_size]; delete[] huge; CHECK(false); } catch (const std::bad_alloc &) { CHECK(true); }
+    std::exception_ptr carried;
+    std::thread worker([&carried] {
+        try { throw std::runtime_error("from thread"); } catch (...) { carried = std::current_exception(); }
+    });
+    worker.join();
+    CHECK(carried != nullptr);
+    try { std::rethrow_exception(carried); CHECK(false); } catch (const std::runtime_error &e) { CHECK(std::string(e.what()) == "from thread"); }
 }
