@@ -29,8 +29,9 @@ Image: `clang` 93,242,752 B (about 22,800 pages), `ld.lld` 55,850,264 B (about 1
 
 The larger file compiled, linked and ran (`big 570 7 20 owned 57`) with the 262,144-page limit, well under 1 GiB. Not measured: AArch64 numbers, `-O1`/`-O2` for C++, files over 100 lines, templates beyond the standard containers.
 
-## Proposal for the memory ceiling (owner decides)
+## Memory ceiling (owner decided 2026-12-22)
 
 - Keep the per-spawn limit at 262,144 pages (1 GiB); the real need is far below it.
-- For the tools on the disk, run `clang` under 49,152 pages (192 MiB) and `ld.lld` under 32,768 pages (128 MiB); that is about 2x the larger file's need and keeps one compile from starving the 25,000-page images of the other tools.
+- Run `clang` under 65,536 pages (256 MiB) and `ld.lld` under 32,768 pages (128 MiB). The owner approved 49,152 for clang and allowed going higher; it is 65,536 because of the host comparison below.
+- Host comparison, the larger file (`<map>`, `<set>`, `<unordered_map>`, ...) with Homebrew clang 23 on macOS, peak resident set: `-O0` compile 123 MiB, `-O2` compile 142 MiB, link 43 MiB, `--version` 31 MiB. The device peak for the same compile at `-O0` is 29,500 pages (115 MiB), so the device and the Mac agree, and `-O2` adds about 15%. 49,152 pages (192 MiB) would leave only about 1.4x over `-O2`; 65,536 leaves about 1.8x. Linux was not measured here; a `-O0` compile of a similar file is usually in the same range there, and a large template-heavy file or an optimised build grows past 300 MiB, so the 65,536 ceiling is for small programs and the ceiling is revisited with the first real program.
 - Revisit with real programs (the calculator, L3 second slice): memory grows with headers and template instantiations, and each input is read whole.
