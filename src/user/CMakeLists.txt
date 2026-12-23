@@ -14,7 +14,7 @@ set(FEATHEROS_PROGRAMS
     umount:umount ln:ln readlink:readlink df:df sync:sync fbtest:fbtest fbdemo:fbdemo fbbench:fbbench fontview:fontview
     uicard:uicard hwreport:hwreport lsusb:lsusb mousetest:mousetest dmesg:dmesg eject:eject shutdownrace:shutdownrace
     compositor:desktop/compositor/compositor wintest:wintest sleeptest:sleeptest elements:elements dragtest:dragtest
-    chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest mounttest:mounttest limittest:limittest viewtest:viewtest settest:settest sudo:sudo su:su service:service sysconf:sysconf withpages:withpages
+    chmod:chmod chown:chown id:id whoami:whoami passwd:passwd login:login useradd:useradd sectest:sectest mounttest:mounttest limittest:limittest viewtest:viewtest settest:settest sudo:sudo su:su service:service sysconf:sysconf withpages:withpages toolrun:toolrun swiftc:swiftc ldshim:ldshim
     trash:trash desktop:desktop_main launch:launch deskshell:shell_main greeter:greeter_main sessiontest:sessiontest notes:notes calculator:calculator_app viewer:viewer taskmanager:tasks_app settings:settings_app files:files_app terminal:terminal_app uitest:uitest screenshot:screenshot portal:desktop/portal/portal_main portaltest:portaltest grantprobe:grantprobe
     timezone:timezone sh:sh/main
 )
@@ -146,6 +146,11 @@ add_library(featheros_user_support STATIC
     apps/terminal/session.cpp
     calculator.cpp
     command_line.cpp
+    compile_split.cpp
+    link_shim.cpp
+    run_limited.cpp
+    swiftc_plan.cpp
+    tool_launcher.cpp
     sh/builtins.cpp
     sh/interpreter.cpp
     sh/syntax.cpp

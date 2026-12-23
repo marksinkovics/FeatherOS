@@ -39,6 +39,60 @@ SDK_LIBRARIES = (
     "linker.ld",
 )
 CLANG_VERSION = "21"
+# What `--dev-ux` writes (docs/plans/dev-ux.md): /opt/dev holds one link per
+# tool to /bin/toolrun, which raises the page limit a plain spawn would not
+# give (name, pages, program). Only tools on the volume get an entry.
+DEV_UX_TOOLS = (
+    ("clang", 65536, "/opt/bin/clang"),
+    ("cc", 65536, "/opt/bin/clang"),
+    ("clang++", 65536, "/opt/bin/clang++"),
+    ("c++", 65536, "/opt/bin/clang++"),
+    ("ld.lld", 131072, "/opt/bin/ld.lld"),
+    ("ld", 131072, "/opt/bin/ld.lld"),
+    ("llvm-ar", 65536, "/opt/bin/llvm-ar"),
+    ("ar", 65536, "/opt/bin/llvm-ar"),
+    ("llvm-mc", 65536, "/opt/bin/llvm-mc"),
+    ("ninja", 65536, "/opt/bin/ninja"),
+    ("swift-frontend", 131072, "/opt/bin/swift-frontend"),
+)
+DEV_UX_TARGET = {
+    "x86_64": "--target=x86_64-unknown-none-elf\n-mno-red-zone\n",
+    "aarch64": (
+        "--target=aarch64-unknown-none-elf\n-mcpu=generic\n-march=armv8-a\n"
+        "-mno-outline-atomics\n-mcmodel=small\n"
+    ),
+}
+# The "none" targets link through the driver's gcc job; -ccc-gcc-name makes
+# that /bin/ldshim, which runs ld.lld. -nostdlib turns off gcc's own crt and
+# library guesses: crt0 and the libraries are linker inputs here, which lld
+# resolves in any order. The -Wl options only matter when linking, so the
+# compile-only warning is turned off.
+DEV_UX_COMMON = """-O1
+-fpie
+-fno-stack-protector
+-fno-builtin
+-isystem /opt/include
+-Wno-unused-command-line-argument
+-nostdlib
+-ccc-gcc-name ldshim
+-T /opt/lib/linker.ld
+-Wl,--mmap-output-file
+-Wl,-pie
+-Wl,--no-dynamic-linker
+-Wl,-z,text
+-Wl,-e,_start
+-Wl,--build-id=none
+-Wl,-z,max-page-size=0x1000
+-Wl,--no-dependent-libraries
+-Wl,/opt/lib/crt0.o
+"""
+DEV_UX_C_LIBRARIES = "-Wl,/opt/lib/libfeatheros_c.a\n"
+DEV_UX_CXX = """-std=c++20
+-fexceptions
+-frtti
+-nostdinc++
+-isystem /opt/include/c++
+"""
 # The freestanding headers a C program needs; the rest of clang's Headers
 # directory is intrinsics for the host's CPU (megabytes).
 RESOURCE_HEADERS = (
@@ -183,6 +237,14 @@ def parse_arguments():
         action="store_true",
         help="with --sdk-dir: the toolkit headers (include/user) to "
         "/include/user and libfeatheros_user.a to /lib",
+    )
+    parser.add_argument(
+        "--dev-ux",
+        choices=("x86_64", "aarch64"),
+        default=None,
+        help="the daily-use layout for that architecture: /dev links that run "
+        "the tools under their page limits, clang.cfg and clang++.cfg that "
+        "make `cc hello.c -o hello` compile and link",
     )
     parser.add_argument("--swift-triple", default=None)
     parser.add_argument(
@@ -399,6 +461,8 @@ def build_tree(source, arguments):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, target)
         target.chmod(0o644)
+    if arguments.dev_ux is not None:
+        write_dev_ux(source, arguments.dev_ux)
     if arguments.swift_cxx:
         # The std module's headers sit at /include/c++ here, not next to it.
         target = source / "swift-cxx" / "module.modulemap"
@@ -415,6 +479,33 @@ def build_tree(source, arguments):
             (create_test_disk.EXT2_TIME, create_test_disk.EXT2_TIME),
             follow_symlinks=False,
         )
+
+
+def write_dev_ux(source, arch):
+    present = []
+    for name, pages, program in DEV_UX_TOOLS:
+        if (source / Path(program).relative_to("/opt")).exists():
+            present.append((name, pages, program))
+    directory = source / "dev"
+    directory.mkdir(exist_ok=True)
+    (directory / "toolrun.conf").write_text(
+        "".join(
+            f"{name} {pages} {program}\n" for name, pages, program in present
+        )
+    )
+    for name, _, _ in present:
+        (directory / name).symlink_to("/bin/toolrun")
+    libraries = DEV_UX_C_LIBRARIES
+    cxx_libraries = DEV_UX_C_LIBRARIES
+    if (source / "lib/libfeatheros_cxx.a").exists():
+        cxx_libraries = "-Wl,/opt/lib/libfeatheros_cxx.a\n" + cxx_libraries
+    if (source / "lib/libfeatheros_eh.a").exists():
+        cxx_libraries = "-Wl,/opt/lib/libfeatheros_eh.a\n" + cxx_libraries
+    base = DEV_UX_TARGET[arch] + DEV_UX_COMMON
+    bin_dir = source / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    (bin_dir / "clang.cfg").write_text(base + libraries)
+    (bin_dir / "clang++.cfg").write_text(base + DEV_UX_CXX + cxx_libraries)
 
 
 def tree_modes(source):

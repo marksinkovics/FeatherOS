@@ -186,6 +186,10 @@ add_executable(featheros_unit_tests
     kernel/process/line_editor_tests.cpp
     kernel/process/ntp_message_tests.cpp
     kernel/process/text_tools_tests.cpp
+    kernel/process/tool_launcher_tests.cpp
+    kernel/process/swiftc_plan_tests.cpp
+    kernel/process/link_shim_tests.cpp
+    kernel/process/compile_split_tests.cpp
     kernel/process/thread_local_storage_tests.cpp
     kernel/process/thread_stacks_tests.cpp
     kernel/process/vi_editor_tests.cpp
@@ -871,7 +875,11 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/user/vt/screen.cpp"
     "${FEATHEROS_ROOT}/src/user/vt/scrollback.cpp"
     "${FEATHEROS_ROOT}/src/user/vt/selection.cpp"
+    "${FEATHEROS_ROOT}/src/user/compile_split.cpp"
+    "${FEATHEROS_ROOT}/src/user/link_shim.cpp"
+    "${FEATHEROS_ROOT}/src/user/swiftc_plan.cpp"
     "${FEATHEROS_ROOT}/src/user/text_tools.cpp"
+    "${FEATHEROS_ROOT}/src/user/tool_launcher.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/admin_dialog.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/admin_runner.cpp"
     "${FEATHEROS_ROOT}/src/user/ui/animation.cpp"

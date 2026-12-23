@@ -13,6 +13,7 @@ from smoke.cases.clangxx_opt import ClangxxOpt, ClangxxReal
 from smoke.cases.compositor import Compositor
 from smoke.cases.compositor_hostile import CompositorHostile
 from smoke.cases.compositor_stats import CompositorStats
+from smoke.cases.devux import DevUx
 from smoke.cases.dungeon import Dungeon
 from smoke.cases.elements import Elements
 from smoke.cases.exception import CpuException
@@ -308,6 +309,11 @@ SWITCHES = {
         OndeviceToolkit,
         "Build the GUI template on the device against the SDK toolkit with "
         "ninja, start it under the compositor and press its button",
+    ),
+    "devux": (
+        DevUx,
+        "Compile, link and run C and C++ (with exceptions) on the device with "
+        "cc, c++, ar and ld.lld typed by name, no page-limit prefix, no flags",
     ),
     "timer": (Timer, "Expect the architecture-specific periodic timer test"),
     "scheduler": (Scheduler, "Expect cooperative task switching to pass"),

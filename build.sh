@@ -92,6 +92,7 @@ _usage() {
     printf 'ZLIB_TEST=ON puts ztest (built by the zlib action, tools/zlib/) on the FEATHERTOOLS disk and runs it: checksum vectors, compress and uncompress, a gzip header round trip, gzopen files and a 1 MiB deflate.\n'
     printf 'SH_TEST=ON runs the sh subset (src/user/sh/) in QEMU: quoting, substitution, control flow, pipes, redirects, functions, a shebang script and /bin/sh.\n'
     printf 'ONDEVICE_REAL_TEST=ON builds wc and calc from src/user on the device with ninja at ONDEVICE_REAL_OPT (default -O1) and compares them with the host-built programs.\n'
+    printf 'DEV_UX_TEST=ON boots a FEATHERTOOLS disk laid out for daily use (create_toolchain_disk.py --dev-ux) and runs cc, c++, ar and ld.lld by name: C and C++ (with exceptions) compile, link and run with no page-limit prefix and no flags; swiftc reports a missing frontend.\n'
     printf 'ONDEVICE_TOOLKIT_TEST=ON builds the GUI template (tools/sdk/templates/gui) on the device with ninja against the SDK toolkit library, starts it under the compositor and presses its button with uitest.\n'
     printf 'ONDEVICE_BUILD_TEST=ON builds a six-file C++ project (tests/ondevice, tools/smoke/ondevice_project.py) on the device: ninja -j1 drives clang++, llvm-ar and ld.lld, the two programs run, and a header edit rebuilds only its dependents.\n'
     printf 'NINJA_TEST=ON puts ninja (built by the ninja action, tools/ninja/) on the FEATHERTOOLS disk and runs it: --version, an exported build.ninja whose rules run cp and cat, a second run with nothing to do, and -t clean.\n'
@@ -1419,6 +1420,9 @@ smoke_test() {
     if _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}"; then
         smoke_args+=(--expect-ondevice-toolkit)
     fi
+    if _is_on "${DEV_UX_TEST:-OFF}"; then
+        smoke_args+=(--expect-devux)
+    fi
     if _is_on "${SHELL_UI_TEST:-OFF}"; then
         smoke_args+=(--expect-shell-ui)
     fi
@@ -1812,17 +1816,20 @@ for action in "${ACTIONS[@]}"; do
                 || _is_on "${CLANG_BIG_TEST:-OFF}" || _is_on "${CLANGXX_TEST:-OFF}" \
                 || _is_on "${CLANGXX_OPT_TEST:-OFF}" || _is_on "${CLANGXX_REAL_TEST:-OFF}" \
                 || _is_on "${CXX_EH_DEVICE_TEST:-OFF}" || _is_on "${ONDEVICE_BUILD_TEST:-OFF}" \
-                || _is_on "${ONDEVICE_REAL_TEST:-OFF}" || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}"; then
+                || _is_on "${ONDEVICE_REAL_TEST:-OFF}" || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}" \
+                || _is_on "${DEV_UX_TEST:-OFF}"; then
                 clang
             fi
-            if _is_on "${ONDEVICE_BUILD_TEST:-OFF}" || _is_on "${ONDEVICE_REAL_TEST:-OFF}" || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}"; then
+            if _is_on "${ONDEVICE_BUILD_TEST:-OFF}" || _is_on "${ONDEVICE_REAL_TEST:-OFF}" || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}" \
+                || _is_on "${DEV_UX_TEST:-OFF}"; then
                 llvm_tools
                 ninja_port
             fi
             if _is_on "${CLANG_LINK_TEST:-OFF}" || _is_on "${CLANG_BIG_TEST:-OFF}" \
                 || _is_on "${CLANGXX_TEST:-OFF}" || _is_on "${CLANGXX_OPT_TEST:-OFF}" \
                 || _is_on "${CLANGXX_REAL_TEST:-OFF}" || _is_on "${CXX_EH_DEVICE_TEST:-OFF}" \
-                || _is_on "${ONDEVICE_BUILD_TEST:-OFF}" || _is_on "${ONDEVICE_REAL_TEST:-OFF}" || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}"; then
+                || _is_on "${ONDEVICE_BUILD_TEST:-OFF}" || _is_on "${ONDEVICE_REAL_TEST:-OFF}" || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}" \
+                || _is_on "${DEV_UX_TEST:-OFF}"; then
                 sdk
                 lld
             fi

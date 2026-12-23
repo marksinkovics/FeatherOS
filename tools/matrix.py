@@ -57,6 +57,7 @@ TOGGLES = (
     "ONDEVICE_BUILD_TEST",
     "ONDEVICE_REAL_TEST",
     "ONDEVICE_TOOLKIT_TEST",
+    "DEV_UX_TEST",
     "MIGRATION_TEST",
     "TIMER_TEST",
     "SCHEDULER_TEST",
@@ -924,6 +925,7 @@ CASES = [
     *Both(720, "ondevice_build", ONDEVICE_BUILD_TEST=ON),
     *Both(722, "ondevice_real", ONDEVICE_REAL_TEST=ON),
     *Both(724, "ondevice_toolkit", ONDEVICE_TOOLKIT_TEST=ON),
+    *Both(760, "devux", DEV_UX_TEST=ON),
     # clang from that disk (L2).
     *Both(612, "clang", CLANG_TEST=ON),
     # clang compiles C against the disk's headers, ld.lld links, it runs.
@@ -1249,6 +1251,11 @@ LLVM_TOOL_ACTIONS = (
     ("ONDEVICE_TOOLKIT_TEST", "lld"),
     ("ONDEVICE_TOOLKIT_TEST", "llvm-tools"),
     ("ONDEVICE_TOOLKIT_TEST", "ninja"),
+    ("DEV_UX_TEST", "sdk"),
+    ("DEV_UX_TEST", "clang"),
+    ("DEV_UX_TEST", "lld"),
+    ("DEV_UX_TEST", "llvm-tools"),
+    ("DEV_UX_TEST", "ninja"),
 )
 
 

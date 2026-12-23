@@ -28,7 +28,7 @@ int MakePipe(int descriptors[2])
 }
 
 constexpr int MaximumFunctionDepth = 200;
-constexpr char DefaultPath[] = "/bin:/sbin:/system:/opt/bin";
+constexpr char DefaultPath[] = "/bin:/sbin:/system:/opt/dev:/opt/bin";
 
 int StatusFromWait(int status)
 {
