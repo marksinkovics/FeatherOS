@@ -70,15 +70,10 @@ int chmod(const char* path, mode_t mode)
         FeatherOS::User::ChangeMode(path, FeatherOS::LibC::ChangeModeArgument(mode)));
 }
 
-int fchmod(int descriptor, mode_t)
+int fchmod(int descriptor, mode_t mode)
 {
-    struct stat status;
-    if (fstat(descriptor, &status) != 0)
-    {
-        return -1;
-    }
-    errno = ENOSYS;
-    return -1;
+    return FeatherOS::LibC::Check<int>(FeatherOS::User::FileChangeMode(
+        static_cast<uint64_t>(descriptor), FeatherOS::LibC::ChangeModeArgument(mode)));
 }
 
 mode_t umask(mode_t mask)

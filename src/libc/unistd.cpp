@@ -594,15 +594,10 @@ int lchown(const char* path, uid_t user, gid_t group)
         FeatherOS::User::ChangeOwner(path, user, group, FeatherOS::User::ChangeNoFollow));
 }
 
-int fchown(int descriptor, uid_t, gid_t)
+int fchown(int descriptor, uid_t user, gid_t group)
 {
-    struct stat status;
-    if (fstat(descriptor, &status) != 0)
-    {
-        return -1;
-    }
-    errno = ENOSYS;
-    return -1;
+    return Check<int>(
+        FeatherOS::User::FileChangeOwner(static_cast<uint64_t>(descriptor), user, group));
 }
 
 int fchownat(int directory, const char* path, uid_t user, gid_t group, int flags)

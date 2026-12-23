@@ -208,7 +208,8 @@ TEST_CASE("rights T6: every number is Gated, Handler or Free as the design says,
         SyscallNumber::SetUserIds,     SyscallNumber::SetGroupIds,
         SyscallNumber::SpawnWith,       SyscallNumber::ChangeMode,
         SyscallNumber::ChangeOwner,     SyscallNumber::SetFileMask,
-        SyscallNumber::Access,
+        SyscallNumber::Access,         SyscallNumber::FileChangeMode,
+        SyscallNumber::FileChangeOwner,
     };
     // Every other number, one by one: a call wrongly Free is a failure here.
     const std::set<SyscallNumber> free = {

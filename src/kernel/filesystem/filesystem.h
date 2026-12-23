@@ -253,6 +253,8 @@ public:
     virtual void Unsquash();
     // The path itself, a link not followed.
     virtual bool SetAttributes(const char* path, const AttributeChange& change);
+    // Changes the open file's attributes as SetAttributes does a path's. Default: false.
+    virtual bool SetNodeAttributes(const Node& node, const AttributeChange& change);
     // The set-ID bits of the open regular file are off, durably, when it returns true; also those
     // an earlier change dropped. Default: true, for a driver that stores none.
     virtual bool ClearSetIdBits(const Node& node);

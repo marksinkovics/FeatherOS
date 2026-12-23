@@ -242,6 +242,8 @@ constexpr FeatherOS::Syscall::Handlers AllHandlers = {
     .spawn_with = RecordSeekFrom,
     .change_mode = RecordSeekFrom,
     .change_owner = RecordSeekFrom,
+    .file_change_mode = RecordSeek,
+    .file_change_owner = RecordSeek,
     .set_file_mask = RecordDescriptor,
     .access = RecordSeek,
     .read_directory_entries = RecordSeek,
@@ -921,4 +923,16 @@ TEST_CASE("syscall: Open and MakeDirectory take a mode, ChangeMode, ChangeOwner 
     REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(Number::ReadDirectoryEntries), WriteOnly,
                                          &output)
                 .action == Action::Invalid);
+    REQUIRE(static_cast<uint64_t>(Number::FileChangeMode) == 93);
+    REQUIRE(static_cast<uint64_t>(Number::FileChangeOwner) == 94);
+    for (const Number number : {Number::FileChangeMode, Number::FileChangeOwner})
+    {
+        output.last_arguments[0] = output.last_arguments[1] = 0;
+        REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(number, 5, 0640), AllHandlers, &output)
+                    .action == Action::Return);
+        REQUIRE(output.last_arguments[0] == 5);
+        REQUIRE(output.last_arguments[1] == 0640);
+        REQUIRE(FeatherOS::Syscall::Dispatch(MakeRequest(number), WriteOnly, &output).action ==
+                Action::Invalid);
+    }
 }

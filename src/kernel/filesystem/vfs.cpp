@@ -1938,6 +1938,24 @@ bool SetAttributes(const char* path, const Filesystem::AttributeChange& change)
     return Changed(use.driver, use.driver->SetAttributes(use.inner, change));
 }
 
+bool SetAttributes(FileHandle* file, const Filesystem::AttributeChange& change)
+{
+    if (file == nullptr || !file->open || file->driver == nullptr)
+    {
+        return Refuse(User::SyscallErrorBadDescriptor);
+    }
+    if (file->driver->Dead())
+    {
+        return Refuse(User::SyscallErrorInputOutput);
+    }
+    if (file->driver->IsMountedReadOnly())
+    {
+        return Refuse(User::SyscallErrorReadOnly);
+    }
+    const Held held(file->driver);
+    return Changed(file->driver, file->driver->SetNodeAttributes(file->node, change));
+}
+
 uint64_t LastError()
 {
     return Scheduler::CurrentLocal().filesystem_error;

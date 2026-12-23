@@ -105,11 +105,13 @@ enum class SyscallNumber : uint64_t
     Access = 91,      // (path, wanted) -> 0; judged by the real ids; AccessRead|Write|Execute or 0
     // (path, DirectoryRead*) -> entries written; 0 is the end
     ReadDirectoryEntries = 92,
+    FileChangeMode = 93,  // (descriptor, mode) -> 0; ChangeMode's rules for an open file
+    FileChangeOwner = 94, // (descriptor, user | group << 32) -> 0; ChangeOwner's, for an open file
 };
 // The last number above. Whoever adds a syscall moves it: the rights table's static_assert
 // (kernel/security/rights.cpp) and a unit test comparing it with this header refuse a table that
 // does not decide the new number.
-constexpr SyscallNumber LastSyscallNumber = SyscallNumber::ReadDirectoryEntries;
+constexpr SyscallNumber LastSyscallNumber = SyscallNumber::FileChangeOwner;
 
 // Rights (docs/design/security.md 3): a 64-bit mask of which kernel services a process may use,
 // 13 bits used, in the order of the design's table.

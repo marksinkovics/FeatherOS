@@ -402,6 +402,12 @@ uint64_t ChangeMode(const char* path, uint64_t mode, uint64_t flags, const Calle
 // group by uid 0 or by the owner to a group it is in. Naming either takes a regular file's set-ID
 // bits in the same write; both kept does nothing. Errors as ChangeMode, and flags too.
 uint64_t ChangeOwner(const char* path, uint64_t ids, uint64_t flags, const Caller& caller);
+// ChangeMode and ChangeOwner for the open disk or /tmp file at descriptor, with the same rules and
+// errors. SyscallErrorBadDescriptor for a bad descriptor; SyscallErrorNotPermitted for a pipe,
+// socket, terminal, device or memory object, which store none; SyscallErrorReadOnly on a read-only
+// mount such as /system.
+uint64_t FileChangeMode(Table* table, uint64_t descriptor, uint64_t mode, const Caller& caller);
+uint64_t FileChangeOwner(Table* table, uint64_t descriptor, uint64_t ids, const Caller& caller);
 // Copies the physical path of what path names, with its terminator, as realpath gives it.
 // SyscallErrorNotFound if it does not exist, SyscallErrorRange if it does not fit; returns its
 // length.

@@ -3804,6 +3804,24 @@ uint64_t ChangeOwnerSyscall(void* context, uint64_t path, uint64_t ids, uint64_t
                               : User::SyscallErrorNotPermitted;
 }
 
+uint64_t FileChangeModeSyscall(void* context, uint64_t descriptor, uint64_t mode)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    const CallerView caller = TakeCaller(process);
+    return caller.credentials
+               ? Files::FileChangeMode(&process->files, descriptor, mode, caller.Get())
+               : User::SyscallErrorNotPermitted;
+}
+
+uint64_t FileChangeOwnerSyscall(void* context, uint64_t descriptor, uint64_t ids)
+{
+    auto* process = static_cast<ProcessRecord*>(context);
+    const CallerView caller = TakeCaller(process);
+    return caller.credentials
+               ? Files::FileChangeOwner(&process->files, descriptor, ids, caller.Get())
+               : User::SyscallErrorNotPermitted;
+}
+
 uint64_t AccessSyscall(void* context, uint64_t path, uint64_t wanted)
 {
     auto* process = static_cast<ProcessRecord*>(context);
@@ -4661,6 +4679,8 @@ constexpr Syscall::Handlers ProcessSyscallHandlers = {
     .spawn_with = SpawnWithSyscall,
     .change_mode = ChangeModeSyscall,
     .change_owner = ChangeOwnerSyscall,
+    .file_change_mode = FileChangeModeSyscall,
+    .file_change_owner = FileChangeOwnerSyscall,
     .set_file_mask = SetFileMaskSyscall,
     .access = AccessSyscall,
 };

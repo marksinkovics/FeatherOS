@@ -1747,6 +1747,54 @@ TEST_CASE("tmpfs nodes carry an owner, a group and a mode, and /tmp is 01777 (T1
     ExpectNode("/tmp", User::ModeDirectory | 01777, 0, 0);
 }
 
+TEST_CASE("fchmod and fchown judge the open file by the path rules (T11)")
+{
+    namespace Files = FeatherOS::Files;
+    namespace User = FeatherOS::User;
+    FeatherOS::Tmpfs::Reset();
+    const Subject alice(1000, 100, 077);
+    const Subject bob(2000, 200, 022);
+    const Subject root(0, 0, 022);
+    FeatherOS::Files::Table table{};
+    const uint64_t file =
+        Files::Open(&table, "/tmp/a", OpenWrite | OpenCreate, alice.Caller(), nullptr);
+    REQUIRE_FALSE(User::IsSyscallError(file));
+
+    REQUIRE(Files::FileChangeMode(&table, file, 0640, bob.Caller()) == User::SyscallErrorNotPermitted);
+    ExpectNode("/tmp/a", User::ModeRegular | 0600, 1000, 100);
+    REQUIRE(Files::FileChangeMode(&table, file, 0640, alice.Caller()) == 0);
+    ExpectNode("/tmp/a", User::ModeRegular | 0640, 1000, 100);
+    REQUIRE(Files::FileChangeMode(&table, file, 010000, alice.Caller()) ==
+            User::SyscallErrorInvalidArgument);
+    REQUIRE(Files::FileChangeMode(&table, 99, 0600, alice.Caller()) ==
+            User::SyscallErrorBadDescriptor);
+    // Another writer is not allowed, so the open writer itself may not gain a set-ID bit.
+    REQUIRE(Files::FileChangeMode(&table, file, 04755, alice.Caller()) == User::SyscallErrorBusy);
+    ExpectNode("/tmp/a", User::ModeRegular | 0640, 1000, 100);
+
+    const uint64_t both = 1000 | (uint64_t{300} << 32);
+    REQUIRE(Files::FileChangeOwner(&table, file, both, alice.Caller()) ==
+            User::SyscallErrorNotPermitted);
+    REQUIRE(Files::FileChangeOwner(&table, file, 2000 | (uint64_t{100} << 32), alice.Caller()) ==
+            User::SyscallErrorNotPermitted);
+    REQUIRE(Files::FileChangeOwner(&table, file, both, bob.Caller()) ==
+            User::SyscallErrorNotPermitted);
+    REQUIRE(Files::FileChangeOwner(&table, file, both, root.Caller()) == 0);
+    ExpectNode("/tmp/a", User::ModeRegular | 0640, 1000, 300);
+    REQUIRE(Files::FileChangeMode(&table, file, 02640, alice.Caller()) ==
+            User::SyscallErrorNotPermitted);
+    REQUIRE(Files::FileChangeOwner(&table, file, uint64_t{User::KeepId} | (uint64_t{User::KeepId} << 32),
+                                   bob.Caller()) == User::SyscallErrorNotPermitted);
+    Files::CloseAll(&table);
+
+    FeatherOS::Files::Table devices{};
+    const uint64_t null = Files::Open(&devices, "/dev/null", OpenRead, Root(), nullptr);
+    REQUIRE_FALSE(User::IsSyscallError(null));
+    REQUIRE(Files::FileChangeMode(&devices, null, 0600, Root()) == User::SyscallErrorNotPermitted);
+    Files::CloseAll(&devices);
+    FeatherOS::Tmpfs::Reset();
+}
+
 TEST_CASE("/dev reports the device table of the design, and a pts belongs to its master's opener "
           "(T11)")
 {

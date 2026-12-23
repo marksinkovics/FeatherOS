@@ -583,6 +583,12 @@ public:
         return true;
     }
 
+    bool SetNodeAttributes(const Node& node, const AttributeChange& change) override
+    {
+        Tmpfs::SetAttributes(Index(node), change);
+        return true;
+    }
+
 private:
     static Tmpfs::Attributes AttributesOf(const Creation& creation)
     {

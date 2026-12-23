@@ -169,6 +169,17 @@ inline uint64_t ChangeOwner(const char* path, uint32_t user, uint32_t group, uin
                    user | (static_cast<uint64_t>(group) << 32), flags);
 }
 
+inline uint64_t FileChangeMode(uint64_t descriptor, uint64_t mode)
+{
+    return Syscall(SyscallNumber::FileChangeMode, descriptor, mode);
+}
+
+inline uint64_t FileChangeOwner(uint64_t descriptor, uint32_t user, uint32_t group)
+{
+    return Syscall(SyscallNumber::FileChangeOwner, descriptor,
+                   user | (static_cast<uint64_t>(group) << 32));
+}
+
 inline uint64_t SetFileMask(uint64_t mask)
 {
     return Syscall(SyscallNumber::SetFileMask, mask);

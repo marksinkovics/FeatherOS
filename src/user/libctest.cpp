@@ -1293,6 +1293,39 @@ void CheckFileModes()
     errno = 0;
     Check(chown("/system/hello.txt", 0, 0) == -1 && errno == EROFS, "chown on a read-only mount");
 
+    const int held = open("a", O_RDONLY);
+    Check(held >= 0, "a descriptor for fchmod");
+    Check(fchmod(held, 0600) == 0 && ModeOf("a") == 0600, "fchmod");
+    Check(fchmod(held, 04755) == 0 && ModeOf("a") == 04755, "fchmod sets a set-user-ID bit");
+    Check(fchown(held, 7, 5) == 0 && OwnedBy("a", 7, 5) && ModeOf("a") == 0755,
+          "fchown clears set-id");
+    Check(fchown(held, static_cast<uid_t>(-1), 6) == 0 && OwnedBy("a", 7, 6), "fchown keeps a uid");
+    Check(fchown(held, static_cast<uid_t>(-1), static_cast<gid_t>(-1)) == 0 && OwnedBy("a", 7, 6),
+          "fchown with both ids kept changes nothing");
+    Check(fchmod(held, 0755) == 0 && ModeOf("a") == 0755, "fchmod to the present mode");
+    errno = 0;
+    Check(fchmod(-1, 0600) == -1 && errno == EBADF && fchown(-1, 0, 0) == -1 && errno == EBADF,
+          "fchmod and fchown of a bad descriptor");
+    Check(seteuid(1000) == 0, "dropping to uid 1000");
+    errno = 0;
+    Check(fchmod(held, 0666) == -1 && errno == EPERM && ModeOf("a") == 0755,
+          "fchmod by a non-owner is refused");
+    errno = 0;
+    Check(fchown(held, 1000, 6) == -1 && errno == EPERM && OwnedBy("a", 7, 6),
+          "fchown by a non-owner is refused");
+    Check(seteuid(0) == 0, "back to uid 0");
+    Check(close(held) == 0, "closing it");
+    const int readonly_file = open("/system/hello.txt", O_RDONLY);
+    errno = 0;
+    Check(readonly_file >= 0 && fchmod(readonly_file, 0600) == -1 && errno == EROFS &&
+              close(readonly_file) == 0,
+          "fchmod on a read-only mount");
+    int pipe_ends[2];
+    errno = 0;
+    Check(pipe(pipe_ends) == 0 && fchmod(pipe_ends[0], 0600) == -1 && errno == EPERM &&
+              close(pipe_ends[0]) == 0 && close(pipe_ends[1]) == 0,
+          "fchmod of a pipe is refused");
+
     Check(symlink("nowhere", "dangling") == 0, "a dangling link");
     errno = 0;
     Check(open("dangling", O_WRONLY | O_CREAT | O_EXCL, 0644) == -1 && errno == EEXIST &&
@@ -5464,9 +5497,8 @@ void CheckVectorsAndLocale()
                    AT_SYMLINK_FOLLOW) == -1 &&
               errno == EINVAL,
           "fchownat flags");
-    Check(fchown(descriptor, static_cast<uid_t>(-1), static_cast<gid_t>(-1)) == -1 &&
-              errno == ENOSYS,
-          "fchown is unsupported");
+    Check(fchown(descriptor, static_cast<uid_t>(-1), static_cast<gid_t>(-1)) == 0,
+          "fchown keeping both ids");
     const int copy = dup3(descriptor, 40, O_CLOEXEC);
     Check(copy == 40 && (fcntl(copy, F_GETFD) & FD_CLOEXEC) != 0, "dup3 close-on-exec");
     Check(dup3(descriptor, descriptor, 0) == -1 && errno == EINVAL, "dup3 same descriptor");

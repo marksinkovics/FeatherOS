@@ -1086,6 +1086,20 @@ bool CoreDriver::SetAttributes(const char* path, const AttributeChange& change)
     {
         return Fail(found.error());
     }
+    return StoreAttributes(*found, change);
+}
+
+bool CoreDriver::SetNodeAttributes(const Node& node, const AttributeChange& change)
+{
+    if (Dead() || filesystem == nullptr)
+    {
+        return Fail(Error::Io);
+    }
+    return StoreAttributes(node.id, change);
+}
+
+bool CoreDriver::StoreAttributes(FeatherDisk::NodeId node, const AttributeChange& change)
+{
     FeatherDisk::AttributeChanges changes;
     if (change.mode)
     {
@@ -1093,7 +1107,7 @@ bool CoreDriver::SetAttributes(const char* path, const AttributeChange& change)
     }
     changes.owner = change.owner;
     changes.group = change.group;
-    const FeatherDisk::Status set = filesystem->SetAttributes(*found, changes);
+    const FeatherDisk::Status set = filesystem->SetAttributes(node, changes);
     return set || Fail(set.error());
 }
 

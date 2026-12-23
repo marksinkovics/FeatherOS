@@ -127,6 +127,7 @@ public:
     bool SquashTo(uint32_t owner) override;
     void Unsquash() override;
     bool SetAttributes(const char* path, const AttributeChange& change) override;
+    bool SetNodeAttributes(const Node& node, const AttributeChange& change) override;
     bool ClearSetIdBits(const Node& node) override;
     bool Sync() override;
     // Unmounts the core, which closes a journal, and reopens it read-only, for the volumes that
@@ -164,6 +165,7 @@ private:
     FeatherDisk::Result<FeatherDisk::NodeId> ResolveParent(const char* path,
                                                            std::string_view* leaf);
     FeatherDisk::Result<FeatherDisk::NodeId> Resolve(const char* path);
+    bool StoreAttributes(FeatherDisk::NodeId node, const AttributeChange& change);
     FeatherDisk::Status FillEntry(const FeatherDisk::DirectoryEntry& found, DirectoryEntry* entry);
     bool IsKind(FeatherDisk::NodeId node, FeatherDisk::NodeType type);
 

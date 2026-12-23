@@ -466,6 +466,16 @@ Result Route(const Request& request, const Handlers& handlers, void* context)
         return {Action::Return,
                 handlers.change_owner(context, arguments[0], arguments[1], arguments[2])};
     }
+    if (request.number == static_cast<uint64_t>(Number::FileChangeMode) &&
+        handlers.file_change_mode != nullptr)
+    {
+        return {Action::Return, handlers.file_change_mode(context, arguments[0], arguments[1])};
+    }
+    if (request.number == static_cast<uint64_t>(Number::FileChangeOwner) &&
+        handlers.file_change_owner != nullptr)
+    {
+        return {Action::Return, handlers.file_change_owner(context, arguments[0], arguments[1])};
+    }
     if (request.number == static_cast<uint64_t>(Number::SetFileMask) &&
         handlers.set_file_mask != nullptr)
     {

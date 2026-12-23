@@ -256,6 +256,11 @@ bool Driver::SetAttributes(const char* /*path*/, const AttributeChange& /*change
     return false;
 }
 
+bool Driver::SetNodeAttributes(const Node& /*node*/, const AttributeChange& /*change*/)
+{
+    return false;
+}
+
 bool Driver::ClearSetIdBits(const Node& /*node*/)
 {
     return true;

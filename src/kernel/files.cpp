@@ -1517,6 +1517,78 @@ uint64_t AttributeError(const char* path, const Caller& caller, const VFS::FileI
     return VFS::StoresAttributes(path) ? 0 : User::SyscallErrorNotPermitted;
 }
 
+// AttributeError for an open file, whose volume is held.
+uint64_t OpenAttributeError(const VFS::FileHandle& handle, const Caller& caller,
+                            const VFS::FileInfo& info)
+{
+    if (caller.credentials->user != 0 && caller.credentials->user != info.owner)
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    if (handle.driver->IsMountedReadOnly())
+    {
+        return User::SyscallErrorReadOnly;
+    }
+    return handle.driver->StoresAttributes() ? 0 : User::SyscallErrorNotPermitted;
+}
+
+// The permission bits ChangeMode and FileChangeMode write for a request of mode on the node
+// info describes, or the error that refuses it.
+uint64_t ModeToWrite(const VFS::FileInfo& info, uint64_t mode, const Caller& caller, uint32_t* bits)
+{
+    const uint32_t type = info.mode & User::ModeTypeMask;
+    if (type == User::ModeSymbolicLink)
+    {
+        return User::SyscallErrorOperationNotSupported;
+    }
+    *bits = static_cast<uint32_t>(mode);
+    if (type != User::ModeRegular)
+    {
+        *bits &= 01777;
+    }
+    if ((*bits & 02000) != 0 && caller.credentials->user != 0 &&
+        !Security::InGroup(*caller.credentials, info.group))
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    return 0;
+}
+
+// What ChangeOwner and FileChangeOwner write for ids on the node info describes. An empty change
+// (both ids kept) is not an error.
+uint64_t OwnerToWrite(const VFS::FileInfo& info, uint64_t ids, const Caller& caller,
+                      Filesystem::AttributeChange* change)
+{
+    const auto user = static_cast<uint32_t>(ids);
+    const auto group = static_cast<uint32_t>(ids >> 32);
+    const bool set_user = user != User::KeepId;
+    const bool set_group = group != User::KeepId;
+    if (!set_user && !set_group)
+    {
+        return 0;
+    }
+    const Security::Credentials& credentials = *caller.credentials;
+    if (credentials.user != 0 &&
+        ((set_user && user != info.owner) || (set_group && !Security::InGroup(credentials, group))))
+    {
+        return User::SyscallErrorNotPermitted;
+    }
+    if (set_user)
+    {
+        change->owner = user;
+    }
+    if (set_group)
+    {
+        change->group = group;
+    }
+    // The ids and the dropped bits go in one write, so no crash leaves the new owner with them.
+    if ((info.mode & User::ModeTypeMask) == User::ModeRegular)
+    {
+        change->mode = info.mode & 01777;
+    }
+    return 0;
+}
+
 // By characters alone, which is enough for resolved paths.
 bool IsWithin(const char* path, const char* base)
 {
@@ -3788,26 +3860,15 @@ uint64_t ChangeMode(const char* path, uint64_t mode, uint64_t flags, const Calle
     {
         return NotFoundError(path);
     }
-    const uint32_t type = info.mode & User::ModeTypeMask;
-    if (type == User::ModeSymbolicLink)
-    {
-        return User::SyscallErrorOperationNotSupported;
-    }
     const uint64_t refused = AttributeError(path, caller, info);
     if (refused != 0)
     {
         return refused;
     }
-    const bool regular = type == User::ModeRegular;
-    uint32_t bits = static_cast<uint32_t>(mode);
-    if (!regular)
+    uint32_t bits = 0;
+    if (const uint64_t planned = ModeToWrite(info, mode, caller, &bits); planned != 0)
     {
-        bits &= 01777;
-    }
-    if ((bits & 02000) != 0 && caller.credentials->user != 0 &&
-        !Security::InGroup(*caller.credentials, info.group))
-    {
-        return User::SyscallErrorNotPermitted;
+        return planned;
     }
     // One open writer excludes everyone, so a file that has no bits while it is written keeps
     // none: they may not come back under it.
@@ -3828,8 +3889,6 @@ uint64_t ChangeOwner(const char* path, uint64_t ids, uint64_t flags, const Calle
     {
         return User::SyscallErrorInvalidArgument;
     }
-    const auto user = static_cast<uint32_t>(ids);
-    const auto group = static_cast<uint32_t>(ids >> 32);
     Authorized authorized;
     const uint64_t walked = authorized.Enter(
         caller, path, (flags & User::ChangeNoFollow) != 0 ? VFS::Follow::NotLast : VFS::Follow::All,
@@ -3853,31 +3912,14 @@ uint64_t ChangeOwner(const char* path, uint64_t ids, uint64_t flags, const Calle
     {
         return refused;
     }
-    const bool set_user = user != User::KeepId;
-    const bool set_group = group != User::KeepId;
-    if (!set_user && !set_group)
+    Filesystem::AttributeChange change;
+    if (const uint64_t planned = OwnerToWrite(info, ids, caller, &change); planned != 0)
+    {
+        return planned;
+    }
+    if (!change.owner && !change.group)
     {
         return 0;
-    }
-    const Security::Credentials& credentials = *caller.credentials;
-    if (credentials.user != 0 &&
-        ((set_user && user != info.owner) || (set_group && !Security::InGroup(credentials, group))))
-    {
-        return User::SyscallErrorNotPermitted;
-    }
-    Filesystem::AttributeChange change;
-    if (set_user)
-    {
-        change.owner = user;
-    }
-    if (set_group)
-    {
-        change.group = group;
-    }
-    // The ids and the dropped bits go in one write, so no crash leaves the new owner with them.
-    if ((info.mode & User::ModeTypeMask) == User::ModeRegular)
-    {
-        change.mode = info.mode & 01777;
     }
     return VFS::SetAttributes(path, change) ? 0 : VFS::LastError();
 }
@@ -3986,6 +4028,101 @@ uint64_t StatDescriptor(Table* table, uint64_t descriptor, User::FileStatus* sta
     }
     DropHold(file);
     return result;
+}
+
+// The open disk or /tmp file at descriptor, held with its volume while change runs; any other
+// kind of file stores no attributes.
+template <typename Change> uint64_t WithOpenFile(Table* table, uint64_t descriptor, Change change)
+{
+    OpenFile* file = nullptr;
+    {
+        Sync::MutexGuard guard(table_lock);
+        const Slot* slot = FindSlot(table, descriptor);
+        if (slot == nullptr)
+        {
+            return User::SyscallErrorBadDescriptor;
+        }
+        file = slot->file;
+        if (file->kind != Kind::File)
+        {
+            return User::SyscallErrorNotPermitted;
+        }
+        ++file->references;
+    }
+    uint64_t result;
+    {
+        const VolumeHold hold(DriverOf(file));
+        result = change(file->handle);
+    }
+    DropHold(file);
+    return result;
+}
+
+uint64_t FileChangeMode(Table* table, uint64_t descriptor, uint64_t mode, const Caller& caller)
+{
+    if (caller.credentials == nullptr || mode > User::ModePermissionMask)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    return WithOpenFile(
+        table, descriptor,
+        [&](VFS::FileHandle& handle) NO_THREAD_SAFETY_ANALYSIS -> uint64_t
+        {
+            VFS::FileInfo info;
+            if (!VFS::StatOpen(handle, &info))
+            {
+                return User::SyscallErrorFailed;
+            }
+            if (const uint64_t refused = OpenAttributeError(handle, caller, info); refused != 0)
+            {
+                return refused;
+            }
+            uint32_t bits = 0;
+            if (const uint64_t planned = ModeToWrite(info, mode, caller, &bits); planned != 0)
+            {
+                return planned;
+            }
+            if ((bits & 06000 & ~info.mode) != 0 && VFS::IsTracked(handle) &&
+                HasWriter(VFS::KeyOf(handle)))
+            {
+                return User::SyscallErrorBusy;
+            }
+            Filesystem::AttributeChange change;
+            change.mode = bits;
+            return VFS::SetAttributes(&handle, change) ? 0 : VFS::LastError();
+        });
+}
+
+uint64_t FileChangeOwner(Table* table, uint64_t descriptor, uint64_t ids, const Caller& caller)
+{
+    if (caller.credentials == nullptr)
+    {
+        return User::SyscallErrorInvalidArgument;
+    }
+    return WithOpenFile(
+        table, descriptor,
+        [&](VFS::FileHandle& handle) NO_THREAD_SAFETY_ANALYSIS -> uint64_t
+        {
+            VFS::FileInfo info;
+            if (!VFS::StatOpen(handle, &info))
+            {
+                return User::SyscallErrorFailed;
+            }
+            if (const uint64_t refused = OpenAttributeError(handle, caller, info); refused != 0)
+            {
+                return refused;
+            }
+            Filesystem::AttributeChange change;
+            if (const uint64_t planned = OwnerToWrite(info, ids, caller, &change); planned != 0)
+            {
+                return planned;
+            }
+            if (!change.owner && !change.group)
+            {
+                return 0;
+            }
+            return VFS::SetAttributes(&handle, change) ? 0 : VFS::LastError();
+        });
 }
 
 uint64_t SyncAll()

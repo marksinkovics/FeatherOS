@@ -337,6 +337,8 @@ bool StoresAttributes(const char* path);
 bool IsSquashed(const char* path);
 // Changes what change sets of the file, directory or link at path, which is not followed.
 bool SetAttributes(const char* path, const Filesystem::AttributeChange& change);
+// The same for an open file, which names its node, so no path is walked again.
+bool SetAttributes(FileHandle* file, const Filesystem::AttributeChange& change);
 bool SupportsLinks(const char* path, Filesystem::LinkKind kind);
 // Why the last Create, Write, Truncate, Remove, MakeDirectory, RemoveDirectory, Rename,
 // SymbolicLink or Link that failed did, as a User::SyscallError code: SyscallErrorReadOnly on a
