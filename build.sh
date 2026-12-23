@@ -98,7 +98,7 @@ _usage() {
     printf 'POLISH_TEST=ON runs desktop with the shell and checks its notices; POLISH_PART=states (default): the almost-full disk and an app that quit; scale (with SCALE=200 SCREEN=1920x1080): the desktop, the gallery, a Terminal and the login screen against guirender.\n'
     printf 'SESSION_TEST=ON boots the session=desktop image headless with a password on the account (the disk'"'"'s feather) and checks the login and lock screens against guirender session (build it with ./build.sh unit-test first); SESSION_PART=lock (a wrong and a right password, Super+L, keys and a click that must not reach the window under the lock, the greeter, the compositor and desktop killed while locked; the default) session (no password and the desktop shell: log out, a hung window, log in again, restart, shut down) refuse (the same disk: an unsaved Notes cancels a log out, Log Out Anyway ends it) idle (the same disk with lock.idle=1: a key postpones the lock, then it locks and Enter opens) power (the same disk: the ACPI power button, pressed through QMP, opens the shell'"'"'s Shut Down dialog once, x86-64 only) zone (a password and /etc/timezone: the login and lock screens show local time) autologin (the password account with autologin=feather: the start-up login, lock, log out, a desktop restart and a second boot) restart (the compositor killed under the Calculator, also while locked: the window comes back with its digits) or mount (no password: T26, a hostile ext4 stick mounted, unmounted and ejected through desktop, and T30'"'"'s refused callers).\n'
     printf 'LIMINE_TIMEOUT=N makes the ISO'"'"'s Limine wait N seconds at its menu (default 0, which hides it).\n'
-    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc), swift-compiler-fetch (Swift compiler sources into deps/swift-compiler), ninja (build/<arch>/ninja), clang (C-only clang in build/<arch>/), sdk (build/<arch>/sdk), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
+    printf 'Actions: build, llvm-runtime (libc++, libc++abi, builtins), lld (ld.lld in build/<arch>/), llvm-tools (llvm-ar, llvm-mc), swift-in-swift (SwiftCompilerSources objects in build/<arch>/swift-compiler/), swift-compiler-fetch (Swift compiler sources into deps/swift-compiler), ninja (build/<arch>/ninja), clang (C-only clang in build/<arch>/), sdk (build/<arch>/sdk), iso, run, test, smoke (iso and test without building), test-all, unit-test, unit-test-tsan,\n'
     printf '         benchmark, debug, desktop, all, clean, fullclean, command-line (prints what iso, or with\n'
     printf '         command-line-smoke what smoke, would put on the kernel command line and in limine.conf)\n'
 }
@@ -616,6 +616,24 @@ llvm_tools() {
     build
     llvm_runtime
     "$SCRIPT_DIR/tools/llvm/build_tools.sh" "$ARCH" "$(dirname "$swiftc")" "$(_build_dir)"
+}
+
+# SwiftCompilerSources (the compiler's Swift code) for ARCH in build/<arch>/swift-compiler/, compile only.
+# Needs the generated LLVM and clang headers of the clang action and the full-Swift standard library.
+swift_in_swift() {
+    _require_arch
+    local swiftc
+    if ! swiftc=$(_swift_compiler); then
+        _err "swift-in-swift needs a Swift toolchain (swiftly or SWIFTC)."
+        exit 1
+    fi
+    build
+    llvm_runtime
+    if [ ! -d "$(_build_dir)/clang-work/build/include" ]; then
+        _err "swift-in-swift needs the generated clang headers: run the clang action first."
+        exit 1
+    fi
+    "$SCRIPT_DIR/tools/swift/build_swift_in_swift.sh" "$ARCH" "$swiftc" "$(_build_dir)"
 }
 
 # Ninja, from the pinned release tag in deps/ninja; tools/ninja/ninja.patch is applied again from a
@@ -1538,6 +1556,9 @@ for action in "${ACTIONS[@]}"; do
             ;;
         llvm-tools)
             llvm_tools
+            ;;
+        swift-in-swift)
+            swift_in_swift
             ;;
         ninja)
             ninja_port

@@ -86,6 +86,8 @@ State after L1 to L3 and R4, from `docs/posix.md` and the symbol check below. Th
 
 **0a result (2026-12-22):** 958 of 972 files in 35 Swift C++ library directories compile (`-fsyntax-only`, both architectures, LLVM libc++), 27 libraries clean; swift-syntax macro stack cross-compiles with the host `swiftc`. Recommendation: go. `docs/plans/l4-swift-0a.md`.
 
+**0b result (2026-12-22):** SwiftCompilerSources (Basic, AST, SIL, Optimizer; 165 files) builds for both architectures with the host `swiftc` 6.4.2 through a script (`./build.sh --arch <arch> swift-in-swift`, `tools/swift/build_swift_in_swift.sh`), no source change: 12.8 MB `-Onone`, 8.6-10.2 MB `-O`; not Embedded; regex parser stays off in the C++ part. `docs/plans/l4-swift-0b.md`.
+
 Order by value: 0a decides everything. Stages 1 and 2 give "Embedded Swift on the device" and should be the first milestone. Do not start stage 3 before the Embedded run is in the matrix.
 
 ### First spike
