@@ -61,6 +61,7 @@ from smoke.cases.splash import PARTS as SPLASH_PARTS
 from smoke.cases.splash import CaseFor as SplashCase
 from smoke.cases.storage import Storage
 from smoke.cases.storage_policy import StoragePolicy
+from smoke.cases.swiftplugin import SwiftPlugin
 from smoke.cases.timer import Timer
 from smoke.cases.timezone import Timezone
 from smoke.cases.toolchain import Toolchain
@@ -188,6 +189,12 @@ SWITCHES = {
         LlvmTools,
         "Run ld.lld, llvm-ar and llvm-mc --version from the toolchain disk "
         "by name (built into build/<arch>/; LLVM_TOOLS_DIR/<arch>/ overrides)",
+    ),
+    "swiftplugin": (
+        SwiftPlugin,
+        "Run the swift-syntax macro plugin (./build.sh swift-syntax) from the "
+        "FEATHERTOOLS disk: canned handshake and macro expansion messages on "
+        "stdin, the replies in a file",
     ),
     "ninja": (
         Ninja,

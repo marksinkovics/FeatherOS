@@ -60,6 +60,9 @@ set(FEATHEROS_SWIFT_FULL_CXX_PROGRAMS
     fullcxxinterop:cxxinterop fullhttp:http
 )
 set(FEATHEROS_SWIFT_CXX_SOURCES_fullcxxinterop cxx_interop.cpp)
+# Macro plugin executables (swift-syntax, tools/swift/build_swift_syntax.sh), built when
+# ./build.sh swift-syntax has run for the architecture.
+set(FEATHEROS_SWIFT_PLUGIN_PROGRAMS macroplugin:macroplugin)
 # Sources a Swift program compiles in from other programs' directories, by program name.
 set(FEATHEROS_SWIFT_SHARED_SOURCES_swiftbench life/grid.swift)
 set(FEATHEROS_SWIFT_SHARED_SOURCES_wickdeep featherfall/random.swift)
@@ -593,7 +596,7 @@ endfunction()
 # the toolchain's ld.lld, which also does the link-time optimization of Release builds. GCC
 # cannot drive it here: the cross compilers ignore -fuse-ld=lld.
 function(featheros_add_full_swift_program entry)
-    cmake_parse_arguments(PARSE_ARGV 1 program "CXX" "" "")
+    cmake_parse_arguments(PARSE_ARGV 1 program "CXX;SYNTAX" "" "")
     string(REPLACE ":" ";" parts ${entry})
     list(GET parts 0 name)
     list(GET parts 1 source)
@@ -611,6 +614,15 @@ function(featheros_add_full_swift_program entry)
     set(module_dependency)
     set(cxx_objects)
     set(cxx_libraries)
+    set(syntax_libraries)
+    if (program_SYNTAX)
+        set(syntax_directory ${CMAKE_BINARY_DIR}/swift-syntax/${FEATHEROS_SWIFT_SYNTAX_OPTIMIZATION})
+        set(syntax_sources ${PROJECT_SOURCE_DIR}/deps/swift-syntax/Sources/_SwiftSyntaxCShims/include)
+        set(mode -I ${syntax_directory}/module -I ${syntax_sources}
+            -Xcc -fmodule-map-file=${syntax_sources}/module.modulemap -swift-version 5)
+        file(GLOB syntax_libraries ${syntax_directory}/lib/*.a)
+        set(module_dependency ${syntax_directory}/stamp)
+    endif ()
     if (program_CXX)
         # The link names the Cxx and CxxStdlib archives. Left in, the compiler's requests for
         # them become ELF dependent libraries in Release's bitcode, which ld.lld fails to find.
@@ -647,13 +659,14 @@ function(featheros_add_full_swift_program entry)
             -e _start --build-id=none -z max-page-size=0x1000 --gc-sections
             ${FEATHEROS_SWIFT_FULL_LINK_FLAGS}
             ${object} ${cxx_objects} $<TARGET_OBJECTS:featheros_crt0>
-            ${FEATHEROS_SWIFT_FULL_OBJECTS} --start-group ${cxx_libraries}
+            ${FEATHEROS_SWIFT_FULL_OBJECTS} --start-group ${cxx_libraries} ${syntax_libraries}
             $<TARGET_FILE:featheros_swift_full_support>
             $<TARGET_FILE:featheros_swift_full_string_processing>
             $<TARGET_FILE:featheros_swift_full_concurrency>
             $<TARGET_FILE:featheros_swift_runtime> $<TARGET_FILE:featheros_cxx>
             $<TARGET_FILE:featheros_c> --end-group -o ${program}
-        DEPENDS ${object} ${cxx_objects} ${cxx_libraries} ${FEATHEROS_SWIFT_FULL_OBJECTS}
+        DEPENDS ${object} ${cxx_objects} ${cxx_libraries} ${syntax_libraries}
+            ${FEATHEROS_SWIFT_FULL_OBJECTS}
             $<TARGET_OBJECTS:featheros_crt0> featheros_swift_full_support
             featheros_swift_full_string_processing
             featheros_swift_full_concurrency
@@ -829,6 +842,16 @@ if (swift_usable)
     foreach (entry ${FEATHEROS_SWIFT_FULL_CXX_PROGRAMS})
         featheros_add_full_swift_program(${entry} CXX)
     endforeach ()
+    # Macro plugins link the swift-syntax archives that ./build.sh swift-syntax builds.
+    set(FEATHEROS_SWIFT_SYNTAX_OPTIMIZATION "$ENV{SWIFT_SYNTAX_OPT}")
+    if (NOT FEATHEROS_SWIFT_SYNTAX_OPTIMIZATION)
+        set(FEATHEROS_SWIFT_SYNTAX_OPTIMIZATION Onone)
+    endif ()
+    if (EXISTS ${CMAKE_BINARY_DIR}/swift-syntax/${FEATHEROS_SWIFT_SYNTAX_OPTIMIZATION}/stamp)
+        foreach (entry ${FEATHEROS_SWIFT_PLUGIN_PROGRAMS})
+            featheros_add_full_swift_program(${entry} SYNTAX)
+        endforeach ()
+    endif ()
 endif ()
 
 # The games and fontview open their Display in a window when they were not started on a console
