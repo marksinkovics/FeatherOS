@@ -41,6 +41,9 @@ TOGGLES = (
     "LLVMTOOLS_TEST",
     "SWIFT_PLUGIN_TEST",
     "SWIFT_FRONTEND_TEST",
+    "SWIFT_EMBEDDED_TEST",
+    "SWIFT_EMBEDDED_BIG_TEST",
+    "SWIFT_FULL_TEST",
     "NINJA_TEST",
     "MIGRATION_TEST",
     "TIMER_TEST",
@@ -913,6 +916,11 @@ CASES = [
     *Both(690, "swift_plugin", SWIFT_PLUGIN_TEST=ON),
     # swift-frontend starts from the toolchain disk (L4 0c).
     *Both(710, "swift_frontend", SWIFT_FRONTEND_TEST=ON),
+    # swift-frontend compiles an Embedded Swift file, ld.lld links it and
+    # it runs (L4 1-2).
+    *Both(712, "swift_emb", SWIFT_EMBEDDED_TEST=ON),
+    *Both(713, "swift_emb_big", SWIFT_EMBEDDED_BIG_TEST=ON),
+    *Both(714, "swift_full", SWIFT_FULL_TEST=ON),
     # An old disk tightened at its first boot (security design T27).
     *Both(884, "migration", MIGRATION_TEST=ON),
     # The recovery word: a uid 0 shell on tty1 and no services.
@@ -1174,6 +1182,12 @@ LLVM_TOOL_ACTIONS = (
     ("LLVMTOOLS_TEST", "llvm-tools"),
     ("SWIFT_PLUGIN_TEST", "swift-syntax"),
     ("SWIFT_FRONTEND_TEST", "swift-frontend"),
+    ("SWIFT_EMBEDDED_TEST", "lld"),
+    ("SWIFT_EMBEDDED_TEST", "swift-frontend"),
+    ("SWIFT_EMBEDDED_BIG_TEST", "lld"),
+    ("SWIFT_EMBEDDED_BIG_TEST", "swift-frontend"),
+    ("SWIFT_FULL_TEST", "lld"),
+    ("SWIFT_FULL_TEST", "swift-frontend"),
     ("NINJA_TEST", "ninja"),
 )
 

@@ -14,6 +14,10 @@ def BuildDisk(
     size_mib=None,
     sdk_dir=None,
     clang_headers=None,
+    swift_embedded_module=None,
+    swift_toolchain=None,
+    swift_triple=None,
+    swift_full_dir=None,
 ):
     command = [
         sys.executable,
@@ -30,6 +34,14 @@ def BuildDisk(
         command += ["--sdk-dir", str(sdk_dir)]
     if clang_headers is not None:
         command += ["--clang-headers", str(clang_headers)]
+    if swift_embedded_module is not None:
+        command += ["--swift-embedded-module", str(swift_embedded_module)]
+    if swift_toolchain is not None:
+        command += ["--swift-toolchain", str(swift_toolchain)]
+    if swift_full_dir is not None:
+        command += ["--swift-full-dir", str(swift_full_dir)]
+    if swift_triple is not None:
+        command += ["--swift-triple", swift_triple]
     for program in programs:
         command += ["--program", str(program)]
     command += ["--version", version]

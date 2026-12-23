@@ -790,6 +790,7 @@ if (FEATHEROS_SWIFTC)
     execute_process(
         COMMAND ${FEATHEROS_SWIFTC} ${FEATHEROS_SWIFT_FLAGS} -module-name probe -c ${probe}
             -o ${CMAKE_CURRENT_BINARY_DIR}/swift/probe.o
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/swift
         RESULT_VARIABLE probe_result
         OUTPUT_QUIET ERROR_VARIABLE probe_error
     )

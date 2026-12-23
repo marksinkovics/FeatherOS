@@ -55,6 +55,22 @@ RESOURCE_HEADERS = (
     "varargs.h",
 )
 TOOLS_MARGIN_MIB = 16
+SWIFT_FULL_MODULES = (
+    "Swift",
+    "SwiftOnoneSupport",
+    "_Concurrency",
+    "_RegexParser",
+    "_StringProcessing",
+)
+SWIFT_FULL_LINK_INPUTS = (
+    "Swift.o",
+    "SwiftOnoneSupport.o",
+    "objects/runtime/stdlib_public_runtime_SwiftRT-ELF-WASM.o",
+    "libfeatheros_swift_full_concurrency.a",
+    "libfeatheros_swift_full_string_processing.a",
+    "libfeatheros_swift_runtime.a",
+)
+SWIFT_LIBC_MODULE_MAP = Path(__file__).resolve().parents[1] / "src/libc/swift"
 
 
 def parse_arguments():
@@ -99,6 +115,32 @@ def parse_arguments():
         help="clang's lib/Headers directory: the freestanding headers go to "
         f"/lib/clang/{CLANG_VERSION}/include (clang's resource directory)",
     )
+    parser.add_argument(
+        "--swift-embedded-module",
+        type=Path,
+        default=None,
+        help="the directory with the Embedded Swift.swiftmodule (the "
+        "standard library built from source): its .swiftmodule file for "
+        "--swift-triple goes to /lib/swift/embedded, the freestanding clang "
+        "headers (--clang-headers) to /lib/swift/clang/include, the "
+        "FeatherLibC module map to /swift",
+    )
+    parser.add_argument(
+        "--swift-toolchain",
+        type=Path,
+        default=None,
+        help="a swift.org toolchain's usr directory: lib/swift/shims goes to "
+        "/lib/swift/shims, libswiftUnicodeDataTables.a to /lib",
+    )
+    parser.add_argument(
+        "--swift-full-dir",
+        type=Path,
+        default=None,
+        help="build/<arch>/src/user/swift_runtime: the full-Swift modules go "
+        "to /lib/swift/full and the objects and archives a full-Swift link "
+        "needs to /lib/swift-full",
+    )
+    parser.add_argument("--swift-triple", default=None)
     parser.add_argument(
         "--volume-only",
         action="store_true",
@@ -161,6 +203,75 @@ def find_extra(arguments):
         for pattern in RESOURCE_HEADERS:
             for path in sorted(Path(headers).glob(pattern)):
                 extra.append((path, target / path.name))
+    extra += find_swift_extra(arguments)
+    return extra
+
+
+def find_swift_extra(arguments):
+    """The Embedded Swift compile and link files, see l4-swift-s1.md."""
+    extra = []
+    module = arguments.swift_embedded_module
+    if module is not None:
+        triple = arguments.swift_triple
+        source = Path(module) / "Swift.swiftmodule" / f"{triple}.swiftmodule"
+        if not source.is_file():
+            sys.exit(f"create_toolchain_disk.py: {source} is missing")
+        extra.append(
+            (
+                source,
+                Path("lib/swift/embedded/Swift.swiftmodule") / source.name,
+            )
+        )
+        extra.append(
+            (
+                SWIFT_LIBC_MODULE_MAP / "module.modulemap",
+                Path("swift/module.modulemap"),
+            )
+        )
+        headers = arguments.clang_headers
+        if headers is not None:
+            for pattern in RESOURCE_HEADERS:
+                for path in sorted(Path(headers).glob(pattern)):
+                    extra.append(
+                        (path, Path("lib/swift/clang/include") / path.name)
+                    )
+    full = arguments.swift_full_dir
+    if full is not None:
+        for name in SWIFT_FULL_MODULES:
+            source = (
+                Path(full)
+                / "module"
+                / f"{name}.swiftmodule"
+                / f"{arguments.swift_triple}.swiftmodule"
+            )
+            extra.append(
+                (
+                    source,
+                    Path("lib/swift/full")
+                    / f"{name}.swiftmodule"
+                    / source.name,
+                )
+            )
+        for name in SWIFT_FULL_LINK_INPUTS:
+            extra.append(
+                (Path(full) / name, Path("lib/swift-full") / Path(name).name)
+            )
+    toolchain = arguments.swift_toolchain
+    if toolchain is not None:
+        shims = Path(toolchain) / "lib/swift/shims"
+        for path in sorted(shims.rglob("*")):
+            if path.is_file():
+                extra.append(
+                    (path, Path("lib/swift/shims") / path.relative_to(shims))
+                )
+        tables = (
+            Path(toolchain)
+            / "lib/swift/embedded"
+            / arguments.swift_triple
+            / "libswiftUnicodeDataTables.a"
+        )
+        if tables.is_file():
+            extra.append((tables, Path("lib") / tables.name))
     return extra
 
 

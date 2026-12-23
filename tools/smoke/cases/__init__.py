@@ -62,6 +62,7 @@ from smoke.cases.splash import PARTS as SPLASH_PARTS
 from smoke.cases.splash import CaseFor as SplashCase
 from smoke.cases.storage import Storage
 from smoke.cases.storage_policy import StoragePolicy
+from smoke.cases.swiftemb import SwiftEmbedded, SwiftEmbeddedBig, SwiftFull
 from smoke.cases.swiftfrontend import SwiftFrontend
 from smoke.cases.swiftplugin import SwiftPlugin
 from smoke.cases.timer import Timer
@@ -208,6 +209,21 @@ SWITCHES = {
         "Run the swift-syntax macro plugin (./build.sh swift-syntax) from the "
         "FEATHERTOOLS disk: canned handshake and macro expansion messages on "
         "stdin, the replies in a file",
+    ),
+    "swiftemb": (
+        SwiftEmbedded,
+        "swift-frontend compiles an Embedded Swift file on the toolchain "
+        "disk, ld.lld links it, and it runs",
+    ),
+    "swiftembbig": (
+        SwiftEmbeddedBig,
+        "swift-frontend compiles a 130-line Embedded Swift file (protocols, "
+        "generics, arrays) on the toolchain disk, ld.lld links it, it runs",
+    ),
+    "swiftfull": (
+        SwiftFull,
+        "swift-frontend compiles a full-Swift (not Embedded) hello file on "
+        "the toolchain disk, ld.lld links it, it runs (experiment)",
     ),
     "swiftfrontend": (
         SwiftFrontend,
