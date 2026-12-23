@@ -71,6 +71,7 @@ from smoke.cases.swiftemb import (
     SwiftFull,
     SwiftFullBig,
     SwiftFullProbe,
+    SwiftMacroDevice,
 )
 from smoke.cases.swiftfrontend import SwiftFrontend
 from smoke.cases.swiftplugin import SwiftPlugin
@@ -239,6 +240,12 @@ SWITCHES = {
         SwiftFullBig,
         "swift-frontend compiles a 150-line full-Swift program on the "
         "toolchain disk, ld.lld links it, its output matches the host run",
+    ),
+    "swiftmacro": (
+        SwiftMacroDevice,
+        "swift-frontend expands a freestanding and a member macro on the "
+        "toolchain disk through the swift-syntax plugin executable, ld.lld "
+        "links the result, it runs",
     ),
     "swiftfullprobe": (
         SwiftFullProbe,

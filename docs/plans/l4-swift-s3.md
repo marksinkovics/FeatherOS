@@ -36,9 +36,23 @@ Fail:
 
 A patch of the non-swift-syntax branch of `MacroDefinitionRequest` (`lib/Sema/TypeCheckMacros.cpp`) that text-matched `Builtin.IsolationMacro` and `Builtin.ExternalMacro` compiled but did not stop the crash (x86-64 p1/p7 still SIGSEGV), so it was dropped. The root cause is not found. p1 and p7 run only with `SWIFT_FULL_PROBE_ALL=1`.
 
-## Macros on the device (matrix 750/751): not done
+## Macros on the device (matrix 750/751): done
 
-`-load-plugin-executable` needs the `SWIFT_BUILD_SWIFT_SYNTAX` half of the compiler: about 30 C++ files (Sema, Parse, AST, Frontend, IDE, Basic) and the Swift libraries `swiftASTGen`, `swiftMacroEvaluation` (Macros.swift, PluginHost.swift, SourceManager.swift) and `swiftBasicSwift` (about 15,000 lines), compiled with swift-syntax modules the build does not make yet (`SwiftLexicalLookup`, `SwiftWarningControl`, `_CompilerRegexParser`) and the clang modules `ASTBridging` and `BasicBridging`. It also needs real `swift_Basic_createStaticBuildConfiguration` and the `swift_Macros_*` / `swift_ASTGen_*` entry points the 0c stubs removed. The link grows by the swift-syntax code (about 10-15 MB at -O). Estimate 1-2 days plus about 20 min per C++ rebuild per arch; not a stub-level fix. The plugin executable itself already runs on the device (`l4-plugin.md`, matrix 690/691), so the device-side half (spawn over pipes) is known to work.
+`swift-frontend -frontend -c ... -load-plugin-executable /opt/bin/macroplugin#macroplugin` expands `#stringify(a + b)` (freestanding expression) and an `@AddDescription` member macro by spawning the swift-syntax plugin (`src/user/macroplugin.swift`) over pipes with `posix_spawn`; `ld.lld` links the result and it runs, both arches (`SWIFT_MACRO_DEVICE_TEST=ON`, smoke case `swiftmacro`). Output `macro-sum 5 a + b`, `macro-member Point`.
+
+What it took (`SWIFT_SYNTAX_BUILT_IN=1`, `SWIFT_CXX_DIR=swift-compiler-cxx-syntax`, the macro half is the default of the `swift-frontend` action only when `SWIFT_SYNTAX_OPT=O` has built swift-syntax):
+- C++: the whole C++ tree is rebuilt with `-DSWIFT_BUILD_SWIFT_SYNTAX=1` (headers change `DiagnosticBridge`, so a partial rebuild is not safe); about 35 files change behaviour (Sema, Parse, AST, Frontend, FrontendTool, IDE, Basic). `Program.cpp` takes the `posix_spawn` branch (`|| defined(__featheros__)` in `swift-compiler.patch`; LLVM's `config.h` sets `HAVE_POSIX_SPAWN 0`, and the `fork` branch fails with ENOSYS).
+- Swift: `tools/swift/build_astgen.sh` compiles `_CompilerRegexParser` (from `swift-experimental-string-processing/Sources/_RegexParser`), `swiftBasicSwift`, `swiftASTGen` and `swiftMacroEvaluation` (`lib/ASTGen/Sources`) with the host `swiftc` against our full Swift stdlib (C++ interop, the `ASTBridging` and `BasicBridging` clang modules, `-O`, wmo); about 3 min per arch. swift-syntax at `-O` gains `SwiftWarningControl` and `SwiftLexicalLookup` (`build_swift_syntax.sh`). `SwiftIDEUtils` is not built: `swift_SwiftIDEUtilsBridging_runNameMatcher` is a stub that aborts (refactoring only).
+- Link: `link_swift_frontend.sh` adds `libswiftASTGen.a` and the swift-syntax archives; the 0c stubs of `swift_Basic_createStaticBuildConfiguration` and `swift_Basic_freeStaticBuildConfiguration` are dropped.
+
+Numbers (stripped `swift-frontend`, bytes):
+
+| | before | after |
+|---|---|---|
+| x86-64 | 134,249,848 | 144,270,200 |
+| AArch64 | 123,810,480 | 132,394,624 |
+
+Cost on the device (matrix 750/751, `withpages` limits 48,300 / 46,250 compile, 52,500 / 68,300 link): x86-64 compile 63 s, peak 42,908 pages; link 179 s, peak 39,372; AArch64 compile 51 s, peak 40,105; link 120 s, peak 38,722 (QEMU under load from other lanes). The plugin executable is 36 MB at `-O` and runs from 3,200 pages.
 
 ## Next (stage 4, C++ interop)
 

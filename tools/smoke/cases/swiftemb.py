@@ -332,3 +332,70 @@ class SwiftFullProbe(SwiftFull):
             ):
                 return f"probe {name} did not run{result.limit_note}"
         return None
+
+
+MACRO_SOURCE = """@freestanding(expression)
+macro stringify<T>(_ value: T) -> (T, String) =
+    #externalMacro(module: "macroplugin", type: "StringifyMacro")
+
+@attached(member, names: named(macroDescription))
+macro AddDescription() =
+    #externalMacro(module: "macroplugin", type: "AddDescriptionMacro")
+
+@AddDescription
+struct Point {
+    var x = 1
+}
+
+@main
+struct MacroApp {
+    static func main() {
+        let a = 2
+        let b = 3
+        let (sum, text) = #stringify(a + b)
+        print("macro-sum", sum, text)
+        print("macro-member", Point().macroDescription)
+        print("swift-macro-ok")
+    }
+}
+"""
+
+
+class SwiftMacroDevice(SwiftFull):
+    """Freestanding and member macros expanded through a plugin executable."""
+
+    expected = "swift-macro-ok"
+    also_expected = ("macro-sum 5 a + b", "macro-member Point")
+    compile_response = (
+        FULL_COMPILE_RESPONSE_FILE.replace(
+            "-module-name hello", "-module-name app"
+        )
+        + "-load-plugin-executable /opt/bin/macroplugin#macroplugin\n"
+    )
+    compile_pages = {"x86_64": 48300, "aarch64": 46250}
+    link_pages = {"x86_64": 52500, "aarch64": 68300}
+    image_name = "swift-macro.img"
+    timeout = 900
+    passed = (
+        "swift-frontend expanded a freestanding and a member macro by "
+        "spawning the swift-syntax plugin over pipes, ld.lld linked the "
+        "result and it ran"
+    )
+
+    def Source(self):
+        return MACRO_SOURCE
+
+    def Stage(self, work, lib, triple):
+        plugin = (
+            Path(self.args.build_dir)
+            / "programs"
+            / f"macroplugin-{self.args.arch}.elf"
+        )
+        if not plugin.is_file():
+            raise SystemExit(
+                f"{plugin} is missing: run SWIFT_SYNTAX_OPT=O "
+                "./build.sh --arch <arch> swift-syntax"
+            )
+        bin_dir = self.staging / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        shutil.copyfile(plugin, bin_dir / "macroplugin")

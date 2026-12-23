@@ -48,6 +48,28 @@ index da3d925..4c614aa 100644
    // If the input string is not valid hex, the conversion above can fail.
    if (value != fp.getRawValue())
      return std::nullopt;
+diff --git a/lib/Basic/Program.cpp b/lib/Basic/Program.cpp
+index 473b41a..706b22a 100644
+--- a/lib/Basic/Program.cpp
++++ b/lib/Basic/Program.cpp
+@@ -25,7 +25,7 @@
+ #include <memory>
+ #include <system_error>
+ 
+-#if HAVE_POSIX_SPAWN
++#if HAVE_POSIX_SPAWN || defined(__featheros__)
+ #include <spawn.h>
+ #endif
+ 
+@@ -119,7 +119,7 @@ swift::ExecuteWithPipe(llvm::StringRef program,
+ 
+   pid_t pid;
+ 
+-#if HAVE_POSIX_SPAWN
++#if HAVE_POSIX_SPAWN || defined(__featheros__)
+   posix_spawn_file_actions_t FileActions;
+   posix_spawn_file_actions_init(&FileActions);
+ 
 diff --git a/lib/Driver/ToolChains.cpp b/lib/Driver/ToolChains.cpp
 index 3364493..ef741e5 100644
 --- a/lib/Driver/ToolChains.cpp

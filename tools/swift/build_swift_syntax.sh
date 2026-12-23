@@ -54,7 +54,7 @@ FLAGS=(-target "$target" -resource-dir "$RT/resource" -wmo -runtime-compatibilit
 
 # module:dependency-free order
 MODULES=(SwiftSyntax SwiftDiagnostics SwiftParser SwiftBasicFormat SwiftParserDiagnostics
-    SwiftSyntaxBuilder SwiftOperators SwiftIfConfig SwiftSyntaxMacros SwiftSyntaxMacroExpansion
+    SwiftSyntaxBuilder SwiftOperators SwiftIfConfig SwiftWarningControl SwiftLexicalLookup SwiftSyntaxMacros SwiftSyntaxMacroExpansion
     SwiftCompilerPluginMessageHandling SwiftCompilerPlugin)
 
 INTERNAL_IMPORTS="${INTERNAL_IMPORTS:-}"

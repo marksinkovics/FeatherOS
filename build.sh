@@ -77,6 +77,7 @@ _usage() {
     printf 'SWIFT_FULL_PROBE_TEST=ON compiles three full-Swift probe programs (actors and task groups, regex literals, property wrappers and result builders) with -O.\n'
     printf 'SWIFT_EMBEDDED_BIG_TEST=ON the same with a 130-line file (protocols, generics, arrays).\n'
     printf 'SWIFT_FRONTEND_TEST=ON runs swift-frontend -version (built by the swift-frontend action) from a FEATHERTOOLS disk under a 512 MiB page limit.\n'
+    printf 'SWIFT_MACRO_DEVICE_TEST=ON compiles a Swift file on the device with swift-frontend, which expands #stringify and a member macro by spawning the swift-syntax plugin.\n'
     printf 'SWIFT_PLUGIN_TEST=ON runs the swift-syntax macro plugin (built by the swift-syntax action, SWIFT_SYNTAX_OPT=Onone|O) from a FEATHERTOOLS disk: canned handshake and #stringify messages go in on stdin, the expanded source comes back.\n'
     printf 'LLVMTOOLS_TEST=ON puts ld.lld, llvm-ar and llvm-mc (from build/<arch>/, built by the lld and llvm-tools actions; LLVM_TOOLS_DIR=<dir> with <arch>/ overrides) on the FEATHERTOOLS disk and runs each with --version by name (/opt/bin is on the PATH); it skips when they are absent.\n'
     printf 'TOOLCHAIN_TEST=ON attaches a second ext4 disk labelled FEATHERTOOLS (tools/create_toolchain_disk.py), mounts it at /opt, runs a program from /opt/bin and writes to /opt/work.\n'
@@ -667,7 +668,8 @@ swift_in_swift() {
 
 # swift-frontend for ARCH in build/<arch>/ (stripped; swift-frontend.unstripped beside it): the compiler's C++
 # libraries and cmark (-Os, SWIFT_CXX_OPT), SwiftCompilerSources at -O (SWIFT_OPT), linked with the clang
-# libraries and the full-Swift runtime. On no image by default.
+# libraries and the full-Swift runtime. On no image by default. SWIFT_FRONTEND_MACROS=OFF leaves out ASTGen and
+# swift-syntax (10 MB smaller, no macros, no #isolation).
 swift_frontend() {
     _require_arch
     local swiftc
@@ -678,6 +680,16 @@ swift_frontend() {
     _require_tools git cmake ninja
     _fetch_swift_compiler_sources
     SWIFT_OPT="${SWIFT_OPT:--O}" swift_in_swift
+    if _is_on "${SWIFT_FRONTEND_MACROS:-ON}"; then
+        # The macro half (ASTGen, swift-syntax, SWIFT_BUILD_SWIFT_SYNTAX) is a second C++ tree in swift-compiler-cxx-syntax.
+        SWIFT_SYNTAX_OPT=O swift_syntax
+        "$SCRIPT_DIR/tools/swift/build_astgen.sh" "$ARCH" "$swiftc" "$(_build_dir)"
+        SWIFT_SYNTAX_BUILT_IN=1 SWIFT_CXX_DIR=swift-compiler-cxx-syntax \
+            "$SCRIPT_DIR/tools/swift/build_swift_cxx.sh" "$ARCH" "$(dirname "$swiftc")" "$(_build_dir)"
+        SWIFT_SYNTAX_BUILT_IN=1 SWIFT_CXX_DIR=swift-compiler-cxx-syntax SWIFT_SYNTAX_OPT=O \
+            "$SCRIPT_DIR/tools/swift/link_swift_frontend.sh" "$ARCH" "$(dirname "$swiftc")" "$(_build_dir)"
+        return
+    fi
     "$SCRIPT_DIR/tools/swift/build_swift_cxx.sh" "$ARCH" "$(dirname "$swiftc")" "$(_build_dir)"
     "$SCRIPT_DIR/tools/swift/link_swift_frontend.sh" "$ARCH" "$(dirname "$swiftc")" "$(_build_dir)"
 }
@@ -1349,6 +1361,9 @@ smoke_test() {
     if _is_on "${SWIFT_FULL_PROBE_TEST:-OFF}"; then
         smoke_args+=(--expect-swiftfullprobe)
     fi
+    if _is_on "${SWIFT_MACRO_DEVICE_TEST:-OFF}"; then
+        smoke_args+=(--expect-swiftmacro)
+    fi
     if _is_on "${NINJA_TEST:-OFF}"; then
         smoke_args+=(--expect-ninja)
     fi
@@ -1722,17 +1737,19 @@ for action in "${ACTIONS[@]}"; do
                 || _is_on "${SWIFT_EMBEDDED_BIG_TEST:-OFF}" \
                 || _is_on "${SWIFT_FULL_TEST:-OFF}" \
                 || _is_on "${SWIFT_FULL_BIG_TEST:-OFF}" \
-                || _is_on "${SWIFT_FULL_PROBE_TEST:-OFF}"; then
+                || _is_on "${SWIFT_FULL_PROBE_TEST:-OFF}" \
+                || _is_on "${SWIFT_MACRO_DEVICE_TEST:-OFF}"; then
                 lld
             fi
-            if _is_on "${SWIFT_PLUGIN_TEST:-OFF}"; then
+            if _is_on "${SWIFT_PLUGIN_TEST:-OFF}" || _is_on "${SWIFT_MACRO_DEVICE_TEST:-OFF}"; then
                 swift_syntax
             fi
             if _is_on "${SWIFT_FRONTEND_TEST:-OFF}" || _is_on "${SWIFT_EMBEDDED_TEST:-OFF}" \
                 || _is_on "${SWIFT_EMBEDDED_BIG_TEST:-OFF}" \
                 || _is_on "${SWIFT_FULL_TEST:-OFF}" \
                 || _is_on "${SWIFT_FULL_BIG_TEST:-OFF}" \
-                || _is_on "${SWIFT_FULL_PROBE_TEST:-OFF}"; then
+                || _is_on "${SWIFT_FULL_PROBE_TEST:-OFF}" \
+                || _is_on "${SWIFT_MACRO_DEVICE_TEST:-OFF}"; then
                 clang
                 swift_frontend
             fi

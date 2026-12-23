@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # L4 0c: compile the Swift compiler's C++ libraries and the driver main to one archive per library.
 # usage: build_swift_cxx.sh <arch> <toolchain-bin> <build-dir>
+# SWIFT_SYNTAX_BUILT_IN=1 compiles the swift-syntax half (macros); the link then needs build_astgen.sh's archive.
 # Output: <build-dir>/swift-compiler-cxx/lib<name>.a (objects in obj/). SWIFT_CXX_OPT sets the
-# optimisation level (default -Os); needs the clang action's generated headers.
+# optimisation level (default -Os); SWIFT_CXX_DIR picks another output directory; needs the clang action's generated headers.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ARCH="${1:?architecture}" BIN="${2:?toolchain bin directory}" OUT="$(cd -- "${3:?build directory}" && pwd)"
 SW="${SWIFT_SRC:-$SCRIPT_DIR/../../deps/swift-compiler}"
-export WORK="$OUT/swift-compiler-cxx"
+export WORK="$OUT/${SWIFT_CXX_DIR:-swift-compiler-cxx}"
 export OBJECTS=1 OPT="${SWIFT_CXX_OPT:--Os}"
+[ -z "${SWIFT_SYNTAX_BUILT_IN:-}" ] || SWIFT_EXTRA_FLAGS="-DSWIFT_BUILD_SWIFT_SYNTAX=1 ${SWIFT_EXTRA_FLAGS:-}"
 export SWIFT_EXTRA_FLAGS="-DNDEBUG -DPURE_BRIDGING_MODE ${SWIFT_EXTRA_FLAGS:-}"
 
 LIBS=()

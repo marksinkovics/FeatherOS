@@ -18,6 +18,7 @@ extern "C" int main(int argc, char** argv)
     return swift::mainEntry(argc, const_cast<const char**>(argv));
 }
 
+#ifndef SWIFT_BUILD_SWIFT_SYNTAX
 // [no-swift-syntax] Called only from ASTGen's Swift code, which this build leaves out.
 extern "C" void* swift_Basic_createStaticBuildConfiguration(BridgedLangOptions)
 {
@@ -28,6 +29,14 @@ extern "C" void* swift_Basic_createStaticBuildConfiguration(BridgedLangOptions)
 extern "C" void swift_Basic_freeStaticBuildConfiguration(void*)
 {
 }
+#else
+// [no-ide-utils] The refactoring name matcher lives in SwiftIDEUtils, which the frontend never calls.
+extern "C" void* swift_SwiftIDEUtilsBridging_runNameMatcher(const void*, const void*, size_t)
+{
+    fputs("swift-frontend: the name matcher is not built in\n", stderr);
+    abort();
+}
+#endif
 
 // [no-jit] libImmediate needs LLVM's ORC JIT, which this build omits: -interpret and the REPL fail.
 namespace swift {
