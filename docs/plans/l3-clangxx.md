@@ -1,6 +1,6 @@
 # L3, first slice: `clang` compiles C++ against our libcxx
 
-**Status:** built and measured, 2026-12-22 (branch `feat/l3-clangxx`). Parent: `docs/plans/on-device-dev.md` (L3), `docs/plans/l2-clang.md`.
+**Status:** slice 1 built and measured 2026-12-22 (branch `feat/l3-clangxx`); slice 2 (`clang++`, optimisation levels, a real program) 2026-12-23. Parent: `docs/plans/on-device-dev.md` (L3), `docs/plans/l2-clang.md`.
 
 ## Built
 
@@ -14,7 +14,7 @@
 - `-ffreestanding` must not be used for C++: clang then treats `main` as an ordinary function and mangles it (`_Z4mainv`), and `crt0.o` fails to link. `-fno-builtin` gives the same code without that.
 - No libc, libcxx or kernel gap showed up for this file or for the larger one below. No change to `docs/posix.md`.
 - `withpages` prints the time but not the peak; the figures below are bisected limits.
-- The binary is named `clang`; the `clang++` driver name (it would add `-lc++` style link flags) was not tried; `-x c++` is used.
+- Slice 1 used `clang -x c++`; slice 2 uses `clang++` (see below).
 
 ## Numbers (x86-64, host loaded by other builds, so times vary 2-3x)
 
@@ -35,3 +35,10 @@ The larger file compiled, linked and ran (`big 570 7 20 owned 57`) with the 262,
 - Run `clang` under 65,536 pages (256 MiB) and `ld.lld` under 32,768 pages (128 MiB). The owner approved 49,152 for clang and allowed going higher; it is 65,536 because of the host comparison below.
 - Host comparison, the larger file (`<map>`, `<set>`, `<unordered_map>`, ...) with Homebrew clang 23 on macOS, peak resident set: `-O0` compile 123 MiB, `-O2` compile 142 MiB, link 43 MiB, `--version` 31 MiB. The device peak for the same compile at `-O0` is 29,500 pages (115 MiB), so the device and the Mac agree, and `-O2` adds about 15%. 49,152 pages (192 MiB) would leave only about 1.4x over `-O2`; 65,536 leaves about 1.8x. Linux was not measured here; a `-O0` compile of a similar file is usually in the same range there, and a large template-heavy file or an optimised build grows past 300 MiB, so the 65,536 ceiling is for small programs and the ceiling is revisited with the first real program.
 - Revisit with real programs (the calculator, L3 second slice): memory grows with headers and template instantiations, and each input is read whole.
+
+## Slice 2 (2026-12-23, branch `feat/l3-opt`)
+
+- `clang++`: `create_toolchain_disk.py` adds a symlink `/opt/bin/clang++` -> `clang` (the ext volume and the exec path follow it). The driver takes C++ mode from argv[0], so `.cpp` needs no `-x c++`; with `-c` it never looks for a C++ library. It reads `clang++.cfg`, not `clang.cfg`, so the cases write both (`-nostdinc++ -isystem /opt/include/c++`). Matrix 616/617 use `clang++`.
+- Optimisation: -O1, -O2, -O3, -Os and -g compile, link and run on both architectures (matrix 618/619, `CLANGXX_OPT_TEST`, levels swept in one boot; `CLANGXX_OPT_PAGES`, `CLANGXX_OPT_LINK_PAGES` and `CLANGXX_OPT_LEVELS` are comma lists for measuring). The page limits do not depend on the level for this size of file; numbers in `docs/limits.md`. `-g` object 194 KB against 7 KB, binary 1.0 MB against 0.8 MB. No `llvm.patch` change, no libc gap.
+- Real program: `calc` (`src/user/calculator.cpp` + `calc.cpp` + `command_line.cpp`, about 850 lines, no libcxx use) built with `clang++ -O2` against the disk's headers, linked and run (matrix 680/681, `CLANGXX_REAL_TEST`, `CLANGXX_REAL_PAGES`, `CLANGXX_REAL_LINK_PAGES`); it prints 7 and 20. No header had to be added to the disk. A program that uses `<vector>`/`<map>` heavily is the larger measure (see slice 1 numbers).
+- Exceptions and RTTI: not supported, and not a flag. `src/libcxx` has no `<typeinfo>`, `<stdexcept>`, `exception_ptr`, `type_info`, `__cxa_throw`/`__cxa_begin_catch`, personality routine or `__dynamic_cast`; `linker_*.ld` discards `.eh_frame` and `libfeatheros_c.a` has no `dl_iterate_phdr`; the LLVM runtime of L1 was built with `LIBCXX_ENABLE_EXCEPTIONS=OFF`, `RTTI=OFF`. clang itself accepts `-fexceptions -frtti`; the gap is the runtime. Sources for it are in `deps/llvm` (`libunwind`, `libcxxabi` `cxa_exception.cpp`, `cxa_personality.cpp`, `private_typeinfo.cpp`): size of the work is a few days: keep `.eh_frame` and a `PT_GNU_EH_FRAME` header in the linker script, build libunwind and libc++abi with exceptions for user space (the L1 script, new flags), add the missing headers to `src/libcxx`. Not started.

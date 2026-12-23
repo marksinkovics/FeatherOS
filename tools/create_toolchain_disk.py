@@ -182,6 +182,8 @@ def build_tree(source, arguments):
         target = source / "bin" / program.name
         shutil.copyfile(program, target)
         target.chmod(0o755)
+        if program.name == "clang":
+            (source / "bin" / "clang++").symlink_to("clang")
     for path, name in arguments.extra:
         target = source / name
         target.parent.mkdir(parents=True, exist_ok=True)

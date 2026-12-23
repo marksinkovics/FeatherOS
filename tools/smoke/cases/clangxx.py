@@ -9,7 +9,7 @@ from smoke.cases.base import SHELL_TIMEOUT_SECONDS, Case
 from smoke.script import Lines
 
 TOOLS = Path(__file__).resolve().parents[2]
-VERSION = "clangxx-disk-v2"
+VERSION = "clangxx-disk-v3"
 DONE = "clangxx-done"
 SOURCE = """#include <stdio.h>
 #include <string>
@@ -53,10 +53,12 @@ CONFIG = {
     ),
 }
 # -ffreestanding is left out: clang then mangles main.
+# clang++ is a link to clang: the driver mode comes from argv[0] (no -x c++)
+# and it reads clang++.cfg, not clang.cfg.
 # -nostdinc++ keeps clang from adding a libc++ include directory of its own.
 CXX_CONFIG = "-nostdinc++ -isystem /opt/include/c++\n"
 COMPILE_RESPONSE_FILE = (
-    "-x c++ -std=c++20 -c -O0 -fno-builtin -fpie -fno-stack-protector\n"
+    "-std=c++20 -c -O0 -fno-builtin -fpie -fno-stack-protector\n"
     "-fno-exceptions -fno-rtti -isystem /opt/include\n"
     "/opt/work/hello.cpp -o /opt/work/hello.o\n"
 )
@@ -109,7 +111,8 @@ class Clangxx(Case):
         (work / "c.rsp").write_text(COMPILE_RESPONSE_FILE)
         bin_dir = self.staging / "bin"
         bin_dir.mkdir()
-        (bin_dir / "clang.cfg").write_text(CONFIG[self.args.arch] + CXX_CONFIG)
+        for name in ("clang.cfg", "clang++.cfg"):
+            (bin_dir / name).write_text(CONFIG[self.args.arch] + CXX_CONFIG)
         lib = self.staging / "lib"
         lib.mkdir()
         (lib / "link.rsp").write_text(LINK_RESPONSE_FILE)
@@ -134,8 +137,8 @@ class Clangxx(Case):
     def Script(self, session):
         lines = [
             "sleep 2",
-            f"withpages {self.pages} /opt/bin/clang --version",
-            f"withpages {self.pages} /opt/bin/clang @/opt/work/c.rsp",
+            f"withpages {self.pages} /opt/bin/clang++ --version",
+            f"withpages {self.pages} /opt/bin/clang++ @/opt/work/c.rsp",
             f"withpages {self.link_pages} /opt/bin/ld.lld @/opt/lib/link.rsp",
             "/opt/work/hello",
             f"echo {DONE}",

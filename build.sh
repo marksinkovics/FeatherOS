@@ -79,6 +79,7 @@ _usage() {
     printf 'CLANG_BIG_TEST=ON is CLANG_LINK_TEST with a generated 2000-function C file.\n'
     printf 'CLANG_LINK_TEST=ON puts clang, ld.lld, the SDK (headers, libfeatheros_c.a, crt0.o) and clang'"'"'s freestanding headers on the FEATHERTOOLS disk, compiles a C file that includes <stdio.h> and <stdint.h> under a 1 GiB page limit, links it with ld.lld and runs it.\n'
     printf 'CLANGXX_TEST=ON is the same with a C++ file that uses our libcxx (std::string, std::vector, a lambda): clang compiles it with -nostdinc++ against the disk'"'"'s include/c++, ld.lld links it with libfeatheros_cxx.a and it runs.\n'
+    printf 'CLANGXX_OPT_TEST=ON compiles one C++ file with clang++ at -O1, -O2, -O3, -Os and -g, links and runs each (CLANGXX_OPT_PAGES, CLANGXX_OPT_LINK_PAGES, CLANGXX_OPT_LEVELS: comma lists for measuring); CLANGXX_REAL_TEST=ON does it for calc from src/user with -O2.\n'
     printf 'CLANG_TEST=ON runs clang (built by the clang action, tools/llvm/build_clang.sh) from a FEATHERTOOLS disk under a 1 GiB page limit: --version.\n'
     printf 'LLVM_LIBCXX_TEST=ON runs l1test, a program built against LLVM'"'"'s libc++ and libc++abi (tools/llvm/) instead of src/libcxx: containers, threads, futures, atomics and random engines.\n'
     printf 'LOGIN_TEST=ON boots the ext4 root of the test disk with login on tty1 (init.d/login on the disk): wrong passwords refused, the right one gives a user shell, exit gives a new prompt.\n'
@@ -1231,6 +1232,12 @@ smoke_test() {
     if _is_on "${CLANGXX_TEST:-OFF}"; then
         smoke_args+=(--expect-clangxx)
     fi
+    if _is_on "${CLANGXX_OPT_TEST:-OFF}"; then
+        smoke_args+=(--expect-clangxx-opt)
+    fi
+    if _is_on "${CLANGXX_REAL_TEST:-OFF}"; then
+        smoke_args+=(--expect-clangxx-real)
+    fi
     if _is_on "${LLVMTOOLS_TEST:-OFF}"; then
         smoke_args+=(--expect-llvmtools)
     fi
@@ -1585,11 +1592,13 @@ for action in "${ACTIONS[@]}"; do
                 llvm_tools
             fi
             if _is_on "${CLANG_TEST:-OFF}" || _is_on "${CLANG_LINK_TEST:-OFF}" \
-                || _is_on "${CLANG_BIG_TEST:-OFF}" || _is_on "${CLANGXX_TEST:-OFF}"; then
+                || _is_on "${CLANG_BIG_TEST:-OFF}" || _is_on "${CLANGXX_TEST:-OFF}" \
+                || _is_on "${CLANGXX_OPT_TEST:-OFF}" || _is_on "${CLANGXX_REAL_TEST:-OFF}"; then
                 clang
             fi
             if _is_on "${CLANG_LINK_TEST:-OFF}" || _is_on "${CLANG_BIG_TEST:-OFF}" \
-                || _is_on "${CLANGXX_TEST:-OFF}"; then
+                || _is_on "${CLANGXX_TEST:-OFF}" || _is_on "${CLANGXX_OPT_TEST:-OFF}" \
+                || _is_on "${CLANGXX_REAL_TEST:-OFF}"; then
                 sdk
                 lld
             fi

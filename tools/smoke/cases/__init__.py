@@ -8,6 +8,7 @@ from smoke.cases.calc import Calc
 from smoke.cases.clang import Clang
 from smoke.cases.clang_link import ClangBig, ClangLink
 from smoke.cases.clangxx import Clangxx
+from smoke.cases.clangxx_opt import ClangxxOpt, ClangxxReal
 from smoke.cases.compositor import Compositor
 from smoke.cases.compositor_hostile import CompositorHostile
 from smoke.cases.compositor_stats import CompositorStats
@@ -145,6 +146,17 @@ SWITCHES = {
         Clangxx,
         "Compile a C++ file with clang on the FEATHERTOOLS disk against our "
         "libcxx, link it with ld.lld and run it",
+    ),
+    "clangxx-opt": (
+        ClangxxOpt,
+        "Compile a C++ file with clang++ at -O1, -O2, -O3, -Os and -g on the "
+        "FEATHERTOOLS disk, link each with ld.lld and run it",
+    ),
+    "clangxx-real": (
+        ClangxxReal,
+        "Compile calc (calculator.cpp, calc.cpp, command_line.cpp of "
+        "src/user) with clang++ -O2 on the FEATHERTOOLS disk, link it and "
+        "run it",
     ),
     "llvm-ar-mc": (
         LlvmArMc,

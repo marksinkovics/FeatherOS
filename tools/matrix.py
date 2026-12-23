@@ -34,6 +34,8 @@ TOGGLES = (
     "CLANG_LINK_TEST",
     "CLANG_BIG_TEST",
     "CLANGXX_TEST",
+    "CLANGXX_OPT_TEST",
+    "CLANGXX_REAL_TEST",
     "LLVMTOOLS_TEST",
     "NINJA_TEST",
     "MIGRATION_TEST",
@@ -896,6 +898,9 @@ CASES = [
     *Both(650, "clang_big", CLANG_BIG_TEST=ON),
     # clang compiles C++ against our libcxx, ld.lld links it, it runs (L3).
     *Both(616, "clangxx", CLANGXX_TEST=ON),
+    # clang++ at -O1, -O2, -O3, -Os and -g; the same on a real program (L3).
+    *Both(618, "clangxx_opt", CLANGXX_OPT_TEST=ON),
+    *Both(680, "clangxx_real", CLANGXX_REAL_TEST=ON),
     # An old disk tightened at its first boot (security design T27).
     *Both(884, "migration", MIGRATION_TEST=ON),
     # The recovery word: a uid 0 shell on tty1 and no services.
@@ -1143,6 +1148,12 @@ LLVM_TOOL_ACTIONS = (
     ("CLANGXX_TEST", "sdk"),
     ("CLANGXX_TEST", "clang"),
     ("CLANGXX_TEST", "lld"),
+    ("CLANGXX_OPT_TEST", "sdk"),
+    ("CLANGXX_OPT_TEST", "clang"),
+    ("CLANGXX_OPT_TEST", "lld"),
+    ("CLANGXX_REAL_TEST", "sdk"),
+    ("CLANGXX_REAL_TEST", "clang"),
+    ("CLANGXX_REAL_TEST", "lld"),
     ("LLVMTOOLS_TEST", "lld"),
     ("LLVMTOOLS_TEST", "llvm-tools"),
     ("NINJA_TEST", "ninja"),
