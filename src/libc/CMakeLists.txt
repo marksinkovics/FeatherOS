@@ -88,6 +88,11 @@ endif ()
 # Program startup (_start, which calls main) is linked only into programs that have a main.
 add_library(featheros_crt0 OBJECT start.cpp)
 
+# Frames that call back into program code (qsort's comparator, atexit handlers, thread keys'
+# destructors, a thread's start routine) need unwind tables so an exception can pass through them.
+set_source_files_properties(exit.cpp heap_sort.cpp pthread.cpp stdlib.cpp thread_keys.cpp
+    PROPERTIES COMPILE_OPTIONS -fasynchronous-unwind-tables)
+
 foreach (target featheros_c featheros_crt0)
     target_compile_options(${target} PRIVATE ${FEATHEROS_USER_FLAGS})
     target_include_directories(${target} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

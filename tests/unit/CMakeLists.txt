@@ -475,6 +475,7 @@ add_executable(featheros_unit_tests
     libcxx/chrono_tests.cpp
     libcxx/cmath_exception_tests.cpp
     libcxx/deque_tests.cpp
+    libcxx/eh_type_name_tests.cpp
     libcxx/expected_tests.cpp
     libcxx/format_range_tests.cpp
     libcxx/format_tests.cpp
@@ -594,6 +595,7 @@ add_executable(featheros_unit_tests
     "${FEATHEROS_ROOT}/src/libcxx/src/chrono_format.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/condition_variable.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/exception.cpp"
+    "${FEATHEROS_ROOT}/src/libcxx/eh/type_name.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/format.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/mutex.cpp"
     "${FEATHEROS_ROOT}/src/libcxx/src/print.cpp"

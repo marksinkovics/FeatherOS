@@ -118,10 +118,13 @@ void std::__detail::LibraryAbort(const char* message) noexcept
     abort();
 }
 
-// With exceptions disabled, a failed allocation cannot throw std::bad_alloc, so it ends the
-// program instead of returning nullptr to code that does not check.
+// The handler functions are weak because the LLVM libc++abi of the lld and clang builds defines
+// them too. The throwing forms end the program here. A program linked with libfeatheros_eh.a gets
+// its own (strong) definitions that throw std::bad_alloc; they use the same retry loop.
 namespace
 {
+
+std::new_handler CurrentNewHandler = nullptr;
 
 void* CheckAllocation(void* pointer)
 {
@@ -136,24 +139,55 @@ void* CheckAllocation(void* pointer)
 
 } // namespace
 
-void* operator new(size_t size)
+// NOLINTBEGIN(bugprone-std-namespace-modification)
+[[gnu::weak]] std::new_handler std::get_new_handler() noexcept
 {
-    return CheckAllocation(malloc(size == 0 ? 1 : size));
+    return __atomic_load_n(&CurrentNewHandler, __ATOMIC_ACQUIRE);
 }
 
-void* operator new[](size_t size)
+[[gnu::weak]] std::new_handler std::set_new_handler(std::new_handler handler) noexcept
 {
-    return operator new(size);
+    return __atomic_exchange_n(&CurrentNewHandler, handler, __ATOMIC_ACQ_REL);
+}
+// NOLINTEND(bugprone-std-namespace-modification)
+
+extern "C" void* FeatherOSTryAllocate(size_t size, size_t alignment)
+{
+    for (;;)
+    {
+        void* pointer = alignment == 0 ? malloc(size == 0 ? 1 : size)
+                                       : AlignedAllocation(size, std::align_val_t{alignment});
+        if (pointer != nullptr)
+        {
+            return pointer;
+        }
+        const std::new_handler handler = std::get_new_handler();
+        if (handler == nullptr)
+        {
+            return nullptr;
+        }
+        handler();
+    }
+}
+
+[[gnu::weak]] void* operator new(size_t size)
+{
+    return CheckAllocation(FeatherOSTryAllocate(size, 0));
+}
+
+[[gnu::weak]] void* operator new[](size_t size)
+{
+    return CheckAllocation(FeatherOSTryAllocate(size, 0));
 }
 
 void* operator new(size_t size, const std::nothrow_t&) noexcept
 {
-    return malloc(size == 0 ? 1 : size);
+    return FeatherOSTryAllocate(size, 0);
 }
 
 void* operator new[](size_t size, const std::nothrow_t&) noexcept
 {
-    return malloc(size == 0 ? 1 : size);
+    return FeatherOSTryAllocate(size, 0);
 }
 
 void operator delete(void* pointer, const std::nothrow_t&) noexcept
@@ -188,26 +222,24 @@ void operator delete[](void* pointer, size_t) noexcept
 }
 
 // The forms for types aligned beyond what malloc guarantees, which the containers call.
-void* operator new(size_t size, std::align_val_t alignment)
+[[gnu::weak]] void* operator new(size_t size, std::align_val_t alignment)
 {
-    void* pointer = AlignedAllocation(size, alignment);
-    return CheckAllocation(pointer);
+    return CheckAllocation(FeatherOSTryAllocate(size, static_cast<size_t>(alignment)));
 }
 
-void* operator new[](size_t size, std::align_val_t alignment)
+[[gnu::weak]] void* operator new[](size_t size, std::align_val_t alignment)
 {
-    return operator new(size, alignment);
+    return CheckAllocation(FeatherOSTryAllocate(size, static_cast<size_t>(alignment)));
 }
 
 void* operator new(size_t size, std::align_val_t alignment, const std::nothrow_t&) noexcept
 {
-    void* pointer = AlignedAllocation(size, alignment);
-    return pointer;
+    return FeatherOSTryAllocate(size, static_cast<size_t>(alignment));
 }
 
 void* operator new[](size_t size, std::align_val_t alignment, const std::nothrow_t&) noexcept
 {
-    return operator new(size, alignment, std::nothrow);
+    return FeatherOSTryAllocate(size, static_cast<size_t>(alignment));
 }
 
 void operator delete(void* pointer, std::align_val_t, const std::nothrow_t&) noexcept

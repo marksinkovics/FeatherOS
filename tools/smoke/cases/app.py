@@ -214,11 +214,22 @@ class SdkEh(Sdk):
         return [self.built / "eh_test"]
 
     def Commands(self):
-        return ["eh_test"]
+        return ["eh_test", "eh_test uncaught", "eh_test uncaught-thread"]
 
     def Expected(self):
         return [
-            re.compile(r"^eh-test: \d+ checks, 0 failed\r?$", re.MULTILINE)
+            re.compile(r"^eh-test: \d+ checks, 0 failed\r?$", re.MULTILINE),
+            re.compile(
+                r"^terminate called after throwing an instance of "
+                r"'\(anonymous namespace\)::AppError'\r?\n"
+                r"  what\(\):  uncaught test\r?$",
+                re.MULTILINE,
+            ),
+            re.compile(
+                r"^terminate called after throwing an instance of "
+                r"'std::runtime_error'\r?\n  what\(\):  thread boom\r?$",
+                re.MULTILINE,
+            ),
         ]
 
 

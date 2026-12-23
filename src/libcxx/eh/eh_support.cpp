@@ -1,3 +1,5 @@
+#include "type_name.h"
+
 #include <exception>
 #include <stdlib.h>
 #include <string.h>
@@ -38,10 +40,29 @@ extern "C" void FeatherOSTerminateReport() noexcept
     const std::type_info* type = __cxa_current_exception_type();
     if (type == nullptr)
     {
+        static const char None[] = "terminate called without an active exception\n";
+        write(STDERR_FILENO, None, sizeof(None) - 1);
         return;
     }
-    static const char Prefix[] = "terminate called after throwing an exception of type ";
+    static const char Prefix[] = "terminate called after throwing an instance of '";
+    char name[256];
+    FeatherOS::Eh::DemangleTypeName(type->name(), name, sizeof(name));
     write(STDERR_FILENO, Prefix, sizeof(Prefix) - 1);
-    write(STDERR_FILENO, type->name(), strlen(type->name()));
-    write(STDERR_FILENO, "\n", 1);
+    write(STDERR_FILENO, name, strlen(name));
+    write(STDERR_FILENO, "'\n", 2);
+    try
+    {
+        throw;
+    }
+    catch (const std::exception& error)
+    {
+        static const char What[] = "  what():  ";
+        const char* text = error.what();
+        write(STDERR_FILENO, What, sizeof(What) - 1);
+        write(STDERR_FILENO, text, strlen(text));
+        write(STDERR_FILENO, "\n", 1);
+    }
+    catch (...)
+    {
+    }
 }

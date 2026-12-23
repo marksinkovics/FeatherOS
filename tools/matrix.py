@@ -893,6 +893,8 @@ CASES = [
     *Both(700, "cxx_eh", CXX_EH_TEST=ON),
     # The same test compiled and linked on the device by clang++ and ld.lld.
     *Both(702, "cxx_eh_device", CXX_EH_DEVICE_TEST=ON),
+    # The same, compiled at -O2.
+    *Both(704, "cxx_eh_device_o2", CXX_EH_DEVICE_TEST=ON, CXX_EH_OPT="-O2"),
     # The GUI template run under the desktop with uitest (H3).
     *Both(622, "sdk_gui", SDK_GUI_TEST=ON),
     # ld.lld, llvm-ar and llvm-mc by name from /opt/bin (on the PATH).

@@ -1,6 +1,6 @@
 # L3 exceptions and RTTI
 
-Status 2026-12-22: built and tested on both architectures (matrix 700/701 host-built, 702/703 compiled on the device).
+Status 2026-12-23: built and tested on both architectures (matrix 700/701 host-built, 702/703 compiled on the device at -O0, 704/705 at -O2).
 
 ## Who provides what
 
@@ -9,9 +9,10 @@ Status 2026-12-22: built and tested on both architectures (matrix 700/701 host-b
 | unwinder (`_Unwind_*`, DWARF) | LLVM libunwind, bare-metal mode | `libfeatheros_eh.a` |
 | `__cxa_throw` family, personality routine, `__dynamic_cast`, type_info classes of the ABI, `__cxa_vec_*` | LLVM libc++abi (`cxa_exception`, `cxa_personality`, `private_typeinfo`, `cxa_exception_storage`, `cxa_aux_runtime`, `cxa_vector`, `fallback_malloc`, `abort_message`) | `libfeatheros_eh.a` |
 | `std::exception`, `bad_exception`, `terminate`, `uncaught_exceptions` | `src/libcxx/src/exception.cpp`, compiled a second time with `-frtti -DFEATHEROS_EH` | `libfeatheros_eh.a` (and, without RTTI, `libfeatheros_cxx.a`) |
-| `std::type_info`, `bad_cast`, `bad_typeid`, `bad_alloc`, `bad_array_new_length`, the `<stdexcept>` classes, `__terminate`, `__unexpected` | `src/libcxx/eh/*.cpp` | `libfeatheros_eh.a` |
-| headers `<typeinfo>`, `<stdexcept>`, `exception_ptr` in `<exception>`, `bad_alloc` in `<new>` | `src/libcxx/include` | SDK `include/c++` |
-| `cxa_guard`, `cxa_virtual`, `operator new/delete`, `cxa_thread_atexit` | our libc (unchanged) | `libfeatheros_c.a` |
+| `std::type_info`, `bad_cast`, `bad_typeid`, `bad_alloc`, `bad_array_new_length`, the `<stdexcept>` classes, `__terminate`, `__unexpected`, the throwing `operator new`, the uncaught-exception report (`type_name.cpp` reads simple mangled names) | `src/libcxx/eh/*.cpp` | `libfeatheros_eh.a` |
+| headers `<typeinfo>`, `<stdexcept>`, `exception_ptr`, `nested_exception`, `throw_with_nested`, `rethrow_if_nested` in `<exception>`, `bad_alloc` and `new_handler` in `<new>` | `src/libcxx/include` | SDK `include/c++` |
+| `cxa_guard`, `cxa_virtual`, `operator delete`, the nothrow `operator new`, `cxa_thread_atexit`, `set_new_handler` | our libc | `libfeatheros_c.a` |
+| the throwing `operator new` forms | weak in libc (abort), strong in `libfeatheros_eh.a` (retry through the `new_handler`, then throw `bad_alloc`); the archive comes first on the link line | both |
 
 Left out of libc++abi: the handlers (`cxa_handlers`, `cxa_default_handlers`: our `terminate` replaces them), the demangler (about 600 KB) and `stdlib_*`. An uncaught exception prints the mangled type name and aborts.
 
@@ -19,7 +20,11 @@ The LLVM libc++ runtime of L1 (lld, clang) stays as it was: exceptions and RTTI 
 
 ## Unwinding without dl_iterate_phdr
 
-libunwind's bare-metal path reads `__eh_frame_start` and `__eh_frame_end`; `src/user/linker_<arch>.ld` now keeps `.eh_frame` (read-only segment) and defines them. No `.eh_frame_hdr`: the two hdr symbols are 0 and libunwind searches the FDEs linearly. In-tree programs build with `-fno-asynchronous-unwind-tables` so they do not grow. `-fexceptions` code still emits its tables. Frames of code built without them (libc callbacks such as `qsort`'s comparator) cannot be unwound through.
+libunwind's bare-metal path reads `__eh_frame_start` and `__eh_frame_end`; `src/user/linker_<arch>.ld` now keeps `.eh_frame` (read-only segment) and defines them. No `.eh_frame_hdr`: the two hdr symbols are 0 and libunwind searches the FDEs linearly. In-tree programs build with `-fno-asynchronous-unwind-tables` so they do not grow. `-fexceptions` code still emits its tables. libc is built the same way except `exit.cpp`, `heap_sort.cpp` (`qsort`), `stdlib.cpp` (`bsearch`), `pthread.cpp` and `thread_keys.cpp`, the frames that call back into program code; an exception passes through a `qsort` comparator, a `bsearch` comparator and a thread start (`.eh_frame` of `libfeatheros_c.a` x86-64: 4.4 KB for those five files; 48 KB if the whole library had tables, so the rest stays without; a program grows only by the members it pulls in). Other libc frames have no tables; an exception cannot be unwound through them.
+
+Uncaught: `std::get_terminate()` returns a default handler (`terminate called after throwing an instance of 'T'`, then `  what():  ...` for a `std::exception`, then `abort()`; the shell reports `Aborted`). The same happens when a thread's start routine throws: the whole program aborts.
+
+The LLVM libc++ runtime of lld and clang keeps exceptions off: those programs are C++ built with `-fno-exceptions`, LLVM itself reports errors without throwing, and `-fexceptions` would add tables to about 100 MB of code and link libunwind into tools that never throw. `libc++abi.a` there defines `set_new_handler` too, so libc's two handler functions are weak.
 
 ## Use
 
@@ -28,12 +33,12 @@ libunwind's bare-metal path reads `__eh_frame_start` and `__eh_frame_end`; `src/
 
 ## Tests
 
-`tests/sdk/eh/main.cpp`: throw and catch of int, `runtime_error`, a derived class by base reference, unwinding through frames with destructors, rethrow, `catch (...)`, `dynamic_cast` (pointer and reference, `bad_cast`), `typeid`, `exception_ptr`. Matrix 700/701 `cxx_eh` (`CXX_EH_TEST=ON`): SDK build with gcc. 702/703 `cxx_eh_device` (`CXX_EH_DEVICE_TEST=ON`): the same file compiled by `clang++ -O0 -fexceptions -frtti` and linked by `ld.lld` on the device.
+`tests/sdk/eh/main.cpp`: throw and catch of int, `runtime_error`, a derived class by base reference, unwinding through frames with destructors, rethrow, `catch (...)`, `dynamic_cast` (pointer and reference, `bad_cast`), `typeid`, `exception_ptr`, nested exceptions, `bad_alloc` from `new` and the `new_handler`, exceptions through `qsort`, `bsearch` and a thread, and with an argument an uncaught exception in `main` and in a thread (stderr text and `Aborted`). Matrix 700/701 `cxx_eh` (`CXX_EH_TEST=ON`): SDK build with gcc. 702/703 `cxx_eh_device` (`CXX_EH_DEVICE_TEST=ON`): the same file compiled by `clang++ -O0 -fexceptions -frtti` and linked by `ld.lld` on the device; 704/705 the same with `CXX_EH_OPT=-O2`. Host test: `tests/unit/libcxx/eh_type_name_tests.cpp`.
 
 ## Not done
 
-- No `nested_exception`, `throw_with_nested`, `std::current_exception` for foreign exceptions, `<typeindex>`, `std::set_unexpected`.
+- No `std::current_exception` for foreign exceptions, `<typeindex>`, `std::set_unexpected`; the report prints names only for simple (non-template) types, others stay mangled.
 - libunwind is built without threads: concurrent first-time lookups from several threads are not locked. Per-thread exception state works (`cxa_exception_storage`).
+- Without `.eh_frame_hdr` the FDE search is linear: about 15 ms per throw through 4 frames at -O0 in QEMU (TCG). A sorted table would fix it.
 - Our headers still call `LibraryAbort` where the standard throws (`optional::value`, `vector::at`).
-- `operator new` still never throws `bad_alloc`.
 - Library code from libc++ (L1 runtime) is not exception-enabled; programs mixing it are not supported.

@@ -21,6 +21,26 @@ namespace FEATHEROS_STD_NAMESPACE
 namespace
 {
 constinit atomic<terminate_handler> TerminateHandler{nullptr};
+
+#ifdef FEATHEROS_EH
+// The exception runtime calls the handler get_terminate() returned when the exception was thrown,
+// so it cannot be null there.
+[[noreturn]] void DefaultTerminate()
+{
+    FeatherOSTerminateReport();
+    abort();
+}
+
+terminate_handler OrDefault(terminate_handler handler)
+{
+    return handler != nullptr ? handler : DefaultTerminate;
+}
+#else
+terminate_handler OrDefault(terminate_handler handler)
+{
+    return handler;
+}
+#endif
 } // namespace
 
 exception::~exception() = default;
@@ -39,12 +59,12 @@ const char* bad_exception::what() const noexcept
 
 terminate_handler get_terminate() noexcept
 {
-    return TerminateHandler.load();
+    return OrDefault(TerminateHandler.load());
 }
 
 terminate_handler set_terminate(terminate_handler handler) noexcept
 {
-    return TerminateHandler.exchange(handler);
+    return OrDefault(TerminateHandler.exchange(handler));
 }
 
 // [terminate.handler]: a handler that returns still ends the program.
@@ -55,9 +75,10 @@ void terminate() noexcept
         handler();
     }
 #ifdef FEATHEROS_EH
-    FeatherOSTerminateReport();
-#endif
+    DefaultTerminate();
+#else
     abort();
+#endif
 }
 
 int uncaught_exceptions() noexcept

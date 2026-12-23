@@ -2,11 +2,11 @@
 #ifndef FEATHEROS_LIBCXX_EXCEPTION
 #define FEATHEROS_LIBCXX_EXCEPTION
 
-// Programs built without exceptions use the base class and terminate. exception_ptr works in
-// programs linked with libfeatheros_eh.a (docs/plans/l3-eh.md); there is no nested_exception or
-// throw_with_nested.
+// Programs built without exceptions use the base class and terminate. exception_ptr and the
+// nested exceptions work in programs linked with libfeatheros_eh.a (docs/plans/l3-eh.md).
 
 #include "__featheros_config"
+#include "type_traits"
 
 namespace FEATHEROS_STD_NAMESPACE
 {
@@ -126,6 +126,68 @@ template <class E> exception_ptr make_exception_ptr(E value) noexcept
     terminate();
 #endif
 }
+
+class nested_exception
+{
+public:
+    nested_exception() noexcept : pointer_(current_exception()) {}
+    nested_exception(const nested_exception&) noexcept = default;
+    nested_exception& operator=(const nested_exception&) noexcept = default;
+    virtual ~nested_exception() = default;
+
+    [[noreturn]] void rethrow_nested() const
+    {
+        if (pointer_)
+        {
+            rethrow_exception(pointer_);
+        }
+        terminate();
+    }
+    [[nodiscard]] exception_ptr nested_ptr() const noexcept
+    {
+        return pointer_;
+    }
+
+private:
+    exception_ptr pointer_;
+};
+
+#if __cpp_exceptions && __cpp_rtti
+
+namespace __detail
+{
+template <class U> struct NestedWith : U, nested_exception
+{
+    template <class T> explicit NestedWith(T&& value) : U(static_cast<T&&>(value)) {}
+};
+} // namespace __detail
+
+template <class T> [[noreturn]] void throw_with_nested(T&& value)
+{
+    using U = remove_cvref_t<T>;
+    static_assert(is_copy_constructible_v<U>, "throw_with_nested needs a copyable type");
+    if constexpr (is_class_v<U> && !is_final_v<U> && !is_base_of_v<nested_exception, U>)
+    {
+        throw __detail::NestedWith<U>(static_cast<T&&>(value));
+    }
+    else
+    {
+        throw static_cast<T&&>(value);
+    }
+}
+
+template <class E> void rethrow_if_nested(const E& value)
+{
+    if constexpr (is_polymorphic_v<E>)
+    {
+        if (const auto* nested = dynamic_cast<const nested_exception*>(&value))
+        {
+            nested->rethrow_nested();
+        }
+    }
+}
+
+#endif
 
 #endif
 
