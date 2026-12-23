@@ -53,6 +53,8 @@ int pipe2(int descriptors[2], int flags);
 // Copies share the file's offset, and are not close-on-exec.
 int dup(int descriptor);
 int dup2(int descriptor, int target);
+// dup2, but EINVAL when both are the same; flags may hold O_CLOEXEC.
+int dup3(int descriptor, int target, int flags);
 // Offsets past the end of the file fail with EINVAL.
 off_t lseek(int descriptor, off_t offset, int whence);
 // Seek, transfer and seek back: not atomic against other users of the same open file; ESPIPE on a
@@ -91,6 +93,9 @@ int chown(const char* path, uid_t user, gid_t group);
 int lchown(const char* path, uid_t user, gid_t group);
 // Not supported: the kernel changes an owner by path only. EBADF for a bad descriptor, else ENOSYS.
 int fchown(int descriptor, uid_t user, gid_t group);
+// chown from the working directory (AT_FDCWD) or by an absolute path; flags may hold
+// AT_SYMLINK_NOFOLLOW, which makes it lchown.
+int fchownat(int directory, const char* path, uid_t user, gid_t group, int flags);
 int chdir(const char* path);
 char* getcwd(char* buffer, size_t size);
 int access(const char* path, int mode);

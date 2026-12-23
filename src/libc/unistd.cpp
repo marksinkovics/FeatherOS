@@ -1,4 +1,5 @@
 #include "libc/file_mode.h"
+#include "libc/lock.h"
 #include "libc/syscall_result.h"
 #include "libc/vector_io.h"
 #include "user/syscall.h"
@@ -168,6 +169,10 @@ ssize_t TransferOnce(void* context, void* buffer, size_t count)
                              : read(transfer->descriptor, buffer, count);
 }
 
+// Serializes the positioned calls among themselves; a plain read or write on the same open file
+// from another thread can still see the moved offset.
+FeatherOS::LibC::Lock positioned_lock;
+
 ssize_t TransferAt(int descriptor, bool writing, const struct iovec* vector, int count,
                    off_t offset)
 {
@@ -176,6 +181,7 @@ ssize_t TransferAt(int descriptor, bool writing, const struct iovec* vector, int
         errno = EINVAL;
         return -1;
     }
+    FeatherOS::LibC::Guard guard(positioned_lock);
     const off_t saved = lseek(descriptor, 0, SEEK_CUR);
     if (saved < 0 || lseek(descriptor, offset, SEEK_SET) < 0)
     {
@@ -276,6 +282,18 @@ int dup2(int descriptor, int target)
     return Check<int>(FeatherOS::User::Duplicate(static_cast<uint64_t>(descriptor),
                                                  static_cast<uint64_t>(target),
                                                  FeatherOS::User::DuplicateExact));
+}
+
+int dup3(int descriptor, int target, int flags)
+{
+    uint64_t kernel_flags = 0;
+    if (!FeatherOS::LibC::DuplicateThreeFlags(descriptor, target, flags, &kernel_flags))
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    return Check<int>(FeatherOS::User::Duplicate(static_cast<uint64_t>(descriptor),
+                                                 static_cast<uint64_t>(target), kernel_flags));
 }
 
 int ftruncate(int descriptor, off_t length)
@@ -585,6 +603,21 @@ int fchown(int descriptor, uid_t, gid_t)
     }
     errno = ENOSYS;
     return -1;
+}
+
+int fchownat(int directory, const char* path, uid_t user, gid_t group, int flags)
+{
+    bool no_follow = false;
+    if (!FeatherOS::LibC::OwnerAtFlags(flags, &no_follow))
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!FromWorkingDirectory(directory, path))
+    {
+        return -1;
+    }
+    return no_follow ? lchown(path, user, group) : chown(path, user, group);
 }
 
 int chdir(const char* path)

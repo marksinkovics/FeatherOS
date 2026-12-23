@@ -3,6 +3,8 @@
 #include "libc/file_mode.h"
 #include "user/syscall_abi.h"
 
+#include <fcntl.h>
+
 namespace
 {
 
@@ -55,4 +57,26 @@ TEST_CASE("umask passes the low nine bits", "[libc][file_mode]")
     CHECK(LibC::FileMaskArgument(0) == 0);
     CHECK(LibC::FileMaskArgument(07777) == 0777);
     CHECK(LibC::FileMaskArgument(0xFFFFFFFF) == 0777);
+}
+
+TEST_CASE("dup3 flags replace exactly the target and honour O_CLOEXEC", "[libc][file_mode]")
+{
+    uint64_t flags = 0;
+    CHECK(LibC::DuplicateThreeFlags(3, 5, 0, &flags));
+    CHECK(flags == User::DuplicateExact);
+    CHECK(LibC::DuplicateThreeFlags(3, 5, O_CLOEXEC, &flags));
+    CHECK(flags == (User::DuplicateExact | User::DuplicateCloseOnExec));
+    CHECK_FALSE(LibC::DuplicateThreeFlags(3, 3, 0, &flags));
+    CHECK_FALSE(LibC::DuplicateThreeFlags(3, -1, 0, &flags));
+    CHECK_FALSE(LibC::DuplicateThreeFlags(3, 5, O_NONBLOCK, &flags));
+}
+
+TEST_CASE("fchownat takes only AT_SYMLINK_NOFOLLOW", "[libc][file_mode]")
+{
+    bool no_follow = true;
+    CHECK(LibC::OwnerAtFlags(0, &no_follow));
+    CHECK_FALSE(no_follow);
+    CHECK(LibC::OwnerAtFlags(AT_SYMLINK_NOFOLLOW, &no_follow));
+    CHECK(no_follow);
+    CHECK_FALSE(LibC::OwnerAtFlags(AT_SYMLINK_NOFOLLOW | 0x1000000, &no_follow));
 }

@@ -5360,7 +5360,8 @@ void CheckToolchainStubs()
 }
 
 // What a linker does with its files: temp file next to the output, a large write, rename over the
-// output, path chmod, and a file mapping that must fail so readers fall back to read.
+// output, path chmod, dup3, fchownat, and a file mapping that must fail so readers fall back to
+// read.
 void CheckVectorsAndLocale()
 {
     constexpr char Path[] = "/home/vectors.bin";
@@ -5403,6 +5404,23 @@ void CheckVectorsAndLocale()
     Check(stat(Path, &status) == 0 && (status.st_mode & 0777) == 0600, "fchmodat mode");
     Check(fchmodat(AT_FDCWD, Path, 0600, AT_SYMLINK_NOFOLLOW) == -1 && errno == ENOTSUP,
           "fchmodat nofollow");
+    Check(fchownat(AT_FDCWD, Path, static_cast<uid_t>(-1), static_cast<gid_t>(-1), 0) == 0,
+          "fchownat");
+    Check(fchownat(AT_FDCWD, Path, static_cast<uid_t>(-1), static_cast<gid_t>(-1),
+                   AT_SYMLINK_NOFOLLOW) == 0,
+          "fchownat nofollow");
+    Check(fchownat(AT_FDCWD, Path, static_cast<uid_t>(-1), static_cast<gid_t>(-1),
+                   AT_SYMLINK_FOLLOW) == -1 &&
+              errno == EINVAL,
+          "fchownat flags");
+    Check(fchown(descriptor, static_cast<uid_t>(-1), static_cast<gid_t>(-1)) == -1 &&
+              errno == ENOSYS,
+          "fchown is unsupported");
+    const int copy = dup3(descriptor, 40, O_CLOEXEC);
+    Check(copy == 40 && (fcntl(copy, F_GETFD) & FD_CLOEXEC) != 0, "dup3 close-on-exec");
+    Check(dup3(descriptor, descriptor, 0) == -1 && errno == EINVAL, "dup3 same descriptor");
+    Check(dup3(descriptor, 41, O_NONBLOCK) == -1 && errno == EINVAL, "dup3 flags");
+    close(copy);
     close(descriptor);
     unlink(Path);
 

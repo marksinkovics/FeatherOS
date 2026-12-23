@@ -25,6 +25,13 @@ uint64_t ChangeModeArgument(uint32_t mode);
 // SetFileMask's.
 uint64_t FileMaskArgument(uint32_t mask);
 
+// dup3's Duplicate flags: DuplicateExact, plus DuplicateCloseOnExec for O_CLOEXEC. False (EINVAL)
+// for the same source and target, a negative target, or any other flag.
+bool DuplicateThreeFlags(int source, int target, int flags, uint64_t* kernel_flags);
+
+// The flags of fchownat: only AT_SYMLINK_NOFOLLOW is allowed; sets *no_follow. False for others.
+bool OwnerAtFlags(int flags, bool* no_follow);
+
 } // namespace FeatherOS::LibC
 
 #endif
