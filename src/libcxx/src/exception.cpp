@@ -8,6 +8,12 @@
 
 #include <stdlib.h>
 
+#ifdef FEATHEROS_EH
+// Built into libfeatheros_eh.a, which also has the unwinder.
+extern "C" unsigned int __cxa_uncaught_exceptions() noexcept;
+extern "C" void FeatherOSTerminateReport() noexcept;
+#endif
+
 // NOLINTBEGIN(bugprone-std-namespace-modification)
 namespace FEATHEROS_STD_NAMESPACE
 {
@@ -48,12 +54,19 @@ void terminate() noexcept
     {
         handler();
     }
+#ifdef FEATHEROS_EH
+    FeatherOSTerminateReport();
+#endif
     abort();
 }
 
 int uncaught_exceptions() noexcept
 {
+#ifdef FEATHEROS_EH
+    return static_cast<int>(__cxa_uncaught_exceptions());
+#else
     return 0;
+#endif
 }
 
 } // namespace FEATHEROS_STD_NAMESPACE

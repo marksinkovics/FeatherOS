@@ -159,6 +159,8 @@ class Sdk(App):
             re.compile(r"^sdk-c 1 args, first one\r?$", re.MULTILINE),
         ]
 
+    cmake_options = ()
+
     def Start(self):
         sdk = Path(self.args.build_dir) / "sdk"
         toolchain = sdk / "cmake" / "featheros-toolchain.cmake"
@@ -181,6 +183,7 @@ class Sdk(App):
                 "Ninja",
                 f"-DCMAKE_TOOLCHAIN_FILE={toolchain}",
                 "-DCMAKE_BUILD_TYPE=Debug",
+                *self.cmake_options,
             ],
             check=True,
             capture_output=True,
@@ -197,6 +200,26 @@ class Sdk(App):
         shutil.rmtree(
             getattr(self, "built", "/nonexistent"), ignore_errors=True
         )
+
+
+class SdkEh(Sdk):
+    """Builds tests/sdk/eh (exceptions, RTTI) against the SDK, runs it."""
+
+    image_name = "sdkeh.img"
+    passed = "a program with exceptions and RTTI built against the SDK ran"
+    source = REPO_ROOT / "tests" / "sdk" / "eh"
+    cmake_options = ("-DFEATHEROS_EXCEPTIONS=ON",)
+
+    def Programs(self):
+        return [self.built / "eh_test"]
+
+    def Commands(self):
+        return ["eh_test"]
+
+    def Expected(self):
+        return [
+            re.compile(r"^eh-test: \d+ checks, 0 failed\r?$", re.MULTILINE)
+        ]
 
 
 class SdkGui(Sdk):

@@ -12,7 +12,7 @@ add_subdirectory(${SRCROOT}/sample)
 # User programs and the C library are position-independent and built without the kernel's flags.
 set(FEATHEROS_USER_FLAGS
     -ffreestanding -fno-builtin -fno-exceptions -fno-rtti -fno-stack-protector
-    -fpie -nostdlib -nodefaultlibs -Wall -Wextra -Werror
+    -fno-asynchronous-unwind-tables -fpie -nostdlib -nodefaultlibs -Wall -Wextra -Werror
 )
 if (ARCH STREQUAL "x86_64")
     list(APPEND FEATHEROS_USER_FLAGS -mno-red-zone)

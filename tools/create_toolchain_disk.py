@@ -31,6 +31,7 @@ LLVM_TOOLS = ("ld.lld", "llvm-ar", "llvm-mc", "clang")
 SDK_LIBRARIES = (
     "libfeatheros_c.a",
     "libfeatheros_cxx.a",
+    "libfeatheros_eh.a",
     "crt0.o",
     "linker.ld",
 )

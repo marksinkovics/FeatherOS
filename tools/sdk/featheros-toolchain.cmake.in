@@ -20,7 +20,21 @@ set(CMAKE_CXX_STANDARD 23)
 set(FEATHEROS_SDK_FLAGS "-DARCH_@ARCH@ -ffreestanding -fno-builtin -fno-stack-protector -fpie @ARCH_FLAGS@ -nostdlib -nodefaultlibs -Wall -Wextra")
 set(FEATHEROS_SDK_INCLUDES "-isystem ${FEATHEROS_SDK_ROOT}/include/c++ -isystem ${FEATHEROS_SDK_ROOT}/include/c -I${FEATHEROS_SDK_ROOT}/include")
 set(CMAKE_C_FLAGS_INIT "${FEATHEROS_SDK_FLAGS} ${FEATHEROS_SDK_INCLUDES}")
-set(CMAKE_CXX_FLAGS_INIT "${FEATHEROS_SDK_FLAGS} -fno-exceptions -fno-rtti ${FEATHEROS_SDK_INCLUDES}")
+# -DFEATHEROS_EXCEPTIONS=ON builds C++ with -fexceptions -frtti and links lib/libfeatheros_eh.a
+# (the unwinder, the exception runtime and the std:: classes that need RTTI); the SDK has it only
+# when ./build.sh sdk found a Swift toolchain's clang to build it with.
+option(FEATHEROS_EXCEPTIONS "C++ exceptions and RTTI" OFF)
+if (FEATHEROS_EXCEPTIONS)
+    if (NOT EXISTS "${FEATHEROS_SDK_ROOT}/lib/libfeatheros_eh.a")
+        message(FATAL_ERROR "this SDK has no lib/libfeatheros_eh.a (build it with ./build.sh --arch @ARCH@ sdk and a Swift toolchain)")
+    endif ()
+    set(FEATHEROS_SDK_CXX_LANGUAGE_FLAGS "-fexceptions -frtti")
+    set(FEATHEROS_SDK_EH_LIB "${FEATHEROS_SDK_ROOT}/lib/libfeatheros_eh.a")
+else ()
+    set(FEATHEROS_SDK_CXX_LANGUAGE_FLAGS "-fno-exceptions -fno-rtti")
+    set(FEATHEROS_SDK_EH_LIB "")
+endif ()
+set(CMAKE_CXX_FLAGS_INIT "${FEATHEROS_SDK_FLAGS} ${FEATHEROS_SDK_CXX_LANGUAGE_FLAGS} ${FEATHEROS_SDK_INCLUDES}")
 set(CMAKE_C_FLAGS_DEBUG_INIT "-O0 -g")
 set(CMAKE_CXX_FLAGS_DEBUG_INIT "-O0 -g")
 set(CMAKE_C_FLAGS_RELEASE_INIT "-O2")
@@ -28,9 +42,10 @@ set(CMAKE_CXX_FLAGS_RELEASE_INIT "-O2")
 
 # The kernel loads a position-independent executable linked at 0. libfeatheros_user.a is the
 # desktop toolkit and the programs' shared code, libfeatheros_cxx.a the C++ library's compiled
-# part; the linker takes from them only what a program uses.
+# part; the linker takes from them only what a program uses. libfeatheros_eh.a must come before
+# libfeatheros_cxx.a: it carries its own exception.o, which then satisfies std::terminate.
 set(FEATHEROS_SDK_LINK "-pie -Wl,--no-dynamic-linker -Wl,-z,text -Wl,-T,${FEATHEROS_SDK_ROOT}/lib/linker.ld -Wl,-e,_start -Wl,--build-id=none -Wl,-z,max-page-size=0x1000")
-set(FEATHEROS_SDK_LIBS "${FEATHEROS_SDK_ROOT}/lib/libfeatheros_user.a ${FEATHEROS_SDK_ROOT}/lib/libfeatheros_cxx.a ${FEATHEROS_SDK_ROOT}/lib/libfeatheros_c.a")
+set(FEATHEROS_SDK_LIBS "${FEATHEROS_SDK_ROOT}/lib/libfeatheros_user.a ${FEATHEROS_SDK_EH_LIB} ${FEATHEROS_SDK_ROOT}/lib/libfeatheros_cxx.a ${FEATHEROS_SDK_ROOT}/lib/libfeatheros_c.a")
 foreach (language C CXX)
     set(CMAKE_${language}_LINK_EXECUTABLE
         "<CMAKE_${language}_COMPILER> <FLAGS> <CMAKE_${language}_LINK_FLAGS> <LINK_FLAGS> ${FEATHEROS_SDK_LINK} ${FEATHEROS_SDK_ROOT}/lib/crt0.o <OBJECTS> -o <TARGET> <LINK_LIBRARIES> ${FEATHEROS_SDK_LIBS}")

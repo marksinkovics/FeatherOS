@@ -75,6 +75,11 @@ def main():
     parser.add_argument("--linker-script", required=True, type=Path)
     parser.add_argument("--crt0", required=True, type=Path)
     parser.add_argument("--library", action="append", default=[], type=Path)
+    parser.add_argument(
+        "--eh-library",
+        type=Path,
+        help="libfeatheros_eh.a (tools/llvm/build_eh.sh), copied if it exists",
+    )
     arguments = parser.parse_args()
 
     src = arguments.source_root.resolve()
@@ -99,6 +104,13 @@ def main():
     for library in arguments.library:
         name = library.name.replace("_user_support", "_user")
         shutil.copyfile(library, out / "lib" / name)
+    has_eh = (
+        arguments.eh_library is not None and arguments.eh_library.is_file()
+    )
+    if has_eh:
+        shutil.copyfile(
+            arguments.eh_library, out / "lib" / "libfeatheros_eh.a"
+        )
     shutil.copyfile(arguments.crt0, out / "lib" / "crt0.o")
     shutil.copyfile(arguments.linker_script, out / "lib" / "linker.ld")
 

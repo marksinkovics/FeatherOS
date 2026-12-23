@@ -26,6 +26,8 @@ TOGGLES = (
     "TOOLCHAIN_TEST",
     "SDK_TEST",
     "SDK_GUI_TEST",
+    "CXX_EH_TEST",
+    "CXX_EH_DEVICE_TEST",
     "APP_TEST",
     "LLVM_LIBCXX_TEST",
     "LLD_TEST",
@@ -882,6 +884,10 @@ CASES = [
     *Both(604, "llvm_libcxx", LLVM_LIBCXX_TEST=ON),
     # A C and a C++ program built outside the tree against the SDK (H2).
     *Both(620, "sdk", SDK_TEST=ON),
+    # C++ exceptions and RTTI in an SDK program (docs/plans/l3-eh.md).
+    *Both(700, "cxx_eh", CXX_EH_TEST=ON),
+    # The same test compiled and linked on the device by clang++ and ld.lld.
+    *Both(702, "cxx_eh_device", CXX_EH_DEVICE_TEST=ON),
     # The GUI template run under the desktop with uitest (H3).
     *Both(622, "sdk_gui", SDK_GUI_TEST=ON),
     # ld.lld, llvm-ar and llvm-mc by name from /opt/bin (on the PATH).
@@ -1142,6 +1148,10 @@ def Build(arch, build_type):
 LLVM_TOOL_ACTIONS = (
     ("SDK_TEST", "sdk"),
     ("SDK_GUI_TEST", "sdk"),
+    ("CXX_EH_TEST", "sdk"),
+    ("CXX_EH_DEVICE_TEST", "sdk"),
+    ("CXX_EH_DEVICE_TEST", "clang"),
+    ("CXX_EH_DEVICE_TEST", "lld"),
     ("LLD_TEST", "lld"),
     ("LLVM_AR_MC_TEST", "llvm-tools"),
     ("CLANG_TEST", "clang"),

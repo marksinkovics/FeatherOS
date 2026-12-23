@@ -76,6 +76,8 @@ _usage() {
     printf 'TOOLCHAIN_TEST=ON attaches a second ext4 disk labelled FEATHERTOOLS (tools/create_toolchain_disk.py), mounts it at /opt, runs a program from /opt/bin and writes to /opt/work.\n'
     printf 'LLD_TEST=ON runs ld.lld (built by the lld action, tools/llvm/build_lld.sh) from a FEATHERTOOLS disk under a 1 GiB page limit: --version, --help, and a link of two host-built objects on the device (--mmap-output-file) that is then run.\n'
     printf 'LLVM_AR_MC_TEST=ON runs llvm-ar (archive create, list, extract) and llvm-mc (assemble to an ELF object) from a FEATHERTOOLS disk under a 1 GiB page limit (built by the llvm-tools action, tools/llvm/build_tools.sh).\n'
+    printf 'CXX_EH_DEVICE_TEST=ON compiles the same test on the device with clang++ -fexceptions -frtti, links it with ld.lld and libfeatheros_eh.a, and runs it.\n'
+    printf 'CXX_EH_TEST=ON builds tests/sdk/eh with -fexceptions -frtti against the SDK (libfeatheros_eh.a, needs a Swift toolchain'"'"'s clang) and runs it.\n'
     printf 'SDK_TEST=ON builds tests/sdk/hello (C and C++) against build/<arch>/sdk alone (the sdk action) and runs it from the FEATHERTOOLS disk; APP_TEST=ON runs the ELF files of FEATHER_APP_PROGRAMS (a : list) the same way, typing FEATHER_APP_COMMANDS and matching the lines of FEATHER_APP_EXPECT (tools/feather run).\n'
     printf 'NINJA_TEST=ON puts ninja (built by the ninja action, tools/ninja/) on the FEATHERTOOLS disk and runs it: --version, an exported build.ninja whose rules run cp and cat, a second run with nothing to do, and -t clean.\n'
     printf 'CLANG_BIG_TEST=ON is CLANG_LINK_TEST with a generated 2000-function C file.\n'
@@ -599,11 +601,25 @@ lld() {
     "$SCRIPT_DIR/tools/llvm/build_linktest.sh" "$ARCH" "$(dirname "$swiftc")" "$(_build_dir)"
 }
 
+# libfeatheros_eh.a (unwinder and exception runtime) in build/<arch>/llvm-runtime, when a Swift
+# toolchain's clang and cmake are there; without it the SDK builds programs without exceptions.
+llvm_eh_if_possible() {
+    local swiftc
+    if ! swiftc=$(_swift_compiler) || ! command -v cmake >/dev/null 2>&1; then
+        _print "No Swift toolchain: the SDK gets no exception runtime"
+        return 0
+    fi
+    _fetch_llvm_sources
+    "$SCRIPT_DIR/tools/llvm/build_eh.sh" "$ARCH" "$(dirname "$swiftc")" \
+        "$(_build_dir)/llvm-runtime"
+}
+
 # The SDK for ARCH in build/<arch>/sdk: headers, static libraries, crt0.o, the linker script and a
 # CMake toolchain file, for programs built outside this tree (docs/development/build.md, "SDK").
 sdk() {
     _require_arch
     build
+    llvm_eh_if_possible
     (cd "$(_build_dir)" && cmake --build . --target featheros_sdk)
 }
 
@@ -1247,6 +1263,9 @@ smoke_test() {
     if _is_on "${SDK_GUI_TEST:-OFF}"; then
         smoke_args+=(--expect-sdk-gui)
     fi
+    if _is_on "${CXX_EH_TEST:-OFF}"; then
+        smoke_args+=(--expect-sdk-eh)
+    fi
     if _is_on "${APP_TEST:-OFF}"; then
         smoke_args+=(--expect-app)
     fi
@@ -1270,6 +1289,9 @@ smoke_test() {
     fi
     if _is_on "${CLANGXX_TEST:-OFF}"; then
         smoke_args+=(--expect-clangxx)
+    fi
+    if _is_on "${CXX_EH_DEVICE_TEST:-OFF}"; then
+        smoke_args+=(--expect-clangxx-eh)
     fi
     if _is_on "${CLANGXX_OPT_TEST:-OFF}"; then
         smoke_args+=(--expect-clangxx-opt)
@@ -1633,7 +1655,8 @@ for action in "${ACTIONS[@]}"; do
         test)
             KERNEL_TESTS=ON
             build
-            if _is_on "${SDK_TEST:-OFF}" || _is_on "${SDK_GUI_TEST:-OFF}"; then
+            if _is_on "${SDK_TEST:-OFF}" || _is_on "${SDK_GUI_TEST:-OFF}" \
+                || _is_on "${CXX_EH_TEST:-OFF}"; then
                 sdk
             fi
             if _is_on "${LLD_TEST:-OFF}"; then
@@ -1651,12 +1674,13 @@ for action in "${ACTIONS[@]}"; do
             fi
             if _is_on "${CLANG_TEST:-OFF}" || _is_on "${CLANG_LINK_TEST:-OFF}" \
                 || _is_on "${CLANG_BIG_TEST:-OFF}" || _is_on "${CLANGXX_TEST:-OFF}" \
-                || _is_on "${CLANGXX_OPT_TEST:-OFF}" || _is_on "${CLANGXX_REAL_TEST:-OFF}"; then
+                || _is_on "${CLANGXX_OPT_TEST:-OFF}" || _is_on "${CLANGXX_REAL_TEST:-OFF}" \
+                || _is_on "${CXX_EH_DEVICE_TEST:-OFF}"; then
                 clang
             fi
             if _is_on "${CLANG_LINK_TEST:-OFF}" || _is_on "${CLANG_BIG_TEST:-OFF}" \
                 || _is_on "${CLANGXX_TEST:-OFF}" || _is_on "${CLANGXX_OPT_TEST:-OFF}" \
-                || _is_on "${CLANGXX_REAL_TEST:-OFF}"; then
+                || _is_on "${CLANGXX_REAL_TEST:-OFF}" || _is_on "${CXX_EH_DEVICE_TEST:-OFF}"; then
                 sdk
                 lld
             fi

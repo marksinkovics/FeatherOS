@@ -2,8 +2,9 @@
 #ifndef FEATHEROS_LIBCXX_EXCEPTION
 #define FEATHEROS_LIBCXX_EXCEPTION
 
-// Programs build without exceptions, so this is only the base class and terminate; there is no
-// exception_ptr, nested_exception or throw_with_nested.
+// Programs built without exceptions use the base class and terminate. exception_ptr works in
+// programs linked with libfeatheros_eh.a (docs/plans/l3-eh.md); there is no nested_exception or
+// throw_with_nested.
 
 #include "__featheros_config"
 
@@ -32,6 +33,101 @@ terminate_handler get_terminate() noexcept;
 terminate_handler set_terminate(terminate_handler handler) noexcept;
 [[noreturn]] void terminate() noexcept;
 [[nodiscard]] int uncaught_exceptions() noexcept;
+
+#if FEATHEROS_STD_IS_STD
+
+extern "C"
+{
+    void* __cxa_current_primary_exception() noexcept;
+    void __cxa_increment_exception_refcount(void*) noexcept;
+    void __cxa_decrement_exception_refcount(void*) noexcept;
+    [[noreturn]] void __cxa_rethrow_primary_exception(void*);
+}
+
+class exception_ptr
+{
+public:
+    exception_ptr() noexcept = default;
+    exception_ptr(nullptr_t) noexcept {}
+    exception_ptr(const exception_ptr& other) noexcept : object_(other.object_)
+    {
+        if (object_ != nullptr)
+        {
+            __cxa_increment_exception_refcount(object_);
+        }
+    }
+    exception_ptr& operator=(const exception_ptr& other) noexcept
+    {
+        exception_ptr copy(other);
+        swap(copy);
+        return *this;
+    }
+    ~exception_ptr()
+    {
+        if (object_ != nullptr)
+        {
+            __cxa_decrement_exception_refcount(object_);
+        }
+    }
+    void swap(exception_ptr& other) noexcept
+    {
+        void* const own = object_;
+        object_ = other.object_;
+        other.object_ = own;
+    }
+    explicit operator bool() const noexcept
+    {
+        return object_ != nullptr;
+    }
+    friend bool operator==(const exception_ptr& left, const exception_ptr& right) noexcept
+    {
+        return left.object_ == right.object_;
+    }
+
+    [[nodiscard]] void* raw() const noexcept
+    {
+        return object_;
+    }
+    [[nodiscard]] static exception_ptr adopt(void* object) noexcept
+    {
+        exception_ptr pointer;
+        pointer.object_ = object;
+        return pointer;
+    }
+
+private:
+    void* object_ = nullptr;
+};
+
+inline exception_ptr current_exception() noexcept
+{
+    return exception_ptr::adopt(__cxa_current_primary_exception());
+}
+
+[[noreturn]] inline void rethrow_exception(exception_ptr pointer)
+{
+    __cxa_rethrow_primary_exception(pointer.raw());
+    terminate();
+}
+
+template <class E> exception_ptr make_exception_ptr(E value) noexcept
+{
+#if __cpp_exceptions
+    try
+    {
+        throw value;
+    }
+    catch (...)
+    {
+        return current_exception();
+    }
+#else
+    (void)value;
+    terminate();
+#endif
+}
+
+#endif
 
 } // namespace FEATHEROS_STD_NAMESPACE
 

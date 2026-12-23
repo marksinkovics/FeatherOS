@@ -1,0 +1,85 @@
+// -*- C++ -*-
+#ifndef FEATHEROS_LIBCXX_STDEXCEPT
+#define FEATHEROS_LIBCXX_STDEXCEPT
+
+// The standard exception classes, for programs built with -fexceptions -frtti and linked with
+// libfeatheros_eh.a. The message is a reference-counted heap copy, so copying never throws.
+
+#include "__featheros_config"
+#include "exception"
+#include "string"
+
+namespace FEATHEROS_STD_NAMESPACE
+{
+
+namespace __detail
+{
+class ExceptionMessage
+{
+public:
+    explicit ExceptionMessage(const char* text) noexcept;
+    ExceptionMessage(const ExceptionMessage& other) noexcept;
+    ExceptionMessage& operator=(const ExceptionMessage& other) noexcept;
+    ~ExceptionMessage();
+    [[nodiscard]] const char* c_str() const noexcept
+    {
+        return text_;
+    }
+
+private:
+    const char* text_;
+};
+} // namespace __detail
+
+#define FEATHEROS_STDEXCEPT_CLASS(NAME, BASE)                                                      \
+    class NAME : public BASE                                                                       \
+    {                                                                                              \
+    public:                                                                                        \
+        explicit NAME(const string& message) : NAME(message.c_str()) {}                            \
+        explicit NAME(const char* message);                                                        \
+        NAME(const NAME&) noexcept = default;                                                      \
+        NAME& operator=(const NAME&) noexcept = default;                                           \
+        ~NAME() override;                                                                          \
+    }
+
+class logic_error : public exception
+{
+public:
+    explicit logic_error(const string& message) : logic_error(message.c_str()) {}
+    explicit logic_error(const char* message);
+    logic_error(const logic_error&) noexcept = default;
+    logic_error& operator=(const logic_error&) noexcept = default;
+    ~logic_error() override;
+    [[nodiscard]] const char* what() const noexcept override;
+
+private:
+    __detail::ExceptionMessage message_;
+};
+
+class runtime_error : public exception
+{
+public:
+    explicit runtime_error(const string& message) : runtime_error(message.c_str()) {}
+    explicit runtime_error(const char* message);
+    runtime_error(const runtime_error&) noexcept = default;
+    runtime_error& operator=(const runtime_error&) noexcept = default;
+    ~runtime_error() override;
+    [[nodiscard]] const char* what() const noexcept override;
+
+private:
+    __detail::ExceptionMessage message_;
+};
+
+FEATHEROS_STDEXCEPT_CLASS(domain_error, logic_error);
+FEATHEROS_STDEXCEPT_CLASS(invalid_argument, logic_error);
+FEATHEROS_STDEXCEPT_CLASS(length_error, logic_error);
+FEATHEROS_STDEXCEPT_CLASS(out_of_range, logic_error);
+FEATHEROS_STDEXCEPT_CLASS(range_error, runtime_error);
+FEATHEROS_STDEXCEPT_CLASS(overflow_error, runtime_error);
+FEATHEROS_STDEXCEPT_CLASS(underflow_error, runtime_error);
+
+#undef FEATHEROS_STDEXCEPT_CLASS
+
+} // namespace FEATHEROS_STD_NAMESPACE
+
+#endif

@@ -1,0 +1,75 @@
+// -*- C++ -*-
+#ifndef FEATHEROS_LIBCXX_TYPEINFO
+#define FEATHEROS_LIBCXX_TYPEINFO
+
+// std::type_info for programs built with -frtti. The members and the class layout match
+// libc++abi's private_typeinfo.cpp, which the exception runtime (libfeatheros_eh.a) provides.
+
+#include "__featheros_config"
+#include "exception"
+
+#if FEATHEROS_STD_IS_STD
+
+namespace std
+{
+
+class type_info
+{
+public:
+    virtual ~type_info();
+
+    type_info(const type_info&) = delete;
+    type_info& operator=(const type_info&) = delete;
+
+    [[nodiscard]] const char* name() const noexcept
+    {
+        return type_name_[0] == '*' ? type_name_ + 1 : type_name_;
+    }
+
+    [[nodiscard]] bool operator==(const type_info& other) const noexcept
+    {
+        return type_name_ == other.type_name_ || name_equal(other);
+    }
+
+    [[nodiscard]] bool operator!=(const type_info& other) const noexcept
+    {
+        return !(*this == other);
+    }
+
+    [[nodiscard]] bool before(const type_info& other) const noexcept;
+    [[nodiscard]] size_t hash_code() const noexcept;
+
+protected:
+    explicit type_info(const char* name) noexcept : type_name_(name) {}
+
+    const char* type_name_;
+
+private:
+    bool name_equal(const type_info& other) const noexcept;
+};
+
+class bad_cast : public exception
+{
+public:
+    bad_cast() noexcept;
+    ~bad_cast() override;
+    [[nodiscard]] const char* what() const noexcept override;
+};
+
+class bad_typeid : public exception
+{
+public:
+    bad_typeid() noexcept;
+    ~bad_typeid() override;
+    [[nodiscard]] const char* what() const noexcept override;
+};
+
+} // namespace std
+
+#else
+
+#include <typeinfo>
+
+#endif
+
+#endif

@@ -7,6 +7,7 @@ add_custom_target(featheros_sdk
         --linker-script ${SRCROOT}/user/linker_${ARCH}.ld --crt0 $<TARGET_OBJECTS:featheros_crt0>
         --library $<TARGET_FILE:featheros_c> --library $<TARGET_FILE:featheros_cxx>
         --library $<TARGET_FILE:featheros_user_support>
+        --eh-library ${CMAKE_BINARY_DIR}/llvm-runtime/libfeatheros_eh.a
     DEPENDS featheros_c featheros_cxx featheros_user_support featheros_crt0
     COMMENT "FeatherOS SDK in ${FEATHEROS_SDK_DIR}"
     VERBATIM)

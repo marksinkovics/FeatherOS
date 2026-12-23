@@ -2,12 +2,13 @@ import os
 
 from smoke.cases.access import Access
 from smoke.cases.ahci import Ahci
-from smoke.cases.app import App, Sdk, SdkGui
+from smoke.cases.app import App, Sdk, SdkEh, SdkGui
 from smoke.cases.apps import Apps
 from smoke.cases.calc import Calc
 from smoke.cases.clang import Clang
 from smoke.cases.clang_link import ClangBig, ClangLink
 from smoke.cases.clangxx import Clangxx
+from smoke.cases.clangxx_eh import ClangxxEh
 from smoke.cases.clangxx_opt import ClangxxOpt, ClangxxReal
 from smoke.cases.compositor import Compositor
 from smoke.cases.compositor_hostile import CompositorHostile
@@ -149,6 +150,11 @@ SWITCHES = {
         "Compile a C++ file with clang on the FEATHERTOOLS disk against our "
         "libcxx, link it with ld.lld and run it",
     ),
+    "clangxx-eh": (
+        ClangxxEh,
+        "Compile tests/sdk/eh with clang++ -fexceptions -frtti on the "
+        "FEATHERTOOLS disk, link it with libfeatheros_eh.a and run it",
+    ),
     "clangxx-opt": (
         ClangxxOpt,
         "Compile a C++ file with clang++ at -O1, -O2, -O3, -Os and -g on the "
@@ -169,6 +175,12 @@ SWITCHES = {
         Sdk,
         "Build tests/sdk/hello against build/<arch>/sdk alone (./build.sh "
         "sdk) and run its C and C++ programs from the toolchain disk",
+    ),
+    "sdk-eh": (
+        SdkEh,
+        "Build tests/sdk/eh (throw, catch, dynamic_cast, typeid) with "
+        "-fexceptions -frtti against the SDK and run it from the toolchain "
+        "disk",
     ),
     "sdk-gui": (
         SdkGui,

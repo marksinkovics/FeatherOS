@@ -31,6 +31,16 @@ SECTIONS
         *(.rela.dyn .rela.*)
     } :rodata
 
+    /* libunwind's bare-metal path reads these; no .eh_frame_hdr, so it searches the table
+       linearly. */
+    .eh_frame : {
+        __eh_frame_start = .;
+        KEEP(*(.eh_frame))
+        __eh_frame_end = .;
+    } :rodata
+    PROVIDE_HIDDEN(__eh_frame_hdr_start = 0);
+    PROVIDE_HIDDEN(__eh_frame_hdr_end = 0);
+
     .dynsym : {
         *(.dynsym)
     } :rodata
@@ -99,7 +109,6 @@ SECTIONS
     } :data
 
     /DISCARD/ : {
-        *(.eh_frame*)
         *(.note .note.*)
         *(.comment)
         *(.interp)

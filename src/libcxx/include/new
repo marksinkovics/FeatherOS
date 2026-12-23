@@ -3,15 +3,33 @@
 #define FEATHEROS_LIBCXX_NEW
 
 #include "__featheros_config"
+#include "exception"
 #include "type_traits"
 
-// Without exceptions there is no std::bad_alloc: the C library's operator new ends the program
-// when memory runs out, and the kernel's panics. new_handler is left out too.
+// The C library's operator new ends the program when memory runs out, and the kernel's panics,
+// so nothing throws bad_alloc; the classes exist for programs that catch it
+// (libfeatheros_eh.a defines them). new_handler is left out.
 
 #if FEATHEROS_STD_IS_STD
 
 namespace std
 {
+class bad_alloc : public exception
+{
+public:
+    bad_alloc() noexcept;
+    ~bad_alloc() override;
+    [[nodiscard]] const char* what() const noexcept override;
+};
+
+class bad_array_new_length : public bad_alloc
+{
+public:
+    bad_array_new_length() noexcept;
+    ~bad_array_new_length() override;
+    [[nodiscard]] const char* what() const noexcept override;
+};
+
 // The compiler passes this to the aligned operator new.
 enum class align_val_t : size_t
 {

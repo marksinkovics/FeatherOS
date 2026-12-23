@@ -30,6 +30,7 @@ SHELL_FILES=(
     "$REPO_ROOT/tools/quality.sh"
     "$REPO_ROOT/tools/autopilot/resume.sh"
     "$REPO_ROOT/tools/llvm/build_runtime.sh"
+    "$REPO_ROOT/tools/llvm/build_eh.sh"
     "$REPO_ROOT/tools/llvm/build_program.sh"
     "$REPO_ROOT/tools/llvm/build_linktest.sh"
     "$REPO_ROOT/tools/llvm/cfg-lld.sh"
