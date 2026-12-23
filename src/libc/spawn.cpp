@@ -381,8 +381,7 @@ int posix_spawn(pid_t* pid, const char* path, const posix_spawn_file_actions_t* 
         {
             name = path + 9;
         }
-        if (name != nullptr && *name != '\0' && strchr(name, '/') == nullptr &&
-            strlen(name) + 9 < sizeof(system_path))
+        if (name != nullptr && strcmp(name, "sh") == 0)
         {
             strcpy(system_path, "/system/");
             strcat(system_path, name);

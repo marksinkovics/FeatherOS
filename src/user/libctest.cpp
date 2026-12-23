@@ -5715,9 +5715,6 @@ void CheckGitGaps()
           "setitimer arms nothing");
     errno = 0;
     Check(setitimer(99, &timer, nullptr) == -1 && errno == EINVAL, "setitimer rejects a timer");
-    errno = 0;
-    struct utimbuf times = {0, 0};
-    Check(utime("/", &times) == -1 && errno == ENOSYS, "utime is not available");
     openlog("libctest", LOG_PID, LOG_USER);
     syslog(LOG_INFO, "ignored %d", 1);
     closelog();

@@ -8,6 +8,8 @@
 #include <sstream>
 #include <string>
 
+#include <unistd.h>
+
 namespace
 {
 
@@ -27,7 +29,9 @@ std::string Numbered(int count)
 class TempDirectory
 {
 public:
-    TempDirectory() : m_path(std::filesystem::temp_directory_path() / "featheros_golden_test")
+    TempDirectory()
+        : m_path(std::filesystem::temp_directory_path() /
+                 ("featheros_golden_test_" + std::to_string(getpid())))
     {
         std::filesystem::remove_all(m_path);
         std::filesystem::create_directories(m_path);
