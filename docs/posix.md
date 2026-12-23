@@ -200,7 +200,7 @@ Differences:
 - `sinl` and `cosl` reduce arguments beyond 2^30 modulo the rounded 2π first, so they lose precision there. AArch64 has no `long double` functions.
 - `fma` sets `ERANGE` only on overflow, not when the result underflows.
 - AArch64 programs cannot do `long double` arithmetic, because the compiler runtime routines for 128-bit floats are missing. They can still print, parse and copy `long double` values. Of libgcc's integer routines, the C library has `__lshrti3` (`src/libc/compiler_runtime.cpp`), which AArch64 code at `-O2` calls to shift `unsigned __int128` values, and the 128-bit divisions `__udivti3`, `__umodti3`, `__divti3` and `__modti3`, which C's `__int128` and Swift's `Int128` and `UInt128` divide through (long division in `src/libc/wide_division.cpp`, host-tested; division by zero traps).
-- `fenv.h`, `lround`, `nextafter`, `erf`, `lgamma` and other less common functions are not provided.
+- `fenv.h`, `nextafter`, `lgamma` and other less common functions are not provided.
 
 ### `time.h`
 

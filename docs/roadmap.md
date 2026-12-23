@@ -71,7 +71,11 @@ One file per milestone, with its plan and completion record.
 - 52. Type And Scales: Complete, on `main` 2026-12-13 (same plan)
 - 53. Sound: In progress (same plan); virtio-sound, `beep`, `play` and the Sound pane on `main` 2026-12-15; Intel HDA open
 - 54. Power And Network Hardware: In progress (same plan); ACPI tables, power button, T480 battery reader and Intel I219 Ethernet on `main`; AML, S3 and Wi-Fi open
-- L1. On-Device LLVM Tools: In progress (`docs/plans/l1-lld.md`); `ld.lld`, `llvm-ar`, `llvm-mc` built and running in QEMU, on `main` 2026-12-22; real tools on the disk and R2 open
+- L1. On-Device LLVM Tools: Complete, on `main` 2026-12-22 (`docs/plans/l1-lld.md`); `ld.lld`, `llvm-ar`, `llvm-mc` run in QEMU
+- L2. On-Device clang (C): Complete on `feat/on-device-dev` 2026-12-23 (`docs/plans/l2-clang.md`)
+- L3. On-Device clang++: Complete on `feat/on-device-dev` (`docs/plans/l3-clangxx.md`, exceptions and RTTI `docs/plans/l3-eh.md`)
+- L4. On-Device Swift: Stages 0-3 on `feat/on-device-dev` (`docs/plans/l4-swift.md`, `l4-swift-s1.md`, `l4-swift-s3.md`, `l4-plugin.md`); macros on the device and stage 4 (C++ interop) open
+- D. On-device tools: `sh` (`docs/plans/d1-sh.md`), Ninja (`d2-ninja.md`), zlib and git plan (`d4-git.md`; G1 in progress), ninja builds on the device (`d5-ondevice-build.md`), backtraces (`d8-backtraces.md`); H2/H3 host SDK built, H1 design only (`h1-installable-apps.md`); R4 libc gaps (`l4-libc-gaps.md`, `r4-filesystem-audit.md`)
 
 ## Architecture Boundaries
 

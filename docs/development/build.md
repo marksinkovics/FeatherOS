@@ -162,6 +162,15 @@ The libraries are built with the build type of `build/<arch>` (Debug by default)
 
 `./build.sh --arch <arch> zlib` (D4, `docs/plans/d4-git.md`) fetches zlib's pinned release tag (`ZLIB_TAG` in `build.sh`, v1.3.1) shallow into `deps/zlib` (unpatched), runs `tools/zlib/build_zlib.sh <arch> <build-dir> lib` (the 15 library sources with `<arch>-elf-gcc` against `src/libc/include`, `-DZ_HAVE_UNISTD_H`, into `build/<arch>/zlib/libz.a`, about 124 KiB), regenerates the SDK (`make_sdk.py --zlib-dir`: `lib/libz.a` and `zlib.h`, `zconf.h` in `include/c`, so `sdk` carries zlib once the action has run) and builds `src/user/ztest.cpp` against it into `build/<arch>/ztest` (about 225 KiB, on no image by default). The toolchain disk (`create_toolchain_disk.py --sdk-dir`) then holds `/include/zlib.h`, `/include/zconf.h` and `/lib/libz.a`, so clang on the device can compile and link against zlib with `-lz`. zlib needs nothing the libc lacks: `gzopen` uses `open`, `read`, `write`, `lseek` and `close`.
 
+## Clang and Swift on the device
+
+The on-device compilers are built for FeatherOS from `deps/llvm` and `deps/swift-compiler` (git-ignored, pinned to `SWIFT_SOURCE_TAG`, patched by `tools/llvm/llvm.patch` and the Swift patches) with the pinned host clang; plans in `docs/plans/l2-clang.md`, `l3-clangxx.md`, `l4-swift.md`. Every action takes `--arch <arch>`, writes into `build/<arch>/` and is run by the matching matrix cases ("Test toggles" in `testing.md`). They go on the FEATHERTOOLS disk (`tools/create_toolchain_disk.py`, `/opt`) and run under `withpages`; ceilings in `docs/limits.md`.
+
+- `llvm-runtime`, `lld`, `llvm-tools`: libc++ and friends, `ld.lld`, `llvm-ar` and `llvm-mc` (above).
+- `clang`: `tools/llvm/build_clang.sh`, a clang that compiles C and C++ (`clang++` is a link to it with its own `.cfg`); `libfeatheros_eh.a` (libc++abi and libunwind for exceptions and RTTI, `docs/plans/l3-eh.md`) comes with `llvm-runtime`.
+- `swift-compiler-fetch`: the Swift compiler sources into `deps/swift-compiler`. `swift-in-swift`: the Swift-in-Swift compiler modules (needs `clang` run first for the generated headers). `swift-frontend`: the whole compiler, stripped (`swift-frontend.unstripped` beside it). `swift-syntax`: the macro-plugin stack and the `macroplugin` program (`SWIFT_SYNTAX_OPT=Onone|O`). All of them need a Swift toolchain (swiftly or `SWIFTC`).
+- `sdk`, `ninja`, `zlib`: "Host SDK" and "Ninja on the device" above.
+
 ## AArch64 Target
 
 The cross-toolchain builder installs under `~/.local` by default and does not need `sudo`. It adds `~/.local/bin` to `PATH` when building. Build the AArch64 cross-compiler, then select that target for each build action:
