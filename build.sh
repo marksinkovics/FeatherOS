@@ -85,6 +85,7 @@ _usage() {
     printf 'TOOLCHAIN_TEST=ON attaches a second ext4 disk labelled FEATHERTOOLS (tools/create_toolchain_disk.py), mounts it at /opt, runs a program from /opt/bin and writes to /opt/work.\n'
     printf 'LLD_TEST=ON runs ld.lld (built by the lld action, tools/llvm/build_lld.sh) from a FEATHERTOOLS disk under a 1 GiB page limit: --version, --help, and a link of two host-built objects on the device (--mmap-output-file) that is then run.\n'
     printf 'LLVM_AR_MC_TEST=ON runs llvm-ar (archive create, list, extract) and llvm-mc (assemble to an ELF object) from a FEATHERTOOLS disk under a 1 GiB page limit (built by the llvm-tools action, tools/llvm/build_tools.sh).\n'
+    printf 'CXX_CORPUS_TEST=ON compiles and runs 14 of the tests/cxx programs on the device with clang++ -fexceptions -frtti.\n'
     printf 'CXX_EH_DEVICE_TEST=ON compiles the same test on the device with clang++ -fexceptions -frtti, links it with ld.lld and libfeatheros_eh.a, and runs it.\n'
     printf 'CXX_EH_TEST=ON builds tests/sdk/eh with -fexceptions -frtti against the SDK (libfeatheros_eh.a, needs a Swift toolchain'"'"'s clang) and runs it.\n'
     printf 'SDK_TEST=ON builds tests/sdk/hello (C and C++) against build/<arch>/sdk alone (the sdk action) and runs it from the FEATHERTOOLS disk; APP_TEST=ON runs the ELF files of FEATHER_APP_PROGRAMS (a : list) the same way, typing FEATHER_APP_COMMANDS and matching the lines of FEATHER_APP_EXPECT (tools/feather run).\n'
@@ -1360,6 +1361,9 @@ smoke_test() {
     if _is_on "${CXX_EH_DEVICE_TEST:-OFF}"; then
         smoke_args+=(--expect-clangxx-eh)
     fi
+    if _is_on "${CXX_CORPUS_TEST:-OFF}"; then
+        smoke_args+=(--expect-cxx-corpus)
+    fi
     if _is_on "${CLANGXX_OPT_TEST:-OFF}"; then
         smoke_args+=(--expect-clangxx-opt)
     fi
@@ -1815,9 +1819,9 @@ for action in "${ACTIONS[@]}"; do
             if _is_on "${CLANG_TEST:-OFF}" || _is_on "${CLANG_LINK_TEST:-OFF}" \
                 || _is_on "${CLANG_BIG_TEST:-OFF}" || _is_on "${CLANGXX_TEST:-OFF}" \
                 || _is_on "${CLANGXX_OPT_TEST:-OFF}" || _is_on "${CLANGXX_REAL_TEST:-OFF}" \
-                || _is_on "${CXX_EH_DEVICE_TEST:-OFF}" || _is_on "${ONDEVICE_BUILD_TEST:-OFF}" \
-                || _is_on "${ONDEVICE_REAL_TEST:-OFF}" || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}" \
-                || _is_on "${DEV_UX_TEST:-OFF}"; then
+                || _is_on "${CXX_EH_DEVICE_TEST:-OFF}" || _is_on "${CXX_CORPUS_TEST:-OFF}" \
+                || _is_on "${ONDEVICE_BUILD_TEST:-OFF}" || _is_on "${ONDEVICE_REAL_TEST:-OFF}" \
+                || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}" || _is_on "${DEV_UX_TEST:-OFF}"; then
                 clang
             fi
             if _is_on "${ONDEVICE_BUILD_TEST:-OFF}" || _is_on "${ONDEVICE_REAL_TEST:-OFF}" || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}" \
@@ -1828,7 +1832,8 @@ for action in "${ACTIONS[@]}"; do
             if _is_on "${CLANG_LINK_TEST:-OFF}" || _is_on "${CLANG_BIG_TEST:-OFF}" \
                 || _is_on "${CLANGXX_TEST:-OFF}" || _is_on "${CLANGXX_OPT_TEST:-OFF}" \
                 || _is_on "${CLANGXX_REAL_TEST:-OFF}" || _is_on "${CXX_EH_DEVICE_TEST:-OFF}" \
-                || _is_on "${ONDEVICE_BUILD_TEST:-OFF}" || _is_on "${ONDEVICE_REAL_TEST:-OFF}" || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}" \
+                || _is_on "${CXX_CORPUS_TEST:-OFF}" || _is_on "${ONDEVICE_BUILD_TEST:-OFF}" \
+                || _is_on "${ONDEVICE_REAL_TEST:-OFF}" || _is_on "${ONDEVICE_TOOLKIT_TEST:-OFF}" \
                 || _is_on "${DEV_UX_TEST:-OFF}"; then
                 sdk
                 lld

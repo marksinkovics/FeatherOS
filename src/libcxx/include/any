@@ -1,0 +1,211 @@
+// -*- C++ -*-
+#ifndef FEATHEROS_LIBCXX_ANY
+#define FEATHEROS_LIBCXX_ANY
+
+#include "__featheros_config"
+#include "exception"
+#include "initializer_list"
+#include "new"
+#include "type_traits"
+#include "typeinfo"
+#include "__library_errors"
+#include "utility"
+
+namespace FEATHEROS_STD_NAMESPACE
+{
+class any
+{
+    enum class Operation
+    {
+        Copy,
+        Move,
+        Destroy
+    };
+    struct Handler
+    {
+        void (*manage)(Operation, any&, any*);
+        const void* type;
+    };
+    template <class T>
+    static constexpr bool Small =
+        sizeof(T) <= sizeof(void*) * 3 && is_nothrow_move_constructible_v<T> &&
+        alignof(T) <= alignof(void*);
+
+    template <class T> struct Traits
+    {
+        static void Manage(Operation operation, any& self, any* other)
+        {
+            T* object = Small<T> ? reinterpret_cast<T*>(self.storage_.buffer)
+                                 : static_cast<T*>(self.storage_.pointer);
+            switch (operation)
+            {
+            case Operation::Copy:
+                other->Emplace<T>(*object);
+                break;
+            case Operation::Move:
+                if constexpr (Small<T>)
+                    ::new (static_cast<void*>(other->storage_.buffer)) T(_FSTD::move(*object));
+                else
+                    other->storage_.pointer = self.storage_.pointer;
+                other->handler_ = self.handler_;
+                self.handler_ = nullptr;
+                if constexpr (Small<T>)
+                    object->~T();
+                break;
+            case Operation::Destroy:
+                if constexpr (Small<T>)
+                    object->~T();
+                else
+                    delete object;
+                break;
+            }
+        }
+        static constexpr char Key = 0;
+        static constexpr Handler Instance{&Manage, &Key};
+    };
+
+public:
+    constexpr any() noexcept = default;
+    any(const any& other)
+    {
+        if (other.handler_)
+            other.handler_->manage(Operation::Copy, const_cast<any&>(other), this);
+    }
+    any(any&& other) noexcept
+    {
+        if (other.handler_)
+            other.handler_->manage(Operation::Move, other, this);
+    }
+    template <class V, class T = decay_t<V>>
+        requires(!is_same_v<T, any> && is_copy_constructible_v<T>)
+    any(V&& value)
+    {
+        Emplace<T>(_FSTD::forward<V>(value));
+    }
+    ~any()
+    {
+        reset();
+    }
+
+    any& operator=(const any& other)
+    {
+        any copy(other);
+        swap(copy);
+        return *this;
+    }
+    any& operator=(any&& other) noexcept
+    {
+        any moved(_FSTD::move(other));
+        swap(moved);
+        return *this;
+    }
+    template <class V, class T = decay_t<V>>
+        requires(!is_same_v<T, any> && is_copy_constructible_v<T>)
+    any& operator=(V&& value)
+    {
+        any made(_FSTD::forward<V>(value));
+        swap(made);
+        return *this;
+    }
+
+    template <class T, class... Args> decay_t<T>& emplace(Args&&... args)
+    {
+        reset();
+        return Emplace<decay_t<T>>(_FSTD::forward<Args>(args)...);
+    }
+    void reset() noexcept
+    {
+        if (handler_)
+        {
+            handler_->manage(Operation::Destroy, *this, nullptr);
+            handler_ = nullptr;
+        }
+    }
+    void swap(any& other) noexcept
+    {
+        any temp;
+        if (other.handler_)
+            other.handler_->manage(Operation::Move, other, &temp);
+        if (handler_)
+            handler_->manage(Operation::Move, *this, &other);
+        if (temp.handler_)
+            temp.handler_->manage(Operation::Move, temp, this);
+    }
+    bool has_value() const noexcept
+    {
+        return handler_ != nullptr;
+    }
+
+private:
+    template <class T> friend T* any_cast(any*) noexcept;
+    template <class T> friend const T* any_cast(const any*) noexcept;
+
+    template <class T, class... Args> T& Emplace(Args&&... args)
+    {
+        T* object;
+        if constexpr (Small<T>)
+            object = ::new (static_cast<void*>(storage_.buffer)) T(_FSTD::forward<Args>(args)...);
+        else
+            storage_.pointer = object = new T(_FSTD::forward<Args>(args)...);
+        handler_ = &Traits<T>::Instance;
+        return *object;
+    }
+    template <class T> T* Get() noexcept
+    {
+        if (handler_ == nullptr || handler_->type != &Traits<T>::Key)
+            return nullptr;
+        return Small<T> ? reinterpret_cast<T*>(storage_.buffer) : static_cast<T*>(storage_.pointer);
+    }
+    union Storage
+    {
+        void* pointer;
+        alignas(void*) unsigned char buffer[sizeof(void*) * 3];
+    } storage_{};
+    const Handler* handler_ = nullptr;
+};
+
+inline void swap(any& a, any& b) noexcept
+{
+    a.swap(b);
+}
+
+template <class T> const T* any_cast(const any* operand) noexcept
+{
+    return const_cast<any*>(operand)->Get<remove_cv_t<T>>();
+}
+template <class T> T* any_cast(any* operand) noexcept
+{
+    return operand ? operand->Get<T>() : nullptr;
+}
+template <class T> T any_cast(const any& operand)
+{
+    auto* pointer = any_cast<remove_cvref_t<T>>(&operand);
+    if (!pointer)
+        __detail::ThrowBadAnyCast();
+    return static_cast<T>(*pointer);
+}
+template <class T> T any_cast(any& operand)
+{
+    auto* pointer = any_cast<remove_cvref_t<T>>(&operand);
+    if (!pointer)
+        __detail::ThrowBadAnyCast();
+    return static_cast<T>(*pointer);
+}
+template <class T> T any_cast(any&& operand)
+{
+    auto* pointer = any_cast<remove_cvref_t<T>>(&operand);
+    if (!pointer)
+        __detail::ThrowBadAnyCast();
+    return static_cast<T>(_FSTD::move(*pointer));
+}
+
+template <class T, class... Args> any make_any(Args&&... args)
+{
+    any made;
+    made.emplace<T>(_FSTD::forward<Args>(args)...);
+    return made;
+}
+
+} // namespace FEATHEROS_STD_NAMESPACE
+
+#endif

@@ -16,6 +16,7 @@ add_library(featheros_cxx STATIC
     condition_variable.cpp
     exception.cpp
     format.cpp
+    iostream.cpp
     mutex.cpp
     print.cpp
     stop_token.cpp
@@ -24,5 +25,7 @@ add_library(featheros_cxx STATIC
     tree.cpp
 )
 target_compile_options(featheros_cxx PRIVATE ${FEATHEROS_USER_FLAGS})
+# The stream classes are polymorphic: their typeinfo must exist for programs built with -frtti.
+set_source_files_properties(iostream.cpp PROPERTIES COMPILE_OPTIONS -frtti)
 target_include_directories(featheros_cxx PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(featheros_cxx PUBLIC featheros_c)

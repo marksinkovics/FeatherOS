@@ -487,6 +487,7 @@ add_executable(featheros_unit_tests
     libcxx/functional_tests.cpp
     libcxx/iterator_functional_tests.cpp
     libcxx/limits_bit_tests.cpp
+    libcxx/list_random_tests.cpp
     libcxx/map_set_tests.cpp
     libcxx/memory_tests.cpp
     libcxx/numeric_tests.cpp
@@ -1071,7 +1072,7 @@ set_source_files_properties(libcxx/algorithm_tests.cpp libcxx/array_span_tests.c
     libcxx/format_range_tests.cpp libcxx/format_tests.cpp libcxx/bitset_adaptor_tests.cpp
     libcxx/cmath_exception_tests.cpp "${FEATHEROS_ROOT}/src/libcxx/src/exception.cpp"
     libcxx/expected_tests.cpp libcxx/functional_tests.cpp libcxx/iterator_functional_tests.cpp
-    libcxx/limits_bit_tests.cpp libcxx/memory_tests.cpp libcxx/numeric_tests.cpp
+    libcxx/limits_bit_tests.cpp libcxx/list_random_tests.cpp libcxx/memory_tests.cpp libcxx/numeric_tests.cpp
     libcxx/optional_tests.cpp libcxx/string_view_tests.cpp
     libcxx/tuple_tests.cpp libcxx/type_traits_tests.cpp libcxx/utility_tests.cpp
     libcxx/variant_tests.cpp libcxx/vector_tests.cpp

@@ -1,0 +1,56 @@
+// -*- C++ -*-
+#ifndef FEATHEROS_LIBCXX_LIBRARY_ERRORS
+#define FEATHEROS_LIBCXX_LIBRARY_ERRORS
+
+#include "__featheros_config"
+
+#if defined(__cpp_exceptions) && FEATHEROS_STD_IS_STD
+#include "exception"
+#include "typeinfo"
+
+namespace FEATHEROS_STD_NAMESPACE
+{
+class bad_optional_access : public exception
+{
+public:
+    const char* what() const noexcept override
+    {
+        return "bad optional access";
+    }
+};
+class bad_variant_access : public exception
+{
+public:
+    const char* what() const noexcept override
+    {
+        return "bad variant access";
+    }
+};
+class bad_function_call : public exception
+{
+public:
+    const char* what() const noexcept override
+    {
+        return "bad_function_call";
+    }
+};
+class bad_any_cast : public bad_cast
+{
+public:
+    const char* what() const noexcept override
+    {
+        return "bad any cast";
+    }
+};
+class bad_weak_ptr : public exception
+{
+public:
+    const char* what() const noexcept override
+    {
+        return "bad_weak_ptr";
+    }
+};
+} // namespace FEATHEROS_STD_NAMESPACE
+#endif
+
+#endif

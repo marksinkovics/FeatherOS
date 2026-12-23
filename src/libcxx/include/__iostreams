@@ -1,0 +1,1111 @@
+// -*- C++ -*-
+#ifndef FEATHEROS_LIBCXX_IOSTREAMS
+#define FEATHEROS_LIBCXX_IOSTREAMS
+
+// Narrow-character streams only: ios_base, ios, streambuf, istream, ostream and iostream are
+// ordinary classes, not templates over the character type, and the locale is always "C".
+// <ios>, <streambuf>, <istream>, <ostream>, <iostream> and <iosfwd> all include this header.
+
+#include "__char_traits"
+#include "__featheros_config"
+#include "__iterator_base"
+#include "string"
+#include "string_view"
+#include "type_traits"
+#include "utility"
+
+namespace FEATHEROS_STD_NAMESPACE
+{
+
+using streamoff = long long;
+using streamsize = ptrdiff_t;
+using streampos = streamoff;
+
+class locale
+{
+public:
+    class facet
+    {
+    };
+    class id
+    {
+    };
+    locale() noexcept = default;
+    explicit locale(const char*) noexcept {}
+    static locale classic() noexcept
+    {
+        return locale();
+    }
+    static locale global(const locale&) noexcept
+    {
+        return locale();
+    }
+    string name() const
+    {
+        return "C";
+    }
+    friend bool operator==(const locale&, const locale&) noexcept
+    {
+        return true;
+    }
+};
+
+inline bool isalpha(char c, const locale&)
+{
+    return (c | 32) >= 'a' && (c | 32) <= 'z';
+}
+inline bool isdigit(char c, const locale&)
+{
+    return c >= '0' && c <= '9';
+}
+inline bool isalnum(char c, const locale& l)
+{
+    return isalpha(c, l) || isdigit(c, l);
+}
+inline bool isspace(char c, const locale&)
+{
+    return c == ' ' || (c >= '\t' && c <= '\r');
+}
+inline bool isupper(char c, const locale&)
+{
+    return c >= 'A' && c <= 'Z';
+}
+inline bool islower(char c, const locale&)
+{
+    return c >= 'a' && c <= 'z';
+}
+inline bool ispunct(char c, const locale& l)
+{
+    return c > ' ' && c < 127 && !isalnum(c, l);
+}
+inline char toupper(char c, const locale& l)
+{
+    return islower(c, l) ? char(c - 32) : c;
+}
+inline char tolower(char c, const locale& l)
+{
+    return isupper(c, l) ? char(c + 32) : c;
+}
+
+class ios_base
+{
+public:
+    using fmtflags = unsigned;
+    using iostate = unsigned;
+    using openmode = unsigned;
+    using seekdir = int;
+
+    static constexpr fmtflags boolalpha = 1, dec = 2, fixed = 4, hex = 8, internal = 16, left = 32,
+                              oct = 64, right = 128, scientific = 256, showbase = 512,
+                              showpoint = 1024, showpos = 2048, skipws = 4096, unitbuf = 8192,
+                              uppercase = 16384, adjustfield = left | right | internal,
+                              basefield = dec | oct | hex, floatfield = scientific | fixed;
+    static constexpr iostate goodbit = 0, badbit = 1, eofbit = 2, failbit = 4;
+    static constexpr openmode app = 1, ate = 2, binary = 4, in = 8, out = 16, trunc = 32;
+    static constexpr seekdir beg = 0, cur = 1, end = 2;
+
+    class Init
+    {
+    public:
+        Init();
+        Init(const Init&) = default;
+        Init& operator=(const Init&) = default;
+        ~Init();
+    };
+
+    fmtflags flags() const noexcept
+    {
+        return flags_;
+    }
+    fmtflags flags(fmtflags value) noexcept
+    {
+        fmtflags old = flags_;
+        flags_ = value;
+        return old;
+    }
+    fmtflags setf(fmtflags value) noexcept
+    {
+        fmtflags old = flags_;
+        flags_ |= value;
+        return old;
+    }
+    fmtflags setf(fmtflags value, fmtflags mask) noexcept
+    {
+        fmtflags old = flags_;
+        flags_ = (flags_ & ~mask) | (value & mask);
+        return old;
+    }
+    void unsetf(fmtflags mask) noexcept
+    {
+        flags_ &= ~mask;
+    }
+    streamsize precision() const noexcept
+    {
+        return precision_;
+    }
+    streamsize precision(streamsize value) noexcept
+    {
+        streamsize old = precision_;
+        precision_ = value;
+        return old;
+    }
+    streamsize width() const noexcept
+    {
+        return width_;
+    }
+    streamsize width(streamsize value) noexcept
+    {
+        streamsize old = width_;
+        width_ = value;
+        return old;
+    }
+    locale imbue(const locale&) noexcept
+    {
+        return locale();
+    }
+    locale getloc() const noexcept
+    {
+        return locale();
+    }
+    static bool sync_with_stdio(bool = true) noexcept
+    {
+        return true;
+    }
+
+    ios_base(const ios_base&) = delete;
+    ios_base& operator=(const ios_base&) = delete;
+    virtual ~ios_base();
+
+protected:
+    ios_base() noexcept = default;
+
+private:
+    fmtflags flags_ = dec | skipws;
+    streamsize precision_ = 6;
+    streamsize width_ = 0;
+};
+
+inline ios_base& boolalpha(ios_base& s)
+{
+    s.setf(ios_base::boolalpha);
+    return s;
+}
+inline ios_base& noboolalpha(ios_base& s)
+{
+    s.unsetf(ios_base::boolalpha);
+    return s;
+}
+inline ios_base& showbase(ios_base& s)
+{
+    s.setf(ios_base::showbase);
+    return s;
+}
+inline ios_base& noshowbase(ios_base& s)
+{
+    s.unsetf(ios_base::showbase);
+    return s;
+}
+inline ios_base& showpoint(ios_base& s)
+{
+    s.setf(ios_base::showpoint);
+    return s;
+}
+inline ios_base& noshowpoint(ios_base& s)
+{
+    s.unsetf(ios_base::showpoint);
+    return s;
+}
+inline ios_base& showpos(ios_base& s)
+{
+    s.setf(ios_base::showpos);
+    return s;
+}
+inline ios_base& noshowpos(ios_base& s)
+{
+    s.unsetf(ios_base::showpos);
+    return s;
+}
+inline ios_base& skipws(ios_base& s)
+{
+    s.setf(ios_base::skipws);
+    return s;
+}
+inline ios_base& noskipws(ios_base& s)
+{
+    s.unsetf(ios_base::skipws);
+    return s;
+}
+inline ios_base& uppercase(ios_base& s)
+{
+    s.setf(ios_base::uppercase);
+    return s;
+}
+inline ios_base& nouppercase(ios_base& s)
+{
+    s.unsetf(ios_base::uppercase);
+    return s;
+}
+inline ios_base& unitbuf(ios_base& s)
+{
+    s.setf(ios_base::unitbuf);
+    return s;
+}
+inline ios_base& nounitbuf(ios_base& s)
+{
+    s.unsetf(ios_base::unitbuf);
+    return s;
+}
+inline ios_base& internal(ios_base& s)
+{
+    s.setf(ios_base::internal, ios_base::adjustfield);
+    return s;
+}
+inline ios_base& left(ios_base& s)
+{
+    s.setf(ios_base::left, ios_base::adjustfield);
+    return s;
+}
+inline ios_base& right(ios_base& s)
+{
+    s.setf(ios_base::right, ios_base::adjustfield);
+    return s;
+}
+inline ios_base& dec(ios_base& s)
+{
+    s.setf(ios_base::dec, ios_base::basefield);
+    return s;
+}
+inline ios_base& hex(ios_base& s)
+{
+    s.setf(ios_base::hex, ios_base::basefield);
+    return s;
+}
+inline ios_base& oct(ios_base& s)
+{
+    s.setf(ios_base::oct, ios_base::basefield);
+    return s;
+}
+inline ios_base& fixed(ios_base& s)
+{
+    s.setf(ios_base::fixed, ios_base::floatfield);
+    return s;
+}
+inline ios_base& scientific(ios_base& s)
+{
+    s.setf(ios_base::scientific, ios_base::floatfield);
+    return s;
+}
+inline ios_base& hexfloat(ios_base& s)
+{
+    s.setf(ios_base::fixed | ios_base::scientific, ios_base::floatfield);
+    return s;
+}
+inline ios_base& defaultfloat(ios_base& s)
+{
+    s.unsetf(ios_base::floatfield);
+    return s;
+}
+
+class streambuf
+{
+public:
+    using char_type = char;
+    using traits_type = char_traits<char>;
+    using int_type = traits_type::int_type;
+    using pos_type = streampos;
+    using off_type = streamoff;
+
+    streambuf(const streambuf&) = delete;
+    streambuf& operator=(const streambuf&) = delete;
+    virtual ~streambuf();
+
+    locale pubimbue(const locale&)
+    {
+        return locale();
+    }
+    locale getloc() const
+    {
+        return locale();
+    }
+    streambuf* pubsetbuf(char* buffer, streamsize size)
+    {
+        return setbuf(buffer, size);
+    }
+    pos_type pubseekoff(off_type offset, ios_base::seekdir way,
+                        ios_base::openmode mode = ios_base::in | ios_base::out)
+    {
+        return seekoff(offset, way, mode);
+    }
+    pos_type pubseekpos(pos_type position, ios_base::openmode mode = ios_base::in | ios_base::out)
+    {
+        return seekpos(position, mode);
+    }
+    int pubsync()
+    {
+        return sync();
+    }
+
+    streamsize in_avail()
+    {
+        return gptr_ < egptr_ ? egptr_ - gptr_ : showmanyc();
+    }
+    int_type snextc()
+    {
+        return sbumpc() == traits_type::eof() ? traits_type::eof() : sgetc();
+    }
+    int_type sbumpc()
+    {
+        return gptr_ < egptr_ ? traits_type::to_int_type(*gptr_++) : uflow();
+    }
+    int_type sgetc()
+    {
+        return gptr_ < egptr_ ? traits_type::to_int_type(*gptr_) : underflow();
+    }
+    streamsize sgetn(char* target, streamsize count)
+    {
+        return xsgetn(target, count);
+    }
+    int_type sputbackc(char c)
+    {
+        if (gptr_ > eback_ && traits_type::eq(c, gptr_[-1]))
+            return traits_type::to_int_type(*--gptr_);
+        return pbackfail(traits_type::to_int_type(c));
+    }
+    int_type sungetc()
+    {
+        if (gptr_ > eback_)
+            return traits_type::to_int_type(*--gptr_);
+        return pbackfail(traits_type::eof());
+    }
+    int_type sputc(char c)
+    {
+        if (pptr_ < epptr_)
+        {
+            *pptr_++ = c;
+            return traits_type::to_int_type(c);
+        }
+        return overflow(traits_type::to_int_type(c));
+    }
+    streamsize sputn(const char* source, streamsize count)
+    {
+        return xsputn(source, count);
+    }
+
+protected:
+    streambuf() = default;
+    char* eback() const
+    {
+        return eback_;
+    }
+    char* gptr() const
+    {
+        return gptr_;
+    }
+    char* egptr() const
+    {
+        return egptr_;
+    }
+    void gbump(int count)
+    {
+        gptr_ += count;
+    }
+    void setg(char* begin, char* next, char* end)
+    {
+        eback_ = begin;
+        gptr_ = next;
+        egptr_ = end;
+    }
+    char* pbase() const
+    {
+        return pbase_;
+    }
+    char* pptr() const
+    {
+        return pptr_;
+    }
+    char* epptr() const
+    {
+        return epptr_;
+    }
+    void pbump(int count)
+    {
+        pptr_ += count;
+    }
+    void setp(char* begin, char* end)
+    {
+        pbase_ = pptr_ = begin;
+        epptr_ = end;
+    }
+
+    virtual streambuf* setbuf(char*, streamsize)
+    {
+        return this;
+    }
+    virtual pos_type seekoff(off_type, ios_base::seekdir, ios_base::openmode)
+    {
+        return pos_type(-1);
+    }
+    virtual pos_type seekpos(pos_type, ios_base::openmode)
+    {
+        return pos_type(-1);
+    }
+    virtual int sync()
+    {
+        return 0;
+    }
+    virtual streamsize showmanyc()
+    {
+        return 0;
+    }
+    virtual streamsize xsgetn(char* target, streamsize count);
+    virtual int_type underflow()
+    {
+        return traits_type::eof();
+    }
+    virtual int_type uflow();
+    virtual int_type pbackfail(int_type = traits_type::eof())
+    {
+        return traits_type::eof();
+    }
+    virtual streamsize xsputn(const char* source, streamsize count);
+    virtual int_type overflow(int_type = traits_type::eof())
+    {
+        return traits_type::eof();
+    }
+
+private:
+    char* eback_ = nullptr;
+    char* gptr_ = nullptr;
+    char* egptr_ = nullptr;
+    char* pbase_ = nullptr;
+    char* pptr_ = nullptr;
+    char* epptr_ = nullptr;
+};
+
+class ostream;
+
+class ios : public ios_base
+{
+public:
+    using char_type = char;
+    using traits_type = char_traits<char>;
+    using int_type = traits_type::int_type;
+    using pos_type = streampos;
+    using off_type = streamoff;
+
+    explicit ios(streambuf* buffer)
+    {
+        init(buffer);
+    }
+    ios(const ios&) = delete;
+    ios& operator=(const ios&) = delete;
+    ~ios() override;
+
+    explicit operator bool() const
+    {
+        return !fail();
+    }
+    bool operator!() const
+    {
+        return fail();
+    }
+    iostate rdstate() const
+    {
+        return state_;
+    }
+    void clear(iostate state = goodbit)
+    {
+        state_ = rdbuf_ ? state : (state | badbit);
+    }
+    void setstate(iostate state)
+    {
+        clear(state_ | state);
+    }
+    bool good() const
+    {
+        return state_ == 0;
+    }
+    bool eof() const
+    {
+        return (state_ & eofbit) != 0;
+    }
+    bool fail() const
+    {
+        return (state_ & (badbit | failbit)) != 0;
+    }
+    bool bad() const
+    {
+        return (state_ & badbit) != 0;
+    }
+    iostate exceptions() const
+    {
+        return exceptions_;
+    }
+    void exceptions(iostate mask)
+    {
+        exceptions_ = mask;
+        clear(state_);
+    }
+    ostream* tie() const
+    {
+        return tie_;
+    }
+    ostream* tie(ostream* stream)
+    {
+        ostream* old = tie_;
+        tie_ = stream;
+        return old;
+    }
+    streambuf* rdbuf() const
+    {
+        return rdbuf_;
+    }
+    streambuf* rdbuf(streambuf* buffer)
+    {
+        streambuf* old = rdbuf_;
+        rdbuf_ = buffer;
+        clear();
+        return old;
+    }
+    ios& copyfmt(const ios& other)
+    {
+        flags(other.flags());
+        precision(other.precision());
+        width(other.width());
+        fill_ = other.fill_;
+        return *this;
+    }
+    char fill() const
+    {
+        return fill_;
+    }
+    char fill(char c)
+    {
+        char old = fill_;
+        fill_ = c;
+        return old;
+    }
+    char narrow(char c, char) const
+    {
+        return c;
+    }
+    char widen(char c) const
+    {
+        return c;
+    }
+
+protected:
+    ios() = default;
+    void init(streambuf* buffer)
+    {
+        rdbuf_ = buffer;
+        state_ = buffer ? goodbit : badbit;
+    }
+    void move(ios& other)
+    {
+        copyfmt(other);
+        state_ = other.state_;
+        exceptions_ = other.exceptions_;
+        tie_ = other.tie_;
+    }
+    void swap(ios& other) noexcept
+    {
+        _FSTD::swap(state_, other.state_);
+        _FSTD::swap(tie_, other.tie_);
+        _FSTD::swap(fill_, other.fill_);
+    }
+    void set_rdbuf(streambuf* buffer)
+    {
+        rdbuf_ = buffer;
+    }
+
+private:
+    streambuf* rdbuf_ = nullptr;
+    ostream* tie_ = nullptr;
+    iostate state_ = goodbit;
+    iostate exceptions_ = goodbit;
+    char fill_ = ' ';
+};
+
+class ostream : virtual public ios
+{
+public:
+    explicit ostream(streambuf* buffer) : ios(buffer) {}
+    ~ostream() override;
+
+    class sentry
+    {
+    public:
+        explicit sentry(ostream& stream) : stream_(stream), ok_(stream.good())
+        {
+            if (ok_ && stream.tie())
+                stream.tie()->flush();
+        }
+        ~sentry()
+        {
+            if (stream_.flags() & ios_base::unitbuf)
+                stream_.flush();
+        }
+        explicit operator bool() const
+        {
+            return ok_;
+        }
+
+    private:
+        ostream& stream_;
+        bool ok_;
+    };
+
+    ostream& operator<<(ostream& (*manipulator)(ostream&))
+    {
+        return manipulator(*this);
+    }
+    ostream& operator<<(ios& (*manipulator)(ios&))
+    {
+        manipulator(*this);
+        return *this;
+    }
+    ostream& operator<<(ios_base& (*manipulator)(ios_base&))
+    {
+        manipulator(*this);
+        return *this;
+    }
+    ostream& operator<<(bool value);
+    ostream& operator<<(short value)
+    {
+        return Signed(value, 16);
+    }
+    ostream& operator<<(unsigned short value)
+    {
+        return Unsigned(value);
+    }
+    ostream& operator<<(int value)
+    {
+        return Signed(value, 32);
+    }
+    ostream& operator<<(unsigned value)
+    {
+        return Unsigned(value);
+    }
+    ostream& operator<<(long value)
+    {
+        return Signed(value, 64);
+    }
+    ostream& operator<<(unsigned long value)
+    {
+        return Unsigned(value);
+    }
+    ostream& operator<<(long long value)
+    {
+        return Signed(value, 64);
+    }
+    ostream& operator<<(unsigned long long value)
+    {
+        return Unsigned(value);
+    }
+    ostream& operator<<(float value)
+    {
+        return Float(value);
+    }
+    ostream& operator<<(double value)
+    {
+        return Float(value);
+    }
+    ostream& operator<<(long double value)
+    {
+        return Float(static_cast<double>(value));
+    }
+    ostream& operator<<(const void* value);
+    ostream& operator<<(nullptr_t)
+    {
+        return *this << "nullptr";
+    }
+    ostream& operator<<(streambuf* buffer);
+
+    ostream& put(char c);
+    ostream& write(const char* source, streamsize count);
+    ostream& flush();
+    streampos tellp();
+    ostream& seekp(streampos position);
+    ostream& seekp(streamoff offset, ios_base::seekdir way);
+
+    void Pad(const char* text, size_t length, bool numeric);
+
+protected:
+    ostream(const ostream&) = delete;
+    ostream(ostream&& other) noexcept
+    {
+        ios::move(other);
+    }
+    ostream() = default;
+    void swap(ostream& other) noexcept
+    {
+        ios::swap(other);
+    }
+
+private:
+    ostream& Signed(long long value, unsigned bits);
+    ostream& Unsigned(unsigned long long value);
+    ostream& Float(double value);
+};
+
+ostream& operator<<(ostream& stream, char c);
+ostream& operator<<(ostream& stream, signed char c);
+ostream& operator<<(ostream& stream, unsigned char c);
+ostream& operator<<(ostream& stream, const char* text);
+ostream& operator<<(ostream& stream, const signed char* text);
+ostream& operator<<(ostream& stream, const unsigned char* text);
+
+template <class S, class V>
+    requires(!is_lvalue_reference_v<S> && is_base_of_v<ostream, S> &&
+             requires(ostream& s, const V& v) { s << v; })
+S&& operator<<(S&& stream, const V& value)
+{
+    static_cast<ostream&>(stream) << value;
+    return static_cast<S&&>(stream);
+}
+
+inline ostream& operator<<(ostream& stream, const string& text)
+{
+    stream.Pad(text.data(), text.size(), false);
+    return stream;
+}
+inline ostream& operator<<(ostream& stream, string_view text)
+{
+    stream.Pad(text.data(), text.size(), false);
+    return stream;
+}
+
+inline ostream& endl(ostream& stream)
+{
+    stream.put('\n');
+    return stream.flush();
+}
+inline ostream& ends(ostream& stream)
+{
+    return stream.put('\0');
+}
+inline ostream& flush(ostream& stream)
+{
+    return stream.flush();
+}
+
+class istream : virtual public ios
+{
+public:
+    explicit istream(streambuf* buffer) : ios(buffer) {}
+    ~istream() override;
+
+    class sentry
+    {
+    public:
+        explicit sentry(istream& stream, bool noskip = false);
+        explicit operator bool() const
+        {
+            return ok_;
+        }
+
+    private:
+        bool ok_;
+    };
+
+    istream& operator>>(istream& (*manipulator)(istream&))
+    {
+        return manipulator(*this);
+    }
+    istream& operator>>(ios& (*manipulator)(ios&))
+    {
+        manipulator(*this);
+        return *this;
+    }
+    istream& operator>>(ios_base& (*manipulator)(ios_base&))
+    {
+        manipulator(*this);
+        return *this;
+    }
+    istream& operator>>(bool& value);
+    istream& operator>>(short& value);
+    istream& operator>>(unsigned short& value);
+    istream& operator>>(int& value);
+    istream& operator>>(unsigned& value);
+    istream& operator>>(long& value);
+    istream& operator>>(unsigned long& value);
+    istream& operator>>(long long& value);
+    istream& operator>>(unsigned long long& value);
+    istream& operator>>(float& value);
+    istream& operator>>(double& value);
+    istream& operator>>(long double& value)
+    {
+        double wide = 0;
+        *this >> wide;
+        if (!fail())
+            value = wide;
+        return *this;
+    }
+    istream& operator>>(void*& value);
+    istream& operator>>(streambuf* buffer);
+
+    streamsize gcount() const
+    {
+        return count_;
+    }
+    int_type get();
+    istream& get(char& c);
+    istream& get(char* target, streamsize size, char delimiter = '\n');
+    istream& get(streambuf& buffer, char delimiter = '\n');
+    istream& getline(char* target, streamsize size, char delimiter = '\n');
+    istream& ignore(streamsize count = 1, int_type delimiter = traits_type::eof());
+    int_type peek();
+    istream& read(char* target, streamsize count);
+    streamsize readsome(char* target, streamsize count);
+    istream& putback(char c);
+    istream& unget();
+    int sync();
+    streampos tellg();
+    istream& seekg(streampos position);
+    istream& seekg(streamoff offset, ios_base::seekdir way);
+
+protected:
+    istream(const istream&) = delete;
+    istream(istream&& other) noexcept
+    {
+        ios::move(other);
+    }
+    istream() = default;
+    void swap(istream& other) noexcept
+    {
+        ios::swap(other);
+        _FSTD::swap(count_, other.count_);
+    }
+
+private:
+    template <class T> istream& Integer(T& value);
+    streamsize count_ = 0;
+};
+
+istream& operator>>(istream& stream, char& c);
+istream& operator>>(istream& stream, signed char& c);
+istream& operator>>(istream& stream, unsigned char& c);
+istream& operator>>(istream& stream, char* target);
+istream& operator>>(istream& stream, string& target);
+istream& getline(istream& stream, string& target, char delimiter);
+inline istream& getline(istream& stream, string& target)
+{
+    return getline(stream, target, '\n');
+}
+istream& ws(istream& stream);
+
+template <class S, class V>
+    requires(!is_lvalue_reference_v<S> && is_base_of_v<istream, S> &&
+             requires(istream& s, V& v) { s >> v; })
+S&& operator>>(S&& stream, V& value)
+{
+    static_cast<istream&>(stream) >> value;
+    return static_cast<S&&>(stream);
+}
+
+class iostream : public istream, public ostream
+{
+public:
+    explicit iostream(streambuf* buffer) : ios(buffer) {}
+    ~iostream() override;
+
+protected:
+    iostream(const iostream&) = delete;
+    iostream(iostream&&) noexcept = default;
+    iostream() = default;
+    void swap(iostream& other) noexcept
+    {
+        istream::swap(other);
+    }
+};
+
+template <class T, class CharT = char, class Traits = char_traits<char>> class ostream_iterator
+{
+public:
+    using iterator_category = output_iterator_tag;
+    using value_type = void;
+    using difference_type = ptrdiff_t;
+    using pointer = void;
+    using reference = void;
+    using char_type = CharT;
+    using traits_type = Traits;
+    using ostream_type = ostream;
+
+    ostream_iterator(ostream& stream, const char* delimiter = nullptr)
+        : stream_(&stream), delimiter_(delimiter)
+    {
+    }
+    ostream_iterator& operator=(const T& value)
+    {
+        *stream_ << value;
+        if (delimiter_)
+            *stream_ << delimiter_;
+        return *this;
+    }
+    ostream_iterator& operator*()
+    {
+        return *this;
+    }
+    ostream_iterator& operator++()
+    {
+        return *this;
+    }
+    ostream_iterator& operator++(int)
+    {
+        return *this;
+    }
+
+private:
+    ostream* stream_;
+    const char* delimiter_;
+};
+
+template <class T, class CharT = char, class Traits = char_traits<char>, class Distance = ptrdiff_t>
+class istream_iterator
+{
+public:
+    using iterator_category = input_iterator_tag;
+    using value_type = T;
+    using difference_type = Distance;
+    using pointer = const T*;
+    using reference = const T&;
+    using char_type = CharT;
+    using traits_type = Traits;
+    using istream_type = istream;
+
+    constexpr istream_iterator() = default;
+    istream_iterator(istream& stream) : stream_(&stream)
+    {
+        Read();
+    }
+    const T& operator*() const
+    {
+        return value_;
+    }
+    const T* operator->() const
+    {
+        return &value_;
+    }
+    istream_iterator& operator++()
+    {
+        Read();
+        return *this;
+    }
+    istream_iterator operator++(int)
+    {
+        istream_iterator copy = *this;
+        Read();
+        return copy;
+    }
+    friend bool operator==(const istream_iterator& a, const istream_iterator& b)
+    {
+        return a.stream_ == b.stream_;
+    }
+
+private:
+    void Read()
+    {
+        if (stream_ && !(*stream_ >> value_))
+            stream_ = nullptr;
+    }
+    istream* stream_ = nullptr;
+    T value_{};
+};
+
+template <class CharT = char, class Traits = char_traits<char>> class istreambuf_iterator
+{
+public:
+    using iterator_category = input_iterator_tag;
+    using value_type = char;
+    using difference_type = ptrdiff_t;
+    using pointer = const char*;
+    using reference = char;
+    using char_type = char;
+    using traits_type = char_traits<char>;
+    using int_type = traits_type::int_type;
+    using streambuf_type = streambuf;
+    using istream_type = istream;
+
+    constexpr istreambuf_iterator() noexcept = default;
+    istreambuf_iterator(istream& stream) noexcept : buffer_(stream.rdbuf()) {}
+    istreambuf_iterator(streambuf* buffer) noexcept : buffer_(buffer) {}
+    char operator*() const
+    {
+        return static_cast<char>(buffer_->sgetc());
+    }
+    istreambuf_iterator& operator++()
+    {
+        buffer_->sbumpc();
+        return *this;
+    }
+    istreambuf_iterator operator++(int)
+    {
+        istreambuf_iterator copy = *this;
+        buffer_->sbumpc();
+        return copy;
+    }
+    bool equal(const istreambuf_iterator& other) const
+    {
+        return AtEnd() == other.AtEnd();
+    }
+    friend bool operator==(const istreambuf_iterator& a, const istreambuf_iterator& b)
+    {
+        return a.equal(b);
+    }
+
+private:
+    bool AtEnd() const
+    {
+        return buffer_ == nullptr || buffer_->sgetc() == traits_type::eof();
+    }
+    streambuf* buffer_ = nullptr;
+};
+
+template <class CharT = char, class Traits = char_traits<char>> class ostreambuf_iterator
+{
+public:
+    using iterator_category = output_iterator_tag;
+    using value_type = void;
+    using difference_type = ptrdiff_t;
+    using pointer = void;
+    using reference = void;
+    using char_type = char;
+    using traits_type = char_traits<char>;
+    ostreambuf_iterator(ostream& stream) noexcept : buffer_(stream.rdbuf()) {}
+    ostreambuf_iterator(streambuf* buffer) noexcept : buffer_(buffer) {}
+    ostreambuf_iterator& operator=(char c)
+    {
+        if (buffer_ && buffer_->sputc(c) == traits_type::eof())
+            buffer_ = nullptr;
+        return *this;
+    }
+    ostreambuf_iterator& operator*()
+    {
+        return *this;
+    }
+    ostreambuf_iterator& operator++()
+    {
+        return *this;
+    }
+    ostreambuf_iterator& operator++(int)
+    {
+        return *this;
+    }
+    bool failed() const noexcept
+    {
+        return buffer_ == nullptr;
+    }
+
+private:
+    streambuf* buffer_;
+};
+
+extern istream cin;
+extern ostream cout;
+extern ostream cerr;
+extern ostream clog;
+
+} // namespace FEATHEROS_STD_NAMESPACE
+
+#endif

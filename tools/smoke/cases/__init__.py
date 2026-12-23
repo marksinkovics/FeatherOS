@@ -13,6 +13,7 @@ from smoke.cases.clangxx_opt import ClangxxOpt, ClangxxReal
 from smoke.cases.compositor import Compositor
 from smoke.cases.compositor_hostile import CompositorHostile
 from smoke.cases.compositor_stats import CompositorStats
+from smoke.cases.cxx_corpus import CxxCorpus
 from smoke.cases.devux import DevUx
 from smoke.cases.dungeon import Dungeon
 from smoke.cases.elements import Elements
@@ -165,6 +166,11 @@ SWITCHES = {
         Clangxx,
         "Compile a C++ file with clang on the FEATHERTOOLS disk against our "
         "libcxx, link it with ld.lld and run it",
+    ),
+    "cxx-corpus": (
+        CxxCorpus,
+        "Compile and run a subset of tests/cxx with clang++ on the "
+        "FEATHERTOOLS disk",
     ),
     "clangxx-eh": (
         ClangxxEh,

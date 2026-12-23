@@ -205,7 +205,7 @@ public:
     {
         if (index >= size())
         {
-            __detail::LibraryAbort("span::at: index out of range");
+            __detail::ThrowOutOfRange("span::at: index out of range");
         }
         return m_data[index];
     }

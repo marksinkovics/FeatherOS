@@ -702,7 +702,7 @@ private:
     {
         if (index >= m_size)
         {
-            __detail::LibraryAbort("deque::at: the index is out of range");
+            __detail::ThrowOutOfRange("deque::at: the index is out of range");
         }
     }
 
@@ -710,7 +710,7 @@ private:
     {
         if (count > max_size())
         {
-            __detail::LibraryAbort("deque: the size exceeds max_size()");
+            __detail::ThrowLengthError("deque: the size exceeds max_size()");
         }
     }
 

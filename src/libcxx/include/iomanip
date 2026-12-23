@@ -1,0 +1,124 @@
+// -*- C++ -*-
+#ifndef FEATHEROS_LIBCXX_IOMANIP
+#define FEATHEROS_LIBCXX_IOMANIP
+
+#include "__featheros_config"
+#include "__iostreams"
+#include "ctime"
+
+namespace FEATHEROS_STD_NAMESPACE
+{
+namespace __detail
+{
+template <class T> struct Manipulator
+{
+    void (*apply)(ios_base&, T);
+    T value;
+};
+inline void ApplyWidth(ios_base& stream, int value)
+{
+    stream.width(value);
+}
+inline void ApplyPrecision(ios_base& stream, int value)
+{
+    stream.precision(value);
+}
+inline void ApplyFill(ios_base& stream, char value)
+{
+    static_cast<ios&>(stream).fill(value);
+}
+inline void ApplyBase(ios_base& stream, int value)
+{
+    stream.setf(value == 16  ? ios_base::hex
+                : value == 8 ? ios_base::oct
+                             : ios_base::dec,
+                ios_base::basefield);
+}
+inline void ApplySetFlags(ios_base& stream, ios_base::fmtflags value)
+{
+    stream.setf(value);
+}
+inline void ApplyResetFlags(ios_base& stream, ios_base::fmtflags value)
+{
+    stream.unsetf(value);
+}
+} // namespace __detail
+
+inline __detail::Manipulator<int> setw(int value)
+{
+    return {&__detail::ApplyWidth, value};
+}
+inline __detail::Manipulator<int> setprecision(int value)
+{
+    return {&__detail::ApplyPrecision, value};
+}
+inline __detail::Manipulator<char> setfill(char value)
+{
+    return {&__detail::ApplyFill, value};
+}
+inline __detail::Manipulator<int> setbase(int value)
+{
+    return {&__detail::ApplyBase, value};
+}
+inline __detail::Manipulator<ios_base::fmtflags> setiosflags(ios_base::fmtflags value)
+{
+    return {&__detail::ApplySetFlags, value};
+}
+inline __detail::Manipulator<ios_base::fmtflags> resetiosflags(ios_base::fmtflags value)
+{
+    return {&__detail::ApplyResetFlags, value};
+}
+template <class T> ostream& operator<<(ostream& stream, __detail::Manipulator<T> manipulator)
+{
+    manipulator.apply(stream, manipulator.value);
+    return stream;
+}
+template <class T> istream& operator>>(istream& stream, __detail::Manipulator<T> manipulator)
+{
+    manipulator.apply(stream, manipulator.value);
+    return stream;
+}
+
+struct __put_time
+{
+    const tm* time;
+    const char* format;
+};
+inline __put_time put_time(const tm* time, const char* format)
+{
+    return {time, format};
+}
+ostream& operator<<(ostream& stream, __put_time value);
+
+struct __get_time
+{
+    tm* time;
+    const char* format;
+};
+inline __get_time get_time(tm* time, const char* format)
+{
+    return {time, format};
+}
+istream& operator>>(istream& stream, __get_time value);
+
+struct __quoted
+{
+    const string* text;
+    string* target;
+    char delimiter;
+    char escape;
+};
+inline __quoted quoted(const string& text, char delimiter = '"', char escape = '\\')
+{
+    return {&text, nullptr, delimiter, escape};
+}
+inline __quoted quoted(string& text, char delimiter = '"', char escape = '\\')
+{
+    return {&text, &text, delimiter, escape};
+}
+ostream& operator<<(ostream& stream, __quoted value);
+istream& operator>>(istream& stream, __quoted value);
+
+} // namespace FEATHEROS_STD_NAMESPACE
+
+#endif

@@ -39,6 +39,7 @@ __BEGIN_DECLS
 // |x| above about 10^6.
 double fabs(double x);
 double copysign(double magnitude, double sign);
+double nan(const char* tag);
 double floor(double x);
 double ceil(double x);
 double trunc(double x);
@@ -80,6 +81,7 @@ double tanh(double x);
 
 float fabsf(float x);
 float copysignf(float magnitude, float sign);
+float nanf(const char* tag);
 float floorf(float x);
 float ceilf(float x);
 float truncf(float x);

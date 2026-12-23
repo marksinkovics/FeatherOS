@@ -4,6 +4,7 @@
 
 #include "__featheros_config"
 #include "__hash_base"
+#include "__library_errors"
 #include "__memory_base"
 #include "compare"
 #include "concepts"
@@ -422,7 +423,7 @@ private:
     {
         if (!m_engaged)
         {
-            __detail::LibraryAbort("optional::value: the optional is empty");
+            __detail::ThrowBadOptionalAccess();
         }
     }
 

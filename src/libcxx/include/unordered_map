@@ -189,7 +189,7 @@ template <class Key, class T, class Hash, class Pred, class Allocator> class uno
         const iterator position = find(key);
         if (position == end())
         {
-            __detail::LibraryAbort("unordered_map::at: the key is not in the map");
+            __detail::ThrowOutOfRange("unordered_map::at: the key is not in the map");
         }
         return position->second;
     }
@@ -198,7 +198,7 @@ template <class Key, class T, class Hash, class Pred, class Allocator> class uno
         const const_iterator position = find(key);
         if (position == end())
         {
-            __detail::LibraryAbort("unordered_map::at: the key is not in the map");
+            __detail::ThrowOutOfRange("unordered_map::at: the key is not in the map");
         }
         return position->second;
     }

@@ -4,6 +4,7 @@
 
 #include "__featheros_config"
 #include "__hash_base"
+#include "__library_errors"
 #include "__memory_base"
 #include "compare"
 #include "concepts"
@@ -12,7 +13,7 @@
 #include "type_traits"
 #include "utility"
 
-// No std::bind or its placeholders, no move_only_function, no searchers, and function has no
+// No move_only_function, no searchers, and function has no
 // target_type, which needs RTTI. Calling an empty function calls the library's abort hook
 // instead of throwing bad_function_call.
 
@@ -657,7 +658,7 @@ public:
     {
         if (m_operations == nullptr)
         {
-            __detail::LibraryAbort("bad_function_call: an empty std::function was called");
+            __detail::ThrowBadFunctionCall();
         }
         return m_operations->call(m_storage, _FSTD::forward<Args>(args)...);
     }
@@ -754,6 +755,109 @@ template <class Result, class... Args>
 void swap(function<Result(Args...)>& left, function<Result(Args...)>& right) noexcept
 {
     left.swap(right);
+}
+
+namespace __detail
+{
+template <int N> struct BindPlaceholder
+{
+};
+} // namespace __detail
+
+template <class T> struct is_placeholder : integral_constant<int, 0>
+{
+};
+template <int N> struct is_placeholder<__detail::BindPlaceholder<N>> : integral_constant<int, N>
+{
+};
+template <class T> inline constexpr int is_placeholder_v = is_placeholder<T>::value;
+
+template <class T> struct is_bind_expression : false_type
+{
+};
+template <class T> inline constexpr bool is_bind_expression_v = is_bind_expression<T>::value;
+
+namespace placeholders
+{
+inline constexpr __detail::BindPlaceholder<1> _1;
+inline constexpr __detail::BindPlaceholder<2> _2;
+inline constexpr __detail::BindPlaceholder<3> _3;
+inline constexpr __detail::BindPlaceholder<4> _4;
+inline constexpr __detail::BindPlaceholder<5> _5;
+inline constexpr __detail::BindPlaceholder<6> _6;
+inline constexpr __detail::BindPlaceholder<7> _7;
+inline constexpr __detail::BindPlaceholder<8> _8;
+inline constexpr __detail::BindPlaceholder<9> _9;
+} // namespace placeholders
+
+namespace __detail
+{
+template <class F, class... BoundArgs> class BindExpression;
+}
+template <class F, class... BoundArgs>
+struct is_bind_expression<__detail::BindExpression<F, BoundArgs...>> : true_type
+{
+};
+
+namespace __detail
+{
+template <class Bound, class... CallArgs>
+decltype(auto) BindPick(Bound& bound, tuple<CallArgs...>& call)
+{
+    if constexpr (is_bind_expression_v<remove_cvref_t<Bound>>)
+        return _FSTD::apply([&](auto&&... all) -> decltype(auto)
+                            { return bound(_FSTD::forward<decltype(all)>(all)...); },
+                            _FSTD::move(call));
+    else if constexpr (is_placeholder_v<remove_cvref_t<Bound>> != 0)
+        return _FSTD::get<is_placeholder_v<remove_cvref_t<Bound>> - 1>(_FSTD::move(call));
+    else
+        return (bound);
+}
+
+template <class F, class... BoundArgs> class BindExpression
+{
+public:
+    template <class G, class... Args>
+    explicit BindExpression(G&& callable, Args&&... args)
+        : callable_(_FSTD::forward<G>(callable)), bound_(_FSTD::forward<Args>(args)...)
+    {
+    }
+    template <class... CallArgs> decltype(auto) operator()(CallArgs&&... args)
+    {
+        tuple<CallArgs&&...> call(_FSTD::forward<CallArgs>(args)...);
+        return Invoke(call, make_index_sequence<sizeof...(BoundArgs)>());
+    }
+    template <class... CallArgs> decltype(auto) operator()(CallArgs&&... args) const
+    {
+        tuple<CallArgs&&...> call(_FSTD::forward<CallArgs>(args)...);
+        return Invoke(call, make_index_sequence<sizeof...(BoundArgs)>());
+    }
+
+private:
+    template <class Call, size_t... I> decltype(auto) Invoke(Call& call, index_sequence<I...>)
+    {
+        return _FSTD::invoke(callable_, BindPick(_FSTD::get<I>(bound_), call)...);
+    }
+    template <class Call, size_t... I> decltype(auto) Invoke(Call& call, index_sequence<I...>) const
+    {
+        return _FSTD::invoke(callable_, BindPick(_FSTD::get<I>(bound_), call)...);
+    }
+
+    F callable_;
+    tuple<BoundArgs...> bound_;
+};
+} // namespace __detail
+
+template <class F, class... Args> auto bind(F&& callable, Args&&... args)
+{
+    return __detail::BindExpression<decay_t<F>, decay_t<Args>...>(_FSTD::forward<F>(callable),
+                                                                  _FSTD::forward<Args>(args)...);
+}
+template <class R, class F, class... Args> auto bind(F&& callable, Args&&... args)
+{
+    return [bound = bind(_FSTD::forward<F>(callable), _FSTD::forward<Args>(args)...)](
+               auto&&... call) mutable -> R
+    { return bound(_FSTD::forward<decltype(call)>(call)...); };
 }
 
 } // namespace FEATHEROS_STD_NAMESPACE

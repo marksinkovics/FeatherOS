@@ -1,0 +1,495 @@
+// -*- C++ -*-
+#ifndef FEATHEROS_LIBCXX_FORWARD_LIST
+#define FEATHEROS_LIBCXX_FORWARD_LIST
+
+#include "__featheros_config"
+#include "__iterator_base"
+#include "__memory_base"
+#include "algorithm"
+#include "compare"
+#include "initializer_list"
+#include "iterator"
+#include "limits"
+#include "memory"
+#include "type_traits"
+#include "utility"
+
+namespace FEATHEROS_STD_NAMESPACE
+{
+namespace __detail
+{
+struct ForwardLinks
+{
+    ForwardLinks* next;
+};
+template <class T> struct ForwardNode : ForwardLinks
+{
+    T value;
+    template <class... Args>
+    explicit ForwardNode(Args&&... args) : value(_FSTD::forward<Args>(args)...)
+    {
+    }
+};
+} // namespace __detail
+
+template <class T, class Allocator = allocator<T>> class forward_list
+{
+    using Node = __detail::ForwardNode<T>;
+    using Links = __detail::ForwardLinks;
+    using NodeAllocator = typename allocator_traits<Allocator>::template rebind_alloc<Node>;
+    using NodeTraits = allocator_traits<NodeAllocator>;
+
+public:
+    using value_type = T;
+    using allocator_type = Allocator;
+    using size_type = size_t;
+    using difference_type = ptrdiff_t;
+    using reference = T&;
+    using const_reference = const T&;
+
+    template <bool Const> class Iterator
+    {
+    public:
+        using iterator_category = forward_iterator_tag;
+        using value_type = T;
+        using difference_type = ptrdiff_t;
+        using pointer = conditional_t<Const, const T*, T*>;
+        using reference = conditional_t<Const, const T&, T&>;
+
+        Iterator() = default;
+        template <bool Other>
+            requires(Const && !Other)
+        Iterator(const Iterator<Other>& other) : at_(other.at_)
+        {
+        }
+        reference operator*() const
+        {
+            return static_cast<Node*>(at_)->value;
+        }
+        pointer operator->() const
+        {
+            return &static_cast<Node*>(at_)->value;
+        }
+        Iterator& operator++()
+        {
+            at_ = at_->next;
+            return *this;
+        }
+        Iterator operator++(int)
+        {
+            Iterator copy = *this;
+            at_ = at_->next;
+            return copy;
+        }
+        friend bool operator==(const Iterator& a, const Iterator& b)
+        {
+            return a.at_ == b.at_;
+        }
+
+    private:
+        friend class forward_list;
+        friend class Iterator<!Const>;
+        explicit Iterator(Links* at) : at_(at) {}
+        Links* at_ = nullptr;
+    };
+    using iterator = Iterator<false>;
+    using const_iterator = Iterator<true>;
+
+    forward_list() : forward_list(Allocator()) {}
+    explicit forward_list(const Allocator& allocator) : allocator_(allocator)
+    {
+        head_.next = nullptr;
+    }
+    explicit forward_list(size_type count, const Allocator& allocator = Allocator())
+        : forward_list(allocator)
+    {
+        for (; count; count--)
+            emplace_front();
+    }
+    forward_list(size_type count, const T& value, const Allocator& allocator = Allocator())
+        : forward_list(allocator)
+    {
+        for (; count; count--)
+            push_front(value);
+    }
+    template <__detail::ClassicInput I>
+    forward_list(I first, I last, const Allocator& allocator = Allocator())
+        : forward_list(allocator)
+    {
+        Append(first, last);
+    }
+    forward_list(const forward_list& other) : forward_list(other.begin(), other.end()) {}
+    forward_list(forward_list&& other) noexcept : forward_list(Allocator())
+    {
+        head_.next = other.head_.next;
+        other.head_.next = nullptr;
+    }
+    forward_list(initializer_list<T> items, const Allocator& allocator = Allocator())
+        : forward_list(items.begin(), items.end(), allocator)
+    {
+    }
+    ~forward_list()
+    {
+        clear();
+    }
+
+    forward_list& operator=(const forward_list& other)
+    {
+        if (this != &other)
+            assign(other.begin(), other.end());
+        return *this;
+    }
+    forward_list& operator=(forward_list&& other) noexcept
+    {
+        if (this != &other)
+        {
+            clear();
+            head_.next = other.head_.next;
+            other.head_.next = nullptr;
+        }
+        return *this;
+    }
+    forward_list& operator=(initializer_list<T> items)
+    {
+        assign(items.begin(), items.end());
+        return *this;
+    }
+    template <__detail::ClassicInput I> void assign(I first, I last)
+    {
+        clear();
+        Append(first, last);
+    }
+    void assign(size_type count, const T& value)
+    {
+        clear();
+        for (; count; count--)
+            push_front(value);
+    }
+    void assign(initializer_list<T> items)
+    {
+        assign(items.begin(), items.end());
+    }
+    allocator_type get_allocator() const noexcept
+    {
+        return allocator_;
+    }
+
+    iterator before_begin() noexcept
+    {
+        return iterator(&head_);
+    }
+    const_iterator before_begin() const noexcept
+    {
+        return const_iterator(Head());
+    }
+    const_iterator cbefore_begin() const noexcept
+    {
+        return before_begin();
+    }
+    iterator begin() noexcept
+    {
+        return iterator(head_.next);
+    }
+    const_iterator begin() const noexcept
+    {
+        return const_iterator(head_.next);
+    }
+    const_iterator cbegin() const noexcept
+    {
+        return begin();
+    }
+    iterator end() noexcept
+    {
+        return iterator(nullptr);
+    }
+    const_iterator end() const noexcept
+    {
+        return const_iterator(nullptr);
+    }
+    const_iterator cend() const noexcept
+    {
+        return end();
+    }
+
+    [[nodiscard]] bool empty() const noexcept
+    {
+        return head_.next == nullptr;
+    }
+    size_type max_size() const noexcept
+    {
+        return numeric_limits<size_type>::max() / sizeof(Node);
+    }
+    reference front()
+    {
+        return *begin();
+    }
+    const_reference front() const
+    {
+        return *begin();
+    }
+
+    void clear() noexcept
+    {
+        while (head_.next)
+            erase_after(before_begin());
+    }
+    template <class... Args> iterator emplace_after(const_iterator position, Args&&... args)
+    {
+        Node* node = NodeTraits::allocate(allocator_, 1);
+        ::new (static_cast<void*>(node)) Node(_FSTD::forward<Args>(args)...);
+        node->next = position.at_->next;
+        position.at_->next = node;
+        return iterator(node);
+    }
+    iterator insert_after(const_iterator position, const T& value)
+    {
+        return emplace_after(position, value);
+    }
+    iterator insert_after(const_iterator position, T&& value)
+    {
+        return emplace_after(position, _FSTD::move(value));
+    }
+    iterator insert_after(const_iterator position, size_type count, const T& value)
+    {
+        iterator at(position.at_);
+        for (; count; count--)
+            at = emplace_after(at, value);
+        return at;
+    }
+    template <__detail::ClassicInput I>
+    iterator insert_after(const_iterator position, I first, I last)
+    {
+        iterator at(position.at_);
+        for (; first != last; ++first)
+            at = emplace_after(at, *first);
+        return at;
+    }
+    iterator insert_after(const_iterator position, initializer_list<T> items)
+    {
+        return insert_after(position, items.begin(), items.end());
+    }
+    iterator erase_after(const_iterator position)
+    {
+        Node* node = static_cast<Node*>(position.at_->next);
+        position.at_->next = node->next;
+        iterator next(node->next);
+        node->~Node();
+        NodeTraits::deallocate(allocator_, node, 1);
+        return next;
+    }
+    iterator erase_after(const_iterator position, const_iterator last)
+    {
+        while (position.at_->next != last.at_)
+            erase_after(position);
+        return iterator(last.at_);
+    }
+    void push_front(const T& value)
+    {
+        emplace_after(before_begin(), value);
+    }
+    void push_front(T&& value)
+    {
+        emplace_after(before_begin(), _FSTD::move(value));
+    }
+    template <class... Args> reference emplace_front(Args&&... args)
+    {
+        return *emplace_after(before_begin(), _FSTD::forward<Args>(args)...);
+    }
+    void pop_front()
+    {
+        erase_after(before_begin());
+    }
+    void resize(size_type count)
+    {
+        iterator at = before_begin();
+        while (count && at.at_->next)
+        {
+            ++at;
+            count--;
+        }
+        if (at.at_->next)
+            erase_after(at, end());
+        else
+            for (; count; count--)
+                at = emplace_after(at);
+    }
+    void swap(forward_list& other) noexcept
+    {
+        Links* mine = head_.next;
+        head_.next = other.head_.next;
+        other.head_.next = mine;
+    }
+
+    void splice_after(const_iterator position, forward_list& other)
+    {
+        splice_after(position, other, other.before_begin(), other.end());
+    }
+    void splice_after(const_iterator position, forward_list&& other)
+    {
+        splice_after(position, other);
+    }
+    void splice_after(const_iterator position, forward_list& other, const_iterator it)
+    {
+        const_iterator next = it;
+        ++next;
+        splice_after(position, other, it, ++next);
+    }
+    void splice_after(const_iterator position, forward_list&& other, const_iterator it)
+    {
+        splice_after(position, other, it);
+    }
+    void splice_after(const_iterator position, forward_list&, const_iterator first,
+                      const_iterator last)
+    {
+        Links* before = first.at_;
+        Links* moved = before->next;
+        if (moved == last.at_)
+            return;
+        Links* tail = moved;
+        while (tail->next != last.at_)
+            tail = tail->next;
+        before->next = last.at_;
+        tail->next = position.at_->next;
+        position.at_->next = moved;
+    }
+    void splice_after(const_iterator position, forward_list&& other, const_iterator first,
+                      const_iterator last)
+    {
+        splice_after(position, other, first, last);
+    }
+
+    size_type remove(const T& value)
+    {
+        return remove_if([&](const T& item) { return item == value; });
+    }
+    template <class Predicate> size_type remove_if(Predicate predicate)
+    {
+        size_type removed = 0;
+        for (iterator at = before_begin(); at.at_->next;)
+        {
+            if (predicate(static_cast<Node*>(at.at_->next)->value))
+            {
+                erase_after(at);
+                removed++;
+            }
+            else
+                ++at;
+        }
+        return removed;
+    }
+    size_type unique()
+    {
+        return unique(equal_to<T>());
+    }
+    template <class Predicate> size_type unique(Predicate predicate)
+    {
+        size_type removed = 0;
+        for (iterator at = begin(); at.at_ && at.at_->next;)
+        {
+            if (predicate(*at, static_cast<Node*>(at.at_->next)->value))
+            {
+                erase_after(at);
+                removed++;
+            }
+            else
+                ++at;
+        }
+        return removed;
+    }
+    void reverse() noexcept
+    {
+        Links* previous = nullptr;
+        Links* at = head_.next;
+        while (at)
+        {
+            Links* next = at->next;
+            at->next = previous;
+            previous = at;
+            at = next;
+        }
+        head_.next = previous;
+    }
+    void merge(forward_list& other)
+    {
+        merge(other, less<T>());
+    }
+    void merge(forward_list&& other)
+    {
+        merge(other, less<T>());
+    }
+    template <class Compare> void merge(forward_list&& other, Compare compare)
+    {
+        merge(other, compare);
+    }
+    template <class Compare> void merge(forward_list& other, Compare compare)
+    {
+        if (this == &other)
+            return;
+        iterator at = before_begin();
+        while (other.head_.next)
+        {
+            if (!at.at_->next || compare(other.front(), static_cast<Node*>(at.at_->next)->value))
+            {
+                splice_after(at, other, other.before_begin(), ++iterator(other.head_.next));
+                ++at;
+            }
+            else
+                ++at;
+        }
+    }
+    void sort()
+    {
+        sort(less<T>());
+    }
+    template <class Compare> void sort(Compare compare)
+    {
+        if (!head_.next || !head_.next->next)
+            return;
+        Links* slow = &head_;
+        Links* fast = head_.next;
+        while (fast && fast->next)
+        {
+            slow = slow->next;
+            fast = fast->next->next;
+        }
+        forward_list upper(allocator_);
+        upper.head_.next = slow->next;
+        slow->next = nullptr;
+        sort(compare);
+        upper.sort(compare);
+        merge(upper, compare);
+    }
+
+    friend bool operator==(const forward_list& a, const forward_list& b)
+    {
+        auto x = a.begin();
+        auto y = b.begin();
+        for (; x != a.end() && y != b.end(); ++x, ++y)
+            if (!(*x == *y))
+                return false;
+        return x == a.end() && y == b.end();
+    }
+    friend void swap(forward_list& a, forward_list& b) noexcept
+    {
+        a.swap(b);
+    }
+
+private:
+    Links* Head() const
+    {
+        return const_cast<Links*>(&head_);
+    }
+    template <class I> void Append(I first, I last)
+    {
+        iterator at = before_begin();
+        for (; first != last; ++first)
+            at = emplace_after(at, *first);
+    }
+
+    NodeAllocator allocator_;
+    Links head_;
+};
+
+} // namespace FEATHEROS_STD_NAMESPACE
+
+#endif

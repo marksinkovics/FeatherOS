@@ -1,4 +1,11 @@
+#include <exception>
+#include <any>
+#include <functional>
+#include <memory>
+#include <new>
+#include <optional>
 #include <stdexcept>
+#include <variant>
 #include <stdlib.h>
 #include <string.h>
 

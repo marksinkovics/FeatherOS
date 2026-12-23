@@ -1,0 +1,10 @@
+#pragma once
+
+#include <locale.h>
+
+namespace FEATHEROS_STD_NAMESPACE
+{
+using ::lconv;
+using ::localeconv;
+using ::setlocale;
+} // namespace FEATHEROS_STD_NAMESPACE

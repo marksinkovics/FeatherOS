@@ -4,6 +4,7 @@
 
 #include "__featheros_config"
 #include "__hash_base"
+#include "__library_errors"
 #include "__memory_base"
 #include "compare"
 #include "concepts"
@@ -441,7 +442,7 @@ template <size_t Index, class Variant> constexpr auto&& VariantGet(Variant&& val
 {
     if (value.index() != Index)
     {
-        LibraryAbort("variant: get of an alternative the variant does not hold");
+        ThrowBadVariantAccess();
     }
     return __detail::UnionGet<Index>(_FSTD::forward<Variant>(value).__storage);
 }
@@ -729,7 +730,7 @@ constexpr Result VisitVariants(F&& function, First&& first, Rest&&... rest)
 {
     if (first.valueless_by_exception())
     {
-        LibraryAbort("variant: visit of a valueless variant");
+        ThrowBadVariantAccess();
     }
     return __detail::Dispatch<variant_size_v<remove_cvref_t<First>>, Result>(
         first.index(),

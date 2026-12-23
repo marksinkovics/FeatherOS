@@ -1,0 +1,423 @@
+#pragma once
+
+#include "cmath"
+#include "cstddef"
+#include "cstdint"
+#include "initializer_list"
+#include "limits"
+#include <stdlib.h>
+#include "type_traits"
+
+namespace FEATHEROS_STD_NAMESPACE
+{
+
+template <class UInt, UInt A, UInt C, UInt M> class linear_congruential_engine
+{
+public:
+    using result_type = UInt;
+    static constexpr UInt multiplier = A;
+    static constexpr UInt increment = C;
+    static constexpr UInt modulus = M;
+    static constexpr UInt default_seed = 1;
+
+    constexpr linear_congruential_engine() : state_(default_seed) {}
+    explicit constexpr linear_congruential_engine(UInt seed)
+    {
+        this->seed(seed);
+    }
+
+    constexpr void seed(UInt value = default_seed)
+    {
+        UInt reduced = M == 0 ? value : value % M;
+        state_ = (C % (M == 0 ? 1 : M) == 0 && reduced == 0) ? 1 : reduced;
+    }
+    constexpr UInt operator()()
+    {
+        unsigned long long next = static_cast<unsigned long long>(A) * state_ + C;
+        state_ = M == 0 ? static_cast<UInt>(next) : static_cast<UInt>(next % M);
+        return state_;
+    }
+    constexpr void discard(unsigned long long count)
+    {
+        while (count--)
+            (*this)();
+    }
+    static constexpr UInt min()
+    {
+        return C == 0 ? 1 : 0;
+    }
+    static constexpr UInt max()
+    {
+        return M == 0 ? numeric_limits<UInt>::max() : M - 1;
+    }
+    friend constexpr bool operator==(const linear_congruential_engine& a,
+                                     const linear_congruential_engine& b)
+    {
+        return a.state_ == b.state_;
+    }
+
+private:
+    UInt state_;
+};
+
+using minstd_rand0 = linear_congruential_engine<uint_fast32_t, 16807, 0, 2147483647>;
+using minstd_rand = linear_congruential_engine<uint_fast32_t, 48271, 0, 2147483647>;
+
+template <class UInt, size_t W, size_t N, size_t M, size_t R, UInt A, size_t U, UInt D, size_t S,
+          UInt B, size_t T, UInt C, size_t L, UInt F>
+class mersenne_twister_engine
+{
+public:
+    using result_type = UInt;
+    static constexpr size_t word_size = W;
+    static constexpr size_t state_size = N;
+    static constexpr UInt default_seed = 5489u;
+
+    mersenne_twister_engine()
+    {
+        seed(default_seed);
+    }
+    explicit mersenne_twister_engine(UInt value)
+    {
+        seed(value);
+    }
+
+    void seed(UInt value = default_seed)
+    {
+        state_[0] = value & WordMask();
+        for (size_t i = 1; i < N; i++)
+            state_[i] = (F * (state_[i - 1] ^ (state_[i - 1] >> (W - 2))) + i) & WordMask();
+        index_ = N;
+    }
+    UInt operator()()
+    {
+        if (index_ >= N)
+            Twist();
+        UInt y = state_[index_++];
+        y ^= (y >> U) & D;
+        y ^= (y << S) & B;
+        y ^= (y << T) & C;
+        y ^= y >> L;
+        return y & WordMask();
+    }
+    void discard(unsigned long long count)
+    {
+        while (count--)
+            (*this)();
+    }
+    static constexpr UInt min()
+    {
+        return 0;
+    }
+    static constexpr UInt max()
+    {
+        return WordMask();
+    }
+
+private:
+    static constexpr UInt WordMask()
+    {
+        return ~UInt(0) >> (sizeof(UInt) * 8 - W);
+    }
+    void Twist()
+    {
+        constexpr UInt upper = (~UInt(0) << R) & WordMask();
+        constexpr UInt lower = ~upper & WordMask();
+        for (size_t i = 0; i < N; i++)
+        {
+            UInt x = (state_[i] & upper) | (state_[(i + 1) % N] & lower);
+            UInt next = x >> 1;
+            if (x & 1)
+                next ^= A;
+            state_[i] = state_[(i + M) % N] ^ next;
+        }
+        index_ = 0;
+    }
+
+    UInt state_[N];
+    size_t index_;
+};
+
+using mt19937 = mersenne_twister_engine<uint_fast32_t, 32, 624, 397, 31, 0x9908b0df, 11, 0xffffffff,
+                                        7, 0x9d2c5680, 15, 0xefc60000, 18, 1812433253>;
+using mt19937_64 = mersenne_twister_engine<uint_fast64_t, 64, 312, 156, 31, 0xb5026f5aa96619e9ULL,
+                                           29, 0x5555555555555555ULL, 17, 0x71d67fffeda60000ULL, 37,
+                                           0xfff7eee000000000ULL, 43, 6364136223846793005ULL>;
+
+class random_device
+{
+public:
+    using result_type = unsigned;
+    random_device() = default;
+    explicit random_device(const char*) {}
+    unsigned operator()()
+    {
+        unsigned value;
+        arc4random_buf(&value, sizeof(value));
+        return value;
+    }
+    double entropy() const noexcept
+    {
+        return 0.0;
+    }
+    static constexpr unsigned min()
+    {
+        return 0;
+    }
+    static constexpr unsigned max()
+    {
+        return 0xffffffffu;
+    }
+};
+
+class seed_seq
+{
+public:
+    using result_type = uint_least32_t;
+    seed_seq() = default;
+    template <class It> seed_seq(It first, It last)
+    {
+        for (; first != last; ++first)
+            Add(static_cast<uint_least32_t>(*first));
+    }
+    seed_seq(initializer_list<uint_least32_t> values) : seed_seq(values.begin(), values.end()) {}
+    template <class It> void generate(It first, It last) const
+    {
+        uint_least32_t mix = 0x9e3779b9u;
+        for (size_t i = 0; i < count_; i++)
+            mix = (mix ^ values_[i]) * 1664525u + 1013904223u;
+        for (; first != last; ++first)
+        {
+            mix = mix * 1664525u + 1013904223u;
+            *first = mix;
+        }
+    }
+    size_t size() const
+    {
+        return count_;
+    }
+
+private:
+    void Add(uint_least32_t value)
+    {
+        if (count_ < 16)
+            values_[count_++] = value;
+    }
+    uint_least32_t values_[16] = {};
+    size_t count_ = 0;
+};
+
+namespace __detail
+{
+template <class G> double Canonical(G& generator)
+{
+    double range = static_cast<double>(G::max()) - static_cast<double>(G::min()) + 1.0;
+    double sum = static_cast<double>(generator() - G::min()) / range;
+    if (range < 4294967296.0)
+        sum += static_cast<double>(generator() - G::min()) / (range * range);
+    return sum < 1.0 ? sum : 0.9999999999999999;
+}
+} // namespace __detail
+
+template <class T = int> class uniform_int_distribution
+{
+public:
+    using result_type = T;
+    uniform_int_distribution() : low_(0), high_(numeric_limits<T>::max()) {}
+    uniform_int_distribution(T low, T high = numeric_limits<T>::max()) : low_(low), high_(high) {}
+    template <class G> T operator()(G& generator)
+    {
+        return (*this)(generator, low_, high_);
+    }
+    T a() const
+    {
+        return low_;
+    }
+    T b() const
+    {
+        return high_;
+    }
+    T min() const
+    {
+        return low_;
+    }
+    T max() const
+    {
+        return high_;
+    }
+    void reset() {}
+
+private:
+    template <class G> T operator()(G& generator, T low, T high)
+    {
+        using U = unsigned long long;
+        U span = static_cast<U>(high) - static_cast<U>(low);
+        if (span == 0)
+            return low;
+        U range = static_cast<U>(G::max()) - static_cast<U>(G::min());
+        U value;
+        if (range >= span)
+        {
+            U buckets = range == ~U(0) ? 0 : range + 1;
+            U limit = span == ~U(0) ? range : (buckets ? buckets - buckets % (span + 1) : 0);
+            do
+            {
+                value = static_cast<U>(generator()) - static_cast<U>(G::min());
+            } while (buckets && value >= limit);
+            value = span == ~U(0) ? value : value % (span + 1);
+        }
+        else
+        {
+            value = 0;
+            U scale = range + 1;
+            U covered = 0;
+            while (covered < span)
+            {
+                value = value * scale + (static_cast<U>(generator()) - static_cast<U>(G::min()));
+                covered = covered * scale + range;
+            }
+            value %= span + 1;
+        }
+        return static_cast<T>(static_cast<U>(low) + value);
+    }
+    T low_;
+    T high_;
+};
+
+template <class T = double> class uniform_real_distribution
+{
+public:
+    using result_type = T;
+    uniform_real_distribution() : low_(0), high_(1) {}
+    uniform_real_distribution(T low, T high = 1) : low_(low), high_(high) {}
+    template <class G> T operator()(G& generator)
+    {
+        return static_cast<T>(low_ + (high_ - low_) * __detail::Canonical(generator));
+    }
+    T a() const
+    {
+        return low_;
+    }
+    T b() const
+    {
+        return high_;
+    }
+    T min() const
+    {
+        return low_;
+    }
+    T max() const
+    {
+        return high_;
+    }
+    void reset() {}
+
+private:
+    T low_;
+    T high_;
+};
+
+class bernoulli_distribution
+{
+public:
+    using result_type = bool;
+    bernoulli_distribution() : p_(0.5) {}
+    explicit bernoulli_distribution(double p) : p_(p) {}
+    template <class G> bool operator()(G& generator)
+    {
+        return __detail::Canonical(generator) < p_;
+    }
+    double p() const
+    {
+        return p_;
+    }
+    void reset() {}
+
+private:
+    double p_;
+};
+
+template <class T = double> class normal_distribution
+{
+public:
+    using result_type = T;
+    normal_distribution() : mean_(0), sigma_(1) {}
+    explicit normal_distribution(T mean, T sigma = 1) : mean_(mean), sigma_(sigma) {}
+    template <class G> T operator()(G& generator)
+    {
+        if (spare_)
+        {
+            spare_ = false;
+            return static_cast<T>(mean_ + sigma_ * saved_);
+        }
+        double u, v, s;
+        do
+        {
+            u = 2.0 * __detail::Canonical(generator) - 1.0;
+            v = 2.0 * __detail::Canonical(generator) - 1.0;
+            s = u * u + v * v;
+        } while (s >= 1.0 || s == 0.0);
+        double factor = ::sqrt(-2.0 * ::log(s) / s);
+        saved_ = v * factor;
+        spare_ = true;
+        return static_cast<T>(mean_ + sigma_ * u * factor);
+    }
+    T mean() const
+    {
+        return mean_;
+    }
+    T stddev() const
+    {
+        return sigma_;
+    }
+    void reset()
+    {
+        spare_ = false;
+    }
+
+private:
+    T mean_;
+    T sigma_;
+    double saved_ = 0;
+    bool spare_ = false;
+};
+
+template <class T = int> class discrete_distribution
+{
+public:
+    using result_type = T;
+    discrete_distribution() : count_(1)
+    {
+        weights_[0] = 1;
+    }
+    template <class It> discrete_distribution(It first, It last) : count_(0)
+    {
+        for (; first != last && count_ < MaxWeights; ++first)
+            weights_[count_++] = static_cast<double>(*first);
+    }
+    discrete_distribution(initializer_list<double> list)
+        : discrete_distribution(list.begin(), list.end())
+    {
+    }
+    template <class G> T operator()(G& generator)
+    {
+        double total = 0;
+        for (size_t i = 0; i < count_; i++)
+            total += weights_[i];
+        double pick = __detail::Canonical(generator) * total;
+        for (size_t i = 0; i < count_; i++)
+        {
+            if (pick < weights_[i])
+                return static_cast<T>(i);
+            pick -= weights_[i];
+        }
+        return static_cast<T>(count_ - 1);
+    }
+
+private:
+    static constexpr size_t MaxWeights = 64;
+    double weights_[MaxWeights];
+    size_t count_;
+};
+
+} // namespace FEATHEROS_STD_NAMESPACE

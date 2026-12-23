@@ -182,6 +182,7 @@ Every function exists for `double` and, with an `f` suffix, `float`, except `fre
 - **Within 1–3 units in the last place of glibc (`erf`: up to 6):** `exp exp2 log log2 log10 log1p erf pow sin cos tan asin acos atan atan2 sinh cosh tanh hypot`
 
 Also provided:
+- `nan(const char*)` and `nanf(const char*)` (the tag is ignored; they return the default quiet NaN)
 - the classification macros: `fpclassify isnan isinf isfinite isnormal signbit`
 - `HUGE_VAL`, `INFINITY` and `NAN`
 - the common `M_*` constants
@@ -328,6 +329,10 @@ A `pid` of -1 waits for any child `posix_spawn` started, 0 for one in the caller
 ### `strings.h`
 
 `strcasecmp` and `strncasecmp`, for ASCII.
+
+### C++ library headers added in `src/libcxx/include`
+
+`<list>`, `<forward_list>`, `<any>`, `<random>` (`mt19937`, `mt19937_64`, `minstd_rand`, `minstd_rand0`, `random_device`, `seed_seq`, uniform, normal, Bernoulli and discrete distributions), `<clocale>`, `<locale>` (a stub), `std::bind` with placeholders in `<functional>`, and the narrow-character stream family `<iostream>`, `<istream>`, `<ostream>`, `<ios>`, `<streambuf>`, `<sstream>`, `<fstream>`, `<iomanip>`. Not present: `<filesystem>`, `<future>`, `<ranges>`, `<regex>`, wide streams. The streams need `libfeatheros_eh.a` at link time (RTTI). Details: `docs/plans/cxx-gaps.md`.
 
 ### `regex.h`
 

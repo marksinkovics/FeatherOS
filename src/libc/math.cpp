@@ -70,6 +70,16 @@ double fabs(double x)
     return Math::Abs(x);
 }
 
+double nan(const char*)
+{
+    return __builtin_nan("");
+}
+
+float nanf(const char*)
+{
+    return __builtin_nanf("");
+}
+
 double copysign(double magnitude, double sign)
 {
     return Math::CopySign(magnitude, sign);

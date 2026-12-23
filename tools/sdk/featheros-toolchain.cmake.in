@@ -23,7 +23,13 @@ set(CMAKE_C_FLAGS_INIT "${FEATHEROS_SDK_FLAGS} ${FEATHEROS_SDK_INCLUDES}")
 # -DFEATHEROS_EXCEPTIONS=ON builds C++ with -fexceptions -frtti and links lib/libfeatheros_eh.a
 # (the unwinder, the exception runtime and the std:: classes that need RTTI); the SDK has it only
 # when ./build.sh sdk found a Swift toolchain's clang to build it with.
-option(FEATHEROS_EXCEPTIONS "C++ exceptions and RTTI" OFF)
+# The stream classes carry RTTI, so exceptions are on whenever the SDK has the runtime.
+if (EXISTS "${FEATHEROS_SDK_ROOT}/lib/libfeatheros_eh.a")
+    set(FEATHEROS_EXCEPTIONS_DEFAULT ON)
+else ()
+    set(FEATHEROS_EXCEPTIONS_DEFAULT OFF)
+endif ()
+option(FEATHEROS_EXCEPTIONS "C++ exceptions and RTTI" ${FEATHEROS_EXCEPTIONS_DEFAULT})
 if (FEATHEROS_EXCEPTIONS)
     if (NOT EXISTS "${FEATHEROS_SDK_ROOT}/lib/libfeatheros_eh.a")
         message(FATAL_ERROR "this SDK has no lib/libfeatheros_eh.a (build it with ./build.sh --arch @ARCH@ sdk and a Swift toolchain)")
@@ -45,7 +51,7 @@ set(CMAKE_CXX_FLAGS_RELEASE_INIT "-O2")
 # part; the linker takes from them only what a program uses. libfeatheros_eh.a must come before
 # libfeatheros_cxx.a: it carries its own exception.o, which then satisfies std::terminate.
 set(FEATHEROS_SDK_LINK "-pie -Wl,--no-dynamic-linker -Wl,-z,text -Wl,-T,${FEATHEROS_SDK_ROOT}/lib/linker.ld -Wl,-e,_start -Wl,--build-id=none -Wl,-z,max-page-size=0x1000")
-set(FEATHEROS_SDK_LIBS "${FEATHEROS_SDK_ROOT}/lib/libfeatheros_user.a ${FEATHEROS_SDK_EH_LIB} ${FEATHEROS_SDK_ROOT}/lib/libfeatheros_cxx.a ${FEATHEROS_SDK_ROOT}/lib/libfeatheros_c.a")
+set(FEATHEROS_SDK_LIBS "${FEATHEROS_SDK_ROOT}/lib/libfeatheros_user.a ${FEATHEROS_SDK_EH_LIB} ${FEATHEROS_SDK_ROOT}/lib/libfeatheros_cxx.a ${FEATHEROS_SDK_EH_LIB} ${FEATHEROS_SDK_ROOT}/lib/libfeatheros_c.a")
 foreach (language C CXX)
     set(CMAKE_${language}_LINK_EXECUTABLE
         "<CMAKE_${language}_COMPILER> <FLAGS> <CMAKE_${language}_LINK_FLAGS> <LINK_FLAGS> ${FEATHEROS_SDK_LINK} ${FEATHEROS_SDK_ROOT}/lib/crt0.o <OBJECTS> -o <TARGET> <LINK_LIBRARIES> ${FEATHEROS_SDK_LIBS}")

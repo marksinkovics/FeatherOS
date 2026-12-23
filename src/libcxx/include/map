@@ -230,7 +230,7 @@ public:
         const iterator position = find(key);
         if (position == end())
         {
-            __detail::LibraryAbort("map::at: the key is not in the map");
+            __detail::ThrowOutOfRange("map::at: the key is not in the map");
         }
         return position->second;
     }
@@ -239,7 +239,7 @@ public:
         const const_iterator position = find(key);
         if (position == end())
         {
-            __detail::LibraryAbort("map::at: the key is not in the map");
+            __detail::ThrowOutOfRange("map::at: the key is not in the map");
         }
         return position->second;
     }

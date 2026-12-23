@@ -4,6 +4,7 @@
 
 #include "__featheros_config"
 #include "__hash_base"
+#include "__library_errors"
 #include "__iterator_base"
 #include "__memory_base"
 #include "compare"
@@ -50,7 +51,7 @@ public:
         static_assert(sizeof(T) != 0, "allocator needs a complete type");
         if (count > static_cast<size_t>(-1) / sizeof(T))
         {
-            __detail::LibraryAbort("allocator::allocate: the size overflows");
+            __detail::ThrowBadArrayNewLength();
         }
         if (__builtin_is_constant_evaluated())
         {
@@ -1324,7 +1325,7 @@ public:
     {
         if (other.m_count == nullptr || !other.m_count->TryAddOwner())
         {
-            __detail::LibraryAbort("bad_weak_ptr: shared_ptr from an expired weak_ptr");
+            __detail::ThrowBadWeakPtr();
         }
         m_count = other.m_count;
         m_pointer = other.m_pointer;

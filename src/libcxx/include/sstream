@@ -1,0 +1,132 @@
+// -*- C++ -*-
+#ifndef FEATHEROS_LIBCXX_SSTREAM
+#define FEATHEROS_LIBCXX_SSTREAM
+
+#include "__featheros_config"
+#include "__iostreams"
+#include "string"
+
+namespace FEATHEROS_STD_NAMESPACE
+{
+
+class stringbuf : public streambuf
+{
+public:
+    explicit stringbuf(ios_base::openmode mode = ios_base::in | ios_base::out) : mode_(mode)
+    {
+        Setup();
+    }
+    explicit stringbuf(const string& text, ios_base::openmode mode = ios_base::in | ios_base::out)
+        : buffer_(text), mode_(mode), size_(text.size())
+    {
+        Setup();
+    }
+    ~stringbuf() override;
+
+    string str() const;
+    void str(const string& text);
+
+protected:
+    int_type underflow() override;
+    int_type pbackfail(int_type c = traits_type::eof()) override;
+    int_type overflow(int_type c = traits_type::eof()) override;
+    pos_type seekoff(off_type offset, ios_base::seekdir way, ios_base::openmode which) override;
+    pos_type seekpos(pos_type position, ios_base::openmode which) override;
+    streamsize showmanyc() override;
+
+private:
+    void Setup();
+    void Refresh();
+    string buffer_;
+    ios_base::openmode mode_;
+    size_t size_ = 0;
+};
+
+class istringstream : public istream
+{
+public:
+    explicit istringstream(ios_base::openmode mode = ios_base::in)
+        : ios(&buffer_), istream(&buffer_), buffer_(mode | ios_base::in)
+    {
+    }
+    explicit istringstream(const string& text, ios_base::openmode mode = ios_base::in)
+        : ios(&buffer_), istream(&buffer_), buffer_(text, mode | ios_base::in)
+    {
+    }
+    stringbuf* rdbuf() const
+    {
+        return const_cast<stringbuf*>(&buffer_);
+    }
+    string str() const
+    {
+        return buffer_.str();
+    }
+    void str(const string& text)
+    {
+        buffer_.str(text);
+    }
+
+private:
+    stringbuf buffer_;
+};
+
+class ostringstream : public ostream
+{
+public:
+    explicit ostringstream(ios_base::openmode mode = ios_base::out)
+        : ios(&buffer_), ostream(&buffer_), buffer_(mode | ios_base::out)
+    {
+    }
+    explicit ostringstream(const string& text, ios_base::openmode mode = ios_base::out)
+        : ios(&buffer_), ostream(&buffer_), buffer_(text, mode | ios_base::out)
+    {
+    }
+    stringbuf* rdbuf() const
+    {
+        return const_cast<stringbuf*>(&buffer_);
+    }
+    string str() const
+    {
+        return buffer_.str();
+    }
+    void str(const string& text)
+    {
+        buffer_.str(text);
+    }
+
+private:
+    stringbuf buffer_;
+};
+
+class stringstream : public iostream
+{
+public:
+    explicit stringstream(ios_base::openmode mode = ios_base::in | ios_base::out)
+        : ios(&buffer_), iostream(&buffer_), buffer_(mode)
+    {
+    }
+    explicit stringstream(const string& text,
+                          ios_base::openmode mode = ios_base::in | ios_base::out)
+        : ios(&buffer_), iostream(&buffer_), buffer_(text, mode)
+    {
+    }
+    stringbuf* rdbuf() const
+    {
+        return const_cast<stringbuf*>(&buffer_);
+    }
+    string str() const
+    {
+        return buffer_.str();
+    }
+    void str(const string& text)
+    {
+        buffer_.str(text);
+    }
+
+private:
+    stringbuf buffer_;
+};
+
+} // namespace FEATHEROS_STD_NAMESPACE
+
+#endif

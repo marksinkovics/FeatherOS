@@ -1,0 +1,10 @@
+// -*- C++ -*-
+#ifndef FEATHEROS_LIBCXX_IOSTREAM
+#define FEATHEROS_LIBCXX_IOSTREAM
+#include "__iostreams"
+
+namespace FEATHEROS_STD_NAMESPACE
+{
+static ios_base::Init ios_base_init;
+}
+#endif

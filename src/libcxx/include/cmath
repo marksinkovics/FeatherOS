@@ -103,6 +103,9 @@ inline constexpr bool MathNeedsPromotion =
 #define __FEATHEROS_CMATH_LONG_2(name)
 #endif
 
+using ::nan;
+using ::nanf;
+
 __FEATHEROS_CMATH_FLOAT_1(fabs)
 __FEATHEROS_CMATH_LONG_1(fabs)
 __FEATHEROS_CMATH_FLOAT_1(floor)

@@ -1,0 +1,5 @@
+// -*- C++ -*-
+#ifndef FEATHEROS_LIBCXX_OSTREAM
+#define FEATHEROS_LIBCXX_OSTREAM
+#include "__iostreams"
+#endif

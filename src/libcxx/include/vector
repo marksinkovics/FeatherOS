@@ -371,7 +371,7 @@ public:
         }
         if (count > max_size())
         {
-            __detail::LibraryAbort("vector::reserve: the size exceeds max_size()");
+            __detail::ThrowLengthError("vector::reserve: the size exceeds max_size()");
         }
         ReallocateInsert(count, m_end, 0, [](T*) {});
     }
@@ -663,7 +663,7 @@ private:
     {
         if (index >= size())
         {
-            __detail::LibraryAbort("vector::at: the index is out of range");
+            __detail::ThrowOutOfRange("vector::at: the index is out of range");
         }
     }
 
@@ -672,7 +672,7 @@ private:
         const size_type maximum = max_size();
         if (needed > maximum)
         {
-            __detail::LibraryAbort("vector: the size exceeds max_size()");
+            __detail::ThrowLengthError("vector: the size exceeds max_size()");
         }
         const size_type current = capacity();
         if (current >= maximum / 2)
@@ -687,7 +687,7 @@ private:
     {
         if (count > max_size())
         {
-            __detail::LibraryAbort("vector: the size exceeds max_size()");
+            __detail::ThrowLengthError("vector: the size exceeds max_size()");
         }
         auto [storage, allocated] = Traits::allocate_at_least(m_allocator, count);
         m_begin = storage;
@@ -1422,7 +1422,7 @@ public:
     {
         if (count > max_size())
         {
-            __detail::LibraryAbort("vector<bool>::reserve: the size exceeds max_size()");
+            __detail::ThrowLengthError("vector<bool>::reserve: the size exceeds max_size()");
         }
         if (count > capacity())
         {
@@ -1623,7 +1623,7 @@ private:
     {
         if (index >= m_size)
         {
-            __detail::LibraryAbort("vector<bool>::at: the index is out of range");
+            __detail::ThrowOutOfRange("vector<bool>::at: the index is out of range");
         }
     }
 
@@ -1632,7 +1632,7 @@ private:
         const size_type maximum = max_size();
         if (needed > maximum)
         {
-            __detail::LibraryAbort("vector<bool>: the size exceeds max_size()");
+            __detail::ThrowLengthError("vector<bool>: the size exceeds max_size()");
         }
         const size_type current = capacity();
         if (current >= maximum / 2)

@@ -1,0 +1,202 @@
+// -*- C++ -*-
+#ifndef FEATHEROS_LIBCXX_FSTREAM
+#define FEATHEROS_LIBCXX_FSTREAM
+
+#include "__featheros_config"
+#include "__iostreams"
+#include "string"
+
+namespace FEATHEROS_STD_NAMESPACE
+{
+namespace filesystem
+{
+class path;
+}
+
+class filebuf : public streambuf
+{
+public:
+    filebuf() = default;
+    ~filebuf() override;
+    bool is_open() const noexcept
+    {
+        return fd_ >= 0;
+    }
+    filebuf* open(const char* name, ios_base::openmode mode);
+    filebuf* open(const string& name, ios_base::openmode mode)
+    {
+        return open(name.c_str(), mode);
+    }
+    filebuf* close();
+
+protected:
+    int_type underflow() override;
+    int_type pbackfail(int_type c = traits_type::eof()) override;
+    int_type overflow(int_type c = traits_type::eof()) override;
+    pos_type seekoff(off_type offset, ios_base::seekdir way, ios_base::openmode which) override;
+    pos_type seekpos(pos_type position, ios_base::openmode which) override;
+    int sync() override;
+    streamsize showmanyc() override;
+
+private:
+    enum class State
+    {
+        Idle,
+        Reading,
+        Writing
+    };
+    bool Flush();
+    bool DropRead();
+    static constexpr size_t Capacity = 4096;
+    int fd_ = -1;
+    ios_base::openmode mode_ = 0;
+    State state_ = State::Idle;
+    char buffer_[Capacity];
+    char pushback_ = 0;
+};
+
+class ifstream : public istream
+{
+public:
+    ifstream() : ios(&buffer_), istream(&buffer_) {}
+    explicit ifstream(const char* name, ios_base::openmode mode = ios_base::in) : ifstream()
+    {
+        open(name, mode);
+    }
+    explicit ifstream(const string& name, ios_base::openmode mode = ios_base::in)
+        : ifstream(name.c_str(), mode)
+    {
+    }
+    template <class Path>
+        requires requires(const Path& path) { path.c_str(); }
+    explicit ifstream(const Path& name, ios_base::openmode mode = ios_base::in)
+        : ifstream(name.c_str(), mode)
+    {
+    }
+    filebuf* rdbuf() const
+    {
+        return const_cast<filebuf*>(&buffer_);
+    }
+    bool is_open() const
+    {
+        return buffer_.is_open();
+    }
+    void open(const char* name, ios_base::openmode mode = ios_base::in)
+    {
+        if (!buffer_.open(name, mode | ios_base::in))
+            setstate(failbit);
+        else
+            clear();
+    }
+    void open(const string& name, ios_base::openmode mode = ios_base::in)
+    {
+        open(name.c_str(), mode);
+    }
+    void close()
+    {
+        if (!buffer_.close())
+            setstate(failbit);
+    }
+
+private:
+    filebuf buffer_;
+};
+
+class ofstream : public ostream
+{
+public:
+    ofstream() : ios(&buffer_), ostream(&buffer_) {}
+    explicit ofstream(const char* name, ios_base::openmode mode = ios_base::out) : ofstream()
+    {
+        open(name, mode);
+    }
+    explicit ofstream(const string& name, ios_base::openmode mode = ios_base::out)
+        : ofstream(name.c_str(), mode)
+    {
+    }
+    template <class Path>
+        requires requires(const Path& path) { path.c_str(); }
+    explicit ofstream(const Path& name, ios_base::openmode mode = ios_base::out)
+        : ofstream(name.c_str(), mode)
+    {
+    }
+    filebuf* rdbuf() const
+    {
+        return const_cast<filebuf*>(&buffer_);
+    }
+    bool is_open() const
+    {
+        return buffer_.is_open();
+    }
+    void open(const char* name, ios_base::openmode mode = ios_base::out)
+    {
+        if (!buffer_.open(name, mode | ios_base::out))
+            setstate(failbit);
+        else
+            clear();
+    }
+    void open(const string& name, ios_base::openmode mode = ios_base::out)
+    {
+        open(name.c_str(), mode);
+    }
+    void close()
+    {
+        if (!buffer_.close())
+            setstate(failbit);
+    }
+
+private:
+    filebuf buffer_;
+};
+
+class fstream : public iostream
+{
+public:
+    fstream() : ios(&buffer_), iostream(&buffer_) {}
+    explicit fstream(const char* name, ios_base::openmode mode = ios_base::in | ios_base::out)
+        : fstream()
+    {
+        open(name, mode);
+    }
+    explicit fstream(const string& name, ios_base::openmode mode = ios_base::in | ios_base::out)
+        : fstream(name.c_str(), mode)
+    {
+    }
+    template <class Path>
+        requires requires(const Path& path) { path.c_str(); }
+    explicit fstream(const Path& name, ios_base::openmode mode = ios_base::in | ios_base::out)
+        : fstream(name.c_str(), mode)
+    {
+    }
+    filebuf* rdbuf() const
+    {
+        return const_cast<filebuf*>(&buffer_);
+    }
+    bool is_open() const
+    {
+        return buffer_.is_open();
+    }
+    void open(const char* name, ios_base::openmode mode = ios_base::in | ios_base::out)
+    {
+        if (!buffer_.open(name, mode))
+            setstate(failbit);
+        else
+            clear();
+    }
+    void open(const string& name, ios_base::openmode mode = ios_base::in | ios_base::out)
+    {
+        open(name.c_str(), mode);
+    }
+    void close()
+    {
+        if (!buffer_.close())
+            setstate(failbit);
+    }
+
+private:
+    filebuf buffer_;
+};
+
+} // namespace FEATHEROS_STD_NAMESPACE
+
+#endif

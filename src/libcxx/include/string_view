@@ -116,7 +116,7 @@ public:
     {
         if (index >= m_size)
         {
-            __detail::LibraryAbort("basic_string_view::at: index out of range");
+            __detail::ThrowOutOfRange("basic_string_view::at: index out of range");
         }
         return m_data[index];
     }
@@ -414,7 +414,7 @@ private:
     {
         if (position > m_size)
         {
-            __detail::LibraryAbort(message);
+            __detail::ThrowOutOfRange(message);
         }
     }
     constexpr size_type Clamp(size_type position, size_type count) const noexcept

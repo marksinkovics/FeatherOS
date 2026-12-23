@@ -11,6 +11,7 @@ add_library(featheros_c STATIC
     compiler_runtime.cpp
     copy_bytes.cpp
     cxx_runtime.cpp
+    cxx_throw_fallback.cpp
     dirent.cpp
     directory_stream.cpp
     dns_message.cpp

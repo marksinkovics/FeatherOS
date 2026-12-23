@@ -31,6 +31,53 @@ namespace __detail
 // What would throw without -fno-exceptions (optional::value() when empty, array::at() out of
 // range) calls this instead. The C library prints the message and aborts, the kernel panics.
 [[noreturn]] void LibraryAbort(const char* message) noexcept;
+
+// What the standard says throws: at(), a size past max_size(), an empty optional's value(), a
+// wrong variant alternative, an empty function, an expired weak_ptr. With -fexceptions these are
+// defined in libfeatheros_eh.a (a weak abort in libc stands in without it); without, they abort.
+#if defined(__cpp_exceptions) && FEATHEROS_STD_IS_STD
+[[noreturn]] void ThrowOutOfRange(const char* message);
+[[noreturn]] void ThrowLengthError(const char* message);
+[[noreturn]] void ThrowBadOptionalAccess();
+[[noreturn]] void ThrowBadVariantAccess();
+[[noreturn]] void ThrowBadFunctionCall();
+[[noreturn]] void ThrowBadWeakPtr();
+[[noreturn]] void ThrowBadArrayNewLength();
+[[noreturn]] void ThrowBadAnyCast();
+#else
+[[noreturn]] inline void ThrowOutOfRange(const char* message) noexcept
+{
+    LibraryAbort(message);
+}
+[[noreturn]] inline void ThrowLengthError(const char* message) noexcept
+{
+    LibraryAbort(message);
+}
+[[noreturn]] inline void ThrowBadOptionalAccess() noexcept
+{
+    LibraryAbort("optional::value: the optional is empty");
+}
+[[noreturn]] inline void ThrowBadVariantAccess() noexcept
+{
+    LibraryAbort("variant: the variant does not hold the alternative");
+}
+[[noreturn]] inline void ThrowBadFunctionCall() noexcept
+{
+    LibraryAbort("bad_function_call: an empty std::function was called");
+}
+[[noreturn]] inline void ThrowBadWeakPtr() noexcept
+{
+    LibraryAbort("bad_weak_ptr: shared_ptr from an expired weak_ptr");
+}
+[[noreturn]] inline void ThrowBadArrayNewLength() noexcept
+{
+    LibraryAbort("allocator::allocate: the size overflows");
+}
+[[noreturn]] inline void ThrowBadAnyCast() noexcept
+{
+    LibraryAbort("bad_any_cast");
+}
+#endif
 } // namespace __detail
 } // namespace FEATHEROS_STD_NAMESPACE
 

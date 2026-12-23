@@ -1099,14 +1099,14 @@ private:
 
     [[noreturn]] static void LengthError()
     {
-        __detail::LibraryAbort("basic_string: the length exceeds max_size()");
+        __detail::ThrowLengthError("basic_string: the length exceeds max_size()");
     }
 
     constexpr void CheckIndex(size_type index) const
     {
         if (index >= m_size)
         {
-            __detail::LibraryAbort("basic_string::at: the index is out of range");
+            __detail::ThrowOutOfRange("basic_string::at: the index is out of range");
         }
     }
 
@@ -1114,7 +1114,7 @@ private:
     {
         if (position > m_size)
         {
-            __detail::LibraryAbort("basic_string: the position is out of range");
+            __detail::ThrowOutOfRange("basic_string: the position is out of range");
         }
     }
 

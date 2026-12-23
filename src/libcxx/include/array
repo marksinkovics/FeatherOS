@@ -167,7 +167,7 @@ template <class T, size_t Size> struct array
     {
         if (index >= Size)
         {
-            __detail::LibraryAbort("array::at: index out of range");
+            __detail::ThrowOutOfRange("array::at: index out of range");
         }
         return data()[index];
     }
@@ -175,7 +175,7 @@ template <class T, size_t Size> struct array
     {
         if (index >= Size)
         {
-            __detail::LibraryAbort("array::at: index out of range");
+            __detail::ThrowOutOfRange("array::at: index out of range");
         }
         return data()[index];
     }
