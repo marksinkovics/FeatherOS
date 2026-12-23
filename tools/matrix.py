@@ -53,6 +53,7 @@ TOGGLES = (
     "SH_TEST",
     "ONDEVICE_BUILD_TEST",
     "ONDEVICE_REAL_TEST",
+    "ONDEVICE_TOOLKIT_TEST",
     "MIGRATION_TEST",
     "TIMER_TEST",
     "SCHEDULER_TEST",
@@ -917,6 +918,7 @@ CASES = [
     # ninja builds a C++ project on the device (D5 plan).
     *Both(720, "ondevice_build", ONDEVICE_BUILD_TEST=ON),
     *Both(722, "ondevice_real", ONDEVICE_REAL_TEST=ON),
+    *Both(724, "ondevice_toolkit", ONDEVICE_TOOLKIT_TEST=ON),
     # clang from that disk (L2).
     *Both(612, "clang", CLANG_TEST=ON),
     # clang compiles C against the disk's headers, ld.lld links, it runs.
@@ -1226,6 +1228,11 @@ LLVM_TOOL_ACTIONS = (
     ("ONDEVICE_REAL_TEST", "lld"),
     ("ONDEVICE_REAL_TEST", "llvm-tools"),
     ("ONDEVICE_REAL_TEST", "ninja"),
+    ("ONDEVICE_TOOLKIT_TEST", "sdk"),
+    ("ONDEVICE_TOOLKIT_TEST", "clang"),
+    ("ONDEVICE_TOOLKIT_TEST", "lld"),
+    ("ONDEVICE_TOOLKIT_TEST", "llvm-tools"),
+    ("ONDEVICE_TOOLKIT_TEST", "ninja"),
 )
 
 

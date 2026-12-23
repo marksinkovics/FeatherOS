@@ -40,6 +40,7 @@ from smoke.cases.nvme import Nvme
 from smoke.cases.nvme_namespaces import NvmeNamespaces
 from smoke.cases.ondevice_build import OndeviceBuild
 from smoke.cases.ondevice_real import OndeviceReal
+from smoke.cases.ondevice_toolkit import OndeviceToolkit
 from smoke.cases.panic import Panic
 from smoke.cases.pci import Pci
 from smoke.cases.pixels import Pixels
@@ -283,6 +284,11 @@ SWITCHES = {
         OndeviceReal,
         "Build wc and calc from src/user on the device with ninja, compare "
         "their output with the host-built programs, edit a header and rebuild",
+    ),
+    "ondevice-toolkit": (
+        OndeviceToolkit,
+        "Build the GUI template on the device against the SDK toolkit with "
+        "ninja, start it under the compositor and press its button",
     ),
     "timer": (Timer, "Expect the architecture-specific periodic timer test"),
     "scheduler": (Scheduler, "Expect cooperative task switching to pass"),

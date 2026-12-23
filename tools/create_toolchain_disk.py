@@ -3,8 +3,10 @@
 with one ext4 partition labelled FEATHERTOOLS that FeatherOS mounts at /opt."""
 
 import argparse
+import atexit
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -111,6 +113,19 @@ def parse_arguments():
         "to /lib",
     )
     parser.add_argument(
+        "--sdk-toolkit",
+        action="store_true",
+        help="also carry the desktop toolkit of --sdk-dir: include/user to "
+        "/include/user and lib/libfeatheros_user.a to /lib, with its debug "
+        "sections removed by --strip-tool when given (113 MB to 37 MB)",
+    )
+    parser.add_argument(
+        "--strip-tool",
+        type=Path,
+        default=None,
+        help="a binutils strip for the SDK's architecture",
+    )
+    parser.add_argument(
         "--clang-headers",
         type=Path,
         default=None,
@@ -197,6 +212,8 @@ def find_extra(arguments):
             path = Path(sdk) / "lib" / name
             if path.is_file():
                 extra.append((path, Path("lib") / name))
+    if arguments.sdk_toolkit:
+        extra += find_toolkit(arguments)
     headers = arguments.clang_headers
     if headers is not None:
         if not Path(headers).is_dir():
@@ -206,6 +223,32 @@ def find_extra(arguments):
             for path in sorted(Path(headers).glob(pattern)):
                 extra.append((path, target / path.name))
     extra += find_swift_extra(arguments)
+    return extra
+
+
+def find_toolkit(arguments):
+    if arguments.sdk_dir is None:
+        sys.exit("create_toolchain_disk.py: --sdk-toolkit needs --sdk-dir")
+    sdk = Path(arguments.sdk_dir)
+    headers = sdk / "include" / "user"
+    extra = [
+        (path, Path("include/user") / path.relative_to(headers))
+        for path in sorted(headers.rglob("*"))
+        if path.is_file()
+    ]
+    library = sdk / "lib" / "libfeatheros_user.a"
+    if not library.is_file():
+        sys.exit(f"create_toolchain_disk.py: {library} is missing")
+    if arguments.strip_tool is not None:
+        scratch = tempfile.mkdtemp(prefix="toolkit-lib-")
+        atexit.register(shutil.rmtree, scratch, ignore_errors=True)
+        copy = Path(scratch) / library.name
+        shutil.copyfile(library, copy)
+        subprocess.run(
+            [str(arguments.strip_tool), "--strip-debug", str(copy)], check=True
+        )
+        library = copy
+    extra.append((library, Path("lib/libfeatheros_user.a")))
     return extra
 
 

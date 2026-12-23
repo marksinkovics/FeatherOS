@@ -59,6 +59,16 @@ Peak pages are the sampled `withpages` figures (a floor); times are wall clock w
 
 `-O0` (x86-64 only): the same peaks within 1 percent (cppbench 26,551), `cppbench.o` 35-62 s, the others 2-25 s. So `-O1` costs about 2x the time of `-O0` on the 1078-line file and nothing in pages. The matrix limits of the first slice (30,900 / 29,300 compile, 17,650 / 16,550 link) hold for all three programs with 4,300 pages of headroom on `cppbench.o`. The whole first build, 9 steps at `-j1`, is about 4-5 minutes. The programs work: `calc` prints `7` and `2.5` like `/bin/calc`, `wc` the same counts for a file of the SDK's own source, `cppbench` the same `check` values.
 
+## Third slice: a toolkit app (matrix 724/725, `ONDEVICE_TOOLKIT_TEST`, case `ondevice-toolkit`, 1800 s)
+
+`tools/smoke/ondevice_toolkit.py` writes a `build.ninja` for the GUI template of the SDK (`tools/sdk/templates/gui/main.cpp`, 57 lines, window `sdk_gui` with a label and a button): one compile at `-O1` and one link of `main.o` against `libfeatheros_user.a`, `libfeatheros_cxx.a` and `libfeatheros_c.a`. The toolchain disk gained `--sdk-toolkit` (`tools/create_toolchain_disk.py`): `include/user` to `/opt/include/user` and `libfeatheros_user.a` to `/opt/lib`, with the debug sections removed by the host's `<arch>-elf-strip` (113 MB to 37 MB; the disk is 448 MiB). The link pulls 86 members of the user library (a host link with GNU ld: 1.2 MB of code). The same boot then runs `compositor --log --dev --start /opt/work/sdk_gui_dev --start-role tester "uitest --script ..."`, the script of `sdk_gui` (622/623): the case expects `Window "sdk_gui"`, `Label "Clicked 0 times"` and, after the press, `Label "Clicked 1 times"`. So the desktop session and the toolchain disk fit in one case (one NVMe disk, 2 GiB guest); the host-built app is not run in the same boot, the device-built one must match the same dump.
+
+The test build matters: `--start-role tester` exists only with `KERNEL_TESTS=ON` user programs; a ninja port step that reconfigures without it turns the hook off and the compositor prints its usage.
+
+## Numbers of the third slice
+
+See `docs/limits.md`. The compile of `main.cpp` is the heaviest of all slices (30,410 pages on x86-64: the toolkit headers), and the link maps the 37 MB archive, so it needs 27,926 pages instead of 15,000; at the old 17,650 limit lld fails with `cannot open /opt/lib/libfeatheros_user.a: Out of memory`. Measured (x86-64 / AArch64, `ninja -j1`, whole build about 50 s unloaded): compile 30,410 / 29,875 pages, 27-68 s; link 27,926 / 27,795 pages, 18-39 s; the app is 4.8 MB. Case limits: x86-64 31,950 compile and 29,400 link, AArch64 31,350 and 29,200 (peaks plus 5 percent). Gap: the host-built `sdk_gui` is not run in the same boot; the device-built app passes the same dump expectations.
+
 ## Next
 
-Link a toolkit app (`calculator_app.cpp`) on the device against `libfeatheros_user.a` from the SDK, then a CMake-exported manifest instead of the table.
+A larger toolkit app (`calculator_app.cpp` with its support sources), then a CMake-exported manifest instead of the table.
